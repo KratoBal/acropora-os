@@ -638,6 +638,11 @@ export class FinishWorksheetWorkDto {
   @IsOptional()
   at?: string;
 
+  /** A kezdés ideje a telefonról: ha a kezdés még nem ért be a sorból, a befejezés ezzel tölti ki. */
+  @IsISO8601({}, { message: "A kezdés ideje érvénytelen." })
+  @IsOptional()
+  startedAt?: string;
+
   @IsString()
   @MaxLength(4000)
   @IsOptional()

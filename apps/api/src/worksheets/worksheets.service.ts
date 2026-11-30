@@ -22,12 +22,11 @@ import {
 import { verifyPassword } from "../users/password.util.js";
 import { requireInternalWriter } from "./worksheet-internal-write.js";
 import {
-  FINISH_REFUSAL_MESSAGE,
+  FINISH_NEEDS_DESCRIPTION,
   finishDecision,
   finishTime,
   photoAsset,
   redrawsIssuedSheet,
-  START_NEEDS_BEFORE_PHOTO,
   workStepTime,
 } from "./worksheet-maintenance-work.js";
 import { isPrismaUniqueConstraintViolation } from "../common/prisma-error.util.js";
@@ -383,7 +382,7 @@ export class WorksheetsService {
   }
 
   /**
-   * A KARBANTARTÁS KEZDÉSE A HELYSZÍNEN (593d8014). Belsős lépés, mint az átadás. Előtte fénykép nélkül nem indul (Balázs: kötelező).
+   * A KARBANTARTÁS KEZDÉSE A HELYSZÍNEN (593d8014). Belsős lépés, mint az átadás. Az Előtte fényképet a telefon kéri meg (lásd `worksheet-maintenance-work.ts`).
    * Egy sorból újraküldött kezdés nem írja felül az első időpontot: a már elkezdett lap változatlanul jön vissza.
    */
   async startWork(
@@ -395,8 +394,7 @@ export class WorksheetsService {
     requireInternalWriter(actor, "A karbantartás kezdése");
     const lap = await this.requireWorksheet(id, { kind: "internal" });
     if (lap.workStartedAt) return this.detailAfterWrite(id);
-    if ((await this.repository.phasePhotoCount(id, "BEFORE")) === 0)
-      throw new ConflictException(START_NEEDS_BEFORE_PHOTO);
+    // az Előtte fotót a telefon kéri, nem itt: a képek a sorból később is beérhetnek (`worksheet-maintenance-work.ts` fejléce)
     await this.repository.setWorkStarted(id, {
       at: workStepTime(input.at, now),
       byUserId: actor.id,
@@ -405,7 +403,7 @@ export class WorksheetsService {
   }
 
   /**
-   * A KARBANTARTÁS BEFEJEZÉSE (593d8014): Utána fénykép és leírás kell, a leírás a verzió `description` mezőjébe megy (acrobot 63878).
+   * A KARBANTARTÁS BEFEJEZÉSE (593d8014): leírás kell, ami a verzió `description` mezőjébe megy (acrobot 63878); az Utána fényképet a telefon kéri meg.
    * Ugyanúgy újraküldhető, mint a kezdés. A lezárás külön lépés marad: az osztja a számot, és térerőt kér.
    */
   async finishWork(
@@ -417,17 +415,16 @@ export class WorksheetsService {
     requireInternalWriter(actor, "A karbantartás befejezése");
     const lap = await this.requireWorksheet(id, { kind: "internal" });
     if (lap.workFinishedAt) return this.detailAfterWrite(id);
-    const version = toWorksheetDetail(lap).currentVersion;
     const decision = finishDecision({
-      startedAt: lap.workStartedAt,
-      afterPhotoCount: await this.repository.phasePhotoCount(id, "AFTER"),
       requestedDescription: input.description,
-      version,
+      version: toWorksheetDetail(lap).currentVersion,
     });
-    if (!decision.ok)
-      throw new ConflictException(FINISH_REFUSAL_MESSAGE[decision.reason]);
+    if (!decision.ok) throw new ConflictException(FINISH_NEEDS_DESCRIPTION);
+    // ha a kezdés még nem ért be a sorból, a befejezés hozza (a telefon a kezdés idejét is küldi)
+    const startedAt = lap.workStartedAt ?? workStepTime(input.startedAt, now);
     await this.repository.setWorkFinished(id, {
-      at: finishTime(input.at, lap.workStartedAt!, now),
+      startedAt,
+      at: finishTime(input.at, startedAt, now),
       byUserId: actor.id,
       draftVersion: decision.draftVersion,
     });

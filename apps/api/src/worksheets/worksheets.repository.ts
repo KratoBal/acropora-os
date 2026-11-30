@@ -2817,20 +2817,11 @@ export class WorksheetsRepository extends Repository {
     return { worksheetId, uploadedById, document };
   }
 
-  /** Hány fotó áll a lapon az adott fázisban (a kezdés és a befejezés kapuja). */
-  async phasePhotoCount(
-    worksheetId: string,
-    phase: WorksheetPhotoPhase,
-  ): Promise<number> {
-    return this.database.worksheetDocument.count({
-      where: { worksheetId, type: "PHOTO", phase },
-    });
-  }
-
   /**
    * A KEZDÉS ÉS A BEFEJEZÉS ÍRÁSA, FELTÉTELESEN: csak az üres mezőt tölti ki (`updateMany` a `null`-ra). Egy sorból újraküldött kezdés így
    * nem írja felül az első időpontot; a visszatérés az érintett sorok száma, a hívó ebből tudja, hogy már megvolt.
    * A befejezés a piszkozat verzió leírását is írhatja, ugyanabban a tranzakcióban: a kötelező leírás a verzió `description` mezőjébe megy (acrobot 63878).
+   * Ha a kezdés még hiányzik, a befejezés tölti ki (a telefon sorában a kettő sorrendje nem garantált).
    */
   async setWorkStarted(
     id: string,
@@ -2846,12 +2837,21 @@ export class WorksheetsRepository extends Repository {
   async setWorkFinished(
     id: string,
     input: {
+      /** A kezdés ideje, ha a kezdés még nem ért be a sorból: csak az üres mezőt tölti ki. */
+      startedAt: Date;
       at: Date;
       byUserId: string;
       draftVersion: { id: string; description: string } | null;
     },
   ): Promise<number> {
     return this.database.$transaction(async (transaction) => {
+      await transaction.worksheet.updateMany({
+        where: { id, workStartedAt: null },
+        data: {
+          workStartedAt: input.startedAt,
+          workStartedById: input.byUserId,
+        },
+      });
       if (input.draftVersion)
         await transaction.worksheetVersion.updateMany({
           where: {

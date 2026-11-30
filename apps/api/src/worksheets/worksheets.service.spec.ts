@@ -1280,8 +1280,8 @@ describe("WorksheetsService.setHandedOver", () => {
   A KARBANTARTÁS A TELEFONON, A SZOLGÁLTATÁS OLDALÁN (kártya 593d8014). MI PIROSÍT: ha a sorból újraküldött kép második sort hoz létre, vagy
   egy másik lap kulcsa csendben átmegy; ha a fázisos kép egy eszközös lapon nem kötődik az eszközhöz, vagy idegen eszköz kerülhet rá; ha a
   késve beérkező fázisos kép után a lezárt, nem aláírt lap PDF-je nem rajzolódik újra (vagy archív sort hagy), illetve ha az aláírt lap
-  automatikusan újrarajzolódik; ha a kezdés Előtte fotó nélkül átmegy, vagy egy újraküldött kezdés felülírja az első időpontot; ha a
-  befejezés a leírást nem a piszkozat verzióba írja; ha partner kezdhet.
+  automatikusan újrarajzolódik; ha egy újraküldött kezdés felülírja az első időpontot; ha a befejezés a leírást nem a piszkozat
+  verzióba írja, vagy a sorból előbb beérő befejezés nem pótolja a kezdést; ha partner kezdhet.
 */
 describe("WorksheetsService: karbantartás a telefonon", () => {
   const KEP = {
@@ -1447,15 +1447,12 @@ describe("WorksheetsService: karbantartás a telefonon", () => {
     assert.equal(fazisNelkul.ujrarajzolasok.length, 0);
   });
 
-  it("a kezdés Előtte fotó nélkül 409; fotóval a telefon idejét írja; újraküldve nem ír újra", async () => {
+  it("a kezdés a telefon idejét írja, fotó-kapu nélkül; újraküldve nem ír újra", async () => {
     const kezdesek: { at: Date; byUserId: string }[] = [];
-    const elotte = { count: 0 };
     let lap = worksheetRow();
     const service = new WorksheetsService(
       repository({
         detail: async () => lap,
-        phasePhotoCount: async (_id: string, phase: string) =>
-          phase === "BEFORE" ? elotte.count : 0,
         setWorkStarted: async (
           _id: string,
           input: { at: Date; byUserId: string },
@@ -1466,12 +1463,6 @@ describe("WorksheetsService: karbantartás a telefonon", () => {
       }),
     );
     const most = new Date("2026-11-30T22:00:00.000Z");
-    await assert.rejects(
-      service.startWork("worksheet-1", {}, BELSOS_KERO, most),
-      (error: unknown) =>
-        error instanceof ConflictException && /Előtte/.test(error.message),
-    );
-    elotte.count = 1;
     await service.startWork(
       "worksheet-1",
       { at: "2026-11-30T20:05:00.000Z" },
@@ -1497,17 +1488,14 @@ describe("WorksheetsService: karbantartás a telefonon", () => {
     );
   });
 
-  it("a befejezés a leírást a piszkozat verzióba írja, Utána fotó kell hozzá", async () => {
+  it("a befejezés a leírást a piszkozat verzióba írja; leírás nélkül 409; a hiányzó kezdést a telefon idejével pótolja", async () => {
     const befejezesek: unknown[] = [];
-    const utana = { count: 0 };
+    let lap = worksheetRow({
+      workStartedAt: new Date("2026-11-30T20:05:00.000Z"),
+    });
     const service = new WorksheetsService(
       repository({
-        detail: async () =>
-          worksheetRow({
-            workStartedAt: new Date("2026-11-30T20:05:00.000Z"),
-          }),
-        phasePhotoCount: async (_id: string, phase: string) =>
-          phase === "AFTER" ? utana.count : 0,
+        detail: async () => lap,
         setWorkFinished: async (_id: string, input: unknown) => {
           befejezesek.push(input);
           return 1;
@@ -1518,23 +1506,40 @@ describe("WorksheetsService: karbantartás a telefonon", () => {
     await assert.rejects(
       service.finishWork(
         "worksheet-1",
-        { description: "Szűrőcsere" },
+        { description: "  " },
         BELSOS_KERO,
         most,
       ),
       (error: unknown) =>
-        error instanceof ConflictException && /Utána/.test(error.message),
+        error instanceof ConflictException && /leírás/.test(error.message),
     );
-    utana.count = 2;
     await service.finishWork(
       "worksheet-1",
       { description: "  Szűrőcsere  ", at: "2026-11-30T21:10:00.000Z" },
       BELSOS_KERO,
       most,
     );
+    lap = worksheetRow();
+    await service.finishWork(
+      "worksheet-1",
+      {
+        description: "Szűrőcsere",
+        startedAt: "2026-11-30T20:00:00.000Z",
+        at: "2026-11-30T21:00:00.000Z",
+      },
+      BELSOS_KERO,
+      most,
+    );
     assert.deepEqual(befejezesek, [
       {
+        startedAt: new Date("2026-11-30T20:05:00.000Z"),
         at: new Date("2026-11-30T21:10:00.000Z"),
+        byUserId: "user-1",
+        draftVersion: { id: "version-1", description: "Szűrőcsere" },
+      },
+      {
+        startedAt: new Date("2026-11-30T20:00:00.000Z"),
+        at: new Date("2026-11-30T21:00:00.000Z"),
         byUserId: "user-1",
         draftVersion: { id: "version-1", description: "Szűrőcsere" },
       },

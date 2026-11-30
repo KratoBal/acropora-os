@@ -13,8 +13,7 @@ import { sheetPhotoGroups } from "./worksheet-sheet-content.js";
 /*
   A KARBANTARTÁS A TELEFONON (kártya 593d8014; döntések: acrobot 63878, murena 63875). MI PIROSÍT: ha a sorból később beérkező kezdés a
   szerver idejét kapja a telefoné helyett, vagy a jövőbe mutató idő átmegy; ha a befejezés a kezdés elé eshet; ha egy idegen eszköz
-  azonosítója a lapra kerülhet, vagy több eszköznél a szerver találgat; ha a befejezés Utána fotó, kezdés vagy leírás nélkül átmegy, vagy egy
-  lezárt verzió leírását írná; ha az aláírt lap automatikusan újrarajzolódna; ha a régi, fázis nélküli fotók alcímet kapnának (a régi lapok
+  azonosítója a lapra kerülhet, vagy több eszköznél a szerver találgat; ha a befejezés leírás nélkül átmegy, vagy egy lezárt verzió leírását írná; ha az aláírt lap automatikusan újrarajzolódna; ha a régi, fázis nélküli fotók alcímet kapnának (a régi lapok
   PDF-je megváltozna), vagy a fázisok nem a munka sorrendjében jönnének.
 */
 const now = new Date("2026-11-30T22:00:00.000Z");
@@ -79,44 +78,34 @@ describe("finishDecision", () => {
   const draft = {
     id: "v1",
     status: "DRAFT",
-    closedAt: null,
-    description: null,
-  };
-  const base = {
-    startedAt: new Date("2026-11-30T21:00:00.000Z"),
-    afterPhotoCount: 1,
-    requestedDescription: "Szűrőcsere, tisztítás." as string | undefined,
-    version: draft as {
-      id: string;
-      status: string;
-      closedAt: string | null;
-      description: string | null;
-    },
+    closedAt: null as string | null,
+    description: null as string | null,
   };
   it("a kért leírás a piszkozat verzióba megy", () => {
-    assert.deepEqual(finishDecision(base), {
-      ok: true,
-      draftVersion: { id: "v1", description: "Szűrőcsere, tisztítás." },
-    });
+    assert.deepEqual(
+      finishDecision({
+        requestedDescription: "  Szűrőcsere, tisztítás. ",
+        version: draft,
+      }),
+      {
+        ok: true,
+        draftVersion: { id: "v1", description: "Szűrőcsere, tisztítás." },
+      },
+    );
   });
-  it("kezdés, Utána fotó és leírás nélkül nem fejezhető be", () => {
-    assert.deepEqual(finishDecision({ ...base, startedAt: null }), {
-      ok: false,
-      reason: "NOT_STARTED",
-    });
-    assert.deepEqual(finishDecision({ ...base, afterPhotoCount: 0 }), {
-      ok: false,
-      reason: "NO_AFTER_PHOTO",
-    });
-    assert.deepEqual(finishDecision({ ...base, requestedDescription: "   " }), {
-      ok: false,
-      reason: "NO_DESCRIPTION",
-    });
+  it("leírás nélkül nem fejezhető be", () => {
+    assert.deepEqual(
+      finishDecision({ requestedDescription: "   ", version: draft }),
+      { ok: false },
+    );
+    assert.deepEqual(
+      finishDecision({ requestedDescription: undefined, version: draft }),
+      { ok: false },
+    );
   });
   it("a verzióban már meglévő leírás elég, és nem íródik felül üressel", () => {
     assert.deepEqual(
       finishDecision({
-        ...base,
         requestedDescription: undefined,
         version: { ...draft, description: "Korábban írt leírás" },
       }),
@@ -129,13 +118,13 @@ describe("finishDecision", () => {
       status: "AWAITING_SIGNATURE",
       closedAt: "2026-11-30T21:40:00.000Z",
     };
-    assert.deepEqual(finishDecision({ ...base, version: closed }), {
-      ok: false,
-      reason: "NO_DESCRIPTION",
-    });
+    assert.deepEqual(
+      finishDecision({ requestedDescription: "Új szöveg", version: closed }),
+      { ok: false },
+    );
     assert.deepEqual(
       finishDecision({
-        ...base,
+        requestedDescription: "Új szöveg",
         version: { ...closed, description: "A lezáráskori leírás" },
       }),
       { ok: true, draftVersion: null },

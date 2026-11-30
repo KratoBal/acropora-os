@@ -2120,6 +2120,7 @@ describe(
         });
         assert.equal(
           await repository.setWorkFinished(id, {
+            startedAt: new Date("2026-11-30T19:00:00.000Z"),
             at: new Date("2026-11-30T21:10:00.000Z"),
             byUserId: actorUserId,
             draftVersion: { id: version.id, description: "Szűrőcsere" },
@@ -2167,8 +2168,6 @@ describe(
         assert.equal(talalat?.worksheetId, id);
         assert.equal(talalat?.uploadedById, actorUserId);
         assert.equal(talalat?.document.phase, "BEFORE");
-        assert.equal(await repository.phasePhotoCount(id, "BEFORE"), 1);
-        assert.equal(await repository.phasePhotoCount(id, "AFTER"), 0);
       });
     });
 

@@ -438,7 +438,7 @@ export class WorksheetsController {
 
   /**
    * A KARBANTARTÁS KEZDÉSE ÉS BEFEJEZÉSE A HELYSZÍNEN (kártya 593d8014). `SERVICE_MANAGE`, mint az átadás; a belsős hatókört a szolgáltatás
-   * követeli meg. A kezdéshez Előtte, a befejezéshez Utána fénykép és leírás kell; mindkettő újraküldhető (a telefon sorából).
+   * követeli meg. A befejezéshez leírás kell; a fényképeket a telefon kéri meg, mert a sorból később is beérhetnek. Mindkettő újraküldhető.
    */
   @Post(":id/start")
   @RequirePermissions(PERMISSIONS.SERVICE_MANAGE)

@@ -9,6 +9,14 @@ import type { WorksheetPhotoPhase } from "@acropora/types";
  * A gépterekben gyakran nincs térerő (acrobot 63878), ezért a kezdés és a befejezés a sorból percekkel vagy órákkal később is beérhet. A
  * szerver ideje ilyenkor a BEÉRKEZÉSÉ lenne, nem a munkáé. A telefon ideje viszont elcsúszhat előre: a jövőbe mutató időt a mostanira vágjuk,
  * nem utasítjuk el (egy elutasított sor-elem emberre várna, és a munka lezáratlan maradna, ami rosszabb). A befejezés nem lehet a kezdés előtt.
+ *
+ * === A FOTÓ KÖTELEZŐSÉGÉT A TELEFON KÉRI, NEM A SZERVER ===
+ *
+ * Az Előtte és az Utána fénykép kötelező (Balázs), de a szerver a kezdésnél és a befejezésnél NEM nézi, hogy fent van-e: a telefon sorából a
+ * kezdés és a befejezés a képei ELŐTT is beérhet, és a döntés épp az, hogy a késve beérkező kép után a PDF újrarajzolódik (acrobot 63878). Egy
+ * szerver-oldali fotókapu ezt a sort 409-cel emberre küldené. A kötelezőséget ezért a telefon képernyője tartja: Előtte kép nélkül nincs
+ * Kezdés gomb, Utána kép nélkül nincs Befejezés. Ugyanezért a befejezés magával hozhatja a kezdés idejét (`startedAt`): ha a kezdés még
+ * nem ért be, a befejezés tölti ki, és a sorrend nem számít.
  */
 export function workStepTime(at: string | undefined, now: Date): Date {
   if (!at) return now;
@@ -47,15 +55,11 @@ export function photoAsset(
   return { ok: true, assetId: null };
 }
 
-export type FinishRefusal = "NOT_STARTED" | "NO_AFTER_PHOTO" | "NO_DESCRIPTION";
-
 /**
  * A BEFEJEZÉS KAPUJA. A leírás a verzió `description` mezőjébe megy (acrobot 63878, 2. pont): ha a kérés hozza és a verzió még piszkozat,
  * az lesz az új leírás; különben a verzióban már meglévő kell. Egy lezárt verzió leírását a befejezés nem írja át (az a módosítás útja).
  */
 export function finishDecision(input: {
-  startedAt: Date | null;
-  afterPhotoCount: number;
   requestedDescription: string | undefined;
   version: {
     id: string;
@@ -65,10 +69,7 @@ export function finishDecision(input: {
   };
 }):
   | { ok: true; draftVersion: { id: string; description: string } | null }
-  | { ok: false; reason: FinishRefusal } {
-  if (!input.startedAt) return { ok: false, reason: "NOT_STARTED" };
-  if (input.afterPhotoCount === 0)
-    return { ok: false, reason: "NO_AFTER_PHOTO" };
+  | { ok: false } {
   const requested = input.requestedDescription?.trim() || null;
   const writable =
     input.version.status === "DRAFT" && input.version.closedAt === null;
@@ -79,18 +80,11 @@ export function finishDecision(input: {
     };
   if (input.version.description?.trim())
     return { ok: true, draftVersion: null };
-  return { ok: false, reason: "NO_DESCRIPTION" };
+  return { ok: false };
 }
 
-export const FINISH_REFUSAL_MESSAGE: Record<FinishRefusal, string> = {
-  NOT_STARTED:
-    "A befejezés előtt a karbantartást el kell kezdeni (Kezdés, Előtte fényképpel).",
-  NO_AFTER_PHOTO: "A befejezéshez legalább egy Utána fénykép kell.",
-  NO_DESCRIPTION: "A befejezéshez leírás kell: mit végeztél el.",
-};
-
-export const START_NEEDS_BEFORE_PHOTO =
-  "A kezdéshez legalább egy Előtte fénykép kell.";
+export const FINISH_NEEDS_DESCRIPTION =
+  "A befejezéshez leírás kell: mit végeztél el.";
 
 /**
  * KELL-E ÚJRARAJZOLNI A KIADOTT PDF-ET EGY KÉSVE BEÉRKEZETT FÁZISOS KÉP UTÁN (acrobot 63878, 1. pont: a Befejezés térerő nélkül is
