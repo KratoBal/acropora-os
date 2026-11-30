@@ -30,6 +30,7 @@ import { serviceJobVisibilityFor } from "./service-job-visibility-scope.js";
 import { serviceJobSheetDocument } from "./service-job-sheet-document.js";
 import { visibleLinkedWorksheets } from "./service-job-sheet-content.js";
 import {
+  packageEntryFileName,
   serviceJobPackageFileName,
   serviceJobPackageZip,
 } from "./service-job-package-zip.js";
@@ -307,7 +308,7 @@ export class ServiceJobPackageService {
     */
     for (const document of job.assetDocuments ?? []) {
       entries.push({
-        name: `szerviz-munkalap-${document.fileName}`,
+        name: packageEntryFileName("szerviz-munkalap-", document.fileName),
         bytes: await this.assetDocumentBytes(document),
       });
     }
