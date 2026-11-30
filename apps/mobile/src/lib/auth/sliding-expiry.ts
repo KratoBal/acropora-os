@@ -34,19 +34,23 @@ export function nextStoredExpiry(input: {
   return new Date(uj).toISOString();
 }
 
-/** A frissítés a tárolón: olvas, dönt, és csak mozdulásnál ír. A hívó nem várja meg, és a hibája nem érheti el a kérést. */
+/**
+ * A frissítés a tárolón: a döntés a tároló soros láncán belül fut (`updateSession`), tehát a token-feltétel az ÍRÁS pillanatára is igaz
+ * (barracuda 63950: egy kilépés vagy fiókváltás az olvasás és az írás közé nem fér be). A hívó nem várja meg, és a hibája nem érheti el a
+ * kérést.
+ */
 export async function refreshStoredExpiry(
   store: {
-    getSession(): Promise<StoredSession | null>;
-    saveSession(session: StoredSession): Promise<void>;
+    updateSession(
+      next: (current: StoredSession | null) => StoredSession | null,
+    ): Promise<boolean>;
   },
   requestToken: string | null,
   header: string | null,
 ): Promise<boolean> {
   if (!requestToken || !header) return false;
-  const stored = await store.getSession();
-  const expiresAt = nextStoredExpiry({ stored, requestToken, header });
-  if (!stored || !expiresAt) return false;
-  await store.saveSession({ ...stored, expiresAt });
-  return true;
+  return store.updateSession((stored) => {
+    const expiresAt = nextStoredExpiry({ stored, requestToken, header });
+    return stored && expiresAt ? { ...stored, expiresAt } : null;
+  });
 }
