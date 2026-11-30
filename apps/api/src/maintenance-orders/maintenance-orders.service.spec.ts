@@ -1267,6 +1267,8 @@ describe("MaintenanceOrdersService.createJobFromContract", () => {
         job: {
           title: "Téli karbantartás",
           kind: "MAINTENANCE",
+          // a szerződéses lap alapból megelőző (kártya c8f4ec0c)
+          maintenanceKind: "PREVENTIVE",
           contractId: "contract-1",
           customerId: "customer-1",
           departmentId: "department-1",
