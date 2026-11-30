@@ -23,6 +23,7 @@ import {
   SetServiceJobAssigneesDto,
   SetServiceJobHiddenDto,
   SetServiceJobPartnerDto,
+  SetMaintenanceKindDto,
   SetServiceJobPlacementDto,
   UpdateServiceJobFieldsDto,
 } from "./dto.js";
@@ -266,6 +267,17 @@ export class ServiceJobsController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.service.updateFields(id, input, user);
+  }
+
+  /** A karbantartási lap fajtájának átállítása az aláírás előtt (kártya c8f4ec0c). */
+  @Patch(":id/maintenance-kind")
+  @RequirePermissions(PERMISSIONS.SERVICE_MANAGE)
+  setMaintenanceKind(
+    @Param("id") id: string,
+    @Body() input: SetMaintenanceKindDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.setMaintenanceKind(id, input, user);
   }
 
   @Post(":id/placement")

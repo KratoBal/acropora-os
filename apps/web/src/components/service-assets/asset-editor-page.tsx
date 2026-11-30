@@ -1294,23 +1294,28 @@ export function AssetEditorPage({ assetId }: { assetId?: string }) {
                   onChange={(nextValue) => setWarrantyExpiresAt(nextValue)}
                 />
               </PilotFormField>
-              <PilotFormField label="Intervallum (nap)">
-                <PilotInput
-                  type="number"
-                  min={1}
-                  max={3650}
-                  aria-label="Karbantartási intervallum"
-                  value={serviceIntervalDays}
-                  onChange={setServiceIntervalDays}
-                />
-              </PilotFormField>
-              <PilotFormField label="Következő karbantartás">
-                <PilotDateField
-                  aria-label="Következő karbantartás"
-                  value={nextServiceAt}
-                  onChange={(nextValue) => setNextServiceAt(nextValue)}
-                />
-              </PilotFormField>
+              {/* bekapcsolt fajtánál a régi napos intervallum és a kézi dátum nem érvényes: a következő karbantartást a rendszer számolja (acrobot 63934), ezért el vannak rejtve */}
+              {cadence.PREVENTIVE.enabled || cadence.GENERAL.enabled ? null : (
+                <>
+                  <PilotFormField label="Intervallum (nap)">
+                    <PilotInput
+                      type="number"
+                      min={1}
+                      max={3650}
+                      aria-label="Karbantartási intervallum"
+                      value={serviceIntervalDays}
+                      onChange={setServiceIntervalDays}
+                    />
+                  </PilotFormField>
+                  <PilotFormField label="Következő karbantartás">
+                    <PilotDateField
+                      aria-label="Következő karbantartás"
+                      value={nextServiceAt}
+                      onChange={(nextValue) => setNextServiceAt(nextValue)}
+                    />
+                  </PilotFormField>
+                </>
+              )}
             </div>
             <div className="mt-5">
               <AssetMaintenanceCadenceFields

@@ -352,6 +352,34 @@ describe("AssetDetailPage karbantartási fajták", () => {
     expect(screen.queryByText("Általános karbantartás")).toBeNull();
   });
 
+  it("a Karbantartás indítása gomb az eszközt és a legsürgősebb fajtát viszi az űrlapra", async () => {
+    api.detail.mockResolvedValue({
+      ...asset,
+      preventiveIntervalMonths: 1,
+      preventiveLastDoneAt: "2999-01-01T00:00:00.000Z",
+      generalIntervalMonths: 12,
+    } as unknown as AssetDetail);
+    render(<AssetDetailPage assetId="asset-1" />);
+
+    const link = await screen.findByRole("link", {
+      name: /Karbantartás indítása/,
+    });
+    // a megelőzőt a távoli jövőben végezték, az általános még nem volt: az általános a sürgősebb
+    expect(link.getAttribute("href")).toBe(
+      "/szerviz/karbantartas/uj?assetId=asset-1&kind=GENERAL",
+    );
+  });
+
+  it("fajta nélküli eszköznél a gomb csak az eszközt viszi", async () => {
+    render(<AssetDetailPage assetId="asset-1" />);
+    const link = await screen.findByRole("link", {
+      name: /Karbantartás indítása/,
+    });
+    expect(link.getAttribute("href")).toBe(
+      "/szerviz/karbantartas/uj?assetId=asset-1",
+    );
+  });
+
   it("a még el nem végzett fajta azonnal esedékes", async () => {
     api.detail.mockResolvedValue({
       ...asset,

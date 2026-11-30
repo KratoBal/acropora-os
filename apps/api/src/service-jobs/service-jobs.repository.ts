@@ -729,6 +729,49 @@ export class ServiceJobsRepository {
     return sor?.customer?.worksheetPartnerCode ?? null;
   }
 
+  /**
+   * VAN-E A LAPNAK ELFOGADOTT ALÁÍRÁSA (kártya c8f4ec0c): a lap saját munkalapjai és a hozzá kapcsoltak közül bármelyiké. Az elfogadott aláírás már
+   * léptette az eszközök esedékességét a lap fajtájára, tehát a fajta utána nem írható át: a léptetett dátum nem vonódna vissza.
+   */
+  async hasAcceptedSignature(serviceJobId: string): Promise<boolean> {
+    const count = await this.database.worksheetVersionSignature.count({
+      where: {
+        decision: "ACCEPTED",
+        worksheetVersion: {
+          worksheet: {
+            OR: [{ serviceJobId }, { linkedToJob: { serviceJobId } }],
+          },
+        },
+      },
+    });
+    return count > 0;
+  }
+
+  /** A fajta írása a naplósorral egy tranzakcióban (a határt a szolgáltatás dönti el). */
+  async setMaintenanceKind(input: {
+    serviceJobId: string;
+    maintenanceKind: "PREVENTIVE" | "GENERAL";
+    note: string;
+    actorUserId: string | null;
+  }): Promise<boolean> {
+    return this.database.$transaction(async (transaction) => {
+      const updated = await transaction.serviceJob.updateMany({
+        where: { id: input.serviceJobId, kind: "MAINTENANCE" },
+        data: { maintenanceKind: input.maintenanceKind },
+      });
+      if (updated.count !== 1) return false;
+      await transaction.serviceJobEvent.create({
+        data: {
+          serviceJobId: input.serviceJobId,
+          kind: "FIELDS_EDITED",
+          note: input.note,
+          actorUserId: input.actorUserId,
+        },
+      });
+      return true;
+    });
+  }
+
   async hasWorksheet(serviceJobId: string): Promise<boolean> {
     const darab = await this.database.worksheet.count({
       where: { serviceJobId },
