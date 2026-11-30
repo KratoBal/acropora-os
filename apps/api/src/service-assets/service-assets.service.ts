@@ -47,11 +47,6 @@ import {
 import { ASSET_EXPORT_MAX } from "@acropora/types";
 import { buildAssetListXlsx } from "./asset-list-xlsx.js";
 import { scanLabelOutcome } from "./scan-label-outcome.js";
-import type { MaintenanceDueQueryDto } from "./dto/maintenance-due.dto.js";
-import {
-  queryMaintenanceDue,
-  queryMaintenanceStart,
-} from "./asset-maintenance-due.queries.js";
 import {
   SERVICE_WORKSHEET_REFUSAL_MESSAGES,
   serviceWorksheetUploadRefusal,
