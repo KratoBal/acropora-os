@@ -10,7 +10,11 @@ import { Reflector } from "@nestjs/core";
 import type { AuthenticatedUser } from "@acropora/types";
 
 import type { AuthService } from "../auth.service.js";
-import { CSRF_COOKIE_NAME, SESSION_COOKIE_NAME } from "../cookie.util.js";
+import {
+  CSRF_COOKIE_NAME,
+  SESSION_COOKIE_NAME,
+  SESSION_EXPIRES_AT_HEADER,
+} from "../cookie.util.js";
 import { AuthGuard } from "./auth.guard.js";
 
 const testUser: AuthenticatedUser = {
@@ -123,6 +127,48 @@ describe("AuthGuard", () => {
     // (2026-09-24 08:37): a Bearer (mobil) utnak IS be kell allnia, nem
     // csak a sutis utnak.
     assert.ok(typedRequest.sessionExpiresAt);
+  });
+
+  it("a Bearer válasz fejlécben viszi a csúsztatott lejáratot, a sütis nem (35a48fd7)", async () => {
+    /*
+      MI PIROSÍT: ha a Bearer (telefon) ág nem írja a fejlécet (a telefon akkor csak hidegindításkor tudja meg a csúsztatott lejáratot, és
+      30 nap után eldobja az élő munkamenetet), vagy ha a fejléc más értéket visz, mint amit a feloldás adott; ha a sütis ág is írná (a
+      böngészőnek a süti `maxAge`-e szól, a fejléc ott fölösleges kitettség).
+    */
+    const headers: Record<string, string> = {};
+    const response = Object.assign(fakeResponse(), {
+      setHeader(name: string, value: string) {
+        headers[name] = value;
+      },
+    });
+    const guard = new AuthGuard(reflectorReturning(false), fakeAuthService());
+    const bearer = {
+      headers: { authorization: "Bearer valid-token" },
+      method: "GET",
+    } as unknown as {
+      headers: Record<string, string>;
+      sessionExpiresAt?: string;
+    };
+    await guard.canActivate(createContext(bearer, response));
+    assert.ok(bearer.sessionExpiresAt);
+    assert.equal(headers[SESSION_EXPIRES_AT_HEADER], bearer.sessionExpiresAt);
+
+    const sutis: Record<string, string> = {};
+    const response2 = Object.assign(fakeResponse(), {
+      setHeader(name: string, value: string) {
+        sutis[name] = value;
+      },
+    });
+    await guard.canActivate(
+      createContext(
+        {
+          headers: { cookie: `${SESSION_COOKIE_NAME}=valid-token` },
+          method: "GET",
+        },
+        response2,
+      ),
+    );
+    assert.deepEqual(sutis, {});
   });
 
   it("authenticates a GET request via the session cookie without requiring CSRF", async () => {
