@@ -48,6 +48,7 @@ import { ServiceOfflineNotice } from "@/components/service/service-offline-notic
 import { PilotDelegatedColleaguesCard } from "./pilot-delegated-colleagues-card";
 import { PilotLinkedWorksheetsCard } from "./pilot-linked-worksheets-card";
 import { ServiceJobPlacementEditor } from "../service-job-placement-editor";
+import { GeneralMaintenanceCard } from "../general-maintenance-card";
 import { MaintenanceKindControl } from "../maintenance-kind-control";
 import { ServiceJobFieldsEditor } from "../service-job-fields-editor";
 import { ServiceJobDelete } from "../service-job-delete";
@@ -1016,6 +1017,15 @@ export function PilotServiceJobDetailPage({
               ) : null}
             </div>
           </PilotCard>
+
+          {maintenance && job.maintenanceKind === "GENERAL" ? (
+            <GeneralMaintenanceCard
+              job={job}
+              token={token}
+              editable={canManage && !finished}
+              onChanged={setJob}
+            />
+          ) : null}
 
           <PilotCard>
             <PilotCardHeader title="Fényképek és fájlok" />

@@ -29,6 +29,11 @@ export interface ServiceJobSheetInput {
     subject: string;
     createdAt: Date;
   }[];
+  /**
+   * A SZERVIZBEN KELETKEZETT KÜLSŐ MUNKALAP (kártya e8d15fd8, acrobot 63925): a csomagba külön fájlként kerül (eredeti formában), a lap PDF-jén egy sorban fel van sorolva (fájlnév, feltöltés dátuma).
+   * Üres vagy hiányzó: nincs szakasz.
+   */
+  serviceWorksheets?: readonly { fileName: string; uploadedAt: Date }[];
   log: readonly { at: Date; text: string; authorName: string | null }[];
 }
 
@@ -91,6 +96,17 @@ export function serviceJobSheetSections(
               : ["Nincs kapcsolódó munkalap."],
           },
         ]),
+    ...(input.serviceWorksheets?.length
+      ? [
+          {
+            title: "Mellékelt szerviz munkalap",
+            lines: input.serviceWorksheets.map(
+              ({ fileName, uploadedAt }) =>
+                `Mellékelt: szerviz munkalap, ${fileName}, feltöltve: ${day.format(uploadedAt)}`,
+            ),
+          },
+        ]
+      : []),
     {
       title: "Delegáltak",
       lines: input.assignees.length

@@ -106,6 +106,7 @@ const documentTypeLabel: Record<AssetDocumentType, string> = {
   MANUAL: "Használati utasítás",
   OTHER: "Egyéb",
   PHOTO: "Fénykép",
+  SERVICE_WORKSHEET: "Szerviz munkalap",
 };
 
 type PendingConfirm =
@@ -491,6 +492,21 @@ export function PilotAssetDetailPage({ assetId }: { assetId: string }) {
                 title="A művelet nem sikerült"
                 description={error}
               />
+            </div>
+          ) : null}
+          {asset.atService ? (
+            <div className={`${PAGE_GUTTER_X} pt-4`}>
+              <Alert
+                variant="info"
+                title="Szervizben"
+                description={`Az eszközt az általános karbantartás miatt kiszerelték és szervizbe vitték (${new Intl.DateTimeFormat("hu-HU", { dateStyle: "medium" }).format(new Date(asset.atService.since))}), visszaszerelve még nincs. Karbantartási lap: ${asset.atService.jobNumber}.`}
+              />
+              <Link
+                href={`/szerviz/karbantartas/${asset.atService.serviceJobId}`}
+                className="mt-1 inline-block text-sm text-pilot-blue-700 hover:underline"
+              >
+                Ugrás a karbantartási lapra
+              </Link>
             </div>
           ) : null}
           {notice ? (

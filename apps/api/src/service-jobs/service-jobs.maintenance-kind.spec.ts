@@ -35,7 +35,9 @@ function serviceWith(
     | "commonWorksheetFacts"
     | "hasAcceptedSignature"
     | "setMaintenanceKind"
+    | "serviceWorksheetsOf"
   > = {
+    serviceWorksheetsOf: async () => [],
     commonWorksheetFacts: async () => new Map(),
     detail: async () => current,
     openerDisplayName: async () => "Cápasuli",
@@ -138,5 +140,133 @@ describe("a karbantartási lap fajtájának átállítása", () => {
       ),
     );
     assert.deepEqual(written, []);
+  });
+});
+
+/**
+ * AZ ÁLTALÁNOS KARBANTARTÁS LÉPÉSEI (kártya e8d15fd8, nautilus 63909). MI PIROSÍT: ha a lépés nem általános lapon is rögzül; ha a lezárt lapon rögzül; ha egy későbbi lépés nem tölti ki a korábbiakat;
+ * ha az újraküldés új naplósort ír; ha a rögzített lépés mellett a fajta elvehető (a CHECK 500-at adna); ha a partner-oldali kérő rögzíthet.
+ */
+function stepsServiceWith(
+  detailRow: ServiceJobDetailRow,
+  steps: Record<string, Date | null> = {},
+) {
+  const written: Array<{ data: Record<string, Date>; note: string }> = [];
+  const state = {
+    createdAt: new Date("2026-11-30T08:00:00.000Z"),
+    steps: {
+      REMOVED: null,
+      AT_SERVICE: null,
+      REINSTALLED: null,
+      COMMISSIONED: null,
+      ...steps,
+    },
+  };
+  const repository: Pick<
+    ServiceJobsRepository,
+    | "detail"
+    | "documentRemovals"
+    | "assignedUnitIds"
+    | "openerDisplayName"
+    | "commonWorksheetFacts"
+    | "maintenanceStepState"
+    | "setMaintenanceSteps"
+    | "serviceWorksheetsOf"
+    | "hasAcceptedSignature"
+  > = {
+    commonWorksheetFacts: async () => new Map(),
+    detail: async () => detailRow,
+    openerDisplayName: async () => "Cápasuli",
+    assignedUnitIds: async () => [],
+    documentRemovals: async () => [],
+    serviceWorksheetsOf: async () => [],
+    hasAcceptedSignature: async () => false,
+    maintenanceStepState: async () => state as never,
+    setMaintenanceSteps: async (input) => {
+      written.push({ data: input.data as never, note: input.note });
+      return true;
+    },
+  };
+  return {
+    service: new ServiceJobsService(repository as ServiceJobsRepository),
+    written,
+  };
+}
+
+const generalRow = (over: Partial<ServiceJobDetailRow> = {}) =>
+  row({
+    kind: "MAINTENANCE",
+    maintenanceKind: "GENERAL",
+    ...over,
+  } as never);
+
+describe("az általános karbantartás lépései", () => {
+  it("egy későbbi lépés kitölti a korábbiakat, és egyetlen naplósor nevezi meg mindet", async () => {
+    const { service, written } = stepsServiceWith(generalRow());
+    await service.recordMaintenanceStep(
+      "job-1",
+      { step: "REINSTALLED", at: "2026-11-30T09:30:00.000Z" },
+      BELSOS,
+    );
+    assert.equal(written.length, 1);
+    assert.deepEqual(Object.keys(written[0]!.data).sort(), [
+      "atServiceAt",
+      "reinstalledAt",
+      "removedAt",
+    ]);
+    assert.match(written[0]!.note, /kiszerelve, szervizben, visszaszerelve/);
+  });
+
+  it("az újraküldés nem ír semmit", async () => {
+    const { service, written } = stepsServiceWith(generalRow(), {
+      REMOVED: new Date("2026-11-30T09:00:00.000Z"),
+    });
+    await service.recordMaintenanceStep(
+      "job-1",
+      { step: "REMOVED", at: "2026-11-30T11:00:00.000Z" },
+      BELSOS,
+    );
+    assert.deepEqual(written, []);
+  });
+
+  it("megelőző lapon, hibajegyen és lezárt lapon nem rögzíthető", async () => {
+    for (const detailRow of [
+      maintenanceRow(),
+      row({ kind: "REPAIR" } as never),
+      generalRow({ status: "COMPLETED" }),
+    ]) {
+      const { service, written } = stepsServiceWith(detailRow);
+      await assert.rejects(
+        () =>
+          service.recordMaintenanceStep("job-1", { step: "REMOVED" }, BELSOS),
+        /általános fajtájú|lezárt/,
+      );
+      assert.deepEqual(written, []);
+    }
+  });
+
+  it("partner-oldali kérő nem rögzíthet lépést", async () => {
+    const { service, written } = stepsServiceWith(generalRow());
+    await assert.rejects(() =>
+      service.recordMaintenanceStep("job-1", { step: "REMOVED" }, PARTNER),
+    );
+    assert.deepEqual(written, []);
+  });
+
+  it("rögzített lépés mellett a fajta nem vehető el az általános lapról", async () => {
+    const { service } = stepsServiceWith(
+      generalRow({
+        removedAt: new Date("2026-11-30T09:00:00.000Z"),
+      } as never),
+    );
+    await assert.rejects(
+      () =>
+        service.setMaintenanceKind(
+          "job-1",
+          { maintenanceKind: "PREVENTIVE" },
+          BELSOS,
+        ),
+      /lépéseit már rögzítették/,
+    );
   });
 });

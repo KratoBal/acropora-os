@@ -562,6 +562,7 @@ export class ServiceAssetsController {
           user.id,
           user,
           input.caption,
+          input.serviceJobId,
         ),
       );
     }

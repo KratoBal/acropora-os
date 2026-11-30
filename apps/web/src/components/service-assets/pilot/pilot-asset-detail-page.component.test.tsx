@@ -336,6 +336,36 @@ describe("AssetDetailPage megerősítései", () => {
   A KARBANTARTÁS FAJTÁI AZ ESZKÖZ LAPJÁN (kártya c8f4ec0c): a bekapcsolt fajta gyakorisága, utolsó elvégzése és esedékessége látszik; a ki nem kapcsolt fajta nem. MI PIROSÍT: ha a
   sor eltűnik; ha a ki nem kapcsolt fajta is megjelenik; ha a még el nem végzett fajta nem mondja ki, hogy azonnal esedékes.
 */
+/*
+  A "SZERVIZBEN" JELZÉS (kártya e8d15fd8): az általános karbantartás miatt kiszerelt eszköz lapján látszik, a lapra mutató linkkel; enélkül a jelzés hiányzik.
+*/
+describe("AssetDetailPage szervizben jelzés", () => {
+  it("a szervizben lévő eszköz jelzést kap a karbantartási lap linkjével", async () => {
+    api.detail.mockResolvedValue({
+      ...asset,
+      atService: {
+        serviceJobId: "job-9",
+        jobNumber: "KT-2026-009",
+        since: "2026-11-30T10:00:00.000Z",
+      },
+    } as unknown as AssetDetail);
+    render(<AssetDetailPage assetId="asset-1" />);
+    expect(await screen.findByText("Szervizben")).toBeInTheDocument();
+    expect(screen.getByText(/KT-2026-009/)).toBeInTheDocument();
+    expect(
+      screen
+        .getByRole("link", { name: "Ugrás a karbantartási lapra" })
+        .getAttribute("href"),
+    ).toBe("/szerviz/karbantartas/job-9");
+  });
+
+  it("jelzés nélkül nincs Szervizben felirat", async () => {
+    render(<AssetDetailPage assetId="asset-1" />);
+    await screen.findByRole("heading", { level: 1 });
+    expect(screen.queryByText("Szervizben")).toBeNull();
+  });
+});
+
 describe("AssetDetailPage karbantartási fajták", () => {
   it("a bekapcsolt fajta gyakorisága és esedékessége látszik, a ki nem kapcsolt fajta nem", async () => {
     api.detail.mockResolvedValue({

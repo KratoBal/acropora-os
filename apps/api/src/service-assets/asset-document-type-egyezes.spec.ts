@@ -86,7 +86,14 @@ describe("a dokumentum-fajtak listaja mind a negy helyen ugyanaz", () => {
     szamold, ha SZOVEG; beegetheted, ha ALLITAS). Ha a valosag elmozdul, ez
     PIROSRA valt, es valaki megnezi -- pontosan ez a cel.
   */
-  const VART = ["INVOICE", "WARRANTY", "MANUAL", "OTHER", "PHOTO"];
+  const VART = [
+    "INVOICE",
+    "WARRANTY",
+    "MANUAL",
+    "OTHER",
+    "PHOTO",
+    "SERVICE_WORKSHEET",
+  ];
 
   /*
     EZ AZ ALLITAS A MASODIK VEDVONAL, NEM AZ ELSO -- ES EZT MERTEM, NEM HISZEM.
@@ -101,7 +108,7 @@ describe("a dokumentum-fajtak listaja mind a negy helyen ugyanaz", () => {
     tobbi harom ag szol. Ezert all itt, es ezert nem allitom rola, hogy a
     kalibracio igazolta.
   */
-  it("a séma enumja pontosan ez az öt érték", () => {
+  it("a séma enumja pontosan ez a hat érték", () => {
     assert.deepEqual(semaErtekek(), VART);
   });
 

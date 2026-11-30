@@ -47,6 +47,10 @@ import {
 import { ASSET_EXPORT_MAX } from "@acropora/types";
 import { buildAssetListXlsx } from "./asset-list-xlsx.js";
 import { scanLabelOutcome } from "./scan-label-outcome.js";
+import {
+  SERVICE_WORKSHEET_REFUSAL_MESSAGES,
+  serviceWorksheetUploadRefusal,
+} from "./service-worksheet-upload.js";
 import type { MaintenanceDueQueryDto } from "./dto/maintenance-due.dto.js";
 import {
   queryMaintenanceDue,
@@ -764,10 +768,28 @@ export class ServiceAssetsService {
     actorUserId: string,
     user: AuthenticatedUser,
     caption?: string | null,
+    serviceJobId?: string | null,
   ) {
     // A HIANY EGYFELE ALAKBAN ALL, es a szabaly KOZOS a harom gazdan.
     const felirat = normalizeDocumentCaption(caption);
     await this.detail(id, user);
+    /**
+     * A SZERVIZBEN KELETKEZETT KÜLSŐ MUNKALAP (kártya e8d15fd8): a szabály a `service-worksheet-upload.ts`-ben áll (belső irat, csak belső író, a laphoz kötve, az eszköz a laphoz tartozzon).
+     */
+    const refusal = serviceWorksheetUploadRefusal({
+      type,
+      serviceJobId,
+      internal: partnerScopeOf(user).kind === "internal",
+      assetOnJob: serviceJobId
+        ? await this.repository.assetOnMaintenanceJob(id, serviceJobId)
+        : false,
+    });
+    if (refusal === "NOT_INTERNAL")
+      throw new ForbiddenException(SERVICE_WORKSHEET_REFUSAL_MESSAGES[refusal]);
+    if (refusal)
+      throw new BadRequestException(
+        SERVICE_WORKSHEET_REFUSAL_MESSAGES[refusal],
+      );
     // A BEJELENTETT TÍPUS ÉS A TARTALOM EGYÜTT DÖNT, és ez a szabály nem
     // lazult azzal, hogy a kép is bekerült: mindkettőnek egyeznie kell.
     // A lista és a szándékosan kihagyott formátumok indoka a
@@ -815,6 +837,7 @@ export class ServiceAssetsService {
         caption: felirat,
         actorUserId,
         content: prepared.content,
+        serviceJobId: serviceJobId ?? null,
       });
 
     try {
@@ -826,6 +849,7 @@ export class ServiceAssetsService {
         actorUserId,
         content: null,
         storageKey: prepared.storageKey,
+        serviceJobId: serviceJobId ?? null,
       });
     } catch (error) {
       // A SOR NEM JOTT LETRE, TEHAT A FAJL SEM MARADHAT. Ha a takaritas is

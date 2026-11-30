@@ -699,6 +699,11 @@ export class AssignAssetAquariumDto {
 
 export class UploadAssetDocumentDto {
   /**
+   * A KARBANTARTÁSI LAP, AMELYIK MIATT A SZERVIZ MUNKALAP FELKERÜL (kártya e8d15fd8): csak `type=SERVICE_WORKSHEET` mellett adható meg és ott kötelező; az eszköz a laphoz tartozzon.
+   */
+  @IsString() @IsOptional() serviceJobId?: string;
+
+  /**
    * A FAJTA ELHAGYHATO, ES HA HIANYZIK, A FAJL DONTI EL.
    *
    * === KET DOLGOT OLD MEG EGYSZERRE, ES A MASODIK KULON LELET ===

@@ -4,7 +4,10 @@ import type {
   PartnerClosedReason,
 } from "./common-service-status.js";
 import type { WorksheetVersionStatus } from "./worksheet-management.js";
-import type { AssetMaintenanceKind } from "./asset-maintenance.js";
+import type {
+  AssetMaintenanceKind,
+  MaintenanceStepTimes,
+} from "./asset-maintenance.js";
 
 /**
  * A HIBAJEGY, AHOGY A FELÜLET LÁTJA.
@@ -65,6 +68,18 @@ export function isFinishedServiceJob(status: ServiceJobStatusValue): boolean {
 /** A négy állapot, amit a partner lát. A nyolc ennek a részletezése. */
 export type ServiceJobPartnerStatus =
   "NEW" | "IN_PROGRESS" | "COMPLETED" | "CLOSED";
+
+/** Egy külső szerviz-munkalap: az eszköz dokumentuma, a karbantartási laphoz kötve (kártya e8d15fd8). */
+export interface ServiceJobServiceWorksheet {
+  documentId: string;
+  assetId: string;
+  assetNumber: string;
+  assetName: string;
+  fileName: string;
+  contentType: string;
+  sizeBytes: number;
+  createdAt: string;
+}
 
 export interface ServiceJobListItem {
   reporterPersonName?: string | null;
@@ -453,6 +468,10 @@ export interface ServiceJobDetail {
   kind: ServiceJobKind;
   /** A karbantartás fajtája (kártya c8f4ec0c): csak karbantartási lapon, és csak ha megadták. */
   maintenanceKind?: AssetMaintenanceKind | null;
+  /** Az általános karbantartás lépései (kártya e8d15fd8): csak a GENERAL fajtájú lapon, egyébként `null`. */
+  maintenanceSteps?: MaintenanceStepTimes | null;
+  /** A szervizben keletkezett külső munkalapok az eszköz iratai közül, a lap szerint (kártya e8d15fd8). Belső nézet. */
+  serviceWorksheets?: ServiceJobServiceWorksheet[];
   title: string;
   description: string | null;
   status: ServiceJobStatusValue;

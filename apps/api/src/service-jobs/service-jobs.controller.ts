@@ -23,6 +23,7 @@ import {
   SetServiceJobAssigneesDto,
   SetServiceJobHiddenDto,
   SetServiceJobPartnerDto,
+  RecordMaintenanceStepDto,
   SetMaintenanceKindDto,
   SetServiceJobPlacementDto,
   UpdateServiceJobFieldsDto,
@@ -278,6 +279,17 @@ export class ServiceJobsController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.service.setMaintenanceKind(id, input, user);
+  }
+
+  /** Az általános karbantartás egy lépése (kártya e8d15fd8): kiszerelve, szervizben, visszaszerelve, beüzemelve. */
+  @Post(":id/maintenance-steps")
+  @RequirePermissions(PERMISSIONS.SERVICE_MANAGE)
+  recordMaintenanceStep(
+    @Param("id") id: string,
+    @Body() input: RecordMaintenanceStepDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.recordMaintenanceStep(id, input, user);
   }
 
   @Post(":id/placement")
