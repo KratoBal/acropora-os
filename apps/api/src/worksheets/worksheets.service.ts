@@ -21,6 +21,15 @@ import {
 } from "./worksheet-signing-code.js";
 import { verifyPassword } from "../users/password.util.js";
 import { requireInternalWriter } from "./worksheet-internal-write.js";
+import {
+  FINISH_NEEDS_DESCRIPTION,
+  finishDecision,
+  finishTime,
+  photoAsset,
+  redrawsIssuedSheet,
+  workStepTime,
+} from "./worksheet-maintenance-work.js";
+import { isPrismaUniqueConstraintViolation } from "../common/prisma-error.util.js";
 import { randomUUID } from "node:crypto";
 
 import {
@@ -58,11 +67,14 @@ import type {
   WorksheetAttachableListResponse,
   WorksheetCopyResult,
   WorksheetDetail,
+  WorksheetPhotoPhase,
   WorksheetVersionDiff,
 } from "@acropora/types";
 
 import type {
   AmendWorksheetDto,
+  FinishWorksheetWorkDto,
+  StartWorksheetWorkDto,
   CreateWorksheetDepartmentDto,
   CreateWorksheetDto,
   CreateWorksheetLineDto,
@@ -231,13 +243,42 @@ export class WorksheetsService {
     actorUserId: string,
     scope: PartnerScope,
     caption?: string | null,
+    /** A karbantartási fázis, az eszköz és a telefon idempotencia-kulcsa (593d8014); a régi hívóknál üres. */
+    maintenance: {
+      phase?: WorksheetPhotoPhase;
+      assetId?: string;
+      clientOperationId?: string;
+    } = {},
   ) {
+    // AZ ÚJRAKÜLDÉS ELŐBB: a sorból másodszor érkező kép a korábbi sort kapja vissza, nem egy másodikat (ugyanaz a minta, mint az üzemeltetési naplónál)
+    const clientOperationId = maintenance.clientOperationId?.trim() || null;
+    if (clientOperationId) {
+      const existing =
+        await this.repository.documentByClientOperationId(clientOperationId);
+      if (existing) return replayedDocument(existing, id, actorUserId);
+    }
+
     // A JOGOSULTSAG ITT DOL EL, nem a magban: a lap sajat hatokor-szabalya
     // vonatkozik ra, es azt egy kozos modul nem ismerheti.
     const lap = await this.repository.detail(id, scope);
     if (!lap) throw new NotFoundException("A munkalap nem található.");
     // A HIANY EGYFELE ALAKBAN ALL, es a szabaly KOZOS a harom gazdan.
     const felirat = normalizeDocumentCaption(caption);
+    if (maintenance.phase && type !== "PHOTO")
+      throw new BadRequestException("Fázis csak fényképhez adható meg.");
+    // az eszközlistát csak a karbantartási kép kérdezi: a régi feltöltés útja változatlan
+    const asset =
+      maintenance.phase || maintenance.assetId
+        ? photoAsset(
+            lap.assets.map((link) => link.assetId),
+            maintenance.assetId,
+            maintenance.phase,
+          )
+        : ({ ok: true, assetId: null } as const);
+    if (!asset.ok)
+      throw new BadRequestException(
+        "A választott eszköz nem szerepel ezen a munkalapon.",
+      );
 
     if (!this.documentStore)
       throw new ServiceUnavailableException(
@@ -265,34 +306,138 @@ export class WorksheetsService {
       throw error;
     }
 
-    if (prepared.placement === "database")
-      return this.repository.addDocument({
-        ...prepared.common,
-        worksheetId: id,
-        type,
-        caption: felirat,
-        actorUserId,
-        content: prepared.content,
-      });
-
+    const row = {
+      ...prepared.common,
+      worksheetId: id,
+      type,
+      caption: felirat,
+      actorUserId,
+      phase: maintenance.phase ?? null,
+      assetId: asset.assetId,
+      clientOperationId,
+    };
+    let created;
     try {
-      return await this.repository.addDocument({
-        ...prepared.common,
-        worksheetId: id,
-        type,
-        caption: felirat,
-        actorUserId,
-        content: null,
-        storageKey: prepared.storageKey,
-      });
+      created =
+        prepared.placement === "database"
+          ? await this.repository.addDocument({
+              ...row,
+              content: prepared.content,
+            })
+          : await this.repository.addDocument({
+              ...row,
+              content: null,
+              storageKey: prepared.storageKey,
+            });
     } catch (error) {
       // A SOR NEM JOTT LETRE, TEHAT A FAJL SEM MARADHAT.
-      await discardStoredDocument(
-        { owner: "worksheet", ownerId: id, documentId },
-        { store: this.documentStore },
-      );
+      if (prepared.placement !== "database")
+        await discardStoredDocument(
+          { owner: "worksheet", ownerId: id, documentId },
+          { store: this.documentStore },
+        );
+      // két párhuzamos újraküldés: a vesztes a nyertes sorát kapja
+      if (
+        clientOperationId &&
+        isPrismaUniqueConstraintViolation(error, "clientOperationId")
+      ) {
+        const winner =
+          await this.repository.documentByClientOperationId(clientOperationId);
+        if (winner) return replayedDocument(winner, id, actorUserId);
+      }
       throw error;
     }
+
+    // a verziót csak a karbantartási kép olvassa: a régi feltöltés útja változatlan
+    if (maintenance.phase) {
+      const version = currentVersionRow(lap);
+      if (redrawsIssuedSheet(maintenance.phase, version))
+        // az aláírásra már kiküldött példányt a partner láthatta: annak archív sora megmarad (barracuda 63914)
+        await this.redrawAfterLatePhoto(
+          id,
+          version.sentForSignatureAt !== null,
+        );
+    }
+    return created;
+  }
+
+  /**
+   * A KIADOTT PDF ÚJRARAJZOLÁSA EGY KÉSVE BEÉRKEZETT KARBANTARTÁSI KÉP UTÁN (acrobot 63878). A feltöltés ettől NEM bukik el: a kép a
+   * lapon van, és a hiba a naplóba kerül; a lap kézi újragenerálása (`POST :id/sheet/regenerate`) ugyanezt pótolja. Archív sor csak a már
+   * kiküldött lapnál marad (`archive`): a ki nem küldött példányt senki nem látta, az csak ugyanannak a munkának a hiányos változata.
+   */
+  private async redrawAfterLatePhoto(
+    id: string,
+    archive: boolean,
+  ): Promise<void> {
+    try {
+      const result = await this.repository.regenerateIssuedSheet(id, {
+        actorName: "rendszer (késve beérkezett karbantartási fotó)",
+        at: new Date()
+          .toLocaleString("sv-SE", { timeZone: "Europe/Budapest" })
+          .slice(0, 16),
+        archive,
+      });
+      if (!result.ok)
+        this.logger.warn(
+          `worksheet ${id}: the issued sheet was not redrawn after a late maintenance photo (${result.reason})`,
+        );
+    } catch (error) {
+      this.logger.error(
+        `worksheet ${id}: redrawing the issued sheet after a late maintenance photo failed`,
+        error instanceof Error ? error.stack : String(error),
+      );
+    }
+  }
+
+  /**
+   * A KARBANTARTÁS KEZDÉSE A HELYSZÍNEN (593d8014). Belsős lépés, mint az átadás. Az Előtte fényképet a telefon kéri meg (lásd `worksheet-maintenance-work.ts`).
+   * Egy sorból újraküldött kezdés nem írja felül az első időpontot: a már elkezdett lap változatlanul jön vissza.
+   */
+  async startWork(
+    id: string,
+    input: StartWorksheetWorkDto,
+    actor: AuthenticatedUser,
+    now: Date = new Date(),
+  ): Promise<WorksheetDetail> {
+    requireInternalWriter(actor, "A karbantartás kezdése");
+    const lap = await this.requireWorksheet(id, { kind: "internal" });
+    if (lap.workStartedAt) return this.detailAfterWrite(id);
+    // az Előtte fotót a telefon kéri, nem itt: a képek a sorból később is beérhetnek (`worksheet-maintenance-work.ts` fejléce)
+    await this.repository.setWorkStarted(id, {
+      at: workStepTime(input.at, now),
+      byUserId: actor.id,
+    });
+    return this.detailAfterWrite(id);
+  }
+
+  /**
+   * A KARBANTARTÁS BEFEJEZÉSE (593d8014): leírás kell, ami a verzió `description` mezőjébe megy (acrobot 63878); az Utána fényképet a telefon kéri meg.
+   * Ugyanúgy újraküldhető, mint a kezdés. A lezárás külön lépés marad: az osztja a számot, és térerőt kér.
+   */
+  async finishWork(
+    id: string,
+    input: FinishWorksheetWorkDto,
+    actor: AuthenticatedUser,
+    now: Date = new Date(),
+  ): Promise<WorksheetDetail> {
+    requireInternalWriter(actor, "A karbantartás befejezése");
+    const lap = await this.requireWorksheet(id, { kind: "internal" });
+    if (lap.workFinishedAt) return this.detailAfterWrite(id);
+    const decision = finishDecision({
+      requestedDescription: input.description,
+      version: toWorksheetDetail(lap).currentVersion,
+    });
+    if (!decision.ok) throw new ConflictException(FINISH_NEEDS_DESCRIPTION);
+    // ha a kezdés még nem ért be a sorból, a befejezés hozza (a telefon a kezdés idejét is küldi)
+    const startedAt = lap.workStartedAt ?? workStepTime(input.startedAt, now);
+    await this.repository.setWorkFinished(id, {
+      startedAt,
+      at: finishTime(input.at, startedAt, now),
+      byUserId: actor.id,
+      draftVersion: decision.draftVersion,
+    });
+    return this.detailAfterWrite(id);
   }
 
   /**
@@ -2142,4 +2287,23 @@ export class WorksheetsService {
       );
     }
   }
+}
+
+/**
+ * AZ ÚJRAKÜLDÖTT FELTÖLTÉS VÁLASZA: a korábbi sor. Ha a kulcs egy MÁSIK lapé vagy egy másik feltöltőé, az nem újraküldés, hanem ütközés
+ * (ugyanaz a szabály, mint az üzemeltetési napló képeinél).
+ */
+function replayedDocument<T>(
+  existing: { worksheetId: string; uploadedById: string | null; document: T },
+  worksheetId: string,
+  actorUserId: string,
+): T {
+  if (
+    existing.worksheetId !== worksheetId ||
+    existing.uploadedById !== actorUserId
+  )
+    throw new ConflictException(
+      "Ez a művelet-azonosító már egy másik feltöltésé.",
+    );
+  return existing.document;
 }

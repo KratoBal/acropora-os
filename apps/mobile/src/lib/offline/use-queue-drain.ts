@@ -9,9 +9,16 @@ import {
 import {
   addWorksheetLine,
   createWorksheet,
+  finishWorksheetWork,
+  startWorksheetWork,
   uploadWorksheetDocuments,
   type CreateWorksheetInput,
 } from "@/lib/api/worksheets";
+import {
+  isPhotoPhase,
+  maintenancePhotoClientKey,
+  readQueuedWorksheetStep,
+} from "@/lib/worksheets/maintenance-steps";
 import {
   createServiceJob,
   uploadServiceJobPhotos,
@@ -224,7 +231,21 @@ async function kepetKuld(row: SyncQueueRow): Promise<{
      */
     switch (row.entityType) {
       case "worksheet":
-        await uploadWorksheetDocuments(row.entityId, { files });
+        /**
+         * A KARBANTARTÁSI KÉP A FÁZISÁVAL ÉS AZ ESZKÖZÉVEL MEGY (593d8014), és a sor azonosítójából képzett kulccsal: ugyanazt a kulcsot
+         * vitte az online próbálkozás is, tehát egy időtúllépés után sorba tett kép a szerveren nem lesz második sor.
+         */
+        await uploadWorksheetDocuments(
+          row.entityId,
+          isPhotoPhase(payload.phase)
+            ? {
+                files,
+                phase: payload.phase,
+                ...(payload.assetId ? { assetId: payload.assetId } : {}),
+                clientOperationId: maintenancePhotoClientKey(row.id),
+              }
+            : { files },
+        );
         break;
       case "service-job":
         await uploadServiceJobPhotos(row.entityId, files);
@@ -330,6 +351,7 @@ async function modositastKuld(row: SyncQueueRow): Promise<{
   httpStatus: number | null;
   error: string | null;
 }> {
+  if (row.entityType === "worksheet") return lepestKuld(row);
   const payload = readQueuedAssetUpdate(row.payloadJson);
   if (payload === null) {
     /**
@@ -355,6 +377,39 @@ async function modositastKuld(row: SyncQueueRow): Promise<{
   }
   try {
     await updateAsset(row.entityId, payload.patch);
+    return { httpStatus: 200, error: null };
+  } catch (cause) {
+    return {
+      httpStatus: cause instanceof ApiError ? cause.status : null,
+      error: cause instanceof Error ? cause.message : String(cause),
+    };
+  }
+}
+
+/**
+ * A KARBANTARTÁS KEZDÉSE VAGY BEFEJEZÉSE A SORBÓL (593d8014). A munkalap egyetlen `update` sora ez; az értelmezhetetlen törzs 422 (ember kell
+ * hozzá), ugyanúgy, mint az eszköz-módosításnál.
+ */
+async function lepestKuld(row: SyncQueueRow): Promise<{
+  httpStatus: number | null;
+  error: string | null;
+}> {
+  const step = readQueuedWorksheetStep(row.payloadJson);
+  if (step === null || row.entityId === null)
+    return {
+      httpStatus: 422,
+      error:
+        "A karbantartási lépés sora értelmezhetetlen, ezért nem küldjük el.",
+    };
+  try {
+    if (step.step === "start")
+      await startWorksheetWork(row.entityId, { at: step.at });
+    else
+      await finishWorksheetWork(row.entityId, {
+        at: step.at,
+        ...(step.startedAt ? { startedAt: step.startedAt } : {}),
+        description: step.description ?? "",
+      });
     return { httpStatus: 200, error: null };
   } catch (cause) {
     return {

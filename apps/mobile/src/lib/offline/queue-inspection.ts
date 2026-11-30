@@ -7,6 +7,7 @@ import {
 } from "./queue-resend";
 import type { SyncEntityType, SyncOperation, SyncQueueRow } from "./sync-queue";
 import { readQueuedWorksheetLine } from "../worksheets/worksheet-line";
+import { readQueuedWorksheetStep } from "../worksheets/maintenance-steps";
 
 /**
  * MI ALL A SORBAN, EMBERI ALAKBAN -- ES MIT LEHET VELE KEZDENI.
@@ -211,6 +212,17 @@ export function describeQueueEntry(row: SyncQueueRow): {
       return { kind: "Fénykép", title: payload?.name ?? "ismeretlen kép" };
     }
     case "update": {
+      // a munkalap egyetlen `update` sora a karbantartás kezdése vagy befejezése (593d8014)
+      if (row.entityType === "worksheet") {
+        const step = readQueuedWorksheetStep(row.payloadJson);
+        return {
+          kind:
+            step?.step === "finish"
+              ? "Karbantartás befejezése"
+              : "Karbantartás kezdése",
+          title: step?.label.trim() ? step.label : "olvashatatlan lépés",
+        };
+      }
       /**
        * A MODOSITAS NEM FELVITEL, ES EZ NEM SZOHASZNALAT.
        *

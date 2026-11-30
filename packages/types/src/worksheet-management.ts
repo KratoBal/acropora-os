@@ -585,6 +585,14 @@ export interface WorksheetDetail {
   handedOverAt: string | null;
   handedOverByName: string | null;
   /**
+   * A KARBANTARTÁS KEZDETE ÉS BEFEJEZÉSE A HELYSZÍNEN, ÉS KI RÖGZÍTETTE (kártya 593d8014). `null`, amíg nem történt meg. A név külön ágon áll,
+   * mint az átadásnál: egy törölt kolléga nem viszi magával a tényt. Hiányzik a régi válaszból (OTA-kliens régebbi API-val).
+   */
+  workStartedAt?: string | null;
+  workStartedByName?: string | null;
+  workFinishedAt?: string | null;
+  workFinishedByName?: string | null;
+  /**
    * A HIBAJEGY, AMI MÖGÖTT EZ A LAP ÁLL. `null`, amíg nincs.
    *
    * NEM HIÁNY, HANEM AZ EGYIK RENDES ÚT: a lap keletkezhet hibajegy nélkül
@@ -924,6 +932,25 @@ export type WorksheetDocumentType =
   "PHOTO" | "OTHER" | "GENERATED_SHEET" | "SIGNED_SHEET";
 
 /**
+ * A KARBANTARTÁSI FOTÓ FÁZISA (kártya 593d8014; a cserélt alkatrész az általános karbantartásé, e8d15fd8). A sorrend a munka sorrendje: a
+ * web, a mobil és a PDF ebben a sorrendben csoportosít. A régi és a fázis nélküli fotónál a mező `null`.
+ */
+export const WORKSHEET_PHOTO_PHASES = [
+  "BEFORE",
+  "DURING",
+  "REPLACED_PARTS",
+  "AFTER",
+] as const;
+export type WorksheetPhotoPhase = (typeof WORKSHEET_PHOTO_PHASES)[number];
+
+export const worksheetPhotoPhaseLabel: Record<WorksheetPhotoPhase, string> = {
+  BEFORE: "Előtte",
+  DURING: "Közben",
+  REPLACED_PARTS: "Cserélt alkatrészek",
+  AFTER: "Utána",
+};
+
+/**
  * A RENDSZER ALTAL KIADOTT LAPOK -- szemben azzal, amit EMBER toltott fel.
  *
  * KET ERTEK, MERT KET PILLANAT VAN: a lezaraskori lap es az alairas utani,
@@ -1015,6 +1042,10 @@ export interface WorksheetDocumentSummary {
    * megkülönböztethetetlen lenne.
    */
   caption: string | null;
+  /** A karbantartási fázis; régi és fázis nélküli képnél `null`. Hiányzik a régi válaszból. */
+  phase?: WorksheetPhotoPhase | null;
+  /** Az eszköz (a lap eszközei közül), amelyről a kép készült; `null`, ha nincs kötve. Hiányzik a régi válaszból. */
+  assetId?: string | null;
   createdAt: string;
 }
 
