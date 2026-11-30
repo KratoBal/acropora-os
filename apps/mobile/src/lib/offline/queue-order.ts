@@ -82,6 +82,12 @@ export interface PhotoPayload {
    */
   phase?: string;
   assetId?: string;
+  /**
+   * AZ ESZKÖZ KÜLSŐ SZERVIZ-MUNKALAPJÁNÁL (e8d15fd8): a dokumentum fajtája (`SERVICE_WORKSHEET`) és a karbantartási lap, amelyhez tartozik.
+   * Más képnél nincs: ott a fajtát a szerver a bájtokból dönti el.
+   */
+  documentType?: string;
+  serviceJobId?: string;
 }
 
 /**

@@ -21,6 +21,8 @@ import type { ThemeTokens } from "@/lib/theme/tokens";
 import { DocumentImage } from "@/components/documents/DocumentImage";
 import { OfflineNoticeCard } from "@/components/offline/OfflineNoticeCard";
 import { SectionTitle } from "@/components/SectionTitle";
+import { GeneralMaintenanceSteps } from "@/components/service-jobs/GeneralMaintenanceSteps";
+import { showsGeneralMaintenance } from "@/lib/service-jobs/general-maintenance";
 import { BottomNav } from "@/components/home/BottomNav";
 import { serviceJobAssigneeLine } from "@/lib/service-jobs/list-card";
 import { timelineRows } from "@/lib/service-jobs/timeline-rows";
@@ -586,6 +588,13 @@ export default function ServiceJobDetailScreen() {
               <Text style={styles.actionText}>Kép a galériából</Text>
             </Pressable>
           </View>
+        ) : null}
+
+        {/* az általános karbantartás lépései (e8d15fd8): csak belső kezelőnek, GENERAL fajtájú karbantartási lapon, a mentett másolaton is */}
+        {capabilities?.serviceJobsManage &&
+        !partnerAlak(detail) &&
+        showsGeneralMaintenance(detail) ? (
+          <GeneralMaintenanceSteps job={detail} fromCache={masolatbol} />
         ) : null}
 
         <View style={styles.block}>

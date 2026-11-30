@@ -4,6 +4,7 @@ import {
   createAsset,
   updateAsset,
   uploadAssetDocuments,
+  uploadServiceWorksheet,
   type CreateAssetInput,
 } from "@/lib/api/assets";
 import {
@@ -14,6 +15,7 @@ import {
   uploadWorksheetDocuments,
   type CreateWorksheetInput,
 } from "@/lib/api/worksheets";
+import { readQueuedJobStep } from "@/lib/service-jobs/general-maintenance";
 import {
   isPhotoPhase,
   maintenancePhotoClientKey,
@@ -21,6 +23,7 @@ import {
 } from "@/lib/worksheets/maintenance-steps";
 import {
   createServiceJob,
+  recordMaintenanceStep,
   uploadServiceJobPhotos,
   type CreateServiceJobInput,
 } from "@/lib/api/service-jobs";
@@ -257,7 +260,16 @@ async function kepetKuld(row: SyncQueueRow): Promise<{
         // harombol: az offline sor a HELYSZINEN keszult kepeket viszi fel,
         // amikor ujra van halozat. Amig az `OTHER` ment vele, a partner epp
         // azokat a fenykepeket nem latta, amikert a fajta letezik.
-        await uploadAssetDocuments(row.entityId, { files });
+        // a külső szerviz-munkalap a saját, nevesített útján megy, a lapjával (e8d15fd8); minden más kép fajtáját a szerver dönti el
+        if (
+          payload.documentType === "SERVICE_WORKSHEET" &&
+          payload.serviceJobId
+        )
+          await uploadServiceWorksheet(row.entityId, {
+            files,
+            serviceJobId: payload.serviceJobId,
+          });
+        else await uploadAssetDocuments(row.entityId, { files });
         break;
       case "worksheet-line":
         /**
@@ -352,6 +364,7 @@ async function modositastKuld(row: SyncQueueRow): Promise<{
   error: string | null;
 }> {
   if (row.entityType === "worksheet") return lepestKuld(row);
+  if (row.entityType === "service-job") return lapLepestKuld(row);
   const payload = readQueuedAssetUpdate(row.payloadJson);
   if (payload === null) {
     /**
@@ -410,6 +423,32 @@ async function lepestKuld(row: SyncQueueRow): Promise<{
         ...(step.startedAt ? { startedAt: step.startedAt } : {}),
         description: step.description ?? "",
       });
+    return { httpStatus: 200, error: null };
+  } catch (cause) {
+    return {
+      httpStatus: cause instanceof ApiError ? cause.status : null,
+      error: cause instanceof Error ? cause.message : String(cause),
+    };
+  }
+}
+
+/**
+ * AZ ÁLTALÁNOS KARBANTARTÁS EGY LÉPÉSE A SORBÓL (e8d15fd8). A karbantartási lap egyetlen `update` sora ez; a szerver sorrendfüggetlen és az
+ * ismétlést no-opnak veszi (murena 63910), tehát egy újraküldés nem árt.
+ */
+async function lapLepestKuld(row: SyncQueueRow): Promise<{
+  httpStatus: number | null;
+  error: string | null;
+}> {
+  const step = readQueuedJobStep(row.payloadJson);
+  if (step === null || row.entityId === null)
+    return {
+      httpStatus: 422,
+      error:
+        "A karbantartási lépés sora értelmezhetetlen, ezért nem küldjük el.",
+    };
+  try {
+    await recordMaintenanceStep(row.entityId, { step: step.step, at: step.at });
     return { httpStatus: 200, error: null };
   } catch (cause) {
     return {
