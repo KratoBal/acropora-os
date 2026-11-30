@@ -389,6 +389,7 @@ export type {
   ServiceJobKind,
   ServiceJobListItem,
   ServiceJobListFacets,
+  ServiceJobServiceWorksheet,
   ServiceJobListResponse,
   ServiceJobListSortField,
   ServiceJobStatusCounts,

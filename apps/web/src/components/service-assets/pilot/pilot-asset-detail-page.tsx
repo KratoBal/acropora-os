@@ -494,6 +494,21 @@ export function PilotAssetDetailPage({ assetId }: { assetId: string }) {
               />
             </div>
           ) : null}
+          {asset.atService ? (
+            <div className={`${PAGE_GUTTER_X} pt-4`}>
+              <Alert
+                variant="info"
+                title="Szervizben"
+                description={`Az eszközt az általános karbantartás miatt kiszerelték és szervizbe vitték (${new Intl.DateTimeFormat("hu-HU", { dateStyle: "medium" }).format(new Date(asset.atService.since))}), visszaszerelve még nincs. Karbantartási lap: ${asset.atService.jobNumber}.`}
+              />
+              <Link
+                href={`/szerviz/karbantartas/${asset.atService.serviceJobId}`}
+                className="mt-1 inline-block text-sm text-pilot-blue-700 hover:underline"
+              >
+                Ugrás a karbantartási lapra
+              </Link>
+            </div>
+          ) : null}
           {notice ? (
             <div className={`${PAGE_GUTTER_X} pt-4`}>
               <Alert variant="info" title="Mentve" description={notice} />

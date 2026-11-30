@@ -4,6 +4,7 @@ import {
   IsArray,
   IsIn,
   IsInt,
+  IsISO8601,
   IsOptional,
   IsString,
   Matches,
@@ -287,6 +288,16 @@ export class UpdateServiceJobFieldsDto {
 /** A karbantartási lap fajtájának átállítása (kártya c8f4ec0c): az aláírás előtt megelőzőről általánosra (vagy vissza). */
 export class SetMaintenanceKindDto {
   @IsIn(["PREVENTIVE", "GENERAL"]) maintenanceKind!: "PREVENTIVE" | "GENERAL";
+}
+
+/**
+ * AZ ÁLTALÁNOS KARBANTARTÁS EGY LÉPÉSÉNEK RÖGZÍTÉSE (kártya e8d15fd8). Az `at` a telefon ideje (offline sorból órákkal később is beérhet, és a beérkezés ideje hamis lenne);
+ * a szerver a mostanira vágja, és a lap létrehozása előtti időt a létrehozásra emeli. Hiányában a szerver ideje.
+ */
+export class RecordMaintenanceStepDto {
+  @IsIn(["REMOVED", "AT_SERVICE", "REINSTALLED", "COMMISSIONED"])
+  step!: "REMOVED" | "AT_SERVICE" | "REINSTALLED" | "COMMISSIONED";
+  @IsISO8601({ strict: true }) @IsOptional() at?: string;
 }
 
 export class SetServiceJobPlacementDto {

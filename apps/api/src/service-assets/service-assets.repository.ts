@@ -951,12 +951,64 @@ export class ServiceAssetsRepository extends Repository {
       include: assetDetailInclude,
     });
     if (!row) return null;
-    return this.toDetail(
+    const detail = this.toDetail(
       row,
       await this.ancestors(row.parentAssetId),
       await this.unitPaths([row]),
       scope,
     );
+    // "SZERVIZBEN" (kártya e8d15fd8): belső jelzés, a partner nem kapja
+    if (scope.kind === "internal") {
+      const atService = await this.atService(id);
+      if (atService) return { ...detail, atService };
+    }
+    return detail;
+  }
+
+  /**
+   * AZ ESZKÖZ "SZERVIZBEN" JELZÉSE (kártya e8d15fd8): egy nyitott általános karbantartási lapon az eszközt már szervizbe vitték, visszaszerelve még nincs. SZÁRMAZTATOTT a lap lépéseiből,
+   * nem tárolt állapot, ezért a lap lezárása vagy a visszaszerelés magától megszünteti.
+   */
+  async atService(assetId: string): Promise<{
+    serviceJobId: string;
+    jobNumber: string;
+    since: string;
+  } | null> {
+    const link = await prisma.serviceJobAsset.findFirst({
+      where: {
+        assetId,
+        serviceJob: {
+          kind: "MAINTENANCE",
+          maintenanceKind: "GENERAL",
+          status: { notIn: ["COMPLETED", "CANCELLED"] },
+          atServiceAt: { not: null },
+          reinstalledAt: null,
+        },
+      },
+      select: {
+        serviceJob: {
+          select: { id: true, jobNumber: true, atServiceAt: true },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+    if (!link?.serviceJob.atServiceAt) return null;
+    return {
+      serviceJobId: link.serviceJob.id,
+      jobNumber: link.serviceJob.jobNumber,
+      since: link.serviceJob.atServiceAt.toISOString(),
+    };
+  }
+
+  /** Az eszköz a karbantartási laphoz tartozik-e (a szerviz munkalap csak a lap eszközéhez tölthető fel). */
+  async assetOnMaintenanceJob(
+    assetId: string,
+    serviceJobId: string,
+  ): Promise<boolean> {
+    const count = await prisma.serviceJobAsset.count({
+      where: { assetId, serviceJobId, serviceJob: { kind: "MAINTENANCE" } },
+    });
+    return count > 0;
   }
 
   /**
@@ -2410,6 +2462,8 @@ export class ServiceAssetsRepository extends Repository {
     thumbnail: Buffer | null;
     caption: string | null;
     actorUserId: string;
+    /** A szerviz munkalap karbantartási lapja (kártya e8d15fd8); egyéb fajtánál `null`. */
+    serviceJobId?: string | null;
   }): Promise<AssetDocumentSummary> {
     const id = input.id ?? randomUUID();
     const sha256 = input.sha256;
@@ -2427,6 +2481,7 @@ export class ServiceAssetsRepository extends Repository {
           storageKey: input.storageKey ?? null,
           thumbnail: input.thumbnail ? Uint8Array.from(input.thumbnail) : null,
           caption: input.caption,
+          serviceJobId: input.serviceJobId ?? null,
           uploadedById: input.actorUserId,
         },
       });

@@ -87,7 +87,6 @@ export function MaintenanceDuePage() {
   );
 
   useEffect(() => {
-    if (!token) return;
     const controller = new AbortController();
     const query = new URLSearchParams();
     if (kind) query.set("kind", kind);
@@ -131,7 +130,7 @@ export function MaintenanceDuePage() {
         }
       />
 
-      <PilotCard className="grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-4">
+      <PilotCard className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-2 lg:grid-cols-4">
         <PilotField
           label="Fajta"
           requirement="optional"

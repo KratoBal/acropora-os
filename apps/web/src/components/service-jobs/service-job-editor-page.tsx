@@ -256,7 +256,8 @@ export function ServiceJobEditorPage({
   );
 
   useEffect(() => {
-    if (!prefillAssetId || !token || prefillStage.current !== "start") return;
+    // NINCS TOKEN-FELTÉTEL: az éles belépés sütis, a munkamenetnek nincs olvasható tokenje (kártya 6f8e6f23)
+    if (!prefillAssetId || prefillStage.current !== "start") return;
     const controller = new AbortController();
     assetsApi
       .maintenanceStart(token, prefillAssetId, controller.signal)
