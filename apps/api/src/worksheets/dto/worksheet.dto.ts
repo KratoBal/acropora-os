@@ -22,7 +22,9 @@ import {
 
 import {
   WORKSHEET_LIST_SORT_FIELDS,
+  WORKSHEET_PHOTO_PHASES,
   type WorksheetListSortField,
+  type WorksheetPhotoPhase,
 } from "@acropora/types";
 import { optionalQueryBoolean } from "../../common/query-boolean.util.js";
 import { DOCUMENT_CAPTION_MAX_LENGTH } from "../../documents/document-caption.js";
@@ -590,6 +592,56 @@ export class UploadWorksheetDocumentDto {
   @MaxLength(DOCUMENT_CAPTION_MAX_LENGTH)
   @IsOptional()
   caption?: string;
+
+  /** A KARBANTARTÁSI FÁZIS (593d8014). Csak fényképen; a fázis nélküli feltöltés a régi, közös galériába megy. */
+  @IsIn(WORKSHEET_PHOTO_PHASES, {
+    message:
+      "A fénykép fázisa csak Előtte, Közben, Cserélt alkatrészek vagy Utána lehet.",
+  })
+  @IsOptional()
+  phase?: WorksheetPhotoPhase;
+
+  /** AZ ESZKÖZ, AMELYRŐL A KÉP KÉSZÜLT: a lap eszközei közül (a szolgáltatás ellenőrzi). Egy eszközös lapnál elhagyható, a szerver kitölti. */
+  @IsString()
+  @MaxLength(64)
+  @IsOptional()
+  assetId?: string;
+
+  /**
+   * A TELEFON MŰVELET-AZONOSÍTÓJA: a sorból újraküldött feltöltés ugyanazt a sort kapja vissza, nem egy másodikat. Ugyanaz a minta, mint a
+   * lap létrehozásánál. Kulccsal egy kérés EGY fájlt vihet (a kulcs egy sorhoz tartozik).
+   */
+  @Matches(/^[A-Za-z0-9_.:-]{8,128}$/, {
+    message:
+      "A művelet-azonosító 8-128 karakter lehet: betű, szám, kötőjel, aláhúzás, pont és kettőspont.",
+  })
+  @IsOptional()
+  clientOperationId?: string;
+}
+
+/**
+ * A KARBANTARTÁS KEZDÉSE A HELYSZÍNEN (593d8014). Az időpont a TELEFONÉ: a sorból később beérkező kezdés is a valódi időt viszi. Elhagyva a
+ * szerver ideje; a jövőbe mutató időt a szerver a mostanira vágja.
+ */
+export class StartWorksheetWorkDto {
+  @IsISO8601({}, { message: "A kezdés ideje érvénytelen." })
+  @IsOptional()
+  at?: string;
+}
+
+/**
+ * A KARBANTARTÁS BEFEJEZÉSE (593d8014). A leírás kötelező (acrobot 63878: a verzió leírás-mezőjébe megy): ha itt jön, a piszkozat verzió
+ * leírását írja; ha nem jön, a verzióban már meglévő leírás kell.
+ */
+export class FinishWorksheetWorkDto {
+  @IsISO8601({}, { message: "A befejezés ideje érvénytelen." })
+  @IsOptional()
+  at?: string;
+
+  @IsString()
+  @MaxLength(4000)
+  @IsOptional()
+  description?: string;
 }
 
 /**

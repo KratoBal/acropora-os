@@ -48,6 +48,8 @@ import {
   UpdateWorksheetDocumentCaptionDto,
   UploadWorksheetDocumentDto,
   SetWorksheetHandedOverDto,
+  StartWorksheetWorkDto,
+  FinishWorksheetWorkDto,
   SetWorksheetHiddenDto,
   WorksheetListQueryDto,
 } from "./dto/worksheet.dto.js";
@@ -434,6 +436,30 @@ export class WorksheetsController {
     return this.service.setHandedOver(id, input.handedOver, user);
   }
 
+  /**
+   * A KARBANTARTÁS KEZDÉSE ÉS BEFEJEZÉSE A HELYSZÍNEN (kártya 593d8014). `SERVICE_MANAGE`, mint az átadás; a belsős hatókört a szolgáltatás
+   * követeli meg. A kezdéshez Előtte, a befejezéshez Utána fénykép és leírás kell; mindkettő újraküldhető (a telefon sorából).
+   */
+  @Post(":id/start")
+  @RequirePermissions(PERMISSIONS.SERVICE_MANAGE)
+  startWork(
+    @Param("id") id: string,
+    @Body() input: StartWorksheetWorkDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.startWork(id, input, user);
+  }
+
+  @Post(":id/finish")
+  @RequirePermissions(PERMISSIONS.SERVICE_MANAGE)
+  finishWork(
+    @Param("id") id: string,
+    @Body() input: FinishWorksheetWorkDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.finishWork(id, input, user);
+  }
+
   @Post(":id/close")
   @RequirePermissions(PERMISSIONS.SERVICE_MANAGE)
   close(@Param("id") id: string, @CurrentUser() user: AuthenticatedUser) {
@@ -528,6 +554,11 @@ export class WorksheetsController {
     // EGYESEVEL, SORBAN, NEM PARHUZAMOSAN: a keret-ellenorzes a mar
     // felhasznalt helyet olvassa a tablabol, es parhuzamos irasoknal mindegyik
     // ugyanazt a regi osszeget latna.
+    // a telefon kulcsa EGY sort azonosít, tehát kulccsal egy fájl jöhet (593d8014)
+    if (input.clientOperationId && files.length > 1)
+      throw new BadRequestException(
+        "Művelet-azonosítóval egyszerre egy fájl tölthető fel.",
+      );
     const created = [];
     for (const file of files) {
       created.push(
@@ -538,6 +569,11 @@ export class WorksheetsController {
           user.id,
           partnerScopeOf(user),
           input.caption,
+          {
+            phase: input.phase,
+            assetId: input.assetId,
+            clientOperationId: input.clientOperationId,
+          },
         ),
       );
     }

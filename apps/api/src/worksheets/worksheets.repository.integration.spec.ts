@@ -2091,6 +2091,87 @@ describe(
      * elcsúszhat, és azt az esetet az EGYEDI INDEX vágja el. Mockkal ez a rés
      * láthatatlan marad.
      */
+    /*
+      A KARBANTARTÁS A TELEFONON (kártya 593d8014), ADATBÁZISON. MI PIROSÍT: ha egy újraküldött kezdés vagy befejezés felülírja az első
+      időpontot (a feltételes írás a `null`-ra); ha a befejezés leírása nem a piszkozat verzióba kerül; ha ugyanaz a telefon-kulcs két
+      fotósort hozhat létre, vagy a kulccsal visszakeresett sor nem hozza a fázist és az eszközt.
+    */
+    describe("karbantartás a telefonon", () => {
+      it("a kezdés és a befejezés csak az üres mezőt tölti ki, a leírás a piszkozatba megy", async () => {
+        const id = await createDraft(bioDepartmentId);
+        const elso = new Date("2026-11-30T20:05:00.000Z");
+        assert.equal(
+          await repository.setWorkStarted(id, {
+            at: elso,
+            byUserId: actorUserId,
+          }),
+          1,
+        );
+        assert.equal(
+          await repository.setWorkStarted(id, {
+            at: new Date("2026-11-30T21:00:00.000Z"),
+            byUserId: actorUserId,
+          }),
+          0,
+        );
+        const version = await prisma.worksheetVersion.findFirstOrThrow({
+          where: { worksheetId: id },
+          select: { id: true },
+        });
+        assert.equal(
+          await repository.setWorkFinished(id, {
+            at: new Date("2026-11-30T21:10:00.000Z"),
+            byUserId: actorUserId,
+            draftVersion: { id: version.id, description: "Szűrőcsere" },
+          }),
+          1,
+        );
+        const row = await prisma.worksheet.findUniqueOrThrow({
+          where: { id },
+          select: {
+            workStartedAt: true,
+            workFinishedAt: true,
+            versions: { select: { description: true } },
+          },
+        });
+        assert.equal(row.workStartedAt?.toISOString(), elso.toISOString());
+        assert.equal(
+          row.workFinishedAt?.toISOString(),
+          "2026-11-30T21:10:00.000Z",
+        );
+        assert.deepEqual(row.versions, [{ description: "Szűrőcsere" }]);
+      });
+
+      it("a telefon-kulcs egy fotósort enged, és visszakereshető a fázissal", async () => {
+        const id = await createDraft(bioDepartmentId);
+        const foto = (documentId: string) => ({
+          id: documentId,
+          worksheetId: id,
+          type: "PHOTO" as const,
+          fileName: "elotte.jpg",
+          contentType: "image/jpeg",
+          sizeBytes: 3,
+          sha256: "a".repeat(64),
+          content: Buffer.from([1, 2, 3]),
+          thumbnail: null,
+          caption: null,
+          actorUserId,
+          phase: "BEFORE" as const,
+          clientOperationId: `wsph-${id}`,
+        });
+        await repository.addDocument(foto(`doc-a-${id}`));
+        await assert.rejects(repository.addDocument(foto(`doc-b-${id}`)));
+        const talalat = await repository.documentByClientOperationId(
+          `wsph-${id}`,
+        );
+        assert.equal(talalat?.worksheetId, id);
+        assert.equal(talalat?.uploadedById, actorUserId);
+        assert.equal(talalat?.document.phase, "BEFORE");
+        assert.equal(await repository.phasePhotoCount(id, "BEFORE"), 1);
+        assert.equal(await repository.phasePhotoCount(id, "AFTER"), 0);
+      });
+    });
+
     describe("a kliens művelet-azonosítója", () => {
       const KULCS = "worksheet-create:WS-INT:2026-09-03T10:00:00.000Z";
       const MASIK = "worksheet-create:WS-INT:2026-09-03T10:05:00.000Z";

@@ -21,6 +21,7 @@ import type {
   CreateWorksheetDto,
   UpdateWorksheetDraftDto,
 } from "./dto/worksheet.dto.js";
+import { InMemoryDocumentStore } from "../service-assets/document-store/in-memory-document-store.js";
 import type { WorksheetsRepository } from "./worksheets.repository.js";
 import { WorksheetsService } from "./worksheets.service.js";
 import type {
@@ -134,6 +135,12 @@ function worksheetRow(
     handedOverBy: null,
     hiddenAt: null,
     hiddenById: null,
+    workStartedAt: null,
+    workStartedById: null,
+    workStartedBy: null,
+    workFinishedAt: null,
+    workFinishedById: null,
+    workFinishedBy: null,
     customerId: "customer-1",
     continuesWorksheetId: null,
     continues: null,
@@ -1266,5 +1273,271 @@ describe("WorksheetsService.setHandedOver", () => {
 
     assert.equal(detail.handedOverAt, "2026-09-21T10:00:00.000Z");
     assert.equal(detail.handedOverByName, null);
+  });
+});
+
+/*
+  A KARBANTARTÁS A TELEFONON, A SZOLGÁLTATÁS OLDALÁN (kártya 593d8014). MI PIROSÍT: ha a sorból újraküldött kép második sort hoz létre, vagy
+  egy másik lap kulcsa csendben átmegy; ha a fázisos kép egy eszközös lapon nem kötődik az eszközhöz, vagy idegen eszköz kerülhet rá; ha a
+  késve beérkező fázisos kép után a lezárt, nem aláírt lap PDF-je nem rajzolódik újra (vagy archív sort hagy), illetve ha az aláírt lap
+  automatikusan újrarajzolódik; ha a kezdés Előtte fotó nélkül átmegy, vagy egy újraküldött kezdés felülírja az első időpontot; ha a
+  befejezés a leírást nem a piszkozat verzióba írja; ha partner kezdhet.
+*/
+describe("WorksheetsService: karbantartás a telefonon", () => {
+  const KEP = {
+    originalname: "kep.jpg",
+    mimetype: "image/jpeg",
+    buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]),
+  } as unknown as Express.Multer.File;
+  const egyEszkozos = () =>
+    worksheetRow({
+      assets: [
+        {
+          id: "wa-1",
+          assetId: "asset-1",
+          createdAt: CREATED_AT,
+          asset: { assetNumber: "E-1", name: "Szűrő" },
+        },
+      ],
+    } as Partial<WorksheetDetailRow>);
+
+  function feltolto(
+    overrides: Partial<Record<keyof WorksheetsRepository, unknown>> = {},
+  ) {
+    const irasok: Record<string, unknown>[] = [];
+    const ujrarajzolasok: unknown[] = [];
+    const service = new WorksheetsService(
+      repository({
+        detail: async () => egyEszkozos(),
+        documentBytesInUse: async () => 0,
+        documentByClientOperationId: async () => null,
+        addDocument: async (input: Record<string, unknown>) => {
+          irasok.push(input);
+          return { id: "doc-1" };
+        },
+        regenerateIssuedSheet: async (_id: string, input: unknown) => {
+          ujrarajzolasok.push(input);
+          return { ok: true, changed: true };
+        },
+        ...overrides,
+      }),
+      undefined,
+      new InMemoryDocumentStore(),
+    );
+    return { service, irasok, ujrarajzolasok };
+  }
+
+  it("a fázisos kép egy eszközös lapon az eszközhöz kötődik, a kulccsal együtt", async () => {
+    const { service, irasok } = feltolto();
+    await service.addDocument(
+      "worksheet-1",
+      "PHOTO",
+      KEP,
+      "user-1",
+      { kind: "internal" },
+      null,
+      { phase: "BEFORE", clientOperationId: "wsph-0001-abcd" },
+    );
+    assert.equal(irasok.length, 1);
+    assert.equal(irasok[0]!.phase, "BEFORE");
+    assert.equal(irasok[0]!.assetId, "asset-1");
+    assert.equal(irasok[0]!.clientOperationId, "wsph-0001-abcd");
+  });
+
+  it("idegen eszközre 400, és nem ír", async () => {
+    const { service, irasok } = feltolto();
+    await assert.rejects(
+      service.addDocument(
+        "worksheet-1",
+        "PHOTO",
+        KEP,
+        "user-1",
+        { kind: "internal" },
+        null,
+        { phase: "AFTER", assetId: "asset-9" },
+      ),
+      BadRequestException,
+    );
+    assert.equal(irasok.length, 0);
+  });
+
+  it("az újraküldött kép a korábbi sort kapja; más lap kulcsára 409", async () => {
+    const korabbi = { id: "doc-0", phase: "AFTER" };
+    const { service, irasok } = feltolto({
+      documentByClientOperationId: async () => ({
+        worksheetId: "worksheet-1",
+        uploadedById: "user-1",
+        document: korabbi,
+      }),
+    });
+    const valasz = await service.addDocument(
+      "worksheet-1",
+      "PHOTO",
+      KEP,
+      "user-1",
+      { kind: "internal" },
+      null,
+      { phase: "AFTER", clientOperationId: "wsph-0001-abcd" },
+    );
+    assert.equal(valasz, korabbi);
+    assert.equal(irasok.length, 0);
+    await assert.rejects(
+      service.addDocument(
+        "worksheet-2",
+        "PHOTO",
+        KEP,
+        "user-1",
+        { kind: "internal" },
+        null,
+        { phase: "AFTER", clientOperationId: "wsph-0001-abcd" },
+      ),
+      ConflictException,
+    );
+  });
+
+  it("lezárt, nem aláírt lapon a késői fázisos kép újrarajzolja a PDF-et, archív sor nélkül; aláírtnál nem", async () => {
+    const lezart = (status: "AWAITING_SIGNATURE" | "SIGNED") =>
+      worksheetRow({
+        ...egyEszkozos(),
+        versions: [
+          versionRow({
+            status,
+            closedAt: new Date("2026-11-30T21:40:00.000Z"),
+          }),
+        ],
+      });
+    const varo = feltolto({ detail: async () => lezart("AWAITING_SIGNATURE") });
+    await varo.service.addDocument(
+      "worksheet-1",
+      "PHOTO",
+      KEP,
+      "user-1",
+      { kind: "internal" },
+      null,
+      { phase: "AFTER" },
+    );
+    assert.equal(varo.ujrarajzolasok.length, 1);
+    assert.equal(
+      (varo.ujrarajzolasok[0] as { archive?: boolean }).archive,
+      false,
+    );
+
+    const alairt = feltolto({ detail: async () => lezart("SIGNED") });
+    await alairt.service.addDocument(
+      "worksheet-1",
+      "PHOTO",
+      KEP,
+      "user-1",
+      { kind: "internal" },
+      null,
+      { phase: "AFTER" },
+    );
+    assert.equal(alairt.ujrarajzolasok.length, 0);
+
+    const fazisNelkul = feltolto({
+      detail: async () => lezart("AWAITING_SIGNATURE"),
+    });
+    await fazisNelkul.service.addDocument(
+      "worksheet-1",
+      "PHOTO",
+      KEP,
+      "user-1",
+      { kind: "internal" },
+    );
+    assert.equal(fazisNelkul.ujrarajzolasok.length, 0);
+  });
+
+  it("a kezdés Előtte fotó nélkül 409; fotóval a telefon idejét írja; újraküldve nem ír újra", async () => {
+    const kezdesek: { at: Date; byUserId: string }[] = [];
+    const elotte = { count: 0 };
+    let lap = worksheetRow();
+    const service = new WorksheetsService(
+      repository({
+        detail: async () => lap,
+        phasePhotoCount: async (_id: string, phase: string) =>
+          phase === "BEFORE" ? elotte.count : 0,
+        setWorkStarted: async (
+          _id: string,
+          input: { at: Date; byUserId: string },
+        ) => {
+          kezdesek.push(input);
+          return 1;
+        },
+      }),
+    );
+    const most = new Date("2026-11-30T22:00:00.000Z");
+    await assert.rejects(
+      service.startWork("worksheet-1", {}, BELSOS_KERO, most),
+      (error: unknown) =>
+        error instanceof ConflictException && /Előtte/.test(error.message),
+    );
+    elotte.count = 1;
+    await service.startWork(
+      "worksheet-1",
+      { at: "2026-11-30T20:05:00.000Z" },
+      BELSOS_KERO,
+      most,
+    );
+    assert.deepEqual(kezdesek, [
+      { at: new Date("2026-11-30T20:05:00.000Z"), byUserId: "user-1" },
+    ]);
+    lap = worksheetRow({ workStartedAt: new Date("2026-11-30T20:05:00.000Z") });
+    await service.startWork("worksheet-1", {}, BELSOS_KERO, most);
+    assert.equal(kezdesek.length, 1);
+  });
+
+  it("partner nem kezdhet karbantartást", async () => {
+    const service = new WorksheetsService(repository());
+    await assert.rejects(
+      service.startWork("worksheet-1", {}, {
+        id: "user-9",
+        customerId: "customer-1",
+        supplierId: null,
+      } as never),
+    );
+  });
+
+  it("a befejezés a leírást a piszkozat verzióba írja, Utána fotó kell hozzá", async () => {
+    const befejezesek: unknown[] = [];
+    const utana = { count: 0 };
+    const service = new WorksheetsService(
+      repository({
+        detail: async () =>
+          worksheetRow({
+            workStartedAt: new Date("2026-11-30T20:05:00.000Z"),
+          }),
+        phasePhotoCount: async (_id: string, phase: string) =>
+          phase === "AFTER" ? utana.count : 0,
+        setWorkFinished: async (_id: string, input: unknown) => {
+          befejezesek.push(input);
+          return 1;
+        },
+      }),
+    );
+    const most = new Date("2026-11-30T22:00:00.000Z");
+    await assert.rejects(
+      service.finishWork(
+        "worksheet-1",
+        { description: "Szűrőcsere" },
+        BELSOS_KERO,
+        most,
+      ),
+      (error: unknown) =>
+        error instanceof ConflictException && /Utána/.test(error.message),
+    );
+    utana.count = 2;
+    await service.finishWork(
+      "worksheet-1",
+      { description: "  Szűrőcsere  ", at: "2026-11-30T21:10:00.000Z" },
+      BELSOS_KERO,
+      most,
+    );
+    assert.deepEqual(befejezesek, [
+      {
+        at: new Date("2026-11-30T21:10:00.000Z"),
+        byUserId: "user-1",
+        draftVersion: { id: "version-1", description: "Szűrőcsere" },
+      },
+    ]);
   });
 });
