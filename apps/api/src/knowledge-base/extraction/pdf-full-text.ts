@@ -6,6 +6,7 @@ import { BlockList, isIP, type LookupFunction } from "node:net";
 import { Readable } from "node:stream";
 
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { PDFJS_VERBOSITY_ERRORS_ONLY } from "../../documents/pdf/pdfjs-verbosity.js";
 
 import {
   ALLOW_ALL,
@@ -570,6 +571,7 @@ export async function pdfSections(bytes: Uint8Array): Promise<PdfSections> {
     data: new Uint8Array(bytes),
     useWorkerFetch: false,
     useSystemFonts: true,
+    verbosity: PDFJS_VERBOSITY_ERRORS_ONLY,
   });
   const sections: TextSection[] = [];
   const afterReferences: TextSection[] = [];

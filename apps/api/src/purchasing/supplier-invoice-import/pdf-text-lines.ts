@@ -1,4 +1,5 @@
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { PDFJS_VERBOSITY_ERRORS_ONLY } from "../../documents/pdf/pdfjs-verbosity.js";
 
 import { SupplierInvoiceImportError } from "./supplier-invoice-import.error.js";
 
@@ -29,6 +30,7 @@ export async function pdfTextLines(bytes: Uint8Array): Promise<string[]> {
     data: new Uint8Array(bytes),
     useWorkerFetch: false,
     useSystemFonts: true,
+    verbosity: PDFJS_VERBOSITY_ERRORS_ONLY,
   });
   const lines: string[] = [];
   try {
