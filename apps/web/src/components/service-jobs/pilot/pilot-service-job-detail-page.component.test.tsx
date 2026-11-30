@@ -800,6 +800,45 @@ describe("PilotServiceJobDetailPage -- redesign", () => {
     expect(screen.queryByText("Új munkalap")).not.toBeInTheDocument();
   });
 
+  /*
+    AZ ÁLTALÁNOS KARBANTARTÁS LÉPÉSEI AZ "AMI TÖRTÉNT" IDŐVONALON (kártya e8d15fd8, acrobot 63965). MI PIROSÍT: ha a lépés-bejegyzésnek nincs sora; ha a felirat nem a lépés neve.
+  */
+  it("shows the recorded general-maintenance steps on the timeline", async () => {
+    api.detail.mockResolvedValue(
+      detail({
+        kind: "MAINTENANCE",
+        maintenanceKind: "GENERAL",
+        maintenanceSteps: {
+          removedAt: "2026-09-10T08:00:00.000Z",
+          atServiceAt: "2026-09-10T09:00:00.000Z",
+          reinstalledAt: null,
+          commissionedAt: null,
+        },
+        timeline: [
+          {
+            kind: "step",
+            at: "2026-09-10T09:00:00.000Z",
+            sortKey: "1",
+            step: "AT_SERVICE",
+          },
+          {
+            kind: "step",
+            at: "2026-09-10T08:00:00.000Z",
+            sortKey: "0",
+            step: "REMOVED",
+          },
+        ],
+      }),
+    );
+    render(<PilotServiceJobDetailPage jobId="job-1" />);
+    expect(
+      await screen.findByText("Az általános karbantartás lépése: szervizben"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Az általános karbantartás lépése: kiszerelve"),
+    ).toBeInTheDocument();
+  });
+
   it("shows each linked sheet with its state and hours", async () => {
     api.detail.mockResolvedValue(detail({ timeline: [sheet] }));
     render(<PilotServiceJobDetailPage jobId="job-1" />);

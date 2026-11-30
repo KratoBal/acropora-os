@@ -168,7 +168,8 @@ export function GeneralMaintenanceCard({
           </p>
           <p className="text-xs text-pilot-grey-500">
             A szervizben keletkezett külső munkalap az eszköz irata, ehhez a
-            laphoz kötve. A partner nem látja.
+            laphoz kötve. Az eszköz adatlapján a partner nem látja, az aláírásra
+            küldött dokumentumcsomagba bekerül.
           </p>
           {worksheets.length === 0 ? (
             <p className="text-sm text-pilot-grey-500">
