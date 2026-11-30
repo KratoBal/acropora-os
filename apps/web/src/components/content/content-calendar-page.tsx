@@ -470,7 +470,7 @@ export function ContentCalendarPage() {
       ) : feed ? (
         <>
           {feed.withoutDay.purchaseOrders > 0 ? (
-            <p className="text-sm text-dusk-600">
+            <p className="text-sm text-dusk-700">
               {feed.withoutDay.purchaseOrders} nyitott beszerzési rendelésnek
               nincs várt napja, ezért a naptáron nem látszik.
             </p>
@@ -480,7 +480,7 @@ export function ContentCalendarPage() {
               className="space-y-2 rounded-lg border border-dusk-200 bg-dusk-50 p-3"
               data-testid="calendar-throughout"
             >
-              <p className="text-xs font-medium text-dusk-600">
+              <p className="text-xs font-medium text-dusk-700">
                 {view === "het" ? "Az egész héten" : "Az egész időszakban"}
               </p>
               {throughout.map((entry) => (
@@ -525,7 +525,7 @@ export function ContentCalendarPage() {
                 className="hidden overflow-hidden md:block"
                 data-testid="calendar-grid"
               >
-                <div className="grid grid-cols-7 border-b border-dusk-200 bg-dusk-50 text-xs font-medium text-dusk-600">
+                <div className="grid grid-cols-7 border-b border-dusk-200 bg-dusk-50 text-xs font-medium text-dusk-700">
                   {WEEKDAYS.map((name) => (
                     <div key={name} className="px-2 py-1.5">
                       {name}
@@ -619,7 +619,7 @@ function CalendarEntryRow(props: EntryProps) {
         <Badge variant={KIND[entry.kind].tone}>{kindLabel(entry)}</Badge>
         <EntryTitle {...props} />
       </div>
-      <p className="mt-1 text-xs text-dusk-600">
+      <p className="mt-1 text-xs text-dusk-700">
         {describe(entry, queriedAt).join(" · ")}
       </p>
     </div>
@@ -645,7 +645,7 @@ function CalendarEntryChip(props: EntryProps & { full: boolean }) {
         <EntryTitle {...props} />
       </div>
       {full ? (
-        <div className="mt-0.5 text-[11px] text-dusk-600">
+        <div className="mt-0.5 text-[11px] text-dusk-700">
           {[kindLabel(entry), ...extra].join(" · ")}
         </div>
       ) : null}

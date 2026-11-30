@@ -125,7 +125,7 @@ export function ReefClubLinksList({
       ) : null}
 
       {links.state === "ready" && links.links.length === 0 ? (
-        <p className="text-sm text-dusk-600">
+        <p className="text-sm text-dusk-700">
           A vevőhöz még nem kapcsolódik ReefClub-fiók.
         </p>
       ) : null}
@@ -150,13 +150,13 @@ export function ReefClubLinksList({
                   {link.status === "ACTIVE" ? "aktív" : "megszűnt"}
                 </span>
               </p>
-              <p className="text-dusk-600">
+              <p className="text-dusk-700">
                 Összekötve: {formatMoment(link.createdAt)}
                 {link.status === "ENDED" && link.endedAt
                   ? `, ${endedByText(link)}: ${formatMoment(link.endedAt)}`
                   : ""}
               </p>
-              <p className="text-dusk-600">{noticeText(link)}</p>
+              <p className="text-dusk-700">{noticeText(link)}</p>
 
               {link.status === "ACTIVE" ? (
                 <div className="mt-2">

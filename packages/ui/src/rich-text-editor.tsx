@@ -864,7 +864,7 @@ function LinkSzerkeszto(props: {
       <button
         type="button"
         onClick={onClose}
-        className="rounded-md px-2 py-1 text-xs text-dusk-600 hover:bg-dusk-100"
+        className="rounded-md px-2 py-1 text-xs text-dusk-700 hover:bg-dusk-100"
       >
         Mégse
       </button>
@@ -1070,7 +1070,7 @@ function CtaPanel(props: {
       <button
         type="button"
         onClick={onClose}
-        className="rounded-md px-2 py-1 text-xs text-dusk-600 hover:bg-dusk-100"
+        className="rounded-md px-2 py-1 text-xs text-dusk-700 hover:bg-dusk-100"
       >
         Mégse
       </button>
@@ -1144,7 +1144,7 @@ function TablaPanel(props: { editor: Editor; onClose: () => void }) {
       <button
         type="button"
         onClick={onClose}
-        className="rounded-md px-2 py-1 text-xs text-dusk-600 hover:bg-dusk-100"
+        className="rounded-md px-2 py-1 text-xs text-dusk-700 hover:bg-dusk-100"
       >
         Bezárás
       </button>

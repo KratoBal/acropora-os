@@ -313,18 +313,18 @@
  * oldalakba ágyazott előfordulásokat éri, ugyanezek a komponensek bármely
  * MÁSIK (nem pilot) oldalon változatlanok maradnak, mert ott sosem áll
  * `[data-theme="dark"]` ős.
+ *
+ * 2026-11-30 (acrobot, Balázs "3 rád bízom", kártya 8d07432d): a szöveg-árnyalat HÁROM fokozat,
+ * `text-dusk-500` (másodlagos), `700` (törzs), `900` (kiemelt); a 400 az 500-ra, a 600 a 700-ra, a 800
+ * és a 950 a 900-ra ment. A fenti szöveg a korábbi állapotot írja le (a `Pagination` 600-asa, a
+ * `FormField` 800-asa): azok mostantól 700 és 900, ezért a `600` és `800` szabály megszűnt, mert egyetlen
+ * osztály sem hordozza őket; a 900, 700 és 500 maradt.
  */
 [data-theme="dark"] .text-dusk-900 {
   color: var(--color-pilot-grey-900);
 }
-[data-theme="dark"] .text-dusk-800 {
-  color: var(--color-pilot-grey-800);
-}
 [data-theme="dark"] .text-dusk-700 {
   color: var(--color-pilot-grey-700);
-}
-[data-theme="dark"] .text-dusk-600 {
-  color: var(--color-pilot-grey-600);
 }
 [data-theme="dark"] .text-dusk-500 {
   color: var(--color-pilot-grey-500);

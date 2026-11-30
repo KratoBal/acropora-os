@@ -246,7 +246,7 @@ export function NavConnectionSettingsPage() {
       {view ? (
         <Card>
           <CardHeader>
-            <p className="text-sm font-semibold text-dusk-800">Állapot</p>
+            <p className="text-sm font-semibold text-dusk-900">Állapot</p>
             <Badge variant={view.configured ? "success" : "neutral"}>
               {view.configured ? "Beállítva" : "Nincs beállítva"}
             </Badge>
@@ -319,7 +319,7 @@ export function NavConnectionSettingsPage() {
       <Card>
         <CardHeader>
           <div>
-            <p className="text-sm font-semibold text-dusk-800">
+            <p className="text-sm font-semibold text-dusk-900">
               Technikai felhasználó és szoftveradatok
             </p>
             <p className="mt-1 text-xs text-dusk-500">

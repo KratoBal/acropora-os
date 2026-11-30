@@ -156,7 +156,7 @@ export function countLineColumns({
       id: "product",
       header: "Termék",
       cell: (line) => (
-        <span className="text-sm text-dusk-600">{line.productName}</span>
+        <span className="text-sm text-dusk-700">{line.productName}</span>
       ),
     },
     {
@@ -194,7 +194,7 @@ export function countLineColumns({
               }}
             />
             {savingLineId === line.id ? (
-              <span className="text-[11px] text-dusk-400">Mentés…</span>
+              <span className="text-[11px] text-dusk-500">Mentés…</span>
             ) : null}
           </div>
         );
@@ -218,7 +218,7 @@ export function countLineColumns({
                 ? "text-emerald-600"
                 : value < 0
                   ? "text-rose-600"
-                  : "text-dusk-400"
+                  : "text-dusk-500"
             }`}
           >
             {label}
@@ -469,19 +469,19 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
             <div className="space-y-4 p-5">
               <dl className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-3">
                 <div>
-                  <dt className="text-dusk-400">Indította</dt>
+                  <dt className="text-dusk-500">Indította</dt>
                   <dd className="mt-1 text-dusk-700">
                     {detail.startedByName ?? "—"}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-dusk-400">Létrehozva</dt>
+                  <dt className="text-dusk-500">Létrehozva</dt>
                   <dd className="mt-1 text-dusk-700">
                     {new Date(detail.createdAt).toLocaleString("hu-HU")}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-dusk-400">Feltöltve</dt>
+                  <dt className="text-dusk-500">Feltöltve</dt>
                   <dd className="mt-1 text-dusk-700">
                     {detail.uploadedAt
                       ? new Date(detail.uploadedAt).toLocaleString("hu-HU")
@@ -492,8 +492,8 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
 
               {detail.status !== "CORRECTED" && canManage ? (
                 <div className="flex flex-col gap-3 rounded-lg border border-dusk-200 bg-dusk-50 p-4 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="space-y-1 text-xs text-dusk-600">
-                    <p className="font-semibold text-dusk-800">
+                  <div className="space-y-1 text-xs text-dusk-700">
+                    <p className="font-semibold text-dusk-900">
                       1. Töltsd le az Excel sablont, majd írd be a leltározott
                       mennyiségeket.
                     </p>

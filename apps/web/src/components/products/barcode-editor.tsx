@@ -76,9 +76,9 @@ export function BarcodeEditor({
   return (
     <div className="mt-4 border-t border-dusk-100 pt-4">
       <div className="flex items-center justify-between">
-        <h4 className="text-xs font-semibold text-dusk-800">Vonalkódok</h4>
+        <h4 className="text-xs font-semibold text-dusk-900">Vonalkódok</h4>
         {barcodes.length === 0 ? (
-          <span className="text-xs text-dusk-400">Nincs rögzítve</span>
+          <span className="text-xs text-dusk-500">Nincs rögzítve</span>
         ) : null}
       </div>
 

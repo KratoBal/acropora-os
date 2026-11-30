@@ -318,7 +318,7 @@ export function BrandListPage() {
       */}
       {canRunCatalogActions ? (
         <details className="rounded-xl border border-pilot-grey-200 bg-white">
-          <summary className="cursor-pointer select-none px-4 py-3 text-sm font-semibold text-dusk-800">
+          <summary className="cursor-pointer select-none px-4 py-3 text-sm font-semibold text-dusk-900">
             Karbantartó műveletek (katalógus)
           </summary>
           <div className="p-2">

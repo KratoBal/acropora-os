@@ -195,11 +195,11 @@ export function ContentCalendarTemplatePage() {
                         className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-sm"
                       >
                         <span
-                          className={`font-medium ${rule.active ? "text-dusk-900" : "text-dusk-400 line-through"}`}
+                          className={`font-medium ${rule.active ? "text-dusk-900" : "text-dusk-500 line-through"}`}
                         >
                           {rule.label}
                         </span>
-                        <span className="text-dusk-600">
+                        <span className="text-dusk-700">
                           {CHANNEL_LABELS[rule.channel]} ·{" "}
                           {templateTimingLabel(rule)}
                         </span>
@@ -392,7 +392,7 @@ function TemplateRuleForm({
         />
         Bekapcsolva (nyit tartalom-helyet)
       </label>
-      <p className="text-xs text-dusk-600">
+      <p className="text-xs text-dusk-700">
         {templateTimingLabel({
           anchor: oneDay ? "START" : anchor,
           offsetDays: validDays ? offsetDays : 0,
@@ -490,7 +490,7 @@ function NewsletterSetting({
           description={error}
         />
       ) : null}
-      <p className="text-sm text-dusk-600">
+      <p className="text-sm text-dusk-700">
         {settings === null
           ? "Betöltés…"
           : settings.newsletterMinDays === null

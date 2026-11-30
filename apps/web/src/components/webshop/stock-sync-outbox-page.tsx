@@ -200,7 +200,7 @@ export function outboxColumns({
       id: "error",
       header: "Hiba",
       cell: (row) => (
-        <span className="text-dusk-600">{row.lastError ?? "-"}</span>
+        <span className="text-dusk-700">{row.lastError ?? "-"}</span>
       ),
     },
   ];
@@ -219,7 +219,7 @@ export function outboxColumns({
             {pendingAction === `retry:${row.id}` ? "Küldés…" : "Újra"}
           </PilotButton>
         ) : (
-          <span className="text-dusk-400">-</span>
+          <span className="text-dusk-500">-</span>
         ),
     });
   }
@@ -568,7 +568,7 @@ export function StockSyncOutboxPage() {
              * es MILYEN szurovel -- ugyanaz a szabaly, amit a nulla talalatnal
              * meresre alkalmazunk, csak most a felhasznalo fele.
              */
-            <div className="space-y-1 text-sm text-dusk-600">
+            <div className="space-y-1 text-sm text-dusk-700">
               <p className="font-medium text-dusk-900">Nincs találat.</p>
               <p className="text-xs">
                 {status

@@ -388,7 +388,7 @@ export function AssetLabelBatchesPage() {
                   <span className="font-medium">
                     {batchTimestampLabel(batch.createdAt)}
                   </span>
-                  <span className="text-dusk-600">
+                  <span className="text-dusk-700">
                     {batchSummaryLine(batch)}
                   </span>
                   {azonosPerc ? (

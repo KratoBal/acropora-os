@@ -438,7 +438,7 @@ export function CustomerDetailPage({ customerId }: { customerId: string }) {
                 {/* the same-named partner's tax number (#2161): a hint where to copy it from, never copied by itself */}
                 {!readOnly && !taxNumber.trim() && customer.partnerTaxHint ? (
                   <p
-                    className="mt-1 text-xs text-dusk-600"
+                    className="mt-1 text-xs text-dusk-700"
                     data-testid="partner-tax-hint"
                   >
                     A Partnerek között {customer.partnerTaxHint.partnerName}{" "}

@@ -53,7 +53,7 @@ export function PurchaseInvoiceCancelForm({
     <PilotCard>
       <PilotCardHeader title="A rögzítés sztornója" />
       <div className="space-y-4 p-5">
-        <p className="text-sm text-dusk-600">
+        <p className="text-sm text-dusk-700">
           A számlával érkezett készlet kimegy a raktárból, a projektfoglalásai
           felszabadulnak, és ha NAV-sorból vagy várható beérkezésből jött, azok
           újra rögzíthetők. A számla sztornózottként megmarad, a száma újra

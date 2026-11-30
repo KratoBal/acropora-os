@@ -166,7 +166,7 @@ export function TaskBoardPage() {
           </Button>
         ))}
         {data ? (
-          <span className="ml-auto text-sm text-dusk-600">
+          <span className="ml-auto text-sm text-dusk-700">
             {data.openCount} nyitott, {data.doneCount} lezárt
           </span>
         ) : null}

@@ -205,7 +205,7 @@ export function ContentResultsPanel({
           {results.weeks.length === 0 ? (
             <p className="text-sm text-dusk-500">Még nincs felvitt hét.</p>
           ) : (
-            <ul className="space-y-1 text-xs text-dusk-600">
+            <ul className="space-y-1 text-xs text-dusk-700">
               {results.weeks.map((w) => (
                 <li key={w.weekStart}>
                   {w.weekStart} hete:{" "}

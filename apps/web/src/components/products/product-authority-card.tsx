@@ -145,7 +145,7 @@ export function ProductAuthorityCard({
             nem fog hibaüzenetként jelentkezni.
           */
           <div className="space-y-3 rounded-md border border-amber-200 bg-amber-50/70 p-3">
-            <p className="text-sm text-dusk-800">
+            <p className="text-sm text-dusk-900">
               Az átvétel után a webshop-szinkron{" "}
               <strong>egyáltalán nem írja</strong> ezt a terméket, nem csak a
               nevét és a leírását. Ha valaki a UNAS felületén javít rajta
@@ -161,8 +161,8 @@ export function ProductAuthorityCard({
               items={TAKEOVER_FROZEN}
             />
             <ScopeList title="Nem érinti" items={TAKEOVER_UNTOUCHED} />
-            <p className="text-sm text-dusk-800">{TAKEOVER_PRICE_NOTE}</p>
-            <p className="text-sm text-dusk-800">
+            <p className="text-sm text-dusk-900">{TAKEOVER_PRICE_NOTE}</p>
+            <p className="text-sm text-dusk-900">
               Visszaadni egyelőre nem lehet.
             </p>
             <div className="flex gap-2">

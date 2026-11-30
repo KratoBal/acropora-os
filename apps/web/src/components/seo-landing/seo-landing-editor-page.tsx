@@ -263,7 +263,7 @@ export function SeoLandingEditorPage({ landingId }: { landingId?: string }) {
         </Card>
         <Card className="p-6">
           <h2 className="font-semibold">Melyik termékek kerülnek rá</h2>
-          <p className="mt-1 text-sm text-dusk-600">
+          <p className="mt-1 text-sm text-dusk-700">
             A kiválasztott kategóriák bármelyikében (az alkategóriáikkal együtt)
             és a kiválasztott márkák bármelyikéből. Ha az egyik oldalon nincs
             kiválasztás, az nem szűr. Legalább egy kategória vagy márka kell.
@@ -354,7 +354,7 @@ function ChoiceList({
         {items.map((item) => (
           <li key={item.id}>
             <label
-              className={`flex items-center gap-2 ${item.muted ? "text-dusk-400" : ""}`}
+              className={`flex items-center gap-2 ${item.muted ? "text-dusk-500" : ""}`}
             >
               <input
                 type="checkbox"
