@@ -111,6 +111,8 @@ describe("createJobFromContractItems", () => {
     assert.deepEqual(calls.job, {
       title: "Cápasuli karbantartás (KMR-2026-0001)",
       kind: "MAINTENANCE",
+      // a szerződéses lap alapból megelőző (kártya c8f4ec0c): az aláírás is erre lépteti az eszközöket
+      maintenanceKind: "PREVENTIVE",
       contractId: "contract-1",
       customerId: "customer-1",
       departmentId: "capasuli",

@@ -127,3 +127,13 @@ export function maintenanceCadenceRows(
   }
   return rows;
 }
+
+/** A legsürgősebb bekapcsolt fajta (legkorábbi esedékesség; döntetlenkor a megelőző); `null`, ha egyik sincs bekapcsolva. A "Karbantartás indítása" link ezt viszi. */
+export function mostUrgentMaintenanceKind(
+  rows: readonly MaintenanceCadenceRow[],
+): AssetMaintenanceKind | null {
+  let best: MaintenanceCadenceRow | null = null;
+  for (const row of rows)
+    if (best === null || row.dueAt < best.dueAt) best = row;
+  return best?.kind ?? null;
+}

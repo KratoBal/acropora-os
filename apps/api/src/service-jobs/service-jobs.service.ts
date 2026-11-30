@@ -45,6 +45,7 @@ import type {
   MoveServiceJobDto,
   ServiceJobListQueryDto,
   SetServiceJobAssigneesDto,
+  SetMaintenanceKindDto,
   SetServiceJobPlacementDto,
   UpdateServiceJobFieldsDto,
 } from "./dto.js";
@@ -836,6 +837,50 @@ export class ServiceJobsService {
       );
 
     return this.detail(id, user);
+  }
+
+  /**
+   * A KARBANTARTÁSI LAP FAJTÁJÁNAK ÁTÁLLÍTÁSA (kártya c8f4ec0c, acrobot 63898): a szerződésből nyitott lap alapból megelőző, és az aláírás előtt
+   * általánosra állítható. Csak belső író, csak karbantartási lap, csak nyitott lap, és csak amíg nincs elfogadott aláírás a lap munkalapjain
+   * (az már léptette az eszközöket a régi fajtára, és a dátum nem vonódna vissza).
+   */
+  async setMaintenanceKind(
+    id: string,
+    input: SetMaintenanceKindDto,
+    user: AuthenticatedUser,
+  ): Promise<ServiceJobDetail> {
+    this.requireWriteScope(user);
+    const job = await this.internalDetail(id, user);
+    if (job.kind !== "MAINTENANCE")
+      throw new BadRequestException(
+        "A karbantartás fajtája csak karbantartási lapon állítható.",
+      );
+    if (job.status === "COMPLETED" || job.status === "CANCELLED")
+      throw new ConflictException(
+        "A lezárt karbantartási lap fajtája már nem módosítható.",
+      );
+    if (job.maintenanceKind === input.maintenanceKind) return job;
+    if (await this.repository.hasAcceptedSignature(id))
+      throw new ConflictException(
+        "A lap munkalapját már aláírták, ezért a karbantartás fajtája nem módosítható: az aláírás a régi fajtára léptette az eszközöket.",
+      );
+    const label = (kind: "PREVENTIVE" | "GENERAL" | null | undefined) =>
+      kind === "PREVENTIVE"
+        ? "megelőző"
+        : kind === "GENERAL"
+          ? "általános"
+          : "nincs megadva";
+    const ok = await this.repository.setMaintenanceKind({
+      serviceJobId: id,
+      maintenanceKind: input.maintenanceKind,
+      note: `A karbantartás fajtája módosult: ${label(job.maintenanceKind)} → ${label(input.maintenanceKind)}.`,
+      actorUserId: user.id,
+    });
+    if (!ok)
+      throw new NotFoundException(
+        "A hibajegy vagy karbantartási lap nem található.",
+      );
+    return (await this.internalDetail(id, user)) as ServiceJobDetail;
   }
 
   async setPlacement(

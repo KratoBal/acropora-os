@@ -30,7 +30,11 @@ import { ServiceDocumentGallery } from "@/components/service/service-document-ga
 import { ServiceOfflineNotice } from "@/components/service/service-offline-notice";
 import { assetsApi } from "@/lib/api/assets";
 import { PilotAssetStepper, useAssetNeighbors } from "./pilot-asset-stepper";
-import { maintenanceCadenceRows } from "../asset-maintenance-form";
+import {
+  maintenanceCadenceRows,
+  mostUrgentMaintenanceKind,
+} from "../asset-maintenance-form";
+import { startMaintenanceHref } from "../maintenance-due-url";
 import {
   assetEventLabel,
   assetStatusLabel,
@@ -448,6 +452,20 @@ export function PilotAssetDetailPage({ assetId }: { assetId: string }) {
                       elsodleges gombjaval), ugyanaz a jogosultsagi felteteles
                       ag, mint a listaoldalon.
                     */}
+                    {/* A KARBANTARTÁS INDÍTÁSA AZ ESZKÖZ LAPJÁRÓL (kártya c8f4ec0c, Balázs 2026-11-30 21:13 UTC): az előtöltött új karbantartási lap, a legsürgősebb bekapcsolt fajtával */}
+                    <Link
+                      href={startMaintenanceHref(
+                        asset.id,
+                        mostUrgentMaintenanceKind(
+                          maintenanceCadenceRows(asset, new Date()),
+                        ),
+                      )}
+                    >
+                      <PilotButton variant="secondary">
+                        <Icon name="plus" size={12} />
+                        Karbantartás indítása
+                      </PilotButton>
+                    </Link>
                     <Link href="/szerviz/eszkozok/uj">
                       <PilotButton variant="secondary">
                         <Icon name="plus" size={12} />

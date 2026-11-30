@@ -284,6 +284,11 @@ export class UpdateServiceJobFieldsDto {
   description?: string | null;
 }
 
+/** A karbantartási lap fajtájának átállítása (kártya c8f4ec0c): az aláírás előtt megelőzőről általánosra (vagy vissza). */
+export class SetMaintenanceKindDto {
+  @IsIn(["PREVENTIVE", "GENERAL"]) maintenanceKind!: "PREVENTIVE" | "GENERAL";
+}
+
 export class SetServiceJobPlacementDto {
   @IsString() @MinLength(1) @MaxLength(64) departmentId!: string;
   /**

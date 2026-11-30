@@ -48,6 +48,7 @@ import { ServiceOfflineNotice } from "@/components/service/service-offline-notic
 import { PilotDelegatedColleaguesCard } from "./pilot-delegated-colleagues-card";
 import { PilotLinkedWorksheetsCard } from "./pilot-linked-worksheets-card";
 import { ServiceJobPlacementEditor } from "../service-job-placement-editor";
+import { MaintenanceKindControl } from "../maintenance-kind-control";
 import { ServiceJobFieldsEditor } from "../service-job-fields-editor";
 import { ServiceJobDelete } from "../service-job-delete";
 import { CompletionCertificatePanel } from "../completion-certificate-panel";
@@ -992,6 +993,15 @@ export function PilotServiceJobDetailPage({
                 {maintenance ? "Létrehozta" : "Bejelentette"}:{" "}
                 {reporter ?? "ismeretlen"} · {formatDateTime(job.createdAt)}
               </p>
+              {maintenance ? (
+                <MaintenanceKindControl
+                  jobId={jobId}
+                  token={token}
+                  value={job.maintenanceKind}
+                  editable={canManage && !finished}
+                  onSaved={setJob}
+                />
+              ) : null}
               {canManage && !finished ? (
                 <ServiceJobFieldsEditor
                   jobId={jobId}

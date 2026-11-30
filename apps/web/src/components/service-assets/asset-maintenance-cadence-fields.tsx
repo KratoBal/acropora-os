@@ -72,6 +72,9 @@ export function AssetMaintenanceCadenceFields({
         A következő esedékesség az utolsó aláírt, ilyen fajtájú karbantartás
         napjából és a gyakoriságból számolódik; ha még nem volt, azonnal
         esedékes.
+        {value.PREVENTIVE.enabled || value.GENERAL.enabled
+          ? " Ilyenkor a régi napos intervallum és a kézi következő dátum nem használható, ezért nincs a lapon."
+          : ""}
       </p>
     </fieldset>
   );
