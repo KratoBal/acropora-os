@@ -129,7 +129,7 @@ describe("assigning a stored unassigned PDF to an incoming invoice", () => {
       fileName: "Számla J55388.pdf",
       oldGmailMessageId: "gmail-msg-7",
       numberCheck: "match",
-      numberMismatchConfirmed: false,
+      numberCheckConfirmed: false,
     });
   });
 

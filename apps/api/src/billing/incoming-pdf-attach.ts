@@ -33,8 +33,8 @@ import {
  *
  * A PDF SZÁMA A SORÉVAL EGYEZZEN (kártya c6e8632f, FCSM 224565SZC26: a 11-20-án csatolt PDF az októberi számla volt, és a fájl
  * olvasatát a SOR számára írtuk át, tehát a rossz hónap csendben bekerült): a csatolás és a hozzárendelés előtt a PDF szövegét
- * elolvassuk (`incoming-pdf-number-check.ts`), és eltérésnél 409-et adunk `PDF_NUMBER_MISMATCH` kóddal, mindkét számmal, hacsak a
- * hívó nem erősítette meg kifejezetten (`confirmNumberMismatch`). A megerősítés és az ellenőrzés kimenete az audit naplóba kerül.
+ * elolvassuk (`incoming-pdf-number-check.ts`), és eltérésnél 409-et adunk `PDF_NUMBER_MISMATCH` kóddal, mindkét számmal, a nem
+ * ellenőrizhető számnál `PDF_NUMBER_UNVERIFIED` kóddal, hacsak a hívó nem erősítette meg kifejezetten (`confirmNumberCheck`). A megerősítés és az ellenőrzés kimenete az audit naplóba kerül.
  */
 
 export const ATTACH_PREFIX = "attach:incoming:";
@@ -53,13 +53,37 @@ export function pdfNumberMismatch(
   });
 }
 
-/** Az ellenőrzés kimenete az audit naplóhoz: mi volt, és hogy megerősítették-e. */
+/**
+ * A NEM ELLENŐRIZHETŐ PDF 409-e (acrobot döntése a #3078 review után, 2026-11-30): ha a PDF számlaszámát nem tudtuk kiolvasni (beszkennelt, nincs
+ * olvasható szám, olvashatatlan fájl), a felület ugyanúgy rákérdez, más szöveggel; a megerősítés után átmegy. Nem tilt.
+ */
+export function pdfNumberUnverified(rowNumber: string): ConflictException {
+  return new ConflictException({
+    code: "PDF_NUMBER_UNVERIFIED",
+    message: `A PDF számlaszámát nem tudtuk kiolvasni, biztosan ehhez a számlához csatolod? (A sor száma: ${rowNumber}.)`,
+    rowNumber,
+  });
+}
+
+/** A kapu: eltérés vagy nem ellenőrizhető szám megerősítés nélkül megáll, megerősítéssel átmegy. */
+function requireNumberConfirmation(
+  check: PdfNumberCheck,
+  rowNumber: string,
+  confirmed: boolean | undefined,
+): void {
+  if (confirmed) return;
+  if (check.kind === "mismatch")
+    throw pdfNumberMismatch(rowNumber, check.foundNumber);
+  if (check.kind === "unverified") throw pdfNumberUnverified(rowNumber);
+}
+
+/** Az ellenőrzés kimenete az audit naplóhoz: mi volt, és hogy megerősítették-e (egyezésnél nincs mit megerősíteni). */
 function numberCheckMeta(check: PdfNumberCheck, confirmed: boolean) {
   return {
     numberCheck: check.kind,
     ...(check.kind === "mismatch" ? { foundNumber: check.foundNumber } : {}),
     ...(check.kind === "unverified" ? { numberCheckReason: check.reason } : {}),
-    numberMismatchConfirmed: check.kind === "mismatch" && confirmed,
+    numberCheckConfirmed: check.kind !== "match" && confirmed,
   };
 }
 
@@ -104,7 +128,7 @@ export async function attachIncomingPdf(
     /** a sornak van-e már PDF-je bármelyik úton (a hívó tudja: feed, begyűjtött, csatolt) */
     hasPdf: boolean;
     /** a hívó kifejezetten megerősítette, hogy a PDF más számot visel (lásd `pdfNumberMismatch`) */
-    confirmNumberMismatch?: boolean;
+    confirmNumberCheck?: boolean;
     /** a számellenőrzés (a tesztek cserélik) */
     checkNumber?: typeof checkPdfAgainstRow;
   },
@@ -130,8 +154,11 @@ export async function attachIncomingPdf(
     input.file.buffer,
     row.documentNumber,
   );
-  if (numberCheck.kind === "mismatch" && !input.confirmNumberMismatch)
-    throw pdfNumberMismatch(row.documentNumber, numberCheck.foundNumber);
+  requireNumberConfirmation(
+    numberCheck,
+    row.documentNumber,
+    input.confirmNumberCheck,
+  );
   const sha256 = createHash("sha256").update(input.file.buffer).digest("hex");
   return database.$transaction(async (tx) => {
     const document = await tx.incomingSupplierDocument.create({
@@ -167,7 +194,7 @@ export async function attachIncomingPdf(
         metadata: {
           documentId: document.id,
           fileName: input.file.originalname,
-          ...numberCheckMeta(numberCheck, input.confirmNumberMismatch === true),
+          ...numberCheckMeta(numberCheck, input.confirmNumberCheck === true),
         },
       },
     });
@@ -205,7 +232,7 @@ export async function assignDocumentToIncomingRow(
     /** a sornak van-e már PDF-je bármelyik úton (a hívó tudja: feed, begyűjtött, csatolt) */
     hasPdf: boolean;
     /** a hívó kifejezetten megerősítette, hogy a PDF más számot visel (lásd `pdfNumberMismatch`) */
-    confirmNumberMismatch?: boolean;
+    confirmNumberCheck?: boolean;
     /** a számellenőrzés (a tesztek cserélik) */
     checkNumber?: typeof checkPdfAgainstRow;
   },
@@ -243,8 +270,11 @@ export async function assignDocumentToIncomingRow(
     document.content,
     row.documentNumber,
   );
-  if (numberCheck.kind === "mismatch" && !input.confirmNumberMismatch)
-    throw pdfNumberMismatch(row.documentNumber, numberCheck.foundNumber);
+  requireNumberConfirmation(
+    numberCheck,
+    row.documentNumber,
+    input.confirmNumberCheck,
+  );
   return database.$transaction(async (tx) => {
     // `hasPdf` a tranzakció előtt dőlt el: két egyidejű hozzárendelés ugyanarra a
     // sorra mindkettő átmehetne. A csatolt fájl újraellenőrzése itt szűkíti a rést.
@@ -289,7 +319,7 @@ export async function assignDocumentToIncomingRow(
           fileName: document.fileName,
           // az átírt kulcs elveszi a levél azonosítóját: innen visszakereshető
           oldGmailMessageId: document.gmailMessageId,
-          ...numberCheckMeta(numberCheck, input.confirmNumberMismatch === true),
+          ...numberCheckMeta(numberCheck, input.confirmNumberCheck === true),
         },
       },
     });

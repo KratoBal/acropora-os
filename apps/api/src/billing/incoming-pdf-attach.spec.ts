@@ -68,6 +68,8 @@ describe("attaching a PDF to an incoming invoice", () => {
         file: PDF,
         userId: "u-1",
         hasPdf: false,
+        // a számellenőrzésnek saját specje van; itt a fájl a sorhoz illik
+        checkNumber: check({ kind: "match" }),
       }),
       {
         documentId: "doc-1",
@@ -202,7 +204,7 @@ describe("a csatolt PDF száma a sor számával", () => {
       file: PDF,
       userId: "u-1",
       hasPdf: false,
-      confirmNumberMismatch: true,
+      confirmNumberCheck: true,
       checkNumber: check(MISMATCH),
     });
     assert.equal(created.length, 1);
@@ -211,38 +213,75 @@ describe("a csatolt PDF száma a sor számával", () => {
       fileName: "kompress.pdf",
       numberCheck: "mismatch",
       foundNumber: "203609SZC26",
-      numberMismatchConfirmed: true,
+      numberCheckConfirmed: true,
     });
   });
 
-  it("az egyező és a nem ellenőrizhető PDF megy, a napló az ellenőrzés kimenetével", async () => {
-    for (const [result, expected] of [
-      [
-        { kind: "match" } as PdfNumberCheck,
-        { numberCheck: "match", numberMismatchConfirmed: false },
-      ],
-      [
-        { kind: "unverified", reason: "NO_TEXT_LAYER" } as PdfNumberCheck,
-        {
-          numberCheck: "unverified",
-          numberCheckReason: "NO_TEXT_LAYER",
-          numberMismatchConfirmed: false,
-        },
-      ],
+  it("az egyező PDF megy, a napló az ellenőrzés kimenetével, megerősítés nélkül", async () => {
+    const { db, created, logs } = database(ROW);
+    await attachIncomingPdf(db, {
+      rowId: "in-1",
+      file: PDF,
+      userId: "u-1",
+      hasPdf: false,
+      checkNumber: check({ kind: "match" }),
+    });
+    assert.equal(created.length, 1);
+    assert.deepEqual(logs[0]!.metadata, {
+      documentId: "doc-1",
+      fileName: "kompress.pdf",
+      numberCheck: "match",
+      numberCheckConfirmed: false,
+    });
+  });
+
+  /*
+    A NEM ELLENŐRIZHETŐ PDF IS RÁKÉRDEZ (acrobot döntése a #3078 review után, 2026-11-30): a mai hiba egy nem nézett kézi csatolás volt, és a
+    kattintás olcsó. MI PIROSIT: ha a beszkennelt vagy olvashatatlan PDF kérdés nélkül bekerül; ha a 409 nem a `PDF_NUMBER_UNVERIFIED` kódot
+    viszi (a felület ebből kér másik szöveggel megerősítést); ha a megerősítés nem engedi át, vagy a nem ellenőrzött jelölés kimarad a naplóból.
+  */
+  it("a nem ellenőrizhető PDF 409 PDF_NUMBER_UNVERIFIED, és semmi nem keletkezik; megerősítéssel átmegy, a napló megőrzi", async () => {
+    for (const reason of [
+      "NO_TEXT_LAYER",
+      "NO_NUMBER",
+      "UNREADABLE",
     ] as const) {
+      const blocked = database(ROW);
+      await assert.rejects(
+        attachIncomingPdf(blocked.db, {
+          rowId: "in-1",
+          file: PDF,
+          userId: "u-1",
+          hasPdf: false,
+          checkNumber: check({ kind: "unverified", reason }),
+        }),
+        (error: unknown) =>
+          error instanceof ConflictException &&
+          (error.getResponse() as { code: string; rowNumber: string }).code ===
+            "PDF_NUMBER_UNVERIFIED" &&
+          (error.getResponse() as { rowNumber: string }).rowNumber ===
+            "PS2026/01452",
+        reason,
+      );
+      assert.equal(blocked.created.length, 0, reason);
+      assert.equal(blocked.logs.length, 0, reason);
+
       const { db, created, logs } = database(ROW);
       await attachIncomingPdf(db, {
         rowId: "in-1",
         file: PDF,
         userId: "u-1",
         hasPdf: false,
-        checkNumber: check(result),
+        confirmNumberCheck: true,
+        checkNumber: check({ kind: "unverified", reason }),
       });
-      assert.equal(created.length, 1);
+      assert.equal(created.length, 1, reason);
       assert.deepEqual(logs[0]!.metadata, {
         documentId: "doc-1",
         fileName: "kompress.pdf",
-        ...expected,
+        numberCheck: "unverified",
+        numberCheckReason: reason,
+        numberCheckConfirmed: true,
       });
     }
   });
@@ -305,7 +344,7 @@ describe("a hozzárendelt fájl száma a sor számával", () => {
     const confirmed = assignDatabase();
     await assignDocumentToIncomingRow(confirmed.db, {
       ...input,
-      confirmNumberMismatch: true,
+      confirmNumberCheck: true,
       checkNumber: check(MISMATCH),
     });
     assert.equal(confirmed.updates.length, 1);
@@ -319,7 +358,7 @@ describe("a hozzárendelt fájl száma a sor számával", () => {
       {
         numberCheck: "mismatch",
         foundNumber: "203609SZC26",
-        numberMismatchConfirmed: true,
+        numberCheckConfirmed: true,
       },
     );
     const same = assignDatabase();
@@ -401,6 +440,25 @@ describe("a végpont az élő hiba alakján (valódi PDF, valódi ellenőrzés)"
     );
     const confirmed = endpoint();
     await confirmed.subject.attachPdf("in-1", file, user, "true");
+    assert.equal(confirmed.created.length, 1);
+  });
+
+  it("a kézi csatolás olvashatatlan PDF-fel 409 PDF_NUMBER_UNVERIFIED, a megerősítő mezővel átmegy", async () => {
+    const garbage = {
+      originalname: "szkennelt.pdf",
+      buffer: Buffer.from("%PDF-1.4 kitalalt"),
+    } as Express.Multer.File;
+    const blocked = endpoint();
+    await assert.rejects(
+      blocked.subject.attachPdf("in-1", garbage, user),
+      (error: unknown) =>
+        error instanceof ConflictException &&
+        (error.getResponse() as { code: string }).code ===
+          "PDF_NUMBER_UNVERIFIED",
+    );
+    assert.equal(blocked.created.length, 0);
+    const confirmed = endpoint();
+    await confirmed.subject.attachPdf("in-1", garbage, user, "true");
     assert.equal(confirmed.created.length, 1);
   });
 });

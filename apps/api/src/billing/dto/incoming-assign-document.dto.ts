@@ -9,5 +9,5 @@ export class IncomingAssignDocumentDto {
   /** a hívó megerősítette, hogy a PDF más számot visel, mint a sor (`PDF_NUMBER_MISMATCH` után) */
   @IsOptional()
   @IsBoolean()
-  confirmNumberMismatch?: boolean;
+  confirmNumberCheck?: boolean;
 }

@@ -116,13 +116,40 @@ describe("a szövegsorokra, olvasó nélkül", () => {
     );
   });
 
-  it("a sor száma szóköz és kis-nagybetű eltéréssel is egyezik (az összevetés tömör alakon áll)", () => {
+  it("címke nélkül a sor száma szóköz és kis-nagybetű eltéréssel is egyezik (az összevetés tömör alakon áll)", () => {
     assert.deepEqual(
       checkPdfLinesAgainstRow(
-        [`Számla száma: 224565 szc26`, ...BODY],
+        ["Fizetési közlemény: 224565 szc26 havi díj", ...BODY],
         "224565SZC26",
       ),
       { kind: "match" },
     );
+  });
+
+  /*
+    A CÍMKÉZETT SAJÁT SZÁM DÖNT, HA VAN (barracuda #3078 review, 63768): a decemberi FCSM PDF a „Korábbi számlák" fejléc alatt kiírja a novemberi
+    számot is, és a puszta jelenlét-vizsgálat ezt egyezésnek vette volna (a mai hiba tükre). MI PIROSIT: ha a sor számának jelenléte a
+    szövegben felülírja a címkézett saját számot; ha a címke nélküli, jelenlét-alapú ág megszűnik (a kontroll); ha az eltérés nem a PDF
+    címkézett számát nevezi meg.
+  */
+  it("a címkézett saját szám dönt: a Korábbi számlák táblájában álló sor-szám nem egyezés", () => {
+    const december = [
+      "Számla sorszáma: 248001SZC26",
+      ...BODY,
+      "Korábbi számlák",
+      "224565SZC26 | 2026.11.30. | 27 329 Ft | Hátralék",
+    ];
+    assert.deepEqual(checkPdfLinesAgainstRow(december, ROW), {
+      kind: "mismatch",
+      foundNumber: "248001SZC26",
+    });
+    // a saját számára ugyanaz a PDF egyezés (a címke dönt)
+    assert.deepEqual(checkPdfLinesAgainstRow(december, "248001SZC26"), {
+      kind: "match",
+    });
+    // KONTROLL: ugyanez címke NÉLKÜL a jelenlét-alapú ágra esik, és a sor száma nem hivatkozott: egyezés
+    assert.deepEqual(checkPdfLinesAgainstRow(december.slice(1), ROW), {
+      kind: "match",
+    });
   });
 });

@@ -176,7 +176,7 @@ export const billingDocumentsApi = {
     rowId: string,
     documentId: string,
     /** after a `PDF_NUMBER_MISMATCH` (see `isPdfNumberMismatch`): the person confirmed the file carries another number */
-    confirmNumberMismatch = false,
+    confirmNumberCheck = false,
   ) {
     return apiRequest<IncomingDocumentDetail>(
       `/billing/incoming-documents/${encodeURIComponent(rowId)}/assign-document`,
@@ -185,8 +185,8 @@ export const billingDocumentsApi = {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
-          confirmNumberMismatch
-            ? { documentId, confirmNumberMismatch: true }
+          confirmNumberCheck
+            ? { documentId, confirmNumberCheck: true }
             : { documentId },
         ),
       },
@@ -275,11 +275,11 @@ export const billingDocumentsApi = {
     id: string,
     file: File,
     /** after a `PDF_NUMBER_MISMATCH` (see `isPdfNumberMismatch`): the person confirmed the PDF carries another number */
-    confirmNumberMismatch = false,
+    confirmNumberCheck = false,
   ) {
     const body = new FormData();
     body.append("file", file);
-    if (confirmNumberMismatch) body.append("confirmNumberMismatch", "true");
+    if (confirmNumberCheck) body.append("confirmNumberCheck", "true");
     return apiRequest<IncomingDocumentDetail>(
       `/billing/incoming-documents/${encodeURIComponent(id)}/pdf`,
       token,

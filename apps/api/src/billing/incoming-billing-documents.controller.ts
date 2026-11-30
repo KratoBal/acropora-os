@@ -273,7 +273,7 @@ export class IncomingBillingDocumentsController {
     @UploadedFile() file: Express.Multer.File | undefined,
     @CurrentUser() user: AuthenticatedUser,
     // multipart mező: a szöveg "true" a megerősítés (`PDF_NUMBER_MISMATCH` után)
-    @Body("confirmNumberMismatch") confirmNumberMismatch?: string,
+    @Body("confirmNumberCheck") confirmNumberCheck?: string,
   ): Promise<IncomingDocumentDetail> {
     if (!file) throw new BadRequestException("A fájl kötelező.");
     const row = await this.database.incomingBillingDocument.findUnique({
@@ -296,7 +296,7 @@ export class IncomingBillingDocumentsController {
       file,
       userId: user.id,
       hasPdf: incomingHasPdf(row, { attached, collected }),
-      confirmNumberMismatch: confirmNumberMismatch === "true",
+      confirmNumberCheck: confirmNumberCheck === "true",
     });
     return this.detail(row.id);
   }
@@ -334,7 +334,7 @@ export class IncomingBillingDocumentsController {
       documentId: input.documentId,
       userId: user.id,
       hasPdf: incomingHasPdf(row, { attached, collected }),
-      confirmNumberMismatch: input.confirmNumberMismatch === true,
+      confirmNumberCheck: input.confirmNumberCheck === true,
     });
     return this.detail(row.id);
   }

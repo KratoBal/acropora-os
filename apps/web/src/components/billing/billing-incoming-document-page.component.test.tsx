@@ -244,7 +244,7 @@ describe("BillingIncomingDocumentPage", () => {
   /*
     A MÁS SZÁMÚ PDF MEGERŐSÍTÉST KÉR (kártya c6e8632f, FCSM 224565SZC26: az októberi számla PDF-je a novemberi sorra). MI PIROSIT: ha az
     eltérés hibaként jelenik meg megerősítés nélkül (a jó, de különös PDF-et nem lehet csatolni); ha a megerősítés nélkül második kérés
-    megy; ha a megerősítés nem a `confirmNumberMismatch` jelzéssel megy újra; ha a „Mégsem" hibát mutat vagy csatol.
+    megy; ha a megerősítés nem a `confirmNumberCheck` jelzéssel megy újra; ha a „Mégsem" hibát mutat vagy csatol.
   */
   const MISMATCH = () =>
     new ApiError(
@@ -286,6 +286,43 @@ describe("BillingIncomingDocumentPage", () => {
     expect(
       await screen.findByRole("button", { name: "PDF megnyitása" }),
     ).toBeInTheDocument();
+  });
+
+  // acrobot, a #3078 review után (2026-11-30): a nem kiolvasható számú PDF is rákérdez, más szöveggel; a megerősítés ugyanúgy a jelzéssel megy
+  it("a PDF whose number could not be read asks too, with its own title; confirming sends it again with the confirmation", async () => {
+    api.incomingDetail.mockResolvedValue(detail({ hasPdf: false }));
+    api.attachIncomingPdf
+      .mockReset()
+      .mockRejectedValueOnce(
+        new ApiError(
+          "A PDF számlaszámát nem tudtuk kiolvasni, biztosan ehhez a számlához csatolod? (A sor száma: 224565SZC26.)",
+          409,
+          "PDF_NUMBER_UNVERIFIED",
+        ),
+      )
+      .mockResolvedValue(detail({ hasPdf: true }));
+    render(<BillingIncomingDocumentPage documentId="in-1" />);
+    const file = new File(["%PDF-1.4"], "szkennelt.pdf", {
+      type: "application/pdf",
+    });
+    fireEvent.change(await screen.findByLabelText("PDF csatolása"), {
+      target: { files: [file] },
+    });
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("A PDF száma nem ellenőrizhető");
+    expect(dialog).toHaveTextContent(/nem tudtuk kiolvasni/);
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Mégis csatolom" }),
+    );
+    await waitFor(() =>
+      expect(api.attachIncomingPdf).toHaveBeenLastCalledWith(
+        "token-1",
+        "in-1",
+        file,
+        true,
+      ),
+    );
   });
 
   it("cancelling the question attaches nothing and shows no error", async () => {
