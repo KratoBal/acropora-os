@@ -48,7 +48,11 @@ import {
   type DocumentStore,
 } from "../service-assets/document-store/document-store.js";
 import { DOCUMENT_STORE } from "../service-assets/document-store/document-store.provider.js";
-import { hasPermission, PERMISSIONS } from "@acropora/types";
+import {
+  hasPermission,
+  PERMISSIONS,
+  type WorksheetSignerCandidate,
+} from "@acropora/types";
 import type {
   AuthenticatedUser,
   WorksheetAttachableListResponse,
@@ -1612,7 +1616,7 @@ export class WorksheetsService {
       jelöltenként a jelölt SAJÁT hozzárendeléséből. A külsős kérő saját, egy elemű listáján nincs jelzés: ott a kérdés nem merül fel
       (a lapot ő már látja, különben nem is kérdezné). NEM TILT: a kiküldés rákérdez, a döntés a belsősé.
     */
-    const items = kulsos
+    const items: WorksheetSignerCandidate[] = kulsos
       ? szurt
       : await Promise.all(
           szurt.map(async (contact) => ({
