@@ -7,6 +7,11 @@ import {
 } from "@nestjs/common";
 import type { PrismaClient } from "@acropora/database";
 
+import {
+  checkPdfAgainstRow,
+  type PdfNumberCheck,
+} from "./incoming-pdf-number-check.js";
+
 /**
  * PDF CSATOLÁSA EGY BEJÖVŐ SZÁMLÁHOZ (acrobot 34671, 34672; PS2026/01452).
  *
@@ -25,10 +30,38 @@ import type { PrismaClient } from "@acropora/database";
  *
  * Csak ott enged, ahol PDF még nincs: egy meglévőt nem írunk felül és nem
  * teszünk mellé másodikat.
+ *
+ * A PDF SZÁMA A SORÉVAL EGYEZZEN (kártya c6e8632f, FCSM 224565SZC26: a 11-20-án csatolt PDF az októberi számla volt, és a fájl
+ * olvasatát a SOR számára írtuk át, tehát a rossz hónap csendben bekerült): a csatolás és a hozzárendelés előtt a PDF szövegét
+ * elolvassuk (`incoming-pdf-number-check.ts`), és eltérésnél 409-et adunk `PDF_NUMBER_MISMATCH` kóddal, mindkét számmal, hacsak a
+ * hívó nem erősítette meg kifejezetten (`confirmNumberMismatch`). A megerősítés és az ellenőrzés kimenete az audit naplóba kerül.
  */
 
 export const ATTACH_PREFIX = "attach:incoming:";
 const PDF_MAGIC = Buffer.from("%PDF-");
+
+/** Az eltérés 409-e: a felület a kódból tudja, hogy megerősítést kell kérnie, és a két számot is megkapja. */
+export function pdfNumberMismatch(
+  rowNumber: string,
+  foundNumber: string,
+): ConflictException {
+  return new ConflictException({
+    code: "PDF_NUMBER_MISMATCH",
+    message: `A PDF-ben a(z) ${foundNumber} számla száma áll, nem a sor száma (${rowNumber}). Biztosan ehhez a számlához csatolod?`,
+    rowNumber,
+    foundNumber,
+  });
+}
+
+/** Az ellenőrzés kimenete az audit naplóhoz: mi volt, és hogy megerősítették-e. */
+function numberCheckMeta(check: PdfNumberCheck, confirmed: boolean) {
+  return {
+    numberCheck: check.kind,
+    ...(check.kind === "mismatch" ? { foundNumber: check.foundNumber } : {}),
+    ...(check.kind === "unverified" ? { numberCheckReason: check.reason } : {}),
+    numberMismatchConfirmed: check.kind === "mismatch" && confirmed,
+  };
+}
 
 /** A sorokhoz csatolt PDF-ek, soronként a legrégebbi elöl. */
 export async function attachedPdfIds(
@@ -70,6 +103,10 @@ export async function attachIncomingPdf(
     userId: string;
     /** a sornak van-e már PDF-je bármelyik úton (a hívó tudja: feed, begyűjtött, csatolt) */
     hasPdf: boolean;
+    /** a hívó kifejezetten megerősítette, hogy a PDF más számot visel (lásd `pdfNumberMismatch`) */
+    confirmNumberMismatch?: boolean;
+    /** a számellenőrzés (a tesztek cserélik) */
+    checkNumber?: typeof checkPdfAgainstRow;
   },
 ): Promise<{ documentId: string }> {
   const row = await database.incomingBillingDocument.findUnique({
@@ -89,6 +126,12 @@ export async function attachIncomingPdf(
     throw new BadRequestException("Csak PDF tölthető fel.");
   if (input.hasPdf)
     throw new ConflictException("Ennek a számlának már van PDF-je.");
+  const numberCheck = await (input.checkNumber ?? checkPdfAgainstRow)(
+    input.file.buffer,
+    row.documentNumber,
+  );
+  if (numberCheck.kind === "mismatch" && !input.confirmNumberMismatch)
+    throw pdfNumberMismatch(row.documentNumber, numberCheck.foundNumber);
   const sha256 = createHash("sha256").update(input.file.buffer).digest("hex");
   return database.$transaction(async (tx) => {
     const document = await tx.incomingSupplierDocument.create({
@@ -124,6 +167,7 @@ export async function attachIncomingPdf(
         metadata: {
           documentId: document.id,
           fileName: input.file.originalname,
+          ...numberCheckMeta(numberCheck, input.confirmNumberMismatch === true),
         },
       },
     });
@@ -160,6 +204,10 @@ export async function assignDocumentToIncomingRow(
     userId: string;
     /** a sornak van-e már PDF-je bármelyik úton (a hívó tudja: feed, begyűjtött, csatolt) */
     hasPdf: boolean;
+    /** a hívó kifejezetten megerősítette, hogy a PDF más számot visel (lásd `pdfNumberMismatch`) */
+    confirmNumberMismatch?: boolean;
+    /** a számellenőrzés (a tesztek cserélik) */
+    checkNumber?: typeof checkPdfAgainstRow;
   },
 ): Promise<{ documentId: string }> {
   const row = await database.incomingBillingDocument.findUnique({
@@ -179,12 +227,24 @@ export async function assignDocumentToIncomingRow(
     throw new ConflictException("Ennek a számlának már van PDF-je.");
   const document = await database.incomingSupplierDocument.findFirst({
     where: { id: input.documentId, reviewState: "UNASSIGNED" },
-    select: { id: true, fileName: true, sha256: true, gmailMessageId: true },
+    select: {
+      id: true,
+      fileName: true,
+      sha256: true,
+      gmailMessageId: true,
+      content: true,
+    },
   });
   if (!document)
     throw new NotFoundException(
       "Nincs ilyen, hozzárendelésre váró (nem párosodott) fájl.",
     );
+  const numberCheck = await (input.checkNumber ?? checkPdfAgainstRow)(
+    document.content,
+    row.documentNumber,
+  );
+  if (numberCheck.kind === "mismatch" && !input.confirmNumberMismatch)
+    throw pdfNumberMismatch(row.documentNumber, numberCheck.foundNumber);
   return database.$transaction(async (tx) => {
     // `hasPdf` a tranzakció előtt dőlt el: két egyidejű hozzárendelés ugyanarra a
     // sorra mindkettő átmehetne. A csatolt fájl újraellenőrzése itt szűkíti a rést.
@@ -229,6 +289,7 @@ export async function assignDocumentToIncomingRow(
           fileName: document.fileName,
           // az átírt kulcs elveszi a levél azonosítóját: innen visszakereshető
           oldGmailMessageId: document.gmailMessageId,
+          ...numberCheckMeta(numberCheck, input.confirmNumberMismatch === true),
         },
       },
     });
