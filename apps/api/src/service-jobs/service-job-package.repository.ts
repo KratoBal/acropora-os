@@ -108,6 +108,22 @@ export class ServiceJobPackageRepository {
           select: PACKAGE_WORKSHEET_SELECT,
         },
         /*
+          A SZERVIZBEN KELETKEZETT KÜLSŐ MUNKALAP (kártya e8d15fd8, acrobot 63925): az eszköz irata, a laphoz kötve. A csomagba külön fájlként kerül; a partner a csomagban látja,
+          az eszköz lapján továbbra is belső irat (a láthatósági szabály az eszköz-oldali útra szól, nem erre).
+        */
+        assetDocuments: {
+          where: { type: "SERVICE_WORKSHEET" },
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+          select: {
+            id: true,
+            assetId: true,
+            fileName: true,
+            createdAt: true,
+            content: true,
+            storageKey: true,
+          },
+        },
+        /*
           A HIVATKOZOTT MUNKALAPOK (card 5b366f5d): references, they stay under their own ticket or sheet. The partner's
           unit rule narrows them (`worksheetScope`, the same `worksheetUnitWhere` the worksheet list and PDF read).
         */

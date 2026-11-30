@@ -104,3 +104,33 @@ describe("az elkészült hibajegy PDF-je", () => {
     );
   });
 });
+
+describe("a mellékelt szerviz munkalap a karbantartási lap PDF-jén", () => {
+  it("egy sorban fel van sorolva: fájlnév és a feltöltés dátuma", async () => {
+    const bytes = await serviceJobSheetDocument(
+      input({
+        serviceWorksheets: [
+          {
+            fileName: "szerviz-2026-11.pdf",
+            uploadedAt: new Date("2026-11-30T10:00:00Z"),
+          },
+        ],
+      }),
+    );
+    const lines = (await readPdfTextLines(bytes))
+      .map((line) => line.text)
+      .join("\n");
+    assert.match(lines, /Mellékelt szerviz munkalap/);
+    assert.match(lines, /Mellékelt: szerviz munkalap, szerviz-2026-11\.pdf/);
+    assert.match(lines, /feltöltve: 2026\. november 30\./);
+  });
+
+  it("szerviz munkalap nélkül nincs ilyen szakasz", async () => {
+    const lines = (
+      await readPdfTextLines(await serviceJobSheetDocument(input()))
+    )
+      .map((line) => line.text)
+      .join("\n");
+    assert.doesNotMatch(lines, /Mellékelt/);
+  });
+});
