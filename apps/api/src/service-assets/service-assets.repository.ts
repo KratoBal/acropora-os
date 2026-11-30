@@ -2464,6 +2464,8 @@ export class ServiceAssetsRepository extends Repository {
     actorUserId: string;
     /** A szerviz munkalap karbantartási lapja (kártya e8d15fd8); egyéb fajtánál `null`. */
     serviceJobId?: string | null;
+    /** A telefon idempotencia-kulcsa (barracuda 63979); a webes feltöltésnél `null`. */
+    clientOperationId?: string | null;
   }): Promise<AssetDocumentSummary> {
     const id = input.id ?? randomUUID();
     const sha256 = input.sha256;
@@ -2482,6 +2484,7 @@ export class ServiceAssetsRepository extends Repository {
           thumbnail: input.thumbnail ? Uint8Array.from(input.thumbnail) : null,
           caption: input.caption,
           serviceJobId: input.serviceJobId ?? null,
+          clientOperationId: input.clientOperationId ?? null,
           uploadedById: input.actorUserId,
         },
       });
@@ -2511,6 +2514,24 @@ export class ServiceAssetsRepository extends Repository {
       select: assetDocumentSummarySelect,
     });
     return this.toDocumentSummary(document);
+  }
+
+  /** A telefon újraküldött feltöltése: a korábbi sor, az eszközével és a feltöltőjével (az idempotencia-ellenőrzéshez, barracuda 63979). */
+  async documentByClientOperationId(clientOperationId: string) {
+    const row = await prisma.assetDocument.findUnique({
+      where: { clientOperationId },
+      select: {
+        ...assetDocumentSummarySelect,
+        assetId: true,
+        uploadedById: true,
+      },
+    });
+    if (!row) return null;
+    return {
+      assetId: row.assetId,
+      uploadedById: row.uploadedById,
+      document: this.toDocumentSummary(row),
+    };
   }
 
   /**

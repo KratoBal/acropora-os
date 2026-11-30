@@ -49,7 +49,7 @@ import { drainOfflineQueue } from "./drain-offline-queue";
 import { pendingQueueRows } from "./queue-store";
 import { startDrainTriggers } from "./drain-triggers";
 import type { SyncQueueRow } from "./sync-queue";
-import { readPhotoPayload } from "./queue-order";
+import { assetPhotoClientKey, readPhotoPayload } from "./queue-order";
 import { nextQueueMessage } from "./queue-runner";
 
 /**
@@ -265,11 +265,17 @@ async function kepetKuld(row: SyncQueueRow): Promise<{
           payload.documentType === "SERVICE_WORKSHEET" &&
           payload.serviceJobId
         )
+          // a kulcs a sor azonosítójából (barracuda 63979): az újraküldés a szerveren a korábbi sort kapja, nem egy második példányt
           await uploadServiceWorksheet(row.entityId, {
             files,
             serviceJobId: payload.serviceJobId,
+            clientOperationId: assetPhotoClientKey(row.id),
           });
-        else await uploadAssetDocuments(row.entityId, { files });
+        else
+          await uploadAssetDocuments(row.entityId, {
+            files,
+            clientOperationId: assetPhotoClientKey(row.id),
+          });
         break;
       case "worksheet-line":
         /**

@@ -1,3 +1,4 @@
+import { isPrismaUniqueConstraintViolation } from "../common/prisma-error.util.js";
 import { randomUUID } from "node:crypto";
 
 import type {
@@ -769,10 +770,18 @@ export class ServiceAssetsService {
     user: AuthenticatedUser,
     caption?: string | null,
     serviceJobId?: string | null,
+    /** A telefon idempotencia-kulcsa (barracuda 63979); a webes feltöltésnél hiányzik. */
+    clientOperationId?: string | null,
   ) {
     // A HIANY EGYFELE ALAKBAN ALL, es a szabaly KOZOS a harom gazdan.
     const felirat = normalizeDocumentCaption(caption);
     await this.detail(id, user);
+    // AZ ÚJRAKÜLDÉS a korábbi sort kapja (ugyanaz a minta, mint a munkalap-képnél, #3084): más eszköz vagy más feltöltő kulcsára 409
+    const kulcs = clientOperationId?.trim() || null;
+    if (kulcs) {
+      const korabbi = await this.repository.documentByClientOperationId(kulcs);
+      if (korabbi) return replayedAssetDocument(korabbi, id, actorUserId);
+    }
     /**
      * A SZERVIZBEN KELETKEZETT KÜLSŐ MUNKALAP (kártya e8d15fd8): a szabály a `service-worksheet-upload.ts`-ben áll (belső irat, csak belső író, a laphoz kötve, az eszköz a laphoz tartozzon).
      */
@@ -829,36 +838,44 @@ export class ServiceAssetsService {
       throw error;
     }
 
-    if (prepared.placement === "database")
-      return this.repository.addDocument({
-        ...prepared.common,
-        assetId: id,
-        type,
-        caption: felirat,
-        actorUserId,
-        content: prepared.content,
-        serviceJobId: serviceJobId ?? null,
-      });
-
+    const sor = {
+      ...prepared.common,
+      assetId: id,
+      type,
+      caption: felirat,
+      actorUserId,
+      serviceJobId: serviceJobId ?? null,
+      clientOperationId: kulcs,
+    };
     try {
-      return await this.repository.addDocument({
-        ...prepared.common,
-        assetId: id,
-        type,
-        caption: felirat,
-        actorUserId,
-        content: null,
-        storageKey: prepared.storageKey,
-        serviceJobId: serviceJobId ?? null,
-      });
+      return prepared.placement === "database"
+        ? await this.repository.addDocument({
+            ...sor,
+            content: prepared.content,
+          })
+        : await this.repository.addDocument({
+            ...sor,
+            content: null,
+            storageKey: prepared.storageKey,
+          });
     } catch (error) {
       // A SOR NEM JOTT LETRE, TEHAT A FAJL SEM MARADHAT. Ha a takaritas is
       // bukik, a fajl elarvultan marad, es az osszevetes megtalalja -- tehat
       // nem veszik el, csak keson derul ki.
-      await discardStoredDocument(
-        { owner: "asset", ownerId: id, documentId },
-        { store: this.documentStore },
-      );
+      if (prepared.placement !== "database")
+        await discardStoredDocument(
+          { owner: "asset", ownerId: id, documentId },
+          { store: this.documentStore },
+        );
+      // két párhuzamos újraküldés: a vesztes a nyertes sorát kapja
+      if (
+        kulcs &&
+        isPrismaUniqueConstraintViolation(error, "clientOperationId")
+      ) {
+        const nyertes =
+          await this.repository.documentByClientOperationId(kulcs);
+        if (nyertes) return replayedAssetDocument(nyertes, id, actorUserId);
+      }
       throw error;
     }
   }
@@ -1338,4 +1355,20 @@ export class ServiceAssetsService {
       );
     throw error;
   }
+}
+
+/**
+ * AZ ÚJRAKÜLDÖTT FELTÖLTÉS VÁLASZA: a korábbi sor. Ha a kulcs egy MÁSIK eszközé vagy egy másik feltöltőé, az nem újraküldés, hanem ütközés
+ * (ugyanaz a szabály, mint a munkalap- és az üzemeltetési napló képeinél).
+ */
+function replayedAssetDocument<T>(
+  existing: { assetId: string; uploadedById: string | null; document: T },
+  assetId: string,
+  actorUserId: string,
+): T {
+  if (existing.assetId !== assetId || existing.uploadedById !== actorUserId)
+    throw new ConflictException(
+      "Ez a művelet-azonosító már egy másik feltöltésé.",
+    );
+  return existing.document;
 }

@@ -64,10 +64,18 @@ describe("az eszköz adatlapja térerő nélkül is rögzít", () => {
   it("a sorba tétel a már létező eszköz azonosítójával, eszköz-fajtaként megy", () => {
     const s = olvas();
     const db = s.split("ownerId: id,").length - 1;
+    /*
+      2026-12-01: 2 -> 3 (barracuda 63979). Az ONLINE feltöltés is a sor-azonosítóból képzi a szerver-kulcsot (`assetPhotoClientKey`),
+      hogy a sorba került, de már fent lévő kép újraküldve ne legyen második példány: a harmadik előfordulás ez.
+    */
     assert.equal(
       db,
-      2,
-      `az \`ownerId: id\` ${db} helyen áll: a sor kulcsában ÉS a sorba tételben kell`,
+      3,
+      `az \`ownerId: id\` ${db} helyen áll: a sor kulcsában, a sorba tételben ÉS az online feltöltés kulcsában kell`,
+    );
+    assert.match(
+      s,
+      /uploadAssetDocuments\(id, \{[\s\S]{0,200}?clientOperationId: assetPhotoClientKey\(\s*ownerPhotoOperationId\(\{/,
     );
     assert.match(
       s,

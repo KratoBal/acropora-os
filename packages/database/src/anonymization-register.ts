@@ -913,6 +913,7 @@ export const ANONYMIZATION_REGISTER: Readonly<
     storageKey: "storageReference",
     thumbnail: "fileContent",
     caption: "freeText",
+    clientOperationId: "identifier",
   },
   WorksheetDocument: {
     fileName: "freeText",

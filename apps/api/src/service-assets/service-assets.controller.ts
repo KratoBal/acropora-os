@@ -543,6 +543,12 @@ export class ServiceAssetsController {
         `Egyszerre legfeljebb ${DOCUMENT_UPLOAD_LIMITS.files} fájl tölthető fel.`,
       );
 
+    // a telefon kulcsa EGY sort azonosít, tehát kulccsal egy fájl jöhet (barracuda 63979)
+    if (input.clientOperationId && files.length > 1)
+      throw new BadRequestException(
+        "Művelet-azonosítóval egyszerre egy fájl tölthető fel.",
+      );
+
     // EGYESÉVEL, SORBAN, ÉS NEM PÁRHUZAMOSAN. A keret-ellenőrzés a már
     // felhasznált helyet olvassa a táblából: párhuzamos írásoknál mindegyik
     // ugyanazt a régi összeget látná, és együtt átvinnék a határon úgy, hogy
@@ -563,6 +569,7 @@ export class ServiceAssetsController {
           user,
           input.caption,
           input.serviceJobId,
+          input.clientOperationId,
         ),
       );
     }
