@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { apiRequest } from "./client";
+import { ApiError, apiRequest } from "./client";
 
 const originalFetch = globalThis.fetch;
 
@@ -269,6 +269,46 @@ describe("apiRequest", () => {
         },
       });
       await expect(apiRequest("/x", "")).rejects.toThrow(text);
+    }
+  });
+});
+
+/*
+  A SZERVER GÉPI KÓDJA (kártya c6e8632f): a `{ code, message }` törzs kódja az ApiError-ra kerül, hogy a felület kód alapján kérjen
+  megerősítést (PDF_NUMBER_MISMATCH), ne üzenet-szövegre illesztve. MI PIROSIT: ha a kód elvész; ha egy kód nélküli törzs kódot kap;
+  ha a nem szöveg kód bekerül.
+*/
+describe("the server's machine-readable code", () => {
+  const failing = (body: unknown) => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 409,
+      json: async () => body,
+    });
+  };
+
+  it("lands on the ApiError next to the message and the status", async () => {
+    failing({
+      code: "PDF_NUMBER_MISMATCH",
+      message: "A PDF más számot visel.",
+    });
+    const error = await apiRequest("/x", "").catch((cause: unknown) => cause);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({
+      message: "A PDF más számot visel.",
+      status: 409,
+      code: "PDF_NUMBER_MISMATCH",
+    });
+  });
+
+  it("is absent when the body carries none, or carries something that is not text", async () => {
+    for (const body of [
+      { message: "Már van PDF-je." },
+      { code: 7, message: "x" },
+    ]) {
+      failing(body);
+      const error = await apiRequest("/x", "").catch((cause: unknown) => cause);
+      expect((error as ApiError).code).toBeUndefined();
     }
   });
 });

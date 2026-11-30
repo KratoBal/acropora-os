@@ -6,6 +6,7 @@ import {
 } from "@/components/pilot/pilot-back-link";
 import {
   Alert,
+  ConfirmDialog,
   Icon,
   PageHeader,
   PilotDataTable,
@@ -349,6 +350,8 @@ export function PilotWorksheetDetailPage({
   }, [load]);
 
   const [sendToUserId, setSendToUserId] = useState("");
+  // kártya 6e2d07b0: a kiküldés rákérdez, ha a jelölt nem látja a lap helyszínét (nem tilt)
+  const [confirmUnseen, setConfirmUnseen] = useState(false);
   const [signers, setSigners] = useState<WorksheetSignerListResponse | null>(
     null,
   );
@@ -413,6 +416,12 @@ export function PilotWorksheetDetailPage({
   const isDraft = current.status === "DRAFT";
   const isSigned = current.status === "SIGNED";
   const isAwaiting = current.status === "AWAITING_SIGNATURE";
+  // a kiküldés jelöltje és a lap helyszíne a rákérdezéshez (kártya 6e2d07b0)
+  const sendToSigner = signers?.items.find(
+    (jelolt) => jelolt.id === sendToUserId,
+  );
+  const locationText =
+    worksheet.department.path?.join(" / ") ?? worksheet.department.name;
   const osszMunkaorak = current.laborHours;
   const progress = worksheetProgressSteps(
     current.status,
@@ -641,6 +650,9 @@ export function PilotWorksheetDetailPage({
                   {signers?.items.map((jelolt) => (
                     <option key={jelolt.id} value={jelolt.id}>
                       {jelolt.name}
+                      {jelolt.seesLocation === false
+                        ? " (nem látja a helyszínt)"
+                        : ""}
                     </option>
                   ))}
                 </PilotSelect>
@@ -649,7 +661,36 @@ export function PilotWorksheetDetailPage({
                     {signers.emptyReason}
                   </p>
                 ) : null}
+                {sendToSigner?.seesLocation === false ? (
+                  <p
+                    className="mt-1 text-xs text-pilot-amber-700"
+                    data-testid="signer-location-warning"
+                  >
+                    {sendToSigner.name} nem látja a lap helyszínét a partner
+                    portálon: amíg a helyszín nincs hozzárendelve, a lapot nem
+                    fogja látni.
+                  </p>
+                ) : null}
               </PilotFormField>
+              <ConfirmDialog
+                open={confirmUnseen}
+                title="Kiküldöd olyannak, aki nem látja a helyszínt?"
+                consequence={`${sendToSigner?.name ?? "A kiválasztott aláíró"} nem látja a lap helyszínét (${locationText}) a partner portálon, ezért a lapot nem fogja látni, amíg a helyszínt nem rendeled hozzá a felhasználóhoz.`}
+                recovery="A helyszín hozzárendelése után a lap azonnal látszik neki, a kiküldést nem kell visszavonni."
+                confirmLabel="Mégis kiküldöm"
+                busy={busy}
+                onConfirm={() => {
+                  setConfirmUnseen(false);
+                  void run(() =>
+                    worksheetsApi.sendForSignature(
+                      token,
+                      worksheet.id,
+                      sendToUserId,
+                    ),
+                  );
+                }}
+                onCancel={() => setConfirmUnseen(false)}
+              />
             </div>
           ) : null}
           <div className="mt-4 flex flex-wrap items-start gap-2">
@@ -675,15 +716,20 @@ export function PilotWorksheetDetailPage({
                 variant="primary"
                 size="regular"
                 disabled={busy || sendToUserId === ""}
-                onClick={() =>
+                onClick={() => {
+                  // olyan jelölt, aki nem látja a helyszínt: előbb rákérdezünk (kártya 6e2d07b0)
+                  if (sendToSigner?.seesLocation === false) {
+                    setConfirmUnseen(true);
+                    return;
+                  }
                   void run(() =>
                     worksheetsApi.sendForSignature(
                       token,
                       worksheet.id,
                       sendToUserId,
                     ),
-                  )
-                }
+                  );
+                }}
               >
                 {current.sentForSignatureAt
                   ? "Újraküldöm"

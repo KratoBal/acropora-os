@@ -16,6 +16,10 @@ import { hungarianTaxBase } from "../purchasing/nav-incoming-invoices/nav-incomi
  *
  * A FEED PDF-JE ELSŐBBSÉGET KAP: ez csak akkor dönt, ha a feed nem hozott.
  * Csak olvas: a sorokat és a dokumentumokat nem írja.
+ *
+ * A JAVASOLT (`SUGGESTED`) FÁJL NEM JELÖLT (kártya c6e8632f, barracuda 63706): a Jev javaslata még nem ember által elfogadott
+ * kapcsolat, és a kulcsa a fájl TÁROLT olvasatának száma. Egy javasolt, de el nem fogadott fájl így egy sor PDF-je lett volna,
+ * csak mert a száma illett; az elfogadás (`reviewState` törlése) után már jelölt.
  */
 
 /** Egy begyűjtött dokumentum, amennyi a párosításhoz kell (a tartalma nélkül). */
@@ -32,6 +36,8 @@ export interface CollectedDocument {
    * kulcsra ez áll elöl: a közvetlen kapcsolat nyer a szám szerinti előtt.
    */
   purchaseInvoiceId?: string | null;
+  /** `SUGGESTED`: a javaslat még nincs elfogadva; az ilyen fájl nem kerül az indexbe. */
+  reviewState?: string | null;
 }
 
 /** A számla, amihez a PDF-et keressük. */
@@ -95,6 +101,7 @@ export function collectedPdfIndex(
   const index = new Map<string, string[]>();
   const ordered = [...docs]
     .filter((doc) => isPdfFileName(doc.fileName))
+    .filter((doc) => doc.reviewState !== "SUGGESTED")
     .sort(
       (a, b) =>
         Number(Boolean(b.purchaseInvoiceId)) -
@@ -137,6 +144,7 @@ export interface CollectedPdfSource {
         textReading: true;
         importResult: true;
         purchaseInvoiceId: true;
+        reviewState: true;
       };
     }): Promise<CollectedDocument[]>;
   };
@@ -160,6 +168,7 @@ export async function loadCollectedPdfIndex(
         textReading: true,
         importResult: true,
         purchaseInvoiceId: true,
+        reviewState: true,
       },
     }),
   );

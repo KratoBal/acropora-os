@@ -8,6 +8,8 @@ export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** the server's machine-readable code (`{ code, message }` bodies), when it sent one */
+    readonly code?: string,
   ) {
     super(message);
     this.name = "ApiError";
@@ -77,10 +79,13 @@ export async function apiErrorOf(response: Response): Promise<ApiError> {
     return new ApiError("Nincs jogosultságod ehhez a művelethez.", 403);
   }
   let serverMessage: string | undefined;
+  let serverCode: string | undefined;
   try {
     const payload = (await response.json()) as {
       message?: string | string[];
+      code?: unknown;
     };
+    if (typeof payload.code === "string") serverCode = payload.code;
     // One line per complaint. Joined with a space, a failed form comes back
     // as a single run-on sentence: three validator messages behind the
     // first one, with nothing to say where one ends and the next begins.
@@ -112,6 +117,7 @@ export async function apiErrorOf(response: Response): Promise<ApiError> {
       fallback[response.status] ??
       `A kérés feldolgozása nem sikerült (HTTP ${response.status}).`,
     response.status,
+    serverCode,
   );
 }
 

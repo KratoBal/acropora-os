@@ -157,6 +157,26 @@ export const worksheetAwaitsPartnerSignature = (row: {
   sentForSignature?: boolean;
 }) => row.status === "AWAITING_SIGNATURE" && row.sentForSignature === true;
 
+/**
+ * A MUNKALAP AZ ÖN ALÁÍRÁSÁRA VÁR (kártya 6e2d07b0; Balázs 2026-11-30 19:39 UTC): aláírásra vár, ki is küldték, ÉS a kiküldés címzettje a
+ * bejelentkezett felhasználó. A kiemelt sáv, a lista címkéje és az aláírás doboz kerete ezt olvassa. A `worksheetAwaitsPartnerSignature` marad
+ * a tágabb, dátumra kapuzott feltétel: a partner többi munkatársa ugyanúgy aláírhat (a kapu nem a címzett), csak nekik nem szól kiemelés.
+ * Cím nélküli (törölt címzettű) kiküldésnél nincs "az Ön" aláírása.
+ */
+export const worksheetAwaitsMySignature = (
+  row: {
+    status: string;
+    sentForSignatureAt?: string | null;
+    sentForSignature?: boolean;
+    sentForSignatureToUserId?: string | null;
+  },
+  userId: string | null | undefined,
+) =>
+  Boolean(userId) &&
+  row.status === "AWAITING_SIGNATURE" &&
+  (row.sentForSignature === true || Boolean(row.sentForSignatureAt)) &&
+  row.sentForSignatureToUserId === userId;
+
 /** A teljesítési igazolás aláírt példányra vár, és a felhasználó feltöltheti. */
 export const certificateAwaitsSignedCopy = (
   row: { hasSignedDocument: boolean },

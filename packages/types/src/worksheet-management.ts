@@ -394,6 +394,13 @@ export interface WorksheetSignatureDetail {
 export interface WorksheetSignerCandidate {
   id: string;
   name: string;
+  /**
+   * LÁTJA-E A JELÖLT A LAP HELYSZÍNÉT (kártya 6e2d07b0, Balázs 2026-11-30 19:35 UTC: a KOM-2026-020-at kiküldte, a partner pedig nem látta a
+   * portálon, mert a helyszín nem volt a hozzá rendelt egységek között). A portál csak a hozzárendelt egységek lapjait adja
+   * (`worksheetUnitAllowed`); a belsős választó ezt a jelölt SAJÁT hozzárendeléséből számolja, és a kiküldés rákérdez, ha hamis. Nem tilt.
+   * Hiányzik a régi válaszból és a partner saját (egy elemű) listájából, ahol a kérdés nem merül fel.
+   */
+  seesLocation?: boolean;
 }
 
 export interface WorksheetSignerListResponse {
@@ -434,6 +441,12 @@ export interface WorksheetVersionSummary {
    */
   sentForSignatureAt: string | null;
   sentForSignatureToName: string | null;
+  /**
+   * A KIKÜLDÉS CÍMZETTJÉNEK AZONOSÍTÓJA (kártya 6e2d07b0): a partner portál ebből tudja, hogy a bejelentkezett felhasználó az ALÁÍRÓ-e
+   * (`worksheetAwaitsMySignature`), és kiemeli a lapot. `null`, ha a címzett fiókja törölhető volt (`SetNull`); ilyenkor a lap a
+   * dátumra kapuzott, kiemelés nélkül (a név mellett megy ki, ugyanazzal a megfontolással).
+   */
+  sentForSignatureToUserId?: string | null;
   netAmount: string;
   vatAmount: string;
   grossAmount: string;
@@ -662,6 +675,8 @@ export interface WorksheetListItem {
    * `hidden`. A partner adatlapja ugyanígy kapuz (`sentForSignatureAt !== null`). Hiányzik a régi válaszból.
    */
   sentForSignature?: boolean;
+  /** A legutolsó változat kiküldésének címzettje (lásd a `WorksheetVersionDetail.sentForSignatureToUserId`-t). */
+  sentForSignatureToUserId?: string | null;
   /**
    * A legutolsó változat tételsorainak száma: ebből és az állapotból jön a
    * megjelenített állapot (`worksheetDisplayStatus`, Új vagy Folyamatban).
