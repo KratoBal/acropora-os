@@ -47,6 +47,11 @@ import {
 import { ASSET_EXPORT_MAX } from "@acropora/types";
 import { buildAssetListXlsx } from "./asset-list-xlsx.js";
 import { scanLabelOutcome } from "./scan-label-outcome.js";
+import type { MaintenanceDueQueryDto } from "./dto/maintenance-due.dto.js";
+import {
+  queryMaintenanceDue,
+  queryMaintenanceStart,
+} from "./asset-maintenance-due.queries.js";
 import {
   AssetLabelPoolExhaustedError,
   AssetLabelUnavailableError,
@@ -166,6 +171,25 @@ export class ServiceAssetsService {
   async list(query: AssetListQueryDto, user: AuthenticatedUser) {
     const { scope, assignedUnitIds } = await this.latasiHatokor(user);
     return this.repository.list(query, scope, assignedUnitIds);
+  }
+
+  /**
+   * AZ ESEDÉKES KARBANTARTÁSOK (kártya c8f4ec0c, 2. PR): belső lista. A partner-oldali kérő üres listát kap: a karbantartási ütemezés a mi
+   * munkánk, nem a partner nézete.
+   */
+  async maintenanceDue(query: MaintenanceDueQueryDto, user: AuthenticatedUser) {
+    if (partnerScopeOf(user).kind !== "internal")
+      return { items: [], truncated: false };
+    return queryMaintenanceDue(query, new Date());
+  }
+
+  /** A "Karbantartás indítása" előtöltése az eszközből; partner-oldali kérőnek nem létezik. */
+  async maintenanceStart(id: string, user: AuthenticatedUser) {
+    if (partnerScopeOf(user).kind !== "internal")
+      throw new NotFoundException("Az eszköz nem található.");
+    const start = await queryMaintenanceStart(id, new Date());
+    if (!start) throw new NotFoundException("Az eszköz nem található.");
+    return start;
   }
 
   /**

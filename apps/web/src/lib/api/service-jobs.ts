@@ -368,6 +368,22 @@ export const serviceJobsApi = {
       body: JSON.stringify(input),
     });
   },
+  /** A karbantartási lap fajtájának átállítása az aláírás előtt (kártya c8f4ec0c); az aláírás utáni kérést a szerver 409-cel utasítja el, és megnevezi az okot. */
+  setMaintenanceKind(
+    token: string,
+    id: string,
+    maintenanceKind: "PREVENTIVE" | "GENERAL",
+  ) {
+    return apiRequest<ServiceJobDetail>(
+      `${jobPath(id)}/maintenance-kind`,
+      token,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ maintenanceKind }),
+      },
+    );
+  },
   setPlacement(
     token: string,
     id: string,

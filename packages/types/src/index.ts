@@ -657,7 +657,10 @@ export {
 } from "./asset-maintenance.js";
 export type {
   AssetMaintenanceCadence,
+  AssetMaintenanceDueItem,
+  AssetMaintenanceDueResponse,
   AssetMaintenanceKind,
+  AssetMaintenanceStart,
 } from "./asset-maintenance.js";
 export type { AssetLabel, AssetLabelIssueResult } from "./asset-label.js";
 export type {

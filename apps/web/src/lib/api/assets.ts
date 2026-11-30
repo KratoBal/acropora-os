@@ -2,7 +2,11 @@ import {
   DOCUMENT_THUMBNAIL_VARIANT,
   DOCUMENT_VARIANT_PARAM,
 } from "@acropora/types";
-import type { AssetLabelBatchSummary } from "@acropora/types";
+import type {
+  AssetLabelBatchSummary,
+  AssetMaintenanceDueResponse,
+  AssetMaintenanceStart,
+} from "@acropora/types";
 import type {
   AssetDetail,
   AssetLabelScanResult,
@@ -117,6 +121,22 @@ export const assetLabelsApi = {
 };
 
 export const assetsApi = {
+  /** Az "Esedékes karbantartások" lista (kártya c8f4ec0c): fajta, partner, helyszín szűrővel; `withinDays` a közelgőket is hozza. */
+  maintenanceDue(token: string, query: URLSearchParams, signal?: AbortSignal) {
+    return apiRequest<AssetMaintenanceDueResponse>(
+      `/service/assets/maintenance-due?${query}`,
+      token,
+      { signal },
+    );
+  },
+  /** A "Karbantartás indítása" előtöltése az eszközből: partner, helyszín, javasolt fajta. */
+  maintenanceStart(token: string, id: string, signal?: AbortSignal) {
+    return apiRequest<AssetMaintenanceStart>(
+      `/service/assets/${encodeURIComponent(id)}/maintenance-start`,
+      token,
+      { signal },
+    );
+  },
   list(token: string, query: URLSearchParams, signal?: AbortSignal) {
     return apiRequest<AssetListResponse>(`/service/assets?${query}`, token, {
       signal,

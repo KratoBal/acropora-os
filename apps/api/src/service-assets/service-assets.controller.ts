@@ -38,6 +38,7 @@ import {
   UpdateAssetDocumentCaptionDto,
   UploadAssetDocumentDto,
 } from "./dto/asset.dto.js";
+import { MaintenanceDueQueryDto } from "./dto/maintenance-due.dto.js";
 import {
   carriesLegacyPowerConsumption,
   recordDroppedLegacyPowerConsumption,
@@ -392,6 +393,28 @@ export class ServiceAssetsController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.service.neighbors(id, query, user);
+  }
+
+  /**
+   * AZ ESEDÉKES KARBANTARTÁSOK LISTÁJA (kártya c8f4ec0c, 2. PR). A `:id` előtt áll, hogy a "maintenance-due" ne azonosítóként értelmeződjön.
+   */
+  @Get("maintenance-due")
+  @RequirePermissions(PERMISSIONS.SERVICE_VIEW)
+  maintenanceDue(
+    @Query() query: MaintenanceDueQueryDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.maintenanceDue(query, user);
+  }
+
+  /** A karbantartás indításának előtöltése az eszközből: partner, helyszín, javasolt fajta. Egy lap nyitásához kell, ezért kezelői jog. */
+  @Get(":id/maintenance-start")
+  @RequirePermissions(PERMISSIONS.SERVICE_MANAGE)
+  maintenanceStart(
+    @Param("id") id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.maintenanceStart(id, user);
   }
 
   @Get(":id/documents")

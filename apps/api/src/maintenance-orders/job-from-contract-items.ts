@@ -152,6 +152,8 @@ export async function createJobFromContractItems(
     {
       title: input.title,
       kind: "MAINTENANCE",
+      // a szerződéses karbantartás a rendszeres, havi jellegű munka: alapból megelőző, és az aláírás előtt a lapon általánosra állítható (kártya c8f4ec0c, acrobot 63898)
+      maintenanceKind: "PREVENTIVE",
       contractId: input.contract.id,
       customerId: input.contract.customerId,
       departmentId: input.departmentId,

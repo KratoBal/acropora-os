@@ -108,3 +108,48 @@ export function assetCombinedNextDue(
   }
   return earliest;
 }
+
+/**
+ * AZ "ESEDÉKES KARBANTARTÁSOK" LISTA SORA (kártya c8f4ec0c, 2. PR): egy eszköz egy bekapcsolt fajtája. Egy eszköz két sort is adhat
+ * (megelőző és általános), mert a két fajta külön esedékes, és külön indítható.
+ */
+export interface AssetMaintenanceDueItem {
+  assetId: string;
+  assetNumber: string;
+  assetName: string;
+  kind: AssetMaintenanceKind;
+  intervalMonths: number;
+  /** Az utolsó elvégzett (aláírt) ilyen karbantartás ideje; `null` = még nem volt. */
+  lastDoneAt: string | null;
+  dueAt: string;
+  /** Igaz, ha az esedékes nap már elérkezett (a még el nem végzett fajta is ide tartozik). */
+  due: boolean;
+  /** A partner (munkalap-partner) azonosítója és neve; `null`, ha az eszköz tulajdonosa nem munkalap-partner. */
+  customerId: string | null;
+  customerName: string | null;
+  departmentId: string | null;
+  /** A helyszín teljes útja a gyökértől. */
+  departmentPath: string[] | null;
+  /** A már nyitott, ugyanilyen fajtájú karbantartási lap: ilyenkor nem indítunk másodikat. */
+  openJob: { id: string; jobNumber: string } | null;
+}
+
+export interface AssetMaintenanceDueResponse {
+  items: AssetMaintenanceDueItem[];
+  /** Igaz, ha a lista a határnál csonkult: a szűrők szűkítsenek, a lista nem hallgatja el. */
+  truncated: boolean;
+}
+
+/**
+ * AMIT A "KARBANTARTÁS INDÍTÁSA" ELŐTÖLT AZ ESZKÖZBŐL (kártya c8f4ec0c): a partner és a helyszín a munkalap-szerkesztő saját azonosítóival
+ * (a szerver oldja fel, mert a szállítói eszköz partnere egy tükör-sor), és a legsürgősebb bekapcsolt fajta javaslata.
+ */
+export interface AssetMaintenanceStart {
+  assetId: string;
+  assetNumber: string;
+  assetName: string;
+  /** `null`, ha az eszköz tulajdonosa nem választható munkalap-partner: ilyenkor a partnert kézzel kell megadni. */
+  partner: { customerId: string; name: string; partnerCode: string } | null;
+  departmentId: string | null;
+  suggestedKind: AssetMaintenanceKind | null;
+}
