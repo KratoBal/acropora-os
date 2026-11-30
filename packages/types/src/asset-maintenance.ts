@@ -153,3 +153,76 @@ export interface AssetMaintenanceStart {
   departmentId: string | null;
   suggestedKind: AssetMaintenanceKind | null;
 }
+
+/**
+ * AZ ÁLTALÁNOS KARBANTARTÁS LÉPÉSEI (kártya e8d15fd8, Balázs 2026-11-30 21:27 UTC): az eszközt kiszerelik, szervizbe viszik (a szervizben külső munkalap keletkezik, a cserélt
+ * alkatrészeket visszakapják), visszaszerelik, beüzemelik. Csak a GENERAL fajtájú karbantartási lapon vannak; a sorrend kötött, de a rögzítés nem: egy későbbi lépés
+ * kitölti a hiányzó korábbiakat (a telefon sora nem garantálja a sorrendet, és egy 409 emberre várna).
+ */
+export const MAINTENANCE_STEPS = [
+  "REMOVED",
+  "AT_SERVICE",
+  "REINSTALLED",
+  "COMMISSIONED",
+] as const;
+export type MaintenanceStep = (typeof MAINTENANCE_STEPS)[number];
+
+export const MAINTENANCE_STEP_LABELS: Record<MaintenanceStep, string> = {
+  REMOVED: "Kiszerelve",
+  AT_SERVICE: "Szervizben",
+  REINSTALLED: "Visszaszerelve",
+  COMMISSIONED: "Beüzemelve",
+};
+
+export function isMaintenanceStep(value: unknown): value is MaintenanceStep {
+  return (
+    typeof value === "string" &&
+    (MAINTENANCE_STEPS as readonly string[]).includes(value)
+  );
+}
+
+/** A négy lépés ideje (ISO) a lap részletében; `null` = még nem történt meg. */
+export interface MaintenanceStepTimes {
+  removedAt: string | null;
+  atServiceAt: string | null;
+  reinstalledAt: string | null;
+  commissionedAt: string | null;
+}
+
+export type MaintenanceStepDates = Record<MaintenanceStep, Date | null>;
+
+/**
+ * EGY LÉPÉS RÖGZÍTÉSE, TISZTA SZABÁLYKÉNT:
+ * - az idő a telefoné (`at`), a mostanira vágva, ha jövőbe mutat, és a lap létrehozása előtti idő a létrehozásra emelve;
+ * - az idők nem csökkenhetnek: ha az `at` egy már rögzített korábbi lépés ideje elé esne, arra emelődik;
+ * - a hiányzó korábbi lépéseket ugyanezzel az idővel tölti ki (a sor sorrendje nem számít);
+ * - az már rögzített lépés újraküldése no-op: az első idő marad.
+ */
+export function applyMaintenanceStep(input: {
+  current: MaintenanceStepDates;
+  step: MaintenanceStep;
+  at: Date;
+  now: Date;
+  /** A lap létrehozásának ideje: ennél korábbi idő nem lehet. */
+  floor: Date;
+}): { values: MaintenanceStepDates; changed: MaintenanceStep[] } {
+  const { current, step } = input;
+  if (current[step] !== null) return { values: current, changed: [] };
+  const index = MAINTENANCE_STEPS.indexOf(step);
+  let time = Math.min(input.at.getTime(), input.now.getTime());
+  time = Math.max(time, input.floor.getTime());
+  for (const earlier of MAINTENANCE_STEPS.slice(0, index)) {
+    const set = current[earlier];
+    if (set !== null) time = Math.max(time, set.getTime());
+  }
+  const stamp = new Date(time);
+  const values = { ...current };
+  const changed: MaintenanceStep[] = [];
+  for (const target of MAINTENANCE_STEPS.slice(0, index + 1)) {
+    if (values[target] === null) {
+      values[target] = stamp;
+      changed.push(target);
+    }
+  }
+  return { values, changed };
+}

@@ -188,7 +188,12 @@ export type AssetOwnerType = "CUSTOMER" | "SUPPLIER";
  * A DTO masolata ugyanakkor MEGSZUNT: az a fajl mar ebbol a halmazbol dolgozik.
  */
 export type AssetDocumentType =
-  "INVOICE" | "WARRANTY" | "MANUAL" | "OTHER" | "PHOTO";
+  | "INVOICE"
+  | "WARRANTY"
+  | "MANUAL"
+  | "OTHER"
+  | "PHOTO"
+  | "SERVICE_WORKSHEET";
 
 export type AssetEventType =
   | "CREATED"
@@ -581,6 +586,11 @@ export interface AssetDetail extends AssetListItem {
   warrantyExpiresAt?: string;
   serviceIntervalDays?: number;
   lastServicedAt?: string;
+  /**
+   * "SZERVIZBEN" (kártya e8d15fd8): az eszközt egy nyitott általános karbantartás miatt kiszerelték és szervizbe vitték, visszaszerelve még nincs. SZÁRMAZTATOTT jelzés a lap lépéseiből,
+   * nem tárolt állapot: a lap lezárása vagy a visszaszerelés megszünteti.
+   */
+  atService?: { serviceJobId: string; jobNumber: string; since: string };
   /**
    * A KARBANTARTÁS GYAKORISÁGA FAJTÁNKÉNT, HÓNAPBAN (kártya c8f4ec0c). A mező megléte a fajta bekapcsolt
    * állapota: hiányzik = nincs bekapcsolva. Az utolsó elvégzés az utolsó aláírt, ilyen fajtájú karbantartási

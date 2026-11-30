@@ -646,6 +646,10 @@ export {
 } from "./asset-export.js";
 export {
   addMonthsClamped,
+  applyMaintenanceStep,
+  isMaintenanceStep,
+  MAINTENANCE_STEP_LABELS,
+  MAINTENANCE_STEPS,
   ASSET_MAINTENANCE_DEFAULT_MONTHS,
   ASSET_MAINTENANCE_KIND_LABELS,
   ASSET_MAINTENANCE_KINDS,
@@ -661,6 +665,9 @@ export type {
   AssetMaintenanceDueResponse,
   AssetMaintenanceKind,
   AssetMaintenanceStart,
+  MaintenanceStep,
+  MaintenanceStepDates,
+  MaintenanceStepTimes,
 } from "./asset-maintenance.js";
 export type { AssetLabel, AssetLabelIssueResult } from "./asset-label.js";
 export type {

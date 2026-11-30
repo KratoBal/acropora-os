@@ -106,6 +106,7 @@ const documentTypeLabel: Record<AssetDocumentType, string> = {
   MANUAL: "Használati utasítás",
   OTHER: "Egyéb",
   PHOTO: "Fénykép",
+  SERVICE_WORKSHEET: "Szerviz munkalap",
 };
 
 type PendingConfirm =
