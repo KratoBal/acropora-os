@@ -83,3 +83,37 @@ export async function observeParcelStatusCodes(
     observed: observedFromTally(seen),
   };
 }
+
+const OBSERVE_LABEL: Record<ParcelSyncCarrier, string> = {
+  gls: "GLS",
+  foxpost: "Foxpost",
+};
+
+/**
+ * The observation as ONE log text (the server's own schedule, `parcel-status-observe.scheduler.ts`): the counts that say what was asked
+ * and what came back, then the OBSERVE MODE line in the sync's own wording (codes, a short description only where it repeats on several
+ * parcels, how many parcels). No parcel number, order identifier, name or address; a failed call is its error code and a count.
+ */
+export function describeObservation(
+  observation: ParcelStatusCodeObservation,
+): string {
+  const label = OBSERVE_LABEL[observation.carrier];
+  const failed = observation.failed
+    .map((f) => `${f.error} (${f.parcels})`)
+    .join(", ");
+  const lines = [
+    `${label} status observe: ${observation.asked} settled parcels asked, ${observation.answered} answered, ${observation.empty} without events${failed ? `, failed: ${failed}` : ""}.`,
+  ];
+  if (observation.observed.length > 0)
+    lines.push(
+      `OBSERVE MODE: no order was moved, nothing was written. Statuses seen: ` +
+        observation.observed
+          .map(
+            (o) =>
+              `${o.code}${o.description ? ` "${o.description}"` : ""} (${o.parcels})`,
+          )
+          .join("; ") +
+        ".",
+    );
+  return lines.join("\n");
+}

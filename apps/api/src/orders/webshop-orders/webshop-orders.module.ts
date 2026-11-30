@@ -29,6 +29,7 @@ import { WebshopOrdersService } from "./webshop-orders.service.js";
 import { WebshopParcelStatusHealthController } from "./webshop-parcel-status-health.controller.js";
 import { ParcelStatusCodesController } from "./parcel-status-codes.controller.js";
 import { ParcelStatusCodesService } from "./parcel-status-codes.service.js";
+import { ParcelStatusObserveScheduler } from "./parcel-status-observe.scheduler.js";
 import { WebshopParcelStatusScheduler } from "./webshop-parcel-status.scheduler.js";
 import { WebshopParcelStatusService } from "./webshop-parcel-status.service.js";
 import { WebshopProblemReportPullScheduler } from "./webshop-problem-report-pull.scheduler.js";
@@ -61,6 +62,7 @@ import { WebshopMailOutboxService } from "./webshop-mail-outbox.service.js";
     WebshopParcelStatusService,
     WebshopParcelStatusScheduler,
     ParcelStatusCodesService,
+    ParcelStatusObserveScheduler,
     WebshopProblemReportPullService,
     WebshopProblemReportPullScheduler,
     WebshopWithdrawalPullService,
