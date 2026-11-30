@@ -1763,19 +1763,22 @@ describe(
     describe("karbantartási fajta és az eszköz esedékessége", () => {
       const SIGNED_AT = new Date("2026-11-30T10:00:00.000Z");
 
+      // minden hívás saját sorszámot kap: két teszt ugyanazzal a fajtával ugyanarra az eszközszámra és jegyszámra ütközne (CI: Unique constraint failed on assetNumber)
+      let sheetSequence = 0;
       async function sheetOfJob(maintenanceKind: "PREVENTIVE" | null) {
+        sheetSequence += 1;
         const asset = await prisma.asset.create({
           data: {
             customerId,
             departmentId: bioDepartmentId,
-            assetNumber: `${TEST_ASSET_PREFIX}KS${suffix}${maintenanceKind ?? "N"}`,
+            assetNumber: `${TEST_ASSET_PREFIX}KS${suffix}-${sheetSequence}`,
             name: "Szűrő",
             preventiveIntervalMonths: 1,
           },
         });
         const job = await prisma.serviceJob.create({
           data: {
-            jobNumber: `${TEST_JOB_PREFIX}KS${suffix}${maintenanceKind ?? "N"}`,
+            jobNumber: `${TEST_JOB_PREFIX}KS${suffix}-${sheetSequence}`,
             title: "Havi karbantartás",
             kind: "MAINTENANCE",
             maintenanceKind,
