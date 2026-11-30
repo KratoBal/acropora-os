@@ -1,5 +1,9 @@
 import { environment } from "@/config/env";
 import { authSessionStore } from "@/lib/auth/token-store";
+import {
+  refreshStoredExpiry,
+  SESSION_EXPIRES_AT_HEADER,
+} from "@/lib/auth/sliding-expiry";
 
 import { keresIdokorlatja } from "./idokorlat";
 import { needsJsonContentType } from "./json-content-type";
@@ -115,6 +119,16 @@ export async function apiRequest<T>(
       const message = await readErrorMessage(response);
       throw new ApiError(message, response.status);
     }
+
+    /*
+      A CSÚSZTATOTT LEJÁRAT A FEJLÉCBŐL (35a48fd7): a döntés a `sliding-expiry.ts`-ben. Nem várjuk meg, és a hibája nem érheti el a kérést:
+      a válasz a hívóé, a lejárat frissítése mellékhatás.
+    */
+    void refreshStoredExpiry(
+      authSessionStore,
+      token,
+      response.headers.get(SESSION_EXPIRES_AT_HEADER),
+    ).catch(() => undefined);
 
     if (response.status === 204) {
       return undefined as T;

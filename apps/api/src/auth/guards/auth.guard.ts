@@ -16,6 +16,7 @@ import {
   CSRF_HEADER_NAME,
   parseCookies,
   SESSION_COOKIE_NAME,
+  SESSION_EXPIRES_AT_HEADER,
 } from "../cookie.util.js";
 import { IS_PUBLIC_KEY } from "../decorators/public.decorator.js";
 
@@ -48,6 +49,16 @@ export class AuthGuard implements CanActivate {
       request.authToken = bearerToken;
       request.sessionExpiresAt = resolved.expiresAt;
       request.sessionKind = resolved.kind;
+      /*
+        A CSÚSZTATOTT LEJÁRAT MINDEN VÁLASZBAN (kártya 35a48fd7, murena 63712). A süti ágon a böngésző a `maxAge`-ből tudja; a Bearer
+        (telefon) ágon eddig CSAK a `/auth/me` törzse hozta, és a telefon azt csak hidegindításkor kérdezi. Egy 30 napnál tovább
+        újraindítás nélkül élő app így a SAJÁT, régi lejáratát nézte, és visszatéréskor eldobta a szerveren még érvényes munkamenetet.
+        A fejléc minden hitelesített válaszra megy (a tesztkontextus válaszán nincs `setHeader`, ezért feltételes).
+      */
+      context
+        .switchToHttp()
+        .getResponse<{ setHeader?: (name: string, value: string) => void }>()
+        .setHeader?.(SESSION_EXPIRES_AT_HEADER, resolved.expiresAt);
       return true;
     }
 
