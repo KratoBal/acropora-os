@@ -321,7 +321,7 @@ export function WorksheetDetail({ id }: { id: string }) {
                 : "scroll-mt-6"
             }
           >
-            <PilotCard>
+            <PilotCard className={enyem ? "!bg-pilot-aqua-50" : ""}>
               <PilotCardHeader title="Aláírás" />
               <div className="px-5 py-4">
                 {signature ? (

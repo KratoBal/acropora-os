@@ -674,6 +674,7 @@ export function PilotWorksheetDetailPage({
               </PilotFormField>
               <ConfirmDialog
                 open={confirmUnseen}
+                tone="accent"
                 title="Kiküldöd olyannak, aki nem látja a helyszínt?"
                 consequence={`${sendToSigner?.name ?? "A kiválasztott aláíró"} nem látja a lap helyszínét (${locationText}) a partner portálon, ezért a lapot nem fogja látni, amíg a helyszínt nem rendeled hozzá a felhasználóhoz.`}
                 recovery="A helyszín hozzárendelése után a lap azonnal látszik neki, a kiküldést nem kell visszavonni."
