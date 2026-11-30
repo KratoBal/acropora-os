@@ -205,6 +205,17 @@ const PAROK: readonly Par[] = [
     dtoMinimum: 1,
   },
   {
+    /** Az általános karbantartás egy lépése (e8d15fd8): kiszerelés, szervizben, visszaszerelés, beüzemelés, a telefon idejével. */
+    mit: "általános karbantartás lépése",
+    mobil: "../mobile/src/lib/api/service-jobs.ts",
+    mobilNev: "RecordMaintenanceStepInput",
+    dto: "src/service-jobs/dto.ts",
+    dtoNev: "RecordMaintenanceStepDto",
+    kontroll: ["step", "at"],
+    mobilMinimum: 2,
+    dtoMinimum: 2,
+  },
+  {
     /** A karbantartás kezdése a telefonon (593d8014): a telefon ideje. */
     mit: "karbantartás kezdése",
     mobil: "../mobile/src/lib/api/worksheets.ts",
@@ -604,7 +615,8 @@ const PAROK: readonly Par[] = [
 // 2026-11-30: 37 -> 38, bármely munkatárs napjának jelölése a telefonon, attendance.manage joggal
 // (t-20261130-jelenleti-iv-mobil), párral; a visszaállításnak (DELETE) nincs törzse
 // 2026-11-30: 38 -> 40, a karbantartás kezdése és befejezése a telefonon (593d8014), mindkettő párral; a fázisos kép multipart
-const IRAS_HIVASOK_MA = 40;
+// 2026-11-30: 40 -> 41, az általános karbantartás egy lépése a telefonon (e8d15fd8), párral; a szerviz munkalap multipart
+const IRAS_HIVASOK_MA = 41;
 
 describe("a mobil kérés-törzsei a szerver DTO-ihoz mérve", () => {
   it(`ma pontosan ${IRAS_HIVASOK_MA} JSON-törzset küld a telefon`, () => {

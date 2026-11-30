@@ -6,6 +6,11 @@ import {
 import { offlineDatabase } from "./database";
 import { readPhotoPayload, type PhotoPayload } from "./queue-order";
 import {
+  summarizeQueuedGeneralMaintenance,
+  type GeneralMaintenanceStep,
+  type QueuedJobStep,
+} from "../service-jobs/general-maintenance";
+import {
   summarizeQueuedMaintenance,
   type QueuedWorksheetStep,
   type WorksheetPhotoPhase,
@@ -855,6 +860,70 @@ export async function queueCounts(): Promise<{
     recordings: szam(varakozo, "create"),
     photos: szam(varakozo, "upload-photo"),
   };
+}
+
+/**
+ * AZ ÁLTALÁNOS KARBANTARTÁS LÉPÉSE A SORBA (e8d15fd8): `update` sor a MÁR LÉTEZŐ karbantartási lapon, lépésenként egy. Ha még nem indult el,
+ * az újabb megnyomás az időt cseréli; a szerver az ismétlést amúgy is no-opnak veszi.
+ */
+export async function enqueueJobStep(input: {
+  id: string;
+  jobId: string;
+  payload: QueuedJobStep;
+  createdAt: string;
+}): Promise<EnqueueResult> {
+  try {
+    const db = await offlineDatabase();
+    const letezo = await db.getFirstAsync<{ state: string }>(
+      `SELECT state FROM sync_queue WHERE id = ?`,
+      [input.id],
+    );
+    if (!letezo) {
+      await db.runAsync(
+        `INSERT INTO sync_queue
+           (id, operation, entity_type, entity_id, payload_json, created_at, attempt_count, last_error, state)
+         VALUES (?, 'update', 'service-job', ?, ?, ?, 0, NULL, 'pending')`,
+        [input.id, input.jobId, JSON.stringify(input.payload), input.createdAt],
+      );
+      return { ok: true, operationId: input.id };
+    }
+    const result = await db.runAsync(
+      `UPDATE sync_queue
+          SET payload_json = ?, created_at = ?, state = 'pending', attempt_count = 0, last_error = NULL
+        WHERE id = ? AND state IN ('pending', 'failed')`,
+      [JSON.stringify(input.payload), input.createdAt, input.id],
+    );
+    if (result.changes === 0)
+      return {
+        ok: false,
+        error: `az előző lépés állapota most: ${letezo.state}`,
+      };
+    return { ok: true, operationId: input.id };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+/** A karbantartási lapon mi vár még a telefonon: a lépések és a külső szerviz-munkalapok (e8d15fd8). Az eldobott sorok kimaradnak. */
+export async function queuedGeneralMaintenanceState(jobId: string): Promise<{
+  steps: Partial<Record<GeneralMaintenanceStep, string>>;
+  serviceWorksheets: number;
+}> {
+  const db = await offlineDatabase();
+  const stepRows = await db.getAllAsync<{ payload_json: string }>(
+    `SELECT payload_json FROM sync_queue
+      WHERE entity_type = 'service-job' AND entity_id = ? AND operation = 'update' AND state <> 'discarded'`,
+    [jobId],
+  );
+  const worksheetRows = await db.getAllAsync<{ payload_json: string }>(
+    `SELECT payload_json FROM sync_queue
+      WHERE entity_type = 'asset' AND operation = 'upload-photo' AND state <> 'discarded'
+        AND payload_json LIKE '%SERVICE_WORKSHEET%'`,
+  );
+  return summarizeQueuedGeneralMaintenance(stepRows, worksheetRows, jobId);
 }
 
 /**

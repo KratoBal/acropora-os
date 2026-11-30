@@ -8,6 +8,10 @@ import {
 import type { SyncEntityType, SyncOperation, SyncQueueRow } from "./sync-queue";
 import { readQueuedWorksheetLine } from "../worksheets/worksheet-line";
 import { readQueuedWorksheetStep } from "../worksheets/maintenance-steps";
+import {
+  GENERAL_STEP_LABEL,
+  readQueuedJobStep,
+} from "../service-jobs/general-maintenance";
 
 /**
  * MI ALL A SORBAN, EMBERI ALAKBAN -- ES MIT LEHET VELE KEZDENI.
@@ -212,6 +216,14 @@ export function describeQueueEntry(row: SyncQueueRow): {
       return { kind: "Fénykép", title: payload?.name ?? "ismeretlen kép" };
     }
     case "update": {
+      // a karbantartási lap egyetlen `update` sora az általános karbantartás egy lépése (e8d15fd8)
+      if (row.entityType === "service-job") {
+        const step = readQueuedJobStep(row.payloadJson);
+        return {
+          kind: step ? GENERAL_STEP_LABEL[step.step] : "Karbantartási lépés",
+          title: step?.label.trim() ? step.label : "olvashatatlan lépés",
+        };
+      }
       // a munkalap egyetlen `update` sora a karbantartás kezdése vagy befejezése (593d8014)
       if (row.entityType === "worksheet") {
         const step = readQueuedWorksheetStep(row.payloadJson);

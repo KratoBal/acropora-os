@@ -1,3 +1,4 @@
+import type { MaintenanceStepTimes } from "./general-maintenance";
 /**
  * A HIBAJEGY VÁLASZ-TÍPUSAI, A HÁLÓZATTÓL KÜLÖN.
  *
@@ -316,6 +317,24 @@ export interface ServiceJobDetail extends Omit<
    * megvan, a parancs nincs.
    */
   assignees: ServiceJobAssignee[];
+  /** A karbantartás fajtája (c8f4ec0c): csak karbantartási lapon, ha megadták. Hiányzik a régebbi szerver válaszából. */
+  maintenanceKind?: "PREVENTIVE" | "GENERAL" | null;
+  /** Az általános karbantartás négy lépésének ideje (e8d15fd8): csak GENERAL lapon, egyébként `null`. */
+  maintenanceSteps?: MaintenanceStepTimes | null;
+  /** A szervizben keletkezett külső munkalapok az eszközök iratai közül, a lap szerint (e8d15fd8). */
+  serviceWorksheets?: ServiceJobServiceWorksheet[];
+}
+
+/** Egy külső szerviz-munkalap: az eszköz dokumentuma, a karbantartási laphoz kötve (e8d15fd8). Tükör: `packages/types` `ServiceJobServiceWorksheet`. */
+export interface ServiceJobServiceWorksheet {
+  documentId: string;
+  assetId: string;
+  assetNumber: string;
+  assetName: string;
+  fileName: string;
+  contentType: string;
+  sizeBytes: number;
+  createdAt: string;
 }
 
 /** Egy felelos a jegyen. A `name` a becenev, ha van. */

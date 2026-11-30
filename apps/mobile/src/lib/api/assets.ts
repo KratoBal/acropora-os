@@ -455,12 +455,7 @@ export function getAssetQr(id: string) {
  * veti össze - ha a szerveren egy hatodik fajta keletkezik, itt semmi nem szól.
  */
 export type AssetDocumentType =
-  | "INVOICE"
-  | "WARRANTY"
-  | "MANUAL"
-  | "OTHER"
-  | "PHOTO"
-  | "SERVICE_WORKSHEET";
+  "INVOICE" | "WARRANTY" | "MANUAL" | "OTHER" | "PHOTO" | "SERVICE_WORKSHEET";
 
 /**
  * Egy feltöltött dokumentum sora, ahogy a végpont visszaadja.
@@ -547,10 +542,16 @@ export function setAssetDocumentCaption(
 
 export async function uploadAssetDocuments(
   id: string,
-  input: { type?: AssetDocumentType; files: readonly PickedFile[] },
+  input: {
+    type?: AssetDocumentType;
+    files: readonly PickedFile[];
+    /** A karbantartási lap, amelyhez a külső szerviz-munkalap tartozik (`type: "SERVICE_WORKSHEET"`, e8d15fd8). */
+    serviceJobId?: string;
+  },
 ): Promise<AssetDocumentSummary[]> {
-  const built = buildDocumentUpload(input);
+  const built = buildDocumentUpload({ type: input.type, files: input.files });
   if (!built.ok) throw new Error(built.reason);
+  if (input.serviceJobId) built.body.append("serviceJobId", input.serviceJobId);
 
   return apiRequest<AssetDocumentSummary[]>(
     `${BASE}/${encodeURIComponent(id)}/documents`,
