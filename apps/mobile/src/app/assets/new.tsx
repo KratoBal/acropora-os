@@ -79,6 +79,10 @@ import {
   describeCachedOwnersNotice,
 } from "@/lib/offline/offline-notice";
 import { enqueueAssetCreate, enqueuePhoto } from "@/lib/offline/queue-store";
+import {
+  assetPhotoClientKey,
+  ownerPhotoOperationId,
+} from "@/lib/offline/queue-order";
 import { filterOwners } from "@/lib/assets/owner-search";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { getServiceCapabilities } from "@/lib/auth/webshop-authorization";
@@ -652,9 +656,21 @@ export default function NewAssetScreen() {
         // korabban `type: "OTHER"` allt, es epp az akadalyozta meg, hogy a
         // helyszini fenykep PHOTO-t kapjon -- a partner pedig a PHOTO-t latja,
         // az OTHER-t nem.
-        const feltoltve = await uploadAssetDocuments(terv.ownerId, {
-          files: terv.files,
-        });
+        // fájlonként, kulccsal (barracuda 63979): a kézi újrapróbálás a már fent lévő képet nem tölti fel másodszor
+        const feltoltve = [];
+        for (const kep of terv.files)
+          feltoltve.push(
+            ...(await uploadAssetDocuments(terv.ownerId, {
+              files: [kep],
+              clientOperationId: assetPhotoClientKey(
+                ownerPhotoOperationId({
+                  entityType: "asset",
+                  ownerId: terv.ownerId,
+                  uri: kep.uri,
+                }),
+              ),
+            })),
+          );
         return {
           maradjunk: false,
           message: `${feltoltve.length} fénykép feltöltve.`,

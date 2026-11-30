@@ -704,6 +704,17 @@ export class UploadAssetDocumentDto {
   @IsString() @IsOptional() serviceJobId?: string;
 
   /**
+   * A TELEFON MŰVELET-AZONOSÍTÓJA (barracuda 63979): a sorból újraküldött feltöltés a korábbi sort kapja vissza, nem egy második példányt.
+   * Ugyanaz a minta, mint a munkalap-feltöltésnél; kulccsal egy kérés egy fájlt vihet.
+   */
+  @Matches(/^[A-Za-z0-9_.:-]{8,128}$/, {
+    message:
+      "A művelet-azonosító 8-128 karakter lehet: betű, szám, kötőjel, aláhúzás, pont és kettőspont.",
+  })
+  @IsOptional()
+  clientOperationId?: string;
+
+  /**
    * A FAJTA ELHAGYHATO, ES HA HIANYZIK, A FAJL DONTI EL.
    *
    * === KET DOLGOT OLD MEG EGYSZERRE, ES A MASODIK KULON LELET ===

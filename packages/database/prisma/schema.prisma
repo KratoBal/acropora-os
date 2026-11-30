@@ -5506,6 +5506,10 @@ model AssetDocument {
   /// A KARBANTARTÁSI LAP, AMELYIK MIATT A DOKUMENTUM FELKERÜLT (kártya e8d15fd8): a szervizben keletkezett külső munkalap az ESZKÖZ dokumentuma, és ebből látszik, melyik
   /// karbantartáshoz tartozik. `SetNull`: a lap törlése nem viszi el az eszköz iratát.
   serviceJobId String?
+  /// A TELEFON MŰVELET-AZONOSÍTÓJA, a sorból újraküldött feltöltés idempotencia-kulcsa (barracuda 63979, acrobot 63983): ugyanaz a minta, mint a
+  /// `WorksheetDocument.clientOperationId`-nál. Egy elveszett válasz utáni újraküldés a korábbi sort kapja, nem egy második példányt. A webes
+  /// feltöltés nem küldi.
+  clientOperationId String? @unique
   createdAt    DateTime          @default(now())
 
   asset      Asset       @relation(fields: [assetId], references: [id], onDelete: Cascade)

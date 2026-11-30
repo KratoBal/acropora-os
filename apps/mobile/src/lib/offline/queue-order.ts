@@ -1,3 +1,4 @@
+import { photoClientKey } from "../operations-log/photo-key";
 import type { SyncQueueRow } from "./sync-queue";
 
 /**
@@ -118,6 +119,15 @@ export function photoOperationId(input: {
  * ugyanaz a fajl ket kulon feltoltese egyetlen sorra esne ossze -- a masodik
  * csendben elesne.
  */
+/**
+ * AZ ESZKÖZ-DOKUMENTUM SZERVER-KULCSA A SOR-AZONOSÍTÓBÓL (barracuda 63979): ugyanaz a képzés, mint a munkalap- és a napló-képnél
+ * (`photoClientKey`), `asph-` előtaggal. Az online próbálkozás és a sorból újraküldött ugyanazt viszi, tehat egy elveszett válasz utáni
+ * újraküldés a szerveren a korábbi sort kapja, nem egy második példányt.
+ */
+export function assetPhotoClientKey(operationId: string): string {
+  return photoClientKey("asph", operationId);
+}
+
 export function ownerPhotoOperationId(input: {
   entityType: string;
   ownerId: string;

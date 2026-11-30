@@ -12,6 +12,7 @@ import {
 } from "@/lib/api/service-jobs";
 import { deviceConnectivity } from "@/lib/offline/connectivity";
 import { uploadOrQueuePhotos } from "@/lib/offline/photo-upload-or-queue";
+import { assetPhotoClientKey } from "@/lib/offline/queue-order";
 import {
   enqueueJobStep,
   enqueuePhoto,
@@ -153,6 +154,14 @@ export function GeneralMaintenanceSteps({
             const created = await uploadServiceWorksheet(assetId, {
               files: egy,
               serviceJobId: id,
+              // ugyanaz a kulcs, mint a sorból újraküldötté (barracuda 63979)
+              clientOperationId: assetPhotoClientKey(
+                serviceWorksheetOperationId({
+                  jobId: id,
+                  assetId,
+                  uri: file.uri,
+                }),
+              ),
             });
             return { count: created.length };
           },

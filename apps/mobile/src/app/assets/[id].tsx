@@ -37,7 +37,10 @@ import {
 } from "@/lib/photos/pick-photos";
 import { describeUploadFailure } from "@/lib/api/network-failure";
 import { enqueuePhoto } from "@/lib/offline/queue-store";
-import { ownerPhotoOperationId } from "@/lib/offline/queue-order";
+import {
+  assetPhotoClientKey,
+  ownerPhotoOperationId,
+} from "@/lib/offline/queue-order";
 import {
   describePhotoSend,
   uploadOrQueuePhotos,
@@ -200,9 +203,26 @@ export default function AssetDetailScreen() {
       const eredmeny = await uploadOrQueuePhotos({
         connectivity: deviceConnectivity,
         files,
+        /*
+          FÁJLONKÉNT, A SOR-AZONOSÍTÓBÓL KÉPZETT KULCCSAL (barracuda 63979): ha a köteg közepén szakad meg a hálózat, a sorba tett, de már
+          fent lévő kép újraküldve a korábbi sort kapja, nem egy második példányt.
+        */
         upload: async (kepek) => {
-          const created = await uploadAssetDocuments(id, { files: kepek });
-          return { count: created.length };
+          let count = 0;
+          for (const kep of kepek) {
+            const created = await uploadAssetDocuments(id, {
+              files: [kep],
+              clientOperationId: assetPhotoClientKey(
+                ownerPhotoOperationId({
+                  entityType: "asset",
+                  ownerId: id,
+                  uri: kep.uri,
+                }),
+              ),
+            });
+            count += created.length;
+          }
+          return { count };
         },
         enqueue: async (file) => {
           const r = await enqueuePhoto({
