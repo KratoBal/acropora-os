@@ -1434,6 +1434,34 @@ describe("WorksheetsService: karbantartás a telefonon", () => {
     );
     assert.equal(alairt.ujrarajzolasok.length, 0);
 
+    // aláírásra kiküldött lapnál a régi példány archív sora megmarad (barracuda 63914): a partner láthatta
+    const kikuldott = feltolto({
+      detail: async () =>
+        worksheetRow({
+          ...egyEszkozos(),
+          versions: [
+            versionRow({
+              status: "AWAITING_SIGNATURE",
+              closedAt: new Date("2026-11-30T21:40:00.000Z"),
+              sentForSignatureAt: new Date("2026-11-30T21:45:00.000Z"),
+            }),
+          ],
+        }),
+    });
+    await kikuldott.service.addDocument(
+      "worksheet-1",
+      "PHOTO",
+      KEP,
+      "user-1",
+      { kind: "internal" },
+      null,
+      { phase: "AFTER" },
+    );
+    assert.equal(
+      (kikuldott.ujrarajzolasok[0] as { archive?: boolean }).archive,
+      true,
+    );
+
     const fazisNelkul = feltolto({
       detail: async () => lezart("AWAITING_SIGNATURE"),
     });

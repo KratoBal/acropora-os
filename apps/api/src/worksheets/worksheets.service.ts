@@ -348,26 +348,29 @@ export class WorksheetsService {
       throw error;
     }
 
-    if (
-      maintenance.phase &&
-      redrawsIssuedSheet(maintenance.phase, currentVersionRow(lap))
-    )
-      await this.redrawAfterLatePhoto(id);
+    const version = currentVersionRow(lap);
+    if (maintenance.phase && redrawsIssuedSheet(maintenance.phase, version))
+      // az aláírásra már kiküldött példányt a partner láthatta: annak archív sora megmarad (barracuda 63914)
+      await this.redrawAfterLatePhoto(id, version.sentForSignatureAt !== null);
     return created;
   }
 
   /**
    * A KIADOTT PDF ÚJRARAJZOLÁSA EGY KÉSVE BEÉRKEZETT KARBANTARTÁSI KÉP UTÁN (acrobot 63878). A feltöltés ettől NEM bukik el: a kép a
-   * lapon van, és a hiba a naplóba kerül; a lap kézi újragenerálása (`POST :id/sheet/regenerate`) ugyanezt pótolja.
+   * lapon van, és a hiba a naplóba kerül; a lap kézi újragenerálása (`POST :id/sheet/regenerate`) ugyanezt pótolja. Archív sor csak a már
+   * kiküldött lapnál marad (`archive`): a ki nem küldött példányt senki nem látta, az csak ugyanannak a munkának a hiányos változata.
    */
-  private async redrawAfterLatePhoto(id: string): Promise<void> {
+  private async redrawAfterLatePhoto(
+    id: string,
+    archive: boolean,
+  ): Promise<void> {
     try {
       const result = await this.repository.regenerateIssuedSheet(id, {
         actorName: "rendszer (késve beérkezett karbantartási fotó)",
         at: new Date()
           .toLocaleString("sv-SE", { timeZone: "Europe/Budapest" })
           .slice(0, 16),
-        archive: false,
+        archive,
       });
       if (!result.ok)
         this.logger.warn(
