@@ -348,10 +348,16 @@ export class WorksheetsService {
       throw error;
     }
 
-    const version = currentVersionRow(lap);
-    if (maintenance.phase && redrawsIssuedSheet(maintenance.phase, version))
-      // az aláírásra már kiküldött példányt a partner láthatta: annak archív sora megmarad (barracuda 63914)
-      await this.redrawAfterLatePhoto(id, version.sentForSignatureAt !== null);
+    // a verziót csak a karbantartási kép olvassa: a régi feltöltés útja változatlan
+    if (maintenance.phase) {
+      const version = currentVersionRow(lap);
+      if (redrawsIssuedSheet(maintenance.phase, version))
+        // az aláírásra már kiküldött példányt a partner láthatta: annak archív sora megmarad (barracuda 63914)
+        await this.redrawAfterLatePhoto(
+          id,
+          version.sentForSignatureAt !== null,
+        );
+    }
     return created;
   }
 
