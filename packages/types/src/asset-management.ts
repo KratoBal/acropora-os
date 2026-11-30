@@ -188,12 +188,7 @@ export type AssetOwnerType = "CUSTOMER" | "SUPPLIER";
  * A DTO masolata ugyanakkor MEGSZUNT: az a fajl mar ebbol a halmazbol dolgozik.
  */
 export type AssetDocumentType =
-  | "INVOICE"
-  | "WARRANTY"
-  | "MANUAL"
-  | "OTHER"
-  | "PHOTO"
-  | "SERVICE_WORKSHEET";
+  "INVOICE" | "WARRANTY" | "MANUAL" | "OTHER" | "PHOTO" | "SERVICE_WORKSHEET";
 
 export type AssetEventType =
   | "CREATED"

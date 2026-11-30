@@ -80,6 +80,32 @@ export class ServiceJobPackageService {
     return Buffer.from(bytes);
   }
 
+  /** Egy eszköz-dokumentum bájtjai (a szerviz munkalap): az adatbázisból, vagy a dokumentum-tárolóból az eszköz kulcsával. */
+  private async assetDocumentBytes(document: {
+    id: string;
+    assetId: string;
+    content: Uint8Array | null;
+    storageKey: string | null;
+  }): Promise<Buffer> {
+    if (document.content) return Buffer.from(document.content);
+    if (!this.documentStore || !document.storageKey)
+      throw new ServiceUnavailableException(
+        "A szerviz munkalap egyik tárolási forrásban sem érhető el.",
+      );
+    const key = {
+      owner: "asset" as const,
+      ownerId: document.assetId,
+      documentId: document.id,
+    };
+    assertStorageKeyMatches(document.storageKey, key);
+    const bytes = await this.documentStore.get(key);
+    if (!bytes)
+      throw new ServiceUnavailableException(
+        "A szerviz munkalap a dokumentum-tárolóban nem érhető el.",
+      );
+    return Buffer.from(bytes);
+  }
+
   /**
    * THE ISSUED SHEET OF A WORKSHEET'S CURRENT VERSION, or `null` (hidden for a partner, or none issued). One place for the
    * own and the linked worksheets: a rule that read the two sets differently would let a draft-marked sheet into one of them.
@@ -175,6 +201,11 @@ export class ServiceJobPackageService {
             createdAt: worksheet.createdAt,
           }))
         : undefined,
+      // a szerviz munkalap a csomagban külön fájl, a PDF-en egy sorban felsorolva (kártya e8d15fd8)
+      serviceWorksheets: (job.assetDocuments ?? []).map((document) => ({
+        fileName: document.fileName,
+        uploadedAt: document.createdAt,
+      })),
       photos: (job.documents ?? []).flatMap((document) =>
         document.thumbnail
           ? [{ thumbnail: document.thumbnail, caption: document.caption }]
@@ -267,6 +298,17 @@ export class ServiceJobPackageService {
       entries.push({
         name: `kapcsolodo-${document.fileName}`,
         bytes: await this.worksheetBytes(worksheet.id, document),
+      });
+    }
+
+    /*
+      A SZERVIZBEN KELETKEZETT KÜLSŐ MUNKALAP EREDETI FORMÁBAN, `szerviz-munkalap-` előtaggal (kártya e8d15fd8, acrobot 63925): a csomagban látszik, hogy a szerviz iratáról van szó,
+      és a fájlneve nem ütközhet a sajátunkéval.
+    */
+    for (const document of job.assetDocuments ?? []) {
+      entries.push({
+        name: `szerviz-munkalap-${document.fileName}`,
+        bytes: await this.assetDocumentBytes(document),
       });
     }
 

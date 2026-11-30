@@ -1110,28 +1110,37 @@ export function PilotAssetCreatePage() {
                     aria-label="Garancia lejárata"
                   />
                 </PilotField>
-                <PilotField requirement="optional" label="Intervallum (nap)">
-                  <PilotInput
-                    type="number"
-                    min={1}
-                    max={3650}
-                    value={serviceIntervalDays}
-                    onChange={setServiceIntervalDays}
-                    placeholder="pl. 30"
-                    aria-label="Karbantartási intervallum"
-                  />
-                </PilotField>
-                <PilotField
-                  requirement="optional"
-                  label="Következő karbantartás"
-                >
-                  <PilotInput
-                    type="date"
-                    value={nextServiceAt}
-                    onChange={setNextServiceAt}
-                    aria-label="Következő karbantartás"
-                  />
-                </PilotField>
+                {/* bekapcsolt fajtánál a régi napos intervallum és a kézi dátum nem érvényes: a következő karbantartást a rendszer számolja (acrobot 63934) */}
+                {cadence.PREVENTIVE.enabled ||
+                cadence.GENERAL.enabled ? null : (
+                  <>
+                    <PilotField
+                      requirement="optional"
+                      label="Intervallum (nap)"
+                    >
+                      <PilotInput
+                        type="number"
+                        min={1}
+                        max={3650}
+                        value={serviceIntervalDays}
+                        onChange={setServiceIntervalDays}
+                        placeholder="pl. 30"
+                        aria-label="Karbantartási intervallum"
+                      />
+                    </PilotField>
+                    <PilotField
+                      requirement="optional"
+                      label="Következő karbantartás"
+                    >
+                      <PilotInput
+                        type="date"
+                        value={nextServiceAt}
+                        onChange={setNextServiceAt}
+                        aria-label="Következő karbantartás"
+                      />
+                    </PilotField>
+                  </>
+                )}
               </div>
               <div className="px-5 pb-5">
                 <AssetMaintenanceCadenceFields

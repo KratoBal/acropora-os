@@ -693,6 +693,31 @@ describe("AssetEditorPage matricakód", () => {
     expect(kuldott.generalIntervalMonths).toBe(null);
   });
 
+  /*
+    A RÉGI NAPOS ALAPADATOK ELREJTÉSE (acrobot 63934): bekapcsolt fajtánál a régi "Intervallum (nap)" és a kézi "Következő karbantartás" nem érvényes, a rendszer számolja, ezért nincs a lapon; a fajták nélkül
+    a régi mezők ugyanúgy ott vannak. MI PIROSÍT: ha a két régi mező a bekapcsolt fajta mellett is látszik; ha a fajta nélküli eszközön eltűnnek.
+  */
+  it("bekapcsolt fajtánál a régi intervallum és a kézi dátum mező nincs a lapon, kikapcsolva újra ott van", async () => {
+    api.owners.mockResolvedValue(owners([servicePartner, inheritedCustomer]));
+    api.detail.mockResolvedValue(asset);
+    render(<AssetEditorPage assetId="asset-1" />);
+    await answered(api.detail, api.owners);
+
+    const user = userEvent.setup();
+    expect(
+      await screen.findByLabelText("Karbantartási intervallum"),
+    ).toBeTruthy();
+    expect(screen.getAllByLabelText("Következő karbantartás").length).toBe(1);
+
+    await user.click(screen.getByLabelText("Megelőző karbantartás"));
+    expect(screen.queryByLabelText("Karbantartási intervallum")).toBeNull();
+    expect(screen.queryByLabelText("Következő karbantartás")).toBeNull();
+
+    await user.click(screen.getByLabelText("Megelőző karbantartás"));
+    expect(screen.getByLabelText("Karbantartási intervallum")).toBeTruthy();
+    expect(screen.getAllByLabelText("Következő karbantartás").length).toBe(1);
+  });
+
   it("a bekapcsolt fajta érvénytelen gyakorisága megállítja a mentést", async () => {
     api.owners.mockResolvedValue(owners([servicePartner, inheritedCustomer]));
     api.detail.mockResolvedValue({ ...asset, generalIntervalMonths: 12 });
