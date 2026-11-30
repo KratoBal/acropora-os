@@ -644,6 +644,21 @@ export {
   ASSET_EXPORT_MAX,
   assetExportCells,
 } from "./asset-export.js";
+export {
+  addMonthsClamped,
+  ASSET_MAINTENANCE_DEFAULT_MONTHS,
+  ASSET_MAINTENANCE_KIND_LABELS,
+  ASSET_MAINTENANCE_KINDS,
+  ASSET_MAINTENANCE_MAX_MONTHS,
+  assetCombinedNextDue,
+  assetMaintenanceNextDue,
+  isAssetMaintenanceKind,
+  isValidMaintenanceMonths,
+} from "./asset-maintenance.js";
+export type {
+  AssetMaintenanceCadence,
+  AssetMaintenanceKind,
+} from "./asset-maintenance.js";
 export type { AssetLabel, AssetLabelIssueResult } from "./asset-label.js";
 export type {
   UnitOfMeasure,

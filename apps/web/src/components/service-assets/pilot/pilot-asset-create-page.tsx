@@ -72,6 +72,12 @@ import {
   PilotThemeRoot,
 } from "@/components/pilot/pilot-ui";
 import { PilotWaitingField } from "@/components/pilot/pilot-waiting-field";
+import { AssetMaintenanceCadenceFields } from "../asset-maintenance-cadence-fields";
+import {
+  emptyMaintenanceCadenceForm,
+  maintenanceCadenceProblem,
+  maintenanceMonthsToSave,
+} from "../asset-maintenance-form";
 
 /**
  * A FIGMA MAKE TERV ÁTÜLTETÉSE -- ÚJ ESZKÖZ ŰRLAP (7. kör, 3/3 rész).
@@ -211,6 +217,7 @@ export function PilotAssetCreatePage() {
   const [warrantyExpiresAt, setWarrantyExpiresAt] = useState("");
   const [serviceIntervalDays, setServiceIntervalDays] = useState("");
   const [nextServiceAt, setNextServiceAt] = useState("");
+  const [cadence, setCadence] = useState(emptyMaintenanceCadenceForm);
   const [description, setDescription] = useState("");
   const [notes, setNotes] = useState("");
   /*
@@ -462,6 +469,11 @@ export function PilotAssetCreatePage() {
       setError("A karbantartási intervallum legalább 1 nap legyen.");
       return;
     }
+    const cadenceProblem = maintenanceCadenceProblem(cadence);
+    if (cadenceProblem) {
+      setError(cadenceProblem);
+      return;
+    }
     const labelProblem = assetLabelCreateProblem(labelCode);
     if (labelProblem === "missing") {
       setError("Írd be a matrica kódját.");
@@ -532,6 +544,10 @@ export function PilotAssetCreatePage() {
         warrantyExpiresAt: toIsoDate(warrantyExpiresAt),
         serviceIntervalDays: interval,
         nextServiceAt: toIsoDate(nextServiceAt),
+        preventiveIntervalMonths:
+          maintenanceMonthsToSave(cadence.PREVENTIVE) ?? undefined,
+        generalIntervalMonths:
+          maintenanceMonthsToSave(cadence.GENERAL) ?? undefined,
         description: description.trim() || undefined,
         notes: notes.trim() || undefined,
       });
@@ -1116,6 +1132,14 @@ export function PilotAssetCreatePage() {
                     aria-label="Következő karbantartás"
                   />
                 </PilotField>
+              </div>
+              <div className="px-5 pb-5">
+                <AssetMaintenanceCadenceFields
+                  value={cadence}
+                  onChange={(kind, next) =>
+                    setCadence((current) => ({ ...current, [kind]: next }))
+                  }
+                />
               </div>
               <div className="px-5 pb-5">
                 <PilotField requirement="optional" label="Belső megjegyzés">

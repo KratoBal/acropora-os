@@ -332,6 +332,41 @@ describe("AssetDetailPage megerősítései", () => {
  *
  * Ket dolgot merunk, es mind a ketto olyan, aminek az elromlasa NEMA lenne.
  */
+/*
+  A KARBANTARTÁS FAJTÁI AZ ESZKÖZ LAPJÁN (kártya c8f4ec0c): a bekapcsolt fajta gyakorisága, utolsó elvégzése és esedékessége látszik; a ki nem kapcsolt fajta nem. MI PIROSÍT: ha a
+  sor eltűnik; ha a ki nem kapcsolt fajta is megjelenik; ha a még el nem végzett fajta nem mondja ki, hogy azonnal esedékes.
+*/
+describe("AssetDetailPage karbantartási fajták", () => {
+  it("a bekapcsolt fajta gyakorisága és esedékessége látszik, a ki nem kapcsolt fajta nem", async () => {
+    api.detail.mockResolvedValue({
+      ...asset,
+      preventiveIntervalMonths: 1,
+      preventiveLastDoneAt: "2020-01-10T10:00:00.000Z",
+    } as unknown as AssetDetail);
+    render(<AssetDetailPage assetId="asset-1" />);
+
+    const label = await screen.findByText("Megelőző karbantartás");
+    expect(label).toBeInTheDocument();
+    expect(screen.getByText(/1 hónaponként\. Utolsó:/)).toBeInTheDocument();
+    expect(screen.getByText(/\(esedékes\)/)).toBeInTheDocument();
+    expect(screen.queryByText("Általános karbantartás")).toBeNull();
+  });
+
+  it("a még el nem végzett fajta azonnal esedékes", async () => {
+    api.detail.mockResolvedValue({
+      ...asset,
+      generalIntervalMonths: 12,
+    } as unknown as AssetDetail);
+    render(<AssetDetailPage assetId="asset-1" />);
+
+    expect(
+      await screen.findByText(
+        "12 hónaponként. Még nem volt elvégezve, azonnal esedékes.",
+      ),
+    ).toBeInTheDocument();
+  });
+});
+
 describe("AssetDetailPage fejléc", () => {
   /**
    * A LAP CIME AZ ESZKOZ NEVE, a szama a folotte allo kis sor. Forditva volt.

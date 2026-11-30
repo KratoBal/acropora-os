@@ -639,6 +639,84 @@ describe("AssetEditorPage matricakód", () => {
     expect(kuldott.notes).toBe(null);
   });
 
+  /*
+    A KARBANTARTÁS GYAKORISÁGA FAJTÁNKÉNT (kártya c8f4ec0c). MI PIROSÍT: ha a kapcsoló és a szám nem megy fel a mentéssel; ha a
+    kikapcsolt fajta nem `null`-t küld (a hiányzó mező a szerveren nem kapcsol ki semmit); ha a bekapcsolt, de érvénytelen gyakoriság átmegy.
+  */
+  it("a mentés a bekapcsolt fajtát hónappal küldi, a kikapcsoltat null-lal", async () => {
+    api.owners.mockResolvedValue(owners([servicePartner, inheritedCustomer]));
+    api.detail.mockResolvedValue({ ...asset, generalIntervalMonths: 12 });
+    api.update.mockResolvedValue(asset);
+    render(<AssetEditorPage assetId="asset-1" />);
+    await answered(api.detail, api.owners);
+
+    const user = userEvent.setup();
+    // az általános már be van kapcsolva a tárolt eszközön, a megelőzőt bekapcsoljuk (alap: 1)
+    const general = await screen.findByLabelText("Általános karbantartás");
+    expect((general as HTMLInputElement).checked).toBe(true);
+    await user.click(screen.getByLabelText("Megelőző karbantartás"));
+    await user.clear(
+      screen.getByLabelText("Általános karbantartás: gyakoriság (hónap)"),
+    );
+    await user.type(
+      screen.getByLabelText("Általános karbantartás: gyakoriság (hónap)"),
+      "6",
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Módosítások mentése" }),
+    );
+
+    await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1));
+    const sent = api.update.mock.calls[0]?.[2];
+    expect(sent?.preventiveIntervalMonths).toBe(1);
+    expect(sent?.generalIntervalMonths).toBe(6);
+  });
+
+  it("a kikapcsolt fajta null-t küld, így a szerver ki is kapcsolja", async () => {
+    api.owners.mockResolvedValue(owners([servicePartner, inheritedCustomer]));
+    api.detail.mockResolvedValue({ ...asset, preventiveIntervalMonths: 1 });
+    api.update.mockResolvedValue(asset);
+    render(<AssetEditorPage assetId="asset-1" />);
+    await answered(api.detail, api.owners);
+
+    const user = userEvent.setup();
+    await user.click(await screen.findByLabelText("Megelőző karbantartás"));
+    await user.click(
+      screen.getByRole("button", { name: "Módosítások mentése" }),
+    );
+
+    await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1));
+    const kuldott = JSON.parse(
+      JSON.stringify(api.update.mock.calls[0]?.[2] ?? {}),
+    );
+    expect(kuldott.preventiveIntervalMonths).toBe(null);
+    expect(kuldott.generalIntervalMonths).toBe(null);
+  });
+
+  it("a bekapcsolt fajta érvénytelen gyakorisága megállítja a mentést", async () => {
+    api.owners.mockResolvedValue(owners([servicePartner, inheritedCustomer]));
+    api.detail.mockResolvedValue({ ...asset, generalIntervalMonths: 12 });
+    render(<AssetEditorPage assetId="asset-1" />);
+    await answered(api.detail, api.owners);
+
+    const user = userEvent.setup();
+    const months = await screen.findByLabelText(
+      "Általános karbantartás: gyakoriság (hónap)",
+    );
+    // az üresen hagyott szám a böngésző saját ellenőrzésén átmegy, ezért ezt az űrlap őrzi (a 0 és a 121 a `min`/`max` miatt a böngészőnél áll meg)
+    await user.clear(months);
+    await user.click(
+      screen.getByRole("button", { name: "Módosítások mentése" }),
+    );
+
+    expect(
+      await screen.findByText(
+        "Általános karbantartás: a gyakoriság 1 és 120 közötti egész hónap legyen.",
+      ),
+    ).toBeTruthy();
+    expect(api.update).not.toHaveBeenCalled();
+  });
+
   it("a rossz ALAK a szerkesztő ágon is megállítja a mentést", async () => {
     api.owners.mockResolvedValue(owners([servicePartner, inheritedCustomer]));
     api.detail.mockResolvedValue(asset);

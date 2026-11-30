@@ -64,6 +64,14 @@ import {
   assetUnitApplies,
 } from "@acropora/types";
 import { AssetUnitAdornment } from "./asset-unit-adornment";
+import { AssetMaintenanceCadenceFields } from "./asset-maintenance-cadence-fields";
+import {
+  emptyMaintenanceCadenceForm,
+  maintenanceCadenceFormOf,
+  maintenanceCadenceProblem,
+  maintenanceMonthsToSave,
+} from "./asset-maintenance-form";
+
 import {
   parentAssetRows,
   parentAssetTruncation,
@@ -247,6 +255,7 @@ export function AssetEditorPage({ assetId }: { assetId?: string }) {
   const [warrantyExpiresAt, setWarrantyExpiresAt] = useState("");
   const [serviceIntervalDays, setServiceIntervalDays] = useState("");
   const [nextServiceAt, setNextServiceAt] = useState("");
+  const [cadence, setCadence] = useState(emptyMaintenanceCadenceForm);
   const [description, setDescription] = useState("");
   const [notes, setNotes] = useState("");
   const [loadingOptions, setLoadingOptions] = useState(true);
@@ -329,6 +338,7 @@ export function AssetEditorPage({ assetId }: { assetId?: string }) {
         setWarrantyExpiresAt(inputDate(asset.warrantyExpiresAt));
         setServiceIntervalDays(asset.serviceIntervalDays?.toString() ?? "");
         setNextServiceAt(inputDate(asset.nextServiceAt));
+        setCadence(maintenanceCadenceFormOf(asset));
         setDescription(asset.description ?? "");
         setNotes(asset.notes ?? "");
         setUpdatedAt(asset.updatedAt);
@@ -528,6 +538,11 @@ export function AssetEditorPage({ assetId }: { assetId?: string }) {
       setError("A karbantartási intervallum legalább 1 nap legyen.");
       return;
     }
+    const cadenceProblem = maintenanceCadenceProblem(cadence);
+    if (cadenceProblem) {
+      setError(cadenceProblem);
+      return;
+    }
     /**
      * A MATRICA-SZABALY UGYANABBOL A FUGGVENYBOL JON, MINT A SZERVERE ES A
      * TELEFONE. Egy harmadik minta itt pontosan ott csuszna el, ahol senki nem
@@ -639,6 +654,11 @@ export function AssetEditorPage({ assetId }: { assetId?: string }) {
             warrantyExpiresAt: toIsoDate(warrantyExpiresAt) ?? null,
             serviceIntervalDays: interval ?? null,
             nextServiceAt: toIsoDate(nextServiceAt) ?? null,
+            // a kikapcsolt fajta `null`: a szerver kikapcsolja (a hiányzó mező nem változtatna)
+            preventiveIntervalMonths: maintenanceMonthsToSave(
+              cadence.PREVENTIVE,
+            ),
+            generalIntervalMonths: maintenanceMonthsToSave(cadence.GENERAL),
             description: description.trim() || null,
             notes: notes.trim() || null,
             // A NORMALIZALT ALAK MEGY EL, es URES MEZONEL EL SEM MEGY -- a
@@ -694,6 +714,10 @@ export function AssetEditorPage({ assetId }: { assetId?: string }) {
             warrantyExpiresAt: toIsoDate(warrantyExpiresAt),
             serviceIntervalDays: interval,
             nextServiceAt: toIsoDate(nextServiceAt),
+            preventiveIntervalMonths:
+              maintenanceMonthsToSave(cadence.PREVENTIVE) ?? undefined,
+            generalIntervalMonths:
+              maintenanceMonthsToSave(cadence.GENERAL) ?? undefined,
             description: description.trim() || undefined,
             notes: notes.trim() || undefined,
           });
@@ -1287,6 +1311,14 @@ export function AssetEditorPage({ assetId }: { assetId?: string }) {
                   onChange={(nextValue) => setNextServiceAt(nextValue)}
                 />
               </PilotFormField>
+            </div>
+            <div className="mt-5">
+              <AssetMaintenanceCadenceFields
+                value={cadence}
+                onChange={(kind, next) =>
+                  setCadence((current) => ({ ...current, [kind]: next }))
+                }
+              />
             </div>
             <PilotFormField label="Belső megjegyzés" className="mt-5">
               <Textarea

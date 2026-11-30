@@ -175,6 +175,68 @@ describe("az új eszköz a közös űrlap-vázon", () => {
     await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
   });
 
+  /*
+    A KARBANTARTÁS GYAKORISÁGA FAJTÁNKÉNT (kártya c8f4ec0c): a két kapcsoló alapból kikapcsolt, a bekapcsolás az alapot kínálja (megelőző 1, általános 12 hónap), és a mentés a
+    bekapcsolt fajtát hónappal küldi. MI PIROSÍT: ha az alap felcserélődik; ha a kikapcsolt fajta is elmegy; ha a mentés a számot nem viszi.
+  */
+  it("a karbantartás-kapcsolók alapból kikapcsoltak, bekapcsolva az alapot kínálják, és a mentés viszi", async () => {
+    await megjelenit();
+    expect(
+      (screen.getByLabelText("Megelőző karbantartás") as HTMLInputElement)
+        .checked,
+    ).toBe(false);
+    expect(
+      screen.queryByLabelText("Megelőző karbantartás: gyakoriság (hónap)"),
+    ).toBeNull();
+    fireEvent.click(screen.getByLabelText("Megelőző karbantartás"));
+    fireEvent.click(screen.getByLabelText("Általános karbantartás"));
+    expect(
+      (
+        screen.getByLabelText(
+          "Megelőző karbantartás: gyakoriság (hónap)",
+        ) as HTMLInputElement
+      ).value,
+    ).toBe("1");
+    expect(
+      (
+        screen.getByLabelText(
+          "Általános karbantartás: gyakoriság (hónap)",
+        ) as HTMLInputElement
+      ).value,
+    ).toBe("12");
+    fireEvent.change(
+      screen.getByLabelText("Általános karbantartás: gyakoriság (hónap)"),
+      { target: { value: "6" } },
+    );
+    fireEvent.change(screen.getByLabelText("Partner"), {
+      target: { value: "CUSTOMER:customer-1" },
+    });
+    fireEvent.change(screen.getByLabelText("Eszköz neve"), {
+      target: { value: "Felnyomó szivattyú" },
+    });
+    fireEvent.click(save());
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+    expect(api.create.mock.calls[0]?.[1]).toMatchObject({
+      preventiveIntervalMonths: 1,
+      generalIntervalMonths: 6,
+    });
+  });
+
+  it("kikapcsolt kapcsolóknál a gyakoriság nem megy el", async () => {
+    await megjelenit();
+    fireEvent.change(screen.getByLabelText("Partner"), {
+      target: { value: "CUSTOMER:customer-1" },
+    });
+    fireEvent.change(screen.getByLabelText("Eszköz neve"), {
+      target: { value: "Felnyomó szivattyú" },
+    });
+    fireEvent.click(save());
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+    const sent = JSON.parse(JSON.stringify(api.create.mock.calls[0]?.[1]));
+    expect("preventiveIntervalMonths" in sent).toBe(false);
+    expect("generalIntervalMonths" in sent).toBe(false);
+  });
+
   it("a Mégse a listára visz, mentés nélkül", async () => {
     await megjelenit();
     fireEvent.click(screen.getByRole("button", { name: "Mégse" }));

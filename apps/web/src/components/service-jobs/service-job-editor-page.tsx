@@ -15,6 +15,9 @@ import {
   PILOT_FIELD_HINT_CLASS,
 } from "@acropora/ui";
 import {
+  ASSET_MAINTENANCE_KIND_LABELS,
+  ASSET_MAINTENANCE_KINDS,
+  type AssetMaintenanceKind,
   hasPermission,
   PERMISSIONS,
   type WorksheetSelectablePartner,
@@ -110,6 +113,13 @@ export function ServiceJobEditorPage({
   const [departmentsLoaded, setDepartmentsLoaded] = useState(false);
   const [departmentId, setDepartmentId] = useState("");
   const [assetIds, setAssetIds] = useState<string[]>([]);
+  /**
+   * A KARBANTARTÁS FAJTÁJA (kártya c8f4ec0c): megelőző vagy általános. Ebből számolódik az eszközök esedékessége, ha a
+   * lap munkalapját aláírják. A szerződésből nyitott lap (a szerződéses út) nem kap fajtát.
+   */
+  const [maintenanceKind, setMaintenanceKind] = useState<
+    AssetMaintenanceKind | ""
+  >("");
   const [files, setFiles] = useState<File[]>([]);
   const [assigneeIds, setAssigneeIds] = useState<string[]>([]);
   // a mező-hibák az első mentési kísérlet UTÁN látszanak (előtte az összesítő és a halvány gomb jelez)
@@ -269,6 +279,11 @@ export function ServiceJobEditorPage({
       });
     if (!title.trim())
       missingFields.push({ label: titleLabel, fieldId: "hibajegy-cim-mezo" });
+    if (maintenance && !contractChoice && !maintenanceKind)
+      missingFields.push({
+        label: "Karbantartás fajtája",
+        fieldId: "karbantartas-fajta-mezo",
+      });
   }
   const missing = missingFields.map((field) => field.label);
   const canSubmit = missing.length === 0;
@@ -377,7 +392,12 @@ export function ServiceJobEditorPage({
               departmentId: departmentId || null,
               assetIds,
               assigneeIds,
-              ...(kind === "MAINTENANCE" ? { kind } : {}),
+              ...(kind === "MAINTENANCE"
+                ? {
+                    kind,
+                    ...(maintenanceKind ? { maintenanceKind } : {}),
+                  }
+                : {}),
             });
       } catch (cause) {
         // a válasz nélküli és az 5xx hibánál a lap létezhet: ugyanaz a kulcs
@@ -658,6 +678,37 @@ export function ServiceJobEditorPage({
                 }
               />
             </PilotField>
+
+            {maintenance && !contractChoice ? (
+              <PilotField
+                id="karbantartas-fajta-mezo"
+                label="Karbantartás fajtája"
+                requirement="required"
+                htmlFor="karbantartas-fajta"
+                error={errorOf(
+                  "Karbantartás fajtája",
+                  "Válaszd ki, megelőző vagy általános karbantartás ez.",
+                )}
+              >
+                <PilotSelect
+                  id="karbantartas-fajta"
+                  className="w-full"
+                  value={maintenanceKind}
+                  disabled={Boolean(created)}
+                  onChange={(nextValue) =>
+                    setMaintenanceKind(nextValue as AssetMaintenanceKind | "")
+                  }
+                  chevron
+                >
+                  <option value="">Válassz fajtát</option>
+                  {ASSET_MAINTENANCE_KINDS.map((option) => (
+                    <option key={option} value={option}>
+                      {ASSET_MAINTENANCE_KIND_LABELS[option]}
+                    </option>
+                  ))}
+                </PilotSelect>
+              </PilotField>
+            ) : null}
 
             <PilotField
               label="Részletek"

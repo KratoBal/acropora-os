@@ -17,6 +17,7 @@ import { randomUUID } from "node:crypto";
 
 import { conflictingFields, intendedFields } from "./asset-field-conflict.js";
 import { assetListOrderBy } from "./asset-list-order.js";
+import { assetNextServiceAtOnUpdate } from "./asset-maintenance-advance.js";
 import {
   ASSET_NEIGHBOR_SCAN_LIMIT,
   assetListNeighbors,
@@ -45,6 +46,7 @@ import type {
   AssetStatus,
 } from "@acropora/types";
 import {
+  assetCombinedNextDue,
   normalizeAssetLabelCode,
   normalizePerformanceValue,
   randomAssetLabelCode,
@@ -1436,7 +1438,25 @@ export class ServiceAssetsRepository extends Repository {
                     warrantyExpiresAt: optionalDate(input.warrantyExpiresAt),
                     serviceIntervalDays: input.serviceIntervalDays,
                     lastServicedAt: optionalDate(input.lastServicedAt),
+                    preventiveIntervalMonths:
+                      input.preventiveIntervalMonths ?? null,
+                    generalIntervalMonths: input.generalIntervalMonths ?? null,
+                    // a bekapcsolt fajta esedékességét a szerver számolja (új eszközön még nem volt elvégezve: azonnal esedékes), és az nyer a kézzel megadott dátummal szemben
                     nextServiceAt:
+                      assetCombinedNextDue(
+                        [
+                          {
+                            intervalMonths:
+                              input.preventiveIntervalMonths ?? null,
+                            lastDoneAt: null,
+                          },
+                          {
+                            intervalMonths: input.generalIntervalMonths ?? null,
+                            lastDoneAt: null,
+                          },
+                        ],
+                        new Date(),
+                      ) ??
                       optionalDate(input.nextServiceAt) ??
                       (input.serviceIntervalDays
                         ? addDays(
@@ -1910,6 +1930,43 @@ export class ServiceAssetsRepository extends Repository {
             ? existing.installedAt
             : optionalDate(input.installedAt);
         const baseDate = lastServicedAt ?? installedAt ?? new Date();
+        /*
+          A KARBANTARTÁS FAJTÁI (kártya c8f4ec0c). A bekapcsolt fajták legkorábbi esedékessége vezérli a `nextServiceAt`-ot,
+          ha a kérés a fajtákat, a következő dátumot vagy a régi napos beállításokat érinti; ha egyik fajta sincs
+          bekapcsolva, a régi napos szabály marad (a widget és az eszközlista ugyanazt a mezőt olvassa).
+        */
+        const preventiveIntervalMonths =
+          input.preventiveIntervalMonths === undefined
+            ? existing.preventiveIntervalMonths
+            : input.preventiveIntervalMonths;
+        const generalIntervalMonths =
+          input.generalIntervalMonths === undefined
+            ? existing.generalIntervalMonths
+            : input.generalIntervalMonths;
+        const kindsTouched =
+          input.preventiveIntervalMonths !== undefined ||
+          input.generalIntervalMonths !== undefined;
+        const nextServiceAt = assetNextServiceAtOnUpdate({
+          cadences: [
+            {
+              intervalMonths: preventiveIntervalMonths,
+              lastDoneAt: existing.preventiveLastDoneAt,
+            },
+            {
+              intervalMonths: generalIntervalMonths,
+              lastDoneAt: existing.generalLastDoneAt,
+            },
+          ],
+          kindsTouched,
+          sentNextServiceAt:
+            input.nextServiceAt === undefined
+              ? undefined
+              : optionalDate(input.nextServiceAt),
+          legacyInputsChanged: maintenanceInputsChanged,
+          intervalDays: interval ?? null,
+          baseDate,
+          now: new Date(),
+        });
         /**
          * A TELJESITMENY PARJAT AZ EREDMENY DONTI EL, NEM A BEKULDOTT MEZO --
          * ES EZERT ALL EZ ITT BENT, A `labelCode`-dal ELLENTETBEN.
@@ -2003,14 +2060,9 @@ export class ServiceAssetsRepository extends Repository {
           warrantyExpiresAt: optionalDate(input.warrantyExpiresAt),
           serviceIntervalDays: input.serviceIntervalDays,
           lastServicedAt: optionalDate(input.lastServicedAt),
-          nextServiceAt:
-            input.nextServiceAt !== undefined
-              ? optionalDate(input.nextServiceAt)
-              : maintenanceInputsChanged
-                ? interval
-                  ? addDays(baseDate, interval)
-                  : null
-                : undefined,
+          preventiveIntervalMonths: input.preventiveIntervalMonths,
+          generalIntervalMonths: input.generalIntervalMonths,
+          nextServiceAt,
           notes: optionalText(input.notes),
           performance: teljesitmeny.performance,
           performanceUnitId: teljesitmeny.unitId,
@@ -2801,6 +2853,10 @@ export class ServiceAssetsRepository extends Repository {
       warrantyExpiresAt: row.warrantyExpiresAt?.toISOString(),
       serviceIntervalDays: row.serviceIntervalDays ?? undefined,
       lastServicedAt: row.lastServicedAt?.toISOString(),
+      preventiveIntervalMonths: row.preventiveIntervalMonths ?? undefined,
+      generalIntervalMonths: row.generalIntervalMonths ?? undefined,
+      preventiveLastDoneAt: row.preventiveLastDoneAt?.toISOString(),
+      generalLastDoneAt: row.generalLastDoneAt?.toISOString(),
       notes: row.notes ?? undefined,
       archivedAt: row.archivedAt?.toISOString(),
       product: row.productVariant
