@@ -82,6 +82,15 @@ const PAROK: readonly Par[] = [
     dtoMinimum: 1,
   },
   {
+    // anyone's day on the phone, under attendance.manage (t-20261130-jelenleti-iv-mobil)
+    mit: "jelenléti nap jelölése (kezelő)",
+    mobil: "../mobile/src/lib/api/attendance.ts",
+    mobilNev: "SaveAttendanceDayInput",
+    dto: "src/attendance/dto/attendance.dto.ts",
+    dtoNev: "SaveAttendanceDayDto",
+    kontroll: ["kind", "start", "end"],
+  },
+  {
     mit: "hibajegy felvitele",
     mobil: "../mobile/src/lib/service-jobs/types.ts",
     mobilNev: "CreateServiceJobInput",
@@ -570,7 +579,9 @@ const PAROK: readonly Par[] = [
 // 2026-11-13: 35 -> 36, a saját jelenléti jelölés a telefonon (os-jelenleti-iv, S3b), párral; a törlésnek nincs törzse
 // 2026-11-13: 36 -> 37, az üzemeltetési napló bejegyzés rögzítése a telefonon (task os-uzemeltetesi-naplo, S2c), párral;
 // a kép feltöltése multipart (FormData), nem JSON-törzs, ide nem számít
-const IRAS_HIVASOK_MA = 37;
+// 2026-11-30: 37 -> 38, bármely munkatárs napjának jelölése a telefonon, attendance.manage joggal
+// (t-20261130-jelenleti-iv-mobil), párral; a visszaállításnak (DELETE) nincs törzse
+const IRAS_HIVASOK_MA = 38;
 
 describe("a mobil kérés-törzsei a szerver DTO-ihoz mérve", () => {
   it(`ma pontosan ${IRAS_HIVASOK_MA} JSON-törzset küld a telefon`, () => {

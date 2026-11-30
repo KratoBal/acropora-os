@@ -44,6 +44,33 @@ export interface AttendanceSheet {
 
 export type OwnMark = "LEAVE" | "DAY_OFF";
 
+/** What a day entry may say; the server's `ATTENDANCE_DAY_KINDS` (`packages/types/src/attendance.ts`). */
+export type AttendanceDayKind = "WORKED" | "SICK" | "LEAVE" | "DAY_OFF";
+
+/**
+ * The latest copy of the month printed for signature, and whether the month changed since (then a new print and signature
+ * are needed; the old copy stays). Null when the month was never printed for signature.
+ */
+export interface AttendanceSignedCopy {
+  id: string;
+  printedAt: string;
+  differs: boolean;
+}
+
+/** The sheet as the manager's route serves it (`AttendanceSheetResponse`). */
+export interface AttendanceSheetResponse extends AttendanceSheet {
+  signedCopy: AttendanceSignedCopy | null;
+}
+
+/** One row of the manager's employee picker (`AttendanceEmployee`). */
+export interface AttendanceEmployee {
+  id: string;
+  displayName: string;
+  nickname: string | null;
+  role: string;
+  isActive: boolean;
+}
+
 /** The roles with a sheet: our own human colleagues (not a partner account, not a machine account). */
 const NO_SHEET_ROLES = new Set([
   "PARTNER_SERVICE",
@@ -166,3 +193,111 @@ export const canMarkOwnDay = (
   row.date > today &&
   // an admin's booked leave is not the employee's to change (barracuda on #2516; the server refuses it too)
   (row.source !== "ENTRY" || (ownMark(row) !== null && row.ownEntry === true));
+
+/**
+ * KEEPING ANYONE'S SHEET (t-20261130-jelenleti-iv-mobil): the right the web's Beállítások > Jelenléti ív opens with. Only
+ * the person's own list decides; an older server that sends no list hides the entry (the server refuses the routes anyway).
+ */
+export const ATTENDANCE_MANAGE = "attendance.manage";
+export const canManageAttendance = (user: {
+  permissions?: readonly string[];
+}): boolean => user.permissions?.includes(ATTENDANCE_MANAGE) ?? false;
+
+/** The manager's choice for a day: back to the schedule (the entry goes), or one of the entry kinds. */
+export type DayChoice = "SCHEDULE" | AttendanceDayKind;
+
+/** The labels of the web's day editor (`attendance-sheet-page.tsx`), in its order. */
+export const DAY_CHOICES: readonly { value: DayChoice; label: string }[] = [
+  { value: "SCHEDULE", label: "Munkarend szerint" },
+  { value: "WORKED", label: "Eltérő munkaidő" },
+  { value: "SICK", label: "Betegség (B)" },
+  { value: "LEAVE", label: "Szabadság (SZ)" },
+  { value: "DAY_OFF", label: "Szabadnap" },
+];
+
+/** What the row's entry says now, as the editor starts from it. */
+export const dayChoiceOf = (row: AttendanceSheetRow): DayChoice => {
+  if (row.source !== "ENTRY") return "SCHEDULE";
+  switch (row.kind) {
+    case "WORK":
+      return "WORKED";
+    case "SICK":
+      return "SICK";
+    case "LEAVE":
+      return "LEAVE";
+    default:
+      return "DAY_OFF";
+  }
+};
+
+/** The rows that are not working days by the calendar or the schedule: leave marked there still counts as a day. */
+const RESTING = new Set<AttendanceSheetRowKind>([
+  "HOLIDAY",
+  "SWAPPED_REST",
+  "FREE",
+  "NO_SCHEDULE",
+]);
+export const isRestingRow = (row: AttendanceSheetRow): boolean =>
+  row.source !== "ENTRY" && RESTING.has(row.kind);
+
+/**
+ * A stored "other times" entry whose times the sheet does not show yet (a later day, or today before the departure): its
+ * times are read from the stored entry, not retyped (the web's rule, barracuda on #2520).
+ */
+export const needsStoredTimes = (row: AttendanceSheetRow): boolean =>
+  row.source === "ENTRY" && row.kind === "WORK" && !(row.start && row.end);
+
+const CLOCK = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
+/** "7:30" or "0730" -> "07:30", what the server takes; anything else is returned trimmed, for the check to name. */
+export function normalizeClock(value: string): string {
+  const text = value.trim();
+  const match = /^(\d{1,2}):?(\d{2})$/.exec(text);
+  if (!match) return text;
+  const [, hours = "", minutes = ""] = match;
+  return `${hours.padStart(2, "0")}:${minutes}`;
+}
+
+/**
+ * Why a day entry is refused; null when it is fine. A copy of the server's `attendanceDayProblem` and
+ * `attendanceRangeProblem`, with their sentences: the server checks the same again and answers in the same words.
+ */
+export function attendanceDayProblem(input: {
+  kind: AttendanceDayKind;
+  start?: string;
+  end?: string;
+}): string | null {
+  const hasStart = input.start !== undefined;
+  const hasEnd = input.end !== undefined;
+  if (input.kind === "WORKED") {
+    if (!hasStart || !hasEnd || !input.start || !input.end)
+      return "Eltérő munkaidőnél az érkezést és a távozást is meg kell adni.";
+    if (!CLOCK.test(input.start))
+      return `Az érkezés nem érvényes időpont: ${input.start}`;
+    if (!CLOCK.test(input.end))
+      return `A távozás nem érvényes időpont: ${input.end}`;
+    if (input.end <= input.start)
+      return "A távozásnak az érkezés után kell lennie.";
+    return null;
+  }
+  if (hasStart || hasEnd)
+    return "Betegség, szabadság és szabadnap mellé nem tartozik időpont.";
+  return null;
+}
+
+const budapestMinute = new Intl.DateTimeFormat("hu-HU", {
+  timeZone: "Europe/Budapest",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+/** An instant as the office reads it: Budapest time. */
+export const formatBudapestDateTime = (iso: string): string =>
+  budapestMinute.format(new Date(iso));
+
+/** The query key of one employee's month: the sheet screen and the day editor share it, the editor invalidates it. */
+export const attendanceSheetKey = (userId: string, month: string) =>
+  ["attendance-sheet", userId, month] as const;
