@@ -130,13 +130,13 @@ export function ProductDiscontinuationCard({
         <p className="text-sm text-pilot-grey-500">Betöltés…</p>
       ) : editing ? (
         <div className="space-y-3">
-          <p className="text-sm text-dusk-700">
+          <p className="text-sm text-dusk-600">
             Helyettesítő termék (nem kötelező). Üresen hagyva a kirakat a termék
             kategóriájára irányít. A mentés a teljes jelölést írja: egy korábbi
             helyettesítő is törlődik, ha üresen hagyod.
           </p>
           {replacement ? (
-            <div className="flex items-center gap-3 text-sm text-dusk-700">
+            <div className="flex items-center gap-3 text-sm text-dusk-600">
               <span data-testid="discontinuation-replacement">
                 Kiválasztva: <strong>{replacement.name}</strong>
               </span>
@@ -171,7 +171,7 @@ export function ProductDiscontinuationCard({
           </div>
         </div>
       ) : mark ? (
-        <div className="space-y-2 text-sm text-dusk-700">
+        <div className="space-y-2 text-sm text-dusk-600">
           <p>
             <strong>Ez a termék végleg megszűnt.</strong>{" "}
             {mark.replacement ? (

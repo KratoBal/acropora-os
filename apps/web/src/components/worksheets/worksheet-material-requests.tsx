@@ -319,7 +319,7 @@ export function WorksheetMaterialRequests({
                   rows={2}
                   placeholder="Pl. a medence visszatérő ágához, lehetőleg péntek délelőttre."
                   onChange={(event) => setNote(event.target.value)}
-                  className="rounded border border-dusk-200 px-2 py-1.5 text-sm text-dusk-800"
+                  className="rounded border border-dusk-200 px-2 py-1.5 text-sm text-dusk-600"
                 />
               </label>
               <div className="flex items-center gap-2">
@@ -376,7 +376,7 @@ export function WorksheetMaterialRequests({
                   {MATERIAL_REQUEST_STATUS_LABEL[request.status]}
                 </PilotBadge>
               </div>
-              <ul className="mt-2 space-y-0.5 text-sm text-dusk-800">
+              <ul className="mt-2 space-y-0.5 text-sm text-dusk-600">
                 {request.items.map((item) => (
                   <li key={item.id}>
                     {item.name}: {item.quantity} {item.unit}

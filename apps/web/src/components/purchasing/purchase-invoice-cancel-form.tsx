@@ -66,7 +66,7 @@ export function PurchaseInvoiceCancelForm({
             description={error}
           />
         ) : null}
-        <label className="block text-sm text-dusk-700">
+        <label className="block text-sm text-dusk-600">
           A sztornó oka
           <Textarea
             aria-label="A sztornó oka"

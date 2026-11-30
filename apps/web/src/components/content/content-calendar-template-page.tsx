@@ -143,7 +143,7 @@ export function ContentCalendarTemplatePage() {
           return (
             <Card key={eventKind} className="space-y-3 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-base font-semibold text-dusk-900">
+                <h2 className="text-base font-semibold text-dusk-600">
                   {CONTENT_TEMPLATE_EVENT_KIND_LABELS[eventKind]}
                 </h2>
                 {canManage ? (
@@ -195,7 +195,7 @@ export function ContentCalendarTemplatePage() {
                         className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-sm"
                       >
                         <span
-                          className={`font-medium ${rule.active ? "text-dusk-900" : "text-dusk-400 line-through"}`}
+                          className={`font-medium ${rule.active ? "text-dusk-600" : "text-dusk-400 line-through"}`}
                         >
                           {rule.label}
                         </span>
@@ -384,7 +384,7 @@ function TemplateRuleForm({
           </FormField>
         )}
       </div>
-      <label className="flex items-center gap-2 text-sm text-dusk-700">
+      <label className="flex items-center gap-2 text-sm text-dusk-600">
         <input
           type="checkbox"
           checked={active}
@@ -480,7 +480,7 @@ function NewsletterSetting({
 
   return (
     <Card className="space-y-3 p-4" data-testid="newsletter-setting">
-      <h2 className="text-base font-semibold text-dusk-900">
+      <h2 className="text-base font-semibold text-dusk-600">
         Hírlevél-gyakoriság
       </h2>
       {error ? (

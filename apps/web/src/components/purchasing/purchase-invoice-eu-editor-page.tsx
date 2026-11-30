@@ -955,7 +955,7 @@ export function PurchaseInvoiceEuEditorPage() {
             >
               <div>
                 <div className="flex items-center gap-2">
-                  <p className="font-medium text-dusk-900">
+                  <p className="font-medium text-dusk-600">
                     {product.productName}
                   </p>
                   <PilotBadge
@@ -1535,7 +1535,7 @@ export function PurchaseInvoiceEuEditorPage() {
                         }}
                         className="flex w-full items-center justify-between px-4 py-2 text-left text-sm hover:bg-dusk-50"
                       >
-                        <span className="font-medium text-dusk-900">
+                        <span className="font-medium text-dusk-600">
                           {supplier.name}
                         </span>
                         <span className="text-xs text-dusk-500">
@@ -2201,7 +2201,7 @@ export function PurchaseInvoiceEuEditorPage() {
                             />
                           </label>
                         </div>
-                        <label className="mt-2 flex items-start gap-2 text-xs text-dusk-700">
+                        <label className="mt-2 flex items-start gap-2 text-xs text-dusk-600">
                           <input
                             type="checkbox"
                             aria-label="Új helyi termék a webshopba is, piszkozatként"

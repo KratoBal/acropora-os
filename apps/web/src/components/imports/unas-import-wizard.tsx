@@ -229,7 +229,7 @@ export function UnasImportWizard() {
       {loading ? (
         <Card className="space-y-4 p-6" aria-label="Import feldolgozása">
           <div className="flex items-center justify-between text-sm">
-            <span className="font-semibold text-dusk-900">
+            <span className="font-semibold text-dusk-600">
               {file ? "Feltöltés és feldolgozás" : "Riport betöltése"}
             </span>
             {file ? <span>{progress}%</span> : null}
@@ -270,7 +270,7 @@ export function UnasImportWizard() {
               <span className="mb-4 flex size-12 items-center justify-center rounded-xl bg-white text-brand-700 shadow-sm">
                 <Icon name="package" />
               </span>
-              <h2 className="font-semibold text-dusk-950">
+              <h2 className="font-semibold text-dusk-600">
                 Húzd ide az UNAS XLSX exportot
               </h2>
               <p className="mt-2 text-sm text-dusk-500">
@@ -296,7 +296,7 @@ export function UnasImportWizard() {
             </div>
           </Card>
           <Card className="p-6">
-            <h2 className="font-semibold text-dusk-950">
+            <h2 className="font-semibold text-dusk-600">
               Korábbi riport megnyitása
             </h2>
             <p className="mt-2 text-sm text-dusk-500">
@@ -408,7 +408,7 @@ export function UnasImportWizard() {
                 >
                   <div className="flex items-center justify-between border-b border-dusk-200 px-5 py-4">
                     <div>
-                      <h2 className="font-semibold text-dusk-950">
+                      <h2 className="font-semibold text-dusk-600">
                         {product.productName || "Névtelen termék"}
                       </h2>
                       <p className="mt-1 font-mono text-xs text-dusk-500">
@@ -436,7 +436,7 @@ export function UnasImportWizard() {
                           <td className="max-w-md bg-rose-50/50 px-5 py-3 text-dusk-600">
                             {printable(change.before)}
                           </td>
-                          <td className="max-w-md bg-emerald-50/50 px-5 py-3 text-dusk-900">
+                          <td className="max-w-md bg-emerald-50/50 px-5 py-3 text-dusk-600">
                             {printable(change.after)}
                           </td>
                         </tr>
@@ -473,7 +473,7 @@ export function UnasImportWizard() {
             <div className="flex gap-2">
               <Link
                 href={`/admin/brands/import-assistant?batchId=${encodeURIComponent(report.batchId)}&returnTo=${encodeURIComponent(`/admin/imports/unas?batchId=${report.batchId}`)}`}
-                className="inline-flex h-9 items-center rounded-lg border border-dusk-300 px-4 text-sm font-semibold text-dusk-700 hover:bg-dusk-50"
+                className="inline-flex h-9 items-center rounded-lg border border-dusk-300 px-4 text-sm font-semibold text-dusk-600 hover:bg-dusk-50"
               >
                 Márkaimport asszisztens
               </Link>

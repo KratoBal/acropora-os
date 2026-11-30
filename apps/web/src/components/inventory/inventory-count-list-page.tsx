@@ -91,7 +91,7 @@ export const countColumns = (
     header: "Leltárszám",
     width: "150px",
     cell: (count) => (
-      <span className="font-mono text-xs text-dusk-700">
+      <span className="font-mono text-xs text-dusk-600">
         {count.countNumber}
       </span>
     ),

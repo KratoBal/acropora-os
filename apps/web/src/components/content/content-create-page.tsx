@@ -160,7 +160,7 @@ export function ContentCreatePage() {
                   : "rounded-lg border border-dusk-200 bg-white p-4 text-left hover:border-dusk-300"
               }
             >
-              <span className="block text-sm font-semibold text-dusk-900">
+              <span className="block text-sm font-semibold text-dusk-600">
                 {option.title}
               </span>
               <span className="mt-1 block text-xs text-dusk-500">
@@ -229,7 +229,7 @@ export function ContentCreatePage() {
                   />
                 </PilotFormField>
 
-                <label className="flex items-center gap-2 text-sm text-dusk-700">
+                <label className="flex items-center gap-2 text-sm text-dusk-600">
                   <input
                     type="checkbox"
                     checked={imageRequired}

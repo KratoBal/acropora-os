@@ -85,7 +85,7 @@ export function WorksheetAssigneeEditor({
       <div className="space-y-3 p-4">
         {/* szerkesztéskor a kiválasztottak címkéi (a választóban) ugyanezt mondják: a külön felsorolás csak olvasáskor kell */}
         {assignees.length && !canManage ? (
-          <ul className="text-sm text-dusk-700">
+          <ul className="text-sm text-dusk-600">
             {assignees.map((assignee) => (
               <li key={assignee.userId}>{assignee.name}</li>
             ))}

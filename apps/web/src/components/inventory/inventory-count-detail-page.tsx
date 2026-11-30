@@ -145,7 +145,7 @@ export function countLineColumns({
       width: "200px",
       cell: (line) => (
         <span className="flex flex-wrap items-center gap-2">
-          <span className="font-mono text-xs text-dusk-700">{line.sku}</span>
+          <span className="font-mono text-xs text-dusk-600">{line.sku}</span>
           {isPendingLine(status, line) ? (
             <PilotBadge variant="amber">Nincs megszámolva</PilotBadge>
           ) : null}
@@ -470,19 +470,19 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
               <dl className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-3">
                 <div>
                   <dt className="text-dusk-400">Indította</dt>
-                  <dd className="mt-1 text-dusk-700">
+                  <dd className="mt-1 text-dusk-600">
                     {detail.startedByName ?? "—"}
                   </dd>
                 </div>
                 <div>
                   <dt className="text-dusk-400">Létrehozva</dt>
-                  <dd className="mt-1 text-dusk-700">
+                  <dd className="mt-1 text-dusk-600">
                     {new Date(detail.createdAt).toLocaleString("hu-HU")}
                   </dd>
                 </div>
                 <div>
                   <dt className="text-dusk-400">Feltöltve</dt>
-                  <dd className="mt-1 text-dusk-700">
+                  <dd className="mt-1 text-dusk-600">
                     {detail.uploadedAt
                       ? new Date(detail.uploadedAt).toLocaleString("hu-HU")
                       : "—"}
@@ -493,7 +493,7 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
               {detail.status !== "CORRECTED" && canManage ? (
                 <div className="flex flex-col gap-3 rounded-lg border border-dusk-200 bg-dusk-50 p-4 sm:flex-row sm:items-center sm:justify-between">
                   <div className="space-y-1 text-xs text-dusk-600">
-                    <p className="font-semibold text-dusk-800">
+                    <p className="font-semibold text-dusk-600">
                       1. Töltsd le az Excel sablont, majd írd be a leltározott
                       mennyiségeket.
                     </p>

@@ -150,7 +150,7 @@ export function EmailRichEditor({
               aria-selected={mod === kulcs}
               onClick={() => valt(kulcs)}
               className={cn(
-                "rounded-md px-3 py-1.5 text-sm text-dusk-700 transition hover:bg-dusk-100",
+                "rounded-md px-3 py-1.5 text-sm text-dusk-600 transition hover:bg-dusk-100",
                 mod === kulcs && "bg-brand-50 font-medium text-brand-700",
               )}
             >
@@ -181,7 +181,7 @@ export function EmailRichEditor({
           value={nyers}
           spellCheck={false}
           onChange={(event) => nyersValtozik(event.target.value)}
-          className="min-h-48 w-full rounded-lg border border-dusk-200 bg-white px-3 py-2 font-mono text-xs text-dusk-900 shadow-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/15"
+          className="min-h-48 w-full rounded-lg border border-dusk-200 bg-white px-3 py-2 font-mono text-xs text-dusk-600 shadow-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/15"
         />
       )}
       {kiesett.length ? (

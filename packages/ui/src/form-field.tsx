@@ -23,7 +23,7 @@ export function FormField({
     <div className={cn("space-y-1.5", className)} {...props}>
       <label
         htmlFor={htmlFor}
-        className="block text-sm font-semibold text-dusk-800"
+        className="block text-sm font-semibold text-dusk-600"
       >
         {label}
       </label>

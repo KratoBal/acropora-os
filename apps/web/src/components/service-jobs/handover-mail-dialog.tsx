@@ -134,7 +134,7 @@ export function HandoverMailDialog({
         onClick={(event) => event.stopPropagation()}
       >
         <div>
-          <p className="text-sm font-semibold text-dusk-900">
+          <p className="text-sm font-semibold text-dusk-600">
             A {jobNumber} számú hibajegy kiküldése
           </p>
           <p className="text-sm text-dusk-500">
@@ -173,7 +173,7 @@ export function HandoverMailDialog({
               */}
               <ul className="space-y-1" data-testid="handover-mail-recipients">
                 {cimzettek.map((cimzett) => (
-                  <li key={cimzett.email} className="text-sm text-dusk-900">
+                  <li key={cimzett.email} className="text-sm text-dusk-600">
                     {cimzett.name}{" "}
                     <span className="text-dusk-500">({cimzett.email})</span>
                   </li>
@@ -216,7 +216,7 @@ export function HandoverMailDialog({
             */}
             {portalLinkLine ? (
               <p
-                className="rounded-md border border-pilot-grey-200 bg-pilot-grey-50 px-3 py-2 text-sm text-dusk-700"
+                className="rounded-md border border-pilot-grey-200 bg-pilot-grey-50 px-3 py-2 text-sm text-dusk-600"
                 data-testid="handover-mail-portal-line"
               >
                 <span className="block text-xs text-dusk-500">

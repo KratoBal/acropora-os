@@ -113,11 +113,11 @@ export function AssetFunctionsPage() {
 
       <Card>
         <CardHeader>
-          <h2 className="text-base font-semibold text-dusk-900">Új funkció</h2>
+          <h2 className="text-base font-semibold text-dusk-600">Új funkció</h2>
         </CardHeader>
         <CardContent className="flex flex-wrap items-end gap-3">
           <label className="block space-y-1">
-            <span className="text-sm font-medium text-dusk-700">Név</span>
+            <span className="text-sm font-medium text-dusk-600">Név</span>
             <Input
               aria-label="Funkció neve"
               value={ujNev}
@@ -137,7 +137,7 @@ export function AssetFunctionsPage() {
 
       <Card>
         <CardHeader>
-          <h2 className="text-base font-semibold text-dusk-900">A lista</h2>
+          <h2 className="text-base font-semibold text-dusk-600">A lista</h2>
         </CardHeader>
         <CardContent>
           {loading ? (
@@ -170,7 +170,7 @@ export function AssetFunctionsPage() {
                     <span
                       className={
                         funkcio.isActive
-                          ? "text-sm text-dusk-800"
+                          ? "text-sm text-dusk-600"
                           : "text-sm text-dusk-400 line-through"
                       }
                     >

@@ -160,13 +160,13 @@ export function RentalContractPage() {
 
       <Card>
         <CardHeader>
-          <h2 className="text-base font-semibold text-dusk-900">
+          <h2 className="text-base font-semibold text-dusk-600">
             Késedelmes visszahozás
           </h2>
         </CardHeader>
         <CardContent className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <label className="block space-y-1">
-            <span className="text-sm font-medium text-dusk-700">
+            <span className="text-sm font-medium text-dusk-600">
               Késedelmi szorzó (a napi díj hányszorosa)
             </span>
             <Input
@@ -178,7 +178,7 @@ export function RentalContractPage() {
             />
           </label>
           <label className="block space-y-1">
-            <span className="text-sm font-medium text-dusk-700">
+            <span className="text-sm font-medium text-dusk-600">
               Hány nap késés után jár a pótlási érték
             </span>
             <Input
@@ -194,7 +194,7 @@ export function RentalContractPage() {
 
       <Card>
         <CardHeader>
-          <h2 className="text-base font-semibold text-dusk-900">
+          <h2 className="text-base font-semibold text-dusk-600">
             A szerződés szövege
             {settings?.contractTemplateIsDefault ? " (alapszöveg)" : ""}
           </h2>
@@ -214,7 +214,7 @@ export function RentalContractPage() {
               onChange={(event) => setTemplate(event.target.value)}
             />
             <div className="space-y-2">
-              <p className="text-sm font-medium text-dusk-800">
+              <p className="text-sm font-medium text-dusk-600">
                 Előnézet (a mezők helyén a nevük)
               </p>
               <div className="xl:max-h-[38rem] xl:overflow-y-auto">
@@ -245,13 +245,13 @@ export function RentalContractPage() {
             </Button>
           </div>
           <div className="space-y-1">
-            <p className="text-sm font-medium text-dusk-800">
+            <p className="text-sm font-medium text-dusk-600">
               Választható mezők
             </p>
             <ul className="grid grid-cols-1 gap-1 text-sm text-dusk-600 sm:grid-cols-2">
               {Object.entries(RENTAL_CONTRACT_VARIABLES).map(([key, label]) => (
                 <li key={key}>
-                  <code className="text-dusk-800">{`{{${key}}}`}</code>: {label}
+                  <code className="text-dusk-600">{`{{${key}}}`}</code>: {label}
                 </li>
               ))}
             </ul>

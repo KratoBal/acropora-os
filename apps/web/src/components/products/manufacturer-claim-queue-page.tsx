@@ -80,7 +80,7 @@ export function ManufacturerClaimQueuePage() {
       {error ? (
         <Alert variant="danger" title="Nem sikerült" description={error} />
       ) : null}
-      <label className="flex items-center gap-2 text-sm text-dusk-700">
+      <label className="flex items-center gap-2 text-sm text-dusk-600">
         <input
           type="checkbox"
           checked={onlyWaiting}
@@ -141,7 +141,7 @@ export function ManufacturerClaimQueuePage() {
                   </PilotBadge>
                 </span>
               </div>
-              <p className="text-dusk-800">„{claim.claimText}”</p>
+              <p className="text-dusk-600">„{claim.claimText}”</p>
               <p className="text-xs text-dusk-500">
                 {OUTPUT_MODE_TEXT[claim.output.mode]} · rögzítette{" "}
                 {claim.recordedBy?.name ?? "?"}

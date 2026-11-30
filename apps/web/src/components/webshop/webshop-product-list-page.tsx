@@ -58,7 +58,7 @@ export const PRODUCT_COLUMNS: PilotTableColumn<ProductRow>[] = [
     id: "name",
     header: "Név",
     cell: (item) => (
-      <span className="font-semibold text-dusk-900">
+      <span className="font-semibold text-dusk-600">
         <Link href={`/products/${item.id}`} className="hover:underline">
           {item.name}
         </Link>

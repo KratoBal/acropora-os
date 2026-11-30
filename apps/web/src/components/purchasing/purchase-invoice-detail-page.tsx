@@ -61,7 +61,7 @@ export function purchaseLineColumns(
       header: "Cikkszám",
       width: "110px",
       cell: (line) => (
-        <span className="font-mono text-xs text-dusk-700">
+        <span className="font-mono text-xs text-dusk-600">
           {line.sku ?? "—"}
         </span>
       ),
@@ -109,7 +109,7 @@ export function purchaseLineColumns(
           <div className="space-y-1 text-sm text-dusk-600">
             {line.projectAllocations.map((allocation) => (
               <div key={allocation.id}>
-                <span className="font-medium text-dusk-800">
+                <span className="font-medium text-dusk-600">
                   {allocation.projectNumber} · {allocation.projectName}
                 </span>
                 <span className="ml-1 text-xs text-dusk-500">
@@ -150,7 +150,7 @@ export function purchaseLineColumns(
       align: "right",
       nowrap: true,
       cell: (line) => (
-        <span className="font-semibold text-dusk-900">
+        <span className="font-semibold text-dusk-600">
           {formatMoney(line.lineNet, currency, { fractionDigits: 2 })}
         </span>
       ),
@@ -323,23 +323,23 @@ export function PurchaseInvoiceDetailPage({
               <dl className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-4">
                 <div>
                   <dt className="text-dusk-400">Beszállító</dt>
-                  <dd className="mt-1 text-dusk-700">{detail.supplierName}</dd>
+                  <dd className="mt-1 text-dusk-600">{detail.supplierName}</dd>
                 </div>
                 <div>
                   <dt className="text-dusk-400">Számlaszám</dt>
-                  <dd className="mt-1 text-dusk-700">
+                  <dd className="mt-1 text-dusk-600">
                     {detail.supplierInvoiceNumber}
                   </dd>
                 </div>
                 <div>
                   <dt className="text-dusk-400">Számla kelte</dt>
-                  <dd className="mt-1 text-dusk-700">
+                  <dd className="mt-1 text-dusk-600">
                     {new Date(detail.invoiceDate).toLocaleDateString("hu-HU")}
                   </dd>
                 </div>
                 <div>
                   <dt className="text-dusk-400">Fizetési határidő</dt>
-                  <dd className="mt-1 text-dusk-700">
+                  <dd className="mt-1 text-dusk-600">
                     {detail.dueDate
                       ? new Date(detail.dueDate).toLocaleDateString("hu-HU")
                       : "—"}
@@ -347,19 +347,19 @@ export function PurchaseInvoiceDetailPage({
                 </div>
                 <div>
                   <dt className="text-dusk-400">Pénznem</dt>
-                  <dd className="mt-1 text-dusk-700">
+                  <dd className="mt-1 text-dusk-600">
                     {currencyLabel(detail.currency)}
                   </dd>
                 </div>
                 <div>
                   <dt className="text-dusk-400">MNB árfolyam</dt>
-                  <dd className="mt-1 text-dusk-700">
+                  <dd className="mt-1 text-dusk-600">
                     {detail.exchangeRate ?? "—"}
                   </dd>
                 </div>
                 <div>
                   <dt className="text-dusk-400">Fizetve</dt>
-                  <dd className="mt-1 text-dusk-700">
+                  <dd className="mt-1 text-dusk-600">
                     <PilotBadge variant={detail.isPaid ? "success" : "grey"}>
                       {detail.isPaid
                         ? `Igen (${
@@ -375,7 +375,7 @@ export function PurchaseInvoiceDetailPage({
                 </div>
                 <div>
                   <dt className="text-dusk-400">Rögzítve</dt>
-                  <dd className="mt-1 text-dusk-700">
+                  <dd className="mt-1 text-dusk-600">
                     {new Date(detail.createdAt).toLocaleString("hu-HU")}
                   </dd>
                 </div>
@@ -388,7 +388,7 @@ export function PurchaseInvoiceDetailPage({
               <div className="mt-4 flex justify-end border-t border-dusk-100 pt-4 text-sm">
                 <div className="text-right">
                   <p className="text-dusk-400">Nettó összeg</p>
-                  <p className="text-lg font-bold text-dusk-900">
+                  <p className="text-lg font-bold text-dusk-600">
                     {formatMoney(detail.totalNet, detail.currency, {
                       fractionDigits: 2,
                     })}

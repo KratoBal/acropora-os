@@ -316,7 +316,7 @@ export function ProductManufacturerClaimsCard({
             className="space-y-1 rounded-lg border border-dusk-100 p-3 text-sm"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-medium text-dusk-900">
+              <span className="font-medium text-dusk-600">
                 {CLAIM_TYPE_TEXT[claim.claimType]}
               </span>
               <span className="flex flex-wrap gap-1">
@@ -336,7 +336,7 @@ export function ProductManufacturerClaimsCard({
                 </PilotBadge>
               </span>
             </div>
-            <p className="text-dusk-800">
+            <p className="text-dusk-600">
               „{claim.claimText}”
               {claim.output.attribution ? (
                 <span className="text-dusk-500">

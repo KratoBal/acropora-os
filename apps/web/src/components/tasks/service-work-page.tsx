@@ -235,7 +235,7 @@ function WorkCard({ item }: { item: MyServiceWorkItem }) {
         <span className="text-[11px] font-semibold uppercase tracking-wide text-dusk-500">
           {serviceWorkKindLabel(item)}
         </span>
-        <span className="text-base font-semibold text-dusk-900">
+        <span className="text-base font-semibold text-dusk-600">
           {item.number ?? "Számozatlan munkalap"}
         </span>
         <ServiceStatusBadge tone={serviceWorkStatusTone(item)}>

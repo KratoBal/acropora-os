@@ -130,7 +130,7 @@ export function PurchaseInvoiceEditForm({
             />
           </label>
           <div className="flex items-end gap-3">
-            <label className="flex items-center gap-2 text-sm text-dusk-900">
+            <label className="flex items-center gap-2 text-sm text-dusk-600">
               <input
                 type="checkbox"
                 checked={isPaid}

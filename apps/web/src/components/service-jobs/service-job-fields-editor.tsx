@@ -135,7 +135,7 @@ export function ServiceJobFieldsEditor({
         </p>
       ) : null}
       <label className="block space-y-1">
-        <span className="text-sm font-medium text-dusk-700">Cím</span>
+        <span className="text-sm font-medium text-dusk-600">Cím</span>
         <PilotInput
           aria-label={
             maintenance ? "A karbantartási lap címe" : "A hibajegy címe"
@@ -146,7 +146,7 @@ export function ServiceJobFieldsEditor({
         />
       </label>
       <label className="block space-y-1">
-        <span className="text-sm font-medium text-dusk-700">Leírás</span>
+        <span className="text-sm font-medium text-dusk-600">Leírás</span>
         <Textarea
           aria-label={
             maintenance ? "A karbantartási lap leírása" : "A hibajegy leírása"

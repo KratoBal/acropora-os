@@ -233,7 +233,7 @@ export function ArticleCitationsPanel({
       className="space-y-3 rounded-lg border border-pilot-grey-200 bg-white p-4"
     >
       <div className="space-y-1">
-        <h2 className="text-sm font-semibold text-dusk-800">
+        <h2 className="text-sm font-semibold text-dusk-600">
           Hivatkozások (kutatási tudástár)
         </h2>
         <p className="text-sm text-dusk-600" data-testid="citation-summary">
@@ -273,14 +273,14 @@ export function ArticleCitationsPanel({
             data-status={s.status}
             className={`space-y-1 rounded border-l-4 bg-pilot-grey-50 p-2 ${STATUS_CLASSES[s.status]}`}
           >
-            <p className="text-sm text-dusk-900">{s.sentence}</p>
+            <p className="text-sm text-dusk-600">{s.sentence}</p>
             <p className="text-xs font-medium text-dusk-600">
               {STATUS_LABELS[s.status]}
             </p>
             {s.citations.map((c) => (
               <div key={c.id} className="space-y-1 pl-2 text-xs">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-dusk-800">{targetLabel(c)}</span>
+                  <span className="text-dusk-600">{targetLabel(c)}</span>
                   {writable ? (
                     <PilotButton
                       size="action"
@@ -442,7 +442,7 @@ export function ArticleCitationsPanel({
 
       {report.orphaned.length ? (
         <div className="space-y-1">
-          <h3 className="text-xs font-semibold text-dusk-800">
+          <h3 className="text-xs font-semibold text-dusk-600">
             Árva hivatkozások (a mondatuk már nincs a szövegben)
           </h3>
           <ul className="space-y-1 text-xs text-dusk-600">

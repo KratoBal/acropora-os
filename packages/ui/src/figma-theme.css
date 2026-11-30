@@ -313,16 +313,12 @@
  * oldalakba ágyazott előfordulásokat éri, ugyanezek a komponensek bármely
  * MÁSIK (nem pilot) oldalon változatlanok maradnak, mert ott sosem áll
  * `[data-theme="dark"]` ős.
+ *
+ * 2026-11-30 (acrobot, Balázs "3 rád bízom", kártya 8d07432d): a szöveg-súly HÁROM fokozat
+ * (`text-dusk-400`/`500`/`600`), a 700 és fölötte mind 600. A fenti szöveg a korábbi állapotot
+ * írja le (900/700/800 a három beágyazott komponensen); azok a szabályok megszűntek, mert
+ * egyetlen osztály sem hordozza őket, a 600 és az 500 maradt.
  */
-[data-theme="dark"] .text-dusk-900 {
-  color: var(--color-pilot-grey-900);
-}
-[data-theme="dark"] .text-dusk-800 {
-  color: var(--color-pilot-grey-800);
-}
-[data-theme="dark"] .text-dusk-700 {
-  color: var(--color-pilot-grey-700);
-}
 [data-theme="dark"] .text-dusk-600 {
   color: var(--color-pilot-grey-600);
 }

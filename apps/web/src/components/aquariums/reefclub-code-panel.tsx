@@ -132,7 +132,7 @@ export function ReefClubCodePanel({
       {blocker ? (
         <p
           role="note"
-          className="rounded-lg bg-dusk-50 p-3 text-sm text-dusk-700"
+          className="rounded-lg bg-dusk-50 p-3 text-sm text-dusk-600"
         >
           {blocker}
         </p>
@@ -184,11 +184,11 @@ export function ReefClubCodePanel({
           >
             {issued.code}
           </p>
-          <p className="text-sm text-dusk-700">
+          <p className="text-sm text-dusk-600">
             Érvényes eddig: <strong>{formatExpiry(issued.expiresAt)}</strong>
           </p>
           {issued.emailedTo ? (
-            <p className="text-sm text-dusk-700">
+            <p className="text-sm text-dusk-600">
               Elküldtük ide: {issued.emailedTo}
             </p>
           ) : null}

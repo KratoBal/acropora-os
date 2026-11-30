@@ -106,7 +106,7 @@ export function CustomerPicker({
       {mode === "existing" ? (
         selection.customerId ? (
           <PilotCard className="flex items-center justify-between p-3">
-            <span className="font-semibold text-dusk-900">
+            <span className="font-semibold text-dusk-600">
               {selection.customerLabel}
             </span>
             <PilotButton

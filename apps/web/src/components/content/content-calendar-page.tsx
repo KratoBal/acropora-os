@@ -349,7 +349,7 @@ export function ContentCalendarPage() {
             */}
             <Link
               href="/tartalom/naptar/sablon"
-              className="inline-flex h-8 shrink-0 items-center justify-center gap-2 rounded-lg border border-dusk-200 bg-white px-3 text-xs font-semibold text-dusk-700 shadow-sm transition-colors hover:bg-dusk-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-action-ring focus-visible:ring-offset-2"
+              className="inline-flex h-8 shrink-0 items-center justify-center gap-2 rounded-lg border border-dusk-200 bg-white px-3 text-xs font-semibold text-dusk-600 shadow-sm transition-colors hover:bg-dusk-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-action-ring focus-visible:ring-offset-2"
             >
               Sablon
             </Link>
@@ -451,7 +451,7 @@ export function ContentCalendarPage() {
         >
           →
         </Button>
-        <span className="text-sm font-medium text-dusk-900">{rangeLabel}</span>
+        <span className="text-sm font-medium text-dusk-600">{rangeLabel}</span>
       </div>
 
       {error ? (
@@ -506,7 +506,7 @@ export function ContentCalendarPage() {
                   .map((day) => (
                     <section key={day} className="space-y-2">
                       <h3
-                        className={`text-sm font-semibold ${day === today ? "text-brand-700" : "text-dusk-900"}`}
+                        className={`text-sm font-semibold ${day === today ? "text-brand-700" : "text-dusk-600"}`}
                       >
                         {dayLabel(day)}
                         {day === today ? " (ma)" : ""}
@@ -591,7 +591,7 @@ interface EntryProps {
 function EntryTitle({ entry, href, onOpenEvent }: EntryProps) {
   if (href)
     return (
-      <Link href={href} className="font-medium text-dusk-900 hover:underline">
+      <Link href={href} className="font-medium text-dusk-600 hover:underline">
         {entry.title}
       </Link>
     );
@@ -599,13 +599,13 @@ function EntryTitle({ entry, href, onOpenEvent }: EntryProps) {
     return (
       <button
         type="button"
-        className="text-left font-medium text-dusk-900 hover:underline"
+        className="text-left font-medium text-dusk-600 hover:underline"
         onClick={onOpenEvent}
       >
         {entry.title}
       </button>
     );
-  return <span className="font-medium text-dusk-900">{entry.title}</span>;
+  return <span className="font-medium text-dusk-600">{entry.title}</span>;
 }
 
 /** Telefonos sor: minden adat kiírva. */

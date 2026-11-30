@@ -257,7 +257,7 @@ export function ProductDoseEffectsCard({
           className="space-y-1 rounded-lg border border-dusk-100 p-3 text-sm"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-medium text-dusk-900">
+            <span className="font-medium text-dusk-600">
               {parameterLabel(row.parameterCode)}{" "}
               {DIRECTION_TEXT[row.direction]}
             </span>
@@ -267,7 +267,7 @@ export function ProductDoseEffectsCard({
               <PilotBadge variant="amber">Nem használható</PilotBadge>
             )}
           </div>
-          <p className="text-dusk-700">
+          <p className="text-dusk-600">
             1 {UNIT_TEXT[row.doseUnit]} / 100 l: {row.effectPer100L}{" "}
             {parameterUnit(row.parameterCode)} · lépés {row.doseStep}{" "}
             {UNIT_TEXT[row.doseUnit]} · napi legfeljebb{" "}
@@ -333,7 +333,7 @@ export function ProductDoseEffectsCard({
 
       {canManage && !draft && suggestion && suggestion.rows.length > 0 ? (
         <div className="space-y-1 rounded-lg bg-dusk-50 p-3 text-sm">
-          <p className="font-medium text-dusk-800">
+          <p className="font-medium text-dusk-600">
             A JEV szerint a termék ezeket is mozgatja
             {suggestion.jev.status === "UNVERIFIED"
               ? " (csak saját adat alapján)"

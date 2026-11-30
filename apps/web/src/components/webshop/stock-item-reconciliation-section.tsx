@@ -84,7 +84,7 @@ export function StockItemReconciliationSection() {
   return (
     <Card>
       <CardHeader>
-        <h2 className="text-sm font-semibold text-dusk-900">
+        <h2 className="text-sm font-semibold text-dusk-600">
           Tételes összevetés a főkönyvvel
         </h2>
         <span className="text-xs text-dusk-500">
@@ -138,7 +138,7 @@ export function StockItemReconciliationSection() {
               <tbody className="divide-y divide-dusk-100 bg-white">
                 {page.items.map((row) => (
                   <tr key={`${row.variantId}-${row.warehouseId}`}>
-                    <td className="px-5 py-3 font-mono text-xs text-dusk-700">
+                    <td className="px-5 py-3 font-mono text-xs text-dusk-600">
                       {row.sku}
                     </td>
                     <td className="px-4 py-3 text-sm text-dusk-600">

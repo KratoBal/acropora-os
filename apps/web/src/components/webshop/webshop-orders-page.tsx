@@ -292,7 +292,7 @@ export function WebshopOrdersPage() {
                         onClick={() => router.push(`/webshop/${order.id}`)}
                         className="cursor-pointer transition hover:bg-dusk-50"
                       >
-                        <td className="px-5 py-3 text-sm font-medium text-dusk-900">
+                        <td className="px-5 py-3 text-sm font-medium text-dusk-600">
                           {order.orderNumber}
                           <p className="mt-0.5 text-xs font-normal text-dusk-400">
                             {order.lineCount} tétel
@@ -331,7 +331,7 @@ export function WebshopOrdersPage() {
                           {order.paymentName ?? "—"}
                           {order.shippingName ? ` · ${order.shippingName}` : ""}
                         </td>
-                        <td className="whitespace-nowrap px-4 py-3 text-right text-sm font-semibold text-dusk-900">
+                        <td className="whitespace-nowrap px-4 py-3 text-right text-sm font-semibold text-dusk-600">
                           {formatMoney(order.totalGross, "HUF", {
                             fractionDigits: 2,
                           })}

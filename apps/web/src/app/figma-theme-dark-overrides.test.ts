@@ -43,17 +43,12 @@ describe("figma-theme.css -- beágyazott közös komponensek sötét szövegszí
     "utf8",
   );
 
+  // since the three-step text weights (card 8d07432d) the embedded components carry only these two
   const usedByEmbeddedComponents = [
-    // ConfirmDialog: title/consequence/recovery
-    "dusk-900",
-    "dusk-700",
-    "dusk-500",
-    // Button "secondary" variant
-    "dusk-700",
-    // Pagination oldalszám-felirat
+    // ConfirmDialog, Button "secondary", FormField, Pagination: the strongest text step
     "dusk-600",
-    // FormField felirata (CustomerPicker rajta keresztül)
-    "dusk-800",
+    // ConfirmDialog: the secondary line
+    "dusk-500",
   ];
 
   it.each([...new Set(usedByEmbeddedComponents)])(

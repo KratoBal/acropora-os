@@ -57,7 +57,7 @@ export function ArticleRevisionDiffView({
         <dl className="space-y-1">
           {diff.fields.map((f) => (
             <div key={f.field}>
-              <dt className="font-medium text-dusk-800">
+              <dt className="font-medium text-dusk-600">
                 {FIELD_LABELS[f.field]}
               </dt>
               <dd>
@@ -183,7 +183,7 @@ export function ArticleRevisions({
   if (!revisions.length) return null;
   return (
     <section className="space-y-2">
-      <h2 className="text-sm font-semibold text-dusk-800">
+      <h2 className="text-sm font-semibold text-dusk-600">
         Jóváhagyott változatok
       </h2>
       <ul className="space-y-1 text-sm text-dusk-600">

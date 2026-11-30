@@ -442,7 +442,7 @@ function ProductExtensionEditor({
                 </div>
                 <div className="text-xs font-medium text-dusk-600">
                   <span>Bruttó ár</span>
-                  <p className="mt-1 rounded-lg border border-dusk-100 bg-dusk-50 px-3 py-2 text-sm text-dusk-700">
+                  <p className="mt-1 rounded-lg border border-dusk-100 bg-dusk-50 px-3 py-2 text-sm text-dusk-600">
                     {formatMoney(formGrossPrice, "HUF", { fractionDigits: 2 })}
                   </p>
                 </div>
@@ -467,7 +467,7 @@ function ProductExtensionEditor({
             )}
           </div>
 
-          <div className="grid grid-cols-1 gap-2 text-xs text-dusk-700 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-2 text-xs text-dusk-600 sm:grid-cols-2">
             {[
               ["stockTrackingEnabled", "Készletkövetés engedélyezve"],
               ["autoReorderEnabled", "Automatikus újrarendelés"],
@@ -532,7 +532,7 @@ function ProductExtensionEditor({
             <dl className="mt-3 grid grid-cols-2 gap-3 text-xs sm:grid-cols-3">
               <div>
                 <dt className="text-dusk-400">Beszerzési deviza</dt>
-                <dd className="mt-1 text-dusk-700">
+                <dd className="mt-1 text-dusk-600">
                   {extension?.defaultPurchaseCurrency
                     ? currencyLabel(extension.defaultPurchaseCurrency)
                     : "—"}
@@ -544,7 +544,7 @@ function ProductExtensionEditor({
                     <dt className="text-dusk-400">
                       Utolsó beszerzési nettó ár
                     </dt>
-                    <dd className="mt-1 text-dusk-700">
+                    <dd className="mt-1 text-dusk-600">
                       {formatMoney(extension?.lastPurchaseNetPrice, "HUF", {
                         fractionDigits: 2,
                       })}
@@ -552,7 +552,7 @@ function ProductExtensionEditor({
                   </div>
                   <div>
                     <dt className="text-dusk-400">Utolsó beszerzési ÁFA</dt>
-                    <dd className="mt-1 text-dusk-700">
+                    <dd className="mt-1 text-dusk-600">
                       {formatPercent(extension?.lastPurchaseVatRate)}
                     </dd>
                   </div>
@@ -560,7 +560,7 @@ function ProductExtensionEditor({
                     <dt className="text-dusk-400">
                       Utolsó beszerzési bruttó ár
                     </dt>
-                    <dd className="mt-1 text-dusk-700">
+                    <dd className="mt-1 text-dusk-600">
                       {formatMoney(
                         computeGrossPrice(
                           extension?.lastPurchaseNetPrice,
@@ -575,7 +575,7 @@ function ProductExtensionEditor({
               ) : (
                 <div>
                   <dt className="text-dusk-400">Utolsó beszerzési ár</dt>
-                  <dd className="mt-1 text-dusk-700">
+                  <dd className="mt-1 text-dusk-600">
                     {formatMoney(
                       extension?.lastPurchaseNetPrice,
                       extension?.defaultPurchaseCurrency,
@@ -586,56 +586,56 @@ function ProductExtensionEditor({
               )}
               <div>
                 <dt className="text-dusk-400">Minimumkészlet</dt>
-                <dd className="mt-1 text-dusk-700">
+                <dd className="mt-1 text-dusk-600">
                   {value(extension?.minimumStock)}
                 </dd>
               </div>
               <div>
                 <dt className="text-dusk-400">Optimális készlet</dt>
-                <dd className="mt-1 text-dusk-700">
+                <dd className="mt-1 text-dusk-600">
                   {value(extension?.optimalStock)}
                 </dd>
               </div>
               <div>
                 <dt className="text-dusk-400">Újrarendelési pont</dt>
-                <dd className="mt-1 text-dusk-700">
+                <dd className="mt-1 text-dusk-600">
                   {value(extension?.reorderPoint)}
                 </dd>
               </div>
               <div>
                 <dt className="text-dusk-400">Biztonsági készlet</dt>
-                <dd className="mt-1 text-dusk-700">
+                <dd className="mt-1 text-dusk-600">
                   {value(extension?.safetyStock)}
                 </dd>
               </div>
               <div>
                 <dt className="text-dusk-400">Készletkövetés</dt>
-                <dd className="mt-1 text-dusk-700">
+                <dd className="mt-1 text-dusk-600">
                   {flag(extension?.stockTrackingEnabled)}
                 </dd>
               </div>
               <div>
                 <dt className="text-dusk-400">Automatikus újrarendelés</dt>
-                <dd className="mt-1 text-dusk-700">
+                <dd className="mt-1 text-dusk-600">
                   {flag(extension?.autoReorderEnabled)}
                 </dd>
               </div>
               <div>
                 <dt className="text-dusk-400">Beszerzésből kizárva</dt>
-                <dd className="mt-1 text-dusk-700">
+                <dd className="mt-1 text-dusk-600">
                   {flag(extension?.purchasingDisabled)}
                 </dd>
               </div>
               <div>
                 <dt className="text-dusk-400">Kifutó termék</dt>
-                <dd className="mt-1 text-dusk-700">
+                <dd className="mt-1 text-dusk-600">
                   {flag(extension?.phaseOut)}
                 </dd>
               </div>
               {extension?.internalNote && !noteShownElsewhere ? (
                 <div className="sm:col-span-3">
                   <dt className="text-dusk-400">Belső megjegyzés</dt>
-                  <dd className="mt-1 whitespace-pre-wrap text-dusk-700">
+                  <dd className="mt-1 whitespace-pre-wrap text-dusk-600">
                     {extension.internalNote}
                   </dd>
                 </div>

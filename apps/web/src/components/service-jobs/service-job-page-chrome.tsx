@@ -38,7 +38,7 @@ export function ServiceJobStepCard({
         >
           {number}
         </span>
-        <h2 className="text-base font-bold tracking-tight text-dusk-950">
+        <h2 className="text-base font-bold tracking-tight text-dusk-600">
           {title}
         </h2>
       </div>

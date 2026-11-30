@@ -197,7 +197,7 @@ export function MailImagePicker(props: {
     >
       {upload ? (
         <div className="flex flex-wrap items-center gap-3">
-          <label className="text-sm font-medium text-dusk-700">
+          <label className="text-sm font-medium text-dusk-600">
             Új kép feltöltése
             <PilotFileInput
               aria-label="Kép feltöltése"
@@ -250,7 +250,7 @@ export function MailImagePicker(props: {
                 ) : (
                   <span className="block h-16" />
                 )}
-                <span className="block truncate text-xs text-dusk-700">
+                <span className="block truncate text-xs text-dusk-600">
                   {k.fileName}
                 </span>
                 <span className="block text-[10px] text-dusk-500">
@@ -266,7 +266,7 @@ export function MailImagePicker(props: {
 
       {kep ? (
         <div className="flex flex-wrap items-end gap-3">
-          <label className="block text-xs font-medium text-dusk-700">
+          <label className="block text-xs font-medium text-dusk-600">
             Leírás (ha a kép nem jelenik meg, ez látszik)
             <input
               aria-label="A kép leírása"
@@ -276,7 +276,7 @@ export function MailImagePicker(props: {
               className="mt-1 block w-64 rounded-md border border-dusk-200 px-2 py-1 text-sm"
             />
           </label>
-          <label className="block text-xs font-medium text-dusk-700">
+          <label className="block text-xs font-medium text-dusk-600">
             Szélesség (px, legfeljebb {RICH_TEXT_IMAGE_MAX_WIDTH})
             <input
               aria-label="A kép szélessége"

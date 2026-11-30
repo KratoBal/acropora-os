@@ -11,8 +11,8 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 const variants = {
   primary: "bg-action text-white shadow-sm hover:bg-action-hover",
   secondary:
-    "border border-dusk-200 bg-white text-dusk-700 shadow-sm hover:bg-dusk-50",
-  ghost: "text-dusk-600 hover:bg-dusk-100 hover:text-dusk-900",
+    "border border-dusk-200 bg-white text-dusk-600 shadow-sm hover:bg-dusk-50",
+  ghost: "text-dusk-600 hover:bg-dusk-100 hover:text-dusk-600",
   danger: "bg-rose-600 text-white shadow-sm hover:bg-rose-700",
 };
 

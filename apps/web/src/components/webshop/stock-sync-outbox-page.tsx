@@ -168,7 +168,7 @@ export function outboxColumns({
       header: "Cikkszám",
       width: "160px",
       cell: (row) => (
-        <span className="font-medium text-dusk-900">{row.sku}</span>
+        <span className="font-medium text-dusk-600">{row.sku}</span>
       ),
     },
     {
@@ -506,7 +506,7 @@ export function StockSyncOutboxPage() {
                     <dt className="text-xs text-dusk-500">
                       {STATUS_LABELS[status]}
                     </dt>
-                    <dd className="text-lg font-semibold text-dusk-900">
+                    <dd className="text-lg font-semibold text-dusk-600">
                       {summary.counts[status] ?? 0}
                     </dd>
                   </div>
@@ -515,7 +515,7 @@ export function StockSyncOutboxPage() {
 
               <p className="text-xs text-dusk-500">
                 Utoljára kiment készlet:{" "}
-                <span className="font-medium text-dusk-700">
+                <span className="font-medium text-dusk-600">
                   {formatLastPublish(summary.lastSuccessfulPublishAt)}
                 </span>
               </p>
@@ -569,7 +569,7 @@ export function StockSyncOutboxPage() {
              * meresre alkalmazunk, csak most a felhasznalo fele.
              */
             <div className="space-y-1 text-sm text-dusk-600">
-              <p className="font-medium text-dusk-900">Nincs találat.</p>
+              <p className="font-medium text-dusk-600">Nincs találat.</p>
               <p className="text-xs">
                 {status
                   ? `A szűrő: ${STATUS_LABELS[status]} állapotú tételek. Más állapotban lehetnek tételek. Válts az "összes" nézetre.`

@@ -252,7 +252,7 @@ export function WebshopOrderDetailPage({ orderId }: { orderId: string }) {
         <>
           <Card>
             <CardHeader>
-              <h2 className="text-sm font-semibold text-dusk-900">
+              <h2 className="text-sm font-semibold text-dusk-600">
                 Áttekintés
               </h2>
               <div className="flex items-center gap-2">
@@ -284,32 +284,32 @@ export function WebshopOrderDetailPage({ orderId }: { orderId: string }) {
               <dl className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-3 lg:grid-cols-6">
                 <div>
                   <dt className="text-dusk-400">Vevő</dt>
-                  <dd className="mt-1 text-dusk-700">
+                  <dd className="mt-1 text-dusk-600">
                     {detail.buyerName ?? "Ismeretlen vevő"}
                   </dd>
                 </div>
                 <div>
                   <dt className="text-dusk-400">E-mail</dt>
-                  <dd className="mt-1 text-dusk-700">
+                  <dd className="mt-1 text-dusk-600">
                     {detail.buyerEmail ?? "—"}
                   </dd>
                 </div>
                 <div>
                   <dt className="text-dusk-400">Fizetés</dt>
-                  <dd className="mt-1 text-dusk-700">
+                  <dd className="mt-1 text-dusk-600">
                     {detail.paymentName ?? "—"}
                     {detail.paymentStatus ? ` (${detail.paymentStatus})` : ""}
                   </dd>
                 </div>
                 <div>
                   <dt className="text-dusk-400">Szállítás</dt>
-                  <dd className="mt-1 text-dusk-700">
+                  <dd className="mt-1 text-dusk-600">
                     {detail.shippingName ?? "—"}
                   </dd>
                 </div>
                 <div>
                   <dt className="text-dusk-400">Rendelés időpontja</dt>
-                  <dd className="mt-1 text-dusk-700">
+                  <dd className="mt-1 text-dusk-600">
                     {detail.orderedAt
                       ? new Date(detail.orderedAt).toLocaleString("hu-HU")
                       : "—"}
@@ -317,7 +317,7 @@ export function WebshopOrderDetailPage({ orderId }: { orderId: string }) {
                 </div>
                 <div>
                   <dt className="text-dusk-400">Rögzítve</dt>
-                  <dd className="mt-1 text-dusk-700">
+                  <dd className="mt-1 text-dusk-600">
                     {new Date(detail.createdAt).toLocaleString("hu-HU")}
                   </dd>
                 </div>
@@ -325,19 +325,19 @@ export function WebshopOrderDetailPage({ orderId }: { orderId: string }) {
               <div className="mt-4 flex justify-end gap-6 border-t border-dusk-100 pt-4 text-sm">
                 <div className="text-right">
                   <p className="text-dusk-400">Nettó</p>
-                  <p className="font-semibold text-dusk-700">
+                  <p className="font-semibold text-dusk-600">
                     {formatMoney(detail.totalNet, "HUF", { fractionDigits: 2 })}
                   </p>
                 </div>
                 <div className="text-right">
                   <p className="text-dusk-400">ÁFA</p>
-                  <p className="font-semibold text-dusk-700">
+                  <p className="font-semibold text-dusk-600">
                     {formatMoney(detail.totalTax, "HUF", { fractionDigits: 2 })}
                   </p>
                 </div>
                 <div className="text-right">
                   <p className="text-dusk-400">Bruttó</p>
-                  <p className="text-lg font-bold text-dusk-900">
+                  <p className="text-lg font-bold text-dusk-600">
                     {formatMoney(detail.totalGross, "HUF", {
                       fractionDigits: 2,
                     })}
@@ -349,7 +349,7 @@ export function WebshopOrderDetailPage({ orderId }: { orderId: string }) {
 
           <Card>
             <CardHeader>
-              <h2 className="text-sm font-semibold text-dusk-900">Számla</h2>
+              <h2 className="text-sm font-semibold text-dusk-600">Számla</h2>
               <Badge
                 variant={
                   detail.unasInvoiceStatus
@@ -372,7 +372,7 @@ export function WebshopOrderDetailPage({ orderId }: { orderId: string }) {
                     >
                       <div>
                         <p className="text-dusk-400">Számlaszám</p>
-                        <p className="mt-1 text-sm font-semibold text-dusk-900">
+                        <p className="mt-1 text-sm font-semibold text-dusk-600">
                           {invoice.invoiceNumber}
                         </p>
                       </div>
@@ -407,7 +407,7 @@ export function WebshopOrderDetailPage({ orderId }: { orderId: string }) {
 
           <Card className="overflow-hidden">
             <CardHeader>
-              <h2 className="text-sm font-semibold text-dusk-900">Tételek</h2>
+              <h2 className="text-sm font-semibold text-dusk-600">Tételek</h2>
               <span className="text-xs text-dusk-500">
                 {detail.lines
                   .filter((line) => !line.unasRemovedAt)
@@ -434,7 +434,7 @@ export function WebshopOrderDetailPage({ orderId }: { orderId: string }) {
                       key={line.id}
                       className={line.unasRemovedAt ? "bg-dusk-50/70" : ""}
                     >
-                      <td className="px-5 py-3 font-mono text-xs text-dusk-700">
+                      <td className="px-5 py-3 font-mono text-xs text-dusk-600">
                         {line.sku}
                       </td>
                       <td className="px-4 py-3 text-sm text-dusk-600">
@@ -451,7 +451,7 @@ export function WebshopOrderDetailPage({ orderId }: { orderId: string }) {
                       <td className="px-4 py-3 text-right text-sm text-dusk-600">
                         {line.taxRate}%
                       </td>
-                      <td className="px-4 py-3 text-right text-sm font-semibold text-dusk-900">
+                      <td className="px-4 py-3 text-right text-sm font-semibold text-dusk-600">
                         {formatMoney(line.lineGross, "HUF", {
                           fractionDigits: 2,
                         })}

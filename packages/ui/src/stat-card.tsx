@@ -37,7 +37,7 @@ export function StatCard({
           </span>
         ) : null}
       </div>
-      <p className="mt-3 text-2xl font-bold tracking-tight text-dusk-950">
+      <p className="mt-3 text-2xl font-bold tracking-tight text-dusk-600">
         {value}
       </p>
       {change ? (

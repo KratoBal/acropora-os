@@ -157,7 +157,7 @@ export function ContentResultsPanel({
       <div className="space-y-1">
         <label
           htmlFor={`tracking-${contentId}`}
-          className="text-sm text-dusk-700"
+          className="text-sm text-dusk-600"
         >
           Mérőparaméteres hivatkozás: illeszd be a kimenő linket
         </label>
@@ -170,7 +170,7 @@ export function ContentResultsPanel({
         {link.trim() ? (
           tracked ? (
             <p
-              className="break-all rounded bg-white p-2 text-xs text-dusk-700"
+              className="break-all rounded bg-white p-2 text-xs text-dusk-600"
               data-testid="tracking-url"
             >
               {tracked}
@@ -195,7 +195,7 @@ export function ContentResultsPanel({
         />
       ) : results ? (
         <>
-          <p className="text-sm text-dusk-700" data-testid="results-totals">
+          <p className="text-sm text-dusk-600" data-testid="results-totals">
             Összesen:{" "}
             {CONTENT_RESULT_FIELDS.map(
               (field) =>
@@ -228,7 +228,7 @@ export function ContentResultsPanel({
               ) : null}
               <label
                 htmlFor={`week-${contentId}`}
-                className="text-sm text-dusk-700"
+                className="text-sm text-dusk-600"
               >
                 Hét (hétfő)
               </label>
@@ -245,7 +245,7 @@ export function ContentResultsPanel({
               </Select>
               <div className="grid grid-cols-2 gap-2 md:grid-cols-3">
                 {CONTENT_RESULT_FIELDS.map((field) => (
-                  <div key={field} className="space-y-1 text-xs text-dusk-700">
+                  <div key={field} className="space-y-1 text-xs text-dusk-600">
                     <label htmlFor={`result-${contentId}-${field}`}>
                       {CONTENT_RESULT_FIELD_LABELS[field]}
                     </label>
