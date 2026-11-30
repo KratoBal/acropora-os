@@ -95,6 +95,8 @@ describe(
         },
         userId,
         hasPdf: false,
+        // a számellenőrzésnek saját specje van (`incoming-pdf-number-check.spec.ts`); a kitalált fájlnak nincs olvasható szövege, itt a fájl a sorhoz illik
+        checkNumber: async () => ({ kind: "match" as const }),
       });
       assert.deepEqual((await attachedPdfIds(prisma, [rowId])).get(rowId), [
         documentId,

@@ -31,6 +31,10 @@ import { BillingDetailHeader } from "./billing-detail-header";
 import { BILLING_LIST_PATH, formatDay } from "./billing-document-table";
 import { formatMoney, trimDecimal } from "./billing-editor-state";
 import { PaymentBadge } from "./billing-payment";
+import {
+  usePdfNumberConfirm,
+  withPdfNumberConfirm,
+} from "./pdf-number-confirm";
 
 const vatRateText = (rate: string) =>
   /^\d+(\.\d+)?$/.test(rate) ? `${trimDecimal(rate)}%` : rate;
@@ -85,6 +89,7 @@ export function BillingIncomingDocumentPage({
     hasPermission(session.user, PERMISSIONS.FINANCE_MANAGE) &&
     !documentId.includes(":"),
   );
+  const pdfNumber = usePdfNumberConfirm();
   const [attachBusy, setAttachBusy] = useState(false);
   const [attachError, setAttachError] = useState<string | null>(null);
   // „Nem könyvelendő” (Balázs, 2026-10-26): ugyanaz a jog és ugyanaz a feltétel, mint a PDF csatolásnál
@@ -207,9 +212,17 @@ export function BillingIncomingDocumentPage({
     setAttachBusy(true);
     setAttachError(null);
     try {
-      setDetail(
-        await billingDocumentsApi.attachIncomingPdf(token, documentId, file),
+      const attached = await withPdfNumberConfirm(
+        (confirm) =>
+          billingDocumentsApi.attachIncomingPdf(
+            token,
+            documentId,
+            file,
+            confirm,
+          ),
+        pdfNumber.ask,
       );
+      if (attached) setDetail(attached);
     } catch (cause) {
       setAttachError(
         cause instanceof Error ? cause.message : "A PDF nem csatolható.",
@@ -823,6 +836,7 @@ export function BillingIncomingDocumentPage({
           </PilotSection>
         </aside>
       </div>
+      {pdfNumber.dialog}
     </PilotThemeRoot>
   );
 }

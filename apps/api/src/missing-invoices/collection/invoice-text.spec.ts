@@ -129,6 +129,44 @@ describe("readInvoiceText", () => {
   });
 
   /*
+    A KORÁBBI / ELŐZŐ SZÁMLA SZÁMA SEM A DOKUMENTUMÉ (kártya c6e8632f, FCSM 224565SZC26, Balázs 2026-11-30 19:09 UTC): egy havi díjszámla
+    kiírja az ELŐZŐ havi számla számát, és a „számla száma” címke azt adta a dokumentumnak. A szűrő eddig csak az eredeti, módosított,
+    helyesbített, sztornózott, hivatkozott és korrigált szót ismerte. MI PIROSIT: ha az „Előző havi számla száma” vagy a „Korábbi számla”
+    utáni szám a dokumentum saját számává válik (a párosító a PDF-et a ROSSZ sorhoz kötné).
+  */
+  it("never takes the previous or an earlier invoice's number for the document's own", () => {
+    for (const label of [
+      "Előző havi számla száma: DN26/00041",
+      "Előző számla száma: DN26/00041",
+      "Korábbi számla: DN26/00041",
+      "Previous invoice number: DN26/00041",
+    ]) {
+      const lines = [
+        "DN26/00042 | 1/1. oldal",
+        SUPPLIER,
+        US,
+        label,
+        "Fizetendő: | 27.329 | Ft",
+      ];
+      const reading = readInvoiceText(lines, {
+        navNumbers: () => ["DN26/00041", "DN26/00042"],
+      });
+      assert.equal(reading.invoiceNumber, "DN26/00042", label);
+    }
+    // ISMERT POZITÍV KONTROLL: a saját címkés szám továbbra is a dokumentumé, az előzőre hivatkozó sor mellett
+    const own = readInvoiceText(
+      [
+        "Számla száma: DN26/00042",
+        SUPPLIER,
+        US,
+        "Előző havi számla száma: DN26/00041",
+      ],
+      { navNumbers: () => ["DN26/00041", "DN26/00042"] },
+    );
+    assert.equal(own.invoiceNumber, "DN26/00042");
+  });
+
+  /*
     A MÓDOSÍTÓ SZÁMLA AZ EREDETI SZÁMÁT IS VISELI (kártya 37b8643d, mérve
     2026-10-06 élesen, a sorok a KS2605898.pdf és a 4934_26_szamla.pdf
     szövegéből). A régi kód az „Eredeti számla száma” címkéből az EREDETI

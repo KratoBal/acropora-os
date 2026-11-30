@@ -366,6 +366,7 @@ describe("MissingInvoicesSuggestionsPage", () => {
         "token-1",
         "in-1",
         "doc-u",
+        false,
       ),
     );
     await waitFor(() => expect(screen.queryByText("RE67456.pdf")).toBeNull());

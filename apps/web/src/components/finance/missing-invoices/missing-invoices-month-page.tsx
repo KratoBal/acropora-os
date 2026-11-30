@@ -34,6 +34,10 @@ import {
   MissingInvoicesDrawer,
   type ChargeDetailExtras,
 } from "./missing-invoices-drawer";
+import {
+  usePdfNumberConfirm,
+  withPdfNumberConfirm,
+} from "@/components/billing/pdf-number-confirm";
 import { MissingInvoicesDuplicates } from "./missing-invoices-duplicates";
 import { MissingInvoicesImportResult } from "./missing-invoices-import-result";
 import {
@@ -145,6 +149,7 @@ export function MissingInvoicesMonthPage({ month }: { month: string }) {
   const [packageCheck, setPackageCheck] = useState<
     MissingInvoicePackageCheck | null | undefined
   >(null);
+  const pdfNumber = usePdfNumberConfirm();
   const [attachingId, setAttachingId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -442,8 +447,13 @@ export function MissingInvoicesMonthPage({ month }: { month: string }) {
     setAttachingId(rowId);
     setNotice(null);
     try {
-      await billingDocumentsApi.attachIncomingPdf(token, rowId, file);
-      await Promise.all([load(), loadCheck()]);
+      // a más számú PDF megerősítést kér (`pdf-number-confirm.tsx`); a mégse nem csatol és nem hibázik
+      const attached = await withPdfNumberConfirm(
+        (confirm) =>
+          billingDocumentsApi.attachIncomingPdf(token, rowId, file, confirm),
+        pdfNumber.ask,
+      );
+      if (attached) await Promise.all([load(), loadCheck()]);
     } catch (cause) {
       setNotice(
         cause instanceof Error
@@ -507,6 +517,7 @@ export function MissingInvoicesMonthPage({ month }: { month: string }) {
 
   return (
     <PilotThemeRoot className="space-y-6">
+      {pdfNumber.dialog}
       <PilotBackLink href={MISSING_INVOICES_PATH} flush>
         Hiányzó számlák
       </PilotBackLink>
