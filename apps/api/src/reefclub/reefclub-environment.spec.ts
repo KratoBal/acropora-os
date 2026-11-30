@@ -132,6 +132,9 @@ const NOT_SECRET_INTERNAL_NAMES = new Set([
   "PAID_MARKS_AUTO_HOUR",
   // the parcel status sync's thank-you mail on closing (card ef84489d): exactly "true" turns it on, a boolean, not a secret
   "PARCEL_STATUS_SYNC_NOTIFY_CUSTOMER",
+  // the carrier status observer's schedule (task t-20261130-futar-megfigyelo-utemezett): an interval and a start-up delay in minutes, numbers, not secrets
+  "PARCEL_STATUS_OBSERVE_INTERVAL_MINUTES",
+  "PARCEL_STATUS_OBSERVE_STARTUP_DELAY_MINUTES",
   "PARTNER_URL",
   "PELDA_KOMMENT",
   "PELDA_KOZVETLEN",
