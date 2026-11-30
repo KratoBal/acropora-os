@@ -339,32 +339,74 @@ describe("ServiceJobEditorPage", () => {
     navigation.params = new URLSearchParams("assetId=asset-9&kind=GENERAL");
     assets.maintenanceStart.mockResolvedValue(startOf());
     sheets.departments.mockResolvedValue({ items: [nagyFokamedence] });
+    // az eszköz a helyszín listáján áll: a kijelölését a jelölőnégyzet mutatja, tehát a teszt arra vár, nem az időzítésre
+    assets.list.mockResolvedValue({
+      items: [
+        {
+          id: "asset-9",
+          assetNumber: "ESZ-0009",
+          name: "Külső szűrő",
+          kind: "EQUIPMENT",
+          status: "ACTIVE",
+          criticality: "NORMAL",
+          owner: {
+            type: "SUPPLIER",
+            id: "sup-1",
+            code: "P-001",
+            displayName: "Fővárosi Állat- És Növénykert",
+          },
+        },
+      ],
+      pagination: { page: 1, pageSize: 100, totalItems: 1, totalPages: 1 },
+    });
     api.create.mockResolvedValue({ id: "job-uj", jobNumber: "KT-2026-001" });
     render(<ServiceJobEditorPage kind="MAINTENANCE" />);
 
+    // a lánc (partner, helyszínek, helyszín) egymás után késő válaszokra vár: a keresés ideje a terhelt futón is elég hosszú
     expect(
-      await screen.findByText("Fővárosi Állat- És Növénykert"),
+      await screen.findByText(
+        "Fővárosi Állat- És Növénykert",
+        {},
+        { timeout: 5000 },
+      ),
     ).toBeTruthy();
-    await waitFor(() =>
-      expect(
-        (screen.getByLabelText(/^Karbantartás fajtája/) as HTMLSelectElement)
-          .value,
-      ).toBe("GENERAL"),
+    await waitFor(
+      () =>
+        expect(
+          (screen.getByLabelText(/^Karbantartás fajtája/) as HTMLSelectElement)
+            .value,
+        ).toBe("GENERAL"),
+      { timeout: 5000 },
     );
-    await waitFor(() =>
-      expect(
-        (document.getElementById("hibajegy-helyszin") as HTMLSelectElement)
-          .value,
-      ).toBe("unit-1"),
+    await waitFor(
+      () =>
+        expect(
+          (document.getElementById("hibajegy-helyszin") as HTMLSelectElement)
+            .value,
+        ).toBe("unit-1"),
+      { timeout: 5000 },
     );
     expect(
       (screen.getByLabelText(/^Mi a feladat\?/) as HTMLInputElement).value,
     ).toBe("Általános karbantartás: Külső szűrő");
+    await waitFor(
+      () =>
+        expect(
+          (
+            screen.getByRole("checkbox", {
+              name: /Külső szűrő/,
+            }) as HTMLInputElement
+          ).checked,
+        ).toBe(true),
+      { timeout: 5000 },
+    );
 
     fireEvent.click(
       screen.getByRole("button", { name: "Karbantartási lap megnyitása" }),
     );
-    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1), {
+      timeout: 5000,
+    });
     expect(api.create.mock.calls[0]![1]).toMatchObject({
       kind: "MAINTENANCE",
       maintenanceKind: "GENERAL",
@@ -386,11 +428,13 @@ describe("ServiceJobEditorPage", () => {
     );
     sheets.departments.mockResolvedValue({ items: [nagyFokamedence] });
     render(<ServiceJobEditorPage kind="MAINTENANCE" />);
-    await waitFor(() =>
-      expect(
-        (screen.getByLabelText(/^Karbantartás fajtája/) as HTMLSelectElement)
-          .value,
-      ).toBe("GENERAL"),
+    await waitFor(
+      () =>
+        expect(
+          (screen.getByLabelText(/^Karbantartás fajtája/) as HTMLSelectElement)
+            .value,
+        ).toBe("GENERAL"),
+      { timeout: 5000 },
     );
   });
 
