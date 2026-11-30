@@ -36,6 +36,31 @@ function safeName(name: string): string {
 }
 
 /**
+ * EGYEDI BEJEGYZÉSNEVEK A CSOMAGBAN (barracuda, #3087): két azonos nevű bejegyzés kibontáskor felülírná egymást. Az ütköző név mögé ` (2)`, ` (3)` kerül a kiterjesztés elé (bármilyen kiterjesztés), a
+ * keresés kis- és nagybetűtől független (a fájlrendszerek egy része ilyen). Az első előfordulás neve változatlan.
+ */
+export function uniqueEntryNames(names: readonly string[]): string[] {
+  const used = new Set<string>();
+  return names.map((name) => {
+    const dot = name.lastIndexOf(".");
+    const stem = dot > 0 ? name.slice(0, dot) : name;
+    const ext = dot > 0 ? name.slice(dot) : "";
+    let candidate = name;
+    for (let n = 2; used.has(candidate.toLowerCase()); n++)
+      candidate = `${stem} (${n})${ext}`;
+    used.add(candidate.toLowerCase());
+    return candidate;
+  });
+}
+
+/**
+ * A SZERVIZ MUNKALAP FÁJLNEVE A CSOMAGBAN: a feltöltött név útvonal-elválasztót nem vihet a ZIP bejegyzésébe (a `safeName` elutasítaná, és a letöltés 500-at adna).
+ */
+export function packageEntryFileName(prefix: string, fileName: string): string {
+  return `${prefix}${fileName.replace(/[\\/\0]/g, "_")}`;
+}
+
+/**
  * Minimal, uncompressed ZIP writer. It keeps the package dependency-free and
  * intentionally stores each PDF as its own entry for audit-friendly retrieval.
  */
@@ -44,8 +69,9 @@ export function serviceJobPackageZip(entries: readonly ZipEntry[]): Buffer {
   const central: Buffer[] = [];
   let offset = 0;
 
-  for (const entry of entries) {
-    const name = Buffer.from(encoder.encode(safeName(entry.name)));
+  const names = uniqueEntryNames(entries.map((entry) => entry.name));
+  for (const [index, entry] of entries.entries()) {
+    const name = Buffer.from(encoder.encode(safeName(names[index]!)));
     const content = Buffer.from(entry.bytes);
     const crc = crc32(content);
     const localHeader = Buffer.concat([
