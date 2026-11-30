@@ -8,6 +8,7 @@ import {
 import type { IncomingDocumentDetail, Session } from "@acropora/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ApiError } from "@/lib/api/client";
 import { BillingIncomingDocumentPage } from "./billing-incoming-document-page";
 
 /**
@@ -231,12 +232,78 @@ describe("BillingIncomingDocumentPage", () => {
         "token-1",
         "in-1",
         file,
+        false,
       ),
     );
     expect(
       await screen.findByRole("button", { name: "PDF megnyitása" }),
     ).toBeInTheDocument();
     expect(screen.queryByLabelText("PDF csatolása")).toBeNull();
+  });
+
+  /*
+    A MÁS SZÁMÚ PDF MEGERŐSÍTÉST KÉR (kártya c6e8632f, FCSM 224565SZC26: az októberi számla PDF-je a novemberi sorra). MI PIROSIT: ha az
+    eltérés hibaként jelenik meg megerősítés nélkül (a jó, de különös PDF-et nem lehet csatolni); ha a megerősítés nélkül második kérés
+    megy; ha a megerősítés nem a `confirmNumberMismatch` jelzéssel megy újra; ha a „Mégsem" hibát mutat vagy csatol.
+  */
+  const MISMATCH = () =>
+    new ApiError(
+      "A PDF-ben a(z) 203609SZC26 számla száma áll, nem a sor száma (224565SZC26). Biztosan ehhez a számlához csatolod?",
+      409,
+      "PDF_NUMBER_MISMATCH",
+    );
+
+  it("a PDF carrying another number asks first; confirming sends it again with the confirmation", async () => {
+    api.incomingDetail.mockResolvedValue(detail({ hasPdf: false }));
+    api.attachIncomingPdf
+      .mockReset()
+      .mockRejectedValueOnce(MISMATCH())
+      .mockResolvedValue(detail({ hasPdf: true }));
+    render(<BillingIncomingDocumentPage documentId="in-1" />);
+    const file = new File(["%PDF-1.4"], "szamla_203609SZC26.pdf", {
+      type: "application/pdf",
+    });
+    fireEvent.change(await screen.findByLabelText("PDF csatolása"), {
+      target: { files: [file] },
+    });
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent(/203609SZC26 számla száma áll/);
+    expect(dialog).toHaveTextContent(/224565SZC26/);
+    // a kérdés alatt még nincs csatolás: egy kísérlet ment ki, hiba nem látszik
+    expect(api.attachIncomingPdf).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Mégis csatolom" }),
+    );
+    await waitFor(() =>
+      expect(api.attachIncomingPdf).toHaveBeenLastCalledWith(
+        "token-1",
+        "in-1",
+        file,
+        true,
+      ),
+    );
+    expect(
+      await screen.findByRole("button", { name: "PDF megnyitása" }),
+    ).toBeInTheDocument();
+  });
+
+  it("cancelling the question attaches nothing and shows no error", async () => {
+    api.incomingDetail.mockResolvedValue(detail({ hasPdf: false }));
+    api.attachIncomingPdf.mockReset().mockRejectedValue(MISMATCH());
+    render(<BillingIncomingDocumentPage documentId="in-1" />);
+    const file = new File(["%PDF-1.4"], "szamla_203609SZC26.pdf", {
+      type: "application/pdf",
+    });
+    fireEvent.change(await screen.findByLabelText("PDF csatolása"), {
+      target: { files: [file] },
+    });
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Mégsem" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.attachIncomingPdf).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/203609SZC26 számla száma áll/)).toBeNull();
+    expect(screen.getByLabelText("PDF csatolása")).toBeInTheDocument();
   });
 
   // „Nem könyvelendő” (Balázs, 2026-10-26)

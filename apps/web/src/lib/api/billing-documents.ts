@@ -171,14 +171,24 @@ export const billingDocumentsApi = {
    * EGY NEM PÁROSODOTT, TÁROLT LEVÉL-PDF HOZZÁRENDELÉSE A BEJÖVŐ SZÁMLÁHOZ
    * (acrobot 35522/35529). A sornak még nem lehet PDF-je (409).
    */
-  assignIncomingDocument(token: string, rowId: string, documentId: string) {
+  assignIncomingDocument(
+    token: string,
+    rowId: string,
+    documentId: string,
+    /** after a `PDF_NUMBER_MISMATCH` (see `isPdfNumberMismatch`): the person confirmed the file carries another number */
+    confirmNumberMismatch = false,
+  ) {
     return apiRequest<IncomingDocumentDetail>(
       `/billing/incoming-documents/${encodeURIComponent(rowId)}/assign-document`,
       token,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ documentId }),
+        body: JSON.stringify(
+          confirmNumberMismatch
+            ? { documentId, confirmNumberMismatch: true }
+            : { documentId },
+        ),
       },
     );
   },
@@ -260,9 +270,16 @@ export const billingDocumentsApi = {
    * a feed-sor azonosítójával; PDF-es sorra a szerver 409-et ad. A válasz a sor
    * friss adatlapja.
    */
-  attachIncomingPdf(token: string, id: string, file: File) {
+  attachIncomingPdf(
+    token: string,
+    id: string,
+    file: File,
+    /** after a `PDF_NUMBER_MISMATCH` (see `isPdfNumberMismatch`): the person confirmed the PDF carries another number */
+    confirmNumberMismatch = false,
+  ) {
     const body = new FormData();
     body.append("file", file);
+    if (confirmNumberMismatch) body.append("confirmNumberMismatch", "true");
     return apiRequest<IncomingDocumentDetail>(
       `/billing/incoming-documents/${encodeURIComponent(id)}/pdf`,
       token,
