@@ -9,6 +9,7 @@ import { prisma } from "@acropora/database";
 import { integrationDatabaseGate } from "../common/integration-database.js";
 import type { WorksheetContentDto } from "./dto/worksheet.dto.js";
 import { normalizeWorksheetContent } from "./worksheet-content.js";
+import { hideSupersededIssuedSheets } from "./worksheet-sheet-document.js";
 import { worksheetYear } from "./worksheet-number.js";
 import { FIRST_LINE_STEP_NOTE } from "./first-line-ticket-step.js";
 import { lastServiceJobNumber } from "../service-jobs/service-job-last-number.js";
@@ -1474,8 +1475,11 @@ describe(
           final.fileName,
           generated.fileName.replace(/\.pdf$/, "-alairt.pdf"),
         );
+        // a rejtés a szolgáltatás rétege (`WorksheetsService.documents`): a repository mindkét sort adja, a szabály a lista közös függvénye
         assert.deepEqual(
-          (await repository.documents(id)).map((item) => item.type),
+          hideSupersededIssuedSheets(await repository.documents(id)).map(
+            (item) => item.type,
+          ),
           ["SIGNED_SHEET"],
         );
       });
