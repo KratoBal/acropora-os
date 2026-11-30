@@ -1685,6 +1685,16 @@ export class ServiceJobsService {
               typeof meta.uploadedAt === "string" ? meta.uploadedAt : null,
           } as const;
         }),
+        // az általános karbantartás lépései az idővonalra is felkerülnek (kártya e8d15fd8, acrobot 63965)
+        maintenanceSteps:
+          row.kind === "MAINTENANCE" && row.maintenanceKind === "GENERAL"
+            ? {
+                removedAt: row.removedAt?.toISOString() ?? null,
+                atServiceAt: row.atServiceAt?.toISOString() ?? null,
+                reinstalledAt: row.reinstalledAt?.toISOString() ?? null,
+                commissionedAt: row.commissionedAt?.toISOString() ?? null,
+              }
+            : null,
       }),
       /**
        * ES UGYANEZ SAJAT LISTAKENT IS. NEM duplikacio: a naplo az IDORENDET
