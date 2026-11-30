@@ -86,6 +86,8 @@ const input = (overrides: Record<string, unknown> = {}) => ({
   documentId: "doc-9",
   userId: "u-1",
   hasPdf: false,
+  // the number check has its own spec (`incoming-pdf-attach.spec.ts`, `incoming-pdf-number-check.spec.ts`); here the file matches the row
+  checkNumber: async () => ({ kind: "match" as const }),
   ...overrides,
 });
 
@@ -126,6 +128,8 @@ describe("assigning a stored unassigned PDF to an incoming invoice", () => {
       documentId: "doc-9",
       fileName: "Számla J55388.pdf",
       oldGmailMessageId: "gmail-msg-7",
+      numberCheck: "match",
+      numberMismatchConfirmed: false,
     });
   });
 
