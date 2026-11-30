@@ -185,4 +185,45 @@ describe("a csoportos kijelölés és a rögzítő képernyők fejléce (task t-
       assert.match(source, /Mégse/);
     }
   });
+
+  /*
+    A FELBEHAGYOTT RÖGZÍTÉS PISZKOZATA (acrobot 63711): a zárolás a képernyőt megszünteti, és az űrlap állapota vele. A bekötés hiánya NÉMA:
+    a rögzítés működik, és az űrlap csak a zárolás után üres. MI PIROSIT: ha a képernyő nem tölti vissza a piszkozatot; ha nem menti
+    (késleltetve és megszűnéskor); ha a sikeres mentés, a sorba tétel vagy a „Mégse" nem törli; ha a horgok az első korai visszatérés
+    (`/login`) UTÁN állnak (a horog-sorrend borulna, amikor a `status` változik); ha a kijelentkezés törli a piszkozatot (egy kényszerű
+    újra-belépés után éppen vissza kell jönnie).
+  */
+  it("a rögzítő képernyő visszatölti, menti és törli a piszkozatot", () => {
+    assert.match(
+      record,
+      /loadOperationsDraft\(\s*await offlineDatabase\(\),\s*draftKey/,
+    );
+    assert.match(record, /saveOperationsDraft\(database, draftKey, form\)/);
+    // megszűnéskor a még el nem mentett utolsó változás is megy
+    assert.match(record, /saveOperationsDraft\(database, key, last\)/);
+    assert.match(
+      record,
+      /outcome\.type === "saved" \|\| outcome\.type === "queued"\) discardDraft\(\)/,
+    );
+    // a „Mégse" is törli, mielőtt visszalép
+    assert.match(record, /discardDraft\(\);\s*router\.back\(\);/);
+  });
+
+  it("a piszkozat horgai az első korai visszatérés előtt állnak", () => {
+    const loginReturn = record.indexOf('return <Redirect href="/login" />');
+    assert.ok(loginReturn > 0);
+    for (const hook of [
+      "loadOperationsDraft(",
+      "saveOperationsDraft(database, draftKey, form)",
+      "function discardDraft()",
+    ])
+      assert.ok(
+        record.indexOf(hook) > 0 && record.indexOf(hook) < loginReturn,
+        hook,
+      );
+  });
+
+  it("a kijelentkezés NEM törli a piszkozatot (a kényszerű újra-belépés után vissza kell jönnie)", () => {
+    assert.ok(!/Draft/.test(forget));
+  });
 });
