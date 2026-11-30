@@ -97,6 +97,40 @@ export function worksheetSheetFileName(label: string | null): string {
 }
 
 /**
+ * A VÉGLEGES (ALÁÍRT) LAP FÁJLNEVE: a lezáráskori névhez `-alairt` jön a `.pdf` elé (Balázs 2026-11-30 19:42 UTC; acrobot): a két lap ugyanazt a
+ * nevet kapta (`munkalap-VAR-2026-019.pdf` kétszer), és letöltve nem lehetett megkülönböztetni őket. Már utótagos névhez nem tesz másodikat.
+ */
+export function signedSheetFileName(fileName: string): string {
+  return /-alairt\.pdf$/i.test(fileName)
+    ? fileName
+    : fileName.replace(/\.pdf$/i, "-alairt.pdf");
+}
+
+/**
+ * EGY VERZIÓHOZ KÉT LAP TARTOZHAT, ÉS A VÉGLEGES AZ, AMIT MUTATNI KELL (acrobot döntése, 2026-11-30): ha egy verzióhoz van aláírt lap
+ * (`SIGNED_SHEET`), a fájlok listájában CSAK az áll; a lezáráskori (`GENERATED_SHEET`) tárolva marad (nem törlünk), de nem listázódik. A szabály
+ * VERZIÓNKÉNT áll: egy régebbi verzió lezáráskori lapja, amelynek nincs aláírt párja, továbbra is látszik. A többi típus (feltöltött fájl, archív
+ * példány) érintetlen, a sorrend marad.
+ */
+export function hideSupersededIssuedSheets<
+  T extends { type: string; worksheetVersionId: string | null },
+>(items: readonly T[]): T[] {
+  const signedVersions = new Set(
+    items
+      .filter((item) => item.type === "SIGNED_SHEET" && item.worksheetVersionId)
+      .map((item) => item.worksheetVersionId),
+  );
+  return items.filter(
+    (item) =>
+      !(
+        item.type === "GENERATED_SHEET" &&
+        item.worksheetVersionId &&
+        signedVersions.has(item.worksheetVersionId)
+      ),
+  );
+}
+
+/**
  * A LEZÁRÁSKOR KELETKEZŐ LAPNAK SZÁMOZOTTNAK KELL LENNIE.
  *
  * MIÉRT NEM A `worksheetSheetFileName`-BEN ÁLL EZ: ott a szám nélküli alak

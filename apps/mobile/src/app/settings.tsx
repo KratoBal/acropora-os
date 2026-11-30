@@ -16,7 +16,10 @@ import {
   registerDeviceToken,
 } from "@/lib/api/notifications";
 import { BottomNav } from "@/components/home/BottomNav";
-import { hasAttendanceSheet } from "@/lib/attendance/presentation";
+import {
+  canManageAttendance,
+  hasAttendanceSheet,
+} from "@/lib/attendance/presentation";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { personDisplayName } from "@/lib/auth/person-name";
 import { userRoleLabel } from "@/lib/auth/webshop-authorization";
@@ -177,6 +180,21 @@ export default function SettingsScreen() {
             <Text style={styles.rowTitle}>Jelenléti ívem</Text>
             <Text style={styles.rowHint}>
               A havi íved, és előre jelölhetsz szabadságot vagy szabadnapot.
+            </Text>
+          </Pressable>
+        ) : null}
+
+        {/* Anyone's sheet (t-20261130-jelenleti-iv-mobil): only with attendance.manage; the server decides on every route. */}
+        {canManageAttendance(user) ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Jelenléti ív"
+            onPress={() => router.push("/jelenleti-iv")}
+            style={({ pressed }) => [styles.card, pressed && styles.pressed]}
+          >
+            <Text style={styles.rowTitle}>Jelenléti ív</Text>
+            <Text style={styles.rowHint}>
+              A munkatársak íve: bármely napjuk jelölhető, a korábbi hónapok is.
             </Text>
           </Pressable>
         ) : null}

@@ -53,6 +53,8 @@ type DocumentItem = {
   fileName: string;
   contentType: string;
   caption: string | null;
+  /** a kiadott lap fajtájának felirata (munkalap: „Aláírt", „Aláírásra vár"); feltöltött fájlnak nincs */
+  label?: string | null;
 };
 
 export function DocumentPanel<T extends DocumentItem>({
@@ -221,6 +223,14 @@ export function DocumentPanel<T extends DocumentItem>({
                 ) : (
                   <div className="aspect-[4/3] w-full rounded-lg bg-pilot-grey-100" />
                 )}
+                {item.label ? (
+                  <span
+                    className="w-fit rounded-full bg-pilot-aqua-50 px-2.5 py-0.5 text-xs font-semibold text-pilot-aqua-700"
+                    data-testid="dokumentum-felirat"
+                  >
+                    {item.label}
+                  </span>
+                ) : null}
                 <strong className="text-sm text-pilot-grey-700">
                   {item.fileName}
                 </strong>

@@ -63,6 +63,7 @@ import {
 import { buildWorksheetNumber, worksheetYear } from "./worksheet-number.js";
 import {
   requireClosedSheetLabel,
+  signedSheetFileName,
   worksheetSheetDocument,
 } from "./worksheet-sheet-document.js";
 import {
@@ -1806,6 +1807,8 @@ export class WorksheetsRepository extends Repository {
       worksheetId,
       row,
       detail,
+      {},
+      type,
     );
 
     await transaction.worksheetDocument.create({
@@ -1835,9 +1838,11 @@ export class WorksheetsRepository extends Repository {
     row: WorksheetDetailRow,
     detail: ReturnType<typeof toWorksheetDetail>,
     options: { creationDate?: Date } = {},
+    /** a végleges (aláírt) lap `-alairt` utótagot kap a fájlnevén (`signedSheetFileName`) */
+    type: "GENERATED_SHEET" | "SIGNED_SHEET" = "GENERATED_SHEET",
   ) {
     const entries = await this.entries(worksheetId, transaction);
-    return worksheetSheetDocument(
+    const document = await worksheetSheetDocument(
       worksheetSheetInput(
         detail,
         detail.currentVersion,
@@ -1857,6 +1862,9 @@ export class WorksheetsRepository extends Repository {
       ),
       options,
     );
+    return type === "SIGNED_SHEET"
+      ? { ...document, fileName: signedSheetFileName(document.fileName) }
+      : document;
   }
 
   /**
@@ -1916,6 +1924,7 @@ export class WorksheetsRepository extends Repository {
           row,
           detail,
           { creationDate: old.createdAt },
+          old.type,
         );
         if (document.sha256 === old.sha256)
           return { ok: true, changed: false } as const;
@@ -2840,6 +2849,8 @@ export class WorksheetsRepository extends Repository {
       orderBy: { createdAt: "asc" },
       select: {
         id: true,
+        // a verzió: a lezáráskori lapot elrejti az ugyanahhoz a verzióhoz tartozó aláírt (`hideSupersededIssuedSheets`), a válaszba nem kerül
+        worksheetVersionId: true,
         type: true,
         fileName: true,
         contentType: true,

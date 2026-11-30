@@ -18,6 +18,7 @@ import {
 import {
   partnerWorksheetVersionLabel,
   worksheetAwaitsMySignature,
+  worksheetIssuedSheetLabel,
   worksheetStatusTone,
   type WorksheetDetail as Munkalap,
   type WorksheetLineDetail,
@@ -428,7 +429,11 @@ export function WorksheetDetail({ id }: { id: string }) {
           */}
           <DocumentPanel
             title="Munkalap fényképei és fájljai"
-            items={documents}
+            items={documents.map((document) => ({
+              ...document,
+              // a kiadott lap fajtája: a szerver egy verzióhoz csak az aláírtat listázza, ha van (Balázs 2026-11-30 19:42 UTC)
+              label: worksheetIssuedSheetLabel(document.type),
+            }))}
             loadBlob={(documentId) =>
               partnerApi.worksheetDocumentBlob(id, documentId)
             }

@@ -109,6 +109,7 @@ import {
   WorksheetsRepository,
   type WorksheetCloseFailure,
 } from "./worksheets.repository.js";
+import { hideSupersededIssuedSheets } from "./worksheet-sheet-document.js";
 import type { WorksheetLineWriteResult } from "./worksheets.types.js";
 import {
   toComparableVersion,
@@ -377,7 +378,10 @@ export class WorksheetsService {
   async documents(id: string, scope: PartnerScope) {
     const lap = await this.repository.detail(id, scope);
     if (!lap) throw new NotFoundException("A munkalap nem található.");
-    const items = await this.repository.documents(id);
+    // a verzió azonosítója csak a rejtéshez kell (`hideSupersededIssuedSheets`), a válaszba nem kerül
+    const items = hideSupersededIssuedSheets(
+      await this.repository.documents(id),
+    ).map(({ worksheetVersionId: _version, ...item }) => item);
     // A régi elrendezésű (archív) példány belső előzmény: a partner portál a lap összes csatolmányát listázza, ezért itt szűrünk (és a letöltésben is, lásd `documentBytes`)
     return {
       items:

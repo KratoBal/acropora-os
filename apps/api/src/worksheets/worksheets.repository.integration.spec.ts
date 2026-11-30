@@ -9,6 +9,7 @@ import { prisma } from "@acropora/database";
 import { integrationDatabaseGate } from "../common/integration-database.js";
 import type { WorksheetContentDto } from "./dto/worksheet.dto.js";
 import { normalizeWorksheetContent } from "./worksheet-content.js";
+import { hideSupersededIssuedSheets } from "./worksheet-sheet-document.js";
 import { worksheetYear } from "./worksheet-number.js";
 import { FIRST_LINE_STEP_NOTE } from "./first-line-ticket-step.js";
 import { lastServiceJobNumber } from "../service-jobs/service-job-last-number.js";
@@ -1423,6 +1424,63 @@ describe(
             (await ticketOf(kivalasztott)).serviceJob?.status,
           ],
           [true, true, "IN_PROGRESS", "IN_PROGRESS"],
+        );
+      });
+
+      /*
+        A KÉT KIADOTT LAP: AZ ALÁÍRT `-alairt` UTÓTAGOT KAP, ÉS A LISTÁBAN CSAK Ő ÁLL (Balázs 2026-11-30 19:42 UTC: a munkalap-VAR-2026-019.pdf
+        kétszer állt a fájlok között; acrobot). MI PIROSIT: ha az aláírt lap a lezáráskori nevét kapja (két egyforma fájlnév); ha az aláírás
+        előtti lezáráskori lap kapja az utótagot; ha az aláírás után a lezáráskori is listázódik; ha a lezáráskori lap TÖRLŐDIK (tárolva marad).
+      */
+      it("az aláírt lap `-alairt` nevet kap, és a fájlok listájában csak ő áll; a lezáráskori tárolva marad", async () => {
+        const id = await closedSheet();
+        const elotte = await prisma.worksheetDocument.findMany({
+          where: {
+            worksheetId: id,
+            type: { in: ["GENERATED_SHEET", "SIGNED_SHEET"] },
+          },
+        });
+        assert.deepEqual(
+          elotte.map((sheet) => sheet.type),
+          ["GENERATED_SHEET"],
+        );
+        assert.ok(!elotte[0]!.fileName.endsWith("-alairt.pdf"));
+        // aláírás előtt a lezáráskori lap látszik
+        assert.deepEqual(
+          (await repository.documents(id)).map((item) => item.type),
+          ["GENERATED_SHEET"],
+        );
+
+        const signed = await sign(id, {
+          signerSource: "INTERNAL" as const,
+          signerUserId: actorUserId,
+          signerName: "Worksheets Integration Actor",
+        });
+        assert.ok(signed.ok);
+
+        const stored = await prisma.worksheetDocument.findMany({
+          where: {
+            worksheetId: id,
+            type: { in: ["GENERATED_SHEET", "SIGNED_SHEET"] },
+          },
+        });
+        const generated = stored.find(
+          (sheet) => sheet.type === "GENERATED_SHEET",
+        );
+        const final = stored.find((sheet) => sheet.type === "SIGNED_SHEET");
+        assert.ok(generated, "a lezáráskori lap tárolva marad");
+        assert.ok(final, "az aláírás után van végleges lap");
+        assert.ok(final.fileName.endsWith("-alairt.pdf"), final.fileName);
+        assert.equal(
+          final.fileName,
+          generated.fileName.replace(/\.pdf$/, "-alairt.pdf"),
+        );
+        // a rejtés a szolgáltatás rétege (`WorksheetsService.documents`): a repository mindkét sort adja, a szabály a lista közös függvénye
+        assert.deepEqual(
+          hideSupersededIssuedSheets(await repository.documents(id)).map(
+            (item) => item.type,
+          ),
+          ["SIGNED_SHEET"],
         );
       });
 
