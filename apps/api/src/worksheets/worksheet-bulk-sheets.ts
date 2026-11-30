@@ -1,3 +1,4 @@
+import { preferSignedSheet, type WorksheetDocumentType } from "@acropora/types";
 import PizZip from "pizzip";
 import { PDFDocument } from "pdf-lib";
 
@@ -19,24 +20,30 @@ export type BulkSheetFormat = "zip" | "merged";
 
 export interface IssuedSheetCandidate {
   id: string;
-  type: string;
-  createdAt: Date;
+  type: WorksheetDocumentType;
+  worksheetVersionId: string | null;
 }
 
 /**
- * Melyik csatolmány a lap kiadott PDF-je: az aláírt példány, ha van; különben a generált. A régi elrendezésű
- * (archív) példány `OTHER` típusú, ezért itt nem jöhet szóba. Több azonos típusúból a legfrissebb.
+ * A LAP KIADOTT PDF-JE: a MOSTANI verzióé, és azon belül az aláírt példány, ha van, különben a lezáráskori
+ * (`preferSignedSheet`). A régi elrendezésű (archív) példány `OTHER` típusú, ezért itt nem jöhet szóba.
+ *
+ * A VERZIÓ AZ ELSŐ SZŰRŐ, NEM A TÍPUS (barracuda 63788, kártya c410bac8): újranyitott és újra kiadott lapnál
+ * a típus szerinti választásnál az 1. verzió aláírt példánya nyert a 2. verzió lezáráskori lapja ellen, és a
+ * régi tartalom ment ki. Ugyanaz a szabály, mint a hibajegy- és a karbantartási csomagban (`issuedSheetOf`). Ha
+ * a mostani verzió nyitott (újranyitva, még nem zárták le), nincs kiadott lapja: a hívó kihagyja.
  */
 export function pickIssuedSheet<T extends IssuedSheetCandidate>(
   documents: readonly T[],
+  currentVersionId: string,
 ): T | null {
-  for (const type of ["SIGNED_SHEET", "GENERATED_SHEET"]) {
-    const same = documents
-      .filter((document) => document.type === type)
-      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
-    if (same.length > 0) return same[0]!;
-  }
-  return null;
+  return (
+    preferSignedSheet(
+      documents.filter(
+        (document) => document.worksheetVersionId === currentVersionId,
+      ),
+    ) ?? null
+  );
 }
 
 /** Egyedi fájlnevek a zipben: az ütköző név mögé ` (2)`, ` (3)` kerül a kiterjesztés elé. */
