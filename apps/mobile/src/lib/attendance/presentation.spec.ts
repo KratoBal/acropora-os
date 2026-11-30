@@ -3,8 +3,16 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
 import {
+  ATTENDANCE_MANAGE,
+  attendanceDayProblem,
   budapestToday,
+  canManageAttendance,
   canMarkOwnDay,
+  DAY_CHOICES,
+  dayChoiceOf,
+  isRestingRow,
+  needsStoredTimes,
+  normalizeClock,
   dayLabel,
   formatHours,
   hasAttendanceSheet,
@@ -183,5 +191,110 @@ describe("the phone's attendance sheet", () => {
       ),
       "",
     );
+  });
+});
+
+/*
+  THE MANAGER'S PART (t-20261130-jelenleti-iv-mobil). What turns this red: the entry shown without the right (or with only
+  the role), the right's name drifting from the server's, the editor starting from the wrong choice (a schedule day shown
+  as an entry, or the other way), a check that lets through what the server refuses or refuses what it takes, and the copied
+  day kinds or sentences drifting from `packages/types/src/attendance.ts`.
+*/
+describe("keeping anyone's sheet on the phone", () => {
+  it("opens only with attendance.manage in the person's own list", () => {
+    assert.equal(
+      canManageAttendance({ permissions: [ATTENDANCE_MANAGE] }),
+      true,
+    );
+    assert.equal(
+      canManageAttendance({ permissions: ["users.manage", "orders.view"] }),
+      false,
+    );
+    // an older server without the list: hidden, the routes are refused anyway
+    assert.equal(canManageAttendance({}), false);
+    const source = readFileSync("../../packages/types/src/auth.ts", "utf8");
+    assert.match(source, /ATTENDANCE_MANAGE: "attendance\.manage"/);
+  });
+
+  it("starts the editor from the day's entry, or from the schedule when it has none", () => {
+    assert.equal(dayChoiceOf(row({})), "SCHEDULE");
+    assert.equal(
+      dayChoiceOf(row({ kind: "LEAVE", source: "CALENDAR" })),
+      "SCHEDULE",
+    );
+    assert.equal(dayChoiceOf(row({ source: "ENTRY" })), "WORKED");
+    for (const kind of ["SICK", "LEAVE", "DAY_OFF"] as const)
+      assert.equal(dayChoiceOf(row({ kind, source: "ENTRY" })), kind);
+  });
+
+  it("keeps the day kinds and the checks' sentences in step with the server", () => {
+    const source = readFileSync(
+      "../../packages/types/src/attendance.ts",
+      "utf8",
+    );
+    const kinds = /export const ATTENDANCE_DAY_KINDS = \[([^\]]*)\]/.exec(
+      source,
+    );
+    assert.ok(kinds, "ATTENDANCE_DAY_KINDS not found");
+    const server = [...kinds[1]!.matchAll(/"([A-Z_]+)"/g)].map((m) => m[1]);
+    assert.deepEqual(
+      DAY_CHOICES.map((c) => c.value).filter((v) => v !== "SCHEDULE"),
+      server,
+    );
+    const sentences = [
+      attendanceDayProblem({ kind: "WORKED" }),
+      attendanceDayProblem({ kind: "WORKED", start: "7", end: "16:00" }),
+      attendanceDayProblem({ kind: "WORKED", start: "07:00", end: "25:00" }),
+      attendanceDayProblem({ kind: "WORKED", start: "16:00", end: "07:00" }),
+      attendanceDayProblem({ kind: "SICK", start: "07:00" }),
+    ];
+    for (const sentence of sentences) {
+      assert.ok(sentence);
+      // the fixed part of the sentence (before a quoted value) stands in the server's source
+      assert.ok(
+        source.includes(sentence.split(": ")[0]!),
+        `not the server's sentence: ${sentence}`,
+      );
+    }
+  });
+
+  it("takes what the server takes, and refuses the rest", () => {
+    assert.equal(
+      attendanceDayProblem({ kind: "WORKED", start: "07:30", end: "16:00" }),
+      null,
+    );
+    for (const kind of ["SICK", "LEAVE", "DAY_OFF"] as const)
+      assert.equal(attendanceDayProblem({ kind }), null, kind);
+    assert.ok(
+      attendanceDayProblem({ kind: "WORKED", start: "09:00", end: "09:00" }),
+    );
+    assert.ok(attendanceDayProblem({ kind: "WORKED", start: "", end: "" }));
+    assert.ok(attendanceDayProblem({ kind: "LEAVE", end: "16:00" }));
+  });
+
+  it("writes a typed time the way the server takes it", () => {
+    assert.equal(normalizeClock("7:30"), "07:30");
+    assert.equal(normalizeClock(" 0730 "), "07:30");
+    assert.equal(normalizeClock("16:00"), "16:00");
+    assert.equal(normalizeClock("7.30"), "7.30");
+  });
+
+  it("names a resting day, and a stored other-times day whose times the sheet does not show", () => {
+    assert.equal(isRestingRow(row({ kind: "FREE", source: "SCHEDULE" })), true);
+    assert.equal(
+      isRestingRow(row({ kind: "HOLIDAY", source: "CALENDAR" })),
+      true,
+    );
+    assert.equal(isRestingRow(row({})), false);
+    assert.equal(isRestingRow(row({ kind: "LEAVE", source: "ENTRY" })), false);
+    assert.equal(
+      needsStoredTimes(
+        row({ source: "ENTRY", future: true, start: null, end: null }),
+      ),
+      true,
+    );
+    assert.equal(needsStoredTimes(row({ source: "ENTRY", end: null })), true);
+    assert.equal(needsStoredTimes(row({ source: "ENTRY" })), false);
+    assert.equal(needsStoredTimes(row({ start: null, end: null })), false);
   });
 });
