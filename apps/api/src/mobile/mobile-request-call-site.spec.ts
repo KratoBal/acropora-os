@@ -135,8 +135,9 @@ const HIVOHELYEK: readonly Hivohely[] = [
      *
      * UGYANAZ A KETTOS ELTOLODAS, MINT A FENTI BEJEGYZESNEL (4 -> 6).
      */
+    // 2026-11-30: 7 -> 9, a karbantartás kezdése és befejezése (593d8014) FELETTE került a fájlba, mindkettő nevesített típussal
     fajl: "lib/api/worksheets.ts",
-    sorszam: 7,
+    sorszam: 9,
     dto: "src/worksheets/dto/worksheet.dto.ts",
     dtoNev: "SetWorksheetHandedOverDto",
     kontroll: ["handedOver"],
@@ -149,8 +150,9 @@ const HIVOHELYEK: readonly Hivohely[] = [
      * azonositot -- aki uj irast tesz egy fajl kozepere, itt minden alatta
      * allot atszamoz.
      */
+    // 2026-11-30: 8 -> 10, ugyanaz a két új hívás felette (593d8014)
     fajl: "lib/api/worksheets.ts",
-    sorszam: 8,
+    sorszam: 10,
     dto: "src/worksheets/dto/worksheet.dto.ts",
     dtoNev: "CreateWorksheetEntryDto",
     kontroll: ["body"],
@@ -324,7 +326,8 @@ function hivasKulcsai(kod: string, kezdet: number): Set<string> {
 // 2026-11-13: 37 -> 38, az üzemeltetési napló bejegyzés rögzítése (task os-uzemeltetesi-naplo, S2c; a szomszéd őr párja)
 // 2026-11-30: 38 -> 39, bármely munkatárs napjának jelölése attendance.manage joggal (t-20261130-jelenleti-iv-mobil;
 // nevesített típus, a szomszéd őr párja)
-const IRAS_HIVASOK_A_FAN = 39;
+// 2026-11-30: 39 -> 41, a karbantartás kezdése és befejezése (593d8014), nevesített típusok, a szomszéd őr párjai
+const IRAS_HIVASOK_A_FAN = 41;
 
 /** Minden `body: JSON.stringify(` elofordulas a mobil forrasban. */
 function hivasok(konyvtar: string, gyujto: string[] = []): string[] {
