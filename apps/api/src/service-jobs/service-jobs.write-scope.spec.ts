@@ -56,6 +56,7 @@ const RESZLETLAP: DetailRow = {
   jobNumber: "HJ-2026-001",
   previousNumber: null,
   kind: "REPAIR",
+  maintenanceKind: null,
   title: "Szivattyú leállt",
   description: null,
   reporterPersonName: null,

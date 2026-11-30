@@ -233,6 +233,9 @@ describe("ServiceJobEditorPage", () => {
     fireEvent.change(await listedSelect(/^Helyszín/, "unit-1"), {
       target: { value: "unit-1" },
     });
+    fireEvent.change(screen.getByLabelText(/^Karbantartás fajtája/), {
+      target: { value: "PREVENTIVE" },
+    });
     fireEvent.click(
       screen.getByRole("button", { name: "Karbantartási lap megnyitása" }),
     );
@@ -241,6 +244,67 @@ describe("ServiceJobEditorPage", () => {
         "/szerviz/karbantartas/job-uj",
       ),
     );
+  });
+
+  /*
+    A KARBANTARTÁS FAJTÁJA (kártya c8f4ec0c): a lapon megelőző vagy általános, és a létrehozás a kiválasztottat küldi. MI PIROSÍT: ha a
+    választó eltűnik; ha a fajta nélküli lap elmegy; ha a kiválasztott fajta nem kerül a kérésbe; ha a hibajegy-űrlap is megkapja.
+  */
+  it("a karbantartási lap a kiválasztott fajtával jön létre, fajta nélkül nem megy el", async () => {
+    sheets.departments.mockResolvedValue({
+      items: [
+        {
+          id: "unit-1",
+          parentId: null,
+          code: "NAG",
+          name: "Nagy fókamedence",
+          isActive: true,
+        },
+      ],
+    });
+    api.create.mockResolvedValue({ id: "job-uj", jobNumber: "KB-2026-001" });
+    render(<ServiceJobEditorPage kind="MAINTENANCE" />);
+    fireEvent.change(await screen.findByLabelText(/^Mi a feladat\?/), {
+      target: { value: "Éves általános" },
+    });
+    fireEvent.change(await listedSelect(/^Partner/, "vevo-1"), {
+      target: { value: "vevo-1" },
+    });
+    fireEvent.change(await listedSelect(/^Helyszín/, "unit-1"), {
+      target: { value: "unit-1" },
+    });
+    const kindSelect = screen.getByLabelText(/^Karbantartás fajtája/);
+    expect(
+      Array.from((kindSelect as HTMLSelectElement).options).map(
+        (option) => option.textContent,
+      ),
+    ).toEqual([
+      "Válassz fajtát",
+      "Megelőző karbantartás",
+      "Általános karbantartás",
+    ]);
+
+    // fajta nélkül a mentés nem indul
+    fireEvent.click(
+      screen.getByRole("button", { name: "Karbantartási lap megnyitása" }),
+    );
+    expect(api.create).not.toHaveBeenCalled();
+
+    fireEvent.change(kindSelect, { target: { value: "GENERAL" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Karbantartási lap megnyitása" }),
+    );
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+    expect(api.create.mock.calls[0]![1]).toMatchObject({
+      kind: "MAINTENANCE",
+      maintenanceKind: "GENERAL",
+    });
+  });
+
+  it("a hibajegy-űrlapon nincs fajta-választó", async () => {
+    render(<ServiceJobEditorPage />);
+    await screen.findByText("Kinek és hol?");
+    expect(screen.queryByLabelText(/^Karbantartás fajtája/)).toBeNull();
   });
 
   it("a hibajegy-űrlap a hibajegy nevét és listáját mutatja", async () => {
@@ -1165,6 +1229,9 @@ describe("ServiceJobEditorPage -- karbantartási lap szerződésből", () => {
     fireEvent.change(await listedSelect(/^Helyszín/, "unit-1"), {
       target: { value: "unit-1" },
     });
+    fireEvent.change(screen.getByLabelText(/^Karbantartás fajtája/), {
+      target: { value: "PREVENTIVE" },
+    });
     fireEvent.click(
       screen.getByRole("button", { name: "Karbantartási lap megnyitása" }),
     );
@@ -1232,7 +1299,7 @@ describe("ServiceJobEditorPage: a közös űrlap-váz", () => {
     render(<ServiceJobEditorPage kind="MAINTENANCE" />);
     await screen.findByText("Kinek és hol?");
     expect(screen.getByRole("status").textContent).toBe(
-      "Hiányzik: Partner, Helyszín, Mi a feladat?",
+      "Hiányzik: Partner, Helyszín, Mi a feladat?, Karbantartás fajtája",
     );
     expect(screen.queryByRole("alert")).toBeNull();
     fireEvent.click(
@@ -1244,6 +1311,7 @@ describe("ServiceJobEditorPage: a közös űrlap-váz", () => {
       "Válassz partnert.",
       "Válassz helyszínt.",
       "Írd le röviden, mi a feladat.",
+      "Válaszd ki, megelőző vagy általános karbantartás ez.",
     ]);
     expect(api.create).not.toHaveBeenCalled();
   });

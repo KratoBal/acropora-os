@@ -1756,6 +1756,109 @@ describe(
     });
 
     /**
+     * AZ ALÁÍRT KARBANTARTÁSI MUNKALAP LÉPTETI AZ ESZKÖZ ESEDÉKESSÉGÉT (kártya c8f4ec0c). Valódi adatbázis kell hozzá: a lépés az aláírás
+     * tranzakciójában fut, és az `Asset` oszlopait írja. MI PIROSÍT: ha az aláírás nem lépteti az eszközt; ha a fajta nélküli lap is
+     * léptet; ha az elutasított aláírás léptet.
+     */
+    describe("karbantartási fajta és az eszköz esedékessége", () => {
+      const SIGNED_AT = new Date("2026-11-30T10:00:00.000Z");
+
+      // minden hívás saját sorszámot kap: két teszt ugyanazzal a fajtával ugyanarra az eszközszámra és jegyszámra ütközne (CI: Unique constraint failed on assetNumber)
+      let sheetSequence = 0;
+      async function sheetOfJob(maintenanceKind: "PREVENTIVE" | null) {
+        sheetSequence += 1;
+        const asset = await prisma.asset.create({
+          data: {
+            customerId,
+            departmentId: bioDepartmentId,
+            assetNumber: `${TEST_ASSET_PREFIX}KS${suffix}-${sheetSequence}`,
+            name: "Szűrő",
+            preventiveIntervalMonths: 1,
+          },
+        });
+        const job = await prisma.serviceJob.create({
+          data: {
+            jobNumber: `${TEST_JOB_PREFIX}KS${suffix}-${sheetSequence}`,
+            title: "Havi karbantartás",
+            kind: "MAINTENANCE",
+            maintenanceKind,
+            customerId,
+            departmentId: bioDepartmentId,
+            assets: { create: { assetId: asset.id } },
+          },
+          select: { id: true },
+        });
+        const worksheetId = await repository.createDraft({
+          customerId,
+          departmentId: bioDepartmentId,
+          content: content(),
+          actorUserId,
+          serviceJobId: job.id,
+        });
+        await repository.close(worksheetId, actorUserId, new Date());
+        return { asset, worksheetId };
+      }
+
+      const sign = (worksheetId: string, decision: "ACCEPTED" | "REJECTED") =>
+        repository.sign({
+          worksheetId,
+          decision,
+          signerUserId: null,
+          signerSource: "TYPED" as const,
+          signerName: "Gondnok Gábor",
+          note: null,
+          actorUserId,
+          requireSent: false,
+          openTicketIfMissing: true,
+          now: SIGNED_AT,
+        });
+
+      it("az elfogadott aláírás a lap fajtájára lépteti az eszköz utolsó elvégzését és az esedékességet", async () => {
+        const { asset, worksheetId } = await sheetOfJob("PREVENTIVE");
+        assert.equal((await sign(worksheetId, "ACCEPTED")).ok, true);
+
+        const row = await prisma.asset.findUniqueOrThrow({
+          where: { id: asset.id },
+        });
+        assert.equal(
+          row.preventiveLastDoneAt?.toISOString(),
+          SIGNED_AT.toISOString(),
+        );
+        assert.equal(row.generalLastDoneAt, null);
+        assert.equal(
+          row.lastServicedAt?.toISOString(),
+          SIGNED_AT.toISOString(),
+        );
+        assert.equal(
+          row.nextServiceAt?.toISOString(),
+          "2026-12-30T10:00:00.000Z",
+        );
+      });
+
+      it("a fajta nélküli lap aláírása nem nyúl az eszközhöz", async () => {
+        const { asset, worksheetId } = await sheetOfJob(null);
+        assert.equal((await sign(worksheetId, "ACCEPTED")).ok, true);
+
+        const row = await prisma.asset.findUniqueOrThrow({
+          where: { id: asset.id },
+        });
+        assert.equal(row.preventiveLastDoneAt, null);
+        assert.equal(row.lastServicedAt, null);
+        assert.equal(row.nextServiceAt, null);
+      });
+
+      it("az elutasított aláírás nem lépteti az eszközt", async () => {
+        const { asset, worksheetId } = await sheetOfJob("PREVENTIVE");
+        assert.equal((await sign(worksheetId, "REJECTED")).ok, true);
+
+        const row = await prisma.asset.findUniqueOrThrow({
+          where: { id: asset.id },
+        });
+        assert.equal(row.preventiveLastDoneAt, null);
+      });
+    });
+
+    /**
      * THE LIST ROW CARRIES THE SHEET'S JOB AND HOURS (service redesign E4,
      * 2026-10-04), and only a real database shows the list query selects
      * them: a missing relation in the include does not fail, it reads as

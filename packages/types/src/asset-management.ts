@@ -581,6 +581,15 @@ export interface AssetDetail extends AssetListItem {
   warrantyExpiresAt?: string;
   serviceIntervalDays?: number;
   lastServicedAt?: string;
+  /**
+   * A KARBANTARTÁS GYAKORISÁGA FAJTÁNKÉNT, HÓNAPBAN (kártya c8f4ec0c). A mező megléte a fajta bekapcsolt
+   * állapota: hiányzik = nincs bekapcsolva. Az utolsó elvégzés az utolsó aláírt, ilyen fajtájú karbantartási
+   * munkalap ideje; a következő esedékes nap az `asset-maintenance.ts` szabálya szerint számolódik.
+   */
+  preventiveIntervalMonths?: number;
+  generalIntervalMonths?: number;
+  preventiveLastDoneAt?: string;
+  generalLastDoneAt?: string;
   notes?: string;
   archivedAt?: string;
   product?: AssetProductSummary;
@@ -694,6 +703,9 @@ export interface CreateAssetInput {
   serviceIntervalDays?: number;
   lastServicedAt?: string;
   nextServiceAt?: string;
+  /** Gyakoriság hónapban fajtánként; a megléte a bekapcsolás (kártya c8f4ec0c). */
+  preventiveIntervalMonths?: number;
+  generalIntervalMonths?: number;
   notes?: string;
   /**
    * AZ ELŐRE NYOMTATOTT MATRICA KÓDJA, ha a szerelő a helyszínen beolvasta.
@@ -769,6 +781,9 @@ export interface UpdateAssetInput {
   serviceIntervalDays?: number | null;
   lastServicedAt?: string | null;
   nextServiceAt?: string | null;
+  /** `null` kikapcsolja a fajtát, szám bekapcsolja vagy átírja (hónap); hiányzó mező nem változtat. */
+  preventiveIntervalMonths?: number | null;
+  generalIntervalMonths?: number | null;
   notes?: string | null;
   expectedUpdatedAt: string;
   /**

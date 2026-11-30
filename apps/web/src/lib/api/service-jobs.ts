@@ -170,6 +170,8 @@ export const serviceJobsApi = {
        */
       assigneeIds?: string[];
       kind?: "REPAIR" | "MAINTENANCE";
+      /** A karbantartás fajtája (kártya c8f4ec0c): csak karbantartási laphoz. */
+      maintenanceKind?: "PREVENTIVE" | "GENERAL" | null;
       contractId?: string | null;
     },
   ) {

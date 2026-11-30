@@ -30,6 +30,7 @@ import { ServiceDocumentGallery } from "@/components/service/service-document-ga
 import { ServiceOfflineNotice } from "@/components/service/service-offline-notice";
 import { assetsApi } from "@/lib/api/assets";
 import { PilotAssetStepper, useAssetNeighbors } from "./pilot-asset-stepper";
+import { maintenanceCadenceRows } from "../asset-maintenance-form";
 import {
   assetEventLabel,
   assetStatusLabel,
@@ -591,6 +592,8 @@ export function PilotAssetDetailPage({ assetId }: { assetId: string }) {
                 {!asset.installedAt &&
                 !asset.warrantyExpiresAt &&
                 !asset.serviceIntervalDays &&
+                !asset.preventiveIntervalMonths &&
+                !asset.generalIntervalMonths &&
                 !asset.nextServiceAt ? (
                   <p className="p-5 text-sm text-pilot-grey-500">
                     Még nincs karbantartási adat: telepítés, garancia és
@@ -623,6 +626,18 @@ export function PilotAssetDetailPage({ assetId }: { assetId: string }) {
                     label="Következő karbantartás"
                     value={formatDate(asset.nextServiceAt)}
                   />
+                  {/* A KARBANTARTÁS FAJTÁI (kártya c8f4ec0c): a bekapcsolt fajta gyakorisága, utolsó elvégzése és esedékessége */}
+                  {maintenanceCadenceRows(asset, new Date()).map((row) => (
+                    <Field
+                      key={row.kind}
+                      label={row.label}
+                      value={
+                        row.lastDoneAt
+                          ? `${row.frequencyText}. Utolsó: ${formatDate(row.lastDoneAt)}. Esedékes: ${formatDate(row.dueAt)}${row.due ? " (esedékes)" : ""}.`
+                          : `${row.frequencyText}. Még nem volt elvégezve, azonnal esedékes.`
+                      }
+                    />
+                  ))}
                 </div>
               </PilotCard>
 
