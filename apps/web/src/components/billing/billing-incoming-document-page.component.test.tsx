@@ -272,9 +272,12 @@ describe("BillingIncomingDocumentPage", () => {
     // a kérdés alatt még nincs csatolás: egy kísérlet ment ki, hiba nem látszik
     expect(api.attachIncomingPdf).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("alert")).toBeNull();
-    fireEvent.click(
-      within(dialog).getByRole("button", { name: "Mégis csatolom" }),
-    );
+    const attach = within(dialog).getByRole("button", {
+      name: "Mégis csatolom",
+    });
+    // nem romboló megerősítés: akcentus színű gomb, nem piros (acrobot 63809)
+    expect(attach.className).not.toMatch(/rose/);
+    fireEvent.click(attach);
     await waitFor(() =>
       expect(api.attachIncomingPdf).toHaveBeenLastCalledWith(
         "token-1",
@@ -312,9 +315,12 @@ describe("BillingIncomingDocumentPage", () => {
     expect(dialog).toHaveTextContent("A PDF száma nem ellenőrizhető");
     expect(dialog).toHaveTextContent(/nem tudtuk kiolvasni/);
     expect(screen.queryByRole("alert")).toBeNull();
-    fireEvent.click(
-      within(dialog).getByRole("button", { name: "Mégis csatolom" }),
-    );
+    const attach = within(dialog).getByRole("button", {
+      name: "Mégis csatolom",
+    });
+    // nem romboló megerősítés: akcentus színű gomb, nem piros (acrobot 63809)
+    expect(attach.className).not.toMatch(/rose/);
+    fireEvent.click(attach);
     await waitFor(() =>
       expect(api.attachIncomingPdf).toHaveBeenLastCalledWith(
         "token-1",

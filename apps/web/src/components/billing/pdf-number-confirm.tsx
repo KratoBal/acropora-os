@@ -77,6 +77,7 @@ export function usePdfNumberConfirm(): {
       title={unverified ? "A PDF száma nem ellenőrizhető" : "Más számú PDF"}
       consequence={message ?? ""}
       recovery="A csatolás a naplóba kerül. A rossz PDF-et a sorról utólag csak adatjavítással lehet levenni."
+      tone="accent"
       confirmLabel="Mégis csatolom"
       onConfirm={() => settle(true)}
       onCancel={() => settle(false)}

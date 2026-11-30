@@ -53,4 +53,22 @@ describe("az Ön aláírására váró munkalap: bekötés", () => {
     assert.match(list, /Aláírásra vár/);
     assert.match(overview, /WORKSHEET_SIGNATURE: "Aláírásra váró munkalap"/);
   });
+
+  // Balázs 2026-11-30 (acrobot 63806): az EGÉSZ aláírás blokk kapjon halvány teal hátteret, a mezők maradjanak fehér hátteren, hogy olvashatók legyenek
+  it("az aláírás doboz háttere is halvány teal, a feltételtől függően, és a mezők fehérek maradnak", () => {
+    assert.match(
+      detail,
+      /<PilotCard className=\{enyem \? "!bg-pilot-aqua-50" : ""\}>/,
+    );
+    const kit = readFileSync("../../packages/ui/src/pilot-ui.tsx", "utf8");
+    // a mezők saját, kifejezett fehér háttere: a kártya tónusa nem festi át őket
+    assert.match(
+      kit,
+      /rounded-md bg-white px-3 py-1\.5 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-200/,
+    );
+    assert.match(
+      kit,
+      /readOnly \? "bg-pilot-grey-50 text-pilot-grey-400" : "bg-white"/,
+    );
+  });
 });

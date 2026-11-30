@@ -25,6 +25,13 @@ export interface ConfirmDialogProps {
   confirmLabel: string;
   /** Amíg fut a művelet, mindkét gomb tiltva. */
   busy?: boolean;
+  /**
+   * A MEGERŐSÍTÉS JELLEGE (Balázs 2026-11-30, acrobot 63809): `danger` (az alapérték) a visszafordíthatatlan vagy romboló műveleté: piros
+   * gomb, rózsaszín keret. `accent` az olyan megerősítésé, ami NEM romboló (egy lépés, amelyre rá lehet kérdezni, de nem veszít el semmit:
+   * „Mégis kiküldöm", „Mégis csatolom"): a gomb a felület akcentus színe (`primary`), a keret semleges. A destruktív hívóhelyek nem adnak meg
+   * tone-t, tehát pirosak maradnak: az alapérték a veszélyes irány, és az `accent`-et kimondva kell kérni.
+   */
+  tone?: "danger" | "accent";
   onConfirm(): void;
   onCancel(): void;
   /**
@@ -63,6 +70,7 @@ export function ConfirmDialog({
   recovery,
   confirmLabel,
   busy = false,
+  tone = "danger",
   onConfirm,
   onCancel,
   children,
@@ -92,7 +100,8 @@ export function ConfirmDialog({
         aria-modal="true"
         aria-label={title}
         className={cn(
-          "w-full max-w-md space-y-3 rounded-xl border border-rose-200 bg-white p-5 shadow-lg",
+          "w-full max-w-md space-y-3 rounded-xl border bg-white p-5 shadow-lg",
+          tone === "danger" ? "border-rose-200" : "border-dusk-200",
         )}
         onClick={(event) => event.stopPropagation()}
       >
@@ -102,7 +111,7 @@ export function ConfirmDialog({
         <div className="flex gap-2">
           <Button
             autoFocus
-            variant="danger"
+            variant={tone === "danger" ? "danger" : "primary"}
             onClick={onConfirm}
             disabled={busy}
           >

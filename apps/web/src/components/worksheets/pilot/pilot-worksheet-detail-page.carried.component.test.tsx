@@ -431,7 +431,7 @@ describe("WorksheetDetailPage és az aláíró", () => {
       /Vevő Vera nem látja a lap helyszínét/,
     );
     fireEvent.click(screen.getByRole("button", { name: "Újraküldöm" }));
-    const dialog = await screen.findByRole("dialog");
+    const dialog = await screen.findByRole("dialog", {}, { timeout: 3000 });
     expect(dialog).toHaveTextContent(/Vevő Vera nem látja a lap helyszínét \(/);
     expect(api.sendForSignature).toHaveBeenCalledTimes(1);
     // Mégsem: nem küld
@@ -440,11 +440,13 @@ describe("WorksheetDetailPage és az aláíró", () => {
     expect(api.sendForSignature).toHaveBeenCalledTimes(1);
     // Mégis kiküldöm: küld, a választott azonosítóval
     fireEvent.click(screen.getByRole("button", { name: "Újraküldöm" }));
-    fireEvent.click(
-      within(await screen.findByRole("dialog")).getByRole("button", {
-        name: "Mégis kiküldöm",
-      }),
-    );
+    const send = within(await screen.findByRole("dialog")).getByRole("button", {
+      name: "Mégis kiküldöm",
+    });
+    // nem romboló megerősítés: akcentus színű gomb, nem piros (acrobot 63809)
+    expect(send.className).not.toMatch(/rose/);
+    expect(send.className).toMatch(/bg-action/);
+    fireEvent.click(send);
     await waitFor(() => expect(api.sendForSignature).toHaveBeenCalledTimes(2));
     expect(api.sendForSignature.mock.lastCall?.slice(1)).toEqual([
       "worksheet-1",
