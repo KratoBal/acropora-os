@@ -112,6 +112,7 @@ import {
 import { hideSupersededIssuedSheets } from "./worksheet-sheet-document.js";
 import type { WorksheetLineWriteResult } from "./worksheets.types.js";
 import {
+  currentVersionRow,
   toComparableVersion,
   toWorksheetDetail,
   type WorksheetDetailRow,
@@ -352,7 +353,8 @@ export class WorksheetsService {
         continue;
       }
       const documents = await this.repository.documents(id);
-      const sheet = pickIssuedSheet(documents);
+      // the current version's sheet, not any version's (c410bac8): a reopened sheet's old signed copy must not go out
+      const sheet = pickIssuedSheet(documents, currentVersionRow(lap).id);
       if (!sheet) {
         skipped.push({ id, number: lap.number ?? null });
         continue;
