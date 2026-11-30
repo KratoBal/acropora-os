@@ -1,4 +1,5 @@
 import { assignedUnitIdsFor } from "../service-jobs/assigned-units.query.js";
+import { advanceAssetMaintenance } from "../service-assets/asset-maintenance-advance.js";
 import {
   worksheetUnitAllowed,
   worksheetUnitWhere,
@@ -2239,6 +2240,21 @@ export class WorksheetsRepository extends Repository {
             note: input.note,
           },
         });
+
+        /*
+          AZ ELFOGADOTT ALÁÍRÁS LÉPTETI AZ ESZKÖZ UTOLSÓ ELVÉGZÉSÉT (kártya c8f4ec0c): ha a lap fajtával rendelkező
+          karbantartási laphoz tartozik, az eszközök esedékessége ugyanebben a tranzakcióban mozdul. Elutasított aláírás
+          nem léptet. A lépés tartalma és az indoka: `advanceAssetMaintenance`.
+        */
+        if (input.decision === "ACCEPTED")
+          await advanceAssetMaintenance(transaction, {
+            worksheetId: input.worksheetId,
+            jobIds: [
+              sheet.serviceJobId,
+              sheet.linkedToJob?.serviceJobId,
+            ].filter((id): id is string => typeof id === "string"),
+            signedAt: input.now,
+          });
 
         /*
         A VEGLEGES LAP ITT KESZUL EL -- ES A SORREND A LENYEG, NEM A HELY.

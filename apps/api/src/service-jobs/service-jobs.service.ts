@@ -393,6 +393,12 @@ export class ServiceJobsService {
       ? [...new Set([...valasztott, honnan])]
       : valasztott;
     const kind = input.kind ?? "REPAIR";
+    // a karbantartás fajtája csak karbantartási lapon van értelmezve (a CHECK az adatbázisban is kimondja)
+    const maintenanceKind = input.maintenanceKind ?? null;
+    if (maintenanceKind !== null && kind !== "MAINTENANCE")
+      throw new BadRequestException(
+        "A karbantartás fajtája csak karbantartási laphoz adható meg.",
+      );
     const contractId = input.contractId?.trim() || null;
     if (contractId) {
       if (kind !== "MAINTENANCE")
@@ -436,6 +442,7 @@ export class ServiceJobsService {
       actorUserId,
       assigneeIds,
       kind,
+      maintenanceKind,
       contractId,
       clientOperationId: kulcs,
     });
@@ -1267,6 +1274,7 @@ export class ServiceJobsService {
       jobNumber: row.jobNumber,
       title: row.title,
       kind: row.kind,
+      maintenanceKind: row.maintenanceKind ?? null,
       status: row.status,
       // the partner's four words come from the same derived state (card 7f23785c, slice 4)
       ...statusFields(
@@ -1392,6 +1400,7 @@ export class ServiceJobsService {
       jobNumber: row.jobNumber,
       previousNumber: row.previousNumber ?? null,
       kind: row.kind,
+      maintenanceKind: row.maintenanceKind ?? null,
       title: row.title,
       description: row.description,
       reporterPersonName: row.reporterPersonName ?? null,

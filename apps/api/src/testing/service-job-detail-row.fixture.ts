@@ -27,6 +27,7 @@ export function serviceJobDetailRow(
     jobNumber: "HJ-2026-001",
     previousNumber: null,
     kind: "REPAIR" as const,
+    maintenanceKind: null,
     title: "Szivattyú leállt",
     description: null,
     reporterPersonName: null,

@@ -3,6 +3,7 @@ import {
   type AssetDocumentTypeValue,
 } from "../../auth/partner-scope.util.js";
 import {
+  ASSET_MAINTENANCE_MAX_MONTHS,
   ASSET_LABEL_BATCH_MAX,
   ASSET_LABEL_BATCH_MIN,
   ASSET_LABEL_CODE_SHAPE_MESSAGE,
@@ -458,6 +459,23 @@ export class CreateAssetDto {
   serviceIntervalDays?: number;
   @IsISO8601({ strict: true }) @IsOptional() lastServicedAt?: string;
   @IsISO8601({ strict: true }) @IsOptional() nextServiceAt?: string;
+  /**
+   * A KARBANTARTÁS GYAKORISÁGA FAJTÁNKÉNT, HÓNAPBAN (kártya c8f4ec0c): a megléte a fajta bekapcsolása. Ha bármelyik
+   * meg van adva, a `nextServiceAt`-ot a szerver számolja (a bekapcsolt fajták legkorábbi esedékessége), a kézzel
+   * megadott érték nem érvényesül.
+   */
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(ASSET_MAINTENANCE_MAX_MONTHS)
+  @IsOptional()
+  preventiveIntervalMonths?: number;
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(ASSET_MAINTENANCE_MAX_MONTHS)
+  @IsOptional()
+  generalIntervalMonths?: number;
   @IsString() @IsOptional() notes?: string;
 }
 
@@ -636,6 +654,19 @@ export class UpdateAssetDto {
   serviceIntervalDays?: number | null;
   @IsISO8601({ strict: true }) @IsOptional() lastServicedAt?: string | null;
   @IsISO8601({ strict: true }) @IsOptional() nextServiceAt?: string | null;
+  /** `null` kikapcsolja a fajtát, szám bekapcsolja vagy átírja; a hiányzó mező nem változtat (kártya c8f4ec0c). */
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(ASSET_MAINTENANCE_MAX_MONTHS)
+  @IsOptional()
+  preventiveIntervalMonths?: number | null;
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(ASSET_MAINTENANCE_MAX_MONTHS)
+  @IsOptional()
+  generalIntervalMonths?: number | null;
   @IsString() @IsOptional() notes?: string | null;
   @IsISO8601({ strict: true }) expectedUpdatedAt!: string;
 }

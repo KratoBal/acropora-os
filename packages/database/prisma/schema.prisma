@@ -505,6 +505,13 @@ enum ServiceJobStatus {
   CANCELLED
 }
 
+/// A KARBANTARTÁS FAJTÁJA az eszközön és a karbantartási lapon (kártya c8f4ec0c): a havi megelőző és az éves
+/// általános karbantartás gyakorisága eszközönként más.
+enum AssetMaintenanceKind {
+  PREVENTIVE
+  GENERAL
+}
+
 /// A szervizmunka üzleti eredete. A régi hibajegyek REPAIR-ek.
 enum ServiceJobKind {
   REPAIR
@@ -4127,6 +4134,10 @@ model ServiceJob {
   aquariumId         String?
   status             ServiceJobStatus @default(NEW)
   kind               ServiceJobKind   @default(REPAIR)
+  /// A KARBANTARTÁSI LAP FAJTÁJA (kártya c8f4ec0c): megelőző vagy általános, hogy az eszköz esedékessége számolható
+  /// legyen. `NULL` minden hibajegyen és minden régi vagy szerződésből nyitott karbantartási lapon: az ilyen lap NEM
+  /// léptet előre egyetlen eszköz-esedékességet sem. Csak karbantartási lapon lehet értéke (CHECK a migrációban).
+  maintenanceKind    AssetMaintenanceKind?
   contractId         String?
   title              String
   description        String?
@@ -5048,6 +5059,18 @@ model Asset {
   serviceIntervalDays Int?
   lastServicedAt      DateTime?
   nextServiceAt       DateTime?
+  /// A KARBANTARTÁS GYAKORISÁGA FAJTÁNKÉNT, HÓNAPBAN (kártya c8f4ec0c, Balázs 2026-11-30 21:20 UTC: a gyakoriság az
+  /// ESZKÖZHÖZ tartozik, a szerződés marad a keret és az ár). `NULL` = a fajta nincs bekapcsolva; külön logikai
+  /// kapcsoló nincs, tehát "bekapcsolva, gyakoriság nélkül" állapot sem. Alap: megelőző 1, általános 12 hónap (a
+  /// felület kínálja, az adatbázis nem tölti). 1 és 120 közötti egész (CHECK a migrációban).
+  preventiveIntervalMonths Int?
+  generalIntervalMonths    Int?
+  /// AZ UTOLSÓ ELVÉGZETT (ALÁÍRT) ILYEN FAJTÁJÚ KARBANTARTÁS IDEJE. Tárolt, mert egy aláírt munkalap léptette
+  /// előre (a `WorksheetVersionSignature.signedAt` a forrás), és a lista/lap ebből számolja az esedékességet. Csak
+  /// előre mozdul: egy régebbi aláírás nem húzza vissza. `NULL` = még nem volt elvégezve (akkor azonnal esedékes,
+  /// ha a fajta be van kapcsolva).
+  preventiveLastDoneAt     DateTime?
+  generalLastDoneAt        DateTime?
   notes               String?
   archivedAt          DateTime?
   createdById         String?

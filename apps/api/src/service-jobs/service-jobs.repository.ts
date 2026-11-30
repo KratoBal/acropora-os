@@ -109,6 +109,8 @@ export interface ServiceJobRow {
   jobNumber: string;
   title: string;
   kind: "REPAIR" | "MAINTENANCE";
+  /** A karbantartás fajtája (kártya c8f4ec0c); `null` hibajegyen és fajta nélküli lapon. */
+  maintenanceKind?: "PREVENTIVE" | "GENERAL" | null;
   status: ServiceJobStatus;
   customerName: string | null;
   reporterPersonName?: string | null;
@@ -295,6 +297,7 @@ export class ServiceJobsRepository {
     actorUserId: string;
     assigneeIds: readonly string[];
     kind: "REPAIR" | "MAINTENANCE";
+    maintenanceKind?: "PREVENTIVE" | "GENERAL" | null;
     contractId: string | null;
     /** A helyszini bejelentes idempotencia-kulcsa; a weben nincs ilyen. */
     clientOperationId?: string | null;
@@ -347,6 +350,7 @@ export class ServiceJobsRepository {
       actorUserId: string;
       assigneeIds: readonly string[];
       kind: "REPAIR" | "MAINTENANCE";
+      maintenanceKind?: "PREVENTIVE" | "GENERAL" | null;
       contractId: string | null;
       clientOperationId?: string | null;
     },
@@ -384,6 +388,7 @@ export class ServiceJobsRepository {
          */
         departmentId: input.departmentId!,
         kind: input.kind,
+        maintenanceKind: input.maintenanceKind ?? null,
         contractId: input.contractId,
         // A NYITO A JEGYEN, NEM CSAK A NAPLOBAN. Ugyanaz az aktor kerul mindket
         // helyre, egy tranzakcioban -- de a naplo aktora `SetNull` egy kesobbi
@@ -1117,6 +1122,7 @@ export class ServiceJobsRepository {
           jobNumber: true,
           title: true,
           kind: true,
+          maintenanceKind: true,
           status: true,
           createdAt: true,
           hiddenAt: true,
@@ -1245,6 +1251,7 @@ export class ServiceJobsRepository {
         jobNumber: row.jobNumber,
         title: row.title,
         kind: row.kind,
+        maintenanceKind: row.maintenanceKind,
         status: row.status,
         reporterPersonName: row.reporterPersonName,
         reporterName: serviceJobReporterName(
@@ -1734,6 +1741,7 @@ export class ServiceJobsRepository {
         jobNumber: true,
         previousNumber: true,
         kind: true,
+        maintenanceKind: true,
         title: true,
         description: true,
         openedById: true,

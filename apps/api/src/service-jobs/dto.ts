@@ -67,6 +67,14 @@ export class CreateServiceJobDto {
   @IsIn(["REPAIR", "MAINTENANCE"])
   @IsOptional()
   kind?: "REPAIR" | "MAINTENANCE";
+  /**
+   * A KARBANTARTÁSI LAP FAJTÁJA (kártya c8f4ec0c): megelőző vagy általános. Csak `kind: MAINTENANCE` mellett adható
+   * meg (a szolgáltatás elutasítja máskülönben), és csak az a lap léptet előre eszköz-esedékességet, amelyiknek van
+   * fajtája. A régi kliensek nem küldik: `null` marad.
+   */
+  @IsIn(["PREVENTIVE", "GENERAL"])
+  @IsOptional()
+  maintenanceKind?: "PREVENTIVE" | "GENERAL" | null;
   /** Csak karbantartási munkához köthető keretszerződés. */
   @IsString() @IsOptional() contractId?: string | null;
   @IsString() @IsOptional() customerId?: string | null;

@@ -4,6 +4,7 @@ import type {
   PartnerClosedReason,
 } from "./common-service-status.js";
 import type { WorksheetVersionStatus } from "./worksheet-management.js";
+import type { AssetMaintenanceKind } from "./asset-maintenance.js";
 
 /**
  * A HIBAJEGY, AHOGY A FELÜLET LÁTJA.
@@ -74,6 +75,8 @@ export interface ServiceJobListItem {
   title: string;
   /** Javítás vagy szerződéses karbantartás; a kliens ebből nevezi meg a sort. */
   kind: "REPAIR" | "MAINTENANCE";
+  /** A karbantartás fajtája (megelőző vagy általános); `null` a hibajegyen és a fajta nélküli lapon (kártya c8f4ec0c). */
+  maintenanceKind?: AssetMaintenanceKind | null;
   status: ServiceJobStatusValue;
   partnerStatus: ServiceJobPartnerStatus;
   partnerStatusLabel: string;
@@ -448,6 +451,8 @@ export interface ServiceJobDetail {
    * feltételét, nem itt.
    */
   kind: ServiceJobKind;
+  /** A karbantartás fajtája (kártya c8f4ec0c): csak karbantartási lapon, és csak ha megadták. */
+  maintenanceKind?: AssetMaintenanceKind | null;
   title: string;
   description: string | null;
   status: ServiceJobStatusValue;
