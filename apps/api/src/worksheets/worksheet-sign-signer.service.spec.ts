@@ -118,6 +118,9 @@ function repository(overrides: Record<string, unknown> = {}) {
   return {
     detail: async () => worksheetRow(),
     customerContacts: async () => CONTACTS,
+    // a jelölt hozzárendelt egységei: Vilmosnak a lap helyszíne (department-1) hozzá van rendelve, Verának egy másik egység
+    assignedUnitIds: async (userId: string) =>
+      userId === "kontakt-1" ? ["department-1"] : ["department-9"],
     /**
      * A VARRAT: a szolgaltatas MINDEN listarol valasztott alairasnal ezt hivja.
      * Ha a duplabol hianyozna, minden ilyen ag `undefined`-ot hivna
@@ -482,6 +485,32 @@ describe("az aláírók listája", () => {
     }).signerCandidates("worksheet-1", { kind: "internal" });
     assert.notEqual(nincsMunkatars.emptyReason, null);
     assert.notEqual(nincsMunkatars.emptyReason, nincsTorzsadat.emptyReason);
+  });
+
+  /*
+    LÁTJA-E A JELÖLT A LAP HELYSZÍNÉT (kártya 6e2d07b0; a KOM-2026-020-at olyannak küldték ki, akinek a portálon a helyszín nem volt a
+    hozzárendelt egységei között, ezért nem látta). MI PIROSIT: ha a jelzés nem a jelölt SAJÁT hozzárendeléséből jön (a kérő vagy egy
+    másik jelölt egységeiből); ha a hozzárendelés nélküli jelölt `true`-t kap (a lap kiküldése rákérdezés nélkül menne); ha egy üres
+    hozzárendelés-halmaz „látja"-nak számít (az üres halmaz „semmit" jelent); ha a belsős lista jelzés nélkül marad.
+  */
+  it("belsős kérőnek jelöltenként jelzi, látja-e a jelölt a lap helyszínét, a jelölt saját hozzárendeléséből", async () => {
+    const out = await service().signerCandidates("worksheet-1", {
+      kind: "internal",
+    });
+    assert.deepEqual(
+      out.items.map((jelolt) => [jelolt.id, jelolt.seesLocation]),
+      [
+        ["kontakt-1", true],
+        ["kontakt-2", false],
+      ],
+    );
+    const nincsEgysege = await service({
+      assignedUnitIds: async () => [],
+    }).signerCandidates("worksheet-1", { kind: "internal" });
+    assert.deepEqual(
+      nincsEgysege.items.map((jelolt) => jelolt.seesLocation),
+      [false, false],
+    );
   });
 
   it("NEM üres listánál nincs mondat", async () => {

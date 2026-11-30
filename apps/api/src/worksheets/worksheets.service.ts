@@ -4,6 +4,7 @@ import {
   type PartnerScope,
 } from "../auth/partner-scope.util.js";
 import { assignedUnitIdsFor } from "../service-jobs/assigned-units.query.js";
+import { worksheetUnitAllowed } from "./worksheet-unit-scope.js";
 import { mayHideRows } from "../common/hidden-rows.js";
 import { budapestDayKey } from "../dashboard/budapest-day.js";
 import {
@@ -1600,10 +1601,33 @@ export class WorksheetsService {
      * amit a lista felkinal, azt a `sign` elfogadja, es forditva.
      */
     const kulsos = scope.kind !== "internal";
-    const items =
+    const szurt =
       kulsos && actorUserId
         ? mind.filter((contact) => contact.id === actorUserId)
         : mind;
+    /*
+      LÁTJA-E A JELÖLT A LAP HELYSZÍNÉT (kártya 6e2d07b0; Balázs 2026-11-30 19:35 UTC: a KOM-2026-020-at kiküldte, a partner nem
+      látta a portálon, mert a helyszín nem volt a hozzá rendelt egységek között). A portál csak a hozzárendelt egységek lapjait adja
+      (`worksheetUnitAllowed`, ugyanaz a szabály, amit a lap részletes nézete használ), ezért a belsős választó EBBŐL számolja a jelzést,
+      jelöltenként a jelölt SAJÁT hozzárendeléséből. A külsős kérő saját, egy elemű listáján nincs jelzés: ott a kérdés nem merül fel
+      (a lapot ő már látja, különben nem is kérdezné). NEM TILT: a kiküldés rákérdez, a döntés a belsősé.
+    */
+    const items = kulsos
+      ? szurt
+      : await Promise.all(
+          szurt.map(async (contact) => ({
+            ...contact,
+            seesLocation: worksheetUnitAllowed(
+              worksheet.department.id,
+              {
+                kind: "customer",
+                customerId: worksheet.customerId,
+                userId: contact.id,
+              },
+              await this.repository.assignedUnitIds(contact.id),
+            ),
+          })),
+        );
     return {
       items,
       emptyReason: describeEmptySignerList({
