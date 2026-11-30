@@ -25,6 +25,7 @@ import {
 
 import {
   DRAFT_MARK,
+  sheetPhotoGroups,
   worksheetSheetLayout,
   type WorksheetSheetField,
   type WorksheetSheetInput,
@@ -511,40 +512,51 @@ function renderWorksheetPdf(
       }
       y += 12;
 
-      const photos = input.photos ?? [];
-      if (photos.length) {
+      const photoGroups = sheetPhotoGroups(input.photos ?? []);
+      if (photoGroups.length) {
         section("FÉNYKÉPEK", 120);
         const columnWidth = (PDF_CONTENT_WIDTH - 12) / 2;
-        for (let index = 0; index < photos.length; index += 2) {
-          const row = photos.slice(index, index + 2);
-          const imageHeight = 116;
-          const captions = row.map((photo) => photo.caption?.trim() ?? "");
-          const captionHeight = captions.some(Boolean) ? 20 : 0;
-          need(imageHeight + captionHeight + 14);
-          row.forEach((photo, column) => {
-            const x = PDF_LEFT + column * (columnWidth + 12);
-            try {
-              document.image(Buffer.from(photo.thumbnail), x, y, {
-                fit: [columnWidth, imageHeight],
-                align: "center",
-                valign: "center",
-              });
-              document
-                .rect(x, y, columnWidth, imageHeight)
-                .strokeColor(PDF_RULE)
-                .lineWidth(0.5)
-                .stroke();
-            } catch {
-              // A sérült bélyegkép nem teheti kiadhatatlanná a dokumentumot.
-            }
-            if (captions[column])
-              draw(document, captions[column]!, x, y + imageHeight + 4, {
-                size: 7.5,
-                color: PDF_MUTED,
-                width: columnWidth,
-              });
-          });
-          y += imageHeight + captionHeight + 14;
+        for (const { title, photos } of photoGroups) {
+          // a fázis alcíme (593d8014) az első képsorával együtt fér el, különben az alcím árván maradna a lap alján
+          if (title) {
+            need(20 + 116 + 34);
+            y +=
+              draw(document, title, PDF_LEFT, y, {
+                font: PDF_BOLD_FONT,
+                size: 9.5,
+              }) + 6;
+          }
+          for (let index = 0; index < photos.length; index += 2) {
+            const row = photos.slice(index, index + 2);
+            const imageHeight = 116;
+            const captions = row.map((photo) => photo.caption?.trim() ?? "");
+            const captionHeight = captions.some(Boolean) ? 20 : 0;
+            need(imageHeight + captionHeight + 14);
+            row.forEach((photo, column) => {
+              const x = PDF_LEFT + column * (columnWidth + 12);
+              try {
+                document.image(Buffer.from(photo.thumbnail), x, y, {
+                  fit: [columnWidth, imageHeight],
+                  align: "center",
+                  valign: "center",
+                });
+                document
+                  .rect(x, y, columnWidth, imageHeight)
+                  .strokeColor(PDF_RULE)
+                  .lineWidth(0.5)
+                  .stroke();
+              } catch {
+                // A sérült bélyegkép nem teheti kiadhatatlanná a dokumentumot.
+              }
+              if (captions[column])
+                draw(document, captions[column]!, x, y + imageHeight + 4, {
+                  size: 7.5,
+                  color: PDF_MUTED,
+                  width: columnWidth,
+                });
+            });
+            y += imageHeight + captionHeight + 14;
+          }
         }
       }
       const range = document.bufferedPageRange();

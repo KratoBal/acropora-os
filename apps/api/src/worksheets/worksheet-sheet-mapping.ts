@@ -3,6 +3,7 @@ import type { WorksheetDetail, WorksheetVersionDetail } from "@acropora/types";
 import type {
   WorksheetSheetInput,
   WorksheetSheetLine,
+  WorksheetSheetPhoto,
 } from "./worksheet-sheet-content.js";
 
 /**
@@ -63,7 +64,7 @@ export function worksheetSheetInput(
   version: WorksheetVersionDetail,
   entries: readonly ({ body: string; authorName: string | null } | string)[],
   assigneeNames = detail.assignees.map((assignee) => assignee.name),
-  photos: readonly { thumbnail: Uint8Array; caption: string | null }[] = [],
+  photos: readonly WorksheetSheetPhoto[] = [],
 ): WorksheetSheetInput {
   return {
     label: version.label,

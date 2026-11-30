@@ -1097,6 +1097,9 @@ model User {
   /// Amiket ez a felhasználó adott át a szolgáltatónak, a helyszíni munka
   /// befejeztével.
   handedOverWorksheets                Worksheet[]                         @relation("WorksheetHandedOverBy")
+  /// A karbantartások, amiket ez a kollega kezdett el, illetve fejezett be a helyszínen (593d8014).
+  workStartedWorksheets               Worksheet[]                         @relation("WorksheetWorkStartedBy")
+  workFinishedWorksheets              Worksheet[]                         @relation("WorksheetWorkFinishedBy")
   /// A LAPOK, AMIKET EZ A KOLLEGA REJTETT EL. A rejtes visszavonhato, tehat
   /// ez a lista fogyhat is.
   hiddenWorksheets                    Worksheet[]                         @relation("WorksheetHiddenBy")
@@ -5099,6 +5102,8 @@ model Asset {
   serviceJobs     ServiceJobAsset[]
   worksheets      WorksheetAsset[]
   documents       AssetDocument[]
+  /// A munkalapok fotói, amelyek erről az eszközről készültek (593d8014).
+  worksheetDocuments WorksheetDocument[]
   contractItems   ContractItemAsset[]
   worksheetLines  WorksheetLine[]
   label           AssetLabel?
@@ -5520,6 +5525,16 @@ model AssetDocument {
 /// szerelo a helyszinen fenykepez. Az `OTHER` a menekulout, hogy egy masfajta
 /// csatolmany ne kivanjon migraciot -- a nevek szandekosan ugyanabbol a
 /// keszletbol valok, mint az eszkoznel.
+/// A KARBANTARTÁSI FOTÓ FÁZISA (kártya 593d8014, Balázs 2026-11-30 21:22 UTC; az általános karbantartás alkatrész-fotója: e8d15fd8).
+/// A régi fotónál üres: a fázis nélküli kép a lap közös galériájában marad, a PDF és a web fázis nélkül rajzolja.
+/// A visszaszerelés utáni kép `AFTER`; a szervizből visszakapott, cserélt alkatrészek képe `REPLACED_PARTS`.
+enum WorksheetPhotoPhase {
+  BEFORE
+  DURING
+  REPLACED_PARTS
+  AFTER
+}
+
 enum WorksheetDocumentType {
   PHOTO
   OTHER
@@ -5612,6 +5627,12 @@ model WorksheetDocument {
   /// harom dokumentum-tabla alakja SZANDEKOSAN azonos, tehat a mezo mind a
   /// haromon ugyanugy szerepel.
   caption            String?               @db.VarChar(500)
+  /// A KARBANTARTÁSI FÁZIS (Előtte, Közben, Cserélt alkatrészek, Utána); régi és fázis nélküli fotónál üres.
+  phase              WorksheetPhotoPhase?
+  /// AZ ESZKÖZ, AMELYRŐL A KÉP KÉSZÜLT: a lap saját eszközei (`WorksheetAsset`) közül, ezt a szolgáltatás ellenőrzi. Egy eszközös lapnál a szerver magától tölti ki.
+  assetId            String?
+  /// A TELEFON MŰVELET-AZONOSÍTÓJA, a sorból újraküldött feltöltés idempotencia-kulcsa (ugyanaz a minta, mint az `OperationsLogEntryDocument`-nél). A webes feltöltés nem küldi.
+  clientOperationId  String?               @unique
   /// A KEP SAJAT IDEJE. Nem a lap ideje es nem a verzioe: utolag ebbol latszik,
   /// melyik napi munkahoz keszult.
   createdAt          DateTime              @default(now())
@@ -5619,6 +5640,8 @@ model WorksheetDocument {
   worksheet        Worksheet         @relation(fields: [worksheetId], references: [id], onDelete: Cascade)
   worksheetVersion WorksheetVersion? @relation(fields: [worksheetVersionId], references: [id], onDelete: Cascade)
   uploadedBy       User?             @relation("WorksheetDocumentUploadedBy", fields: [uploadedById], references: [id], onDelete: SetNull)
+  /// `SetNull`: az eszköz sorát a `WorksheetAsset` `Restrict`-je amúgy is védi; a kép a lapé marad.
+  asset            Asset?            @relation(fields: [assetId], references: [id], onDelete: SetNull)
 
   /// EGY VERZIOHOZ EGY GENERALT LAP -- ES EZ SZERKEZETI, NEM SZOKAS.
   ///
@@ -5631,6 +5654,7 @@ model WorksheetDocument {
   @@unique([worksheetVersionId, type])
   @@index([worksheetId, createdAt])
   @@index([sha256])
+  @@index([assetId, createdAt])
 }
 
 enum ServiceJobDocumentType {
@@ -6339,6 +6363,15 @@ model Worksheet {
    */
   hiddenAt             DateTime?
   hiddenById           String?
+  /**
+   * A KARBANTARTÁS KEZDETE ÉS BEFEJEZÉSE A HELYSZÍNEN (kártya 593d8014, Balázs 2026-11-30 21:22 UTC; murena 63875: a munkalapra kerül,
+   * nem a karbantartási lapra). A kezdéshez Előtte fotó, a befejezéshez Utána fotó és leírás kell (a szolgáltatás kapuja). Az időpont a
+   * TELEFONÉ, ha a sorból később ér be (acrobot 63878: térerő nélkül is lezárható), és nem lehet a jövőben. Ugyanaz a pár-minta, mint az átadásnál.
+   */
+  workStartedAt        DateTime?
+  workStartedById      String?
+  workFinishedAt       DateTime?
+  workFinishedById     String?
   /// A lap, aminek ez a folytatása.
   ///
   /// Egy aláírt munkalap végleges: nem készül róla új verzió, a munka
@@ -6367,6 +6400,8 @@ model Worksheet {
   /// lap REJTVE MARAD, csak a nev veszik el. Forditva (kaszkad) egy torolt
   /// kollega osszes rejtese visszaallna, es a probalapok ujra megjelennenek.
   hiddenBy         User?               @relation("WorksheetHiddenBy", fields: [hiddenById], references: [id], onDelete: SetNull)
+  workStartedBy    User?               @relation("WorksheetWorkStartedBy", fields: [workStartedById], references: [id], onDelete: SetNull)
+  workFinishedBy   User?               @relation("WorksheetWorkFinishedBy", fields: [workFinishedById], references: [id], onDelete: SetNull)
   versions         WorksheetVersion[]
   /// The latest version's state, from the WorksheetLatestVersion view (a9db2779): a filter can ask for it in SQL.
   latestVersion    WorksheetLatestVersion?
