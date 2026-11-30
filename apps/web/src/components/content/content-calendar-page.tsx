@@ -349,7 +349,7 @@ export function ContentCalendarPage() {
             */}
             <Link
               href="/tartalom/naptar/sablon"
-              className="inline-flex h-8 shrink-0 items-center justify-center gap-2 rounded-lg border border-dusk-200 bg-white px-3 text-xs font-semibold text-dusk-600 shadow-sm transition-colors hover:bg-dusk-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-action-ring focus-visible:ring-offset-2"
+              className="inline-flex h-8 shrink-0 items-center justify-center gap-2 rounded-lg border border-dusk-200 bg-white px-3 text-xs font-semibold text-dusk-700 shadow-sm transition-colors hover:bg-dusk-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-action-ring focus-visible:ring-offset-2"
             >
               Sablon
             </Link>
@@ -451,7 +451,7 @@ export function ContentCalendarPage() {
         >
           →
         </Button>
-        <span className="text-sm font-medium text-dusk-600">{rangeLabel}</span>
+        <span className="text-sm font-medium text-dusk-900">{rangeLabel}</span>
       </div>
 
       {error ? (
@@ -470,7 +470,7 @@ export function ContentCalendarPage() {
       ) : feed ? (
         <>
           {feed.withoutDay.purchaseOrders > 0 ? (
-            <p className="text-sm text-dusk-600">
+            <p className="text-sm text-dusk-700">
               {feed.withoutDay.purchaseOrders} nyitott beszerzési rendelésnek
               nincs várt napja, ezért a naptáron nem látszik.
             </p>
@@ -480,7 +480,7 @@ export function ContentCalendarPage() {
               className="space-y-2 rounded-lg border border-dusk-200 bg-dusk-50 p-3"
               data-testid="calendar-throughout"
             >
-              <p className="text-xs font-medium text-dusk-600">
+              <p className="text-xs font-medium text-dusk-700">
                 {view === "het" ? "Az egész héten" : "Az egész időszakban"}
               </p>
               {throughout.map((entry) => (
@@ -506,7 +506,7 @@ export function ContentCalendarPage() {
                   .map((day) => (
                     <section key={day} className="space-y-2">
                       <h3
-                        className={`text-sm font-semibold ${day === today ? "text-brand-700" : "text-dusk-600"}`}
+                        className={`text-sm font-semibold ${day === today ? "text-brand-700" : "text-dusk-900"}`}
                       >
                         {dayLabel(day)}
                         {day === today ? " (ma)" : ""}
@@ -525,7 +525,7 @@ export function ContentCalendarPage() {
                 className="hidden overflow-hidden md:block"
                 data-testid="calendar-grid"
               >
-                <div className="grid grid-cols-7 border-b border-dusk-200 bg-dusk-50 text-xs font-medium text-dusk-600">
+                <div className="grid grid-cols-7 border-b border-dusk-200 bg-dusk-50 text-xs font-medium text-dusk-700">
                   {WEEKDAYS.map((name) => (
                     <div key={name} className="px-2 py-1.5">
                       {name}
@@ -591,7 +591,7 @@ interface EntryProps {
 function EntryTitle({ entry, href, onOpenEvent }: EntryProps) {
   if (href)
     return (
-      <Link href={href} className="font-medium text-dusk-600 hover:underline">
+      <Link href={href} className="font-medium text-dusk-900 hover:underline">
         {entry.title}
       </Link>
     );
@@ -599,13 +599,13 @@ function EntryTitle({ entry, href, onOpenEvent }: EntryProps) {
     return (
       <button
         type="button"
-        className="text-left font-medium text-dusk-600 hover:underline"
+        className="text-left font-medium text-dusk-900 hover:underline"
         onClick={onOpenEvent}
       >
         {entry.title}
       </button>
     );
-  return <span className="font-medium text-dusk-600">{entry.title}</span>;
+  return <span className="font-medium text-dusk-900">{entry.title}</span>;
 }
 
 /** Telefonos sor: minden adat kiírva. */
@@ -619,7 +619,7 @@ function CalendarEntryRow(props: EntryProps) {
         <Badge variant={KIND[entry.kind].tone}>{kindLabel(entry)}</Badge>
         <EntryTitle {...props} />
       </div>
-      <p className="mt-1 text-xs text-dusk-600">
+      <p className="mt-1 text-xs text-dusk-700">
         {describe(entry, queriedAt).join(" · ")}
       </p>
     </div>
@@ -645,7 +645,7 @@ function CalendarEntryChip(props: EntryProps & { full: boolean }) {
         <EntryTitle {...props} />
       </div>
       {full ? (
-        <div className="mt-0.5 text-[11px] text-dusk-600">
+        <div className="mt-0.5 text-[11px] text-dusk-700">
           {[kindLabel(entry), ...extra].join(" · ")}
         </div>
       ) : null}

@@ -168,7 +168,7 @@ export function ProductBasicsEditor({
           a sajat `aria-label`-je ("Leírás"), a felirat itt csak szoveg.
         */}
           <div className="space-y-1.5">
-            <p className="block text-sm font-semibold text-dusk-600">Leírás</p>
+            <p className="block text-sm font-semibold text-dusk-900">Leírás</p>
             <p className="text-xs text-dusk-500">
               A törölt szöveget és formázást a szinkron nem hozza vissza: ezt a
               terméket már mi gondozzuk. Az előnézet azt mutatja, ami a mentés

@@ -175,7 +175,7 @@ export function WorksheetEntries({
               A SOR EGY RESZLETET MUTAT, es a teljes szoveg a kulon lapon all --
               egy hosszu bejegyzes kulonben elnyomna a lap tobbi reszet.
             */}
-              <p className="line-clamp-3 whitespace-pre-wrap text-sm text-dusk-600">
+              <p className="line-clamp-3 whitespace-pre-wrap text-sm text-dusk-900">
                 {entry.body}
               </p>
               <Link

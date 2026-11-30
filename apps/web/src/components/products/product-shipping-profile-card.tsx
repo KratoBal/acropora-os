@@ -193,7 +193,7 @@ export function ProductShippingProfileCard({
           {JELZOK.map((jelzo) => (
             <label
               key={jelzo.key}
-              className="flex items-start gap-2 text-sm text-dusk-600"
+              className="flex items-start gap-2 text-sm text-dusk-700"
             >
               <input
                 type="checkbox"

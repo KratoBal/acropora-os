@@ -228,7 +228,7 @@ export function UnasConnectionSettingsPage() {
       {view ? (
         <Card>
           <CardHeader>
-            <p className="text-sm font-semibold text-dusk-600">Állapot</p>
+            <p className="text-sm font-semibold text-dusk-900">Állapot</p>
             <Badge variant={view.configured ? "success" : "neutral"}>
               {view.configured ? "Beállítva" : "Nincs beállítva"}
             </Badge>
@@ -239,7 +239,7 @@ export function UnasConnectionSettingsPage() {
                 <dt className="text-xs font-semibold uppercase text-dusk-500">
                   API-kulcs
                 </dt>
-                <dd className="mt-1 font-mono text-sm text-dusk-600">
+                <dd className="mt-1 font-mono text-sm text-dusk-900">
                   {view.masked ?? "—"}
                 </dd>
               </div>
@@ -247,7 +247,7 @@ export function UnasConnectionSettingsPage() {
                 <dt className="text-xs font-semibold uppercase text-dusk-500">
                   Utolsó módosítás
                 </dt>
-                <dd className="mt-1 text-sm text-dusk-600">
+                <dd className="mt-1 text-sm text-dusk-900">
                   {dateTime(view.modifiedAt)}
                 </dd>
               </div>
@@ -265,7 +265,7 @@ export function UnasConnectionSettingsPage() {
                 <dt className="text-xs font-semibold uppercase text-dusk-500">
                   Utolsó ellenőrzés
                 </dt>
-                <dd className="mt-1 text-sm text-dusk-600">
+                <dd className="mt-1 text-sm text-dusk-900">
                   {dateTime(view.verification.checkedAt)}
                 </dd>
               </div>
@@ -300,7 +300,7 @@ export function UnasConnectionSettingsPage() {
 
       <Card>
         <CardHeader>
-          <p className="text-sm font-semibold text-dusk-600">
+          <p className="text-sm font-semibold text-dusk-900">
             Új API-kulcs mentése
           </p>
         </CardHeader>

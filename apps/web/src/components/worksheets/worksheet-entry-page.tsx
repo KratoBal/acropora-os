@@ -157,7 +157,7 @@ export function WorksheetEntryPage({
         <Card className="space-y-3 p-4">
           <p className="text-xs text-dusk-500">{worksheetEntryByline(entry)}</p>
           {draft === null ? (
-            <p className="whitespace-pre-wrap text-sm text-dusk-600">
+            <p className="whitespace-pre-wrap text-sm text-dusk-900">
               {entry.body}
             </p>
           ) : (

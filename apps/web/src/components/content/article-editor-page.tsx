@@ -536,7 +536,7 @@ export function ArticleEditorPage({ contentId }: { contentId: string }) {
             `aria-label`-je.
           */}
           <div className="space-y-1.5">
-            <p className="block text-sm font-semibold text-dusk-600">Szöveg</p>
+            <p className="block text-sm font-semibold text-dusk-900">Szöveg</p>
             {locked ? (
               <WebContentPreview
                 html={form.bodyHtml}
@@ -642,7 +642,7 @@ export function ArticleEditorPage({ contentId }: { contentId: string }) {
           </div>
 
           <fieldset className="space-y-2">
-            <legend className="text-sm font-semibold text-dusk-600">
+            <legend className="text-sm font-semibold text-dusk-900">
               Hol jelenik meg
             </legend>
             {ARTICLE_CHANNELS.map((channel) => (
@@ -717,7 +717,7 @@ export function ArticleEditorPage({ contentId }: { contentId: string }) {
           </PilotFormField>
 
           <section className="space-y-2">
-            <h2 className="text-sm font-semibold text-dusk-600">
+            <h2 className="text-sm font-semibold text-dusk-900">
               Kapcsolódó termékek ({form.products.length}/
               {ARTICLE_LIMITS.products})
             </h2>
@@ -814,7 +814,7 @@ export function ArticleEditorPage({ contentId }: { contentId: string }) {
           </section>
 
           <section className="space-y-2">
-            <h2 className="text-sm font-semibold text-dusk-600">
+            <h2 className="text-sm font-semibold text-dusk-900">
               Fajok és csoportok ({form.taxonKeys.length}/{ARTICLE_LIMITS.taxa})
             </h2>
             {form.taxonKeys.length ? (
@@ -890,7 +890,7 @@ export function ArticleEditorPage({ contentId }: { contentId: string }) {
           </section>
 
           <section className="space-y-3">
-            <h2 className="text-sm font-semibold text-dusk-600">Keresők</h2>
+            <h2 className="text-sm font-semibold text-dusk-900">Keresők</h2>
             <PilotFormField
               label={`SEO cím (${form.seoTitle.length}/${ARTICLE_LIMITS.seoTitle})`}
               htmlFor="article-seo-title"

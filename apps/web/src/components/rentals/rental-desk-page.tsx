@@ -54,7 +54,7 @@ function FieldLabel({
   requirement: "required" | "optional";
 }) {
   return (
-    <span className="text-sm font-medium text-dusk-600">
+    <span className="text-sm font-medium text-dusk-700">
       {text}
       {requirement === "required" ? (
         <>
@@ -64,7 +64,7 @@ function FieldLabel({
           <span className="sr-only"> (kötelező)</span>
         </>
       ) : (
-        <span className="ml-1.5 text-xs font-normal text-dusk-400">
+        <span className="ml-1.5 text-xs font-normal text-dusk-500">
           (nem kötelező)
         </span>
       )}
@@ -281,7 +281,7 @@ export function RentalDeskPage({
 
       <Card>
         <CardHeader>
-          <h2 className="text-base font-semibold text-dusk-600">
+          <h2 className="text-base font-semibold text-dusk-900">
             Kint lévő eszközök
           </h2>
         </CardHeader>
@@ -304,13 +304,13 @@ export function RentalDeskPage({
                     className="flex flex-wrap items-start justify-between gap-3 py-3 text-sm"
                   >
                     <div className="space-y-1">
-                      <p className="font-medium text-dusk-600">
+                      <p className="font-medium text-dusk-900">
                         {rental.rentalNumber} · {rental.equipment.name}
                         {rental.equipment.serialNumber
                           ? ` (${rental.equipment.serialNumber})`
                           : ""}
                       </p>
-                      <p className="text-dusk-600">
+                      <p className="text-dusk-700">
                         {rental.customer.displayName}
                         {rental.customer.phone
                           ? ` · ${rental.customer.phone}`
@@ -367,7 +367,7 @@ export function RentalDeskPage({
       {canRecord ? (
         <Card>
           <CardHeader>
-            <h2 className="text-base font-semibold text-dusk-600">Új bérlés</h2>
+            <h2 className="text-base font-semibold text-dusk-900">Új bérlés</h2>
           </CardHeader>
           <CardContent className="space-y-5">
             <label className="block space-y-1">
@@ -396,14 +396,14 @@ export function RentalDeskPage({
             </label>
 
             <div className="space-y-3">
-              <h3 className="text-sm font-semibold text-dusk-600">Bérlő</h3>
+              <h3 className="text-sm font-semibold text-dusk-900">Bérlő</h3>
               {customer ? (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dusk-200 p-3 text-sm">
                   <div>
-                    <p className="font-medium text-dusk-600">
+                    <p className="font-medium text-dusk-900">
                       {customer.displayName} ({customer.customerNumber})
                     </p>
-                    <p className="text-dusk-600">
+                    <p className="text-dusk-700">
                       {[customer.phone, customer.email, customer.address]
                         .filter(Boolean)
                         .join(" · ")}
@@ -447,7 +447,7 @@ export function RentalDeskPage({
                   </div>
                   {matches.length > 0 ? (
                     <div className="space-y-2 rounded-lg border border-dusk-200 p-3">
-                      <p className="text-sm font-medium text-dusk-600">
+                      <p className="text-sm font-medium text-dusk-900">
                         Már szerepel a vevőtörzsben?
                       </p>
                       <ul className="space-y-2">
@@ -456,7 +456,7 @@ export function RentalDeskPage({
                             key={match.id}
                             className="flex flex-wrap items-center justify-between gap-3 text-sm"
                           >
-                            <span className="text-dusk-600">
+                            <span className="text-dusk-700">
                               {match.displayName} ·{" "}
                               {[match.phone, match.email, match.address]
                                 .filter(Boolean)
@@ -490,7 +490,7 @@ export function RentalDeskPage({
                 requirement: "optional",
               })}
             </div>
-            <p className="text-sm text-dusk-600">
+            <p className="text-sm text-dusk-700">
               Várható díj:{" "}
               {preview && chosen
                 ? `${preview.periods} × ${formatMoney(chosen.dailyFeeHuf, "HUF")} = ${formatMoney(preview.feeHuf, "HUF")}`

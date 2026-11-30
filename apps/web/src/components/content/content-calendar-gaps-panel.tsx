@@ -51,14 +51,14 @@ function SlotLine({
       {slot.contentId ? (
         <Link
           href={`/tartalom/${encodeURIComponent(slot.contentId)}`}
-          className="font-medium text-dusk-600 hover:underline"
+          className="font-medium text-dusk-900 hover:underline"
         >
           {slot.label}
         </Link>
       ) : (
-        <span className="font-medium text-dusk-600">{slot.label}</span>
+        <span className="font-medium text-dusk-900">{slot.label}</span>
       )}
-      <span className="text-dusk-600">
+      <span className="text-dusk-700">
         {CHANNEL_LABELS[slot.channel]} · {shortDayLabel(slot.plannedOn)} ·{" "}
         <span
           className={slot.daysLeft < 0 && !slot.done ? "text-rose-700" : ""}
@@ -116,9 +116,9 @@ export function ContentCalendarGapsPanel({
   const letters = gaps.newsletter;
   return (
     <Card className="space-y-3 p-4" data-testid="calendar-gaps">
-      <h2 className="text-base font-semibold text-dusk-600">{title}</h2>
+      <h2 className="text-base font-semibold text-dusk-900">{title}</h2>
       {missing.length === 0 ? (
-        <p className="text-sm text-dusk-600">
+        <p className="text-sm text-dusk-700">
           {gaps.events.length === 0
             ? "Nincs olyan esemény, amihez a sablon tartalmat kér."
             : "Minden esemény tartalma kész."}
@@ -127,7 +127,7 @@ export function ContentCalendarGapsPanel({
         <ul className="space-y-3">
           {missing.map((event) => (
             <li key={event.eventKey} className="space-y-1">
-              <p className="text-sm font-semibold text-dusk-600">
+              <p className="text-sm font-semibold text-dusk-900">
                 Hiányzik: {event.title}
               </p>
               {event.omnibusUnknown > 0 ? (

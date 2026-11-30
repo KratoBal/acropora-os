@@ -394,7 +394,7 @@ export function WorksheetLineEditor({
   return (
     <PilotCard className="space-y-3 p-4">
       <div className="flex items-center justify-between">
-        <h2 className="text-sm font-semibold text-dusk-600">Tételek</h2>
+        <h2 className="text-sm font-semibold text-dusk-900">Tételek</h2>
         <PilotButton
           type="button"
           variant="secondary"
@@ -505,7 +505,7 @@ export function WorksheetLineEditor({
                 a szomszed `worksheet-assignee-picker.tsx`).
               */}
                 <NarrowLabel>Munkaóra</NarrowLabel>
-                <label className="flex h-10 items-center gap-2 text-sm text-dusk-600">
+                <label className="flex h-10 items-center gap-2 text-sm text-dusk-700">
                   <input
                     type="checkbox"
                     aria-label={`${index + 1}. tétel munkaóra`}

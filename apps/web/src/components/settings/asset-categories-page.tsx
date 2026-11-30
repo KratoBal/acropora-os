@@ -130,13 +130,13 @@ export function AssetCategoriesPage() {
 
       <Card>
         <CardHeader>
-          <h2 className="text-base font-semibold text-dusk-600">
+          <h2 className="text-base font-semibold text-dusk-900">
             Új kategória
           </h2>
         </CardHeader>
         <CardContent className="flex flex-wrap items-end gap-3">
           <label className="block space-y-1">
-            <span className="text-sm font-medium text-dusk-600">Név</span>
+            <span className="text-sm font-medium text-dusk-700">Név</span>
             <Input
               aria-label="Kategória neve"
               value={ujNev}
@@ -146,7 +146,7 @@ export function AssetCategoriesPage() {
             />
           </label>
           <label className="block space-y-1">
-            <span className="text-sm font-medium text-dusk-600">
+            <span className="text-sm font-medium text-dusk-700">
               Kód (opcionális)
             </span>
             <Input
@@ -173,7 +173,7 @@ export function AssetCategoriesPage() {
 
       <Card>
         <CardHeader>
-          <h2 className="text-base font-semibold text-dusk-600">A lista</h2>
+          <h2 className="text-base font-semibold text-dusk-900">A lista</h2>
         </CardHeader>
         <CardContent>
           {loading ? (
@@ -206,13 +206,13 @@ export function AssetCategoriesPage() {
                     <span
                       className={
                         kategoria.isActive
-                          ? "text-sm text-dusk-600"
-                          : "text-sm text-dusk-400 line-through"
+                          ? "text-sm text-dusk-900"
+                          : "text-sm text-dusk-500 line-through"
                       }
                     >
                       {kategoria.name}
                       {kategoria.code ? (
-                        <span className="ml-2 text-xs text-dusk-400">
+                        <span className="ml-2 text-xs text-dusk-500">
                           {kategoria.code}
                         </span>
                       ) : null}

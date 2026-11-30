@@ -88,7 +88,7 @@ export function ContentResultsSummaryPage() {
         description="Kézzel felvitt heti számokból: elérés, kattintás, előjegyzés. A csatornák statisztikája nincs bekötve."
       />
       <div className="flex flex-wrap items-end gap-3">
-        <label className="space-y-1 text-sm text-dusk-600">
+        <label className="space-y-1 text-sm text-dusk-700">
           <span>Ettől (hónap)</span>
           <Input
             aria-label="Ettől"
@@ -97,7 +97,7 @@ export function ContentResultsSummaryPage() {
             onChange={(e) => setFrom(e.target.value)}
           />
         </label>
-        <label className="space-y-1 text-sm text-dusk-600">
+        <label className="space-y-1 text-sm text-dusk-700">
           <span>Eddig (hónap)</span>
           <Input
             aria-label="Eddig"
@@ -124,7 +124,7 @@ export function ContentResultsSummaryPage() {
         ) : (
           <>
             <Card className="space-y-2 p-4">
-              <h2 className="text-base font-semibold text-dusk-600">
+              <h2 className="text-base font-semibold text-dusk-900">
                 Csatornánként
               </h2>
               <ul className="space-y-2 text-sm">
@@ -167,7 +167,7 @@ export function ContentResultsSummaryPage() {
               </ul>
             </Card>
             <Card className="space-y-2 p-4">
-              <h2 className="text-base font-semibold text-dusk-600">
+              <h2 className="text-base font-semibold text-dusk-900">
                 Ami előjegyzést hozott
               </h2>
               {summary.preorders.length === 0 ? (
@@ -191,7 +191,7 @@ export function ContentResultsSummaryPage() {
               )}
             </Card>
             <Card className="space-y-2 p-4">
-              <h2 className="text-base font-semibold text-dusk-600">
+              <h2 className="text-base font-semibold text-dusk-900">
                 Napszak szerint (a kiküldés budapesti órája)
               </h2>
               <ul className="space-y-1 text-sm">

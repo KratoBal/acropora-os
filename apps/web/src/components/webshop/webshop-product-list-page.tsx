@@ -58,7 +58,7 @@ export const PRODUCT_COLUMNS: PilotTableColumn<ProductRow>[] = [
     id: "name",
     header: "Név",
     cell: (item) => (
-      <span className="font-semibold text-dusk-600">
+      <span className="font-semibold text-dusk-900">
         <Link href={`/products/${item.id}`} className="hover:underline">
           {item.name}
         </Link>
@@ -75,7 +75,7 @@ export const PRODUCT_COLUMNS: PilotTableColumn<ProductRow>[] = [
     header: "Cikkszám",
     width: "150px",
     cell: (item) => (
-      <span className="font-mono text-xs text-dusk-600">
+      <span className="font-mono text-xs text-dusk-700">
         {item.primarySku ?? "—"}
       </span>
     ),
@@ -91,7 +91,7 @@ export const PRODUCT_COLUMNS: PilotTableColumn<ProductRow>[] = [
           fractionDigits: 2,
         })}
         {item.saleGrossPrice ? (
-          <span className="ml-2 text-xs text-dusk-400 line-through">
+          <span className="ml-2 text-xs text-dusk-500 line-through">
             {formatMoney(item.grossPrice, "HUF", { fractionDigits: 2 })}
           </span>
         ) : null}
@@ -129,7 +129,7 @@ export const PRODUCT_COLUMNS: PilotTableColumn<ProductRow>[] = [
     width: "150px",
     cell: (item) => (
       <span
-        className="text-xs text-dusk-600"
+        className="text-xs text-dusk-700"
         title={
           item.unasListing?.externalStatus
             ? `UNAS státuszkód: ${item.unasListing.externalStatus}`

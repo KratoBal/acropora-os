@@ -86,7 +86,7 @@ export function StockReconciliationPage() {
 
       <Card>
         <CardHeader>
-          <h2 className="text-sm font-semibold text-dusk-600">
+          <h2 className="text-sm font-semibold text-dusk-900">
             Eltérések az UNAS-rendelések felől
           </h2>
           <span className="text-xs text-dusk-500">
@@ -117,16 +117,16 @@ export function StockReconciliationPage() {
                 <tbody className="divide-y divide-dusk-100 bg-white">
                   {shownMismatches.map((mismatch) => (
                     <tr key={mismatch.variantId}>
-                      <td className="px-5 py-3 font-mono text-xs text-dusk-600">
+                      <td className="px-5 py-3 font-mono text-xs text-dusk-700">
                         {mismatch.sku}
                       </td>
-                      <td className="px-4 py-3 text-sm text-dusk-600">
+                      <td className="px-4 py-3 text-sm text-dusk-700">
                         {mismatch.productName}
                       </td>
-                      <td className="px-4 py-3 text-right text-sm text-dusk-600">
+                      <td className="px-4 py-3 text-right text-sm text-dusk-700">
                         {mismatch.localOnHand}
                       </td>
-                      <td className="px-4 py-3 text-right text-sm text-dusk-600">
+                      <td className="px-4 py-3 text-right text-sm text-dusk-700">
                         {mismatch.unasReportedStock}
                       </td>
                       <td className="px-4 py-3 text-right text-sm font-semibold text-rose-600">

@@ -197,7 +197,7 @@ export function UnitsOfMeasurePage() {
 
       <Card>
         <CardHeader>
-          <span className="font-semibold text-dusk-600">Fajta</span>
+          <span className="font-semibold text-dusk-900">Fajta</span>
         </CardHeader>
         <CardContent className="space-y-3">
           <p className="text-xs text-dusk-500">
@@ -226,7 +226,7 @@ export function UnitsOfMeasurePage() {
       {canManage ? (
         <Card>
           <CardHeader>
-            <span className="font-semibold text-dusk-600">Új mértékegység</span>
+            <span className="font-semibold text-dusk-900">Új mértékegység</span>
           </CardHeader>
           <CardContent className="space-y-4">
             <p className="text-xs text-dusk-500">
@@ -275,7 +275,7 @@ export function UnitsOfMeasurePage() {
 
       <Card>
         <CardHeader>
-          <span className="font-semibold text-dusk-600">
+          <span className="font-semibold text-dusk-900">
             {unitOfMeasureKindLabel[kind]}
           </span>
         </CardHeader>
@@ -307,10 +307,10 @@ export function UnitsOfMeasurePage() {
                   key={unit.id}
                   className="flex flex-wrap items-center gap-3 py-3"
                 >
-                  <span className="font-semibold text-dusk-600">
+                  <span className="font-semibold text-dusk-900">
                     {unit.code}
                   </span>
-                  <span className="text-sm text-dusk-600">{unit.name}</span>
+                  <span className="text-sm text-dusk-700">{unit.name}</span>
                   {unit.isActive ? null : (
                     <Badge variant="neutral">Kivezetve</Badge>
                   )}

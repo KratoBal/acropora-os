@@ -89,7 +89,7 @@ export function ProductHomepageCard({
         />
         Egyedi korall a kezdőlapon
       </label>
-      <p className="text-xs text-dusk-600">
+      <p className="text-xs text-dusk-700">
         A jelölt termékek az "Egyedi korallok" sávban látszanak, a jelölés
         sorrendjében (legfeljebb 12).
         {list ? ` Most ${list.length} jelölt.` : ""}

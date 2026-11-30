@@ -138,7 +138,7 @@ export function ContentCalendarEventForm({
 
   return (
     <PilotCard className="space-y-4 p-4">
-      <h2 className="text-base font-semibold text-dusk-600">
+      <h2 className="text-base font-semibold text-dusk-900">
         {event ? "Esemény szerkesztése" : "Új esemény"}
       </h2>
       {error ? (

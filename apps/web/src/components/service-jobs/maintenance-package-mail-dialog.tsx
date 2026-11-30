@@ -89,7 +89,7 @@ export function MaintenancePackageMailDialog({
         onClick={(event) => event.stopPropagation()}
       >
         <div>
-          <p className="text-sm font-semibold text-dusk-600">
+          <p className="text-sm font-semibold text-dusk-900">
             A {jobNumber} számú karbantartás dokumentumcsomagjának kiküldése
           </p>
           <p className="text-sm text-dusk-500">
@@ -125,7 +125,7 @@ export function MaintenancePackageMailDialog({
                 data-testid="maintenance-package-mail-recipients"
               >
                 {cimzettek.map((cimzett) => (
-                  <li key={cimzett.email} className="text-sm text-dusk-600">
+                  <li key={cimzett.email} className="text-sm text-dusk-900">
                     {cimzett.name}{" "}
                     <span className="text-dusk-500">({cimzett.email})</span>
                   </li>

@@ -184,7 +184,7 @@ export function QuoteSnippetsPage() {
 
       <Card>
         <CardHeader>
-          <span className="font-semibold text-dusk-600">
+          <span className="font-semibold text-dusk-900">
             {draft.id ? "Szövegrészlet szerkesztése" : "Új szövegrészlet"}
           </span>
         </CardHeader>
@@ -245,7 +245,7 @@ export function QuoteSnippetsPage() {
           </FormField>
           {draft.kind === "PAYMENT" ? (
             <div className="space-y-2">
-              <p className="text-sm font-semibold text-dusk-600">
+              <p className="text-sm font-semibold text-dusk-900">
                 Mérföldkövek (összesen 100%)
               </p>
               {draft.milestones.map((m, index) => (
@@ -321,8 +321,8 @@ export function QuoteSnippetsPage() {
       <Card>
         <CardHeader>
           <div className="flex items-center justify-between gap-3">
-            <span className="font-semibold text-dusk-600">Szövegrészletek</span>
-            <label className="flex items-center gap-2 text-sm text-dusk-600">
+            <span className="font-semibold text-dusk-900">Szövegrészletek</span>
+            <label className="flex items-center gap-2 text-sm text-dusk-700">
               <input
                 type="checkbox"
                 checked={showArchived}
@@ -366,7 +366,7 @@ export function QuoteSnippetsPage() {
                     className="flex flex-wrap items-center justify-between gap-3 py-3"
                   >
                     <div className="flex items-center gap-2">
-                      <span className="font-medium text-dusk-600">
+                      <span className="font-medium text-dusk-900">
                         {snippet.name}
                       </span>
                       <Badge variant="info">

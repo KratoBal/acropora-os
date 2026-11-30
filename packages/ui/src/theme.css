@@ -80,8 +80,9 @@
 @theme {
   /* ---- A SEMLEGES RAMPA. A prototipus szurkei lilaba hajlanak, nem kekbe:
      a `--paper` (#f6f5f8) es az `--ink` (#26233b) kozott interpolalt sor. ---- */
-  /* SZOVEG-SULY: HAROM fokozat (400 halvany, 500 kozepes, 600 felkover; Balazs 2026-11-30, kartya 8d07432d). A 700, 800, 900 es
-     950 fokozat a hattereken marad (bg-dusk-*), szovegnek nem hasznaljuk: ott a 600 all. */
+  /* SZOVEG-ARNYALAT: HAROM fokozat, a skala kozepen es ket szelen (acrobot, Balazs 2026-11-30, kartya 8d07432d):
+     500 masodlagos (a regi 400 is ide), 700 torzs (a regi 600 is ide), 900 kiemelt (a regi 800 es 950 is ide).
+     A 400, 600, 800 es 950 szovegnek nem hasznaljuk; a hatterek (bg-dusk-*) es a szemantikus tokenek valtozatlanok. */
   --color-dusk-50: #f6f5f8;
   --color-dusk-100: #eeecf3;
   --color-dusk-200: #e5e2eb;

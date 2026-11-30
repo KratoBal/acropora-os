@@ -76,7 +76,7 @@ const columns: PilotTableColumn<CustomerRow>[] = [
     sortable: true,
     header: "Név",
     cell: (item) => (
-      <span className="font-semibold text-dusk-600">
+      <span className="font-semibold text-dusk-900">
         {item.displayName}
         {item.companyName ? (
           <span className="block text-xs font-normal text-dusk-500">
@@ -105,7 +105,7 @@ const columns: PilotTableColumn<CustomerRow>[] = [
     header: "Partnerkód",
     width: "140px",
     cell: (item) => (
-      <span className="font-mono text-xs text-dusk-600">
+      <span className="font-mono text-xs text-dusk-700">
         {item.partnerCode}
       </span>
     ),

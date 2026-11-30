@@ -133,7 +133,7 @@ export function RentalEquipmentPage() {
     options: { maxLength?: number; placeholder?: string; amount?: boolean },
   ) => (
     <label className="block space-y-1">
-      <span className="text-sm font-medium text-dusk-600">{label}</span>
+      <span className="text-sm font-medium text-dusk-700">{label}</span>
       <Input
         aria-label={label}
         value={form[key]}
@@ -159,7 +159,7 @@ export function RentalEquipmentPage() {
 
       <Card>
         <CardHeader>
-          <h2 className="text-base font-semibold text-dusk-600">
+          <h2 className="text-base font-semibold text-dusk-900">
             {editingId === null ? "Új eszköz" : "Eszköz szerkesztése"}
           </h2>
         </CardHeader>
@@ -179,7 +179,7 @@ export function RentalEquipmentPage() {
             })}
           </div>
           <label className="block space-y-1">
-            <span className="text-sm font-medium text-dusk-600">
+            <span className="text-sm font-medium text-dusk-700">
               Tartozékok
             </span>
             <Textarea
@@ -191,7 +191,7 @@ export function RentalEquipmentPage() {
             />
           </label>
           <label className="block space-y-1">
-            <span className="text-sm font-medium text-dusk-600">
+            <span className="text-sm font-medium text-dusk-700">
               Megjegyzés
             </span>
             <Textarea
@@ -216,7 +216,7 @@ export function RentalEquipmentPage() {
 
       <Card>
         <CardHeader>
-          <h2 className="text-base font-semibold text-dusk-600">A lista</h2>
+          <h2 className="text-base font-semibold text-dusk-900">A lista</h2>
         </CardHeader>
         <CardContent>
           {loading ? (
@@ -250,8 +250,8 @@ export function RentalEquipmentPage() {
                     <div
                       className={
                         item.isActive
-                          ? "space-y-1 text-sm text-dusk-600"
-                          : "space-y-1 text-sm text-dusk-400"
+                          ? "space-y-1 text-sm text-dusk-900"
+                          : "space-y-1 text-sm text-dusk-500"
                       }
                     >
                       <p

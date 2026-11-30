@@ -71,7 +71,7 @@ export function DoseEffectListPage() {
       {error ? (
         <Alert variant="danger" title="Nem sikerült" description={error} />
       ) : null}
-      <label className="flex items-center gap-2 text-sm text-dusk-600">
+      <label className="flex items-center gap-2 text-sm text-dusk-700">
         <input
           type="checkbox"
           checked={onlyWaiting}
@@ -107,7 +107,7 @@ export function DoseEffectListPage() {
                   <PilotBadge variant="amber">Nem használható</PilotBadge>
                 )}
               </div>
-              <p className="text-dusk-600">
+              <p className="text-dusk-700">
                 {parameterLabel(row.parameterCode)}{" "}
                 {row.direction === "EMEL" ? "emel" : "csökkent"} · {row.version}
                 . változat · rögzítette {row.recordedByName ?? "?"}

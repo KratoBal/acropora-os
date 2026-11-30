@@ -783,7 +783,7 @@ function EszkozGomb(props: {
       onMouseDown={(event) => event.preventDefault()}
       onClick={props.onClick}
       className={cn(
-        "min-w-8 rounded-md px-2 py-1 text-sm text-dusk-600 transition hover:bg-dusk-100 disabled:opacity-40 disabled:hover:bg-transparent",
+        "min-w-8 rounded-md px-2 py-1 text-sm text-dusk-700 transition hover:bg-dusk-100 disabled:opacity-40 disabled:hover:bg-transparent",
         props.aktiv && "bg-brand-50 text-brand-700",
       )}
     >
@@ -836,7 +836,7 @@ function LinkSzerkeszto(props: {
           key={v.name}
           type="button"
           onClick={() => setCim(`{{${v.name}}}`)}
-          className="rounded-md bg-dusk-50 px-2 py-1 font-mono text-xs text-dusk-600 hover:bg-dusk-100"
+          className="rounded-md bg-dusk-50 px-2 py-1 font-mono text-xs text-dusk-700 hover:bg-dusk-100"
         >
           {`{{${v.name}}}`}
         </button>
@@ -864,7 +864,7 @@ function LinkSzerkeszto(props: {
       <button
         type="button"
         onClick={onClose}
-        className="rounded-md px-2 py-1 text-xs text-dusk-600 hover:bg-dusk-100"
+        className="rounded-md px-2 py-1 text-xs text-dusk-700 hover:bg-dusk-100"
       >
         Mégse
       </button>
@@ -922,7 +922,7 @@ function IgazitasPanel(props: { editor: Editor; onClose: () => void }) {
             onClose();
           }}
           className={cn(
-            "rounded-md px-2 py-1 text-xs text-dusk-600 hover:bg-dusk-100",
+            "rounded-md px-2 py-1 text-xs text-dusk-700 hover:bg-dusk-100",
             most === ertek && "bg-brand-50 text-brand-700",
           )}
         >
@@ -1037,7 +1037,7 @@ function CtaPanel(props: {
           key={v.name}
           type="button"
           onClick={() => setCel(`{{${v.name}}}`)}
-          className="rounded-md bg-dusk-50 px-2 py-1 font-mono text-xs text-dusk-600 hover:bg-dusk-100"
+          className="rounded-md bg-dusk-50 px-2 py-1 font-mono text-xs text-dusk-700 hover:bg-dusk-100"
         >
           {`{{${v.name}}}`}
         </button>
@@ -1070,7 +1070,7 @@ function CtaPanel(props: {
       <button
         type="button"
         onClick={onClose}
-        className="rounded-md px-2 py-1 text-xs text-dusk-600 hover:bg-dusk-100"
+        className="rounded-md px-2 py-1 text-xs text-dusk-700 hover:bg-dusk-100"
       >
         Mégse
       </button>
@@ -1101,7 +1101,7 @@ function TablaPanel(props: { editor: Editor; onClose: () => void }) {
         futtat();
         if (zar) onClose();
       }}
-      className="rounded-md px-2 py-1 text-xs text-dusk-600 hover:bg-dusk-100"
+      className="rounded-md px-2 py-1 text-xs text-dusk-700 hover:bg-dusk-100"
     >
       {cimke}
     </button>
@@ -1144,7 +1144,7 @@ function TablaPanel(props: { editor: Editor; onClose: () => void }) {
       <button
         type="button"
         onClick={onClose}
-        className="rounded-md px-2 py-1 text-xs text-dusk-600 hover:bg-dusk-100"
+        className="rounded-md px-2 py-1 text-xs text-dusk-700 hover:bg-dusk-100"
       >
         Bezárás
       </button>
@@ -1174,7 +1174,7 @@ function BlokkValaszto(props: { editor: Editor; ertek: BlokkTipus }) {
           : lanc.setHeading({ level: uj === "h2" ? 2 : 3 })
         ).run();
       }}
-      className="rounded-md bg-transparent px-2 py-1 text-sm text-dusk-600 outline-none hover:bg-dusk-100"
+      className="rounded-md bg-transparent px-2 py-1 text-sm text-dusk-700 outline-none hover:bg-dusk-100"
     >
       <option value="p">Bekezdés</option>
       <option value="h2">Címsor</option>
@@ -1278,7 +1278,7 @@ export function RichTextEditor({
             four lines when empty and grows with its text; the mails and the articles keep the taller writing area. The two strings are
             whole literals, so Tailwind picks up both heights.
           */
-          class: `${ajanlat ? "min-h-24" : "min-h-48"} px-3 py-2 text-sm text-dusk-600 outline-none [&_p]:my-2 [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:list-decimal [&_ol]:pl-6 [&_h2]:text-lg [&_h2]:font-semibold [&_h3]:font-semibold [&_a]:text-brand-700 [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:border-dusk-200 [&_blockquote]:pl-3 [&_[data-variable]]:rounded [&_[data-variable]]:bg-brand-50 [&_[data-variable]]:px-1 [&_[data-variable]]:font-mono [&_[data-variable]]:text-xs [&_[data-variable]]:text-brand-700 [&_[data-align=center]]:text-center [&_[data-align=right]]:text-right [&_p[data-cta]]:my-4 [&_p[data-cta]_a]:inline-block [&_p[data-cta]_a]:rounded-[7px] [&_p[data-cta]_a]:bg-[#0b7a6e] [&_p[data-cta]_a]:px-6 [&_p[data-cta]_a]:py-3 [&_p[data-cta]_a]:font-semibold [&_p[data-cta]_a]:text-white [&_p[data-cta]_a]:no-underline [&_table]:my-3 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-dusk-200 [&_td]:p-2 [&_th]:border [&_th]:border-dusk-200 [&_th]:bg-dusk-50 [&_th]:p-2 [&_th]:text-left [&_td_p]:my-0 [&_th_p]:my-0 [&_[data-gallery]]:my-3 [&_[data-gallery]]:grid [&_[data-gallery]]:grid-cols-3 [&_[data-gallery]]:gap-2 [&_[data-gallery]_img]:aspect-square [&_[data-gallery]_img]:w-full [&_[data-gallery]_img]:rounded [&_[data-gallery]_img]:object-cover [&_[data-product-card]]:my-3 [&_[data-product-card]]:rounded-lg [&_[data-product-card]]:border [&_[data-product-card]]:border-dashed [&_[data-product-card]]:border-brand-500 [&_[data-product-card]]:bg-brand-50 [&_[data-product-card]]:px-3 [&_[data-product-card]]:py-2 [&_[data-product-card]]:text-brand-700 [&_[data-product-card]]:before:content-['Termékkártya:_'] [&_.selectedCell]:bg-brand-50`,
+          class: `${ajanlat ? "min-h-24" : "min-h-48"} px-3 py-2 text-sm text-dusk-900 outline-none [&_p]:my-2 [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:list-decimal [&_ol]:pl-6 [&_h2]:text-lg [&_h2]:font-semibold [&_h3]:font-semibold [&_a]:text-brand-700 [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:border-dusk-200 [&_blockquote]:pl-3 [&_[data-variable]]:rounded [&_[data-variable]]:bg-brand-50 [&_[data-variable]]:px-1 [&_[data-variable]]:font-mono [&_[data-variable]]:text-xs [&_[data-variable]]:text-brand-700 [&_[data-align=center]]:text-center [&_[data-align=right]]:text-right [&_p[data-cta]]:my-4 [&_p[data-cta]_a]:inline-block [&_p[data-cta]_a]:rounded-[7px] [&_p[data-cta]_a]:bg-[#0b7a6e] [&_p[data-cta]_a]:px-6 [&_p[data-cta]_a]:py-3 [&_p[data-cta]_a]:font-semibold [&_p[data-cta]_a]:text-white [&_p[data-cta]_a]:no-underline [&_table]:my-3 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-dusk-200 [&_td]:p-2 [&_th]:border [&_th]:border-dusk-200 [&_th]:bg-dusk-50 [&_th]:p-2 [&_th]:text-left [&_td_p]:my-0 [&_th_p]:my-0 [&_[data-gallery]]:my-3 [&_[data-gallery]]:grid [&_[data-gallery]]:grid-cols-3 [&_[data-gallery]]:gap-2 [&_[data-gallery]_img]:aspect-square [&_[data-gallery]_img]:w-full [&_[data-gallery]_img]:rounded [&_[data-gallery]_img]:object-cover [&_[data-product-card]]:my-3 [&_[data-product-card]]:rounded-lg [&_[data-product-card]]:border [&_[data-product-card]]:border-dashed [&_[data-product-card]]:border-brand-500 [&_[data-product-card]]:bg-brand-50 [&_[data-product-card]]:px-3 [&_[data-product-card]]:py-2 [&_[data-product-card]]:text-brand-700 [&_[data-product-card]]:before:content-['Termékkártya:_'] [&_.selectedCell]:bg-brand-50`,
         },
       },
       onUpdate: ({ editor: e }) =>

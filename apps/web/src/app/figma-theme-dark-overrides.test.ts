@@ -43,11 +43,12 @@ describe("figma-theme.css -- beágyazott közös komponensek sötét szövegszí
     "utf8",
   );
 
-  // since the three-step text weights (card 8d07432d) the embedded components carry only these two
+  // since the three text shades (500 / 700 / 900, card 8d07432d) the embedded components carry only these three
   const usedByEmbeddedComponents = [
-    // ConfirmDialog, Button "secondary", FormField, Pagination: the strongest text step
-    "dusk-600",
-    // ConfirmDialog: the secondary line
+    // ConfirmDialog: title/consequence/recovery; FormField label
+    "dusk-900",
+    // ConfirmDialog; Button "secondary" variant; Pagination page number
+    "dusk-700",
     "dusk-500",
   ];
 

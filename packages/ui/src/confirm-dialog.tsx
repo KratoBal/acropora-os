@@ -96,8 +96,8 @@ export function ConfirmDialog({
         )}
         onClick={(event) => event.stopPropagation()}
       >
-        <p className="text-sm font-semibold text-dusk-600">{title}</p>
-        <p className="text-sm text-dusk-600">{consequence}</p>
+        <p className="text-sm font-semibold text-dusk-900">{title}</p>
+        <p className="text-sm text-dusk-700">{consequence}</p>
         <p className="text-sm text-dusk-500">{recovery}</p>
         <div className="flex gap-2">
           <Button

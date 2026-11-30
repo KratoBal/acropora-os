@@ -102,7 +102,7 @@ export function RentalReturnPanel({
 
   return (
     <div className="mt-3 w-full space-y-4 rounded-lg border border-dusk-200 bg-dusk-50 p-4">
-      <h3 className="font-semibold text-dusk-600">
+      <h3 className="font-semibold text-dusk-900">
         Visszavétel: {rental.rentalNumber}
       </h3>
       {error ? (
@@ -110,7 +110,7 @@ export function RentalReturnPanel({
       ) : null}
 
       <label className="block space-y-1">
-        <span className="text-sm font-medium text-dusk-600">
+        <span className="text-sm font-medium text-dusk-700">
           Visszahozás időpontja
         </span>
         <Input
@@ -148,7 +148,7 @@ export function RentalReturnPanel({
             </div>
           ) : null}
           {s.latePeriods > 0 && preview.replacementAfterDays === null ? (
-            <p className="text-dusk-600">
+            <p className="text-dusk-700">
               Hány nap késés után jár a pótlási érték: a bérléskor nem volt
               megadva.
             </p>
@@ -173,7 +173,7 @@ export function RentalReturnPanel({
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className="block space-y-1">
-          <span className="text-sm font-medium text-dusk-600">
+          <span className="text-sm font-medium text-dusk-700">
             Visszatartott kaució (Ft)
           </span>
           <Input
@@ -184,7 +184,7 @@ export function RentalReturnPanel({
           />
         </label>
         <label className="block space-y-1">
-          <span className="text-sm font-medium text-dusk-600">
+          <span className="text-sm font-medium text-dusk-700">
             A visszatartás oka
           </span>
           <Input
@@ -194,7 +194,7 @@ export function RentalReturnPanel({
           />
         </label>
       </div>
-      <p className="text-sm text-dusk-600">
+      <p className="text-sm text-dusk-700">
         Kaució: {huf(rental.depositHuf)}
         {keptHuf === null
           ? ""
