@@ -158,6 +158,8 @@ export const worksheetSummaryInclude = {
       grossAmount: true,
       // the partner overview's "aláírásra vár" (card 28f31715): sent for signature, as the partner's sheet detail gates
       sentForSignatureAt: true,
+      // the partner portal's "az Ön aláírására vár" (card 6e2d07b0): who the sheet was sent to
+      sentForSignatureToUserId: true,
       // a megjelenített állapothoz (Új vagy Folyamatban): van-e már tétel
       _count: { select: { lines: true } },
       // the list's labour hours: only the three inputs of the shared rule
@@ -274,6 +276,7 @@ export function toVersionSummary(
     */
     sentForSignatureAt: row.sentForSignatureAt?.toISOString() ?? null,
     sentForSignatureToName: row.sentForSignatureTo?.displayName ?? null,
+    sentForSignatureToUserId: row.sentForSignatureToUserId ?? null,
     netAmount: row.netAmount.toString(),
     vatAmount: row.vatAmount.toString(),
     grossAmount: row.grossAmount.toString(),
@@ -484,6 +487,7 @@ export function toWorksheetListItem(
     subject: current.subject,
     status: current.status,
     sentForSignature: current.sentForSignatureAt !== null,
+    sentForSignatureToUserId: current.sentForSignatureToUserId ?? null,
     lineCount: current._count.lines,
     ...commonStatusFields(current.status, current._count.lines),
     version: current.version,

@@ -7,6 +7,7 @@ import {
   partnerNewsOf,
   partnerNewsSince,
   partnerTodosOf,
+  worksheetAwaitsMySignature,
 } from "./partner-overview.js";
 
 /*
@@ -232,6 +233,72 @@ describe("az újdonságok", () => {
     assert.deepEqual(
       news.map((g) => [g.area, g.count, g.items.map((i) => i.href)]),
       [["TICKETS", 2, ["/karbantartas/kb_new", "/hibajegyek/sj_new"]]],
+    );
+  });
+});
+
+/*
+  A MUNKALAP AZ ÖN ALÁÍRÁSÁRA VÁR (kártya 6e2d07b0; Balázs 2026-11-30 19:39 UTC). MI PIROSIT: ha a kiemelés egy MÁSIK címzettnek kiküldött
+  lapra is megjelenik; ha egy ki nem küldött vagy már eldöntött lapra megjelenik; ha a címzett nélküli (törölt fiók) lap bárkinek az
+  „Ön” aláírása lesz; ha a bejelentkezés nélküli hívó (ismeretlen azonosító) egyezést kap; ha a lista (`sentForSignature`) és az adatlap
+  (`sentForSignatureAt`) alakja nem ugyanazt jelenti.
+*/
+describe("worksheetAwaitsMySignature", () => {
+  const sent = {
+    status: "AWAITING_SIGNATURE",
+    sentForSignatureAt: "2026-11-30T19:00:00.000Z",
+    sentForSignatureToUserId: "user-1",
+  };
+
+  it("csak a kiküldés címzettjének, csak kiküldött és aláírásra váró lapon", () => {
+    assert.equal(worksheetAwaitsMySignature(sent, "user-1"), true);
+    assert.equal(worksheetAwaitsMySignature(sent, "user-2"), false);
+    assert.equal(
+      worksheetAwaitsMySignature(
+        { ...sent, sentForSignatureAt: null },
+        "user-1",
+      ),
+      false,
+    );
+    assert.equal(
+      worksheetAwaitsMySignature({ ...sent, status: "SIGNED" }, "user-1"),
+      false,
+    );
+  });
+
+  it("címzett nélküli kiküldésnél és ismeretlen felhasználónál nincs egyezés", () => {
+    for (const to of [null, undefined])
+      assert.equal(
+        worksheetAwaitsMySignature(
+          { ...sent, sentForSignatureToUserId: to },
+          "user-1",
+        ),
+        false,
+      );
+    for (const user of [null, undefined, ""])
+      assert.equal(worksheetAwaitsMySignature(sent, user), false);
+    // a lista alakja (`sentForSignature`) ugyanazt jelenti, mint az adatlapé (`sentForSignatureAt`)
+    assert.equal(
+      worksheetAwaitsMySignature(
+        {
+          status: "AWAITING_SIGNATURE",
+          sentForSignature: true,
+          sentForSignatureToUserId: "user-1",
+        },
+        "user-1",
+      ),
+      true,
+    );
+    assert.equal(
+      worksheetAwaitsMySignature(
+        {
+          status: "AWAITING_SIGNATURE",
+          sentForSignature: false,
+          sentForSignatureToUserId: "user-1",
+        },
+        "user-1",
+      ),
+      false,
     );
   });
 });

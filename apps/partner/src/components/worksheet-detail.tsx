@@ -17,6 +17,7 @@ import {
 } from "@acropora/ui";
 import {
   partnerWorksheetVersionLabel,
+  worksheetAwaitsMySignature,
   worksheetStatusTone,
   type WorksheetDetail as Munkalap,
   type WorksheetLineDetail,
@@ -25,6 +26,7 @@ import {
 
 import { partnerApi } from "@/lib/api";
 import { ticketHref } from "@/lib/ticket-kind";
+import { useAuth } from "./auth";
 import { DocumentPanel } from "./document-panel";
 import { PartnerWorksheetStatus } from "./partner-worksheet-status";
 import { Message } from "./ticket-list";
@@ -88,6 +90,7 @@ import { Message } from "./ticket-list";
  * szövegében soroljuk fel az összes folytatást, nem csak az elsőt).
  */
 export function WorksheetDetail({ id }: { id: string }) {
+  const { user } = useAuth();
   const [worksheet, setWorksheet] = useState<Munkalap | null>(null);
   const [documents, setDocuments] = useState<
     Awaited<ReturnType<typeof partnerApi.worksheetDocuments>>["items"]
@@ -190,8 +193,36 @@ export function WorksheetDetail({ id }: { id: string }) {
   const alairhato =
     current.status === "AWAITING_SIGNATURE" &&
     current.sentForSignatureAt !== null;
+  /*
+    AZ ÖN ALÁÍRÁSÁRA VÁR (kártya 6e2d07b0; Balázs 2026-11-30 19:39 UTC, a képén az Aláírás doboz alul, semleges kártyaként állt): ha a
+    bejelentkezett felhasználó a kiküldés címzettje, az oldal tetején kiemelt sáv áll, gombbal az aláírás dobozra, és maga a doboz kiemelt
+    keretet kap. A kapu (`alairhato`) nem változik: a partner többi munkatársa ugyanúgy aláírhat, nekik nincs kiemelés.
+  */
+  const enyem = worksheetAwaitsMySignature(current, user?.id);
+  const alairasraUgras = () => {
+    const doboz = document.getElementById("alairas");
+    doboz?.scrollIntoView({ behavior: "smooth", block: "center" });
+    doboz?.querySelector<HTMLElement>("select, input, button")?.focus({
+      preventScroll: true,
+    });
+  };
   return (
     <PilotThemeRoot className="bg-pilot-grey-50">
+      {enyem ? (
+        <div
+          role="status"
+          data-testid="alairasra-var-sav"
+          className="flex flex-wrap items-center gap-3 bg-pilot-aqua-600 px-8 py-3 text-white"
+        >
+          <Icon name="pencil" size={18} className="shrink-0" />
+          <p className="flex-1 text-sm font-semibold">
+            Ez a munkalap az Ön aláírására vár.
+          </p>
+          <PilotButton variant="secondary" onClick={alairasraUgras}>
+            Ugrás az aláíráshoz
+          </PilotButton>
+        </div>
+      ) : null}
       <div className="border-b border-pilot-grey-200 bg-white px-8 py-5">
         <VisszaLink />
         <p className="mb-1 text-[10px] font-bold uppercase tracking-widest text-pilot-grey-400">
@@ -279,101 +310,112 @@ export function WorksheetDetail({ id }: { id: string }) {
 
           <Tetelek lines={current.lines} />
 
-          <PilotCard>
-            <PilotCardHeader title="Aláírás" />
-            <div className="px-5 py-4">
-              {signature ? (
-                <div className="flex items-start gap-3 rounded-lg bg-pilot-aqua-50 px-4 py-3">
-                  <Icon
-                    name="shield"
-                    size={16}
-                    className="mt-0.5 shrink-0 text-pilot-aqua-700"
-                  />
-                  <div>
-                    <p className="text-sm font-medium text-pilot-aqua-700">
-                      Aláírva: {signature.signerName}
-                    </p>
-                    <p className="mt-0.5 text-xs text-pilot-aqua-600">
-                      {idopont(signature.signedAt)}
-                    </p>
-                    {signature.signerNotice ? (
-                      <p className="mt-1 text-sm text-pilot-grey-500">
-                        {signature.signerNotice}
+          {/* az aláírás doboz: a kiemelt sáv gombja ide ugrik; ha a lap az Ön aláírására vár, kiemelt kerete van (kártya 6e2d07b0) */}
+          <div
+            id="alairas"
+            data-testid="alairas-doboz"
+            className={
+              enyem
+                ? "scroll-mt-6 rounded-xl ring-2 ring-pilot-aqua-500 ring-offset-2 ring-offset-pilot-grey-50"
+                : "scroll-mt-6"
+            }
+          >
+            <PilotCard>
+              <PilotCardHeader title="Aláírás" />
+              <div className="px-5 py-4">
+                {signature ? (
+                  <div className="flex items-start gap-3 rounded-lg bg-pilot-aqua-50 px-4 py-3">
+                    <Icon
+                      name="shield"
+                      size={16}
+                      className="mt-0.5 shrink-0 text-pilot-aqua-700"
+                    />
+                    <div>
+                      <p className="text-sm font-medium text-pilot-aqua-700">
+                        Aláírva: {signature.signerName}
                       </p>
-                    ) : null}
-                    {signature.note ? (
-                      <p className="mt-1 whitespace-pre-line text-sm text-pilot-grey-700">
-                        {signature.note}
+                      <p className="mt-0.5 text-xs text-pilot-aqua-600">
+                        {idopont(signature.signedAt)}
                       </p>
-                    ) : null}
+                      {signature.signerNotice ? (
+                        <p className="mt-1 text-sm text-pilot-grey-500">
+                          {signature.signerNotice}
+                        </p>
+                      ) : null}
+                      {signature.note ? (
+                        <p className="mt-1 whitespace-pre-line text-sm text-pilot-grey-700">
+                          {signature.note}
+                        </p>
+                      ) : null}
+                    </div>
                   </div>
-                </div>
-              ) : !alairhato ? (
-                /*
+                ) : !alairhato ? (
+                  /*
                   ES NEM CSAK ELREJTJUK: MEGMONDJUK, MIERT. Egy eltuno urlap
                   ugyanugy nez ki, mint egy elromlott lap -- a partner nem tudja,
                   ra var-e valami. A ket eset KET KULON mondatot kap, mert MAS a
                   teendo: a piszkozatnal nincs mit tennie, a kiallitott lapnal
                   pedig MINK tartozunk egy lepessel.
                 */
-                <p className="text-sm italic text-pilot-grey-500">
-                  {current.status === "AWAITING_SIGNATURE"
-                    ? "Ez a munkalap még nem érkezett meg aláírásra. Amint kiküldjük, itt tudja aláírni."
-                    : `Ez a munkalap most nem írható alá (${partnerWorksheetVersionLabel[current.status].toLowerCase()}).`}
-                </p>
-              ) : (
-                <form className="flex flex-col gap-3" onSubmit={sign}>
-                  <p className="text-sm text-pilot-grey-500">
-                    Válassza ki az aláírót, majd adja meg a négyjegyű
-                    aláírókódját.
+                  <p className="text-sm italic text-pilot-grey-500">
+                    {current.status === "AWAITING_SIGNATURE"
+                      ? "Ez a munkalap még nem érkezett meg aláírásra. Amint kiküldjük, itt tudja aláírni."
+                      : `Ez a munkalap most nem írható alá (${partnerWorksheetVersionLabel[current.status].toLowerCase()}).`}
                   </p>
-                  <PilotFormField label="Aláíró" required>
-                    <PilotSelect
-                      value={signerUserId}
-                      onChange={setSignerUserId}
-                      aria-label="Aláíró"
-                    >
-                      <option value="">Válasszon aláírót</option>
-                      {signers?.items.map((signer) => (
-                        <option key={signer.id} value={signer.id}>
-                          {signer.name}
-                        </option>
-                      ))}
-                    </PilotSelect>
-                  </PilotFormField>
-                  <PilotFormField label="Aláírókód" required>
-                    <PilotInput
-                      type="text"
-                      inputMode="numeric"
-                      value={signatureCode}
-                      onChange={(value) =>
-                        setSignatureCode(value.replace(/\D/g, "").slice(0, 4))
-                      }
-                      placeholder="••••"
-                    />
-                  </PilotFormField>
-                  {signers?.emptyReason ? (
+                ) : (
+                  <form className="flex flex-col gap-3" onSubmit={sign}>
                     <p className="text-sm text-pilot-grey-500">
-                      {signers.emptyReason}
+                      Válassza ki az aláírót, majd adja meg a négyjegyű
+                      aláírókódját.
                     </p>
-                  ) : null}
-                  <div>
-                    <PilotButton
-                      type="submit"
-                      disabled={
-                        signing ||
-                        !signers?.items.length ||
-                        !signerUserId ||
-                        signatureCode.length !== 4
-                      }
-                    >
-                      {signing ? "Aláírás rögzítése…" : "Aláírás rögzítése"}
-                    </PilotButton>
-                  </div>
-                </form>
-              )}
-            </div>
-          </PilotCard>
+                    <PilotFormField label="Aláíró" required>
+                      <PilotSelect
+                        value={signerUserId}
+                        onChange={setSignerUserId}
+                        aria-label="Aláíró"
+                      >
+                        <option value="">Válasszon aláírót</option>
+                        {signers?.items.map((signer) => (
+                          <option key={signer.id} value={signer.id}>
+                            {signer.name}
+                          </option>
+                        ))}
+                      </PilotSelect>
+                    </PilotFormField>
+                    <PilotFormField label="Aláírókód" required>
+                      <PilotInput
+                        type="text"
+                        inputMode="numeric"
+                        value={signatureCode}
+                        onChange={(value) =>
+                          setSignatureCode(value.replace(/\D/g, "").slice(0, 4))
+                        }
+                        placeholder="••••"
+                      />
+                    </PilotFormField>
+                    {signers?.emptyReason ? (
+                      <p className="text-sm text-pilot-grey-500">
+                        {signers.emptyReason}
+                      </p>
+                    ) : null}
+                    <div>
+                      <PilotButton
+                        type="submit"
+                        disabled={
+                          signing ||
+                          !signers?.items.length ||
+                          !signerUserId ||
+                          signatureCode.length !== 4
+                        }
+                      >
+                        {signing ? "Aláírás rögzítése…" : "Aláírás rögzítése"}
+                      </PilotButton>
+                    </div>
+                  </form>
+                )}
+              </div>
+            </PilotCard>
+          </div>
 
           {/*
             A `DocumentPanel` EBBEN A KÖRBEN IS KIVETEL, ES SZANDEKOSAN AZ: az

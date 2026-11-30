@@ -6,17 +6,20 @@ import {
   Icon,
   Pagination,
   PilotAvatar,
+  PilotBadge,
   PilotThemeRoot,
   pilotInitials,
 } from "@acropora/ui";
 import {
   partnerWorksheetVersionLabel,
+  worksheetAwaitsMySignature,
   type WorksheetListResponse,
 } from "@acropora/types";
 
 import { partnerApi } from "@/lib/api";
 import { PHONE_CELL, PHONE_TITLE_CELL } from "@/lib/phone-table";
 
+import { useAuth } from "./auth";
 import { PartnerWorksheetStatus } from "./partner-worksheet-status";
 
 /**
@@ -73,6 +76,7 @@ const TABS = [
 const PAGE_SIZE = 25;
 
 export function WorksheetList() {
+  const { user } = useAuth();
   const [data, setData] = useState<WorksheetListResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -350,6 +354,12 @@ export function WorksheetList() {
                       status={worksheet.status}
                       lineCount={worksheet.lineCount ?? 0}
                     />
+                    {/* az Ön aláírására vár: kiemelt címke a sorban (kártya 6e2d07b0) */}
+                    {worksheetAwaitsMySignature(worksheet, user?.id) ? (
+                      <p className="mt-1">
+                        <PilotBadge variant="teal">Aláírásra vár</PilotBadge>
+                      </p>
+                    ) : null}
                   </td>
                   <td
                     data-label="Módosítva"
