@@ -747,6 +747,84 @@ export class ServiceJobsRepository {
     return count > 0;
   }
 
+  /** A lap lépései és a létrehozás ideje (kártya e8d15fd8): a rögzítés a mostani állapotból számol. */
+  async maintenanceStepState(serviceJobId: string) {
+    const row = await this.database.serviceJob.findUnique({
+      where: { id: serviceJobId },
+      select: {
+        createdAt: true,
+        removedAt: true,
+        atServiceAt: true,
+        reinstalledAt: true,
+        commissionedAt: true,
+      },
+    });
+    if (!row) return null;
+    return {
+      createdAt: row.createdAt,
+      steps: {
+        REMOVED: row.removedAt,
+        AT_SERVICE: row.atServiceAt,
+        REINSTALLED: row.reinstalledAt,
+        COMMISSIONED: row.commissionedAt,
+      },
+    };
+  }
+
+  /**
+   * A LÉPÉSEK ÍRÁSA A NAPLÓSORRAL EGY TRANZAKCIÓBAN. Csak az általános fajtájú karbantartási lapra ír (a `where` is kimondja, nem csak az adatbázis CHECK-je): nulla érintett sor =
+   * hamis visszatérés, és a hívó 404-et mond.
+   */
+  async setMaintenanceSteps(input: {
+    serviceJobId: string;
+    data: {
+      removedAt?: Date;
+      atServiceAt?: Date;
+      reinstalledAt?: Date;
+      commissionedAt?: Date;
+    };
+    note: string;
+    actorUserId: string | null;
+  }): Promise<boolean> {
+    return this.database.$transaction(async (transaction) => {
+      const updated = await transaction.serviceJob.updateMany({
+        where: {
+          id: input.serviceJobId,
+          kind: "MAINTENANCE",
+          maintenanceKind: "GENERAL",
+        },
+        data: input.data,
+      });
+      if (updated.count !== 1) return false;
+      await transaction.serviceJobEvent.create({
+        data: {
+          serviceJobId: input.serviceJobId,
+          kind: "FIELDS_EDITED",
+          note: input.note,
+          actorUserId: input.actorUserId,
+        },
+      });
+      return true;
+    });
+  }
+
+  /** A szervizben keletkezett külső munkalapok: az eszközök iratai, a laphoz kötve (kártya e8d15fd8). */
+  async serviceWorksheetsOf(serviceJobId: string) {
+    return this.database.assetDocument.findMany({
+      where: { serviceJobId, type: "SERVICE_WORKSHEET" },
+      select: {
+        id: true,
+        assetId: true,
+        fileName: true,
+        contentType: true,
+        sizeBytes: true,
+        createdAt: true,
+        asset: { select: { assetNumber: true, name: true } },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+  }
+
   /** A fajta írása a naplósorral egy tranzakcióban (a határt a szolgáltatás dönti el). */
   async setMaintenanceKind(input: {
     serviceJobId: string;
@@ -1785,6 +1863,10 @@ export class ServiceJobsRepository {
         previousNumber: true,
         kind: true,
         maintenanceKind: true,
+        removedAt: true,
+        atServiceAt: true,
+        reinstalledAt: true,
+        commissionedAt: true,
         title: true,
         description: true,
         openedById: true,

@@ -111,6 +111,8 @@ describe("assetMaintenanceAdvance: az aláírt lap léptet", () => {
 /** A tranzakció hamis kliense: csak azt rögzíti, ami a lépésnek kell. */
 function fakeTransaction(options: {
   job: { id: string; maintenanceKind: "PREVENTIVE" | "GENERAL" } | null;
+  /** Több fajtás lap egyszerre (a közvetlen jegy és a kapcsolt lap): a `jobIds` sorrendje dönt. */
+  jobs?: Array<{ id: string; maintenanceKind: "PREVENTIVE" | "GENERAL" }>;
   worksheetAssetIds: string[];
   jobAssetIds: string[];
   assets: Array<AssetMaintenanceState & { id: string }>;
@@ -119,9 +121,9 @@ function fakeTransaction(options: {
   let jobWhere: unknown = null;
   const transaction = {
     serviceJob: {
-      findFirst: async (args: { where: unknown }) => {
+      findMany: async (args: { where: unknown }) => {
         jobWhere = args.where;
-        return options.job;
+        return options.jobs ?? (options.job ? [options.job] : []);
       },
     },
     worksheetAsset: {
@@ -205,6 +207,30 @@ describe("advanceAssetMaintenance: melyik lap, melyik eszköz", () => {
       kind: "MAINTENANCE",
       maintenanceKind: { not: null },
     });
+  });
+
+  it("ha a közvetlen jegy és a kapcsolt lap is fajtás, a jobIds sorrendje dönt: a közvetlen jegy elöl", async () => {
+    const jobs = [
+      { id: "linked", maintenanceKind: "GENERAL" as const },
+      { id: "direct", maintenanceKind: "PREVENTIVE" as const },
+    ];
+    const fake = fakeTransaction({
+      job: null,
+      jobs,
+      worksheetAssetIds: ["a1"],
+      jobAssetIds: [],
+      assets: [asset("a1", { generalIntervalMonths: 12 })],
+    });
+    const result = await advanceAssetMaintenance(fake.transaction as never, {
+      worksheetId: "ws-1",
+      jobIds: ["direct", "linked"],
+      signedAt: SIGNED,
+    });
+    assert.equal(result?.jobId, "direct");
+    // a megelőző lap fajtája írt, nem az általános
+    const written = fake.updates[0]?.data as Record<string, unknown>;
+    assert.ok("preventiveLastDoneAt" in written);
+    assert.equal("generalLastDoneAt" in written, false);
   });
 
   it("jegy nélküli munkalapnál nem is keres", async () => {

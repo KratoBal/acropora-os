@@ -425,6 +425,10 @@ describe("WorksheetDetailPage és az aláíró", () => {
     fireEvent.click(screen.getByRole("button", { name: "Újraküldöm" }));
     await waitFor(() => expect(api.sendForSignature).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole("dialog")).toBeNull();
+    // a hívás VÁLASZÁRA is várunk: amíg a kiküldés fut, a gomb foglalt, és a következő kattintás nem nyitna kérdést (a billegés oka, terhelt futón)
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Újraküldöm" })).toBeEnabled(),
+    );
     // a nem látó jelölt: figyelmeztetés, és a kiküldés előtt kérdés a helyszín nevével
     fireEvent.change(valaszto, { target: { value: "kontakt-2" } });
     expect(screen.getByTestId("signer-location-warning")).toHaveTextContent(

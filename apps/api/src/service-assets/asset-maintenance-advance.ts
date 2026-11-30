@@ -102,7 +102,7 @@ export async function advanceAssetMaintenance(
   input: { worksheetId: string; jobIds: readonly string[]; signedAt: Date },
 ): Promise<{ jobId: string; assetIds: string[] } | null> {
   if (input.jobIds.length === 0) return null;
-  const job = await transaction.serviceJob.findFirst({
+  const candidates = await transaction.serviceJob.findMany({
     where: {
       id: { in: [...input.jobIds] },
       kind: "MAINTENANCE",
@@ -110,6 +110,10 @@ export async function advanceAssetMaintenance(
     },
     select: { id: true, maintenanceKind: true },
   });
+  // ha a közvetlen jegye ÉS a kapcsolt lapja is fajtás karbantartási lap, a `jobIds` sorrendje dönt (a közvetlen jegy elöl: barracuda, #3085)
+  const job = input.jobIds
+    .map((id) => candidates.find((candidate) => candidate.id === id))
+    .find((candidate) => candidate !== undefined);
   if (!job?.maintenanceKind) return null;
 
   const own = await transaction.worksheetAsset.findMany({

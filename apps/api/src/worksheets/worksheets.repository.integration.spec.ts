@@ -17,6 +17,8 @@ import {
   nextServiceJobNumber,
   serviceJobNumberPrefix,
 } from "../service-jobs/service-job-number.js";
+import { ServiceAssetsRepository } from "../service-assets/service-assets.repository.js";
+import { ServiceJobsRepository } from "../service-jobs/service-jobs.repository.js";
 import { WorksheetsRepository } from "./worksheets.repository.js";
 import { toWorksheetDetail } from "./worksheets.types.js";
 
@@ -1855,6 +1857,175 @@ describe(
           where: { id: asset.id },
         });
         assert.equal(row.preventiveLastDoneAt, null);
+      });
+    });
+
+    /**
+     * AZ ÁLTALÁNOS KARBANTARTÁS LÉPÉSEI ÉS A SZERVIZBEN KELETKEZETT MUNKALAP (kártya e8d15fd8). Valódi adatbázis kell: az írás az általános lapra szűr, a "szervizben" jelzés relációs szűrő, és a sorrendet CHECK őrzi.
+     * MI PIROSÍT: ha a lépés megelőző lapra is ír; ha a "szervizben" a visszaszerelés után vagy lezárt lapon is áll; ha a szerviz munkalap a laphoz kötve nem listázódik; ha a CHECK a sorrendet nem őrzi; ha az aláírás
+     * nem látszik a `hasAcceptedSignature`-ben.
+     */
+    describe("általános karbantartás: lépések, szervizben, szerviz munkalap", () => {
+      const jobs = new ServiceJobsRepository();
+      const assetsRepository = new ServiceAssetsRepository();
+      let sequence = 0;
+
+      async function generalJob(
+        maintenanceKind: "GENERAL" | "PREVENTIVE" = "GENERAL",
+      ) {
+        sequence += 1;
+        const asset = await prisma.asset.create({
+          data: {
+            customerId,
+            departmentId: bioDepartmentId,
+            assetNumber: `${TEST_ASSET_PREFIX}GM${suffix}-${sequence}`,
+            name: "Szűrő",
+          },
+        });
+        const job = await prisma.serviceJob.create({
+          data: {
+            jobNumber: `${TEST_JOB_PREFIX}GM${suffix}-${sequence}`,
+            title: "Éves általános karbantartás",
+            kind: "MAINTENANCE",
+            maintenanceKind,
+            customerId,
+            departmentId: bioDepartmentId,
+            assets: { create: { assetId: asset.id } },
+          },
+          select: { id: true },
+        });
+        return { asset, jobId: job.id };
+      }
+
+      it("a lépés az általános lapra ír, a megelőző lapra nem", async () => {
+        const general = await generalJob("GENERAL");
+        const preventive = await generalJob("PREVENTIVE");
+        const at = new Date("2026-11-30T09:00:00.000Z");
+        assert.equal(
+          await jobs.setMaintenanceSteps({
+            serviceJobId: general.jobId,
+            data: { removedAt: at },
+            note: "kiszerelve",
+            actorUserId,
+          }),
+          true,
+        );
+        assert.equal(
+          await jobs.setMaintenanceSteps({
+            serviceJobId: preventive.jobId,
+            data: { removedAt: at },
+            note: "kiszerelve",
+            actorUserId,
+          }),
+          false,
+        );
+        const state = await jobs.maintenanceStepState(general.jobId);
+        assert.equal(state?.steps.REMOVED?.toISOString(), at.toISOString());
+        const untouched = await jobs.maintenanceStepState(preventive.jobId);
+        assert.equal(untouched?.steps.REMOVED, null);
+      });
+
+      it("a lépések sorrendjét az adatbázis is őrzi: beüzemelés visszaszerelés nélkül elutasított", async () => {
+        const { jobId } = await generalJob("GENERAL");
+        await assert.rejects(() =>
+          prisma.serviceJob.update({
+            where: { id: jobId },
+            data: { commissionedAt: new Date() },
+          }),
+        );
+      });
+
+      it("a szervizben jelzés a szervizbe vitel után áll, a visszaszerelés és a lezárás megszünteti", async () => {
+        const { asset, jobId } = await generalJob("GENERAL");
+        assert.equal(await assetsRepository.atService(asset.id), null);
+
+        const at = new Date("2026-11-30T09:00:00.000Z");
+        await prisma.serviceJob.update({
+          where: { id: jobId },
+          data: { removedAt: at, atServiceAt: at },
+        });
+        const marked = await assetsRepository.atService(asset.id);
+        assert.equal(marked?.serviceJobId, jobId);
+        assert.equal(marked?.since, at.toISOString());
+
+        await prisma.serviceJob.update({
+          where: { id: jobId },
+          data: { reinstalledAt: at },
+        });
+        assert.equal(await assetsRepository.atService(asset.id), null);
+
+        await prisma.serviceJob.update({
+          where: { id: jobId },
+          data: { reinstalledAt: null, status: "COMPLETED" },
+        });
+        assert.equal(await assetsRepository.atService(asset.id), null);
+      });
+
+      it("a laphoz kötött szerviz munkalap listázódik, a más lapé és a más fajtájú irat nem", async () => {
+        const { asset, jobId } = await generalJob("GENERAL");
+        const other = await generalJob("GENERAL");
+        const data = (
+          assetId: string,
+          serviceJobId: string | null,
+          type: "SERVICE_WORKSHEET" | "OTHER",
+        ) => ({
+          assetId,
+          type,
+          fileName: `${type}-${serviceJobId ?? "nincs"}.pdf`,
+          contentType: "application/pdf",
+          sizeBytes: 3,
+          sha256: "a".repeat(64),
+          content: Uint8Array.from([1, 2, 3]),
+          serviceJobId,
+        });
+        await prisma.assetDocument.create({
+          data: data(asset.id, jobId, "SERVICE_WORKSHEET"),
+        });
+        await prisma.assetDocument.create({
+          data: data(asset.id, jobId, "OTHER"),
+        });
+        await prisma.assetDocument.create({
+          data: data(other.asset.id, other.jobId, "SERVICE_WORKSHEET"),
+        });
+        const listed = await jobs.serviceWorksheetsOf(jobId);
+        assert.deepEqual(
+          listed.map((item) => item.fileName),
+          [`SERVICE_WORKSHEET-${jobId}.pdf`],
+        );
+        assert.equal(
+          await assetsRepository.assetOnMaintenanceJob(asset.id, jobId),
+          true,
+        );
+        assert.equal(
+          await assetsRepository.assetOnMaintenanceJob(asset.id, other.jobId),
+          false,
+        );
+      });
+
+      it("az elfogadott aláírás látszik a hasAcceptedSignature-ben, az elutasított nem", async () => {
+        const { jobId } = await generalJob("GENERAL");
+        assert.equal(await jobs.hasAcceptedSignature(jobId), false);
+        const worksheetId = await repository.createDraft({
+          customerId,
+          departmentId: bioDepartmentId,
+          content: content(),
+          actorUserId,
+          serviceJobId: jobId,
+        });
+        await repository.close(worksheetId, actorUserId, new Date());
+        await repository.sign({
+          worksheetId,
+          decision: "REJECTED",
+          signerUserId: null,
+          signerSource: "TYPED" as const,
+          signerName: "Gondnok Gábor",
+          note: null,
+          actorUserId,
+          requireSent: false,
+          openTicketIfMissing: true,
+          now: new Date(),
+        });
+        assert.equal(await jobs.hasAcceptedSignature(jobId), false);
       });
     });
 

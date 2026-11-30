@@ -165,6 +165,8 @@ export const ASSET_DOCUMENT_TYPES = [
   "MANUAL",
   "OTHER",
   "PHOTO",
+  // a szervizben keletkezett külső munkalap (kártya e8d15fd8): belső irat, a partner nem látja (`scopeMaySeeDocumentType`)
+  "SERVICE_WORKSHEET",
 ] as const;
 
 export type AssetDocumentTypeValue = (typeof ASSET_DOCUMENT_TYPES)[number];

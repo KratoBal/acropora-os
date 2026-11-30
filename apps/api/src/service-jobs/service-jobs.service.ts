@@ -26,8 +26,10 @@ import { serviceJobNoun } from "./service-job-noun.js";
 import { needsWorksheetFacts, statusFields } from "./common-status-where.js";
 
 import {
+  applyMaintenanceStep,
   commonJobStatus,
   hasPermission,
+  MAINTENANCE_STEP_LABELS,
   PERMISSIONS,
   personDisplayName,
   serviceJobTimeline,
@@ -45,6 +47,7 @@ import type {
   MoveServiceJobDto,
   ServiceJobListQueryDto,
   SetServiceJobAssigneesDto,
+  RecordMaintenanceStepDto,
   SetMaintenanceKindDto,
   SetServiceJobPlacementDto,
   UpdateServiceJobFieldsDto,
@@ -860,6 +863,11 @@ export class ServiceJobsService {
         "A lezárt karbantartási lap fajtája már nem módosítható.",
       );
     if (job.maintenanceKind === input.maintenanceKind) return job;
+    // az általános karbantartás lépései csak az általános lapon állhatnak (a CHECK is kimondja): rögzített lépés mellett a fajta nem vehető el
+    if (Object.values(job.maintenanceSteps ?? {}).some((value) => value))
+      throw new ConflictException(
+        "Az általános karbantartás lépéseit már rögzítették, ezért a karbantartás fajtája nem módosítható.",
+      );
     if (await this.repository.hasAcceptedSignature(id))
       throw new ConflictException(
         "A lap munkalapját már aláírták, ezért a karbantartás fajtája nem módosítható: az aláírás a régi fajtára léptette az eszközöket.",
@@ -881,6 +889,65 @@ export class ServiceJobsService {
         "A hibajegy vagy karbantartási lap nem található.",
       );
     return (await this.internalDetail(id, user)) as ServiceJobDetail;
+  }
+
+  /**
+   * AZ ÁLTALÁNOS KARBANTARTÁS EGY LÉPÉSE (kártya e8d15fd8, nautilus 63909): kiszerelve, szervizben, visszaszerelve, beüzemelve. Az idő a telefoné (`at`), a szerver a mostanira vágja; egy későbbi lépés
+   * kitölti a hiányzó korábbiakat ugyanazzal az idővel (a sor sorrendje nem garantált, és egy 409 emberre várna); az újraküldés no-op. A 409 csak: nem általános karbantartási lap, vagy lezárt lap.
+   */
+  async recordMaintenanceStep(
+    id: string,
+    input: RecordMaintenanceStepDto,
+    user: AuthenticatedUser,
+  ): Promise<ServiceJobDetail> {
+    this.requireWriteScope(user);
+    const job = await this.internalDetail(id, user);
+    if (job.kind !== "MAINTENANCE" || job.maintenanceKind !== "GENERAL")
+      throw new ConflictException(
+        "A lépések csak az általános fajtájú karbantartási lapon rögzíthetők.",
+      );
+    if (job.status === "COMPLETED" || job.status === "CANCELLED")
+      throw new ConflictException(
+        "A lezárt karbantartási lapon a lépések már nem rögzíthetők.",
+      );
+    const state = await this.repository.maintenanceStepState(id);
+    if (!state)
+      throw new NotFoundException(
+        "A hibajegy vagy karbantartási lap nem található.",
+      );
+    const now = new Date();
+    const result = applyMaintenanceStep({
+      current: state.steps,
+      step: input.step,
+      at: input.at ? new Date(input.at) : now,
+      now,
+      floor: state.createdAt,
+    });
+    if (result.changed.length === 0) return job;
+    const field = {
+      REMOVED: "removedAt",
+      AT_SERVICE: "atServiceAt",
+      REINSTALLED: "reinstalledAt",
+      COMMISSIONED: "commissionedAt",
+    } as const;
+    const data: Record<string, Date> = {};
+    for (const step of result.changed) {
+      const value = result.values[step];
+      if (value) data[field[step]] = value;
+    }
+    const ok = await this.repository.setMaintenanceSteps({
+      serviceJobId: id,
+      data,
+      note: `Az általános karbantartás lépése: ${result.changed
+        .map((step) => MAINTENANCE_STEP_LABELS[step].toLowerCase())
+        .join(", ")}.`,
+      actorUserId: user.id,
+    });
+    if (!ok)
+      throw new NotFoundException(
+        "A hibajegy vagy karbantartási lap nem található.",
+      );
+    return this.internalDetail(id, user);
   }
 
   async setPlacement(
@@ -1446,6 +1513,30 @@ export class ServiceJobsService {
       previousNumber: row.previousNumber ?? null,
       kind: row.kind,
       maintenanceKind: row.maintenanceKind ?? null,
+      maintenanceSteps:
+        row.kind === "MAINTENANCE" && row.maintenanceKind === "GENERAL"
+          ? {
+              removedAt: row.removedAt?.toISOString() ?? null,
+              atServiceAt: row.atServiceAt?.toISOString() ?? null,
+              reinstalledAt: row.reinstalledAt?.toISOString() ?? null,
+              commissionedAt: row.commissionedAt?.toISOString() ?? null,
+            }
+          : null,
+      serviceWorksheets:
+        row.kind === "MAINTENANCE" && row.maintenanceKind === "GENERAL"
+          ? (await this.repository.serviceWorksheetsOf(row.id)).map(
+              (document) => ({
+                documentId: document.id,
+                assetId: document.assetId,
+                assetNumber: document.asset.assetNumber,
+                assetName: document.asset.name,
+                fileName: document.fileName,
+                contentType: document.contentType,
+                sizeBytes: document.sizeBytes,
+                createdAt: document.createdAt.toISOString(),
+              }),
+            )
+          : [],
       title: row.title,
       description: row.description,
       reporterPersonName: row.reporterPersonName ?? null,

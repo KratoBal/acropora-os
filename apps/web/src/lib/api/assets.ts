@@ -313,9 +313,12 @@ export const assetsApi = {
     id: string,
     type: AssetDocumentType,
     file: File,
+    /** A karbantartási lap, ha a dokumentum a szervizben keletkezett külső munkalap (kártya e8d15fd8): `type=SERVICE_WORKSHEET` mellett kötelező, máskor nem adható meg. */
+    serviceJobId?: string,
   ) {
     const body = new FormData();
     body.append("type", type);
+    if (serviceJobId) body.append("serviceJobId", serviceJobId);
     body.append("file", file);
     // LISTÁT AD VISSZA, EGY FÁJLNÁL IS. A végpont több fájlt fogad ugyanezen a
     // mezőnéven, és mindig listával válaszol. Ez a felület ma egy fájlt

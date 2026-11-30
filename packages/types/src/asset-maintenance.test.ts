@@ -3,6 +3,8 @@ import { describe, it } from "node:test";
 
 import {
   addMonthsClamped,
+  applyMaintenanceStep,
+  type MaintenanceStepDates,
   ASSET_MAINTENANCE_DEFAULT_MONTHS,
   assetCombinedNextDue,
   assetMaintenanceNextDue,
@@ -109,5 +111,103 @@ describe("a karbantartás esedékessége", () => {
     assert.equal(isValidMaintenanceMonths(1.5), false);
     assert.equal(isValidMaintenanceMonths("3"), false);
     assert.equal(isValidMaintenanceMonths(null), false);
+  });
+});
+
+const NONE: MaintenanceStepDates = {
+  REMOVED: null,
+  AT_SERVICE: null,
+  REINSTALLED: null,
+  COMMISSIONED: null,
+};
+const CREATED = new Date("2026-11-30T08:00:00.000Z");
+const at = (iso: string) => new Date(iso);
+
+describe("az általános karbantartás lépései", () => {
+  it("az első lépés a megadott időt kapja", () => {
+    const result = applyMaintenanceStep({
+      current: NONE,
+      step: "REMOVED",
+      at: at("2026-11-30T09:00:00.000Z"),
+      now: at("2026-11-30T12:00:00.000Z"),
+      floor: CREATED,
+    });
+    assert.deepEqual(result.changed, ["REMOVED"]);
+    assert.equal(
+      result.values.REMOVED?.toISOString(),
+      "2026-11-30T09:00:00.000Z",
+    );
+    assert.equal(result.values.AT_SERVICE, null);
+  });
+
+  it("egy későbbi lépés kitölti a hiányzó korábbiakat ugyanazzal az idővel", () => {
+    const result = applyMaintenanceStep({
+      current: NONE,
+      step: "REINSTALLED",
+      at: at("2026-11-30T10:00:00.000Z"),
+      now: at("2026-11-30T12:00:00.000Z"),
+      floor: CREATED,
+    });
+    assert.deepEqual(result.changed, ["REMOVED", "AT_SERVICE", "REINSTALLED"]);
+    for (const step of ["REMOVED", "AT_SERVICE", "REINSTALLED"] as const)
+      assert.equal(
+        result.values[step]?.toISOString(),
+        "2026-11-30T10:00:00.000Z",
+      );
+    assert.equal(result.values.COMMISSIONED, null);
+  });
+
+  it("az újraküldés no-op, az első idő marad", () => {
+    const current = { ...NONE, REMOVED: at("2026-11-30T09:00:00.000Z") };
+    const result = applyMaintenanceStep({
+      current,
+      step: "REMOVED",
+      at: at("2026-11-30T11:00:00.000Z"),
+      now: at("2026-11-30T12:00:00.000Z"),
+      floor: CREATED,
+    });
+    assert.deepEqual(result.changed, []);
+    assert.equal(
+      result.values.REMOVED?.toISOString(),
+      "2026-11-30T09:00:00.000Z",
+    );
+  });
+
+  it("a jövőbe mutató időt a mostanira vágja, a lap létrehozása előtti időt a létrehozásra emeli", () => {
+    const future = applyMaintenanceStep({
+      current: NONE,
+      step: "REMOVED",
+      at: at("2027-01-01T00:00:00.000Z"),
+      now: at("2026-11-30T12:00:00.000Z"),
+      floor: CREATED,
+    });
+    assert.equal(
+      future.values.REMOVED?.toISOString(),
+      "2026-11-30T12:00:00.000Z",
+    );
+    const past = applyMaintenanceStep({
+      current: NONE,
+      step: "REMOVED",
+      at: at("2026-01-01T00:00:00.000Z"),
+      now: at("2026-11-30T12:00:00.000Z"),
+      floor: CREATED,
+    });
+    assert.equal(past.values.REMOVED?.toISOString(), CREATED.toISOString());
+  });
+
+  it("az idők nem csökkenhetnek: a korábbi lépés ideje alá eső idő arra emelődik", () => {
+    const current = { ...NONE, REMOVED: at("2026-11-30T11:00:00.000Z") };
+    const result = applyMaintenanceStep({
+      current,
+      step: "AT_SERVICE",
+      at: at("2026-11-30T10:00:00.000Z"),
+      now: at("2026-11-30T12:00:00.000Z"),
+      floor: CREATED,
+    });
+    assert.equal(
+      result.values.AT_SERVICE?.toISOString(),
+      "2026-11-30T11:00:00.000Z",
+    );
+    assert.deepEqual(result.changed, ["AT_SERVICE"]);
   });
 });
