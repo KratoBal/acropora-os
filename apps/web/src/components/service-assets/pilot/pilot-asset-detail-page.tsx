@@ -30,6 +30,7 @@ import { ServiceDocumentGallery } from "@/components/service/service-document-ga
 import { ServiceOfflineNotice } from "@/components/service/service-offline-notice";
 import { assetsApi } from "@/lib/api/assets";
 import { PilotAssetStepper, useAssetNeighbors } from "./pilot-asset-stepper";
+import { maintenanceCadenceRows } from "../asset-maintenance-form";
 import {
   maintenanceCadenceRows,
   mostUrgentMaintenanceKind,
