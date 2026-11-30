@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, PilotSelect } from "@acropora/ui";
+import { Alert, PilotFileInput, PilotSelect } from "@acropora/ui";
 import {
   MAINTENANCE_STEP_LABELS,
   MAINTENANCE_STEPS,
@@ -8,6 +8,7 @@ import {
   type MaintenanceStepTimes,
   type ServiceJobDetail,
   type ServiceJobServiceWorksheet,
+  uploadAccept,
 } from "@acropora/types";
 import { useRef, useState } from "react";
 
@@ -208,17 +209,14 @@ export function GeneralMaintenanceCard({
                   ))}
                 </PilotSelect>
               ) : null}
-              <label className="text-sm text-pilot-grey-700">
-                <span className="sr-only">Szerviz munkalap feltöltése</span>
-                <input
-                  ref={fileInput}
-                  type="file"
-                  accept="application/pdf,image/jpeg,image/png"
-                  aria-label="Szerviz munkalap feltöltése"
-                  disabled={busy !== null}
-                  onChange={(event) => void upload(event.target.files?.[0])}
-                />
-              </label>
+              <PilotFileInput
+                ref={fileInput}
+                accept={uploadAccept(["pdf", "jpeg", "png"])}
+                aria-label="Szerviz munkalap feltöltése"
+                className="text-sm"
+                disabled={busy !== null}
+                onChange={(event) => void upload(event.target.files?.[0])}
+              />
             </div>
           ) : null}
         </div>

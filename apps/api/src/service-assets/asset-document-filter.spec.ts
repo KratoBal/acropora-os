@@ -40,7 +40,16 @@ describe("assetDocumentWhere", () => {
     assert.deepEqual(assetDocumentWhere("with", undefined, internal), {
       documents: {
         some: {
-          type: { in: ["INVOICE", "WARRANTY", "MANUAL", "OTHER", "PHOTO"] },
+          type: {
+            in: [
+              "INVOICE",
+              "WARRANTY",
+              "MANUAL",
+              "OTHER",
+              "PHOTO",
+              "SERVICE_WORKSHEET",
+            ],
+          },
         },
       },
     });

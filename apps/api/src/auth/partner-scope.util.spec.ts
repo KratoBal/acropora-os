@@ -167,10 +167,19 @@ describe("scopeMaySeeDocumentType", () => {
     }
   });
 
-  it("a fajták listája pontosan ez az öt", () => {
+  it("a fajták listája pontosan ez a hat", () => {
     assert.deepEqual(
       [...ASSET_DOCUMENT_TYPES],
-      ["INVOICE", "WARRANTY", "MANUAL", "OTHER", "PHOTO"],
+      ["INVOICE", "WARRANTY", "MANUAL", "OTHER", "PHOTO", "SERVICE_WORKSHEET"],
+    );
+  });
+
+  /** A szervizben keletkezett külső munkalap belső irat (kártya e8d15fd8): a partner az eszköz lapján nem látja. */
+  it("a partner nem látja a szerviz munkalapot, a belsős igen", () => {
+    assert.equal(scopeMaySeeDocumentType("SERVICE_WORKSHEET", partner), false);
+    assert.equal(
+      scopeMaySeeDocumentType("SERVICE_WORKSHEET", { kind: "internal" }),
+      true,
     );
   });
 

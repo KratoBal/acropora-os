@@ -455,12 +455,7 @@ export function getAssetQr(id: string) {
  * veti össze - ha a szerveren egy hatodik fajta keletkezik, itt semmi nem szól.
  */
 export type AssetDocumentType =
-  | "INVOICE"
-  | "WARRANTY"
-  | "MANUAL"
-  | "OTHER"
-  | "PHOTO"
-  | "SERVICE_WORKSHEET";
+  "INVOICE" | "WARRANTY" | "MANUAL" | "OTHER" | "PHOTO" | "SERVICE_WORKSHEET";
 
 /**
  * Egy feltöltött dokumentum sora, ahogy a végpont visszaadja.
