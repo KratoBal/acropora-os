@@ -1224,6 +1224,7 @@ export {
   formatWorksheetVersionLabel,
   isWorksheetIssuedSheet,
   preferSignedSheet,
+  worksheetIssuedSheetLabel,
   WORKSHEET_DEPARTMENT_CODE_PATTERN,
   WORKSHEET_ISSUED_SHEET_TYPES,
   WORKSHEET_LIST_SORT_FIELDS,

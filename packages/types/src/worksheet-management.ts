@@ -958,6 +958,19 @@ export function preferSignedSheet<T extends { type: WorksheetDocumentType }>(
 }
 
 /**
+ * A KIADOTT LAP CÍMKÉJE A FÁJLOK KÖZÖTT (Balázs 2026-11-30 19:42 UTC, a munkalap-VAR-2026-019.pdf kétszer állt a Fényképei és fájljai
+ * blokkban; acrobot döntése): a végleges lap (`SIGNED_SHEET`) „Aláírt", az aláírás előtti lezáráskori (`GENERATED_SHEET`) „Aláírásra vár".
+ * A kettő soha nem áll egyszerre egy verzióhoz: ha van aláírt, a szerver a lezáráskorit nem listázza (tárolva marad). Más típusnak nincs címkéje.
+ */
+export function worksheetIssuedSheetLabel(
+  type: WorksheetDocumentType,
+): string | null {
+  if (type === "SIGNED_SHEET") return "Aláírt";
+  if (type === "GENERATED_SHEET") return "Aláírásra vár";
+  return null;
+}
+
+/**
  * A KIADOTT PDF ÚJRAGENERÁLÁSÁNAK VÁLASZA (kártya 47e07a53; acrobot 56321): `changed: false`, ha a tárolt példány már a mostani elrendezésű (azonos bájt), és ilyenkor archív példány sem keletkezik.
  */
 export interface WorksheetSheetRegeneration {

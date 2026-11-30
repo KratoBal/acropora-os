@@ -1,6 +1,9 @@
 "use client";
 
-import type { WorksheetDocumentSummary } from "@acropora/types";
+import {
+  worksheetIssuedSheetLabel,
+  type WorksheetDocumentSummary,
+} from "@acropora/types";
 import { useCallback, useEffect, useState } from "react";
 
 import { worksheetsApi } from "@/lib/api/worksheets";
@@ -42,16 +45,14 @@ import {
  * ami a szerveren nem letezik.
  */
 /**
- * A KIADOTT LAP FAJTÁJA A FELIRATA (picasso képernyő-leltára, 2026-11-25, f0b70dbd): a lezáráskori és az aláírás utáni végleges lap
- * ugyanazt a fájlnevet kapja (`worksheetSheetFileName`), és Balázs 09-21-i döntése szerint mindkettő megmarad. Felirat nélkül
- * két egyforma sornak látszottak, és nem lehetett tudni, melyik a hiteles.
+ * A KIADOTT LAP FAJTÁJA A FELIRATA (picasso képernyő-leltára, 2026-11-25, f0b70dbd; Balázs 2026-11-30 19:42 UTC, acrobot döntése): egy verzióhoz
+ * a szerver CSAK a végleges (aláírt) lapot listázza, ha van; az aláírás előtt a lezáráskori áll, „Aláírásra vár" felirattal. A felirat a közös
+ * csomagból jön (`worksheetIssuedSheetLabel`), a partner portállal egy forrásból.
  */
 export function issuedSheetLabel(
   item: WorksheetDocumentSummary,
 ): string | null {
-  if (item.type === "SIGNED_SHEET") return "Aláírt, végleges";
-  if (item.type === "GENERATED_SHEET") return "Lezáráskori";
-  return null;
+  return worksheetIssuedSheetLabel(item.type);
 }
 
 export function WorksheetDocuments({
