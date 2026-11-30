@@ -181,11 +181,11 @@ describe("a lépések futtatása valódi SQLite-on", () => {
       PRAGMA user_version = 4;
     `);
     await applyMigrations(adapter);
-    assert.equal(verzio(db), 5);
+    assert.equal(verzio(db), LATEST_VERSION);
     assert.ok(oszlopok(db).includes("depends_on_target"));
     // es a kovetkezo nyitas mar semmit nem csinal, hiba nelkul
     await applyMigrations(adapter);
-    assert.equal(verzio(db), 5);
+    assert.equal(verzio(db), LATEST_VERSION);
   });
 
   /**

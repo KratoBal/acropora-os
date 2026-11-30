@@ -1,6 +1,6 @@
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -28,12 +28,19 @@ import {
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { getServiceCapabilities } from "@/lib/auth/webshop-authorization";
 import { deviceConnectivity, useIsOnline } from "@/lib/offline/connectivity";
+import { offlineDatabase } from "@/lib/offline/database";
+import {
+  deleteOperationsDraft,
+  loadOperationsDraft,
+  saveOperationsDraft,
+} from "@/lib/offline/operations-draft-store";
 import {
   enqueueOperationsEntry,
   enqueuePhoto,
 } from "@/lib/offline/queue-store";
 import { confirmQueuedAndLeave } from "@/lib/offline/queued-confirmation";
 import { saveOrQueue } from "@/lib/offline/save-or-queue";
+import { entryDraftKey } from "@/lib/operations-log/entry-draft";
 import {
   buildOperationsEntry,
   emptyOperationsEntryForm,
@@ -170,6 +177,8 @@ export default function RecordOperationsEntryScreen() {
         return;
       }
       const { outcome, photoMessage } = result;
+      // a rögzítés fent van vagy a sorban várja a feltöltést: a piszkozatra nincs többé szükség ("rejected" és "lost" ágon marad)
+      if (outcome.type === "saved" || outcome.type === "queued") discardDraft();
       if (outcome.type === "saved") {
         // a rögzítés fent van; a képekről szóló mondat a következő képernyőn már nem látszana, ezért itt maradunk, ha volt mit mondani
         if (photoMessage) setNotice(`A rögzítés felment. ${photoMessage}`);
@@ -200,6 +209,85 @@ export default function RecordOperationsEntryScreen() {
       });
     },
   });
+
+  /**
+   * A FÉLBEHAGYOTT RÖGZÍTÉS PISZKOZATA (`entry-draft.ts`: miért kell). A képernyő megnyitásakor visszatölti a mentett űrlapot (ha van,
+   * és nem régebbi 24 óránál), minden változás után rövid késleltetéssel menti, a képernyő megszűnésekor (zárolás, kényszerű
+   * újra-belépés) a még el nem mentett utolsó változást is. A sikeres mentés, a sorba tétel és a „Mégse" törli.
+   * A HOROGNAK AZ ELSŐ KORAI VISSZATÉRÉS ELŐTT KELL ÁLLNIA: a `status` változásakor a képernyő `/login`-ra irányít, és a horog-
+   * sorrend nem borulhat.
+   */
+  const draftKey =
+    user && assetId && templateId
+      ? entryDraftKey(user.id, assetId, templateId)
+      : null;
+  const [draftLoaded, setDraftLoaded] = useState(false);
+  const unsavedDraft = useRef(false);
+  const latest = useRef({ draftKey, form });
+  useEffect(() => {
+    latest.current = { draftKey, form };
+  }, [draftKey, form]);
+
+  useEffect(() => {
+    if (!draftKey) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const draft = await loadOperationsDraft(
+          await offlineDatabase(),
+          draftKey,
+        );
+        if (cancelled) return;
+        if (draft) {
+          setForm(draft);
+          setNotice(
+            "Visszaállítottam a félbehagyott rögzítést: a beírt adatok és a kiválasztott képek megvannak.",
+          );
+        }
+      } catch {
+        // a piszkozat kényelem: egy elhasalt betöltés üres űrlapot ad, nem hibát
+      }
+      if (!cancelled) setDraftLoaded(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [draftKey]);
+
+  useEffect(() => {
+    if (!draftKey || !draftLoaded) return;
+    unsavedDraft.current = true;
+    const timer = setTimeout(() => {
+      void offlineDatabase()
+        .then((database) => saveOperationsDraft(database, draftKey, form))
+        .then((saved) => {
+          if (saved) unsavedDraft.current = false;
+        })
+        .catch(() => undefined);
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [draftKey, draftLoaded, form]);
+
+  // a képernyő megszűnésekor (zárolás) a még el nem mentett utolsó változás sem veszhet el
+  useEffect(
+    () => () => {
+      const { draftKey: key, form: last } = latest.current;
+      if (!key || !unsavedDraft.current) return;
+      void offlineDatabase()
+        .then((database) => saveOperationsDraft(database, key, last))
+        .catch(() => undefined);
+    },
+    [],
+  );
+
+  /** A piszkozat törlése: a rögzítés felment vagy sorba került, vagy a kolléga a „Mégse"-t nyomta. */
+  function discardDraft() {
+    unsavedDraft.current = false;
+    if (!draftKey) return;
+    void offlineDatabase()
+      .then((database) => deleteOperationsDraft(database, draftKey))
+      .catch(() => undefined);
+  }
 
   if (status !== "authenticated" || !user) return <Redirect href="/login" />;
   if (!capabilities?.operationsLogRecord) return <Redirect href="/" />;
@@ -239,7 +327,11 @@ export default function RecordOperationsEntryScreen() {
       >
         <View style={styles.navBar}>
           <Pressable
-            onPress={() => router.back()}
+            onPress={() => {
+              // a „Mégse" szándékos eldobás: a piszkozat nem tér vissza a következő megnyitáskor
+              discardDraft();
+              router.back();
+            }}
             disabled={mutation.isPending}
           >
             <Text style={styles.navCancel}>Mégse</Text>
