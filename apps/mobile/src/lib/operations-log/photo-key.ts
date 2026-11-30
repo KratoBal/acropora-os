@@ -24,6 +24,11 @@ function cyrb53(text: string, seed: number): number {
   return 4294967296 * (2097151 & h2) + (h1 >>> 0);
 }
 
+/** Ugyanaz a kulcs-képzés más előtaggal: a munkalap karbantartási képe is így kapja a szerver-kulcsát (593d8014, `wsph-`). */
+export function photoClientKey(prefix: string, rowId: string): string {
+  return `${prefix}-${cyrb53(rowId, 0).toString(16)}-${cyrb53(rowId, 1).toString(16)}`;
+}
+
 export function operationsPhotoClientKey(rowId: string): string {
-  return `opsph-${cyrb53(rowId, 0).toString(16)}-${cyrb53(rowId, 1).toString(16)}`;
+  return photoClientKey("opsph", rowId);
 }

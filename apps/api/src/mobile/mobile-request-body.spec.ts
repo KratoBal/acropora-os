@@ -205,6 +205,28 @@ const PAROK: readonly Par[] = [
     dtoMinimum: 1,
   },
   {
+    /** A karbantartás kezdése a telefonon (593d8014): a telefon ideje. */
+    mit: "karbantartás kezdése",
+    mobil: "../mobile/src/lib/api/worksheets.ts",
+    mobilNev: "StartWorksheetWorkInput",
+    dto: "src/worksheets/dto/worksheet.dto.ts",
+    dtoNev: "StartWorksheetWorkDto",
+    kontroll: ["at"],
+    mobilMinimum: 1,
+    dtoMinimum: 1,
+  },
+  {
+    /** A karbantartás befejezése (593d8014): a leírás, és a kezdés ideje, ha a kezdés a sorban még nem ért be. */
+    mit: "karbantartás befejezése",
+    mobil: "../mobile/src/lib/api/worksheets.ts",
+    mobilNev: "FinishWorksheetWorkInput",
+    dto: "src/worksheets/dto/worksheet.dto.ts",
+    dtoNev: "FinishWorksheetWorkDto",
+    kontroll: ["at", "startedAt", "description"],
+    mobilMinimum: 3,
+    dtoMinimum: 3,
+  },
+  {
     /**
      * A MUNKALAP ALAIRASA -- ES EZ A PAR EGY KET-PR-ES SZETVALASZTAS MIATT KELL.
      *
@@ -581,7 +603,8 @@ const PAROK: readonly Par[] = [
 // a kép feltöltése multipart (FormData), nem JSON-törzs, ide nem számít
 // 2026-11-30: 37 -> 38, bármely munkatárs napjának jelölése a telefonon, attendance.manage joggal
 // (t-20261130-jelenleti-iv-mobil), párral; a visszaállításnak (DELETE) nincs törzse
-const IRAS_HIVASOK_MA = 38;
+// 2026-11-30: 38 -> 40, a karbantartás kezdése és befejezése a telefonon (593d8014), mindkettő párral; a fázisos kép multipart
+const IRAS_HIVASOK_MA = 40;
 
 describe("a mobil kérés-törzsei a szerver DTO-ihoz mérve", () => {
   it(`ma pontosan ${IRAS_HIVASOK_MA} JSON-törzset küld a telefon`, () => {
