@@ -4,6 +4,7 @@ import {
   createAsset,
   updateAsset,
   uploadAssetDocuments,
+  uploadServiceWorksheet,
   type CreateAssetInput,
 } from "@/lib/api/assets";
 import {
@@ -259,17 +260,16 @@ async function kepetKuld(row: SyncQueueRow): Promise<{
         // harombol: az offline sor a HELYSZINEN keszult kepeket viszi fel,
         // amikor ujra van halozat. Amig az `OTHER` ment vele, a partner epp
         // azokat a fenykepeket nem latta, amikert a fajta letezik.
-        await uploadAssetDocuments(
-          row.entityId,
-          // a külső szerviz-munkalap a fajtájával és a lapjával megy (e8d15fd8); minden más kép fajtáját a szerver dönti el
-          payload.documentType === "SERVICE_WORKSHEET" && payload.serviceJobId
-            ? {
-                files,
-                type: "SERVICE_WORKSHEET",
-                serviceJobId: payload.serviceJobId,
-              }
-            : { files },
-        );
+        // a külső szerviz-munkalap a saját, nevesített útján megy, a lapjával (e8d15fd8); minden más kép fajtáját a szerver dönti el
+        if (
+          payload.documentType === "SERVICE_WORKSHEET" &&
+          payload.serviceJobId
+        )
+          await uploadServiceWorksheet(row.entityId, {
+            files,
+            serviceJobId: payload.serviceJobId,
+          });
+        else await uploadAssetDocuments(row.entityId, { files });
         break;
       case "worksheet-line":
         /**

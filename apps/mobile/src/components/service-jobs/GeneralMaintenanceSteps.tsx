@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { SectionTitle } from "@/components/SectionTitle";
 import { ApiError, ApiNetworkError } from "@/lib/api/client";
-import { uploadAssetDocuments } from "@/lib/api/assets";
+import { uploadServiceWorksheet } from "@/lib/api/assets";
 import { toPickedImages } from "@/lib/api/picked-image";
 import {
   recordMaintenanceStep,
@@ -150,9 +150,8 @@ export function GeneralMaintenanceSteps({
           connectivity: deviceConnectivity,
           files: [file],
           upload: async (egy) => {
-            const created = await uploadAssetDocuments(assetId, {
+            const created = await uploadServiceWorksheet(assetId, {
               files: egy,
-              type: "SERVICE_WORKSHEET",
               serviceJobId: id,
             });
             return { count: created.length };

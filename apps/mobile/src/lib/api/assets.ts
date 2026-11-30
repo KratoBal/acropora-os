@@ -542,19 +542,36 @@ export function setAssetDocumentCaption(
 
 export async function uploadAssetDocuments(
   id: string,
-  input: {
-    type?: AssetDocumentType;
-    files: readonly PickedFile[];
-    /** A karbantartási lap, amelyhez a külső szerviz-munkalap tartozik (`type: "SERVICE_WORKSHEET"`, e8d15fd8). */
-    serviceJobId?: string;
-  },
+  input: { type?: AssetDocumentType; files: readonly PickedFile[] },
 ): Promise<AssetDocumentSummary[]> {
-  const built = buildDocumentUpload({ type: input.type, files: input.files });
+  const built = buildDocumentUpload(input);
   if (!built.ok) throw new Error(built.reason);
-  if (input.serviceJobId) built.body.append("serviceJobId", input.serviceJobId);
 
   return apiRequest<AssetDocumentSummary[]>(
     `${BASE}/${encodeURIComponent(id)}/documents`,
+    { method: "POST", body: built.body },
+  );
+}
+
+/**
+ * A KÜLSŐ SZERVIZ-MUNKALAP FELTÖLTÉSE AZ ESZKÖZHÖZ (kártya e8d15fd8): `SERVICE_WORKSHEET` fajtával és a karbantartási lap azonosítójával.
+ *
+ * KÜLÖN FÜGGVÉNY, NEM AZ `uploadAssetDocuments` `type` MEZŐJE: ott a fajtát a szerver a fájl bájtjaiból dönti el, és ezt az
+ * `asset-upload-no-type.spec.ts` őrzi. A szerviz-munkalap fajtáját viszont a bájtok nem mondják meg (egy papírlap fényképe), tehát ez
+ * tudatos, nevesített kivétel, nem egy hívóhely tippje.
+ */
+export async function uploadServiceWorksheet(
+  assetId: string,
+  input: { files: readonly PickedFile[]; serviceJobId: string },
+): Promise<AssetDocumentSummary[]> {
+  const built = buildDocumentUpload({
+    type: "SERVICE_WORKSHEET",
+    files: input.files,
+  });
+  if (!built.ok) throw new Error(built.reason);
+  built.body.append("serviceJobId", input.serviceJobId);
+  return apiRequest<AssetDocumentSummary[]>(
+    `${BASE}/${encodeURIComponent(assetId)}/documents`,
     { method: "POST", body: built.body },
   );
 }
