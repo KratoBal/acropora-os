@@ -55,6 +55,9 @@ export interface ServiceDocumentSummary {
   fileName: string;
   contentType: string;
   sizeBytes: number;
+  /** A munkalap-kép karbantartási fázisa (`BEFORE`, `DURING`, `REPLACED_PARTS`, `AFTER`), és az eszköz, amelyről készült (593d8014). Más gazdánál és régi képnél nincs. */
+  phase?: string | null;
+  assetId?: string | null;
   createdAt: string;
 }
 

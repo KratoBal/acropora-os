@@ -9,6 +9,7 @@ import { useCallback, useEffect, useState } from "react";
 import { worksheetsApi } from "@/lib/api/worksheets";
 import { ServiceDocumentGallery } from "@/components/service/service-document-gallery";
 import { splitWorksheetDocuments } from "./worksheet-issued-sheet";
+import { attachmentPhaseGroups } from "./worksheet-photo-phases";
 import {
   PilotButton,
   PilotCard,
@@ -201,10 +202,20 @@ export function WorksheetDocuments({
           {error ? null : loading ? (
             <p className="text-sm text-dusk-500">A csatolmányok töltődnek…</p>
           ) : (
-            galeria(
-              attachments,
-              "Ehhez a munkalaphoz még nincs fénykép vagy fájl csatolva.",
-            )
+            // a karbantartási fotók fázis szerint (593d8014); fázis nélküli lapon egy csoport, cím nélkül, mint eddig
+            attachmentPhaseGroups(attachments).map((group) => (
+              <div key={group.title ?? "osszes"} className="mb-4 last:mb-0">
+                {group.title ? (
+                  <h3 className="mb-2 text-sm font-semibold text-pilot-grey-700">
+                    {group.title}
+                  </h3>
+                ) : null}
+                {galeria(
+                  group.items,
+                  "Ehhez a munkalaphoz még nincs fénykép vagy fájl csatolva.",
+                )}
+              </div>
+            ))
           )}
         </div>
       </PilotCard>

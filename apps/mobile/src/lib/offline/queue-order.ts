@@ -76,6 +76,12 @@ export interface PhotoPayload {
    * A kép a bejegyzés MEZŐJÉHEZ kötött, nem csak a bejegyzéshez: a szerver a kulcsot ellenőrzi (400, ha nem fénykép mező).
    */
   fieldKey?: string;
+  /**
+   * A MUNKALAP KARBANTARTÁSI KÉPÉNÉL: a fázis és a választott eszköz (kártya 593d8014). Más gazdánál nincs; a küldés ezekkel együtt a sor
+   * azonosítójából képzett szerver-kulcsot is viszi (`maintenancePhotoClientKey`), így az újraküldött kép nem lesz második sor.
+   */
+  phase?: string;
+  assetId?: string;
 }
 
 /**

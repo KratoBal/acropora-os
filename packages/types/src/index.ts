@@ -1244,7 +1244,9 @@ export {
   WORKSHEET_ISSUED_SHEET_TYPES,
   WORKSHEET_LIST_SORT_FIELDS,
   WORKSHEET_PARTNER_CODE_PATTERN,
+  WORKSHEET_PHOTO_PHASES,
   WORKSHEET_SEQUENCE_MIN_DIGITS,
+  worksheetPhotoPhaseLabel,
 } from "./worksheet-management.js";
 export type {
   AmendWorksheetInput,
@@ -1292,6 +1294,7 @@ export type {
   WorksheetSheetRegeneration,
   WorksheetDocumentSummary,
   WorksheetDocumentType,
+  WorksheetPhotoPhase,
 } from "./worksheet-management.js";
 
 export {

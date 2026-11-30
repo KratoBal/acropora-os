@@ -6,6 +6,11 @@ import {
 import { offlineDatabase } from "./database";
 import { readPhotoPayload, type PhotoPayload } from "./queue-order";
 import {
+  summarizeQueuedMaintenance,
+  type QueuedWorksheetStep,
+  type WorksheetPhotoPhase,
+} from "../worksheets/maintenance-steps";
+import {
   isSyncEntityType,
   type SyncQueueRow,
   type SyncState,
@@ -225,6 +230,61 @@ export async function enqueueAssetUpdate(input: {
       return {
         ok: false,
         error: "az előző módosítás közben elindult a feltöltés",
+      };
+    return { ok: true, operationId: input.id };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+/**
+ * A KARBANTARTÁS KEZDÉSE VAGY BEFEJEZÉSE A SORBA (kártya 593d8014; acrobot 63878: a Befejezés térerő nélkül is lezárható).
+ *
+ * `update` sor a MÁR LÉTEZŐ munkalapon: senkire nem vár, és senkit nem várakoztat (`nextBatch`). A sorrend a kezdés és a befejezés között
+ * nem garantált, és nem is kell: a befejezés a kezdés idejét is viszi, a szerver abból pótolja a hiányzó kezdést.
+ *
+ * LAPONKÉNT ÉS LÉPÉSENKÉNT EGY SOR (`worksheetStepOperationId`). Ha a lépés még nem indult el, az újabb megnyomás a TÖRZSET cseréli (a
+ * befejezés leírását a szerelő javíthatta); ha közben elindult, hibát adunk, ugyanazért, amiért az eszköz-módosításnál.
+ */
+export async function enqueueWorksheetStep(input: {
+  id: string;
+  worksheetId: string;
+  payload: QueuedWorksheetStep;
+  createdAt: string;
+}): Promise<EnqueueResult> {
+  try {
+    const db = await offlineDatabase();
+    const letezo = await db.getFirstAsync<{ state: string }>(
+      `SELECT state FROM sync_queue WHERE id = ?`,
+      [input.id],
+    );
+    if (!letezo) {
+      await db.runAsync(
+        `INSERT INTO sync_queue
+           (id, operation, entity_type, entity_id, payload_json, created_at, attempt_count, last_error, state)
+         VALUES (?, 'update', 'worksheet', ?, ?, ?, 0, NULL, 'pending')`,
+        [
+          input.id,
+          input.worksheetId,
+          JSON.stringify(input.payload),
+          input.createdAt,
+        ],
+      );
+      return { ok: true, operationId: input.id };
+    }
+    const result = await db.runAsync(
+      `UPDATE sync_queue
+          SET payload_json = ?, created_at = ?, state = 'pending', attempt_count = 0, last_error = NULL
+        WHERE id = ? AND state IN ('pending', 'failed')`,
+      [JSON.stringify(input.payload), input.createdAt, input.id],
+    );
+    if (result.changes === 0)
+      return {
+        ok: false,
+        error: `az előző lépés állapota most: ${letezo.state}`,
       };
     return { ok: true, operationId: input.id };
   } catch (error) {
@@ -795,6 +855,29 @@ export async function queueCounts(): Promise<{
     recordings: szam(varakozo, "create"),
     photos: szam(varakozo, "upload-photo"),
   };
+}
+
+/**
+ * A LAP KARBANTARTÁSÁBÓL MI VÁR MÉG A TELEFONON (593d8014): fázisonként a sorban álló képek, és a sorban álló kezdés vagy befejezés. A
+ * képernyő ebből tudja, hogy a sorba tett Előtte kép után a Kezdés gomb mehet, és hogy a lap a telefonon már elkezdettnek számít. Az
+ * eldobott sorok kimaradnak, ugyanazért, amiért a tételeknél.
+ */
+export async function queuedMaintenanceState(worksheetId: string): Promise<{
+  photos: Partial<Record<WorksheetPhotoPhase, number>>;
+  start: QueuedWorksheetStep | null;
+  finish: QueuedWorksheetStep | null;
+}> {
+  const db = await offlineDatabase();
+  const rows = await db.getAllAsync<{
+    operation: string;
+    payload_json: string;
+  }>(
+    `SELECT operation, payload_json FROM sync_queue
+      WHERE entity_type = 'worksheet' AND entity_id = ? AND state <> 'discarded'
+        AND operation IN ('upload-photo', 'update')`,
+    [worksheetId],
+  );
+  return summarizeQueuedMaintenance(rows);
 }
 
 /**
