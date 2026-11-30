@@ -44,6 +44,21 @@ import type { ServiceDocumentSummary } from "../documents/document-view";
  */
 export const ISSUED_SHEET_TYPE = "GENERATED_SHEET";
 
+/**
+ * A VÉGLEGES (ALÁÍRT) LAP IS A RENDSZER KIADVÁNYA (Balázs 2026-11-30 19:42 UTC, acrobot döntése): a szerver egy verzióhoz CSAK az aláírtat
+ * listázza, ha van; ha a telefon csak a lezáráskorit ismerné ki kiadottnak, az aláírt lap a CSATOLMÁNYOK közé csúszna (ahogy eddig is, csak
+ * hogy mostantól a lezáráskori már nincs mellette). A két érték a webes oldal `isWorksheetIssuedSheet` halmaza, külön telepítésű alkalmazásban
+ * másolva, és a spec a mondatát méri.
+ */
+export const SIGNED_SHEET_TYPE = "SIGNED_SHEET";
+const ISSUED_SHEET_TYPES: readonly string[] = [
+  ISSUED_SHEET_TYPE,
+  SIGNED_SHEET_TYPE,
+];
+/** A `type` a szervertől opcionális a telefon típusában: hiányzó érték nem kiadott lap. */
+const isIssued = (type: string | undefined): boolean =>
+  type !== undefined && ISSUED_SHEET_TYPES.includes(type);
+
 export interface IssuedSheetSplit {
   /** A rendszer által kiadott lapok, LEGFRISSEBB ELŐL. */
   issued: ServiceDocumentSummary[];
@@ -54,12 +69,12 @@ export interface IssuedSheetSplit {
 export function splitIssuedSheet(
   items: readonly ServiceDocumentSummary[],
 ): IssuedSheetSplit {
-  const issued = items.filter((item) => item.type === ISSUED_SHEET_TYPE);
+  const issued = items.filter((item) => isIssued(item.type));
   return {
     // A RENDEZES MASOLATON MEGY (`filter` mar uj tombot ad): a hivo listaja
     // valtozatlan marad, tehat a csatolmanyok sorrendje nem mozdul el.
     issued: issued.sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
-    attachments: items.filter((item) => item.type !== ISSUED_SHEET_TYPE),
+    attachments: items.filter((item) => !isIssued(item.type)),
   };
 }
 
@@ -76,5 +91,12 @@ export function splitIssuedSheet(
  * már kimondta.
  */
 export function describeIssuedSheet(doc: ServiceDocumentSummary): string {
-  return `${doc.fileName} -- a webes felületen nyitható meg.`;
+  // a fajta felirata (Balázs 2026-11-30 19:42 UTC): az aláírt lap „Aláírt", az aláírás előtti lezáráskori „Aláírásra vár"
+  const label =
+    doc.type === SIGNED_SHEET_TYPE
+      ? "Aláírt: "
+      : doc.type === ISSUED_SHEET_TYPE
+        ? "Aláírásra vár: "
+        : "";
+  return `${label}${doc.fileName} -- a webes felületen nyitható meg.`;
 }

@@ -11,10 +11,14 @@ import {
   type WorksheetSheetInput,
 } from "./worksheet-sheet-content.js";
 import {
+  hideSupersededIssuedSheets,
   requireClosedSheetLabel,
+  signedSheetFileName,
   worksheetSheetDocument,
   worksheetSheetFileName,
 } from "./worksheet-sheet-document.js";
+import { WorksheetsService } from "./worksheets.service.js";
+import type { WorksheetsRepository } from "./worksheets.repository.js";
 import {
   entryAuthorName,
   sheetAssigneeNames,
@@ -531,5 +535,126 @@ describe("a Dolgozott rajta nevek es a naplo szerzoi a rogzitett nevek", () => {
       "Élő Sándor",
     );
     assert.equal(entryAuthorName({ authorName: null, author: null }), null);
+  });
+});
+
+/*
+  A KÉT KIADOTT LAP KÖZÜL CSAK A VÉGLEGES LÁTSZIK (Balázs 2026-11-30 19:42 UTC: a munkalap-VAR-2026-019.pdf kétszer állt a Fényképei és
+  fájljai blokkban, több munkalapnál is; acrobot döntése). MI PIROSIT: ha az aláírt mellett a lezáráskori is listázódik (a hiba maga); ha
+  a rejtés nem verziónként áll (egy régebbi verzió aláírt lapja elrejti az újabb verzió lezáráskori lapját, vagy fordítva); ha a feltöltött
+  fájl vagy az archív példány is elrejtődik; ha az aláírás előtti lezáráskori lap eltűnik; ha a verzió azonosítója kiszivárog a válaszba;
+  ha az aláírt lap neve nem kap `-alairt` utótagot, vagy kettőt kap.
+*/
+describe("az aláírt lap fájlneve", () => {
+  it("`-alairt` utótagot kap a `.pdf` elé, és másodikat nem", () => {
+    assert.equal(
+      signedSheetFileName("munkalap-VAR-2026-019.pdf"),
+      "munkalap-VAR-2026-019-alairt.pdf",
+    );
+    assert.equal(
+      signedSheetFileName("munkalap-VAR-2026-019-alairt.pdf"),
+      "munkalap-VAR-2026-019-alairt.pdf",
+    );
+    assert.equal(
+      signedSheetFileName(worksheetSheetFileName(null)),
+      "munkalap-piszkozat-alairt.pdf",
+    );
+  });
+});
+
+describe("a fájlok között csak a végleges lap látszik", () => {
+  const doc = (
+    id: string,
+    type: string,
+    worksheetVersionId: string | null,
+  ) => ({ id, type, worksheetVersionId, fileName: `${id}.pdf` });
+  const ids = (items: readonly { id: string }[]) => items.map((i) => i.id);
+
+  it("az aláírt lap mellett a lezáráskori nem listázódik; nélküle igen", () => {
+    const both = [
+      doc("g1", "GENERATED_SHEET", "v1"),
+      doc("s1", "SIGNED_SHEET", "v1"),
+    ];
+    assert.deepEqual(ids(hideSupersededIssuedSheets(both)), ["s1"]);
+    // ISMERT POZITÍV KONTROLL: aláírás előtt a lezáráskori lap látszik
+    assert.deepEqual(
+      ids(hideSupersededIssuedSheets([doc("g1", "GENERATED_SHEET", "v1")])),
+      ["g1"],
+    );
+  });
+
+  it("verziónként áll: egy másik verzió lapja nem rejt, nem rejtődik", () => {
+    const items = [
+      doc("g1", "GENERATED_SHEET", "v1"),
+      doc("s1", "SIGNED_SHEET", "v1"),
+      doc("g2", "GENERATED_SHEET", "v2"),
+    ];
+    // az első verzió aláírt, a második még nem: a második lezáráskori lapja marad
+    assert.deepEqual(ids(hideSupersededIssuedSheets(items)), ["s1", "g2"]);
+  });
+
+  it("a feltöltött fájl, az archív példány és a verzió nélküli sor érintetlen, a sorrend marad", () => {
+    const items = [
+      doc("photo", "PHOTO", null),
+      doc("g1", "GENERATED_SHEET", "v1"),
+      doc("archive", "OTHER", null),
+      doc("s1", "SIGNED_SHEET", "v1"),
+      doc("loose", "GENERATED_SHEET", null),
+    ];
+    assert.deepEqual(ids(hideSupersededIssuedSheets(items)), [
+      "photo",
+      "archive",
+      "s1",
+      "loose",
+    ]);
+    // a bemenetet nem módosítja
+    assert.equal(items.length, 5);
+  });
+});
+
+describe("a munkalap fájllistája (szolgáltatás)", () => {
+  const stored = [
+    {
+      id: "g1",
+      worksheetVersionId: "v1",
+      type: "GENERATED_SHEET",
+      fileName: "munkalap-VAR-2026-019.pdf",
+      contentType: "application/pdf",
+      sizeBytes: 10,
+      sha256: "a",
+      caption: null,
+      createdAt: new Date("2026-11-20T10:00:00Z"),
+    },
+    {
+      id: "s1",
+      worksheetVersionId: "v1",
+      type: "SIGNED_SHEET",
+      fileName: "munkalap-VAR-2026-019-alairt.pdf",
+      contentType: "application/pdf",
+      sizeBytes: 11,
+      sha256: "b",
+      caption: null,
+      createdAt: new Date("2026-11-21T10:00:00Z"),
+    },
+  ];
+  const service = () =>
+    new WorksheetsService({
+      detail: async () => ({ id: "ws-1" }),
+      documents: async () => stored,
+    } as unknown as WorksheetsRepository);
+
+  it("belsős és partner kérőnek is csak az aláírt lap jön, a verzió azonosítója nélkül", async () => {
+    for (const scope of [
+      { kind: "internal" },
+      { kind: "customer", customerId: "customer-1" },
+    ] as const) {
+      const out = await service().documents("ws-1", scope);
+      assert.deepEqual(
+        out.items.map((item) => item.id),
+        ["s1"],
+        scope.kind,
+      );
+      assert.ok(!("worksheetVersionId" in out.items[0]!), scope.kind);
+    }
   });
 });

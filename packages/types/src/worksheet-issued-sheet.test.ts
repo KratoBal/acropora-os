@@ -4,6 +4,7 @@ import {
   isWorksheetIssuedSheet,
   preferSignedSheet,
   WORKSHEET_ISSUED_SHEET_TYPES,
+  worksheetIssuedSheetLabel,
 } from "./worksheet-management.js";
 
 /**
@@ -76,5 +77,18 @@ describe("melyik lap megy a vevo fele", () => {
       ]),
       undefined,
     );
+  });
+});
+
+/*
+  A KIADOTT LAP CÍMKÉJE A FÁJLOK KÖZÖTT (Balázs 2026-11-30 19:42 UTC, acrobot). MI PIROSIT: ha az aláírt lap nem „Aláírt"; ha az aláírás előtti
+  lezáráskori nem „Aláírásra vár"; ha a feltöltött fájl vagy a fénykép is kap címkét (egy címke egy kiadott lapot jelent).
+*/
+describe("worksheetIssuedSheetLabel", () => {
+  it("az aláírt Aláírt, a lezáráskori Aláírásra vár, a többinek nincs", () => {
+    assert.equal(worksheetIssuedSheetLabel("SIGNED_SHEET"), "Aláírt");
+    assert.equal(worksheetIssuedSheetLabel("GENERATED_SHEET"), "Aláírásra vár");
+    assert.equal(worksheetIssuedSheetLabel("PHOTO"), null);
+    assert.equal(worksheetIssuedSheetLabel("OTHER"), null);
   });
 });
