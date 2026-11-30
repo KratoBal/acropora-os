@@ -310,7 +310,7 @@ export function UnitsOfMeasurePage() {
                   <span className="font-semibold text-dusk-900">
                     {unit.code}
                   </span>
-                  <span className="text-sm text-dusk-600">{unit.name}</span>
+                  <span className="text-sm text-dusk-700">{unit.name}</span>
                   {unit.isActive ? null : (
                     <Badge variant="neutral">Kivezetve</Badge>
                   )}

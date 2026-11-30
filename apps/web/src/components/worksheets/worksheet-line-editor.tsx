@@ -394,7 +394,7 @@ export function WorksheetLineEditor({
   return (
     <PilotCard className="space-y-3 p-4">
       <div className="flex items-center justify-between">
-        <h2 className="text-sm font-semibold text-dusk-800">Tételek</h2>
+        <h2 className="text-sm font-semibold text-dusk-900">Tételek</h2>
         <PilotButton
           type="button"
           variant="secondary"

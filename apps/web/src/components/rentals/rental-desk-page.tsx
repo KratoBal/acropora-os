@@ -64,7 +64,7 @@ function FieldLabel({
           <span className="sr-only"> (kötelező)</span>
         </>
       ) : (
-        <span className="ml-1.5 text-xs font-normal text-dusk-400">
+        <span className="ml-1.5 text-xs font-normal text-dusk-500">
           (nem kötelező)
         </span>
       )}
@@ -403,7 +403,7 @@ export function RentalDeskPage({
                     <p className="font-medium text-dusk-900">
                       {customer.displayName} ({customer.customerNumber})
                     </p>
-                    <p className="text-dusk-600">
+                    <p className="text-dusk-700">
                       {[customer.phone, customer.email, customer.address]
                         .filter(Boolean)
                         .join(" · ")}
@@ -447,7 +447,7 @@ export function RentalDeskPage({
                   </div>
                   {matches.length > 0 ? (
                     <div className="space-y-2 rounded-lg border border-dusk-200 p-3">
-                      <p className="text-sm font-medium text-dusk-800">
+                      <p className="text-sm font-medium text-dusk-900">
                         Már szerepel a vevőtörzsben?
                       </p>
                       <ul className="space-y-2">

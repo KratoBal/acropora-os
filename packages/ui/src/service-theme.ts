@@ -77,7 +77,7 @@ export const sv = {
   search:
     "flex min-w-[170px] flex-1 items-center gap-2 rounded-[9px] border border-line bg-paper px-[11px] sm:max-w-[330px]",
   searchInput:
-    "h-[38px] w-full min-w-0 border-0 bg-transparent text-xs text-ink outline-none placeholder:text-dusk-400",
+    "h-[38px] w-full min-w-0 border-0 bg-transparent text-xs text-ink outline-none placeholder:text-dusk-500",
   /** A toolbar jobb oldalan allo valasztok. */
   select:
     "h-[38px] rounded-[9px] border border-line bg-white px-2.5 text-xs text-ink",

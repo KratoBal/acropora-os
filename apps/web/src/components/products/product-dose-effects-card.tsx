@@ -333,7 +333,7 @@ export function ProductDoseEffectsCard({
 
       {canManage && !draft && suggestion && suggestion.rows.length > 0 ? (
         <div className="space-y-1 rounded-lg bg-dusk-50 p-3 text-sm">
-          <p className="font-medium text-dusk-800">
+          <p className="font-medium text-dusk-900">
             A JEV szerint a termék ezeket is mozgatja
             {suggestion.jev.status === "UNVERIFIED"
               ? " (csak saját adat alapján)"

@@ -250,8 +250,8 @@ export function RentalEquipmentPage() {
                     <div
                       className={
                         item.isActive
-                          ? "space-y-1 text-sm text-dusk-800"
-                          : "space-y-1 text-sm text-dusk-400"
+                          ? "space-y-1 text-sm text-dusk-900"
+                          : "space-y-1 text-sm text-dusk-500"
                       }
                     >
                       <p

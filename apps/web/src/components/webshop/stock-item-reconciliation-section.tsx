@@ -141,10 +141,10 @@ export function StockItemReconciliationSection() {
                     <td className="px-5 py-3 font-mono text-xs text-dusk-700">
                       {row.sku}
                     </td>
-                    <td className="px-4 py-3 text-sm text-dusk-600">
+                    <td className="px-4 py-3 text-sm text-dusk-700">
                       {row.warehouseCode}
                     </td>
-                    <td className="px-4 py-3 text-right text-sm text-dusk-600">
+                    <td className="px-4 py-3 text-right text-sm text-dusk-700">
                       {row.localOnHand ?? "nincs sor"}
                     </td>
                     {/*
@@ -153,15 +153,15 @@ export function StockItemReconciliationSection() {
                       és azt ki kell írni, mert egy üres cella tévedésből
                       egyezésnek látszik.
                     */}
-                    <td className="px-4 py-3 text-right text-sm text-dusk-600">
+                    <td className="px-4 py-3 text-right text-sm text-dusk-700">
                       {row.ledgerProvable
                         ? (row.ledgerExpectedOnHand ?? "-")
                         : "nem bizonyítható"}
                     </td>
-                    <td className="px-4 py-3 text-right text-sm text-dusk-600">
+                    <td className="px-4 py-3 text-right text-sm text-dusk-700">
                       {row.unasOnHand ?? "nincs kapcsolat"}
                     </td>
-                    <td className="px-4 py-3 text-xs text-dusk-600">
+                    <td className="px-4 py-3 text-xs text-dusk-700">
                       {row.status}
                     </td>
                   </tr>

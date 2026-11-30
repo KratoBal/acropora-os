@@ -47,7 +47,7 @@ export function ArticleRevisionDiffView({
 }) {
   if (diff.identical)
     return (
-      <p className="text-sm text-dusk-600">
+      <p className="text-sm text-dusk-700">
         A két változat szövege és mezői azonosak.
       </p>
     );
@@ -57,7 +57,7 @@ export function ArticleRevisionDiffView({
         <dl className="space-y-1">
           {diff.fields.map((f) => (
             <div key={f.field}>
-              <dt className="font-medium text-dusk-800">
+              <dt className="font-medium text-dusk-900">
                 {FIELD_LABELS[f.field]}
               </dt>
               <dd>
@@ -183,10 +183,10 @@ export function ArticleRevisions({
   if (!revisions.length) return null;
   return (
     <section className="space-y-2">
-      <h2 className="text-sm font-semibold text-dusk-800">
+      <h2 className="text-sm font-semibold text-dusk-900">
         Jóváhagyott változatok
       </h2>
-      <ul className="space-y-1 text-sm text-dusk-600">
+      <ul className="space-y-1 text-sm text-dusk-700">
         {revisions.map((revision, index) => {
           const older = revisions[index + 1];
           return (
@@ -231,7 +231,7 @@ export function ArticleRevisions({
       ) : null}
       {diff ? (
         <div className="space-y-2 rounded-lg border border-pilot-grey-200 bg-white p-3">
-          <p className="text-xs text-dusk-600">
+          <p className="text-xs text-dusk-700">
             Mi változott {sideLabel(diff.from)} és {sideLabel(diff.to)} között.
             {diff.to.kind === "current" && dirty
               ? " A még nem mentett módosítások nincsenek benne."

@@ -58,7 +58,7 @@ function SlotLine({
       ) : (
         <span className="font-medium text-dusk-900">{slot.label}</span>
       )}
-      <span className="text-dusk-600">
+      <span className="text-dusk-700">
         {CHANNEL_LABELS[slot.channel]} · {shortDayLabel(slot.plannedOn)} ·{" "}
         <span
           className={slot.daysLeft < 0 && !slot.done ? "text-rose-700" : ""}
@@ -118,7 +118,7 @@ export function ContentCalendarGapsPanel({
     <Card className="space-y-3 p-4" data-testid="calendar-gaps">
       <h2 className="text-base font-semibold text-dusk-900">{title}</h2>
       {missing.length === 0 ? (
-        <p className="text-sm text-dusk-600">
+        <p className="text-sm text-dusk-700">
           {gaps.events.length === 0
             ? "Nincs olyan esemény, amihez a sablon tartalmat kér."
             : "Minden esemény tartalma kész."}

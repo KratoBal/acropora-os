@@ -200,7 +200,7 @@ export function RentalContractPage() {
           </h2>
         </CardHeader>
         <CardContent className="space-y-4">
-          <p className="text-sm text-dusk-600">
+          <p className="text-sm text-dusk-700">
             A „## ” kezdetű sor fejléc, az üres sor új bekezdés, a [[alairas]]
             sor a két aláírásvonal.
           </p>
@@ -214,7 +214,7 @@ export function RentalContractPage() {
               onChange={(event) => setTemplate(event.target.value)}
             />
             <div className="space-y-2">
-              <p className="text-sm font-medium text-dusk-800">
+              <p className="text-sm font-medium text-dusk-900">
                 Előnézet (a mezők helyén a nevük)
               </p>
               <div className="xl:max-h-[38rem] xl:overflow-y-auto">
@@ -245,13 +245,13 @@ export function RentalContractPage() {
             </Button>
           </div>
           <div className="space-y-1">
-            <p className="text-sm font-medium text-dusk-800">
+            <p className="text-sm font-medium text-dusk-900">
               Választható mezők
             </p>
-            <ul className="grid grid-cols-1 gap-1 text-sm text-dusk-600 sm:grid-cols-2">
+            <ul className="grid grid-cols-1 gap-1 text-sm text-dusk-700 sm:grid-cols-2">
               {Object.entries(RENTAL_CONTRACT_VARIABLES).map(([key, label]) => (
                 <li key={key}>
-                  <code className="text-dusk-800">{`{{${key}}}`}</code>: {label}
+                  <code className="text-dusk-900">{`{{${key}}}`}</code>: {label}
                 </li>
               ))}
             </ul>

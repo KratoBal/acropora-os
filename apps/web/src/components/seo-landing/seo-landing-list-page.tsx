@@ -51,7 +51,7 @@ export const SEO_LANDING_COLUMNS: PilotTableColumn<SeoLandingPage>[] = [
     header: "Cím a webshopban",
     width: "240px",
     cell: (page) => (
-      <span className="break-all text-dusk-600">/hu/valogatas/{page.slug}</span>
+      <span className="break-all text-dusk-700">/hu/valogatas/{page.slug}</span>
     ),
   },
   {

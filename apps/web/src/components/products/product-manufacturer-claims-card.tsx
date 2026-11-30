@@ -336,7 +336,7 @@ export function ProductManufacturerClaimsCard({
                 </PilotBadge>
               </span>
             </div>
-            <p className="text-dusk-800">
+            <p className="text-dusk-900">
               „{claim.claimText}”
               {claim.output.attribution ? (
                 <span className="text-dusk-500">

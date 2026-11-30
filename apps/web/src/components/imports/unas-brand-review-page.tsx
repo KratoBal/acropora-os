@@ -735,7 +735,7 @@ function ConfirmDialog({
               ? "Import alkalmazása"
               : `${count} kijelölt sor módosítása`}
         </h2>
-        <p className="mt-2 text-sm text-dusk-600">
+        <p className="mt-2 text-sm text-dusk-700">
           {kind === "apply"
             ? "Ez adatbázisba ír. Hálózati bizonytalanságnál ellenőrizd a riportot újrapróbálás előtt."
             : kind.startsWith("bulk")

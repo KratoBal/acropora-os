@@ -148,7 +148,7 @@ export function RentalReturnPanel({
             </div>
           ) : null}
           {s.latePeriods > 0 && preview.replacementAfterDays === null ? (
-            <p className="text-dusk-600">
+            <p className="text-dusk-700">
               Hány nap késés után jár a pótlási érték: a bérléskor nem volt
               megadva.
             </p>

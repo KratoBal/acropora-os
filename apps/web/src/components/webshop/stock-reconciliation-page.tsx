@@ -120,13 +120,13 @@ export function StockReconciliationPage() {
                       <td className="px-5 py-3 font-mono text-xs text-dusk-700">
                         {mismatch.sku}
                       </td>
-                      <td className="px-4 py-3 text-sm text-dusk-600">
+                      <td className="px-4 py-3 text-sm text-dusk-700">
                         {mismatch.productName}
                       </td>
-                      <td className="px-4 py-3 text-right text-sm text-dusk-600">
+                      <td className="px-4 py-3 text-right text-sm text-dusk-700">
                         {mismatch.localOnHand}
                       </td>
-                      <td className="px-4 py-3 text-right text-sm text-dusk-600">
+                      <td className="px-4 py-3 text-right text-sm text-dusk-700">
                         {mismatch.unasReportedStock}
                       </td>
                       <td className="px-4 py-3 text-right text-sm font-semibold text-rose-600">

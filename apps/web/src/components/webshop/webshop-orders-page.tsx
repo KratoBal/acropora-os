@@ -294,14 +294,14 @@ export function WebshopOrdersPage() {
                       >
                         <td className="px-5 py-3 text-sm font-medium text-dusk-900">
                           {order.orderNumber}
-                          <p className="mt-0.5 text-xs font-normal text-dusk-400">
+                          <p className="mt-0.5 text-xs font-normal text-dusk-500">
                             {order.lineCount} tétel
                           </p>
                         </td>
-                        <td className="whitespace-nowrap px-4 py-3 text-sm text-dusk-600">
+                        <td className="whitespace-nowrap px-4 py-3 text-sm text-dusk-700">
                           {formatOrderDate(order)}
                         </td>
-                        <td className="px-4 py-3 text-sm text-dusk-600">
+                        <td className="px-4 py-3 text-sm text-dusk-700">
                           {order.buyerName ?? "Ismeretlen vevő"}
                           <span
                             className="ml-2 inline-flex gap-1 text-xs"

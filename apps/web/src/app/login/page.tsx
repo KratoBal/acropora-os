@@ -77,7 +77,7 @@ export default function LoginPage() {
           {isProduction ? (
             <>
               <div className="mb-6 text-center">
-                <h1 className="text-2xl font-bold tracking-tight text-dusk-950">
+                <h1 className="text-2xl font-bold tracking-tight text-dusk-900">
                   Bejelentkezés
                 </h1>
                 <p className="mt-2 text-sm leading-6 text-dusk-500">
@@ -130,7 +130,7 @@ export default function LoginPage() {
             <>
               <div className="mb-6 text-center">
                 <Badge variant="warning">Development mód</Badge>
-                <h1 className="mt-4 text-2xl font-bold tracking-tight text-dusk-950">
+                <h1 className="mt-4 text-2xl font-bold tracking-tight text-dusk-900">
                   Bejelentkezés
                 </h1>
                 <p className="mt-2 text-sm leading-6 text-dusk-500">

@@ -37,17 +37,17 @@ export function StatCard({
           </span>
         ) : null}
       </div>
-      <p className="mt-3 text-2xl font-bold tracking-tight text-dusk-950">
+      <p className="mt-3 text-2xl font-bold tracking-tight text-dusk-900">
         {value}
       </p>
       {change ? (
-        <p className="mt-2 text-xs text-dusk-400">
+        <p className="mt-2 text-xs text-dusk-500">
           <span
             className={cn(
               "font-semibold",
               trend === "up" && "text-emerald-600",
               trend === "down" && "text-rose-600",
-              trend === "neutral" && "text-dusk-600",
+              trend === "neutral" && "text-dusk-700",
             )}
           >
             {change}

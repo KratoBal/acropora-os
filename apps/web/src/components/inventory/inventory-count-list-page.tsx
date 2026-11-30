@@ -102,7 +102,7 @@ export const countColumns = (
     header: "Raktár",
     width: "150px",
     cell: (count) => (
-      <span className="text-dusk-600">{count.warehouseName}</span>
+      <span className="text-dusk-700">{count.warehouseName}</span>
     ),
   },
   {
@@ -110,7 +110,7 @@ export const countColumns = (
     header: "Indította",
     width: "150px",
     cell: (count) => (
-      <span className="text-dusk-600">{count.startedByName ?? "—"}</span>
+      <span className="text-dusk-700">{count.startedByName ?? "—"}</span>
     ),
   },
   {
@@ -120,7 +120,7 @@ export const countColumns = (
     width: "170px",
     nowrap: true,
     cell: (count) => (
-      <span className="text-dusk-600">
+      <span className="text-dusk-700">
         {new Date(count.createdAt).toLocaleString("hu-HU")}
       </span>
     ),
@@ -131,7 +131,7 @@ export const countColumns = (
     header: "Tételek",
     width: "90px",
     cell: (count) => (
-      <span className="text-dusk-600">
+      <span className="text-dusk-700">
         {count.lineCount.toLocaleString("hu-HU")}
       </span>
     ),
