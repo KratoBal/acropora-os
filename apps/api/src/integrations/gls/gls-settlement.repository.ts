@@ -258,14 +258,6 @@ export class GlsSettlementRepository {
       where: {
         direction: "OUTBOUND",
         invoiceNumber: { in: [...new Set(numbers)] },
-        status: "ISSUED",
-        documentType: { in: [...LIVE_DOCUMENT_TYPES] },
-        correctionInvoices: {
-          none: {
-            documentType: "STORNO",
-            status: { in: ["ISSUED", "ISSUING"] },
-          },
-        },
       },
       select: { invoiceNumber: true },
     });
