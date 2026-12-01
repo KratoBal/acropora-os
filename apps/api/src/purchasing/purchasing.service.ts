@@ -31,7 +31,12 @@ import {
   type CreatePurchaseInvoiceLine,
 } from "./purchase-invoice.repository.js";
 import { PurchaseProductSearchService } from "./purchase-product-search.service.js";
-import { navLineSource, navSourceLines } from "./nav-line-source.js";
+import { localProductVatRate } from "./local-product-vat.js";
+import {
+  navLineSource,
+  navLineVatRate,
+  navSourceLines,
+} from "./nav-line-source.js";
 import { ProjectRepository } from "./project.repository.js";
 import { SupplierLineSuggestionService } from "./line-suggestions/supplier-line-suggestion.service.js";
 import { SupplierCodeLearningRepository } from "./supplier-code-learning.repository.js";
@@ -459,6 +464,13 @@ export class PurchasingService {
             primaryCategoryId:
               line.createLocalProduct.primaryCategoryId?.trim() || null,
             ...newProductDetails(line.createLocalProduct, name),
+            // the line's own VAT rate when none was typed (card f95615b5): the NAV line's, or a manual domestic invoice's
+            vatRate: localProductVatRate({
+              explicit: line.createLocalProduct.vatRate,
+              source: input.source,
+              invoiceVatRate: input.vatRate,
+              navLineVatRate: navLineVatRate(navLines, line.navLineNumber),
+            }),
             webshopDraft: line.createLocalProduct.webshopDraft === true,
           },
           sourceDescription,
