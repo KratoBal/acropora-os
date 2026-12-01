@@ -850,8 +850,7 @@ export class ServiceJobsRepository {
     return this.database.$transaction(async (transaction) => {
       const locked = await transaction.$queryRaw<{ id: string }[]>`
         SELECT "id" FROM "ServiceJob"
-        WHERE "id" = ${input.serviceJobId} AND "kind" = 'MAINTENANCE'
-        FOR UPDATE`;
+        WHERE "id" = ${input.serviceJobId} AND "kind" = 'MAINTENANCE'`;
       if (locked.length !== 1) return "NOT_FOUND";
       const row = await transaction.serviceJob.findUniqueOrThrow({
         where: { id: input.serviceJobId },
