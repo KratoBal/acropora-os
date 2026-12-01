@@ -16,6 +16,7 @@ import {
 import {
   AttendanceDayTakenError,
   AttendanceMonthClosedError,
+  AttendanceNoteTakenError,
   type AttendanceRepository,
 } from "./attendance.repository.js";
 import {
@@ -73,11 +74,19 @@ function build(
       return input.date.getTime() === dateOnly("2026-11-13").getTime();
     },
     notes: async () => [
-      { date: dateOnly("2026-11-09"), note: "Biodom ügyelet" },
+      {
+        date: dateOnly("2026-11-09"),
+        note: "Biodom ügyelet",
+        updatedById: "u-1",
+      },
     ],
     saveNote: async (input) => {
       writes.push({ saveNote: input });
-      return { date: input.date, note: input.note };
+      return {
+        date: input.date,
+        note: input.note,
+        updatedById: input.actorId,
+      };
     },
     deleteNote: async (input) => {
       writes.push({ deleteNote: input });
@@ -583,6 +592,7 @@ describe("AttendanceService: the employee's own days (t-20261201-jelenleti-sajat
     for (const [error, sentence] of [
       [new AttendanceDayTakenError("SICK"), /más jelölés áll/],
       [new AttendanceMonthClosedError("2026-11"), /aláírásra került/],
+      [new AttendanceNoteTakenError(), /megjegyzést az adminisztrátor írta/],
     ] as const) {
       const service = new AttendanceService(
         refusing(error) as AttendanceRepository,
@@ -621,7 +631,11 @@ describe("AttendanceService: a day's note", () => {
       "2026-11-09",
       "  Biodom ügyelet ",
     );
-    assert.deepEqual(saved, { date: "2026-11-09", note: "Biodom ügyelet" });
+    assert.deepEqual(saved, {
+      date: "2026-11-09",
+      note: "Biodom ügyelet",
+      setByEmployee: true,
+    });
     await service.saveDayNote("u-1", "2026-10-09", "leadta a kulcsot", "a-1");
     assert.deepEqual(writes, [
       {
@@ -631,6 +645,7 @@ describe("AttendanceService: a day's note", () => {
           note: "Biodom ügyelet",
           actorId: "u-1",
           ownMonth: true,
+          onlyOwn: true,
         },
       },
       {
@@ -674,6 +689,7 @@ describe("AttendanceService: a day's note", () => {
           date: dateOnly("2026-11-09"),
           actorId: "u-1",
           ownMonth: true,
+          onlyOwn: true,
         },
       },
       {
@@ -689,10 +705,8 @@ describe("AttendanceService: a day's note", () => {
   it("puts the month's notes on the sheet", async () => {
     const { service } = build();
     const sheet = await service.sheet("u-1", "2026-11", LATER);
-    assert.equal(
-      sheet.rows.find((row) => row.date === "2026-11-09")!.note,
-      "Biodom ügyelet",
-    );
+    const noted = sheet.rows.find((row) => row.date === "2026-11-09")!;
+    assert.deepEqual([noted.note, noted.ownNote], ["Biodom ügyelet", true]);
     assert.equal(
       sheet.rows.find((row) => row.date === "2026-11-10")!.note,
       null,

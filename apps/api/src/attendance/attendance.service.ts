@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import {
+  ATTENDANCE_NOTE_TAKEN,
   ATTENDANCE_OWN_MONTH_CLOSED,
   ATTENDANCE_SELF_TAKEN,
   attendanceDayProblem,
@@ -43,6 +44,7 @@ import { budapestDayKey } from "../dashboard/budapest-day.js";
 import {
   AttendanceDayTakenError,
   AttendanceMonthClosedError,
+  AttendanceNoteTakenError,
   AttendanceRepository,
 } from "./attendance.repository.js";
 
@@ -199,7 +201,7 @@ export class AttendanceService {
       month,
       schedules: schedules.map(scheduleView),
       entries: entries.map((row) => dayView(row, userId)),
-      notes: notes.map(noteView),
+      notes: notes.map((row) => noteView(row, userId)),
       now,
     });
     return { sheet, displayName: user.displayName };
@@ -357,7 +359,7 @@ export class AttendanceService {
       note: attendanceNoteText(note),
       actorId,
     });
-    return noteView(saved);
+    return noteView(saved, userId);
   }
 
   async deleteDayNote(
@@ -442,8 +444,8 @@ export class AttendanceService {
   }
 
   /**
-   * The employee's own note on a day, any day of a month not yet printed for signature. Not guarded by its author: the
-   * note is the employee's own line on their own sheet, and every change is in the audit log.
+   * The employee's own note on a day, any day of a month not yet printed for signature, and not over a note an admin wrote
+   * (barracuda on #3097: the same rule as an admin's mark, read under the lock).
    */
   async saveOwnDayNote(
     userId: string,
@@ -461,8 +463,9 @@ export class AttendanceService {
         note: attendanceNoteText(note),
         actorId: userId,
         ownMonth: true,
+        onlyOwn: true,
       });
-      return noteView(saved);
+      return noteView(saved, userId);
     } catch (error) {
       throw ownConflict(error);
     }
@@ -478,6 +481,7 @@ export class AttendanceService {
         date: day,
         actorId: userId,
         ownMonth: true,
+        onlyOwn: true,
       });
     } catch (error) {
       throw ownConflict(error);
@@ -493,5 +497,7 @@ function ownConflict(error: unknown): unknown {
     return new ConflictException(ATTENDANCE_SELF_TAKEN);
   if (error instanceof AttendanceMonthClosedError)
     return new ConflictException(ATTENDANCE_OWN_MONTH_CLOSED);
+  if (error instanceof AttendanceNoteTakenError)
+    return new ConflictException(ATTENDANCE_NOTE_TAKEN);
   return error;
 }

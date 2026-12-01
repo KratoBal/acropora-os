@@ -41,6 +41,8 @@ export interface DayRow {
 export interface NoteRow {
   date: Date;
   note: string;
+  /** Who wrote the note last. */
+  updatedById: string | null;
 }
 
 /** "2026-11-13" as the `@db.Date` value Prisma stores (UTC midnight: a date column has no zone). */
@@ -81,9 +83,16 @@ export function dayView(row: DayRow, employeeId?: string): AttendanceDayEntry {
   };
 }
 
-export const noteView = (row: NoteRow): AttendanceDayNote => ({
+/** The note as the API serves it; with `employeeId`, it also says whether the employee wrote it themselves. */
+export const noteView = (
+  row: NoteRow,
+  employeeId?: string,
+): AttendanceDayNote => ({
   date: dateKey(row.date),
   note: row.note,
+  ...(employeeId !== undefined
+    ? { setByEmployee: row.updatedById === employeeId }
+    : {}),
 });
 
 /**

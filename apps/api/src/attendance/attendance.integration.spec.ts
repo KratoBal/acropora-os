@@ -8,6 +8,7 @@ import { ATTENDANCE_AUDIT_ACTIONS, dateOnly } from "./attendance-records.js";
 import {
   AttendanceDayTakenError,
   AttendanceMonthClosedError,
+  AttendanceNoteTakenError,
   AttendanceRepository,
 } from "./attendance.repository.js";
 
@@ -536,7 +537,7 @@ describe("attendance on Postgres", { skip: gate.mode === "skip" }, () => {
         dateOnly("2026-06-01"),
         dateOnly("2026-06-30"),
       ),
-      [{ date, note: "Biodom éjszaka" }],
+      [{ date, note: "Biodom éjszaka", updatedById: employeeId }],
     );
     assert.equal(
       await repository.deleteNote({
@@ -581,6 +582,50 @@ describe("attendance on Postgres", { skip: gate.mode === "skip" }, () => {
         }),
         JSON.stringify(note),
       );
+  });
+
+  it("does not let the employee change or remove a note an admin wrote, and their own they may (barracuda on #3097)", async () => {
+    const date = dateOnly("2026-06-10");
+    const mine = { actorId: employeeId, ownMonth: true, onlyOwn: true };
+    await repository.saveNote({
+      userId: employeeId,
+      date,
+      note: "ellenőrizve",
+      actorId: adminId,
+    });
+    const before = (await auditRows(employeeId)).length;
+    await assert.rejects(
+      repository.saveNote({
+        userId: employeeId,
+        date,
+        note: "Biodom ügyelet",
+        ...mine,
+      }),
+      AttendanceNoteTakenError,
+    );
+    await assert.rejects(
+      repository.deleteNote({ userId: employeeId, date, ...mine }),
+      AttendanceNoteTakenError,
+    );
+    const stored = await prisma.attendanceDayNote.findUnique({
+      where: { userId_date: { userId: employeeId, date } },
+      select: { note: true, updatedById: true },
+    });
+    assert.deepEqual(stored, { note: "ellenőrizve", updatedById: adminId });
+    assert.equal((await auditRows(employeeId)).length, before);
+    // the control: the employee's own note on another day they change and remove
+    const own = dateOnly("2026-06-11");
+    for (const note of ["Biodom ügyelet", "Biodom éjszaka"])
+      await repository.saveNote({
+        userId: employeeId,
+        date: own,
+        note,
+        ...mine,
+      });
+    assert.equal(
+      await repository.deleteNote({ userId: employeeId, date: own, ...mine }),
+      true,
+    );
   });
 
   it("keeps the record when someone tries to delete the employee", async () => {

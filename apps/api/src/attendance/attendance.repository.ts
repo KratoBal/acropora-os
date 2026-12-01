@@ -37,12 +37,21 @@ const daySelect = {
   updatedById: true,
 } as const;
 
+const noteSelect = { date: true, note: true, updatedById: true } as const;
+
 type Tx = Prisma.TransactionClient;
 
 /** The day already carries a mark the caller may not replace or remove (S3: an employee over an admin's mark). */
 export class AttendanceDayTakenError extends Error {
   constructor(readonly kind: AttendanceDayKind) {
     super(`attendance day taken by ${kind}`);
+  }
+}
+
+/** The day's note was written by someone else (an admin), and the caller is the employee (barracuda on #3097). */
+export class AttendanceNoteTakenError extends Error {
+  constructor() {
+    super("attendance note taken");
   }
 }
 
@@ -61,7 +70,7 @@ export class AttendanceMonthClosedError extends Error {
 interface OwnGuard {
   /** The write is the employee's own: refused in a month printed for signature. */
   ownMonth?: boolean;
-  /** And over an existing entry, only one the actor set themselves (barracuda on #2515). */
+  /** And over an existing entry or note, only one the actor set themselves (barracuda on #2515 and #3097). */
   onlyOwn?: boolean;
 }
 /**
@@ -140,7 +149,7 @@ export class AttendanceRepository {
     return this.database.attendanceDayNote.findMany({
       where: { userId, date: { gte: from, lte: to } },
       orderBy: { date: "asc" },
-      select: { date: true, note: true },
+      select: noteSelect,
     });
   }
 
@@ -159,8 +168,10 @@ export class AttendanceRepository {
       const key = { userId_date: { userId: input.userId, date: input.date } };
       const existing = await tx.attendanceDayNote.findUnique({
         where: key,
-        select: { date: true, note: true },
+        select: noteSelect,
       });
+      if (existing && input.onlyOwn && existing.updatedById !== input.actorId)
+        throw new AttendanceNoteTakenError();
       if (existing?.note === input.note) return existing;
       const saved = await tx.attendanceDayNote.upsert({
         where: key,
@@ -171,7 +182,7 @@ export class AttendanceRepository {
           note: input.note,
           updatedById: input.actorId,
         },
-        select: { date: true, note: true },
+        select: noteSelect,
       });
       await this.audit(tx, {
         actorId: input.actorId,
@@ -197,9 +208,11 @@ export class AttendanceRepository {
       const key = { userId_date: { userId: input.userId, date: input.date } };
       const existing = await tx.attendanceDayNote.findUnique({
         where: key,
-        select: { note: true },
+        select: { note: true, updatedById: true },
       });
       if (!existing) return false;
+      if (input.onlyOwn && existing.updatedById !== input.actorId)
+        throw new AttendanceNoteTakenError();
       await tx.attendanceDayNote.delete({ where: key });
       await this.audit(tx, {
         actorId: input.actorId,

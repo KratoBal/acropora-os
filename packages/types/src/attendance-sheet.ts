@@ -76,6 +76,8 @@ export interface AttendanceSheetRow {
    * Kept on a future row too, for the own input screen; the printed sheet leaves a future day empty, its note with it.
    */
   note: string | null;
+  /** The note was written by the employee themselves: only such a note is theirs to change (barracuda on #3097). */
+  ownNote: boolean;
 }
 
 export interface AttendanceSheet {
@@ -212,6 +214,7 @@ const blank = (
   future: false,
   ownEntry: false,
   note: null,
+  ownNote: false,
 });
 
 function rowOf(
@@ -279,11 +282,12 @@ export function attendanceSheet(input: {
   if (!isAttendanceMonth(input.month))
     throw new Error(`Nem érvényes hónap: ${input.month}`);
   const entries = new Map(input.entries.map((entry) => [entry.date, entry]));
-  const notes = new Map((input.notes ?? []).map((n) => [n.date, n.note]));
+  const notes = new Map((input.notes ?? []).map((n) => [n.date, n]));
   const clock = attendanceClock(input.now);
   const rows = monthDays(input.month).map((date) => ({
     ...asOf(rowOf(date, entries.get(date), input.schedules), clock),
-    note: notes.get(date) ?? null,
+    note: notes.get(date)?.note ?? null,
+    ownNote: notes.get(date)?.setByEmployee === true,
   }));
   const counted = rows.filter((row) => !row.future);
   const year = Number(input.month.slice(0, 4));

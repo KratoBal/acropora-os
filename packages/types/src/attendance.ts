@@ -205,6 +205,9 @@ export const ATTENDANCE_OWN_MONTH_CLOSED =
   "Ez a hónap már aláírásra került; módosítani az adminisztrátor tud.";
 export const ATTENDANCE_OWN_SICK_AHEAD =
   "Betegséget csak a mai napig lehet jelölni, előre nem.";
+/** A note an admin wrote is not the employee's to change or remove, like an admin's mark (barracuda on #3097). */
+export const ATTENDANCE_NOTE_TAKEN =
+  "Ezt a megjegyzést az adminisztrátor írta; módosítani ő tud.";
 
 /** Why an employee may not set (`day`) or remove (no `day`) their own entry on `date`; null when they may. */
 export function attendanceOwnDayProblem(input: {
@@ -255,6 +258,8 @@ export interface AttendanceDayNote {
   /** "YYYY-MM-DD". */
   date: string;
   note: string;
+  /** Whether the employee wrote it themselves, where the server knows it: only such a note is theirs to change. */
+  setByEmployee?: boolean;
 }
 
 /**

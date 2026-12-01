@@ -456,7 +456,7 @@ describe("the sheet as of now (Balázs on stage, 2026-11-13: never filled ahead)
       schedules,
       entries: [entry("2026-11-10", "SICK")],
       notes: [
-        { date: "2026-11-09", note: "Biodom ügyelet" },
+        { date: "2026-11-09", note: "Biodom ügyelet", setByEmployee: true },
         { date: "2026-11-10", note: "orvosi igazolás leadva" },
         { date: "2026-11-20", note: "Biodom ügyelet" },
       ],
@@ -476,5 +476,10 @@ describe("the sheet as of now (Balázs on stage, 2026-11-13: never filled ahead)
       ["Biodom ügyelet", true],
     );
     assert.equal(row("2026-11-11").note, null);
+    // whose note: the employee's own only where the server said so (barracuda on #3097)
+    assert.deepEqual(
+      ["2026-11-09", "2026-11-10", "2026-11-11"].map((d) => row(d).ownNote),
+      [true, false, false],
+    );
   });
 });
