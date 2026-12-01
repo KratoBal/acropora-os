@@ -1,4 +1,5 @@
 import {
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -35,6 +36,7 @@ const api = vi.hoisted(() => ({
   updateConclusion: vi.fn(),
   approveConclusion: vi.fn(),
   withdrawConclusion: vi.fn(),
+  articleDraftFromConclusion: vi.fn(),
   modelFlags: vi.fn(),
 }));
 vi.mock("@/lib/api/knowledge-base", () => ({ knowledgeBaseApi: api }));
@@ -154,6 +156,66 @@ describe("ConclusionsPage", () => {
       await screen.findByText(/már nem ellenőrzött: Vitatott/),
     ).toBeTruthy();
     expect(screen.queryByText(/VERIFIED|DISPUTED/)).toBeNull();
+  });
+
+  /*
+    CIKKVÁZLAT A TARTALOMBA (kártya 77f91576, R2). MI PIROSÍT: ha a gomb nem jóváhagyott következtetésen is látszik, vagy a
+    tudástár és a Tartalom joga nélkül; ha a kész vázlat nem visz a cikkszerkesztőbe; ha a hiba nem jelenik meg.
+  */
+  it("an approved conclusion makes an article draft, and links to the article editor", async () => {
+    api.conclusions.mockResolvedValue([conclusion({ status: "APPROVED" })]);
+    api.articleDraftFromConclusion.mockResolvedValue({
+      contentId: "cnt-1",
+      title: "Az SPS-rendszerek foszfátigénye nem szűkíthető egy értékre.",
+      citations: 3,
+    });
+    render(<ConclusionsPage />);
+    fireEvent.click(await screen.findByText(/foszfátigénye/));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Cikkvázlat a Tartalomba" }),
+    );
+    await waitFor(() =>
+      expect(api.articleDraftFromConclusion).toHaveBeenCalledWith(
+        "token-1",
+        "k1",
+      ),
+    );
+    expect(await screen.findByText(/3 hivatkozott/)).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: "Megnyitás a cikkszerkesztőben" }),
+    ).toHaveAttribute("href", "/tartalom/cnt-1/cikk");
+  });
+
+  it("CONTROL: no article draft from a conclusion still in draft, or without the editor's rights; a refusal is shown", async () => {
+    render(<ConclusionsPage />);
+    fireEvent.click(await screen.findByText(/foszfátigénye/));
+    expect(
+      screen.queryByRole("button", { name: "Cikkvázlat a Tartalomba" }),
+    ).toBeNull();
+    cleanup();
+
+    // MANAGER: reads the knowledge base, but has no knowledge.manage
+    auth.role = "MANAGER";
+    api.conclusions.mockResolvedValue([conclusion({ status: "APPROVED" })]);
+    render(<ConclusionsPage />);
+    fireEvent.click(await screen.findByText(/foszfátigénye/));
+    expect(
+      screen.queryByRole("button", { name: "Cikkvázlat a Tartalomba" }),
+    ).toBeNull();
+    cleanup();
+
+    auth.role = "OWNER";
+    api.articleDraftFromConclusion.mockRejectedValue(
+      new Error("Cikkvázlat csak jóváhagyott következtetésből készülhet."),
+    );
+    render(<ConclusionsPage />);
+    fireEvent.click(await screen.findByText(/foszfátigénye/));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Cikkvázlat a Tartalomba" }),
+    );
+    expect(
+      await screen.findByText(/csak jóváhagyott következtetésből/),
+    ).toBeTruthy();
   });
 
   it("approves a draft with knowledge.approve", async () => {

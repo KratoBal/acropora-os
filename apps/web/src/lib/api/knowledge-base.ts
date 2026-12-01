@@ -855,6 +855,14 @@ export const knowledgeBaseApi = {
       { method: "POST" },
     );
   },
+  /** Cikkvázlat a Tartalomba egy jóváhagyott következtetésből (kártya 77f91576, R2). */
+  articleDraftFromConclusion(token: string, id: string) {
+    return apiRequest<{ contentId: string; title: string; citations: number }>(
+      `/knowledge-base/conclusions/${encodeURIComponent(id)}/article-draft`,
+      token,
+      { method: "POST" },
+    );
+  },
   withdrawConclusion(token: string, id: string, reason: string) {
     return apiRequest<KnowledgeConclusion>(
       `/knowledge-base/conclusions/${encodeURIComponent(id)}/withdraw`,
