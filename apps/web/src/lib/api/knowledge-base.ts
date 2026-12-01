@@ -856,11 +856,16 @@ export const knowledgeBaseApi = {
     );
   },
   /** Cikkvázlat a Tartalomba egy jóváhagyott következtetésből (kártya 77f91576, R2). */
-  articleDraftFromConclusion(token: string, id: string) {
+  /** A draft in Tartalom: an article, or a video script in scenes (R4), with the same citations. */
+  articleDraftFromConclusion(
+    token: string,
+    id: string,
+    format: "ARTICLE" | "VIDEO_SCRIPT" = "ARTICLE",
+  ) {
     return apiRequest<{ contentId: string; title: string; citations: number }>(
       `/knowledge-base/conclusions/${encodeURIComponent(id)}/article-draft`,
       token,
-      { method: "POST" },
+      { method: "POST", body: JSON.stringify({ format }) },
     );
   },
   withdrawConclusion(token: string, id: string, reason: string) {

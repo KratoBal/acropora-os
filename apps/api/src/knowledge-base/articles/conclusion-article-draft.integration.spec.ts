@@ -182,6 +182,54 @@ describe(
       assert.notEqual(second.contentId, result.contentId);
     });
 
+    it("a video script draft is a DRAFTING VIDEO_SCRIPT item with no place to show, citing the same targets", async () => {
+      const kept = await claim();
+      const created = await conclusions.create(
+        {
+          text: "Az SPS-akváriumban alacsony foszfát mellett a meszesedés nem lassul.",
+          reasoning: "Két kontrollált vizsgálat egybehangzó.",
+          claimIds: [kept],
+        },
+        userId,
+      );
+      await conclusions.approve(created.id, userId);
+      const result = await store.create(created.id, userId, "VIDEO_SCRIPT");
+      const item = await prisma.contentItem.findUniqueOrThrow({
+        where: { id: result.contentId },
+        select: {
+          channel: true,
+          state: true,
+          article: {
+            select: {
+              bodyHtml: true,
+              channels: true,
+              citations: { select: { kind: true, targetKey: true } },
+            },
+          },
+        },
+      });
+      assert.equal(item.channel, "VIDEO_SCRIPT");
+      assert.equal(item.state, "DRAFTING");
+      assert.deepEqual(item.article?.channels, []);
+      assert.match(item.article?.bodyHtml ?? "", /^<h2>Jelenet 1: /);
+      assert.ok(
+        item.article?.citations.some(
+          (c) => c.kind === "CLAIM" && c.targetKey === kept,
+        ),
+      );
+      const audit = await prisma.auditLog.findFirstOrThrow({
+        where: {
+          action: "ARTICLE_DRAFT_FROM_CONCLUSION",
+          entityId: result.contentId,
+        },
+        select: { metadata: true },
+      });
+      assert.equal(
+        (audit.metadata as { format?: string } | null)?.format,
+        "VIDEO_SCRIPT",
+      );
+    });
+
     it("CONTROL: a conclusion still in draft makes nothing; an unknown one is not found", async () => {
       const id = (
         await conclusions.create(

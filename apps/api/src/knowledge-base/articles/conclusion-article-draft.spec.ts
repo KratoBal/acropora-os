@@ -7,6 +7,7 @@ import { ARTICLE_SLUG } from "@acropora/types";
 import { articleText } from "./article-citation.js";
 import {
   conclusionArticleDraft,
+  draftFormat,
   draftSlug,
   draftTitle,
 } from "./conclusion-article-draft.js";
@@ -100,6 +101,72 @@ describe("conclusionArticleDraft", () => {
     });
     const keys = d.citations.map((c) => `${c.sentence}|${c.targetId}`);
     assert.equal(new Set(keys).size, keys.length);
+  });
+});
+
+/*
+  A VIDEÓ-FORGATÓKÖNYV (R4). MI PIROSÍT: ha a forgatókönyvben más mondat kap hivatkozást, mint a cikkben (a forrás-nyom a
+  csatornától függene); ha egy hivatkozott mondat nincs a szövegben; ha a jelenetek sorrendje vagy alakja más; ha a jelenetcím
+  sor eleji „N. ” jelet kap (a hivatkozás-ellenőrző listajelként levágná); ha a szöveg HTML-ként kerül be.
+*/
+describe("conclusionArticleDraft as a video script", () => {
+  const script = (over = {}) => draft({ format: "VIDEO_SCRIPT", ...over });
+
+  it("the same sentences cite the same targets as in the article, and each stands in the script's text", () => {
+    const keys = (d: ReturnType<typeof draft>) =>
+      d.citations.map((c) => `${c.kind}|${c.targetId}|${c.sentence}`).sort();
+    const s = script();
+    assert.deepEqual(keys(s), keys(draft()));
+    const present = new Set(
+      splitSentences(
+        articleText({
+          title: s.title,
+          excerpt: s.excerpt,
+          bodyHtml: s.bodyHtml,
+        }),
+      ),
+    );
+    for (const c of s.citations) assert.ok(present.has(c.sentence), c.sentence);
+  });
+
+  it("three scenes as headings, the narration their paragraphs, escaped", () => {
+    const s = script();
+    assert.deepEqual(
+      [...s.bodyHtml.matchAll(/<h2>([^<]*)<\/h2>/g)].map((m) => m[1]),
+      [
+        "Jelenet 1: a következtetés",
+        "Jelenet 2: az indoklás",
+        "Jelenet 3: a következtetés alapjai",
+      ],
+    );
+    assert.match(
+      s.bodyHtml,
+      /^<h2>Jelenet 1: a következtetés<\/h2><p>Az SPS-akváriumban/,
+    );
+    assert.match(
+      s.bodyHtml,
+      /<h2>Jelenet 3: a következtetés alapjai<\/h2><p>Kalcifikáció: csökken, 1–3 µmol\/l PO₄ mellett\.<\/p><p>Vázsűrűség: nem változik\.<\/p>$/,
+    );
+    assert.match(s.bodyHtml, /A &lt;script&gt; mérés &amp; a laborérték/);
+    assert.doesNotMatch(s.bodyHtml, /<ul>|<script>/);
+    // the scene titles are whole lines for the citation check, not cut as list markers
+    const lines = splitSentences(
+      articleText({ title: s.title, excerpt: s.excerpt, bodyHtml: s.bodyHtml }),
+    );
+    assert.ok(lines.includes("Jelenet 2: az indoklás"));
+  });
+
+  it("CONTROL: without verified claims the third scene is left out", () => {
+    const s = script({ claims: [] });
+    assert.doesNotMatch(s.bodyHtml, /Jelenet 3/);
+    assert.ok(s.citations.every((c) => c.kind === "CONCLUSION"));
+  });
+
+  it("the request's format: missing is an article, an unknown value is refused", () => {
+    assert.equal(draftFormat(undefined), "ARTICLE");
+    assert.equal(draftFormat("VIDEO_SCRIPT"), "VIDEO_SCRIPT");
+    assert.equal(draftFormat("FACEBOOK_POST"), null);
+    assert.equal(draftFormat(1), null);
   });
 });
 

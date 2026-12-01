@@ -17,8 +17,25 @@ import { articleText } from "./article-citation.js";
  *   kivonat    a következtetés szövege, mondatonként a következtetésre hivatkozva;
  *   törzs      az indoklás (a következtetésre hivatkozva), majd „A következtetés alapjai” lista: soronként egy VERIFIED állítás
  *              címe (a tudástár saját címe: hatás, irány, mennyiség), az állításra hivatkozva.
+ *
+ * VIDEÓ-FORGATÓKÖNYV (R4, acrobot 64265, A változat): ugyanaz a tartalom és ugyanazok a hivatkozások, jelenetekre bontva. A
+ * jelenet a törzs alcíme, a narráció alatta a bekezdés: 1. a következtetés, 2. az indoklás, 3. az alapok (állításonként egy
+ * narrációs sor). A jelenetcím nem szakmai állítás, ezért hivatkozás nélkül marad: a szerkesztő jelöli, mint a cikk alcímét.
+ * A címben nincs „1.” alakú sorszám, mert a hivatkozás-ellenőrző a sor eleji „N. ” jelet listajelként levágná.
  */
 export const DRAFT_TITLE_MAX = 120;
+
+/** A vázlat kimenete: a tartalom-tétel csatornája. */
+export const DRAFT_FORMATS = ["ARTICLE", "VIDEO_SCRIPT"] as const;
+export type DraftFormat = (typeof DRAFT_FORMATS)[number];
+
+/** A kérés `format` mezője: hiányzik → cikk; ismeretlen érték → `null` (a hívó elutasítja). */
+export function draftFormat(value: unknown): DraftFormat | null {
+  if (value === undefined || value === null) return "ARTICLE";
+  return (DRAFT_FORMATS as readonly unknown[]).includes(value)
+    ? (value as DraftFormat)
+    : null;
+}
 
 export interface DraftClaim {
   id: string;
@@ -87,6 +104,8 @@ export function conclusionArticleDraft(input: {
   claims: readonly DraftClaim[];
   /** A slug egyedi utótagja: az új tartalom-tétel azonosítója (egy következtetésből több vázlat is készülhet). */
   slugSuffix: string;
+  /** Cikk (alapértelmezés) vagy videó-forgatókönyv. */
+  format?: DraftFormat;
 }): ConclusionArticleDraft {
   const { conclusion } = input;
   const text = conclusion.text.trim().replace(/\s+/g, " ");
@@ -100,15 +119,32 @@ export function conclusionArticleDraft(input: {
     id: c.id,
     line: asSentence(c.title),
   }));
-  const bodyHtml = [
-    ...reasoning.map((p) => `<p>${escapeHtml(p)}</p>`),
-    ...(claimLines.length
+  const paragraphs = (lines: readonly string[]) =>
+    lines.map((p) => `<p>${escapeHtml(p)}</p>`);
+  const bodyHtml = (
+    input.format === "VIDEO_SCRIPT"
       ? [
-          "<h2>A következtetés alapjai</h2>",
-          `<ul>${claimLines.map((c) => `<li>${escapeHtml(c.line)}</li>`).join("")}</ul>`,
+          "<h2>Jelenet 1: a következtetés</h2>",
+          ...paragraphs([text]),
+          "<h2>Jelenet 2: az indoklás</h2>",
+          ...paragraphs(reasoning),
+          ...(claimLines.length
+            ? [
+                "<h2>Jelenet 3: a következtetés alapjai</h2>",
+                ...paragraphs(claimLines.map((c) => c.line)),
+              ]
+            : []),
         ]
-      : []),
-  ].join("");
+      : [
+          ...paragraphs(reasoning),
+          ...(claimLines.length
+            ? [
+                "<h2>A következtetés alapjai</h2>",
+                `<ul>${claimLines.map((c) => `<li>${escapeHtml(c.line)}</li>`).join("")}</ul>`,
+              ]
+            : []),
+        ]
+  ).join("");
 
   // a hivatkozás-ellenőrző ezt a szöveget bontja mondatokra: csak ami benne pontosan így áll, az kap hivatkozást
   const present = new Set(

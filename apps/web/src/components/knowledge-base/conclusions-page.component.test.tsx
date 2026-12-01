@@ -178,12 +178,41 @@ describe("ConclusionsPage", () => {
       expect(api.articleDraftFromConclusion).toHaveBeenCalledWith(
         "token-1",
         "k1",
+        "ARTICLE",
       ),
     );
     expect(await screen.findByText(/3 hivatkozott/)).toBeTruthy();
     expect(
-      screen.getByRole("link", { name: "Megnyitás a cikkszerkesztőben" }),
+      screen.getByRole("link", { name: "Megnyitás a szerkesztőben" }),
     ).toHaveAttribute("href", "/tartalom/cnt-1/cikk");
+  });
+
+  // R4: the same conclusion as a video script in scenes, opened in the same editor
+  it("an approved conclusion makes a video script draft too", async () => {
+    api.conclusions.mockResolvedValue([conclusion({ status: "APPROVED" })]);
+    api.articleDraftFromConclusion.mockResolvedValue({
+      contentId: "cnt-2",
+      title: "Az SPS-rendszerek foszfátigénye nem szűkíthető egy értékre.",
+      citations: 4,
+    });
+    render(<ConclusionsPage />);
+    fireEvent.click(await screen.findByText(/foszfátigénye/));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Videó-forgatókönyv a Tartalomba" }),
+    );
+    await waitFor(() =>
+      expect(api.articleDraftFromConclusion).toHaveBeenCalledWith(
+        "token-1",
+        "k1",
+        "VIDEO_SCRIPT",
+      ),
+    );
+    expect(
+      await screen.findByText(/A forgatókönyv-vázlat elkészült/),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: "Megnyitás a szerkesztőben" }),
+    ).toHaveAttribute("href", "/tartalom/cnt-2/cikk");
   });
 
   it("CONTROL: no article draft from a conclusion still in draft, or without the editor's rights; a refusal is shown", async () => {
@@ -201,6 +230,9 @@ describe("ConclusionsPage", () => {
     fireEvent.click(await screen.findByText(/foszfátigénye/));
     expect(
       screen.queryByRole("button", { name: "Cikkvázlat a Tartalomba" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Videó-forgatókönyv a Tartalomba" }),
     ).toBeNull();
     cleanup();
 
