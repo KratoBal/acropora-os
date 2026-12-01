@@ -341,6 +341,26 @@ describe("ArticleEditorPage", () => {
     );
   });
 
+  /*
+    AZ ELLENŐRIZETLEN KUTATÁSI VÁZLATBÓL INDULT CIKK (R3). MI PIROSÍT: ha a jelölés nem látszik a szerkesztőben; ha egy
+    jelölés nélküli cikk is figyelmeztetést kap.
+  */
+  it("warns on an article from an unverified research draft, and only there", async () => {
+    api.article.mockResolvedValue(
+      editorData({ article: { ...stored, unverifiedResearchDraftId: "rd-1" } }),
+    );
+    const { unmount } = render(<ArticleEditorPage contentId="c1" />);
+    expect(
+      await screen.findByText("Ellenőrizetlen kutatási vázlatból"),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/A jelölés nem vehető le/)).toBeInTheDocument();
+    unmount();
+
+    api.article.mockResolvedValue(editorData());
+    await loaded();
+    expect(screen.queryByText("Ellenőrizetlen kutatási vázlatból")).toBeNull();
+  });
+
   it("refuses an item that is not an article", async () => {
     api.detail.mockResolvedValue(contentDetail({ channel: "FACEBOOK_POST" }));
     render(<ArticleEditorPage contentId="c1" />);

@@ -894,6 +894,14 @@ export const knowledgeBaseApi = {
       signal,
     });
   },
+  /** Ellenőrizetlen cikkvázlat a Tartalomba a kutatási vázlatból (R3); csak ahol a kutatás be van kapcsolva. */
+  articleDraftFromResearchDraft(token: string, id: string) {
+    return apiRequest<{ contentId: string; title: string }>(
+      `${researchDraftsBase}/${encodeURIComponent(id)}/article-draft`,
+      token,
+      { method: "POST" },
+    );
+  },
   researchDraft(token: string, id: string, signal?: AbortSignal) {
     return apiRequest<ResearchDraftDetail>(
       `${researchDraftsBase}/${encodeURIComponent(id)}`,

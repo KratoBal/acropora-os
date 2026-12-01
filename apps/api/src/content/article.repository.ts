@@ -236,6 +236,7 @@ export class ArticleRepository {
       metaDescription: body.metaDescription,
       ogImageUrl: body.ogImageUrl,
       noindex: body.noindex,
+      unverifiedResearchDraftId: body.unverifiedResearchDraftId,
       taxonKeys: body.taxa.map((taxon) => taxon.taxonKey),
       products: body.products.map((link) => ({
         productId: link.productId,

@@ -8886,6 +8886,11 @@ model ArticleBody {
   /// erre szól, nem a hivatkozás-sorok létezésére: aki minden hivatkozást kivesz
   /// egy tudáscikkből, az hivatkozás nélküli mondatokat kap, nem kiutat.
   knowledgeSince      DateTime?
+  /// ELLENŐRIZETLEN KUTATÁSI VÁZLATBÓL (kártya 77f91576, R3; Balázs 2026-12-01 15:46 UTC): a B mód gyors vázlata,
+  /// amiből a cikk indult. Csak a létrehozás írja, semmilyen kódút nem veszi vissza; a cikk tudáscikkként születik
+  /// (`knowledgeSince`), tehát tiszta hivatkozás-jelentés nélkül nem hagyható jóvá, és a pilotban nem publikálható.
+  unverifiedResearchDraftId String?
+  unverifiedResearchDraft   KnowledgeResearchDraft? @relation(fields: [unverifiedResearchDraftId], references: [id], onDelete: Restrict)
   updatedById         String?
   revisions           ArticleRevision[] @relation("ArticleRevisions")
   products            ArticleProduct[]
@@ -8894,6 +8899,8 @@ model ArticleBody {
   citations           ArticleCitation[]
   createdAt           DateTime          @default(now())
   updatedAt           DateTime          @updatedAt
+
+  @@index([unverifiedResearchDraftId])
 }
 
 /// Egy jóváhagyott, megváltoztathatatlan pillanatkép a cikkről.
@@ -12850,6 +12857,8 @@ model KnowledgeResearchDraft {
   /// A futó folyamat percenként frissíti; a régi szívverésű RUNNING sor FAILED lesz a következő indításnál.
   heartbeatAt     DateTime?
   finishedAt      DateTime?
+  /// A belőle indult ellenőrizetlen cikkvázlatok (R3).
+  articles        ArticleBody[]
 
   @@index([createdById])
   @@index([status])

@@ -434,6 +434,10 @@ function ContentRow({
         képernyőn kicsordulna.
       */}
       <div className="flex flex-wrap items-center gap-2">
+        {/* az ellenőrizetlen kutatási vázlatból indult cikk (R3): a kiküldésre készülők között is látszódjon */}
+        {item.unverifiedResearch ? (
+          <Badge variant="danger">Ellenőrizetlen</Badge>
+        ) : null}
         {/*
           A KOR-CÍMKE MINDEN SORON. A szekció létezése kiemeli a csoportot, az
           egymáshoz képesti sürgősséget viszont csak ez mutatja meg: e nélkül a
