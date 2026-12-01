@@ -1,4 +1,5 @@
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { PDFJS_VERBOSITY_ERRORS_ONLY } from "../../documents/pdf/pdfjs-verbosity.js";
 
 import { IMAGE_MAX_SIDE, TILE_OVERLAP } from "../../common/image-tiles.js";
 import { captionNamesPhosphate } from "./jats-figures.js";
@@ -84,6 +85,7 @@ export async function renderPdfPages(
     data: new Uint8Array(bytes),
     useWorkerFetch: false,
     useSystemFonts: true,
+    verbosity: PDFJS_VERBOSITY_ERRORS_ONLY,
   });
   try {
     const document = await task.promise;

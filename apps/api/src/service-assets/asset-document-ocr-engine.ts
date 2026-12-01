@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
+import { PDFJS_VERBOSITY_ERRORS_ONLY } from "../documents/pdf/pdfjs-verbosity.js";
 import type { OcrDeps, OcrEngine, OcrPages } from "./asset-document-ocr.js";
 
 /**
@@ -125,6 +126,7 @@ async function realPages(bytes: Uint8Array): Promise<OcrPages> {
     data: new Uint8Array(bytes),
     useWorkerFetch: false,
     useSystemFonts: false,
+    verbosity: PDFJS_VERBOSITY_ERRORS_ONLY,
   });
   const document = await loadingTask.promise;
   return {
