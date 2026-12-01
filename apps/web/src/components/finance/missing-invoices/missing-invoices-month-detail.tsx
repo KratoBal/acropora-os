@@ -286,6 +286,10 @@ export function MissingInvoicesMonthDetail({
               {CHARGE_STATE_LABELS[row.state]}
             </PilotBadge>
             {entry && lacking ? <PackagePdfBadge pdf={entry.pdf} /> : null}
+            {/* a Javasolt számlák között egy illő dokumentum vár jóváhagyásra (kártya 3e166786): jelzés, a sor megnyitva mutatja, hol */}
+            {row.pendingSuggestionCount ? (
+              <PilotBadge variant="amber">Jóváhagyásra vár</PilotBadge>
+            ) : null}
             {entry &&
             lacking &&
             canManage &&

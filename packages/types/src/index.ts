@@ -1541,6 +1541,7 @@ export type {
   MissingInvoiceItem,
   MissingInvoiceItemDetail,
   MissingInvoiceJevSuggestion,
+  MissingInvoicePendingSuggestion,
   MissingInvoiceMatchInput,
   MissingInvoicePaperOriginalInput,
   MissingInvoicePayeeDocument,

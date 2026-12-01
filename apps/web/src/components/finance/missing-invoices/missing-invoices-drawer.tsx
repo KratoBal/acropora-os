@@ -9,7 +9,9 @@ import {
 import type {
   MissingInvoiceItemDetail,
   MissingInvoicePayeeDocument,
+  MissingInvoicePendingSuggestion,
 } from "@acropora/types";
+import Link from "next/link";
 import { useState } from "react";
 
 import {
@@ -45,6 +47,13 @@ export interface ChargeDetailExtras {
   driveFolderUrl: string | null;
   /** A kézi párosítások dokumentumonként: egy rossz sorra feltöltött fájl egyenként levehető. */
   manualDocuments: MissingInvoiceItemDetail["manualDocuments"];
+  /** A Javasolt számlák között váró, ide illő dokumentumok (kártya 3e166786): jelzés, nem jelölt. */
+  pendingSuggestions: MissingInvoicePendingSuggestion[];
+}
+
+/** A javaslat-lap címe egy dokumentumra: a lap kiemeli a sort (`?dokumentum=`). */
+export function pendingSuggestionHref(documentId: string): string {
+  return `/penzugy/hianyzo-szamlak/javaslatok?dokumentum=${encodeURIComponent(documentId)}`;
 }
 
 /**
@@ -533,6 +542,51 @@ export function MissingInvoicesDrawer({
                   , határidő: {formatDay(row.refund.due)}
                 </p>
               )}
+            </section>
+          ) : null}
+
+          {/*
+            JÓVÁHAGYÁSRA VÁR (kártya 3e166786, J1; Aquarioom FA00009368): a begyűjtés eltárolta, de ember még nem hagyta jóvá, ezért nem
+            jelölt. Csak megmutatja, hol vár; a párosítás az elfogadás után, a lenti jelöltek között jön.
+          */}
+          {extras && extras.pendingSuggestions.length > 0 ? (
+            <section
+              className="rounded-xl px-4 py-3 text-sm ring-1 ring-pilot-amber-200"
+              data-testid="pending-suggestions"
+            >
+              <h3 className="text-sm font-semibold text-pilot-grey-900">
+                Jóváhagyásra vár
+              </h3>
+              <p className="mt-1 text-xs text-pilot-grey-500">
+                A begyűjtés eltárolta ezt a számlát, de még senki nem hagyta
+                jóvá, ezért nem jelölt. Fogadd el a Javasolt számlák lapon;
+                utána itt párosítható.
+              </p>
+              <ul className="mt-2 space-y-2">
+                {extras.pendingSuggestions.map((pending) => (
+                  <li key={pending.documentId} className="space-y-0.5">
+                    <p className="font-medium text-pilot-grey-900">
+                      {pending.fileName}
+                      {pending.gross && pending.currency
+                        ? ` · ${formatAmount(pending.gross, pending.currency)}`
+                        : ""}
+                    </p>
+                    <p className="text-xs text-pilot-grey-600">
+                      {pending.sender ?? "ismeretlen feladó"} ·{" "}
+                      {formatDay(pending.receivedAt.slice(0, 10))} ·{" "}
+                      {pending.match === "AMOUNT"
+                        ? "az összeg egyezik"
+                        : "a feladó egyezik a partnerrel"}
+                    </p>
+                    <Link
+                      href={pendingSuggestionHref(pending.documentId)}
+                      className="text-xs font-medium text-pilot-aqua-700 underline"
+                    >
+                      Megnyitás a Javasolt számlák között
+                    </Link>
+                  </li>
+                ))}
+              </ul>
             </section>
           ) : null}
 

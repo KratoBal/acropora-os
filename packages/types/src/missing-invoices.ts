@@ -218,6 +218,11 @@ export interface MissingInvoiceItem {
    */
   documentNumbers: string[];
   /**
+   * Hány, ehhez a terheléshez illő dokumentum vár a Javasolt számlák között (kártya 3e166786): a sor jelzése. Csak párosítatlan
+   * terhelésnél, és csak a havi listán; hiányzik, ha nem számolták.
+   */
+  pendingSuggestionCount?: number;
+  /**
    * A közlemény által megnevezett, de hiányzó számlák NÉV SZERINT (Balázs: „ki
    * kellene írni melyik hiányzik”): aminek nincs eredetije, vagy semmilyen
    * dokumentuma. Ha nem üres, a tétel nem Megvan.
@@ -385,7 +390,27 @@ export interface MissingInvoiceCandidateDiagnosis {
   } | null;
 }
 
+/**
+ * A JAVASOLT SZÁMLÁK KÖZÖTT VÁRÓ DOKUMENTUM (kártya 3e166786, J1): a begyűjtés eltárolta, de ember még nem hagyta jóvá, ezért NEM jelölt.
+ * A Hiányzó számlák sor csak megmutatja, hol vár; az elfogadás a Javasolt számlák lapon történik.
+ */
+export interface MissingInvoicePendingSuggestion {
+  documentId: string;
+  /** `UNASSIGNED`: semmi nem kötötte; `SUGGESTED`: a Jev javasolta. */
+  state: "UNASSIGNED" | "SUGGESTED";
+  fileName: string;
+  sender: string | null;
+  /** ISO: a levél érkezése (ennek híján a tárolás ideje). */
+  receivedAt: string;
+  gross: string | null;
+  currency: string | null;
+  /** `AMOUNT`: a bruttó a terhelés (könyvelt vagy eredeti) összege; `SENDER`: a partner neve a feladó tartományában áll. */
+  match: "AMOUNT" | "SENDER";
+}
+
 export interface MissingInvoiceItemDetail extends MissingInvoiceItem {
+  /** A Javasolt számlák között váró, ehhez a terheléshez illő dokumentumok (kártya 3e166786): jelzés, nem jelölt. */
+  pendingSuggestions: MissingInvoicePendingSuggestion[];
   /** A partner ablakba eső, még nem párosított számlái (a drawer jelöltjei). */
   candidates: MissingInvoiceCandidate[];
   /** A párosított számlák közül a kézzel jelölhető vevőjűek. */

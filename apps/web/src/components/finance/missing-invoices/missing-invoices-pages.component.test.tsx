@@ -151,6 +151,7 @@ const itemDetail = (
   payeeDocuments: [],
   doublePaidWith: [],
   manualDocuments: [],
+  pendingSuggestions: [],
   candidates: [
     {
       documentId: "inv-2",

@@ -24,10 +24,11 @@ import { MissingInvoicesSuggestionsPage } from "./missing-invoices-suggestions-p
 vi.mock("next/font/local", () => ({
   default: () => ({ className: "pilot-inter-stub" }),
 }));
+const nav = vi.hoisted(() => ({ search: "" }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
   usePathname: () => "/penzugy/hianyzo-szamlak/javaslatok",
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(nav.search),
 }));
 
 const billingApi = vi.hoisted(() => ({
@@ -157,6 +158,34 @@ describe("MissingInvoicesSuggestionsPage", () => {
    * döntés után a sor a listán maradna; ha a bizonyosság nem a Jev számából
    * jönne.
    */
+  /*
+    A HIÁNYZÓ SZÁMLÁK SORÁRÓL NYITVA (kártya 3e166786, J1): a `?dokumentum=` sora kiemelve, a többi nem; ha közben eltűnt a listáról, a lap
+    kimondja, hol keresse. A KONTROLL a paraméter nélküli futás (a többi teszt): ott semmi nincs kiemelve.
+  */
+  it("highlights the document the Hiányzó számlák row linked to, and says so when it is gone", async () => {
+    nav.search = "dokumentum=doc-b";
+    try {
+      const { unmount } = render(<MissingInvoicesSuggestionsPage />);
+      expect((await rowOf("inv-67.pdf")).className).toMatch(
+        /bg-pilot-amber-50/,
+      );
+      expect((await rowOf("WR26-0220.pdf")).className).not.toMatch(
+        /bg-pilot-amber-50/,
+      );
+      expect(
+        screen.queryByText("A keresett számla már nincs a listán"),
+      ).toBeNull();
+      unmount();
+      nav.search = "dokumentum=doc-gone";
+      render(<MissingInvoicesSuggestionsPage />);
+      expect(
+        await screen.findByText("A keresett számla már nincs a listán"),
+      ).toBeInTheDocument();
+    } finally {
+      nav.search = "";
+    }
+  });
+
   it("accepts one and rejects the other, each through its own endpoint, and the decided row leaves the list", async () => {
     render(<MissingInvoicesSuggestionsPage />);
     const a = await rowOf("WR26-0220.pdf");
