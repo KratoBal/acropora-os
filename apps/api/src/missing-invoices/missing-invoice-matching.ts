@@ -897,11 +897,39 @@ export function matchMonth(input: MatchMonthInput): Map<string, MatchOutcome> {
   // 0b. A BEGYŰJTŐ ÁLTAL A FIZETÉS(EK)HEZ KÖTÖTT SZÁMLA (acrobot 25691): az
   // összeg és a partner a begyűjtéskor már egyezett, és több fizetésnél csak
   // így kerülhet egy számla mindegyikhez. Csak ha MINDEGYIK fizetés szabad.
-  for (const document of input.documents) {
+  // A DÍJBEKÉRŐ ITT IS CSAK TARTALÉK (acrobot 64069, UNAS ONLINE 2026-11-23; acrobot 25607 6. szabály): a begyűjtő a díjbekérőt is köti a
+  // kártyás fizetéshez, mert annak végösszege és kiállítója ugyanaz, mint a végszámláé. Ha a partnertől van pontos összegű, még szabad
+  // valódi számla az ablakban, a díjbekérő nem köt, és a terhelés a további szabályokhoz megy (a valódi számla előbb jön, mint a díjbekérő).
+  const realInvoiceFor = (
+    proforma: CandidateDocument,
+    debits: MatchableDebit[],
+  ) =>
+    proforma.gross !== null &&
+    input.documents.some(
+      (d) =>
+        d.kind === "INVOICE" &&
+        d.id !== proforma.id &&
+        !used.has(d.id) &&
+        d.currency === proforma.currency &&
+        d.gross !== null &&
+        exact(d.gross.minus(proforma.gross!).abs(), d.currency) &&
+        debits.some(
+          (debit) =>
+            debit.counterpartyName !== null &&
+            samePartner(d.supplierName, debit.counterpartyName, 0.5) &&
+            inWindow(debit.bookingDate, d.date),
+        ),
+    );
+  for (const document of [...input.documents].sort(proformaLast)) {
     const ids = document.cardPaymentIds ?? [];
     if (!ids.length || used.has(document.id)) continue;
     const debits = ids.map((id) => input.debits.find((d) => d.id === id));
     if (debits.some((d) => !d || outcomes.has(d.id))) continue;
+    if (
+      document.kind === "PROFORMA" &&
+      realInvoiceFor(document, debits as MatchableDebit[])
+    )
+      continue;
     used.add(document.id);
     for (const debit of debits as MatchableDebit[])
       outcomes.set(debit.id, {
