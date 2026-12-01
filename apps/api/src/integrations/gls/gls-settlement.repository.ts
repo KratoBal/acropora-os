@@ -69,11 +69,11 @@ export function codReportContentKey(report: GlsCodReport): string {
 }
 
 /** A kifizetettnek jelölhető kimenő bizonylatok: a számla fajtái; a sztornó, a helyesbítő és a díjbekérő nem. */
-const LIVE_DOCUMENT_TYPES: ReadonlySet<string> = new Set([
+const LIVE_DOCUMENT_TYPES = [
   "INVOICE",
   "FINAL_INVOICE",
   "ADVANCE_INVOICE",
-]);
+] as const;
 
 @Injectable()
 export class GlsSettlementRepository {
@@ -252,10 +252,20 @@ export class GlsSettlementRepository {
     numbers: readonly string[],
   ): Promise<Set<string>> {
     if (numbers.length === 0) return new Set();
+    // CSAK ÉLŐ SZÁMLA (barracuda és acrobot, 2026-12-01): a sztornózott számla, a sztornó, a helyesbítő és a díjbekérő száma nem kapja meg a feloldást, mert a könyvelői havi
+    // jelentés a feloldott számlát kifizetettnek mutatja. Ugyanaz a mérce, mint a kézi jóváhagyásnál (`approvalFacts`, `live`).
     const invoices = await prisma.invoice.findMany({
       where: {
         direction: "OUTBOUND",
         invoiceNumber: { in: [...new Set(numbers)] },
+        status: "ISSUED",
+        documentType: { in: [...LIVE_DOCUMENT_TYPES] },
+        correctionInvoices: {
+          none: {
+            documentType: "STORNO",
+            status: { in: ["ISSUED", "ISSUING"] },
+          },
+        },
       },
       select: { invoiceNumber: true },
     });
@@ -440,7 +450,9 @@ export class GlsSettlementRepository {
         currency: invoice.currency,
         live:
           invoice.status === "ISSUED" &&
-          LIVE_DOCUMENT_TYPES.has(invoice.documentType) &&
+          (LIVE_DOCUMENT_TYPES as readonly string[]).includes(
+            invoice.documentType,
+          ) &&
           invoice.correctionInvoices.length === 0,
       })),
     };

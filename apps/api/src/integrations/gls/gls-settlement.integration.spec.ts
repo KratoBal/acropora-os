@@ -277,6 +277,16 @@ describe("GLS settlement integration", { skip: gate.mode === "skip" }, () => {
     );
   });
 
+  it("the automatic resolution knows only live invoices: not a stornoed one, not the storno document", async () => {
+    const known = await new GlsSettlementRepository().existingInvoiceNumbers([
+      `${INVOICE_PREFIX}-2026-1`,
+      `${INVOICE_PREFIX}-2026-4`,
+      `${INVOICE_PREFIX}-2026-5`,
+      `${INVOICE_PREFIX}-2026-404`,
+    ]);
+    assert.deepEqual([...known], [`${INVOICE_PREFIX}-2026-1`]);
+  });
+
   it("puts the month's transfer and its invoice into the accountant's file, and not the next month's", async () => {
     const september = await service.monthlyReport(2026, 9);
     const workbook = new ExcelJS.Workbook();
