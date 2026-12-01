@@ -467,10 +467,16 @@ describe("renderWebshopMail", () => {
     // the subject is the shop's text, escaped like every value: no markup reaches the mail
     assert.match(
       hu.text,
-      /ha ebből újra érkezik: Acropora <b>abrolhosensis<\/b>\./,
+      /ha újra kapható ez: Acropora <b>abrolhosensis<\/b>\./,
     );
     assert.doesNotMatch(hu.html, /<b>abrolhosensis/);
     assert.match(hu.text, /A link 2026\. november 16\. végéig működik\./);
+    // the promise the consent sentence makes: one mail after the confirmation, and a one-click leaving without a login
+    assert.match(
+      hu.text,
+      /Megerősítés után egyetlen levelet küldünk, amikor ebből kapható lesz\./,
+    );
+    assert.match(hu.text, /\) \(egy kattintás, bejelentkezés nélkül\)\./);
     assert.doesNotMatch(hu.html, /ACROPORABLOCK|\{\{/);
     const en = renderWebshopMail(template("WEBSHOP_STOCK_ALERT_CONFIRM_EN"), {
       ...facts,
@@ -480,6 +486,12 @@ describe("renderWebshopMail", () => {
     if (!en.ok) return;
     assert.equal(en.subject, "Confirm your notification request");
     assert.match(en.text, /The link works until 16 November 2026\./);
+    assert.match(en.text, /when this is available again: Acropora/);
+    assert.match(
+      en.text,
+      /After you confirm, we send you one mail when it is available\./,
+    );
+    assert.match(en.text, /\) \(one click, no login\)\./);
     assert.match(en.html, />Confirm the request<\/a>/);
     assert.match(en.html, />Unsubscribe<\/a>/);
   });
@@ -543,7 +555,7 @@ describe("renderWebshopMail", () => {
     );
     assert.equal(hu.ok, true);
     if (!hu.ok) return;
-    assert.equal(hu.subject, "Megérkezett: Acropora abrolhosensis");
+    assert.equal(hu.subject, "Újra kapható: Acropora abrolhosensis");
     assert.match(
       hu.html,
       /<a href="https:\/\/shop\.example\/hu\/termek\/acropora-abrolhosensis-ultra"[^>]*>Megnézem<\/a>/,
@@ -554,8 +566,15 @@ describe("renderWebshopMail", () => {
     );
     assert.match(
       hu.text,
-      /ha ebből újra érkezik: Acropora abrolhosensis\. Most kapható:/,
+      /ha újra kapható ez: Acropora abrolhosensis\. Most kapható:/,
     );
+    // why the mail came, that it is the only one, and the one-click leaving (the consent sentence's promises)
+    assert.match(
+      hu.text,
+      /Azért kapod ezt a levelet, mert ezen az e-mail-címen értesítést kértél, és megerősítetted\./,
+    );
+    assert.match(hu.text, /többet nem küldünk\./);
+    assert.match(hu.text, /\) \(egy kattintás, bejelentkezés nélkül\)\./);
     // the piece's name is the shop's text, escaped like every value: no markup reaches the mail
     assert.match(hu.text, /Acropora abrolhosensis <i>ULTRA<\/i>/);
     assert.doesNotMatch(hu.html, /<i>ULTRA/);
@@ -566,7 +585,13 @@ describe("renderWebshopMail", () => {
     });
     assert.equal(en.ok, true);
     if (!en.ok) return;
-    assert.equal(en.subject, "It has arrived: Acropora abrolhosensis");
+    assert.equal(en.subject, "Available again: Acropora abrolhosensis");
+    assert.match(
+      en.text,
+      /You get this e-mail because you asked for a notification at this address and confirmed it\./,
+    );
+    assert.match(en.text, /we will not send more\./);
+    assert.match(en.text, /\) \(one click, no login\)\./);
     assert.match(en.html, />Take a look<\/a>/);
     assert.match(en.html, />Unsubscribe<\/a>/);
   });
