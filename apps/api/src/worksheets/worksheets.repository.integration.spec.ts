@@ -1908,7 +1908,7 @@ describe(
             note: "kiszerelve",
             actorUserId,
           }),
-          true,
+          "OK",
         );
         assert.equal(
           await jobs.setMaintenanceSteps({
@@ -1917,7 +1917,7 @@ describe(
             note: "kiszerelve",
             actorUserId,
           }),
-          false,
+          "NOT_GENERAL",
         );
         const state = await jobs.maintenanceStepState(general.jobId);
         assert.equal(state?.steps.REMOVED?.toISOString(), at.toISOString());

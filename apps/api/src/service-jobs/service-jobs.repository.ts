@@ -105,6 +105,9 @@ export function serviceJobSearchWhere(
 }
 
 /** A fajta-átállítás kimenete: a zár alatt dőlt el, és a szolgáltatás ebből mond mondatot. */
+/** A lépés-írás kimenete: `NOT_GENERAL` = a lap fajtáját közben átállították (a hívó 409-et mond). */
+export type SetMaintenanceStepsOutcome = "OK" | "NOT_FOUND" | "NOT_GENERAL";
+
 export type SetMaintenanceKindOutcome =
   "OK" | "NOT_FOUND" | "STEPS_RECORDED" | "SIGNED";
 
@@ -783,8 +786,9 @@ export class ServiceJobsRepository {
   }
 
   /**
-   * A LÉPÉSEK ÍRÁSA A NAPLÓSORRAL EGY TRANZAKCIÓBAN. Csak az általános fajtájú karbantartási lapra ír (a `where` is kimondja, nem csak az adatbázis CHECK-je): nulla érintett sor =
-   * hamis visszatérés, és a hívó 404-et mond.
+   * A LÉPÉSEK ÍRÁSA A NAPLÓSORRAL EGY TRANZAKCIÓBAN, A LAP SORÁNAK ZÁRA ALATT (barracuda, #3101 maradék; acrobot 64063). A fajtát a zár alatt olvassuk újra, ugyanazt a sort
+   * zárolva, mint a fajta-átállítás: egy közben átállított lapra nem írunk lépést, és ennek külön neve van (`NOT_GENERAL`), hogy a hívó 409-et mondjon, ne a 404-et, ami
+   * "nincs ilyen lap"-ot jelentene.
    */
   async setMaintenanceSteps(input: {
     serviceJobId: string;
@@ -796,17 +800,21 @@ export class ServiceJobsRepository {
     };
     note: string;
     actorUserId: string | null;
-  }): Promise<boolean> {
+  }): Promise<SetMaintenanceStepsOutcome> {
     return this.database.$transaction(async (transaction) => {
-      const updated = await transaction.serviceJob.updateMany({
-        where: {
-          id: input.serviceJobId,
-          kind: "MAINTENANCE",
-          maintenanceKind: "GENERAL",
-        },
+      const locked = await transaction.$queryRaw<
+        { kind: string; maintenanceKind: string | null }[]
+      >`
+        SELECT "kind", "maintenanceKind" FROM "ServiceJob"
+        WHERE "id" = ${input.serviceJobId}
+        FOR UPDATE`;
+      const current = locked[0];
+      if (!current || current.kind !== "MAINTENANCE") return "NOT_FOUND";
+      if (current.maintenanceKind !== "GENERAL") return "NOT_GENERAL";
+      await transaction.serviceJob.update({
+        where: { id: input.serviceJobId },
         data: input.data,
       });
-      if (updated.count !== 1) return false;
       await transaction.serviceJobEvent.create({
         data: {
           serviceJobId: input.serviceJobId,
@@ -815,7 +823,7 @@ export class ServiceJobsRepository {
           actorUserId: input.actorUserId,
         },
       });
-      return true;
+      return "OK";
     });
   }
 
