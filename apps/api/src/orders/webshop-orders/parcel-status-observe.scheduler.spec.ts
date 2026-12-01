@@ -194,6 +194,61 @@ describe("ParcelStatusObserveScheduler on the schedule", () => {
   });
 });
 
+describe("ParcelStatusObserveScheduler with both carriers on", () => {
+  const wait = (ms: number) =>
+    new Promise((resolve) => setTimeout(resolve, ms));
+  /** A service that refuses a second observation while one runs, as the real one does (`BUSY`). */
+  const realisticService = (completed: string[], failFirst?: string) => {
+    let running = false;
+    let failed = false;
+    return {
+      observe: async (carrier: string) => {
+        if (running)
+          throw new ConflictException({ code: "BUSY", message: "fut" });
+        running = true;
+        try {
+          await wait(40);
+          if (carrier === failFirst && !failed) {
+            failed = true;
+            throw new ConflictException({ code: "BUSY", message: "fut" });
+          }
+          completed.push(carrier);
+          return OBSERVATION;
+        } finally {
+          running = false;
+        }
+      },
+    } as never;
+  };
+
+  it("PIROSIT: both carriers are observed on a shared start-up delay: the second waits its turn, it is not skipped as BUSY", async () => {
+    process.env.PARCEL_STATUS_OBSERVE_STARTUP_DELAY_MINUTES = "0";
+    process.env.GLS_STATUS_OBSERVE_ENABLED = "true";
+    process.env.FOXPOST_STATUS_OBSERVE_ENABLED = "true";
+    const completed: string[] = [];
+    const s = new ParcelStatusObserveScheduler(realisticService(completed));
+    s.onModuleInit();
+    await wait(250);
+    s.onModuleDestroy();
+    assert.deepEqual(completed, ["gls", "foxpost"]);
+  });
+
+  it("PIROSIT: a BUSY refusal is asked again soon, not after the whole interval", async () => {
+    process.env.PARCEL_STATUS_OBSERVE_STARTUP_DELAY_MINUTES = "0";
+    process.env.FOXPOST_STATUS_OBSERVE_ENABLED = "true";
+    delete process.env.GLS_STATUS_OBSERVE_ENABLED;
+    const completed: string[] = [];
+    const s = new ParcelStatusObserveScheduler(
+      realisticService(completed, "foxpost"),
+    );
+    s.busyRetryMs = 20;
+    s.onModuleInit();
+    await wait(300);
+    s.onModuleDestroy();
+    assert.deepEqual(completed, ["foxpost"]);
+  });
+});
+
 describe("ParcelStatusObserveScheduler against the real observer and factory", () => {
   const realService = () => {
     const service = new ParcelStatusCodesService();
