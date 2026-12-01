@@ -25,9 +25,11 @@ const ENV = { RICH_TEXT_IMAGE_HOSTS: "static.acropora.hu" };
 function setup(
   outcome: ArticleSaveOutcome = "ok",
   known: { products?: number; taxa?: string[] } = {},
+  channel: string | null = "ARTICLE",
 ) {
   const saved: ArticleBodyInput[] = [];
   const repository = {
+    channelOf: async () => channel,
     detail: async () => null,
     editable: async () => true,
     taxonOptions: async () => [
@@ -147,9 +149,50 @@ describe("ArticleService.save", () => {
       ["not-article", ConflictException],
       ["not-editable", ConflictException],
       ["slug-taken", ConflictException],
+      ["channel-not-allowed", BadRequestException],
     ] as const) {
       const { service } = setup(outcome);
       await assert.rejects(service.save("c1", body(), "u-1"), error, outcome);
     }
+  });
+
+  /*
+    THE VIDEO SCRIPT (R4). What turns these red: a webshop or ReefClub channel stored on a script (it would carry a place to
+    show on, and the editor would offer it); an article saved without a channel; an item that is no article and no script, or
+    no item at all, reaching the store.
+  */
+  it("a video script is stored with no channel; a channel on it is refused before the store", async () => {
+    const script = setup("ok", {}, "VIDEO_SCRIPT");
+    await script.service.save("c1", body({ channels: [] }), "u-1");
+    assert.deepEqual(script.saved[0]?.channels, []);
+    for (const channels of [["WEBSHOP_BLOG"], ["REEFCLUB"]]) {
+      const refused = setup("ok", {}, "VIDEO_SCRIPT");
+      await assert.rejects(
+        refused.service.save("c1", body({ channels }), "u-1"),
+        /video script shows nowhere/,
+      );
+      assert.equal(refused.saved.length, 0);
+    }
+    // CONTROL: an article still needs a place to show
+    const article = setup("ok", {}, "ARTICLE");
+    await assert.rejects(
+      article.service.save("c1", body({ channels: [] }), "u-1"),
+      BadRequestException,
+    );
+    assert.equal(article.saved.length, 0);
+  });
+
+  it("an item that is no article or script is a 409, a missing item a 404, both before the store", async () => {
+    const post = setup("ok", {}, "FACEBOOK_POST");
+    await assert.rejects(
+      post.service.save("c1", body(), "u-1"),
+      ConflictException,
+    );
+    const missing = setup("ok", {}, null);
+    await assert.rejects(
+      missing.service.save("c1", body(), "u-1"),
+      NotFoundException,
+    );
+    assert.equal(post.saved.length + missing.saved.length, 0);
   });
 });

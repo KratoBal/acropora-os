@@ -35,6 +35,7 @@ export const CHANNEL_LABELS: Record<ContentChannel, string> = {
   TEACHING_SOURCE: "Oktatóanyag",
   OTHER: "Egyéb",
   NEWSLETTER: "Hírlevél",
+  VIDEO_SCRIPT: "Videó-forgatókönyv",
 };
 
 /**

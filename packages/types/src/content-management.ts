@@ -24,7 +24,9 @@ export type ContentChannel =
   | "TEACHING_SOURCE"
   | "OTHER"
   /** The newsletter (T5.5 S4): two rows of the calendar template are newsletters. */
-  | "NEWSLETTER";
+  | "NEWSLETTER"
+  /** A video script (card 77f91576, R4): its body is an article body; it is never published or sent. */
+  | "VIDEO_SCRIPT";
 
 /** Melyik szerep szemével kérdezzük, hogy „mi vár rám". */
 export type ContentViewerRole = "author" | "reviewer" | "approver" | "sender";

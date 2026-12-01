@@ -2,11 +2,12 @@
 
 import { isAllowedFullImageSrc } from "@acropora/rich-text";
 import {
-  ARTICLE_CHANNELS,
   ARTICLE_LIMITS,
+  hasArticleBody,
   hasPermission,
   parseArticleBodyInput,
   PERMISSIONS,
+  publishableChannels,
   type ArticleBodyInput,
   type ArticleChannel,
   type ArticleDetail,
@@ -105,14 +106,21 @@ interface FormState {
   taxonKeys: string[];
 }
 
-function formFrom(article: ArticleDetail | null, title: string): FormState {
+function formFrom(
+  article: ArticleDetail | null,
+  title: string,
+  channel: string,
+): FormState {
   return {
     slug: article?.slug ?? suggestArticleSlug(title),
     excerpt: article?.excerpt ?? "",
     bodyHtml: article?.bodyHtml ?? "",
     coverImageUrl: article?.coverImageUrl ?? "",
     coverImageAlt: article?.coverImageAlt ?? "",
-    channels: article?.channels ?? ["WEBSHOP_BLOG"],
+    // a new article shows on the webshop blog; a video script nowhere (R4)
+    channels: article?.channels ?? [
+      ...publishableChannels(channel).slice(0, 1),
+    ],
     byline: article?.byline ?? "",
     seoTitle: article?.seoTitle ?? "",
     metaDescription: article?.metaDescription ?? "",
@@ -294,7 +302,7 @@ export function ArticleEditorPage({ contentId }: { contentId: string }) {
         setImageHosts(data.imageHosts);
         setTaxonOptions(data.taxonOptions);
         setArticle(data.article);
-        setForm(formFrom(data.article, detail.title));
+        setForm(formFrom(data.article, detail.title, detail.channel));
         setDirty(false);
       })
       .catch((cause: unknown) => {
@@ -357,14 +365,17 @@ export function ArticleEditorPage({ contentId }: { contentId: string }) {
     );
   if (!item || !form) return null;
 
-  if (item.channel !== "ARTICLE")
+  if (!hasArticleBody(item.channel))
     return (
       <Alert
         variant="info"
         title="Ez a tétel nem cikk"
-        description="Cikk-törzs csak a Cikk csatornájú tételhez tartozik."
+        description="Cikk-törzs csak a Cikk és a Videó-forgatókönyv csatornájú tételhez tartozik."
       />
     );
+  // a video script uses the article's editor, citations and approval; it shows nowhere (R4)
+  const videoScript = item.channel === "VIDEO_SCRIPT";
+  const showsOn = publishableChannels(item.channel);
 
   // a szerkesztő maga csak akkor jelenik meg, ha írni lehet; mentés közben
   // a mezők állnak, a szerkesztő marad
@@ -411,7 +422,7 @@ export function ArticleEditorPage({ contentId }: { contentId: string }) {
     const input = articleInputFrom(form);
     // ugyanaz a szigorú ellenőrzés, mint a szerveren: a hiba itt, a mező
     // mellett derül ki, nem egy elutasított kérésből
-    const parsed = parseArticleBodyInput(input);
+    const parsed = parseArticleBodyInput(input, item.channel);
     if (!parsed.ok) {
       setSaveError(parsed.message);
       return;
@@ -424,7 +435,7 @@ export function ArticleEditorPage({ contentId }: { contentId: string }) {
         parsed.value,
       );
       setArticle(fresh);
-      if (fresh) setForm(formFrom(fresh, item.title));
+      if (fresh) setForm(formFrom(fresh, item.title, item.channel));
       setDirty(false);
       setSaved(true);
       setCitationReload((n) => n + 1);
@@ -443,7 +454,7 @@ export function ArticleEditorPage({ contentId }: { contentId: string }) {
         <PilotBackLink href="/tartalom">Tartalom</PilotBackLink>
         <PageHeader
           title={item.title}
-          description={`Cikk · ${CONTENT_STATE_LABELS[item.state]}${
+          description={`${videoScript ? "Videó-forgatókönyv" : "Cikk"} · ${CONTENT_STATE_LABELS[item.state]}${
             article?.publishedAt
               ? ` · közzétéve ${dateTime(article.publishedAt)}`
               : ""
@@ -537,6 +548,12 @@ export function ArticleEditorPage({ contentId }: { contentId: string }) {
           */}
           <div className="space-y-1.5">
             <p className="block text-sm font-semibold text-dusk-900">Szöveg</p>
+            {videoScript ? (
+              <p className="text-sm text-pilot-grey-600">
+                Jelenetenként egy alcím, alatta a narráció. A
+                hivatkozás-ellenőrzés ugyanúgy mondatonként fut, mint a cikkben.
+              </p>
+            ) : null}
             {locked ? (
               <WebContentPreview
                 html={form.bodyHtml}
@@ -641,30 +658,40 @@ export function ArticleEditorPage({ contentId }: { contentId: string }) {
             ) : null}
           </div>
 
-          <fieldset className="space-y-2">
-            <legend className="text-sm font-semibold text-dusk-900">
-              Hol jelenik meg
-            </legend>
-            {ARTICLE_CHANNELS.map((channel) => (
-              <label key={channel} className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={form.channels.includes(channel)}
-                  disabled={readOnly}
-                  onChange={(event) =>
-                    update({
-                      channels: event.target.checked
-                        ? ARTICLE_CHANNELS.filter(
-                            (c) => c === channel || form.channels.includes(c),
-                          )
-                        : form.channels.filter((c) => c !== channel),
-                    })
-                  }
-                />
-                {CHANNEL_LABELS[channel]}
-              </label>
-            ))}
-          </fieldset>
+          {showsOn.length === 0 ? (
+            <p className="text-sm text-pilot-grey-600">
+              A videó-forgatókönyv sehol nem jelenik meg: a jóváhagyással ér
+              véget, a webshop blogra és a ReefClubba nem kerül ki.
+            </p>
+          ) : (
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-semibold text-dusk-900">
+                Hol jelenik meg
+              </legend>
+              {showsOn.map((channel) => (
+                <label
+                  key={channel}
+                  className="flex items-center gap-2 text-sm"
+                >
+                  <input
+                    type="checkbox"
+                    checked={form.channels.includes(channel)}
+                    disabled={readOnly}
+                    onChange={(event) =>
+                      update({
+                        channels: event.target.checked
+                          ? showsOn.filter(
+                              (c) => c === channel || form.channels.includes(c),
+                            )
+                          : form.channels.filter((c) => c !== channel),
+                      })
+                    }
+                  />
+                  {CHANNEL_LABELS[channel]}
+                </label>
+              ))}
+            </fieldset>
+          )}
 
           <PilotFormField
             label="Borítókép címe"

@@ -8682,6 +8682,9 @@ enum ContentChannel {
   OTHER
   /// A hírlevél (T5.5 S4): a tartalomnaptár sablonjának két sora hírlevél.
   NEWSLETTER
+  /// Videó-forgatókönyv (kártya 77f91576, R4): a törzse a cikkéé (`ArticleBody`, szerkesztő, hivatkozás-ellenőrzés, jóváhagyás),
+  /// a jelenetek a törzs alcímei. Nem megy ki sehova: megjelenési helye nincs, az útja a jóváhagyásnál véget ér.
+  VIDEO_SCRIPT
 }
 
 /// Egy tartalom-tétel: poszt, hirdetésszöveg vagy cikk, a keletkezésétől a

@@ -107,6 +107,7 @@ const TRACKING_SOURCE: Record<
   ARTICLE: { source: "acropora", medium: "article" },
   TEACHING_SOURCE: { source: "acropora", medium: "teaching" },
   NEWSLETTER: { source: "newsletter", medium: "email" },
+  VIDEO_SCRIPT: { source: "acropora", medium: "video" },
   OTHER: { source: "acropora", medium: "other" },
 };
 

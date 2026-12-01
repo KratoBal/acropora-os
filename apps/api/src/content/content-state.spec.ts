@@ -529,3 +529,29 @@ describe("a teaching source's path", () => {
     );
   });
 });
+
+describe("a video script's path (R4)", () => {
+  it("ends at its approval like a teaching source: never SCHEDULED or SENT, no correction move of a published article", () => {
+    for (const state of ALL_STATES)
+      assert.deepEqual(
+        [...allowedMoves(state, "VIDEO_SCRIPT")],
+        [...allowedMoves(state, "TEACHING_SOURCE")],
+        state,
+      );
+    assert.deepEqual(allowedMoves("READY_TO_SEND", "VIDEO_SCRIPT"), [
+      "AWAITING_REVISION",
+      "DISCARDED",
+    ]);
+    assert.equal(
+      planTransition("READY_TO_SEND", "SENT", "VIDEO_SCRIPT").kind,
+      "refused",
+    );
+    assert.equal(
+      planTransition("READY_TO_SEND", "SCHEDULED", "VIDEO_SCRIPT").kind,
+      "refused",
+    );
+    // CONTROL: the article keeps its way out and its correction move
+    assert.equal(canMove("READY_TO_SEND", "SENT", "ARTICLE"), true);
+    assert.equal(canMove("SENT", "AWAITING_REVISION", "ARTICLE"), true);
+  });
+});

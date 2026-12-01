@@ -15,6 +15,27 @@
 export const ARTICLE_CHANNELS = ["WEBSHOP_BLOG", "REEFCLUB"] as const;
 export type ArticleChannel = (typeof ARTICLE_CHANNELS)[number];
 
+/**
+ * THE CONTENT CHANNELS WHOSE BODY IS AN ARTICLE BODY (card 77f91576, R4, acrobot 64265 variant A): the video script uses the
+ * article's editor, citation check and approval, because the Research Engine's point is the trace from each sentence to its
+ * source. Its scenes are the body's headings, the narration their paragraphs.
+ */
+export const ARTICLE_BODY_CHANNELS = ["ARTICLE", "VIDEO_SCRIPT"] as const;
+
+export function hasArticleBody(channel: string): boolean {
+  return (ARTICLE_BODY_CHANNELS as readonly string[]).includes(channel);
+}
+
+/**
+ * A VIDEO SCRIPT SHOWS NOWHERE: it is filmed, not published, so it has no place to appear (`channels` stays empty) and its
+ * path ends at the approval. Only the article may carry a webshop blog or ReefClub channel.
+ */
+export function publishableChannels(
+  channel: string,
+): readonly ArticleChannel[] {
+  return channel === "ARTICLE" ? ARTICLE_CHANNELS : [];
+}
+
 export const ARTICLE_LIMITS = {
   slug: 120,
   excerpt: 300,
@@ -198,7 +219,14 @@ function uniqueStrings(
   return new Set(value).size === value.length ? (value as string[]) : false;
 }
 
-export function parseArticleBodyInput(body: unknown): ArticleBodyParse {
+/**
+ * `contentChannel` is the item's channel: an article shows on at least one of `ARTICLE_CHANNELS`, a video script on none
+ * (`publishableChannels`). Without it the body is read as an article's.
+ */
+export function parseArticleBodyInput(
+  body: unknown,
+  contentChannel = "ARTICLE",
+): ArticleBodyParse {
   if (!isRecord(body))
     return { ok: false, message: "the article is an object" };
   const stray = Object.keys(body).find((key) => !FIELDS.includes(key));
@@ -223,19 +251,18 @@ export function parseArticleBodyInput(body: unknown): ArticleBodyParse {
       ok: false,
       message: `bodyHtml: a string, at most ${ARTICLE_LIMITS.bodyHtml} characters`,
     };
+  const allowed: readonly string[] = publishableChannels(contentChannel);
   if (
     !Array.isArray(channels) ||
-    channels.length === 0 ||
-    channels.some(
-      (c) =>
-        typeof c !== "string" ||
-        !(ARTICLE_CHANNELS as readonly string[]).includes(c),
-    ) ||
+    (allowed.length > 0 && channels.length === 0) ||
+    channels.some((c) => typeof c !== "string" || !allowed.includes(c)) ||
     new Set(channels).size !== channels.length
   )
     return {
       ok: false,
-      message: `channels: at least one of ${ARTICLE_CHANNELS.join(", ")}, each once`,
+      message: allowed.length
+        ? `channels: at least one of ${allowed.join(", ")}, each once`
+        : "channels: a video script shows nowhere, so it has none",
     };
   if (typeof noindex !== "boolean")
     return { ok: false, message: "noindex: true or false" };
