@@ -48,6 +48,7 @@ import { currencyLabel } from "@/lib/format/currency";
 import { BarcodeEditor } from "./barcode-editor";
 import { unasStatusWithCode } from "@/lib/integrations/unas-status";
 import { VariantPriceEditor } from "./variant-price-editor";
+import { VariantVatRateEditor, vatRateLabel } from "./variant-vat-rate-editor";
 import { VariantSaleEditor } from "./variant-sale-editor";
 import { ProductImagesEditor } from "./product-images-editor";
 
@@ -1099,19 +1100,14 @@ export function ProductDetailPage({ productId }: { productId: string }) {
                   </PilotDataItem>
                   <PilotDataItem label="Egység">{variant.unit}</PilotDataItem>
                   {/*
-                    AZ ÁFA-KULCS (kártya f95615b5): a számlasorból felvett terméknél a sor saját kulcsa; EU-s vagy kulcs nélküli
-                    sornál üres, és azt itt látni kell, mert a számla és a pénztár ebből dolgozik. A UNAS-gazdájú termék kulcsa a
-                    tükörben áll, ott az üres nem hiány.
+                    AZ ÁFA-KULCS (kártya f95615b5): az OS-gazdájú terméknél a lenti szerkesztő mutatja és állítja (az üres ott
+                    „Nincs megadva”); a UNAS-gazdájú termék kulcsa a tükörben áll, itt csak látszik, és az üres nem hiány.
                   */}
-                  <PilotDataItem label="ÁFA-kulcs">
-                    {variant.vatRate !== null ? (
-                      `${Number(variant.vatRate).toLocaleString("hu-HU")}%`
-                    ) : product.catalogAuthority === "ACROPORA" ? (
-                      <PilotBadge variant="amber">Nincs megadva</PilotBadge>
-                    ) : (
-                      "—"
-                    )}
-                  </PilotDataItem>
+                  {product.catalogAuthority !== "ACROPORA" ? (
+                    <PilotDataItem label="ÁFA-kulcs">
+                      {vatRateLabel(variant.vatRate) ?? "—"}
+                    </PilotDataItem>
+                  ) : null}
                   <PilotDataItem label="Gyártói cikkszám">
                     {value(variant.manufacturerPartNumber)}
                   </PilotDataItem>
@@ -1123,6 +1119,16 @@ export function ProductDetailPage({ productId }: { productId: string }) {
                 </PilotDataGrid>
               </div>
 
+              {product.catalogAuthority === "ACROPORA" ? (
+                <VariantVatRateEditor
+                  productId={product.id}
+                  variantId={variant.id}
+                  vatRate={variant.vatRate}
+                  canManage={canManage}
+                  token={token}
+                  onSaved={() => setRequestVersion((current) => current + 1)}
+                />
+              ) : null}
               {product.catalogAuthority === "ACROPORA" ? (
                 <VariantPriceEditor
                   productId={product.id}
