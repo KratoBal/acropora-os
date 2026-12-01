@@ -434,7 +434,7 @@ export function GlsSettlementsPage() {
             <SettlementApproveField
               label={`Számlaszám – ${line.parcelNumber}`}
               value={invoiceDrafts[line.id] ?? ""}
-              placeholder="ACRW-2026/00000"
+              placeholder="Számlaszám(ok), vesszővel"
               disabled={working}
               onChange={(value) =>
                 setInvoiceDrafts((current) => ({

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { prisma } from "@acropora/database";
-import { ConflictException } from "@nestjs/common";
+import { BadRequestException, ConflictException } from "@nestjs/common";
 import ExcelJS from "exceljs";
 
 import { integrationDatabaseGate } from "../../common/integration-database.js";
@@ -74,6 +74,46 @@ describe("GLS settlement integration", { skip: gate.mode === "skip" }, () => {
         source: "MANUAL",
         invoiceNumber,
         partnerName: "Kitalalt Vevo",
+      },
+    });
+    // the hyphen series, in the shape of the 2026-12-01 line "CRPR-2026-28, 29": two invoices (200 + 300 Ft) pay one 500 Ft parcel
+    for (const [number, gross] of [
+      [`${INVOICE_PREFIX}-2026-1`, 200],
+      [`${INVOICE_PREFIX}-2026-2`, 300],
+      [`${INVOICE_PREFIX}-2026-3`, 700],
+    ] as const)
+      await prisma.invoice.create({
+        data: {
+          direction: "OUTBOUND",
+          source: "MANUAL",
+          invoiceNumber: number,
+          partnerName: "Kitalalt Vevo",
+          grossAmount: gross,
+          currency: "HUF",
+        },
+      });
+    // a sztornózott számla (az összege a soré, 500 Ft) és a sztornó bizonylata: egyik sem jelölhető kifizetettnek (barracuda, 2026-12-01)
+    const cancelled = await prisma.invoice.create({
+      data: {
+        direction: "OUTBOUND",
+        source: "MANUAL",
+        invoiceNumber: `${INVOICE_PREFIX}-2026-4`,
+        partnerName: "Kitalalt Vevo",
+        grossAmount: 500,
+        currency: "HUF",
+      },
+      select: { id: true },
+    });
+    await prisma.invoice.create({
+      data: {
+        direction: "OUTBOUND",
+        source: "MANUAL",
+        invoiceNumber: `${INVOICE_PREFIX}-2026-5`,
+        partnerName: "Kitalalt Vevo",
+        documentType: "STORNO",
+        referencedInvoiceId: cancelled.id,
+        grossAmount: -500,
+        currency: "HUF",
       },
     });
   });
@@ -169,14 +209,43 @@ describe("GLS settlement integration", { skip: gate.mode === "skip" }, () => {
     );
   });
 
-  it("refuses an approval against a stale line, then keeps the person's decision", async () => {
+  it("refuses a manual approval whose invoices do not add up to the line or do not exist, and leaves the line open", async () => {
     const open = (await service.reportDetail(reportId)).lines[1]!;
+    for (const [number, message] of [
+      [`${INVOICE_PREFIX}-2026-1`, /200 Ft.*500 Ft/],
+      [`${INVOICE_PREFIX}-2026-3`, /700 Ft.*500 Ft/],
+      [
+        `${INVOICE_PREFIX}-2026-1, 9`,
+        /Nincs ilyen kimenő számla: GLSIT-2026-9/,
+      ],
+      // a sztornózott számla összege a soré, mégsem jelölhető; a sztornó bizonylata sem
+      [`${INVOICE_PREFIX}-2026-4`, /GLSIT-2026-4 számla sztornózott/],
+      [`${INVOICE_PREFIX}-2026-5`, /GLSIT-2026-5 számla sztornózott/],
+    ] as const)
+      await assert.rejects(
+        service.approveLine(
+          reportId,
+          open.id,
+          { invoiceNumber: number, expectedUpdatedAt: open.updatedAt },
+          userId,
+        ),
+        (error: unknown) =>
+          error instanceof BadRequestException && message.test(error.message),
+      );
+    const after = (await service.reportDetail(reportId)).lines[1]!;
+    assert.equal(after.status, "NEEDS_REVIEW");
+    assert.deepEqual(after.invoiceNumbers, []);
+  });
+
+  it("refuses an approval against a stale line, then keeps the person's decision (two invoices, the shorthand)", async () => {
+    const open = (await service.reportDetail(reportId)).lines[1]!;
+    const numbers = `${INVOICE_PREFIX}-2026-1, 2`;
     await assert.rejects(
       service.approveLine(
         reportId,
         open.id,
         {
-          invoiceNumber: "ACRW-2026/00002",
+          invoiceNumber: numbers,
           expectedUpdatedAt: "2020-01-01T00:00:00.000Z",
         },
         userId,
@@ -186,14 +255,21 @@ describe("GLS settlement integration", { skip: gate.mode === "skip" }, () => {
     const approved = await service.approveLine(
       reportId,
       open.id,
-      { invoiceNumber: "ACRW-2026/00002", expectedUpdatedAt: open.updatedAt },
+      { invoiceNumber: numbers, expectedUpdatedAt: open.updatedAt },
       userId,
     );
     assert.equal(approved.status, "COMPLETED");
     assert.equal(approved.lines[1]!.resolutionSource, "MANUAL");
+    assert.deepEqual(approved.lines[1]!.invoiceNumbers, [
+      `${INVOICE_PREFIX}-2026-1`,
+      `${INVOICE_PREFIX}-2026-2`,
+    ]);
 
     const reprocessed = await service.reprocess(reportId);
-    assert.deepEqual(reprocessed.lines[1]!.invoiceNumbers, ["ACRW-2026/00002"]);
+    assert.deepEqual(reprocessed.lines[1]!.invoiceNumbers, [
+      `${INVOICE_PREFIX}-2026-1`,
+      `${INVOICE_PREFIX}-2026-2`,
+    ]);
     assert.equal(reprocessed.lines[1]!.resolutionSource, "MANUAL");
     assert.equal(
       reprocessed.lines[1]!.manualApprovedByDisplayName,
