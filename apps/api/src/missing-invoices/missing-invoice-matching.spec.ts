@@ -2764,3 +2764,111 @@ describe("a double payment the partner paid back", () => {
     );
   });
 });
+
+/*
+  A KÁRTYÁHOZ KÖTÖTT DÍJBEKÉRŐ ENGEDI A VALÓDI SZÁMLÁT (UNAS ONLINE 2026-11-23, acrobot 64069; 6. szabály). A begyűjtő a díjbekérőt is köti a kártyás fizetéshez
+  (ugyanaz a végösszeg és kiállító), a 0b szabály pedig a 3. szabály "valódi számla előbb" rendezése ELŐTT fut. MI PIROSÍT: ha a kötött díjbekérő elviszi a terhelést a
+  pontos összegű, szabad valódi számla elől; ha a díjbekérő a valódi számla nélkül is elenged; ha egy MÁS összegű számla elengedteti vele; ha a kötésre a sorrend dönt.
+*/
+describe("a card-bound proforma yields to the real invoice of the same partner and total", () => {
+  const card = () =>
+    debit({
+      bookingDate: "2026-11-23",
+      amount: D(22313),
+      counterpartyName: "UNAS ONLINE KFT.",
+      narrative: "2026.11.19 0194683438 UNAS ONLINE KFT.",
+    });
+  const proforma = (d: MatchableDebit, over: Partial<CandidateDocument> = {}) =>
+    doc({
+      number: "DN-1923339",
+      date: "2026-11-02",
+      gross: D(22313),
+      supplierName: "UNAS ONLINE KFT.",
+      kind: "PROFORMA",
+      source: "MAILBOX",
+      cardPaymentIds: [d.id],
+      ...over,
+    });
+  const invoice = (over: Partial<CandidateDocument> = {}) =>
+    doc({
+      number: "UO-431674/2026",
+      date: "2026-11-19",
+      gross: D(22313),
+      supplierName: "UNAS Online Kft.",
+      kind: "INVOICE",
+      source: "MAILBOX",
+      ...over,
+    });
+
+  it("the invoice wins, and the proforma stays free", () => {
+    const d = card();
+    const pf = proforma(d);
+    const inv = invoice();
+    const out = run([d], [pf, inv]).get(d.id)!;
+    assert.equal(out.state, "FOUND");
+    assert.deepEqual(
+      out.documents.map((x) => x.number),
+      ["UO-431674/2026"],
+    );
+  });
+
+  it("the same when the invoice is bound to the payment too, in either order", () => {
+    for (const reversed of [false, true]) {
+      const d = card();
+      const docs = [proforma(d), invoice({ cardPaymentIds: [d.id] })];
+      const out = run([d], reversed ? docs.reverse() : docs).get(d.id)!;
+      assert.deepEqual(
+        out.documents.map((x) => x.number),
+        ["UO-431674/2026"],
+      );
+    }
+  });
+
+  it("a proforma whose total the reading did not give still yields to the invoice bound to the same payment (the order decides)", () => {
+    const d = card();
+    const out = run(
+      [d],
+      [proforma(d, { gross: null }), invoice({ cardPaymentIds: [d.id] })],
+    ).get(d.id)!;
+    assert.deepEqual(
+      out.documents.map((x) => x.number),
+      ["UO-431674/2026"],
+    );
+  });
+
+  it("without a real invoice the bound proforma still pairs, and the state says proforma only", () => {
+    const d = card();
+    const out = run([d], [proforma(d)]).get(d.id)!;
+    assert.equal(out.state, "PROFORMA_ONLY");
+    assert.deepEqual(
+      out.documents.map((x) => x.number),
+      ["DN-1923339"],
+    );
+  });
+
+  it("an invoice of another total does not release the proforma", () => {
+    const d = card();
+    const out = run([d], [proforma(d), invoice({ gross: D(22000) })]).get(
+      d.id,
+    )!;
+    // the card binding decided (not a later rule that happens to reach the same proforma)
+    assert.match(out.reason, /kártyás fizetés/);
+    assert.deepEqual(
+      out.documents.map((x) => x.number),
+      ["DN-1923339"],
+    );
+  });
+
+  it("an invoice of another partner does not release the proforma", () => {
+    const d = card();
+    const out = run(
+      [d],
+      [proforma(d), invoice({ supplierName: "Teljesen Mas Kft." })],
+    ).get(d.id)!;
+    assert.match(out.reason, /kártyás fizetés/);
+    assert.deepEqual(
+      out.documents.map((x) => x.number),
+      ["DN-1923339"],
+    );
+  });
+});
