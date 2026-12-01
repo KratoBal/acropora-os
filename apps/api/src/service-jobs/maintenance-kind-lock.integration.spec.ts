@@ -247,6 +247,96 @@ describe(
       assert.equal(await kindOf(jobId), "GENERAL");
     });
 
+    it("a lépés-rögzítés a fajtaváltás zárán vár, és az átállított lapra nem ír: NOT_GENERAL, nem NOT_FOUND", async () => {
+      const { jobId } = await fixture();
+      await prisma.serviceJob.update({
+        where: { id: jobId },
+        data: { maintenanceKind: "GENERAL" },
+      });
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => (release = resolve));
+      let locked!: () => void;
+      const lockedPromise = new Promise<void>((resolve) => (locked = resolve));
+
+      // a fajtaváltás tranzakciója: zárolja a sort és átírja a fajtát, a COMMIT visszatartva
+      const switching = prisma.$transaction(
+        async (transaction) => {
+          await transaction.$queryRaw`SELECT "id" FROM "ServiceJob" WHERE "id" = ${jobId} FOR UPDATE`;
+          await transaction.serviceJob.update({
+            where: { id: jobId },
+            data: { maintenanceKind: "PREVENTIVE" },
+          });
+          locked();
+          await released;
+        },
+        { timeout: 30_000, maxWait: 30_000 },
+      );
+      await lockedPromise;
+
+      const pending = jobs.setMaintenanceSteps({
+        serviceJobId: jobId,
+        data: { removedAt: new Date() },
+        note: "kiszerelve",
+        actorUserId,
+      });
+      const earlyResult = await Promise.race([
+        pending.then(() => "settled"),
+        new Promise<string>((resolve) =>
+          setTimeout(() => resolve("blocked"), 1500),
+        ),
+      ]);
+      assert.equal(earlyResult, "blocked");
+
+      release();
+      await switching;
+      assert.equal(await pending, "NOT_GENERAL");
+      const state = await jobs.maintenanceStepState(jobId);
+      assert.equal(state?.steps.REMOVED, null);
+    });
+
+    it("az általános lapra a lépés ír, és a naplósor megvan; a hibajegy NOT_FOUND", async () => {
+      const { jobId } = await fixture();
+      await prisma.serviceJob.update({
+        where: { id: jobId },
+        data: { maintenanceKind: "GENERAL" },
+      });
+      assert.equal(
+        await jobs.setMaintenanceSteps({
+          serviceJobId: jobId,
+          data: { removedAt: new Date() },
+          note: "kiszerelve",
+          actorUserId,
+        }),
+        "OK",
+      );
+      assert.equal(
+        await prisma.serviceJobEvent.count({
+          where: { serviceJobId: jobId, kind: "FIELDS_EDITED" },
+        }),
+        1,
+      );
+      sequence += 1;
+      const ticket = await prisma.serviceJob.create({
+        data: {
+          jobNumber: `${PREFIX}-S${sequence}`,
+          title: "Hibajegy",
+          kind: "REPAIR",
+          customerId,
+          departmentId,
+        },
+        select: { id: true },
+      });
+      assert.equal(
+        await jobs.setMaintenanceSteps({
+          serviceJobId: ticket.id,
+          data: { removedAt: new Date() },
+          note: "kiszerelve",
+          actorUserId,
+        }),
+        "NOT_FOUND",
+      );
+    });
+
     it("az elutasított aláírás nem akadályozza az átállítást, a nem karbantartási lap nem található", async () => {
       const { jobId, versionId } = await fixture();
       await prisma.worksheetVersionSignature.create({

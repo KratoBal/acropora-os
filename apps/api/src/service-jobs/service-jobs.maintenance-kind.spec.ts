@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { ConflictException, NotFoundException } from "@nestjs/common";
+
 import {
   serviceJobDetailRow as row,
   type ServiceJobDetailRow,
@@ -152,6 +154,7 @@ describe("a karbantartási lap fajtájának átállítása", () => {
 function stepsServiceWith(
   detailRow: ServiceJobDetailRow,
   steps: Record<string, Date | null> = {},
+  outcome: "OK" | "NOT_FOUND" | "NOT_GENERAL" = "OK",
 ) {
   const written: Array<{ data: Record<string, Date>; note: string }> = [];
   const state = {
@@ -186,7 +189,7 @@ function stepsServiceWith(
     maintenanceStepState: async () => state as never,
     setMaintenanceSteps: async (input) => {
       written.push({ data: input.data as never, note: input.note });
-      return true;
+      return outcome;
     },
   };
   return {
@@ -217,6 +220,31 @@ describe("az általános karbantartás lépései", () => {
       "removedAt",
     ]);
     assert.match(written[0]!.note, /kiszerelve, szervizben, visszaszerelve/);
+  });
+
+  it("a közben átállított lap 409-et ad, a hiányzó lap 404-et: a kettő nem keveredik", async () => {
+    const switched = stepsServiceWith(generalRow(), {}, "NOT_GENERAL");
+    await assert.rejects(
+      () =>
+        switched.service.recordMaintenanceStep(
+          "job-1",
+          { step: "REMOVED" },
+          BELSOS,
+        ),
+      (error: unknown) =>
+        error instanceof ConflictException &&
+        /közben átállították/.test(error.message),
+    );
+    const missing = stepsServiceWith(generalRow(), {}, "NOT_FOUND");
+    await assert.rejects(
+      () =>
+        missing.service.recordMaintenanceStep(
+          "job-1",
+          { step: "REMOVED" },
+          BELSOS,
+        ),
+      NotFoundException,
+    );
   });
 
   it("az újraküldés nem ír semmit", async () => {
