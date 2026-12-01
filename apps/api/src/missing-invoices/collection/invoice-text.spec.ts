@@ -659,6 +659,28 @@ describe("cardPaymentMatch: a NAV-less invoice and the card payment(s) it was pa
   });
 });
 
+/*
+  A HOLLAND SZÁMLA-SZÓ (acrobot 64329, a holland szállító végszámlája). MI PIROSÍT: ha egy „Factuur” című PDF, külön
+  „invoice” szó nélkül, NOT_INVOICE lesz; ha egy holland hírlevél vagy egy összetett szó („factuuradres”) számla lesz; ha
+  egy „Factuur” cellájú fejléc mellett a lejjebb álló „proforma” díjbekérővé teszi.
+*/
+describe("the Dutch invoice word", () => {
+  it("a Factuur title is an invoice; a newsletter and a compound word are not", () => {
+    assert.equal(looksLikeInvoice("FACTUUR\nFactuurnummer: 2026-118"), true);
+    assert.equal(looksLikeInvoice("Ocean's Jewels\nFactuur 2026-118"), true);
+    assert.equal(
+      looksLikeInvoice(
+        "Nieuwsbrief december\nBekijk onze nieuwe koralen\nUw factuuradres wijzigen? Log in.",
+      ),
+      false,
+    );
+    assert.equal(
+      looksLikeProforma("Factuur | 2026-118\nVorige proforma: PF-12"),
+      false,
+    );
+  });
+});
+
 describe("contracts, offers and customs declarations are not invoices (acrobot 25784)", () => {
   it("by the title: the kind alone, or the kind and its number", () => {
     for (const title of [
@@ -668,6 +690,9 @@ describe("contracts, offers and customs declarations are not invoices (acrobot 2
       "Ajánlat",
       "Quotation #Q-2026/0412",
       "Megállapodás",
+      // a holland ajánlat (acrobot 64329, Oceansjewels „OF-00006”)
+      "OFFERTE",
+      "Offerte OF-00006",
     ])
       assert.equal(
         looksLikeOtherDocument(["Acropora Kft.", title, "szöveg"], "a.pdf"),
@@ -689,6 +714,7 @@ describe("contracts, offers and customs declarations are not invoices (acrobot 2
       "26HU123 árunyilatkozat.frx.pdf",
       "Angebot_4711.pdf",
       "mycarAjanlat_AMC297489479.pdf",
+      "Offerte_OF-00006.pdf",
     ])
       assert.equal(otherDocumentFileName(name), true, name);
     for (const name of ["inv26007910.pdf", "Szamla_2026-09.pdf", null])

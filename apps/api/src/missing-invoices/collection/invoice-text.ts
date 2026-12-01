@@ -79,10 +79,11 @@ export interface InvoiceTextHints {
 
 /**
  * A SZÁMLA-SZÓ ÖNÁLLÓ SZÓKÉNT: a „bankszámlaszám” nem számla. A `\b` az
- * ékezetes betűt nem tartja betűnek, ezért saját határ áll itt.
+ * ékezetes betűt nem tartja betűnek, ezért saját határ áll itt. A holland „factuur”
+ * (acrobot 64329, holland szállító, Oceansjewels) ugyanígy: a „factuuradres” nem számla.
  */
 const INVOICE_WORD =
-  /(?<!\p{L})(számla|szamla|e-számla|invoice|rechnung|facture|faktura|fattura|factura|díjbekérő|díjértesítő|díjértesítés)(?!\p{L})/iu;
+  /(?<!\p{L})(számla|szamla|e-számla|invoice|rechnung|facture|faktura|fattura|factura|factuur|díjbekérő|díjértesítő|díjértesítés)(?!\p{L})/iu;
 
 /**
  * A SZÁMLASZÁM CÍMKÉI. A sorrend számít: a hosszabb, pontosabb címke áll
@@ -497,13 +498,13 @@ export function reminderFileName(fileName: string | null | undefined): boolean {
  * számlát egyet sem. Mind a 10-et a fájlneve fogja meg; a cím a fájlnév nélküli
  * új levelekre való.
  */
-const OTHER_DOCUMENT_KIND = String.raw`(?:adásvételi\s+|vállalkozási\s+|bérleti\s+)?(?:keret)?szerződés|megállapodás|árajánlat|ajánlat|quotation|angebot|devis|árunyilatkozat|vámáru-nyilatkozat`;
+const OTHER_DOCUMENT_KIND = String.raw`(?:adásvételi\s+|vállalkozási\s+|bérleti\s+)?(?:keret)?szerződés|megállapodás|árajánlat|ajánlat|quotation|angebot|devis|offerte|árunyilatkozat|vámáru-nyilatkozat`;
 const OTHER_DOCUMENT_TITLE = new RegExp(
   String.raw`^[\s|:\-–]*(?:${OTHER_DOCUMENT_KIND})(?:[\s|#\-–]+[\p{Lu}\d][\p{L}\d/._-]*\d[\p{L}\d/._-]*)?[\s|\-–]*$`,
   "iu",
 );
 const OTHER_DOCUMENT_NAME =
-  /(?<!\p{L})(szerződés|szerzodes|árajánlat|arajanlat|ajánlat|ajanlat|árunyilatkozat|arunyilatkozat|quotation|angebot)/iu;
+  /(?<!\p{L})(szerződés|szerzodes|árajánlat|arajanlat|ajánlat|ajanlat|árunyilatkozat|arunyilatkozat|quotation|angebot|offerte)/iu;
 
 /** A fájlnév szerződésé, ajánlaté vagy vámnyilatkozaté (a tárolt dokumentumnál csak ez van kéznél). */
 export function otherDocumentFileName(
@@ -548,7 +549,7 @@ export function looksLikeReminder(
  * „Bankszámla”, „Számla száma” nem az: a cella egésze a szó.
  */
 const INVOICE_TITLE_CELL =
-  /(?:^|\|)\s*(?:sz[áa]mla|invoice|rechnung|facture)\s*(?:\||$)/imu;
+  /(?:^|\|)\s*(?:sz[áa]mla|invoice|rechnung|facture|factuur)\s*(?:\||$)/imu;
 
 /**
  * DÍJBEKÉRŐ-E A DOKUMENTUM.
