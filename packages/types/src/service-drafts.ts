@@ -65,7 +65,7 @@ export interface ServiceDraftItem {
     /** Hány csatolmány maradt ki (típus, méret vagy darabszám miatt). */
     droppedAttachments: number;
     /**
-     * A feladó-hitelesítés eredménye (ticket@, kártya 1eefb610): `DMARC_PASS`, `DMARC_NONE` (a feladó domainje nem hitelesít), `DMARC_NOT_PASS`, ...;
+     * A feladó-hitelesítés eredménye (ticket@, kártya 1eefb610): `DMARC_PASS`, `DKIM_ALIGNED_NO_DMARC` (DMARC nélkül, a domain pontosan igazított DKIM-aláírásával igazolt), `DMARC_NONE` (a feladó domainje nem hitelesít), `DMARC_NOT_PASS`, ...;
      * az ismeretlen feladó sora ebből mondja meg, miért nem lett vázlat. A Cápasuli soroknál null.
      */
     authVerdict?: string | null;
