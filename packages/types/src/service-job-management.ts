@@ -4,6 +4,11 @@ import type {
   PartnerClosedReason,
 } from "./common-service-status.js";
 import type { WorksheetVersionStatus } from "./worksheet-management.js";
+import type {
+  AssetMaintenanceKind,
+  MaintenanceStep,
+  MaintenanceStepTimes,
+} from "./asset-maintenance.js";
 
 /**
  * A HIBAJEGY, AHOGY A FELÜLET LÁTJA.
@@ -65,6 +70,18 @@ export function isFinishedServiceJob(status: ServiceJobStatusValue): boolean {
 export type ServiceJobPartnerStatus =
   "NEW" | "IN_PROGRESS" | "COMPLETED" | "CLOSED";
 
+/** Egy külső szerviz-munkalap: az eszköz dokumentuma, a karbantartási laphoz kötve (kártya e8d15fd8). */
+export interface ServiceJobServiceWorksheet {
+  documentId: string;
+  assetId: string;
+  assetNumber: string;
+  assetName: string;
+  fileName: string;
+  contentType: string;
+  sizeBytes: number;
+  createdAt: string;
+}
+
 export interface ServiceJobListItem {
   reporterPersonName?: string | null;
   /** Shared formatted label, including the partner-side person. */
@@ -74,6 +91,8 @@ export interface ServiceJobListItem {
   title: string;
   /** Javítás vagy szerződéses karbantartás; a kliens ebből nevezi meg a sort. */
   kind: "REPAIR" | "MAINTENANCE";
+  /** A karbantartás fajtája (megelőző vagy általános); `null` a hibajegyen és a fajta nélküli lapon (kártya c8f4ec0c). */
+  maintenanceKind?: AssetMaintenanceKind | null;
   status: ServiceJobStatusValue;
   partnerStatus: ServiceJobPartnerStatus;
   partnerStatusLabel: string;
@@ -448,6 +467,12 @@ export interface ServiceJobDetail {
    * feltételét, nem itt.
    */
   kind: ServiceJobKind;
+  /** A karbantartás fajtája (kártya c8f4ec0c): csak karbantartási lapon, és csak ha megadták. */
+  maintenanceKind?: AssetMaintenanceKind | null;
+  /** Az általános karbantartás lépései (kártya e8d15fd8): csak a GENERAL fajtájú lapon, egyébként `null`. */
+  maintenanceSteps?: MaintenanceStepTimes | null;
+  /** A szervizben keletkezett külső munkalapok az eszköz iratai közül, a lap szerint (kártya e8d15fd8). Belső nézet. */
+  serviceWorksheets?: ServiceJobServiceWorksheet[];
   title: string;
   description: string | null;
   status: ServiceJobStatusValue;
@@ -643,6 +668,13 @@ export type ServiceJobTimelineEntry =
       at: string;
       sortKey: string;
       removal: ServiceJobDocumentRemoval;
+    }
+  /** Az általános karbantartás egy lépése (kártya e8d15fd8, acrobot 63965): belső bejegyzés, a partner idővonalába nem kerül. */
+  | {
+      kind: "step";
+      at: string;
+      sortKey: string;
+      step: MaintenanceStep;
     };
 
 /**
@@ -654,6 +686,22 @@ export type ServiceJobTimelineEntry =
  * sorrendben adná vissza ugyanazokat a sorokat. A másodlagos kulcs a fajta,
  * a harmadlagos az azonosító - mindkettő állandó.
  */
+/** A rögzített lépések idővonal-bejegyzései; a `sortKey` a lépés sorszáma, hogy azonos időnél is a lépések sorrendje maradjon. */
+function maintenanceStepEntries(
+  steps: MaintenanceStepTimes | null | undefined,
+): ServiceJobTimelineEntry[] {
+  if (!steps) return [];
+  const fields: Array<[MaintenanceStep, string | null]> = [
+    ["REMOVED", steps.removedAt],
+    ["AT_SERVICE", steps.atServiceAt],
+    ["REINSTALLED", steps.reinstalledAt],
+    ["COMMISSIONED", steps.commissionedAt],
+  ];
+  return fields.flatMap(([step, at], index) =>
+    at ? [{ kind: "step" as const, at, sortKey: String(index), step }] : [],
+  );
+}
+
 export function serviceJobTimeline(detail: {
   events: ServiceJobStatusEvent[];
   worksheets: ServiceJobWorksheetLink[];
@@ -666,6 +714,8 @@ export function serviceJobTimeline(detail: {
    * senki semmit. Kötelezőként a fordító kérdezi meg a hívót, nem a felhasználó.
    */
   documentRemovals: ServiceJobDocumentRemoval[];
+  /** Az általános karbantartás lépései (kártya e8d15fd8): a rögzített lépések idővonal-bejegyzést kapnak. Elhagyható: hibajegyen és a nem általános lapon nincs. */
+  maintenanceSteps?: MaintenanceStepTimes | null;
 }): ServiceJobTimelineEntry[] {
   const entries: ServiceJobTimelineEntry[] = [
     ...detail.events.map((event): ServiceJobTimelineEntry => ({
@@ -692,6 +742,7 @@ export function serviceJobTimeline(detail: {
       sortKey: removal.id,
       removal,
     })),
+    ...maintenanceStepEntries(detail.maintenanceSteps),
   ];
 
   return entries.sort((a, b) => {
@@ -1105,41 +1156,47 @@ export function partnerServiceJobDetail(
     departmentPath: detail.departmentPath,
     createdAt: detail.createdAt,
     assets: detail.assets,
-    timeline: detail.timeline.map((entry) =>
-      entry.kind === "status"
-        ? {
-            kind: "status" as const,
-            at: entry.at,
-            sortKey: entry.sortKey,
-            event: {
-              id: entry.event.id,
-              isCreation: entry.event.fromStatus === null,
-              /*
+    // az általános karbantartás lépései belső bejegyzések: a partner idővonalába nem kerülnek
+    timeline: detail.timeline
+      .filter(
+        (entry): entry is Exclude<typeof entry, { kind: "step" }> =>
+          entry.kind !== "step",
+      )
+      .map((entry) =>
+        entry.kind === "status"
+          ? {
+              kind: "status" as const,
+              at: entry.at,
+              sortKey: entry.sortKey,
+              event: {
+                id: entry.event.id,
+                isCreation: entry.event.fromStatus === null,
+                /*
                 A BELSO ERTEKBOL LESZ PARTNERI FELIRAT, ES A NYERS ERTEK ITT
                 MARAD. Ez a fuggveny az EGYETLEN hely, ahol a ketto talalkozik
                 -- ezert all a lekepezes ugyanebben a fajlban, es ezert nem kell
                 hozza sem uj vegpont, sem szerver-oldali szamitas.
               */
-              partnerStatusLabel: partnerStatusLabel(entry.event.toStatus),
-              actorName: entry.event.actorName,
-              createdAt: entry.event.createdAt,
-            },
-          }
-        : entry.kind === "worksheet"
-          ? {
-              kind: "worksheet" as const,
-              at: entry.at,
-              sortKey: entry.sortKey,
-              worksheet: {
-                id: entry.worksheet.id,
-                number: entry.worksheet.number,
-                subject: entry.worksheet.subject,
-                createdAt: entry.worksheet.createdAt,
-                handedOverAt: entry.worksheet.handedOverAt,
+                partnerStatusLabel: partnerStatusLabel(entry.event.toStatus),
+                actorName: entry.event.actorName,
+                createdAt: entry.event.createdAt,
               },
             }
-          : entry,
-    ),
+          : entry.kind === "worksheet"
+            ? {
+                kind: "worksheet" as const,
+                at: entry.at,
+                sortKey: entry.sortKey,
+                worksheet: {
+                  id: entry.worksheet.id,
+                  number: entry.worksheet.number,
+                  subject: entry.worksheet.subject,
+                  createdAt: entry.worksheet.createdAt,
+                  handedOverAt: entry.worksheet.handedOverAt,
+                },
+              }
+            : entry,
+      ),
   };
 }
 

@@ -47,21 +47,27 @@ const orders = vi.hoisted(() => ({ createContractJob: vi.fn() }));
  *     sajat szerverere. A teszt viselkedese igy nem a kodtol fugg, hanem
  *     attol, mi fut meg a gepen.
  */
-const assets = vi.hoisted(() => ({ list: vi.fn() }));
+const assets = vi.hoisted(() => ({ list: vi.fn(), maintenanceStart: vi.fn() }));
 
 const sheets = vi.hoisted(() => ({
   selectablePartners: vi.fn(),
   departments: vi.fn(),
   assignableUsers: vi.fn(),
 }));
-const navigation = vi.hoisted(() => ({ push: vi.fn() }));
+const navigation = vi.hoisted(() => ({
+  push: vi.fn(),
+  params: new URLSearchParams(),
+}));
 const auth = vi.hoisted(() => ({ session: null as Session | null }));
 
 // the form stands in the Pilot theme root now (the shared form scaffold), which loads a local font
 vi.mock("next/font/local", () => ({
   default: () => ({ className: "pilot-inter-stub" }),
 }));
-vi.mock("next/navigation", () => ({ useRouter: () => navigation }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => navigation,
+  useSearchParams: () => navigation.params,
+}));
 vi.mock("@/components/auth/auth-provider", () => ({
   useAuth: () => ({ session: auth.session }),
 }));
@@ -110,6 +116,8 @@ describe("ServiceJobEditorPage", () => {
   beforeEach(() => {
     auth.session = sessionAs("SERVICE");
     api.uploadDocument.mockReset().mockResolvedValue([]);
+    navigation.params = new URLSearchParams();
+    assets.maintenanceStart.mockReset();
     /*
       AZ ESZKOZ-LISTA ALAPBOL URES, DE LETEZIK. A valaszto csak helyszin
       valasztasa utan hiv; ha a dupla nem adna valaszt, a `response.items`
@@ -233,6 +241,9 @@ describe("ServiceJobEditorPage", () => {
     fireEvent.change(await listedSelect(/^Helyszín/, "unit-1"), {
       target: { value: "unit-1" },
     });
+    fireEvent.change(screen.getByLabelText(/^Karbantartás fajtája/), {
+      target: { value: "PREVENTIVE" },
+    });
     fireEvent.click(
       screen.getByRole("button", { name: "Karbantartási lap megnyitása" }),
     );
@@ -241,6 +252,215 @@ describe("ServiceJobEditorPage", () => {
         "/szerviz/karbantartas/job-uj",
       ),
     );
+  });
+
+  /*
+    A KARBANTARTÁS FAJTÁJA (kártya c8f4ec0c): a lapon megelőző vagy általános, és a létrehozás a kiválasztottat küldi. MI PIROSÍT: ha a
+    választó eltűnik; ha a fajta nélküli lap elmegy; ha a kiválasztott fajta nem kerül a kérésbe; ha a hibajegy-űrlap is megkapja.
+  */
+  it("a karbantartási lap a kiválasztott fajtával jön létre, fajta nélkül nem megy el", async () => {
+    sheets.departments.mockResolvedValue({
+      items: [
+        {
+          id: "unit-1",
+          parentId: null,
+          code: "NAG",
+          name: "Nagy fókamedence",
+          isActive: true,
+        },
+      ],
+    });
+    api.create.mockResolvedValue({ id: "job-uj", jobNumber: "KB-2026-001" });
+    render(<ServiceJobEditorPage kind="MAINTENANCE" />);
+    fireEvent.change(await screen.findByLabelText(/^Mi a feladat\?/), {
+      target: { value: "Éves általános" },
+    });
+    fireEvent.change(await listedSelect(/^Partner/, "vevo-1"), {
+      target: { value: "vevo-1" },
+    });
+    fireEvent.change(await listedSelect(/^Helyszín/, "unit-1"), {
+      target: { value: "unit-1" },
+    });
+    const kindSelect = screen.getByLabelText(/^Karbantartás fajtája/);
+    expect(
+      Array.from((kindSelect as HTMLSelectElement).options).map(
+        (option) => option.textContent,
+      ),
+    ).toEqual([
+      "Válassz fajtát",
+      "Megelőző karbantartás",
+      "Általános karbantartás",
+    ]);
+
+    // fajta nélkül a mentés nem indul
+    fireEvent.click(
+      screen.getByRole("button", { name: "Karbantartási lap megnyitása" }),
+    );
+    expect(api.create).not.toHaveBeenCalled();
+
+    fireEvent.change(kindSelect, { target: { value: "GENERAL" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Karbantartási lap megnyitása" }),
+    );
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+    expect(api.create.mock.calls[0]![1]).toMatchObject({
+      kind: "MAINTENANCE",
+      maintenanceKind: "GENERAL",
+    });
+  });
+
+  /*
+    A KARBANTARTÁS INDÍTÁSA AZ ESZKÖZBŐL (kártya c8f4ec0c): az `?assetId=&kind=` előtölti a partnert, a helyszínt, az eszközt és a fajtát; a sorrend kötött (a partnerváltás
+    a helyszínt, a helyszínváltás az eszközöket nullázza). MI PIROSÍT: ha a partner, a helyszín vagy az eszköz kimarad a kérésből; ha az URL fajtája nem nyer a javasolttal szemben;
+    ha az előtöltés nélküli űrlap is hív; ha a nem választható partner csendben marad.
+  */
+  const startOf = (over: Record<string, unknown> = {}) => ({
+    assetId: "asset-9",
+    assetNumber: "ESZ-0009",
+    assetName: "Külső szűrő",
+    partner: {
+      customerId: "vevo-1",
+      name: "Fővárosi Állat- És Növénykert",
+      partnerCode: "FANK",
+    },
+    departmentId: "unit-1",
+    suggestedKind: "PREVENTIVE",
+    ...over,
+  });
+  const nagyFokamedence = {
+    id: "unit-1",
+    parentId: null,
+    code: "NAG",
+    name: "Nagy fókamedence",
+    isActive: true,
+  };
+
+  it("az eszközből indítva a partner, a helyszín, az eszköz és a fajta előtöltődik, és a kérés ezt küldi", async () => {
+    navigation.params = new URLSearchParams("assetId=asset-9&kind=GENERAL");
+    assets.maintenanceStart.mockResolvedValue(startOf());
+    sheets.departments.mockResolvedValue({ items: [nagyFokamedence] });
+    // az eszköz a helyszín listáján áll: a kijelölését a jelölőnégyzet mutatja, tehát a teszt arra vár, nem az időzítésre
+    assets.list.mockResolvedValue({
+      items: [
+        {
+          id: "asset-9",
+          assetNumber: "ESZ-0009",
+          name: "Külső szűrő",
+          kind: "EQUIPMENT",
+          status: "ACTIVE",
+          criticality: "NORMAL",
+          owner: {
+            type: "SUPPLIER",
+            id: "sup-1",
+            code: "P-001",
+            displayName: "Fővárosi Állat- És Növénykert",
+          },
+        },
+      ],
+      pagination: { page: 1, pageSize: 100, totalItems: 1, totalPages: 1 },
+    });
+    api.create.mockResolvedValue({ id: "job-uj", jobNumber: "KT-2026-001" });
+    render(<ServiceJobEditorPage kind="MAINTENANCE" />);
+
+    // a lánc (partner, helyszínek, helyszín) egymás után késő válaszokra vár: a keresés ideje a terhelt futón is elég hosszú
+    expect(
+      await screen.findByText(
+        "Fővárosi Állat- És Növénykert",
+        {},
+        { timeout: 5000 },
+      ),
+    ).toBeTruthy();
+    await waitFor(
+      () =>
+        expect(
+          (screen.getByLabelText(/^Karbantartás fajtája/) as HTMLSelectElement)
+            .value,
+        ).toBe("GENERAL"),
+      { timeout: 5000 },
+    );
+    await waitFor(
+      () =>
+        expect(
+          (document.getElementById("hibajegy-helyszin") as HTMLSelectElement)
+            .value,
+        ).toBe("unit-1"),
+      { timeout: 5000 },
+    );
+    expect(
+      (screen.getByLabelText(/^Mi a feladat\?/) as HTMLInputElement).value,
+    ).toBe("Általános karbantartás: Külső szűrő");
+    await waitFor(
+      () =>
+        expect(
+          (
+            screen.getByRole("checkbox", {
+              name: /Külső szűrő/,
+            }) as HTMLInputElement
+          ).checked,
+        ).toBe(true),
+      { timeout: 5000 },
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Karbantartási lap megnyitása" }),
+    );
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1), {
+      timeout: 5000,
+    });
+    expect(api.create.mock.calls[0]![1]).toMatchObject({
+      kind: "MAINTENANCE",
+      maintenanceKind: "GENERAL",
+      customerId: "vevo-1",
+      departmentId: "unit-1",
+      assetIds: ["asset-9"],
+    });
+    expect(assets.maintenanceStart).toHaveBeenCalledWith(
+      "token-1",
+      "asset-9",
+      expect.anything(),
+    );
+  });
+
+  it("fajta nélküli linknél a szerver javasolta fajta áll be", async () => {
+    navigation.params = new URLSearchParams("assetId=asset-9");
+    assets.maintenanceStart.mockResolvedValue(
+      startOf({ suggestedKind: "GENERAL" }),
+    );
+    sheets.departments.mockResolvedValue({ items: [nagyFokamedence] });
+    render(<ServiceJobEditorPage kind="MAINTENANCE" />);
+    await waitFor(
+      () =>
+        expect(
+          (screen.getByLabelText(/^Karbantartás fajtája/) as HTMLSelectElement)
+            .value,
+        ).toBe("GENERAL"),
+      { timeout: 5000 },
+    );
+  });
+
+  it("ha az eszköz tulajdonosa nem választható partner, a többit nem találja ki, és kimondja", async () => {
+    navigation.params = new URLSearchParams("assetId=asset-9&kind=PREVENTIVE");
+    assets.maintenanceStart.mockResolvedValue(startOf({ partner: null }));
+    render(<ServiceJobEditorPage kind="MAINTENANCE" />);
+
+    expect(await screen.findByText(/nem választható partner/)).toBeTruthy();
+    expect(screen.queryByText("Fővárosi Állat- És Növénykert")).toBeNull();
+    expect(
+      (screen.getByLabelText(/^Karbantartás fajtája/) as HTMLSelectElement)
+        .value,
+    ).toBe("PREVENTIVE");
+  });
+
+  it("előtöltés nélküli űrlap nem hívja az eszköz-előtöltést", async () => {
+    render(<ServiceJobEditorPage kind="MAINTENANCE" />);
+    await screen.findByText("Kinek és hol?");
+    expect(assets.maintenanceStart).not.toHaveBeenCalled();
+  });
+
+  it("a hibajegy-űrlapon nincs fajta-választó", async () => {
+    render(<ServiceJobEditorPage />);
+    await screen.findByText("Kinek és hol?");
+    expect(screen.queryByLabelText(/^Karbantartás fajtája/)).toBeNull();
   });
 
   it("a hibajegy-űrlap a hibajegy nevét és listáját mutatja", async () => {
@@ -1165,6 +1385,9 @@ describe("ServiceJobEditorPage -- karbantartási lap szerződésből", () => {
     fireEvent.change(await listedSelect(/^Helyszín/, "unit-1"), {
       target: { value: "unit-1" },
     });
+    fireEvent.change(screen.getByLabelText(/^Karbantartás fajtája/), {
+      target: { value: "PREVENTIVE" },
+    });
     fireEvent.click(
       screen.getByRole("button", { name: "Karbantartási lap megnyitása" }),
     );
@@ -1232,7 +1455,7 @@ describe("ServiceJobEditorPage: a közös űrlap-váz", () => {
     render(<ServiceJobEditorPage kind="MAINTENANCE" />);
     await screen.findByText("Kinek és hol?");
     expect(screen.getByRole("status").textContent).toBe(
-      "Hiányzik: Partner, Helyszín, Mi a feladat?",
+      "Hiányzik: Partner, Helyszín, Mi a feladat?, Karbantartás fajtája",
     );
     expect(screen.queryByRole("alert")).toBeNull();
     fireEvent.click(
@@ -1244,6 +1467,7 @@ describe("ServiceJobEditorPage: a közös űrlap-váz", () => {
       "Válassz partnert.",
       "Válassz helyszínt.",
       "Írd le röviden, mi a feladat.",
+      "Válaszd ki, megelőző vagy általános karbantartás ez.",
     ]);
     expect(api.create).not.toHaveBeenCalled();
   });

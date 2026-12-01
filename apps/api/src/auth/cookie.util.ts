@@ -87,3 +87,9 @@ export interface CookieResponse {
   cookie(name: string, value: string, options: CookieOptions): void;
   clearCookie(name: string, options: { path: string }): void;
 }
+
+/**
+ * A BEARER (TELEFON) MUNKAMENET CSÚSZTATOTT LEJÁRATA MINDEN HITELESÍTETT VÁLASZ FEJLÉCÉBEN (kártya 35a48fd7). A telefon ebből frissíti a
+ * tárolt lejáratot; a kézi másolata `apps/mobile/src/lib/auth/sliding-expiry.ts`-ben áll (a mobil kívül van a workspace-en).
+ */
+export const SESSION_EXPIRES_AT_HEADER = "X-Session-Expires-At";

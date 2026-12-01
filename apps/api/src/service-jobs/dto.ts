@@ -4,6 +4,7 @@ import {
   IsArray,
   IsIn,
   IsInt,
+  IsISO8601,
   IsOptional,
   IsString,
   Matches,
@@ -67,6 +68,14 @@ export class CreateServiceJobDto {
   @IsIn(["REPAIR", "MAINTENANCE"])
   @IsOptional()
   kind?: "REPAIR" | "MAINTENANCE";
+  /**
+   * A KARBANTARTÁSI LAP FAJTÁJA (kártya c8f4ec0c): megelőző vagy általános. Csak `kind: MAINTENANCE` mellett adható
+   * meg (a szolgáltatás elutasítja máskülönben), és csak az a lap léptet előre eszköz-esedékességet, amelyiknek van
+   * fajtája. A régi kliensek nem küldik: `null` marad.
+   */
+  @IsIn(["PREVENTIVE", "GENERAL"])
+  @IsOptional()
+  maintenanceKind?: "PREVENTIVE" | "GENERAL" | null;
   /** Csak karbantartási munkához köthető keretszerződés. */
   @IsString() @IsOptional() contractId?: string | null;
   @IsString() @IsOptional() customerId?: string | null;
@@ -274,6 +283,21 @@ export class UpdateServiceJobFieldsDto {
     message: "A leírás legfeljebb 4000 karakter lehet.",
   })
   description?: string | null;
+}
+
+/** A karbantartási lap fajtájának átállítása (kártya c8f4ec0c): az aláírás előtt megelőzőről általánosra (vagy vissza). */
+export class SetMaintenanceKindDto {
+  @IsIn(["PREVENTIVE", "GENERAL"]) maintenanceKind!: "PREVENTIVE" | "GENERAL";
+}
+
+/**
+ * AZ ÁLTALÁNOS KARBANTARTÁS EGY LÉPÉSÉNEK RÖGZÍTÉSE (kártya e8d15fd8). Az `at` a telefon ideje (offline sorból órákkal később is beérhet, és a beérkezés ideje hamis lenne);
+ * a szerver a mostanira vágja, és a lap létrehozása előtti időt a létrehozásra emeli. Hiányában a szerver ideje.
+ */
+export class RecordMaintenanceStepDto {
+  @IsIn(["REMOVED", "AT_SERVICE", "REINSTALLED", "COMMISSIONED"])
+  step!: "REMOVED" | "AT_SERVICE" | "REINSTALLED" | "COMMISSIONED";
+  @IsISO8601({ strict: true }) @IsOptional() at?: string;
 }
 
 export class SetServiceJobPlacementDto {

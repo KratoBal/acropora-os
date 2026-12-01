@@ -69,6 +69,12 @@ export const MISSING_INVOICE_ITEM_STATES = [
    * hónap 5-e) belül még jöhet. Nem hiány, de a hónap sem kész.
    */
   "AWAITING_COLLECTOR",
+  /**
+   * A SZÁMLA MEGVAN ÉS A BANKKAL PÁROSÍTVA, DE A PDF-JE HIÁNYZIK (Balázs, 2026-12-01 07:53 UTC, OS szál; acrobot 64088): a könyvelői csomagban a
+   * számla fájlja nem szerepel (nincs fájl, nem PDF, vagy a feed csak az adatsort hozta). A hónap lapja SZÁMOLJA, a Hiányzik fülön áll, és ugyanazt a
+   * csomag-mérést használja, mint a sárga sáv: a kettő nem térhet el. A párosító nem adja; a hónap lapja a Megvan sorból képezi.
+   */
+  "PDF_MISSING",
 ] as const;
 export type MissingInvoiceItemState =
   (typeof MISSING_INVOICE_ITEM_STATES)[number];
@@ -91,6 +97,7 @@ export const MISSING_INVOICE_STATE_LABELS: Readonly<
   REFUND_EXPECTED: "Sztornózva, visszatérítés várható",
   REFUND_MISSING: "Visszatérítés elmaradt",
   AWAITING_COLLECTOR: "Gyűjtőszámlára vár",
+  PDF_MISSING: "PDF hiányzik",
 };
 
 export const MISSING_INVOICE_MONTH_STATUSES = [
@@ -211,6 +218,11 @@ export interface MissingInvoiceItem {
    */
   documentNumbers: string[];
   /**
+   * Hány, ehhez a terheléshez illő dokumentum vár a Javasolt számlák között (kártya 3e166786): a sor jelzése. Csak párosítatlan
+   * terhelésnél, és csak a havi listán; hiányzik, ha nem számolták.
+   */
+  pendingSuggestionCount?: number;
+  /**
    * A közlemény által megnevezett, de hiányzó számlák NÉV SZERINT (Balázs: „ki
    * kellene írni melyik hiányzik”): aminek nincs eredetije, vagy semmilyen
    * dokumentuma. Ha nem üres, a tétel nem Megvan.
@@ -266,6 +278,8 @@ export const MISSING_INVOICE_ACTIONS = [
    * kártyás vásárlás): előbb azokat kell megnézni, utána kérni a számlát (acrobot 58107 a).
    */
   "CHECK_AMOUNT_CANDIDATES",
+  /** A számla megvan és párosított, de a PDF-je hiányzik: csatolni kell (Balázs, 2026-12-01). */
+  "ATTACH_PDF",
 ] as const;
 export type MissingInvoiceAction = (typeof MISSING_INVOICE_ACTIONS)[number];
 
@@ -376,7 +390,27 @@ export interface MissingInvoiceCandidateDiagnosis {
   } | null;
 }
 
+/**
+ * A JAVASOLT SZÁMLÁK KÖZÖTT VÁRÓ DOKUMENTUM (kártya 3e166786, J1): a begyűjtés eltárolta, de ember még nem hagyta jóvá, ezért NEM jelölt.
+ * A Hiányzó számlák sor csak megmutatja, hol vár; az elfogadás a Javasolt számlák lapon történik.
+ */
+export interface MissingInvoicePendingSuggestion {
+  documentId: string;
+  /** `UNASSIGNED`: semmi nem kötötte; `SUGGESTED`: a Jev javasolta. */
+  state: "UNASSIGNED" | "SUGGESTED";
+  fileName: string;
+  sender: string | null;
+  /** ISO: a levél érkezése (ennek híján a tárolás ideje). */
+  receivedAt: string;
+  gross: string | null;
+  currency: string | null;
+  /** `AMOUNT`: a bruttó a terhelés (könyvelt vagy eredeti) összege; `SENDER`: a partner neve a feladó tartományában áll. */
+  match: "AMOUNT" | "SENDER";
+}
+
 export interface MissingInvoiceItemDetail extends MissingInvoiceItem {
+  /** A Javasolt számlák között váró, ehhez a terheléshez illő dokumentumok (kártya 3e166786): jelzés, nem jelölt. */
+  pendingSuggestions: MissingInvoicePendingSuggestion[];
   /** A partner ablakba eső, még nem párosított számlái (a drawer jelöltjei). */
   candidates: MissingInvoiceCandidate[];
   /** A párosított számlák közül a kézzel jelölhető vevőjűek. */
@@ -474,6 +508,8 @@ export interface MissingInvoiceMonthDetail {
     noInvoiceNeeded: number;
     /** Gyűjtőszámlára vár: nem hiány, de a hónap nem kész (Balázs, 2026-11-15). */
     awaitingCollector: number;
+    /** Megvan terhelés, aminek a csomagbeli PDF-je hiányzik (a sárga sáv mérése); nincs a Megvan csempében. */
+    pdfMissing: number;
   };
   /**
    * A GYŰJTŐSZÁMLÁRA VÁRÓ TÉTELEK PARTNERENKÉNT (Balázs, 2026-11-15, acrobot

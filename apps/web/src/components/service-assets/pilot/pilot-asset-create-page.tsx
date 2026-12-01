@@ -71,6 +71,13 @@ import {
   PilotSelect,
   PilotThemeRoot,
 } from "@/components/pilot/pilot-ui";
+import { PilotWaitingField } from "@/components/pilot/pilot-waiting-field";
+import { AssetMaintenanceCadenceFields } from "../asset-maintenance-cadence-fields";
+import {
+  emptyMaintenanceCadenceForm,
+  maintenanceCadenceProblem,
+  maintenanceMonthsToSave,
+} from "../asset-maintenance-form";
 
 /**
  * A FIGMA MAKE TERV ÁTÜLTETÉSE -- ÚJ ESZKÖZ ŰRLAP (7. kör, 3/3 rész).
@@ -210,6 +217,7 @@ export function PilotAssetCreatePage() {
   const [warrantyExpiresAt, setWarrantyExpiresAt] = useState("");
   const [serviceIntervalDays, setServiceIntervalDays] = useState("");
   const [nextServiceAt, setNextServiceAt] = useState("");
+  const [cadence, setCadence] = useState(emptyMaintenanceCadenceForm);
   const [description, setDescription] = useState("");
   const [notes, setNotes] = useState("");
   /*
@@ -461,6 +469,11 @@ export function PilotAssetCreatePage() {
       setError("A karbantartási intervallum legalább 1 nap legyen.");
       return;
     }
+    const cadenceProblem = maintenanceCadenceProblem(cadence);
+    if (cadenceProblem) {
+      setError(cadenceProblem);
+      return;
+    }
     const labelProblem = assetLabelCreateProblem(labelCode);
     if (labelProblem === "missing") {
       setError("Írd be a matrica kódját.");
@@ -531,6 +544,10 @@ export function PilotAssetCreatePage() {
         warrantyExpiresAt: toIsoDate(warrantyExpiresAt),
         serviceIntervalDays: interval,
         nextServiceAt: toIsoDate(nextServiceAt),
+        preventiveIntervalMonths:
+          maintenanceMonthsToSave(cadence.PREVENTIVE) ?? undefined,
+        generalIntervalMonths:
+          maintenanceMonthsToSave(cadence.GENERAL) ?? undefined,
         description: description.trim() || undefined,
         notes: notes.trim() || undefined,
       });
@@ -859,6 +876,9 @@ export function PilotAssetCreatePage() {
                     onChange={(value) => {
                       setSelectedOwner(value);
                       setCustomerAddressId("");
+                      // a site belongs to one service partner: kept across an owner change it went out with another owner,
+                      // and since the field waits in place (PilotWaitingField) it was not even visible (barracuda review, #3067)
+                      setDepartmentId("");
                       setParentAssetId("");
                       setParentChoice(null);
                       setParentSearch("");
@@ -881,21 +901,44 @@ export function PilotAssetCreatePage() {
                     ))}
                   </PilotSelect>
                 </PilotField>
-                <PilotField requirement="optional" label="Vevő címe">
-                  <PilotSelect
-                    value={customerAddressId}
-                    disabled={!owner || owner.type !== "CUSTOMER"}
-                    onChange={setCustomerAddressId}
-                    aria-label="Vevő címe"
-                  >
-                    <option value="">Nincs pontosítva</option>
-                    {addresses.map((address) => (
-                      <option key={address.id} value={address.id}>
-                        {address.name ? `${address.name} – ` : ""}
-                        {address.formatted}
-                      </option>
-                    ))}
-                  </PilotSelect>
+                {/*
+                  A FÜGGŐ MEZŐ A HELYÉN, KIKAPCSOLVA, BENNE AMIRE VÁR (Picasso 3.21, acrobot 63427; a hibajegy és a karbantartás
+                  ugyanígy, PilotWaitingField): eddig egy kikapcsolt választó "Nincs pontosítva" felirattal állt itt, ami nem
+                  mondta meg, miért nem választható.
+                */}
+                <PilotField
+                  requirement="optional"
+                  label="Vevő címe"
+                  htmlFor={
+                    owner?.type === "CUSTOMER"
+                      ? undefined
+                      : "eszkoz-vevo-cime-var"
+                  }
+                >
+                  {owner?.type === "CUSTOMER" ? (
+                    <PilotSelect
+                      value={customerAddressId}
+                      onChange={setCustomerAddressId}
+                      aria-label="Vevő címe"
+                    >
+                      <option value="">Nincs pontosítva</option>
+                      {addresses.map((address) => (
+                        <option key={address.id} value={address.id}>
+                          {address.name ? `${address.name} – ` : ""}
+                          {address.formatted}
+                        </option>
+                      ))}
+                    </PilotSelect>
+                  ) : (
+                    <PilotWaitingField
+                      id="eszkoz-vevo-cime-var"
+                      waitingFor={
+                        owner
+                          ? "Csak vevő eszközénél adható meg"
+                          : "Előbb válassz partnert"
+                      }
+                    />
+                  )}
                 </PilotField>
                 {/*
                 CSAK VEVŐ TULAJDONOSNÁL LÁTSZIK, NEM CSAK LETILTVA -- a
@@ -930,21 +973,36 @@ export function PilotAssetCreatePage() {
                     "Szerviz partner eszközéhez válassz helyszínt.",
                   )}
                   help="A partner helyszíne, ahol az eszköz áll. Ugyanaz a lista, amit a partner adatlapján Helyszínek néven szerkesztesz."
+                  htmlFor={
+                    owner?.type === "SUPPLIER"
+                      ? undefined
+                      : "eszkoz-helyszin-var"
+                  }
                 >
-                  <PilotSelect
-                    value={departmentId}
-                    disabled={!owner || owner.type !== "SUPPLIER"}
-                    onChange={setDepartmentId}
-                    aria-label="Helyszín"
-                  >
-                    <option value="">Nincs pontosítva</option>
-                    {units.map((unit) => (
-                      <option key={unit.id} value={unit.id}>
-                        {unit.label}
-                        {unit.isActive ? "" : " · archivált"}
-                      </option>
-                    ))}
-                  </PilotSelect>
+                  {owner?.type === "SUPPLIER" ? (
+                    <PilotSelect
+                      value={departmentId}
+                      onChange={setDepartmentId}
+                      aria-label="Helyszín"
+                    >
+                      <option value="">Nincs pontosítva</option>
+                      {units.map((unit) => (
+                        <option key={unit.id} value={unit.id}>
+                          {unit.label}
+                          {unit.isActive ? "" : " · archivált"}
+                        </option>
+                      ))}
+                    </PilotSelect>
+                  ) : (
+                    <PilotWaitingField
+                      id="eszkoz-helyszin-var"
+                      waitingFor={
+                        owner
+                          ? "Csak szerviz partner eszközénél adható meg"
+                          : "Előbb válassz partnert"
+                      }
+                    />
+                  )}
                 </PilotField>
                 <PilotField requirement="optional" label="Típus">
                   <PilotSelect
@@ -976,54 +1034,60 @@ export function PilotAssetCreatePage() {
                   requirement="optional"
                   label="Szülőeszköz"
                   className="md:col-span-2"
+                  htmlFor={owner ? undefined : "eszkoz-szulo-var"}
                 >
-                  <div className="space-y-2">
-                    <PilotInput
-                      value={parentSearch}
-                      disabled={!owner}
-                      onChange={setParentSearch}
-                      placeholder="Keresés név, kód vagy matrica szerint…"
-                      aria-label="Szülőeszköz keresése"
+                  {!owner ? (
+                    <PilotWaitingField
+                      id="eszkoz-szulo-var"
+                      waitingFor="Előbb válassz partnert"
                     />
-                    <PilotSelect
-                      value={parentAssetId}
-                      disabled={!owner}
-                      onChange={(value) => {
-                        setParentAssetId(value);
-                        setParentChoice(
-                          parentAssets.find((asset) => asset.id === value) ??
-                            null,
-                        );
-                      }}
-                      aria-label="Szülőeszköz"
-                    >
-                      <option value="">Önálló / főegység</option>
-                      {parentChoice &&
-                      !parentAssets.some(
-                        (asset) => asset.id === parentChoice.id,
+                  ) : (
+                    <div className="space-y-2">
+                      <PilotInput
+                        value={parentSearch}
+                        onChange={setParentSearch}
+                        placeholder="Keresés név, kód vagy matrica szerint…"
+                        aria-label="Szülőeszköz keresése"
+                      />
+                      <PilotSelect
+                        value={parentAssetId}
+                        onChange={(value) => {
+                          setParentAssetId(value);
+                          setParentChoice(
+                            parentAssets.find((asset) => asset.id === value) ??
+                              null,
+                          );
+                        }}
+                        aria-label="Szülőeszköz"
+                      >
+                        <option value="">Önálló / főegység</option>
+                        {parentChoice &&
+                        !parentAssets.some(
+                          (asset) => asset.id === parentChoice.id,
+                        ) ? (
+                          <option value={parentChoice.id}>
+                            {parentChoice.name} ({parentChoice.assetNumber})
+                          </option>
+                        ) : null}
+                        {parentAssets.map((asset) => (
+                          <option key={asset.id} value={asset.id}>
+                            {asset.name} ({asset.assetNumber})
+                          </option>
+                        ))}
+                      </PilotSelect>
+                      {parentAssetTruncation(
+                        parentAssets.length,
+                        parentAssetTotal,
                       ) ? (
-                        <option value={parentChoice.id}>
-                          {parentChoice.name} ({parentChoice.assetNumber})
-                        </option>
+                        <p className="text-xs text-pilot-grey-500">
+                          {parentAssetTruncation(
+                            parentAssets.length,
+                            parentAssetTotal,
+                          )}
+                        </p>
                       ) : null}
-                      {parentAssets.map((asset) => (
-                        <option key={asset.id} value={asset.id}>
-                          {asset.name} ({asset.assetNumber})
-                        </option>
-                      ))}
-                    </PilotSelect>
-                    {parentAssetTruncation(
-                      parentAssets.length,
-                      parentAssetTotal,
-                    ) ? (
-                      <p className="text-xs text-pilot-grey-500">
-                        {parentAssetTruncation(
-                          parentAssets.length,
-                          parentAssetTotal,
-                        )}
-                      </p>
-                    ) : null}
-                  </div>
+                    </div>
+                  )}
                 </PilotField>
               </div>
             </PilotFormCard>
@@ -1046,28 +1110,45 @@ export function PilotAssetCreatePage() {
                     aria-label="Garancia lejárata"
                   />
                 </PilotField>
-                <PilotField requirement="optional" label="Intervallum (nap)">
-                  <PilotInput
-                    type="number"
-                    min={1}
-                    max={3650}
-                    value={serviceIntervalDays}
-                    onChange={setServiceIntervalDays}
-                    placeholder="pl. 30"
-                    aria-label="Karbantartási intervallum"
-                  />
-                </PilotField>
-                <PilotField
-                  requirement="optional"
-                  label="Következő karbantartás"
-                >
-                  <PilotInput
-                    type="date"
-                    value={nextServiceAt}
-                    onChange={setNextServiceAt}
-                    aria-label="Következő karbantartás"
-                  />
-                </PilotField>
+                {/* bekapcsolt fajtánál a régi napos intervallum és a kézi dátum nem érvényes: a következő karbantartást a rendszer számolja (acrobot 63934) */}
+                {cadence.PREVENTIVE.enabled ||
+                cadence.GENERAL.enabled ? null : (
+                  <>
+                    <PilotField
+                      requirement="optional"
+                      label="Intervallum (nap)"
+                    >
+                      <PilotInput
+                        type="number"
+                        min={1}
+                        max={3650}
+                        value={serviceIntervalDays}
+                        onChange={setServiceIntervalDays}
+                        placeholder="pl. 30"
+                        aria-label="Karbantartási intervallum"
+                      />
+                    </PilotField>
+                    <PilotField
+                      requirement="optional"
+                      label="Következő karbantartás"
+                    >
+                      <PilotInput
+                        type="date"
+                        value={nextServiceAt}
+                        onChange={setNextServiceAt}
+                        aria-label="Következő karbantartás"
+                      />
+                    </PilotField>
+                  </>
+                )}
+              </div>
+              <div className="px-5 pb-5">
+                <AssetMaintenanceCadenceFields
+                  value={cadence}
+                  onChange={(kind, next) =>
+                    setCadence((current) => ({ ...current, [kind]: next }))
+                  }
+                />
               </div>
               <div className="px-5 pb-5">
                 <PilotField requirement="optional" label="Belső megjegyzés">

@@ -322,7 +322,7 @@ export function QuoteSnippetsPage() {
         <CardHeader>
           <div className="flex items-center justify-between gap-3">
             <span className="font-semibold text-dusk-900">Szövegrészletek</span>
-            <label className="flex items-center gap-2 text-sm text-dusk-600">
+            <label className="flex items-center gap-2 text-sm text-dusk-700">
               <input
                 type="checkbox"
                 checked={showArchived}

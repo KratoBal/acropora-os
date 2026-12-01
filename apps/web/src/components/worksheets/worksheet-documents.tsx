@@ -1,11 +1,15 @@
 "use client";
 
-import type { WorksheetDocumentSummary } from "@acropora/types";
+import {
+  worksheetIssuedSheetLabel,
+  type WorksheetDocumentSummary,
+} from "@acropora/types";
 import { useCallback, useEffect, useState } from "react";
 
 import { worksheetsApi } from "@/lib/api/worksheets";
 import { ServiceDocumentGallery } from "@/components/service/service-document-gallery";
 import { splitWorksheetDocuments } from "./worksheet-issued-sheet";
+import { attachmentPhaseGroups } from "./worksheet-photo-phases";
 import {
   PilotButton,
   PilotCard,
@@ -42,16 +46,14 @@ import {
  * ami a szerveren nem letezik.
  */
 /**
- * A KIADOTT LAP FAJTÁJA A FELIRATA (picasso képernyő-leltára, 2026-11-25, f0b70dbd): a lezáráskori és az aláírás utáni végleges lap
- * ugyanazt a fájlnevet kapja (`worksheetSheetFileName`), és Balázs 09-21-i döntése szerint mindkettő megmarad. Felirat nélkül
- * két egyforma sornak látszottak, és nem lehetett tudni, melyik a hiteles.
+ * A KIADOTT LAP FAJTÁJA A FELIRATA (picasso képernyő-leltára, 2026-11-25, f0b70dbd; Balázs 2026-11-30 19:42 UTC, acrobot döntése): egy verzióhoz
+ * a szerver CSAK a végleges (aláírt) lapot listázza, ha van; az aláírás előtt a lezáráskori áll, „Aláírásra vár" felirattal. A felirat a közös
+ * csomagból jön (`worksheetIssuedSheetLabel`), a partner portállal egy forrásból.
  */
 export function issuedSheetLabel(
   item: WorksheetDocumentSummary,
 ): string | null {
-  if (item.type === "SIGNED_SHEET") return "Aláírt, végleges";
-  if (item.type === "GENERATED_SHEET") return "Lezáráskori";
-  return null;
+  return worksheetIssuedSheetLabel(item.type);
 }
 
 export function WorksheetDocuments({
@@ -200,10 +202,20 @@ export function WorksheetDocuments({
           {error ? null : loading ? (
             <p className="text-sm text-dusk-500">A csatolmányok töltődnek…</p>
           ) : (
-            galeria(
-              attachments,
-              "Ehhez a munkalaphoz még nincs fénykép vagy fájl csatolva.",
-            )
+            // a karbantartási fotók fázis szerint (593d8014); fázis nélküli lapon egy csoport, cím nélkül, mint eddig
+            attachmentPhaseGroups(attachments).map((group) => (
+              <div key={group.title ?? "osszes"} className="mb-4 last:mb-0">
+                {group.title ? (
+                  <h3 className="mb-2 text-sm font-semibold text-pilot-grey-700">
+                    {group.title}
+                  </h3>
+                ) : null}
+                {galeria(
+                  group.items,
+                  "Ehhez a munkalaphoz még nincs fénykép vagy fájl csatolva.",
+                )}
+              </div>
+            ))
           )}
         </div>
       </PilotCard>

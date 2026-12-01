@@ -5,6 +5,7 @@ import type { ServiceDocumentSummary } from "../documents/document-view";
 import {
   describeIssuedSheet,
   ISSUED_SHEET_TYPE,
+  SIGNED_SHEET_TYPE,
   splitIssuedSheet,
 } from "./worksheet-issued-sheet";
 
@@ -122,5 +123,42 @@ describe("a kiadott lap sora megtartja az útbaigazítást", () => {
       doc("BIO-2026-002-v1", ISSUED_SHEET_TYPE, "2026-09-18T10:00:00.000Z"),
     );
     assert.match(sor, /BIO-2026-002-v1\.pdf/);
+  });
+});
+
+describe("a végleges (aláírt) lap is kiadott lap", () => {
+  /*
+    A SZERVER EGY VERZIÓHOZ CSAK AZ ALÁÍRT LAPOT LISTÁZZA, ha van (Balázs 2026-11-30 19:42 UTC, acrobot). MI PIROSIT: ha az aláírt lap a
+    CSATOLMÁNYOK közé kerül (a telefon csak a lezáráskorit ismerné fel kiadottnak); ha a sor nem mondja meg a fajtáját (Aláírt, Aláírásra
+    vár); ha a feltöltött fájl kiadottnak számít.
+  */
+  it("a kiadott szakaszba kerül, nem a csatolmányok közé", () => {
+    const { issued, attachments } = splitIssuedSheet([
+      doc("kep", "PHOTO", "2026-09-18T09:00:00.000Z"),
+      doc("alairt", SIGNED_SHEET_TYPE, "2026-09-18T11:00:00.000Z"),
+    ]);
+    assert.deepEqual(
+      issued.map((d) => d.id),
+      ["alairt"],
+    );
+    assert.deepEqual(
+      attachments.map((d) => d.id),
+      ["kep"],
+    );
+  });
+
+  it("a sor kimondja a fajtát: aláírt, illetve aláírásra vár", () => {
+    assert.match(
+      describeIssuedSheet(
+        doc("lap-v1", SIGNED_SHEET_TYPE, "2026-09-18T11:00:00.000Z"),
+      ),
+      /^Aláírt: lap-v1\.pdf/,
+    );
+    assert.match(
+      describeIssuedSheet(
+        doc("lap-v1", ISSUED_SHEET_TYPE, "2026-09-18T11:00:00.000Z"),
+      ),
+      /^Aláírásra vár: lap-v1\.pdf/,
+    );
   });
 });

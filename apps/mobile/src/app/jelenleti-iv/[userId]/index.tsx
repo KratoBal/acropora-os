@@ -1,9 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
-import { Redirect } from "expo-router";
+import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import { useMemo, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -13,124 +12,58 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { getAttendanceSheet } from "@/lib/api/attendance";
 import {
-  clearMyAttendanceDay,
-  getMyAttendanceSheet,
-  markMyAttendanceDay,
-} from "@/lib/api/attendance";
-import {
+  attendanceSheetKey,
   budapestToday,
-  canMarkOwnDay,
+  canManageAttendance,
   dayLabel,
+  formatBudapestDateTime,
   formatHours,
-  hasAttendanceSheet,
   monthLabel,
-  ownMark,
   rowHours,
   rowNote,
   rowTimes,
   shiftMonth,
-  type AttendanceSheetRow,
-  type OwnMark,
 } from "@/lib/attendance/presentation";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { useAppTheme } from "@/lib/theme/useAppTheme";
 import type { ThemeTokens } from "@/lib/theme/tokens";
 
 /**
- * JELENLÉTI ÍVEM (os-jelenleti-iv, S3b; brief point 3): the employee's own month on the phone, and leave or a day off
- * marked in advance, from tomorrow on. A day the admin marked otherwise (sick, other times), today and the past are not
- * offered; the server checks the same rule again. Reached from Beállítások, like the web's user menu: it needs no right.
+ * ONE EMPLOYEE'S MONTH, KEPT BY THE OFFICE (t-20261130-jelenleti-iv-mobil): the web's Beállítások > Jelenléti ív sheet.
+ * Every day is editable, past months too (Luca: the accountant books leave later); the server audits each change.
+ *
+ * THE SHEET ON SCREEN IS ONLY EVER THE CHOSEN ONE (barracuda on #2505, the web's rule): a sheet is shown, and its days
+ * opened, only when its `userId` and `month` are the current choice, so a day of the previous month or person is never
+ * saved onto this one. The weekly schedule and the printing stay on the web.
  */
-export default function OwnAttendanceScreen() {
+export default function EmployeeAttendanceScreen() {
+  const params = useLocalSearchParams<{ userId: string; name?: string }>();
+  const userId = params.userId ?? "";
   const { status, user } = useAuth();
+  const router = useRouter();
   const { tokens } = useAppTheme();
   const styles = useMemo(() => createStyles(tokens), [tokens]);
-  const today = budapestToday(new Date());
-  const [month, setMonth] = useState(today.slice(0, 7));
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [month, setMonth] = useState(() =>
+    budapestToday(new Date()).slice(0, 7),
+  );
 
-  const enabled =
-    status === "authenticated" && !!user && hasAttendanceSheet(user.role);
+  const allowed =
+    status === "authenticated" && !!user && canManageAttendance(user);
   const sheet = useQuery({
-    queryKey: ["my-attendance", month],
-    queryFn: () => getMyAttendanceSheet(month),
-    enabled,
+    queryKey: attendanceSheetKey(userId, month),
+    queryFn: () => getAttendanceSheet(userId, month),
+    enabled: allowed && !!userId,
   });
 
   if (status !== "authenticated" || !user) return <Redirect href="/login" />;
+  if (!allowed) return <Redirect href="/jelenleti-iv" />;
 
-  const run = async (action: () => Promise<unknown>) => {
-    setBusy(true);
-    setError(null);
-    try {
-      await action();
-      await sheet.refetch();
-    } catch (cause) {
-      // the server's own sentence goes out: it names why (a day the admin marked meanwhile, a past day)
-      setError(
-        cause instanceof Error ? cause.message : "A mentés nem sikerült.",
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const mark = (row: AttendanceSheetRow, kind: OwnMark) =>
-    void run(() => markMyAttendanceDay(row.date, { kind }));
-
-  const clear = (row: AttendanceSheetRow) =>
-    // asked first: a removed mark silently turns the day back into a working day
-    Alert.alert(
-      "Törlöd a jelölésedet?",
-      `${dayLabel(row)}: a nap ismét a munkarended szerint számít. A nap előtt újra jelölheted.`,
-      [
-        { text: "Mégse", style: "cancel" },
-        {
-          text: "Törlés",
-          style: "destructive",
-          onPress: () => void run(() => clearMyAttendanceDay(row.date)),
-        },
-      ],
-    );
-
-  const choose = (row: AttendanceSheetRow) => {
-    const current = ownMark(row);
-    Alert.alert(dayLabel(row), "Mit jelölsz erre a napra?", [
-      ...(current !== "LEAVE"
-        ? [{ text: "Szabadság (SZ)", onPress: () => mark(row, "LEAVE") }]
-        : []),
-      ...(current !== "DAY_OFF"
-        ? [{ text: "Szabadnap", onPress: () => mark(row, "DAY_OFF") }]
-        : []),
-      ...(current
-        ? [
-            {
-              text: "Jelölés törlése",
-              style: "destructive" as const,
-              onPress: () => clear(row),
-            },
-          ]
-        : []),
-      { text: "Mégse", style: "cancel" as const },
-    ]);
-  };
-
-  if (!hasAttendanceSheet(user.role))
-    return (
-      <SafeAreaView style={styles.safeArea}>
-        <View style={styles.container}>
-          <Text style={styles.title}>Jelenléti ívem</Text>
-          <Text style={styles.hint}>
-            Ehhez a fiókhoz nem tartozik jelenléti ív: partner- és gépi fióknak
-            nincs.
-          </Text>
-        </View>
-      </SafeAreaView>
-    );
-
-  const data = sheet.data && sheet.data.month === month ? sheet.data : null;
+  const shown =
+    sheet.data && sheet.data.userId === userId && sheet.data.month === month
+      ? sheet.data
+      : null;
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["left", "right"]}>
@@ -143,10 +76,11 @@ export default function OwnAttendanceScreen() {
           />
         }
       >
-        <Text style={styles.title}>Jelenléti ívem</Text>
+        <Text style={styles.title}>{params.name ?? "Jelenléti ív"}</Text>
         <Text style={styles.hint}>
-          Holnaptól előre jelölhetsz szabadságot vagy szabadnapot; minden mást
-          az adminisztrátor rögzít.
+          A heti munkarendből és a naptárból töltődik ki. Egy napra koppintva
+          jelölhető a betegség, a szabadság, a szabadnap vagy az eltérő
+          munkaidő.
         </Text>
 
         <View style={styles.monthRow}>
@@ -169,27 +103,59 @@ export default function OwnAttendanceScreen() {
           </Pressable>
         </View>
 
-        {error ? <Text style={styles.error}>{error}</Text> : null}
-
         {sheet.isError ? (
           <Text style={styles.error}>
             {sheet.error instanceof Error
               ? sheet.error.message
               : "A jelenléti ív nem tölthető be."}
           </Text>
-        ) : !data ? (
+        ) : !shown ? (
           <ActivityIndicator color={tokens.accent} />
         ) : (
-          <View style={styles.card}>
-            {data.rows.map((row) => {
-              const editable = canMarkOwnDay(row, today);
-              return (
+          <>
+            {shown.signedCopy ? (
+              shown.signedCopy.differs ? (
+                <View style={styles.alert}>
+                  <Text style={styles.alertTitle}>
+                    Az aláírásra nyomtatott példány óta a hónap megváltozott
+                  </Text>
+                  <Text style={styles.alertText}>
+                    Aláírásra nyomtatva:{" "}
+                    {formatBudapestDateTime(shown.signedCopy.printedAt)}. Új
+                    nyomtatás és aláírás kell (a weben); a korábbi példány
+                    megmarad.
+                  </Text>
+                </View>
+              ) : (
+                <Text style={styles.hint}>
+                  Aláírásra nyomtatva:{" "}
+                  {formatBudapestDateTime(shown.signedCopy.printedAt)}, azóta
+                  változatlan.
+                </Text>
+              )
+            ) : null}
+            {shown.swapsDecree ? null : (
+              <Text style={styles.hint}>
+                Az áthelyezett munkanapok erre az évre még nincsenek a
+                rendszerben: ezeket addig egyenként kell jelölni.
+              </Text>
+            )}
+            <View style={styles.card}>
+              {shown.rows.map((row) => (
                 <Pressable
                   key={row.date}
-                  accessibilityRole={editable ? "button" : undefined}
+                  accessibilityRole="button"
                   accessibilityLabel={`${dayLabel(row)} ${rowTimes(row)} ${rowNote(row)}`.trim()}
-                  disabled={!editable || busy}
-                  onPress={() => choose(row)}
+                  onPress={() =>
+                    router.push({
+                      pathname: "/jelenleti-iv/[userId]/[date]",
+                      params: {
+                        userId: shown.userId,
+                        date: row.date,
+                        name: params.name ?? "",
+                      },
+                    })
+                  }
                   style={({ pressed }) => [
                     styles.dayRow,
                     pressed && styles.pressed,
@@ -199,17 +165,16 @@ export default function OwnAttendanceScreen() {
                   <Text style={styles.dayTimes}>{rowTimes(row)}</Text>
                   <Text style={styles.dayHours}>{rowHours(row)}</Text>
                   <Text style={styles.dayNote} numberOfLines={1}>
-                    {rowNote(row)}
-                    {editable ? "  ›" : ""}
+                    {rowNote(row)} ›
                   </Text>
                 </Pressable>
-              );
-            })}
-            <Text style={styles.total}>
-              Ledolgozott: {formatHours(data.totalMinutes)} óra · Betegség:{" "}
-              {data.sickDays} nap · Szabadság: {data.leaveDays} nap
-            </Text>
-          </View>
+              ))}
+              <Text style={styles.total}>
+                Ledolgozott: {formatHours(shown.totalMinutes)} óra · Betegség:{" "}
+                {shown.sickDays} nap · Szabadság: {shown.leaveDays} nap
+              </Text>
+            </View>
+          </>
         )}
       </ScrollView>
     </SafeAreaView>
@@ -241,6 +206,15 @@ function createStyles(t: ThemeTokens) {
       textAlign: "center",
     },
     error: { color: t.danger, fontSize: 13 },
+    alert: {
+      borderColor: t.danger,
+      borderRadius: 14,
+      borderWidth: 1,
+      gap: 4,
+      padding: 12,
+    },
+    alertTitle: { color: t.danger, fontSize: 14, fontWeight: "800" },
+    alertText: { color: t.textPrimary, fontSize: 13, lineHeight: 18 },
     card: {
       backgroundColor: t.surface,
       borderColor: t.border,

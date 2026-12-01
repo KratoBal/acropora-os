@@ -42,6 +42,7 @@
  * hogy a szerelo a helyszinen ne egy szerver-hibauzenetbol tudja meg, mit
  * hagyott ki.
  */
+import type { KarbantartasFajta } from "./karbantartas-inditas";
 import { serviceJobOperationId } from "./types";
 
 export interface UjJegyAllapot {
@@ -61,6 +62,12 @@ export interface UjJegyAllapot {
   /** A bejelentkezett felhasznalo, a muvelet-azonositohoz. */
   userId: string;
   openedAt: string;
+  /**
+   * KARBANTARTASI LAP, NEM HIBAJEGY (kartya 9b2232d4): az eszkoz lapjanak "Karbantartás indítása" gombja. Hianyaban hibajegy. A
+   * fajta kotelezo: a weben is az (a szerzodeses utat kiveve, ami a telefonon nincs), es a lap fajta nelkul a sajat esedekesseget
+   * sem leptetne.
+   */
+  karbantartas?: { fajta: KarbantartasFajta | null };
 }
 
 export type UjJegyTorzs =
@@ -75,6 +82,8 @@ export type UjJegyTorzs =
         customerId?: string;
         departmentId?: string;
         assetIds?: string[];
+        kind?: "MAINTENANCE";
+        maintenanceKind?: KarbantartasFajta;
       };
     };
 
@@ -101,7 +110,15 @@ export function eszkozNelkuliMuveletAzonosito(input: {
 
 export function ujJegyTorzse(allapot: UjJegyAllapot): UjJegyTorzs {
   const cim = allapot.cim.trim();
-  if (!cim) return { ok: false, hiba: "A jegy címe kötelező." };
+  if (!cim)
+    return {
+      ok: false,
+      hiba: allapot.karbantartas
+        ? "A feladat megnevezése kötelező."
+        : "A jegy címe kötelező.",
+    };
+  if (allapot.karbantartas && !allapot.karbantartas.fajta)
+    return { ok: false, hiba: "Válaszd ki a karbantartás fajtáját." };
 
   const originAssetId = allapot.originAssetId?.trim() || null;
   const customerId = allapot.customerId?.trim() || null;
@@ -175,6 +192,12 @@ export function ujJegyTorzse(allapot: UjJegyAllapot): UjJegyTorzs {
     payload: {
       title: cim,
       ...(leiras ? { description: leiras } : {}),
+      ...(allapot.karbantartas?.fajta
+        ? {
+            kind: "MAINTENANCE" as const,
+            maintenanceKind: allapot.karbantartas.fajta,
+          }
+        : {}),
       ...(originAssetId ? { originAssetId } : {}),
       /*
         GEP MELLETT NEM KULDUNK PARTNERT ES HELYSZINT, akkor sem, ha az allapot

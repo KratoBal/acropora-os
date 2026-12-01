@@ -31,6 +31,10 @@ describe("Ticket mailbox intake store", { skip: gate.mode === "skip" }, () => {
   const suffix = randomUUID();
   const mailbox = `ticket-test-${suffix}@example.test`;
   let customerId: string;
+  /** Card 1eefb610: another partner (its place must never be proposed to, or accepted for, the first partner's account) and an archived one. */
+  let otherCustomerId = "";
+  let otherPlaceId = "";
+  let archivedCustomerId = "";
   let departments: string[] = [];
   let inactivePlaceId = "";
   const userIds: string[] = [];
@@ -100,6 +104,46 @@ describe("Ticket mailbox intake store", { skip: gate.mode === "skip" }, () => {
     await newUser("inactive", { isActive: false });
     await newUser("robot", { isServiceAccount: true });
     await newUser("plain", {});
+    // card 1eefb610: a watching partner account, assigned to its own place AND (a stale row) to another partner's place
+    otherCustomerId = (
+      await prisma.customer.create({
+        data: {
+          displayName: "Ticket intake other partner",
+          customerNumber: `tko-${suffix}`,
+          type: "COMPANY",
+        },
+      })
+    ).id;
+    otherPlaceId = (
+      await prisma.worksheetDepartment.create({
+        data: { customerId: otherCustomerId, code: "OX", name: "Másik hely" },
+      })
+    ).id;
+    const watcher = await newUser("pwatch", {
+      role: "PARTNER_SERVICE",
+      customerId,
+    });
+    for (const departmentId of [departments[0]!, otherPlaceId])
+      await prisma.userWorksheetDepartment.create({
+        data: { userId: watcher.id, departmentId },
+      });
+    await prisma.userServiceCapability.create({
+      data: { userId: watcher.id, capability: "TICKET_MAIL_AI_WATCH" },
+    });
+    archivedCustomerId = (
+      await prisma.customer.create({
+        data: {
+          displayName: "Ticket intake archived partner",
+          customerNumber: `tka-${suffix}`,
+          type: "COMPANY",
+          archivedAt: new Date(),
+        },
+      })
+    ).id;
+    await newUser("parchived", {
+      role: "PARTNER_SERVICE",
+      customerId: archivedCustomerId,
+    });
   });
 
   it("resolves an active internal user with the capability and the assigned places, case-insensitively", async () => {
@@ -121,8 +165,32 @@ describe("Ticket mailbox intake store", { skip: gate.mode === "skip" }, () => {
     assert.deepEqual(sender.departmentIds, []);
   });
 
-  it("CONTROL: a partner account, an inactive user, a service account and a stranger are not known senders", async () => {
-    for (const name of ["partner", "inactive", "robot", "nobody"])
+  /*
+    A PARTNER-FIÓK ISMERT FELADÓ (kártya 1eefb610, Balázs 2026-12-01): a partnere a fiókból jön, a helyszínei CSAK a saját partneréé, akkor is, ha a
+    hozzárendelések közt egy másik partner helye is áll; pontosan egy marad, tehát az a javaslat.
+  */
+  it("resolves a watching partner account with its partner and only its own partner's places", async () => {
+    const sender = await repository.resolveSender(
+      `pwatch-${suffix}@example.test`,
+    );
+    assert.ok(sender);
+    assert.equal(sender.customerId, customerId);
+    assert.equal(sender.watching, true);
+    assert.deepEqual(sender.departmentIds, [departments[0]]);
+    const plainPartner = await repository.resolveSender(
+      `partner-${suffix}@example.test`,
+    );
+    assert.ok(plainPartner);
+    assert.equal(plainPartner.customerId, customerId);
+    assert.equal(plainPartner.watching, false);
+    const colleague = await repository.resolveSender(
+      `anna-${suffix}@example.test`,
+    );
+    assert.equal(colleague?.customerId, null);
+  });
+
+  it("CONTROL: an archived partner's account, an inactive user, a service account and a stranger are not known senders", async () => {
+    for (const name of ["parchived", "inactive", "robot", "nobody"])
       assert.equal(
         await repository.resolveSender(`${name}-${suffix}@example.test`),
         null,
@@ -417,6 +485,42 @@ describe("Ticket mailbox intake store", { skip: gate.mode === "skip" }, () => {
     assert.equal(result.openedById, userIds[4]);
   });
 
+  /*
+    A PARTNER-FIÓK VÁZLATA CSAK A SAJÁT PARTNERE HELYSZÍNÉRE (kártya 1eefb610): a jegyet a partner-fiók nyitja, és a saját nyitott jegyeit látja,
+    tehát egy másik ügyfél helyén elfogadva annak adatait mutatná neki. A saját helyére elfogadva a jegy az övé.
+  */
+  it("a partner account's draft is refused on another partner's place, and accepted on its own as its own ticket", async () => {
+    const watcher = await prisma.user.findFirstOrThrow({
+      where: { email: `pwatch-${suffix}@example.test` },
+    });
+    const draft = await draftFor("msg-accept-partner", {
+      userId: watcher.id,
+      name: "pwatch",
+    });
+    await assert.rejects(
+      drafts.decide(draft.id, userIds[4]!, "accept", otherPlaceId),
+      /csak a saját partnere helyszínére/,
+    );
+    assert.equal(
+      await prisma.serviceJob.count({
+        where: { clientOperationId: `service-draft:${draft.id}` },
+      }),
+      0,
+    );
+    const result = await drafts.decide(
+      draft.id,
+      userIds[4]!,
+      "accept",
+      departments[0],
+    );
+    assert.equal(result.openedById, watcher.id);
+    const job = await prisma.serviceJob.findUniqueOrThrow({
+      where: { id: result.serviceJobId! },
+    });
+    assert.equal(job.customerId, customerId);
+    assert.equal(job.openedById, watcher.id);
+  });
+
   it("CONTROL: a missing, unknown or inactive place is refused and nothing is created", async () => {
     inactivePlaceId = (
       await prisma.worksheetDepartment.create({
@@ -455,6 +559,15 @@ describe("Ticket mailbox intake store", { skip: gate.mode === "skip" }, () => {
     assert.ok(mine.every((item) => item.source === "TICKET_MAIL"));
     assert.equal(mine[0]!.mail.fromAddress !== null, true);
     assert.equal(typeof mine[0]!.mail.droppedAttachments, "number");
+    // card 1eefb610: the stored verdict reaches the list (the unknown sender's row says why), and the partner sender's partner too
+    assert.ok(mine.every((item) => item.mail.authVerdict === "DMARC_PASS"));
+    const partnerDraft = mine.find((item) => item.senderCustomerId !== null);
+    assert.equal(partnerDraft?.senderCustomerId, customerId);
+    assert.ok(
+      mine
+        .filter((item) => item.senderUserId === userIds[0])
+        .every((item) => item.senderCustomerId === null),
+    );
     const none = await drafts.list(
       "ACCEPTED",
       undefined,
@@ -627,6 +740,12 @@ describe("Ticket mailbox intake store", { skip: gate.mode === "skip" }, () => {
       await prisma.serviceJob.deleteMany({ where: { customerId } });
       await prisma.worksheetDepartment.deleteMany({ where: { customerId } });
       await prisma.customer.delete({ where: { id: customerId } });
+      for (const id of [otherCustomerId, archivedCustomerId].filter(Boolean)) {
+        await prisma.worksheetDepartment.deleteMany({
+          where: { customerId: id },
+        });
+        await prisma.customer.delete({ where: { id } });
+      }
     }
     await prisma.$disconnect();
   });

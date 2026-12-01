@@ -23,6 +23,7 @@ const colleague = (
 ): ResolvedSender => ({
   userId: "user-1",
   displayName: "Kovács Anna",
+  customerId: null,
   watching: true,
   departmentIds: ["dep-1"],
   ...overrides,
@@ -46,6 +47,46 @@ describe("decideIntake", () => {
       reporterPersonName: "Kovács Anna",
       proposedDepartmentId: "dep-1",
     });
+  });
+
+  /*
+    A PARTNER-FIÓK UGYANAZ AZ ÁG (kártya 1eefb610, Balázs 2026-12-01): bekapcsolt figyelésnél AI-ág, a neve és az egyetlen helyszíne; kikapcsoltnál
+    WATCH_OFF; nem igazolt levélnél ismeretlen feladó, akármelyik fiókot nevezi meg a fejléc.
+  */
+  it("a verified switched-on PARTNER account takes the same branch as a colleague; unverified it is an unknown sender", () => {
+    const partner = colleague({
+      userId: "partner-user",
+      displayName: "Partner Péter",
+      customerId: "cust-1",
+      departmentIds: ["dep-p"],
+    });
+    assert.deepEqual(decideIntake({ ...base, sender: partner }), {
+      kind: "DRAFT",
+      intakeState: "AI_UNAVAILABLE",
+      senderUserId: "partner-user",
+      reporterPersonName: "Partner Péter",
+      proposedDepartmentId: "dep-p",
+    });
+    assert.deepEqual(
+      decideIntake({ ...base, sender: { ...partner, watching: false } }),
+      {
+        kind: "DRAFT",
+        intakeState: "WATCH_OFF",
+        senderUserId: "partner-user",
+        reporterPersonName: "Partner Péter",
+        proposedDepartmentId: null,
+      },
+    );
+    assert.deepEqual(
+      decideIntake({ ...base, verified: false, sender: partner }),
+      {
+        kind: "DRAFT",
+        intakeState: "UNKNOWN_SENDER",
+        senderUserId: null,
+        reporterPersonName: null,
+        proposedDepartmentId: null,
+      },
+    );
   });
 
   it("several assigned places: none is guessed (the manager chooses); no place: none", () => {

@@ -141,7 +141,7 @@ export function ManufacturerClaimQueuePage() {
                   </PilotBadge>
                 </span>
               </div>
-              <p className="text-dusk-800">„{claim.claimText}”</p>
+              <p className="text-dusk-900">„{claim.claimText}”</p>
               <p className="text-xs text-dusk-500">
                 {OUTPUT_MODE_TEXT[claim.output.mode]} · rögzítette{" "}
                 {claim.recordedBy?.name ?? "?"}

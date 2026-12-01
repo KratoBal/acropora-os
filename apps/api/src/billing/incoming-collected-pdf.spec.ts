@@ -102,6 +102,33 @@ describe("collectedPdfIds", () => {
     );
   });
 
+  /*
+    A JAVASOLT FÁJL NEM JELÖLT (kártya c6e8632f, barracuda 63706). MI PIROSIT: ha egy `SUGGESTED` fájl a számla PDF-je lesz, csak mert a
+    tárolt olvasatának száma illik (a Jev javaslata még nincs elfogadva); ha az ELFOGADOTT (reviewState nélküli) fájl is kimarad.
+  */
+  it("a javasolt (SUGGESTED) fájl nem jelölt, az elfogadott és a párosítatlan igen", () => {
+    const javasolt = doc({ id: "sugg", reviewState: "SUGGESTED" });
+    assert.deepEqual(collectedPdfIds(bill, collectedPdfIndex([javasolt])), []);
+    // ISMERT POZITÍV KONTROLL: ugyanaz a fájl elfogadva (reviewState törölve), vagy párosítatlanként, jelölt
+    for (const reviewState of [null, undefined, "UNASSIGNED"])
+      assert.deepEqual(
+        collectedPdfIds(
+          bill,
+          collectedPdfIndex([doc({ id: "ok", reviewState })]),
+        ),
+        ["ok"],
+        String(reviewState),
+      );
+    // a javasolt mellett álló, valódi jelölt marad az egyetlen
+    assert.deepEqual(
+      collectedPdfIds(
+        bill,
+        collectedPdfIndex([javasolt, doc({ id: "ok", reviewState: null })]),
+      ),
+      ["ok"],
+    );
+  });
+
   it("a feed saját dokumentuma és a nem PDF fájl kimarad; a legrégebbi gyűjtés elöl", () => {
     const index = collectedPdfIndex([
       doc({ id: "feed-1", fileName: "feed.xml" }),

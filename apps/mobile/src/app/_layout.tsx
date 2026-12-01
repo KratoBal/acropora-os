@@ -330,6 +330,25 @@ function RootNavigator() {
         name="operations-log/record"
         options={{ title: "Üzemeltetési napló", headerShown: false }}
       />
+      {/* Jelenléti ív, kezelői oldal (t-20261130-jelenleti-iv-mobil): attendance.manage, a Profilról nyílik. */}
+      <Stack.Screen
+        name="jelenleti-iv/index"
+        options={{ title: "Jelenléti ív" }}
+      />
+      <Stack.Screen
+        name="jelenleti-iv/[userId]/index"
+        options={{ title: "Jelenléti ív" }}
+      />
+      <Stack.Screen
+        name="jelenleti-iv/[userId]/[date]"
+        options={{ title: "Nap jelölése" }}
+      />
+      {/* A saját jelenléti ív és egy napja (t-20261201-jelenleti-sajat-nap): jog nélkül, a Beállításokról nyílik. */}
+      <Stack.Screen
+        name="jelenleti-ivem/index"
+        options={{ title: "Jelenléti ívem" }}
+      />
+      <Stack.Screen name="jelenleti-ivem/[date]" options={{ title: "Napom" }} />
     </Stack>
   );
 }

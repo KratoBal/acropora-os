@@ -1,5 +1,6 @@
 import * as SecureStore from "expo-secure-store";
 
+import { createSerialQueue } from "./serial-queue";
 import type { StoredSession } from "./types";
 
 /**
@@ -14,6 +15,15 @@ import type { StoredSession } from "./types";
  * kell bovíteni -- a `token-store.spec.ts` szerkezeti allitasa epp ezert szol.
  */
 const SESSION_KEY = "acropora.auth-session";
+
+/** A tároló minden írása ezen a láncon megy (`serial-queue.ts`): mentés, törlés, és a lejárat olvasás-utáni-frissítése. */
+const sorban = createSerialQueue();
+
+function ment(session: StoredSession): Promise<void> {
+  return SecureStore.setItemAsync(SESSION_KEY, JSON.stringify(session), {
+    keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+  });
+}
 
 /**
  * The only place the raw Bearer token is written to or read from disk —
@@ -66,13 +76,26 @@ export const authSessionStore = {
   },
 
   async saveSession(session: StoredSession): Promise<void> {
-    await SecureStore.setItemAsync(SESSION_KEY, JSON.stringify(session), {
-      keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+    await sorban(() => ment(session));
+  },
+
+  /**
+   * OLVASÁS, DÖNTÉS ÉS ÍRÁS EGY LÉPÉSBEN, A SOROS LÁNCON (barracuda 63950): közben kilépés vagy belépés nem írhat a tárba, tehát a döntés
+   * ugyanarra a munkamenetre szól, amit felülír. A `next` `null`-ja azt jelenti: nincs írás.
+   */
+  async updateSession(
+    next: (current: StoredSession | null) => StoredSession | null,
+  ): Promise<boolean> {
+    return sorban(async () => {
+      const uj = next(await authSessionStore.getSession());
+      if (!uj) return false;
+      await ment(uj);
+      return true;
     });
   },
 
   async clearSession(): Promise<void> {
-    await SecureStore.deleteItemAsync(SESSION_KEY);
+    await sorban(() => SecureStore.deleteItemAsync(SESSION_KEY));
   },
 
   /** Convenience for the API client, which only ever needs the bare token

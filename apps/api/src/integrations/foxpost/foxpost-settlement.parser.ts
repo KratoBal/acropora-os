@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import ExcelJS from "exceljs";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { PDFJS_VERBOSITY_ERRORS_ONLY } from "../../documents/pdf/pdfjs-verbosity.js";
 
 const MAX_SOURCE_FILE_BYTES = 15 * 1024 * 1024;
 
@@ -450,6 +451,7 @@ export class FoxpostSettlementParser {
       data: new Uint8Array(buffer),
       useWorkerFetch: false,
       useSystemFonts: true,
+      verbosity: PDFJS_VERBOSITY_ERRORS_ONLY,
     });
     try {
       const document = await loadingTask.promise;

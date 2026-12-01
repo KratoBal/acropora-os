@@ -30,6 +30,7 @@ import {
 } from "@/components/products/shipping-flags";
 import { isNegativeStock } from "@/components/products/product-list-page";
 import { productApi } from "@/lib/api/products";
+import { unasStatusWords } from "@/lib/integrations/unas-status";
 
 const PAGE_SIZE = 25;
 
@@ -74,7 +75,7 @@ export const PRODUCT_COLUMNS: PilotTableColumn<ProductRow>[] = [
     header: "Cikkszám",
     width: "150px",
     cell: (item) => (
-      <span className="font-mono text-xs text-dusk-600">
+      <span className="font-mono text-xs text-dusk-700">
         {item.primarySku ?? "—"}
       </span>
     ),
@@ -90,7 +91,7 @@ export const PRODUCT_COLUMNS: PilotTableColumn<ProductRow>[] = [
           fractionDigits: 2,
         })}
         {item.saleGrossPrice ? (
-          <span className="ml-2 text-xs text-dusk-400 line-through">
+          <span className="ml-2 text-xs text-dusk-500 line-through">
             {formatMoney(item.grossPrice, "HUF", { fractionDigits: 2 })}
           </span>
         ) : null}
@@ -127,8 +128,15 @@ export const PRODUCT_COLUMNS: PilotTableColumn<ProductRow>[] = [
     header: "Webshop státusz",
     width: "150px",
     cell: (item) => (
-      <span className="font-mono text-xs text-dusk-600">
-        {item.unasListing?.externalStatus ?? "—"}
+      <span
+        className="text-xs text-dusk-700"
+        title={
+          item.unasListing?.externalStatus
+            ? `UNAS státuszkód: ${item.unasListing.externalStatus}`
+            : undefined
+        }
+      >
+        {unasStatusWords(item.unasListing?.externalStatus) ?? "—"}
       </span>
     ),
   },

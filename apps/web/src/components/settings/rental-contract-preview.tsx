@@ -57,7 +57,7 @@ export function RentalContractPreview({ template }: { template: string }) {
   return (
     <section
       aria-label="A szerződés előnézete"
-      className="space-y-3 rounded-lg border border-dusk-200 bg-white p-5 text-sm text-dusk-800"
+      className="space-y-3 rounded-lg border border-dusk-200 bg-white p-5 text-sm text-dusk-900"
     >
       {blocks.length === 0 ? (
         <p className="text-dusk-500">A szöveg üres.</p>
@@ -76,7 +76,7 @@ export function RentalContractPreview({ template }: { template: string }) {
               {["Bérbeadó", "Bérlő"].map((label) => (
                 <div
                   key={label}
-                  className="border-t border-dusk-400 pt-1 text-center text-xs text-dusk-600"
+                  className="border-t border-dusk-400 pt-1 text-center text-xs text-dusk-700"
                 >
                   {label}
                 </div>

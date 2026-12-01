@@ -68,6 +68,13 @@ export function codReportContentKey(report: GlsCodReport): string {
   ].join("|");
 }
 
+/** A kifizetettnek jelölhető kimenő bizonylatok: a számla fajtái; a sztornó, a helyesbítő és a díjbekérő nem. */
+const LIVE_DOCUMENT_TYPES = [
+  "INVOICE",
+  "FINAL_INVOICE",
+  "ADVANCE_INVOICE",
+] as const;
+
 @Injectable()
 export class GlsSettlementRepository {
   /** A new report, or the id of the one already stored (`duplicate`). */
@@ -245,10 +252,20 @@ export class GlsSettlementRepository {
     numbers: readonly string[],
   ): Promise<Set<string>> {
     if (numbers.length === 0) return new Set();
+    // CSAK ÉLŐ SZÁMLA (barracuda és acrobot, 2026-12-01): a sztornózott számla, a sztornó, a helyesbítő és a díjbekérő száma nem kapja meg a feloldást, mert a könyvelői havi
+    // jelentés a feloldott számlát kifizetettnek mutatja. Ugyanaz a mérce, mint a kézi jóváhagyásnál (`approvalFacts`, `live`).
     const invoices = await prisma.invoice.findMany({
       where: {
         direction: "OUTBOUND",
         invoiceNumber: { in: [...new Set(numbers)] },
+        status: "ISSUED",
+        documentType: { in: [...LIVE_DOCUMENT_TYPES] },
+        correctionInvoices: {
+          none: {
+            documentType: "STORNO",
+            status: { in: ["ISSUED", "ISSUING"] },
+          },
+        },
       },
       select: { invoiceNumber: true },
     });
@@ -380,10 +397,71 @@ export class GlsSettlementRepository {
     }
   }
 
+  /**
+   * WHAT THE MANUAL APPROVAL IS CHECKED AGAINST: the line's amount and the gross of the named outgoing invoices. `null`: no such
+   * line in that report. A number can exist more than once (one row per source); the caller refuses a number whose rows disagree.
+   */
+  async approvalFacts(
+    reportId: string,
+    lineId: string,
+    invoiceNumbers: readonly string[],
+  ): Promise<{
+    lineAmount: Prisma.Decimal;
+    invoices: {
+      invoiceNumber: string;
+      grossAmount: Prisma.Decimal | null;
+      currency: string;
+      /** `true`: egy kiállított számla, amit nem sztornóztak (vagy sztornózás alatt áll): csak ilyen jelölhető kifizetettnek */
+      live: boolean;
+    }[];
+  } | null> {
+    const line = await prisma.glsCodReportLine.findFirst({
+      where: { id: lineId, reportId },
+      select: { amount: true },
+    });
+    if (!line) return null;
+    const invoices = await prisma.invoice.findMany({
+      where: {
+        direction: "OUTBOUND",
+        invoiceNumber: { in: [...invoiceNumbers] },
+      },
+      select: {
+        invoiceNumber: true,
+        grossAmount: true,
+        currency: true,
+        documentType: true,
+        status: true,
+        // a sztornó, ami erre a számlára mutat: kiállított vagy kiállítás alatt álló sztornó kiveszi a számlát (mint a webshop élő számlái)
+        correctionInvoices: {
+          where: {
+            documentType: "STORNO",
+            status: { in: ["ISSUED", "ISSUING"] },
+          },
+          select: { id: true },
+          take: 1,
+        },
+      },
+    });
+    return {
+      lineAmount: line.amount,
+      invoices: invoices.map((invoice) => ({
+        invoiceNumber: invoice.invoiceNumber!,
+        grossAmount: invoice.grossAmount,
+        currency: invoice.currency,
+        live:
+          invoice.status === "ISSUED" &&
+          (LIVE_DOCUMENT_TYPES as readonly string[]).includes(
+            invoice.documentType,
+          ) &&
+          invoice.correctionInvoices.length === 0,
+      })),
+    };
+  }
+
   async approveLine(input: {
     reportId: string;
     lineId: string;
-    invoiceNumber: string;
+    invoiceNumbers: readonly string[];
     expectedUpdatedAt: Date;
     actorUserId: string;
   }): Promise<void> {
@@ -396,7 +474,7 @@ export class GlsSettlementRepository {
       data: {
         status: "RESOLVED",
         resolutionSource: "MANUAL",
-        invoiceNumbers: [input.invoiceNumber],
+        invoiceNumbers: [...input.invoiceNumbers],
         errorCode: null,
         manualApprovedByUserId: input.actorUserId,
         manualApprovedAt: new Date(),

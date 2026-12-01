@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { BadRequestException } from "@nestjs/common";
+import { BadRequestException, NotFoundException } from "@nestjs/common";
+import { Prisma } from "@acropora/database";
 import PDFDocument from "pdfkit";
 
 import { registerEmbeddedPdfFont } from "../../documents/pdf/branded-document.js";
@@ -33,7 +34,18 @@ function invoiceAttachment() {
   });
 }
 
-function fakeRepository(open: UnresolvedLine[]) {
+interface ApprovalFixture {
+  lineAmount: string | null;
+  invoices: Array<{
+    invoiceNumber: string;
+    grossAmount: string | null;
+    currency?: string;
+    live?: boolean;
+  }>;
+}
+
+function fakeRepository(open: UnresolvedLine[], approval?: ApprovalFixture) {
+  const approved: Array<readonly string[]> = [];
   const saved: Array<{ lineId: string; resolution: GlsLineResolution }> = [];
   const asked: {
     parcels?: readonly string[];
@@ -70,8 +82,27 @@ function fakeRepository(open: UnresolvedLine[]) {
     refreshReportStatus: async (ids: readonly string[]) => {
       refreshed.push(...ids);
     },
+    approvalFacts: async () =>
+      approval && approval.lineAmount !== null
+        ? {
+            lineAmount: new Prisma.Decimal(approval.lineAmount),
+            invoices: approval.invoices.map((invoice) => ({
+              invoiceNumber: invoice.invoiceNumber,
+              grossAmount:
+                invoice.grossAmount === null
+                  ? null
+                  : new Prisma.Decimal(invoice.grossAmount),
+              currency: invoice.currency ?? "HUF",
+              live: invoice.live ?? true,
+            })),
+          }
+        : null,
+    approveLine: async (input: { invoiceNumbers: readonly string[] }) => {
+      approved.push(input.invoiceNumbers);
+    },
+    reportDetail: async () => ({ id: "report-1" }),
   } as unknown as GlsSettlementRepository;
-  return { repository, saved, asked, refreshed };
+  return { repository, saved, asked, refreshed, approved };
 }
 
 describe("GlsSettlementService.upload", () => {
@@ -380,5 +411,108 @@ describe("GlsSettlementService.approveLine", () => {
       ),
       BadRequestException,
     );
+  });
+
+  const approve = (
+    invoiceNumber: string,
+    approval: ApprovalFixture | undefined,
+  ) => {
+    const fake = fakeRepository([], approval);
+    return {
+      fake,
+      result: new GlsSettlementService(
+        fake.repository,
+        new GlsMonthlyReportXlsx(),
+      ).approveLine(
+        "report-1",
+        "line-1",
+        { invoiceNumber, expectedUpdatedAt: "2026-12-01T08:00:00.000Z" },
+        "user-1",
+      ),
+    };
+  };
+  const crpr = {
+    lineAmount: "28590",
+    invoices: [
+      { invoiceNumber: "CRPR-2026-28", grossAmount: "6400" },
+      { invoiceNumber: "CRPR-2026-29", grossAmount: "22190" },
+    ],
+  };
+
+  it("approves several invoices whose gross adds up to the line, and the shorthand names the series", async () => {
+    const { fake, result } = approve("CRPR-2026-28, 29", crpr);
+    await result;
+    assert.deepEqual(fake.approved, [["CRPR-2026-28", "CRPR-2026-29"]]);
+  });
+
+  it("refuses a sum that does not match the line, and says both amounts", async () => {
+    const { fake, result } = approve("CRPR-2026-28", crpr);
+    await assert.rejects(
+      result,
+      (error: unknown) =>
+        error instanceof BadRequestException &&
+        /6\s400 Ft.*28\s590 Ft/.test(error.message),
+    );
+    assert.deepEqual(fake.approved, []);
+  });
+
+  it("refuses a number that is not an outgoing invoice, by name", async () => {
+    const { fake, result } = approve("CRPR-2026-28, 30", crpr);
+    await assert.rejects(
+      result,
+      (error: unknown) =>
+        error instanceof BadRequestException &&
+        /Nincs ilyen kimenő számla: CRPR-2026-30/.test(error.message),
+    );
+    assert.deepEqual(fake.approved, []);
+  });
+
+  it("refuses an invoice without a known gross or in a foreign currency", async () => {
+    for (const invoice of [
+      { invoiceNumber: "CRPR-2026-28", grossAmount: null },
+      { invoiceNumber: "CRPR-2026-28", grossAmount: "6400", currency: "EUR" },
+    ]) {
+      const { fake, result } = approve("CRPR-2026-28", {
+        lineAmount: "6400",
+        invoices: [invoice],
+      });
+      await assert.rejects(result, BadRequestException);
+      assert.deepEqual(fake.approved, []);
+    }
+  });
+
+  it("refuses a cancelled or non-invoice document even when its gross equals the line", async () => {
+    const { fake, result } = approve("CRPR-2026-28", {
+      lineAmount: "6400",
+      invoices: [
+        { invoiceNumber: "CRPR-2026-28", grossAmount: "6400", live: false },
+      ],
+    });
+    await assert.rejects(
+      result,
+      (error: unknown) =>
+        error instanceof BadRequestException &&
+        /CRPR-2026-28 számla sztornózott/.test(error.message),
+    );
+    assert.deepEqual(fake.approved, []);
+  });
+
+  it("accepts a 5 Ft cash rounding and refuses 6 Ft", async () => {
+    const near = approve("CRPR-2026-28", {
+      lineAmount: "6405",
+      invoices: [{ invoiceNumber: "CRPR-2026-28", grossAmount: "6400" }],
+    });
+    await near.result;
+    assert.deepEqual(near.fake.approved, [["CRPR-2026-28"]]);
+    const far = approve("CRPR-2026-28", {
+      lineAmount: "6406",
+      invoices: [{ invoiceNumber: "CRPR-2026-28", grossAmount: "6400" }],
+    });
+    await assert.rejects(far.result, BadRequestException);
+  });
+
+  it("is not found when the line is not in that report", async () => {
+    const { result } = approve("CRPR-2026-28", undefined);
+    await assert.rejects(result, NotFoundException);
   });
 });

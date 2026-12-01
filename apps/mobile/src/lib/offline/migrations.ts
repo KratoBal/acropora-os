@@ -169,6 +169,24 @@ export const MIGRATIONS: readonly Migration[] = [
       { table: "sync_queue", column: "depends_on_target", definition: "TEXT" },
     ),
   },
+  {
+    version: 6,
+    /**
+     * A FELBEHAGYOTT RÖGZÍTÉS PISZKOZATA (üzemeltetési napló; `operations-log/entry-draft.ts`, `operations-draft-store.ts`).
+     *
+     * Kulcsonként egy sor (felhasználó, eszköz, sablon): az űrlap JSON-ja és a mentés ideje. NEM a `sync_queue` része: a piszkozat
+     * még nem rögzítés, a sor pedig csak azt viszi fel, amit a szerelő már a „Kész"-gombbal elküldött. Új tábla, nincs oszlop-
+     * hozzáadás, tehát `IF NOT EXISTS` itt helyes (egy félig lefutott lépés újra lefuthat).
+     */
+    name: "a felbehagyott rogzites piszkozata",
+    sql: `
+      CREATE TABLE IF NOT EXISTS operations_entry_drafts (
+        draft_key TEXT PRIMARY KEY,
+        payload_json TEXT NOT NULL,
+        saved_at TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 /** A legmagasabb sorszam, amire a mai kod szamit. */

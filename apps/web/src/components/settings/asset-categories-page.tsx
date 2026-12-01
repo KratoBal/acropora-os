@@ -206,13 +206,13 @@ export function AssetCategoriesPage() {
                     <span
                       className={
                         kategoria.isActive
-                          ? "text-sm text-dusk-800"
-                          : "text-sm text-dusk-400 line-through"
+                          ? "text-sm text-dusk-900"
+                          : "text-sm text-dusk-500 line-through"
                       }
                     >
                       {kategoria.name}
                       {kategoria.code ? (
-                        <span className="ml-2 text-xs text-dusk-400">
+                        <span className="ml-2 text-xs text-dusk-500">
                           {kategoria.code}
                         </span>
                       ) : null}

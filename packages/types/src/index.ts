@@ -389,6 +389,7 @@ export type {
   ServiceJobKind,
   ServiceJobListItem,
   ServiceJobListFacets,
+  ServiceJobServiceWorksheet,
   ServiceJobListResponse,
   ServiceJobListSortField,
   ServiceJobStatusCounts,
@@ -644,6 +645,31 @@ export {
   ASSET_EXPORT_MAX,
   assetExportCells,
 } from "./asset-export.js";
+export {
+  addMonthsClamped,
+  applyMaintenanceStep,
+  isMaintenanceStep,
+  MAINTENANCE_STEP_LABELS,
+  MAINTENANCE_STEPS,
+  ASSET_MAINTENANCE_DEFAULT_MONTHS,
+  ASSET_MAINTENANCE_KIND_LABELS,
+  ASSET_MAINTENANCE_KINDS,
+  ASSET_MAINTENANCE_MAX_MONTHS,
+  assetCombinedNextDue,
+  assetMaintenanceNextDue,
+  isAssetMaintenanceKind,
+  isValidMaintenanceMonths,
+} from "./asset-maintenance.js";
+export type {
+  AssetMaintenanceCadence,
+  AssetMaintenanceDueItem,
+  AssetMaintenanceDueResponse,
+  AssetMaintenanceKind,
+  AssetMaintenanceStart,
+  MaintenanceStep,
+  MaintenanceStepDates,
+  MaintenanceStepTimes,
+} from "./asset-maintenance.js";
 export type { AssetLabel, AssetLabelIssueResult } from "./asset-label.js";
 export type {
   UnitOfMeasure,
@@ -1224,11 +1250,14 @@ export {
   formatWorksheetVersionLabel,
   isWorksheetIssuedSheet,
   preferSignedSheet,
+  worksheetIssuedSheetLabel,
   WORKSHEET_DEPARTMENT_CODE_PATTERN,
   WORKSHEET_ISSUED_SHEET_TYPES,
   WORKSHEET_LIST_SORT_FIELDS,
   WORKSHEET_PARTNER_CODE_PATTERN,
+  WORKSHEET_PHOTO_PHASES,
   WORKSHEET_SEQUENCE_MIN_DIGITS,
+  worksheetPhotoPhaseLabel,
 } from "./worksheet-management.js";
 export type {
   AmendWorksheetInput,
@@ -1276,6 +1305,7 @@ export type {
   WorksheetSheetRegeneration,
   WorksheetDocumentSummary,
   WorksheetDocumentType,
+  WorksheetPhotoPhase,
 } from "./worksheet-management.js";
 
 export {
@@ -1511,6 +1541,7 @@ export type {
   MissingInvoiceItem,
   MissingInvoiceItemDetail,
   MissingInvoiceJevSuggestion,
+  MissingInvoicePendingSuggestion,
   MissingInvoiceMatchInput,
   MissingInvoicePaperOriginalInput,
   MissingInvoicePayeeDocument,
@@ -1752,6 +1783,7 @@ export {
   WEBSHOP_PARCEL_SIZES,
   WEBSHOP_CARD_PAYMENT_STATES,
   WEBSHOP_CARD_PAYMENT_STATE_LABELS,
+  webshopCardPaymentLabel,
   WEBSHOP_STALE_STATUSES,
   WEBSHOP_STALE_THRESHOLD_DEFAULTS,
   staleHoursOf,
@@ -2391,11 +2423,16 @@ export {
   ATTENDANCE_DAY_KIND_LABELS,
   ATTENDANCE_DAY_KINDS,
   ATTENDANCE_WEEKDAYS,
-  ATTENDANCE_SELF_KINDS,
+  ATTENDANCE_NOTE_MAX_LENGTH,
+  ATTENDANCE_NOTE_TAKEN,
+  ATTENDANCE_OWN_MONTH_CLOSED,
+  ATTENDANCE_OWN_SICK_AHEAD,
   ATTENDANCE_SELF_TAKEN,
   attendanceDayProblem,
+  attendanceNoteProblem,
+  attendanceNoteText,
+  attendanceOwnDayProblem,
   attendanceRangeProblem,
-  attendanceSelfMarkProblem,
   attendanceWeekProblem,
   formatAttendanceClock,
   isAttendanceDate,
@@ -2405,6 +2442,7 @@ export {
 export type {
   AttendanceDayEntry,
   AttendanceDayInput,
+  AttendanceDayNote,
   AttendanceEmployee,
   AttendanceEmployeeListResponse,
   AttendanceDayKind,
@@ -2569,6 +2607,22 @@ export type {
   WebshopCustomerTexts,
 } from "./webshop-customer-texts.js";
 export {
+  AI_GLOSSARY_LANGUAGES,
+  AI_GLOSSARY_LIMITS,
+  hasAiGlossaryControlCharacter,
+  parseAiGlossarySaveInput,
+} from "./ai-glossary.js";
+export type {
+  AiGlossaryEntry,
+  AiGlossaryEntryInput,
+  AiGlossaryLanguage,
+  AiGlossaryParse,
+  AiGlossarySaveInput,
+  AiGlossarySaveResult,
+  AiGlossaryVersion,
+  AiGlossaryVersionInfo,
+} from "./ai-glossary.js";
+export {
   parseWebshopGiftCardIssueInput,
   WEBSHOP_GIFT_CARD_LIMITS,
   WEBSHOP_GIFT_CARD_TRANSACTION_LABELS,
@@ -2609,6 +2663,7 @@ export {
   partnerTodosOf,
   ticketAwaitsPartnerReply,
   worksheetAwaitsPartnerSignature,
+  worksheetAwaitsMySignature,
 } from "./partner-overview.js";
 export type {
   PartnerNewsGroup,

@@ -38,6 +38,7 @@ import {
   UpdateAssetDocumentCaptionDto,
   UploadAssetDocumentDto,
 } from "./dto/asset.dto.js";
+import { MaintenanceDueQueryDto } from "./dto/maintenance-due.dto.js";
 import {
   carriesLegacyPowerConsumption,
   recordDroppedLegacyPowerConsumption,
@@ -394,6 +395,28 @@ export class ServiceAssetsController {
     return this.service.neighbors(id, query, user);
   }
 
+  /**
+   * AZ ESEDÉKES KARBANTARTÁSOK LISTÁJA (kártya c8f4ec0c, 2. PR). A `:id` előtt áll, hogy a "maintenance-due" ne azonosítóként értelmeződjön.
+   */
+  @Get("maintenance-due")
+  @RequirePermissions(PERMISSIONS.SERVICE_VIEW)
+  maintenanceDue(
+    @Query() query: MaintenanceDueQueryDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.maintenanceDue(query, user);
+  }
+
+  /** A karbantartás indításának előtöltése az eszközből: partner, helyszín, javasolt fajta. Egy lap nyitásához kell, ezért kezelői jog. */
+  @Get(":id/maintenance-start")
+  @RequirePermissions(PERMISSIONS.SERVICE_MANAGE)
+  maintenanceStart(
+    @Param("id") id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.maintenanceStart(id, user);
+  }
+
   @Get(":id/documents")
   @RequirePermissions(PERMISSIONS.SERVICE_VIEW)
   documents(@Param("id") id: string, @CurrentUser() user: AuthenticatedUser) {
@@ -520,6 +543,12 @@ export class ServiceAssetsController {
         `Egyszerre legfeljebb ${DOCUMENT_UPLOAD_LIMITS.files} fájl tölthető fel.`,
       );
 
+    // a telefon kulcsa EGY sort azonosít, tehát kulccsal egy fájl jöhet (barracuda 63979)
+    if (input.clientOperationId && files.length > 1)
+      throw new BadRequestException(
+        "Művelet-azonosítóval egyszerre egy fájl tölthető fel.",
+      );
+
     // EGYESÉVEL, SORBAN, ÉS NEM PÁRHUZAMOSAN. A keret-ellenőrzés a már
     // felhasznált helyet olvassa a táblából: párhuzamos írásoknál mindegyik
     // ugyanazt a régi összeget látná, és együtt átvinnék a határon úgy, hogy
@@ -539,6 +568,8 @@ export class ServiceAssetsController {
           user.id,
           user,
           input.caption,
+          input.serviceJobId,
+          input.clientOperationId,
         ),
       );
     }

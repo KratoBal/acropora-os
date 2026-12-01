@@ -13,6 +13,7 @@ import {
   type InvoiceCollectionSuggestion,
   type SupplierRuleRefusalCode,
 } from "@acropora/types";
+import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
@@ -72,6 +73,8 @@ export function MissingInvoicesSuggestionsPage() {
   const [items, setItems] = useState<InvoiceCollectionSuggestion[] | null>(
     null,
   );
+  // a Hiányzó számlák soráról nyitva (kártya 3e166786): ez a dokumentum vár ott jóváhagyásra, a sora kiemelve
+  const highlighted = useSearchParams()?.get("dokumentum") ?? null;
   const [staleAfterDays, setStaleAfterDays] = useState(60);
   const [assigning, setAssigning] = useState<string | null>(null);
   const [ruling, setRuling] = useState<InvoiceCollectionSuggestion | null>(
@@ -342,12 +345,25 @@ export function MissingInvoicesSuggestionsPage() {
           Nincs döntésre váró javaslat.
         </p>
       ) : (
-        <PilotDataTable
-          columns={columns}
-          rows={items}
-          rowKey={(item) => item.documentId}
-          minWidth={rulesLive ? 1220 : 1080}
-        />
+        <>
+          {highlighted &&
+          !items.some((item) => item.documentId === highlighted) ? (
+            <Alert
+              variant="info"
+              title="A keresett számla már nincs a listán"
+              description="Közben elfogadták vagy elvetették. Ha elfogadták, a Hiányzó számlák soránál a jelöltek között párosítható."
+            />
+          ) : null}
+          <PilotDataTable
+            columns={columns}
+            rows={items}
+            rowKey={(item) => item.documentId}
+            rowClassName={(item) =>
+              item.documentId === highlighted ? "bg-pilot-amber-50" : ""
+            }
+            minWidth={rulesLive ? 1220 : 1080}
+          />
+        </>
       )}
       {ruleNotice ? (
         <Alert

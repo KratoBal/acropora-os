@@ -4,16 +4,26 @@ import {
   createAsset,
   updateAsset,
   uploadAssetDocuments,
+  uploadServiceWorksheet,
   type CreateAssetInput,
 } from "@/lib/api/assets";
 import {
   addWorksheetLine,
   createWorksheet,
+  finishWorksheetWork,
+  startWorksheetWork,
   uploadWorksheetDocuments,
   type CreateWorksheetInput,
 } from "@/lib/api/worksheets";
+import { readQueuedJobStep } from "@/lib/service-jobs/general-maintenance";
+import {
+  isPhotoPhase,
+  maintenancePhotoClientKey,
+  readQueuedWorksheetStep,
+} from "@/lib/worksheets/maintenance-steps";
 import {
   createServiceJob,
+  recordMaintenanceStep,
   uploadServiceJobPhotos,
   type CreateServiceJobInput,
 } from "@/lib/api/service-jobs";
@@ -39,7 +49,7 @@ import { drainOfflineQueue } from "./drain-offline-queue";
 import { pendingQueueRows } from "./queue-store";
 import { startDrainTriggers } from "./drain-triggers";
 import type { SyncQueueRow } from "./sync-queue";
-import { readPhotoPayload } from "./queue-order";
+import { assetPhotoClientKey, readPhotoPayload } from "./queue-order";
 import { nextQueueMessage } from "./queue-runner";
 
 /**
@@ -224,7 +234,21 @@ async function kepetKuld(row: SyncQueueRow): Promise<{
      */
     switch (row.entityType) {
       case "worksheet":
-        await uploadWorksheetDocuments(row.entityId, { files });
+        /**
+         * A KARBANTARTÁSI KÉP A FÁZISÁVAL ÉS AZ ESZKÖZÉVEL MEGY (593d8014), és a sor azonosítójából képzett kulccsal: ugyanazt a kulcsot
+         * vitte az online próbálkozás is, tehát egy időtúllépés után sorba tett kép a szerveren nem lesz második sor.
+         */
+        await uploadWorksheetDocuments(
+          row.entityId,
+          isPhotoPhase(payload.phase)
+            ? {
+                files,
+                phase: payload.phase,
+                ...(payload.assetId ? { assetId: payload.assetId } : {}),
+                clientOperationId: maintenancePhotoClientKey(row.id),
+              }
+            : { files },
+        );
         break;
       case "service-job":
         await uploadServiceJobPhotos(row.entityId, files);
@@ -236,7 +260,22 @@ async function kepetKuld(row: SyncQueueRow): Promise<{
         // harombol: az offline sor a HELYSZINEN keszult kepeket viszi fel,
         // amikor ujra van halozat. Amig az `OTHER` ment vele, a partner epp
         // azokat a fenykepeket nem latta, amikert a fajta letezik.
-        await uploadAssetDocuments(row.entityId, { files });
+        // a külső szerviz-munkalap a saját, nevesített útján megy, a lapjával (e8d15fd8); minden más kép fajtáját a szerver dönti el
+        if (
+          payload.documentType === "SERVICE_WORKSHEET" &&
+          payload.serviceJobId
+        )
+          // a kulcs a sor azonosítójából (barracuda 63979): az újraküldés a szerveren a korábbi sort kapja, nem egy második példányt
+          await uploadServiceWorksheet(row.entityId, {
+            files,
+            serviceJobId: payload.serviceJobId,
+            clientOperationId: assetPhotoClientKey(row.id),
+          });
+        else
+          await uploadAssetDocuments(row.entityId, {
+            files,
+            clientOperationId: assetPhotoClientKey(row.id),
+          });
         break;
       case "worksheet-line":
         /**
@@ -330,6 +369,8 @@ async function modositastKuld(row: SyncQueueRow): Promise<{
   httpStatus: number | null;
   error: string | null;
 }> {
+  if (row.entityType === "worksheet") return lepestKuld(row);
+  if (row.entityType === "service-job") return lapLepestKuld(row);
   const payload = readQueuedAssetUpdate(row.payloadJson);
   if (payload === null) {
     /**
@@ -355,6 +396,65 @@ async function modositastKuld(row: SyncQueueRow): Promise<{
   }
   try {
     await updateAsset(row.entityId, payload.patch);
+    return { httpStatus: 200, error: null };
+  } catch (cause) {
+    return {
+      httpStatus: cause instanceof ApiError ? cause.status : null,
+      error: cause instanceof Error ? cause.message : String(cause),
+    };
+  }
+}
+
+/**
+ * A KARBANTARTÁS KEZDÉSE VAGY BEFEJEZÉSE A SORBÓL (593d8014). A munkalap egyetlen `update` sora ez; az értelmezhetetlen törzs 422 (ember kell
+ * hozzá), ugyanúgy, mint az eszköz-módosításnál.
+ */
+async function lepestKuld(row: SyncQueueRow): Promise<{
+  httpStatus: number | null;
+  error: string | null;
+}> {
+  const step = readQueuedWorksheetStep(row.payloadJson);
+  if (step === null || row.entityId === null)
+    return {
+      httpStatus: 422,
+      error:
+        "A karbantartási lépés sora értelmezhetetlen, ezért nem küldjük el.",
+    };
+  try {
+    if (step.step === "start")
+      await startWorksheetWork(row.entityId, { at: step.at });
+    else
+      await finishWorksheetWork(row.entityId, {
+        at: step.at,
+        ...(step.startedAt ? { startedAt: step.startedAt } : {}),
+        description: step.description ?? "",
+      });
+    return { httpStatus: 200, error: null };
+  } catch (cause) {
+    return {
+      httpStatus: cause instanceof ApiError ? cause.status : null,
+      error: cause instanceof Error ? cause.message : String(cause),
+    };
+  }
+}
+
+/**
+ * AZ ÁLTALÁNOS KARBANTARTÁS EGY LÉPÉSE A SORBÓL (e8d15fd8). A karbantartási lap egyetlen `update` sora ez; a szerver sorrendfüggetlen és az
+ * ismétlést no-opnak veszi (murena 63910), tehát egy újraküldés nem árt.
+ */
+async function lapLepestKuld(row: SyncQueueRow): Promise<{
+  httpStatus: number | null;
+  error: string | null;
+}> {
+  const step = readQueuedJobStep(row.payloadJson);
+  if (step === null || row.entityId === null)
+    return {
+      httpStatus: 422,
+      error:
+        "A karbantartási lépés sora értelmezhetetlen, ezért nem küldjük el.",
+    };
+  try {
+    await recordMaintenanceStep(row.entityId, { step: step.step, at: step.at });
     return { httpStatus: 200, error: null };
   } catch (cause) {
     return {

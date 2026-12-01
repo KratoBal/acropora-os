@@ -2068,7 +2068,7 @@ export function PurchaseInvoiceEuEditorPage() {
                     {line.createLocalProduct ? (
                       <div className="mt-3 rounded-lg bg-pilot-grey-50 p-3 ring-1 ring-pilot-grey-200">
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                          <label className="text-xs text-dusk-600">
+                          <label className="text-xs text-dusk-700">
                             Terméknév
                             <input
                               aria-label="Új helyi termék neve"
@@ -2084,7 +2084,7 @@ export function PurchaseInvoiceEuEditorPage() {
                               className="mt-1 h-9 w-full rounded-lg border border-dusk-200 px-2 text-sm"
                             />
                           </label>
-                          <label className="text-xs text-dusk-600">
+                          <label className="text-xs text-dusk-700">
                             Kategória (opcionális)
                             <PilotSelect
                               aria-label="Új helyi termék kategóriája"
@@ -2110,7 +2110,7 @@ export function PurchaseInvoiceEuEditorPage() {
                           </label>
                         </div>
                         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                          <label className="text-xs text-dusk-600">
+                          <label className="text-xs text-dusk-700">
                             Márka (opcionális)
                             <PilotSelect
                               aria-label="Új helyi termék márkája"
@@ -2134,7 +2134,7 @@ export function PurchaseInvoiceEuEditorPage() {
                               ))}
                             </PilotSelect>
                           </label>
-                          <label className="text-xs text-dusk-600">
+                          <label className="text-xs text-dusk-700">
                             ÁFA-kulcs (%)
                             <input
                               aria-label="Új helyi termék ÁFA-kulcsa"
@@ -2156,7 +2156,7 @@ export function PurchaseInvoiceEuEditorPage() {
                               className="mt-1 h-9 w-full rounded-lg border border-dusk-200 px-2 text-sm"
                             />
                           </label>
-                          <label className="text-xs text-dusk-600">
+                          <label className="text-xs text-dusk-700">
                             EAN (opcionális)
                             <input
                               aria-label="Új helyi termék EAN-je"
@@ -2178,7 +2178,7 @@ export function PurchaseInvoiceEuEditorPage() {
                               className="mt-1 h-9 w-full rounded-lg border border-dusk-200 px-2 font-mono text-sm"
                             />
                           </label>
-                          <label className="text-xs text-dusk-600">
+                          <label className="text-xs text-dusk-700">
                             Beszállítói cikkszám (opcionális)
                             <input
                               aria-label="Új helyi termék beszállítói cikkszáma"
@@ -2266,7 +2266,7 @@ export function PurchaseInvoiceEuEditorPage() {
                           </p>
                           <button
                             type="button"
-                            className="text-xs font-semibold text-dusk-600 hover:underline"
+                            className="text-xs font-semibold text-dusk-700 hover:underline"
                             onClick={() =>
                               updateLine(line.key, {
                                 createLocalProduct: null,
@@ -2587,7 +2587,7 @@ function LineSuggestionNotice({
       </button>
       <button
         type="button"
-        className="text-dusk-600 hover:underline"
+        className="text-dusk-700 hover:underline"
         onClick={onDismiss}
       >
         Nem ez

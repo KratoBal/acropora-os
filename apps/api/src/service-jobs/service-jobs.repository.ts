@@ -104,11 +104,34 @@ export function serviceJobSearchWhere(
   };
 }
 
+/** A fajta-átállítás kimenete: a zár alatt dőlt el, és a szolgáltatás ebből mond mondatot. */
+/** A lépés-írás kimenete: `NOT_GENERAL` = a lap fajtáját közben átállították (a hívó 409-et mond). */
+export type SetMaintenanceStepsOutcome = "OK" | "NOT_FOUND" | "NOT_GENERAL";
+
+export type SetMaintenanceKindOutcome =
+  "OK" | "NOT_FOUND" | "STEPS_RECORDED" | "SIGNED";
+
+/** A lap (és a hozzá kapcsolt munkalapok) elfogadott aláírásai: egy helyen, hogy a számláló és a zár alatti ellenőrzés ugyanazt kérdezze. */
+function acceptedSignatureWhere(
+  serviceJobId: string,
+): Prisma.WorksheetVersionSignatureWhereInput {
+  return {
+    decision: "ACCEPTED",
+    worksheetVersion: {
+      worksheet: {
+        OR: [{ serviceJobId }, { linkedToJob: { serviceJobId } }],
+      },
+    },
+  };
+}
+
 export interface ServiceJobRow {
   id: string;
   jobNumber: string;
   title: string;
   kind: "REPAIR" | "MAINTENANCE";
+  /** A karbantartás fajtája (kártya c8f4ec0c); `null` hibajegyen és fajta nélküli lapon. */
+  maintenanceKind?: "PREVENTIVE" | "GENERAL" | null;
   status: ServiceJobStatus;
   customerName: string | null;
   reporterPersonName?: string | null;
@@ -295,6 +318,7 @@ export class ServiceJobsRepository {
     actorUserId: string;
     assigneeIds: readonly string[];
     kind: "REPAIR" | "MAINTENANCE";
+    maintenanceKind?: "PREVENTIVE" | "GENERAL" | null;
     contractId: string | null;
     /** A helyszini bejelentes idempotencia-kulcsa; a weben nincs ilyen. */
     clientOperationId?: string | null;
@@ -347,6 +371,7 @@ export class ServiceJobsRepository {
       actorUserId: string;
       assigneeIds: readonly string[];
       kind: "REPAIR" | "MAINTENANCE";
+      maintenanceKind?: "PREVENTIVE" | "GENERAL" | null;
       contractId: string | null;
       clientOperationId?: string | null;
     },
@@ -384,6 +409,7 @@ export class ServiceJobsRepository {
          */
         departmentId: input.departmentId!,
         kind: input.kind,
+        maintenanceKind: input.maintenanceKind ?? null,
         contractId: input.contractId,
         // A NYITO A JEGYEN, NEM CSAK A NAPLOBAN. Ugyanaz az aktor kerul mindket
         // helyre, egy tranzakcioban -- de a naplo aktora `SetNull` egy kesobbi
@@ -722,6 +748,153 @@ export class ServiceJobsRepository {
       select: { customer: { select: { worksheetPartnerCode: true } } },
     });
     return sor?.customer?.worksheetPartnerCode ?? null;
+  }
+
+  /**
+   * VAN-E A LAPNAK ELFOGADOTT ALÁÍRÁSA (kártya c8f4ec0c): a lap saját munkalapjai és a hozzá kapcsoltak közül bármelyiké. Az elfogadott aláírás már
+   * léptette az eszközök esedékességét a lap fajtájára, tehát a fajta utána nem írható át: a léptetett dátum nem vonódna vissza.
+   */
+  async hasAcceptedSignature(serviceJobId: string): Promise<boolean> {
+    const count = await this.database.worksheetVersionSignature.count({
+      where: acceptedSignatureWhere(serviceJobId),
+    });
+    return count > 0;
+  }
+
+  /** A lap lépései és a létrehozás ideje (kártya e8d15fd8): a rögzítés a mostani állapotból számol. */
+  async maintenanceStepState(serviceJobId: string) {
+    const row = await this.database.serviceJob.findUnique({
+      where: { id: serviceJobId },
+      select: {
+        createdAt: true,
+        removedAt: true,
+        atServiceAt: true,
+        reinstalledAt: true,
+        commissionedAt: true,
+      },
+    });
+    if (!row) return null;
+    return {
+      createdAt: row.createdAt,
+      steps: {
+        REMOVED: row.removedAt,
+        AT_SERVICE: row.atServiceAt,
+        REINSTALLED: row.reinstalledAt,
+        COMMISSIONED: row.commissionedAt,
+      },
+    };
+  }
+
+  /**
+   * A LÉPÉSEK ÍRÁSA A NAPLÓSORRAL EGY TRANZAKCIÓBAN, A LAP SORÁNAK ZÁRA ALATT (barracuda, #3101 maradék; acrobot 64063). A fajtát a zár alatt olvassuk újra, ugyanazt a sort
+   * zárolva, mint a fajta-átállítás: egy közben átállított lapra nem írunk lépést, és ennek külön neve van (`NOT_GENERAL`), hogy a hívó 409-et mondjon, ne a 404-et, ami
+   * "nincs ilyen lap"-ot jelentene.
+   */
+  async setMaintenanceSteps(input: {
+    serviceJobId: string;
+    data: {
+      removedAt?: Date;
+      atServiceAt?: Date;
+      reinstalledAt?: Date;
+      commissionedAt?: Date;
+    };
+    note: string;
+    actorUserId: string | null;
+  }): Promise<SetMaintenanceStepsOutcome> {
+    return this.database.$transaction(async (transaction) => {
+      const locked = await transaction.$queryRaw<
+        { kind: string; maintenanceKind: string | null }[]
+      >`
+        SELECT "kind", "maintenanceKind" FROM "ServiceJob"
+        WHERE "id" = ${input.serviceJobId}
+        FOR UPDATE`;
+      const current = locked[0];
+      if (!current || current.kind !== "MAINTENANCE") return "NOT_FOUND";
+      if (current.maintenanceKind !== "GENERAL") return "NOT_GENERAL";
+      await transaction.serviceJob.update({
+        where: { id: input.serviceJobId },
+        data: input.data,
+      });
+      await transaction.serviceJobEvent.create({
+        data: {
+          serviceJobId: input.serviceJobId,
+          kind: "FIELDS_EDITED",
+          note: input.note,
+          actorUserId: input.actorUserId,
+        },
+      });
+      return "OK";
+    });
+  }
+
+  /** A szervizben keletkezett külső munkalapok: az eszközök iratai, a laphoz kötve (kártya e8d15fd8). */
+  async serviceWorksheetsOf(serviceJobId: string) {
+    return this.database.assetDocument.findMany({
+      where: { serviceJobId, type: "SERVICE_WORKSHEET" },
+      select: {
+        id: true,
+        assetId: true,
+        fileName: true,
+        contentType: true,
+        sizeBytes: true,
+        createdAt: true,
+        asset: { select: { assetNumber: true, name: true } },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+  }
+
+  /**
+   * A FAJTA ÍRÁSA A NAPLÓSORRAL, A LAP SORÁNAK ZÁRA ALATT (barracuda, #3086; acrobot 64045). A határt itt, a zár alatt döntjük el, nem előtte: az elfogadott aláírás és a
+   * rögzített lépések ellenőrzése és az írás UGYANABBAN a tranzakcióban áll, és a munkalap aláírása ugyanezt a sort zárolja (`advanceAssetMaintenance`), tehát egy pont akkor
+   * beérkező aláírás nem léptetheti az eszközöket a régi fajtára egy már átállított lapon.
+   */
+  async setMaintenanceKind(input: {
+    serviceJobId: string;
+    maintenanceKind: "PREVENTIVE" | "GENERAL";
+    note: string;
+    actorUserId: string | null;
+  }): Promise<SetMaintenanceKindOutcome> {
+    return this.database.$transaction(async (transaction) => {
+      const locked = await transaction.$queryRaw<{ id: string }[]>`
+        SELECT "id" FROM "ServiceJob"
+        WHERE "id" = ${input.serviceJobId} AND "kind" = 'MAINTENANCE'
+        FOR UPDATE`;
+      if (locked.length !== 1) return "NOT_FOUND";
+      const row = await transaction.serviceJob.findUniqueOrThrow({
+        where: { id: input.serviceJobId },
+        select: {
+          removedAt: true,
+          atServiceAt: true,
+          reinstalledAt: true,
+          commissionedAt: true,
+        },
+      });
+      if (
+        row.removedAt ||
+        row.atServiceAt ||
+        row.reinstalledAt ||
+        row.commissionedAt
+      )
+        return "STEPS_RECORDED";
+      const signed = await transaction.worksheetVersionSignature.count({
+        where: acceptedSignatureWhere(input.serviceJobId),
+      });
+      if (signed > 0) return "SIGNED";
+      await transaction.serviceJob.update({
+        where: { id: input.serviceJobId },
+        data: { maintenanceKind: input.maintenanceKind },
+      });
+      await transaction.serviceJobEvent.create({
+        data: {
+          serviceJobId: input.serviceJobId,
+          kind: "FIELDS_EDITED",
+          note: input.note,
+          actorUserId: input.actorUserId,
+        },
+      });
+      return "OK";
+    });
   }
 
   async hasWorksheet(serviceJobId: string): Promise<boolean> {
@@ -1117,6 +1290,7 @@ export class ServiceJobsRepository {
           jobNumber: true,
           title: true,
           kind: true,
+          maintenanceKind: true,
           status: true,
           createdAt: true,
           hiddenAt: true,
@@ -1245,6 +1419,7 @@ export class ServiceJobsRepository {
         jobNumber: row.jobNumber,
         title: row.title,
         kind: row.kind,
+        maintenanceKind: row.maintenanceKind,
         status: row.status,
         reporterPersonName: row.reporterPersonName,
         reporterName: serviceJobReporterName(
@@ -1734,6 +1909,11 @@ export class ServiceJobsRepository {
         jobNumber: true,
         previousNumber: true,
         kind: true,
+        maintenanceKind: true,
+        removedAt: true,
+        atServiceAt: true,
+        reinstalledAt: true,
+        commissionedAt: true,
         title: true,
         description: true,
         openedById: true,

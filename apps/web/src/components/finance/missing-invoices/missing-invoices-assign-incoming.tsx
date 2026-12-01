@@ -5,6 +5,10 @@ import type { IncomingDocumentListItem } from "@acropora/types";
 import { useState } from "react";
 
 import { PilotButton, PilotInput } from "@/components/pilot/pilot-ui";
+import {
+  usePdfNumberConfirm,
+  withPdfNumberConfirm,
+} from "@/components/billing/pdf-number-confirm";
 import { billingDocumentsApi } from "@/lib/api/billing-documents";
 import { formatAmount, formatDay } from "./missing-invoices-model";
 
@@ -28,6 +32,7 @@ export function AssignToIncomingPanel({
 }) {
   const [query, setQuery] = useState("");
   const [rows, setRows] = useState<IncomingDocumentListItem[] | null>(null);
+  const pdfNumber = usePdfNumberConfirm();
   const [busy, setBusy] = useState<string | "search" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -54,12 +59,18 @@ export function AssignToIncomingPanel({
     setBusy(rowId);
     setError(null);
     try {
-      await billingDocumentsApi.assignIncomingDocument(
-        token,
-        rowId,
-        documentId,
+      // a más számú fájl megerősítést kér (`pdf-number-confirm.tsx`); a mégse nem rendel hozzá és nem hibázik
+      const assigned = await withPdfNumberConfirm(
+        (confirm) =>
+          billingDocumentsApi.assignIncomingDocument(
+            token,
+            rowId,
+            documentId,
+            confirm,
+          ),
+        pdfNumber.ask,
       );
-      onAssigned();
+      if (assigned) onAssigned();
     } catch (cause) {
       setError(
         cause instanceof Error
@@ -76,6 +87,7 @@ export function AssignToIncomingPanel({
       aria-label="Hozzárendelés bejövő számlához"
       className="space-y-3 rounded-xl bg-pilot-grey-50 p-4 ring-1 ring-pilot-grey-200"
     >
+      {pdfNumber.dialog}
       <div className="flex flex-wrap items-center gap-2">
         <div className="min-w-[16rem] flex-1">
           <PilotInput

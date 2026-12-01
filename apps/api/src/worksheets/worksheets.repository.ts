@@ -1,4 +1,5 @@
 import { assignedUnitIdsFor } from "../service-jobs/assigned-units.query.js";
+import { advanceAssetMaintenance } from "../service-assets/asset-maintenance-advance.js";
 import {
   worksheetUnitAllowed,
   worksheetUnitWhere,
@@ -31,6 +32,7 @@ import {
   type WorksheetDepartmentListResponse,
   type WorksheetDepartmentSummary,
   type WorksheetListResponse,
+  type WorksheetPhotoPhase,
   type WorksheetVersionStatus,
 } from "@acropora/types";
 
@@ -63,6 +65,7 @@ import {
 import { buildWorksheetNumber, worksheetYear } from "./worksheet-number.js";
 import {
   requireClosedSheetLabel,
+  signedSheetFileName,
   worksheetSheetDocument,
 } from "./worksheet-sheet-document.js";
 import {
@@ -82,6 +85,7 @@ import {
   toWorksheetDetail,
   type WorksheetHandover,
   toWorksheetListItem,
+  WORKSHEET_DOCUMENT_SUMMARY_SELECT,
   worksheetDetailInclude,
   worksheetSummaryInclude,
   type WorksheetDetailRow,
@@ -1806,6 +1810,8 @@ export class WorksheetsRepository extends Repository {
       worksheetId,
       row,
       detail,
+      {},
+      type,
     );
 
     await transaction.worksheetDocument.create({
@@ -1835,9 +1841,11 @@ export class WorksheetsRepository extends Repository {
     row: WorksheetDetailRow,
     detail: ReturnType<typeof toWorksheetDetail>,
     options: { creationDate?: Date } = {},
+    /** a végleges (aláírt) lap `-alairt` utótagot kap a fájlnevén (`signedSheetFileName`) */
+    type: "GENERATED_SHEET" | "SIGNED_SHEET" = "GENERATED_SHEET",
   ) {
     const entries = await this.entries(worksheetId, transaction);
-    return worksheetSheetDocument(
+    const document = await worksheetSheetDocument(
       worksheetSheetInput(
         detail,
         detail.currentVersion,
@@ -1851,12 +1859,21 @@ export class WorksheetsRepository extends Repository {
         sheetAssigneeNames(row),
         (row.documents ?? []).flatMap((document) =>
           document.thumbnail
-            ? [{ thumbnail: document.thumbnail, caption: document.caption }]
+            ? [
+                {
+                  thumbnail: document.thumbnail,
+                  caption: document.caption,
+                  phase: document.phase,
+                },
+              ]
             : [],
         ),
       ),
       options,
     );
+    return type === "SIGNED_SHEET"
+      ? { ...document, fileName: signedSheetFileName(document.fileName) }
+      : document;
   }
 
   /**
@@ -1868,7 +1885,15 @@ export class WorksheetsRepository extends Repository {
    */
   async regenerateIssuedSheet(
     worksheetId: string,
-    input: { actorName: string; at: string },
+    input: {
+      actorName: string;
+      at: string;
+      /**
+       * A RÉGI PÉLDÁNY ARCHÍV SORA. Alapból igen (az elrendezés-csere régi példánya visszakereshető marad); a késve beérkező karbantartási
+       * fotó utáni újrarajzolásnál nem: ott a régi példány ugyanannak a munkának a hiányos változata, nem korábbi elrendezés (acrobot 63878).
+       */
+      archive?: boolean;
+    },
   ): Promise<RegenerateIssuedSheetResult> {
     try {
       return await this.database.$transaction(async (transaction) => {
@@ -1916,6 +1941,7 @@ export class WorksheetsRepository extends Repository {
           row,
           detail,
           { creationDate: old.createdAt },
+          old.type,
         );
         if (document.sha256 === old.sha256)
           return { ok: true, changed: false } as const;
@@ -1924,23 +1950,24 @@ export class WorksheetsRepository extends Repository {
           at: input.at,
           byName: input.actorName,
         });
-        await transaction.worksheetDocument.create({
-          data: {
-            worksheetId,
-            worksheetVersionId: null,
-            type: "OTHER",
-            fileName: archive.fileName,
-            contentType: old.contentType,
-            sizeBytes: old.sizeBytes,
-            sha256: old.sha256,
-            content: old.content ? Uint8Array.from(old.content) : null,
-            storageKey: old.storageKey,
-            caption: archive.caption,
-            uploadedById: old.uploadedById,
-            createdAt: archive.createdAt,
-          },
-          select: { id: true },
-        });
+        if (input.archive !== false)
+          await transaction.worksheetDocument.create({
+            data: {
+              worksheetId,
+              worksheetVersionId: null,
+              type: "OTHER",
+              fileName: archive.fileName,
+              contentType: old.contentType,
+              sizeBytes: old.sizeBytes,
+              sha256: old.sha256,
+              content: old.content ? Uint8Array.from(old.content) : null,
+              storageKey: old.storageKey,
+              caption: archive.caption,
+              uploadedById: old.uploadedById,
+              createdAt: archive.createdAt,
+            },
+            select: { id: true },
+          });
         const replaced = await transaction.worksheetDocument.updateMany({
           where: { id: old.id, sha256: old.sha256 },
           data: {
@@ -2213,6 +2240,21 @@ export class WorksheetsRepository extends Repository {
             note: input.note,
           },
         });
+
+        /*
+          AZ ELFOGADOTT ALÁÍRÁS LÉPTETI AZ ESZKÖZ UTOLSÓ ELVÉGZÉSÉT (kártya c8f4ec0c): ha a lap fajtával rendelkező
+          karbantartási laphoz tartozik, az eszközök esedékessége ugyanebben a tranzakcióban mozdul. Elutasított aláírás
+          nem léptet. A lépés tartalma és az indoka: `advanceAssetMaintenance`.
+        */
+        if (input.decision === "ACCEPTED")
+          await advanceAssetMaintenance(transaction, {
+            worksheetId: input.worksheetId,
+            jobIds: [
+              sheet.serviceJobId,
+              sheet.linkedToJob?.serviceJobId,
+            ].filter((id): id is string => typeof id === "string"),
+            signedAt: input.now,
+          });
 
         /*
         A VEGLEGES LAP ITT KESZUL EL -- ES A SORREND A LENYEG, NEM A HELY.
@@ -2744,6 +2786,10 @@ export class WorksheetsRepository extends Repository {
     thumbnail: Buffer | null;
     caption: string | null;
     actorUserId: string;
+    /** A karbantartási fázis, az eszköz és a telefon idempotencia-kulcsa (593d8014); a régi hívóknál hiányzik. */
+    phase?: WorksheetPhotoPhase | null;
+    assetId?: string | null;
+    clientOperationId?: string | null;
   }) {
     return this.database.worksheetDocument.create({
       data: {
@@ -2764,17 +2810,79 @@ export class WorksheetsRepository extends Repository {
         thumbnail: input.thumbnail ? Uint8Array.from(input.thumbnail) : null,
         caption: input.caption,
         uploadedById: input.actorUserId,
+        phase: input.phase ?? null,
+        assetId: input.assetId ?? null,
+        clientOperationId: input.clientOperationId ?? null,
       },
+      select: WORKSHEET_DOCUMENT_SUMMARY_SELECT,
+    });
+  }
+
+  /** A telefon újraküldött feltöltése: a korábbi sor, a lapjával és a feltöltőjével (az idempotencia-ellenőrzéshez). */
+  async documentByClientOperationId(clientOperationId: string) {
+    const row = await this.database.worksheetDocument.findUnique({
+      where: { clientOperationId },
       select: {
-        id: true,
-        type: true,
-        fileName: true,
-        contentType: true,
-        sizeBytes: true,
-        sha256: true,
-        caption: true,
-        createdAt: true,
+        ...WORKSHEET_DOCUMENT_SUMMARY_SELECT,
+        worksheetId: true,
+        uploadedById: true,
       },
+    });
+    if (!row) return null;
+    const { worksheetId, uploadedById, ...document } = row;
+    return { worksheetId, uploadedById, document };
+  }
+
+  /**
+   * A KEZDÉS ÉS A BEFEJEZÉS ÍRÁSA, FELTÉTELESEN: csak az üres mezőt tölti ki (`updateMany` a `null`-ra). Egy sorból újraküldött kezdés így
+   * nem írja felül az első időpontot; a visszatérés az érintett sorok száma, a hívó ebből tudja, hogy már megvolt.
+   * A befejezés a piszkozat verzió leírását is írhatja, ugyanabban a tranzakcióban: a kötelező leírás a verzió `description` mezőjébe megy (acrobot 63878).
+   * Ha a kezdés még hiányzik, a befejezés tölti ki (a telefon sorában a kettő sorrendje nem garantált).
+   */
+  async setWorkStarted(
+    id: string,
+    input: { at: Date; byUserId: string },
+  ): Promise<number> {
+    const result = await this.database.worksheet.updateMany({
+      where: { id, workStartedAt: null },
+      data: { workStartedAt: input.at, workStartedById: input.byUserId },
+    });
+    return result.count;
+  }
+
+  async setWorkFinished(
+    id: string,
+    input: {
+      /** A kezdés ideje, ha a kezdés még nem ért be a sorból: csak az üres mezőt tölti ki. */
+      startedAt: Date;
+      at: Date;
+      byUserId: string;
+      draftVersion: { id: string; description: string } | null;
+    },
+  ): Promise<number> {
+    return this.database.$transaction(async (transaction) => {
+      await transaction.worksheet.updateMany({
+        where: { id, workStartedAt: null },
+        data: {
+          workStartedAt: input.startedAt,
+          workStartedById: input.byUserId,
+        },
+      });
+      if (input.draftVersion)
+        await transaction.worksheetVersion.updateMany({
+          where: {
+            id: input.draftVersion.id,
+            worksheetId: id,
+            status: "DRAFT",
+            closedAt: null,
+          },
+          data: { description: input.draftVersion.description },
+        });
+      const result = await transaction.worksheet.updateMany({
+        where: { id, workFinishedAt: null },
+        data: { workFinishedAt: input.at, workFinishedById: input.byUserId },
+      });
+      return result.count;
     });
   }
 
@@ -2840,12 +2948,16 @@ export class WorksheetsRepository extends Repository {
       orderBy: { createdAt: "asc" },
       select: {
         id: true,
+        // a verzió: a lezáráskori lapot elrejti az ugyanahhoz a verzióhoz tartozó aláírt (`hideSupersededIssuedSheets`), a válaszba nem kerül
+        worksheetVersionId: true,
         type: true,
         fileName: true,
         contentType: true,
         sizeBytes: true,
         sha256: true,
         caption: true,
+        phase: true,
+        assetId: true,
         createdAt: true,
       },
     });

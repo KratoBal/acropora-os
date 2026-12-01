@@ -1,3 +1,4 @@
+import { photoClientKey } from "../operations-log/photo-key";
 import type { SyncQueueRow } from "./sync-queue";
 
 /**
@@ -76,6 +77,18 @@ export interface PhotoPayload {
    * A kép a bejegyzés MEZŐJÉHEZ kötött, nem csak a bejegyzéshez: a szerver a kulcsot ellenőrzi (400, ha nem fénykép mező).
    */
   fieldKey?: string;
+  /**
+   * A MUNKALAP KARBANTARTÁSI KÉPÉNÉL: a fázis és a választott eszköz (kártya 593d8014). Más gazdánál nincs; a küldés ezekkel együtt a sor
+   * azonosítójából képzett szerver-kulcsot is viszi (`maintenancePhotoClientKey`), így az újraküldött kép nem lesz második sor.
+   */
+  phase?: string;
+  assetId?: string;
+  /**
+   * AZ ESZKÖZ KÜLSŐ SZERVIZ-MUNKALAPJÁNÁL (e8d15fd8): a dokumentum fajtája (`SERVICE_WORKSHEET`) és a karbantartási lap, amelyhez tartozik.
+   * Más képnél nincs: ott a fajtát a szerver a bájtokból dönti el.
+   */
+  documentType?: string;
+  serviceJobId?: string;
 }
 
 /**
@@ -106,6 +119,15 @@ export function photoOperationId(input: {
  * ugyanaz a fajl ket kulon feltoltese egyetlen sorra esne ossze -- a masodik
  * csendben elesne.
  */
+/**
+ * AZ ESZKÖZ-DOKUMENTUM SZERVER-KULCSA A SOR-AZONOSÍTÓBÓL (barracuda 63979): ugyanaz a képzés, mint a munkalap- és a napló-képnél
+ * (`photoClientKey`), `asph-` előtaggal. Az online próbálkozás és a sorból újraküldött ugyanazt viszi, tehat egy elveszett válasz utáni
+ * újraküldés a szerveren a korábbi sort kapja, nem egy második példányt.
+ */
+export function assetPhotoClientKey(operationId: string): string {
+  return photoClientKey("asph", operationId);
+}
+
 export function ownerPhotoOperationId(input: {
   entityType: string;
   ownerId: string;

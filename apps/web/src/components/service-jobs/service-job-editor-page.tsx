@@ -15,18 +15,24 @@ import {
   PILOT_FIELD_HINT_CLASS,
 } from "@acropora/ui";
 import {
+  ASSET_MAINTENANCE_KIND_LABELS,
+  ASSET_MAINTENANCE_KINDS,
+  isAssetMaintenanceKind,
+  type AssetMaintenanceKind,
+  type AssetMaintenanceStart,
   hasPermission,
   PERMISSIONS,
   type WorksheetSelectablePartner,
   uploadAccept,
 } from "@acropora/types";
 import type { WorksheetDepartmentSummary } from "@acropora/types";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
 import { ServiceOfflineNotice } from "@/components/service/service-offline-notice";
 import { PilotThemeRoot } from "@/components/pilot/pilot-ui";
+import { assetsApi } from "@/lib/api/assets";
 import { maintenanceOrdersApi } from "@/lib/api/maintenance-orders";
 import { serviceJobsApi } from "@/lib/api/service-jobs";
 import { worksheetsApi } from "@/lib/api/worksheets";
@@ -110,6 +116,13 @@ export function ServiceJobEditorPage({
   const [departmentsLoaded, setDepartmentsLoaded] = useState(false);
   const [departmentId, setDepartmentId] = useState("");
   const [assetIds, setAssetIds] = useState<string[]>([]);
+  /**
+   * A KARBANTARTÁS FAJTÁJA (kártya c8f4ec0c): megelőző vagy általános. Ebből számolódik az eszközök esedékessége, ha a
+   * lap munkalapját aláírják. A szerződésből nyitott lap (a szerződéses út) nem kap fajtát.
+   */
+  const [maintenanceKind, setMaintenanceKind] = useState<
+    AssetMaintenanceKind | ""
+  >("");
   const [files, setFiles] = useState<File[]>([]);
   const [assigneeIds, setAssigneeIds] = useState<string[]>([]);
   // a mező-hibák az első mentési kísérlet UTÁN látszanak (előtte az összesítő és a halvány gomb jelez)
@@ -225,6 +238,101 @@ export function ServiceJobEditorPage({
   }, [departmentId]);
 
   /**
+   * A KARBANTARTÁS INDÍTÁSA AZ ESZKÖZBŐL (kártya c8f4ec0c): az `?assetId=` (és a `&kind=`) előtölti a partnert, a helyszínt, az eszközt és a fajtát.
+   * A partnert és a helyszínt a szerver oldja fel az eszközből (`maintenance-start`: a szállítói eszköz partnere egy tükör-sor).
+   *
+   * A SORREND KÖTÖTT, mert a fenti két hatás esésre épül: a partner beállítása után a helyszínek betöltődnek (és a partnerváltás kinullázza a
+   * helyszínt), a helyszín beállítása kinullázza az eszközöket. Ezért a lépések egymás UTÁN futnak: partner, majd a betöltött helyszínek közül az
+   * eszköz helye, majd a helyszín beállítása után az eszköz. Ha az eszköz tulajdonosa nem választható partner, vagy az eszköznek nincs helyszíne,
+   * a többit a kezelő adja meg: az előtöltés nem talál ki semmit.
+   */
+  const searchParams = useSearchParams();
+  const prefillAssetId = maintenance ? searchParams.get("assetId") : null;
+  const prefillKindParam = searchParams.get("kind");
+  const [prefill, setPrefill] = useState<AssetMaintenanceStart | null>(null);
+  const [prefillNote, setPrefillNote] = useState<string | null>(null);
+  const prefillStage = useRef<"start" | "department" | "asset" | "done">(
+    "start",
+  );
+
+  useEffect(() => {
+    // NINCS TOKEN-FELTÉTEL: az éles belépés sütis, a munkamenetnek nincs olvasható tokenje (kártya 6f8e6f23)
+    if (!prefillAssetId || prefillStage.current !== "start") return;
+    const controller = new AbortController();
+    assetsApi
+      .maintenanceStart(token, prefillAssetId, controller.signal)
+      .then((start) => {
+        const kindFromUrl = isAssetMaintenanceKind(prefillKindParam)
+          ? prefillKindParam
+          : null;
+        setMaintenanceKind(kindFromUrl ?? start.suggestedKind ?? "");
+        setTitle(
+          (current) =>
+            current ||
+            `${
+              ASSET_MAINTENANCE_KIND_LABELS[
+                kindFromUrl ?? start.suggestedKind ?? "PREVENTIVE"
+              ]
+            }: ${start.assetName}`,
+        );
+        setPrefill(start);
+        if (start.partner) {
+          prefillStage.current = "department";
+          setCustomer(start.partner);
+        } else {
+          prefillStage.current = "done";
+          setPrefillNote(
+            "Az eszköz tulajdonosa nem választható partner: add meg a partnert, a helyszínt és az eszközt kézzel.",
+          );
+        }
+      })
+      .catch((cause) => {
+        if (cause instanceof DOMException && cause.name === "AbortError")
+          return;
+        prefillStage.current = "done";
+        setPrefillNote(
+          "Az eszköz adatai nem tölthetők be: add meg a partnert, a helyszínt és az eszközt kézzel.",
+        );
+      });
+    return () => controller.abort();
+  }, [prefillAssetId, prefillKindParam, token]);
+
+  // a partner helyszínei betöltődtek: az eszköz helye (ha van, és a választható helyszínek közt szerepel)
+  useEffect(() => {
+    if (
+      prefillStage.current !== "department" ||
+      !prefill?.partner ||
+      customer?.customerId !== prefill.partner.customerId ||
+      !departmentsLoaded
+    )
+      return;
+    if (
+      prefill.departmentId &&
+      departments.some((department) => department.id === prefill.departmentId)
+    ) {
+      prefillStage.current = "asset";
+      setDepartmentId(prefill.departmentId);
+    } else {
+      prefillStage.current = "done";
+      setPrefillNote(
+        "Az eszköz helye nem választható helyszín: add meg a helyszínt és az eszközt kézzel.",
+      );
+    }
+  }, [prefill, customer, departments, departmentsLoaded]);
+
+  // a helyszín beállítása után (a fenti, eszközöket kinullázó hatás UTÁN deklarálva, tehát a másodiknak futó nyer): az eszköz
+  useEffect(() => {
+    if (
+      prefillStage.current !== "asset" ||
+      !prefill ||
+      departmentId !== prefill.departmentId
+    )
+      return;
+    prefillStage.current = "done";
+    setAssetIds([prefill.assetId]);
+  }, [prefill, departmentId]);
+
+  /**
    * A VALASZTO A TELJES UTAT MUTATJA, NEM CSAK A LEVEL NEVET. A kod es a nev
    * csak TESTVEREK kozott egyedi (ADR-010), tehat ket kulonbozo ag alatt
    * ugyanaz a "Biodom" megengedett. Ugyanaz a `buildSiteOptions`, amit a
@@ -269,6 +377,11 @@ export function ServiceJobEditorPage({
       });
     if (!title.trim())
       missingFields.push({ label: titleLabel, fieldId: "hibajegy-cim-mezo" });
+    if (maintenance && !contractChoice && !maintenanceKind)
+      missingFields.push({
+        label: "Karbantartás fajtája",
+        fieldId: "karbantartas-fajta-mezo",
+      });
   }
   const missing = missingFields.map((field) => field.label);
   const canSubmit = missing.length === 0;
@@ -377,7 +490,12 @@ export function ServiceJobEditorPage({
               departmentId: departmentId || null,
               assetIds,
               assigneeIds,
-              ...(kind === "MAINTENANCE" ? { kind } : {}),
+              ...(kind === "MAINTENANCE"
+                ? {
+                    kind,
+                    ...(maintenanceKind ? { maintenanceKind } : {}),
+                  }
+                : {}),
             });
       } catch (cause) {
         // a válasz nélküli és az 5xx hibánál a lap létezhet: ugyanaz a kulcs
@@ -493,6 +611,13 @@ export function ServiceJobEditorPage({
                   variant="danger"
                   title="Nem sikerült"
                   description={error}
+                />
+              ) : null}
+              {prefillNote ? (
+                <Alert
+                  variant="info"
+                  title="Az eszközből nem minden töltődött elő"
+                  description={prefillNote}
                 />
               ) : null}
             </>
@@ -658,6 +783,37 @@ export function ServiceJobEditorPage({
                 }
               />
             </PilotField>
+
+            {maintenance && !contractChoice ? (
+              <PilotField
+                id="karbantartas-fajta-mezo"
+                label="Karbantartás fajtája"
+                requirement="required"
+                htmlFor="karbantartas-fajta"
+                error={errorOf(
+                  "Karbantartás fajtája",
+                  "Válaszd ki, megelőző vagy általános karbantartás ez.",
+                )}
+              >
+                <PilotSelect
+                  id="karbantartas-fajta"
+                  className="w-full"
+                  value={maintenanceKind}
+                  disabled={Boolean(created)}
+                  onChange={(nextValue) =>
+                    setMaintenanceKind(nextValue as AssetMaintenanceKind | "")
+                  }
+                  chevron
+                >
+                  <option value="">Válassz fajtát</option>
+                  {ASSET_MAINTENANCE_KINDS.map((option) => (
+                    <option key={option} value={option}>
+                      {ASSET_MAINTENANCE_KIND_LABELS[option]}
+                    </option>
+                  ))}
+                </PilotSelect>
+              </PilotField>
+            ) : null}
 
             <PilotField
               label="Részletek"

@@ -198,6 +198,43 @@ describe("elkészült hibajegy dokumentumcsomagja", () => {
     );
   });
 
+  /*
+    A SZERVIZBEN KELETKEZETT KÜLSŐ MUNKALAP A CSOMAGBAN (kártya e8d15fd8, acrobot 63925): külön fájlként, eredeti formában, `szerviz-munkalap-` előtaggal, és a partner is látja a csomagban.
+    MI PIROSÍT: ha a fájl nem kerül a csomagba; ha a partner csomagjából kimarad; ha a bájtjai nem az eredetiek; ha egy munkalap nélküli lap csomagjában üres bejegyzés keletkezik.
+  */
+  it("a szerviz külső munkalapja külön fájlként, eredeti bájtokkal a csomagban van, a partnernek is", async () => {
+    const data = job({
+      assetDocuments: [
+        {
+          id: "sd1",
+          assetId: "asset-1",
+          fileName: "szerviz-2026-11.pdf",
+          createdAt: new Date("2026-11-30T10:00:00Z"),
+          content: Buffer.from("SZERVIZ-MUNKALAP-EREDETI-BAJTOK"),
+          storageKey: null,
+        },
+      ],
+    });
+    for (const user of [INTERNAL, PARTNER_A]) {
+      const packageFile = await serviceWith(data).download("job-a", user);
+      assert.ok(
+        packageFile.bytes.includes(
+          Buffer.from("szerviz-munkalap-szerviz-2026-11.pdf"),
+        ),
+      );
+      assert.ok(
+        packageFile.bytes.includes(
+          Buffer.from("SZERVIZ-MUNKALAP-EREDETI-BAJTOK"),
+        ),
+      );
+    }
+  });
+
+  it("szerviz munkalap nélkül a csomagban nincs szerviz-munkalap bejegyzés", async () => {
+    const packageFile = await serviceWith(job()).download("job-a", INTERNAL);
+    assert.ok(!packageFile.bytes.includes(Buffer.from("szerviz-munkalap-")));
+  });
+
   it("munkalap nélküli elkészült hibajegyből is elkészül a hibajegy PDF-je", async () => {
     const packageFile = await serviceWith(job()).download("job-a", PARTNER_A);
     assert.ok(

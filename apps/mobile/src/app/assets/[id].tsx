@@ -37,7 +37,10 @@ import {
 } from "@/lib/photos/pick-photos";
 import { describeUploadFailure } from "@/lib/api/network-failure";
 import { enqueuePhoto } from "@/lib/offline/queue-store";
-import { ownerPhotoOperationId } from "@/lib/offline/queue-order";
+import {
+  assetPhotoClientKey,
+  ownerPhotoOperationId,
+} from "@/lib/offline/queue-order";
 import {
   describePhotoSend,
   uploadOrQueuePhotos,
@@ -52,6 +55,10 @@ import {
   withAssetUnit,
 } from "@/lib/assets/asset-units";
 import { ASSET_KIND_LABELS } from "@/lib/assets/asset-kind";
+import {
+  KARBANTARTAS_FAJTA_NEVEK,
+  fajtaKinalat,
+} from "@/lib/service-jobs/karbantartas-inditas";
 import { assetPlacementDetail } from "@/lib/assets/asset-placement";
 import { qrRuns } from "@/lib/assets/qr-runs";
 import { QrMatrix } from "@/components/assets/QrMatrix";
@@ -200,9 +207,26 @@ export default function AssetDetailScreen() {
       const eredmeny = await uploadOrQueuePhotos({
         connectivity: deviceConnectivity,
         files,
+        /*
+          FÁJLONKÉNT, A SOR-AZONOSÍTÓBÓL KÉPZETT KULCCSAL (barracuda 63979): ha a köteg közepén szakad meg a hálózat, a sorba tett, de már
+          fent lévő kép újraküldve a korábbi sort kapja, nem egy második példányt.
+        */
         upload: async (kepek) => {
-          const created = await uploadAssetDocuments(id, { files: kepek });
-          return { count: created.length };
+          let count = 0;
+          for (const kep of kepek) {
+            const created = await uploadAssetDocuments(id, {
+              files: [kep],
+              clientOperationId: assetPhotoClientKey(
+                ownerPhotoOperationId({
+                  entityType: "asset",
+                  ownerId: id,
+                  uri: kep.uri,
+                }),
+              ),
+            });
+            count += created.length;
+          }
+          return { count };
         },
         enqueue: async (file) => {
           const r = await enqueuePhoto({
@@ -670,6 +694,30 @@ export default function AssetDetailScreen() {
                 }
               />
               <Info label="Megjegyzés" value={asset.notes} />
+              {/*
+                A KARBANTARTÁS INDÍTÁSA A TELEFONRÓL (kártya 9b2232d4, Balázs 2026-12-01 07:30 UTC: "igen kellene"), a webes gomb párja. Az
+                új karbantartási lap ugyanazon a gép előli úton nyílik, mint a hibajegy, tehát térerő nélkül is (a sorba megy): ezért itt
+                sincs `!fromCache` feltétel. A fajtát a lap választja az eszköz gyakoriságaiból (`karbantartas-inditas.ts`).
+              */}
+              {capabilities?.serviceJobsManage ? (
+                <AssetLink
+                  label="Karbantartás indítása"
+                  meta={(() => {
+                    const kinalat = fajtaKinalat(asset, new Date());
+                    if (!kinalat.javasolt)
+                      return "A fajtát a lapon választod ki";
+                    return kinalat.valaszthato.length > 1
+                      ? `Legsürgősebb: ${KARBANTARTAS_FAJTA_NEVEK[kinalat.javasolt]}`
+                      : KARBANTARTAS_FAJTA_NEVEK[kinalat.javasolt];
+                  })()}
+                  onPress={() =>
+                    router.push({
+                      pathname: "/service-jobs/new",
+                      params: { assetId: asset.id, kind: "MAINTENANCE" },
+                    })
+                  }
+                />
+              ) : null}
             </Section>
 
             {/*

@@ -505,6 +505,13 @@ enum ServiceJobStatus {
   CANCELLED
 }
 
+/// A KARBANTARTÁS FAJTÁJA az eszközön és a karbantartási lapon (kártya c8f4ec0c): a havi megelőző és az éves
+/// általános karbantartás gyakorisága eszközönként más.
+enum AssetMaintenanceKind {
+  PREVENTIVE
+  GENERAL
+}
+
 /// A szervizmunka üzleti eredete. A régi hibajegyek REPAIR-ek.
 enum ServiceJobKind {
   REPAIR
@@ -643,6 +650,8 @@ enum AssetDocumentType {
   MANUAL
   OTHER
   PHOTO
+  /// A SZERVIZBEN KELETKEZETT KÜLSŐ MUNKALAP (kártya e8d15fd8): belső irat, a partner nem látja (a láthatósági szabály csak a WARRANTY, MANUAL és PHOTO fajtát engedi).
+  SERVICE_WORKSHEET
 }
 
 /// Egy munkalap-verzió állapota. A verzió a DRAFT állapotban szerkeszthető,
@@ -978,6 +987,7 @@ model User {
   approvedVocabulary     KnowledgeVocabularyEntry[]    @relation("KnowledgeVocabularyApprovedBy")
   researchDrafts         KnowledgeResearchDraft[]      @relation("KnowledgeResearchDraftCreatedBy")
   knowledgeDiscoveryRuns KnowledgeDiscoveryRun[]       @relation("KnowledgeDiscoveryRunRequestedBy")
+  researchQuestions      KnowledgeResearchQuestion[]   @relation("KnowledgeResearchQuestionCreatedBy")
   knowledgeExtractRuns   KnowledgeExtractionRun[]      @relation("KnowledgeExtractionRunRequestedBy")
   /// Kutatási tudástár (S5): saját következtetések és a cikk hivatkozásai.
   createdConclusions     KnowledgeConclusion[]         @relation("KnowledgeConclusionCreatedBy")
@@ -1049,6 +1059,7 @@ model User {
   /// The attendance sheet (os-jelenleti-iv): the weekly schedule versions, and the days that differ from them.
   attendanceSchedules                 AttendanceSchedule[]
   attendanceDays                      AttendanceDay[]
+  attendanceDayNotes                  AttendanceDayNote[]
   attendanceSignedSheets              AttendanceSignedSheet[]
   /// A LATHATOSAGI HOZZARENDELESEI: melyik alegysegeket latja (a reszfaval egyutt).
   unitAssignments                     UserWorksheetDepartment[]
@@ -1088,6 +1099,9 @@ model User {
   /// Amiket ez a felhasználó adott át a szolgáltatónak, a helyszíni munka
   /// befejeztével.
   handedOverWorksheets                Worksheet[]                         @relation("WorksheetHandedOverBy")
+  /// A karbantartások, amiket ez a kollega kezdett el, illetve fejezett be a helyszínen (593d8014).
+  workStartedWorksheets               Worksheet[]                         @relation("WorksheetWorkStartedBy")
+  workFinishedWorksheets              Worksheet[]                         @relation("WorksheetWorkFinishedBy")
   /// A LAPOK, AMIKET EZ A KOLLEGA REJTETT EL. A rejtes visszavonhato, tehat
   /// ez a lista fogyhat is.
   hiddenWorksheets                    Worksheet[]                         @relation("WorksheetHiddenBy")
@@ -4124,6 +4138,17 @@ model ServiceJob {
   aquariumId         String?
   status             ServiceJobStatus @default(NEW)
   kind               ServiceJobKind   @default(REPAIR)
+  /// A KARBANTARTÁSI LAP FAJTÁJA (kártya c8f4ec0c): megelőző vagy általános, hogy az eszköz esedékessége számolható
+  /// legyen. `NULL` minden hibajegyen és minden régi vagy szerződésből nyitott karbantartási lapon: az ilyen lap NEM
+  /// léptet előre egyetlen eszköz-esedékességet sem. Csak karbantartási lapon lehet értéke (CHECK a migrációban).
+  maintenanceKind    AssetMaintenanceKind?
+  /// AZ ÁLTALÁNOS KARBANTARTÁS LÉPÉSEI (kártya e8d15fd8, Balázs 2026-11-30 21:27 UTC): az eszközt kiszerelik, szervizbe viszik, visszaszerelik, beüzemelik.
+  /// A sorrend kötött (a CHECK a migrációban kimondja: egy későbbi lépéshez az összes korábbi megvan), és csak a GENERAL fajtájú karbantartási lapon lehet
+  /// értékük. `NULL` = a lépés még nem történt meg. A "szervizben" az eszközön SZÁRMAZTATOTT jelzés (atServiceAt megvan, reinstalledAt még nincs), nem tárolt állapot.
+  removedAt          DateTime?
+  atServiceAt        DateTime?
+  reinstalledAt      DateTime?
+  commissionedAt     DateTime?
   contractId         String?
   title              String
   description        String?
@@ -4230,6 +4255,7 @@ model ServiceJob {
   completionCertificate CompletionCertificate?
   /// A megrendelőlap nélküli lap szerződés-tételei (lásd `ServiceJobContractItem`).
   contractItems         ServiceJobContractItem[]
+  assetDocuments        AssetDocument[]          @relation("AssetDocumentServiceJob")
 
   /// A NYITO SZERINTI SZURES INDEXELT. A lathatosag minden partner-oldali
   /// lekerdezesnel ezen az oszlopon szur, tehat ez nem "hatha" index.
@@ -5045,6 +5071,18 @@ model Asset {
   serviceIntervalDays Int?
   lastServicedAt      DateTime?
   nextServiceAt       DateTime?
+  /// A KARBANTARTÁS GYAKORISÁGA FAJTÁNKÉNT, HÓNAPBAN (kártya c8f4ec0c, Balázs 2026-11-30 21:20 UTC: a gyakoriság az
+  /// ESZKÖZHÖZ tartozik, a szerződés marad a keret és az ár). `NULL` = a fajta nincs bekapcsolva; külön logikai
+  /// kapcsoló nincs, tehát "bekapcsolva, gyakoriság nélkül" állapot sem. Alap: megelőző 1, általános 12 hónap (a
+  /// felület kínálja, az adatbázis nem tölti). 1 és 120 közötti egész (CHECK a migrációban).
+  preventiveIntervalMonths Int?
+  generalIntervalMonths    Int?
+  /// AZ UTOLSÓ ELVÉGZETT (ALÁÍRT) ILYEN FAJTÁJÚ KARBANTARTÁS IDEJE. Tárolt, mert egy aláírt munkalap léptette
+  /// előre (a `WorksheetVersionSignature.signedAt` a forrás), és a lista/lap ebből számolja az esedékességet. Csak
+  /// előre mozdul: egy régebbi aláírás nem húzza vissza. `NULL` = még nem volt elvégezve (akkor azonnal esedékes,
+  /// ha a fajta be van kapcsolva).
+  preventiveLastDoneAt     DateTime?
+  generalLastDoneAt        DateTime?
   notes               String?
   archivedAt          DateTime?
   createdById         String?
@@ -5066,6 +5104,8 @@ model Asset {
   serviceJobs     ServiceJobAsset[]
   worksheets      WorksheetAsset[]
   documents       AssetDocument[]
+  /// A munkalapok fotói, amelyek erről az eszközről készültek (593d8014).
+  worksheetDocuments WorksheetDocument[]
   contractItems   ContractItemAsset[]
   worksheetLines  WorksheetLine[]
   label           AssetLabel?
@@ -5465,13 +5505,22 @@ model AssetDocument {
   /// harom dokumentum-tabla alakja SZANDEKOSAN azonos, tehat a mezo mind a
   /// haromon ugyanugy szerepel.
   caption      String?           @db.VarChar(500)
+  /// A KARBANTARTÁSI LAP, AMELYIK MIATT A DOKUMENTUM FELKERÜLT (kártya e8d15fd8): a szervizben keletkezett külső munkalap az ESZKÖZ dokumentuma, és ebből látszik, melyik
+  /// karbantartáshoz tartozik. `SetNull`: a lap törlése nem viszi el az eszköz iratát.
+  serviceJobId String?
+  /// A TELEFON MŰVELET-AZONOSÍTÓJA, a sorból újraküldött feltöltés idempotencia-kulcsa (barracuda 63979, acrobot 63983): ugyanaz a minta, mint a
+  /// `WorksheetDocument.clientOperationId`-nál. Egy elveszett válasz utáni újraküldés a korábbi sort kapja, nem egy második példányt. A webes
+  /// feltöltés nem küldi.
+  clientOperationId String? @unique
   createdAt    DateTime          @default(now())
 
-  asset      Asset @relation(fields: [assetId], references: [id], onDelete: Cascade)
-  uploadedBy User? @relation("AssetDocumentUploadedBy", fields: [uploadedById], references: [id], onDelete: SetNull)
+  asset      Asset       @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  serviceJob ServiceJob? @relation("AssetDocumentServiceJob", fields: [serviceJobId], references: [id], onDelete: SetNull)
+  uploadedBy User?       @relation("AssetDocumentUploadedBy", fields: [uploadedById], references: [id], onDelete: SetNull)
 
   @@index([assetId, type, createdAt])
   @@index([sha256])
+  @@index([serviceJobId])
 }
 
 /// Append-only üzleti előzmény az eszköz létrehozásáról, áthelyezéséről,
@@ -5482,6 +5531,16 @@ model AssetDocument {
 /// szerelo a helyszinen fenykepez. Az `OTHER` a menekulout, hogy egy masfajta
 /// csatolmany ne kivanjon migraciot -- a nevek szandekosan ugyanabbol a
 /// keszletbol valok, mint az eszkoznel.
+/// A KARBANTARTÁSI FOTÓ FÁZISA (kártya 593d8014, Balázs 2026-11-30 21:22 UTC; az általános karbantartás alkatrész-fotója: e8d15fd8).
+/// A régi fotónál üres: a fázis nélküli kép a lap közös galériájában marad, a PDF és a web fázis nélkül rajzolja.
+/// A visszaszerelés utáni kép `AFTER`; a szervizből visszakapott, cserélt alkatrészek képe `REPLACED_PARTS`.
+enum WorksheetPhotoPhase {
+  BEFORE
+  DURING
+  REPLACED_PARTS
+  AFTER
+}
+
 enum WorksheetDocumentType {
   PHOTO
   OTHER
@@ -5574,6 +5633,12 @@ model WorksheetDocument {
   /// harom dokumentum-tabla alakja SZANDEKOSAN azonos, tehat a mezo mind a
   /// haromon ugyanugy szerepel.
   caption            String?               @db.VarChar(500)
+  /// A KARBANTARTÁSI FÁZIS (Előtte, Közben, Cserélt alkatrészek, Utána); régi és fázis nélküli fotónál üres.
+  phase              WorksheetPhotoPhase?
+  /// AZ ESZKÖZ, AMELYRŐL A KÉP KÉSZÜLT: a lap saját eszközei (`WorksheetAsset`) közül, ezt a szolgáltatás ellenőrzi. Egy eszközös lapnál a szerver magától tölti ki.
+  assetId            String?
+  /// A TELEFON MŰVELET-AZONOSÍTÓJA, a sorból újraküldött feltöltés idempotencia-kulcsa (ugyanaz a minta, mint az `OperationsLogEntryDocument`-nél). A webes feltöltés nem küldi.
+  clientOperationId  String?               @unique
   /// A KEP SAJAT IDEJE. Nem a lap ideje es nem a verzioe: utolag ebbol latszik,
   /// melyik napi munkahoz keszult.
   createdAt          DateTime              @default(now())
@@ -5581,6 +5646,8 @@ model WorksheetDocument {
   worksheet        Worksheet         @relation(fields: [worksheetId], references: [id], onDelete: Cascade)
   worksheetVersion WorksheetVersion? @relation(fields: [worksheetVersionId], references: [id], onDelete: Cascade)
   uploadedBy       User?             @relation("WorksheetDocumentUploadedBy", fields: [uploadedById], references: [id], onDelete: SetNull)
+  /// `SetNull`: az eszköz sorát a `WorksheetAsset` `Restrict`-je amúgy is védi; a kép a lapé marad.
+  asset            Asset?            @relation(fields: [assetId], references: [id], onDelete: SetNull)
 
   /// EGY VERZIOHOZ EGY GENERALT LAP -- ES EZ SZERKEZETI, NEM SZOKAS.
   ///
@@ -5593,6 +5660,7 @@ model WorksheetDocument {
   @@unique([worksheetVersionId, type])
   @@index([worksheetId, createdAt])
   @@index([sha256])
+  @@index([assetId, createdAt])
 }
 
 enum ServiceJobDocumentType {
@@ -6301,6 +6369,15 @@ model Worksheet {
    */
   hiddenAt             DateTime?
   hiddenById           String?
+  /**
+   * A KARBANTARTÁS KEZDETE ÉS BEFEJEZÉSE A HELYSZÍNEN (kártya 593d8014, Balázs 2026-11-30 21:22 UTC; murena 63875: a munkalapra kerül,
+   * nem a karbantartási lapra). A kezdéshez Előtte fotó, a befejezéshez Utána fotó és leírás kell (a szolgáltatás kapuja). Az időpont a
+   * TELEFONÉ, ha a sorból később ér be (acrobot 63878: térerő nélkül is lezárható), és nem lehet a jövőben. Ugyanaz a pár-minta, mint az átadásnál.
+   */
+  workStartedAt        DateTime?
+  workStartedById      String?
+  workFinishedAt       DateTime?
+  workFinishedById     String?
   /// A lap, aminek ez a folytatása.
   ///
   /// Egy aláírt munkalap végleges: nem készül róla új verzió, a munka
@@ -6329,6 +6406,8 @@ model Worksheet {
   /// lap REJTVE MARAD, csak a nev veszik el. Forditva (kaszkad) egy torolt
   /// kollega osszes rejtese visszaallna, es a probalapok ujra megjelennenek.
   hiddenBy         User?               @relation("WorksheetHiddenBy", fields: [hiddenById], references: [id], onDelete: SetNull)
+  workStartedBy    User?               @relation("WorksheetWorkStartedBy", fields: [workStartedById], references: [id], onDelete: SetNull)
+  workFinishedBy   User?               @relation("WorksheetWorkFinishedBy", fields: [workFinishedById], references: [id], onDelete: SetNull)
   versions         WorksheetVersion[]
   /// The latest version's state, from the WorksheetLatestVersion view (a9db2779): a filter can ask for it in SQL.
   latestVersion    WorksheetLatestVersion?
@@ -11278,11 +11357,12 @@ model QuoteItem {
   vatRatePercent Decimal         @db.Decimal(5, 2)
   isOptional     Boolean
   /// KIVÁLTOTT TÉTEL (Luca 2026-11-26): az opcionális tétel, amelyik ennek a (nem opcionális) tételnek a HELYÉRE lép, ha az ügyfél kiválasztja.
-  /// Null: kiegészítés (hozzáadódik). Csak opcionális tételen áll (CHECK), ugyanazon verzión belül (összetett FK), és egy tételt legfeljebb
-  /// egy opcionális vált ki (egyedi). Hogy a kiváltott nem opcionális, azt az alkalmazás őrzi.
+  /// Null: kiegészítés (hozzáadódik). Csak opcionális tételen áll (CHECK), ugyanazon verzión belül (összetett FK). Egy tételt TÖBB opcionális is
+  /// kiválthat (Luca 2026-11-27: alternatívák); ezek kizárják egymást: az elfogadásnál közülük legfeljebb egy lehet kiválasztva (az alkalmazás őrzi).
+  /// Hogy a kiváltott nem opcionális, azt is az alkalmazás őrzi.
   replacesItemId String?
   replacesItem   QuoteItem?      @relation("QuoteItemReplaces", fields: [replacesItemId, versionId], references: [id, versionId], onDelete: Restrict)
-  replacedBy     QuoteItem?      @relation("QuoteItemReplaces")
+  replacedBy     QuoteItem[]     @relation("QuoteItemReplaces")
   version        QuoteVersion    @relation(fields: [versionId], references: [id], onDelete: Restrict)
   /// Composite FK prevents an item from referring to a block in another version.
   block          QuoteBlock      @relation(fields: [blockId, versionId], references: [id, versionId], onDelete: Restrict)
@@ -11293,7 +11373,7 @@ model QuoteItem {
 
   @@unique([blockId, position])
   @@unique([id, versionId])
-  @@unique([replacesItemId, versionId])
+  @@index([replacesItemId, versionId])
   @@index([versionId])
 }
 
@@ -12689,11 +12769,31 @@ model KnowledgeDiscoveryRun {
   /// alatt a folyamat leállt: a következő indítás FAILED-re teszi (barracuda,
   /// #1834). Egyszerre egy RUNNING sor lehet: részleges egyedi index a migrációban.
   heartbeatAt     DateTime?
+  /// A kutatási kérdés, amelyből a futás indult (kártya 77f91576, R1); NULL: a kérdés-modell előtti, kézzel indított futás.
+  questionId      String?
+  question        KnowledgeResearchQuestion?  @relation(fields: [questionId], references: [id], onDelete: Restrict)
 
   sources KnowledgeSource[]
 
   @@index([requestedById])
   @@index([status])
+  @@index([questionId])
+}
+
+/// EGY KUTATÁSI KÉRDÉS (kártya 77f91576, R1; Research Engine stage pilot, Balázs 2026-10-23): amit a szerkesztő kérdez, és a
+/// keresőkifejezések, amelyekkel a felderítés indul. A kérdés nem állítás és nem forrás: a felderítés futásai mutatnak rá.
+model KnowledgeResearchQuestion {
+  id            String                  @id @default(cuid())
+  question      String                  @db.VarChar(500)
+  /// A felderítés keresőkifejezései (angolul), ahogy a szerkesztő megadta vagy jóváhagyta.
+  searchTerms   String[]
+  createdById   String
+  createdBy     User                    @relation("KnowledgeResearchQuestionCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt     DateTime                @default(now())
+  discoveryRuns KnowledgeDiscoveryRun[]
+
+  @@index([createdById])
+  @@index([createdAt])
 }
 
 enum KnowledgeExtractionRunStatus {
@@ -13307,6 +13407,24 @@ model AttendanceDay {
   updatedById String?
   createdAt   DateTime          @default(now())
   updatedAt   DateTime          @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, date])
+}
+
+/// A DAY'S NOTE (t-20261201-jelenleti-sajat-nap; Balázs 2026-12-01 06:00 UTC: the employee writes a note to a day, e.g.
+/// "Biodom ügyelet", and the monthly sheet shows it). Its own row, not a column of `AttendanceDay`: a note goes on any day,
+/// one that follows the schedule too, where no day entry exists. At most one per employee and date; every change goes to
+/// the audit log with the old and the new text.
+model AttendanceDayNote {
+  id          String   @id @default(cuid())
+  userId      String
+  date        DateTime @db.Date
+  note        String
+  updatedById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Restrict)
 

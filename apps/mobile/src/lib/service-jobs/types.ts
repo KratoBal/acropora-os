@@ -1,3 +1,4 @@
+import type { MaintenanceStepTimes } from "./general-maintenance";
 /**
  * A HIBAJEGY VÁLASZ-TÍPUSAI, A HÁLÓZATTÓL KÜLÖN.
  *
@@ -316,6 +317,24 @@ export interface ServiceJobDetail extends Omit<
    * megvan, a parancs nincs.
    */
   assignees: ServiceJobAssignee[];
+  /** A karbantartás fajtája (c8f4ec0c): csak karbantartási lapon, ha megadták. Hiányzik a régebbi szerver válaszából. */
+  maintenanceKind?: "PREVENTIVE" | "GENERAL" | null;
+  /** Az általános karbantartás négy lépésének ideje (e8d15fd8): csak GENERAL lapon, egyébként `null`. */
+  maintenanceSteps?: MaintenanceStepTimes | null;
+  /** A szervizben keletkezett külső munkalapok az eszközök iratai közül, a lap szerint (e8d15fd8). */
+  serviceWorksheets?: ServiceJobServiceWorksheet[];
+}
+
+/** Egy külső szerviz-munkalap: az eszköz dokumentuma, a karbantartási laphoz kötve (e8d15fd8). Tükör: `packages/types` `ServiceJobServiceWorksheet`. */
+export interface ServiceJobServiceWorksheet {
+  documentId: string;
+  assetId: string;
+  assetNumber: string;
+  assetName: string;
+  fileName: string;
+  contentType: string;
+  sizeBytes: number;
+  createdAt: string;
 }
 
 /** Egy felelos a jegyen. A `name` a becenev, ha van. */
@@ -356,6 +375,10 @@ export interface CreateServiceJobInput {
   customerId?: string;
   /** Csak gep NELKUL, es csak partnerrel egyutt -- a szerver is ezt orzi. */
   departmentId?: string;
+  /** Karbantartási lap (kártya 9b2232d4); hiányában hibajegy. A szerver alapértelmezése a `REPAIR`. */
+  kind?: "MAINTENANCE";
+  /** A karbantartás fajtája: csak `kind: MAINTENANCE` mellett, a szerver ezt is őrzi. */
+  maintenanceKind?: "PREVENTIVE" | "GENERAL";
   /**
    * A SOR AZONOSITOJA, ami a szerver IDEMPOTENCIA-KULCSA is. A sor a halozati
    * hibat SZANDEKOSAN ujraprobalja, es epp ott lehet, hogy a szerver mar

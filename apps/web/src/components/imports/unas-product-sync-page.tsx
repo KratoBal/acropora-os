@@ -148,7 +148,7 @@ export function UnasProductSyncPage() {
         <Badge variant={STATUS_VARIANT[run.status]}>
           {STATUS_LABEL[run.status]}
         </Badge>
-        <div className="mt-1 font-mono text-[10px] text-dusk-400">{run.id}</div>
+        <div className="mt-1 font-mono text-[10px] text-dusk-500">{run.id}</div>
       </td>
       <td className="px-3 py-2">
         {run.kind === "FULL" ? "Teljes" : "Inkrementális"}
@@ -174,7 +174,7 @@ export function UnasProductSyncPage() {
           run.similarReferencesUnresolved + run.accessoryReferencesUnresolved >
           0
             ? "px-3 py-2 font-semibold text-amber-700"
-            : "px-3 py-2 text-dusk-400"
+            : "px-3 py-2 text-dusk-500"
         }
         title={`hasonló: ${run.similarReferencesUnresolved}, kiegészítő: ${run.accessoryReferencesUnresolved}`}
       >
@@ -189,7 +189,7 @@ export function UnasProductSyncPage() {
         className={
           run.skippedSourceChangedCount > 0
             ? "px-3 py-2 font-semibold text-amber-700"
-            : "px-3 py-2 text-dusk-400"
+            : "px-3 py-2 text-dusk-500"
         }
       >
         {run.skippedSourceChangedCount}
@@ -383,7 +383,7 @@ export function UnasProductSyncPage() {
                                 return next;
                               })
                             }
-                            className="text-sm text-dusk-600 hover:underline"
+                            className="text-sm text-dusk-700 hover:underline"
                           >
                             {isOpen
                               ? "Üres futások elrejtése"

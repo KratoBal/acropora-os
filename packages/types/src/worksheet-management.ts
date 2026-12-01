@@ -394,6 +394,13 @@ export interface WorksheetSignatureDetail {
 export interface WorksheetSignerCandidate {
   id: string;
   name: string;
+  /**
+   * LÁTJA-E A JELÖLT A LAP HELYSZÍNÉT (kártya 6e2d07b0, Balázs 2026-11-30 19:35 UTC: a KOM-2026-020-at kiküldte, a partner pedig nem látta a
+   * portálon, mert a helyszín nem volt a hozzá rendelt egységek között). A portál csak a hozzárendelt egységek lapjait adja
+   * (`worksheetUnitAllowed`); a belsős választó ezt a jelölt SAJÁT hozzárendeléséből számolja, és a kiküldés rákérdez, ha hamis. Nem tilt.
+   * Hiányzik a régi válaszból és a partner saját (egy elemű) listájából, ahol a kérdés nem merül fel.
+   */
+  seesLocation?: boolean;
 }
 
 export interface WorksheetSignerListResponse {
@@ -434,6 +441,12 @@ export interface WorksheetVersionSummary {
    */
   sentForSignatureAt: string | null;
   sentForSignatureToName: string | null;
+  /**
+   * A KIKÜLDÉS CÍMZETTJÉNEK AZONOSÍTÓJA (kártya 6e2d07b0): a partner portál ebből tudja, hogy a bejelentkezett felhasználó az ALÁÍRÓ-e
+   * (`worksheetAwaitsMySignature`), és kiemeli a lapot. `null`, ha a címzett fiókja törölhető volt (`SetNull`); ilyenkor a lap a
+   * dátumra kapuzott, kiemelés nélkül (a név mellett megy ki, ugyanazzal a megfontolással).
+   */
+  sentForSignatureToUserId?: string | null;
   netAmount: string;
   vatAmount: string;
   grossAmount: string;
@@ -572,6 +585,14 @@ export interface WorksheetDetail {
   handedOverAt: string | null;
   handedOverByName: string | null;
   /**
+   * A KARBANTARTÁS KEZDETE ÉS BEFEJEZÉSE A HELYSZÍNEN, ÉS KI RÖGZÍTETTE (kártya 593d8014). `null`, amíg nem történt meg. A név külön ágon áll,
+   * mint az átadásnál: egy törölt kolléga nem viszi magával a tényt. Hiányzik a régi válaszból (OTA-kliens régebbi API-val).
+   */
+  workStartedAt?: string | null;
+  workStartedByName?: string | null;
+  workFinishedAt?: string | null;
+  workFinishedByName?: string | null;
+  /**
    * A HIBAJEGY, AMI MÖGÖTT EZ A LAP ÁLL. `null`, amíg nincs.
    *
    * NEM HIÁNY, HANEM AZ EGYIK RENDES ÚT: a lap keletkezhet hibajegy nélkül
@@ -662,6 +683,8 @@ export interface WorksheetListItem {
    * `hidden`. A partner adatlapja ugyanígy kapuz (`sentForSignatureAt !== null`). Hiányzik a régi válaszból.
    */
   sentForSignature?: boolean;
+  /** A legutolsó változat kiküldésének címzettje (lásd a `WorksheetVersionDetail.sentForSignatureToUserId`-t). */
+  sentForSignatureToUserId?: string | null;
   /**
    * A legutolsó változat tételsorainak száma: ebből és az állapotból jön a
    * megjelenített állapot (`worksheetDisplayStatus`, Új vagy Folyamatban).
@@ -909,6 +932,25 @@ export type WorksheetDocumentType =
   "PHOTO" | "OTHER" | "GENERATED_SHEET" | "SIGNED_SHEET";
 
 /**
+ * A KARBANTARTÁSI FOTÓ FÁZISA (kártya 593d8014; a cserélt alkatrész az általános karbantartásé, e8d15fd8). A sorrend a munka sorrendje: a
+ * web, a mobil és a PDF ebben a sorrendben csoportosít. A régi és a fázis nélküli fotónál a mező `null`.
+ */
+export const WORKSHEET_PHOTO_PHASES = [
+  "BEFORE",
+  "DURING",
+  "REPLACED_PARTS",
+  "AFTER",
+] as const;
+export type WorksheetPhotoPhase = (typeof WORKSHEET_PHOTO_PHASES)[number];
+
+export const worksheetPhotoPhaseLabel: Record<WorksheetPhotoPhase, string> = {
+  BEFORE: "Előtte",
+  DURING: "Közben",
+  REPLACED_PARTS: "Cserélt alkatrészek",
+  AFTER: "Utána",
+};
+
+/**
  * A RENDSZER ALTAL KIADOTT LAPOK -- szemben azzal, amit EMBER toltott fel.
  *
  * KET ERTEK, MERT KET PILLANAT VAN: a lezaraskori lap es az alairas utani,
@@ -958,6 +1000,19 @@ export function preferSignedSheet<T extends { type: WorksheetDocumentType }>(
 }
 
 /**
+ * A KIADOTT LAP CÍMKÉJE A FÁJLOK KÖZÖTT (Balázs 2026-11-30 19:42 UTC, a munkalap-VAR-2026-019.pdf kétszer állt a Fényképei és fájljai
+ * blokkban; acrobot döntése): a végleges lap (`SIGNED_SHEET`) „Aláírt", az aláírás előtti lezáráskori (`GENERATED_SHEET`) „Aláírásra vár".
+ * A kettő soha nem áll egyszerre egy verzióhoz: ha van aláírt, a szerver a lezáráskorit nem listázza (tárolva marad). Más típusnak nincs címkéje.
+ */
+export function worksheetIssuedSheetLabel(
+  type: WorksheetDocumentType,
+): string | null {
+  if (type === "SIGNED_SHEET") return "Aláírt";
+  if (type === "GENERATED_SHEET") return "Aláírásra vár";
+  return null;
+}
+
+/**
  * A KIADOTT PDF ÚJRAGENERÁLÁSÁNAK VÁLASZA (kártya 47e07a53; acrobot 56321): `changed: false`, ha a tárolt példány már a mostani elrendezésű (azonos bájt), és ilyenkor archív példány sem keletkezik.
  */
 export interface WorksheetSheetRegeneration {
@@ -987,6 +1042,10 @@ export interface WorksheetDocumentSummary {
    * megkülönböztethetetlen lenne.
    */
   caption: string | null;
+  /** A karbantartási fázis; régi és fázis nélküli képnél `null`. Hiányzik a régi válaszból. */
+  phase?: WorksheetPhotoPhase | null;
+  /** Az eszköz (a lap eszközei közül), amelyről a kép készült; `null`, ha nincs kötve. Hiányzik a régi válaszból. */
+  assetId?: string | null;
   createdAt: string;
 }
 

@@ -91,6 +91,8 @@ import {
   worksheetAssetsChanged,
 } from "@/lib/worksheets/worksheet-assets";
 import { WorksheetAssetPicker } from "@/components/worksheets/WorksheetAssetPicker";
+import { MaintenanceSteps } from "@/components/worksheets/MaintenanceSteps";
+import { showsMaintenanceSteps } from "@/lib/worksheets/maintenance-steps";
 import {
   buildWorksheetLinePayload,
   describeQueuedWorksheetLines,
@@ -1906,6 +1908,18 @@ export default function WorksheetDetailScreen() {
                 </Text>
               ))}
             </View>
+
+            {/*
+              A KARBANTARTÁS LÉPÉSEI (593d8014): karbantartási lap alatti munkalapon, vagy ahol már elkezdődött. A mentett (térerő nélküli)
+              másolaton is: a gépteremben épp ott kell.
+            */}
+            {capabilities.worksheetsManage && showsMaintenanceSteps(data) ? (
+              <MaintenanceSteps
+                worksheet={data}
+                documents={csatolmanyok}
+                closed={current.status !== "DRAFT"}
+              />
+            ) : null}
 
             {capabilities.worksheetsManage ? (
               <>

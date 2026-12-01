@@ -1,4 +1,5 @@
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { PDFJS_VERBOSITY_ERRORS_ONLY } from "./pdfjs-verbosity.js";
 
 /**
  * A KIMENETBŐL VISSZAOLVASOTT SZÖVEG -- AZ EGYETLEN, AMI A BETŰT MÉRI.
@@ -81,6 +82,7 @@ export function pdfDocumentParams(
     data: new Uint8Array(bytes),
     useWorkerFetch: false,
     useSystemFonts: false,
+    verbosity: PDFJS_VERBOSITY_ERRORS_ONLY,
     ...(options.untrusted
       ? { isEvalSupported: false, disableFontFace: true }
       : {}),

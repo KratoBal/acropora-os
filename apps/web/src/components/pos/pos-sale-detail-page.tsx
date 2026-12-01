@@ -104,7 +104,7 @@ export function PosSaleDetailPage({ saleId }: { saleId: string }) {
             <CardContent>
               <dl className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-4">
                 <div>
-                  <dt className="text-dusk-400">Fizetési mód</dt>
+                  <dt className="text-dusk-500">Fizetési mód</dt>
                   <dd className="mt-1 text-dusk-700">
                     {detail.paymentMethod
                       ? PAYMENT_METHOD_LABEL[detail.paymentMethod]
@@ -112,19 +112,19 @@ export function PosSaleDetailPage({ saleId }: { saleId: string }) {
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-dusk-400">Vevő</dt>
+                  <dt className="text-dusk-500">Vevő</dt>
                   <dd className="mt-1 text-dusk-700">
                     {detail.customerName ?? "Anonim vásárló"}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-dusk-400">Pénztáros</dt>
+                  <dt className="text-dusk-500">Pénztáros</dt>
                   <dd className="mt-1 text-dusk-700">
                     {detail.soldByName ?? "—"}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-dusk-400">Időpont</dt>
+                  <dt className="text-dusk-500">Időpont</dt>
                   <dd className="mt-1 text-dusk-700">
                     {new Date(detail.createdAt).toLocaleString("hu-HU")}
                   </dd>
@@ -133,26 +133,26 @@ export function PosSaleDetailPage({ saleId }: { saleId: string }) {
               <div className="mt-4 flex justify-end gap-6 border-t border-dusk-100 pt-4 text-sm">
                 {detail.discountPercent ? (
                   <div className="text-right">
-                    <p className="text-dusk-400">Végösszeg kedvezmény</p>
+                    <p className="text-dusk-500">Végösszeg kedvezmény</p>
                     <p className="font-semibold text-dusk-700">
                       {detail.discountPercent}%
                     </p>
                   </div>
                 ) : null}
                 <div className="text-right">
-                  <p className="text-dusk-400">Nettó</p>
+                  <p className="text-dusk-500">Nettó</p>
                   <p className="font-semibold text-dusk-700">
                     {formatMoney(detail.totalNet, "HUF", { fractionDigits: 2 })}
                   </p>
                 </div>
                 <div className="text-right">
-                  <p className="text-dusk-400">ÁFA</p>
+                  <p className="text-dusk-500">ÁFA</p>
                   <p className="font-semibold text-dusk-700">
                     {formatMoney(detail.totalTax, "HUF", { fractionDigits: 2 })}
                   </p>
                 </div>
                 <div className="text-right">
-                  <p className="text-dusk-400">Bruttó</p>
+                  <p className="text-dusk-500">Bruttó</p>
                   <p className="text-lg font-bold text-dusk-900">
                     {formatMoney(detail.totalGross, "HUF", {
                       fractionDigits: 2,
@@ -190,21 +190,21 @@ export function PosSaleDetailPage({ saleId }: { saleId: string }) {
                       <td className="px-5 py-3 font-mono text-xs text-dusk-700">
                         {line.sku}
                       </td>
-                      <td className="px-4 py-3 text-sm text-dusk-600">
+                      <td className="px-4 py-3 text-sm text-dusk-700">
                         {line.productName}
                       </td>
-                      <td className="px-4 py-3 text-right text-sm text-dusk-600">
+                      <td className="px-4 py-3 text-right text-sm text-dusk-700">
                         {line.quantity} {line.unit}
                       </td>
-                      <td className="px-4 py-3 text-right text-sm text-dusk-600">
+                      <td className="px-4 py-3 text-right text-sm text-dusk-700">
                         {formatMoney(line.unitNet, "HUF", {
                           fractionDigits: 2,
                         })}
                       </td>
-                      <td className="px-4 py-3 text-right text-sm text-dusk-600">
+                      <td className="px-4 py-3 text-right text-sm text-dusk-700">
                         {line.taxRate}%
                       </td>
-                      <td className="px-4 py-3 text-right text-sm text-dusk-600">
+                      <td className="px-4 py-3 text-right text-sm text-dusk-700">
                         {line.discountPercent
                           ? `${line.discountPercent}%`
                           : "—"}

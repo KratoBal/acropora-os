@@ -170,8 +170,8 @@ export function AssetFunctionsPage() {
                     <span
                       className={
                         funkcio.isActive
-                          ? "text-sm text-dusk-800"
-                          : "text-sm text-dusk-400 line-through"
+                          ? "text-sm text-dusk-900"
+                          : "text-sm text-dusk-500 line-through"
                       }
                     >
                       {funkcio.name}

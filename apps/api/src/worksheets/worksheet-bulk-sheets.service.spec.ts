@@ -13,7 +13,8 @@ import { WorksheetsService } from "./worksheets.service.js";
   MI PIROSÍT: ha a hatókör nem megy át MINDEN laphoz (a hatókörön kívüli lap bekerülne a csomagba); ha a
   hatókörön kívüli és a nem létező azonosító különbözően viselkedne; ha a lezáratlan lap kimaradna a kihagyottak
   közül vagy a csomagba kerülne; ha az ismétlődő azonosító kétszer menne; ha 51 lap átmenne; ha az üres csomag
-  fájlt adna 400 helyett; ha a fájlnév az UTC napot viselné a budapesti helyett.
+  fájlt adna 400 helyett; ha a fájlnév az UTC napot viselné a budapesti helyett; ha egy újranyitott lapnál nem a
+  MOSTANI verzió lapja menne (c410bac8), vagy a nyitott mostani verzió helyett a régi aláírt.
 */
 const SCOPE = { kind: "internal" } as never;
 
@@ -37,7 +38,10 @@ async function harness(
     detail: async (id: string, scope: unknown) => {
       seen.detail.push([id, scope]);
       const sheet = byId.get(id);
-      return sheet ? { id, number: sheet.number } : null;
+      // the real row's shape for the current version: `versions` descending, the first one is today's
+      return sheet
+        ? { id, number: sheet.number, versions: [{ id: `v-${id}` }] }
+        : null;
     },
     documents: async (id: string) =>
       bytes.has(id)
@@ -45,6 +49,7 @@ async function harness(
             {
               id: `doc-${id}`,
               type: "GENERATED_SHEET",
+              worksheetVersionId: `v-${id}`,
               caption: null,
               createdAt: new Date("2026-11-01"),
             },
@@ -148,5 +153,94 @@ describe("a kijelölt lapok kiadott PDF-jei egyben", () => {
       new Date("2026-11-19T23:30:00.000Z"),
     );
     assert.equal(result.fileName, "munkalapok-2026-11-20.zip");
+  });
+});
+
+describe("újranyitott lap a kijelölésben (c410bac8, barracuda 63788)", () => {
+  /*
+    Az 1. verziót aláírták, a lapot újranyitották. "z": a 2. verziót lezárták, a lezáráskori lapja áll (aláírás nélkül).
+    "y": a 2. verzió még nyitott. A dupla a valódi sorrendet adja: `versions` csökkenő, az első a mai verzió.
+  */
+  async function reopened() {
+    const docs = new Map<
+      string,
+      { worksheetVersionId: string; type: string; fileName: string }[]
+    >([
+      [
+        "z",
+        [
+          {
+            worksheetVersionId: "z1",
+            type: "GENERATED_SHEET",
+            fileName: "z-v1.pdf",
+          },
+          {
+            worksheetVersionId: "z1",
+            type: "SIGNED_SHEET",
+            fileName: "z-v1-alairt.pdf",
+          },
+          {
+            worksheetVersionId: "z2",
+            type: "GENERATED_SHEET",
+            fileName: "z-v2.pdf",
+          },
+        ],
+      ],
+      [
+        "y",
+        [
+          {
+            worksheetVersionId: "y1",
+            type: "GENERATED_SHEET",
+            fileName: "y-v1.pdf",
+          },
+          {
+            worksheetVersionId: "y1",
+            type: "SIGNED_SHEET",
+            fileName: "y-v1-alairt.pdf",
+          },
+        ],
+      ],
+    ]);
+    const versions: Record<string, { id: string }[]> = {
+      z: [{ id: "z2" }, { id: "z1" }],
+      y: [{ id: "y2" }, { id: "y1" }],
+    };
+    const page = await pdf(1);
+    const repository = {
+      detail: async (id: string) =>
+        versions[id]
+          ? { id, number: id.toUpperCase(), versions: versions[id] }
+          : null,
+      documents: async (id: string) =>
+        (docs.get(id) ?? []).map((doc) => ({
+          id: doc.fileName,
+          type: doc.type,
+          worksheetVersionId: doc.worksheetVersionId,
+          caption: null,
+          createdAt: new Date("2026-11-01"),
+        })),
+      document: async (id: string, documentId: string) => {
+        const doc = (docs.get(id) ?? []).find((d) => d.fileName === documentId);
+        return doc
+          ? {
+              id: documentId,
+              type: doc.type,
+              caption: null,
+              fileName: doc.fileName,
+              contentType: "application/pdf",
+              content: page,
+            }
+          : null;
+      },
+    };
+    return new WorksheetsService(repository as unknown as WorksheetsRepository);
+  }
+
+  it("a mostani verzió lapja megy, a nyitott verziójú lap kimarad (a régi aláírt sem megy helyette)", async () => {
+    const service = await reopened();
+    const result = await service.bulkIssuedSheets(["z", "y"], "zip", SCOPE);
+    assert.deepEqual(Object.keys(new PizZip(result.bytes).files), ["z-v2.pdf"]);
+    assert.deepEqual(result.skipped, [{ id: "y", number: "Y" }]);
   });
 });

@@ -201,7 +201,7 @@ export function UnasImportWizard() {
                   : "border-dusk-200 bg-white text-dusk-500 hover:bg-dusk-50"
               } disabled:cursor-not-allowed disabled:opacity-50`}
             >
-              <span className="text-dusk-400 sm:mr-2">{number}.</span>
+              <span className="text-dusk-500 sm:mr-2">{number}.</span>
               <span className="sr-only sm:not-sr-only">{label}</span>
             </button>
           );
@@ -270,7 +270,7 @@ export function UnasImportWizard() {
               <span className="mb-4 flex size-12 items-center justify-center rounded-xl bg-white text-brand-700 shadow-sm">
                 <Icon name="package" />
               </span>
-              <h2 className="font-semibold text-dusk-950">
+              <h2 className="font-semibold text-dusk-900">
                 Húzd ide az UNAS XLSX exportot
               </h2>
               <p className="mt-2 text-sm text-dusk-500">
@@ -290,13 +290,13 @@ export function UnasImportWizard() {
                   }}
                 />
               </label>
-              <p className="mt-4 text-xs text-dusk-400">
+              <p className="mt-4 text-xs text-dusk-500">
                 Csak XLSX · maximum 25 MiB
               </p>
             </div>
           </Card>
           <Card className="p-6">
-            <h2 className="font-semibold text-dusk-950">
+            <h2 className="font-semibold text-dusk-900">
               Korábbi riport megnyitása
             </h2>
             <p className="mt-2 text-sm text-dusk-500">
@@ -408,7 +408,7 @@ export function UnasImportWizard() {
                 >
                   <div className="flex items-center justify-between border-b border-dusk-200 px-5 py-4">
                     <div>
-                      <h2 className="font-semibold text-dusk-950">
+                      <h2 className="font-semibold text-dusk-900">
                         {product.productName || "Névtelen termék"}
                       </h2>
                       <p className="mt-1 font-mono text-xs text-dusk-500">
@@ -433,7 +433,7 @@ export function UnasImportWizard() {
                           <td className="px-5 py-3 font-semibold">
                             {DIFF_LABELS[change.field]}
                           </td>
-                          <td className="max-w-md bg-rose-50/50 px-5 py-3 text-dusk-600">
+                          <td className="max-w-md bg-rose-50/50 px-5 py-3 text-dusk-700">
                             {printable(change.before)}
                           </td>
                           <td className="max-w-md bg-emerald-50/50 px-5 py-3 text-dusk-900">
@@ -459,7 +459,7 @@ export function UnasImportWizard() {
         <Card className="p-6">
           <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-wide text-dusk-400">
+              <p className="text-xs font-semibold uppercase tracking-wide text-dusk-500">
                 Batch ID
               </p>
               <code className="mt-2 block rounded-md bg-dusk-100 px-3 py-2 text-sm">
@@ -583,7 +583,7 @@ function ValidationTable({
                     {issue.code}
                   </Badge>
                 </td>
-                <td className="px-4 py-3 text-dusk-600">{issue.message}</td>
+                <td className="px-4 py-3 text-dusk-700">{issue.message}</td>
               </tr>
             );
           })}

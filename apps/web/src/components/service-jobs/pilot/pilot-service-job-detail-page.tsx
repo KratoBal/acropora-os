@@ -14,6 +14,7 @@ import {
 import {
   hasPermission,
   isFinishedServiceJob,
+  MAINTENANCE_STEP_LABELS,
   PERMISSIONS,
   type ServiceJobDetail,
   type ServiceJobDocumentSummary,
@@ -48,6 +49,8 @@ import { ServiceOfflineNotice } from "@/components/service/service-offline-notic
 import { PilotDelegatedColleaguesCard } from "./pilot-delegated-colleagues-card";
 import { PilotLinkedWorksheetsCard } from "./pilot-linked-worksheets-card";
 import { ServiceJobPlacementEditor } from "../service-job-placement-editor";
+import { GeneralMaintenanceCard } from "../general-maintenance-card";
+import { MaintenanceKindControl } from "../maintenance-kind-control";
 import { ServiceJobFieldsEditor } from "../service-job-fields-editor";
 import { ServiceJobDelete } from "../service-job-delete";
 import { CompletionCertificatePanel } from "../completion-certificate-panel";
@@ -198,6 +201,9 @@ function timelineLine(
   }
   if (entry.kind === "worksheet")
     return `Munkalap a ${maintenance ? "karbantartási lap" : "jegy"} alatt: ${serviceJobWorksheetLabel(entry.worksheet)}`;
+  // az általános karbantartás lépései (kártya e8d15fd8): Kiszerelve, Szervizben, Visszaszerelve, Beüzemelve
+  if (entry.kind === "step")
+    return `Az általános karbantartás lépése: ${MAINTENANCE_STEP_LABELS[entry.step].toLowerCase()}`;
   if (entry.kind === "document") {
     const mi =
       entry.removal.documentType === "PHOTO"
@@ -252,6 +258,12 @@ function TimelineIcon({ kind }: { kind: ServiceJobTimelineEntry["kind"] }) {
       bg: "bg-pilot-grey-100",
       stroke: "#6b7583",
       path: "M4 6h8M4 9h6",
+    },
+    // az általános karbantartás lépése (kártya e8d15fd8): az eszköz-ikon rokona, nyíl a szerviz felé
+    step: {
+      bg: "bg-pilot-aqua-100",
+      stroke: "#0b7a6e",
+      path: "M3 8h9M9 5l3 3-3 3",
     },
   };
   const { bg, stroke, path } = cfg[kind];
@@ -992,6 +1004,15 @@ export function PilotServiceJobDetailPage({
                 {maintenance ? "Létrehozta" : "Bejelentette"}:{" "}
                 {reporter ?? "ismeretlen"} · {formatDateTime(job.createdAt)}
               </p>
+              {maintenance ? (
+                <MaintenanceKindControl
+                  jobId={jobId}
+                  token={token}
+                  value={job.maintenanceKind}
+                  editable={canManage && !finished}
+                  onSaved={setJob}
+                />
+              ) : null}
               {canManage && !finished ? (
                 <ServiceJobFieldsEditor
                   jobId={jobId}
@@ -1006,6 +1027,15 @@ export function PilotServiceJobDetailPage({
               ) : null}
             </div>
           </PilotCard>
+
+          {maintenance && job.maintenanceKind === "GENERAL" ? (
+            <GeneralMaintenanceCard
+              job={job}
+              token={token}
+              editable={canManage && !finished}
+              onChanged={setJob}
+            />
+          ) : null}
 
           <PilotCard>
             <PilotCardHeader title="Fényképek és fájlok" />

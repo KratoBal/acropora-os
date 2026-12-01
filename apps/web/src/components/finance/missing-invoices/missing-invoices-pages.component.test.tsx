@@ -136,6 +136,7 @@ const monthDetail = (
     originalMissing: 0,
     noInvoiceNeeded: 24,
     awaitingCollector: 0,
+    pdfMissing: 0,
   },
   awaitingCollector: [],
   items: [item()],
@@ -150,6 +151,7 @@ const itemDetail = (
   payeeDocuments: [],
   doublePaidWith: [],
   manualDocuments: [],
+  pendingSuggestions: [],
   candidates: [
     {
       documentId: "inv-2",
@@ -416,6 +418,7 @@ describe("MissingInvoicesMonthPage", () => {
           "token-1",
           "row-9",
           file,
+          false,
         ),
       );
       await waitFor(() => expect(api.packageCheck).toHaveBeenCalledTimes(2));
@@ -645,6 +648,7 @@ describe("MissingInvoicesMonthPage", () => {
           originalMissing: 0,
           noInvoiceNeeded: 24,
           awaitingCollector: 0,
+          pdfMissing: 0,
         },
       }),
     );

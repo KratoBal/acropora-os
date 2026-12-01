@@ -78,4 +78,5 @@ const DOCUMENT_WORDS: Record<string, string> = {
   INVOICE: "számlája",
   OTHER: "egyéb csatolmánya",
   PHOTO: "fényképe",
+  SERVICE_WORKSHEET: "szerviz munkalapja",
 };

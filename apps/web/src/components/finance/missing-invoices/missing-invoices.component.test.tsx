@@ -75,6 +75,8 @@ describe("the model", () => {
         "DOUBLE_PAID",
         // az elmaradt visszatérítés is (acrobot 25933)
         "REFUND_MISSING",
+        // a megvan, de PDF nélküli számla is (Balázs, 2026-12-01)
+        "PDF_MISSING",
       ].sort(),
     );
     expect(TAB_STATES.MISSING).not.toContain("FOUND");
@@ -82,6 +84,10 @@ describe("the model", () => {
     // a várt visszatérítés nem teendő: a Nem kell számla mellé számít
     expect(TAB_STATES.MISSING).not.toContain("REFUND_EXPECTED");
     expect(TAB_STATES.NO_INVOICE_NEEDED).toContain("REFUND_EXPECTED");
+    // a PDF hiányzik állapot a Mind fülön is áll, a Megvan fülön nem, és van teendő-mondata
+    expect(TAB_STATES.ALL).toContain("PDF_MISSING");
+    expect(TAB_STATES.FOUND).not.toContain("PDF_MISSING");
+    expect(whatToDo("ATTACH_PDF", null)).toMatch(/PDF-je hiányzik.*csatold/);
     expect(whatToDo("CHASE_REFUND", null)).toMatch(
       /a visszatérítés a határidőig nem jött meg/,
     );
@@ -448,6 +454,7 @@ describe("MissingInvoicesMonthDetail", () => {
       originalMissing: 3,
       noInvoiceNeeded: 24,
       awaitingCollector: 0,
+      pdfMissing: 0,
       awaitingPartners: [],
     },
     tab: "MISSING",
@@ -558,6 +565,26 @@ describe("MissingInvoicesMonthDetail", () => {
       name: "OPENAI *CHATGPT SUBSCR, 2026. 08. 03.",
     });
     expect(within(row).getByText("Eredeti hiányzik")).toBeInTheDocument();
+  });
+
+  it("the PDF hiányzik tile counts the Megvan rows without their PDF, and such a row carries the state", () => {
+    const props = base();
+    render(
+      <MissingInvoicesMonthDetail
+        {...props}
+        summary={{ ...props.summary!, pdfMissing: 4 }}
+        rows={[charge({ state: "PDF_MISSING" })]}
+      />,
+    );
+    const tile = screen
+      .getAllByText("PDF hiányzik")
+      .find((node) => node.closest("article"))!
+      .closest("article")!;
+    expect(tile).toHaveTextContent("4");
+    const row = screen.getByRole("row", {
+      name: "OPENAI *CHATGPT SUBSCR, 2026. 08. 03.",
+    });
+    expect(within(row).getByText("PDF hiányzik")).toBeInTheDocument();
   });
 
   it("amounts: forint with the card's original under it; a EUR account in EUR", () => {
@@ -726,6 +753,7 @@ describe("MissingInvoicesMonthDetail", () => {
           originalMissing: 0,
           noInvoiceNeeded: 2,
           awaitingCollector: 0,
+          pdfMissing: 0,
           awaitingPartners: [],
         }}
       />,
@@ -751,6 +779,7 @@ describe("MissingInvoicesMonthDetail", () => {
           originalMissing: 0,
           noInvoiceNeeded: 1,
           awaitingCollector: 18,
+          pdfMissing: 0,
           awaitingPartners: [
             { partner: "SIMPLEP*PARKL.NET", count: 18, amountHuf: "14570" },
           ],
@@ -774,6 +803,7 @@ describe("MissingInvoicesMonthDetail", () => {
           originalMissing: 0,
           noInvoiceNeeded: 1,
           awaitingCollector: 0,
+          pdfMissing: 0,
           awaitingPartners: [],
         }}
       />,
@@ -794,6 +824,7 @@ describe("MissingInvoicesMonthDetail", () => {
           originalMissing: 0,
           noInvoiceNeeded: 3,
           awaitingCollector: 0,
+          pdfMissing: 0,
           awaitingPartners: [],
         }}
       />,
@@ -891,6 +922,7 @@ describe("MissingInvoicesDrawer", () => {
     action: "REQUEST_REISSUE_TO_COMPANY",
     driveFolderUrl: null,
     manualDocuments: [],
+    pendingSuggestions: [],
     ...overrides,
   });
   const base = (): Props => ({
@@ -909,6 +941,48 @@ describe("MissingInvoicesDrawer", () => {
     saving: false,
     error: null,
     canManage: true,
+  });
+
+  /*
+    JÓVÁHAGYÁSRA VÁR (kártya 3e166786, J1; Aquarioom FA00009368): a Javasolt számlák között váró, ide illő dokumentum megjelenik a fájlnévvel,
+    az összeggel, a feladóval, az egyezés okával és a javaslat-lap linkjével; párosító gombja NINCS (nem jelölt). Üres listánál a szakasz sincs.
+  */
+  it("a document waiting for approval among the suggestions is shown with where to approve it, and it has no pair button", () => {
+    const { unmount } = render(<MissingInvoicesDrawer {...base()} />);
+    expect(screen.queryByTestId("pending-suggestions")).toBeNull();
+    unmount();
+    render(
+      <MissingInvoicesDrawer
+        {...base()}
+        extras={extras({
+          pendingSuggestions: [
+            {
+              documentId: "cmx2ytzb528t8qt079xa91d1f",
+              state: "UNASSIGNED",
+              fileName: "FA00009368.pdf",
+              sender: "contact@aquarioom.com",
+              receivedAt: "2026-11-30T07:46:00.000Z",
+              gross: "1010.96",
+              currency: "EUR",
+              match: "AMOUNT",
+            },
+          ],
+        })}
+      />,
+    );
+    const box = screen.getByTestId("pending-suggestions");
+    expect(box).toHaveTextContent("Jóváhagyásra vár");
+    expect(box).toHaveTextContent("FA00009368.pdf");
+    expect(box).toHaveTextContent("az összeg egyezik");
+    expect(
+      within(box).getByRole("link", {
+        name: "Megnyitás a Javasolt számlák között",
+      }),
+    ).toHaveAttribute(
+      "href",
+      "/penzugy/hianyzo-szamlak/javaslatok?dokumentum=cmx2ytzb528t8qt079xa91d1f",
+    );
+    expect(within(box).queryByRole("button")).toBeNull();
   });
 
   it("the charge, with partner and narrative apart, and the what-to-do from the server's action", () => {

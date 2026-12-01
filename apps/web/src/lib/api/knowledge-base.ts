@@ -94,6 +94,29 @@ export type OverviewStage =
   | "CONCLUSION"
   | "ARTICLE";
 
+/** Egy kutatási kérdés a listán (kártya 77f91576, R1), a legutóbbi felderítésével. */
+export interface ResearchQuestionRow {
+  id: string;
+  question: string;
+  searchTerms: string[];
+  createdAt: string;
+  createdBy: string;
+  latestRun: {
+    id: string;
+    status: string;
+    startedAt: string;
+    finishedAt: string | null;
+    sourcesCreated: number;
+  } | null;
+}
+
+/** A felvétel válasza: a kérdés eltárolva; a felderítés elindult, vagy nem, és miért nem. */
+export interface ResearchQuestionCreated {
+  id: string;
+  discovery:
+    { started: true; runId: string } | { started: false; reason: string };
+}
+
 export interface KnowledgeOverview {
   question: string;
   waiting: { sourcesToScreen: number; claimsToCheck: number; problems: number };
@@ -501,6 +524,8 @@ export interface ResearchDraftDetail extends ResearchDraftRow {
 const base = "/knowledge-base/sources";
 const claimsBase = "/knowledge-base/claims";
 const overviewPath = "/knowledge-base/overview";
+/** A kutatási kérdések (kártya 77f91576, R1). */
+const researchQuestionsBase = "/knowledge-base/research-questions";
 const vocabularyBase = "/knowledge-base/vocabulary";
 const researchDraftsBase = "/knowledge-base/research-drafts";
 
@@ -657,6 +682,27 @@ export const knowledgeBaseApi = {
   },
   overview(token: string, signal?: AbortSignal) {
     return apiRequest<KnowledgeOverview>(overviewPath, token, { signal });
+  },
+  researchQuestions(token: string, signal?: AbortSignal) {
+    return apiRequest<ResearchQuestionRow[]>(researchQuestionsBase, token, {
+      signal,
+    });
+  },
+  createResearchQuestion(
+    token: string,
+    body: { question: string; searchTerms: string[] },
+  ) {
+    return apiRequest<ResearchQuestionCreated>(researchQuestionsBase, token, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+  startQuestionDiscovery(token: string, id: string) {
+    return apiRequest<{ id: string; status: "RUNNING" }>(
+      `${researchQuestionsBase}/${encodeURIComponent(id)}/discovery-runs`,
+      token,
+      { method: "POST" },
+    );
   },
   sources(token: string, params: URLSearchParams, signal?: AbortSignal) {
     // the screen always sends at least `status`, so the query is never empty

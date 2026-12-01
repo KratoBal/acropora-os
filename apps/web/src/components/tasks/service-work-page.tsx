@@ -113,7 +113,7 @@ export function ServiceWorkPage() {
           Lezárt
         </Button>
         {data ? (
-          <span className="ml-auto text-sm text-dusk-600">
+          <span className="ml-auto text-sm text-dusk-700">
             {data.openCount} nyitott
           </span>
         ) : null}
@@ -242,7 +242,7 @@ function WorkCard({ item }: { item: MyServiceWorkItem }) {
           {serviceWorkStatusLabel(item)}
         </ServiceStatusBadge>
       </div>
-      <p className="mt-1 text-sm text-dusk-600">
+      <p className="mt-1 text-sm text-dusk-700">
         {[place, serviceWorkNextStep(item)].filter(Boolean).join(" · ")}
       </p>
       {overdue ? (

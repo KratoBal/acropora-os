@@ -891,6 +891,11 @@ export const ANONYMIZATION_REGISTER: Readonly<
   AttendanceDay: {
     updatedById: "identifier",
   },
+  // The employee's own words on a day ("Biodom ügyelet"): free text, it may name a person or a place.
+  AttendanceDayNote: {
+    note: "freeText",
+    updatedById: "identifier",
+  },
   // The sheet printed for signature (S2d): the PDF carries the employee's name and days, like any stored document.
   AttendanceSignedSheet: {
     month: "business",
@@ -913,6 +918,7 @@ export const ANONYMIZATION_REGISTER: Readonly<
     storageKey: "storageReference",
     thumbnail: "fileContent",
     caption: "freeText",
+    clientOperationId: "identifier",
   },
   WorksheetDocument: {
     fileName: "freeText",
@@ -922,6 +928,7 @@ export const ANONYMIZATION_REGISTER: Readonly<
     storageKey: "storageReference",
     thumbnail: "fileContent",
     caption: "freeText",
+    clientOperationId: "identifier",
   },
   ServiceJobDocument: {
     fileName: "freeText",
@@ -2191,5 +2198,10 @@ export const ANONYMIZATION_REGISTER: Readonly<
     input: "business",
     queries: "business",
     report: "business",
+  },
+  // Research questions (card 77f91576, R1): the editor's own question text, and the search terms it starts the discovery with.
+  KnowledgeResearchQuestion: {
+    question: "freeText",
+    searchTerms: "business",
   },
 };

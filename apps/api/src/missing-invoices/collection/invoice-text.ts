@@ -287,13 +287,13 @@ function cellValue(text: string): string | null {
  * módosítót tette volna be. Az ilyen szó után álló címke nem a dokumentumé.
  */
 const REFERENCE_BEFORE =
-  /(eredeti|m[óo]dos[íi]tott|helyesb[íi]tett|sztorn[óo]zott|hivatkozott|korrig[áa]lt|original|referenced|corrected|cancelled)(\s+(sz[áa]mla|invoice))?\s*$/iu;
+  /(eredeti|m[óo]dos[íi]tott|helyesb[íi]tett|sztorn[óo]zott|hivatkozott|korrig[áa]lt|kor[áa]bbi|el[őo]z[őo]|original|referenced|corrected|cancelled|previous|prior|earlier)(\s+havi)?(\s+(sz[áa]mla|invoice))?\s*$/iu;
 
 /** A dokumentumban hivatkozott MÁS számlák számai (tömör alakban). */
 export function referencedNumbers(lines: readonly string[]): Set<string> {
   const found = new Set<string>();
   const reference =
-    /(eredeti|m[óo]dos[íi]tott|helyesb[íi]tett|sztorn[óo]zott|hivatkozott|korrig[áa]lt)\s+sz[áa]mla(\s+(sorsz[áa]ma|sz[áa]ma))?|(original|referenced|corrected|cancelled)\s+invoice(\s+(number|no\.?|#))?/giu;
+    /(eredeti|m[óo]dos[íi]tott|helyesb[íi]tett|sztorn[óo]zott|hivatkozott|korrig[áa]lt|kor[áa]bbi|el[őo]z[őo])(\s+havi)?\s+sz[áa]mla(\s+(sorsz[áa]ma|sz[áa]ma))?|(original|referenced|corrected|cancelled|previous|prior|earlier)\s+invoice(\s+(number|no\.?|#))?/giu;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     for (const match of line.matchAll(reference)) {

@@ -5,10 +5,13 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import {
-  ATTENDANCE_SELF_KINDS,
+  ATTENDANCE_NOTE_TAKEN,
+  ATTENDANCE_OWN_MONTH_CLOSED,
   ATTENDANCE_SELF_TAKEN,
   attendanceDayProblem,
-  attendanceSelfMarkProblem,
+  attendanceNoteProblem,
+  attendanceNoteText,
+  attendanceOwnDayProblem,
   attendanceSheet,
   isAttendanceMonth,
   monthDays,
@@ -18,8 +21,8 @@ import {
   parseAttendanceClock,
   USER_ROLES,
   type AttendanceDayEntry,
-  type AttendanceDayKind,
   type AttendanceDayInput,
+  type AttendanceDayNote,
   type AttendanceDayListResponse,
   type AttendanceEmployeeListResponse,
   type AttendanceSchedule,
@@ -32,6 +35,7 @@ import {
 import {
   dateOnly,
   dayView,
+  noteView,
   scheduleView,
   sheetContentHash,
 } from "./attendance-records.js";
@@ -39,6 +43,8 @@ import { attendanceSheetDocument } from "./attendance-sheet-document.js";
 import { budapestDayKey } from "../dashboard/budapest-day.js";
 import {
   AttendanceDayTakenError,
+  AttendanceMonthClosedError,
+  AttendanceNoteTakenError,
   AttendanceRepository,
 } from "./attendance.repository.js";
 
@@ -182,18 +188,20 @@ export class AttendanceService {
       throw new BadRequestException(`Nem érvényes hónap: ${month}`);
     const user = await this.employee(userId);
     const days = monthDays(month);
-    const [schedules, entries] = await Promise.all([
+    const [first, last] = [
+      dateOnly(days[0]!),
+      dateOnly(days[days.length - 1]!),
+    ];
+    const [schedules, entries, notes] = await Promise.all([
       this.repository.schedules(userId),
-      this.repository.days(
-        userId,
-        dateOnly(days[0]!),
-        dateOnly(days[days.length - 1]!),
-      ),
+      this.repository.days(userId, first, last),
+      this.repository.notes(userId, first, last),
     ]);
     const sheet = attendanceSheet({
       month,
       schedules: schedules.map(scheduleView),
       entries: entries.map((row) => dayView(row, userId)),
+      notes: notes.map((row) => noteView(row, userId)),
       now,
     });
     return { sheet, displayName: user.displayName };
@@ -334,50 +342,89 @@ export class AttendanceService {
       );
   }
 
-  /**
-   * THE EMPLOYEE'S OWN MARKS (S3; brief point 3): leave and day off, in advance, from tomorrow on. The rule is the shared
-   * `attendanceSelfMarkProblem`; the "not over an admin's mark" half is checked again inside the write, under the employee's
-   * row lock: the existing entry must be leave or a day off AND set by the employee themselves. An admin's booked leave is
-   * not the employee's to change or undo (barracuda on #2515); the answer is the shared 409 sentence.
-   */
-  async markOwnDay(
+  /** An admin's note on any day of any month (`attendance.manage`). */
+  async saveDayNote(
     userId: string,
     dayText: string,
-    kind: AttendanceDayKind,
+    note: string,
+    actorId: string,
+  ): Promise<AttendanceDayNote> {
+    const day = date(dayText, "A nap");
+    const problem = attendanceNoteProblem(note);
+    if (problem) throw new BadRequestException(problem);
+    await this.employee(userId);
+    const saved = await this.repository.saveNote({
+      userId,
+      date: day,
+      note: attendanceNoteText(note),
+      actorId,
+    });
+    return noteView(saved, userId);
+  }
+
+  async deleteDayNote(
+    userId: string,
+    dayText: string,
+    actorId: string,
+  ): Promise<void> {
+    const day = date(dayText, "A nap");
+    await this.employee(userId);
+    const removed = await this.repository.deleteNote({
+      userId,
+      date: day,
+      actorId,
+    });
+    if (!removed)
+      throw new NotFoundException(`${dayText}: ezen a napon nincs megjegyzés.`);
+  }
+
+  /**
+   * THE EMPLOYEE'S OWN DAYS (t-20261201-jelenleti-sajat-nap; Balázs 2026-12-01 05:58-05:59 UTC): any kind, back to the past
+   * and ahead, by the shared `attendanceOwnDayProblem`, until the month is printed for signature. The two guards that depend
+   * on stored state (the month closed, an admin's entry on the day) are read inside the write, under the employee's row
+   * lock, and answered with the shared 409 sentences.
+   */
+  async saveOwnDay(
+    userId: string,
+    dayText: string,
+    input: AttendanceDayInput,
     now: Date,
   ): Promise<AttendanceDayEntry> {
     await this.employee(userId);
-    const problem = attendanceSelfMarkProblem({
-      kind,
+    const problem = attendanceOwnDayProblem({
+      day: input,
       date: dayText,
       today: budapestDayKey(now),
-      existing: null,
+      monthClosed: false,
+      takenByOther: false,
     });
     if (problem) throw new BadRequestException(problem);
+    const worked = input.kind === "WORKED";
     try {
       const saved = await this.repository.saveDay({
         userId,
         date: dateOnly(dayText),
-        kind,
-        startMinute: null,
-        endMinute: null,
+        kind: input.kind,
+        startMinute: worked ? minutes(input.start!) : null,
+        endMinute: worked ? minutes(input.end!) : null,
         actorId: userId,
-        onlyOver: ATTENDANCE_SELF_KINDS,
+        ownMonth: true,
         onlyOwn: true,
       });
       return dayView(saved, userId);
     } catch (error) {
-      throw selfConflict(error);
+      throw ownConflict(error);
     }
   }
 
-  /** Removes the employee's own advance mark; the day follows the schedule again. */
+  /** Removes the employee's own entry; the day follows the schedule again. */
   async clearOwnDay(userId: string, dayText: string, now: Date): Promise<void> {
     await this.employee(userId);
-    const problem = attendanceSelfMarkProblem({
+    const problem = attendanceOwnDayProblem({
       date: dayText,
       today: budapestDayKey(now),
-      existing: null,
+      monthClosed: false,
+      takenByOther: false,
     });
     if (problem) throw new BadRequestException(problem);
     let removed: boolean;
@@ -386,19 +433,71 @@ export class AttendanceService {
         userId,
         date: dateOnly(dayText),
         actorId: userId,
-        onlyOver: ATTENDANCE_SELF_KINDS,
+        ownMonth: true,
         onlyOwn: true,
       });
     } catch (error) {
-      throw selfConflict(error);
+      throw ownConflict(error);
     }
     if (!removed)
       throw new NotFoundException(`${dayText}: ezen a napon nincs jelölésed.`);
   }
+
+  /**
+   * The employee's own note on a day, any day of a month not yet printed for signature, and not over a note an admin wrote
+   * (barracuda on #3097: the same rule as an admin's mark, read under the lock).
+   */
+  async saveOwnDayNote(
+    userId: string,
+    dayText: string,
+    note: string,
+  ): Promise<AttendanceDayNote> {
+    const day = date(dayText, "A nap");
+    const problem = attendanceNoteProblem(note);
+    if (problem) throw new BadRequestException(problem);
+    await this.employee(userId);
+    try {
+      const saved = await this.repository.saveNote({
+        userId,
+        date: day,
+        note: attendanceNoteText(note),
+        actorId: userId,
+        ownMonth: true,
+        onlyOwn: true,
+      });
+      return noteView(saved, userId);
+    } catch (error) {
+      throw ownConflict(error);
+    }
+  }
+
+  async clearOwnDayNote(userId: string, dayText: string): Promise<void> {
+    const day = date(dayText, "A nap");
+    await this.employee(userId);
+    let removed: boolean;
+    try {
+      removed = await this.repository.deleteNote({
+        userId,
+        date: day,
+        actorId: userId,
+        ownMonth: true,
+        onlyOwn: true,
+      });
+    } catch (error) {
+      throw ownConflict(error);
+    }
+    if (!removed)
+      throw new NotFoundException(`${dayText}: ezen a napon nincs megjegyzés.`);
+  }
 }
 
-/** An admin's other mark on the day: a 409 with the shared sentence, not a 500. */
-function selfConflict(error: unknown): unknown {
-  if (!(error instanceof AttendanceDayTakenError)) return error;
-  return new ConflictException(ATTENDANCE_SELF_TAKEN);
+/** A guard read under the lock, as a 409 with the shared sentence, not a 500. */
+function ownConflict(error: unknown): unknown {
+  if (error instanceof AttendanceDayTakenError)
+    return new ConflictException(ATTENDANCE_SELF_TAKEN);
+  if (error instanceof AttendanceMonthClosedError)
+    return new ConflictException(ATTENDANCE_OWN_MONTH_CLOSED);
+  if (error instanceof AttendanceNoteTakenError)
+    return new ConflictException(ATTENDANCE_NOTE_TAKEN);
+  return error;
 }

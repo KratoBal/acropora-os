@@ -82,6 +82,30 @@ describe("a munkalap-lista sora", () => {
     assert.equal(sent(null), false);
   });
 
+  // card 6e2d07b0: the partner portal marks a sheet that awaits THIS user's signature; it needs who the sheet was sent to. MI PIROSIT: a
+  // recipient that is dropped from the row (every sheet looks like someone else's), or an undefined instead of null when the account was deleted
+  it("carries who the newest version was sent to (null when the recipient account is gone)", () => {
+    const sentTo = (sentForSignatureToUserId: string | null) =>
+      toWorksheetListItem(
+        row({
+          versions: [
+            {
+              version: 1,
+              status: "AWAITING_SIGNATURE",
+              subject: "Kitalált munka",
+              grossAmount: new Prisma.Decimal("0"),
+              sentForSignatureAt: new Date("2026-11-30T19:00:00.000Z"),
+              sentForSignatureToUserId,
+              _count: { lines: 0 },
+              lines: [],
+            },
+          ],
+        }),
+      ).sentForSignatureToUserId;
+    assert.equal(sentTo("user-1"), "user-1");
+    assert.equal(sentTo(null), null);
+  });
+
   it("kiadja a jelenlegi verzió összes munkaóráját", () => {
     assert.equal(toWorksheetListItem(row()).laborHours, "4");
   });

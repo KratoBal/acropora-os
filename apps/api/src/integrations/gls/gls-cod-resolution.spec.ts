@@ -7,7 +7,12 @@ import {
 } from "./gls-cod-resolution.js";
 
 const lookups: GlsResolutionLookups = {
-  existingInvoiceNumbers: new Set(["ACRW-2026/00001", "ACRW-2026/00002"]),
+  existingInvoiceNumbers: new Set([
+    "ACRW-2026/00001",
+    "ACRW-2026/00002",
+    "CRPR-2026-28",
+    "CRPR-2026-29",
+  ]),
   orderInvoiceNumbers: new Map([
     ["11111-000001", ["ACRW-2026/00010"]],
     ["11111-000002", []],
@@ -36,6 +41,24 @@ const lookups: GlsResolutionLookups = {
 };
 
 describe("resolveGlsCodLine", () => {
+  it("resolves the shorthand list of the hyphen series when both invoices exist", () => {
+    assert.deepEqual(
+      resolveGlsCodLine(
+        {
+          parcelNumber: "3428983736",
+          codReference: "CRPR-2026-28, 29",
+          clientReference: null,
+        },
+        lookups,
+      ),
+      {
+        status: "RESOLVED",
+        source: "INVOICE_NUMBER",
+        invoiceNumbers: ["CRPR-2026-28", "CRPR-2026-29"],
+      },
+    );
+  });
+
   it("takes the COD reference as the invoice number when that invoice exists", () => {
     assert.deepEqual(
       resolveGlsCodLine(
@@ -161,7 +184,7 @@ describe("resolveGlsCodLine", () => {
       resolveGlsCodLine(
         {
           parcelNumber: "1000000000",
-          codReference: "CRPRW-2022-5",
+          codReference: "ISMERETLEN",
           clientReference: null,
         },
         lookups,
@@ -284,6 +307,24 @@ describe("resolveGlsCodLine: a webshop parcel, by the parcel number", () => {
         status: "NEEDS_REVIEW",
         errorCode: "REFERENCE_UNKNOWN",
         suggestedInvoiceNumber: null,
+      },
+    );
+  });
+
+  it("a hyphen-series number that is not an outgoing invoice is a missing invoice, not an unknown reference", () => {
+    assert.deepEqual(
+      resolveGlsCodLine(
+        {
+          parcelNumber: "1000000000",
+          codReference: "CRPRW-2022-5",
+          clientReference: null,
+        },
+        lookups,
+      ),
+      {
+        status: "NEEDS_REVIEW",
+        errorCode: "INVOICE_NOT_FOUND",
+        suggestedInvoiceNumber: "CRPRW-2022-5",
       },
     );
   });

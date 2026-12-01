@@ -639,6 +639,109 @@ describe("AssetEditorPage matricakód", () => {
     expect(kuldott.notes).toBe(null);
   });
 
+  /*
+    A KARBANTARTÁS GYAKORISÁGA FAJTÁNKÉNT (kártya c8f4ec0c). MI PIROSÍT: ha a kapcsoló és a szám nem megy fel a mentéssel; ha a
+    kikapcsolt fajta nem `null`-t küld (a hiányzó mező a szerveren nem kapcsol ki semmit); ha a bekapcsolt, de érvénytelen gyakoriság átmegy.
+  */
+  it("a mentés a bekapcsolt fajtát hónappal küldi, a kikapcsoltat null-lal", async () => {
+    api.owners.mockResolvedValue(owners([servicePartner, inheritedCustomer]));
+    api.detail.mockResolvedValue({ ...asset, generalIntervalMonths: 12 });
+    api.update.mockResolvedValue(asset);
+    render(<AssetEditorPage assetId="asset-1" />);
+    await answered(api.detail, api.owners);
+
+    const user = userEvent.setup();
+    // az általános már be van kapcsolva a tárolt eszközön, a megelőzőt bekapcsoljuk (alap: 1)
+    const general = await screen.findByLabelText("Általános karbantartás");
+    expect((general as HTMLInputElement).checked).toBe(true);
+    await user.click(screen.getByLabelText("Megelőző karbantartás"));
+    await user.clear(
+      screen.getByLabelText("Általános karbantartás: gyakoriság (hónap)"),
+    );
+    await user.type(
+      screen.getByLabelText("Általános karbantartás: gyakoriság (hónap)"),
+      "6",
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Módosítások mentése" }),
+    );
+
+    await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1));
+    const sent = api.update.mock.calls[0]?.[2];
+    expect(sent?.preventiveIntervalMonths).toBe(1);
+    expect(sent?.generalIntervalMonths).toBe(6);
+  });
+
+  it("a kikapcsolt fajta null-t küld, így a szerver ki is kapcsolja", async () => {
+    api.owners.mockResolvedValue(owners([servicePartner, inheritedCustomer]));
+    api.detail.mockResolvedValue({ ...asset, preventiveIntervalMonths: 1 });
+    api.update.mockResolvedValue(asset);
+    render(<AssetEditorPage assetId="asset-1" />);
+    await answered(api.detail, api.owners);
+
+    const user = userEvent.setup();
+    await user.click(await screen.findByLabelText("Megelőző karbantartás"));
+    await user.click(
+      screen.getByRole("button", { name: "Módosítások mentése" }),
+    );
+
+    await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1));
+    const kuldott = JSON.parse(
+      JSON.stringify(api.update.mock.calls[0]?.[2] ?? {}),
+    );
+    expect(kuldott.preventiveIntervalMonths).toBe(null);
+    expect(kuldott.generalIntervalMonths).toBe(null);
+  });
+
+  /*
+    A RÉGI NAPOS ALAPADATOK ELREJTÉSE (acrobot 63934): bekapcsolt fajtánál a régi "Intervallum (nap)" és a kézi "Következő karbantartás" nem érvényes, a rendszer számolja, ezért nincs a lapon; a fajták nélkül
+    a régi mezők ugyanúgy ott vannak. MI PIROSÍT: ha a két régi mező a bekapcsolt fajta mellett is látszik; ha a fajta nélküli eszközön eltűnnek.
+  */
+  it("bekapcsolt fajtánál a régi intervallum és a kézi dátum mező nincs a lapon, kikapcsolva újra ott van", async () => {
+    api.owners.mockResolvedValue(owners([servicePartner, inheritedCustomer]));
+    api.detail.mockResolvedValue(asset);
+    render(<AssetEditorPage assetId="asset-1" />);
+    await answered(api.detail, api.owners);
+
+    const user = userEvent.setup();
+    expect(
+      await screen.findByLabelText("Karbantartási intervallum"),
+    ).toBeTruthy();
+    expect(screen.getAllByLabelText("Következő karbantartás").length).toBe(1);
+
+    await user.click(screen.getByLabelText("Megelőző karbantartás"));
+    expect(screen.queryByLabelText("Karbantartási intervallum")).toBeNull();
+    expect(screen.queryByLabelText("Következő karbantartás")).toBeNull();
+
+    await user.click(screen.getByLabelText("Megelőző karbantartás"));
+    expect(screen.getByLabelText("Karbantartási intervallum")).toBeTruthy();
+    expect(screen.getAllByLabelText("Következő karbantartás").length).toBe(1);
+  });
+
+  it("a bekapcsolt fajta érvénytelen gyakorisága megállítja a mentést", async () => {
+    api.owners.mockResolvedValue(owners([servicePartner, inheritedCustomer]));
+    api.detail.mockResolvedValue({ ...asset, generalIntervalMonths: 12 });
+    render(<AssetEditorPage assetId="asset-1" />);
+    await answered(api.detail, api.owners);
+
+    const user = userEvent.setup();
+    const months = await screen.findByLabelText(
+      "Általános karbantartás: gyakoriság (hónap)",
+    );
+    // az üresen hagyott szám a böngésző saját ellenőrzésén átmegy, ezért ezt az űrlap őrzi (a 0 és a 121 a `min`/`max` miatt a böngészőnél áll meg)
+    await user.clear(months);
+    await user.click(
+      screen.getByRole("button", { name: "Módosítások mentése" }),
+    );
+
+    expect(
+      await screen.findByText(
+        "Általános karbantartás: a gyakoriság 1 és 120 közötti egész hónap legyen.",
+      ),
+    ).toBeTruthy();
+    expect(api.update).not.toHaveBeenCalled();
+  });
+
   it("a rossz ALAK a szerkesztő ágon is megállítja a mentést", async () => {
     api.owners.mockResolvedValue(owners([servicePartner, inheritedCustomer]));
     api.detail.mockResolvedValue(asset);
@@ -1528,5 +1631,37 @@ describe("AssetEditorPage visszalépés", () => {
 
     const back = await screen.findByRole("link", { name: "Eszközök" });
     expect(back.getAttribute("href")).toBe("/szerviz/eszkozok");
+  });
+});
+
+/**
+ * EGY MENTÉS (Picasso 3.20-a): az adatlap oldalsávja már nem ír, tehát a státusz, a következő karbantartás és a belső
+ * megjegyzés csak itt módosítható. Ami pirosra fordítja: ha a szerkesztő mentése bármelyiket nem viszi el, vagy kettéválik.
+ */
+describe("AssetEditorPage: a státusz a többi adattal egy mentésben", () => {
+  it("a státusz és a belső megjegyzés egy frissítésben megy el, a többi mezővel együtt", async () => {
+    api.owners.mockResolvedValue(owners([servicePartner, inheritedCustomer]));
+    api.detail.mockResolvedValue(asset);
+    api.update.mockResolvedValue({ ...asset, status: "IN_REPAIR" });
+    render(<AssetEditorPage assetId="asset-1" />);
+    await answered(api.detail, api.owners);
+
+    const user = userEvent.setup();
+    await user.selectOptions(
+      await screen.findByLabelText("Eszköz státusza"),
+      "IN_REPAIR",
+    );
+    await user.type(screen.getByLabelText("Belső megjegyzés"), "szűrőcsere");
+    await user.click(
+      screen.getByRole("button", { name: "Módosítások mentése" }),
+    );
+
+    await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1));
+    const body = api.update.mock.calls[0]?.[2];
+    expect([body?.status, body?.notes, body?.name]).toEqual([
+      "IN_REPAIR",
+      "szűrőcsere",
+      asset.name,
+    ]);
   });
 });

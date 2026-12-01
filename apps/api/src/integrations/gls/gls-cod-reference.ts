@@ -13,6 +13,8 @@
  *   47679-198934 (a webshop order key)                        39        25
  *   2026/00123 (an invoice number without its prefix)         26        12
  *   CRPRW-2022-5 and the like (2022 only)                      3         0
+ *     (these were UNKNOWN until 2026-12-01; the hyphen series is an invoice number now,
+ *      and CRPR-2026-28, 29 is two of them)
  *   (empty)                                                    4         4
  *
  * A number without its prefix is NOT completed here: ACRW and ACRB both
@@ -27,9 +29,45 @@ export type GlsCodReferenceKind =
   | { kind: "EMPTY" }
   | { kind: "UNKNOWN" };
 
-const INVOICE_NUMBER = /^[A-Z]{3,6}-\d{4}\/\d{5}$/;
+/**
+ * Two series shapes exist: the slash series (ACRW-2026/00469, five digits) and the hyphen series
+ * (CRPR-2026-28, no padding; measured 2026-12-01 on a COD reference "CRPR-2026-28, 29").
+ */
+const INVOICE_NUMBER = /^[A-Z]{3,6}-\d{4}(?:\/\d{5}|-\d{1,6})$/;
+const SERIES_NUMBER = /^([A-Z]{3,6}-\d{4}[/-])(\d+)$/;
+const SHORTHAND = /^\d{1,6}$/;
 const ORDER_KEY = /^\d{5}-\d{6}$/;
 const BARE_INVOICE = /^\d{4}\/\d{5}$/;
+
+/**
+ * THE INVOICE NUMBERS OF A LIST, SHORTHAND EXPANDED. A bare number after a full one continues its series:
+ * "CRPR-2026-28, 29" is CRPR-2026-28 and CRPR-2026-29 (the accountant writes the second as its serial
+ * only). The width follows the full number it continues (the slash series is five digits, the hyphen
+ * series is padded only when the full number is). A bare number with no full one before it stays as it is:
+ * it is not completed from nothing. Used by the reference classifier and by the manual approval.
+ */
+export function splitInvoiceNumbers(raw: string | null | undefined): string[] {
+  const tokens = (raw ?? "").split(/[\s,;]+/).filter(Boolean);
+  const numbers: string[] = [];
+  let series: { prefix: string; width: number } | null = null;
+  for (const token of tokens) {
+    const full = SERIES_NUMBER.exec(token);
+    if (full) {
+      const digits = full[2]!;
+      series = {
+        prefix: full[1]!,
+        width:
+          full[1]!.endsWith("/") || digits.startsWith("0") ? digits.length : 0,
+      };
+      numbers.push(token);
+    } else if (series && SHORTHAND.test(token)) {
+      numbers.push(`${series.prefix}${token.padStart(series.width, "0")}`);
+    } else {
+      numbers.push(token);
+    }
+  }
+  return [...new Set(numbers)];
+}
 
 export function classifyCodReference(
   raw: string | null | undefined,
@@ -39,9 +77,12 @@ export function classifyCodReference(
   if (ORDER_KEY.test(value)) return { kind: "ORDER_KEY", orderKey: value };
   if (BARE_INVOICE.test(value))
     return { kind: "BARE_INVOICE", suggestion: `ACRW-${value}` };
-  const tokens = value.split(/[\s,;]+/).filter(Boolean);
-  if (tokens.length > 0 && tokens.every((token) => INVOICE_NUMBER.test(token)))
-    return { kind: "INVOICES", invoiceNumbers: [...new Set(tokens)] };
+  const numbers = splitInvoiceNumbers(value);
+  if (
+    numbers.length > 0 &&
+    numbers.every((token) => INVOICE_NUMBER.test(token))
+  )
+    return { kind: "INVOICES", invoiceNumbers: numbers };
   return { kind: "UNKNOWN" };
 }
 

@@ -300,14 +300,22 @@ export function PilotMaintenanceListPage() {
         title="Karbantartás"
         description="A karbantartási lapok a szervizmunka életútját és a hozzájuk kapcsolt munkalapokat egy helyen tartják."
         actions={
-          canManage ? (
-            <Link href="/szerviz/karbantartas/uj">
-              <PilotButton variant="primary" size="regular">
-                <Icon name="plus" size={14} />
-                Új karbantartási lap
+          <>
+            {/* az eszközök esedékes karbantartásai (kártya c8f4ec0c): a Karbantartás menü alatt egy közös lista */}
+            <Link href="/szerviz/karbantartas/esedekes">
+              <PilotButton variant="secondary" size="regular">
+                Esedékes karbantartások
               </PilotButton>
             </Link>
-          ) : undefined
+            {canManage ? (
+              <Link href="/szerviz/karbantartas/uj">
+                <PilotButton variant="primary" size="regular">
+                  <Icon name="plus" size={14} />
+                  Új karbantartási lap
+                </PilotButton>
+              </Link>
+            ) : null}
+          </>
         }
       />
 

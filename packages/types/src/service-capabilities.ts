@@ -37,8 +37,11 @@ export interface ServiceCapabilityInfo {
    * a TELJES "Képességek" szakaszt egyetlen `customerId === ""` ág
    * mögé rejtené (az korábban helyes volt, amíg csak egyetlen, belsős
    * kapacitás létezett).
+   *
+   * `both`: mindkét fiók-fajtán értelmes (kártya 1eefb610: az "E-mail AI
+   * figyelése" a partner-fiók saját levelére is szól).
    */
-  readonly audience: "internal" | "partner";
+  readonly audience: "internal" | "partner" | "both";
 }
 
 export const SERVICE_CAPABILITIES: readonly ServiceCapabilityInfo[] = [
@@ -96,13 +99,15 @@ export const SERVICE_CAPABILITIES: readonly ServiceCapabilityInfo[] = [
    * UTC). NEM beállítás, hanem ENGEDÉLY: a gép a felhasználó nevében érkező
    * levélből vázlatot ír. Csak a felhasználó-szerkesztő (`users.manage`: OWNER,
    * ADMIN) jelölheti, a felhasználó a sajátját nem. Alapérték: KI.
+   * 2026-12-01-től partner-fiókon is (kártya 1eefb610, Balázs 08:07 UTC): a
+   * partner levele is vázlat lehet, ugyanazzal a feladó-hitelesítéssel.
    */
   {
     value: "TICKET_MAIL_AI_WATCH",
     label: "E-mail AI figyelése",
     description:
       "A ticket@ postafiókba tőle érkező levélből az AI hibajegy-vázlatot készít, és erről push megy a felelősöknek. Ha nincs bejelölve, a levele csak a vázlatok listáján jelenik meg, vázlat nélkül.",
-    audience: "internal",
+    audience: "both",
   },
 ] as const;
 

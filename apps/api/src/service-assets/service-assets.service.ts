@@ -1,3 +1,4 @@
+import { isPrismaUniqueConstraintViolation } from "../common/prisma-error.util.js";
 import { randomUUID } from "node:crypto";
 
 import type {
@@ -47,6 +48,15 @@ import {
 import { ASSET_EXPORT_MAX } from "@acropora/types";
 import { buildAssetListXlsx } from "./asset-list-xlsx.js";
 import { scanLabelOutcome } from "./scan-label-outcome.js";
+import {
+  SERVICE_WORKSHEET_REFUSAL_MESSAGES,
+  serviceWorksheetUploadRefusal,
+} from "./service-worksheet-upload.js";
+import type { MaintenanceDueQueryDto } from "./dto/maintenance-due.dto.js";
+import {
+  queryMaintenanceDue,
+  queryMaintenanceStart,
+} from "./asset-maintenance-due.queries.js";
 import {
   AssetLabelPoolExhaustedError,
   AssetLabelUnavailableError,
@@ -166,6 +176,25 @@ export class ServiceAssetsService {
   async list(query: AssetListQueryDto, user: AuthenticatedUser) {
     const { scope, assignedUnitIds } = await this.latasiHatokor(user);
     return this.repository.list(query, scope, assignedUnitIds);
+  }
+
+  /**
+   * AZ ESEDÉKES KARBANTARTÁSOK (kártya c8f4ec0c, 2. PR): belső lista. A partner-oldali kérő üres listát kap: a karbantartási ütemezés a mi
+   * munkánk, nem a partner nézete.
+   */
+  async maintenanceDue(query: MaintenanceDueQueryDto, user: AuthenticatedUser) {
+    if (partnerScopeOf(user).kind !== "internal")
+      return { items: [], truncated: false };
+    return queryMaintenanceDue(query, new Date());
+  }
+
+  /** A "Karbantartás indítása" előtöltése az eszközből; partner-oldali kérőnek nem létezik. */
+  async maintenanceStart(id: string, user: AuthenticatedUser) {
+    if (partnerScopeOf(user).kind !== "internal")
+      throw new NotFoundException("Az eszköz nem található.");
+    const start = await queryMaintenanceStart(id, new Date());
+    if (!start) throw new NotFoundException("Az eszköz nem található.");
+    return start;
   }
 
   /**
@@ -740,10 +769,36 @@ export class ServiceAssetsService {
     actorUserId: string,
     user: AuthenticatedUser,
     caption?: string | null,
+    serviceJobId?: string | null,
+    /** A telefon idempotencia-kulcsa (barracuda 63979); a webes feltöltésnél hiányzik. */
+    clientOperationId?: string | null,
   ) {
     // A HIANY EGYFELE ALAKBAN ALL, es a szabaly KOZOS a harom gazdan.
     const felirat = normalizeDocumentCaption(caption);
     await this.detail(id, user);
+    // AZ ÚJRAKÜLDÉS a korábbi sort kapja (ugyanaz a minta, mint a munkalap-képnél, #3084): más eszköz vagy más feltöltő kulcsára 409
+    const kulcs = clientOperationId?.trim() || null;
+    if (kulcs) {
+      const korabbi = await this.repository.documentByClientOperationId(kulcs);
+      if (korabbi) return replayedAssetDocument(korabbi, id, actorUserId);
+    }
+    /**
+     * A SZERVIZBEN KELETKEZETT KÜLSŐ MUNKALAP (kártya e8d15fd8): a szabály a `service-worksheet-upload.ts`-ben áll (belső irat, csak belső író, a laphoz kötve, az eszköz a laphoz tartozzon).
+     */
+    const refusal = serviceWorksheetUploadRefusal({
+      type,
+      serviceJobId,
+      internal: partnerScopeOf(user).kind === "internal",
+      assetOnJob: serviceJobId
+        ? await this.repository.assetOnMaintenanceJob(id, serviceJobId)
+        : false,
+    });
+    if (refusal === "NOT_INTERNAL")
+      throw new ForbiddenException(SERVICE_WORKSHEET_REFUSAL_MESSAGES[refusal]);
+    if (refusal)
+      throw new BadRequestException(
+        SERVICE_WORKSHEET_REFUSAL_MESSAGES[refusal],
+      );
     // A BEJELENTETT TÍPUS ÉS A TARTALOM EGYÜTT DÖNT, és ez a szabály nem
     // lazult azzal, hogy a kép is bekerült: mindkettőnek egyeznie kell.
     // A lista és a szándékosan kihagyott formátumok indoka a
@@ -783,34 +838,44 @@ export class ServiceAssetsService {
       throw error;
     }
 
-    if (prepared.placement === "database")
-      return this.repository.addDocument({
-        ...prepared.common,
-        assetId: id,
-        type,
-        caption: felirat,
-        actorUserId,
-        content: prepared.content,
-      });
-
+    const sor = {
+      ...prepared.common,
+      assetId: id,
+      type,
+      caption: felirat,
+      actorUserId,
+      serviceJobId: serviceJobId ?? null,
+      clientOperationId: kulcs,
+    };
     try {
-      return await this.repository.addDocument({
-        ...prepared.common,
-        assetId: id,
-        type,
-        caption: felirat,
-        actorUserId,
-        content: null,
-        storageKey: prepared.storageKey,
-      });
+      return prepared.placement === "database"
+        ? await this.repository.addDocument({
+            ...sor,
+            content: prepared.content,
+          })
+        : await this.repository.addDocument({
+            ...sor,
+            content: null,
+            storageKey: prepared.storageKey,
+          });
     } catch (error) {
       // A SOR NEM JOTT LETRE, TEHAT A FAJL SEM MARADHAT. Ha a takaritas is
       // bukik, a fajl elarvultan marad, es az osszevetes megtalalja -- tehat
       // nem veszik el, csak keson derul ki.
-      await discardStoredDocument(
-        { owner: "asset", ownerId: id, documentId },
-        { store: this.documentStore },
-      );
+      if (prepared.placement !== "database")
+        await discardStoredDocument(
+          { owner: "asset", ownerId: id, documentId },
+          { store: this.documentStore },
+        );
+      // két párhuzamos újraküldés: a vesztes a nyertes sorát kapja
+      if (
+        kulcs &&
+        isPrismaUniqueConstraintViolation(error, "clientOperationId")
+      ) {
+        const nyertes =
+          await this.repository.documentByClientOperationId(kulcs);
+        if (nyertes) return replayedAssetDocument(nyertes, id, actorUserId);
+      }
       throw error;
     }
   }
@@ -1290,4 +1355,20 @@ export class ServiceAssetsService {
       );
     throw error;
   }
+}
+
+/**
+ * AZ ÚJRAKÜLDÖTT FELTÖLTÉS VÁLASZA: a korábbi sor. Ha a kulcs egy MÁSIK eszközé vagy egy másik feltöltőé, az nem újraküldés, hanem ütközés
+ * (ugyanaz a szabály, mint a munkalap- és az üzemeltetési napló képeinél).
+ */
+function replayedAssetDocument<T>(
+  existing: { assetId: string; uploadedById: string | null; document: T },
+  assetId: string,
+  actorUserId: string,
+): T {
+  if (existing.assetId !== assetId || existing.uploadedById !== actorUserId)
+    throw new ConflictException(
+      "Ez a művelet-azonosító már egy másik feltöltésé.",
+    );
+  return existing.document;
 }

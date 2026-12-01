@@ -10,6 +10,8 @@ import type { CandidateDocument } from "./missing-invoice-matching.js";
 import type { MissingInvoicesRepository } from "./missing-invoices.repository.js";
 import { MissingInvoicesService } from "./missing-invoices.service.js";
 import type { SupplierInvoiceImportService } from "../purchasing/supplier-invoice-import/supplier-invoice-import.service.js";
+import { packageRepositoryFake } from "../testing/package-repository.fixture.js";
+import type { PendingSuggestionDocument } from "./missing-invoice-pending-suggestions.js";
 
 const READER = {
   read: async () => {
@@ -83,6 +85,8 @@ function service(input: {
   >;
   /** az összevont tagok lenyomatai (`documentHashes`) */
   hashes?: { id: string; origin: string; sha256: string }[];
+  /** a Javasolt számlák között váró dokumentumok (`pendingSuggestionDocuments`, kártya 3e166786) */
+  pending?: PendingSuggestionDocument[];
   /** a saját kimenő számlák a feedből (`ownOutgoingDocuments`) */
   ownDocuments?: {
     documentNumber: string;
@@ -103,6 +107,7 @@ function service(input: {
     statementCoverage: async () => new Set(input.coverage),
     manualMatches: async () => input.manual ?? new Map(),
     manualMatchRows: async () => [],
+    pendingSuggestionDocuments: async () => input.pending ?? [],
     candidates: async (from: string, to: string) => {
       ranges.push([from, to]);
       return input.documents ?? [];
@@ -115,6 +120,7 @@ function service(input: {
     queryFields: async (id: string) => input.queryFields?.get(id) ?? null,
     documentHashes: async (ids: string[]) =>
       (input.hashes ?? []).filter((h) => ids.includes(h.id)),
+    ...packageRepositoryFake(),
     uncheckedMailboxContent: async () => input.mailbox ?? [],
     setPayee: async (id: string, payee: string) =>
       void stored.push([id, payee]),
@@ -478,6 +484,49 @@ describe("MissingInvoicesService.months", () => {
         ["2026-06", "READY", []],
       ],
     );
+  });
+});
+
+/*
+  A JAVASOLT SZÁMLÁK KÖZÖTT VÁRÓ DOKUMENTUM A SORON (kártya 3e166786, J1): a szolgáltatás a párosítatlan terhelés részletébe és a havi lista
+  sorába is beteszi, a párosítottéba nem. MI PIROSÍT: ha a szolgáltatás nem hívja a tárolót, vagy a párosított sorra is jelzést tesz.
+*/
+describe("MissingInvoicesService: a document waiting among the suggestions", () => {
+  const waiting: PendingSuggestionDocument = {
+    id: "pending-1",
+    reviewState: "UNASSIGNED",
+    fileName: "FA00009368.pdf",
+    sender: "contact@aquarioom.com",
+    receivedAt: new Date("2026-08-06T07:46:00Z"),
+    createdAt: new Date("2026-08-06T08:00:00Z"),
+    textReading: { gross: "2500", currency: "HUF" },
+  };
+  const setup = () =>
+    service({
+      debits: [
+        debit("2026-08-03", 1000, "Szállító Kft."),
+        debit("2026-08-04", 2500, "Senki Bt."),
+      ],
+      documents: [nav("2026-08-01", 1000, "Szállító Kft.")],
+      coverage: [`${MAIN.id}:2026-08`, `${CARD.id}:2026-08`],
+      pending: [waiting],
+    });
+
+  it("the unmatched debit's detail lists it and the month row counts it; the matched one has neither", async () => {
+    const { missing } = setup();
+    const rows = (await missing.month("2026-08", { tab: "ALL" })).items;
+    const unmatched = rows.find((row) => row.partner === "Senki Bt.")!;
+    const matched = rows.find((row) => row.partner === "Szállító Kft.")!;
+    assert.equal(unmatched.pendingSuggestionCount, 1);
+    assert.equal(matched.pendingSuggestionCount, undefined);
+    assert.deepEqual(
+      (await missing.item(unmatched.id)).pendingSuggestions.map((p) => [
+        p.documentId,
+        p.match,
+      ]),
+      [["pending-1", "AMOUNT"]],
+    );
+    assert.deepEqual((await missing.item(matched.id)).pendingSuggestions, []);
   });
 });
 

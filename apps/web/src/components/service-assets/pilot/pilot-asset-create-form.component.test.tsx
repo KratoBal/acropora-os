@@ -175,10 +175,212 @@ describe("az új eszköz a közös űrlap-vázon", () => {
     await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
   });
 
+  /*
+    A KARBANTARTÁS GYAKORISÁGA FAJTÁNKÉNT (kártya c8f4ec0c): a két kapcsoló alapból kikapcsolt, a bekapcsolás az alapot kínálja (megelőző 1, általános 12 hónap), és a mentés a
+    bekapcsolt fajtát hónappal küldi. MI PIROSÍT: ha az alap felcserélődik; ha a kikapcsolt fajta is elmegy; ha a mentés a számot nem viszi.
+  */
+  it("a karbantartás-kapcsolók alapból kikapcsoltak, bekapcsolva az alapot kínálják, és a mentés viszi", async () => {
+    await megjelenit();
+    expect(
+      (screen.getByLabelText("Megelőző karbantartás") as HTMLInputElement)
+        .checked,
+    ).toBe(false);
+    expect(
+      screen.queryByLabelText("Megelőző karbantartás: gyakoriság (hónap)"),
+    ).toBeNull();
+    fireEvent.click(screen.getByLabelText("Megelőző karbantartás"));
+    fireEvent.click(screen.getByLabelText("Általános karbantartás"));
+    expect(
+      (
+        screen.getByLabelText(
+          "Megelőző karbantartás: gyakoriság (hónap)",
+        ) as HTMLInputElement
+      ).value,
+    ).toBe("1");
+    expect(
+      (
+        screen.getByLabelText(
+          "Általános karbantartás: gyakoriság (hónap)",
+        ) as HTMLInputElement
+      ).value,
+    ).toBe("12");
+    fireEvent.change(
+      screen.getByLabelText("Általános karbantartás: gyakoriság (hónap)"),
+      { target: { value: "6" } },
+    );
+    fireEvent.change(screen.getByLabelText("Partner"), {
+      target: { value: "CUSTOMER:customer-1" },
+    });
+    fireEvent.change(screen.getByLabelText("Eszköz neve"), {
+      target: { value: "Felnyomó szivattyú" },
+    });
+    fireEvent.click(save());
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+    expect(api.create.mock.calls[0]?.[1]).toMatchObject({
+      preventiveIntervalMonths: 1,
+      generalIntervalMonths: 6,
+    });
+  });
+
+  it("kikapcsolt kapcsolóknál a gyakoriság nem megy el", async () => {
+    await megjelenit();
+    fireEvent.change(screen.getByLabelText("Partner"), {
+      target: { value: "CUSTOMER:customer-1" },
+    });
+    fireEvent.change(screen.getByLabelText("Eszköz neve"), {
+      target: { value: "Felnyomó szivattyú" },
+    });
+    fireEvent.click(save());
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+    const sent = JSON.parse(JSON.stringify(api.create.mock.calls[0]?.[1]));
+    expect("preventiveIntervalMonths" in sent).toBe(false);
+    expect("generalIntervalMonths" in sent).toBe(false);
+  });
+
   it("a Mégse a listára visz, mentés nélkül", async () => {
     await megjelenit();
     fireEvent.click(screen.getByRole("button", { name: "Mégse" }));
     expect(navigation.push).toHaveBeenCalledWith("/szerviz/eszkozok");
     expect(api.create).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * A FÜGGŐ MEZŐK, MINT A HIBAJEGYEN (Picasso 3.21, acrobot 63427): ami még nem választható, a helyén kikapcsolt mező, benne amire
+ * vár (PilotWaitingField), és a címke rá mutat. MI PIROSÍT: partner nélkül a Vevő címe, a Helyszín vagy a Szülőeszköz nem mondja,
+ * hogy partnerre vár; vevőnél a Helyszín, szerviz partnernél a Vevő címe nem mondja, miért nem adható meg; vagy a választható mező
+ * maga is a várakozót mutatja.
+ */
+describe("az új eszköz függő mezői", () => {
+  const waiting = (label: RegExp) =>
+    screen.getByLabelText(label, { selector: "select" }) as HTMLSelectElement;
+
+  it("partner nélkül a Vevő címe, a Helyszín és a Szülőeszköz a partnerre vár, kikapcsolva", async () => {
+    await megjelenit();
+    for (const label of [/^Vevő címe/, /^Helyszín/, /^Szülőeszköz/]) {
+      const field = waiting(label);
+      expect(
+        [field.disabled, field.options[0]?.textContent],
+        String(label),
+      ).toEqual([true, "Előbb válassz partnert"]);
+    }
+    expect(screen.queryByLabelText("Szülőeszköz keresése")).toBeNull();
+  });
+
+  it("vevőnél a Vevő címe és a Szülőeszköz választható, a Helyszín megmondja, miért nem", async () => {
+    await megjelenit();
+    fireEvent.change(screen.getByLabelText("Partner"), {
+      target: { value: "CUSTOMER:customer-1" },
+    });
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText("Vevő címe") as HTMLSelectElement).disabled,
+      ).toBe(false),
+    );
+    expect(screen.getByLabelText("Szülőeszköz keresése")).toBeTruthy();
+    const site = waiting(/^Helyszín/);
+    expect([site.disabled, site.options[0]?.textContent]).toEqual([
+      true,
+      "Csak szerviz partner eszközénél adható meg",
+    ]);
+  });
+
+  it("szerviz partnernél a Helyszín választható, a Vevő címe megmondja, miért nem", async () => {
+    api.owners.mockResolvedValue({
+      items: [
+        {
+          type: "SUPPLIER",
+          id: "supplier-1",
+          code: "FANK",
+          displayName: "Fánk Kft.",
+          isActive: true,
+          addresses: [],
+        },
+      ],
+    });
+    await megjelenit();
+    fireEvent.change(screen.getByLabelText("Partner"), {
+      target: { value: "SUPPLIER:supplier-1" },
+    });
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText("Helyszín") as HTMLSelectElement).disabled,
+      ).toBe(false),
+    );
+    const address = waiting(/^Vevő címe/);
+    expect([address.disabled, address.options[0]?.textContent]).toEqual([
+      true,
+      "Csak vevő eszközénél adható meg",
+    ]);
+  });
+});
+
+/**
+ * A HELYSZÍN A SZERVIZ PARTNERÉ (#3067): egy kiválasztott helyszín a tulajdonos cseréjekor eddig megmaradt, és a vevő eszközével ment
+ * el (a mező a várakozó alakban nem is látszik). MI PIROSÍT: ha a csere után a létrehozás még viszi a régi helyszínt.
+ */
+describe("tulajdonos-csere után a régi helyszín nem megy el", () => {
+  it("szerviz partner helyszínnel, majd vevő: a létrehozásban nincs departmentId", async () => {
+    api.owners.mockResolvedValue({
+      items: [
+        {
+          type: "SUPPLIER",
+          id: "supplier-1",
+          code: "FANK",
+          displayName: "Fánk Kft.",
+          isActive: true,
+          addresses: [],
+        },
+        {
+          type: "CUSTOMER",
+          id: "customer-1",
+          code: "VEVO",
+          displayName: "Vevő Kft.",
+          isActive: true,
+          addresses: [],
+        },
+      ],
+    });
+    suppliers.units.mockResolvedValue({
+      items: [
+        {
+          id: "dep-biodom",
+          name: "Biodóm",
+          code: "BIO",
+          parentId: null,
+          isActive: true,
+        },
+      ],
+    });
+    render(<PilotAssetCreatePage />);
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText("Partner") as HTMLSelectElement).options.length,
+      ).toBe(3),
+    );
+    fireEvent.change(screen.getByLabelText("Partner"), {
+      target: { value: "SUPPLIER:supplier-1" },
+    });
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText("Helyszín") as HTMLSelectElement).options.length,
+      ).toBe(2),
+    );
+    fireEvent.change(screen.getByLabelText("Helyszín"), {
+      target: { value: "dep-biodom" },
+    });
+    fireEvent.change(screen.getByLabelText("Partner"), {
+      target: { value: "CUSTOMER:customer-1" },
+    });
+    fireEvent.change(screen.getByLabelText("Eszköz neve"), {
+      target: { value: "Felnyomó szivattyú" },
+    });
+    fireEvent.click(save());
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+    expect(api.create.mock.calls[0]?.[1]).toMatchObject({
+      ownerType: "CUSTOMER",
+      ownerId: "customer-1",
+    });
+    expect(api.create.mock.calls[0]?.[1]?.departmentId).toBeUndefined();
   });
 });

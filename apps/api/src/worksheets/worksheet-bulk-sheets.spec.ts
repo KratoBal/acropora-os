@@ -13,38 +13,75 @@ import {
 
 /**
  * A KIJELÖLT LAPOK PDF-JEI EGYBEN (kártya a785e580). MI PIROSÍT: ha az aláírt példány helyett a generált
- * kerülne a csomagba, vagy az archív (régi elrendezésű, `OTHER`) példány; ha több azonos típusból nem a
- * legfrissebb jönne; ha két azonos nevű PDF felülírná egymást a zipben; ha az összefűzött PDF oldalszáma
- * nem a lapok oldalszámainak összege, vagy a sorrend elcsúszna.
+ * kerülne a csomagba, vagy az archív (régi elrendezésű, `OTHER`) példány; ha egy újranyitott lapnál egy KORÁBBI
+ * verzió lapja menne ki a mostani helyett (c410bac8, barracuda 63788), vagy a nyitott mostani verzió helyett a
+ * régi aláírt; ha két azonos nevű PDF felülírná egymást a zipben; ha az összefűzött PDF oldalszáma nem a lapok
+ * oldalszámainak összege, vagy a sorrend elcsúszna.
  */
-const at = (iso: string) => new Date(iso);
+const V1 = "version-1";
+const V2 = "version-2";
 
 describe("pickIssuedSheet", () => {
-  it("az aláírt példány előbb áll, mint a generált", () => {
-    const picked = pickIssuedSheet([
-      { id: "g", type: "GENERATED_SHEET", createdAt: at("2026-11-02") },
-      { id: "s", type: "SIGNED_SHEET", createdAt: at("2026-11-01") },
-    ]);
+  it("az aláírt példány előbb áll, mint ugyanazon verzió lezáráskori lapja", () => {
+    const picked = pickIssuedSheet(
+      [
+        { id: "g", type: "GENERATED_SHEET", worksheetVersionId: V1 },
+        { id: "s", type: "SIGNED_SHEET", worksheetVersionId: V1 },
+      ],
+      V1,
+    );
     assert.equal(picked?.id, "s");
   });
 
-  it("aláírt nélkül a generált, több azonos típusból a legfrissebb", () => {
-    const picked = pickIssuedSheet([
-      { id: "g1", type: "GENERATED_SHEET", createdAt: at("2026-11-01") },
-      { id: "g2", type: "GENERATED_SHEET", createdAt: at("2026-11-05") },
-    ]);
+  it("újranyitott és újra lezárt lapnál a mostani verzió lezáráskori lapja, nem a régi aláírt", () => {
+    const picked = pickIssuedSheet(
+      [
+        { id: "g1", type: "GENERATED_SHEET", worksheetVersionId: V1 },
+        { id: "s1", type: "SIGNED_SHEET", worksheetVersionId: V1 },
+        { id: "g2", type: "GENERATED_SHEET", worksheetVersionId: V2 },
+      ],
+      V2,
+    );
     assert.equal(picked?.id, "g2");
   });
 
-  it("az archív és a feltöltött fájl (OTHER) nem kiadott PDF", () => {
+  it("újra aláírt lapnál a mostani verzió aláírt példánya", () => {
+    const picked = pickIssuedSheet(
+      [
+        { id: "s1", type: "SIGNED_SHEET", worksheetVersionId: V1 },
+        { id: "g2", type: "GENERATED_SHEET", worksheetVersionId: V2 },
+        { id: "s2", type: "SIGNED_SHEET", worksheetVersionId: V2 },
+      ],
+      V2,
+    );
+    assert.equal(picked?.id, "s2");
+  });
+
+  it("újranyitott, még nyitott lapnál nincs kiadott PDF (a régi aláírt sem)", () => {
     assert.equal(
-      pickIssuedSheet([
-        { id: "a", type: "OTHER", createdAt: at("2026-11-01") },
-        { id: "p", type: "PHOTO", createdAt: at("2026-11-01") },
-      ]),
+      pickIssuedSheet(
+        [
+          { id: "g1", type: "GENERATED_SHEET", worksheetVersionId: V1 },
+          { id: "s1", type: "SIGNED_SHEET", worksheetVersionId: V1 },
+        ],
+        V2,
+      ),
       null,
     );
-    assert.equal(pickIssuedSheet([]), null);
+  });
+
+  it("az archív és a feltöltött fájl (OTHER, PHOTO) nem kiadott PDF", () => {
+    assert.equal(
+      pickIssuedSheet(
+        [
+          { id: "a", type: "OTHER", worksheetVersionId: null },
+          { id: "p", type: "PHOTO", worksheetVersionId: null },
+        ],
+        V1,
+      ),
+      null,
+    );
+    assert.equal(pickIssuedSheet([], V1), null);
   });
 });
 

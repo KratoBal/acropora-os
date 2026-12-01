@@ -50,6 +50,20 @@ export function plannedNote(row: AttendanceSheetRow): string | null {
   return label ? `Tervezett: ${label}` : null;
 }
 
+/**
+ * THE NOTE COLUMN: the day in words (or, on the input screens, the planned mark of a later day), then the day's own note
+ * (t-20261201-jelenleti-sajat-nap), as the PDF prints it: "Eltérő munkaidő · Biodom ügyelet". A later day's own note shows
+ * only where its planned mark does (the input screens); the printed sheet leaves the day empty.
+ */
+export function noteCell(
+  row: AttendanceSheetRow,
+  showPlanned: boolean,
+): string {
+  const kind = (showPlanned ? plannedNote(row) : null) ?? rowNote(row);
+  const own = row.future && !showPlanned ? null : row.note;
+  return [kind, own].filter(Boolean).join(" · ");
+}
+
 /** The rows that are not working days by the calendar or the schedule: leave marked there still counts as a day. */
 export const RESTING: ReadonlySet<AttendanceSheetRow["kind"]> = new Set([
   "HOLIDAY",
@@ -90,7 +104,7 @@ function TimeOrMark({
 /**
  * THE MONTH'S ROWS (S2b, shared with the employee's own page in S3): date, arrival, departure, hours as h:mm, and the note;
  * "B" and "SZ" stand in place of the times, as on the paper sheet. A row gets a "Módosítás" button only where `canEdit`
- * says so, so the same table serves the admin (every day) and the employee (their own future days).
+ * says so, so the same table serves the admin (every day) and the employee (their own days of an open month).
  */
 export function AttendanceSheetTable({
   sheet,
@@ -147,8 +161,10 @@ export function AttendanceSheetTable({
                     ? formatAttendanceHours(row.minutes)
                     : ""}
                 </td>
-                <td className="py-1.5 pr-3">
-                  {(showPlanned ? plannedNote(row) : null) ?? rowNote(row)}
+                {/* a floor width: on a phone a day's own note otherwise wraps a word a line and the row grows tall (stage
+                    shot at 390 px, 2026-12-01); the table scrolls sideways inside its card anyway */}
+                <td className="min-w-56 py-1.5 pr-3">
+                  {noteCell(row, showPlanned)}
                 </td>
                 <td className="py-1.5">
                   {canEdit(row) ? (

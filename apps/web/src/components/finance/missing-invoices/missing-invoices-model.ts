@@ -98,6 +98,8 @@ export interface ChargeRow {
   matchedBy: "RULE" | "MANUAL" | null;
   /** Minden párosított számla száma (több számla egy utalásban). */
   documentNumbers: string[];
+  /** Hány illő dokumentum vár a Javasolt számlák között (kártya 3e166786); hiányzik vagy 0: nincs jelzés. */
+  pendingSuggestionCount?: number;
   /** A megnevezett, de hiányzó számlák név szerint (acrobot 25610). */
   missingNumbers: string[];
   /** A terhelés mínusz a számlák összege, ha a tűrésen túl eltér. */
@@ -142,6 +144,7 @@ export const CHARGE_STATE_BADGES: Record<
   REFUND_EXPECTED: "grey",
   REFUND_MISSING: "danger",
   AWAITING_COLLECTOR: "grey",
+  PDF_MISSING: "amber",
 };
 
 export const MONTH_STATE_LABELS: Record<MonthState, string> = {
@@ -213,6 +216,8 @@ export const TAB_STATES: Record<ChargeTab, readonly ChargeInvoiceState[]> = {
     "ORIGINAL_MISSING",
     // az elmaradt visszatérítés nem marad csendben (acrobot 25933)
     "REFUND_MISSING",
+    // a számla megvan, de a PDF-je hiányzik (Balázs, 2026-12-01)
+    "PDF_MISSING",
   ],
   NOT_MATCHED: ["NOT_MATCHED"],
   FOUND: ["FOUND"],
@@ -230,6 +235,7 @@ export const TAB_STATES: Record<ChargeTab, readonly ChargeInvoiceState[]> = {
     "REFUND_EXPECTED",
     "REFUND_MISSING",
     "AWAITING_COLLECTOR",
+    "PDF_MISSING",
   ],
 };
 
@@ -269,6 +275,8 @@ export function whatToDo(
       return "A partnertől nincs számla, de a javasolt számlák közül egynek az összege pontosan egyezik: ha az ennek a fizetésnek a számlája (a kiállító neve a közvetítő vagy a bolt miatt más lehet), párosítsd. Ha egyik sem, kérd el a számlát a partnertől.";
     case "PAIR_OR_UPLOAD":
       return "Van számla ettől a partnertől, de egyik sem egyezik ezzel a terheléssel: párosítsd a javasolt számlák közül, vagy töltsd fel a hiányzót.";
+    case "ATTACH_PDF":
+      return "A számla megvan és párosítva van, de a PDF-je hiányzik: csatold a PDF-et.";
     case "NONE":
       return null;
     default:

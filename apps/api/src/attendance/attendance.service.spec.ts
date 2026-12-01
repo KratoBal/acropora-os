@@ -15,6 +15,8 @@ import {
 } from "./attendance-records.js";
 import {
   AttendanceDayTakenError,
+  AttendanceMonthClosedError,
+  AttendanceNoteTakenError,
   type AttendanceRepository,
 } from "./attendance.repository.js";
 import {
@@ -70,6 +72,25 @@ function build(
     deleteDay: async (input) => {
       writes.push({ deleteDay: input });
       return input.date.getTime() === dateOnly("2026-11-13").getTime();
+    },
+    notes: async () => [
+      {
+        date: dateOnly("2026-11-09"),
+        note: "Biodom ügyelet",
+        updatedById: "u-1",
+      },
+    ],
+    saveNote: async (input) => {
+      writes.push({ saveNote: input });
+      return {
+        date: input.date,
+        note: input.note,
+        updatedById: input.actorId,
+      };
+    },
+    deleteNote: async (input) => {
+      writes.push({ deleteNote: input });
+      return input.date.getTime() === dateOnly("2026-11-09").getTime();
     },
     latestSignedSheet: async () => signed,
     createSignedSheet: async (input) => {
@@ -301,6 +322,7 @@ describe("AttendanceService: the month's sheet", () => {
         },
       ],
       latestSignedSheet: async () => null,
+      notes: async () => [],
       days: async (_userId, from, to) => {
         reads.push([from.toISOString(), to.toISOString()]);
         return [
@@ -451,45 +473,95 @@ describe("AttendanceService: the copy printed for signature", () => {
   });
 });
 
-describe("AttendanceService: the employee's own marks (S3)", () => {
-  // 23:30 UTC on 12 November is already 13 November in Budapest: "today" is the Budapest day
-  const now = new Date("2026-11-12T23:30:00.000Z");
+describe("AttendanceService: the employee's own days (t-20261201-jelenleti-sajat-nap)", () => {
+  // 23:30 UTC on 30 November is already 1 December in Budapest: "today" is the Budapest day
+  const now = new Date("2026-11-30T23:30:00.000Z");
+  const own = { actorId: "u-1", ownMonth: true, onlyOwn: true };
 
-  it("sets leave from tomorrow, by the employee, guarded against an admin's other mark", async () => {
+  it("writes any kind back to the past, today and other times ahead, by the employee, under both guards", async () => {
     const { service, writes } = build();
-    const saved = await service.markOwnDay("u-1", "2026-11-14", "LEAVE", now);
-    assert.equal(saved.kind, "LEAVE");
+    await service.saveOwnDay(
+      "u-1",
+      "2026-11-03",
+      { kind: "WORKED", start: "08:00", end: "17:30" },
+      now,
+    );
+    await service.saveOwnDay("u-1", "2026-12-01", { kind: "SICK" }, now);
+    await service.saveOwnDay(
+      "u-1",
+      "2026-12-05",
+      { kind: "WORKED", start: "06:00", end: "14:00" },
+      now,
+    );
+    await service.saveOwnDay("u-1", "2026-12-24", { kind: "LEAVE" }, now);
     assert.deepEqual(writes, [
       {
         saveDay: {
           userId: "u-1",
-          date: dateOnly("2026-11-14"),
+          date: dateOnly("2026-11-03"),
+          kind: "WORKED",
+          startMinute: 480,
+          endMinute: 1050,
+          ...own,
+        },
+      },
+      {
+        saveDay: {
+          userId: "u-1",
+          date: dateOnly("2026-12-01"),
+          kind: "SICK",
+          startMinute: null,
+          endMinute: null,
+          ...own,
+        },
+      },
+      {
+        saveDay: {
+          userId: "u-1",
+          date: dateOnly("2026-12-05"),
+          kind: "WORKED",
+          startMinute: 360,
+          endMinute: 840,
+          ...own,
+        },
+      },
+      {
+        saveDay: {
+          userId: "u-1",
+          date: dateOnly("2026-12-24"),
           kind: "LEAVE",
           startMinute: null,
           endMinute: null,
-          actorId: "u-1",
-          onlyOver: ["LEAVE", "DAY_OFF"],
-          onlyOwn: true,
+          ...own,
         },
       },
     ]);
   });
 
-  it("refuses today (Budapest), another kind, or a partner account, before writing", async () => {
+  it("refuses a sick day ahead (Budapest), a bad entry, or a partner account, before writing", async () => {
     const { service, writes } = build();
     await assert.rejects(
-      service.markOwnDay("u-1", "2026-11-13", "LEAVE", now),
-      /holnapi/,
+      service.saveOwnDay("u-1", "2026-12-02", { kind: "SICK" }, now),
+      /előre nem/,
     );
     await assert.rejects(
-      service.markOwnDay("u-1", "2026-11-14", "SICK", now),
-      /csak szabadságot/,
+      service.saveOwnDay(
+        "u-1",
+        "2026-11-03",
+        { kind: "WORKED", start: "17:00", end: "08:00" },
+        now,
+      ),
+      BadRequestException,
     );
     await assert.rejects(
-      build("PARTNER_SERVICE").service.markOwnDay(
+      service.saveOwnDay("u-1", "2026-11-31", { kind: "LEAVE" }, now),
+      /Nem érvényes dátum/,
+    );
+    await assert.rejects(
+      build("PARTNER_SERVICE").service.saveOwnDay(
         "p-1",
-        "2026-11-14",
-        "LEAVE",
+        "2026-12-04",
+        { kind: "LEAVE" },
         now,
       ),
       BadRequestException,
@@ -497,48 +569,147 @@ describe("AttendanceService: the employee's own marks (S3)", () => {
     assert.deepEqual(writes, []);
   });
 
-  it("answers 409 when an admin's other mark is found under the lock, and 404 when there is nothing to remove", async () => {
-    const taken: Partial<AttendanceRepository> = {
+  it("answers 409 for an admin's entry or a month printed for signature found under the lock, 404 for nothing to remove", async () => {
+    const refusing = (error: Error): Partial<AttendanceRepository> => ({
       employee: async (id) => ({
         id,
         role: "SALES",
         displayName: "Kovács Anna",
       }),
       saveDay: async () => {
-        throw new AttendanceDayTakenError("SICK");
+        throw error;
       },
       deleteDay: async () => {
-        throw new AttendanceDayTakenError("WORKED");
+        throw error;
       },
-    };
-    const service = new AttendanceService(taken as AttendanceRepository);
-    await assert.rejects(
-      service.markOwnDay("u-1", "2026-11-14", "DAY_OFF", now),
-      ConflictException,
-    );
-    await assert.rejects(
-      service.clearOwnDay("u-1", "2026-11-14", now),
-      ConflictException,
-    );
+      saveNote: async () => {
+        throw error;
+      },
+      deleteNote: async () => {
+        throw error;
+      },
+    });
+    for (const [error, sentence] of [
+      [new AttendanceDayTakenError("SICK"), /más jelölés áll/],
+      [new AttendanceMonthClosedError("2026-11"), /aláírásra került/],
+      [new AttendanceNoteTakenError(), /megjegyzést az adminisztrátor írta/],
+    ] as const) {
+      const service = new AttendanceService(
+        refusing(error) as AttendanceRepository,
+      );
+      for (const call of [
+        service.saveOwnDay("u-1", "2026-11-14", { kind: "DAY_OFF" }, now),
+        service.clearOwnDay("u-1", "2026-11-14", now),
+        service.saveOwnDayNote("u-1", "2026-11-14", "Biodom ügyelet"),
+        service.clearOwnDayNote("u-1", "2026-11-14"),
+      ])
+        await assert.rejects(
+          call,
+          (thrown: unknown) =>
+            thrown instanceof ConflictException &&
+            sentence.test(thrown.message),
+        );
+    }
     const { service: plain, writes } = build();
     await assert.rejects(
       plain.clearOwnDay("u-1", "2026-11-14", now),
       NotFoundException,
     );
-    // the fake keeps an own mark on 13 November; on the 12th that is tomorrow
-    await plain.clearOwnDay(
-      "u-1",
-      "2026-11-13",
-      new Date("2026-11-12T10:00:00.000Z"),
-    );
+    // the fake keeps an entry on 13 November: a past day is the employee's to remove now
+    await plain.clearOwnDay("u-1", "2026-11-13", now);
     assert.deepEqual(writes.at(-1), {
-      deleteDay: {
-        userId: "u-1",
-        date: dateOnly("2026-11-13"),
-        actorId: "u-1",
-        onlyOver: ["LEAVE", "DAY_OFF"],
-        onlyOwn: true,
-      },
+      deleteDay: { userId: "u-1", date: dateOnly("2026-11-13"), ...own },
     });
+  });
+});
+
+describe("AttendanceService: a day's note", () => {
+  it("stores the trimmed note, the employee's own under the month guard, an admin's without it", async () => {
+    const { service, writes } = build();
+    const saved = await service.saveOwnDayNote(
+      "u-1",
+      "2026-11-09",
+      "  Biodom ügyelet ",
+    );
+    assert.deepEqual(saved, {
+      date: "2026-11-09",
+      note: "Biodom ügyelet",
+      setByEmployee: true,
+    });
+    await service.saveDayNote("u-1", "2026-10-09", "leadta a kulcsot", "a-1");
+    assert.deepEqual(writes, [
+      {
+        saveNote: {
+          userId: "u-1",
+          date: dateOnly("2026-11-09"),
+          note: "Biodom ügyelet",
+          actorId: "u-1",
+          ownMonth: true,
+          onlyOwn: true,
+        },
+      },
+      {
+        saveNote: {
+          userId: "u-1",
+          date: dateOnly("2026-10-09"),
+          note: "leadta a kulcsot",
+          actorId: "a-1",
+        },
+      },
+    ]);
+  });
+
+  it("refuses an empty, a long or a two-line note, or a bad day, before writing", async () => {
+    const { service, writes } = build();
+    for (const note of ["  ", "x".repeat(121), "Biodom\nügyelet"])
+      await assert.rejects(
+        service.saveOwnDayNote("u-1", "2026-11-09", note),
+        BadRequestException,
+        JSON.stringify(note),
+      );
+    await assert.rejects(
+      service.saveDayNote("u-1", "2026-11-31", "x", "a-1"),
+      BadRequestException,
+    );
+    assert.deepEqual(writes, []);
+  });
+
+  it("removes a note, and says so when there was none", async () => {
+    const { service, writes } = build();
+    await service.clearOwnDayNote("u-1", "2026-11-09");
+    await service.deleteDayNote("u-1", "2026-11-09", "a-1");
+    await assert.rejects(
+      service.deleteDayNote("u-1", "2026-11-10", "a-1"),
+      NotFoundException,
+    );
+    assert.deepEqual(writes.slice(0, 2), [
+      {
+        deleteNote: {
+          userId: "u-1",
+          date: dateOnly("2026-11-09"),
+          actorId: "u-1",
+          ownMonth: true,
+          onlyOwn: true,
+        },
+      },
+      {
+        deleteNote: {
+          userId: "u-1",
+          date: dateOnly("2026-11-09"),
+          actorId: "a-1",
+        },
+      },
+    ]);
+  });
+
+  it("puts the month's notes on the sheet", async () => {
+    const { service } = build();
+    const sheet = await service.sheet("u-1", "2026-11", LATER);
+    const noted = sheet.rows.find((row) => row.date === "2026-11-09")!;
+    assert.deepEqual([noted.note, noted.ownNote], ["Biodom ügyelet", true]);
+    assert.equal(
+      sheet.rows.find((row) => row.date === "2026-11-10")!.note,
+      null,
+    );
   });
 });

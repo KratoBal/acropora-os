@@ -4,6 +4,7 @@ import {
 } from "@acropora/types";
 import type {
   CommonServiceStatus,
+  MaintenanceStep,
   ServiceJobDeletePreview,
   ServiceJobDeleteResult,
   ServiceJobDetail,
@@ -170,6 +171,8 @@ export const serviceJobsApi = {
        */
       assigneeIds?: string[];
       kind?: "REPAIR" | "MAINTENANCE";
+      /** A karbantartás fajtája (kártya c8f4ec0c): csak karbantartási laphoz. */
+      maintenanceKind?: "PREVENTIVE" | "GENERAL" | null;
       contractId?: string | null;
     },
   ) {
@@ -365,6 +368,41 @@ export const serviceJobsApi = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(input),
     });
+  },
+  /**
+   * AZ ÁLTALÁNOS KARBANTARTÁS EGY LÉPÉSE (kártya e8d15fd8): kiszerelve, szervizben, visszaszerelve, beüzemelve. Az `at` a rögzítés ideje (a szerver a mostanira vágja); a későbbi lépés kitölti a hiányzó korábbiakat.
+   */
+  recordMaintenanceStep(
+    token: string,
+    id: string,
+    step: MaintenanceStep,
+    at?: string,
+  ) {
+    return apiRequest<ServiceJobDetail>(
+      `${jobPath(id)}/maintenance-steps`,
+      token,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(at ? { step, at } : { step }),
+      },
+    );
+  },
+  /** A karbantartási lap fajtájának átállítása az aláírás előtt (kártya c8f4ec0c); az aláírás utáni kérést a szerver 409-cel utasítja el, és megnevezi az okot. */
+  setMaintenanceKind(
+    token: string,
+    id: string,
+    maintenanceKind: "PREVENTIVE" | "GENERAL",
+  ) {
+    return apiRequest<ServiceJobDetail>(
+      `${jobPath(id)}/maintenance-kind`,
+      token,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ maintenanceKind }),
+      },
+    );
   },
   setPlacement(
     token: string,

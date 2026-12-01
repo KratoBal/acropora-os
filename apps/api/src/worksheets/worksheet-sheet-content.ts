@@ -1,4 +1,9 @@
 import {
+  WORKSHEET_PHOTO_PHASES,
+  worksheetPhotoPhaseLabel,
+  type WorksheetPhotoPhase,
+} from "@acropora/types";
+import {
   worksheetSignerLabel,
   type WorksheetSignerSource,
 } from "./worksheet-signer.js";
@@ -69,9 +74,34 @@ export interface WorksheetSheetEntry {
   authorName: string | null;
 }
 
+/**
+ * A FÉNYKÉPEK CSOPORTJAI A LAPON (593d8014): a munka sorrendjében (Előtte, Közben, Cserélt alkatrészek, Utána), a fázis nélküliek a végén,
+ * „Egyéb” alcímmel. Ha egyik képnek sincs fázisa, EGY csoport, alcím nélkül: a régi lapok rajza bájtra ugyanaz marad, tehát egy
+ * újragenerálás nem cseréli ki őket fölöslegesen.
+ */
+export function sheetPhotoGroups<
+  T extends { phase?: WorksheetPhotoPhase | null },
+>(photos: readonly T[]): { title: string | null; photos: T[] }[] {
+  if (photos.length === 0) return [];
+  if (!photos.some((photo) => photo.phase))
+    return [{ title: null, photos: [...photos] }];
+  const groups: { title: string | null; photos: T[] }[] =
+    WORKSHEET_PHOTO_PHASES.map((phase) => ({
+      title: worksheetPhotoPhaseLabel[phase],
+      photos: photos.filter((photo) => photo.phase === phase),
+    }));
+  groups.push({
+    title: "Egyéb",
+    photos: photos.filter((photo) => !photo.phase),
+  });
+  return groups.filter((group) => group.photos.length > 0);
+}
+
 export interface WorksheetSheetPhoto {
   thumbnail: Uint8Array;
   caption: string | null;
+  /** A karbantartási fázis (593d8014); ha a lap egyik képének sincs, a szakasz a régi, alcím nélküli alakban rajzolódik. */
+  phase?: WorksheetPhotoPhase | null;
 }
 
 /** Amit a lap a munkalapról és a verzióról kiír. */

@@ -137,17 +137,135 @@ describe("authenticationVerdict", () => {
     });
   });
   it("CONTROL: dmarc=none or a missing dmarc result is not a pass", () => {
-    const none = PASS.replace("dmarc=pass", "dmarc=none");
-    assert.equal(
-      authenticationVerdict([none], "anna@acropora.hu").reason,
-      "DMARC_NOT_PASS",
-    );
+    // card 1eefb610: dmarc=none WITHOUT an aligned DKIM pass (here: only an aligned SPF) is named apart, and it is still NOT verified
+    const none =
+      "mx.google.com; spf=pass smtp.mailfrom=anna@acropora.hu; dmarc=none header.from=acropora.hu";
+    assert.deepEqual(authenticationVerdict([none], "anna@acropora.hu"), {
+      verified: false,
+      reason: "DMARC_NONE",
+    });
     const missing = "mx.google.com; spf=pass smtp.mailfrom=anna@acropora.hu";
     assert.equal(
       authenticationVerdict([missing], "anna@acropora.hu").reason,
       "DMARC_NOT_PASS",
     );
   });
+  /*
+    DMARC NÉLKÜL, IGAZÍTOTT DKIM-MEL (kártya 1eefb610, acrobot 64122, barracuda 64119 a-e). Egy elfogadó ág és minden feltétel legközelebbi
+    tévesztése: más domain, aldomain, szülődomain, helyi részes azonosító, idézett érték, ütköző DKIM-eredmény, csak SPF, dmarc=fail, hiányzó
+    és kettős dmarc, és egy második Gmail-fejléc, ami nem egyezik.
+  */
+  describe("dmarc=none with an exactly aligned DKIM pass (card 1eefb610)", () => {
+    const none = (dkim: string, from = "partner.hu") =>
+      `mx.google.com; ${dkim}; spf=pass smtp.mailfrom=bounce@esp.example; dmarc=none header.from=${from}`;
+    const verdict = (header: string, address = "iroda@partner.hu") =>
+      authenticationVerdict([header], address);
+
+    it("a dkim=pass signed for exactly the From domain is verified, with its own reason", () => {
+      assert.deepEqual(
+        verdict(none("dkim=pass header.i=@partner.hu header.s=s1")),
+        { verified: true, reason: "DKIM_ALIGNED_NO_DMARC" },
+      );
+      assert.deepEqual(verdict(none("dkim=pass header.d=partner.hu")), {
+        verified: true,
+        reason: "DKIM_ALIGNED_NO_DMARC",
+      });
+    });
+
+    it("CONTROL: another domain, a subdomain or a parent domain does not align (no relaxed alignment)", () => {
+      for (const [dkim, address] of [
+        ["dkim=pass header.i=@esp.example", "iroda@partner.hu"],
+        ["dkim=pass header.i=@mail.partner.hu", "iroda@partner.hu"],
+        ["dkim=pass header.d=mail.partner.hu", "iroda@partner.hu"],
+        ["dkim=pass header.i=@partner.hu", "iroda@mail.partner.hu"],
+        ["dkim=pass header.d=partner.hu", "iroda@mail.partner.hu"],
+      ] as const)
+        assert.deepEqual(
+          verdict(none(dkim, address.split("@")[1]), address),
+          { verified: false, reason: "DMARC_NONE" },
+          `${dkim} / ${address}`,
+        );
+    });
+
+    it("CONTROL: an identity with a local part, a quoted value, or a header.d that names another domain beside a matching header.i is not taken", () => {
+      for (const dkim of [
+        "dkim=pass header.i=iroda@partner.hu",
+        'dkim=pass header.i="@partner.hu"',
+        "dkim=pass header.d=esp.example header.i=@partner.hu",
+      ])
+        assert.deepEqual(
+          verdict(none(dkim)),
+          { verified: false, reason: "DMARC_NONE" },
+          dkim,
+        );
+    });
+
+    it("CONTROL: a second DKIM result for the same domain that is not a pass spoils it; a pass in a comment is not an entry", () => {
+      assert.equal(
+        verdict(
+          none(
+            "dkim=pass header.i=@partner.hu; dkim=fail header.i=@partner.hu",
+          ),
+        ).verified,
+        false,
+      );
+      assert.equal(
+        verdict(
+          none(
+            "dkim=neutral (dkim=pass header.i=@partner.hu) header.i=@partner.hu",
+          ),
+        ).verified,
+        false,
+      );
+    });
+
+    it("CONTROL: an aligned DKIM pass never rescues dmarc=fail, a missing or a double dmarc result", () => {
+      const dkim = "dkim=pass header.i=@partner.hu";
+      assert.equal(
+        verdict(
+          `mx.google.com; ${dkim}; dmarc=fail (p=NONE) header.from=partner.hu`,
+        ).reason,
+        "DMARC_NOT_PASS",
+      );
+      assert.equal(
+        verdict(
+          `mx.google.com; ${dkim}; spf=pass smtp.mailfrom=iroda@partner.hu`,
+        ).reason,
+        "DMARC_NOT_PASS",
+      );
+      assert.equal(
+        verdict(
+          `mx.google.com; ${dkim}; dmarc=none header.from=partner.hu; dmarc=none header.from=partner.hu`,
+        ).reason,
+        "DMARC_AMBIGUOUS",
+      );
+    });
+
+    it("CONTROL: every Gmail header must agree; one verified only by DKIM marks the whole mail so", () => {
+      const aligned = none("dkim=pass header.i=@partner.hu");
+      const failing =
+        "mx.google.com; dkim=fail header.i=@partner.hu; dmarc=fail header.from=partner.hu";
+      assert.equal(
+        authenticationVerdict([aligned, failing], "iroda@partner.hu").verified,
+        false,
+      );
+      assert.equal(
+        authenticationVerdict([failing, aligned], "iroda@partner.hu").verified,
+        false,
+      );
+      const passing =
+        "mx.google.com; dkim=pass header.i=@partner.hu; dmarc=pass header.from=partner.hu";
+      assert.deepEqual(
+        authenticationVerdict([passing, aligned], "iroda@partner.hu"),
+        { verified: true, reason: "DKIM_ALIGNED_NO_DMARC" },
+      );
+      assert.deepEqual(authenticationVerdict([passing], "iroda@partner.hu"), {
+        verified: true,
+        reason: "DMARC_PASS",
+      });
+    });
+  });
+
   it("CONTROL (barracuda, #2645): a dmarc=pass and a header.from written by the SENDER into the spf comment or smtp.mailfrom are not the verdict", () => {
     // the envelope sender's local part is the attacker's: in the Gmail comment, and as the smtp.mailfrom value
     const inComment =

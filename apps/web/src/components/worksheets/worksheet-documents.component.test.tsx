@@ -218,7 +218,7 @@ describe("WorksheetDocuments", () => {
   });
 
   // f0b70dbd: the closing-time and the signed sheet share one file name; each says which it is, and an upload says nothing
-  it("a két kiadott lap a fajtáját mondja: aláírt, végleges és lezáráskori", async () => {
+  it("a két kiadott lap a fajtáját mondja: Aláírt és Aláírásra vár", async () => {
     api.documents.mockResolvedValue({
       items: [
         doku(),
@@ -244,11 +244,56 @@ describe("WorksheetDocuments", () => {
     await answered(api.documents);
     await screen.findByText("A kiadott munkalap");
     const kiadott = szakasz("A kiadott munkalap");
-    expect(within(kiadott).getByText(/^Aláírt, végleges · /)).toBeTruthy();
-    expect(within(kiadott).getByText(/^Lezáráskori · /)).toBeTruthy();
+    expect(within(kiadott).getByText(/^Aláírt · /)).toBeTruthy();
+    expect(within(kiadott).getByText(/^Aláírásra vár · /)).toBeTruthy();
     const csatolmanyok = szakasz("Csatolmányok");
-    expect(within(csatolmanyok).queryByText(/Lezáráskori/)).toBeNull();
-    expect(within(csatolmanyok).queryByText(/Aláírt, végleges/)).toBeNull();
+    expect(within(csatolmanyok).queryByText(/Aláírásra vár/)).toBeNull();
+    expect(within(csatolmanyok).queryByText(/^Aláírt · /)).toBeNull();
+  });
+
+  // Balázs 2026-11-30 19:42 UTC, acrobot: the server lists the signed sheet ALONE once it exists; before the signature the closing-time sheet
+  // stands with "Aláírásra vár". MI PIROSIT: ha az aláírt lap nem „Aláírt", vagy a lezáráskori nem „Aláírásra vár"; ha a lap neve kétszer áll
+  it("aláírás után csak az aláírt lap áll, aláírás előtt a lezáráskori Aláírásra vár felirattal", async () => {
+    api.documents.mockResolvedValue({
+      items: [
+        doku({
+          id: "lap-1",
+          type: "GENERATED_SHEET",
+          fileName: "munkalap-TST-2026-030.pdf",
+          contentType: "application/pdf" as const,
+          createdAt: "2026-11-25T13:39:01.000Z",
+        }),
+      ],
+    });
+    const before = render(
+      <WorksheetDocuments worksheetId="ws-1" token="t" canView />,
+    );
+    await answered(api.documents);
+    await screen.findByText("A kiadott munkalap");
+    const kiadott = szakasz("A kiadott munkalap");
+    expect(within(kiadott).getByText(/^Aláírásra vár · /)).toBeTruthy();
+    expect(within(kiadott).queryByText(/^Aláírt · /)).toBeNull();
+    before.unmount();
+
+    api.documents.mockResolvedValue({
+      items: [
+        doku({
+          id: "lap-2",
+          type: "SIGNED_SHEET",
+          fileName: "munkalap-TST-2026-030-alairt.pdf",
+          contentType: "application/pdf" as const,
+          createdAt: "2026-11-25T13:39:20.000Z",
+        }),
+      ],
+    });
+    render(<WorksheetDocuments worksheetId="ws-1" token="t" canView />);
+    await screen.findByText("A kiadott munkalap");
+    const alairt = szakasz("A kiadott munkalap");
+    expect(await within(alairt).findByText(/^Aláírt · /)).toBeTruthy();
+    expect(within(alairt).queryByText(/Aláírásra vár/)).toBeNull();
+    expect(within(alairt).getAllByText(/munkalap-TST-2026-030/)).toHaveLength(
+      1,
+    );
   });
 
   it("piszkozatnál a szakasz ÁLL, és kimondja, miért üres", async () => {
