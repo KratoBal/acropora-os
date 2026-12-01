@@ -54,6 +54,8 @@ export interface MonthSummary {
   noInvoiceNeeded: number;
   /** Gyűjtőszámlára vár (Balázs, 2026-11-15): a csempék alatti sor, ha van. */
   awaitingCollector: number;
+  /** Megvan terhelés, aminek a PDF-je hiányzik (Balázs, 2026-12-01): a hatodik csempe. */
+  pdfMissing: number;
   awaitingPartners: { partner: string; count: number; amountHuf: string }[];
 }
 
@@ -359,6 +361,11 @@ export function MissingInvoicesMonthDetail({
       tone: "text-pilot-amber-700",
     },
     {
+      label: "PDF hiányzik",
+      value: summary?.pdfMissing,
+      tone: "text-pilot-amber-700",
+    },
+    {
       label: "Nem kell számla",
       value: summary?.noInvoiceNeeded,
       tone: "text-pilot-grey-600",
@@ -476,7 +483,7 @@ export function MissingInvoicesMonthDetail({
               ) : null}
             </div>
           ) : null}
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
             {tiles.map((tile) => (
               <article
                 key={tile.label}

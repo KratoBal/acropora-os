@@ -181,6 +181,7 @@ const colleague = (
 ): ResolvedSender => ({
   userId: "user-1",
   displayName: "Kovács Anna",
+  customerId: null,
   watching: true,
   departmentIds: ["dep-1"],
   ...overrides,

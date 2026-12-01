@@ -136,6 +136,7 @@ const monthDetail = (
     originalMissing: 0,
     noInvoiceNeeded: 24,
     awaitingCollector: 0,
+    pdfMissing: 0,
   },
   awaitingCollector: [],
   items: [item()],
@@ -646,6 +647,7 @@ describe("MissingInvoicesMonthPage", () => {
           originalMissing: 0,
           noInvoiceNeeded: 24,
           awaitingCollector: 0,
+          pdfMissing: 0,
         },
       }),
     );

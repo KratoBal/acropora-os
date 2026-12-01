@@ -113,6 +113,8 @@ const MISSING_STATES: ReadonlySet<ItemState> = new Set([
   "PROFORMA_ONLY",
   "DOUBLE_PAID",
   "REFUND_MISSING",
+  // a számla megvan és párosított, de a PDF-je hiányzik (Balázs, 2026-12-01): a hónap lapja képezi a Megvan sorból
+  "PDF_MISSING",
 ]);
 // a kétszer fizetett tételnek sincs saját számlája: a „Nincs számla” csempébe
 // számít, és a hiányzó összegbe is (acrobot 25636)
@@ -324,20 +326,14 @@ export class MissingInvoicesService {
     query: MissingInvoiceMonthQuery,
   ): Promise<MissingInvoiceMonthDetail> {
     const computed = await this.compute();
-    const all = computed.items.filter((item) => item.month === month);
+    const computedMonth = computed.items.filter((item) => item.month === month);
     const q = query.q?.trim().toLowerCase();
     const tab = query.tab ?? "MISSING";
-    // a „PDF nélkül” szűrő a csomag döntéséből jön (packageCheck), a lapozás ELŐTT
-    const lacking =
-      query.packagePdf === "MISSING"
-        ? new Set(
-            (await this.packageCheck(month)).items
-              .filter((entry) =>
-                MISSING_INVOICE_PACKAGE_PDF_LACKING.has(entry.pdf),
-              )
-              .map((entry) => entry.id),
-          )
-        : null;
+    // A „PDF HIÁNYZIK” ÁLLAPOT ÉS A „PDF NÉLKÜL” SZŰRŐ EGY FORRÁSBÓL JÖN (Balázs, 2026-12-01; acrobot 64088): a csomag döntéséből (packageCheck), a
+    // lapozás ELŐTT. A sárga sáv és az állapot ezért nem térhet el egymástól.
+    const lackingIds = await this.pdfLackingItemIds(month, computed);
+    const lacking = query.packagePdf === "MISSING" ? lackingIds : null;
+    const all = withPdfMissingState(computedMonth, lackingIds);
     const filtered = all.filter(
       (item) =>
         (!lacking || lacking.has(item.id)) &&
@@ -373,10 +369,12 @@ export class MissingInvoicesService {
       all.filter((item) => predicate(item.state)).length;
     return {
       month,
+      // a hónap állapota a párosítás állapotaiból jön, mint a hónapok listáján: a PDF-hiány a sárga sávé és a Hiányzik fülé, nem változtatja a hónapot
       status: statusOf(
         missingAccounts.length,
         computed.accounts.length,
-        count((s) => MONTH_OPEN_STATES.has(s)),
+        computedMonth.filter((item) => MONTH_OPEN_STATES.has(item.state))
+          .length,
       ),
       accounts: computed.accounts.map((account) => ({
         ...account,
@@ -389,6 +387,7 @@ export class MissingInvoicesService {
         noInvoice: count((s) => NO_INVOICE_TILE.has(s)),
         noInvoiceNeeded: count((s) => NO_INVOICE_NEEDED_TILE.has(s)),
         awaitingCollector: count((s) => s === "AWAITING_COLLECTOR"),
+        pdfMissing: count((s) => s === "PDF_MISSING"),
       },
       awaitingCollector: awaitingByPartner(all),
       items: sorted
@@ -530,8 +529,16 @@ export class MissingInvoicesService {
 
   async item(id: string): Promise<MissingInvoiceItemDetail> {
     const computed = await this.compute();
-    const found = computed.items.find((item) => item.id === id);
-    if (!found) throw new NotFoundException("A banki terhelés nem található.");
+    const computedItem = computed.items.find((item) => item.id === id);
+    if (!computedItem)
+      throw new NotFoundException("A banki terhelés nem található.");
+    // a drawer ugyanazt az állapotot mutatja, mint a lista (a PDF-hiány a csomag döntéséből): csak a Megvan sornál kell mérni
+    const found = withPdfMissingState(
+      [computedItem],
+      computedItem.state === "FOUND"
+        ? await this.pdfLackingItemIds(computedItem.month, computed)
+        : new Set<string>(),
+    )[0]!;
     const { month: _month, accountId: _accountId, ...item } = found;
     const outcome = computed.outcomes.get(id);
     return {
@@ -1131,14 +1138,35 @@ export class MissingInvoicesService {
   }
 
   /**
+   * A HÓNAP TERHELÉSEI, AMELYEKNEK A CSOMAGBELI PDF-JE HIÁNYZIK: a `packageCheck` döntése (nincs fájl, nem PDF, vagy a feed csak az adatsort hozta). A hónap lapja ebből képezi a
+   * „PDF hiányzik” állapotot és a „PDF nélkül” szűrőt, a sárga sáv ugyanebből a döntésből számol: egy forrás.
+   */
+  private async pdfLackingItemIds(
+    month: string,
+    computed: Computed,
+  ): Promise<ReadonlySet<string>> {
+    const check = await this.packageCheck(month, computed);
+    return new Set(
+      check.items
+        .filter((entry) => MISSING_INVOICE_PACKAGE_PDF_LACKING.has(entry.pdf))
+        .map((entry) => entry.id),
+    );
+  }
+
+  /**
    * A HÓNAP LAPJÁNAK CSOMAGELLENŐRZÉSE: ugyanaz a tételválasztás és ugyanaz a
    * számla-döntés (`headOutcome`), mint a csomag PDF-jében, de a fájloknak csak
    * az első öt bájtját olvassa. A nem olvasható PDF (pdf-lib) ezért itt nem
    * látszik: azt csak a csomag építése deríti ki.
    */
-  async packageCheck(month: string): Promise<MissingInvoicePackageCheck> {
-    const { entries } = await this.packageSelection(month, (ids) =>
-      this.repository.originalHeads(ids),
+  async packageCheck(
+    month: string,
+    computed?: Computed,
+  ): Promise<MissingInvoicePackageCheck> {
+    const { entries } = await this.packageSelection(
+      month,
+      (ids) => this.repository.originalHeads(ids),
+      computed,
     );
     const worst = (
       entry: (typeof entries)[number],
@@ -1193,9 +1221,11 @@ export class MissingInvoicesService {
     readFiles: (
       ids: readonly string[],
     ) => Promise<Map<string, { fileName: string; content: Uint8Array }>>,
+    /** a hívó már kiszámolta a párosítást (a hónap lapja): ne fusson le másodszor */
+    already?: Computed,
   ) {
     const [computed, billing, deduction] = await Promise.all([
-      this.compute(),
+      already ?? this.compute(),
       this.repository.packageBillingRows(month),
       this.repository.settledByDeduction(),
     ]);
@@ -1839,6 +1869,21 @@ export function awaitingByPartner(
     .sort((a, b) => b.count - a.count || a.partner.localeCompare(b.partner));
 }
 
+/**
+ * A MEGVAN TÉTEL, AMELYNEK A PDF-JE HIÁNYZIK, „PDF hiányzik” állapotú (Balázs, 2026-12-01). Csak a Megvan sort képezi át: más állapotnak (Eredeti hiányzik, Nem párosodott, ...) saját
+ * teendője van, és a papíron megvan jelölés a csomag döntésében már nem hiányzó (PAPER).
+ */
+export function withPdfMissingState<T extends { id: string; state: ItemState }>(
+  items: readonly T[],
+  lackingIds: ReadonlySet<string>,
+): T[] {
+  return items.map((item) =>
+    item.state === "FOUND" && lackingIds.has(item.id)
+      ? { ...item, state: "PDF_MISSING" as const }
+      : item,
+  );
+}
+
 /** A „Mit kell tenni” kulcsa állapotonként. */
 const ACTION: Record<ItemState, MissingInvoiceAction> = {
   FOUND: "NONE",
@@ -1852,6 +1897,7 @@ const ACTION: Record<ItemState, MissingInvoiceAction> = {
   REFUND_EXPECTED: "NONE",
   REFUND_MISSING: "CHASE_REFUND",
   AWAITING_COLLECTOR: "NONE",
+  PDF_MISSING: "ATTACH_PDF",
 };
 
 /** A Drive-mappa hivatkozása csak https alakban; fiktív link nem lehet (brief 11). */

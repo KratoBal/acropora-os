@@ -940,7 +940,7 @@ export class ServiceJobsService {
       const value = result.values[step];
       if (value) data[field[step]] = value;
     }
-    const ok = await this.repository.setMaintenanceSteps({
+    const outcome = await this.repository.setMaintenanceSteps({
       serviceJobId: id,
       data,
       note: `Az általános karbantartás lépése: ${result.changed
@@ -948,7 +948,11 @@ export class ServiceJobsService {
         .join(", ")}.`,
       actorUserId: user.id,
     });
-    if (!ok)
+    if (outcome === "NOT_GENERAL")
+      throw new ConflictException(
+        "A lap fajtáját közben átállították, a lépések csak az általános fajtájú karbantartási lapon rögzíthetők.",
+      );
+    if (outcome === "NOT_FOUND")
       throw new NotFoundException(
         "A hibajegy vagy karbantartási lap nem található.",
       );

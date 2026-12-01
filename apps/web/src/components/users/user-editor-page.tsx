@@ -463,8 +463,9 @@ export function UserEditorPage({ userId }: { userId: string }) {
           {(() => {
             const kepessegek = SERVICE_CAPABILITIES.filter(
               (kepesseg) =>
+                kepesseg.audience === "both" ||
                 kepesseg.audience ===
-                (customerId === "" ? "internal" : "partner"),
+                  (customerId === "" ? "internal" : "partner"),
             );
             if (kepessegek.length === 0) return null;
             return (

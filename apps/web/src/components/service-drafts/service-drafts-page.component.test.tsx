@@ -6,6 +6,7 @@ import {
   draftIntakeBadge,
   draftSourceLabel,
   splitQuotedReply,
+  unknownSenderReason,
 } from "./service-drafts-page";
 vi.mock("next/font/local", () => ({ default: () => ({ className: "inter" }) }));
 const mock = vi.hoisted(() => ({
@@ -396,6 +397,65 @@ describe("Service draft review -- ticket mailbox drafts", () => {
         "",
       ),
     );
+  });
+
+  /*
+    A PARTNER-FIÓK VÁZLATA (kártya 1eefb610): a helyszínválasztó csak a feladó partnerének helyszíneit kínálja (a szerver is csak oda fogadja el).
+    A KONTROLL a fenti teszt: partner nélküli feladónál mind a kettő ott áll.
+  */
+  it("a partner account's draft offers only its own partner's places", async () => {
+    mock.list.mockResolvedValue(
+      ticketData({ intakeState: "AI_DRAFT", senderCustomerId: "c1" }),
+    );
+    mock.places.mockResolvedValue({
+      items: [
+        {
+          id: "p1",
+          name: "Akvárium 1",
+          customerId: "c1",
+          customerName: "Állatkert Kft",
+        },
+        {
+          id: "p2",
+          name: "Recepció",
+          customerId: "c2",
+          customerName: "Hotel Zrt",
+        },
+      ],
+    });
+    render(<ServiceDraftsPage />);
+    const select = (await screen.findByLabelText(
+      "Helyszín",
+    )) as HTMLSelectElement;
+    await waitFor(() => expect(select.options.length).toBe(2));
+    expect(select.options[1]!.textContent).toBe("Állatkert Kft · Akvárium 1");
+  });
+
+  it("an unknown sender's row says WHY: a domain without DMARC is named apart from a failing one", async () => {
+    mock.list.mockResolvedValue(
+      ticketData({
+        mail: {
+          originalText: "A 3-as medence szűrője csöpög.",
+          subject: "Szűrő hiba",
+          mailbox: "ticket@acropora.hu",
+          fromAddress: "partner@partnerdomain.hu",
+          droppedAttachments: 0,
+          authVerdict: "DMARC_NONE",
+        },
+      }),
+    );
+    render(<ServiceDraftsPage />);
+    expect(
+      await screen.findByText(/A feladó domainje nem hitelesít/),
+    ).toBeTruthy();
+    expect(unknownSenderReason("DMARC_NOT_PASS")).toMatch(
+      /nem ment át a feladó domainjének hitelesítésén/,
+    );
+    expect(unknownSenderReason("DMARC_PASS")).toMatch(
+      /nem tartozik aktív felhasználóhoz vagy partner-fiókhoz/,
+    );
+    // an older row without the stored verdict keeps the general sentence
+    expect(unknownSenderReason(undefined)).toMatch(/A feladó nem ismert/);
   });
 
   it("preselects the place the draft proposes (the sender's one assigned place)", async () => {

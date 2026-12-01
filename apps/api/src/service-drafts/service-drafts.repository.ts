@@ -206,6 +206,7 @@ export class ServiceDraftsRepository {
             mailbox: true,
             fromAddress: true,
             droppedAttachments: true,
+            authVerdict: true,
           },
         },
         attachments: {
@@ -218,6 +219,25 @@ export class ServiceDraftsRepository {
         },
       },
     });
+    // THE SENDER'S PARTNER (card 1eefb610): a partner account's draft is accepted only on its own partner's places, and the picker narrows to them
+    const senderIds = [
+      ...new Set(
+        rows
+          .slice(0, 50)
+          .map((r) => r.senderUserId)
+          .filter((id): id is string => id !== null),
+      ),
+    ];
+    const senderCustomer = new Map(
+      senderIds.length
+        ? (
+            await prisma.user.findMany({
+              where: { id: { in: senderIds }, isActive: true },
+              select: { id: true, customerId: true },
+            })
+          ).map((u) => [u.id, u.customerId] as const)
+        : [],
+    );
     const items = await Promise.all(
       rows.slice(0, 50).map(async (r) => {
         const earlier = r.repeatKey
@@ -239,6 +259,9 @@ export class ServiceDraftsRepository {
           : [];
         return {
           ...r,
+          senderCustomerId: r.senderUserId
+            ? (senderCustomer.get(r.senderUserId) ?? null)
+            : null,
           reportDate: r.reportDate.toISOString().slice(0, 10),
           createdAt: r.createdAt.toISOString(),
           decidedAt: r.decidedAt?.toISOString() ?? null,
@@ -447,9 +470,18 @@ export class ServiceDraftsRepository {
     const sender = draft.senderUserId
       ? await tx.user.findFirst({
           where: { id: draft.senderUserId, isActive: true },
-          select: { id: true },
+          select: { id: true, customerId: true },
         })
       : null;
+    /*
+      A PARTNER-FIÓK VÁZLATA CSAK A SAJÁT PARTNERE HELYSZÍNÉRE FOGADHATÓ EL (kártya 1eefb610). A jegyet a feladó nyitja, és a partner-fiók a saját
+      nyitott jegyeit látja (a nyitó-tengely): egy másik ügyfél helyszínére elfogadva az ő adatait mutatná neki. A belsős feladó helyszíne
+      továbbra is szabad, és egy közben kikapcsolt partner-fiók jegyét a kezelő nyitja, tehát arra nincs megkötés.
+    */
+    if (sender?.customerId && department.customerId !== sender.customerId)
+      throw new BadRequestException(
+        "A bejelentő partner-fiók: a vázlat csak a saját partnere helyszínére fogadható el.",
+      );
     const openerId = ticketJobOpener({
       senderUserId: draft.senderUserId,
       senderActive: sender !== null,

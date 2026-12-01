@@ -79,6 +79,8 @@ export function toSummary(
     ...tiles,
     // egy a mezőt még nem küldő API (a web előbb települ): nincs várakozó
     awaitingCollector: tiles.awaitingCollector ?? 0,
+    // egy a mezőt még nem küldő API (a web előbb települ): nincs PDF nélküli
+    pdfMissing: tiles.pdfMissing ?? 0,
     awaitingPartners: awaitingCollector ?? [],
   };
 }

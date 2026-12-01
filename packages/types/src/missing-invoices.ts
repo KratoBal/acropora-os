@@ -69,6 +69,12 @@ export const MISSING_INVOICE_ITEM_STATES = [
    * hónap 5-e) belül még jöhet. Nem hiány, de a hónap sem kész.
    */
   "AWAITING_COLLECTOR",
+  /**
+   * A SZÁMLA MEGVAN ÉS A BANKKAL PÁROSÍTVA, DE A PDF-JE HIÁNYZIK (Balázs, 2026-12-01 07:53 UTC, OS szál; acrobot 64088): a könyvelői csomagban a
+   * számla fájlja nem szerepel (nincs fájl, nem PDF, vagy a feed csak az adatsort hozta). A hónap lapja SZÁMOLJA, a Hiányzik fülön áll, és ugyanazt a
+   * csomag-mérést használja, mint a sárga sáv: a kettő nem térhet el. A párosító nem adja; a hónap lapja a Megvan sorból képezi.
+   */
+  "PDF_MISSING",
 ] as const;
 export type MissingInvoiceItemState =
   (typeof MISSING_INVOICE_ITEM_STATES)[number];
@@ -91,6 +97,7 @@ export const MISSING_INVOICE_STATE_LABELS: Readonly<
   REFUND_EXPECTED: "Sztornózva, visszatérítés várható",
   REFUND_MISSING: "Visszatérítés elmaradt",
   AWAITING_COLLECTOR: "Gyűjtőszámlára vár",
+  PDF_MISSING: "PDF hiányzik",
 };
 
 export const MISSING_INVOICE_MONTH_STATUSES = [
@@ -266,6 +273,8 @@ export const MISSING_INVOICE_ACTIONS = [
    * kártyás vásárlás): előbb azokat kell megnézni, utána kérni a számlát (acrobot 58107 a).
    */
   "CHECK_AMOUNT_CANDIDATES",
+  /** A számla megvan és párosított, de a PDF-je hiányzik: csatolni kell (Balázs, 2026-12-01). */
+  "ATTACH_PDF",
 ] as const;
 export type MissingInvoiceAction = (typeof MISSING_INVOICE_ACTIONS)[number];
 
@@ -474,6 +483,8 @@ export interface MissingInvoiceMonthDetail {
     noInvoiceNeeded: number;
     /** Gyűjtőszámlára vár: nem hiány, de a hónap nem kész (Balázs, 2026-11-15). */
     awaitingCollector: number;
+    /** Megvan terhelés, aminek a csomagbeli PDF-je hiányzik (a sárga sáv mérése); nincs a Megvan csempében. */
+    pdfMissing: number;
   };
   /**
    * A GYŰJTŐSZÁMLÁRA VÁRÓ TÉTELEK PARTNERENKÉNT (Balázs, 2026-11-15, acrobot

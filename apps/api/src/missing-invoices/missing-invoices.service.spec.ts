@@ -10,6 +10,7 @@ import type { CandidateDocument } from "./missing-invoice-matching.js";
 import type { MissingInvoicesRepository } from "./missing-invoices.repository.js";
 import { MissingInvoicesService } from "./missing-invoices.service.js";
 import type { SupplierInvoiceImportService } from "../purchasing/supplier-invoice-import/supplier-invoice-import.service.js";
+import { packageRepositoryFake } from "../testing/package-repository.fixture.js";
 
 const READER = {
   read: async () => {
@@ -115,6 +116,7 @@ function service(input: {
     queryFields: async (id: string) => input.queryFields?.get(id) ?? null,
     documentHashes: async (ids: string[]) =>
       (input.hashes ?? []).filter((h) => ids.includes(h.id)),
+    ...packageRepositoryFake(),
     uncheckedMailboxContent: async () => input.mailbox ?? [],
     setPayee: async (id: string, payee: string) =>
       void stored.push([id, payee]),

@@ -138,10 +138,11 @@ describe("authenticationVerdict", () => {
   });
   it("CONTROL: dmarc=none or a missing dmarc result is not a pass", () => {
     const none = PASS.replace("dmarc=pass", "dmarc=none");
-    assert.equal(
-      authenticationVerdict([none], "anna@acropora.hu").reason,
-      "DMARC_NOT_PASS",
-    );
+    // card 1eefb610: a domain without a DMARC policy is named apart (the list says why), and it is still NOT verified
+    assert.deepEqual(authenticationVerdict([none], "anna@acropora.hu"), {
+      verified: false,
+      reason: "DMARC_NONE",
+    });
     const missing = "mx.google.com; spf=pass smtp.mailfrom=anna@acropora.hu";
     assert.equal(
       authenticationVerdict([missing], "anna@acropora.hu").reason,

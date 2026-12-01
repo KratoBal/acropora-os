@@ -24,10 +24,13 @@ export function PilotMoreMenu({
   items,
   label = "Továbbiak",
   groupLabel = "További műveletek",
+  ariaLabel,
 }: {
   items: readonly PilotMoreMenuItem[];
   /** The toggle button's text. */
   label?: string;
+  /** The toggle button's accessible name, when its text is only a sign (a row's "…" menu). */
+  ariaLabel?: string;
   /** The panel's accessible name. */
   groupLabel?: string;
 }): ReactNode {
@@ -59,6 +62,7 @@ export function PilotMoreMenu({
       <PilotButton
         size="regular"
         variant="secondary"
+        aria-label={ariaLabel}
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen((value) => !value)}

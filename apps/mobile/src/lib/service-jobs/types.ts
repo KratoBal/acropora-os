@@ -375,6 +375,10 @@ export interface CreateServiceJobInput {
   customerId?: string;
   /** Csak gep NELKUL, es csak partnerrel egyutt -- a szerver is ezt orzi. */
   departmentId?: string;
+  /** Karbantartási lap (kártya 9b2232d4); hiányában hibajegy. A szerver alapértelmezése a `REPAIR`. */
+  kind?: "MAINTENANCE";
+  /** A karbantartás fajtája: csak `kind: MAINTENANCE` mellett, a szerver ezt is őrzi. */
+  maintenanceKind?: "PREVENTIVE" | "GENERAL";
   /**
    * A SOR AZONOSITOJA, ami a szerver IDEMPOTENCIA-KULCSA is. A sor a halozati
    * hibat SZANDEKOSAN ujraprobalja, es epp ott lehet, hogy a szerver mar

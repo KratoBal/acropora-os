@@ -8,11 +8,16 @@
 export interface NewServiceJobForm {
   title: string;
   description: string;
+  /** Karbantartási lap (kártya 9b2232d4): a cím ott a feladat, nem a hiba. */
+  maintenance?: boolean;
 }
 
 /** Mi a baj az űrlappal, vagy `null`. */
 export function newServiceJobProblem(form: NewServiceJobForm): string | null {
-  if (form.title.trim() === "") return "Írd le egy mondatban, mi a hiba.";
+  if (form.title.trim() === "")
+    return form.maintenance
+      ? "Írd le egy mondatban, mi a feladat."
+      : "Írd le egy mondatban, mi a hiba.";
   if (form.title.trim().length > 300)
     return "A cím legfeljebb 300 karakter lehet.";
   if (form.description.trim().length > 4000)
