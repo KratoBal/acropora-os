@@ -40,6 +40,7 @@ interface ApprovalFixture {
     invoiceNumber: string;
     grossAmount: string | null;
     currency?: string;
+    live?: boolean;
   }>;
 }
 
@@ -92,6 +93,7 @@ function fakeRepository(open: UnresolvedLine[], approval?: ApprovalFixture) {
                   ? null
                   : new Prisma.Decimal(invoice.grossAmount),
               currency: invoice.currency ?? "HUF",
+              live: invoice.live ?? true,
             })),
           }
         : null,
@@ -477,6 +479,22 @@ describe("GlsSettlementService.approveLine", () => {
       await assert.rejects(result, BadRequestException);
       assert.deepEqual(fake.approved, []);
     }
+  });
+
+  it("refuses a cancelled or non-invoice document even when its gross equals the line", async () => {
+    const { fake, result } = approve("CRPR-2026-28", {
+      lineAmount: "6400",
+      invoices: [
+        { invoiceNumber: "CRPR-2026-28", grossAmount: "6400", live: false },
+      ],
+    });
+    await assert.rejects(
+      result,
+      (error: unknown) =>
+        error instanceof BadRequestException &&
+        /CRPR-2026-28 számla sztornózott/.test(error.message),
+    );
+    assert.deepEqual(fake.approved, []);
   });
 
   it("accepts a 5 Ft cash rounding and refuses 6 Ft", async () => {

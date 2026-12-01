@@ -92,6 +92,30 @@ describe("GLS settlement integration", { skip: gate.mode === "skip" }, () => {
           currency: "HUF",
         },
       });
+    // a sztornózott számla (az összege a soré, 500 Ft) és a sztornó bizonylata: egyik sem jelölhető kifizetettnek (barracuda, 2026-12-01)
+    const cancelled = await prisma.invoice.create({
+      data: {
+        direction: "OUTBOUND",
+        source: "MANUAL",
+        invoiceNumber: `${INVOICE_PREFIX}-2026-4`,
+        partnerName: "Kitalalt Vevo",
+        grossAmount: 500,
+        currency: "HUF",
+      },
+      select: { id: true },
+    });
+    await prisma.invoice.create({
+      data: {
+        direction: "OUTBOUND",
+        source: "MANUAL",
+        invoiceNumber: `${INVOICE_PREFIX}-2026-5`,
+        partnerName: "Kitalalt Vevo",
+        documentType: "STORNO",
+        referencedInvoiceId: cancelled.id,
+        grossAmount: -500,
+        currency: "HUF",
+      },
+    });
   });
 
   after(async () => {
@@ -194,6 +218,9 @@ describe("GLS settlement integration", { skip: gate.mode === "skip" }, () => {
         `${INVOICE_PREFIX}-2026-1, 9`,
         /Nincs ilyen kimenő számla: GLSIT-2026-9/,
       ],
+      // a sztornózott számla összege a soré, mégsem jelölhető; a sztornó bizonylata sem
+      [`${INVOICE_PREFIX}-2026-4`, /GLSIT-2026-4 számla sztornózott/],
+      [`${INVOICE_PREFIX}-2026-5`, /GLSIT-2026-5 számla sztornózott/],
     ] as const)
       await assert.rejects(
         service.approveLine(

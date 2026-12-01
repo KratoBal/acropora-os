@@ -68,6 +68,13 @@ export function codReportContentKey(report: GlsCodReport): string {
   ].join("|");
 }
 
+/** A kifizetettnek jelölhető kimenő bizonylatok: a számla fajtái; a sztornó, a helyesbítő és a díjbekérő nem. */
+const LIVE_DOCUMENT_TYPES: ReadonlySet<string> = new Set([
+  "INVOICE",
+  "FINAL_INVOICE",
+  "ADVANCE_INVOICE",
+]);
+
 @Injectable()
 export class GlsSettlementRepository {
   /** A new report, or the id of the one already stored (`duplicate`). */
@@ -394,6 +401,8 @@ export class GlsSettlementRepository {
       invoiceNumber: string;
       grossAmount: Prisma.Decimal | null;
       currency: string;
+      /** `true`: egy kiállított számla, amit nem sztornóztak (vagy sztornózás alatt áll): csak ilyen jelölhető kifizetettnek */
+      live: boolean;
     }[];
   } | null> {
     const line = await prisma.glsCodReportLine.findFirst({
@@ -406,7 +415,22 @@ export class GlsSettlementRepository {
         direction: "OUTBOUND",
         invoiceNumber: { in: [...invoiceNumbers] },
       },
-      select: { invoiceNumber: true, grossAmount: true, currency: true },
+      select: {
+        invoiceNumber: true,
+        grossAmount: true,
+        currency: true,
+        documentType: true,
+        status: true,
+        // a sztornó, ami erre a számlára mutat: kiállított vagy kiállítás alatt álló sztornó kiveszi a számlát (mint a webshop élő számlái)
+        correctionInvoices: {
+          where: {
+            documentType: "STORNO",
+            status: { in: ["ISSUED", "ISSUING"] },
+          },
+          select: { id: true },
+          take: 1,
+        },
+      },
     });
     return {
       lineAmount: line.amount,
@@ -414,6 +438,10 @@ export class GlsSettlementRepository {
         invoiceNumber: invoice.invoiceNumber!,
         grossAmount: invoice.grossAmount,
         currency: invoice.currency,
+        live:
+          invoice.status === "ISSUED" &&
+          LIVE_DOCUMENT_TYPES.has(invoice.documentType) &&
+          invoice.correctionInvoices.length === 0,
       })),
     };
   }

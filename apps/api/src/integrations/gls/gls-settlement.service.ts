@@ -334,6 +334,16 @@ export class GlsSettlementService {
       throw new BadRequestException(
         `Nincs ilyen kimenő számla: ${missing.join(", ")}.`,
       );
+    // a sztornózott, nem kiállított vagy nem számla bizonylatot nem jelölhetjük kifizetettnek (barracuda és acrobot, 2026-12-01)
+    const dead = invoiceNumbers.filter((number) =>
+      facts.invoices
+        .filter((row) => row.invoiceNumber === number)
+        .some((row) => !row.live),
+    );
+    if (dead.length > 0)
+      throw new BadRequestException(
+        `A(z) ${dead.join(", ")} számla sztornózott vagy nem kiállított számla, ezért nem jelölhető kifizetettnek.`,
+      );
     let total = new Prisma.Decimal(0);
     for (const number of invoiceNumbers) {
       const rows = facts.invoices.filter((row) => row.invoiceNumber === number);
