@@ -24,6 +24,7 @@ describe("AttendanceSelfController", () => {
     assert.deepEqual(handlers, [
       "clearDay",
       "clearDayNote",
+      "days",
       "markDay",
       "saveDayNote",
       "sheet",
@@ -44,6 +45,7 @@ describe("AttendanceSelfController", () => {
         void seen.push([name, ...args.filter((a) => !(a instanceof Date))]);
     const controller = new AttendanceSelfController({
       sheet: record("sheet"),
+      days: record("days"),
       saveOwnDay: record("saveOwnDay"),
       clearOwnDay: record("clearOwnDay"),
       saveOwnDayNote: record("saveOwnDayNote"),
@@ -52,12 +54,14 @@ describe("AttendanceSelfController", () => {
     const me = { id: "u-7" } as never;
     const day = { kind: "WORKED" as const, start: "08:00", end: "12:00" };
     await controller.sheet({ month: "2026-11" }, me);
+    await controller.days({ from: "2026-11-01", to: "2026-11-30" }, me);
     await controller.markDay("2026-11-20", day, me);
     await controller.clearDay("2026-11-20", me);
     await controller.saveDayNote("2026-11-20", { note: "Biodom" }, me);
     await controller.clearDayNote("2026-11-20", me);
     assert.deepEqual(seen, [
       ["sheet", "u-7", "2026-11"],
+      ["days", "u-7", "2026-11-01", "2026-11-30"],
       ["saveOwnDay", "u-7", "2026-11-20", day],
       ["clearOwnDay", "u-7", "2026-11-20"],
       ["saveOwnDayNote", "u-7", "2026-11-20", "Biodom"],

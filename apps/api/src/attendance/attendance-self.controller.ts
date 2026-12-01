@@ -13,6 +13,7 @@ import type { AuthenticatedUser } from "@acropora/types";
 import { CurrentUser } from "../auth/decorators/current-user.decorator.js";
 import { AttendanceService } from "./attendance.service.js";
 import {
+  AttendanceDayRangeQueryDto,
   AttendanceSheetQueryDto,
   SaveAttendanceDayNoteDto,
   SaveOwnAttendanceDayDto,
@@ -34,6 +35,18 @@ export class AttendanceSelfController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.service.sheet(user.id, query.month, new Date());
+  }
+
+  /**
+   * The own entries of a range, as stored: the sheet shows a later day empty (filled up to today only), so the editor reads
+   * a planned day's other times from here instead of having them typed again.
+   */
+  @Get("days")
+  days(
+    @Query() query: AttendanceDayRangeQueryDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.days(user.id, query.from, query.to);
   }
 
   @Put("days/:date")
