@@ -163,7 +163,7 @@ export function WebshopGiftCardsPage() {
 
       {issued ? (
         <PilotCard
-          className="space-y-3 border-pilot-blue-200 bg-pilot-blue-50 p-5"
+          className="space-y-3 border-pilot-blue-100 bg-pilot-blue-50 p-5"
           data-testid="issued-code"
         >
           <h2 className="text-base font-semibold text-pilot-grey-900">
