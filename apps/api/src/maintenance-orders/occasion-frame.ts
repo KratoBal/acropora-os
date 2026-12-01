@@ -1,10 +1,14 @@
 /**
  * AZ ÉVES ALKALOMKERET MÉRCÉJE, ADATBÁZIS NÉLKÜL (a `reserveOccasions` ezt hívja a zár alatt, a számokat az
  * adatbázis adja). A felhasználás ÖSSZEADÓ (acrobot döntése, 2026-11-14 01:42): a megrendelőlapok alkalmai plusz a
- * megrendelőlap NÉLKÜLI munkalapok alkalmai nem lehetnek több, mint a szerződéses tétel évi alkalomszáma. A
- * megrendelőlapból aláíráskor létrejövő EGY munkalap az egész megrendelőlap alkalmát fedi, és nem foglal külön
- * (a `ServiceJobContractItem` sorai csak a megrendelőlap nélküli lapoknak vannak); a szerződésből közvetlenül
- * indított munkalap új alkalom, és önmagát foglalja.
+ * megrendelőlap NÉLKÜLI munkalapok alkalmai nem lehetnek több, mint a szerződéses tétel évi alkalomszáma.
+ *
+ * A FOGLALÁS ÉS A MUNKALAPOK SZÁMA KÜLÖN KÉRDÉS: a megrendelőlapból aláíráskor és a szerződésből közvetlenül nyitott
+ * karbantartási lapon is tételenként ANNYI munkalap nyílik, ahány alkalmat a tétel visz (`createJobFromContractItems`,
+ * #2743, kártya c873bf3a; az első változat a megrendelőlap alkalmát EGY munkalapba vonta össze, és ez a mondat azt
+ * állította). A megrendelőlap alkalmát maga a megrendelőlap foglalja (`MaintenanceOrderItem.occasions`), a belőle nyíló
+ * munkalapok nem foglalnak külön (a `ServiceJobContractItem` sorai csak a megrendelőlap nélküli lapoknak vannak); a
+ * szerződésből közvetlenül indított lap új alkalom, és önmagát foglalja.
  */
 export type OccasionUse = { orders: number; jobs: number };
 
