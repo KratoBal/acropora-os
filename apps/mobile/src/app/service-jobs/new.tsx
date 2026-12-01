@@ -4,7 +4,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
+import { Redirect, Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useMemo, useState } from "react";
 import {
   ActivityIndicator,
@@ -52,6 +52,13 @@ import {
   type WorksheetSelectablePartner,
 } from "@/lib/api/worksheets";
 import { ujJegyTorzse } from "@/lib/service-jobs/uj-jegy-torzs";
+import { jobWords } from "@/lib/service-jobs/job-words";
+import {
+  KARBANTARTAS_FAJTA_NEVEK,
+  fajtaKinalat,
+  karbantartasCime,
+  type KarbantartasFajta,
+} from "@/lib/service-jobs/karbantartas-inditas";
 
 /**
  * ÚJ HIBAJEGY A GÉPNÉL.
@@ -75,10 +82,21 @@ import { ujJegyTorzse } from "@/lib/service-jobs/uj-jegy-torzs";
  * hogy ott a partnert, a helyszínt és az eszközöket a SEMMIBŐL kell választani.
  */
 export default function NewServiceJobScreen() {
-  const params = useLocalSearchParams<{ assetId: string | string[] }>();
+  const params = useLocalSearchParams<{
+    assetId: string | string[];
+    kind: string | string[];
+  }>();
   const assetId = Array.isArray(params.assetId)
     ? params.assetId[0]
     : params.assetId;
+  /*
+    KARBANTARTÁSI LAP, HA AZ ESZKÖZ LAPJÁNAK "Karbantartás indítása" GOMBJA NYITOTTA (kártya 9b2232d4, Balázs 2026-12-01 07:30 UTC).
+    Ugyanaz a gép előli út (a partnert és a helyszínt a szerver vezeti le, térerő nélkül a sorba megy), csak a lap fajtája más, és a
+    karbantartás fajtáját is meg kell mondani. Gép nélkül nem nyílik így: a gomb csak az eszköz lapján áll.
+  */
+  const kindParam = Array.isArray(params.kind) ? params.kind[0] : params.kind;
+  const karbantartas = kindParam === "MAINTENANCE" && Boolean(assetId);
+  const words = jobWords(karbantartas ? "MAINTENANCE" : "REPAIR");
   const router = useRouter();
   const queryClient = useQueryClient();
   const { status, user } = useAuth();
@@ -131,6 +149,24 @@ export default function NewServiceJobScreen() {
 
   const asset =
     query.data ?? cached.data?.detail ?? cached.data?.summary ?? null;
+
+  /*
+    A KARBANTARTÁS FAJTÁJA AZ ESZKÖZ GYAKORISÁGAIBÓL: egy bekapcsolt fajta előre kijelölve, kettőnél a legsürgősebb, egyiknél sem semmi.
+    Csak a teljes adatlap hordozza a gyakoriságokat; a mentett listasorból mindkét fajta választható, javaslat nélkül. A szerelő
+    választása felülírja a javaslatot, és a cím addig követi a fajtát, amíg kézzel bele nem írt.
+  */
+  const reszletes = query.data ?? cached.data?.detail ?? null;
+  const kinalat = useMemo(
+    () => (karbantartas ? fajtaKinalat(reszletes ?? {}, new Date()) : null),
+    [karbantartas, reszletes],
+  );
+  const [valasztottFajta, setValasztottFajta] =
+    useState<KarbantartasFajta | null>(null);
+  const fajta = valasztottFajta ?? kinalat?.javasolt ?? null;
+  const [cimKezzel, setCimKezzel] = useState(false);
+  const automatikusCim =
+    karbantartas && asset && fajta ? karbantartasCime(fajta, asset.name) : null;
+  const cim = !cimKezzel && automatikusCim ? automatikusCim : title;
 
   /**
    * A PARTNER ES A HELYSZIN CSAK GEP NELKUL KERDES.
@@ -200,7 +236,7 @@ export default function NewServiceJobScreen() {
        * kulcsba a FELHASZNALOT is beveszi -- lasd a modul fejlecet.
        */
       const torzs = ujJegyTorzse({
-        cim: title,
+        cim,
         leiras: description,
         originAssetId: assetId ?? null,
         customerId: partner?.customerId ?? null,
@@ -208,6 +244,7 @@ export default function NewServiceJobScreen() {
         assetIds: valasztottEszkozok.map((item) => item.id),
         userId: user?.id ?? "ismeretlen",
         openedAt,
+        ...(karbantartas ? { karbantartas: { fajta } } : {}),
       });
       if (!torzs.ok) throw new Error(torzs.hiba);
       const { operationId, payload } = torzs;
@@ -232,12 +269,11 @@ export default function NewServiceJobScreen() {
             ? {
                 type: "queued",
                 operationId: result.operationId,
-                message:
-                  "Nincs kapcsolat, ezért a hibajegy a feltöltésre várók közé került. Amint van térerő, magától felmegy.",
+                message: `Nincs kapcsolat, ezért a ${words.noun} a feltöltésre várók közé került. Amint van térerő, magától felmegy.`,
               }
             : {
                 type: "queue-failed",
-                message: `A hibajegyet nem sikerült elmenteni a készülékre: ${result.error}`,
+                message: `A ${karbantartas ? "karbantartási lapot" : "hibajegyet"} nem sikerült elmenteni a készülékre: ${result.error}`,
               },
       });
       /**
@@ -273,6 +309,8 @@ export default function NewServiceJobScreen() {
       if (outcome.type === "queued") {
         setSorbanAlloJegy(outcome.operationId);
         setTitle("");
+        // a sorba tett lap után üres űrlap marad: egy visszatöltött cím egy második gombnyomással egy második lapot nyitna
+        setCimKezzel(true);
         setDescription("");
         kepeketTorol();
       }
@@ -281,7 +319,7 @@ export default function NewServiceJobScreen() {
       setNotice(
         error instanceof Error
           ? error.message
-          : "A hibajegy nyitása nem sikerült.",
+          : `A ${words.noun} nyitása nem sikerült.`,
       ),
   });
 
@@ -318,8 +356,8 @@ export default function NewServiceJobScreen() {
           maradjunk: true,
           message:
             cause instanceof Error
-              ? `A hibajegy felment, a fénykép viszont nem: ${cause.message}. A képek megmaradtak, próbáld újra.`
-              : "A hibajegy felment, a fénykép viszont nem. A képek megmaradtak, próbáld újra.",
+              ? `A ${words.noun} felment, a fénykép viszont nem: ${cause.message}. A képek megmaradtak, próbáld újra.`
+              : `A ${words.noun} felment, a fénykép viszont nem. A képek megmaradtak, próbáld újra.`,
         };
       }
     }
@@ -393,6 +431,10 @@ export default function NewServiceJobScreen() {
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["bottom", "left", "right"]}>
+      {/* a fejléc a lap fajtáját követi: a navigátorban az "Új hibajegy" az alapértelmezés */}
+      {karbantartas ? (
+        <Stack.Screen options={{ title: "Új karbantartási lap" }} />
+      ) : null}
       <ScrollView contentContainerStyle={styles.page}>
         {asset && hova ? (
           <>
@@ -719,14 +761,62 @@ export default function NewServiceJobScreen() {
           </View>
         )}
 
+        {kinalat ? (
+          <View style={styles.block}>
+            <Text style={styles.sectionTitle}>A karbantartás fajtája</Text>
+            {kinalat.valaszthato.length === 1
+              ? kinalat.valaszthato.map((elem) => (
+                  <Text key={elem} style={styles.rowText}>
+                    {KARBANTARTAS_FAJTA_NEVEK[elem]}
+                  </Text>
+                ))
+              : kinalat.valaszthato.map((elem) => (
+                  <Pressable
+                    key={elem}
+                    accessibilityRole="radio"
+                    accessibilityState={{
+                      selected: fajta === elem,
+                      disabled: save.isPending,
+                    }}
+                    disabled={save.isPending}
+                    onPress={() => setValasztottFajta(elem)}
+                    style={({ pressed }) => [
+                      styles.pickerRow,
+                      pressed && styles.pressed,
+                    ]}
+                    testID={`karbantartas-fajta-${elem}`}
+                  >
+                    <Text style={styles.rowText}>
+                      {fajta === elem ? "\u2713 " : ""}
+                      {KARBANTARTAS_FAJTA_NEVEK[elem]}
+                    </Text>
+                  </Pressable>
+                ))}
+            {kinalat.javasolt === null ? (
+              <Text style={styles.meta}>
+                {reszletes
+                  ? "Ezen az eszközön nincs bekapcsolva karbantartási gyakoriság: válaszd ki a fajtát."
+                  : "Az eszköz gyakoriságai térerő nélkül nem látszanak: válaszd ki a fajtát."}
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
+
         <View style={styles.block}>
-          <Text style={styles.sectionTitle}>Mi a hiba</Text>
+          <Text style={styles.sectionTitle}>
+            {karbantartas ? "Mi a feladat" : "Mi a hiba"}
+          </Text>
           <TextInput
-            accessibilityLabel="Mi a hiba"
-            value={title}
-            onChangeText={setTitle}
+            accessibilityLabel={karbantartas ? "Mi a feladat" : "Mi a hiba"}
+            value={cim}
+            onChangeText={(szoveg) => {
+              setCimKezzel(true);
+              setTitle(szoveg);
+            }}
             style={styles.input}
-            placeholder="pl. Zúg a szivattyú"
+            placeholder={
+              karbantartas ? "pl. Szűrőcsere" : "pl. Zúg a szivattyú"
+            }
             placeholderTextColor={tokens.textMuted}
             editable={!save.isPending}
           />
@@ -772,7 +862,9 @@ export default function NewServiceJobScreen() {
           </Pressable>
           {photos.length > 0 ? (
             <View style={styles.photoRow}>
-              <Text style={styles.meta}>{photos.length} fénykép a jegyhez</Text>
+              <Text style={styles.meta}>
+                {photos.length} fénykép a {karbantartas ? words.to : "jegyhez"}
+              </Text>
               <Pressable accessibilityRole="button" onPress={kepeketTorol}>
                 <Text style={styles.clear}>Mind eldobása</Text>
               </Pressable>
@@ -807,7 +899,7 @@ export default function NewServiceJobScreen() {
         {sorbanAlloJegy && user && belsosIrasEngedett(user) ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Munkalap nyitása ehhez a jegyhez"
+            accessibilityLabel={`Munkalap nyitása ehhez a ${karbantartas ? words.to : "jegyhez"}`}
             onPress={() =>
               router.push({
                 pathname: "/worksheets/new",
@@ -817,22 +909,32 @@ export default function NewServiceJobScreen() {
             style={styles.secondary}
           >
             <Text style={styles.secondaryText}>
-              Munkalap nyitása ehhez a jegyhez
+              Munkalap nyitása ehhez a {karbantartas ? words.to : "jegyhez"}
             </Text>
           </Pressable>
         ) : sorbanAlloJegy ? (
           <Text style={styles.hint}>
-            A munkalapot a szerviz készíti ehhez a hibajegyhez.
+            A munkalapot a szerviz készíti ehhez a {words.to}.
           </Text>
         ) : null}
 
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Hibajegy nyitása"
+          accessibilityLabel={
+            karbantartas ? "Karbantartási lap nyitása" : "Hibajegy nyitása"
+          }
           accessibilityState={{ disabled: save.isPending }}
           disabled={save.isPending}
           onPress={() => {
-            const baj = newServiceJobProblem({ title, description });
+            const baj =
+              newServiceJobProblem({
+                title: cim,
+                description,
+                maintenance: karbantartas,
+              }) ??
+              (karbantartas && !fajta
+                ? "Válaszd ki a karbantartás fajtáját."
+                : null);
             if (baj) {
               setNotice(baj);
               return;
@@ -843,7 +945,11 @@ export default function NewServiceJobScreen() {
           style={styles.action}
         >
           <Text style={styles.actionText}>
-            {save.isPending ? "Mentés..." : "Hibajegy nyitása"}
+            {save.isPending
+              ? "Mentés..."
+              : karbantartas
+                ? "Karbantartási lap nyitása"
+                : "Hibajegy nyitása"}
           </Text>
         </Pressable>
       </ScrollView>
