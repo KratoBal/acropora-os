@@ -23,6 +23,7 @@
     "external-invoice-pdf:fill": "tsc -p tsconfig.json && node --env-file=../../.env dist/billing/external-invoice-pdf.cli.js",
     "external-invoice-mail-pdf:fill": "tsc -p tsconfig.json && node --env-file=../../.env dist/billing/external-invoice-mail-pdf.cli.js",
     "store:reconcile": "tsc -p tsconfig.json && node --env-file=../../.env dist/service-assets/document-store/store-reconciliation.cli.js",
+    "webshop:pairing-compare": "tsc -p tsconfig.json && node --env-file=../../.env dist/orders/webshop-orders/webshop-transfer-pairing-compare.cli.js",
     "medusa:categories": "tsc -p tsconfig.json && node --env-file=../../.env dist/integrations/medusa/medusa-category.cli.js",
     "medusa:store-categories": "tsc -p tsconfig.json && node --env-file=../../.env dist/integrations/medusa/medusa-store-category.cli.js",
     "medusa:redirects": "tsc -p tsconfig.json && node --env-file=../../.env dist/integrations/medusa/medusa-redirect.cli.js",
