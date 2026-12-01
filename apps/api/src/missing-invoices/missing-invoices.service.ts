@@ -1074,16 +1074,22 @@ export class MissingInvoicesService {
   }
 
   /**
-   * A HIÁNYLISTA (brief 13. pont): a hónap Hiányzik fülének minden tétele,
-   * lapozás nélkül. A számla száma a párosítotté (a hibás számláé is, például a
+   * A HIÁNYLISTA (brief 13. pont): a hónap Hiányzik fülének minden tétele
+   * (a PDF hiányzik állapotúak is), lapozás nélkül. A számla száma a párosítotté (a hibás számláé is, például a
    * díjbekérőé), ha nincs ilyen, a jelölteké.
    */
   async missingXlsx(
     month: string,
   ): Promise<{ fileName: string; content: Buffer }> {
     const computed = await this.compute();
-    const rows = computed.items
-      .filter((item) => item.month === month && MISSING_STATES.has(item.state))
+    // a hiánylista a Hiányzik fül minden tétele, a PDF hiányzik állapotúak is (Balázs, 2026-12-01; acrobot 64105): a könyvelő ezt a listát kapja, és ugyanaz a mérés adja,
+    // mint a lap állapotát és a sárga sávot
+    const items = withPdfMissingState(
+      computed.items.filter((item) => item.month === month),
+      await this.pdfLackingItemIds(month, computed),
+    );
+    const rows = items
+      .filter((item) => MISSING_STATES.has(item.state))
       .map((item) => {
         const outcome = computed.outcomes.get(item.id);
         const documents = outcome?.documents.length
