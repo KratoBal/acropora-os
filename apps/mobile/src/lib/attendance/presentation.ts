@@ -2,9 +2,9 @@
  * THE EMPLOYEE'S OWN ATTENDANCE SHEET ON THE PHONE (os-jelenleti-iv, S3b): the shapes and the rules the screen needs.
  *
  * COPIES, NOT IMPORTS: the Expo app does not pull the pnpm workspace packages (docs/MOBILE-DEVELOPMENT.md). The field names
- * copy the server's (`packages/types/src/attendance-sheet.ts`), and `canMarkOwnDay` copies the web's use of
- * `attendanceSelfMarkProblem` (`packages/types/src/attendance.ts`). The server checks the same rule again, under its lock,
- * so a copy that drifts shows a button the server then refuses with its own sentence; it cannot write past the rule.
+ * copy the server's (`packages/types/src/attendance-sheet.ts`), and the own-day rules copy `attendanceOwnDayProblem` and
+ * `attendanceNoteProblem` (`packages/types/src/attendance.ts`). The server checks the same rules again, under its lock, so
+ * a copy that drifts shows a button the server then refuses with its own sentence; it cannot write past the rule.
  */
 export type AttendanceSheetRowKind =
   | "WORK"
@@ -30,6 +30,10 @@ export interface AttendanceSheetRow {
   future: boolean;
   /** The entry was set by the employee themselves (S3); only such a day is theirs to change. */
   ownEntry?: boolean;
+  /** The day's own note ("Biodom ügyelet"; t-20261201-jelenleti-sajat-nap); absent from an older server. */
+  note?: string | null;
+  /** The note was written by the employee themselves; only such a note is theirs to change (barracuda on #3097). */
+  ownNote?: boolean;
 }
 
 export interface AttendanceSheet {
@@ -41,8 +45,6 @@ export interface AttendanceSheet {
   leaveDays: number;
   swapsDecree: string | null;
 }
-
-export type OwnMark = "LEAVE" | "DAY_OFF";
 
 /** What a day entry may say; the server's `ATTENDANCE_DAY_KINDS` (`packages/types/src/attendance.ts`). */
 export type AttendanceDayKind = "WORKED" | "SICK" | "LEAVE" | "DAY_OFF";
@@ -148,10 +150,14 @@ const PLANNED: Partial<Record<AttendanceSheetRowKind, string>> = {
 };
 
 /**
- * The note of a row, as on the web's own sheet: a later day is empty, except the employee's own advance mark, shown as
- * planned (this screen is where it is entered).
+ * The note of a row, as on the web's sheets: the day in words (a later day only its planned mark, these screens are where
+ * it is entered), then the day's own note, "Eltérő munkaidő · Biodom ügyelet".
  */
 export function rowNote(row: AttendanceSheetRow): string {
+  return [kindNote(row), row.note].filter(Boolean).join(" · ");
+}
+
+function kindNote(row: AttendanceSheetRow): string {
   if (row.future) {
     const planned = row.source === "ENTRY" ? PLANNED[row.kind] : undefined;
     return planned ? `Tervezett: ${planned}` : "";
@@ -176,23 +182,46 @@ export function rowNote(row: AttendanceSheetRow): string {
   }
 }
 
-/** The employee's own mark on a row, or null (no entry, or the admin's other mark). */
-export const ownMark = (row: AttendanceSheetRow): OwnMark | null =>
-  row.source === "ENTRY" && (row.kind === "LEAVE" || row.kind === "DAY_OFF")
-    ? row.kind
-    : null;
-
 /**
- * May the employee mark this day: from tomorrow on, and not a day the admin marked otherwise (sick, other times). The
- * same rule as the web's `attendanceSelfMarkProblem`.
- */
-export const canMarkOwnDay = (
-  row: AttendanceSheetRow,
-  today: string,
-): boolean =>
-  row.date > today &&
-  // an admin's booked leave is not the employee's to change (barracuda on #2516; the server refuses it too)
-  (row.source !== "ENTRY" || (ownMark(row) !== null && row.ownEntry === true));
+ * THE EMPLOYEE'S OWN DAYS (t-20261201-jelenleti-sajat-nap; Balázs 2026-12-01 05:58-06:00 UTC): every day of a month not yet
+ * printed for signature is offered, back to the past and ahead. A day an admin marked keeps its mark (`ownMarkLocked`), its
+ * note is still the employee's; a sick day is not offered ahead. The server's `attendanceOwnDayProblem` decides again.
+ *
+ * The admin's entry on the employee's own day: shown, not offered to change (barracuda on #2516). */
+export const ownMarkLocked = (row: AttendanceSheetRow): boolean =>
+  row.source === "ENTRY" && row.ownEntry !== true;
+
+/** An admin's note on the employee's own day: shown, not offered to change (barracuda on #3097). */
+export const ownNoteLocked = (row: AttendanceSheetRow): boolean =>
+  !!row.note && row.ownNote !== true;
+
+/** The server's `ATTENDANCE_NOTE_TAKEN`. */
+export const NOTE_TAKEN =
+  "Ezt a megjegyzést az adminisztrátor írta; módosítani ő tud.";
+
+/** The server's `ATTENDANCE_OWN_MONTH_CLOSED`. */
+export const OWN_MONTH_CLOSED =
+  "Ez a hónap már aláírásra került; módosítani az adminisztrátor tud.";
+
+/** The marks the employee may choose on a day: no sick day ahead (it is not known yet). */
+export const ownDayChoices = (date: string, today: string): DayChoice[] =>
+  DAY_CHOICES.map((choice) => choice.value).filter(
+    (value) => value !== "SICK" || date <= today,
+  );
+
+/** The server's `ATTENDANCE_NOTE_MAX_LENGTH`. */
+export const NOTE_MAX_LENGTH = 120;
+
+/** Why a note is refused; null when it is fine. A copy of the server's `attendanceNoteProblem`, with its sentences. */
+export function attendanceNoteProblem(note: string): string | null {
+  const text = note.trim();
+  if (!text) return "A megjegyzés üres.";
+  if (text.length > NOTE_MAX_LENGTH)
+    return `A megjegyzés legfeljebb ${NOTE_MAX_LENGTH} karakter lehet.`;
+  if (/[\u0000-\u001f\u007f]/.test(text))
+    return "A megjegyzés egy sor legyen, sortörés nélkül.";
+  return null;
+}
 
 /**
  * KEEPING ANYONE'S SHEET (t-20261130-jelenleti-iv-mobil): the right the web's Beállítások > Jelenléti ív opens with. Only
@@ -297,6 +326,10 @@ const budapestMinute = new Intl.DateTimeFormat("hu-HU", {
 /** An instant as the office reads it: Budapest time. */
 export const formatBudapestDateTime = (iso: string): string =>
   budapestMinute.format(new Date(iso));
+
+/** The query key of the employee's own month: the own sheet and its day screen share it, the day screen invalidates it. */
+export const myAttendanceKey = (month: string) =>
+  ["my-attendance", month] as const;
 
 /** The query key of one employee's month: the sheet screen and the day editor share it, the editor invalidates it. */
 export const attendanceSheetKey = (userId: string, month: string) =>
