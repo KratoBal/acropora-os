@@ -31,6 +31,8 @@ const api = vi.hoisted(() => ({
   days: vi.fn(),
   printForSignature: vi.fn(),
   signedSheetPdf: vi.fn(),
+  saveDayNote: vi.fn(),
+  deleteDayNote: vi.fn(),
 }));
 const auth = vi.hoisted(() => ({ session: null as Session | null }));
 
@@ -144,6 +146,46 @@ describe("AttendanceSheetPage", () => {
       );
     api.saveDay.mockReset().mockResolvedValue({});
     api.deleteDay.mockReset().mockResolvedValue(undefined);
+    api.saveDayNote.mockReset().mockResolvedValue({});
+    api.deleteDayNote.mockReset().mockResolvedValue(undefined);
+  });
+
+  it("writes a day's note with the mark, and shows it after the kind (t-20261201-jelenleti-sajat-nap)", async () => {
+    api.sheet.mockImplementation(
+      async (_t: string, _u: string, month: string) => ({
+        userId: "u-1",
+        ...attendanceSheet({
+          month,
+          schedules: [schedule],
+          entries: [entry("2026-11-13", "SICK")],
+          notes: [{ date: "2026-11-13", note: "orvosi igazolás" }],
+          now: LATER,
+        }),
+        signedCopy: null,
+      }),
+    );
+    const table = await openSheet();
+    const row = within(table)
+      .getByText(/2026\. 11\. 13\./)
+      .closest("tr")!;
+    expect(within(row).getByText("Betegség · orvosi igazolás")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("2026. 11. 16. módosítása"));
+    fireEvent.click(screen.getByLabelText("Szabadnap"));
+    fireEvent.change(screen.getByLabelText("Megjegyzés"), {
+      target: { value: "Biodom ügyelet" },
+    });
+    fireEvent.click(screen.getByText("Mentés"));
+    await waitFor(() =>
+      expect(api.saveDayNote).toHaveBeenCalledWith(
+        "token-1",
+        "u-1",
+        "2026-11-16",
+        "Biodom ügyelet",
+      ),
+    );
+    expect(api.saveDay).toHaveBeenCalledWith("token-1", "u-1", "2026-11-16", {
+      kind: "DAY_OFF",
+    });
   });
 
   it("formats minutes as hours and minutes", () => {
