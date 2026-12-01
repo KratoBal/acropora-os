@@ -139,6 +139,8 @@ export interface ArticleDetail extends Omit<ArticleBodyInput, "productIds"> {
   publishedAt: string | null;
   revisions: ArticleRevisionSummary[];
   updatedAt: string;
+  /** Az ellenőrizetlen kutatási vázlat, amiből a cikk indult (R3), vagy `null`. Csak a létrehozás írja; a régebbi szerver nem küldi. */
+  unverifiedResearchDraftId?: string | null;
 }
 
 /** A taxon the article can be linked to, from the knowledge base vocabulary. */

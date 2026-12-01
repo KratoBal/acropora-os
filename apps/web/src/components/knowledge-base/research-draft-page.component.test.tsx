@@ -46,6 +46,7 @@ const api = vi.hoisted(() => ({
   researchDraft: vi.fn(),
   startResearchDraft: vi.fn(),
   vocabulary: vi.fn(),
+  articleDraftFromResearchDraft: vi.fn(),
 }));
 vi.mock("@/lib/api/knowledge-base", () => ({ knowledgeBaseApi: api }));
 
@@ -243,6 +244,38 @@ describe("ResearchDraftPage", () => {
     expect(
       screen.queryByRole("region", { name: "Modell-szöveg külső forrásokból" }),
     ).toBeNull();
+    // no summary, no unverified draft into Tartalom (R3)
+    expect(
+      screen.queryByRole("button", {
+        name: "Ellenőrizetlen vázlat a Tartalomba",
+      }),
+    ).toBeNull();
+  });
+
+  /*
+    AZ ELLENŐRIZETLEN VÁZLAT A TARTALOMBA (kártya 77f91576, R3). MI PIROSÍT: ha a gomb nem a kész vázlaton áll; ha a hívás
+    nem ezt a vázlatot nevezi; ha a kész vázlat nem visz a szerkesztőbe; ha a jelölés figyelmeztetése elmarad.
+  */
+  it("a finished draft goes into Tartalom as an unverified article draft, and links to the editor", async () => {
+    api.articleDraftFromResearchDraft.mockResolvedValue({
+      contentId: "cnt-9",
+      title: "t",
+    });
+    render(<ResearchDraftPage />);
+    const button = await screen.findByRole("button", {
+      name: "Ellenőrizetlen vázlat a Tartalomba",
+    });
+    expect(screen.getByText(/nem vehető le/)).toBeInTheDocument();
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(api.articleDraftFromResearchDraft).toHaveBeenCalledWith(
+        expect.any(String),
+        detail().id,
+      ),
+    );
+    expect(
+      await screen.findByRole("link", { name: "Megnyitás a szerkesztőben" }),
+    ).toHaveAttribute("href", "/tartalom/cnt-9/cikk");
   });
 
   it("names a stale run's end as well", async () => {

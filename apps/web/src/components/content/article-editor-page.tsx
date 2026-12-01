@@ -481,6 +481,17 @@ export function ArticleEditorPage({ contentId }: { contentId: string }) {
         />
       </div>
 
+      {/*
+        ELLENŐRIZETLEN KUTATÁSI VÁZLATBÓL (kártya 77f91576, R3): a jelölés nem vehető le. A cikk tudáscikk, tehát a jóváhagyás
+        tiszta hivatkozás-jelentést kér; amíg az nincs meg, nem ütemezhető és nem publikálható.
+      */}
+      {article?.unverifiedResearchDraftId ? (
+        <Alert
+          variant="danger"
+          title="Ellenőrizetlen kutatási vázlatból"
+          description="A szöveg külső forrásokból írt modell-szöveg, és egyetlen mondata sem áll ellenőrzött állításon. Amíg minden mondata nem hivatkozik ellenőrzött állításra vagy jóváhagyott következtetésre (vagy indokkal nem szakmainak jelölöd), nem hagyható jóvá, nem ütemezhető és nem publikálható. A jelölés nem vehető le."
+        />
+      ) : null}
       {!editable ? (
         <Alert
           variant="info"

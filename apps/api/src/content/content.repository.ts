@@ -30,12 +30,24 @@ const contentListSelect = {
   sentAt: true,
   externalUrl: true,
   updatedAt: true,
+  // the unverified research mark (R3); the row carries a flag, not the article
+  article: { select: { unverifiedResearchDraftId: true } },
 } satisfies Prisma.ContentItemSelect;
+
+/** A lista sora: az ellenőrizetlen kutatási vázlat jelölése logikai jelzőként, a cikk-törzs nélkül (R3). */
+function listRow<
+  T extends { article: { unverifiedResearchDraftId: string | null } | null },
+>({ article, ...row }: T) {
+  return {
+    ...row,
+    unverifiedResearch: Boolean(article?.unverifiedResearchDraftId),
+  };
+}
 
 @Injectable()
 export class ContentRepository {
-  list(where: Prisma.ContentItemWhereInput) {
-    return prisma.contentItem.findMany({
+  async list(where: Prisma.ContentItemWhereInput) {
+    const rows = await prisma.contentItem.findMany({
       where,
       select: contentListSelect,
       // A TERVEZETT DÁTUM SZERINT, ÉS A DÁTUM NÉLKÜLIEK A VÉGÉN. A naptár
@@ -46,6 +58,7 @@ export class ContentRepository {
         { updatedAt: "desc" },
       ],
     });
+    return rows.map(listRow);
   }
 
   /** How many items wait for an approver, all channels: the count the approvers' home page shows. */
@@ -124,7 +137,7 @@ export class ContentRepository {
    * eddig is await-eltek.
    */
   async create(data: Prisma.ContentItemCreateInput) {
-    return prisma.contentItem.create({
+    const row = await prisma.contentItem.create({
       // A LÉTREHOZÁS A NAPLÓ ELSŐ SORA, ugyanabban az írásban (beágyazott create: egy tranzakció): nincs olyan tétel, aminek
       // a naplója nem a létrehozásával indul. `fromState` null: nincs honnan.
       data: {
@@ -139,6 +152,7 @@ export class ContentRepository {
       },
       select: contentListSelect,
     });
+    return listRow(row);
   }
 
   /**

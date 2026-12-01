@@ -90,6 +90,11 @@ export interface ContentListItem {
   externalUrl: string | null;
   updatedAt: string;
   /**
+   * ELLENŐRIZETLEN KUTATÁSI VÁZLATBÓL INDULT CIKK (kártya 77f91576, R3): a jelölés nem vehető le, és amíg minden mondata
+   * nem hivatkozik ellenőrzött állításra, nem hagyható jóvá. Opcionális: a régebbi szerver nem küldi.
+   */
+  unverifiedResearch?: boolean;
+  /**
    * MIT LEHET EBBŐL A SORBÓL LÉPNI. A szerver számolja, a felület megjeleníti.
    *
    * A MEZŐ KÖTELEZŐ, MERT A SZERVER MINDIG KÜLDI -- de ez a fordító ígérete,
