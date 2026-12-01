@@ -458,6 +458,36 @@ describe("Service draft review -- ticket mailbox drafts", () => {
     expect(unknownSenderReason(undefined)).toMatch(/A feladó nem ismert/);
   });
 
+  it("a sender verified only by its domain's aligned DKIM (no DMARC) is marked so on the draft; a DMARC pass is not", async () => {
+    const mail = (authVerdict: string) => ({
+      originalText: "A 3-as medence szűrője csöpög.",
+      subject: "Szűrő hiba",
+      mailbox: "ticket@acropora.hu",
+      fromAddress: "iroda@partner.hu",
+      droppedAttachments: 0,
+      authVerdict,
+    });
+    mock.list.mockResolvedValue(
+      ticketData({
+        intakeState: "AI_DRAFT",
+        mail: mail("DKIM_ALIGNED_NO_DMARC"),
+      }),
+    );
+    const { unmount } = render(<ServiceDraftsPage />);
+    expect(
+      await screen.findByText(
+        /a levelet a domain saját DKIM-aláírása igazolta/,
+      ),
+    ).toBeTruthy();
+    unmount();
+    mock.list.mockResolvedValue(
+      ticketData({ intakeState: "AI_DRAFT", mail: mail("DMARC_PASS") }),
+    );
+    render(<ServiceDraftsPage />);
+    await screen.findByText("Szűrő csöpög");
+    expect(screen.queryByText(/DKIM-aláírása igazolta/)).toBeNull();
+  });
+
   it("preselects the place the draft proposes (the sender's one assigned place)", async () => {
     mock.list.mockResolvedValue(
       ticketData({

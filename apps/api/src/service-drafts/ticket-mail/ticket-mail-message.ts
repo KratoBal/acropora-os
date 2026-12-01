@@ -43,8 +43,13 @@ export type AuthenticationReason =
   | "MALFORMED"
   | "FOREIGN_AUTHSERV"
   | "DMARC_NOT_PASS"
-  /** `dmarc=none`: the From domain publishes no DMARC policy, so nothing vouches for the From (card 1eefb610: many partner domains). Not a pass. */
+  /** `dmarc=none`: the From domain publishes no DMARC policy, and no aligned DKIM pass vouches for the From either (card 1eefb610). Not a pass. */
   | "DMARC_NONE"
+  /**
+   * VERIFIED WITHOUT DMARC (card 1eefb610, acrobot 64122, barracuda's five conditions in 64119): `dmarc=none`, and a `dkim=pass` in the
+   * same Gmail header signed for EXACTLY the From domain. Stored apart, so the list shows the mail came this way.
+   */
+  | "DKIM_ALIGNED_NO_DMARC"
   | "DMARC_AMBIGUOUS"
   | "FROM_DOMAIN_MISMATCH"
   | "NO_FROM";
@@ -136,14 +141,51 @@ function gmailHeaderVerdict(
 ): { verified: boolean; reason: AuthenticationReason } {
   const dmarc = parsed.results.filter((entry) => entry.method === "dmarc");
   if (dmarc.length > 1) return { verified: false, reason: "DMARC_AMBIGUOUS" };
-  // a domain without a DMARC policy is named apart from a failure (the list says why no draft was made); both are "not verified"
-  if (dmarc.length === 1 && dmarc[0]!.result.toLowerCase() === "none")
-    return { verified: false, reason: "DMARC_NONE" };
+  // a domain without a DMARC policy: only an exactly aligned DKIM pass in this same header can vouch for the From (never fail or a missing entry)
+  if (dmarc.length === 1 && dmarc[0]!.result === "none")
+    return dkimAlignedVerdict(parsed.results, domain);
   if (dmarc.length === 0 || dmarc[0]!.result !== "pass")
     return { verified: false, reason: "DMARC_NOT_PASS" };
   if (dmarc[0]!.props.get("header.from") !== domain)
     return { verified: false, reason: "FROM_DOMAIN_MISMATCH" };
   return { verified: true, reason: "DMARC_PASS" };
+}
+
+/**
+ * THE SIGNING DOMAIN A DKIM RESULT ENTRY NAMES, or null. `header.d` when Gmail writes it; else `header.i` ONLY in its bare `@domain` form
+ * (Gmail's usual form, measured on the ticket@ mailbox's own headers). An identity with a local part (`anna@x.hu`) is not taken: the
+ * signer chooses it, and it could name a subdomain of a parent `d=`. A quoted value was replaced by the parser and never matches.
+ */
+function dkimSigningDomain(props: Map<string, string>): string | null {
+  const d = props.get("header.d");
+  if (d !== undefined) return d;
+  const i = props.get("header.i");
+  return i !== undefined && /^@[^@]+$/.test(i) ? i.slice(1) : null;
+}
+
+/**
+ * THE `dmarc=none` BRANCH (card 1eefb610; barracuda 64119 a-d): verified ONLY if this header carries a `dkim=pass` whose signing domain is
+ * EXACTLY the From domain (no subdomain, no parent, no relaxed alignment), and no other DKIM result for that domain says anything but pass.
+ * SPF is never a witness here: at a shared sending provider an aligned SPF pass vouches for the provider, not for the sender.
+ */
+function dkimAlignedVerdict(
+  results: ReadonlyArray<{
+    method: string;
+    result: string;
+    props: Map<string, string>;
+  }>,
+  domain: string,
+): { verified: boolean; reason: AuthenticationReason } {
+  const forDomain = results.filter(
+    (entry) =>
+      entry.method === "dkim" && dkimSigningDomain(entry.props) === domain,
+  );
+  if (
+    forDomain.length === 0 ||
+    forDomain.some((entry) => entry.result !== "pass")
+  )
+    return { verified: false, reason: "DMARC_NONE" };
+  return { verified: true, reason: "DKIM_ALIGNED_NO_DMARC" };
 }
 
 /**
@@ -171,6 +213,8 @@ export function authenticationVerdict(
   if (results.length === 0) return { verified: false, reason: "NO_HEADER" };
   const domain = fromAddress.slice(fromAddress.lastIndexOf("@") + 1);
   let gmailHeaders = 0;
+  // the weakest verified way any Gmail header took: one header verified only by its aligned DKIM marks the whole mail so (the list shows it)
+  let withoutDmarc = false;
   for (const header of results) {
     const parsed = parseAuthenticationResults(header);
     if (!parsed) {
@@ -182,10 +226,14 @@ export function authenticationVerdict(
     gmailHeaders++;
     const verdict = gmailHeaderVerdict(parsed, domain);
     if (!verdict.verified) return verdict;
+    if (verdict.reason === "DKIM_ALIGNED_NO_DMARC") withoutDmarc = true;
   }
   if (gmailHeaders === 0)
     return { verified: false, reason: "FOREIGN_AUTHSERV" };
-  return { verified: true, reason: "DMARC_PASS" };
+  return {
+    verified: true,
+    reason: withoutDmarc ? "DKIM_ALIGNED_NO_DMARC" : "DMARC_PASS",
+  };
 }
 
 export type SkipReason =

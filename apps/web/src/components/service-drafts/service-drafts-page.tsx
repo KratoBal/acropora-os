@@ -252,6 +252,13 @@ function DraftCard({
             {intakeBadge.label}
           </PilotBadge>
         )}
+        {/* DMARC NÉLKÜL, IGAZÍTOTT DKIM-MEL ELFOGADOTT FELADÓ (kártya 1eefb610, barracuda 64119 e): a listán látszik, hogy ezen az úton jött */}
+        {isTicket && item.mail.authVerdict === "DKIM_ALIGNED_NO_DMARC" && (
+          <p className="text-xs text-pilot-grey-500">
+            A feladó domainje nem hitelesít (nincs DMARC-szabálya); a levelet a
+            domain saját DKIM-aláírása igazolta.
+          </p>
+        )}
         {item.intakeState === "UNKNOWN_SENDER" && item.status === "PENDING" && (
           <p className="text-xs text-pilot-grey-500">
             {unknownSenderReason(item.mail.authVerdict)}
