@@ -172,6 +172,14 @@ export interface AssetDetail extends AssetListItem {
   warrantyExpiresAt?: string;
   serviceIntervalDays?: number;
   lastServicedAt?: string;
+  /**
+   * A KARBANTARTÁS GYAKORISÁGA FAJTÁNKÉNT, HÓNAPBAN (kártya c8f4ec0c), a közös `AssetDetail` mezői. A mező hiánya = a fajta nincs
+   * bekapcsolva. A "Karbantartás indítása" ebből választja a fajtát (`karbantartas-inditas.ts`, kártya 9b2232d4).
+   */
+  preventiveIntervalMonths?: number;
+  generalIntervalMonths?: number;
+  preventiveLastDoneAt?: string;
+  generalLastDoneAt?: string;
   notes?: string;
   product?: { variantId: string; sku: string; name: string };
   ancestors: AssetHierarchyItem[];
