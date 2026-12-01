@@ -43,6 +43,8 @@ import {
   ResearchDraftController,
   ResearchDraftService,
 } from "./research-drafts/research-draft.controller.js";
+import { ConclusionArticleDraftController } from "./articles/conclusion-article-draft.controller.js";
+import { ConclusionArticleDraftService } from "./articles/conclusion-article-draft.service.js";
 import { ResearchQuestionController } from "./research-questions/research-question.controller.js";
 import { ResearchQuestionService } from "./research-questions/research-question.service.js";
 import { SourceScreeningController } from "./sources/source-screening.controller.js";
@@ -66,6 +68,7 @@ import {
     ArticleCitationController,
     KnowledgeAnswerController,
     ResearchDraftController,
+    ConclusionArticleDraftController,
     ResearchQuestionController,
     KnowledgeReferenceController,
     GoldSetController,
@@ -83,6 +86,7 @@ import {
     ArticleCitationService,
     KnowledgeAnswerService,
     ResearchDraftService,
+    ConclusionArticleDraftService,
     ResearchQuestionService,
     KnowledgeReferenceService,
     GoldSetService,
