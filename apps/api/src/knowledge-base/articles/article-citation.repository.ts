@@ -1,4 +1,5 @@
 import { Prisma, prisma } from "@acropora/database";
+import { hasArticleBody } from "@acropora/types";
 import {
   citationReport,
   splitSentences,
@@ -80,7 +81,7 @@ async function loadArticle(tx: Tx | typeof prisma, contentId: string) {
     },
   });
   if (!item) throw new ArticleCitationNotFound("A tartalom nem található.");
-  if (item.channel !== "ARTICLE" || !item.article)
+  if (!hasArticleBody(item.channel) || !item.article)
     throw new ArticleCitationConflict(
       "Ez a tartalom nem cikk, vagy még nincs törzse.",
     );

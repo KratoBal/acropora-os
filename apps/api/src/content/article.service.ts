@@ -8,6 +8,7 @@ import {
 import { isAllowedFullImageSrc, sanitizeRichHtml } from "@acropora/rich-text";
 import {
   ARTICLE_LIMITS,
+  hasArticleBody,
   parseArticleBodyInput,
   type ArticleDetail,
   type ArticleEditorData,
@@ -90,7 +91,13 @@ export class ArticleService {
     body: unknown,
     userId: string,
   ): Promise<{ article: ArticleDetail | null }> {
-    const parsed = parseArticleBodyInput(body);
+    // the body's rules follow the item's channel: a video script shows nowhere (R4)
+    const channel = await this.articles.channelOf(contentId);
+    if (channel === null)
+      throw new NotFoundException("A tartalom nem található.");
+    if (!hasArticleBody(channel))
+      throw new ConflictException("Ez a tartalom nem cikk.");
+    const parsed = parseArticleBodyInput(body, channel);
     if (!parsed.ok) throw new BadRequestException(parsed.message);
     const hosts = richTextImageHosts(this.environment);
     for (const [field, url] of [
@@ -134,6 +141,10 @@ export class ArticleService {
     if (outcome === "not-editable")
       throw new ConflictException(
         "A cikk jóváhagyásra vár vagy már jóvá van hagyva: a szöveg csak javításra visszaküldve módosítható.",
+      );
+    if (outcome === "channel-not-allowed")
+      throw new BadRequestException(
+        "channels: a videó-forgatókönyvnek nincs megjelenési helye, a webshop blogra és a ReefClubba nem kerül ki.",
       );
     if (outcome === "slug-taken")
       throw new ConflictException("Ez a webcím (slug) már egy másik cikké.");

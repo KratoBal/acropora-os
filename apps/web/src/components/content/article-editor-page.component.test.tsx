@@ -319,6 +319,28 @@ describe("ArticleEditorPage", () => {
     expect(preview.querySelector('img[src*="cdn.unas.hu"]')).toBeNull();
   });
 
+  /*
+    THE VIDEO SCRIPT (card 77f91576, R4): the article's editor, but no place to show. What turns this red: the webshop blog
+    or ReefClub offered on a script, or a new script saved with the blog channel the server refuses.
+  */
+  it("edits a video script with no place to show, and saves it with no channel", async () => {
+    api.detail.mockResolvedValue(contentDetail({ channel: "VIDEO_SCRIPT" }));
+    api.article.mockResolvedValue(editorData({ article: null }));
+    await loaded();
+    expect(screen.queryByRole("checkbox", { name: "Webshop blog" })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: "ReefClub" })).toBeNull();
+    expect(screen.getByText(/sehol nem jelenik meg/)).toBeInTheDocument();
+    expect(screen.getByText(/Jelenetenként egy alcím/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("URL-rész"), {
+      target: { value: "foszfat-video" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Mentés" }));
+    await waitFor(() => expect(api.saveArticle).toHaveBeenCalledTimes(1));
+    expect(api.saveArticle.mock.calls[0]?.[2]).toEqual(
+      expect.objectContaining({ slug: "foszfat-video", channels: [] }),
+    );
+  });
+
   it("refuses an item that is not an article", async () => {
     api.detail.mockResolvedValue(contentDetail({ channel: "FACEBOOK_POST" }));
     render(<ArticleEditorPage contentId="c1" />);

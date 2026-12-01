@@ -1,12 +1,14 @@
 import { createHash } from "node:crypto";
 import { Injectable } from "@nestjs/common";
 import { prisma, type Prisma } from "@acropora/database";
-import type {
-  ArticleBodyInput,
-  ArticleDetail,
-  ArticleDiffSide,
-  ArticleRevisionSummary,
-  ArticleTaxonOption,
+import {
+  hasArticleBody,
+  publishableChannels,
+  type ArticleBodyInput,
+  type ArticleDetail,
+  type ArticleDiffSide,
+  type ArticleRevisionSummary,
+  type ArticleTaxonOption,
 } from "@acropora/types";
 
 import {
@@ -105,7 +107,7 @@ export async function applyArticleStep(
     where: { id: input.contentId },
     select: { channel: true, title: true },
   });
-  if (!item || item.channel !== "ARTICLE") return;
+  if (!item || !hasArticleBody(item.channel)) return;
   const body = await tx.articleBody.findUnique({
     where: { contentId: input.contentId },
   });
@@ -153,6 +155,12 @@ export async function applyArticleStep(
   }
 
   if (input.to === "SENT") {
+    // A VIDEO SCRIPT SHOWS NOWHERE (R4): its path ends at the approval (`allowedMoves`), and this holds for any caller that
+    // reaches the step without that check.
+    if (item.channel !== "ARTICLE")
+      throw new ArticleStepError(
+        "A videó-forgatókönyv nem publikálható: sehol nem jelenik meg, az útja a jóváhagyással véget ér.",
+      );
     if (!body?.approvedRevisionId)
       throw new ArticleStepError(
         "A cikknek nincs jóváhagyott változata, ezért nem publikálható.",
@@ -191,7 +199,12 @@ export async function applyArticleStep(
 }
 
 export type ArticleSaveOutcome =
-  "ok" | "missing" | "not-article" | "not-editable" | "slug-taken";
+  | "ok"
+  | "missing"
+  | "not-article"
+  | "not-editable"
+  | "slug-taken"
+  | "channel-not-allowed";
 
 @Injectable()
 export class ArticleRepository {
@@ -284,6 +297,15 @@ export class ArticleRepository {
     };
   }
 
+  /** The item's channel, or `null` when there is no such item: the body's rules depend on it (R4). */
+  async channelOf(contentId: string): Promise<string | null> {
+    const item = await prisma.contentItem.findUnique({
+      where: { id: contentId },
+      select: { channel: true },
+    });
+    return item?.channel ?? null;
+  }
+
   /** Whether this item is an article whose body may change now. */
   async editable(contentId: string): Promise<boolean> {
     const item = await prisma.contentItem.findUnique({
@@ -291,7 +313,8 @@ export class ArticleRepository {
       select: { channel: true, state: true },
     });
     return (
-      item?.channel === "ARTICLE" &&
+      !!item &&
+      hasArticleBody(item.channel) &&
       ARTICLE_EDITABLE_STATES.includes(item.state as ContentState)
     );
   }
@@ -355,7 +378,11 @@ export class ArticleRepository {
           { channel: string; state: string }[]
         >`SELECT "channel"::text AS channel, "state"::text AS state FROM "ContentItem" WHERE "id" = ${contentId} FOR UPDATE`;
         if (!item) return "missing" as const;
-        if (item.channel !== "ARTICLE") return "not-article" as const;
+        if (!hasArticleBody(item.channel)) return "not-article" as const;
+        // a video script shows nowhere (R4): a webshop or ReefClub channel on it is refused, not dropped
+        const allowed = publishableChannels(item.channel);
+        if (input.channels.some((c) => !allowed.includes(c)))
+          return "channel-not-allowed" as const;
         if (!ARTICLE_EDITABLE_STATES.includes(item.state as ContentState))
           return "not-editable" as const;
         const data = {

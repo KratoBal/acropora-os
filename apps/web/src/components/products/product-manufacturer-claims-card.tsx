@@ -11,6 +11,7 @@ import {
   PilotSelect,
   Textarea,
 } from "@acropora/ui";
+import { hasArticleBody } from "@acropora/types";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
@@ -503,7 +504,7 @@ export function ProductManufacturerClaimsCard({
                     <li key={item.id}>
                       <Link
                         href={
-                          item.channel === "ARTICLE"
+                          hasArticleBody(item.channel)
                             ? `/tartalom/${encodeURIComponent(item.id)}/cikk`
                             : "/tartalom"
                         }

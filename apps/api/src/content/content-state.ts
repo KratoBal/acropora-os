@@ -169,8 +169,18 @@ const ARTICLE_EXTRA: Partial<Record<ContentState, readonly ContentState[]>> = {
 const TEACHING_SOURCE_NEVER: readonly ContentState[] = ["SCHEDULED", "SENT"];
 
 /**
+ * A VIDEÓ-FORGATÓKÖNYV SEM MEGY KI (kártya 77f91576, R4): leforgatják, nem
+ * publikálják, tehát nincs megjelenési helye; az útja a jóváhagyásnál véget ér,
+ * mint az oktatóanyag forrásáé. A közzétett cikk javító lépése sem az övé.
+ */
+const NEVER_SENT: Partial<Record<ContentChannel, readonly ContentState[]>> = {
+  TEACHING_SOURCE: TEACHING_SOURCE_NEVER,
+  VIDEO_SCRIPT: TEACHING_SOURCE_NEVER,
+};
+
+/**
  * The moves from a state; an article has the correction move on top, a
- * teaching source stops at its approval.
+ * teaching source and a video script stop at their approval.
  */
 export function allowedMoves(
   from: ContentState,
@@ -178,10 +188,8 @@ export function allowedMoves(
 ): readonly ContentState[] {
   if (channel === "ARTICLE")
     return [...TRANSITIONS[from], ...(ARTICLE_EXTRA[from] ?? [])];
-  if (channel === "TEACHING_SOURCE")
-    return TRANSITIONS[from].filter(
-      (to) => !TEACHING_SOURCE_NEVER.includes(to),
-    );
+  const never = channel ? NEVER_SENT[channel] : undefined;
+  if (never) return TRANSITIONS[from].filter((to) => !never.includes(to));
   return TRANSITIONS[from];
 }
 
