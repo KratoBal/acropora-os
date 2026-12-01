@@ -71,13 +71,22 @@ interface Par {
 
 const PAROK: readonly Par[] = [
   {
-    // the employee's own advance mark on the phone (os-jelenleti-iv, S3b): one field
-    mit: "saját jelenléti jelölés",
+    // the employee's own day on the phone (t-20261201-jelenleti-sajat-nap): the manager's shape, on the own route
+    mit: "saját jelenléti nap",
     mobil: "../mobile/src/lib/api/attendance.ts",
-    mobilNev: "MarkMyAttendanceDayInput",
+    mobilNev: "SaveMyAttendanceDayInput",
     dto: "src/attendance/dto/attendance.dto.ts",
     dtoNev: "SaveOwnAttendanceDayDto",
-    kontroll: ["kind"],
+    kontroll: ["kind", "start", "end"],
+  },
+  {
+    // a day's note, own and the manager's (t-20261201-jelenleti-sajat-nap): one field, one type for both routes
+    mit: "jelenléti nap megjegyzése",
+    mobil: "../mobile/src/lib/api/attendance.ts",
+    mobilNev: "SaveAttendanceNoteInput",
+    dto: "src/attendance/dto/attendance.dto.ts",
+    dtoNev: "SaveAttendanceDayNoteDto",
+    kontroll: ["note"],
     mobilMinimum: 1,
     dtoMinimum: 1,
   },
@@ -616,7 +625,9 @@ const PAROK: readonly Par[] = [
 // (t-20261130-jelenleti-iv-mobil), párral; a visszaállításnak (DELETE) nincs törzse
 // 2026-11-30: 38 -> 40, a karbantartás kezdése és befejezése a telefonon (593d8014), mindkettő párral; a fázisos kép multipart
 // 2026-11-30: 40 -> 41, az általános karbantartás egy lépése a telefonon (e8d15fd8), párral; a szerviz munkalap multipart
-const IRAS_HIVASOK_MA = 41;
+// 2026-12-01: 41 -> 43, a nap megjegyzése a telefonon, a saját és a kezelői úton (t-20261201-jelenleti-sajat-nap), egy
+// párral (SaveAttendanceNoteInput); a saját nap törzse ugyanaz a hívás, mint eddig, csak bővebb párral
+const IRAS_HIVASOK_MA = 43;
 
 describe("a mobil kérés-törzsei a szerver DTO-ihoz mérve", () => {
   it(`ma pontosan ${IRAS_HIVASOK_MA} JSON-törzset küld a telefon`, () => {

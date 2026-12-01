@@ -328,7 +328,9 @@ function hivasKulcsai(kod: string, kezdet: number): Set<string> {
 // nevesített típus, a szomszéd őr párja)
 // 2026-11-30: 39 -> 41, a karbantartás kezdése és befejezése (593d8014), nevesített típusok, a szomszéd őr párjai
 // 2026-11-30: 41 -> 42, az általános karbantartás egy lépése (e8d15fd8), nevesített típus, a szomszéd őr párja
-const IRAS_HIVASOK_A_FAN = 42;
+// 2026-12-01: 42 -> 44, a nap megjegyzése a saját és a kezelői úton (t-20261201-jelenleti-sajat-nap), nevesített típus,
+// a szomszéd őr párja
+const IRAS_HIVASOK_A_FAN = 44;
 
 /** Minden `body: JSON.stringify(` elofordulas a mobil forrasban. */
 function hivasok(konyvtar: string, gyujto: string[] = []): string[] {

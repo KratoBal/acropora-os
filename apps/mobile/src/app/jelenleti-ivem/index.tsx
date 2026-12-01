@@ -1,9 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
-import { Redirect } from "expo-router";
+import { Redirect, useRouter } from "expo-router";
 import { useMemo, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -13,34 +12,30 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
-import {
-  clearMyAttendanceDay,
-  getMyAttendanceSheet,
-  markMyAttendanceDay,
-} from "@/lib/api/attendance";
+import { getMyAttendanceSheet } from "@/lib/api/attendance";
 import {
   budapestToday,
-  canMarkOwnDay,
   dayLabel,
+  formatBudapestDateTime,
   formatHours,
   hasAttendanceSheet,
   monthLabel,
-  ownMark,
+  myAttendanceKey,
+  OWN_MONTH_CLOSED,
   rowHours,
   rowNote,
   rowTimes,
   shiftMonth,
-  type AttendanceSheetRow,
-  type OwnMark,
 } from "@/lib/attendance/presentation";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { useAppTheme } from "@/lib/theme/useAppTheme";
 import type { ThemeTokens } from "@/lib/theme/tokens";
 
 /**
- * JELENLÉTI ÍVEM (os-jelenleti-iv, S3b; brief point 3): the employee's own month on the phone, and leave or a day off
- * marked in advance, from tomorrow on. A day the admin marked otherwise (sick, other times), today and the past are not
- * offered; the server checks the same rule again. Reached from Beállítások, like the web's user menu: it needs no right.
+ * JELENLÉTI ÍVEM (os-jelenleti-iv, S3b; t-20261201-jelenleti-sajat-nap): the employee's own month on the phone. Every day
+ * of a month not yet printed for signature opens its day screen, back to the past and ahead (other times, sick, leave, day
+ * off, and a note); a closed month says why and opens nothing. The server checks the same rules again. Reached from
+ * Beállítások, like the web's user menu: it needs no right.
  */
 export default function OwnAttendanceScreen() {
   const { status, user } = useAuth();
@@ -48,74 +43,17 @@ export default function OwnAttendanceScreen() {
   const styles = useMemo(() => createStyles(tokens), [tokens]);
   const today = budapestToday(new Date());
   const [month, setMonth] = useState(today.slice(0, 7));
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const router = useRouter();
 
   const enabled =
     status === "authenticated" && !!user && hasAttendanceSheet(user.role);
   const sheet = useQuery({
-    queryKey: ["my-attendance", month],
+    queryKey: myAttendanceKey(month),
     queryFn: () => getMyAttendanceSheet(month),
     enabled,
   });
 
   if (status !== "authenticated" || !user) return <Redirect href="/login" />;
-
-  const run = async (action: () => Promise<unknown>) => {
-    setBusy(true);
-    setError(null);
-    try {
-      await action();
-      await sheet.refetch();
-    } catch (cause) {
-      // the server's own sentence goes out: it names why (a day the admin marked meanwhile, a past day)
-      setError(
-        cause instanceof Error ? cause.message : "A mentés nem sikerült.",
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const mark = (row: AttendanceSheetRow, kind: OwnMark) =>
-    void run(() => markMyAttendanceDay(row.date, { kind }));
-
-  const clear = (row: AttendanceSheetRow) =>
-    // asked first: a removed mark silently turns the day back into a working day
-    Alert.alert(
-      "Törlöd a jelölésedet?",
-      `${dayLabel(row)}: a nap ismét a munkarended szerint számít. A nap előtt újra jelölheted.`,
-      [
-        { text: "Mégse", style: "cancel" },
-        {
-          text: "Törlés",
-          style: "destructive",
-          onPress: () => void run(() => clearMyAttendanceDay(row.date)),
-        },
-      ],
-    );
-
-  const choose = (row: AttendanceSheetRow) => {
-    const current = ownMark(row);
-    Alert.alert(dayLabel(row), "Mit jelölsz erre a napra?", [
-      ...(current !== "LEAVE"
-        ? [{ text: "Szabadság (SZ)", onPress: () => mark(row, "LEAVE") }]
-        : []),
-      ...(current !== "DAY_OFF"
-        ? [{ text: "Szabadnap", onPress: () => mark(row, "DAY_OFF") }]
-        : []),
-      ...(current
-        ? [
-            {
-              text: "Jelölés törlése",
-              style: "destructive" as const,
-              onPress: () => clear(row),
-            },
-          ]
-        : []),
-      { text: "Mégse", style: "cancel" as const },
-    ]);
-  };
 
   if (!hasAttendanceSheet(user.role))
     return (
@@ -145,8 +83,9 @@ export default function OwnAttendanceScreen() {
       >
         <Text style={styles.title}>Jelenléti ívem</Text>
         <Text style={styles.hint}>
-          Holnaptól előre jelölhetsz szabadságot vagy szabadnapot; minden mást
-          az adminisztrátor rögzít.
+          A napjaidat (érkezés, távozás, betegség, szabadság, szabadnap) és a
+          megjegyzéseidet visszamenőleg és előre is rögzítheted, amíg a hónapot
+          aláírásra ki nem nyomtatják. Minden módosítás naplózva van.
         </Text>
 
         <View style={styles.monthRow}>
@@ -169,8 +108,6 @@ export default function OwnAttendanceScreen() {
           </Pressable>
         </View>
 
-        {error ? <Text style={styles.error}>{error}</Text> : null}
-
         {sheet.isError ? (
           <Text style={styles.error}>
             {sheet.error instanceof Error
@@ -181,15 +118,27 @@ export default function OwnAttendanceScreen() {
           <ActivityIndicator color={tokens.accent} />
         ) : (
           <View style={styles.card}>
+            {data.signedCopy ? (
+              <Text style={styles.closed}>
+                Aláírásra nyomtatva:{" "}
+                {formatBudapestDateTime(data.signedCopy.printedAt)}.{" "}
+                {OWN_MONTH_CLOSED}
+              </Text>
+            ) : null}
             {data.rows.map((row) => {
-              const editable = canMarkOwnDay(row, today);
+              const editable = !data.signedCopy;
               return (
                 <Pressable
                   key={row.date}
                   accessibilityRole={editable ? "button" : undefined}
                   accessibilityLabel={`${dayLabel(row)} ${rowTimes(row)} ${rowNote(row)}`.trim()}
-                  disabled={!editable || busy}
-                  onPress={() => choose(row)}
+                  disabled={!editable}
+                  onPress={() =>
+                    router.push({
+                      pathname: "/jelenleti-ivem/[date]",
+                      params: { date: row.date },
+                    })
+                  }
                   style={({ pressed }) => [
                     styles.dayRow,
                     pressed && styles.pressed,
@@ -241,6 +190,12 @@ function createStyles(t: ThemeTokens) {
       textAlign: "center",
     },
     error: { color: t.danger, fontSize: 13 },
+    closed: {
+      color: t.textSecondary,
+      fontSize: 13,
+      lineHeight: 18,
+      paddingBottom: 8,
+    },
     card: {
       backgroundColor: t.surface,
       borderColor: t.border,
