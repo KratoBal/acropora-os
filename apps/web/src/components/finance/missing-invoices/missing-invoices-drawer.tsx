@@ -512,7 +512,7 @@ export function MissingInvoicesDrawer({
             <section
               className={`rounded-xl px-4 py-3 text-sm ring-1 ${
                 row.state === "REFUND_MISSING"
-                  ? "ring-pilot-red-200"
+                  ? "ring-pilot-red-100"
                   : "ring-pilot-grey-200"
               }`}
             >
@@ -551,7 +551,7 @@ export function MissingInvoicesDrawer({
           */}
           {extras && extras.pendingSuggestions.length > 0 ? (
             <section
-              className="rounded-xl px-4 py-3 text-sm ring-1 ring-pilot-amber-200"
+              className="rounded-xl bg-pilot-amber-50 px-4 py-3 text-sm ring-1 ring-pilot-amber-100"
               data-testid="pending-suggestions"
             >
               <h3 className="text-sm font-semibold text-pilot-grey-900">

@@ -48,6 +48,7 @@ import { currencyLabel } from "@/lib/format/currency";
 import { BarcodeEditor } from "./barcode-editor";
 import { unasStatusWithCode } from "@/lib/integrations/unas-status";
 import { VariantPriceEditor } from "./variant-price-editor";
+import { VariantVatRateEditor, vatRateLabel } from "./variant-vat-rate-editor";
 import { VariantSaleEditor } from "./variant-sale-editor";
 import { ProductImagesEditor } from "./product-images-editor";
 
@@ -1098,6 +1099,15 @@ export function ProductDetailPage({ productId }: { productId: string }) {
                     {value(variant.unasReportedStock)}
                   </PilotDataItem>
                   <PilotDataItem label="Egység">{variant.unit}</PilotDataItem>
+                  {/*
+                    AZ ÁFA-KULCS (kártya f95615b5): az OS-gazdájú terméknél a lenti szerkesztő mutatja és állítja (az üres ott
+                    „Nincs megadva”); a UNAS-gazdájú termék kulcsa a tükörben áll, itt csak látszik, és az üres nem hiány.
+                  */}
+                  {product.catalogAuthority !== "ACROPORA" ? (
+                    <PilotDataItem label="ÁFA-kulcs">
+                      {vatRateLabel(variant.vatRate) ?? "—"}
+                    </PilotDataItem>
+                  ) : null}
                   <PilotDataItem label="Gyártói cikkszám">
                     {value(variant.manufacturerPartNumber)}
                   </PilotDataItem>
@@ -1109,6 +1119,16 @@ export function ProductDetailPage({ productId }: { productId: string }) {
                 </PilotDataGrid>
               </div>
 
+              {product.catalogAuthority === "ACROPORA" ? (
+                <VariantVatRateEditor
+                  productId={product.id}
+                  variantId={variant.id}
+                  vatRate={variant.vatRate}
+                  canManage={canManage}
+                  token={token}
+                  onSaved={() => setRequestVersion((current) => current + 1)}
+                />
+              ) : null}
               {product.catalogAuthority === "ACROPORA" ? (
                 <VariantPriceEditor
                   productId={product.id}

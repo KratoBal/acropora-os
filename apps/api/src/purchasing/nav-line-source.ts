@@ -15,6 +15,11 @@ export interface NavSourceLine {
   /** `null`, ha a NAV adatban nem ertelmes egesz sorszam all. */
   readonly lineNumber: number | null;
   readonly description: string;
+  /**
+   * A sor ÁFA-kulcsa százalékban (kártya f95615b5), `null`, ha a NAV-sorban nincs `vatPercentage` (mentes, tárgyi hatályon
+   * kívüli, fordított adózás) vagy nem értelmes szám.
+   */
+  readonly vatRatePercent?: number | null;
 }
 
 export interface NavLineSource {
@@ -49,13 +54,44 @@ export function navSourceLines(parsedData: unknown): NavSourceLine[] | null {
   if (!Array.isArray(lines)) return null;
   return lines.flatMap((line: unknown) => {
     if (typeof line !== "object" || line === null) return [];
-    const { lineNumber, description } = line as {
+    const { lineNumber, description, vatRatePercent } = line as {
       lineNumber?: unknown;
       description?: unknown;
+      vatRatePercent?: unknown;
     };
     if (typeof description !== "string" || description.length === 0) return [];
-    return [{ lineNumber: ervenyesSorszam(lineNumber), description }];
+    return [
+      {
+        lineNumber: ervenyesSorszam(lineNumber),
+        description,
+        vatRatePercent: szazalek(vatRatePercent),
+      },
+    ];
   });
+}
+
+/** A parser szövege (`fraction * 100`, pl. "27" vagy "7.000000000000001") két tizedesre, vagy `null`. */
+function szazalek(ertek: unknown): number | null {
+  const szam =
+    typeof ertek === "number"
+      ? ertek
+      : typeof ertek === "string" && ertek.trim()
+        ? Number(ertek)
+        : Number.NaN;
+  return Number.isFinite(szam) && szam >= 0 && szam <= 100
+    ? Math.round(szam * 100) / 100
+    : null;
+}
+
+/** A NAV-sor ÁFA-kulcsa a kliens által küldött sorszámból, ugyanazzal az egyértelműségi szabállyal, mint a forrás. */
+export function navLineVatRate(
+  lines: readonly NavSourceLine[] | null,
+  navLineNumber: number | null | undefined,
+): number | null {
+  if (!lines || navLineNumber === undefined || navLineNumber === null)
+    return null;
+  const talalat = lines.filter((line) => line.lineNumber === navLineNumber);
+  return talalat.length === 1 ? (talalat[0]!.vatRatePercent ?? null) : null;
 }
 
 /** Egy uj sor forrasa a kliens altal kuldott NAV sorszambol. */

@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { ARTICLE_LIMITS, parseArticleBodyInput } from "./article.js";
+import {
+  ARTICLE_LIMITS,
+  hasArticleBody,
+  parseArticleBodyInput,
+  publishableChannels,
+} from "./article.js";
 
 /*
   THE ARTICLE BODY INPUT. What turns these red: an unknown field accepted (a
@@ -99,5 +104,41 @@ describe("parseArticleBodyInput", () => {
         false,
         field,
       );
+  });
+});
+
+/*
+  THE VIDEO SCRIPT (R4). What turns these red: a script that may show on the webshop or ReefClub; an article without its
+  places; a channel other than the two taking an article body.
+*/
+describe("the channels with an article body", () => {
+  it("the article and the video script take the body; only the article shows anywhere", () => {
+    assert.deepEqual(
+      ["ARTICLE", "VIDEO_SCRIPT", "FACEBOOK_POST", "TEACHING_SOURCE"].map(
+        hasArticleBody,
+      ),
+      [true, true, false, false],
+    );
+    assert.deepEqual(publishableChannels("ARTICLE"), [
+      "WEBSHOP_BLOG",
+      "REEFCLUB",
+    ]);
+    assert.deepEqual(publishableChannels("VIDEO_SCRIPT"), []);
+  });
+
+  it("a video script's body has no channel; an article's has at least one", () => {
+    assert.equal(
+      parseArticleBodyInput(valid({ channels: [] }), "VIDEO_SCRIPT").ok,
+      true,
+    );
+    for (const channels of [["WEBSHOP_BLOG"], ["REEFCLUB"]])
+      assert.equal(
+        parseArticleBodyInput(valid({ channels }), "VIDEO_SCRIPT").ok,
+        false,
+        channels.join(),
+      );
+    // CONTROL: the default and an explicit article read the same
+    assert.equal(parseArticleBodyInput(valid({ channels: [] })).ok, false);
+    assert.equal(parseArticleBodyInput(valid(), "ARTICLE").ok, true);
   });
 });

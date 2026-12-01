@@ -11,6 +11,7 @@ import {
   PilotSelect,
 } from "@acropora/ui";
 import { hasPermission, PERMISSIONS } from "@acropora/types";
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
@@ -67,6 +68,8 @@ export function ConclusionsPage() {
   const canView = can(PERMISSIONS.KNOWLEDGE_VIEW);
   const canManage = can(PERMISSIONS.KNOWLEDGE_MANAGE);
   const canApprove = can(PERMISSIONS.KNOWLEDGE_APPROVE);
+  // a cikkvázlat tartalom-tételt hoz létre: a tudástár ÉS a Tartalom kezelésének joga kell hozzá (kártya 77f91576, R2)
+  const canDraftArticle = canManage && can(PERMISSIONS.CONTENT_MANAGE);
 
   const [list, setList] = useState<KnowledgeConclusion[] | null>(null);
   const [claims, setClaims] = useState<ClaimStoreItem[]>([]);
@@ -78,6 +81,33 @@ export function ConclusionsPage() {
   const [confirmWithdraw, setConfirmWithdraw] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [drafted, setDrafted] = useState<{
+    conclusionId: string;
+    contentId: string;
+    citations: number;
+    format: "ARTICLE" | "VIDEO_SCRIPT";
+  } | null>(null);
+  const makeDraft = (
+    conclusionId: string,
+    format: "ARTICLE" | "VIDEO_SCRIPT",
+  ) => {
+    setBusy(true);
+    setError(null);
+    knowledgeBaseApi
+      .articleDraftFromConclusion(token, conclusionId, format)
+      .then((made) =>
+        setDrafted({
+          conclusionId,
+          contentId: made.contentId,
+          citations: made.citations,
+          format,
+        }),
+      )
+      .catch((cause: unknown) =>
+        setError((cause as Error)?.message ?? "A vázlat nem készült el."),
+      )
+      .finally(() => setBusy(false));
+  };
 
   const load = useCallback(
     (signal?: AbortSignal) => {
@@ -430,6 +460,40 @@ export function ConclusionsPage() {
                   >
                     Jóváhagyás
                   </PilotButton>
+                ) : null}
+                {current.status === "APPROVED" && canDraftArticle ? (
+                  <>
+                    <PilotButton
+                      variant="secondary"
+                      size="action"
+                      disabled={busy}
+                      onClick={() => makeDraft(current.id, "ARTICLE")}
+                    >
+                      Cikkvázlat a Tartalomba
+                    </PilotButton>
+                    <PilotButton
+                      variant="secondary"
+                      size="action"
+                      disabled={busy}
+                      onClick={() => makeDraft(current.id, "VIDEO_SCRIPT")}
+                    >
+                      Videó-forgatókönyv a Tartalomba
+                    </PilotButton>
+                  </>
+                ) : null}
+                {drafted && drafted.conclusionId === current.id ? (
+                  <span className="text-sm text-pilot-grey-700">
+                    {drafted.format === "VIDEO_SCRIPT"
+                      ? "A forgatókönyv-vázlat"
+                      : "A vázlat"}{" "}
+                    elkészült ({drafted.citations} hivatkozott mondattal).{" "}
+                    <Link
+                      href={`/tartalom/${encodeURIComponent(drafted.contentId)}/cikk`}
+                      className="font-medium text-pilot-aqua-700 underline"
+                    >
+                      Megnyitás a szerkesztőben
+                    </Link>
+                  </span>
                 ) : null}
                 {current.status === "DRAFT" && !canApprove ? (
                   <span className="text-sm text-pilot-grey-600">

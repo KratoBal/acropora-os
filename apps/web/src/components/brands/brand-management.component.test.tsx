@@ -41,6 +41,12 @@ vi.mock("@/components/auth/auth-provider", () => ({
 vi.mock("@/lib/api/brands", () => ({ brandsApi: api }));
 const homepage = vi.hoisted(() => ({ uploadImage: vi.fn() }));
 vi.mock("@/lib/api/homepage-content", () => ({ homepageContentApi: homepage }));
+// A KATALÓGUS-MŰVELETEK PANELJE mountkor lekéri az áttekintést; mockolatlanul a hívás 127.0.0.1:3000-re ment (ECONNREFUSED, task d3d8c2c9). A termelés-szerű "nem engedélyezett" válasz: a panel nem rajzol semmit, ami ennek a specnek a tárgya lenne.
+vi.mock("@/lib/api/catalog-actions", () => ({
+  catalogActionsApi: {
+    overview: async () => ({ enabled: false, actions: [] }),
+  },
+}));
 
 const owner: Session = {
   id: "s",

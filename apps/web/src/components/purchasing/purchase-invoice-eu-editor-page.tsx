@@ -870,7 +870,8 @@ export function PurchaseInvoiceEuEditorPage() {
       name: line.sourceDescription,
       primaryCategoryId: "",
       brandId: "",
-      vatRate: 27 as number | "",
+      // empty: the server takes the invoice line's own rate (card f95615b5), none for an EU or rate-less line
+      vatRate: "" as number | "",
       ean: line.ean ?? "",
       supplierSku: line.supplierSku ?? "",
       webshopDraft: false,
@@ -2141,6 +2142,8 @@ export function PurchaseInvoiceEuEditorPage() {
                               type="number"
                               min={0}
                               max={100}
+                              placeholder="a számlasorból"
+                              title="Üresen hagyva a számlasor kulcsát kapja; EU-s vagy kulcs nélküli sornál üres marad, és a termék lapja jelzi."
                               value={line.createLocalProduct.vatRate}
                               onChange={(event) =>
                                 updateLine(line.key, {

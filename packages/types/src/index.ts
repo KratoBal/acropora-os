@@ -2084,12 +2084,15 @@ export type {
   HomepageTextField,
 } from "./homepage-content.js";
 export {
+  ARTICLE_BODY_CHANNELS,
   ARTICLE_CHANNELS,
   ARTICLE_DIFF_FIELDS,
   ARTICLE_LIMITS,
   ARTICLE_SLUG,
   ARTICLE_TAXON_KEY,
+  hasArticleBody,
   parseArticleBodyInput,
+  publishableChannels,
 } from "./article.js";
 export type {
   ArticleBodyInput,

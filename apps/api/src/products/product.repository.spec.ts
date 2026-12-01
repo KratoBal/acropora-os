@@ -821,6 +821,72 @@ describe("ProductRepository", () => {
     );
   });
 
+  /*
+    A VÁLTOZAT ÁFA-KULCSA (kártya f95615b5). MI PIROSÍT: ha a kulcs nem a termék saját változatára íródik; ha a törlés nem
+    null-t ír; ha nincs domain-esemény a régi és az új kulccsal; ha egy idegen változatnál bármi íródik.
+  */
+  it("sets and clears a variant's VAT rate with an event, only on this product's variant", async () => {
+    const { database, calls } = createDatabase();
+    const repository = new ProductRepository(database);
+    assert.ok(
+      await repository.setVariantVatRate(
+        "product-1",
+        "variant-1",
+        new Prisma.Decimal(5),
+        "user-1",
+      ),
+    );
+    assert.deepEqual(
+      calls.map((call) => call.operation),
+      [
+        "variantFindFirst",
+        "variantUpdateMany",
+        "transactionUpdate",
+        "event",
+        "transactionFind",
+      ],
+    );
+    const write = calls[1]?.args as {
+      where: { id: string; productId: string };
+      data: { vatRate: Prisma.Decimal | null };
+    };
+    assert.deepEqual(write.where, { id: "variant-1", productId: "product-1" });
+    assert.equal(write.data.vatRate?.toString(), "5");
+    const event = calls[3]?.args as {
+      data: {
+        eventType: string;
+        actorUserId: string;
+        payload: { to: unknown };
+      };
+    };
+    assert.equal(event.data.eventType, "product.variant.vat-rate.set");
+    assert.equal(event.data.actorUserId, "user-1");
+    assert.equal(event.data.payload.to, "5");
+
+    const cleared = createDatabase();
+    await new ProductRepository(cleared.database).setVariantVatRate(
+      "product-1",
+      "variant-1",
+      null,
+    );
+    const clear = cleared.calls[1]?.args as { data: { vatRate: unknown } };
+    assert.equal(clear.data.vatRate, null);
+
+    const other = createDatabase({ variantBefore: null });
+    assert.equal(
+      await new ProductRepository(other.database).setVariantVatRate(
+        "product-1",
+        "variant-x",
+        new Prisma.Decimal(27),
+      ),
+      null,
+    );
+    assert.deepEqual(
+      other.calls.map((call) => call.operation),
+      ["variantFindFirst"],
+    );
+  });
+
   /**
    * THE OWN SALE (T4.1-D3, sale slice 1): only below the own price, only on a
    * variant of this product; a clear writes three nulls; the regular price cannot

@@ -20,12 +20,6 @@ export class NavIncomingInvoiceController {
     return this.service.list(query);
   }
 
-  @Get(":id")
-  @RequirePermissions(PERMISSIONS.PURCHASING_VIEW)
-  detail(@Param("id") id: string) {
-    return this.service.detail(id);
-  }
-
   @Post("sync")
   @RequirePermissions(PERMISSIONS.PURCHASING_MANAGE)
   sync() {
@@ -42,5 +36,13 @@ export class NavIncomingInvoiceController {
   @RequirePermissions(PERMISSIONS.PURCHASING_VIEW)
   listRuns(@Query() query: NavInvoiceSyncRunsQueryDto) {
     return this.repository.listRuns(query.limit);
+  }
+
+  // LAST on purpose: routes register in declaration order, and a `:id` above `sync-runs` swallows it (GET .../sync-runs answered
+  // "A NAV számla nem található." 404; measured on the test 2026-12-01, card a09a22de)
+  @Get(":id")
+  @RequirePermissions(PERMISSIONS.PURCHASING_VIEW)
+  detail(@Param("id") id: string) {
+    return this.service.detail(id);
   }
 }

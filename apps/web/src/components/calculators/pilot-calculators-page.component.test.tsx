@@ -6,6 +6,10 @@ import { PilotCalculatorsPage } from "./pilot-calculators-page";
 vi.mock("next/font/local", () => ({
   default: () => ({ className: "pilot-inter-stub" }),
 }));
+// A KALKULÁTOR-LAP mountkor lekéri az akváriumokat; mockolatlanul a hívás 127.0.0.1:3000-re ment (ECONNREFUSED, task d3d8c2c9). Üres lista, azonnali válasz.
+vi.mock("@/lib/api/aquariums", () => ({
+  aquariumsApi: { list: async () => ({ items: [] }) },
+}));
 vi.mock("@/components/auth/auth-provider", () => ({
   useAuth: () => ({
     session: {

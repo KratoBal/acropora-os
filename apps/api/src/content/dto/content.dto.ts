@@ -88,6 +88,7 @@ export const CONTENT_CHANNELS = [
   "TEACHING_SOURCE",
   "OTHER",
   "NEWSLETTER",
+  "VIDEO_SCRIPT",
 ] as const;
 
 /**

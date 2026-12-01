@@ -4,6 +4,7 @@ import { cleanup } from "@testing-library/react";
 import { afterEach, beforeAll, vi } from "vitest";
 
 import { SLOW_MOCK_MS } from "./slow-mock-ms.js";
+import { installSpecGuards } from "./spec-guards.js";
 import { beszurLathatosagShim } from "./visibility-shim.js";
 
 /**
@@ -99,3 +100,5 @@ if (SLOW_MOCK_MS > 0) {
   (vi as { spyOn: unknown }).spyOn = (...args: Parameters<typeof vi.spyOn>) =>
     slow((spyOn as never as (...a: unknown[]) => never)(...args));
 }
+
+installSpecGuards();

@@ -54,7 +54,7 @@ describe(
     });
 
     const item = async (
-      channel: "ARTICLE" | "FACEBOOK_POST",
+      channel: "ARTICLE" | "FACEBOOK_POST" | "VIDEO_SCRIPT",
       state = "DRAFTING",
     ) => {
       const created = await prisma.contentItem.create({
@@ -285,6 +285,36 @@ describe(
         await articles.save(id, body({ slug: `${prefix}poszt` }), actor),
         "not-article",
       );
+    });
+
+    it("ARTICLE-INT-VIDEO: a video script takes the article body and is editable like one, but a webshop or ReefClub channel on it is refused and nothing is written", async () => {
+      const id = await item("VIDEO_SCRIPT");
+      assert.equal(await articles.editable(id), true);
+      assert.equal(
+        await articles.save(
+          id,
+          body({ slug: `${prefix}video`, channels: ["WEBSHOP_BLOG"] }),
+          actor,
+        ),
+        "channel-not-allowed",
+      );
+      assert.equal(
+        await prisma.articleBody.count({ where: { contentId: id } }),
+        0,
+      );
+      const script =
+        "<h2>Első jelenet</h2><p>Narráció a mérésről.</p><h2>Második jelenet</h2><p>Narráció az eredményről.</p>";
+      assert.equal(
+        await articles.save(
+          id,
+          body({ slug: `${prefix}video`, channels: [], bodyHtml: script }),
+          actor,
+        ),
+        "ok",
+      );
+      const saved = await articles.detail(id);
+      assert.equal(saved?.bodyHtml, script);
+      assert.deepEqual(saved?.channels, []);
     });
 
     it("ARTICLE-INT-SLUG: a slug belongs to one article", async () => {

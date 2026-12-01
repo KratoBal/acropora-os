@@ -225,6 +225,19 @@ export const productApi = {
     );
   },
   /** A változat saját bruttó ára (T4.1-D3); csak OS-gazdájú terméknél, a szerver 409-cel utasítja el a többit. */
+  /** A változat ÁFA-kulcsa (kártya f95615b5): 27, 18, 5, vagy `null` (nincs megadva). */
+  setVariantVatRate(
+    token: string,
+    id: string,
+    variantId: string,
+    vatRate: number | null,
+  ) {
+    return apiRequest<ProductDetail>(
+      `/products/${encodeURIComponent(id)}/variants/${encodeURIComponent(variantId)}/vat-rate`,
+      token,
+      { method: "PUT", body: JSON.stringify({ vatRate }) },
+    );
+  },
   setVariantPrice(
     token: string,
     id: string,
