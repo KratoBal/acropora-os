@@ -137,7 +137,6 @@ export async function queryMaintenanceDue(
           serviceJob: {
             kind: "MAINTENANCE",
             maintenanceKind: { not: null },
-            status: { notIn: ["COMPLETED", "CANCELLED"] },
             hiddenAt: null,
           },
         },
