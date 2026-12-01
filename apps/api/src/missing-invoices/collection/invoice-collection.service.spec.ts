@@ -1397,6 +1397,59 @@ describe("InvoiceCollectionService keeps what nothing ties (UNASSIGNED)", () => 
     assert.deepEqual(again.reasons, ["m-3/RE67456.pdf:DUPLICATE:SAME_CONTENT"]);
   });
 
+  /*
+    HOLLAND SZÁLLÍTÓ (acrobot 64329). MI PIROSÍT: ha a „Factuur” PDF NOT_INVOICE (a végszámla elveszne); ha az ajánlat,
+    ami a későbbi factuurt említi, számla-jelölt lesz, vagy nem a saját okát kapja; ha a holland hírlevél számla lesz.
+  */
+  it("keeps a Dutch Factuur; an offerte that names the factuur is an offer; a Dutch newsletter is no invoice", async () => {
+    const { collection, stored, reasons } = setup({
+      environment: env(["GMAIL_BALAZS"]),
+      messages: {
+        "m-1": [
+          {
+            fileName: "F-2026-118.pdf",
+            buffer: await pdf([
+              "FACTUUR",
+              "Factuurnummer: F-2026-118",
+              "Totaal 480.00 EUR",
+              "Klant: Acropora Kft. Budapest",
+            ]),
+          },
+        ],
+        "m-2": [
+          {
+            fileName: "OF-00006.pdf",
+            buffer: await pdf([
+              "Offerte OF-00006",
+              "Klant: Acropora Kft. Budapest",
+              "Totaal 480.00 EUR",
+              "Na akkoord volgt de factuur.",
+            ]),
+          },
+        ],
+        "m-3": [
+          {
+            fileName: "nieuwsbrief.pdf",
+            buffer: await pdf([
+              "Nieuwsbrief december",
+              "Bekijk onze nieuwe koralen",
+              "Uw factuuradres wijzigen? Log in.",
+            ]),
+          },
+        ],
+      },
+    });
+    await collection.run("MANUAL");
+    assert.deepEqual(
+      stored.map((d) => [d.fileName, d.kind]),
+      [["F-2026-118.pdf", "INVOICE"]],
+    );
+    assert.ok(reasons.includes("m-2/OF-00006.pdf:NOT_INVOICE:OTHER_DOCUMENT"));
+    assert.ok(
+      reasons.includes("m-3/nieuwsbrief.pdf:NOT_INVOICE:NO_INVOICE_WORDS"),
+    );
+  });
+
   it("keeps an untied INVOICE addressed to the company from the balazs@ mailbox too (Balázs's decision, 2026-11-12)", async () => {
     const { collection, stored, recorded } = setup({
       environment: env(["GMAIL_BALAZS"]),
