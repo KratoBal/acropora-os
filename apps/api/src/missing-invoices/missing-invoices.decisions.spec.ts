@@ -90,6 +90,7 @@ function setup(
       taken = new Set();
       audit.push("unpaired");
     },
+    pendingSuggestionDocuments: async () => [],
     manualMatchRows: async (id: string) =>
       (matches.get(id) ?? []).map((documentId) => ({
         documentId,
