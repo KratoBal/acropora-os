@@ -1046,6 +1046,54 @@ export class ProductRepository extends Repository {
     );
   }
 
+  /** A változat ÁFA-kulcsa (kártya f95615b5), egy tranzakcióban a domain-eseménnyel; `null`, ha a változat nem a termékéé. */
+  async setVariantVatRate(
+    productId: string,
+    variantId: string,
+    vatRate: Prisma.Decimal | null,
+    actorUserId?: string,
+    now: Date = new Date(),
+  ): Promise<ProductDetail | null> {
+    return this.productDatabase.$transaction(async (transaction) => {
+      // the select asks for the VAT rate only; the narrow database type names the price editors' before-image
+      const before = (await transaction.productVariant.findFirst({
+        where: { id: variantId, productId },
+        select: { vatRate: true },
+      })) as { vatRate: Prisma.Decimal | null } | null;
+      if (!before) return null;
+      await transaction.productVariant.updateMany({
+        where: { id: variantId, productId },
+        data: { vatRate },
+      });
+      await transaction.product.update({
+        where: { id: productId },
+        data: { updatedAt: now },
+      });
+      await transaction.domainEvent.create({
+        data: {
+          id: randomUUID(),
+          eventType: "product.variant.vat-rate.set",
+          aggregateType: "Product",
+          aggregateId: productId,
+          actorUserId,
+          occurredAt: now,
+          schemaVersion: 1,
+          payload: {
+            variantId,
+            from: before.vatRate?.toString() ?? null,
+            to: vatRate?.toString() ?? null,
+          } satisfies Prisma.JsonObject,
+        },
+      });
+      const product = await transaction.product.findUnique({
+        where: { id: productId },
+        include: productInclude,
+      });
+      if (!product) throw new Error("A termék nem található.");
+      return toProductDetail(product);
+    });
+  }
+
   private setVariantSellingPriceOnce(
     productId: string,
     variantId: string,

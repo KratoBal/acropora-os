@@ -27,6 +27,7 @@ import {
 } from "./dto/product-image.dto.js";
 import { ProductListQueryDto } from "./dto/product-list-query.dto.js";
 import { SetVariantPriceDto } from "./dto/set-variant-price.dto.js";
+import { SetVariantVatRateDto } from "./dto/set-variant-vat-rate.dto.js";
 import { SetVariantSaleDto } from "./dto/set-variant-sale.dto.js";
 import { UpdateProductDto } from "./dto/update-product.dto.js";
 import { UpdateProductNamesDto } from "./dto/update-product-names.dto.js";
@@ -85,6 +86,23 @@ export class ProductController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.products.setVariantPrice(id, variantId, input, user.id);
+  }
+
+  /** A változat ÁFA-kulcsa (kártya f95615b5); csak OS-gazdájú terméknél, a pénztár kulcsai közül, vagy törlés. */
+  @Put(":id/variants/:variantId/vat-rate")
+  @RequirePermissions(PERMISSIONS.PRODUCTS_MANAGE)
+  setVariantVatRate(
+    @Param("id") id: string,
+    @Param("variantId") variantId: string,
+    @Body() input: SetVariantVatRateDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.products.setVariantVatRate(
+      id,
+      variantId,
+      input.vatRate,
+      user.id,
+    );
   }
 
   /** A változat saját akciója (T4.1-D3); csak OS-gazdájú terméknél. */
