@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   Inject,
   Injectable,
@@ -12,7 +13,10 @@ import { ClaimStoreRepository } from "../claims/claim-store.repository.js";
 import { sentenceHash } from "./article-citation.js";
 import {
   conclusionArticleDraft,
+  DRAFT_FORMATS,
+  draftFormat,
   draftTitle,
+  type DraftFormat,
 } from "./conclusion-article-draft.js";
 
 /** A létrehozott vázlat: a tartalom-tétel, a címe, és hány mondat kapott hivatkozást. */
@@ -29,6 +33,7 @@ export interface ConclusionArticleDraftStore {
   create(
     conclusionId: string,
     userId: string,
+    format?: DraftFormat,
   ): Promise<ConclusionArticleDraftResult>;
 }
 
@@ -37,7 +42,7 @@ export const CONCLUSION_ARTICLE_DRAFT_STORE = Symbol(
 );
 
 /**
- * A VÁZLAT EGY TRANZAKCIÓBAN (kártya 77f91576, R2): a tartalom-tétel (ARTICLE, DRAFTING, a kérő a szerzője, mint a Tartalom kézi
+ * A VÁZLAT EGY TRANZAKCIÓBAN (kártya 77f91576, R2; a forgatókönyv R4): a tartalom-tétel (ARTICLE vagy VIDEO_SCRIPT, DRAFTING, a kérő a szerzője, mint a Tartalom kézi
  * „új” útján), a cikktörzs csatorna nélkül (a csatornát és a megfogalmazást a szerkesztő adja), a hivatkozások és egy audit-sor.
  * A következtetés állapotát és az állítások VERIFIED voltát a tranzakción BELÜL olvassa újra: egy közben visszavont következtetésből
  * vagy egy közben visszaminősített állításra nem készül hivatkozás. Az állítások címe a tudástár saját címe
@@ -49,6 +54,7 @@ export class PrismaConclusionArticleDraftStore implements ConclusionArticleDraft
   async create(
     conclusionId: string,
     userId: string,
+    format: DraftFormat = "ARTICLE",
   ): Promise<ConclusionArticleDraftResult> {
     const before = await prisma.knowledgeConclusion.findUnique({
       where: { id: conclusionId },
@@ -90,7 +96,7 @@ export class PrismaConclusionArticleDraftStore implements ConclusionArticleDraft
       const item = await tx.contentItem.create({
         data: {
           title: draftTitle(conclusion.text),
-          channel: "ARTICLE",
+          channel: format,
           state: "DRAFTING",
           authorId: userId,
         },
@@ -100,6 +106,7 @@ export class PrismaConclusionArticleDraftStore implements ConclusionArticleDraft
         conclusion,
         claims,
         slugSuffix: item.id,
+        format,
       });
       await tx.articleBody.create({
         data: {
@@ -134,6 +141,7 @@ export class PrismaConclusionArticleDraftStore implements ConclusionArticleDraft
           entityId: item.id,
           metadata: {
             conclusionId,
+            format,
             claimIds: claims.map((c) => c.id),
             citations: draft.citations.length,
           },
@@ -163,9 +171,15 @@ export class ConclusionArticleDraftService {
   async create(
     conclusionId: string,
     user: AuthenticatedUser,
+    requestedFormat?: unknown,
   ): Promise<ConclusionArticleDraftResult> {
+    const format = draftFormat(requestedFormat);
+    if (!format)
+      throw new BadRequestException(
+        `format: ${DRAFT_FORMATS.join(" vagy ")}, vagy elhagyva (cikk).`,
+      );
     try {
-      return await this.store.create(conclusionId, user.id);
+      return await this.store.create(conclusionId, user.id, format);
     } catch (error) {
       if (error instanceof DraftConclusionNotFound)
         throw new NotFoundException(error.message);

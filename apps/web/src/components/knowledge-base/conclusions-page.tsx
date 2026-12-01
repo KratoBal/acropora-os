@@ -85,7 +85,29 @@ export function ConclusionsPage() {
     conclusionId: string;
     contentId: string;
     citations: number;
+    format: "ARTICLE" | "VIDEO_SCRIPT";
   } | null>(null);
+  const makeDraft = (
+    conclusionId: string,
+    format: "ARTICLE" | "VIDEO_SCRIPT",
+  ) => {
+    setBusy(true);
+    setError(null);
+    knowledgeBaseApi
+      .articleDraftFromConclusion(token, conclusionId, format)
+      .then((made) =>
+        setDrafted({
+          conclusionId,
+          contentId: made.contentId,
+          citations: made.citations,
+          format,
+        }),
+      )
+      .catch((cause: unknown) =>
+        setError((cause as Error)?.message ?? "A vázlat nem készült el."),
+      )
+      .finally(() => setBusy(false));
+  };
 
   const load = useCallback(
     (signal?: AbortSignal) => {
@@ -440,43 +462,36 @@ export function ConclusionsPage() {
                   </PilotButton>
                 ) : null}
                 {current.status === "APPROVED" && canDraftArticle ? (
-                  <PilotButton
-                    variant="secondary"
-                    size="action"
-                    disabled={busy}
-                    onClick={() => {
-                      setBusy(true);
-                      setError(null);
-                      knowledgeBaseApi
-                        .articleDraftFromConclusion(token, current.id)
-                        .then((made) =>
-                          setDrafted({
-                            conclusionId: current.id,
-                            contentId: made.contentId,
-                            citations: made.citations,
-                          }),
-                        )
-                        .catch((cause: unknown) =>
-                          setError(
-                            (cause as Error)?.message ??
-                              "A cikkvázlat nem készült el.",
-                          ),
-                        )
-                        .finally(() => setBusy(false));
-                    }}
-                  >
-                    Cikkvázlat a Tartalomba
-                  </PilotButton>
+                  <>
+                    <PilotButton
+                      variant="secondary"
+                      size="action"
+                      disabled={busy}
+                      onClick={() => makeDraft(current.id, "ARTICLE")}
+                    >
+                      Cikkvázlat a Tartalomba
+                    </PilotButton>
+                    <PilotButton
+                      variant="secondary"
+                      size="action"
+                      disabled={busy}
+                      onClick={() => makeDraft(current.id, "VIDEO_SCRIPT")}
+                    >
+                      Videó-forgatókönyv a Tartalomba
+                    </PilotButton>
+                  </>
                 ) : null}
                 {drafted && drafted.conclusionId === current.id ? (
                   <span className="text-sm text-pilot-grey-700">
-                    A vázlat elkészült ({drafted.citations} hivatkozott
-                    mondattal).{" "}
+                    {drafted.format === "VIDEO_SCRIPT"
+                      ? "A forgatókönyv-vázlat"
+                      : "A vázlat"}{" "}
+                    elkészült ({drafted.citations} hivatkozott mondattal).{" "}
                     <Link
                       href={`/tartalom/${encodeURIComponent(drafted.contentId)}/cikk`}
                       className="font-medium text-pilot-aqua-700 underline"
                     >
-                      Megnyitás a cikkszerkesztőben
+                      Megnyitás a szerkesztőben
                     </Link>
                   </span>
                 ) : null}
