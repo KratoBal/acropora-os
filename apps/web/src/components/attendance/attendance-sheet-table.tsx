@@ -161,7 +161,11 @@ export function AttendanceSheetTable({
                     ? formatAttendanceHours(row.minutes)
                     : ""}
                 </td>
-                <td className="py-1.5 pr-3">{noteCell(row, showPlanned)}</td>
+                {/* a floor width: on a phone a day's own note otherwise wraps a word a line and the row grows tall (stage
+                    shot at 390 px, 2026-12-01); the table scrolls sideways inside its card anyway */}
+                <td className="min-w-56 py-1.5 pr-3">
+                  {noteCell(row, showPlanned)}
+                </td>
                 <td className="py-1.5">
                   {canEdit(row) ? (
                     <PilotButton
