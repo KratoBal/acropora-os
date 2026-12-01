@@ -1501,13 +1501,13 @@ describe("the accountant package by invoice date", () => {
       files: { "mb-1": await pdfOfPages(1) },
     });
     const all = await missing.month("2026-10", {
-      tab: "FOUND",
+      tab: "ALL",
       page: 1,
       pageSize: 25,
     });
     assert.equal(all.pagination.totalItems, 2);
     const lacking = await missing.month("2026-10", {
-      tab: "FOUND",
+      tab: "ALL",
       packagePdf: "MISSING",
       page: 1,
       pageSize: 25,
@@ -1517,6 +1517,137 @@ describe("the accountant package by invoice date", () => {
       [bad.id],
     );
     assert.equal(lacking.pagination.totalItems, 1);
+  });
+});
+
+/*
+  A „PDF HIÁNYZIK” ÁLLAPOT (Balázs, 2026-12-01 07:53 UTC, acrobot 64088): a bankkal párosított, de PDF nélküli számla a Hiányzik fülön áll, és a csempe számolja. MI PIROSÍT: ha a
+  PDF nélküli Megvan tétel a Megvan fülön marad; ha a PDF-es tétel is áthelyeződik (kontroll); ha a Hiányzik fül nem hozza; ha a csempe nem számolja, vagy a Megvan csempe még
+  számolja; ha a sárga sáv és az állapot más tételeket jelöl (egy forrás); ha a papíron megvan jelölés is PDF-hiányosnak látszik; ha a drawer még Megvan; ha a hónap állapota megváltozik.
+*/
+describe("the Megvan debit without its PDF is PDF hiányzik", () => {
+  const build = async (paperMarked = false) => {
+    const good = debit("2026-10-03", 1000, "Szállító Kft.");
+    const bad = debit("2026-10-04", 2000, "Másik Bt.");
+    const harness = service({
+      debits: [good, bad],
+      documents: [
+        document({
+          id: "mb-1",
+          number: "MB-1",
+          date: "2026-10-02",
+          gross: D(1000),
+        }),
+        document({
+          id: "mb-2",
+          number: "MB-2",
+          date: "2026-10-02",
+          gross: D(2000),
+          supplierName: "Másik Bt.",
+          ...(paperMarked ? { paperMarked: true } : {}),
+        }),
+      ],
+      billing: [],
+      files: { "mb-1": await pdfOfPages(1) },
+    });
+    return { ...harness, good, bad };
+  };
+  const query = (tab: "MISSING" | "FOUND" | "ALL") => ({
+    tab,
+    page: 1,
+    pageSize: 25,
+  });
+
+  it("the Hiányzik tab lists it with the state, the Megvan tab does not, and the PDF-ful item stays Megvan", async () => {
+    const { missing, good, bad } = await build();
+    const hiányzik = await missing.month("2026-10", query("MISSING"));
+    assert.deepEqual(
+      hiányzik.items.map((item) => [item.id, item.state]),
+      [[bad.id, "PDF_MISSING"]],
+    );
+    const found = await missing.month("2026-10", query("FOUND"));
+    assert.deepEqual(
+      found.items.map((item) => [item.id, item.state]),
+      [[good.id, "FOUND"]],
+    );
+  });
+
+  it("the tiles count it once: the PDF hiányzik tile has it, the Megvan tile no longer does", async () => {
+    const { missing } = await build();
+    const month = await missing.month("2026-10", query("ALL"));
+    assert.equal(month.tiles.pdfMissing, 1);
+    assert.equal(month.tiles.found, 1);
+  });
+
+  it("the band and the state are one measurement: the same ids", async () => {
+    const { missing } = await build();
+    const check = await missing.packageCheck("2026-10");
+    const lackingIds = check.items
+      .filter((entry) =>
+        ["NOT_PDF", "NO_FILE", "PDF_MISSING"].includes(entry.pdf),
+      )
+      .map((entry) => entry.id)
+      .sort();
+    const month = await missing.month("2026-10", query("ALL"));
+    assert.deepEqual(
+      month.items
+        .filter((item) => item.state === "PDF_MISSING")
+        .map((item) => item.id)
+        .sort(),
+      lackingIds,
+    );
+  });
+
+  it("a paper-marked invoice is not lacking: the debit stays Megvan", async () => {
+    const { missing, bad } = await build(true);
+    const month = await missing.month("2026-10", query("ALL"));
+    assert.equal(
+      month.items.find((item) => item.id === bad.id)!.state,
+      "FOUND",
+    );
+    assert.equal(month.tiles.pdfMissing, 0);
+  });
+
+  it("the drawer shows the same state and the attach action, and the month status does not change", async () => {
+    const { missing, bad } = await build();
+    const detail = await missing.item(bad.id);
+    assert.deepEqual(
+      [detail.state, detail.action],
+      ["PDF_MISSING", "ATTACH_PDF"],
+    );
+  });
+
+  it("the month status is the same as on the month list: a missing PDF does not make the month Hiányos", async () => {
+    // a 2026-08 az egyetlen hónap, aminek van kivonata a próbapadon: ott a hónap Kész, a lista és a lap egyaránt
+    const good = debit("2026-08-03", 1000, "Szállító Kft.");
+    const bad = debit("2026-08-04", 2000, "Másik Bt.");
+    const { missing } = service({
+      debits: [good, bad],
+      documents: [
+        document({
+          id: "mb-1",
+          number: "MB-1",
+          date: "2026-08-02",
+          gross: D(1000),
+        }),
+        document({
+          id: "mb-2",
+          number: "MB-2",
+          date: "2026-08-02",
+          gross: D(2000),
+          supplierName: "Másik Bt.",
+        }),
+      ],
+      billing: [],
+      files: { "mb-1": await pdfOfPages(1) },
+    });
+    const month = await missing.month("2026-08", query("ALL"));
+    assert.equal(month.tiles.pdfMissing, 1);
+    const listed = (await missing.months()).months.find(
+      (entry) => entry.month === "2026-08",
+    )!;
+    assert.equal(listed.status, "READY");
+    assert.equal(month.status, listed.status);
   });
 });
 
@@ -1560,7 +1691,11 @@ describe("the paper mark of the invoice shows on its paired debit", () => {
     assert.deepEqual([marked.state, marked.paperOriginal], ["FOUND", true]);
     // a jelölés a SZÁMLÁN áll: a terhelésen itt nem vonható vissza
     assert.equal(marked.paperOriginalMarkedHere, false);
-    assert.deepEqual([plain.state, plain.paperOriginal], ["FOUND", false]);
+    // a jelöletlen számlának itt nincs tárolt fájlja: a PDF-je hiányzik (2026-12-01 óta külön állapot), és papíron sem jelölt
+    assert.deepEqual(
+      [plain.state, plain.paperOriginal],
+      ["PDF_MISSING", false],
+    );
   });
 
   it("a mark on the debit itself is marked here, with or without the invoice's", async () => {

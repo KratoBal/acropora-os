@@ -12,6 +12,7 @@ import type { MissingInvoiceJevService } from "./missing-invoice-jev.service.js"
 import type { MissingInvoicesRepository } from "./missing-invoices.repository.js";
 import { MissingInvoicesService } from "./missing-invoices.service.js";
 import type { SupplierInvoiceImportService } from "../purchasing/supplier-invoice-import/supplier-invoice-import.service.js";
+import { packageRepositoryFake } from "../testing/package-repository.fixture.js";
 
 const READER = {} as unknown as SupplierInvoiceImportService;
 const ACCOUNT = {
@@ -66,6 +67,7 @@ function setup(enabled = true) {
     manualMatches: async () => new Map(matches),
     manualMatchRows: async () => [],
     candidates: async () => documents,
+    ...packageRepositoryFake(),
     uncheckedMailboxContent: async () => [],
     setPayee: async () => undefined,
     pair: async (input: { bankTransactionId: string; documentId: string }) => {

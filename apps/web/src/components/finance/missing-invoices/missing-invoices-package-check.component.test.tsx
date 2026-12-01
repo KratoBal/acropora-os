@@ -58,6 +58,7 @@ const base = (over: Partial<Props> = {}): Props => ({
     originalMissing: 0,
     noInvoiceNeeded: 0,
     awaitingCollector: 0,
+    pdfMissing: 0,
     awaitingPartners: [],
   },
   tab: "FOUND",

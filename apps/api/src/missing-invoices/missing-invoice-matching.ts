@@ -185,7 +185,9 @@ export type ItemState =
   /** Sztornózva, de a visszatérítés a határidőig nem jött meg. */
   | "REFUND_MISSING"
   /** Kártyás fizetés, a havi gyűjtőszámlája a határidején belül még jöhet. */
-  | "AWAITING_COLLECTOR";
+  | "AWAITING_COLLECTOR"
+  /** A számla megvan és párosított, de a PDF-je hiányzik: a hónap lapja képezi a Megvan sorból, a párosító nem adja (Balázs, 2026-12-01). */
+  | "PDF_MISSING";
 
 export interface MatchOutcome {
   state: ItemState;
