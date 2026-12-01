@@ -111,6 +111,40 @@ describe("the attendance sheet PDF", () => {
     assert.ok(texts.some((text) => text.includes("2027. március")));
   });
 
+  it("prints a day's own note after the kind, and a future day's note not at all (t-20261201-jelenleti-sajat-nap)", async () => {
+    const midday = new Date("2026-11-13T10:00:00.000Z");
+    const bytes = await attendanceSheetDocument({
+      sheet: attendanceSheet({
+        month: "2026-11",
+        schedules: [schedule],
+        entries: [entry("2026-11-07", "WORKED", "09:00", "13:00")],
+        notes: [
+          { date: "2026-11-03", note: "Biodom ügyelet" },
+          { date: "2026-11-07", note: "Biodom ügyelet" },
+          { date: "2026-11-11", note: "orvosnál" },
+          { date: "2026-11-20", note: "tervezett ügyelet" },
+        ],
+        now: midday,
+      }),
+      employeeName: "Kovács Anna",
+      printedAt: midday,
+    });
+    const texts = (await readPdfTextLines(bytes)).map((line) =>
+      line.text.replace(/\s+/g, " ").trim(),
+    );
+    for (const expected of [
+      "11. 03. K 07:00 16:00 9:00 Biodom ügyelet",
+      "11. 07. Szo 09:00 13:00 4:00 eltérő munkaidő · Biodom ügyelet",
+      "11. 11. Sze 07:00 16:00 9:00 orvosnál",
+      "11. 20. P",
+    ])
+      assert.ok(
+        texts.includes(expected),
+        `${expected}: ${JSON.stringify(texts)}`,
+      );
+    assert.ok(!texts.some((text) => text.includes("tervezett")));
+  });
+
   it("names the month in Hungarian", () => {
     assert.equal(attendanceMonthLabel("2026-01"), "2026. január");
     assert.equal(attendanceMonthLabel("2026-12"), "2026. december");

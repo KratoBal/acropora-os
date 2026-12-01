@@ -891,6 +891,11 @@ export const ANONYMIZATION_REGISTER: Readonly<
   AttendanceDay: {
     updatedById: "identifier",
   },
+  // The employee's own words on a day ("Biodom ügyelet"): free text, it may name a person or a place.
+  AttendanceDayNote: {
+    note: "freeText",
+    updatedById: "identifier",
+  },
   // The sheet printed for signature (S2d): the PDF carries the employee's name and days, like any stored document.
   AttendanceSignedSheet: {
     month: "business",

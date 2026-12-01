@@ -9,11 +9,7 @@ import {
   ValidateNested,
 } from "class-validator";
 
-import {
-  ATTENDANCE_DAY_KINDS,
-  ATTENDANCE_SELF_KINDS,
-  type AttendanceDayKind,
-} from "@acropora/types";
+import { ATTENDANCE_DAY_KINDS, type AttendanceDayKind } from "@acropora/types";
 
 /*
   THE SHAPE ONLY. Whether a time is a time of day, a departure after the arrival, a weekday in 1..7 and once, a mark without
@@ -49,7 +45,17 @@ export class AttendanceSheetQueryDto {
   @IsString() month!: string;
 }
 
-/** S3: what an employee may mark for themselves (leave, day off); the shared rule decides the rest. */
+/**
+ * The employee's own day (t-20261201-jelenleti-sajat-nap): the same shape as an admin's, the shared
+ * `attendanceOwnDayProblem` decides the rest. An older phone that sends only `{ kind }` (leave, day off) still fits.
+ */
 export class SaveOwnAttendanceDayDto {
-  @IsIn(ATTENDANCE_SELF_KINDS) kind!: (typeof ATTENDANCE_SELF_KINDS)[number];
+  @IsIn(ATTENDANCE_DAY_KINDS) kind!: AttendanceDayKind;
+  @IsOptional() @IsString() start?: string | null;
+  @IsOptional() @IsString() end?: string | null;
+}
+
+/** A day's note; the shared `attendanceNoteProblem` decides whether it fits on the sheet. */
+export class SaveAttendanceDayNoteDto {
+  @IsString() note!: string;
 }

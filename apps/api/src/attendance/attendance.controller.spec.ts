@@ -28,9 +28,11 @@ describe("AttendanceController", () => {
     assert.deepEqual(handlers, [
       "days",
       "deleteDay",
+      "deleteDayNote",
       "deleteSchedule",
       "printForSignature",
       "saveDay",
+      "saveDayNote",
       "saveSchedule",
       "schedules",
       "sheet",
@@ -52,17 +54,23 @@ describe("AttendanceController", () => {
       deleteSchedule: record("deleteSchedule"),
       saveDay: record("saveDay"),
       deleteDay: record("deleteDay"),
+      saveDayNote: record("saveDayNote"),
+      deleteDayNote: record("deleteDayNote"),
     } as never);
     const me = { id: "admin-1" } as never;
     await controller.saveSchedule("u-1", "2026-11-01", { days: [] }, me);
     await controller.deleteSchedule("u-1", "2026-11-01", me);
     await controller.saveDay("u-1", "2026-11-13", { kind: "SICK" }, me);
     await controller.deleteDay("u-1", "2026-11-13", me);
+    await controller.saveDayNote("u-1", "2026-11-13", { note: "x" }, me);
+    await controller.deleteDayNote("u-1", "2026-11-13", me);
     assert.deepEqual(seen, [
       ["saveSchedule", "u-1", "2026-11-01", [], "admin-1"],
       ["deleteSchedule", "u-1", "2026-11-01", "admin-1"],
       ["saveDay", "u-1", "2026-11-13", { kind: "SICK" }, "admin-1"],
       ["deleteDay", "u-1", "2026-11-13", "admin-1"],
+      ["saveDayNote", "u-1", "2026-11-13", "x", "admin-1"],
+      ["deleteDayNote", "u-1", "2026-11-13", "admin-1"],
     ]);
   });
 

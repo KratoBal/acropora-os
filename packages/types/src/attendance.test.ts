@@ -2,8 +2,13 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  ATTENDANCE_NOTE_MAX_LENGTH,
+  ATTENDANCE_OWN_MONTH_CLOSED,
+  ATTENDANCE_OWN_SICK_AHEAD,
   ATTENDANCE_SELF_TAKEN,
   attendanceDayProblem,
+  attendanceNoteProblem,
+  attendanceOwnDayProblem,
   attendanceSelfMarkProblem,
   attendanceRangeProblem,
   attendanceWeekProblem,
@@ -207,5 +212,108 @@ describe("an employee's own marks (S3)", () => {
         ATTENDANCE_SELF_TAKEN,
         existing,
       );
+  });
+});
+
+describe("an employee's own days (t-20261201-jelenleti-sajat-nap)", () => {
+  const today = "2026-12-01";
+  const open = { today, monthClosed: false, takenByOther: false };
+
+  it("allows every kind back to the past and today, and other times and leave ahead", () => {
+    const days = [
+      { kind: "WORKED", start: "08:00", end: "17:30" },
+      { kind: "SICK" },
+      { kind: "LEAVE" },
+      { kind: "DAY_OFF" },
+    ] as const;
+    for (const date of ["2026-10-15", "2026-11-28", today])
+      for (const day of days)
+        assert.equal(
+          attendanceOwnDayProblem({ ...open, date, day }),
+          null,
+          `${date} ${day.kind}`,
+        );
+    for (const day of days.filter((d) => d.kind !== "SICK"))
+      assert.equal(
+        attendanceOwnDayProblem({ ...open, date: "2026-12-04", day }),
+        null,
+        `ahead ${day.kind}`,
+      );
+    assert.equal(
+      attendanceOwnDayProblem({ ...open, date: "2026-11-02" }),
+      null,
+      "removal",
+    );
+  });
+
+  it("refuses a sick day ahead, a closed month, an admin's entry, a bad day and a bad entry", () => {
+    assert.equal(
+      attendanceOwnDayProblem({
+        ...open,
+        date: "2026-12-02",
+        day: { kind: "SICK" },
+      }),
+      ATTENDANCE_OWN_SICK_AHEAD,
+    );
+    for (const day of [undefined, { kind: "LEAVE" } as const])
+      assert.equal(
+        attendanceOwnDayProblem({
+          ...open,
+          monthClosed: true,
+          date: "2026-11-02",
+          day,
+        }),
+        ATTENDANCE_OWN_MONTH_CLOSED,
+      );
+    for (const day of [undefined, { kind: "LEAVE" } as const])
+      assert.equal(
+        attendanceOwnDayProblem({
+          ...open,
+          takenByOther: true,
+          date: "2026-11-02",
+          day,
+        }),
+        ATTENDANCE_SELF_TAKEN,
+      );
+    assert.match(
+      attendanceOwnDayProblem({ ...open, date: "2026-02-30" })!,
+      /Nem érvényes dátum/,
+    );
+    assert.match(
+      attendanceOwnDayProblem({
+        ...open,
+        date: "2026-11-02",
+        day: { kind: "WORKED", start: "17:00", end: "08:00" },
+      })!,
+      /érkezés után/,
+    );
+    assert.match(
+      attendanceOwnDayProblem({
+        ...open,
+        date: "2026-11-02",
+        day: { kind: "LEAVE", start: "08:00", end: "16:00" },
+      })!,
+      /nem tartozik időpont/,
+    );
+  });
+});
+
+describe("a day's note", () => {
+  it("takes one line up to the limit, trimmed", () => {
+    assert.equal(attendanceNoteProblem("  Biodom ügyelet "), null);
+    assert.equal(
+      attendanceNoteProblem("x".repeat(ATTENDANCE_NOTE_MAX_LENGTH)),
+      null,
+    );
+  });
+
+  it("refuses an empty note, a long one and a line break", () => {
+    assert.match(attendanceNoteProblem("   ")!, /üres/);
+    assert.match(
+      attendanceNoteProblem("x".repeat(ATTENDANCE_NOTE_MAX_LENGTH + 1))!,
+      /legfeljebb/,
+    );
+    for (const text of ["Biodom\nügyelet", "Biodom\tügyelet"])
+      assert.match(attendanceNoteProblem(text)!, /egy sor/, text);
   });
 });
