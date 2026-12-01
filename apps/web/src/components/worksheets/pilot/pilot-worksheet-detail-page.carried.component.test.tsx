@@ -18,6 +18,8 @@ import {
   setOnLine,
 } from "@/components/service/service-offline-notice.testing";
 
+import { listedSelect } from "@/test/listed-option";
+
 import { PilotWorksheetDetailPage as WorksheetDetailPage } from "./pilot-worksheet-detail-page";
 
 /**
@@ -81,6 +83,18 @@ vi.mock("@/components/navigation-history", () => ({
   }),
 }));
 vi.mock("@/lib/api/worksheets", () => ({ worksheetsApi: api }));
+/*
+  A BEÁGYAZOTT WIDGETEK HÁLÓZATI HÍVÁSAI (2026-12-01, pelyhes teszt, kártya 5e23892a): ez a spec a VALÓDI widgeteket rajzolja (az anyagigény-lista és az
+  eszköz-választó), amik a mountkor a saját API-jukat hívják. Mockolatlanul a hívás a happy-dom alap-címére (127.0.0.1:3000) megy, ECONNREFUSED-del
+  bukik, és a widget egy KISSÉ KÉSŐBB, kiszámíthatatlan pillanatban állít hibát: ez a teszt futását vezérli, nem a lapét. Üres, azonnali válasz: a
+  widgetek mérése a saját specjeikben áll, itt csak az kell, hogy nincs hálózat.
+*/
+vi.mock("@/lib/api/material-requests", () => ({
+  materialRequestsApi: { listForWorksheet: async () => ({ items: [] }) },
+}));
+vi.mock("@/lib/api/assets", () => ({
+  assetsApi: { list: async () => ({ items: [] }) },
+}));
 
 const session: Session = {
   id: "session-1",
@@ -468,8 +482,8 @@ describe("WorksheetDetailPage és az aláíró", () => {
     */
     api.detail.mockResolvedValue(awaitingSignature());
     render(<WorksheetDetailPage worksheetId="worksheet-1" />);
-    await screen.findByLabelText("Aláíró");
-    fireEvent.change(screen.getByLabelText("Aláíró"), {
+    // a választás a megjelent SORRA megy (a jelöltek külön hívás válaszával jönnek, a mező előbb áll ott)
+    fireEvent.change(await listedSelect("Aláíró", "kontakt-1"), {
       target: { value: "kontakt-1" },
     });
     fireEvent.change(screen.getByLabelText("Aláírókód"), {
@@ -500,12 +514,11 @@ describe("WorksheetDetailPage és az aláíró", () => {
     */
     api.detail.mockResolvedValue(awaitingSignature());
     render(<WorksheetDetailPage worksheetId="worksheet-1" />);
-    await screen.findByLabelText("Aláíró");
+    // a mező előbb jelenik meg, mint a listája (a jelöltek külön hívás válaszával jönnek): a választás a megjelent SORRA megy, nem egy még nem létezőre
+    const signer = await listedSelect("Aláíró", "kontakt-1");
     expect(screen.getByLabelText("Aláíró neve")).toBeTruthy();
     expect(screen.getByText(/a nevet te írtad be/)).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("Aláíró"), {
-      target: { value: "kontakt-1" },
-    });
+    fireEvent.change(signer, { target: { value: "kontakt-1" } });
     await waitFor(() =>
       expect(screen.queryByLabelText("Aláíró neve")).toBeNull(),
     );
@@ -621,11 +634,9 @@ describe("WorksheetDetailPage és az aláírókód", () => {
     */
     api.detail.mockResolvedValue(awaitingSignature());
     render(<WorksheetDetailPage worksheetId="worksheet-1" />);
-    await screen.findByLabelText("Aláíró");
+    const signer = await listedSelect("Aláíró", "kontakt-1");
     expect(screen.queryByLabelText("Aláírókód")).toBeNull();
-    fireEvent.change(screen.getByLabelText("Aláíró"), {
-      target: { value: "kontakt-1" },
-    });
+    fireEvent.change(signer, { target: { value: "kontakt-1" } });
     await waitFor(() =>
       expect(screen.getByLabelText("Aláírókód")).toBeTruthy(),
     );
@@ -640,8 +651,8 @@ describe("WorksheetDetailPage és az aláírókód", () => {
     */
     api.detail.mockResolvedValue(awaitingSignature());
     render(<WorksheetDetailPage worksheetId="worksheet-1" />);
-    await screen.findByLabelText("Aláíró");
-    fireEvent.change(screen.getByLabelText("Aláíró"), {
+    // a választás a megjelent SORRA megy (a jelöltek külön hívás válaszával jönnek, a mező előbb áll ott)
+    fireEvent.change(await listedSelect("Aláíró", "kontakt-1"), {
       target: { value: "kontakt-1" },
     });
     fireEvent.change(await screen.findByLabelText("Aláírókód"), {
