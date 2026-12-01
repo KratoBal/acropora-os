@@ -85,6 +85,12 @@ vi.mock("@acropora/types", () => ({
       description: "A partner portálon hozzárendelheti az eszközöket.",
       audience: "partner",
     },
+    {
+      value: "TICKET_MAIL_AI_WATCH",
+      label: "E-mail AI figyelése",
+      description: "A ticket@ levélből vázlat készül.",
+      audience: "both",
+    },
   ],
 }));
 vi.mock("@/components/service-jobs/partner-picker", () => ({
@@ -328,6 +334,31 @@ describe("UserEditorPage partner szerepköre", () => {
         }),
       ).toBeInTheDocument(),
     );
+  });
+
+  /**
+   * A MINDKÉT FIÓKON ÉRTELMES KÉPESSÉG (`audience: "both"`, kártya 1eefb610): az "E-mail AI figyelése" a saját kollégánál ÉS a partner-fióknál is
+   * ott áll. MI PIROSÍT: ha a szűrő csak a két régi értéket ismerné (a "both" egyik ágon sem jelenne meg), vagy ha csak az egyik ágon.
+   */
+  it("a mindkét fiókra való képesség (audience: both) belsősnél és partner-fióknál is megjelenik", async () => {
+    await renderLoaded();
+
+    expect(
+      screen.getByRole("checkbox", { name: /E-mail AI figyelése/ }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Vevő kiválasztása" }));
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("checkbox", {
+          name: /Eszköz hozzárendelése akváriumhoz/,
+        }),
+      ).toBeInTheDocument(),
+    );
+    expect(
+      screen.getByRole("checkbox", { name: /E-mail AI figyelése/ }),
+    ).toBeInTheDocument();
   });
 
   /**

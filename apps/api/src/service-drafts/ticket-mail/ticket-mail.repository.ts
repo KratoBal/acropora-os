@@ -46,8 +46,10 @@ export class TicketMailRepository {
   }
 
   /**
-   * THE SENDER AS A USER, or null: an ACTIVE INTERNAL account (no customer, no supplier, not a service account) whose email equals the address
-   * (case-insensitively). A partner or supplier account is not a known sender. The capability and the departments are read for that user only.
+   * THE SENDER AS A USER, or null: an ACTIVE account that is not a service account and not a supplier's, whose email equals the address
+   * (case-insensitively): an internal colleague (no customer), or a partner account whose partner is active and not archived (card 1eefb610).
+   * The capability and the departments are read for that user only; a partner account's departments are only the ones of its own partner,
+   * so a stale assignment to another partner's place is never proposed.
    */
   async resolveSender(address: string): Promise<ResolvedSender | null> {
     const user = await prisma.user.findFirst({
@@ -55,10 +57,13 @@ export class TicketMailRepository {
         email: { equals: address, mode: "insensitive" },
         isActive: true,
         isServiceAccount: false,
-        customerId: null,
         supplierId: null,
+        OR: [
+          { customerId: null },
+          { customer: { isActive: true, archivedAt: null } },
+        ],
       },
-      select: { id: true, displayName: true },
+      select: { id: true, displayName: true, customerId: true },
     });
     if (!user) return null;
     const [capability, departments] = await Promise.all([
@@ -72,7 +77,13 @@ export class TicketMailRepository {
         select: { userId: true },
       }),
       prisma.userWorksheetDepartment.findMany({
-        where: { userId: user.id, department: { isActive: true } },
+        where: {
+          userId: user.id,
+          department: {
+            isActive: true,
+            ...(user.customerId ? { customerId: user.customerId } : {}),
+          },
+        },
         select: { departmentId: true },
         orderBy: { departmentId: "asc" },
       }),
@@ -80,6 +91,7 @@ export class TicketMailRepository {
     return {
       userId: user.id,
       displayName: user.displayName,
+      customerId: user.customerId,
       watching: capability !== null,
       departmentIds: departments.map((d) => d.departmentId),
     };

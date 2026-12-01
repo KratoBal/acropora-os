@@ -64,7 +64,14 @@ export interface ServiceDraftItem {
     fromAddress: string | null;
     /** Hány csatolmány maradt ki (típus, méret vagy darabszám miatt). */
     droppedAttachments: number;
+    /**
+     * A feladó-hitelesítés eredménye (ticket@, kártya 1eefb610): `DMARC_PASS`, `DMARC_NONE` (a feladó domainje nem hitelesít), `DMARC_NOT_PASS`, ...;
+     * az ismeretlen feladó sora ebből mondja meg, miért nem lett vázlat. A Cápasuli soroknál null.
+     */
+    authVerdict?: string | null;
   };
+  /** A feladó partner-fiókjának partnere (kártya 1eefb610): a vázlat csak ennek a helyszínére fogadható el. Null: belsős vagy ismeretlen feladó. */
+  senderCustomerId?: string | null;
   attachments: Array<{
     id: string;
     fileName: string;
