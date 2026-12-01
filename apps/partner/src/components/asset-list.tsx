@@ -207,7 +207,7 @@ export function AssetList() {
             <div
               className={`flex h-9 w-9 items-center justify-center rounded-lg ${
                 tile.key === "IN_REPAIR"
-                  ? "bg-pilot-amber-50 text-pilot-amber-600"
+                  ? "bg-pilot-amber-50 text-pilot-amber-700"
                   : "bg-pilot-aqua-50 text-pilot-aqua-600"
               }`}
             >

@@ -422,7 +422,7 @@ export function BillingNewCustomerForm({
         </p>
       ) : null}
       {duplicates ? (
-        <div className="space-y-2 rounded-lg bg-white px-4 py-3 ring-1 ring-pilot-amber-200">
+        <div className="space-y-2 rounded-lg bg-pilot-amber-50 px-4 py-3 ring-1 ring-pilot-amber-100">
           <p className="text-xs text-pilot-amber-700">
             Ezzel az adószámmal már van vevő:
           </p>

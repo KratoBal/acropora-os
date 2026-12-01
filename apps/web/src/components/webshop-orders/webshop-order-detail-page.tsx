@@ -365,7 +365,7 @@ function StatusDialog({
           </p>
         ) : null}
         {gateHeld && canOverrideShipping && !(personalOffered && personal) ? (
-          <div className="space-y-2 rounded-lg border border-pilot-amber-200 bg-pilot-amber-50 p-3">
+          <div className="space-y-2 rounded-lg border border-pilot-amber-100 bg-pilot-amber-50 p-3">
             <p className="text-sm text-pilot-grey-800">
               Felülbírálhatod a kaput, de a kártyás levonás számla és csomag
               nélkül indul. Az indok és a te neved a naplóba kerül.
