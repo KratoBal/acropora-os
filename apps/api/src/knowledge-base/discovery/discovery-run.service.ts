@@ -88,9 +88,11 @@ export class KnowledgeDiscoveryService {
     };
   }
 
+  /** `questionId`: the research question the run starts from (card 77f91576, R1); the HTTP start by hand passes none. */
   async start(
     body: unknown,
     user: AuthenticatedUser,
+    questionId: string | null = null,
   ): Promise<{ id: string; status: "RUNNING" }> {
     const { env, store } = this.deps;
     if (env[DISCOVERY_SWITCH_ENV] !== "on")
@@ -132,6 +134,7 @@ export class KnowledgeDiscoveryService {
         input: parsed.input,
         requestedById: user.id,
         startedAt: this.deps.now(),
+        questionId,
       });
     } catch (error) {
       if (error instanceof RunAlreadyRunning)

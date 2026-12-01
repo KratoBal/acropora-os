@@ -25,6 +25,7 @@ import {
   type OverviewStage,
 } from "@/lib/api/knowledge-base";
 import { KnowledgeBaseTabs, KnowledgeLayerLegend } from "./knowledge-base-tabs";
+import { ResearchQuestionsSection } from "./research-questions-section";
 
 /**
  * A TUDÁSBÁZIS ÁTTEKINTŐJE (Research & Knowledge Engine S4; Figma
@@ -33,8 +34,9 @@ import { KnowledgeBaseTabs, KnowledgeLayerLegend } from "./knowledge-base-tabs";
  * oda van, ahol a képernyő már kész (a Forrásszűrés és a Kiolvasás); a többi kártya a
  * számot mutatja, link nélkül.
  *
- * Egy kutatási projekt van (a pilot kérdése); kutatási-kérdés modell még
- * nincs, ezért az „Új kutatási kérdés” gomb sincs (mögötte semmi nem állna).
+ * A pilot kérdése a „Kutatási projektek” kártyán áll; 2026-12-01 óta (kártya
+ * 77f91576, R1) alatta a kutatási kérdések listája és az „Új kutatási kérdés”
+ * gomb (`ResearchQuestionsSection`): egy kérdés a felderítést indítja.
  */
 export const STAGE_LABELS: Record<OverviewStage, string> = {
   DISCOVERY: "Felderítés",
@@ -59,6 +61,10 @@ export function KnowledgeOverviewPage() {
   const token = session?.token ?? "";
   const canView = Boolean(
     session && hasPermission(session.user, PERMISSIONS.KNOWLEDGE_VIEW),
+  );
+  // a kérdés felvétele felderítést indít: annak a joga kell hozzá
+  const canRun = Boolean(
+    session && hasPermission(session.user, PERMISSIONS.KNOWLEDGE_RESEARCH_RUN),
   );
   const [overview, setOverview] = useState<KnowledgeOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -182,6 +188,8 @@ export function KnowledgeOverviewPage() {
               </dl>
             </PilotCard>
           </section>
+
+          <ResearchQuestionsSection token={token} canRun={canRun} />
 
           <PilotCard className="space-y-4 p-5">
             <h2 className="text-lg font-semibold text-pilot-grey-900">
