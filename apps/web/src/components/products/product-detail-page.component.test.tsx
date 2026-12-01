@@ -318,6 +318,46 @@ describe("ProductDetailPage mirror ownership", () => {
     terméknél egy változat értékét adná ki a termékének, vagy ha a lap a sötét
     preferenciát követné, amihez a tervnek nincs értéke.
   */
+  /*
+    AZ ÁFA-KULCS A VÁLTOZATNÁL (kártya f95615b5). MI PIROSÍT: ha egy Acropora-gazdájú termék üres kulcsa nem látszik
+    hiánynak (a számla és a pénztár ebből dolgozik); ha a UNAS-gazdájú termék üres kulcsa hiánynak látszik (ott a tükör
+    tartja); ha a tárolt „27.00” nem 27%-ként áll.
+  */
+  it("az ÁFA-kulcs a változatnál: Acropora-terméknél az üres hiány, UNAS-terméknél nem", async () => {
+    const variant = detail.variants[0]!;
+    api.detail.mockResolvedValue({
+      ...detail,
+      catalogAuthority: "ACROPORA",
+      variants: [{ ...variant, vatRate: null }],
+    });
+    const { unmount } = render(<ProductDetailPage productId="product-1" />);
+    const own = await screen.findByText("Változatok és SKU-k");
+    const ownSection = own.closest("section")!;
+    expect(within(ownSection).getByText("Nincs megadva")).toBeInTheDocument();
+    unmount();
+
+    api.detail.mockResolvedValue({
+      ...detail,
+      variants: [{ ...variant, vatRate: null }],
+    });
+    const second = render(<ProductDetailPage productId="product-1" />);
+    const mirrored = (await screen.findByText("Változatok és SKU-k")).closest(
+      "section",
+    )!;
+    expect(within(mirrored).queryByText("Nincs megadva")).toBeNull();
+    second.unmount();
+
+    api.detail.mockResolvedValue({
+      ...detail,
+      variants: [{ ...variant, vatRate: "27.00" }],
+    });
+    render(<ProductDetailPage productId="product-1" />);
+    const stated = (await screen.findByText("Változatok és SKU-k")).closest(
+      "section",
+    )!;
+    expect(within(stated).getByText("27%")).toBeInTheDocument();
+  });
+
   it("a kártyák páronként állnak: bal, jobb, bal, jobb", async () => {
     render(<ProductDetailPage productId="product-1" />);
     await screen.findByText("UNAS terméktükör");
@@ -756,7 +796,10 @@ describe("ProductDetailPage mirror ownership", () => {
         ?.textContent,
     ).toBe("1000 Ft");
     expect(screen.getByText("Utolsó beszerzési ÁFA")).toBeInTheDocument();
-    expect(screen.getByText("27%")).toBeInTheDocument();
+    // its own field: the variant's VAT rate stands on the page too (card f95615b5)
+    expect(
+      screen.getByText("Utolsó beszerzési ÁFA").nextElementSibling?.textContent,
+    ).toBe("27%");
     expect(screen.getByText("Utolsó beszerzési bruttó ár")).toBeInTheDocument();
     // was the raw "1270.00" (T1.5): the computed gross goes through the formatter
     expect(

@@ -584,8 +584,8 @@ describe("PurchaseInvoiceEuEditorPage NAV bevételezés", () => {
               name: "Teszt termék",
               primaryCategoryId: "category-1",
               brandId: undefined,
-              // #1199 P-026: a new product starts at the Hungarian standard rate
-              vatRate: 27,
+              // card f95615b5: nothing typed, so no rate is sent; the server takes the invoice line's own rate
+              vatRate: undefined,
               ean: undefined,
               supplierSku: undefined,
               webshopDraft: false,
@@ -1194,7 +1194,7 @@ describe("PurchaseInvoiceEuEditorPage új termék a számlasorból", () => {
       name: "Dupla Marin Coral Plugs 10 St., SB",
       primaryCategoryId: undefined,
       brandId: "brand-dupla",
-      vatRate: 27,
+      vatRate: undefined,
       ean: "4011444815934",
       supplierSku: "81593",
       // not asked for the webshop: the product stays out of the Medusa projection

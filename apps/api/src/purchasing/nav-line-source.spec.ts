@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import {
   NO_NAV_LINE_SOURCE,
   navLineSource,
+  navLineVatRate,
   navSourceLines,
   pairExistingLines,
 } from "./nav-line-source.js";
@@ -19,8 +20,8 @@ describe("navSourceLines: a tárolt NAV adat sorai", () => {
         ],
       }),
       [
-        { lineNumber: 1, description: "Só" },
-        { lineNumber: 2, description: "Pumpa" },
+        { lineNumber: 1, description: "Só", vatRatePercent: null },
+        { lineNumber: 2, description: "Pumpa", vatRatePercent: null },
       ],
     );
   });
@@ -45,11 +46,19 @@ describe("navSourceLines: a tárolt NAV adat sorai", () => {
         ],
       }),
       [
-        { lineNumber: null, description: "tört" },
-        { lineNumber: null, description: "nulla" },
-        { lineNumber: null, description: "szöveges szám" },
-        { lineNumber: null, description: "túl nagy" },
-        { lineNumber: 2_147_483_647, description: "legnagyobb" },
+        { lineNumber: null, description: "tört", vatRatePercent: null },
+        { lineNumber: null, description: "nulla", vatRatePercent: null },
+        {
+          lineNumber: null,
+          description: "szöveges szám",
+          vatRatePercent: null,
+        },
+        { lineNumber: null, description: "túl nagy", vatRatePercent: null },
+        {
+          lineNumber: 2_147_483_647,
+          description: "legnagyobb",
+          vatRatePercent: null,
+        },
       ],
     );
   });
@@ -57,10 +66,10 @@ describe("navSourceLines: a tárolt NAV adat sorai", () => {
 
 describe("navLineSource: egy új sor forrása", () => {
   const SOROK = [
-    { lineNumber: 1, description: "Só" },
-    { lineNumber: 2, description: "Pumpa A" },
-    { lineNumber: 2, description: "Pumpa B" },
-    { lineNumber: null, description: "rossz" },
+    { lineNumber: 1, description: "Só", vatRatePercent: 27 },
+    { lineNumber: 2, description: "Pumpa A", vatRatePercent: 27 },
+    { lineNumber: 2, description: "Pumpa B", vatRatePercent: 5 },
+    { lineNumber: null, description: "rossz", vatRatePercent: 27 },
   ];
 
   it("pontosan egy egyező sorszám: a NAV szövege", () => {
@@ -144,5 +153,41 @@ describe("pairExistingLines: a meglévő sorok visszatöltése", () => {
     const osszes =
       pairs.length + Object.values(skipped).reduce((a, b) => a + b, 0);
     assert.equal(osszes, sorok.length);
+  });
+});
+
+/*
+  A NAV-SOR ÁFA-KULCSA (kártya f95615b5). MI PIROSÍT: ha a parser törtből szorzott szövege („7.000000000000001”) nem két
+  tizedesre kerekítve jön; ha egy kulcs nélküli (mentes, fordított adózású) sor kulcsot kap; ha egy nem egyértelmű sorszám
+  (két egyező sor) kulcsot ad.
+*/
+describe("navLineVatRate: a NAV-sor ÁFA-kulcsa", () => {
+  const sorok = navSourceLines({
+    lines: [
+      { lineNumber: 1, description: "Só", vatRatePercent: "27" },
+      {
+        lineNumber: 2,
+        description: "Könyv",
+        vatRatePercent: "7.000000000000001",
+      },
+      { lineNumber: 3, description: "Mentes tétel" },
+      { lineNumber: 4, description: "Rossz", vatRatePercent: "x" },
+      { lineNumber: 5, description: "Kettő", vatRatePercent: "27" },
+      { lineNumber: 5, description: "Kettő", vatRatePercent: "5" },
+    ],
+  });
+
+  it("the line's own rate, rounded to two decimals; none where the NAV line has none", () => {
+    assert.equal(navLineVatRate(sorok, 1), 27);
+    assert.equal(navLineVatRate(sorok, 2), 7);
+    assert.equal(navLineVatRate(sorok, 3), null);
+    assert.equal(navLineVatRate(sorok, 4), null);
+  });
+
+  it("CONTROL: an ambiguous, missing or unknown line number gives no rate", () => {
+    assert.equal(navLineVatRate(sorok, 5), null);
+    assert.equal(navLineVatRate(sorok, 9), null);
+    assert.equal(navLineVatRate(sorok, null), null);
+    assert.equal(navLineVatRate(null, 1), null);
   });
 });

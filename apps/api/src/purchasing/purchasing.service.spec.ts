@@ -786,6 +786,64 @@ describe("PurchasingService.createInvoice: NAV line source", () => {
     );
   });
 
+  /*
+    A SZÁMLASORBÓL FELVETT TERMÉK ÁFA-KULCSA (kártya f95615b5, acrobot 64395). MI PIROSÍT: ha a NAV-számla terméke a
+    számla 27-ét kapja a saját 5-ös sora helyett; ha a kulcs nélküli NAV-sor terméke kulcsot kap; ha a kézi belföldi
+    számla terméke nem kapja a számla kulcsát; ha az EU-s számla terméke kulcsot kap; ha a kézzel beírt kulcsot felülírja.
+  */
+  it("a new product takes its invoice line's own VAT rate, and none where the line has none", async () => {
+    const created = async (
+      input: CreatePurchaseInvoiceDto,
+      navParsedData: unknown = null,
+    ) => {
+      const { service, getCapturedCreateParams } = buildService({
+        variants: new Map(),
+        supplierCountry: input.source === "EU" ? "DE" : "HU",
+        navParsedData,
+      });
+      await service.createInvoice(input, "user-1");
+      return (
+        getCapturedCreateParams()?.lines.map(
+          (l) => l.createLocalProduct?.vatRate?.toString() ?? null,
+        ) ?? []
+      );
+    };
+    const NAV_AFA = {
+      lines: [
+        { lineNumber: 1, description: "Könyv", vatRatePercent: "5" },
+        { lineNumber: 2, description: "Mentes tétel" },
+        { lineNumber: 3, description: "Só", vatRatePercent: "27" },
+      ],
+    };
+    const uj = (navLineNumber: number | undefined, vatRate?: number) =>
+      sor(navLineNumber, {
+        createLocalProduct: {
+          name: `Új ${navLineNumber}`,
+          ...(vatRate === undefined ? {} : { vatRate }),
+        },
+        sourceDescription: `Új ${navLineNumber}`,
+      });
+
+    assert.deepEqual(
+      await created(nav([uj(1), uj(2), uj(3, 18)], "nav-afa"), NAV_AFA),
+      ["5", null, "18"],
+    );
+    assert.deepEqual(
+      await created(
+        baseInput({
+          source: "HU_MANUAL",
+          currency: "HUF",
+          vatRate: 27,
+          lines: [uj(undefined)],
+        }),
+      ),
+      ["27"],
+    );
+    assert.deepEqual(await created(baseInput({ lines: [uj(undefined)] })), [
+      null,
+    ]);
+  });
+
   it("an unknown or ambiguous line number, or none, leaves both fields null and still saves", async () => {
     const { service, getCapturedCreateParams } = buildService({
       variants: new Map([["variant-1", variant()]]),

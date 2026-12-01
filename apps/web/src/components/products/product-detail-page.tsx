@@ -1098,6 +1098,20 @@ export function ProductDetailPage({ productId }: { productId: string }) {
                     {value(variant.unasReportedStock)}
                   </PilotDataItem>
                   <PilotDataItem label="Egység">{variant.unit}</PilotDataItem>
+                  {/*
+                    AZ ÁFA-KULCS (kártya f95615b5): a számlasorból felvett terméknél a sor saját kulcsa; EU-s vagy kulcs nélküli
+                    sornál üres, és azt itt látni kell, mert a számla és a pénztár ebből dolgozik. A UNAS-gazdájú termék kulcsa a
+                    tükörben áll, ott az üres nem hiány.
+                  */}
+                  <PilotDataItem label="ÁFA-kulcs">
+                    {variant.vatRate !== null ? (
+                      `${Number(variant.vatRate).toLocaleString("hu-HU")}%`
+                    ) : product.catalogAuthority === "ACROPORA" ? (
+                      <PilotBadge variant="amber">Nincs megadva</PilotBadge>
+                    ) : (
+                      "—"
+                    )}
+                  </PilotDataItem>
                   <PilotDataItem label="Gyártói cikkszám">
                     {value(variant.manufacturerPartNumber)}
                   </PilotDataItem>
