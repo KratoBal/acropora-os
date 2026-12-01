@@ -18,15 +18,18 @@ import {
  *   anyone else, or a sender whose `From` could not be believed -> `UNKNOWN_SENDER`.
  *
  * THE USER, THE PLACE AND THE NAME ARE LOOKED UP, NEVER GUESSED: they come from the verified sender address through the user record. A sender
- * who is not verified is an unknown sender, however well the header names a colleague. Only an INTERNAL active user can be a known sender
- * (a partner or supplier account is not: their reports come through the partner portal).
+ * who is not verified is an unknown sender, however well the header names a colleague. An active INTERNAL user or an active PARTNER (customer)
+ * account can be a known sender (card 1eefb610, Balázs 2026-12-01: the partner's own mail is a report too); a supplier account is not. The
+ * verification is the same for both: a partner whose From cannot be believed is an unknown sender like anyone else.
  */
 export interface ResolvedSender {
   userId: string;
   displayName: string;
+  /** The partner (customer) of a partner account; null for an internal colleague. Its places are the only ones its draft can be accepted on. */
+  customerId: string | null;
   /** The "E-mail AI figyelése" capability is ticked for this user. */
   watching: boolean;
-  /** The user's ACTIVE assigned departments (places). */
+  /** The user's ACTIVE assigned departments (places); for a partner account, only the ones of its own partner. */
   departmentIds: readonly string[];
 }
 

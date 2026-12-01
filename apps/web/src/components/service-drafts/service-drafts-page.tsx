@@ -123,6 +123,27 @@ export function draftIntakeBadge(
   }
 }
 
+/**
+ * MIÉRT ISMERETLEN A FELADÓ (kártya 1eefb610, acrobot 64102): a tárolt feladó-hitelesítésből. Az átment hitelesítés (`DMARC_PASS`) mellett a cím
+ * nem egy figyelt fiók; minden más esetben a levél feladója nem igazolható, és a mondat megnevezi, miért. Ismeretlen ok: az általános mondat.
+ */
+export function unknownSenderReason(
+  authVerdict: string | null | undefined,
+): string {
+  switch (authVerdict) {
+    case "DMARC_PASS":
+      return "A feladó címe igazolt, de nem tartozik aktív felhasználóhoz vagy partner-fiókhoz: a helyszínt és a szerzőt te adod meg.";
+    case "DMARC_NONE":
+      return "A feladó domainje nem hitelesít (nincs DMARC-szabálya), ezért a cím nem igazolható: a helyszínt és a szerzőt te adod meg.";
+    case "DMARC_NOT_PASS":
+    case "FROM_DOMAIN_MISMATCH":
+    case "DMARC_AMBIGUOUS":
+      return "A levél nem ment át a feladó domainjének hitelesítésén (DMARC), ezért a cím nem igazolható: a helyszínt és a szerzőt te adod meg.";
+    default:
+      return "A feladó nem ismert, vagy a címe nem igazolható: a helyszínt és a szerzőt te adod meg.";
+  }
+}
+
 /** A kártya fejlécének forrás-szava. */
 export function draftSourceLabel(source: ServiceDraftSource): string {
   return source === "TICKET_MAIL" ? "Ticket levél" : "Cápasuli";
@@ -233,8 +254,7 @@ function DraftCard({
         )}
         {item.intakeState === "UNKNOWN_SENDER" && item.status === "PENDING" && (
           <p className="text-xs text-pilot-grey-500">
-            A feladó nem ismert, vagy a címe nem igazolható: a helyszínt és a
-            szerzőt te adod meg.
+            {unknownSenderReason(item.mail.authVerdict)}
           </p>
         )}
         {draftFilterBadge(item, data.filterEnabled) && (
@@ -315,11 +335,18 @@ function DraftCard({
             >
               <option value="">Válassz helyszínt</option>
               {isTicket
-                ? (places ?? []).map((place) => (
-                    <option key={place.id} value={place.id}>
-                      {place.customerName} · {place.name}
-                    </option>
-                  ))
+                ? (places ?? [])
+                    // a partner-fiók vázlata csak a saját partnere helyszínére fogadható el (kártya 1eefb610; a szerver is őrzi)
+                    .filter(
+                      (place) =>
+                        !item.senderCustomerId ||
+                        place.customerId === item.senderCustomerId,
+                    )
+                    .map((place) => (
+                      <option key={place.id} value={place.id}>
+                        {place.customerName} · {place.name}
+                      </option>
+                    ))
                 : data.locations.map((l) => (
                     <option key={l.id} value={l.id}>
                       {l.name}

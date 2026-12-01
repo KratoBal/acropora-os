@@ -43,6 +43,8 @@ export type AuthenticationReason =
   | "MALFORMED"
   | "FOREIGN_AUTHSERV"
   | "DMARC_NOT_PASS"
+  /** `dmarc=none`: the From domain publishes no DMARC policy, so nothing vouches for the From (card 1eefb610: many partner domains). Not a pass. */
+  | "DMARC_NONE"
   | "DMARC_AMBIGUOUS"
   | "FROM_DOMAIN_MISMATCH"
   | "NO_FROM";
@@ -134,6 +136,9 @@ function gmailHeaderVerdict(
 ): { verified: boolean; reason: AuthenticationReason } {
   const dmarc = parsed.results.filter((entry) => entry.method === "dmarc");
   if (dmarc.length > 1) return { verified: false, reason: "DMARC_AMBIGUOUS" };
+  // a domain without a DMARC policy is named apart from a failure (the list says why no draft was made); both are "not verified"
+  if (dmarc.length === 1 && dmarc[0]!.result.toLowerCase() === "none")
+    return { verified: false, reason: "DMARC_NONE" };
   if (dmarc.length === 0 || dmarc[0]!.result !== "pass")
     return { verified: false, reason: "DMARC_NOT_PASS" };
   if (dmarc[0]!.props.get("header.from") !== domain)
