@@ -31,6 +31,9 @@ import type { ParcelSyncCarrier } from "./webshop-parcel-status-sync.js";
  * through `carrierClientFor`, so under `live-read` only the tracking call passes (`ReadOnlyCarrierClient`). It writes no order, mails no
  * customer, and sets no delivered code. Its report is the log text; a restart forgets it.
  */
+/** A BUSY refusal (another observation was running) is asked again after this, not after the whole interval. */
+const BUSY_RETRY_MS = 60_000;
+
 const PREFIX: Record<ParcelSyncCarrier, string> = {
   gls: "GLS",
   foxpost: "FOXPOST",
@@ -125,19 +128,48 @@ export class ParcelStatusObserveScheduler
     for (const timer of this.timers.values()) clearTimeout(timer);
   }
 
+  /**
+   * ONE OBSERVATION AT A TIME, in a queue, and a BUSY refusal is retried soon. Both carriers' timers start together (the same start-up delay and
+   * interval), and the observer service refuses a second observation while one runs (`BUSY`), so the carrier that came second used to be skipped
+   * and waited the whole interval: on the live OS the Foxpost observer's first round was BUSY at 06:01 UTC and its next one was six hours
+   * later (acrobot, 2026-12-01). The queue makes the second one wait its turn; a BUSY that still comes (a person's manual observation) is
+   * retried after `busyRetryMs`, not after the interval.
+   */
+  busyRetryMs = BUSY_RETRY_MS;
+  private chain: Promise<unknown> = Promise.resolve();
+
   /** One observation of one carrier; returns the log text (a refusal or a failure is one line with its code). */
   async runOnce(carrier: ParcelSyncCarrier): Promise<string> {
-    let text: string;
+    return (await this.attempt(carrier)).text;
+  }
+
+  /** Never throws: the result says whether the observer was BUSY. */
+  private async attempt(
+    carrier: ParcelSyncCarrier,
+  ): Promise<{ text: string; busy: boolean }> {
     try {
-      text = describeObservation(
+      const text = describeObservation(
         await this.codes.observe(carrier, OBSERVE_MAX_LIMIT, process.env),
       );
       this.logger.log(text);
+      return { text, busy: false };
     } catch (error) {
-      text = `${LABEL[carrier]} status observe skipped: ${failureCode(error)}`;
+      const code = failureCode(error);
+      const text = `${LABEL[carrier]} status observe skipped: ${code}`;
       this.logger.warn(text);
+      return { text, busy: code === "BUSY" };
     }
-    return text;
+  }
+
+  private enqueue(
+    carrier: ParcelSyncCarrier,
+  ): Promise<{ text: string; busy: boolean }> {
+    const result = this.chain.then(() => this.attempt(carrier));
+    this.chain = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
   }
 
   private schedule(
@@ -146,8 +178,13 @@ export class ParcelStatusObserveScheduler
     intervalMs: number,
   ): void {
     const timer = setTimeout(() => {
-      void this.runOnce(carrier).finally(() => {
-        if (!this.stopped) this.schedule(carrier, intervalMs, intervalMs);
+      void this.enqueue(carrier).then(({ busy }) => {
+        if (!this.stopped)
+          this.schedule(
+            carrier,
+            busy ? this.busyRetryMs : intervalMs,
+            intervalMs,
+          );
       });
     }, delayMs);
     timer.unref();
