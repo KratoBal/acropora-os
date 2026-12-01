@@ -10,7 +10,6 @@ import {
 } from "@acropora/ui";
 import {
   ATTENDANCE_NOTE_TAKEN,
-  ATTENDANCE_OWN_MONTH_CLOSED,
   attendanceOwnDayProblem,
   isAttendanceEmployeeRole,
   type AttendanceSheetResponse,
@@ -117,7 +116,8 @@ export function OwnAttendancePage() {
           {shown.signedCopy ? (
             <Alert
               title="Ez a hónap már aláírásra került"
-              description={`Aláírásra nyomtatva: ${formatDateTimeHu(shown.signedCopy.printedAt)}. ${ATTENDANCE_OWN_MONTH_CLOSED}`}
+              // the title says it is closed; the line adds when, and who changes it now (stage shot, 2026-12-01)
+              description={`Aláírásra nyomtatva: ${formatDateTimeHu(shown.signedCopy.printedAt)}. Módosítani az adminisztrátor tud.`}
             />
           ) : null}
           <AttendanceSheetTable
