@@ -152,7 +152,8 @@ describe("the missing list (xlsx)", () => {
           kind: "PROFORMA",
         }),
       ],
-      files: {},
+      // az "ok" számlának van PDF-je: Megvan, nem kerül a listára (a PDF nélküli számla igen, lásd lent)
+      files: { ok: await pdfOfPages(1) },
     });
     const { fileName, content } = await missing.missingXlsx("2026-08");
     assert.equal(fileName, "hianyzo-szamlak-2026-08.xlsx");
@@ -168,6 +169,48 @@ describe("the missing list (xlsx)", () => {
         ["Senki Bt.", 777, "Nincs számla", "", ""],
       ],
     );
+  });
+});
+
+/*
+  A HIÁNYLISTA A „PDF HIÁNYZIK” TÉTELT IS HOZZA (Balázs, 2026-12-01; acrobot 64105): a könyvelő ezt a listát kapja, és a PDF nélküli számla neki hiány. MI PIROSÍT: ha a PDF nélküli
+  Megvan tétel nem kerül a listára; ha a PDF-es is rákerül (kontroll); ha az állapot felirata nem a közös; ha a párosított számla száma elmarad; ha a papíron megvan jelölés is hiánynak látszik.
+*/
+describe("the missing list carries the Megvan debits without a PDF", () => {
+  const list = async (paperMarked: boolean) => {
+    const { missing } = service({
+      debits: [
+        debit("2026-08-03", 1000, "Szállító Kft."),
+        debit("2026-08-04", 2000, "Másik Bt."),
+      ],
+      documents: [
+        document({ id: "has-pdf", number: "SZ-pdf", gross: D(1000) }),
+        document({
+          id: "no-pdf",
+          number: "SZ-nopdf",
+          gross: D(2000),
+          supplierName: "Másik Bt.",
+          ...(paperMarked ? { paperMarked: true } : {}),
+        }),
+      ],
+      files: { "has-pdf": await pdfOfPages(1) },
+    });
+    const { content } = await missing.missingXlsx("2026-08");
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(content as unknown as ExcelJS.Buffer);
+    return (
+      workbook.worksheets[0]!.getSheetValues().slice(2) as unknown[][]
+    ).map((row) => [row[3], row[10], row[12]]);
+  };
+
+  it("the PDF-less Megvan debit is a row with the shared label and its invoice number; the PDF-ful one is not", async () => {
+    assert.deepEqual(await list(false), [
+      ["Másik Bt.", "PDF hiányzik", "SZ-nopdf"],
+    ]);
+  });
+
+  it("a paper-marked invoice is not a missing row", async () => {
+    assert.deepEqual(await list(true), []);
   });
 });
 
