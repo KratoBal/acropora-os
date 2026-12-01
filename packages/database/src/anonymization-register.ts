@@ -2199,4 +2199,9 @@ export const ANONYMIZATION_REGISTER: Readonly<
     queries: "business",
     report: "business",
   },
+  // Research questions (card 77f91576, R1): the editor's own question text, and the search terms it starts the discovery with.
+  KnowledgeResearchQuestion: {
+    question: "freeText",
+    searchTerms: "business",
+  },
 };

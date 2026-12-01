@@ -47,6 +47,8 @@ export interface DiscoveryRunStart {
   input: DiscoveryInput;
   requestedById: string;
   startedAt: Date;
+  /** The research question the run started from (card 77f91576, R1); absent: a run started by hand. */
+  questionId?: string | null;
 }
 
 export interface DiscoveryStore {
@@ -295,6 +297,7 @@ export class PrismaDiscoveryStore
           requestedById: start.requestedById,
           startedAt: start.startedAt,
           heartbeatAt: start.startedAt,
+          questionId: start.questionId ?? null,
         },
         select: { id: true },
       });

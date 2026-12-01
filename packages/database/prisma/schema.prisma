@@ -987,6 +987,7 @@ model User {
   approvedVocabulary     KnowledgeVocabularyEntry[]    @relation("KnowledgeVocabularyApprovedBy")
   researchDrafts         KnowledgeResearchDraft[]      @relation("KnowledgeResearchDraftCreatedBy")
   knowledgeDiscoveryRuns KnowledgeDiscoveryRun[]       @relation("KnowledgeDiscoveryRunRequestedBy")
+  researchQuestions      KnowledgeResearchQuestion[]   @relation("KnowledgeResearchQuestionCreatedBy")
   knowledgeExtractRuns   KnowledgeExtractionRun[]      @relation("KnowledgeExtractionRunRequestedBy")
   /// Kutatási tudástár (S5): saját következtetések és a cikk hivatkozásai.
   createdConclusions     KnowledgeConclusion[]         @relation("KnowledgeConclusionCreatedBy")
@@ -12768,11 +12769,31 @@ model KnowledgeDiscoveryRun {
   /// alatt a folyamat leállt: a következő indítás FAILED-re teszi (barracuda,
   /// #1834). Egyszerre egy RUNNING sor lehet: részleges egyedi index a migrációban.
   heartbeatAt     DateTime?
+  /// A kutatási kérdés, amelyből a futás indult (kártya 77f91576, R1); NULL: a kérdés-modell előtti, kézzel indított futás.
+  questionId      String?
+  question        KnowledgeResearchQuestion?  @relation(fields: [questionId], references: [id], onDelete: Restrict)
 
   sources KnowledgeSource[]
 
   @@index([requestedById])
   @@index([status])
+  @@index([questionId])
+}
+
+/// EGY KUTATÁSI KÉRDÉS (kártya 77f91576, R1; Research Engine stage pilot, Balázs 2026-10-23): amit a szerkesztő kérdez, és a
+/// keresőkifejezések, amelyekkel a felderítés indul. A kérdés nem állítás és nem forrás: a felderítés futásai mutatnak rá.
+model KnowledgeResearchQuestion {
+  id            String                  @id @default(cuid())
+  question      String                  @db.VarChar(500)
+  /// A felderítés keresőkifejezései (angolul), ahogy a szerkesztő megadta vagy jóváhagyta.
+  searchTerms   String[]
+  createdById   String
+  createdBy     User                    @relation("KnowledgeResearchQuestionCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt     DateTime                @default(now())
+  discoveryRuns KnowledgeDiscoveryRun[]
+
+  @@index([createdById])
+  @@index([createdAt])
 }
 
 enum KnowledgeExtractionRunStatus {
