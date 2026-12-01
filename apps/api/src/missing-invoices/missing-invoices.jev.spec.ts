@@ -66,6 +66,7 @@ function setup(enabled = true) {
     statementCoverage: async () => new Set([`${ACCOUNT.id}:2026-05`]),
     manualMatches: async () => new Map(matches),
     manualMatchRows: async () => [],
+    pendingSuggestionDocuments: async () => [],
     candidates: async () => documents,
     ...packageRepositoryFake(),
     uncheckedMailboxContent: async () => [],

@@ -922,6 +922,7 @@ describe("MissingInvoicesDrawer", () => {
     action: "REQUEST_REISSUE_TO_COMPANY",
     driveFolderUrl: null,
     manualDocuments: [],
+    pendingSuggestions: [],
     ...overrides,
   });
   const base = (): Props => ({
@@ -940,6 +941,48 @@ describe("MissingInvoicesDrawer", () => {
     saving: false,
     error: null,
     canManage: true,
+  });
+
+  /*
+    JÓVÁHAGYÁSRA VÁR (kártya 3e166786, J1; Aquarioom FA00009368): a Javasolt számlák között váró, ide illő dokumentum megjelenik a fájlnévvel,
+    az összeggel, a feladóval, az egyezés okával és a javaslat-lap linkjével; párosító gombja NINCS (nem jelölt). Üres listánál a szakasz sincs.
+  */
+  it("a document waiting for approval among the suggestions is shown with where to approve it, and it has no pair button", () => {
+    const { unmount } = render(<MissingInvoicesDrawer {...base()} />);
+    expect(screen.queryByTestId("pending-suggestions")).toBeNull();
+    unmount();
+    render(
+      <MissingInvoicesDrawer
+        {...base()}
+        extras={extras({
+          pendingSuggestions: [
+            {
+              documentId: "cmx2ytzb528t8qt079xa91d1f",
+              state: "UNASSIGNED",
+              fileName: "FA00009368.pdf",
+              sender: "contact@aquarioom.com",
+              receivedAt: "2026-11-30T07:46:00.000Z",
+              gross: "1010.96",
+              currency: "EUR",
+              match: "AMOUNT",
+            },
+          ],
+        })}
+      />,
+    );
+    const box = screen.getByTestId("pending-suggestions");
+    expect(box).toHaveTextContent("Jóváhagyásra vár");
+    expect(box).toHaveTextContent("FA00009368.pdf");
+    expect(box).toHaveTextContent("az összeg egyezik");
+    expect(
+      within(box).getByRole("link", {
+        name: "Megnyitás a Javasolt számlák között",
+      }),
+    ).toHaveAttribute(
+      "href",
+      "/penzugy/hianyzo-szamlak/javaslatok?dokumentum=cmx2ytzb528t8qt079xa91d1f",
+    );
+    expect(within(box).queryByRole("button")).toBeNull();
   });
 
   it("the charge, with partner and narrative apart, and the what-to-do from the server's action", () => {

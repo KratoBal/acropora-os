@@ -92,6 +92,7 @@ import {
   storedValues,
 } from "../billing/foreign-invoice/reading-values.js";
 import { buildMissingInvoicesXlsx } from "./missing-invoices-xlsx.js";
+import { pendingSuggestionsFor } from "./missing-invoice-pending-suggestions.js";
 import {
   freeDocuments,
   jevPairInput,
@@ -390,9 +391,11 @@ export class MissingInvoicesService {
         pdfMissing: count((s) => s === "PDF_MISSING"),
       },
       awaitingCollector: awaitingByPartner(all),
-      items: sorted
-        .slice((page - 1) * pageSize, page * pageSize)
-        .map(({ month: _month, accountId: _accountId, ...item }) => item),
+      items: await this.withPendingSuggestionCounts(
+        sorted
+          .slice((page - 1) * pageSize, page * pageSize)
+          .map(({ month: _month, accountId: _accountId, ...item }) => item),
+      ),
       pagination: {
         page,
         pageSize,
@@ -527,6 +530,25 @@ export class MissingInvoicesService {
     };
   }
 
+  /**
+   * A HAVI LISTA SORAINAK JELZÉSE (kártya 3e166786, J1): a párosítatlan sorok közül azok, amelyekhez a Javasolt számlák között egy illő
+   * dokumentum vár. Egy lekérdezés laponként, és csak ha van párosítatlan sor a lapon.
+   */
+  private async withPendingSuggestionCounts<
+    T extends Parameters<typeof pendingSuggestionsFor>[0] & {
+      document: unknown;
+    },
+  >(items: T[]): Promise<(T & { pendingSuggestionCount?: number })[]> {
+    if (!items.some((item) => item.document === null)) return items;
+    const documents = await this.repository.pendingSuggestionDocuments();
+    if (documents.length === 0) return items;
+    return items.map((item) => {
+      if (item.document !== null) return item;
+      const count = pendingSuggestionsFor(item, documents).length;
+      return count ? { ...item, pendingSuggestionCount: count } : item;
+    });
+  }
+
   async item(id: string): Promise<MissingInvoiceItemDetail> {
     const computed = await this.compute();
     const computedItem = computed.items.find((item) => item.id === id);
@@ -543,6 +565,14 @@ export class MissingInvoicesService {
     const outcome = computed.outcomes.get(id);
     return {
       ...item,
+      // a Javasolt számlák között váró, ide illő dokumentum: jelzés a jóváhagyás helyére, nem jelölt (kártya 3e166786, J1)
+      pendingSuggestions:
+        item.document === null
+          ? pendingSuggestionsFor(
+              item,
+              await this.repository.pendingSuggestionDocuments(),
+            )
+          : [],
       candidates: [
         ...(outcome?.candidates ?? []).map((d) => ({ d, amountOnly: false })),
         ...(outcome?.amountCandidates ?? []).map((d) => ({

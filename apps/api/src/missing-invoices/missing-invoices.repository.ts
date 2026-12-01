@@ -851,6 +851,25 @@ export class MissingInvoicesRepository {
     return { kind: "unknown" };
   }
 
+  /**
+   * A JAVASOLT SZÁMLÁK KÖZÖTT VÁRÓ DOKUMENTUMOK (kártya 3e166786, J1): ugyanaz a halmaz, mint a Javasolt számlák lapé (`UNASSIGNED` és
+   * `SUGGESTED`), csak a jelzéshez kellő mezőkkel. Tartalmat nem olvas.
+   */
+  pendingSuggestionDocuments() {
+    return this.database.incomingSupplierDocument.findMany({
+      where: { reviewState: { in: ["UNASSIGNED", "SUGGESTED"] } },
+      select: {
+        id: true,
+        reviewState: true,
+        fileName: true,
+        sender: true,
+        receivedAt: true,
+        createdAt: true,
+        textReading: true,
+      },
+    });
+  }
+
   /** A jelöltek egy dátumablakban, mind a négy forrásból. */
   async candidates(from: string, to: string): Promise<CandidateDocument[]> {
     return (await this.candidatesWithExclusions(from, to)).documents;

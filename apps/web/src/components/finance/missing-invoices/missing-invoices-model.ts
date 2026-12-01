@@ -98,6 +98,8 @@ export interface ChargeRow {
   matchedBy: "RULE" | "MANUAL" | null;
   /** Minden párosított számla száma (több számla egy utalásban). */
   documentNumbers: string[];
+  /** Hány illő dokumentum vár a Javasolt számlák között (kártya 3e166786); hiányzik vagy 0: nincs jelzés. */
+  pendingSuggestionCount?: number;
   /** A megnevezett, de hiányzó számlák név szerint (acrobot 25610). */
   missingNumbers: string[];
   /** A terhelés mínusz a számlák összege, ha a tűrésen túl eltér. */
