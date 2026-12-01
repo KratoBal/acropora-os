@@ -1,4 +1,9 @@
-import { BadRequestException, Injectable } from "@nestjs/common";
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from "@nestjs/common";
+import { Prisma } from "@acropora/database";
 import { createHash } from "node:crypto";
 import type {
   GlsCodLineError,
@@ -12,7 +17,11 @@ import type {
 
 import type { SortDirection } from "../../common/list-sort.js";
 import { pdfTextLines } from "../../purchasing/supplier-invoice-import/pdf-text-lines.js";
-import { classifyCodReference, orderKeyOf } from "./gls-cod-reference.js";
+import {
+  classifyCodReference,
+  orderKeyOf,
+  splitInvoiceNumbers,
+} from "./gls-cod-reference.js";
 import { resolveGlsCodLine } from "./gls-cod-resolution.js";
 import { readGlsCompensationLetter } from "./gls-compensation.parser.js";
 import { GlsDocumentError, readGlsDocument } from "./gls-documents.parser.js";
@@ -53,6 +62,16 @@ const DOCUMENT_ERRORS: Record<string, string> = {
 };
 
 const PDF_MAGIC = Buffer.from("%PDF");
+
+/** The cash rounding of a COD payment: the invoices may differ from the line by this much, in HUF. */
+const COD_APPROVAL_TOLERANCE_HUF = 5;
+
+/** 28 590 Ft: the thousands are grouped by hand, because the hu-HU locale leaves a four-digit number ungrouped. */
+const formatHuf = (amount: Prisma.Decimal) =>
+  `${amount
+    .toDecimalPlaces(0)
+    .toFixed(0)
+    .replace(/\B(?=(\d{3})+(?!\d))/g, " ")} Ft`;
 
 @Injectable()
 export class GlsSettlementService {
@@ -292,22 +311,67 @@ export class GlsSettlementService {
     return this.repository.listInvoices();
   }
 
+  /**
+   * THE MANUAL APPROVAL IS REFUSED, WITH THE REASON, unless every named invoice exists as an outgoing invoice and their gross
+   * adds up to the line (acrobot 64070, parcel 3428983736: "CRPR-2026-28, 29" is two invoices, 6 400 + 22 190 = 28 590). The
+   * tolerance is the 5 Ft cash rounding. A number whose rows disagree on the gross, or a foreign-currency invoice, cannot be added
+   * up and is refused by name rather than guessed.
+   */
+  private async checkApproval(
+    reportId: string,
+    lineId: string,
+    invoiceNumbers: readonly string[],
+  ): Promise<void> {
+    const facts = await this.repository.approvalFacts(
+      reportId,
+      lineId,
+      invoiceNumbers,
+    );
+    if (!facts) throw new NotFoundException("GLS_COD_LINE_NOT_FOUND");
+    const known = new Set(facts.invoices.map((row) => row.invoiceNumber));
+    const missing = invoiceNumbers.filter((number) => !known.has(number));
+    if (missing.length > 0)
+      throw new BadRequestException(
+        `Nincs ilyen kimenő számla: ${missing.join(", ")}.`,
+      );
+    let total = new Prisma.Decimal(0);
+    for (const number of invoiceNumbers) {
+      const rows = facts.invoices.filter((row) => row.invoiceNumber === number);
+      const grosses = new Set(rows.map((row) => row.grossAmount?.toFixed(4)));
+      const gross = rows[0]!.grossAmount;
+      if (rows.some((row) => row.currency !== "HUF"))
+        throw new BadRequestException(
+          `A(z) ${number} számla nem forintos, az összege nem vethető össze az utánvéttel.`,
+        );
+      if (gross === null || grosses.size !== 1)
+        throw new BadRequestException(
+          `A(z) ${number} számla végösszege nem egyértelmű, ezért az összeg nem vethető össze a sorral.`,
+        );
+      total = total.plus(gross);
+    }
+    if (total.minus(facts.lineAmount).abs().gt(COD_APPROVAL_TOLERANCE_HUF))
+      throw new BadRequestException(
+        `A számlák összege (${formatHuf(total)}) nem egyezik a sor összegével (${formatHuf(facts.lineAmount)}).`,
+      );
+  }
+
   async approveLine(
     reportId: string,
     lineId: string,
     input: GlsManualApprovalInput,
     actorUserId: string,
   ): Promise<GlsCodReportDetail> {
-    const invoiceNumber = input.invoiceNumber.trim();
-    if (!invoiceNumber)
+    const invoiceNumbers = splitInvoiceNumbers(input.invoiceNumber);
+    if (invoiceNumbers.length === 0)
       throw new BadRequestException("A számlaszám megadása kötelező.");
     const expectedUpdatedAt = new Date(input.expectedUpdatedAt);
     if (Number.isNaN(expectedUpdatedAt.getTime()))
       throw new BadRequestException("GLS_COD_LINE_VERSION_INVALID");
+    await this.checkApproval(reportId, lineId, invoiceNumbers);
     await this.repository.approveLine({
       reportId,
       lineId,
-      invoiceNumber,
+      invoiceNumbers,
       expectedUpdatedAt,
       actorUserId,
     });

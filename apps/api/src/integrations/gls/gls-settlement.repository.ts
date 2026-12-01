@@ -380,10 +380,48 @@ export class GlsSettlementRepository {
     }
   }
 
+  /**
+   * WHAT THE MANUAL APPROVAL IS CHECKED AGAINST: the line's amount and the gross of the named outgoing invoices. `null`: no such
+   * line in that report. A number can exist more than once (one row per source); the caller refuses a number whose rows disagree.
+   */
+  async approvalFacts(
+    reportId: string,
+    lineId: string,
+    invoiceNumbers: readonly string[],
+  ): Promise<{
+    lineAmount: Prisma.Decimal;
+    invoices: {
+      invoiceNumber: string;
+      grossAmount: Prisma.Decimal | null;
+      currency: string;
+    }[];
+  } | null> {
+    const line = await prisma.glsCodReportLine.findFirst({
+      where: { id: lineId, reportId },
+      select: { amount: true },
+    });
+    if (!line) return null;
+    const invoices = await prisma.invoice.findMany({
+      where: {
+        direction: "OUTBOUND",
+        invoiceNumber: { in: [...invoiceNumbers] },
+      },
+      select: { invoiceNumber: true, grossAmount: true, currency: true },
+    });
+    return {
+      lineAmount: line.amount,
+      invoices: invoices.map((invoice) => ({
+        invoiceNumber: invoice.invoiceNumber!,
+        grossAmount: invoice.grossAmount,
+        currency: invoice.currency,
+      })),
+    };
+  }
+
   async approveLine(input: {
     reportId: string;
     lineId: string;
-    invoiceNumber: string;
+    invoiceNumbers: readonly string[];
     expectedUpdatedAt: Date;
     actorUserId: string;
   }): Promise<void> {
@@ -396,7 +434,7 @@ export class GlsSettlementRepository {
       data: {
         status: "RESOLVED",
         resolutionSource: "MANUAL",
-        invoiceNumbers: [input.invoiceNumber],
+        invoiceNumbers: [...input.invoiceNumbers],
         errorCode: null,
         manualApprovedByUserId: input.actorUserId,
         manualApprovedAt: new Date(),
