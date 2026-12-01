@@ -7,6 +7,7 @@ import { integrationDatabaseGate } from "../common/integration-database.js";
 import { ATTENDANCE_AUDIT_ACTIONS, dateOnly } from "./attendance-records.js";
 import {
   AttendanceDayTakenError,
+  AttendanceMonthClosedError,
   AttendanceRepository,
 } from "./attendance.repository.js";
 
@@ -17,7 +18,9 @@ import {
   WORKED day without them, a weekday 8, a departure before the arrival); two entries for one employee and day; an employee
   with attendance rows deletable (the record must outlive the account); the employee picker listing a partner account or
   leaving out an inactive colleague; a printed copy not kept byte for byte, the older one returned as the latest, a copy
-  readable under another employee, or printed without an audit row.
+  readable under another employee, or printed without an audit row; an employee's own write reaching an admin's entry or a
+  month printed for signature (t-20261201-jelenleti-sajat-nap), or a day's note stored without its audit row, twice for a
+  day, or with a line break.
 */
 const gate = integrationDatabaseGate(process.env);
 const TEST_EMAIL_DOMAIN = "attendance-integration.invalid";
@@ -32,6 +35,7 @@ async function removeLeftovers() {
     where: { entityType: "User", entityId: { in: ids } },
   });
   await prisma.attendanceDay.deleteMany({ where: { userId: { in: ids } } });
+  await prisma.attendanceDayNote.deleteMany({ where: { userId: { in: ids } } });
   await prisma.attendanceSignedSheet.deleteMany({
     where: { userId: { in: ids } },
   });
@@ -329,68 +333,176 @@ describe("attendance on Postgres", { skip: gate.mode === "skip" }, () => {
     assert.equal(logged[0]!.userId, adminId);
   });
 
-  it("does not let an employee's own mark replace or remove an admin's other mark", async () => {
-    const date = dateOnly("2026-10-20");
-    await repository.saveDay({
-      userId: employeeId,
-      date,
-      kind: "SICK",
-      startMinute: null,
-      endMinute: null,
-      actorId: adminId,
-    });
-    const before = (await auditRows(employeeId)).length;
-    await assert.rejects(
-      repository.saveDay({
-        userId: employeeId,
-        date,
-        kind: "LEAVE",
-        startMinute: null,
-        endMinute: null,
-        actorId: employeeId,
-        onlyOver: ["LEAVE", "DAY_OFF"],
-      }),
-      AttendanceDayTakenError,
-    );
-    await assert.rejects(
-      repository.deleteDay({
-        userId: employeeId,
-        date,
-        actorId: employeeId,
-        onlyOver: ["LEAVE", "DAY_OFF"],
-      }),
-      AttendanceDayTakenError,
-    );
-    const stored = await prisma.attendanceDay.findUnique({
-      where: { userId_date: { userId: employeeId, date } },
-    });
-    assert.equal(stored?.kind, "SICK");
-    assert.equal((await auditRows(employeeId)).length, before);
-    // over an own mark it goes through
-    const own = dateOnly("2026-10-21");
-    for (const kind of ["LEAVE", "DAY_OFF"] as const)
+  it("does not let an employee's own write replace or remove an admin's entry, whatever its kind", async () => {
+    const own = { ownMonth: true, onlyOwn: true };
+    for (const [day, kind] of [
+      ["2026-10-20", "SICK"],
+      ["2026-10-22", "LEAVE"],
+    ] as const) {
+      const date = dateOnly(day);
       await repository.saveDay({
         userId: employeeId,
-        date: own,
+        date,
         kind,
         startMinute: null,
         endMinute: null,
+        actorId: adminId,
+      });
+      const before = (await auditRows(employeeId)).length;
+      await assert.rejects(
+        repository.saveDay({
+          userId: employeeId,
+          date,
+          kind: "WORKED",
+          startMinute: 480,
+          endMinute: 960,
+          actorId: employeeId,
+          ...own,
+        }),
+        AttendanceDayTakenError,
+      );
+      await assert.rejects(
+        repository.deleteDay({
+          userId: employeeId,
+          date,
+          actorId: employeeId,
+          ...own,
+        }),
+        AttendanceDayTakenError,
+      );
+      const stored = await prisma.attendanceDay.findUnique({
+        where: { userId_date: { userId: employeeId, date } },
+      });
+      assert.equal(stored?.kind, kind);
+      assert.equal((await auditRows(employeeId)).length, before);
+    }
+    // the employee's own past day: any kind, corrected, then removed, each change logged with the employee as the actor
+    const past = dateOnly("2026-10-21");
+    for (const [kind, startMinute, endMinute] of [
+      ["WORKED", 480, 1050],
+      ["SICK", null, null],
+    ] as const)
+      await repository.saveDay({
+        userId: employeeId,
+        date: past,
+        kind,
+        startMinute,
+        endMinute,
         actorId: employeeId,
-        onlyOver: ["LEAVE", "DAY_OFF"],
-        onlyOwn: true,
+        ...own,
       });
     assert.equal(
-      (
-        await prisma.attendanceDay.findUnique({
-          where: { userId_date: { userId: employeeId, date: own } },
-        })
-      )?.kind,
-      "DAY_OFF",
+      await repository.deleteDay({
+        userId: employeeId,
+        date: past,
+        actorId: employeeId,
+        ...own,
+      }),
+      true,
+    );
+    const logged = (await auditRows(employeeId)).filter(
+      (row) =>
+        row.action === ATTENDANCE_AUDIT_ACTIONS.day &&
+        (row.metadata as { date: string }).date === "2026-10-21",
+    );
+    assert.deepEqual(
+      logged.map((row) => [row.userId, row.metadata]),
+      [
+        [
+          employeeId,
+          {
+            date: "2026-10-21",
+            from: null,
+            to: { kind: "WORKED", start: "08:00", end: "17:30" },
+          },
+        ],
+        [
+          employeeId,
+          {
+            date: "2026-10-21",
+            from: { kind: "WORKED", start: "08:00", end: "17:30" },
+            to: { kind: "SICK", start: null, end: null },
+          },
+        ],
+        [
+          employeeId,
+          {
+            date: "2026-10-21",
+            from: { kind: "SICK", start: null, end: null },
+            to: null,
+          },
+        ],
+      ],
     );
   });
 
-  it("does not let an employee change or undo leave the admin booked (barracuda on #2515)", async () => {
-    const date = dateOnly("2026-10-22");
+  it("closes a month printed for signature to the employee's own writes, not to an admin's", async () => {
+    const date = dateOnly("2026-07-14");
+    await repository.saveDay({
+      userId: employeeId,
+      date,
+      kind: "DAY_OFF",
+      startMinute: null,
+      endMinute: null,
+      actorId: employeeId,
+    });
+    await repository.saveNote({
+      userId: employeeId,
+      date,
+      note: "Biodom ügyelet",
+      actorId: employeeId,
+    });
+    await repository.createSignedSheet({
+      userId: employeeId,
+      month: "2026-07",
+      contentHash: "c".repeat(64),
+      pdf: Buffer.from("%PDF-july"),
+      printedAt: new Date("2026-07-31T15:00:00.000Z"),
+      actorId: adminId,
+    });
+    const before = (await auditRows(employeeId)).length;
+    const mine = { actorId: employeeId, ownMonth: true, onlyOwn: true };
+    for (const write of [
+      () =>
+        repository.saveDay({
+          userId: employeeId,
+          date,
+          kind: "LEAVE",
+          startMinute: null,
+          endMinute: null,
+          ...mine,
+        }),
+      () => repository.deleteDay({ userId: employeeId, date, ...mine }),
+      // a day of the closed month without any entry yet
+      () =>
+        repository.saveDay({
+          userId: employeeId,
+          date: dateOnly("2026-07-15"),
+          kind: "WORKED",
+          startMinute: 480,
+          endMinute: 960,
+          ...mine,
+        }),
+      () =>
+        repository.saveNote({
+          userId: employeeId,
+          date,
+          note: "más",
+          ...mine,
+        }),
+      () => repository.deleteNote({ userId: employeeId, date, ...mine }),
+    ])
+      await assert.rejects(write(), AttendanceMonthClosedError);
+    assert.equal((await auditRows(employeeId)).length, before);
+    // the next month is open, and the admin still writes the closed one
+    await repository.saveDay({
+      userId: employeeId,
+      date: dateOnly("2026-08-03"),
+      kind: "LEAVE",
+      startMinute: null,
+      endMinute: null,
+      ...mine,
+    });
     await repository.saveDay({
       userId: employeeId,
       date,
@@ -399,56 +511,76 @@ describe("attendance on Postgres", { skip: gate.mode === "skip" }, () => {
       endMinute: null,
       actorId: adminId,
     });
-    const own = { onlyOver: ["LEAVE", "DAY_OFF"] as const, onlyOwn: true };
-    await assert.rejects(
-      repository.saveDay({
+    assert.equal(
+      await repository.deleteNote({
         userId: employeeId,
         date,
-        kind: "DAY_OFF",
-        startMinute: null,
-        endMinute: null,
-        actorId: employeeId,
-        ...own,
-      }),
-      AttendanceDayTakenError,
-    );
-    await assert.rejects(
-      repository.deleteDay({
-        userId: employeeId,
-        date,
-        actorId: employeeId,
-        ...own,
-      }),
-      AttendanceDayTakenError,
-    );
-    assert.equal(
-      (
-        await prisma.attendanceDay.findUnique({
-          where: { userId_date: { userId: employeeId, date } },
-        })
-      )?.kind,
-      "LEAVE",
-    );
-    // the employee's own mark on the next day they may undo
-    const next = dateOnly("2026-10-23");
-    await repository.saveDay({
-      userId: employeeId,
-      date: next,
-      kind: "DAY_OFF",
-      startMinute: null,
-      endMinute: null,
-      actorId: employeeId,
-      ...own,
-    });
-    assert.equal(
-      await repository.deleteDay({
-        userId: employeeId,
-        date: next,
-        actorId: employeeId,
-        ...own,
+        actorId: adminId,
       }),
       true,
     );
+  });
+
+  it("keeps one note per day with its audit row, a resave logs nothing, and the database refuses a line break", async () => {
+    const date = dateOnly("2026-06-09");
+    for (const note of ["Biodom ügyelet", "Biodom ügyelet", "Biodom éjszaka"])
+      await repository.saveNote({
+        userId: employeeId,
+        date,
+        note,
+        actorId: employeeId,
+      });
+    assert.deepEqual(
+      await repository.notes(
+        employeeId,
+        dateOnly("2026-06-01"),
+        dateOnly("2026-06-30"),
+      ),
+      [{ date, note: "Biodom éjszaka" }],
+    );
+    assert.equal(
+      await repository.deleteNote({
+        userId: employeeId,
+        date,
+        actorId: adminId,
+      }),
+      true,
+    );
+    assert.equal(
+      await repository.deleteNote({
+        userId: employeeId,
+        date,
+        actorId: adminId,
+      }),
+      false,
+    );
+    const logged = (await auditRows(employeeId)).filter(
+      (row) =>
+        row.action === ATTENDANCE_AUDIT_ACTIONS.note &&
+        (row.metadata as { date: string }).date === "2026-06-09",
+    );
+    assert.deepEqual(
+      logged.map((row) => [row.userId, row.metadata]),
+      [
+        [employeeId, { date: "2026-06-09", from: null, to: "Biodom ügyelet" }],
+        [
+          employeeId,
+          {
+            date: "2026-06-09",
+            from: "Biodom ügyelet",
+            to: "Biodom éjszaka",
+          },
+        ],
+        [adminId, { date: "2026-06-09", from: "Biodom éjszaka", to: null }],
+      ],
+    );
+    for (const note of ["két\nsor", "   "])
+      await assert.rejects(
+        prisma.attendanceDayNote.create({
+          data: { userId: employeeId, date, note },
+        }),
+        JSON.stringify(note),
+      );
   });
 
   it("keeps the record when someone tries to delete the employee", async () => {

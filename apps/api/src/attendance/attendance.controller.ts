@@ -20,6 +20,7 @@ import {
   AttendanceDayRangeQueryDto,
   AttendanceSheetQueryDto,
   SaveAttendanceDayDto,
+  SaveAttendanceDayNoteDto,
   SaveAttendanceScheduleDto,
 } from "./dto/attendance.dto.js";
 
@@ -159,5 +160,28 @@ export class AttendanceController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.service.deleteDay(userId, date, user.id);
+  }
+
+  /** The day's note (t-20261201-jelenleti-sajat-nap): any day, any month, the sheet prints it. */
+  @RequirePermissions(PERMISSIONS.ATTENDANCE_MANAGE)
+  @Put("days/:date/note")
+  saveDayNote(
+    @Param("userId") userId: string,
+    @Param("date") date: string,
+    @Body() input: SaveAttendanceDayNoteDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.saveDayNote(userId, date, input.note, user.id);
+  }
+
+  @RequirePermissions(PERMISSIONS.ATTENDANCE_MANAGE)
+  @Delete("days/:date/note")
+  @HttpCode(204)
+  deleteDayNote(
+    @Param("userId") userId: string,
+    @Param("date") date: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.deleteDayNote(userId, date, user.id);
   }
 }

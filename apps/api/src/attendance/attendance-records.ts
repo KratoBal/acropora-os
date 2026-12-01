@@ -4,6 +4,7 @@ import {
   formatAttendanceClock,
   type AttendanceSheet,
   type AttendanceDayEntry,
+  type AttendanceDayNote,
   type AttendanceDayKind,
   type AttendanceSchedule,
   type AttendanceScheduleDay,
@@ -35,6 +36,11 @@ export interface DayRow {
   updatedAt: Date;
   /** Who set the entry last; absent where it was not read. */
   updatedById?: string | null;
+}
+
+export interface NoteRow {
+  date: Date;
+  note: string;
 }
 
 /** "2026-11-13" as the `@db.Date` value Prisma stores (UTC midnight: a date column has no zone). */
@@ -74,6 +80,11 @@ export function dayView(row: DayRow, employeeId?: string): AttendanceDayEntry {
     updatedAt: row.updatedAt.toISOString(),
   };
 }
+
+export const noteView = (row: NoteRow): AttendanceDayNote => ({
+  date: dateKey(row.date),
+  note: row.note,
+});
 
 /**
  * THE AUDIT VALUES: readable times, not minutes, because the log is read by a person asking "what did this day say before".
@@ -116,6 +127,8 @@ export const ATTENDANCE_AUDIT_ACTIONS = {
   day: "attendance.day-changed",
   /** S2d: a month printed for signature; the PDF itself is kept in AttendanceSignedSheet. */
   printed: "attendance.sheet-printed-for-signature",
+  /** A day's note (t-20261201-jelenleti-sajat-nap): the old and the new text, `null` for none. */
+  note: "attendance.day-note-changed",
 } as const;
 
 /**

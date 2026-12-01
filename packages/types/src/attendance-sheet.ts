@@ -1,6 +1,7 @@
 import {
   parseAttendanceClock,
   type AttendanceDayEntry,
+  type AttendanceDayNote,
   type AttendanceSchedule,
 } from "./attendance.js";
 import {
@@ -70,6 +71,11 @@ export interface AttendanceSheetRow {
   future: boolean;
   /** The row's entry was set by the employee themselves (S3): only such a day is theirs to change or undo. */
   ownEntry: boolean;
+  /**
+   * The day's own note ("Biodom ügyelet"; Balázs 2026-12-01 06:00 UTC), whatever the day's kind; null when there is none.
+   * Kept on a future row too, for the own input screen; the printed sheet leaves a future day empty, its note with it.
+   */
+  note: string | null;
 }
 
 export interface AttendanceSheet {
@@ -205,6 +211,7 @@ const blank = (
   holiday: null,
   future: false,
   ownEntry: false,
+  note: null,
 });
 
 function rowOf(
@@ -265,15 +272,19 @@ export function attendanceSheet(input: {
   month: string;
   schedules: readonly AttendanceSchedule[];
   entries: readonly AttendanceDayEntry[];
+  /** The month's day notes; a day without one has none. */
+  notes?: readonly AttendanceDayNote[];
   now: Date;
 }): AttendanceSheet {
   if (!isAttendanceMonth(input.month))
     throw new Error(`Nem érvényes hónap: ${input.month}`);
   const entries = new Map(input.entries.map((entry) => [entry.date, entry]));
+  const notes = new Map((input.notes ?? []).map((n) => [n.date, n.note]));
   const clock = attendanceClock(input.now);
-  const rows = monthDays(input.month).map((date) =>
-    asOf(rowOf(date, entries.get(date), input.schedules), clock),
-  );
+  const rows = monthDays(input.month).map((date) => ({
+    ...asOf(rowOf(date, entries.get(date), input.schedules), clock),
+    note: notes.get(date) ?? null,
+  }));
   const counted = rows.filter((row) => !row.future);
   const year = Number(input.month.slice(0, 4));
   return {

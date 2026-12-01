@@ -14,13 +14,15 @@ import { CurrentUser } from "../auth/decorators/current-user.decorator.js";
 import { AttendanceService } from "./attendance.service.js";
 import {
   AttendanceSheetQueryDto,
+  SaveAttendanceDayNoteDto,
   SaveOwnAttendanceDayDto,
 } from "./dto/attendance.dto.js";
 
 /**
- * THE EMPLOYEE'S OWN SHEET (os-jelenleti-iv, S3; brief point 3): read it, and mark leave or a day off in advance. No right
- * is asked, like the account's own settings: every route acts on the signed-in user only, and the service refuses a
- * partner or machine account (no sheet), a past or today's day, another kind, and a day an admin marked otherwise.
+ * THE EMPLOYEE'S OWN SHEET (os-jelenleti-iv, S3; t-20261201-jelenleti-sajat-nap): read it, write and correct the own days
+ * (other times, sick, leave, day off; back to the past and ahead) and their notes, until the month is printed for signature.
+ * No right is asked, like the account's own settings: every route acts on the signed-in user only, and the service refuses
+ * a partner or machine account (no sheet), a sick day ahead, a month printed for signature, and a day an admin marked.
  */
 @Controller("attendance/me")
 export class AttendanceSelfController {
@@ -40,7 +42,7 @@ export class AttendanceSelfController {
     @Body() input: SaveOwnAttendanceDayDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.service.markOwnDay(user.id, date, input.kind, new Date());
+    return this.service.saveOwnDay(user.id, date, input, new Date());
   }
 
   @Delete("days/:date")
@@ -50,5 +52,23 @@ export class AttendanceSelfController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.service.clearOwnDay(user.id, date, new Date());
+  }
+
+  @Put("days/:date/note")
+  saveDayNote(
+    @Param("date") date: string,
+    @Body() input: SaveAttendanceDayNoteDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.saveOwnDayNote(user.id, date, input.note);
+  }
+
+  @Delete("days/:date/note")
+  @HttpCode(204)
+  clearDayNote(
+    @Param("date") date: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.clearOwnDayNote(user.id, date);
   }
 }

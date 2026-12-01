@@ -54,10 +54,21 @@ export const hours = (minutes: number) =>
 const dayCell = (row: AttendanceSheetRow) =>
   `${row.date.slice(5, 7)}. ${row.date.slice(8, 10)}. ${WEEKDAYS[row.weekday - 1]}`;
 
-/** What the note column says; the marks themselves stand in the time columns, as on Luca's paper sheet. */
+/**
+ * What the note column says: the day's kind in words, then the day's own note ("szabadnap · Biodom ügyelet"; Balázs
+ * 2026-12-01 06:00 UTC). A row without an own note prints exactly what it printed before, so no signed month reads as
+ * changed because notes arrived (`sheetContentHash` hashes these cells).
+ */
 function note(row: AttendanceSheetRow): string {
   // a day after today prints empty: the sheet is filled up to today only (Balázs, 2026-11-13)
   if (row.future) return "";
+  const kind = kindNote(row);
+  if (!row.note) return kind;
+  return kind ? `${kind} · ${row.note}` : row.note;
+}
+
+/** The day's kind in words; the marks themselves stand in the time columns, as on Luca's paper sheet. */
+function kindNote(row: AttendanceSheetRow): string {
   switch (row.kind) {
     case "WORK":
       return row.source === "ENTRY" ? "eltérő munkaidő" : "";

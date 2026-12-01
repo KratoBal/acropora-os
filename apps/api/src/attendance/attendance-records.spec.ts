@@ -132,20 +132,19 @@ describe("the attendance records", () => {
 });
 
 describe("the signed copy's hash (S2d, barracuda on #2513)", () => {
+  const schedule = {
+    validFrom: "2026-10-01",
+    days: [1, 2, 3, 4, 5].map((weekday) => ({
+      weekday,
+      start: "07:00",
+      end: "16:00",
+    })),
+    updatedAt: "2026-10-01T08:00:00.000Z",
+  };
   const sheet = attendanceSheet({
     now: new Date("2030-01-01T12:00:00.000Z"),
     month: "2026-11",
-    schedules: [
-      {
-        validFrom: "2026-10-01",
-        days: [1, 2, 3, 4, 5].map((weekday) => ({
-          weekday,
-          start: "07:00",
-          end: "16:00",
-        })),
-        updatedAt: "2026-10-01T08:00:00.000Z",
-      },
-    ],
+    schedules: [schedule],
     entries: [],
   });
 
@@ -183,6 +182,43 @@ describe("the signed copy's hash (S2d, barracuda on #2513)", () => {
     );
     assert.notEqual(sheetContentHash({ ...sheet, sickDays: 1 }), base);
     assert.notEqual(sheetContentHash({ ...sheet, swapsDecree: null }), base);
+  });
+
+  it("keeps the hash of a month without notes exactly as before notes existed (t-20261201-jelenleti-sajat-nap)", () => {
+    const withMarks = attendanceSheet({
+      now: new Date("2030-01-01T12:00:00.000Z"),
+      month: "2026-11",
+      schedules: [schedule],
+      entries: [
+        {
+          date: "2026-11-13",
+          kind: "SICK",
+          start: null,
+          end: null,
+          updatedAt: "2026-11-13T09:00:00.000Z",
+        },
+        {
+          date: "2026-11-21",
+          kind: "WORKED",
+          start: "09:00",
+          end: "13:00",
+          updatedAt: "2026-11-13T09:00:00.000Z",
+        },
+      ],
+    });
+    // measured on main 96340fcd4, before the note column printed own notes: every month signed until then keeps its hash
+    assert.equal(
+      sheetContentHash(withMarks),
+      "edaaf51745e2eb743aa8032a97b19b8b49b96657b5c6b65a3a6c1b7a4d3178f7",
+    );
+    const noted = attendanceSheet({
+      now: new Date("2030-01-01T12:00:00.000Z"),
+      month: "2026-11",
+      schedules: [schedule],
+      entries: [],
+      notes: [{ date: "2026-11-09", note: "Biodom ügyelet" }],
+    });
+    assert.notEqual(sheetContentHash(noted), sheetContentHash(sheet));
   });
 
   it("keeps a past month's hash as time passes, so a signed month does not turn changed by itself", () => {

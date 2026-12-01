@@ -1058,6 +1058,7 @@ model User {
   /// The attendance sheet (os-jelenleti-iv): the weekly schedule versions, and the days that differ from them.
   attendanceSchedules                 AttendanceSchedule[]
   attendanceDays                      AttendanceDay[]
+  attendanceDayNotes                  AttendanceDayNote[]
   attendanceSignedSheets              AttendanceSignedSheet[]
   /// A LATHATOSAGI HOZZARENDELESEI: melyik alegysegeket latja (a reszfaval egyutt).
   unitAssignments                     UserWorksheetDepartment[]
@@ -13385,6 +13386,24 @@ model AttendanceDay {
   updatedById String?
   createdAt   DateTime          @default(now())
   updatedAt   DateTime          @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, date])
+}
+
+/// A DAY'S NOTE (t-20261201-jelenleti-sajat-nap; Balázs 2026-12-01 06:00 UTC: the employee writes a note to a day, e.g.
+/// "Biodom ügyelet", and the monthly sheet shows it). Its own row, not a column of `AttendanceDay`: a note goes on any day,
+/// one that follows the schedule too, where no day entry exists. At most one per employee and date; every change goes to
+/// the audit log with the old and the new text.
+model AttendanceDayNote {
+  id          String   @id @default(cuid())
+  userId      String
+  date        DateTime @db.Date
+  note        String
+  updatedById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Restrict)
 
