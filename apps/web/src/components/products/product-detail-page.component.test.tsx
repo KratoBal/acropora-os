@@ -71,6 +71,14 @@ vi.mock("@/components/auth/auth-provider", () => ({
 }));
 vi.mock("@/lib/api/products", () => ({ productApi: api }));
 vi.mock("@/lib/api/price-lists", () => ({ priceListsApi: priceLists }));
+/*
+  A TERMÉKLAP KEZDŐLAP-KÁRTYÁJA a mountkor lekéri a kiemelt termékeket (`homepageContentApi.featured`); mockolatlanul a hívás a happy-dom alapcímére
+  (127.0.0.1:3000) ment, ECONNREFUSED-del bukott (41 hívás egy futásban, mérve 2026-12-01, task d3d8c2c9). Üres lista, azonnali válasz: a kártya mérése nem e
+  spec tárgya.
+*/
+vi.mock("@/lib/api/homepage-content", () => ({
+  homepageContentApi: { featured: async () => [], setFeatured: vi.fn() },
+}));
 // The dose list card (ReefClub slice 7) asks its own API: no row, no suggestion.
 vi.mock("@/lib/api/dose-effects", () => ({
   doseEffectApi: {
