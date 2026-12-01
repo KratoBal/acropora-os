@@ -264,6 +264,87 @@ describe("BankTransfersPage", () => {
     expect(screen.queryByText("Kézi párosítás kell")).not.toBeInTheDocument();
   });
 
+  /*
+    NINCS TEENDŐ, NINCS GOMB (Balázs 2026-12-01 07:39 UTC, OS szál msg 1577227588173045821): a "Rendben: a Számlázz.hu beírta", a
+    "Visszafizetve", a díjbekérő, a CASHMAN-számla és a nem-számla-kifizetés során a Párosítás gomb ellentmondott a sor saját
+    állapotának. A kézi felülírás a sor "…" menüjébe költözik. A MÁSIK IRÁNY ugyanitt: a kézi párosítás kell, az egyező és a lehet
+    kétszer fizették sor gombja marad (egy mindent menübe tevő változat az első felén átmenne).
+  */
+  it("a row with nothing to do has no Párosítás button, only the row menu; the rows that ask a person keep it", async () => {
+    const no = (
+      id: string,
+      refusal:
+        | "ALREADY_PAID"
+        | "REFUNDED"
+        | "PROFORMA"
+        | "OTHER_PROGRAM"
+        | "OWN_ACCOUNT",
+    ) =>
+      credit({
+        id,
+        decision: { markable: false, refusal, reason: id, detail: "" },
+      });
+    api.list.mockResolvedValue([
+      no("paid", "ALREADY_PAID"),
+      no("back", "REFUNDED"),
+      no("pro", "PROFORMA"),
+      no("cashman", "OTHER_PROGRAM"),
+      no("own", "OWN_ACCOUNT"),
+      credit({ id: "person" }),
+      credit({
+        id: "match",
+        decision: { markable: true, marks: [], paidBefore: [] },
+      }),
+      credit({
+        id: "twice",
+        decision: {
+          markable: false,
+          refusal: "ALREADY_PAID",
+          reason: "twice",
+          detail: "",
+          possibleDouble: true,
+        },
+      }),
+    ]);
+    render(<BankTransfersPage />);
+    expect(
+      await screen.findByText("Rendben: a Számlázz.hu beírta"),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Párosítás" })).toHaveLength(
+      3,
+    );
+    const menus = screen.getAllByRole("button", {
+      name: "A jóváírás további műveletei",
+    });
+    expect(menus).toHaveLength(5);
+
+    // the override is still there: the menu opens the same pairing panel
+    fireEvent.click(menus[0]!);
+    fireEvent.click(
+      screen.getAllByRole("button", { name: "Kézi párosítás" })[0]!,
+    );
+    expect(await screen.findByLabelText(/Számlaszám/)).toBeInTheDocument();
+  });
+
+  it("without the issue right there is no row menu either", async () => {
+    auth.session = as("VIEWER");
+    api.list.mockResolvedValue([
+      credit({
+        decision: {
+          markable: false,
+          refusal: "REFUNDED",
+          reason: "r",
+          detail: "",
+        },
+      }),
+    ]);
+    render(<BankTransfersPage />);
+    expect(await screen.findByText("Visszafizetve")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "A jóváírás további műveletei" }),
+    ).toBeNull();
+  });
+
   it("writes only after a matching check of the same text, sends that text, and reads again", async () => {
     api.list.mockResolvedValue([credit()]);
     api.check.mockResolvedValue({
