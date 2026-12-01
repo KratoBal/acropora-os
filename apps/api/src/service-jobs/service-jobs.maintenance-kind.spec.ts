@@ -44,13 +44,15 @@ function serviceWith(
     assignedUnitIds: async () => [],
     documentRemovals: async () => [],
     hasAcceptedSignature: async () => options.signed ?? false,
+    // a döntés a tárolóé, a lap sorának zárja alatt (barracuda, #3086): a hamis tároló a kimenetet adja, az írás csak az "OK" ágon történik
     setMaintenanceKind: async (input) => {
+      if (options.signed) return "SIGNED";
       written.push(input);
       current = {
         ...current,
         maintenanceKind: input.maintenanceKind,
       } as ServiceJobDetailRow;
-      return true;
+      return "OK";
     },
   };
   return {

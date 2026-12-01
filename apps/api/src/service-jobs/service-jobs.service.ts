@@ -868,23 +868,28 @@ export class ServiceJobsService {
       throw new ConflictException(
         "Az általános karbantartás lépéseit már rögzítették, ezért a karbantartás fajtája nem módosítható.",
       );
-    if (await this.repository.hasAcceptedSignature(id))
-      throw new ConflictException(
-        "A lap munkalapját már aláírták, ezért a karbantartás fajtája nem módosítható: az aláírás a régi fajtára léptette az eszközöket.",
-      );
     const label = (kind: "PREVENTIVE" | "GENERAL" | null | undefined) =>
       kind === "PREVENTIVE"
         ? "megelőző"
         : kind === "GENERAL"
           ? "általános"
           : "nincs megadva";
-    const ok = await this.repository.setMaintenanceKind({
+    // az aláírás és a rögzített lépések ellenőrzése a lap sorának zárja ALATT dől el (az aláírás ugyanezt a sort zárolja): a döntés itt a tárolóé
+    const outcome = await this.repository.setMaintenanceKind({
       serviceJobId: id,
       maintenanceKind: input.maintenanceKind,
       note: `A karbantartás fajtája módosult: ${label(job.maintenanceKind)} → ${label(input.maintenanceKind)}.`,
       actorUserId: user.id,
     });
-    if (!ok)
+    if (outcome === "SIGNED")
+      throw new ConflictException(
+        "A lap munkalapját már aláírták, ezért a karbantartás fajtája nem módosítható: az aláírás a régi fajtára léptette az eszközöket.",
+      );
+    if (outcome === "STEPS_RECORDED")
+      throw new ConflictException(
+        "Az általános karbantartás lépéseit már rögzítették, ezért a karbantartás fajtája nem módosítható.",
+      );
+    if (outcome === "NOT_FOUND")
       throw new NotFoundException(
         "A hibajegy vagy karbantartási lap nem található.",
       );

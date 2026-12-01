@@ -1,4 +1,4 @@
-import type { Prisma } from "@acropora/database";
+import { Prisma } from "@acropora/database";
 import {
   assetCombinedNextDue,
   type AssetMaintenanceCadence,
@@ -83,7 +83,7 @@ export function assetMaintenanceAdvance(
 
 type Transaction = Pick<
   Prisma.TransactionClient,
-  "serviceJob" | "worksheetAsset" | "serviceJobAsset" | "asset"
+  "serviceJob" | "worksheetAsset" | "serviceJobAsset" | "asset" | "$queryRaw"
 >;
 
 /**
@@ -102,6 +102,12 @@ export async function advanceAssetMaintenance(
   input: { worksheetId: string; jobIds: readonly string[]; signedAt: Date },
 ): Promise<{ jobId: string; assetIds: string[] } | null> {
   if (input.jobIds.length === 0) return null;
+  /*
+    A LAP SORÁT ZÁROLJUK, MIELŐTT A FAJTÁJÁT OLVASSUK (barracuda, #3086; acrobot 64045): a fajta átállítása (`ServiceJobsRepository.setMaintenanceKind`) ugyanezt a sort zárolja, és az elfogadott aláírás
+    meglétét a zár alatt nézi. A két művelet így sorba áll: vagy az aláírás előbb zár (az átállítás a zár után már látja az aláírást, és elutasít), vagy az átállítás előbb (az aláírás az
+    ÚJ fajtát olvassa). Zár nélkül egy pont akkor beérkező aláírás a régi fajtára léptethetett volna, miközben a lap már az újra állt. Azonosító szerinti sorrend: két lap egyszerre sem akadhat össze.
+  */
+  await transaction.$queryRaw`SELECT "id" FROM "ServiceJob" WHERE "id" IN (${Prisma.join([...input.jobIds].sort())}) ORDER BY "id" FOR UPDATE`;
   const candidates = await transaction.serviceJob.findMany({
     where: {
       id: { in: [...input.jobIds] },

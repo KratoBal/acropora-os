@@ -104,6 +104,24 @@ export function serviceJobSearchWhere(
   };
 }
 
+/** A fajta-átállítás kimenete: a zár alatt dőlt el, és a szolgáltatás ebből mond mondatot. */
+export type SetMaintenanceKindOutcome =
+  "OK" | "NOT_FOUND" | "STEPS_RECORDED" | "SIGNED";
+
+/** A lap (és a hozzá kapcsolt munkalapok) elfogadott aláírásai: egy helyen, hogy a számláló és a zár alatti ellenőrzés ugyanazt kérdezze. */
+function acceptedSignatureWhere(
+  serviceJobId: string,
+): Prisma.WorksheetVersionSignatureWhereInput {
+  return {
+    decision: "ACCEPTED",
+    worksheetVersion: {
+      worksheet: {
+        OR: [{ serviceJobId }, { linkedToJob: { serviceJobId } }],
+      },
+    },
+  };
+}
+
 export interface ServiceJobRow {
   id: string;
   jobNumber: string;
@@ -735,14 +753,7 @@ export class ServiceJobsRepository {
    */
   async hasAcceptedSignature(serviceJobId: string): Promise<boolean> {
     const count = await this.database.worksheetVersionSignature.count({
-      where: {
-        decision: "ACCEPTED",
-        worksheetVersion: {
-          worksheet: {
-            OR: [{ serviceJobId }, { linkedToJob: { serviceJobId } }],
-          },
-        },
-      },
+      where: acceptedSignatureWhere(serviceJobId),
     });
     return count > 0;
   }
@@ -825,19 +836,47 @@ export class ServiceJobsRepository {
     });
   }
 
-  /** A fajta írása a naplósorral egy tranzakcióban (a határt a szolgáltatás dönti el). */
+  /**
+   * A FAJTA ÍRÁSA A NAPLÓSORRAL, A LAP SORÁNAK ZÁRA ALATT (barracuda, #3086; acrobot 64045). A határt itt, a zár alatt döntjük el, nem előtte: az elfogadott aláírás és a
+   * rögzített lépések ellenőrzése és az írás UGYANABBAN a tranzakcióban áll, és a munkalap aláírása ugyanezt a sort zárolja (`advanceAssetMaintenance`), tehát egy pont akkor
+   * beérkező aláírás nem léptetheti az eszközöket a régi fajtára egy már átállított lapon.
+   */
   async setMaintenanceKind(input: {
     serviceJobId: string;
     maintenanceKind: "PREVENTIVE" | "GENERAL";
     note: string;
     actorUserId: string | null;
-  }): Promise<boolean> {
+  }): Promise<SetMaintenanceKindOutcome> {
     return this.database.$transaction(async (transaction) => {
-      const updated = await transaction.serviceJob.updateMany({
-        where: { id: input.serviceJobId, kind: "MAINTENANCE" },
+      const locked = await transaction.$queryRaw<{ id: string }[]>`
+        SELECT "id" FROM "ServiceJob"
+        WHERE "id" = ${input.serviceJobId} AND "kind" = 'MAINTENANCE'
+        FOR UPDATE`;
+      if (locked.length !== 1) return "NOT_FOUND";
+      const row = await transaction.serviceJob.findUniqueOrThrow({
+        where: { id: input.serviceJobId },
+        select: {
+          removedAt: true,
+          atServiceAt: true,
+          reinstalledAt: true,
+          commissionedAt: true,
+        },
+      });
+      if (
+        row.removedAt ||
+        row.atServiceAt ||
+        row.reinstalledAt ||
+        row.commissionedAt
+      )
+        return "STEPS_RECORDED";
+      const signed = await transaction.worksheetVersionSignature.count({
+        where: acceptedSignatureWhere(input.serviceJobId),
+      });
+      if (signed > 0) return "SIGNED";
+      await transaction.serviceJob.update({
+        where: { id: input.serviceJobId },
         data: { maintenanceKind: input.maintenanceKind },
       });
-      if (updated.count !== 1) return false;
       await transaction.serviceJobEvent.create({
         data: {
           serviceJobId: input.serviceJobId,
@@ -846,7 +885,7 @@ export class ServiceJobsRepository {
           actorUserId: input.actorUserId,
         },
       });
-      return true;
+      return "OK";
     });
   }
 
