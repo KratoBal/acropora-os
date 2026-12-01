@@ -118,10 +118,18 @@ function fakeTransaction(options: {
   assets: Array<AssetMaintenanceState & { id: string }>;
 }) {
   const updates: Array<{ id: string; data: unknown }> = [];
+  const lockArgs: unknown[][] = [];
   let jobWhere: unknown = null;
+  const calls: string[] = [];
   const transaction = {
+    $queryRaw: async (...args: unknown[]) => {
+      calls.push("lock");
+      lockArgs.push(args);
+      return [];
+    },
     serviceJob: {
       findMany: async (args: { where: unknown }) => {
+        calls.push("read-kind");
         jobWhere = args.where;
         return options.jobs ?? (options.job ? [options.job] : []);
       },
@@ -141,7 +149,7 @@ function fakeTransaction(options: {
       },
     },
   };
-  return { transaction, updates, jobWhere: () => jobWhere };
+  return { transaction, updates, calls, lockArgs, jobWhere: () => jobWhere };
 }
 
 const asset = (id: string, extra: Partial<AssetMaintenanceState> = {}) => ({
@@ -231,6 +239,28 @@ describe("advanceAssetMaintenance: melyik lap, melyik eszköz", () => {
     const written = fake.updates[0]?.data as Record<string, unknown>;
     assert.ok("preventiveLastDoneAt" in written);
     assert.equal("generalLastDoneAt" in written, false);
+  });
+
+  /*
+    A LAP SORÁNAK ZÁRJA AZ ALÁÍRÁS LÉPTETÉSEKOR (barracuda, #3086; acrobot 64045): a fajta átállítása ugyanezt a sort zárolja, tehát a léptetés a fajtát csak a zár UTÁN olvashatja.
+    MI PIROSÍT: ha a zár elmarad; ha a fajta olvasása megelőzi a zárat; ha a zár nem a megadott lapok azonosítóira szól.
+  */
+  it("a lap sorát zárolja, mielőtt a fajtát olvasná, azonosító szerinti sorrendben", async () => {
+    const fake = fakeTransaction({
+      job: { id: "b-job", maintenanceKind: "PREVENTIVE" },
+      worksheetAssetIds: ["a1"],
+      jobAssetIds: [],
+      assets: [asset("a1")],
+    });
+    await advanceAssetMaintenance(fake.transaction as never, {
+      worksheetId: "ws-1",
+      jobIds: ["b-job", "a-job"],
+      signedAt: SIGNED,
+    });
+    assert.deepEqual(fake.calls.slice(0, 2), ["lock", "read-kind"]);
+    // az azonosítók rendezve mennek a zárba (két lap egyszerre sem akadhat össze)
+    const joined = (fake.lockArgs[0] ?? [])[1] as { values: unknown[] };
+    assert.deepEqual(joined.values, ["a-job", "b-job"]);
   });
 
   it("jegy nélküli munkalapnál nem is keres", async () => {
