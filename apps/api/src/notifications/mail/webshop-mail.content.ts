@@ -226,21 +226,21 @@ const RAW: Readonly<
   WEBSHOP_STOCK_ALERT_CONFIRM: {
     subject: "Erősítsd meg az értesítés-kérésedet",
     bodyHtml: [
-      `<p>Értesítést kértél tőlünk, ha ebből újra érkezik: <strong>${v("ertesites_targya")}</strong>.</p>`,
+      `<p>Értesítést kértél tőlünk, ha újra kapható ez: <strong>${v("ertesites_targya")}</strong>.</p>`,
       "<p>Az értesítés akkor él, ha megerősíted a lenti gombbal. Amíg ez nem történik meg, nem írunk erről.</p>",
       `<p data-cta=""><a href="{{ertesites_megerosito_link}}">Értesítés-kérés megerősítése</a></p>`,
-      `<p>A link ${v("megerosites_lejarat")} végéig működik. Ha nem te kérted, nincs teendőd: megerősítés nélkül erről nem kapsz levelet.</p>`,
-      `<p>Nem kérsz több értesítést erről? <a href="{{ertesites_leiratkozo_link}}">Leiratkozás</a></p>`,
+      `<p>Megerősítés után egyetlen levelet küldünk, amikor ebből kapható lesz. A link ${v("megerosites_lejarat")} végéig működik. Ha nem te kérted, nincs teendőd: megerősítés nélkül erről nem kapsz levelet.</p>`,
+      `<p>Nem kérsz több értesítést erről? <a href="{{ertesites_leiratkozo_link}}">Leiratkozás</a> (egy kattintás, bejelentkezés nélkül).</p>`,
     ].join(""),
   },
   WEBSHOP_STOCK_ALERT_ARRIVAL: {
-    subject: "Megérkezett: {{ertesites_targya}}",
+    subject: "Újra kapható: {{ertesites_targya}}",
     bodyHtml: [
-      `<p>Értesítést kértél, ha ebből újra érkezik: <strong>${v("ertesites_targya")}</strong>. Most kapható:</p>`,
+      `<p>Értesítést kértél tőlünk, ha újra kapható ez: <strong>${v("ertesites_targya")}</strong>. Most kapható:</p>`,
       `<p><strong>${v("ertesites_termek_neve")}</strong></p>`,
       `<p data-cta=""><a href="{{ertesites_termek_link}}">Megnézem</a></p>`,
-      "<p>Erről a kérésről ez az egyetlen levelünk. Ha a következő darabról is tudni szeretnél, kérd újra.</p>",
-      `<p>Nem kérsz több értesítést erről? <a href="{{ertesites_leiratkozo_link}}">Leiratkozás</a></p>`,
+      "<p>Azért kapod ezt a levelet, mert ezen az e-mail-címen értesítést kértél, és megerősítetted. Erről a kérésről ez az egyetlen levelünk, többet nem küldünk. Ha a következő darabról is tudni szeretnél, kérd újra a webshopban.</p>",
+      `<p>Nem kérsz több értesítést erről? <a href="{{ertesites_leiratkozo_link}}">Leiratkozás</a> (egy kattintás, bejelentkezés nélkül).</p>`,
     ].join(""),
   },
   WEBSHOP_SHIPPING_DELAYED: {
@@ -414,21 +414,21 @@ const RAW_EN: typeof RAW = {
   WEBSHOP_STOCK_ALERT_CONFIRM: {
     subject: "Confirm your notification request",
     bodyHtml: [
-      `<p>You asked us to tell you when this arrives again: <strong>${v("ertesites_targya")}</strong>.</p>`,
+      `<p>You asked us to tell you when this is available again: <strong>${v("ertesites_targya")}</strong>.</p>`,
       "<p>The request starts once you confirm it with the button below. Until then, we do not write about it.</p>",
       `<p data-cta=""><a href="{{ertesites_megerosito_link}}">Confirm the request</a></p>`,
-      `<p>The link works until ${v("megerosites_lejarat")}. If it was not you, there is nothing to do: without a confirmation, you get no mail about it.</p>`,
-      `<p>No more notifications about this? <a href="{{ertesites_leiratkozo_link}}">Unsubscribe</a></p>`,
+      `<p>After you confirm, we send you one mail when it is available. The link works until ${v("megerosites_lejarat")}. If it was not you, there is nothing to do: without a confirmation, you get no mail about it.</p>`,
+      `<p>No more notifications about this? <a href="{{ertesites_leiratkozo_link}}">Unsubscribe</a> (one click, no login).</p>`,
     ].join(""),
   },
   WEBSHOP_STOCK_ALERT_ARRIVAL: {
-    subject: "It has arrived: {{ertesites_targya}}",
+    subject: "Available again: {{ertesites_targya}}",
     bodyHtml: [
-      `<p>You asked us to tell you when this arrives again: <strong>${v("ertesites_targya")}</strong>. Available now:</p>`,
+      `<p>You asked us to tell you when this is available again: <strong>${v("ertesites_targya")}</strong>. Available now:</p>`,
       `<p><strong>${v("ertesites_termek_neve")}</strong></p>`,
       `<p data-cta=""><a href="{{ertesites_termek_link}}">Take a look</a></p>`,
-      "<p>This is our only mail for this request. To hear about the next piece too, ask again.</p>",
-      `<p>No more notifications about this? <a href="{{ertesites_leiratkozo_link}}">Unsubscribe</a></p>`,
+      "<p>You get this e-mail because you asked for a notification at this address and confirmed it. This is our only mail for this request, and we will not send more. To hear about the next piece too, ask again in the webshop.</p>",
+      `<p>No more notifications about this? <a href="{{ertesites_leiratkozo_link}}">Unsubscribe</a> (one click, no login).</p>`,
     ].join(""),
   },
   WEBSHOP_SHIPPING_DELAYED: {
