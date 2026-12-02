@@ -24,6 +24,7 @@ import {
   type WorksheetAttachableItem,
   worksheetListLines,
   uploadAccept,
+  UPLOADED_FILE_TYPES,
 } from "@acropora/types";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -176,6 +177,16 @@ import {
  */
 
 /** A karbantartási lap naplójában a hibajegy-állapotváltások nem látszanak: ott nincs állapotgép, csak a létrejötte. */
+/**
+ * WHAT THE "+ FOTÓ" PICKER OFFERS, AND WHAT A DROPPED FILE IS CHECKED AGAINST (Balázs 2026-12-02, task
+ * t-20261202-karbantartas-foto-behuzas: a colleague could only browse, not drag a photo onto the maintenance sheet). The
+ * dialog filters by `accept`, a drop does not, so both paths go through `DOCUMENT_MIMETYPES` before the upload.
+ */
+const DOCUMENT_KINDS = ["jpeg", "png", "pdf"] as const;
+const DOCUMENT_MIMETYPES: readonly string[] = DOCUMENT_KINDS.flatMap(
+  (kind) => UPLOADED_FILE_TYPES[kind].mimetypes,
+);
+
 const visibleTimeline = (
   timeline: readonly ServiceJobTimelineEntry[],
   maintenance: boolean,
@@ -410,6 +421,9 @@ export function PilotServiceJobDetailPage({
   const [documents, setDocuments] = useState<ServiceJobDocumentSummary[]>([]);
   const [documentsError, setDocumentsError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  // its own state, not `documentsError`: the reload after the upload clears that one, and the notice must stay
+  const [skippedFiles, setSkippedFiles] = useState<string[]>([]);
   const [documentToDelete, setDocumentToDelete] =
     useState<ServiceJobDocumentSummary | null>(null);
   const [downloadingPackage, setDownloadingPackage] = useState(false);
@@ -573,8 +587,17 @@ export function PilotServiceJobDetailPage({
     kozbenso `documentFiles` allapotot -- a valasztas es a feltoltes EGY
     lepes, a felhasznalo nem kattint kulon "Feltöltés" gombra.
   */
-  const uploadDocuments = async (files: File[]) => {
-    if (files.length === 0 || uploading) return;
+  const uploadDocuments = async (picked: File[]) => {
+    if (picked.length === 0 || uploading) return;
+    const files = picked.filter((file) =>
+      DOCUMENT_MIMETYPES.includes(file.type),
+    );
+    setSkippedFiles(
+      picked
+        .filter((file) => !DOCUMENT_MIMETYPES.includes(file.type))
+        .map((file) => file.name),
+    );
+    if (files.length === 0) return;
     setUploading(true);
     setDocumentsError(null);
     try {
@@ -1039,16 +1062,67 @@ export function PilotServiceJobDetailPage({
 
           <PilotCard>
             <PilotCardHeader title="Fényképek és fájlok" />
-            <div className="space-y-3 px-5 py-4">
+            {/*
+              THE WHOLE CARD BODY IS THE DROP ZONE, not only the 80 px tile: a file dragged from the desktop lands anywhere on
+              the gallery, several at once, and goes through the same `uploadDocuments` as the picker. Only a drag that carries
+              files lights it up (a thumbnail dragged inside the page does not).
+            */}
+            <div
+              className={`space-y-3 rounded-b-xl px-5 py-4 transition-colors ${
+                dragging
+                  ? "bg-pilot-aqua-50 outline-2 -outline-offset-4 outline-dashed outline-pilot-aqua-500"
+                  : ""
+              }`}
+              onDragOver={
+                canManage
+                  ? (event) => {
+                      if (!event.dataTransfer.types.includes("Files")) return;
+                      event.preventDefault();
+                      if (!uploading) setDragging(true);
+                    }
+                  : undefined
+              }
+              onDragLeave={(event) => {
+                if (
+                  !event.currentTarget.contains(
+                    event.relatedTarget as Node | null,
+                  )
+                )
+                  setDragging(false);
+              }}
+              onDrop={
+                canManage
+                  ? (event) => {
+                      event.preventDefault();
+                      setDragging(false);
+                      void uploadDocuments(
+                        Array.from(event.dataTransfer.files),
+                      );
+                    }
+                  : undefined
+              }
+            >
               <p className="text-xs text-pilot-grey-500">
                 {photoCount} fénykép · {fileCount} fájl. JPEG, PNG vagy PDF,
                 fájlonként legfeljebb 10 MB.
+                {canManage
+                  ? dragging
+                    ? " Engedd el a feltöltéshez."
+                    : " Ide is húzhatod a fájlokat, egyszerre többet is."
+                  : null}
               </p>
               {documentsError ? (
                 <Alert
                   variant="danger"
                   title="A csatolmányokkal baj van"
                   description={documentsError}
+                />
+              ) : null}
+              {skippedFiles.length ? (
+                <Alert
+                  variant="info"
+                  title="Csak JPEG, PNG vagy PDF tölthető fel"
+                  description={`Kimaradt: ${skippedFiles.join(", ")}.`}
                 />
               ) : null}
               <ServiceDocumentGallery

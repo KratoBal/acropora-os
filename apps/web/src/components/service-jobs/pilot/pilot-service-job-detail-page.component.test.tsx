@@ -593,6 +593,122 @@ describe("PilotServiceJobDetailPage -- Figma-igazítás (Mi a baj?, Eszköz)", (
     );
   });
 
+  /*
+   * BEHÚZÁS (task t-20261202-karbantartas-foto-behuzas, Balázs 2026-12-02 11:40 UTC: „a karbantartashoz nem lehet behuzni a
+   * fotot csak tallozni"). A karbantartási lap és a hibajegy ugyanez a lap, tehát a karbantartási lapon mérjük.
+   */
+  const dropZone = () =>
+    screen.getByText(/fájlonként legfeljebb 10 MB/).parentElement!;
+
+  it("a behúzott fájlok ugyanazzal a feltöltéssel mennek, mint a tallózott, egyszerre több is", async () => {
+    api.detail.mockResolvedValue(detail({ kind: "MAINTENANCE" }));
+    render(<PilotServiceJobDetailPage jobId="job-1" />);
+    await waitFor(() =>
+      expect(
+        screen.getByText(/Ide is húzhatod a fájlokat/),
+      ).toBeInTheDocument(),
+    );
+
+    const kep1 = new File(["a"], "kezdes.jpg", { type: "image/jpeg" });
+    const kep2 = new File(["b"], "alkatresz.png", { type: "image/png" });
+    const pdf = new File(["c"], "kulso-munkalap.pdf", {
+      type: "application/pdf",
+    });
+    fireEvent.dragOver(dropZone(), { dataTransfer: { types: ["Files"] } });
+    expect(screen.getByText(/Engedd el a feltöltéshez/)).toBeInTheDocument();
+    fireEvent.drop(dropZone(), {
+      dataTransfer: { types: ["Files"], files: [kep1, pdf, kep2] },
+    });
+
+    await waitFor(() =>
+      expect(api.uploadDocument).toHaveBeenCalledWith(
+        "token-1",
+        "job-1",
+        "PHOTO",
+        [kep1, kep2],
+      ),
+    );
+    // a nem-kép a fotók UTÁN megy, a tallózott ugyanígy (`uploadDocuments`)
+    await waitFor(() =>
+      expect(api.uploadDocument).toHaveBeenCalledWith(
+        "token-1",
+        "job-1",
+        "OTHER",
+        [pdf],
+      ),
+    );
+    expect(
+      screen.queryByText(/Engedd el a feltöltéshez/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("KONTROLL: a tallózás típusain kívüli behúzott fájl kimarad, és a hiba megnevezi", async () => {
+    api.detail.mockResolvedValue(detail({ kind: "MAINTENANCE" }));
+    render(<PilotServiceJobDetailPage jobId="job-1" />);
+    await waitFor(() =>
+      expect(
+        screen.getByText(/Ide is húzhatod a fájlokat/),
+      ).toBeInTheDocument(),
+    );
+
+    const kep = new File(["a"], "kezdes.jpg", { type: "image/jpeg" });
+    const doc = new File(["d"], "jegyzet.docx", {
+      type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    });
+    fireEvent.drop(dropZone(), {
+      dataTransfer: { types: ["Files"], files: [doc, kep] },
+    });
+
+    await waitFor(() =>
+      expect(api.uploadDocument).toHaveBeenCalledWith(
+        "token-1",
+        "job-1",
+        "PHOTO",
+        [kep],
+      ),
+    );
+    // a feltöltés végén a lap újratölti a csatolmányokat: addig várunk, különben egy utána menő második hívás nem látszana
+    await waitFor(() => expect(api.documents).toHaveBeenCalledTimes(2));
+    expect(api.uploadDocument).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/Kimaradt: jegyzet\.docx/)).toBeInTheDocument();
+  });
+
+  it("KONTROLL: egy oldalon belüli húzás (nem fájl) nem jelöli ki a zónát", async () => {
+    api.detail.mockResolvedValue(detail({ kind: "MAINTENANCE" }));
+    render(<PilotServiceJobDetailPage jobId="job-1" />);
+    await waitFor(() =>
+      expect(
+        screen.getByText(/Ide is húzhatod a fájlokat/),
+      ).toBeInTheDocument(),
+    );
+
+    fireEvent.dragOver(dropZone(), {
+      dataTransfer: { types: ["text/uri-list"] },
+    });
+    expect(
+      screen.queryByText(/Engedd el a feltöltéshez/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("KONTROLL: kezelő jog nélkül a behúzás nem tölt fel", async () => {
+    auth.session = sessionAs("VIEWER");
+    api.detail.mockResolvedValue(detail({ kind: "MAINTENANCE" }));
+    render(<PilotServiceJobDetailPage jobId="job-1" />);
+    await waitFor(() =>
+      expect(
+        screen.getByText(/fájlonként legfeljebb 10 MB/),
+      ).toBeInTheDocument(),
+    );
+    expect(screen.queryByText(/Ide is húzhatod/)).not.toBeInTheDocument();
+
+    const kep = new File(["a"], "kezdes.jpg", { type: "image/jpeg" });
+    fireEvent.drop(dropZone(), {
+      dataTransfer: { types: ["Files"], files: [kep] },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(api.uploadDocument).not.toHaveBeenCalled();
+  });
+
   it("KONTROLL: eszköz nélküli jegyen a megszokott üres-szöveg jelenik meg", async () => {
     api.detail.mockResolvedValue(detail({ assets: [] }));
     render(<PilotServiceJobDetailPage jobId="job-1" />);
