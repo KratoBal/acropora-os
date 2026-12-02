@@ -5,6 +5,7 @@ import { couponsAllowed } from "../webshop-coupons/webshop-coupons.service.js";
 import { shippingSettingsAllowed } from "../webshop-shipping-settings/webshop-shipping-settings.service.js";
 import { priceRulesAllowed } from "../webshop-price-rules/webshop-price-rules.service.js";
 import { aiGlossaryAllowed } from "../ai-glossary/ai-glossary.service.js";
+import { loyaltyCardOn } from "../loyalty-card/loyalty-card.switch.js";
 import { customerTextsAllowed } from "../webshop-customer-texts/webshop-customer-texts.service.js";
 import { giftCardsAllowed } from "../webshop-gift-cards/webshop-gift-cards.service.js";
 import {
@@ -54,6 +55,11 @@ export const NAVIGATION_ENV = Symbol("NAVIGATION_ENV");
  *   ai-glossary              the AI service's aquarium glossary editor: history,
  *                            one version, save (`AI_GLOSSARY_EDITOR=true`). The
  *                            endpoints follow the same switch (404 off).
+ *   loyalty-card             the digital loyalty card: the customer page's panel
+ *                            and the POS customer field (`LOYALTY_CARD=on`; off
+ *                            until the live release, acrobot 65143). The card
+ *                            endpoint and the POS lookup follow it (404 off), and
+ *                            a sale earns no points while it is off.
  */
 export function navigationFeatures(
   env: NodeJS.ProcessEnv,
@@ -71,6 +77,7 @@ export function navigationFeatures(
   if (customerTextsAllowed(env)) features.add("webshop-customer-texts");
   if (giftCardsAllowed(env)) features.add("webshop-gift-cards");
   if (aiGlossaryAllowed(env)) features.add("ai-glossary");
+  if (loyaltyCardOn(env)) features.add("loyalty-card");
   return features;
 }
 

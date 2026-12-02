@@ -133,6 +133,9 @@ function fakeClient(
   return { client, calls };
 }
 
+/** The card's switch on (`LOYALTY_CARD`): the default `process.env` of a test run leaves it off. */
+const ON: NodeJS.ProcessEnv = { LOYALTY_CARD: "on" };
+
 const credentials = {
   resolve: async () => ({ apiKey: "k", source: "database", revision: "r" }),
 } as unknown as MedusaCredentialProvider;
@@ -155,7 +158,13 @@ function service(
   provider: MedusaCredentialProvider = credentials,
   mail: MailSender = fakeMail().sender,
 ) {
-  return new LoyaltyCardLinkService(repository, provider, mail, () => client);
+  return new LoyaltyCardLinkService(
+    repository,
+    provider,
+    mail,
+    () => client,
+    ON,
+  );
 }
 
 const guest = (id: string, email = "anna@example.test"): MedusaCustomerRef => ({
@@ -350,7 +359,7 @@ describe("LoyaltyCardLinkService.request", () => {
       credentials,
       mail.sender,
       () => client,
-      {},
+      ON,
       {
         forCustomer: async (id: string) => {
           asked.push(id);
@@ -368,7 +377,7 @@ describe("LoyaltyCardLinkService.request", () => {
       credentials,
       failing.sender,
       () => client,
-      {},
+      ON,
       {
         forCustomer: async () => {
           throw new Error("signing key missing");
@@ -389,7 +398,7 @@ describe("LoyaltyCardLinkService.request", () => {
       credentials,
       mail.sender,
       () => client,
-      { LOYALTY_CARD_MAIL_FROM: "info@acropora.hu" },
+      { ...ON, LOYALTY_CARD_MAIL_FROM: "info@acropora.hu" },
     ).request("c1", "u1");
     assert.equal(mail.sent[0]?.from, '"Acropora" <info@acropora.hu>');
   });
@@ -610,5 +619,28 @@ describe("LoyaltyCardLinkService: following the guest's merged_into", () => {
     assert.equal(await service(repository, client).existingLink("c1"), null);
     assert.deepEqual(calls.create, []);
     assert.deepEqual(calls.retrieve, []);
+  });
+});
+
+describe("LOYALTY_CARD off (the live default until the release, acrobot 65143)", () => {
+  it("records nothing, links nothing and mails nothing, answering 404", async () => {
+    const { repository, requests, links } = fakeRepository();
+    const { client, calls } = fakeClient([]);
+    const mail = fakeMail();
+    for (const env of [{}, { LOYALTY_CARD: "off" }, { LOYALTY_CARD: "true" }]) {
+      const off = new LoyaltyCardLinkService(
+        repository,
+        credentials,
+        mail.sender,
+        () => client,
+        env,
+      );
+      await assert.rejects(off.request("c1", "u1"), NotFoundException);
+      await assert.rejects(off.medusaCustomerFor("c1"), NotFoundException);
+    }
+    assert.equal(requests.length, 0);
+    assert.equal(links.size, 0);
+    assert.deepEqual(calls.find, []);
+    assert.equal(mail.sent.length, 0);
   });
 });

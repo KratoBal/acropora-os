@@ -12,6 +12,7 @@ import {
 import {
   formatMoney,
   hasPermission,
+  servedNavigationFeatures,
   PERMISSIONS,
   POS_INTERNAL_USE_NOTE_MAX,
   POS_MANUAL_LINE_SKU,
@@ -267,6 +268,10 @@ export function PilotPosTerminalPage() {
   );
   const canManage = Boolean(
     session && hasPermission(session.user, PERMISSIONS.ORDERS_MANAGE),
+  );
+  // the customer field and the sale's points only where the loyalty card is on (the server's `LOYALTY_CARD`; off live until the release)
+  const loyaltyCard = servedNavigationFeatures(session?.navigation).has(
+    "loyalty-card",
   );
   // a számla vázlatát ugyanez a jog hozza létre (`billing.create`)
   const canInvoice = Boolean(
@@ -1217,81 +1222,85 @@ export function PilotPosTerminalPage() {
               data-testid="pos-cart-footer"
               className="flex shrink-0 flex-col gap-3 border-t border-pilot-grey-200 bg-white p-4"
             >
-              <div data-testid="pos-customer" className="flex flex-col gap-2">
-                <p className="text-[13px] font-medium text-pilot-grey-500">
-                  Vevő (hűségpont)
-                </p>
-                {customer ? (
-                  <div
-                    data-testid="pos-customer-chosen"
-                    className="flex items-start justify-between gap-2 rounded-lg bg-pilot-aqua-50 px-3 py-2 text-[13px] text-pilot-grey-900"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate font-semibold">{customer.name}</p>
-                      <p className="text-pilot-grey-600">
-                        {customer.customerNumber}
-                        {customer.email ? ` · ${customer.email}` : ""}
-                      </p>
-                      {customer.email ? (
-                        <p className="text-pilot-grey-600">
-                          {customer.loyaltyBalance === null
-                            ? "Még nincs pont-egyenlege a webshopban."
-                            : `Egyenleg: ${customer.loyaltyBalance} pont`}
-                        </p>
-                      ) : (
-                        <p className="text-pilot-amber-700">
-                          Nincs e-mail-címe: a pont nem írható jóvá.
-                        </p>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setCustomer(null)}
-                      aria-label="Vevő levétele"
-                      className="shrink-0"
-                    >
-                      <Icon name="x" size={14} />
-                    </button>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      value={customerNumber}
-                      onChange={(event) =>
-                        setCustomerNumber(event.target.value)
-                      }
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter") {
-                          event.preventDefault();
-                          lookupCustomer();
-                        }
-                      }}
-                      aria-label="Vevőszám vagy QR"
-                      placeholder="Vevőszám, vagy olvasd be a QR-kódot"
-                      autoComplete="off"
-                      className="h-[38px] min-w-0 flex-1 rounded-lg bg-white px-3 py-2 text-[13px] text-pilot-grey-900 ring-1 ring-pilot-grey-200 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
-                    />
-                    <button
-                      type="button"
-                      onClick={lookupCustomer}
-                      disabled={!customerNumber.trim() || lookingUpCustomer}
-                      className="h-[38px] shrink-0 cursor-pointer rounded-lg bg-pilot-aqua-600 px-3 text-[13px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      Keresés
-                    </button>
-                  </div>
-                )}
-                {customerError ? (
-                  <p
-                    role="alert"
-                    data-testid="pos-customer-error"
-                    className="text-[13px] text-pilot-red-700"
-                  >
-                    {customerError}
+              {loyaltyCard ? (
+                <div data-testid="pos-customer" className="flex flex-col gap-2">
+                  <p className="text-[13px] font-medium text-pilot-grey-500">
+                    Vevő (hűségpont)
                   </p>
-                ) : null}
-              </div>
+                  {customer ? (
+                    <div
+                      data-testid="pos-customer-chosen"
+                      className="flex items-start justify-between gap-2 rounded-lg bg-pilot-aqua-50 px-3 py-2 text-[13px] text-pilot-grey-900"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold">
+                          {customer.name}
+                        </p>
+                        <p className="text-pilot-grey-600">
+                          {customer.customerNumber}
+                          {customer.email ? ` · ${customer.email}` : ""}
+                        </p>
+                        {customer.email ? (
+                          <p className="text-pilot-grey-600">
+                            {customer.loyaltyBalance === null
+                              ? "Még nincs pont-egyenlege a webshopban."
+                              : `Egyenleg: ${customer.loyaltyBalance} pont`}
+                          </p>
+                        ) : (
+                          <p className="text-pilot-amber-700">
+                            Nincs e-mail-címe: a pont nem írható jóvá.
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setCustomer(null)}
+                        aria-label="Vevő levétele"
+                        className="shrink-0"
+                      >
+                        <Icon name="x" size={14} />
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={customerNumber}
+                        onChange={(event) =>
+                          setCustomerNumber(event.target.value)
+                        }
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") {
+                            event.preventDefault();
+                            lookupCustomer();
+                          }
+                        }}
+                        aria-label="Vevőszám vagy QR"
+                        placeholder="Vevőszám, vagy olvasd be a QR-kódot"
+                        autoComplete="off"
+                        className="h-[38px] min-w-0 flex-1 rounded-lg bg-white px-3 py-2 text-[13px] text-pilot-grey-900 ring-1 ring-pilot-grey-200 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={lookupCustomer}
+                        disabled={!customerNumber.trim() || lookingUpCustomer}
+                        className="h-[38px] shrink-0 cursor-pointer rounded-lg bg-pilot-aqua-600 px-3 text-[13px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        Keresés
+                      </button>
+                    </div>
+                  )}
+                  {customerError ? (
+                    <p
+                      role="alert"
+                      data-testid="pos-customer-error"
+                      className="text-[13px] text-pilot-red-700"
+                    >
+                      {customerError}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
               <div className="grid grid-cols-[160px_minmax(0,1fr)] items-center gap-3">
                 <NumberInput
                   label="Végösszeg kedvezmény"
