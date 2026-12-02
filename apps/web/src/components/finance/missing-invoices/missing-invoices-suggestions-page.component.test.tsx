@@ -1018,3 +1018,39 @@ describe("the Javasolt számlák list and the Nem számla pile", () => {
     expect(screen.queryByRole("button", { name: /visszaállítása/ })).toBeNull();
   });
 });
+
+/*
+  A BIZONYOSSÁG OSZLOP CSAK JEV-JAVASLATNÁL (Balázs képe 2026-12-02, 1440 px: az üres „—” oszlop a Fájl oszlopot összenyomta). MI PIROSÍT: az oszlop, ami csupa
+  nem párosodott sor mellett is ott áll; vagy az, ami Jev-javaslat mellett eltűnik.
+*/
+describe("the Bizonyosság column", () => {
+  it("is shown when a Jev suggestion is on the list, and left out when every row is unassigned", async () => {
+    api.suggestions.mockResolvedValue({
+      items: [suggestion("doc-a", "WR26-0220.pdf")],
+      notInvoiceCount: 0,
+      staleAfterDays: 60,
+      staleCount: 0,
+      supplierRules: { live: false, amountlessAccepted: false },
+    });
+    const first = render(<MissingInvoicesSuggestionsPage />);
+    await screen.findByText("WR26-0220.pdf");
+    expect(screen.queryByText("Bizonyosság")).not.toBeNull();
+    first.unmount();
+    api.suggestions.mockResolvedValue({
+      items: [
+        {
+          ...suggestion("doc-b", "inv.pdf"),
+          state: "UNASSIGNED" as const,
+          confidence: null,
+        },
+      ],
+      notInvoiceCount: 0,
+      staleAfterDays: 60,
+      staleCount: 0,
+      supplierRules: { live: false, amountlessAccepted: false },
+    });
+    render(<MissingInvoicesSuggestionsPage />);
+    await screen.findByText("inv.pdf");
+    expect(screen.queryByText("Bizonyosság")).toBeNull();
+  });
+});

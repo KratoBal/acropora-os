@@ -307,6 +307,8 @@ export function MissingInvoicesSuggestionsPage() {
     }
   };
 
+  const showConfidence =
+    items?.some((item) => item.confidence !== null) ?? false;
   const columns: PilotTableColumn<InvoiceCollectionSuggestion>[] = [
     {
       id: "file",
@@ -407,20 +409,25 @@ export function MissingInvoicesSuggestionsPage() {
         </span>
       ),
     },
-    {
-      id: "confidence",
-      header: "Bizonyosság",
-      width: "110px",
-      align: "right",
-      cell: (item) =>
-        item.confidence === null
-          ? "—"
-          : `${Math.round(item.confidence * 100)}%`,
-    },
+    // a Bizonyosság oszlop csak akkor kell, ha van Jev-javaslat a listán: az üres „—” oszlop a Fájl oszlopot nyomta össze (1440 px mellett az oldalsávval, „Fact…”)
+    ...(showConfidence
+      ? [
+          {
+            id: "confidence",
+            header: "Bizonyosság",
+            width: "110px",
+            align: "right" as const,
+            cell: (item: InvoiceCollectionSuggestion) =>
+              item.confidence === null
+                ? "—"
+                : `${Math.round(item.confidence * 100)}%`,
+          },
+        ]
+      : []),
     {
       id: "actions",
       header: <span className="sr-only">Döntés</span>,
-      width: rulesLive ? "560px" : "420px",
+      width: rulesLive ? "520px" : "390px",
       align: "right",
       cell: (item) => (
         <span className="flex justify-end gap-2">
@@ -552,7 +559,7 @@ export function MissingInvoicesSuggestionsPage() {
                   ? "bg-pilot-green-50"
                   : ""
             }
-            minWidth={rulesLive ? 1220 : 1080}
+            minWidth={(rulesLive ? 1130 : 1000) + (showConfidence ? 110 : 0)}
           />
         </>
       )}

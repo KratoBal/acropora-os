@@ -85,6 +85,22 @@ describe("classifySuggestion: the rows of Balázs's screenshot", () => {
     );
   });
 
+  it("the terms and conditions file in every spelling is legal, also with the underscores of a file name (live 2026-12-02: Terms__conditions.pdf)", () => {
+    for (const fileName of [
+      "Terms__conditions.pdf",
+      "Terms_and_Conditions.pdf",
+      "terms-&-conditions.pdf",
+      "Terms of Service.pdf",
+    ])
+      assert.deepEqual(
+        classifySuggestion(
+          doc(fileName, "Your order 13280 has been dispatched", null),
+        ),
+        { kind: "NOT_INVOICE", reason: "LEGAL" },
+        fileName,
+      );
+  });
+
   it("a forwarded PDF the reader got nothing from is unreadable", () => {
     assert.deepEqual(
       classifySuggestion(
