@@ -27,7 +27,8 @@ export type NotInvoiceReason =
   | "REMINDER"
   | "UNREADABLE"
   | "TEST_REDIRECT"
-  | "ZERO_TOTAL";
+  | "ZERO_TOTAL"
+  | "NOTICE";
 
 export type SuggestionClass =
   { kind: "INVOICE" } | { kind: "NOT_INVOICE"; reason: NotInvoiceReason };
@@ -102,6 +103,14 @@ const LEGAL =
 const OFFER =
   /(?<!\p{L})(offer|request\s+for\s+quotation|quotation|[aá]raj[aá]nlat|aj[aá]nlat|angebot|devis)(?!\p{L})/iu;
 
+/**
+ * ÉRTESÍTŐ, MUNKALAP, ŰRLAP (t-20261202-javasolt-67-atnezes, az élő 60 sorból 6): a GLS „Kompenzációs értesítő” levele (a dunning@
+ * címről, számlaszámnak látszó partner-azonosítóval), az Atlas Copco „PO kérelem … munkaszám” levele (munkalap, megrendelést kér, nem
+ * számláz), és a bank „Bankgarancia igénylése” űrlapja. A tárgyban vagy a fájlnévben.
+ */
+const NOTICE =
+  /(?<!\p{L})(kompenz[aá]ci[oó]s\s+[eé]rtes[ií]t[oő]|po\s+k[eé]relem|bankgarancia|garancia\s+[aá]ltal[aá]nos\s*adatok)(?!\p{L})/iu;
+
 /** NYUGTA: a fájlnév `Receipt-…` vagy `nyugta`. Egy nyugta számla is lehet, ezért csak a számlájához köthető, nem dobható el. */
 const RECEIPT = /(?<!\p{L})(receipt|nyugta|quittung|re[cç]u)(?!\p{L})/iu;
 
@@ -125,7 +134,10 @@ function byName(document: ClassifiableDocument): NotInvoiceReason | null {
   if (LEGAL.test(name)) return "LEGAL";
   if (otherDocumentFileName(document.fileName) || OFFER.test(both))
     return "OTHER_DOCUMENT";
-  if (reminderFileName(document.fileName)) return "REMINDER";
+  // a tárgy is (Modern Reef: „Payment Reminder – Order MR57993”): eddig csak a fájlnév mondhatta
+  if (reminderFileName(document.fileName) || reminderFileName(document.subject))
+    return "REMINDER";
+  if (NOTICE.test(both)) return "NOTICE";
   return null;
 }
 
