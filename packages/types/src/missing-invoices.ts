@@ -730,6 +730,8 @@ export type SuggestionNotInvoiceReason =
   | "REJECTED_WITH_MAIN"
   /** Nulla végösszegű számla (Google Payments ingyenes kvóta, t-20261202-nulla-osszegu-szamla): nincs mit párosítani. */
   | "ZERO_TOTAL"
+  /** Értesítő, munkalap vagy űrlap (GLS kompenzációs értesítő, PO-kérelem munkalappal, bankgarancia-űrlap; t-20261202-javasolt-67-atnezes). */
+  | "NOTICE"
   /** A teszt szerver próbacímre terített levele (`[eredeti: ...]` tárgy, t-20261202-teritett-teszt-level): TESZT-számla, soha nem szállítói. */
   | "TEST_REDIRECT";
 
@@ -746,6 +748,7 @@ export const SUGGESTION_NOT_INVOICE_LABELS: Record<
   REJECTED_WITH_MAIN: "Elvetett számla másolata vagy nyugtája",
   TEST_REDIRECT: "A teszt szerver levele (próbacímre terítve)",
   ZERO_TOTAL: "Nulla összegű számla",
+  NOTICE: "Értesítő, munkalap vagy űrlap",
 };
 
 /** Egy elem a "Nem számla" kupacban. */

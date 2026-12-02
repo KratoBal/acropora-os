@@ -202,11 +202,6 @@ describe("classifySuggestion: the rows of Balázs's screenshot", () => {
         "Acropora megrendelő",
         "luca@acropora.hu",
       ],
-      [
-        "MKV_kolcsonkerelmi_Ovadekot.pdf",
-        "Fwd: Bankgarancia igénylése",
-        "info@acropora.hu",
-      ],
       ["egyenleg_2026.pdf", "Egyenlegközlő", "kozkep@gmail.com"],
       ["scan.pdf", "számlák", "valaki@masik-ceg.example"],
       ["scan.pdf", "számlázás", "info@acropora.hu"],
@@ -216,6 +211,15 @@ describe("classifySuggestion: the rows of Balázs's screenshot", () => {
         reason: "UNREADABLE",
       });
     }
+    // the bank-guarantee form still goes to the pile, since t-20261202-javasolt-67-atnezes with its own reason
+    assert.deepEqual(
+      own(
+        "MKV_kolcsonkerelmi_Ovadekot.pdf",
+        "Fwd: Bankgarancia igénylése",
+        "info@acropora.hu",
+      ),
+      { kind: "NOT_INVOICE", reason: "NOTICE" },
+    );
     // an own-domain forward whose name says order confirmation or proforma is still not an invoice: the content marker goes first
     assert.deepEqual(
       own("proforma-invoice-5431.pdf", "számlák", "info@acropora.hu"),
@@ -404,6 +408,88 @@ describe("classifySuggestion: a zero total", () => {
       kind: "NOT_INVOICE",
       reason: "ZERO_TOTAL",
     });
+  });
+});
+
+/*
+  ÉRTESÍTŐ, MUNKALAP, ŰRLAP, ÉS A TÁRGYBAN ÁLLÓ EMLÉKEZTETŐ (t-20261202-javasolt-67-atnezes; a fájlnevek, feladók és tárgyak az élő 60
+  sorból). MI PIROSÍT: ha a GLS kompenzációs értesítője, az Atlas Copco PO-kérelem munkalapja, a bankgarancia-űrlap vagy a tárgyában
+  „Payment Reminder” levél a listán marad; ha egy valódi, „garancia”- vagy „kompenzáció”-szavas számla a kupacba megy.
+*/
+describe("classifySuggestion: notices, worksheets, forms, and a reminder by its subject", () => {
+  const live = (fileName: string, subject: string, sender: string) =>
+    classifySuggestion(
+      doc(
+        fileName,
+        subject,
+        { invoiceNumber: "X-1", gross: "100", currency: "EUR" },
+        "INVOICE",
+        sender,
+      ),
+    );
+  it("the live six notices and forms go to the pile as NOTICE", () => {
+    for (const [file, subject, sender] of [
+      [
+        "100031291_20260827.pdf",
+        "Kompenzációs értesítő",
+        "dunning@gls-hungary.com",
+      ],
+      [
+        "410310169_VR.pdf",
+        "PO kérelem 410310169 munkaszám",
+        "szerviz.hun@atlascopco.com",
+      ],
+      [
+        "410310169_DMR.pdf",
+        "PO kérelem 410310169 munkaszám",
+        "szerviz.hun@atlascopco.com",
+      ],
+      [
+        "MKV_Garancia_AltalanosAdatok_2024szept form.pdf",
+        "Fwd: Bankgarancia igénylése",
+        "info@acropora.hu",
+      ],
+    ] as const)
+      assert.deepEqual(live(file, subject, sender), {
+        kind: "NOT_INVOICE",
+        reason: "NOTICE",
+      });
+  });
+  it("a payment reminder said only by the subject is a reminder", () => {
+    assert.deepEqual(
+      live(
+        "invoice-MR57993.pdf",
+        "Payment Reminder – Order MR57993",
+        "cargo@modernreef.eu",
+      ),
+      { kind: "NOT_INVOICE", reason: "REMINDER" },
+    );
+  });
+  it("CONTROL: an invoice for a warranty repair or a compensation stays on the list", () => {
+    assert.deepEqual(
+      live(
+        "Garancialis_javitas_szamla.pdf",
+        "Számla",
+        "szamla@szerviz.example",
+      ),
+      { kind: "INVOICE" },
+    );
+    assert.deepEqual(
+      live(
+        "SZ-2026-77.pdf",
+        "Számla: kompenzáció a késésért",
+        "billing@vendor.example",
+      ),
+      { kind: "INVOICE" },
+    );
+    assert.deepEqual(
+      live(
+        "Invoice-PO-7731.pdf",
+        "Invoice for PO 7731",
+        "billing@vendor.example",
+      ),
+      { kind: "INVOICE" },
+    );
   });
 });
 
@@ -732,5 +818,52 @@ describe("groupCopies: one invoice, one row, with a strict key (barracuda, #3133
     assert.equal(numberKey("yvthz1cf-0015"), numberKey("YVTHZ1CF 0015"));
     assert.equal(numberKey(null), null);
     assert.equal(numberKey("--"), null);
+  });
+});
+
+/*
+  A SAJÁT TARTOMÁNYRÓL TOVÁBBÍTOTT PÉLDÁNY AZ EREDETIHEZ (t-20261202-javasolt-67-atnezes; az élő A&C UV-Lampen 174074). MI PIROSÍT: ha a
+  továbbítás és az eredeti két sor marad; ha a továbbítás lesz a fősor; ha két különböző szállító azonos számú és összegű számlája egy sor
+  lesz; ha egy továbbítás két lehetséges szállító közül találomra az egyikhez kerül.
+*/
+describe("groupCopies: a forward from a shared domain joins the supplier's original", () => {
+  const row = (id: string, sender: string, receivedAt: string) => ({
+    id,
+    ...doc(
+      "A&C UV-Lampen - A_R Invoice 174074.pdf",
+      null,
+      { invoiceNumber: "174074", gross: "3292", currency: "EUR" },
+      "INVOICE",
+      sender,
+    ),
+    sha256: null,
+    receivedAt: new Date(receivedAt),
+  });
+
+  it("the live pair: one row, the supplier's own mail is the main one (though the forward is newer)", () => {
+    const groups = groupCopies([
+      row("fwd", "info@acropora.hu", "2026-10-02T11:21:13Z"),
+      row("orig", "invoice@uvlamp.de", "2026-08-13T13:01:02Z"),
+    ]);
+    assert.deepEqual([...groups], [["orig", ["fwd"]]]);
+  });
+
+  it("CONTROL: two suppliers with the same number and amount stay two rows", () => {
+    assert.equal(
+      groupCopies([
+        row("a", "invoice@uvlamp.de", "2026-08-13T00:00:00Z"),
+        row("b", "billing@other-supplier.example", "2026-08-14T00:00:00Z"),
+      ]).size,
+      0,
+    );
+  });
+
+  it("CONTROL: a forward that could belong to two suppliers joins neither", () => {
+    const groups = groupCopies([
+      row("a", "invoice@uvlamp.de", "2026-08-13T00:00:00Z"),
+      row("b", "billing@other-supplier.example", "2026-08-14T00:00:00Z"),
+      row("fwd", "info@acropora.hu", "2026-10-02T00:00:00Z"),
+    ]);
+    assert.equal(groups.has("a") || groups.has("b"), false);
   });
 });

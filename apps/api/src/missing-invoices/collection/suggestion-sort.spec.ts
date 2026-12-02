@@ -173,4 +173,29 @@ describe("sortSuggestions", () => {
     assert.deepEqual(writes.pile, [[["zero"], "ZERO_TOTAL"]]);
     assert.match(sortReport(report, true), /Nulla összegű számla: 1/);
   });
+
+  // az értesítő és a tárgyában emlékeztető levél (t-20261202-javasolt-67-atnezes): a rendező a saját okával teszi a kupacba
+  it("--apply puts a notice and a subject-only reminder on the pile with their reasons", async () => {
+    const gls = row(
+      "gls",
+      "100031291_20260827.pdf",
+      { invoiceNumber: "100031291" },
+      "Kompenzációs értesítő",
+      "dunning@gls-hungary.com",
+    );
+    const rem = row(
+      "rem",
+      "invoice-MR57993.pdf",
+      { invoiceNumber: "MR57993", gross: "2450.19", currency: "EUR" },
+      "Payment Reminder – Order MR57993",
+      "cargo@modernreef.eu",
+    );
+    const { d, writes } = deps([gls, rem], []);
+    const report = await sortSuggestions(d, true);
+    assert.deepEqual(writes.pile, [
+      [["rem"], "REMINDER"],
+      [["gls"], "NOTICE"],
+    ]);
+    assert.match(sortReport(report, true), /Értesítő, munkalap vagy űrlap: 1/);
+  });
 });

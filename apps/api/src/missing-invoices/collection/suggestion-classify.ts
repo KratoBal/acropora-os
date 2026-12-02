@@ -27,7 +27,8 @@ export type NotInvoiceReason =
   | "REMINDER"
   | "UNREADABLE"
   | "TEST_REDIRECT"
-  | "ZERO_TOTAL";
+  | "ZERO_TOTAL"
+  | "NOTICE";
 
 export type SuggestionClass =
   { kind: "INVOICE" } | { kind: "NOT_INVOICE"; reason: NotInvoiceReason };
@@ -102,6 +103,14 @@ const LEGAL =
 const OFFER =
   /(?<!\p{L})(offer|request\s+for\s+quotation|quotation|[aá]raj[aá]nlat|aj[aá]nlat|angebot|devis)(?!\p{L})/iu;
 
+/**
+ * ÉRTESÍTŐ, MUNKALAP, ŰRLAP (t-20261202-javasolt-67-atnezes, az élő 60 sorból 6): a GLS „Kompenzációs értesítő” levele (a dunning@
+ * címről, számlaszámnak látszó partner-azonosítóval), az Atlas Copco „PO kérelem … munkaszám” levele (munkalap, megrendelést kér, nem
+ * számláz), és a bank „Bankgarancia igénylése” űrlapja. A tárgyban vagy a fájlnévben.
+ */
+const NOTICE =
+  /(?<!\p{L})(kompenz[aá]ci[oó]s\s+[eé]rtes[ií]t[oő]|po\s+k[eé]relem|bankgarancia|garancia\s+[aá]ltal[aá]nos\s*adatok)(?!\p{L})/iu;
+
 /** NYUGTA: a fájlnév `Receipt-…` vagy `nyugta`. Egy nyugta számla is lehet, ezért csak a számlájához köthető, nem dobható el. */
 const RECEIPT = /(?<!\p{L})(receipt|nyugta|quittung|re[cç]u)(?!\p{L})/iu;
 
@@ -125,7 +134,10 @@ function byName(document: ClassifiableDocument): NotInvoiceReason | null {
   if (LEGAL.test(name)) return "LEGAL";
   if (otherDocumentFileName(document.fileName) || OFFER.test(both))
     return "OTHER_DOCUMENT";
-  if (reminderFileName(document.fileName)) return "REMINDER";
+  // a tárgy is (Modern Reef: „Payment Reminder – Order MR57993”): eddig csak a fájlnév mondhatta
+  if (reminderFileName(document.fileName) || reminderFileName(document.subject))
+    return "REMINDER";
+  if (NOTICE.test(both)) return "NOTICE";
   return null;
 }
 
@@ -263,6 +275,9 @@ export function groupCopies(
   const better = (a: Row, b: Row) =>
     Number(grossKey(b) !== null) - Number(grossKey(a) !== null) ||
     Number(copyMark.test(a.fileName)) - Number(copyMark.test(b.fileName)) ||
+    // the supplier's own mail is the row, a forward from a shared domain its copy
+    Number(SHARED_DOMAINS.has(senderDomain(a.sender) ?? "")) -
+      Number(SHARED_DOMAINS.has(senderDomain(b.sender) ?? "")) ||
     (b.receivedAt?.getTime() ?? 0) - (a.receivedAt?.getTime() ?? 0);
   const collapse = (
     groups: Map<string, Row[]>,
@@ -297,21 +312,31 @@ export function groupCopies(
     (row) => !shaCopies.has(row.id) && !isReceiptName(row.fileName),
   );
   const byKey = new Map<string, Row[]>();
-  collapse(
-    by(rest, (row) => {
-      const reading = readingOf(row.textReading);
-      const number = numberKey(reading.invoiceNumber);
-      const gross = grossKey(row);
-      if (!number || gross === null) return null;
-      return [
-        number,
-        gross,
-        senderDomain(row.sender) ?? "",
-        reading.supplierTaxNumber ?? "",
-      ].join("|");
-    }),
-    byKey,
-  );
+  /*
+    A KÖZÖS TARTOMÁNYRÓL TOVÁBBÍTOTT PÉLDÁNY AZ EREDETIHEZ (t-20261202-javasolt-67-atnezes, az élő lista: az A&C UV-Lampen 174074 az
+    info@acropora.hu továbbításaként ÉS az invoice@uvlamp.de eredetijeként két sor volt, azonos számmal és 3 292 EUR-val). A kulcs eddig a
+    feladó tartományát is tartalmazta, így a saját tartományról továbbított példány soha nem találkozott az eredetivel, pedig a közös
+    tartomány (`SHARED_DOMAINS`) nem szállító. Most: a szám, az összeg és az adószám a csoport; azon belül a különböző NEM közös tartományok
+    külön maradnak (két szállító), a közös tartományú sorok pedig a szállító csoportjához kerülnek, ha pontosan egy ilyen van (különben
+    maguk között, mint eddig).
+  */
+  for (const members of by(rest, (row) => {
+    const reading = readingOf(row.textReading);
+    const number = numberKey(reading.invoiceNumber);
+    const gross = grossKey(row);
+    if (!number || gross === null) return null;
+    return [number, gross, reading.supplierTaxNumber ?? ""].join("|");
+  }).values()) {
+    const domainOf = (row: Row) => senderDomain(row.sender) ?? "";
+    const bySupplier = by(members, (row) =>
+      SHARED_DOMAINS.has(domainOf(row)) ? null : domainOf(row),
+    );
+    const shared = members.filter((row) => SHARED_DOMAINS.has(domainOf(row)));
+    const groups = [...bySupplier.values()];
+    if (groups.length === 1) groups[0]!.push(...shared);
+    else if (shared.length) groups.push(shared);
+    collapse(new Map(groups.map((rows, at) => [String(at), rows])), byKey);
+  }
   // a két jel találkozhat: a lenyomat-főlap egy kulcs-csoport másolata is lehet; a másolat-másolat a végső főlaphoz kerül
   const out = new Map<string, string[]>();
   for (const [main, copies] of [...byKey, ...bySha]) {
