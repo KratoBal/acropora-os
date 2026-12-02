@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 
 import { prisma } from "@acropora/database";
+import { LOYALTY_CARD_IMAGE_SLOTS } from "@acropora/types";
 
 import { integrationDatabaseGate } from "../common/integration-database.js";
 import { nincsMaradek } from "../common/takaritas-leltar.js";
@@ -12,12 +13,17 @@ import { LoyaltyCardImagesRepository } from "./loyalty-card-images.repository.js
  * replacing (the place is the primary key); the bytes not coming back as they went in; the list carrying the bytes (the page asks only
  * whether there is a picture); a put without its audit row or an audit row without the put (one transaction); a removal that leaves the
  * row, or that writes an audit row when there was nothing to remove; the migration and the schema drifting apart.
- * The two real places are used (the table holds at most those): the test cleans them before and after, on a test database only.
+ * The two real places are used (the table holds at most those): the test cleans exactly those slots before and after, on a test database
+ * only; the filter names the slots, not the whole table (the gate-coverage spec refuses an unfiltered `deleteMany`).
  */
 const gate = integrationDatabaseGate(process.env);
 
 async function removeLeftovers() {
-  await prisma.loyaltyCardImage.deleteMany({});
+  await prisma.loyaltyCardImage.deleteMany({
+    where: {
+      slot: { in: LOYALTY_CARD_IMAGE_SLOTS.map((entry) => entry.slot) },
+    },
+  });
   await prisma.auditLog.deleteMany({
     where: { entityType: "LoyaltyCardImage" },
   });
