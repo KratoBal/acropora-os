@@ -6,13 +6,15 @@ import {
   LOYALTY_CARD_QR_CID,
   LOYALTY_CARD_SUBJECT,
   loyaltyCardMail,
+  loyaltyCardMailFrom,
   loyaltyCardQrPng,
 } from "./loyalty-card-mail.js";
 
 /*
   THE CARD MAIL (card e295215d, slice 2). WHAT TURNS RED: the QR not a PNG, or not decodable back to the raw customer number's
   size; the customer number missing from the text or escaped wrongly into the HTML; the QR not referenced by `cid:` or not
-  attached under that id (the MIME builder refuses an unpaired one); a customer number that is HTML landing as markup (a tag the sanitizer keeps, so only the escape stops it).
+  attached under that id (the MIME builder refuses an unpaired one); the From: not the info@ alias when it is set, or set when it
+  is empty (the test server must send without it); a customer number that is HTML landing as markup (a tag the sanitizer keeps, so only the escape stops it).
 */
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
@@ -71,5 +73,45 @@ describe("loyaltyCardMail", () => {
     });
     assert.doesNotMatch(mail.html ?? "", /<strong>X<\/strong>/);
     assert.match(mail.html ?? "", /&lt;strong&gt;X&lt;\/strong&gt;/);
+  });
+});
+
+describe("loyaltyCardMailFrom", () => {
+  it("is empty without the address, so the sender's own default goes", () => {
+    assert.equal(loyaltyCardMailFrom({}), undefined);
+    assert.equal(
+      loyaltyCardMailFrom({
+        LOYALTY_CARD_MAIL_FROM: "  ",
+        LOYALTY_CARD_MAIL_FROM_NAME: "X",
+      }),
+      undefined,
+    );
+  });
+
+  it("names the address, with the default name when none is set", () => {
+    assert.equal(
+      loyaltyCardMailFrom({ LOYALTY_CARD_MAIL_FROM: "info@acropora.hu" }),
+      '"Acropora" <info@acropora.hu>',
+    );
+    assert.equal(
+      loyaltyCardMailFrom({
+        LOYALTY_CARD_MAIL_FROM: "info@acropora.hu",
+        LOYALTY_CARD_MAIL_FROM_NAME: "Acropora Kft.",
+      }),
+      '"Acropora Kft." <info@acropora.hu>',
+    );
+  });
+
+  it("puts it on the mail only when there is one", () => {
+    const base = {
+      email: "a@b.test",
+      customerNumber: "VEVO-1",
+      qrPng: new Uint8Array([1]),
+    };
+    assert.equal(loyaltyCardMail(base).from, undefined);
+    assert.equal(
+      loyaltyCardMail({ ...base, from: '"Acropora" <info@acropora.hu>' }).from,
+      '"Acropora" <info@acropora.hu>',
+    );
   });
 });

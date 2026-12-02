@@ -317,6 +317,20 @@ describe("LoyaltyCardLinkService.request", () => {
     assert.equal(mail.sent[0]?.inlineImages?.length, 1);
   });
 
+  it("sends from the card's own address when it is set", async () => {
+    const { repository } = fakeRepository();
+    const { client } = fakeClient([guest("cus_a")]);
+    const mail = fakeMail();
+    await new LoyaltyCardLinkService(
+      repository,
+      credentials,
+      mail.sender,
+      () => client,
+      { LOYALTY_CARD_MAIL_FROM: "info@acropora.hu" },
+    ).request("c1", "u1");
+    assert.equal(mail.sent[0]?.from, '"Acropora" <info@acropora.hu>');
+  });
+
   it("answers 502 when the card mail is refused, keeping the request and the link but no sentAt", async () => {
     const { repository, requests, links } = fakeRepository();
     const { client } = fakeClient([guest("cus_a")]);

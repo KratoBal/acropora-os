@@ -5,6 +5,7 @@ import {
 } from "@acropora/rich-text";
 
 import type { OutgoingMail } from "../notifications/mail/mail.port.js";
+import { formatMailFrom } from "../notifications/mail/mime.js";
 import { createAssetQr } from "../service-assets/qr-svg.js";
 
 /** The QR's `Content-ID` in the mail: the HTML points at it with `cid:`. */
@@ -42,6 +43,28 @@ export interface LoyaltyCardMailInput {
   readonly email: string;
   readonly customerNumber: string;
   readonly qrPng: Uint8Array;
+  /** The `From:` header, or nothing: the sender's own default (ticket@) goes. */
+  readonly from?: string;
+}
+
+/** The display name when `LOYALTY_CARD_MAIL_FROM_NAME` is empty. */
+export const DEFAULT_LOYALTY_CARD_MAIL_FROM_NAME = "Acropora";
+
+/**
+ * THE CARD MAIL'S SENDER (acrobot 64980: info@). `LOYALTY_CARD_MAIL_FROM` is the info@ "send as" alias on the same ticket@
+ * Gmail sender, not a new token; empty, the sender's own default goes, so the test server sends without the setting.
+ */
+export function loyaltyCardMailFrom(
+  environment: NodeJS.ProcessEnv,
+): string | undefined {
+  const address = environment.LOYALTY_CARD_MAIL_FROM?.trim();
+  return address
+    ? formatMailFrom(
+        environment.LOYALTY_CARD_MAIL_FROM_NAME?.trim() ||
+          DEFAULT_LOYALTY_CARD_MAIL_FROM_NAME,
+        address,
+      )
+    : undefined;
 }
 
 /**
@@ -63,6 +86,7 @@ export function loyaltyCardMail(input: LoyaltyCardMailInput): OutgoingMail {
   ].join("");
   const html = sanitizeRichHtml(nyers, { allowCidImages: true });
   return {
+    ...(input.from ? { from: input.from } : {}),
     to: [input.email],
     subject: LOYALTY_CARD_SUBJECT,
     html,

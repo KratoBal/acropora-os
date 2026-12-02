@@ -27,7 +27,12 @@ import {
   MAIL_SENDER,
   type MailSender,
 } from "../notifications/mail/mail.port.js";
-import { loyaltyCardMail, loyaltyCardQrPng } from "./loyalty-card-mail.js";
+import { TICKET_MAIL_ENV } from "../notifications/mail/gmail-mail.sender.js";
+import {
+  loyaltyCardMail,
+  loyaltyCardMailFrom,
+  loyaltyCardQrPng,
+} from "./loyalty-card-mail.js";
 import {
   LoyaltyCardRepository,
   type LoyaltyCardCustomer,
@@ -64,6 +69,9 @@ export class LoyaltyCardLinkService {
     private readonly clientFactory: (
       apiKey: string,
     ) => MedusaAdminClient = medusaClientFromEnvironment,
+    @Optional()
+    @Inject(TICKET_MAIL_ENV)
+    private readonly environment: NodeJS.ProcessEnv = process.env,
   ) {}
 
   /**
@@ -94,6 +102,7 @@ export class LoyaltyCardLinkService {
           email,
           customerNumber: customer.customerNumber,
           qrPng: await loyaltyCardQrPng(customer.customerNumber),
+          from: loyaltyCardMailFrom(this.environment),
         }),
       );
     } catch (error) {
