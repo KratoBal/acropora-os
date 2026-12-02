@@ -21,6 +21,8 @@ import {
   labelledTotal,
   withKnownNumber,
   withLabelledTotal,
+  sellerName,
+  withSellerName,
   type KnownInvoiceNumber,
 } from "./invoice-text.js";
 
@@ -2187,6 +2189,74 @@ describe("labelledTotal: a zero total", () => {
         "3620 USD",
       ]),
       null,
+    );
+  });
+});
+
+/*
+  AZ ELADÓ NEVE A SZÖVEGBŐL (t-20261202-javasolt-67-atnezes; a sorok az élő, továbbított számlák fejlécének ALAKJA, cím és személyes adat
+  nélkül; mérve 25 élő szövegen: 19 helyes név, 6 üres, rossz név nulla). MI PIROSÍT: ha egy alak (név + jogi forma, jogi forma + név,
+  idézőjeles név, kisbetűs márkanév) nem jön ki; ha a saját nevünk, egy tőke- vagy banksor, vagy két különböző cég mellett is nevet ad;
+  ha a kis- és nagybetűs írásmód két névnek számít; ha egy meglévő szállítónevet felülír.
+*/
+describe("sellerName", () => {
+  it("the live shapes: the name before or after its legal form, quoted, or a lower-case brand", () => {
+    assert.equal(
+      sellerName(["EPODEX GmbH | Gewerbestr. 1", "Acropora Kft."]),
+      "EPODEX GmbH",
+    );
+    assert.equal(
+      sellerName(["DOO AQUADECOR BACKGROUNDS ZRENJANIN"]),
+      "DOO AQUADECOR BACKGROUNDS ZRENJANIN",
+    );
+    assert.equal(
+      sellerName(["”KOM-ÉP Forgács” Kft. | Bank neve: | K&H"]),
+      "KOM-ÉP Forgács Kft.",
+    );
+    assert.equal(
+      sellerName(["vidaXL Commerce Europe B.V."]),
+      "vidaXL Commerce Europe B.V.",
+    );
+  });
+  it("the same company written twice is one name", () => {
+    assert.equal(
+      sellerName(["Fauna Marin GmbH", "FAUNA MARIN GmbH | Registergericht"]),
+      "Fauna Marin GmbH",
+    );
+  });
+  it("CONTROL: our own name, a capital or bank line, two companies, or no legal form give no name", () => {
+    assert.equal(sellerName(["Acropora Kft. | Budapest"]), null);
+    assert.equal(
+      sellerName(["Head office | S.A. with a capital of €40.000,00"]),
+      null,
+    );
+    assert.equal(sellerName(["EPODEX GmbH", "DHL Express GmbH"]), null);
+    assert.equal(sellerName(["Rechnung 40136785", "Kunden-Nr. 33620"]), null);
+  });
+  it("withSellerName keeps an existing supplier name", () => {
+    assert.deepEqual(
+      withSellerName(
+        {
+          invoiceNumber: "X",
+          numberFrom: null,
+          supplierTaxNumber: null,
+          supplierName: "Számlázz Kft.",
+        },
+        ["EPODEX GmbH"],
+      ),
+      {
+        invoiceNumber: "X",
+        numberFrom: null,
+        supplierTaxNumber: null,
+        supplierName: "Számlázz Kft.",
+      },
+    );
+    assert.equal(
+      withSellerName(
+        { invoiceNumber: "X", numberFrom: null, supplierTaxNumber: null },
+        ["EPODEX GmbH"],
+      ).sellerName,
+      "EPODEX GmbH",
     );
   });
 });

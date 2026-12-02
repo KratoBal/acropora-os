@@ -23,6 +23,7 @@ import {
  *   pnpm --filter @acropora/api invoice-text:reread -- --unread-uploads
  *   pnpm --filter @acropora/api invoice-text:reread -- --failed-uploads --since 2026-10-01
  *   pnpm --filter @acropora/api invoice-text:reread -- --pending-without-amount
+ *   pnpm --filter @acropora/api invoice-text:reread -- --pending   (a Javasolt számlák lista minden sora)
  *     (a Javasolt számlák lista bruttó nélküli sorai; élesen: node dist/missing-invoices/collection/stored-text-reread.cli.js ...)
  *   ... ugyanez `--apply`-jal: csak ekkor ír
  *   ... és `--allow-clear`-rel: csak ekkor írhat meglévő számot üresre
@@ -45,6 +46,7 @@ export function parseSelector(
   const number = value("--number")?.trim() || null;
   const unreadUploads = argv.includes("--unread-uploads");
   const pendingWithoutAmount = argv.includes("--pending-without-amount");
+  const pending = argv.includes("--pending");
   const failedUploads = argv.includes("--failed-uploads");
   const sinceText = value("--since");
   // a --since csak napot fogad, és csak a --failed-uploads mellett: egy elírt
@@ -63,7 +65,8 @@ export function parseSelector(
     number ||
     unreadUploads ||
     failedUploads ||
-    pendingWithoutAmount
+    pendingWithoutAmount ||
+    pending
     ? {
         ids,
         number,
@@ -72,6 +75,7 @@ export function parseSelector(
         ...(pendingWithoutAmount
           ? { pendingWithoutAmount: true as const }
           : {}),
+        ...(pending ? { pending: true as const } : {}),
       }
     : null;
 }
@@ -117,6 +121,7 @@ export function storedTextWhere(
         : []),
       // the suggestions list's rows without a gross; the path filter matches a missing key, a null gross and a document
       // with no reading at all alike (measured on Postgres, stored-text-reread.integration.spec.ts)
+      ...(s.pending ? [{ reviewState: { in: [...PENDING_STATES] } }] : []),
       ...(s.pendingWithoutAmount
         ? [
             {
@@ -145,7 +150,7 @@ async function main(argv: readonly string[]): Promise<number> {
   const selector = parseSelector(argv);
   if (!selector) {
     process.stderr.write(
-      "Adj meg kiválasztást: --ids id1,id2, --number <tárolt számlaszám>, --unread-uploads, --failed-uploads [--since ÉÉÉÉ-HH-NN] vagy --pending-without-amount.\n",
+      "Adj meg kiválasztást: --ids id1,id2, --number <tárolt számlaszám>, --unread-uploads, --failed-uploads [--since ÉÉÉÉ-HH-NN] --pending-without-amount vagy --pending.\n",
     );
     return 2;
   }

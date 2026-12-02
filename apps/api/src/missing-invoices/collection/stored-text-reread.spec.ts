@@ -241,6 +241,7 @@ describe("re-reading a stored document's text", () => {
           invoiceNumber: null,
           numberFrom: null,
           supplierTaxNumber: null,
+          sellerName: "FleetCor Hungary Kft.",
           bankReference: "HU00008659",
         },
       },
@@ -287,6 +288,7 @@ describe("re-reading a stored document's text", () => {
           invoiceNumber: "DN-1853781",
           numberFrom: "LABEL",
           supplierTaxNumber: "14114113-2-08",
+          sellerName: "UNAS Online Kft.",
         },
         kind: "PROFORMA",
       },
@@ -461,6 +463,12 @@ describe("re-reading a stored document's text", () => {
     assert.deepEqual(parseSelector(["--number", "HU00008659"]), {
       ids: [],
       number: "HU00008659",
+    });
+    // a Javasolt számlák minden sora, az új olvasott mezőhöz (t-20261202-javasolt-67-atnezes)
+    assert.deepEqual(parseSelector(["--pending", "--apply"]), {
+      ids: [],
+      number: null,
+      pending: true,
     });
     // a Javasolt számlák bruttó nélküli sorai, azonosító-lista nélkül (t-20261202-osszeg-nem-olvashato)
     assert.deepEqual(parseSelector(["--pending-without-amount"]), {
