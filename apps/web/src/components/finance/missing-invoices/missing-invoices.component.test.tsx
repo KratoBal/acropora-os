@@ -1165,6 +1165,28 @@ describe("MissingInvoicesDrawer", () => {
     expect(props.onPaperOriginal).toHaveBeenLastCalledWith(false);
   });
 
+  // a PDF hiányzik soron is (Balázs, 2026-12-02): a papíron megvan számla nem hiányzik
+  it("a PDF hiányzik row can be marked as on paper too", () => {
+    const props = { ...base(), onPaperOriginal: vi.fn() };
+    render(
+      <MissingInvoicesDrawer
+        {...props}
+        row={charge({
+          state: "PDF_MISSING",
+          document: { number: "MB-2", source: "NAV" },
+          matchedBy: "RULE",
+        })}
+        extras={extras({ action: "ATTACH_PDF" })}
+      />,
+    );
+    const box = screen.getByRole("checkbox", {
+      name: "Az eredeti papíron megvan",
+    });
+    expect(box).not.toBeChecked();
+    fireEvent.click(box);
+    expect(props.onPaperOriginal).toHaveBeenCalledWith(true);
+  });
+
   /*
     A VEVŐ KÉZI JELÖLÉSE (acrobot 25633: a beszkennelt Sopro-számlánál csak
     felirat volt, gomb nem). MI PIROSÍT: ha a nem olvasható vevőjű párosított

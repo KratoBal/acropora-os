@@ -174,7 +174,8 @@ export function MissingInvoicesDrawer({
   // külföldi számla csak papíron, NAV-sor nincs); hibás dokumentumnál nem. A
   // MEGVAN SOROKON IS (Balázs, 2026-11-02 11:21 UTC): a számlát emailben is, papíron is
   // megkapjuk, és nem nyomtatjuk ki még egyszer; a jelölt sor PDF-je nem kerül a
-  // könyvelői csomagba.
+  // könyvelői csomagba. A PDF HIÁNYZIK SOROKON IS (Balázs, 2026-12-02 09:30 UTC): a
+  // papíron megvan számla nem hiányzik, a jelölt sor Megvan lesz, és a csomagban papíros tétel.
   const paperCheckbox =
     row &&
     onPaperOriginal &&
@@ -182,6 +183,7 @@ export function MissingInvoicesDrawer({
       row.state === "NOT_MATCHED" ||
       row.state === "NO_INVOICE" ||
       row.state === "FOUND" ||
+      row.state === "PDF_MISSING" ||
       row.paperOriginal) ? (
       <div className="flex flex-col gap-1">
         {row.paperOriginal && !row.paperOriginalMarkedHere ? (

@@ -1652,6 +1652,60 @@ describe("the Megvan debit without its PDF is PDF hiányzik", () => {
     assert.equal(month.tiles.pdfMissing, 0);
   });
 
+  /*
+    A SOR SAJÁT PAPÍROS JELÖLÉSE A PDF HIÁNYZIK SORON (Balázs, 2026-12-02 09:30 UTC, task t-20261202-papiron-pdf-hianyzik): a fiók
+    négyzete a terhelés-sort jelöli, nem a számlát. MI PIROSÍT: ha a jelölt sor PDF hiányzik marad, vagy a számláló számolja; ha a
+    csomagban nem papíros tételként áll; ha a jelölés visszavonása után nem tér vissza PDF hiányzik-ra.
+  */
+  it("a row marked paper on the PDF hiányzik debit is Megvan, the counter drops, the package has it on paper; unmarked it is back", async () => {
+    const make = (paperOriginalAt: Date | null) => {
+      const bad = debit("2026-10-04", 2000, "Másik Bt.", { paperOriginalAt });
+      const harness = service({
+        debits: [bad],
+        documents: [
+          document({
+            id: "mb-2",
+            number: "MB-2",
+            date: "2026-10-02",
+            gross: D(2000),
+            supplierName: "Másik Bt.",
+          }),
+        ],
+        billing: [],
+        files: {},
+      });
+      return { ...harness, bad };
+    };
+
+    const marked = make(new Date("2026-12-02T09:31:00Z"));
+    const month = await marked.missing.month("2026-10", query("ALL"));
+    assert.deepEqual(
+      month.items.map((item) => [item.state, item.paperOriginal]),
+      [["FOUND", true]],
+    );
+    assert.equal(month.tiles.pdfMissing, 0);
+    assert.deepEqual(
+      (await marked.missing.month("2026-10", query("MISSING"))).items,
+      [],
+    );
+    const check = await marked.missing.packageCheck("2026-10");
+    assert.deepEqual(
+      check.items.map((entry) => entry.pdf),
+      ["PAPER"],
+    );
+    assert.equal(check.lackingCount, 0);
+    assert.equal((await marked.missing.item(marked.bad.id)).state, "FOUND");
+
+    // CONTROL: the same debit unmarked is PDF hiányzik again, and counted
+    const unmarked = make(null);
+    const back = await unmarked.missing.month("2026-10", query("ALL"));
+    assert.deepEqual(
+      back.items.map((item) => item.state),
+      ["PDF_MISSING"],
+    );
+    assert.equal(back.tiles.pdfMissing, 1);
+  });
+
   it("the drawer shows the same state and the attach action, and the month status does not change", async () => {
     const { missing, bad } = await build();
     const detail = await missing.item(bad.id);
