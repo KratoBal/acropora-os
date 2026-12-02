@@ -6,6 +6,10 @@ import PizZip from "pizzip";
 import { NotFoundException } from "@nestjs/common";
 import { LOYALTY_CARD_TEXT_DEFAULTS } from "@acropora/types";
 
+import {
+  LoyaltyCardImagesService,
+  type LoyaltyCardImageStore,
+} from "../loyalty-card-texts/loyalty-card-images.service.js";
 import { LoyaltyCardTextsService } from "../loyalty-card-texts/loyalty-card-texts.service.js";
 
 import { LoyaltyWalletController } from "./loyalty-wallet.controller.js";
@@ -302,5 +306,118 @@ describe("LoyaltyWalletLinks: a kártya szövegei a pass-ban", () => {
         LOYALTY_CARD_TEXT_DEFAULTS["loyaltyCard.pass.name"],
       );
     }
+  });
+});
+
+describe("LoyaltyWalletLinks: the card's Wallet images (55864e4c)", () => {
+  const imageStore = (rows: Array<[string, Uint8Array, string]>) => {
+    const map = new Map(
+      rows.map(([slot, content, sha256]) => [slot, { content, sha256 }]),
+    );
+    const store: LoyaltyCardImageStore = {
+      all: async () => [],
+      get: async (slot) => {
+        const r = map.get(slot);
+        return r
+          ? {
+              slot,
+              sha256: r.sha256,
+              updatedAt: NOW,
+              contentType: "image/png",
+              width: 1,
+              height: 1,
+              content: r.content,
+            }
+          : null;
+      },
+      put: async () => undefined,
+      remove: async () => undefined,
+    };
+    return new LoyaltyCardImagesService(store);
+  };
+  const SHA = "ab".repeat(32);
+  const claims = (url: string) =>
+    JSON.parse(
+      Buffer.from(url.split("/").pop()!.split(".")[1]!, "base64url").toString(
+        "utf8",
+      ),
+    ).payload;
+
+  it("with a hero image the Google class carries its public address (the hash in the query), without one it has none", async () => {
+    const withImage = new LoyaltyWalletLinks(
+      repository,
+      configWith(),
+      undefined,
+      imageStore([["google-hero", new Uint8Array([1, 2, 3]), SHA]]),
+    );
+    const link = (await withImage.forCustomer("cus-1", NOW))!.google!;
+    const klass = claims((await withImage.googleUrl(tokenOf(link), NOW))!)
+      .loyaltyClasses[0];
+    assert.equal(
+      klass.heroImage.sourceUri.uri,
+      `https://os.example.test/api/public/loyalty-wallet/hero.png?v=${SHA.slice(0, 16)}`,
+    );
+    const without = new LoyaltyWalletLinks(
+      repository,
+      configWith(),
+      undefined,
+      imageStore([]),
+    );
+    const url = (await without.googleUrl(
+      tokenOf((await without.forCustomer("cus-1", NOW))!.google!),
+      NOW,
+    ))!;
+    assert.equal("heroImage" in claims(url).loyaltyClasses[0], false);
+    const noStore = new LoyaltyWalletLinks(repository, configWith());
+    const plain = (await noStore.googleUrl(
+      tokenOf((await noStore.forCustomer("cus-1", NOW))!.google!),
+      NOW,
+    ))!;
+    assert.equal("heroImage" in claims(plain).loyaltyClasses[0], false);
+  });
+
+  it("the hero endpoint's bytes come only with the switch on, Google set up and a stored picture", async () => {
+    const png = new Uint8Array([9, 9, 9]);
+    const images = imageStore([["google-hero", png, SHA]]);
+    assert.deepEqual(
+      await new LoyaltyWalletLinks(
+        repository,
+        configWith(),
+        undefined,
+        images,
+      ).heroImage(),
+      png,
+    );
+    assert.equal(
+      await new LoyaltyWalletLinks(
+        repository,
+        configWith({ enabled: false }),
+        undefined,
+        images,
+      ).heroImage(),
+      null,
+    );
+    assert.equal(
+      await new LoyaltyWalletLinks(
+        repository,
+        configWith({ google: null }),
+        undefined,
+        images,
+      ).heroImage(),
+      null,
+    );
+    assert.equal(
+      await new LoyaltyWalletLinks(
+        repository,
+        configWith(),
+        undefined,
+        imageStore([]),
+      ).heroImage(),
+      null,
+    );
+    assert.equal(
+      await new LoyaltyWalletLinks(repository, configWith()).heroImage(),
+      null,
+    );
   });
 });

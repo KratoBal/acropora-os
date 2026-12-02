@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { LOYALTY_CARD_TEXT_DEFAULTS } from "@acropora/types";
 
+import { LoyaltyCardImagesService } from "../loyalty-card-texts/loyalty-card-images.service.js";
 import { LoyaltyCardTextsService } from "../loyalty-card-texts/loyalty-card-texts.service.js";
 
 import { buildPkpass, isLatin1, passLogoPng } from "./apple-pass.js";
@@ -42,6 +43,8 @@ export class LoyaltyWalletLinks {
     @Optional() @Inject(LOYALTY_WALLET_CONFIG) config?: LoyaltyWalletConfig,
     /** The card's wording (the staff's override over the text of today); none, the text of today. */
     @Optional() private readonly cardTexts?: LoyaltyCardTextsService,
+    /** The card's optional Wallet images (55864e4c); none, the passes look as they did. */
+    @Optional() private readonly cardImages?: LoyaltyCardImagesService,
   ) {
     this.config = config ?? loadWalletConfig();
     if (this.config.enabled && this.config.problems.length > 0)
@@ -94,6 +97,14 @@ export class LoyaltyWalletLinks {
     );
   }
 
+  /** The Google hero image's public address (the content's hash in the query breaks the cache when it is replaced), or null. */
+  private async heroUrl(): Promise<string | null> {
+    const hero = await this.cardImages?.content("google-hero");
+    return hero
+      ? `${this.config.webUrl}/api/public/loyalty-wallet/hero.png?v=${hero.sha256.slice(0, 16)}`
+      : null;
+  }
+
   /** A link tartalma és a vevő, vagy null (hamis, lejárt, más platform, megszűnt vevő): a hívó mindegyikre ugyanazt a 404-et adja. */
   private async resolve(
     token: string,
@@ -132,7 +143,14 @@ export class LoyaltyWalletLinks {
       logoUrl: `${this.config.webUrl}/api/public/loyalty-wallet/logo.png`,
       now,
       texts: await this.texts(),
+      heroUrl: await this.heroUrl(),
     });
+  }
+
+  /** The hero image's PNG (Google fetches it from a public address), or null: no switch, no Google setup or no image. */
+  async heroImage(): Promise<Uint8Array | null> {
+    if (!this.ready || !this.config.google) return null;
+    return (await this.cardImages?.content("google-hero"))?.bytes ?? null;
   }
 
   /** A logó png-je: a Google a programLogo-t nyilvános címről tölti le. Kapcsoló nélkül nincs. */

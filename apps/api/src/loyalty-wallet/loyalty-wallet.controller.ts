@@ -61,4 +61,15 @@ export class LoyaltyWalletController {
     if (!png) throw new NotFoundException();
     return new StreamableFile(png, { type: "image/png", length: png.length });
   }
+
+  /** The optional hero image (55864e4c): public, not personal, no link; the address carries the picture's hash, so a replacement shows at once. */
+  @Public()
+  @Get("hero.png")
+  @Header("Cache-Control", "public, max-age=86400")
+  async hero(@Req() request: CallerRequest) {
+    LoyaltyWalletController.reads.check(callerAddress(request));
+    const png = await this.wallet.heroImage();
+    if (!png) throw new NotFoundException();
+    return new StreamableFile(png, { type: "image/png", length: png.length });
+  }
 }

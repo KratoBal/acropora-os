@@ -2,6 +2,7 @@ import { Module } from "@nestjs/common";
 
 import { LoyaltyCardTextsModule } from "../loyalty-card-texts/loyalty-card-texts.module.js";
 import { customerTextsClientFromStoredCredential } from "./webshop-customer-texts.client.js";
+import { LoyaltyCardImagesController } from "./loyalty-card-images.controller.js";
 import { WebshopCustomerTextsController } from "./webshop-customer-texts.controller.js";
 import {
   CUSTOMER_TEXTS_CLIENT,
@@ -16,7 +17,7 @@ const customerTextsClientFactory: CustomerTextsClientFactory = () =>
 
 @Module({
   imports: [LoyaltyCardTextsModule],
-  controllers: [WebshopCustomerTextsController],
+  controllers: [WebshopCustomerTextsController, LoyaltyCardImagesController],
   providers: [
     WebshopCustomerTextsService,
     { provide: CUSTOMER_TEXTS_CLIENT, useValue: customerTextsClientFactory },
