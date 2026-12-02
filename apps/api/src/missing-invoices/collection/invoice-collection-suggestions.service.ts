@@ -86,7 +86,8 @@ export function toSuggestion(
         : Math.round(Number(row.suggestionConfidence) * 100) / 100,
     decisionRunId: row.suggestionDecisionRunId,
     invoiceNumber: text(reading.invoiceNumber),
-    supplierName: text(reading.supplierName),
+    // a Számlázz.hu-forrású szállítónév, különben a szövegből olvasott eladó (t-20261202-javasolt-67-atnezes: a továbbított sorok)
+    supplierName: text(reading.supplierName) ?? text(reading.sellerName),
     gross:
       typeof gross === "string" || typeof gross === "number"
         ? String(gross)

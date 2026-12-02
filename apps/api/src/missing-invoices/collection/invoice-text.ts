@@ -41,6 +41,11 @@ export interface InvoiceTextReading {
   currency?: string | null;
   /** csak a Számlázz.hu továbbítás írja; az általános olvasó nem nyeri ki */
   supplierName?: string;
+  /**
+   * Az eladó cégneve a szövegből (`withSellerName`), ha pontosan EGY cégnév áll benne a sajátunkon kívül. Csak a Javasolt
+   * számlák lap mutatja, ha a `supplierName` üres; a párosító nem olvassa (t-20261202-javasolt-67-atnezes).
+   */
+  sellerName?: string;
 }
 
 /** Egy kártyás terhelés, amennyit a számla felismeréséhez kell. */
@@ -1034,6 +1039,55 @@ export function withKnownNumber(
  * lásd a PR leírását.
  */
 const OWN_NAME = /^acropora/;
+
+/*
+  AZ ELADÓ CÉGNEVE A SZÖVEGBŐL (t-20261202-javasolt-67-atnezes; mérve 13 élő, a saját tartományról továbbított számlán: 11-ből
+  pontosan egy, helyes név jön, a kettő üres: egy szöveg nélküli szkennelés és egy név nélküli „S.A.”). A Javasolt számlák lapján a
+  továbbított soroknál eddig semmi nem mondta meg, ki a szállító (a feladó a saját címünk, a Supplier tábla 16 sora nem fedi őket).
+  Cellánként (`|`) keres: a jogi forma a név után (EPODEX GmbH, Schutznetze24 GmbH, XL Commerce Europe B.V., „KOM-ÉP Forgács” Kft.)
+  vagy előtte (DOO AQUADECOR BACKGROUNDS); a saját nevünk, és a cégjegyzék-, tőke- és banksorok kimaradnak. Csak ha a különböző
+  nevek (kis- és nagybetűtől függetlenül) EGYET adnak ki; két cég (pl. egy szállítmányozó) mellett nem dönt.
+*/
+const SELLER_SUFFIX = String.raw`(?:GmbH(?:\s*&\s*Co\.?\s*KG)?|Kft\.?|Zrt\.?|Nyrt\.?|Bt\.?|AG|S\.A\.S?\.?|SARL|S\.r\.l\.|SRL|B\.V\.?|N\.V\.?|d\.o\.o\.|Ltd\.?|Limited|LLC|Inc\.?|sp\.\s*z\s*o\.o\.|s\.r\.o\.|ApS|Oy)`;
+// a szó nagybetűvel vagy számmal kezdődik, vagy kisbetűvel, ha nagybetű is van benne (vidaXL Commerce Europe B.V., eBay)
+const SELLER_WORD = String.raw`[„“”"']?(?:[\p{Lu}0-9]|\p{Ll}+\p{Lu})[\p{L}\p{N}&.\-]*[„“”"']?`;
+const SELLER_AFTER = new RegExp(
+  String.raw`(?<![\p{L}\p{N}])((?:${SELLER_WORD}\s+){1,4}${SELLER_SUFFIX})(?![\p{L}\p{N}])`,
+  "gu",
+);
+const SELLER_BEFORE = new RegExp(
+  String.raw`(?<![\p{L}\p{N}])((?:DOO|SIA|UAB|OOO)\s+(?:\p{Lu}[\p{L}\p{N}&.\-]*\s*){1,4})`,
+  "gu",
+);
+const NOT_SELLER = /acropora|capital|court|register|gericht|bank/iu;
+
+export function sellerName(lines: readonly string[]): string | null {
+  const names = new Map<string, string>();
+  for (const line of lines)
+    for (const cell of line.normalize("NFC").split("|"))
+      for (const rx of [SELLER_AFTER, SELLER_BEFORE])
+        for (const m of cell.matchAll(rx)) {
+          const name = m[1]!
+            .replace(/[„“”"']/gu, "")
+            .replace(/\s+/gu, " ")
+            .replace(/[,\s]+$/gu, "")
+            .trim();
+          if (NOT_SELLER.test(name)) continue;
+          const key = name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+          if (key && !names.has(key)) names.set(key, name);
+        }
+  return names.size === 1 ? [...names.values()][0]! : null;
+}
+
+/** Az eladó neve az olvasatba, ha a szöveg egyértelműen megnevezi, és nincs még szállítónév (a Számlázz.hu-é erősebb). */
+export function withSellerName(
+  reading: InvoiceTextReading,
+  lines: readonly string[],
+): InvoiceTextReading {
+  if (reading.supplierName || reading.sellerName) return reading;
+  const name = sellerName(lines);
+  return name ? { ...reading, sellerName: name } : reading;
+}
 
 /** A szöveg pénzösszeg-alakú számai, értékként (két tizedesre kerekítve, centben). */
 export function moneyValues(text: string): Set<number> {

@@ -5,7 +5,11 @@ import { pathToFileURL } from "node:url";
 import { prisma } from "@acropora/database";
 
 import { pdfTextLines } from "../../purchasing/supplier-invoice-import/pdf-text-lines.js";
-import { readInvoiceText, withLabelledTotal } from "./invoice-text.js";
+import {
+  readInvoiceText,
+  withLabelledTotal,
+  withSellerName,
+} from "./invoice-text.js";
 
 /**
  * TÁROLT DOKUMENTUMOK KINYERT SZÖVEGE, CSAK OLVASVA (acrobot 34625, 34672). A
@@ -40,12 +44,13 @@ export function formatDocument(
 ): string {
   if (lines === null)
     return `== ${id}\t${fileName}\n(a PDF szövege nem olvasható: nincs szövegréteg vagy hibás fájl)\n`;
-  const reading = withLabelledTotal(readInvoiceText([...lines], { fileName }), [
-    ...lines,
-  ]);
+  const reading = withSellerName(
+    withLabelledTotal(readInvoiceText([...lines], { fileName }), [...lines]),
+    [...lines],
+  );
   return [
     `== ${id}\t${fileName}\t${lines.length} sor`,
-    `olvasó: szám ${reading.invoiceNumber ?? "-"} (${reading.numberFrom ?? "-"}), adószám ${reading.supplierTaxNumber ?? "-"}, bruttó ${reading.gross ?? "-"} ${reading.currency ?? ""}`.trimEnd(),
+    `olvasó: szám ${reading.invoiceNumber ?? "-"} (${reading.numberFrom ?? "-"}), adószám ${reading.supplierTaxNumber ?? "-"}, bruttó ${reading.gross ?? "-"} ${reading.currency ?? ""}, eladó ${reading.sellerName ?? "-"}`,
     ...lines
       .slice(0, MAX_LINES)
       .map((line, index) => `${String(index + 1).padStart(3, " ")}| ${line}`),

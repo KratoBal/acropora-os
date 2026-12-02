@@ -347,6 +347,7 @@ describe("InvoiceCollectionService", () => {
             invoiceNumber: "SZ-2026/0815",
             numberFrom: "NAV",
             supplierTaxNumber: "12345678-2-42",
+            sellerName: "Szállító Kft.",
           },
         ],
       ],
@@ -465,6 +466,7 @@ describe("InvoiceCollectionService", () => {
       [
         {
           invoiceNumber: null,
+          sellerName: "FleetCor Hungary Kft.",
           numberFrom: null,
           supplierTaxNumber: "25103272-2-42",
           bankReference: "HU00008659",
@@ -1740,6 +1742,7 @@ describe("InvoiceCollectionService keeps what nothing ties (UNASSIGNED)", () => 
       assert.equal(promoted[0]!.document.unassigned, undefined);
       assert.deepEqual(promoted[0]!.document.textReading, {
         invoiceNumber: "SZ-2026/0815",
+        sellerName: "Szállító Kft.",
         numberFrom: "NAV",
         supplierTaxNumber: "12345678-2-42",
       });
@@ -1826,6 +1829,7 @@ describe("InvoiceCollectionService ties a GLS PDF whose number looked like a tax
       [
         {
           invoiceNumber: "HU00956903",
+          sellerName: "General Logistics Systems Hungary Kft.",
           numberFrom: "NAV",
           supplierTaxNumber: "12369410-2-41",
           gross: "15240",

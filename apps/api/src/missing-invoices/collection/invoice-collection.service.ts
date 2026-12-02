@@ -68,6 +68,7 @@ import {
   withBankReference,
   withKnownNumber,
   withLabelledTotal,
+  withSellerName,
   type KnownInvoiceNumber,
   type InvoiceTextReading,
 } from "./invoice-text.js";
@@ -914,7 +915,7 @@ export class InvoiceCollectionService {
             */
             // az ismert szállító szabálya a Jev előtt: ha egy ember már elfogadta ezt a szállítót, a besorolás sem kell
             const ruled = await bySupplierRule(
-              withLabelledTotal(textReading, lines),
+              withSellerName(withLabelledTotal(textReading, lines), lines),
               looksLikeProforma(text) ? "PROFORMA" : "INVOICE",
               payeeFromText(text),
             );
@@ -924,7 +925,7 @@ export class InvoiceCollectionService {
               : await this.suggestionFor(source, externalId, lines, found);
             if (!suggestion)
               return keepUnassigned(
-                withLabelledTotal(textReading, lines),
+                withSellerName(withLabelledTotal(textReading, lines), lines),
                 looksLikeProforma(text) ? "PROFORMA" : "INVOICE",
                 payeeFromText(text),
                 numberNotCorroborated
@@ -947,7 +948,10 @@ export class InvoiceCollectionService {
                 read: false,
                 kind: looksLikeProforma(text) ? "PROFORMA" : "INVOICE",
                 importResult: null,
-                textReading: withLabelledTotal(textReading, lines),
+                textReading: withSellerName(
+                  withLabelledTotal(textReading, lines),
+                  lines,
+                ),
                 payee: payeeFromText(text),
                 suggestion,
                 ruleRefusal,
@@ -970,7 +974,10 @@ export class InvoiceCollectionService {
         } else textReading = withBankReference(textReading, lines, reference);
       }
       // a bruttó és a pénznem a címkés végösszegből, ha más nem adja (37b8643d)
-      textReading = withLabelledTotal(textReading, lines);
+      textReading = withSellerName(
+        withLabelledTotal(textReading, lines),
+        lines,
+      );
     }
     const proforma = importResult
       ? importResult.documentKind === "PROFORMA"

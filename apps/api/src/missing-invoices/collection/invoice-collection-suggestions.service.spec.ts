@@ -454,3 +454,39 @@ describe("InvoiceCollectionSuggestionsService.notInvoice and restore", () => {
     );
   });
 });
+
+/*
+  A TOVÁBBÍTOTT SOR PARTNERE (t-20261202-javasolt-67-atnezes): a lap a szövegből olvasott eladót mutatja, ha a Számlázz.hu-forrású
+  szállítónév üres. MI PIROSÍT: ha az eladó nem jelenik meg; ha a Számlázz.hu-név helyett az eladó áll.
+*/
+describe("toSuggestion: the seller read from the text", () => {
+  const reading = (extra: Record<string, unknown>) =>
+    row("s", "UNASSIGNED", 1, {
+      sender: "info@acropora.hu",
+      textReading: {
+        invoiceNumber: "390654",
+        gross: "74957.48",
+        currency: "HUF",
+        ...extra,
+      },
+    });
+  it("shows the seller when the supplier name is empty", () => {
+    assert.equal(
+      toSuggestion(reading({ sellerName: "EPODEX GmbH" }), NOW).supplierName,
+      "EPODEX GmbH",
+    );
+  });
+  it("CONTROL: the supplier name of the Számlázz.hu forward wins; nothing read stays empty", () => {
+    assert.equal(
+      toSuggestion(
+        reading({
+          supplierName: "EPODEX GmbH (Számlázz)",
+          sellerName: "EPODEX GmbH",
+        }),
+        NOW,
+      ).supplierName,
+      "EPODEX GmbH (Számlázz)",
+    );
+    assert.equal(toSuggestion(reading({}), NOW).supplierName, null);
+  });
+});

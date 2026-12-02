@@ -245,8 +245,10 @@ const BUDAPEST_DAY = new Intl.DateTimeFormat("en-CA", {
  *                 with discount, Total, no tax, Total (€)), t-20261202-osszeg-nem-olvashato: az első futás újraolvas, és a
  *                 Javasolt számlák tárolt UNASSIGNED sorai a mai olvasatot kapják (`refreshUnassignedReading`), kézi
  *                 újraolvasás nélkül
+ *   2026-12-02.2  az eladó neve a szövegből (sellerName, t-20261202-javasolt-67-atnezes): a Javasolt számlák továbbított sorai
+ *                 megmondják, ki a szállító; a 150 napos ablakon kívüliekre: invoice-text:reread --pending
  */
-export const INVOICE_COLLECTION_RULES_VERSION = "2026-12-02.1";
+export const INVOICE_COLLECTION_RULES_VERSION = "2026-12-02.2";
 
 /**
  * Az UNMATCHED újraolvasás döntése: nincs még teljes futás, az utolsó teljes
