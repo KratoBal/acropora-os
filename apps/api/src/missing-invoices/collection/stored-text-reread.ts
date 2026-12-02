@@ -72,6 +72,12 @@ export interface StoredTextSelector {
    * terhelés közleménye) előtt tárolt olvasat pótlása; `since`: ettől a naptól
    */
   failedUploads?: { since: Date | null };
+  /**
+   * a Javasolt számlák lista (SUGGESTED, UNASSIGNED) dokumentumai, amelyeknek az olvasatában nincs bruttó
+   * (t-20261202-osszeg-nem-olvashato, acrobot 64747): egy javított összeg-olvasó után EGY parancs, azonosító-lista nélkül
+   * (a Coolify parancssora 255 karakteres, 45 azonosító nem fér bele)
+   */
+  pendingWithoutAmount?: true;
 }
 
 export interface StoredTextRereadDeps {

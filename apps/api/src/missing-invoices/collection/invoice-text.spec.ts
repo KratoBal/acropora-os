@@ -1984,3 +1984,111 @@ describe("a bank account written in groups is not an invoice number", () => {
       );
   });
 });
+
+/*
+  A JAVASOLT SZÁMLÁK „AZ ÖSSZEG NEM OLVASHATÓ” SORAI (task t-20261202-osszeg-nem-olvashato; mérve élesen 16 dokumentum
+  szövegén, acrobot 64743: a mainen 0, ezzel 10 végösszeg). A sorok a valódi számlák összesítő sorainak ALAKJA, cím és
+  személyes adat nélkül. MI PIROSÍT: ha egy új címke kimarad; ha a „Subtotal, no tax” címkének számít; ha a zárójeles
+  pénznem nem kerül be, vagy egy zárójeles SZÓ („Total (net)”) címke lesz; ha a csak ismert pénznemű találatra szűkítés
+  két ismert pénznem döntetlenjét is eldönti.
+*/
+describe("labelledTotal: the suggestions list's unread totals", () => {
+  const total = (lines: string[]) => labelledTotal(lines);
+
+  it("Kia Charge and EPODEX: Teljes (bruttó) összeg", () => {
+    assert.deepEqual(
+      total([
+        "Havi díj kezdve 2026. nov. 1. - 2026. nov. 30. | 1518,00 HUF | 1518,00 HUF",
+        "Teljes összeg* | 1518,00 HUF | 1518,00 HUF",
+        "Teljes bruttó összeg | 1518,00 HUF",
+      ]),
+      { gross: "1518", currency: "HUF" },
+    );
+    assert.deepEqual(
+      total([
+        "Nettó összeg | | HUF 74957.48",
+        "ÁFA | | HUF 0.00",
+        "Teljes összeg | | HUF 74957.48",
+      ]),
+      { gross: "74957.48", currency: "HUF" },
+    );
+  });
+
+  it("IONITY: Total invoice amount", () => {
+    assert.deepEqual(
+      total([
+        "Sum of individual amounts without value added tax | 3.717 HUF",
+        "VAT due on taxable supplies (27,00 %) | 1.003 HUF",
+        "Total invoice amount | 4.720 HUF",
+      ]),
+      { gross: "4720", currency: "HUF" },
+    );
+  });
+
+  it("Tessie, Budapest Airport, a Stripe receipt: Esedékes összeg, A kifizetett összeg, Amount paid", () => {
+    assert.deepEqual(
+      total([
+        "Részösszeg | 12,99 USD",
+        "Összesen | 12,99 USD",
+        "Esedékes összeg | 12,99 USD",
+      ]),
+      { gross: "12.99", currency: "USD" },
+    );
+    assert.deepEqual(
+      total([
+        "Összesen: Ft17.220,00",
+        "Nettó ár: | Ft13.559,00",
+        "A kifizetett összeg: Ft17.220,00",
+      ]),
+      { gross: "17220", currency: "HUF" },
+    );
+    assert.deepEqual(
+      total([
+        "Amount paid | $50.00",
+        "Subtotal | $50.00",
+        "Amount paid | $50.00",
+      ]),
+      { gross: "50", currency: "USD" },
+    );
+  });
+
+  it("Waterro: Total with discount, not the bare Total before the discount", () => {
+    assert.deepEqual(
+      total([
+        "Currency: EUR",
+        // both totals in a known currency, so only the label decides (the known-currency filter would not)
+        "Total : | | | | 3 517,56 EUR | 63,99 EUR | 3 517,56 EUR",
+        "Total with discount : | 3 453,57",
+        "TOTAL : | 3 453,57 EUR",
+      ]),
+      { gross: "3453.57", currency: "EUR" },
+    );
+  });
+
+  it("Schutznetze: Total, no tax; CONTROL: the Subtotal, no tax alone is no total", () => {
+    assert.deepEqual(
+      total([
+        "Subtotal, no tax | 198,00 €",
+        "Shipping with DHL | 12,00 €",
+        "Total, no tax | 210,00 €",
+      ]),
+      { gross: "210", currency: "EUR" },
+    );
+    assert.equal(total(["Subtotal, no tax | 198,00 €"]), null);
+  });
+
+  it("DOO Aquadecor: Total (€) and Total (RSD), the one in a currency we know", () => {
+    assert.deepEqual(
+      total(["Total (€) | 30.908,00", "Total (RSD) | 3.627.294,88"]),
+      { gross: "30908", currency: "EUR" },
+    );
+  });
+
+  it("CONTROL: a word in brackets is no currency, and two known currencies stay a tie", () => {
+    assert.equal(
+      total(["Total (net) | 100,00", "Total (gross) | 127,00", "Ft"]),
+      null,
+    );
+    assert.equal(total(["Total (€) | 10,00", "Total (HUF) | 4000"]), null);
+  });
+});
