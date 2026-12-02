@@ -1472,6 +1472,46 @@ export function matchMonth(input: MatchMonthInput): Map<string, MatchOutcome> {
       "fizetési közvetítő: egyező összegű, a fizetés napján vagy előtte kelt számla a közvetítőn át fizetett kiállítótól",
     );
   }
+  // 3d-b. TÖBB SZÁMLA EGY KÖZVETÍTŐS FIZETÉSBEN (task t-20261202-kilenc-terheles, acrobot 64630): a „SIMPLEP*ugyfelkapu”
+  // kártyás fizetés a Merkantil Bank KÉT, azonos napon kelt számláját fizette (196 093 + 7 000 = 203 093 Ft), és a 3d csak
+  // egy pontos számlát keres, az 5. szabály pedig a partner NEVE szerint, ami itt a közvetítőé. Ugyanaz a szűk feltétel,
+  // mint a 3d-ben (a leképezés kiállítója, a fizetés napján vagy előtte kelt számla), és mint az 5.-ben (legfeljebb 5
+  // számla, egy pénznem, pontos összeg, és csak ha EGYETLEN összeállítás adja ki).
+  for (const debit of open) {
+    if (outcomes.has(debit.id) || !intermediaries.length) continue;
+    const issuers = issuersForPayment(intermediaries, debit);
+    if (!issuers.length) continue;
+    const fitting = subsets(
+      window(debit)
+        .filter(
+          (d) =>
+            d.kind === "INVOICE" &&
+            d.gross !== null &&
+            !zeroTotal(d) &&
+            d.date <= debit.bookingDate &&
+            isIntermediaryIssuer(issuers, d.supplierName),
+        )
+        .slice(0, 12),
+      5,
+    ).filter(
+      (set) =>
+        set.every((d) => d.currency === set[0]!.currency) &&
+        exact(
+          amountGap(
+            debit,
+            set.reduce((sum, d) => sum.plus(d.gross!), new Prisma.Decimal(0)),
+            set[0]!.currency,
+          ),
+          set[0]!.currency,
+        ),
+    );
+    if (fitting.length === 1)
+      found(
+        debit,
+        fitting[0]!,
+        `fizetési közvetítő: ${fitting[0]!.length} számla egy fizetésben, a közvetítőn át fizetett kiállítótól`,
+      );
+  }
   for (const debit of open) {
     if (outcomes.has(debit.id)) continue;
     // 4. kerekítéssel (2-5 Ft), csak ha EGY jelölt van: többől nem választunk

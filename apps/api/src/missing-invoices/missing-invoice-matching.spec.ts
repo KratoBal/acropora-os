@@ -2394,6 +2394,91 @@ describe("payment intermediary: paired with the exact-amount invoice of an issue
 });
 
 /*
+  TÖBB SZÁMLA EGY KÖZVETÍTŐS FIZETÉSBEN (task t-20261202-kilenc-terheles, acrobot 64630; mért: a 2026-11-23-i „SIMPLEP*ugyfelkapu”
+  203 093 Ft a Merkantil Bank két 11-02-i számlája, 196 093 + 7 000). MI PIROSÍT: ha a két számla együtt nem párosodik; ha két
+  különböző összeállítás is kiadja az összeget, és mégis választ; ha a fizetés UTÁN kelt számlát is beveszi; ha a leképezés
+  nélkül (más kiállító, vagy nem közvetítős fizetés) is párosít; ha az egy pontos számla esete nem az egy számlás szabályon megy.
+*/
+describe("payment intermediary: several invoices in one payment", () => {
+  const MERKANTIL = "MERKANTIL BANK Zrt.";
+  const MAPPING: PaymentIntermediary[] = [
+    { payment: /ugyfelkapu/i, issuers: [/merkantil/i] },
+  ];
+  const runWith = (
+    debits: MatchableDebit[],
+    documents: CandidateDocument[],
+    intermediaries: readonly PaymentIntermediary[] = MAPPING,
+  ) => matchMonth({ debits, documents, manual: new Map(), intermediaries });
+  const payment = (amount: number) =>
+    debit({
+      bookingDate: "2026-11-23",
+      amount: D(amount),
+      counterpartyName: "SIMPLEP*ugyfelkapu",
+      narrative: "2026.11.20 7413124583 SIMPLEP*ugyfelkapu       -APPLE",
+    });
+  const merkantil = (
+    gross: number,
+    date = "2026-11-02",
+    supplierName = MERKANTIL,
+  ) => doc({ date, gross: D(gross), supplierName });
+
+  it("the measured case: two Merkantil invoices of the same day add up to the payment and are both paired", () => {
+    const d = payment(203093);
+    const a = merkantil(196093);
+    const b = merkantil(7000);
+    const out = runWith([d], [a, b]).get(d.id)!;
+    assert.equal(out.state, "FOUND");
+    assert.equal(out.matchedBy, "RULE");
+    assert.deepEqual(
+      out.documents.map((x) => x.id).sort(),
+      [a.id, b.id].sort(),
+    );
+    assert.match(out.reason ?? "", /2 számla egy fizetésben/);
+  });
+
+  it("CONTROL: two different sets give the amount, so nothing is chosen", () => {
+    const d = payment(10000);
+    const out = runWith(
+      [d],
+      [merkantil(6000), merkantil(4000), merkantil(7000), merkantil(3000)],
+    ).get(d.id)!;
+    assert.notEqual(out.state, "FOUND");
+    assert.deepEqual(out.documents, []);
+  });
+
+  it("CONTROL: an invoice issued after the payment does not count", () => {
+    const d = payment(203093);
+    const out = runWith(
+      [d],
+      [merkantil(196093), merkantil(7000, "2026-11-25")],
+    ).get(d.id)!;
+    assert.notEqual(out.state, "FOUND");
+  });
+
+  it("CONTROL: without the mapping, or for another issuer, nothing is paired", () => {
+    const d = payment(203093);
+    const docs = [merkantil(196093), merkantil(7000)];
+    assert.notEqual(runWith([d], docs, []).get(d.id)!.state, "FOUND");
+    const other = [
+      merkantil(196093, "2026-11-02", "Másik Bank Zrt."),
+      merkantil(7000, "2026-11-02", "Másik Bank Zrt."),
+    ];
+    assert.notEqual(runWith([d], other).get(d.id)!.state, "FOUND");
+  });
+
+  it("CONTROL: one exact invoice still goes on the one-invoice rule", () => {
+    const d = payment(196093);
+    const a = merkantil(196093);
+    const out = runWith([d], [a, merkantil(7000)]).get(d.id)!;
+    assert.deepEqual(
+      out.documents.map((x) => x.id),
+      [a.id],
+    );
+    assert.match(out.reason ?? "", /egyező összegű/);
+  });
+});
+
+/*
   GYŰJTŐSZÁMLÁRA VÁR (Balázs, 2026-11-15: „hogy lehetne azt elérni, hogy a banki párosodások ne legyenek
   ennyire gyatrák?”). Az éles eset, mérve aznap: a szeptemberi Parkl-fizetések a 10-01-i gyűjtőszámlához
   párosodtak, a novemberiek (11-03 .. 11-13, egy kártya) a december elején kelő számlára várnak, és a lap
