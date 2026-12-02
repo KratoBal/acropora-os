@@ -10,7 +10,8 @@ import { PosLoyaltyUnasRepository } from "./pos-loyalty-unas.repository.js";
  * THE UNAS POINTS ROW ON A REAL POSTGRES (c6607f50). WHAT TURNS RED: a second row for the same sale (the unique index is what
  * keeps a retry from planning a second write); a repeated ensure overwriting a row already planned or done; the planned numbers
  * not stored; PENDING rows not found for the retry or other states found; the dashboard list missing a DIVERGED row or a failed
- * reversal; the customer's address not read (the pairing key).
+ * reversal; the customer's address not read (the pairing key); two chains on one address running side by side (barracuda,
+ * #3164: the second absolute write would erase the first one's points), or two addresses waiting for each other.
  */
 const gate = integrationDatabaseGate(process.env);
 const PREFIX = "POS-UNAS-IT-";
@@ -120,6 +121,32 @@ describe("the UNAS points row", { skip: gate.mode === "skip" }, () => {
     assert.ok(listed.includes(diverged.id));
     assert.ok(listed.includes(reversal.id));
     assert.ok(!listed.includes(pending.id));
+  });
+
+  it("serializes two chains on the same address (any case), and lets two addresses run side by side", async () => {
+    const spans: Array<[string, number, number]> = [];
+    const chain = (label: string, email: string) =>
+      repository.withCustomerLock(email, async () => {
+        const start = Date.now();
+        await new Promise((done) => setTimeout(done, 150));
+        spans.push([label, start, Date.now()]);
+      });
+    await Promise.all([
+      chain("a1", "Unas-IT@example.com"),
+      chain("a2", "unas-it@example.com "),
+      chain("b", "masik-it@example.com"),
+    ]);
+    const span = (label: string) => spans.find((s) => s[0] === label)!;
+    const [a1, a2, b] = [span("a1"), span("a2"), span("b")];
+    const [early, late] = a1[1] <= a2[1] ? [a1, a2] : [a2, a1];
+    assert.ok(
+      late[1] >= early[2],
+      "the same address must wait for the first chain",
+    );
+    assert.ok(
+      b[1] < Math.max(a1[2], a2[2]),
+      "another address must not wait for this one",
+    );
   });
 
   it("reads the customer's address, trimmed", async () => {
