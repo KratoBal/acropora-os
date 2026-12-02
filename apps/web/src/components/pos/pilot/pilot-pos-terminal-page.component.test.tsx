@@ -1356,6 +1356,14 @@ describe("PilotPosTerminalPage: a vevő-mező és a hűségpont", () => {
 });
 
 describe("PilotPosTerminalPage: a pont beváltása a pénztárnál (e295215d, 4. szelet)", () => {
+  // the customer field (and so the redemption box) shows only where the server serves the loyalty card (`LOYALTY_CARD=on`, acrobot 65143)
+  beforeEach(() => {
+    auth.session = {
+      ...sessionWithRole("OWNER"),
+      navigation: [{ id: "pos-loyalty", surfaces: ["web"] }],
+    };
+  });
+
   // a keresett termék ára 24 900 Ft: az 50% plafon 12 450 pont, a minimum rendelés 5 000 Ft
   const rules = {
     pointValueHuf: 1,
