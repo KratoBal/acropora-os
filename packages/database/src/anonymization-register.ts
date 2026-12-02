@@ -1581,6 +1581,15 @@ export const ANONYMIZATION_REGISTER: Readonly<
     entryId: "identifier",
     lastError: "business",
   },
+  // a bolti pont a UNAS-egyenlegen (c6607f50): azonosítók, okok és rövid hibakód, személyes adat nélkül; a jóváhagyás a döntés hivatkozása
+  PosLoyaltyUnasAccrual: {
+    customerId: "identifier",
+    reason: "business",
+    unasCustomerId: "identifier",
+    approval: "business",
+    lastError: "business",
+    reverseReason: "business",
+  },
   // a bolti beváltás: azonosítók (a pénztár kulcsa, a vevők, a főkönyvi sorok), egy rövid hibaszöveg személyes adat nélkül
   PosLoyaltyRedemption: {
     redeemKey: "identifier",

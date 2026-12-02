@@ -93,9 +93,9 @@ const NOT_SECRET_INTERNAL_NAMES = new Set([
   "INVOICE_SUPPLIER_RULE_TRUSTED_DOMAINS",
   // the research source discovery's switch (S2): on | off, not a secret
   "KNOWLEDGE_DISCOVERY",
-  // the loyalty card mail's From: address and display name (card e295215d): an address, not a secret
   // the loyalty card's switch (acrobot 65143): `on` or anything else, not a secret
   "LOYALTY_CARD",
+  // the loyalty card mail's From: address and display name (card e295215d): an address, not a secret
   "LOYALTY_CARD_MAIL_FROM",
   "LOYALTY_CARD_MAIL_FROM_NAME",
   "MAINTENANCE_INVOICE_ISSUE_ENABLED",
@@ -148,6 +148,11 @@ const NOT_SECRET_INTERNAL_NAMES = new Set([
   "PELDA_KOZVETLEN",
   // the till's loyalty redemption switch (card e295215d, 4th slice): exactly "on" turns it on, off by default, a boolean, not a secret
   "POS_LOYALTY_REDEMPTION",
+  // the store points on the UNAS balance (c6607f50): switches, the approval reference and a percent, not secrets
+  "POS_LOYALTY_UNAS",
+  "POS_LOYALTY_UNAS_APPROVAL",
+  "POS_LOYALTY_UNAS_PERCENT",
+  "POS_LOYALTY_UNAS_WRITE",
   "PORT",
   "PUSH_REDIRECT_TO_USER_IDS",
   "QUOTES_ENABLED",

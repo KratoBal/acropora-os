@@ -3449,6 +3449,7 @@ model SalesOrder {
   businessStatusEvents   OrderBusinessStatusEvent[]
   carrierShipments       CarrierShipment[]
   posLoyaltyAccrual      PosLoyaltyAccrual?
+  posLoyaltyUnasAccrual  PosLoyaltyUnasAccrual?
   posLoyaltyRedemption   PosLoyaltyRedemption?
 
   @@index([status, createdAt])
@@ -13854,6 +13855,64 @@ model PosLoyaltyAccrual {
   createdAt        DateTime               @default(now())
   updatedAt        DateTime               @updatedAt
   accruedAt        DateTime?
+
+  salesOrder SalesOrder @relation(fields: [salesOrderId], references: [id], onDelete: Restrict)
+
+  @@index([state, updatedAt])
+}
+
+enum PosLoyaltyUnasState {
+  /// A jóváírás még nem ment át (a UNAS nem érhető el); az ütemező újrapróbálja, az `balanceBefore`/`balanceAfter` szerint.
+  PENDING
+  /// A UNAS-egyenleg az `balanceAfter` értéken áll (újraolvasva).
+  DONE
+  /// Nem jár, vagy nem írható; a `reason` megmondja miért, és az ütemező nem nyúl hozzá.
+  SKIPPED
+  /// Az újraolvasott egyenleg se nem az `balanceBefore`, se nem az `balanceAfter`: valami más is mozgatta. Nem próbálja újra
+  /// magától; ember dönt (a `balanceRead` a talált érték).
+  DIVERGED
+  /// Az írás kapcsolója ki van (`POS_LOYALTY_UNAS_WRITE`): a sor azt mutatja, mit írt volna (próbafuttatás), írás nem történt.
+  DRY_RUN
+}
+
+/// A BOLTI ELADÁS PONTJA A UNAS-EGYENLEGEN (c6607f50, Balázs 2026-12-02 21:59 UTC: közös egyenleg, nincs költöztetés). A UNAS
+/// `setCustomer` abszolút értéket ír, ezért eladásonként ez a sor tartja, mit olvastunk (`balanceBefore`) és mit írtunk
+/// (`balanceAfter`): az újrapróbálás ebből dönt, és nem dupláz. A sztornó visszaírása a `reverse*` mezőkbe kerül.
+model PosLoyaltyUnasAccrual {
+  id             String              @id @default(cuid())
+  salesOrderId   String              @unique
+  /// Az OS vevő (Customer.id).
+  customerId     String
+  /// A pontot érő bruttó (HUF): az eladás tételei, az akciós termékek nélkül (a UNAS mai szabálya).
+  basisGross     Decimal             @db.Decimal(19, 4)
+  /// A százalék, ahogy a jóváíráskor volt (`POS_LOYALTY_UNAS_PERCENT`).
+  percent        Int
+  /// A jóváírandó egész pont (1 pont = 1 Ft, lefelé kerekítve).
+  points         Int
+  state          PosLoyaltyUnasState
+  /// SKIPPED vagy DIVERGED esetén az ok (NO_EMAIL, NO_UNAS_ACCOUNT, UNAS_AMBIGUOUS, BALANCE_UNKNOWN, BELOW_ONE_POINT, ...).
+  reason         String?
+  attempts       Int                 @default(0)
+  /// A UNAS vevő azonosítója (a UNAS saját száma).
+  unasCustomerId String?
+  /// Az írás előtt olvasott egyenleg.
+  balanceBefore  Int?
+  /// A kiírt (vagy próbafuttatásnál kiírandó) egyenleg.
+  balanceAfter   Int?
+  /// Az írás után újraolvasott egyenleg (DIVERGED esetén ezt találtuk).
+  balanceRead    Int?
+  /// Mire hivatkozva írt (a kapcsoló és a döntés), mint a `unas.sh` post_write naplója.
+  approval       String?
+  /// Az utolsó átmeneti hiba rövid kódja (nincs benne személyes adat).
+  lastError      String?
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  doneAt         DateTime?
+  /// A sztornó: az írás előtti egyenleg, a kiírt egyenleg, és az ok, ha nem ment (a nulla alá nem megy).
+  reverseBefore  Int?
+  reverseAfter   Int?
+  reverseReason  String?
+  reversedAt     DateTime?
 
   salesOrder SalesOrder @relation(fields: [salesOrderId], references: [id], onDelete: Restrict)
 

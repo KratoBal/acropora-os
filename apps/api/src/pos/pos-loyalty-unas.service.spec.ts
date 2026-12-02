@@ -1,0 +1,520 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import { Prisma, type PosLoyaltyUnasAccrual } from "@acropora/database";
+
+import {
+  DRY_RUN_USAGE,
+  runPosLoyaltyUnasDryRun,
+} from "./pos-loyalty-unas-dry-run.mag.js";
+import {
+  posLoyaltyUnasConfig,
+  unasAccrualBasis,
+  unasAccrualPoints,
+  unasRetryDecision,
+} from "./pos-loyalty-unas.rules.js";
+import type {
+  UnasPointsAccount,
+  UnasPointsPort,
+} from "./pos-loyalty-unas.ports.js";
+import type { PosLoyaltyUnasRepository } from "./pos-loyalty-unas.repository.js";
+import { PosLoyaltyUnasService } from "./pos-loyalty-unas.service.js";
+
+/*
+  THE STORE POINTS ON THE UNAS BALANCE (c6607f50; acrobot 65209, 65216). WHAT TURNS RED:
+  - a switch read loosely (the card off, a word other than "on", a write without the approval reference);
+  - points earned on a sale item (the UNAS rule: none), or a percent other than the configured one;
+  - the write not read right before it, the planned numbers not stored BEFORE the write, the readback not checked;
+  - a retry that adds again (the UNAS writes an absolute value: a retry must write the SAME number, or see it is already there);
+  - a moved balance written over instead of DIVERGED (and retried on its own);
+  - a write when the write switch is off (the test OS key is the LIVE shop's), or no DRY_RUN row showing what it would have done;
+  - an unknown balance read as 0, two accounts on one address resolved to one, a missing address or account not skipped;
+  - a reversal below zero, or a reversal written twice;
+  - the dry run writing anything, or printing the address.
+*/
+const ON = {
+  LOYALTY_CARD: "on",
+  POS_LOYALTY_UNAS: "on",
+  POS_LOYALTY_UNAS_WRITE: "on",
+  POS_LOYALTY_UNAS_APPROVAL: "Balázs 2026-12-02 21:59 UTC, c6607f50",
+};
+
+function memoryRows(
+  email: string | null = "vevo@example.test",
+  locking = true,
+) {
+  const rows = new Map<string, PosLoyaltyUnasAccrual>();
+  const locks = new Map<string, Promise<void>>();
+  let n = 0;
+  const repo = {
+    ensureRow: async (input: {
+      salesOrderId: string;
+      customerId: string;
+      basisGross: Prisma.Decimal.Value;
+      percent: number;
+      points: number;
+    }) => {
+      const existing = [...rows.values()].find(
+        (r) => r.salesOrderId === input.salesOrderId,
+      );
+      if (existing) return existing;
+      const row: PosLoyaltyUnasAccrual = {
+        id: `row-${++n}`,
+        salesOrderId: input.salesOrderId,
+        customerId: input.customerId,
+        basisGross: new Prisma.Decimal(input.basisGross),
+        percent: input.percent,
+        points: input.points,
+        state: "PENDING",
+        reason: null,
+        attempts: 0,
+        unasCustomerId: null,
+        balanceBefore: null,
+        balanceAfter: null,
+        balanceRead: null,
+        approval: null,
+        lastError: null,
+        createdAt: new Date(),
+        updatedAt: new Date(0),
+        doneAt: null,
+        reverseBefore: null,
+        reverseAfter: null,
+        reverseReason: null,
+        reversedAt: null,
+      };
+      rows.set(row.id, row);
+      return row;
+    },
+    find: async (id: string) => rows.get(id) ?? null,
+    bySale: async (saleId: string) =>
+      [...rows.values()].find((r) => r.salesOrderId === saleId) ?? null,
+    update: async (id: string, data: Record<string, unknown>) => {
+      const row = rows.get(id)!;
+      Object.assign(row, data, { updatedAt: new Date(0) });
+      return row;
+    },
+    pending: async () =>
+      [...rows.values()].filter((r) => r.state === "PENDING"),
+    diverged: async () => [],
+    customerEmail: async () => email,
+    // the Postgres lock, in memory: one chain per address at a time (`locking: false` takes it away, for the calibration)
+    withCustomerLock: async <T>(key: string, run: () => Promise<T>) => {
+      if (!locking) return run();
+      const previous = locks.get(key) ?? Promise.resolve();
+      let release!: () => void;
+      const mine = new Promise<void>((done) => (release = done));
+      locks.set(
+        key,
+        previous.then(() => mine),
+      );
+      await previous;
+      try {
+        return await run();
+      } finally {
+        release();
+      }
+    },
+  } as unknown as PosLoyaltyUnasRepository;
+  return { repo, rows };
+}
+
+/** A fake UNAS: one account per address with a balance; `write` sets it; hooks to fail or to move the balance in between. */
+function fakeUnas(start: Record<string, UnasPointsAccount[]>) {
+  const accounts = new Map(Object.entries(start));
+  const calls: string[] = [];
+  const hooks = {
+    failFind: 0,
+    failWrite: false,
+    loseWriteAnswer: false,
+    /** another movement between our read and our write (the webshop's own) */
+    moveBeforeWrite: 0,
+  };
+  const unas: UnasPointsPort = {
+    find: async (email) => {
+      await new Promise((tick) => setImmediate(tick));
+      calls.push(`find ${email}`);
+      if (hooks.failFind > 0) {
+        hooks.failFind -= 1;
+        throw Object.assign(new Error("down"), { code: "TIMEOUT" });
+      }
+      return (accounts.get(email) ?? []).map((a) => ({ ...a }));
+    },
+    write: async (externalId, balance, approval) => {
+      await new Promise((tick) => setImmediate(tick));
+      calls.push(`write ${externalId} ${balance} (${approval})`);
+      if (hooks.failWrite)
+        throw Object.assign(new Error("down"), { code: "NETWORK_FAILED" });
+      for (const list of accounts.values())
+        for (const a of list)
+          if (a.externalId === externalId) {
+            if (hooks.moveBeforeWrite) {
+              a.balance = (a.balance ?? 0) + hooks.moveBeforeWrite;
+              hooks.moveBeforeWrite = 0;
+              return;
+            }
+            a.balance = balance;
+          }
+      if (hooks.loseWriteAnswer) {
+        hooks.loseWriteAnswer = false;
+        throw Object.assign(new Error("lost"), { code: "TIMEOUT" });
+      }
+    },
+  };
+  return { unas, calls, hooks, accounts };
+}
+
+const SALE = {
+  id: "sale-1",
+  orderNumber: "POS-1",
+  customerId: "os-1",
+  basisGross: "10000",
+};
+const ACCOUNT = (balance: number | null): UnasPointsAccount[] => [
+  { externalId: "4170", balance },
+];
+
+describe("the switches and the rule", () => {
+  it("is on only under the card, with the exact word, and writes only with an approval", () => {
+    assert.equal(
+      posLoyaltyUnasConfig({ POS_LOYALTY_UNAS: "on" }).enabled,
+      false,
+    );
+    assert.equal(
+      posLoyaltyUnasConfig({ LOYALTY_CARD: "on", POS_LOYALTY_UNAS: "true" })
+        .enabled,
+      false,
+    );
+    assert.deepEqual(posLoyaltyUnasConfig(ON), {
+      enabled: true,
+      writeRequested: true,
+      write: true,
+      approval: ON.POS_LOYALTY_UNAS_APPROVAL,
+      percent: 3,
+    });
+    const noApproval = posLoyaltyUnasConfig({
+      ...ON,
+      POS_LOYALTY_UNAS_APPROVAL: " ",
+    });
+    assert.equal(noApproval.writeRequested, true);
+    assert.equal(noApproval.write, false);
+    assert.equal(
+      posLoyaltyUnasConfig({ ...ON, POS_LOYALTY_UNAS_WRITE: "off" }).write,
+      false,
+    );
+  });
+
+  it("takes a whole percent from 1 to 100, else 3", () => {
+    for (const [value, percent] of [
+      ["5", 5],
+      ["0", 3],
+      ["2.5", 3],
+      ["abc", 3],
+      ["101", 3],
+      [undefined, 3],
+    ] as const)
+      assert.equal(
+        posLoyaltyUnasConfig({ ...ON, POS_LOYALTY_UNAS_PERCENT: value })
+          .percent,
+        percent,
+        String(value),
+      );
+  });
+
+  it("earns nothing on a sale item, and 3 percent rounded down on the rest", () => {
+    const basis = unasAccrualBasis([
+      { gross: "10000", onSale: false },
+      { gross: "5000", onSale: true },
+      { gross: "333", onSale: false },
+    ]);
+    assert.equal(basis.toString(), "10333");
+    assert.equal(unasAccrualPoints(basis, 3), 309);
+  });
+
+  it("decides a retry by the stored numbers", () => {
+    assert.equal(unasRetryDecision(400, 100, 400), "done");
+    assert.equal(unasRetryDecision(100, 100, 400), "write");
+    assert.equal(unasRetryDecision(150, 100, 400), "diverged");
+  });
+});
+
+describe("PosLoyaltyUnasService.accrueForSale", () => {
+  it("reads, stores the plan, writes the sum, reads back: DONE with the numbers and the approval", async () => {
+    const { repo, rows } = memoryRows();
+    const fake = fakeUnas({ "vevo@example.test": ACCOUNT(100) });
+    const service = new PosLoyaltyUnasService(repo, fake.unas, ON);
+    const result = await service.accrueForSale(SALE);
+    assert.deepEqual(result, {
+      state: "DONE",
+      points: 300,
+      reason: null,
+      balanceBefore: 100,
+      balanceAfter: 400,
+    });
+    assert.deepEqual(fake.calls, [
+      "find vevo@example.test",
+      `write 4170 400 (${ON.POS_LOYALTY_UNAS_APPROVAL})`,
+      "find vevo@example.test",
+    ]);
+    const row = [...rows.values()][0]!;
+    assert.equal(row.balanceRead, 400);
+    assert.equal(row.unasCustomerId, "4170");
+    assert.equal(row.approval, ON.POS_LOYALTY_UNAS_APPROVAL);
+    assert.ok(row.doneAt);
+  });
+
+  it("is off without the switch: no row, no call", async () => {
+    const { repo, rows } = memoryRows();
+    const fake = fakeUnas({ "vevo@example.test": ACCOUNT(100) });
+    const off = new PosLoyaltyUnasService(repo, fake.unas, {
+      ...ON,
+      POS_LOYALTY_UNAS: "off",
+    });
+    assert.equal(await off.accrueForSale(SALE), undefined);
+    assert.equal(rows.size, 0);
+    assert.deepEqual(fake.calls, []);
+  });
+
+  it("with the write switch off it only reads, and the row shows what it would have written (DRY_RUN)", async () => {
+    const { repo } = memoryRows();
+    const fake = fakeUnas({ "vevo@example.test": ACCOUNT(100) });
+    for (const [env, reason] of [
+      [{ ...ON, POS_LOYALTY_UNAS_WRITE: "off" }, "WRITE_OFF"],
+      [{ ...ON, POS_LOYALTY_UNAS_APPROVAL: "" }, "WRITE_NO_APPROVAL"],
+    ] as const) {
+      const service = new PosLoyaltyUnasService(
+        memoryRows().repo,
+        fake.unas,
+        env,
+      );
+      assert.deepEqual(await service.accrueForSale(SALE), {
+        state: "DRY_RUN",
+        points: 300,
+        reason,
+        balanceBefore: 100,
+        balanceAfter: 400,
+      });
+    }
+    assert.equal(fake.calls.filter((c) => c.startsWith("write")).length, 0);
+    void repo;
+  });
+
+  it("a write whose answer was lost is not added again: the retry sees the planned balance and is DONE without writing", async () => {
+    const { repo, rows } = memoryRows();
+    const fake = fakeUnas({ "vevo@example.test": ACCOUNT(100) });
+    fake.hooks.loseWriteAnswer = true;
+    const service = new PosLoyaltyUnasService(repo, fake.unas, ON);
+    assert.equal((await service.accrueForSale(SALE))?.state, "PENDING");
+    assert.equal(await service.retryPending(new Date(Date.now() + 120_000)), 1);
+    assert.equal(fake.accounts.get("vevo@example.test")![0]!.balance, 400);
+    assert.equal(fake.calls.filter((c) => c.startsWith("write")).length, 1);
+    assert.equal([...rows.values()][0]!.state, "DONE");
+  });
+
+  it("a failed write is retried with the SAME planned number, not a new sum", async () => {
+    const { repo } = memoryRows();
+    const fake = fakeUnas({ "vevo@example.test": ACCOUNT(100) });
+    fake.hooks.failWrite = true;
+    const service = new PosLoyaltyUnasService(repo, fake.unas, ON);
+    assert.equal((await service.accrueForSale(SALE))?.state, "PENDING");
+    fake.hooks.failWrite = false;
+    await service.retryPending(new Date(Date.now() + 120_000));
+    assert.deepEqual(
+      fake.calls
+        .filter((c) => c.startsWith("write"))
+        .map((c) => c.split(" ").slice(0, 3).join(" ")),
+      ["write 4170 400", "write 4170 400"],
+    );
+  });
+
+  it("a balance moved between the read and the write is DIVERGED, with what was found, and not retried", async () => {
+    const { repo, rows } = memoryRows();
+    const fake = fakeUnas({ "vevo@example.test": ACCOUNT(100) });
+    fake.hooks.moveBeforeWrite = 50;
+    const service = new PosLoyaltyUnasService(repo, fake.unas, ON);
+    assert.equal((await service.accrueForSale(SALE))?.state, "DIVERGED");
+    const row = [...rows.values()][0]!;
+    assert.equal(row.reason, "READBACK_MISMATCH");
+    assert.equal(row.balanceRead, 150);
+    assert.equal(await service.retryPending(new Date(Date.now() + 120_000)), 0);
+    assert.equal(fake.calls.filter((c) => c.startsWith("write")).length, 1);
+  });
+
+  it("a retry that finds a third balance writes nothing (DIVERGED)", async () => {
+    const { repo } = memoryRows();
+    const fake = fakeUnas({ "vevo@example.test": ACCOUNT(100) });
+    fake.hooks.failWrite = true;
+    const service = new PosLoyaltyUnasService(repo, fake.unas, ON);
+    await service.accrueForSale(SALE);
+    fake.hooks.failWrite = false;
+    fake.accounts.get("vevo@example.test")![0]!.balance = 120;
+    await service.retryPending(new Date(Date.now() + 120_000));
+    assert.equal(fake.calls.filter((c) => c.startsWith("write")).length, 1);
+  });
+
+  it("skips without an address, without an account, with two accounts, or with an unknown balance; a webshop outage waits", async () => {
+    const cases: Array<
+      [string | null, Record<string, UnasPointsAccount[]>, string]
+    > = [
+      [null, {}, "NO_EMAIL"],
+      ["vevo@example.test", {}, "NO_UNAS_ACCOUNT"],
+      [
+        "vevo@example.test",
+        {
+          "vevo@example.test": [
+            { externalId: "1", balance: 5 },
+            { externalId: "2", balance: 5 },
+          ],
+        },
+        "UNAS_AMBIGUOUS",
+      ],
+      [
+        "vevo@example.test",
+        { "vevo@example.test": ACCOUNT(null) },
+        "BALANCE_UNKNOWN",
+      ],
+    ];
+    for (const [email, accounts, reason] of cases) {
+      const { repo } = memoryRows(email);
+      const fake = fakeUnas(accounts);
+      const result = await new PosLoyaltyUnasService(
+        repo,
+        fake.unas,
+        ON,
+      ).accrueForSale(SALE);
+      assert.deepEqual(
+        [result?.state, result?.reason],
+        ["SKIPPED", reason],
+        reason,
+      );
+      assert.equal(fake.calls.filter((c) => c.startsWith("write")).length, 0);
+    }
+    const { repo } = memoryRows();
+    const fake = fakeUnas({ "vevo@example.test": ACCOUNT(100) });
+    fake.hooks.failFind = 1;
+    assert.equal(
+      (await new PosLoyaltyUnasService(repo, fake.unas, ON).accrueForSale(SALE))
+        ?.state,
+      "PENDING",
+    );
+  });
+
+  it("the same sale again is the same row: nothing is written twice", async () => {
+    const { repo, rows } = memoryRows();
+    const fake = fakeUnas({ "vevo@example.test": ACCOUNT(100) });
+    const service = new PosLoyaltyUnasService(repo, fake.unas, ON);
+    await service.accrueForSale(SALE);
+    assert.equal((await service.accrueForSale(SALE))?.state, "DONE");
+    assert.equal(rows.size, 1);
+    assert.equal(fake.calls.filter((c) => c.startsWith("write")).length, 1);
+  });
+
+  it("the till's balance comes from the UNAS, and is null without a single known account", async () => {
+    const fake = fakeUnas({ "vevo@example.test": ACCOUNT(250) });
+    const service = new PosLoyaltyUnasService(memoryRows().repo, fake.unas, ON);
+    assert.equal(await service.balanceFor("vevo@example.test"), 250);
+    assert.equal(await service.balanceFor("nincs@example.test"), null);
+    assert.equal(await service.balanceFor(null), null);
+    fake.hooks.failFind = 1;
+    assert.equal(await service.balanceFor("vevo@example.test"), null);
+    assert.equal(
+      await new PosLoyaltyUnasService(memoryRows().repo, fake.unas, {
+        ...ON,
+        POS_LOYALTY_UNAS: "off",
+      }).balanceFor("vevo@example.test"),
+      null,
+    );
+  });
+});
+
+describe("two chains on the same customer (barracuda, #3164)", () => {
+  it("are serialized: two overlapping sales end at B + p1 + p2, each DONE on its own numbers", async () => {
+    const { repo, rows } = memoryRows();
+    const fake = fakeUnas({ "vevo@example.test": ACCOUNT(100) });
+    const service = new PosLoyaltyUnasService(repo, fake.unas, ON);
+    const [first, second] = await Promise.all([
+      service.accrueForSale({ ...SALE, id: "sale-1", basisGross: "10000" }),
+      service.accrueForSale({ ...SALE, id: "sale-2", basisGross: "20000" }),
+    ]);
+    assert.equal(first?.state, "DONE");
+    assert.equal(second?.state, "DONE");
+    assert.equal(
+      fake.accounts.get("vevo@example.test")![0]!.balance,
+      100 + 300 + 600,
+    );
+    const byBefore = [...rows.values()]
+      .map((r) => [r.balanceBefore, r.balanceAfter])
+      .sort((a, b) => a[0]! - b[0]!);
+    assert.deepEqual(byBefore, [
+      [100, 400],
+      [400, 1000],
+    ]);
+  });
+});
+
+describe("PosLoyaltyUnasService.reverse (storno)", () => {
+  it("takes the points back once, and never below zero", async () => {
+    const { repo, rows } = memoryRows();
+    const fake = fakeUnas({ "vevo@example.test": ACCOUNT(100) });
+    const service = new PosLoyaltyUnasService(repo, fake.unas, ON);
+    await service.accrueForSale(SALE);
+    assert.equal(await service.reverse("sale-1"), "REVERSED");
+    assert.equal(fake.accounts.get("vevo@example.test")![0]!.balance, 100);
+    assert.equal(await service.reverse("sale-1"), "ALREADY_REVERSED");
+
+    const low = memoryRows();
+    const lowUnas = fakeUnas({ "vevo@example.test": ACCOUNT(100) });
+    const lowService = new PosLoyaltyUnasService(low.repo, lowUnas.unas, ON);
+    await lowService.accrueForSale(SALE);
+    lowUnas.accounts.get("vevo@example.test")![0]!.balance = 50; // spent in the webshop meanwhile
+    assert.equal(await lowService.reverse("sale-1"), "INSUFFICIENT_BALANCE");
+    assert.equal(lowUnas.accounts.get("vevo@example.test")![0]!.balance, 50);
+    assert.equal(
+      [...low.rows.values()][0]!.reverseReason,
+      "INSUFFICIENT_BALANCE",
+    );
+    void rows;
+  });
+});
+
+describe("the dry run", () => {
+  it("reads one customer and says what it would write, writing nothing whatever the switches say", async () => {
+    const fake = fakeUnas({ "vevo@example.test": ACCOUNT(100) });
+    const service = new PosLoyaltyUnasService(memoryRows().repo, fake.unas, ON);
+    const out: string[] = [];
+    const code = await runPosLoyaltyUnasDryRun(
+      ["--email", "vevo@example.test", "--gross", "10000"],
+      service,
+      {
+        stdout: (t) => out.push(t),
+        stderr: (t) => out.push(t),
+      },
+    );
+    assert.equal(code, 0);
+    const printed = JSON.parse(out.join(""));
+    assert.deepEqual(
+      {
+        points: printed.points,
+        before: printed.balanceBefore,
+        after: printed.balanceAfter,
+        id: printed.unasCustomerId,
+      },
+      { points: 300, before: 100, after: 400, id: "4170" },
+    );
+    assert.doesNotMatch(out.join(""), /vevo@example\.test/);
+    assert.deepEqual(fake.calls, ["find vevo@example.test"]);
+  });
+
+  it("refuses a missing address or amount", async () => {
+    const out: string[] = [];
+    const code = await runPosLoyaltyUnasDryRun(
+      ["--email", "x"],
+      { dryRun: async () => ({}) as never },
+      {
+        stdout: (t) => out.push(t),
+        stderr: (t) => out.push(t),
+      },
+    );
+    assert.equal(code, 2);
+    assert.equal(out.join(""), DRY_RUN_USAGE);
+  });
+});

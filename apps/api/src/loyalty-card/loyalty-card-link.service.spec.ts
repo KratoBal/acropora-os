@@ -16,6 +16,7 @@ import type {
 } from "../integrations/medusa/medusa-admin.client.js";
 import { MedusaConnectionError } from "../integrations/medusa/medusa-connection.types.js";
 import type { MedusaCredentialProvider } from "../integrations/medusa/medusa-credential.provider.js";
+import { TicketMailError } from "../notifications/mail/gmail-mail.sender.js";
 import type {
   MailSender,
   OutgoingMail,
@@ -461,6 +462,54 @@ describe("LoyaltyCardLinkService.request", () => {
     assert.equal(requests[0]?.medusaCustomerId, "cus_a");
     assert.equal(requests[0]?.sentAt, null);
     assert.equal(links.get("cus_a"), "c1");
+  });
+
+  it("names the failing step and kind in the 502, never the failure's text (acrobot 65189)", async () => {
+    const answer = async (
+      sender: MailSender,
+      customer?: Partial<LoyaltyCardCustomer>,
+    ) => {
+      const { repository } = fakeRepository(
+        customer ? { customer: { ...CUSTOMER, ...customer } } : {},
+      );
+      const { client } = fakeClient([guest("cus_a")]);
+      const error = await service(repository, client, credentials, sender)
+        .request("c1", "u1")
+        .then(
+          () => null,
+          (e: unknown) => e,
+        );
+      assert.ok(error instanceof BadGatewayException);
+      return error.getResponse() as {
+        message: string;
+        failure: { stage: string; kind: string };
+      };
+    };
+
+    const notConfigured = await answer({
+      send: async () => {
+        throw new TicketMailError("TICKET_MAIL_NOT_CONFIGURED");
+      },
+    });
+    assert.deepEqual(notConfigured.failure, {
+      stage: "mail",
+      kind: "TICKET_MAIL_NOT_CONFIGURED",
+    });
+    assert.match(notConfigured.message, /kártya levele nem ment ki/);
+
+    const leaky = await answer({
+      send: async () => {
+        throw new TypeError("token=s3cr3t for anna@example.test");
+      },
+    });
+    assert.deepEqual(leaky.failure, { stage: "mail", kind: "TypeError" });
+    assert.doesNotMatch(JSON.stringify(leaky), /s3cr3t|anna@example/);
+
+    // a customer number too long for the QR fails before any mail is built
+    const qr = await answer(fakeMail().sender, {
+      customerNumber: "X".repeat(200),
+    });
+    assert.deepEqual(qr.failure, { stage: "qr", kind: "Error" });
   });
 
   it("sends no mail when the webshop link fails", async () => {
