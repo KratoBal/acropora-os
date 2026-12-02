@@ -23,6 +23,11 @@ import {
 } from "../integrations/medusa/medusa-admin.client.js";
 import { MedusaConnectionError } from "../integrations/medusa/medusa-connection.types.js";
 import { MedusaCredentialProvider } from "../integrations/medusa/medusa-credential.provider.js";
+import { LoyaltyWalletLinks } from "../loyalty-wallet/loyalty-wallet.service.js";
+import {
+  LOYALTY_CARD_OFF_MESSAGE,
+  loyaltyCardOn,
+} from "./loyalty-card.switch.js";
 import {
   MAIL_SENDER,
   type MailSender,
@@ -72,6 +77,14 @@ export class LoyaltyCardLinkService {
     @Optional()
     @Inject(TICKET_MAIL_ENV)
     private readonly environment: NodeJS.ProcessEnv = process.env,
+    // by token, not by type: a `Pick<...> | null` parameter type leaves only `Object` for Nest, and with `@Optional()` that
+    // would inject nothing, silently (the wiring spec measures it)
+    @Optional()
+    @Inject(LoyaltyWalletLinks)
+    private readonly wallet: Pick<
+      LoyaltyWalletLinks,
+      "forCustomer"
+    > | null = null,
   ) {}
 
   /**
@@ -84,6 +97,7 @@ export class LoyaltyCardLinkService {
     customerId: string,
     requestedById: string,
   ): Promise<LoyaltyCardRequestResult> {
+    this.ensureOn();
     const customer = await this.customer(customerId);
     const email = this.emailOf(customer);
     const recorded = await this.repository.recordRequest({
@@ -103,6 +117,7 @@ export class LoyaltyCardLinkService {
           customerNumber: customer.customerNumber,
           qrPng: await loyaltyCardQrPng(customer.customerNumber),
           from: loyaltyCardMailFrom(this.environment),
+          wallet: await this.walletLinks(customer.id),
         }),
       );
     } catch (error) {
@@ -126,8 +141,31 @@ export class LoyaltyCardLinkService {
   }
 
   async medusaCustomerFor(customerId: string): Promise<LoyaltyCardLink> {
+    this.ensureOn();
     const customer = await this.customer(customerId);
     return this.linkFor(customer, null);
+  }
+
+  /**
+   * The Wallet buttons' links (murena #3155; off by default, then null). A Wallet failure does not stop the card: the mail goes
+   * without the buttons, and the log says why.
+   */
+  private async walletLinks(customerId: string) {
+    if (!this.wallet) return null;
+    try {
+      return await this.wallet.forCustomer(customerId);
+    } catch (error) {
+      this.logger.warn(
+        `Wallet links for customer ${customerId} failed, the card goes without them: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return null;
+    }
+  }
+
+  /** `LOYALTY_CARD` off (production until the release): no card, no webshop customer, nothing written (acrobot 65143). */
+  private ensureOn() {
+    if (!loyaltyCardOn(this.environment))
+      throw new NotFoundException(LOYALTY_CARD_OFF_MESSAGE);
   }
 
   private async customer(customerId: string): Promise<LoyaltyCardCustomer> {

@@ -3,6 +3,8 @@ import { describe, it } from "node:test";
 
 import { buildMimeMessage } from "../notifications/mail/mime.js";
 import {
+  APPLE_WALLET_BUTTON,
+  GOOGLE_WALLET_BUTTON,
   LOYALTY_CARD_QR_CID,
   LOYALTY_CARD_SUBJECT,
   loyaltyCardMail,
@@ -113,5 +115,56 @@ describe("loyaltyCardMailFrom", () => {
       loyaltyCardMail({ ...base, from: '"Acropora" <info@acropora.hu>' }).from,
       '"Acropora" <info@acropora.hu>',
     );
+  });
+});
+
+describe("the Wallet buttons in the card mail", () => {
+  const base = {
+    email: "a@b.test",
+    customerNumber: "VEVO-1",
+    qrPng: new Uint8Array([1]),
+  };
+  const APPLE = "https://os.test/api/public/loyalty-wallet/apple/t1";
+  const GOOGLE = "https://os.test/api/public/loyalty-wallet/google/t2";
+
+  it("puts a button per link that is set, after the number and before the webshop line", () => {
+    const html =
+      loyaltyCardMail({ ...base, wallet: { apple: APPLE, google: GOOGLE } })
+        .html ?? "";
+    const apple = html.indexOf(APPLE_WALLET_BUTTON);
+    const google = html.indexOf(GOOGLE_WALLET_BUTTON);
+    assert.ok(apple > html.indexOf("Vevőszámod"), "apple after the number");
+    assert.ok(google > apple, "google after apple");
+    assert.ok(
+      html.indexOf("webshoppal") > google,
+      "both before the webshop line",
+    );
+    assert.match(html, new RegExp(`href="${APPLE}"`));
+    assert.match(html, new RegExp(`href="${GOOGLE}"`));
+  });
+
+  it("leaves out the button of a platform without a link, and the whole line without links", () => {
+    const onlyGoogle =
+      loyaltyCardMail({ ...base, wallet: { apple: null, google: GOOGLE } })
+        .html ?? "";
+    assert.doesNotMatch(onlyGoogle, new RegExp(APPLE_WALLET_BUTTON));
+    assert.match(onlyGoogle, new RegExp(GOOGLE_WALLET_BUTTON));
+    for (const wallet of [null, undefined])
+      assert.doesNotMatch(
+        loyaltyCardMail({ ...base, wallet }).html ?? "",
+        /Wallet/,
+      );
+  });
+
+  it("escapes a link, and the buttons survive the MIME builder's sanitizer check", () => {
+    const mail = loyaltyCardMail({
+      ...base,
+      wallet: { apple: 'https://os.test/a?x=1&y="2"', google: null },
+    });
+    assert.match(
+      mail.html ?? "",
+      /href="https:\/\/os\.test\/a\?x=1&amp;y=&quot;2&quot;"/,
+    );
+    assert.doesNotThrow(() => buildMimeMessage(mail, "ticket@example.test"));
   });
 });

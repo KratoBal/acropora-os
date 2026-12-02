@@ -1189,6 +1189,24 @@ describe("PilotPosTerminalPage", () => {
  * nem írható jóvá és az eladó ezt nem látja.
  */
 describe("PilotPosTerminalPage: a vevő-mező és a hűségpont", () => {
+  // the customer field shows only where the server serves the loyalty card (`LOYALTY_CARD=on`, acrobot 65143)
+  beforeEach(() => {
+    auth.session = {
+      ...sessionWithRole("OWNER"),
+      navigation: [{ id: "pos-loyalty", surfaces: ["web"] }],
+    };
+  });
+
+  it("shows no customer field where the loyalty card is off (no served feature)", async () => {
+    auth.session = sessionWithRole("OWNER");
+    render(createElement(PilotPosTerminalPage));
+    await waitFor(() => expect(api.listSales).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId("pos-customer")).toBeNull();
+    expect(
+      screen.queryByRole("textbox", { name: "Vevőszám vagy QR" }),
+    ).toBeNull();
+  });
+
   const customer: PosCustomerLookup = {
     id: "os-cus-1",
     customerNumber: "VEVO-0001",

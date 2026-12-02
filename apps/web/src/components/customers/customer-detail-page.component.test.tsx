@@ -33,7 +33,10 @@ vi.mock("@/lib/api/postal-code", () => ({
   postalCodeApi: { lookup: vi.fn(async () => ({ city: null })) },
 }));
 
-const auth = vi.hoisted(() => ({ role: "OWNER" as UserRole }));
+const auth = vi.hoisted(() => ({
+  role: "OWNER" as UserRole,
+  loyaltyCard: false,
+}));
 vi.mock("@/components/auth/auth-provider", () => ({
   useAuth: () => ({
     session: {
@@ -48,6 +51,10 @@ vi.mock("@/components/auth/auth-provider", () => ({
         customerId: null,
         supplierId: null,
       },
+      // the server serves the loyalty card only where `LOYALTY_CARD=on` (acrobot 65143)
+      ...(auth.loyaltyCard
+        ? { navigation: [{ id: "loyalty-card", surfaces: ["web" as const] }] }
+        : {}),
     } satisfies Session,
   }),
 }));
@@ -106,6 +113,7 @@ function customer(over: Partial<CustomerDetail> = {}): CustomerDetail {
 beforeEach(() => {
   vi.clearAllMocks();
   auth.role = "OWNER";
+  auth.loyaltyCard = false;
   api.detail.mockResolvedValue(customer());
   api.update.mockImplementation(
     async (_t: string, _id: string, input: object) =>
@@ -124,6 +132,15 @@ const save = () =>
   fireEvent.click(screen.getByRole("button", { name: "Mentés" }));
 
 describe("a vevő adatlapja", () => {
+  it("shows the loyalty card panel only where the server serves the card (LOYALTY_CARD)", async () => {
+    await render_();
+    expect(screen.queryByText("Digitális törzskártya")).toBeNull();
+    cleanup();
+    auth.loyaltyCard = true;
+    await render_();
+    expect(screen.getByText("Digitális törzskártya")).toBeTruthy();
+  });
+
   it("shows the customer's data, with the number, the type and the source", async () => {
     await render_();
     expect(screen.getByText("Fővárosi Állat- és Növénykert")).toBeTruthy();

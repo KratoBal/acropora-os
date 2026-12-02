@@ -1,4 +1,11 @@
-import { HttpException, Inject, Injectable, Logger } from "@nestjs/common";
+import {
+  HttpException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+} from "@nestjs/common";
 import type { PosLoyaltyAccrual } from "@acropora/database";
 import type {
   PosCustomerLookup,
@@ -13,6 +20,11 @@ import {
   type PosLoyaltyLinker,
   type PosLoyaltyShop,
 } from "./pos-loyalty.ports.js";
+import {
+  LOYALTY_CARD_ENV,
+  LOYALTY_CARD_OFF_MESSAGE,
+  loyaltyCardOn,
+} from "../loyalty-card/loyalty-card.switch.js";
 import { PosLoyaltyRepository } from "./pos-loyalty.repository.js";
 import {
   posAccrualPoints,
@@ -89,7 +101,18 @@ export class PosLoyaltyService {
     private readonly rows: PosLoyaltyRepository,
     @Inject(POS_LOYALTY_SHOP) private readonly shop: PosLoyaltyShop,
     @Inject(POS_LOYALTY_LINKER) private readonly linker: PosLoyaltyLinker,
+    @Optional()
+    @Inject(LOYALTY_CARD_ENV)
+    private readonly environment: NodeJS.ProcessEnv = process.env,
   ) {}
+
+  /**
+   * The loyalty card's switch (`LOYALTY_CARD`, acrobot 65143): off, the POS customer field answers 404, a sale earns no points and
+   * writes no row, and the retries do nothing. The sale itself is never stopped by it.
+   */
+  get enabled(): boolean {
+    return loyaltyCardOn(this.environment);
+  }
 
   /** Az eladás pontja: a sor létrehozása és az első próba. A hívó (az eladás) ennek hibájára nem áll meg, de ez maga sem dob. */
   async accrueForSale(sale: {
@@ -97,7 +120,8 @@ export class PosLoyaltyService {
     orderNumber: string;
     customerId: string;
     totalGross: string;
-  }): Promise<PosSaleLoyalty> {
+  }): Promise<PosSaleLoyalty | undefined> {
+    if (!this.enabled) return undefined;
     const row = await this.rows.ensureRow({
       salesOrderId: sale.id,
       customerId: sale.customerId,
@@ -233,6 +257,7 @@ export class PosLoyaltyService {
 
   /** Az ütemező köre: a régen próbált PENDING sorok újra; a válasz a megoldott (DONE) sorok száma. */
   async retryPending(now: Date = new Date(), limit = 50): Promise<number> {
+    if (!this.enabled) return 0;
     const due = await this.rows.pending(
       new Date(now.getTime() - POS_LOYALTY_RETRY_AFTER_MS),
       limit,
@@ -263,6 +288,7 @@ export class PosLoyaltyService {
 
   /** A POS vevő-mezője: vevőszám szerint, az egyenleg a webshop főkönyvéből, ha a vevőnek már van kötése és a webshop elérhető. */
   async lookup(number: string): Promise<PosCustomerLookup | null> {
+    if (!this.enabled) throw new NotFoundException(LOYALTY_CARD_OFF_MESSAGE);
     const customer = await this.rows.customerByNumber(number.trim());
     if (!customer) return null;
     const loyaltyBalance = await withinLimit(
