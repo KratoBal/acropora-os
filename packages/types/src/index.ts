@@ -954,6 +954,7 @@ export type {
   PosSaleLineDetail,
   PosSaleListItem,
   PosSaleListResponse,
+  PosLoyaltyUnasIssue,
   PosSaleLoyalty,
   PosSaleResult,
   PosSaleStockWarning,

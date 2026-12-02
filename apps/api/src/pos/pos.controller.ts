@@ -19,6 +19,7 @@ import { PosProductSearchQueryDto } from "./dto/pos-product-search-query.dto.js"
 import { PosSaleListQueryDto } from "./dto/pos-sale-list-query.dto.js";
 import { PosInternalUseService } from "./pos-internal-use.service.js";
 import { PosLoyaltyService } from "./pos-loyalty.service.js";
+import { PosLoyaltyUnasService } from "./pos-loyalty-unas.service.js";
 import { PosProductSearchService } from "./pos-product-search.service.js";
 import { PosSaleService } from "./pos-sale.service.js";
 
@@ -29,6 +30,7 @@ export class PosController {
     private readonly sales: PosSaleService,
     private readonly internalUses: PosInternalUseService,
     private readonly loyalty: PosLoyaltyService,
+    private readonly unas: PosLoyaltyUnasService,
   ) {}
 
   /*
@@ -41,6 +43,13 @@ export class PosController {
     const found = await this.loyalty.lookup(query.number);
     if (!found) throw new NotFoundException("Nincs ilyen vevőszám.");
     return found;
+  }
+
+  /** A bolti pont UNAS-egyenlegén emberi döntésre váró sorok (c6607f50): eltérés és meg nem történt sztornó. */
+  @Get("loyalty-unas/issues")
+  @RequirePermissions(PERMISSIONS.ORDERS_MANAGE)
+  loyaltyUnasIssues() {
+    return this.unas.issues();
   }
 
   @Get("products")

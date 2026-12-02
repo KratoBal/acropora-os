@@ -1,12 +1,15 @@
 import {
+  Inject,
   Injectable,
   Logger,
   OnModuleDestroy,
   OnModuleInit,
+  Optional,
 } from "@nestjs/common";
 
 import { PosLoyaltyRedemptionService } from "./pos-loyalty-redemption.service.js";
 import { PosLoyaltyService } from "./pos-loyalty.service.js";
+import { PosLoyaltyUnasService } from "./pos-loyalty-unas.service.js";
 
 /** Az első kör az indulás után (a modulok és az adatbázis-kapcsolat előbb). */
 export const POS_LOYALTY_START_DELAY_MS = 2 * 60_000;
@@ -28,7 +31,28 @@ export class PosLoyaltyScheduler implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly loyalty: PosLoyaltyService,
     private readonly redemption: PosLoyaltyRedemptionService,
+    // the store points on the UNAS balance (c6607f50): its PENDING rows ride the same tick; by token
+    @Optional()
+    @Inject(PosLoyaltyUnasService)
+    private readonly unas: Pick<
+      PosLoyaltyUnasService,
+      "retryPending"
+    > | null = null,
   ) {}
+
+  /** A UNAS-egyenleg PENDING sorai (kikapcsolva semmit nem csinál). Külön őr: a hibája a többi kört nem viszi el. */
+  private async retryUnas(now: Date): Promise<void> {
+    if (!this.unas) return;
+    try {
+      const done = await this.unas.retryPending(now);
+      if (done > 0)
+        this.logger.log(`POS hűségpont (UNAS): ${done} jóváírás utólag átment`);
+    } catch (error) {
+      this.logger.warn(
+        `POS hűségpont (UNAS): a kör hibázott: ${error instanceof Error ? error.name : "ismeretlen hiba"}`,
+      );
+    }
+  }
 
   onModuleInit(): void {
     this.starter = setTimeout(() => {
@@ -66,6 +90,7 @@ export class PosLoyaltyScheduler implements OnModuleInit, OnModuleDestroy {
       if (accrued > 0)
         this.logger.log(`POS hűségpont: ${accrued} jóváírás utólag átment`);
       await this.releaseRedemptions(now);
+      await this.retryUnas(now);
       return accrued;
     } catch (error) {
       this.logger.warn(

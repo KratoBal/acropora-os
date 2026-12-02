@@ -97,6 +97,9 @@ function memoryRows(
       [...rows.values()].filter((r) => r.state === "PENDING"),
     diverged: async () => [],
     customerEmail: async () => email,
+    // the variants on sale now (the UNAS rule: no points on them)
+    variantsOnSale: async (ids: readonly string[]) =>
+      new Set(ids.filter((id) => id.startsWith("akcios-"))),
     // the Postgres lock, in memory: one chain per address at a time (`locking: false` takes it away, for the calibration)
     withCustomerLock: async <T>(key: string, run: () => Promise<T>) => {
       if (!locking) return run();
@@ -516,5 +519,62 @@ describe("the dry run", () => {
     );
     assert.equal(code, 2);
     assert.equal(out.join(""), DRY_RUN_USAGE);
+  });
+});
+
+describe("PosLoyaltyUnasService.accrueForSaleLines", () => {
+  it("leaves the sale items out of the basis, and counts a manual line (no variant)", async () => {
+    const { repo, rows } = memoryRows();
+    const fake = fakeUnas({ "vevo@example.test": ACCOUNT(0) });
+    const service = new PosLoyaltyUnasService(repo, fake.unas, ON);
+    const result = await service.accrueForSaleLines({
+      id: "sale-9",
+      orderNumber: "POS-9",
+      customerId: "os-1",
+      lines: [
+        { variantId: "rendes-1", lineGross: "10000" },
+        { variantId: "akcios-1", lineGross: "50000" },
+        { variantId: null, lineGross: "1000" },
+      ],
+    });
+    assert.equal(result?.points, 330);
+    assert.equal([...rows.values()][0]!.basisGross.toString(), "11000");
+  });
+
+  it("applies the receipt's discount to what is left after the sale items (barracuda: no points on money not paid)", async () => {
+    const { repo, rows } = memoryRows();
+    const fake = fakeUnas({ "vevo@example.test": ACCOUNT(0) });
+    const service = new PosLoyaltyUnasService(repo, fake.unas, ON);
+    const result = await service.accrueForSaleLines({
+      id: "sale-10",
+      orderNumber: "POS-10",
+      customerId: "os-1",
+      orderDiscountPercent: "10",
+      lines: [
+        { variantId: "rendes-1", lineGross: "100000" },
+        { variantId: "akcios-1", lineGross: "50000" },
+      ],
+    });
+    assert.equal([...rows.values()][0]!.basisGross.toString(), "90000");
+    assert.equal(result?.points, 2700);
+  });
+
+  it("is off without the switch", async () => {
+    const { repo, rows } = memoryRows();
+    const fake = fakeUnas({});
+    const off = new PosLoyaltyUnasService(repo, fake.unas, {
+      ...ON,
+      POS_LOYALTY_UNAS: "off",
+    });
+    assert.equal(
+      await off.accrueForSaleLines({
+        id: "s",
+        orderNumber: "P",
+        customerId: "c",
+        lines: [{ variantId: null, lineGross: "1000" }],
+      }),
+      undefined,
+    );
+    assert.equal(rows.size, 0);
   });
 });
