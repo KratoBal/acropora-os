@@ -548,6 +548,11 @@ export const ANONYMIZATION_REGISTER: Readonly<
     // a further UNAS account of the same company: an identifier, like `ExternalReference.externalId`
     externalId: "identifier",
   },
+  // the loyalty card request (card e295215d): the address the card went to, and the webshop customer it was linked to
+  LoyaltyCardRequest: {
+    email: "email",
+    medusaCustomerId: "identifier",
+  },
   CustomerMergeLog: {
     actorUserId: "identifier",
     reason: "freeText",
