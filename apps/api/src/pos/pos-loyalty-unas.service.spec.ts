@@ -96,6 +96,7 @@ function memoryRows(
       [...rows.values()].filter((r) => r.state === "PENDING"),
     diverged: async () => [],
     customerEmail: async () => email,
+    customer: async (id: string) => (id === "nincs" ? null : { email }),
     // the variants on sale now (the UNAS rule: no points on them)
     variantsOnSale: async (ids: readonly string[]) =>
       new Set(ids.filter((id) => id.startsWith("akcios-"))),
@@ -479,6 +480,59 @@ describe("the dry run", () => {
     );
     assert.doesNotMatch(out.join(""), /vevo@example\.test/);
     assert.deepEqual(fake.calls, ["find vevo@example.test"]);
+  });
+
+  it("over HTTP by customer id: the address stays on the server, nothing is written, the switches are shown", async () => {
+    const { repo, rows } = memoryRows();
+    const fake = fakeUnas({ "vevo@example.test": ACCOUNT(100) });
+    const service = new PosLoyaltyUnasService(repo, fake.unas, {
+      ...ON,
+      POS_LOYALTY_UNAS_WRITE: "off",
+    });
+    const result = await service.dryRunForCustomer({
+      customerId: "os-1",
+      basisGross: 10000,
+    });
+    assert.deepEqual(result, {
+      percent: 3,
+      points: 300,
+      switches: {
+        enabled: true,
+        write: false,
+        approval: ON.POS_LOYALTY_UNAS_APPROVAL,
+      },
+      unasCustomerId: "4170",
+      balanceBefore: 100,
+      balanceAfter: 400,
+    });
+    assert.doesNotMatch(JSON.stringify(result), /vevo@example\.test/);
+    assert.deepEqual(fake.calls, ["find vevo@example.test"]);
+    assert.equal(rows.size, 0);
+  });
+
+  it("over HTTP: an unknown customer is 404, no address is NO_EMAIL without asking the UNAS, a UNAS failure is 503", async () => {
+    const fake = fakeUnas({ "vevo@example.test": ACCOUNT(100) });
+    const service = new PosLoyaltyUnasService(memoryRows().repo, fake.unas, ON);
+    await assert.rejects(
+      service.dryRunForCustomer({ customerId: "nincs", basisGross: 10000 }),
+      /Nincs ilyen vevő/,
+    );
+    const noAddress = new PosLoyaltyUnasService(
+      memoryRows(null).repo,
+      fake.unas,
+      ON,
+    );
+    const skipped = await noAddress.dryRunForCustomer({
+      customerId: "os-1",
+      basisGross: 10000,
+    });
+    assert.equal("skipped" in skipped ? skipped.skipped : null, "NO_EMAIL");
+    assert.deepEqual(fake.calls, []);
+    fake.hooks.failFind = 1;
+    await assert.rejects(
+      service.dryRunForCustomer({ customerId: "os-1", basisGross: 10000 }),
+      /A UNAS olvasása nem sikerült: TIMEOUT/,
+    );
   });
 
   it("refuses a missing address or amount", async () => {

@@ -130,10 +130,15 @@ export class PosLoyaltyUnasRepository {
 
   /** Az OS vevő e-mail-címe most (a párosítás kulcsa a UNAS-ban). */
   async customerEmail(customerId: string): Promise<string | null> {
+    return (await this.customer(customerId))?.email ?? null;
+  }
+
+  /** Az OS vevő, ha van: a címe (vágva, üresen `null`). A próbafuttatás ebből tudja, hogy a vevő hiányzik vagy csak a címe. */
+  async customer(customerId: string): Promise<{ email: string | null } | null> {
     const row = await prisma.customer.findUnique({
       where: { id: customerId },
       select: { email: true },
     });
-    return row?.email?.trim() || null;
+    return row ? { email: row.email?.trim() || null } : null;
   }
 }
