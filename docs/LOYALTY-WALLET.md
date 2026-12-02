@@ -1,0 +1,94 @@
+# Hűségkártya a Wallet-ben (Apple és Google)
+
+**Kártya:** e295215d, 5. szelet. **Állapot:** a generátor, az aláíró és a végpontok kész és tesztelt teszt-tanúsítvánnyal; **a kapcsoló alapból KI**.
+**Mit nem tud még:** valódi Apple tanúsítvánnyal és valódi Google kibocsátói fiókkal nem próbáltuk ki (a fiókok és titkok Balázs teendői, lásd lent).
+
+## Hogyan működik
+
+A vevőnek küldött törzskártya-levélben (a levél a `LoyaltyCardModule` dolga) két gomb áll: _Hozzáadás az Apple Wallethez_ és _Hozzáadás a Google Wallethez_. A levél a `LoyaltyWalletLinks.forCustomer(osCustomerId)` hívással kéri a két linket (`{ apple, google } | null`; platformonként `null`, ha az nincs beállítva; teljes `null`, ha a kapcsoló ki van).
+
+A linkek aláírt (HMAC-SHA256), lejáró (alapból 180 nap), egy vevőhöz és egy platformhoz kötött címek a **bejelentkezés nélküli** `/api/public/loyalty-wallet/...` végpontokra:
+
+| Végpont             | Mit ad                                                       |
+| ------------------- | ------------------------------------------------------------ |
+| `GET apple/:token`  | a `.pkpass` fájl (`application/vnd.apple.pkpass`), storeCard |
+| `GET google/:token` | 302 a `https://pay.google.com/gp/v/save/<jwt>` címre         |
+| `GET logo.png`      | a kártya logója (a Google innen tölti le), nem személyes     |
+
+Hamis, lejárt, kikapcsolt, nem beállított vagy megszűnt vevőhöz tartozó link: mind **ugyanaz a 404**. A végpontok hívónként korlátozottak.
+
+**A vonalkód mindkét kártyán QR, és a tartalma a nyers vevőszám** (semmi előtag, URL vagy sorvég), ugyanaz, mint a levél QR-ja, tehát a POS vevő-mezője ugyanúgy olvassa.
+
+**A pass nem frissül** (nincs `webServiceURL`): az egyenleg nincs rajta, a pont a bolt és a webshop közös főkönyvében él.
+
+## Környezeti változók
+
+A titkok **fájlból** jönnek (a kulcs nem kerül a környezet szövegébe). A kapcsoló az utolsó lépés.
+
+| Változó                              | Mi                                                                   |
+| ------------------------------------ | -------------------------------------------------------------------- |
+| `LOYALTY_WALLET`                     | `on` a bekapcsoláshoz; minden más érték: kikapcsolva                 |
+| `WEB_URL`                            | a nyilvános cím (már létezik); a linkek ezen át mennek               |
+| `LOYALTY_WALLET_LINK_SECRET`         | legalább 32 karakter; `openssl rand -hex 32`                         |
+| `LOYALTY_WALLET_LINK_TTL_DAYS`       | a link érvényessége, alap 180                                        |
+| `APPLE_WALLET_PASS_TYPE_ID`          | pl. `pass.hu.acropora.torzskartya`                                   |
+| `APPLE_WALLET_TEAM_ID`               | az Apple csapat azonosítója (10 karakter)                            |
+| `APPLE_WALLET_SIGNER_CERT_FILE`      | a Pass Type ID tanúsítvány, PEM                                      |
+| `APPLE_WALLET_SIGNER_KEY_FILE`       | a hozzá tartozó privát kulcs, PEM                                    |
+| `APPLE_WALLET_KEY_PASSPHRASE`        | csak ha a kulcs jelszóval védett                                     |
+| `APPLE_WALLET_WWDR_FILE`             | az Apple WWDR köztes tanúsítvány, PEM                                |
+| `APPLE_WALLET_SIGNATURE_DIGEST`      | `sha256` (alap) vagy `sha1`, lásd a bizonytalanságot lent            |
+| `GOOGLE_WALLET_ISSUER_ID`            | a Google Wallet kibocsátó azonosítója (számjegyek)                   |
+| `GOOGLE_WALLET_SERVICE_ACCOUNT_FILE` | a service account JSON kulcsa                                        |
+| `GOOGLE_WALLET_CLASS_SUFFIX`         | az osztály azonosítója a kibocsátó után, alap `acropora_torzskartya` |
+
+Ha egy platform beállítása hiányos, az a platform kihagyódik (a hiány okát az API indulásakor naplózza, titok nélkül), a másik működik.
+
+## BALÁZS-TEENDŐK (lépésenként)
+
+Új fiók és titok létrehozása nem a flotta döntése. Platformonként külön, és nem kell mindkettő egyszerre.
+
+### A. Apple Wallet
+
+1. **Apple Developer Program tagság** a cég nevén (fizetős, éves díjas). Ha már van, ez kimarad.
+2. developer.apple.com, **Certificates, Identifiers & Profiles**, **Identifiers**, a **+**, típus: **Pass Type IDs**. Leírás: `Acropora torzskartya`. Azonosító: `pass.hu.acropora.torzskartya` (a `pass.` előtag kötelező; ha mást választasz, az `APPLE_WALLET_PASS_TYPE_ID` is az legyen).
+3. A létrehozott azonosítónál **Create Certificate**. Az Apple kérelem-fájlt (CSR) kér; a kulcsot és a CSR-t a saját gépeden készítsd, a kulcs ne hagyja el:
+   ```bash
+   cd ~ && openssl req -new -newkey rsa:2048 -nodes -keyout apple-wallet.key -out apple-wallet.csr -subj "/CN=Acropora Pass Type ID/O=Acropora Kft./C=HU"
+   ```
+   A `apple-wallet.csr`-t töltsd fel, a kapott `.cer` fájlt töltsd le (`pass.cer`).
+4. A tanúsítvány PEM-be:
+   ```bash
+   cd ~ && openssl x509 -inform DER -in pass.cer -out apple-wallet-cert.pem
+   ```
+5. **A WWDR köztes tanúsítvány**: apple.com/certificateauthority, _Worldwide Developer Relations_. A **Pass Type ID tanúsítványodat kiadó** köztes tanúsítványt töltsd le (a tanúsítvány részleteiben látszik, melyik a kiadó), és PEM-be:
+   ```bash
+   cd ~ && openssl x509 -inform DER -in AppleWWDRCA.cer -out apple-wwdr.pem
+   ```
+6. **Team ID**: developer.apple.com, **Membership details**, _Team ID_.
+7. A három PEM fájlt (`apple-wallet-cert.pem`, `apple-wallet.key`, `apple-wwdr.pem`) tedd a szerverre egy, a repón kívüli, csak az API folyamat által olvasható helyre, és add meg az `APPLE_WALLET_*` változókat.
+8. **Próba iPhone-on**: kapcsold be (alább), nyisd meg a levél Apple-linkjét Safariban: a Wallet _Hozzáadás_ felajánlja a kártyát. Ha nem fogadja el, a hiba a Wallet üzenetéből és az `APPLE_WALLET_SIGNATURE_DIGEST=sha1` kipróbálásából látszik (lásd a bizonytalanságot).
+
+### B. Google Wallet
+
+1. **Google Pay & Wallet Console** (pay.google.com/business/console), **Google Wallet API**: kibocsátói fiók létrehozása. Az **Issuer ID**-t (számjegyek) másold ki: `GOOGLE_WALLET_ISSUER_ID`.
+2. **Google Cloud projekt** (vagy a meglévő): az API-könyvtárban kapcsold be a **Google Wallet API**-t.
+3. **IAM és felügyelet, Szolgáltatásfiókok**: új service account; **Kulcsok, Kulcs hozzáadása, JSON**: a letöltött fájl az `GOOGLE_WALLET_SERVICE_ACCOUNT_FILE` (szerverre, a repón kívülre, csak az API olvassa).
+4. A Wallet Console-ban **Felhasználók**: add hozzá a service account e-mail-címét (`...@...iam.gserviceaccount.com`) a kibocsátói fiókhoz.
+5. **Demó mód és élesítés**: az új kibocsátói fiók kezdetben demó módban lehet, ahol csak a Console-ban megadott tesztfelhasználók adhatják hozzá a kártyát; az élesítéshez a Console-ban a közzétételi hozzáférést kell kérni, a Google jóváhagyásával. A kapott dokumentáció ezt nem mondta ki, **a Console-ban kell megerősíteni**.
+6. Az osztály a mentés-linkbe van ágyazva (`reviewStatus`: `UNDER_REVIEW`), előzetes REST-hívás nem kell. Ha a Google a beágyazott osztályt nem fogadja el, a Console-ban hozd létre ugyanazzal az azonosítóval (`<IssuerID>.acropora_torzskartya`), és szólj.
+
+### C. Bekapcsolás
+
+1. `LOYALTY_WALLET_LINK_SECRET` beállítása (`openssl rand -hex 32`).
+2. A fenti változók a szerver környezetébe.
+3. **Utolsónak** `LOYALTY_WALLET=on`. Ettől kezdve a `forCustomer` linket ad, a végpontok élnek.
+4. Visszaállítás: `LOYALTY_WALLET` törlése; a már kiküldött linkek 404-et adnak, a már hozzáadott kártyák a vevő telefonján maradnak.
+
+## Amit nem igazoltunk, és miért (kimondva)
+
+- **Apple `pass.json` kulcsai.** A csomag szerkezetét, a kötelező felső szintű kulcsokat, a SHA-1 manifestet, a leválasztott PKCS#7 aláírást (WWDR-rel és signing-time-mal), a ZIP-et, a MIME típust és az ikon/logó méretét az Apple _Wallet Developer Guide_ (2018-01-16) hivatalos oldalairól vettük. A mező-szótár (`key`, `label`, `value`), a `barcodes` tömb, a színek és a `logoText` kulcsai a mai Apple-oldalakról nem voltak lekérhetők (JavaScript-renderelés), azokat az Apple dokumentációjának általam ismert alakjából írtam. **A valódi eszközön való hozzáadás (A/8.) az igazolás.**
+- **Az aláírás kivonata.** Az Apple útmutató a manifestre SHA-1-et ír, az aláírás kivonatát nem nevezi meg. Alapból `sha256`, `sha1`-re átállítható (`APPLE_WALLET_SIGNATURE_DIGEST`); mindkettő tesztelt, az OpenSSL ellenőrzi.
+- **A CMS-aláírás saját kódja.** Nincs új függőség (a repóban nincs CMS-aláíró). A teszt az `openssl smime -verify`-jal, tanúsítványlánc ellen ellenőriz; a valódi Apple-lánccal ez is csak eszközön igazolható.
+- **Google.** A JWT-igényeket (iss, aud=`google`, typ=`savetowallet`, iat, origins, payload), az RS256 aláírást, az osztály és az objektum kötelező mezőit, a QR vonalkódot a Google Wallet API dokumentációja mondja (a lekérés napján, 2026-12-02, dátum az oldalakon nincs). A beágyazott osztály élesben való elfogadása nem dokumentált (B/5., B/6.).
+- **Megjelenés.** A pass a logóból és annak színeiből készül (fehér háttér, sötét szöveg, kék felirat); logó és szín nem a flotta döntése, a `apple-pass.ts` és a `google-pass.ts` egy-egy helyen áll, ha más kell.

@@ -1,0 +1,130 @@
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
+
+import { buildPkpass, isLatin1, passLogoPng } from "./apple-pass.js";
+import { googleSaveUrl } from "./google-pass.js";
+import {
+  loadWalletConfig,
+  type LoyaltyWalletConfig,
+} from "./loyalty-wallet.config.js";
+import {
+  LoyaltyWalletRepository,
+  type WalletCustomerRow,
+} from "./loyalty-wallet.repository.js";
+import {
+  signWalletLink,
+  verifyWalletLink,
+  type WalletPlatform,
+} from "./wallet-link.js";
+
+export const LOYALTY_WALLET_CONFIG = Symbol("LOYALTY_WALLET_CONFIG");
+
+/** A két link a vevő levelébe: platformonként `null`, ha az nincs beállítva. */
+export interface WalletLinks {
+  apple: string | null;
+  google: string | null;
+}
+
+/**
+ * A HŰSÉGKÁRTYA WALLET-JE (e295215d, 5. szelet). A szerződés a levélnek (nautilus 2. szelete): `forCustomer(osCustomerId)` két teljes https
+ * linket ad, vagy `null`-t, ha a kapcsoló ki van (alapból ki), a vevő nincs vagy archivált, vagy egyik platform sincs beállítva. A linkek
+ * aláírt, lejáró, vevőhöz és platformhoz kötött címek egy nyilvános végpontra; a pass-t ott állítjuk össze, nem a levél küldésekor.
+ */
+@Injectable()
+export class LoyaltyWalletLinks {
+  private readonly logger = new Logger(LoyaltyWalletLinks.name);
+  private readonly config: LoyaltyWalletConfig;
+
+  constructor(
+    private readonly repository: LoyaltyWalletRepository,
+    @Optional() @Inject(LOYALTY_WALLET_CONFIG) config?: LoyaltyWalletConfig,
+  ) {
+    this.config = config ?? loadWalletConfig();
+    if (this.config.enabled && this.config.problems.length > 0)
+      this.logger.warn(`Wallet beállítás: ${this.config.problems.join("; ")}`);
+  }
+
+  /** A kapcsoló BE van és az alap (cím, link-titok) rendben: különben semmi nem készül. */
+  private get ready(): boolean {
+    return (
+      this.config.enabled &&
+      this.config.webUrl !== "" &&
+      this.config.linkSecret.length >= 32
+    );
+  }
+
+  private link(
+    platform: WalletPlatform,
+    customerId: string,
+    now: Date,
+  ): string {
+    const token = signWalletLink(this.config.linkSecret, {
+      customerId,
+      platform,
+      expires:
+        Math.floor(now.getTime() / 1000) + this.config.linkTtlDays * 86_400,
+    });
+    return `${this.config.webUrl}/api/public/loyalty-wallet/${platform}/${token}`;
+  }
+
+  async forCustomer(
+    osCustomerId: string,
+    now: Date = new Date(),
+  ): Promise<WalletLinks | null> {
+    if (!this.ready) return null;
+    const customer = await this.repository.customer(osCustomerId);
+    if (!customer?.customerNumber) return null;
+    const links: WalletLinks = {
+      apple:
+        this.config.apple && isLatin1(customer.customerNumber)
+          ? this.link("apple", customer.id, now)
+          : null,
+      google: this.config.google ? this.link("google", customer.id, now) : null,
+    };
+    return links.apple || links.google ? links : null;
+  }
+
+  /** A link tartalma és a vevő, vagy null (hamis, lejárt, más platform, megszűnt vevő): a hívó mindegyikre ugyanazt a 404-et adja. */
+  private async resolve(
+    token: string,
+    platform: WalletPlatform,
+    now: Date,
+  ): Promise<WalletCustomerRow | null> {
+    if (!this.ready) return null;
+    const claims = verifyWalletLink(this.config.linkSecret, token, now);
+    if (!claims || claims.platform !== platform) return null;
+    return this.repository.customer(claims.customerId);
+  }
+
+  async applePass(
+    token: string,
+    now: Date = new Date(),
+  ): Promise<{ bytes: Buffer; fileName: string } | null> {
+    const config = this.config.apple;
+    if (!config) return null;
+    const customer = await this.resolve(token, "apple", now);
+    if (!customer || !isLatin1(customer.customerNumber)) return null;
+    const bytes = await buildPkpass(config, customer, now);
+    return { bytes, fileName: "acropora-torzskartya.pkpass" };
+  }
+
+  /** A Google mentés-link, amire a végpont átirányít, vagy null. */
+  async googleUrl(
+    token: string,
+    now: Date = new Date(),
+  ): Promise<string | null> {
+    const config = this.config.google;
+    if (!config) return null;
+    const customer = await this.resolve(token, "google", now);
+    if (!customer) return null;
+    return googleSaveUrl(config, customer, {
+      origin: this.config.webUrl,
+      logoUrl: `${this.config.webUrl}/api/public/loyalty-wallet/logo.png`,
+      now,
+    });
+  }
+
+  /** A logó png-je: a Google a programLogo-t nyilvános címről tölti le. Kapcsoló nélkül nincs. */
+  async logo(): Promise<Buffer | null> {
+    return this.ready && this.config.google ? passLogoPng() : null;
+  }
+}

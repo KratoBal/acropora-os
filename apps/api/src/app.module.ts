@@ -67,6 +67,7 @@ import { AttendanceModule } from "./attendance/attendance.module.js";
 import { UnitsModule } from "./units/units.module.js";
 import { UnasOrderSyncModule } from "./orders/unas-order-sync/unas-order-sync.module.js";
 import { CarrierShipmentModule } from "./orders/carrier-shipment/carrier-shipment.module.js";
+import { LoyaltyWalletModule } from "./loyalty-wallet/loyalty-wallet.module.js";
 import { PosModule } from "./pos/pos.module.js";
 import { ProductModule } from "./products/product.module.js";
 import { PurchasingModule } from "./purchasing/purchasing.module.js";
@@ -131,6 +132,7 @@ import { OperationsLogModule } from "./operations-log/operations-log.module.js";
     UnasImportModule,
     InventoryModule,
     PosModule,
+    LoyaltyWalletModule,
     UnasOrderSyncModule,
     CarrierShipmentModule,
     CustomersModule,
