@@ -394,13 +394,15 @@ describe("Árajánlatok lista (567:2)", () => {
     api.list.mockResolvedValue({
       ...LIST,
       items: [
-        { ...LIST.items[0]! },
+        { ...LIST.items[0]!, updatedAt: "2026-11-02T09:00:00Z" },
         {
           ...LIST.items[0]!,
           id: "q-late",
           quoteNumber: "AJ-2026-0099",
           // 22:30 UTC = 00:30 on the 8th in Budapest (summer time)
           createdAt: "2026-10-07T22:30:00Z",
+          // a módosítás napja külön, hogy a két oszlop értéke ne ütközzön
+          updatedAt: "2026-11-02T09:00:00Z",
         },
       ],
     });
@@ -410,6 +412,11 @@ describe("Árajánlatok lista (567:2)", () => {
     expect(within(early).getByText("2026. 10. 07.")).toBeTruthy();
     expect(within(late).getByText("2026. 10. 08.")).toBeTruthy();
     expect(screen.getByRole("columnheader", { name: /Készítve/ })).toBeTruthy();
+    // az utolsó módosítás napja is látszik, külön oszlopban (Luca 2026-12-02, 672b8462)
+    expect(
+      screen.getByRole("columnheader", { name: /Módosítva/ }),
+    ).toBeTruthy();
+    expect(within(early).getByText("2026. 11. 02.")).toBeTruthy();
   });
 
   it("a készítés napja és a rendezés az URL-ből a lekérésbe megy", async () => {
@@ -948,7 +955,6 @@ describe("Tervezet törlése és másolat (5937bdf2)", () => {
     await waitFor(() =>
       expect(navigation.push).toHaveBeenCalledWith("/ajanlatok/q9"),
     );
-    expect(screen.queryByRole("button", { name: "Törlés" })).toBeNull();
   });
 });
 
@@ -3506,5 +3512,148 @@ describe("Ajánlat adatlap: az azonosító váltása tiszta lapot ad", () => {
     await waitFor(() =>
       expect(api.publish).toHaveBeenCalledWith("token-1", "q-copy", "v-copy"),
     );
+  });
+});
+
+describe("Luca 672b8462: visszavont törlése, a másolat forrása, a módosítás napja, az Események", () => {
+  const publishedV1 = () =>
+    version({
+      id: "v1",
+      versionNumber: 1,
+      status: "PUBLISHED",
+      publishedAt: "2026-11-20T13:32:00Z",
+    });
+  const events = (...kinds: string[]) =>
+    kinds.map((kind, index) => ({
+      id: `e${index}`,
+      versionId: "v1",
+      kind,
+      actorUserId: null,
+      actorName: index === 0 ? "Balázs" : null,
+      createdAt: `2026-11-2${index}T13:3${index}:00Z`,
+      payload: null,
+    })) as QuoteDetailDto["events"];
+
+  it("a visszavont ajánlat, ami sosem ment ki, törölhető: ott áll a Törlés kártya, és a szerver törlését hívja", async () => {
+    api.deleteDraft.mockResolvedValue(undefined);
+    api.detail.mockResolvedValue(
+      quote([publishedV1()], {
+        status: "CANCELLED",
+        events: events("CREATED", "PUBLISHED", "CANCELLED"),
+      }),
+    );
+    render(<QuoteDetailPage quoteId="q1" />);
+    const open = await screen.findByRole("button", { name: "Törlés" });
+    expect(screen.queryByTestId("quote-delete-blocked")).toBeNull();
+    fireEvent.click(open);
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Törlés" }));
+    await waitFor(() =>
+      expect(api.deleteDraft).toHaveBeenCalledWith("token-1", "q1"),
+    );
+  });
+
+  it("a visszavont ajánlat, ami kiment, marad: a lap megmondja, miért nem törölhető", async () => {
+    api.detail.mockResolvedValue(
+      quote([publishedV1()], {
+        status: "CANCELLED",
+        events: events("CREATED", "PUBLISHED", "SENT", "CANCELLED"),
+      }),
+    );
+    render(<QuoteDetailPage quoteId="q1" />);
+    const note = await screen.findByTestId("quote-delete-blocked");
+    expect(note).toHaveTextContent("nem törölhető");
+    expect(screen.queryByRole("button", { name: "Törlés" })).toBeNull();
+  });
+
+  it("az Események blokk a legújabbat írja elöl, névvel és idővel, és a másolatnál megmondja a forrást; esemény nélkül nincs blokk", async () => {
+    const list = events("CREATED", "PUBLISHED", "CANCELLED");
+    list[0] = {
+      ...list[0]!,
+      payload: { copiedFromQuoteNumber: "AJ-2026-0018", outcome: "COPY" },
+    };
+    api.detail.mockResolvedValue(
+      quote([publishedV1()], { status: "CANCELLED", events: list }),
+    );
+    const first = render(<QuoteDetailPage quoteId="q1" />);
+    const block = await screen.findByTestId("quote-events");
+    const rows = within(block).getAllByRole("listitem");
+    expect(rows.map((row) => row.textContent)).toEqual([
+      expect.stringMatching(/^Visszavonva/),
+      expect.stringMatching(/^Publikálva \(v1\)/),
+      expect.stringMatching(/^Létrehozva másolatként: AJ-2026-0018.*· Balázs$/),
+    ]);
+    first.unmount();
+
+    api.detail.mockResolvedValue(quote([publishedV1()], { events: [] }));
+    render(<QuoteDetailPage quoteId="q1" />);
+    await screen.findAllByText(/AJ-2026-0042/);
+    expect(screen.queryByTestId("quote-events")).toBeNull();
+  });
+
+  it("a lap fejlécében ott a készítés és az utolsó módosítás napja, és a másolat forrása kattintható, ha a forrás még megvan", async () => {
+    api.detail.mockResolvedValue(
+      quote([publishedV1()], {
+        createdAt: "2026-12-02T17:30:00Z",
+        updatedAt: "2026-12-03T08:10:00Z",
+        copiedFrom: { quoteNumber: "AJ-2026-0018", quoteId: "q18" },
+      }),
+    );
+    const first = render(<QuoteDetailPage quoteId="q1" />);
+    const dates = await screen.findByTestId("quote-dates");
+    expect(dates).toHaveTextContent(
+      "Készítve 2026. 12. 02. · Utoljára módosítva 2026. 12. 03.",
+    );
+    const source = screen.getByTestId("quote-copied-from");
+    expect(within(source).getByRole("link")).toHaveAttribute(
+      "href",
+      "/ajanlatok/q18",
+    );
+    first.unmount();
+
+    // a forrást közben törölték: a szám megmarad, a link nem
+    api.detail.mockResolvedValue(
+      quote([publishedV1()], {
+        copiedFrom: { quoteNumber: "AJ-2026-0018", quoteId: null },
+      }),
+    );
+    render(<QuoteDetailPage quoteId="q1" />);
+    const gone = await screen.findByTestId("quote-copied-from");
+    expect(gone).toHaveTextContent("Másolat ebből: AJ-2026-0018");
+    expect(within(gone).queryByRole("link")).toBeNull();
+  });
+
+  it("egy nem másolat ajánlaton nincs forrás-sor", async () => {
+    api.detail.mockResolvedValue(quote([publishedV1()], { copiedFrom: null }));
+    render(<QuoteDetailPage quoteId="q1" />);
+    await screen.findByTestId("quote-dates");
+    expect(screen.queryByTestId("quote-copied-from")).toBeNull();
+  });
+
+  it("a listán a másolat alatt ott a forrás (kattintható, és nem a sort nyitja), egy nem másolatnál nincs", async () => {
+    api.list.mockResolvedValue({
+      ...LIST,
+      items: [
+        {
+          ...LIST.items[0]!,
+          copiedFrom: { quoteNumber: "AJ-2026-0018", quoteId: "q18" },
+        },
+        {
+          ...LIST.items[0]!,
+          id: "q2",
+          quoteNumber: "AJ-2026-0043",
+          copiedFrom: null,
+        },
+      ],
+    });
+    render(<QuoteListPage />);
+    const row = (await screen.findByText("AJ-2026-0042")).closest("tr")!;
+    const source = within(row).getByTestId("quote-list-copied-from");
+    const link = within(source).getByRole("link", { name: "AJ-2026-0018" });
+    expect(link).toHaveAttribute("href", "/ajanlatok/q18");
+    fireEvent.click(link);
+    expect(navigation.push).not.toHaveBeenCalledWith("/ajanlatok/q1");
+    const other = screen.getByText("AJ-2026-0043").closest("tr")!;
+    expect(within(other).queryByTestId("quote-list-copied-from")).toBeNull();
   });
 });

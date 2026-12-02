@@ -43,6 +43,8 @@ const SECRET_SHAPE =
 const INTERNAL_PREFIXES = [
   "ACROPORA_",
   "APNS_",
+  // the loyalty card's Apple Wallet signing setup (card e295215d, 5th slice): a certificate, its key and the file paths of both
+  "APPLE_WALLET_",
   "CAPASULI_",
   "DOCUMENT_STORE_",
   "FCM_",
@@ -53,6 +55,8 @@ const INTERNAL_PREFIXES = [
   "INVOICE_COLLECTION_",
   "JATEK_SMTP_",
   "JEV_",
+  // the loyalty card's Wallet switch, link secret and link lifetime (card e295215d, 5th slice); the Google part is under GOOGLE_
+  "LOYALTY_WALLET",
   "MEDUSA_",
   "NAV_",
   "OTP_",

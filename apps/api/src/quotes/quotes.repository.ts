@@ -97,7 +97,10 @@ export const QUOTE_DETAIL_INCLUDE = {
       },
     },
   },
-  events: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
+  events: {
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    include: { actor: { select: { displayName: true } } },
+  },
   mailDeliveries: {
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     include: {
@@ -129,6 +132,43 @@ export class QuotesRepository {
       where: { id },
       include: QUOTE_DETAIL_INCLUDE,
     });
+  }
+  /**
+   * A MÁSOLATOK FORRÁSA (Luca, 672b8462): a megadott ajánlatok közül azokéi, amelyek másolatként jöttek létre. A forrás SZÁMA a létrehozás
+   * eseményének adatából jön (a másolás oda írja), tehát a forrás törlése után is megvan; az azonosító a szám alapján oldódik fel, és
+   * `null`, ha a forrás már nincs.
+   */
+  async copySources(
+    quoteIds: string[],
+  ): Promise<Map<string, { quoteNumber: string; quoteId: string | null }>> {
+    const result = new Map<
+      string,
+      { quoteNumber: string; quoteId: string | null }
+    >();
+    if (!quoteIds.length) return result;
+    const events = await prisma.quoteEvent.findMany({
+      where: { quoteId: { in: quoteIds }, kind: "CREATED" },
+      select: { quoteId: true, payload: true },
+    });
+    const numbers = new Map<string, string>();
+    for (const event of events) {
+      const payload = event.payload as Record<string, unknown> | null;
+      const number = payload?.copiedFromQuoteNumber;
+      if (typeof number === "string" && number)
+        numbers.set(event.quoteId, number);
+    }
+    if (!numbers.size) return result;
+    const sources = await prisma.quote.findMany({
+      where: { quoteNumber: { in: [...new Set(numbers.values())] } },
+      select: { id: true, quoteNumber: true },
+    });
+    const idByNumber = new Map(sources.map((s) => [s.quoteNumber, s.id]));
+    for (const [quoteId, quoteNumber] of numbers)
+      result.set(quoteId, {
+        quoteNumber,
+        quoteId: idByNumber.get(quoteNumber) ?? null,
+      });
+    return result;
   }
   /**
    * A VISSZAVONT AJÁNLAT HELYETTESÍTŐI: az ajánlatok, amik a megadott verziók másolataként jöttek létre (`copyAsNew` a forrás verziót
