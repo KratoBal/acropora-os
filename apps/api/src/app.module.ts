@@ -33,6 +33,7 @@ import { SeoLandingModule } from "./seo-landing/seo-landing.module.js";
 import { AuthGuard } from "./auth/guards/auth.guard.js";
 import { PermissionGuard } from "./auth/guards/permission.guard.js";
 import { CustomersModule } from "./customers/customers.module.js";
+import { LoyaltyCardModule } from "./loyalty-card/loyalty-card.module.js";
 import { UnasCustomerSyncModule } from "./customers/unas-customer-sync/unas-customer-sync.module.js";
 import { WebshopOrdersModule } from "./orders/webshop-orders/webshop-orders.module.js";
 import { HealthModule } from "./health/health.module.js";
@@ -134,6 +135,7 @@ import { OperationsLogModule } from "./operations-log/operations-log.module.js";
     UnasOrderSyncModule,
     CarrierShipmentModule,
     CustomersModule,
+    LoyaltyCardModule,
     UnasCustomerSyncModule,
     WebshopOrdersModule,
     AiUserContextModule,

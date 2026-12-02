@@ -750,6 +750,16 @@ export interface MedusaLoyalty {
  * `POST /admin/loyalty/adjustments`: 201 az új sor, 200 az ugyanazon `reference` újraküldése (a már tárolt sor). A 404
  * (nincs ilyen vevő) és a 409 (`reference_conflict`, `overdraw`) hibaként érkezik, nem ebben az alakban.
  */
+/**
+ * A webshop vevője, amennyit a törzskártya összekötése használ (`GET`/`POST /admin/customers`, a Medusa saját végpontjai). A
+ * `has_account` hamis: a vevőnek nincs webshop-fiókja (vendég, vagy az OS hozta létre a kártyához); igaz: regisztrált.
+ */
+export interface MedusaCustomerRef {
+  id: string;
+  email: string;
+  has_account: boolean;
+}
+
 export interface MedusaLoyaltyAdjustment {
   balance: number;
   entry: MedusaLoyaltyEntry;
@@ -1296,6 +1306,22 @@ export interface MedusaAdminClient {
   ): Promise<MedusaOrderPointChange>;
   /** A vevő hűségpont-egyenlege és legújabb sorai (commerce #808). */
   customerLoyalty(customerId: string, limit?: number): Promise<MedusaLoyalty>;
+  /**
+   * A webshop vevői ezekkel az e-mail-címekkel (a vendég és a regisztrált is). A Medusa `email` szűrője pontos egyezés, ezért a
+   * hívó adja meg a cím alakjait (például az eredetit és a kisbetűset).
+   */
+  findCustomersByEmail(emails: readonly string[]): Promise<MedusaCustomerRef[]>;
+  /**
+   * Fiók és jelszó nélküli webshop-vevő (`has_account` hamis) a törzskártyához (acrobot 64894): a pont az ő főkönyvére kerül.
+   * Ha később ugyanezzel a címmel regisztrál, a Medusa ÚJ vevőt hoz létre (commerce `credit-order-accrual.ts`), tehát az egyenleg
+   * átvezetése külön lépés.
+   */
+  createCustomer(input: {
+    email: string;
+    first_name?: string | null;
+    last_name?: string | null;
+    metadata?: Record<string, unknown>;
+  }): Promise<MedusaCustomerRef>;
   /**
    * Kézi jóírás (pozitív) vagy levonás (negatív). A `reference` az újraküldés kulcsa: ugyanaz a mozgás egyszer
    * tárolódik. `created`: az új sor (201) kontra a már tárolt (200).
@@ -2626,6 +2652,33 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
       `/admin/order-split/${encodeURIComponent(orderId)}`,
       { method: "POST", body: JSON.stringify(input) },
     );
+  }
+
+  async findCustomersByEmail(
+    emails: readonly string[],
+  ): Promise<MedusaCustomerRef[]> {
+    const params = new URLSearchParams({
+      fields: "id,email,has_account",
+      limit: "20",
+    });
+    for (const email of emails) params.append("email", email);
+    const body = await this.request<{ customers?: MedusaCustomerRef[] }>(
+      `/admin/customers?${params.toString()}`,
+    );
+    return body.customers ?? [];
+  }
+
+  async createCustomer(input: {
+    email: string;
+    first_name?: string | null;
+    last_name?: string | null;
+    metadata?: Record<string, unknown>;
+  }): Promise<MedusaCustomerRef> {
+    const body = await this.request<{ customer: MedusaCustomerRef }>(
+      `/admin/customers`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+    return body.customer;
   }
 
   async customerLoyalty(
