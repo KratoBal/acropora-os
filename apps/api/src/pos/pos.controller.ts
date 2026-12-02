@@ -1,14 +1,24 @@
-import { Body, Controller, Get, Param, Post, Query } from "@nestjs/common";
+import {
+  Body,
+  Controller,
+  Get,
+  NotFoundException,
+  Param,
+  Post,
+  Query,
+} from "@nestjs/common";
 import { PERMISSIONS, type AuthenticatedUser } from "@acropora/types";
 
 import { CurrentUser } from "../auth/decorators/current-user.decorator.js";
 import { RequirePermissions } from "../auth/decorators/require-permissions.decorator.js";
 import { CreatePosInternalUseDto } from "./dto/create-pos-internal-use.dto.js";
 import { CreatePosSaleDto } from "./dto/create-pos-sale.dto.js";
+import { PosCustomerLookupQueryDto } from "./dto/pos-customer-lookup-query.dto.js";
 import { PosPaymentSummaryQueryDto } from "./dto/pos-payment-summary-query.dto.js";
 import { PosProductSearchQueryDto } from "./dto/pos-product-search-query.dto.js";
 import { PosSaleListQueryDto } from "./dto/pos-sale-list-query.dto.js";
 import { PosInternalUseService } from "./pos-internal-use.service.js";
+import { PosLoyaltyService } from "./pos-loyalty.service.js";
 import { PosProductSearchService } from "./pos-product-search.service.js";
 import { PosSaleService } from "./pos-sale.service.js";
 
@@ -18,7 +28,20 @@ export class PosController {
     private readonly search: PosProductSearchService,
     private readonly sales: PosSaleService,
     private readonly internalUses: PosInternalUseService,
+    private readonly loyalty: PosLoyaltyService,
   ) {}
+
+  /*
+    A VEVŐ-MEZŐ (e295215d, 3. szelet): vevőszám szerint, a QR is ezt hordozza (a szkenner billentyűzetként írja). Az egyenleg a
+    webshop főkönyvéből jön, ha a vevőnek már van kötése és a webshop elérhető, különben nincs egyenleg-mező érték.
+  */
+  @Get("customers/lookup")
+  @RequirePermissions(PERMISSIONS.ORDERS_VIEW)
+  async lookupCustomer(@Query() query: PosCustomerLookupQueryDto) {
+    const found = await this.loyalty.lookup(query.number);
+    if (!found) throw new NotFoundException("Nincs ilyen vevőszám.");
+    return found;
+  }
 
   @Get("products")
   @RequirePermissions(PERMISSIONS.ORDERS_VIEW)

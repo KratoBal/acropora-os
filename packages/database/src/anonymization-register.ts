@@ -1568,6 +1568,14 @@ export const ANONYMIZATION_REGISTER: Readonly<
     reviewReason: "business",
     mainDocumentId: "identifier",
   },
+  // a bolti eladás hűségpont-jóváírása: azonosítók és a webshop főkönyvi sorának azonosítója, egy ok-kód, egy rövid hibaszöveg (személyes adat nélkül)
+  PosLoyaltyAccrual: {
+    customerId: "identifier",
+    reason: "business",
+    medusaCustomerId: "identifier",
+    entryId: "identifier",
+    lastError: "business",
+  },
   // az ismert szállító szabálya: cégadat (adószám, név), egy tartomány, számok; vevő és magánszemély nincs benne
   IncomingSupplierRule: {
     kind: "business",

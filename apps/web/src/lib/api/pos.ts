@@ -1,6 +1,7 @@
 import type {
   CreatePosInternalUseInput,
   CreatePosSaleInput,
+  PosCustomerLookup,
   PosInternalUseListResponse,
   PosInternalUseResult,
   PosInternalUseSummaryResponse,
@@ -35,6 +36,14 @@ export const posApi = {
     if (q) params.set("q", q);
     return apiRequest<PosProductSearchResult[]>(
       `/pos/products?${params.toString()}`,
+      token,
+    );
+  },
+  /** A vevő-mező: vevőszám szerint (a QR is ezt hordozza); 404, ha nincs ilyen. */
+  lookupCustomer(token: string, number: string) {
+    const params = new URLSearchParams({ number });
+    return apiRequest<PosCustomerLookup>(
+      `/pos/customers/lookup?${params.toString()}`,
       token,
     );
   },

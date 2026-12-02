@@ -1,7 +1,9 @@
 import {
   BadRequestException,
   Injectable,
+  Logger,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import { Prisma } from "@acropora/database";
 import {
@@ -15,6 +17,10 @@ import {
 } from "@acropora/types";
 
 import { withUniqueCode } from "../common/unique-code.util.js";
+import {
+  POS_LOYALTY_ACCRUAL_TIMEOUT_MS,
+  PosLoyaltyService,
+} from "./pos-loyalty.service.js";
 import type { PosPaymentSummaryQueryDto } from "./dto/pos-payment-summary-query.dto.js";
 import { budapestDay, daysBetween } from "./pos-payment-summary.js";
 import type { PosSaleListQueryDto } from "./dto/pos-sale-list-query.dto.js";
@@ -34,7 +40,61 @@ export class PosSaleService {
   // unas-stock-sync-outbox.service.ts. This means checkout can no longer
   // fail or block because UNAS is slow or unreachable - a UNAS outage never
   // fails an already safely-booked local sale.
-  constructor(private readonly sales: PosSaleRepository) {}
+  private readonly logger = new Logger(PosSaleService.name);
+
+  /**
+   * A JÓVÁÍRÁS HÍVÁSÁNAK IDŐKORLÁTJA (barracuda, #3152): a jóváírás az eladás válasza ELŐTT fut, ezért egy lassú vagy lógó webshop a pénztár
+   * válaszát is késleltetné. Ennyi idő után az eladás válasza PENDING-et mond, és megy tovább: a sor megvan, az ütemező pótolja (a főkönyvi
+   * hivatkozás egyedi, tehát a még futó első kísérlet és a későbbi újrapróba együtt sem ír kétszer).
+   */
+  private loyaltyTimeoutMs = POS_LOYALTY_ACCRUAL_TIMEOUT_MS;
+
+  /**
+   * A hűségpont (e295215d, 3. szelet) az eladás UTÁN jön, és nem kötelező függőség: a meglévő tesztek, amik csak a tárat adják át,
+   * változatlanok. Hiba a pontból soha nem visz el eladást (lásd `accrueLoyalty`).
+   */
+  constructor(
+    private readonly sales: PosSaleRepository,
+    @Optional() private readonly loyalty?: PosLoyaltyService,
+  ) {}
+
+  /** A vevőhöz rögzített eladás pontja; egy váratlan hiba naplóba megy, az eladás attól kész. */
+  private async accrueLoyalty(
+    detail: PosSaleDetail,
+    customerId: string | null | undefined,
+  ): Promise<PosSaleResult["loyalty"]> {
+    if (!customerId || !this.loyalty) return undefined;
+    try {
+      const attempt = this.loyalty.accrueForSale({
+        id: detail.id,
+        orderNumber: detail.orderNumber,
+        customerId,
+        totalGross: detail.totalGross,
+      });
+      // a versenyben vesztes kísérlet hibája sem lehet kezeletlen
+      attempt.catch(() => undefined);
+      let timer: NodeJS.Timeout | undefined;
+      const slow = new Promise<"slow">((resolve) => {
+        timer = setTimeout(() => resolve("slow"), this.loyaltyTimeoutMs);
+        timer.unref();
+      });
+      try {
+        const winner = await Promise.race([attempt, slow]);
+        if (winner !== "slow") return winner;
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+      this.logger.warn(
+        `POS hűségpont: a webshop lassú (${detail.orderNumber}), a jóváírás később megy át`,
+      );
+      return { state: "PENDING", points: 0, reason: null };
+    } catch (error) {
+      this.logger.warn(
+        `POS hűségpont: a jóváírás sora nem készült el (${detail.orderNumber}): ${error instanceof Error ? error.name : "hiba"}`,
+      );
+      return undefined;
+    }
+  }
 
   list(query: PosSaleListQueryDto): Promise<PosSaleListResponse> {
     return this.sales.list(query);
@@ -323,11 +383,13 @@ export class PosSaleService {
     // egy valódi könyvelési hiba a teljes tranzakciót visszagörgeti és
     // kivételt dob, nem egy soronkénti szinkron UNAS-hiba eredménye - lásd
     // docs/INVENTORY-CONSISTENCY.md.
+    const loyalty = await this.accrueLoyalty(detail, input.customerId);
     return {
       detail,
       stockWarnings,
       successCount: preparedLines.length,
       failedCount: 0,
+      ...(loyalty ? { loyalty } : {}),
     };
   }
 }

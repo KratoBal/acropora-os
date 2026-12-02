@@ -17,8 +17,10 @@ import {
   POS_MANUAL_LINE_SKU,
   POS_MANUAL_VAT_RATES,
   type PosInternalUseListItem,
+  type PosCustomerLookup,
   type PosInternalUseResult,
   type PosPaymentMethod,
+  type PosSaleLoyalty,
   type PosProductSearchResult,
   type PosSaleListItem,
   type PosSaleResult,
@@ -168,6 +170,31 @@ const INTERNAL_USE_OPTION: { label: string; value: CheckoutChoice } = {
   value: "INTERNAL_USE",
 };
 
+/**
+ * A VEVŐ HŰSÉGPONTJA az eladás után (e295215d, 3. szelet): mit mond a kassza az eladónak. A jóváírás sosem akasztja meg az eladást, ezért ez
+ * tájékoztatás; ha a pont NEM írható jóvá, az eladó előtt kimondja az okot (a vevő ott áll).
+ */
+export function loyaltySentence(loyalty: PosSaleLoyalty): string {
+  if (loyalty.state === "ACCRUED")
+    return `Hűségpont jóváírva: ${loyalty.points} pont.`;
+  if (loyalty.state === "PENDING")
+    return "A hűségpont jóváírása később megy át (a webshop most nem érhető el); az eladás kész.";
+  switch (loyalty.reason) {
+    case "NO_EMAIL":
+      return `Hűségpont nem írható jóvá: a vevőnek nincs e-mail-címe (${loyalty.points} pont járna). Add meg az e-mail-címét a vevő adatlapján.`;
+    case "ACCRUAL_OFF":
+      return "Hűségpont nem jár: a pontgyűjtés a webshopban nincs bekapcsolva.";
+    case "BELOW_ONE_POINT":
+      return "Hűségpont nem jár: az összeg nem éri el az egy pontot.";
+    case "LINK_CONFLICT":
+      return "Hűségpont nem írható jóvá: a vevő webshop-fiókja ütközik egy másik vevőével.";
+    case "NO_MEDUSA_CUSTOMER":
+      return "Hűségpont nem írható jóvá: a webshop nem ismeri a vevőt.";
+    default:
+      return "Hűségpont nem írható jóvá: a többszöri próba sem sikerült.";
+  }
+}
+
 function localDayRange(now = new Date()): {
   createdFrom: string;
   createdTo: string;
@@ -257,6 +284,11 @@ export function PilotPosTerminalPage() {
   const [cart, setCart] = useState<CartLine[]>([]);
   const [paymentMethod, setPaymentMethod] = useState<CheckoutChoice>("CASH");
   const [discountPercent, setDiscountPercent] = useState(0);
+  // A VEVŐ-MEZŐ (e295215d, 3. szelet): vevőszám beírva vagy a QR beolvasva (a szkenner billentyűzetként ír, Enterrel zár)
+  const [customerNumber, setCustomerNumber] = useState("");
+  const [customer, setCustomer] = useState<PosCustomerLookup | null>(null);
+  const [customerError, setCustomerError] = useState<string | null>(null);
+  const [lookingUpCustomer, setLookingUpCustomer] = useState(false);
   const [checkingOut, setCheckingOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<PosSaleResult | null>(null);
@@ -506,6 +538,28 @@ export function PilotPosTerminalPage() {
   const stockWarnings = useMemo(() => getCartStockWarnings(cart), [cart]);
   const missingVat = cart.filter((line) => line.vatRate === null);
 
+  const lookupCustomer = () => {
+    const number = customerNumber.trim();
+    if (!number || lookingUpCustomer) return;
+    setLookingUpCustomer(true);
+    setCustomerError(null);
+    void posApi
+      .lookupCustomer(token, number)
+      .then((found) => {
+        setCustomer(found);
+        setCustomerNumber("");
+      })
+      .catch((cause: unknown) => {
+        setCustomer(null);
+        setCustomerError(
+          cause instanceof Error && cause.message
+            ? cause.message
+            : "A vevő keresése nem sikerült.",
+        );
+      })
+      .finally(() => setLookingUpCustomer(false));
+  };
+
   const checkout = () => {
     // Mirrors the button's own `canManage ? ... : null` rendering guard -
     // reasserted here so this can't silently no-op or (worse) proceed if
@@ -522,6 +576,7 @@ export function PilotPosTerminalPage() {
       .createSale(token, {
         paymentMethod,
         discountPercent,
+        ...(customer ? { customerId: customer.id } : {}),
         lines: cart.map((line) =>
           line.manual
             ? {
@@ -545,6 +600,9 @@ export function PilotPosTerminalPage() {
         setLastAdded(null);
         setCart([]);
         setDiscountPercent(0);
+        setCustomer(null);
+        setCustomerNumber("");
+        setCustomerError(null);
         setSearchTerm("");
         setSearchResults([]);
         loadRecentSales();
@@ -704,7 +762,7 @@ export function PilotPosTerminalPage() {
             description={
               lastResult.stockWarnings.length > 0
                 ? `Figyelem, negatívba fordult a nyilvántartott készlet: ${lastResult.stockWarnings.map((warning) => `${warning.productName} (${warning.resultingQty})`).join(", ")}. Ez nem akadályozta meg az eladás rögzítését.`
-                : "A készlet helyileg lekönyvelve. A UNAS-szinkron a háttérben, ettől függetlenül fut."
+                : `A készlet helyileg lekönyvelve. A UNAS-szinkron a háttérben, ettől függetlenül fut.${lastResult.loyalty ? ` ${loyaltySentence(lastResult.loyalty)}` : ""}`
             }
             action={
               <button
@@ -1159,6 +1217,81 @@ export function PilotPosTerminalPage() {
               data-testid="pos-cart-footer"
               className="flex shrink-0 flex-col gap-3 border-t border-pilot-grey-200 bg-white p-4"
             >
+              <div data-testid="pos-customer" className="flex flex-col gap-2">
+                <p className="text-[13px] font-medium text-pilot-grey-500">
+                  Vevő (hűségpont)
+                </p>
+                {customer ? (
+                  <div
+                    data-testid="pos-customer-chosen"
+                    className="flex items-start justify-between gap-2 rounded-lg bg-pilot-aqua-50 px-3 py-2 text-[13px] text-pilot-grey-900"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold">{customer.name}</p>
+                      <p className="text-pilot-grey-600">
+                        {customer.customerNumber}
+                        {customer.email ? ` · ${customer.email}` : ""}
+                      </p>
+                      {customer.email ? (
+                        <p className="text-pilot-grey-600">
+                          {customer.loyaltyBalance === null
+                            ? "Még nincs pont-egyenlege a webshopban."
+                            : `Egyenleg: ${customer.loyaltyBalance} pont`}
+                        </p>
+                      ) : (
+                        <p className="text-pilot-amber-700">
+                          Nincs e-mail-címe: a pont nem írható jóvá.
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setCustomer(null)}
+                      aria-label="Vevő levétele"
+                      className="shrink-0"
+                    >
+                      <Icon name="x" size={14} />
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={customerNumber}
+                      onChange={(event) =>
+                        setCustomerNumber(event.target.value)
+                      }
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          lookupCustomer();
+                        }
+                      }}
+                      aria-label="Vevőszám vagy QR"
+                      placeholder="Vevőszám, vagy olvasd be a QR-kódot"
+                      autoComplete="off"
+                      className="h-[38px] min-w-0 flex-1 rounded-lg bg-white px-3 py-2 text-[13px] text-pilot-grey-900 ring-1 ring-pilot-grey-200 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={lookupCustomer}
+                      disabled={!customerNumber.trim() || lookingUpCustomer}
+                      className="h-[38px] shrink-0 cursor-pointer rounded-lg bg-pilot-aqua-600 px-3 text-[13px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Keresés
+                    </button>
+                  </div>
+                )}
+                {customerError ? (
+                  <p
+                    role="alert"
+                    data-testid="pos-customer-error"
+                    className="text-[13px] text-pilot-red-700"
+                  >
+                    {customerError}
+                  </p>
+                ) : null}
+              </div>
               <div className="grid grid-cols-[160px_minmax(0,1fr)] items-center gap-3">
                 <NumberInput
                   label="Végösszeg kedvezmény"

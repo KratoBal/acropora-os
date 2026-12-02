@@ -3422,6 +3422,7 @@ model SalesOrder {
   foxpostSettlementLines FoxpostSettlementLine[]
   businessStatusEvents   OrderBusinessStatusEvent[]
   carrierShipments       CarrierShipment[]
+  posLoyaltyAccrual      PosLoyaltyAccrual?
 
   @@index([status, createdAt])
   @@index([businessStatus, createdAt])
@@ -13758,4 +13759,48 @@ model SupplierBankAccountFill {
   enteredByUserId     String?
   enteredAt           DateTime?
   createdAt           DateTime                  @default(now())
+}
+
+enum PosLoyaltyAccrualState {
+  /// A jóváírás még nem ment át (a webshop nem érhető el, vagy a vevő kötése még nincs meg); az ütemező újrapróbálja.
+  PENDING
+  /// A webshop főkönyvében ott a sor (`entryId`).
+  DONE
+  /// Nem jár, vagy nem írható jóvá; a `reason` megmondja miért, és az ütemező nem nyúl hozzá.
+  SKIPPED
+}
+
+/// A BOLTI ELADÁS HŰSÉGPONT-JÓVÁÍRÁSA (e295215d, 3. szelet; Balázs 2026-12-02: a bolti és a webshop pont KÖZÖS egyenleg). Egy sor
+/// minden vevővel rögzített POS eladáshoz. A főkönyv a webshopé (commerce, `loyalty_entry`); az OS itt csak azt tartja, hogy
+/// MIT kellett jóváírni, mennyit és hol tart, hogy egy kiesett webshop-kapcsolat után újra lehessen próbálni anélkül, hogy az
+/// eladás bármit elveszítene. A webshop egyedi `reference` kulcsa (`pos:<eladás azonosító>`) miatt az újraküldés ugyanazt a
+/// sort adja, tehát az újrapróbálás idempotens.
+model PosLoyaltyAccrual {
+  id               String                 @id @default(cuid())
+  salesOrderId     String                 @unique
+  /// Az OS vevő (Customer.id), akinek az eladást írták.
+  customerId       String
+  /// Az alap: az eladás fizetendő bruttója a jóváírás pillanatában (HUF).
+  basisGross       Decimal                @db.Decimal(19, 4)
+  /// A webshop pontgyűjtési százaléka, ahogy a jóváíráskor volt (egész százalék).
+  percent          Int
+  /// A jóváírandó egész pont (lefelé kerekítve, a webshop szabálya).
+  points           Int
+  state            PosLoyaltyAccrualState
+  /// SKIPPED esetén az ok (ACCRUAL_OFF, BELOW_ONE_POINT, NO_EMAIL, LINK_CONFLICT, NO_MEDUSA_CUSTOMER, GAVE_UP).
+  reason           String?
+  attempts         Int                    @default(0)
+  /// A webshop vevője, akinek a főkönyvébe ment.
+  medusaCustomerId String?
+  /// A webshop főkönyvi sorának azonosítója, ha DONE.
+  entryId          String?
+  /// Az utolsó átmeneti hiba rövid szövege (nincs benne személyes adat).
+  lastError        String?
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
+  accruedAt        DateTime?
+
+  salesOrder SalesOrder @relation(fields: [salesOrderId], references: [id], onDelete: Restrict)
+
+  @@index([state, updatedAt])
 }
