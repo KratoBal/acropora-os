@@ -53,8 +53,9 @@ export class PosLoyaltyUnasRepository {
   }
 
   /** Az eltérések, a vezérlőpultnak (a legújabb elöl). */
-  diverged(limit: number): Promise<PosLoyaltyUnasAccrual[]> {
+  diverged(limit: number) {
     return prisma.posLoyaltyUnasAccrual.findMany({
+      include: { salesOrder: { select: { orderNumber: true } } },
       where: { OR: [{ state: "DIVERGED" }, { reverseReason: { not: null } }] },
       orderBy: { updatedAt: "desc" },
       take: limit,

@@ -136,11 +136,7 @@ export interface PosSaleStockWarning {
  * egyenleg más, ember dönt) és `DRY_RUN` (az írás kapcsolója ki van: a kassza azt mondja, mi történt volna).
  */
 export type PosLoyaltyState =
-  | "ACCRUED"
-  | "PENDING"
-  | "SKIPPED"
-  | "DIVERGED"
-  | "DRY_RUN";
+  "ACCRUED" | "PENDING" | "SKIPPED" | "DIVERGED" | "DRY_RUN";
 
 export type PosLoyaltySkipReason =
   | "ACCRUAL_OFF"
@@ -318,4 +314,22 @@ export interface PosInternalUseResult {
   detail: PosInternalUseDetail;
   /** A tételek, ahol a készlet nulla alá ment; csak tájékoztatás, mint az eladásnál. */
   stockWarnings: PosSaleStockWarning[];
+}
+
+/**
+ * A BOLTI PONT A UNAS-EGYENLEGEN, ami emberi döntésre vár (c6607f50): az eltérés (a visszaolvasott egyenleg más) és a meg nem
+ * történt sztornó-visszaírás. `GET /pos/loyalty-unas/issues`, a vezérlőpultnak.
+ */
+export interface PosLoyaltyUnasIssue {
+  salesOrderId: string;
+  orderNumber: string;
+  customerId: string;
+  state: PosLoyaltyState | "DONE";
+  reason: string | null;
+  points: number;
+  balanceBefore: number | null;
+  balanceAfter: number | null;
+  balanceRead: number | null;
+  reverseReason: string | null;
+  updatedAt: string;
 }

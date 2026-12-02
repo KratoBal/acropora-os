@@ -1319,6 +1319,42 @@ describe("PilotPosTerminalPage: a vevő-mező és a hűségpont", () => {
     );
   });
 
+  it("a UNAS-egyenleg útjának mondatai: próbafuttatás, eltérés, és a három UNAS-ok (c6607f50)", () => {
+    expect(
+      loyaltySentence({ state: "DRY_RUN", points: 300, reason: "WRITE_OFF" }),
+    ).toBe(
+      "Próbafuttatás: 300 pont járna a webshop-egyenlegre, írás nem történt.",
+    );
+    expect(
+      loyaltySentence({
+        state: "DIVERGED",
+        points: 300,
+        reason: "READBACK_MISMATCH",
+      }),
+    ).toMatch(/kézi ellenőrzésre vár/);
+    expect(
+      loyaltySentence({
+        state: "SKIPPED",
+        points: 300,
+        reason: "NO_UNAS_ACCOUNT",
+      }),
+    ).toMatch(/nincs webshop-fiók \(300 pont járna\)/);
+    expect(
+      loyaltySentence({
+        state: "SKIPPED",
+        points: 5,
+        reason: "UNAS_AMBIGUOUS",
+      }),
+    ).toMatch(/két webshop-fiók/);
+    expect(
+      loyaltySentence({
+        state: "SKIPPED",
+        points: 5,
+        reason: "BALANCE_UNKNOWN",
+      }),
+    ).toMatch(/nem adta meg a pontegyenleget/);
+  });
+
   it("a hűségpont mondata: jóváírva, később, és minden ok kimondva (a nem jóváírható pontot az eladó látja)", () => {
     expect(
       loyaltySentence({ state: "ACCRUED", points: 300, reason: null }),

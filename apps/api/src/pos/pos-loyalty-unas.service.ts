@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { Prisma, type PosLoyaltyUnasAccrual } from "@acropora/database";
+import type { PosLoyaltyUnasIssue } from "@acropora/types";
 
 import { LOYALTY_CARD_ENV } from "../loyalty-card/loyalty-card.switch.js";
 import {
@@ -120,12 +121,18 @@ export class PosLoyaltyUnasService {
    * Az eladás tételeiből: az alap az akciós termékek nélkül (a UNAS mai szabálya), a kézi tétel (változat nélkül) számít. Kikapcsolva
    * `undefined`. Nem dob.
    */
-  async accrueForSaleLines(sale: {
-    id: string;
-    orderNumber: string;
-    customerId: string;
-    lines: ReadonlyArray<{ variantId: string | null; lineGross: Prisma.Decimal.Value }>;
-  }, now: Date = new Date()): Promise<PosLoyaltyUnasView | undefined> {
+  async accrueForSaleLines(
+    sale: {
+      id: string;
+      orderNumber: string;
+      customerId: string;
+      lines: ReadonlyArray<{
+        variantId: string | null;
+        lineGross: Prisma.Decimal.Value;
+      }>;
+    },
+    now: Date = new Date(),
+  ): Promise<PosLoyaltyUnasView | undefined> {
     if (!this.config.enabled) return undefined;
     const onSale = await this.rows.variantsOnSale(
       sale.lines.flatMap((line) => (line.variantId ? [line.variantId] : [])),
@@ -137,7 +144,12 @@ export class PosLoyaltyUnasService {
         onSale: line.variantId !== null && onSale.has(line.variantId),
       })),
     );
-    return this.accrueForSale({ id: sale.id, orderNumber: sale.orderNumber, customerId: sale.customerId, basisGross });
+    return this.accrueForSale({
+      id: sale.id,
+      orderNumber: sale.orderNumber,
+      customerId: sale.customerId,
+      basisGross,
+    });
   }
 
   /** Egy próba a PENDING sorból: DONE, SKIPPED, DIVERGED, DRY_RUN, vagy marad PENDING (egy átmeneti hiba a sorban). */
@@ -342,6 +354,23 @@ export class PosLoyaltyUnasService {
       return "REVERSED";
     }
     return this.reverseFailed(row.id, "READBACK_MISMATCH");
+  }
+
+  /** Ami emberi döntésre vár (DIVERGED, vagy egy meg nem történt sztornó), a vezérlőpultnak, a legújabb elöl. */
+  async issues(limit = 100): Promise<PosLoyaltyUnasIssue[]> {
+    return (await this.rows.diverged(limit)).map((row) => ({
+      salesOrderId: row.salesOrderId,
+      orderNumber: row.salesOrder.orderNumber,
+      customerId: row.customerId,
+      state: row.state === "DONE" ? "DONE" : row.state,
+      reason: row.reason,
+      points: row.points,
+      balanceBefore: row.balanceBefore,
+      balanceAfter: row.balanceAfter,
+      balanceRead: row.balanceRead,
+      reverseReason: row.reverseReason,
+      updatedAt: row.updatedAt.toISOString(),
+    }));
   }
 
   /**
