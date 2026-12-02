@@ -11,7 +11,7 @@ import { otherDocumentFileName, reminderFileName } from "./invoice-text.js";
  *   1. A listára csak az megy, aminek VAN számlaszáma ÉS (szállítója VAGY összege). Ez a számla olvasható. A SZÁLLÍTÓ: az olvasó `supplierName`-je, VAGY
  *      egy KÜLSŐ feladó (a mérés 2026-12-02: az élő 130 olvasatból egynek sincs `supplierName`-je, tehát csak az olvasóra építve a Kia Charge és a Google Cloud
  *      számla, amiknek csak a számlaszáma olvasható, kiesett volna). A SAJÁT tartományunkról továbbított PDF is számít, ha van számlaszáma (acrobot 64562:
- *      Balázs vagy Luca szándékosan küldte be számlának; az élő 130-ban 13 ilyen állt, valódi számla inkább, mint zaj). Szám nélkül a továbbított is a kupacba megy.
+ *      Balázs vagy Luca szándékosan küldte be számlának; az élő 130-ban 13 ilyen állt, valódi számla inkább, mint zaj). Szám nélkül a továbbított a kupacba megy, KIVÉVE ha a tárgya vagy a fájlneve számlára utal (acrobot 64670, `forwardedAsInvoice`).
  *   2. Ami nem számla (rendelés-visszaigazolás, díjbekérő, jogi/ÁSZF, szerződés vagy ajánlat, fizetési emlékeztető) vagy olvashatatlan, az a „Nem számla” kupacba
  *      kerül, OKKAL: a tartalom megmarad, semmi nem törlődik, egy gombbal visszaállítható.
  *   3. A nyugta, aminek ugyanaz a száma, mint egy másik, nem nyugta dokumentumé, annak a számlának a melléklete (`receiptOwners`), nem külön sor.
@@ -126,11 +126,28 @@ function byName(document: ClassifiableDocument): NotInvoiceReason | null {
   return null;
 }
 
+/** A számlára utaló szó (számla, szamlak, faktura, invoice, Rechnung), a szó elején és végén betűhatárral: a „számlázás” és a „szamlazo” nem ez. */
+const INVOICE_WORD =
+  /(?<!\p{L})(sz[aá]ml[aá][kitm]?|faktur[aá]k?|invoices?|rechnung(?:en)?)(?!\p{L})/iu;
+
+/**
+ * A SAJÁT TARTOMÁNYRÓL TOVÁBBÍTOTT, SZÁMLÁRA UTALÓ PDF (acrobot 64670): ha a feladó az `acropora.hu`, és a tárgy vagy a fájlnév számlát mond („Aquadecor számlák”, „faktura”,
+ * „Re: Hiányzó számlák”), akkor Balázs vagy Luca szándékosan küldte be számlának, olvasható számlaszám nélkül is. A listán marad, a tartalom-jelzések (rendelés, díjbekérő, jogi,
+ * ajánlat) után: azok előbb döntenek.
+ */
+function forwardedAsInvoice(document: ClassifiableDocument): boolean {
+  return (
+    senderDomain(document.sender) === "acroporahu" &&
+    INVOICE_WORD.test(`${words(document.fileName)}\n${words(document.subject)}`)
+  );
+}
+
 export function classifySuggestion(
   document: ClassifiableDocument,
 ): SuggestionClass {
   const reason = byName(document);
   if (reason) return { kind: "NOT_INVOICE", reason };
+  if (forwardedAsInvoice(document)) return { kind: "INVOICE" };
   const { invoiceNumber, gross } = readingOf(document.textReading);
   if (!invoiceNumber || (!gross && !supplierKnown(document)))
     return { kind: "NOT_INVOICE", reason: "UNREADABLE" };
