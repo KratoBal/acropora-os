@@ -548,6 +548,11 @@ export const ANONYMIZATION_REGISTER: Readonly<
     // a further UNAS account of the same company: an identifier, like `ExternalReference.externalId`
     externalId: "identifier",
   },
+  // the loyalty card request (card e295215d): the address the card went to, and the webshop customer it was linked to
+  LoyaltyCardRequest: {
+    email: "email",
+    medusaCustomerId: "identifier",
+  },
   CustomerMergeLog: {
     actorUserId: "identifier",
     reason: "freeText",
@@ -1567,6 +1572,14 @@ export const ANONYMIZATION_REGISTER: Readonly<
     ruleRefusalRuleId: "identifier",
     reviewReason: "business",
     mainDocumentId: "identifier",
+  },
+  // a bolti eladás hűségpont-jóváírása: azonosítók és a webshop főkönyvi sorának azonosítója, egy ok-kód, egy rövid hibaszöveg (személyes adat nélkül)
+  PosLoyaltyAccrual: {
+    customerId: "identifier",
+    reason: "business",
+    medusaCustomerId: "identifier",
+    entryId: "identifier",
+    lastError: "business",
   },
   // az ismert szállító szabálya: cégadat (adószám, név), egy tartomány, számok; vevő és magánszemély nincs benne
   IncomingSupplierRule: {

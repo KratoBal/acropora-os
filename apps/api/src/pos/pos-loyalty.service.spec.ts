@@ -1,0 +1,367 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  BadRequestException,
+  ConflictException,
+  ServiceUnavailableException,
+} from "@nestjs/common";
+import { Prisma, type PosLoyaltyAccrual } from "@acropora/database";
+
+import {
+  POS_LOYALTY_MAX_ATTEMPTS,
+  POS_LOYALTY_RETRY_AFTER_MS,
+  PosLoyaltyService,
+} from "./pos-loyalty.service.js";
+import {
+  PosLoyaltyShopError,
+  type PosLoyaltyLinker,
+  type PosLoyaltyShop,
+} from "./pos-loyalty.ports.js";
+import type { PosLoyaltyRepository } from "./pos-loyalty.repository.js";
+import { PosLoyaltyScheduler } from "./pos-loyalty.scheduler.js";
+
+/** A tár a memóriában: ugyanazt a szerződést tartja, mint a Prisma-alapú (egy sor eladásonként, upsert nem ír felül). */
+function memoryRows() {
+  const rows = new Map<string, PosLoyaltyAccrual>();
+  const customers = new Map<
+    string,
+    {
+      id: string;
+      customerNumber: string;
+      displayName: string;
+      email: string | null;
+    }
+  >();
+  const links = new Map<string, string>();
+  let n = 0;
+  const repo = {
+    ensureRow: async (input: {
+      salesOrderId: string;
+      customerId: string;
+      basisGross: Prisma.Decimal.Value;
+    }) => {
+      const existing = [...rows.values()].find(
+        (r) => r.salesOrderId === input.salesOrderId,
+      );
+      if (existing) return existing;
+      n += 1;
+      const row: PosLoyaltyAccrual = {
+        id: `acc-${n}`,
+        salesOrderId: input.salesOrderId,
+        customerId: input.customerId,
+        basisGross: new Prisma.Decimal(input.basisGross),
+        percent: 0,
+        points: 0,
+        state: "PENDING",
+        reason: null,
+        attempts: 0,
+        medusaCustomerId: null,
+        entryId: null,
+        lastError: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        accruedAt: null,
+      };
+      rows.set(row.id, row);
+      return row;
+    },
+    find: async (id: string) => rows.get(id) ?? null,
+    update: async (id: string, data: Record<string, unknown>) => {
+      const next = {
+        ...rows.get(id)!,
+        ...data,
+        updatedAt: new Date(),
+      } as PosLoyaltyAccrual;
+      rows.set(id, next);
+      return next;
+    },
+    pending: async (before: Date, limit: number) =>
+      [...rows.values()]
+        .filter((r) => r.state === "PENDING" && r.updatedAt <= before)
+        .slice(0, limit),
+    customerByNumber: async (number: string) =>
+      [...customers.values()].find(
+        (c) => c.customerNumber.toLowerCase() === number.toLowerCase(),
+      ) ?? null,
+    medusaLink: async (customerId: string) => links.get(customerId) ?? null,
+  } as unknown as PosLoyaltyRepository;
+  return { repo, rows, customers, links };
+}
+
+type ShopCall = {
+  customerId: string;
+  points: number;
+  reason: string;
+  reference: string;
+};
+
+function build(options: {
+  settings?: Awaited<ReturnType<PosLoyaltyShop["settings"]>> | Error;
+  link?: () => Promise<{ medusaCustomerId: string; source: string }>;
+  adjust?: (
+    call: ShopCall,
+  ) => Promise<{ entryId: string; balance: number; created: boolean }>;
+  balance?: () => Promise<number>;
+}) {
+  const memory = memoryRows();
+  const calls: ShopCall[] = [];
+  const shop: PosLoyaltyShop = {
+    settings: async () => {
+      const s = options.settings ?? {
+        accrualEnabled: true,
+        percent: 3,
+        pointValueHuf: 1,
+      };
+      if (s instanceof Error) throw s;
+      return s;
+    },
+    adjust: async (call) => {
+      calls.push(call);
+      return options.adjust
+        ? options.adjust(call)
+        : { entryId: "entry-1", balance: call.points, created: true };
+    },
+    balance: options.balance ?? (async () => 120),
+  };
+  const linker: PosLoyaltyLinker = {
+    medusaCustomerFor:
+      options.link ??
+      (async () => ({ medusaCustomerId: "cus_1", source: "linked" })),
+  };
+  const service = new PosLoyaltyService(memory.repo, shop, linker);
+  return { service, calls, ...memory };
+}
+
+const sale = {
+  id: "sale-1",
+  orderNumber: "POS-0001",
+  customerId: "os-cus-1",
+  totalGross: "10000",
+};
+
+describe("PosLoyaltyService.accrueForSale (e295215d, 3rd slice)", () => {
+  it("credits 3 percent of the gross to the webshop's ledger once, with the sale as the reference, and records it", async () => {
+    const { service, calls, rows } = build({});
+    const result = await service.accrueForSale(sale);
+    assert.deepEqual(result, { state: "ACCRUED", points: 300, reason: null });
+    assert.deepEqual(calls, [
+      {
+        customerId: "cus_1",
+        points: 300,
+        reason: "Bolti vásárlás POS-0001",
+        reference: "pos:sale-1",
+      },
+    ]);
+    const row = [...rows.values()][0]!;
+    assert.deepEqual(
+      [row.state, row.percent, row.points, row.medusaCustomerId, row.entryId],
+      ["DONE", 3, 300, "cus_1", "entry-1"],
+    );
+    assert.ok(row.accruedAt);
+  });
+
+  it("the same sale again is the same row and the same ledger reference: nothing is credited twice", async () => {
+    const { service, calls, rows } = build({});
+    await service.accrueForSale(sale);
+    const again = await service.accrueForSale(sale);
+    assert.equal(again.state, "ACCRUED");
+    assert.equal(rows.size, 1);
+    assert.equal(calls.length, 1, "a finished row is not sent again");
+  });
+
+  it("the webshop's accrual switch off: skipped with the reason, no ledger call, and the sale is not touched", async () => {
+    const { service, calls } = build({
+      settings: { accrualEnabled: false, percent: 3, pointValueHuf: 1 },
+    });
+    assert.deepEqual(await service.accrueForSale(sale), {
+      state: "SKIPPED",
+      points: 0,
+      reason: "ACCRUAL_OFF",
+    });
+    assert.equal(calls.length, 0);
+  });
+
+  it("under one point: skipped, BELOW_ONE_POINT", async () => {
+    const { service, calls } = build({});
+    assert.deepEqual(
+      await service.accrueForSale({ ...sale, totalGross: "30" }),
+      { state: "SKIPPED", points: 0, reason: "BELOW_ONE_POINT" },
+    );
+    assert.equal(calls.length, 0);
+  });
+
+  it("a customer with no e-mail (the link's 400): skipped NO_EMAIL, with the points it would have earned", async () => {
+    const { service, calls } = build({
+      link: async () => {
+        throw new BadRequestException("nincs e-mail");
+      },
+    });
+    assert.deepEqual(await service.accrueForSale(sale), {
+      state: "SKIPPED",
+      points: 300,
+      reason: "NO_EMAIL",
+    });
+    assert.equal(calls.length, 0);
+  });
+
+  it("a link that conflicts (409): skipped LINK_CONFLICT", async () => {
+    const { service } = build({
+      link: async () => {
+        throw new ConflictException("másik vevőhöz kötött");
+      },
+    });
+    assert.equal((await service.accrueForSale(sale)).reason, "LINK_CONFLICT");
+  });
+
+  it("a webshop that is down (the link's 503, or the ledger call): pending, and a later round credits it", async () => {
+    let up = false;
+    const { service, calls, rows } = build({
+      link: async () => {
+        if (!up) throw new ServiceUnavailableException("nincs kapcsolat");
+        return { medusaCustomerId: "cus_1", source: "linked" };
+      },
+    });
+    assert.deepEqual(await service.accrueForSale(sale), {
+      state: "PENDING",
+      points: 0,
+      reason: null,
+    });
+    const row = [...rows.values()][0]!;
+    assert.equal(row.attempts, 1);
+    assert.equal(row.lastError, "HTTP 503");
+    up = true;
+    // too soon: nothing due
+    assert.equal(
+      await service.retryPending(new Date(row.updatedAt.getTime() + 1_000)),
+      0,
+    );
+    // due: credited, once
+    const later = new Date(
+      row.updatedAt.getTime() + POS_LOYALTY_RETRY_AFTER_MS + 1_000,
+    );
+    assert.equal(await service.retryPending(later), 1);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]!.reference, "pos:sale-1");
+    assert.equal([...rows.values()][0]!.state, "DONE");
+    assert.equal(
+      await service.retryPending(later),
+      0,
+      "a finished row is not retried",
+    );
+  });
+
+  it("the ledger refuses the customer (404): skipped NO_MEDUSA_CUSTOMER; a ledger outage keeps it pending", async () => {
+    const missing = build({
+      adjust: async () => {
+        throw new PosLoyaltyShopError("no_customer", "HTTP 404");
+      },
+    });
+    assert.equal(
+      (await missing.service.accrueForSale(sale)).reason,
+      "NO_MEDUSA_CUSTOMER",
+    );
+    const down = build({
+      adjust: async () => {
+        throw new PosLoyaltyShopError("transient", "HTTP 502");
+      },
+    });
+    assert.deepEqual(await down.service.accrueForSale(sale), {
+      state: "PENDING",
+      points: 0,
+      reason: null,
+    });
+  });
+
+  it("the settings read failing is transient too: pending, not skipped", async () => {
+    const { service } = build({
+      settings: new PosLoyaltyShopError("transient", "HTTP 503"),
+    });
+    assert.equal((await service.accrueForSale(sale)).state, "PENDING");
+  });
+
+  it("gives up after a day of rounds, and says so (GAVE_UP), so it does not retry for ever", async () => {
+    const { service, rows } = build({
+      settings: new PosLoyaltyShopError("transient", "HTTP 503"),
+    });
+    await service.accrueForSale(sale);
+    const id = [...rows.keys()][0]!;
+    for (let i = 1; i < POS_LOYALTY_MAX_ATTEMPTS - 1; i += 1)
+      await service.attempt(id);
+    assert.equal(rows.get(id)!.state, "PENDING");
+    assert.deepEqual(await service.attempt(id), {
+      state: "SKIPPED",
+      points: 0,
+      reason: "GAVE_UP",
+    });
+  });
+});
+
+describe("PosLoyaltyService.lookup: the till's customer field", () => {
+  it("finds a customer by number without case, with the balance when there is a link", async () => {
+    const { service, customers, links } = build({});
+    customers.set("os-cus-1", {
+      id: "os-cus-1",
+      customerNumber: "VEVO-0001",
+      displayName: "Teszt Vevő",
+      email: "teszt@example.com",
+    });
+    links.set("os-cus-1", "cus_1");
+    assert.deepEqual(await service.lookup(" vevo-0001 "), {
+      id: "os-cus-1",
+      customerNumber: "VEVO-0001",
+      name: "Teszt Vevő",
+      email: "teszt@example.com",
+      loyaltyBalance: 120,
+    });
+  });
+
+  it("no link, or an unreachable webshop: the customer is still found, with no balance; an unknown number is null", async () => {
+    const { service, customers, links } = build({
+      balance: async () => {
+        throw new PosLoyaltyShopError("transient", "HTTP 503");
+      },
+    });
+    customers.set("os-cus-1", {
+      id: "os-cus-1",
+      customerNumber: "VEVO-0001",
+      displayName: "Teszt Vevő",
+      email: null,
+    });
+    assert.equal((await service.lookup("VEVO-0001"))!.loyaltyBalance, null);
+    links.set("os-cus-1", "cus_1");
+    const down = await service.lookup("VEVO-0001");
+    assert.equal(down!.loyaltyBalance, null);
+    assert.equal(down!.email, null);
+    assert.equal(await service.lookup("NINCS"), null);
+  });
+});
+
+describe("PosLoyaltyScheduler.tick", () => {
+  it("retries the due rows, answers the credited count, and one round's failure does not leave the scheduler", async () => {
+    let calls = 0;
+    const scheduler = new PosLoyaltyScheduler({
+      retryPending: async () => {
+        calls += 1;
+        if (calls === 2) throw new Error("db down");
+        return 2;
+      },
+    } as unknown as PosLoyaltyService);
+    assert.equal(await scheduler.tick(), 2);
+    assert.equal(await scheduler.tick(), 0);
+    assert.equal(await scheduler.tick(), 2);
+  });
+
+  it("an overlapping round is skipped", async () => {
+    let release: () => void = () => undefined;
+    const slow = new Promise<number>((resolve) => {
+      release = () => resolve(1);
+    });
+    const scheduler = new PosLoyaltyScheduler({
+      retryPending: () => slow,
+    } as unknown as PosLoyaltyService);
+    const first = scheduler.tick();
+    assert.equal(await scheduler.tick(), 0);
+    release();
+    assert.equal(await first, 1);
+  });
+});

@@ -208,6 +208,16 @@ export interface QuoteSendInput {
   /** plain text; the PDF goes as an attachment */
   body: string;
 }
+/**
+ * A VISSZAVONT AJÁNLAT HELYETTESÍTŐJE (Luca 2026-12-02, acrobot 64908): az ajánlat, ami a visszavont egyik verziójának másolataként
+ * jött létre (`copyAsNew` a forrás verziót eltárolja: `createdFromVersionId`). Csak visszavont ajánlatnál töltődik; a legújabb elöl.
+ */
+export interface QuoteReplacementDto {
+  id: string;
+  quoteNumber: string;
+  status: QuoteStatusValue;
+  createdAt: string;
+}
 export interface QuoteInternalDto {
   audience: "internal";
   id: string;
@@ -239,6 +249,8 @@ export interface QuoteInternalDto {
   isExpired: boolean;
   /** P6: the project started from this quote, or null */
   handoff: QuoteHandoffSummaryDto | null;
+  /** The quotes made as a copy of this one, newest first; filled for a CANCELLED quote only (the page's "Visszavonva, helyette" band). */
+  replacedBy?: QuoteReplacementDto[];
 }
 export interface QuoteBomItemDto extends QuoteBomLineDto {
   unitCost: string | null;

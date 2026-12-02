@@ -7,6 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import type {
+  PosCustomerLookup,
   PosProductSearchResult,
   PosSaleListResponse,
   PosSaleResult,
@@ -19,6 +20,7 @@ import {
   CART_ADD_HIGHLIGHT_MS,
   PilotPosTerminalPage,
   getCartStockWarnings,
+  loyaltySentence,
 } from "./pilot-pos-terminal-page";
 import { readPosInvoiceHandoff } from "@/components/billing/pos-invoice-handoff";
 
@@ -50,6 +52,7 @@ const navigation = vi.hoisted(() => ({
 
 const api = vi.hoisted(() => ({
   searchProducts: vi.fn(),
+  lookupCustomer: vi.fn(),
   createSale: vi.fn(),
   listSales: vi.fn(),
   getSale: vi.fn(),
@@ -137,6 +140,7 @@ beforeEach(() => {
   auth.session = sessionWithRole("OWNER");
   navigation.push.mockReset();
   api.searchProducts.mockReset().mockResolvedValue([]);
+  api.lookupCustomer.mockReset();
   api.createSale.mockReset();
   api.listSales.mockReset().mockResolvedValue(emptySalesResponse);
   api.getSale.mockReset();
@@ -1175,5 +1179,158 @@ describe("PilotPosTerminalPage", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+/**
+ * A VEVŐ-MEZŐ (e295215d, 3. szelet; Balázs 2026-12-02: a bolti és a webshop pont közös egyenleg). A vevőszám beírva vagy a QR beolvasva
+ * (a szkenner billentyűzetként ír, Enterrel zár), a találat az eladás vevője, és az eladás utáni sor megmondja, mi lett a ponttal.
+ * MI PIROSÍT: ha a vevő nem megy át az eladással, ha a találat az eladás után ott marad (a következő vevő előtt), vagy ha a pont
+ * nem írható jóvá és az eladó ezt nem látja.
+ */
+describe("PilotPosTerminalPage: a vevő-mező és a hűségpont", () => {
+  const customer: PosCustomerLookup = {
+    id: "os-cus-1",
+    customerNumber: "VEVO-0001",
+    name: "Teszt Vevő",
+    email: "teszt@example.com",
+    loyaltyBalance: 120,
+  };
+
+  async function cartWithOneProduct() {
+    api.searchProducts.mockResolvedValue([searchResult]);
+    render(createElement(PilotPosTerminalPage));
+    await waitFor(() => expect(api.listSales).toHaveBeenCalledTimes(1));
+    fireEvent.change(screen.getByRole("textbox", { name: "Termék keresése" }), {
+      target: { value: "reef" },
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    fireEvent.click(await screen.findByText("Red Sea ReefMat 500"));
+  }
+
+  const scan = (number: string) => {
+    const field = screen.getByRole("textbox", { name: "Vevőszám vagy QR" });
+    fireEvent.change(field, { target: { value: number } });
+    fireEvent.keyDown(field, { key: "Enter" });
+  };
+
+  it("a vevőszám Enterrel keres, a találat kiírja a nevet, a számot és az egyenleget, és a vevő megy az eladással", async () => {
+    api.lookupCustomer.mockResolvedValue(customer);
+    api.createSale.mockResolvedValue({
+      ...saleResult(),
+      loyalty: { state: "ACCRUED", points: 747, reason: null },
+    });
+    await cartWithOneProduct();
+
+    scan(" VEVO-0001 ");
+    await waitFor(() =>
+      expect(api.lookupCustomer).toHaveBeenCalledWith(
+        "token-OWNER",
+        "VEVO-0001",
+      ),
+    );
+    const chosen = await screen.findByTestId("pos-customer-chosen");
+    expect(within(chosen).getByText("Teszt Vevő")).toBeInTheDocument();
+    expect(chosen).toHaveTextContent("VEVO-0001 · teszt@example.com");
+    expect(chosen).toHaveTextContent("Egyenleg: 120 pont");
+
+    fireEvent.click(screen.getByRole("button", { name: /^Fizetés/ }));
+    await waitFor(() =>
+      expect(api.createSale).toHaveBeenCalledWith(
+        "token-OWNER",
+        expect.objectContaining({ customerId: "os-cus-1" }),
+      ),
+    );
+    // az eladás után a sor megmondja, mi lett a ponttal, és a vevő nem marad a következő eladáson
+    expect(
+      await screen.findByText(/Hűségpont jóváírva: 747 pont\./),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("pos-customer-chosen")).not.toBeInTheDocument();
+  });
+
+  it("vevő nélkül az eladás nem küld customerId-t", async () => {
+    api.createSale.mockResolvedValue(saleResult());
+    await cartWithOneProduct();
+    fireEvent.click(screen.getByRole("button", { name: /^Fizetés/ }));
+    await waitFor(() => expect(api.createSale).toHaveBeenCalled());
+    expect(api.createSale.mock.calls[0]![1]).not.toHaveProperty("customerId");
+    expect(api.lookupCustomer).not.toHaveBeenCalled();
+  });
+
+  it("ismeretlen vevőszám: a szerver szövege áll ott, és nincs kiválasztott vevő", async () => {
+    api.lookupCustomer.mockRejectedValue(new Error("Nincs ilyen vevőszám."));
+    await cartWithOneProduct();
+    scan("NINCS");
+    expect(await screen.findByTestId("pos-customer-error")).toHaveTextContent(
+      "Nincs ilyen vevőszám.",
+    );
+    expect(screen.queryByTestId("pos-customer-chosen")).not.toBeInTheDocument();
+  });
+
+  it("a vevő e-mail nélkül: a mező előre szól, hogy a pont nem írható jóvá; az egyenleg nélküli vevő is választható", async () => {
+    api.lookupCustomer.mockResolvedValue({
+      ...customer,
+      email: null,
+      loyaltyBalance: null,
+    });
+    await cartWithOneProduct();
+    scan("VEVO-0001");
+    const chosen = await screen.findByTestId("pos-customer-chosen");
+    expect(chosen).toHaveTextContent(
+      "Nincs e-mail-címe: a pont nem írható jóvá.",
+    );
+    fireEvent.click(
+      within(chosen).getByRole("button", { name: "Vevő levétele" }),
+    );
+    expect(screen.queryByTestId("pos-customer-chosen")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("textbox", { name: "Vevőszám vagy QR" }),
+    ).toBeInTheDocument();
+  });
+
+  it("egy vevő, akinek még nincs egyenlege a webshopban, ezt írja ki", async () => {
+    api.lookupCustomer.mockResolvedValue({ ...customer, loyaltyBalance: null });
+    await cartWithOneProduct();
+    scan("VEVO-0001");
+    expect(await screen.findByTestId("pos-customer-chosen")).toHaveTextContent(
+      "Még nincs pont-egyenlege a webshopban.",
+    );
+  });
+
+  it("a hűségpont mondata: jóváírva, később, és minden ok kimondva (a nem jóváírható pontot az eladó látja)", () => {
+    expect(
+      loyaltySentence({ state: "ACCRUED", points: 300, reason: null }),
+    ).toBe("Hűségpont jóváírva: 300 pont.");
+    expect(
+      loyaltySentence({ state: "PENDING", points: 0, reason: null }),
+    ).toMatch(/később megy át/);
+    expect(
+      loyaltySentence({ state: "SKIPPED", points: 300, reason: "NO_EMAIL" }),
+    ).toMatch(/nincs e-mail-címe \(300 pont járna\)/);
+    expect(
+      loyaltySentence({ state: "SKIPPED", points: 0, reason: "ACCRUAL_OFF" }),
+    ).toMatch(/nincs bekapcsolva/);
+    expect(
+      loyaltySentence({
+        state: "SKIPPED",
+        points: 0,
+        reason: "BELOW_ONE_POINT",
+      }),
+    ).toMatch(/egy pontot/);
+    expect(
+      loyaltySentence({ state: "SKIPPED", points: 5, reason: "LINK_CONFLICT" }),
+    ).toMatch(/ütközik/);
+    expect(
+      loyaltySentence({
+        state: "SKIPPED",
+        points: 5,
+        reason: "NO_MEDUSA_CUSTOMER",
+      }),
+    ).toMatch(/nem ismeri/);
+    expect(
+      loyaltySentence({ state: "SKIPPED", points: 5, reason: "GAVE_UP" }),
+    ).toMatch(/többszöri próba/);
   });
 });

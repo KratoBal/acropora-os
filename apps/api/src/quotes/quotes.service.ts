@@ -92,7 +92,22 @@ export class QuotesService {
     permission(user);
     const row = await this.repository.find(id);
     if (!row) throw new NotFoundException("Az ajánlat nem található.");
-    return quoteDto(row, user);
+    const dto = quoteDto(row, user);
+    // a visszavont ajánlat lapja megmondja, mi lett a helyette (Luca, acrobot 64908): a másolat(ok), a legújabb elöl
+    if (row.status !== "CANCELLED") return dto;
+    const copies = await this.repository.replacementsOf(
+      row.id,
+      row.versions.map((v) => v.id),
+    );
+    return {
+      ...dto,
+      replacedBy: copies.map((c) => ({
+        id: c.id,
+        quoteNumber: c.quoteNumber,
+        status: c.status,
+        createdAt: c.createdAt.toISOString(),
+      })),
+    };
   }
   async create(input: CreateQuoteFromTemplateInput, user: AuthenticatedUser) {
     permission(user, true);

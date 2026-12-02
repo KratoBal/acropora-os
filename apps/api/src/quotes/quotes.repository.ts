@@ -130,6 +130,22 @@ export class QuotesRepository {
       include: QUOTE_DETAIL_INCLUDE,
     });
   }
+  /**
+   * A VISSZAVONT AJÁNLAT HELYETTESÍTŐI: az ajánlatok, amik a megadott verziók másolataként jöttek létre (`copyAsNew` a forrás verziót
+   * `createdFromVersionId`-ben tárolja; egy ajánlaton belüli új verzió ugyanazt a mezőt használja, ezért a saját ajánlat kizárva),
+   * a legújabb elöl.
+   */
+  replacementsOf(quoteId: string, versionIds: string[]) {
+    if (!versionIds.length) return Promise.resolve([]);
+    return prisma.quote.findMany({
+      where: {
+        id: { not: quoteId },
+        versions: { some: { createdFromVersionId: { in: versionIds } } },
+      },
+      select: { id: true, quoteNumber: true, status: true, createdAt: true },
+      orderBy: { createdAt: "desc" },
+    });
+  }
   template(id: string) {
     return prisma.quoteTemplate.findUnique({ where: { id } });
   }
@@ -203,7 +219,13 @@ export class QuotesRepository {
         : {}),
       // P8: the lifecycle filters; the expiry has its own status condition,
       // so it goes under AND and the two narrow each other
-      ...(filter.status ? { status: filter.status } : {}),
+      // Luca (acrobot 64908, 2026-12-02): a VISSZAVONT ajánlat alapból nem látszik a listán, csak a "Visszavonva" állapot-szűrővel. A
+      // kiválasztott állapot (akár a visszavont) és a lemondás-ok szűrő (ami a visszavontakra is vonatkozik) viszont mindent mutat.
+      ...(filter.status
+        ? { status: filter.status }
+        : filter.closeReason
+          ? {}
+          : { status: { not: "CANCELLED" as const } }),
       ...(filter.closeReason ? { closeReason: filter.closeReason } : {}),
       ...(filter.expired ? { AND: [expiredWhere()] } : {}),
       ...(createdAtRange(filter) ? { createdAt: createdAtRange(filter)! } : {}),

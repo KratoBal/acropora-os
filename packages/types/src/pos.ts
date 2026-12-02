@@ -115,8 +115,43 @@ export interface PosSaleStockWarning {
   resultingQty: string;
 }
 
+/**
+ * A BOLTI ELADÁS HŰSÉGPONTJA (e295215d, 3. szelet): hol tart a jóváírás, amikor az eladás megvan. `ACCRUED`: a webshop főkönyvében
+ * a sor. `PENDING`: még nem ment át (a webshop nem érhető el), az ütemező újrapróbálja, az eladás attól kész. `SKIPPED`: nem jár
+ * vagy nem írható jóvá, az `reason` mondja meg, a POS ki is írja az eladónak.
+ */
+export type PosLoyaltyState = "ACCRUED" | "PENDING" | "SKIPPED";
+
+export type PosLoyaltySkipReason =
+  | "ACCRUAL_OFF"
+  | "BELOW_ONE_POINT"
+  | "NO_EMAIL"
+  | "LINK_CONFLICT"
+  | "NO_MEDUSA_CUSTOMER"
+  | "GAVE_UP";
+
+export interface PosSaleLoyalty {
+  state: PosLoyaltyState;
+  /** A jóváírandó (vagy jóváírt) egész pont; 0, ha nem jár. */
+  points: number;
+  reason: PosLoyaltySkipReason | null;
+}
+
+/** A POS vevő-mező találata: egy vevőszám szerint (a QR is ezt hordozza). */
+export interface PosCustomerLookup {
+  id: string;
+  customerNumber: string;
+  name: string;
+  /** Nélküle nincs webshop-kötés, tehát nincs jóváírás; a POS ezt jelzi. */
+  email: string | null;
+  /** A webshop főkönyvéből; `null`, ha a vevőnek még nincs kötése vagy a webshop nem érhető el. */
+  loyaltyBalance: number | null;
+}
+
 export interface PosSaleResult {
   detail: PosSaleDetail;
+  /** A vevőhöz rögzített eladás hűségpontja; nincs vevő: nincs mező. */
+  loyalty?: PosSaleLoyalty;
   /** Lines where the resulting stock went below zero; informational only, never blocks the sale. */
   stockWarnings: PosSaleStockWarning[];
   successCount: number;

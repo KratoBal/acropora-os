@@ -1,0 +1,250 @@
+import { HttpException, Inject, Injectable, Logger } from "@nestjs/common";
+import type { PosLoyaltyAccrual } from "@acropora/database";
+import type {
+  PosCustomerLookup,
+  PosLoyaltySkipReason,
+  PosSaleLoyalty,
+} from "@acropora/types";
+
+import {
+  POS_LOYALTY_LINKER,
+  POS_LOYALTY_SHOP,
+  PosLoyaltyShopError,
+  type PosLoyaltyLinker,
+  type PosLoyaltyShop,
+} from "./pos-loyalty.ports.js";
+import { PosLoyaltyRepository } from "./pos-loyalty.repository.js";
+import {
+  posAccrualPoints,
+  posAccrualReason,
+  posAccrualReference,
+} from "./pos-loyalty.rules.js";
+
+/** Az eladás válaszát ennyi ideig tartja fel a jóváírás hívása; utána az eladás PENDING-et mond, és az ütemező pótol (barracuda, #3152). */
+export const POS_LOYALTY_ACCRUAL_TIMEOUT_MS = 4_000;
+/** Ennyi próba után a jóváírás feladja (`GAVE_UP`), és látható marad: 144 kör, tízpercenként, egy nap. */
+export const POS_LOYALTY_MAX_ATTEMPTS = 144;
+/** Két próba között legalább ennyi idő telik el (az ütemező körénél nem sűrűbb). */
+export const POS_LOYALTY_RETRY_AFTER_MS = 10 * 60_000;
+
+/** A sor a POS szemével. */
+export function loyaltyView(row: PosLoyaltyAccrual): PosSaleLoyalty {
+  return {
+    state: row.state === "DONE" ? "ACCRUED" : row.state,
+    points: row.points,
+    reason:
+      row.state === "SKIPPED" ? (row.reason as PosSaleLoyalty["reason"]) : null,
+  };
+}
+
+/** Az átmeneti hiba rövid, személyes adat nélküli szövege a sorba (és a naplóba). */
+const describeFailure = (error: unknown): string =>
+  error instanceof PosLoyaltyShopError
+    ? error.message.slice(0, 200)
+    : error instanceof HttpException
+      ? `HTTP ${error.getStatus()}`
+      : error instanceof Error
+        ? error.name
+        : "ismeretlen hiba";
+
+/**
+ * A BOLTI ELADÁS HŰSÉGPONTJA (e295215d, 3. szelet; Balázs 2026-12-02: a bolti és a webshop pont KÖZÖS egyenleg).
+ *
+ * AZ ELADÁS SOHA NEM ÁLL MEG A PONTON. A jóváírás az eladás UTÁN fut, és minden hibája egy sor állapota, nem egy kivétel:
+ *   - a webshop pontgyűjtése ki van kapcsolva, vagy a pont nem éri el az egyet: `SKIPPED` (ACCRUAL_OFF, BELOW_ONE_POINT);
+ *   - a vevőnek nincs e-mail-címe (nincs mihez kötni): `SKIPPED` / NO_EMAIL, a POS kiírja az eladónak;
+ *   - a kötés ütközik (másik vevőhöz kötött, két regisztrált): `SKIPPED` / LINK_CONFLICT;
+ *   - a webshop nem érhető el: `PENDING`, és az ütemező újrapróbálja (a főkönyvi `reference` egyedi: `pos:<eladás>`, az újraküldés
+ *     ugyanazt a sort adja, tehát egy pont sem íródik kétszer).
+ * A százalék és a kapcsoló a webshopé (egy beállítás a boltra és a webshopra), a kerekítés lefelé, mint ott.
+ */
+@Injectable()
+export class PosLoyaltyService {
+  private readonly logger = new Logger(PosLoyaltyService.name);
+
+  constructor(
+    private readonly rows: PosLoyaltyRepository,
+    @Inject(POS_LOYALTY_SHOP) private readonly shop: PosLoyaltyShop,
+    @Inject(POS_LOYALTY_LINKER) private readonly linker: PosLoyaltyLinker,
+  ) {}
+
+  /** Az eladás pontja: a sor létrehozása és az első próba. A hívó (az eladás) ennek hibájára nem áll meg, de ez maga sem dob. */
+  async accrueForSale(sale: {
+    id: string;
+    orderNumber: string;
+    customerId: string;
+    totalGross: string;
+  }): Promise<PosSaleLoyalty> {
+    const row = await this.rows.ensureRow({
+      salesOrderId: sale.id,
+      customerId: sale.customerId,
+      basisGross: sale.totalGross,
+    });
+    return this.attempt(row.id, sale.orderNumber);
+  }
+
+  /** Egy próba: a sor PENDING állapotából DONE, SKIPPED, vagy marad PENDING (egy hiba a sorban, nem kivétel). */
+  async attempt(rowId: string, orderNumber?: string): Promise<PosSaleLoyalty> {
+    const row = await this.rows.find(rowId);
+    if (!row) throw new Error(`Nincs ilyen jóváírás-sor: ${rowId}`);
+    if (row.state !== "PENDING") return loyaltyView(row);
+    const attempts = row.attempts + 1;
+
+    let settings: Awaited<ReturnType<PosLoyaltyShop["settings"]>>;
+    try {
+      settings = await this.shop.settings();
+    } catch (error) {
+      return this.later(row, attempts, error);
+    }
+    if (!settings.accrualEnabled)
+      return this.skip(row, attempts, "ACCRUAL_OFF", settings.percent, 0);
+    const points = posAccrualPoints(
+      row.basisGross,
+      settings.percent,
+      settings.pointValueHuf,
+    );
+    if (points < 1)
+      return this.skip(row, attempts, "BELOW_ONE_POINT", settings.percent, 0);
+
+    let medusaCustomerId: string;
+    try {
+      medusaCustomerId = (await this.linker.medusaCustomerFor(row.customerId))
+        .medusaCustomerId;
+    } catch (error) {
+      const status = error instanceof HttpException ? error.getStatus() : 0;
+      if (status === 400)
+        return this.skip(row, attempts, "NO_EMAIL", settings.percent, points);
+      if (status === 409)
+        return this.skip(
+          row,
+          attempts,
+          "LINK_CONFLICT",
+          settings.percent,
+          points,
+        );
+      return this.later(row, attempts, error);
+    }
+
+    const order = orderNumber ?? row.salesOrderId;
+    try {
+      const done = await this.shop.adjust({
+        customerId: medusaCustomerId,
+        points,
+        reason: posAccrualReason(order),
+        reference: posAccrualReference(row.salesOrderId),
+      });
+      const saved = await this.rows.update(row.id, {
+        state: "DONE",
+        percent: settings.percent,
+        points,
+        medusaCustomerId,
+        entryId: done.entryId,
+        attempts,
+        lastError: null,
+        reason: null,
+        accruedAt: new Date(),
+      });
+      return loyaltyView(saved);
+    } catch (error) {
+      if (error instanceof PosLoyaltyShopError && error.kind === "no_customer")
+        return this.skip(
+          row,
+          attempts,
+          "NO_MEDUSA_CUSTOMER",
+          settings.percent,
+          points,
+          medusaCustomerId,
+        );
+      if (error instanceof PosLoyaltyShopError && error.kind === "conflict")
+        return this.skip(
+          row,
+          attempts,
+          "LINK_CONFLICT",
+          settings.percent,
+          points,
+          medusaCustomerId,
+        );
+      return this.later(row, attempts, error);
+    }
+  }
+
+  private async skip(
+    row: PosLoyaltyAccrual,
+    attempts: number,
+    reason: PosLoyaltySkipReason,
+    percent: number,
+    points: number,
+    medusaCustomerId?: string,
+  ): Promise<PosSaleLoyalty> {
+    const saved = await this.rows.update(row.id, {
+      state: "SKIPPED",
+      reason,
+      percent,
+      points,
+      attempts,
+      lastError: null,
+      ...(medusaCustomerId ? { medusaCustomerId } : {}),
+    });
+    return loyaltyView(saved);
+  }
+
+  /** Átmeneti hiba: a sor PENDING marad (egy nap után feladja), a hiba rövid szövege a sorba kerül. */
+  private async later(
+    row: PosLoyaltyAccrual,
+    attempts: number,
+    error: unknown,
+  ): Promise<PosSaleLoyalty> {
+    const failure = describeFailure(error);
+    if (attempts >= POS_LOYALTY_MAX_ATTEMPTS) {
+      this.logger.warn(
+        `POS hűségpont: feladva (${row.salesOrderId}, ${attempts} próba): ${failure}`,
+      );
+      return this.skip(row, attempts, "GAVE_UP", row.percent, row.points);
+    }
+    const saved = await this.rows.update(row.id, {
+      attempts,
+      lastError: failure,
+    });
+    return loyaltyView(saved);
+  }
+
+  /** Az ütemező köre: a régen próbált PENDING sorok újra; a válasz a megoldott (DONE) sorok száma. */
+  async retryPending(now: Date = new Date(), limit = 50): Promise<number> {
+    const due = await this.rows.pending(
+      new Date(now.getTime() - POS_LOYALTY_RETRY_AFTER_MS),
+      limit,
+    );
+    let accrued = 0;
+    for (const row of due) {
+      try {
+        if ((await this.attempt(row.id)).state === "ACCRUED") accrued += 1;
+      } catch (error) {
+        this.logger.warn(
+          `POS hűségpont: a próba hibázott (${row.salesOrderId}): ${describeFailure(error)}`,
+        );
+      }
+    }
+    return accrued;
+  }
+
+  /** A POS vevő-mezője: vevőszám szerint, az egyenleg a webshop főkönyvéből, ha a vevőnek már van kötése és a webshop elérhető. */
+  async lookup(number: string): Promise<PosCustomerLookup | null> {
+    const customer = await this.rows.customerByNumber(number.trim());
+    if (!customer) return null;
+    let loyaltyBalance: number | null = null;
+    try {
+      const linked = await this.rows.medusaLink(customer.id);
+      if (linked) loyaltyBalance = await this.shop.balance(linked);
+    } catch {
+      // az egyenleg tájékoztatás: egy kiesett webshop nem veszi el a vevőt a kasszától
+      loyaltyBalance = null;
+    }
+    return {
+      id: customer.id,
+      customerNumber: customer.customerNumber,
+      name: customer.displayName,
+      email: customer.email,
+      loyaltyBalance,
+    };
+  }
+}

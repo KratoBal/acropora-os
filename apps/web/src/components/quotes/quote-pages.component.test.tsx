@@ -3261,3 +3261,169 @@ describe("Az Árajánlatok lapok morzsája (R8)", () => {
     expect(screen.queryByText(/Pénzügy \/ Árajánlatok/)).toBeNull();
   });
 });
+
+/**
+ * A VISSZAVONT AJÁNLAT (Luca 2026-12-02, acrobot 64908): alapból nem látszik a listán (a szerver hagyja ki), csak az "Állapot" szűrő
+ * "Visszavonva" értékével; a lapja felül sávot kap: "Visszavonva, helyette: AJ-...", linkkel a másolatra. MI PIROSÍT: ha a sáv nem
+ * jelenik meg visszavont ajánlatnál, ha mást is sávoz, ha a link nem a másolat lapjára mutat, vagy ha a lista szűrője nem mondja ki,
+ * hogy az alapnézet a visszavontak nélkül van.
+ */
+describe("Visszavont ajánlat: a lista és a lap sávja", () => {
+  const cancelled = (replacedBy?: QuoteDetailDto["replacedBy"]) =>
+    quote(
+      [
+        version({
+          id: "v1",
+          versionNumber: 1,
+          status: "PUBLISHED",
+          publishedAt: "2026-11-30T10:00:00Z",
+        }),
+      ],
+      {
+        status: "CANCELLED",
+        closeReason: "OTHER",
+        ...(replacedBy ? { replacedBy } : {}),
+      } as Partial<QuoteDetailDto>,
+    );
+
+  it("a visszavont ajánlat lapján felül ott a sáv a másolat számával, és a link a másolat lapjára mutat", async () => {
+    api.detail.mockResolvedValue(
+      cancelled([
+        {
+          id: "q21",
+          quoteNumber: "AJ-2026-0021",
+          status: "DRAFT",
+          createdAt: "2026-12-02T16:00:00Z",
+        },
+      ]),
+    );
+    render(<QuoteDetailPage quoteId="q1" />);
+    const band = await screen.findByTestId("quote-cancelled-band");
+    expect(band).toHaveTextContent("Visszavonva, helyette: AJ-2026-0021");
+    const link = within(band).getByTestId("quote-cancelled-band-link");
+    expect(link).toHaveAttribute("href", "/ajanlatok/q21");
+    expect(link).toHaveTextContent("AJ-2026-0021");
+  });
+
+  it("több másolatnál mindet felsorolja, a legújabb elöl; másolat nélkül csak annyit mond, hogy visszavonva", async () => {
+    api.detail.mockResolvedValue(
+      cancelled([
+        {
+          id: "q23",
+          quoteNumber: "AJ-2026-0023",
+          status: "SENT",
+          createdAt: "2026-12-03T10:00:00Z",
+        },
+        {
+          id: "q21",
+          quoteNumber: "AJ-2026-0021",
+          status: "DRAFT",
+          createdAt: "2026-12-02T16:00:00Z",
+        },
+      ]),
+    );
+    const first = render(<QuoteDetailPage quoteId="q1" />);
+    const band = await screen.findByTestId("quote-cancelled-band");
+    expect(band).toHaveTextContent(
+      "Visszavonva, helyette: AJ-2026-0023, AJ-2026-0021",
+    );
+    first.unmount();
+
+    api.detail.mockResolvedValue(cancelled([]));
+    render(<QuoteDetailPage quoteId="q1" />);
+    const plain = await screen.findByTestId("quote-cancelled-band");
+    expect(plain).toHaveTextContent(/^Visszavonva\.$/);
+    expect(within(plain).queryByTestId("quote-cancelled-band-link")).toBeNull();
+  });
+
+  it("a nem visszavont ajánlaton nincs sáv", async () => {
+    api.detail.mockResolvedValue(
+      quote([version({ id: "v1", versionNumber: 1, status: "PUBLISHED" })]),
+    );
+    render(<QuoteDetailPage quoteId="q1" />);
+    await screen.findByRole("button", { name: "Új verzió" });
+    expect(screen.queryByTestId("quote-cancelled-band")).toBeNull();
+  });
+
+  it("a lista állapot-szűrője kimondja az alapnézetet, és a Visszavonva külön választható", async () => {
+    render(<QuoteListPage />);
+    const select = await screen.findByRole("combobox", { name: "Állapot" });
+    expect(
+      within(select).getByRole("option", {
+        name: "Minden állapot, a visszavontak nélkül",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(select).getByRole("option", { name: "Visszavonva" }),
+    ).toBeInTheDocument();
+    fireEvent.change(select, { target: { value: "CANCELLED" } });
+    expect(
+      navigation.push.mock.calls
+        .concat(navigation.replace.mock.calls)
+        .flat()
+        .join(" "),
+    ).toContain("status=CANCELLED");
+  });
+});
+
+/**
+ * A MÁSOLAT UTÁN A LAP NEM TARTJA MEG AZ ELŐZŐ AJÁNLAT ÁLLAPOTÁT (Luca 2026-12-02, acrobot 64914). A Másolat ugyanarra az útvonalra lép az új
+ * azonosítóval, a komponens nem épül újra, és az előző ajánlat adatai, a `busy` jelző és a megnyitott ablakok az új cím alatt maradtak:
+ * egy gyors Publikálás a RÉGI ajánlat piszkozatát publikálta volna. MI PIROSÍT: ha az azonosító váltásakor a régi ajánlat látszik, vagy
+ * ha a Publikálás a régi azonosítóra megy.
+ */
+describe("Ajánlat adatlap: az azonosító váltása tiszta lapot ad", () => {
+  it("a másik azonosítóra lépve a régi ajánlat nem marad ott, a Publikálás az újra megy", async () => {
+    const oldQuote = quote(
+      [version({ id: "v-old", versionNumber: 1, status: "DRAFT" })],
+      {
+        id: "q-old",
+        quoteNumber: "AJ-2026-0018",
+        status: "DRAFT",
+      },
+    );
+    const copy = quote(
+      [version({ id: "v-copy", versionNumber: 1, status: "DRAFT" })],
+      {
+        id: "q-copy",
+        quoteNumber: "AJ-2026-0019",
+        status: "DRAFT",
+      },
+    );
+    api.detail.mockImplementation(async (_token: string, id: string) =>
+      id === "q-old" ? oldQuote : copy,
+    );
+    api.publish.mockResolvedValue(copy);
+    const view = render(<QuoteDetailPage quoteId="q-old" />);
+    expect((await screen.findAllByText(/AJ-2026-0018/)).length).toBeGreaterThan(
+      0,
+    );
+
+    // a másolat lapjára lépés: míg az új nem töltődött be, a régi nem látszik
+    let release: (value: QuoteDetailDto) => void = () => undefined;
+    api.detail.mockImplementation((_token: string, id: string) =>
+      id === "q-copy"
+        ? new Promise<QuoteDetailDto>((resolve) => {
+            release = resolve;
+          })
+        : Promise.resolve(oldQuote),
+    );
+    view.rerender(<QuoteDetailPage quoteId="q-copy" />);
+    expect(screen.queryAllByText(/AJ-2026-0018/)).toHaveLength(0);
+    release(copy);
+    expect((await screen.findAllByText(/AJ-2026-0019/)).length).toBeGreaterThan(
+      0,
+    );
+
+    // a Publikálás az új ajánlat piszkozatát publikálja
+    fireEvent.click(await screen.findByRole("button", { name: "Publikálás" }));
+    fireEvent.click(
+      await within(await screen.findByRole("dialog")).findByRole("button", {
+        name: "Publikálás",
+      }),
+    );
+    await waitFor(() =>
+      expect(api.publish).toHaveBeenCalledWith("token-1", "q-copy", "v-copy"),
+    );
+  });
+});

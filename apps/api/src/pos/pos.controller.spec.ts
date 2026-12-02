@@ -7,6 +7,7 @@ import { PERMISSIONS } from "@acropora/types";
 import { REQUIRED_PERMISSIONS_KEY } from "../auth/decorators/require-permissions.decorator.js";
 import { PosController } from "./pos.controller.js";
 import type { PosInternalUseService } from "./pos-internal-use.service.js";
+import type { PosLoyaltyService } from "./pos-loyalty.service.js";
 import type { PosProductSearchService } from "./pos-product-search.service.js";
 import type { PosSaleService } from "./pos-sale.service.js";
 
@@ -62,6 +63,40 @@ describe("PosController permissions", () => {
   });
 });
 
+describe("PosController customer lookup (e295215d, 3rd slice)", () => {
+  it("is read with orders.view, like the product search", () => {
+    assert.deepEqual(permissionsFor(PosController.prototype.lookupCustomer), [
+      PERMISSIONS.ORDERS_VIEW,
+    ]);
+  });
+
+  const controllerWith = (found: unknown) =>
+    new PosController(
+      {} as PosProductSearchService,
+      {} as PosSaleService,
+      {} as PosInternalUseService,
+      { lookup: async () => found } as unknown as PosLoyaltyService,
+    );
+
+  it("answers the customer the number names, and 404 for an unknown number", async () => {
+    const customer = {
+      id: "c1",
+      customerNumber: "VEVO-1",
+      name: "Teszt Vevő",
+      email: "teszt@example.com",
+      loyaltyBalance: 120,
+    };
+    assert.deepEqual(
+      await controllerWith(customer).lookupCustomer({ number: "vevo-1" }),
+      customer,
+    );
+    await assert.rejects(
+      () => controllerWith(null).lookupCustomer({ number: "nincs" }),
+      /Nincs ilyen vevőszám/,
+    );
+  });
+});
+
 describe("PosController delegation", () => {
   it("passes the current user's id when recording a sale", async () => {
     let capturedUserId: string | undefined;
@@ -79,6 +114,7 @@ describe("PosController delegation", () => {
         },
       } as unknown as PosSaleService,
       {} as PosInternalUseService,
+      {} as PosLoyaltyService,
     );
 
     await controller.createSale({ paymentMethod: "CASH", lines: [] }, {
@@ -99,6 +135,7 @@ describe("PosController delegation", () => {
       } as unknown as PosProductSearchService,
       {} as PosSaleService,
       {} as PosInternalUseService,
+      {} as PosLoyaltyService,
     );
 
     await controller.searchProducts({ q: "reef" });
@@ -117,6 +154,7 @@ describe("PosController delegation", () => {
           return { detail: {}, stockWarnings: [] };
         },
       } as unknown as PosInternalUseService,
+      {} as PosLoyaltyService,
     );
     const input = { note: "x", lines: [{ variantId: "v", quantity: 1 }] };
     await controller.createInternalUse(input, { id: "user-7" } as never);
