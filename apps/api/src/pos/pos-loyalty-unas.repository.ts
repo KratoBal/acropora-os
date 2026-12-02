@@ -58,6 +58,24 @@ export class PosLoyaltyUnasRepository {
     });
   }
 
+  /**
+   * EGY VEVŐRE EGYSZERRE EGY LÁNC (barracuda, #3164): a UNAS abszolút értéket ír, tehát két átfedő jóváírás (egy újrapróbálás és egy
+   * új eladás, vagy két kassza) ugyanazt az egyenleget olvasná, és a második írás eltüntetné az első pontját, mindkét sor DONE-nal.
+   * A zár a Postgresé (`pg_advisory_xact_lock`, a vevő e-mail-címének kisbetűs kulcsán), tehát több API-példány között is tart; egy
+   * tranzakció tartja, a UNAS-hívások alatta futnak (a sor írása a saját kapcsolatán megy, a zárat nem kéri újra). A tranzakció
+   * határa 3 perc: a lánc három UNAS-hívás, egyenként 30 mp-es korláttal és a HTTP-réteg újrapróbáival.
+   */
+  withCustomerLock<T>(email: string, run: () => Promise<T>): Promise<T> {
+    const key = `pos-unas:${email.trim().toLowerCase()}`;
+    return prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+        return run();
+      },
+      { maxWait: 60_000, timeout: 180_000 },
+    );
+  }
+
   /** Az OS vevő e-mail-címe most (a párosítás kulcsa a UNAS-ban). */
   async customerEmail(customerId: string): Promise<string | null> {
     const row = await prisma.customer.findUnique({

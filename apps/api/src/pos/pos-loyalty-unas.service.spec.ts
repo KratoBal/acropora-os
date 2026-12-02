@@ -39,8 +39,12 @@ const ON = {
   POS_LOYALTY_UNAS_APPROVAL: "Balázs 2026-12-02 21:59 UTC, c6607f50",
 };
 
-function memoryRows(email: string | null = "vevo@example.test") {
+function memoryRows(
+  email: string | null = "vevo@example.test",
+  locking = true,
+) {
   const rows = new Map<string, PosLoyaltyUnasAccrual>();
+  const locks = new Map<string, Promise<void>>();
   let n = 0;
   const repo = {
     ensureRow: async (input: {
@@ -93,6 +97,23 @@ function memoryRows(email: string | null = "vevo@example.test") {
       [...rows.values()].filter((r) => r.state === "PENDING"),
     diverged: async () => [],
     customerEmail: async () => email,
+    // the Postgres lock, in memory: one chain per address at a time (`locking: false` takes it away, for the calibration)
+    withCustomerLock: async <T>(key: string, run: () => Promise<T>) => {
+      if (!locking) return run();
+      const previous = locks.get(key) ?? Promise.resolve();
+      let release!: () => void;
+      const mine = new Promise<void>((done) => (release = done));
+      locks.set(
+        key,
+        previous.then(() => mine),
+      );
+      await previous;
+      try {
+        return await run();
+      } finally {
+        release();
+      }
+    },
   } as unknown as PosLoyaltyUnasRepository;
   return { repo, rows };
 }
@@ -110,6 +131,7 @@ function fakeUnas(start: Record<string, UnasPointsAccount[]>) {
   };
   const unas: UnasPointsPort = {
     find: async (email) => {
+      await new Promise((tick) => setImmediate(tick));
       calls.push(`find ${email}`);
       if (hooks.failFind > 0) {
         hooks.failFind -= 1;
@@ -118,6 +140,7 @@ function fakeUnas(start: Record<string, UnasPointsAccount[]>) {
       return (accounts.get(email) ?? []).map((a) => ({ ...a }));
     },
     write: async (externalId, balance, approval) => {
+      await new Promise((tick) => setImmediate(tick));
       calls.push(`write ${externalId} ${balance} (${approval})`);
       if (hooks.failWrite)
         throw Object.assign(new Error("down"), { code: "NETWORK_FAILED" });
@@ -400,6 +423,31 @@ describe("PosLoyaltyUnasService.accrueForSale", () => {
       }).balanceFor("vevo@example.test"),
       null,
     );
+  });
+});
+
+describe("two chains on the same customer (barracuda, #3164)", () => {
+  it("are serialized: two overlapping sales end at B + p1 + p2, each DONE on its own numbers", async () => {
+    const { repo, rows } = memoryRows();
+    const fake = fakeUnas({ "vevo@example.test": ACCOUNT(100) });
+    const service = new PosLoyaltyUnasService(repo, fake.unas, ON);
+    const [first, second] = await Promise.all([
+      service.accrueForSale({ ...SALE, id: "sale-1", basisGross: "10000" }),
+      service.accrueForSale({ ...SALE, id: "sale-2", basisGross: "20000" }),
+    ]);
+    assert.equal(first?.state, "DONE");
+    assert.equal(second?.state, "DONE");
+    assert.equal(
+      fake.accounts.get("vevo@example.test")![0]!.balance,
+      100 + 300 + 600,
+    );
+    const byBefore = [...rows.values()]
+      .map((r) => [r.balanceBefore, r.balanceAfter])
+      .sort((a, b) => a[0]! - b[0]!);
+    assert.deepEqual(byBefore, [
+      [100, 400],
+      [400, 1000],
+    ]);
   });
 });
 

@@ -121,7 +121,6 @@ export class PosLoyaltyUnasService {
     if (!row) throw new Error(`Nincs ilyen UNAS-jóváírás sor: ${rowId}`);
     if (row.state !== "PENDING") return view(row);
     const attempts = row.attempts + 1;
-    const config = this.config;
     if (row.points < 1)
       return view(
         await this.rows.update(row.id, {
@@ -139,6 +138,21 @@ export class PosLoyaltyUnasService {
           attempts,
         }),
       );
+    return this.rows.withCustomerLock(email, () =>
+      this.attemptLocked(row.id, attempts, email),
+    );
+  }
+
+  /** A lánc a vevő zárja alatt (`withCustomerLock`): a sort újraolvassa, mert a zárra várás alatt más is dönthetett róla. */
+  private async attemptLocked(
+    rowId: string,
+    attempts: number,
+    email: string,
+  ): Promise<PosLoyaltyUnasView> {
+    const row = await this.rows.find(rowId);
+    if (!row) throw new Error(`Nincs ilyen UNAS-jóváírás sor: ${rowId}`);
+    if (row.state !== "PENDING") return view(row);
+    const config = this.config;
 
     let resolved: Resolved;
     try {
@@ -242,13 +256,24 @@ export class PosLoyaltyUnasService {
    * olvas-számol-ír-újraolvas lánc, a `reverse*` mezőkkel. A POS-on ma nincs sztornó-út (kártya d21d0594): a hívója ott születik.
    */
   async reverse(salesOrderId: string): Promise<string> {
-    const config = this.config;
     const row = await this.rows.bySale(salesOrderId);
     if (!row || row.state !== "DONE" || !row.unasCustomerId)
       return "NOTHING_TO_REVERSE";
     if (row.reversedAt) return "ALREADY_REVERSED";
     const email = await this.rows.customerEmail(row.customerId);
     if (!email) return this.reverseFailed(row.id, "NO_EMAIL");
+    return this.rows.withCustomerLock(email, () =>
+      this.reverseLocked(row.id, email),
+    );
+  }
+
+  /** A sztornó lánca a vevő zárja alatt: a sort újraolvassa, mert a zárra várás alatt más is dönthetett róla. */
+  private async reverseLocked(rowId: string, email: string): Promise<string> {
+    const config = this.config;
+    const row = await this.rows.find(rowId);
+    if (!row || row.state !== "DONE" || !row.unasCustomerId)
+      return "NOTHING_TO_REVERSE";
+    if (row.reversedAt) return "ALREADY_REVERSED";
     const found = resolve(await this.unas.find(email));
     if (!found.ok || found.account.externalId !== row.unasCustomerId)
       return this.reverseFailed(
