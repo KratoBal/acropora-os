@@ -241,8 +241,12 @@ const BUDAPEST_DAY = new Intl.DateTimeFormat("en-CA", {
  *                 józan arány, egyetlen jelölt (acrobot 49581); a tárolt UNASSIGNED TypeSafe így előléptethető
  *   2026-11-20.1  az ismert számlaszám, ami adószámnak látszik, a dokumentum száma (GLS: HU + 8 jegy; acrobot 57891, 57900):
  *                 az első futás a 150 napos ablak UNMATCHED leveleit újraolvassa, a 13 GLS PDF így köthet
+ *   2026-12-02.1  új végösszeg-címkék (Teljes összeg, Total invoice amount, Esedékes/Kifizetett összeg, Amount paid, Total
+ *                 with discount, Total, no tax, Total (€)), t-20261202-osszeg-nem-olvashato: az első futás újraolvas, és a
+ *                 Javasolt számlák tárolt UNASSIGNED sorai a mai olvasatot kapják (`refreshUnassignedReading`), kézi
+ *                 újraolvasás nélkül
  */
-export const INVOICE_COLLECTION_RULES_VERSION = "2026-11-20.1";
+export const INVOICE_COLLECTION_RULES_VERSION = "2026-12-02.1";
 
 /**
  * Az UNMATCHED újraolvasás döntése: nincs még teljes futás, az utolsó teljes
