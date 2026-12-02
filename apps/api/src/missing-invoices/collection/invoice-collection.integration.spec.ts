@@ -568,6 +568,147 @@ describe("a számla-begyűjtés tárolása", { skip: gate.mode === "skip" }, () 
     });
   });
   /**
+   * A "NEM SZÁMLA" KUPAC, A NYUGTA ÉS A MÁSOLAT A VALÓDI ADATBÁZISON (Balázs 2026-12-02, task t-20261202-javasolt-szamlak-szures). MI PIROSÍT: a kupacba tárolt
+   * dokumentum a lista sora lenne; a nyugta külön sor lenne; a visszaállítás nem a listára tenné vissza, vagy kétszer is hatna; az elfogadás nem vinné a másolatot;
+   * az elvetés a nyugtát és a másolatot TÖRÖLNÉ (a kupacba kell mennie, visszaállíthatóan); a kupac PDF-je nem lenne megnyitható.
+   */
+  it("keeps the pile, the receipt and the copy out of the list: the pile restores once, the decision carries the copy and the receipt", async () => {
+    const user = await prisma.user.create({
+      data: {
+        email: "collect-it-reviewer-pile@example.invalid",
+        displayName: "Begyűjtés teszt 3",
+        role: "OWNER",
+        isActive: true,
+      },
+      select: { id: true },
+    });
+    const keep = (
+      externalId: string,
+      sorted?: {
+        reviewState: string;
+        reviewReason?: string;
+        mainDocumentId?: string;
+      },
+    ) =>
+      repository.store({
+        source: "INFO_MAIL",
+        externalId,
+        fileName: `${externalId}.pdf`,
+        sender: "invoice@szallito.example",
+        subject: "Invoice",
+        receivedAt: new Date("2026-11-20T10:00:00Z"),
+        content: Buffer.from(`%PDF-1.4 ${externalId}`),
+        sha256: `${externalId}-sha`,
+        read: false,
+        kind: "INVOICE",
+        importResult: null,
+        textReading: { invoiceNumber: "PILE-1", gross: "10", currency: "EUR" },
+        payee: "COMPANY",
+        unassigned: true,
+        ...(sorted ? { sorted } : {}),
+        reason: "NO_MATCH",
+      });
+    const main = await keep("collect-it-pile-main");
+    const pile = await keep("collect-it-pile-oc", {
+      reviewState: "NOT_INVOICE",
+      reviewReason: "ORDER_CONFIRMATION",
+    });
+    const receipt = await keep("collect-it-pile-receipt", {
+      reviewState: "RECEIPT",
+      mainDocumentId: main,
+    });
+    const copy = await keep("collect-it-pile-copy");
+    const suggestions = new InvoiceCollectionSuggestionsRepository();
+    const ours = [main, pile, receipt, copy];
+    const listed = async () =>
+      (await suggestions.list())
+        .map((row) => row.id)
+        .filter((id) => ours.includes(id));
+
+    // a lista csak a döntésre váró sorokat adja: a kupac és a nyugta nem lista-sor
+    assert.deepEqual((await listed()).sort(), [main, copy].sort());
+    assert.deepEqual(
+      (await suggestions.notInvoiceList())
+        .filter((row) => row.id === pile)
+        .map((row) => row.reviewReason),
+      ["ORDER_CONFIRMATION"],
+    );
+    assert.equal((await suggestions.notInvoiceCount()) >= 1, true);
+    assert.deepEqual(
+      (await suggestions.receiptsOf([main])).map((row) => row.id),
+      [receipt],
+    );
+    // a kupac PDF-je megnyitható (látni kell, mi az), a nyugtáé nem döntés tárgya
+    assert.equal(
+      (await suggestions.file(pile))?.fileName,
+      "collect-it-pile-oc.pdf",
+    );
+    assert.equal(await suggestions.file(receipt), null);
+
+    // visszaállítás: újra lista-sor, az ok törlődik; másodszor nem hat
+    assert.equal(await suggestions.restore(pile, user.id), true);
+    assert.equal(await suggestions.restore(pile, user.id), false);
+    assert.deepEqual((await listed()).sort(), [main, copy, pile].sort());
+    assert.deepEqual(
+      await prisma.incomingSupplierDocument.findUniqueOrThrow({
+        where: { id: pile },
+        select: { reviewState: true, reviewReason: true },
+      }),
+      { reviewState: "UNASSIGNED", reviewReason: null },
+    );
+
+    // elfogadás: a főlap rendes dokumentum, a másolat a melléklete (nem marad váró sor), a nyugta marad kötve
+    assert.equal(await suggestions.accept(main, user.id, [copy]), true);
+    assert.deepEqual(
+      await prisma.incomingSupplierDocument.findUniqueOrThrow({
+        where: { id: copy },
+        select: { reviewState: true, mainDocumentId: true },
+      }),
+      { reviewState: "COPY", mainDocumentId: main },
+    );
+    assert.deepEqual(
+      await prisma.incomingSupplierDocument.findUniqueOrThrow({
+        where: { id: receipt },
+        select: { reviewState: true, mainDocumentId: true },
+      }),
+      { reviewState: "RECEIPT", mainDocumentId: main },
+    );
+    assert.deepEqual(await listed(), [pile]);
+
+    // elvetés: a főlap törlődik, a nyugtája és a másolata NEM: a kupacba kerülnek, okkal, és onnan visszaállíthatók (barracuda, #3133)
+    const main2 = await keep("collect-it-pile-main2");
+    const receipt2 = await keep("collect-it-pile-receipt2", {
+      reviewState: "RECEIPT",
+      mainDocumentId: main2,
+    });
+    const copy2 = await keep("collect-it-pile-copy2");
+    // a második sor is a tesztünké: a lista-szűrő (`listed`) ezeket is nézze
+    ours.push(main2, receipt2, copy2);
+    assert.equal(await suggestions.reject(main2, user.id, [copy2]), true);
+    assert.equal(
+      await prisma.incomingSupplierDocument.count({ where: { id: main2 } }),
+      0,
+    );
+    for (const id of [receipt2, copy2])
+      assert.deepEqual(
+        await prisma.incomingSupplierDocument.findUniqueOrThrow({
+          where: { id },
+          select: {
+            reviewState: true,
+            reviewReason: true,
+            mainDocumentId: true,
+          },
+        }),
+        {
+          reviewState: "NOT_INVOICE",
+          reviewReason: "REJECTED_WITH_MAIN",
+          mainDocumentId: null,
+        },
+      );
+    assert.equal(await suggestions.restore(copy2, user.id), true);
+    assert.deepEqual((await listed()).sort(), [pile, copy2].sort());
+  });
+  /**
    * A NEM PÁROSODOTT FÁJL TÁROLÁSA (acrobot 35522/35529; Balázs 12:53 UTC: a PDF
    * a könyvelői csomagba kell), a valódi adatbázison. MI PIROSÍT: ha az
    * `UNASSIGNED` dokumentum jelölt lenne döntés előtt; ha a sora nem UNMATCHED

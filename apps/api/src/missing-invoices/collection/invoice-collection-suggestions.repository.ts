@@ -14,11 +14,43 @@ export const SUGGESTED = "SUGGESTED";
  */
 export const PENDING_STATES = [SUGGESTED, UNASSIGNED];
 
+/**
+ * A SZÁMLÁK LISTÁJÁN KÍVÜLI ÁLLAPOTOK (Balázs 2026-12-02, task t-20261202-javasolt-szamlak-szures): `NOT_INVOICE` a "Nem számla" kupac (oka a `reviewReason`),
+ * `RECEIPT` a számlájához kötött nyugta, `COPY` az elfogadott számla ugyanazon számlaszámú másolata (a `mainDocumentId` a számla). Egyik sem jelölt, egyik sem
+ * lista-sor, a tartalmuk megmarad. Csak a kupac állítható vissza (`restore`).
+ */
+export const NOT_INVOICE = "NOT_INVOICE";
+export const RECEIPT = "RECEIPT";
+export const COPY = "COPY";
+
 /** A begyűjtés sora a döntésre váró dokumentumnál: a Jev-javaslaté SUGGESTED, a nem párosodotté UNMATCHED. */
 const PENDING_VERDICTS = [SUGGESTED, "UNMATCHED"];
 
+/** Egy nyugta vagy másolat a főlapjához kötve (a lap "nyugtával" és "N másolat" jelzéséhez). */
+export interface AttachedRow {
+  id: string;
+  mainDocumentId: string;
+  reviewState: string;
+  fileName: string;
+  subject: string | null;
+  receivedAt: Date | null;
+}
+
+/** Egy elem a "Nem számla" kupacban. */
+export interface NotInvoiceRow {
+  id: string;
+  fileName: string;
+  sender: string | null;
+  subject: string | null;
+  receivedAt: Date | null;
+  reviewReason: string | null;
+  textReading: Prisma.JsonValue;
+}
+
 export interface SuggestionRow {
   id: string;
+  /** A tartalom lenyomata: az azonos bájtú fájl biztosan másolat (`groupCopies`). */
+  sha256: string;
   reviewState: string | null;
   fileName: string;
   sender: string | null;
@@ -55,6 +87,7 @@ export class InvoiceCollectionSuggestionsRepository {
       orderBy: [{ receivedAt: "desc" }, { createdAt: "desc" }],
       select: {
         id: true,
+        sha256: true,
         reviewState: true,
         fileName: true,
         sender: true,
@@ -90,10 +123,96 @@ export class InvoiceCollectionSuggestionsRepository {
     }));
   }
 
-  /** A javasolt PDF, hogy a döntő lássa; csak döntésre váró dokumentumé. */
+  /** A főlapokhoz kötött nyugták (`RECEIPT`): a lap sorának "nyugtával" jelzése. */
+  async receiptsOf(mainIds: readonly string[]): Promise<AttachedRow[]> {
+    if (mainIds.length === 0) return [];
+    const rows = await this.database.incomingSupplierDocument.findMany({
+      where: { reviewState: RECEIPT, mainDocumentId: { in: [...mainIds] } },
+      orderBy: [{ receivedAt: "desc" }, { createdAt: "desc" }],
+      select: {
+        id: true,
+        mainDocumentId: true,
+        reviewState: true,
+        fileName: true,
+        subject: true,
+        receivedAt: true,
+      },
+    });
+    return rows.flatMap((row) =>
+      row.mainDocumentId && row.reviewState
+        ? [
+            {
+              ...row,
+              mainDocumentId: row.mainDocumentId,
+              reviewState: row.reviewState,
+            },
+          ]
+        : [],
+    );
+  }
+
+  /** A "Nem számla" kupac, a legutóbb érkezett elöl. */
+  notInvoiceList(): Promise<NotInvoiceRow[]> {
+    return this.database.incomingSupplierDocument.findMany({
+      where: { reviewState: NOT_INVOICE },
+      orderBy: [{ receivedAt: "desc" }, { createdAt: "desc" }],
+      select: {
+        id: true,
+        fileName: true,
+        sender: true,
+        subject: true,
+        receivedAt: true,
+        reviewReason: true,
+        textReading: true,
+      },
+    });
+  }
+
+  notInvoiceCount(): Promise<number> {
+    return this.database.incomingSupplierDocument.count({
+      where: { reviewState: NOT_INVOICE },
+    });
+  }
+
+  /**
+   * VISSZAÁLLÍTÁS A KUPACBÓL: a dokumentum újra döntésre váró (`UNASSIGNED`) lista-sor. FELTÉTELES ÍRÁS, mint a többi döntés: csak a kupacban álló dokumentumon hat.
+   * Az újraolvasás ettől újra elérheti (`refreshUnassignedReading`), a következő besorolás (a CLI, vagy az új dokumentumnál a begyűjtés) viszont a kézzel visszaállítottat
+   * nem küldi vissza: ezt a `reviewedAt` jelzi.
+   */
+  restore(id: string, userId: string): Promise<SuggestionDecided> {
+    return this.database.$transaction(async (transaction) => {
+      const before = await transaction.incomingSupplierDocument.findFirst({
+        where: { id, reviewState: NOT_INVOICE },
+        select: { fileName: true, reviewReason: true },
+      });
+      if (!before) return false;
+      const { count } = await transaction.incomingSupplierDocument.updateMany({
+        where: { id, reviewState: NOT_INVOICE },
+        data: {
+          reviewState: UNASSIGNED,
+          reviewReason: null,
+          reviewedAt: new Date(),
+          reviewedByUserId: userId,
+        },
+      });
+      if (count === 0) return false;
+      await transaction.auditLog.create({
+        data: {
+          userId,
+          action: "invoice-collection.not-invoice-restored",
+          entityType: "IncomingSupplierDocument",
+          entityId: id,
+          metadata: { fileName: before.fileName, reason: before.reviewReason },
+        },
+      });
+      return true;
+    });
+  }
+
+  /** A javasolt PDF, hogy a döntő lássa; döntésre váró dokumentumé, vagy a "Nem számla" kupacé (ott is látni kell, mi az). */
   file(id: string): Promise<{ fileName: string; content: Uint8Array } | null> {
     return this.database.incomingSupplierDocument.findFirst({
-      where: { id, reviewState: { in: PENDING_STATES } },
+      where: { id, reviewState: { in: [...PENDING_STATES, NOT_INVOICE] } },
       select: { fileName: true, content: true },
     });
   }
@@ -103,7 +222,11 @@ export class InvoiceCollectionSuggestionsRepository {
    * kerül), a begyűjtés sora STORED. Ki és mikor: a dokumentumon és az
    * auditnaplóban.
    */
-  accept(id: string, userId: string): Promise<SuggestionDecided> {
+  accept(
+    id: string,
+    userId: string,
+    copyIds: readonly string[] = [],
+  ): Promise<SuggestionDecided> {
     return this.database.$transaction(async (transaction) => {
       const before = await transaction.incomingSupplierDocument.findFirst({
         where: { id, reviewState: { in: PENDING_STATES } },
@@ -128,6 +251,15 @@ export class InvoiceCollectionSuggestionsRepository {
         where: { documentId: id, verdict: { in: PENDING_VERDICTS } },
         data: { verdict: "STORED" },
       });
+      // az ugyanazon számlaszámú másolatok a számla mellékletei lesznek (nem maradnak külön döntésre váró sorok): feltételes, csak a még váró másolaton
+      if (copyIds.length > 0)
+        await transaction.incomingSupplierDocument.updateMany({
+          where: {
+            id: { in: [...copyIds] },
+            reviewState: { in: PENDING_STATES },
+          },
+          data: { reviewState: COPY, mainDocumentId: id },
+        });
       await resolveRun(transaction, before.suggestionDecisionRunId, "ACCEPTED");
       await transaction.auditLog.create({
         data: {
@@ -140,6 +272,7 @@ export class InvoiceCollectionSuggestionsRepository {
             state: before.reviewState,
             confidence: before.suggestionConfidence?.toString() ?? null,
             decisionRunId: before.suggestionDecisionRunId,
+            copyIds: [...copyIds],
           },
         },
       });
@@ -149,11 +282,15 @@ export class InvoiceCollectionSuggestionsRepository {
 
   /**
    * ELVETÉS: a dokumentum TÖRLŐDIK (egy nem számla PDF-jének tartalma nem marad
-   * az adatbázisban, mint a begyűjtés minden nem tárolt fájljáé), a begyűjtés
+   * az adatbázisban, mint a begyűjtés minden nem tárolt fájljáé); a nyugtái és másolatai a „Nem számla” kupacba mennek, nem törlődnek; a begyűjtés
    * sora NOT_INVOICE, és a következő futás sem olvassa újra (az ítélet végleges).
    * Az auditnapló a fájl nevét, lenyomatát és a Jev adatait őrzi, a tartalmát nem.
    */
-  reject(id: string, userId: string): Promise<SuggestionDecided> {
+  reject(
+    id: string,
+    userId: string,
+    copyIds: readonly string[] = [],
+  ): Promise<SuggestionDecided> {
     return this.database
       .$transaction(async (transaction) => {
         const before = await transaction.incomingSupplierDocument.findFirst({
@@ -178,6 +315,27 @@ export class InvoiceCollectionSuggestionsRepository {
         );
         // közben egy elfogadás megelőzte: a sor-módosítás se maradjon meg
         if (count === 0) throw new SuggestionAlreadyDecided();
+        /*
+          A SZÁMLA NYUGTÁI ÉS (a lista szerinti) MÁSOLATAI NEM TÖRLŐDNEK (barracuda, #3133): a nyugta csak a számlaszám alapján, a másolat a szigorú kulcs alapján
+          kötődött a számlához, és egy tévesen kötött mellék egy másik, valódi számla lehet. A „Nem számla” kupacba kerülnek, okkal (`REJECTED_WITH_MAIN`),
+          a főlaphoz való kötés megszűnik (a főlap törlődik), és a kupacból visszaállíthatók. Csak a még kötött, vagy a még váró sorokon hat.
+        */
+        await transaction.incomingSupplierDocument.updateMany({
+          where: {
+            OR: [
+              { reviewState: RECEIPT, mainDocumentId: id },
+              {
+                id: { in: [...copyIds] },
+                reviewState: { in: PENDING_STATES },
+              },
+            ],
+          },
+          data: {
+            reviewState: NOT_INVOICE,
+            reviewReason: "REJECTED_WITH_MAIN",
+            mainDocumentId: null,
+          },
+        });
         await resolveRun(
           transaction,
           before.suggestionDecisionRunId,

@@ -686,6 +686,14 @@ export interface InvoiceCollectionSuggestion {
     reason: SupplierRuleRefusalCode;
     ruleLabel: string | null;
   } | null;
+  /** Az ugyanazon számlaszámú és feladó-tartományú, többször érkezett példányok (egy számlaszám egy sor): a sor "N másolat" jelzése. */
+  copies: InvoiceCollectionSuggestionAttachment[];
+  /** A számlájához kötött nyugták (nem külön sorok). */
+  receipts: InvoiceCollectionSuggestionAttachment[];
+  /** A nyitott terhelés, aminek ez a párja (a lista elején), vagy null. */
+  debitPair: InvoiceCollectionSuggestionDebitPair | null;
+  /** Ha nincs pár: miért nem. */
+  pairNote: InvoiceCollectionSuggestionPairNote | null;
 }
 
 /**
@@ -707,8 +715,79 @@ export type SupplierRuleRefusalCode =
   | "NO_AMOUNT"
   | "SAME_NUMBER";
 
+/**
+ * A "NEM SZÁMLA" KUPAC OKA (Balázs 2026-12-02, task t-20261202-javasolt-szamlak-szures): amiért egy begyűjtött PDF nem a Javasolt számlák listára kerül. A tartalom
+ * megmarad (visszaállítható); az oka a soron MAGYARUL áll, hogy egy pillantásból látsszon, miért ott van.
+ */
+export type SuggestionNotInvoiceReason =
+  | "ORDER_CONFIRMATION"
+  | "PROFORMA"
+  | "LEGAL"
+  | "OTHER_DOCUMENT"
+  | "REMINDER"
+  | "UNREADABLE"
+  /** Egy elvetett számla másolata vagy nyugtája: nem törlődik, a kupacba kerül, visszaállítható (barracuda, #3133). */
+  | "REJECTED_WITH_MAIN";
+
+export const SUGGESTION_NOT_INVOICE_LABELS: Record<
+  SuggestionNotInvoiceReason,
+  string
+> = {
+  ORDER_CONFIRMATION: "Rendelés-visszaigazolás",
+  PROFORMA: "Díjbekérő",
+  LEGAL: "Jogi tájékoztató",
+  OTHER_DOCUMENT: "Ajánlat vagy szerződés",
+  REMINDER: "Fizetési emlékeztető",
+  UNREADABLE: "Olvashatatlan (nincs számlaszám)",
+  REJECTED_WITH_MAIN: "Elvetett számla másolata vagy nyugtája",
+};
+
+/** Egy elem a "Nem számla" kupacban. */
+export interface InvoiceCollectionNotInvoice {
+  documentId: string;
+  fileName: string;
+  sender: string | null;
+  subject: string | null;
+  receivedAt: string | null;
+  reason: SuggestionNotInvoiceReason;
+  invoiceNumber: string | null;
+  gross: string | null;
+  currency: string | null;
+}
+
+export interface InvoiceCollectionNotInvoiceResponse {
+  items: InvoiceCollectionNotInvoice[];
+}
+
+/** Egy melléklet a javasolt számla során: a nyugta, vagy az ugyanazon számlaszámú másolat. */
+export interface InvoiceCollectionSuggestionAttachment {
+  documentId: string;
+  fileName: string;
+  subject: string | null;
+  receivedAt: string | null;
+}
+
+/**
+ * A TERHELÉS, AMELYNEK A JAVASLAT A PÁRJA (acrobot 64552): a javaslat szállítója ÉS összege egy nyitott (`NOT_MATCHED`) banki terheléssel egyezik. A lista az ilyen sort
+ * ELÖL mutatja, jelölve, és a terhelés során a J1 jelzés egy kattintással elfogadhatóvá teszi. A kézi elfogadás elve marad.
+ */
+export interface InvoiceCollectionSuggestionDebitPair {
+  itemId: string;
+  month: string;
+  bookingDate: string;
+  partner: string | null;
+  amount: string;
+  currency: string;
+}
+
+/** Miért NEM párosodott egy javaslat nyitott terheléssel (a sor megmondja): a lap magyarul írja ki. */
+export type InvoiceCollectionSuggestionPairNote =
+  "NO_OPEN_DEBIT" | "AMOUNT_DIFFERS" | "NO_AMOUNT";
+
 export interface InvoiceCollectionSuggestionsResponse {
   items: InvoiceCollectionSuggestion[];
+  /** Hány dokumentum áll a "Nem számla" kupacban (a lap füle ezt mutatja). */
+  notInvoiceCount: number;
   /** Ennyi napja vár döntésre egy `UNASSIGNED` fájl, mire a lista figyelmeztet. */
   staleAfterDays: number;
   /** Hány `UNASSIGNED` fájl vár a határnál régebben döntésre (a napi számla-ellenőrzés ezt olvassa). */
