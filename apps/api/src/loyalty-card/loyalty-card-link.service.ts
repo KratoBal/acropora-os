@@ -32,7 +32,10 @@ import {
   MAIL_SENDER,
   type MailSender,
 } from "../notifications/mail/mail.port.js";
-import { TICKET_MAIL_ENV } from "../notifications/mail/gmail-mail.sender.js";
+import {
+  TICKET_MAIL_ENV,
+  TicketMailError,
+} from "../notifications/mail/gmail-mail.sender.js";
 import {
   loyaltyCardMail,
   loyaltyCardMailFrom,
@@ -46,6 +49,16 @@ import {
 export interface LoyaltyCardLink {
   medusaCustomerId: string;
   source: LoyaltyCardLinkSource;
+}
+
+/** The step of the card mail that failed: the QR image, or building and sending the mail. */
+export type LoyaltyCardMailStage = "qr" | "mail";
+
+/** A failure's kind without its text: the mail sender's code (`TICKET_MAIL_...`), or the error's name. */
+export function failureKind(error: unknown): string {
+  if (error instanceof TicketMailError) return error.code.slice(0, 80);
+  if (error instanceof Error) return error.name.slice(0, 80);
+  return "unknown";
 }
 
 /**
@@ -110,23 +123,36 @@ export class LoyaltyCardLinkService {
       recorded.id,
       link.medusaCustomerId,
     );
+    /*
+      WHICH STEP FAILED, IN THE ANSWER (acrobot 65189): the test server's log is not readable from the fleet, and the card mail
+      failed there twice with the same 502. The answer names the step (`qr`: the QR image, `mail`: building or sending the mail)
+      and the failure's kind (the mail sender's code, or the error's name), never its message: a message can carry an address or
+      a provider's text. The log keeps the whole message, as before.
+    */
+    let stage: LoyaltyCardMailStage = "qr";
     try {
+      const qrPng = await loyaltyCardQrPng(customer.customerNumber);
+      stage = "mail";
       await this.mail.send(
         loyaltyCardMail({
           email,
           customerNumber: customer.customerNumber,
-          qrPng: await loyaltyCardQrPng(customer.customerNumber),
+          qrPng,
           from: loyaltyCardMailFrom(this.environment),
           wallet: await this.walletLinks(customer.id),
         }),
       );
     } catch (error) {
+      const kind = failureKind(error);
       this.logger.error(
-        `Loyalty card mail for customer ${customer.id} (request ${recorded.id}) was not sent: ${error instanceof Error ? error.message : String(error)}`,
+        `Loyalty card mail for customer ${customer.id} (request ${recorded.id}) was not sent at ${stage} (${kind}): ${error instanceof Error ? error.message : String(error)}`,
       );
-      throw new BadGatewayException(
-        "A webshop-vevő kötve, de a kártya levele nem ment ki. Próbáld újra; a kérés rögzítve van.",
-      );
+      throw new BadGatewayException({
+        statusCode: 502,
+        message:
+          "A webshop-vevő kötve, de a kártya levele nem ment ki. Próbáld újra; a kérés rögzítve van.",
+        failure: { stage, kind },
+      });
     }
     const sentAt = await this.repository.markRequestSent(recorded.id);
     return {
