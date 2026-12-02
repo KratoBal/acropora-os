@@ -1129,9 +1129,11 @@ const TOTAL_LABEL =
   címkés bruttó mellé eltérő értékeket tettek: a döntetlen két helyes bruttót ürített ki. Ezért a csupasz „Total”
   sorokat csak akkor nézzük, ha a fenti címkék közül egy sem adott értéket.
 */
-// a pénznem zárójelben is állhat („Total (€)”, „Total (RSD)”, DOO Aquadecor), de csak pénznem: a „Total (net)” nem címke
+// a pénznem zárójelben is állhat („Total (€)”, „Total (RSD)”, DOO Aquadecor), de csak pénznem: a „Total (net)” nem címke.
+// A MAGYAR TÁBLÁZAT „ÖSSZESEN” SORA ugyanez (vidaXL, Murexin; t-20261202-osszeg-nem-olvashato, acrobot 64767): „Összesen | nettó |
+// áfa | bruttó”, a sor utolsó értéke a bruttó, és ugyanúgy csak tartalék, ha más címke nem adott értéket
 const BARE_TOTAL_LABEL =
-  /^\s*total(?=\s*(?:[|:€$£\d]|(?:HUF|EUR|USD|GBP|Ft)(?!\p{L})|\(\s*(?:[€$£]|HUF|EUR|USD|GBP|Ft|RSD|CHF|PLN|CZK|RON)\s*\)|$))/iu;
+  /^\s*(?:total|[öo]sszesen)(?=\s*(?:[|:€$£\d]|(?:HUF|EUR|USD|GBP|Ft)(?!\p{L})|\(\s*(?:[€$£]|HUF|EUR|USD|GBP|Ft|RSD|CHF|PLN|CZK|RON)\s*\)|$))/iu;
 const SIGNED_AMOUNT =
   /(?<![\d.,])([-\u2212]\s?)?(\d{1,3}(?:[ \u00a0.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)(?!\d)/gu;
 // a kód nem lehet egy szó része (az „EUROPA” nem euró): előtte, utána nem állhat betű
@@ -1196,10 +1198,45 @@ export function labelledTotal(
 function bareTotalHits(
   lines: readonly string[],
 ): { value: number; currency: string | null }[] {
-  const hits = labelHits(lines, BARE_TOTAL_LABEL);
+  const bare = labelHits(lines, BARE_TOTAL_LABEL);
+  const hits = bare.length ? bare : headerTotalHits(lines);
   if (new Set(hits.map((h) => h.value)).size <= 1) return hits;
   const known = hits.filter((h) => h.currency);
   return known.length && known.length < hits.length ? known : hits;
+}
+
+/**
+ * A „TOTAL” MINT TÁBLÁZAT-FEJLÉC (Trotec 47458815, t-20261202-osszeg-nem-olvashato): „Net amount | HUF | Freight | Sum tax |
+ * Total | HUF”, az értékek a KÖVETKEZŐ sorban, és a sor utolsó értéke a „Total” oszlopé. Csak ha a „Total” cella után már
+ * csak pénznem (vagy üres) cella áll, vagyis a Total a táblázat utolsó érték-oszlopa; a pénznem a fejlécé. Több ilyen fejléc
+ * közül az utolsó (az összesítő táblázat) dönt, mert a tételtáblázat fejlécében is állhat „Total”. Az utolsó tartalék:
+ * címke és csupasz „Total”/„Összesen” sor híján.
+ */
+function headerTotalHits(
+  lines: readonly string[],
+): { value: number; currency: string | null }[] {
+  const hits: { value: number; currency: string | null }[] = [];
+  for (let i = 0; i + 1 < lines.length; i++) {
+    const cells = lines[i]!.split("|").map((cell) => cell.trim());
+    // „Total -” is (Trotec: a kötőjel a fejléc-cella része)
+    const at = cells.findIndex((cell) => /^total(?:\s*[-:])?$/iu.test(cell));
+    if (at <= 0) continue;
+    const after = cells.slice(at + 1);
+    if (
+      !after.every((cell) => /^(?:HUF|EUR|USD|GBP|Ft\.?|[€$£])?$/u.test(cell))
+    )
+      continue;
+    const values = [...lines[i + 1]!.matchAll(SIGNED_AMOUNT)]
+      .map((m) => (m[1] ? -1 : 1) * amountValue(m[2]!))
+      .filter((v) => Number.isFinite(v) && v !== 0);
+    if (values.length === 0) continue;
+    hits.push({
+      value: values[values.length - 1]!,
+      currency: currencyIn(after.join(" ")),
+    });
+  }
+  // a tételtáblázatnak is lehet „Total” oszlopa (Trotec: a tétel sora előbb áll): az UTOLSÓ, az összesítő táblázat dönt
+  return hits.slice(-1);
 }
 
 /** Egy címke-fajta találatai: a címke utáni (vagy, ha a címke egyedül áll, a következő sor) utolsó összege. */
