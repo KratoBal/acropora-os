@@ -2092,3 +2092,54 @@ describe("labelledTotal: the suggestions list's unread totals", () => {
     assert.equal(total(["Total (€) | 10,00", "Total (HUF) | 4000"]), null);
   });
 });
+
+/*
+  A TÁBLÁZAT-SOR VÉGÖSSZEGE (t-20261202-osszeg-nem-olvashato, második mérés: acrobot 64767, 10 élő dokumentum). A sorok a valódi
+  összesítő sorok ALAKJA, cím és név nélkül. MI PIROSÍT: ha a magyar „Összesen” sor nem tartalék-címke; ha a fejléc-„Total”
+  oszlopa nem a következő sorból olvas; ha a tételtáblázat „Total” oszlopa dönt az összesítőé helyett; ha a „Total -” fejléc
+  nem ismerős; ha a Total után nem csak pénznem-cella áll, és mégis fejlécnek számít.
+*/
+describe("labelledTotal: table rows", () => {
+  it("vidaXL and a negative Murexin document: the Hungarian Összesen row, its last value", () => {
+    assert.deepEqual(
+      labelledTotal([
+        "Fizetendő pénznem: HUF",
+        "Részösszeg | | | | 64606.30 | 0.00 | 64606.30",
+        "Összesen | | | 64606.30 | 0.00 | 64606.30",
+      ]),
+      { gross: "64606.3", currency: "HUF" },
+    );
+    assert.deepEqual(
+      labelledTotal([
+        "Összesen: | -1 221 883 | -329 908 | -1 551 791",
+        "áfa 27 %: | -329 908",
+        "Összesen:",
+        "-1 551 791 HUF",
+      ]),
+      { gross: "-1551791", currency: "HUF" },
+    );
+  });
+
+  it("Trotec: Total as the summary table's last column header, the value in the next row", () => {
+    assert.deepEqual(
+      labelledTotal([
+        "Pos. | Item No. | Description | Qty | Unit | Price | Price/each | Total | HUF",
+        "1 | 4610000201 | Pump TDP 370 E | 1,00 | pcs | 56692,13 | 56692,13",
+        "Net amount - | HUF | Freight | Sum b.tax | Total - | HUF",
+        "56692,13 | 2204,72 | 58896,85 | 58896,85",
+      ]),
+      { gross: "58896.85", currency: "HUF" },
+    );
+  });
+
+  it("CONTROL: a Total header followed by a value column is no total header", () => {
+    assert.equal(
+      labelledTotal([
+        "Item | Total | Discount",
+        "Pump | 100,00 | 10,00",
+        "EUR",
+      ]),
+      null,
+    );
+  });
+});
