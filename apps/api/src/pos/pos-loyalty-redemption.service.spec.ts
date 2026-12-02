@@ -119,6 +119,8 @@ function build(
     balance: async () => options.balance ?? 3000,
   };
   const linker: PosLoyaltyLinker = {
+    // the redemption resolves the link with `medusaCustomerFor`; the lookup's `existingFor` is not this service's path
+    existingFor: async () => "cus_1",
     medusaCustomerFor:
       options.link ??
       (async () => ({ medusaCustomerId: "cus_1", source: "linked" })),
