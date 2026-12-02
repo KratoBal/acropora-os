@@ -1,6 +1,6 @@
 "use client";
 
-import { PilotButton } from "@acropora/ui";
+import { ConfirmDialog, PilotButton, PilotFileInput } from "@acropora/ui";
 import {
   LOYALTY_CARD_IMAGE_SLOTS,
   type LoyaltyCardImageInfo,
@@ -84,6 +84,9 @@ export function LoyaltyCardImages({
 }) {
   const [images, setImages] = useState<LoyaltyCardImageInfo[] | null>(null);
   const [busy, setBusy] = useState<LoyaltyCardImageSlot | null>(null);
+  // the delete asks first (ConfirmDialog), as every delete a screen can start does
+  const [pendingRemove, setPendingRemove] =
+    useState<LoyaltyCardImageSlot | null>(null);
   const inputs = useRef(new Map<string, HTMLInputElement>());
 
   const load = useCallback(async () => {
@@ -159,11 +162,10 @@ export function LoyaltyCardImages({
                 title={place.title}
               />
               <div className="flex flex-wrap items-center gap-2">
-                <input
+                <PilotFileInput
                   ref={(element) => {
                     if (element) inputs.current.set(place.slot, element);
                   }}
-                  type="file"
                   accept="image/png,image/jpeg,image/webp"
                   aria-label={`${place.title}: kép választása`}
                   disabled={busy !== null}
@@ -176,7 +178,7 @@ export function LoyaltyCardImages({
                   <PilotButton
                     variant="ghost"
                     disabled={busy !== null}
-                    onClick={() => void remove(place.slot)}
+                    onClick={() => setPendingRemove(place.slot)}
                   >
                     Kép törlése
                   </PilotButton>
@@ -186,6 +188,23 @@ export function LoyaltyCardImages({
           );
         })}
       </ul>
+      <ConfirmDialog
+        open={pendingRemove !== null}
+        title={`Törlöd a képet: ${
+          LOYALTY_CARD_IMAGE_SLOTS.find((p) => p.slot === pendingRemove)
+            ?.title ?? ""
+        }?`}
+        consequence="A kártya ezen a helyen kép nélkül, a mai kinézettel megy ki."
+        recovery="Visszaállításhoz újra fel kell tölteni a képet."
+        confirmLabel="Törlés"
+        busy={busy !== null}
+        onConfirm={() => {
+          const slot = pendingRemove;
+          setPendingRemove(null);
+          if (slot) void remove(slot);
+        }}
+        onCancel={() => setPendingRemove(null)}
+      />
     </div>
   );
 }

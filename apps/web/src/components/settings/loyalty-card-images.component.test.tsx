@@ -94,6 +94,22 @@ describe("LoyaltyCardImages", () => {
     fireEvent.click(
       within(google).getByRole("button", { name: "Kép törlése" }),
     );
+    // the delete asks first: nothing is sent until the question is confirmed, and "Mégsem" sends nothing
+    const dialog = await screen.findByRole("dialog", {
+      name: "Törlöd a képet: Google Wallet főkép?",
+    });
+    expect(api.removeImage).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Mégsem" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(api.removeImage).not.toHaveBeenCalled();
+    fireEvent.click(
+      within(google).getByRole("button", { name: "Kép törlése" }),
+    );
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Törlés",
+      }),
+    );
     await waitFor(() =>
       expect(api.removeImage).toHaveBeenCalledWith("tok", "google-hero"),
     );
