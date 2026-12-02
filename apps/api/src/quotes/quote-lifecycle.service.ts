@@ -1,15 +1,30 @@
 import {
   ConflictException,
+  Inject,
   Injectable,
+  Logger,
   NotFoundException,
 } from "@nestjs/common";
 import { Prisma, prisma } from "@acropora/database";
 import type { AuthenticatedUser } from "@acropora/types";
 
+import { DOCUMENT_STORE } from "../service-assets/document-store/document-store.provider.js";
+import type { DocumentStore } from "../service-assets/document-store/document-store.js";
+
 import { nextQuoteNumber } from "./quote-number.js";
 import { copyVersionContent } from "./quote-version-editor.js";
 
 /** Closed quotes: no new version, no reopening; a copy as a new quote is the way on. */
+
+/**
+ * The events a quote may have and still be deleted: its creation, a new version and a publish. Anything else (a send, a link, an
+ * acceptance, a postponement, a handoff, a proforma) means it left the house or was worked on past the draft.
+ */
+const DELETABLE_EVENT_KINDS: ReadonlySet<string> = new Set([
+  "CREATED",
+  "VERSION_CREATED",
+  "PUBLISHED",
+]);
 
 /** A copy's validity when the source's has already passed. */
 const COPY_VALID_DAYS = 30;
@@ -38,16 +53,20 @@ function plusDays(day: string, days: number): string {
 @Injectable()
 export class QuoteLifecycleService {
   private readonly database = prisma;
+  private readonly logger = new Logger(QuoteLifecycleService.name);
+
+  constructor(@Inject(DOCUMENT_STORE) private readonly store: DocumentStore) {}
 
   /**
-   * DELETE A DRAFT: only a quote that was never published or sent (status
-   * DRAFT, every version a DRAFT), with no acceptance, acceptance link, mail,
-   * handoff or project, and no event but its creation. Hard delete in one
-   * transaction, with one audit row that keeps the number, the title and who
-   * deleted it. Anything else is a cancellation, not a deletion.
+   * DELETE A QUOTE THAT NEVER LEFT THE HOUSE (Luca, card 5937bdf2; widened 2026-12-02, acrobot 64913): a quote whose status is still DRAFT
+   * (nothing was sent) and that has no acceptance, acceptance link, mail, handoff, project or partner order, and no event but its
+   * creation, a new version and a PUBLISH. A published version is only a locked draft with a stored PDF: the customer has not seen it
+   * until it is sent or a link is issued, and both leave a trace that blocks the delete. Hard delete in one transaction, with one audit
+   * row that keeps the number, the title, who deleted it and how many published versions went with it; the stored PDFs are removed
+   * after the commit (best effort, an orphan is logged). Anything that went out is a cancellation, not a deletion.
    */
   async deleteDraft(quoteId: string, user: AuthenticatedUser) {
-    return this.database.$transaction(async (tx) => {
+    const deleted = await this.database.$transaction(async (tx) => {
       const rows = await tx.$queryRaw<Array<{ status: string }>>(
         Prisma.sql`SELECT "status" FROM "Quote" WHERE "id" = ${quoteId} FOR UPDATE`,
       );
@@ -61,7 +80,8 @@ export class QuoteLifecycleService {
           status: true,
           project: { select: { id: true } },
           handoff: { select: { id: true } },
-          versions: { select: { id: true, status: true } },
+          partnerOrder: { select: { id: true } },
+          versions: { select: { id: true, status: true, pdfStorageKey: true } },
           events: { select: { kind: true } },
           _count: {
             select: {
@@ -75,18 +95,20 @@ export class QuoteLifecycleService {
       const why =
         quote.status !== "DRAFT"
           ? "Csak tervezet állapotú ajánlat törölhető; a többi lemondható."
-          : quote.versions.some((v) => v.status !== "DRAFT")
-            ? "Publikált ajánlat nem törölhető; lemondható."
-            : quote._count.acceptances ||
-                quote._count.acceptanceLinks ||
-                quote._count.mailDeliveries ||
-                quote.handoff ||
-                quote.project ||
-                quote.events.some((e) => e.kind !== "CREATED")
-              ? "Küldött vagy elfogadásra kiadott ajánlat nem törölhető; lemondható."
-              : null;
+          : quote._count.acceptances ||
+              quote._count.acceptanceLinks ||
+              quote._count.mailDeliveries ||
+              quote.handoff ||
+              quote.project ||
+              quote.partnerOrder ||
+              quote.events.some((e) => !DELETABLE_EVENT_KINDS.has(e.kind))
+            ? "Küldött vagy elfogadásra kiadott ajánlat nem törölhető; lemondható."
+            : null;
       if (why) throw new ConflictException(why);
       const versionIds = quote.versions.map((v) => v.id);
+      const pdfKeys = quote.versions.flatMap((v) =>
+        v.pdfStorageKey ? [v.pdfStorageKey] : [],
+      );
       await tx.quoteBomItem.deleteMany({
         where: { versionId: { in: versionIds } },
       });
@@ -117,11 +139,36 @@ export class QuoteLifecycleService {
             quoteNumber: quote.quoteNumber,
             title: quote.title,
             versionCount: versionIds.length,
+            // the published versions that went with it, and their stored PDFs (removed after the commit)
+            ...(pdfKeys.length > 0
+              ? {
+                  publishedVersionCount: quote.versions.filter(
+                    (v) => v.status !== "DRAFT",
+                  ).length,
+                  storedPdfCount: pdfKeys.length,
+                }
+              : {}),
           },
         },
       });
-      return { id: quoteId, quoteNumber: quote.quoteNumber };
+      return { id: quoteId, quoteNumber: quote.quoteNumber, pdfKeys };
     });
+    // the stored files go after the commit: a file left behind is an orphan the store's own check reports, a row left behind would be
+    // a quote whose PDF is gone; so the rows decide, and a failed removal is logged, not raised
+    for (const documentId of deleted.pdfKeys) {
+      try {
+        await this.store.delete({
+          owner: "quote",
+          ownerId: quoteId,
+          documentId,
+        });
+      } catch (error) {
+        this.logger.warn(
+          `Ajánlat törlése: a tárolt PDF nem törlődött (${deleted.quoteNumber}, ${documentId}): ${error instanceof Error ? error.name : "hiba"}`,
+        );
+      }
+    }
+    return { id: deleted.id, quoteNumber: deleted.quoteNumber };
   }
 
   /**

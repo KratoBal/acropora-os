@@ -37,6 +37,7 @@ import {
   emptyAddress,
   parsePaymentDueDays,
 } from "./customer-form-parts";
+import { LoyaltyCardPanel } from "./loyalty-card-panel";
 
 const ADDRESS_TITLE: Record<CustomerAddress["type"], string> = {
   BILLING: "Számlázási cím",
@@ -584,6 +585,14 @@ export function CustomerDetailPage({ customerId }: { customerId: string }) {
           </div>
         )}
       </form>
+
+      {canManage && !mirror ? (
+        <LoyaltyCardPanel
+          token={token}
+          customerId={customer.id}
+          savedEmail={customer.email}
+        />
+      ) : null}
     </div>
   );
 }

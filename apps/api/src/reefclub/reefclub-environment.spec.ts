@@ -93,6 +93,9 @@ const NOT_SECRET_INTERNAL_NAMES = new Set([
   "INVOICE_SUPPLIER_RULE_TRUSTED_DOMAINS",
   // the research source discovery's switch (S2): on | off, not a secret
   "KNOWLEDGE_DISCOVERY",
+  // the loyalty card mail's From: address and display name (card e295215d): an address, not a secret
+  "LOYALTY_CARD_MAIL_FROM",
+  "LOYALTY_CARD_MAIL_FROM_NAME",
   "MAINTENANCE_INVOICE_ISSUE_ENABLED",
   "MISSING_INVOICES_DRIVE_FOLDER_URL",
   // the payment intermediaries of the missing-invoices matching (acrobot 58103): a list of name patterns, not a secret
