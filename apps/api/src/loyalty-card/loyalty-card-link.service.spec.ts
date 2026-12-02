@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  BadGatewayException,
   BadRequestException,
   ConflictException,
   NotFoundException,
@@ -14,6 +15,10 @@ import type {
 } from "../integrations/medusa/medusa-admin.client.js";
 import { MedusaConnectionError } from "../integrations/medusa/medusa-connection.types.js";
 import type { MedusaCredentialProvider } from "../integrations/medusa/medusa-credential.provider.js";
+import type {
+  MailSender,
+  OutgoingMail,
+} from "../notifications/mail/mail.port.js";
 import { LoyaltyCardLinkService } from "./loyalty-card-link.service.js";
 import type {
   LoyaltyCardCustomer,
@@ -43,6 +48,7 @@ function fakeRepository(
     email: string;
     requestedById: string;
     medusaCustomerId: string | null;
+    sentAt: Date | null;
   }> = [];
   const repository = {
     customer: async (id: string) => {
@@ -64,13 +70,19 @@ function fakeRepository(
       requestedById: string;
     }) => {
       const id = `r${requests.length + 1}`;
-      requests.push({ id, ...input, medusaCustomerId: null });
+      requests.push({ id, ...input, medusaCustomerId: null, sentAt: null });
       return { id, requestedAt: new Date("2026-12-02T16:00:00.000Z") };
     },
     setRequestMedusaCustomer: async (id: string, medusaId: string) => {
       const row = requests.find((request) => request.id === id);
       assert.ok(row);
       row.medusaCustomerId = medusaId;
+    },
+    markRequestSent: async (id: string) => {
+      const row = requests.find((request) => request.id === id);
+      assert.ok(row);
+      row.sentAt = new Date("2026-12-02T16:00:05.000Z");
+      return row.sentAt;
     },
   } as unknown as LoyaltyCardRepository;
   return { repository, links, requests };
@@ -102,12 +114,25 @@ const credentials = {
   resolve: async () => ({ apiKey: "k", source: "database", revision: "r" }),
 } as unknown as MedusaCredentialProvider;
 
+/** The mails the service handed to the sender; `fail` makes the sender throw, as a refused send does. */
+function fakeMail(fail = false) {
+  const sent: OutgoingMail[] = [];
+  const sender: MailSender = {
+    send: async (mail) => {
+      if (fail) throw new Error("smtp down");
+      sent.push(mail);
+    },
+  };
+  return { sender, sent };
+}
+
 function service(
   repository: LoyaltyCardRepository,
   client: MedusaAdminClient,
   provider: MedusaCredentialProvider = credentials,
+  mail: MailSender = fakeMail().sender,
 ) {
-  return new LoyaltyCardLinkService(repository, provider, () => client);
+  return new LoyaltyCardLinkService(repository, provider, mail, () => client);
 }
 
 const guest = (id: string, email = "anna@example.test"): MedusaCustomerRef => ({
@@ -257,14 +282,22 @@ describe("LoyaltyCardLinkService.medusaCustomerFor", () => {
 });
 
 describe("LoyaltyCardLinkService.request", () => {
-  it("records who asked and when, then stores the webshop customer on the request", async () => {
+  it("records who asked and when, links, mails the card, then marks the request sent", async () => {
     const { repository, requests } = fakeRepository();
     const { client } = fakeClient([guest("cus_a")]);
-    const result = await service(repository, client).request("c1", "u1");
+    const mail = fakeMail();
+    const result = await service(
+      repository,
+      client,
+      credentials,
+      mail.sender,
+    ).request("c1", "u1");
     assert.deepEqual(result, {
       requestId: "r1",
       requestedAt: "2026-12-02T16:00:00.000Z",
+      sentAt: "2026-12-02T16:00:05.000Z",
       email: "anna@example.test",
+      customerNumber: "VEVO-00042",
       medusaCustomerId: "cus_a",
       source: "guest",
     });
@@ -275,8 +308,54 @@ describe("LoyaltyCardLinkService.request", () => {
         email: "anna@example.test",
         requestedById: "u1",
         medusaCustomerId: "cus_a",
+        sentAt: new Date("2026-12-02T16:00:05.000Z"),
       },
     ]);
+    assert.equal(mail.sent.length, 1);
+    assert.deepEqual(mail.sent[0]?.to, ["anna@example.test"]);
+    assert.match(mail.sent[0]?.text ?? "", /VEVO-00042/);
+    assert.equal(mail.sent[0]?.inlineImages?.length, 1);
+  });
+
+  it("sends from the card's own address when it is set", async () => {
+    const { repository } = fakeRepository();
+    const { client } = fakeClient([guest("cus_a")]);
+    const mail = fakeMail();
+    await new LoyaltyCardLinkService(
+      repository,
+      credentials,
+      mail.sender,
+      () => client,
+      { LOYALTY_CARD_MAIL_FROM: "info@acropora.hu" },
+    ).request("c1", "u1");
+    assert.equal(mail.sent[0]?.from, '"Acropora" <info@acropora.hu>');
+  });
+
+  it("answers 502 when the card mail is refused, keeping the request and the link but no sentAt", async () => {
+    const { repository, requests, links } = fakeRepository();
+    const { client } = fakeClient([guest("cus_a")]);
+    await assert.rejects(
+      service(repository, client, credentials, fakeMail(true).sender).request(
+        "c1",
+        "u1",
+      ),
+      BadGatewayException,
+    );
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0]?.medusaCustomerId, "cus_a");
+    assert.equal(requests[0]?.sentAt, null);
+    assert.equal(links.get("cus_a"), "c1");
+  });
+
+  it("sends no mail when the webshop link fails", async () => {
+    const { repository } = fakeRepository();
+    const { client } = fakeClient([registered("cus_1"), registered("cus_2")]);
+    const mail = fakeMail();
+    await assert.rejects(
+      service(repository, client, credentials, mail.sender).request("c1", "u1"),
+      ConflictException,
+    );
+    assert.equal(mail.sent.length, 0);
   });
 
   it("keeps the request row when the webshop link fails afterwards", async () => {
