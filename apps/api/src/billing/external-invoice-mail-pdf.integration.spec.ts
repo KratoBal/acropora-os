@@ -83,13 +83,19 @@ describe(
 
     before(async () => {
       if (gate.mode === "refuse") throw new Error(gate.reason);
-      const order = async (key: string, orderedAt: string | null) =>
+      const order = async (
+        key: string,
+        orderedAt: string | null,
+        totalGross = "29210",
+        currency = "HUF",
+      ) =>
         (
           await prisma.salesOrder.create({
             data: {
               orderNumber: `UT${suffix}-${key}`,
               channel: "UNAS",
-              totalGross: new Prisma.Decimal("29210"),
+              totalGross: new Prisma.Decimal(totalGross),
+              currency,
               orderedAt: orderedAt ? new Date(orderedAt) : null,
             },
           })
@@ -124,6 +130,25 @@ describe(
       await invoice("00006", {
         salesOrderId: undated,
         createdAt: new Date("2026-08-20T09:00:00Z"),
+      });
+      // the forint invoice rounds to whole forints, the order total does not (ACRW-2026/00443: 87 625,30 vs 87 625)
+      await invoice("00007", {
+        salesOrderId: await order(
+          "huf-fraction",
+          "2026-08-16T09:00:00Z",
+          "87625.30",
+        ),
+      });
+      await invoice("00008", {
+        salesOrderId: await order("huf-half", "2026-08-17T09:00:00Z", "100.50"),
+      });
+      await invoice("00009", {
+        salesOrderId: await order(
+          "eur",
+          "2026-08-18T09:00:00Z",
+          "12.34",
+          "EUR",
+        ),
       });
       // the twin of 00002, written as the feed writes it: lower case, a space
       await prisma.externalBillingDocument.create({
@@ -165,6 +190,9 @@ describe(
         rows.map((row) => [row.documentNumber, Number(row.grossAmount)]),
         [
           [number("00001"), 29210],
+          [number("00007"), 87625],
+          [number("00008"), 101],
+          [number("00009"), 12.34],
           [number("00006"), 29210],
         ],
       );
