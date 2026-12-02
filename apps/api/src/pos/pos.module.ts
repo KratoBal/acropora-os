@@ -6,6 +6,7 @@ import { PosInternalUseRepository } from "./pos-internal-use.repository.js";
 import { PosInternalUseService } from "./pos-internal-use.service.js";
 import { ExistingLinkLoyaltyLinker } from "./pos-loyalty.linker.js";
 import { POS_LOYALTY_LINKER, POS_LOYALTY_SHOP } from "./pos-loyalty.ports.js";
+import { PosLoyaltyRedemptionService } from "./pos-loyalty-redemption.service.js";
 import { PosLoyaltyRepository } from "./pos-loyalty.repository.js";
 import { PosLoyaltyScheduler } from "./pos-loyalty.scheduler.js";
 import { PosLoyaltyService } from "./pos-loyalty.service.js";
@@ -26,6 +27,7 @@ import { PosSaleService } from "./pos-sale.service.js";
   providers: [
     PosLoyaltyRepository,
     PosLoyaltyService,
+    PosLoyaltyRedemptionService,
     PosLoyaltyScheduler,
     MedusaPosLoyaltyShop,
     { provide: POS_LOYALTY_SHOP, useExisting: MedusaPosLoyaltyShop },

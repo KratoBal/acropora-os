@@ -13,6 +13,7 @@ import {
   type PosLoyaltyLinker,
   type PosLoyaltyShop,
 } from "./pos-loyalty.ports.js";
+import { redemptionRulesFrom } from "./pos-loyalty-redemption.service.js";
 import { PosLoyaltyRepository } from "./pos-loyalty.repository.js";
 import {
   posAccrualPoints,
@@ -232,12 +233,19 @@ export class PosLoyaltyService {
     const customer = await this.rows.customerByNumber(number.trim());
     if (!customer) return null;
     let loyaltyBalance: number | null = null;
+    let redemption: PosCustomerLookup["redemption"] = null;
     try {
       const linked = await this.rows.medusaLink(customer.id);
-      if (linked) loyaltyBalance = await this.shop.balance(linked);
+      if (linked) {
+        loyaltyBalance = await this.shop.balance(linked);
+        // a beváltás szabálya csak akkor jön, ha van mit beváltani: a mező máskülönben el sem kell
+        if (loyaltyBalance > 0)
+          redemption = redemptionRulesFrom(await this.shop.settings());
+      }
     } catch {
       // az egyenleg tájékoztatás: egy kiesett webshop nem veszi el a vevőt a kasszától
       loyaltyBalance = null;
+      redemption = null;
     }
     return {
       id: customer.id,
@@ -245,6 +253,7 @@ export class PosLoyaltyService {
       name: customer.displayName,
       email: customer.email,
       loyaltyBalance,
+      redemption,
     };
   }
 }

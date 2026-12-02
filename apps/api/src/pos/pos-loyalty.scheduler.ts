@@ -5,6 +5,7 @@ import {
   OnModuleInit,
 } from "@nestjs/common";
 
+import { PosLoyaltyRedemptionService } from "./pos-loyalty-redemption.service.js";
 import { PosLoyaltyService } from "./pos-loyalty.service.js";
 
 /** Az első kör az indulás után (a modulok és az adatbázis-kapcsolat előbb). */
@@ -24,7 +25,10 @@ export class PosLoyaltyScheduler implements OnModuleInit, OnModuleDestroy {
   private timer: NodeJS.Timeout | null = null;
   private running = false;
 
-  constructor(private readonly loyalty: PosLoyaltyService) {}
+  constructor(
+    private readonly loyalty: PosLoyaltyService,
+    private readonly redemption: PosLoyaltyRedemptionService,
+  ) {}
 
   onModuleInit(): void {
     this.starter = setTimeout(() => {
@@ -40,6 +44,19 @@ export class PosLoyaltyScheduler implements OnModuleInit, OnModuleDestroy {
     if (this.timer) clearInterval(this.timer);
   }
 
+  /** A beváltás elveszett vagy félbemaradt visszaírásai: a vevő pontja nem maradhat egy nem létező eladáson. Külön őr: a hibája a jóváírás körét nem viszi el. */
+  private async releaseRedemptions(now: Date): Promise<void> {
+    try {
+      const undone = await this.redemption.retryUnfinished(now);
+      if (undone > 0)
+        this.logger.log(`POS beváltás: ${undone} levonás visszaírva`);
+    } catch (error) {
+      this.logger.warn(
+        `POS beváltás: a kör hibázott: ${error instanceof Error ? error.name : "ismeretlen hiba"}`,
+      );
+    }
+  }
+
   /** Egy kör; a válasz a most jóváírt sorok száma (a teszt ezt olvassa). */
   async tick(now: Date = new Date()): Promise<number> {
     if (this.running) return 0;
@@ -48,6 +65,7 @@ export class PosLoyaltyScheduler implements OnModuleInit, OnModuleDestroy {
       const accrued = await this.loyalty.retryPending(now);
       if (accrued > 0)
         this.logger.log(`POS hűségpont: ${accrued} jóváírás utólag átment`);
+      await this.releaseRedemptions(now);
       return accrued;
     } catch (error) {
       this.logger.warn(

@@ -4,10 +4,12 @@ import {
   ArrayMinSize,
   IsArray,
   IsIn,
+  IsInt,
   IsNumber,
   IsOptional,
   IsPositive,
   IsString,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -52,6 +54,19 @@ export class CreatePosSaleLineDto {
   discountPercent?: number;
 }
 
+export class PosLoyaltyRedeemDto {
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(10_000_000)
+  points!: number;
+
+  /** A fizetési kísérlet azonosítója (a kliens adja); a szerver mintát is ellenőriz, mert a főkönyvi hivatkozásba kerül. */
+  @IsString()
+  @Matches(/^[A-Za-z0-9-]{8,64}$/)
+  key!: string;
+}
+
 export class CreatePosSaleDto {
   @IsIn(POS_PAYMENT_METHODS)
   paymentMethod!: (typeof POS_PAYMENT_METHODS)[number];
@@ -59,6 +74,11 @@ export class CreatePosSaleDto {
   @IsOptional()
   @IsString()
   customerId?: string;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => PosLoyaltyRedeemDto)
+  loyaltyRedeem?: PosLoyaltyRedeemDto;
 
   @Type(() => Number)
   @IsNumber()

@@ -16,6 +16,8 @@ import {
   POS_INTERNAL_USE_NOTE_MAX,
   POS_MANUAL_LINE_SKU,
   POS_MANUAL_VAT_RATES,
+  checkPosRedemption,
+  maxPosRedeemablePoints,
   type PosInternalUseListItem,
   type PosCustomerLookup,
   type PosInternalUseResult,
@@ -195,6 +197,15 @@ export function loyaltySentence(loyalty: PosSaleLoyalty): string {
   }
 }
 
+/** A fizetési kísérlet azonosítója a pontbeváltáshoz: a szerver ebből tudja, hogy az ismétlés ugyanaz a beváltás, nem egy új. */
+function newRedeemKey(): string {
+  const id =
+    typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  return `pos-${id}`;
+}
+
 function localDayRange(now = new Date()): {
   createdFrom: string;
   createdTo: string;
@@ -289,6 +300,9 @@ export function PilotPosTerminalPage() {
   const [customer, setCustomer] = useState<PosCustomerLookup | null>(null);
   const [customerError, setCustomerError] = useState<string | null>(null);
   const [lookingUpCustomer, setLookingUpCustomer] = useState(false);
+  // a pontból fizetett rész (4. szelet): a pontszám, és a fizetési kísérlet kulcsa (a pont módosítása és a vevő cseréje új kulcsot ad)
+  const [redeemPoints, setRedeemPoints] = useState(0);
+  const redeemKeyRef = useRef<string | null>(null);
   const [checkingOut, setCheckingOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<PosSaleResult | null>(null);
@@ -528,6 +542,21 @@ export function PilotPosTerminalPage() {
     [cart],
   );
   const totalGross = subtotalGross * (1 - discountPercent / 100);
+  // A PONTBEVÁLTÁS (4. szelet): csak eladásnál (a számla-átadásnál és a belső felhasználásnál nincs), és csak ha a vevőhöz a szerver szabályt adott
+  const redemptionRules =
+    paymentMethod !== "INVOICE" && paymentMethod !== "INTERNAL_USE"
+      ? (customer?.redemption ?? null)
+      : null;
+  const redemptionCheck =
+    redemptionRules && redeemPoints > 0
+      ? checkPosRedemption(redeemPoints, totalGross, redemptionRules)
+      : null;
+  const redeemedHuf = redemptionCheck?.ok ? redemptionCheck.valueHuf : 0;
+  const redemptionRefused = redemptionCheck !== null && !redemptionCheck.ok;
+  const resetRedemption = () => {
+    setRedeemPoints(0);
+    redeemKeyRef.current = null;
+  };
   // a számla tételenként egész forintra kerekít: Számlázásnál a kiírt összeg a
   // kerekített sorok összege, hogy a számla végösszegével egyezzen
   const invoiceLines = useMemo(
@@ -547,10 +576,12 @@ export function PilotPosTerminalPage() {
       .lookupCustomer(token, number)
       .then((found) => {
         setCustomer(found);
+        resetRedemption();
         setCustomerNumber("");
       })
       .catch((cause: unknown) => {
         setCustomer(null);
+        resetRedemption();
         setCustomerError(
           cause instanceof Error && cause.message
             ? cause.message
@@ -566,7 +597,13 @@ export function PilotPosTerminalPage() {
     // ever called from anywhere else. Not a token check: apiRequest
     // relies on the session cookie in production, same as everywhere
     // else in this component.
-    if (!canManage || cart.length === 0 || checkingOut || missingVat.length > 0)
+    if (
+      !canManage ||
+      cart.length === 0 ||
+      checkingOut ||
+      missingVat.length > 0 ||
+      redemptionRefused
+    )
       return;
     // neither one is a sale: the invoice hands over, the internal use has its own record (`recordInternalUse`)
     if (paymentMethod === "INVOICE" || paymentMethod === "INTERNAL_USE") return;
@@ -577,6 +614,14 @@ export function PilotPosTerminalPage() {
         paymentMethod,
         discountPercent,
         ...(customer ? { customerId: customer.id } : {}),
+        ...(redemptionCheck?.ok
+          ? {
+              loyaltyRedeem: {
+                points: redeemPoints,
+                key: (redeemKeyRef.current ??= newRedeemKey()),
+              },
+            }
+          : {}),
         lines: cart.map((line) =>
           line.manual
             ? {
@@ -601,6 +646,7 @@ export function PilotPosTerminalPage() {
         setCart([]);
         setDiscountPercent(0);
         setCustomer(null);
+        resetRedemption();
         setCustomerNumber("");
         setCustomerError(null);
         setSearchTerm("");
@@ -699,7 +745,9 @@ export function PilotPosTerminalPage() {
     );
   };
   const invoicing = paymentMethod === "INVOICE";
-  const payableGross = invoicing ? posInvoiceTotal(invoiceLines) : totalGross;
+  const payableGross = invoicing
+    ? posInvoiceTotal(invoiceLines)
+    : totalGross - redeemedHuf;
 
   if (!canView) {
     return (
@@ -762,7 +810,7 @@ export function PilotPosTerminalPage() {
             description={
               lastResult.stockWarnings.length > 0
                 ? `Figyelem, negatívba fordult a nyilvántartott készlet: ${lastResult.stockWarnings.map((warning) => `${warning.productName} (${warning.resultingQty})`).join(", ")}. Ez nem akadályozta meg az eladás rögzítését.`
-                : `A készlet helyileg lekönyvelve. A UNAS-szinkron a háttérben, ettől függetlenül fut.${lastResult.loyalty ? ` ${loyaltySentence(lastResult.loyalty)}` : ""}`
+                : `A készlet helyileg lekönyvelve. A UNAS-szinkron a háttérben, ettől függetlenül fut.${lastResult.detail.loyaltyRedeemedPoints ? ` Pontból fizetve: ${lastResult.detail.loyaltyRedeemedPoints} pont.` : ""}${lastResult.loyalty ? ` ${loyaltySentence(lastResult.loyalty)}` : ""}`
             }
             action={
               <button
@@ -1246,7 +1294,10 @@ export function PilotPosTerminalPage() {
                     </div>
                     <button
                       type="button"
-                      onClick={() => setCustomer(null)}
+                      onClick={() => {
+                        setCustomer(null);
+                        resetRedemption();
+                      }}
                       aria-label="Vevő levétele"
                       className="shrink-0"
                     >
@@ -1282,6 +1333,61 @@ export function PilotPosTerminalPage() {
                     </button>
                   </div>
                 )}
+                {customer && redemptionRules && customer.loyaltyBalance ? (
+                  <div
+                    data-testid="pos-redeem"
+                    className="flex flex-col gap-1 rounded-lg ring-1 ring-pilot-grey-200 p-2 text-[13px]"
+                  >
+                    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
+                      <NumberInput
+                        label="Beváltott pont"
+                        ariaLabel="Beváltott pont"
+                        suffix="pont"
+                        value={redeemPoints}
+                        min={0}
+                        onChange={(value) => {
+                          setRedeemPoints(
+                            Number.isFinite(value) && value > 0 ? value : 0,
+                          );
+                          redeemKeyRef.current = null;
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRedeemPoints(
+                            maxPosRedeemablePoints(
+                              customer.loyaltyBalance ?? 0,
+                              totalGross,
+                              redemptionRules,
+                            ),
+                          );
+                          redeemKeyRef.current = null;
+                        }}
+                        className="h-[38px] shrink-0 cursor-pointer rounded-lg bg-pilot-aqua-600 px-3 text-[13px] font-semibold text-white"
+                      >
+                        Mind
+                      </button>
+                    </div>
+                    {redemptionCheck && !redemptionCheck.ok ? (
+                      <p
+                        role="alert"
+                        data-testid="pos-redeem-error"
+                        className="text-pilot-red-700"
+                      >
+                        {redemptionCheck.reason}
+                      </p>
+                    ) : null}
+                    {redemptionCheck?.ok ? (
+                      <p
+                        data-testid="pos-redeem-value"
+                        className="text-pilot-grey-600"
+                      >
+                        {`Pontból: −${formatMoney(redemptionCheck.valueHuf, "HUF", { fractionDigits: 0 })}`}
+                      </p>
+                    ) : null}
+                  </div>
+                ) : null}
                 {customerError ? (
                   <p
                     role="alert"
@@ -1446,12 +1552,15 @@ export function PilotPosTerminalPage() {
                     fullWidth
                     onClick={checkout}
                     disabled={
-                      cart.length === 0 || checkingOut || missingVat.length > 0
+                      cart.length === 0 ||
+                      checkingOut ||
+                      missingVat.length > 0 ||
+                      redemptionRefused
                     }
                   >
                     {checkingOut
                       ? "Fizetés folyamatban…"
-                      : `Fizetés · ${formatMoney(totalGross, "HUF", { fractionDigits: 2 })}`}
+                      : `Fizetés · ${formatMoney(totalGross - redeemedHuf, "HUF", { fractionDigits: 2 })}`}
                   </PilotButton>
                 </div>
               ) : null}

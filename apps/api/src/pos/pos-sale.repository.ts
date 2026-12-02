@@ -1,4 +1,9 @@
-import { Inject, Injectable, Optional } from "@nestjs/common";
+import {
+  ConflictException,
+  Inject,
+  Injectable,
+  Optional,
+} from "@nestjs/common";
 import { Prisma, Repository, prisma } from "@acropora/database";
 import type {
   PosPaymentMethod,
@@ -98,6 +103,8 @@ export interface CreatePosSaleParams {
     totalTax: Prisma.Decimal;
     totalGross: Prisma.Decimal;
   };
+  /** A kassza pontbeváltása (4. szelet): a sor azonosítója és ami az eladásra kerül; a sor az eladással EGY tranzakcióban zárul (COMPLETED). */
+  loyaltyRedeemed?: { redemptionId: string; points: number; valueHuf: number };
 }
 
 export interface CreatePosSaleResult {
@@ -118,6 +125,9 @@ export interface PosSaleTransaction extends InventoryMovementDatabase {
   salesOrder: {
     create(args: unknown): Promise<SalesOrderWithRelations>;
   };
+  posLoyaltyRedemption?: {
+    updateMany(args: unknown): Promise<{ count: number }>;
+  };
 }
 
 /// The summary reads three columns of the completed POS sales; typed apart
@@ -128,7 +138,12 @@ export interface PosPaymentRowsQuery {
     status: "COMPLETED";
     createdAt: { gte: Date; lt: Date };
   };
-  select: { createdAt: true; paymentMethod: true; totalGross: true };
+  select: {
+    createdAt: true;
+    paymentMethod: true;
+    totalGross: true;
+    loyaltyRedeemedHuf: true;
+  };
 }
 
 export interface PosSaleDatabase extends WarehouseLookupDatabase {
@@ -366,6 +381,12 @@ export class PosSaleRepository extends Repository {
             totalTax: params.totals.totalTax,
             totalGross: params.totals.totalGross,
             discountPercent: params.discountPercent,
+            ...(params.loyaltyRedeemed
+              ? {
+                  loyaltyRedeemedPoints: params.loyaltyRedeemed.points,
+                  loyaltyRedeemedHuf: params.loyaltyRedeemed.valueHuf,
+                }
+              : {}),
             orderedAt: now,
             confirmedAt: now,
             completedAt: now,
@@ -392,6 +413,23 @@ export class PosSaleRepository extends Repository {
           },
           include: detailInclude,
         });
+
+        // A PONTBEVÁLTÁS SORA az eladással EGY tranzakcióban zárul: vagy van eladás és COMPLETED sor, vagy egyik sem. A feltétel (még DEBITED,
+        // még nincs eladása) a kettős beváltást is elfogja: a második eladás ugyanazzal a kulccsal itt elbukik, és visszagörgeti magát.
+        if (params.loyaltyRedeemed) {
+          const closed = await transaction.posLoyaltyRedemption?.updateMany({
+            where: {
+              id: params.loyaltyRedeemed.redemptionId,
+              state: "DEBITED",
+              salesOrderId: null,
+            },
+            data: { state: "COMPLETED", salesOrderId: order.id },
+          });
+          if (closed?.count !== 1)
+            throw new ConflictException(
+              "Ez a pontbeváltás már egy eladáson szerepel, vagy lezárult.",
+            );
+        }
 
         // Egyetlen postInventoryMovement hívás könyveli az összes sort:
         // negatív quantityDelta minden esetben (ELADÁS mindig csökkenti a
@@ -535,7 +573,12 @@ export class PosSaleRepository extends Repository {
           lt: new Date(Date.parse(`${to}T00:00:00Z`) + 2 * day),
         },
       },
-      select: { createdAt: true, paymentMethod: true, totalGross: true },
+      select: {
+        createdAt: true,
+        paymentMethod: true,
+        totalGross: true,
+        loyaltyRedeemedHuf: true,
+      },
     });
     return summarizePosPayments(from, to, rows);
   }
