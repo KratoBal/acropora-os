@@ -27,7 +27,10 @@ RUN --mount=type=cache,id=acropora-partner-turbo-cache,target=/app/.turbo pnpm t
 
 FROM node:${NODE_VERSION}-alpine AS runner
 ARG OS_PATCH_EPOCH=local
-RUN echo "OS patch epoch: ${OS_PATCH_EPOCH}" && apk add --no-cache --upgrade libcrypto3 libssl3 libc6-compat tini && addgroup -g 1001 -S nodejs && adduser -S -u 1001 -G nodejs nextjs
+# busybox, busybox-binsh, ssl_client: AZ ALAPKEP csomagjai. A CI vizsgaloja 2026-12-02-en egy javithato HIGH talalatot jelentett
+# rajuk (CVE-2026-140044, telepitve 1.37.0-r31, javitva 1.37.0-r32), es ettol az api, a web es a partner kepe elbukott, kodvaltozas
+# nelkul. Ugyanaz a celzott frissites, mint a libcrypto3/libssl3-nal (indoklas: apps/web/Dockerfile).
+RUN echo "OS patch epoch: ${OS_PATCH_EPOCH}" && apk add --no-cache --upgrade libcrypto3 libssl3 busybox busybox-binsh ssl_client libc6-compat tini && addgroup -g 1001 -S nodejs && adduser -S -u 1001 -G nodejs nextjs
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/pnpm /usr/local/bin/pnpx /usr/local/bin/yarn /usr/local/bin/yarnpkg
 WORKDIR /app
 ENV NODE_ENV=production
