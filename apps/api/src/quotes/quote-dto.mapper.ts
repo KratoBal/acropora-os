@@ -123,6 +123,8 @@ export function quoteEventPayload(
     "source",
     "closeReason",
     "postponedUntil",
+    // a másolat létrehozásánál a forrás száma (nem név, nem költség): a lap "Másolat" sora ebből jön
+    "copiedFromQuoteNumber",
   ]) {
     const v = input[key];
     if (
@@ -378,6 +380,7 @@ export function internalQuoteDto(row: QuoteRow): QuoteInternalDto {
       versionId: e.versionId,
       kind: e.kind,
       actorUserId: e.actorUserId,
+      actorName: e.actor?.displayName ?? null,
       createdAt: e.createdAt.toISOString(),
       payload: quoteEventPayload(e.payload),
     })),

@@ -551,6 +551,7 @@ test("cost-free API reads and writes use the safe mapper and VIEWER cannot reach
     update: async () => row,
     netTotals: async () => new Map(),
     grossTotals: async () => new Map(),
+    copySources: async () => new Map(),
   } as unknown as QuotesRepository;
   const service = new QuotesService(repo);
   noCosts(await service.get("q", user("SALES")));

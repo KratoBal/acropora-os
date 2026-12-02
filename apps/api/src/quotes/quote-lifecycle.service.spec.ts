@@ -167,6 +167,7 @@ describe("deleteDraft", () => {
         metadata: {
           quoteNumber: "AJ-2026-0042",
           title: "Teszt ajánlat",
+          status: "DRAFT",
           versionCount: 1,
         },
       },
@@ -253,6 +254,7 @@ describe("deleteDraft", () => {
       {
         quoteNumber: "AJ-2026-0042",
         title: "Teszt ajánlat",
+        status: "DRAFT",
         versionCount: 2,
         publishedVersionCount: 2,
         storedPdfCount: 2,
@@ -272,6 +274,61 @@ describe("deleteDraft", () => {
     assert.ok(writes.includes("quote.delete"));
     assert.equal(writes.includes("store.delete"), false);
   });
+
+  // Luca 2026-12-02 (672b8462): a CANCELLED quote that never went out may go too; one that went out stays
+  it("a cancelled quote that never went out is deleted, and the audit row says it went from CANCELLED", async () => {
+    const { service, writes, created } = fake({
+      quote: publishedUnsent({
+        status: "CANCELLED",
+        events: [
+          { kind: "CREATED" },
+          { kind: "PUBLISHED" },
+          { kind: "CANCELLED" },
+        ],
+      }),
+    });
+    await service.deleteDraft("q1", user);
+    assert.ok(writes.includes("quote.delete"), "the quote row is deleted");
+    assert.equal(
+      (
+        (created["auditLog.create"]![0] as { data: { metadata: object } }).data
+          .metadata as { status: string }
+      ).status,
+      "CANCELLED",
+    );
+  });
+
+  for (const [name, over] of [
+    [
+      "a SENT event",
+      {
+        events: [{ kind: "CREATED" }, { kind: "SENT" }, { kind: "CANCELLED" }],
+      },
+    ],
+    [
+      "a mail delivery",
+      { _count: { acceptances: 0, acceptanceLinks: 0, mailDeliveries: 1 } },
+    ],
+    [
+      "an acceptance event",
+      {
+        events: [
+          { kind: "CREATED" },
+          { kind: "ACCEPTED" },
+          { kind: "CANCELLED" },
+        ],
+      },
+    ],
+  ] as [string, Partial<QuoteRow>][])
+    it(`a cancelled quote with ${name} stays, and nothing is written`, async () => {
+      const { service, writes } = fake({
+        quote: publishedUnsent({ status: "CANCELLED", ...over }),
+      });
+      await assert.rejects(() => service.deleteDraft("q1", user), {
+        name: "ConflictException",
+      });
+      assert.deepEqual(writes, []);
+    });
 
   it("a refusal touches no file, and a quote that went out is still refused (the published one with a mail)", async () => {
     const { service, writes } = fake({

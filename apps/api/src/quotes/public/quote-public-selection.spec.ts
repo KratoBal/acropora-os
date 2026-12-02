@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { Prisma } from "@acropora/database";
 
 import {
+  publicModifiedDay,
   selectionTotals,
   withAllOptionals,
   type SelectableItem,
@@ -95,5 +96,41 @@ describe("alternatives in the totals", () => {
     assert.equal(selectionTotals(ALT, ["o2"]).net.toString(), "5000"); // 1000 + 4000
     assert.equal(selectionTotals(ALT, ["o2", "o3"]).net.toString(), "5700");
     assert.equal(selectionTotals(ALT, []).net.toString(), "6000");
+  });
+});
+
+// Luca 2026-12-02 (672b8462): the customer page's "Módosítva" day. What turns this red: the UTC date instead of the Budapest day (an evening
+// change slipping into the next day or back), or the published day not winning over the last edit.
+describe("publicModifiedDay", () => {
+  it("is the Budapest calendar day of the publication, not the UTC date", () => {
+    // 22:30 UTC on the 2nd is 23:30 in Budapest in winter: still the 2nd; 23:30 UTC is 00:30 on the 3rd
+    assert.equal(
+      publicModifiedDay(
+        new Date("2026-12-02T22:30:00Z"),
+        new Date("2026-01-01T00:00:00Z"),
+      ),
+      "2026-12-02",
+    );
+    assert.equal(
+      publicModifiedDay(
+        new Date("2026-12-02T23:30:00Z"),
+        new Date("2026-01-01T00:00:00Z"),
+      ),
+      "2026-12-03",
+    );
+  });
+
+  it("falls back to the last edit when nothing is published, and the publication wins when both exist", () => {
+    assert.equal(
+      publicModifiedDay(null, new Date("2026-11-20T10:00:00Z")),
+      "2026-11-20",
+    );
+    assert.equal(
+      publicModifiedDay(
+        new Date("2026-11-21T10:00:00Z"),
+        new Date("2026-11-25T10:00:00Z"),
+      ),
+      "2026-11-21",
+    );
   });
 });

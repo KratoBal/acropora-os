@@ -75,15 +75,22 @@ export class QuotesService {
     const versionIds = result.items.flatMap((row) =>
       row.versions.map((v) => v.id),
     );
-    const [totals, grossTotals] = await Promise.all([
+    const [totals, grossTotals, sources] = await Promise.all([
       this.repository.netTotals(versionIds),
       this.repository.grossTotals(versionIds),
+      this.repository.copySources(result.items.map((row) => row.id)),
     ]);
     return {
       total: result.total,
-      items: result.items.map((row) =>
-        quoteListItemDto(row, totals, grossTotals, result.expired.has(row.id)),
-      ),
+      items: result.items.map((row) => ({
+        ...quoteListItemDto(
+          row,
+          totals,
+          grossTotals,
+          result.expired.has(row.id),
+        ),
+        copiedFrom: sources.get(row.id) ?? null,
+      })),
       page,
       pageSize,
     };
@@ -92,7 +99,10 @@ export class QuotesService {
     permission(user);
     const row = await this.repository.find(id);
     if (!row) throw new NotFoundException("Az ajánlat nem található.");
-    const dto = quoteDto(row, user);
+    const base = quoteDto(row, user);
+    const copiedFrom =
+      (await this.repository.copySources([row.id])).get(row.id) ?? null;
+    const dto = { ...base, copiedFrom };
     // a visszavont ajánlat lapja megmondja, mi lett a helyette (Luca, acrobot 64908): a másolat(ok), a legújabb elöl
     if (row.status !== "CANCELLED") return dto;
     const copies = await this.repository.replacementsOf(

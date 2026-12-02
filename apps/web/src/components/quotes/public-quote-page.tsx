@@ -316,6 +316,12 @@ export function PublicQuotePage({ token }: { token: string }) {
             <p className="text-sm text-pilot-grey-600">
               {quote.customerName ? `${quote.customerName} · ` : ""}Érvényes:{" "}
               {formatQuoteDay(quote.validUntil)}
+              {quote.modifiedAt ? (
+                <span data-testid="public-quote-modified">
+                  {" "}
+                  · Módosítva: {formatQuoteDay(quote.modifiedAt)}
+                </span>
+              ) : null}
             </p>
             <a
               className="inline-block text-sm font-medium text-pilot-aqua-700 underline"
