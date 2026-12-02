@@ -903,13 +903,27 @@ describe("the Javasolt számlák list and the Nem számla pile", () => {
   });
 
   it("opens the pile with the reason in Hungarian, and Visszaállít puts the document back on the list", async () => {
-    api.suggestions.mockResolvedValue({
-      items: [suggestion("doc-a", "WR26-0220.pdf")],
-      notInvoiceCount: 2,
+    // the list the page reads at first, and the one it reads after the restore (the server's count is 1 then, and the restored row stands on it)
+    const listWith = (
+      notInvoiceCount: number,
+      items: InvoiceCollectionSuggestion[],
+    ) => ({
+      items,
+      notInvoiceCount,
       staleAfterDays: 60,
       staleCount: 0,
       supplierRules: { live: false, amountlessAccepted: false },
     });
+    api.suggestions
+      .mockResolvedValueOnce(
+        listWith(2, [suggestion("doc-a", "WR26-0220.pdf")]),
+      )
+      .mockResolvedValue(
+        listWith(1, [
+          suggestion("doc-a", "WR26-0220.pdf"),
+          suggestion("p1", "ORDERCONFIRMATION_1.pdf"),
+        ]),
+      );
     const pileItem = (
       documentId: string,
       fileName: string,
@@ -949,14 +963,25 @@ describe("the Javasolt számlák list and the Nem számla pile", () => {
     await waitFor(() =>
       expect(api.restoreSuggestion).toHaveBeenCalledWith("token-1", "p1"),
     );
-    await waitFor(() =>
-      expect(screen.queryByText("ORDERCONFIRMATION_1.pdf")).toBeNull(),
-    );
+    // the pile count is the server's 1 after the restore, and the list is read again
     expect(
       await screen.findByRole("button", { name: "Nem számla (1)" }),
     ).toBeTruthy();
-    // the list is read again: the restored row stands on it
-    expect(api.suggestions.mock.calls.length).toBeGreaterThanOrEqual(2);
+    await waitFor(() => expect(api.suggestions).toHaveBeenCalledTimes(2));
+    // the pile no longer offers the restored document, the main table has it, and the other pile row stays
+    await waitFor(() =>
+      expect(
+        screen.getAllByText("ORDERCONFIRMATION_1.pdf").length,
+      ).toBeGreaterThanOrEqual(1),
+    );
+    expect(
+      screen.queryByRole("button", {
+        name: "ORDERCONFIRMATION_1.pdf visszaállítása a listára",
+      }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "aszf.pdf visszaállítása a listára" }),
+    ).toBeTruthy();
   });
 
   it("a reader without the manage right sees the pile but has no Visszaállít", async () => {
