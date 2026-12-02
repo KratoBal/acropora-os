@@ -279,3 +279,76 @@ describe(
     });
   },
 );
+
+/*
+  A FEED XML-ADATLAPJA NEM A CSOMAG PDF-JE (t-20261202-novemberi-csomag; élesen 2026-11 a hiányzó 8 mind ilyen). MI PIROSÍT: ha a
+  `hasPdf` hamis sor `sourceDocumentId`-je (az XML) PDF-jelölt marad, és a borító „nem PDF”-et ír egy hiányzó PDF helyett; ha a
+  valódi PDF-et hozó feed-sor dokumentuma kimarad. Távoli hónap (2099-06), hogy a közös fejlesztői adat ne zavarjon.
+*/
+describe(
+  "a könyvelői csomag a feed XML-jét nem veszi PDF-nek",
+  { skip: gate.mode === "skip" },
+  () => {
+    const repository = new MissingInvoicesRepository();
+    const feedDoc = async (key: string, content: string) =>
+      (
+        await prisma.incomingSupplierDocument.create({
+          data: {
+            gmailMessageId: `csomagsor-feed:${key}`,
+            fileName: `${key}.dat`,
+            sizeBytes: content.length,
+            sha256: `csomagsor-feed-${key}`,
+            content: new Uint8Array(Buffer.from(content)),
+            status: "READ",
+          },
+        })
+      ).id;
+
+    before(async () => {
+      if (gate.mode === "refuse") throw new Error(gate.reason);
+      await removeLeftovers();
+      await prisma.incomingSupplierDocument.deleteMany({
+        where: { gmailMessageId: { startsWith: "csomagsor-feed:" } },
+      });
+      const xml = await feedDoc("xml", "<?xml version='1.0'?><szamla/>");
+      const pdf = await feedDoc("pdf", "%PDF-1.4 csomagsor");
+      await prisma.incomingBillingDocument.createMany({
+        data: [
+          {
+            ...row("feed-xml", {
+              issueDate: "2099-06-10",
+              fulfillmentDate: null,
+            }),
+            sourceDocumentId: xml,
+            hasPdf: false,
+          },
+          {
+            ...row("feed-pdf", {
+              issueDate: "2099-06-11",
+              fulfillmentDate: null,
+            }),
+            sourceDocumentId: pdf,
+            hasPdf: true,
+          },
+        ],
+      });
+    });
+
+    after(async () => {
+      await removeLeftovers();
+      await prisma.incomingSupplierDocument.deleteMany({
+        where: { gmailMessageId: { startsWith: "csomagsor-feed:" } },
+      });
+    });
+
+    it("the XML of a row without a real PDF is no PDF candidate; a real feed PDF stays", async () => {
+      const { rows } = await repository.packageBillingRows("2099-06");
+      const mine = rows.filter((r) => r.supplierName === SUPPLIER);
+      const of = (key: string) =>
+        mine.find((r) => r.documentNumber === `CSOMAGSOR-${key}`)!;
+      assert.deepEqual(of("feed-xml").pdfIds, []);
+      assert.equal(of("feed-pdf").pdfIds.length, 1);
+      assert.equal(of("feed-xml").hasPdf, false);
+    });
+  },
+);

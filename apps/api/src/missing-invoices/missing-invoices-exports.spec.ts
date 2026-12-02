@@ -708,6 +708,8 @@ describe("the accountant package by invoice date", () => {
     supplierTaxNumber: "12345678-2-41",
     supplierEuTaxNumber: null,
     sourceDocumentId: `src-${overrides.id}`,
+    // the fixture's feed document is its PDF (`pdfIds` below); a feed XML row is `hasPdf: false` with no such id
+    hasPdf: true,
     grossAmount: D(56420),
     currency: "HUF",
     issueDate: new Date("2026-10-22T00:00:00Z"),
