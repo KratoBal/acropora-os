@@ -845,6 +845,10 @@ export {
   CUSTOMER_PARTNER_ROLES,
 } from "./customer-management.js";
 export type {
+  LoyaltyCardLinkSource,
+  LoyaltyCardRequestResult,
+} from "./loyalty-card.js";
+export type {
   AcroporaDomainEvent,
   CatalogImportApplied,
   AquariumMeasurementRecorded,
@@ -1948,6 +1952,7 @@ export type {
   QuoteCustomerDto,
   QuoteEventDto,
   QuoteInternalDto,
+  QuoteReplacementDto,
   QuoteInternalBlock,
   QuoteInternalVersion,
   QuoteBomItemDto,
