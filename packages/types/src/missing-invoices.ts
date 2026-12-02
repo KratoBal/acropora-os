@@ -618,6 +618,11 @@ export interface MissingInvoicePackageCheck {
   lackingCount: number;
   items: MissingInvoicePackageCheckItem[];
   unpaid: MissingInvoicePackageUnpaidInvoice[];
+  /**
+   * A banki terhelés nélkül rendezett számlák (nulla összeg, jóváíró, utánvét-levonás, a számlán „Fizetve”), amelyeknek a PDF-je
+   * hiányzik a csomagból: a `lackingCount` ezeket is számolja, és enélkül egyik listán sem látszanának.
+   */
+  settledLacking: MissingInvoicePackageUnpaidInvoice[];
 }
 
 export interface MissingInvoiceMonthQuery {

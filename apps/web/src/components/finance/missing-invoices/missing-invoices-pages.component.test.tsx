@@ -356,6 +356,7 @@ describe("MissingInvoicesMonthPage", () => {
         },
       ],
       unpaid: [],
+      settledLacking: [],
     });
 
     it("asks for the whole month, and the filter goes to the URL and to the server", async () => {
