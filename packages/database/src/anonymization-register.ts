@@ -1590,6 +1590,19 @@ export const ANONYMIZATION_REGISTER: Readonly<
     lastError: "business",
     reverseReason: "business",
   },
+  // a bolti pont visszavonása: azonosítók (a kassza kulcsa, a vevők, a főkönyvi sor, a kérő), a tételek (azonosító és darab), okok és rövid hibakód
+  PosLoyaltyReversal: {
+    requestKey: "identifier",
+    customerId: "identifier",
+    lines: "business",
+    reason: "business",
+    medusaCustomerId: "identifier",
+    entryId: "identifier",
+    unasCustomerId: "identifier",
+    approval: "business",
+    lastError: "business",
+    createdById: "identifier",
+  },
   // a bolti beváltás: azonosítók (a pénztár kulcsa, a vevők, a főkönyvi sorok), egy rövid hibaszöveg személyes adat nélkül
   PosLoyaltyRedemption: {
     redeemKey: "identifier",

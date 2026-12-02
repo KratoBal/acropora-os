@@ -58,6 +58,7 @@ export type {
   SalesOrder,
   PosLoyaltyAccrual,
   PosLoyaltyRedemption,
+  PosLoyaltyReversal,
   PosLoyaltyUnasAccrual,
   SalesOrderLine,
   ServiceJob,

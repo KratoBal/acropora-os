@@ -42,14 +42,16 @@ const failureCode = (error: unknown): string => {
 };
 
 /** A vevő a UNAS-ban: egy fiók az e-mail-címmel, ismert egyenleggel; különben az ok, amiért nem írunk. */
-type Resolved =
+export type Resolved =
   | { ok: true; account: UnasPointsAccount & { balance: number } }
   | {
       ok: false;
       reason: "NO_UNAS_ACCOUNT" | "UNAS_AMBIGUOUS" | "BALANCE_UNKNOWN";
     };
 
-function resolve(accounts: readonly UnasPointsAccount[]): Resolved {
+export function resolveUnasAccount(
+  accounts: readonly UnasPointsAccount[],
+): Resolved {
   if (accounts.length === 0) return { ok: false, reason: "NO_UNAS_ACCOUNT" };
   if (accounts.length > 1) return { ok: false, reason: "UNAS_AMBIGUOUS" };
   const [account] = accounts as [UnasPointsAccount];
@@ -90,7 +92,7 @@ export class PosLoyaltyUnasService {
   async balanceFor(email: string | null): Promise<number | null> {
     if (!this.config.enabled || !email?.trim()) return null;
     try {
-      const resolved = resolve(await this.unas.find(email.trim()));
+      const resolved = resolveUnasAccount(await this.unas.find(email.trim()));
       return resolved.ok ? resolved.account.balance : null;
     } catch {
       return null;
@@ -203,7 +205,7 @@ export class PosLoyaltyUnasService {
 
     let resolved: Resolved;
     try {
-      resolved = resolve(await this.unas.find(email));
+      resolved = resolveUnasAccount(await this.unas.find(email));
     } catch (error) {
       return this.later(row, attempts, error);
     }
@@ -265,7 +267,7 @@ export class PosLoyaltyUnasService {
     }
     let reread: Resolved;
     try {
-      reread = resolve(await this.unas.find(email));
+      reread = resolveUnasAccount(await this.unas.find(email));
     } catch (error) {
       // the write may or may not have landed: the next attempt reads it and decides (before, after, or something else)
       return this.later(row, attempts, error, { approval });
@@ -298,74 +300,6 @@ export class PosLoyaltyUnasService {
     return done;
   }
 
-  /**
-   * A SZTORNÓ VISSZAÍRÁSA: a DONE sor pontja le a UNAS-egyenlegről, nulla alá nem (kevesebb van: ELTÉRÉS, nem ír). Ugyanaz az
-   * olvas-számol-ír-újraolvas lánc, a `reverse*` mezőkkel. A POS-on ma nincs sztornó-út (kártya d21d0594): a hívója ott születik.
-   */
-  async reverse(salesOrderId: string): Promise<string> {
-    const row = await this.rows.bySale(salesOrderId);
-    if (!row || row.state !== "DONE" || !row.unasCustomerId)
-      return "NOTHING_TO_REVERSE";
-    if (row.reversedAt) return "ALREADY_REVERSED";
-    const email = await this.rows.customerEmail(row.customerId);
-    if (!email) return this.reverseFailed(row.id, "NO_EMAIL");
-    return this.rows.withCustomerLock(email, () =>
-      this.reverseLocked(row.id, email),
-    );
-  }
-
-  /** A sztornó lánca a vevő zárja alatt: a sort újraolvassa, mert a zárra várás alatt más is dönthetett róla. */
-  private async reverseLocked(rowId: string, email: string): Promise<string> {
-    const config = this.config;
-    const row = await this.rows.find(rowId);
-    if (!row || row.state !== "DONE" || !row.unasCustomerId)
-      return "NOTHING_TO_REVERSE";
-    if (row.reversedAt) return "ALREADY_REVERSED";
-    const found = resolve(await this.unas.find(email));
-    if (!found.ok || found.account.externalId !== row.unasCustomerId)
-      return this.reverseFailed(
-        row.id,
-        found.ok ? "UNAS_ACCOUNT_CHANGED" : found.reason,
-      );
-    let before = row.reverseBefore;
-    let after = row.reverseAfter;
-    if (before !== null && after !== null) {
-      const decision = unasRetryDecision(found.account.balance, before, after);
-      if (decision === "done") {
-        await this.rows.update(row.id, {
-          reversedAt: new Date(),
-          reverseReason: null,
-        });
-        return "REVERSED";
-      }
-      if (decision === "diverged")
-        return this.reverseFailed(row.id, "BALANCE_MOVED");
-    } else {
-      before = found.account.balance;
-      after = before - row.points;
-      if (after < 0) return this.reverseFailed(row.id, "INSUFFICIENT_BALANCE");
-      await this.rows.update(row.id, {
-        reverseBefore: before,
-        reverseAfter: after,
-      });
-    }
-    if (!config.write) return this.reverseFailed(row.id, "WRITE_OFF");
-    await this.unas.write(
-      found.account.externalId,
-      after,
-      config.approval as string,
-    );
-    const reread = resolve(await this.unas.find(email));
-    if (reread.ok && reread.account.balance === after) {
-      await this.rows.update(row.id, {
-        reversedAt: new Date(),
-        reverseReason: null,
-      });
-      return "REVERSED";
-    }
-    return this.reverseFailed(row.id, "READBACK_MISMATCH");
-  }
-
   /** Ami emberi döntésre vár (DIVERGED, vagy egy meg nem történt sztornó), a vezérlőpultnak, a legújabb elöl. */
   async issues(limit = 100): Promise<PosLoyaltyUnasIssue[]> {
     return (await this.rows.diverged(limit)).map((row) => ({
@@ -390,7 +324,9 @@ export class PosLoyaltyUnasService {
   async dryRun(input: { email: string; basisGross: Prisma.Decimal.Value }) {
     const config = this.config;
     const points = unasAccrualPoints(input.basisGross, config.percent);
-    const resolved = resolve(await this.unas.find(input.email.trim()));
+    const resolved = resolveUnasAccount(
+      await this.unas.find(input.email.trim()),
+    );
     return {
       percent: config.percent,
       points,
@@ -443,10 +379,5 @@ export class PosLoyaltyUnasService {
         ...(approval ? { approval } : {}),
       }),
     );
-  }
-
-  private async reverseFailed(id: string, reason: string): Promise<string> {
-    await this.rows.update(id, { reverseReason: reason });
-    return reason;
   }
 }

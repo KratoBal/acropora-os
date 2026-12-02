@@ -333,3 +333,60 @@ export interface PosLoyaltyUnasIssue {
   reverseReason: string | null;
   updatedAt: string;
 }
+
+/**
+ * A BOLTI ELADÁS PONTJÁNAK VISSZAVONÁSA (d21d0594, ac1ef733; acrobot 65293, az A változat): az eladás tételei (tétel és darab)
+ * arányos pontja le a vevő egyenlegéről, részlegesen is. Csak a pont: a pénz, a készlet és a bizonylat NEM változik.
+ * `DONE`: levonva (vagy nulla pont, nem volt mit). `PENDING`: még nem ment át, az ütemező újrapróbálja. `SKIPPED`: nem vont le
+ * (pl. kevesebb az egyenleg), a tételek újra kérhetők. `DIVERGED`: nem tudni, mi történt, ember dönt. `DRY_RUN`: az írás ki van
+ * kapcsolva, a sor mutatja, mit írt volna.
+ */
+export type PosLoyaltyReversalState =
+  "DONE" | "PENDING" | "SKIPPED" | "DIVERGED" | "DRY_RUN";
+
+/** Hová ment a jóváírás: a webshop főkönyvébe (`LOCAL`) vagy a UNAS-egyenlegre (`UNAS`). */
+export type PosLoyaltyReversalMode = "LOCAL" | "UNAS";
+
+/** A visszavonás kulcsa: a kassza egy kérésének azonosítója, az ismétlés ugyanazt a sort adja. */
+export const POS_LOYALTY_REVERSAL_KEY_PATTERN = /^[A-Za-z0-9-]{8,64}$/;
+
+export interface CreatePosLoyaltyReversalInput {
+  key: string;
+  /** Az eladás tételei (`PosSaleLineDetail.id`) és a visszavont darab. */
+  lines: { lineId: string; quantity: number }[];
+}
+
+export interface PosLoyaltyReversalView {
+  id: string;
+  mode: PosLoyaltyReversalMode;
+  state: PosLoyaltyReversalState;
+  points: number;
+  reason: string | null;
+  lines: { lineId: string; quantity: string }[];
+  createdAt: string;
+}
+
+/** Az eladás pontja és visszavonásai, a tételenként még visszavonható darabbal (`GET /pos/sales/:id/loyalty-reversals`). */
+export interface PosSaleLoyaltyReversals {
+  /** `null`: ehhez az eladáshoz nincs visszavonható pont (nincs vevő, vagy a jóváírás nem ment át). */
+  mode: PosLoyaltyReversalMode | null;
+  accruedPoints: number;
+  /** A jóváírás maga is csak próbafuttatás volt (UNAS, az írás kapcsolója ki): a visszavonás is csak az lehet. */
+  dryRun: boolean;
+  /** A levont (vagy levonás alatt álló) pont összesen. */
+  reversedPoints: number;
+  lines: { lineId: string; quantity: string; reversedQuantity: string }[];
+  /** A legrégebbi elöl. */
+  reversals: PosLoyaltyReversalView[];
+}
+
+/** Emberi döntésre vár: nem vont le (`SKIPPED`), vagy nem tudni, mi történt (`DIVERGED`). `GET /pos/loyalty-reversals/issues`. */
+export interface PosLoyaltyReversalIssue extends PosLoyaltyReversalView {
+  salesOrderId: string;
+  orderNumber: string;
+  customerId: string;
+  balanceBefore: number | null;
+  balanceAfter: number | null;
+  balanceRead: number | null;
+  updatedAt: string;
+}

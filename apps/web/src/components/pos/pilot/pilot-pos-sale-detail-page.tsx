@@ -31,6 +31,7 @@ import {
   PilotThemeRoot,
   type PilotBadgeVariant,
 } from "@/components/pilot/pilot-ui";
+import { PilotPosSaleLoyaltyReversal } from "./pilot-pos-sale-loyalty-reversal";
 
 /** Canonical Figma sale detail 434:797; API and sync state semantics retained. */
 
@@ -166,6 +167,10 @@ export function PilotPosSaleDetailPage({ saleId }: { saleId: string }) {
   const token = session?.token ?? "";
   const canView = Boolean(
     session && hasPermission(session.user, PERMISSIONS.ORDERS_VIEW),
+  );
+  // a pont visszavonása (d21d0594) ugyanaz a jog, mint az eladás
+  const canManage = Boolean(
+    session && hasPermission(session.user, PERMISSIONS.ORDERS_MANAGE),
   );
 
   const [detail, setDetail] = useState<PosSaleDetail | null>(null);
@@ -355,6 +360,11 @@ export function PilotPosSaleDetailPage({ saleId }: { saleId: string }) {
                 </div>
               </div>
             </PilotCard>
+            <PilotPosSaleLoyaltyReversal
+              sale={detail}
+              token={token}
+              canManage={canManage}
+            />
           </>
         ) : null}
       </div>

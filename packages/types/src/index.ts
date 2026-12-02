@@ -955,6 +955,12 @@ export type {
   PosSaleListItem,
   PosSaleListResponse,
   PosLoyaltyUnasIssue,
+  CreatePosLoyaltyReversalInput,
+  PosLoyaltyReversalIssue,
+  PosLoyaltyReversalMode,
+  PosLoyaltyReversalState,
+  PosLoyaltyReversalView,
+  PosSaleLoyaltyReversals,
   PosSaleLoyalty,
   PosSaleResult,
   PosSaleStockWarning,
@@ -967,6 +973,7 @@ export {
 } from "./pos-redemption.js";
 export {
   POS_INTERNAL_USE_NOTE_MAX,
+  POS_LOYALTY_REVERSAL_KEY_PATTERN,
   POS_MANUAL_LINE_SKU,
   POS_MANUAL_VAT_RATES,
 } from "./pos.js";
