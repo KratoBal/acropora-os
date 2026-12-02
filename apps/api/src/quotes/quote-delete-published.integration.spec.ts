@@ -110,13 +110,14 @@ describe(
 
     async function makeQuote(
       key: string,
-      eventKinds: Array<"CREATED" | "PUBLISHED" | "SENT">,
+      eventKinds: Array<"CREATED" | "PUBLISHED" | "SENT" | "CANCELLED">,
+      status: "DRAFT" | "CANCELLED" = "DRAFT",
     ) {
       const quote = await prisma.quote.create({
         data: {
           quoteNumber: `${PREFIX}${key}`,
           title: `QDP teszt ${key}`,
-          status: "DRAFT",
+          status,
           versions: {
             create: {
               versionNumber: 1,
@@ -161,6 +162,7 @@ describe(
       assert.deepEqual(audit.metadata, {
         quoteNumber: `${PREFIX}A`,
         title: "QDP teszt A",
+        status: "DRAFT",
         versionCount: 1,
         publishedVersionCount: 1,
         storedPdfCount: 1,
@@ -178,6 +180,69 @@ describe(
         await prisma.quoteVersion.count({ where: { quoteId: id } }),
         1,
       );
+      assert.deepEqual(removed, []);
+    });
+
+    // Luca 2026-12-02 (672b8462): a cancelled quote that never went out is deletable too; its copy survives and loses only the link
+    it("a cancelled quote that never went out is deleted with its events and PDF, the audit row says CANCELLED, and its copy stays with the link cleared", async () => {
+      const id = await makeQuote(
+        "C",
+        ["CREATED", "PUBLISHED", "CANCELLED"],
+        "CANCELLED",
+      );
+      const sourceVersion = await prisma.quoteVersion.findFirstOrThrow({
+        where: { quoteId: id },
+        select: { id: true },
+      });
+      const copy = await prisma.quote.create({
+        data: {
+          quoteNumber: `${PREFIX}COPY`,
+          title: "QDP másolat",
+          status: "DRAFT",
+          versions: {
+            create: {
+              versionNumber: 1,
+              validUntil: new Date("2027-12-31T00:00:00Z"),
+              priceDisplay: "NET",
+              createdFromVersionId: sourceVersion.id,
+            },
+          },
+        },
+        select: { id: true, versions: { select: { id: true } } },
+      });
+      removed.length = 0;
+      await service.deleteDraft(id, admin);
+      assert.equal(await prisma.quote.count({ where: { id } }), 0);
+      assert.equal(
+        await prisma.quoteEvent.count({ where: { quoteId: id } }),
+        0,
+      );
+      assert.deepEqual(removed, [
+        { owner: "quote", ownerId: id, documentId: "v1-qdp-C" },
+      ]);
+      const audit = await prisma.auditLog.findFirstOrThrow({
+        where: { action: "quote.draft_deleted", entityId: id },
+      });
+      assert.equal((audit.metadata as { status: string }).status, "CANCELLED");
+      const kept = await prisma.quoteVersion.findUniqueOrThrow({
+        where: { id: copy.versions[0]!.id },
+        select: { createdFromVersionId: true },
+      });
+      assert.equal(await prisma.quote.count({ where: { id: copy.id } }), 1);
+      assert.equal(kept.createdFromVersionId, null);
+    });
+
+    it("a cancelled quote that went out stays: refused, nothing removed", async () => {
+      const id = await makeQuote(
+        "D",
+        ["CREATED", "PUBLISHED", "SENT", "CANCELLED"],
+        "CANCELLED",
+      );
+      removed.length = 0;
+      await assert.rejects(() => service.deleteDraft(id, admin), {
+        name: "ConflictException",
+      });
+      assert.equal(await prisma.quote.count({ where: { id } }), 1);
       assert.deepEqual(removed, []);
     });
   },

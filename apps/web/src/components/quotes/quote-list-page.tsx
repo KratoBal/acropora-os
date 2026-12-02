@@ -23,6 +23,7 @@ import {
   type QuoteStatusValue,
   budapestDayKey,
 } from "@acropora/types";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -157,6 +158,26 @@ export function QuoteListPage() {
         <div className="min-w-0">
           <p className="font-semibold text-pilot-grey-900">{row.quoteNumber}</p>
           <p className="truncate text-xs text-pilot-grey-600">{row.title}</p>
+          {row.copiedFrom ? (
+            <p
+              data-testid="quote-list-copied-from"
+              className="truncate text-xs text-pilot-grey-500"
+            >
+              Másolat ebből:{" "}
+              {row.copiedFrom.quoteId ? (
+                <Link
+                  href={`${QUOTES_PATH}/${row.copiedFrom.quoteId}`}
+                  className="font-medium underline"
+                  // a sor maga is kattintható: a forrás linkje ne a sort nyissa meg
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  {row.copiedFrom.quoteNumber}
+                </Link>
+              ) : (
+                row.copiedFrom.quoteNumber
+              )}
+            </p>
+          ) : null}
         </div>
       ),
     },
@@ -221,6 +242,14 @@ export function QuoteListPage() {
       sortable: true,
       // the Budapest calendar day of the creation instant (not the UTC date: an evening quote stays on its day)
       cell: (row) => formatQuoteDay(budapestDayKey(row.createdAt)),
+    },
+    {
+      // az utolsó módosítás napja (Budapest): a lista rendezése is erre épül, a dátum eddig nem látszott (Luca 2026-12-02, 672b8462)
+      id: "updated",
+      header: "Módosítva",
+      width: "10%",
+      nowrap: true,
+      cell: (row) => formatQuoteDay(budapestDayKey(row.updatedAt)),
     },
     {
       id: "valid",

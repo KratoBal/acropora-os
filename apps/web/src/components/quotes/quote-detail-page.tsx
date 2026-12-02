@@ -13,6 +13,7 @@ import {
   type PilotTableColumn,
 } from "@acropora/ui";
 import {
+  budapestDayKey,
   hasPermission,
   PERMISSIONS,
   type QuoteDetailDto,
@@ -43,6 +44,7 @@ import {
 } from "./quote-outcome";
 import { quoteDeleteVerdict } from "./quote-delete-rule";
 import { QuoteHandoffCard, QuoteHandoffDrawer } from "./quote-handoff";
+import { QuoteEventsCard } from "./quote-events";
 import { QuoteMilestonesCard } from "./quote-proforma";
 import { QuoteAcceptanceLinkCard } from "./quote-link";
 import {
@@ -392,6 +394,28 @@ function QuoteDetailView({ quoteId }: { quoteId: string }) {
                 {formatQuoteDay(latest.validUntil)}
               </span>
             ) : null}
+            <span data-testid="quote-dates">
+              Készítve {formatQuoteDay(budapestDayKey(quote.createdAt))} ·
+              Utoljára módosítva{" "}
+              {formatQuoteDay(budapestDayKey(quote.updatedAt))}
+            </span>
+            {quote.copiedFrom ? (
+              <span data-testid="quote-copied-from">
+                Másolat ebből:{" "}
+                {quote.copiedFrom.quoteId ? (
+                  <Link
+                    href={`${QUOTES_PATH}/${quote.copiedFrom.quoteId}`}
+                    className="font-semibold underline"
+                  >
+                    {quote.copiedFrom.quoteNumber}
+                  </Link>
+                ) : (
+                  <span className="font-semibold">
+                    {quote.copiedFrom.quoteNumber}
+                  </span>
+                )}
+              </span>
+            ) : null}
           </div>
         }
         actions={
@@ -539,6 +563,8 @@ function QuoteDetailView({ quoteId }: { quoteId: string }) {
         canRecord={canRecord}
         onRevoke={() => setOutcome("revoke")}
       />
+
+      <QuoteEventsCard quote={quote} />
 
       <PilotCard>
         <PilotCardHeader title="Verziók" />

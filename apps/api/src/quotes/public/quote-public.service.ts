@@ -18,7 +18,11 @@ import {
   conflictingChoices,
   conflictSentence,
 } from "../quote-accepted-items.js";
-import { selectionTotals, withAllOptionals } from "./quote-public-selection.js";
+import {
+  publicModifiedDay,
+  selectionTotals,
+  withAllOptionals,
+} from "./quote-public-selection.js";
 
 /**
  * ONE ANSWER FOR EVERY LINK THAT DOES NOT WORK: unknown, revoked and expired
@@ -88,6 +92,8 @@ export class QuotePublicService {
         versionNumber: true,
         status: true,
         validUntil: true,
+        publishedAt: true,
+        updatedAt: true,
         currency: true,
         priceDisplay: true,
         customerSnapshot: true,
@@ -140,6 +146,8 @@ export class QuotePublicService {
       title: version.quote.title,
       versionNumber: version.versionNumber,
       validUntil: version.validUntil.toISOString().slice(0, 10),
+      // a vevő által látott ajánlat utolsó változása: a verzió publikálásának napja (Budapest), annak híján az utolsó módosítás napja
+      modifiedAt: publicModifiedDay(version.publishedAt, version.updatedAt),
       currency: version.currency,
       priceDisplay: version.priceDisplay,
       customerName:

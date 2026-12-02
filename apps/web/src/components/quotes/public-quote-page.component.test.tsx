@@ -74,6 +74,25 @@ describe("Az elfogadó link oldala (#1582 P4b)", () => {
     ).toBeTruthy();
   });
 
+  it("a vevő oldalán ott áll a módosítás napja az érvényesség mellett; egy régebbi válaszban nincs, és nem hibázik", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(reply(200, page({ modifiedAt: "2026-12-02" }))),
+    );
+    const first = render(<PublicQuotePage token="tok-123" />);
+    expect(
+      await screen.findByTestId("public-quote-modified"),
+    ).toHaveTextContent("Módosítva: 2026. 12. 02.");
+    first.unmount();
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(reply(200, page())));
+    render(<PublicQuotePage token="tok-123" />);
+    await screen.findByText(/Nettó összesen/);
+    expect(screen.queryByTestId("public-quote-modified")).toBeNull();
+  });
+
   /*
     AZ OPCIONÁLIS TÉTELEK KÜLÖN (kártya 2540d9d4, Luca 2026-11-26). MI PIROSÍT: az opcionális tétel a kínált tételek között áll
     (a régi lista), a csoport nem mondja ki, hogy nem része a végösszegnek, a tétel nem viseli a címkét, vagy a végösszeg alatt nincs

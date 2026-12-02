@@ -1948,6 +1948,7 @@ export type {
   QuoteCustomerDto,
   QuoteEventDto,
   QuoteInternalDto,
+  QuoteCopySourceDto,
   QuoteReplacementDto,
   QuoteInternalBlock,
   QuoteInternalVersion,

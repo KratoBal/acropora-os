@@ -17,13 +17,15 @@ import { copyVersionContent } from "./quote-version-editor.js";
 /** Closed quotes: no new version, no reopening; a copy as a new quote is the way on. */
 
 /**
- * The events a quote may have and still be deleted: its creation, a new version and a publish. Anything else (a send, a link, an
- * acceptance, a postponement, a handoff, a proforma) means it left the house or was worked on past the draft.
+ * The events a quote may have and still be deleted: its creation, a new version, a publish and its cancellation (a cancelled quote that never
+ * went out may go too, Luca 2026-12-02). Anything else (a send, a link, an acceptance, a postponement, a handoff, a proforma) means it left
+ * the house or was worked on past the draft.
  */
 const DELETABLE_EVENT_KINDS: ReadonlySet<string> = new Set([
   "CREATED",
   "VERSION_CREATED",
   "PUBLISHED",
+  "CANCELLED",
 ]);
 
 /** A copy's validity when the source's has already passed. */
@@ -92,9 +94,11 @@ export class QuoteLifecycleService {
           },
         },
       });
+      // TERVEZET vagy VISSZAVONT törölhető, de csak ha SOSEM MENT KI (Luca 2026-12-02, 672b8462): a visszavont is eltűnhet, ha az ügyfél
+      // sosem látta; amit elküldtek vagy elfogadásra kiadtak, az nyom marad.
       const why =
-        quote.status !== "DRAFT"
-          ? "Csak tervezet állapotú ajánlat törölhető; a többi lemondható."
+        quote.status !== "DRAFT" && quote.status !== "CANCELLED"
+          ? "Csak tervezet vagy visszavont állapotú ajánlat törölhető; a többi lemondható."
           : quote._count.acceptances ||
               quote._count.acceptanceLinks ||
               quote._count.mailDeliveries ||
@@ -138,6 +142,8 @@ export class QuoteLifecycleService {
           metadata: {
             quoteNumber: quote.quoteNumber,
             title: quote.title,
+            // a visszavont ajánlat törlése is ide kerül: a napló megmondja, melyik állapotból ment el
+            status: quote.status,
             versionCount: versionIds.length,
             // the published versions that went with it, and their stored PDFs (removed after the commit)
             ...(pdfKeys.length > 0
