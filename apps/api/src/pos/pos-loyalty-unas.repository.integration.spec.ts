@@ -1,0 +1,132 @@
+import assert from "node:assert/strict";
+import { after, before, describe, it } from "node:test";
+
+import { prisma } from "@acropora/database";
+
+import { integrationDatabaseGate } from "../common/integration-database.js";
+import { PosLoyaltyUnasRepository } from "./pos-loyalty-unas.repository.js";
+
+/**
+ * THE UNAS POINTS ROW ON A REAL POSTGRES (c6607f50). WHAT TURNS RED: a second row for the same sale (the unique index is what
+ * keeps a retry from planning a second write); a repeated ensure overwriting a row already planned or done; the planned numbers
+ * not stored; PENDING rows not found for the retry or other states found; the dashboard list missing a DIVERGED row or a failed
+ * reversal; the customer's address not read (the pairing key).
+ */
+const gate = integrationDatabaseGate(process.env);
+const PREFIX = "POS-UNAS-IT-";
+
+async function removeLeftovers() {
+  await prisma.posLoyaltyUnasAccrual.deleteMany({
+    where: { salesOrder: { orderNumber: { startsWith: PREFIX } } },
+  });
+  await prisma.salesOrder.deleteMany({
+    where: { orderNumber: { startsWith: PREFIX } },
+  });
+  await prisma.customer.deleteMany({
+    where: { customerNumber: { startsWith: PREFIX } },
+  });
+}
+
+describe("the UNAS points row", { skip: gate.mode === "skip" }, () => {
+  const repository = new PosLoyaltyUnasRepository();
+  let customerId = "";
+
+  before(async () => {
+    if (gate.mode === "refuse") throw new Error(gate.reason);
+    await removeLeftovers();
+    customerId = (
+      await prisma.customer.create({
+        data: {
+          customerNumber: `${PREFIX}VEVO-1`,
+          type: "PERSON",
+          displayName: "UNAS Pont Vevő",
+          email: " unas-it@example.com ",
+        },
+      })
+    ).id;
+  });
+  after(async () => {
+    if (gate.mode === "run") await removeLeftovers();
+  });
+
+  const makeSale = (suffix: string) =>
+    prisma.salesOrder.create({
+      data: { orderNumber: `${PREFIX}${suffix}`, channel: "POS", customerId },
+    });
+
+  it("one row per sale: a repeated ensure gives the planned row back, not a new one", async () => {
+    const sale = await makeSale("A");
+    const input = {
+      salesOrderId: sale.id,
+      customerId,
+      basisGross: "10000.50",
+      percent: 3,
+      points: 300,
+    };
+    const first = await repository.ensureRow(input);
+    assert.equal(first.state, "PENDING");
+    await repository.update(first.id, {
+      balanceBefore: 100,
+      balanceAfter: 400,
+      unasCustomerId: "4170",
+    });
+    const again = await repository.ensureRow({ ...input, points: 999 });
+    assert.equal(again.id, first.id);
+    assert.equal(again.points, 300);
+    assert.equal(again.balanceAfter, 400);
+    assert.equal(
+      await prisma.posLoyaltyUnasAccrual.count({
+        where: { salesOrderId: sale.id },
+      }),
+      1,
+    );
+  });
+
+  it("finds PENDING rows for the retry, and lists DIVERGED rows and failed reversals for the dashboard", async () => {
+    const pending = await repository.ensureRow({
+      salesOrderId: (await makeSale("P")).id,
+      customerId,
+      basisGross: "1000",
+      percent: 3,
+      points: 30,
+    });
+    const diverged = await repository.ensureRow({
+      salesOrderId: (await makeSale("D")).id,
+      customerId,
+      basisGross: "1000",
+      percent: 3,
+      points: 30,
+    });
+    await repository.update(diverged.id, {
+      state: "DIVERGED",
+      reason: "READBACK_MISMATCH",
+    });
+    const reversal = await repository.ensureRow({
+      salesOrderId: (await makeSale("R")).id,
+      customerId,
+      basisGross: "1000",
+      percent: 3,
+      points: 30,
+    });
+    await repository.update(reversal.id, {
+      state: "DONE",
+      reverseReason: "INSUFFICIENT_BALANCE",
+    });
+
+    const due = await repository.pending(new Date(Date.now() + 60_000), 500);
+    assert.ok(due.some((row) => row.id === pending.id));
+    assert.ok(!due.some((row) => row.id === diverged.id));
+    const listed = (await repository.diverged(500)).map((row) => row.id);
+    assert.ok(listed.includes(diverged.id));
+    assert.ok(listed.includes(reversal.id));
+    assert.ok(!listed.includes(pending.id));
+  });
+
+  it("reads the customer's address, trimmed", async () => {
+    assert.equal(
+      await repository.customerEmail(customerId),
+      "unas-it@example.com",
+    );
+    assert.equal(await repository.customerEmail("nincs-ilyen"), null);
+  });
+});

@@ -148,6 +148,11 @@ const NOT_SECRET_INTERNAL_NAMES = new Set([
   "PELDA_KOZVETLEN",
   // the till's loyalty redemption switch (card e295215d, 4th slice): exactly "on" turns it on, off by default, a boolean, not a secret
   "POS_LOYALTY_REDEMPTION",
+  // the store points on the UNAS balance (c6607f50): switches, the approval reference and a percent, not secrets
+  "POS_LOYALTY_UNAS",
+  "POS_LOYALTY_UNAS_APPROVAL",
+  "POS_LOYALTY_UNAS_PERCENT",
+  "POS_LOYALTY_UNAS_WRITE",
   "PORT",
   "PUSH_REDIRECT_TO_USER_IDS",
   "QUOTES_ENABLED",
