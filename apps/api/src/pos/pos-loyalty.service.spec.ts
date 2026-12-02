@@ -10,6 +10,7 @@ import {
 import { Prisma, type PosLoyaltyAccrual } from "@acropora/database";
 
 import {
+  POS_LOYALTY_LOOKUP_TIMEOUT_MS,
   POS_LOYALTY_MAX_ATTEMPTS,
   POS_LOYALTY_RETRY_AFTER_MS,
   PosLoyaltyService,
@@ -345,6 +346,47 @@ describe("PosLoyaltyService.lookup: the till's customer field", () => {
     links.set("os-cus-1", "cus_guest");
     assert.equal((await service.lookup("VEVO-0001"))!.loyaltyBalance, 77);
     assert.deepEqual(asked, ["cus_registered"]);
+  });
+
+  it("a slow webshop does not hold the till's customer field: after the limit the customer is found without a balance, and a late failure is not unhandled", async () => {
+    let fail: (error: Error) => void = () => undefined;
+    const hanging = new Promise<number>((_resolve, reject) => {
+      fail = reject;
+    });
+    const { service, customers, links } = build({ balance: () => hanging });
+    customers.set("os-cus-1", {
+      id: "os-cus-1",
+      customerNumber: "VEVO-0001",
+      displayName: "Teszt Vevő",
+      email: "teszt@example.com",
+    });
+    links.set("os-cus-1", "cus_1");
+    const started = Date.now();
+    const found = await service.lookup("VEVO-0001");
+    assert.equal(found!.loyaltyBalance, null);
+    assert.equal(found!.customerNumber, "VEVO-0001");
+    const waited = Date.now() - started;
+    assert.ok(
+      waited >= POS_LOYALTY_LOOKUP_TIMEOUT_MS - 200 &&
+        waited < POS_LOYALTY_LOOKUP_TIMEOUT_MS + 1500,
+      `waited ${waited} ms, the limit is ${POS_LOYALTY_LOOKUP_TIMEOUT_MS}`,
+    );
+    fail(new Error("late webshop failure"));
+    await new Promise((resolve) => setImmediate(resolve));
+  });
+
+  it("a fast answer is the answer: the limit does not turn it into null", async () => {
+    const { service, customers, links } = build({ balance: async () => 42 });
+    customers.set("os-cus-1", {
+      id: "os-cus-1",
+      customerNumber: "VEVO-0001",
+      displayName: "Teszt Vevő",
+      email: "teszt@example.com",
+    });
+    links.set("os-cus-1", "cus_1");
+    const started = Date.now();
+    assert.equal((await service.lookup("VEVO-0001"))!.loyaltyBalance, 42);
+    assert.ok(Date.now() - started < 1000);
   });
 
   it("no link, or an unreachable webshop: the customer is still found, with no balance; an unknown number is null", async () => {

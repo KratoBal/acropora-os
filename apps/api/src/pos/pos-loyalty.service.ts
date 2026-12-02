@@ -32,12 +32,35 @@ import {
   posAccrualReference,
 } from "./pos-loyalty.rules.js";
 
+/** A pénztár vevő-mezőjének webshop-része (kötés és egyenleg) ennyi ideig várható: utána a vevő egyenleg nélkül jelenik meg, a keresés nem lassul a webshoppal. */
+export const POS_LOYALTY_LOOKUP_TIMEOUT_MS = 3_000;
+
 /** Az eladás válaszát ennyi ideig tartja fel a jóváírás hívása; utána az eladás PENDING-et mond, és az ütemező pótol (barracuda, #3152). */
 export const POS_LOYALTY_ACCRUAL_TIMEOUT_MS = 4_000;
 /** Ennyi próba után a jóváírás feladja (`GAVE_UP`), és látható marad: 144 kör, tízpercenként, egy nap. */
 export const POS_LOYALTY_MAX_ATTEMPTS = 144;
 /** Két próba között legalább ennyi idő telik el (az ütemező körénél nem sűrűbb). */
 export const POS_LOYALTY_RETRY_AFTER_MS = 10 * 60_000;
+
+/**
+ * A VÁRAKOZÁS KORLÁTJA: a `null` jelenti, hogy nem lett meg időre (az eredeti hívás tovább fut, de a hibája nem lehet kezeletlen). Az időzítő
+ * a `finally`-ban törlődik, tehát nem marad élő időzítő (nem `unref`-elt: a várakozásnak az eseményhurkot élve kell tartania).
+ */
+async function withinLimit<T>(
+  attempt: Promise<T | null>,
+  ms: number,
+): Promise<T | null> {
+  attempt.catch(() => undefined);
+  let timer: NodeJS.Timeout | undefined;
+  const slow = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), ms);
+  });
+  try {
+    return await Promise.race([attempt, slow]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 /** A sor a POS szemével. */
 export function loyaltyView(row: PosLoyaltyAccrual): PosSaleLoyalty {
@@ -252,19 +275,26 @@ export class PosLoyaltyService {
     return accrued;
   }
 
+  /** A vevő egyenlege a webshopból, a kötést követve; `null`, ha nincs kötés vagy a webshop hibát ad (az egyenleg tájékoztatás, nem kell hozzá minden). */
+  private async balanceOf(customerId: string): Promise<number | null> {
+    try {
+      const linked = await this.linker.existingFor(customerId);
+      return linked ? await this.shop.balance(linked) : null;
+    } catch {
+      // egy kiesett webshop nem veszi el a vevőt a kasszától
+      return null;
+    }
+  }
+
   /** A POS vevő-mezője: vevőszám szerint, az egyenleg a webshop főkönyvéből, ha a vevőnek már van kötése és a webshop elérhető. */
   async lookup(number: string): Promise<PosCustomerLookup | null> {
     if (!this.enabled) throw new NotFoundException(LOYALTY_CARD_OFF_MESSAGE);
     const customer = await this.rows.customerByNumber(number.trim());
     if (!customer) return null;
-    let loyaltyBalance: number | null = null;
-    try {
-      const linked = await this.linker.existingFor(customer.id);
-      if (linked) loyaltyBalance = await this.shop.balance(linked);
-    } catch {
-      // az egyenleg tájékoztatás: egy kiesett webshop nem veszi el a vevőt a kasszától
-      loyaltyBalance = null;
-    }
+    const loyaltyBalance = await withinLimit(
+      this.balanceOf(customer.id),
+      POS_LOYALTY_LOOKUP_TIMEOUT_MS,
+    );
     return {
       id: customer.id,
       customerNumber: customer.customerNumber,

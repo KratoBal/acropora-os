@@ -613,6 +613,66 @@ describe("LoyaltyCardLinkService: following the guest's merged_into", () => {
     }
   });
 
+  it("a stuck conflict (the registered customer is another OS customer's) is remembered for two minutes: the same 409 with no webshop call and no second try, then it asks again", async () => {
+    const { repository, links } = fakeRepository({
+      links: [
+        ["cus_guest", "c1"],
+        ["cus_reg", "c2"],
+      ],
+    });
+    const { client, calls } = fakeClient([], details());
+    let relinks = 0;
+    const counted = repository as unknown as {
+      relinkMedusaCustomer: (...args: unknown[]) => Promise<unknown>;
+    };
+    const original = counted.relinkMedusaCustomer.bind(counted);
+    counted.relinkMedusaCustomer = (...args) => {
+      relinks += 1;
+      return original(...args);
+    };
+    const svc = service(repository, client);
+    const realNow = Date.now;
+    let clock = 5_000_000;
+    Date.now = () => clock;
+    try {
+      await assert.rejects(() => svc.existingLink("c1"), ConflictException);
+      const asked = calls.retrieve.length;
+      await assert.rejects(() => svc.existingLink("c1"), ConflictException);
+      await assert.rejects(() => svc.existingLink("c1"), ConflictException);
+      assert.equal(calls.retrieve.length, asked, "no further webshop call");
+      assert.equal(relinks, 1, "no further database try");
+      clock += LoyaltyCardLinkService.MERGE_TAKEN_TTL_MS + 1;
+      await assert.rejects(() => svc.existingLink("c1"), ConflictException);
+      assert.equal(relinks, 2, "after the window it tries again");
+      assert.equal(links.get("cus_guest"), "c1", "the link never moved");
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
+  it("a webshop that is down is remembered for half a minute: the link stays, no call in the window, then it tries again", async () => {
+    const { repository } = fakeRepository({ links: [["cus_guest", "c1"]] });
+    const { client, calls } = fakeClient([], {}, new Error("ECONNRESET"));
+    const svc = service(repository, client);
+    const realNow = Date.now;
+    let clock = 9_000_000;
+    Date.now = () => clock;
+    try {
+      assert.equal(await svc.existingLink("c1"), "cus_guest");
+      assert.equal(await svc.existingLink("c1"), "cus_guest");
+      assert.equal(
+        calls.retrieve.length,
+        1,
+        "the second call came from the memory",
+      );
+      clock += LoyaltyCardLinkService.MERGE_DOWN_TTL_MS + 1;
+      assert.equal(await svc.existingLink("c1"), "cus_guest");
+      assert.equal(calls.retrieve.length, 2, "after the window it asks again");
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
   it("existingLink is null without a link and never creates one", async () => {
     const { repository } = fakeRepository();
     const { client, calls } = fakeClient([], details());
