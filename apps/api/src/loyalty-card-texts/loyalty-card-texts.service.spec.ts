@@ -80,6 +80,24 @@ describe("a törzskártya szövegei", () => {
     assert.deepEqual(await svc.resolved(), LOYALTY_CARD_TEXT_DEFAULTS);
   });
 
+  it("a tárgy egy sor: sortöréses tárgy nem menthető, és ha mégis bekerül egy sorba, az alapérték megy (a levél nem áll le)", async () => {
+    const s = store([["loyaltyCard.mail.subject", "Első sor\nMásodik sor"]]);
+    const svc = new LoyaltyCardTextsService(s.impl);
+    assert.equal(
+      (await svc.resolved())["loyaltyCard.mail.subject"],
+      LOYALTY_CARD_TEXT_DEFAULTS["loyaltyCard.mail.subject"],
+    );
+    for (const bad of ["Első\nMásodik", "Első\r\nMásodik", "Tab\tkarakter"])
+      await assert.rejects(
+        svc.save("loyaltyCard.mail.subject", "hu", bad, "u1"),
+        BadRequestException,
+      );
+    assert.deepEqual(s.calls, []);
+    // a body text may have several lines: only the subject is a header
+    await svc.save("loyaltyCard.mail.intro", "hu", "Egy\nKettő", "u1");
+    assert.deepEqual(s.calls, ["set:loyaltyCard.mail.intro:u1"]);
+  });
+
   it("az alapértékkel egyező mentés nem felülírás: a sor kimarad (vagy törlődik)", async () => {
     const s = store([["loyaltyCard.mail.greeting", "Üdv!"]]);
     const svc = new LoyaltyCardTextsService(s.impl);

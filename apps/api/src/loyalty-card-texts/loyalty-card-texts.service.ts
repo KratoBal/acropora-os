@@ -20,6 +20,26 @@ export type LoyaltyCardTextStore = Pick<
 >;
 
 /**
+ * WHY A TEXT IS REFUSED, OR NULL: the shop's rule (`customerTextProblem`: not empty, not too long, the default's `{places}`), and for
+ * the mail SUBJECT also a single line: a line break in a header is refused by the mail builder (header injection guard), and that
+ * would turn EVERY card mail into a 502 until someone fixed the text (barracuda #3161). The page's field is a multi-line box, so the
+ * rule lives here, in the save and in the read.
+ */
+export function loyaltyCardTextProblem(
+  key: LoyaltyCardTextKey,
+  value: string,
+): string | null {
+  const problem = customerTextProblem(LOYALTY_CARD_TEXT_DEFAULTS[key], value);
+  if (problem) return problem;
+  if (
+    key === "loyaltyCard.mail.subject" &&
+    /[\u0000-\u001f\u007f\u2028\u2029]/.test(value.trim())
+  )
+    return "A tárgy egy sor lehet, sortörés nélkül.";
+  return null;
+}
+
+/**
  * THE LOYALTY CARD'S WORDING (card e295215d; acrobot 65168): every customer-facing text of the card mail and the phone card, the
  * staff's override over the text that stood in the code. NO ROW MEANS THE TEXT OF TODAY, to the letter: the defaults are
  * `LOYALTY_CARD_TEXT_DEFAULTS`, and a stored value that cannot be valid (a key the catalog no longer has, a `{place}` the default
@@ -48,8 +68,7 @@ export class LoyaltyCardTextsService {
     const texts: Record<string, string> = { ...LOYALTY_CARD_TEXT_DEFAULTS };
     for (const row of rows) {
       if (!isLoyaltyCardTextKey(row.key)) continue;
-      if (customerTextProblem(LOYALTY_CARD_TEXT_DEFAULTS[row.key], row.hu))
-        continue;
+      if (loyaltyCardTextProblem(row.key, row.hu)) continue;
       texts[row.key] = row.hu.trim();
     }
     return texts as LoyaltyCardTexts;
@@ -93,7 +112,7 @@ export class LoyaltyCardTextsService {
       await this.store.remove(key, userId);
       return this.row(key, undefined);
     }
-    const problem = customerTextProblem(LOYALTY_CARD_TEXT_DEFAULTS[key], value);
+    const problem = loyaltyCardTextProblem(key, value);
     if (problem) throw new BadRequestException(problem);
     const trimmed = value.trim();
     // a text equal to the default is no override: the row stays out, and "Átírva" does not light up for nothing
