@@ -4,6 +4,7 @@ import { Prisma, type PosLoyaltyUnasAccrual } from "@acropora/database";
 import { LOYALTY_CARD_ENV } from "../loyalty-card/loyalty-card.switch.js";
 import {
   posLoyaltyUnasConfig,
+  unasAccrualBasis,
   unasAccrualPoints,
   unasRetryDecision,
   type PosLoyaltyUnasConfig,
@@ -113,6 +114,30 @@ export class PosLoyaltyUnasService {
       points,
     });
     return this.attempt(row.id);
+  }
+
+  /**
+   * Az eladás tételeiből: az alap az akciós termékek nélkül (a UNAS mai szabálya), a kézi tétel (változat nélkül) számít. Kikapcsolva
+   * `undefined`. Nem dob.
+   */
+  async accrueForSaleLines(sale: {
+    id: string;
+    orderNumber: string;
+    customerId: string;
+    lines: ReadonlyArray<{ variantId: string | null; lineGross: Prisma.Decimal.Value }>;
+  }, now: Date = new Date()): Promise<PosLoyaltyUnasView | undefined> {
+    if (!this.config.enabled) return undefined;
+    const onSale = await this.rows.variantsOnSale(
+      sale.lines.flatMap((line) => (line.variantId ? [line.variantId] : [])),
+      now,
+    );
+    const basisGross = unasAccrualBasis(
+      sale.lines.map((line) => ({
+        gross: line.lineGross,
+        onSale: line.variantId !== null && onSale.has(line.variantId),
+      })),
+    );
+    return this.accrueForSale({ id: sale.id, orderNumber: sale.orderNumber, customerId: sale.customerId, basisGross });
   }
 
   /** Egy próba a PENDING sorból: DONE, SKIPPED, DIVERGED, DRY_RUN, vagy marad PENDING (egy átmeneti hiba a sorban). */

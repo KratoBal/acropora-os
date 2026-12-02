@@ -131,7 +131,16 @@ export interface PosSaleStockWarning {
  * a sor. `PENDING`: még nem ment át (a webshop nem érhető el), az ütemező újrapróbálja, az eladás attól kész. `SKIPPED`: nem jár
  * vagy nem írható jóvá, az `reason` mondja meg, a POS ki is írja az eladónak.
  */
-export type PosLoyaltyState = "ACCRUED" | "PENDING" | "SKIPPED";
+/**
+ * A bolti pont állapota. A UNAS-egyenlegre írás (c6607f50, `POS_LOYALTY_UNAS`) két továbbit hoz: `DIVERGED` (a visszaolvasott
+ * egyenleg más, ember dönt) és `DRY_RUN` (az írás kapcsolója ki van: a kassza azt mondja, mi történt volna).
+ */
+export type PosLoyaltyState =
+  | "ACCRUED"
+  | "PENDING"
+  | "SKIPPED"
+  | "DIVERGED"
+  | "DRY_RUN";
 
 export type PosLoyaltySkipReason =
   | "ACCRUAL_OFF"
@@ -139,7 +148,15 @@ export type PosLoyaltySkipReason =
   | "NO_EMAIL"
   | "LINK_CONFLICT"
   | "NO_MEDUSA_CUSTOMER"
-  | "GAVE_UP";
+  | "GAVE_UP"
+  // a UNAS-egyenleg útja (c6607f50)
+  | "NO_UNAS_ACCOUNT"
+  | "UNAS_AMBIGUOUS"
+  | "BALANCE_UNKNOWN"
+  | "WRITE_OFF"
+  | "WRITE_NO_APPROVAL"
+  | "READBACK_MISMATCH"
+  | "BALANCE_MOVED";
 
 export interface PosSaleLoyalty {
   state: PosLoyaltyState;
