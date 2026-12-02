@@ -19,13 +19,14 @@ import {
  *   pnpm --filter @acropora/api invoice-collection:sort-suggestions -- --undo --all
  *
  * ALAPBÓL SZÁRAZ. Az `--apply` a kupacba küldendő dokumentumokra `reviewState = NOT_INVOICE` + `reviewReason`-t ír, a nyugtákra `RECEIPT` + `mainDocumentId`-t; törlés nincs. Az `--undo` a
- * megnevezett (`--ids`) vagy az összes (`--all`) NOT_INVOICE / RECEIPT dokumentumot visszaállítja `UNASSIGNED`-re; egyik sem nélkül nem fut.
+ * megnevezett (`--ids`) vagy az összes (`--all`) NOT_INVOICE / RECEIPT / COPY dokumentumot visszaállítja `UNASSIGNED`-re; egyik sem nélkül nem fut.
  */
 const select = {
   id: true,
   fileName: true,
   subject: true,
   sender: true,
+  sha256: true,
   kind: true,
   receivedAt: true,
   textReading: true,
@@ -36,6 +37,7 @@ const asRow = (row: {
   fileName: string;
   subject: string | null;
   sender: string | null;
+  sha256: string;
   kind: string | null;
   receivedAt: Date | null;
   textReading: unknown;
@@ -57,7 +59,7 @@ async function main(argv: readonly string[]): Promise<number> {
     }
     const { count } = await prisma.incomingSupplierDocument.updateMany({
       where: {
-        reviewState: { in: ["NOT_INVOICE", "RECEIPT"] },
+        reviewState: { in: ["NOT_INVOICE", "RECEIPT", "COPY"] },
         ...(ids.length > 0 ? { id: { in: ids } } : {}),
       },
       data: {

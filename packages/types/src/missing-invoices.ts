@@ -725,7 +725,9 @@ export type SuggestionNotInvoiceReason =
   | "LEGAL"
   | "OTHER_DOCUMENT"
   | "REMINDER"
-  | "UNREADABLE";
+  | "UNREADABLE"
+  /** Egy elvetett számla másolata vagy nyugtája: nem törlődik, a kupacba kerül, visszaállítható (barracuda, #3133). */
+  | "REJECTED_WITH_MAIN";
 
 export const SUGGESTION_NOT_INVOICE_LABELS: Record<
   SuggestionNotInvoiceReason,
@@ -737,6 +739,7 @@ export const SUGGESTION_NOT_INVOICE_LABELS: Record<
   OTHER_DOCUMENT: "Ajánlat vagy szerződés",
   REMINDER: "Fizetési emlékeztető",
   UNREADABLE: "Olvashatatlan (nincs számlaszám)",
+  REJECTED_WITH_MAIN: "Elvetett számla másolata vagy nyugtája",
 };
 
 /** Egy elem a "Nem számla" kupacban. */

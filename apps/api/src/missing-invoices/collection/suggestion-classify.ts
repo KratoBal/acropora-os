@@ -34,6 +34,8 @@ export interface ClassifiableDocument {
   fileName: string;
   subject: string | null;
   sender: string | null;
+  /** A tartalom lenyomata, ha ismert: az azonos bájtú fájl biztosan másolat (`groupCopies`). */
+  sha256?: string | null;
   /** A begyűjtés kind-ja (a szöveg alapján): PROFORMA, ha az olvasó díjbekérőnek látta. */
   kind: string | null;
   textReading: unknown;
@@ -46,6 +48,7 @@ const text = (value: unknown): string | null =>
 export function readingOf(textReading: unknown): {
   invoiceNumber: string | null;
   supplierName: string | null;
+  supplierTaxNumber: string | null;
   gross: string | null;
   currency: string | null;
 } {
@@ -60,6 +63,7 @@ export function readingOf(textReading: unknown): {
   return {
     invoiceNumber: text(r.invoiceNumber),
     supplierName: text(r.supplierName),
+    supplierTaxNumber: text(r.supplierTaxNumber),
     gross,
     currency: text(r.currency),
   };
@@ -133,31 +137,6 @@ export function classifySuggestion(
   return { kind: "INVOICE" };
 }
 
-/**
- * A NYUGTA A SZÁMLÁJÁHOZ: a nyugták (`isReceiptName`), amiknek a száma egy másik, NEM nyugta dokumentuméval egyezik, a számla azonosítójával. Egy nyugta, aminek
- * nincs párja, kimarad (önálló sor marad), és a nyugta, aminek a párja maga is nyugta, nem köt. Az egyezés a számlaszám betű- és elválasztó-független alakján megy
- * (`YVTHZ1CF-0015` és `YVTHZ1CF 0015` ugyanaz).
- */
-export function receiptOwners(
-  documents: readonly (ClassifiableDocument & { id: string })[],
-): Map<string, string> {
-  const key = numberKey;
-  const mains = new Map<string, string>();
-  for (const document of documents) {
-    if (isReceiptName(document.fileName)) continue;
-    const number = key(readingOf(document.textReading).invoiceNumber);
-    if (number && !mains.has(number)) mains.set(number, document.id);
-  }
-  const owners = new Map<string, string>();
-  for (const document of documents) {
-    if (!isReceiptName(document.fileName)) continue;
-    const number = key(readingOf(document.textReading).invoiceNumber);
-    const owner = number ? mains.get(number) : undefined;
-    if (owner) owners.set(document.id, owner);
-  }
-  return owners;
-}
-
 /** A számlaszám betű- és elválasztó-független kulcsa (`YVTHZ1CF-0015` és `yvthz1cf 0015` ugyanaz). */
 export function numberKey(value: string | null): string | null {
   return value
@@ -166,10 +145,74 @@ export function numberKey(value: string | null): string | null {
 }
 
 /**
- * EGY SZÁMLASZÁM EGY SOR (acrobot 64562): ugyanaz a számla másik levélből, vagy `(1)` másolatként többször is állt a listán (az élő 130-ban 24 sor 10 számlaszám
- * volt). A csoport kulcsa a számlaszám ÉS a feladó tartománya (két szállító egy-egy `1`-es számlája nem másolat). A főlap az, amelyiknek van összege, azon belül
- * amelyik nem `(1)`-es másolat, azon belül a legutóbb érkezett; a többi a másolata. Nyugta nem csoportosul (az a számlájához megy), szám nélküli sem.
- * Visszaad: főlap azonosító -> a másolatai.
+ * A KÖZÖS FELADÓ-TARTOMÁNYOK (barracuda, #3133): a saját tartományunk (a `balazs@` és az `info@` továbbítása) és a közös levelezők (gmail, freemail, ...) mögött sok szállító áll, tehát
+ * a feladó tartománya nem azonosít szállítót. Ilyen tartománynál a másolat és a nyugta csak az összeg egyezésével köthető. A `senderDomain` betűkre-számjegyekre szűrt alakja.
+ */
+export const SHARED_DOMAINS = new Set([
+  "acroporahu",
+  "gmailcom",
+  "googlemailcom",
+  "freemailhu",
+  "citromailhu",
+  "outlookcom",
+  "outlookhu",
+  "hotmailcom",
+  "yahoocom",
+  "icloudcom",
+  "indexhu",
+  "t-onlinehu",
+]);
+
+/** Az összeg fillérre és pénznemmel, vagy null: összeg nélküli sor nem lehet MÁSIK sor másolata. */
+function grossKey(value: ClassifiableDocument): string | null {
+  const { gross, currency } = readingOf(value.textReading);
+  if (gross === null || currency === null) return null;
+  const cents = Math.round(Number(gross) * 100);
+  return Number.isFinite(cents) && cents > 0
+    ? `${cents}|${currency.toUpperCase()}`
+    : null;
+}
+
+/**
+ * A NYUGTA A SZÁMLÁJÁHOZ: a nyugták (`isReceiptName`), amiknek a száma egy másik, NEM nyugta dokumentuméval egyezik, a számla azonosítójával, ÉS ugyanattól a szállítótól jöttek:
+ * ugyanaz a feladó-tartomány (barracuda, #3133: egy rossz számhoz kötött nyugta mellékletként eltűnne). Közös tartománynál (`SHARED_DOMAINS`) csak akkor, ha mindkettőnek van
+ * összege, és az egyezik. Egy nyugta, aminek nincs ilyen párja, kimarad (önálló sor marad), és a nyugta, aminek a párja maga is nyugta, nem köt. Az egyezés a számlaszám betű- és
+ * elválasztó-független alakján megy.
+ */
+export function receiptOwners(
+  documents: readonly (ClassifiableDocument & { id: string })[],
+): Map<string, string> {
+  const mains = new Map<string, (ClassifiableDocument & { id: string })[]>();
+  for (const document of documents) {
+    if (isReceiptName(document.fileName)) continue;
+    const number = numberKey(readingOf(document.textReading).invoiceNumber);
+    if (number) mains.set(number, [...(mains.get(number) ?? []), document]);
+  }
+  const owners = new Map<string, string>();
+  for (const receipt of documents) {
+    if (!isReceiptName(receipt.fileName)) continue;
+    const number = numberKey(readingOf(receipt.textReading).invoiceNumber);
+    const domain = senderDomain(receipt.sender);
+    if (!number || !domain) continue;
+    const owner = (mains.get(number) ?? []).find((main) => {
+      if (senderDomain(main.sender) !== domain) return false;
+      if (!SHARED_DOMAINS.has(domain)) return true;
+      const a = grossKey(receipt);
+      return a !== null && a === grossKey(main);
+    });
+    if (owner) owners.set(receipt.id, owner.id);
+  }
+  return owners;
+}
+
+/**
+ * EGY SZÁMLASZÁM EGY SOR (acrobot 64562), SZIGORÚ KULCCSAL (barracuda, #3133): a másolat döntéskor a főlappal megy (elfogadva a melléklete, elvetve a kupacba), ezért két KÜLÖNBÖZŐ
+ * számlát nem szabad egy csoportba tenni. Két jel csoportosít:
+ *   1. A TARTALOM LENYOMATA (`sha256`): az azonos bájtú fájl biztosan másolat, kulcs nélkül is.
+ *   2. A KULCS: számlaszám ÉS fillérre az összeg pénznemmel ÉS a feladó-tartomány (ha ismert) ÉS a szállító adószáma (ha az olvasó adott): mind egyezik. Összeg nélküli sor
+ *      nem lehet MÁSIK sor másolata (csak a lenyomat kötheti), a közös tartományról (`SHARED_DOMAINS`) érkezők közt is csak az összeg különbözteti meg a számlákat, ezért a kulcsban áll.
+ * A főlap az, amelyiknek van összege, azon belül amelyik nem `(1)`-es másolat, azon belül a legutóbb érkezett; a többi a másolata. Nyugta nem csoportosul (az a számlájához
+ * megy), szám nélküli sem (a lenyomaton kívül). Visszaad: főlap azonosító -> a másolatai.
  */
 export function groupCopies(
   documents: readonly (ClassifiableDocument & {
@@ -177,29 +220,82 @@ export function groupCopies(
     receivedAt: Date | null;
   })[],
 ): Map<string, string[]> {
-  const groups = new Map<string, (typeof documents)[number][]>();
-  for (const document of documents) {
-    if (isReceiptName(document.fileName)) continue;
-    const number = numberKey(readingOf(document.textReading).invoiceNumber);
-    if (!number) continue;
-    const key = `${number}|${senderDomain(document.sender) ?? ""}`;
-    groups.set(key, [...(groups.get(key) ?? []), document]);
-  }
+  type Row = (typeof documents)[number];
   const copyMark = /\(\d+\)(?=\.[A-Za-z]+$)/;
+  const better = (a: Row, b: Row) =>
+    Number(grossKey(b) !== null) - Number(grossKey(a) !== null) ||
+    Number(copyMark.test(a.fileName)) - Number(copyMark.test(b.fileName)) ||
+    (b.receivedAt?.getTime() ?? 0) - (a.receivedAt?.getTime() ?? 0);
+  const collapse = (
+    groups: Map<string, Row[]>,
+    into: Map<string, Row[]>,
+  ): void => {
+    for (const members of groups.values()) {
+      if (members.length < 2) continue;
+      const ordered = [...members].sort(better);
+      const main = ordered[0]!;
+      into.set(main.id, [...(into.get(main.id) ?? []), ...ordered.slice(1)]);
+    }
+  };
+  const by = (rows: readonly Row[], key: (row: Row) => string | null) => {
+    const groups = new Map<string, Row[]>();
+    for (const row of rows) {
+      const k = key(row);
+      if (k !== null) groups.set(k, [...(groups.get(k) ?? []), row]);
+    }
+    return groups;
+  };
+  // 1. azonos bájtú fájl: biztosan másolat
+  const bySha = new Map<string, Row[]>();
+  collapse(
+    by(documents, (row) => (row.sha256 ? `sha:${row.sha256}` : null)),
+    bySha,
+  );
+  const shaCopies = new Set(
+    [...bySha.values()].flatMap((rows) => rows.map((row) => row.id)),
+  );
+  // 2. a kulcs, a lenyomat szerinti másolatok nélkül
+  const rest = documents.filter(
+    (row) => !shaCopies.has(row.id) && !isReceiptName(row.fileName),
+  );
+  const byKey = new Map<string, Row[]>();
+  collapse(
+    by(rest, (row) => {
+      const reading = readingOf(row.textReading);
+      const number = numberKey(reading.invoiceNumber);
+      const gross = grossKey(row);
+      if (!number || gross === null) return null;
+      return [
+        number,
+        gross,
+        senderDomain(row.sender) ?? "",
+        reading.supplierTaxNumber ?? "",
+      ].join("|");
+    }),
+    byKey,
+  );
+  // a két jel találkozhat: a lenyomat-főlap egy kulcs-csoport másolata is lehet; a másolat-másolat a végső főlaphoz kerül
   const out = new Map<string, string[]>();
-  for (const members of groups.values()) {
-    if (members.length < 2) continue;
-    const ordered = [...members].sort(
-      (a, b) =>
-        Number(readingOf(b.textReading).gross !== null) -
-          Number(readingOf(a.textReading).gross !== null) ||
-        Number(copyMark.test(a.fileName)) - Number(copyMark.test(b.fileName)) ||
-        (b.receivedAt?.getTime() ?? 0) - (a.receivedAt?.getTime() ?? 0),
-    );
-    out.set(
-      ordered[0]!.id,
-      ordered.slice(1).map((document) => document.id),
-    );
+  for (const [main, copies] of [...byKey, ...bySha]) {
+    out.set(main, [...(out.get(main) ?? []), ...copies.map((row) => row.id)]);
   }
-  return out;
+  const copyOf = new Map<string, string>();
+  for (const [main, ids] of out) for (const id of ids) copyOf.set(id, main);
+  const rootOf = (id: string): string => {
+    let at = id;
+    for (let hops = 0; copyOf.has(at) && hops < 10; hops += 1)
+      at = copyOf.get(at)!;
+    return at;
+  };
+  const merged = new Map<string, string[]>();
+  for (const [main, ids] of out)
+    for (const id of [...ids]) {
+      const root = rootOf(main);
+      if (id === root) continue;
+      merged.set(root, [...new Set([...(merged.get(root) ?? []), id])]);
+    }
+  // a főlap maga nem lehet másik főlap másolata
+  for (const main of [...merged.keys()])
+    if (copyOf.has(main)) merged.delete(main);
+  return merged;
 }

@@ -159,6 +159,7 @@ export class InvoiceCollectionSuggestionsService {
         fileName: row.fileName,
         subject: row.subject,
         sender: row.sender,
+        sha256: row.sha256,
         kind: null,
         receivedAt: row.receivedAt,
         textReading: row.textReading,

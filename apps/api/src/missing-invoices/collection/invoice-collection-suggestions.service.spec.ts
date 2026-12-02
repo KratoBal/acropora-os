@@ -22,6 +22,7 @@ function row(
 ): SuggestionRow {
   return {
     id,
+    sha256: `sha-${id}`,
     reviewState,
     fileName: `${id}.pdf`,
     sender: "invoice@szallito.example",
@@ -231,6 +232,37 @@ describe("InvoiceCollectionSuggestionsService.list rows", () => {
       ["b"],
     );
     assert.equal(result.notInvoiceCount, 38);
+  });
+
+  it("keeps two invoices that share a number but not an amount as two rows (barracuda, #3133)", async () => {
+    const rows = [
+      row("a", "UNASSIGNED", 1, {
+        fileName: "invoice-MR57993.pdf",
+        sender: "info@modernreef.eu",
+        textReading: {
+          invoiceNumber: "MR57993",
+          gross: "2450.19",
+          currency: "EUR",
+        },
+      }),
+      row("b", "UNASSIGNED", 1, {
+        fileName: "invoice-MR57993.pdf",
+        sender: "info@modernreef.eu",
+        textReading: {
+          invoiceNumber: "MR57993",
+          gross: "2311.09",
+          currency: "EUR",
+        },
+      }),
+    ];
+    const result = await new InvoiceCollectionSuggestionsService(
+      repo(rows),
+    ).list(NOW);
+    assert.deepEqual(result.items.map((i) => i.documentId).sort(), ["a", "b"]);
+    assert.deepEqual(
+      result.items.flatMap((i) => i.copies),
+      [],
+    );
   });
 
   it("puts the receipt under its invoice, not on its own row", async () => {

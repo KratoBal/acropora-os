@@ -49,6 +49,8 @@ export interface NotInvoiceRow {
 
 export interface SuggestionRow {
   id: string;
+  /** A tartalom lenyomata: az azonos bájtú fájl biztosan másolat (`groupCopies`). */
+  sha256: string;
   reviewState: string | null;
   fileName: string;
   sender: string | null;
@@ -85,6 +87,7 @@ export class InvoiceCollectionSuggestionsRepository {
       orderBy: [{ receivedAt: "desc" }, { createdAt: "desc" }],
       select: {
         id: true,
+        sha256: true,
         reviewState: true,
         fileName: true,
         sender: true,
@@ -279,7 +282,7 @@ export class InvoiceCollectionSuggestionsRepository {
 
   /**
    * ELVETÉS: a dokumentum TÖRLŐDIK (egy nem számla PDF-jének tartalma nem marad
-   * az adatbázisban, mint a begyűjtés minden nem tárolt fájljáé), a begyűjtés
+   * az adatbázisban, mint a begyűjtés minden nem tárolt fájljáé); a nyugtái és másolatai a „Nem számla” kupacba mennek, nem törlődnek; a begyűjtés
    * sora NOT_INVOICE, és a következő futás sem olvassa újra (az ítélet végleges).
    * Az auditnapló a fájl nevét, lenyomatát és a Jev adatait őrzi, a tartalmát nem.
    */
@@ -312,8 +315,12 @@ export class InvoiceCollectionSuggestionsRepository {
         );
         // közben egy elfogadás megelőzte: a sor-módosítás se maradjon meg
         if (count === 0) throw new SuggestionAlreadyDecided();
-        // a számla nyugtái és (a lista szerinti) másolatai vele mennek: egy elvetett számla mellékletének sincs miért maradnia
-        await transaction.incomingSupplierDocument.deleteMany({
+        /*
+          A SZÁMLA NYUGTÁI ÉS (a lista szerinti) MÁSOLATAI NEM TÖRLŐDNEK (barracuda, #3133): a nyugta csak a számlaszám alapján, a másolat a szigorú kulcs alapján
+          kötődött a számlához, és egy tévesen kötött mellék egy másik, valódi számla lehet. A „Nem számla” kupacba kerülnek, okkal (`REJECTED_WITH_MAIN`),
+          a főlaphoz való kötés megszűnik (a főlap törlődik), és a kupacból visszaállíthatók. Csak a még kötött, vagy a még váró sorokon hat.
+        */
+        await transaction.incomingSupplierDocument.updateMany({
           where: {
             OR: [
               { reviewState: RECEIPT, mainDocumentId: id },
@@ -322,6 +329,11 @@ export class InvoiceCollectionSuggestionsRepository {
                 reviewState: { in: PENDING_STATES },
               },
             ],
+          },
+          data: {
+            reviewState: NOT_INVOICE,
+            reviewReason: "REJECTED_WITH_MAIN",
+            mainDocumentId: null,
           },
         });
         await resolveRun(

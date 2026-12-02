@@ -275,6 +275,64 @@ describe("receiptOwners: the receipt goes to its invoice", () => {
   });
 });
 
+describe("receiptOwners: only the same supplier's receipt, and a shared mail domain needs the amount (barracuda, #3133)", () => {
+  it("a receipt from another sender domain than the invoice does not bind, even with the same number", () => {
+    const owners = receiptOwners([
+      {
+        id: "r",
+        ...doc(
+          "Receipt-1.pdf",
+          null,
+          { invoiceNumber: "1" },
+          "INVOICE",
+          "billing@a.example",
+        ),
+      },
+      {
+        id: "i",
+        ...doc(
+          "Invoice-1.pdf",
+          null,
+          { invoiceNumber: "1", gross: "5", currency: "EUR" },
+          "INVOICE",
+          "billing@b.example",
+        ),
+      },
+    ]);
+    assert.equal(owners.has("r"), false);
+  });
+
+  it("from a shared domain (our own forwarding, gmail) the receipt binds only when both amounts are known and equal", () => {
+    const mk = (receiptGross: string | null, invoiceGross: string | null) =>
+      receiptOwners([
+        {
+          id: "r",
+          ...doc(
+            "Receipt-1.pdf",
+            null,
+            { invoiceNumber: "1", gross: receiptGross, currency: "EUR" },
+            "INVOICE",
+            "info@acropora.hu",
+          ),
+        },
+        {
+          id: "i",
+          ...doc(
+            "Invoice-1.pdf",
+            null,
+            { invoiceNumber: "1", gross: invoiceGross, currency: "EUR" },
+            "INVOICE",
+            "info@acropora.hu",
+          ),
+        },
+      ]).get("r");
+    assert.equal(mk("10", "10.00"), "i");
+    assert.equal(mk("10", "12"), undefined);
+    assert.equal(mk(null, "10"), undefined);
+    assert.equal(mk("10", null), undefined);
+  });
+});
+
 describe("helpers", () => {
   it("the receipt names, in several languages, and nothing else", () => {
     assert.equal(isReceiptName("Receipt-2474-4952.pdf"), true);
@@ -289,6 +347,7 @@ describe("helpers", () => {
       {
         invoiceNumber: "A1",
         supplierName: null,
+        supplierTaxNumber: null,
         gross: "12.5",
         currency: null,
       },
@@ -296,31 +355,45 @@ describe("helpers", () => {
     assert.deepEqual(readingOf("x"), {
       invoiceNumber: null,
       supplierName: null,
+      supplierTaxNumber: null,
       gross: null,
       currency: null,
     });
   });
 });
 
-describe("groupCopies: one invoice number, one row", () => {
+describe("groupCopies: one invoice, one row, with a strict key (barracuda, #3133)", () => {
   const row = (
     id: string,
     fileName: string,
-    number: string,
+    number: string | null,
     gross: string | null,
     receivedAt: string,
-    sender = "info@modernreef.eu",
+    sender: string | null = "info@modernreef.eu",
+    extra: Record<string, unknown> = {},
+    sha256: string | null = null,
   ) => ({
     id,
-    ...doc(fileName, null, { invoiceNumber: number, gross }, "INVOICE", sender),
+    ...doc(
+      fileName,
+      null,
+      {
+        invoiceNumber: number,
+        gross,
+        currency: gross ? "EUR" : null,
+        ...extra,
+      },
+      "INVOICE",
+      sender,
+    ),
+    sha256,
     receivedAt: new Date(receivedAt),
   });
 
-  it("the row with an amount, not a (1) copy, the newest, is the main one; the rest are its copies", () => {
+  it("the same number, amount, currency and sender domain is one invoice: the row not a (1) copy, the newest, is the main one", () => {
     const groups = groupCopies([
-      row("a", "invoice-MR57993.pdf", "MR57993", null, "2026-11-10T00:00:00Z"),
       row(
-        "b",
+        "a",
         "invoice-MR57993.pdf",
         "MR57993",
         "2450.19",
@@ -332,6 +405,7 @@ describe("groupCopies: one invoice number, one row", () => {
         "MR57993",
         "2450.19",
         "2026-11-14T00:00:00Z",
+        "cargo@modernreef.eu",
       ),
       row(
         "d",
@@ -341,28 +415,143 @@ describe("groupCopies: one invoice number, one row", () => {
         "2026-11-09T00:00:00Z",
       ),
     ]);
-    assert.deepEqual([...groups.keys()], ["b"]);
-    assert.deepEqual([...(groups.get("b") ?? [])].sort(), ["a", "c", "d"]);
+    assert.deepEqual([...groups.keys()], ["a"]);
+    assert.deepEqual([...(groups.get("a") ?? [])].sort(), ["c", "d"]);
   });
 
-  it("the same number from two different suppliers is no copy; a receipt and a number-less row group nothing", () => {
+  it("the same number with another amount is another invoice (a proforma and the final one are no copies)", () => {
     const groups = groupCopies([
-      row("a", "inv.pdf", "1", "10", "2026-11-10T00:00:00Z", "info@a.example"),
-      row("b", "inv.pdf", "1", "10", "2026-11-10T00:00:00Z", "info@b.example"),
       row(
-        "c",
-        "Receipt-1.pdf",
-        "1",
-        "10",
-        "2026-11-10T00:00:00Z",
-        "info@a.example",
+        "a",
+        "invoice-MR57993.pdf",
+        "MR57993",
+        "2450.19",
+        "2026-11-12T00:00:00Z",
       ),
-      { id: "d", ...doc("x.pdf", null, null), receivedAt: null },
+      row(
+        "b",
+        "invoice-MR57993.pdf",
+        "MR57993",
+        "2311.09",
+        "2026-11-13T00:00:00Z",
+      ),
     ]);
     assert.equal(groups.size, 0);
   });
 
-  it("the number key ignores case and separators", () => {
+  it("a row without an amount is never another row's copy, however equal the number and the sender", () => {
+    const groups = groupCopies([
+      row(
+        "a",
+        "inv.pdf",
+        "5770057062",
+        null,
+        "2026-11-12T00:00:00Z",
+        "payments-noreply@google.com",
+      ),
+      row(
+        "b",
+        "inv.pdf",
+        "5770057062",
+        null,
+        "2026-11-13T00:00:00Z",
+        "payments-noreply@google.com",
+      ),
+      row(
+        "c",
+        "inv.pdf",
+        "5770057062",
+        "12.00",
+        "2026-11-14T00:00:00Z",
+        "payments-noreply@google.com",
+      ),
+    ]);
+    assert.equal(groups.size, 0);
+  });
+
+  it("two suppliers' forwarded invoices with the same short number but other amounts are no group, from our own or a free-mail domain", () => {
+    for (const sender of [
+      "info@acropora.hu",
+      "balazs@acropora.hu",
+      "kis.szallito@gmail.com",
+      "a@freemail.hu",
+    ]) {
+      const groups = groupCopies([
+        row("a", "1.pdf", "1", "100.00", "2026-11-12T00:00:00Z", sender),
+        row("b", "1.pdf", "1", "250.00", "2026-11-13T00:00:00Z", sender),
+        row("c", "2026-1.pdf", "2026/1", null, "2026-11-13T00:00:00Z", sender),
+        row("d", "2026-1.pdf", "2026/1", null, "2026-11-14T00:00:00Z", sender),
+      ]);
+      assert.equal(groups.size, 0, sender);
+    }
+  });
+
+  it("a different supplier tax number splits the group, the same one keeps it", () => {
+    const split = groupCopies([
+      row("a", "1.pdf", "1", "100", "2026-11-12T00:00:00Z", "info@x.example", {
+        supplierTaxNumber: "11111111",
+      }),
+      row("b", "1.pdf", "1", "100", "2026-11-13T00:00:00Z", "info@x.example", {
+        supplierTaxNumber: "22222222",
+      }),
+    ]);
+    assert.equal(split.size, 0);
+    const same = groupCopies([
+      row("a", "1.pdf", "1", "100", "2026-11-12T00:00:00Z", "info@x.example", {
+        supplierTaxNumber: "11111111",
+      }),
+      row("b", "1.pdf", "1", "100", "2026-11-13T00:00:00Z", "info@x.example", {
+        supplierTaxNumber: "11111111",
+      }),
+    ]);
+    assert.equal(same.size, 1);
+  });
+
+  it("the same content hash is a copy by itself: no number, no amount, another sender needed", () => {
+    const groups = groupCopies([
+      row(
+        "a",
+        "scan.pdf",
+        null,
+        null,
+        "2026-11-12T00:00:00Z",
+        "a@one.example",
+        {},
+        "abc",
+      ),
+      row(
+        "b",
+        "scan-again.pdf",
+        null,
+        null,
+        "2026-11-13T00:00:00Z",
+        "b@two.example",
+        {},
+        "abc",
+      ),
+      row(
+        "c",
+        "other.pdf",
+        null,
+        null,
+        "2026-11-13T00:00:00Z",
+        "b@two.example",
+        {},
+        "def",
+      ),
+    ]);
+    assert.deepEqual(
+      [...groups.entries()].map(([k, v]) => [k, v]),
+      [["b", ["a"]]],
+    );
+  });
+
+  it("a receipt groups nothing by the key, and the number key ignores case and separators", () => {
+    const groups = groupCopies([
+      row("a", "Receipt-1.pdf", "1", "10", "2026-11-12T00:00:00Z"),
+      row("b", "Receipt-2.pdf", "1", "10", "2026-11-13T00:00:00Z"),
+    ]);
+    assert.equal(groups.size, 0);
     assert.equal(numberKey("yvthz1cf-0015"), numberKey("YVTHZ1CF 0015"));
     assert.equal(numberKey(null), null);
     assert.equal(numberKey("--"), null);

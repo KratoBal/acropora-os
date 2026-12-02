@@ -570,7 +570,7 @@ describe("a számla-begyűjtés tárolása", { skip: gate.mode === "skip" }, () 
   /**
    * A "NEM SZÁMLA" KUPAC, A NYUGTA ÉS A MÁSOLAT A VALÓDI ADATBÁZISON (Balázs 2026-12-02, task t-20261202-javasolt-szamlak-szures). MI PIROSÍT: a kupacba tárolt
    * dokumentum a lista sora lenne; a nyugta külön sor lenne; a visszaállítás nem a listára tenné vissza, vagy kétszer is hatna; az elfogadás nem vinné a másolatot;
-   * az elvetés a nyugtát és a másolatot hátrahagyná; a kupac PDF-je nem lenne megnyitható.
+   * az elvetés a nyugtát és a másolatot TÖRÖLNÉ (a kupacba kell mennie, visszaállíthatóan); a kupac PDF-je nem lenne megnyitható.
    */
   it("keeps the pile, the receipt and the copy out of the list: the pile restores once, the decision carries the copy and the receipt", async () => {
     const user = await prisma.user.create({
@@ -675,7 +675,7 @@ describe("a számla-begyűjtés tárolása", { skip: gate.mode === "skip" }, () 
     );
     assert.deepEqual(await listed(), [pile]);
 
-    // elvetés: a főlap törlődik, és a nyugtája és a másolata vele
+    // elvetés: a főlap törlődik, a nyugtája és a másolata NEM: a kupacba kerülnek, okkal, és onnan visszaállíthatók (barracuda, #3133)
     const main2 = await keep("collect-it-pile-main2");
     const receipt2 = await keep("collect-it-pile-receipt2", {
       reviewState: "RECEIPT",
@@ -684,11 +684,27 @@ describe("a számla-begyűjtés tárolása", { skip: gate.mode === "skip" }, () 
     const copy2 = await keep("collect-it-pile-copy2");
     assert.equal(await suggestions.reject(main2, user.id, [copy2]), true);
     assert.equal(
-      await prisma.incomingSupplierDocument.count({
-        where: { id: { in: [main2, receipt2, copy2] } },
-      }),
+      await prisma.incomingSupplierDocument.count({ where: { id: main2 } }),
       0,
     );
+    for (const id of [receipt2, copy2])
+      assert.deepEqual(
+        await prisma.incomingSupplierDocument.findUniqueOrThrow({
+          where: { id },
+          select: {
+            reviewState: true,
+            reviewReason: true,
+            mainDocumentId: true,
+          },
+        }),
+        {
+          reviewState: "NOT_INVOICE",
+          reviewReason: "REJECTED_WITH_MAIN",
+          mainDocumentId: null,
+        },
+      );
+    assert.equal(await suggestions.restore(copy2, user.id), true);
+    assert.deepEqual((await listed()).sort(), [pile, copy2].sort());
   });
   /**
    * A NEM PÁROSODOTT FÁJL TÁROLÁSA (acrobot 35522/35529; Balázs 12:53 UTC: a PDF
