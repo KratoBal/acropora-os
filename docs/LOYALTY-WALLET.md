@@ -19,6 +19,8 @@ Hamis, lejárt, kikapcsolt, nem beállított vagy megszűnt vevőhöz tartozó l
 
 **A vonalkód mindkét kártyán QR, és a tartalma a nyers vevőszám** (semmi előtag, URL vagy sorvég), ugyanaz, mint a levél QR-ja, tehát a POS vevő-mezője ugyanúgy olvassa.
 
+**Visszavonás nincs, csak a lejárat.** Ha egy levél rossz címre ment, a link a lejáratig (alapból 180 nap, `LOYALTY_WALLET_LINK_TTL_DAYS`) él, és annak, aki megnyitja, a vevő nevét és vevőszámát tartalmazó kártyát adja (a vevőszám a levél QR-jában is ott van). Sürgős esetben a `LOYALTY_WALLET_LINK_SECRET` cseréje **az összes** kiadott linket érvényteleníti (az újak az új titokkal készülnek); egyetlen vevő linkjét külön nem lehet visszavonni.
+
 **A pass nem frissül** (nincs `webServiceURL`): az egyenleg nincs rajta, a pont a bolt és a webshop közös főkönyvében él.
 
 ## Környezeti változók
