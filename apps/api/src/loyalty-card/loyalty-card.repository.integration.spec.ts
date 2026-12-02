@@ -10,7 +10,7 @@ import { LoyaltyCardRepository } from "./loyalty-card.repository.js";
  * THE LOYALTY CARD'S ROWS ON A REAL POSTGRES (card e295215d). WHAT TURNS RED: the link not stored as a MEDUSA external account;
  * a second link of the same webshop customer not answered with its stored owner (two clicks, or two OS customers: the service
  * decides on that owner); the request row not keeping who, when and which address; the webshop customer not written back onto
- * the request; a deleted colleague taking the request rows with them (the record of the customer's request must stay).
+ * the request, nor the time the mail went out; a deleted colleague taking the request rows with them (the record of the customer's request must stay).
  */
 const gate = integrationDatabaseGate(process.env);
 const PREFIX = "LOYCARD-";
@@ -96,6 +96,12 @@ describe("LoyaltyCardRepository", { skip: gate.mode === "skip" }, () => {
     assert.equal(stored.email, "request@example.invalid");
     assert.equal(stored.requestedById, colleague.id);
     assert.equal(stored.medusaCustomerId, "cus_req");
+    assert.equal(stored.sentAt, null);
+    const sentAt = await repository.markRequestSent(recorded.id);
+    const marked = await prisma.loyaltyCardRequest.findUniqueOrThrow({
+      where: { id: recorded.id },
+    });
+    assert.equal(marked.sentAt?.toISOString(), sentAt.toISOString());
     assert.equal(
       stored.requestedAt.toISOString(),
       recorded.requestedAt.toISOString(),

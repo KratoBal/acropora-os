@@ -3283,7 +3283,7 @@ model CustomerExternalAccount {
 
 /// A TÖRZSKÁRTYA KÉRÉSE (kártya e295215d, acrobot 64894): a vevő kérte a digitális törzskártyát. Adatkezelés, ezért rögzítve:
 /// ki vette fel (requestedBy), mikor, és melyik e-mail-címre. Ez előzi meg a webshop-vevő létrehozását és a kártya küldését; a
-/// medusaCustomerId az összekötés után kerül rá. A sorok nem törlődnek: minden kérés külön sor.
+/// medusaCustomerId az összekötés után, a sentAt a levél kimenése után kerül rá. A sorok nem törlődnek: minden kérés külön sor.
 model LoyaltyCardRequest {
   id               String   @id @default(cuid())
   customerId       String
@@ -3291,6 +3291,8 @@ model LoyaltyCardRequest {
   medusaCustomerId String?
   requestedById    String?
   requestedAt      DateTime @default(now())
+  /// A kártya levele kiment (a küldő elfogadta). Üres: a kérés megvan, a levél nem ment ki (a kötés vagy a küldés elakadt).
+  sentAt           DateTime?
 
   customer    Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
   requestedBy User?    @relation("LoyaltyCardRequester", fields: [requestedById], references: [id], onDelete: SetNull)
