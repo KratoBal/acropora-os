@@ -2436,6 +2436,22 @@ describe("payment intermediary: several invoices in one payment", () => {
     assert.match(out.reason ?? "", /2 számla egy fizetésben/);
   });
 
+  it("the 12-candidate cap keeps the invoices closest to the payment, not the first ones given", () => {
+    const d = payment(203093);
+    // twelve older Merkantil invoices come FIRST in the input; none of them, alone or together, makes the amount
+    const older = Array.from({ length: 12 }, (_, i) =>
+      merkantil(101 + i, `2026-07-${String(10 + i).padStart(2, "0")}`),
+    );
+    const a = merkantil(196093);
+    const b = merkantil(7000);
+    const out = runWith([d], [...older, a, b]).get(d.id)!;
+    assert.equal(out.state, "FOUND");
+    assert.deepEqual(
+      out.documents.map((x) => x.id).sort(),
+      [a.id, b.id].sort(),
+    );
+  });
+
   it("CONTROL: two different sets give the amount, so nothing is chosen", () => {
     const d = payment(10000);
     const out = runWith(
