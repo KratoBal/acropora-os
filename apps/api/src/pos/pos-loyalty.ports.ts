@@ -43,6 +43,8 @@ export class PosLoyaltyShopError extends Error {
  * A hibák HTTP-kivételek: 400 (nincs e-mail), 409 (másik OS vevőhöz kötött / két regisztrált vevő), 503 (nincs webshop-kapcsolat).
  */
 export interface PosLoyaltyLinker {
+  /** A MEGLÉVŐ kötés (létrehozás nélkül), az összevonást követve; `null`, ha az OS-vevőnek még nincs webshop-vevője. */
+  existingFor(osCustomerId: string): Promise<string | null>;
   medusaCustomerFor(
     osCustomerId: string,
   ): Promise<{ medusaCustomerId: string; source: string }>;

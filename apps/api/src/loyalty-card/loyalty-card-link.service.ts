@@ -150,7 +150,11 @@ export class LoyaltyCardLinkService {
     checkedEmail: string | null,
   ): Promise<LoyaltyCardLink> {
     const linked = await this.repository.linkedMedusaCustomer(customer.id);
-    if (linked) return { medusaCustomerId: linked, source: "linked" };
+    if (linked)
+      return {
+        medusaCustomerId: await this.followMerge(customer.id, linked),
+        source: "linked",
+      };
     const email = checkedEmail ?? this.emailOf(customer);
 
     const client = await this.client();
@@ -203,6 +207,104 @@ export class LoyaltyCardLinkService {
       throw new ConflictException(
         "Ez a webshop-vevő közben egy másik OS-vevőhöz került.",
       );
+  }
+
+  /** A merge-ellenőrzés eredménye (nem összevont) ennyi ideig érvényes egy kötésre: egy POS-eladás ne kérdezzen a webshoptól minden alkalommal. */
+  static readonly MERGE_CHECK_TTL_MS = 10 * 60_000;
+  private readonly mergeLogger = new Logger(LoyaltyCardLinkService.name);
+  /** webshop-vevő -> meddig érvényes, hogy "nem összevont" (csak a memóriában: egy újraindítás újra kérdez, ami olcsó). */
+  private readonly notMergedUntil = new Map<string, number>();
+
+  /**
+   * A MEGLÉVŐ KÖTÉS, az összevonást követve, LÉTREHOZÁS NÉLKÜL (a POS vevő-mezőjének egyenlege ezt olvassa): az OS-vevő tárolt
+   * webshop-vevője, vagy `null`, ha nincs. Ha a kötés egy vendégre mutat, amelynek a pontjait a regisztráció átvitte (`merged_into`),
+   * a kötés a regisztrált vevőre kerül (lásd `followMerge`).
+   */
+  async existingLink(customerId: string): Promise<string | null> {
+    const linked = await this.repository.linkedMedusaCustomer(customerId);
+    return linked ? this.followMerge(customerId, linked) : null;
+  }
+
+  /**
+   * A REGISZTRÁCIÓ ÁTVITTE A VENDÉG PONTJAIT, A KÖTÉS KÖVETI (commerce #925, kártya e295215d; acrobot 65087). A webshop a regisztrációkor a
+   * vendég metaadatára `merged_into = <regisztrált vevő>` jelzést ír (és a pontot `transfer:<vendég>` sorral átvezeti), a Medusa-vevő
+   * ÚJ azonosítót kap, az OS kötése viszont a régi vendég-azonosítón maradna: a következő jóváírás a vendégre menne, az egyenleg
+   * pedig a vendégén látszana (nulla). Itt a kötés a regisztráltra kerül, EGY feltételes frissítéssel (ismétlés: nincs teendő).
+   *
+   * NEM TÖRHETI EL A HÍVÓT, KIVÉVE A VALÓDI ÜTKÖZÉST: ha a webshop nem érhető el, a kötés marad a régin és a következő feloldás újra
+   * megpróbálja (naplóba megy). Ha a regisztrált vevő már MÁSIK OS-vevőhöz kötött, a kötés nem mozdul, és 409 jön (a pont két
+   * ügyfél között elakadt, kézzel kell eldönteni). A regisztráltat csak akkor fogadja el, ha létezik, fiókja van, és az e-mail-címe
+   * a vendégével egyezik (egy hibás jelzés ne vigyen át idegen vevőre).
+   */
+  private async followMerge(
+    customerId: string,
+    linked: string,
+  ): Promise<string> {
+    const checkedUntil = this.notMergedUntil.get(linked);
+    if (checkedUntil !== undefined && checkedUntil > Date.now()) return linked;
+    const remember = () =>
+      this.notMergedUntil.set(
+        linked,
+        Date.now() + LoyaltyCardLinkService.MERGE_CHECK_TTL_MS,
+      );
+    try {
+      const client = await this.client();
+      const current = await client.retrieveCustomer(linked);
+      const target = current?.metadata?.merged_into;
+      if (
+        !current ||
+        current.has_account ||
+        typeof target !== "string" ||
+        !target ||
+        target === linked
+      ) {
+        remember();
+        return linked;
+      }
+      const registered = await client.retrieveCustomer(target);
+      if (
+        !registered ||
+        !registered.has_account ||
+        registered.email.trim().toLowerCase() !==
+          current.email.trim().toLowerCase()
+      ) {
+        this.mergeLogger.warn(
+          `Webshop merged_into: a(z) ${linked} vendég jelzése nem érvényes regisztrált vevőre mutat (${target}), a kötés marad.`,
+        );
+        remember();
+        return linked;
+      }
+      const moved = await this.repository.relinkMedusaCustomer(
+        customerId,
+        linked,
+        target,
+      );
+      if (moved.status === "taken") {
+        this.mergeLogger.error(
+          `Webshop merged_into: a(z) ${target} regisztrált vevő már másik OS-vevőhöz tartozik (${moved.owner ?? "?"}), a ${customerId} kötése nem mozdult.`,
+        );
+        throw new ConflictException(
+          "A regisztrált webshop-vevő már egy másik OS-vevőhöz tartozik: kézzel kell eldönteni, melyiké a kártya.",
+        );
+      }
+      if (moved.status === "stale") {
+        // közben más átkötötte: az aktuális kötés az igazság
+        return (
+          (await this.repository.linkedMedusaCustomer(customerId)) ?? linked
+        );
+      }
+      this.mergeLogger.log(
+        `Webshop merged_into: a(z) ${customerId} OS-vevő kötése ${linked} -> ${target}.`,
+      );
+      this.notMergedUntil.delete(linked);
+      return target;
+    } catch (error) {
+      if (error instanceof ConflictException) throw error;
+      this.mergeLogger.warn(
+        `Webshop merged_into: az ellenőrzés nem ment át (${error instanceof Error ? error.name : "hiba"}), a kötés marad a régin.`,
+      );
+      return linked;
+    }
   }
 
   private async client(): Promise<MedusaAdminClient> {
