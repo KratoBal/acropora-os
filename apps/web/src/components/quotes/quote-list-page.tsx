@@ -283,7 +283,7 @@ export function QuoteListPage() {
           value={statusFilter}
           onChange={(value) => update({ status: value || null, page: null })}
         >
-          <option value="">Minden állapot</option>
+          <option value="">Minden állapot, a visszavontak nélkül</option>
           {(Object.keys(QUOTE_STATUS) as QuoteStatusValue[]).map((status) => (
             <option key={status} value={status}>
               {QUOTE_STATUS[status].label}
