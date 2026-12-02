@@ -10,9 +10,13 @@ import {
 import {
   hasPermission,
   PERMISSIONS,
+  SUGGESTION_NOT_INVOICE_LABELS,
+  type InvoiceCollectionNotInvoice,
   type InvoiceCollectionSuggestion,
+  type InvoiceCollectionSuggestionPairNote,
   type SupplierRuleRefusalCode,
 } from "@acropora/types";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
@@ -42,6 +46,17 @@ export const RULE_REFUSAL_TEXT: Record<SupplierRuleRefusalCode, string> = {
   OUTLIER: "kiugró összeg (az eddigi legnagyobb háromszorosa fölött)",
   NO_AMOUNT: "az összeg nem olvasható",
   SAME_NUMBER: "ilyen számú számla már tárolva van",
+};
+
+/** MIÉRT NINCS A JAVASLATNAK PÁRJA EGY NYITOTT TERHELÉSSEL (acrobot 64552): a sor megmondja, hogy ne a kereséssel kelljen kitalálni. */
+export const PAIR_NOTE_TEXT: Record<
+  InvoiceCollectionSuggestionPairNote,
+  string
+> = {
+  NO_OPEN_DEBIT: "Nincs hozzá nyitott terhelés",
+  AMOUNT_DIFFERS:
+    "Ennek a szállítónak van nyitott terhelése, az összeg nem egyezik",
+  NO_AMOUNT: "Az összeg nem olvasható, ezért nem párosítható",
 };
 
 export function ruleRefusalLine(
@@ -76,6 +91,10 @@ export function MissingInvoicesSuggestionsPage() {
   // a Hiányzó számlák soráról nyitva (kártya 3e166786): ez a dokumentum vár ott jóváhagyásra, a sora kiemelve
   const highlighted = useSearchParams()?.get("dokumentum") ?? null;
   const [staleAfterDays, setStaleAfterDays] = useState(60);
+  // a "Nem számla" kupac (Balázs 2026-12-02): a fül száma a listával jön, a tartalma csak nyitáskor töltődik
+  const [notInvoiceCount, setNotInvoiceCount] = useState(0);
+  const [pileOpen, setPileOpen] = useState(false);
+  const [pile, setPile] = useState<InvoiceCollectionNotInvoice[] | null>(null);
   const [assigning, setAssigning] = useState<string | null>(null);
   const [ruling, setRuling] = useState<InvoiceCollectionSuggestion | null>(
     null,
@@ -96,6 +115,7 @@ export function MissingInvoicesSuggestionsPage() {
       try {
         const response = await missingInvoicesApi.suggestions(token, signal);
         setItems(response.items);
+        setNotInvoiceCount(response.notInvoiceCount ?? 0);
         setStaleAfterDays(response.staleAfterDays);
         setRulesLive(response.supplierRules?.live === true);
       } catch (cause) {
@@ -140,6 +160,138 @@ export function MissingInvoicesSuggestionsPage() {
     }
   };
 
+  const loadPile = useCallback(async () => {
+    try {
+      setPile((await missingInvoicesApi.suggestionsNotInvoice(token)).items);
+    } catch (cause) {
+      setActionError(
+        cause instanceof Error
+          ? cause.message
+          : "A Nem számla kupac nem tölthető be.",
+      );
+    }
+  }, [token]);
+
+  const togglePile = () => {
+    const next = !pileOpen;
+    setPileOpen(next);
+    if (next && pile === null) void loadPile();
+  };
+
+  const restore = async (item: InvoiceCollectionNotInvoice) => {
+    setBusy(item.documentId);
+    setActionError(null);
+    try {
+      await missingInvoicesApi.restoreSuggestion(token, item.documentId);
+      setPile(
+        (current) =>
+          current?.filter((row) => row.documentId !== item.documentId) ?? null,
+      );
+      setNotInvoiceCount((count) => Math.max(0, count - 1));
+      // a visszaállított sor újra a listán áll
+      await load();
+    } catch (cause) {
+      setActionError(
+        cause instanceof Error ? cause.message : "A visszaállítás nem ment át.",
+      );
+      await loadPile();
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const openPileFile = async (item: InvoiceCollectionNotInvoice) => {
+    setActionError(null);
+    try {
+      const { blob } = await missingInvoicesApi.suggestionFile(
+        token,
+        item.documentId,
+      );
+      window.open(URL.createObjectURL(blob), "_blank", "noopener");
+    } catch (cause) {
+      setActionError(
+        cause instanceof Error ? cause.message : "A PDF nem tölthető be.",
+      );
+    }
+  };
+
+  const pileColumns: PilotTableColumn<InvoiceCollectionNotInvoice>[] = [
+    {
+      id: "file",
+      header: "Fájl",
+      cell: (item) => (
+        <span className="flex min-w-0 flex-col">
+          <span className="truncate font-semibold text-pilot-grey-900">
+            {item.fileName}
+          </span>
+          <span className="truncate text-xs text-pilot-grey-500">
+            {[item.sender, item.subject].filter(Boolean).join(" · ")}
+          </span>
+        </span>
+      ),
+    },
+    {
+      id: "reason",
+      header: "Miért nem számla",
+      width: "240px",
+      cell: (item) => (
+        <span data-testid="pile-reason">
+          {SUGGESTION_NOT_INVOICE_LABELS[item.reason] ?? item.reason}
+        </span>
+      ),
+    },
+    {
+      id: "invoice",
+      header: "Olvasott adatok",
+      width: "200px",
+      cell: (item) => (
+        <span className="flex flex-col text-sm">
+          <span>{item.invoiceNumber ?? "—"}</span>
+          <span className="text-xs text-pilot-grey-500">
+            {item.gross && item.currency
+              ? formatAmount(item.gross, item.currency)
+              : "—"}
+          </span>
+        </span>
+      ),
+    },
+    {
+      id: "received",
+      header: "Érkezett",
+      nowrap: true,
+      width: "120px",
+      cell: (item) =>
+        item.receivedAt ? formatDay(item.receivedAt.slice(0, 10)) : "—",
+    },
+    {
+      id: "actions",
+      header: <span className="sr-only">Művelet</span>,
+      width: "260px",
+      align: "right",
+      cell: (item) => (
+        <span className="flex justify-end gap-2">
+          <PilotButton
+            variant="secondary"
+            size="action"
+            onClick={() => void openPileFile(item)}
+          >
+            PDF
+          </PilotButton>
+          {canManage ? (
+            <PilotButton
+              size="action"
+              disabled={busy !== null}
+              aria-label={`${item.fileName} visszaállítása a listára`}
+              onClick={() => void restore(item)}
+            >
+              Visszaállít
+            </PilotButton>
+          ) : null}
+        </span>
+      ),
+    },
+  ];
+
   const openPdf = async (item: InvoiceCollectionSuggestion) => {
     setActionError(null);
     try {
@@ -167,6 +319,36 @@ export function MissingInvoicesSuggestionsPage() {
           <span className="truncate text-xs text-pilot-grey-500">
             {[item.sender, item.subject].filter(Boolean).join(" · ")}
           </span>
+          {item.debitPair ? (
+            <span
+              className="text-xs font-semibold text-pilot-green-700"
+              data-testid="debit-pair"
+            >
+              Párja:{" "}
+              <Link
+                className="underline"
+                href={`${MISSING_INVOICES_PATH}/${item.debitPair.month}`}
+              >
+                {item.debitPair.partner ?? "terhelés"}{" "}
+                {formatDay(item.debitPair.bookingDate)},{" "}
+                {formatAmount(item.debitPair.amount, item.debitPair.currency)}
+              </Link>
+            </span>
+          ) : null}
+          {item.copies.length > 0 || item.receipts.length > 0 ? (
+            <span className="text-xs text-pilot-grey-500">
+              {[
+                item.copies.length > 0 ? `${item.copies.length} másolat` : null,
+                item.receipts.length > 0
+                  ? item.receipts.length === 1
+                    ? "nyugtával"
+                    : `${item.receipts.length} nyugtával`
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+          ) : null}
         </span>
       ),
     },
@@ -215,6 +397,11 @@ export function MissingInvoicesSuggestionsPage() {
           {item.ruleRefusal ? (
             <span className="text-xs text-pilot-grey-600">
               {ruleRefusalLine(item.ruleRefusal)}
+            </span>
+          ) : null}
+          {item.pairNote ? (
+            <span className="text-xs text-pilot-grey-500">
+              {PAIR_NOTE_TEXT[item.pairNote]}
             </span>
           ) : null}
         </span>
@@ -359,12 +546,55 @@ export function MissingInvoicesSuggestionsPage() {
             rows={items}
             rowKey={(item) => item.documentId}
             rowClassName={(item) =>
-              item.documentId === highlighted ? "bg-pilot-amber-50" : ""
+              item.documentId === highlighted
+                ? "bg-pilot-amber-50"
+                : item.debitPair
+                  ? "bg-pilot-green-50"
+                  : ""
             }
             minWidth={rulesLive ? 1220 : 1080}
           />
         </>
       )}
+      {/* a "Nem számla" kupac: nem lista-sor, nem törölt; okkal, visszaállíthatóan (Balázs 2026-12-02) */}
+      {notInvoiceCount > 0 || pileOpen ? (
+        <section className="space-y-3" aria-label="Nem számla">
+          <PilotButton
+            variant="secondary"
+            size="action"
+            aria-expanded={pileOpen}
+            onClick={togglePile}
+          >
+            {`Nem számla (${notInvoiceCount})`}
+          </PilotButton>
+          {pileOpen ? (
+            pile === null ? (
+              <p role="status" className="text-sm text-pilot-grey-500">
+                Betöltés…
+              </p>
+            ) : pile.length === 0 ? (
+              <p className="text-sm text-pilot-grey-500">
+                A Nem számla kupac üres.
+              </p>
+            ) : (
+              <>
+                <p className="text-sm text-pilot-grey-600">
+                  Ezeket nem kell nézni: nem olvasható számlák
+                  (rendelés-visszaigazolás, díjbekérő, jogi tájékoztató,
+                  ajánlat, vagy nincs számlaszám). A tartalmuk megmaradt, a
+                  Visszaállít a listára teszi vissza.
+                </p>
+                <PilotDataTable
+                  columns={pileColumns}
+                  rows={pile}
+                  rowKey={(item) => item.documentId}
+                  minWidth={1000}
+                />
+              </>
+            )
+          ) : null}
+        </section>
+      ) : null}
       {ruleNotice ? (
         <Alert
           variant="info"

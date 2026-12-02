@@ -45,6 +45,8 @@ const api = vi.hoisted(() => ({
   suggestionFile: vi.fn(),
   acceptSuggestion: vi.fn(),
   rejectSuggestion: vi.fn(),
+  suggestionsNotInvoice: vi.fn(),
+  restoreSuggestion: vi.fn(),
   supplierRulePreview: vi.fn(),
   acceptWithRule: vi.fn(),
   supplierRules: vi.fn(),
@@ -92,6 +94,10 @@ const suggestion = (
   currency: "EUR",
   createdAt: "2026-10-01T08:00:00.000Z",
   ruleRefusal: null,
+  copies: [],
+  receipts: [],
+  debitPair: null,
+  pairNote: null,
 });
 
 const incomingRow = (id: string, documentNumber: string, hasPdf: boolean) => ({
@@ -113,10 +119,13 @@ beforeEach(() => {
       suggestion("doc-a", "WR26-0220.pdf"),
       suggestion("doc-b", "inv-67.pdf"),
     ],
+    notInvoiceCount: 0,
     staleAfterDays: 60,
     staleCount: 0,
     supplierRules: { live: true, amountlessAccepted: false },
   });
+  api.suggestionsNotInvoice.mockResolvedValue({ items: [] });
+  api.restoreSuggestion.mockResolvedValue(undefined);
   api.collectionItems.mockResolvedValue({
     items: [],
     counts: {},
@@ -785,5 +794,202 @@ describe("MissingInvoicesSuggestionsPage: supplier rules", () => {
     const radios = await within(panel).findAllByRole("radio");
     expect(radios[0]).toBeDisabled();
     expect(radios[1]).toBeChecked();
+  });
+});
+
+/*
+  A LISTA ÉS A "NEM SZÁMLA" KUPAC (Balázs 2026-12-02, task t-20261202-javasolt-szamlak-szures; acrobot 64550, 64552). MI PIROSÍT: a terhelés-pár, a másolat és a nyugta
+  jelzése, ami nem látszik a soron; a pár hiányának oka; a kupac, ami nem mutatja a MAGYAR okot, vagy a Visszaállít, ami nem a listára teszi vissza; a kupac gomb, ami
+  üres kupacnál is ott áll.
+*/
+describe("the Javasolt számlák list and the Nem számla pile", () => {
+  const paired = (): InvoiceCollectionSuggestion => ({
+    ...suggestion("doc-pair", "Facture FA00009368.pdf"),
+    state: "UNASSIGNED",
+    sender: "contact@aquarioom.com",
+    subject: "Invoice N°FA00009368",
+    invoiceNumber: "FA00009368",
+    supplierName: null,
+    gross: "1010.96",
+    currency: "EUR",
+    confidence: null,
+    debitPair: {
+      itemId: "debit-1",
+      month: "2026-11",
+      bookingDate: "2026-11-27",
+      partner: "Aquarioom",
+      amount: "379312",
+      currency: "HUF",
+    },
+  });
+
+  it("shows the open debit a row pairs with, as a link to its month, and the row stands out", async () => {
+    api.suggestions.mockResolvedValue({
+      items: [
+        paired(),
+        {
+          ...suggestion("doc-a", "WR26-0220.pdf"),
+          pairNote: "NO_OPEN_DEBIT" as const,
+        },
+      ],
+      notInvoiceCount: 0,
+      staleAfterDays: 60,
+      staleCount: 0,
+      supplierRules: { live: false, amountlessAccepted: false },
+    });
+    render(<MissingInvoicesSuggestionsPage />);
+    const pair = await screen.findByTestId("debit-pair");
+    expect(pair.textContent).toMatch(/Párja:\s*Aquarioom/);
+    expect(within(pair).getByRole("link").getAttribute("href")).toBe(
+      "/penzugy/hianyzo-szamlak/2026-11",
+    );
+    expect(screen.getAllByTestId("debit-pair")).toHaveLength(1);
+    expect(screen.getByText("Nincs hozzá nyitott terhelés")).toBeTruthy();
+    expect(
+      screen.getByText("Facture FA00009368.pdf").closest("tr")?.className,
+    ).toContain("bg-pilot-green-50");
+  });
+
+  it("tells why a row has no pair, in words", async () => {
+    api.suggestions.mockResolvedValue({
+      items: [
+        { ...suggestion("a", "a.pdf"), pairNote: "AMOUNT_DIFFERS" as const },
+        { ...suggestion("b", "b.pdf"), pairNote: "NO_AMOUNT" as const },
+      ],
+      notInvoiceCount: 0,
+      staleAfterDays: 60,
+      staleCount: 0,
+      supplierRules: { live: false, amountlessAccepted: false },
+    });
+    render(<MissingInvoicesSuggestionsPage />);
+    expect(
+      await screen.findByText(
+        "Ennek a szállítónak van nyitott terhelése, az összeg nem egyezik",
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByText("Az összeg nem olvasható, ezért nem párosítható"),
+    ).toBeTruthy();
+  });
+
+  it("marks the copies folded into a row and the receipts tied to it", async () => {
+    const attachment = (id: string) => ({
+      documentId: id,
+      fileName: `${id}.pdf`,
+      subject: null,
+      receivedAt: null,
+    });
+    api.suggestions.mockResolvedValue({
+      items: [
+        {
+          ...suggestion("a", "a.pdf"),
+          copies: [attachment("c1"), attachment("c2")],
+          receipts: [attachment("r1")],
+        },
+      ],
+      notInvoiceCount: 0,
+      staleAfterDays: 60,
+      staleCount: 0,
+      supplierRules: { live: false, amountlessAccepted: false },
+    });
+    render(<MissingInvoicesSuggestionsPage />);
+    expect(await screen.findByText("2 másolat · nyugtával")).toBeTruthy();
+  });
+
+  it("has no pile button when the pile is empty", async () => {
+    render(<MissingInvoicesSuggestionsPage />);
+    await screen.findByText("WR26-0220.pdf");
+    expect(screen.queryByRole("button", { name: /Nem számla/ })).toBeNull();
+  });
+
+  it("opens the pile with the reason in Hungarian, and Visszaállít puts the document back on the list", async () => {
+    api.suggestions.mockResolvedValue({
+      items: [suggestion("doc-a", "WR26-0220.pdf")],
+      notInvoiceCount: 2,
+      staleAfterDays: 60,
+      staleCount: 0,
+      supplierRules: { live: false, amountlessAccepted: false },
+    });
+    const pileItem = (
+      documentId: string,
+      fileName: string,
+      reason: string,
+    ) => ({
+      documentId,
+      fileName,
+      sender: "info@shop.example",
+      subject: "Your order",
+      receivedAt: "2026-12-02T09:07:05.000Z",
+      reason,
+      invoiceNumber: null,
+      gross: null,
+      currency: null,
+    });
+    api.suggestionsNotInvoice.mockResolvedValue({
+      items: [
+        pileItem("p1", "ORDERCONFIRMATION_1.pdf", "ORDER_CONFIRMATION"),
+        pileItem("p2", "aszf.pdf", "LEGAL"),
+      ],
+    });
+    render(<MissingInvoicesSuggestionsPage />);
+    const toggle = await screen.findByRole("button", {
+      name: "Nem számla (2)",
+    });
+    expect(api.suggestionsNotInvoice).not.toHaveBeenCalled();
+    fireEvent.click(toggle);
+    expect(await screen.findByText("ORDERCONFIRMATION_1.pdf")).toBeTruthy();
+    expect(
+      screen.getAllByTestId("pile-reason").map((e) => e.textContent),
+    ).toEqual(["Rendelés-visszaigazolás", "Jogi tájékoztató"]);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "ORDERCONFIRMATION_1.pdf visszaállítása a listára",
+      }),
+    );
+    await waitFor(() =>
+      expect(api.restoreSuggestion).toHaveBeenCalledWith("token-1", "p1"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText("ORDERCONFIRMATION_1.pdf")).toBeNull(),
+    );
+    expect(
+      await screen.findByRole("button", { name: "Nem számla (1)" }),
+    ).toBeTruthy();
+    // the list is read again: the restored row stands on it
+    expect(api.suggestions.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("a reader without the manage right sees the pile but has no Visszaállít", async () => {
+    auth.role = "VIEWER" as UserRole;
+    api.suggestions.mockResolvedValue({
+      items: [],
+      notInvoiceCount: 1,
+      staleAfterDays: 60,
+      staleCount: 0,
+      supplierRules: { live: false, amountlessAccepted: false },
+    });
+    api.suggestionsNotInvoice.mockResolvedValue({
+      items: [
+        {
+          documentId: "p1",
+          fileName: "x.pdf",
+          sender: null,
+          subject: null,
+          receivedAt: null,
+          reason: "UNREADABLE",
+          invoiceNumber: null,
+          gross: null,
+          currency: null,
+        },
+      ],
+    });
+    render(<MissingInvoicesSuggestionsPage />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Nem számla (1)" }),
+    );
+    expect(
+      await screen.findByText("Olvashatatlan (nincs számlaszám)"),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /visszaállítása/ })).toBeNull();
   });
 });

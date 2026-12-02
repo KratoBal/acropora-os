@@ -1506,6 +1506,7 @@ export {
   INVOICE_COLLECTION_ITEM_SOURCES,
   INVOICE_COLLECTION_ITEM_VERDICTS,
   INVOICE_COLLECTION_REASONS,
+  SUGGESTION_NOT_INVOICE_LABELS,
 } from "./missing-invoices.js";
 export type {
   BankStatementImportResult,
@@ -1520,8 +1521,14 @@ export type {
   AcceptWithRuleResult,
   AutoAcceptUndoResult,
   AutoAcceptedView,
+  InvoiceCollectionNotInvoice,
+  InvoiceCollectionNotInvoiceResponse,
   InvoiceCollectionSuggestion,
+  InvoiceCollectionSuggestionAttachment,
+  InvoiceCollectionSuggestionDebitPair,
   InvoiceCollectionSuggestionDecision,
+  InvoiceCollectionSuggestionPairNote,
+  SuggestionNotInvoiceReason,
   SupplierRuleKind,
   SupplierRulePreview,
   SupplierRuleRefusalCode,

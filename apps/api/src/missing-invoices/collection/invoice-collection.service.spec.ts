@@ -105,6 +105,8 @@ function setup(input: {
   /** az ismert szállító szabályai; hiányában a szolgáltatás nem kap szabály-tárolót */
   supplierRules?: SupplierRule[];
   /** a szabály alá eső PDF a már tárolt, még nem párosodott példány tartalma is (újraolvasás) */
+  /** a nyugta főszámlája számlaszám szerint (alapból nincs) */
+  receiptOwners?: Record<string, string>;
   /** a Jev levél-besorolója (4. szelet); hiányában nincs javaslat */
   classify?: (letter: {
     fileName: string;
@@ -163,6 +165,7 @@ function setup(input: {
       promoted.push({ id, document });
       return id;
     },
+    receiptOwner: async (n: string) => input.receiptOwners?.[n] ?? null,
     sameNumberDocuments: async (n: string) => input.storedNumbers?.[n] ?? [],
     navNumbers: async (base: string) => input.nav?.[base] ?? [],
     knownNumbers: async () => input.knownInvoices ?? [],
@@ -1154,6 +1157,66 @@ describe("InvoiceCollectionService", () => {
       [["WR26-0220.pdf", true, undefined]],
     );
     assert.deepEqual(strict.recorded, []);
+  });
+
+  /**
+   * A BESOROLÁS TÁROLÁSKOR (Balázs 2026-12-02, task t-20261202-javasolt-szamlak-szures): a Javasolt számlák lista csak olvasható számlát kap. MI PIROSÍT: a
+   * rendelés-visszaigazolás, ami a listára kerülne; egy rendes, olvasható számla, ami a kupacba menne; a nyugta, aminek a számlája már tárolt, és mégis külön sor
+   * marad; a nyugta, aminek nincs párja, és eltűnik.
+   */
+  it("sorts what it keeps for a person: the order confirmation to the pile, the receipt to its stored invoice, the readable invoice stays on the list", async () => {
+    const text = (kind: string, number: string) => [
+      kind,
+      "SIA Waterro",
+      `Invoice no.: ${number}`,
+      "Total 10.00 EUR",
+    ];
+    const s = setup({
+      environment: env(["GMAIL_FOXPOST"]),
+      messages: {
+        "m-1": [
+          {
+            fileName: "ORDERCONFIRMATION_9.pdf",
+            buffer: await pdf(text("INVOICE", "WR26-0223")),
+          },
+        ],
+        "m-2": [
+          {
+            fileName: "Invoice-X7.pdf",
+            buffer: await pdf(text("INVOICE", "WR26-0221")),
+          },
+        ],
+        "m-3": [
+          {
+            fileName: "Receipt-1.pdf",
+            buffer: await pdf(text("RECEIPT Invoice", "WR26-0221")),
+          },
+        ],
+        "m-4": [
+          {
+            fileName: "Receipt-2.pdf",
+            buffer: await pdf(text("RECEIPT Invoice", "WR26-0222")),
+          },
+        ],
+      },
+      receiptOwners: { "WR26-0221": "doc-main" },
+    });
+    await s.collection.run("MANUAL");
+    assert.deepEqual(
+      untied(s.stored).map((d) => [d.fileName, d.sorted]),
+      [
+        [
+          "ORDERCONFIRMATION_9.pdf",
+          { reviewState: "NOT_INVOICE", reviewReason: "ORDER_CONFIRMATION" },
+        ],
+        ["Invoice-X7.pdf", undefined],
+        [
+          "Receipt-1.pdf",
+          { reviewState: "RECEIPT", mainDocumentId: "doc-main" },
+        ],
+        ["Receipt-2.pdf", undefined],
+      ],
+    );
   });
 
   /**

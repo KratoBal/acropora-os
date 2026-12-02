@@ -549,6 +549,35 @@ export class MissingInvoicesService {
     });
   }
 
+  /**
+   * A NYITOTT TERHELÉSEK A JAVASOLT SZÁMLÁK PÁROSÍTÁSÁHOZ (acrobot 64552): a nem párosított, `NOT_MATCHED` sorok a párosításhoz kellő mezőkkel. A Javasolt számlák
+   * lista ezzel mutatja elöl azt a javaslatot, aminek a szállítója ÉS összege egy nyitott terheléssel egyezik. Csak olvas.
+   */
+  async openDebitsForSuggestions(): Promise<
+    {
+      itemId: string;
+      month: string;
+      bookingDate: string;
+      partner: string | null;
+      amount: string;
+      currency: string;
+      original: { amount: string; currency: string } | null;
+    }[]
+  > {
+    const computed = await this.compute();
+    return computed.items
+      .filter((item) => item.document === null && item.state === "NOT_MATCHED")
+      .map((item) => ({
+        itemId: item.id,
+        month: item.month,
+        bookingDate: item.bookingDate,
+        partner: item.partner,
+        amount: item.amount,
+        currency: item.currency,
+        original: item.original,
+      }));
+  }
+
   async item(id: string): Promise<MissingInvoiceItemDetail> {
     const computed = await this.compute();
     const computedItem = computed.items.find((item) => item.id === id);

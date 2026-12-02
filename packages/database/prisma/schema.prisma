@@ -9639,6 +9639,11 @@ model IncomingSupplierDocument {
   /// az újraolvasás írja, a Javasolt számlák sora mutatja. NULL: egy szabály kulcsa sem illeszkedett, vagy a szabályok ki vannak kapcsolva.
   ruleRefusal             String?
   ruleRefusalRuleId       String?
+  /// A "NEM SZÁMLA" KUPAC OKA (Balázs 2026-12-02, task t-20261202-javasolt-szamlak-szures): `reviewState = NOT_INVOICE` mellett a besorolás
+  /// (`ORDER_CONFIRMATION`, `PROFORMA`, `LEGAL`, `OTHER_DOCUMENT`, `REMINDER`, `UNREADABLE`), hogy az ember egy pillantásból lássa, miért ott van. NULL máskor.
+  reviewReason            String?
+  /// A FŐDOKUMENTUM: a nyugta (`reviewState = RECEIPT`) vagy a másolat (`COPY`) a számlájának azonosítója, amelynek a melléklete. NULL máskor.
+  mainDocumentId          String?
   /// A beszerzési számla, amihez kézzel csatolták (kártya 5ec62e35, Luca: a
   /// beszkennelt számla). Közvetlen kapcsolat: ugyanarra a számlaszámra és
   /// adószámra ez nyer a szám szerinti párosítás előtt.
@@ -9652,6 +9657,7 @@ model IncomingSupplierDocument {
 
   @@unique([gmailMessageId, fileName])
   @@index([reviewState])
+  @@index([mainDocumentId])
   @@index([acceptedByRuleId])
   @@index([expectedArrivalId])
   @@index([purchaseInvoiceId])

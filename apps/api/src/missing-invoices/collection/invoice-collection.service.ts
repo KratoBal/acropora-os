@@ -39,6 +39,11 @@ import {
   type InvoiceCollectionSourceConfig,
 } from "./invoice-collection.config.js";
 import { suggestionOf } from "./invoice-collection-letter-classifier.js";
+import {
+  classifySuggestion,
+  isReceiptName,
+  readingOf,
+} from "./suggestion-classify.js";
 import { LetterClassJevService } from "./letter-class-jev.service.js";
 import {
   InvoiceCollectionRepository,
@@ -728,6 +733,37 @@ export class InvoiceCollectionService {
           ruleRefusal,
         );
       if (reassess || this.dry) return skip("UNMATCHED", reason);
+      /*
+        A BESOROLÁS TÁROLÁSKOR (Balázs 2026-12-02, task t-20261202-javasolt-szamlak-szures): a Javasolt számlák lista csak olvasható számlát kap (számlaszám ÉS szállító vagy
+        összeg); a rendelés-visszaigazolás, díjbekérő, jogi tájékoztató, ajánlat és az olvashatatlan a „Nem számla” kupacba kerül, tartalommal, okkal, visszaállíthatóan; a
+        nyugta, aminek a számlája már tárolt, annak a melléklete.
+      */
+      const classification = classifySuggestion({
+        fileName: found.fileName,
+        subject: found.subject,
+        sender: found.sender,
+        kind,
+        textReading: reading,
+      });
+      let sorted:
+        | {
+            reviewState: string;
+            reviewReason?: string;
+            mainDocumentId?: string;
+          }
+        | undefined;
+      if (classification.kind === "NOT_INVOICE")
+        sorted = {
+          reviewState: "NOT_INVOICE",
+          reviewReason: classification.reason,
+        };
+      else if (isReceiptName(found.fileName)) {
+        const number = readingOf(reading).invoiceNumber;
+        const owner = number
+          ? await this.repository.receiptOwner(number)
+          : null;
+        if (owner) sorted = { reviewState: "RECEIPT", mainDocumentId: owner };
+      }
       await this.repository.store({
         source,
         externalId,
@@ -743,6 +779,7 @@ export class InvoiceCollectionService {
         textReading: reading,
         payee,
         unassigned: true,
+        ...(sorted ? { sorted } : {}),
         reason,
         ruleRefusal,
       });

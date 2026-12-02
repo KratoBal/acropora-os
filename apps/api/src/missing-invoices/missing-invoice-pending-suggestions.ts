@@ -56,6 +56,54 @@ function reading(document: PendingSuggestionDocument): {
   return { gross, currency };
 }
 
+/**
+ * A JAVASLAT ÉS A TERHELÉS KÉT JELE KÜLÖN (acrobot 64552: a lista elejére az megy, amelyiknek a szállítója ÉS összege is egyezik egy nyitott terheléssel). Ugyanaz az
+ * ablak és ugyanaz a két jel, mint a `pendingSuggestionsFor`-nál; `inWindow` hamis, ha a dokumentum a terhelés napjától `WINDOW_DAYS`-nál távolabb érkezett.
+ */
+export function pairSignals(
+  item: {
+    bookingDate: string;
+    partner: string | null;
+    amount: string;
+    currency: string;
+    original: { amount: string; currency: string } | null;
+  },
+  document: Pick<
+    PendingSuggestionDocument,
+    "sender" | "receivedAt" | "createdAt" | "textReading"
+  >,
+): { inWindow: boolean; byAmount: boolean; bySender: boolean } {
+  const booked = new Date(`${item.bookingDate}T00:00:00Z`).getTime();
+  const day = (document.receivedAt ?? document.createdAt).getTime();
+  const inWindow = Math.abs(day - booked) <= WINDOW_DAYS * DAY_MS;
+  const amounts = [
+    { amount: item.amount, currency: item.currency },
+    ...(item.original ? [item.original] : []),
+  ].map((a) => ({
+    cents: cents(a.amount),
+    currency: a.currency.toUpperCase(),
+  }));
+  const { gross, currency } = reading({
+    ...document,
+    id: "",
+    reviewState: null,
+    fileName: "",
+  });
+  const grossCents = gross === null ? null : cents(gross);
+  const byAmount =
+    grossCents !== null &&
+    grossCents > 0 &&
+    currency !== null &&
+    amounts.some((a) => a.cents === grossCents && a.currency === currency);
+  const sign = item.partner ? nameSigns(item.partner, normalizeName)[0] : null;
+  const domain = senderDomain(document.sender);
+  return {
+    inWindow,
+    byAmount,
+    bySender: Boolean(sign && domain && domain.includes(sign)),
+  };
+}
+
 export function pendingSuggestionsFor(
   item: {
     bookingDate: string;

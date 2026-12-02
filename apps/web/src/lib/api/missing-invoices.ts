@@ -5,6 +5,7 @@ import type {
   AcceptWithRuleResult,
   AutoAcceptUndoResult,
   AutoAcceptedView,
+  InvoiceCollectionNotInvoiceResponse,
   InvoiceCollectionSuggestionsResponse,
   SupplierRulePreview,
   SupplierRuleView,
@@ -93,6 +94,21 @@ export const missingInvoicesApi = {
       `${base}/suggestions`,
       token,
       { signal },
+    );
+  },
+  /** A "Nem számla" kupac (Balázs 2026-12-02): ami nem olvasható számla, okkal; visszaállítható. */
+  suggestionsNotInvoice(token: string, signal?: AbortSignal) {
+    return apiRequest<InvoiceCollectionNotInvoiceResponse>(
+      `${base}/suggestions/not-invoice`,
+      token,
+      { signal },
+    );
+  },
+  restoreSuggestion(token: string, id: string) {
+    return apiRequest<void>(
+      `${base}/suggestions/${encodeURIComponent(id)}/restore`,
+      token,
+      { method: "POST" },
     );
   },
   /**
