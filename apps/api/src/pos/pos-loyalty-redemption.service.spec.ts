@@ -94,6 +94,8 @@ function build(
     balance?: number;
     adjust?: (call: ShopCall) => Promise<void>;
     redemptionEnabled?: boolean;
+    /** `LOYALTY_CARD` in the service's environment; default on (the live default is off). */
+    card?: string;
     link?: () => Promise<{ medusaCustomerId: string; source: string }>;
   } = {},
 ) {
@@ -125,7 +127,9 @@ function build(
       options.link ??
       (async () => ({ medusaCustomerId: "cus_1", source: "linked" })),
   };
-  const service = new PosLoyaltyRedemptionService(memory.repo, shop, linker);
+  const service = new PosLoyaltyRedemptionService(memory.repo, shop, linker, {
+    LOYALTY_CARD: options.card ?? "on",
+  });
   return { service, calls, ...memory };
 }
 
@@ -176,6 +180,48 @@ describe("PosLoyaltyRedemptionService.reserve", () => {
     await rejects(service.reserve(request), 400);
     assert.equal(calls.length, 0);
     assert.equal(rows.size, 0);
+  });
+
+  it("the card's own switch (LOYALTY_CARD) is the parent: off, nothing is debited and no row appears, although the redemption switch is on", async () => {
+    for (const card of ["off", "", "true", "ON"]) {
+      const { service, calls, rows } = build({ card });
+      await rejects(service.reserve(request), 400);
+      assert.equal(calls.length, 0, card);
+      assert.equal(rows.size, 0, card);
+    }
+  });
+
+  it("a switched-off card still gives back what an earlier debit took: the write-back and the scheduler do not depend on it", async () => {
+    const on = build({});
+    const reservation = await on.service.reserve(request);
+    const off = new PosLoyaltyRedemptionService(
+      on.repo,
+      {
+        settings: async () => {
+          throw new Error("not read");
+        },
+        adjust: async (call: ShopCall) => {
+          on.calls.push(call);
+          return {
+            entryId: `entry-${on.calls.length}`,
+            balance: 0,
+            created: true,
+          };
+        },
+        balance: async () => 0,
+      } as unknown as PosLoyaltyShop,
+      {
+        medusaCustomerFor: async () => ({
+          medusaCustomerId: "cus_1",
+          source: "linked",
+        }),
+        existingFor: async () => "cus_1",
+      },
+      { LOYALTY_CARD: "off" },
+    );
+    await off.release(reservation.id);
+    assert.equal(on.rows.get(reservation.id)!.state, "UNDONE");
+    assert.equal(on.calls.at(-1)!.points, 1000);
   });
 
   it("the webshop's own redemption switch off refuses too", async () => {

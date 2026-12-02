@@ -45,7 +45,15 @@ export interface LoyaltyCardMailInput {
   readonly qrPng: Uint8Array;
   /** The `From:` header, or nothing: the sender's own default (ticket@) goes. */
   readonly from?: string;
+  /** The Wallet links (`LoyaltyWalletLinks.forCustomer`): a button per link that is set; none, no Wallet line. */
+  readonly wallet?: {
+    readonly apple: string | null;
+    readonly google: string | null;
+  } | null;
 }
+
+export const APPLE_WALLET_BUTTON = "Hozzáadás az Apple Wallethez";
+export const GOOGLE_WALLET_BUTTON = "Mentés a Google Walletbe";
 
 /** The display name when `LOYALTY_CARD_MAIL_FROM_NAME` is empty. */
 export const DEFAULT_LOYALTY_CARD_MAIL_FROM_NAME = "Acropora";
@@ -73,6 +81,17 @@ export function loyaltyCardMailFrom(
  * builder checks the same pairing: every referenced image attached, and only those). No name: the card was asked for in the
  * store, and the mail says only what the card needs.
  */
+function walletButton(
+  link: string | null | undefined,
+  label: string,
+): string[] {
+  return link
+    ? [
+        `<p data-align="center" data-cta=""><a href="${escapeHtml(link)}">${label}</a></p>`,
+      ]
+    : [];
+}
+
 export function loyaltyCardMail(input: LoyaltyCardMailInput): OutgoingMail {
   const number = escapeHtml(input.customerNumber);
   const nyers = [
@@ -81,6 +100,9 @@ export function loyaltyCardMail(input: LoyaltyCardMailInput): OutgoingMail {
     "<p>Ez a törzskártyád. Fizetéskor mutasd meg a pultnál ezt a QR-kódot, vagy mondd be a vevőszámodat, és a vásárlás után járó pontok a kártyádra kerülnek.</p>",
     `<p data-align="center"><img src="cid:${LOYALTY_CARD_QR_CID}" alt="Törzskártya QR-kód: ${number}" width="240"></p>`,
     `<p data-align="center">Vevőszámod: <strong>${number}</strong></p>`,
+    // the Wallet buttons (e295215d slice 5, murena #3155): after the number, before the webshop line, only for a link that is set
+    ...walletButton(input.wallet?.apple, APPLE_WALLET_BUTTON),
+    ...walletButton(input.wallet?.google, GOOGLE_WALLET_BUTTON),
     "<p>A pontjaid közösek a webshoppal: ha a webshopban ezzel az e-mail-címmel regisztrálsz, ott is látod és beválthatod őket.</p>",
     "<p>Acropora</p>",
   ].join("");

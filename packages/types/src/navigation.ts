@@ -99,6 +99,7 @@ export const NAVIGATION_FEATURES = [
   "webshop-customer-texts",
   "webshop-gift-cards",
   "ai-glossary",
+  "loyalty-card",
 ] as const;
 export type NavigationFeature = (typeof NAVIGATION_FEATURES)[number];
 
@@ -640,6 +641,26 @@ export const NAVIGATION_ENTRIES: readonly NavigationEntry[] = [
     surfaces: ["web"],
     visibility: permission(PERMISSIONS.AQUARIUMS_MANAGE),
     feature: "reefclub-linking",
+  },
+  {
+    /**
+     * A DIGITÁLIS TÖRZSKÁRTYA panel a vevő oldalán (nem menüpont; e295215d). Ugyanaz a jog, mint a küldő végponté
+     * (`customers.manage`), és csak ahol a törzskártya be van kapcsolva (`LOYALTY_CARD=on`, élesen a kiadásig KI, acrobot 65143).
+     */
+    id: "loyalty-card",
+    surfaces: ["web"],
+    visibility: permission(PERMISSIONS.CUSTOMERS_MANAGE),
+    feature: "loyalty-card",
+  },
+  {
+    /**
+     * A PÉNZTÁR VEVŐ-MEZŐJE (vevőszám vagy QR) és a bolti hűségpont (e295215d). Ugyanaz a jog, mint a POS-é (`orders.view`), és
+     * ugyanaz a kapcsoló, mint a törzskártyáé: kikapcsolva a mező nem látszik, a keresés 404, és az eladás nem ír pontot.
+     */
+    id: "pos-loyalty",
+    surfaces: ["web"],
+    visibility: permission(PERMISSIONS.ORDERS_VIEW),
+    feature: "loyalty-card",
   },
   {
     /**

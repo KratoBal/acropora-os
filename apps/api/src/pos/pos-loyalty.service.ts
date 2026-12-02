@@ -1,4 +1,11 @@
-import { HttpException, Inject, Injectable, Logger } from "@nestjs/common";
+import {
+  HttpException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+} from "@nestjs/common";
 import type { PosLoyaltyAccrual } from "@acropora/database";
 import type {
   PosCustomerLookup,
@@ -14,6 +21,11 @@ import {
   type PosLoyaltyShop,
 } from "./pos-loyalty.ports.js";
 import { redemptionRulesFrom } from "./pos-loyalty-redemption.service.js";
+import {
+  LOYALTY_CARD_ENV,
+  LOYALTY_CARD_OFF_MESSAGE,
+  loyaltyCardOn,
+} from "../loyalty-card/loyalty-card.switch.js";
 import { PosLoyaltyRepository } from "./pos-loyalty.repository.js";
 import {
   posAccrualPoints,
@@ -21,12 +33,35 @@ import {
   posAccrualReference,
 } from "./pos-loyalty.rules.js";
 
+/** A pénztár vevő-mezőjének webshop-része (kötés és egyenleg) ennyi ideig várható: utána a vevő egyenleg nélkül jelenik meg, a keresés nem lassul a webshoppal. */
+export const POS_LOYALTY_LOOKUP_TIMEOUT_MS = 3_000;
+
 /** Az eladás válaszát ennyi ideig tartja fel a jóváírás hívása; utána az eladás PENDING-et mond, és az ütemező pótol (barracuda, #3152). */
 export const POS_LOYALTY_ACCRUAL_TIMEOUT_MS = 4_000;
 /** Ennyi próba után a jóváírás feladja (`GAVE_UP`), és látható marad: 144 kör, tízpercenként, egy nap. */
 export const POS_LOYALTY_MAX_ATTEMPTS = 144;
 /** Két próba között legalább ennyi idő telik el (az ütemező körénél nem sűrűbb). */
 export const POS_LOYALTY_RETRY_AFTER_MS = 10 * 60_000;
+
+/**
+ * A VÁRAKOZÁS KORLÁTJA: a `null` jelenti, hogy nem lett meg időre (az eredeti hívás tovább fut, de a hibája nem lehet kezeletlen). Az időzítő
+ * a `finally`-ban törlődik, tehát nem marad élő időzítő (nem `unref`-elt: a várakozásnak az eseményhurkot élve kell tartania).
+ */
+async function withinLimit<T>(
+  attempt: Promise<T>,
+  ms: number,
+): Promise<T | null> {
+  attempt.catch(() => undefined);
+  let timer: NodeJS.Timeout | undefined;
+  const slow = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), ms);
+  });
+  try {
+    return await Promise.race([attempt, slow]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 /** A sor a POS szemével. */
 export function loyaltyView(row: PosLoyaltyAccrual): PosSaleLoyalty {
@@ -67,7 +102,18 @@ export class PosLoyaltyService {
     private readonly rows: PosLoyaltyRepository,
     @Inject(POS_LOYALTY_SHOP) private readonly shop: PosLoyaltyShop,
     @Inject(POS_LOYALTY_LINKER) private readonly linker: PosLoyaltyLinker,
+    @Optional()
+    @Inject(LOYALTY_CARD_ENV)
+    private readonly environment: NodeJS.ProcessEnv = process.env,
   ) {}
+
+  /**
+   * The loyalty card's switch (`LOYALTY_CARD`, acrobot 65143): off, the POS customer field answers 404, a sale earns no points and
+   * writes no row, and the retries do nothing. The sale itself is never stopped by it.
+   */
+  get enabled(): boolean {
+    return loyaltyCardOn(this.environment);
+  }
 
   /** Az eladás pontja: a sor létrehozása és az első próba. A hívó (az eladás) ennek hibájára nem áll meg, de ez maga sem dob. */
   async accrueForSale(sale: {
@@ -75,7 +121,8 @@ export class PosLoyaltyService {
     orderNumber: string;
     customerId: string;
     totalGross: string;
-  }): Promise<PosSaleLoyalty> {
+  }): Promise<PosSaleLoyalty | undefined> {
+    if (!this.enabled) return undefined;
     const row = await this.rows.ensureRow({
       salesOrderId: sale.id,
       customerId: sale.customerId,
@@ -211,6 +258,7 @@ export class PosLoyaltyService {
 
   /** Az ütemező köre: a régen próbált PENDING sorok újra; a válasz a megoldott (DONE) sorok száma. */
   async retryPending(now: Date = new Date(), limit = 50): Promise<number> {
+    if (!this.enabled) return 0;
     const due = await this.rows.pending(
       new Date(now.getTime() - POS_LOYALTY_RETRY_AFTER_MS),
       limit,
@@ -228,25 +276,44 @@ export class PosLoyaltyService {
     return accrued;
   }
 
+  /** A vevő egyenlege a webshopból, a kötést követve; `null`, ha nincs kötés vagy a webshop hibát ad (az egyenleg tájékoztatás, nem kell hozzá minden). */
+  private async balanceOf(customerId: string): Promise<number | null> {
+    try {
+      const linked = await this.linker.existingFor(customerId);
+      return linked ? await this.shop.balance(linked) : null;
+    } catch {
+      // egy kiesett webshop nem veszi el a vevőt a kasszától
+      return null;
+    }
+  }
+
+  /** A beváltás szabálya a webshop beállításaiból (`null`, ha a bolti vagy a webshopi beváltás ki van, vagy a webshop hibát ad). */
+  private async redemptionRules(): Promise<PosCustomerLookup["redemption"]> {
+    try {
+      return redemptionRulesFrom(await this.shop.settings());
+    } catch {
+      return null;
+    }
+  }
+
   /** A POS vevő-mezője: vevőszám szerint, az egyenleg a webshop főkönyvéből, ha a vevőnek már van kötése és a webshop elérhető. */
   async lookup(number: string): Promise<PosCustomerLookup | null> {
+    if (!this.enabled) throw new NotFoundException(LOYALTY_CARD_OFF_MESSAGE);
     const customer = await this.rows.customerByNumber(number.trim());
     if (!customer) return null;
-    let loyaltyBalance: number | null = null;
-    let redemption: PosCustomerLookup["redemption"] = null;
-    try {
-      const linked = await this.linker.existingFor(customer.id);
-      if (linked) {
-        loyaltyBalance = await this.shop.balance(linked);
-        // a beváltás szabálya csak akkor jön, ha van mit beváltani: a mező máskülönben el sem kell
-        if (loyaltyBalance > 0)
-          redemption = redemptionRulesFrom(await this.shop.settings());
-      }
-    } catch {
-      // az egyenleg tájékoztatás: egy kiesett webshop nem veszi el a vevőt a kasszától
-      loyaltyBalance = null;
-      redemption = null;
-    }
+    // EGY KORLÁT AZ EGÉSZRE (3 mp, barracuda #3153): az egyenleg és a beváltás-szabály (`shop.settings()`) ugyanazon a határidőn osztozik, tehát a
+    // szabály nem egy negyedik, korlátlan webshop-hívás a pénztáron; ha csak a szabály késik, az egyenleg akkor is látszik
+    const deadline = Date.now() + POS_LOYALTY_LOOKUP_TIMEOUT_MS;
+    const left = () => Math.max(0, deadline - Date.now());
+    const loyaltyBalance = await withinLimit(
+      this.balanceOf(customer.id),
+      left(),
+    );
+    // a szabály csak akkor jön, ha van mit beváltani: a mező máskülönben el sem kell
+    const redemption =
+      loyaltyBalance !== null && loyaltyBalance > 0
+        ? await withinLimit(this.redemptionRules(), left())
+        : null;
     return {
       id: customer.id,
       customerNumber: customer.customerNumber,

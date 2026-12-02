@@ -133,6 +133,9 @@ function fakeClient(
   return { client, calls };
 }
 
+/** The card's switch on (`LOYALTY_CARD`): the default `process.env` of a test run leaves it off. */
+const ON: NodeJS.ProcessEnv = { LOYALTY_CARD: "on" };
+
 const credentials = {
   resolve: async () => ({ apiKey: "k", source: "database", revision: "r" }),
 } as unknown as MedusaCredentialProvider;
@@ -155,7 +158,13 @@ function service(
   provider: MedusaCredentialProvider = credentials,
   mail: MailSender = fakeMail().sender,
 ) {
-  return new LoyaltyCardLinkService(repository, provider, mail, () => client);
+  return new LoyaltyCardLinkService(
+    repository,
+    provider,
+    mail,
+    () => client,
+    ON,
+  );
 }
 
 const guest = (id: string, email = "anna@example.test"): MedusaCustomerRef => ({
@@ -340,6 +349,46 @@ describe("LoyaltyCardLinkService.request", () => {
     assert.equal(mail.sent[0]?.inlineImages?.length, 1);
   });
 
+  it("puts the Wallet links into the card mail, and a Wallet failure does not stop the card", async () => {
+    const { repository } = fakeRepository();
+    const { client } = fakeClient([guest("cus_a")]);
+    const mail = fakeMail();
+    const asked: string[] = [];
+    await new LoyaltyCardLinkService(
+      repository,
+      credentials,
+      mail.sender,
+      () => client,
+      ON,
+      {
+        forCustomer: async (id: string) => {
+          asked.push(id);
+          return { apple: "https://os.test/w/apple/t", google: null };
+        },
+      },
+    ).request("c1", "u1");
+    assert.deepEqual(asked, ["c1"]);
+    assert.match(mail.sent[0]?.html ?? "", /https:\/\/os\.test\/w\/apple\/t/);
+
+    const failing = fakeMail();
+    const { repository: again } = fakeRepository();
+    const result = await new LoyaltyCardLinkService(
+      again,
+      credentials,
+      failing.sender,
+      () => client,
+      ON,
+      {
+        forCustomer: async () => {
+          throw new Error("signing key missing");
+        },
+      },
+    ).request("c1", "u1");
+    assert.equal(failing.sent.length, 1);
+    assert.doesNotMatch(failing.sent[0]?.html ?? "", /Wallet/);
+    assert.equal(typeof result.sentAt, "string");
+  });
+
   it("sends from the card's own address when it is set", async () => {
     const { repository } = fakeRepository();
     const { client } = fakeClient([guest("cus_a")]);
@@ -349,7 +398,7 @@ describe("LoyaltyCardLinkService.request", () => {
       credentials,
       mail.sender,
       () => client,
-      { LOYALTY_CARD_MAIL_FROM: "info@acropora.hu" },
+      { ...ON, LOYALTY_CARD_MAIL_FROM: "info@acropora.hu" },
     ).request("c1", "u1");
     assert.equal(mail.sent[0]?.from, '"Acropora" <info@acropora.hu>');
   });
@@ -564,11 +613,94 @@ describe("LoyaltyCardLinkService: following the guest's merged_into", () => {
     }
   });
 
+  it("a stuck conflict (the registered customer is another OS customer's) is remembered for two minutes: the same 409 with no webshop call and no second try, then it asks again", async () => {
+    const { repository, links } = fakeRepository({
+      links: [
+        ["cus_guest", "c1"],
+        ["cus_reg", "c2"],
+      ],
+    });
+    const { client, calls } = fakeClient([], details());
+    let relinks = 0;
+    const counted = repository as unknown as {
+      relinkMedusaCustomer: (...args: unknown[]) => Promise<unknown>;
+    };
+    const original = counted.relinkMedusaCustomer.bind(counted);
+    counted.relinkMedusaCustomer = (...args) => {
+      relinks += 1;
+      return original(...args);
+    };
+    const svc = service(repository, client);
+    const realNow = Date.now;
+    let clock = 5_000_000;
+    Date.now = () => clock;
+    try {
+      await assert.rejects(() => svc.existingLink("c1"), ConflictException);
+      const asked = calls.retrieve.length;
+      await assert.rejects(() => svc.existingLink("c1"), ConflictException);
+      await assert.rejects(() => svc.existingLink("c1"), ConflictException);
+      assert.equal(calls.retrieve.length, asked, "no further webshop call");
+      assert.equal(relinks, 1, "no further database try");
+      clock += LoyaltyCardLinkService.MERGE_TAKEN_TTL_MS + 1;
+      await assert.rejects(() => svc.existingLink("c1"), ConflictException);
+      assert.equal(relinks, 2, "after the window it tries again");
+      assert.equal(links.get("cus_guest"), "c1", "the link never moved");
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
+  it("a webshop that is down is remembered for half a minute: the link stays, no call in the window, then it tries again", async () => {
+    const { repository } = fakeRepository({ links: [["cus_guest", "c1"]] });
+    const { client, calls } = fakeClient([], {}, new Error("ECONNRESET"));
+    const svc = service(repository, client);
+    const realNow = Date.now;
+    let clock = 9_000_000;
+    Date.now = () => clock;
+    try {
+      assert.equal(await svc.existingLink("c1"), "cus_guest");
+      assert.equal(await svc.existingLink("c1"), "cus_guest");
+      assert.equal(
+        calls.retrieve.length,
+        1,
+        "the second call came from the memory",
+      );
+      clock += LoyaltyCardLinkService.MERGE_DOWN_TTL_MS + 1;
+      assert.equal(await svc.existingLink("c1"), "cus_guest");
+      assert.equal(calls.retrieve.length, 2, "after the window it asks again");
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
   it("existingLink is null without a link and never creates one", async () => {
     const { repository } = fakeRepository();
     const { client, calls } = fakeClient([], details());
     assert.equal(await service(repository, client).existingLink("c1"), null);
     assert.deepEqual(calls.create, []);
     assert.deepEqual(calls.retrieve, []);
+  });
+});
+
+describe("LOYALTY_CARD off (the live default until the release, acrobot 65143)", () => {
+  it("records nothing, links nothing and mails nothing, answering 404", async () => {
+    const { repository, requests, links } = fakeRepository();
+    const { client, calls } = fakeClient([]);
+    const mail = fakeMail();
+    for (const env of [{}, { LOYALTY_CARD: "off" }, { LOYALTY_CARD: "true" }]) {
+      const off = new LoyaltyCardLinkService(
+        repository,
+        credentials,
+        mail.sender,
+        () => client,
+        env,
+      );
+      await assert.rejects(off.request("c1", "u1"), NotFoundException);
+      await assert.rejects(off.medusaCustomerFor("c1"), NotFoundException);
+    }
+    assert.equal(requests.length, 0);
+    assert.equal(links.size, 0);
+    assert.deepEqual(calls.find, []);
+    assert.equal(mail.sent.length, 0);
   });
 });

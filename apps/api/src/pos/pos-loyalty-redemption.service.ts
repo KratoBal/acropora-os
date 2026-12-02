@@ -5,11 +5,17 @@ import {
   Inject,
   Injectable,
   Logger,
+  Optional,
   ServiceUnavailableException,
 } from "@nestjs/common";
 import type { PosLoyaltyRedemption } from "@acropora/database";
 import { checkPosRedemption, type PosRedemptionRules } from "@acropora/types";
 
+import {
+  LOYALTY_CARD_ENV,
+  LOYALTY_CARD_OFF_MESSAGE,
+  loyaltyCardOn,
+} from "../loyalty-card/loyalty-card.switch.js";
 import {
   POS_LOYALTY_LINKER,
   POS_LOYALTY_SHOP,
@@ -76,6 +82,9 @@ export class PosLoyaltyRedemptionService {
     private readonly rows: PosLoyaltyRepository,
     @Inject(POS_LOYALTY_SHOP) private readonly shop: PosLoyaltyShop,
     @Inject(POS_LOYALTY_LINKER) private readonly linker: PosLoyaltyLinker,
+    @Optional()
+    @Inject(LOYALTY_CARD_ENV)
+    private readonly environment: NodeJS.ProcessEnv = process.env,
   ) {}
 
   /** A szabály az eladás előtt: ellenőrzés + levonás. Hiba: 400 (szabály), 409 (kulcs), 503 (webshop); a hívó az eladást ilyenkor nem indítja. */
@@ -85,6 +94,11 @@ export class PosLoyaltyRedemptionService {
     points: number;
     payableGross: number;
   }): Promise<PosRedemptionReservation> {
+    // A TÖRZSKÁRTYA KAPCSOLÓJA (`LOYALTY_CARD`, acrobot 65143, barracuda #3153) a szülő: kikapcsolt kártyánál nincs beváltás, akkor sem, ha a
+    // `POS_LOYALTY_REDEMPTION` be van kapcsolva (élesben a kártya előbb kell, hogy be legyen). A visszaírás futása (`release`, `retryUnfinished`)
+    // NEM függ tőle: egy korábban levont pont visszajár a vevőnek akkor is, ha a kártyát közben kikapcsolták.
+    if (!loyaltyCardOn(this.environment))
+      throw new BadRequestException(LOYALTY_CARD_OFF_MESSAGE);
     if (!posRedemptionSwitchedOn())
       throw new BadRequestException("A bolti pontbeváltás ki van kapcsolva.");
     if (!POS_REDEEM_KEY_PATTERN.test(input.key))

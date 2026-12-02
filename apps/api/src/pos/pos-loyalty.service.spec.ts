@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+
 import {
   BadRequestException,
   ConflictException,
+  NotFoundException,
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { Prisma, type PosLoyaltyAccrual } from "@acropora/database";
 
 import {
+  POS_LOYALTY_LOOKUP_TIMEOUT_MS,
   POS_LOYALTY_MAX_ATTEMPTS,
   POS_LOYALTY_RETRY_AFTER_MS,
   PosLoyaltyService,
@@ -113,6 +116,8 @@ function build(options: {
   balance?: (customerId?: string) => Promise<number>;
   /** The link as the linker resolves it (the merge followed); default: the stored one. */
   existing?: (osCustomerId: string) => Promise<string | null>;
+  /** `LOYALTY_CARD` off (the live default until the release); the specs run with it on. */
+  off?: boolean;
 }) {
   const memory = memoryRows();
   const calls: ShopCall[] = [];
@@ -144,7 +149,9 @@ function build(options: {
       options.link ??
       (async () => ({ medusaCustomerId: "cus_1", source: "linked" })),
   };
-  const service = new PosLoyaltyService(memory.repo, shop, linker);
+  const service = new PosLoyaltyService(memory.repo, shop, linker, {
+    LOYALTY_CARD: options.off ? "off" : "on",
+  });
   return { service, calls, ...memory };
 }
 
@@ -180,7 +187,7 @@ describe("PosLoyaltyService.accrueForSale (e295215d, 3rd slice)", () => {
     const { service, calls, rows } = build({});
     await service.accrueForSale(sale);
     const again = await service.accrueForSale(sale);
-    assert.equal(again.state, "ACCRUED");
+    assert.equal(again?.state, "ACCRUED");
     assert.equal(rows.size, 1);
     assert.equal(calls.length, 1, "a finished row is not sent again");
   });
@@ -231,7 +238,7 @@ describe("PosLoyaltyService.accrueForSale (e295215d, 3rd slice)", () => {
         throw new ConflictException("másik vevőhöz kötött");
       },
     });
-    assert.equal((await service.accrueForSale(sale)).reason, "LINK_CONFLICT");
+    assert.equal((await service.accrueForSale(sale))?.reason, "LINK_CONFLICT");
   });
 
   it("a webshop that is down (the link's 503, or the ledger call): pending, and a later round credits it", async () => {
@@ -278,7 +285,7 @@ describe("PosLoyaltyService.accrueForSale (e295215d, 3rd slice)", () => {
       },
     });
     assert.equal(
-      (await missing.service.accrueForSale(sale)).reason,
+      (await missing.service.accrueForSale(sale))?.reason,
       "NO_MEDUSA_CUSTOMER",
     );
     const down = build({
@@ -297,7 +304,7 @@ describe("PosLoyaltyService.accrueForSale (e295215d, 3rd slice)", () => {
     const { service } = build({
       settings: new PosLoyaltyShopError("transient", "HTTP 503"),
     });
-    assert.equal((await service.accrueForSale(sale)).state, "PENDING");
+    assert.equal((await service.accrueForSale(sale))?.state, "PENDING");
   });
 
   it("gives up after a day of rounds, and says so (GAVE_UP), so it does not retry for ever", async () => {
@@ -415,6 +422,78 @@ describe("PosLoyaltyService.lookup: the till's customer field", () => {
     assert.deepEqual(asked, ["cus_registered"]);
   });
 
+  it("a slow webshop does not hold the till's customer field: after the limit the customer is found without a balance, and a late failure is not unhandled", async () => {
+    let fail: (error: Error) => void = () => undefined;
+    const hanging = new Promise<number>((_resolve, reject) => {
+      fail = reject;
+    });
+    const { service, customers, links } = build({ balance: () => hanging });
+    customers.set("os-cus-1", {
+      id: "os-cus-1",
+      customerNumber: "VEVO-0001",
+      displayName: "Teszt Vevő",
+      email: "teszt@example.com",
+    });
+    links.set("os-cus-1", "cus_1");
+    const started = Date.now();
+    const found = await service.lookup("VEVO-0001");
+    assert.equal(found!.loyaltyBalance, null);
+    assert.equal(found!.customerNumber, "VEVO-0001");
+    const waited = Date.now() - started;
+    assert.ok(
+      waited >= POS_LOYALTY_LOOKUP_TIMEOUT_MS - 200 &&
+        waited < POS_LOYALTY_LOOKUP_TIMEOUT_MS + 1500,
+      `waited ${waited} ms, the limit is ${POS_LOYALTY_LOOKUP_TIMEOUT_MS}`,
+    );
+    fail(new Error("late webshop failure"));
+    await new Promise((resolve) => setImmediate(resolve));
+  });
+
+  it("a fast answer is the answer: the limit does not turn it into null", async () => {
+    const { service, customers, links } = build({ balance: async () => 42 });
+    customers.set("os-cus-1", {
+      id: "os-cus-1",
+      customerNumber: "VEVO-0001",
+      displayName: "Teszt Vevő",
+      email: "teszt@example.com",
+    });
+    links.set("os-cus-1", "cus_1");
+    const started = Date.now();
+    assert.equal((await service.lookup("VEVO-0001"))!.loyaltyBalance, 42);
+    assert.ok(Date.now() - started < 1000);
+  });
+
+  it("the redemption rules share the lookup's one limit: a hanging settings call leaves the balance and no rules, after about three seconds in all", async () => {
+    const saved = process.env.POS_LOYALTY_REDEMPTION;
+    process.env.POS_LOYALTY_REDEMPTION = "on";
+    try {
+      const fixture = build({});
+      const hung = new Promise<never>(() => undefined);
+      (fixture.service as unknown as { shop: PosLoyaltyShop }).shop.settings =
+        () => hung;
+      fixture.customers.set("os-cus-1", {
+        id: "os-cus-1",
+        customerNumber: "VEVO-0001",
+        displayName: "Teszt Vevő",
+        email: "teszt@example.com",
+      });
+      fixture.links.set("os-cus-1", "cus_1");
+      const started = Date.now();
+      const found = await fixture.service.lookup("VEVO-0001");
+      const waited = Date.now() - started;
+      assert.equal(found!.loyaltyBalance, 120, "the balance is still shown");
+      assert.equal(found!.redemption, null);
+      assert.ok(
+        waited >= POS_LOYALTY_LOOKUP_TIMEOUT_MS - 200 &&
+          waited < POS_LOYALTY_LOOKUP_TIMEOUT_MS + 1500,
+        `waited ${waited} ms for one limit of ${POS_LOYALTY_LOOKUP_TIMEOUT_MS}`,
+      );
+    } finally {
+      if (saved === undefined) delete process.env.POS_LOYALTY_REDEMPTION;
+      else process.env.POS_LOYALTY_REDEMPTION = saved;
+    }
+  });
+
   it("no link, or an unreachable webshop: the customer is still found, with no balance; an unknown number is null", async () => {
     const { service, customers, links } = build({
       balance: async () => {
@@ -473,5 +552,59 @@ describe("PosLoyaltyScheduler.tick", () => {
     assert.equal(await scheduler.tick(), 0);
     release();
     assert.equal(await first, 1);
+  });
+});
+
+describe("LOYALTY_CARD off (the live default until the release, acrobot 65143)", () => {
+  it("a sale earns nothing and writes no row, the retries do nothing, and the customer field answers 404", async () => {
+    const { service, calls, rows, customers } = build({ off: true });
+    customers.set("os-cus-1", {
+      id: "os-cus-1",
+      customerNumber: "VEVO-0001",
+      displayName: "Teszt Vevő",
+      email: "teszt@example.com",
+    });
+    assert.equal(service.enabled, false);
+    assert.equal(await service.accrueForSale(sale), undefined);
+    assert.equal(rows.size, 0);
+    assert.deepEqual(calls, []);
+    assert.equal(await service.retryPending(new Date()), 0);
+    await assert.rejects(service.lookup("VEVO-0001"), NotFoundException);
+  });
+
+  it("the retries leave a row written while the card was on alone", async () => {
+    const { service, calls, repo, rows } = build({ off: true });
+    await repo.ensureRow({
+      salesOrderId: "sale-9",
+      customerId: "os-cus-1",
+      basisGross: "10000",
+    });
+    assert.equal(
+      await service.retryPending(new Date(Date.now() + 86_400_000)),
+      0,
+    );
+    assert.deepEqual(calls, []);
+    assert.equal([...rows.values()][0]?.state, "PENDING");
+  });
+
+  it("is on only for the exact word", () => {
+    for (const [value, on] of [
+      ["on", true],
+      [" on ", true],
+      ["off", false],
+      ["true", false],
+      ["ON", false],
+      [undefined, false],
+    ] as const)
+      assert.equal(
+        new PosLoyaltyService(
+          memoryRows().repo,
+          {} as PosLoyaltyShop,
+          {} as never,
+          value === undefined ? {} : { LOYALTY_CARD: value },
+        ).enabled,
+        on,
+        String(value),
+      );
   });
 });

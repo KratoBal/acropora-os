@@ -19,6 +19,7 @@ import {
   huTaxNumberProblem,
   normalizeEuTaxNumber,
   PERMISSIONS,
+  servedNavigationFeatures,
   type CustomerAddress,
   type CustomerDetail,
   type UpdateCustomerAddressInput,
@@ -95,6 +96,10 @@ export function CustomerDetailPage({ customerId }: { customerId: string }) {
   );
   const canManage = Boolean(
     session && hasPermission(session.user, PERMISSIONS.CUSTOMERS_MANAGE),
+  );
+  // the loyalty card's panel only where the card is on (the server's `LOYALTY_CARD`; off live until the release, acrobot 65143)
+  const loyaltyCard = servedNavigationFeatures(session?.navigation).has(
+    "loyalty-card",
   );
 
   const [customer, setCustomer] = useState<CustomerDetail | null>(null);
@@ -586,7 +591,7 @@ export function CustomerDetailPage({ customerId }: { customerId: string }) {
         )}
       </form>
 
-      {canManage && !mirror ? (
+      {canManage && !mirror && loyaltyCard ? (
         <LoyaltyCardPanel
           token={token}
           customerId={customer.id}

@@ -23,6 +23,11 @@ import {
 } from "../integrations/medusa/medusa-admin.client.js";
 import { MedusaConnectionError } from "../integrations/medusa/medusa-connection.types.js";
 import { MedusaCredentialProvider } from "../integrations/medusa/medusa-credential.provider.js";
+import { LoyaltyWalletLinks } from "../loyalty-wallet/loyalty-wallet.service.js";
+import {
+  LOYALTY_CARD_OFF_MESSAGE,
+  loyaltyCardOn,
+} from "./loyalty-card.switch.js";
 import {
   MAIL_SENDER,
   type MailSender,
@@ -72,6 +77,14 @@ export class LoyaltyCardLinkService {
     @Optional()
     @Inject(TICKET_MAIL_ENV)
     private readonly environment: NodeJS.ProcessEnv = process.env,
+    // by token, not by type: a `Pick<...> | null` parameter type leaves only `Object` for Nest, and with `@Optional()` that
+    // would inject nothing, silently (the wiring spec measures it)
+    @Optional()
+    @Inject(LoyaltyWalletLinks)
+    private readonly wallet: Pick<
+      LoyaltyWalletLinks,
+      "forCustomer"
+    > | null = null,
   ) {}
 
   /**
@@ -84,6 +97,7 @@ export class LoyaltyCardLinkService {
     customerId: string,
     requestedById: string,
   ): Promise<LoyaltyCardRequestResult> {
+    this.ensureOn();
     const customer = await this.customer(customerId);
     const email = this.emailOf(customer);
     const recorded = await this.repository.recordRequest({
@@ -103,6 +117,7 @@ export class LoyaltyCardLinkService {
           customerNumber: customer.customerNumber,
           qrPng: await loyaltyCardQrPng(customer.customerNumber),
           from: loyaltyCardMailFrom(this.environment),
+          wallet: await this.walletLinks(customer.id),
         }),
       );
     } catch (error) {
@@ -126,8 +141,31 @@ export class LoyaltyCardLinkService {
   }
 
   async medusaCustomerFor(customerId: string): Promise<LoyaltyCardLink> {
+    this.ensureOn();
     const customer = await this.customer(customerId);
     return this.linkFor(customer, null);
+  }
+
+  /**
+   * The Wallet buttons' links (murena #3155; off by default, then null). A Wallet failure does not stop the card: the mail goes
+   * without the buttons, and the log says why.
+   */
+  private async walletLinks(customerId: string) {
+    if (!this.wallet) return null;
+    try {
+      return await this.wallet.forCustomer(customerId);
+    } catch (error) {
+      this.logger.warn(
+        `Wallet links for customer ${customerId} failed, the card goes without them: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return null;
+    }
+  }
+
+  /** `LOYALTY_CARD` off (production until the release): no card, no webshop customer, nothing written (acrobot 65143). */
+  private ensureOn() {
+    if (!loyaltyCardOn(this.environment))
+      throw new NotFoundException(LOYALTY_CARD_OFF_MESSAGE);
   }
 
   private async customer(customerId: string): Promise<LoyaltyCardCustomer> {
@@ -211,9 +249,16 @@ export class LoyaltyCardLinkService {
 
   /** A merge-ellenőrzés eredménye (nem összevont) ennyi ideig érvényes egy kötésre: egy POS-eladás ne kérdezzen a webshoptól minden alkalommal. */
   static readonly MERGE_CHECK_TTL_MS = 10 * 60_000;
+  /** Az elakadt ütközés (a regisztrált már másik OS-vevőé) ennyi ideig nem kérdez újra: ugyanaz a 409, hívás és naplósor nélkül. */
+  static readonly MERGE_TAKEN_TTL_MS = 2 * 60_000;
+  /** A kiesett webshop ennyi ideig nem kérdez újra: a kötés marad a régin, és a pénztár nem vár minden keresésnél a hibára. */
+  static readonly MERGE_DOWN_TTL_MS = 30_000;
   private readonly mergeLogger = new Logger(LoyaltyCardLinkService.name);
-  /** webshop-vevő -> meddig érvényes, hogy "nem összevont" (csak a memóriában: egy újraindítás újra kérdez, ami olcsó). */
-  private readonly notMergedUntil = new Map<string, number>();
+  /** webshop-vevő -> az utolsó ellenőrzés eredménye és meddig érvényes (csak a memóriában: egy újraindítás újra kérdez, ami olcsó). */
+  private readonly mergeChecks = new Map<
+    string,
+    { until: number; kind: "clean" | "taken" | "down" }
+  >();
 
   /**
    * A MEGLÉVŐ KÖTÉS, az összevonást követve, LÉTREHOZÁS NÉLKÜL (a POS vevő-mezőjének egyenlege ezt olvassa): az OS-vevő tárolt
@@ -240,13 +285,18 @@ export class LoyaltyCardLinkService {
     customerId: string,
     linked: string,
   ): Promise<string> {
-    const checkedUntil = this.notMergedUntil.get(linked);
-    if (checkedUntil !== undefined && checkedUntil > Date.now()) return linked;
-    const remember = () =>
-      this.notMergedUntil.set(
-        linked,
-        Date.now() + LoyaltyCardLinkService.MERGE_CHECK_TTL_MS,
-      );
+    const checked = this.mergeChecks.get(linked);
+    if (checked && checked.until > Date.now()) {
+      if (checked.kind === "taken")
+        throw new ConflictException(
+          "A regisztrált webshop-vevő már egy másik OS-vevőhöz tartozik: kézzel kell eldönteni, melyiké a kártya.",
+        );
+      return linked;
+    }
+    const remember = (
+      kind: "clean" | "taken" | "down" = "clean",
+      ttl = LoyaltyCardLinkService.MERGE_CHECK_TTL_MS,
+    ) => this.mergeChecks.set(linked, { until: Date.now() + ttl, kind });
     try {
       const client = await this.client();
       const current = await client.retrieveCustomer(linked);
@@ -283,6 +333,7 @@ export class LoyaltyCardLinkService {
         this.mergeLogger.error(
           `Webshop merged_into: a(z) ${target} regisztrált vevő már másik OS-vevőhöz tartozik (${moved.owner ?? "?"}), a ${customerId} kötése nem mozdult.`,
         );
+        remember("taken", LoyaltyCardLinkService.MERGE_TAKEN_TTL_MS);
         throw new ConflictException(
           "A regisztrált webshop-vevő már egy másik OS-vevőhöz tartozik: kézzel kell eldönteni, melyiké a kártya.",
         );
@@ -296,13 +347,14 @@ export class LoyaltyCardLinkService {
       this.mergeLogger.log(
         `Webshop merged_into: a(z) ${customerId} OS-vevő kötése ${linked} -> ${target}.`,
       );
-      this.notMergedUntil.delete(linked);
+      this.mergeChecks.delete(linked);
       return target;
     } catch (error) {
       if (error instanceof ConflictException) throw error;
       this.mergeLogger.warn(
         `Webshop merged_into: az ellenőrzés nem ment át (${error instanceof Error ? error.name : "hiba"}), a kötés marad a régin.`,
       );
+      remember("down", LoyaltyCardLinkService.MERGE_DOWN_TTL_MS);
       return linked;
     }
   }
