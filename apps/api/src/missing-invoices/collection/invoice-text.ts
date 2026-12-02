@@ -1110,8 +1110,15 @@ export function largestMoney(
   esetén nem döntünk, és pénznem nélkül sem (a HUF alapérték devizás számlán
   hamis bruttót adna).
 */
+/*
+  ÚJ CÍMKÉK A JAVASOLT SZÁMLÁK „AZ ÖSSZEG NEM OLVASHATÓ” SORAIBÓL (task t-20261202-osszeg-nem-olvashato; Balázs 2026-12-02,
+  mérve élesen 16 dokumentum szövegén, acrobot 64743): a Kia Charge és az EPODEX „Teljes (bruttó) összeg”, az IONITY „Total
+  invoice amount”, a Tessie „Esedékes összeg” (számla) és „Kifizetett összeg” (nyugta, a Budapest Airport parkolása is),
+  egy Stripe-nyugta „Amount paid”, a Waterro „Total with discount” (a csupasz „Total :” ott a kedvezmény ELŐTTI összeg), a
+  Schutznetze „Total, no tax” (a „Subtotal, no tax” nem az: előtte betű nem állhat).
+*/
 const TOTAL_LABEL =
-  /(v[ée]g[öo]sszeg|fizetend[őo]|brutt[óo]\s+[öo]sszesen|[öo]sszesen\s+fizetend[őo]|sz[áa]mla\s+[öo]sszege|total\s+(amount|due|to\s+pay)|amount\s+due|grand\s+total|invoice\s+total|gesamtbetrag|rechnungsbetrag|endbetrag|zu\s+zahlen|totale\s+(fattura|da\s+pagare)|montant\s+total)/iu;
+  /(v[ée]g[öo]sszeg|fizetend[őo]|brutt[óo]\s+[öo]sszesen|[öo]sszesen\s+fizetend[őo]|sz[áa]mla\s+[öo]sszege|teljes\s+(?:brutt[óo]\s+)?[öo]sszeg|esed[ée]kes\s+[öo]sszeg|kifizetett\s+[öo]sszeg|total\s+(amount|due|to\s+pay)|total\s+invoice\s+amount|total\s+with\s+discount|(?<!\p{L})total,\s*no\s+tax|amount\s+due|amount\s+paid|grand\s+total|invoice\s+total|gesamtbetrag|rechnungsbetrag|endbetrag|zu\s+zahlen|totale\s+(fattura|da\s+pagare)|montant\s+total)/iu;
 /*
   A CSUPASZ „TOTAL” A SOR ELEJÉN (Hetzner, kártya f7ece26b; mérve a 2026-08-05 és 2026-09-05 számlán): az összesítő sor
   „Total | € nettó | € ÁFA | € bruttó”, és a sor utolsó értéke a bruttó. Csak a sor elején, és csak ha utána elválasztó,
@@ -1122,8 +1129,9 @@ const TOTAL_LABEL =
   címkés bruttó mellé eltérő értékeket tettek: a döntetlen két helyes bruttót ürített ki. Ezért a csupasz „Total”
   sorokat csak akkor nézzük, ha a fenti címkék közül egy sem adott értéket.
 */
+// a pénznem zárójelben is állhat („Total (€)”, „Total (RSD)”, DOO Aquadecor), de csak pénznem: a „Total (net)” nem címke
 const BARE_TOTAL_LABEL =
-  /^\s*total(?=\s*(?:[|:€$£\d]|(?:HUF|EUR|USD|GBP|Ft)(?!\p{L})|$))/iu;
+  /^\s*total(?=\s*(?:[|:€$£\d]|(?:HUF|EUR|USD|GBP|Ft)(?!\p{L})|\(\s*(?:[€$£]|HUF|EUR|USD|GBP|Ft|RSD|CHF|PLN|CZK|RON)\s*\)|$))/iu;
 const SIGNED_AMOUNT =
   /(?<![\d.,])([-\u2212]\s?)?(\d{1,3}(?:[ \u00a0.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)(?!\d)/gu;
 // a kód nem lehet egy szó része (az „EUROPA” nem euró): előtte, utána nem állhat betű
@@ -1172,12 +1180,26 @@ export function labelledTotal(
   lines: readonly string[],
 ): { gross: string; currency: string } | null {
   const labelled = labelHits(lines, TOTAL_LABEL);
-  const hits = labelled.length ? labelled : labelHits(lines, BARE_TOTAL_LABEL);
+  const hits = labelled.length ? labelled : bareTotalHits(lines);
   const distinct = [...new Set(hits.map((h) => h.value))];
   if (distinct.length !== 1) return null;
   const currency =
     hits.find((h) => h.currency)?.currency ?? onlyCurrency(lines);
   return currency ? { gross: String(distinct[0]), currency } : null;
+}
+
+/**
+ * A CSUPASZ „TOTAL” SOROK, és ha eltérnek, csak a NÁLUNK ISMERT pénznemű (DOO Aquadecor, 72/26, 67/26, 68/26: „Total € |
+ * 30.908,00” és „Total RSD | 3.627.294,88”; a dinár-átszámítás nem a mi összegünk, és a döntetlen az eurót is elvitte).
+ * Csak akkor szűr, ha van pénznem nélküli és pénznemes találat is: ha mind ismert pénznemű, a döntetlen marad.
+ */
+function bareTotalHits(
+  lines: readonly string[],
+): { value: number; currency: string | null }[] {
+  const hits = labelHits(lines, BARE_TOTAL_LABEL);
+  if (new Set(hits.map((h) => h.value)).size <= 1) return hits;
+  const known = hits.filter((h) => h.currency);
+  return known.length && known.length < hits.length ? known : hits;
 }
 
 /** Egy címke-fajta találatai: a címke utáni (vagy, ha a címke egyedül áll, a következő sor) utolsó összege. */
