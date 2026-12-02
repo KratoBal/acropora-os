@@ -2617,12 +2617,16 @@ export type {
   WebshopPriceRuleValues,
 } from "./webshop-price-rules.js";
 export {
+  isLoyaltyCardImageSlot,
   isLoyaltyCardTextKey,
+  LOYALTY_CARD_IMAGE_SLOTS,
   LOYALTY_CARD_TEXT_CATALOG,
   LOYALTY_CARD_TEXT_DEFAULTS,
   LOYALTY_CARD_TEXT_GROUP,
 } from "./loyalty-card-texts.js";
 export type {
+  LoyaltyCardImageInfo,
+  LoyaltyCardImageSlot,
   LoyaltyCardTextKey,
   LoyaltyCardTexts,
 } from "./loyalty-card-texts.js";

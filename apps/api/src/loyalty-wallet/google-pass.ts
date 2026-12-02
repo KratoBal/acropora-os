@@ -43,6 +43,8 @@ export function googlePayload(
   customer: PassCustomer,
   logoUrl: string,
   texts: LoyaltyCardTexts = LOYALTY_CARD_TEXT_DEFAULTS,
+  /** The optional hero image's public address (55864e4c); none, the class has no `heroImage` and the card looks as it did. */
+  heroUrl: string | null = null,
 ) {
   const classId = loyaltyClassId(config);
   return {
@@ -54,6 +56,7 @@ export function googlePayload(
         programLogo: { sourceUri: { uri: logoUrl } },
         reviewStatus: "UNDER_REVIEW",
         hexBackgroundColor: "#ffffff",
+        ...(heroUrl ? { heroImage: { sourceUri: { uri: heroUrl } } } : {}),
       },
     ],
     loyaltyObjects: [
@@ -83,6 +86,7 @@ export function googleSaveUrl(
     logoUrl: string;
     now?: Date;
     texts?: LoyaltyCardTexts;
+    heroUrl?: string | null;
   },
 ): string {
   const header = { alg: "RS256", typ: "JWT" };
@@ -92,7 +96,13 @@ export function googleSaveUrl(
     typ: "savetowallet",
     iat: Math.floor((options.now ?? new Date()).getTime() / 1000),
     origins: [options.origin],
-    payload: googlePayload(config, customer, options.logoUrl, options.texts),
+    payload: googlePayload(
+      config,
+      customer,
+      options.logoUrl,
+      options.texts,
+      options.heroUrl ?? null,
+    ),
   };
   const signingInput = `${b64(JSON.stringify(header))}.${b64(JSON.stringify(claims))}`;
   const signature = createSign("RSA-SHA256")

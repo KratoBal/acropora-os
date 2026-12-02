@@ -88,6 +88,41 @@ describe("buildPkpass", { skip }, () => {
     );
   });
 
+  it("a strip (55864e4c) adds exactly the three strip files, the manifest lists them, and the signature still verifies; without it the package is as before", async () => {
+    const png = await sharp({
+      create: { width: 8, height: 8, channels: 3, background: "#336699" },
+    })
+      .png()
+      .toBuffer();
+    const zip = new PizZip(
+      await buildPkpass(config, customer, new Date(), undefined, {
+        x1: png,
+        x2: png,
+        x3: png,
+      }),
+    );
+    const names = Object.keys(zip.files).sort();
+    for (const name of ["strip.png", "strip@2x.png", "strip@3x.png"])
+      assert.ok(names.includes(name), name);
+    const manifest = JSON.parse(zip.file("manifest.json")!.asText()) as Record<
+      string,
+      string
+    >;
+    assert.deepEqual(
+      Object.keys(manifest).sort(),
+      names.filter((n) => n !== "manifest.json" && n !== "signature"),
+    );
+    assert.equal(
+      pki.verify(
+        zip.file("signature")!.asNodeBuffer(),
+        zip.file("manifest.json")!.asNodeBuffer(),
+      ).ok,
+      true,
+    );
+    const plain = new PizZip(await buildPkpass(config, customer));
+    assert.ok(!Object.keys(plain.files).some((n) => n.startsWith("strip")));
+  });
+
   it("the signature is a valid detached signature of the manifest, with the chain, in OpenSSL", async () => {
     const zip = new PizZip(await buildPkpass(config, customer));
     const result = pki.verify(

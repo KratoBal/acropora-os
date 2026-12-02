@@ -58,4 +58,20 @@ describe("the card mail gets the Wallet links", () => {
       /@Inject\(LoyaltyCardTextsService\)\s*private readonly cardTexts\b/,
     );
   });
+
+  // the Wallet images (55864e4c): the wallet asks for the images service by class, the module exports it, the controller is registered
+  it("the card's images reach the Wallet and the page: the module exports the service, the wallet asks for it, the controller is registered", () => {
+    assert.match(
+      code("src/loyalty-card-texts/loyalty-card-texts.module.ts"),
+      /exports:\s*\[[^\]]*\bLoyaltyCardImagesService\b[^\]]*\]/,
+    );
+    assert.match(
+      code("src/loyalty-wallet/loyalty-wallet.service.ts"),
+      /@Optional\(\)\s*private readonly cardImages\?: LoyaltyCardImagesService/,
+    );
+    assert.match(
+      code("src/webshop-customer-texts/webshop-customer-texts.module.ts"),
+      /controllers:\s*\[[^\]]*\bLoyaltyCardImagesController\b[^\]]*\]/,
+    );
+  });
 });
