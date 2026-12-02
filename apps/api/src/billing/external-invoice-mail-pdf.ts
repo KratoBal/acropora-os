@@ -1,7 +1,10 @@
 import { prisma } from "@acropora/database";
 import { ACROPORA_COMPANY } from "@acropora/types";
 
-import type { DocumentStore } from "../service-assets/document-store/document-store.js";
+import type {
+  DocumentKey,
+  DocumentStore,
+} from "../service-assets/document-store/document-store.js";
 import { storageKeyFor } from "../service-assets/document-store/document-storage-key.js";
 import { monthRange } from "./external-invoice-pdf-fill.js";
 import { NAV_SOURCE } from "./external-billing-one-row.js";
@@ -272,6 +275,11 @@ export async function fillExternalPdfsFromMail(input: {
       reason: null,
     ): Promise<boolean | void>;
   };
+  /**
+   * Where a candidate's PDF goes in the document store; unset, the external row's (`external-invoice/<id>/cmfx.pdf`). The
+   * UNAS mirror row without an external twin (t-20261202-unas-szamla-pdf) stores under the own row's issued-PDF name.
+   */
+  keyFor?: (rowId: string) => DocumentKey;
 }): Promise<MailPdfReport> {
   const byNumber = new Map<string, MailPdf[]>();
   let unrecognizedFiles = 0;
@@ -343,8 +351,8 @@ export async function fillExternalPdfsFromMail(input: {
       });
       continue;
     }
-    const key = {
-      owner: "external-invoice" as const,
+    const key: DocumentKey = input.keyFor?.(row.id) ?? {
+      owner: "external-invoice",
       ownerId: row.id,
       documentId: CMFX_PDF_DOCUMENT_ID,
     };
