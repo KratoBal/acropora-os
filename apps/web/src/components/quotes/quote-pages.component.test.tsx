@@ -824,6 +824,87 @@ describe("Tervezet törlése és másolat (5937bdf2)", () => {
     expect(navigation.push).not.toHaveBeenCalled();
   });
 
+  // Luca 2026-12-02 (acrobot 64913; the measured case AJ-2026-0018: status Piszkozat, version Publikált, nothing sent)
+  it("a published but never sent quote has the Törlés card, says it goes with its PDF, and deletes after the ask", async () => {
+    api.detail.mockResolvedValue(
+      quote(
+        [
+          version({
+            id: "v1",
+            versionNumber: 1,
+            status: "PUBLISHED",
+            publishedAt: "2026-11-30T10:00:00Z",
+          }),
+        ],
+        {
+          status: "DRAFT",
+          events: [
+            {
+              id: "e1",
+              versionId: "v1",
+              kind: "CREATED",
+              actorUserId: "u",
+              createdAt: "2026-11-30T09:00:00Z",
+              payload: null,
+            },
+            {
+              id: "e2",
+              versionId: "v1",
+              kind: "PUBLISHED",
+              actorUserId: "u",
+              createdAt: "2026-11-30T10:00:00Z",
+              payload: null,
+            },
+          ],
+        },
+      ),
+    );
+    api.deleteDraft.mockResolvedValue({
+      id: "q1",
+      quoteNumber: "AJ-2026-0042",
+    });
+    render(<QuoteDetailPage quoteId="q1" />);
+    const del = await screen.findByRole("button", { name: "Törlés" });
+    expect(
+      screen.getByText(/publikálva van, de még nem ment ki az ügyfélnek/),
+    ).toBeTruthy();
+    fireEvent.click(del);
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent(
+      "rögzített PDF-jével együtt végleg törlődik",
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Törlés" }));
+    await waitFor(() =>
+      expect(api.deleteDraft).toHaveBeenCalledWith("token-1", "q1"),
+    );
+  });
+
+  it("a quote that cannot be deleted says why, in the place of the card, and what to do", async () => {
+    api.detail.mockResolvedValue(
+      quote([version({ id: "v1", versionNumber: 1, status: "PUBLISHED" })], {
+        status: "SENT",
+      }),
+    );
+    render(<QuoteDetailPage quoteId="q1" />);
+    const note = await screen.findByTestId("quote-delete-blocked");
+    expect(note).toHaveTextContent("nem törölhető");
+    expect(note).toHaveTextContent("Visszavonás");
+    expect(screen.queryByRole("button", { name: "Törlés" })).toBeNull();
+  });
+
+  it("without quotes.manage there is neither the card nor the note", async () => {
+    auth.permissions = ["quotes.view"] as Permission[];
+    api.detail.mockResolvedValue(
+      quote([version({ id: "v1", versionNumber: 1, status: "PUBLISHED" })], {
+        status: "SENT",
+      }),
+    );
+    render(<QuoteDetailPage quoteId="q1" />);
+    await screen.findAllByText(/AJ-2026-0042/);
+    expect(screen.queryByTestId("quote-delete-blocked")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Törlés" })).toBeNull();
+  });
+
   // card 534b2de4 (Luca): an open quote can be copied too; it still has no Törlés
   it("a published or sent quote has no Törlés, but has the copy button", async () => {
     api.detail.mockResolvedValue(
