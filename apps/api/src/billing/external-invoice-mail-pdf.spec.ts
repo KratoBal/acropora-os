@@ -16,6 +16,8 @@ import {
   cookieHeaderFrom,
   pdfAddressesIn,
 } from "./external-invoice-mail-pdf.cli.js";
+import { ISSUED_PDF } from "./issued-pdf-key.js";
+import { storageKeyFor } from "../service-assets/document-store/document-storage-key.js";
 import {
   GOOGLE_PDF_MAX_BYTES,
   GoogleReadonlyError,
@@ -662,6 +664,7 @@ describe("the PDF from the UNAS order's cmfx link", () => {
       { out: (t) => (out += t), err: () => undefined },
       {
         candidates: async () => [candidate("row-1", "ACRW-2026/00536")],
+        unasOwnCandidates: async () => [],
         unasLinks: async (numbers) => {
           linksAsked.push([...numbers]);
           return [{ number: "ACRW-2026/00536", url: "https://www.cmfx.hu/a" }];
@@ -690,6 +693,144 @@ describe("the PDF from the UNAS order's cmfx link", () => {
       2,
     );
     assert.match(err, /egyszerre csak az egyik/);
+  });
+});
+
+/*
+ * THE UNAS MIRROR ROW WITHOUT AN EXTERNAL TWIN (t-20261202-unas-szamla-pdf, card 640675e2): 42 webshop invoices live
+ * (acrobot 64687) whose PDF has no other home in the OS. The same link, the same checks; the amount is the order's gross, and
+ * the PDF goes on the mirror row under the own row's issued-PDF name.
+ */
+describe("--unas-link: the UNAS mirror row without a twin", () => {
+  const OWN_PDF = Buffer.from(
+    `%PDF-1.4\nEladó adószáma: 23916229-2-42\nACRW-2026/00777\n${PAYABLE}\n`,
+  );
+  const FEED_PDF = Buffer.from(
+    `%PDF-1.4\nEladó adószáma: 23916229-2-42\nACRW-2026/00536\n${PAYABLE}\n`,
+  );
+  const run = async (
+    argv: string[],
+    overrides: Record<string, unknown> = {},
+  ) => {
+    const r = recorder();
+    const ownSets: Array<[string, string]> = [];
+    const linksAsked: string[][] = [];
+    let out = "";
+    const code = await main(
+      argv,
+      { out: (t) => (out += t), err: () => undefined },
+      {
+        candidates: async () => [],
+        unasOwnCandidates: async () => [
+          candidate("inv-1", "ACRW-2026/00777", "29210.0000"),
+        ],
+        unasLinks: async (numbers) => {
+          linksAsked.push([...numbers]);
+          return numbers.map((number) => ({
+            number,
+            url: `https://www.cmfx.hu/${number.replace("/", "-")}`,
+          }));
+        },
+        fetchPdf: (async (url: string) =>
+          new Response(url.endsWith("00777") ? OWN_PDF : FEED_PDF, {
+            status: 200,
+          })) as never,
+        sleep: async () => undefined,
+        rowsByNumber: async () => [],
+        ownInvoicesByNumber: async () => [],
+        documents: () => r.documents,
+        store: r.store,
+        unasStore: {
+          async setPdf(id: string, key: string) {
+            ownSets.push([id, key]);
+            return true;
+          },
+        },
+        textOf,
+        ...overrides,
+      },
+      {},
+    );
+    return { code, out, linksAsked, ownSets, ...r };
+  };
+
+  it("--apply stores the PDF on the mirror row, under the own row's issued-PDF name", async () => {
+    const r = await run(["--month", "2026-08", "--unas-link", "--apply"]);
+    assert.equal(r.code, 0);
+    assert.deepEqual(r.puts, [`invoice/inv-1/${ISSUED_PDF}`]);
+    assert.deepEqual(r.ownSets, [
+      [
+        "inv-1",
+        storageKeyFor({
+          owner: "invoice",
+          ownerId: "inv-1",
+          documentId: ISSUED_PDF,
+        }),
+      ],
+    ]);
+    assert.deepEqual(r.sets, []);
+    assert.match(r.out, /^STORED\s+ACRW-2026\/00777 \(\d+ bájt\) UNAS-sorra$/m);
+    assert.match(r.out, /iker nélküli UNAS-sor \(a rendelés hónapja\): 1$/m);
+    assert.doesNotMatch(r.out, /SAJAT_SZAMLA|NINCS_SZAMLA_SOR/);
+  });
+
+  it("a dry run names it WOULD_STORE and writes nothing; the feed row and the mirror row are asked in one link list", async () => {
+    const r = await run(["--month", "2026-08", "--unas-link"], {
+      candidates: async () => [candidate("row-1", "ACRW-2026/00536")],
+    });
+    assert.equal(r.code, 1);
+    assert.deepEqual(r.linksAsked, [["ACRW-2026/00536", "ACRW-2026/00777"]]);
+    assert.match(
+      r.out,
+      /^WOULD_STORE\s+ACRW-2026\/00777 \(\d+ bájt\) UNAS-sorra$/m,
+    );
+    assert.match(r.out, /^WOULD_STORE\s+ACRW-2026\/00536 \(\d+ bájt\)$/m);
+    assert.deepEqual([r.puts, r.sets, r.ownSets], [[], [], []]);
+  });
+
+  it("CONTROL: with --apply the feed row still goes to its own external row, not to the mirror", async () => {
+    const r = await run(["--month", "2026-08", "--unas-link", "--apply"], {
+      candidates: async () => [candidate("row-1", "ACRW-2026/00536")],
+    });
+    assert.equal(r.code, 0);
+    assert.deepEqual(r.puts.sort(), [
+      `external-invoice/row-1/cmfx.pdf`,
+      `invoice/inv-1/${ISSUED_PDF}`,
+    ]);
+    assert.deepEqual(
+      r.sets.map(([id]) => id),
+      ["row-1"],
+    );
+    assert.deepEqual(
+      r.ownSets.map(([id]) => id),
+      ["inv-1"],
+    );
+  });
+
+  it("CONTROL: when the order's gross is not the PDF's payable, nothing is stored and the line says both", async () => {
+    const r = await run(["--month", "2026-08", "--unas-link", "--apply"], {
+      unasOwnCandidates: async () => [
+        candidate("inv-1", "ACRW-2026/00777", "31000.0000"),
+      ],
+    });
+    assert.equal(r.code, 3);
+    assert.match(
+      r.out,
+      /^AMOUNT_MISMATCH\s+ACRW-2026\/00777 \(a sor: 31000\.0000, a PDF: 29210\) UNAS-sorra$/m,
+    );
+    assert.deepEqual([r.puts, r.ownSets], [[], []]);
+  });
+
+  it("CONTROL: without --unas-link the mirror rows are not even asked for", async () => {
+    let asked = 0;
+    await run(["--month", "2026-08", "--dir", "/nonexistent-dir-for-test"], {
+      unasOwnCandidates: async () => {
+        asked++;
+        return [];
+      },
+      mail: async () => [],
+    });
+    assert.equal(asked, 0);
   });
 });
 

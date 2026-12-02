@@ -24,6 +24,7 @@ import {
   documentStoreEnabled,
 } from "../service-assets/document-store/document-store.provider.js";
 import { invoiceNumberKey } from "./external-billing-one-row.js";
+import { ISSUED_PDF } from "./issued-pdf-key.js";
 import {
   CMFX_SENDER,
   cmfxMailAuthenticated,
@@ -80,6 +81,10 @@ import {
  *
  *   node dist/billing/external-invoice-mail-pdf.cli.js --month ÉÉÉÉ-HH --drive-folder 1AbC...xyz [--apply]
  *
+ * `--unas-link`: a hónap PDF nélküli feed-sorai MELLETT az iker nélküli UNAS-tükörsorok is (a rendelés hónapja szerint,
+ * `prismaUnasOwnCandidates`): a PDF ugyanazokon az ellenőrzéseken megy át (a végösszeg a rendelésé), és a tükörsorra
+ * tárolódik; a kimenetben ezek sora „UNAS-sorra” végű.
+ *
  * Soronként: STORED / WOULD_STORE / NO_MAIL / NOT_PDF / NUMBER_NOT_IN_PDF / STORE_FAILED, utána a
  * levélben talált, de nem jelölt számok, okkal (már van PDF-je; másik hónap sora; NINCS SZÁMLA-SORA:
  * a feed nem hozta a számlát, a PDF megvan).
@@ -105,6 +110,11 @@ export async function main(
       numbers: readonly string[],
     ) => Promise<OwnInvoiceRow[]>;
     unasLinks?: (numbers: readonly string[]) => Promise<UnasInvoiceLink[]>;
+    /** The UNAS mirror rows without a PDF and without an external twin, by order month (`--unas-link`). */
+    unasOwnCandidates?: (month: string) => Promise<MailPdfCandidate[]>;
+    unasStore?: {
+      setPdf(id: string, key: string, reason: null): Promise<boolean | void>;
+    };
     fetchPdf?: PdfFetch;
     sleep?: (ms: number) => Promise<void>;
     documents?: () => Pick<DocumentStore, "put"> | null;
@@ -184,6 +194,9 @@ export async function main(
     );
     return 2;
   }
+  const unasOwn = unasLink
+    ? await (deps.unasOwnCandidates ?? prismaUnasOwnCandidates)(month)
+    : [];
   let mail =
     deps.mail ??
     (dir
@@ -192,9 +205,10 @@ export async function main(
         ? async (m: string) =>
             readUnasLinkPdfs(
               await (deps.unasLinks ?? prismaUnasLinks)(
-                (await (deps.candidates ?? mailPdfCandidates)(m)).map(
-                  (row) => row.documentNumber,
-                ),
+                [
+                  ...(await (deps.candidates ?? mailPdfCandidates)(m)),
+                  ...unasOwn,
+                ].map((row) => row.documentNumber),
               ),
               deps.fetchPdf ?? guardedFetch(),
               io.out,
@@ -247,7 +261,7 @@ export async function main(
 
   const candidates = await (deps.candidates ?? mailPdfCandidates)(month);
   const pdfs = await mail(month);
-  const report = await fillExternalPdfsFromMail({
+  const external = await fillExternalPdfsFromMail({
     candidates,
     pdfs,
     apply,
@@ -255,6 +269,29 @@ export async function main(
     documents,
     store: deps.store ?? prismaExternalPdfStore,
   });
+  // the UNAS mirror rows without a twin: the same PDF checks, stored on the own row (`invoice/<id>/billing-document.pdf`,
+  // the name the details page's download reads), with the order's gross as the amount to match
+  const mirror = unasOwn.length
+    ? await fillExternalPdfsFromMail({
+        candidates: unasOwn,
+        pdfs,
+        apply,
+        textOf: deps.textOf ?? pdfTextLines,
+        documents,
+        store: deps.unasStore ?? prismaUnasInvoicePdfStore,
+        keyFor: (id) => ({
+          owner: "invoice",
+          ownerId: id,
+          documentId: ISSUED_PDF,
+        }),
+      })
+    : null;
+  const ownNumbers = new Set(unasOwn.map((row) => row.documentNumber.trim()));
+  const report = {
+    ...external,
+    outcomes: [...external.outcomes, ...(mirror?.outcomes ?? [])],
+    notCandidates: external.notCandidates.filter((n) => !ownNumbers.has(n)),
+  };
 
   io.out(
     dir
@@ -262,7 +299,7 @@ export async function main(
       : driveFolder !== null
         ? `Fájl a ${driveFolder} Drive-mappából (${month}): ${pdfs.length} PDF; PDF nélküli feed-sor: ${candidates.length}\n`
         : unasLink
-          ? `Link az UNAS-rendelésekből (${month}): ${pdfs.length} PDF; PDF nélküli feed-sor: ${candidates.length}\n`
+          ? `Link az UNAS-rendelésekből (${month}): ${pdfs.length} PDF; PDF nélküli feed-sor: ${candidates.length}; iker nélküli UNAS-sor (a rendelés hónapja): ${unasOwn.length}\n`
           : mailId !== null
             ? `A ${mailId} levél (${month}): ${pdfs.length} PDF, ${pdfs.some((p) => p.authenticated) ? "hiteles acropora.hu feladó" : "NEM hiteles acropora.hu feladó"}; PDF nélküli feed-sor: ${candidates.length}\n`
             : `Levél a ${CMFX_SENDER} címről (${month}): ${pdfs.length} PDF; PDF nélküli feed-sor: ${candidates.length}\n`,
@@ -276,7 +313,7 @@ export async function main(
       );
   for (const outcome of report.outcomes)
     io.out(
-      `${outcome.kind.padEnd(17)} ${outcome.documentNumber}${"bytes" in outcome ? ` (${outcome.bytes} bájt)` : ""}${outcome.kind === "AMOUNT_MISMATCH" ? ` (a sor: ${outcome.expected}, a PDF: ${outcome.found ?? "nincs fizetendő-sor"})` : ""}\n`,
+      `${outcome.kind.padEnd(17)} ${outcome.documentNumber}${"bytes" in outcome ? ` (${outcome.bytes} bájt)` : ""}${outcome.kind === "AMOUNT_MISMATCH" ? ` (a sor: ${outcome.expected}, a PDF: ${outcome.found ?? "nincs fizetendő-sor"})` : ""}${ownNumbers.has(outcome.documentNumber) ? " UNAS-sorra" : ""}\n`,
     );
 
   const rows = await (deps.rowsByNumber ?? prismaRowsByNumber)(
@@ -613,6 +650,59 @@ async function prismaUnasLinks(
       byNumber.set(row.invoiceNumber, row.externalUrl);
   return [...byNumber].map(([number, url]) => ({ number, url }));
 }
+
+/**
+ * THE UNAS MIRROR ROWS WITHOUT A PDF AND WITHOUT AN EXTERNAL TWIN (t-20261202-unas-szamla-pdf, card 640675e2): the webshop's
+ * ACRW invoices the Számlázz.hu feed never brought. Their only machine source is the cmfx link the order sync stored, and that
+ * goes with the UNAS and the cmfx; the PDF is saved on the mirror row itself before then. Measured live 2026-12-02 (acrobot
+ * 64687): 531 UNAS rows without a PDF, 488 with a twin that has one, 1 with a twin without one (the feed-row path above
+ * covers it), 42 without a twin (41 with a cmfx link).
+ *
+ * The month is the order's (`SalesOrder.orderedAt`, else the row's creation): the mirror row has no issue date. The amount
+ * the PDF must carry is the order's gross (the mirror row's amounts are NULL by design). The twin test is the NAV check's
+ * key (spaces out, upper case), as in `prismaOwnInvoicesByNumber`.
+ */
+export async function prismaUnasOwnCandidates(
+  month: string,
+): Promise<MailPdfCandidate[]> {
+  const { gte, lt } = monthRange(month);
+  const rows = await prisma.$queryRaw<
+    {
+      id: string;
+      documentNumber: string;
+      issueDate: Date;
+      grossAmount: string;
+    }[]
+  >`
+    SELECT i."id", i."invoiceNumber" AS "documentNumber",
+      coalesce(o."orderedAt", i."createdAt") AS "issueDate", o."totalGross"::text AS "grossAmount"
+    FROM "Invoice" i
+    JOIN "SalesOrder" o ON o."id" = i."salesOrderId"
+    WHERE i."source" = 'UNAS'
+      AND i."direction" = 'OUTBOUND'
+      AND i."pdfStorageKey" IS NULL
+      AND i."invoiceNumber" IS NOT NULL
+      AND coalesce(o."orderedAt", i."createdAt") >= ${gte}
+      AND coalesce(o."orderedAt", i."createdAt") < ${lt}
+      AND NOT EXISTS (
+        SELECT 1 FROM "ExternalBillingDocument" e
+        WHERE upper(regexp_replace(e."documentNumber", '[[:space:]]', '', 'g'))
+          = upper(regexp_replace(i."invoiceNumber", '[[:space:]]', '', 'g'))
+      )
+    ORDER BY 3, 2`;
+  return rows;
+}
+
+/** Conditional on "still no PDF", as the external store: a PDF stored in the meantime is never overwritten. */
+export const prismaUnasInvoicePdfStore = {
+  async setPdf(id: string, pdfStorageKey: string): Promise<boolean> {
+    const { count } = await prisma.invoice.updateMany({
+      where: { id, source: "UNAS", pdfStorageKey: null },
+      data: { pdfStorageKey },
+    });
+    return count > 0;
+  },
+};
 
 export async function readPdfDir(dir: string): Promise<MailPdf[]> {
   const names = (await readdir(dir))
