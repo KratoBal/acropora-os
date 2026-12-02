@@ -40,6 +40,8 @@ const CONTROLLERS = [
   // The carriers' status code observer (cards ef84489d, 17fe0cfd): it calls the carrier, behind orders.manage.
   "src/orders/webshop-orders/parcel-status-codes.controller.ts",
   "src/suppliers/suppliers.controller.ts",
+  // The digital loyalty card request (card e295215d): customers.manage.
+  "src/loyalty-card/loyalty-card.controller.ts",
   /*
     A TERMEK-MODUL VEZERLOI, 2026-09-07-tol.
 
