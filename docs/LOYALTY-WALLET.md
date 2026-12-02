@@ -30,7 +30,7 @@ A kártya levelének és a telefonos kártyának (Apple Wallet, Google Wallet) m
 
 - A kép alternatív szövegében a `{number}` hely a vevőszám; ennek a szövegben maradnia kell. Más `{hely}` nem vehető fel.
 - A lap ma csak ott látszik, ahol a vevői szövegek kapcsolója (`MEDUSA_WEBSHOP_CUSTOMER_TEXTS=true`) be van kapcsolva (a teszt OS-en); máshol a kártya az alapszövegekkel megy ki, és nincs mód átírni. Az éles bekapcsolás a webshop szövegeivel együtt külön döntés.
-- A már kiküldött levelek és a már hozzáadott telefonos kártyák nem változnak; az Apple pass nem frissül (nincs `webServiceURL`), a Google osztály neve a következő mentés-linknél érvényesül.
+- A már kiküldött levelek és a már hozzáadott telefonos kártyák nem változnak; az Apple pass nem frissül (nincs `webServiceURL`). **A Google osztály (a szervezet és a kártya neve, a főkép) a mentés-JWT-ben utazik, és hogy egy MÁR létező osztályt a JWT frissít-e, nem igazoltuk** (barracuda szerint valószínűleg nem): ha nem, egy csere a már kiadott Google kártyáknál csak a Wallet Objects API osztály-frissítésével látszana, a következő mentésekre pedig csak akkor, ha az osztály azonosítója (`GOOGLE_WALLET_CLASS_SUFFIX`) új.
 
 ## A kártya képei (sávkép és főkép)
 
@@ -39,7 +39,7 @@ A Vevői szövegek lap **Törzskártya** csoportjának tetején két kép cseré
 - A feltöltést a szerver ellenőrzi a tartalma alapján (PNG, JPG vagy WebP, legfeljebb 4 MB és 6000 képpont oldalanként; SVG és GIF nem), újrakódolja (a telefonos fotó helyadata nem marad benne), és a hely méretére **vágja, középre** (fedő méretezés), PNG-ként tárolja. Apple: 1125 × 369 (3x), ebből készül az 1x és 2x is; Google: 1032 × 812.
 - Az Apple pass-ba `strip.png`, `strip@2x.png` és `strip@3x.png` kerül; a Google osztályba a `heroImage.sourceUri.uri` a nyilvános `hero.png` címre mutat, a kép lenyomatával a címben (egy csere azonnal látszik).
 - **Amit nem igazoltunk:** a méretek forrása az Apple Wallet Developer Guide (2018-01-16; tárolókártya, 375 × 123 pont) és a Google Wallet arculati útmutatója (főkép: PNG, ajánlott 1032 × 812); a Google referencia a `heroImage`-ről a címtől csak annyit mond, hogy sémával rendelkezzen. **A kép megjelenése valódi telefonon (iPhone, Android) nincs kipróbálva**, és a Google csak a kibocsátói fiók beállítása és a jóváhagyás után ad meg bármit élesben. A `contentDescription` (képleírás) nincs kitöltve: a mező alakját nem igazoltuk.
-- A kép a lapról ugyanazzal a kapcsolóval szerkeszthető, mint a szövegek (`MEDUSA_WEBSHOP_CUSTOMER_TEXTS=true`, a teszt OS-en). Már kiküldött kártyák és már hozzáadott telefonos kártyák nem változnak.
+- A kép a lapról ugyanazzal a kapcsolóval szerkeszthető, mint a szövegek (`MEDUSA_WEBSHOP_CUSTOMER_TEXTS=true`, a teszt OS-en). Már kiküldött kártyák és már hozzáadott telefonos kártyák nem változnak; a Google főképre ugyanaz a nem igazolt pont áll, mint a szövegekre (fent: egy már létező osztályt a mentés-JWT frissíti-e).
 
 ## Környezeti változók
 
