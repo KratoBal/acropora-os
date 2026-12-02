@@ -25,7 +25,7 @@ Hamis, lejárt, kikapcsolt, nem beállított vagy megszűnt vevőhöz tartozó l
 
 ## Környezeti változók
 
-A titkok **fájlból** jönnek (a kulcs nem kerül a környezet szövegébe). A kapcsoló az utolsó lépés.
+A tanúsítványok és a kulcsok **fájlból** jönnek (az útvonalat adod meg, a kulcs nem kerül a környezet szövegébe); a **link-titok** (`LOYALTY_WALLET_LINK_SECRET`) és az Apple kulcs jelszava (`APPLE_WALLET_KEY_PASSPHRASE`) **környezeti érték**, ezeket a telepítés titokkezelője adja át. A kapcsoló az utolsó lépés.
 
 | Változó                              | Mi                                                                   |
 | ------------------------------------ | -------------------------------------------------------------------- |

@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 
 /**
- * A HŰSÉGKÁRTYA WALLET-BEÁLLÍTÁSAI (e295215d, 5. szelet). Mindent környezeti változó ad, a titkok FÁJLBÓL jönnek (a kulcs nem kerül
- * a környezet szövegébe, és a tárolás Balázs dolga). A KAPCSOLÓ ALAPBÓL KI: `LOYALTY_WALLET=on` nélkül a modul nem ad linket, és a
+ * A HŰSÉGKÁRTYA WALLET-BEÁLLÍTÁSAI (e295215d, 5. szelet). Mindent környezeti változó ad; a tanúsítványok és a kulcsok FÁJLBÓL jönnek (az
+ * útvonal a változó, a kulcs nem kerül a környezet szövegébe, és a tárolás Balázs dolga); a link-titok és az Apple kulcs jelszava környezeti ÉRTÉK. A KAPCSOLÓ ALAPBÓL KI: `LOYALTY_WALLET=on` nélkül a modul nem ad linket, és a
  * végpontjai 404-et adnak. Platformonként külön áll: ha az egyik teljes, a másik hiányos, csak az egyik link készül (a hiányos okát
  * a `problems` mondja meg, titok nélkül).
  *
