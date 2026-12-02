@@ -820,3 +820,50 @@ describe("groupCopies: one invoice, one row, with a strict key (barracuda, #3133
     assert.equal(numberKey("--"), null);
   });
 });
+
+/*
+  A SAJÁT TARTOMÁNYRÓL TOVÁBBÍTOTT PÉLDÁNY AZ EREDETIHEZ (t-20261202-javasolt-67-atnezes; az élő A&C UV-Lampen 174074). MI PIROSÍT: ha a
+  továbbítás és az eredeti két sor marad; ha a továbbítás lesz a fősor; ha két különböző szállító azonos számú és összegű számlája egy sor
+  lesz; ha egy továbbítás két lehetséges szállító közül találomra az egyikhez kerül.
+*/
+describe("groupCopies: a forward from a shared domain joins the supplier's original", () => {
+  const row = (id: string, sender: string, receivedAt: string) => ({
+    id,
+    ...doc(
+      "A&C UV-Lampen - A_R Invoice 174074.pdf",
+      null,
+      { invoiceNumber: "174074", gross: "3292", currency: "EUR" },
+      "INVOICE",
+      sender,
+    ),
+    sha256: null,
+    receivedAt: new Date(receivedAt),
+  });
+
+  it("the live pair: one row, the supplier's own mail is the main one (though the forward is newer)", () => {
+    const groups = groupCopies([
+      row("fwd", "info@acropora.hu", "2026-10-02T11:21:13Z"),
+      row("orig", "invoice@uvlamp.de", "2026-08-13T13:01:02Z"),
+    ]);
+    assert.deepEqual([...groups], [["orig", ["fwd"]]]);
+  });
+
+  it("CONTROL: two suppliers with the same number and amount stay two rows", () => {
+    assert.equal(
+      groupCopies([
+        row("a", "invoice@uvlamp.de", "2026-08-13T00:00:00Z"),
+        row("b", "billing@other-supplier.example", "2026-08-14T00:00:00Z"),
+      ]).size,
+      0,
+    );
+  });
+
+  it("CONTROL: a forward that could belong to two suppliers joins neither", () => {
+    const groups = groupCopies([
+      row("a", "invoice@uvlamp.de", "2026-08-13T00:00:00Z"),
+      row("b", "billing@other-supplier.example", "2026-08-14T00:00:00Z"),
+      row("fwd", "info@acropora.hu", "2026-10-02T00:00:00Z"),
+    ]);
+    assert.equal(groups.has("a") || groups.has("b"), false);
+  });
+});

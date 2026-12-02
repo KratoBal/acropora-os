@@ -275,6 +275,9 @@ export function groupCopies(
   const better = (a: Row, b: Row) =>
     Number(grossKey(b) !== null) - Number(grossKey(a) !== null) ||
     Number(copyMark.test(a.fileName)) - Number(copyMark.test(b.fileName)) ||
+    // the supplier's own mail is the row, a forward from a shared domain its copy
+    Number(SHARED_DOMAINS.has(senderDomain(a.sender) ?? "")) -
+      Number(SHARED_DOMAINS.has(senderDomain(b.sender) ?? "")) ||
     (b.receivedAt?.getTime() ?? 0) - (a.receivedAt?.getTime() ?? 0);
   const collapse = (
     groups: Map<string, Row[]>,
@@ -309,21 +312,31 @@ export function groupCopies(
     (row) => !shaCopies.has(row.id) && !isReceiptName(row.fileName),
   );
   const byKey = new Map<string, Row[]>();
-  collapse(
-    by(rest, (row) => {
-      const reading = readingOf(row.textReading);
-      const number = numberKey(reading.invoiceNumber);
-      const gross = grossKey(row);
-      if (!number || gross === null) return null;
-      return [
-        number,
-        gross,
-        senderDomain(row.sender) ?? "",
-        reading.supplierTaxNumber ?? "",
-      ].join("|");
-    }),
-    byKey,
-  );
+  /*
+    A KÖZÖS TARTOMÁNYRÓL TOVÁBBÍTOTT PÉLDÁNY AZ EREDETIHEZ (t-20261202-javasolt-67-atnezes, az élő lista: az A&C UV-Lampen 174074 az
+    info@acropora.hu továbbításaként ÉS az invoice@uvlamp.de eredetijeként két sor volt, azonos számmal és 3 292 EUR-val). A kulcs eddig a
+    feladó tartományát is tartalmazta, így a saját tartományról továbbított példány soha nem találkozott az eredetivel, pedig a közös
+    tartomány (`SHARED_DOMAINS`) nem szállító. Most: a szám, az összeg és az adószám a csoport; azon belül a különböző NEM közös tartományok
+    külön maradnak (két szállító), a közös tartományú sorok pedig a szállító csoportjához kerülnek, ha pontosan egy ilyen van (különben
+    maguk között, mint eddig).
+  */
+  for (const members of by(rest, (row) => {
+    const reading = readingOf(row.textReading);
+    const number = numberKey(reading.invoiceNumber);
+    const gross = grossKey(row);
+    if (!number || gross === null) return null;
+    return [number, gross, reading.supplierTaxNumber ?? ""].join("|");
+  }).values()) {
+    const domainOf = (row: Row) => senderDomain(row.sender) ?? "";
+    const bySupplier = by(members, (row) =>
+      SHARED_DOMAINS.has(domainOf(row)) ? null : domainOf(row),
+    );
+    const shared = members.filter((row) => SHARED_DOMAINS.has(domainOf(row)));
+    const groups = [...bySupplier.values()];
+    if (groups.length === 1) groups[0]!.push(...shared);
+    else if (shared.length) groups.push(shared);
+    collapse(new Map(groups.map((rows, at) => [String(at), rows])), byKey);
+  }
   // a két jel találkozhat: a lenyomat-főlap egy kulcs-csoport másolata is lehet; a másolat-másolat a végső főlaphoz kerül
   const out = new Map<string, string[]>();
   for (const [main, copies] of [...byKey, ...bySha]) {
