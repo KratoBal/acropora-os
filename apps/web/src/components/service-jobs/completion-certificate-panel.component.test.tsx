@@ -160,3 +160,74 @@ describe("CompletionCertificatePanel -- változás jelzése", () => {
     expect(onChanged).toHaveBeenCalledTimes(1);
   });
 });
+
+/*
+  BEHÚZÁS AZ ALÁÍRT LAPRA (task t-20261202-karbantartas-foto-behuzas, acrobot 64709). MI PIROSÍT: ha a ráhúzott PDF nem
+  ugyanazzal a hívással, nem ennek az igazolásnak megy fel; ha nem PDF vagy több fájl feltöltődik; ha a sor húzáskor nem jelöl.
+*/
+describe("CompletionCertificatePanel -- behúzás", () => {
+  const certificate = (id: string, number: string) => ({
+    id,
+    number,
+    issuedAt: "2026-11-18T00:00:00.000Z",
+    issuedByName: null,
+    documents: [],
+  });
+  const rowOf = (number: string) =>
+    screen.getByText(number).closest("div")!.parentElement!;
+  const pdf = () => new File(["x"], "alairt.pdf", { type: "application/pdf" });
+
+  beforeEach(() => {
+    auth.session = session("dev-token");
+    api.uploadSignedDocument.mockReset().mockResolvedValue(undefined);
+    api.list
+      .mockReset()
+      .mockResolvedValue([
+        certificate("cert-1", "TI-2026-001"),
+        certificate("cert-2", "TI-2026-002"),
+      ]);
+  });
+
+  it("a sorra húzott PDF annak az igazolásnak az aláírt lapja, és húzáskor jelöl", async () => {
+    const onChanged = vi.fn();
+    render(
+      <CompletionCertificatePanel serviceJobId="job-1" onChanged={onChanged} />,
+    );
+    await screen.findByText("TI-2026-002");
+    fireEvent.dragOver(rowOf("TI-2026-002"), {
+      dataTransfer: { types: ["Files"] },
+    });
+    expect(screen.getAllByText("Engedd el a feltöltéshez.")).toHaveLength(1);
+    const file = pdf();
+    fireEvent.drop(rowOf("TI-2026-002"), {
+      dataTransfer: { types: ["Files"], files: [file] },
+    });
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    expect(api.uploadSignedDocument).toHaveBeenCalledWith(
+      "dev-token",
+      "cert-2",
+      file,
+    );
+  });
+
+  it("KONTROLL: nem PDF vagy két fájl nem megy fel, és a hiba megmondja", async () => {
+    render(<CompletionCertificatePanel serviceJobId="job-1" />);
+    await screen.findByText("TI-2026-001");
+    fireEvent.drop(rowOf("TI-2026-001"), {
+      dataTransfer: {
+        types: ["Files"],
+        files: [new File(["j"], "kep.jpg", { type: "image/jpeg" })],
+      },
+    });
+    expect(
+      await screen.findByText("Csak PDF tölthető fel ide: kep.jpg."),
+    ).toBeTruthy();
+    fireEvent.drop(rowOf("TI-2026-001"), {
+      dataTransfer: { types: ["Files"], files: [pdf(), pdf()] },
+    });
+    expect(
+      await screen.findByText("Ide egyszerre egy fájlt húzz."),
+    ).toBeTruthy();
+    expect(api.uploadSignedDocument).not.toHaveBeenCalled();
+  });
+});

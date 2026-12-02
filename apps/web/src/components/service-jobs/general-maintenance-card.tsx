@@ -19,6 +19,11 @@ import {
 } from "@/components/pilot/pilot-ui";
 import { assetsApi } from "@/lib/api/assets";
 import { serviceJobsApi } from "@/lib/api/service-jobs";
+import {
+  DROP_ZONE_ACTIVE,
+  singleDroppedFile,
+  useFileDrop,
+} from "@/components/service/use-file-drop";
 
 const FIELD: Record<MaintenanceStep, keyof MaintenanceStepTimes> = {
   REMOVED: "removedAt",
@@ -55,6 +60,20 @@ export function GeneralMaintenanceCard({
   const [error, setError] = useState<string | null>(null);
   const [assetId, setAssetId] = useState(assets[0]?.assetId ?? "");
   const fileInput = useRef<HTMLInputElement>(null);
+  // the external worksheet takes a drop too (task t-20261202-karbantartas-foto-behuzas): one file, the picker's types
+  const worksheetDrop = useFileDrop(
+    (files) => {
+      if (busy !== null) return;
+      const picked = singleDroppedFile(
+        files,
+        ["pdf", "jpeg", "png"],
+        "PDF, JPEG vagy PNG",
+      );
+      if ("error" in picked) setError(picked.error);
+      else void upload(picked.file);
+    },
+    editable && assets.length > 0,
+  );
   if (!steps) return null;
 
   const nextStep = MAINTENANCE_STEPS.find((step) => !steps[FIELD[step]]);
@@ -162,7 +181,12 @@ export function GeneralMaintenanceCard({
           })}
         </ol>
 
-        <div className="space-y-2 border-t border-pilot-grey-100 pt-4">
+        <div
+          className={`-mx-2 space-y-2 rounded-lg border-t border-pilot-grey-100 px-2 pt-4 pb-2 transition-colors ${
+            worksheetDrop.dragging ? DROP_ZONE_ACTIVE : ""
+          }`}
+          {...worksheetDrop.handlers}
+        >
           <p className="text-sm font-medium text-pilot-grey-900">
             Szerviz munkalap
           </p>
@@ -170,6 +194,11 @@ export function GeneralMaintenanceCard({
             A szervizben keletkezett külső munkalap az eszköz irata, ehhez a
             laphoz kötve. Az eszköz adatlapján a partner nem látja, az aláírásra
             küldött dokumentumcsomagba bekerül.
+            {editable && assets.length > 0
+              ? worksheetDrop.dragging
+                ? " Engedd el a feltöltéshez."
+                : " Ide is húzhatod a fájlt."
+              : null}
           </p>
           {worksheets.length === 0 ? (
             <p className="text-sm text-pilot-grey-500">
