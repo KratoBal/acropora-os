@@ -16,7 +16,12 @@ import { PosLoyaltyUnasRepository } from "./pos-loyalty-unas.repository.js";
 const gate = integrationDatabaseGate(process.env);
 const PREFIX = "POS-UNAS-IT-";
 
+async function removeProducts() {
+  await prisma.product.deleteMany({ where: { name: { startsWith: PREFIX } } });
+}
+
 async function removeLeftovers() {
+  await removeProducts();
   await prisma.posLoyaltyUnasAccrual.deleteMany({
     where: { salesOrder: { orderNumber: { startsWith: PREFIX } } },
   });
@@ -147,6 +152,65 @@ describe("the UNAS points row", { skip: gate.mode === "skip" }, () => {
       b[1] < Math.max(a1[2], a2[2]),
       "another address must not wait for this one",
     );
+  });
+
+  it("names the variants on sale now: its own running sale, or a running sale in the product's UNAS mirror", async () => {
+    const now = new Date("2026-12-02T12:00:00.000Z");
+    const hour = 3_600_000;
+    const make = async (
+      key: string,
+      own: { from: number; to: number } | null,
+      mirror: { from: number | null; to: number | null } | null,
+    ) => {
+      const product = await prisma.product.create({
+        data: { name: `${PREFIX}${key}` },
+      });
+      const variant = await prisma.productVariant.create({
+        data: {
+          productId: product.id,
+          sku: `${PREFIX}${key}`,
+          ...(own
+            ? {
+                sellingGrossPrice: "10000",
+                sellingPriceCurrency: "HUF",
+                sellingSaleGrossPrice: "8000",
+                sellingSaleStartsAt: new Date(now.getTime() + own.from * hour),
+                sellingSaleEndsAt: new Date(now.getTime() + own.to * hour),
+              }
+            : {}),
+        },
+      });
+      if (mirror)
+        await prisma.unasProductSnapshot.create({
+          data: {
+            productId: product.id,
+            rawPayload: {},
+            grossPrice: "10000",
+            currency: "HUF",
+            saleGrossPrice: "8000",
+            saleStartsAt:
+              mirror.from === null
+                ? null
+                : new Date(now.getTime() + mirror.from * hour),
+            saleEndsAt:
+              mirror.to === null
+                ? null
+                : new Date(now.getTime() + mirror.to * hour),
+          },
+        });
+      return variant.id;
+    };
+    const ownRunning = await make("own-running", { from: -1, to: 1 }, null);
+    const mirrorOpen = await make("mirror-open", null, { from: -1, to: null });
+    const ownOver = await make("own-over", { from: -3, to: -1 }, null);
+    const mirrorLater = await make("mirror-later", null, { from: 1, to: 2 });
+    const plain = await make("plain", null, null);
+    const onSale = await repository.variantsOnSale(
+      [ownRunning, mirrorOpen, ownOver, mirrorLater, plain, ownRunning],
+      now,
+    );
+    assert.deepEqual([...onSale].sort(), [ownRunning, mirrorOpen].sort());
+    assert.deepEqual([...(await repository.variantsOnSale([], now))], []);
   });
 
   it("reads the customer's address, trimmed", async () => {

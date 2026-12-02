@@ -7,6 +7,7 @@ import { PERMISSIONS } from "@acropora/types";
 import { REQUIRED_PERMISSIONS_KEY } from "../auth/decorators/require-permissions.decorator.js";
 import { PosController } from "./pos.controller.js";
 import type { PosInternalUseService } from "./pos-internal-use.service.js";
+import type { PosLoyaltyUnasService } from "./pos-loyalty-unas.service.js";
 import type { PosLoyaltyService } from "./pos-loyalty.service.js";
 import type { PosProductSearchService } from "./pos-product-search.service.js";
 import type { PosSaleService } from "./pos-sale.service.js";
@@ -76,6 +77,7 @@ describe("PosController customer lookup (e295215d, 3rd slice)", () => {
       {} as PosSaleService,
       {} as PosInternalUseService,
       { lookup: async () => found } as unknown as PosLoyaltyService,
+      {} as unknown as PosLoyaltyUnasService,
     );
 
   it("answers the customer the number names, and 404 for an unknown number", async () => {
@@ -115,6 +117,7 @@ describe("PosController delegation", () => {
       } as unknown as PosSaleService,
       {} as PosInternalUseService,
       {} as PosLoyaltyService,
+      {} as unknown as PosLoyaltyUnasService,
     );
 
     await controller.createSale({ paymentMethod: "CASH", lines: [] }, {
@@ -136,6 +139,7 @@ describe("PosController delegation", () => {
       {} as PosSaleService,
       {} as PosInternalUseService,
       {} as PosLoyaltyService,
+      {} as unknown as PosLoyaltyUnasService,
     );
 
     await controller.searchProducts({ q: "reef" });
@@ -155,9 +159,24 @@ describe("PosController delegation", () => {
         },
       } as unknown as PosInternalUseService,
       {} as PosLoyaltyService,
+      {} as unknown as PosLoyaltyUnasService,
     );
     const input = { note: "x", lines: [{ variantId: "v", quantity: 1 }] };
     await controller.createInternalUse(input, { id: "user-7" } as never);
     assert.deepEqual(captured, [input, "user-7"]);
+  });
+});
+
+describe("PosController: the UNAS points issues (c6607f50)", () => {
+  it("hands the service's list on, behind orders.manage", async () => {
+    const issues = [{ salesOrderId: "s1", state: "DIVERGED" }];
+    const controller = new PosController(
+      {} as PosProductSearchService,
+      {} as PosSaleService,
+      {} as PosInternalUseService,
+      {} as PosLoyaltyService,
+      { issues: async () => issues } as unknown as PosLoyaltyUnasService,
+    );
+    assert.equal(await controller.loyaltyUnasIssues(), issues);
   });
 });

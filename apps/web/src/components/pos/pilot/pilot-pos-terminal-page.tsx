@@ -182,6 +182,11 @@ export function loyaltySentence(loyalty: PosSaleLoyalty): string {
     return `Hűségpont jóváírva: ${loyalty.points} pont.`;
   if (loyalty.state === "PENDING")
     return "A hűségpont jóváírása később megy át (a webshop most nem érhető el); az eladás kész.";
+  // a UNAS-egyenleg útja (c6607f50)
+  if (loyalty.state === "DRY_RUN")
+    return `Próbafuttatás: ${loyalty.points} pont járna a webshop-egyenlegre, írás nem történt.`;
+  if (loyalty.state === "DIVERGED")
+    return "A hűségpont jóváírása kézi ellenőrzésre vár: a webshop-egyenleg közben megváltozott. Az eladás kész.";
   switch (loyalty.reason) {
     case "NO_EMAIL":
       return `Hűségpont nem írható jóvá: a vevőnek nincs e-mail-címe (${loyalty.points} pont járna). Add meg az e-mail-címét a vevő adatlapján.`;
@@ -193,6 +198,12 @@ export function loyaltySentence(loyalty: PosSaleLoyalty): string {
       return "Hűségpont nem írható jóvá: a vevő webshop-fiókja ütközik egy másik vevőével.";
     case "NO_MEDUSA_CUSTOMER":
       return "Hűségpont nem írható jóvá: a webshop nem ismeri a vevőt.";
+    case "NO_UNAS_ACCOUNT":
+      return `Hűségpont nem írható jóvá: ezzel az e-mail-címmel nincs webshop-fiók (${loyalty.points} pont járna).`;
+    case "UNAS_AMBIGUOUS":
+      return "Hűségpont nem írható jóvá: két webshop-fiók is ezzel az e-mail-címmel áll.";
+    case "BALANCE_UNKNOWN":
+      return "Hűségpont nem írható jóvá: a webshop nem adta meg a pontegyenleget.";
     default:
       return "Hűségpont nem írható jóvá: a többszöri próba sem sikerült.";
   }

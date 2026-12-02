@@ -118,6 +118,8 @@ function build(options: {
   existing?: (osCustomerId: string) => Promise<string | null>;
   /** `LOYALTY_CARD` off (the live default until the release); the specs run with it on. */
   off?: boolean;
+  /** The UNAS balance path (c6607f50): `config.enabled` and the balance it answers. */
+  unas?: ConstructorParameters<typeof PosLoyaltyService>[4];
 }) {
   const memory = memoryRows();
   const calls: ShopCall[] = [];
@@ -149,9 +151,13 @@ function build(options: {
       options.link ??
       (async () => ({ medusaCustomerId: "cus_1", source: "linked" })),
   };
-  const service = new PosLoyaltyService(memory.repo, shop, linker, {
-    LOYALTY_CARD: options.off ? "off" : "on",
-  });
+  const service = new PosLoyaltyService(
+    memory.repo,
+    shop,
+    linker,
+    { LOYALTY_CARD: options.off ? "off" : "on" },
+    options.unas ?? null,
+  );
   return { service, calls, ...memory };
 }
 
@@ -606,5 +612,85 @@ describe("LOYALTY_CARD off (the live default until the release, acrobot 65143)",
         on,
         String(value),
       );
+  });
+});
+
+describe("PosLoyaltyService.lookup on the UNAS balance (c6607f50)", () => {
+  const customer = {
+    id: "os-cus-1",
+    customerNumber: "VEVO-0001",
+    displayName: "Teszt Vevő",
+    email: "teszt@example.com",
+  };
+
+  it("answers the UNAS balance for the customer's address, offers no redemption, and never asks the webshop ledger", async () => {
+    const asked: Array<string | null> = [];
+    const { service, customers, calls } = build({
+      unas: {
+        config: {
+          enabled: true,
+          writeRequested: false,
+          write: false,
+          approval: null,
+          percent: 3,
+        },
+        balanceFor: async (email: string | null) => {
+          asked.push(email);
+          return 1234;
+        },
+      },
+      balance: async () => {
+        throw new Error("the webshop ledger must not be asked");
+      },
+    });
+    customers.set(customer.id, customer);
+    const found = await service.lookup("VEVO-0001");
+    assert.equal(found?.loyaltyBalance, 1234);
+    assert.equal(found?.redemption, null);
+    assert.deepEqual(asked, ["teszt@example.com"]);
+    assert.deepEqual(calls, []);
+  });
+
+  it("switched off, the webshop ledger answers as before", async () => {
+    const { service, customers, links } = build({
+      unas: {
+        config: {
+          enabled: false,
+          writeRequested: false,
+          write: false,
+          approval: null,
+          percent: 3,
+        },
+        balanceFor: async () => {
+          throw new Error("must not be asked");
+        },
+      },
+      balance: async () => 77,
+    });
+    customers.set(customer.id, customer);
+    links.set(customer.id, "cus_1");
+    assert.equal((await service.lookup("VEVO-0001"))?.loyaltyBalance, 77);
+  });
+});
+
+describe("PosLoyaltyScheduler.tick: the UNAS rows (c6607f50)", () => {
+  it("retries the UNAS rows in the same round, and their failure does not take the round", async () => {
+    let unasCalls = 0;
+    const scheduler = new PosLoyaltyScheduler(
+      { retryPending: async () => 1 } as unknown as PosLoyaltyService,
+      {
+        retryUnfinished: async () => 0,
+      } as unknown as PosLoyaltyRedemptionService,
+      {
+        retryPending: async () => {
+          unasCalls += 1;
+          if (unasCalls === 1) throw new Error("unas down");
+          return 1;
+        },
+      },
+    );
+    assert.equal(await scheduler.tick(), 1);
+    assert.equal(await scheduler.tick(), 1);
+    assert.equal(unasCalls, 2);
   });
 });

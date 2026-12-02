@@ -27,6 +27,7 @@ import {
   loyaltyCardOn,
 } from "../loyalty-card/loyalty-card.switch.js";
 import { PosLoyaltyRepository } from "./pos-loyalty.repository.js";
+import { PosLoyaltyUnasService } from "./pos-loyalty-unas.service.js";
 import {
   posAccrualPoints,
   posAccrualReason,
@@ -105,6 +106,13 @@ export class PosLoyaltyService {
     @Optional()
     @Inject(LOYALTY_CARD_ENV)
     private readonly environment: NodeJS.ProcessEnv = process.env,
+    // by token (a `Pick | null` type leaves Nest only `Object`, and `@Optional()` would inject nothing, silently)
+    @Optional()
+    @Inject(PosLoyaltyUnasService)
+    private readonly unas: Pick<
+      PosLoyaltyUnasService,
+      "config" | "balanceFor"
+    > | null = null,
   ) {}
 
   /**
@@ -305,6 +313,19 @@ export class PosLoyaltyService {
     // szabály nem egy negyedik, korlátlan webshop-hívás a pénztáron; ha csak a szabály késik, az egyenleg akkor is látszik
     const deadline = Date.now() + POS_LOYALTY_LOOKUP_TIMEOUT_MS;
     const left = () => Math.max(0, deadline - Date.now());
+    // A UNAS-EGYENLEG (c6607f50, `POS_LOYALTY_UNAS`): a közös egyenleg a UNAS-é, és bolti beváltás ezen az úton nincs (könyvelői kapu)
+    if (this.unas?.config.enabled)
+      return {
+        id: customer.id,
+        customerNumber: customer.customerNumber,
+        name: customer.displayName,
+        email: customer.email,
+        loyaltyBalance: await withinLimit(
+          this.unas.balanceFor(customer.email),
+          left(),
+        ),
+        redemption: null,
+      };
     const loyaltyBalance = await withinLimit(
       this.balanceOf(customer.id),
       left(),

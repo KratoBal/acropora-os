@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  Inject,
   Injectable,
   Logger,
   NotFoundException,
@@ -22,6 +23,10 @@ import {
   PosLoyaltyService,
 } from "./pos-loyalty.service.js";
 import type { PosPaymentSummaryQueryDto } from "./dto/pos-payment-summary-query.dto.js";
+import {
+  PosLoyaltyUnasService,
+  type PosLoyaltyUnasView,
+} from "./pos-loyalty-unas.service.js";
 import { budapestDay, daysBetween } from "./pos-payment-summary.js";
 import type { PosSaleListQueryDto } from "./dto/pos-sale-list-query.dto.js";
 import {
@@ -61,7 +66,28 @@ export class PosSaleService {
     private readonly sales: PosSaleRepository,
     @Optional() private readonly loyalty?: PosLoyaltyService,
     @Optional() private readonly redemption?: PosLoyaltyRedemptionService,
+    // the store points on the UNAS balance (c6607f50); by token, like the others would need to be if their type were narrowed
+    @Optional()
+    @Inject(PosLoyaltyUnasService)
+    private readonly unas?: Pick<
+      PosLoyaltyUnasService,
+      "config" | "accrueForSaleLines"
+    >,
   ) {}
+
+  /** The UNAS row as the till reads it: DONE is ACCRUED; SKIPPED, DIVERGED and DRY_RUN carry their reason. */
+  private static unasLoyalty(
+    row: PosLoyaltyUnasView,
+  ): NonNullable<PosSaleResult["loyalty"]> {
+    return {
+      state: row.state === "DONE" ? "ACCRUED" : row.state,
+      points: row.points,
+      reason:
+        row.state === "DONE" || row.state === "PENDING"
+          ? null
+          : (row.reason as NonNullable<PosSaleResult["loyalty"]>["reason"]),
+    };
+  }
 
   /** A vevőhöz rögzített eladás pontja; egy váratlan hiba naplóba megy, az eladás attól kész. */
   private async accrueLoyalty(
@@ -69,17 +95,32 @@ export class PosSaleService {
     customerId: string | null | undefined,
     redeemedHuf = 0,
   ): Promise<PosSaleResult["loyalty"]> {
-    if (!customerId || !this.loyalty) return undefined;
+    if (!customerId) return undefined;
+    const unas = this.unas?.config.enabled ? this.unas : null;
+    if (!unas && !this.loyalty) return undefined;
     try {
-      const attempt = this.loyalty.accrueForSale({
-        id: detail.id,
-        orderNumber: detail.orderNumber,
-        customerId,
-        // a pontra fizetett rész nem gyűjt: az alap a ténylegesen fizetett összeg
-        totalGross: new Prisma.Decimal(detail.totalGross)
-          .minus(redeemedHuf)
-          .toString(),
-      });
+      const attempt = unas
+        ? unas
+            .accrueForSaleLines({
+              id: detail.id,
+              orderNumber: detail.orderNumber,
+              customerId,
+              lines: detail.lines.map((line) => ({
+                variantId: line.variantId,
+                lineGross: line.lineGross,
+              })),
+              orderDiscountPercent: detail.discountPercent,
+            })
+            .then((row) => (row ? PosSaleService.unasLoyalty(row) : undefined))
+        : this.loyalty!.accrueForSale({
+            id: detail.id,
+            orderNumber: detail.orderNumber,
+            customerId,
+            // a pontra fizetett rész nem gyűjt: az alap a ténylegesen fizetett összeg
+            totalGross: new Prisma.Decimal(detail.totalGross)
+              .minus(redeemedHuf)
+              .toString(),
+          });
       // a versenyben vesztes kísérlet hibája sem lehet kezeletlen
       attempt.catch(() => undefined);
       let timer: NodeJS.Timeout | undefined;
@@ -115,6 +156,10 @@ export class PosSaleService {
       throw new BadRequestException("Pontbeváltáshoz vevő kell.");
     if (!this.redemption)
       throw new BadRequestException("A bolti pontbeváltás nem érhető el.");
+    if (this.unas?.config.enabled)
+      throw new BadRequestException(
+        "A bolti pontbeváltás a UNAS-egyenlegnél nem érhető el: a beváltás számlasora könyvelői jóváhagyásra vár.",
+      );
     return this.redemption.reserve({
       customerId: input.customerId,
       key: input.loyaltyRedeem.key,
