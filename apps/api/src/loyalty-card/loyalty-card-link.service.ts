@@ -23,6 +23,7 @@ import {
 } from "../integrations/medusa/medusa-admin.client.js";
 import { MedusaConnectionError } from "../integrations/medusa/medusa-connection.types.js";
 import { MedusaCredentialProvider } from "../integrations/medusa/medusa-credential.provider.js";
+import { LoyaltyCardTextsService } from "../loyalty-card-texts/loyalty-card-texts.service.js";
 import { LoyaltyWalletLinks } from "../loyalty-wallet/loyalty-wallet.service.js";
 import {
   LOYALTY_CARD_OFF_MESSAGE,
@@ -98,6 +99,13 @@ export class LoyaltyCardLinkService {
       LoyaltyWalletLinks,
       "forCustomer"
     > | null = null,
+    // the card's wording (e295215d, acrobot 65168): by token, for the same reason as the wallet
+    @Optional()
+    @Inject(LoyaltyCardTextsService)
+    private readonly cardTexts: Pick<
+      LoyaltyCardTextsService,
+      "resolved"
+    > | null = null,
   ) {}
 
   /**
@@ -140,6 +148,7 @@ export class LoyaltyCardLinkService {
           qrPng,
           from: loyaltyCardMailFrom(this.environment),
           wallet: await this.walletLinks(customer.id),
+          ...(this.cardTexts ? { texts: await this.cardTexts.resolved() } : {}),
         }),
       );
     } catch (error) {

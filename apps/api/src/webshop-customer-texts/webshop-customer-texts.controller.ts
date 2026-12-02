@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Put } from "@nestjs/common";
-import { PERMISSIONS } from "@acropora/types";
+import { PERMISSIONS, type AuthenticatedUser } from "@acropora/types";
 
+import { CurrentUser } from "../auth/decorators/current-user.decorator.js";
 import { RequirePermissions } from "../auth/decorators/require-permissions.decorator.js";
 import { WebshopCustomerTextsService } from "./webshop-customer-texts.service.js";
 
@@ -20,7 +21,7 @@ export class WebshopCustomerTextsController {
 
   @Put()
   @RequirePermissions(PERMISSIONS.SETTINGS_MANAGE)
-  save(@Body() body: unknown) {
-    return this.texts.save(body);
+  save(@Body() body: unknown, @CurrentUser() user: AuthenticatedUser) {
+    return this.texts.save(body, user.id);
   }
 }

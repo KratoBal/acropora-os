@@ -13283,6 +13283,18 @@ model DueInvoicesMailSetting {
   updatedAt          DateTime  @updatedAt
 }
 
+/// A TÖRZSKÁRTYA SZÖVEGEINEK FELÜLÍRÁSA (kártya e295215d; acrobot 65168): a kártya levelének és a telefonos kártyának (Apple Wallet,
+/// Google Wallet) a vevőnek látszó szövegei a Webshop beállítások Vevői szövegek lapján szerkeszthetők. Egy sor egy felülírás:
+/// `key` a szöveg azonosítója (`packages/types` `LOYALTY_CARD_TEXT_CATALOG`), `hu` a szöveg. Ahol nincs sor, a kódban álló mai szöveg
+/// érvényes, betűre. Csak magyar. `updatedById` csak a napló: a felhasználó törlése ne érintse a szöveget.
+model LoyaltyCardText {
+  key         String   @id
+  hu          String
+  updatedById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
 model PartnerOrderDocument {
   id           String                   @id @default(cuid())
   orderId      String

@@ -4,6 +4,11 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import PizZip from "pizzip";
 
+import {
+  LOYALTY_CARD_TEXT_DEFAULTS,
+  type LoyaltyCardTexts,
+} from "@acropora/types";
+
 import type { AppleWalletConfig } from "./loyalty-wallet.config.js";
 import { signDetached } from "./cms-sign.js";
 
@@ -87,15 +92,16 @@ export async function passLogoPng(): Promise<Buffer> {
 export function passJson(
   config: AppleWalletConfig,
   customer: PassCustomer,
+  texts: LoyaltyCardTexts = LOYALTY_CARD_TEXT_DEFAULTS,
 ): string {
   return JSON.stringify({
     formatVersion: 1,
     passTypeIdentifier: config.passTypeId,
     teamIdentifier: config.teamId,
     serialNumber: customer.customerNumber,
-    organizationName: "Acropora",
-    description: "Acropora törzskártya",
-    logoText: "Acropora",
+    organizationName: texts["loyaltyCard.pass.organization"],
+    description: texts["loyaltyCard.pass.name"],
+    logoText: texts["loyaltyCard.pass.logoText"],
     // az Acropora logó színei: sötét szöveg, a kék felirat; a szín nem az én döntésem, ha más kell, ez az egy hely
     backgroundColor: "rgb(255, 255, 255)",
     foregroundColor: "rgb(4, 6, 6)",
@@ -104,19 +110,22 @@ export function passJson(
       primaryFields: [
         {
           key: "customerNumber",
-          label: "Vevőszám",
+          label: texts["loyaltyCard.pass.numberLabel"],
           value: customer.customerNumber,
         },
       ],
       secondaryFields: [
-        { key: "name", label: "Név", value: customer.displayName },
+        {
+          key: "name",
+          label: texts["loyaltyCard.pass.nameLabel"],
+          value: customer.displayName,
+        },
       ],
       backFields: [
         {
           key: "about",
-          label: "Az Acropora digitális törzskártyád",
-          value:
-            "A pénztárnál mutasd meg a vonalkódot, a vevőszámodat pedig a webshopban is megadhatod. A pontjaidat a bolt és a webshop közösen gyűjti.",
+          label: texts["loyaltyCard.pass.backTitle"],
+          value: texts["loyaltyCard.pass.backText"],
         },
       ],
     },
@@ -136,11 +145,12 @@ export async function buildPkpass(
   config: AppleWalletConfig,
   customer: PassCustomer,
   signedAt: Date = new Date(),
+  texts: LoyaltyCardTexts = LOYALTY_CARD_TEXT_DEFAULTS,
 ): Promise<Buffer> {
   if (!isLatin1(customer.customerNumber))
     throw new Error("A vevőszám nem latin-1: a vonalkód nem kódolható.");
   const files = new Map<string, Buffer>([
-    ["pass.json", Buffer.from(passJson(config, customer), "utf8")],
+    ["pass.json", Buffer.from(passJson(config, customer, texts), "utf8")],
   ]);
   for (const [name, content] of await passImages()) files.set(name, content);
 

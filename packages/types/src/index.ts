@@ -2616,6 +2616,16 @@ export type {
   WebshopPriceRuleValues,
 } from "./webshop-price-rules.js";
 export {
+  isLoyaltyCardTextKey,
+  LOYALTY_CARD_TEXT_CATALOG,
+  LOYALTY_CARD_TEXT_DEFAULTS,
+  LOYALTY_CARD_TEXT_GROUP,
+} from "./loyalty-card-texts.js";
+export type {
+  LoyaltyCardTextKey,
+  LoyaltyCardTexts,
+} from "./loyalty-card-texts.js";
+export {
   customerTextProblem,
   customerTextSlots,
   parseWebshopCustomerTextInput,
