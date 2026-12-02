@@ -26,7 +26,8 @@ export type NotInvoiceReason =
   | "OTHER_DOCUMENT"
   | "REMINDER"
   | "UNREADABLE"
-  | "TEST_REDIRECT";
+  | "TEST_REDIRECT"
+  | "ZERO_TOTAL";
 
 export type SuggestionClass =
   { kind: "INVOICE" } | { kind: "NOT_INVOICE"; reason: NotInvoiceReason };
@@ -128,6 +129,12 @@ function byName(document: ClassifiableDocument): NotInvoiceReason | null {
   return null;
 }
 
+/** A tárolt olvasat végösszege pontosan nulla (a `labelledTotal` nulla ága adja, ha egyetlen végösszeg-sor sem nem nulla). */
+function zeroTotal(document: ClassifiableDocument): boolean {
+  const { gross } = readingOf(document.textReading);
+  return gross !== null && gross.trim() !== "" && Number(gross) === 0;
+}
+
 /**
  * A TESZT SZERVER TERÍTETT LEVELE (t-20261202-teritett-teszt-level, acrobot 64767, 64775): a teszt szerver minden kimenő levelét a
  * próbacímre teríti (`redirecting-mail.sender.ts`, `TICKET_MAIL_REDIRECT_TO`), és a tárgy elé `[eredeti: <címzettek>]` kerül. A próbacím
@@ -159,6 +166,8 @@ export function classifySuggestion(
 ): SuggestionClass {
   const reason = byName(document);
   if (reason) return { kind: "NOT_INVOICE", reason };
+  // a nulla végösszegű számla (Google Payments ingyenes kvóta): valódi számla, de nincs mit párosítani, és Balázs elé sem kell
+  if (zeroTotal(document)) return { kind: "NOT_INVOICE", reason: "ZERO_TOTAL" };
   if (forwardedAsInvoice(document)) return { kind: "INVOICE" };
   const { invoiceNumber, gross } = readingOf(document.textReading);
   if (!invoiceNumber || (!gross && !supplierKnown(document)))

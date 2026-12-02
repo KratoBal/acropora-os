@@ -373,6 +373,40 @@ describe("classifySuggestion: the test server's redirected mail", () => {
   });
 });
 
+/*
+  A NULLA ÖSSZEGŰ SZÁMLA (t-20261202-nulla-osszegu-szamla): a Google Payments ingyenes kvótájának havi számlája. MI PIROSÍT: ha a nulla
+  végösszegű számla a listán marad; ha egy nem nulla, vagy egy összeg nélküli számla is kupacba megy.
+*/
+describe("classifySuggestion: a zero total", () => {
+  const google = (gross: string | null) =>
+    classifySuggestion(
+      doc(
+        "5770057062.pdf",
+        null,
+        { invoiceNumber: "5770057062", gross, currency: "USD" },
+        "INVOICE",
+        "payments-noreply@google.com",
+      ),
+    );
+  it("a zero-total invoice goes to the pile with its own reason", () => {
+    assert.deepEqual(google("0"), {
+      kind: "NOT_INVOICE",
+      reason: "ZERO_TOTAL",
+    });
+    assert.deepEqual(google("0.00"), {
+      kind: "NOT_INVOICE",
+      reason: "ZERO_TOTAL",
+    });
+  });
+  it("CONTROL: a small non-zero amount stays; no amount is not zero", () => {
+    assert.deepEqual(google("0.01"), { kind: "INVOICE" });
+    assert.notDeepEqual(google(null), {
+      kind: "NOT_INVOICE",
+      reason: "ZERO_TOTAL",
+    });
+  });
+});
+
 describe("receiptOwners: the receipt goes to its invoice", () => {
   const rows = [
     {
