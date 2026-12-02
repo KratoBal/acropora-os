@@ -20,6 +20,10 @@ import type {
   MailSender,
   OutgoingMail,
 } from "../notifications/mail/mail.port.js";
+import {
+  LOYALTY_CARD_TEXT_DEFAULTS,
+  type LoyaltyCardTexts,
+} from "@acropora/types";
 import { LoyaltyCardLinkService } from "./loyalty-card-link.service.js";
 import type {
   LoyaltyCardCustomer,
@@ -387,6 +391,46 @@ describe("LoyaltyCardLinkService.request", () => {
     assert.equal(failing.sent.length, 1);
     assert.doesNotMatch(failing.sent[0]?.html ?? "", /Wallet/);
     assert.equal(typeof result.sentAt, "string");
+  });
+
+  it("the card mail carries the card's wording: the staff's texts, and the texts of today when there is no store", async () => {
+    const { client } = fakeClient([guest("cus_a")]);
+    const send = async (
+      cardTexts: { resolved: () => Promise<LoyaltyCardTexts> } | null,
+    ) => {
+      const { repository } = fakeRepository();
+      const mail = fakeMail();
+      await new LoyaltyCardLinkService(
+        repository,
+        credentials,
+        mail.sender,
+        () => client,
+        ON,
+        null,
+        cardTexts,
+      ).request("c1", "u1");
+      return mail.sent[0]!;
+    };
+    const build = (texts: Record<string, string> | null) =>
+      texts
+        ? {
+            resolved: async () => ({
+              ...LOYALTY_CARD_TEXT_DEFAULTS,
+              ...texts,
+            }),
+          }
+        : null;
+    const own = await send(
+      build({
+        "loyaltyCard.mail.subject": "TARGY-X",
+        "loyaltyCard.mail.greeting": "UDV-X",
+      }),
+    );
+    assert.equal(own.subject, "TARGY-X");
+    assert.match(own.html ?? "", /<p>UDV-X<\/p>/);
+    const today = await send(null);
+    assert.equal(today.subject, "Az Acropora digitális törzskártyád");
+    assert.match(today.html ?? "", /<p>Szia!<\/p>/);
   });
 
   it("sends from the card's own address when it is set", async () => {

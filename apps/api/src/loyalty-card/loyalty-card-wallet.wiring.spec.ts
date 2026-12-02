@@ -32,4 +32,30 @@ describe("the card mail gets the Wallet links", () => {
       /@Optional\(\)\s*@Inject\(LoyaltyWalletLinks\)\s*private readonly wallet\b/,
     );
   });
+
+  // the card's wording (e295215d, acrobot 65168): the same two silent failure modes, for the texts
+  it("the card's texts reach the mail, the passes and the Customer texts page: modules import it, services ask by token", () => {
+    for (const path of [
+      "src/loyalty-card/loyalty-card.module.ts",
+      "src/loyalty-wallet/loyalty-wallet.module.ts",
+      "src/webshop-customer-texts/webshop-customer-texts.module.ts",
+    ])
+      assert.match(
+        code(path),
+        /imports:\s*\[[^\]]*\bLoyaltyCardTextsModule\b[^\]]*\]/,
+        path,
+      );
+    assert.match(
+      code("src/loyalty-card-texts/loyalty-card-texts.module.ts"),
+      /exports:\s*\[[^\]]*\bLoyaltyCardTextsService\b[^\]]*\]/,
+    );
+    assert.match(
+      code("src/loyalty-card/loyalty-card-link.service.ts"),
+      /@Optional\(\)\s*@Inject\(LoyaltyCardTextsService\)\s*private readonly cardTexts\b/,
+    );
+    assert.match(
+      code("src/webshop-customer-texts/webshop-customer-texts.service.ts"),
+      /@Inject\(LoyaltyCardTextsService\)\s*private readonly cardTexts\b/,
+    );
+  });
 });

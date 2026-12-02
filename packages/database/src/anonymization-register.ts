@@ -1960,6 +1960,12 @@ export const ANONYMIZATION_REGISTER: Readonly<
     lastSentDay: "business",
     updatedById: "identifier",
   },
+  // the loyalty card's own wording (card e295215d): company text written by the staff, no personal data
+  LoyaltyCardText: {
+    key: "identifier",
+    hu: "business",
+    updatedById: "identifier",
+  },
   PartnerOrderDocument: {
     fileName: "freeText",
     contentType: "business",

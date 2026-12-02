@@ -47,10 +47,12 @@ const current = (
   locale: WebshopCustomerTextLocale,
 ) => text.overrides[locale] ?? text.defaults[locale];
 
+/** The languages a text has: both for the shop's, Hungarian only for the loyalty card's (the OS keeps those). */
+const localesOf = (text: WebshopCustomerText) =>
+  text.locales ?? WEBSHOP_CUSTOMER_TEXT_LOCALES;
+
 const edited = (text: WebshopCustomerText) =>
-  WEBSHOP_CUSTOMER_TEXT_LOCALES.some(
-    (locale) => text.overrides[locale] !== null,
-  );
+  localesOf(text).some((locale) => text.overrides[locale] !== null);
 
 const message = (cause: unknown, fallback: string) =>
   cause instanceof Error ? cause.message : fallback;
@@ -112,7 +114,7 @@ function TextEditor({
    */
   const save = async () => {
     const found: Partial<Record<WebshopCustomerTextLocale, string>> = {};
-    for (const locale of WEBSHOP_CUSTOMER_TEXT_LOCALES) {
+    for (const locale of localesOf(text)) {
       if (draft[locale].trim() === current(text, locale)) continue;
       const problem = customerTextProblem(text.defaults[locale], draft[locale]);
       if (problem) found[locale] = problem;
@@ -121,7 +123,7 @@ function TextEditor({
     if (Object.keys(found).length) return;
     setBusy(true);
     try {
-      for (const locale of WEBSHOP_CUSTOMER_TEXT_LOCALES) {
+      for (const locale of localesOf(text)) {
         const value = draft[locale].trim();
         if (value === current(text, locale)) continue;
         await onSave(locale, value === text.defaults[locale] ? null : value);
@@ -136,7 +138,7 @@ function TextEditor({
 
   return (
     <div className="space-y-3 rounded-lg bg-pilot-grey-50 p-3">
-      {WEBSHOP_CUSTOMER_TEXT_LOCALES.map((locale) => (
+      {localesOf(text).map((locale) => (
         <div key={locale} className="space-y-1">
           <label className="flex flex-col gap-1 text-sm text-pilot-grey-700">
             {LOCALE_LABEL[locale]}
@@ -257,7 +259,9 @@ export function WebshopCustomerTextsPage() {
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 flex-1 space-y-1">
           <p className="text-sm text-pilot-grey-900">{current(text, "hu")}</p>
-          <p className="text-xs text-pilot-grey-500">{current(text, "en")}</p>
+          {localesOf(text).includes("en") ? (
+            <p className="text-xs text-pilot-grey-500">{current(text, "en")}</p>
+          ) : null}
           <p className="font-mono text-xs text-pilot-grey-400">{text.key}</p>
         </div>
         <div className="flex items-center gap-2">

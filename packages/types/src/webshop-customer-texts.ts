@@ -14,7 +14,8 @@ export const WEBSHOP_CUSTOMER_TEXT_MAX_LENGTH = 4000;
 
 /**
  * A LAP CSOPORTJAI A VEVŐ ÚTJA SZERINT, a lap sorrendjében (acrobot 60632). A `levelek` csoport nem a webshop szövege: a
- * webshop levelei az OS Levélsablonjai között élnek, a csoport oda visz. A többi azonosítója a webshop katalógusáé.
+ * webshop levelei az OS Levélsablonjai között élnek, a csoport oda visz. A `torzskartya` csoport az OS-é (a törzskártya levele és pass-a, lásd
+ * `loyalty-card-texts.ts`). A többi azonosítója a webshop katalógusáé.
  */
 export const WEBSHOP_CUSTOMER_TEXT_GROUPS = [
   {
@@ -56,6 +57,12 @@ export const WEBSHOP_CUSTOMER_TEXT_GROUPS = [
     description: "Belépés, regisztráció, rendelések, adatok, címek, jelszó.",
   },
   {
+    id: "torzskartya",
+    title: "Törzskártya",
+    description:
+      "A törzskártya levele és a telefonos kártya (Apple Wallet, Google Wallet): tárgy, szövegek, mezőcímkék. Csak magyarul.",
+  },
+  {
     id: "hirlevel",
     title: "Hírlevél és készletfigyelő",
     description:
@@ -80,6 +87,11 @@ export type WebshopCustomerText = {
   group: string;
   defaults: Record<WebshopCustomerTextLocale, string>;
   overrides: Record<WebshopCustomerTextLocale, string | null>;
+  /**
+   * A nyelvek, amelyeken a szöveg van; hiányában mindkettő. A törzskártya szövegei csak magyarok (az OS tárolja őket, nem a
+   * webshop): az angol mező ott nem jelenik meg, és az `en` sora a magyar alapérték másolata.
+   */
+  locales?: readonly WebshopCustomerTextLocale[];
 };
 
 export type WebshopCustomerTexts = { texts: WebshopCustomerText[] };

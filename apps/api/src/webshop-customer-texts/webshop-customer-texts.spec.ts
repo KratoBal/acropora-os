@@ -6,6 +6,7 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 
+import { LoyaltyCardTextsService } from "../loyalty-card-texts/loyalty-card-texts.service.js";
 import { MedusaAdminHttpError } from "../integrations/medusa/medusa-admin.client.js";
 import type {
   CustomerTextsClient,
@@ -55,12 +56,41 @@ function fakeClient(state: {
   return { client, calls };
 }
 
+/** The card's own store in memory: the OS keeps these texts, not the shop. */
+function cardStore() {
+  const rows = new Map<string, string>();
+  const writes: string[] = [];
+  return {
+    rows,
+    writes,
+    store: {
+      all: async () => [...rows].map(([key, hu]) => ({ key, hu })),
+      set: async (key: string, hu: string, userId: string) => {
+        writes.push(`set:${key}:${userId}`);
+        rows.set(key, hu);
+      },
+      remove: async (key: string, userId: string) => {
+        writes.push(`remove:${key}:${userId}`);
+        rows.delete(key);
+      },
+    },
+  };
+}
+
 const service = (
   client: CustomerTextsClient,
   env: Record<string, string | undefined> = {
     MEDUSA_WEBSHOP_CUSTOMER_TEXTS: "true",
   },
-) => new WebshopCustomerTextsService(async () => client, env);
+  card: ReturnType<typeof cardStore> = cardStore(),
+) =>
+  new WebshopCustomerTextsService(
+    async () => client,
+    env,
+    new LoyaltyCardTextsService(card.store),
+  );
+
+const USER = "user-1";
 
 describe("a webshop vevői szövegei", () => {
   it("a katalógus sorrendjében, az alapértékkel és a felülírással nyelvenként", () => {
@@ -88,11 +118,10 @@ describe("a webshop vevői szövegei", () => {
       const { client, calls } = fakeClient({ shop: shop() });
       await assert.rejects(service(client, env).get(), NotFoundException);
       await assert.rejects(
-        service(client, env).save({
-          key: "cart.add",
-          locale: "hu",
-          value: "x",
-        }),
+        service(client, env).save(
+          { key: "cart.add", locale: "hu", value: "x" },
+          USER,
+        ),
         NotFoundException,
       );
       assert.deepEqual(calls, []);
@@ -102,17 +131,15 @@ describe("a webshop vevői szövegei", () => {
   it("a mentés egy kulcsot egy nyelven ír, levágva, és a mentett sort adja vissza; a null törli", async () => {
     const state = { shop: shop() };
     const { client, calls } = fakeClient(state);
-    const saved = await service(client).save({
-      key: "cart.add",
-      locale: "hu",
-      value: "  Kosárba vele ",
-    });
+    const saved = await service(client).save(
+      { key: "cart.add", locale: "hu", value: "  Kosárba vele " },
+      USER,
+    );
     assert.deepEqual(saved.overrides, { hu: "Kosárba vele", en: null });
-    const reset = await service(client).save({
-      key: "account.title",
-      locale: "en",
-      value: null,
-    });
+    const reset = await service(client).save(
+      { key: "account.title", locale: "en", value: null },
+      USER,
+    );
     assert.deepEqual(reset.overrides, { hu: null, en: null });
     assert.deepEqual(calls, [
       "set:cart.add:hu=Kosárba vele",
@@ -129,7 +156,10 @@ describe("a webshop vevői szövegei", () => {
       { key: "cart.add", locale: "de", value: "x" },
       { key: "cart.add", locale: "hu", value: " " },
     ])
-      await assert.rejects(service(client).save(raw), BadRequestException);
+      await assert.rejects(
+        service(client).save(raw, USER),
+        BadRequestException,
+      );
     assert.deepEqual(calls, []);
   });
 
@@ -143,7 +173,7 @@ describe("a webshop vevői szövegei", () => {
     );
     const { client } = fakeClient({ shop: shop(), failSet: refusal });
     await assert.rejects(
-      service(client).save({ key: "cart.add", locale: "hu", value: "x" }),
+      service(client).save({ key: "cart.add", locale: "hu", value: "x" }, USER),
       (error: unknown) =>
         error instanceof BadRequestException &&
         /webshop elutasította: The text must keep the slots/.test(
@@ -170,5 +200,98 @@ describe("a webshop vevői szövegei", () => {
         error instanceof ServiceUnavailableException &&
         /HTTP 502/.test(error.message),
     );
+  });
+});
+
+describe("a törzskártya szövegei ugyanazon a lapon", () => {
+  const card = () => cardStore();
+
+  it("a webshop szövegei után jönnek, a katalógus sorrendjében, az alapértékkel; ahol nincs sor, nincs felülírás", async () => {
+    const { client } = fakeClient({ shop: shop() });
+    const { texts } = await service(client).get();
+    assert.deepEqual(
+      texts.slice(0, 2).map((t) => t.key),
+      ["cart.add", "account.title"],
+    );
+    const own = texts.slice(2);
+    assert.ok(own.length > 10);
+    assert.ok(own.every((t) => t.group === "torzskartya"));
+    assert.ok(own.every((t) => t.overrides.hu === null));
+    assert.ok(own.every((t) => t.locales?.join() === "hu"));
+    assert.equal(
+      own.find((t) => t.key === "loyaltyCard.mail.subject")!.defaults.hu,
+      "Az Acropora digitális törzskártyád",
+    );
+  });
+
+  it("a mentés az OS tárába megy, a webshophoz nem nyúl, és a felhasználó azonosítóját viszi; a null a sort törli", async () => {
+    const state = { shop: shop() };
+    const { client, calls } = fakeClient(state);
+    const own = card();
+    const saved = await service(client, undefined, own).save(
+      {
+        key: "loyaltyCard.mail.greeting",
+        locale: "hu",
+        value: " Üdv! ",
+      },
+      USER,
+    );
+    assert.deepEqual(saved.overrides, { hu: "Üdv!", en: null });
+    assert.equal(own.rows.get("loyaltyCard.mail.greeting"), "Üdv!");
+    const reset = await service(client, undefined, own).save(
+      { key: "loyaltyCard.mail.greeting", locale: "hu", value: null },
+      USER,
+    );
+    assert.deepEqual(reset.overrides, { hu: null, en: null });
+    assert.equal(own.rows.size, 0);
+    assert.deepEqual(own.writes, [
+      "set:loyaltyCard.mail.greeting:user-1",
+      "remove:loyaltyCard.mail.greeting:user-1",
+    ]);
+    assert.deepEqual(calls, [], "a webshop nem kapott semmit");
+  });
+
+  it("angolul nem menthető, és a hibás szöveg (üres, hely nélkül a helyes szám-hely) elutasítva, sor nélkül", async () => {
+    const { client, calls } = fakeClient({ shop: shop() });
+    const own = card();
+    const svc = service(client, undefined, own);
+    await assert.rejects(
+      svc.save(
+        { key: "loyaltyCard.mail.greeting", locale: "en", value: "Hi!" },
+        USER,
+      ),
+      BadRequestException,
+    );
+    // the picture's alt text must keep its {number} place, as the default has it
+    await assert.rejects(
+      svc.save(
+        { key: "loyaltyCard.mail.qrAlt", locale: "hu", value: "Kód" },
+        USER,
+      ),
+      BadRequestException,
+    );
+    await assert.rejects(
+      svc.save(
+        { key: "loyaltyCard.mail.greeting", locale: "hu", value: "Üdv {name}" },
+        USER,
+      ),
+      BadRequestException,
+    );
+    assert.equal(own.rows.size, 0);
+    assert.deepEqual(own.writes, []);
+    assert.deepEqual(calls, []);
+  });
+
+  it("kapcsoló nélkül az OS tárához sem nyúl", async () => {
+    const { client } = fakeClient({ shop: shop() });
+    const own = card();
+    await assert.rejects(
+      service(client, {}, own).save(
+        { key: "loyaltyCard.mail.greeting", locale: "hu", value: "Üdv!" },
+        USER,
+      ),
+      NotFoundException,
+    );
+    assert.deepEqual(own.writes, []);
   });
 });

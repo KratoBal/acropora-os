@@ -3,6 +3,10 @@ import {
   richHtmlToText,
   sanitizeRichHtml,
 } from "@acropora/rich-text";
+import {
+  LOYALTY_CARD_TEXT_DEFAULTS,
+  type LoyaltyCardTexts,
+} from "@acropora/types";
 
 import type { OutgoingMail } from "../notifications/mail/mail.port.js";
 import { formatMailFrom } from "../notifications/mail/mime.js";
@@ -10,7 +14,8 @@ import { createAssetQr } from "../service-assets/qr-svg.js";
 
 /** The QR's `Content-ID` in the mail: the HTML points at it with `cid:`. */
 export const LOYALTY_CARD_QR_CID = "torzskartya-qr@acropora";
-export const LOYALTY_CARD_SUBJECT = "Az Acropora digitális törzskártyád";
+export const LOYALTY_CARD_SUBJECT =
+  LOYALTY_CARD_TEXT_DEFAULTS["loyaltyCard.mail.subject"];
 
 /** Pixels per QR module in the PNG: a phone's screen shows it large enough for the store's scanner. */
 const MODULE_PX = 8;
@@ -50,10 +55,14 @@ export interface LoyaltyCardMailInput {
     readonly apple: string | null;
     readonly google: string | null;
   } | null;
+  /** The card's wording (`LoyaltyCardTextsService.resolved`); none, the texts of today. */
+  readonly texts?: LoyaltyCardTexts;
 }
 
-export const APPLE_WALLET_BUTTON = "Hozzáadás az Apple Wallethez";
-export const GOOGLE_WALLET_BUTTON = "Mentés a Google Walletbe";
+export const APPLE_WALLET_BUTTON =
+  LOYALTY_CARD_TEXT_DEFAULTS["loyaltyCard.mail.appleButton"];
+export const GOOGLE_WALLET_BUTTON =
+  LOYALTY_CARD_TEXT_DEFAULTS["loyaltyCard.mail.googleButton"];
 
 /** The display name when `LOYALTY_CARD_MAIL_FROM_NAME` is empty. */
 export const DEFAULT_LOYALTY_CARD_MAIL_FROM_NAME = "Acropora";
@@ -94,23 +103,26 @@ function walletButton(
 
 export function loyaltyCardMail(input: LoyaltyCardMailInput): OutgoingMail {
   const number = escapeHtml(input.customerNumber);
+  // every wording comes from the card's texts (the staff's override, else the text that stood here); escaped, as the number is
+  const texts = input.texts ?? LOYALTY_CARD_TEXT_DEFAULTS;
+  const t = (key: keyof LoyaltyCardTexts) => escapeHtml(texts[key]);
   const nyers = [
-    "<h2>Az Acropora digitális törzskártyád</h2>",
-    "<p>Szia!</p>",
-    "<p>Ez a törzskártyád. Fizetéskor mutasd meg a pultnál ezt a QR-kódot, vagy mondd be a vevőszámodat, és a vásárlás után járó pontok a kártyádra kerülnek.</p>",
-    `<p data-align="center"><img src="cid:${LOYALTY_CARD_QR_CID}" alt="Törzskártya QR-kód: ${number}" width="240"></p>`,
-    `<p data-align="center">Vevőszámod: <strong>${number}</strong></p>`,
+    `<h2>${t("loyaltyCard.mail.heading")}</h2>`,
+    `<p>${t("loyaltyCard.mail.greeting")}</p>`,
+    `<p>${t("loyaltyCard.mail.intro")}</p>`,
+    `<p data-align="center"><img src="cid:${LOYALTY_CARD_QR_CID}" alt="${t("loyaltyCard.mail.qrAlt").split("{number}").join(number)}" width="240"></p>`,
+    `<p data-align="center">${t("loyaltyCard.mail.numberLabel")} <strong>${number}</strong></p>`,
     // the Wallet buttons (e295215d slice 5, murena #3155): after the number, before the webshop line, only for a link that is set
-    ...walletButton(input.wallet?.apple, APPLE_WALLET_BUTTON),
-    ...walletButton(input.wallet?.google, GOOGLE_WALLET_BUTTON),
-    "<p>A pontjaid közösek a webshoppal: ha a webshopban ezzel az e-mail-címmel regisztrálsz, ott is látod és beválthatod őket.</p>",
-    "<p>Acropora</p>",
+    ...walletButton(input.wallet?.apple, t("loyaltyCard.mail.appleButton")),
+    ...walletButton(input.wallet?.google, t("loyaltyCard.mail.googleButton")),
+    `<p>${t("loyaltyCard.mail.webshopNote")}</p>`,
+    `<p>${t("loyaltyCard.mail.signature")}</p>`,
   ].join("");
   const html = sanitizeRichHtml(nyers, { allowCidImages: true });
   return {
     ...(input.from ? { from: input.from } : {}),
     to: [input.email],
-    subject: LOYALTY_CARD_SUBJECT,
+    subject: texts["loyaltyCard.mail.subject"],
     html,
     text: richHtmlToText(html),
     inlineImages: [

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { after, before, describe, it } from "node:test";
 import PizZip from "pizzip";
+import { LOYALTY_CARD_TEXT_DEFAULTS } from "@acropora/types";
 import sharp from "sharp";
 
 import { buildPkpass, isLatin1, passJson } from "./apple-pass.js";
@@ -67,6 +68,24 @@ describe("buildPkpass", { skip }, () => {
         hash,
         name,
       );
+  });
+
+  it("the card's wording reaches pass.json of the package, and the signature still verifies (e295215d)", async () => {
+    const zip = new PizZip(
+      await buildPkpass(config, customer, new Date(), {
+        ...LOYALTY_CARD_TEXT_DEFAULTS,
+        "loyaltyCard.pass.organization": "ORG-X",
+      }),
+    );
+    const pass = JSON.parse(zip.file("pass.json")!.asText());
+    assert.equal(pass.organizationName, "ORG-X");
+    assert.equal(
+      pki.verify(
+        zip.file("signature")!.asNodeBuffer(),
+        zip.file("manifest.json")!.asNodeBuffer(),
+      ).ok,
+      true,
+    );
   });
 
   it("the signature is a valid detached signature of the manifest, with the chain, in OpenSSL", async () => {

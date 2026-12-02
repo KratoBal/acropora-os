@@ -60,6 +60,11 @@ const TEXTS = [
   ),
   text("account.title", "fiok", "Fiók", "Account", { en: "My account" }),
   text("future.text", "uj-csoport", "Új szöveg", "New text"),
+  // the loyalty card's texts are the OS's own and Hungarian only (e295215d)
+  {
+    ...text("loyaltyCard.mail.greeting", "torzskartya", "Szia!", "Szia!"),
+    locales: ["hu"],
+  },
 ];
 
 beforeEach(() => {
@@ -88,6 +93,7 @@ describe("WebshopCustomerTextsPage", () => {
       "Elállás és visszatérítés",
       "Hibabejelentés",
       "Fiók",
+      "Törzskártya",
       "Hírlevél és készletfigyelő",
       "Süti-hozzájárulás",
     ]);
@@ -189,6 +195,25 @@ describe("WebshopCustomerTextsPage", () => {
     const kosar = screen.getByTestId("vevoi-szoveg-cart.add");
     fireEvent.click(within(kosar).getByRole("button", { name: "Szerkesztés" }));
     expect(within(kosar).queryByTestId("helyek-hu")).toBeNull();
+  });
+
+  it("a törzskártya csoport szövege csak magyarul szerkeszthető: nincs angol sor, nincs angol mező, és egy mentés egy hívás", async () => {
+    render(<WebshopCustomerTextsPage />);
+    fireEvent.click(await screen.findByRole("button", { name: /Törzskártya/ }));
+    const row = screen.getByTestId("vevoi-szoveg-loyaltyCard.mail.greeting");
+    expect(within(row).getAllByText("Szia!")).toHaveLength(1);
+    fireEvent.click(within(row).getByRole("button", { name: "Szerkesztés" }));
+    expect(within(row).queryByLabelText("Angol szöveg")).toBeNull();
+    fireEvent.change(within(row).getByLabelText("Magyar szöveg"), {
+      target: { value: "Üdv!" },
+    });
+    fireEvent.click(within(row).getByRole("button", { name: "Mentés" }));
+    await waitFor(() => expect(api.save).toHaveBeenCalledTimes(1));
+    expect(api.save).toHaveBeenCalledWith("token", {
+      key: "loyaltyCard.mail.greeting",
+      locale: "hu",
+      value: "Üdv!",
+    });
   });
 
   it("a beállítások joga nélkül nem tölt", async () => {
