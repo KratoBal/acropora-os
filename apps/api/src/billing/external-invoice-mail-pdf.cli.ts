@@ -659,7 +659,9 @@ async function prismaUnasLinks(
  * covers it), 42 without a twin (41 with a cmfx link).
  *
  * The month is the order's (`SalesOrder.orderedAt`, else the row's creation): the mirror row has no issue date. The amount
- * the PDF must carry is the order's gross (the mirror row's amounts are NULL by design). The twin test is the NAV check's
+ * the PDF must carry is the order's gross (the mirror row's amounts are NULL by design), in forints ROUNDED TO WHOLE FORINTS:
+ * the invoice rounds, the order total does not (live dry run 2026-12-02, acrobot 64718: ACRW-2026/00443, order 87 625,30,
+ * PDF 87 625). Only here and only for HUF: the feed row carries the invoice's own amount and stays exact. The twin test is the NAV check's
  * key (spaces out, upper case), as in `prismaOwnInvoicesByNumber`.
  */
 export async function prismaUnasOwnCandidates(
@@ -675,7 +677,8 @@ export async function prismaUnasOwnCandidates(
     }[]
   >`
     SELECT i."id", i."invoiceNumber" AS "documentNumber",
-      coalesce(o."orderedAt", i."createdAt") AS "issueDate", o."totalGross"::text AS "grossAmount"
+      coalesce(o."orderedAt", i."createdAt") AS "issueDate",
+      CASE WHEN o."currency" = 'HUF' THEN round(o."totalGross")::text ELSE o."totalGross"::text END AS "grossAmount"
     FROM "Invoice" i
     JOIN "SalesOrder" o ON o."id" = i."salesOrderId"
     WHERE i."source" = 'UNAS'
