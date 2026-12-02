@@ -41,6 +41,7 @@ import {
   QuoteOutcomeDrawer,
   type QuoteOutcomeAction,
 } from "./quote-outcome";
+import { quoteDeleteVerdict } from "./quote-delete-rule";
 import { QuoteHandoffCard, QuoteHandoffDrawer } from "./quote-handoff";
 import { QuoteMilestonesCard } from "./quote-proforma";
 import { QuoteAcceptanceLinkCard } from "./quote-link";
@@ -177,8 +178,12 @@ function QuoteDetailView({ quoteId }: { quoteId: string }) {
   // be copied as a new quote (card 534b2de4: an open one too, to send a similar
   // one to the same customer in parallel). The server decides; the delete
   // flag only shows the button where it can work.
-  const neverPublished = quote.versions.every((v) => v.status === "DRAFT");
-  const deletable = quote.status === "DRAFT" && neverPublished;
+  // Luca 2026-12-02 (acrobot 64913): a publikált, de SOSEM kiküldött ajánlat is törölhető (a PDF-jével együtt); a szabály az `quote-delete-rule.ts`-ben
+  const deleteVerdict = quoteDeleteVerdict(quote);
+  const deletable = deleteVerdict.deletable;
+  const deletePublished = deleteVerdict.deletable
+    ? deleteVerdict.publishedVersions
+    : 0;
   const deleteDraft = async () => {
     setBusy(true);
     setError(null);
@@ -556,8 +561,9 @@ function QuoteDetailView({ quoteId }: { quoteId: string }) {
           <PilotCardHeader title="Törlés" />
           <div className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-sm text-pilot-grey-600">
-              Ez a tervezet még sosem lett publikálva, ezért törölhető. A törlés
-              végleges.
+              {deletePublished > 0
+                ? "Ez az ajánlat publikálva van, de még nem ment ki az ügyfélnek (nincs levél, elfogadási link, átadás), ezért törölhető: a rögzített PDF-jével együtt, véglegesen."
+                : "Ez a tervezet még sosem lett publikálva, ezért törölhető. A törlés végleges."}
             </p>
             <PilotButton
               size="regular"
@@ -568,6 +574,17 @@ function QuoteDetailView({ quoteId }: { quoteId: string }) {
               Törlés
             </PilotButton>
           </div>
+        </PilotCard>
+      ) : canManage && !deleteVerdict.deletable ? (
+        // a hiányzó kártya hibának látszott (Luca): ahol nem törölhető, egy mondat mondja meg, miért, és mi a teendő
+        <PilotCard>
+          <PilotCardHeader title="Törlés" />
+          <p
+            className="p-5 text-sm text-pilot-grey-600"
+            data-testid="quote-delete-blocked"
+          >
+            {deleteVerdict.reason}
+          </p>
         </PilotCard>
       ) : null}
 
@@ -597,8 +614,12 @@ function QuoteDetailView({ quoteId }: { quoteId: string }) {
       <ConfirmDialog
         open={deleting}
         title={`${quote.quoteNumber} törlése`}
-        consequence="Az ajánlat tervezete a tartalmával együtt végleg törlődik; a száma nem kerül újra kiadásra."
-        recovery="Csak sosem publikált, sosem kiküldött tervezet törölhető. A törölt ajánlat nem állítható vissza, újra fel kell venni."
+        consequence={
+          deletePublished > 0
+            ? "Az ajánlat a publikált verziójával és a rögzített PDF-jével együtt végleg törlődik; a száma nem kerül újra kiadásra."
+            : "Az ajánlat tervezete a tartalmával együtt végleg törlődik; a száma nem kerül újra kiadásra."
+        }
+        recovery="Csak sosem kiküldött ajánlat törölhető (levél, elfogadási link vagy átadás nélkül). A törölt ajánlat nem állítható vissza, újra fel kell venni."
         confirmLabel="Törlés"
         busy={busy}
         onConfirm={() => void deleteDraft()}
