@@ -233,7 +233,7 @@ export class PosLoyaltyService {
     if (!customer) return null;
     let loyaltyBalance: number | null = null;
     try {
-      const linked = await this.rows.medusaLink(customer.id);
+      const linked = await this.linker.existingFor(customer.id);
       if (linked) loyaltyBalance = await this.shop.balance(linked);
     } catch {
       // az egyenleg tájékoztatás: egy kiesett webshop nem veszi el a vevőt a kasszától

@@ -101,7 +101,9 @@ function build(options: {
   adjust?: (
     call: ShopCall,
   ) => Promise<{ entryId: string; balance: number; created: boolean }>;
-  balance?: () => Promise<number>;
+  balance?: (customerId?: string) => Promise<number>;
+  /** The link as the linker resolves it (the merge followed); default: the stored one. */
+  existing?: (osCustomerId: string) => Promise<string | null>;
 }) {
   const memory = memoryRows();
   const calls: ShopCall[] = [];
@@ -121,9 +123,13 @@ function build(options: {
         ? options.adjust(call)
         : { entryId: "entry-1", balance: call.points, created: true };
     },
-    balance: options.balance ?? (async () => 120),
+    balance: async (customerId: string) =>
+      options.balance ? options.balance(customerId) : 120,
   };
   const linker: PosLoyaltyLinker = {
+    existingFor:
+      options.existing ??
+      (async (customerId: string) => memory.links.get(customerId) ?? null),
     medusaCustomerFor:
       options.link ??
       (async () => ({ medusaCustomerId: "cus_1", source: "linked" })),
@@ -313,6 +319,26 @@ describe("PosLoyaltyService.lookup: the till's customer field", () => {
       email: "teszt@example.com",
       loyaltyBalance: 120,
     });
+  });
+
+  it("the balance is read for the link the linker resolves (the merged guest followed), not for the row the repository holds", async () => {
+    const asked: Array<string | undefined> = [];
+    const { service, customers, links } = build({
+      existing: async () => "cus_registered",
+      balance: async (id) => {
+        asked.push(id);
+        return 77;
+      },
+    });
+    customers.set("os-cus-1", {
+      id: "os-cus-1",
+      customerNumber: "VEVO-0001",
+      displayName: "Teszt Vevő",
+      email: "teszt@example.com",
+    });
+    links.set("os-cus-1", "cus_guest");
+    assert.equal((await service.lookup("VEVO-0001"))!.loyaltyBalance, 77);
+    assert.deepEqual(asked, ["cus_registered"]);
   });
 
   it("no link, or an unreachable webshop: the customer is still found, with no balance; an unknown number is null", async () => {
