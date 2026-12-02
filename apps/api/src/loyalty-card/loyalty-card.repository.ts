@@ -51,6 +51,16 @@ export class LoyaltyCardRepository {
     });
   }
 
+  /** The card mail went out: the time the sender accepted it. */
+  async markRequestSent(requestId: string): Promise<Date> {
+    const row = await this.database.loyaltyCardRequest.update({
+      where: { id: requestId },
+      data: { sentAt: new Date() },
+      select: { sentAt: true },
+    });
+    return row.sentAt as Date;
+  }
+
   /** The webshop customer this OS customer is already linked to, or `null`. */
   async linkedMedusaCustomer(customerId: string): Promise<string | null> {
     const row = await this.database.customerExternalAccount.findFirst({

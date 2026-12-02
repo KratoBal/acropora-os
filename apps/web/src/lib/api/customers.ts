@@ -2,6 +2,7 @@ import type {
   CreateCustomerInput,
   CustomerDetail,
   CustomerListResponse,
+  LoyaltyCardRequestResult,
   UpdateCustomerInput,
 } from "@acropora/types";
 import { apiRequest } from "./client";
@@ -25,6 +26,18 @@ export const customersApi = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(input),
     });
+  },
+  /** The customer asked for the digital loyalty card: recorded, linked to the webshop customer, and the card mailed. */
+  requestLoyaltyCard(token: string, id: string) {
+    return apiRequest<LoyaltyCardRequestResult>(
+      `/customers/${encodeURIComponent(id)}/loyalty-card`,
+      token,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ customerRequested: true }),
+      },
+    );
   },
   update(token: string, id: string, input: UpdateCustomerInput) {
     return apiRequest<CustomerDetail>(
