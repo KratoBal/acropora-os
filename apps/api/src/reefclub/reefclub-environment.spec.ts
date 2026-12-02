@@ -94,6 +94,8 @@ const NOT_SECRET_INTERNAL_NAMES = new Set([
   // the research source discovery's switch (S2): on | off, not a secret
   "KNOWLEDGE_DISCOVERY",
   // the loyalty card mail's From: address and display name (card e295215d): an address, not a secret
+  // the loyalty card's switch (acrobot 65143): `on` or anything else, not a secret
+  "LOYALTY_CARD",
   "LOYALTY_CARD_MAIL_FROM",
   "LOYALTY_CARD_MAIL_FROM_NAME",
   "MAINTENANCE_INVOICE_ISSUE_ENABLED",

@@ -25,6 +25,10 @@ import { MedusaConnectionError } from "../integrations/medusa/medusa-connection.
 import { MedusaCredentialProvider } from "../integrations/medusa/medusa-credential.provider.js";
 import { LoyaltyWalletLinks } from "../loyalty-wallet/loyalty-wallet.service.js";
 import {
+  LOYALTY_CARD_OFF_MESSAGE,
+  loyaltyCardOn,
+} from "./loyalty-card.switch.js";
+import {
   MAIL_SENDER,
   type MailSender,
 } from "../notifications/mail/mail.port.js";
@@ -93,6 +97,7 @@ export class LoyaltyCardLinkService {
     customerId: string,
     requestedById: string,
   ): Promise<LoyaltyCardRequestResult> {
+    this.ensureOn();
     const customer = await this.customer(customerId);
     const email = this.emailOf(customer);
     const recorded = await this.repository.recordRequest({
@@ -136,6 +141,7 @@ export class LoyaltyCardLinkService {
   }
 
   async medusaCustomerFor(customerId: string): Promise<LoyaltyCardLink> {
+    this.ensureOn();
     const customer = await this.customer(customerId);
     return this.linkFor(customer, null);
   }
@@ -154,6 +160,12 @@ export class LoyaltyCardLinkService {
       );
       return null;
     }
+  }
+
+  /** `LOYALTY_CARD` off (production until the release): no card, no webshop customer, nothing written (acrobot 65143). */
+  private ensureOn() {
+    if (!loyaltyCardOn(this.environment))
+      throw new NotFoundException(LOYALTY_CARD_OFF_MESSAGE);
   }
 
   private async customer(customerId: string): Promise<LoyaltyCardCustomer> {
