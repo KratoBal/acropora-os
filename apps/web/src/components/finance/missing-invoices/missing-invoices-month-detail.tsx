@@ -655,6 +655,20 @@ export function MissingInvoicesMonthDetail({
               onAttach={(invoice, file) => onAttachPdf?.(invoice, file)}
             />
           ) : null}
+          {/*
+            A TERHELÉS NÉLKÜL RENDEZETT, PDF NÉLKÜLI SZÁMLÁK (t-20261202-novemberi-csomag): a csomag-jelzés számolja őket, de egyik
+            lista sem mutatta, tehát a „hiányzik 8” mellett csak 7-et lehetett megtalálni és pótolni.
+          */}
+          {packageCheck?.settledLacking?.length ? (
+            <PackageUnpaidBlock
+              invoices={packageCheck.settledLacking}
+              canManage={canManage}
+              busyId={attachingId}
+              onAttach={(invoice, file) => onAttachPdf?.(invoice, file)}
+              title="Rendezett számlák, PDF nélkül"
+              description="Nulla összegű, jóváíró, utánvét-elszámolásban levont vagy a számlán Fizetve jelölt számlák: banki terhelés nem tartozik hozzájuk, de a PDF-jük hiányzik a könyvelői csomagból."
+            />
+          ) : null}
         </>
       )}
     </div>

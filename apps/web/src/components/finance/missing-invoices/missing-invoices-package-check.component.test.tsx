@@ -95,6 +95,7 @@ const check = (
     { id: "xml", pdf: "NOT_PDF", attach: { kind: "ROW", id: "r-xml" } },
   ],
   unpaid: [],
+  settledLacking: [],
   ...over,
 });
 
@@ -230,6 +231,48 @@ describe("the month page sees the accountant package", () => {
       expect.objectContaining({ id: "u-1" }),
       file,
     );
+  });
+
+  // a terhelés nélkül rendezett, PDF nélküli számla (t-20261202-novemberi-csomag): a számláló számolja, tehát látszania kell
+  it("a settled invoice without a PDF has its own block, and its PDF can be attached", () => {
+    const onAttachPdf = vi.fn();
+    render(
+      <MissingInvoicesMonthDetail
+        {...base()}
+        packageCheck={check({
+          settledLacking: [
+            {
+              id: "s-1",
+              number: "NULLA-1",
+              supplier: "Telekom",
+              amount: "0",
+              currency: "HUF",
+              date: "2026-10-05",
+              pdf: "PDF_MISSING",
+            },
+          ],
+          lackingCount: 3,
+        })}
+        onAttachPdf={onAttachPdf}
+      />,
+    );
+    const block = screen.getByRole("region", {
+      name: "Rendezett számlák, PDF nélkül",
+    });
+    expect(within(block).getByText("NULLA-1")).toBeInTheDocument();
+    const file = new File(["%PDF-1.4"], "nulla.pdf", {
+      type: "application/pdf",
+    });
+    fireEvent.change(within(block).getByLabelText("NULLA-1 PDF-je"), {
+      target: { files: [file] },
+    });
+    expect(onAttachPdf).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "s-1" }),
+      file,
+    );
+    expect(
+      screen.queryByRole("region", { name: "Ki nem fizetett bejövő számlák" }),
+    ).not.toBeInTheDocument();
   });
 
   it("attaching from a row does not open the row, and a viewer without finance.manage gets no button", () => {

@@ -1253,17 +1253,32 @@ export class MissingInvoicesService {
         attach: entry.source,
       })),
     );
+    const invoiceOf = (entry: (typeof entries)[number]) => ({
+      id: entry.source.id,
+      number: entry.documents[0]?.number ?? "",
+      supplier: entry.partner,
+      amount: entry.amount,
+      currency: entry.currency,
+      date: entry.bookingDate,
+      pdf: worst(entry),
+    });
     const unpaid = entries
       .filter((entry) => entry.source.kind === "ROW" && !entry.paid)
-      .map((entry) => ({
-        id: entry.source.id,
-        number: entry.documents[0]?.number ?? "",
-        supplier: entry.partner,
-        amount: entry.amount,
-        currency: entry.currency,
-        date: entry.bookingDate,
-        pdf: worst(entry),
-      }));
+      .map(invoiceOf);
+    /*
+      A TERHELÉS NÉLKÜL RENDEZETT SZÁMLA, AMINEK HIÁNYZIK A PDF-JE (t-20261202-novemberi-csomag): a nulla összegű, a jóváíró, az
+      utánvét-elszámolásban levont és a számlán „Fizetve” jelölt sor nem kifizetetlen, és terhelés-sora sincs, tehát eddig egyik
+      listán sem állt, a `lackingCount` mégis számolta (2026-11: a 8-ból egy). Itt látszik, és ide is csatolható a PDF.
+    */
+    const settledLacking = entries
+      .filter(
+        (entry) =>
+          entry.source.kind === "ROW" &&
+          entry.paid &&
+          entry.itemIds.length === 0 &&
+          MISSING_INVOICE_PACKAGE_PDF_LACKING.has(worst(entry)),
+      )
+      .map(invoiceOf);
     return {
       month,
       lackingCount: entries.filter((entry) =>
@@ -1271,6 +1286,7 @@ export class MissingInvoicesService {
       ).length,
       items,
       unpaid,
+      settledLacking,
     };
   }
 
@@ -1576,9 +1592,10 @@ export class MissingInvoicesService {
           source: { kind: "ROW" as const, id: row.id },
           // a nulla összegű számlát (Telekom, Pólus, október) terhelés nem fizethet, tehát nem „kifizetetlen”; és amit az utánvét-elszámolás
           // levon (Foxpost, GLS), azt sem bankból fizetik (settledByDeduction); és amit a kiállító a számlán „Fizetve”-nek ír (SimplePay díjszámla)
+          // a jóváíró (negatív összeg, Sun Koi-Farm E-SA1-2026-452, t-20261202-novemberi-csomag) sem a mi fizetésünk: nem „kifizetetlen”
           paid:
             itemId !== undefined ||
-            row.grossAmount.isZero() ||
+            row.grossAmount.lte(0) ||
             settledByDeduction(row) ||
             isIssuerPaid(row),
           itemIds: itemId ? [itemId] : [],

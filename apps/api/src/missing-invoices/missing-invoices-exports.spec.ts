@@ -708,6 +708,8 @@ describe("the accountant package by invoice date", () => {
     supplierTaxNumber: "12345678-2-41",
     supplierEuTaxNumber: null,
     sourceDocumentId: `src-${overrides.id}`,
+    // the fixture's feed document is its PDF (`pdfIds` below); a feed XML row is `hasPdf: false` with no such id
+    hasPdf: true,
     grossAmount: D(56420),
     currency: "HUF",
     issueDate: new Date("2026-10-22T00:00:00Z"),
@@ -1292,6 +1294,57 @@ describe("the accountant package by invoice date", () => {
     assert.equal(check.lackingCount, 0);
     const { cover } = await coverOf(input);
     assert.ok(cover.includes("KS-BROKEN: a PDF nem olvasható"), cover);
+  });
+
+  /*
+    A NOVEMBERI CSOMAG KÉT HAMIS JELZÉSE (t-20261202-novemberi-csomag). MI PIROSÍT: ha a jóváíró (negatív összeg) „kifizetetlen”;
+    ha egy terhelés nélkül rendezett, PDF nélküli sort a `lackingCount` számol, de egyik lista sem mutat.
+  */
+  it("a credit note is not unpaid, and a settled row without a PDF shows in its own list, as the count says", async () => {
+    const { missing } = service({
+      debits: [],
+      documents: [],
+      billing: [
+        // a Sun Koi-Farm jóváírója: negatív, PDF-fel
+        billingRow({
+          id: "credit",
+          documentNumber: "E-SA1-2026-452",
+          grossAmount: D(-352494),
+        }),
+        // nulla összegű, PDF nélkül: rendezett, de a csomagból hiányzik a PDF-je
+        billingRow({
+          id: "zero",
+          documentNumber: "NULLA-1",
+          grossAmount: D(0),
+          pdfIds: [],
+        }),
+        // valóban kifizetetlen, PDF nélkül
+        billingRow({
+          id: "open",
+          documentNumber: "NYITOTT-1",
+          grossAmount: D(1000),
+          pdfIds: [],
+        }),
+      ],
+      files: { "src-credit": await pdfOfPages(1) },
+    });
+    const check = await missing.packageCheck("2026-10");
+    assert.deepEqual(
+      check.unpaid.map((i) => i.number),
+      ["NYITOTT-1"],
+    );
+    assert.deepEqual(
+      check.settledLacking.map((i) => [i.id, i.number, i.pdf]),
+      [["zero", "NULLA-1", "PDF_MISSING"]],
+    );
+    // the count is exactly what the three lists show as lacking
+    const shown = [
+      ...check.items.filter((i) => i.pdf !== "ATTACHED" && i.pdf !== "PAPER"),
+      ...check.unpaid.filter((i) => i.pdf !== "ATTACHED" && i.pdf !== "PAPER"),
+      ...check.settledLacking,
+    ].length;
+    assert.equal(check.lackingCount, 2);
+    assert.equal(shown, check.lackingCount);
   });
 
   it("a PAID invoice shows on its debit: the missing PDF is attached to the invoice ROW, and it is not in the unpaid block", async () => {
