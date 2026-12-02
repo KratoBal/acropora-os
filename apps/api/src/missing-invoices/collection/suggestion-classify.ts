@@ -94,7 +94,7 @@ const PROFORMA =
 
 /** JOGI TÁJÉKOZTATÓ: ÁSZF, szavatossági jogok, adatkezelés, felhasználási feltételek. */
 const LEGAL =
-  /(?<!\p{L})([aá]sz[fF]|[aá]ltal[aá]nos\s+szerz[oő]d[eé]si|jogszab[aá]lyi|szavatoss[aá]gi|adatkezel[eé]si|adatv[eé]delmi|terms\s+(?:and|&)\s+conditions|terms\s+of\s+(?:service|use|sale)|privacy\s+(?:policy|notice)|datenschutz|agb|conditions\s+g[eé]n[eé]rales)(?!\p{L})/iu;
+  /(?<!\p{L})([aá]sz[fF]|[aá]ltal[aá]nos\s+szerz[oő]d[eé]si|jogszab[aá]lyi|szavatoss[aá]gi|adatkezel[eé]si|adatv[eé]delmi|terms\s+(?:(?:and|&)\s+)?conditions|terms\s+of\s+(?:service|use|sale)|privacy\s+(?:policy|notice)|datenschutz|agb|conditions\s+g[eé]n[eé]rales)(?!\p{L})/iu;
 
 /** AJÁNLAT: a tárgyban vagy a fájlnévben a szó (offer, quotation, árajánlat, Angebot, devis). Az élő 130-ban három ilyen állt (az ARKA „Offer 900000xx”, a „Re: Updated offer”). */
 const OFFER =
