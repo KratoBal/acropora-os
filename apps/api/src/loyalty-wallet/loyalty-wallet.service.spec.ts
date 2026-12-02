@@ -1,0 +1,257 @@
+import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
+import { after, before, describe, it } from "node:test";
+import PizZip from "pizzip";
+
+import { NotFoundException } from "@nestjs/common";
+
+import { LoyaltyWalletController } from "./loyalty-wallet.controller.js";
+import type { LoyaltyWalletConfig } from "./loyalty-wallet.config.js";
+import type {
+  LoyaltyWalletRepository,
+  WalletCustomerRow,
+} from "./loyalty-wallet.repository.js";
+import { LoyaltyWalletLinks } from "./loyalty-wallet.service.js";
+import {
+  createTestPki,
+  opensslAvailable,
+  type TestPki,
+} from "../testing/wallet-test-pki.js";
+
+/**
+ * A WALLET SZOLGÁLTATÁSA ÉS VÉGPONTJA. MI PIROSÍT: ha kapcsoló nélkül is készül link (alapból KI kell lennie), ha egy archivált vagy
+ * ismeretlen vevő kap linket, ha az Apple link a Google végponton is megnyílik (platform-kötés), ha a lejárt vagy hamis link adatot ad, ha
+ * a hiba válaszából kiderül az ok (minden eset ugyanaz a 404), vagy ha a hiányos platform linkje mégis kiadódik.
+ */
+const NOW = new Date("2026-12-02T20:00:00Z");
+const SECRET = "k".repeat(40);
+const { privateKey } = generateKeyPairSync("rsa", {
+  modulusLength: 2048,
+  privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  publicKeyEncoding: { type: "spki", format: "pem" },
+});
+
+const customers = new Map<string, WalletCustomerRow>([
+  [
+    "cus-1",
+    { id: "cus-1", customerNumber: "VEVO-0001", displayName: "Teszt Vevő" },
+  ],
+  [
+    "cus-latin",
+    { id: "cus-latin", customerNumber: "VEVŐ-2", displayName: "Nem latin" },
+  ],
+]);
+const repository = {
+  customer: async (id: string) => customers.get(id) ?? null,
+} as unknown as LoyaltyWalletRepository;
+
+function configWith(
+  over: Partial<LoyaltyWalletConfig> = {},
+  apple: LoyaltyWalletConfig["apple"] = null,
+): LoyaltyWalletConfig {
+  return {
+    enabled: true,
+    webUrl: "https://os.example.test",
+    linkSecret: SECRET,
+    linkTtlDays: 180,
+    apple,
+    google: {
+      issuerId: "3388000000012345678",
+      serviceAccountEmail: "sa@p.iam.gserviceaccount.com",
+      privateKeyPem: privateKey,
+      classSuffix: "acropora_torzskartya",
+    },
+    problems: [],
+    ...over,
+  };
+}
+const service = (config: LoyaltyWalletConfig) =>
+  new LoyaltyWalletLinks(repository, config);
+const tokenOf = (link: string) => link.split("/").pop()!;
+
+describe("LoyaltyWalletLinks.forCustomer", () => {
+  it("is OFF by default: no links without the switch, even with a full setup", async () => {
+    assert.equal(
+      await service(configWith({ enabled: false })).forCustomer("cus-1", NOW),
+      null,
+    );
+  });
+
+  it("gives two https links under the public address (Google only when Apple is not set up), and none for an unknown customer", async () => {
+    const google = await service(configWith()).forCustomer("cus-1", NOW);
+    assert.equal(google?.apple, null);
+    assert.match(
+      google!.google!,
+      /^https:\/\/os\.example\.test\/api\/public\/loyalty-wallet\/google\/[\w.-]+$/,
+    );
+    assert.equal(await service(configWith()).forCustomer("nincs", NOW), null);
+  });
+
+  it("without the web address or a long enough secret nothing is issued", async () => {
+    assert.equal(
+      await service(configWith({ webUrl: "" })).forCustomer("cus-1", NOW),
+      null,
+    );
+    assert.equal(
+      await service(configWith({ linkSecret: "short" })).forCustomer(
+        "cus-1",
+        NOW,
+      ),
+      null,
+    );
+  });
+
+  it("no platform set up: null", async () => {
+    assert.equal(
+      await service(configWith({ google: null })).forCustomer("cus-1", NOW),
+      null,
+    );
+  });
+});
+
+describe("the Google endpoint", () => {
+  const wallet = service(configWith());
+  const controller = new LoyaltyWalletController(wallet);
+  const request = {
+    headers: {},
+    socket: { remoteAddress: "10.9.9.9" },
+  } as unknown as Parameters<LoyaltyWalletController["google"]>[1];
+
+  it("redirects a valid link to the Google save URL", async () => {
+    const links = await wallet.forCustomer("cus-1", new Date());
+    const redirect = await controller.google(tokenOf(links!.google!), request);
+    assert.equal(redirect.statusCode, 302);
+    assert.ok(redirect.url.startsWith("https://pay.google.com/gp/v/save/"));
+  });
+
+  it("answers the SAME 404 for a forged, an expired, an Apple-platform and an unknown-customer link", async () => {
+    const valid = tokenOf(
+      (await wallet.forCustomer("cus-1", new Date()))!.google!,
+    );
+    const old = tokenOf(
+      (await wallet.forCustomer(
+        "cus-1",
+        new Date(Date.now() - 400 * 86_400_000),
+      ))!.google!,
+    );
+    for (const token of [valid.slice(0, -2) + "xx", old, "x.y", ""]) {
+      await assert.rejects(
+        () => controller.google(token, request),
+        NotFoundException,
+        token,
+      );
+    }
+    // an Apple-platform token never opens the Google route
+    const appleOnly = new LoyaltyWalletLinks(
+      repository,
+      configWith(
+        { google: null },
+        {
+          passTypeId: "pass.x",
+          teamId: "T",
+          signerCertPem: "",
+          signerKeyPem: "",
+          keyPassphrase: undefined,
+          wwdrPem: "",
+          digest: "sha256",
+        },
+      ),
+    );
+    const appleToken = tokenOf(
+      (await appleOnly.forCustomer("cus-1", new Date()))!.apple!,
+    );
+    await assert.rejects(
+      () => controller.google(appleToken, request),
+      NotFoundException,
+    );
+    const gone = tokenOf(
+      (await wallet.forCustomer("cus-1", new Date()))!.google!,
+    );
+    customers.delete("cus-1");
+    try {
+      await assert.rejects(
+        () => controller.google(gone, request),
+        NotFoundException,
+      );
+    } finally {
+      customers.set("cus-1", {
+        id: "cus-1",
+        customerNumber: "VEVO-0001",
+        displayName: "Teszt Vevő",
+      });
+    }
+  });
+
+  it("the logo is served only when the switch is on and Google is set up", async () => {
+    assert.ok((await wallet.logo())!.length > 100);
+    assert.equal(await service(configWith({ enabled: false })).logo(), null);
+    assert.equal(await service(configWith({ google: null })).logo(), null);
+  });
+});
+
+describe(
+  "the Apple endpoint",
+  {
+    skip:
+      opensslAvailable() || process.env.CI
+        ? false
+        : "az openssl nincs telepítve",
+  },
+  () => {
+    let pki: TestPki;
+    before(() => {
+      pki = createTestPki();
+    });
+    after(() => pki.cleanup());
+
+    const appleConfig = () =>
+      configWith(
+        { google: null },
+        {
+          passTypeId: "pass.hu.example.torzskartya",
+          teamId: "ABCDE12345",
+          signerCertPem: pki.signerCertPem,
+          signerKeyPem: pki.signerKeyPem,
+          keyPassphrase: undefined,
+          wwdrPem: pki.caPem,
+          digest: "sha256",
+        },
+      );
+    const request = {
+      headers: {},
+      socket: { remoteAddress: "10.9.9.8" },
+    } as unknown as Parameters<LoyaltyWalletController["apple"]>[1];
+
+    it("a valid link downloads a pass for that customer, with the pkpass type; a non-latin-1 customer number gets no Apple link", async () => {
+      const wallet = service(appleConfig());
+      const controller = new LoyaltyWalletController(wallet);
+      const links = await wallet.forCustomer("cus-1", new Date());
+      const file = await controller.apple(tokenOf(links!.apple!), request);
+      assert.equal(file.getHeaders().type, "application/vnd.apple.pkpass");
+      assert.match(
+        String(file.getHeaders().disposition),
+        /attachment; filename="acropora-torzskartya\.pkpass"/,
+      );
+      const zip = new PizZip(file.getStream().read() as Buffer);
+      assert.equal(
+        JSON.parse(zip.file("pass.json")!.asText()).serialNumber,
+        "VEVO-0001",
+      );
+      assert.equal(await wallet.forCustomer("cus-latin", new Date()), null);
+    });
+
+    it("a Google-platform token and a forged one are the same 404 on the Apple route", async () => {
+      const both = service(configWith({}, appleConfig().apple));
+      const controller = new LoyaltyWalletController(both);
+      const links = await both.forCustomer("cus-1", new Date());
+      await assert.rejects(
+        () => controller.apple(tokenOf(links!.google!), request),
+        NotFoundException,
+      );
+      await assert.rejects(
+        () => controller.apple("x.y", request),
+        NotFoundException,
+      );
+    });
+  },
+);

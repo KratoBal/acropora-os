@@ -11,6 +11,7 @@ import {
 
 import type {
   MedusaAdminClient,
+  MedusaCustomerDetail,
   MedusaCustomerRef,
 } from "../integrations/medusa/medusa-admin.client.js";
 import { MedusaConnectionError } from "../integrations/medusa/medusa-connection.types.js";
@@ -59,6 +60,18 @@ function fakeRepository(
     linkedMedusaCustomer: async (customerId: string) =>
       [...links].find(([, owner]) => owner === customerId)?.[0] ?? null,
     customerOfMedusa: async (medusaId: string) => links.get(medusaId) ?? null,
+    relinkMedusaCustomer: async (
+      customerId: string,
+      from: string,
+      to: string,
+    ) => {
+      if (links.get(from) !== customerId) return { status: "stale" as const };
+      const owner = links.get(to);
+      if (owner) return { status: "taken" as const, owner };
+      links.delete(from);
+      links.set(to, customerId);
+      return { status: "moved" as const };
+    },
     link: async (customerId: string, medusaId: string) => {
       if (options.raceOwner) return options.raceOwner;
       links.set(medusaId, customerId);
@@ -88,12 +101,22 @@ function fakeRepository(
   return { repository, links, requests };
 }
 
-function fakeClient(found: MedusaCustomerRef[]) {
+function fakeClient(
+  found: MedusaCustomerRef[],
+  details: Record<string, MedusaCustomerDetail> = {},
+  retrieveError?: Error,
+) {
   const calls = {
     find: [] as Array<readonly string[]>,
     create: [] as Array<Record<string, unknown>>,
+    retrieve: [] as string[],
   };
   const client = {
+    retrieveCustomer: async (id: string) => {
+      calls.retrieve.push(id);
+      if (retrieveError) throw retrieveError;
+      return details[id] ?? null;
+    },
     findCustomersByEmail: async (emails: readonly string[]) => {
       calls.find.push(emails);
       return found;
@@ -379,5 +402,173 @@ describe("LoyaltyCardLinkService.request", () => {
       BadRequestException,
     );
     assert.equal(requests.length, 0);
+  });
+});
+
+/**
+ * A REGISZTRÁCIÓ ÁTVITTE A VENDÉG PONTJAIT, A KÖTÉS KÖVETI (commerce #925, e295215d). MI PIROSÍT: ha a kötés a vendégen marad, miután a
+ * webshop `merged_into`-t írt rá (a jóváírás és az egyenleg a vendégre menne); ha a regisztrált egy másik OS-vevőé, de a kötés mégis
+ * mozog (idegen vevőre vinne); ha egy érvénytelen jelzés (nincs fiók, más e-mail-cím) átköt; ha az ismétlés újra ír; ha egy kiesett
+ * webshop eltörné a feloldást; vagy ha minden feloldás kérdez a webshoptól a gyorsítótár helyett.
+ */
+describe("LoyaltyCardLinkService: following the guest's merged_into", () => {
+  const guestDetail = (
+    over: Partial<MedusaCustomerDetail> = {},
+  ): MedusaCustomerDetail => ({
+    id: "cus_guest",
+    email: "Anna@Example.test",
+    has_account: false,
+    metadata: {
+      merged_into: "cus_reg",
+      acropora_customer_number: "VEVO-00042",
+    },
+    ...over,
+  });
+  const regDetail = (
+    over: Partial<MedusaCustomerDetail> = {},
+  ): MedusaCustomerDetail => ({
+    id: "cus_reg",
+    email: "anna@example.test",
+    has_account: true,
+    metadata: null,
+    ...over,
+  });
+  const details = (guest = guestDetail(), reg = regDetail()) => ({
+    cus_guest: guest,
+    cus_reg: reg,
+  });
+
+  it("moves the link from the guest to the registered customer, in the lookup and in the full resolution, and logs nothing else", async () => {
+    const { repository, links } = fakeRepository({
+      links: [["cus_guest", "c1"]],
+    });
+    const { client, calls } = fakeClient([], details());
+    const svc = service(repository, client);
+    assert.equal(await svc.existingLink("c1"), "cus_reg");
+    assert.equal(links.get("cus_reg"), "c1");
+    assert.equal(
+      links.has("cus_guest"),
+      false,
+      "the guest's row moved, it was not copied",
+    );
+    assert.deepEqual(calls.retrieve, ["cus_guest", "cus_reg"]);
+    // the full resolution reads the moved link, and the registered customer is not merged into anything
+    assert.deepEqual(await svc.medusaCustomerFor("c1"), {
+      medusaCustomerId: "cus_reg",
+      source: "linked",
+    });
+  });
+
+  it("is idempotent: the second resolution finds the link already on the registered customer and moves nothing", async () => {
+    const { repository } = fakeRepository({ links: [["cus_guest", "c1"]] });
+    const { client } = fakeClient([], details());
+    const svc = service(repository, client);
+    await svc.existingLink("c1");
+    // a different process: no cache, but the link is already moved, and the registered customer has an account
+    const other = service(repository, fakeClient([], details()).client);
+    assert.equal(await other.existingLink("c1"), "cus_reg");
+    assert.equal(await other.existingLink("c1"), "cus_reg");
+  });
+
+  it("does not move when the registered customer belongs to ANOTHER OS customer: 409, the link stays", async () => {
+    const { repository, links } = fakeRepository({
+      links: [
+        ["cus_guest", "c1"],
+        ["cus_reg", "c2"],
+      ],
+    });
+    const { client } = fakeClient([], details());
+    await assert.rejects(
+      () => service(repository, client).existingLink("c1"),
+      ConflictException,
+    );
+    assert.equal(links.get("cus_guest"), "c1");
+    assert.equal(links.get("cus_reg"), "c2");
+  });
+
+  it("an invalid signal changes nothing: no account on the target, another address, a missing target, a self reference", async () => {
+    for (const bad of [
+      details(guestDetail(), regDetail({ has_account: false })),
+      details(guestDetail(), regDetail({ email: "masvalaki@example.test" })),
+      { cus_guest: guestDetail() },
+      details(guestDetail({ metadata: { merged_into: "cus_guest" } })),
+    ]) {
+      const { repository, links } = fakeRepository({
+        links: [["cus_guest", "c1"]],
+      });
+      const { client } = fakeClient([], bad);
+      assert.equal(
+        await service(repository, client).existingLink("c1"),
+        "cus_guest",
+      );
+      assert.equal(links.get("cus_guest"), "c1");
+    }
+  });
+
+  it("a guest without the signal, or a registered link, is left alone", async () => {
+    const { repository } = fakeRepository({ links: [["cus_guest", "c1"]] });
+    const { client } = fakeClient([], {
+      cus_guest: guestDetail({ metadata: null }),
+    });
+    assert.equal(
+      await service(repository, client).existingLink("c1"),
+      "cus_guest",
+    );
+    const registeredLink = fakeRepository({ links: [["cus_reg", "c1"]] });
+    const { client: other, calls } = fakeClient([], details());
+    assert.equal(
+      await service(registeredLink.repository, other).existingLink("c1"),
+      "cus_reg",
+    );
+    assert.deepEqual(
+      calls.retrieve,
+      ["cus_reg"],
+      "only the link itself is read",
+    );
+  });
+
+  it("an unreachable webshop does not break the resolution: the link stays on the old id", async () => {
+    const { repository, links } = fakeRepository({
+      links: [["cus_guest", "c1"]],
+    });
+    const { client } = fakeClient([], {}, new Error("ECONNRESET"));
+    assert.equal(
+      await service(repository, client).existingLink("c1"),
+      "cus_guest",
+    );
+    assert.equal(links.get("cus_guest"), "c1");
+  });
+
+  it("asks the webshop only once within the cache window for a link that is not merged, and again after it", async () => {
+    const { repository } = fakeRepository({ links: [["cus_guest", "c1"]] });
+    const { client, calls } = fakeClient([], {
+      cus_guest: guestDetail({ metadata: null }),
+    });
+    const svc = service(repository, client);
+    const realNow = Date.now;
+    let clock = 1_000_000;
+    Date.now = () => clock;
+    try {
+      await svc.existingLink("c1");
+      await svc.existingLink("c1");
+      assert.equal(
+        calls.retrieve.length,
+        1,
+        "the second call came from the cache",
+      );
+      clock += LoyaltyCardLinkService.MERGE_CHECK_TTL_MS + 1;
+      await svc.existingLink("c1");
+      assert.equal(calls.retrieve.length, 2, "after the window it asks again");
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
+  it("existingLink is null without a link and never creates one", async () => {
+    const { repository } = fakeRepository();
+    const { client, calls } = fakeClient([], details());
+    assert.equal(await service(repository, client).existingLink("c1"), null);
+    assert.deepEqual(calls.create, []);
+    assert.deepEqual(calls.retrieve, []);
   });
 });

@@ -83,6 +83,36 @@ export class LoyaltyCardRepository {
   }
 
   /**
+   * A MERGED GUEST'S LINK MOVES TO THE REGISTERED CUSTOMER (commerce #925, card e295215d): the row of this OS customer that points at the
+   * guest now points at the registered customer. ONE conditional update, so a second caller (or a second process) finds the row already
+   * moved: `stale`. If another OS customer already owns the registered customer (`@@unique(system, externalId)`), nothing moves: `taken`.
+   */
+  async relinkMedusaCustomer(
+    customerId: string,
+    from: string,
+    to: string,
+  ): Promise<
+    | { status: "moved" }
+    | { status: "stale" }
+    | { status: "taken"; owner: string | null }
+  > {
+    try {
+      const moved = await this.database.customerExternalAccount.updateMany({
+        where: { customerId, system: "MEDUSA", externalId: from },
+        data: { externalId: to },
+      });
+      return moved.count === 1 ? { status: "moved" } : { status: "stale" };
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === "P2002"
+      )
+        return { status: "taken", owner: await this.customerOfMedusa(to) };
+      throw error;
+    }
+  }
+
+  /**
    * Stores the link. If the same webshop customer was linked in the meantime (two clicks), the stored owner is returned: the
    * caller decides whether it is the same OS customer.
    */

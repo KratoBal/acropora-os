@@ -760,6 +760,11 @@ export interface MedusaCustomerRef {
   has_account: boolean;
 }
 
+/** Egy webshop-vevő a metaadatával együtt (a `merged_into` jelzés miatt, e295215d). */
+export interface MedusaCustomerDetail extends MedusaCustomerRef {
+  metadata: Record<string, unknown> | null;
+}
+
 export interface MedusaLoyaltyAdjustment {
   balance: number;
   entry: MedusaLoyaltyEntry;
@@ -1311,6 +1316,8 @@ export interface MedusaAdminClient {
    * hívó adja meg a cím alakjait (például az eredetit és a kisbetűset).
    */
   findCustomersByEmail(emails: readonly string[]): Promise<MedusaCustomerRef[]>;
+  /** Egy vevő az azonosítója szerint, metaadattal; a webshop 404-e `null` (nincs ilyen vevő), minden más hiba kivétel. */
+  retrieveCustomer(id: string): Promise<MedusaCustomerDetail | null>;
   /**
    * Fiók és jelszó nélküli webshop-vevő (`has_account` hamis) a törzskártyához (acrobot 64894): a pont az ő főkönyvére kerül.
    * Ha később ugyanezzel a címmel regisztrál, a Medusa ÚJ vevőt hoz létre (commerce `credit-order-accrual.ts`), tehát az egyenleg
@@ -2666,6 +2673,19 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
       `/admin/customers?${params.toString()}`,
     );
     return body.customers ?? [];
+  }
+
+  async retrieveCustomer(id: string): Promise<MedusaCustomerDetail | null> {
+    try {
+      const body = await this.request<{ customer?: MedusaCustomerDetail }>(
+        `/admin/customers/${encodeURIComponent(id)}?fields=${encodeURIComponent("id,email,has_account,metadata")}`,
+      );
+      return body.customer ?? null;
+    } catch (error) {
+      if (error instanceof MedusaAdminHttpError && error.status === 404)
+        return null;
+      throw error;
+    }
   }
 
   async createCustomer(input: {

@@ -92,6 +92,8 @@ export interface QuoteEventDto {
   versionId: string | null;
   kind: string;
   actorUserId: string | null;
+  /** The actor's display name for the page's Események block; null when the actor is gone or the event is the system's. */
+  actorName?: string | null;
   createdAt: string;
   payload: Record<string, string | number | boolean> | null;
 }
@@ -218,6 +220,14 @@ export interface QuoteReplacementDto {
   status: QuoteStatusValue;
   createdAt: string;
 }
+/**
+ * A MÁSOLAT FORRÁSA (Luca 2026-12-02, 672b8462): melyik ajánlatból készült ez másolatként. A szám a létrehozás eseményéből jön, tehát a
+ * forrás törlése után is megmarad; az azonosító csak akkor van, ha a forrás még létezik (kattintható), különben `null`.
+ */
+export interface QuoteCopySourceDto {
+  quoteNumber: string;
+  quoteId: string | null;
+}
 export interface QuoteInternalDto {
   audience: "internal";
   id: string;
@@ -251,6 +261,8 @@ export interface QuoteInternalDto {
   handoff: QuoteHandoffSummaryDto | null;
   /** The quotes made as a copy of this one, newest first; filled for a CANCELLED quote only (the page's "Visszavonva, helyette" band). */
   replacedBy?: QuoteReplacementDto[];
+  /** The quote this one was copied from, or null when it was made from a template or from scratch. */
+  copiedFrom?: QuoteCopySourceDto | null;
 }
 export interface QuoteBomItemDto extends QuoteBomLineDto {
   unitCost: string | null;
@@ -287,6 +299,8 @@ export interface QuoteListItemDto {
   createdByName: string | null;
   createdAt: string;
   updatedAt: string;
+  /** The quote this one was copied from, or null (Luca 2026-12-02, 672b8462). */
+  copiedFrom?: QuoteCopySourceDto | null;
   latestVersion: {
     id: string;
     versionNumber: number;
@@ -566,6 +580,8 @@ export interface PublicQuoteDto {
   versionNumber: number;
   /** YYYY-MM-DD */
   validUntil: string;
+  /** YYYY-MM-DD, Budapest: the day this version was published, i.e. when the offer the customer sees was last changed (Luca 2026-12-02, 672b8462). Optional: an older answer has none. */
+  modifiedAt?: string;
   currency: string;
   priceDisplay: string;
   customerName: string | null;

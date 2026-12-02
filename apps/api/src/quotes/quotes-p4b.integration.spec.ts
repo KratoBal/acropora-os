@@ -267,6 +267,8 @@ describe(
           "customerName",
           "hasAlternatives",
           "items",
+          // a vevő által látott verzió publikálásának napja (Budapest), Luca 2026-12-02: egy nap, nem személyes adat
+          "modifiedAt",
           "netTotal",
           "netTotalWithOptionals",
           "optionalNetTotal",
@@ -279,6 +281,8 @@ describe(
         ],
         "PUBLIC-KEYS",
       );
+      // the day itself: a plain YYYY-MM-DD (the Budapest day of the publication), nothing else rides on the key
+      assert.match(String(page.body!.modifiedAt), /^\d{4}-\d{2}-\d{2}$/);
       assert.deepEqual(Object.keys(page.body!.items[0]).sort(), [
         "alternativeOf",
         "chosen",

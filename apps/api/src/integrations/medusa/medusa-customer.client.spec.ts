@@ -69,3 +69,43 @@ describe("the new customer", () => {
     assert.deepEqual(got, customer);
   });
 });
+
+describe("retrieving one customer with its metadata", () => {
+  it("asks the admin route by id with the metadata field and returns the customer", async () => {
+    const sent: Sent[] = [];
+    const customer = {
+      id: "cus_g",
+      email: "a@b.test",
+      has_account: false,
+      metadata: { merged_into: "cus_r" },
+    };
+    const got = await clientOf({ customer }, sent).retrieveCustomer("cus_g");
+    assert.deepEqual(got, customer);
+    const url = new URL(sent[0]!.url);
+    assert.equal(url.pathname, "/admin/customers/cus_g");
+    assert.equal(
+      url.searchParams.get("fields"),
+      "id,email,has_account,metadata",
+    );
+  });
+
+  it("encodes the id, and a reply without a customer is null", async () => {
+    const sent: Sent[] = [];
+    assert.equal(await clientOf({}, sent).retrieveCustomer("cus/../x"), null);
+    assert.ok(new URL(sent[0]!.url).pathname.endsWith("/cus%2F..%2Fx"));
+  });
+
+  it("a 404 from the shop is null (no such customer), any other error is thrown", async () => {
+    const withStatus = (status: number) =>
+      new HttpMedusaAdminClient(
+        { baseUrl: "https://shop.test", apiKey: "k" },
+        (async () =>
+          new Response(JSON.stringify({ message: "x" }), {
+            status,
+            headers: { "content-type": "application/json" },
+          })) as typeof fetch,
+      );
+    assert.equal(await withStatus(404).retrieveCustomer("cus_x"), null);
+    await assert.rejects(() => withStatus(500).retrieveCustomer("cus_x"));
+  });
+});

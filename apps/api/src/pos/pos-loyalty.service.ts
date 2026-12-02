@@ -235,7 +235,7 @@ export class PosLoyaltyService {
     let loyaltyBalance: number | null = null;
     let redemption: PosCustomerLookup["redemption"] = null;
     try {
-      const linked = await this.rows.medusaLink(customer.id);
+      const linked = await this.linker.existingFor(customer.id);
       if (linked) {
         loyaltyBalance = await this.shop.balance(linked);
         // a beváltás szabálya csak akkor jön, ha van mit beváltani: a mező máskülönben el sem kell

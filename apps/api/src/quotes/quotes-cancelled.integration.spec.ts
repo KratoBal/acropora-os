@@ -20,6 +20,9 @@ const gate = integrationDatabaseGate(process.env);
 const PREFIX = "AJ-QCL-IT-";
 
 async function removeLeftovers() {
+  await prisma.quoteEvent.deleteMany({
+    where: { quote: { quoteNumber: { startsWith: PREFIX } } },
+  });
   await prisma.quoteVersion.updateMany({
     where: { quote: { quoteNumber: { startsWith: PREFIX } } },
     data: { createdFromVersionId: null },
@@ -102,6 +105,24 @@ describe("a visszavont ajánlat", { skip: gate.mode === "skip" }, () => {
       createdFromVersionId: ids.CANC!.version,
       createdAt: new Date("2026-12-03T10:00:00Z"),
     });
+    // the copy event, as `copyAsNew` writes it: the source's NUMBER is in the payload (COPY2's source is already deleted)
+    for (const [key, source] of [
+      ["COPY1", `${PREFIX}CANC`],
+      ["COPY2", `${PREFIX}GONE`],
+    ] as const)
+      await prisma.quoteEvent.create({
+        data: {
+          quoteId: ids[key]!.quote,
+          versionId: ids[key]!.version,
+          kind: "CREATED",
+          payload: {
+            quoteNumber: `${PREFIX}${key}`,
+            versionNumber: 1,
+            outcome: "COPY",
+            copiedFromQuoteNumber: source,
+          },
+        },
+      });
     // a second version INSIDE the cancelled quote made from its first (a new version, not a replacement)
     await prisma.quoteVersion.create({
       data: {
@@ -199,5 +220,57 @@ describe("a visszavont ajánlat", { skip: gate.mode === "skip" }, () => {
       false,
       "csak a visszavont ajánlatnál töltődik",
     );
+  });
+
+  // Luca 2026-12-02 (672b8462): where a copy came from. The number comes from the creation event, so it survives the source's deletion.
+  it("a másolat forrása a létrehozás eseményéből jön: a szám megmarad a törölt forrásnál is, az azonosító csak a létezőnél", async () => {
+    const sources = await repository.copySources([
+      ids.COPY1!.quote,
+      ids.COPY2!.quote,
+      ids.OPEN!.quote,
+    ]);
+    assert.deepEqual(sources.get(ids.COPY1!.quote), {
+      quoteNumber: `${PREFIX}CANC`,
+      quoteId: ids.CANC!.quote,
+    });
+    assert.deepEqual(sources.get(ids.COPY2!.quote), {
+      quoteNumber: `${PREFIX}GONE`,
+      quoteId: null,
+    });
+    assert.equal(sources.has(ids.OPEN!.quote), false, "nem másolat: nincs sor");
+    assert.equal((await repository.copySources([])).size, 0);
+  });
+
+  it("a lista és a lap is hordozza a forrást, és a lap az esemény szereplőjének nevét is (üresen, ha nincs)", async () => {
+    const list = await service.list(admin, 1, 100, { q: PREFIX });
+    const by = new Map(list.items.map((row) => [row.quoteNumber, row]));
+    assert.deepEqual(by.get(`${PREFIX}COPY1`)!.copiedFrom, {
+      quoteNumber: `${PREFIX}CANC`,
+      quoteId: ids.CANC!.quote,
+    });
+    assert.equal(by.get(`${PREFIX}OPEN`)!.copiedFrom, null);
+    const copy = (await service.get(ids.COPY1!.quote, admin)) as {
+      copiedFrom: unknown;
+      events: Array<{
+        kind: string;
+        actorName?: string | null;
+        payload: Record<string, unknown> | null;
+      }>;
+    };
+    assert.deepEqual(copy.copiedFrom, {
+      quoteNumber: `${PREFIX}CANC`,
+      quoteId: ids.CANC!.quote,
+    });
+    assert.equal(copy.events[0]!.kind, "CREATED");
+    assert.equal(copy.events[0]!.actorName, null);
+    assert.equal(
+      copy.events[0]!.payload?.copiedFromQuoteNumber,
+      `${PREFIX}CANC`,
+      "a szám az eseménylistában is látszik",
+    );
+    const open = (await service.get(ids.OPEN!.quote, admin)) as {
+      copiedFrom: unknown;
+    };
+    assert.equal(open.copiedFrom, null);
   });
 });

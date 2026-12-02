@@ -59,10 +59,43 @@ describe("quoteDeleteVerdict", () => {
     }
   });
 
-  it("a cancelled quote says it cannot be deleted and where it is found", () => {
-    const verdict = quoteDeleteVerdict(quote({ status: "CANCELLED" }));
-    expect(verdict.deletable).toBe(false);
-    expect("reason" in verdict && verdict.reason).toMatch(/Visszavonva/);
+  it("a cancelled quote that never went out is deletable, with the cancellation event allowed (Luca 2026-12-02, 672b8462)", () => {
+    const cancelled = quote({
+      status: "CANCELLED",
+      events: [
+        { kind: "CREATED" },
+        { kind: "PUBLISHED" },
+        { kind: "CANCELLED" },
+      ] as QuoteDetailDto["events"],
+    });
+    expect(quoteDeleteVerdict(cancelled)).toEqual({
+      deletable: true,
+      publishedVersions: 0,
+    });
+  });
+
+  it("a cancelled quote that went out stays: the reason says so and does not point to a cancellation that is already done", () => {
+    for (const kind of ["SENT", "LINK_ISSUED", "ACCEPTED"]) {
+      const verdict = quoteDeleteVerdict(
+        quote({
+          status: "CANCELLED",
+          events: [
+            { kind: "CREATED" },
+            { kind },
+            { kind: "CANCELLED" },
+          ] as QuoteDetailDto["events"],
+        }),
+      );
+      expect(verdict.deletable, kind).toBe(false);
+      const reason = "reason" in verdict ? verdict.reason : "";
+      expect(reason, kind).toMatch(/nem törölhető/);
+      expect(reason, kind).not.toMatch(/Visszavonás/);
+    }
+    // and the same events on a draft DO point to the cancellation
+    const draft = quoteDeleteVerdict(
+      quote({ events: [{ kind: "SENT" }] as QuoteDetailDto["events"] }),
+    );
+    expect("reason" in draft && draft.reason).toMatch(/Visszavonás/);
   });
 
   it("a draft that went out is not deletable: a mail, an acceptance, a handoff, or any event past creation, a new version and a publish", () => {

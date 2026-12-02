@@ -19,6 +19,19 @@ export interface SelectableItem {
   unitNetPrice: Prisma.Decimal;
 }
 
+/**
+ * A VEVŐ ÁLTAL LÁTOTT AJÁNLAT UTOLSÓ VÁLTOZÁSÁNAK NAPJA (Luca 2026-12-02, 672b8462): a verzió publikálásának napja Budapest szerint; ami még
+ * nincs publikálva, annak az utolsó módosítása. A nap a budapesti naptári nap, nem az UTC dátum (egy esti változás ne csússzon át másnapra).
+ */
+export function publicModifiedDay(
+  publishedAt: Date | null,
+  updatedAt: Date,
+): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Budapest",
+  }).format(publishedAt ?? updatedAt);
+}
+
 const ZERO = new Prisma.Decimal(0);
 const net = (item: SelectableItem) => item.quantity.times(item.unitNetPrice);
 

@@ -1,5 +1,6 @@
 import { Module } from "@nestjs/common";
 
+import { LoyaltyCardModule } from "../loyalty-card/loyalty-card.module.js";
 import { WebshopOrdersModule } from "../orders/webshop-orders/webshop-orders.module.js";
 import { PosController } from "./pos.controller.js";
 import { PosInternalUseRepository } from "./pos-internal-use.repository.js";
@@ -22,7 +23,7 @@ import { PosSaleService } from "./pos-sale.service.js";
 // no other provider in this module ever used UnasApiClient/UnasAuthService.
 @Module({
   // a webshop admin kliense (a hűségpont főkönyve): a rendelés-modul szolgáltatása
-  imports: [WebshopOrdersModule],
+  imports: [WebshopOrdersModule, LoyaltyCardModule],
   controllers: [PosController],
   providers: [
     PosLoyaltyRepository,
