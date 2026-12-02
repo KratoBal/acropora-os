@@ -93,12 +93,17 @@ export class QuotePublicService {
         status: true,
         validUntil: true,
         publishedAt: true,
-        updatedAt: true,
         currency: true,
         priceDisplay: true,
         customerSnapshot: true,
         quote: {
-          select: { quoteNumber: true, title: true, status: true },
+          // `updatedAt`: a QuoteVersion-nek nincs, az ajánlaté a tartalék a még nem publikált verzió módosítási napjához
+          select: {
+            quoteNumber: true,
+            title: true,
+            status: true,
+            updatedAt: true,
+          },
         },
         acceptances: {
           where: { revokedAt: null },
@@ -147,7 +152,10 @@ export class QuotePublicService {
       versionNumber: version.versionNumber,
       validUntil: version.validUntil.toISOString().slice(0, 10),
       // a vevő által látott ajánlat utolsó változása: a verzió publikálásának napja (Budapest), annak híján az utolsó módosítás napja
-      modifiedAt: publicModifiedDay(version.publishedAt, version.updatedAt),
+      modifiedAt: publicModifiedDay(
+        version.publishedAt,
+        version.quote.updatedAt,
+      ),
       currency: version.currency,
       priceDisplay: version.priceDisplay,
       customerName:
