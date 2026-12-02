@@ -152,6 +152,80 @@ describe("classifySuggestion: the rows of Balázs's screenshot", () => {
     );
   });
 
+  it("a PDF forwarded from our own domain stays on the list when its subject or file name says invoice, also without a number (acrobot 64670, the live four)", () => {
+    const own = (fileName: string, subject: string | null, sender: string) =>
+      classifySuggestion(doc(fileName, subject, null, "INVOICE", sender));
+    assert.deepEqual(
+      own(
+        "72-251008- Acropora Scan_0001.pdf",
+        "Aquadecor számlák",
+        "balazs@acropora.hu",
+      ),
+      { kind: "INVOICE" },
+    );
+    assert.deepEqual(
+      own(
+        "Acropora faktura za usluge 29.04.2026 .pdf",
+        "Aquadecor számlák",
+        "balazs@acropora.hu",
+      ),
+      { kind: "INVOICE" },
+    );
+    assert.deepEqual(
+      own("AR 8277 Kratochwill.pdf", "szamlak", "info@acropora.hu"),
+      {
+        kind: "INVOICE",
+      },
+    );
+    assert.deepEqual(
+      own("HUAAB.PDF", "Re: Hiányzó számlák", "Luca <luca@acropora.hu>"),
+      {
+        kind: "INVOICE",
+      },
+    );
+    // the word in the file name alone is enough, and so are the other spellings
+    assert.deepEqual(own("Rechnung_2026.pdf", null, "info@acropora.hu"), {
+      kind: "INVOICE",
+    });
+    assert.deepEqual(own("scan.pdf", "Fwd: invoice", "info@acropora.hu"), {
+      kind: "INVOICE",
+    });
+    // the narrowing is exactly that: the other own-domain forwards (no invoice word) and every outside sender stay in the pile
+    for (const [fileName, subject, sender] of [
+      [
+        "AF_Speciális világítástechnikai eszközök.pdf",
+        "Fwd: A Fővárosi Állat- és Növénykert",
+        "balazs@acropora.hu",
+      ],
+      [
+        "5_ACROPORA_megrendelő_2026.06.30.pdf",
+        "Acropora megrendelő",
+        "luca@acropora.hu",
+      ],
+      [
+        "MKV_kolcsonkerelmi_Ovadekot.pdf",
+        "Fwd: Bankgarancia igénylése",
+        "info@acropora.hu",
+      ],
+      ["egyenleg_2026.pdf", "Egyenlegközlő", "kozkep@gmail.com"],
+      ["scan.pdf", "számlák", "valaki@masik-ceg.example"],
+      ["scan.pdf", "számlázás", "info@acropora.hu"],
+    ] as const) {
+      assert.deepEqual(own(fileName, subject, sender), {
+        kind: "NOT_INVOICE",
+        reason: "UNREADABLE",
+      });
+    }
+    // an own-domain forward whose name says order confirmation or proforma is still not an invoice: the content marker goes first
+    assert.deepEqual(
+      own("proforma-invoice-5431.pdf", "számlák", "info@acropora.hu"),
+      {
+        kind: "NOT_INVOICE",
+        reason: "PROFORMA",
+      },
+    );
+  });
+
   it("the real invoices stay: a number with an amount, or with a supplier", () => {
     assert.deepEqual(
       classifySuggestion(
