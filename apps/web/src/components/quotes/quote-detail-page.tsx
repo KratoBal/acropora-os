@@ -18,6 +18,7 @@ import {
   type QuoteDetailDto,
   type QuoteInternalVersion,
 } from "@acropora/types";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
@@ -69,6 +70,13 @@ export function latestVersion(
  * kiküldés a későbbi fázisoké (P2-P4): adat nélkül nem rajzoljuk ki.
  */
 export function QuoteDetailPage({ quoteId }: { quoteId: string }) {
+  // A LAP ÁLLAPOTA AZ AJÁNLATÉ, ÉS AZ AZONOSÍTÓVAL VÁLT (Luca 2026-12-02, acrobot 64914): a Másolat után a böngésző ugyanerre az
+  // útvonalra lép az új azonosítóval, és a komponens nem épül újra: az előző ajánlat adatai és a `busy` jelző az új cím alatt maradtak,
+  // és a Publikálás a RÉGI ajánlat piszkozatát publikálhatta volna. A `key` újraépíti, tehát minden állapot tiszta.
+  return <QuoteDetailView key={quoteId} quoteId={quoteId} />;
+}
+
+function QuoteDetailView({ quoteId }: { quoteId: string }) {
   const { session } = useAuth();
   const router = useRouter();
   const token = session?.token ?? "";
@@ -332,6 +340,35 @@ export function QuoteDetailPage({ quoteId }: { quoteId: string }) {
 
   return (
     <PilotThemeRoot theme="light" className="space-y-6">
+      {quote.status === "CANCELLED" ? (
+        // Luca (acrobot 64908, 2026-12-02): a visszavont ajánlat lapja felül mondja ki, hogy visszavont, és mi lett a helyette
+        <div
+          role="status"
+          data-testid="quote-cancelled-band"
+          className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900"
+        >
+          <span className="font-semibold">Visszavonva</span>
+          {quote.replacedBy && quote.replacedBy.length > 0 ? (
+            <>
+              , helyette:{" "}
+              {quote.replacedBy.map((copy, index) => (
+                <span key={copy.id}>
+                  {index > 0 ? ", " : ""}
+                  <Link
+                    href={`${QUOTES_PATH}/${copy.id}`}
+                    className="font-semibold underline"
+                    data-testid="quote-cancelled-band-link"
+                  >
+                    {copy.quoteNumber}
+                  </Link>
+                </span>
+              ))}
+            </>
+          ) : (
+            "."
+          )}
+        </div>
+      ) : null}
       <PilotPageHeader
         eyebrow="Értékesítés / Árajánlatok"
         title={`${quote.quoteNumber} · ${quote.customerName ?? quote.title}`}
