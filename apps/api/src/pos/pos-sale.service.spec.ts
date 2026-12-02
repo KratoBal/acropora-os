@@ -9,6 +9,7 @@ import type {
   PosSaleRepository,
   PosSaleVariantInfo,
 } from "./pos-sale.repository.js";
+import type { PosLoyaltyService } from "./pos-loyalty.service.js";
 import { PosSaleService } from "./pos-sale.service.js";
 
 /**
@@ -108,6 +109,7 @@ function fakeSaleResult(
 function buildService(options: {
   variants: Map<string, TestVariantInfo>;
   warehouseId?: string;
+  loyalty?: PosLoyaltyService;
   createSale?: (params: CreatePosSaleParams) => Promise<CreatePosSaleResult>;
 }) {
   let capturedCreateSaleParams: CreatePosSaleParams | undefined;
@@ -135,7 +137,7 @@ function buildService(options: {
       return fakeSaleResult(params, options.variants);
     },
   } as unknown as PosSaleRepository;
-  const service = new PosSaleService(repository);
+  const service = new PosSaleService(repository, options.loyalty);
   return {
     service,
     getCapturedCreateSaleParams: () => capturedCreateSaleParams,
@@ -588,5 +590,100 @@ describe("PosSaleService.createSale", () => {
     );
 
     assert.equal(calls, 5);
+  });
+});
+
+describe("PosSaleService.createSale: the customer's loyalty points (e295215d, 3rd slice)", () => {
+  const withLoyalty = (
+    accrue: (sale: {
+      id: string;
+      orderNumber: string;
+      customerId: string;
+      totalGross: string;
+    }) => Promise<unknown>,
+  ) => {
+    const seen: unknown[] = [];
+    const loyalty = {
+      accrueForSale: async (sale: {
+        id: string;
+        orderNumber: string;
+        customerId: string;
+        totalGross: string;
+      }) => {
+        seen.push(sale);
+        return accrue(sale);
+      },
+    } as unknown as PosLoyaltyService;
+    return { loyalty, seen };
+  };
+
+  it("a sale with a customer asks for the points on the sale's gross, after the sale, and returns what came of it", async () => {
+    const { loyalty, seen } = withLoyalty(async () => ({
+      state: "ACCRUED",
+      points: 3,
+      reason: null,
+    }));
+    const { service } = buildService({
+      variants: new Map([["variant-1", variant()]]),
+      loyalty,
+    });
+    const result = await service.createSale(
+      baseInput({ customerId: "os-cus-1" }),
+      "user-1",
+    );
+    assert.deepEqual(result.loyalty, {
+      state: "ACCRUED",
+      points: 3,
+      reason: null,
+    });
+    assert.equal(seen.length, 1);
+    assert.deepEqual(seen[0], {
+      id: "sale-1",
+      orderNumber: (seen[0] as { orderNumber: string }).orderNumber,
+      customerId: "os-cus-1",
+      totalGross: "127",
+    });
+  });
+
+  it("a sale with no customer has no loyalty part and never asks", async () => {
+    const { loyalty, seen } = withLoyalty(async () => ({
+      state: "ACCRUED",
+      points: 3,
+      reason: null,
+    }));
+    const { service } = buildService({
+      variants: new Map([["variant-1", variant()]]),
+      loyalty,
+    });
+    const result = await service.createSale(baseInput(), "user-1");
+    assert.equal("loyalty" in result, false);
+    assert.equal(seen.length, 0);
+  });
+
+  it("a loyalty failure never fails the sale: the sale is made, without a loyalty part", async () => {
+    const { loyalty } = withLoyalty(async () => {
+      throw new Error("loyalty table gone");
+    });
+    const { service } = buildService({
+      variants: new Map([["variant-1", variant()]]),
+      loyalty,
+    });
+    const result = await service.createSale(
+      baseInput({ customerId: "os-cus-1" }),
+      "user-1",
+    );
+    assert.equal(result.detail.id, "sale-1");
+    assert.equal("loyalty" in result, false);
+  });
+
+  it("without the loyalty service (the older wiring) the sale works as before", async () => {
+    const { service } = buildService({
+      variants: new Map([["variant-1", variant()]]),
+    });
+    const result = await service.createSale(
+      baseInput({ customerId: "os-cus-1" }),
+      "user-1",
+    );
+    assert.equal("loyalty" in result, false);
   });
 });
