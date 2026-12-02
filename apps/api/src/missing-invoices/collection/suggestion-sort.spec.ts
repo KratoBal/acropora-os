@@ -158,4 +158,19 @@ describe("sortSuggestions", () => {
       /A teszt szerver levele \(próbacímre terítve\): 1/,
     );
   });
+
+  // a nulla összegű Google-számla (t-20261202-nulla-osszegu-szamla): a rendező --apply-ja a kupacba teszi, okkal
+  it("--apply puts a zero-total invoice on the pile with its own reason", async () => {
+    const zero = row(
+      "zero",
+      "5770057062.pdf",
+      { invoiceNumber: "5770057062", gross: "0", currency: "USD" },
+      null,
+      "payments-noreply@google.com",
+    );
+    const { d, writes } = deps([zero], []);
+    const report = await sortSuggestions(d, true);
+    assert.deepEqual(writes.pile, [[["zero"], "ZERO_TOTAL"]]);
+    assert.match(sortReport(report, true), /Nulla összegű számla: 1/);
+  });
 });

@@ -1115,10 +1115,12 @@ export function largestMoney(
   mérve élesen 16 dokumentum szövegén, acrobot 64743): a Kia Charge és az EPODEX „Teljes (bruttó) összeg”, az IONITY „Total
   invoice amount”, a Tessie „Esedékes összeg” (számla) és „Kifizetett összeg” (nyugta, a Budapest Airport parkolása is),
   egy Stripe-nyugta „Amount paid”, a Waterro „Total with discount” (a csupasz „Total :” ott a kedvezmény ELŐTTI összeg), a
-  Schutznetze „Total, no tax” (a „Subtotal, no tax” nem az: előtte betű nem állhat).
+  Schutznetze „Total, no tax” (a „Subtotal, no tax” nem az: előtte betű nem állhat). A három magyar címke után betű nem
+  állhat (t-20261202-nulla-osszegu-szamla): a Google-számla mondata, „…az esedékes összeget…”, különben címke lett, és a
+  következő sor első száma („1.”) végösszegnek látszott.
 */
 const TOTAL_LABEL =
-  /(v[ée]g[öo]sszeg|fizetend[őo]|brutt[óo]\s+[öo]sszesen|[öo]sszesen\s+fizetend[őo]|sz[áa]mla\s+[öo]sszege|teljes\s+(?:brutt[óo]\s+)?[öo]sszeg|esed[ée]kes\s+[öo]sszeg|kifizetett\s+[öo]sszeg|total\s+(amount|due|to\s+pay)|total\s+invoice\s+amount|total\s+with\s+discount|(?<!\p{L})total,\s*no\s+tax|amount\s+due|amount\s+paid|grand\s+total|invoice\s+total|gesamtbetrag|rechnungsbetrag|endbetrag|zu\s+zahlen|totale\s+(fattura|da\s+pagare)|montant\s+total)/iu;
+  /(v[ée]g[öo]sszeg|fizetend[őo]|brutt[óo]\s+[öo]sszesen|[öo]sszesen\s+fizetend[őo]|sz[áa]mla\s+[öo]sszege|teljes\s+(?:brutt[óo]\s+)?[öo]sszeg(?!\p{L})|esed[ée]kes\s+[öo]sszeg(?!\p{L})|kifizetett\s+[öo]sszeg(?!\p{L})|total\s+(amount|due|to\s+pay)|total\s+invoice\s+amount|total\s+with\s+discount|(?<!\p{L})total,\s*no\s+tax|amount\s+due|amount\s+paid|grand\s+total|invoice\s+total|gesamtbetrag|rechnungsbetrag|endbetrag|zu\s+zahlen|totale\s+(fattura|da\s+pagare)|montant\s+total)/iu;
 /*
   A CSUPASZ „TOTAL” A SOR ELEJÉN (Hetzner, kártya f7ece26b; mérve a 2026-08-05 és 2026-09-05 számlán): az összesítő sor
   „Total | € nettó | € ÁFA | € bruttó”, és a sor utolsó értéke a bruttó. Csak a sor elején, és csak ha utána elválasztó,
@@ -1183,11 +1185,40 @@ export function labelledTotal(
 ): { gross: string; currency: string } | null {
   const labelled = labelHits(lines, TOTAL_LABEL);
   const hits = labelled.length ? labelled : bareTotalHits(lines);
+  if (hits.length === 0) return zeroTotal(lines);
   const distinct = [...new Set(hits.map((h) => h.value))];
   if (distinct.length !== 1) return null;
   const currency =
     hits.find((h) => h.currency)?.currency ?? onlyCurrency(lines);
   return currency ? { gross: String(distinct[0]), currency } : null;
+}
+
+/**
+ * A NULLA ÖSSZEGŰ SZÁMLA (t-20261202-nulla-osszegu-szamla, acrobot 64793): a Google Payments havi számlája „teljes összeg ebben
+ * a pénznemben: USD 0,00” (ingyenes kvóta). A címkés olvasó a nullát szándékosan elejti (egy kifizetett számla „Fizetendő: 0”
+ * sora ne üsse ki a végösszeget), ezért eddig ezek „az összeg nem olvasható” sorok voltak. Csak akkor hívódik, ha sem címkés,
+ * sem csupasz végösszeg-sor nem adott nem nulla értéket: egy valódi végösszeg mellett a nulla soha nem dönt. Nulla, ha legalább
+ * egy végösszeg-címke sorában nulla áll. A pénznem a címke soráé, vagy a dokumentum egyetlen pénzneme.
+ */
+function zeroTotal(
+  lines: readonly string[],
+): { gross: string; currency: string } | null {
+  let currency: string | null = null;
+  let zero = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!.normalize("NFC");
+    const label = TOTAL_LABEL.exec(line);
+    if (!label) continue;
+    const place = line.slice(label.index + label[0].length);
+    const values = [...place.matchAll(SIGNED_AMOUNT)].map((m) =>
+      amountValue(m[2]!),
+    );
+    if (values.length === 0) continue;
+    zero = true;
+    currency ??= currencyIn(place) ?? currencyIn(line);
+  }
+  currency ??= onlyCurrency(lines);
+  return zero && currency ? { gross: "0", currency } : null;
 }
 
 /**
@@ -1255,8 +1286,12 @@ function labelHits(
         .filter((v) => Number.isFinite(v) && v !== 0);
     let place = line.slice(label.index + label[0].length);
     let values = scan(place);
+    // a NULLA ÉRTÉK IS ÉRTÉK A SORBAN (t-20261202-nulla-osszegu-szamla): a Google-számla „teljes összeg ...: USD 0,00” sora
+    // eddig üresnek látszott, és a következő sor egy idegen száma (ügyfél-azonosító, dátum) lett a végösszeg-jelölt
+    const hasZero = [...place.matchAll(SIGNED_AMOUNT)].length > 0;
     if (
       values.length === 0 &&
+      !hasZero &&
       i + 1 < lines.length &&
       labelStandsAlone(place)
     ) {

@@ -2143,3 +2143,50 @@ describe("labelledTotal: table rows", () => {
     );
   });
 });
+
+/*
+  A NULLA ÖSSZEGŰ SZÁMLA (t-20261202-nulla-osszegu-szamla, acrobot 64793; a sorok a Google Payments élő számláinak ALAKJA). MI
+  PIROSÍT: ha a csupa nulla végösszeg-sor nem nulla bruttót ad; ha egy nem nulla végösszeg mellett a nulla dönt; ha a nulla sor
+  „üres” marad, és a következő sor idegen száma lesz a végösszeg; ha a mondat közepi „esedékes összeget” címke.
+*/
+describe("labelledTotal: a zero total", () => {
+  it("Google Payments: every total line is 0,00, so the total is zero, in the label's currency", () => {
+    assert.deepEqual(
+      labelledTotal([
+        "Részösszeg ebben a pénznemben: USD | | USD 0,00",
+        "teljes összeg ebben a pénznemben: USD | | USD 0,00",
+        "Árfolyam: USD 1 = HUF 329.615",
+        "Az esedékes összeget a fiókjához rendelt fizetési módon terheljük.",
+        "1. számú melléklet, összesen:",
+        "teljes összeg ebben a pénznemben: USD | | USD 0,00",
+      ]),
+      { gross: "0", currency: "USD" },
+    );
+  });
+
+  it("CONTROL: a non-zero total wins over a zero payable line (a paid invoice)", () => {
+    assert.deepEqual(
+      labelledTotal(["Végösszeg: 12 700 Ft", "Fizetendő: 0 Ft"]),
+      { gross: "12700", currency: "HUF" },
+    );
+  });
+
+  it("CONTROL: a zero on the label's line is its value: the next line's foreign number is not taken", () => {
+    // before: the zero was dropped, the label looked empty, and the next line's 3620 became the total
+    assert.deepEqual(labelledTotal(["Teljes összeg: 0,00 |", "3620 | USD"]), {
+      gross: "0",
+      currency: "USD",
+    });
+  });
+
+  it("CONTROL: the words inside a sentence are no label (az esedékes összeget)", () => {
+    assert.equal(
+      labelledTotal([
+        // no full stop and few words: without the word boundary the next line's number would be the total
+        "az esedékes összeget levonjuk",
+        "3620 USD",
+      ]),
+      null,
+    );
+  });
+});
