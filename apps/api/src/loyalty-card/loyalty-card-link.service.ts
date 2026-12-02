@@ -1,6 +1,8 @@
 import {
+  BadGatewayException,
   BadRequestException,
   ConflictException,
+  Inject,
   Injectable,
   Logger,
   NotFoundException,
@@ -21,6 +23,16 @@ import {
 } from "../integrations/medusa/medusa-admin.client.js";
 import { MedusaConnectionError } from "../integrations/medusa/medusa-connection.types.js";
 import { MedusaCredentialProvider } from "../integrations/medusa/medusa-credential.provider.js";
+import {
+  MAIL_SENDER,
+  type MailSender,
+} from "../notifications/mail/mail.port.js";
+import { TICKET_MAIL_ENV } from "../notifications/mail/gmail-mail.sender.js";
+import {
+  loyaltyCardMail,
+  loyaltyCardMailFrom,
+  loyaltyCardQrPng,
+} from "./loyalty-card-mail.js";
 import {
   LoyaltyCardRepository,
   type LoyaltyCardCustomer,
@@ -47,18 +59,26 @@ export interface LoyaltyCardLink {
  */
 @Injectable()
 export class LoyaltyCardLinkService {
+  private readonly logger = new Logger(LoyaltyCardLinkService.name);
+
   constructor(
     private readonly repository: LoyaltyCardRepository,
     private readonly credentials: MedusaCredentialProvider,
+    @Inject(MAIL_SENDER) private readonly mail: MailSender,
     @Optional()
     private readonly clientFactory: (
       apiKey: string,
     ) => MedusaAdminClient = medusaClientFromEnvironment,
+    @Optional()
+    @Inject(TICKET_MAIL_ENV)
+    private readonly environment: NodeJS.ProcessEnv = process.env,
   ) {}
 
   /**
    * A vevő kérte a kártyát: előbb a kérés kerül rögzítésre (ki, mikor, melyik címre), csak utána jön létre vagy kötődik a
-   * webshop-vevő. Ha az összekötés elakad (503, 409), a kérés sora marad, webshop-vevő nélkül: a kérés megtörtént.
+   * webshop-vevő, és utána megy ki a kártya levele (vevőszám és QR). Ha az összekötés elakad (503, 409), a kérés sora marad,
+   * webshop-vevő nélkül: a kérés megtörtént. Ha a levél nem megy ki (502), a kötés megmarad, a sorról a `sentAt` hiányzik, és
+   * egy újabb kérés a tárolt kötéssel újraküldi.
    */
   async request(
     customerId: string,
@@ -76,10 +96,30 @@ export class LoyaltyCardLinkService {
       recorded.id,
       link.medusaCustomerId,
     );
+    try {
+      await this.mail.send(
+        loyaltyCardMail({
+          email,
+          customerNumber: customer.customerNumber,
+          qrPng: await loyaltyCardQrPng(customer.customerNumber),
+          from: loyaltyCardMailFrom(this.environment),
+        }),
+      );
+    } catch (error) {
+      this.logger.error(
+        `Loyalty card mail for customer ${customer.id} (request ${recorded.id}) was not sent: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      throw new BadGatewayException(
+        "A webshop-vevő kötve, de a kártya levele nem ment ki. Próbáld újra; a kérés rögzítve van.",
+      );
+    }
+    const sentAt = await this.repository.markRequestSent(recorded.id);
     return {
       requestId: recorded.id,
       requestedAt: recorded.requestedAt.toISOString(),
+      sentAt: sentAt.toISOString(),
       email,
+      customerNumber: customer.customerNumber,
       medusaCustomerId: link.medusaCustomerId,
       source: link.source,
     };
