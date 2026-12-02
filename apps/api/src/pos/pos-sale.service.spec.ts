@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { BadRequestException } from "@nestjs/common";
 import { Prisma } from "@acropora/database";
 import type { CreatePosSaleInput, PosSaleStockWarning } from "@acropora/types";
 
@@ -9,6 +10,7 @@ import type {
   PosSaleRepository,
   PosSaleVariantInfo,
 } from "./pos-sale.repository.js";
+import type { PosLoyaltyRedemptionService } from "./pos-loyalty-redemption.service.js";
 import type { PosLoyaltyService } from "./pos-loyalty.service.js";
 import { PosSaleService } from "./pos-sale.service.js";
 
@@ -110,6 +112,7 @@ function buildService(options: {
   variants: Map<string, TestVariantInfo>;
   warehouseId?: string;
   loyalty?: PosLoyaltyService;
+  redemption?: PosLoyaltyRedemptionService;
   createSale?: (params: CreatePosSaleParams) => Promise<CreatePosSaleResult>;
 }) {
   let capturedCreateSaleParams: CreatePosSaleParams | undefined;
@@ -137,7 +140,11 @@ function buildService(options: {
       return fakeSaleResult(params, options.variants);
     },
   } as unknown as PosSaleRepository;
-  const service = new PosSaleService(repository, options.loyalty);
+  const service = new PosSaleService(
+    repository,
+    options.loyalty,
+    options.redemption,
+  );
   return {
     service,
     getCapturedCreateSaleParams: () => capturedCreateSaleParams,
@@ -738,5 +745,159 @@ describe("PosSaleService.createSale: the customer's loyalty points (e295215d, 3r
       "user-1",
     );
     assert.equal("loyalty" in result, false);
+  });
+});
+
+describe("PosSaleService.createSale: the points spent at the till (e295215d, 4th slice)", () => {
+  const redeem = { points: 1000, key: "kulcs-0001-aaaa" };
+  const gross12700 = {
+    lines: [{ variantId: "variant-1", quantity: 1, unitGross: 12700 }],
+  };
+
+  function withRedemption(
+    options: { reserve?: () => Promise<unknown>; accrued?: unknown[] } = {},
+  ) {
+    const reserved: unknown[] = [];
+    const released: string[] = [];
+    const redemption = {
+      reserve: async (input: unknown) => {
+        reserved.push(input);
+        if (options.reserve) return options.reserve();
+        return { id: "red-1", points: 1000, valueHuf: 1000 };
+      },
+      release: async (id: string) => {
+        released.push(id);
+      },
+    } as unknown as PosLoyaltyRedemptionService;
+    const accrued = options.accrued ?? [];
+    const loyalty = {
+      accrueForSale: async (sale: unknown) => {
+        accrued.push(sale);
+        return { state: "ACCRUED", points: 0, reason: null };
+      },
+    } as unknown as PosLoyaltyService;
+    return { redemption, loyalty, reserved, released, accrued };
+  }
+
+  it("reserves on the sale's gross BEFORE the sale, passes the redemption to the write, and the points accrue only on what was paid", async () => {
+    const { redemption, loyalty, reserved, released, accrued } =
+      withRedemption();
+    const { service, getCapturedCreateSaleParams } = buildService({
+      variants: new Map([["variant-1", variant()]]),
+      loyalty,
+      redemption,
+    });
+    await service.createSale(
+      baseInput({
+        ...gross12700,
+        customerId: "os-cus-1",
+        loyaltyRedeem: redeem,
+      }),
+      "user-1",
+    );
+    assert.deepEqual(reserved, [
+      {
+        customerId: "os-cus-1",
+        key: "kulcs-0001-aaaa",
+        points: 1000,
+        payableGross: 12700,
+      },
+    ]);
+    assert.deepEqual(getCapturedCreateSaleParams()!.loyaltyRedeemed, {
+      redemptionId: "red-1",
+      points: 1000,
+      valueHuf: 1000,
+    });
+    assert.equal(
+      (accrued[0] as { totalGross: string }).totalGross,
+      "11700",
+      "a pontra fizetett rész nem gyűjt",
+    );
+    assert.deepEqual(released, [], "a sikeres eladásnál nincs visszaírás");
+  });
+
+  it("a sale without a redemption asks nothing and carries nothing", async () => {
+    const { redemption, loyalty, reserved } = withRedemption();
+    const { service, getCapturedCreateSaleParams } = buildService({
+      variants: new Map([["variant-1", variant()]]),
+      loyalty,
+      redemption,
+    });
+    await service.createSale(baseInput({ customerId: "os-cus-1" }), "user-1");
+    assert.equal(reserved.length, 0);
+    assert.equal("loyaltyRedeemed" in getCapturedCreateSaleParams()!, false);
+  });
+
+  it("a refused reservation stops the sale before any write", async () => {
+    const { redemption } = withRedemption({
+      reserve: async () => {
+        throw new BadRequestException("A vevő egyenlege kevesebb.");
+      },
+    });
+    const { service, getCapturedCreateSaleParams } = buildService({
+      variants: new Map([["variant-1", variant()]]),
+      redemption,
+    });
+    await assert.rejects(
+      () =>
+        service.createSale(
+          baseInput({ customerId: "os-cus-1", loyaltyRedeem: redeem }),
+          "user-1",
+        ),
+      /egyenlege/,
+    );
+    assert.equal(getCapturedCreateSaleParams(), undefined);
+  });
+
+  it("a failed write writes the points back, once, and gives the ORIGINAL error back", async () => {
+    const { redemption, released } = withRedemption();
+    const { service } = buildService({
+      variants: new Map([["variant-1", variant()]]),
+      redemption,
+      createSale: async () => {
+        throw new Error("a tranzakció visszagörgetve");
+      },
+    });
+    await assert.rejects(
+      () =>
+        service.createSale(
+          baseInput({
+            ...gross12700,
+            customerId: "os-cus-1",
+            loyaltyRedeem: redeem,
+          }),
+          "user-1",
+        ),
+      /visszagörgetve/,
+    );
+    assert.deepEqual(released, ["red-1"]);
+  });
+
+  it("a redemption without a customer, or without the redemption service, is a 400 and nothing is reserved", async () => {
+    const { redemption, reserved } = withRedemption();
+    const withService = buildService({
+      variants: new Map([["variant-1", variant()]]),
+      redemption,
+    });
+    await assert.rejects(
+      () =>
+        withService.service.createSale(
+          baseInput({ loyaltyRedeem: redeem }),
+          "user-1",
+        ),
+      /vevő kell/,
+    );
+    const without = buildService({
+      variants: new Map([["variant-1", variant()]]),
+    });
+    await assert.rejects(
+      () =>
+        without.service.createSale(
+          baseInput({ customerId: "os-cus-1", loyaltyRedeem: redeem }),
+          "user-1",
+        ),
+      /nem érhető el/,
+    );
+    assert.equal(reserved.length, 0);
   });
 });

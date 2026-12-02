@@ -10,6 +10,13 @@ export interface PosLoyaltyShop {
     accrualEnabled: boolean;
     percent: number;
     pointValueHuf: number;
+    /** A webshop beváltási szabályai (4. szelet): kapcsoló, minimumok, plafon. */
+    redemption: {
+      enabled: boolean;
+      minPoints: number;
+      minOrderHuf: number;
+      maxPercent: number;
+    };
   }>;
   /** Egy jóváírás a főkönyvbe; az ismétlés (ugyanaz a `reference`) a tárolt sort adja, `created: false`-szal. */
   adjust(input: {

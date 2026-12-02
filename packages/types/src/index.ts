@@ -940,6 +940,7 @@ export type {
   PosInternalUseSummaryResponse,
   PosInternalUseResult,
   PosCustomerLookup,
+  PosLoyaltyRedeemInput,
   PosLoyaltySkipReason,
   PosLoyaltyState,
   PosPaymentMethod,
@@ -948,6 +949,7 @@ export type {
   PosPaymentSummaryKey,
   PosPaymentSummaryResponse,
   PosProductSearchResult,
+  PosRedemptionRules,
   PosSaleDetail,
   PosSaleLineDetail,
   PosSaleListItem,
@@ -957,6 +959,11 @@ export type {
   PosSaleStockWarning,
   SalesOrderLineSyncStatus,
 } from "./pos.js";
+export type { PosRedemptionCheck } from "./pos-redemption.js";
+export {
+  checkPosRedemption,
+  maxPosRedeemablePoints,
+} from "./pos-redemption.js";
 export {
   POS_INTERNAL_USE_NOTE_MAX,
   POS_MANUAL_LINE_SKU,

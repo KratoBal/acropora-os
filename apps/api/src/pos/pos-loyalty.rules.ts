@@ -27,3 +27,19 @@ export const posAccrualReference = (saleId: string): string => `pos:${saleId}`;
 /** A főkönyvi sor szövege a webshopban (a vevő is látja az egyenleg-lapján). */
 export const posAccrualReason = (orderNumber: string): string =>
   `Bolti vásárlás ${orderNumber}`;
+
+/** A beváltás főkönyvi hivatkozása: egyedi a fizetési kísérletre (a kulcsra), tehát az ismétlés ugyanazt a levonást adja (idempotens). */
+export const posRedeemReference = (key: string): string => `pos-redeem:${key}`;
+
+/** A visszaírás hivatkozása: a levonásé, `:undo` végződéssel; a kettő együtt nulla, akárhányszor fut. */
+export const posRedeemUndoReference = (key: string): string =>
+  `pos-redeem:${key}:undo`;
+
+/** A főkönyvi sor szövege a beváltásnál, illetve a visszaírásnál (a vevő az egyenleg-lapján látja). */
+export const posRedeemReason = (key: string): string =>
+  `Bolti beváltás (${key.slice(0, 8)})`;
+export const posRedeemUndoReason = (key: string): string =>
+  `Bolti beváltás visszaírva (${key.slice(0, 8)}): az eladás nem jött létre`;
+
+/** A kliens kulcsa: rövid, nyomtatható, a hivatkozásban és a naplóban is ártalmatlan. */
+export const POS_REDEEM_KEY_PATTERN = /^[A-Za-z0-9-]{8,64}$/;

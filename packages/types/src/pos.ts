@@ -47,9 +47,17 @@ export interface CreatePosSaleLineInput {
   discountPercent?: number;
 }
 
+/** A kasszán beváltott pont egy eladásra: a `key` a fizetési kísérlet azonosítója (a kliens adja), az ismétlés ugyanazt a beváltást adja. */
+export interface PosLoyaltyRedeemInput {
+  points: number;
+  key: string;
+}
+
 export interface CreatePosSaleInput {
   paymentMethod: PosPaymentMethod;
   customerId?: string | null;
+  /** Hűségpont beváltása az eladásra (vevő kell hozzá); a `totalGross` marad az áru értéke, a fizetési mód a maradékra szól. */
+  loyaltyRedeem?: PosLoyaltyRedeemInput;
   /** Percentage discount applied to the line-discounted order total. */
   discountPercent?: number;
   lines: CreatePosSaleLineInput[];
@@ -82,6 +90,9 @@ export interface PosSaleDetail {
   totalTax: string;
   totalGross: string;
   discountPercent: string | null;
+  /** A hűségponttal kiegyenlített rész (e295215d, 4. szelet); nincs, ha nem volt beváltás. */
+  loyaltyRedeemedPoints?: number | null;
+  loyaltyRedeemedHuf?: string | null;
   createdAt: string;
   completedAt: string | null;
   lines: PosSaleLineDetail[];
@@ -137,6 +148,18 @@ export interface PosSaleLoyalty {
   reason: PosLoyaltySkipReason | null;
 }
 
+/** A beváltás szabályai a kasszán: a webshopé (ponttérték, minimumok, plafon), és az, hogy a bolti beváltás be van-e kapcsolva (e295215d, 4. szelet). */
+export interface PosRedemptionRules {
+  /** Ft egy pontért. */
+  pointValueHuf: number;
+  /** Ennyi pontnál kevesebb nem váltható be. */
+  minPoints: number;
+  /** Ennél kisebb fizetendőnél nincs beváltás. */
+  minOrderHuf: number;
+  /** A fizetendő legfeljebb ennyi százaléka fizethető pontból. */
+  maxPercent: number;
+}
+
 /** A POS vevő-mező találata: egy vevőszám szerint (a QR is ezt hordozza). */
 export interface PosCustomerLookup {
   id: string;
@@ -146,6 +169,8 @@ export interface PosCustomerLookup {
   email: string | null;
   /** A webshop főkönyvéből; `null`, ha a vevőnek még nincs kötése vagy a webshop nem érhető el. */
   loyaltyBalance: number | null;
+  /** A beváltás szabályai, ha a bolti beváltás BE van kapcsolva és a webshop beváltása is él; különben `null` (nincs beváltás-mező). */
+  redemption: PosRedemptionRules | null;
 }
 
 export interface PosSaleResult {

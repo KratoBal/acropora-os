@@ -41,11 +41,20 @@ export class MedusaPosLoyaltyShop implements PosLoyaltyShop {
       ).getLoyaltySettings();
       // egy webshop a #882 előtt nem ad pontgyűjtési részt: ott nincs gyűjtés
       const accrual = loyalty.accrual?.settings;
-      const value = loyalty.settings?.value;
+      const redemption = loyalty.settings;
+      const value = redemption?.value;
+      const number = (raw: unknown, fallback: number) =>
+        typeof raw === "number" && Number.isFinite(raw) ? raw : fallback;
       return {
         accrualEnabled: accrual?.enabled === true,
         percent: typeof accrual?.percent === "number" ? accrual.percent : 0,
         pointValueHuf: typeof value === "number" && value >= 1 ? value : 1,
+        redemption: {
+          enabled: redemption?.enabled === true,
+          minPoints: number(redemption?.minPoints, 0),
+          minOrderHuf: number(redemption?.minOrder, 0),
+          maxPercent: number(redemption?.maxPercent, 100),
+        },
       };
     } catch (error) {
       throw shopError(error, "A pontgyűjtés beállítása nem olvasható");

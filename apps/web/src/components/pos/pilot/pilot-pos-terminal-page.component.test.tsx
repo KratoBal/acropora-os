@@ -1213,6 +1213,7 @@ describe("PilotPosTerminalPage: a vevő-mező és a hűségpont", () => {
     name: "Teszt Vevő",
     email: "teszt@example.com",
     loyaltyBalance: 120,
+    redemption: null,
   };
 
   async function cartWithOneProduct() {
@@ -1292,6 +1293,7 @@ describe("PilotPosTerminalPage: a vevő-mező és a hűségpont", () => {
       ...customer,
       email: null,
       loyaltyBalance: null,
+      redemption: null,
     });
     await cartWithOneProduct();
     scan("VEVO-0001");
@@ -1350,5 +1352,152 @@ describe("PilotPosTerminalPage: a vevő-mező és a hűségpont", () => {
     expect(
       loyaltySentence({ state: "SKIPPED", points: 5, reason: "GAVE_UP" }),
     ).toMatch(/többszöri próba/);
+  });
+});
+
+describe("PilotPosTerminalPage: a pont beváltása a pénztárnál (e295215d, 4. szelet)", () => {
+  // the customer field (and so the redemption box) shows only where the server serves the loyalty card (`LOYALTY_CARD=on`, acrobot 65143)
+  beforeEach(() => {
+    auth.session = {
+      ...sessionWithRole("OWNER"),
+      navigation: [{ id: "pos-loyalty", surfaces: ["web"] }],
+    };
+  });
+
+  // a keresett termék ára 24 900 Ft: az 50% plafon 12 450 pont, a minimum rendelés 5 000 Ft
+  const rules = {
+    pointValueHuf: 1,
+    minPoints: 100,
+    minOrderHuf: 5000,
+    maxPercent: 50,
+  };
+  const customer: PosCustomerLookup = {
+    id: "os-cus-1",
+    customerNumber: "VEVO-0001",
+    name: "Teszt Vevő",
+    email: "teszt@example.com",
+    loyaltyBalance: 3000,
+    redemption: rules,
+  };
+
+  async function readyWith(found: PosCustomerLookup) {
+    api.lookupCustomer.mockResolvedValue(found);
+    api.searchProducts.mockResolvedValue([searchResult]);
+    render(createElement(PilotPosTerminalPage));
+    await waitFor(() => expect(api.listSales).toHaveBeenCalledTimes(1));
+    fireEvent.change(screen.getByRole("textbox", { name: "Termék keresése" }), {
+      target: { value: "reef" },
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    fireEvent.click(await screen.findByText("Red Sea ReefMat 500"));
+    const field = screen.getByRole("textbox", { name: "Vevőszám vagy QR" });
+    fireEvent.change(field, { target: { value: "VEVO-0001" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await screen.findByTestId("pos-customer-chosen");
+  }
+
+  const pointsField = () =>
+    screen.getByRole("spinbutton", { name: "Beváltott pont" });
+
+  it("a beváltás-mező csak akkor jelenik meg, ha a szerver szabályt adott és van egyenleg; különben nincs", async () => {
+    await readyWith({ ...customer, redemption: null });
+    expect(screen.queryByTestId("pos-redeem")).not.toBeInTheDocument();
+  });
+
+  it("egyenleg nélkül sincs mező", async () => {
+    await readyWith({ ...customer, loyaltyBalance: 0 });
+    expect(screen.queryByTestId("pos-redeem")).not.toBeInTheDocument();
+  });
+
+  it("a pont levonja a fizetendőt és a Fizetés gomb összegét, és a pont meg a kulcs megy az eladással", async () => {
+    api.createSale.mockResolvedValue({
+      ...saleResult(),
+      detail: {
+        ...saleResult().detail,
+        loyaltyRedeemedPoints: 1000,
+        loyaltyRedeemedHuf: "1000",
+      },
+    });
+    await readyWith(customer);
+    fireEvent.change(pointsField(), { target: { value: "1000" } });
+    expect(screen.getByTestId("pos-redeem-value")).toHaveTextContent("1");
+    const pay = screen.getByRole("button", { name: /^Fizetés/ });
+    expect(pay.textContent).toMatch(/23\s?900/);
+    fireEvent.click(pay);
+    await waitFor(() => expect(api.createSale).toHaveBeenCalled());
+    const sent = api.createSale.mock.calls[0]![1] as {
+      loyaltyRedeem: { points: number; key: string };
+    };
+    expect(sent.loyaltyRedeem.points).toBe(1000);
+    expect(sent.loyaltyRedeem.key).toMatch(/^pos-[A-Za-z0-9-]{8,}$/);
+    expect(
+      await screen.findByText(/Pontból fizetve: 1000 pont\./),
+    ).toBeInTheDocument();
+    // a következő eladáson a vevő és a pont nem marad
+    expect(screen.queryByTestId("pos-redeem")).not.toBeInTheDocument();
+  });
+
+  it("a Mind gomb a legtöbbet adja, amit a szabály elfogad: az egyenleget, ha az kevesebb a plafonnál", async () => {
+    await readyWith(customer);
+    fireEvent.click(screen.getByRole("button", { name: "Mind" }));
+    expect((pointsField() as HTMLInputElement).value).toBe("3000");
+    expect(screen.queryByTestId("pos-redeem-error")).not.toBeInTheDocument();
+  });
+
+  it("a szabályt sértő pont megmondja az okot, és a Fizetés nem megy el", async () => {
+    await readyWith(customer);
+    fireEvent.change(pointsField(), { target: { value: "50" } });
+    expect(await screen.findByTestId("pos-redeem-error")).toHaveTextContent(
+      /Legalább 100 pont/,
+    );
+    const pay = screen.getByRole("button", { name: /^Fizetés/ });
+    expect(pay).toBeDisabled();
+    fireEvent.click(pay);
+    expect(api.createSale).not.toHaveBeenCalled();
+  });
+
+  it("pont nélkül az eladás nem visz loyaltyRedeem mezőt", async () => {
+    api.createSale.mockResolvedValue(saleResult());
+    await readyWith(customer);
+    fireEvent.click(screen.getByRole("button", { name: /^Fizetés/ }));
+    await waitFor(() => expect(api.createSale).toHaveBeenCalled());
+    expect(api.createSale.mock.calls[0]![1]).not.toHaveProperty(
+      "loyaltyRedeem",
+    );
+  });
+
+  it("a sikertelen fizetés után ugyanazzal a pontszámmal ugyanaz a kulcs megy, a pont módosítása új kulcsot ad", async () => {
+    api.createSale
+      .mockRejectedValueOnce(new Error("hálózati hiba"))
+      .mockRejectedValueOnce(new Error("hálózati hiba"))
+      .mockResolvedValue(saleResult());
+    await readyWith(customer);
+    fireEvent.change(pointsField(), { target: { value: "1000" } });
+    const pay = () => screen.getByRole("button", { name: /^Fizetés/ });
+    fireEvent.click(pay());
+    await waitFor(() => expect(api.createSale).toHaveBeenCalledTimes(1));
+    await screen.findByText("hálózati hiba");
+    fireEvent.click(pay());
+    await waitFor(() => expect(api.createSale).toHaveBeenCalledTimes(2));
+    await screen.findByText("hálózati hiba");
+    fireEvent.change(pointsField(), { target: { value: "1200" } });
+    fireEvent.click(pay());
+    await waitFor(() => expect(api.createSale).toHaveBeenCalledTimes(3));
+    const keys = api.createSale.mock.calls.map(
+      (call) =>
+        (call[1] as { loyaltyRedeem: { key: string } }).loyaltyRedeem.key,
+    );
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
+  });
+
+  it("belső felhasználásnál és számlázásnál nincs beváltás-mező", async () => {
+    await readyWith(customer);
+    // a mező előbb ott van (különben a hiány semmit nem bizonyítana), a belső felhasználásra váltva eltűnik
+    expect(screen.getByTestId("pos-redeem")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Belső felhasználás" }));
+    expect(screen.queryByTestId("pos-redeem")).not.toBeInTheDocument();
   });
 });

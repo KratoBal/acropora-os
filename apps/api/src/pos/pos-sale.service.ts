@@ -25,6 +25,10 @@ import type { PosPaymentSummaryQueryDto } from "./dto/pos-payment-summary-query.
 import { budapestDay, daysBetween } from "./pos-payment-summary.js";
 import type { PosSaleListQueryDto } from "./dto/pos-sale-list-query.dto.js";
 import {
+  PosLoyaltyRedemptionService,
+  type PosRedemptionReservation,
+} from "./pos-loyalty-redemption.service.js";
+import {
   PosSaleRepository,
   type CreatePosSaleLine,
 } from "./pos-sale.repository.js";
@@ -56,12 +60,14 @@ export class PosSaleService {
   constructor(
     private readonly sales: PosSaleRepository,
     @Optional() private readonly loyalty?: PosLoyaltyService,
+    @Optional() private readonly redemption?: PosLoyaltyRedemptionService,
   ) {}
 
   /** A vevőhöz rögzített eladás pontja; egy váratlan hiba naplóba megy, az eladás attól kész. */
   private async accrueLoyalty(
     detail: PosSaleDetail,
     customerId: string | null | undefined,
+    redeemedHuf = 0,
   ): Promise<PosSaleResult["loyalty"]> {
     if (!customerId || !this.loyalty) return undefined;
     try {
@@ -69,7 +75,10 @@ export class PosSaleService {
         id: detail.id,
         orderNumber: detail.orderNumber,
         customerId,
-        totalGross: detail.totalGross,
+        // a pontra fizetett rész nem gyűjt: az alap a ténylegesen fizetett összeg
+        totalGross: new Prisma.Decimal(detail.totalGross)
+          .minus(redeemedHuf)
+          .toString(),
       });
       // a versenyben vesztes kísérlet hibája sem lehet kezeletlen
       attempt.catch(() => undefined);
@@ -94,6 +103,24 @@ export class PosSaleService {
       );
       return undefined;
     }
+  }
+
+  /** A kassza pontbeváltása: nincs kérés, nincs teendő; kérés vevő nélkül vagy kikapcsolt szolgáltatásnál hiba (az eladás nem indul). */
+  private async reserveRedemption(
+    input: CreatePosSaleInput,
+    totalGross: Prisma.Decimal,
+  ): Promise<PosRedemptionReservation | null> {
+    if (!input.loyaltyRedeem) return null;
+    if (!input.customerId)
+      throw new BadRequestException("Pontbeváltáshoz vevő kell.");
+    if (!this.redemption)
+      throw new BadRequestException("A bolti pontbeváltás nem érhető el.");
+    return this.redemption.reserve({
+      customerId: input.customerId,
+      key: input.loyaltyRedeem.key,
+      points: input.loyaltyRedeem.points,
+      payableGross: totalGross.toNumber(),
+    });
   }
 
   list(query: PosSaleListQueryDto): Promise<PosSaleListResponse> {
@@ -359,22 +386,41 @@ export class PosSaleService {
     // egyutt a rá allo tesztet is. Ez a burkolat ugyanazt a hibat javitja
     // szerzodes-valtozas nelkul: minden kiserlet friss szammal indul, es a
     // mentes a sajat, teljes tranzakciojat futtatja ujra.
-    const { detail, stockWarnings } = await withUniqueCode(
-      { prefix: "POS", field: "orderNumber" },
-      (orderNumber) =>
-        this.sales.createSale({
-          orderNumber,
-          warehouseId,
-          actorUserId,
-          paymentMethod: input.paymentMethod,
-          customerId: input.customerId ?? null,
-          discountPercent: orderDiscountPercent.isZero()
-            ? null
-            : orderDiscountPercent,
-          lines: preparedLines,
-          totals: { totalNet, totalTax, totalGross },
-        }),
-    );
+    // A PONTBEVÁLTÁS (4. szelet) az eladás ELŐTT jön, mert a levonás a főkönyvben történik: ha az eladás nem jön létre, a pont visszakerül.
+    const reservation = await this.reserveRedemption(input, totalGross);
+    let saved: Awaited<ReturnType<PosSaleRepository["createSale"]>>;
+    try {
+      saved = await withUniqueCode(
+        { prefix: "POS", field: "orderNumber" },
+        (orderNumber) =>
+          this.sales.createSale({
+            orderNumber,
+            warehouseId,
+            actorUserId,
+            paymentMethod: input.paymentMethod,
+            customerId: input.customerId ?? null,
+            discountPercent: orderDiscountPercent.isZero()
+              ? null
+              : orderDiscountPercent,
+            lines: preparedLines,
+            totals: { totalNet, totalTax, totalGross },
+            ...(reservation
+              ? {
+                  loyaltyRedeemed: {
+                    redemptionId: reservation.id,
+                    points: reservation.points,
+                    valueHuf: reservation.valueHuf,
+                  },
+                }
+              : {}),
+          }),
+      );
+    } catch (error) {
+      if (reservation && this.redemption)
+        await this.redemption.release(reservation.id);
+      throw error;
+    }
+    const { detail, stockWarnings } = saved;
 
     // A SalesOrder és a készletmozgás EGYETLEN tranzakcióban jön létre a
     // repository-ban (postInventoryMovement hívással) - sikeres eladás
@@ -383,7 +429,11 @@ export class PosSaleService {
     // egy valódi könyvelési hiba a teljes tranzakciót visszagörgeti és
     // kivételt dob, nem egy soronkénti szinkron UNAS-hiba eredménye - lásd
     // docs/INVENTORY-CONSISTENCY.md.
-    const loyalty = await this.accrueLoyalty(detail, input.customerId);
+    const loyalty = await this.accrueLoyalty(
+      detail,
+      input.customerId,
+      reservation?.valueHuf ?? 0,
+    );
     return {
       detail,
       stockWarnings,
