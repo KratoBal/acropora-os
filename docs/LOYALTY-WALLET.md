@@ -23,6 +23,14 @@ Hamis, lejárt, kikapcsolt, nem beállított vagy megszűnt vevőhöz tartozó l
 
 **A pass nem frissül** (nincs `webServiceURL`): az egyenleg nincs rajta, a pont a bolt és a webshop közös főkönyvében él.
 
+## A kártya szövegei (Vevői szövegek lap)
+
+A kártya levelének és a telefonos kártyának (Apple Wallet, Google Wallet) minden vevőnek látszó szövege a **Webshop beállítások, Vevői szövegek** lap **Törzskártya** csoportjában szerkeszthető (tárgy, üdvözlés, bevezető, a gombok és a hátoldal szövege, mezőcímkék; összesen 17 szöveg, csak magyarul). **Ahol nincs átírva, a korábbi szöveg érvényes, betűre** (a kulcsok és az alapértékek: `packages/types/src/loyalty-card-texts.ts`; a megegyezést a `loyalty-card-texts.golden.spec.ts` méri a régi kód kimenetéhez). A felülírást az OS tárolja (`LoyaltyCardText` tábla, mentésenként naplósor), a webshop nem ismeri.
+
+- A kép alternatív szövegében a `{number}` hely a vevőszám; ennek a szövegben maradnia kell. Más `{hely}` nem vehető fel.
+- A lap ma csak ott látszik, ahol a vevői szövegek kapcsolója (`MEDUSA_WEBSHOP_CUSTOMER_TEXTS=true`) be van kapcsolva (a teszt OS-en); máshol a kártya az alapszövegekkel megy ki, és nincs mód átírni. Az éles bekapcsolás a webshop szövegeivel együtt külön döntés.
+- A már kiküldött levelek és a már hozzáadott telefonos kártyák nem változnak; az Apple pass nem frissül (nincs `webServiceURL`), a Google osztály neve a következő mentés-linknél érvényesül.
+
 ## Környezeti változók
 
 A tanúsítványok és a kulcsok **fájlból** jönnek (az útvonalat adod meg, a kulcs nem kerül a környezet szövegébe); a **link-titok** (`LOYALTY_WALLET_LINK_SECRET`) és az Apple kulcs jelszava (`APPLE_WALLET_KEY_PASSPHRASE`) **környezeti érték**, ezeket a telepítés titokkezelője adja át. A kapcsoló az utolsó lépés.

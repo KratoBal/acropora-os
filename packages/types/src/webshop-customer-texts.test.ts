@@ -27,6 +27,7 @@ describe("a vevői szövegek szabályai", () => {
         "elallas",
         "hibabejelentes",
         "fiok",
+        "torzskartya",
         "hirlevel",
         "suti",
       ],

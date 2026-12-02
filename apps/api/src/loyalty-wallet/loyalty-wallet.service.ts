@@ -1,4 +1,7 @@
 import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
+import { LOYALTY_CARD_TEXT_DEFAULTS } from "@acropora/types";
+
+import { LoyaltyCardTextsService } from "../loyalty-card-texts/loyalty-card-texts.service.js";
 
 import { buildPkpass, isLatin1, passLogoPng } from "./apple-pass.js";
 import { googleSaveUrl } from "./google-pass.js";
@@ -37,6 +40,8 @@ export class LoyaltyWalletLinks {
   constructor(
     private readonly repository: LoyaltyWalletRepository,
     @Optional() @Inject(LOYALTY_WALLET_CONFIG) config?: LoyaltyWalletConfig,
+    /** The card's wording (the staff's override over the text of today); none, the text of today. */
+    @Optional() private readonly cardTexts?: LoyaltyCardTextsService,
   ) {
     this.config = config ?? loadWalletConfig();
     if (this.config.enabled && this.config.problems.length > 0)
@@ -83,6 +88,12 @@ export class LoyaltyWalletLinks {
     return links.apple || links.google ? links : null;
   }
 
+  private texts() {
+    return (
+      this.cardTexts?.resolved() ?? Promise.resolve(LOYALTY_CARD_TEXT_DEFAULTS)
+    );
+  }
+
   /** A link tartalma és a vevő, vagy null (hamis, lejárt, más platform, megszűnt vevő): a hívó mindegyikre ugyanazt a 404-et adja. */
   private async resolve(
     token: string,
@@ -103,7 +114,7 @@ export class LoyaltyWalletLinks {
     if (!config) return null;
     const customer = await this.resolve(token, "apple", now);
     if (!customer || !isLatin1(customer.customerNumber)) return null;
-    const bytes = await buildPkpass(config, customer, now);
+    const bytes = await buildPkpass(config, customer, now, await this.texts());
     return { bytes, fileName: "acropora-torzskartya.pkpass" };
   }
 
@@ -120,6 +131,7 @@ export class LoyaltyWalletLinks {
       origin: this.config.webUrl,
       logoUrl: `${this.config.webUrl}/api/public/loyalty-wallet/logo.png`,
       now,
+      texts: await this.texts(),
     });
   }
 

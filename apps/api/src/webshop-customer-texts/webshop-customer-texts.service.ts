@@ -6,6 +6,7 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 import {
+  isLoyaltyCardTextKey,
   parseWebshopCustomerTextInput,
   WEBSHOP_CUSTOMER_TEXT_LOCALES,
   type WebshopCustomerText,
@@ -13,6 +14,7 @@ import {
   type WebshopCustomerTexts,
 } from "@acropora/types";
 
+import { LoyaltyCardTextsService } from "../loyalty-card-texts/loyalty-card-texts.service.js";
 import { MedusaAdminHttpError } from "../integrations/medusa/medusa-admin.client.js";
 import { MedusaConnectionError } from "../integrations/medusa/medusa-connection.types.js";
 import { describeCredentialFailure } from "../integrations/medusa/medusa-projection.credentials.js";
@@ -69,6 +71,9 @@ export class WebshopCustomerTextsService {
     private readonly client: CustomerTextsClientFactory,
     @Inject(CUSTOMER_TEXTS_ENVIRONMENT)
     private readonly environment: Record<string, string | undefined>,
+    /** The loyalty card's own texts: they are the OS's, not the shop's, and stand in the same list (group `torzskartya`). */
+    @Inject(LoyaltyCardTextsService)
+    private readonly cardTexts: Pick<LoyaltyCardTextsService, "rows" | "save">,
   ) {}
 
   /** Off: 404, like every endpoint behind a navigation switch. */
@@ -111,7 +116,10 @@ export class WebshopCustomerTextsService {
 
   async get(): Promise<WebshopCustomerTexts> {
     this.requireAllowed();
-    return this.call(async (client) => toCustomerTexts(await client.list()));
+    const shop = await this.call(async (client) =>
+      toCustomerTexts(await client.list()),
+    );
+    return { texts: [...shop.texts, ...(await this.cardTexts.rows())] };
   }
 
   /**
@@ -119,11 +127,14 @@ export class WebshopCustomerTextsService {
    * egyezése) a webshop dönti el, egy helyen: az elutasítása a saját szavával jön vissza. A válasz a mentés utáni sor, ahogy a
    * webshop most tárolja.
    */
-  async save(raw: unknown): Promise<WebshopCustomerText> {
+  async save(raw: unknown, userId: string): Promise<WebshopCustomerText> {
     this.requireAllowed();
     const parsed = parseWebshopCustomerTextInput(raw);
     if (!parsed.ok) throw new BadRequestException(parsed.error);
     const { key, locale, value } = parsed.value;
+    // the loyalty card's texts are the OS's own: they never reach the shop
+    if (isLoyaltyCardTextKey(key))
+      return this.cardTexts.save(key, locale, value, userId);
     return this.call(async (client) => {
       await client.set(key, locale, value);
       const text = toCustomerTexts(await client.list()).texts.find(

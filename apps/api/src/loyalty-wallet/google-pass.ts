@@ -1,5 +1,10 @@
 import { createSign } from "node:crypto";
 
+import {
+  LOYALTY_CARD_TEXT_DEFAULTS,
+  type LoyaltyCardTexts,
+} from "@acropora/types";
+
 import type { GoogleWalletConfig } from "./loyalty-wallet.config.js";
 import type { PassCustomer } from "./apple-pass.js";
 
@@ -37,14 +42,15 @@ export function googlePayload(
   config: GoogleWalletConfig,
   customer: PassCustomer,
   logoUrl: string,
+  texts: LoyaltyCardTexts = LOYALTY_CARD_TEXT_DEFAULTS,
 ) {
   const classId = loyaltyClassId(config);
   return {
     loyaltyClasses: [
       {
         id: classId,
-        issuerName: "Acropora",
-        programName: "Acropora törzskártya",
+        issuerName: texts["loyaltyCard.pass.organization"],
+        programName: texts["loyaltyCard.pass.name"],
         programLogo: { sourceUri: { uri: logoUrl } },
         reviewStatus: "UNDER_REVIEW",
         hexBackgroundColor: "#ffffff",
@@ -72,7 +78,12 @@ export function googlePayload(
 export function googleSaveUrl(
   config: GoogleWalletConfig,
   customer: PassCustomer,
-  options: { origin: string; logoUrl: string; now?: Date },
+  options: {
+    origin: string;
+    logoUrl: string;
+    now?: Date;
+    texts?: LoyaltyCardTexts;
+  },
 ): string {
   const header = { alg: "RS256", typ: "JWT" };
   const claims = {
@@ -81,7 +92,7 @@ export function googleSaveUrl(
     typ: "savetowallet",
     iat: Math.floor((options.now ?? new Date()).getTime() / 1000),
     origins: [options.origin],
-    payload: googlePayload(config, customer, options.logoUrl),
+    payload: googlePayload(config, customer, options.logoUrl, options.texts),
   };
   const signingInput = `${b64(JSON.stringify(header))}.${b64(JSON.stringify(claims))}`;
   const signature = createSign("RSA-SHA256")

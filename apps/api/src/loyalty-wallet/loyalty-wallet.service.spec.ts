@@ -4,6 +4,9 @@ import { after, before, describe, it } from "node:test";
 import PizZip from "pizzip";
 
 import { NotFoundException } from "@nestjs/common";
+import { LOYALTY_CARD_TEXT_DEFAULTS } from "@acropora/types";
+
+import { LoyaltyCardTextsService } from "../loyalty-card-texts/loyalty-card-texts.service.js";
 
 import { LoyaltyWalletController } from "./loyalty-wallet.controller.js";
 import type { LoyaltyWalletConfig } from "./loyalty-wallet.config.js";
@@ -255,3 +258,49 @@ describe(
     });
   },
 );
+
+describe("LoyaltyWalletLinks: a kártya szövegei a pass-ban", () => {
+  const jwtPayload = (url: string) =>
+    JSON.parse(
+      Buffer.from(url.split("/").pop()!.split(".")[1]!, "base64url").toString(
+        "utf8",
+      ),
+    ).payload;
+
+  it("a Google mentés-link a tárolt szöveget viszi (a nevet és a szervezetet), a többi az alapérték", async () => {
+    const texts = new LoyaltyCardTextsService({
+      all: async () => [
+        { key: "loyaltyCard.pass.name", hu: "NEV-X" },
+        { key: "loyaltyCard.pass.organization", hu: "ORG-X" },
+      ],
+      set: async () => undefined,
+      remove: async () => undefined,
+    });
+    const links = new LoyaltyWalletLinks(repository, configWith(), texts);
+    const link = (await links.forCustomer("cus-1", NOW))!.google!;
+    const url = (await links.googleUrl(tokenOf(link), NOW))!;
+    const klass = jwtPayload(url).loyaltyClasses[0];
+    assert.equal(klass.programName, "NEV-X");
+    assert.equal(klass.issuerName, "ORG-X");
+  });
+
+  it("szövegtár nélkül (vagy üres táblával) a mai szöveg megy", async () => {
+    const empty = new LoyaltyCardTextsService({
+      all: async () => [],
+      set: async () => undefined,
+      remove: async () => undefined,
+    });
+    for (const links of [
+      new LoyaltyWalletLinks(repository, configWith()),
+      new LoyaltyWalletLinks(repository, configWith(), empty),
+    ]) {
+      const link = (await links.forCustomer("cus-1", NOW))!.google!;
+      const url = (await links.googleUrl(tokenOf(link), NOW))!;
+      const klass = jwtPayload(url).loyaltyClasses[0];
+      assert.equal(
+        klass.programName,
+        LOYALTY_CARD_TEXT_DEFAULTS["loyaltyCard.pass.name"],
+      );
+    }
+  });
+});
