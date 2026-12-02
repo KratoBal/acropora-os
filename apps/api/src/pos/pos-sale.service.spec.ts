@@ -676,6 +676,59 @@ describe("PosSaleService.createSale: the customer's loyalty points (e295215d, 3r
     assert.equal("loyalty" in result, false);
   });
 
+  it("a hanging web shop does not hold the till: after the time limit the sale answers PENDING, and a late failure of the attempt is not unhandled", async () => {
+    let rejectLate: (reason: Error) => void = () => undefined;
+    const hanging = new Promise<never>((_resolve, reject) => {
+      rejectLate = reject;
+    });
+    const { loyalty, seen } = withLoyalty(() => hanging);
+    const { service } = buildService({
+      variants: new Map([["variant-1", variant()]]),
+      loyalty,
+    });
+    Object.assign(service, { loyaltyTimeoutMs: 20 });
+    const started = Date.now();
+    const result = await service.createSale(
+      baseInput({ customerId: "os-cus-1" }),
+      "user-1",
+    );
+    assert.ok(
+      Date.now() - started < 1500,
+      "the answer did not wait for the hanging call",
+    );
+    assert.deepEqual(result.loyalty, {
+      state: "PENDING",
+      points: 0,
+      reason: null,
+    });
+    assert.equal(result.detail.id, "sale-1");
+    assert.equal(seen.length, 1);
+    rejectLate(new Error("late failure")); // the lost attempt failing later must not crash the process
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+
+  it("a fast answer is the answer: the time limit does not turn it into PENDING", async () => {
+    const { loyalty } = withLoyalty(async () => ({
+      state: "ACCRUED",
+      points: 3,
+      reason: null,
+    }));
+    const { service } = buildService({
+      variants: new Map([["variant-1", variant()]]),
+      loyalty,
+    });
+    Object.assign(service, { loyaltyTimeoutMs: 5_000 });
+    const result = await service.createSale(
+      baseInput({ customerId: "os-cus-1" }),
+      "user-1",
+    );
+    assert.deepEqual(result.loyalty, {
+      state: "ACCRUED",
+      points: 3,
+      reason: null,
+    });
+  });
+
   it("without the loyalty service (the older wiring) the sale works as before", async () => {
     const { service } = buildService({
       variants: new Map([["variant-1", variant()]]),

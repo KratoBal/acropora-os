@@ -20,6 +20,8 @@ import {
   posAccrualReference,
 } from "./pos-loyalty.rules.js";
 
+/** Az eladás válaszát ennyi ideig tartja fel a jóváírás hívása; utána az eladás PENDING-et mond, és az ütemező pótol (barracuda, #3152). */
+export const POS_LOYALTY_ACCRUAL_TIMEOUT_MS = 4_000;
 /** Ennyi próba után a jóváírás feladja (`GAVE_UP`), és látható marad: 144 kör, tízpercenként, egy nap. */
 export const POS_LOYALTY_MAX_ATTEMPTS = 144;
 /** Két próba között legalább ennyi idő telik el (az ütemező körénél nem sűrűbb). */

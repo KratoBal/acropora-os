@@ -17,7 +17,10 @@ import {
 } from "@acropora/types";
 
 import { withUniqueCode } from "../common/unique-code.util.js";
-import { PosLoyaltyService } from "./pos-loyalty.service.js";
+import {
+  POS_LOYALTY_ACCRUAL_TIMEOUT_MS,
+  PosLoyaltyService,
+} from "./pos-loyalty.service.js";
 import type { PosPaymentSummaryQueryDto } from "./dto/pos-payment-summary-query.dto.js";
 import { budapestDay, daysBetween } from "./pos-payment-summary.js";
 import type { PosSaleListQueryDto } from "./dto/pos-sale-list-query.dto.js";
@@ -40,6 +43,13 @@ export class PosSaleService {
   private readonly logger = new Logger(PosSaleService.name);
 
   /**
+   * A JÓVÁÍRÁS HÍVÁSÁNAK IDŐKORLÁTJA (barracuda, #3152): a jóváírás az eladás válasza ELŐTT fut, ezért egy lassú vagy lógó webshop a pénztár
+   * válaszát is késleltetné. Ennyi idő után az eladás válasza PENDING-et mond, és megy tovább: a sor megvan, az ütemező pótolja (a főkönyvi
+   * hivatkozás egyedi, tehát a még futó első kísérlet és a későbbi újrapróba együtt sem ír kétszer).
+   */
+  private loyaltyTimeoutMs = POS_LOYALTY_ACCRUAL_TIMEOUT_MS;
+
+  /**
    * A hűségpont (e295215d, 3. szelet) az eladás UTÁN jön, és nem kötelező függőség: a meglévő tesztek, amik csak a tárat adják át,
    * változatlanok. Hiba a pontból soha nem visz el eladást (lásd `accrueLoyalty`).
    */
@@ -55,12 +65,29 @@ export class PosSaleService {
   ): Promise<PosSaleResult["loyalty"]> {
     if (!customerId || !this.loyalty) return undefined;
     try {
-      return await this.loyalty.accrueForSale({
+      const attempt = this.loyalty.accrueForSale({
         id: detail.id,
         orderNumber: detail.orderNumber,
         customerId,
         totalGross: detail.totalGross,
       });
+      // a versenyben vesztes kísérlet hibája sem lehet kezeletlen
+      attempt.catch(() => undefined);
+      let timer: NodeJS.Timeout | undefined;
+      const slow = new Promise<"slow">((resolve) => {
+        timer = setTimeout(() => resolve("slow"), this.loyaltyTimeoutMs);
+        timer.unref();
+      });
+      try {
+        const winner = await Promise.race([attempt, slow]);
+        if (winner !== "slow") return winner;
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+      this.logger.warn(
+        `POS hűségpont: a webshop lassú (${detail.orderNumber}), a jóváírás később megy át`,
+      );
+      return { state: "PENDING", points: 0, reason: null };
     } catch (error) {
       this.logger.warn(
         `POS hűségpont: a jóváírás sora nem készült el (${detail.orderNumber}): ${error instanceof Error ? error.name : "hiba"}`,
