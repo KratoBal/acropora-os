@@ -212,3 +212,104 @@ describe("GeneralMaintenanceCard", () => {
     expect(container.textContent).toBe("");
   });
 });
+
+/*
+  BEHÚZÁS A SZERVIZ MUNKALAPRA (task t-20261202-karbantartas-foto-behuzas, acrobot 64709). MI PIROSÍT: ha a ledobott fájl nem
+  ugyanazzal a hívással megy fel, mint a tallózott; ha több fájlból egyet találomra feltölt; ha a tallózó típusain kívüli fájl
+  feltöltődik; ha szerkeszthetetlen lapon a ledobás feltölt; ha a zóna húzáskor nem jelöl.
+*/
+describe("GeneralMaintenanceCard -- behúzás", () => {
+  const zone = () => screen.getByText("Szerviz munkalap").parentElement!;
+  const pdf = () =>
+    new File(["pdf"], "szerviz.pdf", { type: "application/pdf" });
+
+  it("a ráhúzott fájl ugyanúgy megy fel, mint a tallózott, és húzáskor jelöl", async () => {
+    assets.uploadDocument.mockResolvedValue([]);
+    const reloaded = job();
+    jobs.detail.mockResolvedValue(reloaded);
+    const onChanged = vi.fn();
+    render(
+      <GeneralMaintenanceCard
+        job={job()}
+        token="t"
+        editable
+        onChanged={onChanged}
+      />,
+    );
+    expect(screen.getByText(/Ide is húzhatod a fájlt\./)).toBeTruthy();
+    fireEvent.dragOver(zone(), { dataTransfer: { types: ["Files"] } });
+    expect(screen.getByText(/Engedd el a feltöltéshez\./)).toBeTruthy();
+    const file = pdf();
+    fireEvent.drop(zone(), {
+      dataTransfer: { types: ["Files"], files: [file] },
+    });
+    await waitFor(() => expect(onChanged).toHaveBeenCalledWith(reloaded));
+    expect(assets.uploadDocument).toHaveBeenCalledWith(
+      "t",
+      "asset-1",
+      "SERVICE_WORKSHEET",
+      file,
+      "job-1",
+    );
+    expect(screen.queryByText(/Engedd el a feltöltéshez\./)).toBeNull();
+  });
+
+  it("KONTROLL: két fájlból egyet sem tölt fel, és megmondja, miért", () => {
+    render(
+      <GeneralMaintenanceCard
+        job={job()}
+        token="t"
+        editable
+        onChanged={vi.fn()}
+      />,
+    );
+    fireEvent.drop(zone(), {
+      dataTransfer: { types: ["Files"], files: [pdf(), pdf()] },
+    });
+    expect(screen.getByText("Ide egyszerre egy fájlt húzz.")).toBeTruthy();
+    expect(assets.uploadDocument).not.toHaveBeenCalled();
+  });
+
+  it("KONTROLL: a tallózó típusain kívüli fájl nem megy fel", () => {
+    render(
+      <GeneralMaintenanceCard
+        job={job()}
+        token="t"
+        editable
+        onChanged={vi.fn()}
+      />,
+    );
+    fireEvent.drop(zone(), {
+      dataTransfer: {
+        types: ["Files"],
+        files: [
+          new File(["d"], "jegyzet.docx", { type: "application/msword" }),
+        ],
+      },
+    });
+    expect(
+      screen.getByText(
+        "Csak PDF, JPEG vagy PNG tölthető fel ide: jegyzet.docx.",
+      ),
+    ).toBeTruthy();
+    expect(assets.uploadDocument).not.toHaveBeenCalled();
+  });
+
+  it("KONTROLL: szerkeszthetetlen lapon a ledobás nem tölt fel, és nem jelöl", () => {
+    render(
+      <GeneralMaintenanceCard
+        job={job()}
+        token="t"
+        editable={false}
+        onChanged={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText(/Ide is húzhatod/)).toBeNull();
+    fireEvent.dragOver(zone(), { dataTransfer: { types: ["Files"] } });
+    expect(screen.queryByText(/Engedd el/)).toBeNull();
+    fireEvent.drop(zone(), {
+      dataTransfer: { types: ["Files"], files: [pdf()] },
+    });
+    expect(assets.uploadDocument).not.toHaveBeenCalled();
+  });
+});
