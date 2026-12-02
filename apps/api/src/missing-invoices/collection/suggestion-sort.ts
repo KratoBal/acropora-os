@@ -51,6 +51,7 @@ const REASONS: NotInvoiceReason[] = [
   "OTHER_DOCUMENT",
   "REMINDER",
   "UNREADABLE",
+  "TEST_REDIRECT",
 ];
 
 export async function sortSuggestions(
@@ -112,6 +113,7 @@ export const REASON_LABELS: Record<NotInvoiceReason, string> = {
   OTHER_DOCUMENT: "Ajánlat vagy szerződés",
   REMINDER: "Fizetési emlékeztető",
   UNREADABLE: "Olvashatatlan (nincs számlaszám)",
+  TEST_REDIRECT: "A teszt szerver levele (próbacímre terítve)",
 };
 
 /** A jelentés szövege (a száraz és az éles futás ugyanazt írja, a szám mondja meg, mi történt). */

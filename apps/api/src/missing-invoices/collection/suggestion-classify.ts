@@ -25,7 +25,8 @@ export type NotInvoiceReason =
   | "LEGAL"
   | "OTHER_DOCUMENT"
   | "REMINDER"
-  | "UNREADABLE";
+  | "UNREADABLE"
+  | "TEST_REDIRECT";
 
 export type SuggestionClass =
   { kind: "INVOICE" } | { kind: "NOT_INVOICE"; reason: NotInvoiceReason };
@@ -109,6 +110,7 @@ export function isReceiptName(fileName: string | null | undefined): boolean {
 
 /** A kupacba küldés oka, ha a fájlnév vagy a tárgy mondja, különben null: a tartalom-jelzés az olvashatóság előtt. */
 function byName(document: ClassifiableDocument): NotInvoiceReason | null {
+  if (testRedirect(document.subject)) return "TEST_REDIRECT";
   const name = words(document.fileName);
   const subject = words(document.subject);
   const both = `${name}\n${subject}`;
@@ -124,6 +126,16 @@ function byName(document: ClassifiableDocument): NotInvoiceReason | null {
     return "OTHER_DOCUMENT";
   if (reminderFileName(document.fileName)) return "REMINDER";
   return null;
+}
+
+/**
+ * A TESZT SZERVER TERÍTETT LEVELE (t-20261202-teritett-teszt-level, acrobot 64767, 64775): a teszt szerver minden kimenő levelét a
+ * próbacímre teríti (`redirecting-mail.sender.ts`, `TICKET_MAIL_REDIRECT_TO`), és a tárgy elé `[eredeti: <címzettek>]` kerül. A próbacím
+ * egy olyan postafiók, amit az éles begyűjtő is olvas: 2026-10-07-én két e2e-futás TESZT-2026 számlája így került a Javasolt számlák
+ * listára. Ilyen tárgyú levél definíció szerint teszt, valódi szállítói számla soha; a „Nem számla” kupacba kerül, okkal, visszaállíthatóan.
+ */
+export function testRedirect(subject: string | null): boolean {
+  return /^\s*\[eredeti:/iu.test(subject ?? "");
 }
 
 /** A számlára utaló szó (számla, szamlak, faktura, invoice, Rechnung), a szó elején és végén betűhatárral: a „számlázás” és a „szamlazo” nem ez. */
