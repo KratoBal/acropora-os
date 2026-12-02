@@ -1565,6 +1565,8 @@ export const ANONYMIZATION_REGISTER: Readonly<
     acceptedByRuleId: "identifier",
     ruleRefusal: "business",
     ruleRefusalRuleId: "identifier",
+    reviewReason: "business",
+    mainDocumentId: "identifier",
   },
   // az ismert szállító szabálya: cégadat (adószám, név), egy tartomány, számok; vevő és magánszemély nincs benne
   IncomingSupplierRule: {
