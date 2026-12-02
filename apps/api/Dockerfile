@@ -344,8 +344,12 @@ FROM node:${NODE_VERSION}-alpine AS runner
 #
 # A reszletes indoklas (miert nem verzio-rogzites) az apps/web/Dockerfile-ban
 # all, ugyanennel a lepesnel.
+# busybox, busybox-binsh, ssl_client: AZ ALAPKEP csomagjai. A CI vizsgaloja 2026-12-02-en egy javithato HIGH talalatot jelentett
+# rajuk (CVE-2026-140044, telepitve 1.37.0-r31, javitva 1.37.0-r32), es ettol az api, a web es a partner kepe elbukott, kodvaltozas
+# nelkul. Ugyanaz a celzott frissites, mint a libcrypto3/libssl3-nal (indoklas: apps/web/Dockerfile).
 ARG OS_PATCH_EPOCH=local
 RUN echo "OS patch epoch: ${OS_PATCH_EPOCH}" \
+  && apk add --no-cache --upgrade busybox busybox-binsh ssl_client \
   && apk add --no-cache libc6-compat openssl tini \
   && addgroup -g 1001 -S nodejs \
   && adduser -S -u 1001 -G nodejs nestjs
