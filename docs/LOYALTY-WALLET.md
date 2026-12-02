@@ -14,6 +14,7 @@ A linkek aláírt (HMAC-SHA256), lejáró (alapból 180 nap), egy vevőhöz és 
 | `GET apple/:token`  | a `.pkpass` fájl (`application/vnd.apple.pkpass`), storeCard |
 | `GET google/:token` | 302 a `https://pay.google.com/gp/v/save/<jwt>` címre         |
 | `GET logo.png`      | a kártya logója (a Google innen tölti le), nem személyes     |
+| `GET hero.png`      | a Google főképe, ha van feltöltve (a Google innen tölti le)  |
 
 Hamis, lejárt, kikapcsolt, nem beállított vagy megszűnt vevőhöz tartozó link: mind **ugyanaz a 404**. A végpontok hívónként korlátozottak.
 
@@ -30,6 +31,15 @@ A kártya levelének és a telefonos kártyának (Apple Wallet, Google Wallet) m
 - A kép alternatív szövegében a `{number}` hely a vevőszám; ennek a szövegben maradnia kell. Más `{hely}` nem vehető fel.
 - A lap ma csak ott látszik, ahol a vevői szövegek kapcsolója (`MEDUSA_WEBSHOP_CUSTOMER_TEXTS=true`) be van kapcsolva (a teszt OS-en); máshol a kártya az alapszövegekkel megy ki, és nincs mód átírni. Az éles bekapcsolás a webshop szövegeivel együtt külön döntés.
 - A már kiküldött levelek és a már hozzáadott telefonos kártyák nem változnak; az Apple pass nem frissül (nincs `webServiceURL`), a Google osztály neve a következő mentés-linknél érvényesül.
+
+## A kártya képei (sávkép és főkép)
+
+A Vevői szövegek lap **Törzskártya** csoportjának tetején két kép cserélhető: az **Apple Wallet sávképe** (a vevőszám mögött látszik) és a **Google Wallet főképe** (a kártya tetején, teljes szélességben). **Alapból nincs kép: a kártya a mai kinézettel megy ki**, és a kép törlése ide vissza is visz.
+
+- A feltöltést a szerver ellenőrzi a tartalma alapján (PNG, JPG vagy WebP, legfeljebb 4 MB és 6000 képpont oldalanként; SVG és GIF nem), újrakódolja (a telefonos fotó helyadata nem marad benne), és a hely méretére **vágja, középre** (fedő méretezés), PNG-ként tárolja. Apple: 1125 × 369 (3x), ebből készül az 1x és 2x is; Google: 1032 × 812.
+- Az Apple pass-ba `strip.png`, `strip@2x.png` és `strip@3x.png` kerül; a Google osztályba a `heroImage.sourceUri.uri` a nyilvános `hero.png` címre mutat, a kép lenyomatával a címben (egy csere azonnal látszik).
+- **Amit nem igazoltunk:** a méretek forrása az Apple Wallet Developer Guide (2018-01-16; tárolókártya, 375 × 123 pont) és a Google Wallet arculati útmutatója (főkép: PNG, ajánlott 1032 × 812); a Google referencia a `heroImage`-ről a címtől csak annyit mond, hogy sémával rendelkezzen. **A kép megjelenése valódi telefonon (iPhone, Android) nincs kipróbálva**, és a Google csak a kibocsátói fiók beállítása és a jóváhagyás után ad meg bármit élesben. A `contentDescription` (képleírás) nincs kitöltve: a mező alakját nem igazoltuk.
+- A kép a lapról ugyanazzal a kapcsolóval szerkeszthető, mint a szövegek (`MEDUSA_WEBSHOP_CUSTOMER_TEXTS=true`, a teszt OS-en). Már kiküldött kártyák és már hozzáadott telefonos kártyák nem változnak.
 
 ## Környezeti változók
 

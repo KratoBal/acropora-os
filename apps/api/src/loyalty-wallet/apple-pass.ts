@@ -146,6 +146,8 @@ export async function buildPkpass(
   customer: PassCustomer,
   signedAt: Date = new Date(),
   texts: LoyaltyCardTexts = LOYALTY_CARD_TEXT_DEFAULTS,
+  /** The optional strip behind the number (55864e4c), in three densities; none, the pass looks as it did. */
+  strip: { x1: Buffer; x2: Buffer; x3: Buffer } | null = null,
 ): Promise<Buffer> {
   if (!isLatin1(customer.customerNumber))
     throw new Error("A vevőszám nem latin-1: a vonalkód nem kódolható.");
@@ -153,6 +155,11 @@ export async function buildPkpass(
     ["pass.json", Buffer.from(passJson(config, customer, texts), "utf8")],
   ]);
   for (const [name, content] of await passImages()) files.set(name, content);
+  if (strip) {
+    files.set("strip.png", strip.x1);
+    files.set("strip@2x.png", strip.x2);
+    files.set("strip@3x.png", strip.x3);
+  }
 
   // manifest.json: fájlnév -> SHA-1 (hex), a manifest és az aláírás kivételével minden fájlra
   const manifest = Buffer.from(

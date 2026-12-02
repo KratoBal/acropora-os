@@ -1966,6 +1966,14 @@ export const ANONYMIZATION_REGISTER: Readonly<
     hu: "business",
     updatedById: "identifier",
   },
+  // the loyalty card's Wallet images (card 55864e4c): the company's own pictures, uploaded by staff
+  LoyaltyCardImage: {
+    slot: "identifier",
+    contentType: "business",
+    sha256: "identifier",
+    content: "ownCompany",
+    updatedById: "identifier",
+  },
   PartnerOrderDocument: {
     fileName: "freeText",
     contentType: "business",

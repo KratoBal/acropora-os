@@ -26,6 +26,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { webshopCustomerTextsApi } from "@/lib/api/webshop-customer-texts";
 
+import { LoyaltyCardImages } from "./loyalty-card-images";
+
 /**
  * VEVŐI SZÖVEGEK (kártya 7bfca4eb; Balázs, 2026-11-24 14:00 és 14:02 UTC: minden vevőnek szóló szöveg szerkeszthető legyen, egy
  * logikusan felépített felületen). A kirakat szövegei a vevő útja szerinti csoportokban (acrobot 60632), kereséssel; a webshop
@@ -376,6 +378,19 @@ export function WebshopCustomerTextsPage() {
                     {editedCount ? `, ${editedCount} átírva` : ""}
                   </span>
                 </button>
+                {expanded && group.id === "torzskartya" && !searching ? (
+                  <LoyaltyCardImages
+                    token={token}
+                    onError={(text) => {
+                      setSaved(null);
+                      setError(text);
+                    }}
+                    onSaved={(text) => {
+                      setError(null);
+                      setSaved(text);
+                    }}
+                  />
+                ) : null}
                 {expanded ? <ul>{inGroup.map(row)}</ul> : null}
               </PilotCard>
             );

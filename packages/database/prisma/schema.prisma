@@ -13290,6 +13290,22 @@ model LoyaltyCardText {
   updatedAt   DateTime @updatedAt
 }
 
+/// A TÖRZSKÁRTYA KÉPEI A WALLET-BEN (kártya 55864e4c; acrobot 65186): egy sor egy hely (`slot`: `apple-strip` az Apple pass sávképe,
+/// `google-hero` a Google kártya főképe, lásd `packages/types` `LOYALTY_CARD_IMAGE_SLOTS`). Sor nincs = nincs kép: a kártya a mai
+/// kinézettel megy ki. `content` a hely méretére vágott PNG, metaadat nélkül; `sha256` a tartalom lenyomata (gyorsítótár-törő a
+/// nyilvános képcímben). `updatedById` csak a napló: a felhasználó törlése ne érintse a képet.
+model LoyaltyCardImage {
+  slot        String   @id
+  contentType String
+  width       Int
+  height      Int
+  sha256      String   @db.VarChar(64)
+  content     Bytes
+  updatedById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
 model PartnerOrderDocument {
   id           String                   @id @default(cuid())
   orderId      String

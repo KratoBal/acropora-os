@@ -129,3 +129,52 @@ describe("googleSaveUrl", () => {
     );
   });
 });
+
+describe("googlePayload: the optional hero image (55864e4c)", () => {
+  const base = () =>
+    googlePayload(config, customer, "https://os.example.test/logo.png");
+
+  it("no hero address: the class has no heroImage (the card looks as it did)", () => {
+    assert.equal("heroImage" in base().loyaltyClasses[0]!, false);
+  });
+
+  it("with a hero address: the class carries it as heroImage.sourceUri.uri, and nothing else changes", () => {
+    const withHero = googlePayload(
+      config,
+      customer,
+      "https://os.example.test/logo.png",
+      undefined,
+      "https://os.example.test/api/public/loyalty-wallet/hero.png?v=abc",
+    );
+    const { heroImage, ...rest } = withHero.loyaltyClasses[0] as Record<
+      string,
+      unknown
+    >;
+    assert.deepEqual(heroImage, {
+      sourceUri: {
+        uri: "https://os.example.test/api/public/loyalty-wallet/hero.png?v=abc",
+      },
+    });
+    assert.deepEqual(rest, base().loyaltyClasses[0]);
+    assert.deepEqual(withHero.loyaltyObjects, base().loyaltyObjects);
+  });
+
+  it("the save link carries the hero address into the signed payload", () => {
+    const url = googleSaveUrl(config, customer, {
+      origin: "https://os.example.test",
+      logoUrl: "https://os.example.test/logo.png",
+      now: NOW,
+      heroUrl: "https://os.example.test/hero.png?v=1",
+    });
+    const claims = JSON.parse(
+      Buffer.from(
+        url.slice(GOOGLE_SAVE_URL.length).split(".")[1]!,
+        "base64url",
+      ).toString("utf8"),
+    );
+    assert.equal(
+      claims.payload.loyaltyClasses[0].heroImage.sourceUri.uri,
+      "https://os.example.test/hero.png?v=1",
+    );
+  });
+});

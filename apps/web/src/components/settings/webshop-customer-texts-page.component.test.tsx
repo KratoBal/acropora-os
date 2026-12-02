@@ -16,7 +16,12 @@ import { WebshopCustomerTextsPage } from "./webshop-customer-texts-page";
   nyelvet is írja; az alapértékre visszaírt szöveg tárolt másolat lesz törlés helyett; egy ismeretlen csoport szövege eltűnik; a
   beállítások joga nélkül a lap betölt.
 */
-const api = vi.hoisted(() => ({ get: vi.fn(), save: vi.fn() }));
+const api = vi.hoisted(() => ({
+  get: vi.fn(),
+  save: vi.fn(),
+  images: vi.fn(),
+  imageContent: vi.fn(),
+}));
 const auth = vi.hoisted(() => ({ role: "OWNER" as "OWNER" | "WAREHOUSE" }));
 vi.mock("@/components/auth/auth-provider", () => ({
   useAuth: () => ({
@@ -70,6 +75,11 @@ const TEXTS = [
 beforeEach(() => {
   auth.role = "OWNER";
   api.get.mockReset().mockResolvedValue({ texts: TEXTS });
+  api.images.mockReset().mockResolvedValue([
+    { slot: "apple-strip", present: false, sha256: null, updatedAt: null },
+    { slot: "google-hero", present: false, sha256: null, updatedAt: null },
+  ]);
+  api.imageContent.mockReset();
   api.save.mockReset().mockImplementation(async (_token, input) => {
     const found = TEXTS.find((t) => t.key === input.key)!;
     return {
@@ -214,6 +224,21 @@ describe("WebshopCustomerTextsPage", () => {
       locale: "hu",
       value: "Üdv!",
     });
+  });
+
+  it("a Törzskártya csoportban a képek a szövegek előtt állnak; más csoportban és kereséskor nincsenek", async () => {
+    render(<WebshopCustomerTextsPage />);
+    fireEvent.click(await screen.findByRole("button", { name: /Pénztár/ }));
+    expect(screen.queryByTestId("torzskartya-kepek")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Törzskártya/ }));
+    expect(await screen.findByTestId("torzskartya-kepek")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Keresés a vevői szövegekben"), {
+      target: { value: "szia" },
+    });
+    expect(screen.queryByTestId("torzskartya-kepek")).toBeNull();
+    expect(
+      screen.getByTestId("vevoi-szoveg-loyaltyCard.mail.greeting"),
+    ).toBeInTheDocument();
   });
 
   it("a beállítások joga nélkül nem tölt", async () => {
