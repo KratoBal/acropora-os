@@ -7,6 +7,7 @@ import { PERMISSIONS } from "@acropora/types";
 import { REQUIRED_PERMISSIONS_KEY } from "../auth/decorators/require-permissions.decorator.js";
 import { PosController } from "./pos.controller.js";
 import type { PosInternalUseService } from "./pos-internal-use.service.js";
+import type { PosLoyaltyReversalService } from "./pos-loyalty-reversal.service.js";
 import type { PosLoyaltyUnasService } from "./pos-loyalty-unas.service.js";
 import type { PosLoyaltyService } from "./pos-loyalty.service.js";
 import type { PosProductSearchService } from "./pos-product-search.service.js";
@@ -78,6 +79,7 @@ describe("PosController customer lookup (e295215d, 3rd slice)", () => {
       {} as PosInternalUseService,
       { lookup: async () => found } as unknown as PosLoyaltyService,
       {} as unknown as PosLoyaltyUnasService,
+      {} as unknown as PosLoyaltyReversalService,
     );
 
   it("answers the customer the number names, and 404 for an unknown number", async () => {
@@ -118,6 +120,7 @@ describe("PosController delegation", () => {
       {} as PosInternalUseService,
       {} as PosLoyaltyService,
       {} as unknown as PosLoyaltyUnasService,
+      {} as unknown as PosLoyaltyReversalService,
     );
 
     await controller.createSale({ paymentMethod: "CASH", lines: [] }, {
@@ -140,6 +143,7 @@ describe("PosController delegation", () => {
       {} as PosInternalUseService,
       {} as PosLoyaltyService,
       {} as unknown as PosLoyaltyUnasService,
+      {} as unknown as PosLoyaltyReversalService,
     );
 
     await controller.searchProducts({ q: "reef" });
@@ -160,6 +164,7 @@ describe("PosController delegation", () => {
       } as unknown as PosInternalUseService,
       {} as PosLoyaltyService,
       {} as unknown as PosLoyaltyUnasService,
+      {} as unknown as PosLoyaltyReversalService,
     );
     const input = { note: "x", lines: [{ variantId: "v", quantity: 1 }] };
     await controller.createInternalUse(input, { id: "user-7" } as never);
@@ -176,7 +181,50 @@ describe("PosController: the UNAS points issues (c6607f50)", () => {
       {} as PosInternalUseService,
       {} as PosLoyaltyService,
       { issues: async () => issues } as unknown as PosLoyaltyUnasService,
+      {} as unknown as PosLoyaltyReversalService,
     );
     assert.equal(await controller.loyaltyUnasIssues(), issues);
+  });
+});
+
+describe("PosController: the point reversal (d21d0594)", () => {
+  it("reads with orders.view, reverses and lists the issues with orders.manage", () => {
+    assert.deepEqual(
+      [
+        permissionsFor(PosController.prototype.saleLoyaltyReversals),
+        permissionsFor(PosController.prototype.reverseSaleLoyalty),
+        permissionsFor(PosController.prototype.loyaltyReversalIssues),
+      ],
+      [
+        [PERMISSIONS.ORDERS_VIEW],
+        [PERMISSIONS.ORDERS_MANAGE],
+        [PERMISSIONS.ORDERS_MANAGE],
+      ],
+    );
+  });
+
+  it("passes the sale, the request and the current user's id on", async () => {
+    let captured: unknown[] = [];
+    const controller = new PosController(
+      {} as PosProductSearchService,
+      {} as PosSaleService,
+      {} as PosInternalUseService,
+      {} as PosLoyaltyService,
+      {} as unknown as PosLoyaltyUnasService,
+      {
+        request: async (...args: unknown[]) => {
+          captured = args;
+          return { id: "r1" };
+        },
+      } as unknown as PosLoyaltyReversalService,
+    );
+    const input = {
+      key: "pos-12345678",
+      lines: [{ lineId: "l1", quantity: 1 }],
+    };
+    await controller.reverseSaleLoyalty("sale-1", input, {
+      id: "user-9",
+    } as never);
+    assert.deepEqual(captured, ["sale-1", input, "user-9"]);
   });
 });

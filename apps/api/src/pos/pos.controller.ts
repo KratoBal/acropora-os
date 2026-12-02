@@ -12,6 +12,7 @@ import { PERMISSIONS, type AuthenticatedUser } from "@acropora/types";
 import { CurrentUser } from "../auth/decorators/current-user.decorator.js";
 import { RequirePermissions } from "../auth/decorators/require-permissions.decorator.js";
 import { CreatePosInternalUseDto } from "./dto/create-pos-internal-use.dto.js";
+import { CreatePosLoyaltyReversalDto } from "./dto/create-pos-loyalty-reversal.dto.js";
 import { CreatePosSaleDto } from "./dto/create-pos-sale.dto.js";
 import { PosCustomerLookupQueryDto } from "./dto/pos-customer-lookup-query.dto.js";
 import { PosPaymentSummaryQueryDto } from "./dto/pos-payment-summary-query.dto.js";
@@ -19,6 +20,7 @@ import { PosProductSearchQueryDto } from "./dto/pos-product-search-query.dto.js"
 import { PosSaleListQueryDto } from "./dto/pos-sale-list-query.dto.js";
 import { PosInternalUseService } from "./pos-internal-use.service.js";
 import { PosLoyaltyService } from "./pos-loyalty.service.js";
+import { PosLoyaltyReversalService } from "./pos-loyalty-reversal.service.js";
 import { PosLoyaltyUnasService } from "./pos-loyalty-unas.service.js";
 import { PosProductSearchService } from "./pos-product-search.service.js";
 import { PosSaleService } from "./pos-sale.service.js";
@@ -31,6 +33,7 @@ export class PosController {
     private readonly internalUses: PosInternalUseService,
     private readonly loyalty: PosLoyaltyService,
     private readonly unas: PosLoyaltyUnasService,
+    private readonly reversals: PosLoyaltyReversalService,
   ) {}
 
   /*
@@ -50,6 +53,13 @@ export class PosController {
   @RequirePermissions(PERMISSIONS.ORDERS_MANAGE)
   loyaltyUnasIssues() {
     return this.unas.issues();
+  }
+
+  /** A pont-visszavonás (d21d0594) emberi döntésre váró sorai: nem vont le (pl. kevesebb az egyenleg), vagy nem tudni, mi történt. */
+  @Get("loyalty-reversals/issues")
+  @RequirePermissions(PERMISSIONS.ORDERS_MANAGE)
+  loyaltyReversalIssues() {
+    return this.reversals.issues();
   }
 
   @Get("products")
@@ -74,6 +84,27 @@ export class PosController {
   @RequirePermissions(PERMISSIONS.ORDERS_VIEW)
   getSale(@Param("id") id: string) {
     return this.sales.getDetail(id);
+  }
+
+  /** Az eladás pontja és visszavonásai, tételenként a még visszavonható darabbal (d21d0594). */
+  @Get("sales/:id/loyalty-reversals")
+  @RequirePermissions(PERMISSIONS.ORDERS_VIEW)
+  saleLoyaltyReversals(@Param("id") id: string) {
+    return this.reversals.summary(id);
+  }
+
+  /*
+    A PONT VISSZAVONÁSA EGY ELADÁS TÉTELEIRE (d21d0594, ac1ef733; acrobot 65293): ugyanaz a jog, mint az eladásnál. Csak a pont: a
+    pénz, a készlet és a bizonylat nem változik. Ugyanaz a kulcs újra ugyanazt a sort adja.
+  */
+  @Post("sales/:id/loyalty-reversals")
+  @RequirePermissions(PERMISSIONS.ORDERS_MANAGE)
+  reverseSaleLoyalty(
+    @Param("id") id: string,
+    @Body() dto: CreatePosLoyaltyReversalDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.reversals.request(id, dto, user.id);
   }
 
   @Post("sales")

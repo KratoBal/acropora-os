@@ -40,3 +40,16 @@ describe("the till gets the UNAS points service", () => {
       );
     });
 });
+
+describe("the scheduler gets the point reversal service (d21d0594)", () => {
+  it("the POS module provides it, and the scheduler asks for it by its token", () => {
+    assert.match(
+      code("src/pos/pos.module.ts"),
+      /providers:\s*\[[\s\S]*\bPosLoyaltyReversalService\b[\s\S]*\]/,
+    );
+    assert.match(
+      code("src/pos/pos-loyalty.scheduler.ts"),
+      /@Optional\(\)\s*@Inject\(PosLoyaltyReversalService\)\s*private readonly reversals\b/,
+    );
+  });
+});

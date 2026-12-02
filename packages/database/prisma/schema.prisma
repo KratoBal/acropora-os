@@ -3451,6 +3451,7 @@ model SalesOrder {
   posLoyaltyAccrual      PosLoyaltyAccrual?
   posLoyaltyUnasAccrual  PosLoyaltyUnasAccrual?
   posLoyaltyRedemption   PosLoyaltyRedemption?
+  posLoyaltyReversals    PosLoyaltyReversal[]
 
   @@index([status, createdAt])
   @@index([businessStatus, createdAt])
@@ -13861,7 +13862,7 @@ enum PosLoyaltyUnasState {
 
 /// A BOLTI ELADÁS PONTJA A UNAS-EGYENLEGEN (c6607f50, Balázs 2026-12-02 21:59 UTC: közös egyenleg, nincs költöztetés). A UNAS
 /// `setCustomer` abszolút értéket ír, ezért eladásonként ez a sor tartja, mit olvastunk (`balanceBefore`) és mit írtunk
-/// (`balanceAfter`): az újrapróbálás ebből dönt, és nem dupláz. A sztornó visszaírása a `reverse*` mezőkbe kerül.
+/// (`balanceAfter`): az újrapróbálás ebből dönt, és nem dupláz. A sztornó a `PosLoyaltyReversal` soraiba kerül.
 model PosLoyaltyUnasAccrual {
   id             String              @id @default(cuid())
   salesOrderId   String              @unique
@@ -13892,7 +13893,7 @@ model PosLoyaltyUnasAccrual {
   createdAt      DateTime            @default(now())
   updatedAt      DateTime            @updatedAt
   doneAt         DateTime?
-  /// A sztornó: az írás előtti egyenleg, a kiírt egyenleg, és az ok, ha nem ment (a nulla alá nem megy).
+  /// NEM HASZNÁLT (soha nem írta semmi): a sztornó a `PosLoyaltyReversal` soraiba került, tételenként, részlegesen is (d21d0594).
   reverseBefore  Int?
   reverseAfter   Int?
   reverseReason  String?
@@ -13900,6 +13901,69 @@ model PosLoyaltyUnasAccrual {
 
   salesOrder SalesOrder @relation(fields: [salesOrderId], references: [id], onDelete: Restrict)
 
+  @@index([state, updatedAt])
+}
+
+enum PosLoyaltyReversalMode {
+  /// A jóváírás a webshop főkönyvébe ment (`PosLoyaltyAccrual`): a visszavonás egy negatív főkönyvi sor.
+  LOCAL
+  /// A jóváírás a UNAS-egyenlegre ment (`PosLoyaltyUnasAccrual`): a visszavonás ugyanaz az olvas-számol-ír-újraolvas lánc.
+  UNAS
+}
+
+enum PosLoyaltyReversalState {
+  /// Még nem ment át (a webshop vagy a UNAS nem érhető el); az ütemező újrapróbálja, a tárolt számok szerint.
+  PENDING
+  /// Levonva (vagy nulla pont: nem volt mit levonni, a tételek ettől visszavontak).
+  DONE
+  /// Nem vont le, és biztosan nem írt (pl. a vevő egyenlege kevesebb, mint a levonandó); a tételek újra visszavonhatók.
+  SKIPPED
+  /// Nem tudni, mi történt (az egyenleg mást mutat, vagy a próbák elfogytak): ember dönt, a tételek nem vonhatók vissza újra.
+  DIVERGED
+  /// Az írás kapcsolója ki van (`POS_LOYALTY_UNAS_WRITE`), vagy a jóváírás maga is csak próbafuttatás volt: a sor mutatja, mit írt volna.
+  DRY_RUN
+}
+
+/// A BOLTI ELADÁS PONTJÁNAK VISSZAVONÁSA (d21d0594, ac1ef733; acrobot 65293: az A változat). Egy sor egy visszavonás-kérés: az eladás
+/// néhány tétele (`lines`: tétel és darab), és az arányos pont. Egy eladáson több sor lehet (részleges sztornó), de a visszavont darab
+/// tételenként és a pont összesen sem több, mint az eladott, illetve a jóváírt. A pénz, a készlet és a bizonylat NEM változik: ez csak
+/// a pont. A `requestKey` a kassza kérésének kulcsa: az ismétlés ugyanazt a sort adja, tehát egy pont sem vonódik le kétszer.
+model PosLoyaltyReversal {
+  id               String                  @id @default(cuid())
+  requestKey       String                  @unique
+  salesOrderId     String
+  mode             PosLoyaltyReversalMode
+  /// Az OS vevő (Customer.id), akitől a pont visszajön.
+  customerId       String
+  /// A visszavont tételek: `[{ lineId, quantity }]` (a `SalesOrderLine` azonosítója és a darab, tizedes szövegként).
+  lines            Json
+  /// A levonandó egész pont (az arány lefelé kerekítve, az eladás korábbi visszavonásaival együtt számolva).
+  points           Int
+  state            PosLoyaltyReversalState
+  /// SKIPPED, DIVERGED vagy DRY_RUN esetén az ok (INSUFFICIENT_BALANCE, NO_EMAIL, UNAS_ACCOUNT_CHANGED, WRITE_OFF, ...).
+  reason           String?
+  attempts         Int                     @default(0)
+  /// LOCAL: a webshop vevője és a negatív főkönyvi sor.
+  medusaCustomerId String?
+  entryId          String?
+  /// UNAS: a vevő, az írás előtt olvasott és a kiírt egyenleg (LOCAL-nál a `balanceBefore` az ellenőrzött egyenleg), és amit újraolvastunk.
+  unasCustomerId   String?
+  balanceBefore    Int?
+  balanceAfter     Int?
+  balanceRead      Int?
+  /// Mire hivatkozva írt a UNAS-ba (a kapcsoló döntése).
+  approval         String?
+  /// Az utolsó átmeneti hiba rövid kódja (nincs benne személyes adat).
+  lastError        String?
+  /// Aki a kasszán kérte (User.id).
+  createdById      String?
+  createdAt        DateTime                @default(now())
+  updatedAt        DateTime                @updatedAt
+  doneAt           DateTime?
+
+  salesOrder SalesOrder @relation(fields: [salesOrderId], references: [id], onDelete: Restrict)
+
+  @@index([salesOrderId])
   @@index([state, updatedAt])
 }
 

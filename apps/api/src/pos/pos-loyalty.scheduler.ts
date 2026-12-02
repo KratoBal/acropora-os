@@ -9,6 +9,7 @@ import {
 
 import { PosLoyaltyRedemptionService } from "./pos-loyalty-redemption.service.js";
 import { PosLoyaltyService } from "./pos-loyalty.service.js";
+import { PosLoyaltyReversalService } from "./pos-loyalty-reversal.service.js";
 import { PosLoyaltyUnasService } from "./pos-loyalty-unas.service.js";
 
 /** Az első kör az indulás után (a modulok és az adatbázis-kapcsolat előbb). */
@@ -38,7 +39,28 @@ export class PosLoyaltyScheduler implements OnModuleInit, OnModuleDestroy {
       PosLoyaltyUnasService,
       "retryPending"
     > | null = null,
+    // the point reversals (d21d0594): their PENDING rows ride the same tick; by token
+    @Optional()
+    @Inject(PosLoyaltyReversalService)
+    private readonly reversals: Pick<
+      PosLoyaltyReversalService,
+      "retryPending"
+    > | null = null,
   ) {}
+
+  /** A pont-visszavonás PENDING sorai (d21d0594). Külön őr: a hibája a többi kört nem viszi el. */
+  private async retryReversals(now: Date): Promise<void> {
+    if (!this.reversals) return;
+    try {
+      const done = await this.reversals.retryPending(now);
+      if (done > 0)
+        this.logger.log(`POS pont-visszavonás: ${done} levonás utólag átment`);
+    } catch (error) {
+      this.logger.warn(
+        `POS pont-visszavonás: a kör hibázott: ${error instanceof Error ? error.name : "ismeretlen hiba"}`,
+      );
+    }
+  }
 
   /** A UNAS-egyenleg PENDING sorai (kikapcsolva semmit nem csinál). Külön őr: a hibája a többi kört nem viszi el. */
   private async retryUnas(now: Date): Promise<void> {
@@ -91,6 +113,7 @@ export class PosLoyaltyScheduler implements OnModuleInit, OnModuleDestroy {
         this.logger.log(`POS hűségpont: ${accrued} jóváírás utólag átment`);
       await this.releaseRedemptions(now);
       await this.retryUnas(now);
+      await this.retryReversals(now);
       return accrued;
     } catch (error) {
       this.logger.warn(

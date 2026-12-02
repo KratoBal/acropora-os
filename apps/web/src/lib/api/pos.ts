@@ -1,14 +1,17 @@
 import type {
   CreatePosInternalUseInput,
+  CreatePosLoyaltyReversalInput,
   CreatePosSaleInput,
   PosCustomerLookup,
   PosInternalUseListResponse,
   PosInternalUseResult,
   PosInternalUseSummaryResponse,
+  PosLoyaltyReversalView,
   PosProductSearchResult,
   PosPaymentSummaryResponse,
   PosSaleDetail,
   PosSaleListResponse,
+  PosSaleLoyaltyReversals,
   PosSaleResult,
 } from "@acropora/types";
 
@@ -93,6 +96,28 @@ export const posApi = {
     return apiRequest<PosSaleDetail>(
       `/pos/sales/${encodeURIComponent(id)}`,
       token,
+    );
+  },
+  // az eladás pontja és visszavonásai (d21d0594): csak a pont, a pénz és a készlet nem változik
+  saleLoyaltyReversals(token: string, id: string) {
+    return apiRequest<PosSaleLoyaltyReversals>(
+      `/pos/sales/${encodeURIComponent(id)}/loyalty-reversals`,
+      token,
+    );
+  },
+  reverseSaleLoyalty(
+    token: string,
+    id: string,
+    input: CreatePosLoyaltyReversalInput,
+  ) {
+    return apiRequest<PosLoyaltyReversalView>(
+      `/pos/sales/${encodeURIComponent(id)}/loyalty-reversals`,
+      token,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      },
     );
   },
 };

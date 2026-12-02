@@ -29,7 +29,6 @@ import { PosLoyaltyUnasService } from "./pos-loyalty-unas.service.js";
   - a moved balance written over instead of DIVERGED (and retried on its own);
   - a write when the write switch is off (the test OS key is the LIVE shop's), or no DRY_RUN row showing what it would have done;
   - an unknown balance read as 0, two accounts on one address resolved to one, a missing address or account not skipped;
-  - a reversal below zero, or a reversal written twice;
   - the dry run writing anything, or printing the address.
 */
 const ON = {
@@ -451,31 +450,6 @@ describe("two chains on the same customer (barracuda, #3164)", () => {
       [100, 400],
       [400, 1000],
     ]);
-  });
-});
-
-describe("PosLoyaltyUnasService.reverse (storno)", () => {
-  it("takes the points back once, and never below zero", async () => {
-    const { repo, rows } = memoryRows();
-    const fake = fakeUnas({ "vevo@example.test": ACCOUNT(100) });
-    const service = new PosLoyaltyUnasService(repo, fake.unas, ON);
-    await service.accrueForSale(SALE);
-    assert.equal(await service.reverse("sale-1"), "REVERSED");
-    assert.equal(fake.accounts.get("vevo@example.test")![0]!.balance, 100);
-    assert.equal(await service.reverse("sale-1"), "ALREADY_REVERSED");
-
-    const low = memoryRows();
-    const lowUnas = fakeUnas({ "vevo@example.test": ACCOUNT(100) });
-    const lowService = new PosLoyaltyUnasService(low.repo, lowUnas.unas, ON);
-    await lowService.accrueForSale(SALE);
-    lowUnas.accounts.get("vevo@example.test")![0]!.balance = 50; // spent in the webshop meanwhile
-    assert.equal(await lowService.reverse("sale-1"), "INSUFFICIENT_BALANCE");
-    assert.equal(lowUnas.accounts.get("vevo@example.test")![0]!.balance, 50);
-    assert.equal(
-      [...low.rows.values()][0]!.reverseReason,
-      "INSUFFICIENT_BALANCE",
-    );
-    void rows;
   });
 });
 

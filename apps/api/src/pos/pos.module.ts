@@ -9,6 +9,8 @@ import { PosInternalUseService } from "./pos-internal-use.service.js";
 import { ExistingLinkLoyaltyLinker } from "./pos-loyalty.linker.js";
 import { POS_LOYALTY_LINKER, POS_LOYALTY_SHOP } from "./pos-loyalty.ports.js";
 import { PosLoyaltyRedemptionService } from "./pos-loyalty-redemption.service.js";
+import { PosLoyaltyReversalRepository } from "./pos-loyalty-reversal.repository.js";
+import { PosLoyaltyReversalService } from "./pos-loyalty-reversal.service.js";
 import { UNAS_POINTS_PORT } from "./pos-loyalty-unas.ports.js";
 import { PosLoyaltyUnasRepository } from "./pos-loyalty-unas.repository.js";
 import { PosLoyaltyUnasService } from "./pos-loyalty-unas.service.js";
@@ -43,6 +45,8 @@ import { PosSaleService } from "./pos-sale.service.js";
     PosLoyaltyUnasService,
     UnasPointsAdapter,
     { provide: UNAS_POINTS_PORT, useExisting: UnasPointsAdapter },
+    PosLoyaltyReversalRepository,
+    PosLoyaltyReversalService,
     PosInternalUseRepository,
     PosInternalUseService,
     PosProductSearchRepository,
