@@ -340,6 +340,46 @@ describe("LoyaltyCardLinkService.request", () => {
     assert.equal(mail.sent[0]?.inlineImages?.length, 1);
   });
 
+  it("puts the Wallet links into the card mail, and a Wallet failure does not stop the card", async () => {
+    const { repository } = fakeRepository();
+    const { client } = fakeClient([guest("cus_a")]);
+    const mail = fakeMail();
+    const asked: string[] = [];
+    await new LoyaltyCardLinkService(
+      repository,
+      credentials,
+      mail.sender,
+      () => client,
+      {},
+      {
+        forCustomer: async (id: string) => {
+          asked.push(id);
+          return { apple: "https://os.test/w/apple/t", google: null };
+        },
+      },
+    ).request("c1", "u1");
+    assert.deepEqual(asked, ["c1"]);
+    assert.match(mail.sent[0]?.html ?? "", /https:\/\/os\.test\/w\/apple\/t/);
+
+    const failing = fakeMail();
+    const { repository: again } = fakeRepository();
+    const result = await new LoyaltyCardLinkService(
+      again,
+      credentials,
+      failing.sender,
+      () => client,
+      {},
+      {
+        forCustomer: async () => {
+          throw new Error("signing key missing");
+        },
+      },
+    ).request("c1", "u1");
+    assert.equal(failing.sent.length, 1);
+    assert.doesNotMatch(failing.sent[0]?.html ?? "", /Wallet/);
+    assert.equal(typeof result.sentAt, "string");
+  });
+
   it("sends from the card's own address when it is set", async () => {
     const { repository } = fakeRepository();
     const { client } = fakeClient([guest("cus_a")]);
