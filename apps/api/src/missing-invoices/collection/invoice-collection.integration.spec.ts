@@ -682,6 +682,8 @@ describe("a számla-begyűjtés tárolása", { skip: gate.mode === "skip" }, () 
       mainDocumentId: main2,
     });
     const copy2 = await keep("collect-it-pile-copy2");
+    // a második sor is a tesztünké: a lista-szűrő (`listed`) ezeket is nézze
+    ours.push(main2, receipt2, copy2);
     assert.equal(await suggestions.reject(main2, user.id, [copy2]), true);
     assert.equal(
       await prisma.incomingSupplierDocument.count({ where: { id: main2 } }),
