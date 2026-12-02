@@ -11,7 +11,13 @@ export interface PosPaymentRow {
   createdAt: Date;
   paymentMethod: Exclude<PosPaymentSummaryKey, "UNKNOWN"> | null;
   totalGross: Prisma.Decimal;
+  /** A pontból fizetett rész: a pénztárba nem érkezik, tehát az összesítő a fizetési módnál ezt nem számolja (4. szelet). */
+  loyaltyRedeemedHuf?: Prisma.Decimal | null;
 }
+
+/** A fizetett összeg: az áru bruttója a pontból fizetett rész nélkül (az nem pénz a pénztárban). */
+const paid = (row: PosPaymentRow): Prisma.Decimal =>
+  row.totalGross.minus(row.loyaltyRedeemedHuf ?? 0);
 
 /// Display order of the columns. CARD, CASH and CASH_DESK always show (the
 /// shop reads these three every day); TRANSFER and UNKNOWN only when a sale
@@ -96,12 +102,12 @@ export function summarizePosPayments(
     const key: PosPaymentSummaryKey = row.paymentMethod ?? "UNKNOWN";
     const dayCell = day.byMethod.get(key) ?? emptyAccumulator();
     day.byMethod.set(key, dayCell);
-    add(dayCell, row.totalGross);
-    add(day.total, row.totalGross);
+    add(dayCell, paid(row));
+    add(day.total, paid(row));
     const totalCell = totalsByMethod.get(key) ?? emptyAccumulator();
     totalsByMethod.set(key, totalCell);
-    add(totalCell, row.totalGross);
-    add(grandTotal, row.totalGross);
+    add(totalCell, paid(row));
+    add(grandTotal, paid(row));
   }
 
   const methods = [

@@ -22,6 +22,7 @@ import {
 } from "./pos-loyalty.ports.js";
 import type { PosLoyaltyRepository } from "./pos-loyalty.repository.js";
 import { PosLoyaltyScheduler } from "./pos-loyalty.scheduler.js";
+import type { PosLoyaltyRedemptionService } from "./pos-loyalty-redemption.service.js";
 
 /** A tár a memóriában: ugyanazt a szerződést tartja, mint a Prisma-alapú (egy sor eladásonként, upsert nem ír felül). */
 function memoryRows() {
@@ -91,6 +92,14 @@ function memoryRows() {
   return { repo, rows, customers, links };
 }
 
+/** A webshop beváltási szabálya a tesztekben: be van kapcsolva, a bolti kapcsoló viszont külön, környezeti. */
+const REDEMPTION_ON = {
+  enabled: true,
+  minPoints: 100,
+  minOrderHuf: 5000,
+  maxPercent: 50,
+};
+
 type ShopCall = {
   customerId: string;
   points: number;
@@ -118,6 +127,7 @@ function build(options: {
         accrualEnabled: true,
         percent: 3,
         pointValueHuf: 1,
+        redemption: REDEMPTION_ON,
       };
       if (s instanceof Error) throw s;
       return s;
@@ -184,7 +194,12 @@ describe("PosLoyaltyService.accrueForSale (e295215d, 3rd slice)", () => {
 
   it("the webshop's accrual switch off: skipped with the reason, no ledger call, and the sale is not touched", async () => {
     const { service, calls } = build({
-      settings: { accrualEnabled: false, percent: 3, pointValueHuf: 1 },
+      settings: {
+        accrualEnabled: false,
+        percent: 3,
+        pointValueHuf: 1,
+        redemption: REDEMPTION_ON,
+      },
     });
     assert.deepEqual(await service.accrueForSale(sale), {
       state: "SKIPPED",
@@ -325,7 +340,66 @@ describe("PosLoyaltyService.lookup: the till's customer field", () => {
       name: "Teszt Vevő",
       email: "teszt@example.com",
       loyaltyBalance: 120,
+      // a bolti beváltás kapcsolója alapból KI: nincs beváltás-mező
+      redemption: null,
     });
+  });
+
+  it("the redemption rules arrive only with the store switch on, the webshop's redemption on, and a balance to spend", async () => {
+    const saved = process.env.POS_LOYALTY_REDEMPTION;
+    try {
+      process.env.POS_LOYALTY_REDEMPTION = "on";
+      const withBalance = build({});
+      withBalance.customers.set("os-cus-1", {
+        id: "os-cus-1",
+        customerNumber: "VEVO-0001",
+        displayName: "Teszt Vevő",
+        email: "teszt@example.com",
+      });
+      withBalance.links.set("os-cus-1", "cus_1");
+      assert.deepEqual(
+        (await withBalance.service.lookup("VEVO-0001"))!.redemption,
+        {
+          pointValueHuf: 1,
+          minPoints: 100,
+          minOrderHuf: 5000,
+          maxPercent: 50,
+        },
+      );
+
+      const empty = build({ balance: async () => 0 });
+      empty.customers.set("os-cus-1", {
+        id: "os-cus-1",
+        customerNumber: "VEVO-0001",
+        displayName: "Teszt Vevő",
+        email: null,
+      });
+      empty.links.set("os-cus-1", "cus_1");
+      assert.equal((await empty.service.lookup("VEVO-0001"))!.redemption, null);
+
+      const shopOff = build({
+        settings: {
+          accrualEnabled: true,
+          percent: 3,
+          pointValueHuf: 1,
+          redemption: { ...REDEMPTION_ON, enabled: false },
+        },
+      });
+      shopOff.customers.set("os-cus-1", {
+        id: "os-cus-1",
+        customerNumber: "VEVO-0001",
+        displayName: "Teszt Vevő",
+        email: null,
+      });
+      shopOff.links.set("os-cus-1", "cus_1");
+      assert.equal(
+        (await shopOff.service.lookup("VEVO-0001"))!.redemption,
+        null,
+      );
+    } finally {
+      if (saved === undefined) delete process.env.POS_LOYALTY_REDEMPTION;
+      else process.env.POS_LOYALTY_REDEMPTION = saved;
+    }
   });
 
   it("the balance is read for the link the linker resolves (the merged guest followed), not for the row the repository holds", async () => {
@@ -389,6 +463,37 @@ describe("PosLoyaltyService.lookup: the till's customer field", () => {
     assert.ok(Date.now() - started < 1000);
   });
 
+  it("the redemption rules share the lookup's one limit: a hanging settings call leaves the balance and no rules, after about three seconds in all", async () => {
+    const saved = process.env.POS_LOYALTY_REDEMPTION;
+    process.env.POS_LOYALTY_REDEMPTION = "on";
+    try {
+      const fixture = build({});
+      const hung = new Promise<never>(() => undefined);
+      (fixture.service as unknown as { shop: PosLoyaltyShop }).shop.settings =
+        () => hung;
+      fixture.customers.set("os-cus-1", {
+        id: "os-cus-1",
+        customerNumber: "VEVO-0001",
+        displayName: "Teszt Vevő",
+        email: "teszt@example.com",
+      });
+      fixture.links.set("os-cus-1", "cus_1");
+      const started = Date.now();
+      const found = await fixture.service.lookup("VEVO-0001");
+      const waited = Date.now() - started;
+      assert.equal(found!.loyaltyBalance, 120, "the balance is still shown");
+      assert.equal(found!.redemption, null);
+      assert.ok(
+        waited >= POS_LOYALTY_LOOKUP_TIMEOUT_MS - 200 &&
+          waited < POS_LOYALTY_LOOKUP_TIMEOUT_MS + 1500,
+        `waited ${waited} ms for one limit of ${POS_LOYALTY_LOOKUP_TIMEOUT_MS}`,
+      );
+    } finally {
+      if (saved === undefined) delete process.env.POS_LOYALTY_REDEMPTION;
+      else process.env.POS_LOYALTY_REDEMPTION = saved;
+    }
+  });
+
   it("no link, or an unreachable webshop: the customer is still found, with no balance; an unknown number is null", async () => {
     const { service, customers, links } = build({
       balance: async () => {
@@ -413,13 +518,18 @@ describe("PosLoyaltyService.lookup: the till's customer field", () => {
 describe("PosLoyaltyScheduler.tick", () => {
   it("retries the due rows, answers the credited count, and one round's failure does not leave the scheduler", async () => {
     let calls = 0;
-    const scheduler = new PosLoyaltyScheduler({
-      retryPending: async () => {
-        calls += 1;
-        if (calls === 2) throw new Error("db down");
-        return 2;
-      },
-    } as unknown as PosLoyaltyService);
+    const scheduler = new PosLoyaltyScheduler(
+      {
+        retryPending: async () => {
+          calls += 1;
+          if (calls === 2) throw new Error("db down");
+          return 2;
+        },
+      } as unknown as PosLoyaltyService,
+      {
+        retryUnfinished: async () => 0,
+      } as unknown as PosLoyaltyRedemptionService,
+    );
     assert.equal(await scheduler.tick(), 2);
     assert.equal(await scheduler.tick(), 0);
     assert.equal(await scheduler.tick(), 2);
@@ -430,9 +540,14 @@ describe("PosLoyaltyScheduler.tick", () => {
     const slow = new Promise<number>((resolve) => {
       release = () => resolve(1);
     });
-    const scheduler = new PosLoyaltyScheduler({
-      retryPending: () => slow,
-    } as unknown as PosLoyaltyService);
+    const scheduler = new PosLoyaltyScheduler(
+      {
+        retryPending: () => slow,
+      } as unknown as PosLoyaltyService,
+      {
+        retryUnfinished: async () => 0,
+      } as unknown as PosLoyaltyRedemptionService,
+    );
     const first = scheduler.tick();
     assert.equal(await scheduler.tick(), 0);
     release();

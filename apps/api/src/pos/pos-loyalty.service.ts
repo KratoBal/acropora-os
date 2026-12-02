@@ -20,6 +20,7 @@ import {
   type PosLoyaltyLinker,
   type PosLoyaltyShop,
 } from "./pos-loyalty.ports.js";
+import { redemptionRulesFrom } from "./pos-loyalty-redemption.service.js";
 import {
   LOYALTY_CARD_ENV,
   LOYALTY_CARD_OFF_MESSAGE,
@@ -47,7 +48,7 @@ export const POS_LOYALTY_RETRY_AFTER_MS = 10 * 60_000;
  * a `finally`-ban törlődik, tehát nem marad élő időzítő (nem `unref`-elt: a várakozásnak az eseményhurkot élve kell tartania).
  */
 async function withinLimit<T>(
-  attempt: Promise<T | null>,
+  attempt: Promise<T>,
   ms: number,
 ): Promise<T | null> {
   attempt.catch(() => undefined);
@@ -286,21 +287,40 @@ export class PosLoyaltyService {
     }
   }
 
+  /** A beváltás szabálya a webshop beállításaiból (`null`, ha a bolti vagy a webshopi beváltás ki van, vagy a webshop hibát ad). */
+  private async redemptionRules(): Promise<PosCustomerLookup["redemption"]> {
+    try {
+      return redemptionRulesFrom(await this.shop.settings());
+    } catch {
+      return null;
+    }
+  }
+
   /** A POS vevő-mezője: vevőszám szerint, az egyenleg a webshop főkönyvéből, ha a vevőnek már van kötése és a webshop elérhető. */
   async lookup(number: string): Promise<PosCustomerLookup | null> {
     if (!this.enabled) throw new NotFoundException(LOYALTY_CARD_OFF_MESSAGE);
     const customer = await this.rows.customerByNumber(number.trim());
     if (!customer) return null;
+    // EGY KORLÁT AZ EGÉSZRE (3 mp, barracuda #3153): az egyenleg és a beváltás-szabály (`shop.settings()`) ugyanazon a határidőn osztozik, tehát a
+    // szabály nem egy negyedik, korlátlan webshop-hívás a pénztáron; ha csak a szabály késik, az egyenleg akkor is látszik
+    const deadline = Date.now() + POS_LOYALTY_LOOKUP_TIMEOUT_MS;
+    const left = () => Math.max(0, deadline - Date.now());
     const loyaltyBalance = await withinLimit(
       this.balanceOf(customer.id),
-      POS_LOYALTY_LOOKUP_TIMEOUT_MS,
+      left(),
     );
+    // a szabály csak akkor jön, ha van mit beváltani: a mező máskülönben el sem kell
+    const redemption =
+      loyaltyBalance !== null && loyaltyBalance > 0
+        ? await withinLimit(this.redemptionRules(), left())
+        : null;
     return {
       id: customer.id,
       customerNumber: customer.customerNumber,
       name: customer.displayName,
       email: customer.email,
       loyaltyBalance,
+      redemption,
     };
   }
 }

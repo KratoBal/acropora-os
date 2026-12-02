@@ -3370,6 +3370,10 @@ model SalesOrder {
   soldById                         String?
   /// A kiegyenlítés módja (jelenleg csak POS eladásoknál kötelező).
   paymentMethod                    PosPaymentMethod?
+  /// A bolti eladáson hűségponttal kiegyenlített rész (e295215d, 4. szelet): a pont és a forint értéke. A `totalGross` az áru értéke marad;
+  /// a `paymentMethod` a MARADÉK kiegyenlítésének módja, tehát a fizetési összesítő `totalGross - loyaltyRedeemedHuf`-ot számol.
+  loyaltyRedeemedPoints            Int?
+  loyaltyRedeemedHuf               Decimal?            @db.Decimal(19, 4)
   /// A UNAS-oldali Invoice.Status (getOrder API) legutóbb szinkronizált,
   /// read-only tükrözése - lásd UnasInvoiceStatus doc-comment. Null = nem
   /// UNAS-eredetű rendelés, vagy még nem érkezett hozzá UNAS-szinkron. Az
@@ -3445,6 +3449,7 @@ model SalesOrder {
   businessStatusEvents   OrderBusinessStatusEvent[]
   carrierShipments       CarrierShipment[]
   posLoyaltyAccrual      PosLoyaltyAccrual?
+  posLoyaltyRedemption   PosLoyaltyRedemption?
 
   @@index([status, createdAt])
   @@index([businessStatus, createdAt])
@@ -13851,6 +13856,45 @@ model PosLoyaltyAccrual {
   accruedAt        DateTime?
 
   salesOrder SalesOrder @relation(fields: [salesOrderId], references: [id], onDelete: Restrict)
+
+  @@index([state, updatedAt])
+}
+
+enum PosLoyaltyRedemptionState {
+  /// A pont már levonódott a webshop főkönyvében, az eladás még nem készült el.
+  DEBITED
+  /// Az eladás megvan (`salesOrderId`), a beváltás végleges.
+  COMPLETED
+  /// Az eladás nem készült el, a pont visszakerült a főkönyvbe.
+  UNDONE
+  /// A visszaírás még nem ment át (a webshop nem érhető el); az ütemező újrapróbálja.
+  UNDO_PENDING
+}
+
+/// A BOLTI BEVÁLTÁS (e295215d, 4. szelet): a vevő a kasszán pontot vált be az eladásra. A pont ELŐBB vonódik le a webshop főkönyvében
+/// (a `pos-redeem:<kulcs>` hivatkozással, tehát az ismétlés ugyanazt a sort adja), AZUTÁN készül az eladás; ha az eladás elbukik, a
+/// pont visszakerül (`pos-redeem:<kulcs>:undo`), és ha a visszaírás sem megy át, a sor UNDO_PENDING marad, amíg az ütemező el nem
+/// végzi. Egy DEBITED sor, ami egy ideje nem lett eladás, ugyanígy visszakerül. Éles kapcsoló: `POS_LOYALTY_REDEMPTION=on`.
+model PosLoyaltyRedemption {
+  id               String                    @id @default(cuid())
+  /// A pénztár egy fizetési kísérletének azonosítója (a kliens adja): egy kulcs, egy beváltás.
+  redeemKey        String                    @unique
+  customerId       String
+  medusaCustomerId String
+  points           Int
+  /// A forint érték és a ponttérték (Ft/pont), ahogy a beváltáskor volt.
+  valueHuf         Decimal                   @db.Decimal(19, 4)
+  pointValueHuf    Int
+  state            PosLoyaltyRedemptionState
+  salesOrderId     String?                   @unique
+  entryId          String?
+  undoEntryId      String?
+  attempts         Int                       @default(0)
+  lastError        String?
+  createdAt        DateTime                  @default(now())
+  updatedAt        DateTime                  @updatedAt
+
+  salesOrder SalesOrder? @relation(fields: [salesOrderId], references: [id], onDelete: Restrict)
 
   @@index([state, updatedAt])
 }

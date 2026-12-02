@@ -1581,6 +1581,15 @@ export const ANONYMIZATION_REGISTER: Readonly<
     entryId: "identifier",
     lastError: "business",
   },
+  // a bolti beváltás: azonosítók (a pénztár kulcsa, a vevők, a főkönyvi sorok), egy rövid hibaszöveg személyes adat nélkül
+  PosLoyaltyRedemption: {
+    redeemKey: "identifier",
+    customerId: "identifier",
+    medusaCustomerId: "identifier",
+    entryId: "identifier",
+    undoEntryId: "identifier",
+    lastError: "business",
+  },
   // az ismert szállító szabálya: cégadat (adószám, név), egy tartomány, számok; vevő és magánszemély nincs benne
   IncomingSupplierRule: {
     kind: "business",

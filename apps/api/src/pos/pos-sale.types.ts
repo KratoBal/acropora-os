@@ -25,6 +25,9 @@ export interface SalesOrderWithRelations {
   totalTax: Prisma.Decimal;
   totalGross: Prisma.Decimal;
   discountPercent: Prisma.Decimal | null;
+  /** A pontból fizetett rész (4. szelet); a `totalGross` az áru értéke marad. */
+  loyaltyRedeemedPoints?: number | null;
+  loyaltyRedeemedHuf?: Prisma.Decimal | null;
   createdAt: Date;
   completedAt: Date | null;
   customer: { displayName: string } | null;
@@ -89,6 +92,12 @@ export function toPosSaleDetail(order: SalesOrderWithRelations): PosSaleDetail {
     totalTax: order.totalTax.toString(),
     totalGross: order.totalGross.toString(),
     discountPercent: order.discountPercent?.toString() ?? null,
+    ...(order.loyaltyRedeemedPoints
+      ? {
+          loyaltyRedeemedPoints: order.loyaltyRedeemedPoints,
+          loyaltyRedeemedHuf: order.loyaltyRedeemedHuf?.toString() ?? null,
+        }
+      : {}),
     createdAt: order.createdAt.toISOString(),
     completedAt: order.completedAt?.toISOString() ?? null,
     lines: order.lines.map(toLineDetail),

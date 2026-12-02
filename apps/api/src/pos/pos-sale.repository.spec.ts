@@ -38,10 +38,22 @@ class FakeDb implements PosSaleDatabase {
   outbox: OutboxDoubleRow[] = [];
   lastSalesOrderFindManyArgs: any;
   lastSalesOrderCountArgs: any;
+  lastSalesOrderCreateData: any;
+  /// A pontbeváltás sora (4. szelet): az `updateMany` találatainak száma beállítható, hogy a kettős beváltás elbukása játszható legyen.
+  redemptionClaims: any[] = [];
+  redemptionMatches = 1;
+
+  posLoyaltyRedemption = {
+    updateMany: async (args: any) => {
+      this.redemptionClaims.push(args);
+      return { count: this.redemptionMatches };
+    },
+  };
 
   salesOrder = {
     create: async (args: any) => {
       const id = nextId("order");
+      this.lastSalesOrderCreateData = args.data;
       this.orders.push({ id, orderNumber: args.data.orderNumber });
       return {
         id,
@@ -55,6 +67,11 @@ class FakeDb implements PosSaleDatabase {
         totalTax: args.data.totalTax,
         totalGross: args.data.totalGross,
         discountPercent: args.data.discountPercent,
+        loyaltyRedeemedPoints: args.data.loyaltyRedeemedPoints ?? null,
+        loyaltyRedeemedHuf:
+          args.data.loyaltyRedeemedHuf === undefined
+            ? null
+            : new Prisma.Decimal(args.data.loyaltyRedeemedHuf),
         createdAt: new Date(),
         completedAt: args.data.completedAt,
         lines: (args.data.lines?.create ?? []).map(
@@ -439,6 +456,62 @@ describe("PosSaleRepository.createSale", () => {
     for (const detailLine of result.detail.lines) {
       assert.equal(detailLine.syncStatus, "PENDING");
     }
+  });
+});
+
+describe("PosSaleRepository.createSale: the redeemed points (e295215d, 4th slice)", () => {
+  const redeemed = { redemptionId: "red-1", points: 1000, valueHuf: 1000 };
+
+  function stocked() {
+    const db = new FakeDb();
+    db.stockItems.push({
+      id: "stock-1",
+      variantId: "variant-1",
+      onHand: new Prisma.Decimal("10"),
+    });
+    return db;
+  }
+
+  it("stores the redeemed points and forints on the order and closes the redemption row IN the sale's transaction", async () => {
+    const db = stocked();
+    const result = await repositoryWith(db).createSale(
+      baseParams({ loyaltyRedeemed: redeemed }),
+    );
+    assert.equal(db.lastSalesOrderCreateData.loyaltyRedeemedPoints, 1000);
+    assert.equal(db.lastSalesOrderCreateData.loyaltyRedeemedHuf, 1000);
+    assert.equal(db.redemptionClaims.length, 1);
+    assert.deepEqual(db.redemptionClaims[0].where, {
+      id: "red-1",
+      state: "DEBITED",
+      salesOrderId: null,
+    });
+    assert.equal(db.redemptionClaims[0].data.state, "COMPLETED");
+    assert.equal(db.redemptionClaims[0].data.salesOrderId, db.orders[0]!.id);
+    assert.equal(result.detail.loyaltyRedeemedPoints, 1000);
+    assert.equal(result.detail.loyaltyRedeemedHuf, "1000");
+  });
+
+  it("a row that is no longer open (a second sale with the same key) fails the sale with 409 BEFORE any stock is booked", async () => {
+    const db = stocked();
+    db.redemptionMatches = 0;
+    await assert.rejects(
+      () =>
+        repositoryWith(db).createSale(
+          baseParams({ loyaltyRedeemed: redeemed }),
+        ),
+      (error: unknown) =>
+        (error as { getStatus?: () => number }).getStatus?.() === 409,
+    );
+    assert.equal(db.movements.length, 0);
+    assert.equal(db.stockItems[0]!.onHand.toString(), "10");
+  });
+
+  it("a sale without a redemption touches no redemption row and carries no redeemed fields", async () => {
+    const db = stocked();
+    const result = await repositoryWith(db).createSale(baseParams());
+    assert.equal(db.redemptionClaims.length, 0);
+    assert.equal("loyaltyRedeemedPoints" in db.lastSalesOrderCreateData, false);
+    assert.equal("loyaltyRedeemedPoints" in result.detail, false);
   });
 });
 

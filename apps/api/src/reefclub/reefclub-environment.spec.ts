@@ -146,6 +146,8 @@ const NOT_SECRET_INTERNAL_NAMES = new Set([
   "PARTNER_URL",
   "PELDA_KOMMENT",
   "PELDA_KOZVETLEN",
+  // the till's loyalty redemption switch (card e295215d, 4th slice): exactly "on" turns it on, off by default, a boolean, not a secret
+  "POS_LOYALTY_REDEMPTION",
   "PORT",
   "PUSH_REDIRECT_TO_USER_IDS",
   "QUOTES_ENABLED",

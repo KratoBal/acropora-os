@@ -20,13 +20,30 @@ function row(
   createdAt: string,
   paymentMethod: PosPaymentRow["paymentMethod"],
   gross: string,
+  redeemed?: string,
 ): PosPaymentRow {
   return {
     createdAt: new Date(createdAt),
     paymentMethod,
     totalGross: new Prisma.Decimal(gross),
+    ...(redeemed ? { loyaltyRedeemedHuf: new Prisma.Decimal(redeemed) } : {}),
   };
 }
+
+describe("summarizePosPayments: the points paid part (4th slice)", () => {
+  it("counts the money that came in: the gross without the part paid by points, in the method, the day and the total; a sale fully paid by points is still a sale", () => {
+    const result = summarizePosPayments("2026-12-02", "2026-12-02", [
+      row("2026-12-02T08:00:00Z", "CARD", "10000", "1000"),
+      row("2026-12-02T09:00:00Z", "CASH", "6000", "6000"),
+      row("2026-12-02T10:00:00Z", "CARD", "500"),
+    ]);
+    const day = result.days[0]!;
+    assert.deepEqual(day.byMethod.CARD, { count: 2, totalGross: "9500.00" });
+    assert.deepEqual(day.byMethod.CASH, { count: 1, totalGross: "0.00" });
+    assert.deepEqual(day.total, { count: 3, totalGross: "9500.00" });
+    assert.deepEqual(result.totals.total, day.total);
+  });
+});
 
 describe("summarizePosPayments", () => {
   it("keeps CASH_DESK on its own line next to CASH, per day and in total", () => {
