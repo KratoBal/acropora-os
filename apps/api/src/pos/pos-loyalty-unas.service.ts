@@ -130,6 +130,8 @@ export class PosLoyaltyUnasService {
         variantId: string | null;
         lineGross: Prisma.Decimal.Value;
       }>;
+      /** The whole receipt's discount (`PosSaleDetail.discountPercent`): it lowers every line, as it lowers the total. */
+      orderDiscountPercent?: Prisma.Decimal.Value | null;
     },
     now: Date = new Date(),
   ): Promise<PosLoyaltyUnasView | undefined> {
@@ -138,11 +140,19 @@ export class PosLoyaltyUnasService {
       sale.lines.flatMap((line) => (line.variantId ? [line.variantId] : [])),
       now,
     );
-    const basisGross = unasAccrualBasis(
+    const lineBasis = unasAccrualBasis(
       sale.lines.map((line) => ({
         gross: line.lineGross,
         onSale: line.variantId !== null && onSale.has(line.variantId),
       })),
+    );
+    // THE RECEIPT'S DISCOUNT (barracuda, the 2nd PR): a line's gross carries only its own discount; the receipt's discount lowers the
+    // total (`pos-sale.service.ts`, `orderDiscountFactor`), so the basis takes the same factor, or a 10 percent receipt would earn
+    // points on money not paid
+    const basisGross = lineBasis.times(
+      new Prisma.Decimal(1).minus(
+        new Prisma.Decimal(sale.orderDiscountPercent ?? 0).dividedBy(100),
+      ),
     );
     return this.accrueForSale({
       id: sale.id,

@@ -967,6 +967,30 @@ describe("PosSaleService.createSale: the points on the UNAS balance (c6607f50)",
     });
   });
 
+  it("passes the receipt's discount on with the lines", async () => {
+    const { unas, seen } = withUnas({
+      state: "DONE",
+      points: 1,
+      reason: null,
+      balanceBefore: 0,
+      balanceAfter: 1,
+    });
+    const { service } = buildService({
+      variants: new Map([["variant-1", variant()]]),
+      unas,
+    });
+    await service.createSale(
+      baseInput({ customerId: "os-cus-1", discountPercent: 10 }),
+      "user-1",
+    );
+    assert.equal(
+      String(
+        (seen[0] as { orderDiscountPercent: unknown }).orderDiscountPercent,
+      ),
+      "10",
+    );
+  });
+
   it("maps DONE to ACCRUED, keeps the reason of SKIPPED and DIVERGED, and drops it for PENDING", async () => {
     for (const [answer, expected] of [
       [

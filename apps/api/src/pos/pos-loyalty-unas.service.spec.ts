@@ -541,6 +541,24 @@ describe("PosLoyaltyUnasService.accrueForSaleLines", () => {
     assert.equal([...rows.values()][0]!.basisGross.toString(), "11000");
   });
 
+  it("applies the receipt's discount to what is left after the sale items (barracuda: no points on money not paid)", async () => {
+    const { repo, rows } = memoryRows();
+    const fake = fakeUnas({ "vevo@example.test": ACCOUNT(0) });
+    const service = new PosLoyaltyUnasService(repo, fake.unas, ON);
+    const result = await service.accrueForSaleLines({
+      id: "sale-10",
+      orderNumber: "POS-10",
+      customerId: "os-1",
+      orderDiscountPercent: "10",
+      lines: [
+        { variantId: "rendes-1", lineGross: "100000" },
+        { variantId: "akcios-1", lineGross: "50000" },
+      ],
+    });
+    assert.equal([...rows.values()][0]!.basisGross.toString(), "90000");
+    assert.equal(result?.points, 2700);
+  });
+
   it("is off without the switch", async () => {
     const { repo, rows } = memoryRows();
     const fake = fakeUnas({});

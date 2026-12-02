@@ -109,6 +109,7 @@ export class PosSaleService {
                 variantId: line.variantId,
                 lineGross: line.lineGross,
               })),
+              orderDiscountPercent: detail.discountPercent,
             })
             .then((row) => (row ? PosSaleService.unasLoyalty(row) : undefined))
         : this.loyalty!.accrueForSale({
