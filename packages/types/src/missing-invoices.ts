@@ -727,7 +727,9 @@ export type SuggestionNotInvoiceReason =
   | "REMINDER"
   | "UNREADABLE"
   /** Egy elvetett számla másolata vagy nyugtája: nem törlődik, a kupacba kerül, visszaállítható (barracuda, #3133). */
-  | "REJECTED_WITH_MAIN";
+  | "REJECTED_WITH_MAIN"
+  /** A teszt szerver próbacímre terített levele (`[eredeti: ...]` tárgy, t-20261202-teritett-teszt-level): TESZT-számla, soha nem szállítói. */
+  | "TEST_REDIRECT";
 
 export const SUGGESTION_NOT_INVOICE_LABELS: Record<
   SuggestionNotInvoiceReason,
@@ -740,6 +742,7 @@ export const SUGGESTION_NOT_INVOICE_LABELS: Record<
   REMINDER: "Fizetési emlékeztető",
   UNREADABLE: "Olvashatatlan (nincs számlaszám)",
   REJECTED_WITH_MAIN: "Elvetett számla másolata vagy nyugtája",
+  TEST_REDIRECT: "A teszt szerver levele (próbacímre terítve)",
 };
 
 /** Egy elem a "Nem számla" kupacban. */

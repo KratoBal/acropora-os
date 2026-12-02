@@ -320,6 +320,59 @@ describe("classifySuggestion: the rows of Balázs's screenshot", () => {
   });
 });
 
+/*
+  A TESZT SZERVER TERÍTETT LEVELE (t-20261202-teritett-teszt-level, acrobot 64767, 64775): a két élő sor tárgya és feladója valódi. MI
+  PIROSÍT: ha a TESZT-számla (számmal, összeggel is) a listán marad; ha egy tárgy közepén álló „[eredeti:” is kupacba visz egy valódi számlát.
+*/
+describe("classifySuggestion: the test server's redirected mail", () => {
+  it("the two live rows go to the pile, also with a number and an amount", () => {
+    for (const [file, subject] of [
+      [
+        "TESZT-2026-1D83C4D9.pdf",
+        "[eredeti: e2e-c-resz-utalas1@example.test] Acropora: TESZT-2026-1D83C4D9",
+      ],
+      [
+        "TESZT-2026-4B99E68A.pdf",
+        "[eredeti: e2e-c-resz-utalas2@example.test] Acropora: TESZT-2026-4B99E68A",
+      ],
+    ] as const)
+      assert.deepEqual(
+        classifySuggestion(
+          doc(
+            file,
+            subject,
+            {
+              invoiceNumber: file.slice(0, -4),
+              gross: "12700",
+              currency: "HUF",
+            },
+            "INVOICE",
+            "ticket@acropora.hu",
+          ),
+        ),
+        { kind: "NOT_INVOICE", reason: "TEST_REDIRECT" },
+      );
+  });
+
+  it("CONTROL: the marker counts only at the start of the subject; a real invoice is not touched", () => {
+    const reading = {
+      invoiceNumber: "SZ-2026-1",
+      gross: "12700",
+      currency: "HUF",
+    };
+    assert.deepEqual(
+      classifySuggestion(
+        doc("SZ-2026-1.pdf", "Fwd: számla [eredeti: valaki@pelda.hu]", reading),
+      ),
+      { kind: "INVOICE" },
+    );
+    assert.deepEqual(
+      classifySuggestion(doc("SZ-2026-1.pdf", "Számla", reading)),
+      { kind: "INVOICE" },
+    );
+  });
+});
+
 describe("receiptOwners: the receipt goes to its invoice", () => {
   const rows = [
     {

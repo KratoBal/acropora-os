@@ -140,4 +140,22 @@ describe("sortSuggestions", () => {
     );
     assert.match(text, /tárolt számlához: 1/);
   });
+
+  // a két élő TESZT-2026 sor (t-20261202-teritett-teszt-level): a rendező --apply-ja a kupacba teszi, okkal
+  it("--apply puts the test server's redirected mail on the pile with its own reason", async () => {
+    const teszt = row(
+      "teszt",
+      "TESZT-2026-1D83C4D9.pdf",
+      { invoiceNumber: "TESZT-2026-1D83C4D9", gross: "12700", currency: "HUF" },
+      "[eredeti: e2e-c-resz-utalas1@example.test] Acropora: TESZT-2026-1D83C4D9",
+      "ticket@acropora.hu",
+    );
+    const { d, writes } = deps([teszt], []);
+    const report = await sortSuggestions(d, true);
+    assert.deepEqual(writes.pile, [[["teszt"], "TEST_REDIRECT"]]);
+    assert.match(
+      sortReport(report, true),
+      /A teszt szerver levele \(próbacímre terítve\): 1/,
+    );
+  });
 });
