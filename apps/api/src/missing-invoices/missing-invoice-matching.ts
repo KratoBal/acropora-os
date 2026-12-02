@@ -1491,6 +1491,14 @@ export function matchMonth(input: MatchMonthInput): Map<string, MatchOutcome> {
             d.date <= debit.bookingDate &&
             isIntermediaryIssuer(issuers, d.supplierName),
         )
+        // the 12 closest to the payment (barracuda 64650): the input order is not the date order, and an older batch of
+        // the same issuer would push the real pair out of the cap (that is only a miss, never a wrong pair)
+        .sort(
+          (a, b) =>
+            dayDistance(a.date, debit.bookingDate) -
+              dayDistance(b.date, debit.bookingDate) ||
+            a.id.localeCompare(b.id),
+        )
         .slice(0, 12),
       5,
     ).filter(
