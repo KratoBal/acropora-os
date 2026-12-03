@@ -29,6 +29,7 @@ import {
   LOYALTY_CARD_OFF_MESSAGE,
   loyaltyCardOn,
 } from "./loyalty-card.switch.js";
+import { posLoyaltyUnasConfig } from "../pos/pos-loyalty-unas.rules.js";
 import {
   MAIL_SENDER,
   type MailSender,
@@ -126,11 +127,20 @@ export class LoyaltyCardLinkService {
       email,
       requestedById,
     });
-    const link = await this.linkFor(customer, email);
-    await this.repository.setRequestMedusaCustomer(
-      recorded.id,
-      link.medusaCustomerId,
-    );
+    /*
+      UNAS MODE: NO WEBSHOP CUSTOMER (acrobot 65354, before the live release). With `POS_LOYALTY_UNAS` on, the store's points go to
+      the UNAS balance, matched by the customer's e-mail address, and the webshop ledger is not used. Production's OS must not search
+      or create a real customer in the webshop it points at (the TEST webshop), so the card skips the link and only mails the card:
+      the number, the QR and the Wallet buttons need no webshop customer.
+    */
+    const link = posLoyaltyUnasConfig(this.environment).enabled
+      ? null
+      : await this.linkFor(customer, email);
+    if (link)
+      await this.repository.setRequestMedusaCustomer(
+        recorded.id,
+        link.medusaCustomerId,
+      );
     /*
       WHICH STEP FAILED, IN THE ANSWER (acrobot 65189): the test server's log is not readable from the fleet, and the card mail
       failed there twice with the same 502. The answer names the step (`qr`: the QR image, `mail`: building or sending the mail)
@@ -170,8 +180,8 @@ export class LoyaltyCardLinkService {
       sentAt: sentAt.toISOString(),
       email,
       customerNumber: customer.customerNumber,
-      medusaCustomerId: link.medusaCustomerId,
-      source: link.source,
+      medusaCustomerId: link?.medusaCustomerId ?? null,
+      source: link?.source ?? "unas",
     };
   }
 

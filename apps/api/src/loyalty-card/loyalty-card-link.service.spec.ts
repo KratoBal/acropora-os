@@ -775,6 +775,88 @@ describe("LoyaltyCardLinkService: following the guest's merged_into", () => {
   });
 });
 
+describe("UNAS mode: the card without a webshop customer (acrobot 65354)", () => {
+  /** `POS_LOYALTY_UNAS=on` under the card: the points live on the UNAS balance by e-mail address. */
+  const UNAS_MODE: NodeJS.ProcessEnv = {
+    LOYALTY_CARD: "on",
+    POS_LOYALTY_UNAS: "on",
+  };
+  /** A webshop that must not be asked: every call is recorded, and the credentials would throw. */
+  const untouchable = () => {
+    const { client, calls } = fakeClient([guest("cus_a")]);
+    let resolved = 0;
+    const provider = {
+      resolve: async () => {
+        resolved += 1;
+        throw new MedusaConnectionError(
+          "MEDUSA_CONNECTION_CONFIGURATION_MISSING",
+        );
+      },
+    } as unknown as MedusaCredentialProvider;
+    return { client, calls, provider, resolved: () => resolved };
+  };
+
+  it("mails the card with the number and the QR, records the request as sent, and never asks or writes the webshop", async () => {
+    const { repository, requests } = fakeRepository();
+    const webshop = untouchable();
+    const mail = fakeMail();
+    const result = await new LoyaltyCardLinkService(
+      repository,
+      webshop.provider,
+      mail.sender,
+      () => webshop.client,
+      UNAS_MODE,
+    ).request("c1", "u1");
+    assert.deepEqual(result, {
+      requestId: "r1",
+      requestedAt: "2026-12-02T16:00:00.000Z",
+      sentAt: "2026-12-02T16:00:05.000Z",
+      email: "anna@example.test",
+      customerNumber: "VEVO-00042",
+      medusaCustomerId: null,
+      source: "unas",
+    });
+    assert.deepEqual(webshop.calls, { find: [], create: [], retrieve: [] });
+    assert.equal(webshop.resolved(), 0);
+    assert.equal(requests[0]?.medusaCustomerId, null);
+    assert.equal(mail.sent.length, 1);
+    assert.match(mail.sent[0]?.text ?? "", /VEVO-00042/);
+    assert.equal(mail.sent[0]?.inlineImages?.length, 1);
+  });
+
+  it("ignores a stored webshop link too: no merge check, no call", async () => {
+    const { repository } = fakeRepository({ links: [["cus_old", "c1"]] });
+    const webshop = untouchable();
+    const result = await new LoyaltyCardLinkService(
+      repository,
+      webshop.provider,
+      fakeMail().sender,
+      () => webshop.client,
+      UNAS_MODE,
+    ).request("c1", "u1");
+    assert.equal(result.source, "unas");
+    assert.deepEqual(webshop.calls, { find: [], create: [], retrieve: [] });
+  });
+
+  it("the UNAS switch alone, under a card that is off, changes nothing: 404, no mail", async () => {
+    const { repository, requests } = fakeRepository();
+    const webshop = untouchable();
+    const mail = fakeMail();
+    await assert.rejects(
+      new LoyaltyCardLinkService(
+        repository,
+        webshop.provider,
+        mail.sender,
+        () => webshop.client,
+        { POS_LOYALTY_UNAS: "on" },
+      ).request("c1", "u1"),
+      NotFoundException,
+    );
+    assert.equal(requests.length, 0);
+    assert.equal(mail.sent.length, 0);
+  });
+});
+
 describe("LOYALTY_CARD off (the live default until the release, acrobot 65143)", () => {
   it("records nothing, links nothing and mails nothing, answering 404", async () => {
     const { repository, requests, links } = fakeRepository();
