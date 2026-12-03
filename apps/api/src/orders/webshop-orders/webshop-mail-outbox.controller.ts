@@ -8,8 +8,9 @@ import {
   Query,
   DefaultValuePipe,
 } from "@nestjs/common";
-import { PERMISSIONS } from "@acropora/types";
+import { PERMISSIONS, type AuthenticatedUser } from "@acropora/types";
 
+import { CurrentUser } from "../../auth/decorators/current-user.decorator.js";
 import { RequirePermissions } from "../../auth/decorators/require-permissions.decorator.js";
 import { WebshopMailOutboxService } from "./webshop-mail-outbox.service.js";
 
@@ -34,5 +35,13 @@ export class WebshopMailOutboxController {
   @RequirePermissions(PERMISSIONS.SETTINGS_MANAGE)
   retry(@Param("id") id: string) {
     return this.outbox.retry(id);
+  }
+
+  /** Card ab9a3cff: a stuck mail thrown away (the page asks first); who and when are kept. */
+  @Post(":id/discard")
+  @HttpCode(200)
+  @RequirePermissions(PERMISSIONS.SETTINGS_MANAGE)
+  discard(@Param("id") id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.outbox.discard(id, user);
   }
 }
