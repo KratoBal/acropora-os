@@ -27,6 +27,7 @@ import { useAuth } from "@/components/auth/auth-provider";
 import { webshopCustomerTextsApi } from "@/lib/api/webshop-customer-texts";
 
 import { LoyaltyCardImages } from "./loyalty-card-images";
+import { LoyaltyCardWalletRefresh } from "./loyalty-card-wallet-refresh";
 
 /**
  * VEVŐI SZÖVEGEK (kártya 7bfca4eb; Balázs, 2026-11-24 14:00 és 14:02 UTC: minden vevőnek szóló szöveg szerkeszthető legyen, egy
@@ -390,6 +391,19 @@ export function WebshopCustomerTextsPage() {
                 </button>
                 {expanded && group.id === "torzskartya" && !searching ? (
                   <LoyaltyCardImages
+                    token={token}
+                    onError={(text) => {
+                      setSaved(null);
+                      setError(text);
+                    }}
+                    onSaved={(text) => {
+                      setError(null);
+                      setSaved(text);
+                    }}
+                  />
+                ) : null}
+                {expanded && group.id === "torzskartya" && !searching ? (
+                  <LoyaltyCardWalletRefresh
                     token={token}
                     onError={(text) => {
                       setSaved(null);

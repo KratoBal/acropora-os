@@ -22,6 +22,11 @@ const api = vi.hoisted(() => ({
   images: vi.fn(),
   imageContent: vi.fn(),
 }));
+// the old-Apple-cards panel (ec749b25) counts on opening; here it answers like a card that is off (no panel), the panel's own spec measures it
+const refresh = vi.hoisted(() => ({ preview: vi.fn(), send: vi.fn() }));
+vi.mock("@/lib/api/loyalty-card-refresh", () => ({
+  loyaltyCardRefreshApi: refresh,
+}));
 const auth = vi.hoisted(() => ({ role: "OWNER" as "OWNER" | "WAREHOUSE" }));
 vi.mock("@/components/auth/auth-provider", () => ({
   useAuth: () => ({
@@ -75,6 +80,8 @@ const TEXTS = [
 beforeEach(() => {
   auth.role = "OWNER";
   api.get.mockReset().mockResolvedValue({ texts: TEXTS });
+  refresh.preview.mockReset().mockRejectedValue(new Error("off"));
+  refresh.send.mockReset();
   api.images.mockReset().mockResolvedValue([
     { slot: "apple-strip", present: false, sha256: null, updatedAt: null },
     { slot: "google-hero", present: false, sha256: null, updatedAt: null },
@@ -224,6 +231,32 @@ describe("WebshopCustomerTextsPage", () => {
       locale: "hu",
       value: "Üdv!",
     });
+  });
+
+  it("the old Apple cards panel stands in the Törzskártya group only, not in another group and not while searching", async () => {
+    refresh.preview.mockResolvedValue({
+      from: null,
+      before: "2026-12-03T15:45:18.000Z",
+      mailsInWindow: 0,
+      customersInWindow: 0,
+      withRegisteredDevice: 0,
+      mailedAfter: 0,
+      alreadyResent: 0,
+      candidates: 0,
+      list: [],
+      limit: 200,
+    });
+    render(<WebshopCustomerTextsPage />);
+    fireEvent.click(await screen.findByRole("button", { name: /Pénztár/ }));
+    expect(screen.queryByTestId("torzskartya-ujrakuldes")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Törzskártya/ }));
+    expect(
+      await screen.findByTestId("torzskartya-ujrakuldes"),
+    ).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Keresés a vevői szövegekben"), {
+      target: { value: "szia" },
+    });
+    expect(screen.queryByTestId("torzskartya-ujrakuldes")).toBeNull();
   });
 
   it("a Törzskártya csoportban a képek a szövegek előtt állnak; más csoportban és kereséskor nincsenek", async () => {
