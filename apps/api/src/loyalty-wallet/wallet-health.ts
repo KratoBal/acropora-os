@@ -55,6 +55,11 @@ export interface WalletHealth {
     pending: number;
     /** Foglalt, `sentAt` nélkül, és a foglalás lejárt: nem tudjuk biztosan, hogy kiment-e (a következő küldés újra próbálja). */
     unconfirmed: number;
+    /**
+     * A legrégebbi NYITOTT (`sentAt` nélküli, fut vagy lejárt) sor ideje, ISO, vagy null, ha nincs ilyen. A sor LEGUTÓBBI foglalásának ideje
+     * (egy átvétel megújítja): a flotta ebből órákban méri, mióta áll a legrégebbi nyitott sor (task t-20261203-wallet-oldestopenat).
+     */
+    oldestOpenAt: string | null;
   };
 }
 
@@ -63,7 +68,9 @@ export interface WalletHealthInput {
   switches: WalletHealth["switches"];
   facts: WalletRunFacts;
   oldCards: WalletHealth["oldCards"];
-  refreshMail: WalletHealth["refreshMail"];
+  refreshMail: Omit<WalletHealth["refreshMail"], "oldestOpenAt"> & {
+    oldestOpenAt: Date | null;
+  };
 }
 
 const iso = (date: Date | null) => (date ? date.toISOString() : null);
@@ -121,6 +128,9 @@ export function summarizeWallet(input: WalletHealthInput): WalletHealth {
       },
     },
     oldCards: input.oldCards,
-    refreshMail: input.refreshMail,
+    refreshMail: {
+      ...input.refreshMail,
+      oldestOpenAt: iso(input.refreshMail.oldestOpenAt),
+    },
   };
 }

@@ -38,7 +38,7 @@ const input = (over: Partial<WalletHealthInput> = {}): WalletHealthInput => ({
     mailedAfter: 1,
     alreadyResent: 0,
   },
-  refreshMail: { sent: 0, pending: 0, unconfirmed: 0 },
+  refreshMail: { sent: 0, pending: 0, unconfirmed: 0, oldestOpenAt: null },
   ...over,
 });
 
@@ -172,7 +172,12 @@ describe("summarizeWallet", () => {
     const h = summarizeWallet(
       input({
         facts,
-        refreshMail: { sent: 4, pending: 1, unconfirmed: 2 },
+        refreshMail: {
+          sent: 4,
+          pending: 1,
+          unconfirmed: 2,
+          oldestOpenAt: at("15:00"),
+        },
         switches: {
           loyaltyCard: true,
           walletEnabled: false,
@@ -187,10 +192,30 @@ describe("summarizeWallet", () => {
       createdLast24h: 2,
     });
     assert.equal(h.oldCards.candidates, 9);
-    assert.deepEqual(h.refreshMail, { sent: 4, pending: 1, unconfirmed: 2 });
+    assert.deepEqual(h.refreshMail, {
+      sent: 4,
+      pending: 1,
+      unconfirmed: 2,
+      oldestOpenAt: at("15:00").toISOString(),
+    });
     assert.equal(h.apple.configured, false);
     assert.equal(h.google.configured, false);
     assert.equal(h.switches.walletEnabled, false);
+  });
+
+  it("the oldest open re-send row's time is an ISO string, or null when nothing is open", () => {
+    assert.equal(summarizeWallet(input()).refreshMail.oldestOpenAt, null);
+    const open = summarizeWallet(
+      input({
+        refreshMail: {
+          sent: 0,
+          pending: 1,
+          unconfirmed: 0,
+          oldestOpenAt: at("17:20"),
+        },
+      }),
+    );
+    assert.equal(open.refreshMail.oldestOpenAt, "2026-12-03T17:20:00.000Z");
   });
 
   it("every time in the answer is ISO, and nothing in it looks like a customer or an address", () => {
@@ -199,7 +224,7 @@ describe("summarizeWallet", () => {
     facts.lastSuccessAt.APPLE_PUSH = at("16:00");
     const text = JSON.stringify(summarizeWallet(input({ facts })));
     for (const m of text.matchAll(
-      /"(?:at|lastSuccessAt|generatedAt|from|before)":"([^"]+)"/g,
+      /"(?:at|lastSuccessAt|generatedAt|from|before|oldestOpenAt)":"([^"]+)"/g,
     ))
       assert.equal(new Date(m[1]!).toISOString(), m[1]);
     assert.ok(!/@|VEVO-|customerNumber|email|displayName/i.test(text));

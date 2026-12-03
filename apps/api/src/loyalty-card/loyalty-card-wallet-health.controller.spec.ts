@@ -54,7 +54,12 @@ const make = (
     {
       refreshMailStates: async (staleBefore: Date) => (
         seen.stale.push(staleBefore),
-        { sent: 4, pending: 1, unconfirmed: 0 }
+        {
+          sent: 4,
+          pending: 1,
+          unconfirmed: 0,
+          oldestOpenAt: new Date("2026-12-03T17:20:00Z"),
+        }
       ),
     } as unknown as LoyaltyCardRepository,
     {
@@ -171,7 +176,12 @@ describe("GET /health/wallet", () => {
     const h = await controller.status({});
     const gap = before - seen.stale[0]!.getTime();
     assert.ok(Math.abs(gap - 30 * 60_000) < 5_000, `boundary ${gap} ms back`);
-    assert.deepEqual(h.refreshMail, { sent: 4, pending: 1, unconfirmed: 0 });
+    assert.deepEqual(h.refreshMail, {
+      sent: 4,
+      pending: 1,
+      unconfirmed: 0,
+      oldestOpenAt: "2026-12-03T17:20:00.000Z",
+    });
     assert.deepEqual(h.apple.registrations, {
       total: 3,
       devices: 2,
