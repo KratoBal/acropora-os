@@ -228,3 +228,28 @@ describe("PosController: the point reversal (d21d0594)", () => {
     assert.deepEqual(captured, ["sale-1", input, "user-9"]);
   });
 });
+
+describe("PosController: the UNAS dry run by customer (c6607f50)", () => {
+  it("is behind orders.manage, and passes the customer id and the gross on", async () => {
+    assert.deepEqual(
+      permissionsFor(PosController.prototype.loyaltyUnasDryRun),
+      [PERMISSIONS.ORDERS_MANAGE],
+    );
+    let captured: unknown;
+    const controller = new PosController(
+      {} as PosProductSearchService,
+      {} as PosSaleService,
+      {} as PosInternalUseService,
+      {} as PosLoyaltyService,
+      {
+        dryRunForCustomer: async (input: unknown) => {
+          captured = input;
+          return { points: 300 };
+        },
+      } as unknown as PosLoyaltyUnasService,
+      {} as unknown as PosLoyaltyReversalService,
+    );
+    await controller.loyaltyUnasDryRun({ customerId: "c1", gross: 10000 });
+    assert.deepEqual(captured, { customerId: "c1", basisGross: 10000 });
+  });
+});

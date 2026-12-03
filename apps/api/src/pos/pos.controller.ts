@@ -15,6 +15,7 @@ import { CreatePosInternalUseDto } from "./dto/create-pos-internal-use.dto.js";
 import { CreatePosLoyaltyReversalDto } from "./dto/create-pos-loyalty-reversal.dto.js";
 import { CreatePosSaleDto } from "./dto/create-pos-sale.dto.js";
 import { PosCustomerLookupQueryDto } from "./dto/pos-customer-lookup-query.dto.js";
+import { PosLoyaltyUnasDryRunQueryDto } from "./dto/pos-loyalty-unas-dry-run-query.dto.js";
 import { PosPaymentSummaryQueryDto } from "./dto/pos-payment-summary-query.dto.js";
 import { PosProductSearchQueryDto } from "./dto/pos-product-search-query.dto.js";
 import { PosSaleListQueryDto } from "./dto/pos-sale-list-query.dto.js";
@@ -53,6 +54,19 @@ export class PosController {
   @RequirePermissions(PERMISSIONS.ORDERS_MANAGE)
   loyaltyUnasIssues() {
     return this.unas.issues();
+  }
+
+  /*
+    A UNAS-ÍRÁS PRÓBAFUTTATÁSA EGY VEVŐN (c6607f50, acrobot 65316): mit olvasna és mit írna, írás és sor nélkül. A vevő
+    azonosítója jön, a cím a szerveren marad; a válaszban a UNAS vevő-azonosító, a kapcsolók és a számok.
+  */
+  @Get("loyalty-unas/dry-run")
+  @RequirePermissions(PERMISSIONS.ORDERS_MANAGE)
+  loyaltyUnasDryRun(@Query() query: PosLoyaltyUnasDryRunQueryDto) {
+    return this.unas.dryRunForCustomer({
+      customerId: query.customerId,
+      basisGross: query.gross,
+    });
   }
 
   /** A pont-visszavonás (d21d0594) emberi döntésre váró sorai: nem vont le (pl. kevesebb az egyenleg), vagy nem tudni, mi történt. */

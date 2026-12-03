@@ -1,4 +1,11 @@
-import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
+import {
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+  ServiceUnavailableException,
+} from "@nestjs/common";
 import { Prisma, type PosLoyaltyUnasAccrual } from "@acropora/database";
 import type { PosLoyaltyUnasIssue } from "@acropora/types";
 
@@ -315,6 +322,42 @@ export class PosLoyaltyUnasService {
       reverseReason: row.reverseReason,
       updatedAt: row.updatedAt.toISOString(),
     }));
+  }
+
+  /**
+   * A PRÓBAFUTTATÁS EGY OS VEVŐN, HTTP-n (acrobot 65316): a cím a vevő azonosítójából, a szerveren oldódik fel, és a válaszba nem
+   * kerül (csak a UNAS vevő-azonosító és a számok). Ugyanaz a `dryRun`: nem ír, sort sem hoz létre. Nincs ilyen vevő: 404; a UNAS
+   * nem válaszol: 503, a hiba rövid kódjával.
+   */
+  async dryRunForCustomer(input: {
+    customerId: string;
+    basisGross: Prisma.Decimal.Value;
+  }) {
+    const customer = await this.rows.customer(input.customerId);
+    if (!customer) throw new NotFoundException("Nincs ilyen vevő.");
+    if (!customer.email) {
+      const config = this.config;
+      return {
+        percent: config.percent,
+        points: unasAccrualPoints(input.basisGross, config.percent),
+        switches: {
+          enabled: config.enabled,
+          write: config.write,
+          approval: config.approval,
+        },
+        skipped: "NO_EMAIL" as const,
+      };
+    }
+    try {
+      return await this.dryRun({
+        email: customer.email,
+        basisGross: input.basisGross,
+      });
+    } catch (error) {
+      throw new ServiceUnavailableException(
+        `A UNAS olvasása nem sikerült: ${failureCode(error)}`,
+      );
+    }
   }
 
   /**
