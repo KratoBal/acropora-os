@@ -641,6 +641,29 @@ describe("navigation", () => {
       );
       expect(active("/webshop/rendelesek/order_1", "/webshop")).toBe(false);
     });
+
+    /**
+     * THE SETTINGS PAGES UNDER /webshop (picasso, f0b70dbd; the test web, 2026-12-03): Webshop beállítások lists them in
+     * `alsoActiveOn`, and the UNAS order list (/webshop) lit up beside it, so the favourite star took the order list. Every such
+     * path from the real menu, so a new one is covered the day it is added; the UNAS order list keeps its own page and its detail.
+     */
+    it("hands the pages Webshop beállítások lists in alsoActiveOn to it alone, not to the UNAS order list", () => {
+      const settings = item("/webshop/beallitasok");
+      const owned = (settings.alsoActiveOn ?? []).filter((path) =>
+        path.startsWith("/webshop/"),
+      );
+      expect(owned).toContain("/webshop/vevoi-szovegek");
+      for (const path of owned) {
+        expect([path, active(path, "/webshop/beallitasok")]).toEqual([
+          path,
+          true,
+        ]);
+        expect([path, active(path, "/webshop")]).toEqual([path, false]);
+        expect([path, active(`${path}/x`, "/webshop")]).toEqual([path, false]);
+      }
+      expect(active("/webshop", "/webshop")).toBe(true);
+      expect(active("/webshop/order-42", "/webshop")).toBe(true);
+    });
   });
 
   it("opens groups out into their pages, each resolving in the shared source", () => {
