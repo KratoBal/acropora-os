@@ -10,13 +10,26 @@ import { WalletRunsRepository } from "./wallet-runs.js";
  * A WALLET-FUTÁSOK EGY VALÓDI POSTGRESEN (task t-20261203-wallet-egeszseg). WHAT TURNS RED: the last run taken from another kind or not the
  * newest; the last SUCCESS counted for a rejection or a partial push; a run older than 24 hours in the 24 hour sums; the sums not per
  * kind and outcome; a code longer than 200 characters stored; the device count counting a device once per pass; the registrations created
- * in the last 24 hours not told apart. Only this file's own rows are cleaned: the test database is shared.
+ * in the last 24 hours not told apart. Only this file's OWN rows are cleaned (the ids of the rows it writes start with `walrun-it-`, and the one
+ * it writes through the repository carries a code that starts with `WALRUN-IT-`): the test database is shared, and a spec empties no table
+ * (the gate-coverage guard).
  */
 const gate = integrationDatabaseGate(process.env);
 const PREFIX = "WALRUN-";
 
+/** The ids of the rows this file writes itself, and the code prefix of the one it writes through the repository. */
+const ID_PREFIX = "walrun-it-";
+const CODE_PREFIX = "WALRUN-IT-";
+
 async function clean() {
-  await prisma.walletRun.deleteMany({});
+  await prisma.walletRun.deleteMany({
+    where: {
+      OR: [
+        { id: { startsWith: ID_PREFIX } },
+        { code: { startsWith: CODE_PREFIX } },
+      ],
+    },
+  });
   await prisma.customer.deleteMany({
     where: { customerNumber: { startsWith: PREFIX } },
   });
@@ -33,6 +46,7 @@ describe("WalletRunsRepository", { skip: gate.mode === "skip" }, () => {
     if (gate.mode === "run") await clean();
   });
 
+  let seq = 0;
   const NOW = new Date();
   const ago = (hours: number) => new Date(NOW.getTime() - hours * 3_600_000);
   const run = (
@@ -46,7 +60,16 @@ describe("WalletRunsRepository", { skip: gate.mode === "skip" }, () => {
       removed?: number;
       failed?: number;
     } = {},
-  ) => prisma.walletRun.create({ data: { kind, outcome, at: when, ...extra } });
+  ) =>
+    prisma.walletRun.create({
+      data: {
+        id: `${ID_PREFIX}${n}-${(seq += 1)}`,
+        kind,
+        outcome,
+        at: when,
+        ...extra,
+      },
+    });
 
   it("an empty table answers nulls and empty sums, not an error", async () => {
     const facts = await repository.facts(NOW);
@@ -119,10 +142,10 @@ describe("WalletRunsRepository", { skip: gate.mode === "skip" }, () => {
     await repository.record({
       kind: "GOOGLE_CLASS",
       outcome: "failed",
-      code: "x".repeat(500),
+      code: CODE_PREFIX + "x".repeat(500),
     });
     const row = await prisma.walletRun.findFirstOrThrow({
-      where: { outcome: "failed" },
+      where: { code: { startsWith: CODE_PREFIX } },
     });
     assert.equal(row.code!.length, 200);
     assert.deepEqual(
