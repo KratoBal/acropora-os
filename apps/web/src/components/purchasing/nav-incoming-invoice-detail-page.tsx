@@ -154,6 +154,10 @@ const navText = (message: string) =>
     ? connectionErrorText(message, "NAV")
     : message;
 
+/** A NAV hibakód a tooltipben marad (a kapcsolat-beállító lap mintájára): a mondat az embernek, a kód a hibakereséshez. Más üzenetnek nincs kódja. */
+const navCode = (message: string) =>
+  /^NAV_[A-Z0-9_]+$/.test(message) ? message : undefined;
+
 /** A mondat végére pont, ha nincs. */
 const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
 
@@ -188,7 +192,7 @@ export function NavIncomingInvoiceDetailPage({
       .catch((cause: unknown) =>
         setError(
           cause instanceof Error
-            ? navText(cause.message)
+            ? cause.message
             : "A NAV számla adatai nem tölthetők be.",
         ),
       )
@@ -228,7 +232,13 @@ export function NavIncomingInvoiceDetailPage({
       ) : null}
 
       {error ? (
-        <Alert variant="danger" title="Hiba történt" description={error} />
+        <div title={navCode(error)}>
+          <Alert
+            variant="danger"
+            title="Hiba történt"
+            description={navText(error)}
+          />
+        </div>
       ) : null}
 
       {detail ? (
@@ -266,11 +276,13 @@ export function NavIncomingInvoiceDetailPage({
           />
 
           {detail.errorCode ? (
-            <Alert
-              variant="danger"
-              title="A teljes számlaadat lekérdezése nem sikerült"
-              description={`${sentence(navText(detail.errorCode))} Próbáld újra a lap frissítésével.`}
-            />
+            <div title={navCode(detail.errorCode)}>
+              <Alert
+                variant="danger"
+                title="A teljes számlaadat lekérdezése nem sikerült"
+                description={`${sentence(navText(detail.errorCode))} Próbáld újra a lap frissítésével.`}
+              />
+            </div>
           ) : null}
 
           <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
