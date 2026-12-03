@@ -1,4 +1,5 @@
 import {
+  ConflictException,
   Injectable,
   Logger,
   OnModuleDestroy,
@@ -6,7 +7,10 @@ import {
 } from "@nestjs/common";
 
 import { UnasAuthService } from "../../imports/unas/unas-auth.service.js";
-import { unasCustomerPointsSyncConfig } from "./unas-customer-points.js";
+import {
+  type UnasCustomerPointsCounts,
+  unasCustomerPointsSyncConfig,
+} from "./unas-customer-points.js";
 import { UnasCustomerSyncService } from "./unas-customer-sync.service.js";
 
 /**
@@ -45,14 +49,8 @@ export class UnasCustomerPointsScheduler
 
   /** Egy kör; a válasz a kör kimenete (a teszt ezt olvassa). */
   async runOnce(): Promise<"APPLIED" | "SKIPPED" | "FAILED"> {
-    if (this.running) return "SKIPPED";
-    this.running = true;
     try {
-      const counts = await this.sync.runPointsOnly(await this.auth.getToken());
-      this.logger.log(
-        `UNAS customer points: ${counts.written} written, ${counts.unknownBalance} without a balance, ${counts.noOsRow} not linked, ${counts.merged} merged (of ${counts.customersSeen})`,
-      );
-      return "APPLIED";
+      return (await this.exclusive()) ? "APPLIED" : "SKIPPED";
     } catch (error) {
       const code =
         error instanceof Error && /^[A-Z0-9_:.-]+$/.test(error.message)
@@ -60,6 +58,32 @@ export class UnasCustomerPointsScheduler
           : "UNAS_CUSTOMER_POINTS_SYNC_FAILED";
       this.logger.error(`UNAS customer points sync failed: ${code}`);
       return "FAILED";
+    }
+  }
+
+  /**
+   * A kézi kör (POST points-sync) UGYANAZON az őrön, mint az ütemezett (barracuda, #3176): ha egy kör épp fut, 409, nem egy
+   * második UNAS-letöltés. A hiba itt a hívóé, nem naplósor.
+   */
+  async runByHand(): Promise<UnasCustomerPointsCounts> {
+    const counts = await this.exclusive();
+    if (!counts)
+      throw new ConflictException(
+        "A pontegyenlegek szinkronja épp fut (UNAS_CUSTOMER_POINTS_SYNC_RUNNING): a kör végén a Vevők lapján látszik az eredmény.",
+      );
+    return counts;
+  }
+
+  /** A kör az átfedés-őr mögött; null, ha egy másik kör (ütemezett vagy kézi) épp fut. */
+  private async exclusive(): Promise<UnasCustomerPointsCounts | null> {
+    if (this.running) return null;
+    this.running = true;
+    try {
+      const counts = await this.sync.runPointsOnly(await this.auth.getToken());
+      this.logger.log(
+        `UNAS customer points: ${counts.written} written, ${counts.unknownBalance} without a balance, ${counts.noOsRow} not linked, ${counts.merged} merged (of ${counts.customersSeen})`,
+      );
+      return counts;
     } finally {
       this.running = false;
     }

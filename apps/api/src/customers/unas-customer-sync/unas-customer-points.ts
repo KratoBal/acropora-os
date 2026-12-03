@@ -26,6 +26,24 @@ export interface UnasCustomerPointsCounts {
   merged: number;
 }
 
+/**
+ * A referencia-lekérdezés szeletének mérete. A Prisma az `in`-lista minden elemét külön paraméterként küldi, és 32767 fölött a
+ * lekérdezés elhasal (#2019); a teljes UNAS-vevőlista ennél nagyobbra is nőhet (barracuda, #3176).
+ */
+export const UNAS_POINTS_REFERENCE_CHUNK = 1000;
+
+/** A UNAS-azonosítók szeletei a referencia-lekérdezéshez: ismétlés nélkül, legfeljebb `size` elemmel. */
+export function unasPointsReferenceChunks(
+  customers: readonly Pick<UnasApiCustomer, "externalId">[],
+  size = UNAS_POINTS_REFERENCE_CHUNK,
+): string[][] {
+  const ids = [...new Set(customers.map((customer) => customer.externalId))];
+  const chunks: string[][] = [];
+  for (let start = 0; start < ids.length; start += size)
+    chunks.push(ids.slice(start, start + size));
+  return chunks;
+}
+
 export function unasPointsPlan(
   customers: readonly Pick<UnasApiCustomer, "externalId" | "pointsBalance">[],
   references: readonly UnasPointsReference[],
