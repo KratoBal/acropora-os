@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { after, before, describe, it } from "node:test";
 import PizZip from "pizzip";
+import sharp from "sharp";
 
 import { NotFoundException } from "@nestjs/common";
 import { LOYALTY_CARD_TEXT_DEFAULTS } from "@acropora/types";
 
 import {
   LoyaltyCardImagesService,
+  prepareLoyaltyCardImage,
   type LoyaltyCardImageStore,
 } from "../loyalty-card-texts/loyalty-card-images.service.js";
 import { LoyaltyCardTextsService } from "../loyalty-card-texts/loyalty-card-texts.service.js";
@@ -245,6 +247,68 @@ describe(
         "VEVO-0001",
       );
       assert.equal(await wallet.forCustomer("cus-latin", new Date()), null);
+    });
+
+    it("the strip the staff uploaded is IN the pass (strip, @2x, @3x) and listed in the manifest; without an upload the pass has none (found 2026-12-03: appleStrip had no caller)", async () => {
+      const png = await sharp({
+        create: {
+          width: 1200,
+          height: 400,
+          channels: 3,
+          background: "#cc2222",
+        },
+      })
+        .png()
+        .toBuffer();
+      const prepared = await prepareLoyaltyCardImage("apple-strip", png);
+      const withStrip = new LoyaltyCardImagesService({
+        all: async () => [],
+        get: async (slot: string) =>
+          slot === "apple-strip"
+            ? {
+                slot,
+                contentType: prepared.contentType,
+                width: prepared.width,
+                height: prepared.height,
+                sha256: prepared.sha256,
+                content: prepared.content,
+                updatedAt: new Date(),
+              }
+            : null,
+        put: async () => undefined,
+        remove: async () => undefined,
+      } as unknown as LoyaltyCardImageStore);
+      const none = new LoyaltyCardImagesService({
+        all: async () => [],
+        get: async () => null,
+        put: async () => undefined,
+        remove: async () => undefined,
+      } as unknown as LoyaltyCardImageStore);
+      const files = async (images: LoyaltyCardImagesService) => {
+        const wallet = new LoyaltyWalletLinks(
+          repository,
+          appleConfig(),
+          undefined,
+          images,
+        );
+        const link = (await wallet.forCustomer("cus-1", NOW))!.apple!;
+        const pass = await wallet.applePass(tokenOf(link), NOW);
+        const zip = new PizZip(pass!.bytes);
+        return {
+          names: Object.keys(zip.files).filter((n) => n.startsWith("strip")),
+          manifest: Object.keys(
+            JSON.parse(zip.file("manifest.json")!.asText()),
+          ),
+        };
+      };
+      const present = await files(withStrip);
+      assert.deepEqual(present.names.sort(), [
+        "strip.png",
+        "strip@2x.png",
+        "strip@3x.png",
+      ]);
+      assert.ok(present.manifest.includes("strip@3x.png"));
+      assert.deepEqual((await files(none)).names, []);
     });
 
     it("a Google-platform token and a forged one are the same 404 on the Apple route", async () => {

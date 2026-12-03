@@ -217,7 +217,16 @@ export class LoyaltyWalletLinks implements OnApplicationBootstrap {
     if (!config) return null;
     const customer = await this.resolve(token, "apple", now);
     if (!customer || !isLatin1(customer.customerNumber)) return null;
-    const bytes = await buildPkpass(config, customer, now, await this.texts());
+    // THE APPLE STRIP (55864e4c): the image the staff uploaded reaches the pass here; without this line the upload changed nothing on any
+    // Apple card (found 2026-12-03 while reading the pass path for the update service: `appleStrip` had no caller)
+    const strip = (await this.cardImages?.appleStrip()) ?? null;
+    const bytes = await buildPkpass(
+      config,
+      customer,
+      now,
+      await this.texts(),
+      strip,
+    );
     return { bytes, fileName: "acropora-torzskartya.pkpass" };
   }
 
