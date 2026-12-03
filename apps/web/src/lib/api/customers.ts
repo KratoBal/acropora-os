@@ -2,6 +2,7 @@ import type {
   CreateCustomerInput,
   CustomerDetail,
   CustomerListResponse,
+  CustomerOrderListResponse,
   LoyaltyCardRequestResult,
   UpdateCustomerInput,
 } from "@acropora/types";
@@ -37,6 +38,22 @@ export const customersApi = {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ customerRequested: true }),
       },
+    );
+  },
+  /** A vevő rendelései (kártya 5cb844bf), a legújabb elöl, az adatlapjuk útjával. */
+  orders(token: string, id: string, signal?: AbortSignal) {
+    return apiRequest<CustomerOrderListResponse>(
+      `/customers/${encodeURIComponent(id)}/orders`,
+      token,
+      { signal },
+    );
+  },
+  /** A vevő UNAS-pontegyenlegének frissítése (csak olvas a UNAS-ból, a tükröt írja). */
+  refreshUnasPoints(token: string, id: string) {
+    return apiRequest<{ balance: number; readAt: string }>(
+      `/customers/${encodeURIComponent(id)}/unas-points/refresh`,
+      token,
+      { method: "POST" },
     );
   },
   update(token: string, id: string, input: UpdateCustomerInput) {

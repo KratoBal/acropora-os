@@ -27,6 +27,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { customersApi } from "@/lib/api/customers";
 import { sortFromParams, useUrlSort } from "@/lib/navigation/use-url-sort";
+import { formatPoints, formatReadAt } from "./customer-points-format";
 
 type CustomerRow = CustomerListResponse["items"][number];
 
@@ -114,6 +115,25 @@ const columns: PilotTableColumn<CustomerRow>[] = [
     id: "address",
     header: "Cím",
     cell: (item) => plainText(item.address) || "—",
+  },
+  {
+    // the saved UNAS balance (card 5cb844bf): the list never asks the UNAS, the time is on the customer page
+    id: "points",
+    header: "Pont",
+    width: "120px",
+    align: "right",
+    nowrap: true,
+    cell: (item) =>
+      item.unasPoints ? (
+        <span
+          className="tabular-nums"
+          title={`A UNAS-ból olvasva: ${formatReadAt(item.unasPoints.readAt)}`}
+        >
+          {formatPoints(item.unasPoints.balance)}
+        </span>
+      ) : (
+        "—"
+      ),
   },
   {
     id: "source",

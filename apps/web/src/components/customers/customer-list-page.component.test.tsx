@@ -180,7 +180,7 @@ describe("CustomerListPage paging", () => {
     const labels = [...row.querySelectorAll("td")].map((td) =>
       td.getAttribute("data-label"),
     );
-    expect(labels).toEqual(["Név", "Partnerkód", "Cím", "Forrás"]);
+    expect(labels).toEqual(["Név", "Partnerkód", "Cím", "Pont", "Forrás"]);
   });
 
   it("moves to the next page instead of returning to the first", async () => {

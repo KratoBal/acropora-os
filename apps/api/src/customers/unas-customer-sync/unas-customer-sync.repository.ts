@@ -312,6 +312,7 @@ export class UnasCustomerSyncRepository extends Repository {
                   email: canonical.email,
                   phone: canonical.phone,
                   ...unasCustomerFill(customer),
+                  ...unasPointsOf(customer, windowEnd),
                   addresses: {
                     create: [canonical.billing, canonical.shipping]
                       .filter((address): address is AddressInput =>
@@ -352,6 +353,14 @@ export class UnasCustomerSyncRepository extends Repository {
               unchangedCount += 1;
               continue;
             }
+
+            // THE POINTS BALANCE (card 5cb844bf), outside the hash: a changed balance alone is saved, with the time it was read
+            const points = unasPointsOf(customer, windowEnd);
+            if (points)
+              await tx.customer.update({
+                where: { id: reference.entityId },
+                data: points,
+              });
 
             // outside the hash: an unchanged UNAS record still fills an empty tax field once
             const filled = await fillEmptyFields(
@@ -525,4 +534,17 @@ export class UnasCustomerSyncRepository extends Repository {
       },
     );
   }
+}
+
+/**
+ * A VEVŐ UNAS-PONTEGYENLEGE A SZINKRONBÓL (kártya 5cb844bf): az egyenleg és az olvasás ideje, vagy semmi, ha a válasz nem adott
+ * egyenleget (ismeretlen: a korábbi érték marad, nem írjuk felül üressel).
+ */
+export function unasPointsOf(
+  customer: Pick<UnasApiCustomer, "pointsBalance">,
+  readAt: Date,
+): { unasPointsBalance: number; unasPointsReadAt: Date } | null {
+  return typeof customer.pointsBalance === "number"
+    ? { unasPointsBalance: customer.pointsBalance, unasPointsReadAt: readAt }
+    : null;
 }

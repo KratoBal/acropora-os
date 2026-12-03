@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { WebshopStuckMails } from "./webshop-stuck-mails";
@@ -9,7 +15,11 @@ import { WebshopStuckMails } from "./webshop-stuck-mails";
   go out or does not reload; a refused retry is swallowed; an unreadable queue
   breaks the page instead of saying so.
 */
-const api = vi.hoisted(() => ({ stuck: vi.fn(), retry: vi.fn() }));
+const api = vi.hoisted(() => ({
+  stuck: vi.fn(),
+  retry: vi.fn(),
+  discard: vi.fn(),
+}));
 vi.mock("@/lib/api/webshop-mail-outbox", () => ({ webshopMailOutboxApi: api }));
 
 const MAIL = {
@@ -32,6 +42,7 @@ beforeEach(() => {
   api.retry
     .mockReset()
     .mockResolvedValue({ ...MAIL, failure_kind: "transient" });
+  api.discard.mockReset().mockResolvedValue(MAIL);
 });
 
 describe("WebshopStuckMails", () => {
@@ -96,5 +107,67 @@ describe("WebshopStuckMails", () => {
     );
     await waitFor(() => expect(api.stuck).toHaveBeenCalledTimes(2));
     expect(container.textContent).toBe("");
+  });
+
+  // card ab9a3cff: a stuck mail can be thrown away, after a question; who and when are kept by the OS and the webshop
+  it("the discard asks first, names the mail and the address, and sends nothing until it is confirmed; Mégsem sends nothing", async () => {
+    render(<WebshopStuckMails token="t" onOpenTemplate={() => undefined} />);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Elvetés: Csomag átadva a szállítónak #38",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Elveted ezt a levelet: Csomag átadva a szállítónak #38?",
+    });
+    expect(dialog.textContent).toContain("vevo@example.hu");
+    expect(api.discard).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Mégsem" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(api.discard).not.toHaveBeenCalled();
+  });
+
+  it("a confirmed discard goes to that mail only and reloads the list; the mail no longer shows", async () => {
+    render(<WebshopStuckMails token="t" onOpenTemplate={() => undefined} />);
+    api.stuck.mockResolvedValueOnce({ items: [], count: 0 });
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Elvetés: Csomag átadva a szállítónak #38",
+      }),
+    );
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Elvetés",
+      }),
+    );
+    await waitFor(() =>
+      expect(api.discard).toHaveBeenCalledWith("t", "wmout_1"),
+    );
+    expect(api.discard).toHaveBeenCalledTimes(1);
+    expect(api.retry).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(screen.queryByText("Elakadt webshop levelek (1)")).toBeNull(),
+    );
+  });
+
+  it("a refused discard says why, next to the mail, and the mail stays", async () => {
+    api.discard.mockRejectedValue(
+      new Error("Ez a levél már kiment, nem lehet elvetni."),
+    );
+    render(<WebshopStuckMails token="t" onOpenTemplate={() => undefined} />);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Elvetés: Csomag átadva a szállítónak #38",
+      }),
+    );
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Elvetés",
+      }),
+    );
+    expect(
+      await screen.findByText("Ez a levél már kiment, nem lehet elvetni."),
+    ).toBeTruthy();
+    expect(screen.getByText("Elakadt webshop levelek (1)")).toBeTruthy();
   });
 });

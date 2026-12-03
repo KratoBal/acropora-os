@@ -53,6 +53,32 @@ export interface CustomerSummary {
    * Csak a partner-sornál van; a vevőnél hiányzik.
    */
   partnerRoles?: CustomerPartnerRole[];
+  /**
+   * A UNAS-beli pontegyenleg, ahogy legutóbb olvastuk (kártya 5cb844bf): a vevő-szinkron vagy az adatlap Frissítés gombja. A lista
+   * NEM kérdezi a UNAS-t; `null`, ha még nem olvastuk.
+   */
+  unasPoints?: { balance: number; readAt: string } | null;
+}
+
+/** A vevő egy rendelése az adatlapon (kártya 5cb844bf): a legújabb elöl, a csatorna saját adatlapjára mutat. */
+export interface CustomerOrderListItem {
+  id: string;
+  orderNumber: string;
+  channel: string;
+  status: string;
+  businessStatus: string | null;
+  totalGross: string;
+  currency: string;
+  /** A rendelés ideje (a UNAS rendelés kelte, különben a rögzítésé). */
+  orderedAt: string;
+  /** Az OS-beli adatlap útja (`/webshop/<id>`, `/pos/<id>`), vagy `null`, ha a csatornának nincs adatlapja. */
+  href: string | null;
+}
+
+export interface CustomerOrderListResponse {
+  items: CustomerOrderListItem[];
+  /** Az összes rendelése; ha több, mint a lista, a lista a legújabbakat mutatja. */
+  total: number;
 }
 
 /** A partner szerepei a vevő-soron. */

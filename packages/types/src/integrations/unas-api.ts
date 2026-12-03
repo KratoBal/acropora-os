@@ -361,6 +361,8 @@ export interface UnasApiCustomer {
   sourceCreatedAt: string | null;
   /** Dates.Modification, best-effort parsed. */
   sourceUpdatedAt: string | null;
+  /** `PointsAccount/Balance`, whole points (card 5cb844bf); `null` or absent when the answer has no (readable) balance. */
+  pointsBalance?: number | null;
 }
 
 export interface CanonicalUnasProduct extends UnasApiProduct {

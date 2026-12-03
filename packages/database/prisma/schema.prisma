@@ -3167,6 +3167,11 @@ model Customer {
   /// value from the partner screen (`Supplier.paymentDueDays`), so it is set
   /// there, not here. Balazs, 2026-10-03: some partners pay in 8 days, some in 30.
   paymentDueDays        Int?
+  /// A UNAS-beli pontegyenleg (`PointsAccount/Balance`, kártya 5cb844bf), ahogy legutóbb olvastuk: a UNAS vevő-szinkron hozza,
+  /// vagy a vevő adatlapjának Frissítés gombja. Csak tükör, ide nem írunk pontot. `null`: még nem olvastuk.
+  unasPointsBalance     Int?
+  /// Mikor olvastuk az egyenleget a UNAS-ból (a lista és az adatlap mellette mutatja).
+  unasPointsReadAt      DateTime?
   isActive              Boolean      @default(true)
   archivedAt            DateTime?
   createdAt             DateTime     @default(now())
