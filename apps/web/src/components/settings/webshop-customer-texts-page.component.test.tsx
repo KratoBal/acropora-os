@@ -241,6 +241,33 @@ describe("WebshopCustomerTextsPage", () => {
     ).toBeInTheDocument();
   });
 
+  // t-20261203-torzskartya-szoveg-eles (acrobot 65406): production has the card on and the webshop texts off: the page is the card's group alone
+  it("ahol csak a kártya van bekapcsolva (a webshop szövegei nincsenek), a lap csak a Törzskártya csoportot mutatja: nincsenek üres csoportok, nincs Levelek-link, a leírás a kártyáról szól", async () => {
+    api.get.mockResolvedValue({
+      texts: TEXTS.filter((t) => t.group === "torzskartya"),
+      shopTexts: false,
+    });
+    render(<WebshopCustomerTextsPage />);
+    await screen.findByLabelText("Keresés a vevői szövegekben");
+    expect(
+      screen
+        .getAllByRole("button", { expanded: false })
+        .map((b) => b.querySelector("span span")?.textContent),
+    ).toEqual(["Törzskártya"]);
+    expect(
+      screen.queryByRole("link", { name: "A webshop levelei" }),
+    ).toBeNull();
+    expect(screen.queryByText("Egyéb")).toBeNull();
+    expect(
+      screen.getByText(/A törzskártya levelének és telefonos kártyájának/),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Törzskártya/ }));
+    expect(await screen.findByTestId("torzskartya-kepek")).toBeTruthy();
+    expect(
+      screen.getByTestId("vevoi-szoveg-loyaltyCard.mail.greeting"),
+    ).toBeTruthy();
+  });
+
   it("a beállítások joga nélkül nem tölt", async () => {
     auth.role = "WAREHOUSE";
     render(<WebshopCustomerTextsPage />);

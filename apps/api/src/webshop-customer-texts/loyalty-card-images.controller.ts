@@ -29,13 +29,14 @@ import {
 } from "../loyalty-card-texts/loyalty-card-images.service.js";
 import {
   CUSTOMER_TEXTS_ENVIRONMENT,
-  customerTextsAllowed,
+  loyaltyCardTextsAvailable,
 } from "./webshop-customer-texts.service.js";
 
 /**
  * THE CARD'S WALLET IMAGES ON THE CUSTOMER TEXTS PAGE (card 55864e4c; acrobot 65186): list, replace, remove, and the content for the page's
- * preview (authenticated: the public address Google reads is a separate, hash-versioned one). The same switch and the same right as the
- * texts around them (`MEDUSA_WEBSHOP_CUSTOMER_TEXTS`, `SETTINGS_MANAGE`): where the page is off, these are 404.
+ * preview (authenticated: the public address Google reads is a separate, hash-versioned one). They live in the OS's own database, so
+ * they are available where the loyalty card's texts are (`LOYALTY_CARD=on`, or the webshop texts' switch where that is on; acrobot
+ * 65406), with the same right (`SETTINGS_MANAGE`): where neither is, these are 404.
  */
 @Controller("webshop-customer-texts/images")
 export class LoyaltyCardImagesController {
@@ -46,7 +47,8 @@ export class LoyaltyCardImagesController {
   ) {}
 
   private requireAllowed() {
-    if (!customerTextsAllowed(this.environment)) throw new NotFoundException();
+    if (!loyaltyCardTextsAvailable(this.environment))
+      throw new NotFoundException();
   }
 
   private slotOf(slot: string): LoyaltyCardImageSlot {

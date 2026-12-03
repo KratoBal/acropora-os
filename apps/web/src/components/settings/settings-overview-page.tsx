@@ -448,7 +448,7 @@ export const WEBSHOP_SETTINGS_AREAS: SettingsArea[] = [
       {
         label: "A kirakat vevőnek szóló szövegei",
         description:
-          "Pénztár, rendelés, elállás, hibabejelentés, fiók, hírlevél és süti-ablak szövegei a vevő útja szerint, kereséssel; a levelek a Levélsablonok között.",
+          "Pénztár, rendelés, elállás, hibabejelentés, fiók, hírlevél és süti-ablak szövegei a vevő útja szerint, kereséssel; a levelek a Levélsablonok között. A törzskártya levelének és telefonos kártyájának szövegei és képei ugyanitt, a Törzskártya csoportban.",
         href: "/webshop/vevoi-szovegek",
         entryId: "webshop-customer-texts",
       },

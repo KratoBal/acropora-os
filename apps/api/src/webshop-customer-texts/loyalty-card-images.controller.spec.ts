@@ -127,4 +127,20 @@ describe("LoyaltyCardImagesController", () => {
     );
     assert.deepEqual(calls, []);
   });
+
+  // t-20261203-torzskartya-szoveg-eles: the images live in the OS's own database, so the card being on is enough
+  it("a kártya bekapcsolva (a webshop-szövegek kapcsolója nélkül) elérhető, kikapcsolva 404", async () => {
+    const live = build({ LOYALTY_CARD: "on" });
+    assert.equal((await live.controller.list()).length, 2);
+    const info = await live.controller.upload(
+      "google-hero",
+      await file(),
+      user,
+    );
+    assert.equal(info.present, true);
+    for (const env of [{}, { LOYALTY_CARD: "off" }, { LOYALTY_CARD: "true" }]) {
+      const { controller } = build(env);
+      await assert.rejects(async () => controller.list(), NotFoundException);
+    }
+  });
 });

@@ -116,3 +116,21 @@ describe("the production switches before the 40524dac release (acrobot 34365)", 
     );
   });
 });
+
+// t-20261203-torzskartya-szoveg-eles (acrobot 65406): the Customer texts page holds the loyalty card's texts and images, so where the card
+// is on the page exists even though the webshop's own texts (a write into the test shop) stay off.
+describe("the Customer texts page's feature", () => {
+  it("is on where the webshop texts' switch is, OR where the loyalty card is, and off with neither", () => {
+    const has = (env: NodeJS.ProcessEnv) =>
+      navigationFeatures(env, "u1").has("webshop-customer-texts");
+    assert.equal(has({}), false);
+    assert.equal(has({ MEDUSA_WEBSHOP_CUSTOMER_TEXTS: "true" }), true);
+    assert.equal(has({ LOYALTY_CARD: "on" }), true);
+    assert.equal(has({ LOYALTY_CARD: "off" }), false);
+    // only the exact words count (the same rule as each switch alone)
+    assert.equal(
+      has({ MEDUSA_WEBSHOP_CUSTOMER_TEXTS: "1", LOYALTY_CARD: "true" }),
+      false,
+    );
+  });
+});
