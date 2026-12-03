@@ -5,6 +5,8 @@ import { LoyaltyCardTextsModule } from "../loyalty-card-texts/loyalty-card-texts
 import { LoyaltyWalletModule } from "../loyalty-wallet/loyalty-wallet.module.js";
 import { NotificationsModule } from "../notifications/notifications.module.js";
 import { LoyaltyCardController } from "./loyalty-card.controller.js";
+import { LoyaltyCardRefreshController } from "./loyalty-card-refresh.controller.js";
+import { LoyaltyCardRefreshService } from "./loyalty-card-refresh.service.js";
 import { LoyaltyCardLinkService } from "./loyalty-card-link.service.js";
 import { LoyaltyCardRepository } from "./loyalty-card.repository.js";
 
@@ -16,8 +18,12 @@ import { LoyaltyCardRepository } from "./loyalty-card.repository.js";
     LoyaltyWalletModule,
     LoyaltyCardTextsModule,
   ],
-  controllers: [LoyaltyCardController],
-  providers: [LoyaltyCardRepository, LoyaltyCardLinkService],
+  controllers: [LoyaltyCardController, LoyaltyCardRefreshController],
+  providers: [
+    LoyaltyCardRepository,
+    LoyaltyCardLinkService,
+    LoyaltyCardRefreshService,
+  ],
   exports: [LoyaltyCardLinkService],
 })
 export class LoyaltyCardModule {}

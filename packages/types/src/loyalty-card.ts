@@ -23,3 +23,45 @@ export interface LoyaltyCardRequestResult {
   medusaCustomerId: string | null;
   source: LoyaltyCardLinkSource | "unas";
 }
+
+/**
+ * THE CARD MAIL RE-SENT TO THOSE WHO GOT IT BEFORE THE PASS COULD UPDATE (card ec749b25). An Apple pass added before the
+ * `webServiceURL` is in it never updates; the customer has to add the card again. `before` is the time the update release went live;
+ * the OS does not store whether a customer opened the Apple link or added the pass, so the count is an UPPER BOUND, from the card mails
+ * the sender accepted in the window (`from` to `before`), without the customers who have a registered device (they hold the new pass)
+ * and those who got a card mail at or after `before` or already the re-sent one.
+ */
+export interface LoyaltyCardWalletRefreshPreview {
+  from: string | null;
+  before: string;
+  /** Card mails (first requests) the sender accepted in the window. */
+  mailsInWindow: number;
+  /** The distinct active customers behind them. */
+  customersInWindow: number;
+  /** Of those: a device of theirs registered with the new pass, so they are not listed. */
+  withRegisteredDevice: number;
+  /** Of those: they got a card mail at or after `before` (a new request), so they are not listed. */
+  mailedAfter: number;
+  /** Of those: the re-sent mail already went to them, so they are not listed. */
+  alreadyResent: number;
+  /** The customers the re-send would reach. */
+  candidates: number;
+  /** The first of them, for a look before anybody confirms (customer number and name; the address is not shown). */
+  list: {
+    customerId: string;
+    customerNumber: string;
+    displayName: string;
+    sentAt: string;
+  }[];
+  /** The most one send takes: a larger count is narrowed by the window first. */
+  limit: number;
+}
+
+export interface LoyaltyCardWalletRefreshResult {
+  requested: number;
+  sent: number;
+  /** Customers another send already holds (a send running at the same time, or one that has not expired), left for that send: they get exactly one mail. */
+  skipped: number;
+  /** Customers whose mail did not go out: the customer number and the failure's kind (never its text). */
+  failed: { customerNumber: string; kind: string }[];
+}

@@ -552,6 +552,7 @@ export const ANONYMIZATION_REGISTER: Readonly<
   LoyaltyCardRequest: {
     email: "email",
     medusaCustomerId: "identifier",
+    kind: "business",
   },
   CustomerMergeLog: {
     actorUserId: "identifier",

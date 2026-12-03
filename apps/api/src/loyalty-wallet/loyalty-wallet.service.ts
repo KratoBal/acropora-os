@@ -161,6 +161,14 @@ export class LoyaltyWalletLinks implements OnApplicationBootstrap {
     );
   }
 
+  /**
+   * The Apple pass can be issued here: the switch is on, the base is set and Apple is fully configured. The card mail's re-send asks
+   * first, because it tells the customer to add the card again through a button that is not there without it (barracuda, #3194).
+   */
+  appleReady(): boolean {
+    return this.ready && this.config.apple !== null;
+  }
+
   private link(
     platform: WalletPlatform,
     customerId: string,

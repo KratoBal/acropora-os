@@ -57,6 +57,11 @@ export interface LoyaltyCardMailInput {
   } | null;
   /** The card's wording (`LoyaltyCardTextsService.resolved`); none, the texts of today. */
   readonly texts?: LoyaltyCardTexts;
+  /**
+   * The card was refreshed (card ec749b25): one more line after the intro tells the customer to add the card to the phone again, because
+   * the pass they hold cannot update. Only the re-sent mail sets it; the first card mail is untouched.
+   */
+  readonly refresh?: boolean;
 }
 
 export const APPLE_WALLET_BUTTON =
@@ -110,6 +115,7 @@ export function loyaltyCardMail(input: LoyaltyCardMailInput): OutgoingMail {
     `<h2>${t("loyaltyCard.mail.heading")}</h2>`,
     `<p>${t("loyaltyCard.mail.greeting")}</p>`,
     `<p>${t("loyaltyCard.mail.intro")}</p>`,
+    ...(input.refresh ? [`<p>${t("loyaltyCard.mail.refreshNote")}</p>`] : []),
     `<p data-align="center"><img src="cid:${LOYALTY_CARD_QR_CID}" alt="${t("loyaltyCard.mail.qrAlt").split("{number}").join(number)}" width="240"></p>`,
     `<p data-align="center">${t("loyaltyCard.mail.numberLabel")} <strong>${number}</strong></p>`,
     // the Wallet buttons (e295215d slice 5, murena #3155): after the number, before the webshop line, only for a link that is set
