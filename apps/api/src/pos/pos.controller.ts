@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   NotFoundException,
+  Optional,
   Param,
   Post,
   Query,
@@ -19,6 +20,8 @@ import { PosLoyaltyUnasDryRunQueryDto } from "./dto/pos-loyalty-unas-dry-run-que
 import { PosPaymentSummaryQueryDto } from "./dto/pos-payment-summary-query.dto.js";
 import { PosProductSearchQueryDto } from "./dto/pos-product-search-query.dto.js";
 import { PosSaleListQueryDto } from "./dto/pos-sale-list-query.dto.js";
+import { ResolvePosRedemptionDto } from "./dto/resolve-pos-redemption.dto.js";
+import { PosLoyaltyUnasRedemptionService } from "./pos-loyalty-unas-redemption.service.js";
 import { PosInternalUseService } from "./pos-internal-use.service.js";
 import { PosLoyaltyService } from "./pos-loyalty.service.js";
 import { PosLoyaltyReversalService } from "./pos-loyalty-reversal.service.js";
@@ -35,7 +38,24 @@ export class PosController {
     private readonly loyalty: PosLoyaltyService,
     private readonly unas: PosLoyaltyUnasService,
     private readonly reversals: PosLoyaltyReversalService,
+    @Optional() private readonly redemptions?: PosLoyaltyUnasRedemptionService,
   ) {}
+
+  /*
+    EGY ELLENŐRZÉSRE VÁRÓ (DIVERGED) UNAS-BEVÁLTÁS LEZÁRÁSA (e295215d; barracuda, #432): miután valaki a webshopban (UNAS) ellenőrizte
+    és ha kellett, kézzel rendezte a vevő egyenlegét. UNDONE lesz, a lezáró neve és megjegyzése az audit-naplóba kerül; a UNAS-ba nem ír.
+  */
+  @Post("loyalty-unas/redemptions/:id/resolve")
+  @RequirePermissions(PERMISSIONS.ORDERS_MANAGE)
+  resolveRedemption(
+    @Param("id") id: string,
+    @Body() dto: ResolvePosRedemptionDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    if (!this.redemptions)
+      throw new NotFoundException("A bolti beváltás nem érhető el.");
+    return this.redemptions.resolveDiverged(id, user.id, dto.note);
+  }
 
   /*
     A VEVŐ-MEZŐ (e295215d, 3. szelet): vevőszám szerint, a QR is ezt hordozza (a szkenner billentyűzetként írja). Az egyenleg a

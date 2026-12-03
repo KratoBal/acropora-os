@@ -7,6 +7,7 @@ import { Prisma, prisma } from "@acropora/database";
 
 import { integrationDatabaseGate } from "../common/integration-database.js";
 import { PosLoyaltyUnasHealthRepository } from "./pos-loyalty-unas-health.js";
+import { PosLoyaltyRepository } from "./pos-loyalty.repository.js";
 
 /**
  * THE UNAS REDEMPTION'S HEALTH FACTS ON A REAL POSTGRES (e295215d). WHAT TURNS RED: a webshop (Medusa) row counted among the UNAS
@@ -111,6 +112,80 @@ describe(
         facts.diverged.some((d) => d.id === ids.medusaDiverged),
         false,
       );
+    });
+
+    it("a DIVERGED UNAS row closes by hand once, as UNDONE, with an audit row naming the person and the note; nothing else closes this way", async () => {
+      const loyalty = new PosLoyaltyRepository();
+      const user = await prisma.user.create({
+        data: {
+          email: `${PREFIX.toLowerCase()}@example.test`,
+          displayName: "Lezaro teszt",
+          role: "ADMIN",
+        },
+      });
+      try {
+        const resolved = await loyalty.resolveDivergedRedemption(
+          ids.diverged!,
+          user.id,
+          "A webshopban kezzel javitottam.",
+        );
+        assert.deepEqual(
+          [resolved?.state, resolved?.reason, resolved?.lastError],
+          ["UNDONE", "RESOLVED_BY_HAND", null],
+        );
+        const audit = await prisma.auditLog.findMany({
+          where: { entityType: "PosLoyaltyRedemption", entityId: ids.diverged },
+        });
+        assert.equal(audit.length, 1);
+        assert.deepEqual(
+          [audit[0]!.action, audit[0]!.userId],
+          ["pos_loyalty_redemption.resolved", user.id],
+        );
+        assert.deepEqual(audit[0]!.metadata, {
+          previousReason: "ACCOUNT_CHANGED",
+          points: 450,
+          note: "A webshopban kezzel javitottam.",
+        });
+        assert.equal(
+          await loyalty.resolveDivergedRedemption(
+            ids.diverged!,
+            user.id,
+            "masodszor nem",
+          ),
+          null,
+          "a second close",
+        );
+        assert.equal(
+          await loyalty.resolveDivergedRedemption(
+            ids.undo!,
+            user.id,
+            "nem DIVERGED",
+          ),
+          null,
+          "an undo waiting",
+        );
+        assert.equal(
+          await loyalty.resolveDivergedRedemption(
+            ids.medusaDiverged!,
+            user.id,
+            "Medusa-sor",
+          ),
+          null,
+          "a webshop row",
+        );
+        assert.equal(
+          await prisma.auditLog.count({
+            where: {
+              entityType: "PosLoyaltyRedemption",
+              entityId: { in: [ids.undo!, ids.medusaDiverged!] },
+            },
+          }),
+          0,
+        );
+      } finally {
+        await prisma.auditLog.deleteMany({ where: { userId: user.id } });
+        await prisma.user.delete({ where: { id: user.id } });
+      }
     });
   },
 );
