@@ -145,7 +145,7 @@ export interface MaterialRequestReceivedNotice {
 
 /** V2: claim, order and withdrawal of a material request (one notice shape). */
 export interface MaterialRequestStepNotice {
-  step: "claimed" | "ordered" | "cancelled";
+  step: "claimed" | "assigned" | "ordered" | "cancelled";
   materialRequestId: string;
   worksheetId: string;
   worksheetLabel: string;
@@ -157,6 +157,7 @@ const MATERIAL_REQUEST_STEP_TITLE: Record<
   string
 > = {
   claimed: "Beszerzés átvéve",
+  assigned: "Kijelöltek a beszerzés felelősének",
   ordered: "Anyag megrendelve",
   cancelled: "Anyagigény visszavonva",
 };

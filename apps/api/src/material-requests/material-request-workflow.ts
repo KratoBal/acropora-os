@@ -62,6 +62,11 @@ export function availableActions(
       status === "OPEN" &&
       request.handlerId === null &&
       (actor.canHandle || leader),
+    // card e2534a36: an OPEN request without a handler can be handed to a colleague, not only taken; the same right as the claim
+    assign:
+      status === "OPEN" &&
+      request.handlerId === null &&
+      (actor.canHandle || leader),
     reassign: CLAIMED_STATES.includes(status) && handlerOrLeader,
     order: status === "IN_PROGRESS" && handlerOrLeader,
     receiveItems:

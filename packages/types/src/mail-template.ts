@@ -647,6 +647,20 @@ const HUNGARIAN_MAIL_TEMPLATE_EVENTS: readonly MailTemplateEvent[] = [
     ],
   },
   {
+    id: "MATERIAL_REQUEST_ASSIGNED",
+    group: "SERVICE",
+    name: "Kijelöltek a beszerzés felelősének",
+    description:
+      "Akkor megy ki, amikor egy kolléga egy anyagigény beszerzésének felelősének kijelöl valakit (nyitott igénynél a „Kijelölés”, átvett igénynél az „Átadás”). Címzettje a kijelölt kolléga; ha magát jelöli ki, nem megy ki.",
+    variables: [
+      "cimzett",
+      "kuldo_neve",
+      "munkalap_szama",
+      "tetelek",
+      "munkalap_belso_linkje",
+    ],
+  },
+  {
     id: "MATERIAL_REQUEST_ORDERED",
     group: "SERVICE",
     name: "Anyag megrendelve",

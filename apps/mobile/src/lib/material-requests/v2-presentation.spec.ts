@@ -73,6 +73,7 @@ const request = (
 
 const NONE: MaterialRequestActions = {
   claim: false,
+  assign: false,
   reassign: false,
   order: false,
   receiveItems: false,

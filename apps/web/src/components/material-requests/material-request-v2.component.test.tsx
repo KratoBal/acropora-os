@@ -25,6 +25,7 @@ const api = vi.hoisted(() => ({
   detail: vi.fn(),
   handlerOptions: vi.fn(),
   claim: vi.fn(),
+  assign: vi.fn(),
   order: vi.fn(),
   receiveAll: vi.fn(),
   cancel: vi.fn(),
@@ -61,6 +62,7 @@ const session: Session = {
 
 const NO_ACTIONS: MaterialRequestActions = {
   claim: false,
+  assign: false,
   reassign: false,
   order: false,
   receiveItems: false,
@@ -189,6 +191,71 @@ describe("anyagigény részletei", () => {
     expect(api.claim).toHaveBeenCalledWith("token-1", "mr-1");
     expect(onChanged).toHaveBeenCalled();
     expect(screen.getByText("INTÉZÉS ALATT")).toBeTruthy();
+  });
+
+  // card e2534a36: the handler can be picked on an OPEN request, "Én intézem" stays the quick button
+  it("kijelölhető igényen a gomb alatt ott a kolléga-választó, és a kijelölés a kiválasztott kollégát küldi", async () => {
+    api.handlerOptions.mockResolvedValue({
+      items: [
+        { id: "user-beszerzo", displayName: "Kitalált Beszerző" },
+        { id: "user-masik", displayName: "Másik Kolléga" },
+      ],
+    });
+    api.detail.mockResolvedValue(
+      detail({
+        actions: { ...NO_ACTIONS, claim: true, assign: true, comment: true },
+      }),
+    );
+    api.assign.mockResolvedValue(
+      detail({
+        status: "IN_PROGRESS",
+        handlerId: "user-masik",
+        handlerName: "Másik Kolléga",
+        handlerAssignedAt: "2026-10-02T07:59:00.000Z",
+      }),
+    );
+    render(
+      <MaterialRequestDetail
+        id="mr-1"
+        variant="panel"
+        now={now}
+        onChanged={vi.fn()}
+      />,
+    );
+    expect(
+      await screen.findByRole("button", { name: "Én intézem a beszerzést" }),
+    ).toBeTruthy();
+    const kijeloles = screen.getByRole("button", { name: "Kijelölés" });
+    expect((kijeloles as HTMLButtonElement).disabled).toBe(true);
+    const select = await screen.findByLabelText("Felelős kijelölése");
+    await waitFor(() =>
+      expect(within(select).getAllByRole("option").length).toBe(3),
+    );
+    fireEvent.change(select, { target: { value: "user-masik" } });
+    fireEvent.click(screen.getByRole("button", { name: "Kijelölés" }));
+    expect(await screen.findByText("Ő INTÉZI")).toBeTruthy();
+    expect(api.assign).toHaveBeenCalledWith("token-1", "mr-1", "user-masik");
+    expect(api.claim).not.toHaveBeenCalled();
+    expect(screen.getByText(/Másik Kolléga/)).toBeTruthy();
+  });
+
+  it("kijelölési jog nélkül (vagy ha nincs kit kijelölni) nincs választó, a vállalás gombja marad", async () => {
+    api.detail.mockResolvedValue(
+      detail({ actions: { ...NO_ACTIONS, claim: true, comment: true } }),
+    );
+    render(
+      <MaterialRequestDetail
+        id="mr-1"
+        variant="panel"
+        now={now}
+        onChanged={vi.fn()}
+      />,
+    );
+    expect(
+      await screen.findByRole("button", { name: "Én intézem a beszerzést" }),
+    ).toBeTruthy();
+    expect(screen.queryByLabelText("Felelős kijelölése")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Kijelölés" })).toBeNull();
   });
 
   // #1582 P5b: a quote handoff's shortage is a project's request

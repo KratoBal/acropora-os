@@ -118,6 +118,8 @@ export interface MaterialRequestCommentEntry {
 /** What THIS user may do now; the server computes it with the rules it enforces. */
 export interface MaterialRequestActions {
   claim: boolean;
+  /** Card e2534a36: an OPEN, handler-less request can be handed to a colleague (the web has the picker; the phone does not use it yet). */
+  assign: boolean;
   reassign: boolean;
   order: boolean;
   receiveItems: boolean;

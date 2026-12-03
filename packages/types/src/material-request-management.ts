@@ -242,7 +242,7 @@ export interface MaterialRequestEventEntry {
   toStatus: MaterialRequestStatusValue | null;
   actorName: string | null;
   createdAt: string;
-  /** REASSIGNED: the previous and the new handler's name. */
+  /** REASSIGNED: the previous and the new handler's name. CLAIMED by an assignment: the new handler's name (the actor is who picked). */
   previousHandlerName?: string | null;
   newHandlerName?: string | null;
 }
@@ -257,6 +257,8 @@ export interface MaterialRequestCommentEntry {
 /** What THIS caller may do now, computed by the server from the same rules it enforces. */
 export interface MaterialRequestActions {
   claim: boolean;
+  /** An OPEN request with no handler: pick the handler instead of taking it (card e2534a36); the same right as the claim. */
+  assign: boolean;
   reassign: boolean;
   order: boolean;
   receiveItems: boolean;

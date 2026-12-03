@@ -89,6 +89,33 @@ describe("anyagigény V2 megjelenítés", () => {
     expect(formatWhen("2026-10-01T21:30:00.000Z", now)).toBe("tegnap 23:30");
   });
 
+  // card e2534a36: a pick is a CLAIMED row whose actor is who picked and which carries the colleague's name
+  it("a kijelölés a történetben a kijelölt kollégát nevezi meg, a kijelölővel mint szereplővel; a sima átvétel változatlan", () => {
+    const events: MaterialRequestEventEntry[] = [
+      {
+        id: "e1",
+        kind: "SUBMITTED",
+        fromStatus: "DRAFT",
+        toStatus: "OPEN",
+        actorName: "Kitalált Kérő",
+        createdAt: "2026-10-01T13:48:00.000Z",
+      },
+      {
+        id: "e2",
+        kind: "CLAIMED",
+        fromStatus: "OPEN",
+        toStatus: "IN_PROGRESS",
+        actorName: "Kitalált Beszerző",
+        newHandlerName: "Másik Kolléga",
+        createdAt: "2026-10-01T14:03:00.000Z",
+      },
+    ];
+    expect(timeline("IN_PROGRESS", events, now)[1]).toMatchObject({
+      label: "Kijelölve: Másik Kolléga",
+      detail: "tegnap 16:03 · Kitalált Beszerző",
+    });
+  });
+
   it("a történet a rögzített sorokból áll, a hátralévő lépések szürkén, kötőjellel", () => {
     const events: MaterialRequestEventEntry[] = [
       {

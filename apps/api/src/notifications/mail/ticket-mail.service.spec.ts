@@ -836,6 +836,8 @@ function anyagigenySzolgaltatas(be: {
   mode?: string;
   created?: string;
   received?: string;
+  /** `TICKET_MAIL_MATERIAL_REQUEST_ASSIGNED`: "live" unless given; `undefined` explicitly = unset (the default, closed). */
+  assigned?: string | null;
   redirect?: string;
   sender?: MailSender | null;
 }) {
@@ -858,6 +860,9 @@ function anyagigenySzolgaltatas(be: {
       TICKET_MAIL_MATERIAL_REQUEST_CREATED: be.created ?? "live",
       TICKET_MAIL_MATERIAL_REQUEST_RECEIVED: be.received ?? "live",
       TICKET_MAIL_MATERIAL_REQUEST_CLAIMED: "live",
+      ...(be.assigned === null
+        ? {}
+        : { TICKET_MAIL_MATERIAL_REQUEST_ASSIGNED: be.assigned ?? "live" }),
       TICKET_MAIL_MATERIAL_REQUEST_ORDERED: "live",
       TICKET_MAIL_MATERIAL_REQUEST_CANCELLED: "live",
       TICKET_MAIL_REDIRECT_TO: be.redirect ?? "off",
@@ -1282,6 +1287,7 @@ describe("minden esemeny minden meghirdetett valtozojat kitolti", () => {
   // V2: claim, order, withdrawal (docs/material-requests/v2-discovery.md)
   for (const [step, id] of [
     ["claimed", "MATERIAL_REQUEST_CLAIMED"],
+    ["assigned", "MATERIAL_REQUEST_ASSIGNED"],
     ["ordered", "MATERIAL_REQUEST_ORDERED"],
     ["cancelled", "MATERIAL_REQUEST_CANCELLED"],
   ] as const)
@@ -1305,7 +1311,12 @@ describe("minden esemeny minden meghirdetett valtozojat kitolti", () => {
     });
 
   it("V2: a lepes-levelek alapertelmezett sablonja is kimegy, ismeretlen valtozo nelkul", async () => {
-    for (const step of ["claimed", "ordered", "cancelled"] as const) {
+    for (const step of [
+      "claimed",
+      "assigned",
+      "ordered",
+      "cancelled",
+    ] as const) {
       const { service, kuldott } = anyagigenySzolgaltatas({});
       kiment(
         await service.deliverMaterialRequestStep({
@@ -1320,6 +1331,48 @@ describe("minden esemeny minden meghirdetett valtozojat kitolti", () => {
         kuldott,
       );
     }
+  });
+
+  // card e2534a36: the picked handler's mail has its OWN switch, closed by default (acrobot: the name and default go in the PR)
+  it("a kijelölés levele saját kapcsolón megy: TICKET_MAIL_MATERIAL_REQUEST_ASSIGNED nélkül nem küld, a többi lépés-levél attól függetlenül kimegy", async () => {
+    const zart = anyagigenySzolgaltatas({ assigned: null });
+    const bemenet = {
+      materialRequestId: "mr-1",
+      worksheetNumber: "BIO-2026-001",
+      worksheetLink: "",
+      itemsText: EGY_TETEL,
+      actorName: "Beszerző Béla",
+      recipients: [{ email: "kijelolt@example.invalid" }],
+    };
+    assert.deepEqual(
+      await zart.service.deliverMaterialRequestStep({
+        step: "assigned",
+        ...bemenet,
+      }),
+      { kind: "skipped", reason: "path-off" },
+    );
+    assert.deepEqual(zart.kuldott, []);
+    kiment(
+      await zart.service.deliverMaterialRequestStep({
+        step: "claimed",
+        ...bemenet,
+      }),
+      zart.kuldott,
+    );
+    // the default text names who picked, the picked colleague's work sheet and the items
+    const nyitott = anyagigenySzolgaltatas({});
+    kiment(
+      await nyitott.service.deliverMaterialRequestStep({
+        step: "assigned",
+        ...bemenet,
+      }),
+      nyitott.kuldott,
+    );
+    assert.match(
+      nyitott.kuldott[0]!.subject,
+      /^Kijelöltek a beszerzés felelősének: BIO-2026-001$/,
+    );
+    assert.match(nyitott.kuldott[0]!.text, /Beszerző Béla téged jelölt ki/);
   });
 
   it("a lista minden esemenyt lefed, ami ebben a szolgaltatasban kuld", () => {
@@ -1348,6 +1401,7 @@ describe("minden esemeny minden meghirdetett valtozojat kitolti", () => {
         "MATERIAL_REQUEST_CREATED",
         "MATERIAL_REQUEST_RECEIVED",
         "MATERIAL_REQUEST_CLAIMED",
+        "MATERIAL_REQUEST_ASSIGNED",
         "MATERIAL_REQUEST_ORDERED",
         "MATERIAL_REQUEST_CANCELLED",
       ],

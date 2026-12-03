@@ -692,6 +692,10 @@ export class MaterialRequestsService {
           toStatus: event.toStatus,
           actorName: event.actorName,
           createdAt: event.createdAt.toISOString(),
+          ...(event.kind === "CLAIMED" &&
+          typeof payload.newHandlerName === "string"
+            ? { newHandlerName: payload.newHandlerName }
+            : {}),
           ...(event.kind === "REASSIGNED"
             ? {
                 previousHandlerName:
@@ -789,6 +793,78 @@ export class MaterialRequestsService {
     return after;
   }
 
+  /**
+   * CARD e2534a36: "A FELELŐST MEG LEHESSEN JELÖLNI". An OPEN request with no handler can be handed to a colleague, not only taken
+   * ("Én intézem" stays the quick button). It is the claim with another person as the handler, so there is no second notion of
+   * "who is responsible": `handlerId` and `handlerAssignedAt` as before, the request goes to IN_PROGRESS, and the history row is
+   * CLAIMED with the one who picked as the actor and the picked colleague's name in the payload. The same conditional update as the
+   * claim (`status = OPEN AND handlerId IS NULL`): of a claim and an assignment at once exactly one wins, the other gets 409. The
+   * colleague is one of the active purchasing users (`handlerOptions`, as for a reassignment); the right to pick is the claim's.
+   * The picked colleague gets the "assigned" notice (not when they picked themselves), the requester the usual "claimed" one.
+   */
+  async assign(
+    id: string,
+    handlerId: string,
+    actor: AuthenticatedUser,
+  ): Promise<MaterialRequestFullDetail> {
+    if (handlerId === actor.id) return this.claim(id, actor);
+    const before = await this.findVisibleOr404(id, actor);
+    const actions = await this.actionsFor(before, actor);
+    if (!actions.assign) {
+      if (before.status !== "OPEN" || before.handlerId !== null)
+        throw await this.conflict(
+          id,
+          actor,
+          "Az anyagigény beszerzését már valaki átvette.",
+        );
+      throw new ForbiddenException(
+        "A felelős kijelöléséhez a beszerzési jog kell.",
+      );
+    }
+    const target = (await this.repository.handlerOptions()).find(
+      (option) => option.id === handlerId,
+    );
+    if (!target)
+      throw new BadRequestException(
+        "Csak aktív, beszerzési joggal rendelkező kollégát lehet kijelölni.",
+      );
+    const won = await this.repository.transition({
+      id,
+      fromStatus: "OPEN",
+      expectedHandlerId: null,
+      data: {
+        status: "IN_PROGRESS",
+        handlerId: target.id,
+        handlerAssignedAt: new Date(),
+      },
+      events: [
+        {
+          kind: "CLAIMED",
+          fromStatus: "OPEN",
+          toStatus: "IN_PROGRESS",
+          actorUserId: actor.id,
+          payload: {
+            newHandlerId: target.id,
+            newHandlerName: target.displayName,
+          },
+        },
+      ],
+    });
+    if (!won)
+      throw await this.conflict(
+        id,
+        actor,
+        "Az anyagigény beszerzését már valaki átvette.",
+      );
+    const after = await this.refreshed(id, actor);
+    // the requester learns who handles it (the colleague's name, who took the responsibility); the colleague learns they were picked
+    void this.notifyStep("claimed", before, [before.requestedById], actor, {
+      actorName: target.displayName,
+    });
+    void this.notifyStep("assigned", before, [target.id], actor);
+    return after;
+  }
+
   /** The handler or a leader hands the request to another purchasing user. */
   async reassign(
     id: string,
@@ -835,6 +911,8 @@ export class MaterialRequestsService {
         actor,
         "Az anyagigény közben megváltozott.",
       );
+    // the new handler learns they were given the purchase (card e2534a36; nobody told them before)
+    void this.notifyStep("assigned", before, [target.id], actor);
     return this.refreshed(id, actor);
   }
 
@@ -1127,10 +1205,12 @@ export class MaterialRequestsService {
    * the handler. Never to the actor themself; never blocking the step.
    */
   private async notifyStep(
-    step: "claimed" | "ordered" | "cancelled",
+    step: "claimed" | "assigned" | "ordered" | "cancelled",
     row: MaterialRequestContextRow,
     to: readonly (string | null)[],
     actor: AuthenticatedUser,
+    /** `{{kuldo_neve}}` when it is not the actor (an assignment tells the requester who handles it now). */
+    options: { actorName?: string } = {},
   ): Promise<void> {
     const worksheetId = row.worksheetId;
     if (!worksheetId) return;
@@ -1157,7 +1237,7 @@ export class MaterialRequestsService {
           worksheetId,
         }),
         itemsText: materialRequestItemsText(row.items),
-        actorName: actor.displayName,
+        actorName: options.actorName ?? actor.displayName,
         recipients,
       });
     } catch (cause) {

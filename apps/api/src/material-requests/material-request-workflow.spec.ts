@@ -57,9 +57,14 @@ describe("the V2 state machine", () => {
       assert.deepEqual(allowed(request({ status: "DRAFT" }), actor), []);
   });
 
-  it("OPEN: a capability holder or a leader may claim; the requester or a leader may cancel", () => {
-    assert.deepEqual(allowed(request(), purchaser), ["claim", "comment"]);
+  it("OPEN: a capability holder or a leader may claim or assign (card e2534a36); the requester or a leader may cancel; the requester alone may not pick a handler", () => {
+    assert.deepEqual(allowed(request(), purchaser), [
+      "assign",
+      "claim",
+      "comment",
+    ]);
     assert.deepEqual(allowed(request(), manager), [
+      "assign",
       "cancel",
       "claim",
       "comment",
@@ -128,6 +133,16 @@ describe("the V2 state machine", () => {
         availableActions(request({ status, handlerId: null }), manager).claim,
         false,
       );
+    // assign is the claim's twin: only on an OPEN request nobody has taken
+    for (const status of ["IN_PROGRESS", "ORDERED", "RECEIVED"] as const)
+      assert.equal(
+        availableActions(request({ status, handlerId: null }), manager).assign,
+        false,
+      );
+    assert.equal(
+      availableActions(request({ handlerId: "buyer" }), manager).assign,
+      false,
+    );
     assert.equal(
       availableActions(
         request({ status: "IN_PROGRESS", handlerId: "buyer" }),

@@ -96,6 +96,11 @@ export class MaterialRequestReassignDto {
   @IsString() @MinLength(1) handlerId!: string;
 }
 
+/** Card e2534a36: the colleague an OPEN request is handed to (the same shape as a reassignment). */
+export class MaterialRequestAssignDto {
+  @IsString() @MinLength(1) handlerId!: string;
+}
+
 export class MaterialRequestCommentDto {
   @IsString() @MinLength(1) @MaxLength(2000) body!: string;
 }
