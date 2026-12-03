@@ -1,5 +1,6 @@
 import { Module } from "@nestjs/common";
 
+import { LoyaltyCardChanges } from "./loyalty-card-changes.js";
 import { LoyaltyCardImagesRepository } from "./loyalty-card-images.repository.js";
 import { LoyaltyCardImagesService } from "./loyalty-card-images.service.js";
 import { LoyaltyCardTextsRepository } from "./loyalty-card-texts.repository.js";
@@ -10,19 +11,28 @@ import { LoyaltyCardTextsService } from "./loyalty-card-texts.service.js";
   providers: [
     LoyaltyCardTextsRepository,
     LoyaltyCardImagesRepository,
+    LoyaltyCardChanges,
     {
       provide: LoyaltyCardImagesService,
-      useFactory: (repository: LoyaltyCardImagesRepository) =>
-        new LoyaltyCardImagesService(repository),
-      inject: [LoyaltyCardImagesRepository],
+      useFactory: (
+        repository: LoyaltyCardImagesRepository,
+        changes: LoyaltyCardChanges,
+      ) => new LoyaltyCardImagesService(repository, changes),
+      inject: [LoyaltyCardImagesRepository, LoyaltyCardChanges],
     },
     {
       provide: LoyaltyCardTextsService,
-      useFactory: (repository: LoyaltyCardTextsRepository) =>
-        new LoyaltyCardTextsService(repository),
-      inject: [LoyaltyCardTextsRepository],
+      useFactory: (
+        repository: LoyaltyCardTextsRepository,
+        changes: LoyaltyCardChanges,
+      ) => new LoyaltyCardTextsService(repository, changes),
+      inject: [LoyaltyCardTextsRepository, LoyaltyCardChanges],
     },
   ],
-  exports: [LoyaltyCardTextsService, LoyaltyCardImagesService],
+  exports: [
+    LoyaltyCardTextsService,
+    LoyaltyCardImagesService,
+    LoyaltyCardChanges,
+  ],
 })
 export class LoyaltyCardTextsModule {}

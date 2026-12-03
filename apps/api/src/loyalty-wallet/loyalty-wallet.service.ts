@@ -1,11 +1,18 @@
 import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { LOYALTY_CARD_TEXT_DEFAULTS } from "@acropora/types";
 
+import { LoyaltyCardChanges } from "../loyalty-card-texts/loyalty-card-changes.js";
 import { LoyaltyCardImagesService } from "../loyalty-card-texts/loyalty-card-images.service.js";
 import { LoyaltyCardTextsService } from "../loyalty-card-texts/loyalty-card-texts.service.js";
 
 import { buildPkpass, isLatin1, passLogoPng } from "./apple-pass.js";
-import { googleSaveUrl } from "./google-pass.js";
+import {
+  GoogleAccessTokens,
+  updateLoyaltyClass,
+  type ClassUpdateOutcome,
+  type WalletFetch,
+} from "./google-class-update.js";
+import { googleLoyaltyClass, googleSaveUrl } from "./google-pass.js";
 import {
   loadWalletConfig,
   type LoyaltyWalletConfig,
@@ -21,6 +28,18 @@ import {
 } from "./wallet-link.js";
 
 export const LOYALTY_WALLET_CONFIG = Symbol("LOYALTY_WALLET_CONFIG");
+/** A Wallet-hívások hálózata (teszt: hamis); alapból a `fetch`. */
+export const LOYALTY_WALLET_FETCH = Symbol("LOYALTY_WALLET_FETCH");
+
+/**
+ * Hány másodpercet vár a frissítés az UTOLSÓ változás után: egy mentéssorozat (a kártya tizenhét szövege, egy kép cseréje és törlése) egy
+ * frissítést kapjon, ne tizenhetet.
+ */
+export const GOOGLE_REFRESH_DELAY_MS = 20_000;
+
+/** A frissítés kimenete, naplóhoz és tesztnek: az osztály nincs beállítva (nincs Google), vagy a Google válasza. */
+export type GoogleRefreshOutcome =
+  ClassUpdateOutcome | { status: "skipped"; reason: string };
 
 /** A két link a vevő levelébe: platformonként `null`, ha az nincs beállítva. */
 export interface WalletLinks {
@@ -45,10 +64,68 @@ export class LoyaltyWalletLinks {
     @Optional() private readonly cardTexts?: LoyaltyCardTextsService,
     /** The card's optional Wallet images (55864e4c); none, the passes look as they did. */
     @Optional() private readonly cardImages?: LoyaltyCardImagesService,
+    /** Tells when the card's wording or an image changed: the issued Google cards are then refreshed. None, they are not. */
+    @Optional() changes?: LoyaltyCardChanges,
+    @Optional()
+    @Inject(LOYALTY_WALLET_FETCH)
+    private readonly fetchImpl: WalletFetch = (url, init) => fetch(url, init),
   ) {
     this.config = config ?? loadWalletConfig();
     if (this.config.enabled && this.config.problems.length > 0)
       this.logger.warn(`Wallet beállítás: ${this.config.problems.join("; ")}`);
+    this.tokens = this.config.google
+      ? new GoogleAccessTokens(this.config.google, this.fetchImpl)
+      : null;
+    changes?.onChange(() => this.scheduleGoogleRefresh());
+  }
+
+  private readonly tokens: GoogleAccessTokens | null;
+  private refreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /**
+   * A MÁR KIADOTT GOOGLE KÁRTYÁK FRISSÍTÉSE (kártya ec749b25): az osztály teljes cseréje a mostani szöveggel és képpel (`google-class-update.ts`).
+   * Soha nem dob; a kimenetnek neve van. Kapcsoló nélkül, Google-beállítás nélkül vagy hiányos alapnál nem hív semmit (`skipped`).
+   */
+  async refreshGoogleClass(
+    now: Date = new Date(),
+  ): Promise<GoogleRefreshOutcome> {
+    const google = this.config.google;
+    if (!this.ready || !google || !this.tokens)
+      return { status: "skipped", reason: "a Google Wallet nincs beállítva" };
+    try {
+      const body = googleLoyaltyClass(
+        google,
+        `${this.config.webUrl}/api/public/loyalty-wallet/logo.png`,
+        await this.texts(),
+        await this.heroUrl(),
+      );
+      return await updateLoyaltyClass(this.tokens, this.fetchImpl, body, now);
+    } catch {
+      return { status: "failed", reason: "az osztály összeállítása elhasalt" };
+    }
+  }
+
+  /** Egy változás után, késleltetve: az utolsó változás után `GOOGLE_REFRESH_DELAY_MS`-sal fut, a naplóba írja a kimenetet. */
+  private scheduleGoogleRefresh(): void {
+    if (!this.config.google) return;
+    if (this.refreshTimer) clearTimeout(this.refreshTimer);
+    this.refreshTimer = setTimeout(() => {
+      this.refreshTimer = null;
+      void this.refreshGoogleClass().then((outcome) => {
+        const detail =
+          outcome.status === "rejected"
+            ? ` (HTTP ${outcome.http})`
+            : outcome.status === "failed" || outcome.status === "skipped"
+              ? ` (${outcome.reason})`
+              : "";
+        const line = `Google osztály-frissítés: ${outcome.status}${detail}`;
+        if (outcome.status === "updated" || outcome.status === "not_found")
+          this.logger.log(line);
+        else this.logger.warn(line);
+      });
+    }, GOOGLE_REFRESH_DELAY_MS);
+    // a függő időzítő nem tarthatja életben a folyamatot (leálláskor)
+    this.refreshTimer.unref?.();
   }
 
   /** A kapcsoló BE van és az alap (cím, link-titok) rendben: különben semmi nem készül. */
