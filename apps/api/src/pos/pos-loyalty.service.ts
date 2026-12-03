@@ -320,19 +320,26 @@ export class PosLoyaltyService {
     // szabály nem egy negyedik, korlátlan webshop-hívás a pénztáron; ha csak a szabály késik, az egyenleg akkor is látszik
     const deadline = Date.now() + POS_LOYALTY_LOOKUP_TIMEOUT_MS;
     const left = () => Math.max(0, deadline - Date.now());
-    // A UNAS-EGYENLEG (c6607f50, `POS_LOYALTY_UNAS`): a közös egyenleg a UNAS-é, és bolti beváltás ezen az úton nincs (könyvelői kapu)
-    if (this.unas?.config.enabled)
+    // A UNAS-EGYENLEG (c6607f50, `POS_LOYALTY_UNAS`): a közös egyenleg a UNAS-é; a beváltás szabálya a sajátja (`POS_LOYALTY_UNAS_REDEEM`,
+    // alapból KI, e295215d), és csak akkor jön, ha van mit beváltani
+    if (this.unas?.config.enabled) {
+      const config = this.unas.config;
+      const loyaltyBalance = await withinLimit(
+        this.unas.balanceFor(customer.email),
+        left(),
+      );
       return {
         id: customer.id,
         customerNumber: customer.customerNumber,
         name: customer.displayName,
         email: customer.email,
-        loyaltyBalance: await withinLimit(
-          this.unas.balanceFor(customer.email),
-          left(),
-        ),
-        redemption: null,
+        loyaltyBalance,
+        redemption:
+          config.redeem && loyaltyBalance !== null && loyaltyBalance > 0
+            ? config.redemption
+            : null,
       };
+    }
     const loyaltyBalance = await withinLimit(
       this.balanceOf(customer.id),
       left(),

@@ -1,4 +1,5 @@
 import { Prisma } from "@acropora/database";
+import type { PosRedemptionRules } from "@acropora/types";
 
 import { samePoints } from "../imports/unas/unas-points-amount.js";
 import { loyaltyCardOn } from "../loyalty-card/loyalty-card.switch.js";
@@ -12,6 +13,12 @@ import { posAccrualPoints } from "./pos-loyalty.rules.js";
  *                                is KI: ott a kassza olvas (egyenleg) és a sor próbafuttatás (`DRY_RUN`), írás nélkül
  *   POS_LOYALTY_UNAS_APPROVAL    mire hivatkozva ír (a döntés), mint a `unas.sh` post_write `--approval`-ja; üresen nem ír
  *   POS_LOYALTY_UNAS_PERCENT     egész százalék, alapból 3 (a UNAS mai beállítása: docs/husegpont-mai-szabalyok-unas.md)
+ *   POS_LOYALTY_UNAS_REDEEM=on   a kasszán a UNAS-egyenlegből lehet pontot beváltani (alapból KI; e295215d). Csak az írással és a
+ *                                jóváhagyással együtt: beváltás levonás nélkül nincs, próbafuttatása sincs. Élesben Balázs szavára
+ *                                (a beváltott pont számlasora könyvelői kapu, emlék 2945)
+ *   POS_LOYALTY_UNAS_REDEEM_MIN_ORDER_HUF, _MIN_POINTS, _MAX_PERCENT   a beváltás szabálya, alapból a UNAS webshop mai beállítása
+ *                                (30 000 Ft, 100 pont, 100 %; exchange/husegpont-2026-11-24/unas-pontgyujtes.png); a boltra MÉG NEM
+ *                                jóváhagyott alapértékek, a bekapcsoláskor Balázs dönt róluk (acrobot 66058)
  */
 export interface PosLoyaltyUnasConfig {
   enabled: boolean;
@@ -21,7 +28,32 @@ export interface PosLoyaltyUnasConfig {
   write: boolean;
   approval: string | null;
   percent: number;
+  /** A bolti beváltás kapcsolója be van-e (az írástól függetlenül): az elutasítás oka ebből mondja meg, mi hiányzik. */
+  redeemRequested: boolean;
+  /** Beválthat-e: a kapcsoló be, ÉS a UNAS-ba írhat (a beváltás maga is írás). */
+  redeem: boolean;
+  /** A beváltás szabálya (1 pont = 1 Ft, a UNAS-ban a pont forint). */
+  redemption: PosRedemptionRules;
 }
+
+/** A UNAS webshop mai beváltási beállítása (2026-11-24), a boltra még nem jóváhagyott alapérték. */
+export const POS_LOYALTY_UNAS_REDEEM_DEFAULTS = {
+  minOrderHuf: 30_000,
+  minPoints: 100,
+  maxPercent: 100,
+} as const;
+
+/** Egy nemnegatív egész a környezetből, `max` fölött vagy rossz alakban az alapérték. */
+const envInt = (
+  raw: string | undefined,
+  fallback: number,
+  max: number,
+): number => {
+  const parsed = raw?.trim() ? Number(raw.trim()) : NaN;
+  return Number.isInteger(parsed) && parsed >= 0 && parsed <= max
+    ? parsed
+    : fallback;
+};
 
 export const POS_LOYALTY_UNAS_DEFAULT_PERCENT = 3;
 
@@ -37,12 +69,38 @@ export function posLoyaltyUnasConfig(
       : POS_LOYALTY_UNAS_DEFAULT_PERCENT;
   const enabled = loyaltyCardOn(env) && env.POS_LOYALTY_UNAS?.trim() === "on";
   const writeRequested = enabled && env.POS_LOYALTY_UNAS_WRITE?.trim() === "on";
+  const write = writeRequested && approval !== null;
+  const redeemRequested =
+    enabled && env.POS_LOYALTY_UNAS_REDEEM?.trim() === "on";
   return {
     enabled,
     writeRequested,
-    write: writeRequested && approval !== null,
+    write,
     approval,
     percent,
+    redeemRequested,
+    redeem: redeemRequested && write,
+    redemption: {
+      pointValueHuf: 1,
+      minOrderHuf: envInt(
+        env.POS_LOYALTY_UNAS_REDEEM_MIN_ORDER_HUF,
+        POS_LOYALTY_UNAS_REDEEM_DEFAULTS.minOrderHuf,
+        100_000_000,
+      ),
+      minPoints: Math.max(
+        1,
+        envInt(
+          env.POS_LOYALTY_UNAS_REDEEM_MIN_POINTS,
+          POS_LOYALTY_UNAS_REDEEM_DEFAULTS.minPoints,
+          100_000_000,
+        ),
+      ),
+      maxPercent: envInt(
+        env.POS_LOYALTY_UNAS_REDEEM_MAX_PERCENT,
+        POS_LOYALTY_UNAS_REDEEM_DEFAULTS.maxPercent,
+        100,
+      ),
+    },
   };
 }
 

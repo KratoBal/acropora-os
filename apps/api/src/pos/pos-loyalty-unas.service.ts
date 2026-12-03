@@ -82,7 +82,7 @@ export function resolveUnasAccount(
  *
  * Az eladás SOHA nem áll meg a ponton: minden hiba egy sor állapota. A webshop egy pontmozgása az 1. és a 3. lépés között (egy
  * rendelés lezárása) elveszhet: a UNAS írásának nincs feltétele, ezt az ablak rövidsége szűkíti, és az újraolvasás jelzi (acrobot
- * elfogadta, 65209). A bolti BEVÁLTÁS ezen az úton nincs (könyvelői kapu, emlék 2945).
+ * elfogadta, 65209). A bolti BEVÁLTÁS a `pos-loyalty-unas-redemption.service.ts`, saját kapcsolóval (könyvelői kapu, emlék 2945).
  */
 @Injectable()
 export class PosLoyaltyUnasService {
@@ -149,6 +149,8 @@ export class PosLoyaltyUnasService {
       }>;
       /** The whole receipt's discount (`PosSaleDetail.discountPercent`): it lowers every line, as it lowers the total. */
       orderDiscountPercent?: Prisma.Decimal.Value | null;
+      /** The share paid in money (0..1, e295215d): the part paid with points earns none; absent, all of it was money. */
+      paidShare?: Prisma.Decimal.Value;
     },
     now: Date = new Date(),
   ): Promise<PosLoyaltyUnasView | undefined> {
@@ -166,11 +168,13 @@ export class PosLoyaltyUnasService {
     // THE RECEIPT'S DISCOUNT (barracuda, the 2nd PR): a line's gross carries only its own discount; the receipt's discount lowers the
     // total (`pos-sale.service.ts`, `orderDiscountFactor`), so the basis takes the same factor, or a 10 percent receipt would earn
     // points on money not paid
-    const basisGross = lineBasis.times(
-      new Prisma.Decimal(1).minus(
-        new Prisma.Decimal(sale.orderDiscountPercent ?? 0).dividedBy(100),
-      ),
-    );
+    const basisGross = lineBasis
+      .times(
+        new Prisma.Decimal(1).minus(
+          new Prisma.Decimal(sale.orderDiscountPercent ?? 0).dividedBy(100),
+        ),
+      )
+      .times(new Prisma.Decimal(sale.paidShare ?? 1));
     return this.accrueForSale({
       id: sale.id,
       orderNumber: sale.orderNumber,

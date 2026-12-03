@@ -294,5 +294,80 @@ describe(
         "a friss sor nem esedékes",
       );
     });
+
+    it("a UNAS-beváltás sora (e295215d): a tervvel jön létre, Medusa-vevő nélkül, egy kulcs egy sor; a lezáratlan sorok ledger szerint válnak szét", async () => {
+      const plan = {
+        redeemKey: KEY(7),
+        customerId,
+        unasCustomerId: "4170",
+        points: 300,
+        valueHuf: 300,
+        balanceBefore: 902.7,
+        balanceAfter: 602.7,
+        approval: "Balázs, teszt",
+      };
+      const first = await loyalty.claimUnasRedemption(plan);
+      const again = await loyalty.claimUnasRedemption({ ...plan, points: 1 });
+      assert.equal(first.created, true);
+      assert.equal(again.created, false);
+      assert.equal(again.row.id, first.row.id);
+      const row = first.row;
+      assert.deepEqual(
+        [
+          row.ledger,
+          row.state,
+          row.medusaCustomerId,
+          row.unasCustomerId,
+          row.points,
+          row.pointValueHuf,
+          row.balanceRead,
+          row.approval,
+        ],
+        ["UNAS", "DEBITED", null, "4170", 300, 1, null, "Balázs, teszt"],
+      );
+      assert.deepEqual(
+        [row.balanceBefore?.toString(), row.balanceAfter?.toString()],
+        ["902.7", "602.7"],
+      );
+      // a Medusa-sor alapértéke továbbra is MEDUSA
+      const { row: medusa } = await claim(8);
+      assert.equal(medusa.ledger, "MEDUSA");
+
+      const old = new Date(Date.now() - 60 * 60_000);
+      for (const id of [row.id, medusa.id])
+        await prisma.posLoyaltyRedemption.update({
+          where: { id },
+          data: { updatedAt: old },
+        });
+      const due = (ledger: "MEDUSA" | "UNAS") =>
+        loyalty
+          .unfinishedRedemptions(
+            new Date(Date.now() - 15 * 60_000),
+            100,
+            ledger,
+          )
+          .then((rows) =>
+            rows
+              .filter((r) => r.redeemKey.startsWith(PREFIX))
+              .map((r) => r.redeemKey),
+          );
+      assert.deepEqual(await due("UNAS"), [KEY(7)]);
+      assert.equal(
+        (await due("MEDUSA")).includes(KEY(7)),
+        false,
+        "a Medusa-kör nem kapja a UNAS-sort",
+      );
+      assert.equal((await due("MEDUSA")).includes(KEY(8)), true);
+      // a DIVERGED állapot tárolható
+      await loyalty.updateRedemption(row.id, {
+        state: "DIVERGED",
+        reason: "READBACK_MISMATCH",
+      });
+      assert.equal(
+        (await due("UNAS")).length,
+        0,
+        "a DIVERGED sor nem esedékes: emberi döntésre vár",
+      );
+    });
   },
 );

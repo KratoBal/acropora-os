@@ -203,6 +203,14 @@ describe("the switches and the rule", () => {
       write: true,
       approval: ON.POS_LOYALTY_UNAS_APPROVAL,
       percent: 3,
+      redeemRequested: false,
+      redeem: false,
+      redemption: {
+        pointValueHuf: 1,
+        minOrderHuf: 30_000,
+        minPoints: 100,
+        maxPercent: 100,
+      },
     });
     const noApproval = posLoyaltyUnasConfig({
       ...ON,
@@ -214,6 +222,64 @@ describe("the switches and the rule", () => {
       posLoyaltyUnasConfig({ ...ON, POS_LOYALTY_UNAS_WRITE: "off" }).write,
       false,
     );
+  });
+
+  it("redeems only with its own exact word AND the write with its approval; the rule's defaults are the UNAS webshop's (e295215d)", () => {
+    assert.equal(
+      posLoyaltyUnasConfig({ ...ON, POS_LOYALTY_UNAS_REDEEM: "on" }).redeem,
+      true,
+    );
+    assert.equal(
+      posLoyaltyUnasConfig({ ...ON, POS_LOYALTY_UNAS_REDEEM: "true" }).redeem,
+      false,
+    );
+    const noWrite = posLoyaltyUnasConfig({
+      ...ON,
+      POS_LOYALTY_UNAS_REDEEM: "on",
+      POS_LOYALTY_UNAS_WRITE: "off",
+    });
+    assert.deepEqual([noWrite.redeemRequested, noWrite.redeem], [true, false]);
+    const noApproval = posLoyaltyUnasConfig({
+      ...ON,
+      POS_LOYALTY_UNAS_REDEEM: "on",
+      POS_LOYALTY_UNAS_APPROVAL: "",
+    });
+    assert.deepEqual(
+      [noApproval.redeemRequested, noApproval.redeem],
+      [true, false],
+    );
+    assert.equal(
+      posLoyaltyUnasConfig({
+        POS_LOYALTY_UNAS_REDEEM: "on",
+        POS_LOYALTY_UNAS_WRITE: "on",
+        POS_LOYALTY_UNAS_APPROVAL: "x",
+      }).redeem,
+      false,
+    );
+    const set = posLoyaltyUnasConfig({
+      ...ON,
+      POS_LOYALTY_UNAS_REDEEM_MIN_ORDER_HUF: "10000",
+      POS_LOYALTY_UNAS_REDEEM_MIN_POINTS: "50",
+      POS_LOYALTY_UNAS_REDEEM_MAX_PERCENT: "40",
+    });
+    assert.deepEqual(set.redemption, {
+      pointValueHuf: 1,
+      minOrderHuf: 10_000,
+      minPoints: 50,
+      maxPercent: 40,
+    });
+    const bad = posLoyaltyUnasConfig({
+      ...ON,
+      POS_LOYALTY_UNAS_REDEEM_MIN_ORDER_HUF: "-1",
+      POS_LOYALTY_UNAS_REDEEM_MIN_POINTS: "0",
+      POS_LOYALTY_UNAS_REDEEM_MAX_PERCENT: "150",
+    });
+    assert.deepEqual(bad.redemption, {
+      pointValueHuf: 1,
+      minOrderHuf: 30_000,
+      minPoints: 1,
+      maxPercent: 100,
+    });
   });
 
   it("takes a whole percent from 1 to 100, else 3", () => {
@@ -678,6 +744,21 @@ describe("PosLoyaltyUnasService.accrueForSaleLines", () => {
     });
     assert.equal([...rows.values()][0]!.basisGross.toString(), "90000");
     assert.equal(result?.points, 2700);
+  });
+
+  it("the part paid with points earns none: the basis takes the paid share (e295215d)", async () => {
+    const { repo, rows } = memoryRows();
+    const fake = fakeUnas({ "vevo@example.test": ACCOUNT(0) });
+    const service = new PosLoyaltyUnasService(repo, fake.unas, ON);
+    const result = await service.accrueForSaleLines({
+      id: "sale-11",
+      orderNumber: "POS-11",
+      customerId: "os-1",
+      paidShare: "0.75",
+      lines: [{ variantId: null, lineGross: "40000" }],
+    });
+    assert.equal([...rows.values()][0]!.basisGross.toString(), "30000");
+    assert.equal(result?.points, 900);
   });
 
   it("is off without the switch", async () => {

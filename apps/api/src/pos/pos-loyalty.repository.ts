@@ -117,6 +117,39 @@ export class PosLoyaltyRepository {
     }
   }
 
+  /**
+   * A UNAS-beváltás kulcsa (e295215d): a sor DEBITED-ként jön létre a levonás TERVÉVEL (az egyenleg előtte és utána), MIELŐTT a UNAS-ba
+   * írunk, hogy egy megszakadt hívás után is tudjuk, mit kell visszaolvasni. A levonást a `balanceRead` igazolja.
+   */
+  async claimUnasRedemption(input: {
+    redeemKey: string;
+    customerId: string;
+    unasCustomerId: string;
+    points: number;
+    valueHuf: number;
+    balanceBefore: number;
+    balanceAfter: number;
+    approval: string;
+  }): Promise<{ row: PosLoyaltyRedemption; created: boolean }> {
+    try {
+      const row = await prisma.posLoyaltyRedemption.create({
+        data: { ...input, ledger: "UNAS", pointValueHuf: 1, state: "DEBITED" },
+      });
+      return { row, created: true };
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === "P2002"
+      ) {
+        const row = await prisma.posLoyaltyRedemption.findUnique({
+          where: { redeemKey: input.redeemKey },
+        });
+        if (row) return { row, created: false };
+      }
+      throw error;
+    }
+  }
+
   findRedemption(id: string): Promise<PosLoyaltyRedemption | null> {
     return prisma.posLoyaltyRedemption.findUnique({ where: { id } });
   }
@@ -144,9 +177,11 @@ export class PosLoyaltyRepository {
   unfinishedRedemptions(
     before: Date,
     limit: number,
+    ledger: "MEDUSA" | "UNAS" = "MEDUSA",
   ): Promise<PosLoyaltyRedemption[]> {
     return prisma.posLoyaltyRedemption.findMany({
       where: {
+        ledger,
         state: { in: ["DEBITED", "UNDO_PENDING"] },
         salesOrderId: null,
         updatedAt: { lte: before },

@@ -14044,6 +14044,16 @@ enum PosLoyaltyRedemptionState {
   UNDONE
   /// A visszaírás még nem ment át (a webshop nem érhető el); az ütemező újrapróbálja.
   UNDO_PENDING
+  /// UNAS-beváltás (e295215d): a UNAS-egyenleg nem az, amit a levonás vagy a visszaírás után várunk (más is mozgatta); emberi döntésre vár,
+  /// magától nem próbálja újra.
+  DIVERGED
+}
+
+/// Melyik főkönyvből von le a bolti beváltás (e295215d): a webshop Medusa-főkönyvéből (a 4. szelet), vagy a KÖZÖS UNAS-egyenlegből
+/// (Balázs 2026-12-02 21:59 UTC: a bolti és a webshopos pont egy egyenleg, a UNAS-é).
+enum PosLoyaltyLedger {
+  MEDUSA
+  UNAS
 }
 
 /// A BOLTI BEVÁLTÁS (e295215d, 4. szelet): a vevő a kasszán pontot vált be az eladásra. A pont ELŐBB vonódik le a webshop főkönyvében
@@ -14055,7 +14065,9 @@ model PosLoyaltyRedemption {
   /// A pénztár egy fizetési kísérletének azonosítója (a kliens adja): egy kulcs, egy beváltás.
   redeemKey        String                    @unique
   customerId       String
-  medusaCustomerId String
+  /// A Medusa-főkönyv vevője; a UNAS-beváltásnál üres.
+  medusaCustomerId String?
+  ledger           PosLoyaltyLedger          @default(MEDUSA)
   points           Int
   /// A forint érték és a ponttérték (Ft/pont), ahogy a beváltáskor volt.
   valueHuf         Decimal                   @db.Decimal(19, 4)
@@ -14066,6 +14078,14 @@ model PosLoyaltyRedemption {
   undoEntryId      String?
   attempts         Int                       @default(0)
   lastError        String?
+  /// UNAS-beváltás: a UNAS-vevő, az egyenleg a levonás előtt és után (a UNAS abszolút értéket ír, az újrapróbálás ebből dönt), a
+  /// levonás utáni visszaolvasás (üres: a levonás még nem igazolt), a jóváhagyás, amire hivatkozva írt, és egy DIVERGED oka.
+  unasCustomerId   String?
+  balanceBefore    Decimal?                  @db.Decimal(12, 2)
+  balanceAfter     Decimal?                  @db.Decimal(12, 2)
+  balanceRead      Decimal?                  @db.Decimal(12, 2)
+  approval         String?
+  reason           String?
   createdAt        DateTime                  @default(now())
   updatedAt        DateTime                  @updatedAt
 

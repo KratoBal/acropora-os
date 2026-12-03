@@ -28,6 +28,7 @@ import {
   type PosLoyaltyUnasView,
 } from "./pos-loyalty-unas.service.js";
 import { budapestDay, daysBetween } from "./pos-payment-summary.js";
+import { PosLoyaltyUnasRedemptionService } from "./pos-loyalty-unas-redemption.service.js";
 import type { PosSaleListQueryDto } from "./dto/pos-sale-list-query.dto.js";
 import {
   PosLoyaltyRedemptionService,
@@ -73,6 +74,13 @@ export class PosSaleService {
       PosLoyaltyUnasService,
       "config" | "accrueForSaleLines"
     >,
+    // the store redemption from the shared UNAS balance (e295215d); by token, as the UNAS accrual above
+    @Optional()
+    @Inject(PosLoyaltyUnasRedemptionService)
+    private readonly unasRedemption?: Pick<
+      PosLoyaltyUnasRedemptionService,
+      "reserve" | "release"
+    >,
   ) {}
 
   /** The UNAS row as the till reads it: DONE is ACCRUED; SKIPPED, DIVERGED and DRY_RUN carry their reason. */
@@ -87,6 +95,17 @@ export class PosSaleService {
           ? null
           : (row.reason as NonNullable<PosSaleResult["loyalty"]>["reason"]),
     };
+  }
+
+  /** The share of the sale paid in money, not in points: 1 without a redemption, 0 when points paid it all. */
+  static paidShare(
+    totalGross: Prisma.Decimal.Value,
+    redeemedHuf: number,
+  ): Prisma.Decimal {
+    const total = new Prisma.Decimal(totalGross);
+    if (redeemedHuf <= 0 || total.lte(0)) return new Prisma.Decimal(1);
+    const paid = total.minus(redeemedHuf);
+    return paid.lte(0) ? new Prisma.Decimal(0) : paid.dividedBy(total);
   }
 
   /** A vevőhöz rögzített eladás pontja; egy váratlan hiba naplóba megy, az eladás attól kész. */
@@ -110,6 +129,11 @@ export class PosSaleService {
                 lineGross: line.lineGross,
               })),
               orderDiscountPercent: detail.discountPercent,
+              // the part paid with points earns none (as on the Medusa path below): the basis shrinks by the paid share
+              paidShare: PosSaleService.paidShare(
+                detail.totalGross,
+                redeemedHuf,
+              ),
             })
             .then((row) => (row ? PosSaleService.unasLoyalty(row) : undefined))
         : this.loyalty!.accrueForSale({
@@ -150,22 +174,29 @@ export class PosSaleService {
   private async reserveRedemption(
     input: CreatePosSaleInput,
     totalGross: Prisma.Decimal,
-  ): Promise<PosRedemptionReservation | null> {
+  ): Promise<(PosRedemptionReservation & { release(): Promise<void> }) | null> {
     if (!input.loyaltyRedeem) return null;
     if (!input.customerId)
       throw new BadRequestException("Pontbeváltáshoz vevő kell.");
-    if (!this.redemption)
-      throw new BadRequestException("A bolti pontbeváltás nem érhető el.");
-    if (this.unas?.config.enabled)
-      throw new BadRequestException(
-        "A bolti pontbeváltás a UNAS-egyenlegnél nem érhető el: a beváltás számlasora könyvelői jóváhagyásra vár.",
-      );
-    return this.redemption.reserve({
+    const request = {
       customerId: input.customerId,
       key: input.loyaltyRedeem.key,
       points: input.loyaltyRedeem.points,
       payableGross: totalGross.toNumber(),
-    });
+    };
+    // THE SHARED BALANCE IS THE UNAS'S (c6607f50): where the store points go there, the redemption takes from there too (e295215d)
+    if (this.unas?.config.enabled) {
+      const unas = this.unasRedemption;
+      if (!unas)
+        throw new BadRequestException("A bolti pontbeváltás nem érhető el.");
+      const reserved = await unas.reserve(request);
+      return { ...reserved, release: () => unas.release(reserved.id) };
+    }
+    const medusa = this.redemption;
+    if (!medusa)
+      throw new BadRequestException("A bolti pontbeváltás nem érhető el.");
+    const reserved = await medusa.reserve(request);
+    return { ...reserved, release: () => medusa.release(reserved.id) };
   }
 
   list(query: PosSaleListQueryDto): Promise<PosSaleListResponse> {
@@ -461,8 +492,7 @@ export class PosSaleService {
           }),
       );
     } catch (error) {
-      if (reservation && this.redemption)
-        await this.redemption.release(reservation.id);
+      if (reservation) await reservation.release();
       throw error;
     }
     const { detail, stockWarnings } = saved;
