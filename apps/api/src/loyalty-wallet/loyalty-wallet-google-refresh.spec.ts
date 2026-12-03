@@ -406,3 +406,125 @@ describe("after a restart, and by hand (barracuda, #3188; acrobot 65827)", () =>
     assert.equal((await off.refreshGoogleClass()).status, "skipped");
   });
 });
+
+describe("LoyaltyWalletLinks keeps each refresh's outcome for the health view (task t-20261203-wallet-egeszseg)", () => {
+  const keep = () => {
+    const rows: Array<Record<string, unknown>> = [];
+    return {
+      rows,
+      repo: {
+        record: async (row: Record<string, unknown>) => void rows.push(row),
+      } as never,
+    };
+  };
+  const links = (
+    net: ReturnType<typeof fakeNetwork>,
+    runs: unknown,
+    config = configWith(),
+  ) =>
+    new LoyaltyWalletLinks(
+      repository,
+      config,
+      undefined,
+      undefined,
+      undefined,
+      net.fetchImpl,
+      runs as never,
+    );
+
+  it("`updated` and `not_found` are kept by name, with no code", async () => {
+    const ok = keep();
+    assert.equal(
+      (await links(fakeNetwork(200), ok.repo).refreshGoogleClass(NOW)).status,
+      "updated",
+    );
+    const missing = keep();
+    assert.equal(
+      (await links(fakeNetwork(404), missing.repo).refreshGoogleClass(NOW))
+        .status,
+      "not_found",
+    );
+    assert.deepEqual(ok.rows, [
+      { kind: "GOOGLE_CLASS", outcome: "updated", code: null },
+    ]);
+    assert.deepEqual(missing.rows, [
+      { kind: "GOOGLE_CLASS", outcome: "not_found", code: null },
+    ]);
+  });
+
+  it("a rejection is kept with its HTTP status as the code, never Google's text", async () => {
+    const kept = keep();
+    assert.equal(
+      (await links(fakeNetwork(403), kept.repo).refreshGoogleClass(NOW)).status,
+      "rejected",
+    );
+    assert.deepEqual(kept.rows, [
+      { kind: "GOOGLE_CLASS", outcome: "rejected", code: "HTTP_403" },
+    ]);
+  });
+
+  it("a failure is kept by name with its fixed reason as the code, and the thrown text is not kept (the token request works, the PUT throws)", async () => {
+    const kept = keep();
+    const net = fakeNetwork();
+    const throwsOnPut: WalletFetch = async (url, init) => {
+      if (url.startsWith("https://oauth2.googleapis.com/token"))
+        return net.fetchImpl(url, init);
+      throw new Error("network down secret-detail");
+    };
+    const outcome = await links(
+      { ...net, fetchImpl: throwsOnPut },
+      kept.repo,
+    ).refreshGoogleClass(NOW);
+    assert.equal(outcome.status, "failed");
+    assert.equal(kept.rows[0]!.outcome, "failed");
+    assert.equal(typeof kept.rows[0]!.code, "string");
+    assert.ok(
+      !String(kept.rows[0]!.code).includes("secret-detail"),
+      "the thrown text is not kept",
+    );
+  });
+
+  it("a refresh that is skipped (no switch, no Google) is not a run and is not kept", async () => {
+    const kept = keep();
+    assert.equal(
+      (
+        await links(
+          fakeNetwork(),
+          kept.repo,
+          configWith({ google: null }),
+        ).refreshGoogleClass(NOW)
+      ).status,
+      "skipped",
+    );
+    assert.deepEqual(kept.rows, []);
+  });
+
+  it("a recorder that fails does not change the refresh's answer", async () => {
+    const broken = {
+      record: async () => {
+        throw new Error("db down");
+      },
+    };
+    assert.equal(
+      (await links(fakeNetwork(200), broken).refreshGoogleClass(NOW)).status,
+      "updated",
+    );
+  });
+
+  it("googleReady and walletEnabled follow the switch, the base and Google", () => {
+    assert.equal(links(fakeNetwork(), null).googleReady(), true);
+    assert.equal(
+      links(fakeNetwork(), null, configWith({ google: null })).googleReady(),
+      false,
+    );
+    assert.equal(
+      links(
+        fakeNetwork(),
+        null,
+        configWith({ enabled: false }),
+      ).walletEnabled(),
+      false,
+    );
+    assert.equal(links(fakeNetwork(), null).walletEnabled(), true);
+  });
+});

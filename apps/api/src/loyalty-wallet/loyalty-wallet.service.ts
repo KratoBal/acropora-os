@@ -21,6 +21,7 @@ import {
   type PassWebService,
 } from "./apple-pass.js";
 import { applePassAuthToken } from "./apple-pass-auth.js";
+import { WalletRunsRepository } from "./wallet-runs.js";
 import {
   GoogleAccessTokens,
   updateLoyaltyClass,
@@ -84,6 +85,10 @@ export class LoyaltyWalletLinks implements OnApplicationBootstrap {
     @Optional()
     @Inject(LOYALTY_WALLET_FETCH)
     private readonly fetchImpl: WalletFetch = (url, init) => fetch(url, init),
+    // the outcome of each refresh, for the fleet's health view (task t-20261203-wallet-egeszseg); by token, like the other optional ones
+    @Optional()
+    @Inject(WalletRunsRepository)
+    private readonly runs: Pick<WalletRunsRepository, "record"> | null = null,
   ) {
     this.config = config ?? loadWalletConfig();
     if (this.config.enabled && this.config.problems.length > 0)
@@ -104,6 +109,44 @@ export class LoyaltyWalletLinks implements OnApplicationBootstrap {
   async refreshGoogleClass(
     now: Date = new Date(),
   ): Promise<GoogleRefreshOutcome> {
+    const outcome = await this.runGoogleRefresh(now);
+    // the outcome is kept for the health view; a `skipped` (not set up) is not a run, and a failure to keep it never touches the refresh
+    if (outcome.status !== "skipped") await this.keepRun(outcome);
+    return outcome;
+  }
+
+  /** The outcome's name and short code (a status or a fixed reason, never the provider's text), kept without ever throwing. */
+  private async keepRun(
+    outcome: Exclude<GoogleRefreshOutcome, { status: "skipped" }>,
+  ): Promise<void> {
+    if (!this.runs) return;
+    try {
+      await this.runs.record({
+        kind: "GOOGLE_CLASS",
+        outcome: outcome.status,
+        code:
+          outcome.status === "rejected"
+            ? `HTTP_${outcome.http}`
+            : outcome.status === "failed"
+              ? outcome.reason
+              : null,
+      });
+    } catch {
+      this.logger.warn("Google osztály-frissítés: a kimenet nem tárolódott");
+    }
+  }
+
+  /** The switch is on and the base is set (the health view's "walletEnabled"). */
+  walletEnabled(): boolean {
+    return this.ready;
+  }
+
+  /** Google ready: the switch, the base and Google fully configured (the health view's "configured"). */
+  googleReady(): boolean {
+    return this.ready && this.config.google !== null;
+  }
+
+  private async runGoogleRefresh(now: Date): Promise<GoogleRefreshOutcome> {
     const google = this.config.google;
     if (!this.ready || !google || !this.tokens)
       return { status: "skipped", reason: "a Google Wallet nincs beállítva" };

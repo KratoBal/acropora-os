@@ -151,6 +151,15 @@ export class LoyaltyCardRefreshService {
     };
   }
 
+  /**
+   * The counts alone, with no gate and no list: the fleet's health view (`GET /health/wallet`) reads them whether or not the Wallet is on,
+   * because "the Wallet is off" is itself the answer it must be able to show. Reads only.
+   */
+  async counts(from: Date | null, before: Date) {
+    const { preview } = await this.compute(from, before);
+    return preview;
+  }
+
   async preview(
     fromText: string | undefined,
     beforeText: string,

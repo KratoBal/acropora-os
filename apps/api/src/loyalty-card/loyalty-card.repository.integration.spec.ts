@@ -237,6 +237,52 @@ describe("LoyaltyCardRepository", { skip: gate.mode === "skip" }, () => {
       );
     });
 
+    it("counts the re-sent mails by state: sent, reserved and still held, reserved and expired", async () => {
+      const [a, b, c] = [
+        await customer("rs-a"),
+        await customer("rs-b"),
+        await customer("rs-c"),
+      ];
+      const stale = new Date(Date.now() - 30 * 60_000);
+      const base = await repository.refreshMailStates(stale);
+      await prisma.loyaltyCardRequest.create({
+        data: {
+          customerId: a.id,
+          email: "a@example.invalid",
+          kind: "WALLET_REFRESH",
+          sentAt: new Date(),
+        },
+      });
+      await prisma.loyaltyCardRequest.create({
+        data: {
+          customerId: b.id,
+          email: "b@example.invalid",
+          kind: "WALLET_REFRESH",
+        },
+      });
+      await prisma.loyaltyCardRequest.create({
+        data: {
+          customerId: c.id,
+          email: "c@example.invalid",
+          kind: "WALLET_REFRESH",
+          requestedAt: new Date(Date.now() - 60 * 60_000),
+        },
+      });
+      // a first request that is not sent is not a re-send, whatever its state
+      await prisma.loyaltyCardRequest.create({
+        data: { customerId: a.id, email: "a@example.invalid", kind: "REQUEST" },
+      });
+      const now = await repository.refreshMailStates(stale);
+      assert.deepEqual(
+        [
+          now.sent - base.sent,
+          now.pending - base.pending,
+          now.unconfirmed - base.unconfirmed,
+        ],
+        [1, 1, 1],
+      );
+    });
+
     it("the reservation is atomic: the first claim owns the customer, a second (also at the same time) does not, and the row carries its kind and who pressed", async () => {
       const row = await customer("claim");
       const colleague = await prisma.user.create({

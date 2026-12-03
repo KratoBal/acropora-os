@@ -9,6 +9,7 @@ import { LoyaltyWalletAdminController } from "./loyalty-wallet-admin.controller.
 import { LoyaltyWalletController } from "./loyalty-wallet.controller.js";
 import { LoyaltyWalletRepository } from "./loyalty-wallet.repository.js";
 import { LoyaltyWalletLinks } from "./loyalty-wallet.service.js";
+import { WalletRunsRepository } from "./wallet-runs.js";
 
 /** A hűségkártya Wallet-modulja; a szolgáltatást (`LoyaltyWalletLinks`) a levél modulja importálja. */
 @Module({
@@ -25,7 +26,8 @@ import { LoyaltyWalletLinks } from "./loyalty-wallet.service.js";
     AppleWebService,
     // the push after a card change (ec749b25, step 3): listens to the card's change notifier, nothing to call it
     AppleWalletPushes,
+    WalletRunsRepository,
   ],
-  exports: [LoyaltyWalletLinks],
+  exports: [LoyaltyWalletLinks, WalletRunsRepository],
 })
 export class LoyaltyWalletModule {}
