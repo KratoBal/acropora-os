@@ -1,3 +1,4 @@
+import { LoyaltyCardChanges } from "./loyalty-card-changes.js";
 import { createHash } from "node:crypto";
 
 import { Injectable, Logger } from "@nestjs/common";
@@ -85,7 +86,11 @@ export async function appleStripSizes(
 export class LoyaltyCardImagesService {
   private readonly logger = new Logger(LoyaltyCardImagesService.name);
 
-  constructor(private readonly store: LoyaltyCardImageStore) {}
+  constructor(
+    private readonly store: LoyaltyCardImageStore,
+    /** Whoever must know a card image changed (the Wallet refresh); none, nobody is told. */
+    private readonly changes?: LoyaltyCardChanges,
+  ) {}
 
   /** Every place, present or not, in the catalog's order. */
   async list(): Promise<LoyaltyCardImageInfo[]> {
@@ -108,6 +113,7 @@ export class LoyaltyCardImagesService {
   ): Promise<LoyaltyCardImageInfo> {
     const prepared = await prepareLoyaltyCardImage(slot, bytes);
     await this.store.put({ slot, ...prepared }, userId);
+    this.changes?.emit("images");
     return (await this.list()).find((info) => info.slot === slot)!;
   }
 
@@ -116,6 +122,7 @@ export class LoyaltyCardImagesService {
     userId: string | null,
   ): Promise<LoyaltyCardImageInfo> {
     await this.store.remove(slot, userId);
+    this.changes?.emit("images");
     return (await this.list()).find((info) => info.slot === slot)!;
   }
 
