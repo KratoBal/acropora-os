@@ -102,27 +102,29 @@ const DAY_MS = 24 * 60 * 60_000;
 @Injectable()
 export class PosLoyaltyUnasHealthRepository {
   async accruals(now: Date): Promise<LedgerFacts> {
-    const table = prisma.posLoyaltyUnasAccrual;
     const [states, skipped, pending, last, doneLast24h, diverged] =
       await Promise.all([
-        table.groupBy({ by: ["state"], _count: { _all: true } }),
-        table.groupBy({
+        prisma.posLoyaltyUnasAccrual.groupBy({
+          by: ["state"],
+          _count: { _all: true },
+        }),
+        prisma.posLoyaltyUnasAccrual.groupBy({
           by: ["reason"],
           where: { state: "SKIPPED" },
           _count: { _all: true },
         }),
-        table.findMany({
+        prisma.posLoyaltyUnasAccrual.findMany({
           where: { state: "PENDING" },
           select: { createdAt: true },
         }),
-        table.aggregate({ _max: { doneAt: true } }),
-        table.count({
+        prisma.posLoyaltyUnasAccrual.aggregate({ _max: { doneAt: true } }),
+        prisma.posLoyaltyUnasAccrual.count({
           where: {
             state: "DONE",
             doneAt: { gte: new Date(now.getTime() - DAY_MS) },
           },
         }),
-        table.findMany({
+        prisma.posLoyaltyUnasAccrual.findMany({
           where: { state: "DIVERGED" },
           orderBy: { updatedAt: "desc" },
           take: DIVERGED_LIMIT,
@@ -157,33 +159,35 @@ export class PosLoyaltyUnasHealthRepository {
 
   /** A pont-visszavonás UNAS-úton (a webshop-út nem ír a UNAS-ba, az nem tartozik ide). */
   async reversals(now: Date): Promise<LedgerFacts> {
-    const table = prisma.posLoyaltyReversal;
     const unas = { mode: "UNAS" as const };
     const [states, skipped, pending, last, doneLast24h, diverged] =
       await Promise.all([
-        table.groupBy({
+        prisma.posLoyaltyReversal.groupBy({
           by: ["state"],
           where: unas,
           _count: { _all: true },
         }),
-        table.groupBy({
+        prisma.posLoyaltyReversal.groupBy({
           by: ["reason"],
           where: { ...unas, state: "SKIPPED" },
           _count: { _all: true },
         }),
-        table.findMany({
+        prisma.posLoyaltyReversal.findMany({
           where: { ...unas, state: "PENDING" },
           select: { createdAt: true },
         }),
-        table.aggregate({ where: unas, _max: { doneAt: true } }),
-        table.count({
+        prisma.posLoyaltyReversal.aggregate({
+          where: unas,
+          _max: { doneAt: true },
+        }),
+        prisma.posLoyaltyReversal.count({
           where: {
             ...unas,
             state: "DONE",
             doneAt: { gte: new Date(now.getTime() - DAY_MS) },
           },
         }),
-        table.findMany({
+        prisma.posLoyaltyReversal.findMany({
           where: { ...unas, state: "DIVERGED" },
           orderBy: { updatedAt: "desc" },
           take: DIVERGED_LIMIT,
