@@ -30,7 +30,9 @@ export type DiagnoseRow = Pick<
   | "paidAmount"
   | "sourceDocumentId"
   | "kindCode"
->;
+> &
+  // a készpénzes számla nem hiányzó banki pár (kártya c25b21bf)
+  Partial<Pick<IncomingBillingDocument, "paymentMethod">>;
 
 export type DiagnoseDebit = Pick<
   MissingInvoiceItem,

@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { Prisma, type IncomingBillingDocument } from "@acropora/database";
-import type { IncomingDocumentListItem } from "@acropora/types";
+import {
+  incomingBankMatchLabel,
+  type IncomingDocumentListItem,
+} from "@acropora/types";
 
 import {
   candidateDocument,
@@ -538,6 +541,47 @@ describe("a zero-total invoice is not to be paired", () => {
         .state,
       "PAIRED",
     );
+  });
+});
+
+/*
+  A KÉSZPÉNZES SZÁMLA (Balázs 2026-12-03, kártya c25b21bf; a KROKIGLAS 2026-11-26-i papír számlája). MI PIROSÍT: ha a készpénzes
+  számla banki párt vár (UNPAIRED, „Nincs banki pár”); ha az utánvét vagy az üres mód is készpénzesnek számít; ha egy mégis megtalált
+  banki pár elveszne; ha a lista felirata nem a rövid „Készpénzes”.
+*/
+describe("a cash invoice is not to be paired", () => {
+  it("készpénz: NOT_TO_PAIR / CASH, labelled Készpénzes; a bank pair still wins", () => {
+    for (const paymentMethod of ["Készpénz", "készpénz", "KESZPENZ", "Cash"]) {
+      const match = bankMatchOf(row({ paymentMethod }), new Map());
+      assert.deepEqual(
+        match,
+        { state: "NOT_TO_PAIR", reason: "CASH", debits: [] },
+        paymentMethod,
+      );
+      assert.equal(incomingBankMatchLabel(match), "Készpénzes");
+    }
+    assert.equal(
+      bankMatchOf(
+        row({ paymentMethod: "Készpénz" }),
+        new Map([["doc-1", pairing({ debits: [debit] })]]),
+      ).state,
+      "PAIRED",
+    );
+  });
+
+  it("utánvét, átutalás, kártya and an empty method stay to be paired", () => {
+    for (const paymentMethod of [
+      "Utánvét",
+      "cash on delivery",
+      "Átutalás",
+      "Bankkártya",
+      "",
+      null,
+    ]) {
+      const match = bankMatchOf(row({ paymentMethod }), new Map());
+      assert.equal(match.state, "UNPAIRED", String(paymentMethod));
+      assert.equal(incomingBankMatchLabel(match), "Nincs banki pár");
+    }
   });
 });
 

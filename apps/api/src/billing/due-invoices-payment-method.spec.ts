@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 
 import {
   formatPaymentMethodReport,
+  isCashPaymentMethod,
   paymentMethodFromLines,
   readPaymentMethods,
   type PaymentMethodTarget,
@@ -120,5 +121,23 @@ describe("readPaymentMethods", () => {
       report,
       /^Osszesen: KARTYA 2, ELTERO 1, NINCS_MEZO 1, NINCS_SZOVEG 1, OLVASHATATLAN 2, NINCS_PDF 1$/mu,
     );
+  });
+});
+
+describe("isCashPaymentMethod (the incoming invoice's fizmod, card c25b21bf)", () => {
+  it("készpénz in any case or accent is cash; utánvét, cash on delivery, transfer, card and empty are not", () => {
+    for (const value of ["Készpénz", "készpénz", "KESZPENZ", "Cash", " Bar "])
+      assert.equal(isCashPaymentMethod(value), true, value);
+    for (const value of [
+      "Utánvét",
+      "cash on delivery",
+      "Átutalás",
+      "Bankkártya",
+      "Fizetve",
+      "",
+      null,
+      undefined,
+    ])
+      assert.equal(isCashPaymentMethod(value), false, String(value));
   });
 });

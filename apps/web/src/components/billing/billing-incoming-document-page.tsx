@@ -15,7 +15,7 @@ import {
 import {
   currencyLabel,
   hasPermission,
-  INCOMING_BANK_MATCH_LABELS,
+  incomingBankMatchLabel,
   INCOMING_NOT_TO_PAIR_REASON_LABELS,
   INCOMING_PAYMENT_STATE_LABELS,
   INVOICE_FORMAT_LABELS,
@@ -309,7 +309,7 @@ export function BillingIncomingDocumentPage({
             <span
               className={`rounded-full px-2.5 py-1 text-xs font-semibold ${bankPillTone(bank.state)}`}
             >
-              {INCOMING_BANK_MATCH_LABELS[bank.state]}
+              {incomingBankMatchLabel(bank)}
             </span>
             {detail.cancelled ? (
               <span className="rounded-full bg-pilot-red-50 px-2.5 py-1 text-xs font-semibold text-pilot-red-700">
@@ -748,7 +748,7 @@ export function BillingIncomingDocumentPage({
           >
             <div className="space-y-2 text-sm">
               <p className="font-semibold text-pilot-grey-900">
-                {INCOMING_BANK_MATCH_LABELS[bank.state]}
+                {incomingBankMatchLabel(bank)}
               </p>
               {bank.reason ? (
                 <p className="text-pilot-grey-600">
