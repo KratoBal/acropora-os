@@ -21,6 +21,7 @@ import {
   type PosLoyaltyShop,
 } from "./pos-loyalty.ports.js";
 import type { PosLoyaltyRepository } from "./pos-loyalty.repository.js";
+import { huLayoutScanCandidate } from "./pos-loyalty.rules.js";
 import { PosLoyaltyScheduler } from "./pos-loyalty.scheduler.js";
 import type { PosLoyaltyRedemptionService } from "./pos-loyalty-redemption.service.js";
 
@@ -327,6 +328,55 @@ describe("PosLoyaltyService.accrueForSale (e295215d, 3rd slice)", () => {
       points: 0,
       reason: "GAVE_UP",
     });
+  });
+});
+
+describe("the till's customer field with a US-layout scanner on a Hungarian Mac (acrobot 65688)", () => {
+  /*
+    WHAT TURNS RED: the scanner's 0 (typed as ö) or dash (typed as ü) not turned back, the upper-case or the decomposed form
+    (o + combining diaeresis) missed, a number typed right looked up a second time, a text without ö or ü changed, or the
+    changed number tried BEFORE the typed one.
+  */
+  it("turns ö back into 0 and ü into a dash, only when one is there", () => {
+    assert.equal(
+      huLayoutScanCandidate("VEVOü2ö2612ö3ü1ö153öüöA3F"),
+      "VEVO-20261203-101530-0A3F",
+    );
+    assert.equal(huLayoutScanCandidate("VEVOÜ2Ö26"), "VEVO-2026");
+    assert.equal(huLayoutScanCandidate("VEVOu\u0308 2o\u0308"), "VEVO- 20");
+    assert.equal(huLayoutScanCandidate("VEVO-20261203-101530-0A3F"), null);
+    assert.equal(huLayoutScanCandidate("Kovács"), null);
+  });
+
+  it("finds the customer from what the scanner typed, after the typed number found none, and asks once when it is right", async () => {
+    const { service, customers, repo } = build({});
+    customers.set("os-cus-9", {
+      id: "os-cus-9",
+      customerNumber: "VEVO-20261203-101530-0A3F",
+      displayName: "Teszt Vevő",
+      email: "teszt@example.com",
+    });
+    const asked: string[] = [];
+    const find = repo.customerByNumber.bind(repo);
+    repo.customerByNumber = async (number: string) => {
+      asked.push(number);
+      return find(number);
+    };
+    const scanned = await service.lookup(" VEVOü2ö2612ö3ü1ö153öüöA3F ");
+    assert.equal(scanned?.customerNumber, "VEVO-20261203-101530-0A3F");
+    assert.deepEqual(asked, [
+      "VEVOü2ö2612ö3ü1ö153öüöA3F",
+      "VEVO-20261203-101530-0A3F",
+    ]);
+    asked.length = 0;
+    assert.equal(
+      (await service.lookup("VEVO-20261203-101530-0A3F"))?.id,
+      "os-cus-9",
+    );
+    assert.deepEqual(asked, ["VEVO-20261203-101530-0A3F"]);
+    asked.length = 0;
+    assert.equal(await service.lookup("VEVO-19990101-000000-0000"), null);
+    assert.deepEqual(asked, ["VEVO-19990101-000000-0000"]);
   });
 });
 

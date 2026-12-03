@@ -43,3 +43,18 @@ export const posRedeemUndoReason = (key: string): string =>
 
 /** A kliens kulcsa: rövid, nyomtatható, a hivatkozásban és a naplóban is ártalmatlan. */
 export const POS_REDEEM_KEY_PATTERN = /^[A-Za-z0-9-]{8,64}$/;
+
+/**
+ * AMERIKAI KIOSZTÁSÚ VONALKÓDOLVASÓ MAGYAR KIOSZTÁSÚ GÉPEN (acrobot 65688: Balázs Mac-en, magyar kiosztással, bluetooth HID
+ * olvasóval). Az olvasó billentyűzetként ír, BILLENTYŰKÓDOKAT küld, és a gép a saját kiosztása szerint fordítja: az amerikai
+ * `0` helyén a magyar `ö`, a `-` helyén az `ü` áll. A vevőszám (`VEVO-yyyymmdd-hhmmss-XXXX`, a QR és a Wallet-kártya is ezt
+ * hordozza) így `VEVOü2ö261203ü...` alakban érkezik. Az `y` és `z` cseréjével nem foglalkozik: a vevőszámban egyik sem áll.
+ *
+ * A csere EGYÉRTELMŰ, mert a vevőszámban `ö` és `ü` soha nem áll; ezért csak akkor ad jelöltet, ha a beírtban van ilyen
+ * betű. A hívó előbb a beírtat keresi, és csak sikertelen keresés után ezt. `null`: nincs mit cserélni.
+ */
+export function huLayoutScanCandidate(typed: string): string | null {
+  const text = typed.normalize("NFC");
+  if (!/[öÖüÜ]/.test(text)) return null;
+  return text.replace(/[öÖ]/g, "0").replace(/[üÜ]/g, "-");
+}
