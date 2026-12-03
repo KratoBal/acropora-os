@@ -1,5 +1,16 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { MissingInvoiceMonth, Session, UserRole } from "@acropora/types";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import type {
+  MissingInvoiceMonth,
+  MissingInvoicePackageCheck,
+  Session,
+  UserRole,
+} from "@acropora/types";
 import { createElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -33,6 +44,7 @@ const api = vi.hoisted(() => ({
   months: vi.fn(),
   accountantPackage: vi.fn(),
   outgoingPackage: vi.fn(),
+  packageCheck: vi.fn(),
 }));
 vi.mock("@/lib/api/missing-invoices", () => ({
   missingInvoicesApi: api,
@@ -85,6 +97,17 @@ const exportOf = (fileName: string) => ({
   fileName,
 });
 
+const check = (
+  over: Partial<MissingInvoicePackageCheck> = {},
+): MissingInvoicePackageCheck => ({
+  month: "2026-08",
+  lackingCount: 0,
+  items: [],
+  unpaid: [],
+  settledLacking: [],
+  ...over,
+});
+
 beforeEach(() => {
   navigation.params = new URLSearchParams();
   navigation.replace.mockReset();
@@ -96,6 +119,8 @@ beforeEach(() => {
   });
   api.accountantPackage.mockReset();
   api.outgoingPackage.mockReset();
+  api.packageCheck.mockReset();
+  api.packageCheck.mockResolvedValue(check());
 });
 
 describe("packageMonths", () => {
@@ -232,5 +257,97 @@ describe("AccountingPackagesPage", () => {
     expect(await screen.findByText("hónaplista hiba")).toBeInTheDocument();
     const select = screen.getByLabelText("Hónap") as HTMLSelectElement;
     expect(select.options.length).toBe(12);
+  });
+  it("accountant: a missing PDF is said BEFORE the download, with the unpaid ones counted and a link to the month page (barracuda on #3186)", async () => {
+    api.packageCheck.mockResolvedValue(
+      check({
+        lackingCount: 3,
+        unpaid: [
+          {
+            id: "u1",
+            number: "KIT-1",
+            supplier: "Kitalált Kft.",
+            amount: "1000",
+            currency: "HUF",
+            date: "2026-08-04",
+            pdf: "PDF_MISSING",
+          },
+          {
+            id: "u2",
+            number: "KIT-2",
+            supplier: "Kitalált Kft.",
+            amount: "2000",
+            currency: "HUF",
+            date: "2026-08-05",
+            pdf: "ATTACHED",
+          },
+        ],
+      }),
+    );
+    render(createElement(AccountingPackagesPage, { kind: "accountant" }));
+    const warning = await screen.findByRole("status");
+    expect(warning).toHaveTextContent(
+      "A könyvelői csomagból hiányzik 3 számla PDF-je (ebből 1 még ki nem fizetett számla)",
+    );
+    expect(
+      screen.getByRole("link", {
+        name: "A hiányzók a Hiányzó számlák oldalon",
+      }),
+    ).toHaveAttribute(
+      "href",
+      "/penzugy/hianyzo-szamlak/2026-08?packagePdf=MISSING",
+    );
+    expect(api.packageCheck).toHaveBeenCalledWith(
+      "t",
+      "2026-08",
+      expect.anything(),
+    );
+    // the download is not blocked
+    expect(
+      screen.getByRole("button", { name: "Könyvelői csomag letöltése (PDF)" }),
+    ).toBeEnabled();
+  });
+
+  it("accountant: no warning when every PDF is there, and none when the check cannot be read (the download stays)", async () => {
+    // the answer is held back and then given INSIDE act, so "no warning" is read after the page has taken the answer
+    let answer!: (value: MissingInvoicePackageCheck) => void;
+    api.packageCheck.mockReturnValue(
+      new Promise<MissingInvoicePackageCheck>((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const first = render(
+      createElement(AccountingPackagesPage, { kind: "accountant" }),
+    );
+    await screen.findByLabelText("Hónap");
+    await waitFor(() => expect(api.packageCheck).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      answer(check());
+    });
+    expect(screen.queryByRole("status")).toBeNull();
+    first.unmount();
+    let fail!: (reason: Error) => void;
+    api.packageCheck.mockReturnValue(
+      new Promise<MissingInvoicePackageCheck>((_resolve, reject) => {
+        fail = reject;
+      }),
+    );
+    render(createElement(AccountingPackagesPage, { kind: "accountant" }));
+    await screen.findByLabelText("Hónap");
+    await waitFor(() => expect(api.packageCheck).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      fail(new Error("ellenőrzés hiba"));
+    });
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Könyvelői csomag letöltése (PDF)" }),
+    ).toBeEnabled();
+  });
+
+  it("outgoing: the PDF check is not asked at all (the outgoing package has no PDF check)", async () => {
+    navigation.pathname = "/penzugy/kimeno-szamlak";
+    render(createElement(AccountingPackagesPage, { kind: "outgoing" }));
+    await screen.findByLabelText("Hónap");
+    expect(api.packageCheck).not.toHaveBeenCalled();
   });
 });

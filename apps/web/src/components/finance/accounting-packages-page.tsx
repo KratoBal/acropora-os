@@ -2,7 +2,11 @@
 
 import { Alert, EmptyState, PilotPageHeader, Skeleton } from "@acropora/ui";
 import { hasPermission, PERMISSIONS } from "@acropora/types";
-import type { MissingInvoiceMonth } from "@acropora/types";
+import type {
+  MissingInvoiceMonth,
+  MissingInvoicePackageCheck,
+} from "@acropora/types";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
@@ -18,6 +22,7 @@ import {
 } from "@/lib/api/missing-invoices";
 
 import { formatMonth } from "./missing-invoices/missing-invoices-model";
+import { isPdfLacking } from "./missing-invoices/missing-invoices-package-check";
 import { SettlementTabs } from "./settlement-tabs";
 
 export type AccountingPackageKind = "accountant" | "outgoing";
@@ -146,6 +151,30 @@ export function AccountingPackagesPage({
 
   const choose = (next: string) => router.replace(`${copy.path}?honap=${next}`);
 
+  /*
+    A CSOMAG SZEME A FÜLÖN IS (barracuda megjegyzése a #3186-on, acrobot 65765): a könyvelői csomag letöltése előtt a fül egy sorban
+    megmondja, hány számlának hiányzik a PDF-je, ugyanabból az ellenőrzésből, mint a Hiányzó számlák havi oldalának sávja. `null`:
+    töltés, `undefined`: az ellenőrzés nem érhető el (a letöltést nem akadályozza, csak a figyelmeztetés marad el).
+  */
+  const [check, setCheck] = useState<
+    MissingInvoicePackageCheck | null | undefined
+  >(null);
+  useEffect(() => {
+    if (kind !== "accountant" || !canManage || !month) return;
+    const controller = new AbortController();
+    setCheck(null);
+    missingInvoicesApi
+      .packageCheck(token, month, controller.signal)
+      .then((answer) => setCheck(answer))
+      .catch(() => {
+        if (!controller.signal.aborted) setCheck(undefined);
+      });
+    return () => controller.abort();
+  }, [kind, canManage, month, token]);
+  const unpaidLacking = check
+    ? check.unpaid.filter((invoice) => isPdfLacking(invoice.pdf)).length
+    : 0;
+
   const download = async () => {
     setExporting(true);
     setNotice(null);
@@ -199,6 +228,29 @@ export function AccountingPackagesPage({
             />
           ) : (
             <div className="flex flex-wrap items-end gap-3">
+              {check && check.lackingCount > 0 ? (
+                <div
+                  role="status"
+                  className="flex w-full flex-wrap items-center justify-between gap-3 rounded-xl bg-pilot-amber-50 px-5 py-3 text-sm ring-1 ring-pilot-grey-200"
+                >
+                  <p className="text-pilot-grey-800">
+                    <span className="font-semibold">
+                      A könyvelői csomagból hiányzik {check.lackingCount} számla
+                      PDF-je
+                    </span>
+                    {unpaidLacking > 0
+                      ? ` (ebből ${unpaidLacking} még ki nem fizetett számla)`
+                      : ""}
+                    . A letöltés ettől még megy, de a csomag hiányos lesz.
+                  </p>
+                  <Link
+                    href={`/penzugy/hianyzo-szamlak/${month}?packagePdf=MISSING`}
+                    className="text-sm font-medium text-pilot-aqua-700 underline"
+                  >
+                    A hiányzók a Hiányzó számlák oldalon
+                  </Link>
+                </div>
+              ) : null}
               <div className="flex flex-col gap-1">
                 <label
                   htmlFor="package-month"
