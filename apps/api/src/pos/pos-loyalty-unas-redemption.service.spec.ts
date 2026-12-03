@@ -572,6 +572,11 @@ describe("PosLoyaltyUnasRedemptionService.resolveDiverged (barracuda on #432: th
       service.resolveDiverged("nincs", "u", "tiz karakter"),
       NotFoundException,
     );
+    // a padded one-letter note is refused before anything is read
+    await assert.rejects(
+      service.resolveDiverged("nincs", "u", "          x          "),
+      BadRequestException,
+    );
     const medusa = store.base({
       ledger: "MEDUSA",
       medusaCustomerId: "cus_m",

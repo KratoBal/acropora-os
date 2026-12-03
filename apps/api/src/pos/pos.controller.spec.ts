@@ -43,6 +43,8 @@ describe("PosController permissions", () => {
       (await validate(plainToInstance(ResolvePosRedemptionDto, { note })))
         .length;
     assert.equal(await errors("rovid"), 1);
+    // ten spaces around one letter is not a note: the length is measured after the trim
+    assert.equal(await errors(`          x          `), 1);
     assert.equal(await errors(undefined), 1);
     assert.equal(await errors("x".repeat(501)), 1);
     assert.equal(await errors("A webshopban kezzel javitottam."), 0);

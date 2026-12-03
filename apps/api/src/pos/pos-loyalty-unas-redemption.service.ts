@@ -193,6 +193,11 @@ export class PosLoyaltyUnasRedemptionService {
    * és a nevével az audit-naplóban. A UNAS-ba ez NEM ír. 404: nincs ilyen UNAS-sor; 409: a sor nem DIVERGED.
    */
   async resolveDiverged(id: string, userId: string, note: string) {
+    // the endpoint's DTO trims and checks; a caller past it gets the same rule here
+    if (note.trim().length < 10)
+      throw new BadRequestException(
+        "Írd le röviden, mit ellenőriztél vagy javítottál a webshopban (legalább 10 karakter).",
+      );
     const row = await this.rows.findRedemption(id);
     if (!row || row.ledger !== "UNAS")
       throw new NotFoundException("Nincs ilyen bolti beváltás.");
