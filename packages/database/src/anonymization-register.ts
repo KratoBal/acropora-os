@@ -2005,6 +2005,11 @@ export const ANONYMIZATION_REGISTER: Readonly<
     content: "ownCompany",
     updatedById: "identifier",
   },
+  // the Apple Wallet device registrations (card ec749b25): the device's address for the update notice; a secret, so the row is deleted on stage
+  AppleWalletRegistration: {
+    deviceLibraryIdentifier: "secret",
+    pushToken: "secret",
+  },
   PartnerOrderDocument: {
     fileName: "freeText",
     contentType: "business",

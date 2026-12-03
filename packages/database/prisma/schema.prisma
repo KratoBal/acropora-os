@@ -3203,6 +3203,7 @@ model Customer {
   aliases           CustomerAlias[]
   externalAccounts  CustomerExternalAccount[]
   loyaltyCardRequests LoyaltyCardRequest[]
+  appleWalletRegistrations AppleWalletRegistration[]
   mergeLogsAsKept   CustomerMergeLog[] @relation("CustomerMergeKept")
   mergeLogsAsMerged CustomerMergeLog[] @relation("CustomerMergeMerged")
 
@@ -13317,6 +13318,24 @@ model LoyaltyCardImage {
   updatedById String?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+}
+
+/// Az Apple Wallet pass-ok eszköz-regisztrációi (kártya ec749b25, a frissítés Apple fele): amikor egy iPhone hozzáad egy pass-t, a Wallet
+/// regisztrálja magát nálunk (`deviceLibraryIdentifier` és `pushToken`), hogy értesíthessük a változásról. Egy sor = egy eszköz egy vevő
+/// kártyáján. A pass sorszáma a vevőszám, ezért nem tároljuk külön: a vevő sorából jön. A `pushToken` az eszköz értesítési címe, ezért a
+/// stage másolatba SOHA nem kerül át (a sor törlődik), hogy a stage ne tudjon éles eszközt értesíteni.
+model AppleWalletRegistration {
+  id                      String   @id @default(cuid())
+  customerId              String
+  deviceLibraryIdentifier String
+  pushToken               String
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@unique([deviceLibraryIdentifier, customerId])
+  @@index([customerId])
 }
 
 model PartnerOrderDocument {
