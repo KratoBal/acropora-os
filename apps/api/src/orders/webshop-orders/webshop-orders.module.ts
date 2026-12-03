@@ -40,7 +40,10 @@ import { WebshopTransferPairingService } from "./webshop-transfer-pairing.servic
 import { WebshopWithdrawalPullService } from "./webshop-withdrawal-pull.service.js";
 
 import { WebshopMailOutboxController } from "./webshop-mail-outbox.controller.js";
-import { WebshopMailOutboxService } from "./webshop-mail-outbox.service.js";
+import {
+  WEBSHOP_MAIL_AUDIT,
+  WebshopMailOutboxService,
+} from "./webshop-mail-outbox.service.js";
 @Module({
   imports: [
     MedusaModule,
@@ -74,6 +77,7 @@ import { WebshopMailOutboxService } from "./webshop-mail-outbox.service.js";
     WebshopOrderLinesService,
     WebshopOrderPaymentService,
     WebshopMailOutboxService,
+    { provide: WEBSHOP_MAIL_AUDIT, useValue: prisma },
     WebshopOrderEditsService,
     WebshopOrderLoyaltyService,
     WebshopOrderSplitService,

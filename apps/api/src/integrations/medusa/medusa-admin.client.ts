@@ -1392,6 +1392,12 @@ export interface MedusaAdminClient {
    * it has gone out already.
    */
   retryStuckMail(id: string): Promise<WebshopStuckMail>;
+  /**
+   * One stuck mail thrown away (`POST /admin/webshop-mail/outbox/:id/discard`, card ab9a3cff): never sent, not listed again; the
+   * webshop keeps who and when on the row (`discardedBy` is the colleague's name and id). 404: no such mail; 409: it has gone out
+   * already, or it was discarded before.
+   */
+  discardStuckMail(id: string, discardedBy: string): Promise<WebshopStuckMail>;
   /** Egy kategoria letrehozasa. A valaszban jon a Medusa-azonosito. */
   createProductCategory(input: MedusaCategoryInput): Promise<MedusaCategoryRow>;
   /**
@@ -2800,6 +2806,19 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
     return this.request<WebshopStuckMail>(
       `/admin/webshop-mail/outbox/${encodeURIComponent(id)}/retry`,
       { method: "POST", body: JSON.stringify({}) },
+    );
+  }
+
+  async discardStuckMail(
+    id: string,
+    discardedBy: string,
+  ): Promise<WebshopStuckMail> {
+    return this.request<WebshopStuckMail>(
+      `/admin/webshop-mail/outbox/${encodeURIComponent(id)}/discard`,
+      {
+        method: "POST",
+        body: JSON.stringify({ discarded_by: discardedBy }),
+      },
     );
   }
 
