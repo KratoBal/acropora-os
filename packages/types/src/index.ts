@@ -827,6 +827,8 @@ export type {
   CustomerAddress,
   CustomerAddressType,
   CustomerDetail,
+  CustomerOrderListItem,
+  CustomerOrderListResponse,
   CustomerListResponse,
   CustomerListRole,
   CustomerListSortField,
