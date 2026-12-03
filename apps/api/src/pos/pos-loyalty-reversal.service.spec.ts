@@ -16,6 +16,7 @@ import {
   planReversal,
   reservesReversal,
 } from "./pos-loyalty-reversal.rules.js";
+import { formatUnasPoints } from "../imports/unas/unas-points-amount.js";
 import { PosLoyaltyReversalService } from "./pos-loyalty-reversal.service.js";
 import type {
   UnasPointsAccount,
@@ -33,7 +34,9 @@ import type { PosLoyaltyUnasRepository } from "./pos-loyalty-unas.repository.js"
   - on the UNAS road: a write without the switch or on a dry-run accrual, a moved balance written over, a lost write answer written
     again, two reversals of one customer reading the same balance (the lock);
   - on the webshop road: two reversals of one customer passing the balance check together (the lock), a retry re-checking the
-    balance its own debit lowered.
+    balance its own debit lowered;
+  - on the UNAS road with a fractional balance (acrobot 65561): the fraction lost, or a floating-point difference
+    (119.74 - 90 = 29.739999999999995) stored or compared as it is, so a correct readback turns DIVERGED.
 */
 
 const D = (value: Prisma.Decimal.Value) => new Prisma.Decimal(value);
@@ -200,7 +203,8 @@ function fakeUnas(balance: number | null) {
         hooks.moveBeforeWrite = 0;
         return;
       }
-      account.balance = next;
+      // the UNAS keeps the text it was sent, and gives it back as written
+      account.balance = Number(formatUnasPoints(next));
       if (hooks.loseWriteAnswer) {
         hooks.loseWriteAnswer = false;
         throw Object.assign(new Error("lost"), { code: "TIMEOUT" });
@@ -531,6 +535,36 @@ describe("the UNAS road (an absolute write)", () => {
     // l1 is the whole basis (6000, 180 points): one piece of two is 90
     assert.deepEqual([row.state, row.points], ["DONE", 90]);
     assert.deepEqual(unas.calls, ["find", "write 410", "find"]);
+  });
+
+  it("takes the share off a fractional balance exactly, and the readback is DONE, not DIVERGED (acrobot 65561)", async () => {
+    const { service, unas, rows } = viaUnas(119.74);
+    const row = await service.request(
+      "sale-1",
+      { key: "kulcs-0001", lines: one("l1") },
+      null,
+    );
+    assert.deepEqual([row.state, row.points], ["DONE", 90]);
+    assert.deepEqual(unas.calls, ["find", "write 29.74", "find"]);
+    assert.equal(unas.account.balance, 29.74);
+    const stored = [...rows.values()][0]!;
+    assert.deepEqual(
+      [stored.balanceBefore, stored.balanceAfter, stored.balanceRead].map(
+        Number,
+      ),
+      [119.74, 29.74, 29.74],
+    );
+    // and a fraction short of the share stops before the write
+    const short = viaUnas(89.5);
+    const stopped = await short.service.request(
+      "sale-1",
+      { key: "kulcs-0001", lines: one("l1") },
+      null,
+    );
+    assert.deepEqual(
+      [stopped.state, stopped.reason],
+      ["SKIPPED", "INSUFFICIENT_BALANCE"],
+    );
   });
 
   it("below zero: stops before the write, and the lines stay free", async () => {

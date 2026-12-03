@@ -79,7 +79,7 @@ describe("the UNAS points row", { skip: gate.mode === "skip" }, () => {
     const again = await repository.ensureRow({ ...input, points: 999 });
     assert.equal(again.id, first.id);
     assert.equal(again.points, 300);
-    assert.equal(again.balanceAfter, 400);
+    assert.equal(Number(again.balanceAfter), 400);
     assert.equal(
       await prisma.posLoyaltyUnasAccrual.count({
         where: { salesOrderId: sale.id },

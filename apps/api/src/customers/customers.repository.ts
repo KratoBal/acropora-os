@@ -611,11 +611,12 @@ export class CustomersRepository extends Repository {
       taxNumber: customer.taxNumber ?? undefined,
       partnerMirror: isPartnerMirror(customer.partner),
       ...partnerRolesOf(customer.partner),
-      // the saved UNAS balance (card 5cb844bf): the list never asks the UNAS
+      // the saved UNAS balance (card 5cb844bf): the list never asks the UNAS; exact, with up to 2 decimals (acrobot 65561), the
+      // screen shows it rounded down
       unasPoints:
         customer.unasPointsBalance !== null && customer.unasPointsReadAt
           ? {
-              balance: customer.unasPointsBalance,
+              balance: Number(customer.unasPointsBalance),
               readAt: customer.unasPointsReadAt.toISOString(),
             }
           : null,
