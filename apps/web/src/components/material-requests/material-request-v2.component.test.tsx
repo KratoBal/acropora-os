@@ -415,6 +415,17 @@ describe("anyagigény részletei", () => {
     );
   });
 
+  it("a Visszavonás gomb veszélyes stílusú, nem a halvány szürke (egy élő gomb ne látsszon letiltottnak)", async () => {
+    api.detail.mockResolvedValue(
+      detail({ actions: { ...NO_ACTIONS, cancel: true } }),
+    );
+    render(<MaterialRequestDetail id="mr-1" variant="page" now={now} />);
+    const button = await screen.findByRole("button", { name: "Visszavonás" });
+    expect(button.className).toContain("text-red-600");
+    expect(button.className).toContain("ring-red-200");
+    expect(button.className).not.toContain("text-pilot-grey-500");
+  });
+
   it("a 404 nem üres oldal, hanem érthető üzenet", async () => {
     api.detail.mockRejectedValue(new ApiError("Not found", 404));
     render(<MaterialRequestDetail id="mr-x" variant="page" now={now} />);

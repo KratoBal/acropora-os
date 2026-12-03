@@ -190,7 +190,7 @@ export function WebshopStuckMails({
                   {busy === mail.id ? "Sorba teszem…" : "Újra sorba"}
                 </PilotButton>
                 <PilotButton
-                  variant="ghost"
+                  variant="danger"
                   disabled={busy !== null}
                   aria-label={`Elvetés: ${templateName(mail.template)} #${mail.display_id ?? ""}`}
                   onClick={() => setPendingDiscard(mail)}

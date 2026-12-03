@@ -127,6 +127,17 @@ describe("WebshopStuckMails", () => {
     expect(api.discard).not.toHaveBeenCalled();
   });
 
+  it("the Elvetés button has the danger style, not the faded grey that reads as disabled (it is live and opens a destructive question)", async () => {
+    render(<WebshopStuckMails token="t" onOpenTemplate={() => undefined} />);
+    const button = await screen.findByRole("button", {
+      name: "Elvetés: Csomag átadva a szállítónak #38",
+    });
+    expect(button.className).toContain("text-red-600");
+    expect(button.className).toContain("ring-red-200");
+    expect(button.className).not.toContain("text-pilot-grey-500");
+    expect((button as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it("a confirmed discard goes to that mail only and reloads the list; the mail no longer shows", async () => {
     render(<WebshopStuckMails token="t" onOpenTemplate={() => undefined} />);
     api.stuck.mockResolvedValueOnce({ items: [], count: 0 });
