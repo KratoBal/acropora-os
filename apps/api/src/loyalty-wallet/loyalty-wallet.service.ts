@@ -1,4 +1,10 @@
-import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
+import {
+  Inject,
+  Injectable,
+  Logger,
+  type OnApplicationBootstrap,
+  Optional,
+} from "@nestjs/common";
 import { LOYALTY_CARD_TEXT_DEFAULTS } from "@acropora/types";
 
 import { LoyaltyCardChanges } from "../loyalty-card-texts/loyalty-card-changes.js";
@@ -53,7 +59,7 @@ export interface WalletLinks {
  * aláírt, lejáró, vevőhöz és platformhoz kötött címek egy nyilvános végpontra; a pass-t ott állítjuk össze, nem a levél küldésekor.
  */
 @Injectable()
-export class LoyaltyWalletLinks {
+export class LoyaltyWalletLinks implements OnApplicationBootstrap {
   private readonly logger = new Logger(LoyaltyWalletLinks.name);
   private readonly config: LoyaltyWalletConfig;
 
@@ -106,6 +112,15 @@ export class LoyaltyWalletLinks {
   }
 
   /** Egy változás után, késleltetve: az utolsó változás után `GOOGLE_REFRESH_DELAY_MS`-sal fut, a naplóba írja a kimenetet. */
+  /**
+   * ONE REFRESH AFTER EVERY START (barracuda, #3188; acrobot 65827): the quiet-time timer lives in memory, so a change saved shortly before a
+   * restart (a deploy) would never reach the issued cards. With Google set up, the start schedules one refresh the same way a change does
+   * (after the quiet time, not in the boot's way); without it, nothing.
+   */
+  onApplicationBootstrap(): void {
+    if (this.ready && this.config.google) this.scheduleGoogleRefresh();
+  }
+
   private scheduleGoogleRefresh(): void {
     if (!this.config.google) return;
     if (this.refreshTimer) clearTimeout(this.refreshTimer);
@@ -202,7 +217,16 @@ export class LoyaltyWalletLinks {
     if (!config) return null;
     const customer = await this.resolve(token, "apple", now);
     if (!customer || !isLatin1(customer.customerNumber)) return null;
-    const bytes = await buildPkpass(config, customer, now, await this.texts());
+    // THE APPLE STRIP (55864e4c): the image the staff uploaded reaches the pass here; without this line the upload changed nothing on any
+    // Apple card (found 2026-12-03 while reading the pass path for the update service: `appleStrip` had no caller)
+    const strip = (await this.cardImages?.appleStrip()) ?? null;
+    const bytes = await buildPkpass(
+      config,
+      customer,
+      now,
+      await this.texts(),
+      strip,
+    );
     return { bytes, fileName: "acropora-torzskartya.pkpass" };
   }
 
