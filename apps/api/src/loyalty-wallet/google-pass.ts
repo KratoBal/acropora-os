@@ -38,27 +38,39 @@ export function loyaltyObjectId(
   return `${config.issuerId}.${customerNumber.replace(/[^A-Za-z0-9._-]/g, "_")}`;
 }
 
-export function googlePayload(
+/**
+ * A KÁRTYA OSZTÁLYA (LoyaltyClass), egy helyen: a mentés-JWT beágyazza (`googlePayload`), és a kiadás utáni frissítés (`google-class-update.ts`,
+ * PUT a Wallet Objects API-ra) UGYANEZT a törzset küldi, tehát a két út nem térhet el. A főkép nélküli osztálynak nincs `heroImage` kulcsa:
+ * a PUT az egész osztályt cseréli, így a kép törlése is eltűnik a már kiadott kártyákról.
+ */
+export function googleLoyaltyClass(
   config: GoogleWalletConfig,
-  customer: PassCustomer,
   logoUrl: string,
   texts: LoyaltyCardTexts = LOYALTY_CARD_TEXT_DEFAULTS,
   /** The optional hero image's public address (55864e4c); none, the class has no `heroImage` and the card looks as it did. */
   heroUrl: string | null = null,
 ) {
+  return {
+    id: loyaltyClassId(config),
+    issuerName: texts["loyaltyCard.pass.organization"],
+    programName: texts["loyaltyCard.pass.name"],
+    programLogo: { sourceUri: { uri: logoUrl } },
+    reviewStatus: "UNDER_REVIEW",
+    hexBackgroundColor: "#ffffff",
+    ...(heroUrl ? { heroImage: { sourceUri: { uri: heroUrl } } } : {}),
+  };
+}
+
+export function googlePayload(
+  config: GoogleWalletConfig,
+  customer: PassCustomer,
+  logoUrl: string,
+  texts: LoyaltyCardTexts = LOYALTY_CARD_TEXT_DEFAULTS,
+  heroUrl: string | null = null,
+) {
   const classId = loyaltyClassId(config);
   return {
-    loyaltyClasses: [
-      {
-        id: classId,
-        issuerName: texts["loyaltyCard.pass.organization"],
-        programName: texts["loyaltyCard.pass.name"],
-        programLogo: { sourceUri: { uri: logoUrl } },
-        reviewStatus: "UNDER_REVIEW",
-        hexBackgroundColor: "#ffffff",
-        ...(heroUrl ? { heroImage: { sourceUri: { uri: heroUrl } } } : {}),
-      },
-    ],
+    loyaltyClasses: [googleLoyaltyClass(config, logoUrl, texts, heroUrl)],
     loyaltyObjects: [
       {
         id: loyaltyObjectId(config, customer.customerNumber),
