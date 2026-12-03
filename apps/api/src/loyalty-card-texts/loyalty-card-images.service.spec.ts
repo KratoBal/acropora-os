@@ -269,7 +269,10 @@ describe("LoyaltyCardImagesService", () => {
 
   it("a store failure on a read means no picture, not a stopped card", async () => {
     const svc = new LoyaltyCardImagesService({
-      all: async () => [],
+      all: async () => [
+        { slot: "google-hero", sha256: "ab".repeat(32), updatedAt: new Date() },
+        { slot: "apple-strip", sha256: "cd".repeat(32), updatedAt: new Date() },
+      ],
       get: async () => {
         throw new Error("db down");
       },
@@ -278,6 +281,55 @@ describe("LoyaltyCardImagesService", () => {
     });
     assert.equal(await svc.content("google-hero"), null);
     assert.equal(await svc.appleStrip(), null);
+    const blind = new LoyaltyCardImagesService({
+      all: async () => {
+        throw new Error("db down");
+      },
+      get: async () => null,
+      put: async () => undefined,
+      remove: async () => undefined,
+    });
+    assert.equal(await blind.digest("google-hero"), null);
+    assert.equal(await blind.content("google-hero"), null);
+  });
+
+  it("the bytes are read once per picture: again only when the digest changes, and a removed picture is gone (barracuda, 2026-12-03, point 3)", async () => {
+    const s = store();
+    let gets = 0;
+    const svc = new LoyaltyCardImagesService({
+      ...s.impl,
+      get: async (slot) => {
+        gets += 1;
+        return s.impl.get(slot);
+      },
+    });
+    const first = await svc.upload(
+      "google-hero",
+      await solid(900, 700, "png"),
+      "u1",
+    );
+    assert.equal(await svc.digest("google-hero"), first.sha256);
+    assert.equal(gets, 0, "the digest reads no bytes");
+    assert.equal((await svc.content("google-hero"))?.sha256, first.sha256);
+    assert.equal((await svc.content("google-hero"))?.sha256, first.sha256);
+    assert.equal(gets, 1, "the second serve is the kept picture");
+    const second = await svc.upload(
+      "google-hero",
+      await halves(900, 700),
+      "u1",
+    );
+    assert.notEqual(second.sha256, first.sha256);
+    const served = await svc.content("google-hero");
+    assert.equal(served?.sha256, second.sha256);
+    assert.deepEqual(
+      served?.bytes,
+      s.rows.get("google-hero")!.content,
+      "the replaced picture's bytes, not the kept ones",
+    );
+    assert.equal(gets, 2);
+    await svc.remove("google-hero", "u1");
+    assert.equal(await svc.content("google-hero"), null);
+    assert.equal(await svc.digest("google-hero"), null);
   });
 
   it("the Apple strip comes in three densities when there is a picture", async () => {

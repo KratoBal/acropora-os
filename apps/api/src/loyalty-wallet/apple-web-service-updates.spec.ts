@@ -85,10 +85,18 @@ const texts = new LoyaltyCardTextsService({
 });
 /** The Apple strip's stored picture, or none. */
 let stripSha: string | null = null;
+/** What the list endpoint read of the pictures: the digests (`all`) and the bytes (`get`), per call. */
+const imageReads = { all: 0, get: 0 };
 const imageStore: LoyaltyCardImageStore = {
-  all: async () => [],
-  get: async (slot) =>
-    slot === "apple-strip" && stripSha
+  all: async () => {
+    imageReads.all += 1;
+    return stripSha
+      ? [{ slot: "apple-strip", sha256: stripSha, updatedAt: NOW }]
+      : [];
+  },
+  get: async (slot) => {
+    imageReads.get += 1;
+    return slot === "apple-strip" && stripSha
       ? {
           slot,
           sha256: stripSha,
@@ -98,7 +106,8 @@ const imageStore: LoyaltyCardImageStore = {
           height: 1,
           content: new Uint8Array([1]),
         }
-      : null,
+      : null;
+  },
   put: async () => undefined,
   remove: async () => undefined,
 };
@@ -140,6 +149,22 @@ function reset() {
 }
 
 describe("AppleWebService.updatedPasses", () => {
+  it("an unknown device reads nothing of the pictures, and a known one reads the strip's digest, never its bytes (barracuda, 2026-12-03, point 3)", async () => {
+    reset();
+    stripSha = "ab".repeat(32);
+    imageReads.all = 0;
+    imageReads.get = 0;
+    // the call carries no token and the device id is the caller's own: a made-up one is 204 before any read
+    assert.equal(
+      await list(web(), undefined, { device: "c".repeat(32) }),
+      "none",
+    );
+    assert.deepEqual(imageReads, { all: 0, get: 0 });
+    const known = await list(web());
+    assert.ok(typeof known === "object");
+    assert.deepEqual(imageReads, { all: 1, get: 0 });
+  });
+
   it("lists the device's passes with a tag, and answers `none` (204) to its own tag", async () => {
     reset();
     const first = await list(web());
@@ -294,6 +319,39 @@ describe("the controller's list and pass endpoints", () => {
       false,
       "the sixth call in a minute",
     );
+  });
+
+  it("a registration has its own, narrower limit, checked before the service is asked (barracuda, 2026-12-03, point 7)", async () => {
+    const limiter = AppleWebServiceController.registrations;
+    assert.ok(limiter !== AppleWebServiceController.calls);
+    const caller = "203.0.113.77";
+    for (let i = 0; i < 10; i += 1) assert.equal(limiter.hit(caller), true);
+    assert.equal(
+      limiter.hit(caller),
+      false,
+      "the eleventh registration in a minute",
+    );
+    let asked = 0;
+    const refusing = new AppleWebServiceController({
+      register: async () => {
+        asked += 1;
+        return "created";
+      },
+    } as unknown as AppleWebService);
+    await assert.rejects(
+      refusing.register(
+        DEVICE,
+        PASS_TYPE,
+        "VEVO-0001",
+        undefined,
+        { pushToken: "f".repeat(64) },
+        { headers: { "x-forwarded-for": caller } } as never,
+        { status: () => undefined },
+      ),
+      (error: unknown) =>
+        (error as { getStatus?: () => number }).getStatus?.() === 429,
+    );
+    assert.equal(asked, 0);
   });
 });
 

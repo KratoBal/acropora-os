@@ -10,7 +10,10 @@ import {
 import { applePassAuthToken } from "./apple-pass-auth.js";
 import type { AppleRegistrationsRepository } from "./apple-registrations.repository.js";
 import { AppleWebServiceController } from "./apple-web-service.controller.js";
-import { AppleWebService } from "./apple-web-service.js";
+import {
+  APPLE_DEVICES_PER_PASS,
+  AppleWebService,
+} from "./apple-web-service.js";
 import type { LoyaltyWalletConfig } from "./loyalty-wallet.config.js";
 import type { LoyaltyWalletLinks } from "./loyalty-wallet.service.js";
 
@@ -46,7 +49,7 @@ function config(over: Partial<LoyaltyWalletConfig> = {}): LoyaltyWalletConfig {
   };
 }
 
-/** The in-memory twin of the repository: the same contract (new = true, existing = false, token refreshed). */
+/** The in-memory twin of the repository: the same contract (created or not, token refreshed, the oldest past `keep` evicted). */
 class FakeStore {
   rows = new Map<
     string,
@@ -62,11 +65,25 @@ class FakeStore {
     const id = this.customers.get(serial);
     return id ? { id, customerNumber: serial, displayName: serial } : null;
   }
-  async register(customerId: string, device: string, push: string) {
+  keeps: number[] = [];
+  async register(
+    customerId: string,
+    device: string,
+    push: string,
+    keep: number,
+  ) {
+    this.keeps.push(keep);
     const key = `${device}|${customerId}`;
     const had = this.rows.has(key);
     this.rows.set(key, { customerId, device, push });
-    return !had;
+    if (had) return { created: false, evicted: 0 };
+    // a Map keeps insertion order: the first rows of this customer are the oldest
+    const mine = [...this.rows].filter(
+      ([, row]) => row.customerId === customerId,
+    );
+    const surplus = mine.slice(0, Math.max(0, mine.length - keep));
+    for (const [k] of surplus) this.rows.delete(k);
+    return { created: true, evicted: surplus.length };
   }
   async unregister(customerId: string, device: string) {
     return this.rows.delete(`${device}|${customerId}`);
@@ -104,6 +121,22 @@ describe("AppleWebService.register", () => {
     );
     assert.equal(store.rows.size, 1, "the same device is one registration");
     assert.equal([...store.rows.values()][0]!.push, "e".repeat(64));
+  });
+
+  it("asks the store to keep ten devices per pass: the eleventh registration is created and the OLDEST goes (barracuda, 2026-12-03, point 7)", async () => {
+    assert.equal(APPLE_DEVICES_PER_PASS, 10);
+    const device = (i: number) =>
+      `dev${String(i).padStart(2, "0")}${"x".repeat(26)}`;
+    for (let i = 0; i < 11; i += 1)
+      assert.equal(
+        await web().register(call({ deviceLibraryIdentifier: device(i) })),
+        "created",
+      );
+    assert.deepEqual(new Set(store.keeps), new Set([APPLE_DEVICES_PER_PASS]));
+    const left = [...store.rows.values()].map((row) => row.device);
+    assert.equal(left.length, 10);
+    assert.ok(!left.includes(device(0)), "the oldest went");
+    assert.ok(left.includes(device(10)), "the newest stays");
   });
 
   it("keeps two devices of one pass apart", async () => {

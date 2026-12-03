@@ -11,12 +11,16 @@ export interface AppleRegistrationStore {
   customersOfDevice(
     deviceLibraryIdentifier: string,
   ): Promise<WalletCustomerRow[]>;
-  /** True if the device was new; an existing device keeps its row and takes the new push token. */
+  /**
+   * `created`: the device was new; an existing device keeps its row and takes the new push token. Past `keep` devices on the pass the
+   * oldest registrations go (`evicted`, their number; APPLE_DEVICES_PER_PASS says why the oldest).
+   */
   register(
     customerId: string,
     deviceLibraryIdentifier: string,
     pushToken: string,
-  ): Promise<boolean>;
+    keep: number,
+  ): Promise<{ created: boolean; evicted: number }>;
   /** Removes one device from one pass; true if there was such a registration. */
   unregister(
     customerId: string,
@@ -62,7 +66,8 @@ export class AppleRegistrationsRepository
     customerId: string,
     deviceLibraryIdentifier: string,
     pushToken: string,
-  ): Promise<boolean> {
+    keep: number,
+  ): Promise<{ created: boolean; evicted: number }> {
     const key = { deviceLibraryIdentifier, customerId };
     const existing = await prisma.appleWalletRegistration.findUnique({
       where: { deviceLibraryIdentifier_customerId: key },
@@ -74,18 +79,34 @@ export class AppleRegistrationsRepository
           where: { id: existing.id },
           data: { pushToken },
         });
-      return false;
+      return { created: false, evicted: 0 };
     }
     try {
       await prisma.appleWalletRegistration.create({
         data: { ...key, pushToken },
       });
-      return true;
     } catch (error) {
       // two registrations of the same device at once: the other one won, this is the "already registered" answer
-      if ((error as { code?: string }).code === "P2002") return false;
+      if ((error as { code?: string }).code === "P2002")
+        return { created: false, evicted: 0 };
       throw error;
     }
+    return { created: true, evicted: await this.evictOldest(customerId, keep) };
+  }
+
+  /** Every registration of the pass past the newest `keep` (by creation, then id): the number removed. */
+  private async evictOldest(customerId: string, keep: number): Promise<number> {
+    const surplus = await prisma.appleWalletRegistration.findMany({
+      where: { customerId },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      skip: keep,
+      select: { id: true },
+    });
+    if (surplus.length === 0) return 0;
+    const { count } = await prisma.appleWalletRegistration.deleteMany({
+      where: { id: { in: surplus.map((row) => row.id) } },
+    });
+    return count;
   }
 
   async unregister(
