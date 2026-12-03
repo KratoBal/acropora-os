@@ -19,8 +19,9 @@ import type { GoogleWalletConfig } from "./loyalty-wallet.config.js";
  *     űrlap-mezőkkel; a token `expires_in` szerint 3600 másodpercig él; a hívás `Authorization: Bearer` fejléccel megy.
  *
  * AMIT NEM IGAZOLTUNK: hogy egy MÁR JÓVÁHAGYOTT osztály frissítésénél a `reviewStatus` értékét hogyan várja a Google (a mentés-JWT is
- * `UNDER_REVIEW`-t küld, ezt küldjük itt is); és hogy egy nem létező osztályra a válasz 404 (a dokumentáció a hibakódot nem mondja ki, 404-et
- * és 400-at is `nem található` ágra vesszük). Valódi kibocsátói fiókkal ez a modul nincs kipróbálva: a teszt hamis hálózattal fut.
+ * `UNDER_REVIEW`-t küld, ezt küldjük itt is); és hogy egy nem létező osztályra a válasz 404 (a dokumentáció a hibakódot nem mondja ki: CSAK
+ * a 404 a `not_found` ág, minden más nem-2xx `rejected` az állapottal, hogy egy séma-hiba ne bújjon el "még nincs osztály" mögé). Valódi
+ * kibocsátói fiókkal ez a modul nincs kipróbálva: a teszt hamis hálózattal fut.
  */
 export const GOOGLE_WALLET_SCOPE =
   "https://www.googleapis.com/auth/wallet_object.issuer";
