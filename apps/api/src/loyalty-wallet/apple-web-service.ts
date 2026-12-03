@@ -1,12 +1,18 @@
+import { createHash } from "node:crypto";
+
 import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 
 import { applePassAuthorized } from "./apple-pass-auth.js";
 import { AppleRegistrationsRepository } from "./apple-registrations.repository.js";
+import type { WalletCustomerRow } from "./loyalty-wallet.repository.js";
 import {
   loadWalletConfig,
   type LoyaltyWalletConfig,
 } from "./loyalty-wallet.config.js";
-import { LOYALTY_WALLET_CONFIG } from "./loyalty-wallet.service.js";
+import {
+  LOYALTY_WALLET_CONFIG,
+  LoyaltyWalletLinks,
+} from "./loyalty-wallet.service.js";
 
 /**
  * THE APPLE PASS WEB SERVICE, THE REGISTRATION HALF (card ec749b25). Source: Apple's PassKit Web Service reference (Register a Pass for
@@ -40,6 +46,8 @@ export class AppleWebService {
 
   constructor(
     private readonly store: AppleRegistrationsRepository,
+    /** Builds the pass and its version: the update serves exactly what the first download gave. */
+    private readonly passes: LoyaltyWalletLinks,
     @Optional() @Inject(LOYALTY_WALLET_CONFIG) config?: LoyaltyWalletConfig,
   ) {
     this.config = config ?? loadWalletConfig();
@@ -50,7 +58,7 @@ export class AppleWebService {
     passTypeId: string,
     serial: string,
     authorization: string | undefined,
-  ): Promise<{ customerId: string } | AppleRegistrationOutcome> {
+  ): Promise<{ customer: WalletCustomerRow } | AppleRegistrationOutcome> {
     const apple = this.config.apple;
     if (
       !this.config.enabled ||
@@ -61,8 +69,8 @@ export class AppleWebService {
       return "not-found";
     if (!applePassAuthorized(this.config.linkSecret, serial, authorization))
       return "unauthorized";
-    const customerId = await this.store.customerIdBySerial(serial);
-    return customerId ? { customerId } : "not-found";
+    const customer = await this.store.customerBySerial(serial);
+    return customer ? { customer } : "not-found";
   }
 
   async register(input: {
@@ -85,7 +93,7 @@ export class AppleWebService {
     )
       return "bad-request";
     const created = await this.store.register(
-      gate.customerId,
+      gate.customer.id,
       input.deviceLibraryIdentifier,
       input.pushToken,
     );
@@ -106,10 +114,74 @@ export class AppleWebService {
     if (typeof gate === "string") return gate;
     if (!DEVICE_ID.test(input.deviceLibraryIdentifier)) return "bad-request";
     const removed = await this.store.unregister(
-      gate.customerId,
+      gate.customer.id,
       input.deviceLibraryIdentifier,
     );
     return removed ? "removed" : "not-registered";
+  }
+
+  /** The common gate of the two calls that carry no pass token (the list): the switch, the setup and the pass type. */
+  private open(passTypeId: string): boolean {
+    return (
+      this.config.enabled &&
+      this.config.linkSecret.length >= 32 &&
+      this.config.apple !== null &&
+      passTypeId === this.config.apple.passTypeId
+    );
+  }
+
+  /**
+   * THE LIST OF UPDATABLE PASSES (`GET .../registrations/{passTypeId}?passesUpdatedSince=`). Per the reference it carries no pass token
+   * (only the device and pass type), and answers 200 with `{serialNumbers, lastUpdated}` or 204.
+   *
+   * THE TAG IS A DIGEST, NOT A TIME: `lastUpdated` is a hash of the versions of every pass this device holds (each version a hash of the
+   * pass's content). The device sends it back as `passesUpdatedSince`; when it still equals today's, nothing changed (204), otherwise
+   * the device's passes are listed and it fetches them. That over-lists when only one of several passes changed (the device re-fetches
+   * the others, harmlessly), and it sees what a timestamp cannot: a text or image that was REMOVED. The reference calls the value
+   * "a tag", and does not say it must be a time; a device that treated it as one is NOT measured (no device here).
+   */
+  async updatedPasses(input: {
+    deviceLibraryIdentifier: string;
+    passTypeId: string;
+    since: string | undefined;
+  }): Promise<
+    | { serialNumbers: string[]; lastUpdated: string }
+    | "none"
+    | "not-found"
+    | "bad-request"
+  > {
+    if (!this.open(input.passTypeId)) return "not-found";
+    if (!DEVICE_ID.test(input.deviceLibraryIdentifier)) return "bad-request";
+    const customers = await this.store.customersOfDevice(
+      input.deviceLibraryIdentifier,
+    );
+    const tags = await this.passes.applePassTags(customers);
+    const serials = [...tags.keys()].sort();
+    if (serials.length === 0) return "none";
+    const lastUpdated = createHash("sha256")
+      .update(
+        serials.map((serial) => `${serial}:${tags.get(serial)}`).join("\n"),
+      )
+      .digest("hex")
+      .slice(0, 16);
+    if (input.since === lastUpdated) return "none";
+    return { serialNumbers: serials, lastUpdated };
+  }
+
+  /** THE UPDATED PASS (`GET /v1/passes/{passTypeId}/{serial}`), the same bytes the first download gives; the pass token is the authorization. */
+  async updatedPass(input: {
+    passTypeId: string;
+    serial: string;
+    authorization: string | undefined;
+  }): Promise<Buffer | "unauthorized" | "not-found"> {
+    const gate = await this.gate(
+      input.passTypeId,
+      input.serial,
+      input.authorization,
+    );
+    if (typeof gate === "string")
+      return gate === "unauthorized" ? gate : "not-found";
+    return (await this.passes.buildApplePass(gate.customer)) ?? "not-found";
   }
 
   /**

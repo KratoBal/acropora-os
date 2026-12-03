@@ -1,10 +1,16 @@
 import { Injectable } from "@nestjs/common";
 import { prisma } from "@acropora/database";
 
+import type { WalletCustomerRow } from "./loyalty-wallet.repository.js";
+
 /** What the Apple web service stores and reads (card ec749b25): the devices that added a customer's pass. */
 export interface AppleRegistrationStore {
   /** The active customer whose pass carries this serial (the customer number), or null (unknown or archived). */
-  customerIdBySerial(serial: string): Promise<string | null>;
+  customerBySerial(serial: string): Promise<WalletCustomerRow | null>;
+  /** The active customers whose pass this device added: the passes the Wallet on it asks about. */
+  customersOfDevice(
+    deviceLibraryIdentifier: string,
+  ): Promise<WalletCustomerRow[]>;
   /** True if the device was new; an existing device keeps its row and takes the new push token. */
   register(
     customerId: string,
@@ -30,12 +36,26 @@ export interface ApplePushTokenStore {
 export class AppleRegistrationsRepository
   implements AppleRegistrationStore, ApplePushTokenStore
 {
-  async customerIdBySerial(serial: string): Promise<string | null> {
-    const customer = await prisma.customer.findFirst({
+  customerBySerial(serial: string): Promise<WalletCustomerRow | null> {
+    return prisma.customer.findFirst({
       where: { customerNumber: serial, archivedAt: null },
-      select: { id: true },
+      select: { id: true, customerNumber: true, displayName: true },
     });
-    return customer?.id ?? null;
+  }
+
+  async customersOfDevice(
+    deviceLibraryIdentifier: string,
+  ): Promise<WalletCustomerRow[]> {
+    const rows = await prisma.appleWalletRegistration.findMany({
+      where: { deviceLibraryIdentifier, customer: { archivedAt: null } },
+      select: {
+        customer: {
+          select: { id: true, customerNumber: true, displayName: true },
+        },
+      },
+      orderBy: { createdAt: "asc" },
+    });
+    return rows.map((row) => row.customer);
   }
 
   async register(

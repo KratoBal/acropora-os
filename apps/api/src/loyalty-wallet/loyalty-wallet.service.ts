@@ -11,7 +11,16 @@ import { LoyaltyCardChanges } from "../loyalty-card-texts/loyalty-card-changes.j
 import { LoyaltyCardImagesService } from "../loyalty-card-texts/loyalty-card-images.service.js";
 import { LoyaltyCardTextsService } from "../loyalty-card-texts/loyalty-card-texts.service.js";
 
-import { buildPkpass, isLatin1, passLogoPng } from "./apple-pass.js";
+import { createHash } from "node:crypto";
+
+import {
+  buildPkpass,
+  isLatin1,
+  passJson,
+  passLogoPng,
+  type PassWebService,
+} from "./apple-pass.js";
+import { applePassAuthToken } from "./apple-pass-auth.js";
 import {
   GoogleAccessTokens,
   updateLoyaltyClass,
@@ -209,25 +218,85 @@ export class LoyaltyWalletLinks implements OnApplicationBootstrap {
     return this.repository.customer(claims.customerId);
   }
 
-  async applePass(
-    token: string,
+  /** The pass's update address and token (card ec749b25): the same for the first download and every update, so the token never changes. */
+  private appleWebService(customer: WalletCustomerRow): PassWebService {
+    return {
+      url: `${this.config.webUrl}/api/public/loyalty-wallet/apple-ws`,
+      authenticationToken: applePassAuthToken(
+        this.config.linkSecret,
+        customer.customerNumber,
+      ),
+    };
+  }
+
+  /**
+   * THE ONE PLACE THE APPLE PASS IS BUILT: the first download and the update the Wallet fetches later both come from here, so they can
+   * never differ (the strip once reached no pass because the build was written twice in spirit). Null: no Apple setup, or a serial the
+   * barcode cannot carry.
+   */
+  async buildApplePass(
+    customer: WalletCustomerRow,
     now: Date = new Date(),
-  ): Promise<{ bytes: Buffer; fileName: string } | null> {
+  ): Promise<Buffer | null> {
     const config = this.config.apple;
-    if (!config) return null;
-    const customer = await this.resolve(token, "apple", now);
-    if (!customer || !isLatin1(customer.customerNumber)) return null;
+    if (!config || !isLatin1(customer.customerNumber)) return null;
     // THE APPLE STRIP (55864e4c): the image the staff uploaded reaches the pass here; without this line the upload changed nothing on any
     // Apple card (found 2026-12-03 while reading the pass path for the update service: `appleStrip` had no caller)
     const strip = (await this.cardImages?.appleStrip()) ?? null;
-    const bytes = await buildPkpass(
+    return buildPkpass(
       config,
       customer,
       now,
       await this.texts(),
       strip,
+      this.appleWebService(customer),
     );
-    return { bytes, fileName: "acropora-torzskartya.pkpass" };
+  }
+
+  /**
+   * THE VERSION OF A PASS, DERIVED FROM ITS CONTENT (card ec749b25): a hash of the pass.json the build would produce plus the strip's
+   * digest. A timestamp could not see a text or an image that was REMOVED (the row is gone, the newest date does not move); a content
+   * hash moves with every change that reaches the pass, and with none that does not (a customer's e-mail address is not in it). Keyed by
+   * serial. Texts and the strip are read once for the whole batch.
+   */
+  async applePassTags(
+    customers: WalletCustomerRow[],
+  ): Promise<Map<string, string>> {
+    const tags = new Map<string, string>();
+    const config = this.config.apple;
+    if (!config) return tags;
+    const texts = await this.texts();
+    const strip = (await this.cardImages?.content("apple-strip"))?.sha256 ?? "";
+    for (const customer of customers) {
+      if (!isLatin1(customer.customerNumber)) continue;
+      const content = passJson(
+        config,
+        customer,
+        texts,
+        this.appleWebService(customer),
+      );
+      tags.set(
+        customer.customerNumber,
+        createHash("sha256")
+          .update(content)
+          .update("\u0000")
+          .update(strip)
+          .digest("hex")
+          .slice(0, 16),
+      );
+    }
+    return tags;
+  }
+
+  async applePass(
+    token: string,
+    now: Date = new Date(),
+  ): Promise<{ bytes: Buffer; fileName: string } | null> {
+    if (!this.config.apple) return null;
+    const customer = await this.resolve(token, "apple", now);
+    if (!customer) return null;
+    const bytes = await this.buildApplePass(customer, now);
+    return bytes ? { bytes, fileName: "acropora-torzskartya.pkpass" } : null;
   }
 
   /** A Google mentés-link, amire a végpont átirányít, vagy null. */

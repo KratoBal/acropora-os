@@ -22,7 +22,7 @@ Hamis, lejárt, kikapcsolt, nem beállított vagy megszűnt vevőhöz tartozó l
 
 **Visszavonás nincs, csak a lejárat.** Ha egy levél rossz címre ment, a link a lejáratig (alapból 180 nap, `LOYALTY_WALLET_LINK_TTL_DAYS`) él, és annak, aki megnyitja, a vevő nevét és vevőszámát tartalmazó kártyát adja (a vevőszám a levél QR-jában is ott van). Sürgős esetben a `LOYALTY_WALLET_LINK_SECRET` cseréje **az összes** kiadott linket érvényteleníti (az újak az új titokkal készülnek); egyetlen vevő linkjét külön nem lehet visszavonni.
 
-**A pass nem frissül** (nincs `webServiceURL`): az egyenleg nincs rajta, a pont a bolt és a webshop közös főkönyvében él.
+**Az egyenleg nincs a pass-on**, a pont a bolt és a webshop közös főkönyvében él. Az Apple pass szövegei és képe a **kiadás után is frissülhet**, lásd az _Az Apple pass frissítése_ szakaszt (csak azokon a kártyákon, amelyek ezzel a bekötéssel készültek).
 
 ## A kártya szövegei (Vevői szövegek lap)
 
@@ -30,7 +30,7 @@ A kártya levelének és a telefonos kártyának (Apple Wallet, Google Wallet) m
 
 - A kép alternatív szövegében a `{number}` hely a vevőszám; ennek a szövegben maradnia kell. Más `{hely}` nem vehető fel.
 - **A lap ott látszik, ahol a kártya be van kapcsolva (`LOYALTY_CARD=on`), a webshop-szövegek kapcsolójától függetlenül** (t-20261203-torzskartya-szoveg-eles): élesben, ahol a `MEDUSA_WEBSHOP_CUSTOMER_TEXTS` kikapcsolt (a webshop felülírásai a teszt webshopot írnák), a lap csak a Törzskártya csoportot mutatja (szövegek és képek, az OS saját adatbázisában), a webshop szövegei és végpontjai 404-ek maradnak. Ahol a webshop kapcsolója be van (a teszt OS), a lap a webshop szövegeit is mutatja, mint eddig. Egyik kapcsoló nélkül a lap nincs.
-- A már kiküldött levelek és a már hozzáadott telefonos kártyák nem változnak; az Apple pass nem frissül (nincs `webServiceURL`). **A Google osztály (a szervezet és a kártya neve, a főkép) a mentés-JWT-ben utazik, és hogy egy MÁR létező osztályt a JWT frissít-e, nem igazoltuk** (barracuda szerint valószínűleg nem): ha nem, egy csere a már kiadott Google kártyáknál csak a Wallet Objects API osztály-frissítésével látszana, a következő mentésekre pedig csak akkor, ha az osztály azonosítója (`GOOGLE_WALLET_CLASS_SUFFIX`) új.
+- A már kiküldött levelek és a már hozzáadott telefonos kártyák nem változnak; az Apple pass frissül, de csak az a kártya, amely a frissítés bekötése UTÁN készült (lásd _Az Apple pass frissítése_). **A Google osztály (a szervezet és a kártya neve, a főkép) a mentés-JWT-ben utazik, és hogy egy MÁR létező osztályt a JWT frissít-e, nem igazoltuk** (barracuda szerint valószínűleg nem): ha nem, egy csere a már kiadott Google kártyáknál csak a Wallet Objects API osztály-frissítésével látszana, a következő mentésekre pedig csak akkor, ha az osztály azonosítója (`GOOGLE_WALLET_CLASS_SUFFIX`) új.
 
 ## A kártya képei (sávkép és főkép)
 
@@ -40,6 +40,25 @@ A Vevői szövegek lap **Törzskártya** csoportjának tetején két kép cseré
 - Az Apple pass-ba `strip.png`, `strip@2x.png` és `strip@3x.png` kerül; a Google osztályba a `heroImage.sourceUri.uri` a nyilvános `hero.png` címre mutat, a kép lenyomatával a címben (egy csere azonnal látszik).
 - **Amit nem igazoltunk:** a méretek forrása az Apple Wallet Developer Guide (2018-01-16; tárolókártya, 375 × 123 pont) és a Google Wallet arculati útmutatója (főkép: PNG, ajánlott 1032 × 812); a Google referencia a `heroImage`-ről a címtől csak annyit mond, hogy sémával rendelkezzen. **A kép megjelenése valódi telefonon (iPhone, Android) nincs kipróbálva**, és a Google csak a kibocsátói fiók beállítása és a jóváhagyás után ad meg bármit élesben. A `contentDescription` (képleírás) nincs kitöltve: a mező alakját nem igazoltuk.
 - A kép a lapról ugyanott és ugyanazzal a feltétellel szerkeszthető, mint a kártya szövegei (lásd fent). Már kiküldött kártyák és már hozzáadott telefonos kártyák nem változnak; a Google főképre ugyanaz a nem igazolt pont áll, mint a szövegekre (fent: egy már létező osztályt a mentés-JWT frissíti-e).
+
+## Az Apple pass frissítése (kártya ec749b25)
+
+Egy Apple pass kiadás után csak akkor frissülhet, ha a `pass.json`-ban benne van a `webServiceURL` és az `authenticationToken`, és az iPhone Wallet appja regisztrálta magát nálunk. **A pass-ban ez a két kulcs mindig benne van** (`<WEB_URL>/api/public/loyalty-wallet/apple-ws`, a token a sorszámból HMAC-pel a link-titok alatt, tárolás nélkül, stabil). A webszolgáltatás (Apple: PassKit Web Service) végpontjai, mind bejelentkezés nélkül, a pass tokenjével (`Authorization: ApplePass <token>`):
+
+| Végpont (a `webServiceURL` után)                                          | Mit tud                                                                                                                  |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `POST /v1/devices/{eszköz}/registrations/{passTypeId}/{sorszám}`          | az eszköz regisztrálja magát (`pushToken`): 201 új, 200 már regisztrált, 401 rossz token                                 |
+| `DELETE` ugyanott                                                         | leiratkozás: 200, 401                                                                                                    |
+| `GET /v1/devices/{eszköz}/registrations/{passTypeId}?passesUpdatedSince=` | az eszköz pass-ai, amelyek változtak: 200 `{serialNumbers, lastUpdated}` vagy 204 (az Apple szerint ennek nincs tokenje) |
+| `GET /v1/passes/{passTypeId}/{sorszám}`                                   | a pass legújabb változata (ugyanazok a bájtok, mint az első letöltésnél)                                                 |
+| `POST /v1/log`                                                            | az eszköz hibanaplója a mi naplónkba (hívónként 5 hívás percenként, soronként 500 karakter)                              |
+
+- **A címke tartalom-lenyomat, nem idő.** A `lastUpdated` az eszköz pass-ainak (a `pass.json` és a sávkép lenyomata) összevont kivonata. Egy időbélyeg nem látná az ELTÁVOLÍTOTT szöveget vagy képet (a sor eltűnik, a legújabb dátum nem mozdul), a lenyomat igen; és nem mozdul olyan változásra, ami nincs a pass-on. Ha az eszköz a saját címkéjét küldi vissza, 204. Az Apple referencia a címkét "tag"-nek hívja és nem mondja, hogy időnek kell lennie; **hogy a Wallet app tényleg elfogadja a nem-idő címkét, valódi eszközön nincs kipróbálva.**
+- **Egy pass változása az eszköz többi pass-át is kilistázza** (egy címke az egész eszközre); a Wallet ilyenkor újra letölti őket, ez ártalmatlan.
+- **Az egy pass, két út nem térhet el:** az első letöltés és a frissítés ugyanabból a függvényből jön (`LoyaltyWalletLinks.buildApplePass`), a teszt a két `pass.json`-t egymással veti össze.
+- **A már kiadott kártyák nem frissülnek.** Ami a `webServiceURL` bekötése előtt készült, az nem tartalmazza, és soha nem fog regisztrálni: a vevőnek újra kell hozzáadnia. A `LOYALTY_WALLET_LINK_SECRET` cseréje a kiadott pass-ok tokenjét is érvényteleníti (az eszközök nem frissülnek, amíg a pass újra fel nem kerül).
+- **Az értesítés (APNs push) külön lépés** (nautilus): regisztráció, lista és frissített pass van, de amíg a push nem megy, nincs értesítés, ami a Wallet appot a változásra rákérdezésre késztetné; hogy az app ettől függetlenül mikor kérdez rá, nem tudjuk.
+- **Nem igazolt:** a Wallet app tényleges kérései (a tokenek alakja, a címke), a valódi Pass Type ID tanúsítvánnyal; a teszt kirakaton ez nem mérhető, valódi iPhone és az Apple tanúsítvány kell (Balázs-teendő, az A/8. lépés után).
 
 ## Környezeti változók
 

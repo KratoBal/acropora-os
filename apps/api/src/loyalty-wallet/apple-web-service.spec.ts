@@ -12,6 +12,7 @@ import type { AppleRegistrationsRepository } from "./apple-registrations.reposit
 import { AppleWebServiceController } from "./apple-web-service.controller.js";
 import { AppleWebService } from "./apple-web-service.js";
 import type { LoyaltyWalletConfig } from "./loyalty-wallet.config.js";
+import type { LoyaltyWalletLinks } from "./loyalty-wallet.service.js";
 
 /**
  * THE APPLE WEB SERVICE, REGISTRATION HALF. MI PIROSÍT: ha egy hamis vagy másik sorszámú token regisztrál vagy töröl, ha a token-ellenőrzés
@@ -56,9 +57,10 @@ class FakeStore {
     ["VEVO-0001", "cus-1"],
     ["VEVO-0002", "cus-2"],
   ]);
-  async customerIdBySerial(serial: string) {
+  async customerBySerial(serial: string) {
     this.reads += 1;
-    return this.customers.get(serial) ?? null;
+    const id = this.customers.get(serial);
+    return id ? { id, customerNumber: serial, displayName: serial } : null;
   }
   async register(customerId: string, device: string, push: string) {
     const key = `${device}|${customerId}`;
@@ -73,7 +75,11 @@ class FakeStore {
 
 let store: FakeStore;
 const web = (c: LoyaltyWalletConfig = config()) =>
-  new AppleWebService(store as unknown as AppleRegistrationsRepository, c);
+  new AppleWebService(
+    store as unknown as AppleRegistrationsRepository,
+    {} as unknown as LoyaltyWalletLinks,
+    c,
+  );
 const auth = (serial: string) =>
   `ApplePass ${applePassAuthToken(SECRET, serial)}`;
 const call = (over: Record<string, unknown> = {}) => ({

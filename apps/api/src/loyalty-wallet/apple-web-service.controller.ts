@@ -2,19 +2,24 @@ import {
   Body,
   Controller,
   Delete,
+  Get,
+  Header,
   Headers,
   HttpCode,
   NotFoundException,
   Param,
   BadRequestException,
   Post,
+  Query,
   Req,
   Res,
+  StreamableFile,
   UnauthorizedException,
 } from "@nestjs/common";
 
 import { Public } from "../auth/decorators/public.decorator.js";
 import { callerAddress, IpRateLimiter } from "../common/ip-rate-limit.js";
+import { PKPASS_MIME } from "./apple-pass.js";
 import {
   AppleWebService,
   type AppleRegistrationOutcome,
@@ -32,6 +37,8 @@ type StatusSetter = { status(code: number): unknown };
 @Controller("public/loyalty-wallet/apple-ws/v1")
 export class AppleWebServiceController {
   static readonly calls = new IpRateLimiter(60, 2000);
+  /** The device log carries no token and writes to our log: a much tighter limit than the calls above (barracuda, #3191). */
+  static readonly logs = new IpRateLimiter(5, 100);
 
   constructor(private readonly web: AppleWebService) {}
 
@@ -91,7 +98,57 @@ export class AppleWebServiceController {
   @Post("log")
   @HttpCode(200)
   log(@Body() body: unknown, @Req() request: CallerRequest): void {
-    AppleWebServiceController.calls.check(callerAddress(request));
+    AppleWebServiceController.logs.check(callerAddress(request));
     this.web.log(body);
+  }
+
+  /** The passes this device holds that changed since its last tag: 200 with the serials and the new tag, or 204. */
+  @Public()
+  @Get("devices/:device/registrations/:passTypeId")
+  @Header("Cache-Control", "private, no-store")
+  async updated(
+    @Param("device") device: string,
+    @Param("passTypeId") passTypeId: string,
+    @Query("passesUpdatedSince") since: string | undefined,
+    @Req() request: CallerRequest,
+    @Res({ passthrough: true }) response: StatusSetter,
+  ): Promise<{ serialNumbers: string[]; lastUpdated: string } | void> {
+    AppleWebServiceController.calls.check(callerAddress(request));
+    const result = await this.web.updatedPasses({
+      deviceLibraryIdentifier: device,
+      passTypeId,
+      since: typeof since === "string" ? since : undefined,
+    });
+    if (result === "not-found") throw new NotFoundException();
+    if (result === "bad-request") throw new BadRequestException();
+    if (result === "none") {
+      response.status(204);
+      return;
+    }
+    return result;
+  }
+
+  /** The newest version of one pass; the pass token is the authorization. */
+  @Public()
+  @Get("passes/:passTypeId/:serial")
+  @Header("Cache-Control", "private, no-store")
+  async pass(
+    @Param("passTypeId") passTypeId: string,
+    @Param("serial") serial: string,
+    @Headers("authorization") authorization: string | undefined,
+    @Req() request: CallerRequest,
+  ): Promise<StreamableFile> {
+    AppleWebServiceController.calls.check(callerAddress(request));
+    const bytes = await this.web.updatedPass({
+      passTypeId,
+      serial,
+      authorization,
+    });
+    if (bytes === "unauthorized") throw new UnauthorizedException();
+    if (bytes === "not-found") throw new NotFoundException();
+    return new StreamableFile(bytes, {
+      type: PKPASS_MIME,
+      length: bytes.length,
+    });
   }
 }
