@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { LOYALTY_CARD_TEXT_DEFAULTS } from "@acropora/types";
+
 import { buildMimeMessage } from "../notifications/mail/mime.js";
 import {
   APPLE_WALLET_BUTTON,
@@ -166,5 +168,49 @@ describe("the Wallet buttons in the card mail", () => {
       /href="https:\/\/os\.test\/a\?x=1&amp;y=&quot;2&quot;"/,
     );
     assert.doesNotThrow(() => buildMimeMessage(mail, "ticket@example.test"));
+  });
+});
+
+describe("the re-sent card mail (card ec749b25)", () => {
+  const base = {
+    email: "a@b.test",
+    customerNumber: "VEVO-1",
+    qrPng: new Uint8Array([1]),
+    wallet: {
+      apple: "https://os.test/api/public/loyalty-wallet/apple/t1",
+      google: null,
+    },
+  };
+  const NOTE = "A kártya frissült";
+
+  it("carries one more line after the intro, in the HTML and in the text, and the first card mail does not", () => {
+    const first = loyaltyCardMail(base);
+    const again = loyaltyCardMail({ ...base, refresh: true });
+    assert.doesNotMatch(first.html ?? "", new RegExp(NOTE));
+    assert.doesNotMatch(first.text ?? "", new RegExp(NOTE));
+    for (const body of [again.html ?? "", again.text ?? ""]) {
+      assert.match(body, new RegExp(NOTE));
+      assert.ok(
+        body.indexOf(NOTE) > body.indexOf("Ez a törzskártyád"),
+        "after the intro",
+      );
+    }
+    // the line sits before the Wallet button: the customer reads it, then taps
+    assert.ok(
+      (again.html ?? "").indexOf(NOTE) <
+        (again.html ?? "").indexOf("loyalty-wallet/apple"),
+    );
+  });
+
+  it("takes its wording from the card's texts (the staff's override), and still carries the Wallet link and the number", () => {
+    const texts = {
+      ...LOYALTY_CARD_TEXT_DEFAULTS,
+      "loyaltyCard.mail.refreshNote": "ÚJ SZÖVEG A FRISSÍTÉSRŐL",
+    };
+    const again = loyaltyCardMail({ ...base, refresh: true, texts });
+    assert.match(again.html ?? "", /ÚJ SZÖVEG A FRISSÍTÉSRŐL/);
+    assert.doesNotMatch(again.html ?? "", /A kártya frissült/);
+    assert.match(again.text ?? "", /loyalty-wallet\/apple\/t1/);
+    assert.match(again.text ?? "", /VEVO-1/);
   });
 });

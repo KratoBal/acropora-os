@@ -849,6 +849,8 @@ export {
 export type {
   LoyaltyCardLinkSource,
   LoyaltyCardRequestResult,
+  LoyaltyCardWalletRefreshPreview,
+  LoyaltyCardWalletRefreshResult,
 } from "./loyalty-card.js";
 export type {
   AcroporaDomainEvent,

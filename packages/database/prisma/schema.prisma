@@ -3300,6 +3300,10 @@ model LoyaltyCardRequest {
   requestedAt      DateTime @default(now())
   /// A kártya levele kiment (a küldő elfogadta). Üres: a kérés megvan, a levél nem ment ki (a kötés vagy a küldés elakadt).
   sentAt           DateTime?
+  /// `REQUEST`: a vevő kérte a kártyát (minden mai sor). `WALLET_REFRESH`: a kártya-levél újraküldése azoknak, akik a pass frissíthetővé
+  /// válása előtt kapták (kártya ec749b25): ugyanaz a vevő és cím, az újraküldő felhasználó a `requestedById`. Ez a jelölés teszi
+  /// láthatóvá, kinek ment már újraküldés, hogy ugyanaz kétszer ne menjen.
+  kind             String   @default("REQUEST")
 
   customer    Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
   requestedBy User?    @relation("LoyaltyCardRequester", fields: [requestedById], references: [id], onDelete: SetNull)

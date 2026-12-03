@@ -61,6 +61,106 @@ export class LoyaltyCardRepository {
     return row.sentAt as Date;
   }
 
+  /**
+   * THE CARD MAILS (first requests) the sender accepted in `[from, before)`, oldest first: who got one, at which address and when. Only
+   * a customer that still exists and is not archived (a merged customer's card is the survivor's).
+   */
+  async cardMailsSent(
+    from: Date | null,
+    before: Date,
+  ): Promise<
+    {
+      customerId: string;
+      email: string;
+      sentAt: Date;
+      customerNumber: string;
+      displayName: string;
+    }[]
+  > {
+    const rows = await this.database.loyaltyCardRequest.findMany({
+      where: {
+        kind: "REQUEST",
+        sentAt: { ...(from ? { gte: from } : {}), lt: before, not: null },
+        customer: { archivedAt: null },
+      },
+      orderBy: [{ sentAt: "asc" }, { id: "asc" }],
+      select: {
+        customerId: true,
+        email: true,
+        sentAt: true,
+        customer: { select: { customerNumber: true, displayName: true } },
+      },
+    });
+    return rows.map((row) => ({
+      customerId: row.customerId,
+      email: row.email,
+      sentAt: row.sentAt as Date,
+      customerNumber: row.customer.customerNumber,
+      displayName: row.customer.displayName,
+    }));
+  }
+
+  /** Of these customers: those with a device registered for the Apple pass (they hold the pass that updates). */
+  async customersWithRegisteredDevice(
+    customerIds: readonly string[],
+  ): Promise<Set<string>> {
+    if (customerIds.length === 0) return new Set();
+    const rows = await this.database.appleWalletRegistration.findMany({
+      where: { customerId: { in: [...customerIds] } },
+      distinct: ["customerId"],
+      select: { customerId: true },
+    });
+    return new Set(rows.map((row) => row.customerId));
+  }
+
+  /** Of these customers: those who got a card mail of this kind accepted at or after `at` (`REQUEST`, or the re-sent `WALLET_REFRESH`). */
+  async customersMailedAtOrAfter(
+    customerIds: readonly string[],
+    at: Date,
+    kind: "REQUEST" | "WALLET_REFRESH",
+  ): Promise<Set<string>> {
+    if (customerIds.length === 0) return new Set();
+    const rows = await this.database.loyaltyCardRequest.findMany({
+      where: {
+        customerId: { in: [...customerIds] },
+        kind,
+        sentAt: { gte: at },
+      },
+      distinct: ["customerId"],
+      select: { customerId: true },
+    });
+    return new Set(rows.map((row) => row.customerId));
+  }
+
+  /** Of these customers: those the re-sent mail already reached, at any time. */
+  async customersRefreshed(
+    customerIds: readonly string[],
+  ): Promise<Set<string>> {
+    if (customerIds.length === 0) return new Set();
+    const rows = await this.database.loyaltyCardRequest.findMany({
+      where: {
+        customerId: { in: [...customerIds] },
+        kind: "WALLET_REFRESH",
+        sentAt: { not: null },
+      },
+      distinct: ["customerId"],
+      select: { customerId: true },
+    });
+    return new Set(rows.map((row) => row.customerId));
+  }
+
+  /** The re-send is recorded before the mail goes (who, when, to which address), like the first request. */
+  recordRefresh(input: {
+    customerId: string;
+    email: string;
+    requestedById: string;
+  }): Promise<{ id: string }> {
+    return this.database.loyaltyCardRequest.create({
+      data: { ...input, kind: "WALLET_REFRESH" },
+      select: { id: true },
+    });
+  }
+
   /** The webshop customer this OS customer is already linked to, or `null`. */
   async linkedMedusaCustomer(customerId: string): Promise<string | null> {
     const row = await this.database.customerExternalAccount.findFirst({

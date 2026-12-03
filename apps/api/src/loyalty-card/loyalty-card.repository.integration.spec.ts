@@ -113,4 +113,159 @@ describe("LoyaltyCardRepository", { skip: gate.mode === "skip" }, () => {
     });
     assert.equal(kept.requestedById, null);
   });
+
+  // the card mail's re-send (card ec749b25): the window, the kinds, and the customers that are left out
+  describe("the re-send's questions", () => {
+    const day = (hhmm: string) => new Date(`2026-12-03T${hhmm}:00.000Z`);
+    const BEFORE = day("10:00");
+    const FROM = day("08:26");
+    /** A request row with the sent time and the kind it should carry. */
+    const mailed = async (
+      customerId: string,
+      time: string | null,
+      kind: "REQUEST" | "WALLET_REFRESH" = "REQUEST",
+    ) =>
+      prisma.loyaltyCardRequest.create({
+        data: {
+          customerId,
+          email: `${customerId}@example.invalid`,
+          kind,
+          sentAt: time ? day(time) : null,
+        },
+      });
+
+    it("lists the first card mails sent in the window, with the customer's number and name, oldest first", async () => {
+      const inside = await customer("w-in");
+      const early = await customer("w-early");
+      const late = await customer("w-late");
+      const unsent = await customer("w-unsent");
+      const refresh = await customer("w-refresh");
+      await mailed(inside.id, "09:00");
+      await mailed(early.id, "07:00");
+      await mailed(late.id, "10:30");
+      await mailed(unsent.id, null);
+      await mailed(refresh.id, "09:10", "WALLET_REFRESH");
+      const ids = new Set(
+        [inside, early, late, unsent, refresh].map((c) => c.id),
+      );
+      const rows = (await repository.cardMailsSent(FROM, BEFORE)).filter((r) =>
+        ids.has(r.customerId),
+      );
+      assert.deepEqual(
+        rows.map((r) => r.customerId),
+        [inside.id],
+      );
+      assert.equal(rows[0]!.customerNumber, inside.customerNumber);
+      assert.equal(rows[0]!.displayName, inside.displayName);
+      assert.equal(rows[0]!.email, `${inside.id}@example.invalid`);
+      // no lower bound: the early one is in
+      const open = (await repository.cardMailsSent(null, BEFORE)).filter((r) =>
+        ids.has(r.customerId),
+      );
+      assert.deepEqual(
+        open.map((r) => r.customerId).sort(),
+        [early.id, inside.id].sort(),
+      );
+    });
+
+    it("leaves out an archived customer (a merged customer's card is the survivor's)", async () => {
+      const gone = await customer("w-archived");
+      await mailed(gone.id, "09:00");
+      await prisma.customer.update({
+        where: { id: gone.id },
+        data: { archivedAt: new Date() },
+      });
+      const rows = await repository.cardMailsSent(FROM, BEFORE);
+      assert.ok(!rows.some((r) => r.customerId === gone.id));
+    });
+
+    it("knows which customers have a registered device", async () => {
+      const withDevice = await customer("d-with");
+      const without = await customer("d-without");
+      await prisma.appleWalletRegistration.create({
+        data: {
+          customerId: withDevice.id,
+          deviceLibraryIdentifier: `${"b".repeat(30)}${n % 100}`
+            .slice(0, 32)
+            .padEnd(32, "b"),
+          pushToken: "a".repeat(64),
+        },
+      });
+      const found = await repository.customersWithRegisteredDevice([
+        withDevice.id,
+        without.id,
+      ]);
+      assert.deepEqual([...found], [withDevice.id]);
+      assert.equal(
+        (await repository.customersWithRegisteredDevice([])).size,
+        0,
+      );
+    });
+
+    it("tells a card mail at or after a time by its kind, and the customers the re-send already reached", async () => {
+      const after = await customer("m-after");
+      const refreshed = await customer("m-refreshed");
+      const failedRefresh = await customer("m-failed");
+      await mailed(after.id, "10:30");
+      await mailed(refreshed.id, "11:00", "WALLET_REFRESH");
+      await mailed(failedRefresh.id, null, "WALLET_REFRESH");
+      const ids = [after.id, refreshed.id, failedRefresh.id];
+      assert.deepEqual(
+        [
+          ...(await repository.customersMailedAtOrAfter(
+            ids,
+            BEFORE,
+            "REQUEST",
+          )),
+        ],
+        [after.id],
+      );
+      assert.deepEqual(
+        [
+          ...(await repository.customersMailedAtOrAfter(
+            ids,
+            BEFORE,
+            "WALLET_REFRESH",
+          )),
+        ],
+        [refreshed.id],
+      );
+      // a refresh row without a sent time does not count as reached: the next run tries that customer again
+      assert.deepEqual(
+        [...(await repository.customersRefreshed(ids))],
+        [refreshed.id],
+      );
+    });
+
+    it("records a re-send as its own kind with who pressed, and a first request stays a request", async () => {
+      const row = await customer("rec");
+      const colleague = await prisma.user.create({
+        data: {
+          email: `${PREFIX.toLowerCase()}rec${n}@example.invalid`,
+          displayName: `${PREFIX} rec`,
+          role: "OWNER",
+        },
+      });
+      const first = await repository.recordRequest({
+        customerId: row.id,
+        email: "a@example.invalid",
+        requestedById: colleague.id,
+      });
+      const again = await repository.recordRefresh({
+        customerId: row.id,
+        email: "a@example.invalid",
+        requestedById: colleague.id,
+      });
+      const kinds = await prisma.loyaltyCardRequest.findMany({
+        where: { id: { in: [first.id, again.id] } },
+        select: { id: true, kind: true, requestedById: true },
+      });
+      assert.equal(kinds.find((k) => k.id === first.id)!.kind, "REQUEST");
+      assert.deepEqual(
+        kinds.find((k) => k.id === again.id),
+        { id: again.id, kind: "WALLET_REFRESH", requestedById: colleague.id },
+      );
+      await prisma.user.delete({ where: { id: colleague.id } });
+    });
+  });
 });

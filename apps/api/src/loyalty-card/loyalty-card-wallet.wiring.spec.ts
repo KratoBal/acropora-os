@@ -74,4 +74,31 @@ describe("the card mail gets the Wallet links", () => {
       /controllers:\s*\[[^\]]*\bLoyaltyCardImagesController\b[^\]]*\]/,
     );
   });
+
+  // the card mail's re-send (ec749b25): the same silent failure modes, for the new service and its controller
+  it("the re-send asks for the sender, the links and the texts by token, and its controller and service are registered", () => {
+    const service = code("src/loyalty-card/loyalty-card-refresh.service.ts");
+    assert.match(service, /@Inject\(MAIL_SENDER\)\s*private readonly mail\b/);
+    assert.match(
+      service,
+      /@Optional\(\)\s*@Inject\(LoyaltyWalletLinks\)\s*private readonly wallet\b/,
+    );
+    assert.match(
+      service,
+      /@Optional\(\)\s*@Inject\(LoyaltyCardTextsService\)\s*private readonly cardTexts\b/,
+    );
+    assert.match(
+      service,
+      /@Optional\(\)\s*@Inject\(TICKET_MAIL_ENV\)\s*private readonly environment\b/,
+    );
+    const module = code("src/loyalty-card/loyalty-card.module.ts");
+    assert.match(
+      module,
+      /controllers:\s*\[[^\]]*\bLoyaltyCardRefreshController\b[^\]]*\]/,
+    );
+    assert.match(
+      module,
+      /providers:\s*\[[^\]]*\bLoyaltyCardRefreshService\b[^\]]*\]/,
+    );
+  });
 });

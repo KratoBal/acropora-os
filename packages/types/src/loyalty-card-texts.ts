@@ -34,6 +34,11 @@ export const LOYALTY_CARD_TEXT_CATALOG = [
     key: "loyaltyCard.mail.webshopNote",
     hu: "A pontjaid közösek a webshoppal: ha a webshopban ezzel az e-mail-címmel regisztrálsz, ott is látod és beválthatod őket.",
   },
+  // az újraküldött kártya-levél egy sora (kártya ec749b25): a pass frissíthetővé vált, a régit újra kell adni a Wallethez
+  {
+    key: "loyaltyCard.mail.refreshNote",
+    hu: "A kártya frissült: ha már hozzáadtad a telefonodhoz, töröld, és add hozzá újra az alábbi gombbal, hogy a későbbi változásai is megjelenjenek.",
+  },
   { key: "loyaltyCard.mail.signature", hu: "Acropora" },
   // a telefonos kártya (Apple Wallet és Google Wallet)
   { key: "loyaltyCard.pass.organization", hu: "Acropora" },
