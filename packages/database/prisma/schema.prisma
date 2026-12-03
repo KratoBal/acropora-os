@@ -13324,6 +13324,28 @@ model LoyaltyCardImage {
   updatedAt   DateTime @updatedAt
 }
 
+/// A WALLET-FRISSÍTÉSEK EREDMÉNYE (kártya ec749b25, task t-20261203-wallet-egeszseg): egy sor = egy Google osztály-frissítés vagy egy Apple push-kör
+/// kimenete, hogy a flotta a `GET /health/wallet` végponton valódi kártya nélkül is lássa, él-e a lánc. A naplóban ez eddig csak szövegként állt, és
+/// egy újraindítás (egy telepítés) a memóriát nullázza, ezért tárolt. Csak kimenet és darabszám, VEVŐADAT NEM: a `code` rövid, kódolt ok (egy
+/// állapotkód vagy a kimenet neve), soha a Google vagy az APNs szövege.
+///
+/// `kind`: `GOOGLE_CLASS` (a kimenet az `outcome`: updated, not_found, rejected, failed) vagy `APPLE_PUSH` (`outcome`: ok, partial, failed;
+/// a darabszámok a körből). A futás rövid életű adat: a végpont az utolsót és a 24 órát olvassa.
+model WalletRun {
+  id        String   @id @default(cuid())
+  kind      String
+  at        DateTime @default(now())
+  outcome   String
+  /// A Google kimenet HTTP-állapota vagy a hiba rövid kódja; a push körnél a hibák kódjai vesszővel (legfeljebb 200 karakter).
+  code      String?
+  devices   Int?
+  sent      Int?
+  removed   Int?
+  failed    Int?
+
+  @@index([kind, at])
+}
+
 /// Az Apple Wallet pass-ok eszköz-regisztrációi (kártya ec749b25, a frissítés Apple fele): amikor egy iPhone hozzáad egy pass-t, a Wallet
 /// regisztrálja magát nálunk (`deviceLibraryIdentifier` és `pushToken`), hogy értesíthessük a változásról. Egy sor = egy eszköz egy vevő
 /// kártyáján. A pass sorszáma a vevőszám, ezért nem tároljuk külön: a vevő sorából jön. A `pushToken` az eszköz értesítési címe, ezért a

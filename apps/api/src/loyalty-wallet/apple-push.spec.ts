@@ -395,3 +395,105 @@ describe("AppleWalletPushes: after a card change, once, after the quiet time", (
     }
   });
 });
+
+describe("AppleWalletPushes keeps each run's outcome for the health view (task t-20261203-wallet-egeszseg)", () => {
+  const config = (): LoyaltyWalletConfig => ({
+    enabled: true,
+    webUrl: "https://os.example.test",
+    linkSecret: "k".repeat(40),
+    linkTtlDays: 180,
+    apple: APPLE,
+    google: null,
+    problems: [],
+  });
+  const keep = () => {
+    const rows: Array<Record<string, unknown>> = [];
+    return {
+      rows,
+      repo: {
+        record: async (row: Record<string, unknown>) => void rows.push(row),
+      } as never,
+    };
+  };
+  const pushes = (
+    tokens: string[],
+    answers: Record<string, ApnsAnswer | "throw">,
+    runs: unknown,
+  ) =>
+    new AppleWalletPushes(
+      memoryStore(tokens).store as unknown as AppleRegistrationsRepository,
+      config(),
+      undefined,
+      fakeApns(answers).open,
+      runs as never,
+    );
+
+  it("a run where every device is accepted is `ok`, with the counts and no code", async () => {
+    const kept = keep();
+    await pushes(["d1", "d2"], {}, kept.repo).pushNow();
+    assert.deepEqual(kept.rows, [
+      {
+        kind: "APPLE_PUSH",
+        outcome: "ok",
+        code: null,
+        devices: 2,
+        sent: 2,
+        removed: 0,
+        failed: 0,
+      },
+    ]);
+  });
+
+  it("some accepted and some failed is `partial`, all failed is `failed`, and the failure codes travel as codes, not as text", async () => {
+    const partial = keep();
+    await pushes(
+      ["d1", "d2"],
+      { d2: { status: 500, reason: "InternalServerError" } },
+      partial.repo,
+    ).pushNow();
+    assert.equal(partial.rows[0]!.outcome, "partial");
+    assert.equal(partial.rows[0]!.sent, 1);
+    assert.equal(partial.rows[0]!.failed, 1);
+    assert.match(String(partial.rows[0]!.code), /500|InternalServerError/);
+    const failed = keep();
+    await pushes(["d1"], { d1: "throw" }, failed.repo).pushNow();
+    assert.equal(failed.rows[0]!.outcome, "failed");
+    assert.equal(failed.rows[0]!.sent, 0);
+  });
+
+  it("a dead token's removal is counted as removed, and the run is `ok` when nothing else failed", async () => {
+    const kept = keep();
+    await pushes(
+      ["d1"],
+      { d1: { status: 410, reason: "Unregistered" } },
+      kept.repo,
+    ).pushNow();
+    assert.equal(kept.rows[0]!.removed, 1);
+    assert.equal(kept.rows[0]!.outcome, "ok");
+  });
+
+  it("a run with no registered device is not kept (nothing was pushed), and a run that is skipped is not either", async () => {
+    const kept = keep();
+    await pushes([], {}, kept.repo).pushNow();
+    const off = keep();
+    const notSet = new AppleWalletPushes(
+      memoryStore(["d1"]).store as unknown as AppleRegistrationsRepository,
+      { ...config(), apple: null },
+      undefined,
+      fakeApns({}).open,
+      off.repo,
+    );
+    assert.ok("skipped" in (await notSet.pushNow()));
+    assert.deepEqual([kept.rows.length, off.rows.length], [0, 0]);
+  });
+
+  it("a recorder that fails does not change what the run answers", async () => {
+    const broken = {
+      record: async () => {
+        throw new Error("db down");
+      },
+    };
+    const outcome = await pushes(["d1"], {}, broken).pushNow();
+    assert.ok(!("skipped" in outcome) && outcome.sent === 1);
+  });
+});

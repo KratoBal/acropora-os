@@ -152,6 +152,35 @@ export class LoyaltyCardRepository {
   }
 
   /**
+   * THE RE-SENT CARD MAILS BY STATE (the fleet's health view): `sent` (the sender accepted), `pending` (reserved, not done, the claim still
+   * holds), `unconfirmed` (reserved, no `sentAt`, the claim expired: not known for sure whether it went out). A count only.
+   */
+  async refreshMailStates(
+    staleBefore: Date,
+  ): Promise<{ sent: number; pending: number; unconfirmed: number }> {
+    const [sent, pending, unconfirmed] = await Promise.all([
+      this.database.loyaltyCardRequest.count({
+        where: { kind: "WALLET_REFRESH", sentAt: { not: null } },
+      }),
+      this.database.loyaltyCardRequest.count({
+        where: {
+          kind: "WALLET_REFRESH",
+          sentAt: null,
+          requestedAt: { gte: staleBefore },
+        },
+      }),
+      this.database.loyaltyCardRequest.count({
+        where: {
+          kind: "WALLET_REFRESH",
+          sentAt: null,
+          requestedAt: { lt: staleBefore },
+        },
+      }),
+    ]);
+    return { sent, pending, unconfirmed };
+  }
+
+  /**
    * THE RE-SEND'S RESERVATION, ATOMIC PER CUSTOMER (barracuda, #3194). A customer has at most ONE re-send row (a partial unique index on
    * `customerId` where `kind = WALLET_REFRESH`), so the row IS the reservation: a send that gets it owns the customer's mail, one that
    * does not leaves the customer to whoever has it. Two sends at once, or a send retried after a time-out, therefore cannot both mail

@@ -14,6 +14,7 @@ import {
   type LoyaltyWalletConfig,
 } from "./loyalty-wallet.config.js";
 import { LOYALTY_WALLET_CONFIG } from "./loyalty-wallet.service.js";
+import { pushOutcomeOf, WalletRunsRepository } from "./wallet-runs.js";
 
 /** The APNs connection the pushes open (tests: a fake); by default HTTP/2 to APNs with the pass signer's certificate. */
 export const APNS_CONNECT = Symbol("APNS_CONNECT");
@@ -43,6 +44,10 @@ export class AppleWalletPushes {
     @Optional()
     @Inject(APNS_CONNECT)
     private readonly open: ApnsConnect = connectApns,
+    // the outcome of each push run, for the fleet's health view (task t-20261203-wallet-egeszseg); by token
+    @Optional()
+    @Inject(WalletRunsRepository)
+    private readonly runs: Pick<WalletRunsRepository, "record"> | null = null,
   ) {
     this.config = config ?? loadWalletConfig();
     changes?.onChange(() => this.schedule());
@@ -62,7 +67,23 @@ export class AppleWalletPushes {
     const apple = this.config.apple;
     if (!this.ready || !apple)
       return { skipped: "az Apple Wallet nincs beállítva" };
-    return pushPassUpdates(apple, this.store, this.open);
+    const outcome = await pushPassUpdates(apple, this.store, this.open);
+    // a run with no registered device pushed nothing: it is not a run to show; the others are kept, never throwing
+    if (this.runs && outcome.devices > 0)
+      try {
+        await this.runs.record({
+          kind: "APPLE_PUSH",
+          outcome: pushOutcomeOf(outcome),
+          code: outcome.failures.join(",") || null,
+          devices: outcome.devices,
+          sent: outcome.sent,
+          removed: outcome.removed,
+          failed: outcome.failed,
+        });
+      } catch {
+        this.logger.warn("Apple Wallet push: a kimenet nem tárolódott");
+      }
+    return outcome;
   }
 
   private schedule(): void {
