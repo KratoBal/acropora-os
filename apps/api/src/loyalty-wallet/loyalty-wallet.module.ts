@@ -4,6 +4,7 @@ import { LoyaltyCardTextsModule } from "../loyalty-card-texts/loyalty-card-texts
 import { AppleRegistrationsRepository } from "./apple-registrations.repository.js";
 import { AppleWebServiceController } from "./apple-web-service.controller.js";
 import { AppleWebService } from "./apple-web-service.js";
+import { AppleWalletPushes } from "./apple-wallet-push.service.js";
 import { LoyaltyWalletAdminController } from "./loyalty-wallet-admin.controller.js";
 import { LoyaltyWalletController } from "./loyalty-wallet.controller.js";
 import { LoyaltyWalletRepository } from "./loyalty-wallet.repository.js";
@@ -22,6 +23,8 @@ import { LoyaltyWalletLinks } from "./loyalty-wallet.service.js";
     LoyaltyWalletLinks,
     AppleRegistrationsRepository,
     AppleWebService,
+    // the push after a card change (ec749b25, step 3): listens to the card's change notifier, nothing to call it
+    AppleWalletPushes,
   ],
   exports: [LoyaltyWalletLinks],
 })

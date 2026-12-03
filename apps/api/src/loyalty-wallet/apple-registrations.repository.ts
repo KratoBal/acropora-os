@@ -18,8 +18,18 @@ export interface AppleRegistrationStore {
   ): Promise<boolean>;
 }
 
+/** What the APNs push reads and cleans (card ec749b25, the push PR): every device token once, and a dead token's rows. */
+export interface ApplePushTokenStore {
+  /** Every registered push token, each once (a device with several passes is one push: the pass list it then asks covers them all). */
+  allPushTokens(): Promise<string[]>;
+  /** Removes every registration with this push token (APNs said it is no longer valid); the number removed. */
+  removeByPushToken(pushToken: string): Promise<number>;
+}
+
 @Injectable()
-export class AppleRegistrationsRepository implements AppleRegistrationStore {
+export class AppleRegistrationsRepository
+  implements AppleRegistrationStore, ApplePushTokenStore
+{
   async customerIdBySerial(serial: string): Promise<string | null> {
     const customer = await prisma.customer.findFirst({
       where: { customerNumber: serial, archivedAt: null },
@@ -66,5 +76,20 @@ export class AppleRegistrationsRepository implements AppleRegistrationStore {
       where: { customerId, deviceLibraryIdentifier },
     });
     return count > 0;
+  }
+
+  async allPushTokens(): Promise<string[]> {
+    const rows = await prisma.appleWalletRegistration.findMany({
+      distinct: ["pushToken"],
+      select: { pushToken: true },
+    });
+    return rows.map((row) => row.pushToken);
+  }
+
+  async removeByPushToken(pushToken: string): Promise<number> {
+    const { count } = await prisma.appleWalletRegistration.deleteMany({
+      where: { pushToken },
+    });
+    return count;
   }
 }
