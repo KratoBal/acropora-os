@@ -62,16 +62,46 @@ describe("AppleRegistrationsRepository", { skip: gate.mode === "skip" }, () => {
     assert.equal(await repository.customerBySerial("NINCS-SOHA"), null);
   });
 
+  it("past `keep` devices on a pass the OLDEST registration goes; another customer's devices are not touched (barracuda, 2026-12-03, point 7)", async () => {
+    const mine = await customer("many");
+    const other = await customer("neighbour");
+    const device = (i: number) =>
+      `${"m".repeat(29)}${String(i).padStart(3, "0")}`;
+    await repository.register(other.id, device(0), "a".repeat(64), 3);
+    for (let i = 0; i < 3; i += 1)
+      assert.deepEqual(
+        await repository.register(mine.id, device(i), "a".repeat(64), 3),
+        { created: true, evicted: 0 },
+      );
+    // the same device again is no new row and evicts nothing
+    assert.deepEqual(
+      await repository.register(mine.id, device(2), "c".repeat(64), 3),
+      { created: false, evicted: 0 },
+    );
+    assert.deepEqual(
+      await repository.register(mine.id, device(3), "a".repeat(64), 3),
+      { created: true, evicted: 1 },
+    );
+    assert.deepEqual(
+      (await rows(mine.id)).map((row) => row.deviceLibraryIdentifier),
+      [device(1), device(2), device(3)],
+    );
+    assert.deepEqual(
+      (await rows(other.id)).map((row) => row.deviceLibraryIdentifier),
+      [device(0)],
+    );
+  });
+
   it("registers a device once, and a second registration takes the new push token", async () => {
     const row = await customer("twice");
     const device = `${"d".repeat(31)}1`;
-    assert.equal(
-      await repository.register(row.id, device, "a".repeat(64)),
-      true,
+    assert.deepEqual(
+      await repository.register(row.id, device, "a".repeat(64), 10),
+      { created: true, evicted: 0 },
     );
-    assert.equal(
-      await repository.register(row.id, device, "b".repeat(64)),
-      false,
+    assert.deepEqual(
+      await repository.register(row.id, device, "b".repeat(64), 10),
+      { created: false, evicted: 0 },
     );
     assert.deepEqual(await rows(row.id), [
       { deviceLibraryIdentifier: device, pushToken: "b".repeat(64) },
@@ -83,9 +113,9 @@ describe("AppleRegistrationsRepository", { skip: gate.mode === "skip" }, () => {
     const other = await customer("unreg-2");
     const one = `${"e".repeat(31)}1`;
     const two = `${"e".repeat(31)}2`;
-    await repository.register(mine.id, one, "a".repeat(64));
-    await repository.register(mine.id, two, "a".repeat(64));
-    await repository.register(other.id, one, "a".repeat(64));
+    await repository.register(mine.id, one, "a".repeat(64), 10);
+    await repository.register(mine.id, two, "a".repeat(64), 10);
+    await repository.register(other.id, one, "a".repeat(64), 10);
     assert.equal(await repository.unregister(mine.id, one), true);
     assert.equal(await repository.unregister(mine.id, one), false);
     assert.deepEqual(
@@ -104,10 +134,15 @@ describe("AppleRegistrationsRepository", { skip: gate.mode === "skip" }, () => {
     const second = await customer("dev-2");
     const archived = await customer("dev-3");
     const device = `${"c".repeat(31)}1`;
-    await repository.register(first.id, device, "a".repeat(64));
-    await repository.register(second.id, device, "a".repeat(64));
-    await repository.register(archived.id, device, "a".repeat(64));
-    await repository.register(first.id, `${"c".repeat(31)}2`, "a".repeat(64));
+    await repository.register(first.id, device, "a".repeat(64), 10);
+    await repository.register(second.id, device, "a".repeat(64), 10);
+    await repository.register(archived.id, device, "a".repeat(64), 10);
+    await repository.register(
+      first.id,
+      `${"c".repeat(31)}2`,
+      "a".repeat(64),
+      10,
+    );
     await prisma.customer.update({
       where: { id: archived.id },
       data: { archivedAt: new Date() },
@@ -125,7 +160,7 @@ describe("AppleRegistrationsRepository", { skip: gate.mode === "skip" }, () => {
 
   it("goes with the customer when the customer is deleted", async () => {
     const row = await customer("gone");
-    await repository.register(row.id, `${"f".repeat(31)}1`, "a".repeat(64));
+    await repository.register(row.id, `${"f".repeat(31)}1`, "a".repeat(64), 10);
     await prisma.customer.delete({ where: { id: row.id } });
     assert.equal(
       await prisma.appleWalletRegistration.count({

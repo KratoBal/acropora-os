@@ -208,9 +208,9 @@ export class LoyaltyWalletLinks implements OnApplicationBootstrap {
 
   /** The Google hero image's public address (the content's hash in the query breaks the cache when it is replaced), or null. */
   private async heroUrl(): Promise<string | null> {
-    const hero = await this.cardImages?.content("google-hero");
+    const hero = await this.cardImages?.digest("google-hero");
     return hero
-      ? `${this.config.webUrl}/api/public/loyalty-wallet/hero.png?v=${hero.sha256.slice(0, 16)}`
+      ? `${this.config.webUrl}/api/public/loyalty-wallet/hero.png?v=${hero.slice(0, 16)}`
       : null;
   }
 
@@ -274,7 +274,8 @@ export class LoyaltyWalletLinks implements OnApplicationBootstrap {
     const config = this.config.apple;
     if (!config) return tags;
     const texts = await this.texts();
-    const strip = (await this.cardImages?.content("apple-strip"))?.sha256 ?? "";
+    // the digest only (barracuda, 2026-12-03): the list asking for these tags carries no token, and the strip's bytes are up to 4 MB
+    const strip = (await this.cardImages?.digest("apple-strip")) ?? "";
     for (const customer of customers) {
       if (!isLatin1(customer.customerNumber)) continue;
       const content = passJson(

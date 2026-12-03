@@ -37,6 +37,11 @@ type StatusSetter = { status(code: number): unknown };
 @Controller("public/loyalty-wallet/apple-ws/v1")
 export class AppleWebServiceController {
   static readonly calls = new IpRateLimiter(60, 2000);
+  /**
+   * A registration writes a row, and with a pass token anyone holding it could write many (barracuda, 2026-12-03, point 7): a device
+   * registers once when a pass is added, so the write has its own, much tighter limit, checked on top of the calls above.
+   */
+  static readonly registrations = new IpRateLimiter(10, 200);
   /** The device log carries no token and writes to our log: a much tighter limit than the calls above (barracuda, #3191). */
   static readonly logs = new IpRateLimiter(5, 100);
 
@@ -60,6 +65,7 @@ export class AppleWebServiceController {
     @Res({ passthrough: true }) response: StatusSetter,
   ): Promise<void> {
     AppleWebServiceController.calls.check(callerAddress(request));
+    AppleWebServiceController.registrations.check(callerAddress(request));
     const outcome = await this.web.register({
       deviceLibraryIdentifier: device,
       passTypeId,

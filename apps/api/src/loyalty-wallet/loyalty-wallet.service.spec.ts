@@ -291,7 +291,13 @@ describe(
         .toBuffer();
       const prepared = await prepareLoyaltyCardImage("apple-strip", png);
       const withStrip = new LoyaltyCardImagesService({
-        all: async () => [],
+        all: async () => [
+          {
+            slot: "apple-strip",
+            sha256: prepared.sha256,
+            updatedAt: new Date(),
+          },
+        ],
         get: async (slot: string) =>
           slot === "apple-strip"
             ? {
@@ -408,7 +414,12 @@ describe("LoyaltyWalletLinks: the card's Wallet images (55864e4c)", () => {
       rows.map(([slot, content, sha256]) => [slot, { content, sha256 }]),
     );
     const store: LoyaltyCardImageStore = {
-      all: async () => [],
+      all: async () =>
+        [...map].map(([slot, r]) => ({
+          slot,
+          sha256: r.sha256,
+          updatedAt: NOW,
+        })),
       get: async (slot) => {
         const r = map.get(slot);
         return r

@@ -97,6 +97,19 @@ describe("pushPassUpdates", () => {
     assert.deepEqual(apns.counts(), { opened: 0, closed: 0 });
   });
 
+  it("a token of another topic (400 DeviceTokenNotForTopic) is removed, not pushed again on the next change (barracuda, 2026-12-03, point 7)", async () => {
+    const { store, removed } = memoryStore(["ok-1", "topic"]);
+    const apns = fakeApns({
+      topic: { status: 400, reason: "DeviceTokenNotForTopic" },
+    });
+    const outcome = await pushPassUpdates(APPLE, store, apns.open);
+    assert.deepEqual(
+      [outcome.sent, outcome.removed, outcome.failed],
+      [1, 1, 0],
+    );
+    assert.deepEqual(removed, ["topic"]);
+  });
+
   it("each device once; a dead token's registrations are removed, other errors only counted, and the run goes on to the end", async () => {
     const { store, rows, removed } = memoryStore([
       "ok-1",
@@ -161,9 +174,17 @@ describe("pushPassUpdates", () => {
     );
   });
 
-  it("only 410 and a 400 BadDeviceToken are a dead token; the reason is a short code or nothing", () => {
+  it("only 410 and a 400 BadDeviceToken or DeviceTokenNotForTopic are a dead token; the reason is a short code or nothing", () => {
     assert.equal(isDeadToken({ status: 410, reason: null }), true);
     assert.equal(isDeadToken({ status: 400, reason: "BadDeviceToken" }), true);
+    assert.equal(
+      isDeadToken({ status: 400, reason: "DeviceTokenNotForTopic" }),
+      true,
+    );
+    assert.equal(
+      isDeadToken({ status: 403, reason: "DeviceTokenNotForTopic" }),
+      false,
+    );
     assert.equal(isDeadToken({ status: 400, reason: "BadTopic" }), false);
     assert.equal(isDeadToken({ status: 403, reason: "BadCertificate" }), false);
     assert.equal(

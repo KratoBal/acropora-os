@@ -37,6 +37,14 @@ export type AppleRegistrationOutcome =
   | "bad-request";
 
 const DEVICE_ID = /^[A-Za-z0-9._:-]{8,128}$/;
+
+/**
+ * THE DEVICES ONE PASS KEEPS (barracuda's outer-surface review, 2026-12-03, point 7): the pass token lets its holder register any number
+ * of made-up devices, and every one is a push after each card change. Past this many the OLDEST registration goes, not the new one: a
+ * refused registration is silent on the phone (the Wallet does not retry it and the customer is not told), so a full list would lock
+ * out the customer's NEW phone, while the oldest row is the likeliest to be a phone they no longer use. Ten covers a family's devices.
+ */
+export const APPLE_DEVICES_PER_PASS = 10;
 const PUSH_TOKEN = /^[A-Za-z0-9+/=_-]{16,256}$/;
 
 @Injectable()
@@ -92,11 +100,16 @@ export class AppleWebService {
       !PUSH_TOKEN.test(input.pushToken)
     )
       return "bad-request";
-    const created = await this.store.register(
+    const { created, evicted } = await this.store.register(
       gate.customer.id,
       input.deviceLibraryIdentifier,
       input.pushToken,
+      APPLE_DEVICES_PER_PASS,
     );
+    if (evicted > 0)
+      this.logger.warn(
+        `Apple Wallet: egy kártyán ${APPLE_DEVICES_PER_PASS} eszköz felett ${evicted} legrégebbi regisztráció törölve`,
+      );
     return created ? "created" : "exists";
   }
 
@@ -155,6 +168,8 @@ export class AppleWebService {
     const customers = await this.store.customersOfDevice(
       input.deviceLibraryIdentifier,
     );
+    // an unknown device (the call carries no token, the id is the caller's): 204 before anything about the passes is read
+    if (customers.length === 0) return "none";
     const tags = await this.passes.applePassTags(customers);
     const serials = [...tags.keys()].sort();
     if (serials.length === 0) return "none";
