@@ -250,6 +250,25 @@ describe(
         }),
     );
 
+    /**
+     * The server side sees a client's session close AFTER the run returned (the FIN travels, the socket 'close' event follows), so a
+     * count taken right after the run is a race (main 2dffbddf: 1 !== 0). Poll until no connection is left, up to a deadline, and return
+     * the last count: a run that really forgot to close still fails, after the deadline instead of at once.
+     */
+    async function connectionsOnceClosed(deadlineMs = 5000): Promise<number> {
+      const count = () =>
+        new Promise<number>((resolve) =>
+          server.getConnections((_, open) => resolve(open)),
+        );
+      const stopAt = Date.now() + deadlineMs;
+      let open = await count();
+      while (open > 0 && Date.now() < stopAt) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        open = await count();
+      }
+      return open;
+    }
+
     it("POSTs an empty JSON to /3/device/<token> with the Pass Type ID as apns-topic and the signer certificate as the client certificate", async () => {
       const apple = {
         ...APPLE,
@@ -288,11 +307,11 @@ describe(
       assert.equal(first.body, "{}");
       assert.equal(first.clientCert, true);
       // the run closed its connection: no session is left open on the server
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      const openSessions = await new Promise<number>((resolve) =>
-        server.getConnections((_, count) => resolve(count)),
+      assert.equal(
+        await connectionsOnceClosed(),
+        0,
+        "the connection is closed after the run",
       );
-      assert.equal(openSessions, 0, "the connection is closed after the run");
     });
 
     it(
@@ -323,11 +342,11 @@ describe(
           ["/3/device/token-that-will-hang", "/3/device/token-next-0001"],
           "both requests arrived; the first got no answer, and the run went on to the second",
         );
-        await new Promise((resolve) => setTimeout(resolve, 50));
-        const openSessions = await new Promise<number>((resolve) =>
-          server.getConnections((_, count) => resolve(count)),
+        assert.equal(
+          await connectionsOnceClosed(),
+          0,
+          "the session is closed after the run",
         );
-        assert.equal(openSessions, 0, "the session is closed after the run");
       },
     );
   },
