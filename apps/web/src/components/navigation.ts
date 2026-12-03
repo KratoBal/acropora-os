@@ -809,6 +809,9 @@ export function favoritesGroup(
  * order list. Without `others` the outer entry lights up as well, and two
  * headings in the same group look equally current.
  *
+ * A path an entry lists in `alsoActiveOn` counts as that entry's own here
+ * too, or the shorter entry above it lights up beside it.
+ *
  * `exact` stays for the case the paths cannot express: an entry that owns its
  * own page and nothing underneath it.
  */
@@ -827,10 +830,16 @@ export function isNavigationItemActive(
   if (item.exact) return false;
   if (!pathname.startsWith(`${item.href}/`)) return false;
 
+  // an entry also owns the paths it lists in `alsoActiveOn`: /webshop/vevoi-szovegek is Webshop beállítások, not the UNAS order
+  // list it starts with (picasso, f0b70dbd; seen on the test web 2026-12-03, where the favourite star took the order list too)
   return !others.some(
     (other) =>
-      other.href.length > item.href.length &&
-      (pathname === other.href || pathname.startsWith(`${other.href}/`)),
+      other !== item &&
+      [other.href, ...(other.alsoActiveOn ?? [])].some(
+        (path) =>
+          path.length > item.href.length &&
+          (pathname === path || pathname.startsWith(`${path}/`)),
+      ),
   );
 }
 
