@@ -4,6 +4,7 @@ import { PERMISSIONS } from "@acropora/types";
 import { RequirePermissions } from "../../auth/decorators/require-permissions.decorator.js";
 import { UnasAuthService } from "../../imports/unas/unas-auth.service.js";
 import { UnasCustomerSyncRunsQueryDto } from "./dto/unas-customer-sync-runs-query.dto.js";
+import { UnasCustomerPointsScheduler } from "./unas-customer-points.scheduler.js";
 import { UnasCustomerSyncRepository } from "./unas-customer-sync.repository.js";
 import { UnasCustomerSyncService } from "./unas-customer-sync.service.js";
 
@@ -13,6 +14,7 @@ export class UnasCustomerSyncController {
     private readonly auth: UnasAuthService,
     private readonly sync: UnasCustomerSyncService,
     private readonly repository: UnasCustomerSyncRepository,
+    private readonly points: UnasCustomerPointsScheduler,
   ) {}
 
   @Post("sync")
@@ -22,12 +24,14 @@ export class UnasCustomerSyncController {
     return this.sync.runIncremental(token);
   }
 
-  /** The points-only sync once, by hand (card 5cb844bf): the balances of every linked customer, nothing else; the answer counts. */
+  /**
+   * The points-only sync once, by hand (card 5cb844bf): the balances of every linked customer, nothing else; the answer counts.
+   * On the scheduler's own guard: a 409 while a round runs.
+   */
   @Post("points-sync")
   @RequirePermissions(PERMISSIONS.CUSTOMERS_MANAGE)
-  async runPoints() {
-    const token = await this.auth.getToken();
-    return this.sync.runPointsOnly(token);
+  runPoints() {
+    return this.points.runByHand();
   }
 
   @Get("sync-runs/:runId")

@@ -49,10 +49,6 @@ export class UnasCustomerSyncService {
   }
 
   /**
-   * The one-time backfill of the tax fields (acrobot 42670): a full UNAS pull, read only, then the fill-if-empty rule
-   * on the existing rows. Null when it already ran.
-   */
-  /**
    * THE POINTS-ONLY SYNC (card 5cb844bf): the WHOLE UNAS customer list (a points move need not change the record's modification
    * date, so no window), and only the balances written (`applyPoints`).
    */
@@ -65,6 +61,10 @@ export class UnasCustomerSyncService {
     return this.repository.applyPoints(customers, now);
   }
 
+  /**
+   * The one-time backfill of the tax fields (acrobot 42670): a full UNAS pull, read only, then the fill-if-empty rule
+   * on the existing rows. Null when it already ran.
+   */
   async runTaxBackfill(
     token: string,
     now = new Date(),

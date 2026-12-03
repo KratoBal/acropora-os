@@ -14,7 +14,9 @@ import type {
 import { generateCode } from "../../common/code-generator.util.js";
 import {
   unasPointsPlan,
+  unasPointsReferenceChunks,
   type UnasCustomerPointsCounts,
+  type UnasPointsReference,
 } from "./unas-customer-points.js";
 import { retryOnTakenCode } from "../../common/unique-code.util.js";
 import {
@@ -472,14 +474,19 @@ export class UnasCustomerSyncRepository extends Repository {
     customers: readonly UnasApiCustomer[],
     readAt: Date,
   ): Promise<UnasCustomerPointsCounts> {
-    const references = await prisma.externalReference.findMany({
-      where: {
-        system: "UNAS",
-        entityType: EXTERNAL_ENTITY_TYPE,
-        externalId: { in: customers.map((customer) => customer.externalId) },
-      },
-      select: { externalId: true, entityId: true, metadata: true },
-    });
+    // in slices: one bound parameter per customer, and the whole UNAS list may outgrow the Postgres limit (barracuda, #3176)
+    const references: UnasPointsReference[] = [];
+    for (const ids of unasPointsReferenceChunks(customers))
+      references.push(
+        ...(await prisma.externalReference.findMany({
+          where: {
+            system: "UNAS",
+            entityType: EXTERNAL_ENTITY_TYPE,
+            externalId: { in: ids },
+          },
+          select: { externalId: true, entityId: true, metadata: true },
+        })),
+      );
     const { writes, counts } = unasPointsPlan(customers, references);
     for (const write of writes)
       await prisma.customer.update({
