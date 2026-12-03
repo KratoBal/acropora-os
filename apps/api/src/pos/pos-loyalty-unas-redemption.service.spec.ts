@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import {
   BadRequestException,
   ConflictException,
+  NotFoundException,
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { Prisma, type PosLoyaltyRedemption } from "@acropora/database";
@@ -92,6 +93,7 @@ function fakeUnas(balance: number | null, accounts = 1) {
 /** The redemption rows in memory, with the repository's contract (claim, the atomic undo claim, the unfinished rows by ledger). */
 function fakeRows() {
   const rows = new Map<string, PosLoyaltyRedemption>();
+  const resolved: Array<{ id: string; userId: string; note: string }> = [];
   let n = 0;
   const base = (over: Partial<PosLoyaltyRedemption>): PosLoyaltyRedemption => ({
     id: `red-${++n}`,
@@ -162,6 +164,24 @@ function fakeRows() {
       rows.set(id, { ...row, state: "UNDO_PENDING" });
       return true;
     },
+    resolveDivergedRedemption: async (
+      id: string,
+      userId: string,
+      note: string,
+    ) => {
+      const row = rows.get(id);
+      if (!row || row.ledger !== "UNAS" || row.state !== "DIVERGED")
+        return null;
+      const next = {
+        ...row,
+        state: "UNDONE" as const,
+        reason: "RESOLVED_BY_HAND",
+        lastError: null,
+      };
+      rows.set(id, next);
+      resolved.push({ id, userId, note });
+      return next;
+    },
     unfinishedRedemptions: async (
       before: Date,
       _limit: number,
@@ -175,7 +195,12 @@ function fakeRows() {
           r.updatedAt <= before,
       ),
   };
-  return { rows, repo: repo as unknown as PosLoyaltyRepository, base };
+  return {
+    rows,
+    repo: repo as unknown as PosLoyaltyRepository,
+    base,
+    resolved,
+  };
 }
 
 function build(
@@ -506,5 +531,67 @@ describe("PosLoyaltyUnasRedemptionService.release and the scheduler", () => {
     assert.equal(unas.state.balance, 1500);
     assert.equal(store.rows.get(reserved.id)!.state, "UNDONE");
     assert.equal(store.rows.get(medusa.id)!.state, "DEBITED");
+  });
+});
+
+describe("PosLoyaltyUnasRedemptionService.resolveDiverged (barracuda on #432: the way a DIVERGED row closes)", () => {
+  it("closes a DIVERGED UNAS row as UNDONE with the person and the note, and writes nothing to the UNAS", async () => {
+    const { service, unas, store } = build(ON, 1500);
+    unas.plan.landInstead = 777;
+    await assert.rejects(service.reserve(request()), /nem igazolható/);
+    const writes = unas.state.writes.length;
+    assert.deepEqual(
+      await service.resolveDiverged(
+        "red-1",
+        "user-9",
+        "  A webshopban 1500-ra javitottam kezzel.  ",
+      ),
+      {
+        id: "red-1",
+        state: "UNDONE",
+        reason: "RESOLVED_BY_HAND",
+      },
+    );
+    assert.deepEqual(store.resolved, [
+      {
+        id: "red-1",
+        userId: "user-9",
+        note: "A webshopban 1500-ra javitottam kezzel.",
+      },
+    ]);
+    assert.equal(
+      unas.state.writes.length,
+      writes,
+      "nothing written to the UNAS",
+    );
+  });
+
+  it("refuses an unknown row, a webshop (Medusa) row (404), and a row that is not DIVERGED (409)", async () => {
+    const { service, store } = build(ON, 1500);
+    await assert.rejects(
+      service.resolveDiverged("nincs", "u", "tiz karakter"),
+      NotFoundException,
+    );
+    // a padded one-letter note is refused before anything is read
+    await assert.rejects(
+      service.resolveDiverged("nincs", "u", "          x          "),
+      BadRequestException,
+    );
+    const medusa = store.base({
+      ledger: "MEDUSA",
+      medusaCustomerId: "cus_m",
+      state: "DIVERGED",
+    });
+    store.rows.set(medusa.id, medusa);
+    await assert.rejects(
+      service.resolveDiverged(medusa.id, "u", "tiz karakter"),
+      NotFoundException,
+    );
+    const reserved = await service.reserve(request());
+    await assert.rejects(
+      service.resolveDiverged(reserved.id, "u", "tiz karakter"),
+      ConflictException,
+    );
+    assert.equal(store.resolved.length, 0);
   });
 });

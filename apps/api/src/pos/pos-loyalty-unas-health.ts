@@ -31,6 +31,38 @@ export interface UnasPointsLedgerSummary {
   diverged: UnasPointsDivergedRow[];
 }
 
+/** Egy emberi döntésre váró UNAS-beváltás (e295215d): eladása nincs, ezért a sor azonosítója; vevő-adat és UNAS-azonosító nincs benne. */
+export interface UnasRedemptionDivergedRow {
+  redemptionId: string;
+  reason: string | null;
+  points: number;
+  updatedAt: string;
+}
+
+/** A bolti beváltás a UNAS-egyenlegből (e295215d, a `PosLoyaltyRedemption` UNAS-sorai). */
+export interface UnasRedemptionSummary {
+  byState: Record<string, number>;
+  /**
+   * A nyitott sorok kora az utolsó érintésük óta: a visszaírásra váró (UNDO_PENDING) és az eladás nélküli levonás (DEBITED). Az
+   * ütemező 15 perc után nyúl hozzájuk, tehát egy órán túl a sor beragadt.
+   */
+  openByAge: PendingAgeBuckets;
+  /** A legújabb ELTÉRÉS sorok (legfeljebb 50), a legújabb elöl. */
+  diverged: UnasRedemptionDivergedRow[];
+}
+
+/** A beváltás összesítésének nyers adatai, ahogy a lekérdezések adják. */
+export interface RedemptionFacts {
+  states: { state: string; count: number }[];
+  openUpdatedAt: Date[];
+  diverged: {
+    id: string;
+    reason: string | null;
+    points: number;
+    updatedAt: Date;
+  }[];
+}
+
 /** `GET /health/pos-loyalty-unas`: a bolti pont UNAS-írásának összesítése (kártya e184b859). */
 export interface UnasPointsHealth {
   generatedAt: string;
@@ -40,9 +72,12 @@ export interface UnasPointsHealth {
     write: boolean;
     approvalSet: boolean;
     percent: number;
+    /** a bolti beváltás a UNAS-egyenlegből (`POS_LOYALTY_UNAS_REDEEM`, az írással és a jóváhagyással együtt) */
+    redeem: boolean;
   };
   accruals: UnasPointsLedgerSummary;
   reversals: UnasPointsLedgerSummary;
+  redemptions: UnasRedemptionSummary;
 }
 
 /** Az összesítés nyers adatai egy táblából (jóváírás vagy visszavonás), ahogy a lekérdezések adják. */
@@ -90,6 +125,41 @@ export function summarizeLedger(
       salesOrderId: row.salesOrderId,
       orderNumber: row.orderNumber,
       reason: row.reason,
+      updatedAt: row.updatedAt.toISOString(),
+    })),
+  };
+}
+
+/** A vödrökbe sorolás: az idő a megadott pillanat óta (létrehozás vagy utolsó érintés). */
+function ageBuckets(times: readonly Date[], now: Date): PendingAgeBuckets {
+  const buckets: PendingAgeBuckets = {
+    under15m: 0,
+    under1h: 0,
+    under24h: 0,
+    over24h: 0,
+  };
+  for (const at of times) {
+    const age = now.getTime() - at.getTime();
+    const bucket = PENDING_AGE_BUCKETS.find(([, limit]) => age < limit);
+    buckets[bucket ? bucket[0] : "over24h"] += 1;
+  }
+  return buckets;
+}
+
+/** A beváltás összesítése (adatbázis nélkül mérhető). */
+export function summarizeRedemptions(
+  facts: RedemptionFacts,
+  now: Date,
+): UnasRedemptionSummary {
+  return {
+    byState: Object.fromEntries(
+      facts.states.map((row) => [row.state, row.count]),
+    ),
+    openByAge: ageBuckets(facts.openUpdatedAt, now),
+    diverged: facts.diverged.map((row) => ({
+      redemptionId: row.id,
+      reason: row.reason,
+      points: row.points,
       updatedAt: row.updatedAt.toISOString(),
     })),
   };
@@ -154,6 +224,42 @@ export class PosLoyaltyUnasHealthRepository {
         reason: row.reason,
         updatedAt: row.updatedAt,
       })),
+    };
+  }
+
+  /** A bolti beváltás UNAS-sorai (a webshop-főkönyvé, a MEDUSA ledger, nem ír a UNAS-ba, az nem tartozik ide). */
+  async redemptions(): Promise<RedemptionFacts> {
+    const unas = { ledger: "UNAS" as const };
+    const [states, open, diverged] = await Promise.all([
+      prisma.posLoyaltyRedemption.groupBy({
+        by: ["state"],
+        where: unas,
+        _count: { _all: true },
+      }),
+      prisma.posLoyaltyRedemption.findMany({
+        where: {
+          ...unas,
+          OR: [
+            { state: "UNDO_PENDING" },
+            { state: "DEBITED", salesOrderId: null },
+          ],
+        },
+        select: { updatedAt: true },
+      }),
+      prisma.posLoyaltyRedemption.findMany({
+        where: { ...unas, state: "DIVERGED" },
+        orderBy: { updatedAt: "desc" },
+        take: DIVERGED_LIMIT,
+        select: { id: true, reason: true, points: true, updatedAt: true },
+      }),
+    ]);
+    return {
+      states: states.map((row) => ({
+        state: row.state,
+        count: row._count._all,
+      })),
+      openUpdatedAt: open.map((row) => row.updatedAt),
+      diverged,
     };
   }
 

@@ -4,6 +4,7 @@ import {
   Inject,
   Injectable,
   Logger,
+  NotFoundException,
   Optional,
   ServiceUnavailableException,
 } from "@nestjs/common";
@@ -184,6 +185,34 @@ export class PosLoyaltyUnasRedemptionService {
         `UNAS-beváltás: a visszaírás nem ment át (${id}): ${failureCode(error)}`,
       );
     }
+  }
+
+  /**
+   * A DIVERGED SOR LEZÁRÁSA KÉZI RENDEZÉS UTÁN (barracuda, #432: e nélkül a feloldatlan riasztás sosem áll le). Egy ember a webshopban
+   * (UNAS) megnézte, és ha kellett, kézzel rendbe tette a vevő egyenlegét; utána ezzel zárja le a sort: UNDONE, a megjegyzésével
+   * és a nevével az audit-naplóban. A UNAS-ba ez NEM ír. 404: nincs ilyen UNAS-sor; 409: a sor nem DIVERGED.
+   */
+  async resolveDiverged(id: string, userId: string, note: string) {
+    // the endpoint's DTO trims and checks; a caller past it gets the same rule here
+    if (note.trim().length < 10)
+      throw new BadRequestException(
+        "Írd le röviden, mit ellenőriztél vagy javítottál a webshopban (legalább 10 karakter).",
+      );
+    const row = await this.rows.findRedemption(id);
+    if (!row || row.ledger !== "UNAS")
+      throw new NotFoundException("Nincs ilyen bolti beváltás.");
+    if (row.state !== "DIVERGED")
+      throw new ConflictException(
+        "Csak egy ellenőrzésre váró (DIVERGED) beváltás zárható le kézzel.",
+      );
+    const resolved = await this.rows.resolveDivergedRedemption(
+      id,
+      userId,
+      note.trim(),
+    );
+    if (!resolved)
+      throw new ConflictException("A beváltást közben valaki más lezárta.");
+    return { id: resolved.id, state: resolved.state, reason: resolved.reason };
   }
 
   /** Az ütemező köre: az elveszett (régen mozdulatlan, eladás nélküli) és a félbemaradt visszaírások; a válasz a most lezártak száma. */

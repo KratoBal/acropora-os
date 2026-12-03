@@ -150,6 +150,41 @@ export class PosLoyaltyRepository {
     }
   }
 
+  /**
+   * A DIVERGED UNAS-beváltás kézi lezárása (e295215d; barracuda, #432): csak DIVERGED UNAS-sorból, UNDONE-ra, a lezáró nevével és
+   * megjegyzésével egy audit-sorban, egy tranzakcióban. `null`: nincs ilyen sor, vagy már nem DIVERGED (egy párhuzamos lezárás nyert).
+   */
+  async resolveDivergedRedemption(
+    id: string,
+    userId: string,
+    note: string,
+  ): Promise<PosLoyaltyRedemption | null> {
+    return prisma.$transaction(async (tx) => {
+      const before = await tx.posLoyaltyRedemption.findUnique({
+        where: { id },
+      });
+      const { count } = await tx.posLoyaltyRedemption.updateMany({
+        where: { id, ledger: "UNAS", state: "DIVERGED" },
+        data: { state: "UNDONE", reason: "RESOLVED_BY_HAND", lastError: null },
+      });
+      if (count !== 1 || !before) return null;
+      await tx.auditLog.create({
+        data: {
+          action: "pos_loyalty_redemption.resolved",
+          entityType: "PosLoyaltyRedemption",
+          entityId: id,
+          userId,
+          metadata: {
+            previousReason: before.reason,
+            points: before.points,
+            note,
+          },
+        },
+      });
+      return tx.posLoyaltyRedemption.findUnique({ where: { id } });
+    });
+  }
+
   findRedemption(id: string): Promise<PosLoyaltyRedemption | null> {
     return prisma.posLoyaltyRedemption.findUnique({ where: { id } });
   }

@@ -30,6 +30,49 @@ describe("PosController permissions", () => {
     ]);
   });
 
+  it("the DIVERGED UNAS redemption closes by hand only with orders.manage, with a note of at least 10 characters (e295215d)", async () => {
+    assert.deepEqual(
+      permissionsFor(PosController.prototype.resolveRedemption),
+      [PERMISSIONS.ORDERS_MANAGE],
+    );
+    const { validate } = await import("class-validator");
+    const { plainToInstance } = await import("class-transformer");
+    const { ResolvePosRedemptionDto } =
+      await import("./dto/resolve-pos-redemption.dto.js");
+    const errors = async (note: unknown) =>
+      (await validate(plainToInstance(ResolvePosRedemptionDto, { note })))
+        .length;
+    assert.equal(await errors("rovid"), 1);
+    // ten spaces around one letter is not a note: the length is measured after the trim
+    assert.equal(await errors(`          x          `), 1);
+    assert.equal(await errors(undefined), 1);
+    assert.equal(await errors("x".repeat(501)), 1);
+    assert.equal(await errors("A webshopban kezzel javitottam."), 0);
+    const calls: unknown[] = [];
+    const controller = new PosController(
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {
+        resolveDiverged: async (...args: unknown[]) => {
+          calls.push(args);
+          return { id: "red-1", state: "UNDONE", reason: "RESOLVED_BY_HAND" };
+        },
+      } as never,
+    );
+    await controller.resolveRedemption(
+      "red-1",
+      { note: "A webshopban kezzel javitottam." },
+      { id: "user-9" } as never,
+    );
+    assert.deepEqual(calls, [
+      ["red-1", "user-9", "A webshopban kezzel javitottam."],
+    ]);
+  });
+
   it("requires orders.manage to record a new sale", () => {
     assert.deepEqual(permissionsFor(PosController.prototype.createSale), [
       PERMISSIONS.ORDERS_MANAGE,
