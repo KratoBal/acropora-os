@@ -17,4 +17,13 @@ export const webshopMailOutboxApi = {
       { method: "POST", body: JSON.stringify({}) },
     );
   },
+
+  /** Card ab9a3cff: a stuck mail thrown away (the page asks first); the OS logs who and when. */
+  discard(token: string, id: string) {
+    return apiRequest<WebshopStuckMail>(
+      `/webshop-mail-outbox/${encodeURIComponent(id)}/discard`,
+      token,
+      { method: "POST", body: JSON.stringify({}) },
+    );
+  },
 };
