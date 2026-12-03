@@ -9,6 +9,11 @@ import {
 import { Prisma, type PosLoyaltyUnasAccrual } from "@acropora/database";
 import type { PosLoyaltyUnasIssue } from "@acropora/types";
 
+import {
+  addPoints,
+  pointsFromColumn,
+  samePoints,
+} from "../imports/unas/unas-points-amount.js";
 import { LOYALTY_CARD_ENV } from "../loyalty-card/loyalty-card.switch.js";
 import {
   posLoyaltyUnasConfig,
@@ -37,8 +42,8 @@ const view = (row: PosLoyaltyUnasAccrual): PosLoyaltyUnasView => ({
   state: row.state,
   points: row.points,
   reason: row.reason,
-  balanceBefore: row.balanceBefore,
-  balanceAfter: row.balanceAfter,
+  balanceBefore: pointsFromColumn(row.balanceBefore),
+  balanceAfter: pointsFromColumn(row.balanceAfter),
 });
 
 /** Az átmeneti hiba rövid kódja (a UNAS-hiba kódja vagy a hiba neve), szöveg nélkül: abban cím lehet. */
@@ -95,12 +100,15 @@ export class PosLoyaltyUnasService {
     return posLoyaltyUnasConfig(this.environment);
   }
 
-  /** A kassza vevő-mezőjének egyenlege a UNAS-ból: `null`, ha nincs cím, nincs (egyértelmű) fiók, vagy a UNAS nem válaszol. */
+  /**
+   * A kassza vevő-mezőjének egyenlege a UNAS-ból: `null`, ha nincs cím, nincs (egyértelmű) fiók, vagy a UNAS nem válaszol. LEFELÉ
+   * KEREKÍTVE, egészként (acrobot 65561): a UNAS törtpontot is tárol, a felület egész pontot mutat; a jóváírás a pontos értékkel számol.
+   */
   async balanceFor(email: string | null): Promise<number | null> {
     if (!this.config.enabled || !email?.trim()) return null;
     try {
       const resolved = resolveUnasAccount(await this.unas.find(email.trim()));
-      return resolved.ok ? resolved.account.balance : null;
+      return resolved.ok ? Math.floor(resolved.account.balance) : null;
     } catch {
       return null;
     }
@@ -227,8 +235,8 @@ export class PosLoyaltyUnasService {
     const { account } = resolved;
 
     // an earlier attempt planned this write: the stored numbers decide, not a new sum
-    let before = row.balanceBefore;
-    let after = row.balanceAfter;
+    let before = pointsFromColumn(row.balanceBefore);
+    let after = pointsFromColumn(row.balanceAfter);
     if (before !== null && after !== null) {
       const decision = unasRetryDecision(account.balance, before, after);
       if (decision === "done")
@@ -250,7 +258,8 @@ export class PosLoyaltyUnasService {
         );
     } else {
       before = account.balance;
-      after = before + row.points;
+      // századokban: a tört egyenleg pontosan marad (902.7 + 27 = 929.7)
+      after = addPoints(before, row.points);
     }
     await this.rows.update(row.id, {
       unasCustomerId: account.externalId,
@@ -280,7 +289,7 @@ export class PosLoyaltyUnasService {
       return this.later(row, attempts, error, { approval });
     }
     const read = reread.ok ? reread.account.balance : null;
-    if (read === after)
+    if (read !== null && samePoints(read, after))
       return view(
         await this.rows.update(row.id, {
           state: "DONE",
@@ -316,9 +325,9 @@ export class PosLoyaltyUnasService {
       state: row.state === "DONE" ? "DONE" : row.state,
       reason: row.reason,
       points: row.points,
-      balanceBefore: row.balanceBefore,
-      balanceAfter: row.balanceAfter,
-      balanceRead: row.balanceRead,
+      balanceBefore: pointsFromColumn(row.balanceBefore),
+      balanceAfter: pointsFromColumn(row.balanceAfter),
+      balanceRead: pointsFromColumn(row.balanceRead),
       reverseReason: row.reverseReason,
       updatedAt: row.updatedAt.toISOString(),
     }));
@@ -382,7 +391,7 @@ export class PosLoyaltyUnasService {
         ? {
             unasCustomerId: resolved.account.externalId,
             balanceBefore: resolved.account.balance,
-            balanceAfter: resolved.account.balance + points,
+            balanceAfter: addPoints(resolved.account.balance, points),
           }
         : { skipped: resolved.reason }),
     };

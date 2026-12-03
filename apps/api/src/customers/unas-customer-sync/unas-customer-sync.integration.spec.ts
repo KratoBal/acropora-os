@@ -268,7 +268,7 @@ describe(
     it("saves the balance of a new customer and a balance-only change, and keeps it when the answer has none", async () => {
       await apply([{ ...customer(6, address()), pointsBalance: 100 }]);
       const first = await points();
-      assert.equal(first.unasPointsBalance, 100);
+      assert.equal(Number(first.unasPointsBalance), 100);
       assert.ok(first.unasPointsReadAt);
 
       const result = await apply([
@@ -280,11 +280,11 @@ describe(
         "the record itself did not change",
       );
       const second = await points();
-      assert.equal(second.unasPointsBalance, 350);
+      assert.equal(Number(second.unasPointsBalance), 350);
 
       await apply([customer(6, address())]);
       const third = await points();
-      assert.equal(third.unasPointsBalance, 350);
+      assert.equal(Number(third.unasPointsBalance), 350);
       assert.deepEqual(third.unasPointsReadAt, second.unasPointsReadAt);
     });
   },
@@ -340,7 +340,7 @@ describe(
         where: { id: linked.entityId },
         include: { addresses: true },
       });
-      assert.equal(after.unasPointsBalance, 777);
+      assert.equal(Number(after.unasPointsBalance), 777);
       assert.deepEqual(after.unasPointsReadAt, at);
       assert.equal(after.displayName, before.displayName);
       assert.deepEqual(
@@ -362,8 +362,18 @@ describe(
       const kept = await prisma.customer.findUniqueOrThrow({
         where: { id: linked.entityId },
       });
-      assert.equal(kept.unasPointsBalance, 777);
+      assert.equal(Number(kept.unasPointsBalance), 777);
       assert.deepEqual(kept.unasPointsReadAt, at);
+
+      // a fractional balance is stored exactly (the UNAS keeps fractional points, acrobot 65561): 902.7, not 902 or 903
+      await repository.applyPoints(
+        [{ ...customer(7, address()), pointsBalance: 902.7 }],
+        new Date(),
+      );
+      const fractional = await prisma.customer.findUniqueOrThrow({
+        where: { id: linked.entityId },
+      });
+      assert.equal(fractional.unasPointsBalance?.toString(), "902.7");
     });
   },
 );

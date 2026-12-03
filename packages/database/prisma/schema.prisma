@@ -3168,8 +3168,9 @@ model Customer {
   /// there, not here. Balazs, 2026-10-03: some partners pay in 8 days, some in 30.
   paymentDueDays        Int?
   /// A UNAS-beli pontegyenleg (`PointsAccount/Balance`, kártya 5cb844bf), ahogy legutóbb olvastuk: a UNAS vevő-szinkron hozza,
-  /// vagy a vevő adatlapjának Frissítés gombja. Csak tükör, ide nem írunk pontot. `null`: még nem olvastuk.
-  unasPointsBalance     Int?
+  /// vagy a vevő adatlapjának Frissítés gombja. Csak tükör, ide nem írunk pontot. `null`: még nem olvastuk. TIZEDES (legfeljebb 2
+  /// tizedes): a UNAS törtpontot is tárol (902.7), és pontosan tükrözzük; a felület lefelé kerekítve mutatja (acrobot 65561).
+  unasPointsBalance     Decimal?     @db.Decimal(12, 2)
   /// Mikor olvastuk az egyenleget a UNAS-ból (a lista és az adatlap mellette mutatja).
   unasPointsReadAt      DateTime?
   isActive              Boolean      @default(true)
@@ -13901,12 +13902,12 @@ model PosLoyaltyUnasAccrual {
   attempts       Int                 @default(0)
   /// A UNAS vevő azonosítója (a UNAS saját száma).
   unasCustomerId String?
-  /// Az írás előtt olvasott egyenleg.
-  balanceBefore  Int?
+  /// Az írás előtt olvasott egyenleg. Tizedes (legfeljebb 2): a UNAS törtpontot is tárol, és az abszolút írás nem veszítheti el (acrobot 65561).
+  balanceBefore  Decimal?            @db.Decimal(12, 2)
   /// A kiírt (vagy próbafuttatásnál kiírandó) egyenleg.
-  balanceAfter   Int?
+  balanceAfter   Decimal?            @db.Decimal(12, 2)
   /// Az írás után újraolvasott egyenleg (DIVERGED esetén ezt találtuk).
-  balanceRead    Int?
+  balanceRead    Decimal?            @db.Decimal(12, 2)
   /// Mire hivatkozva írt (a kapcsoló és a döntés), mint a `unas.sh` post_write naplója.
   approval       String?
   /// Az utolsó átmeneti hiba rövid kódja (nincs benne személyes adat).
@@ -13969,9 +13970,10 @@ model PosLoyaltyReversal {
   entryId          String?
   /// UNAS: a vevő, az írás előtt olvasott és a kiírt egyenleg (LOCAL-nál a `balanceBefore` az ellenőrzött egyenleg), és amit újraolvastunk.
   unasCustomerId   String?
-  balanceBefore    Int?
-  balanceAfter     Int?
-  balanceRead      Int?
+  /// Tizedes (legfeljebb 2): a UNAS törtpontot is tárol (acrobot 65561).
+  balanceBefore    Decimal?                @db.Decimal(12, 2)
+  balanceAfter     Decimal?                @db.Decimal(12, 2)
+  balanceRead      Decimal?                @db.Decimal(12, 2)
   /// Mire hivatkozva írt a UNAS-ba (a kapcsoló döntése).
   approval         String?
   /// Az utolsó átmeneti hiba rövid kódja (nincs benne személyes adat).

@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 
 import { Prisma, type PosLoyaltyUnasAccrual } from "@acropora/database";
 
+import { formatUnasPoints } from "../imports/unas/unas-points-amount.js";
 import {
   DRY_RUN_USAGE,
   runPosLoyaltyUnasDryRun,
@@ -29,7 +30,10 @@ import { PosLoyaltyUnasService } from "./pos-loyalty-unas.service.js";
   - a moved balance written over instead of DIVERGED (and retried on its own);
   - a write when the write switch is off (the test OS key is the LIVE shop's), or no DRY_RUN row showing what it would have done;
   - an unknown balance read as 0, two accounts on one address resolved to one, a missing address or account not skipped;
-  - the dry run writing anything, or printing the address.
+  - the dry run writing anything, or printing the address;
+  - a fractional balance (the UNAS keeps them, 126 live customers, acrobot 65561) not accrued, rounded on the write, or a sum done in
+    floating point (2.74 + 27 = 29.740000000000002) stored or compared as it is, so a correct readback turns DIVERGED;
+  - the till showing a fraction, or rounding it up.
 */
 const ON = {
   LOYALTY_CARD: "on",
@@ -155,7 +159,8 @@ function fakeUnas(start: Record<string, UnasPointsAccount[]>) {
               hooks.moveBeforeWrite = 0;
               return;
             }
-            a.balance = balance;
+            // the UNAS keeps the text it was sent, and gives it back as written
+            a.balance = Number(formatUnasPoints(balance));
           }
       if (hooks.loseWriteAnswer) {
         hooks.loseWriteAnswer = false;
@@ -237,6 +242,10 @@ describe("the switches and the rule", () => {
     assert.equal(unasRetryDecision(400, 100, 400), "done");
     assert.equal(unasRetryDecision(100, 100, 400), "write");
     assert.equal(unasRetryDecision(150, 100, 400), "diverged");
+    // to the hundredth: the stored 29.74 and a floating-point 2.74 + 27 are one balance
+    assert.equal(unasRetryDecision(29.74, 2.74, 2.74 + 27), "done");
+    assert.equal(unasRetryDecision(2.74, 2.74, 2.74 + 27), "write");
+    assert.equal(unasRetryDecision(29.75, 2.74, 2.74 + 27), "diverged");
   });
 });
 
@@ -263,6 +272,38 @@ describe("PosLoyaltyUnasService.accrueForSale", () => {
     assert.equal(row.unasCustomerId, "4170");
     assert.equal(row.approval, ON.POS_LOYALTY_UNAS_APPROVAL);
     assert.ok(row.doneAt);
+  });
+
+  it("accrues on a fractional balance and writes the exact sum, not a rounded one (acrobot 65561)", async () => {
+    for (const [start, basis, before, after, written] of [
+      [902.7, "900", 902.7, 929.7, "929.7"],
+      // the floating-point sum is 29.740000000000002: stored and compared to the hundredth it is DONE, not DIVERGED
+      [2.74, "900", 2.74, 29.74, "29.74"],
+    ] as const) {
+      const { repo, rows } = memoryRows();
+      const fake = fakeUnas({ "vevo@example.test": ACCOUNT(start) });
+      const service = new PosLoyaltyUnasService(repo, fake.unas, ON);
+      const result = await service.accrueForSale({
+        ...SALE,
+        basisGross: basis,
+      });
+      assert.deepEqual(result, {
+        state: "DONE",
+        points: 27,
+        reason: null,
+        balanceBefore: before,
+        balanceAfter: after,
+      });
+      assert.equal(
+        fake.calls[1],
+        `write 4170 ${after} (${ON.POS_LOYALTY_UNAS_APPROVAL})`,
+      );
+      assert.equal(fake.accounts.get("vevo@example.test")![0]!.balance, after);
+      const row = [...rows.values()][0]!;
+      assert.equal(Number(row.balanceRead), after);
+      assert.equal(row.state, "DONE");
+      assert.equal(formatUnasPoints(after), written);
+    }
   });
 
   it("is off without the switch: no row, no call", async () => {
@@ -415,6 +456,11 @@ describe("PosLoyaltyUnasService.accrueForSale", () => {
     const fake = fakeUnas({ "vevo@example.test": ACCOUNT(250) });
     const service = new PosLoyaltyUnasService(memoryRows().repo, fake.unas, ON);
     assert.equal(await service.balanceFor("vevo@example.test"), 250);
+    // a fraction is shown rounded DOWN, as a whole number (acrobot 65561): 902.7 is 902, not 903
+    fake.accounts.set("tort@example.test", [
+      { externalId: "9", balance: 902.7 },
+    ]);
+    assert.equal(await service.balanceFor("tort@example.test"), 902);
     assert.equal(await service.balanceFor("nincs@example.test"), null);
     assert.equal(await service.balanceFor(null), null);
     fake.hooks.failFind = 1;
@@ -445,7 +491,7 @@ describe("two chains on the same customer (barracuda, #3164)", () => {
       100 + 300 + 600,
     );
     const byBefore = [...rows.values()]
-      .map((r) => [r.balanceBefore, r.balanceAfter])
+      .map((r) => [Number(r.balanceBefore), Number(r.balanceAfter)])
       .sort((a, b) => a[0]! - b[0]!);
     assert.deepEqual(byBefore, [
       [100, 400],

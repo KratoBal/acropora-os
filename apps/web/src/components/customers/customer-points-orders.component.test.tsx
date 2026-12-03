@@ -15,7 +15,8 @@ import { CustomerPointsPanel } from "./customer-points-panel";
   THE CUSTOMER'S POINTS AND ORDERS (card 5cb844bf; acrobot 65361). WHAT TURNS RED: the saved balance shown without the time it was
   read, or a missing one shown as 0; the page asking the UNAS on load (only the button does); the button shown without
   customers.manage; a refreshed balance not shown, or a failed refresh hiding the reason; an order number that is not a link to
-  its channel's page, or a link where the channel has no page; more orders than shown, said nowhere.
+  its channel's page, or a link where the channel has no page; more orders than shown, said nowhere; a fractional balance (the UNAS
+  keeps them, acrobot 65561) shown with its fraction or rounded up instead of down.
 */
 
 const api = vi.hoisted(() => ({
@@ -56,6 +57,19 @@ describe("CustomerPointsPanel", () => {
       screen.getByText("Még nem olvastuk a UNAS-ból."),
     ).toBeInTheDocument();
     expect(screen.queryByText(/0 pont/)).toBeNull();
+  });
+
+  it("shows a fractional balance rounded DOWN, as a whole number: 1574.7 is 1 574, not 1 575 (acrobot 65561)", () => {
+    render(
+      <CustomerPointsPanel
+        token="t"
+        customerId="c1"
+        initial={{ balance: 1574.7, readAt: "2026-12-03T08:00:00.000Z" }}
+        canRefresh={false}
+      />,
+    );
+    expect(screen.getByText("1574 pont")).toBeInTheDocument();
+    expect(screen.queryByText(/1575|1574[,.]7/)).toBeNull();
   });
 
   it("refreshes one customer on the button, and a failure says why", async () => {

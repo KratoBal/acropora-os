@@ -45,15 +45,18 @@ describe("the customer sync reads the points balance", () => {
       customers(
         "<Customer><Id>1</Id><PointsAccount><Balance>3520</Balance></PointsAccount></Customer>" +
           "<Customer><Id>2</Id></Customer>" +
-          "<Customer><Id>3</Id><PointsAccount><Balance>12,5</Balance></PointsAccount></Customer>",
+          "<Customer><Id>3</Id><PointsAccount><Balance>12,5</Balance></PointsAccount></Customer>" +
+          "<Customer><Id>4</Id><PointsAccount><Balance>902.7</Balance></PointsAccount></Customer>",
       ),
     );
+    // 902.7 is a known balance (the UNAS keeps fractional points, acrobot 65561); 12,5 (a comma) is not a number the UNAS writes
     assert.deepEqual(
       parsed.map((row) => [row.externalId, row.pointsBalance]),
       [
         ["1", 3520],
         ["2", null],
         ["3", null],
+        ["4", 902.7],
       ],
     );
   });

@@ -10,6 +10,11 @@ import type {
 import { SaxesParser } from "saxes";
 
 import { stripLostEmoji } from "./description-lost-emoji.js";
+import {
+  formatUnasPoints,
+  isWritableUnasPoints,
+  parseUnasPoints,
+} from "./unas-points-amount.js";
 
 const DEFAULT_API_BASE_URL = "https://api.unas.eu/shop";
 const MAX_XML_BYTES = 10 * 1024 * 1024;
@@ -1102,7 +1107,7 @@ export function parseUnasCustomerResponse(xml: string): UnasApiCustomer[] {
 export interface UnasPointsCustomer {
   externalId: string;
   email: string | null;
-  /** `PointsAccount/Balance`, egész pont; `null`, ha a válasz nem adja. */
+  /** `PointsAccount/Balance`, legfeljebb 2 tizedes; `null`, ha a válasz nem adja. */
   pointsBalance: number | null;
 }
 
@@ -1115,15 +1120,14 @@ export function buildUnasGetCustomerByEmailXml(email: string) {
 }
 
 /**
- * A `PointsAccount/Balance` egy vevő-elemből: egész pont, `null`, ha nincs (üres vagy hiányzik), `undefined`, ha nem egész szám.
- * A kassza útja (`parseUnasPointsCustomers`) a nem egészre elutasít, a vevő-szinkron ismeretlennek veszi.
+ * A `PointsAccount/Balance` egy vevő-elemből: a pont legfeljebb 2 tizedessel (a UNAS törtpontot is tárol, acrobot 65561), `null`, ha
+ * nincs (üres vagy hiányzik), `undefined`, ha nem ilyen alakú. A kassza útja (`parseUnasPointsCustomers`) erre elutasít, a
+ * vevő-szinkron ismeretlennek veszi.
  */
 function pointsBalanceOf(customer: XmlNode): number | null | undefined {
   const account = child(customer, "PointsAccount");
   const raw = account ? value(account, "Balance") : undefined;
-  if (raw === undefined || raw.trim() === "") return null;
-  const parsed = Number(raw.trim());
-  return Number.isSafeInteger(parsed) ? parsed : undefined;
+  return raw === undefined ? null : parseUnasPoints(raw);
 }
 
 export function parseUnasPointsCustomers(xml: string): UnasPointsCustomer[] {
@@ -1148,7 +1152,7 @@ export function parseUnasPointsCustomers(xml: string): UnasPointsCustomer[] {
 
 /**
  * A PONTEGYENLEG ÍRÁSA: `setCustomer` modify, a vevő `Id`-je szerint, és KIZÁRÓLAG a `PointsAccount/Balance` node. A UNAS a
- * kérésben nem szereplő node-ot nem módosítja, tehát a vevő többi adata érintetlen marad. Negatív érték nem megy ki.
+ * kérésben nem szereplő node-ot nem módosítja, tehát a vevő többi adata érintetlen marad. Negatív érték nem megy ki, a tört legfeljebb 2 tizedessel pontosan.
  */
 export function buildUnasSetCustomerPointsXml(request: {
   externalId: string;
@@ -1156,13 +1160,14 @@ export function buildUnasSetCustomerPointsXml(request: {
 }) {
   if (!/^\d+$/.test(request.externalId))
     throw new UnasApiError("REQUEST_INVALID");
-  if (!Number.isSafeInteger(request.balance) || request.balance < 0)
+  // a tört is pontosan megy ki (acrobot 65561): a századra kerekített érték önmaga, tizedesponttal, exponens nélkül
+  if (!isWritableUnasPoints(request.balance))
     throw new UnasApiError("REQUEST_INVALID");
   return (
     `<?xml version="1.0" encoding="UTF-8"?><Customers><Customer>` +
     `<Action>modify</Action>` +
     `<Id>${escapeXml(request.externalId)}</Id>` +
-    `<PointsAccount><Balance>${request.balance}</Balance></PointsAccount>` +
+    `<PointsAccount><Balance>${formatUnasPoints(request.balance)}</Balance></PointsAccount>` +
     `</Customer></Customers>`
   );
 }
@@ -1386,7 +1391,7 @@ export class UnasApiClient {
   ): Promise<{ externalId: string | null }> {
     if (!request.approval.trim()) throw new UnasApiError("REQUEST_INVALID");
     this.logger.log(
-      `UNAS setCustomer PointsAccount: vevő ${request.externalId} -> ${request.balance} (${request.approval.slice(0, 200)})`,
+      `UNAS setCustomer PointsAccount: vevő ${request.externalId} -> ${formatUnasPoints(request.balance)} (${request.approval.slice(0, 200)})`,
     );
     const response = await this.post(
       "setCustomer",

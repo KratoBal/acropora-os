@@ -57,6 +57,7 @@ export interface CustomerSummary {
    * A UNAS-beli pontegyenleg, ahogy legutóbb olvastuk (kártya 5cb844bf): a vevő-szinkron vagy az adatlap Frissítés gombja. A lista
    * NEM kérdezi a UNAS-t; `null`, ha még nem olvastuk.
    */
+  /** The saved UNAS balance: exact, up to 2 decimals (the UNAS keeps fractional points, acrobot 65561); show it rounded down. */
   unasPoints?: { balance: number; readAt: string } | null;
 }
 

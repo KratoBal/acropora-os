@@ -1,5 +1,6 @@
 import { Prisma } from "@acropora/database";
 
+import { samePoints } from "../imports/unas/unas-points-amount.js";
 import { loyaltyCardOn } from "../loyalty-card/loyalty-card.switch.js";
 import { posAccrualPoints } from "./pos-loyalty.rules.js";
 
@@ -83,7 +84,8 @@ export function unasRetryDecision(
   before: number,
   after: number,
 ): "done" | "write" | "diverged" {
-  if (current === after) return "done";
-  if (current === before) return "write";
+  // századra (a tört egyenleg miatt, acrobot 65561): a visszaolvasott "929.7" és a kiszámolt 902.7 + 27 ugyanaz
+  if (samePoints(current, after)) return "done";
+  if (samePoints(current, before)) return "write";
   return "diverged";
 }

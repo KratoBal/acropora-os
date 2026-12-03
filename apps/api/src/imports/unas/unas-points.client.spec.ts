@@ -13,9 +13,10 @@ import {
 /*
   THE CUSTOMER'S POINTS IN THE UNAS (c6607f50). WHAT TURNS RED: the read not filtered to one address, or asking for one row only
   (two accounts with the same address must show); the balance not read from `PointsAccount/Balance`, or a missing balance read as
-  0 (it is unknown, not zero); a non-integer balance accepted; the write carrying ANY node besides the id and the balance (the UNAS
-  changes every node it is sent), a negative balance, or an id that is not UNAS's number; a write answer other than `ok` taken as
-  done; a write without the approval reference that names what it relies on.
+  0 (it is unknown, not zero); a fractional balance (the UNAS keeps them: 902.7, acrobot 65561) refused or rounded, or one with
+  three decimals, a comma or a letter accepted; the write carrying ANY node besides the id and the balance (the UNAS changes every
+  node it is sent), a fraction written other than exactly, a negative balance or one with three decimals, or an id that is not
+  UNAS's number; a write answer other than `ok` taken as done; a write without the approval reference that names what it relies on.
 */
 const customers = (inner: string) =>
   `<?xml version="1.0" encoding="UTF-8"?><Customers>${inner}</Customers>`;
@@ -53,16 +54,31 @@ describe("reading a customer's points by address", () => {
     assert.deepEqual(parseUnasPointsCustomers(customers("")), []);
   });
 
-  it("refuses a balance that is not a whole number, an id that is not a number, and an error answer", () => {
-    assert.throws(
-      () =>
-        parseUnasPointsCustomers(
-          customers(
-            "<Customer><Id>1</Id><PointsAccount><Balance>12.5</Balance></PointsAccount></Customer>",
-          ),
+  it("reads a fractional balance exactly, up to two decimals with a point (acrobot 65561: 126 live customers have one)", () => {
+    assert.deepEqual(
+      parseUnasPointsCustomers(
+        customers(
+          "<Customer><Id>1</Id><PointsAccount><Balance>902.7</Balance></PointsAccount></Customer>" +
+            "<Customer><Id>2</Id><PointsAccount><Balance>1574.70</Balance></PointsAccount></Customer>" +
+            "<Customer><Id>3</Id><PointsAccount><Balance> 0.05 </Balance></PointsAccount></Customer>",
         ),
-      UnasApiError,
+      ).map((row) => row.pointsBalance),
+      [902.7, 1574.7, 0.05],
     );
+  });
+
+  it("refuses a balance with three decimals, a comma or a letter, an id that is not a number, and an error answer", () => {
+    for (const balance of ["12.345", "12,5", "12.", "1e3", "abc"])
+      assert.throws(
+        () =>
+          parseUnasPointsCustomers(
+            customers(
+              `<Customer><Id>1</Id><PointsAccount><Balance>${balance}</Balance></PointsAccount></Customer>`,
+            ),
+          ),
+        UnasApiError,
+        balance,
+      );
     assert.throws(
       () =>
         parseUnasPointsCustomers(customers("<Customer><Id>x1</Id></Customer>")),
@@ -84,10 +100,24 @@ describe("writing a customer's balance", () => {
     );
   });
 
-  it("refuses a negative or fractional balance and an id that is not UNAS's number", () => {
+  it("writes a fraction exactly, with a point and without trailing zeros (acrobot 65561)", () => {
+    const balanceOf = (balance: number) =>
+      /<Balance>([^<]*)<\/Balance>/.exec(
+        buildUnasSetCustomerPointsXml({ externalId: "1", balance }),
+      )![1];
+    assert.equal(balanceOf(929.7), "929.7");
+    assert.equal(balanceOf(29.74), "29.74");
+    assert.equal(balanceOf(0.05), "0.05");
+    assert.equal(balanceOf(1000), "1000");
+    // a sum done in floating point (2.74 + 27) still goes out as the two-decimal number it means
+    assert.equal(balanceOf(2.74 + 27), "29.74");
+  });
+
+  it("refuses a negative balance, one with three decimals, and an id that is not UNAS's number", () => {
     for (const request of [
       { externalId: "1", balance: -1 },
-      { externalId: "1", balance: 1.5 },
+      { externalId: "1", balance: 1.005 },
+      { externalId: "1", balance: Number.NaN },
       { externalId: "a@b", balance: 5 },
       { externalId: "", balance: 5 },
     ])

@@ -16,6 +16,11 @@ import {
   type PosSaleLoyaltyReversals,
 } from "@acropora/types";
 
+import {
+  addPoints,
+  pointsFromColumn,
+  samePoints,
+} from "../imports/unas/unas-points-amount.js";
 import { LOYALTY_CARD_ENV } from "../loyalty-card/loyalty-card.switch.js";
 import {
   POS_LOYALTY_SHOP,
@@ -428,8 +433,8 @@ export class PosLoyaltyReversalService {
     }
     const balance = found.account.balance;
 
-    let before = row.balanceBefore;
-    let after = row.balanceAfter;
+    let before = pointsFromColumn(row.balanceBefore);
+    let after = pointsFromColumn(row.balanceAfter);
     if (planned) {
       const decision = unasRetryDecision(balance, before!, after!);
       if (decision === "done")
@@ -446,7 +451,8 @@ export class PosLoyaltyReversalService {
         return this.diverged(row, attempts, "BALANCE_MOVED", balance);
     } else {
       before = balance;
-      after = balance - row.points;
+      // századokban: a tört egyenleg pontosan marad (acrobot 65561)
+      after = addPoints(balance, -row.points);
       if (after < 0)
         return this.stop(row, attempts, "INSUFFICIENT_BALANCE", {
           balanceRead: balance,
@@ -489,7 +495,7 @@ export class PosLoyaltyReversalService {
       return this.later(row, attempts, error, approval);
     }
     const read = reread.ok ? reread.account.balance : null;
-    if (read === after)
+    if (read !== null && samePoints(read, after!))
       return reversalView(
         await this.rows.update(row.id, {
           state: "DONE",
@@ -527,9 +533,9 @@ export class PosLoyaltyReversalService {
       salesOrderId: row.salesOrderId,
       orderNumber: row.salesOrder.orderNumber,
       customerId: row.customerId,
-      balanceBefore: row.balanceBefore,
-      balanceAfter: row.balanceAfter,
-      balanceRead: row.balanceRead,
+      balanceBefore: pointsFromColumn(row.balanceBefore),
+      balanceAfter: pointsFromColumn(row.balanceAfter),
+      balanceRead: pointsFromColumn(row.balanceRead),
       updatedAt: row.updatedAt.toISOString(),
     }));
   }
