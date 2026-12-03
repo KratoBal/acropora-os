@@ -5,22 +5,37 @@
  * vissza; a felület mutatja lefelé kerekítve, egészként.
  *
  * A számolás SZÁZADOKBAN megy (egész számokon), hogy 902.7 + 27 pontosan 929.7 legyen, és a visszaolvasott "929.7" egyezzen vele:
- * a lebegőpontos összeg (929.7000000000001) egy pontos összevetésnél hamis ELTÉRÉST adna.
+ * a lebegőpontos összeg (929.7000000000001) egy pontos összevetésnél hamis ELTÉRÉST adna. A UNAS saját lebegőpontos maradékát
+ * (1265.2925, 0.400000000001) az olvasás kerekíti századra, lásd `parseUnasPoints`.
  */
 
-/** Legfeljebb ennyi tizedes; több tizedesű vagy nem szám alakú érték ismeretlen. */
+/** Az OS ennyi tizedesre tárol és ír; a UNAS ennél többet is adhat (lebegőpontos maradék), azt erre kerekítjük. */
 export const UNAS_POINTS_DECIMALS = 2;
 
-const POINTS_TEXT = /^-?\d{1,10}(\.\d{1,2})?$/;
+/** Egy szám szövegként: előjel, egész rész, tetszőleges tizedes, és exponens (a UNAS "-4.54747350886E-13"-at is ad). */
+const POINTS_TEXT = /^[-+]?\d+(\.\d+)?([eE][-+]?\d+)?$/;
+
+/** Ennél nagyobb egyenleg nem fér a `Decimal(12,2)`-be (tíz egészjegy): ismeretlen, nem csonkított. */
+const POINTS_LIMIT = 1e10;
 
 /**
- * Egy `PointsAccount/Balance` szövegből: a szám (legfeljebb 2 tizedes, tizedesponttal), `null`, ha üres, `undefined`, ha nem ilyen
- * alakú (vessző, három tizedes, betű). A hívó dönti el, mit jelent az ismeretlen (a szinkron kihagyja, a kassza elutasítja).
+ * Egy `PointsAccount/Balance` szövegből: a szám SZÁZADRA KEREKÍTVE, `null`, ha üres, `undefined`, ha nem szám (vessző, betű) vagy
+ * túl nagy. A hívó dönti el, mit jelent az ismeretlen (a szinkron kihagyja, a kassza elutasítja).
+ *
+ * A UNAS LEBEGŐPONTOS MARADÉKOT IS TÁROL (acrobot 65616, élesen három vevő): "0.400000000001", "1265.2925", és a nulla körüli
+ * "-4.54747350886E-13". Ezek az OS-nek ugyanazok, mint a századra kerekített értékük (0.4, 1265.29, 0): a tárolás, a jóváírás és a
+ * visszaírás századokban megy, és a visszaolvasás (`samePoints`) is századra kerekítve vet össze, tehát egy kiírt 1292.29 és a
+ * UNAS-ból visszajövő "1292.2900000001" egy egyenleg, nem ELTÉRÉS. A negatív nulla nulla, nem negatív egyenleg.
  */
 export function parseUnasPoints(raw: string): number | null | undefined {
   const text = raw.trim();
   if (text === "") return null;
-  return POINTS_TEXT.test(text) ? Number(text) : undefined;
+  if (!POINTS_TEXT.test(text)) return undefined;
+  const value = Number(text);
+  if (!Number.isFinite(value) || Math.abs(value) >= POINTS_LIMIT)
+    return undefined;
+  // a századra kerekített érték; a `+ 0` a negatív nullát (-4.5E-13 -> -0) nullává teszi
+  return pointsCents(value) / 100 + 0;
 }
 
 /** Az érték századokban, egészként: ezen megy minden összeadás és összevetés. */
