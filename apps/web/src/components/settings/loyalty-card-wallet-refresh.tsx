@@ -207,7 +207,7 @@ export function LoyaltyCardWalletRefresh({
       {preview ? (
         <>
           <dl
-            className="grid max-w-md grid-cols-[1fr_auto] gap-x-4 gap-y-1 text-sm"
+            className="grid max-w-md grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1 text-sm"
             data-testid="ujrakuldes-szamok"
           >
             <dt>Kártya-levél az ablakban</dt>
