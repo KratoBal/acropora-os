@@ -99,7 +99,12 @@ export class GoogleAccessTokens {
       // a törzs nem JSON: az állapot is elég az okhoz
     }
     if (response.status !== 200 || typeof body.access_token !== "string") {
-      const code = typeof body.error === "string" ? `, ${body.error}` : "";
+      // the OAuth `error` is the provider's own text: only a short code shape passes (invalid_grant), anything else is left out, because the
+      // reason is kept and shown in the Wallet health view (barracuda, #3197)
+      const code =
+        typeof body.error === "string" && /^[a-z_]{1,64}$/.test(body.error)
+          ? `, ${body.error}`
+          : "";
       return {
         ok: false,
         reason: `a Google a token-kérést elutasította (HTTP ${response.status}${code})`,

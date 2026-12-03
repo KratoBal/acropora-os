@@ -2010,6 +2010,12 @@ export const ANONYMIZATION_REGISTER: Readonly<
     content: "ownCompany",
     updatedById: "identifier",
   },
+  // the Wallet refresh outcomes (task t-20261203-wallet-egeszseg): outcome names, counts and short codes, no customer data
+  WalletRun: {
+    kind: "business",
+    outcome: "business",
+    code: "business",
+  },
   // the Apple Wallet device registrations (card ec749b25): the device's address for the update notice; a secret, so the row is deleted on stage
   AppleWalletRegistration: {
     deviceLibraryIdentifier: "secret",

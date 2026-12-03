@@ -101,4 +101,31 @@ describe("the card mail gets the Wallet links", () => {
       /providers:\s*\[[^\]]*\bLoyaltyCardRefreshService\b[^\]]*\]/,
     );
   });
+
+  // the Wallet health view (task t-20261203-wallet-egeszseg): the recorders are asked for by token (`@Optional()` would inject nothing silently
+  // by type), the repository is exported to the card module, and the endpoint is registered
+  it("the health view: both services ask for the run recorder by token, the Wallet module exports it, the endpoint is registered", () => {
+    assert.match(
+      code("src/loyalty-wallet/loyalty-wallet.service.ts"),
+      /@Optional\(\)\s*@Inject\(WalletRunsRepository\)\s*private readonly runs\b/,
+    );
+    assert.match(
+      code("src/loyalty-wallet/apple-wallet-push.service.ts"),
+      /@Optional\(\)\s*@Inject\(WalletRunsRepository\)\s*private readonly runs\b/,
+    );
+    const wallet = code("src/loyalty-wallet/loyalty-wallet.module.ts");
+    assert.match(
+      wallet,
+      /providers:\s*\[[^\]]*\bWalletRunsRepository\b[^\]]*\]/,
+    );
+    assert.match(wallet, /exports:\s*\[[^\]]*\bWalletRunsRepository\b[^\]]*\]/);
+    assert.match(
+      code("src/loyalty-card/loyalty-card.module.ts"),
+      /controllers:\s*\[[^\]]*\bLoyaltyCardWalletHealthController\b[^\]]*\]/,
+    );
+    assert.match(
+      code("src/loyalty-card/loyalty-card-wallet-health.controller.ts"),
+      /@Optional\(\)\s*@Inject\(LoyaltyWalletLinks\)\s*private readonly wallet\b/,
+    );
+  });
 });

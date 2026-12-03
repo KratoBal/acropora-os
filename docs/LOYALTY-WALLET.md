@@ -71,6 +71,18 @@ A `webServiceURL` bekötése előtt hozzáadott Apple pass soha nem frissül: a 
 
 **A szám FELSŐ KORLÁT, és ezt ki kell mondani.** Az OS nem tárolja, hogy a vevő megnyitotta-e az Apple linket vagy hozzáadta-e a pass-t, ezért a lista: azok a vevők, akiknek az első kártya-levelét a küldő elfogadta az ablakban, KIVÉVE akinek van regisztrált eszköze (az már az új pass), aki a `before` után új kártya-levelet kapott, és akinek az újraküldött levél már elment. **A link minden megnyitáskor frissen építi a pass-t**, ezért a régi levél linkje is az új, frissíthető pass-t adja: a vevő a régi levélből is újra hozzáadhatja, az újraküldés csak értesít róla.
 
+## Az egészség végpont: `GET /api/health/wallet` (task t-20261203-wallet-egeszseg)
+
+Csak olvas, `orders.view` jog elég (a flotta fiókjáé), és **csak darabszámot, időt és kimenet-nevet ad, vevőadatot és a Google vagy az APNs szövegét soha**. A flotta ebből valódi kártya nélkül látja, él-e a lánc (a `GET /health/pos-loyalty-unas` mintája). Tartalma:
+
+- `switches`: a törzskártya, a Wallet, az Apple és a Google beállítása (igaz/hamis). Kikapcsolt Wallet mellett is válaszol: a "ki van kapcsolva" maga a válasz.
+- `google`: az osztály állapota (`exists` / `not_found` / `unknown`), az utolsó frissítés ideje, kimenete és kódja, az utolsó sikeres (`updated`) ideje, az elmúlt 24 óra kimenetei darabra. **Az állapot az UTOLSÓ frissítés kimenete, a végpont nem hív a Google felé**; `unknown`, ha még nem volt frissítés, vagy az utolsó `rejected` / `failed` volt.
+- `apple`: a regisztrációk száma (összes, külön eszköz, az elmúlt 24 órában létrejött), a push-körök utolsó ideje és kimenete (`ok` / `partial` / `failed`), az utolsó sikeres, az elmúlt 24 óra összege (körök, eszközök, elküldve, törölt regisztráció, hiba) és a hibák kódjai darabra. A `sent` az APNs elfogadása: azt nem mutatja, hogy a telefon meg is kapta.
+- `oldCards`: a régi Apple kártyák (a beállítások panel számai), alapból a panel alapablakában (`2026-12-03T08:26:00Z` és `15:45:18Z`), `?from=&before=` átírja.
+- `refreshMail`: a kártya-levél újraküldés sorai állapot szerint: `sent`, `pending` (foglalt, fut) és `unconfirmed` (foglalt, `sentAt` nélkül, a foglalás lejárt: nem tudjuk biztosan). Plusz `oldestOpenAt`: a legrégebbi NYITOTT (`sentAt` nélküli) sor ideje, vagy `null`; a sor LEGUTÓBBI foglalásának ideje (egy átvétel megújítja), hogy a flotta órákban mérhesse, mióta áll.
+
+**Honnan jön a push és az osztály-frissítés kimenete: tárolva, nem memóriából.** Egy telepítés (újraindítás) a memóriát nullázza, ezek a frissítések pedig ritkák (egy szövegmentés, egy indulás), tehát egy memóriaszámláló épp egy telepítés után mutatna "nem volt semmi"-t. A `WalletRun` tábla (additív migráció, egy sor egy frissítés, név, darabszám, rövid kód) a kimenetet tárolja; a rögzítés soha nem akaszthatja meg a frissítést (a hiba elnyelődik). A kód HTTP-állapot vagy rögzített ok, nem szöveg. Egy push-kör regisztrált eszköz nélkül nem rögzül (nem küldött semmit).
+
 ## Környezeti változók
 
 A tanúsítványok és a kulcsok **fájlból** jönnek (az útvonalat adod meg, a kulcs nem kerül a környezet szövegébe); a **link-titok** (`LOYALTY_WALLET_LINK_SECRET`) és az Apple kulcs jelszava (`APPLE_WALLET_KEY_PASSPHRASE`) **környezeti érték**, ezeket a telepítés titokkezelője adja át. A kapcsoló az utolsó lépés.
