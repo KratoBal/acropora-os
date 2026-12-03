@@ -47,9 +47,14 @@ export type ApnsConnect = (apple: AppleWalletConfig) => ApnsConnection;
 export function apnsConnector(
   host: string,
   tls: { ca?: string; checkServerIdentity?: () => undefined } = {},
+  /** How long one push may wait for its answer; the test makes it short. */
+  timeoutMs = APNS_TIMEOUT_MS,
 ): ApnsConnect {
-  return (apple) => openApns(host, apple, tls);
+  return (apple) => openApns(host, apple, tls, timeoutMs);
 }
+
+/** One push waits at most this long for APNs' answer; then it is a failure (`APNS_TIMEOUT`), and the run goes on to the next device. */
+export const APNS_TIMEOUT_MS = 15_000;
 
 /** The production connection: HTTP/2 to APNs with the pass signer's certificate. */
 export const connectApns: ApnsConnect = apnsConnector(APNS_HOST);
@@ -58,6 +63,7 @@ function openApns(
   host: string,
   apple: AppleWalletConfig,
   tls: { ca?: string; checkServerIdentity?: () => undefined },
+  timeoutMs: number,
 ): ApnsConnection {
   const session: ClientHttp2Session = connect(host, {
     cert: apple.signerCertPem,
@@ -78,18 +84,35 @@ function openApns(
         });
         let status = 0;
         let body = "";
+        /*
+          SETTLED EXACTLY ONCE, ON EVERY PATH (barracuda, #3192): a stream closed with NGHTTP2_CANCEL (our timeout) or NO_ERROR emits
+          neither 'error' nor 'end', so a promise that waited only for those two would wait forever, stop the run on this device and
+          leave the session open. The timeout rejects BEFORE it closes the stream, and 'close' settles whatever is still open.
+        */
+        let settled = false;
+        const settle = (outcome: () => void) => {
+          if (settled) return;
+          settled = true;
+          outcome();
+        };
         request.setEncoding("utf8");
-        request.setTimeout(15_000, () =>
-          request.close(constants.NGHTTP2_CANCEL),
-        );
+        request.setTimeout(timeoutMs, () => {
+          settle(() => reject(new Error("APNS_TIMEOUT")));
+          request.close(constants.NGHTTP2_CANCEL);
+        });
         request.on("response", (headers) => {
           status = Number(headers[constants.HTTP2_HEADER_STATUS] ?? 0);
         });
         request.on("data", (chunk: string) => {
           if (body.length < 4096) body += chunk;
         });
-        request.on("end", () => resolve({ status, reason: apnsReason(body) }));
-        request.on("error", reject);
+        request.on("end", () =>
+          settle(() => resolve({ status, reason: apnsReason(body) })),
+        );
+        request.on("error", (error) => settle(() => reject(error)));
+        request.on("close", () =>
+          settle(() => reject(new Error("APNS_STREAM_CLOSED"))),
+        );
         request.end("{}");
       }),
     close: () => session.close(),
@@ -168,8 +191,13 @@ export async function pushPassUpdates(
       let answer: ApnsAnswer;
       try {
         answer = await connection.send(token);
-      } catch {
-        fail("APNS_REQUEST_FAILED");
+      } catch (error) {
+        const code = error instanceof Error ? error.message : "";
+        fail(
+          code === "APNS_TIMEOUT" || code === "APNS_STREAM_CLOSED"
+            ? code
+            : "APNS_REQUEST_FAILED",
+        );
         continue;
       }
       if (answer.status === 200) counts.sent += 1;

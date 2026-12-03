@@ -34,7 +34,8 @@ import type {
   pushed twice; a dead token (410, or 400 BadDeviceToken) whose registrations stay, or a live one removed on another error; one failure
   stopping the run, or the connection left open; the request not a POST to /3/device/<token> with the Pass Type ID as apns-topic, an empty
   JSON body and the signer certificate as the client certificate; a push without the switch, the base or Apple; a run of changes making
-  more than one push, or one firing before the quiet time.
+  more than one push, or one firing before the quiet time; a request APNs never answers holding the run forever (barracuda, #3192: the
+  timeout's NGHTTP2_CANCEL emits neither 'error' nor 'end'), so the next device is not pushed and the session stays open.
 */
 
 const APPLE: AppleWalletConfig = {
@@ -205,6 +206,8 @@ describe(
             body,
             clientCert: Boolean(peer && Object.keys(peer).length),
           });
+          // a device APNs never answers: the stream stays open, no response at all
+          if (String(headers[":path"]).endsWith("hang")) return;
           const dead = String(headers[":path"]).endsWith("gone");
           stream.respond({ ":status": dead ? 410 : 200 });
           stream.end(dead ? '{"reason":"Unregistered"}' : "");
@@ -270,6 +273,42 @@ describe(
       );
       assert.equal(openSessions, 0, "the connection is closed after the run");
     });
+
+    it(
+      "a request APNs never answers ends in the timeout: counted as APNS_TIMEOUT, the next device still pushed, the session closed",
+      { timeout: 10_000 },
+      async () => {
+        const apple = {
+          ...APPLE,
+          signerCertPem: pki!.signerCertPem,
+          signerKeyPem: pki!.signerKeyPem,
+        };
+        const open = apnsConnector(
+          host,
+          { ca: pki!.caPem, checkServerIdentity: () => undefined },
+          300,
+        );
+        const outcome = await pushPassUpdates(
+          apple,
+          memoryStore(["token-that-will-hang", "token-next-0001"]).store,
+          open,
+        );
+        assert.deepEqual(
+          [outcome.sent, outcome.failed, outcome.failures],
+          [1, 1, ["APNS_TIMEOUT"]],
+        );
+        assert.deepEqual(
+          seen.map((request) => request[":path"]),
+          ["/3/device/token-that-will-hang", "/3/device/token-next-0001"],
+          "both requests arrived; the first got no answer, and the run went on to the second",
+        );
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        const openSessions = await new Promise<number>((resolve) =>
+          server.getConnections((_, count) => resolve(count)),
+        );
+        assert.equal(openSessions, 0, "the session is closed after the run");
+      },
+    );
   },
 );
 
