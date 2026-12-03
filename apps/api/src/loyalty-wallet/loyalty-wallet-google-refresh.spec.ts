@@ -98,7 +98,8 @@ const textStore = (rows: Array<{ key: string; hu: string }> = []) => {
 };
 const SHA = "cd".repeat(32);
 const heroStore = (present: boolean): LoyaltyCardImageStore => ({
-  all: async () => [],
+  all: async () =>
+    present ? [{ slot: "google-hero", sha256: SHA, updatedAt: NOW }] : [],
   get: async (slot) =>
     present && slot === "google-hero"
       ? {

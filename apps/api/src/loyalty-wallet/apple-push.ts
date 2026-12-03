@@ -22,7 +22,7 @@ import type { AppleWalletConfig } from "./loyalty-wallet.config.js";
  * NO NEW SECRET: the certificate, the key and its passphrase are the pass signer's (`APPLE_WALLET_SIGNER_CERT_FILE`, `..._KEY_FILE`,
  * `APPLE_WALLET_KEY_PASSPHRASE`, docs/LOYALTY-WALLET.md). WHAT IS NOT VERIFIED: a real push to a real device (production APNs, a real Pass
  * Type ID certificate, an iPhone); whether APNs accepts the request without `apns-push-type` for a pass topic; the exact 400 reasons for a
- * bad token (we take `BadDeviceToken` and every 410 as "remove").
+ * bad token (we take `BadDeviceToken`, `DeviceTokenNotForTopic` and every 410 as "remove").
  */
 export const APNS_HOST = "https://api.push.apple.com:443";
 
@@ -131,10 +131,16 @@ export function apnsReason(body: string): string | null {
   }
 }
 
-/** The token is gone: 410 (Unregistered), or a 400 that names the token itself as bad. */
+/**
+ * The token is gone: 410 (Unregistered), or a 400 that names the token itself as bad, or as another app's (`DeviceTokenNotForTopic`: a
+ * well-formed token of another topic never reaches a Wallet of ours, and kept it would be pushed after every change; barracuda,
+ * 2026-12-03, point 7).
+ */
 export const isDeadToken = (answer: ApnsAnswer): boolean =>
   answer.status === 410 ||
-  (answer.status === 400 && answer.reason === "BadDeviceToken");
+  (answer.status === 400 &&
+    (answer.reason === "BadDeviceToken" ||
+      answer.reason === "DeviceTokenNotForTopic"));
 
 export interface ApplePushCounts {
   /** registered devices (distinct push tokens) */

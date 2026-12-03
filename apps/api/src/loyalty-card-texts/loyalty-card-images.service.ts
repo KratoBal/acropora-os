@@ -85,6 +85,16 @@ export async function appleStripSizes(
 @Injectable()
 export class LoyaltyCardImagesService {
   private readonly logger = new Logger(LoyaltyCardImagesService.name);
+  /**
+   * THE LAST READ PICTURE OF EACH PLACE, KEYED BY ITS DIGEST (barracuda's outer-surface review, 2026-12-03, point 3): the public hero
+   * address and the Apple pass read a picture of up to 4 MB, and before this every request read the whole row. Now a request reads the
+   * places' digests (no bytes), and the bytes only when the digest differs from the one kept here. A replaced picture has a new digest,
+   * so it is read once; a removed one has none, so nothing is served. Per process, at most one picture per place.
+   */
+  private readonly kept = new Map<
+    string,
+    { sha256: string; bytes: Uint8Array; contentType: string }
+  >();
 
   constructor(
     private readonly store: LoyaltyCardImageStore,
@@ -126,6 +136,23 @@ export class LoyaltyCardImagesService {
     return (await this.list()).find((info) => info.slot === slot)!;
   }
 
+  /**
+   * The stored picture's digest only, or null: what a version (the Apple pass tag, the Google hero address) needs, without the bytes.
+   * A failed read is logged and means no picture, as in `content`.
+   */
+  async digest(slot: string): Promise<string | null> {
+    if (!isLoyaltyCardImageSlot(slot)) return null;
+    try {
+      return (
+        (await this.store.all()).find((row) => row.slot === slot)?.sha256 ??
+        null
+      );
+    } catch (error) {
+      this.warnUnread(slot, error);
+      return null;
+    }
+  }
+
   /** The stored picture, or null. A failed read is logged and means no picture (the card is not stopped). */
   async content(slot: string): Promise<{
     bytes: Uint8Array;
@@ -134,20 +161,37 @@ export class LoyaltyCardImagesService {
   } | null> {
     if (!isLoyaltyCardImageSlot(slot)) return null;
     try {
+      const sha256 = (await this.store.all()).find(
+        (row) => row.slot === slot,
+      )?.sha256;
+      if (!sha256) {
+        this.kept.delete(slot);
+        return null;
+      }
+      const kept = this.kept.get(slot);
+      if (kept?.sha256 === sha256) return { ...kept };
       const row = await this.store.get(slot);
-      return row
-        ? {
-            bytes: row.content,
-            contentType: row.contentType,
-            sha256: row.sha256,
-          }
-        : null;
+      if (!row) {
+        this.kept.delete(slot);
+        return null;
+      }
+      const read = {
+        bytes: row.content,
+        contentType: row.contentType,
+        sha256: row.sha256,
+      };
+      this.kept.set(slot, read);
+      return { ...read };
     } catch (error) {
-      this.logger.warn(
-        `Loyalty card image ${slot} could not be read, the card goes without it: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      this.warnUnread(slot, error);
       return null;
     }
+  }
+
+  private warnUnread(slot: string, error: unknown): void {
+    this.logger.warn(
+      `Loyalty card image ${slot} could not be read, the card goes without it: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
 
   /** The Apple pass's strip in three densities, or null. */
