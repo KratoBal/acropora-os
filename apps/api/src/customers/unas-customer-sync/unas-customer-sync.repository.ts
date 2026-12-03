@@ -12,6 +12,10 @@ import type {
 } from "@acropora/types";
 
 import { generateCode } from "../../common/code-generator.util.js";
+import {
+  unasPointsPlan,
+  type UnasCustomerPointsCounts,
+} from "./unas-customer-points.js";
 import { retryOnTakenCode } from "../../common/unique-code.util.js";
 import {
   emptyBackfillCounts,
@@ -458,6 +462,31 @@ export class UnasCustomerSyncRepository extends Repository {
         },
       ),
     );
+  }
+
+  /**
+   * THE POINTS-ONLY SYNC (card 5cb844bf): the balance and its read time onto the customers the sync already linked, nothing else
+   * (`unasPointsPlan`). One update per customer, outside a transaction: each write stands alone and a repeat writes the same.
+   */
+  async applyPoints(
+    customers: readonly UnasApiCustomer[],
+    readAt: Date,
+  ): Promise<UnasCustomerPointsCounts> {
+    const references = await prisma.externalReference.findMany({
+      where: {
+        system: "UNAS",
+        entityType: EXTERNAL_ENTITY_TYPE,
+        externalId: { in: customers.map((customer) => customer.externalId) },
+      },
+      select: { externalId: true, entityId: true, metadata: true },
+    });
+    const { writes, counts } = unasPointsPlan(customers, references);
+    for (const write of writes)
+      await prisma.customer.update({
+        where: { id: write.entityId },
+        data: { unasPointsBalance: write.balance, unasPointsReadAt: readAt },
+      });
+    return counts;
   }
 
   /**

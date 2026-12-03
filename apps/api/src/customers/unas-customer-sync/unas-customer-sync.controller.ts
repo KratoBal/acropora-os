@@ -22,6 +22,14 @@ export class UnasCustomerSyncController {
     return this.sync.runIncremental(token);
   }
 
+  /** The points-only sync once, by hand (card 5cb844bf): the balances of every linked customer, nothing else; the answer counts. */
+  @Post("points-sync")
+  @RequirePermissions(PERMISSIONS.CUSTOMERS_MANAGE)
+  async runPoints() {
+    const token = await this.auth.getToken();
+    return this.sync.runPointsOnly(token);
+  }
+
   @Get("sync-runs/:runId")
   @RequirePermissions(PERMISSIONS.CUSTOMERS_VIEW)
   getRun(@Param("runId") runId: string) {
