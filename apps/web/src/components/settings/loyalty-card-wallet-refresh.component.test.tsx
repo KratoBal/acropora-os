@@ -8,6 +8,8 @@ import {
 import type { LoyaltyCardWalletRefreshPreview } from "@acropora/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ApiError } from "@/lib/api/client";
+
 import {
   DEFAULT_REFRESH_BEFORE,
   DEFAULT_REFRESH_FROM,
@@ -169,7 +171,7 @@ describe("LoyaltyCardWalletRefresh", () => {
       within(dialog).getByText(/Elküldöd a kártya-levelet 9 vevőnek\?/),
     ).toBeInTheDocument();
     expect(api.send).not.toHaveBeenCalled();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Mégse" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Mégsem" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(api.send).not.toHaveBeenCalled();
   });
@@ -178,6 +180,7 @@ describe("LoyaltyCardWalletRefresh", () => {
     api.send.mockResolvedValue({
       requested: 9,
       sent: 8,
+      skipped: 0,
       failed: [{ customerNumber: "VEVO-2", kind: "Error" }],
     });
     const { onSaved } = mount();
@@ -260,5 +263,51 @@ describe("LoyaltyCardWalletRefresh", () => {
     await waitFor(() =>
       expect(screen.queryByTestId("torzskartya-ujrakuldes")).toBeNull(),
     );
+  });
+
+  it("with the Wallet not set up (409) it says so in the server's words, and offers neither a count nor a send", async () => {
+    api.preview.mockRejectedValue(
+      new ApiError(
+        "A Wallet ki van kapcsolva, vagy nincs teljes Apple-beállítás: az újraküldött levélben nem lenne gomb, ezért nem küldünk.",
+        409,
+      ),
+    );
+    render(
+      <LoyaltyCardWalletRefresh
+        token="tok"
+        onError={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    );
+    expect(
+      await screen.findByText(
+        /A Wallet ki van kapcsolva, vagy nincs teljes Apple-beállítás/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("ujrakuldes-szamok")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /Kártya-levél újraküldése/ }),
+    ).toBeNull();
+  });
+
+  it("a send that left customers to another send says how many it skipped", async () => {
+    api.send.mockResolvedValue({
+      requested: 9,
+      sent: 6,
+      skipped: 3,
+      failed: [],
+    });
+    mount();
+    await screen.findByTestId("ujrakuldes-szamok");
+    type(WALLET_REFRESH_CONFIRMATION);
+    fireEvent.click(sendButton());
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Elküldöm",
+      }),
+    );
+    const result = await screen.findByTestId("ujrakuldes-eredmeny");
+    expect(result).toHaveTextContent("Elküldve: 6 a 9-ból.");
+    expect(result).toHaveTextContent("Kihagyva: 3 (másik küldés tartja).");
   });
 });

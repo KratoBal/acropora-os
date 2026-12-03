@@ -7,6 +7,8 @@ import type {
 } from "@acropora/types";
 import { useCallback, useEffect, useState } from "react";
 
+import { ApiError } from "@/lib/api/client";
+
 import { loyaltyCardRefreshApi } from "@/lib/api/loyalty-card-refresh";
 
 /** A küldéshez ezt kell begépelni: a szám egyedül nem megerősítés. A szerver is ezt kéri. */
@@ -55,9 +57,10 @@ export function LoyaltyCardWalletRefresh({
 }) {
   const [from, setFrom] = useState(toLocalInput(DEFAULT_REFRESH_FROM));
   const [before, setBefore] = useState(toLocalInput(DEFAULT_REFRESH_BEFORE));
-  const [preview, setPreview] = useState<
-    LoyaltyCardWalletRefreshPreview | null | "off"
-  >(null);
+  const [preview, setPreview] =
+    useState<LoyaltyCardWalletRefreshPreview | null>(null);
+  // "off": the card is off or the API is older (the section stays out); a text: the server says why it is not offered (409), shown as is
+  const [unavailable, setUnavailable] = useState<"off" | string | null>(null);
   const [loading, setLoading] = useState(false);
   const [typed, setTyped] = useState("");
   const [askOpen, setAskOpen] = useState(false);
@@ -74,13 +77,19 @@ export function LoyaltyCardWalletRefresh({
       return;
     }
     setLoading(true);
+    setUnavailable(null);
     try {
       const query = new URLSearchParams({ before: beforeIso });
       if (fromIso) query.set("from", fromIso);
       setPreview(await loyaltyCardRefreshApi.preview(token, query));
-    } catch {
-      // a kikapcsolt kártya (404) vagy egy régebbi API: a szekció kimarad, a lap többi része működik
-      setPreview("off");
+    } catch (cause) {
+      setPreview(null);
+      // a Wallet nincs beállítva (409): a szerver szavával megmondjuk; a kikapcsolt kártya (404) vagy egy régebbi API: a szekció kimarad
+      setUnavailable(
+        cause instanceof ApiError && cause.status === 409
+          ? cause.message
+          : "off",
+      );
     } finally {
       setLoading(false);
     }
@@ -92,7 +101,7 @@ export function LoyaltyCardWalletRefresh({
   }, [token]);
 
   const send = async () => {
-    if (!preview || preview === "off") return;
+    if (!preview) return;
     const beforeIso = fromLocalInput(before);
     if (!beforeIso) return;
     setSending(true);
@@ -119,7 +128,7 @@ export function LoyaltyCardWalletRefresh({
     }
   };
 
-  if (preview === "off") return null;
+  if (unavailable === "off") return null;
   const candidates = preview?.candidates ?? 0;
   const tooMany = preview ? candidates > preview.limit : false;
   const canSend =
@@ -157,9 +166,9 @@ export function LoyaltyCardWalletRefresh({
           <span className="block">Levelek ettől (helyi idő)</span>
           <PilotInput
             type="datetime-local"
-            step="1"
+            step={1}
             value={from}
-            onChange={(event) => setFrom(event.target.value)}
+            onChange={setFrom}
             aria-label="Levelek ettől"
           />
         </label>
@@ -169,9 +178,9 @@ export function LoyaltyCardWalletRefresh({
           </span>
           <PilotInput
             type="datetime-local"
-            step="1"
+            step={1}
             value={before}
-            onChange={(event) => setBefore(event.target.value)}
+            onChange={setBefore}
             aria-label="Eddig: a frissítő kiadás ideje"
           />
         </label>
@@ -183,6 +192,12 @@ export function LoyaltyCardWalletRefresh({
           Számolás
         </PilotButton>
       </div>
+
+      {unavailable ? (
+        <p className="text-sm text-pilot-grey-700" role="status">
+          {unavailable}
+        </p>
+      ) : null}
 
       {preview ? (
         <>
@@ -238,7 +253,7 @@ export function LoyaltyCardWalletRefresh({
             <div className="flex flex-wrap items-end gap-3">
               <PilotInput
                 value={typed}
-                onChange={(event) => setTyped(event.target.value)}
+                onChange={setTyped}
                 placeholder={WALLET_REFRESH_CONFIRMATION}
                 aria-label="Megerősítő szó az újraküldéshez"
                 className="max-w-[12rem]"
@@ -254,6 +269,9 @@ export function LoyaltyCardWalletRefresh({
       {result ? (
         <p className="text-sm" role="status" data-testid="ujrakuldes-eredmeny">
           Elküldve: {result.sent} a {result.requested}-ból.
+          {result.skipped > 0
+            ? ` Kihagyva: ${result.skipped} (másik küldés tartja).`
+            : ""}
           {result.failed.length > 0
             ? ` Nem ment ki: ${result.failed.map((f) => f.customerNumber).join(", ")} (a következő küldés újra próbálja).`
             : ""}
