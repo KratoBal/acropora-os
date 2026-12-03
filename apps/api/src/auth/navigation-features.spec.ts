@@ -133,4 +133,12 @@ describe("the Customer texts page's feature", () => {
       false,
     );
   });
+
+  it("the shop part is a feature of its own: on only where the webshop texts' switch is (the Settings tile reads it)", () => {
+    const shop = (env: NodeJS.ProcessEnv) =>
+      navigationFeatures(env, "u1").has("webshop-customer-texts-shop");
+    assert.equal(shop({}), false);
+    assert.equal(shop({ LOYALTY_CARD: "on" }), false);
+    assert.equal(shop({ MEDUSA_WEBSHOP_CUSTOMER_TEXTS: "true" }), true);
+  });
 });

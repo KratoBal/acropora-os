@@ -6,7 +6,10 @@ import { shippingSettingsAllowed } from "../webshop-shipping-settings/webshop-sh
 import { priceRulesAllowed } from "../webshop-price-rules/webshop-price-rules.service.js";
 import { aiGlossaryAllowed } from "../ai-glossary/ai-glossary.service.js";
 import { loyaltyCardOn } from "../loyalty-card/loyalty-card.switch.js";
-import { loyaltyCardTextsAvailable } from "../webshop-customer-texts/webshop-customer-texts.service.js";
+import {
+  customerTextsAllowed,
+  loyaltyCardTextsAvailable,
+} from "../webshop-customer-texts/webshop-customer-texts.service.js";
 import { giftCardsAllowed } from "../webshop-gift-cards/webshop-gift-cards.service.js";
 import {
   enrichmentAvailabilityFor,
@@ -52,6 +55,9 @@ export const NAVIGATION_ENV = Symbol("NAVIGATION_ENV");
  *                            texts and images live on the page, in the OS's own
  *                            database). The webshop's texts and their endpoints
  *                            follow the webshop switch alone (404 off).
+ *   webshop-customer-texts-shop the webshop's own texts are on that page too
+ *                            (`MEDUSA_WEBSHOP_CUSTOMER_TEXTS=true`): the Settings
+ *                            tile describes the whole page only then.
  *   webshop-gift-cards       the web shop's gift cards: issuing, the list, the
  *                            ledger, disabling (`MEDUSA_WEBSHOP_GIFT_CARDS=true`).
  *                            The endpoints follow the same switch (404 off).
@@ -79,6 +85,8 @@ export function navigationFeatures(
   if (priceRulesAllowed(env)) features.add("webshop-price-rules");
   // the page exists where the webshop texts may be written (test) OR the loyalty card is on (its texts and images live there)
   if (loyaltyCardTextsAvailable(env)) features.add("webshop-customer-texts");
+  // the webshop's own texts are on that page too (the test OS): the Settings tile describes the whole page only then
+  if (customerTextsAllowed(env)) features.add("webshop-customer-texts-shop");
   if (giftCardsAllowed(env)) features.add("webshop-gift-cards");
   if (aiGlossaryAllowed(env)) features.add("ai-glossary");
   if (loyaltyCardOn(env)) features.add("loyalty-card");

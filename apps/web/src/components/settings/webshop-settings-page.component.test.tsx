@@ -184,4 +184,23 @@ describe("Webshop beállítások", () => {
       USER_ROLES.some((role) => !links.some((l) => linkVisible(l, role))),
     ).toBe(true);
   });
+
+  // t-20261203-torzskartya-szoveg-eles (acrobot 65429): in production the Customer texts page holds the card's group alone, and the tile must say so
+  it("the Customer texts card tells the truth: the shop's texts where they are on the page, the loyalty card's alone where only the card is on", () => {
+    auth.role = "OWNER";
+    auth.navigation = [
+      { id: "webshop-customer-texts" },
+      { id: "webshop-customer-texts-shop" },
+    ];
+    const { unmount } = render(<WebshopSettingsPage />);
+    expect(screen.getByText(/Pénztár, rendelés, elállás/)).toBeTruthy();
+    unmount();
+    // production: the card is on, the webshop texts' switch is off
+    auth.navigation = [{ id: "webshop-customer-texts" }];
+    render(<WebshopSettingsPage />);
+    expect(screen.queryByText(/Pénztár, rendelés, elállás/)).toBeNull();
+    expect(screen.getByText(/Apple Wallet, Google Wallet/)).toBeTruthy();
+    // the card still leads to the same page
+    expect(hrefsOnScreen()).toContain("/webshop/vevoi-szovegek");
+  });
 });

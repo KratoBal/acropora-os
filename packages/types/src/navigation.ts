@@ -97,6 +97,7 @@ export const NAVIGATION_FEATURES = [
   "webshop-shipping-settings",
   "webshop-price-rules",
   "webshop-customer-texts",
+  "webshop-customer-texts-shop",
   "webshop-gift-cards",
   "ai-glossary",
   "loyalty-card",
@@ -704,6 +705,18 @@ export const NAVIGATION_ENTRIES: readonly NavigationEntry[] = [
     surfaces: ["web"],
     visibility: permission(PERMISSIONS.SETTINGS_MANAGE),
     feature: "webshop-customer-texts",
+  },
+  {
+    /**
+     * A VEVŐI SZÖVEGEK LAP WEBSHOP-RÉSZE (t-20261203-torzskartya-szoveg-eles, acrobot 65429): a lap ott is megvan, ahol csak a törzskártya
+     * van bekapcsolva (`webshop-customer-texts`), és ott a kirakat szövegei nincsenek rajta. Ez a kapcsoló-hordozó azt mondja meg a
+     * kliensnek, hogy a webshop szövegei IS ott vannak (`MEDUSA_WEBSHOP_CUSTOMER_TEXTS=true`), hogy a Beállítások csempéje a valót írja.
+     * Nem menüpont és nem oldal; ugyanaz a jog, mint a lapé.
+     */
+    id: "webshop-customer-texts-shop",
+    surfaces: ["web"],
+    visibility: permission(PERMISSIONS.SETTINGS_MANAGE),
+    feature: "webshop-customer-texts-shop",
   },
   {
     /**
