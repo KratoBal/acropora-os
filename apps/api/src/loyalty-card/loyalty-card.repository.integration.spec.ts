@@ -237,8 +237,8 @@ describe("LoyaltyCardRepository", { skip: gate.mode === "skip" }, () => {
       );
     });
 
-    it("records a re-send as its own kind with who pressed, and a first request stays a request", async () => {
-      const row = await customer("rec");
+    it("the reservation is atomic: the first claim owns the customer, a second (also at the same time) does not, and the row carries its kind and who pressed", async () => {
+      const row = await customer("claim");
       const colleague = await prisma.user.create({
         data: {
           email: `${PREFIX.toLowerCase()}rec${n}@example.invalid`,
@@ -246,25 +246,107 @@ describe("LoyaltyCardRepository", { skip: gate.mode === "skip" }, () => {
           role: "OWNER",
         },
       });
+      const stale = new Date(Date.now() - 30 * 60_000);
+      const input = {
+        customerId: row.id,
+        email: "a@example.invalid",
+        requestedById: colleague.id,
+        staleBefore: stale,
+      };
       const first = await repository.recordRequest({
         customerId: row.id,
         email: "a@example.invalid",
         requestedById: colleague.id,
       });
-      const again = await repository.recordRefresh({
-        customerId: row.id,
-        email: "a@example.invalid",
-        requestedById: colleague.id,
-      });
-      const kinds = await prisma.loyaltyCardRequest.findMany({
-        where: { id: { in: [first.id, again.id] } },
+      // two claims at once: exactly one wins
+      const both = await Promise.all([
+        repository.claimRefresh(input),
+        repository.claimRefresh(input),
+      ]);
+      assert.equal(
+        both.filter((r) => r !== null).length,
+        1,
+        "exactly one owner",
+      );
+      const won = both.find((r) => r !== null)!;
+      const stored = await prisma.loyaltyCardRequest.findMany({
+        where: { customerId: row.id },
         select: { id: true, kind: true, requestedById: true },
       });
-      assert.equal(kinds.find((k) => k.id === first.id)!.kind, "REQUEST");
-      assert.deepEqual(
-        kinds.find((k) => k.id === again.id),
-        { id: again.id, kind: "WALLET_REFRESH", requestedById: colleague.id },
+      assert.equal(
+        stored.filter((r) => r.kind === "WALLET_REFRESH").length,
+        1,
+        "one re-send row per customer",
       );
+      assert.deepEqual(
+        stored.find((r) => r.id === won.id),
+        { id: won.id, kind: "WALLET_REFRESH", requestedById: colleague.id },
+      );
+      assert.equal(
+        stored.find((r) => r.id === first.id)!.kind,
+        "REQUEST",
+        "the first request stays a request",
+      );
+      // the database refuses a second re-send row for the customer, whatever the code does
+      await assert.rejects(
+        prisma.loyaltyCardRequest.create({
+          data: {
+            customerId: row.id,
+            email: "x@example.invalid",
+            kind: "WALLET_REFRESH",
+          },
+        }),
+        /Unique constraint/,
+      );
+      await prisma.user.delete({ where: { id: colleague.id } });
+    });
+
+    it("a failed claim (no sent time) is taken over only after it expired, by one taker; a sent one never", async () => {
+      const colleague = await prisma.user.create({
+        data: {
+          email: `${PREFIX.toLowerCase()}take${n}@example.invalid`,
+          displayName: `${PREFIX} take`,
+          role: "OWNER",
+        },
+      });
+      const row = await customer("takeover");
+      const other = await customer("takeover-sent");
+      const input = (id: string, staleBefore: Date) => ({
+        customerId: id,
+        email: "b@example.invalid",
+        requestedById: colleague.id,
+        staleBefore,
+      });
+      const old = new Date(Date.now() - 60 * 60_000);
+      const long = new Date(Date.now() - 30 * 60_000);
+      const mine = await repository.claimRefresh(input(row.id, long));
+      assert.ok(mine, "the first claim");
+      // fresh: not taken
+      assert.equal(await repository.claimRefresh(input(row.id, long)), null);
+      // aged past the expiry: two takers at once, exactly one wins, and the row stays one
+      await prisma.loyaltyCardRequest.update({
+        where: { id: mine!.id },
+        data: { requestedAt: old },
+      });
+      const takers = await Promise.all([
+        repository.claimRefresh(input(row.id, long)),
+        repository.claimRefresh(input(row.id, long)),
+      ]);
+      assert.equal(takers.filter((r) => r !== null).length, 1);
+      assert.equal(takers.find((r) => r !== null)!.id, mine!.id);
+      assert.equal(
+        await prisma.loyaltyCardRequest.count({
+          where: { customerId: row.id, kind: "WALLET_REFRESH" },
+        }),
+        1,
+      );
+      // a sent row is never taken, however old
+      const sent = await repository.claimRefresh(input(other.id, long));
+      await prisma.loyaltyCardRequest.update({
+        where: { id: sent!.id },
+        data: { requestedAt: old, sentAt: new Date() },
+      });
+      assert.equal(await repository.claimRefresh(input(other.id, long)), null);
       await prisma.user.delete({ where: { id: colleague.id } });
     });
   });

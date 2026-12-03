@@ -118,6 +118,35 @@ describe("LoyaltyWalletLinks.forCustomer", () => {
   });
 });
 
+describe("LoyaltyWalletLinks.appleReady (the card mail's re-send asks it)", () => {
+  const apple: LoyaltyWalletConfig["apple"] = {
+    passTypeId: "pass.hu.example.torzskartya",
+    teamId: "ABCDE12345",
+    signerCertPem: "x",
+    signerKeyPem: "x",
+    keyPassphrase: undefined,
+    wwdrPem: "x",
+    digest: "sha256",
+  };
+  it("is true only with the switch on, the base set and Apple fully configured", () => {
+    assert.equal(service(configWith({}, apple)).appleReady(), true);
+    assert.equal(
+      service(configWith({ enabled: false }, apple)).appleReady(),
+      false,
+    );
+    assert.equal(
+      service(configWith({ webUrl: "" }, apple)).appleReady(),
+      false,
+    );
+    assert.equal(
+      service(configWith({ linkSecret: "short" }, apple)).appleReady(),
+      false,
+    );
+    // Google alone is not Apple: no Apple button, so no re-send that points to one
+    assert.equal(service(configWith()).appleReady(), false);
+  });
+});
+
 describe("the Google endpoint", () => {
   const wallet = service(configWith());
   const controller = new LoyaltyWalletController(wallet);
