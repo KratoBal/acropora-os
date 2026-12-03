@@ -1,8 +1,13 @@
+import "reflect-metadata";
+
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 
 import { BadRequestException } from "@nestjs/common";
+import { PERMISSIONS } from "@acropora/types";
+
+import { REQUIRED_PERMISSIONS_KEY } from "../auth/decorators/require-permissions.decorator.js";
 
 import { LoyaltyCardChanges } from "../loyalty-card-texts/loyalty-card-changes.js";
 import {
@@ -12,6 +17,7 @@ import {
 import { LoyaltyCardTextsService } from "../loyalty-card-texts/loyalty-card-texts.service.js";
 
 import type { WalletFetch } from "./google-class-update.js";
+import { LoyaltyWalletAdminController } from "./loyalty-wallet-admin.controller.js";
 import type { LoyaltyWalletConfig } from "./loyalty-wallet.config.js";
 import type { LoyaltyWalletRepository } from "./loyalty-wallet.repository.js";
 import {
@@ -24,7 +30,8 @@ import {
   RED: the refresh calling the network without the switch, without Google or without the base address; the class it PUTs not carrying the
   stored organization and program name, the hero's public address with its hash, or carrying a heroImage when there is no picture; a run of
   changes making more than one refresh, or one firing before the quiet time; a text or image save not telling (or telling before the store
-  wrote, or telling on a refused save).
+  wrote, or telling on a refused save); a start not scheduling one refresh (or scheduling one without Google), or doing it at once; the
+  hand-started refresh behind a right weaker than settings.manage, or not answering Google's outcome.
 */
 
 const NOW = new Date("2026-12-03T14:00:00Z");
@@ -316,5 +323,85 @@ describe("the text and image saves tell the change, after the store wrote it, an
       images.upload("google-hero", new Uint8Array([1, 2, 3]), "u1"),
     );
     assert.deepEqual(log, []);
+  });
+});
+
+describe("after a restart, and by hand (barracuda, #3188; acrobot 65827)", () => {
+  beforeEach(() => mock.timers.enable({ apis: ["setTimeout"] }));
+  afterEach(() => mock.timers.reset());
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+  it("a start with Google set up schedules ONE refresh after the quiet time; without Google, the switch or the base it schedules nothing", async () => {
+    const net = fakeNetwork();
+    new LoyaltyWalletLinks(
+      repository,
+      configWith(),
+      undefined,
+      undefined,
+      undefined,
+      net.fetchImpl,
+    ).onApplicationBootstrap();
+    mock.timers.tick(GOOGLE_REFRESH_DELAY_MS - 1);
+    await settle();
+    assert.equal(net.calls.length, 0, "not in the boot's way");
+    mock.timers.tick(1);
+    for (let i = 0; i < 5; i += 1) await settle();
+    assert.deepEqual(
+      net.calls.map((call) => call.method),
+      ["POST", "PUT"],
+    );
+    for (const config of [
+      configWith({ google: null }),
+      configWith({ enabled: false }),
+      configWith({ webUrl: "" }),
+    ]) {
+      const quiet = fakeNetwork();
+      new LoyaltyWalletLinks(
+        repository,
+        config,
+        undefined,
+        undefined,
+        undefined,
+        quiet.fetchImpl,
+      ).onApplicationBootstrap();
+      mock.timers.tick(GOOGLE_REFRESH_DELAY_MS * 2);
+      for (let i = 0; i < 3; i += 1) await settle();
+      assert.equal(quiet.calls.length, 0);
+    }
+  });
+
+  it("the hand-started refresh answers Google's outcome by name, and needs settings.manage", async () => {
+    const net = fakeNetwork(403);
+    const links = new LoyaltyWalletLinks(
+      repository,
+      configWith(),
+      undefined,
+      undefined,
+      undefined,
+      net.fetchImpl,
+    );
+    const controller = new LoyaltyWalletAdminController(links);
+    assert.deepEqual(await controller.refreshGoogleClass(), {
+      status: "rejected",
+      http: 403,
+    });
+    assert.deepEqual(
+      Reflect.getMetadata(
+        REQUIRED_PERMISSIONS_KEY,
+        LoyaltyWalletAdminController.prototype.refreshGoogleClass,
+      ),
+      [PERMISSIONS.SETTINGS_MANAGE],
+    );
+    const off = new LoyaltyWalletAdminController(
+      new LoyaltyWalletLinks(
+        repository,
+        configWith({ google: null }),
+        undefined,
+        undefined,
+        undefined,
+        fakeNetwork().fetchImpl,
+      ),
+    );
+    assert.equal((await off.refreshGoogleClass()).status, "skipped");
   });
 });
