@@ -1604,7 +1604,8 @@ export const ANONYMIZATION_REGISTER: Readonly<
     lastError: "business",
     createdById: "identifier",
   },
-  // a bolti beváltás: azonosítók (a pénztár kulcsa, a vevők, a főkönyvi sorok), egy rövid hibaszöveg személyes adat nélkül
+  // a bolti beváltás: azonosítók (a pénztár kulcsa, a vevők, a főkönyvi sorok), egy rövid hibaszöveg személyes adat nélkül; a UNAS-beváltás
+  // (e295215d) a jóváírás párjaival: a UNAS-vevő azonosító, a jóváhagyás a döntés hivatkozása, az ok rövid kód
   PosLoyaltyRedemption: {
     redeemKey: "identifier",
     customerId: "identifier",
@@ -1612,6 +1613,9 @@ export const ANONYMIZATION_REGISTER: Readonly<
     entryId: "identifier",
     undoEntryId: "identifier",
     lastError: "business",
+    unasCustomerId: "identifier",
+    approval: "business",
+    reason: "business",
   },
   // az ismert szállító szabálya: cégadat (adószám, név), egy tartomány, számok; vevő és magánszemély nincs benne
   IncomingSupplierRule: {
