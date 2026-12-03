@@ -1088,6 +1088,8 @@ export function parseUnasCustomerResponse(xml: string): UnasApiCustomer[] {
       sourceUpdatedAt: dates
         ? looseOrderDateTime(value(dates, "Modification"))
         : null,
+      // the balance (card 5cb844bf); an unreadable one is "not known", it does not stop the sync of the other fields
+      pointsBalance: pointsBalanceOf(customer) ?? null,
     };
   });
 }
@@ -1112,6 +1114,18 @@ export function buildUnasGetCustomerByEmailXml(email: string) {
   return paramsXml({ Email: trimmed, LimitNum: 2 });
 }
 
+/**
+ * A `PointsAccount/Balance` egy vevő-elemből: egész pont, `null`, ha nincs (üres vagy hiányzik), `undefined`, ha nem egész szám.
+ * A kassza útja (`parseUnasPointsCustomers`) a nem egészre elutasít, a vevő-szinkron ismeretlennek veszi.
+ */
+function pointsBalanceOf(customer: XmlNode): number | null | undefined {
+  const account = child(customer, "PointsAccount");
+  const raw = account ? value(account, "Balance") : undefined;
+  if (raw === undefined || raw.trim() === "") return null;
+  const parsed = Number(raw.trim());
+  return Number.isSafeInteger(parsed) ? parsed : undefined;
+}
+
 export function parseUnasPointsCustomers(xml: string): UnasPointsCustomer[] {
   const root = parseXml(xml);
   if (root.name === "Error") throw new UnasApiError("API_REJECTED");
@@ -1121,15 +1135,9 @@ export function parseUnasPointsCustomers(xml: string): UnasPointsCustomer[] {
     const externalId = value(customer, "Id");
     if (!externalId || !/^\d+$/.test(externalId))
       throw new UnasApiError("FIELD_FORMAT_INVALID");
-    const account = child(customer, "PointsAccount");
-    const raw = account ? value(account, "Balance") : undefined;
-    let pointsBalance: number | null = null;
-    if (raw !== undefined && raw.trim() !== "") {
-      const parsed = Number(raw.trim());
-      if (!Number.isSafeInteger(parsed))
-        throw new UnasApiError("FIELD_FORMAT_INVALID");
-      pointsBalance = parsed;
-    }
+    const pointsBalance = pointsBalanceOf(customer);
+    if (pointsBalance === undefined)
+      throw new UnasApiError("FIELD_FORMAT_INVALID");
     return {
       externalId,
       email: value(customer, "Email") ?? null,

@@ -234,3 +234,58 @@ describe(
     });
   },
 );
+
+/*
+  THE POINTS BALANCE FROM THE SYNC (card 5cb844bf). WHAT TURNS RED: a new customer without its balance; a balance-only change not
+  saved because the record's hash did not change; an answer without a balance wiping the saved one or moving its read time.
+*/
+describe(
+  "the UNAS customer sync's points balance",
+  { skip: gate.mode === "skip" },
+  () => {
+    const externalId = id(6);
+    const reference = () =>
+      prisma.externalReference.findFirst({
+        where: { system: "UNAS", entityType: "Customer", externalId },
+      });
+    const cleanup = async () => {
+      const found = await reference();
+      if (!found) return;
+      await prisma.externalReference.delete({ where: { id: found.id } });
+      await prisma.customer.deleteMany({ where: { id: found.entityId } });
+    };
+    const points = async () =>
+      prisma.customer.findUniqueOrThrow({
+        where: { id: (await reference())!.entityId },
+        select: { unasPointsBalance: true, unasPointsReadAt: true },
+      });
+    before(async () => {
+      if (gate.mode === "refuse") throw new Error(gate.reason);
+      await cleanup();
+    });
+    after(cleanup);
+
+    it("saves the balance of a new customer and a balance-only change, and keeps it when the answer has none", async () => {
+      await apply([{ ...customer(6, address()), pointsBalance: 100 }]);
+      const first = await points();
+      assert.equal(first.unasPointsBalance, 100);
+      assert.ok(first.unasPointsReadAt);
+
+      const result = await apply([
+        { ...customer(6, address()), pointsBalance: 350 },
+      ]);
+      assert.equal(
+        result.unchangedCount,
+        1,
+        "the record itself did not change",
+      );
+      const second = await points();
+      assert.equal(second.unasPointsBalance, 350);
+
+      await apply([customer(6, address())]);
+      const third = await points();
+      assert.equal(third.unasPointsBalance, 350);
+      assert.deepEqual(third.unasPointsReadAt, second.unasPointsReadAt);
+    });
+  },
+);

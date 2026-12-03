@@ -24,7 +24,13 @@ vi.mock("@/components/navigation-history", () => ({
   }),
 }));
 
-const api = vi.hoisted(() => ({ detail: vi.fn(), update: vi.fn() }));
+const api = vi.hoisted(() => ({
+  detail: vi.fn(),
+  update: vi.fn(),
+  // the points and orders panels (card 5cb844bf)
+  orders: vi.fn(),
+  refreshUnasPoints: vi.fn(),
+}));
 vi.mock("@/lib/api/customers", () => ({ customersApi: api }));
 vi.mock("@/lib/api/nav-taxpayer", () => ({
   navTaxpayerApi: { lookup: vi.fn() },
@@ -115,6 +121,7 @@ beforeEach(() => {
   auth.role = "OWNER";
   auth.loyaltyCard = false;
   api.detail.mockResolvedValue(customer());
+  api.orders.mockResolvedValue({ items: [], total: 0 });
   api.update.mockImplementation(
     async (_t: string, _id: string, input: object) =>
       customer({

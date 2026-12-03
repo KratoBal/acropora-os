@@ -38,6 +38,8 @@ import {
   emptyAddress,
   parsePaymentDueDays,
 } from "./customer-form-parts";
+import { CustomerOrdersPanel } from "./customer-orders-panel";
+import { CustomerPointsPanel } from "./customer-points-panel";
 import { LoyaltyCardPanel } from "./loyalty-card-panel";
 
 const ADDRESS_TITLE: Record<CustomerAddress["type"], string> = {
@@ -96,6 +98,10 @@ export function CustomerDetailPage({ customerId }: { customerId: string }) {
   );
   const canManage = Boolean(
     session && hasPermission(session.user, PERMISSIONS.CUSTOMERS_MANAGE),
+  );
+  // the customer's orders (card 5cb844bf): the list needs orders.view too, as the server does
+  const canViewOrders = Boolean(
+    session && hasPermission(session.user, PERMISSIONS.ORDERS_VIEW),
   );
   // the loyalty card's panel only where the card is on (the server's `LOYALTY_CARD`; off live until the release, acrobot 65143)
   const loyaltyCard = servedNavigationFeatures(session?.navigation).has(
@@ -590,6 +596,20 @@ export function CustomerDetailPage({ customerId }: { customerId: string }) {
           </div>
         )}
       </form>
+
+      {/* the UNAS points balance and the orders (card 5cb844bf): the saved mirror, a refresh for one customer */}
+      {!mirror ? (
+        <CustomerPointsPanel
+          key={customer.id}
+          token={token}
+          customerId={customer.id}
+          initial={customer.unasPoints}
+          canRefresh={canManage}
+        />
+      ) : null}
+      {canViewOrders ? (
+        <CustomerOrdersPanel token={token} customerId={customer.id} />
+      ) : null}
 
       {canManage && !mirror && loyaltyCard ? (
         <LoyaltyCardPanel
