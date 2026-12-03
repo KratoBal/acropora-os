@@ -16,6 +16,7 @@ import { PosLoyaltyUnasHealthRepository } from "./pos-loyalty-unas-health.js";
 import { UNAS_POINTS_PORT } from "./pos-loyalty-unas.ports.js";
 import { PosLoyaltyUnasRepository } from "./pos-loyalty-unas.repository.js";
 import { PosLoyaltyUnasService } from "./pos-loyalty-unas.service.js";
+import { PosLoyaltyUnasRedemptionService } from "./pos-loyalty-unas-redemption.service.js";
 import { UnasPointsAdapter } from "./pos-loyalty-unas.unas.js";
 import { PosLoyaltyRepository } from "./pos-loyalty.repository.js";
 import { PosLoyaltyScheduler } from "./pos-loyalty.scheduler.js";
@@ -45,6 +46,7 @@ import { PosSaleService } from "./pos-sale.service.js";
     { provide: POS_LOYALTY_LINKER, useExisting: ExistingLinkLoyaltyLinker },
     PosLoyaltyUnasRepository,
     PosLoyaltyUnasService,
+    PosLoyaltyUnasRedemptionService,
     UnasPointsAdapter,
     { provide: UNAS_POINTS_PORT, useExisting: UnasPointsAdapter },
     PosLoyaltyReversalRepository,

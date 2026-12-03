@@ -58,6 +58,13 @@ export interface PosRedemptionReservation {
   valueHuf: number;
 }
 
+/** The Medusa ledger's customer of a row this service owns (a UNAS row has none, and this service never takes one). */
+const medusaCustomer = (row: PosLoyaltyRedemption): string => {
+  if (row.ledger !== "MEDUSA" || !row.medusaCustomerId)
+    throw new Error(`POS beváltás: a ${row.id} sor nem a webshop főkönyvéé`);
+  return row.medusaCustomerId;
+};
+
 const describeFailure = (error: unknown): string =>
   error instanceof PosLoyaltyShopError
     ? error.message.slice(0, 200)
@@ -198,7 +205,7 @@ export class PosLoyaltyRedemptionService {
     customerId: string,
     points: number,
   ): void {
-    if (row.state !== "DEBITED")
+    if (row.ledger !== "MEDUSA" || row.state !== "DEBITED")
       throw new ConflictException(
         "Ez a beváltási kísérlet már lezárult, új kísérlet kell.",
       );
@@ -212,7 +219,7 @@ export class PosLoyaltyRedemptionService {
   private async debit(row: PosLoyaltyRedemption): Promise<void> {
     try {
       const done = await this.shop.adjust({
-        customerId: row.medusaCustomerId,
+        customerId: medusaCustomer(row),
         points: -row.points,
         reason: posRedeemReason(row.redeemKey),
         reference: posRedeemReference(row.redeemKey),
@@ -252,7 +259,7 @@ export class PosLoyaltyRedemptionService {
     try {
       if (!row.entryId) {
         const debit = await this.shop.adjust({
-          customerId: row.medusaCustomerId,
+          customerId: medusaCustomer(row),
           points: -row.points,
           reason: posRedeemReason(row.redeemKey),
           reference: posRedeemReference(row.redeemKey),
@@ -262,7 +269,7 @@ export class PosLoyaltyRedemptionService {
         });
       }
       const back = await this.shop.adjust({
-        customerId: row.medusaCustomerId,
+        customerId: medusaCustomer(row),
         points: row.points,
         reason: posRedeemUndoReason(row.redeemKey),
         reference: posRedeemUndoReference(row.redeemKey),

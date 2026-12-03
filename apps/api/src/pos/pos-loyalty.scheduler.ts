@@ -11,6 +11,7 @@ import { PosLoyaltyRedemptionService } from "./pos-loyalty-redemption.service.js
 import { PosLoyaltyService } from "./pos-loyalty.service.js";
 import { PosLoyaltyReversalService } from "./pos-loyalty-reversal.service.js";
 import { PosLoyaltyUnasService } from "./pos-loyalty-unas.service.js";
+import { PosLoyaltyUnasRedemptionService } from "./pos-loyalty-unas-redemption.service.js";
 
 /** Az első kör az indulás után (a modulok és az adatbázis-kapcsolat előbb). */
 export const POS_LOYALTY_START_DELAY_MS = 2 * 60_000;
@@ -46,7 +47,28 @@ export class PosLoyaltyScheduler implements OnModuleInit, OnModuleDestroy {
       PosLoyaltyReversalService,
       "retryPending"
     > | null = null,
+    // the store redemption from the UNAS balance (e295215d): its lost or half-done undos ride the same tick; by token
+    @Optional()
+    @Inject(PosLoyaltyUnasRedemptionService)
+    private readonly unasRedemption: Pick<
+      PosLoyaltyUnasRedemptionService,
+      "retryUnfinished"
+    > | null = null,
   ) {}
+
+  /** A UNAS-beváltás elveszett vagy félbemaradt visszaírásai (e295215d). Külön őr: a hibája a többi kört nem viszi el. */
+  private async releaseUnasRedemptions(now: Date): Promise<void> {
+    if (!this.unasRedemption) return;
+    try {
+      const undone = await this.unasRedemption.retryUnfinished(now);
+      if (undone > 0)
+        this.logger.log(`POS beváltás (UNAS): ${undone} levonás visszaírva`);
+    } catch (error) {
+      this.logger.warn(
+        `POS beváltás (UNAS): a kör hibázott: ${error instanceof Error ? error.name : "ismeretlen hiba"}`,
+      );
+    }
+  }
 
   /** A pont-visszavonás PENDING sorai (d21d0594). Külön őr: a hibája a többi kört nem viszi el. */
   private async retryReversals(now: Date): Promise<void> {
@@ -112,6 +134,7 @@ export class PosLoyaltyScheduler implements OnModuleInit, OnModuleDestroy {
       if (accrued > 0)
         this.logger.log(`POS hűségpont: ${accrued} jóváírás utólag átment`);
       await this.releaseRedemptions(now);
+      await this.releaseUnasRedemptions(now);
       await this.retryUnas(now);
       await this.retryReversals(now);
       return accrued;

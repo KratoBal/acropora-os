@@ -51,6 +51,13 @@ function memoryRows() {
         undoEntryId: null,
         attempts: 0,
         lastError: null,
+        ledger: "MEDUSA",
+        unasCustomerId: null,
+        balanceBefore: null,
+        balanceAfter: null,
+        balanceRead: null,
+        approval: null,
+        reason: null,
         createdAt: NOW,
         updatedAt: NOW,
       };

@@ -683,6 +683,14 @@ describe("PosLoyaltyService.lookup on the UNAS balance (c6607f50)", () => {
           write: false,
           approval: null,
           percent: 3,
+          redeemRequested: false,
+          redeem: false,
+          redemption: {
+            pointValueHuf: 1,
+            minOrderHuf: 30_000,
+            minPoints: 100,
+            maxPercent: 100,
+          },
         },
         balanceFor: async (email: string | null) => {
           asked.push(email);
@@ -701,6 +709,43 @@ describe("PosLoyaltyService.lookup on the UNAS balance (c6607f50)", () => {
     assert.deepEqual(calls, []);
   });
 
+  it("in UNAS mode with its redemption switch on, offers the UNAS rule when there is a balance, and none at zero (e295215d)", async () => {
+    const rule = {
+      pointValueHuf: 1,
+      minOrderHuf: 30_000,
+      minPoints: 100,
+      maxPercent: 100,
+    };
+    for (const [balance, expected] of [
+      [1234, rule],
+      [0, null],
+      [null, null],
+    ] as const) {
+      const { service, customers, calls } = build({
+        unas: {
+          config: {
+            enabled: true,
+            writeRequested: true,
+            write: true,
+            approval: "Balázs, teszt",
+            percent: 3,
+            redeemRequested: true,
+            redeem: true,
+            redemption: rule,
+          },
+          balanceFor: async () => balance,
+        },
+        balance: async () => {
+          throw new Error("the webshop ledger must not be asked");
+        },
+      });
+      customers.set(customer.id, customer);
+      const found = await service.lookup("VEVO-0001");
+      assert.deepEqual(found?.redemption, expected, String(balance));
+      assert.deepEqual(calls, []);
+    }
+  });
+
   it("switched off, the webshop ledger answers as before", async () => {
     const { service, customers, links } = build({
       unas: {
@@ -710,6 +755,14 @@ describe("PosLoyaltyService.lookup on the UNAS balance (c6607f50)", () => {
           write: false,
           approval: null,
           percent: 3,
+          redeemRequested: false,
+          redeem: false,
+          redemption: {
+            pointValueHuf: 1,
+            minOrderHuf: 30_000,
+            minPoints: 100,
+            maxPercent: 100,
+          },
         },
         balanceFor: async () => {
           throw new Error("must not be asked");

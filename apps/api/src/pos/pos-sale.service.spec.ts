@@ -114,6 +114,7 @@ function buildService(options: {
   loyalty?: PosLoyaltyService;
   redemption?: PosLoyaltyRedemptionService;
   unas?: ConstructorParameters<typeof PosSaleService>[3];
+  unasRedemption?: ConstructorParameters<typeof PosSaleService>[4];
   createSale?: (params: CreatePosSaleParams) => Promise<CreatePosSaleResult>;
 }) {
   let capturedCreateSaleParams: CreatePosSaleParams | undefined;
@@ -146,6 +147,7 @@ function buildService(options: {
     options.loyalty,
     options.redemption,
     options.unas,
+    options.unasRedemption,
   );
   return {
     service,
@@ -1039,16 +1041,45 @@ describe("PosSaleService.createSale: the points on the UNAS balance (c6607f50)",
     assert.equal(medusa.length, 1);
   });
 
-  it("refuses a redemption at the till in UNAS mode, before any sale is written", async () => {
-    const { unas } = withUnas(undefined);
+  /** The webshop (Medusa) redemption, counting its calls: in UNAS mode it must not be asked. */
+  function medusaRedemption() {
+    const calls: string[] = [];
     const redemption = {
-      reserve: async () => ({ id: "red-1", points: 1000, valueHuf: 1000 }),
-      release: async () => undefined,
+      reserve: async () => {
+        calls.push("reserve");
+        return { id: "red-medusa", points: 1000, valueHuf: 1000 };
+      },
+      release: async () => {
+        calls.push("release");
+      },
     } as unknown as PosLoyaltyRedemptionService;
+    return { redemption, calls };
+  }
+
+  /** The UNAS redemption (e295215d), recording what it was asked. */
+  function unasRedeem() {
+    const calls: Array<[string, unknown]> = [];
+    const unasRedemption = {
+      reserve: async (request: unknown) => {
+        calls.push(["reserve", request]);
+        return { id: "red-unas", points: 1000, valueHuf: 1000 };
+      },
+      release: async (id: string) => {
+        calls.push(["release", id]);
+      },
+    } as unknown as NonNullable<
+      ConstructorParameters<typeof PosSaleService>[4]
+    >;
+    return { unasRedemption, calls };
+  }
+
+  it("in UNAS mode without the UNAS redemption, refuses before any sale is written and never asks the webshop ledger", async () => {
+    const { unas } = withUnas(undefined);
+    const medusa = medusaRedemption();
     let wrote = false;
     const { service } = buildService({
       variants: new Map([["variant-1", variant()]]),
-      redemption,
+      redemption: medusa.redemption,
       unas,
       createSale: async () => {
         wrote = true;
@@ -1063,8 +1094,88 @@ describe("PosSaleService.createSale: the points on the UNAS balance (c6607f50)",
         }),
         "user-1",
       ),
-      /UNAS-egyenlegnél nem érhető el/,
+      /nem érhető el/,
     );
     assert.equal(wrote, false);
+    assert.deepEqual(medusa.calls, []);
+  });
+
+  it("in UNAS mode the redemption takes from the UNAS balance: the sale carries it, the paid share earns, the webshop ledger is not asked", async () => {
+    const { unas, seen } = withUnas({
+      state: "DRY_RUN",
+      points: 0,
+      reason: "WRITE_OFF",
+    });
+    const medusa = medusaRedemption();
+    const redeem = unasRedeem();
+    const { service, getCapturedCreateSaleParams } = buildService({
+      variants: new Map([["variant-1", variant()]]),
+      redemption: medusa.redemption,
+      unas,
+      unasRedemption: redeem.unasRedemption,
+    });
+    const input = baseInput({
+      customerId: "os-cus-1",
+      loyaltyRedeem: { points: 1000, key: "kulcs-0002-aaaa" },
+    });
+    await service.createSale(input, "user-1");
+    assert.equal(redeem.calls.length, 1);
+    assert.deepEqual(redeem.calls[0]![1], {
+      customerId: "os-cus-1",
+      key: "kulcs-0002-aaaa",
+      points: 1000,
+      payableGross: (redeem.calls[0]![1] as { payableGross: number })
+        .payableGross,
+    });
+    assert.deepEqual(getCapturedCreateSaleParams()?.loyaltyRedeemed, {
+      redemptionId: "red-unas",
+      points: 1000,
+      valueHuf: 1000,
+    });
+    assert.deepEqual(medusa.calls, []);
+    const payable = (redeem.calls[0]![1] as { payableGross: number })
+      .payableGross;
+    assert.equal(
+      String((seen[0] as { paidShare: unknown }).paidShare),
+      PosSaleService.paidShare(payable, 1000).toString(),
+    );
+  });
+
+  it("in UNAS mode a sale that is not written gives the UNAS debit back, not the webshop's", async () => {
+    const { unas } = withUnas(undefined);
+    const medusa = medusaRedemption();
+    const redeem = unasRedeem();
+    const { service } = buildService({
+      variants: new Map([["variant-1", variant()]]),
+      redemption: medusa.redemption,
+      unas,
+      unasRedemption: redeem.unasRedemption,
+      createSale: async () => {
+        throw new Error("the sale failed");
+      },
+    });
+    await assert.rejects(
+      service.createSale(
+        baseInput({
+          customerId: "os-cus-1",
+          loyaltyRedeem: { points: 1000, key: "kulcs-0003-aaaa" },
+        }),
+        "user-1",
+      ),
+      /the sale failed/,
+    );
+    assert.deepEqual(
+      redeem.calls.map(([what, arg]) =>
+        what === "release" ? [what, arg] : [what],
+      ),
+      [["reserve"], ["release", "red-unas"]],
+    );
+    assert.deepEqual(medusa.calls, []);
+  });
+
+  it("the paid share: 1 without points, the money's share with them, 0 when points paid it all", () => {
+    assert.equal(PosSaleService.paidShare("10000", 0).toString(), "1");
+    assert.equal(PosSaleService.paidShare("40000", 10000).toString(), "0.75");
+    assert.equal(PosSaleService.paidShare("30000", 30000).toString(), "0");
   });
 });
