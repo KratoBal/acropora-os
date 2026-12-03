@@ -94,7 +94,14 @@ export type WebshopCustomerText = {
   locales?: readonly WebshopCustomerTextLocale[];
 };
 
-export type WebshopCustomerTexts = { texts: WebshopCustomerText[] };
+export type WebshopCustomerTexts = {
+  texts: WebshopCustomerText[];
+  /**
+   * Are the WEBSHOP's own texts on this page (`MEDUSA_WEBSHOP_CUSTOMER_TEXTS`)? Where only the loyalty card is on (production),
+   * the page shows the card's group alone. Absent in an older answer: the webshop's texts are there.
+   */
+  shopTexts?: boolean;
+};
 
 /** Egy mentés: egy kulcs egy nyelven; a `null` a felülírás törlése (vissza az alapértékre). */
 export type WebshopCustomerTextInput = {

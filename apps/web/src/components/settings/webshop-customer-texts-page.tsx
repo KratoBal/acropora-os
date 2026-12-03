@@ -203,6 +203,8 @@ export function WebshopCustomerTextsPage() {
     session && hasPermission(session.user, PERMISSIONS.SETTINGS_MANAGE),
   );
   const [texts, setTexts] = useState<WebshopCustomerText[] | null>(null);
+  // false where only the loyalty card is on (production): the page then has the card's group alone (t-20261203-torzskartya-szoveg-eles)
+  const [shopTexts, setShopTexts] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -213,7 +215,9 @@ export function WebshopCustomerTextsPage() {
     if (!canManage) return;
     setError(null);
     try {
-      setTexts((await webshopCustomerTextsApi.get(token)).texts);
+      const answer = await webshopCustomerTextsApi.get(token);
+      setTexts(answer.texts);
+      setShopTexts(answer.shopTexts !== false);
     } catch (cause) {
       setError(message(cause, "A vevői szövegek nem tölthetők be."));
     }
@@ -289,7 +293,11 @@ export function WebshopCustomerTextsPage() {
     <PilotThemeRoot className="space-y-6">
       <PilotPageHeader
         title="Vevői szövegek"
-        description="A webshop vevőnek szóló szövegei a vevő útja szerint. Ami nincs átírva, a kirakat alapértéke."
+        description={
+          shopTexts
+            ? "A webshop vevőnek szóló szövegei a vevő útja szerint. Ami nincs átírva, a kirakat alapértéke."
+            : "A törzskártya levelének és telefonos kártyájának szövegei és képei. Ami nincs átírva, a mai szöveg érvényes."
+        }
       />
       {!canManage ? (
         <p
@@ -335,6 +343,8 @@ export function WebshopCustomerTextsPage() {
             </p>
           ) : null}
           {WEBSHOP_CUSTOMER_TEXT_GROUPS.map((group) => {
+            // where the webshop's texts are not on the page (production), only the groups that have texts are shown; the Levelek link too is the webshop's
+            if (!shopTexts && group.id === "levelek") return null;
             if (group.id === "levelek")
               return searching ? null : (
                 <PilotCard key={group.id} className="space-y-2 p-5">
@@ -353,7 +363,7 @@ export function WebshopCustomerTextsPage() {
                 </PilotCard>
               );
             const inGroup = found.filter((text) => text.group === group.id);
-            if (searching && !inGroup.length) return null;
+            if ((searching || !shopTexts) && !inGroup.length) return null;
             const expanded = searching || open === group.id;
             const editedCount = inGroup.filter(edited).length;
             return (

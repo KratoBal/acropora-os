@@ -295,3 +295,58 @@ describe("a törzskártya szövegei ugyanazon a lapon", () => {
     assert.deepEqual(own.writes, []);
   });
 });
+
+// t-20261203-torzskartya-szoveg-eles (acrobot 65406): production has the loyalty card on and the webshop texts' switch OFF (they would write
+// the test shop). The card's texts must be editable there; the webshop's texts and endpoints stay 404.
+describe("a törzskártya szövegei a webshop-szövegek kapcsolója nélkül", () => {
+  const LIVE = { LOYALTY_CARD: "on" };
+
+  it("a lap csak a kártya csoportját adja, a webshophoz nem nyúl, és jelzi, hogy a webshop szövegei nincsenek rajta", async () => {
+    const { client, calls } = fakeClient({ shop: shop() });
+    const { texts, shopTexts } = await service(client, LIVE).get();
+    assert.equal(shopTexts, false);
+    assert.ok(texts.length > 10);
+    assert.ok(texts.every((t) => t.group === "torzskartya"));
+    assert.deepEqual(calls, []);
+  });
+
+  it("a kártya szövege menthető, a webshop szövege viszont 404, a webshop és a tár érintetlen", async () => {
+    const { client, calls } = fakeClient({ shop: shop() });
+    const own = cardStore();
+    const svc = service(client, LIVE, own);
+    const saved = await svc.save(
+      { key: "loyaltyCard.mail.greeting", locale: "hu", value: "Üdv!" },
+      USER,
+    );
+    assert.deepEqual(saved.overrides, { hu: "Üdv!", en: null });
+    assert.deepEqual(own.writes, ["set:loyaltyCard.mail.greeting:user-1"]);
+    await assert.rejects(
+      svc.save({ key: "cart.add", locale: "hu", value: "x" }, USER),
+      NotFoundException,
+    );
+    assert.deepEqual(calls, [], "a webshop nem kapott semmit");
+    assert.equal(
+      own.writes.length,
+      1,
+      "a webshop-szöveg a tárat sem érintette",
+    );
+  });
+
+  it("sem a kártya, sem a webshop kapcsolója nélkül minden 404; a webshop kapcsolójával a webshop szövegei is ott vannak, jelzéssel", async () => {
+    const { client } = fakeClient({ shop: shop() });
+    await assert.rejects(service(client, {}).get(), NotFoundException);
+    await assert.rejects(
+      service(client, { LOYALTY_CARD: "off" }).save(
+        { key: "loyaltyCard.mail.greeting", locale: "hu", value: "x" },
+        USER,
+      ),
+      NotFoundException,
+    );
+    const test = await service(client).get();
+    assert.equal(test.shopTexts, true);
+    assert.deepEqual(
+      test.texts.slice(0, 2).map((t) => t.key),
+      ["cart.add", "account.title"],
+    );
+  });
+});

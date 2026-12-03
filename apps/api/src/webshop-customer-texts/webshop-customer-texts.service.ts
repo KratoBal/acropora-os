@@ -14,6 +14,7 @@ import {
   type WebshopCustomerTexts,
 } from "@acropora/types";
 
+import { loyaltyCardOn } from "../loyalty-card/loyalty-card.switch.js";
 import { LoyaltyCardTextsService } from "../loyalty-card-texts/loyalty-card-texts.service.js";
 import { MedusaAdminHttpError } from "../integrations/medusa/medusa-admin.client.js";
 import { MedusaConnectionError } from "../integrations/medusa/medusa-connection.types.js";
@@ -40,6 +41,19 @@ export function customerTextsAllowed(
   env: Record<string, string | undefined>,
 ): boolean {
   return env.MEDUSA_WEBSHOP_CUSTOMER_TEXTS === "true";
+}
+
+/**
+ * A TÖRZSKÁRTYA SZÖVEGEI ÉS KÉPEI A WEBSHOP-SZÖVEGEK KAPCSOLÓJÁTÓL FÜGGETLENÜL ELÉRHETŐK (t-20261203-torzskartya-szoveg-eles, acrobot
+ * 65406). A webshop felülírásai a TESZT webshopot írnák, ezért az élesben kikapcsolt kapcsoló mögött állnak (`customerTextsAllowed`);
+ * a kártya szövegei és képei viszont az OS saját adatbázisában élnek, és ahol a kártya be van kapcsolva (`LOYALTY_CARD=on`),
+ * szerkeszthetőknek kell lenniük, különben a levél szövege élesben megtalálhatatlan. Ahol a webshop kapcsolója be van (a teszt OS),
+ * a kártya csoportja ugyanúgy ott van, mint eddig.
+ */
+export function loyaltyCardTextsAvailable(
+  env: Record<string, string | undefined>,
+): boolean {
+  return loyaltyCardOn(env as NodeJS.ProcessEnv) || customerTextsAllowed(env);
 }
 
 /** A webshop válasza a lap alakjában: a katalógus sorrendjében, a felülírás nyelvenként (`null`: az alapérték áll). */
@@ -76,9 +90,15 @@ export class WebshopCustomerTextsService {
     private readonly cardTexts: Pick<LoyaltyCardTextsService, "rows" | "save">,
   ) {}
 
-  /** Off: 404, like every endpoint behind a navigation switch. */
+  /** Off: 404, like every endpoint behind a navigation switch. This one guards the WEBSHOP's texts (they write the test shop). */
   private requireAllowed() {
     if (!customerTextsAllowed(this.environment)) throw new NotFoundException();
+  }
+
+  /** The card's own texts (the OS's database): there where the card is on or the webshop switch is. */
+  private requireCardTexts() {
+    if (!loyaltyCardTextsAvailable(this.environment))
+      throw new NotFoundException();
   }
 
   /** A webshop hibája az ember nyelvén; a kulcs és a fejlécek sosem kerülnek a válaszba (az árszabályokéval egyezik). */
@@ -115,11 +135,16 @@ export class WebshopCustomerTextsService {
   }
 
   async get(): Promise<WebshopCustomerTexts> {
-    this.requireAllowed();
-    const shop = await this.call(async (client) =>
-      toCustomerTexts(await client.list()),
-    );
-    return { texts: [...shop.texts, ...(await this.cardTexts.rows())] };
+    this.requireCardTexts();
+    // the webshop's texts only where the switch allows (live: off, they would write the test shop); the card's texts where the card is on
+    const shopOn = customerTextsAllowed(this.environment);
+    const shop = shopOn
+      ? await this.call(async (client) => toCustomerTexts(await client.list()))
+      : { texts: [] };
+    return {
+      texts: [...shop.texts, ...(await this.cardTexts.rows())],
+      shopTexts: shopOn,
+    };
   }
 
   /**
@@ -128,13 +153,15 @@ export class WebshopCustomerTextsService {
    * webshop most tárolja.
    */
   async save(raw: unknown, userId: string): Promise<WebshopCustomerText> {
-    this.requireAllowed();
+    this.requireCardTexts();
     const parsed = parseWebshopCustomerTextInput(raw);
     if (!parsed.ok) throw new BadRequestException(parsed.error);
     const { key, locale, value } = parsed.value;
     // the loyalty card's texts are the OS's own: they never reach the shop
     if (isLoyaltyCardTextKey(key))
       return this.cardTexts.save(key, locale, value, userId);
+    // a webshop text writes the test shop's override: only where its switch is on (404 off, as before)
+    this.requireAllowed();
     return this.call(async (client) => {
       await client.set(key, locale, value);
       const text = toCustomerTexts(await client.list()).texts.find(
