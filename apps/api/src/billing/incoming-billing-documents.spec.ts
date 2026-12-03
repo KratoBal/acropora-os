@@ -569,12 +569,14 @@ describe("a cash invoice is not to be paired", () => {
     );
   });
 
-  it("utánvét, átutalás, kártya and an empty method stay to be paired", () => {
+  it("utánvét, átutalás, kártya, a mixed field and an empty method stay to be paired", () => {
     for (const paymentMethod of [
       "Utánvét",
       "cash on delivery",
       "Átutalás",
       "Bankkártya",
+      "Átutalás / készpénz",
+      "Bankkártya vagy készpénz",
       "",
       null,
     ]) {

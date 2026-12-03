@@ -134,6 +134,10 @@ describe("isCashPaymentMethod (the incoming invoice's fizmod, card c25b21bf)", (
       "Átutalás",
       "Bankkártya",
       "Fizetve",
+      // a vegyes mező nem készpénzes: banki tétel jöhet hozzá (barracuda, #3170)
+      "Átutalás / készpénz",
+      "Bankkártya vagy készpénz",
+      "Csoportos beszedés, készpénz",
       "",
       null,
       undefined,
