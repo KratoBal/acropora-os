@@ -1,3 +1,4 @@
+import { LoyaltyCardChanges } from "./loyalty-card-changes.js";
 import { BadRequestException, Injectable, Logger } from "@nestjs/common";
 import {
   customerTextProblem,
@@ -49,7 +50,11 @@ export function loyaltyCardTextProblem(
 export class LoyaltyCardTextsService {
   private readonly logger = new Logger(LoyaltyCardTextsService.name);
 
-  constructor(private readonly store: LoyaltyCardTextStore) {}
+  constructor(
+    private readonly store: LoyaltyCardTextStore,
+    /** Whoever must know the card's wording changed (the Wallet refresh); none, nobody is told. */
+    private readonly changes?: LoyaltyCardChanges,
+  ) {}
 
   /**
    * Every text, the override over the default. A failed read does not stop the card: the defaults go out (a card with today's
@@ -110,6 +115,7 @@ export class LoyaltyCardTextsService {
       );
     if (value === null) {
       await this.store.remove(key, userId);
+      this.changes?.emit("texts");
       return this.row(key, undefined);
     }
     const problem = loyaltyCardTextProblem(key, value);
@@ -119,6 +125,7 @@ export class LoyaltyCardTextsService {
     if (trimmed === LOYALTY_CARD_TEXT_DEFAULTS[key])
       await this.store.remove(key, userId);
     else await this.store.set(key, trimmed, userId);
+    this.changes?.emit("texts");
     return this.row(
       key,
       trimmed === LOYALTY_CARD_TEXT_DEFAULTS[key] ? undefined : trimmed,
