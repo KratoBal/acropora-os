@@ -182,9 +182,9 @@ export class NotificationLogRepository extends Repository {
     });
   }
 
-  /** V2: `materialRequest.claimed|ordered|cancelled.notified`, the same shape. */
+  /** V2: `materialRequest.claimed|assigned|ordered|cancelled.notified`, the same shape. */
   async recordMaterialRequestStep(
-    step: "claimed" | "ordered" | "cancelled",
+    step: "claimed" | "assigned" | "ordered" | "cancelled",
     outcome: MaterialRequestNotificationOutcome,
   ): Promise<void> {
     await this.record({

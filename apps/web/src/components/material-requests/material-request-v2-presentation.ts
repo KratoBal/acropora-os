@@ -162,7 +162,10 @@ export function eventLabel(event: MaterialRequestEventEntry): string {
     case "SUBMITTED":
       return "Igény beküldve";
     case "CLAIMED":
-      return "Beszerzés átvéve";
+      // card e2534a36: a pick carries the colleague's name (the actor is who picked); a plain claim has none
+      return event.newHandlerName
+        ? `Kijelölve: ${event.newHandlerName}`
+        : "Beszerzés átvéve";
     case "REASSIGNED":
       return event.newHandlerName
         ? `Átadva: ${event.newHandlerName}`

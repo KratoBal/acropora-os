@@ -279,6 +279,138 @@ describe("claim: Én intézem a beszerzést", () => {
   });
 });
 
+describe("assignment: the handler picked on an OPEN request (card e2534a36)", () => {
+  it("a purchaser picks a colleague: the same conditional OPEN → IN_PROGRESS as the claim, CLAIMED with the picker as actor and the colleague's name; the colleague and the requester are told", async () => {
+    const h = harness({
+      after: row({
+        status: "IN_PROGRESS",
+        handlerId: "buyer-2",
+        handlerName: "Másik Beszerző",
+      }),
+    });
+    const out = await h.svc.assign("mr-1", "buyer-2", user("buyer"));
+    assert.equal(h.transitions.length, 1);
+    const t = h.transitions[0]!;
+    assert.equal(t.fromStatus, "OPEN");
+    assert.equal(t.expectedHandlerId, null, "the condition is: still nobody's");
+    assert.equal(t.data.status, "IN_PROGRESS");
+    assert.equal(t.data.handlerId, "buyer-2");
+    assert.ok(t.data.handlerAssignedAt instanceof Date);
+    assert.deepEqual(
+      t.events.map((e) => [e.kind, e.fromStatus, e.toStatus, e.actorUserId]),
+      [["CLAIMED", "OPEN", "IN_PROGRESS", "buyer"]],
+    );
+    assert.deepEqual((t.events[0] as unknown as { payload: object }).payload, {
+      newHandlerId: "buyer-2",
+      newHandlerName: "Másik Beszerző",
+    });
+    assert.equal(out.handlerName, "Másik Beszerző");
+    await settle();
+    assert.deepEqual(
+      h.push.map(([, n]) => [
+        (n as { step: string }).step,
+        (n as { userIds: string[] }).userIds,
+      ]),
+      [
+        ["claimed", ["tech"]],
+        ["assigned", ["buyer-2"]],
+      ],
+    );
+    // the requester's mail names the colleague who now handles it, the colleague's mail names who picked
+    assert.deepEqual(
+      h.mail.map(([, n]) => [
+        (n as { step: string }).step,
+        (n as { actorName: string }).actorName,
+      ]),
+      [
+        ["claimed", "Másik Beszerző"],
+        ["assigned", "Név buyer"],
+      ],
+    );
+  });
+
+  it("picking yourself is the claim: no payload, no second notice", async () => {
+    const h = harness({
+      after: row({ status: "IN_PROGRESS", handlerId: "buyer" }),
+    });
+    await h.svc.assign("mr-1", "buyer", user("buyer"));
+    const t = h.transitions[0]!;
+    assert.equal(t.data.handlerId, "buyer");
+    assert.equal(
+      (t.events[0] as unknown as { payload?: unknown }).payload,
+      undefined,
+    );
+    await settle();
+    assert.deepEqual(
+      h.push.map(([, n]) => (n as { step: string }).step),
+      ["claimed"],
+    );
+  });
+
+  it("only with the claim's right, only on an OPEN request nobody took, only to an active purchasing user; a refusal writes nothing", async () => {
+    // the requester (a technician without the capability) may not pick
+    const requester = harness({ capable: [] });
+    await assert.rejects(
+      requester.svc.assign("mr-1", "buyer", user("tech")),
+      ForbiddenException,
+    );
+    // a colleague who is not a purchasing user
+    const stranger = harness({});
+    await assert.rejects(
+      stranger.svc.assign("mr-1", "nobody", user("buyer")),
+      BadRequestException,
+    );
+    // already taken: 409 naming the handler
+    const taken = harness({
+      current: row({
+        status: "IN_PROGRESS",
+        handlerId: "buyer-2",
+        handlerName: "Másik Beszerző",
+      }),
+    });
+    await assert.rejects(
+      taken.svc.assign("mr-1", "buyer", user("buyer-2")),
+      ConflictException,
+    );
+    // a lost race: 409 with the current request, nobody told
+    const race = harness({ wins: false, current: row() });
+    await assert.rejects(
+      race.svc.assign("mr-1", "buyer-2", user("buyer")),
+      (error: unknown) => {
+        assert.ok(error instanceof ConflictException);
+        return true;
+      },
+    );
+    await settle();
+    for (const h of [requester, stranger, taken])
+      assert.equal(h.transitions.length, 0);
+    assert.equal(race.push.length, 0, "the loser notifies no one");
+    // a leader may pick even without the capability
+    const leader = harness({ capable: [] });
+    await leader.svc.assign("mr-1", "buyer-2", user("boss", "ADMIN"));
+    assert.equal(leader.transitions.length, 1);
+  });
+
+  it("a reassignment tells the new handler too (nobody told them before)", async () => {
+    const h = harness({
+      current: row({
+        status: "ORDERED",
+        handlerId: "buyer",
+        handlerName: "Kitalált Beszerző",
+      }),
+    });
+    await h.svc.reassign("mr-1", "buyer-2", user("buyer"));
+    await settle();
+    assert.deepEqual(
+      h.push.map(([, n]) => [
+        (n as { step: string }).step,
+        (n as { userIds: string[] }).userIds,
+      ]),
+      [["assigned", ["buyer-2"]]],
+    );
+  });
+});
+
 describe("order, receive, the skip", () => {
   const claimed = row({
     status: "IN_PROGRESS",

@@ -147,6 +147,14 @@ export const materialRequestsApi = {
       post(input),
     );
   },
+  /** Card e2534a36: hand an OPEN, handler-less request to a colleague. */
+  assign(token: string, id: string, handlerId: string) {
+    return apiRequest<MaterialRequestFullDetail>(
+      `${base}/material-requests/${encodeURIComponent(id)}/assign`,
+      token,
+      post({ handlerId }),
+    );
+  },
   reassign(token: string, id: string, handlerId: string) {
     return apiRequest<MaterialRequestFullDetail>(
       `${base}/material-requests/${encodeURIComponent(id)}/reassign`,

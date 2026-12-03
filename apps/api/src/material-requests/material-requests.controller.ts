@@ -7,6 +7,7 @@ import {
   CreateMaterialRequestDto,
   MaterialRequestCommentDto,
   MaterialRequestListQueryDto,
+  MaterialRequestAssignDto,
   MaterialRequestReassignDto,
   MaterialRequestReceiveItemsDto,
 } from "./dto/material-request.dto.js";
@@ -137,6 +138,17 @@ export class MaterialRequestsController {
   @RequirePermissions(PERMISSIONS.SERVICE_MANAGE)
   claim(@Param("id") id: string, @CurrentUser() user: AuthenticatedUser) {
     return this.service.claim(id, user);
+  }
+
+  /** Card e2534a36: hand an OPEN, handler-less request to a colleague (the claim's right); 409 if it was taken meanwhile. */
+  @Post("material-requests/:id/assign")
+  @RequirePermissions(PERMISSIONS.SERVICE_MANAGE)
+  assign(
+    @Param("id") id: string,
+    @Body() input: MaterialRequestAssignDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.assign(id, input.handlerId, user);
   }
 
   @Post("material-requests/:id/reassign")
