@@ -565,8 +565,39 @@ jobs:
       #
       # Fixable HIGH and CRITICAL vulnerabilities fail the build. A narrowly
       # scoped, expiring exception may be documented in .trivyignore.yaml.
+      # THE VULNERABILITY DATABASE COMES FROM ONE MIRROR, AND THE MIRROR SOMETIMES ANSWERS 429 (measured 2026-12-03): in the three
+      # days before, 2 of about 300 scans of the api image failed with "failed to download artifact from mirror.gcr.io/aquasec/trivy-db:2 ...
+      # unexpected status code 429 Too Many Requests" (2026-12-01 16:17 and 2026-12-03 12:01 UTC, both after 1 second); the day's DB cache
+      # was restored in both, but Trivy still said "Need to update DB" (the DB's own next-update time had passed). The other six failed scan
+      # steps of those days were real findings (3 HIGH). Two guards, neither of which can hide a real finding:
+      #  1. the DB repositories are a list in order of priority (Trivy's `TRIVY_DB_REPOSITORY`): the mirror first, then ghcr.io and the
+      #     public ECR copy, so a 429 on the mirror goes to the next one;
+      #  2. the scan runs a second time, after a pause, only when the first did not succeed. A real finding fails the second run the same
+      #     way (the job stays red); a rate limit that has cleared passes.
       - name: Scan image for vulnerabilities
+        id: trivy_first
+        continue-on-error: true
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_DB_REPOSITORY: mirror.gcr.io/aquasec/trivy-db:2,ghcr.io/aquasecurity/trivy-db:2,public.ecr.aws/aquasecurity/trivy-db:2
+        with:
+          image-ref: acropora-${{ matrix.app }}:ci
+          format: table
+          severity: CRITICAL,HIGH
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: os,library
+          trivyignores: .trivyignore.yaml
+
+      - name: Pause before the second scan
+        if: steps.trivy_first.outcome != 'success'
+        run: sleep 45
+
+      - name: Scan image for vulnerabilities (second attempt, the first did not succeed)
+        if: steps.trivy_first.outcome != 'success'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_DB_REPOSITORY: mirror.gcr.io/aquasec/trivy-db:2,ghcr.io/aquasecurity/trivy-db:2,public.ecr.aws/aquasecurity/trivy-db:2
         with:
           image-ref: acropora-${{ matrix.app }}:ci
           format: table
