@@ -60,6 +60,8 @@ export interface LoyaltyCardWalletRefreshPreview {
 export interface LoyaltyCardWalletRefreshResult {
   requested: number;
   sent: number;
+  /** Customers another send already holds (a send running at the same time, or one that has not expired), left for that send: they get exactly one mail. */
+  skipped: number;
   /** Customers whose mail did not go out: the customer number and the failure's kind (never its text). */
   failed: { customerNumber: string; kind: string }[];
 }

@@ -1,6 +1,8 @@
 import { Injectable } from "@nestjs/common";
 import { Prisma, prisma } from "@acropora/database";
 
+import { isPrismaErrorCode } from "../common/prisma-error.util.js";
+
 /** The OS customer as the loyalty card needs it. */
 export interface LoyaltyCardCustomer {
   id: string;
@@ -149,16 +151,46 @@ export class LoyaltyCardRepository {
     return new Set(rows.map((row) => row.customerId));
   }
 
-  /** The re-send is recorded before the mail goes (who, when, to which address), like the first request. */
-  recordRefresh(input: {
+  /**
+   * THE RE-SEND'S RESERVATION, ATOMIC PER CUSTOMER (barracuda, #3194). A customer has at most ONE re-send row (a partial unique index on
+   * `customerId` where `kind = WALLET_REFRESH`), so the row IS the reservation: a send that gets it owns the customer's mail, one that
+   * does not leaves the customer to whoever has it. Two sends at once, or a send retried after a time-out, therefore cannot both mail
+   * the same customer. A row without `sentAt` (a failed mail, or a send that died) is taken over only after its claim expired
+   * (`requestedAt` older than `staleBefore`), by ONE conditional update, so two takers cannot both win it either. `null`: not yours.
+   */
+  async claimRefresh(input: {
     customerId: string;
     email: string;
     requestedById: string;
-  }): Promise<{ id: string }> {
-    return this.database.loyaltyCardRequest.create({
-      data: { ...input, kind: "WALLET_REFRESH" },
+    staleBefore: Date;
+  }): Promise<{ id: string } | null> {
+    const { staleBefore, ...data } = input;
+    try {
+      return await this.database.loyaltyCardRequest.create({
+        data: { ...data, kind: "WALLET_REFRESH" },
+        select: { id: true },
+      });
+    } catch (error) {
+      if (!isPrismaErrorCode(error, "P2002")) throw error;
+    }
+    const existing = await this.database.loyaltyCardRequest.findFirst({
+      where: { customerId: input.customerId, kind: "WALLET_REFRESH" },
       select: { id: true },
     });
+    if (!existing) return null;
+    const taken = await this.database.loyaltyCardRequest.updateMany({
+      where: {
+        id: existing.id,
+        sentAt: null,
+        requestedAt: { lt: staleBefore },
+      },
+      data: {
+        requestedAt: new Date(),
+        requestedById: input.requestedById,
+        email: input.email,
+      },
+    });
+    return taken.count === 1 ? { id: existing.id } : null;
   }
 
   /** The webshop customer this OS customer is already linked to, or `null`. */

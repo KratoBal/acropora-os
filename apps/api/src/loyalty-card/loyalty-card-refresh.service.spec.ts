@@ -12,6 +12,7 @@ import type { MailSender } from "../notifications/mail/mail.port.js";
 import type { LoyaltyCardRepository } from "./loyalty-card.repository.js";
 import {
   LoyaltyCardRefreshService,
+  WALLET_REFRESH_CLAIM_MINUTES,
   WALLET_REFRESH_CONFIRMATION,
   WALLET_REFRESH_LIMIT,
 } from "./loyalty-card-refresh.service.js";
@@ -39,12 +40,14 @@ type Row = {
 class FakeRepository {
   rows: Row[] = [];
   registered = new Set<string>();
+  /** The re-send rows, one per customer at most (the partial unique index): the reservation. */
   recorded: {
     id: string;
     customerId: string;
     email: string;
     requestedById: string;
     sentAt: Date | null;
+    requestedAt: Date;
   }[] = [];
 
   add(id: string, time: string, email = `${id}@a.test`) {
@@ -101,18 +104,36 @@ class FakeRepository {
         .map((r) => r.customerId),
     );
   }
-  async recordRefresh(input: {
+  /** The same contract as the real one, and as atomic: the check and the write happen in one synchronous step. */
+  async claimRefresh(input: {
     customerId: string;
     email: string;
     requestedById: string;
+    staleBefore: Date;
   }) {
-    const row = {
-      id: `rf-${this.recorded.length + 1}`,
-      ...input,
-      sentAt: null as Date | null,
-    };
-    this.recorded.push(row);
-    return { id: row.id };
+    const existing = this.recorded.find(
+      (r) => r.customerId === input.customerId,
+    );
+    if (!existing) {
+      const row = {
+        id: `rf-${this.recorded.length + 1}`,
+        customerId: input.customerId,
+        email: input.email,
+        requestedById: input.requestedById,
+        sentAt: null as Date | null,
+        requestedAt: new Date(),
+      };
+      this.recorded.push(row);
+      return { id: row.id };
+    }
+    if (existing.sentAt || existing.requestedAt >= input.staleBefore)
+      return null;
+    Object.assign(existing, {
+      requestedAt: new Date(),
+      requestedById: input.requestedById,
+      email: input.email,
+    });
+    return { id: existing.id };
   }
   async markRequestSent(id: string) {
     this.recorded.find((r) => r.id === id)!.sentAt = new Date();
@@ -125,17 +146,24 @@ let sent: { to: string[]; html?: string; text?: string }[];
 let failFor: Set<string>;
 const mail: MailSender = {
   send: async (m: { to: string[]; html?: string; text?: string }) => {
+    // a mail takes time: two sends at once interleave here
+    await new Promise((resolve) => setImmediate(resolve));
     if (m.to.some((a) => failFor.has(a)))
       throw new Error("secret detail that must not travel");
     sent.push(m);
   },
 } as unknown as MailSender;
+let appleReady = true;
+const wallet = {
+  forCustomer: async () => null,
+  appleReady: () => appleReady,
+};
 const service = (env: NodeJS.ProcessEnv = { LOYALTY_CARD: "on" }) =>
   new LoyaltyCardRefreshService(
     repo as unknown as LoyaltyCardRepository,
     mail,
     env,
-    null,
+    wallet,
     null,
   );
 const ok = { from: FROM, before: BEFORE, confirm: WALLET_REFRESH_CONFIRMATION };
@@ -144,6 +172,7 @@ beforeEach(() => {
   repo = new FakeRepository();
   sent = [];
   failFor = new Set();
+  appleReady = true;
   repo.add("c1", "08:30");
   repo.add("c2", "09:00");
   repo.add("c3", "09:45");
@@ -177,6 +206,7 @@ describe("the preview: who is counted, and why the others are not", () => {
       email: "c3@a.test",
       requestedById: "u",
       sentAt: at("11:00"),
+      requestedAt: at("10:59"),
     });
     const p = await service().preview(FROM, BEFORE);
     assert.deepEqual(
@@ -310,5 +340,69 @@ describe("the send: only with the words, the count that was seen, and within the
       NotFoundException,
     );
     assert.equal(sent.length, 0);
+  });
+});
+
+describe("two sends at once, a retry after a time-out, and a failed mail's retry: every customer gets exactly one mail", () => {
+  it("two sends at the same time on the same window mail each customer once (the loser leaves the customer to the winner)", async () => {
+    const results = await Promise.all([
+      service().send({ ...ok, expectedCount: 3 }, "u1"),
+      service().send({ ...ok, expectedCount: 3 }, "u2"),
+    ]);
+    const recipients = sent.map((m) => m.to[0]).sort();
+    assert.deepEqual(
+      recipients,
+      ["c1@a.test", "c2@a.test", "c3@a.test"],
+      "one mail per customer, none twice",
+    );
+    assert.equal(results[0].sent + results[1].sent, 3);
+    assert.equal(
+      results[0].skipped + results[1].skipped,
+      3,
+      "what one did not take, the other did",
+    );
+    assert.equal(repo.recorded.length, 3, "one reservation row per customer");
+  });
+
+  it("a send repeated after a time-out, while the first still runs, does not send again what the first holds", async () => {
+    const first = service().send({ ...ok, expectedCount: 3 }, "u1");
+    // the client gave up and asked again at once: the list now is the same, so the count is right
+    const retry = service().send({ ...ok, expectedCount: 3 }, "u1");
+    await Promise.all([first, retry]);
+    assert.equal(sent.length, 3);
+  });
+
+  it("a customer whose mail failed is held for a while (an immediate retry skips it), and taken over once the claim expired", async () => {
+    failFor.add("c2@a.test");
+    await service().send({ ...ok, expectedCount: 3 }, "u");
+    failFor.clear();
+    const row = repo.recorded.find((r) => r.customerId === "c2")!;
+    assert.equal(row.sentAt, null);
+    const immediate = await service().send({ ...ok, expectedCount: 1 }, "u");
+    assert.deepEqual([immediate.sent, immediate.skipped], [0, 1]);
+    // the claim ages past the expiry: the next send takes it over and mails the customer
+    row.requestedAt = new Date(
+      Date.now() - (WALLET_REFRESH_CLAIM_MINUTES + 1) * 60_000,
+    );
+    const later = await service().send({ ...ok, expectedCount: 1 }, "u");
+    assert.deepEqual([later.sent, later.skipped], [1, 0]);
+    assert.equal(sent.filter((m) => m.to[0] === "c2@a.test").length, 1);
+    assert.ok(row.sentAt, "marked sent now");
+  });
+});
+
+describe("without the Wallet there is no button: the count and the send are not offered", () => {
+  it("answers 409 by name for both, and sends nothing, when the Wallet is off or Apple is not set up", async () => {
+    appleReady = false;
+    await assert.rejects(service().preview(FROM, BEFORE), ConflictException);
+    await assert.rejects(
+      service().send({ ...ok, expectedCount: 3 }, "u"),
+      ConflictException,
+    );
+    assert.deepEqual([sent.length, repo.recorded.length], [0, 0]);
+    await assert.rejects(
+      service().preview(FROM, BEFORE),
+      /Wallet ki van kapcsolva/,
+    );
   });
 });

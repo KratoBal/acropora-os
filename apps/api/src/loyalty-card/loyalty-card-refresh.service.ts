@@ -37,6 +37,11 @@ import { LoyaltyCardRepository } from "./loyalty-card.repository.js";
 export const WALLET_REFRESH_CONFIRMATION = "UJRAKULDES";
 /** The most one send takes. A larger list is narrowed by the window (`from`), so one confirmation never reaches an unseen crowd. */
 export const WALLET_REFRESH_LIMIT = 200;
+/**
+ * How long a customer's reservation holds before another send may take it over (a failed mail, or a send that died): a send of 200 mails
+ * takes minutes, so the claim must outlast one.
+ */
+export const WALLET_REFRESH_CLAIM_MINUTES = 30;
 /** How many customers the preview lists by name: enough to look at, not a customer export. */
 const PREVIEW_LIST = 50;
 
@@ -74,7 +79,7 @@ export class LoyaltyCardRefreshService {
     @Inject(LoyaltyWalletLinks)
     private readonly wallet: Pick<
       LoyaltyWalletLinks,
-      "forCustomer"
+      "forCustomer" | "appleReady"
     > | null = null,
     @Optional()
     @Inject(LoyaltyCardTextsService)
@@ -87,6 +92,12 @@ export class LoyaltyCardRefreshService {
   private ensureOn() {
     if (!loyaltyCardOn(this.environment))
       throw new NotFoundException(LOYALTY_CARD_OFF_MESSAGE);
+    // the re-sent mail tells the customer to add the card again through its button: without the Wallet there is no button, so
+    // neither the count nor the send is offered (barracuda, #3194)
+    if (!this.wallet?.appleReady())
+      throw new ConflictException(
+        "A Wallet ki van kapcsolva, vagy nincs teljes Apple-beállítás: az újraküldött levélben nem lenne gomb, ezért nem küldünk.",
+      );
   }
 
   private window(fromText: string | undefined, beforeText: string) {
@@ -193,12 +204,22 @@ export class LoyaltyCardRefreshService {
     const sender = loyaltyCardMailFrom(this.environment);
     const failed: LoyaltyCardWalletRefreshResult["failed"] = [];
     let sent = 0;
+    let skipped = 0;
+    const staleBefore = new Date(
+      Date.now() - WALLET_REFRESH_CLAIM_MINUTES * 60_000,
+    );
     for (const candidate of candidates) {
-      const recorded = await this.repository.recordRefresh({
+      // the customer's reservation: only the send that gets it mails the customer (a send at the same time, or after a time-out, does not)
+      const recorded = await this.repository.claimRefresh({
         customerId: candidate.customerId,
         email: candidate.email,
         requestedById: userId,
+        staleBefore,
       });
+      if (!recorded) {
+        skipped += 1;
+        continue;
+      }
       try {
         const wallet = this.wallet
           ? await this.wallet
@@ -220,12 +241,13 @@ export class LoyaltyCardRefreshService {
         sent += 1;
       } catch (error) {
         const kind = failureKind(error);
+        // the kind only: the sender's text can carry the recipient's address
         this.logger.error(
-          `Card re-send for customer ${candidate.customerId} (request ${recorded.id}) failed (${kind}): ${error instanceof Error ? error.message : String(error)}`,
+          `Card re-send for customer ${candidate.customerId} (request ${recorded.id}) failed (${kind})`,
         );
         failed.push({ customerNumber: candidate.customerNumber, kind });
       }
     }
-    return { requested: candidates.length, sent, failed };
+    return { requested: candidates.length, sent, skipped, failed };
   }
 }
