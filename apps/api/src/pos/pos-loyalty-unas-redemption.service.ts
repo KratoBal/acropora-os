@@ -48,6 +48,14 @@ const failureCode = (error: unknown): string => {
   return error instanceof Error ? error.name.slice(0, 80) : "unknown";
 };
 
+/**
+ * THE ADDRESS NOW FINDS ANOTHER UNAS ACCOUNT (barracuda on #3198, point 2): the row's debit went to `unasCustomerId`; a balance read
+ * through the OS customer's CURRENT address that lands on another account must not decide anything about this row.
+ */
+class AccountChanged extends Error {
+  readonly code = "ACCOUNT_CHANGED";
+}
+
 const REFUSED: Record<Exclude<Resolved, { ok: true }>["reason"], string> = {
   NO_UNAS_ACCOUNT:
     "Ezzel az e-mail-címmel nincs webshop-fiók, nincs miből beváltani.",
@@ -65,6 +73,10 @@ const REFUSED: Record<Exclude<Resolved, { ok: true }>["reason"], string> = {
  *   1. a szabály (1 pont = 1 Ft; alapból a UNAS webshop beállítása) és a kulcs; 2. olvasás közvetlenül az írás előtt: `balanceBefore`;
  *   3. a sor a TERVVEL (`balanceAfter = balanceBefore - pont`), MIELŐTT írunk; 4. írás; 5. visszaolvasás: `balanceAfter` igazolja a
  *   levonást (`balanceRead`), és csak ekkor indul az eladás; bármi más: DIVERGED, az eladás nem indul.
+ *
+ * BIZONYTALAN ÍRÁSNÁL (a válasz hiba, de az írás landolhatott vagy még landolhat) NINCS azonnali döntés: a sor UNDO_PENDING, a hívás 503,
+ * és az ütemező dönt `POS_REDEMPTION_STALE_MS` után (barracuda, #3198). Minden olvasás a sor UNAS-fiókjára ellenőriz: ha a vevő mostani
+ * címe másik fiókot talál, a sor DIVERGED (ACCOUNT_CHANGED), írás nélkül.
  *
  * Ha az eladás nem jön létre, a levonás visszaíródik (`release`, vagy az ütemező a lezáratlan sorokra): a vevő zárja alatt az egyenleg
  * `balanceAfter` -> `balanceBefore` (a levonás meg volt, visszaírjuk); `balanceBefore` -> nem volt levonás; más -> DIVERGED (emberi
@@ -230,8 +242,14 @@ export class PosLoyaltyUnasRedemptionService {
     const attempts = row.attempts + 1;
     let current: number;
     try {
-      current = await this.balance(email);
+      current = await this.balance(email, row.unasCustomerId);
     } catch (error) {
+      if (error instanceof AccountChanged) {
+        await this.diverged(row.id, attempts, null, error.code);
+        throw new ServiceUnavailableException(
+          "A vevő e-mail-címe most másik webshop-fiókot talál: a beváltás nem indult el, a sor ellenőrzésre vár.",
+        );
+      }
       await this.rows.updateRedemption(row.id, {
         attempts,
         lastError: failureCode(error),
@@ -253,26 +271,27 @@ export class PosLoyaltyUnasRedemptionService {
           row.approval as string,
         );
       } catch (error) {
-        // the write may or may not have landed: the row goes to undo, which reads and decides
+        // THE WRITE MAY OR MAY NOT HAVE LANDED, AND MAY STILL LAND (barracuda on #3198, point 1): no decision now. A read now could
+        // see the old balance while the write is still on its way, call it "nothing to give back", and lose the points when it lands.
+        // The row waits as UNDO_PENDING, and the scheduler decides after POS_REDEMPTION_STALE_MS, as the accrual leaves it to `later`.
         await this.rows.updateRedemption(row.id, {
           attempts,
           lastError: failureCode(error),
         });
         await this.rows.claimUndo(row.id);
-        await this.undoLocked(row.id, email);
         throw this.unavailable(error);
       }
     }
     let read: number;
     try {
-      read = await this.balance(email);
+      read = await this.balance(email, row.unasCustomerId);
     } catch (error) {
+      // the write happened; whether it is the read-back's account or the read that failed, the decision is the scheduler's, later
       await this.rows.updateRedemption(row.id, {
         attempts,
         lastError: failureCode(error),
       });
       await this.rows.claimUndo(row.id);
-      await this.undoLocked(row.id, email);
       throw this.unavailable(error);
     }
     if (!samePoints(read, after)) {
@@ -316,7 +335,7 @@ export class PosLoyaltyUnasRedemptionService {
       return true;
     }
     try {
-      const current = await this.balance(email);
+      const current = await this.balance(email, row.unasCustomerId);
       // the debit landed: the balance goes back to what it was; it did not: nothing to give back
       const decision = unasRetryDecision(current, after, before);
       if (decision === "done") {
@@ -337,7 +356,7 @@ export class PosLoyaltyUnasRedemptionService {
         before,
         row.approval as string,
       );
-      const read = await this.balance(email);
+      const read = await this.balance(email, row.unasCustomerId);
       if (!samePoints(read, before)) {
         await this.diverged(row.id, attempts, read, "UNDO_READBACK_MISMATCH");
         return false;
@@ -350,6 +369,10 @@ export class PosLoyaltyUnasRedemptionService {
       });
       return true;
     } catch (error) {
+      if (error instanceof AccountChanged) {
+        await this.diverged(row.id, attempts, null, error.code);
+        return false;
+      }
       await this.rows.updateRedemption(row.id, {
         attempts,
         lastError: failureCode(error),
@@ -362,12 +385,21 @@ export class PosLoyaltyUnasRedemptionService {
   }
 
   /** A vevő egyenlege most; egy nem egyértelmű fiók itt hiba (a levonás után nem dönthetünk egy másik fiókról). */
-  private async balance(email: string): Promise<number> {
+  private async balance(
+    email: string,
+    expectedAccount: string | null,
+  ): Promise<number> {
     const resolved = resolveUnasAccount(await this.unas.find(email));
     if (!resolved.ok)
       throw Object.assign(new Error(resolved.reason), {
         code: resolved.reason,
       });
+    // the row's debit went to one account: a read that lands on another decides nothing (barracuda on #3198, point 2)
+    if (
+      expectedAccount !== null &&
+      resolved.account.externalId !== expectedAccount
+    )
+      throw new AccountChanged("ACCOUNT_CHANGED");
     return resolved.account.balance;
   }
 

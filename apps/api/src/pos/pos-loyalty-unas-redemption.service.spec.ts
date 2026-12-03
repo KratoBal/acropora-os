@@ -34,13 +34,21 @@ const NOW = new Date("2026-12-03T18:00:00Z");
 
 /** The UNAS: one account whose balance a write sets; a write can fail before or after it lands, or land another number. */
 function fakeUnas(balance: number | null, accounts = 1) {
+  /** another address and its own account (barracuda on #3198: the OS e-mail changed between the debit and the undo) */
+  const other = {
+    email: "masik@example.invalid",
+    externalId: "999",
+    balance: 0,
+  };
+  let late: (() => void) | null = null;
   const state = {
     balance,
     writes: [] as Array<[string, number, string]>,
     reads: 0,
   };
   const plan = {
-    failWrite: null as null | "before" | "after",
+    /** "late": the write's answer is an error, and the UNAS applies it only when `land()` is called (a delayed write) */
+    failWrite: null as null | "before" | "after" | "late",
     landInstead: null as number | null,
     failRead: false,
     moveAfterPlan: null as number | null,
@@ -50,6 +58,8 @@ function fakeUnas(balance: number | null, accounts = 1) {
       state.reads += 1;
       if (plan.failRead)
         throw Object.assign(new Error("down"), { code: "UNAS_DOWN" });
+      if (email === other.email)
+        return [{ externalId: other.externalId, balance: other.balance }];
       if (email !== EMAIL) return [];
       return Array.from({ length: accounts }, (_, i): UnasPointsAccount => ({
         externalId: `41${i}`,
@@ -59,13 +69,24 @@ function fakeUnas(balance: number | null, accounts = 1) {
     write: async (externalId, value, approval) => {
       if (plan.failWrite === "before")
         throw Object.assign(new Error("timeout"), { code: "UNAS_TIMEOUT" });
+      if (plan.failWrite === "late") {
+        late = () => {
+          state.writes.push([externalId, value, approval]);
+          state.balance = value;
+        };
+        throw Object.assign(new Error("timeout"), { code: "UNAS_TIMEOUT" });
+      }
       state.writes.push([externalId, value, approval]);
       state.balance = plan.landInstead ?? value;
       if (plan.failWrite === "after")
         throw Object.assign(new Error("timeout"), { code: "UNAS_TIMEOUT" });
     },
   };
-  return { port, state, plan };
+  const land = () => {
+    late?.();
+    late = null;
+  };
+  return { port, state, plan, other, land };
 }
 
 /** The redemption rows in memory, with the repository's contract (claim, the atomic undo claim, the unfinished rows by ledger). */
@@ -165,8 +186,10 @@ function build(
 ) {
   const unas = fakeUnas(balance, accounts);
   const store = fakeRows();
+  /** the OS customer's address now: a test can change it between the debit and the undo */
+  const who = { email };
   const customers = {
-    customerEmail: async () => email,
+    customerEmail: async () => who.email,
     withCustomerLock: async <T>(_e: string, run: () => Promise<T>) => run(),
   } as unknown as PosLoyaltyUnasRepository;
   const service = new PosLoyaltyUnasRedemptionService(
@@ -175,7 +198,7 @@ function build(
     unas.port,
     env,
   );
-  return { service, unas, store };
+  return { service, unas, store, who };
 }
 
 const request = (
@@ -307,7 +330,7 @@ describe("PosLoyaltyUnasRedemptionService.reserve: the debit", () => {
     );
   });
 
-  it("a write whose answer was lost AFTER it landed: the points come back at once (undo reads the debit and writes the old balance)", async () => {
+  it("a write whose answer was lost AFTER it landed: no undo in the same call, the row waits; the scheduler later gives the points back", async () => {
     const { service, unas, store } = build(ON, 1500);
     unas.plan.failWrite = "after";
     await assert.rejects(
@@ -315,32 +338,85 @@ describe("PosLoyaltyUnasRedemptionService.reserve: the debit", () => {
       ServiceUnavailableException,
     );
     unas.plan.failWrite = null;
-    // the debit landed (500), the immediate undo wrote the old balance back (1500), and its answer was lost too: the row waits
+    // the debit landed (500); nothing was written back in the failed call: an uncertain write is decided later (barracuda on #3198)
+    assert.deepEqual(
+      unas.state.writes.map((w) => w[1]),
+      [500],
+    );
+    assert.equal(store.rows.get("red-1")!.state, "UNDO_PENDING");
+    assert.equal(
+      await service.retryUnfinished(new Date(NOW.getTime() + 5 * 60_000)),
+      0,
+      "not before the stale time",
+    );
+    assert.equal(
+      await service.retryUnfinished(new Date(NOW.getTime() + 16 * 60_000)),
+      1,
+    );
     assert.deepEqual(
       unas.state.writes.map((w) => w[1]),
       [500, 1500],
     );
     assert.equal(unas.state.balance, 1500);
-    assert.equal(store.rows.get("red-1")!.state, "UNDO_PENDING");
-    // the scheduler reads the old balance: done, without a third write
-    assert.equal(
-      await service.retryUnfinished(new Date(NOW.getTime() + 16 * 60_000)),
-      1,
-    );
-    assert.equal(unas.state.writes.length, 2);
     assert.equal(store.rows.get("red-1")!.state, "UNDONE");
   });
 
-  it("a write that never landed: the undo finds the old balance and writes nothing", async () => {
+  it("a write that never landed: the row waits, and the scheduler finds the old balance and writes nothing", async () => {
     const { service, unas, store } = build(ON, 1500);
     unas.plan.failWrite = "before";
     await assert.rejects(
       service.reserve(request()),
       ServiceUnavailableException,
     );
+    assert.equal(store.rows.get("red-1")!.state, "UNDO_PENDING");
+    assert.equal(
+      await service.retryUnfinished(new Date(NOW.getTime() + 16 * 60_000)),
+      1,
+    );
     assert.equal(unas.state.balance, 1500);
     assert.deepEqual(unas.state.writes, []);
     assert.equal(store.rows.get("red-1")!.state, "UNDONE");
+  });
+
+  it("a write that lands LATE, after its error answer: the points are not lost (barracuda on #3198, point 1)", async () => {
+    const { service, unas, store } = build(ON, 1500);
+    unas.plan.failWrite = "late";
+    await assert.rejects(
+      service.reserve(request()),
+      ServiceUnavailableException,
+    );
+    unas.plan.failWrite = null;
+    // the delayed write arrives after the call answered: an undo that had decided at once ("nothing landed") would lose these points
+    unas.land();
+    assert.equal(unas.state.balance, 500);
+    assert.equal(store.rows.get("red-1")!.state, "UNDO_PENDING");
+    assert.equal(
+      await service.retryUnfinished(new Date(NOW.getTime() + 16 * 60_000)),
+      1,
+    );
+    assert.equal(unas.state.balance, 1500, "the points are back");
+    assert.equal(store.rows.get("red-1")!.state, "UNDONE");
+  });
+
+  it("the OS address changed after the debit and now finds ANOTHER UNAS account: no decision on it, no write, DIVERGED (point 2)", async () => {
+    const { service, unas, store, who } = build(ON, 1500);
+    const reserved = await service.reserve(request());
+    assert.equal(unas.state.balance, 500);
+    // the new address's account happens to hold the debit's "before" value
+    who.email = unas.other.email;
+    unas.other.balance = 1500;
+    await service.release(reserved.id);
+    assert.deepEqual(
+      [store.rows.get(reserved.id)!.state, store.rows.get(reserved.id)!.reason],
+      ["DIVERGED", "ACCOUNT_CHANGED"],
+    );
+    assert.equal(
+      unas.state.writes.length,
+      1,
+      "nothing written back to either account",
+    );
+    assert.equal(unas.state.balance, 500);
+    assert.equal(unas.other.balance, 1500);
   });
 
   it("a read-back that is not the planned balance: DIVERGED, the sale does not start, nothing more is written", async () => {
