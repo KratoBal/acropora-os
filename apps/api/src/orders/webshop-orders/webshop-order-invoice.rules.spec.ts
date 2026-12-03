@@ -2,14 +2,22 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  szamlazzDocumentTotals,
   szamlazzLineAmounts,
   WEBSHOP_INVOICE_DUE_DAYS,
   WEBSHOP_PROFORMA_DUE_DAYS,
 } from "@acropora/types";
 
-import type { MedusaOrderDetailRow } from "../../integrations/medusa/medusa-admin.client.js";
 import {
+  ORDER_DETAIL_FIELDS,
+  type MedusaOrderDetailRow,
+} from "../../integrations/medusa/medusa-admin.client.js";
+import {
+  advanceProformaDraftOf,
   buyerMismatch,
+  cancelledOrderOf,
+  tagsWithAdvance,
+  WEBSHOP_ADVANCE_TAG,
   customerKeyOf,
   invoiceDraftOf,
   invoiceRefusal,
@@ -62,6 +70,7 @@ const order = (
       variant_sku: "RSP-20",
       quantity: 1,
       unit_price: 18900,
+      is_tax_inclusive: true,
       total: 18900,
       metadata: null,
       tax_lines: rate(27),
@@ -74,6 +83,7 @@ const order = (
       variant_sku: "CF-100",
       quantity: 2,
       unit_price: 3000,
+      is_tax_inclusive: true,
       total: 6000,
       metadata: null,
       tax_lines: rate(27),
@@ -86,6 +96,7 @@ const order = (
       variant_sku: null,
       quantity: 1,
       unit_price: 450,
+      is_tax_inclusive: true,
       total: 450,
       metadata: { acropora_line_item_kind: "fee" },
       tax_lines: rate(27),
@@ -436,6 +447,118 @@ describe("what the webshop does not send", () => {
   });
 });
 
+/*
+  THE INVOICE LINE AGAINST THE SHOP'S LINE (L3; barracuda's line sweep 2026-11-25, acrobot 61617). WHAT TURNS RED: a net or an
+  unstated price makes an invoice; a line total above the unit price times the quantity makes one; the refusal does not name the
+  item; the COD fee or the proforma escapes the check; a discounted line gets a separate discount line or stops; the shipping line
+  (no unit price of its own) stops; the unit is not "db".
+*/
+describe("the invoice lines against the shop's lines", () => {
+  const withCoral = (
+    over: Partial<MedusaOrderDetailRow["items"][number]>,
+    total = 26840,
+  ) => {
+    const base = order();
+    return order({
+      total,
+      items: base.items.map((item) =>
+        item.id === "i2" ? { ...item, ...over } : item,
+      ),
+    });
+  };
+  const refusal = (result: ReturnType<typeof invoiceDraftOf>) =>
+    result.ok ? "" : result.message;
+
+  it("the order is read with the price's tax status: without it every invoice would stop", () => {
+    assert.ok(
+      ORDER_DETAIL_FIELDS.split(",").includes("items.is_tax_inclusive"),
+    );
+  });
+
+  it("a net or an unstated price makes no invoice, and the refusal names the item", () => {
+    const net = invoiceDraftOf(withCoral({ is_tax_inclusive: false }), {
+      customerId: "cust_1",
+      now: NOW,
+    });
+    assert.equal(net.ok, false);
+    assert.match(refusal(net), /„Coral Food · 100 ml” tétel árát nettóként/);
+    const unstated = invoiceDraftOf(
+      withCoral({ is_tax_inclusive: undefined }),
+      { customerId: "cust_1", now: NOW },
+    );
+    assert.equal(unstated.ok, false);
+    assert.match(
+      refusal(unstated),
+      /nem mondta meg, hogy a „Coral Food · 100 ml” tétel ára bruttó-e/,
+    );
+  });
+
+  it("a line total above the unit price times the quantity makes no invoice, with both amounts", () => {
+    const result = invoiceDraftOf(withCoral({ total: 6100 }, 26940), {
+      customerId: "cust_1",
+      now: NOW,
+    });
+    assert.equal(result.ok, false);
+    assert.match(
+      refusal(result),
+      /„Coral Food · 100 ml” tétel összege \(6100 HUF\) több, mint az egységára és a mennyisége szorzata \(3000 × 2 = 6000 HUF\)/,
+    );
+  });
+
+  it("a missing unit price makes no invoice", () => {
+    const result = invoiceDraftOf(
+      withCoral({ unit_price: undefined as unknown as number }),
+      { customerId: "cust_1", now: NOW },
+    );
+    assert.match(
+      refusal(result),
+      /nem adta meg a „Coral Food · 100 ml” tétel egységárát/,
+    );
+  });
+
+  it("the COD fee is checked too, and the proforma has the same check", () => {
+    const base = order();
+    const netFee = order({
+      items: base.items.map((item) =>
+        item.id === "fee" ? { ...item, is_tax_inclusive: false } : item,
+      ),
+    });
+    assert.match(
+      refusal(invoiceDraftOf(netFee, { customerId: "cust_1", now: NOW })),
+      /„Utánvét kezelési díj” tétel árát nettóként/,
+    );
+    const proforma = proformaDraftOf(withCoral({ is_tax_inclusive: false }), {
+      customerId: "cust_1",
+      now: NOW,
+    });
+    assert.equal(proforma.ok, false);
+  });
+
+  it("a discounted line keeps today's shape: a lower unit price, no discount line; every line is db", () => {
+    const result = invoiceDraftOf(withCoral({ total: 5400 }, 26240), {
+      customerId: "cust_1",
+      now: NOW,
+    });
+    assert.ok(result.ok);
+    assert.deepEqual(
+      result.draft.lines.map((line) => line.description),
+      [
+        "Reef Salt Pro 20 kg",
+        "Coral Food · 100 ml",
+        "Utánvét kezelési díj",
+        "Szállítás: Foxpost csomagpont",
+      ],
+    );
+    const coral = result.draft.lines[1]!;
+    assert.equal(coral.quantity, "2");
+    assert.equal(grossOf([coral]), 5400);
+    assert.deepEqual(
+      result.draft.lines.map((line) => line.unit),
+      ["db", "db", "db", "db"],
+    );
+  });
+});
+
 describe("when an invoice may be issued", () => {
   it("not before confirmation, not after an unsuccessful close, not without a status", () => {
     assert.match(
@@ -543,5 +666,402 @@ describe("the language of the customer's mail (d5c6befd, P4)", () => {
       undefined,
     ])
       assert.equal(orderLanguageOf(metadata), "hu", JSON.stringify(metadata));
+  });
+});
+
+/*
+  A JÓVÁÍRÁSOK A SZÁMLÁN ÉS A DÍJBEKÉRŐN (kártya e62a1a64). MI PIROSÍT: a beváltott pontos rendelésre ismét 422 (a negatív sor hiánya); a
+  számla bruttója nem a rendelés végösszege (a vevő által pénzben fizetendő); az alap (`payment`) alak az ÁFA-alapot is csökkenti, vagy az
+  `discount` alak NEM csökkenti; az ajándékkártya árengedményként számolódik; ismeretlen jóváírással mégis készül számla; a díjbekérő a
+  jóváírást nem viszi; egy jóváírás nélküli rendelés vázlata megváltozik.
+*/
+describe("a rendelés jóváírásai a számlán", () => {
+  const points = (amount: number, count: number | null = amount) => ({
+    id: "cl_p",
+    amount,
+    reference: "loyalty_points",
+    reference_id: "cus_1",
+    metadata: count === null ? null : { points: count },
+  });
+  const giftCard = (amount: number) => ({
+    id: "cl_g",
+    amount,
+    reference: "gift_card",
+    reference_id: "gc_1",
+    metadata: null,
+  });
+  // 26 840 Ft a tételek és a szállítás, a jóváírás UTÁN a végösszeg
+  const withCredit = (credits: ReturnType<typeof points>[], total: number) =>
+    order({ credit_lines: credits, total });
+  const grossOf = (
+    lines: { unitNet: string; quantity: string; vatRatePercent: string }[],
+  ) => lines.map((line) => szamlazzLineAmounts({ ...line, currency: "HUF" }));
+
+  it("a beváltott pont `payment` alakban (B, kapcsolható): negatív, 0 százalékos sor, a számla bruttója a fizetendő végösszeg", () => {
+    const result = invoiceDraftOf(withCredit([points(400)], 26440), {
+      customerId: "c",
+      now: NOW,
+      loyaltyShape: "payment",
+    });
+    assert.ok(result.ok, !result.ok ? result.message : "");
+    const credit = result.draft.lines.at(-1)!;
+    assert.equal(credit.description, "Hűségpontból kifizetve (400 pont)");
+    assert.equal(credit.vatRatePercent, "0");
+    assert.equal(credit.unitNet, "-400");
+    assert.equal(credit.quantity, "1");
+    assert.equal(Math.abs(result.difference) < 1, true);
+    // az ÁFA-alap a teljes ár marad: a 27 százalékos sorok összege ugyanaz, mint jóváírás nélkül
+    const without = invoiceDraftOf(order(), { customerId: "c", now: NOW });
+    assert.ok(without.ok);
+    assert.deepEqual(
+      result.draft.lines.slice(0, -1),
+      without.draft.lines,
+      "a tételsorok nem változnak",
+    );
+  });
+
+  it("alapból (A, Balázs döntése) a pont az ÁFA-kulcsok szerint, a bruttó arányában oszlik meg, negatív „Hűségpont kedvezmény” sorban: az ÁFA-alap is csökken", () => {
+    const result = invoiceDraftOf(withCredit([points(400)], 26440), {
+      customerId: "c",
+      now: NOW,
+    });
+    assert.ok(result.ok, !result.ok ? result.message : "");
+    const credit = result.draft.lines.slice(-1)[0]!;
+    assert.equal(credit.description, "Hűségpont kedvezmény (400 pont)");
+    assert.equal(credit.vatRatePercent, "27");
+    assert.match(credit.unitNet, /^-/);
+    assert.equal(Math.abs(result.difference) < 1, true);
+    // a kedvezmény-sor nettója a bruttó 400 Ft-ból számolt, nem 400
+    const [amounts] = grossOf([{ ...credit, unitNet: credit.unitNet }]);
+    assert.ok(amounts && amounts.ok);
+    assert.equal(Math.round(Number(amounts.grossAmount)), -400);
+    assert.notEqual(credit.unitNet, "-400");
+  });
+
+  it("`discount` alakban több ÁFA-kulcs: a pont kulcsonként oszlik, és a bruttók összege a pont", () => {
+    const base = order();
+    const mixed = order({
+      items: [
+        { ...base.items[0]!, total: 10000, tax_lines: rate(27) },
+        { ...base.items[1]!, total: 5000, tax_lines: rate(5) },
+      ],
+      shipping_methods: [],
+      credit_lines: [points(300)],
+      total: 14700,
+    });
+    const result = invoiceDraftOf(mixed, {
+      customerId: "c",
+      now: NOW,
+      loyaltyShape: "discount",
+    });
+    assert.ok(result.ok, !result.ok ? result.message : "");
+    const credits = result.draft.lines.filter((line) =>
+      line.description.startsWith("Hűségpont kedvezmény"),
+    );
+    assert.deepEqual(
+      credits.map((line) => line.vatRatePercent),
+      ["5", "27"],
+    );
+    assert.deepEqual(
+      credits.map((line) => line.description),
+      [
+        "Hűségpont kedvezmény (300 pont, 5% ÁFA)",
+        "Hűségpont kedvezmény (300 pont, 27% ÁFA)",
+      ],
+    );
+    const gross = grossOf(credits).reduce(
+      (sum, amounts) => sum + (amounts.ok ? Number(amounts.grossAmount) : 0),
+      0,
+    );
+    assert.equal(Math.round(gross), -300);
+  });
+
+  it("az ajándékkártya mindig fizetés (0 százalékos sor), a kapcsoló nem érinti", () => {
+    for (const loyaltyShape of ["payment", "discount"] as const) {
+      const result = invoiceDraftOf(
+        order({ credit_lines: [giftCard(5000)], total: 21840 }),
+        { customerId: "c", now: NOW, loyaltyShape },
+      );
+      assert.ok(result.ok, !result.ok ? result.message : "");
+      const credit = result.draft.lines.at(-1)!;
+      assert.equal(credit.description, "Ajándékkártyával kifizetve");
+      assert.equal(credit.vatRatePercent, "0");
+      assert.equal(credit.unitNet, "-5000");
+    }
+  });
+
+  it("pont és ajándékkártya együtt: két sor, a bruttó a végösszeg", () => {
+    const result = invoiceDraftOf(
+      order({ credit_lines: [points(400), giftCard(5000)], total: 21440 }),
+      { customerId: "c", now: NOW },
+    );
+    assert.ok(result.ok, !result.ok ? result.message : "");
+    assert.deepEqual(
+      result.draft.lines.slice(-2).map((line) => line.description),
+      ["Hűségpont kedvezmény (400 pont)", "Ajándékkártyával kifizetve"],
+    );
+  });
+
+  it("ha a sor nem mondja a pontok számát, a leírás csak a Hűségpont, és a számla ettől még elkészül", () => {
+    const result = invoiceDraftOf(
+      order({ credit_lines: [points(400, null)], total: 26440 }),
+      { customerId: "c", now: NOW },
+    );
+    assert.ok(result.ok);
+    assert.equal(
+      result.draft.lines.at(-1)!.description,
+      "Hűségpont kedvezmény",
+    );
+  });
+
+  it("ismeretlen hivatkozású jóváírásra NEM készül számla, és az üzenet megnevezi", () => {
+    const result = invoiceDraftOf(
+      order({
+        credit_lines: [
+          {
+            id: "cl_x",
+            amount: 100,
+            reference: "valami_mas",
+            reference_id: null,
+            metadata: null,
+          },
+        ],
+        total: 26740,
+      }),
+      { customerId: "c", now: NOW },
+    );
+    assert.equal(result.ok, false);
+    assert.match(
+      !result.ok ? result.message : "",
+      /ismeretlen jóváírás.*valami_mas/,
+    );
+  });
+
+  it("a jóváírás összege nem egyezik a végösszeggel: továbbra is 422-es üzenet (a sor nem takar el hibát)", () => {
+    const result = invoiceDraftOf(withCredit([points(400)], 26000), {
+      customerId: "c",
+      now: NOW,
+    });
+    assert.equal(result.ok, false);
+    assert.match(
+      !result.ok ? result.message : "",
+      /nem adják ki a rendelés végösszegét/,
+    );
+  });
+
+  it("jóváírás nélkül a vázlat pontosan a régi (nincs új sor)", () => {
+    const result = invoiceDraftOf(order(), { customerId: "c", now: NOW });
+    assert.ok(result.ok);
+    assert.equal(
+      result.draft.lines.some((line) => line.vatRatePercent === "0"),
+      false,
+    );
+  });
+
+  // L5 (c37ea343): the issue no longer fills an empty unit, so the credit lines say "db" themselves, in both shapes
+  it("a jóváírás sorai maguk mondják az egységet (db), mindkét alakban", () => {
+    for (const loyaltyShape of ["discount", "payment"] as const) {
+      const result = invoiceDraftOf(withCredit([points(400)], 26440), {
+        customerId: "c",
+        now: NOW,
+        loyaltyShape,
+      });
+      assert.ok(result.ok, !result.ok ? result.message : "");
+      const credits = result.draft.lines.filter((line) =>
+        line.unitNet.startsWith("-"),
+      );
+      assert.ok(credits.length > 0, loyaltyShape);
+      assert.ok(
+        credits.every((line) => line.unit === "db"),
+        loyaltyShape,
+      );
+    }
+  });
+
+  it("a díjbekérő is viszi a jóváírást: a fizetendő összeg a végösszeg", () => {
+    const result = proformaDraftOf(withCredit([points(400)], 26440), {
+      customerId: "c",
+      now: NOW,
+    });
+    assert.ok(result.ok, !result.ok ? result.message : "");
+    assert.equal(result.draft.documentType, "PROFORMA");
+    assert.equal(
+      result.draft.lines.at(-1)!.description,
+      "Hűségpont kedvezmény (400 pont)",
+    );
+  });
+});
+
+/*
+  AZ ELŐLEG-DÍJBEKÉRŐ (kártya d31a66a3, 2a). MI PIROSÍT: a sorok bruttója nem pontosan a beírt előleg (a banki párosítás erre az
+  összegre vár); a kulcsok aránya nem a rendelésé; a százalék nem a végösszegből számol; a végösszegnyi vagy nagyobb "előleg"
+  átmegy; egy jóváírásos (fizetőeszközként vett pont) rendelésre nem készül előleg.
+*/
+describe("the advance proforma", () => {
+  // the proforma's total as the shop's invoicing writes it: each line rounded to the forint (`szamlazzDocumentTotals`)
+  const totalOf = (
+    lines: { quantity: string; unitNet: string; vatRatePercent: string }[],
+  ) =>
+    Number(
+      szamlazzDocumentTotals(
+        lines.map((line) => {
+          const amounts = szamlazzLineAmounts({ ...line, currency: "HUF" });
+          assert.ok(amounts.ok);
+          return amounts;
+        }),
+        "HUF",
+      ).grossAmount,
+    );
+  const mixed = () =>
+    order({
+      items: order().items.map((item) =>
+        item.id === "i2" ? { ...item, tax_lines: rate(5) } : item,
+      ),
+    });
+
+  it("a percentage of the total, split over the VAT rates as the order's goods: the lines add up to exactly the advance", () => {
+    const result = advanceProformaDraftOf(mixed(), {
+      customerId: "c",
+      now: NOW,
+      advance: { percent: "30" },
+    });
+    assert.ok(result.ok, !result.ok ? result.message : "");
+    assert.equal(result.draft.documentType, "PROFORMA");
+    assert.equal(result.draft.paymentMethod, "Átutalás");
+    // 30% of 26 840 is 8052: 27% carries 20 840 of the goods, 5% carries 6000 (the forint left goes to the larger rate)
+    assert.deepEqual(
+      result.draft.lines.map((line) => [
+        line.vatRatePercent,
+        totalOf([line]),
+        line.description,
+      ]),
+      [
+        ["27", 6252, "Előleg: webshop rendelés #38"],
+        ["5", 1800, "Előleg: webshop rendelés #38"],
+      ],
+    );
+    assert.equal(totalOf(result.draft.lines), 8052);
+
+    // a split that leaves a forint: 10 001 gives 7765,18 and 2235,69, the floors add up to 10 000, the forint left goes to 27%
+    const odd = advanceProformaDraftOf(mixed(), {
+      customerId: "c",
+      now: NOW,
+      advance: { amount: "10001" },
+    });
+    assert.ok(odd.ok, !odd.ok ? odd.message : "");
+    assert.deepEqual(
+      odd.draft.lines.map((line) => [line.vatRatePercent, totalOf([line])]),
+      [
+        ["27", 7766],
+        ["5", 2235],
+      ],
+    );
+  });
+
+  // card 2c5fbfb5: the mark is the document's own tag, set and cleared with the others kept
+  it("the advance mark is set and cleared on the document's tags, the other tags kept", () => {
+    assert.deepEqual(tagsWithAdvance([], true), [WEBSHOP_ADVANCE_TAG]);
+    assert.deepEqual(tagsWithAdvance(["mas"], true), [
+      "mas",
+      WEBSHOP_ADVANCE_TAG,
+    ]);
+    assert.deepEqual(tagsWithAdvance(["mas", WEBSHOP_ADVANCE_TAG], true), [
+      "mas",
+      WEBSHOP_ADVANCE_TAG,
+    ]);
+    assert.deepEqual(tagsWithAdvance(["mas", WEBSHOP_ADVANCE_TAG], false), [
+      "mas",
+    ]);
+  });
+
+  it("an amount in forints, on a one-rate order: one line, exactly that amount", () => {
+    const result = advanceProformaDraftOf(order(), {
+      customerId: "c",
+      now: NOW,
+      advance: { amount: "10 000" },
+    });
+    assert.ok(result.ok, !result.ok ? result.message : "");
+    assert.equal(result.draft.lines.length, 1);
+    assert.equal(totalOf(result.draft.lines), 10000);
+  });
+
+  it("an order with points taken as a payment: the advance splits over the goods' rates, and is exact", () => {
+    const result = advanceProformaDraftOf(
+      order({
+        credit_lines: [
+          {
+            id: "cl_p",
+            amount: 400,
+            reference: "loyalty_points",
+            reference_id: "cus_1",
+            metadata: { points: 400 },
+          },
+        ],
+        total: 26440,
+      }),
+      {
+        customerId: "c",
+        now: NOW,
+        loyaltyShape: "payment",
+        advance: { amount: "5000" },
+      },
+    );
+    assert.ok(result.ok, !result.ok ? result.message : "");
+    assert.deepEqual(
+      result.draft.lines.map((line) => line.vatRatePercent),
+      ["27"],
+    );
+    assert.equal(totalOf(result.draft.lines), 5000);
+  });
+
+  it("refuses what is no advance: the total or more, zero, not a number, a fraction of a forint, another currency", () => {
+    const refused: [
+      Parameters<typeof advanceProformaDraftOf>[1]["advance"],
+      RegExp,
+      MedusaOrderDetailRow?,
+    ][] = [
+      [{ amount: "26840" }, /nem lehet a rendelés végösszege/],
+      [{ amount: "30000" }, /nem lehet a rendelés végösszege/],
+      [{ percent: "100" }, /100-nál kisebb/],
+      [{ percent: "0" }, /0-nál nagyobb/],
+      [{ percent: "harminc" }, /0-nál nagyobb/],
+      [{ amount: "0" }, /egész forint/],
+      [{ amount: "1200.5" }, /egész forint/],
+      [{ amount: "" }, /egész forint/],
+      [{ amount: "1000" }, /csak forintos/, order({ currency_code: "eur" })],
+    ];
+    for (const [advance, message, source] of refused) {
+      const result = advanceProformaDraftOf(source ?? order(), {
+        customerId: "c",
+        now: NOW,
+        advance,
+      });
+      assert.equal(result.ok, false, JSON.stringify(advance));
+      assert.match(!result.ok ? result.message : "", message);
+    }
+  });
+});
+
+// barracuda N3a: the cancelled order, whichever way the shop cancelled it
+describe("a cancelled webshop order", () => {
+  it("is Medusa's canceled, or the unsuccessful close; any other state is not", () => {
+    assert.equal(
+      cancelledOrderOf({ status: "canceled" }, "confirmed"),
+      "canceled",
+    );
+    assert.equal(
+      cancelledOrderOf({ status: "pending" }, "closed_unsuccessfully"),
+      "closed_unsuccessfully",
+    );
+    for (const [status, business] of [
+      ["pending", "confirmed"],
+      ["completed", "closed"],
+      [undefined, undefined],
+    ] as const)
+      assert.equal(cancelledOrderOf({ status }, business), null);
+  });
+
+  it("the order is read with Medusa's own state", () => {
+    assert.ok(ORDER_DETAIL_FIELDS.split(",").includes("status"));
   });
 });

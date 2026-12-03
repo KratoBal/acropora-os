@@ -184,6 +184,18 @@ describe(
       // the call-time check and the daily run, each on its own credit and invoice
       await document("00094", 100000);
       await document("00095", 100000);
+      // our Számlázz.hu numbers written in full (the Banki átutalások survey, 2026-11-18): an e-invoice and a díjbekérő
+      await document("e7", 100000, { documentNumber: "E-CRPR-2099-7" });
+      await document("d7", 100000, {
+        documentNumber: "D-CRPR-7000",
+        kindCode: "D",
+      });
+      // a CASHMAN invoice NAV alone holds (card 785dfea6; the Állatkert's 2026/00058, 2026-11-26)
+      await document("nav58", 100000, {
+        documentNumber: "2099/00058",
+        source: "NAV",
+        paymentsKnown: null,
+      });
       ids.slow = await credit("slow");
       ids.auto = (
         await prisma.bankTransaction.create({
@@ -211,6 +223,44 @@ describe(
         list.some((credit) => credit.id === ids.credit);
       assert.equal(visible(await service().list("2099-04-10")), false);
       assert.equal(visible(await service().list("2099-04-10", true)), true);
+    });
+
+    it("a number written in full is looked up as it is, in any case: payable pairs by the amount, a díjbekérő is named", async () => {
+      const payable = await service().check(ids.credit!, "e-crpr-2099-7");
+      assert.equal(payable.markable, true);
+      assert.deepEqual(
+        payable.markable && payable.marks.map((m) => m.invoiceNumber),
+        ["E-CRPR-2099-7"],
+      );
+      const proforma = await service().check(ids.credit!, "D-CRPR-7000");
+      // paid by exactly its gross: the díjbekérő's own state (several invoices of the customer fit the gross, so none is named)
+      assert.equal(!proforma.markable && proforma.refusal, "PROFORMA");
+      assert.match(
+        !proforma.markable ? proforma.detail : "",
+        /D-CRPR-7000 díjbekérő/,
+      );
+      // a number that is not in the feed is said so, not read as another one
+      const missing = await service().check(ids.credit!, "E-CRPR-2099-99");
+      assert.match(
+        !missing.markable ? missing.detail : "",
+        /E-CRPR-2099-99 nincs a feedben/,
+      );
+    });
+
+    it("an invoice NAV alone holds is found and said to be CASHMAN's, not missing from the feed, and nothing is written", async () => {
+      const decision = await service().check(ids.credit!, "2099/00058");
+      assert.equal(!decision.markable && decision.refusal, "OTHER_PROGRAM");
+      assert.equal(!decision.markable && decision.detail, "2099/00058");
+      await assert.rejects(
+        () => service().pair(ids.credit!, "2099/00058", user),
+        ConflictException,
+      );
+      assert.equal(
+        await prisma.outgoingPaymentMark.count({
+          where: { invoiceNumber: "2099/00058" },
+        }),
+        0,
+      );
     });
 
     it("a check decides and writes nothing; a wrong amount is refused with no mark", async () => {

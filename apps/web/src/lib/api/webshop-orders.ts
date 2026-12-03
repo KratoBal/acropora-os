@@ -3,6 +3,8 @@ import type {
   WebshopInvoiceConfirmation,
   WebshopInvoiceIssueResult,
   WebshopInvoiceSummary,
+  WebshopProformaAdvance,
+  WebshopProformaSummary,
   WebshopOrderAttentionResponse,
   WebshopOrderDetail,
   WebshopOrderListQuery,
@@ -11,6 +13,9 @@ import type {
   WebshopOrderStatus,
   WebshopOrderStatusChangeResult,
   WebshopOrderLineEdit,
+  WebshopLoyaltyAdjustmentInput,
+  WebshopLoyaltyAdjustmentResult,
+  WebshopOrderLoyalty,
   WebshopVariantOption,
   WebshopStaleThreshold,
   WebshopOrderAddressInput,
@@ -22,8 +27,14 @@ import type {
   WebshopParcelTracking,
   WebshopOrderSplitInput,
   WebshopOrderSplitResult,
+  WebshopOrderShortageAgreementInput,
+  WebshopOrderShortageOpenInput,
+  WebshopOrderShortageResolveInput,
+  WebshopOrderShortageView,
   WebshopPickupPointSearch,
   WebshopTransferReceiptInput,
+  WebshopOrderTaxCheck,
+  WebshopOrderTransferSwitchResult,
 } from "@acropora/types";
 import { API_PREFIX } from "./api-prefix";
 import { pdfBlob } from "./billing-documents";
@@ -43,13 +54,27 @@ export const WEBSHOP_ORDER_QUERY_KEYS = [
   "invoice",
   "customerType",
   "newCustomer",
+  "shortage",
   "sort",
   "direction",
   "page",
 ] as const satisfies readonly (keyof WebshopOrderListQuery)[];
 
 /** Webshop / Rendelések: az új (Medusa) webshop rendelései. */
+/** The advance as the proforma routes read it: one of the two fields. */
+const advanceBody = (advance: WebshopProformaAdvance) =>
+  "percent" in advance
+    ? { advancePercent: advance.percent }
+    : { advanceAmount: advance.amount };
+
 export const webshopOrdersApi = {
+  /** A rendelés adószáma a NAV-nál (c977aed2, P2): kérésre, minden hívás egy NAV-kérés. */
+  taxCheck(token: string, id: string) {
+    return apiRequest<WebshopOrderTaxCheck>(
+      `/webshop-orders/${encodeURIComponent(id)}/tax-check`,
+      token,
+    );
+  },
   list(token: string, params: URLSearchParams, signal?: AbortSignal) {
     const query = new URLSearchParams();
     for (const key of WEBSHOP_ORDER_QUERY_KEYS) {
@@ -71,13 +96,22 @@ export const webshopOrdersApi = {
     id: string,
     status: WebshopOrderStatus,
     notifyCustomer = true,
+    /** A kiszállítási kapu felülbírálásának indoka (kártya 33a0d3c7); csak akkor megy, ha van. */
+    overrideReason?: string,
+    /** A személyes kiszállítás választása (Luca, 2026-11-20): csak akkor megy, ha igaz. */
+    personalDelivery?: boolean,
   ) {
     return apiRequest<WebshopOrderStatusChangeResult>(
       `/webshop-orders/${encodeURIComponent(id)}/status`,
       token,
       {
         method: "POST",
-        body: JSON.stringify({ status, notifyCustomer }),
+        body: JSON.stringify({
+          status,
+          notifyCustomer,
+          ...(overrideReason ? { overrideReason } : {}),
+          ...(personalDelivery ? { personalDelivery: true } : {}),
+        }),
       },
     );
   },
@@ -101,12 +135,28 @@ export const webshopOrdersApi = {
       token,
     );
   },
+  /** „Átállítás előre utalásra” (kártya d31a66a3): előleghez, a vevő beleegyezése után; a „ki” a szerveren a bejelentkezett felhasználó. */
+  switchToTransfer(token: string, id: string) {
+    return apiRequest<WebshopOrderTransferSwitchResult>(
+      `/webshop-orders/${encodeURIComponent(id)}/payment/switch-to-transfer`,
+      token,
+      { method: "POST", body: JSON.stringify({}) },
+    );
+  },
   /** „Csúszik a szállítás”: a kártyás zárolás feloldása, levél a vevőnek. */
   releaseHold(token: string, id: string, notifyCustomer: boolean) {
     return apiRequest<WebshopOrderStatusChangeResult>(
       `/webshop-orders/${encodeURIComponent(id)}/payment/release-hold`,
       token,
       { method: "POST", body: JSON.stringify({ notifyCustomer }) },
+    );
+  },
+  /** „Visszatérítve” (kártya abf3f8f4): a kézi kártya-visszatérítés rendezése; a „ki” a szerveren a bejelentkezett felhasználó. */
+  settleManualRefund(token: string, id: string, note: string) {
+    return apiRequest<WebshopOrderDetail>(
+      `/webshop-orders/${encodeURIComponent(id)}/manual-refund-settled`,
+      token,
+      { method: "POST", body: JSON.stringify(note.trim() ? { note } : {}) },
     );
   },
   /** „Fizetési link küldése” a rendelés mostani végösszegére. */
@@ -158,6 +208,52 @@ export const webshopOrdersApi = {
       { method: "POST", body: JSON.stringify(input) },
     );
   },
+  /** A rendelés készlethiány-rekordjai (kártya ac167fc2; `GET webshop-orders/:id/shortages`). */
+  shortages(token: string, id: string, signal?: AbortSignal) {
+    return apiRequest<WebshopOrderShortageView[]>(
+      `/webshop-orders/${encodeURIComponent(id)}/shortages`,
+      token,
+      { signal },
+    );
+  },
+  /** Hiány felvétele a rendelés tételeire; a rendelt mennyiséget a szerver olvassa a rendelésből. */
+  openShortage(
+    token: string,
+    id: string,
+    input: WebshopOrderShortageOpenInput,
+  ) {
+    return apiRequest<WebshopOrderShortageView>(
+      `/webshop-orders/${encodeURIComponent(id)}/shortages`,
+      token,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
+  /** A vevővel kötött megállapodás rögzítése (újrarögzíthető, amíg nincs lezárva). */
+  agreeShortage(
+    token: string,
+    id: string,
+    shortageId: string,
+    input: WebshopOrderShortageAgreementInput,
+  ) {
+    return apiRequest<WebshopOrderShortageView>(
+      `/webshop-orders/${encodeURIComponent(id)}/shortages/${encodeURIComponent(shortageId)}/agreement`,
+      token,
+      { method: "PUT", body: JSON.stringify(input) },
+    );
+  },
+  /** Lezárás (megállapodás végrehajtva) vagy visszavonás (indokkal). */
+  resolveShortage(
+    token: string,
+    id: string,
+    shortageId: string,
+    input: WebshopOrderShortageResolveInput,
+  ) {
+    return apiRequest<WebshopOrderShortageView>(
+      `/webshop-orders/${encodeURIComponent(id)}/shortages/${encodeURIComponent(shortageId)}/resolve`,
+      token,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
   /** A rendelés választható futáros módjai az új díjjal (kártya 0a14f739 C/2). */
   shippingOptions(token: string, id: string) {
     return apiRequest<WebshopShippingOptions>(
@@ -195,6 +291,25 @@ export const webshopOrdersApi = {
       `/webshop-orders/${encodeURIComponent(id)}/notes`,
       token,
       { method: "PUT", body: JSON.stringify(input) },
+    );
+  },
+  /** A rendelés vevőjének hűségpontjai (egyenleg és a legújabb sorok); vendég rendelésnél `available: false`. */
+  loyalty(token: string, id: string) {
+    return apiRequest<WebshopOrderLoyalty>(
+      `/webshop-orders/${encodeURIComponent(id)}/loyalty`,
+      token,
+    );
+  },
+  /** Kézi hűségpont-jóírás (pozitív) vagy -levonás; a `requestId` az újraküldés kulcsa. */
+  adjustLoyalty(
+    token: string,
+    id: string,
+    input: WebshopLoyaltyAdjustmentInput & { requestId: string },
+  ) {
+    return apiRequest<WebshopLoyaltyAdjustmentResult>(
+      `/webshop-orders/${encodeURIComponent(id)}/loyalty/adjustments`,
+      token,
+      { method: "POST", body: JSON.stringify(input) },
     );
   },
   /** A belső megjegyzés (üres szöveg törli). */
@@ -268,6 +383,56 @@ export const webshopOrdersApi = {
     );
   },
   /**
+   * AZ ELŐLEGSZÁMLA (kártya d31a66a3, S2): az előleg-díjbekérő rögzített beérkezésére, ugyanazzal a megerősítő ablakkal, mint a
+   * számla. A válasz a friss adatlap; a kiállított előlegszámlára a második hívás nem állít ki újat.
+   */
+  issueAdvanceInvoice(
+    token: string,
+    id: string,
+    confirmation: WebshopInvoiceConfirmation,
+  ) {
+    return apiRequest<WebshopInvoiceIssueResult<WebshopOrderDetail>>(
+      `/webshop-orders/${encodeURIComponent(id)}/advance-invoice`,
+      token,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(confirmation),
+      },
+    );
+  },
+  /** A végszámla a hátralékra (d31a66a3, S4): ugyanaz a megerősítés, mint a számláé. */
+  issueFinalInvoice(
+    token: string,
+    id: string,
+    confirmation: WebshopInvoiceConfirmation,
+  ) {
+    return apiRequest<WebshopInvoiceIssueResult<WebshopOrderDetail>>(
+      `/webshop-orders/${encodeURIComponent(id)}/final-invoice`,
+      token,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(confirmation),
+      },
+    );
+  },
+  finalInvoiceSummary(token: string, id: string) {
+    return apiRequest<WebshopInvoiceSummary>(
+      `/webshop-orders/${encodeURIComponent(id)}/final-invoice/summary`,
+      token,
+      { method: "POST" },
+    );
+  },
+  /** Az előlegszámla megerősítő ablakának adatai: a vázlat, ahogy a kiállítás építené (elmentve), és az összesítője. */
+  advanceInvoiceSummary(token: string, id: string) {
+    return apiRequest<WebshopInvoiceSummary>(
+      `/webshop-orders/${encodeURIComponent(id)}/advance-invoice/summary`,
+      token,
+      { method: "POST" },
+    );
+  },
+  /**
    * A rendelés szállítólevele a kiállított számla tételeiből (kártya 0a14f739
    * C/1). A válasz a friss adatlap; a kiállított szállítólevélre a második
    * hívás nem állít ki újat.
@@ -289,6 +454,8 @@ export const webshopOrdersApi = {
     id: string,
     /** What the window showed (card 7ba97e0d follow-up): the first send issues with it; a resend sends none. */
     confirmation?: BillingIssueConfirmation,
+    /** What the window was opened with (an advance, card d31a66a3, 2a) and the amount it showed: every first send carries it. */
+    shown?: { advance?: WebshopProformaAdvance; grossAmount: string },
   ) {
     return apiRequest<WebshopOrderDetail>(
       `/webshop-orders/${encodeURIComponent(id)}/proforma`,
@@ -297,17 +464,27 @@ export const webshopOrdersApi = {
         ? {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(confirmation),
+            body: JSON.stringify({
+              ...confirmation,
+              ...(shown?.advance ? advanceBody(shown.advance) : {}),
+              ...(shown ? { grossAmount: shown.grossAmount } : {}),
+            }),
           }
         : { method: "POST" },
     );
   },
   /** The proforma's confirmation window: the draft the first send would issue, and where it goes (the order's e-mail). */
-  proformaSummary(token: string, id: string) {
-    return apiRequest<WebshopInvoiceSummary>(
+  proformaSummary(token: string, id: string, advance?: WebshopProformaAdvance) {
+    return apiRequest<WebshopProformaSummary>(
       `/webshop-orders/${encodeURIComponent(id)}/proforma/summary`,
       token,
-      { method: "POST" },
+      advance
+        ? {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(advanceBody(advance)),
+          }
+        : { method: "POST" },
     );
   },
   /** „Utalás beérkezett” kézzel (bb3a6bd5); a válasz a friss adatlap. */
@@ -318,6 +495,18 @@ export const webshopOrdersApi = {
   ) {
     return apiRequest<WebshopOrderDetail>(
       `/webshop-orders/${encodeURIComponent(id)}/transfer-received`,
+      token,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
+  /** „Hátralék beérkezett” kézzel (d31a66a3, S3): az előleg utáni maradék; az összeget a szerver számolja. */
+  recordBalanceReceived(
+    token: string,
+    id: string,
+    input: WebshopTransferReceiptInput,
+  ) {
+    return apiRequest<WebshopOrderDetail>(
+      `/webshop-orders/${encodeURIComponent(id)}/balance-received`,
       token,
       { method: "POST", body: JSON.stringify(input) },
     );

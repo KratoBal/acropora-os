@@ -28,6 +28,11 @@ export interface OperationsTemplate {
   frequency: OperationsTaskFrequency;
   /** Az AKTÍV mezők, a megadott sorrendben. */
   fields: OperationsTemplateField[];
+  /**
+   * „Egységes rögzítés” (kártya d2222173): csoportos bejegyzésnél a szám, igen/nem és szöveg mezőket egyszer írják be, és minden eszköz
+   * megkapja. HIÁNYZÓ mező (régebbi szerver, vagy a telefon régi gyorsítótára): kikapcsolt.
+   */
+  uniformRecording?: boolean;
   /** A sablon utolsó módosítása: az offline gyorsítótár ebből látja, hogy elavult-e. */
   updatedAt: string;
 }
@@ -42,6 +47,11 @@ export type OperationsEntryValue = number | boolean | string;
 export interface CreateOperationsEntryInput {
   /** A rögzítés idempotencia-kulcsa: az újraküldés ugyanazt a bejegyzést adja vissza. */
   clientOperationId: string;
+  /**
+   * A CSOPORTOS RÖGZÍTÉS azonosítója (kártya 1a35e8f3): az egy űrlapról, több azonos sablonú eszközzel együtt rögzített bejegyzések mind
+   * ugyanazt hordozzák. Önálló bejegyzésnél hiányzik.
+   */
+  groupId?: string;
   templateId: string;
   assetId: string;
   /** A mezők kulcsai, amelyeket a telefon a rögzítéskor LÁTOTT: a kötelező-ellenőrzés csak ezekre szól. */

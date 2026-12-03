@@ -3,7 +3,7 @@ import type { HTMLAttributes, ReactNode } from "react";
 import { cn } from "./utils";
 
 export interface FormFieldProps extends HTMLAttributes<HTMLDivElement> {
-  label: string;
+  label: ReactNode;
   htmlFor?: string;
   description?: string;
   error?: string;
@@ -23,7 +23,7 @@ export function FormField({
     <div className={cn("space-y-1.5", className)} {...props}>
       <label
         htmlFor={htmlFor}
-        className="block text-sm font-semibold text-dusk-800"
+        className="block text-sm font-semibold text-dusk-900"
       >
         {label}
       </label>

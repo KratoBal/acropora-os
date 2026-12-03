@@ -1,6 +1,12 @@
 import { Prisma } from "@acropora/database";
 import type { QuotePriceDisplay, QuoteRichText } from "@acropora/types";
 
+import {
+  allOptionsSelection,
+  alternativeGroups,
+  replacedItemIds,
+} from "../quote-accepted-items.js";
+
 /**
  * THE QUOTE PDF'S CONTENT, WITHOUT DRAWING (#1582 P2). Everything here is a
  * pure function of the version, so the renderer only places it, and the
@@ -15,6 +21,12 @@ export interface QuotePdfItem {
   unitNetPrice: Prisma.Decimal;
   vatRatePercent: Prisma.Decimal;
   isOptional: boolean;
+  /** KIVÁLTOTT TÉTEL (card 2540d9d4): a tétel azonosítója, amit az opcionális tétel `replacesRef`-je megnevez (a PDF-ben nincs más kulcs) */
+  ref?: string;
+  /** az a (nem opcionális) tétel `ref`-je, amelynek a helyére ez az opcionális tétel lép; üres: kiegészítés */
+  replacesRef?: string | null;
+  /** a kiváltott tétel NEVE, a "„X” helyett" címkéhez (a közzétételkor számolva) */
+  replacesName?: string | null;
 }
 
 export interface QuotePdfBlock {
@@ -60,23 +72,76 @@ export function lineGross(item: QuotePdfItem): Prisma.Decimal {
   );
 }
 
-/** The offered (non-optional) totals; the optional lines are shown apart. */
+/**
+ * The offered (non-optional) totals; the optional lines are shown apart. `replacedNet` / `replacedGross` are the offered lines an optional item
+ * stands in for (KIVÁLTOTT TÉTEL, card 2540d9d4): with every option chosen they drop out, so "including the optional items" is
+ * `gross - replacedGross + optionalGross`, not `gross + optionalGross` (that counted the replaced line twice).
+ *
+ * ALTERNATIVES (Luca 2026-11-27): several optional items may replace the same line, and they exclude each other (the customer's click decides). "Every
+ * option chosen" is then not every alternative but, per line, the DEAREST one (`allOptionsSelection`): the most a customer can pay. `optionalNet` /
+ * `optionalGross` count only the options that are in that selection, `hasAlternatives` tells the renderer to say so on the label.
+ */
 export function quoteTotals(blocks: readonly QuotePdfBlock[]) {
   let net = ZERO;
   let gross = ZERO;
   let optionalNet = ZERO;
   let optionalGross = ZERO;
-  for (const block of blocks)
-    for (const item of block.items) {
-      if (item.isOptional) {
-        optionalNet = optionalNet.plus(lineNet(item));
-        optionalGross = optionalGross.plus(lineGross(item));
-      } else {
-        net = net.plus(lineNet(item));
-        gross = gross.plus(lineGross(item));
+  let replacedNet = ZERO;
+  let replacedGross = ZERO;
+  // an item without a ref (an old published version) cannot be named by another: it stands alone
+  const all = blocks
+    .flatMap((block) => block.items)
+    .map((item, index) => ({
+      item,
+      id: item.ref ?? `#${index}`,
+      isOptional: item.isOptional,
+      replacesItemId: item.replacesRef ?? null,
+    }));
+  const counted = new Set(
+    allOptionsSelection(all, (a, b) =>
+      lineNet(a.item).greaterThan(lineNet(b.item)),
+    ),
+  );
+  const replaced = replacedItemIds(all, counted);
+  for (const { item, id } of all) {
+    if (item.isOptional) {
+      if (!counted.has(id)) continue;
+      optionalNet = optionalNet.plus(lineNet(item));
+      optionalGross = optionalGross.plus(lineGross(item));
+    } else {
+      net = net.plus(lineNet(item));
+      gross = gross.plus(lineGross(item));
+      if (item.ref && replaced.has(item.ref)) {
+        replacedNet = replacedNet.plus(lineNet(item));
+        replacedGross = replacedGross.plus(lineGross(item));
       }
     }
-  return { net, vat: gross.minus(net), gross, optionalNet, optionalGross };
+  }
+  return {
+    net,
+    vat: gross.minus(net),
+    gross,
+    optionalNet,
+    optionalGross,
+    replacedNet,
+    replacedGross,
+    hasAlternatives: alternativeGroups(all).size > 0,
+  };
+}
+
+/**
+ * THE ROUNDING OF A QUOTE'S MONEY, ONE PLACE (Luca 2026-11-26, the list's gross column): forint to the whole, other currencies to two places,
+ * half up. The PDF prints its totals through this, and the quote list's gross total is rounded by the same function, so the two cannot differ
+ * by a rounding rule.
+ */
+export function quoteMoneyFixed(
+  amount: Prisma.Decimal,
+  currency: string,
+): string {
+  const huf = currency.toUpperCase() === "HUF";
+  return amount
+    .toDecimalPlaces(huf ? 0 : 2, Prisma.Decimal.ROUND_HALF_UP)
+    .toFixed(huf ? 0 : 2);
 }
 
 /**
@@ -89,9 +154,7 @@ export function formatQuoteMoney(
   currency: string,
 ): string {
   const huf = currency.toUpperCase() === "HUF";
-  const fixed = amount
-    .toDecimalPlaces(huf ? 0 : 2, Prisma.Decimal.ROUND_HALF_UP)
-    .toFixed(huf ? 0 : 2);
+  const fixed = quoteMoneyFixed(amount, currency);
   const negative = fixed.startsWith("-");
   const [whole, fraction] = (negative ? fixed.slice(1) : fixed).split(".");
   const grouped = whole!.replace(/\B(?=(\d{3})+(?!\d))/g, " ");

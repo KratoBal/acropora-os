@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import type { Session, UserRole } from "@acropora/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -18,7 +18,12 @@ vi.mock("@/components/auth/auth-provider", () => ({
   useAuth: () => ({ session: auth.session }),
 }));
 
-import { LiveDrawPage, REVEAL_MS } from "./live-draw-page";
+import {
+  LiveDrawPage,
+  nextSpinTicket,
+  REVEAL_MS,
+  spinLabel,
+} from "./live-draw-page";
 
 /*
   AZ ÉLŐ SORSOLÁS OLDALA (acrobot 44363). MI PIROSÍT: ha a nyertes neve a 10 másodperc előtt a képernyőre kerül; ha a
@@ -113,7 +118,9 @@ describe("the live draw page", () => {
       await vi.advanceTimersByTimeAsync(1);
     });
     // 0-based ticket 86 is the 87th ticket
-    expect(screen.getByTestId("live-draw-ticket").textContent).toContain("87");
+    expect(screen.getByTestId("live-draw-reel").textContent).toContain(
+      "Játékos #87",
+    );
     expect(screen.queryByText("Kovács P.")).toBeNull();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(REVEAL_MS.name - REVEAL_MS.settle);
@@ -209,8 +216,8 @@ describe("the live draw page", () => {
       screen.getByRole("button", { name: "Sorsolás" }).click();
       await vi.advanceTimersByTimeAsync(REVEAL_MS.settle + 100);
     });
-    expect(screen.queryByTestId("live-draw-ticket")).toBeNull();
-    expect(screen.queryByText("A nyertes szelvény")).toBeNull();
+    expect(screen.queryByTestId("live-draw-reel")).toBeNull();
+    expect(screen.queryByText(/Játékos #/)).toBeNull();
   });
 
   it("a press that fails on the way back looks again: a draw the server did record shows at once, with no button", async () => {
@@ -261,5 +268,117 @@ describe("the live draw page", () => {
         ?.getAttribute("href"),
     ).toBe("/sorsolas?kind=CHRISTMAS");
     expect(api.liveDraw).not.toHaveBeenCalled();
+  });
+
+  it("lists the weeks newest first across the year, and marks the newest closed one as the one to draw (Picasso 3.26)", async () => {
+    search.value = "";
+    vi.setSystemTime(new Date("2026-11-20T12:00:00.000Z"));
+    const question = (id: string, week: string, closesAt: string) => ({
+      id,
+      week,
+      closesAt,
+      prizeName: null,
+    });
+    // the server's order (by opensAt), with one week opened out of turn
+    api.questions.mockResolvedValue([
+      question("q45", "2026-W45", "2026-11-09T22:59:00.000Z"),
+      question("q47", "2026-W47", "2026-11-23T22:59:00.000Z"), // still open
+      question("q52", "2025-W52", "2025-12-28T22:59:00.000Z"),
+      question("q46", "2026-W46", "2026-11-16T22:59:00.000Z"),
+    ]);
+    await mount();
+    const weeks = [
+      ...screen.getByTestId("elo-sorsolas").querySelectorAll("a"),
+    ].filter((link) => link.href.includes("kind=WEEKLY"));
+    expect(
+      weeks.map((link) => link.getAttribute("href")!.split("=").pop()),
+    ).toEqual(["q47", "q46", "q45", "q52"]);
+    const marked = weeks.filter((link) => link.getAttribute("aria-current"));
+    expect(marked.map((link) => link.getAttribute("href"))).toEqual([
+      "/sorsolas?kind=WEEKLY&kerdes=q46",
+    ]);
+    expect(marked[0]!.className).toContain("live-draw-choice-latest");
+    expect(marked[0]!.textContent).toContain("legutóbb lezárult");
+    expect(screen.getAllByText("legutóbb lezárult")).toHaveLength(1);
+  });
+
+  it("no week is marked while none has closed", async () => {
+    search.value = "";
+    vi.setSystemTime(new Date("2026-11-20T12:00:00.000Z"));
+    api.questions.mockResolvedValue([
+      {
+        id: "q47",
+        week: "2026-W47",
+        closesAt: "2026-11-23T22:59:00.000Z",
+        prizeName: null,
+      },
+    ]);
+    await mount();
+    expect(screen.getByText("47. heti sorsolás")).toBeTruthy();
+    expect(screen.queryByText("legutóbb lezárult")).toBeNull();
+  });
+
+  it("spins neutral player labels that change, never a name, and stops on the server's ticket (Balázs, 2026-11-13)", async () => {
+    for (const tickets of [1, 2, 5, 142]) {
+      cleanup();
+      api.liveDraw.mockResolvedValue({
+        ...before,
+        candidates: tickets,
+        tickets,
+      });
+      const ticket = tickets - 1; // the last ticket, 0-based
+      api.runLiveDraw.mockResolvedValue({
+        ...before,
+        candidates: tickets,
+        tickets,
+        drawn: { ...drawn, ticket, tickets },
+      });
+      await mount();
+      await act(async () => {
+        screen.getByRole("button", { name: "Sorsolás" }).click();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      const seen = new Set<string>();
+      for (let ms = 0; ms < REVEAL_MS.settle - 200; ms += 100) {
+        const label = screen
+          .getByTestId("live-draw-reel")
+          .querySelector("strong")!.textContent!;
+        expect(label, `${tickets}`).toMatch(/^Játékos #\d+$/);
+        const n = Number(label.slice("Játékos #".length));
+        expect(n >= 1 && n <= tickets, `${tickets}: ${label}`).toBe(true);
+        seen.add(label);
+        expect(screen.queryByText("Kovács P.")).toBeNull();
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(100);
+        });
+      }
+      // it visibly spins whenever there is more than one ticket
+      if (tickets === 2) expect(seen.size).toBe(2);
+      if (tickets >= 5)
+        expect(seen.size, `${tickets}`).toBeGreaterThanOrEqual(4);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+      expect(screen.getByTestId("live-draw-reel").textContent).toContain(
+        spinLabel(tickets),
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REVEAL_MS.name - REVEAL_MS.settle);
+      });
+      expect(screen.getByTestId("live-draw-winner").textContent).toBe(
+        "Kovács P.",
+      );
+    }
+  });
+
+  it("never shows the same ticket twice in a row when there is more than one", () => {
+    expect(nextSpinTicket(1, 1, () => 0.99)).toBe(1);
+    for (const tickets of [2, 5, 142])
+      for (const previous of [1, Math.ceil(tickets / 2), tickets])
+        for (const r of [0, 0.25, 0.5, 0.999]) {
+          const next = nextSpinTicket(previous, tickets, () => r);
+          expect(next).not.toBe(previous);
+          expect(next >= 1 && next <= tickets).toBe(true);
+        }
   });
 });

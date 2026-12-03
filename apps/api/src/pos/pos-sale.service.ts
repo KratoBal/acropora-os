@@ -1,7 +1,10 @@
 import {
   BadRequestException,
+  Inject,
   Injectable,
+  Logger,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import { Prisma } from "@acropora/database";
 import {
@@ -15,9 +18,21 @@ import {
 } from "@acropora/types";
 
 import { withUniqueCode } from "../common/unique-code.util.js";
+import {
+  POS_LOYALTY_ACCRUAL_TIMEOUT_MS,
+  PosLoyaltyService,
+} from "./pos-loyalty.service.js";
 import type { PosPaymentSummaryQueryDto } from "./dto/pos-payment-summary-query.dto.js";
+import {
+  PosLoyaltyUnasService,
+  type PosLoyaltyUnasView,
+} from "./pos-loyalty-unas.service.js";
 import { budapestDay, daysBetween } from "./pos-payment-summary.js";
 import type { PosSaleListQueryDto } from "./dto/pos-sale-list-query.dto.js";
+import {
+  PosLoyaltyRedemptionService,
+  type PosRedemptionReservation,
+} from "./pos-loyalty-redemption.service.js";
 import {
   PosSaleRepository,
   type CreatePosSaleLine,
@@ -34,7 +49,124 @@ export class PosSaleService {
   // unas-stock-sync-outbox.service.ts. This means checkout can no longer
   // fail or block because UNAS is slow or unreachable - a UNAS outage never
   // fails an already safely-booked local sale.
-  constructor(private readonly sales: PosSaleRepository) {}
+  private readonly logger = new Logger(PosSaleService.name);
+
+  /**
+   * A JÓVÁÍRÁS HÍVÁSÁNAK IDŐKORLÁTJA (barracuda, #3152): a jóváírás az eladás válasza ELŐTT fut, ezért egy lassú vagy lógó webshop a pénztár
+   * válaszát is késleltetné. Ennyi idő után az eladás válasza PENDING-et mond, és megy tovább: a sor megvan, az ütemező pótolja (a főkönyvi
+   * hivatkozás egyedi, tehát a még futó első kísérlet és a későbbi újrapróba együtt sem ír kétszer).
+   */
+  private loyaltyTimeoutMs = POS_LOYALTY_ACCRUAL_TIMEOUT_MS;
+
+  /**
+   * A hűségpont (e295215d, 3. szelet) az eladás UTÁN jön, és nem kötelező függőség: a meglévő tesztek, amik csak a tárat adják át,
+   * változatlanok. Hiba a pontból soha nem visz el eladást (lásd `accrueLoyalty`).
+   */
+  constructor(
+    private readonly sales: PosSaleRepository,
+    @Optional() private readonly loyalty?: PosLoyaltyService,
+    @Optional() private readonly redemption?: PosLoyaltyRedemptionService,
+    // the store points on the UNAS balance (c6607f50); by token, like the others would need to be if their type were narrowed
+    @Optional()
+    @Inject(PosLoyaltyUnasService)
+    private readonly unas?: Pick<
+      PosLoyaltyUnasService,
+      "config" | "accrueForSaleLines"
+    >,
+  ) {}
+
+  /** The UNAS row as the till reads it: DONE is ACCRUED; SKIPPED, DIVERGED and DRY_RUN carry their reason. */
+  private static unasLoyalty(
+    row: PosLoyaltyUnasView,
+  ): NonNullable<PosSaleResult["loyalty"]> {
+    return {
+      state: row.state === "DONE" ? "ACCRUED" : row.state,
+      points: row.points,
+      reason:
+        row.state === "DONE" || row.state === "PENDING"
+          ? null
+          : (row.reason as NonNullable<PosSaleResult["loyalty"]>["reason"]),
+    };
+  }
+
+  /** A vevőhöz rögzített eladás pontja; egy váratlan hiba naplóba megy, az eladás attól kész. */
+  private async accrueLoyalty(
+    detail: PosSaleDetail,
+    customerId: string | null | undefined,
+    redeemedHuf = 0,
+  ): Promise<PosSaleResult["loyalty"]> {
+    if (!customerId) return undefined;
+    const unas = this.unas?.config.enabled ? this.unas : null;
+    if (!unas && !this.loyalty) return undefined;
+    try {
+      const attempt = unas
+        ? unas
+            .accrueForSaleLines({
+              id: detail.id,
+              orderNumber: detail.orderNumber,
+              customerId,
+              lines: detail.lines.map((line) => ({
+                variantId: line.variantId,
+                lineGross: line.lineGross,
+              })),
+              orderDiscountPercent: detail.discountPercent,
+            })
+            .then((row) => (row ? PosSaleService.unasLoyalty(row) : undefined))
+        : this.loyalty!.accrueForSale({
+            id: detail.id,
+            orderNumber: detail.orderNumber,
+            customerId,
+            // a pontra fizetett rész nem gyűjt: az alap a ténylegesen fizetett összeg
+            totalGross: new Prisma.Decimal(detail.totalGross)
+              .minus(redeemedHuf)
+              .toString(),
+          });
+      // a versenyben vesztes kísérlet hibája sem lehet kezeletlen
+      attempt.catch(() => undefined);
+      let timer: NodeJS.Timeout | undefined;
+      const slow = new Promise<"slow">((resolve) => {
+        timer = setTimeout(() => resolve("slow"), this.loyaltyTimeoutMs);
+        timer.unref();
+      });
+      try {
+        const winner = await Promise.race([attempt, slow]);
+        if (winner !== "slow") return winner;
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+      this.logger.warn(
+        `POS hűségpont: a webshop lassú (${detail.orderNumber}), a jóváírás később megy át`,
+      );
+      return { state: "PENDING", points: 0, reason: null };
+    } catch (error) {
+      this.logger.warn(
+        `POS hűségpont: a jóváírás sora nem készült el (${detail.orderNumber}): ${error instanceof Error ? error.name : "hiba"}`,
+      );
+      return undefined;
+    }
+  }
+
+  /** A kassza pontbeváltása: nincs kérés, nincs teendő; kérés vevő nélkül vagy kikapcsolt szolgáltatásnál hiba (az eladás nem indul). */
+  private async reserveRedemption(
+    input: CreatePosSaleInput,
+    totalGross: Prisma.Decimal,
+  ): Promise<PosRedemptionReservation | null> {
+    if (!input.loyaltyRedeem) return null;
+    if (!input.customerId)
+      throw new BadRequestException("Pontbeváltáshoz vevő kell.");
+    if (!this.redemption)
+      throw new BadRequestException("A bolti pontbeváltás nem érhető el.");
+    if (this.unas?.config.enabled)
+      throw new BadRequestException(
+        "A bolti pontbeváltás a UNAS-egyenlegnél nem érhető el: a beváltás számlasora könyvelői jóváhagyásra vár.",
+      );
+    return this.redemption.reserve({
+      customerId: input.customerId,
+      key: input.loyaltyRedeem.key,
+      points: input.loyaltyRedeem.points,
+      payableGross: totalGross.toNumber(),
+    });
+  }
 
   list(query: PosSaleListQueryDto): Promise<PosSaleListResponse> {
     return this.sales.list(query);
@@ -43,10 +175,11 @@ export class PosSaleService {
   /** Longest range one summary call answers (about three months). */
   static readonly SUMMARY_MAX_DAYS = 93;
 
-  paymentSummary(
+  /** The Budapest days a summary query asks for (both default to today), checked; the internal-use summary uses it too. */
+  static summaryRange(
     query: PosPaymentSummaryQueryDto,
     now: Date = new Date(),
-  ): Promise<PosPaymentSummaryResponse> {
+  ): { from: string; to: string } {
     const today = budapestDay(now);
     const to = query.to ?? today;
     const from = query.from ?? to;
@@ -64,6 +197,14 @@ export class PosSaleService {
         `Legfeljebb ${PosSaleService.SUMMARY_MAX_DAYS} nap kérdezhető le egyszerre.`,
       );
     }
+    return { from, to };
+  }
+
+  paymentSummary(
+    query: PosPaymentSummaryQueryDto,
+    now: Date = new Date(),
+  ): Promise<PosPaymentSummaryResponse> {
+    const { from, to } = PosSaleService.summaryRange(query, now);
     return this.sales.paymentSummary(from, to);
   }
 
@@ -290,22 +431,41 @@ export class PosSaleService {
     // egyutt a rá allo tesztet is. Ez a burkolat ugyanazt a hibat javitja
     // szerzodes-valtozas nelkul: minden kiserlet friss szammal indul, es a
     // mentes a sajat, teljes tranzakciojat futtatja ujra.
-    const { detail, stockWarnings } = await withUniqueCode(
-      { prefix: "POS", field: "orderNumber" },
-      (orderNumber) =>
-        this.sales.createSale({
-          orderNumber,
-          warehouseId,
-          actorUserId,
-          paymentMethod: input.paymentMethod,
-          customerId: input.customerId ?? null,
-          discountPercent: orderDiscountPercent.isZero()
-            ? null
-            : orderDiscountPercent,
-          lines: preparedLines,
-          totals: { totalNet, totalTax, totalGross },
-        }),
-    );
+    // A PONTBEVÁLTÁS (4. szelet) az eladás ELŐTT jön, mert a levonás a főkönyvben történik: ha az eladás nem jön létre, a pont visszakerül.
+    const reservation = await this.reserveRedemption(input, totalGross);
+    let saved: Awaited<ReturnType<PosSaleRepository["createSale"]>>;
+    try {
+      saved = await withUniqueCode(
+        { prefix: "POS", field: "orderNumber" },
+        (orderNumber) =>
+          this.sales.createSale({
+            orderNumber,
+            warehouseId,
+            actorUserId,
+            paymentMethod: input.paymentMethod,
+            customerId: input.customerId ?? null,
+            discountPercent: orderDiscountPercent.isZero()
+              ? null
+              : orderDiscountPercent,
+            lines: preparedLines,
+            totals: { totalNet, totalTax, totalGross },
+            ...(reservation
+              ? {
+                  loyaltyRedeemed: {
+                    redemptionId: reservation.id,
+                    points: reservation.points,
+                    valueHuf: reservation.valueHuf,
+                  },
+                }
+              : {}),
+          }),
+      );
+    } catch (error) {
+      if (reservation && this.redemption)
+        await this.redemption.release(reservation.id);
+      throw error;
+    }
+    const { detail, stockWarnings } = saved;
 
     // A SalesOrder és a készletmozgás EGYETLEN tranzakcióban jön létre a
     // repository-ban (postInventoryMovement hívással) - sikeres eladás
@@ -314,11 +474,17 @@ export class PosSaleService {
     // egy valódi könyvelési hiba a teljes tranzakciót visszagörgeti és
     // kivételt dob, nem egy soronkénti szinkron UNAS-hiba eredménye - lásd
     // docs/INVENTORY-CONSISTENCY.md.
+    const loyalty = await this.accrueLoyalty(
+      detail,
+      input.customerId,
+      reservation?.valueHuf ?? 0,
+    );
     return {
       detail,
       stockWarnings,
       successCount: preparedLines.length,
       failedCount: 0,
+      ...(loyalty ? { loyalty } : {}),
     };
   }
 }

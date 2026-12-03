@@ -4,6 +4,8 @@ generator client {
   // whatever CI runs on) working as before; the musl target is required for
   // the node:22-alpine Docker runtime, which uses musl libc instead of glibc.
   binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+  // `views`: the WorksheetLatestVersion view below (a9db2779). The view itself is created by its migration; `migrate` does not manage views.
+  previewFeatures = ["views"]
 }
 
 datasource db {
@@ -159,6 +161,33 @@ enum SimplePaySyncRunStatus {
   FAILED
 }
 
+/// Stripe elszámolás (A9): egy kifizetés (payout) akkor NEEDS_REVIEW, ha van
+/// feloldatlan sora.
+enum StripePayoutStatus {
+  COMPLETED
+  NEEDS_REVIEW
+}
+
+/// RESOLVED: a sor egy rendelés fizetése (vagy visszatérítése), a rendelés és a
+/// számla megvan; NEEDS_REVIEW: nem sikerült párosítani; NOT_APPLICABLE: nem
+/// rendelés fizetése (Stripe-díj, korrekció), csak az összegekben számít.
+enum StripeLineStatus {
+  RESOLVED
+  NEEDS_REVIEW
+  NOT_APPLICABLE
+}
+
+enum StripeResolutionSource {
+  PAYMENT_INTENT
+  MANUAL
+}
+
+enum StripeSyncRunStatus {
+  RUNNING
+  APPLIED
+  FAILED
+}
+
 /// GLS elszámolás: egy utánvét-jelentés akkor NEEDS_REVIEW, ha van
 /// feloldatlan sora.
 enum GlsCodReportStatus {
@@ -177,6 +206,8 @@ enum GlsCodResolutionSource {
   INVOICE_NUMBER
   ORDER_KEY
   MANUAL
+  /// A webshop (Medusa) csomag: csomagszám -> WebshopParcel -> rendelés -> élő számla.
+  WEBSHOP_PARCEL
 }
 
 /// Egy kimenő számla kifizetett-jelölésének állapota a Számlázz.hu felé
@@ -260,6 +291,8 @@ enum StockMovementType {
   DAMAGE
   SCRAP
   OPENING_BALANCE
+  /// a POS „Belső felhasználás”: a polcról saját célra levett termék (Balázs 2026-11-20, kártya ec51e614); nem eladás
+  INTERNAL_USE
 }
 
 enum StockMovementStatus {
@@ -455,6 +488,10 @@ enum ServiceJobEventKind {
   /// hanem ÁLLAPOTVÁLTÁSNAK. Egy „van-e esemény" alakú állítás ezért a rossz
   /// fajtára is zöld -- az állítás a `kind` ÉRTÉKÉRE menjen.
   FIELDS_EDITED
+  /// Egy MÁR LÉTEZŐ munkalap HIVATKOZÁSA a karbantartási lapon (NEM áthelyezés: a lap a helyén marad), lásd `ServiceJobLinkedWorksheet`.
+  WORKSHEET_LINKED
+  /// A hivatkozás levétele. Párja a `WORKSHEET_LINKED`-nek: enélkül egy levett kapcsolat csendben tűnne el a lapról.
+  WORKSHEET_UNLINKED
 }
 
 enum ServiceJobStatus {
@@ -466,6 +503,13 @@ enum ServiceJobStatus {
   WAITING_FOR_CUSTOMER
   COMPLETED
   CANCELLED
+}
+
+/// A KARBANTARTÁS FAJTÁJA az eszközön és a karbantartási lapon (kártya c8f4ec0c): a havi megelőző és az éves
+/// általános karbantartás gyakorisága eszközönként más.
+enum AssetMaintenanceKind {
+  PREVENTIVE
+  GENERAL
 }
 
 /// A szervizmunka üzleti eredete. A régi hibajegyek REPAIR-ek.
@@ -606,6 +650,8 @@ enum AssetDocumentType {
   MANUAL
   OTHER
   PHOTO
+  /// A SZERVIZBEN KELETKEZETT KÜLSŐ MUNKALAP (kártya e8d15fd8): belső irat, a partner nem látja (a láthatósági szabály csak a WARRANTY, MANUAL és PHOTO fajtát engedi).
+  SERVICE_WORKSHEET
 }
 
 /// Egy munkalap-verzió állapota. A verzió a DRAFT állapotban szerkeszthető,
@@ -941,6 +987,7 @@ model User {
   approvedVocabulary     KnowledgeVocabularyEntry[]    @relation("KnowledgeVocabularyApprovedBy")
   researchDrafts         KnowledgeResearchDraft[]      @relation("KnowledgeResearchDraftCreatedBy")
   knowledgeDiscoveryRuns KnowledgeDiscoveryRun[]       @relation("KnowledgeDiscoveryRunRequestedBy")
+  researchQuestions      KnowledgeResearchQuestion[]   @relation("KnowledgeResearchQuestionCreatedBy")
   knowledgeExtractRuns   KnowledgeExtractionRun[]      @relation("KnowledgeExtractionRunRequestedBy")
   /// Kutatási tudástár (S5): saját következtetések és a cikk hivatkozásai.
   createdConclusions     KnowledgeConclusion[]         @relation("KnowledgeConclusionCreatedBy")
@@ -984,6 +1031,11 @@ model User {
   signatureCodeHash      String?
   role                   UserRole
   isActive               Boolean                       @default(true)
+  /// GÉPI / FLOTTA FIÓK, nem ember (kártya f6694b49, Balázs 2026-11-15: az "Acrobot (flotta)" és az "Acrobot Szerviz" ne legyen választható
+  /// résztvevő). KIFEJEZETT JELÖLŐ, nem szerep és nem név: a flotta fiókja ADMIN, ugyanaz, mint egy ember-adminé, és a névre szűrés a
+  /// következő átnevezésnél csendben elromlik. Ma csak az üzemeltetési napló résztvevő-listája olvassa; a munkalap- és hibajegy-kiosztás
+  /// (`assignableUserWhere`) szándékosan nem, az más döntés.
+  isServiceAccount       Boolean                       @default(false)
   avatarUrl              String?
   /// A felület témája, a fiókhoz mentve (Balázs, 2026-11-09: a telefon böngészője minden alkalommal elfelejtette).
   /// NULL: még nem választott, ilyenkor a böngésző saját (helyi) beállítása dönt. A localStorage csak gyorsítótár.
@@ -1007,11 +1059,13 @@ model User {
   /// The attendance sheet (os-jelenleti-iv): the weekly schedule versions, and the days that differ from them.
   attendanceSchedules                 AttendanceSchedule[]
   attendanceDays                      AttendanceDay[]
+  attendanceDayNotes                  AttendanceDayNote[]
   attendanceSignedSheets              AttendanceSignedSheet[]
   /// A LATHATOSAGI HOZZARENDELESEI: melyik alegysegeket latja (a reszfaval egyutt).
   unitAssignments                     UserWorksheetDepartment[]
   notificationRoles                   UserNotificationRole[]              @relation("UserNotificationRole")
   serviceCapabilities                 UserServiceCapability[]             @relation("UserServiceCapability")
+  partnerSeen                         PartnerSeen[]                       @relation("PartnerSeen")
   permissionOverrides                 UserPermissionOverride[]            @relation("UserPermissionOverride")
   permissionOverridesSet              UserPermissionOverride[]            @relation("UserPermissionOverrideSetBy")
   auditLogs                           AuditLog[]
@@ -1045,6 +1099,9 @@ model User {
   /// Amiket ez a felhasználó adott át a szolgáltatónak, a helyszíni munka
   /// befejeztével.
   handedOverWorksheets                Worksheet[]                         @relation("WorksheetHandedOverBy")
+  /// A karbantartások, amiket ez a kollega kezdett el, illetve fejezett be a helyszínen (593d8014).
+  workStartedWorksheets               Worksheet[]                         @relation("WorksheetWorkStartedBy")
+  workFinishedWorksheets              Worksheet[]                         @relation("WorksheetWorkFinishedBy")
   /// A LAPOK, AMIKET EZ A KOLLEGA REJTETT EL. A rejtes visszavonhato, tehat
   /// ez a lista fogyhat is.
   hiddenWorksheets                    Worksheet[]                         @relation("WorksheetHiddenBy")
@@ -1104,7 +1161,9 @@ model User {
   invoicesIssued                      Invoice[]                           @relation("InvoiceIssuedBy")
   billingMailDeliveries               BillingDocumentMailDelivery[]       @relation("BillingMailInitiatedBy")
   simplePayLinesApproved              SimplePayTransactionLine[]          @relation("SimplePayLineManualApprovedBy")
+  stripeLinesApproved                 StripeTransactionLine[]             @relation("StripeLineManualApprovedBy")
   mortalityRecordsRecorded            MortalityRecord[]                   @relation("MortalityRecordRecordedBy")
+  posInternalUses                     PosInternalUse[]                    @relation("PosInternalUsePerformedBy")
   operationsLogEntriesRecorded        OperationsLogEntry[]                @relation("OperationsLogEntryRecordedBy")
   operationsLogEntryParticipations    OperationsLogEntryParticipant[]
   operationsLogDocumentsUploaded      OperationsLogEntryDocument[]        @relation("OperationsLogEntryDocumentUploadedBy")
@@ -1139,6 +1198,7 @@ model User {
   manufacturerClaimEvents             ProductManufacturerClaimEvent[]     @relation("ManufacturerClaimEventActor")
   contentClaimLinks                   ContentItemClaim[]                  @relation("ContentItemClaimLinkedBy")
   issuedReefClubLinkCodes             ReefClubLinkCode[]                  @relation("ReefClubLinkCodeIssuer")
+  loyaltyCardRequests                 LoyaltyCardRequest[]                @relation("LoyaltyCardRequester")
   aquariumShareReads                  AquariumShareEvent[]                @relation("AquariumShareReader")
   endedReefClubLinks                  ReefClubCustomerLink[]              @relation("ReefClubLinkEndedBy")
   releasedMeasurements                AquariumMeasurementRelease[]        @relation("MeasurementReleasedBy")
@@ -1497,6 +1557,11 @@ model Product {
   aiSearchDocument           AiProductSearchDocument?
   datasheet                  ProductDatasheet?
   shippingProfile            ProductShippingProfile?
+  /// A VEGLEG MEGSZUNT JELOLO (V4.2, kartya 9d0523fa): sor = ember megjelolte. Kulon tabla, hogy a UNAS-szinkronnak
+  /// ne legyen hozza irasi utja (ugyanaz az elv, mint a szallitasi profilnal).
+  discontinuation            ProductDiscontinuation?    @relation("ProductDiscontinued")
+  /// Azok a megszunt termekek, amelyeknek EZ a termek a jovahagyott helyettesitoje.
+  replacesDiscontinued       ProductDiscontinuation[]   @relation("ProductDiscontinuationReplacement")
   invoiceLines               InvoiceLine[]
   /// JEV termékellenőrzés, árnyékban (PD-013): csak olvasott eredmények.
   enrichmentChecks           ProductEnrichmentRunProduct[]
@@ -1642,6 +1707,7 @@ model ProductVariant {
   quoteBomItems              QuoteBomItem[]                @relation("QuoteBomVariant")
   quoteCreatedBomItems       QuoteBomItem[]                @relation("QuoteCreatedVariant")
   knowledgeFacts             ProductKnowledgeFact[]
+  posInternalUseLines        PosInternalUseLine[]
   materialRequestItems       MaterialRequestItem[]         @relation("MaterialRequestItemVariant")
 
   @@unique([productId, unasVariantKey])
@@ -2386,6 +2452,7 @@ model Warehouse {
   stockItems                 StockItem[]
   sourceMovements            StockMovement[]               @relation("MovementSourceWarehouse")
   targetMovements            StockMovement[]               @relation("MovementTargetWarehouse")
+  posInternalUses            PosInternalUse[]
   purchaseOrders             PurchaseOrder[]
   goodsReceipts              GoodsReceipt[]
   purchaseInvoices           PurchaseInvoice[]
@@ -2944,6 +3011,8 @@ enum UnasStockSyncSourceProcess {
   INVENTORY_COUNT
   PURCHASE_INVOICE
   POS_SALE
+  /// a POS „Belső felhasználás” (kártya ec51e614)
+  POS_INTERNAL_USE
   UNAS_ORDER_IMPORT
   UNAS_ORDER_UPDATE
   UNAS_ORDER_CANCEL
@@ -3098,6 +3167,12 @@ model Customer {
   /// value from the partner screen (`Supplier.paymentDueDays`), so it is set
   /// there, not here. Balazs, 2026-10-03: some partners pay in 8 days, some in 30.
   paymentDueDays        Int?
+  /// A UNAS-beli pontegyenleg (`PointsAccount/Balance`, kártya 5cb844bf), ahogy legutóbb olvastuk: a UNAS vevő-szinkron hozza,
+  /// vagy a vevő adatlapjának Frissítés gombja. Csak tükör, ide nem írunk pontot. `null`: még nem olvastuk. TIZEDES (legfeljebb 2
+  /// tizedes): a UNAS törtpontot is tárol (902.7), és pontosan tükrözzük; a felület lefelé kerekítve mutatja (acrobot 65561).
+  unasPointsBalance     Decimal?     @db.Decimal(12, 2)
+  /// Mikor olvastuk az egyenleget a UNAS-ból (a lista és az adatlap mellette mutatja).
+  unasPointsReadAt      DateTime?
   isActive              Boolean      @default(true)
   archivedAt            DateTime?
   createdAt             DateTime     @default(now())
@@ -3127,6 +3202,8 @@ model Customer {
   /// A régi azonosítók, hogy egy régi VEVO- vagy PARTNER- szám továbbra is megtalálja a cég egyetlen sorát.
   aliases           CustomerAlias[]
   externalAccounts  CustomerExternalAccount[]
+  loyaltyCardRequests LoyaltyCardRequest[]
+  appleWalletRegistrations AppleWalletRegistration[]
   mergeLogsAsKept   CustomerMergeLog[] @relation("CustomerMergeKept")
   mergeLogsAsMerged CustomerMergeLog[] @relation("CustomerMergeMerged")
 
@@ -3211,6 +3288,30 @@ model CustomerExternalAccount {
   @@index([customerId])
 }
 
+/// A TÖRZSKÁRTYA KÉRÉSE (kártya e295215d, acrobot 64894): a vevő kérte a digitális törzskártyát. Adatkezelés, ezért rögzítve:
+/// ki vette fel (requestedBy), mikor, és melyik e-mail-címre. Ez előzi meg a webshop-vevő létrehozását és a kártya küldését; a
+/// medusaCustomerId az összekötés után, a sentAt a levél kimenése után kerül rá. A sorok nem törlődnek: minden kérés külön sor.
+model LoyaltyCardRequest {
+  id               String   @id @default(cuid())
+  customerId       String
+  email            String
+  medusaCustomerId String?
+  requestedById    String?
+  requestedAt      DateTime @default(now())
+  /// A kártya levele kiment (a küldő elfogadta). Üres: a kérés megvan, a levél nem ment ki (a kötés vagy a küldés elakadt).
+  sentAt           DateTime?
+  /// `REQUEST`: a vevő kérte a kártyát (minden mai sor). `WALLET_REFRESH`: a kártya-levél újraküldése azoknak, akik a pass frissíthetővé
+  /// válása előtt kapták (kártya ec749b25): ugyanaz a vevő és cím, az újraküldő felhasználó a `requestedById`. Ez a jelölés teszi
+  /// láthatóvá, kinek ment már újraküldés, hogy ugyanaz kétszer ne menjen.
+  kind             String   @default("REQUEST")
+
+  customer    Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  requestedBy User?    @relation("LoyaltyCardRequester", fields: [requestedById], references: [id], onDelete: SetNull)
+
+  @@index([customerId])
+  @@index([requestedById])
+}
+
 /// EGY PARTNERTÖRZS, 2. LÉPÉS: összevonásonként egy sor (melyik maradt, melyik szűnt meg, és minden áthelyezett hivatkozás
 /// tábla- és sorazonosítóval), ebből a visszavonás kiolvasható (terv 2.2, 3.3). A sorok nem törlődnek. Additív: SEMMI nem
 /// olvassa még.
@@ -3280,6 +3381,10 @@ model SalesOrder {
   soldById                         String?
   /// A kiegyenlítés módja (jelenleg csak POS eladásoknál kötelező).
   paymentMethod                    PosPaymentMethod?
+  /// A bolti eladáson hűségponttal kiegyenlített rész (e295215d, 4. szelet): a pont és a forint értéke. A `totalGross` az áru értéke marad;
+  /// a `paymentMethod` a MARADÉK kiegyenlítésének módja, tehát a fizetési összesítő `totalGross - loyaltyRedeemedHuf`-ot számol.
+  loyaltyRedeemedPoints            Int?
+  loyaltyRedeemedHuf               Decimal?            @db.Decimal(19, 4)
   /// A UNAS-oldali Invoice.Status (getOrder API) legutóbb szinkronizált,
   /// read-only tükrözése - lásd UnasInvoiceStatus doc-comment. Null = nem
   /// UNAS-eredetű rendelés, vagy még nem érkezett hozzá UNAS-szinkron. Az
@@ -3354,6 +3459,10 @@ model SalesOrder {
   foxpostSettlementLines FoxpostSettlementLine[]
   businessStatusEvents   OrderBusinessStatusEvent[]
   carrierShipments       CarrierShipment[]
+  posLoyaltyAccrual      PosLoyaltyAccrual?
+  posLoyaltyUnasAccrual  PosLoyaltyUnasAccrual?
+  posLoyaltyRedemption   PosLoyaltyRedemption?
+  posLoyaltyReversals    PosLoyaltyReversal[]
 
   @@index([status, createdAt])
   @@index([businessStatus, createdAt])
@@ -3812,11 +3921,27 @@ model Invoice {
   /// @@unique([source, invoiceNumber]) megkötés, nem ez a mező.
   salesOrderId            String?
   /// A KARBANTARTÁSI PISZKOZAT IDEMPOTENCIA-KULCSA (ADR-014): egy adott
-  /// teljesítési igazoláshoz legfeljebb egy Invoice sor tartozhat. Nem
+  /// teljesítési igazoláshoz legfeljebb egy ÉLŐ Invoice sor tartozhat. Nem
   /// `szamlazzInvoiceId` a kulcs, mert -- ellentétben a UNAS webshop-esettel
   /// (ADR-006) -- itt nincs második rendszer, ami ugyanazt a számlát
   /// versenyben próbálná kiállítani; a mi saját rekordunk a mérvadó.
-  completionCertificateId String?             @unique
+  ///
+  /// 2026-11-26 ÓTA RÉSZLEGES EGYEDISÉG (acrobot döntése, 62227): sztornózott
+  /// számla után UGYANARRA az igazolásra új számla készülhet (a teljesítés nem
+  /// változott, csak a számla volt hibás). Az egyediség csak a fel nem váltott
+  /// sorokra áll (`supersededAt IS NULL`): a migráció részleges egyedi indexe
+  /// tartja (20261126030000_invoice_one_live_per_certificate), a Prisma séma
+  /// nem tudja kifejezni. A régi, sztornózott sor a kapcsolatát megtartja: a
+  /// számlázás és a partner-megrendelés erről ismeri fel a TIG-számlát.
+  completionCertificateId String?
+  /// A SZTORNÓZOTT SZÁMLÁT ÚJ SZÁMLA VÁLTOTTA FEL UGYANARRA AZ IGAZOLÁSRA
+  /// (2026-11-26). Az új piszkozat létrehozása írja, ugyanabban a
+  /// tranzakcióban, és csak akkor, ha a szolgáltatás a két sztornó-jel
+  /// valamelyikét látta (`MaintenanceInvoiceRepository.isCancelled`: egy
+  /// kiállított STORNO sor, vagy a Számlázz.hu-oldali sztornózott iker). A jel
+  /// maga nem ezen a soron áll, ezért nem ez az oszlop dönti el, hogy a számla
+  /// sztornózott-e; csak azt, hogy már nem ő az igazolás élő számlája.
+  supersededAt            DateTime?
   /// A UNAS getOrder API nem ad számla-kiállítási dátumot (az Invoice
   /// alobjektum csak Status/StatusText/Number/Url mezőt dokumentál - lásd
   /// unas.hu/tudastar/api/megrendelesek-adatszerkezet), ezért source=UNAS
@@ -3917,6 +4042,7 @@ model Invoice {
   @@index([salesOrderId])
   @@index([sourceType, sourceId])
   @@index([proformaInvoiceId])
+  @@index([completionCertificateId])
 }
 
 model InvoiceLine {
@@ -4003,6 +4129,11 @@ model BillingDocumentMailDelivery {
 model ServiceJob {
   id                 String           @id @default(cuid())
   jobNumber          String           @unique
+  /// A RÉGI SZÁM, HA A JEGY SZÁMA MEGVÁLTOZOTT: a szerződésből keletkező karbantartási lap száma KT-ÉÉÉÉ-NNN (Balázs, 2026-11-18, Luca-Balázs-Acrobot szál),
+  /// a korábban HJ-számon felvett karbantartások átszámozódtak, a régi szám itt marad, hogy a keresés a régi számra is megtalálja a lapot (és egy régi
+  /// levél, PDF vagy emlék hivatkozása ne vesszen el). `NULL`, ha a szám sosem változott. A felszabadult HJ-szám a `ServiceJobDeletion` táblába
+  /// kerül, hogy a HJ sorozat ne használja újra.
+  previousNumber     String?          @unique
   /// A HELYSZÍNI BEJELENTÉS IDEMPOTENCIA-KULCSA -- UGYANAZ A MINTA, MINT AZ
   /// `Asset.clientOperationId` ÉS A `Worksheet.clientOperationId` MEZŐNÉL.
   ///
@@ -4048,6 +4179,17 @@ model ServiceJob {
   aquariumId         String?
   status             ServiceJobStatus @default(NEW)
   kind               ServiceJobKind   @default(REPAIR)
+  /// A KARBANTARTÁSI LAP FAJTÁJA (kártya c8f4ec0c): megelőző vagy általános, hogy az eszköz esedékessége számolható
+  /// legyen. `NULL` minden hibajegyen és minden régi vagy szerződésből nyitott karbantartási lapon: az ilyen lap NEM
+  /// léptet előre egyetlen eszköz-esedékességet sem. Csak karbantartási lapon lehet értéke (CHECK a migrációban).
+  maintenanceKind    AssetMaintenanceKind?
+  /// AZ ÁLTALÁNOS KARBANTARTÁS LÉPÉSEI (kártya e8d15fd8, Balázs 2026-11-30 21:27 UTC): az eszközt kiszerelik, szervizbe viszik, visszaszerelik, beüzemelik.
+  /// A sorrend kötött (a CHECK a migrációban kimondja: egy későbbi lépéshez az összes korábbi megvan), és csak a GENERAL fajtájú karbantartási lapon lehet
+  /// értékük. `NULL` = a lépés még nem történt meg. A "szervizben" az eszközön SZÁRMAZTATOTT jelzés (atServiceAt megvan, reinstalledAt még nincs), nem tárolt állapot.
+  removedAt          DateTime?
+  atServiceAt        DateTime?
+  reinstalledAt      DateTime?
+  commissionedAt     DateTime?
   contractId         String?
   title              String
   description        String?
@@ -4154,6 +4296,7 @@ model ServiceJob {
   completionCertificate CompletionCertificate?
   /// A megrendelőlap nélküli lap szerződés-tételei (lásd `ServiceJobContractItem`).
   contractItems         ServiceJobContractItem[]
+  assetDocuments        AssetDocument[]          @relation("AssetDocumentServiceJob")
 
   /// A NYITO SZERINTI SZURES INDEXELT. A lathatosag minden partner-oldali
   /// lekerdezesnel ezen az oszlopon szur, tehat ez nem "hatha" index.
@@ -4170,6 +4313,8 @@ model ServiceJob {
   @@index([hiddenAt])
   /// Az üzemeltetési napló bejegyzése, amelynek a rendellenességéből ez a jegy nyílt (task os-uzemeltetesi-naplo, S3).
   operationsLogEntry OperationsLogEntry? @relation("OperationsLogEntryServiceJob")
+  /// A karbantartási laphoz hivatkozásként kapcsolt munkalapok (kártya 5b366f5d), lásd `ServiceJobLinkedWorksheet`.
+  linkedWorksheets ServiceJobLinkedWorksheet[] @relation("ServiceJobLinkedWorksheets")
 }
 
 model Contract {
@@ -4323,6 +4468,10 @@ model MaintenanceOrderItem {
   description        String
   unitNet            Decimal @db.Decimal(19, 4)
   quantity           Decimal @db.Decimal(19, 6)
+  /// HÁNY ALKALMAT visz ez a megrendelőlap ebből a tételből (Luca, 2026-11-13: a kiállításnál megadható a
+  /// darabszám ÉS az alkalomszám). Az évi alkalomkeret ezt az értéket számolja, nem a sorok számát; a
+  /// régi sorok alapja 1, mert eddig minden kiállítás egy alkalmat vitt.
+  occasions          Int     @default(1)
   vatRatePercent     Decimal @db.Decimal(5, 2)
 
   maintenanceOrder MaintenanceOrder @relation(fields: [maintenanceOrderId], references: [id], onDelete: Cascade)
@@ -4347,6 +4496,10 @@ model ServiceJobContractItem {
   description    String
   unitNet        Decimal @db.Decimal(19, 4)
   quantity       Decimal @db.Decimal(19, 6)
+  /// HÁNY ALKALMAT visz ez a megrendelőlap nélküli lap ebből a tételből (Luca, 2026-11-13: a munkalap a tétel
+  /// teljes kért darab- és alkalomszámával készül). Az évi alkalomkeret ezt az értéket számolja, nem a sorok
+  /// számát; a régi sorok alapja 1, mert eddig minden lap egy alkalmat vitt.
+  occasions      Int     @default(1)
   vatRatePercent Decimal @db.Decimal(5, 2)
 
   serviceJob   ServiceJob   @relation(fields: [serviceJobId], references: [id], onDelete: Cascade)
@@ -4399,9 +4552,10 @@ model CompletionCertificate {
   documents  CompletionCertificateDocument[]
   /// A KARBANTARTÁSI PISZKOZAT-SZÁMLA (ADR-014, 4. szelet). Nem
   /// egy-az-egyben mező, mert egy igazoláshoz technikailag TÖBB Invoice sor
-  /// is mutathatna (pl. egy sztornó-lánc); a "legfeljebb egy" szabályt az
-  /// `Invoice.completionCertificateId @unique` kényszeríti ki, nem ez az
-  /// oldal.
+  /// is mutathat: 2026-11-26 óta a sztornózott számla után új számla
+  /// készülhet ugyanarra az igazolásra. A "legfeljebb egy ÉLŐ" szabályt a
+  /// migráció részleges egyedi indexe kényszeríti ki
+  /// (20261126030000_invoice_one_live_per_certificate), nem ez az oldal.
   invoices   Invoice[]
 
   @@index([serviceJobId])
@@ -4958,6 +5112,18 @@ model Asset {
   serviceIntervalDays Int?
   lastServicedAt      DateTime?
   nextServiceAt       DateTime?
+  /// A KARBANTARTÁS GYAKORISÁGA FAJTÁNKÉNT, HÓNAPBAN (kártya c8f4ec0c, Balázs 2026-11-30 21:20 UTC: a gyakoriság az
+  /// ESZKÖZHÖZ tartozik, a szerződés marad a keret és az ár). `NULL` = a fajta nincs bekapcsolva; külön logikai
+  /// kapcsoló nincs, tehát "bekapcsolva, gyakoriság nélkül" állapot sem. Alap: megelőző 1, általános 12 hónap (a
+  /// felület kínálja, az adatbázis nem tölti). 1 és 120 közötti egész (CHECK a migrációban).
+  preventiveIntervalMonths Int?
+  generalIntervalMonths    Int?
+  /// AZ UTOLSÓ ELVÉGZETT (ALÁÍRT) ILYEN FAJTÁJÚ KARBANTARTÁS IDEJE. Tárolt, mert egy aláírt munkalap léptette
+  /// előre (a `WorksheetVersionSignature.signedAt` a forrás), és a lista/lap ebből számolja az esedékességet. Csak
+  /// előre mozdul: egy régebbi aláírás nem húzza vissza. `NULL` = még nem volt elvégezve (akkor azonnal esedékes,
+  /// ha a fajta be van kapcsolva).
+  preventiveLastDoneAt     DateTime?
+  generalLastDoneAt        DateTime?
   notes               String?
   archivedAt          DateTime?
   createdById         String?
@@ -4979,11 +5145,13 @@ model Asset {
   serviceJobs     ServiceJobAsset[]
   worksheets      WorksheetAsset[]
   documents       AssetDocument[]
+  /// A munkalapok fotói, amelyek erről az eszközről készültek (593d8014).
+  worksheetDocuments WorksheetDocument[]
   contractItems   ContractItemAsset[]
   worksheetLines  WorksheetLine[]
   label           AssetLabel?
   /// Az üzemeltetési napló sablonjai, amelyek erre az eszközre szólnak (task os-uzemeltetesi-naplo).
-  operationsTaskTemplates OperationsTaskTemplate[]
+  operationsTemplateTargets OperationsTaskTemplateAsset[]
   /// Az üzemeltetési napló bejegyzései erről az eszközről (task os-uzemeltetesi-naplo, S2).
   operationsLogEntries    OperationsLogEntry[]
 
@@ -5378,13 +5546,22 @@ model AssetDocument {
   /// harom dokumentum-tabla alakja SZANDEKOSAN azonos, tehat a mezo mind a
   /// haromon ugyanugy szerepel.
   caption      String?           @db.VarChar(500)
+  /// A KARBANTARTÁSI LAP, AMELYIK MIATT A DOKUMENTUM FELKERÜLT (kártya e8d15fd8): a szervizben keletkezett külső munkalap az ESZKÖZ dokumentuma, és ebből látszik, melyik
+  /// karbantartáshoz tartozik. `SetNull`: a lap törlése nem viszi el az eszköz iratát.
+  serviceJobId String?
+  /// A TELEFON MŰVELET-AZONOSÍTÓJA, a sorból újraküldött feltöltés idempotencia-kulcsa (barracuda 63979, acrobot 63983): ugyanaz a minta, mint a
+  /// `WorksheetDocument.clientOperationId`-nál. Egy elveszett válasz utáni újraküldés a korábbi sort kapja, nem egy második példányt. A webes
+  /// feltöltés nem küldi.
+  clientOperationId String? @unique
   createdAt    DateTime          @default(now())
 
-  asset      Asset @relation(fields: [assetId], references: [id], onDelete: Cascade)
-  uploadedBy User? @relation("AssetDocumentUploadedBy", fields: [uploadedById], references: [id], onDelete: SetNull)
+  asset      Asset       @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  serviceJob ServiceJob? @relation("AssetDocumentServiceJob", fields: [serviceJobId], references: [id], onDelete: SetNull)
+  uploadedBy User?       @relation("AssetDocumentUploadedBy", fields: [uploadedById], references: [id], onDelete: SetNull)
 
   @@index([assetId, type, createdAt])
   @@index([sha256])
+  @@index([serviceJobId])
 }
 
 /// Append-only üzleti előzmény az eszköz létrehozásáról, áthelyezéséről,
@@ -5395,6 +5572,16 @@ model AssetDocument {
 /// szerelo a helyszinen fenykepez. Az `OTHER` a menekulout, hogy egy masfajta
 /// csatolmany ne kivanjon migraciot -- a nevek szandekosan ugyanabbol a
 /// keszletbol valok, mint az eszkoznel.
+/// A KARBANTARTÁSI FOTÓ FÁZISA (kártya 593d8014, Balázs 2026-11-30 21:22 UTC; az általános karbantartás alkatrész-fotója: e8d15fd8).
+/// A régi fotónál üres: a fázis nélküli kép a lap közös galériájában marad, a PDF és a web fázis nélkül rajzolja.
+/// A visszaszerelés utáni kép `AFTER`; a szervizből visszakapott, cserélt alkatrészek képe `REPLACED_PARTS`.
+enum WorksheetPhotoPhase {
+  BEFORE
+  DURING
+  REPLACED_PARTS
+  AFTER
+}
+
 enum WorksheetDocumentType {
   PHOTO
   OTHER
@@ -5487,6 +5674,12 @@ model WorksheetDocument {
   /// harom dokumentum-tabla alakja SZANDEKOSAN azonos, tehat a mezo mind a
   /// haromon ugyanugy szerepel.
   caption            String?               @db.VarChar(500)
+  /// A KARBANTARTÁSI FÁZIS (Előtte, Közben, Cserélt alkatrészek, Utána); régi és fázis nélküli fotónál üres.
+  phase              WorksheetPhotoPhase?
+  /// AZ ESZKÖZ, AMELYRŐL A KÉP KÉSZÜLT: a lap saját eszközei (`WorksheetAsset`) közül, ezt a szolgáltatás ellenőrzi. Egy eszközös lapnál a szerver magától tölti ki.
+  assetId            String?
+  /// A TELEFON MŰVELET-AZONOSÍTÓJA, a sorból újraküldött feltöltés idempotencia-kulcsa (ugyanaz a minta, mint az `OperationsLogEntryDocument`-nél). A webes feltöltés nem küldi.
+  clientOperationId  String?               @unique
   /// A KEP SAJAT IDEJE. Nem a lap ideje es nem a verzioe: utolag ebbol latszik,
   /// melyik napi munkahoz keszult.
   createdAt          DateTime              @default(now())
@@ -5494,6 +5687,8 @@ model WorksheetDocument {
   worksheet        Worksheet         @relation(fields: [worksheetId], references: [id], onDelete: Cascade)
   worksheetVersion WorksheetVersion? @relation(fields: [worksheetVersionId], references: [id], onDelete: Cascade)
   uploadedBy       User?             @relation("WorksheetDocumentUploadedBy", fields: [uploadedById], references: [id], onDelete: SetNull)
+  /// `SetNull`: az eszköz sorát a `WorksheetAsset` `Restrict`-je amúgy is védi; a kép a lapé marad.
+  asset            Asset?            @relation(fields: [assetId], references: [id], onDelete: SetNull)
 
   /// EGY VERZIOHOZ EGY GENERALT LAP -- ES EZ SZERKEZETI, NEM SZOKAS.
   ///
@@ -5506,11 +5701,29 @@ model WorksheetDocument {
   @@unique([worksheetVersionId, type])
   @@index([worksheetId, createdAt])
   @@index([sha256])
+  @@index([assetId, createdAt])
 }
 
 enum ServiceJobDocumentType {
   PHOTO
   OTHER
+}
+
+/// A TÖRÖLT HIBAJEGYEK SZÁMAI: A SORSZÁM SOHA NEM HASZNOSUL ÚJRA.
+///
+/// A hibajegy végleges törlése (Balázs, 2026-11-18, Luca-Balázs-Acrobot szál) után a következő szám kiosztása
+/// (`ServiceJobsRepository.lastNumberOfYear`) az élő jegyek legnagyobb számát nézné, tehát a legmagasabb számok törlése után
+/// a KÖVETKEZŐ jegy ugyanazt a számot kapná, amelyiket egy levél, egy PDF vagy egy emlék már hivatkozhat. Ez a tábla az egyetlen,
+/// ami a törlés után a jegyből megmarad, és SZÁNDÉKOSAN SZEMÉLYES TARTALOM NÉLKÜL: a szám, az idő és az, ki törölte. A jegy
+/// tartalma (cím, partner, leírás, fájlok, címzettek) a törléssel együtt eltűnik; a számláló a két tábla közös maximumát nézi.
+///
+/// `deletedById` SZÁNDÉKOSAN NEM KAPCSOLAT: a törlés tényét az `AuditLog` is hordozza (ott a felhasználó törlése `SetNull`), ez a tábla
+/// pedig csak a számot védi. Egy kapcsolat egy másik táblához kötné a számláló élettartamát.
+model ServiceJobDeletion {
+  id          String   @id @default(cuid())
+  jobNumber   String   @unique
+  deletedAt   DateTime @default(now())
+  deletedById String?
 }
 
 /// HIBAJEGYHEZ CSATOLT FENYKEP VAGY EGYEB FAJL.
@@ -5711,6 +5924,24 @@ model ServiceJobAsset {
   @@index([assetId, createdAt])
 }
 
+/// A KAPCSOLÓDÓ MUNKALAP A KARBANTARTÁSI LAPON (kártya 5b366f5d, Luca 2026-11-19): egy MÁR LÉTEZŐ, elkészült munkalap HIVATKOZÁSA, hogy az
+/// elszámolás visszakövethető legyen. NEM ÁTHELYEZÉS: a munkalap a helyén marad (hibajegy alatt is), a `serviceJobId`-ja nem változik.
+/// A `worksheetId` EGYEDI: egy munkalap egyszerre egy karbantartási laphoz kapcsolható (egyszer számolódjon). Munkaóra és ár NÉLKÜL:
+/// a kapcsolat semmilyen összegbe, elszámolásba, számlába nem számít bele. A lap vagy a munkalap törlésekor a kapcsolat megszűnik
+/// (csak hivatkozás); a felvétel és a levétel naplója a `ServiceJobEvent` (WORKSHEET_LINKED / WORKSHEET_UNLINKED).
+model ServiceJobLinkedWorksheet {
+  id           String   @id @default(cuid())
+  serviceJobId String
+  worksheetId  String   @unique
+  linkedById   String?
+  createdAt    DateTime @default(now())
+
+  serviceJob ServiceJob @relation("ServiceJobLinkedWorksheets", fields: [serviceJobId], references: [id], onDelete: Cascade)
+  worksheet  Worksheet  @relation("WorksheetLinkedToJob", fields: [worksheetId], references: [id], onDelete: Cascade)
+
+  @@index([serviceJobId, createdAt])
+}
+
 /// A MUNKALAP ALTAL ERINTETT ESZKOZOK.
 ///
 /// Balazs kerese (2026-09-15 10:11, Discord, Szerviz ticketing szal, szo
@@ -5857,6 +6088,11 @@ enum NotificationRole {
   /// (kártya bb3a6bd5; Balázs, 2026-10-06 16:42 UTC: „szolnia kell ha
   /// megjott a penz”). Alapból senki nem kapja, Balázs jelöli be.
   WEBSHOP_TRANSFER_RECEIVED
+  /// A TICKET@ POSTAFIOKBOL KESZULT AI HIBAJEGY-VAZLAT ERKEZETT (kartya
+  /// ec7b947b, Balazs 2026-09-18 12:47 UTC: "push a menedzsereknek"). CSAK az
+  /// AI altal kitoltott vazlatra megy push; a kikapcsolt vagy ismeretlen felado
+  /// levele "csak egy feluleten jelzi" (Balazs 12:50), push nelkul.
+  SERVICE_TICKET_AI_DRAFT
 }
 
 /// KI KAP ERTESITEST, ES MIROL.
@@ -5930,6 +6166,16 @@ enum ServiceCapability {
   /// alairasat, mint a teljesites visszaigazolasat (pl. egy telephely-
   /// vezeto csak az elsot irja ala).
   COMPLETION_CERTIFICATE_UPLOAD_SIGNED
+  /// "E-MAIL AI FIGYELESE" (kartya ec7b947b; Balazs, 2026-09-18 12:50 UTC, "a
+  /// felhasznalo adatlapjan legyen egy valasztokapcsolo"): ha be van jelolve,
+  /// a ticket@ postafiokba ettol a felhasznalotol erkezo level AI hibajegy-
+  /// vazlatot kap. NEM beallitas, hanem ENGEDELY: a gep a felhasznalo neveben
+  /// erkezo levelbol vazlatot ir, ezert csak az admin jelolheti (a felhasznalo-
+  /// szerkeszto `users.manage` joga), a felhasznalo a sajatjat nem. ALAPERTEK:
+  /// KI (nincs sora a tablaban): aki ujkent bekerul, arra a gep nem figyel.
+  /// Egy kikapcsolt vagy ismeretlen felado levele NEM vész el: a kezeloi
+  /// listan `ServiceDraftIntakeState.WATCH_OFF` / `UNKNOWN_SENDER` allapottal all.
+  TICKET_MAIL_AI_WATCH
 }
 
 /// FELHASZNALONKENTI JOG-ELTERES A SZEREPKOR SABLONJATOL (Balazs dontese,
@@ -5970,6 +6216,24 @@ model UserServiceCapability {
 
   @@id([userId, capability])
   @@index([capability])
+}
+
+/// A PARTNER LEGUTÓBBI LÁTOGATÁSA EGY LISTÁN (kártya 28f31715, PR 2: az áttekintés "Újdonságok" blokkja). Ami ennél később
+/// keletkezett, az a partnernek új. Felhasználónként és területenként egy sor; a lista megnyitása frissíti.
+model PartnerSeen {
+  userId     String
+  area       PartnerSeenArea
+  lastSeenAt DateTime
+
+  user User @relation("PartnerSeen", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, area])
+}
+
+/// Az áttekintés két figyelt listája: a hibajegyek és a munkalapok.
+enum PartnerSeenArea {
+  TICKETS
+  WORKSHEETS
 }
 
 model UserWorksheetDepartment {
@@ -6080,6 +6344,15 @@ model Worksheet {
    */
   serviceJobId         String?
   /**
+   * A MUNKALAP A KARBANTARTÁSI LAP FELELŐSEIT KÖVETI (kártya d91005e9, Luca 2026-11-19: "amit a karbantartási lapon
+   * beállítanak, az automatikusan kerüljön rá a munkalapokra; ha változik, a munkalapon még mindig felül lehet
+   * bírálni"). IGAZ: a lap keletkezésekor a felelősei pontosan a karbantartási lapéi voltak (vagy a rendszer hozta létre
+   * a lap alá), és azóta senki nem írta át őket a munkalapon: a karbantartási lap felelőseinek változása ilyenkor
+   * átmegy rá. HAMIS (az alap): önálló lap; a már meglévő lapok mind ilyenek, a változás őket nem írja át. Bármilyen kézi
+   * felelős-mentés a munkalapon HAMISRA állítja: ez a "felülbírálás".
+   */
+  followsJobAssignees  Boolean  @default(false)
+  /**
    * AZ ÁTADÁS: A SZERELŐ VÉGZETT, ÉS A LAP A SZOLGÁLTATÓÉ.
    * KÜLÖN MEZŐ, NEM ÚJ ÁLLAPOT A `WorksheetVersionStatus` ENUMBAN, és ez a
    * megkülönböztetés fontosabb, mint amilyennek látszik: az a négy állapot az
@@ -6137,6 +6410,15 @@ model Worksheet {
    */
   hiddenAt             DateTime?
   hiddenById           String?
+  /**
+   * A KARBANTARTÁS KEZDETE ÉS BEFEJEZÉSE A HELYSZÍNEN (kártya 593d8014, Balázs 2026-11-30 21:22 UTC; murena 63875: a munkalapra kerül,
+   * nem a karbantartási lapra). A kezdéshez Előtte fotó, a befejezéshez Utána fotó és leírás kell (a szolgáltatás kapuja). Az időpont a
+   * TELEFONÉ, ha a sorból később ér be (acrobot 63878: térerő nélkül is lezárható), és nem lehet a jövőben. Ugyanaz a pár-minta, mint az átadásnál.
+   */
+  workStartedAt        DateTime?
+  workStartedById      String?
+  workFinishedAt       DateTime?
+  workFinishedById     String?
   /// A lap, aminek ez a folytatása.
   ///
   /// Egy aláírt munkalap végleges: nem készül róla új verzió, a munka
@@ -6165,7 +6447,11 @@ model Worksheet {
   /// lap REJTVE MARAD, csak a nev veszik el. Forditva (kaszkad) egy torolt
   /// kollega osszes rejtese visszaallna, es a probalapok ujra megjelennenek.
   hiddenBy         User?               @relation("WorksheetHiddenBy", fields: [hiddenById], references: [id], onDelete: SetNull)
+  workStartedBy    User?               @relation("WorksheetWorkStartedBy", fields: [workStartedById], references: [id], onDelete: SetNull)
+  workFinishedBy   User?               @relation("WorksheetWorkFinishedBy", fields: [workFinishedById], references: [id], onDelete: SetNull)
   versions         WorksheetVersion[]
+  /// The latest version's state, from the WorksheetLatestVersion view (a9db2779): a filter can ask for it in SQL.
+  latestVersion    WorksheetLatestVersion?
   assignees        WorksheetAssignee[]
   /// `Restrict`: a folytatás a régi lapra hivatkozik mint előzményre, és egy
   /// lánc, aminek eltűnt az egyik vége, könyvelésnél használhatatlan.
@@ -6176,6 +6462,8 @@ model Worksheet {
   continuedBy      Worksheet[]         @relation("WorksheetContinuation")
   /// A jegy naploja, ahol EZ a lap szerepel (csatolas es levalasztas).
   serviceJobEvents ServiceJobEvent[]   @relation("ServiceJobEventWorksheet")
+  /// A karbantartási lap, amelyhez ez a munkalap hivatkozásként van kapcsolva (legfeljebb egy; kártya 5b366f5d).
+  linkedToJob      ServiceJobLinkedWorksheet? @relation("WorksheetLinkedToJob")
   /// A lap által érintett eszközök. A hibajegyből nyitott lap a jegyéivel
   /// indul; onnantól a lap saját adata.
   assets           WorksheetAsset[]
@@ -6272,6 +6560,10 @@ model WorksheetVersion {
   updatedAt    DateTime  @updatedAt
   closedAt     DateTime?
   closedById   String?
+  /// A "FELVETTE" NEV A LEZARAS PILLANATABAN (card f450672c). A lap PDF-je eddig a fiok MOSTANI nevet irta (elo kapcsolat), ezert egy atnevezes vagy egy torolt fiok (SetNull) utan az ujragenerált lap mas bajtokat adott. A close() ide fagyasztja a nevet; amig NULL (piszkozat, vagy a lezaras elotti sor), az elo nev szolgal. A korabban lezart sorokat a migracio a mostani nevvel toltotte ki: az elerheto legjobb ertek, a regebbi nev nem volt tarolva.
+  createdByNameAtClose String?
+  /// A "DOLGOZOTT RAJTA" NEVEK A LEZARAS PILLANATABAN (card f450672c, masodik resz). Ugyanaz a hiba, mint a `createdByNameAtClose`: a lap PDF-je a felelosok MOSTANI nevet irta, ezert egy atnevezes, egy levett vagy egy torolt felelos utan az ujragenerált lap mas bajtokat adott. Lezart verzional (closedAt nem null) EZ a lista az iranyado, akkor is, ha ures; a piszkozat az elo kiosztast olvassa. A close() tolti, sorrend: kiosztas ideje, majd azonosito (mint az elo lista). A korabban lezart sorokat a migracio a mostani kiosztas nevevel toltotte ki: az elerheto legjobb ertek.
+  assigneeNamesAtClose String[] @default([])
 
   /// MIKOR KULDTUK KI ALAIRASRA, ES KINEK.
   ///
@@ -6316,6 +6608,19 @@ model WorksheetVersion {
 
   @@unique([worksheetId, version])
   @@index([status, closedAt])
+}
+
+/// A MUNKALAP LEGUTOLSÓ VERZIÓJA, NÉZETKÉNT (a9db2779; barracuda a #2711-en). A karbantartási lap kész-szabálya ("van munkalapja, és
+/// MINDEGYIK legutolsó verziója aláírt", Balázs 2026-11-18) a "legutolsó verzió" fogalmán áll, és ezt a Prisma szűrője magától nem
+/// tudja kifejezni (két verzió sorszámát nem hasonlítja össze). A nézet egy munkalaphoz egy sort ad: a legnagyobb `version` számút.
+/// Így a lista szűrője és a számláló EXISTS / NOT EXISTS részlekérdezés lesz, a lapok számával növő azonosító-lista nélkül.
+/// A nézetet a migrációja hozza létre (`20261118200000_worksheet_latest_version_view`); a `migrate` nem kezel nézetet. Csak olvasható.
+view WorksheetLatestVersion {
+  worksheetId String                 @unique
+  version     Int
+  status      WorksheetVersionStatus
+
+  worksheet Worksheet @relation(fields: [worksheetId], references: [id])
 }
 
 /// Munkalap-tétel. A `detail` a valódi dokumentum kiegészítő sora, ami ma
@@ -6415,6 +6720,8 @@ model WorksheetEntry {
   /// tavozo kollega bejegyzese NEM tunhet el, mert a naplo rola szol. A
   /// felulet KIMONDJA, hogy a szerzo ismeretlen, nem elrejti a sort.
   authorId    String?
+  /// A SZERZO NEVE AZ IRAS PILLANATABAN (card f450672c, masodik resz): a naplo-sor a kiadott lapra is felkerul, es egy atnevezes vagy torolt fiok nem irhatja at utolag. Az `addEntry` tolti; NULL, ha a sor korabbi es a migracio nem tudta kitolteni (nincs szerzo). A korabbi sorokat a migracio a szerzo mostani nevevel toltotte ki. Olvasaskor ez elol jar az elo kapcsolattal szemben.
+  authorName  String?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -7496,6 +7803,103 @@ model SimplePaySyncRun {
   @@index([startedAt])
 }
 
+/// Egy Stripe-kifizetés (payout) a webshop háttérből (A9, kártya 6339b04c): az
+/// OS-nek nincs saját Stripe-kulcsa, a háttér csak olvasó végpontja adja
+/// (commerce #803). A kifizetés megváltoztathatatlan, a sorai nem: a
+/// feloldatlan sorokat a következő körben újra párosítjuk.
+model StripePayout {
+  id                  String             @id @default(cuid())
+  stripePayoutId      String             @unique
+  status              StripePayoutStatus
+  currency            String             @db.VarChar(3)
+  /// A bankba utalt összeg (főegységben, forint).
+  amount              Decimal            @db.Decimal(19, 4)
+  arrivalDate         DateTime           @db.Date
+  stripeCreatedAt     DateTime
+  automatic           Boolean
+  lineCount           Int
+  unresolvedLineCount Int
+  /// A sorok összegei: bruttó fizetések, visszatérítések, díjak, nettó.
+  grossTotal          Decimal            @db.Decimal(19, 4)
+  refundTotal         Decimal            @db.Decimal(19, 4)
+  feeTotal            Decimal            @db.Decimal(19, 4)
+  netTotal            Decimal            @db.Decimal(19, 4)
+  /// A webshop-oldali rendeléskeresés ennyi rendelésnél megállt (a válasz jelzése).
+  ordersTruncated     Boolean            @default(false)
+  /// A kifizetés szintű ok, ha nem a sorokon múlik: TOTAL_MISMATCH (a sorok
+  /// nettója nem a kifizetett összeg), MANUAL_PAYOUT (a Stripe kézi
+  /// kifizetésnél nem listáz tételeket), LINES_NOT_READ (a lapozás határán megállt).
+  errorCode           String?
+  processedAt         DateTime?
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+
+  lines StripeTransactionLine[]
+
+  @@index([arrivalDate])
+  @@index([status])
+}
+
+/// Egy Stripe-egyenlegtétel (balance transaction) egy kifizetésben. Nevet,
+/// címet, e-mailt NEM tárol: a háttér sem adja (azonosítók és összegek).
+model StripeTransactionLine {
+  id                     String                  @id @default(cuid())
+  payoutId               String
+  stripeTransactionId    String                  @unique
+  /// charge, payment, refund, payment_refund, stripe_fee, adjustment...
+  type                   String
+  reportingCategory      String?
+  stripeCreatedAt        DateTime
+  currency               String                  @db.VarChar(3)
+  /// Főegységben (forint): a Stripe legkisebb egységéből átváltva.
+  amount                 Decimal                 @db.Decimal(19, 4)
+  fee                    Decimal                 @db.Decimal(19, 4)
+  net                    Decimal                 @db.Decimal(19, 4)
+  paymentIntentId        String?
+  chargeId               String?
+  refundId               String?
+  /// A háttér által megnevezett rendelések (azonosító, rendelésszám); vegyes
+  /// kosárnál kettő.
+  webshopOrderIds        String[]
+  orderNumbers           String[]
+  orderTotal             Decimal?                @db.Decimal(19, 4)
+  invoiceNumbers         String[]
+  status                 StripeLineStatus
+  resolutionSource       StripeResolutionSource?
+  errorCode              String?
+  manualApprovedByUserId String?
+  manualApprovedAt       DateTime?
+  createdAt              DateTime                @default(now())
+  updatedAt              DateTime                @updatedAt
+
+  payout           StripePayout @relation(fields: [payoutId], references: [id], onDelete: Cascade)
+  manualApprovedBy User?        @relation("StripeLineManualApprovedBy", fields: [manualApprovedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([payoutId])
+  @@index([paymentIntentId])
+  @@index([status])
+  @@index([stripeCreatedAt])
+}
+
+/// A Stripe-behúzás egy futása. Az `activeKey` egyedi, így egyszerre egy fut;
+/// egy elakadt futás 30 perc után feloldódik (a SimplePay mintája).
+model StripeSyncRun {
+  id                String              @id @default(cuid())
+  activeKey         String?             @unique
+  status            StripeSyncRunStatus @default(RUNNING)
+  trigger           SyncRunTrigger
+  startedAt         DateTime            @default(now())
+  completedAt       DateTime?
+  payoutsSeen       Int                 @default(0)
+  payoutsNew        Int                 @default(0)
+  payoutsReresolved Int                 @default(0)
+  failedCount       Int                 @default(0)
+  errorCode         String?
+  updatedAt         DateTime            @updatedAt
+
+  @@index([startedAt])
+}
+
 /// GLS heti utánvét-részletezője ("Utánvét részletező"): egy utalás a GLS-től,
 /// csomagonként. A forrásfájl megmarad (a címzett adataival együtt, ahogy a
 /// Foxpostnál); a sorok nevet és címet NEM tárolnak. Ugyanaz a jelentés
@@ -7652,7 +8056,7 @@ model SzamlazzFeedBackfillNumber {
   number      String    @id
   /// A sorozat: `ACRW-2026` vagy az előtag nélküli `2026`.
   series      String
-  /// WOULD_STORE, STORED, NOT_FOUND, ERROR, UNREADABLE, OTHER_NUMBER (a `FeedPullLine` kimenetei).
+  /// WOULD_STORE, STORED, NOT_FOUND (csak sikeres kontroll után), ERROR, UNREADABLE, OTHER_NUMBER (a `FeedPullLine` kimenetei), UNVERIFIED (kontroll nélkül rögzített nem).
   outcome     String
   /// A kimenet magyarázata: a fajta és az összegek, vagy a hiba kódja. Vevő nélkül.
   detail      String
@@ -8314,7 +8718,14 @@ enum ContentChannel {
   FACEBOOK_POST
   FACEBOOK_AD
   ARTICLE
+  /// Egy oktatóanyag forrása (T5.2): a törzse a `TeachingSource`.
+  TEACHING_SOURCE
   OTHER
+  /// A hírlevél (T5.5 S4): a tartalomnaptár sablonjának két sora hírlevél.
+  NEWSLETTER
+  /// Videó-forgatókönyv (kártya 77f91576, R4): a törzse a cikkéé (`ArticleBody`, szerkesztő, hivatkozás-ellenőrzés, jóváhagyás),
+  /// a jelenetek a törzs alcímei. Nem megy ki sehova: megjelenési helye nincs, az útja a jóváhagyásnál véget ér.
+  VIDEO_SCRIPT
 }
 
 /// Egy tartalom-tétel: poszt, hirdetésszöveg vagy cikk, a keletkezésétől a
@@ -8401,13 +8812,49 @@ model ContentItem {
   stateEvents ContentStateEvent[]
   /// A cikk törzse (csak `ARTICLE` csatornán): lásd `ArticleBody`.
   article   ArticleBody?
+  /// Az oktatóanyag forrása (csak `TEACHING_SOURCE` csatornán): lásd `TeachingSource`.
+  teachingSource TeachingSource?
   /// A gyartoi allitasok, amikre a tetel epul (T5.3, 3. pont): lasd `ContentItemClaim`.
   claimLinks ContentItemClaim[]
+  /// A kiment tétel heti, kézzel felvitt eredménye (T5.5 S8): lásd `ContentResultWeek`.
+  resultWeeks ContentResultWeek[]
+
+  /// A TARTALOMNAPTÁR HELYE (T5.5 S5): a naptár-esemény kulcsa (a feed `key`-e: `livestock:<id>`, `event:<id>`,
+  /// `sale:...`, `purchase:<rendelés>:<nap>`), és a sablon-sor, ami ezt a helyet nyitotta. Mindkettő üres a kézzel
+  /// felvett tételnél. A kettő együtt egyedi: egy eseményhez sablon-soronként legfeljebb egy hely (újrafuttatás nem
+  /// duplikál, két egyszerre futó nyitás sem).
+  calendarEventKey String?
+  templateRuleId   String?
+  templateRule     ContentTemplateRule? @relation(fields: [templateRuleId], references: [id], onDelete: Restrict)
+
   createdAt DateTime         @default(now())
   updatedAt DateTime         @updatedAt
 
+  @@unique([calendarEventKey, templateRuleId])
   @@index([state, plannedFor])
   @@index([channel, state])
+}
+
+/// A SENT ITEM'S NUMBERS FOR ONE WEEK (T5.5 S8, spec 4.), entered by hand until the channels' own statistics are
+/// connected (a separate decision: a new outside access). One row per item and Budapest week (`weekStart` is the
+/// Monday). A number nobody entered is NULL, never 0: "not measured" and "nobody saw it" are different answers.
+/// `enteredById` is only a record: no relation.
+model ContentResultWeek {
+  id          String      @id @default(cuid())
+  contentId   String
+  content     ContentItem @relation(fields: [contentId], references: [id], onDelete: Cascade)
+  weekStart   DateTime    @db.Date
+  reach       Int?
+  reactions   Int?
+  opens       Int?
+  clicks      Int?
+  preorders   Int?
+  orders      Int?
+  enteredById String?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  @@unique([contentId, weekStart])
 }
 
 /// A TARTALOM ÁLLAPOTVÁLTÁSAINAK NAPLÓJA (T5.1, kártya db640e6a; korall specifikációja 7. pont): ki, mikor, melyik
@@ -8480,6 +8927,11 @@ model ArticleBody {
   /// erre szól, nem a hivatkozás-sorok létezésére: aki minden hivatkozást kivesz
   /// egy tudáscikkből, az hivatkozás nélküli mondatokat kap, nem kiutat.
   knowledgeSince      DateTime?
+  /// ELLENŐRIZETLEN KUTATÁSI VÁZLATBÓL (kártya 77f91576, R3; Balázs 2026-12-01 15:46 UTC): a B mód gyors vázlata,
+  /// amiből a cikk indult. Csak a létrehozás írja, semmilyen kódút nem veszi vissza; a cikk tudáscikkként születik
+  /// (`knowledgeSince`), tehát tiszta hivatkozás-jelentés nélkül nem hagyható jóvá, és a pilotban nem publikálható.
+  unverifiedResearchDraftId String?
+  unverifiedResearchDraft   KnowledgeResearchDraft? @relation(fields: [unverifiedResearchDraftId], references: [id], onDelete: Restrict)
   updatedById         String?
   revisions           ArticleRevision[] @relation("ArticleRevisions")
   products            ArticleProduct[]
@@ -8488,6 +8940,8 @@ model ArticleBody {
   citations           ArticleCitation[]
   createdAt           DateTime          @default(now())
   updatedAt           DateTime          @updatedAt
+
+  @@index([unverifiedResearchDraftId])
 }
 
 /// Egy jóváhagyott, megváltoztathatatlan pillanatkép a cikkről.
@@ -8559,6 +9013,144 @@ model ArticleImage {
 
   @@index([contentId])
   @@index([sha256])
+}
+
+/// Kinek szólhat egy oktatóanyag kimenete (T5.2, spec v2 1. pont). Idegen
+/// szerzőjű anyag alapértelmezésben belső; belső forrásból nyilvános csatornára
+/// szóló kimenet nem készül.
+enum TeachingAudience {
+  INTERNAL
+  PUBLIC
+}
+
+/// EGY OKTATÓANYAG FORRÁSA (T5.2, kártya e8eca513; spec:
+/// exchange/otletek-2026-11-03/t5-2-egy-forras-tobb-kimenet-spec-v2.md), 1:1
+/// egy `TEACHING_SOURCE` csatornájú `ContentItem`-mel, ahogy az `ArticleBody`.
+/// A jóváhagyás útja, a hozzászólások és a gyártói állítás-kapcsolat a tételé.
+///
+/// MIÉRT NEM AZ ARTICLE BŐVÍTÉSE (mérve 2026-11-15, a kártyán): a cikk egyetlen
+/// HTML-törzs, és csak jóváhagyáskor kap változatot; a forrásnak részek,
+/// alrészek, ellenőrzőlisták, dia-jegyzetek, egy számtábla és mentésenkénti
+/// verzió kell, amire a későbbi kimenetek hivatkoznak.
+///
+/// A `document` A RÉSZEKET ÉS A SZÁMTÁBLÁT tartja (`TeachingSourceDocument`
+/// alakban, a `@acropora/types` szigorú elemzőjén átment JSON-ként): a forrás
+/// egészben szerkesztődik, egészben verziózódik, és a hivatkozások ellenőrzése
+/// is az egészen fut. A szöveg a számot hivatkozásként tartja (`{szám: id,
+/// alak}`), soha nem beírva.
+model TeachingSource {
+  contentId       String                  @id
+  content         ContentItem             @relation(fields: [contentId], references: [id], onDelete: Cascade)
+  subtitle        String?
+  /// Szerző és forrás, pl. "Akil, Modern Reef blog, 2026. 10. 15.".
+  author          String
+  /// A fordító vagy szerkesztő.
+  editor          String?
+  audience        TeachingAudience        @default(INTERNAL)
+  /// Ami a nyilvános kört megengedi (a szerző vagy jogtulajdonos engedélye).
+  publicBasis     String?
+  /// A forrás-szintű kitétel, az egész anyagra érvényes.
+  disclaimer      String?
+  document        Json
+  /// A mostani verzió; minden tartalmi változás eggyel növeli.
+  version         Int                     @default(1)
+  /// sha256 a címen, a fejléc-mezőkön és a dokumentumon.
+  contentHash     String
+  /// A jóváhagyáskor rögzített verzió; visszaküldéskor vagy elvetéskor törlődik.
+  approvedVersion Int?
+  updatedById     String?
+  versions        TeachingSourceVersion[]
+  outputs         TeachingOutput[]
+  createdAt       DateTime                @default(now())
+  updatedAt       DateTime                @updatedAt
+}
+
+/// A FORRÁS EGY VERZIÓJA, VÁLTOZATLANUL: minden tartalmi mentés egy sort ír, a
+/// mostanit is. A kimenetek (2. szelet) egy konkrét verzióhoz tartoznak, és ebből
+/// mérhető, hogy elavultak-e. Append-only: a tárolóban nincs módosító vagy
+/// törlő út.
+model TeachingSourceVersion {
+  id          String           @id @default(cuid())
+  contentId   String
+  source      TeachingSource   @relation(fields: [contentId], references: [contentId], onDelete: Cascade)
+  version     Int
+  title       String
+  subtitle    String?
+  author      String
+  editor      String?
+  audience    TeachingAudience
+  publicBasis String?
+  disclaimer  String?
+  document    Json
+  contentHash String
+  createdById String?
+  createdAt   DateTime         @default(now())
+
+  @@unique([contentId, version])
+}
+
+/// Egy forrásból generált kimenet fajtája (T5.2, spec v2 2. pont).
+enum TeachingOutputKind {
+  PRINTABLE
+  SLIDES
+  NARRATION
+}
+
+/// EGY GENERÁLT KIMENET, A FORRÁS EGY JÓVÁHAGYOTT VERZIÓJÁBÓL (T5.2, 2b szelet).
+/// A `body` a generált szerkezet (`TeachingPrintable`, `TeachingSlideDeck` vagy
+/// `TeachingNarration`), a fájl (PDF, PPT) ebből rajzolódik. ELAVULT, ha a
+/// forrás azóta újabb verziójú; ezt a lista a forrás verziójából méri, nem
+/// tárolja. A "kiment" kimenetenként rögzül (spec v2 3. pont), és belső
+/// forrásból nyilvános csatornára nem rögzíthető.
+model TeachingOutput {
+  id            String             @id @default(cuid())
+  contentId     String
+  source        TeachingSource     @relation(fields: [contentId], references: [contentId], onDelete: Cascade)
+  kind          TeachingOutputKind
+  /// A forrás verziója, amiből készült (a jóváhagyott).
+  sourceVersion Int
+  body          Json
+  generatedById String?
+  generatedAt   DateTime           @default(now())
+  /// Hová ment és mikor; null, amíg nem ment ki.
+  sentTo        String?
+  sentPublic    Boolean?
+  sentById      String?
+  sentAt        DateTime?
+  /// A kézzel szerkesztett változatai (az "eltér a forrástól" jelzés): lásd `TeachingOutputEdit`.
+  edits         TeachingOutputEdit[]
+
+  @@index([contentId, kind, generatedAt])
+}
+
+/// EGY KIMENET KÉZZEL SZERKESZTETT VÁLTOZATA (T5.2, spec v2 3. és 6. pont):
+/// amikor valaki a generált fájlt közvetlenül szerkeszti (Luca a diasort), a
+/// kimenet "eltér a forrástól". A feltöltött fájl és a belőle olvasott
+/// dia-szöveg itt áll, az eltérés ebből és a kimenet szerkezetéből látszik.
+/// A szerkesztő dönt, hogy a változás visszamegy-e a forrásba (`toSource`); az
+/// átvezetés a forrásban történik, kézzel vagy a tartalom-ágenssel, és az
+/// újragenerált kimenet már nem tér el. Egy döntés egyszer születik.
+model TeachingOutputEdit {
+  id           String         @id @default(cuid())
+  outputId     String
+  output       TeachingOutput @relation(fields: [outputId], references: [id], onDelete: Cascade)
+  fileName     String
+  contentType  String
+  sizeBytes    Int
+  sha256       String         @db.VarChar(64)
+  content      Bytes
+  /// A fájlból olvasott diák szövege (`TeachingSlideText[]`); PDF-nél és narrációnál üres.
+  slides       Json
+  /// PDF-nél és narrációnál a fájlból olvasott szöveg; diasornál null.
+  text         String?
+  uploadedById String?
+  uploadedAt   DateTime       @default(now())
+  toSource     Boolean?
+  decisionNote String?
+  decidedById  String?
+  decidedAt    DateTime?
+
+  @@index([outputId, uploadedAt])
 }
 
 /// A beszélgetés a tételen belül, hogy a felvetésre ott lehessen válaszolni, ne
@@ -8891,6 +9483,81 @@ model LivestockArrival {
   @@index([productId])
 }
 
+/// What a hand-entered calendar event is (T5.5 S2): a shop event (open day, talk) or a holiday or opening-hours change.
+enum CalendarEventKind {
+  SHOP_EVENT
+  HOLIDAY
+}
+
+/// A HAND-ENTERED ENTRY OF THE CONTENT CALENDAR (T5.5 S2): what no other table knows, a shop event or a holiday.
+/// Days, not instants (the shop's day is Budapest's, the same as `LivestockArrival.expectedOn`). Every write and the
+/// delete leave an `AuditLog` row with what was there, so a deleted event is still accounted for.
+model CalendarEvent {
+  id                String            @id @default(cuid())
+  kind              CalendarEventKind
+  title             String
+  startsOn          DateTime          @db.Date
+  /// The LAST day the event covers (inclusive); the start day for a one-day event.
+  endsOn            DateTime          @db.Date
+  location          String?
+  /// The person in the team who answers for it; a user id, like `ContentItem.authorId` (no relation).
+  responsibleUserId String?
+  createdById       String?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  @@index([startsOn, endsOn])
+}
+
+/// The calendar entry a template row opens content for (T5.5 S4): the feed's event kinds, the content itself excluded.
+enum ContentTemplateEventKind {
+  LIVESTOCK_ARRIVAL
+  PURCHASE_ARRIVAL
+  SALE
+  SHOP_EVENT
+  HOLIDAY
+}
+
+/// Which day of the event the offset counts from: its first or its last.
+enum ContentTemplateAnchor {
+  START
+  END
+}
+
+/// THE DEPENDENCY TEMPLATE AS DATA (T5.5 S4, spec 2. and 7.): which content belongs to which calendar event, on which
+/// channel, how many days before or after its start or end. Balázs and Luca change the days without a code change; the
+/// migration seeds the spec's six rows. A row is switched off, not deleted: the slots of S5 will point to it.
+model ContentTemplateRule {
+  id          String                   @id @default(cuid())
+  eventKind   ContentTemplateEventKind
+  /// What content, in a word or two: "Előjegyzés-felhívás".
+  label       String
+  channel     ContentChannel
+  anchor      ContentTemplateAnchor
+  /// Days from the anchor: negative before, 0 the day itself, positive after.
+  offsetDays  Int
+  active      Boolean                  @default(true)
+  sortOrder   Int                      @default(0)
+  createdAt   DateTime                 @default(now())
+  updatedAt   DateTime                 @updatedAt
+
+  /// The content slots this row opened (S5): a row with slots is switched off, never deleted.
+  slots ContentItem[]
+
+  @@index([eventKind, active])
+}
+
+/// The content calendar's settings, one row (id fixed in code; T5.5 S6). `newsletterMinDays` is Balázs's value (spec 3.):
+/// NULL until he gives it, and while NULL the "newsletters too close" rule says nothing, instead of a number nobody
+/// agreed to. `updatedById` is only a record: no relation.
+model ContentCalendarSetting {
+  id                String   @id
+  newsletterMinDays Int?
+  updatedById       String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}
+
 /// Egy levélből jött PDF (proforma vagy számla), a bájtjaival együtt, hogy a
 /// szerkesztő és egy újraolvasás is elérje. Egy levél egy mellékletét egyszer
 /// tároljuk (`gmailMessageId` + `fileName`); egy újra csatolt számla (a De Jong
@@ -9005,6 +9672,19 @@ model IncomingSupplierDocument {
   /// auditnaplóban látszik).
   reviewedAt              DateTime?
   reviewedByUserId        String?
+  /// Az ismert szállító szabálya, ami ezt a dokumentumot magától elfogadta (`IncomingSupplierRule`); NULL: ember döntött,
+  /// vagy nincs döntés. A visszavonás ebből és a `reviewedAt`-ből tudja, mit állít vissza.
+  acceptedByRuleId        String?
+  /// A SZABÁLY, AMI ILLESZKEDETT, DE A PDF-ET MÉGIS EMBERRE HAGYTA (kártya e09190c8, acrobot 58517): az ok kódja
+  /// (`SupplierRuleRefusalCode`: új pénznem, kiugró összeg, eltérő vagy nem hitelesített feladó, ...) és a szabály. A begyűjtés és
+  /// az újraolvasás írja, a Javasolt számlák sora mutatja. NULL: egy szabály kulcsa sem illeszkedett, vagy a szabályok ki vannak kapcsolva.
+  ruleRefusal             String?
+  ruleRefusalRuleId       String?
+  /// A "NEM SZÁMLA" KUPAC OKA (Balázs 2026-12-02, task t-20261202-javasolt-szamlak-szures): `reviewState = NOT_INVOICE` mellett a besorolás
+  /// (`ORDER_CONFIRMATION`, `PROFORMA`, `LEGAL`, `OTHER_DOCUMENT`, `REMINDER`, `UNREADABLE`), hogy az ember egy pillantásból lássa, miért ott van. NULL máskor.
+  reviewReason            String?
+  /// A FŐDOKUMENTUM: a nyugta (`reviewState = RECEIPT`) vagy a másolat (`COPY`) a számlájának azonosítója, amelynek a melléklete. NULL máskor.
+  mainDocumentId          String?
   /// A beszerzési számla, amihez kézzel csatolták (kártya 5ec62e35, Luca: a
   /// beszkennelt számla). Közvetlen kapcsolat: ugyanarra a számlaszámra és
   /// adószámra ez nyer a szám szerinti párosítás előtt.
@@ -9018,9 +9698,39 @@ model IncomingSupplierDocument {
 
   @@unique([gmailMessageId, fileName])
   @@index([reviewState])
+  @@index([mainDocumentId])
+  @@index([acceptedByRuleId])
   @@index([expectedArrivalId])
   @@index([purchaseInvoiceId])
   @@index([sha256])
+}
+
+/// AZ ISMERT SZÁLLÍTÓ SZABÁLYA (PDF-javaslatok 2. útja; acrobot 57881, 57884, 2026-11-20). Egy szállítót egy ember fogad el
+/// egyszer a Javasolt számlák lapon, és a szállító következő PDF-jét a begyűjtés magától elfogadja (naplózva, visszavonhatóan).
+/// KULCS: `TAX` (a PDF-ből kiolvasott adószám/EU-adószám, normalizálva: `taxKey`) vagy `NAME` (a szállító jellemző szavai a PDF
+/// szövegében: `nameKey`); a NAME csak külső feladóval él. `senderDomain`: a feladó tartománya betűkre-számjegyekre szűrve; NULL,
+/// ha a szabály egy megbízott továbbítótól (a begyűjtött postafiókok tartománya) jött, ami csak TAX-nál lehet. Egy aktív kulcs
+/// egyszer áll (részleges egyedi index a migrációban: a Prisma nem tudja kifejezni).
+model IncomingSupplierRule {
+  id               String    @id @default(cuid())
+  /// TAX vagy NAME
+  kind             String
+  taxKey           String?
+  nameKey          String?
+  senderDomain     String?
+  /// A szállító neve a lapon: amit az ember beírt, vagy az adószám.
+  label            String
+  /// Pénznemenként a legnagyobb elfogadott bruttó, centben (`{"EUR": 12345}`): efölött a háromszorosa emberre marad.
+  grossCeilings    Json      @default("{}")
+  acceptedCount    Int       @default(0)
+  /// Az első, ember által elfogadott dokumentum.
+  sourceDocumentId String?
+  createdByUserId  String?
+  createdAt        DateTime  @default(now())
+  disabledAt       DateTime?
+  disabledByUserId String?
+
+  @@index([disabledAt])
 }
 
 enum IncomingSupplierDocumentStatus {
@@ -9680,6 +10390,23 @@ enum ServiceDraftStatus {
   REJECTED
 }
 
+/// HOGYAN KERULT A VAZLAT A LISTARA (kartya ec7b947b; terv: agents/murena/
+/// ticket-ai-terv-2026-11-16.md). A harom bejovo ag UGYANABBA a listaba kerul,
+/// csak az allapot mas (Balazs 2026-09-18 12:50): a kulonbseg ranezesre latszik
+/// es szurheto. RULE_DRAFT: a szabalyalapu (Capasuli) feldolgozo vazlata, a
+/// meglevo sorok ezt kapjak. AI_DRAFT: a bekapcsolt felhasznalo levelebol az AI
+/// toltotte ki. AI_UNAVAILABLE: bekapcsolt felhasznalo, de az AI nem valaszolt:
+/// a level vazlat nelkul, "AI nelkul" jelzessel latszik, nem vész el. WATCH_OFF:
+/// ismert felhasznalo, kikapcsolt figyeles. UNKNOWN_SENDER: nem felhasznalo (vagy
+/// a felado hitelesitese elbukott): nincs kitoltott helyszin, nincs AI.
+enum ServiceDraftIntakeState {
+  RULE_DRAFT
+  AI_DRAFT
+  AI_UNAVAILABLE
+  WATCH_OFF
+  UNKNOWN_SENDER
+}
+
 enum ServiceDraftFilterState {
   UNFILTERED
   PASSED
@@ -9698,9 +10425,33 @@ model ServiceDraftMail {
   originalText String
   createdAt    DateTime             @default(now())
   notifiedAt   DateTime?
+  /// A TICKET@ LEVEL ADATAI (kartya ec7b947b, S2b). A felado cime (a `From` fejlecbol, kisbetus; NULL: nincs vagy tobb cim),
+  /// a hitelesites eredmenye (`AuthenticationReason`: DMARC_PASS, NO_HEADER, ...), a kihagyas oka (`SkipReason`: gepi level,
+  /// vazlat nelkul rogzitve, hogy ujra ne olvassuk), es hany csatolmany maradt ki (tipus, meret vagy darabszam miatt).
+  fromAddress        String?
+  authVerdict        String?  @db.VarChar(40)
+  skipReason         String?  @db.VarChar(40)
+  droppedAttachments Int      @default(0)
   drafts       ServiceTicketDraft[]
 
   @@unique([source, mailbox, messageId])
+  /// A FELADONKENTI OROS KORLAT OLVASASA: egy ismeretlen felado levelei az utolso orara.
+  @@index([source, fromAddress, createdAt])
+}
+
+/// A TICKET@ LEVEL, AMI NEM DOLGOZHATO FEL (kartya ec7b947b, S2b; barracuda, #2646): egy levelhez, amit a beolvasas nem tudott felvenni, itt all, hanyszor
+/// bukott el (`attempts`), es az utolso hibakod. A beolvasas K-szori bukas utan a levelet `ServiceDraftMail` sorral (`skipReason` FAILED) lezarja, es ez a sor
+/// torlodik: egy mergezett level igy nem foglalja tovabb egy futas helyeit. A szamlalo az adatbazisban van, egy ujrainditas nem nullazza.
+model ServiceDraftMailFailure {
+  id        String   @id @default(cuid())
+  mailbox   String
+  messageId String
+  attempts  Int      @default(1)
+  lastCode  String   @db.VarChar(60)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([mailbox, messageId])
 }
 
 model ServiceTicketDraft {
@@ -9727,6 +10478,16 @@ model ServiceTicketDraft {
   /// nekünk szól vagy nem hiba; NEM törlődik, a "Kiszűrve" szakaszban áll.
   /// PROMOTED: kiszűrt volt, ember "Mégis piszkozat"-ra állította.
   filterState          ServiceDraftFilterState  @default(UNFILTERED)
+  /// Hogyan kerult a listara (lasd `ServiceDraftIntakeState`). Alapertek RULE_DRAFT:
+  /// a meglevo (Capasuli) sorok valtozatlanok.
+  intakeState          ServiceDraftIntakeState  @default(RULE_DRAFT)
+  /// A TICKET@ VAZLAT FELADOJA, ha ismert belso felhasznalo (kartya ec7b947b, S2b): a kikeresett felhasznalo, nem kovetkeztetes.
+  /// Sima szoveg, mint a tobbi dontes-azonosito ezen a tablan; NULL az ismeretlen feladonal es a Capasuli soroknal.
+  senderUserId         String?
+  /// AZ AI OSSZEFOGLALOJA (kartya ec7b947b, S3b): a modell a REDAKTALT level szovegebol irt rovid osszefoglalo, CSAK megjelenitesre; a jegy leirasa
+  /// az eredeti (olvasopeldany) szoveg marad. NULL: nem futott az AI. `aiExtractedBy`: a modell es a prompt verzioja (pl. "gpt-5.1 ticket-draft/v1").
+  aiSummary            String?                  @db.VarChar(1000)
+  aiExtractedBy        String?                  @db.VarChar(128)
   /// A Jev osztálya (`CAPASULI_ITEM_CLASSES`) és bizonyossága; NULL, ha nem futott.
   jevClass             String?                  @db.VarChar(40)
   jevConfidence        Float?
@@ -9739,6 +10500,7 @@ model ServiceTicketDraft {
   @@unique([source, mailbox, reportDate, fingerprint])
   @@index([status, reportDate])
   @@index([status, filterState])
+  @@index([status, intakeState])
   @@index([source, mailbox, repeatKey, reportDate])
 }
 
@@ -10104,6 +10866,89 @@ model WebshopInvoiceDownload {
   @@index([orderId, redeemedAt])
 }
 
+/// A WEBSHOP-RENDELÉS UTÁN FELFEDEZETT KÉSZLETHIÁNY ÉS A VEVŐVEL KÖTÖTT MEGÁLLAPODÁS (kártya ac167fc2). Balázs szabálya három
+/// választást ad a vevőnek: szétbontjuk a rendelést, cserélünk, vagy elhagyjuk a hiányzó tételt. A telefonbeszélgetés után eddig NEM
+/// maradt nyom. A rekord a rendelés Medusa-azonosítójára épül (mint a WebshopOrderNote), mert a webshop-rendelés NEM SalesOrder
+/// (ADR-015); a rendelést NEM szerkeszti: a tétel-művelet és a szétbontás marad a módosítás, a rekord azokra hivatkozik.
+enum WebshopShortageStatus {
+  /// A hiányt felvették, a vevő még nem döntött.
+  OPEN
+  /// A vevővel megállapodtak, a végrehajtás még hátra van.
+  AGREED
+  /// A megállapodást végrehajtották.
+  DONE
+  /// Visszavonták (a hiány megszűnt, vagy a vevő lemondta).
+  WITHDRAWN
+}
+
+enum WebshopShortageChoice {
+  /// A hiányzó rész külön, kapcsolt rendelésbe kerül.
+  SPLIT
+  /// A hiányzó részt másik változat helyettesíti.
+  REPLACE
+  /// A hiányzó részt elhagyjuk a rendelésből.
+  REMOVE
+}
+
+enum WebshopShortageChannel {
+  PHONE
+  EMAIL
+  OTHER
+}
+
+model WebshopOrderShortage {
+  id               String                  @id @default(cuid())
+  /// A Medusa-rendelés azonosítója (nem kapcsolt kulcs: a rendelés a webshopé).
+  orderId          String                  @db.VarChar(64)
+  status           WebshopShortageStatus   @default(OPEN)
+  choice           WebshopShortageChoice?
+  channel          WebshopShortageChannel?
+  /// Mikor egyeztek meg a vevővel (a kezelő adja meg, alapból a rögzítés ideje).
+  agreedAt         DateTime?
+  /// Mit mondtak: szabad szöveg, a rögzítő írja.
+  agreementNote    String?
+  /// A SPLIT végrehajtásakor az új, kapcsolt rendelés azonosítója.
+  splitOrderId     String?                 @db.VarChar(64)
+  /// A lezárás vagy a visszavonás indoka.
+  resolutionNote   String?
+  detectedAt       DateTime                @default(now())
+  detectedByUserId String?
+  resolvedAt       DateTime?
+  resolvedByUserId String?
+  updatedAt        DateTime                @updatedAt
+
+  lines WebshopOrderShortageLine[]
+
+  @@index([orderId, detectedAt])
+  @@index([status, detectedAt])
+}
+
+model WebshopOrderShortageLine {
+  id                   String  @id @default(cuid())
+  shortageId           String
+  /// A Medusa-rendelés tételének azonosítója.
+  itemId               String  @db.VarChar(64)
+  /// A rögzítéskori pillanatkép: a tétel később változhat vagy eltűnhet.
+  sku                  String?
+  title                String
+  /// Az eredetileg rendelt mennyiség (a szerver a rendelésből veszi, nem a kliens adja).
+  orderedQuantity      Int
+  /// A ténylegesen meglévő mennyiség, ha ismert.
+  availableQuantity    Int?
+  /// A vevő által jóváhagyott mennyiség, amit MOST kap ebben a rendelésben; a többi (rendelt - jóváhagyott) a választás szerint
+  /// külön rendelésbe, cserére vagy a törlésre kerül.
+  agreedQuantity       Int?
+  /// A SNAPSHOT: the variant is NOT checked against the shop when recorded, because the record executes nothing. If anything ever starts
+  /// an order change from this field, that check is mandatory there (barracuda on #2670).
+  replacementVariantId String? @db.VarChar(64)
+  replacementSku       String?
+
+  shortage WebshopOrderShortage @relation(fields: [shortageId], references: [id], onDelete: Cascade)
+
+  @@unique([shortageId, itemId])
+  @@index([itemId])
+}
+
 /// A WEBSHOP RENDELÉS BELSŐ MEGJEGYZÉSE (a Figma 494:386 Megjegyzések kártyája).
 /// Csak az OS-é: a webshopnak és a vevőnek nem kell tudnia róla. Rendelésenként
 /// egy szöveg; a webshop rendelés-azonosítója a kulcs.
@@ -10123,6 +10968,27 @@ model WebshopTransferReceipt {
   orderId           String                       @id @db.VarChar(64)
   /// A kifizetett díjbekérő (`Invoice`, `PROFORMA`).
   proformaId        String
+  source            WebshopTransferReceiptSource
+  /// A párosított jóváírás; kézi rögzítésnél `null`.
+  bankTransactionId String?                      @unique
+  /// A banki hivatkozás vagy a kézzel megadott hivatkozás.
+  reference         String
+  receivedOn        DateTime                     @db.Date
+  amount            Decimal                      @db.Decimal(19, 4)
+  currency          String                       @db.VarChar(3)
+  /// Kézi rögzítésnél ki; a párosításnál `null`.
+  recordedByUserId  String?
+  createdAt         DateTime                     @default(now())
+  /// Az előleg utáni hátralék beérkezése, ha ez a sor egy előleg-díjbekérőé volt (kártya d31a66a3, S3).
+  balance           WebshopBalanceReceipt?
+}
+
+/// AZ ELŐLEG UTÁNI HÁTRALÉK BEÉRKEZÉSE (kártya d31a66a3, S3). Rendelésenként egy, és csak egy már rögzített (előleg-)beérkezés
+/// után: a kulcs a rendelés, és a beérkezés-sorára mutat. Külön tábla, hogy a migráció bővítő legyen: a régi sor érintetlen.
+/// Az összeg a webshop szerinti maradék (a rendelés végösszege mínusz az előleg); a webshop más összeget nem fogad el.
+model WebshopBalanceReceipt {
+  orderId           String                       @id @db.VarChar(64)
+  receipt           WebshopTransferReceipt       @relation(fields: [orderId], references: [orderId])
   source            WebshopTransferReceiptSource
   /// A párosított jóváírás; kézi rögzítésnél `null`.
   bankTransactionId String?                      @unique
@@ -10267,6 +11133,50 @@ model MortalityRecord {
 /// boltonként más. A kezdő tíz nevet a migráció tölti fel; kezelőfelület még
 /// nincs. A kivezetett helyszín nem törlődik (bejegyzés mutathat rá), csak a
 /// választóból esik ki.
+/// A POS „BELSŐ FELHASZNÁLÁS” (Balázs, 2026-11-20 15:10 UTC, kártya ec51e614): a polcról saját célra levett termék. NEM eladás:
+/// nincs fizetés, nyugta, számla, és a bevétel-összesítőkbe (POS összesítő, kassza) nem kerül, ezért NEM `SalesOrder`, hanem saját
+/// rekord. A készlet ugyanazon az úton csökken, mint az eladásnál (`postInventoryMovement`, `INTERNAL_USE`, UNAS-kimenő sorral).
+/// Javítás vagy visszavétel nincs: egy tévesen rögzített tétel a leltárral áll helyre, mint minden más mozgás.
+model PosInternalUse {
+  id            String   @id @default(cuid())
+  /// ember olvasta azonosító (BFH-...)
+  number        String   @unique
+  /// miért vették ki (kötelező, a szolgáltatás őrzi, hogy ne legyen üres)
+  note          String   @db.VarChar(500)
+  warehouseId   String
+  performedById String
+  occurredAt    DateTime
+  /// a tételek beszerzési értéke (nettó HUF); null, ha valamelyik tételnek nincs beszerzési ára
+  totalCost     Decimal? @db.Decimal(19, 4)
+  createdAt     DateTime @default(now())
+
+  warehouse   Warehouse            @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  performedBy User                 @relation("PosInternalUsePerformedBy", fields: [performedById], references: [id], onDelete: Restrict)
+  lines       PosInternalUseLine[]
+
+  @@index([occurredAt])
+  @@index([performedById])
+}
+
+model PosInternalUseLine {
+  id            String   @id @default(cuid())
+  internalUseId String
+  variantId     String
+  sku           String
+  productName   String   @db.VarChar(300)
+  quantity      Decimal  @db.Decimal(19, 6)
+  unit          String
+  /// beszerzési nettó egységár HUF-ban, a rögzítés pillanatában (az árajánlat `snapshotCost` szabálya; csomagterméknél az
+  /// összetevőkből); null, ha nincs
+  unitCost      Decimal? @db.Decimal(19, 4)
+
+  internalUse PosInternalUse @relation(fields: [internalUseId], references: [id], onDelete: Cascade)
+  variant     ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
+
+  @@index([internalUseId])
+  @@index([variantId])
+}
+
 model MortalityLocation {
   id         String    @id @default(cuid())
   name       String    @unique @db.VarChar(100)
@@ -10503,6 +11413,13 @@ model QuoteItem {
   unitNetPrice   Decimal         @db.Decimal(19, 4)
   vatRatePercent Decimal         @db.Decimal(5, 2)
   isOptional     Boolean
+  /// KIVÁLTOTT TÉTEL (Luca 2026-11-26): az opcionális tétel, amelyik ennek a (nem opcionális) tételnek a HELYÉRE lép, ha az ügyfél kiválasztja.
+  /// Null: kiegészítés (hozzáadódik). Csak opcionális tételen áll (CHECK), ugyanazon verzión belül (összetett FK). Egy tételt TÖBB opcionális is
+  /// kiválthat (Luca 2026-11-27: alternatívák); ezek kizárják egymást: az elfogadásnál közülük legfeljebb egy lehet kiválasztva (az alkalmazás őrzi).
+  /// Hogy a kiváltott nem opcionális, azt is az alkalmazás őrzi.
+  replacesItemId String?
+  replacesItem   QuoteItem?      @relation("QuoteItemReplaces", fields: [replacesItemId, versionId], references: [id, versionId], onDelete: Restrict)
+  replacedBy     QuoteItem[]     @relation("QuoteItemReplaces")
   version        QuoteVersion    @relation(fields: [versionId], references: [id], onDelete: Restrict)
   /// Composite FK prevents an item from referring to a block in another version.
   block          QuoteBlock      @relation(fields: [blockId, versionId], references: [id, versionId], onDelete: Restrict)
@@ -10513,6 +11430,7 @@ model QuoteItem {
 
   @@unique([blockId, position])
   @@unique([id, versionId])
+  @@index([replacesItemId, versionId])
   @@index([versionId])
 }
 
@@ -11908,11 +12826,31 @@ model KnowledgeDiscoveryRun {
   /// alatt a folyamat leállt: a következő indítás FAILED-re teszi (barracuda,
   /// #1834). Egyszerre egy RUNNING sor lehet: részleges egyedi index a migrációban.
   heartbeatAt     DateTime?
+  /// A kutatási kérdés, amelyből a futás indult (kártya 77f91576, R1); NULL: a kérdés-modell előtti, kézzel indított futás.
+  questionId      String?
+  question        KnowledgeResearchQuestion?  @relation(fields: [questionId], references: [id], onDelete: Restrict)
 
   sources KnowledgeSource[]
 
   @@index([requestedById])
   @@index([status])
+  @@index([questionId])
+}
+
+/// EGY KUTATÁSI KÉRDÉS (kártya 77f91576, R1; Research Engine stage pilot, Balázs 2026-10-23): amit a szerkesztő kérdez, és a
+/// keresőkifejezések, amelyekkel a felderítés indul. A kérdés nem állítás és nem forrás: a felderítés futásai mutatnak rá.
+model KnowledgeResearchQuestion {
+  id            String                  @id @default(cuid())
+  question      String                  @db.VarChar(500)
+  /// A felderítés keresőkifejezései (angolul), ahogy a szerkesztő megadta vagy jóváhagyta.
+  searchTerms   String[]
+  createdById   String
+  createdBy     User                    @relation("KnowledgeResearchQuestionCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt     DateTime                @default(now())
+  discoveryRuns KnowledgeDiscoveryRun[]
+
+  @@index([createdById])
+  @@index([createdAt])
 }
 
 enum KnowledgeExtractionRunStatus {
@@ -11966,6 +12904,8 @@ model KnowledgeResearchDraft {
   /// A futó folyamat percenként frissíti; a régi szívverésű RUNNING sor FAILED lesz a következő indításnál.
   heartbeatAt     DateTime?
   finishedAt      DateTime?
+  /// A belőle indult ellenőrizetlen cikkvázlatok (R3).
+  articles        ArticleBody[]
 
   @@index([createdById])
   @@index([status])
@@ -12334,6 +13274,96 @@ model PartnerOrderSetting {
   updatedAt   DateTime @updatedAt
 }
 
+/// A LEJÁRÓ SZÁMLÁK HETI LEVELÉNEK BEÁLLÍTÁSAI (egy sor, az azonosítója a kódban rögzített; Balázs, 2026-11-20, acrobot 58227, 58230, 58274).
+/// `recipients`: a címzettek (több cím); üresen nem megy levél. `fromAddress`: a feladó; NULL = a környezeti alapértelmezés (info@).
+/// `weekday`: 1 = hétfő … 7 = vasárnap. `earliest` és `latest`: `ÓÓ:PP` budapesti fali idő; a levél a legkorábbi után indul, amikor aznap
+/// bejött az első új banki betöltés, és legkésőbb a `latest`-kor megy, a PDF tetején az utolsó banki adat idejével.
+/// `lastSentDay` (budapesti nap), `lastSentAt` és `lastSentRecipients`: az utolsó küldés nyoma; a nap egy feltételes írással foglalódik,
+/// hogy két folyamat se küldje kétszer (`claimDay`). `updatedById` csak a napló: a felhasználó törlése ne érintse a beállítást.
+model DueInvoicesMailSetting {
+  id                 String    @id
+  enabled            Boolean   @default(true)
+  recipients         String[]  @default([])
+  fromAddress        String?
+  weekday            Int       @default(1)
+  earliest           String    @default("07:00")
+  latest             String    @default("12:00")
+  lastSentDay        String?
+  lastSentAt         DateTime?
+  lastSentRecipients Int?
+  updatedById        String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+}
+
+/// A TÖRZSKÁRTYA SZÖVEGEINEK FELÜLÍRÁSA (kártya e295215d; acrobot 65168): a kártya levelének és a telefonos kártyának (Apple Wallet,
+/// Google Wallet) a vevőnek látszó szövegei a Webshop beállítások Vevői szövegek lapján szerkeszthetők. Egy sor egy felülírás:
+/// `key` a szöveg azonosítója (`packages/types` `LOYALTY_CARD_TEXT_CATALOG`), `hu` a szöveg. Ahol nincs sor, a kódban álló mai szöveg
+/// érvényes, betűre. Csak magyar. `updatedById` csak a napló: a felhasználó törlése ne érintse a szöveget.
+model LoyaltyCardText {
+  key         String   @id
+  hu          String
+  updatedById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+/// A TÖRZSKÁRTYA KÉPEI A WALLET-BEN (kártya 55864e4c; acrobot 65186): egy sor egy hely (`slot`: `apple-strip` az Apple pass sávképe,
+/// `google-hero` a Google kártya főképe, lásd `packages/types` `LOYALTY_CARD_IMAGE_SLOTS`). Sor nincs = nincs kép: a kártya a mai
+/// kinézettel megy ki. `content` a hely méretére vágott PNG, metaadat nélkül; `sha256` a tartalom lenyomata (gyorsítótár-törő a
+/// nyilvános képcímben). `updatedById` csak a napló: a felhasználó törlése ne érintse a képet.
+model LoyaltyCardImage {
+  slot        String   @id
+  contentType String
+  width       Int
+  height      Int
+  sha256      String   @db.VarChar(64)
+  content     Bytes
+  updatedById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+/// A WALLET-FRISSÍTÉSEK EREDMÉNYE (kártya ec749b25, task t-20261203-wallet-egeszseg): egy sor = egy Google osztály-frissítés vagy egy Apple push-kör
+/// kimenete, hogy a flotta a `GET /health/wallet` végponton valódi kártya nélkül is lássa, él-e a lánc. A naplóban ez eddig csak szövegként állt, és
+/// egy újraindítás (egy telepítés) a memóriát nullázza, ezért tárolt. Csak kimenet és darabszám, VEVŐADAT NEM: a `code` rövid, kódolt ok (egy
+/// állapotkód vagy a kimenet neve), soha a Google vagy az APNs szövege.
+///
+/// `kind`: `GOOGLE_CLASS` (a kimenet az `outcome`: updated, not_found, rejected, failed) vagy `APPLE_PUSH` (`outcome`: ok, partial, failed;
+/// a darabszámok a körből). A futás rövid életű adat: a végpont az utolsót és a 24 órát olvassa.
+model WalletRun {
+  id        String   @id @default(cuid())
+  kind      String
+  at        DateTime @default(now())
+  outcome   String
+  /// A Google kimenet HTTP-állapota vagy a hiba rövid kódja; a push körnél a hibák kódjai vesszővel (legfeljebb 200 karakter).
+  code      String?
+  devices   Int?
+  sent      Int?
+  removed   Int?
+  failed    Int?
+
+  @@index([kind, at])
+}
+
+/// Az Apple Wallet pass-ok eszköz-regisztrációi (kártya ec749b25, a frissítés Apple fele): amikor egy iPhone hozzáad egy pass-t, a Wallet
+/// regisztrálja magát nálunk (`deviceLibraryIdentifier` és `pushToken`), hogy értesíthessük a változásról. Egy sor = egy eszköz egy vevő
+/// kártyáján. A pass sorszáma a vevőszám, ezért nem tároljuk külön: a vevő sorából jön. A `pushToken` az eszköz értesítési címe, ezért a
+/// stage másolatba SOHA nem kerül át (a sor törlődik), hogy a stage ne tudjon éles eszközt értesíteni.
+model AppleWalletRegistration {
+  id                      String   @id @default(cuid())
+  customerId              String
+  deviceLibraryIdentifier String
+  pushToken               String
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@unique([deviceLibraryIdentifier, customerId])
+  @@index([customerId])
+}
+
 model PartnerOrderDocument {
   id           String                   @id @default(cuid())
   orderId      String
@@ -12510,6 +13540,24 @@ model AttendanceDay {
   @@unique([userId, date])
 }
 
+/// A DAY'S NOTE (t-20261201-jelenleti-sajat-nap; Balázs 2026-12-01 06:00 UTC: the employee writes a note to a day, e.g.
+/// "Biodom ügyelet", and the monthly sheet shows it). Its own row, not a column of `AttendanceDay`: a note goes on any day,
+/// one that follows the schedule too, where no day entry exists. At most one per employee and date; every change goes to
+/// the audit log with the old and the new text.
+model AttendanceDayNote {
+  id          String   @id @default(cuid())
+  userId      String
+  date        DateTime @db.Date
+  note        String
+  updatedById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, date])
+}
+
 // =====================================================================================================================
 // ÜZEMELTETÉSI NAPLÓ (task os-uzemeltetesi-naplo, kártya bcaa0651; Balázs 2026-11-13 07:52 UTC "igen"; brief:
 // exchange/uzemeltetesi-naplo/brief-2026-11-13.md). A RENDSZERES ÜZEMELTETÉSI FELADATOK (napi, heti, alkalmi: például egy
@@ -12555,26 +13603,47 @@ model OperationsTaskTemplate {
   name            String                  @db.VarChar(120)
   description     String?                 @db.VarChar(1000)
   frequency       OperationsTaskFrequency
-  /// A SABLON PONTOSAN EGY CÉLRA SZÓL: egy eszközre VAGY egy eszköz-kategóriára (a kategóriára szóló sablon minden ilyen
-  /// kategóriájú eszköznél megnyílik). A migráció CHECK-je tartja: a kettő közül PONTOSAN egy van kitöltve.
-  assetId         String?
+  /// A SABLON PONTOSAN EGY CÉLTÍPUSRA SZÓL: egy eszköz-kategóriára (a kategóriára szóló sablon minden ilyen kategóriájú eszköznél
+  /// megnyílik) VAGY kézzel választott eszközlistára (`assets`, legalább egy eszköz; egy eszköz egy elemű lista). A két cél
+  /// kizárja egymást: kategória XOR nem üres lista. Táblák közti CHECK nincs, ezt a szolgáltatás tartja ugyanabban a tranzakcióban,
+  /// amelyben a sablon szerkesztése a sor zárját veszi (`replaceTemplate`), integrációs teszttel (task t-20261117-sablon-eszkozlista).
   assetCategoryId String?
   /// A kivezetett sablon nem törlődik (a bejegyzések hivatkozni fognak rá): a kínálatból esik ki, a régi bejegyzések mellett
   /// olvasható marad.
   isActive        Boolean                 @default(true)
+  /// EGYSÉGES RÖGZÍTÉS (kártya d2222173, Balázs 2026-11-18): bekapcsolva a CSOPORTOS rögzítésnél (mobil) a sablon szám, igen/nem és szöveg
+  /// mezőit EGYSZER kell beírni, és minden eszköz bejegyzésére rákerülnek (három homokszűrő ugyanannyi ideig van visszamosva); a fénykép mezők és a
+  /// rendellenesség eszközönként maradnak. Kikapcsolva a mai viselkedés: a vízóra mezők közösek, minden más eszközönként áll. A szerver a
+  /// bejegyzés rögzítésekor nem olvassa: a bejegyzések önállóak és teljesek maradnak, a kapcsolót a mobil űrlap olvassa.
+  uniformRecording Boolean                @default(false)
   createdById     String?
   updatedById     String?
   createdAt       DateTime                @default(now())
   updatedAt       DateTime                @updatedAt
 
-  asset         Asset?                @relation(fields: [assetId], references: [id], onDelete: Restrict)
   assetCategory AssetCategory?        @relation(fields: [assetCategoryId], references: [id], onDelete: Restrict)
+  assets        OperationsTaskTemplateAsset[]
   fields        OperationsTaskField[]
   entries       OperationsLogEntry[]
 
   @@index([isActive, frequency])
-  @@index([assetId])
   @@index([assetCategoryId])
+}
+
+/// A KÉZZEL VÁLASZTOTT ESZKÖZLISTA EGY ELEME (task t-20261117-sablon-eszkozlista, kártya 42bc1c67; Balázs, 2026-11-17): a sablon erre az
+/// eszközre szól. A sablon törlésekor a sorok mennek vele; az eszköz törlését a sor MEGTAGADJA (`Restrict`, ugyanaz, mint a régi egy-eszközös
+/// célnál: egy hangos elutasítás jobb, mint egy csendben összezsugorodó lista).
+model OperationsTaskTemplateAsset {
+  id         String   @id @default(cuid())
+  templateId String
+  assetId    String
+  createdAt  DateTime @default(now())
+
+  template OperationsTaskTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  asset    Asset                  @relation(fields: [assetId], references: [id], onDelete: Restrict)
+
+  @@unique([templateId, assetId])
+  @@index([assetId])
 }
 
 model OperationsTaskField {
@@ -12620,6 +13689,10 @@ model OperationsLogEntry {
   /// A kliens által adott művelet-azonosító, a rögzítés idempotencia-kulcsa (offline a telefon sorba teszi, az újraküldés nem
   /// hozhat létre második bejegyzést). A szabály ugyanaz, mint az akvárium-méréseknél.
   clientOperationId String?  @unique
+  /// A CSOPORTOS RÖGZÍTÉS azonosítója (kártya 1a35e8f3): ugyanazt a mérést (közös vízóra) egy űrlapról rögzített, azonos sablonú eszközök
+  /// bejegyzései ugyanazt hordozzák. A telefon adja (egy csoport minden bejegyzésén azonos), a bejegyzések ettől függetlenek és teljesek
+  /// maradnak; a havi kimutatás a csoport vízóra-különbségét egyszer számolja. `null`: önálló bejegyzés.
+  groupId           String?  @db.VarChar(64)
   templateId        String
   assetId           String
   /// A sablon neve és gyakorisága a rögzítés pillanatában.
@@ -12658,6 +13731,7 @@ model OperationsLogEntry {
   @@index([startedAt])
   @@index([recordedById])
   @@index([departmentId, startedAt])
+  @@index([groupId])
 }
 
 /// A bejegyzés résztvevői: a rögzítő és a megadott kollégák (egy vagy több ember). A partner-nézet (S5) a neveket „Acropora”-ként mutatja.
@@ -12737,4 +13811,265 @@ model AttendanceSignedSheet {
   user User @relation(fields: [userId], references: [id], onDelete: Restrict)
 
   @@index([userId, month, printedAt])
+}
+
+/// A VEGLEG MEGSZUNT TERMEK KEZI JELOLOJE (V4.2, kartya 9d0523fa; acrobot 2026-11-14: kezi jelolo, ember dont).
+///
+/// A SOR LETE A JEL: nincs "false" allapot, a jel visszavonasa a sor torlese. Az atmenetileg nem kaphato termeket
+/// ez NEM erinti (azt a vetites a UNAS-allapotbol szamolja, `DISCONTINUED_KEY`).
+///
+/// KULON TABLA, NEM OSZLOP A `Product`-on: a UNAS-szinkron a `Product` sort irja, es egy ide tett oszlop minden
+/// irasi utjat atengedne. Ide a szinkronnak nincs irasi utja, csak az emberi vegpont ir.
+///
+/// A HELYETTESITO EMBERI DONTES: egy termek, legfeljebb egy helyettesito, kezzel valasztva. A UNAS-ban kezzel adott
+/// "hasonlo" kapcsolat NEM jovahagyas (acrobot 2026-11-14). Ha a helyettesito torlodik, a mezo `null`, es a 301 a
+/// kategoriara megy.
+model ProductDiscontinuation {
+  id                   String   @id @default(cuid())
+  productId            String   @unique
+  replacementProductId String?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  product            Product  @relation("ProductDiscontinued", fields: [productId], references: [id], onDelete: Cascade)
+  replacementProduct Product? @relation("ProductDiscontinuationReplacement", fields: [replacementProductId], references: [id], onDelete: SetNull)
+
+  @@index([replacementProductId])
+}
+
+/// Honnan tudjuk egy kitöltött szállítói bankszámlaszámot.
+enum SupplierBankAccountSource {
+  /// a szállító számlájának tárolt PDF-jéből kiolvasva (`supplier-bank-account-text.ts`)
+  INVOICE_PDF
+  /// a szállító NAV-számlájához párosított korábbi banki terhelés partner-számlaszáma
+  PAIRED_DEBIT
+  /// a Pénzügy jogú felhasználó adta meg a Lejáró számlák listán (`enteredByUserId`, `enteredAt`)
+  MANUAL
+}
+
+/// A SZÁLLÍTÓ BANKSZÁMLASZÁMA, AMIT A SZÁMLA PDF-JÉBŐL VAGY KORÁBBI TERHELÉSÉBŐL TÖLTÖTTÜNK KI (acrobot 58553, kártya 4900497b; Lejáró számlák).
+/// A számla sora (`IncomingBillingDocument`) a Számlázz.hu feedből SZÁRMAZTATOTT, újraépíthető, és minden új feed-verzió felülírja: egy oda írt számlaszám elveszne.
+/// Ezért külön tábla, szállítónként EGY sor (`supplierKey`: `hu:<adószám-törzs>`, `eu:<közösségi adószám>` vagy `name:<név>`). Soha nem ír felül meglévő számlaszámot
+/// (sem a soron, sem a szállító-törzsben, sem itt): a kitöltő csak akkor ír, ha a szállítónak nincs számlaszáma és pontosan egy jelölt van. Visszavonás: a sor törlése.
+model SupplierBankAccountFill {
+  id                  String                    @id @default(cuid())
+  supplierKey         String                    @unique
+  /// a szállító neve, adószáma és közösségi adószáma ÚGY, ahogy a számlasoron állt: az olvasó ezekből számolja újra a kulcsot (az anonimizálás után is egyezik)
+  supplierName        String
+  supplierTaxNumber   String?
+  supplierEuTaxNumber String?
+  /// normalizált: a hazai 16 jegyű (a 24 jegyű, nullára végződő a 16 jegyű), vagy az IBAN szóköz nélkül
+  account             String
+  source              SupplierBankAccountSource
+  /// a bizonyíték azonosítói (PDF-dokumentum vagy banki terhelés), tartalom nélkül
+  evidenceIds         String[]
+  /// KÉZI MEGADÁSNÁL (`source` MANUAL): ki és mikor adta meg (vagy cserélte le utoljára); a csere az AuditLog-ban is nyomot hagy, a korábbi számlaszámmal
+  enteredByUserId     String?
+  enteredAt           DateTime?
+  createdAt           DateTime                  @default(now())
+}
+
+enum PosLoyaltyAccrualState {
+  /// A jóváírás még nem ment át (a webshop nem érhető el, vagy a vevő kötése még nincs meg); az ütemező újrapróbálja.
+  PENDING
+  /// A webshop főkönyvében ott a sor (`entryId`).
+  DONE
+  /// Nem jár, vagy nem írható jóvá; a `reason` megmondja miért, és az ütemező nem nyúl hozzá.
+  SKIPPED
+}
+
+/// A BOLTI ELADÁS HŰSÉGPONT-JÓVÁÍRÁSA (e295215d, 3. szelet; Balázs 2026-12-02: a bolti és a webshop pont KÖZÖS egyenleg). Egy sor
+/// minden vevővel rögzített POS eladáshoz. A főkönyv a webshopé (commerce, `loyalty_entry`); az OS itt csak azt tartja, hogy
+/// MIT kellett jóváírni, mennyit és hol tart, hogy egy kiesett webshop-kapcsolat után újra lehessen próbálni anélkül, hogy az
+/// eladás bármit elveszítene. A webshop egyedi `reference` kulcsa (`pos:<eladás azonosító>`) miatt az újraküldés ugyanazt a
+/// sort adja, tehát az újrapróbálás idempotens.
+model PosLoyaltyAccrual {
+  id               String                 @id @default(cuid())
+  salesOrderId     String                 @unique
+  /// Az OS vevő (Customer.id), akinek az eladást írták.
+  customerId       String
+  /// Az alap: az eladás fizetendő bruttója a jóváírás pillanatában (HUF).
+  basisGross       Decimal                @db.Decimal(19, 4)
+  /// A webshop pontgyűjtési százaléka, ahogy a jóváíráskor volt (egész százalék).
+  percent          Int
+  /// A jóváírandó egész pont (lefelé kerekítve, a webshop szabálya).
+  points           Int
+  state            PosLoyaltyAccrualState
+  /// SKIPPED esetén az ok (ACCRUAL_OFF, BELOW_ONE_POINT, NO_EMAIL, LINK_CONFLICT, NO_MEDUSA_CUSTOMER, GAVE_UP).
+  reason           String?
+  attempts         Int                    @default(0)
+  /// A webshop vevője, akinek a főkönyvébe ment.
+  medusaCustomerId String?
+  /// A webshop főkönyvi sorának azonosítója, ha DONE.
+  entryId          String?
+  /// Az utolsó átmeneti hiba rövid szövege (nincs benne személyes adat).
+  lastError        String?
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
+  accruedAt        DateTime?
+
+  salesOrder SalesOrder @relation(fields: [salesOrderId], references: [id], onDelete: Restrict)
+
+  @@index([state, updatedAt])
+}
+
+enum PosLoyaltyUnasState {
+  /// A jóváírás még nem ment át (a UNAS nem érhető el); az ütemező újrapróbálja, az `balanceBefore`/`balanceAfter` szerint.
+  PENDING
+  /// A UNAS-egyenleg az `balanceAfter` értéken áll (újraolvasva).
+  DONE
+  /// Nem jár, vagy nem írható; a `reason` megmondja miért, és az ütemező nem nyúl hozzá.
+  SKIPPED
+  /// Az újraolvasott egyenleg se nem az `balanceBefore`, se nem az `balanceAfter`: valami más is mozgatta. Nem próbálja újra
+  /// magától; ember dönt (a `balanceRead` a talált érték).
+  DIVERGED
+  /// Az írás kapcsolója ki van (`POS_LOYALTY_UNAS_WRITE`): a sor azt mutatja, mit írt volna (próbafuttatás), írás nem történt.
+  DRY_RUN
+}
+
+/// A BOLTI ELADÁS PONTJA A UNAS-EGYENLEGEN (c6607f50, Balázs 2026-12-02 21:59 UTC: közös egyenleg, nincs költöztetés). A UNAS
+/// `setCustomer` abszolút értéket ír, ezért eladásonként ez a sor tartja, mit olvastunk (`balanceBefore`) és mit írtunk
+/// (`balanceAfter`): az újrapróbálás ebből dönt, és nem dupláz. A sztornó a `PosLoyaltyReversal` soraiba kerül.
+model PosLoyaltyUnasAccrual {
+  id             String              @id @default(cuid())
+  salesOrderId   String              @unique
+  /// Az OS vevő (Customer.id).
+  customerId     String
+  /// A pontot érő bruttó (HUF): az eladás tételei, az akciós termékek nélkül (a UNAS mai szabálya).
+  basisGross     Decimal             @db.Decimal(19, 4)
+  /// A százalék, ahogy a jóváíráskor volt (`POS_LOYALTY_UNAS_PERCENT`).
+  percent        Int
+  /// A jóváírandó egész pont (1 pont = 1 Ft, lefelé kerekítve).
+  points         Int
+  state          PosLoyaltyUnasState
+  /// SKIPPED vagy DIVERGED esetén az ok (NO_EMAIL, NO_UNAS_ACCOUNT, UNAS_AMBIGUOUS, BALANCE_UNKNOWN, BELOW_ONE_POINT, ...).
+  reason         String?
+  attempts       Int                 @default(0)
+  /// A UNAS vevő azonosítója (a UNAS saját száma).
+  unasCustomerId String?
+  /// Az írás előtt olvasott egyenleg. Tizedes (legfeljebb 2): a UNAS törtpontot is tárol, és az abszolút írás nem veszítheti el (acrobot 65561).
+  balanceBefore  Decimal?            @db.Decimal(12, 2)
+  /// A kiírt (vagy próbafuttatásnál kiírandó) egyenleg.
+  balanceAfter   Decimal?            @db.Decimal(12, 2)
+  /// Az írás után újraolvasott egyenleg (DIVERGED esetén ezt találtuk).
+  balanceRead    Decimal?            @db.Decimal(12, 2)
+  /// Mire hivatkozva írt (a kapcsoló és a döntés), mint a `unas.sh` post_write naplója.
+  approval       String?
+  /// Az utolsó átmeneti hiba rövid kódja (nincs benne személyes adat).
+  lastError      String?
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  doneAt         DateTime?
+  /// NEM HASZNÁLT (soha nem írta semmi): a sztornó a `PosLoyaltyReversal` soraiba került, tételenként, részlegesen is (d21d0594).
+  reverseBefore  Int?
+  reverseAfter   Int?
+  reverseReason  String?
+  reversedAt     DateTime?
+
+  salesOrder SalesOrder @relation(fields: [salesOrderId], references: [id], onDelete: Restrict)
+
+  @@index([state, updatedAt])
+}
+
+enum PosLoyaltyReversalMode {
+  /// A jóváírás a webshop főkönyvébe ment (`PosLoyaltyAccrual`): a visszavonás egy negatív főkönyvi sor.
+  LOCAL
+  /// A jóváírás a UNAS-egyenlegre ment (`PosLoyaltyUnasAccrual`): a visszavonás ugyanaz az olvas-számol-ír-újraolvas lánc.
+  UNAS
+}
+
+enum PosLoyaltyReversalState {
+  /// Még nem ment át (a webshop vagy a UNAS nem érhető el); az ütemező újrapróbálja, a tárolt számok szerint.
+  PENDING
+  /// Levonva (vagy nulla pont: nem volt mit levonni, a tételek ettől visszavontak).
+  DONE
+  /// Nem vont le, és biztosan nem írt (pl. a vevő egyenlege kevesebb, mint a levonandó); a tételek újra visszavonhatók.
+  SKIPPED
+  /// Nem tudni, mi történt (az egyenleg mást mutat, vagy a próbák elfogytak): ember dönt, a tételek nem vonhatók vissza újra.
+  DIVERGED
+  /// Az írás kapcsolója ki van (`POS_LOYALTY_UNAS_WRITE`), vagy a jóváírás maga is csak próbafuttatás volt: a sor mutatja, mit írt volna.
+  DRY_RUN
+}
+
+/// A BOLTI ELADÁS PONTJÁNAK VISSZAVONÁSA (d21d0594, ac1ef733; acrobot 65293: az A változat). Egy sor egy visszavonás-kérés: az eladás
+/// néhány tétele (`lines`: tétel és darab), és az arányos pont. Egy eladáson több sor lehet (részleges sztornó), de a visszavont darab
+/// tételenként és a pont összesen sem több, mint az eladott, illetve a jóváírt. A pénz, a készlet és a bizonylat NEM változik: ez csak
+/// a pont. A `requestKey` a kassza kérésének kulcsa: az ismétlés ugyanazt a sort adja, tehát egy pont sem vonódik le kétszer.
+model PosLoyaltyReversal {
+  id               String                  @id @default(cuid())
+  requestKey       String                  @unique
+  salesOrderId     String
+  mode             PosLoyaltyReversalMode
+  /// Az OS vevő (Customer.id), akitől a pont visszajön.
+  customerId       String
+  /// A visszavont tételek: `[{ lineId, quantity }]` (a `SalesOrderLine` azonosítója és a darab, tizedes szövegként).
+  lines            Json
+  /// A levonandó egész pont (az arány lefelé kerekítve, az eladás korábbi visszavonásaival együtt számolva).
+  points           Int
+  state            PosLoyaltyReversalState
+  /// SKIPPED, DIVERGED vagy DRY_RUN esetén az ok (INSUFFICIENT_BALANCE, NO_EMAIL, UNAS_ACCOUNT_CHANGED, WRITE_OFF, ...).
+  reason           String?
+  attempts         Int                     @default(0)
+  /// LOCAL: a webshop vevője és a negatív főkönyvi sor.
+  medusaCustomerId String?
+  entryId          String?
+  /// UNAS: a vevő, az írás előtt olvasott és a kiírt egyenleg (LOCAL-nál a `balanceBefore` az ellenőrzött egyenleg), és amit újraolvastunk.
+  unasCustomerId   String?
+  /// Tizedes (legfeljebb 2): a UNAS törtpontot is tárol (acrobot 65561).
+  balanceBefore    Decimal?                @db.Decimal(12, 2)
+  balanceAfter     Decimal?                @db.Decimal(12, 2)
+  balanceRead      Decimal?                @db.Decimal(12, 2)
+  /// Mire hivatkozva írt a UNAS-ba (a kapcsoló döntése).
+  approval         String?
+  /// Az utolsó átmeneti hiba rövid kódja (nincs benne személyes adat).
+  lastError        String?
+  /// Aki a kasszán kérte (User.id).
+  createdById      String?
+  createdAt        DateTime                @default(now())
+  updatedAt        DateTime                @updatedAt
+  doneAt           DateTime?
+
+  salesOrder SalesOrder @relation(fields: [salesOrderId], references: [id], onDelete: Restrict)
+
+  @@index([salesOrderId])
+  @@index([state, updatedAt])
+}
+
+enum PosLoyaltyRedemptionState {
+  /// A pont már levonódott a webshop főkönyvében, az eladás még nem készült el.
+  DEBITED
+  /// Az eladás megvan (`salesOrderId`), a beváltás végleges.
+  COMPLETED
+  /// Az eladás nem készült el, a pont visszakerült a főkönyvbe.
+  UNDONE
+  /// A visszaírás még nem ment át (a webshop nem érhető el); az ütemező újrapróbálja.
+  UNDO_PENDING
+}
+
+/// A BOLTI BEVÁLTÁS (e295215d, 4. szelet): a vevő a kasszán pontot vált be az eladásra. A pont ELŐBB vonódik le a webshop főkönyvében
+/// (a `pos-redeem:<kulcs>` hivatkozással, tehát az ismétlés ugyanazt a sort adja), AZUTÁN készül az eladás; ha az eladás elbukik, a
+/// pont visszakerül (`pos-redeem:<kulcs>:undo`), és ha a visszaírás sem megy át, a sor UNDO_PENDING marad, amíg az ütemező el nem
+/// végzi. Egy DEBITED sor, ami egy ideje nem lett eladás, ugyanígy visszakerül. Éles kapcsoló: `POS_LOYALTY_REDEMPTION=on`.
+model PosLoyaltyRedemption {
+  id               String                    @id @default(cuid())
+  /// A pénztár egy fizetési kísérletének azonosítója (a kliens adja): egy kulcs, egy beváltás.
+  redeemKey        String                    @unique
+  customerId       String
+  medusaCustomerId String
+  points           Int
+  /// A forint érték és a ponttérték (Ft/pont), ahogy a beváltáskor volt.
+  valueHuf         Decimal                   @db.Decimal(19, 4)
+  pointValueHuf    Int
+  state            PosLoyaltyRedemptionState
+  salesOrderId     String?                   @unique
+  entryId          String?
+  undoEntryId      String?
+  attempts         Int                       @default(0)
+  lastError        String?
+  createdAt        DateTime                  @default(now())
+  updatedAt        DateTime                  @updatedAt
+
+  salesOrder SalesOrder? @relation(fields: [salesOrderId], references: [id], onDelete: Restrict)
+
+  @@index([state, updatedAt])
 }

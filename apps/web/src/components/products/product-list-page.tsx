@@ -68,6 +68,24 @@ function pageRange(pagination: ProductListResponse["pagination"]): string {
   return `${from.toLocaleString("hu-HU")}–${to.toLocaleString("hu-HU")} / ${total.toLocaleString("hu-HU")}`;
 }
 
+/** A negatív készlet (a tárolt szám 0 alatt van); a hiányzó ("—") és a nulla nem az. */
+export function isNegativeStock(value: string | null): boolean {
+  return value !== null && Number(value) < 0;
+}
+
+/**
+ * A TARTÁSI ADAT OSZLOP CSAK AKKOR ÁLL, HA AZ OLDALON VAN ILYEN SOR (Picasso 3.10, acrobot 62085): az oszlop csak az élő állatnak mond valamit, egy 1932 termékes
+ * listán a legtöbb oldalon minden sor "—", és 190 px-et visz a név oszlopától. Ahogy a Hierarchia az eszközlistán: ha az oldal egyetlen sorának sincs tartási
+ * adata, az oszlop eltűnik; üres oldalon a teljes oszlopkészlet marad. (A tartási szűrő bekapcsolva csak ilyen sort ad, tehát ott az oszlop áll.)
+ */
+const HUSBANDRY_COLUMN_WIDTH = 190;
+
+export function showHusbandryColumn(
+  items: readonly { husbandry?: unknown }[],
+): boolean {
+  return items.length === 0 || items.some((item) => Boolean(item.husbandry));
+}
+
 function formatStock(value: string | null): string {
   if (value === null) return "—";
   return Number(value).toLocaleString("hu-HU", { maximumFractionDigits: 2 });
@@ -396,7 +414,7 @@ export function ProductListPage() {
     ),
   };
 
-  const columns: PilotTableColumn<ProductListItem>[] = [
+  const allColumns: PilotTableColumn<ProductListItem>[] = [
     ...(canManage ? [selectColumn] : []),
     {
       id: "product",
@@ -425,23 +443,23 @@ export function ProductListPage() {
               >
                 {product.name}
               </span>
-              <span className={`mt-0.5 block text-xs ${origin.className}`}>
-                {origin.label}
+              {/*
+                AZ SKU ITT ÁLL, NEM KÜLÖN OSZLOPBAN (picasso képernyő-leltára, 2026-11-25, f0b70dbd): 1440-nél a
+                fix szélességű oszlopok 1060 px-et vittek el, és a név oszlopa egy karakterre szűkült. Az SKU a név
+                alatt, az eredet mellett ugyanúgy kereshető és olvasható, a név pedig megkapja a helyét.
+              */}
+              <span className="mt-0.5 flex min-w-0 gap-1.5 text-xs">
+                <span className="truncate text-pilot-grey-600">
+                  {product.primarySku ?? "—"}
+                </span>
+                <span className={`shrink-0 ${origin.className}`}>
+                  {origin.label}
+                </span>
               </span>
             </div>
           </div>
         );
       },
-    },
-    {
-      id: "sku",
-      header: "SKU",
-      width: "128px",
-      cell: (product) => (
-        <span className="block truncate text-[13px] text-pilot-grey-600">
-          {product.primarySku ?? "—"}
-        </span>
-      ),
     },
     {
       id: "gross",
@@ -473,11 +491,21 @@ export function ProductListPage() {
       header: "Készlet",
       width: "84px",
       align: "right",
-      cell: (product) => (
-        <span className="text-pilot-grey-900">
-          {formatStock(product.stockOnHand)}
-        </span>
-      ),
+      cell: (product) =>
+        isNegativeStock(product.stockOnHand) ? (
+          // NEGATÍV KÉSZLET JELZÉS NÉLKÜL ÁLLT (Picasso 3.10: -4, -1 egyforma szám a többi között): piros, félkövér, megjegyzéssel és a felolvasónak is
+          <span
+            title="Negatív készlet"
+            className="font-semibold text-pilot-red-700"
+          >
+            {formatStock(product.stockOnHand)}
+            <span className="sr-only"> (negatív készlet)</span>
+          </span>
+        ) : (
+          <span className="text-pilot-grey-900">
+            {formatStock(product.stockOnHand)}
+          </span>
+        ),
     },
     {
       // a82ed229: the shipping flags; "nincs vizsgálva" is not "nincs korlát"
@@ -523,6 +551,10 @@ export function ProductListPage() {
       ),
     },
   ];
+  const withHusbandry = showHusbandryColumn(data?.items ?? []);
+  const columns = withHusbandry
+    ? allColumns
+    : allColumns.filter((column) => column.id !== "husbandry");
 
   return (
     <PilotThemeRoot theme="light" className="space-y-6">
@@ -772,6 +804,8 @@ export function ProductListPage() {
           <PilotDataTable
             columns={columns}
             rows={data.items}
+            // below this the table scrolls instead of squeezing the name column (it has no fixed width)
+            minWidth={withHusbandry ? 1160 : 1160 - HUSBANDRY_COLUMN_WIDTH}
             rowKey={(product) => product.id}
             onRowActivate={openDetail}
           />

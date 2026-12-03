@@ -9,6 +9,7 @@ import {
   type WebshopOrderStatus,
   type WebshopOrderStep,
 } from "@acropora/types";
+import { Prisma } from "@acropora/database";
 
 import type {
   MedusaOrderAddressRow,
@@ -26,14 +27,17 @@ import {
 } from "./webshop-order-address.rules.js";
 import { cardPaymentOf } from "./webshop-order-card-payment.rules.js";
 import { lineEditRefusal } from "./webshop-order-lines.rules.js";
+import { orderCreditsOf } from "./webshop-order-credits.rules.js";
 import {
-  STORE_PICKUP_METHOD,
+  isStorePickupMethod,
+  storePickupOptionIdFrom,
   BANK_TRANSFER_PROVIDER_ID,
   isStale,
   orderPaymentProviderId,
   paymentMethodLabel,
   paymentStateOf,
   type WebshopOrderFacts,
+  primaryPaymentCollection,
 } from "./webshop-orders.rules.js";
 
 /**
@@ -140,6 +144,7 @@ type PickupPointData = {
 
 export function shippingOf(
   methods: MedusaOrderDetailRow["shipping_methods"],
+  pickupOptionId: string | null = storePickupOptionIdFrom(),
 ): WebshopOrderDetail["shipping"] {
   const method = methods[0];
   const data = (method?.data ?? {}) as {
@@ -152,7 +157,10 @@ export function shippingOf(
   const name = method?.name ?? null;
   return {
     method: name,
-    storePickup: name === STORE_PICKUP_METHOD,
+    storePickup: isStorePickupMethod(
+      { shippingOptionId: method?.shipping_option_id, name },
+      pickupOptionId,
+    ),
     carrier:
       foxpost || /foxpost/i.test(name ?? "")
         ? "FOXPOST"
@@ -177,7 +185,7 @@ export function paymentOf(
   collections: MedusaOrderDetailRow["payment_collections"],
   total: number,
 ): WebshopOrderDetail["payment"] {
-  const collection = collections[0];
+  const collection = primaryPaymentCollection(collections);
   if (!collection) return null;
   const payment = collection.payments?.[0];
   // a függő fizetésnek csak munkamenete van (lásd orderPaymentProviderId)
@@ -211,10 +219,10 @@ export function paymentOf(
   };
 }
 
-/** Előre utalásnál a Számla lépés: a számla a Számlázz.hu-tól jön. */
-export const TRANSFER_INVOICE_STEP = "A Számlázz.hu állítja ki a kifizetéskor";
-/** Előre utalásnál a csomag oka: nem kiállítás kell, hanem a kifizetés. */
-export const TRANSFER_PARCEL_WAIT = "A számla a díjbekérő kifizetése után jön";
+/** Előre utalásnál a Számla lépés: az OS állítja ki, az utalás beérkezése után (d31a66a3, S1). */
+export const TRANSFER_INVOICE_STEP = "Kiállítható az utalás beérkezése után";
+/** Előre utalásnál a csomag oka: a számla, és előtte az utalás beérkezése. */
+export const TRANSFER_PARCEL_WAIT = "A számla az utalás beérkezése után jön";
 
 const AFTER = (
   code: WebshopOrderStatus | null,
@@ -233,6 +241,7 @@ export function stepsOf(
   storePickup: boolean,
   facts: WebshopOrderFacts,
   cardPayment: boolean,
+  /** A prepaid order whose whole transfer is not in yet (d31a66a3, S1): the invoice waits for it. */
   bankTransfer: boolean,
 ): WebshopOrderStep[] {
   const confirmed = AFTER(
@@ -256,11 +265,11 @@ export function stepsOf(
     key: "invoice",
     label: "Számla",
     /*
-      ELŐRE UTALÁSNÁL A SZÁMLA NEM AZ OS DOLGA (bb3a6bd5): a Számlázz.hu
-      Autokassza állítja ki a kifizetett díjbekérőből, és az OS 409-cel
-      elutasítja a kiállítást. A lépés tehát nem hívhat kiállításra; azt
-      mondja meg, mire vár. Stage-próba, 2026-10-07: a #56-on ez a lépés még
-      „Számla kiállítása” volt.
+      ELŐRE UTALÁSNÁL A SZÁMLA AZ UTALÁS BEÉRKEZÉSE UTÁN JÖN (d31a66a3, S1): a
+      Számlázz.hu Autokassza ki van kapcsolva, az OS állítja ki, de csak a
+      rögzített beérkezésre. A lépés ezért azt mondja meg, mire vár, nem hív
+      kiállításra (stage-próba, 2026-10-07: a #56-on „Számla kiállítása” állt,
+      és a gomb 409-et kapott).
     */
     detail:
       facts.invoiceNumber ??
@@ -412,6 +421,132 @@ export function unfinishedSplitOf(
   return null;
 }
 
+/**
+ * A KÉZI KÁRTYA-VISSZATÉRÍTÉS JELZÉSE (kártya 527ba41e). A webshop a sikertelen lezáráskor, ha a rendelést nem tudja lemondani (feladott
+ * csomag: nyitott fulfillment), a pontot és az ajándékkártyát közvetlenül adja vissza, és a rendelés metaadatán nyomot hagy
+ * (`unsuccessful_close_credits_given_back`: `credit_lines`, `captured_unrefunded`, `at`). A kártyán rögzített összeget ilyenkor senki nem
+ * téríti vissza, és eddig csak egy naplósor szólt róla. Itt lesz belőle a rendelés-oldal jelzése: CSAK akkor, ha tényleg van vissza nem
+ * térített rögzített összeg (> 0); a nyom nélküli vagy nulla összegű rendelés `null`.
+ *
+ * A JELZÉS ELTŰNIK, AMIKOR A TEENDŐ MEGVAN (barracuda, OS #2833): a nyom a lezárás PILLANATÁNAK összegét őrzi, ezért az összeg a webshop
+ * fizetésének mostani állásából is számolódik: a rögzített mínusz a visszatérített (`outstanding`). A jelzett összeg a kettő KISEBBIKE, és
+ * 0-nál a jelzés megszűnik. Így egy a webshopon át (a Medusa adminból) indított visszatérítés kioltja; a Stripe irányítópultján indított
+ * visszatérítést a webshop nem látja, azt egy külön „Visszatérítve” jelölés oldaná meg (külön kártya). Ha a fizetés összegei nem
+ * olvashatók (`outstanding` hiányzik), a nyom összege marad.
+ */
+export function manualRefundOf(
+  metadata: Record<string, unknown> | null | undefined,
+  outstanding?: number | null,
+): {
+  amount: number;
+  creditLines: number;
+  at: string | null;
+  settled: { by: string; at: string; note: string | null } | null;
+} | null {
+  const mark = metadata?.unsuccessful_close_credits_given_back;
+  if (!mark || typeof mark !== "object") return null;
+  const {
+    captured_unrefunded,
+    credit_lines,
+    at,
+    settled_at,
+    settled_by,
+    settled_note,
+  } = mark as Record<string, unknown>;
+  const marked = Number(captured_unrefunded);
+  if (!Number.isFinite(marked) || marked <= 0) return null;
+  const lines = Number(credit_lines);
+  const base = {
+    creditLines: Number.isFinite(lines) && lines > 0 ? lines : 0,
+    at: typeof at === "string" ? at : null,
+  };
+  /*
+    RENDEZVE (kártya abf3f8f4): a nyomra valaki ráírta, hogy a visszatérítést elvégezte (a Stripe irányítópultján, amit a webshop nem lát).
+    A jelzés helyén ilyenkor ki és mikor áll, és a nyom megmarad: a lezárás története nem tűnik el. A jelzett összeg a nyomé (a
+    rendezéskor kimondott összeg), nem a webshop mostani maradéka.
+  */
+  if (typeof settled_at === "string" && settled_at) {
+    return {
+      amount: marked,
+      ...base,
+      settled: {
+        by: typeof settled_by === "string" ? settled_by : "",
+        at: settled_at,
+        note: typeof settled_note === "string" ? settled_note : null,
+      },
+    };
+  }
+  const amount =
+    typeof outstanding === "number" && Number.isFinite(outstanding)
+      ? Math.min(marked, outstanding)
+      : marked;
+  if (!(amount > 0)) return null;
+  return { amount, ...base, settled: null };
+}
+
+/** A webshop fizetéseinek vissza nem térített, rögzített összege; `null`: nem olvasható (nincs fizetési gyűjtemény). */
+/**
+ * ÁTÁLLÍTHATÓ-E ELŐRE UTALÁSRA (kártya d31a66a3). A webshop maga is elutasítja, amit nem lehet (kifizetett, úton levő vagy lezárt
+ * rendelés, vegyes kosár párja, ismeretlen mód); itt a gomb már előtte megmondja, miért nincs. A kiállított számla mellett nem
+ * állítunk át: a díjbekérő és a számla ugyanarra a rendelésre két különböző fizetést mondana.
+ */
+export function transferSwitchOf(input: {
+  bankTransfer: boolean;
+  status: WebshopOrderStatus | null;
+  paymentMethod: string | null;
+  paymentState: string | null;
+  invoice: unknown;
+  related: boolean;
+}): { allowed: boolean; reason: string | null } {
+  const reason = input.bankTransfer
+    ? "A rendelés már előre utalásos."
+    : input.status === "out_for_delivery" ||
+        input.status === "closed" ||
+        input.status === "closed_unsuccessfully"
+      ? "A rendelés már úton van vagy lezárult."
+      : input.related
+        ? "Vegyes kosár rendelése (élő állat és kiszállítandó tétel két rendelésben): most nem állítható át."
+        : input.invoice
+          ? "A rendelésen már van számla."
+          : input.paymentState === "CAPTURED" ||
+              input.paymentState === "PARTIALLY_CAPTURED" ||
+              input.paymentState === "PARTIALLY_REFUNDED" ||
+              input.paymentState === "REFUNDED"
+            ? "A rendelést már kifizették."
+            : !input.paymentMethod
+              ? "A rendelés fizetési módja nem ismert."
+              : null;
+  return { allowed: reason === null, reason };
+}
+
+export function outstandingCapturedOf(
+  collections: MedusaOrderDetailRow["payment_collections"] | undefined,
+): number | null {
+  if (!collections?.length) return null;
+  let captured = 0;
+  let refunded = 0;
+  for (const collection of collections) {
+    captured += Number(collection.captured_amount ?? 0);
+    refunded += Number(collection.refunded_amount ?? 0);
+  }
+  return captured - refunded;
+}
+
+/**
+ * THE BALANCE STILL EXPECTED AFTER AN ADVANCE (card d31a66a3, S3): the order's total minus the advance that came in, while the
+ * advance is in and the balance is not; otherwise `null`. Exactly this is what the shop takes as the balance (commerce #908: the
+ * uncaptured remainder on the same payment; any other amount is refused), and what the "Hátralék beérkezett" button records.
+ */
+export function balanceDueOf(
+  orderTotal: number | string,
+  receipt: { advance: boolean; amount: string } | null,
+  balance: unknown,
+): string | null {
+  if (!receipt?.advance || balance) return null;
+  const due = new Prisma.Decimal(orderTotal).minus(receipt.amount);
+  return due.greaterThan(0) ? due.toFixed(4) : null;
+}
+
 export function toDetail(input: {
   order: MedusaOrderDetailRow;
   status: MedusaOrderBusinessStatus | null;
@@ -424,9 +559,13 @@ export function toDetail(input: {
   /** A belső megjegyzés (csak OS). */
   internalNote?: WebshopOrderDetail["internalNote"];
   deliveryNote?: WebshopOrderDetail["deliveryNote"];
+  advanceInvoice?: WebshopOrderDetail["advanceInvoice"];
+  finalInvoice?: WebshopOrderDetail["finalInvoice"];
   /** A díjbekérő (bb3a6bd5); nincs: `null`. */
   proforma?: WebshopOrderDetail["proforma"];
   transferReceipt?: WebshopOrderDetail["transferReceipt"];
+  /** Az előleg utáni hátralék beérkezése (d31a66a3, S3). */
+  balanceReceipt?: WebshopOrderDetail["balanceReceipt"];
   externalInvoice?: WebshopOrderDetail["externalInvoice"];
   split?: WebshopOrderDetail["split"];
   /** A vevő jelzései a webshop áttekintéséből; `null`: nem olvasható. */
@@ -448,8 +587,9 @@ export function toDetail(input: {
   const delivery = addressOf(order.shipping_address);
   const related = relatedOf(order.metadata);
   const bankTransfer =
-    orderPaymentProviderId(order.payment_collections?.[0]) ===
-    BANK_TRANSFER_PROVIDER_ID;
+    orderPaymentProviderId(
+      primaryPaymentCollection(order.payment_collections),
+    ) === BANK_TRANSFER_PROVIDER_ID;
   return {
     id: order.id,
     displayId: order.display_id,
@@ -490,6 +630,7 @@ export function toDetail(input: {
       discount: Number(order.discount_total ?? 0),
       shipping: Number(order.shipping_total ?? 0),
       codFee: feeTotal,
+      credits: orderCreditsOf(order),
       total,
     },
     payment,
@@ -499,9 +640,21 @@ export function toDetail(input: {
     bankTransfer,
     proforma: input.proforma ?? null,
     transferReceipt: input.transferReceipt ?? null,
+    balanceReceipt: input.balanceReceipt ?? null,
+    balanceDue: balanceDueOf(
+      total,
+      input.transferReceipt ?? null,
+      input.balanceReceipt ?? null,
+    ),
+    advanceInvoice: input.advanceInvoice ?? null,
+    finalInvoice: input.finalInvoice ?? null,
     externalInvoice: input.externalInvoice ?? null,
     parcel: facts.parcel,
     cardPayment: cardPaymentOf(input.orderPayment ?? null, code, now),
+    manualRefund: manualRefundOf(
+      order.metadata,
+      outstandingCapturedOf(order.payment_collections),
+    ),
     osCustomer: input.osCustomer ?? null,
     internalNote: input.internalNote ?? null,
     notes: notesOf(order.metadata),
@@ -544,13 +697,23 @@ export function toDetail(input: {
       });
       return { allowed: reason === null, reason };
     })(),
+    transferSwitch: transferSwitchOf({
+      bankTransfer,
+      status: code,
+      paymentMethod: payment?.method ?? null,
+      paymentState: payment?.state ?? null,
+      invoice: facts.invoice,
+      related: !!related,
+    }),
     split: input.split ?? { from: null, into: [] },
     steps: stepsOf(
       code,
       shipping.storePickup,
       facts,
       payment?.method === "Stripe",
-      bankTransfer,
+      // a prepaid order waits for its transfer until the whole of it is in; then its invoice is issued as any other (S1)
+      bankTransfer &&
+        !(input.transferReceipt && !input.transferReceipt.advance),
     ),
     relatedOrder: related
       ? { ...related, displayId: input.relatedDisplayId }

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { BadRequestException } from "@nestjs/common";
 import { Prisma } from "@acropora/database";
 import type { CreatePosSaleInput, PosSaleStockWarning } from "@acropora/types";
 
@@ -9,6 +10,8 @@ import type {
   PosSaleRepository,
   PosSaleVariantInfo,
 } from "./pos-sale.repository.js";
+import type { PosLoyaltyRedemptionService } from "./pos-loyalty-redemption.service.js";
+import type { PosLoyaltyService } from "./pos-loyalty.service.js";
 import { PosSaleService } from "./pos-sale.service.js";
 
 /**
@@ -108,6 +111,9 @@ function fakeSaleResult(
 function buildService(options: {
   variants: Map<string, TestVariantInfo>;
   warehouseId?: string;
+  loyalty?: PosLoyaltyService;
+  redemption?: PosLoyaltyRedemptionService;
+  unas?: ConstructorParameters<typeof PosSaleService>[3];
   createSale?: (params: CreatePosSaleParams) => Promise<CreatePosSaleResult>;
 }) {
   let capturedCreateSaleParams: CreatePosSaleParams | undefined;
@@ -135,7 +141,12 @@ function buildService(options: {
       return fakeSaleResult(params, options.variants);
     },
   } as unknown as PosSaleRepository;
-  const service = new PosSaleService(repository);
+  const service = new PosSaleService(
+    repository,
+    options.loyalty,
+    options.redemption,
+    options.unas,
+  );
   return {
     service,
     getCapturedCreateSaleParams: () => capturedCreateSaleParams,
@@ -588,5 +599,472 @@ describe("PosSaleService.createSale", () => {
     );
 
     assert.equal(calls, 5);
+  });
+});
+
+describe("PosSaleService.createSale: the customer's loyalty points (e295215d, 3rd slice)", () => {
+  const withLoyalty = (
+    accrue: (sale: {
+      id: string;
+      orderNumber: string;
+      customerId: string;
+      totalGross: string;
+    }) => Promise<unknown>,
+  ) => {
+    const seen: unknown[] = [];
+    const loyalty = {
+      accrueForSale: async (sale: {
+        id: string;
+        orderNumber: string;
+        customerId: string;
+        totalGross: string;
+      }) => {
+        seen.push(sale);
+        return accrue(sale);
+      },
+    } as unknown as PosLoyaltyService;
+    return { loyalty, seen };
+  };
+
+  it("a sale with a customer asks for the points on the sale's gross, after the sale, and returns what came of it", async () => {
+    const { loyalty, seen } = withLoyalty(async () => ({
+      state: "ACCRUED",
+      points: 3,
+      reason: null,
+    }));
+    const { service } = buildService({
+      variants: new Map([["variant-1", variant()]]),
+      loyalty,
+    });
+    const result = await service.createSale(
+      baseInput({ customerId: "os-cus-1" }),
+      "user-1",
+    );
+    assert.deepEqual(result.loyalty, {
+      state: "ACCRUED",
+      points: 3,
+      reason: null,
+    });
+    assert.equal(seen.length, 1);
+    assert.deepEqual(seen[0], {
+      id: "sale-1",
+      orderNumber: (seen[0] as { orderNumber: string }).orderNumber,
+      customerId: "os-cus-1",
+      totalGross: "127",
+    });
+  });
+
+  it("a sale with no customer has no loyalty part and never asks", async () => {
+    const { loyalty, seen } = withLoyalty(async () => ({
+      state: "ACCRUED",
+      points: 3,
+      reason: null,
+    }));
+    const { service } = buildService({
+      variants: new Map([["variant-1", variant()]]),
+      loyalty,
+    });
+    const result = await service.createSale(baseInput(), "user-1");
+    assert.equal("loyalty" in result, false);
+    assert.equal(seen.length, 0);
+  });
+
+  it("a loyalty failure never fails the sale: the sale is made, without a loyalty part", async () => {
+    const { loyalty } = withLoyalty(async () => {
+      throw new Error("loyalty table gone");
+    });
+    const { service } = buildService({
+      variants: new Map([["variant-1", variant()]]),
+      loyalty,
+    });
+    const result = await service.createSale(
+      baseInput({ customerId: "os-cus-1" }),
+      "user-1",
+    );
+    assert.equal(result.detail.id, "sale-1");
+    assert.equal("loyalty" in result, false);
+  });
+
+  it("a hanging web shop does not hold the till: after the time limit the sale answers PENDING, and a late failure of the attempt is not unhandled", async () => {
+    let rejectLate: (reason: Error) => void = () => undefined;
+    const hanging = new Promise<never>((_resolve, reject) => {
+      rejectLate = reject;
+    });
+    const { loyalty, seen } = withLoyalty(() => hanging);
+    const { service } = buildService({
+      variants: new Map([["variant-1", variant()]]),
+      loyalty,
+    });
+    Object.assign(service, { loyaltyTimeoutMs: 20 });
+    const started = Date.now();
+    const result = await service.createSale(
+      baseInput({ customerId: "os-cus-1" }),
+      "user-1",
+    );
+    assert.ok(
+      Date.now() - started < 1500,
+      "the answer did not wait for the hanging call",
+    );
+    assert.deepEqual(result.loyalty, {
+      state: "PENDING",
+      points: 0,
+      reason: null,
+    });
+    assert.equal(result.detail.id, "sale-1");
+    assert.equal(seen.length, 1);
+    rejectLate(new Error("late failure")); // the lost attempt failing later must not crash the process
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+
+  it("a fast answer is the answer: the time limit does not turn it into PENDING", async () => {
+    const { loyalty } = withLoyalty(async () => ({
+      state: "ACCRUED",
+      points: 3,
+      reason: null,
+    }));
+    const { service } = buildService({
+      variants: new Map([["variant-1", variant()]]),
+      loyalty,
+    });
+    Object.assign(service, { loyaltyTimeoutMs: 5_000 });
+    const result = await service.createSale(
+      baseInput({ customerId: "os-cus-1" }),
+      "user-1",
+    );
+    assert.deepEqual(result.loyalty, {
+      state: "ACCRUED",
+      points: 3,
+      reason: null,
+    });
+  });
+
+  it("without the loyalty service (the older wiring) the sale works as before", async () => {
+    const { service } = buildService({
+      variants: new Map([["variant-1", variant()]]),
+    });
+    const result = await service.createSale(
+      baseInput({ customerId: "os-cus-1" }),
+      "user-1",
+    );
+    assert.equal("loyalty" in result, false);
+  });
+});
+
+describe("PosSaleService.createSale: the points spent at the till (e295215d, 4th slice)", () => {
+  const redeem = { points: 1000, key: "kulcs-0001-aaaa" };
+  const gross12700 = {
+    lines: [{ variantId: "variant-1", quantity: 1, unitGross: 12700 }],
+  };
+
+  function withRedemption(
+    options: { reserve?: () => Promise<unknown>; accrued?: unknown[] } = {},
+  ) {
+    const reserved: unknown[] = [];
+    const released: string[] = [];
+    const redemption = {
+      reserve: async (input: unknown) => {
+        reserved.push(input);
+        if (options.reserve) return options.reserve();
+        return { id: "red-1", points: 1000, valueHuf: 1000 };
+      },
+      release: async (id: string) => {
+        released.push(id);
+      },
+    } as unknown as PosLoyaltyRedemptionService;
+    const accrued = options.accrued ?? [];
+    const loyalty = {
+      accrueForSale: async (sale: unknown) => {
+        accrued.push(sale);
+        return { state: "ACCRUED", points: 0, reason: null };
+      },
+    } as unknown as PosLoyaltyService;
+    return { redemption, loyalty, reserved, released, accrued };
+  }
+
+  it("reserves on the sale's gross BEFORE the sale, passes the redemption to the write, and the points accrue only on what was paid", async () => {
+    const { redemption, loyalty, reserved, released, accrued } =
+      withRedemption();
+    const { service, getCapturedCreateSaleParams } = buildService({
+      variants: new Map([["variant-1", variant()]]),
+      loyalty,
+      redemption,
+    });
+    await service.createSale(
+      baseInput({
+        ...gross12700,
+        customerId: "os-cus-1",
+        loyaltyRedeem: redeem,
+      }),
+      "user-1",
+    );
+    assert.deepEqual(reserved, [
+      {
+        customerId: "os-cus-1",
+        key: "kulcs-0001-aaaa",
+        points: 1000,
+        payableGross: 12700,
+      },
+    ]);
+    assert.deepEqual(getCapturedCreateSaleParams()!.loyaltyRedeemed, {
+      redemptionId: "red-1",
+      points: 1000,
+      valueHuf: 1000,
+    });
+    assert.equal(
+      (accrued[0] as { totalGross: string }).totalGross,
+      "11700",
+      "a pontra fizetett rész nem gyűjt",
+    );
+    assert.deepEqual(released, [], "a sikeres eladásnál nincs visszaírás");
+  });
+
+  it("a sale without a redemption asks nothing and carries nothing", async () => {
+    const { redemption, loyalty, reserved } = withRedemption();
+    const { service, getCapturedCreateSaleParams } = buildService({
+      variants: new Map([["variant-1", variant()]]),
+      loyalty,
+      redemption,
+    });
+    await service.createSale(baseInput({ customerId: "os-cus-1" }), "user-1");
+    assert.equal(reserved.length, 0);
+    assert.equal("loyaltyRedeemed" in getCapturedCreateSaleParams()!, false);
+  });
+
+  it("a refused reservation stops the sale before any write", async () => {
+    const { redemption } = withRedemption({
+      reserve: async () => {
+        throw new BadRequestException("A vevő egyenlege kevesebb.");
+      },
+    });
+    const { service, getCapturedCreateSaleParams } = buildService({
+      variants: new Map([["variant-1", variant()]]),
+      redemption,
+    });
+    await assert.rejects(
+      () =>
+        service.createSale(
+          baseInput({ customerId: "os-cus-1", loyaltyRedeem: redeem }),
+          "user-1",
+        ),
+      /egyenlege/,
+    );
+    assert.equal(getCapturedCreateSaleParams(), undefined);
+  });
+
+  it("a failed write writes the points back, once, and gives the ORIGINAL error back", async () => {
+    const { redemption, released } = withRedemption();
+    const { service } = buildService({
+      variants: new Map([["variant-1", variant()]]),
+      redemption,
+      createSale: async () => {
+        throw new Error("a tranzakció visszagörgetve");
+      },
+    });
+    await assert.rejects(
+      () =>
+        service.createSale(
+          baseInput({
+            ...gross12700,
+            customerId: "os-cus-1",
+            loyaltyRedeem: redeem,
+          }),
+          "user-1",
+        ),
+      /visszagörgetve/,
+    );
+    assert.deepEqual(released, ["red-1"]);
+  });
+
+  it("a redemption without a customer, or without the redemption service, is a 400 and nothing is reserved", async () => {
+    const { redemption, reserved } = withRedemption();
+    const withService = buildService({
+      variants: new Map([["variant-1", variant()]]),
+      redemption,
+    });
+    await assert.rejects(
+      () =>
+        withService.service.createSale(
+          baseInput({ loyaltyRedeem: redeem }),
+          "user-1",
+        ),
+      /vevő kell/,
+    );
+    const without = buildService({
+      variants: new Map([["variant-1", variant()]]),
+    });
+    await assert.rejects(
+      () =>
+        without.service.createSale(
+          baseInput({ customerId: "os-cus-1", loyaltyRedeem: redeem }),
+          "user-1",
+        ),
+      /nem érhető el/,
+    );
+    assert.equal(reserved.length, 0);
+  });
+});
+
+describe("PosSaleService.createSale: the points on the UNAS balance (c6607f50)", () => {
+  function withUnas(answer: unknown, enabled = true) {
+    const seen: unknown[] = [];
+    const unas = {
+      config: {
+        enabled,
+        writeRequested: false,
+        write: false,
+        approval: null,
+        percent: 3,
+      },
+      accrueForSaleLines: async (sale: unknown) => {
+        seen.push(sale);
+        return answer;
+      },
+    } as unknown as NonNullable<
+      ConstructorParameters<typeof PosSaleService>[3]
+    >;
+    const medusa: unknown[] = [];
+    const loyalty = {
+      accrueForSale: async (sale: unknown) => {
+        medusa.push(sale);
+        return { state: "ACCRUED", points: 0, reason: null };
+      },
+    } as unknown as PosLoyaltyService;
+    return { unas, seen, loyalty, medusa };
+  }
+
+  it("goes to the UNAS with the sale's lines (variant and line gross), not to the webshop ledger", async () => {
+    const { unas, seen, loyalty, medusa } = withUnas({
+      state: "DRY_RUN",
+      points: 3,
+      reason: "WRITE_OFF",
+      balanceBefore: 10,
+      balanceAfter: 13,
+    });
+    const { service } = buildService({
+      variants: new Map([["variant-1", variant()]]),
+      loyalty,
+      unas,
+    });
+    const result = await service.createSale(
+      baseInput({ customerId: "os-cus-1" }),
+      "user-1",
+    );
+    assert.equal(medusa.length, 0);
+    assert.equal(seen.length, 1);
+    const sale = seen[0] as {
+      customerId: string;
+      lines: Array<{ variantId: string | null; lineGross: string }>;
+    };
+    assert.equal(sale.customerId, "os-cus-1");
+    assert.deepEqual(
+      sale.lines.map((line) => line.variantId),
+      ["variant-1"],
+    );
+    assert.deepEqual(result.loyalty, {
+      state: "DRY_RUN",
+      points: 3,
+      reason: "WRITE_OFF",
+    });
+  });
+
+  it("passes the receipt's discount on with the lines", async () => {
+    const { unas, seen } = withUnas({
+      state: "DONE",
+      points: 1,
+      reason: null,
+      balanceBefore: 0,
+      balanceAfter: 1,
+    });
+    const { service } = buildService({
+      variants: new Map([["variant-1", variant()]]),
+      unas,
+    });
+    await service.createSale(
+      baseInput({ customerId: "os-cus-1", discountPercent: 10 }),
+      "user-1",
+    );
+    assert.equal(
+      String(
+        (seen[0] as { orderDiscountPercent: unknown }).orderDiscountPercent,
+      ),
+      "10",
+    );
+  });
+
+  it("maps DONE to ACCRUED, keeps the reason of SKIPPED and DIVERGED, and drops it for PENDING", async () => {
+    for (const [answer, expected] of [
+      [
+        { state: "DONE", points: 3, reason: null },
+        { state: "ACCRUED", points: 3, reason: null },
+      ],
+      [
+        { state: "SKIPPED", points: 3, reason: "NO_UNAS_ACCOUNT" },
+        { state: "SKIPPED", points: 3, reason: "NO_UNAS_ACCOUNT" },
+      ],
+      [
+        { state: "DIVERGED", points: 3, reason: "READBACK_MISMATCH" },
+        { state: "DIVERGED", points: 3, reason: "READBACK_MISMATCH" },
+      ],
+      [
+        { state: "PENDING", points: 3, reason: null },
+        { state: "PENDING", points: 3, reason: null },
+      ],
+    ] as const) {
+      const { unas } = withUnas({
+        ...answer,
+        balanceBefore: null,
+        balanceAfter: null,
+      });
+      const { service } = buildService({
+        variants: new Map([["variant-1", variant()]]),
+        unas,
+      });
+      const result = await service.createSale(
+        baseInput({ customerId: "os-cus-1" }),
+        "user-1",
+      );
+      assert.deepEqual(result.loyalty, expected);
+    }
+  });
+
+  it("switched off, the webshop ledger path runs as before", async () => {
+    const { unas, seen, loyalty, medusa } = withUnas(undefined, false);
+    const { service } = buildService({
+      variants: new Map([["variant-1", variant()]]),
+      loyalty,
+      unas,
+    });
+    await service.createSale(baseInput({ customerId: "os-cus-1" }), "user-1");
+    assert.equal(seen.length, 0);
+    assert.equal(medusa.length, 1);
+  });
+
+  it("refuses a redemption at the till in UNAS mode, before any sale is written", async () => {
+    const { unas } = withUnas(undefined);
+    const redemption = {
+      reserve: async () => ({ id: "red-1", points: 1000, valueHuf: 1000 }),
+      release: async () => undefined,
+    } as unknown as PosLoyaltyRedemptionService;
+    let wrote = false;
+    const { service } = buildService({
+      variants: new Map([["variant-1", variant()]]),
+      redemption,
+      unas,
+      createSale: async () => {
+        wrote = true;
+        throw new Error("must not write");
+      },
+    });
+    await assert.rejects(
+      service.createSale(
+        baseInput({
+          customerId: "os-cus-1",
+          loyaltyRedeem: { points: 1000, key: "kulcs-0001-aaaa" },
+        }),
+        "user-1",
+      ),
+      /UNAS-egyenlegnél nem érhető el/,
+    );
+    assert.equal(wrote, false);
   });
 });

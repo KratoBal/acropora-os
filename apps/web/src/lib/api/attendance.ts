@@ -2,6 +2,7 @@ import type {
   AttendanceDayEntry,
   AttendanceDayInput,
   AttendanceDayListResponse,
+  AttendanceDayNote,
   AttendanceEmployeeListResponse,
   AttendanceSchedule,
   AttendanceScheduleDay,
@@ -135,6 +136,21 @@ export const attendanceApi = {
       { method: "DELETE" },
     );
   },
+  /** The day's note ("Biodom ügyelet"): the sheet and its PDF print it. */
+  saveDayNote(token: string, userId: string, date: string, note: string) {
+    return apiRequest<AttendanceDayNote>(
+      `${base}/${encodeURIComponent(userId)}/days/${encodeURIComponent(date)}/note`,
+      token,
+      { method: "PUT", body: JSON.stringify({ note }) },
+    );
+  },
+  deleteDayNote(token: string, userId: string, date: string) {
+    return apiRequest<void>(
+      `${base}/${encodeURIComponent(userId)}/days/${encodeURIComponent(date)}/note`,
+      token,
+      { method: "DELETE" },
+    );
+  },
   /** The signed-in employee's own month (S3). */
   mySheet(token: string, month: string, signal?: AbortSignal) {
     return apiRequest<AttendanceSheetResponse>(
@@ -143,15 +159,40 @@ export const attendanceApi = {
       { signal },
     );
   },
-  /** Marks leave or a day off on one of the employee's own future days (S3). */
-  markOwnDay(token: string, date: string, kind: "LEAVE" | "DAY_OFF") {
+  /** The employee's own stored entries of a range: a planned day's other times, which the sheet shows empty. */
+  myDays(token: string, from: string, to: string, signal?: AbortSignal) {
+    return apiRequest<AttendanceDayListResponse>(
+      `${mePath}/days?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+      token,
+      { signal },
+    );
+  },
+  /**
+   * Sets one of the employee's own days (t-20261201-jelenleti-sajat-nap): any kind, back to the past and ahead, until the
+   * month is printed for signature.
+   */
+  saveOwnDay(token: string, date: string, input: AttendanceDayInput) {
     return apiRequest<AttendanceDayEntry>(
       `${mePath}/days/${encodeURIComponent(date)}`,
       token,
-      { method: "PUT", body: JSON.stringify({ kind }) },
+      { method: "PUT", body: JSON.stringify(input) },
     );
   },
-  /** Removes the employee's own advance mark (S3). */
+  saveOwnNote(token: string, date: string, note: string) {
+    return apiRequest<AttendanceDayNote>(
+      `${mePath}/days/${encodeURIComponent(date)}/note`,
+      token,
+      { method: "PUT", body: JSON.stringify({ note }) },
+    );
+  },
+  clearOwnNote(token: string, date: string) {
+    return apiRequest<void>(
+      `${mePath}/days/${encodeURIComponent(date)}/note`,
+      token,
+      { method: "DELETE" },
+    );
+  },
+  /** Removes the employee's own entry: the day follows the schedule again. */
   clearOwnDay(token: string, date: string) {
     return apiRequest<void>(
       `${mePath}/days/${encodeURIComponent(date)}`,

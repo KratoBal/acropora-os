@@ -27,7 +27,8 @@ type QuoteRow = {
   customerId: string | null;
   project: { id: string } | null;
   handoff: { id: string } | null;
-  versions: { id: string; status: string }[];
+  partnerOrder: { id: string } | null;
+  versions: { id: string; status: string; pdfStorageKey: string | null }[];
   events: { kind: string }[];
   _count: {
     acceptances: number;
@@ -43,7 +44,8 @@ const draftQuote = (over: Partial<QuoteRow> = {}): QuoteRow => ({
   customerId: "c1",
   project: null,
   handoff: null,
-  versions: [{ id: "v1", status: "DRAFT" }],
+  partnerOrder: null,
+  versions: [{ id: "v1", status: "DRAFT", pdfStorageKey: null }],
   events: [{ kind: "CREATED" }],
   _count: { acceptances: 0, acceptanceLinks: 0, mailDeliveries: 0 },
   ...over,
@@ -56,6 +58,8 @@ function fake(input: {
   source?: object | null;
   /** the latest version of any status (asked only when there is no published one) */
   sourceAny?: object | null;
+  /** the document store refuses the delete of a stored PDF */
+  storeFails?: boolean;
 }) {
   const writes: string[] = [];
   const versionQueries: { where: { status?: string }; orderBy: unknown }[] = [];
@@ -97,6 +101,7 @@ function fake(input: {
       create: (a: unknown) => note("quoteBomItem.create", a),
     },
     quoteItem: {
+      updateMany: (a: unknown) => note("quoteItem.updateMany", a),
       deleteMany: (a: unknown) => note("quoteItem.deleteMany", a),
       create: (a: unknown) => note("quoteItem.create", a),
     },
@@ -113,11 +118,26 @@ function fake(input: {
     },
     auditLog: { create: (a: unknown) => note("auditLog.create", a) },
   };
-  const service = new QuoteLifecycleService();
+  const removed: { owner: string; ownerId: string; documentId: string }[] = [];
+  const store = {
+    delete: async (key: {
+      owner: string;
+      ownerId: string;
+      documentId: string;
+    }) => {
+      if (input.storeFails) throw new Error("tár nem elérhető");
+      writes.push("store.delete");
+      removed.push(key);
+      return true;
+    },
+  };
+  const service = new QuoteLifecycleService(
+    store as unknown as ConstructorParameters<typeof QuoteLifecycleService>[0],
+  );
   Object.assign(service, {
     database: { $transaction: (fn: (t: typeof tx) => unknown) => fn(tx) },
   });
-  return { service, writes, created, versionQueries };
+  return { service, writes, created, versionQueries, removed };
 }
 
 describe("deleteDraft", () => {
@@ -127,6 +147,8 @@ describe("deleteDraft", () => {
     assert.deepEqual(result, { id: "q1", quoteNumber: "AJ-2026-0042" });
     assert.deepEqual(writes, [
       "quoteBomItem.deleteMany",
+      // KIVÁLTOTT TÉTEL: a tételek egymásra mutathatnak (Restrict), előbb elengedjük, utána törlődnek
+      "quoteItem.updateMany",
       "quoteItem.deleteMany",
       "quoteBlock.deleteMany",
       "quotePaymentMilestone.deleteMany",
@@ -145,6 +167,7 @@ describe("deleteDraft", () => {
         metadata: {
           quoteNumber: "AJ-2026-0042",
           title: "Teszt ajánlat",
+          status: "DRAFT",
           versionCount: 1,
         },
       },
@@ -153,11 +176,6 @@ describe("deleteDraft", () => {
 
   const refusals: [string, Partial<QuoteRow>][] = [
     ["a sent quote", { status: "SENT" }],
-    ["a published version", { versions: [{ id: "v1", status: "PUBLISHED" }] }],
-    [
-      "a superseded version",
-      { versions: [{ id: "v1", status: "SUPERSEDED" }] },
-    ],
     [
       "an acceptance",
       { _count: { acceptances: 1, acceptanceLinks: 0, mailDeliveries: 0 } },
@@ -172,10 +190,19 @@ describe("deleteDraft", () => {
     ],
     ["a handoff", { handoff: { id: "h1" } }],
     ["a project", { project: { id: "p1" } }],
-    [
-      "an event past its creation",
-      { events: [{ kind: "CREATED" }, { kind: "PUBLISHED" }] },
-    ],
+    ["a partner order", { partnerOrder: { id: "po1" } }],
+    ...[
+      "SENT",
+      "LINK_ISSUED",
+      "LINK_OPENED",
+      "ACCEPTED",
+      "POSTPONED",
+      "HANDOFF_EXECUTED",
+      "PROFORMA_PREPARED",
+    ].map((kind): [string, Partial<QuoteRow>] => [
+      `a ${kind} event`,
+      { events: [{ kind: "CREATED" }, { kind: "PUBLISHED" }, { kind }] },
+    ]),
   ];
   for (const [name, over] of refusals)
     it(`refuses ${name}, and writes nothing`, async () => {
@@ -185,6 +212,135 @@ describe("deleteDraft", () => {
       });
       assert.deepEqual(writes, []);
     });
+
+  // Luca 2026-12-02 (acrobot 64913): a PUBLISHED but never SENT quote is deletable, with its stored PDF
+  const publishedUnsent = (over: Partial<QuoteRow> = {}) =>
+    draftQuote({
+      versions: [
+        { id: "v1", status: "SUPERSEDED", pdfStorageKey: "v1-aaaa" },
+        { id: "v2", status: "PUBLISHED", pdfStorageKey: "v2-bbbb" },
+      ],
+      events: [
+        { kind: "CREATED" },
+        { kind: "PUBLISHED" },
+        { kind: "VERSION_CREATED" },
+        { kind: "PUBLISHED" },
+      ],
+      ...over,
+    });
+
+  it("a published, never sent quote is deleted, and its stored PDFs go AFTER the commit, with the count in the audit row", async () => {
+    const { service, writes, created, removed } = fake({
+      quote: publishedUnsent(),
+    });
+    const result = await service.deleteDraft("q1", user);
+    assert.deepEqual(result, { id: "q1", quoteNumber: "AJ-2026-0042" });
+    assert.deepEqual(writes.slice(-3), [
+      "auditLog.create",
+      "store.delete",
+      "store.delete",
+    ]);
+    assert.ok(
+      writes.indexOf("quote.delete") < writes.indexOf("store.delete"),
+      "the files go after the rows",
+    );
+    assert.deepEqual(removed, [
+      { owner: "quote", ownerId: "q1", documentId: "v1-aaaa" },
+      { owner: "quote", ownerId: "q1", documentId: "v2-bbbb" },
+    ]);
+    assert.deepEqual(
+      (created["auditLog.create"]![0] as { data: { metadata: object } }).data
+        .metadata,
+      {
+        quoteNumber: "AJ-2026-0042",
+        title: "Teszt ajánlat",
+        status: "DRAFT",
+        versionCount: 2,
+        publishedVersionCount: 2,
+        storedPdfCount: 2,
+      },
+    );
+  });
+
+  it("a failing document store does not undo the delete: the rows are gone, the failure is only logged", async () => {
+    const { service, writes } = fake({
+      quote: publishedUnsent(),
+      storeFails: true,
+    });
+    assert.deepEqual(await service.deleteDraft("q1", user), {
+      id: "q1",
+      quoteNumber: "AJ-2026-0042",
+    });
+    assert.ok(writes.includes("quote.delete"));
+    assert.equal(writes.includes("store.delete"), false);
+  });
+
+  // Luca 2026-12-02 (672b8462): a CANCELLED quote that never went out may go too; one that went out stays
+  it("a cancelled quote that never went out is deleted, and the audit row says it went from CANCELLED", async () => {
+    const { service, writes, created } = fake({
+      quote: publishedUnsent({
+        status: "CANCELLED",
+        events: [
+          { kind: "CREATED" },
+          { kind: "PUBLISHED" },
+          { kind: "CANCELLED" },
+        ],
+      }),
+    });
+    await service.deleteDraft("q1", user);
+    assert.ok(writes.includes("quote.delete"), "the quote row is deleted");
+    assert.equal(
+      (
+        (created["auditLog.create"]![0] as { data: { metadata: object } }).data
+          .metadata as { status: string }
+      ).status,
+      "CANCELLED",
+    );
+  });
+
+  for (const [name, over] of [
+    [
+      "a SENT event",
+      {
+        events: [{ kind: "CREATED" }, { kind: "SENT" }, { kind: "CANCELLED" }],
+      },
+    ],
+    [
+      "a mail delivery",
+      { _count: { acceptances: 0, acceptanceLinks: 0, mailDeliveries: 1 } },
+    ],
+    [
+      "an acceptance event",
+      {
+        events: [
+          { kind: "CREATED" },
+          { kind: "ACCEPTED" },
+          { kind: "CANCELLED" },
+        ],
+      },
+    ],
+  ] as [string, Partial<QuoteRow>][])
+    it(`a cancelled quote with ${name} stays, and nothing is written`, async () => {
+      const { service, writes } = fake({
+        quote: publishedUnsent({ status: "CANCELLED", ...over }),
+      });
+      await assert.rejects(() => service.deleteDraft("q1", user), {
+        name: "ConflictException",
+      });
+      assert.deepEqual(writes, []);
+    });
+
+  it("a refusal touches no file, and a quote that went out is still refused (the published one with a mail)", async () => {
+    const { service, writes } = fake({
+      quote: publishedUnsent({
+        _count: { acceptances: 0, acceptanceLinks: 0, mailDeliveries: 1 },
+      }),
+    });
+    await assert.rejects(() => service.deleteDraft("q1", user), {
+      name: "ConflictException",
+    });
+    assert.deepEqual(writes, []);
+  });
 
   it("an unknown quote is a 404 and writes nothing", async () => {
     const { service, writes } = fake({ exists: false, quote: draftQuote() });

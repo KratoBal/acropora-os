@@ -98,11 +98,25 @@ export function ManufacturerClaimQueuePage() {
       {!claims ? (
         <p className="text-sm text-pilot-grey-500">Betöltés…</p>
       ) : claims.length === 0 ? (
-        <p className="text-sm text-pilot-grey-500">
-          {onlyWaiting
-            ? "Nincs ellenőrzésre váró állítás."
-            : "Még nincs gyártói állítás."}
-        </p>
+        <div className="space-y-2 text-sm text-pilot-grey-500">
+          {onlyWaiting ? (
+            <>
+              <p>
+                Nincs ellenőrzésre váró állítás. A lista a „Csak az ellenőrzésre
+                várók” szűrő miatt üres: más állapotú állítások lehetnek.
+              </p>
+              <button
+                type="button"
+                onClick={() => setOnlyWaiting(false)}
+                className="text-pilot-aqua-700 hover:underline"
+              >
+                Az összes állítás mutatása
+              </button>
+            </>
+          ) : (
+            <p>Még nincs gyártói állítás.</p>
+          )}
+        </div>
       ) : (
         <ul className="space-y-2">
           {claims.map((claim) => (
@@ -114,7 +128,7 @@ export function ManufacturerClaimQueuePage() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <Link
                   href={`/products/${encodeURIComponent(claim.productId)}`}
-                  className="font-medium text-brand-600 underline"
+                  className="font-medium text-pilot-aqua-700 underline"
                 >
                   {claim.productName}
                 </Link>
@@ -127,7 +141,7 @@ export function ManufacturerClaimQueuePage() {
                   </PilotBadge>
                 </span>
               </div>
-              <p className="text-dusk-800">„{claim.claimText}”</p>
+              <p className="text-dusk-900">„{claim.claimText}”</p>
               <p className="text-xs text-dusk-500">
                 {OUTPUT_MODE_TEXT[claim.output.mode]} · rögzítette{" "}
                 {claim.recordedBy?.name ?? "?"}

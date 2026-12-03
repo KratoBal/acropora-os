@@ -34,6 +34,14 @@ import { DOCUMENT_STORE } from "../service-assets/document-store/document-store.
 import type { DocumentStore } from "../service-assets/document-store/document-store.js";
 import { budapestDayKey } from "../dashboard/budapest-day.js";
 import {
+  proformaPaidOf,
+  advanceRateUncovered,
+  grossByVatRate,
+  webshopFinalInvoiceProblem,
+  webshopFinalOrder,
+  webshopOverbillingProblem,
+  webshopTransferInvoiceProblem,
+  webshopOrderOf,
   billingIssueSummary,
   buildIssueInput,
   finalInvoiceIssueProblem,
@@ -41,11 +49,17 @@ import {
 import { customerTaxNumberProblem } from "./buyer-tax-number.js";
 import { BillingDocumentIssueRepository } from "./billing-document-issue.repository.js";
 import {
+  adapterErrorSentence,
   BillingDocumentAdapterError,
   toSzamlazzAgentInput,
 } from "./billing-document-szamlazz.adapter.js";
+import { cancelledOrderRefusal } from "../orders/webshop-orders/webshop-order-invoice.rules.js";
+import { WebshopOrderCancellationService } from "./webshop-order-cancellation.service.js";
 import { BillingDocumentStockRepository } from "./billing-document-stock.repository.js";
-import { BillingDocumentsRepository } from "./billing-documents.repository.js";
+import {
+  BillingDocumentsRepository,
+  type BillingDocumentRow,
+} from "./billing-documents.repository.js";
 import {
   DEFAULT_PAYMENT_DAYS,
   toBillingDocumentDetail,
@@ -101,6 +115,7 @@ export class BillingDocumentIssueService {
     private readonly credentials: SzamlazzCredentialProvider,
     @Inject(DOCUMENT_STORE) private readonly documentStore: DocumentStore,
     private readonly stock: BillingDocumentStockRepository,
+    private readonly cancellation: WebshopOrderCancellationService,
     @Optional()
     @Inject(BILLING_SZAMLAZZ_CLIENT)
     private readonly client: SzamlazzAgentClient = new HttpSzamlazzAgentClient(),
@@ -170,6 +185,54 @@ export class BillingDocumentIssueService {
   }
 
   /**
+   * A webshop invoice whose proforma the order's transfer paid, checked the way the order page checks it
+   * (`webshopTransferInvoiceProblem`); the feed is asked only for such an invoice. Other documents pass.
+   */
+  private async webshopTransferInvoice(
+    row: BillingDocumentRow,
+  ): Promise<string | null> {
+    const proformaId = row.proformaInvoice?.id;
+    const order = webshopOrderOf(row);
+    if (
+      (row.documentType !== "INVOICE" &&
+        row.documentType !== "ADVANCE_INVOICE") ||
+      !order ||
+      !proformaId
+    )
+      return null;
+    const facts = await this.documents.webshopTransferFacts(order, proformaId);
+    if (!facts) return null;
+    return webshopTransferInvoiceProblem(
+      row,
+      facts,
+      facts.advance
+        ? []
+        : await this.documents.webshopForeignFeedInvoices(order, proformaId),
+    );
+  }
+
+  /** The webshop order's other invoices against this one (`webshopOverbillingProblem`); other sources pass. */
+  private async webshopOverbilling(
+    row: BillingDocumentRow,
+  ): Promise<string | null> {
+    const order = webshopOrderOf(row);
+    if (!order) return null;
+    return webshopOverbillingProblem(
+      row.documentType,
+      await this.documents.webshopOrderInvoices(order, row.id),
+    );
+  }
+
+  /**
+   * IS THE PROFORMA THIS DOCUMENT SETTLES PAID: an advance invoice by the Számlázz.hu feed (card 00926d89), a webshop order's
+   * invoice by the OS transfer receipt (card d31a66a3, S1). The shared reading (`proformaPaidOf`), so the window, the preview
+   * and the issue cannot disagree.
+   */
+  private proformaPaidOf(row: BillingDocumentRow): Promise<boolean> {
+    return proformaPaidOf(row, this.documents);
+  }
+
+  /**
    * THE CONFIRMATION WINDOW'S VALUES (card 7ba97e0d), from the builder the issue uses. Only for a draft: an issued
    * or issuing document has nothing left to confirm.
    */
@@ -193,6 +256,7 @@ export class BillingDocumentIssueService {
       budapestDayKey(now),
       paymentDueDays,
       sendTo,
+      await this.proformaPaidOf(row),
     );
     if (!result.ok) throw new BadRequestException(result.message);
     return result.summary;
@@ -262,13 +326,58 @@ export class BillingDocumentIssueService {
     // egy szerződés-tétel sem léphet túl a még nem számlázott mennyiségen
     const contractProblem = await this.contractOverbilling(row);
     if (contractProblem) throw new BadRequestException(contractProblem);
+    // EGY WEBSHOP RENDELÉS EGYSZER (kártya d31a66a3, S1): vagy egy számla, vagy előleg- és végszámla, a kettő együtt nem
+    const webshopProblem = await this.webshopOverbilling(row);
+    if (webshopProblem) throw new ConflictException(webshopProblem);
+    // AZ ELŐRE UTALÁS SZÁMLÁJA A SZERKESZTŐBŐL IS (barracuda a #2884-en): összeg fillérre, előleg, Autokassza, a rendelés oldalával azonos szabállyal
+    const transferProblem = await this.webshopTransferInvoice(row);
+    if (transferProblem) throw new ConflictException(transferProblem);
+    // A WEBSHOP VÉGSZÁMLÁJA A HÁTRALÉKRA (S4, acrobot 62375): a fizetendője a beérkezett hátralék fillérre, különben megáll
+    const finalOrder = webshopFinalOrder(row);
+    const webshopFinalProblem = finalOrder
+      ? webshopFinalInvoiceProblem(
+          row,
+          await this.documents.webshopBalanceFacts(finalOrder),
+        )
+      : null;
+    if (webshopFinalProblem) throw new ConflictException(webshopFinalProblem);
+    // A LEMONDOTT RENDELÉS VÉGSZÁMLÁJA A SZERKESZTŐBŐL SEM (kártya ba6b8256, barracuda a #2992-n): a lemondás előtt kész vázlat sem megy ki
+    if (finalOrder) {
+      const cancelled = await this.cancellation.of(finalOrder);
+      if (cancelled === "unreadable")
+        throw new ServiceUnavailableException(
+          "A webshop nem olvasható, ezért nem tudjuk, le van-e mondva a rendelés: a végszámla most nem megy ki. Próbáld újra, amikor a webshop elérhető.",
+        );
+      if (cancelled)
+        throw new ConflictException(
+          cancelledOrderRefusal(cancelled, "végszámla nem állítható ki"),
+        );
+    }
+    // AZ ELŐLEG KULCSONKÉNT A VÉGSZÁMLÁN (barracuda N3b): egy előleg utáni rendelés-szerkesztés nem hagyhat negatív sort egy kulcson
+    if (finalOrder && row.referencedInvoice) {
+      const advance = await this.documents.find(row.referencedInvoice.id);
+      const uncovered = advanceRateUncovered(
+        advance ? grossByVatRate(advance.lines, advance.currency) : null,
+        grossByVatRate(row.lines, row.currency),
+        row.currency,
+      );
+      if (uncovered) throw new ConflictException(uncovered);
+    }
 
     // WHAT THE WINDOW SHOWED IS WHAT THE INVOICE CARRIES (card 7ba97e0d): the same summary again, the shown values
     // compared by their digest, the three dates checked by the shared rule and put into the invoice
     const today = budapestDayKey(now);
+    // KIFIZETETT DÍJBEKÉRŐBŐL KÉSZÜLŐ ELŐLEG (kártya 00926d89): ugyanaz az olvasás az ablaknak és a kiállításnak
+    const proformaPaid = await this.proformaPaidOf(row);
     let issueDay: string | null = null;
     if (confirmation) {
-      const shown = billingIssueSummary(row, today, undefined, sendTo);
+      const shown = billingIssueSummary(
+        row,
+        today,
+        undefined,
+        sendTo,
+        proformaPaid,
+      );
       if (!shown.ok) throw new BadRequestException(shown.message);
       if (shown.summary.fingerprint !== confirmation.fingerprint)
         throw new ConflictException(
@@ -303,13 +412,14 @@ export class BillingDocumentIssueService {
     let xml: string;
     try {
       xml = buildSzamlazzAgentInvoiceXml(
-        toSzamlazzAgentInput(input.document, { agentKey, previewOnly: false }),
+        toSzamlazzAgentInput(
+          { ...input.document, proformaPaid },
+          { agentKey, previewOnly: false, today },
+        ),
       );
     } catch (error) {
       if (error instanceof BillingDocumentAdapterError)
-        throw new BadRequestException(
-          `A bizonylat nem küldhető a Számlázz.hu-ra (${error.code}).`,
-        );
+        throw new BadRequestException(adapterErrorSentence(error, "issue"));
       throw error;
     }
 
@@ -354,6 +464,12 @@ export class BillingDocumentIssueService {
     if (contractRace) {
       await this.repository.markFailed(id, contractRace);
       throw new BadRequestException(contractRace);
+    }
+    // ugyanez a webshop rendelésre (d31a66a3, S1): a másik bizonylat foglalása (ISSUING) már számít
+    const webshopRace = await this.webshopOverbilling(row);
+    if (webshopRace) {
+      await this.repository.markFailed(id, webshopRace);
+      throw new ConflictException(webshopRace);
     }
 
     let response;

@@ -14,6 +14,7 @@ import { createElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { pickMonth } from "@/test/month-field";
+import { urlNavigation } from "@/test/url-navigation";
 
 import { GlsSettlementsPage } from "./gls-settlements-page";
 
@@ -33,6 +34,10 @@ const auth = vi.hoisted(() => ({
   session: null as Session | null,
 }));
 
+vi.mock(
+  "next/navigation",
+  async () => (await import("@/test/url-navigation")).nextNavigationModule,
+);
 // a lap a Figma 45 · OS / Settlements óta `PilotThemeRoot` alatt áll (Inter, `next/font/local`)
 vi.mock("next/font/local", () => ({
   default: () => ({ className: "pilot-inter-stub" }),
@@ -113,6 +118,7 @@ const detail: GlsCodReportDetail = {
 };
 
 beforeEach(() => {
+  urlNavigation.reset("/penzugy/elszamolasok/gls");
   auth.session = session("OWNER");
   api.list.mockReset().mockResolvedValue(reports);
   api.invoices.mockReset().mockResolvedValue([]);
@@ -140,6 +146,27 @@ beforeEach(() => {
 });
 
 describe("GlsSettlementsPage", () => {
+  /*
+    A RÉSZLET A LISTA HELYÉN ÁLL (ugyanaz az URL), ezért a nyíl GOMB, nem link: a kattintás a kijelölést törli, és sehova nem navigál.
+    MI PIROSÍT: ha a nyíl linkké válik (útvonalat kapna), ha a kattintás URL-t ír vagy lapot vált, ha a részlet a kattintás után is marad.
+  */
+  it("the arrow in the detail clears the selection and navigates nowhere", async () => {
+    render(createElement(GlsSettlementsPage));
+    fireEvent.click((await screen.findAllByTestId("gls-utalas"))[0]!);
+    await screen.findByRole("heading", { name: /GLS utalás ·/ });
+    const replaced = urlNavigation.replace.mock.calls.length;
+    expect(screen.queryByRole("link", { name: "Elszámolások" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Elszámolások" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("heading", { name: /GLS utalás ·/ }),
+      ).toBeNull(),
+    );
+    expect(screen.getAllByTestId("gls-utalas")[0]).toBeInTheDocument();
+    expect(urlNavigation.push).not.toHaveBeenCalled();
+    expect(urlNavigation.replace.mock.calls.length).toBe(replaced);
+  });
+
   it("when on, names the last AUTOMATIC run, not the newest button run", async () => {
     const run = {
       messagesSeen: 1,
@@ -271,7 +298,13 @@ describe("GlsSettlementsPage", () => {
     render(createElement(GlsSettlementsPage));
     expect(
       await screen.findByText(
-        "Ok: a Gmail-feldolgozás kapcsolója értéke se nem true, se nem false. A GLS-fájlokat addig kézzel töltsd fel.",
+        (_, element) =>
+          element?.tagName === "P" &&
+          Boolean(
+            element.textContent?.endsWith(
+              "Ok: a Gmail-feldolgozás kapcsolója értéke se nem true, se nem false. A GLS-fájlokat addig kézzel töltsd fel.",
+            ),
+          ),
       ),
     ).toBeTruthy();
   });
@@ -279,7 +312,13 @@ describe("GlsSettlementsPage", () => {
   it("offers no pull by hand without a Gmail key", async () => {
     render(createElement(GlsSettlementsPage));
     await screen.findByText(
-      "Ok: be van kapcsolva, de nincs Gmail-kulcs. A GLS-fájlokat addig kézzel töltsd fel.",
+      (_, element) =>
+        element?.tagName === "P" &&
+        Boolean(
+          element.textContent?.endsWith(
+            "Ok: be van kapcsolva, de nincs Gmail-kulcs. A GLS-fájlokat addig kézzel töltsd fel.",
+          ),
+        ),
     );
     expect(
       screen.queryByRole("button", { name: "Gmail ellenőrzése most" }),
@@ -353,10 +392,44 @@ describe("GlsSettlementsPage", () => {
     expect(screen.getAllByTestId("gls-sor")).toHaveLength(2);
     expect(screen.getByText("GLS-KIT-1")).toBeInTheDocument();
     expect(screen.getByTestId("szamok-sav")).toHaveTextContent("1 / 2");
-    fireEvent.click(screen.getByRole("button", { name: "Vissza a listához" }));
+    fireEvent.click(screen.getByRole("button", { name: "Elszámolások" }));
     expect(
       await screen.findByRole("heading", { name: "Utánvét-utalások" }),
     ).toBeInTheDocument();
+  });
+
+  it("GLS-WEBSHOP-PARCEL: a webshop parcel's line says how it was paired, and why a webshop line waits", async () => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      lines: [
+        {
+          ...detail.lines[0]!,
+          resolutionSource: "WEBSHOP_PARCEL",
+        },
+        {
+          ...detail.lines[1]!,
+          errorCode: "WEBSHOP_ORDER_AMBIGUOUS",
+        },
+        {
+          ...detail.lines[1]!,
+          id: "line-3",
+          rowNumber: 11,
+          errorCode: "WEBSHOP_INVOICE_AMBIGUOUS",
+        },
+      ],
+    });
+    render(createElement(GlsSettlementsPage));
+    fireEvent.click(
+      await screen.findByText("100031291_HUF_20260903_080032.xlsx"),
+    );
+    const lines = await screen.findAllByTestId("gls-sor");
+    expect(lines[0]).toHaveTextContent("Párosítva webshop-csomagból");
+    expect(lines[1]).toHaveTextContent(
+      "A csomagszámhoz több webshop-rendelés tartozik",
+    );
+    expect(lines[2]).toHaveTextContent(
+      "A webshop-rendelésnek több élő számlája van",
+    );
   });
 
   it("GLS-MONTH-SUMMARY: the month's transfers, parcels and fee invoices, from the loaded list", async () => {
@@ -445,5 +518,96 @@ describe("GlsSettlementsPage", () => {
       }),
     );
     expect(await screen.findByText(/^21–40 \/ 120$/)).toBeInTheDocument();
+  });
+  // a lap két listát kér: a táblázatét (20 soros lapok) és a havi kártya ablakát (100 sor, "a legutóbbiak"); a rendezés CSAK az elsőé
+  const tableQueries = () =>
+    api.list.mock.calls
+      .map((call) => call[1] as Record<string, unknown>)
+      .filter((query) => query.pageSize === 20);
+  const windowQueries = () =>
+    api.list.mock.calls
+      .map((call) => call[1] as Record<string, unknown>)
+      .filter((query) => query.pageSize === 100);
+
+  it("sorts the table by a header, as server queries, and never the monthly window", async () => {
+    render(createElement(GlsSettlementsPage));
+    await screen.findAllByTestId("gls-utalas");
+    expect(tableQueries().at(-1)).not.toHaveProperty("sort");
+
+    fireEvent.click(screen.getByRole("button", { name: /Összeg/ }));
+    await waitFor(() =>
+      expect(tableQueries().at(-1)).toMatchObject({
+        sort: "total",
+        direction: "asc",
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Összeg/ }));
+    await waitFor(() =>
+      expect(tableQueries().at(-1)).toMatchObject({
+        sort: "total",
+        direction: "desc",
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Összeg/ }));
+    await waitFor(() =>
+      expect(tableQueries().at(-1)).not.toHaveProperty("sort"),
+    );
+    // a havi kártya ablaka a legutóbbi utalásokat kéri, a tábla sorrendjétől függetlenül
+    expect(windowQueries().length).toBeGreaterThan(0);
+    for (const query of windowQueries())
+      expect(query).not.toHaveProperty("sort");
+  });
+
+  it("sends the right server field for the date and the file headers", async () => {
+    render(createElement(GlsSettlementsPage));
+    await screen.findAllByTestId("gls-utalas");
+    for (const [name, field] of [
+      ["Utalás napja", "transferDate"],
+      ["Fájl", "fileName"],
+    ] as const) {
+      fireEvent.click(screen.getByRole("button", { name }));
+      await waitFor(() =>
+        expect(tableQueries().at(-1)).toMatchObject({
+          sort: field,
+          direction: "asc",
+        }),
+      );
+      fireEvent.click(screen.getByRole("button", { name }));
+      fireEvent.click(screen.getByRole("button", { name }));
+      await waitFor(() =>
+        expect(tableQueries().at(-1)).not.toHaveProperty("sort"),
+      );
+    }
+  });
+
+  it("a new sort goes back to the first page", async () => {
+    api.list.mockResolvedValue({
+      ...reports,
+      pagination: { page: 1, pageSize: 20, totalItems: 120, totalPages: 6 },
+    });
+    render(createElement(GlsSettlementsPage));
+    await screen.findAllByTestId("gls-utalas");
+    fireEvent.click(
+      within(
+        screen.getByRole("navigation", { name: "Lapozás, alul" }),
+      ).getByRole("button", { name: "Következő" }),
+    );
+    await waitFor(() =>
+      expect(tableQueries().at(-1)).toMatchObject({ page: 2 }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Fájl/ }));
+    await waitFor(() =>
+      expect(tableQueries().at(-1)).toMatchObject({
+        page: 1,
+        sort: "fileName",
+      }),
+    );
+  });
+
+  it("the pairing and the state have no sort button", async () => {
+    render(createElement(GlsSettlementsPage));
+    await screen.findAllByTestId("gls-utalas");
+    expect(screen.queryByRole("button", { name: /Párosítva/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Állapot/ })).toBeNull();
   });
 });

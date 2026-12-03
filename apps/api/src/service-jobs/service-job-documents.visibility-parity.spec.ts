@@ -56,13 +56,25 @@ async function szolgaltatasSzuroje(
   let kapott: Prisma.ServiceJobWhereInput | undefined;
   const repository: Pick<
     ServiceJobsRepository,
-    "list" | "assignedUnitIds" | "countsByStatus"
+    | "list"
+    | "assignedUnitIds"
+    | "countsByStatus"
+    | "commonCounts"
+    | "commonWorksheetFacts"
   > = {
     assignedUnitIds: async () => EGYSEGEK,
     list: async (_scope, visibility) => {
       kapott = visibility;
       return { rows: [], truncated: false };
     },
+    commonCounts: async () => ({
+      NEW: 0,
+      IN_PROGRESS: 0,
+      WAITING: 0,
+      DONE: 0,
+      CLOSED: 0,
+    }),
+    commonWorksheetFacts: async () => new Map(),
     countsByStatus: async () => ({
       NEW: 0,
       TRIAGED: 0,

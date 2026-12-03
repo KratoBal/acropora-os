@@ -11,7 +11,11 @@ import type {
   IncomingReadingValues,
   IncomingRelatedDocument,
 } from "@acropora/types";
-import { paymentStateOf as sharedPaymentStateOf } from "@acropora/types";
+import {
+  INCOMING_SORT_FIELDS,
+  paymentStateOf as sharedPaymentStateOf,
+  type IncomingSortField,
+} from "@acropora/types";
 
 import type { DocumentPairing } from "../missing-invoices/missing-invoices.service.js";
 import {
@@ -19,12 +23,15 @@ import {
   shownNumber,
 } from "../missing-invoices/missing-invoice-matching.js";
 import { supplierTaxBase } from "./billing-duplicates.js";
+import { isCashPaymentMethod } from "./due-invoices-payment-method.js";
 import {
   identityAmountMatches,
   identityTaxNumber,
   invoiceIdentity,
 } from "./invoice-identity.js";
 import { externalKindLabel as feedKindLabel } from "./billing-document-list.js";
+import { isIssuerPaid } from "./incoming-issuer-paid.js";
+import type { SetOffPayment } from "./incoming-set-off.js";
 
 /**
  * A POSTAFIÓKOS SZÁMLA SAJÁT TÍPUSKÓDJA (kártya e4c3b0fb, barracuda
@@ -151,6 +158,8 @@ export function bankMatchOf(
     currency?: string;
     /** „Nem könyvelendő” (Balázs, 2026-10-26): ez nyer minden más ok előtt. */
     notBookable?: boolean;
+    /** A feed fizetési módja (`fizmod`), nyersen: a készpénzes számlához nem lesz banki tétel (kártya c25b21bf). */
+    paymentMethod?: string | null;
   },
   pairings: ReadonlyMap<string, DocumentPairing>,
 ): IncomingBankMatch {
@@ -163,6 +172,9 @@ export function bankMatchOf(
     return { state: "NOT_TO_PAIR", reason: "PROFORMA", debits: [] };
   if (pairing && pairing.debits.length > 0)
     return { state: "PAIRED", reason: null, debits: pairing.debits };
+  // KÉSZPÉNZ (Balázs, 2026-12-03, kártya c25b21bf): banki tétel nem lesz hozzá; egy mégis megtalált banki pár fent nyer
+  if (isCashPaymentMethod(row.paymentMethod))
+    return { state: "NOT_TO_PAIR", reason: "CASH", debits: [] };
   // nulla végösszeg: nincs mit fizetni; a kézi párosítás fent nyer (847bca33)
   if (row.grossAmount.isZero())
     return { state: "NOT_TO_PAIR", reason: "ZERO_TOTAL", debits: [] };
@@ -206,6 +218,8 @@ export function incomingPaymentOf(
     | "grossAmount"
     | "currency"
     | "lastPaymentDate"
+    | "source"
+    | "paymentMethod"
   >,
   bankMatch: IncomingBankMatch,
   /** A párosított terhelések a teljes számlát fizetik (`DocumentPairing.paidInFull`). */
@@ -216,6 +230,11 @@ export function incomingPaymentOf(
    * forrás-jelölést nem kap (jóváhagyás előtt sem kapott).
    */
   manualPaid: ManualPurchasePayment | null = null,
+  /**
+   * A FUTÁR LEVONTA A DÍJSZÁMLÁT AZ UTÁNVÉT-UTALÁSBÓL (a Foxpost és a GLS, acrobot 58315, 58343; `incoming-set-off.ts`): a díjszámlához nincs banki
+   * terhelés, a kifizetettséget az elszámolás és a hozzá tartozó jóváírás adja. A sorrend: Számlázz.hu, banki párosítás, ez, kézi jelölés, a feed.
+   */
+  setOff: SetOffPayment | null = null,
 ): {
   paymentState: IncomingPaymentState;
   paidAmount: string;
@@ -241,6 +260,23 @@ export function incomingPaymentOf(
         .map((d) => d.bookingDate)
         .reduce((a, b) => (a > b ? a : b)),
       paymentSource: "BANK_PAIRING",
+      paymentConflict: false,
+    };
+  if (setOff)
+    return {
+      paymentState: "PAID",
+      paidAmount: money(row.grossAmount, row.currency),
+      lastPaymentDate: setOff.day,
+      paymentSource: "CARRIER_SETOFF",
+      paymentConflict: false,
+    };
+  // a számlán álló „Fizetve” (a kiállító állítása; a Számlázz.hu nem ismer fizetést): a nap nem ismert, ezért nincs
+  if (isIssuerPaid(row))
+    return {
+      paymentState: "PAID",
+      paidAmount: money(row.grossAmount, row.currency),
+      lastPaymentDate: null,
+      paymentSource: "ISSUER_PAID",
       paymentConflict: false,
     };
   if (manualPaid)
@@ -277,6 +313,8 @@ export function toIncomingListItem(
   collectedPdf = false,
   /** Lásd `ManualPurchasePayment`; csak a PURCHASE forrású sor kaphat ilyet. */
   manualPaid: ManualPurchasePayment | null = null,
+  /** A futár levonása (lásd `incomingPaymentOf`); csak a Számlázz.hu-ból érkezett sor kaphat ilyet. */
+  setOff: SetOffPayment | null = null,
 ): FeedListItem {
   const bankMatch = bankMatchOf(row, pairings);
   return {
@@ -310,6 +348,7 @@ export function toIncomingListItem(
       bankMatch,
       pairingOfRow(row, pairings)?.paidInFull ?? false,
       row.source === "PURCHASE" ? manualPaid : null,
+      row.source === "MAILBOX" || row.source === "PURCHASE" ? null : setOff,
     ),
     bankMatch,
     notBookable: row.notBookable,
@@ -699,10 +738,11 @@ export function toIncomingDetail(
   collectedPdf = false,
   manualPaid: ManualPurchasePayment | null = null,
   relatedDocuments: IncomingRelatedDocument[] = [],
+  setOff: SetOffPayment | null = null,
 ): IncomingDocumentDetail {
   const payments = row.payments as unknown as IncomingPayment[];
   return {
-    ...toIncomingListItem(row, pairings, collectedPdf, manualPaid),
+    ...toIncomingListItem(row, pairings, collectedPdf, manualPaid, setOff),
     relatedDocuments,
     exchangeBank: row.exchangeBank,
     supplier: {
@@ -779,11 +819,75 @@ export function filterIncoming(
     );
 }
 
+/**
+ * A BEJÖVŐ LISTA RENDEZÉSE (Balázs kérése, kártya 2f6369a4: az oszlop nevére kattintva): a lista a memóriában áll össze, a szűrés és
+ * a lapozás is ott fut, ezért a rendezés a szűrés UTÁN, a lapozás ELŐTT megy, a MEGJELENÍTETT értékkel (nem egy tárolt oszloppal). A
+ * mező fehér listáról jön (`INCOMING_SORT_FIELDS`). Az üres érték (nincs összeg) mindkét irányban a végén áll; az egyenlő értékű
+ * sorok az eddigi sorrendjüket tartják (stabil rendezés), majd az azonosító dönt, hogy a lapozás ne cserélgesse őket.
+ * `documentNumber` és `supplierName`: magyar ábécé szerint, a számok számként ("2" a "10" előtt).
+ */
+const HU_COLLATOR = new Intl.Collator("hu", {
+  numeric: true,
+  sensitivity: "base",
+});
+
+export function sortIncoming(
+  items: readonly IncomingDocumentListItem[],
+  sort: IncomingSortField | undefined,
+  direction: "asc" | "desc" | undefined,
+): IncomingDocumentListItem[] {
+  if (!sort || !(INCOMING_SORT_FIELDS as readonly string[]).includes(sort))
+    return [...items];
+  const sign = direction === "desc" ? -1 : 1;
+  const present = (item: IncomingDocumentListItem): boolean =>
+    sort === "grossAmount"
+      ? item.grossAmount !== null
+      : sort === "documentNumber"
+        ? item.documentNumber.length > 0
+        : true;
+  const compare = (
+    a: IncomingDocumentListItem,
+    b: IncomingDocumentListItem,
+  ): number => {
+    switch (sort) {
+      case "documentNumber":
+        return HU_COLLATOR.compare(a.documentNumber, b.documentNumber);
+      case "supplierName":
+        return HU_COLLATOR.compare(a.supplierName, b.supplierName);
+      case "issueDate":
+        return a.issueDate < b.issueDate
+          ? -1
+          : a.issueDate > b.issueDate
+            ? 1
+            : 0;
+      case "grossAmount":
+        return new Prisma.Decimal(a.grossAmount ?? 0).comparedTo(
+          new Prisma.Decimal(b.grossAmount ?? 0),
+        );
+    }
+  };
+  return items
+    .map((item, index) => ({ item, index }))
+    .sort((a, b) => {
+      const aHas = present(a.item);
+      const bHas = present(b.item);
+      if (aHas !== bHas) return aHas ? -1 : 1;
+      const order = compare(a.item, b.item) * sign;
+      if (order !== 0) return order;
+      return a.index - b.index;
+    })
+    .map(({ item }) => item);
+}
+
 export function incomingListResponse(
   all: readonly IncomingDocumentListItem[],
   query: IncomingDocumentListQuery & { page: number; pageSize: number },
 ): IncomingDocumentListResponse {
-  const filtered = filterIncoming(all, query);
+  const filtered = sortIncoming(
+    filterIncoming(all, query),
+    query.sort,
+    query.direction,
+  );
   const offset = (query.page - 1) * query.pageSize;
   const kinds = [...new Set(all.map((item) => item.kindCode))].sort();
   return {

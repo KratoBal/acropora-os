@@ -2,7 +2,6 @@
 
 import {
   Alert,
-  EmptyState,
   Skeleton,
   PilotDateField,
   PilotSelect,
@@ -223,6 +222,17 @@ export function WorksheetMaterialRequests({
     }
   };
 
+  // az üres, nem szerkeszthető kártya egy sor (picasso R6, acrobot 62415): lásd `worksheet-entries.tsx`
+  if (requests && requests.length === 0 && !canWrite)
+    return (
+      <p
+        className="px-1 text-sm text-pilot-grey-500"
+        data-testid="material-requests-empty-line"
+      >
+        Anyagigények (0): ezen a munkalapon még nincs anyagigény.
+      </p>
+    );
+
   return (
     <PilotCard>
       <PilotCardHeader
@@ -309,7 +319,7 @@ export function WorksheetMaterialRequests({
                   rows={2}
                   placeholder="Pl. a medence visszatérő ágához, lehetőleg péntek délelőttre."
                   onChange={(event) => setNote(event.target.value)}
-                  className="rounded border border-dusk-200 px-2 py-1.5 text-sm text-dusk-800"
+                  className="rounded border border-dusk-200 px-2 py-1.5 text-sm text-dusk-900"
                 />
               </label>
               <div className="flex items-center gap-2">
@@ -345,14 +355,10 @@ export function WorksheetMaterialRequests({
         {requests === null ? <Skeleton className="h-16" /> : null}
 
         {requests && requests.length === 0 ? (
-          <EmptyState
-            title="Ezen a munkalapon még nincs anyagigény"
-            description={
-              canWrite
-                ? "Az Anyagigénylés gombbal viheted fel, mire van szükséged."
-                : "Az anyagigényeket a lapon dolgozó kollégák viszik fel."
-            }
-          />
+          <p className="text-sm text-pilot-grey-500">
+            Ezen a munkalapon még nincs anyagigény: az Anyagigénylés gombbal
+            viheted fel, mire van szükséged.
+          </p>
         ) : null}
 
         <ul className="space-y-2">
@@ -370,7 +376,7 @@ export function WorksheetMaterialRequests({
                   {MATERIAL_REQUEST_STATUS_LABEL[request.status]}
                 </PilotBadge>
               </div>
-              <ul className="mt-2 space-y-0.5 text-sm text-dusk-800">
+              <ul className="mt-2 space-y-0.5 text-sm text-dusk-900">
                 {request.items.map((item) => (
                   <li key={item.id}>
                     {item.name}: {item.quantity} {item.unit}
@@ -380,7 +386,7 @@ export function WorksheetMaterialRequests({
               {request.status !== "DRAFT" ? (
                 <Link
                   href={`/szerviz/anyagigenyek/${encodeURIComponent(request.id)}`}
-                  className="mt-2 inline-block text-xs font-semibold text-brand-700 underline"
+                  className="mt-2 inline-block text-xs font-semibold text-pilot-aqua-700 underline"
                 >
                   Részletek és állapot
                 </Link>

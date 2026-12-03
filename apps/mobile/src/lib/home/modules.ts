@@ -1,4 +1,6 @@
 import type { TileCode } from "../auth/tile-visibility";
+import { SERVICE_JOB_LIST_COPY } from "../service-jobs/list-copy";
+import { MAINTENANCE_LIST_COPY } from "../service-jobs/maintenance-list-copy";
 
 /**
  * EVERY MODULE THE HOME AND THE MODULE LAUNCHER CAN SHOW, IN ONE PLACE
@@ -27,12 +29,30 @@ export interface HomeModule {
   route: string | null;
 }
 
+/**
+ * THE OPERATIONS LOG START TILE (card f6694b49). It is NOT one of the server-served navigation tiles: the server's navigation has
+ * no entry for it, and the capability that shows it (`operations-log.record`) is the one the log's own screens check. So the home
+ * screen adds it after the served tiles, behind that capability, instead of through `HOME_MODULES` and `TILE_ENTRY`.
+ */
+export const OPERATIONS_LOG_HOME_TILE: HomeModule = {
+  title: "Üzemeltetési napló",
+  description: "Partner, helyszín, eszköz: bejegyzés rögzítése",
+  icon: "clipboard-outline",
+  route: "/operations-log",
+};
+
 export const HOME_MODULES: Readonly<Record<TileCode, HomeModule>> = {
   HJ: {
     title: "Hibajegyek",
-    description: "Nyitott jegyek, léptetés és fénykép a helyszínen",
+    description: SERVICE_JOB_LIST_COPY.tileDescription,
     icon: "ticket-outline",
     route: "/service-jobs",
+  },
+  KT: {
+    title: "Karbantartás",
+    description: MAINTENANCE_LIST_COPY.tileDescription,
+    icon: "construct-outline",
+    route: "/maintenance",
   },
   MU: {
     title: "Munkalapok",
@@ -105,6 +125,7 @@ export const HOME_MODULES: Readonly<Record<TileCode, HomeModule>> = {
 /** The launcher's order: every module, the service chain first. */
 export const MODULE_ORDER: readonly TileCode[] = [
   "HJ",
+  "KT",
   "MU",
   "AI",
   "ES",

@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { Prisma, type IncomingBillingDocument } from "@acropora/database";
-import type { IncomingDocumentListItem } from "@acropora/types";
+import {
+  incomingBankMatchLabel,
+  type IncomingDocumentListItem,
+} from "@acropora/types";
 
 import {
   candidateDocument,
@@ -14,6 +17,7 @@ import {
   bankMatchOf,
   filterIncoming,
   incomingListResponse,
+  sortIncoming,
   pairingOfRow,
   incomingPaymentOf,
   mailboxOnlyPaidItems,
@@ -25,6 +29,8 @@ import {
   toIncomingListItem,
 } from "./incoming-billing-documents.js";
 import { supplierTaxBase } from "./billing-duplicates.js";
+import { setOffKeyOf } from "./incoming-set-off.js";
+import { incomingListItems } from "./purchase-incoming.js";
 import { identityTaxNumber, invoiceIdentity } from "./invoice-identity.js";
 
 const D = (value: string | number) => new Prisma.Decimal(value);
@@ -539,6 +545,49 @@ describe("a zero-total invoice is not to be paired", () => {
 });
 
 /*
+  A KÉSZPÉNZES SZÁMLA (Balázs 2026-12-03, kártya c25b21bf; a KROKIGLAS 2026-11-26-i papír számlája). MI PIROSÍT: ha a készpénzes
+  számla banki párt vár (UNPAIRED, „Nincs banki pár”); ha az utánvét vagy az üres mód is készpénzesnek számít; ha egy mégis megtalált
+  banki pár elveszne; ha a lista felirata nem a rövid „Készpénzes”.
+*/
+describe("a cash invoice is not to be paired", () => {
+  it("készpénz: NOT_TO_PAIR / CASH, labelled Készpénzes; a bank pair still wins", () => {
+    for (const paymentMethod of ["Készpénz", "készpénz", "KESZPENZ", "Cash"]) {
+      const match = bankMatchOf(row({ paymentMethod }), new Map());
+      assert.deepEqual(
+        match,
+        { state: "NOT_TO_PAIR", reason: "CASH", debits: [] },
+        paymentMethod,
+      );
+      assert.equal(incomingBankMatchLabel(match), "Készpénzes");
+    }
+    assert.equal(
+      bankMatchOf(
+        row({ paymentMethod: "Készpénz" }),
+        new Map([["doc-1", pairing({ debits: [debit] })]]),
+      ).state,
+      "PAIRED",
+    );
+  });
+
+  it("utánvét, átutalás, kártya, a mixed field and an empty method stay to be paired", () => {
+    for (const paymentMethod of [
+      "Utánvét",
+      "cash on delivery",
+      "Átutalás",
+      "Bankkártya",
+      "Átutalás / készpénz",
+      "Bankkártya vagy készpénz",
+      "",
+      null,
+    ]) {
+      const match = bankMatchOf(row({ paymentMethod }), new Map());
+      assert.equal(match.state, "UNPAIRED", String(paymentMethod));
+      assert.equal(incomingBankMatchLabel(match), "Nincs banki pár");
+    }
+  });
+});
+
+/*
   A KÉZI „FIZETVE” A BESZERZÉSI SZÁMLÁRÓL (barracuda 2026-10-17; Balázs 2026-10-19). MI PIROSÍT: ha a
   jóváhagyott beszerzési sor a kézi jelölést elvesztené; ha a jelölés a Számlázz.hu fizetése vagy a banki
   párosítás FÖLÉ kerülne (azoknak van forrásuk, ennek nincs); ha a jelölés más forrású sort (feed,
@@ -851,6 +900,88 @@ describe("incomingListResponse", () => {
         },
       ],
     );
+  });
+});
+
+/*
+  A BEJÖVŐ LISTA RENDEZÉSE (Balázs kérése, kártya 2f6369a4). MI PIROSÍT: ha a számszerű összeg szövegként rendeződik ("250" az
+  "1000" után); ha a számlaszám számai nem számként ("N-2" a "N-10" előtt); ha az ékezetes szállítónév a Z után áll; ha az üres összeg
+  az elejére kerülne; ha az egyenlő értékű sorok felcserélődnek; ha a rendezés a lapozás UTÁN fut (a lap csak a saját sorait
+  rendezné); ha a mező nem a fehér listáról jöhet; ha rendezés nélkül az eddigi sorrend változik.
+*/
+describe("sortIncoming", () => {
+  const rows = [
+    item({
+      id: "a",
+      documentNumber: "N-10",
+      supplierName: "Zita Bt.",
+      issueDate: "2026-09-02",
+      grossAmount: "1000",
+    }),
+    item({
+      id: "b",
+      documentNumber: "N-2",
+      supplierName: "Ábel Kft.",
+      issueDate: "2026-09-03",
+      grossAmount: "250",
+    }),
+    item({
+      id: "c",
+      documentNumber: "N-1",
+      supplierName: "Béla Kft.",
+      issueDate: "2026-09-01",
+      grossAmount: null,
+    }),
+    item({
+      id: "d",
+      documentNumber: "N-3",
+      supplierName: "Béla Kft.",
+      issueDate: "2026-09-03",
+      grossAmount: "250",
+    }),
+  ];
+  const ids = (list: readonly { id: string }[]) =>
+    list.map((x) => x.id).join("");
+
+  it("keeps the given order without a sort", () => {
+    assert.equal(ids(sortIncoming(rows, undefined, undefined)), "abcd");
+  });
+
+  it("sorts the amounts as numbers, an empty amount last in both directions", () => {
+    assert.equal(ids(sortIncoming(rows, "grossAmount", "asc")), "bdac");
+    assert.equal(ids(sortIncoming(rows, "grossAmount", "desc")), "abdc");
+  });
+
+  it("sorts the invoice numbers with their numbers as numbers", () => {
+    assert.equal(ids(sortIncoming(rows, "documentNumber", "asc")), "cbda");
+  });
+
+  it("sorts the supplier names by the Hungarian alphabet, the accented letter with its plain one", () => {
+    assert.equal(ids(sortIncoming(rows, "supplierName", "asc")), "bcda");
+  });
+
+  it("sorts by the issue date, equal values keeping their order", () => {
+    assert.equal(ids(sortIncoming(rows, "issueDate", "asc")), "cabd");
+    assert.equal(ids(sortIncoming(rows, "issueDate", "desc")), "bdac");
+  });
+
+  it("a bare sort without a direction is ascending, and a field outside the whitelist changes nothing", () => {
+    assert.equal(ids(sortIncoming(rows, "grossAmount", undefined)), "bdac");
+    assert.equal(ids(sortIncoming(rows, "password" as never, "asc")), "abcd");
+  });
+
+  it("sorts BEFORE the paging: the first page holds the largest amounts of ALL rows", () => {
+    const response = incomingListResponse(rows, {
+      page: 1,
+      pageSize: 2,
+      sort: "grossAmount",
+      direction: "desc",
+    });
+    assert.deepEqual(
+      response.items.map((x) => x.id),
+      ["a", "b"],
+    );
+    assert.equal(response.pagination.totalItems, 4);
   });
 });
 
@@ -1262,5 +1393,209 @@ describe("pairingOfRow: the invoice identity as the second key", () => {
       ),
       undefined,
     );
+  });
+});
+
+/*
+  A FUTÁR LEVONTA A DÍJSZÁMLÁT AZ UTÁNVÉT-UTALÁSBÓL (acrobot 58315, 58343): a kifizetettség forrása. MI PIROSÍT: ha a levonás után a számla nem fizetett, a
+  bruttóval és a levonás (jóváírás) napjával; ha forrás-jelölés nélkül marad (a lapon nem látszik, miből); ha megelőzi a Számlázz.hu fizetését vagy a
+  banki párosítást (azok előbbre valók); ha nem előzi meg a kézi jelölést; ha a postafiókos vagy a beszerzésből jött sorra is hat.
+*/
+describe("a futár által levont díjszámla kifizetettsége", () => {
+  const setOff = {
+    day: "2026-09-03",
+    carrier: "FOXPOST",
+    reference: "26H35",
+  } as const;
+  const paired = bankMatchOf(
+    row(),
+    new Map([["doc-1", pairing({ debits: [debit] })]]),
+  );
+  const unpaired = bankMatchOf(row(), new Map());
+  const state = (
+    over: Partial<IncomingBillingDocument>,
+    match = unpaired,
+    paidInFull = false,
+    manualPaid: { paidAt: Date | null } | null = null,
+    off: typeof setOff | null = setOff,
+  ) => {
+    const r = incomingPaymentOf(row(over), match, paidInFull, manualPaid, off);
+    return [r.paymentState, r.paymentSource, r.paidAmount, r.lastPaymentDate];
+  };
+
+  it("a levonás fizetett, a bruttóval és a levonás napjával, megnevezett forrással", () => {
+    assert.deepEqual(state({ paymentsKnown: false }), [
+      "PAID",
+      "CARRIER_SETOFF",
+      "12700",
+      "2026-09-03",
+    ]);
+  });
+
+  it("levonás nélkül ugyanez a sor Nincs adat marad", () => {
+    assert.deepEqual(
+      state({ paymentsKnown: false }, unpaired, false, null, null),
+      ["UNKNOWN", null, "0", null],
+    );
+  });
+
+  it("a Számlázz.hu fizetése és a banki párosítás megelőzi a levonást, a levonás a kézi jelölést", () => {
+    assert.deepEqual(
+      state({ paidAmount: D(5000), lastPaymentDate: day("2026-09-29") }),
+      ["PARTIAL", "SZAMLAZZ", "5000", "2026-09-29"],
+    );
+    assert.deepEqual(state({ paymentsKnown: false }, paired, true), [
+      "PAID",
+      "BANK_PAIRING",
+      "12700",
+      "2026-09-30",
+    ]);
+    assert.deepEqual(
+      state({ paymentsKnown: false }, unpaired, false, {
+        paidAt: day("2026-10-05"),
+      }),
+      ["PAID", "CARRIER_SETOFF", "12700", "2026-09-03"],
+    );
+  });
+
+  it("a postafiókos és a beszerzésből jött sorra nem hat (csak a Számlázz.hu-ból érkezett számlára)", () => {
+    for (const source of ["MAILBOX", "PURCHASE"]) {
+      const item = toIncomingListItem(
+        row({ source, paymentsKnown: false }),
+        new Map(),
+        false,
+        null,
+        setOff,
+      );
+      assert.notEqual(item.paymentSource, "CARRIER_SETOFF", source);
+    }
+    const feed = toIncomingListItem(
+      row({ paymentsKnown: false }),
+      new Map(),
+      false,
+      null,
+      setOff,
+    );
+    assert.equal(feed.paymentState, "PAID");
+    assert.equal(feed.paymentSource, "CARRIER_SETOFF");
+  });
+});
+
+/*
+  A LISTA A SZÁLLÍTÓJA SZERINT KERESI A LEVONÁST (barracuda, #2788 review): két szállító azonos számú számlája közül csak a futáré kapja a jelölést. MI PIROSÍT:
+  ha a lista a számot a szállító nélkül keresné vissza (a másik szállító számlája is „levonva” lenne, banki terhelés nélkül).
+*/
+describe("az bejövő lista a levonást szállító és szám szerint keresi vissza", () => {
+  it("a futár számlája fizetett, egy másik szállító azonos számú számlája nem", () => {
+    const glsRow = row({
+      externalId: "gls-1",
+      documentNumber: "HU00912382",
+      supplierTaxNumber: "12369410-2-44",
+      paymentsKnown: false,
+    });
+    const otherRow = row({
+      externalId: "other-1",
+      documentNumber: "HU00912382",
+      supplierTaxNumber: "99999999-2-13",
+      paymentsKnown: false,
+    });
+    const items = incomingListItems({
+      rows: [glsRow, otherRow],
+      pairings: new Map(),
+      hasCollectedPdf: () => false,
+      readings: new Map(),
+      purchases: [],
+      setOff: new Map([
+        [
+          setOffKeyOf(glsRow),
+          { day: "2026-09-03", carrier: "GLS", reference: "2026-09-03" },
+        ],
+      ]),
+    });
+    assert.deepEqual(
+      items.map((item) => [item.id, item.paymentSource ?? null]),
+      [
+        [glsRow.id, "CARRIER_SETOFF"],
+        [otherRow.id, null],
+      ],
+    );
+  });
+});
+
+/*
+  A SZÁMLÁN ÁLLÓ „FIZETVE” A KIFIZETETTSÉGBEN (acrobot 58530). MI PIROSÍT: ha a „Fizetve” módú számla nem kifizetett, a bruttóval, forrás-jelöléssel (ISSUER_PAID) és nap nélkül; ha
+  megelőzi a Számlázz.hu fizetését, a banki párosítást vagy a futár-levonást (azok előbbre valók); ha nem előzi meg a kézi jelölést; ha a Számlázz.hu által ismert, nulla fizetés
+  mellett is kifizetett lenne; ha a postafiókos vagy a beszerzésből jött sorra is hatna.
+*/
+describe("a számlán álló „Fizetve” kifizetettsége", () => {
+  const unpaid = bankMatchOf(row(), new Map());
+  const paired = bankMatchOf(
+    row(),
+    new Map([["doc-1", pairing({ debits: [debit] })]]),
+  );
+  const state = (
+    over: Partial<IncomingBillingDocument>,
+    match = unpaid,
+    paidInFull = false,
+    manualPaid: { paidAt: Date | null } | null = null,
+    off: Parameters<typeof incomingPaymentOf>[4] = null,
+  ) => {
+    const r = incomingPaymentOf(
+      row({ paymentMethod: "Fizetve", paymentsKnown: false, ...over }),
+      match,
+      paidInFull,
+      manualPaid,
+      off,
+    );
+    return [r.paymentState, r.paymentSource, r.paidAmount, r.lastPaymentDate];
+  };
+
+  it("a Fizetve módú számla fizetett, a bruttóval, megnevezett forrással, nap nélkül", () => {
+    assert.deepEqual(state({}), ["PAID", "ISSUER_PAID", "12700", null]);
+  });
+
+  it("a Számlázz.hu ismert fizetése, a banki párosítás és a futár-levonás előbbre való", () => {
+    assert.equal(
+      state({ paymentsKnown: true, paidAmount: D("12700") })[1],
+      "SZAMLAZZ",
+    );
+    assert.equal(state({}, paired, true)[1], "BANK_PAIRING");
+    assert.equal(
+      state({}, unpaid, false, null, {
+        day: "2026-09-03",
+        carrier: "FOXPOST",
+        reference: "26H35",
+      })[1],
+      "CARRIER_SETOFF",
+    );
+  });
+
+  it("a kézi jelölés mögött áll: a kézi jelölés forrás nélkül, a Fizetve előbb", () => {
+    assert.deepEqual(state({}, unpaid, false, { paidAt: day("2026-10-05") }), [
+      "PAID",
+      "ISSUER_PAID",
+      "12700",
+      null,
+    ]);
+  });
+
+  it("a Számlázz.hu ismert nulla fizetése mellett nem fizetett: az ő nyilvántartása nyer", () => {
+    const result = state({ paymentsKnown: true, paidAmount: D("0") });
+    assert.notEqual(result[1], "ISSUER_PAID");
+    assert.notEqual(result[0], "PAID");
+  });
+
+  it("más fizetési mód vagy hasonló szöveg nem fizetett", () => {
+    for (const method of ["átutalás", "Nem fizetve", null])
+      assert.notEqual(
+        state({ paymentMethod: method })[1],
+        "ISSUER_PAID",
+        String(method),
+      );
+  });
+
+  it("a postafiókos és a beszerzésből jött sorra nem hat", () => {
+    for (const source of ["MAILBOX", "PURCHASE"])
+      assert.notEqual(state({ source })[1], "ISSUER_PAID", source);
   });
 });

@@ -7,9 +7,25 @@ import { buildSzamlazzAgentInvoiceXml } from "../integrations/szamlazz/szamlazz-
 import {
   buildIssueInput,
   finalInvoiceIssueProblem,
+  invoicePaidByTransfer,
+  proformaPaidOf,
   vatRateText,
+  webshopOrderOf,
+  webshopOverbillingProblem,
+  webshopTransferInvoiceProblem,
+  type WebshopOrderInvoiceFact,
+  finalPaidByBalance,
+  webshopFinalInvoiceProblem,
 } from "./billing-document-issue.js";
 import { toSzamlazzAgentInput } from "./billing-document-szamlazz.adapter.js";
+import { finalLineOfQuoteItem } from "./billing-final-lines.js";
+import { draftLinesOf } from "./billing-draft-lines.js";
+import {
+  allocateMilestone,
+  milestoneProformaLines,
+} from "../quotes/quote-billing.js";
+import { invoiceDraftOf } from "../orders/webshop-orders/webshop-order-invoice.rules.js";
+import type { MedusaOrderDetailRow } from "../integrations/medusa/medusa-admin.client.js";
 import type { BillingDocumentRow } from "./billing-documents.repository.js";
 
 const d = (value: string) => new Prisma.Decimal(value);
@@ -313,6 +329,40 @@ describe("buildIssueInput", () => {
       );
     }
     assert.equal(code(row({ lines: [] })), "BILLING_ISSUE_NO_LINES");
+    // L5 (c37ea343): an item line with no unit is refused, it no longer goes as "db"; the message names the line
+    for (const unit of [null, "", "  "]) {
+      const refused = buildIssueInput(row({ lines: [line({ unit })] }));
+      assert.equal(
+        refused.ok ? "OK" : refused.code,
+        "BILLING_ISSUE_LINE_NO_UNIT",
+        JSON.stringify(unit),
+      );
+      assert.match(
+        refused.ok ? "" : refused.message,
+        /Tropic Marin Pro-Reef 25 kg/,
+      );
+    }
+    // a discount line is no item: its unit may stay empty
+    assert.equal(
+      code(
+        row({
+          lines: [
+            line({}),
+            line({
+              id: "line-2",
+              position: 1,
+              kind: "DISCOUNT",
+              parentLineId: "line-1",
+              unit: null,
+              unitNet: d("-100"),
+              quantity: d("1"),
+              discountPercent: d("5"),
+            }),
+          ],
+        }),
+      ),
+      "OK",
+    );
     assert.equal(
       code(row({ fulfillmentDate: null })),
       "BILLING_ISSUE_NO_FULFILLMENT_DATE",
@@ -448,5 +498,731 @@ describe("vatRateText", () => {
     assert.equal(vatRateText("5.50"), "5.5");
     assert.equal(vatRateText("0.00"), "0");
     assert.equal(vatRateText("18"), "18");
+  });
+});
+
+/*
+  A FORRÁS-SORTÓL A SZÁMLÁZZ.HU TÉTELIG (barracuda számla-sor söprése, L8; kártya c37ea343): eddig egyetlen spec sem vitt valódi
+  forrás-sort az XML tételig, és a közös csőben a mennyiség, az egység és az egységár sehol nem volt állítva. MI PIROSÍT: a tétel
+  mennyisége, egysége, nettó egységára vagy ÁFA-kulcsa az XML-ben nem a forrás-soré (például egy sorösszeg "1 db" alakban, egy
+  elveszett tizedes, egy "db"-re cserélt egység); az árajánlat tétele a végszámlán nem a saját alakjában megy.
+*/
+describe("a forrás-sortól az XML tételig (L8)", () => {
+  /** Az XML tételei: a négy tag, ahogy a Számlázz.hu-ra megy. */
+  const tetelek = (xml: string) =>
+    [...xml.matchAll(/<tetel>([\s\S]*?)<\/tetel>/g)].map((m) => {
+      const tag = (name: string) =>
+        m[1]!.match(new RegExp(`<${name}>([^<]*)</${name}>`))?.[1] ?? null;
+      return {
+        mennyiseg: tag("mennyiseg"),
+        mennyisegiEgyseg: tag("mennyisegiEgyseg"),
+        nettoEgysegar: tag("nettoEgysegar"),
+        afakulcs: tag("afakulcs"),
+      };
+    });
+  const xmlOf = (value: BillingDocumentRow) => {
+    const input = buildIssueInput(value);
+    assert.ok(input.ok, input.ok ? "" : input.message);
+    return buildSzamlazzAgentInvoiceXml(
+      toSzamlazzAgentInput(input.document, {
+        agentKey: "k",
+        previewOnly: true,
+      }),
+    );
+  };
+
+  it("a kézi tétel-sor: a mennyiség (több mint 1), az egység (nem db), a tört egységár és a kulcs változatlanul", () => {
+    const xml = xmlOf(
+      row({
+        lines: [
+          line({
+            quantity: d("2.500000"),
+            unit: "óra",
+            unitNet: d("12000.5000"),
+            vatRatePercent: d("27.00"),
+            netAmount: d("30001.2500"),
+            vatAmount: d("8100.3375"),
+            grossAmount: d("38101.5875"),
+          }),
+        ],
+      }),
+    );
+    assert.deepEqual(tetelek(xml), [
+      {
+        mennyiseg: "2.5",
+        mennyisegiEgyseg: "óra",
+        nettoEgysegar: "12000.5",
+        afakulcs: "27",
+      },
+    ]);
+  });
+
+  it("az árajánlat tétele a végszámlán: a mennyiség, az egység, az egységár és a kulcs az ajánlaté (az előleget a Számlázz.hu vonja le)", () => {
+    const draft = finalLineOfQuoteItem({
+      name: "Negyedéves karbantartás",
+      quantity: d("3"),
+      unit: "alkalom",
+      unitNetPrice: d("4500.25"),
+      vatRatePercent: d("5"),
+    });
+    const xml = xmlOf(
+      row({
+        documentType: "FINAL_INVOICE",
+        referencedInvoice: {
+          id: "a-1",
+          documentType: "ADVANCE_INVOICE",
+          invoiceNumber: "E-ELO-1",
+          grossAmount: d("1270"),
+        },
+        lines: [
+          line({
+            description: draft.description,
+            quantity: d(draft.quantity),
+            unit: draft.unit,
+            unitNet: d(draft.unitNet),
+            vatRatePercent: d(draft.vatRatePercent),
+            netAmount: d("13500.7500"),
+            vatAmount: d("675.0375"),
+            grossAmount: d("14175.7875"),
+            comment: null,
+          }),
+        ],
+      }),
+    );
+    assert.deepEqual(tetelek(xml), [
+      {
+        mennyiseg: "3",
+        mennyisegiEgyseg: "alkalom",
+        nettoEgysegar: "4500.25",
+        afakulcs: "5",
+      },
+    ]);
+  });
+
+  /*
+    A TÖBBI ÚT (kártya c37ea343, acrobot 62362): a díjbekérő -> előlegszámla és a kiállított -> másolat (mindkettő `draftLinesOf`),
+    az árajánlat mérföldkő-díjbekérője (`milestoneProformaLines`) és a webshop számla (`invoiceDraftOf`). Mindegyik a valódi
+    forrás-függvényen megy át, utána a közös csövön az XML-ig.
+  */
+  /** Egy vázlat-sor bizonylat-sorként, a nettó, ÁFA és bruttó a sor saját számaiból. */
+  const lineOfDraft = (
+    draft: {
+      description: string;
+      quantity: string;
+      unit: string | null;
+      unitNet: string;
+      vatRatePercent: string;
+      comment?: string | null;
+    },
+    position: number,
+  ) => {
+    const net = d(draft.quantity).times(d(draft.unitNet));
+    const vat = net.times(d(draft.vatRatePercent)).dividedBy(100);
+    return line({
+      id: `line-${position}`,
+      position,
+      description: draft.description,
+      quantity: d(draft.quantity),
+      unit: draft.unit,
+      unitNet: d(draft.unitNet),
+      vatRatePercent: d(draft.vatRatePercent),
+      netAmount: net.toDecimalPlaces(4),
+      vatAmount: vat.toDecimalPlaces(4),
+      grossAmount: net.plus(vat).toDecimalPlaces(4),
+      comment: draft.comment ?? null,
+    });
+  };
+  /** Amit a forrás-sor mond a négy tagról, a Számlázz.hu alakjában (a záró nullák nélkül). */
+  const expected = (draft: {
+    quantity: string;
+    unit: string | null;
+    unitNet: string;
+    vatRatePercent: string;
+  }) => ({
+    mennyiseg: d(draft.quantity).toString(),
+    mennyisegiEgyseg: draft.unit,
+    nettoEgysegar: d(draft.unitNet).toString(),
+    afakulcs: d(draft.vatRatePercent).toString(),
+  });
+
+  it("a díjbekérő sora az előlegszámlán és a másolaton: a mennyiség, az egység, az egységár és a kulcs a díjbekérőé", () => {
+    const proforma = row({
+      status: "ISSUED",
+      documentType: "PROFORMA",
+      lines: [
+        line({
+          quantity: d("3.000000"),
+          unit: "zsák",
+          unitNet: d("1566.9300"),
+          vatRatePercent: d("27.00"),
+        }),
+        line({
+          id: "line-2",
+          position: 1,
+          description: "Szerelési díj",
+          quantity: d("1.500000"),
+          unit: "óra",
+          unitNet: d("9000.0000"),
+          vatRatePercent: d("5.00"),
+        }),
+      ],
+    }) as BillingDocumentRow;
+    const drafts = draftLinesOf(proforma);
+    assert.equal(
+      drafts.length,
+      2,
+      "positive control: both item lines come over",
+    );
+    for (const documentType of ["ADVANCE_INVOICE", "INVOICE"] as const) {
+      const xml = xmlOf(row({ documentType, lines: drafts.map(lineOfDraft) }));
+      assert.deepEqual(tetelek(xml), drafts.map(expected), documentType);
+      assert.deepEqual(
+        tetelek(xml).map((t) => t.mennyisegiEgyseg),
+        ["zsák", "óra"],
+      );
+    }
+  });
+
+  it("az árajánlat mérföldkő-díjbekérője: kulcsonként egy 1 db sor, a kulcs nettójának a mérföldkő szerinti részével", () => {
+    const split = allocateMilestone(
+      [
+        { net: d("2002"), vatRatePercent: d("27") },
+        { net: d("500"), vatRatePercent: d("5") },
+      ],
+      d("40"),
+    );
+    const drafts = milestoneProformaLines(split.lines, {
+      label: "Előleg",
+      percent: d("40"),
+      quoteNumber: "AJ-2026-0011",
+    });
+    assert.equal(drafts.length, 2, "positive control: one line per rate");
+    const xml = xmlOf(
+      // as createQuoteProforma makes it: a proforma has no invoice format
+      row({
+        documentType: "PROFORMA",
+        invoiceFormat: null,
+        lines: drafts.map(lineOfDraft),
+      }),
+    );
+    // 40% of 2502 = 1000.8 -> 1001 in all; the rates' lines round down (800 + 200) and the 1 Ft remainder goes to the rate with
+    // the largest net (allocateMilestone's rule), so 27% carries 801
+    assert.deepEqual(tetelek(xml), drafts.map(expected));
+    assert.deepEqual(tetelek(xml), [
+      {
+        mennyiseg: "1",
+        mennyisegiEgyseg: "db",
+        nettoEgysegar: "801",
+        afakulcs: "27",
+      },
+      {
+        mennyiseg: "1",
+        mennyisegiEgyseg: "db",
+        nettoEgysegar: "200",
+        afakulcs: "5",
+      },
+    ]);
+  });
+
+  it("a webshop számla: a Medusa mennyisége, db, a bruttóból visszaszámolt nettó egységár és a tétel kulcsa, a szállítás és a díj is", () => {
+    const order = {
+      id: "order_38",
+      display_id: 38,
+      created_at: "2026-10-05T11:21:00.000Z",
+      email: "vevo@example.hu",
+      currency_code: "huf",
+      customer_id: null,
+      metadata: null,
+      total: 21340,
+      subtotal: 19850,
+      discount_total: 0,
+      shipping_total: 1490,
+      shipping_address: null,
+      billing_address: {
+        first_name: "Emese",
+        last_name: "Nagy",
+        address_1: "Fehérvári út 24.",
+        city: "Budapest",
+        postal_code: "1117",
+        country_code: "hu",
+        phone: null,
+      },
+      items: [
+        {
+          id: "i1",
+          title: "Coral Food",
+          product_title: "Coral Food",
+          variant_title: "100 ml",
+          variant_sku: "CF-100",
+          quantity: 3,
+          unit_price: 6300,
+          is_tax_inclusive: true,
+          total: 18900,
+          metadata: null,
+          tax_lines: [{ rate: 27 }],
+        },
+        {
+          id: "fee",
+          title: "Utánvét kezelési díj",
+          product_title: null,
+          variant_title: null,
+          variant_sku: null,
+          quantity: 1,
+          unit_price: 950,
+          is_tax_inclusive: true,
+          total: 950,
+          metadata: { acropora_line_item_kind: "fee" },
+          tax_lines: [{ rate: 27 }],
+        },
+      ],
+      shipping_methods: [
+        {
+          name: "Foxpost csomagpont",
+          data: null,
+          total: 1490,
+          tax_lines: [{ rate: 27 }],
+        },
+      ],
+      payment_collections: [],
+    } as unknown as MedusaOrderDetailRow;
+    const draft = invoiceDraftOf(order, {
+      customerId: "cust-1",
+      now: new Date("2026-10-05T21:30:00.000Z"),
+    });
+    assert.ok(draft.ok, draft.ok ? "" : draft.message);
+    const drafts = draft.draft.lines;
+    assert.equal(
+      drafts.length,
+      3,
+      "positive control: the item, the fee and the shipping",
+    );
+    const xml = xmlOf(
+      row({
+        sourceType: "WEBSHOP_ORDER",
+        sourceId: "order_38",
+        lines: drafts.map(lineOfDraft),
+      }),
+    );
+    assert.deepEqual(tetelek(xml), drafts.map(expected));
+    // the item: Medusa's quantity, not one line of 1
+    assert.equal(tetelek(xml)[0]!.mennyiseg, "3");
+  });
+});
+
+/*
+  A BEÉRKEZETT ELŐRE UTALÁS SZÁMLÁJA KIFIZETVE (kártya d31a66a3, S1). A „kifizetve” az OS-ben rögzített beérkezésből jön, nem a
+  Számlázz.hu feedjéből (az Autokassza ki van kapcsolva, a díjbekérő ott fizetetlen). MI PIROSÍT: egy előleg-beérkezés, egy kisebb
+  összeg, más deviza, egy nem webshop számla vagy egy díjbekérő nélküli számla is kifizetettként megy ki; vagy az előlegszámla
+  eddigi, feed szerinti olvasása elromlik.
+*/
+describe("an invoice paid by the recorded transfer", () => {
+  // the draft's gross: 2985.0017, sent as 2985.00
+  const webshop = row({
+    sourceType: "WEBSHOP_ORDER",
+    sourceId: "order_38",
+    proformaInvoice: { id: "p-1", invoiceNumber: "D-2026-7" },
+  });
+  const facts = (
+    over: Partial<{ amount: string; currency: string; advance: boolean }> = {},
+  ) => ({
+    amount: d(over.amount ?? "2985.0000"),
+    currency: over.currency ?? "HUF",
+    advance: over.advance ?? false,
+  });
+
+  it("is paid when the whole-order transfer covers its gross", () => {
+    assert.equal(invoicePaidByTransfer(webshop, facts()), true);
+  });
+
+  it("is not paid for an advance, a smaller or larger amount, another currency, or no transfer", () => {
+    assert.equal(
+      invoicePaidByTransfer(webshop, facts({ amount: "2986.0000" })),
+      false,
+    );
+    assert.equal(
+      invoicePaidByTransfer(webshop, facts({ advance: true })),
+      false,
+    );
+    assert.equal(
+      invoicePaidByTransfer(webshop, facts({ amount: "2984.0000" })),
+      false,
+    );
+    assert.equal(
+      invoicePaidByTransfer(webshop, facts({ currency: "EUR" })),
+      false,
+    );
+    assert.equal(invoicePaidByTransfer(webshop, null), false);
+    assert.equal(
+      invoicePaidByTransfer(
+        row({ ...webshop, documentType: "ADVANCE_INVOICE" }),
+        facts(),
+      ),
+      false,
+    );
+  });
+
+  it("asks the transfer only for a webshop invoice with a proforma, and the feed only for an advance", async () => {
+    const asked: string[] = [];
+    const documents = {
+      proformaPaymentFacts: async (number: string) => {
+        asked.push(`feed ${number}`);
+        return {
+          paidAmount: d("2985"),
+          grossAmount: d("2985"),
+          currency: "HUF",
+          cancelled: false,
+        };
+      },
+      // a final invoice of a webshop order asks the balance (S4); none of these cases is one
+      webshopBalanceFacts: async (orderId: string) => {
+        asked.push(`balance ${orderId}`);
+        return null;
+      },
+      webshopTransferFacts: async (orderId: string, proformaId: string) => {
+        asked.push(`transfer ${orderId} ${proformaId}`);
+        return facts();
+      },
+    };
+    assert.equal(await proformaPaidOf(webshop, documents), true);
+    assert.equal(
+      await proformaPaidOf(
+        row({ ...webshop, sourceType: "CONTRACT", sourceId: "c-1" }),
+        documents,
+      ),
+      false,
+    );
+    assert.equal(
+      await proformaPaidOf(
+        row({ ...webshop, proformaInvoice: null }),
+        documents,
+      ),
+      false,
+    );
+    assert.equal(
+      await proformaPaidOf(
+        row({ ...webshop, documentType: "ADVANCE_INVOICE" }),
+        documents,
+      ),
+      true,
+    );
+    // a webshop advance invoice asks the transfer first (S2); this one is a whole transfer, so the feed decides
+    assert.deepEqual(asked, [
+      "transfer order_38 p-1",
+      "transfer order_38 p-1",
+      "feed D-2026-7",
+    ]);
+  });
+});
+
+/*
+  EGY WEBSHOP RENDELÉS EGYSZER (kártya d31a66a3, S1): vagy egy számla, vagy előleg- és végszámla. MI PIROSÍT: egy számla kiáll egy
+  másik számla, előleg vagy végszámla mellé; egy előleg vagy végszámla kiáll a rendelés számlája mellé; egy kiállítás alatti bizonylat
+  nem számít; egy sztornózott mégis megállít; az előleg és a végszámla egymást megállítja (az S2 és S4 dolga, nem ezé az őrzőé).
+*/
+describe("a webshop order invoiced once", () => {
+  const fact = (
+    over: Partial<WebshopOrderInvoiceFact>,
+  ): WebshopOrderInvoiceFact => ({
+    documentType: "INVOICE",
+    status: "ISSUED",
+    number: "E-ACR-1",
+    cancelled: false,
+    ...over,
+  });
+
+  it("an invoice stops on any other invoice, advance or final invoice, naming it", () => {
+    for (const other of [
+      fact({}),
+      fact({ documentType: "ADVANCE_INVOICE", number: "E-ACR-2" }),
+      fact({ documentType: "FINAL_INVOICE", number: "E-ACR-3" }),
+      fact({ status: "ISSUING", number: null }),
+    ]) {
+      const problem = webshopOverbillingProblem("INVOICE", [other]);
+      assert.ok(problem, JSON.stringify(other));
+      assert.match(
+        problem,
+        other.number ? new RegExp(other.number) : /kiállítás alatt/,
+      );
+    }
+  });
+
+  it("an advance or a final invoice stops on the order's invoice, not on each other", () => {
+    for (const type of ["ADVANCE_INVOICE", "FINAL_INVOICE"]) {
+      assert.match(
+        webshopOverbillingProblem(type, [fact({})]) ?? "",
+        /számla E-ACR-1/,
+      );
+      assert.equal(
+        webshopOverbillingProblem(type, [
+          fact({ documentType: "ADVANCE_INVOICE" }),
+          fact({ documentType: "FINAL_INVOICE" }),
+        ]),
+        null,
+      );
+    }
+  });
+
+  it("a cancelled one does not count, and other document types pass", () => {
+    assert.equal(
+      webshopOverbillingProblem("INVOICE", [fact({ cancelled: true })]),
+      null,
+    );
+    assert.equal(webshopOverbillingProblem("INVOICE", []), null);
+    assert.equal(webshopOverbillingProblem("DELIVERY_NOTE", [fact({})]), null);
+    assert.equal(webshopOverbillingProblem("PROFORMA", [fact({})]), null);
+  });
+});
+
+/*
+  A KÖZÖS KIÁLLÍTÁS SZABÁLYA A BEÉRKEZETT UTALÁS SZÁMLÁJÁRA (barracuda a #2884-en). MI PIROSÍT: egy fillérrel is más bruttó, más
+  deviza, előleg-beérkezés vagy egy nem OS-es Számlázz.hu-számla mellett is átengedi; vagy egy nem számlát, vagy utalás nélküli
+  számlát megállít.
+*/
+describe("the transfer-paid invoice on the shared issue", () => {
+  const webshop = row({
+    sourceType: "WEBSHOP_ORDER",
+    sourceId: "order_38",
+    proformaInvoice: { id: "p-1", invoiceNumber: "D-2026-7" },
+  });
+  const facts = (
+    amount = "2985.0000",
+    over: Partial<{ currency: string; advance: boolean }> = {},
+  ) => ({
+    amount: d(amount),
+    currency: over.currency ?? "HUF",
+    advance: over.advance ?? false,
+  });
+
+  it("passes the invoice that is the transfer, with no foreign feed invoice", () => {
+    assert.equal(webshopTransferInvoiceProblem(webshop, facts(), []), null);
+  });
+
+  it("stops on a fillér off either way, another currency, an advance, or a foreign invoice", () => {
+    for (const amount of ["2984.9900", "2985.0100"])
+      assert.match(
+        webshopTransferInvoiceProblem(webshop, facts(amount), []) ?? "",
+        /nem egyezik/,
+        amount,
+      );
+    assert.match(
+      webshopTransferInvoiceProblem(
+        webshop,
+        facts("2985", { currency: "EUR" }),
+        [],
+      ) ?? "",
+      /nem egyezik/,
+    );
+    assert.match(
+      webshopTransferInvoiceProblem(
+        webshop,
+        facts("2985", { advance: true }),
+        [],
+      ) ?? "",
+      /előleg/,
+    );
+    assert.match(
+      webshopTransferInvoiceProblem(webshop, facts(), ["E-ACR-77"]) ?? "",
+      /E-ACR-77/,
+    );
+  });
+
+  it("leaves alone a document without such a transfer, or another type", () => {
+    assert.equal(
+      webshopTransferInvoiceProblem(webshop, null, ["E-ACR-77"]),
+      null,
+    );
+    for (const documentType of ["FINAL_INVOICE", "DELIVERY_NOTE", "PROFORMA"])
+      assert.equal(
+        webshopTransferInvoiceProblem(
+          row({ ...webshop, documentType }),
+          facts("1"),
+          ["E-ACR-77"],
+        ),
+        null,
+        documentType,
+      );
+  });
+
+  /*
+    AZ ELŐLEGSZÁMLA (S2): az előleg-utalás előlegszámláját ugyanez a három szabály védi, fordított párral. MI PIROSÍT: egy teljes
+    utalásra előlegszámla megy ki; az előleg-utalás előlegszámlája fillérnyi eltéréssel vagy idegen feed-számla mellett kimegy;
+    vagy a helyes előlegszámla nem kapja meg a fizetve jelet.
+  */
+  it("the advance invoice: an advance transfer passes and is paid, a whole one is refused", () => {
+    const advance = row({ ...webshop, documentType: "ADVANCE_INVOICE" });
+    const advanceFacts = facts("2985.0000", { advance: true });
+    assert.equal(
+      webshopTransferInvoiceProblem(advance, advanceFacts, []),
+      null,
+    );
+    assert.equal(invoicePaidByTransfer(advance, advanceFacts), true);
+    assert.match(
+      webshopTransferInvoiceProblem(advance, facts(), []) ?? "",
+      /teljes összegét/,
+    );
+    assert.equal(invoicePaidByTransfer(advance, facts()), false);
+    assert.match(
+      webshopTransferInvoiceProblem(
+        advance,
+        facts("2984.0000", { advance: true }),
+        [],
+      ) ?? "",
+      /nem egyezik/,
+    );
+    assert.match(
+      webshopTransferInvoiceProblem(advance, advanceFacts, ["E-ACR-78"]) ?? "",
+      /E-ACR-78/,
+    );
+  });
+});
+
+/*
+  A RENDELÉS A DÍJBEKÉRŐBŐL IS (S2 követés, barracuda a #2884-en). MI PIROSÍT: egy MANUAL-ra átírt vázlat, ami a rendelés díjbekérőjére
+  hivatkozik, nem a rendeléshez tartozik; vagy egy nem webshop díjbekérőre hivatkozó bizonylat webshop-rendelést kap.
+*/
+describe("the webshop order of a document", () => {
+  it("its own source, or the source of the proforma it settles", () => {
+    assert.equal(
+      webshopOrderOf({ sourceType: "WEBSHOP_ORDER", sourceId: "order_38" }),
+      "order_38",
+    );
+    assert.equal(
+      webshopOrderOf({
+        sourceType: "MANUAL",
+        sourceId: null,
+        proformaInvoice: { sourceType: "WEBSHOP_ORDER", sourceId: "order_38" },
+      }),
+      "order_38",
+    );
+    assert.equal(
+      webshopOrderOf({
+        sourceType: "MANUAL",
+        sourceId: null,
+        proformaInvoice: { sourceType: "CONTRACT", sourceId: "c-1" },
+      }),
+      null,
+    );
+    assert.equal(
+      webshopOrderOf({
+        sourceType: "MANUAL",
+        sourceId: null,
+        proformaInvoice: null,
+      }),
+      null,
+    );
+  });
+});
+
+/*
+  A WEBSHOP VÉGSZÁMLÁJA A HÁTRALÉKRA (kártya d31a66a3, S4; acrobot 62375). MI PIROSÍT: hátralék nélkül kimegy; a fizetendő (bruttó
+  mínusz előleg) eltér a hátraléktól, és mégis kimegy, vagy az üzenet nem nevezi meg a két összeget és a különbséget; más pénznem
+  átmegy; a fillérre egyező végszámla megáll vagy nem "fizetve"; egy nem webshop végszámla is ezt a szabályt kapja.
+*/
+describe("a webshop order's final invoice against the balance (S4)", () => {
+  // a 13000 HUF order: the advance invoice 4800, the final invoice the whole order (13000 gross), the balance 8200
+  const final = (gross = "13000") =>
+    row({
+      documentType: "FINAL_INVOICE",
+      sourceType: "WEBSHOP_ORDER",
+      sourceId: "order_38",
+      referencedInvoice: {
+        id: "adv-1",
+        documentType: "ADVANCE_INVOICE",
+        invoiceNumber: "E-ELO-1",
+        grossAmount: d("4800"),
+        currency: "HUF",
+        correctionInvoices: [],
+      },
+      lines: [
+        line({
+          quantity: d("1"),
+          unit: "db",
+          unitNet: d(new Prisma.Decimal(gross).dividedBy("1.27").toFixed(4)),
+          vatRatePercent: d("27"),
+          netAmount: d(new Prisma.Decimal(gross).dividedBy("1.27").toFixed(4)),
+          vatAmount: d(
+            new Prisma.Decimal(gross)
+              .minus(new Prisma.Decimal(gross).dividedBy("1.27"))
+              .toFixed(4),
+          ),
+          grossAmount: d(gross),
+        }),
+      ],
+    }) as BillingDocumentRow;
+  const balance = (amount = "8200", currency = "HUF") => ({
+    amount: d(amount),
+    currency,
+  });
+
+  it("the payable is the balance to the fillér: no problem, and it goes out paid", () => {
+    assert.equal(webshopFinalInvoiceProblem(final(), balance()), null);
+    assert.equal(finalPaidByBalance(final(), balance()), true);
+  });
+
+  it("no balance yet: it stops, and is not paid", () => {
+    assert.match(
+      webshopFinalInvoiceProblem(final(), null) ?? "",
+      /a hátralék beérkezése után/,
+    );
+    assert.equal(finalPaidByBalance(final(), null), false);
+  });
+
+  it("a payable 1 Ft off the balance stops, naming both amounts and the difference", () => {
+    const problem = webshopFinalInvoiceProblem(final("13001"), balance()) ?? "";
+    assert.match(problem, /fizetendője .*8201\.00 HUF/);
+    assert.match(problem, /hátralék 8200\.00 HUF/);
+    assert.match(problem, /eltérés 1\.00 HUF/);
+    assert.equal(finalPaidByBalance(final("13001"), balance()), false);
+  });
+
+  // barracuda on #2980: the editor relabels a final invoice draft as MANUAL; its advance invoice (issued) still names the order
+  it("a final invoice relabelled as MANUAL keeps the rule through the advance invoice it deducts", () => {
+    const relabelled = {
+      ...final("13001"),
+      sourceType: "MANUAL",
+      sourceId: null,
+      referencedInvoice: {
+        ...final().referencedInvoice!,
+        sourceType: "WEBSHOP_ORDER",
+        sourceId: "order_38",
+      },
+    } as BillingDocumentRow;
+    assert.match(
+      webshopFinalInvoiceProblem(relabelled, null) ?? "",
+      /a hátralék beérkezése után/,
+    );
+    assert.match(
+      webshopFinalInvoiceProblem(relabelled, balance()) ?? "",
+      /eltérés 1\.00 HUF/,
+    );
+    assert.equal(finalPaidByBalance(relabelled, balance()), false);
+    // and through the advance's own proforma, when the advance draft was relabelled before it was issued
+    const viaProforma = {
+      ...relabelled,
+      referencedInvoice: {
+        ...final().referencedInvoice!,
+        sourceType: "MANUAL",
+        sourceId: null,
+        proformaInvoice: { sourceType: "WEBSHOP_ORDER", sourceId: "order_38" },
+      },
+    } as BillingDocumentRow;
+    assert.match(
+      webshopFinalInvoiceProblem(viaProforma, null) ?? "",
+      /a hátralék beérkezése után/,
+    );
+  });
+
+  it("another currency stops; a final invoice that is not a webshop order's is not this rule's", () => {
+    assert.match(
+      webshopFinalInvoiceProblem(final(), balance("8200", "EUR")) ?? "",
+      /pénzneme/,
+    );
+    const other = {
+      ...final(),
+      sourceType: "MANUAL",
+      sourceId: null,
+    } as BillingDocumentRow;
+    assert.equal(webshopFinalInvoiceProblem(other, null), null);
+    assert.equal(finalPaidByBalance(other, balance()), false);
   });
 });

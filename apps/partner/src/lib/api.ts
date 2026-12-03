@@ -10,6 +10,8 @@ import type {
   AuthenticatedUser,
   CompletionCertificatePartnerDetail,
   CompletionCertificatePartnerListResponse,
+  PartnerOverview,
+  PartnerSeenArea,
   CreateAquariumInput,
   CurrentUserResponse,
   MaintenanceOrderPartnerDetail,
@@ -18,6 +20,7 @@ import type {
   PartnerConversationMessage,
   PartnerConversationPage,
   ServiceJobPartnerDetail,
+  ServiceJobLinkedWorksheetsResponse,
   ServiceJobDocumentSummary,
   ServiceJobListResponse,
   WorksheetDetail,
@@ -112,9 +115,16 @@ export const partnerApi = {
       body: JSON.stringify({ email, password }),
     }),
   logout: () => request<{ ok: true }>("/auth/logout", { method: "POST" }),
-  tickets: (scope: "all" | "open" | "closed") =>
+  /*
+    A FAJTA SZERINT, NEM "ALL": a Hibajegyek lista a hibajegyeket (REPAIR), a Karbantartás lista a karbantartási lapokat (MAINTENANCE) kéri (Luca, 2026-11-18 14:50 UTC; acrobot 55980).
+    Korábban "ALL" ment, és a karbantartási lapok a hibajegyek között jelentek meg.
+  */
+  tickets: (
+    scope: "all" | "open" | "closed",
+    kind: "REPAIR" | "MAINTENANCE" = "REPAIR",
+  ) =>
     request<ServiceJobListResponse>(
-      `/service/jobs?${new URLSearchParams({ scope, kind: "ALL" })}`,
+      `/service/jobs?${new URLSearchParams({ scope, kind })}`,
     ),
   ticket: (id: string) =>
     /*
@@ -165,6 +175,11 @@ export const partnerApi = {
     request<PartnerConversationMessage>(
       `/service/jobs/${encodeURIComponent(id)}/partner-conversation/messages`,
       { method: "POST", body: JSON.stringify({ text, clientMessageId }) },
+    ),
+  // a karbantartási laphoz kapcsolt munkalapok (kártya efe02c6f): a szerver a partnert a saját egységeire szűkíti, rejtett nélkül
+  linkedWorksheets: (id: string) =>
+    request<ServiceJobLinkedWorksheetsResponse>(
+      `/service/jobs/${encodeURIComponent(id)}/linked-worksheets`,
     ),
   ticketDocuments: (id: string) =>
     request<{ items: ServiceJobDocumentSummary[] }>(
@@ -487,6 +502,14 @@ export const partnerApi = {
       { method: "POST", body: form },
     );
   },
+  /** Az áttekintés (kártya 28f31715): a partner teendői, a szerver a saját listáiból számolja. */
+  overview: () => request<PartnerOverview>("/service/partner-overview"),
+  /** A lista megnyitása (PR 2, Újdonságok): innentől csak az ennél későbbi számít újnak. */
+  markSeen: (area: PartnerSeenArea) =>
+    request<{ seen: true }>("/service/partner-overview/seen", {
+      method: "POST",
+      body: JSON.stringify({ area }),
+    }),
   completionCertificates: () =>
     request<CompletionCertificatePartnerListResponse>(
       "/service/completion-certificates",
@@ -512,11 +535,13 @@ export const partnerApi = {
   },
   /**
    * AZ ÜZEMELTETÉSI NAPLÓ (S5): a partner SAJÁT, kiosztott helyszínei és azok havi kimutatása. A hatókört a szerver dönti el (nincs
-   * `customerId` paraméter), a nem látható helyszín ugyanazt a 404-et adja, mint a nem létező.
+   * `customerId` paraméter), a nem látható helyszín ugyanazt a 404-et adja, mint a nem létező. A lista csak azokat a helyszíneket
+   * hozza, amelyeknek a kimutatása nem üres (sablonos eszköz vagy bejegyzés a részfában); `withoutActivity` a kimaradtak száma.
    */
   operationsLogSites: () =>
     request<{
       items: { id: string; parentId: string | null; name: string }[];
+      withoutActivity: number;
     }>("/operations-log/partner/sites"),
   operationsLogReport: (month: string, departmentId: string) =>
     request<OperationsReportResponse>(

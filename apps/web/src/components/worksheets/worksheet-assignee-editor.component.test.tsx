@@ -56,7 +56,7 @@ describe("WorksheetAssigneeEditor", () => {
     );
 
     fireEvent.click(await screen.findByLabelText("Kiss Péter"));
-    fireEvent.click(screen.getByRole("button", { name: "Felelősök mentése" }));
+    fireEvent.click(screen.getByRole("button", { name: "Felelős mentése" }));
 
     await waitFor(() => expect(api.setAssignees).toHaveBeenCalled());
     expect(api.setAssignees.mock.calls[0]?.[2]).toEqual({
@@ -78,7 +78,7 @@ describe("WorksheetAssigneeEditor", () => {
     );
 
     fireEvent.click(await screen.findByLabelText("Sanyi"));
-    fireEvent.click(screen.getByRole("button", { name: "Felelősök mentése" }));
+    fireEvent.click(screen.getByRole("button", { name: "Felelős mentése" }));
 
     await waitFor(() => expect(api.setAssignees).toHaveBeenCalled());
     expect(api.setAssignees.mock.calls[0]?.[2]).toEqual({ userIds: [] });
@@ -96,7 +96,7 @@ describe("WorksheetAssigneeEditor", () => {
     );
 
     await screen.findByLabelText("Sanyi");
-    const save = screen.getByRole("button", { name: "Felelősök mentése" });
+    const save = screen.getByRole("button", { name: "Felelős mentése" });
     expect((save as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -112,9 +112,59 @@ describe("WorksheetAssigneeEditor", () => {
     );
 
     expect(screen.getByText("Sanyi")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Felelősök mentése" })).toBe(
+    expect(screen.queryByRole("button", { name: "Felelős mentése" })).toBe(
       null,
     );
     expect(api.assignableUsers).not.toHaveBeenCalled();
+  });
+
+  /*
+    A FELSOROLÁS ÉS A CÍMKÉK NEM DUPLÁZNAK (picasso a stage-képen: ugyanaz a név háromszor, a felsorolásban, a címkén és a jelölőnégyzetnél).
+    MI PIROSÍT: ha szerkesztéskor a külön felsorolás is megmarad a választó címkéi mellett; ha olvasáskor (nincs szerkesztési jog) eltűnik;
+    ha a "még nincs kiosztva senki" mondat egy üres lapon elmarad.
+  */
+  it("while editing the names stand once as chips; a reader gets the plain list; an empty sheet says so", async () => {
+    const view = render(
+      <WorksheetAssigneeEditor
+        worksheetId="worksheet-1"
+        token="token-1"
+        assignees={assignees}
+        canManage
+        onSaved={vi.fn()}
+      />,
+    );
+    await screen.findByLabelText("Kiss Péter");
+    // the chip row names the assigned person once; no plain <ul> list of the saved names beside it
+    expect(
+      screen.getByRole("list", { name: "Kiválasztott felelősök" }),
+    ).toBeTruthy();
+    expect(screen.getAllByRole("list")).toHaveLength(1);
+    view.unmount();
+
+    const reader = render(
+      <WorksheetAssigneeEditor
+        worksheetId="worksheet-1"
+        token="token-1"
+        assignees={assignees}
+        canManage={false}
+        onSaved={vi.fn()}
+      />,
+    );
+    expect(screen.getAllByRole("listitem").length).toBe(assignees.length);
+    expect(screen.queryByLabelText("Felelős keresése")).toBeNull();
+    reader.unmount();
+
+    render(
+      <WorksheetAssigneeEditor
+        worksheetId="worksheet-1"
+        token="token-1"
+        assignees={[]}
+        canManage
+        onSaved={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByText("Erre a munkalapra még nincs kiosztva senki."),
+    ).toBeTruthy();
   });
 });

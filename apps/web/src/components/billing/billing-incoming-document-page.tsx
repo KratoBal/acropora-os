@@ -1,8 +1,8 @@
 "use client";
 
+import { PilotBackLink } from "@/components/pilot/pilot-back-link";
 import {
   Alert,
-  Icon,
   PilotButton,
   PilotDataGrid,
   PilotDataItem,
@@ -15,14 +15,13 @@ import {
 import {
   currencyLabel,
   hasPermission,
-  INCOMING_BANK_MATCH_LABELS,
+  incomingBankMatchLabel,
   INCOMING_NOT_TO_PAIR_REASON_LABELS,
   INCOMING_PAYMENT_STATE_LABELS,
   INVOICE_FORMAT_LABELS,
   PERMISSIONS,
   type IncomingDocumentDetail,
 } from "@acropora/types";
-import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
@@ -32,6 +31,10 @@ import { BillingDetailHeader } from "./billing-detail-header";
 import { BILLING_LIST_PATH, formatDay } from "./billing-document-table";
 import { formatMoney, trimDecimal } from "./billing-editor-state";
 import { PaymentBadge } from "./billing-payment";
+import {
+  usePdfNumberConfirm,
+  withPdfNumberConfirm,
+} from "./pdf-number-confirm";
 
 const vatRateText = (rate: string) =>
   /^\d+(\.\d+)?$/.test(rate) ? `${trimDecimal(rate)}%` : rate;
@@ -86,6 +89,7 @@ export function BillingIncomingDocumentPage({
     hasPermission(session.user, PERMISSIONS.FINANCE_MANAGE) &&
     !documentId.includes(":"),
   );
+  const pdfNumber = usePdfNumberConfirm();
   const [attachBusy, setAttachBusy] = useState(false);
   const [attachError, setAttachError] = useState<string | null>(null);
   // „Nem könyvelendő” (Balázs, 2026-10-26): ugyanaz a jog és ugyanaz a feltétel, mint a PDF csatolásnál
@@ -208,9 +212,17 @@ export function BillingIncomingDocumentPage({
     setAttachBusy(true);
     setAttachError(null);
     try {
-      setDetail(
-        await billingDocumentsApi.attachIncomingPdf(token, documentId, file),
+      const attached = await withPdfNumberConfirm(
+        (confirm) =>
+          billingDocumentsApi.attachIncomingPdf(
+            token,
+            documentId,
+            file,
+            confirm,
+          ),
+        pdfNumber.ask,
       );
+      if (attached) setDetail(attached);
     } catch (cause) {
       setAttachError(
         cause instanceof Error ? cause.message : "A PDF nem csatolható.",
@@ -263,13 +275,9 @@ export function BillingIncomingDocumentPage({
 
   return (
     <PilotThemeRoot theme="light" className="space-y-6">
-      <Link
-        href={`${BILLING_LIST_PATH}?nezet=bejovo`}
-        className="inline-flex items-center gap-1.5 rounded-md bg-white px-3 py-2 text-sm font-medium text-pilot-grey-800 ring-1 ring-pilot-grey-200 hover:bg-pilot-grey-50"
-      >
-        <Icon name="chevron-left" size={14} />
-        Vissza a listához
-      </Link>
+      <PilotBackLink href={`${BILLING_LIST_PATH}?nezet=bejovo`} flush>
+        Bejövő számlák
+      </PilotBackLink>
 
       <BillingDetailHeader
         eyebrow={
@@ -301,7 +309,7 @@ export function BillingIncomingDocumentPage({
             <span
               className={`rounded-full px-2.5 py-1 text-xs font-semibold ${bankPillTone(bank.state)}`}
             >
-              {INCOMING_BANK_MATCH_LABELS[bank.state]}
+              {incomingBankMatchLabel(bank)}
             </span>
             {detail.cancelled ? (
               <span className="rounded-full bg-pilot-red-50 px-2.5 py-1 text-xs font-semibold text-pilot-red-700">
@@ -723,9 +731,13 @@ export function BillingIncomingDocumentPage({
                   ? purchase
                     ? "Beszerzésből jött számla: a fizetés a banki párosításból ismert (a terhelések lent), ha a képe párosodott."
                     : "Postafiókos számla: a fizetés a banki párosításból ismert (a terhelések lent)."
-                  : detail.paymentSource === "BANK_PAIRING"
-                    ? "A Számlázz.hu ehhez a számlához nem küldött kifizetési adatot; nálunk fizetett a banki párosítás alapján (a terhelések lent)."
-                    : "Nincs adat: a Számlázz.hu ehhez a számlához nem küldött kifizetési adatot. Ez nem azt jelenti, hogy nincs kifizetve."}
+                  : detail.paymentSource === "ISSUER_PAID"
+                    ? "A számlán a fizetési mód „Fizetve”: a kiállító állítása szerint a számla rendezett, a kifizetés napja nem ismert, ezért banki terhelés nincs."
+                    : detail.paymentSource === "CARRIER_SETOFF"
+                      ? "A futár a díjszámlát levonta az utánvét-utalásból (a jóváírás napja a fizetés napja), ezért nincs hozzá banki terhelés."
+                      : detail.paymentSource === "BANK_PAIRING"
+                        ? "A Számlázz.hu ehhez a számlához nem küldött kifizetési adatot; nálunk fizetett a banki párosítás alapján (a terhelések lent)."
+                        : "Nincs adat: a Számlázz.hu ehhez a számlához nem küldött kifizetési adatot. Ez nem azt jelenti, hogy nincs kifizetve."}
               </p>
             )}
           </PilotSection>
@@ -736,7 +748,7 @@ export function BillingIncomingDocumentPage({
           >
             <div className="space-y-2 text-sm">
               <p className="font-semibold text-pilot-grey-900">
-                {INCOMING_BANK_MATCH_LABELS[bank.state]}
+                {incomingBankMatchLabel(bank)}
               </p>
               {bank.reason ? (
                 <p className="text-pilot-grey-600">
@@ -824,6 +836,7 @@ export function BillingIncomingDocumentPage({
           </PilotSection>
         </aside>
       </div>
+      {pdfNumber.dialog}
     </PilotThemeRoot>
   );
 }

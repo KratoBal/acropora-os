@@ -4,6 +4,10 @@
  */
 
 import type { UserRole } from "./auth.js";
+import type {
+  CommonServiceStatus,
+  CommonServiceStatusReason,
+} from "./common-service-status.js";
 
 export type ConversationTypeValue = "DIRECT" | "GROUP";
 export type ConversationAudienceValue = "INTERNAL" | "PARTNER";
@@ -131,8 +135,19 @@ export interface ConversationContextCard {
    * `ServiceJobStatusValue`; a feliratot a kliens adja.
    */
   status: string | null;
+  /**
+   * A KÖZÖS ÁLLAPOT ÉS AZ OKA (kártya 7f23785c, a közös szótár a lista és az adatlap után): a szerver vezeti le a tárolt állapotból és a
+   * munkalapok tényeiből, ugyanúgy, mint a hibajegy-listán. Csak `SERVICE_JOB` kártyán, és csak annak, aki a szervizt látja; opcionális: a régi válasz és a fixtúrák nélküle épülnek.
+   */
+  commonStatus?: CommonServiceStatus | null;
+  commonReason?: CommonServiceStatusReason | null;
   createdAt: string | null;
   restricted: boolean;
+  /**
+   * A KAPCSOLT JEGY FAJTÁJA (`SERVICE_JOB` kártyánál): a karbantartási lap nem hibajegy (Balázs, 2026-11-18 11:31 UTC; acrobot 56118), tehát
+   * a felirat és a link ebből jön. Munkalapnál és régi válasznál hiányzik: hibajegynek számít.
+   */
+  jobKind?: "REPAIR" | "MAINTENANCE" | null;
 }
 
 export interface ConversationListItem {
@@ -148,6 +163,8 @@ export interface ConversationListItem {
   unreadCount: number;
   /** 4. fázis: a kötés típusa a listán („Munkalaphoz kapcsolva”); nincs kötés: null. */
   contextType?: ConversationContextType | null;
+  /** `SERVICE_JOB` kötésnél a jegy fajtája (a lista alcíme: hibajegy vagy karbantartási lap); különben hiányzik vagy null. */
+  contextJobKind?: "REPAIR" | "MAINTENANCE" | null;
 }
 
 /**

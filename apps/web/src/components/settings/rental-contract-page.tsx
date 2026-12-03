@@ -21,6 +21,8 @@ import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { rentalSettingsApi } from "@/lib/api/rental-settings";
 
+import { RentalContractPreview } from "./rental-contract-preview";
+
 /**
  * The late-fee multiplier as typed: a comma or a point, at most two decimals, in range; empty is "not set yet" (`null`).
  * `undefined` when the text is not a valid value, so the page can say so instead of sending it.
@@ -144,6 +146,7 @@ export function RentalContractPage() {
   return (
     <div className="space-y-6">
       <PageHeader
+        eyebrow="Beállítások"
         title="Bérleti szerződés"
         description="A bérléskor nyomtatott szerződés szövege. A {{mezo}} alakú helyekre a rendszer a bérlés adatait írja. A szöveg, a szorzó és a napok a bérléskor rögzülnek: egy változtatás csak az új bérlésekre vonatkozik, a már megkötött szerződés újranyomtatva sem változik."
       />
@@ -197,17 +200,28 @@ export function RentalContractPage() {
           </h2>
         </CardHeader>
         <CardContent className="space-y-4">
-          <p className="text-sm text-dusk-600">
+          <p className="text-sm text-dusk-700">
             A „## ” kezdetű sor fejléc, az üres sor új bekezdés, a [[alairas]]
             sor a két aláírásvonal.
           </p>
-          <Textarea
-            aria-label="A szerződés szövege"
-            rows={24}
-            value={template}
-            maxLength={RENTAL_CONTRACT_LIMITS.template.max}
-            onChange={(event) => setTemplate(event.target.value)}
-          />
+          {/* the raw text and its preview side by side on a wide screen, the preview under it on a narrow one (Picasso 3.28) */}
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+            <Textarea
+              aria-label="A szerződés szövege"
+              rows={24}
+              value={template}
+              maxLength={RENTAL_CONTRACT_LIMITS.template.max}
+              onChange={(event) => setTemplate(event.target.value)}
+            />
+            <div className="space-y-2">
+              <p className="text-sm font-medium text-dusk-900">
+                Előnézet (a mezők helyén a nevük)
+              </p>
+              <div className="xl:max-h-[38rem] xl:overflow-y-auto">
+                <RentalContractPreview template={template} />
+              </div>
+            </div>
+          </div>
           {unknown.length > 0 ? (
             <Alert
               variant="danger"
@@ -231,13 +245,13 @@ export function RentalContractPage() {
             </Button>
           </div>
           <div className="space-y-1">
-            <p className="text-sm font-medium text-dusk-800">
+            <p className="text-sm font-medium text-dusk-900">
               Választható mezők
             </p>
-            <ul className="grid grid-cols-1 gap-1 text-sm text-dusk-600 sm:grid-cols-2">
+            <ul className="grid grid-cols-1 gap-1 text-sm text-dusk-700 sm:grid-cols-2">
               {Object.entries(RENTAL_CONTRACT_VARIABLES).map(([key, label]) => (
                 <li key={key}>
-                  <code className="text-dusk-800">{`{{${key}}}`}</code>: {label}
+                  <code className="text-dusk-900">{`{{${key}}}`}</code>: {label}
                 </li>
               ))}
             </ul>

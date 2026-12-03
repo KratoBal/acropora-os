@@ -12,6 +12,12 @@ import type {
 } from "@acropora/types";
 
 import { generateCode } from "../../common/code-generator.util.js";
+import {
+  unasPointsPlan,
+  unasPointsReferenceChunks,
+  type UnasCustomerPointsCounts,
+  type UnasPointsReference,
+} from "./unas-customer-points.js";
 import { retryOnTakenCode } from "../../common/unique-code.util.js";
 import {
   emptyBackfillCounts,
@@ -312,6 +318,7 @@ export class UnasCustomerSyncRepository extends Repository {
                   email: canonical.email,
                   phone: canonical.phone,
                   ...unasCustomerFill(customer),
+                  ...unasPointsOf(customer, windowEnd),
                   addresses: {
                     create: [canonical.billing, canonical.shipping]
                       .filter((address): address is AddressInput =>
@@ -352,6 +359,14 @@ export class UnasCustomerSyncRepository extends Repository {
               unchangedCount += 1;
               continue;
             }
+
+            // THE POINTS BALANCE (card 5cb844bf), outside the hash: a changed balance alone is saved, with the time it was read
+            const points = unasPointsOf(customer, windowEnd);
+            if (points)
+              await tx.customer.update({
+                where: { id: reference.entityId },
+                data: points,
+              });
 
             // outside the hash: an unchanged UNAS record still fills an empty tax field once
             const filled = await fillEmptyFields(
@@ -452,6 +467,36 @@ export class UnasCustomerSyncRepository extends Repository {
   }
 
   /**
+   * THE POINTS-ONLY SYNC (card 5cb844bf): the balance and its read time onto the customers the sync already linked, nothing else
+   * (`unasPointsPlan`). One update per customer, outside a transaction: each write stands alone and a repeat writes the same.
+   */
+  async applyPoints(
+    customers: readonly UnasApiCustomer[],
+    readAt: Date,
+  ): Promise<UnasCustomerPointsCounts> {
+    // in slices: one bound parameter per customer, and the whole UNAS list may outgrow the Postgres limit (barracuda, #3176)
+    const references: UnasPointsReference[] = [];
+    for (const ids of unasPointsReferenceChunks(customers))
+      references.push(
+        ...(await prisma.externalReference.findMany({
+          where: {
+            system: "UNAS",
+            entityType: EXTERNAL_ENTITY_TYPE,
+            externalId: { in: ids },
+          },
+          select: { externalId: true, entityId: true, metadata: true },
+        })),
+      );
+    const { writes, counts } = unasPointsPlan(customers, references);
+    for (const write of writes)
+      await prisma.customer.update({
+        where: { id: write.entityId },
+        data: { unasPointsBalance: write.balance, unasPointsReadAt: readAt },
+      });
+    return counts;
+  }
+
+  /**
    * THE ONE-TIME BACKFILL of the existing rows from a full UNAS pull (acrobot 42670), with the sync's own
    * fill-if-empty rule, in one transaction with its marker event. Null when it already ran. Writes nothing but the
    * empty tax fields and the company name; a merged reference is skipped as in the sync.
@@ -525,4 +570,17 @@ export class UnasCustomerSyncRepository extends Repository {
       },
     );
   }
+}
+
+/**
+ * A VEVŐ UNAS-PONTEGYENLEGE A SZINKRONBÓL (kártya 5cb844bf): az egyenleg és az olvasás ideje, vagy semmi, ha a válasz nem adott
+ * egyenleget (ismeretlen: a korábbi érték marad, nem írjuk felül üressel).
+ */
+export function unasPointsOf(
+  customer: Pick<UnasApiCustomer, "pointsBalance">,
+  readAt: Date,
+): { unasPointsBalance: number; unasPointsReadAt: Date } | null {
+  return typeof customer.pointsBalance === "number"
+    ? { unasPointsBalance: customer.pointsBalance, unasPointsReadAt: readAt }
+    : null;
 }

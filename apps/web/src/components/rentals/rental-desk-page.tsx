@@ -31,6 +31,7 @@ import {
   rentalPreview,
   rentalRequest,
   type RentalForm,
+  rentalMissing,
 } from "./rental-form";
 import { RentalReturnPanel } from "./rental-return-panel";
 import { RentalReturnedList } from "./rental-returned-list";
@@ -40,6 +41,37 @@ import { RentalReturnedList } from "./rental-returned-list";
  * existing customer register; while the desk types the name, phone or e-mail, matching customers are offered, so a returning
  * renter is not written twice. A device out is taken back from its row (S4): the panel settles the fee and the deposit.
  */
+/**
+ * A KÖTELEZŐ ÉS A NEM KÖTELEZŐ MEZŐ JELÖLÉSE (Picasso 3.14, acrobot): ugyanaz a két jel, mint az új hibajegy, munkalap és karbantartás űrlapokon: a kötelező mező
+ * címkéje után piros csillag (a felolvasónak "kötelező"), a nem kötelezőé után szürkén "(nem kötelező)". A felirat szövege az `aria-label`-ben változatlan
+ * marad, a kötelezőséget az `aria-required` mondja ki. A mezők kötelezősége a `rentalRequest` szabálya: ez a felirat nem új szabály, csak kimondja.
+ */
+function FieldLabel({
+  text,
+  requirement,
+}: {
+  text: string;
+  requirement: "required" | "optional";
+}) {
+  return (
+    <span className="text-sm font-medium text-dusk-700">
+      {text}
+      {requirement === "required" ? (
+        <>
+          <span aria-hidden="true" className="text-red-600">
+            *
+          </span>
+          <span className="sr-only"> (kötelező)</span>
+        </>
+      ) : (
+        <span className="ml-1.5 text-xs font-normal text-dusk-500">
+          (nem kötelező)
+        </span>
+      )}
+    </span>
+  );
+}
+
 export function RentalDeskPage({
   now = () => new Date(),
 }: {
@@ -161,6 +193,8 @@ export function RentalDeskPage({
     }
   };
 
+  const missing = rentalMissing(form, customer);
+
   const save = async () => {
     const request = rentalRequest(form, customer);
     if (!request.ok) {
@@ -192,12 +226,20 @@ export function RentalDeskPage({
   const field = (
     key: keyof RentalForm,
     label: string,
-    options: { type?: string; inputMode?: "numeric" | "tel" | "email" } = {},
+    options: {
+      type?: string;
+      inputMode?: "numeric" | "tel" | "email";
+      requirement?: "required" | "optional";
+    } = {},
   ) => (
     <label className="block space-y-1">
-      <span className="text-sm font-medium text-dusk-700">{label}</span>
+      <FieldLabel
+        text={label}
+        requirement={options.requirement ?? "required"}
+      />
       <Input
         aria-label={label}
+        aria-required={(options.requirement ?? "required") === "required"}
         type={options.type}
         inputMode={options.inputMode}
         value={form[key]}
@@ -329,9 +371,10 @@ export function RentalDeskPage({
           </CardHeader>
           <CardContent className="space-y-5">
             <label className="block space-y-1">
-              <span className="text-sm font-medium text-dusk-700">Eszköz</span>
+              <FieldLabel text="Eszköz" requirement="required" />
               <Select
                 aria-label="Eszköz"
+                aria-required="true"
                 value={form.equipmentId}
                 onChange={(event) => chooseEquipment(event.target.value)}
               >
@@ -360,7 +403,7 @@ export function RentalDeskPage({
                     <p className="font-medium text-dusk-900">
                       {customer.displayName} ({customer.customerNumber})
                     </p>
-                    <p className="text-dusk-600">
+                    <p className="text-dusk-700">
                       {[customer.phone, customer.email, customer.address]
                         .filter(Boolean)
                         .join(" · ")}
@@ -373,11 +416,10 @@ export function RentalDeskPage({
               ) : (
                 <>
                   <label className="block space-y-1">
-                    <span className="text-sm font-medium text-dusk-700">
-                      Típus
-                    </span>
+                    <FieldLabel text="Típus" requirement="required" />
                     <Select
                       aria-label="Bérlő típusa"
+                      aria-required="true"
                       value={form.customerType}
                       onChange={(event) =>
                         set("customerType")(event.target.value)
@@ -405,7 +447,7 @@ export function RentalDeskPage({
                   </div>
                   {matches.length > 0 ? (
                     <div className="space-y-2 rounded-lg border border-dusk-200 p-3">
-                      <p className="text-sm font-medium text-dusk-800">
+                      <p className="text-sm font-medium text-dusk-900">
                         Már szerepel a vevőtörzsben?
                       </p>
                       <ul className="space-y-2">
@@ -443,7 +485,10 @@ export function RentalDeskPage({
               {field("plannedReturnAt", "Tervezett visszahozás", {
                 type: "datetime-local",
               })}
-              {field("depositHuf", "Kaució (Ft)", { inputMode: "numeric" })}
+              {field("depositHuf", "Kaució (Ft)", {
+                inputMode: "numeric",
+                requirement: "optional",
+              })}
             </div>
             <p className="text-sm text-dusk-700">
               Várható díj:{" "}
@@ -452,9 +497,7 @@ export function RentalDeskPage({
                 : "válassz eszközt és érvényes időszakot"}
             </p>
             <label className="block space-y-1">
-              <span className="text-sm font-medium text-dusk-700">
-                Megjegyzés
-              </span>
+              <FieldLabel text="Megjegyzés" requirement="optional" />
               <Textarea
                 aria-label="Megjegyzés"
                 value={form.note}
@@ -462,9 +505,27 @@ export function RentalDeskPage({
                 onChange={(event) => set("note")(event.target.value)}
               />
             </label>
-            <Button disabled={saving} onClick={() => void save()}>
-              {saving ? "Rögzítés…" : "Bérlés rögzítése"}
-            </Button>
+            {/*
+              THE FORM'S ONE BUTTON ROW (Picasso R11, acrobot 62575): the missing fields on the left ("Hiányzik: ..."), the button on the
+              right, as the shared pilot form row (`PilotFormActions`). Drawn with this page's own (dusk) parts: the page is not on the
+              pilot set yet, and the two must not mix on one page (no-dusk-twin-in-pilot).
+            */}
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-h-5 sm:flex-1">
+                {missing.length ? (
+                  <p
+                    role="status"
+                    aria-live="polite"
+                    className="text-sm font-medium text-red-700"
+                  >
+                    Hiányzik: {missing.join(", ")}
+                  </p>
+                ) : null}
+              </div>
+              <Button disabled={saving} onClick={() => void save()}>
+                {saving ? "Létrehozás…" : "Bérlés létrehozása"}
+              </Button>
+            </div>
           </CardContent>
         </Card>
       ) : null}

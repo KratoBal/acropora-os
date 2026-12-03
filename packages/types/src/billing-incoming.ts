@@ -53,10 +53,12 @@ export const INCOMING_BANK_MATCH_LABELS: Readonly<
 
 /**
  * A „nem párosítandó” okai. NOT_BOOKABLE: a számlát kézzel „Nem könyvelendő”-nek
- * jelölték (Balázs, 2026-10-26); ez nyer minden más ok előtt.
+ * jelölték (Balázs, 2026-10-26); ez nyer minden más ok előtt. CASH: a számla
+ * fizetési módja készpénz (Balázs, 2026-12-03, kártya c25b21bf): banki tétel nem
+ * lesz hozzá, a „Nincs banki pár” félrevezető volna.
  */
 export type IncomingNotToPairReason =
-  "NOT_BOOKABLE" | "NOT_COMPANY" | "PROFORMA" | "ZERO_TOTAL";
+  "NOT_BOOKABLE" | "NOT_COMPANY" | "PROFORMA" | "ZERO_TOTAL" | "CASH";
 
 /** A „nem párosítandó” oka, a felületen kiírva. */
 export const INCOMING_NOT_TO_PAIR_REASON_LABELS: Readonly<
@@ -67,7 +69,17 @@ export const INCOMING_NOT_TO_PAIR_REASON_LABELS: Readonly<
   NOT_COMPANY: "A számla nem a cégre szól.",
   PROFORMA: "Díjbekérő, nem számla: nem kerül banki párosításra.",
   ZERO_TOTAL: "Nulla végösszegű számla, nincs fizetés.",
+  CASH: "Készpénzben fizetve, nincs banki tétel.",
 };
+
+/** A lista rövid felirata: a készpénzes számla „Készpénzes”, minden más az állapot felirata. */
+export const incomingBankMatchLabel = (match: {
+  state: IncomingBankMatchState;
+  reason: IncomingNotToPairReason | null;
+}): string =>
+  match.reason === "CASH"
+    ? "Készpénzes"
+    : INCOMING_BANK_MATCH_LABELS[match.state];
 
 export interface IncomingBankMatch {
   state: IncomingBankMatchState;
@@ -81,6 +93,18 @@ export interface IncomingBankMatch {
 export type IncomingDateBasis = "ISSUE" | "FULFILLMENT";
 
 /** `GET /billing/incoming-documents` lekérdezése. */
+/**
+ * A BEJÖVŐ LISTA RENDEZHETŐ OSZLOPAI (Balázs kérése, kártya 2f6369a4): a szerver mezői. A lista a memóriában áll össze (a szűrés és a
+ * lapozás is ott fut), ezért a rendezés a szűrés UTÁN, a lapozás ELŐTT megy, a megjelenített értékkel.
+ */
+export const INCOMING_SORT_FIELDS = [
+  "documentNumber",
+  "supplierName",
+  "issueDate",
+  "grossAmount",
+] as const;
+export type IncomingSortField = (typeof INCOMING_SORT_FIELDS)[number];
+
 export interface IncomingDocumentListQuery {
   page?: number;
   pageSize?: number;
@@ -97,6 +121,9 @@ export interface IncomingDocumentListQuery {
   bankMatch?: IncomingBankMatchState;
   /** csak az ellenőrizendő (vagy csak az ellenőrzött) postafiókos sorok */
   review?: IncomingReviewState;
+  /** A rendezett oszlop és az irány; nélkülük az eddigi sorrend. */
+  sort?: IncomingSortField;
+  direction?: "asc" | "desc";
 }
 
 /**

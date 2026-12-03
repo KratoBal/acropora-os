@@ -46,10 +46,17 @@ export class OperationsLogEntriesController {
     return this.service.templatesForAsset(assetId);
   }
 
+  /** A telefon üzemeltetési napló kezdőképernyője: mely eszközökhöz van aktív sablon (csak azonosítók). */
+  @Get("assets-with-templates")
+  @RequirePermissions(PERMISSIONS.OPERATIONS_LOG_RECORD)
+  assetsWithTemplates() {
+    return this.service.assetsWithTemplates();
+  }
+
   @Get("colleagues")
   @RequirePermissions(PERMISSIONS.OPERATIONS_LOG_RECORD)
-  colleagues() {
-    return this.service.colleagues();
+  colleagues(@CurrentUser() user: AuthenticatedUser) {
+    return this.service.colleagues(user.id);
   }
 
   @Post("entries")

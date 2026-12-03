@@ -28,7 +28,9 @@ import {
   ShippingFilterSelect,
   ShippingFlagsCell,
 } from "@/components/products/shipping-flags";
+import { isNegativeStock } from "@/components/products/product-list-page";
 import { productApi } from "@/lib/api/products";
+import { unasStatusWords } from "@/lib/integrations/unas-status";
 
 const PAGE_SIZE = 25;
 
@@ -73,7 +75,7 @@ export const PRODUCT_COLUMNS: PilotTableColumn<ProductRow>[] = [
     header: "Cikkszám",
     width: "150px",
     cell: (item) => (
-      <span className="font-mono text-xs text-dusk-600">
+      <span className="font-mono text-xs text-dusk-700">
         {item.primarySku ?? "—"}
       </span>
     ),
@@ -89,7 +91,7 @@ export const PRODUCT_COLUMNS: PilotTableColumn<ProductRow>[] = [
           fractionDigits: 2,
         })}
         {item.saleGrossPrice ? (
-          <span className="ml-2 text-xs text-dusk-400 line-through">
+          <span className="ml-2 text-xs text-dusk-500 line-through">
             {formatMoney(item.grossPrice, "HUF", { fractionDigits: 2 })}
           </span>
         ) : null}
@@ -100,7 +102,19 @@ export const PRODUCT_COLUMNS: PilotTableColumn<ProductRow>[] = [
     id: "stock",
     header: "Készlet",
     width: "110px",
-    cell: (item) => formatStock(item.stockOnHand),
+    cell: (item) =>
+      isNegativeStock(item.stockOnHand) ? (
+        // a negative stock is flagged as on the Termékek list (#2922; Picasso 3.19: here it stood plain among the others)
+        <span
+          title="Negatív készlet"
+          className="font-semibold text-pilot-red-700"
+        >
+          {formatStock(item.stockOnHand)}
+          <span className="sr-only"> (negatív készlet)</span>
+        </span>
+      ) : (
+        formatStock(item.stockOnHand)
+      ),
   },
   {
     // a82ed229: the shipping flags; "nincs vizsgálva" is not "nincs korlát"
@@ -114,8 +128,15 @@ export const PRODUCT_COLUMNS: PilotTableColumn<ProductRow>[] = [
     header: "Webshop státusz",
     width: "150px",
     cell: (item) => (
-      <span className="font-mono text-xs text-dusk-600">
-        {item.unasListing?.externalStatus ?? "—"}
+      <span
+        className="text-xs text-dusk-700"
+        title={
+          item.unasListing?.externalStatus
+            ? `UNAS státuszkód: ${item.unasListing.externalStatus}`
+            : undefined
+        }
+      >
+        {unasStatusWords(item.unasListing?.externalStatus) ?? "—"}
       </span>
     ),
   },
@@ -129,7 +150,7 @@ export const PRODUCT_COLUMNS: PilotTableColumn<ProductRow>[] = [
           href={item.unasListing.productUrl}
           target="_blank"
           rel="noreferrer"
-          className="text-brand-700 hover:underline"
+          className="text-pilot-aqua-700 hover:underline"
         >
           Webshopban
         </a>

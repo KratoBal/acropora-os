@@ -23,6 +23,7 @@ import {
   type PartnerScope,
 } from "../auth/partner-scope.util.js";
 import { assignedUnitIdsFor } from "../service-jobs/assigned-units.query.js";
+import { commonJobStates } from "../service-jobs/common-job-states.js";
 import { serviceJobVisibilityWhere } from "../service-jobs/service-job-visibility.js";
 import { worksheetListWheres } from "../worksheets/worksheets.repository.js";
 
@@ -37,10 +38,17 @@ export const STALE_MEASUREMENT_AFTER_DAYS = 14;
  */
 export const UPCOMING_MAINTENANCE_WINDOW_DAYS = 30;
 
-const openTicketStatus: Prisma.ServiceJobWhereInput = {
+/**
+ * A NYITOTT HIBAJEGY: CSAK A HIBAJEGY (`kind: "REPAIR"`). A szerződésből keletkező karbantartási lap a háttérben ServiceJob(MAINTENANCE), de a
+ * felhasználó sehol nem láthatja hibajegyként (Balázs és Luca, 2026-11-18; acrobot 55785): a kezdőlap "nyitott hibajegy" csempéje és száma nem
+ * számolja és nem sorolja fel. Egy közös feltétel mind a két lekérdezésre.
+ */
+export const OPEN_TICKET_WHERE: Prisma.ServiceJobWhereInput = {
+  kind: "REPAIR",
   status: { notIn: ["COMPLETED", "CANCELLED"] },
   hiddenAt: null,
 };
+const openTicketStatus = OPEN_TICKET_WHERE;
 
 function dateOnly(value: Date): string {
   return value.toISOString().slice(0, 10);
@@ -131,19 +139,28 @@ export class DashboardRepository extends Repository {
           jobNumber: true,
           title: true,
           status: true,
+          kind: true,
           createdAt: true,
         },
       }),
     ]);
+    // the shared state (card 7f23785c), read in one batch for the listed rows, as on the ticket list
+    const states = await commonJobStates(this.database, rows);
     return {
       count,
-      items: rows.map((row) => ({
-        id: row.id,
-        number: row.jobNumber,
-        title: row.title,
-        status: row.status,
-        createdAt: row.createdAt.toISOString(),
-      })),
+      items: rows.map((row) => {
+        const state = states.get(row.id);
+        return {
+          id: row.id,
+          number: row.jobNumber,
+          title: row.title,
+          status: row.status,
+          ...(state
+            ? { commonStatus: state.status, commonReason: state.reason }
+            : {}),
+          createdAt: row.createdAt.toISOString(),
+        };
+      }),
     };
   }
 
@@ -484,7 +501,13 @@ export class DashboardRepository extends Repository {
   async activity(): Promise<DashboardActivity> {
     const [tickets, worksheets, measurements] = await Promise.all([
       this.database.serviceJobEvent.findMany({
-        where: { kind: "STATUS_CHANGE", fromStatus: null, toStatus: "NEW" },
+        // a ticket's opening only: a maintenance sheet is created too, but it is no ticket, and "új hibajegyet nyitott" would be untrue (acrobot 56109)
+        where: {
+          kind: "STATUS_CHANGE",
+          fromStatus: null,
+          toStatus: "NEW",
+          serviceJob: { kind: "REPAIR" },
+        },
         orderBy: { createdAt: "desc" },
         take: 10,
         select: {

@@ -64,7 +64,7 @@ function setup(
   over: {
     invoice?: WebshopOrderInvoiceRow;
     /** A Számlázz.hu számlája, a rendeléshez kötve (előre utalás, bb3a6bd5). */
-    external?: { id: string; number: string };
+    external?: { id: string; number: string; kindCode?: string };
     parcelNumber?: string;
     createError?: CarrierError;
     noticeError?: Error;
@@ -73,10 +73,13 @@ function setup(
     order?: MedusaOrderDetailRow;
     tracking?: TrackingEvent[];
     trackingError?: CarrierError;
+    /** a táblába írás hibája (az audit nem változtathatja meg a választ) */
+    auditError?: Error;
   } = {},
 ) {
   const calls: string[] = [];
   const created: CreateWebshopParcelInput[] = [];
+  const recorded: Record<string, unknown>[] = [];
   const notices: MedusaShippingNotice[] = [];
   const orders = {
     source: async () => ({
@@ -94,14 +97,35 @@ function setup(
     },
   } as unknown as WebshopOrdersService;
   const repository = {
+    // the order's invoice, or its issued final invoice (S4): the fake's own invoices here
+    settlingInvoices(
+      this: { invoices: (ids: string[]) => unknown },
+      ids: string[],
+    ) {
+      return this.invoices(ids);
+    },
     invoices: async (ids: string[]) =>
       new Map(over.invoice ? [[ids[0]!, over.invoice]] : []),
     externalInvoices: async (ids: string[]) =>
       new Map(
         over.external
-          ? [[ids[0]!, { ...over.external, link: "ORDER_NUMBER", paid: true }]]
+          ? [
+              [
+                ids[0]!,
+                {
+                  kindCode: "SZ",
+                  ...over.external,
+                  link: "ORDER_NUMBER",
+                  paid: true,
+                },
+              ],
+            ]
           : [],
       ),
+    recordCarrierUnexpectedResponse: async (input: Record<string, unknown>) => {
+      if (over.auditError) throw over.auditError;
+      recorded.push(input);
+    },
     recordParcelReleased: async (input: { orderId: string }) => {
       calls.push(`audit release ${input.orderId}`);
     },
@@ -137,6 +161,7 @@ function setup(
     calls,
     created,
     notices,
+    recorded,
     service: new WebshopOrderParcelService(orders, repository, parcels),
   };
 }
@@ -320,7 +345,7 @@ describe("WebshopOrderParcelService", () => {
     await assert.rejects(service.create("order_38", undefined, USER), {
       status: 409,
       message:
-        "Előre utalásnál a számlát a Számlázz.hu állítja ki a díjbekérő kifizetésekor; a csomag utána adható fel.",
+        "Előre utalásnál a számla az utalás beérkezése után állítható ki; a csomag utána adható fel.",
     });
     assert.equal(created.length, 0);
   });
@@ -331,6 +356,20 @@ describe("WebshopOrderParcelService", () => {
     });
     await service.create("order_38", undefined, USER);
     assert.equal(created.length, 1);
+  });
+
+  /*
+    AZ ELŐLEGSZÁMLA NEM ENGEDI EL A CSOMAGOT (d31a66a3, S2). MI PIROSÍT: egy Számlázz.hu előlegszámla (ES) a rendelés számlájaként
+    elengedi a csomagot, pedig a rendelés hátraléka még nincs számlázva.
+  */
+  it("a Számlázz.hu advance invoice (ES) does not let the parcel go", async () => {
+    const { created, service } = setup({
+      external: { id: "ext_2", number: "E-ACR-2026-78", kindCode: "ES" },
+    });
+    await assert.rejects(service.create("order_38", undefined, USER), {
+      status: 409,
+    });
+    assert.equal(created.length, 0);
   });
 
   it("after a released hold, no parcel until the link is paid", async () => {
@@ -375,6 +414,75 @@ describe("WebshopOrderParcelService", () => {
       (error) => {
         assert.equal((error as { status: number }).status, 422);
         assert.doesNotMatch((error as Error).message, /raw provider text/);
+        return true;
+      },
+    );
+  });
+
+  it("an unexpected carrier answer is kept in the table, and nothing else is", async () => {
+    const keys =
+      "no barcode in the create answer; answer keys: valid, parcels; parcel keys: clFox=set";
+    const unexpected = setup({
+      invoice: ISSUED,
+      createError: new CarrierError("UNEXPECTED_RESPONSE", "foxpost", keys),
+    });
+    await assert.rejects(
+      unexpected.service.create("order_38", undefined, USER),
+      { status: 503 },
+    );
+    assert.deepEqual(unexpected.recorded, [
+      {
+        userId: "user_1",
+        orderId: "order_38",
+        operation: "create",
+        carrier: "foxpost",
+        detail: keys,
+      },
+    ]);
+
+    const other = setup({
+      invoice: ISSUED,
+      createError: new CarrierError("DUPLICATE", "foxpost", "x"),
+    });
+    await assert.rejects(other.service.create("order_38", undefined, USER), {
+      status: 409,
+    });
+    assert.deepEqual(other.recorded, []);
+
+    // the label and tracking calls pass no audit context: the table gets only the create answer
+    const tracking = setup({
+      trackingError: new CarrierError("UNEXPECTED_RESPONSE", "foxpost", "t"),
+    });
+    await assert.rejects(tracking.service.tracking("order_38"), {
+      status: 503,
+    });
+    assert.deepEqual(tracking.recorded, []);
+  });
+
+  it("the audit detail is cut to 500 characters, and a failed audit write does not change the answer", async () => {
+    const long = setup({
+      invoice: ISSUED,
+      createError: new CarrierError(
+        "UNEXPECTED_RESPONSE",
+        "foxpost",
+        "k".repeat(900),
+      ),
+    });
+    await assert.rejects(long.service.create("order_38", undefined, USER), {
+      status: 503,
+    });
+    assert.equal((long.recorded[0]!.detail as string).length, 500);
+
+    const failing = setup({
+      invoice: ISSUED,
+      createError: new CarrierError("UNEXPECTED_RESPONSE", "foxpost", "k"),
+      auditError: new Error("db down"),
+    });
+    await assert.rejects(
+      failing.service.create("order_38", undefined, USER),
+      (error) => {
+        assert.equal((error as { status: number }).status, 503);
+        assert.doesNotMatch((error as Error).message, /db down/);
         return true;
       },
     );

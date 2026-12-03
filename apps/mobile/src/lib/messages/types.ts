@@ -90,8 +90,13 @@ export interface ConversationContextCard {
   number: string | null;
   partnerName: string | null;
   status: string | null;
+  /** A KÖZÖS ÁLLAPOT ÉS AZ OKA (kártya 7f23785c, 5. szelet), csak `SERVICE_JOB` kártyán; szöveg és elhagyható: régi válasz, ismeretlen érték, mindkettőnél a mai felirat áll. */
+  commonStatus?: string | null;
+  commonReason?: string | null;
   createdAt: string | null;
   restricted: boolean;
+  /** A kapcsolt lap fajtája (`SERVICE_JOB` kártyánál): a karbantartási lap nem hibajegy. Munkalapnál és régi válasznál hiányzik. */
+  jobKind?: "REPAIR" | "MAINTENANCE" | null;
 }
 
 export interface ConversationListItem {
@@ -105,6 +110,8 @@ export interface ConversationListItem {
   unreadCount: number;
   /** 4. fázis: a kötés típusa a listán; nincs kötés: null. */
   contextType?: ConversationContextType | null;
+  /** `SERVICE_JOB` kötésnél a kapcsolt lap fajtája (a lista alcíme: hibajegy vagy karbantartási lap); különben hiányzik vagy null. */
+  contextJobKind?: "REPAIR" | "MAINTENANCE" | null;
 }
 
 export interface ConversationListResponse {

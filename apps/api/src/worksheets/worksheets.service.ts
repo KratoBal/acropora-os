@@ -4,7 +4,9 @@ import {
   type PartnerScope,
 } from "../auth/partner-scope.util.js";
 import { assignedUnitIdsFor } from "../service-jobs/assigned-units.query.js";
+import { worksheetUnitAllowed } from "./worksheet-unit-scope.js";
 import { mayHideRows } from "../common/hidden-rows.js";
+import { budapestDayKey } from "../dashboard/budapest-day.js";
 import {
   canEditWorksheetEntry,
   describeEntryEditRefusal,
@@ -19,12 +21,22 @@ import {
 } from "./worksheet-signing-code.js";
 import { verifyPassword } from "../users/password.util.js";
 import { requireInternalWriter } from "./worksheet-internal-write.js";
+import {
+  FINISH_NEEDS_DESCRIPTION,
+  finishDecision,
+  finishTime,
+  photoAsset,
+  redrawsIssuedSheet,
+  workStepTime,
+} from "./worksheet-maintenance-work.js";
+import { isPrismaUniqueConstraintViolation } from "../common/prisma-error.util.js";
 import { randomUUID } from "node:crypto";
 
 import {
   BadRequestException,
   ForbiddenException,
   ConflictException,
+  HttpException,
   Inject,
   Injectable,
   Logger,
@@ -45,16 +57,24 @@ import {
   type DocumentStore,
 } from "../service-assets/document-store/document-store.js";
 import { DOCUMENT_STORE } from "../service-assets/document-store/document-store.provider.js";
-import { hasPermission, PERMISSIONS } from "@acropora/types";
+import {
+  hasPermission,
+  PERMISSIONS,
+  type WorksheetSignerCandidate,
+} from "@acropora/types";
 import type {
   AuthenticatedUser,
   WorksheetAttachableListResponse,
+  WorksheetCopyResult,
   WorksheetDetail,
+  WorksheetPhotoPhase,
   WorksheetVersionDiff,
 } from "@acropora/types";
 
 import type {
   AmendWorksheetDto,
+  FinishWorksheetWorkDto,
+  StartWorksheetWorkDto,
   CreateWorksheetDepartmentDto,
   CreateWorksheetDto,
   CreateWorksheetLineDto,
@@ -80,7 +100,19 @@ import {
   type NormalizedWorksheetContent,
   type NormalizedWorksheetLine,
 } from "./worksheet-content.js";
+import {
+  BULK_SHEETS_MAX,
+  mergeSheets,
+  pickIssuedSheet,
+  zipSheets,
+} from "./worksheet-bulk-sheets.js";
+import { isSheetArchive } from "./worksheet-sheet-regeneration.js";
 import { diffWorksheetVersions } from "./worksheet-diff.js";
+import {
+  copyOperationId,
+  WORKSHEET_COPY_MAX,
+  worksheetCopyInput,
+} from "./worksheet-copy.js";
 import {
   WORKSHEET_NUMBER_ISSUE_MESSAGES,
   type WorksheetNumberIssue,
@@ -89,8 +121,10 @@ import {
   WorksheetsRepository,
   type WorksheetCloseFailure,
 } from "./worksheets.repository.js";
+import { hideSupersededIssuedSheets } from "./worksheet-sheet-document.js";
 import type { WorksheetLineWriteResult } from "./worksheets.types.js";
 import {
+  currentVersionRow,
   toComparableVersion,
   toWorksheetDetail,
   type WorksheetDetailRow,
@@ -104,6 +138,31 @@ function isNumberIssue(reason: string): reason is WorksheetNumberIssue {
   return reason in WORKSHEET_NUMBER_ISSUE_MESSAGES;
 }
 
+function regenerationFailure(
+  reason: Extract<
+    Awaited<ReturnType<WorksheetsRepository["regenerateIssuedSheet"]>>,
+    { ok: false }
+  >["reason"],
+) {
+  if (reason === "NOT_FOUND")
+    return new NotFoundException("A munkalap nem található.");
+  if (reason === "NOT_CLOSED")
+    return new ConflictException(
+      "A munkalap még nincs lezárva: a PDF a lezáráskor készül, addig nincs mit újragenerálni.",
+    );
+  if (reason === "NO_SHEET")
+    return new ConflictException(
+      "A lezárt laphoz nincs kiadott PDF, ezért nincs mit újragenerálni. A hiányzó PDF pótlása külön lépés.",
+    );
+  if (reason === "SIGNED_SHEET_MISSING")
+    return new ConflictException(
+      "Az aláírt laphoz nincs végleges PDF, ezért nincs mit újragenerálni. A lezáráskori példány az aláírás előtti állapotot rögzíti, azt nem írjuk át.",
+    );
+  return new ConflictException(
+    "A PDF-et közben más is újragenerálta: töltsd újra a lapot.",
+  );
+}
+
 function closeFailure(reason: WorksheetCloseFailure) {
   if (reason === "NOT_FOUND")
     return new NotFoundException("A munkalap nem található.");
@@ -114,6 +173,24 @@ function closeFailure(reason: WorksheetCloseFailure) {
   if (isNumberIssue(reason))
     return new BadRequestException(WORKSHEET_NUMBER_ISSUE_MESSAGES[reason]);
   return new ConflictException("A munkalap lezárása nem sikerült.");
+}
+
+/** A partner (portál) mondata, ha a lapnak nincs jegye: neki nem nyílik jegy, és nincs mit tennie, csak szólni. */
+const PARTNER_NO_TICKET_MESSAGE =
+  "Ez a munkalap még nem írható alá: hiányzik hozzá a hibajegy. Szólj nekünk, és pótoljuk.";
+
+/**
+ * A LEZÁRT LAP KIOSZTÁSÁNAK TILTÁSA (acrobot, 2026-11-25, technikai döntés): a felelősök és az eszközök egy aláírt lapon nem módosíthatók (409). Ha
+ * az irodának javítania kell, az a munkalap újranyitásán (új verzió, indoklással) át megy; admin kivétel nincs.
+ */
+const CLOSED_ASSIGNMENT_MESSAGE = (what: string) =>
+  `A lezárt munkalap ${what} nem módosíthatók. Javításhoz nyisd újra a munkalapot új verzióban, indoklással.`;
+
+/** Két azonosító-lista ugyanaz a HALMAZ-e (sorrend és ismétlés nélkül). */
+function sameIds(a: readonly string[], b: readonly string[]): boolean {
+  const left = new Set(a);
+  const right = new Set(b);
+  return left.size === right.size && [...left].every((id) => right.has(id));
 }
 
 @Injectable()
@@ -166,13 +243,42 @@ export class WorksheetsService {
     actorUserId: string,
     scope: PartnerScope,
     caption?: string | null,
+    /** A karbantartási fázis, az eszköz és a telefon idempotencia-kulcsa (593d8014); a régi hívóknál üres. */
+    maintenance: {
+      phase?: WorksheetPhotoPhase;
+      assetId?: string;
+      clientOperationId?: string;
+    } = {},
   ) {
+    // AZ ÚJRAKÜLDÉS ELŐBB: a sorból másodszor érkező kép a korábbi sort kapja vissza, nem egy másodikat (ugyanaz a minta, mint az üzemeltetési naplónál)
+    const clientOperationId = maintenance.clientOperationId?.trim() || null;
+    if (clientOperationId) {
+      const existing =
+        await this.repository.documentByClientOperationId(clientOperationId);
+      if (existing) return replayedDocument(existing, id, actorUserId);
+    }
+
     // A JOGOSULTSAG ITT DOL EL, nem a magban: a lap sajat hatokor-szabalya
     // vonatkozik ra, es azt egy kozos modul nem ismerheti.
     const lap = await this.repository.detail(id, scope);
     if (!lap) throw new NotFoundException("A munkalap nem található.");
     // A HIANY EGYFELE ALAKBAN ALL, es a szabaly KOZOS a harom gazdan.
     const felirat = normalizeDocumentCaption(caption);
+    if (maintenance.phase && type !== "PHOTO")
+      throw new BadRequestException("Fázis csak fényképhez adható meg.");
+    // az eszközlistát csak a karbantartási kép kérdezi: a régi feltöltés útja változatlan
+    const asset =
+      maintenance.phase || maintenance.assetId
+        ? photoAsset(
+            lap.assets.map((link) => link.assetId),
+            maintenance.assetId,
+            maintenance.phase,
+          )
+        : ({ ok: true, assetId: null } as const);
+    if (!asset.ok)
+      throw new BadRequestException(
+        "A választott eszköz nem szerepel ezen a munkalapon.",
+      );
 
     if (!this.documentStore)
       throw new ServiceUnavailableException(
@@ -200,34 +306,138 @@ export class WorksheetsService {
       throw error;
     }
 
-    if (prepared.placement === "database")
-      return this.repository.addDocument({
-        ...prepared.common,
-        worksheetId: id,
-        type,
-        caption: felirat,
-        actorUserId,
-        content: prepared.content,
-      });
-
+    const row = {
+      ...prepared.common,
+      worksheetId: id,
+      type,
+      caption: felirat,
+      actorUserId,
+      phase: maintenance.phase ?? null,
+      assetId: asset.assetId,
+      clientOperationId,
+    };
+    let created;
     try {
-      return await this.repository.addDocument({
-        ...prepared.common,
-        worksheetId: id,
-        type,
-        caption: felirat,
-        actorUserId,
-        content: null,
-        storageKey: prepared.storageKey,
-      });
+      created =
+        prepared.placement === "database"
+          ? await this.repository.addDocument({
+              ...row,
+              content: prepared.content,
+            })
+          : await this.repository.addDocument({
+              ...row,
+              content: null,
+              storageKey: prepared.storageKey,
+            });
     } catch (error) {
       // A SOR NEM JOTT LETRE, TEHAT A FAJL SEM MARADHAT.
-      await discardStoredDocument(
-        { owner: "worksheet", ownerId: id, documentId },
-        { store: this.documentStore },
-      );
+      if (prepared.placement !== "database")
+        await discardStoredDocument(
+          { owner: "worksheet", ownerId: id, documentId },
+          { store: this.documentStore },
+        );
+      // két párhuzamos újraküldés: a vesztes a nyertes sorát kapja
+      if (
+        clientOperationId &&
+        isPrismaUniqueConstraintViolation(error, "clientOperationId")
+      ) {
+        const winner =
+          await this.repository.documentByClientOperationId(clientOperationId);
+        if (winner) return replayedDocument(winner, id, actorUserId);
+      }
       throw error;
     }
+
+    // a verziót csak a karbantartási kép olvassa: a régi feltöltés útja változatlan
+    if (maintenance.phase) {
+      const version = currentVersionRow(lap);
+      if (redrawsIssuedSheet(maintenance.phase, version))
+        // az aláírásra már kiküldött példányt a partner láthatta: annak archív sora megmarad (barracuda 63914)
+        await this.redrawAfterLatePhoto(
+          id,
+          version.sentForSignatureAt !== null,
+        );
+    }
+    return created;
+  }
+
+  /**
+   * A KIADOTT PDF ÚJRARAJZOLÁSA EGY KÉSVE BEÉRKEZETT KARBANTARTÁSI KÉP UTÁN (acrobot 63878). A feltöltés ettől NEM bukik el: a kép a
+   * lapon van, és a hiba a naplóba kerül; a lap kézi újragenerálása (`POST :id/sheet/regenerate`) ugyanezt pótolja. Archív sor csak a már
+   * kiküldött lapnál marad (`archive`): a ki nem küldött példányt senki nem látta, az csak ugyanannak a munkának a hiányos változata.
+   */
+  private async redrawAfterLatePhoto(
+    id: string,
+    archive: boolean,
+  ): Promise<void> {
+    try {
+      const result = await this.repository.regenerateIssuedSheet(id, {
+        actorName: "rendszer (késve beérkezett karbantartási fotó)",
+        at: new Date()
+          .toLocaleString("sv-SE", { timeZone: "Europe/Budapest" })
+          .slice(0, 16),
+        archive,
+      });
+      if (!result.ok)
+        this.logger.warn(
+          `worksheet ${id}: the issued sheet was not redrawn after a late maintenance photo (${result.reason})`,
+        );
+    } catch (error) {
+      this.logger.error(
+        `worksheet ${id}: redrawing the issued sheet after a late maintenance photo failed`,
+        error instanceof Error ? error.stack : String(error),
+      );
+    }
+  }
+
+  /**
+   * A KARBANTARTÁS KEZDÉSE A HELYSZÍNEN (593d8014). Belsős lépés, mint az átadás. Az Előtte fényképet a telefon kéri meg (lásd `worksheet-maintenance-work.ts`).
+   * Egy sorból újraküldött kezdés nem írja felül az első időpontot: a már elkezdett lap változatlanul jön vissza.
+   */
+  async startWork(
+    id: string,
+    input: StartWorksheetWorkDto,
+    actor: AuthenticatedUser,
+    now: Date = new Date(),
+  ): Promise<WorksheetDetail> {
+    requireInternalWriter(actor, "A karbantartás kezdése");
+    const lap = await this.requireWorksheet(id, { kind: "internal" });
+    if (lap.workStartedAt) return this.detailAfterWrite(id);
+    // az Előtte fotót a telefon kéri, nem itt: a képek a sorból később is beérhetnek (`worksheet-maintenance-work.ts` fejléce)
+    await this.repository.setWorkStarted(id, {
+      at: workStepTime(input.at, now),
+      byUserId: actor.id,
+    });
+    return this.detailAfterWrite(id);
+  }
+
+  /**
+   * A KARBANTARTÁS BEFEJEZÉSE (593d8014): leírás kell, ami a verzió `description` mezőjébe megy (acrobot 63878); az Utána fényképet a telefon kéri meg.
+   * Ugyanúgy újraküldhető, mint a kezdés. A lezárás külön lépés marad: az osztja a számot, és térerőt kér.
+   */
+  async finishWork(
+    id: string,
+    input: FinishWorksheetWorkDto,
+    actor: AuthenticatedUser,
+    now: Date = new Date(),
+  ): Promise<WorksheetDetail> {
+    requireInternalWriter(actor, "A karbantartás befejezése");
+    const lap = await this.requireWorksheet(id, { kind: "internal" });
+    if (lap.workFinishedAt) return this.detailAfterWrite(id);
+    const decision = finishDecision({
+      requestedDescription: input.description,
+      version: toWorksheetDetail(lap).currentVersion,
+    });
+    if (!decision.ok) throw new ConflictException(FINISH_NEEDS_DESCRIPTION);
+    // ha a kezdés még nem ért be a sorból, a befejezés hozza (a telefon a kezdés idejét is küldi)
+    const startedAt = lap.workStartedAt ?? workStepTime(input.startedAt, now);
+    await this.repository.setWorkFinished(id, {
+      startedAt,
+      at: finishTime(input.at, startedAt, now),
+      byUserId: actor.id,
+      draftVersion: decision.draftVersion,
+    });
+    return this.detailAfterWrite(id);
   }
 
   /**
@@ -261,10 +471,71 @@ export class WorksheetsService {
   }
 
   /** Egy lap csatolmanyai, tartalom nelkul. */
+  /**
+   * A KIJELÖLT LAPOK KIADOTT PDF-JEI EGY FÁJLBAN (kártya a785e580). Minden lapra a SAJÁT hatókör-ellenőrzés
+   * fut (ugyanaz a `detail`, mint az egy csatolmány letöltésénél): a hatókörön kívüli és a nem létező azonosító
+   * UGYANAZ a kihagyott, nem derül ki belőle, melyik volt. A kihagyott lap nem hiba: a hívó kimondja a
+   * felhasználónak, hányat és melyiket (a sorszámukkal) hagytuk ki. Ha egyetlen lapnak sincs kiadott PDF-je,
+   * a válasz 400, nem üres fájl.
+   */
+  async bulkIssuedSheets(
+    ids: readonly string[],
+    format: "zip" | "merged",
+    scope: PartnerScope,
+    now: Date = new Date(),
+  ) {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0 || unique.length > BULK_SHEETS_MAX)
+      throw new BadRequestException(
+        `Egyszerre legfeljebb ${BULK_SHEETS_MAX} munkalapot lehet kijelölni.`,
+      );
+    const files: { fileName: string; bytes: Uint8Array }[] = [];
+    const skipped: { id: string; number: string | null }[] = [];
+    for (const id of unique) {
+      const lap = await this.repository.detail(id, scope);
+      if (!lap) {
+        skipped.push({ id, number: null });
+        continue;
+      }
+      const documents = await this.repository.documents(id);
+      // the current version's sheet, not any version's (c410bac8): a reopened sheet's old signed copy must not go out
+      const sheet = pickIssuedSheet(documents, currentVersionRow(lap).id);
+      if (!sheet) {
+        skipped.push({ id, number: lap.number ?? null });
+        continue;
+      }
+      const document = await this.documentBytes(id, sheet.id, scope);
+      files.push({ fileName: document.fileName, bytes: document.bytes });
+    }
+    if (files.length === 0)
+      throw new BadRequestException(
+        "A kijelölt munkalapok egyikének sincs még kiadott PDF-je (lezáratlanok).",
+      );
+    const day = budapestDayKey(now);
+    const body = format === "zip" ? zipSheets(files) : await mergeSheets(files);
+    return {
+      bytes: body,
+      fileName: `munkalapok-${day}.${format === "zip" ? "zip" : "pdf"}`,
+      contentType: format === "zip" ? "application/zip" : "application/pdf",
+      included: files.length,
+      skipped,
+    };
+  }
+
   async documents(id: string, scope: PartnerScope) {
     const lap = await this.repository.detail(id, scope);
     if (!lap) throw new NotFoundException("A munkalap nem található.");
-    return { items: await this.repository.documents(id) };
+    // a verzió azonosítója csak a rejtéshez kell (`hideSupersededIssuedSheets`), a válaszba nem kerül
+    const items = hideSupersededIssuedSheets(
+      await this.repository.documents(id),
+    ).map(({ worksheetVersionId: _version, ...item }) => item);
+    // A régi elrendezésű (archív) példány belső előzmény: a partner portál a lap összes csatolmányát listázza, ezért itt szűrünk (és a letöltésben is, lásd `documentBytes`)
+    return {
+      items:
+        scope.kind === "internal"
+          ? items
+          : items.filter((item) => !isSheetArchive(item)),
+    };
   }
 
   /**
@@ -302,6 +573,9 @@ export class WorksheetsService {
 
     const document = await this.repository.document(id, documentId);
     if (!document) throw new NotFoundException("A csatolmány nem található.");
+    // az archív példány a partner elől rejtett: azonosítóval sem érhető el (ugyanaz a 404, mint a nem létezőé)
+    if (scope.kind !== "internal" && isSheetArchive(document))
+      throw new NotFoundException("A csatolmány nem található.");
 
     if (document.content) return { ...document, bytes: document.content };
 
@@ -454,6 +728,15 @@ export class WorksheetsService {
           "Ehhez a partnerhez már tartozik ilyen kódú alegység.",
         );
       }
+      // a szülő nem ennek a vevőnek a helyszíne: a hívó hibája, nem a szerveré (eddig 500 lett belőle; a
+      // `suppliers.service.ts` ugyanezt a hibát ugyanígy fordítja; mérve 2026-11-15, acrobot 53389)
+      if (
+        error instanceof Error &&
+        error.message === "WORKSHEET_DEPARTMENT_PARENT_NOT_FOUND"
+      )
+        throw new BadRequestException(
+          "A megadott szülő helyszín nem ehhez a partnerhez tartozik. Frissítsd az oldalt, és válaszd ki újra.",
+        );
       throw error;
     }
   }
@@ -625,9 +908,24 @@ export class WorksheetsService {
       actor,
       "A munkalap felelőseinek beállítása",
     );
-    await this.requireWorksheet(id, scope);
+    const worksheet = await this.requireWorksheet(id, scope);
     const userIds = normalizeAssigneeIds(input.userIds);
-    await this.requireAssignableUsers(userIds);
+    // egy lezárt (aláírt) lap felelősei nem módosíthatók; a VÁLTOZATLAN lista maradhat 200, írás nélkül (acrobot, 2026-11-25)
+    if (this.isClosed(worksheet)) {
+      if (
+        sameIds(
+          worksheet.assignees.map((row) => row.userId),
+          userIds,
+        )
+      )
+        return this.detailAfterWrite(id);
+      throw new ConflictException(CLOSED_ASSIGNMENT_MESSAGE("felelősei"));
+    }
+    // a már rajta lévők maradhatnak (egy rájuk kiosztott gépi fiók sem akadályoz), csak az ÚJAK mennek át a szűrőn
+    await this.requireAssignableUsers(
+      userIds,
+      await this.repository.currentAssigneeIds(id),
+    );
 
     const updated = await this.repository.setAssignees({
       worksheetId: id,
@@ -703,6 +1001,51 @@ export class WorksheetsService {
     return assetIds;
   }
 
+  /**
+   * A KIJELÖLT MUNKALAPOK MÁSOLÁSA (kártya a785e580, 2. szelet): laponként egy új piszkozat a kézi nyitás útján
+   * (`create`), a forrás adataival (`worksheetCopyInput`: mi jön át, mi nem). Laponként sorban (a sorszám sorban adódik),
+   * és laponként eredménnyel: egy lap, amit a szülője már nem fogad (lezárt hibajegy), nem állítja meg a többit, hanem a
+   * saját sorában mondja meg, miért nem lett belőle másolat. A forrás a hívó hatókörében olvasódik, mint a megnyitásnál.
+   */
+  async copyWorksheets(
+    ids: readonly string[],
+    actor: AuthenticatedUser,
+    requestId?: string,
+  ): Promise<WorksheetCopyResult> {
+    requireInternalWriter(actor, "Munkalap másolása");
+    const unique = [...new Set(ids)];
+    if (unique.length === 0 || unique.length > WORKSHEET_COPY_MAX)
+      throw new BadRequestException(
+        `Egyszerre 1 és ${WORKSHEET_COPY_MAX} közötti munkalap másolható.`,
+      );
+    const scope = partnerScopeOf(actor);
+    const results: WorksheetCopyResult["results"] = [];
+    for (const sourceId of unique) {
+      try {
+        const source = await this.detail(sourceId, scope);
+        const copy = await this.create(
+          worksheetCopyInput(source, copyOperationId(requestId, sourceId)),
+          actor,
+        );
+        results.push({ sourceId, ok: true, id: copy.id, number: copy.number });
+      } catch (error) {
+        results.push({
+          sourceId,
+          ok: false,
+          message:
+            error instanceof HttpException
+              ? error.message
+              : "A munkalap másolása nem sikerült.",
+        });
+        if (!(error instanceof HttpException))
+          this.logger.error(
+            `Munkalap másolása (${sourceId}) váratlan hibával: ${error instanceof Error ? error.message : String(error)}`,
+          );
+      }
+    }
+    return { results };
+  }
+
   async create(
     input: CreateWorksheetDto,
     actor: AuthenticatedUser,
@@ -732,6 +1075,12 @@ export class WorksheetsService {
       input.departmentId,
     );
 
+    // A munkalap a karbantartási lap felelőseit követi, ha a nyitáskor pontosan azok a felelősei (kártya d91005e9):
+    // az előtöltött és érintetlenül hagyott lista, és a rendszer által a lap alá nyitott (még kiosztatlan) munkalap is
+    // ilyen. Egy másképp kiosztott lap önálló.
+    const followsJobAssignees =
+      serviceJobId !== null &&
+      (await this.followsJobAssignees(serviceJobId, assigneeIds));
     const id = await this.repository.createDraft({
       customerId: input.customerId,
       departmentId: input.departmentId,
@@ -740,6 +1089,7 @@ export class WorksheetsService {
       assigneeIds,
       assetIds,
       serviceJobId,
+      followsJobAssignees,
       clientOperationId: input.clientOperationId,
     });
     const detail = await this.detailAfterWrite(id);
@@ -812,6 +1162,17 @@ export class WorksheetsService {
       "A munkalap eszközeinek beállítása",
     );
     const worksheet = await this.requireWorksheet(id, scope);
+    // egy lezárt (aláírt) lap eszközei sem módosíthatók; a VÁLTOZATLAN lista maradhat 200, írás nélkül (acrobot, 2026-11-25)
+    if (this.isClosed(worksheet)) {
+      if (
+        sameIds(
+          worksheet.assets.map((row) => row.assetId),
+          input.assetIds,
+        )
+      )
+        return this.detailAfterWrite(id);
+      throw new ConflictException(CLOSED_ASSIGNMENT_MESSAGE("eszközei"));
+    }
     const assetIds = await this.requireAssetsInDepartment(
       input.assetIds,
       worksheet.departmentId,
@@ -975,6 +1336,27 @@ export class WorksheetsService {
    * kero mégis ide jutna, az nem "kevesebb jog" kerdese, hanem ertelmetlen
    * muvelet -- sajat maganak kuldene ki.
    */
+  /**
+   * A LEZÁRT LAP KIADOTT PDF-JE ÚJRA, A MOSTANI ELRENDEZÉSSEL (Balázs 2026-11-18 19:17 UTC, kártya 47e07a53; acrobot 56321). BELSŐS LÉPÉS: a partner a saját lapját nem generálja újra
+   * (a `PARTNER_SERVICE` viseli a `SERVICE_MANAGE` jogot, ezért a jog nem elég: a hatókör dönt). A régi bájtok a lap csatolmányai közé kerülnek, lásd `worksheet-sheet-regeneration.ts`.
+   */
+  async regenerateIssuedSheet(
+    id: string,
+    actor: AuthenticatedUser,
+    now: Date = new Date(),
+  ): Promise<{ changed: boolean }> {
+    requireInternalWriter(actor, "A kiadott PDF újragenerálása");
+    await this.requireWorksheet(id, { kind: "internal" });
+    const result = await this.repository.regenerateIssuedSheet(id, {
+      actorName: actor.displayName,
+      at: now
+        .toLocaleString("sv-SE", { timeZone: "Europe/Budapest" })
+        .slice(0, 16),
+    });
+    if (!result.ok) throw regenerationFailure(result.reason);
+    return { changed: result.changed };
+  }
+
   async sendForSignature(
     id: string,
     signerUserId: string,
@@ -999,6 +1381,8 @@ export class WorksheetsService {
       worksheetId: id,
       signerUserId,
       actorUserId: actor.id,
+      // belsős lépés (a hatókört fent már megnéztük): a hiányzó jegyet a rendszer nyitja meg (Luca és Balázs, 2026-11-20)
+      openTicketIfMissing: true,
       now,
     });
     if (!result.ok) {
@@ -1019,9 +1403,11 @@ export class WorksheetsService {
     */
     this.ticketMail?.notifyWorksheetSendForSignature({
       worksheetId: id,
-      serviceJobId: worksheet.serviceJob?.id ?? null,
+      // a most nyitott jegy is jegy: a levél a számát viszi, nem a kérés előtti `null`-t
+      serviceJobId: result.autoTicket?.id ?? worksheet.serviceJob?.id ?? null,
       worksheetNumber: worksheet.number,
-      jobNumber: worksheet.serviceJob?.jobNumber ?? null,
+      jobNumber:
+        result.autoTicket?.jobNumber ?? worksheet.serviceJob?.jobNumber ?? null,
       partnerName: worksheet.customer.displayName,
       signerName: result.signerName,
       signerEmail: result.signerEmail,
@@ -1094,20 +1480,17 @@ export class WorksheetsService {
      * A HIVÁS INGYEN VAN: a részletlap már hordozza a hibajegyet
      * (`worksheetDetailInclude`), tehát ez nem új lekérdezés.
      *
-     * A KÉT MONDAT AZÉRT KÉT MONDAT, mert a két hívó MÁST tud tenni. A belső
-     * kolléga fölé tud hibajegyet nyitni vagy csatolni; a partner nem -- neki
-     * egy „nyiss hibajegyet" mondat olyan teendőt adna, amihez nincs jogosultsága,
-     * és a képernyőn úgy nézne ki, mintha ő rontott volna el valamit.
+     * A BELSŐ KOLLÉGA ÚTJÁN A JEGYET A RENDSZER NYITJA MEG (Luca és Balázs, 2026-11-20; `worksheet-auto-ticket.ts`):
+     * a gépelt névvel rögzített, a saját és a mobilról jövő aláírás is ide fut. A kapu ott a tranzakcióban áll, és
+     * csak a partner útján állít meg (`NO_TICKET`, lent); a karbantartási laphoz kötött lap jegy nélkül is aláírható
+     * (Balázs, 2026-11-24: Luca KAR-2026-021 lapja). A PARTNER útja változatlan: neki egy
+     * „nyiss hibajegyet" mondat olyan teendőt adna, amihez nincs jogosultsága, és jegyet sem nyit.
      */
     const gate = mayWorksheetBeSigned({
       serviceJobId: worksheet.serviceJob?.id ?? null,
     });
-    if (!gate.ok)
-      throw new BadRequestException(
-        scope.kind === "internal"
-          ? "Ez a munkalap nem írható alá, amíg nincs fölötte hibajegy. Nyiss fölé hibajegyet, vagy csatold egy meglévőhöz, és utána írasd alá."
-          : "Ez a munkalap még nem írható alá: hiányzik hozzá a hibajegy. Szólj nekünk, és pótoljuk.",
-      );
+    if (!gate.ok && scope.kind !== "internal")
+      throw new BadRequestException(PARTNER_NO_TICKET_MESSAGE);
 
     /**
      * AZ ELUTASÍTÁS OKA KÖTELEZŐ (Balázs döntése, 2026-08-26).
@@ -1147,11 +1530,15 @@ export class WorksheetsService {
         munkatarsa, portal-felhasznalo nelkuli vevonel pedig ilyen nincs.
       */
       requireSent: scope.kind !== "internal",
+      openTicketIfMissing: scope.kind === "internal",
       now,
     });
     if (!result.ok) {
       if (result.reason === "NOT_FOUND")
         throw new NotFoundException("A munkalap nem található.");
+      // a belső út jegyet nyit, vagy karbantartási lapon jegy nélkül is aláír: ide csak a partner jut el (a kapu lent a kérés elején megállítja)
+      if (result.reason === "NO_TICKET")
+        throw new BadRequestException(PARTNER_NO_TICKET_MESSAGE);
       /*
         KET OK, KET MONDAT, MERT KET KULONBOZO TEENDOT AD.
 
@@ -1187,13 +1574,18 @@ export class WorksheetsService {
      * ertesitenenk, a nyito egy olyan lepesrol kapna levelet, ami meg nem
      * eredmeny. Ha kell, az KULON dontes es egy sor.
      *
-     * A JEGY AZONOSITOJA BIZTOSAN MEGVAN: a fenti `mayWorksheetBeSigned` kapu
-     * nelkule el sem engedte volna idaig a kerest.
+     * A KERES ELOTTI JEGY ERTESIT: a most, automatikusan nyitott jegy nyitoja
+     * maga az alairo kollega, neki nincs mirol levelet kapnia.
      *
      * FIRE AND FORGET, a haz mintaja szerint: az alairas valasza NEM fugghet
      * attol, hogy a levelezo eppen elerheto-e.
      */
-    const jegyId = worksheet.serviceJob?.id ?? null;
+    /*
+      A JEGY NÉLKÜLI, KT-HEZ KÖTÖTT LAP ÉRTESÍTÉSE A KT FELADAT NYITÓJÁHOZ MEGY (Balázs, 2026-11-24: az aláírás, a lap és az
+      értesítés ugyanúgy, mint a jegyes lapnál): a levél a feladat fajtájához igazodik (`ticketTemplateForKind`), a címzett
+      a feladat nyitója (a döntés az aláíróra nem néz, ahogy a jegyes lapnál sem).
+    */
+    const jegyId = worksheet.serviceJob?.id ?? result.maintenanceJobId ?? null;
     /*
       AZ ERTEK `ACCEPTED`, NEM `SIGNED` -- es ezt a fordito javitotta ki.
       A VERZIO allapota lesz `SIGNED`, a DONTES bemenete viszont
@@ -1364,10 +1756,33 @@ export class WorksheetsService {
      * amit a lista felkinal, azt a `sign` elfogadja, es forditva.
      */
     const kulsos = scope.kind !== "internal";
-    const items =
+    const szurt =
       kulsos && actorUserId
         ? mind.filter((contact) => contact.id === actorUserId)
         : mind;
+    /*
+      LÁTJA-E A JELÖLT A LAP HELYSZÍNÉT (kártya 6e2d07b0; Balázs 2026-11-30 19:35 UTC: a KOM-2026-020-at kiküldte, a partner nem
+      látta a portálon, mert a helyszín nem volt a hozzá rendelt egységek között). A portál csak a hozzárendelt egységek lapjait adja
+      (`worksheetUnitAllowed`, ugyanaz a szabály, amit a lap részletes nézete használ), ezért a belsős választó EBBŐL számolja a jelzést,
+      jelöltenként a jelölt SAJÁT hozzárendeléséből. A külsős kérő saját, egy elemű listáján nincs jelzés: ott a kérdés nem merül fel
+      (a lapot ő már látja, különben nem is kérdezné). NEM TILT: a kiküldés rákérdez, a döntés a belsősé.
+    */
+    const items: WorksheetSignerCandidate[] = kulsos
+      ? szurt
+      : await Promise.all(
+          szurt.map(async (contact) => ({
+            ...contact,
+            seesLocation: worksheetUnitAllowed(
+              worksheet.department.id,
+              {
+                kind: "customer",
+                customerId: worksheet.customerId,
+                userId: contact.id,
+              },
+              await this.repository.assignedUnitIds(contact.id),
+            ),
+          })),
+        );
     return {
       items,
       emptyReason: describeEmptySignerList({
@@ -1573,6 +1988,7 @@ export class WorksheetsService {
       userId: actorUserId,
       worksheetCreatedById: data.worksheetCreatedById,
       serviceJobOpenedById: data.serviceJobOpenedById,
+      serviceJobKind: data.serviceJobKind,
     };
     const canEdit = canEditWorksheetEntry(context);
     const editRefusal = describeEntryEditRefusal(context);
@@ -1673,6 +2089,7 @@ export class WorksheetsService {
       userId: actorUserId,
       worksheetCreatedById: data.worksheetCreatedById,
       serviceJobOpenedById: data.serviceJobOpenedById,
+      serviceJobKind: data.serviceJobKind,
     };
     if (!canEditWorksheetEntry(context))
       throw new ForbiddenException(
@@ -1747,6 +2164,11 @@ export class WorksheetsService {
     }
   }
 
+  /** A lap LEZÁRT, ha a jelenlegi verziója aláírt (felirat: "Lezárva"). */
+  private isClosed(worksheet: WorksheetDetailRow): boolean {
+    return worksheet.versions[0]?.status === "SIGNED";
+  }
+
   private async requireWorksheet(
     id: string,
     scope: PartnerScope,
@@ -1761,10 +2183,14 @@ export class WorksheetsService {
    * hívó számára ugyanaz a teendő: mást kell választani. A kettő
    * szétválasztása annyit árulna el, hogy egy adott azonosító létezik-e.
    */
-  private async requireAssignableUsers(userIds: readonly string[]) {
-    if (userIds.length === 0) return;
-    const assignable = await this.repository.assignableUserIds(userIds);
-    const rejected = userIds.filter((userId) => !assignable.has(userId));
+  private async requireAssignableUsers(
+    userIds: readonly string[],
+    keep: ReadonlySet<string> = new Set(),
+  ) {
+    const asked = userIds.filter((userId) => !keep.has(userId));
+    if (asked.length === 0) return;
+    const assignable = await this.repository.assignableUserIds(asked);
+    const rejected = asked.filter((userId) => !assignable.has(userId));
     if (rejected.length > 0) {
       throw new BadRequestException(
         "A felelősnek jelölt kolléga nem található, vagy a szerepköre nem engedi a munkalap szerkesztését.",
@@ -1785,10 +2211,27 @@ export class WorksheetsService {
    * MONDAT viszont ezé az uté: itt a lap MOST keletkezne, tehat a felhasznalo
    * nem masik lapot valaszt, hanem vagy a jegyet, vagy a partnert javitja.
    */
+  /**
+   * KÖVETI-E A MUNKALAP A LAP FELELŐSEIT (kártya d91005e9): csak karbantartási lap alatt, és csak ha a megadott lista
+   * a lap felelőseinek pontosan az egyezése (sorrendtől függetlenül). Hibajegy alatt a munkalap önálló marad.
+   */
+  private async followsJobAssignees(
+    serviceJobId: string,
+    assigneeIds: readonly string[],
+  ): Promise<boolean> {
+    const ticket = await this.repository.ticketPartner(serviceJobId);
+    if (!ticket || ticket.kind !== "MAINTENANCE") return false;
+    const job = new Set((ticket.assignees ?? []).map((row) => row.userId));
+    const mine = new Set(assigneeIds);
+    return job.size === mine.size && [...job].every((id) => mine.has(id));
+  }
+
   private async requireTicketFor(serviceJobId: string, customerId: string) {
     const ticket = await this.repository.ticketPartner(serviceJobId);
     if (!ticket)
-      throw new NotFoundException("A megadott hibajegy nem található.");
+      throw new NotFoundException(
+        "A megadott hibajegy vagy karbantartási lap nem található.",
+      );
 
     const check = mayWorksheetJoinTicket({
       ticketCustomerId: ticket.customerId,
@@ -1796,9 +2239,14 @@ export class WorksheetsService {
     });
     if (!check.ok)
       throw new BadRequestException(
-        check.reason === "ticket-has-no-partner"
-          ? "Ehhez a hibajegyhez még nincs partner. Először állítsd be a hibajegy partnerét, és utána nyiss alá munkalapot."
-          : "A munkalap partnere nem egyezik a hibajegyével. Válassz másik hibajegyet, vagy javítsd a lap partnerét.",
+        ticket.kind === "MAINTENANCE"
+          ? // a karbantartási lap nem hibajegy, és a partnere nem cserélhető (maintenance-guard, acrobot 56118)
+            check.reason === "ticket-has-no-partner"
+            ? "Ehhez a karbantartási laphoz nincs partner, ezért munkalap sem nyitható alá."
+            : "A munkalap partnere nem egyezik a karbantartási lapéval. Javítsd a munkalap partnerét."
+          : check.reason === "ticket-has-no-partner"
+            ? "Ehhez a hibajegyhez még nincs partner. Először állítsd be a hibajegy partnerét, és utána nyiss alá munkalapot."
+            : "A munkalap partnere nem egyezik a hibajegyével. Válassz másik hibajegyet, vagy javítsd a lap partnerét.",
       );
   }
 
@@ -1839,4 +2287,23 @@ export class WorksheetsService {
       );
     }
   }
+}
+
+/**
+ * AZ ÚJRAKÜLDÖTT FELTÖLTÉS VÁLASZA: a korábbi sor. Ha a kulcs egy MÁSIK lapé vagy egy másik feltöltőé, az nem újraküldés, hanem ütközés
+ * (ugyanaz a szabály, mint az üzemeltetési napló képeinél).
+ */
+function replayedDocument<T>(
+  existing: { worksheetId: string; uploadedById: string | null; document: T },
+  worksheetId: string,
+  actorUserId: string,
+): T {
+  if (
+    existing.worksheetId !== worksheetId ||
+    existing.uploadedById !== actorUserId
+  )
+    throw new ConflictException(
+      "Ez a művelet-azonosító már egy másik feltöltésé.",
+    );
+  return existing.document;
 }

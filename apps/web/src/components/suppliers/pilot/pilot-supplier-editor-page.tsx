@@ -26,6 +26,10 @@ import {
 } from "@/components/vies/vies-conflicts";
 import { ViesMissingDetails } from "@/components/vies/vies-missing-details";
 import { useReturnTo } from "@/components/navigation-history";
+import {
+  PilotBackLink,
+  backLinkLabel,
+} from "@/components/pilot/pilot-back-link";
 import { PilotPartnerDeleteButton } from "./pilot-partner-delete-button";
 import {
   COUNTRY_OPTIONS,
@@ -52,7 +56,7 @@ import {
  * Forrás: `exchange/figma-partnerek-make-13/src/PartnersScreen.tsx`
  * `PartnerDetailPage` (773-1198. sor). A régi (nem pilot) `SupplierEditorPage`
  * kártya-SORRENDJE már eddig is pontosan a terv szerint állt (Alapadatok →
- * Alegységek → Bankszámla → Cím → Ügyintéző), ezért ez a port ELSŐSORBAN
+ * Helyszínek → Bankszámla → Cím → Ügyintéző), ezért ez a port ELSŐSORBAN
  * stílus-váltás: `@acropora/ui` `Card`/`Button`/`Input`/`Select`/`FormField`
  * helyett a megosztott pilot komponensek, ugyanazzal az adattal, hívással,
  * validációval és jogosultsággal, ami eddig is itt állt.
@@ -152,7 +156,7 @@ export function PilotSupplierEditorPage({
         void suppliersApi
           .units(token, next.id)
           .then((response) => setUnits(response.items))
-          .catch(() => setUnitError("Az alegységek nem tölthetők be."));
+          .catch(() => setUnitError("A helyszínek nem tölthetők be."));
         setIban(next.iban ?? "");
         setSwiftCode(next.swiftCode ?? "");
         setBankAccountNumber(next.bankAccountNumber ?? "");
@@ -381,7 +385,7 @@ export function PilotSupplierEditorPage({
       setUnitError(
         cause instanceof Error
           ? cause.message
-          : "Az alegység módosítása nem sikerült.",
+          : "A helyszín módosítása nem sikerült.",
       );
     } finally {
       setUnitBusy(false);
@@ -416,7 +420,7 @@ export function PilotSupplierEditorPage({
       setUnitError(
         cause instanceof Error
           ? cause.message
-          : "Az alegység felvitele nem sikerült.",
+          : "A helyszín felvitele nem sikerült.",
       );
     }
   };
@@ -473,32 +477,29 @@ export function PilotSupplierEditorPage({
   return (
     <PilotThemeRoot bleed>
       <div className="flex min-h-full flex-col">
-        <PageHeader
-          className={`${PAGE_GUTTER_X} pt-6`}
-          eyebrow="Partnerek"
-          title={supplier ? supplier.name : "Új felvitele"}
-          description="Törzsadatok, bankszámla és kapcsolattartó a beszerzési számlák rögzítéséhez."
-          meta={
-            supplier ? (
-              <PilotBadge variant={supplier.isActive ? "success" : "grey"}>
-                {supplier.isActive ? "Aktív" : "Inaktív"}
-              </PilotBadge>
-            ) : null
-          }
-          actions={
-            /*
-              Oda vissza, ahonnan a kolléga jött - egy partner adatlapjára a
-              munkalap felől is be lehet lépni, és onnan a partner-lista nem
-              "vissza", hanem egy harmadik hely. Ha nincs honnan jönni
-              (közvetlen cím, újratöltés), a lista a tartalék, ahogy eddig.
-            */
-            <Link href={backToList.href}>
-              <PilotButton type="button" variant="secondary">
-                {backToList.fromWithinApp ? "Vissza" : "Vissza a listához"}
-              </PilotButton>
-            </Link>
-          }
-        />
+        <div className={`${PAGE_GUTTER_X} pt-6`}>
+          {/*
+            Oda vissza, ahonnan a kolléga jött - egy partner adatlapjára a
+            munkalap felől is be lehet lépni, és onnan a partner-lista nem
+            "vissza", hanem egy harmadik hely. Ha nincs honnan jönni
+            (közvetlen cím, újratöltés), a lista a tartalék, ahogy eddig.
+          */}
+          <PilotBackLink href={backToList.href}>
+            {backLinkLabel(backToList, "Partnerek")}
+          </PilotBackLink>
+          <PageHeader
+            eyebrow="Partnerek"
+            title={supplier ? supplier.name : "Új felvitele"}
+            description="Törzsadatok, bankszámla és kapcsolattartó a beszerzési számlák rögzítéséhez."
+            meta={
+              supplier ? (
+                <PilotBadge variant={supplier.isActive ? "success" : "grey"}>
+                  {supplier.isActive ? "Aktív" : "Inaktív"}
+                </PilotBadge>
+              ) : null
+            }
+          />
+        </div>
 
         <div className={`flex flex-1 flex-col gap-4 ${PAGE_GUTTER_X} py-6`}>
           {error ? (
@@ -706,10 +707,10 @@ export function PilotSupplierEditorPage({
                 gets a worksheet. */}
             {supplier && isService ? (
               <PilotCard>
-                <PilotCardHeader title="Alegységek" />
+                <PilotCardHeader title="Helyszínek" />
                 <div className="px-5 pt-3">
                   <p className="text-xs text-pilot-grey-400">
-                    Az alegység kódja a munkalapszám első tagja (például a BIO a
+                    A helyszín kódja a munkalapszám első tagja (például a BIO a
                     BIO-2026-001 számban). Legfeljebb három betű vagy szám, a
                     kettő keverhető is.
                   </p>
@@ -740,7 +741,7 @@ export function PilotSupplierEditorPage({
                         {editingUnitId === unit.id ? (
                           <>
                             <PilotInput
-                              aria-label="Alegység új neve"
+                              aria-label="Helyszín új neve"
                               value={unitDraftName}
                               onChange={setUnitDraftName}
                             />
@@ -821,7 +822,7 @@ export function PilotSupplierEditorPage({
                   </ul>
                 ) : (
                   <p className="px-5 py-4 text-sm text-pilot-grey-400">
-                    Ehhez a partnerhez még nincs alegység.
+                    Ehhez a partnerhez még nincs helyszín.
                   </p>
                 )}
                 <div className="grid grid-cols-1 gap-4 border-t border-pilot-grey-100 p-5 sm:grid-cols-[12rem_8rem_minmax(0,1fr)_auto]">
@@ -849,7 +850,7 @@ export function PilotSupplierEditorPage({
                   </PilotFormField>
                   <PilotFormField label="Kód">
                     <PilotInput
-                      aria-label="Alegység kódja"
+                      aria-label="Helyszín kódja"
                       value={newUnit.code}
                       onChange={(value) =>
                         setNewUnit((current) => ({
@@ -862,7 +863,7 @@ export function PilotSupplierEditorPage({
                   </PilotFormField>
                   <PilotFormField label="Megnevezés">
                     <PilotInput
-                      aria-label="Alegység neve"
+                      aria-label="Helyszín neve"
                       value={newUnit.name}
                       onChange={(value) =>
                         setNewUnit((current) => ({ ...current, name: value }))
@@ -899,12 +900,12 @@ export function PilotSupplierEditorPage({
               open={pendingArchive !== null}
               title={
                 pendingArchive
-                  ? `Archiválod ezt az alegységet: ${pendingArchive.name}?`
-                  : "Archiválod ezt az alegységet?"
+                  ? `Archiválod ezt a helyszínt: ${pendingArchive.name}?`
+                  : "Archiválod ezt a helyszínt?"
               }
               consequence="Új munkalapot nem lehet rá nyitni, és a választókban nem jelenik meg. A már meglévő munkalapokon ott marad, ahol eddig is volt."
               recovery="Ugyanitt visszaállítható: az archivált sor a listában marad, Visszaállítás gombbal."
-              confirmLabel="Alegység archiválása"
+              confirmLabel="Helyszín archiválása"
               busy={unitBusy}
               onConfirm={() => {
                 const unit = pendingArchive;

@@ -25,6 +25,7 @@ const PAYMENT_STATES: WebshopOrderPaymentState[] = [
   "AWAITING",
   "AUTHORIZED",
   "CAPTURED",
+  "PARTIALLY_CAPTURED",
   "PARTIALLY_REFUNDED",
   "REFUNDED",
   "CANCELED",
@@ -49,6 +50,7 @@ export class WebshopOrderListQueryDto implements WebshopOrderListQuery {
   @IsOptional() @IsString() @MaxLength(100) paymentMethod?: string;
   @IsOptional() @IsIn(PAYMENT_STATES) paymentState?: WebshopOrderPaymentState;
   @IsOptional() @IsIn(["issued", "missing"]) invoice?: "issued" | "missing";
+  @IsOptional() @IsIn(["active"]) shortage?: "active";
   @IsOptional()
   @IsIn(["registered", "guest"])
   customerType?: "registered" | "guest";

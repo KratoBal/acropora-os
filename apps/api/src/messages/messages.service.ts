@@ -56,6 +56,7 @@ import { AssistantService } from "../assistant/assistant.service.js";
 import { partnerScopeOf } from "../auth/partner-scope.util.js";
 import { usersWithPermissionWhere } from "../auth/permission-holders.js";
 import { NotificationsService } from "../notifications/notifications.service.js";
+import { maintenanceBlock } from "../service-jobs/maintenance-guard.js";
 import { AssistantThinkingState } from "./assistant-thinking.state.js";
 import { SutyerakInbox } from "./sutyerak-inbox.js";
 import { storageKeyFor } from "../service-assets/document-store/document-storage-key.js";
@@ -82,6 +83,8 @@ import {
   directKeyOf,
   encodeCursor,
   mayJoinInternal,
+  CONTEXT_NOUN,
+  contextNounKey,
   contextRef,
   messagePushText,
   messageSearchPattern,
@@ -229,9 +232,21 @@ export class MessagesService {
         )
       ).map((row) => [row.id, row]),
     );
+    // the linked jobs' kind in one query: the list's subtitle names a maintenance sheet as one, not as a ticket (acrobot 56118)
+    const kinds = new Map(
+      (
+        await this.repository.serviceJobKinds(
+          rows.flatMap((row) =>
+            row.contextType === "SERVICE_JOB" && row.contextId
+              ? [row.contextId]
+              : [],
+          ),
+        )
+      ).map((job) => [job.id, job.kind]),
+    );
     return {
       items: rows.map((row) =>
-        toListItem(row, user.id, unread.get(row.id) ?? 0, last),
+        toListItem(row, user.id, unread.get(row.id) ?? 0, last, kinds),
       ),
     };
   }
@@ -253,13 +268,24 @@ export class MessagesService {
         )
       ).map((m) => [m.id, m]),
     );
+    const context = await this.contextCard(user, row);
     return {
-      ...toListItem(row, user.id, unread.get(row.id) ?? 0, last),
+      ...toListItem(
+        row,
+        user.id,
+        unread.get(row.id) ?? 0,
+        last,
+        new Map(
+          context?.type === "SERVICE_JOB" && context.jobKind
+            ? [[context.id, context.jobKind]]
+            : [],
+        ),
+      ),
       description: row.description,
       createdByUserId: row.createdByUserId,
       lastReadMessageId: membership.lastReadMessageId,
       notification: notificationState(membership),
-      context: await this.contextCard(user, row),
+      context,
       assistantThinking: this.thinking?.has(id) ?? false,
       canDelete: mayDeleteConversation(user, row),
     };
@@ -1248,7 +1274,7 @@ export class MessagesService {
       user,
       systemText.started(
         personDisplayName(user),
-        type,
+        contextNounKey(type, "kind" in subject ? subject.kind : null),
         contextRef(subject.number),
       ),
     );
@@ -1268,7 +1294,7 @@ export class MessagesService {
     if (row.audience === "PARTNER") throw partnerFixed();
     if (row.type !== "GROUP")
       throw new BadRequestException(
-        "Csak csoportos beszélgetés köthető munkalaphoz vagy hibajegyhez.",
+        "Csak csoportos beszélgetés köthető munkalaphoz, hibajegyhez vagy karbantartási laphoz.",
       );
     if (row.contextId) {
       if (row.contextType === input.type && row.contextId === input.id)
@@ -1282,7 +1308,7 @@ export class MessagesService {
       throw new NotFoundException("A munkalap vagy a hibajegy nem található.");
     if (!(await this.repository.setContext(conversationId, input)))
       throw new ConflictException(
-        `Ehhez a ${input.type === "WORKSHEET" ? "munkalaphoz" : "hibajegyhez"} már tartozik beszélgetés.`,
+        `Ehhez a ${CONTEXT_NOUN[contextNounKey(input.type, "kind" in subject ? subject.kind : null)].to} már tartozik beszélgetés.`,
       );
     await this.repository.audit({
       userId: user.id,
@@ -1295,7 +1321,7 @@ export class MessagesService {
       user,
       systemText.linked(
         personDisplayName(user),
-        input.type,
+        contextNounKey(input.type, "kind" in subject ? subject.kind : null),
         contextRef(subject.number),
       ),
     );
@@ -1328,7 +1354,10 @@ export class MessagesService {
       user,
       systemText.unlinked(
         personDisplayName(user),
-        type,
+        contextNounKey(
+          type,
+          subject && "kind" in subject ? subject.kind : null,
+        ),
         contextRef(subject?.number),
       ),
     );
@@ -1438,7 +1467,17 @@ export class MessagesService {
     this.assertInternal(user);
     this.assertSeesService(user);
     const subject = await this.contextSubject("SERVICE_JOB", jobId);
-    if (!subject) throw new NotFoundException("A hibajegy nem található.");
+    if (!subject)
+      throw new NotFoundException(
+        "A hibajegy vagy karbantartási lap nem található.",
+      );
+    // A KARBANTARTÁSI JEGYEN NINCS PARTNERES BESZÉLGETÉS (t-20261118-karbantartas-szerver-tiltas): a felület elrejti, a szerver is tartja.
+    // Az ellenőrzés a létezés UTÁN áll, tehát a 409 nem árul el többet, mint a megnyitás egyébként.
+    const blocked = maintenanceBlock(
+      "kind" in subject ? subject.kind : null,
+      "partnerConversation",
+    );
+    if (blocked) throw new ConflictException(blocked);
     const conversationId = await this.partnerConversationFor(
       jobId,
       subject.title,
@@ -1554,7 +1593,10 @@ export class MessagesService {
       scope,
       userId: user.id,
     });
-    if (!job) throw new NotFoundException("A hibajegy nem található.");
+    if (!job)
+      throw new NotFoundException(
+        "A hibajegy vagy karbantartási lap nem található.",
+      );
     return job;
   }
 
@@ -1736,6 +1778,7 @@ export class MessagesService {
     if (!job) return null;
     return {
       number: job.jobNumber,
+      kind: job.kind,
       title: [job.jobNumber, job.customer?.displayName]
         .filter(Boolean)
         .join(" · "),
@@ -1772,13 +1815,20 @@ export class MessagesService {
       };
     }
     const job = await this.repository.serviceJobForContext(id);
+    // the shared state (card 7f23785c) only for whoever sees the service, like the stored status
+    const common =
+      sees && job ? await this.repository.commonStateOfJob(job) : null;
     return {
       type,
       id,
       number: job?.jobNumber ?? null,
+      jobKind: job?.kind ?? null,
       restricted: !sees,
       partnerName: sees ? (job?.customer?.displayName ?? null) : null,
       status: sees ? (job?.status ?? null) : null,
+      ...(common
+        ? { commonStatus: common.status, commonReason: common.reason }
+        : {}),
       createdAt: sees && job ? job.createdAt.toISOString() : null,
     };
   }
@@ -1989,6 +2039,7 @@ function toListItem(
   viewerId: string,
   unreadCount: number,
   lastMessages: ReadonlyMap<string, MessageRow>,
+  jobKinds: ReadonlyMap<string, "REPAIR" | "MAINTENANCE"> = new Map(),
 ): ConversationListItem {
   const last = row.lastMessageId
     ? lastMessages.get(row.lastMessageId)
@@ -2005,6 +2056,10 @@ function toListItem(
     lastMessageAt: row.lastMessageAt?.toISOString() ?? null,
     unreadCount,
     contextType: isContextType(row.contextType) ? row.contextType : null,
+    contextJobKind:
+      row.contextType === "SERVICE_JOB" && row.contextId
+        ? (jobKinds.get(row.contextId) ?? null)
+        : null,
   };
 }
 

@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import {
   WEBSHOP_MAIL_KEYS,
   WEBSHOP_MAIL_SAMPLE_FACTS,
+  mailMinutes,
   parseWebshopMailFacts,
   webshopAcclimationValue,
   type WebshopMailFacts,
@@ -294,6 +295,148 @@ describe("renderWebshopMail", () => {
     assert.match(en.html, />unsubscribe<\/a>/);
   });
 
+  it("the password reset: the button sets the new password, the link's lifetime and that it works once are said, in both languages (card 7bfca4eb)", () => {
+    const facts: WebshopMailFacts = {
+      template: "password-reset",
+      customer_name: "Kiss Anna",
+      order_created_at: null,
+      order_view_url: null,
+      reset_url: "https://shop.example/hu/uj-jelszo?token=AbC_9.x-y",
+      valid_minutes: 15,
+    };
+    const hu = renderWebshopMail(template("WEBSHOP_PASSWORD_RESET"), facts);
+    assert.equal(hu.ok, true);
+    if (!hu.ok) return;
+    assert.equal(hu.subject, "Új jelszó beállítása");
+    assert.match(
+      hu.html,
+      /<a href="https:\/\/shop\.example\/hu\/uj-jelszo\?token=AbC_9\.x-y"[^>]*>Új jelszó beállítása<\/a>/,
+    );
+    assert.match(
+      hu.text,
+      /A link egyszer használható, és 15 perc múlva lejár\./,
+    );
+    assert.match(hu.text, /Ha nem te kérted, nincs teendőd/);
+    assert.doesNotMatch(hu.html, /ACROPORABLOCK|\{\{/);
+    const en = renderWebshopMail(template("WEBSHOP_PASSWORD_RESET_EN"), {
+      ...facts,
+      locale: "en",
+    });
+    assert.equal(en.ok, true);
+    if (!en.ok) return;
+    assert.equal(en.subject, "Set a new password");
+    assert.match(en.text, /The link works once and expires after 15 minutes\./);
+    assert.match(en.html, />Set a new password<\/a>/);
+    // the lifetime is the shop's number, not a fixed word of the text: another value is said as it is
+    const hour = renderWebshopMail(template("WEBSHOP_PASSWORD_RESET"), {
+      ...facts,
+      valid_minutes: 60,
+    });
+    assert.equal(hour.ok, true);
+    if (hour.ok) assert.match(hour.text, /1 óra múlva lejár/);
+  });
+
+  it("the password reset is refused without a clean https link or a sane lifetime: a mail without them is never sent", () => {
+    const base = {
+      customer_name: null,
+      order_created_at: null,
+      locale: "hu",
+      order_view_url: null,
+      reset_url: "https://shop.example/hu/uj-jelszo?token=a",
+      valid_minutes: 15,
+    };
+    for (const reset_url of [
+      "http://shop.example/hu/uj-jelszo?token=a",
+      "javascript:alert(1)",
+      'https://shop.example/x?token=a"onmouseover="x',
+      "",
+    ]) {
+      const parsed = parseWebshopMailFacts("password-reset", {
+        ...base,
+        reset_url,
+      });
+      assert.equal(parsed.ok, false, reset_url);
+      if (!parsed.ok) assert.match(parsed.error, /facts\.reset_url/);
+    }
+    for (const valid_minutes of [0, -5, 1.5, 1441, "15", null]) {
+      const parsed = parseWebshopMailFacts("password-reset", {
+        ...base,
+        valid_minutes,
+      });
+      assert.equal(parsed.ok, false, String(valid_minutes));
+      if (!parsed.ok) assert.match(parsed.error, /facts\.valid_minutes/);
+    }
+    // the control: the same facts pass
+    assert.equal(parseWebshopMailFacts("password-reset", base).ok, true);
+  });
+
+  it("the password reset accepts a link as long as a REAL Medusa reset token makes it (405 characters; 704 at worst), and refuses past a thousand; the other links keep 300", () => {
+    const b64 = (o: unknown) =>
+      Buffer.from(JSON.stringify(o)).toString("base64url");
+    const token = (email: string) =>
+      [
+        b64({ alg: "HS256", typ: "JWT" }),
+        b64({
+          entity_id: email,
+          provider: "emailpass",
+          actor_type: "customer",
+          purpose: "reset",
+          iat: 1795533748,
+          exp: 1795534648,
+          jti: "3f9c1a2e-7b4d-4c1e-9a55-0d6f2b8e41aa",
+        }),
+        "x".repeat(43),
+      ].join(".");
+    const base = {
+      customer_name: null,
+      order_created_at: null,
+      locale: "hu",
+      order_view_url: null,
+      valid_minutes: 15,
+    };
+    const normal = `https://shop-staging.acropora.hu/hu/uj-jelszo?token=${token("teszt.huseg-bonusz-1795532290580@example.com")}`;
+    const worst = `https://shop-staging.acropora.hu/en-hu/uj-jelszo?token=${token(`${"x".repeat(240)}@example.com`)}`;
+    assert.ok(normal.length > 300, "a normal reset link is longer than 300");
+    assert.ok(worst.length > 600 && worst.length <= 1000, String(worst.length));
+    for (const reset_url of [normal, worst]) {
+      const parsed = parseWebshopMailFacts("password-reset", {
+        ...base,
+        reset_url,
+      });
+      assert.equal(parsed.ok, true, String(reset_url.length));
+    }
+    const tooLong = `https://shop.example/hu/uj-jelszo?token=${"a".repeat(1000)}`;
+    assert.equal(
+      parseWebshopMailFacts("password-reset", { ...base, reset_url: tooLong })
+        .ok,
+      false,
+    );
+    // the other mails' links keep the general 300: a newsletter link of 405 characters is still refused
+    assert.equal(
+      parseWebshopMailFacts("newsletter-confirm", {
+        customer_name: null,
+        order_created_at: null,
+        locale: "hu",
+        order_view_url: null,
+        confirm_url: normal,
+        unsubscribe_url: "https://shop.example/hu/hirlevel/leiratkozas?token=b",
+        expires_at: "2026-11-16T15:00:00.000Z",
+      }).ok,
+      false,
+    );
+  });
+
+  it("mailMinutes says a lifetime in whole minutes, or whole hours when it is one, in both languages", () => {
+    assert.equal(mailMinutes(15, "hu"), "15 perc");
+    assert.equal(mailMinutes(15, "en"), "15 minutes");
+    assert.equal(mailMinutes(1, "en"), "1 minute");
+    assert.equal(mailMinutes(60, "hu"), "1 óra");
+    assert.equal(mailMinutes(120, "en"), "2 hours");
+    assert.equal(mailMinutes(90, "hu"), "90 perc");
+    assert.equal(mailMinutes(0, "hu"), "1 perc");
+    assert.equal(mailMinutes(15, undefined), "15 perc");
+  });
+
   it("the stock alert's confirmation: what was asked for, the button, the link's last day, the leaving link, in both languages", () => {
     const facts: WebshopMailFacts = {
       template: "stock-alert-confirm",
@@ -324,10 +467,16 @@ describe("renderWebshopMail", () => {
     // the subject is the shop's text, escaped like every value: no markup reaches the mail
     assert.match(
       hu.text,
-      /ha ebből újra érkezik: Acropora <b>abrolhosensis<\/b>\./,
+      /ha újra kapható ez: Acropora <b>abrolhosensis<\/b>\./,
     );
     assert.doesNotMatch(hu.html, /<b>abrolhosensis/);
     assert.match(hu.text, /A link 2026\. november 16\. végéig működik\./);
+    // the promise the consent sentence makes: one mail after the confirmation, and a one-click leaving without a login
+    assert.match(
+      hu.text,
+      /Megerősítés után egyetlen levelet küldünk, amikor ebből kapható lesz\./,
+    );
+    assert.match(hu.text, /\) \(egy kattintás, bejelentkezés nélkül\)\./);
     assert.doesNotMatch(hu.html, /ACROPORABLOCK|\{\{/);
     const en = renderWebshopMail(template("WEBSHOP_STOCK_ALERT_CONFIRM_EN"), {
       ...facts,
@@ -337,6 +486,12 @@ describe("renderWebshopMail", () => {
     if (!en.ok) return;
     assert.equal(en.subject, "Confirm your notification request");
     assert.match(en.text, /The link works until 16 November 2026\./);
+    assert.match(en.text, /when this is available again: Acropora/);
+    assert.match(
+      en.text,
+      /After you confirm, we send you one mail when it is available\./,
+    );
+    assert.match(en.text, /\) \(one click, no login\)\./);
     assert.match(en.html, />Confirm the request<\/a>/);
     assert.match(en.html, />Unsubscribe<\/a>/);
   });
@@ -400,7 +555,7 @@ describe("renderWebshopMail", () => {
     );
     assert.equal(hu.ok, true);
     if (!hu.ok) return;
-    assert.equal(hu.subject, "Megérkezett: Acropora abrolhosensis");
+    assert.equal(hu.subject, "Újra kapható: Acropora abrolhosensis");
     assert.match(
       hu.html,
       /<a href="https:\/\/shop\.example\/hu\/termek\/acropora-abrolhosensis-ultra"[^>]*>Megnézem<\/a>/,
@@ -411,8 +566,15 @@ describe("renderWebshopMail", () => {
     );
     assert.match(
       hu.text,
-      /ha ebből újra érkezik: Acropora abrolhosensis\. Most kapható:/,
+      /ha újra kapható ez: Acropora abrolhosensis\. Most kapható:/,
     );
+    // why the mail came, that it is the only one, and the one-click leaving (the consent sentence's promises)
+    assert.match(
+      hu.text,
+      /Azért kapod ezt a levelet, mert ezen az e-mail-címen értesítést kértél, és megerősítetted\./,
+    );
+    assert.match(hu.text, /többet nem küldünk\./);
+    assert.match(hu.text, /\) \(egy kattintás, bejelentkezés nélkül\)\./);
     // the piece's name is the shop's text, escaped like every value: no markup reaches the mail
     assert.match(hu.text, /Acropora abrolhosensis <i>ULTRA<\/i>/);
     assert.doesNotMatch(hu.html, /<i>ULTRA/);
@@ -423,7 +585,13 @@ describe("renderWebshopMail", () => {
     });
     assert.equal(en.ok, true);
     if (!en.ok) return;
-    assert.equal(en.subject, "It has arrived: Acropora abrolhosensis");
+    assert.equal(en.subject, "Available again: Acropora abrolhosensis");
+    assert.match(
+      en.text,
+      /You get this e-mail because you asked for a notification at this address and confirmed it\./,
+    );
+    assert.match(en.text, /we will not send more\./);
+    assert.match(en.text, /\) \(one click, no login\)\./);
     assert.match(en.html, />Take a look<\/a>/);
     assert.match(en.html, />Unsubscribe<\/a>/);
   });
@@ -913,5 +1081,176 @@ describe("the guest order page's address in the order confirmation", () => {
       /rendeles_megtekintes|megnézheted|<p>\s*<\/p>|\{\{/,
     );
     assert.doesNotMatch(sima.text, /megnézheted|\{\{/);
+  });
+});
+
+/*
+  AZ ASZF ES AZ ADATKEZELESI TAJEKOZTATO CIME A VISSZAIGAZOLO LEVELBEN (acrobot 50140). MI PIROSIT: a hely kikerul az
+  alapertelmezett sablonbol (magyar vagy angol); a cimpar nelkuli level kap ures bekezdest vagy nyers {{...}} jelet; csak az egyik
+  cim kerul a levelbe; a mondat a MASIK nyelven jon; egy nem https cim vagy egy tag-jel kijut a levelbe.
+*/
+describe("the legal pages' addresses in the order confirmation", () => {
+  const placed = (extra: Record<string, unknown>): WebshopMailFacts =>
+    ({
+      ...JSON.parse(JSON.stringify(WEBSHOP_MAIL_SAMPLE_FACTS["order-placed"])),
+      ...extra,
+    }) as WebshopMailFacts;
+  const render = (facts: WebshopMailFacts, key: string) => {
+    const mail = renderWebshopMail(template(key), facts);
+    assert.equal(mail.ok, true);
+    if (!mail.ok) throw new Error("not ok");
+    return mail;
+  };
+  const HU = {
+    aszf: "https://shop.example/hu/jogi/aszf",
+    adatkezeles: "https://shop.example/hu/jogi/adatkezeles",
+  };
+  const EN = {
+    aszf: "https://shop.example/en-hu/jogi/aszf",
+    adatkezeles: "https://shop.example/en-hu/jogi/adatkezeles",
+  };
+
+  it("both default order confirmations place the sentence after the guest order page's sentence", () => {
+    for (const key of ["WEBSHOP_ORDER_PLACED", "WEBSHOP_ORDER_PLACED_EN"]) {
+      const html = template(key).bodyHtml;
+      const view = html.indexOf('data-variable="rendeles_megtekintes_mondat"');
+      const legal = html.indexOf('data-variable="jogi_linkek_mondat"');
+      assert.ok(view >= 0 && legal > view, key);
+    }
+  });
+
+  it("the Hungarian mail carries the Hungarian sentence and both addresses, in the html and in the text", () => {
+    const mail = render(placed({ legal_urls: HU }), "WEBSHOP_ORDER_PLACED");
+    for (const part of [mail.html, mail.text]) {
+      assert.ok(part.includes(HU.aszf));
+      assert.ok(part.includes(HU.adatkezeles));
+      assert.ok(part.includes("Az általános szerződési feltételeket"));
+    }
+  });
+
+  it("the English mail carries the English sentence and both addresses", () => {
+    const mail = render(
+      placed({ locale: "en", legal_urls: EN }),
+      "WEBSHOP_ORDER_PLACED_EN",
+    );
+    for (const part of [mail.html, mail.text]) {
+      assert.ok(part.includes(EN.aszf));
+      assert.ok(part.includes(EN.adatkezeles));
+      assert.ok(part.includes("You can read our terms and conditions"));
+    }
+    assert.doesNotMatch(mail.html, /általános szerződési feltételeket/);
+  });
+
+  it("without the pair (none sent, one only, or a not plain https one) the mail has no sentence, no empty paragraph and no placeholder", () => {
+    const sima = render(placed({ legal_urls: null }), "WEBSHOP_ORDER_PLACED");
+    for (const rossz of [
+      undefined,
+      { aszf: HU.aszf },
+      { aszf: HU.aszf, adatkezeles: "http://shop.example/x" },
+      { aszf: "<b>x</b>", adatkezeles: HU.adatkezeles },
+    ]) {
+      const mail = render(
+        placed({ legal_urls: rossz }),
+        "WEBSHOP_ORDER_PLACED",
+      );
+      assert.equal(mail.html, sima.html, JSON.stringify(rossz));
+      assert.equal(mail.text, sima.text, JSON.stringify(rossz));
+    }
+    assert.doesNotMatch(
+      sima.html,
+      /jogi_linkek|általános szerződési feltételeket|<p>\s*<\/p>|\{\{/,
+    );
+    assert.doesNotMatch(sima.text, /általános szerződési feltételeket|\{\{/);
+  });
+});
+
+/*
+  A15 (card aba7120c): A CEGES VASARLAS CEGE ES ADOSZAMA A RENDERELT LEVELBEN. MI PIROSIT: a ceges levelben nincs ott a mondat (html es
+  szoveg), vagy nem a level nyelven; a mondat nem a tetelek utan, a kovetkezo lepes elott all; a magan levelben marad ures bekezdes
+  vagy helyorzo; a ceg neve escape nelkul jut a html-be; egy hibas ceg-adat mas levelet ad, mint a magan.
+*/
+describe("the company of a company purchase in the rendered confirmation", () => {
+  const placed = (extra: Record<string, unknown>): WebshopMailFacts =>
+    ({
+      ...JSON.parse(JSON.stringify(WEBSHOP_MAIL_SAMPLE_FACTS["order-placed"])),
+      buyer_company: null,
+      ...extra,
+    }) as WebshopMailFacts;
+  const render = (facts: WebshopMailFacts, key: string) => {
+    const mail = renderWebshopMail(template(key), facts);
+    assert.equal(mail.ok, true);
+    if (!mail.ok) throw new Error("not ok");
+    return mail;
+  };
+  const COMPANY = { name: "Teszt Kft.", tax_number: "12345676-2-13" };
+
+  it("both default confirmations place the sentence after the items and before the next step", () => {
+    for (const key of ["WEBSHOP_ORDER_PLACED", "WEBSHOP_ORDER_PLACED_EN"]) {
+      const html = template(key).bodyHtml;
+      const items = html.indexOf('data-variable="rendeles_tetelek"');
+      const company = html.indexOf('data-variable="ceg_mondat"');
+      const next = html.indexOf('data-variable="kovetkezo_lepes"');
+      assert.ok(items >= 0 && company > items && next > company, key);
+    }
+  });
+
+  it("the Hungarian mail names the company and the tax number, in the html and in the text", () => {
+    const mail = render(
+      placed({ buyer_company: COMPANY }),
+      "WEBSHOP_ORDER_PLACED",
+    );
+    for (const part of [mail.html, mail.text])
+      assert.ok(
+        part.includes("Számlázási adatok: Teszt Kft., adószám: 12345676-2-13."),
+      );
+  });
+
+  it("the English mail has the English sentence", () => {
+    const mail = render(
+      placed({ locale: "en", buyer_company: COMPANY }),
+      "WEBSHOP_ORDER_PLACED_EN",
+    );
+    for (const part of [mail.html, mail.text])
+      assert.ok(
+        part.includes(
+          "Billing details: Teszt Kft., tax number: 12345676-2-13.",
+        ),
+      );
+    assert.doesNotMatch(mail.html, /Számlázási adatok/);
+  });
+
+  it("a private purchase (and a bad company) has no sentence, no empty paragraph and no placeholder", () => {
+    const sima = render(
+      placed({ buyer_company: null }),
+      "WEBSHOP_ORDER_PLACED",
+    );
+    for (const rossz of [
+      undefined,
+      {},
+      { name: "  " },
+      { name: 7 },
+      "Teszt Kft.",
+    ]) {
+      const mail = render(
+        placed({ buyer_company: rossz }),
+        "WEBSHOP_ORDER_PLACED",
+      );
+      assert.equal(mail.html, sima.html, JSON.stringify(rossz));
+      assert.equal(mail.text, sima.text, JSON.stringify(rossz));
+    }
+    assert.doesNotMatch(
+      sima.html,
+      /Számlázási adatok|ceg_mondat|<p>\s*<\/p>|\{\{/,
+    );
+    assert.doesNotMatch(sima.text, /Számlázási adatok|\{\{/);
+  });
+
+  it("the company's name is escaped in the html", () => {
+    const mail = render(
+      placed({ buyer_company: { name: "A <b>&</b> Kft.", tax_number: null } }),
+      "WEBSHOP_ORDER_PLACED",
+    );
+    assert.ok(mail.html.includes("A &lt;b&gt;&amp;&lt;/b&gt; Kft."));
+    assert.ok(!mail.html.includes("<b>&</b>"));
   });
 });

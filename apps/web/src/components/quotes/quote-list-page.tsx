@@ -7,6 +7,7 @@ import {
   PilotBadge,
   PilotButton,
   PilotDataTable,
+  PilotDateField,
   PilotInput,
   PilotPageHeader,
   PilotSelect,
@@ -20,7 +21,9 @@ import {
   type QuoteListItemDto,
   type QuoteListResponse,
   type QuoteStatusValue,
+  budapestDayKey,
 } from "@acropora/types";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -37,8 +40,16 @@ import {
   QUOTE_CLOSE_REASON,
   QUOTE_STATUS,
 } from "./quote-format";
+import { useUrlSort } from "@/lib/navigation/use-url-sort";
+import { menuEyebrow } from "@/components/navigation";
 
 export const QUOTES_PATH = "/ajanlatok";
+/** The sortable columns: the table's column id -> the server's sort field (`QUOTE_SORT_FIELDS`). */
+const QUOTE_SORT_COLUMNS = {
+  quote: "quoteNumber",
+  status: "status",
+  created: "createdAt",
+} as const;
 const PAGE_SIZE = 25;
 
 /**
@@ -66,6 +77,11 @@ export function QuoteListPage() {
   const statusFilter = params.get("status") ?? "";
   const expiredOnly = params.get("expired") === "1";
   const reasonFilter = params.get("closeReason") ?? "";
+  // Luca (card 7e5d3658): the creation day, from and to; the sort lives in the URL too (Balázs, card 2f6369a4)
+  const createdFrom = params.get("createdFrom") ?? "";
+  const createdTo = params.get("createdTo") ?? "";
+  // the sort lives in the URL through the shared hook (card 2f6369a4): ascending, descending, back to the default
+  const { sort, onSort, apiSort } = useUrlSort(QUOTE_SORT_COLUMNS);
   const [search, setSearch] = useState(appliedSearch);
   const [data, setData] = useState<QuoteListResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -91,8 +107,23 @@ export function QuoteListPage() {
     if (statusFilter) value.set("status", statusFilter);
     if (expiredOnly) value.set("expired", "1");
     if (reasonFilter) value.set("closeReason", reasonFilter);
+    if (createdFrom) value.set("createdFrom", createdFrom);
+    if (createdTo) value.set("createdTo", createdTo);
+    if (apiSort) {
+      value.set("sort", apiSort.sort);
+      value.set("direction", apiSort.direction);
+    }
     return value;
-  }, [appliedSearch, page, statusFilter, expiredOnly, reasonFilter]);
+  }, [
+    appliedSearch,
+    page,
+    statusFilter,
+    expiredOnly,
+    reasonFilter,
+    createdFrom,
+    createdTo,
+    apiSort,
+  ]);
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -121,24 +152,45 @@ export function QuoteListPage() {
     {
       id: "quote",
       header: "Ajánlat",
-      width: "32%",
+      width: "24%",
+      sortable: true,
       cell: (row) => (
         <div className="min-w-0">
           <p className="font-semibold text-pilot-grey-900">{row.quoteNumber}</p>
           <p className="truncate text-xs text-pilot-grey-600">{row.title}</p>
+          {row.copiedFrom ? (
+            <p
+              data-testid="quote-list-copied-from"
+              className="truncate text-xs text-pilot-grey-500"
+            >
+              Másolat ebből:{" "}
+              {row.copiedFrom.quoteId ? (
+                <Link
+                  href={`${QUOTES_PATH}/${row.copiedFrom.quoteId}`}
+                  className="font-medium underline"
+                  // a sor maga is kattintható: a forrás linkje ne a sort nyissa meg
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  {row.copiedFrom.quoteNumber}
+                </Link>
+              ) : (
+                row.copiedFrom.quoteNumber
+              )}
+            </p>
+          ) : null}
         </div>
       ),
     },
     {
       id: "partner",
       header: "Partner",
-      width: "18%",
+      width: "16%",
       cell: (row) => row.customerName ?? "—",
     },
     {
       id: "total",
-      header: "Összeg",
-      width: "14%",
+      header: "Nettó összeg",
+      width: "12%",
       cell: (row) => (
         <span className="font-semibold">
           {row.latestVersion
@@ -151,9 +203,26 @@ export function QuoteListPage() {
       ),
     },
     {
+      // a bruttó a szerver számítása, a PDF végösszegével azonos (soronkénti ÁFA, egyszer kerekítve): a lista nem számol maga (Luca, 2026-11-26)
+      id: "grossTotal",
+      header: "Bruttó összeg",
+      width: "12%",
+      cell: (row) => (
+        <span className="font-semibold">
+          {row.latestVersion?.grossTotal !== undefined
+            ? formatQuoteMoney(
+                row.latestVersion.grossTotal,
+                row.latestVersion.currency,
+              )
+            : "—"}
+        </span>
+      ),
+    },
+    {
       id: "status",
       header: "Állapot",
       width: "12%",
+      sortable: true,
       cell: (row) => (
         <span className="flex flex-wrap gap-1">
           <PilotBadge variant={QUOTE_STATUS[row.status].variant}>
@@ -166,9 +235,27 @@ export function QuoteListPage() {
       ),
     },
     {
+      id: "created",
+      header: "Készítve",
+      width: "10%",
+      nowrap: true,
+      sortable: true,
+      // the Budapest calendar day of the creation instant (not the UTC date: an evening quote stays on its day)
+      cell: (row) => formatQuoteDay(budapestDayKey(row.createdAt)),
+    },
+    {
+      // az utolsó módosítás napja (Budapest): a lista rendezése is erre épül, a dátum eddig nem látszott (Luca 2026-12-02, 672b8462)
+      id: "updated",
+      header: "Módosítva",
+      width: "10%",
+      nowrap: true,
+      cell: (row) => formatQuoteDay(budapestDayKey(row.updatedAt)),
+    },
+    {
       id: "valid",
       header: "Érvényes",
-      width: "12%",
+      width: "10%",
+      nowrap: true,
       cell: (row) => formatQuoteDay(row.latestVersion?.validUntil ?? null),
     },
     {
@@ -193,7 +280,8 @@ export function QuoteListPage() {
   return (
     <PilotThemeRoot theme="light" className="space-y-6">
       <PilotPageHeader
-        eyebrow="Pénzügy / Árajánlatok"
+        // the line above the title is the page's menu entry (Picasso R7)
+        eyebrow={menuEyebrow("/ajanlatok") ?? undefined}
         title="Árajánlatok"
         description="Projekt- és értékesítési ajánlatok, verziókkal és ügyfélstátusszal."
         actions={
@@ -224,7 +312,7 @@ export function QuoteListPage() {
           value={statusFilter}
           onChange={(value) => update({ status: value || null, page: null })}
         >
-          <option value="">Minden állapot</option>
+          <option value="">Minden állapot, a visszavontak nélkül</option>
           {(Object.keys(QUOTE_STATUS) as QuoteStatusValue[]).map((status) => (
             <option key={status} value={status}>
               {QUOTE_STATUS[status].label}
@@ -258,6 +346,35 @@ export function QuoteListPage() {
           />
           Csak a lejártak
         </label>
+        <div
+          className="flex flex-wrap items-center gap-2 text-sm text-pilot-grey-700"
+          role="group"
+          aria-label="Készítés napja"
+        >
+          <span>Készítve</span>
+          <PilotDateField
+            aria-label="Készítve ettől a naptól"
+            value={createdFrom}
+            max={createdTo || undefined}
+            onChange={(day) => {
+              // gépelés közben a félig beírt nap üres értéket ad: az nem szűrőváltozás
+              if (day !== createdFrom)
+                update({ createdFrom: day || null, page: null });
+            }}
+            className="w-40"
+          />
+          <span aria-hidden="true">–</span>
+          <PilotDateField
+            aria-label="Készítve eddig a napig"
+            value={createdTo}
+            min={createdFrom || undefined}
+            onChange={(day) => {
+              if (day !== createdTo)
+                update({ createdTo: day || null, page: null });
+            }}
+            className="w-40"
+          />
+        </div>
       </div>
 
       {error ? (
@@ -287,6 +404,8 @@ export function QuoteListPage() {
             rowKey={(row) => row.id}
             rowLabel={(row) => `${row.quoteNumber} · ${row.title}`}
             onRowActivate={(row) => router.push(`${QUOTES_PATH}/${row.id}`)}
+            sort={sort}
+            onSort={onSort}
           />
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs text-pilot-grey-600">

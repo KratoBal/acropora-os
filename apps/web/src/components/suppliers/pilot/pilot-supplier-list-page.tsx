@@ -20,6 +20,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { suppliersApi } from "@/lib/api/suppliers";
+import { sortFromParams, useUrlSort } from "@/lib/navigation/use-url-sort";
 import {
   PilotBadge,
   PilotButton,
@@ -28,10 +29,12 @@ import {
   PilotSelect,
   PilotThemeRoot,
 } from "@/components/pilot/pilot-ui";
+import { menuEyebrow } from "@/components/navigation";
 
 type SupplierRow = SupplierListResponse["items"][number];
 
-export const SUPPLIER_TABLE_MIN_WIDTH = 950;
+export const SUPPLIER_TABLE_MIN_WIDTH = 870;
+export const SUPPLIER_TABLE_MIN_WIDTH_WITHOUT_CONTACT = 610;
 
 /*
   A PARTNERLISTA OSZLOPAI A KÖZÖS TÁBLÁN (UI-áttekintés, 3. csomag, 2026-11-03). Telefonon a tábla
@@ -48,6 +51,7 @@ export const SUPPLIER_TABLE_MIN_WIDTH = 950;
 export const SUPPLIER_COLUMNS: PilotTableColumn<SupplierRow>[] = [
   {
     id: "code",
+    sortable: true,
     header: "Kód",
     width: "110px",
     cell: (item) => (
@@ -63,6 +67,7 @@ export const SUPPLIER_COLUMNS: PilotTableColumn<SupplierRow>[] = [
   },
   {
     id: "name",
+    sortable: true,
     header: "Név",
     width: "280px",
     phone: "title",
@@ -85,6 +90,7 @@ export const SUPPLIER_COLUMNS: PilotTableColumn<SupplierRow>[] = [
   },
   {
     id: "country",
+    sortable: true,
     header: "Ország",
     width: "130px",
     cell: (item) => (
@@ -97,30 +103,24 @@ export const SUPPLIER_COLUMNS: PilotTableColumn<SupplierRow>[] = [
     ),
   },
   {
+    // AZ ÜGYINTÉZŐ ÉS AZ ELÉRHETŐSÉG EGY OSZLOP (Picasso 3.6, acrobot 61991): két oszlop volt, és tíz sorból kilencben mindkettő "—". Egy cellában
+    // a név (rendezhető), alatta az e-mail és a telefon; ha az oldal egyetlen sorában sincs semmi, az oszlop el is tűnik (`supplierColumnsFor`).
     id: "contact",
-    header: "Ügyintéző",
-    width: "150px",
-    cell: (item) => (
-      <span className="text-pilot-grey-700">
-        {item.contactPersonName ?? (
-          <span className="text-pilot-grey-300">—</span>
-        )}
-      </span>
-    ),
-  },
-  {
-    id: "reach",
-    header: "Elérhetőség",
-    width: "190px",
+    sortable: true,
+    header: "Kapcsolattartó",
+    width: "260px",
     cell: (item) => (
       <>
+        {item.contactPersonName ? (
+          <p className="text-pilot-grey-900">{item.contactPersonName}</p>
+        ) : null}
         {item.email ? (
           <p className="break-all text-xs text-pilot-grey-700">{item.email}</p>
         ) : null}
         {item.phone ? (
           <p className="text-xs text-pilot-grey-500">{item.phone}</p>
         ) : null}
-        {!item.email && !item.phone ? (
+        {!item.contactPersonName && !item.email && !item.phone ? (
           <span className="text-pilot-grey-300">—</span>
         ) : null}
       </>
@@ -137,6 +137,26 @@ export const SUPPLIER_COLUMNS: PilotTableColumn<SupplierRow>[] = [
     ),
   },
 ];
+
+/**
+ * A KAPCSOLATTARTÓ OSZLOP CSAK AKKOR ÁLL, HA VAN MIT MONDANIA (Picasso 3.6, acrobot 61991): ha az oldal egyetlen partnerének sincs ügyintézője,
+ * e-mailje és telefonja, az oszlop minden sorban "—" lenne, és helyet visz. Üres oldalon a teljes oszlopkészlet marad.
+ */
+export function supplierColumnsFor(
+  items: readonly SupplierRow[],
+  /** A rendezett oszlop azonosítója: ha éppen a kapcsolattartóra rendez a lista, az oszlop marad (a rendezés-jelzővel), különben a felhasználó nem látná, mi szerint áll a lista (barracuda, #2913). */
+  sortedBy?: string | null,
+): PilotTableColumn<SupplierRow>[] {
+  const noneHasContact =
+    sortedBy !== "contact" &&
+    items.length > 0 &&
+    items.every(
+      (item) => !item.contactPersonName && !item.email && !item.phone,
+    );
+  return noneHasContact
+    ? SUPPLIER_COLUMNS.filter((column) => column.id !== "contact")
+    : SUPPLIER_COLUMNS;
+}
 
 /**
  * A FIGMA MAKE TERV ÁTÜLTETÉSE -- LISTA KÉPERNYŐ.
@@ -157,6 +177,35 @@ export const SUPPLIER_COLUMNS: PilotTableColumn<SupplierRow>[] = [
  * a korábbi (nem pilot) `SupplierListPage` viszont a kártya tetején ÉS
  * alján is mutatta -- ez utóbbi itt megszűnt, a terv szerint.
  */
+/** A lista rendezhető oszlopai: a táblázat oszlop-azonosítója -> a szerver rendezési mezeje (`SUPPLIER_LIST_SORT_FIELDS`). */
+export const SUPPLIER_SORT_COLUMNS = {
+  code: "code",
+  name: "name",
+  country: "country",
+  contact: "contactPersonName",
+} as const;
+
+/**
+ * A kérés az oldal URL-jéből. Az oldal az URL paramétereit továbbadja az API-nak, ezért a rendezés CSAK akkor marad benne, ha ismert
+ * mezőre és érvényes irányra szól: egy régi vagy kézzel írt link ne törje el a listát 400-zal.
+ */
+export function supplierListQuery(params: URLSearchParams): URLSearchParams {
+  const q = new URLSearchParams(params.toString());
+  q.delete("sort");
+  q.delete("direction");
+  const sort = sortFromParams(params, SUPPLIER_SORT_COLUMNS);
+  if (sort) {
+    q.set(
+      "sort",
+      SUPPLIER_SORT_COLUMNS[sort.id as keyof typeof SUPPLIER_SORT_COLUMNS],
+    );
+    q.set("direction", sort.direction);
+  }
+  if (!q.has("page")) q.set("page", "1");
+  if (!q.has("pageSize")) q.set("pageSize", "25");
+  return q;
+}
+
 export function PilotSupplierListPage() {
   const { session } = useAuth();
   const router = useRouter();
@@ -173,12 +222,8 @@ export function PilotSupplierListPage() {
     session && hasPermission(session.user, PERMISSIONS.PARTNERS_MANAGE),
   );
   const token = session?.token ?? "";
-  const query = useMemo(() => {
-    const q = new URLSearchParams(params.toString());
-    if (!q.has("page")) q.set("page", "1");
-    if (!q.has("pageSize")) q.set("pageSize", "25");
-    return q;
-  }, [params]);
+  const { sort, onSort } = useUrlSort(SUPPLIER_SORT_COLUMNS);
+  const query = useMemo(() => supplierListQuery(params), [params]);
   const load = useCallback(
     async (signal?: AbortSignal) => {
       if (!canView) return;
@@ -191,7 +236,7 @@ export function PilotSupplierListPage() {
           setError(
             cause instanceof Error
               ? cause.message
-              : "A beszállítólista nem tölthető be.",
+              : "A partnerlista nem tölthető be.",
           );
       } finally {
         if (!signal?.aborted) setLoading(false);
@@ -244,17 +289,21 @@ export function PilotSupplierListPage() {
       </PilotThemeRoot>
     );
 
+  const tableColumns = supplierColumnsFor(data?.items ?? [], sort?.id);
+
   return (
     <PilotThemeRoot bleed>
       <div className="flex min-h-full flex-col">
         <PageHeader
           className={`${PAGE_GUTTER_X} pt-6`}
+          // the line above the title is the page's menu entry (Picasso R7: the partners had none)
+          eyebrow={menuEyebrow("/partnerek") ?? undefined}
           title="Partnerek"
-          description="Beszállítói törzsadatok: elérhetőség, bankszámla és kapcsolattartó."
+          description="Beszállítók és szerviz partnerek törzsadatai: kód, kapcsolattartó és elérhetőség."
           actions={
             canManage ? (
               <Link href="/partnerek/uj">
-                <PilotButton type="button" variant="primary">
+                <PilotButton type="button" variant="primary" size="regular">
                   <Icon name="plus" size={14} />
                   Új felvitele
                 </PilotButton>
@@ -265,32 +314,39 @@ export function PilotSupplierListPage() {
 
         <div className={`flex flex-1 flex-col gap-4 ${PAGE_GUTTER_X} py-6`}>
           <PilotCard>
-            <div className="flex flex-wrap items-center gap-3 p-5">
-              <PilotInput
-                aria-label="Beszállító keresése"
-                value={search}
-                onChange={setSearch}
-                placeholder="Név, kód, adószám, ügyintéző"
-              />
+            <div className="flex flex-wrap items-center gap-3 p-4">
+              {/* EGY SORBAN 1440 PX-EN (Picasso 3.6): a kereső legfeljebb 300 px, a két választó fix szélességű és nem zsugorodik; keskenyen tördel */}
+              <div className="min-w-52 flex-[1_1_208px] sm:max-w-[300px]">
+                <PilotInput
+                  aria-label="Partner keresése"
+                  value={search}
+                  onChange={setSearch}
+                  placeholder="Név, kód, adószám, ügyintéző"
+                />
+              </div>
               <PilotSelect
+                chevron
                 aria-label="Státusz"
                 value={params.get("status") ?? "ACTIVE"}
                 onChange={(value) => filter("status", value)}
+                className="w-full shrink-0 sm:w-[150px]"
               >
                 <option value="ACTIVE">Aktív</option>
                 <option value="INACTIVE">Inaktív</option>
-                <option value="ALL">Mind</option>
+                <option value="ALL">Minden státusz</option>
               </PilotSelect>
               {/* "Mind" is the absence of the parameter rather than a third
                   value: a partner can be both kinds at once, so SUPPLIER and
                   SERVICE are not a partition and an "ALL" value would suggest
                   they are. */}
               <PilotSelect
+                chevron
                 aria-label="Partner típusa"
                 value={params.get("kind") ?? ""}
                 onChange={(value) => filter("kind", value)}
+                className="w-full shrink-0 sm:w-[170px]"
               >
-                <option value="">Mind</option>
+                <option value="">Minden típus</option>
                 <option value="SUPPLIER">Beszállító</option>
                 <option value="SERVICE">Szerviz</option>
               </PilotSelect>
@@ -325,11 +381,17 @@ export function PilotSupplierListPage() {
             data.items.length ? (
               <PilotCard className="overflow-x-auto">
                 <PilotDataTable
-                  columns={SUPPLIER_COLUMNS}
+                  columns={tableColumns}
+                  sort={sort}
+                  onSort={onSort}
                   rows={data.items}
                   rowKey={(item) => item.id}
                   rowTestId="supplier-row"
-                  minWidth={SUPPLIER_TABLE_MIN_WIDTH}
+                  minWidth={
+                    tableColumns.length === SUPPLIER_COLUMNS.length
+                      ? SUPPLIER_TABLE_MIN_WIDTH
+                      : SUPPLIER_TABLE_MIN_WIDTH_WITHOUT_CONTACT
+                  }
                   onRowActivate={(item) => router.push(`/partnerek/${item.id}`)}
                   rowLabel={(item) => `${item.name} megnyitása`}
                 />
@@ -368,9 +430,9 @@ export function PilotSupplierListPage() {
                 title={
                   data.pagination.totalItems
                     ? "Nincs találat"
-                    : "Nincsenek beszállítók"
+                    : "Nincsenek partnerek"
                 }
-                description="Módosítsd a szűrőket vagy rögzíts új beszállítót."
+                description="Módosítsd a szűrőket vagy rögzíts új partnert."
                 action={
                   data.pagination.totalItems ? (
                     <PilotButton

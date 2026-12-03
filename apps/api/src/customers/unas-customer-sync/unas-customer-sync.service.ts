@@ -3,6 +3,7 @@ import type { UnasApiCustomer, UnasCustomerSyncSummary } from "@acropora/types";
 
 import { UnasApiClient } from "../../imports/unas/unas-api.client.js";
 import type { UnasTaxBackfillCounts } from "./unas-customer-fill.js";
+import type { UnasCustomerPointsCounts } from "./unas-customer-points.js";
 import { UnasCustomerSyncRepository } from "./unas-customer-sync.repository.js";
 
 // Mirrors UnasOrderSyncService's overlap window: re-checks a small slice
@@ -45,6 +46,19 @@ export class UnasCustomerSyncService {
       await this.repository.markFailed(runId, errorCode);
       throw error;
     }
+  }
+
+  /**
+   * THE POINTS-ONLY SYNC (card 5cb844bf): the WHOLE UNAS customer list (a points move need not change the record's modification
+   * date, so no window), and only the balances written (`applyPoints`).
+   */
+  async runPointsOnly(
+    token: string,
+    now = new Date(),
+    pageSize = DEFAULT_PAGE_SIZE,
+  ): Promise<UnasCustomerPointsCounts> {
+    const customers = await this.downloadCustomers(token, null, now, pageSize);
+    return this.repository.applyPoints(customers, now);
   }
 
   /**

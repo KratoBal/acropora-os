@@ -2,6 +2,11 @@ import { Prisma } from "@acropora/database";
 
 import type { BankCategory } from "./bank-transaction.classify.js";
 import { NO_INVOICE_CATEGORIES } from "./bank-transaction.classify.js";
+import {
+  isIntermediaryIssuer,
+  issuersForPayment,
+  type PaymentIntermediary,
+} from "./payment-intermediaries.js";
 import { sequenceRatio } from "./sequence-ratio.js";
 
 /**
@@ -178,7 +183,11 @@ export type ItemState =
   /** Sztornózva (jóváíró van), a visszatérítés még a határidőn belül. */
   | "REFUND_EXPECTED"
   /** Sztornózva, de a visszatérítés a határidőig nem jött meg. */
-  | "REFUND_MISSING";
+  | "REFUND_MISSING"
+  /** Kártyás fizetés, a havi gyűjtőszámlája a határidején belül még jöhet. */
+  | "AWAITING_COLLECTOR"
+  /** A számla megvan és párosított, de a PDF-je hiányzik: a hónap lapja képezi a Megvan sorból, a párosító nem adja (Balázs, 2026-12-01). */
+  | "PDF_MISSING";
 
 export interface MatchOutcome {
   state: ItemState;
@@ -321,31 +330,6 @@ export function amountGap(
 /** PONTOS: HUF-ban 1 Ft, devizában 5 cent (barracuda 4.2). */
 export const exact = (gap: Prisma.Decimal | null, currency: string) =>
   gap !== null && gap.lte(currency === "HUF" ? 1 : 0.05);
-/**
- * DIJNET-FIZETÉS: a bank közleménye a Dijnet fizető-portált nevezi meg („SIMPLEP*dijnet”, a kivonatban csonkán is:
- * „SIMPLEP*DIJNE”), nem a számla kiállítóját. Ugyanaz a felismerés, mint a jev-jelölteké (`isUtilityPayment`),
- * de csak a Dijnet: a Vízművek (SIMPLEP*VIZMUVEK.HU) kiállítója a saját partnernevén párosodik, és ide nem tartozik.
- */
-const DIJNET_PAYMENT = /simplep\*dijne/i;
-
-export function isDijnetPayment(
-  debit: Pick<MatchableDebit, "counterpartyName" | "narrative">,
-): boolean {
-  return DIJNET_PAYMENT.test(
-    `${debit.counterpartyName ?? ""} ${debit.narrative}`,
-  );
-}
-
-/**
- * A DIJNET-EN ÁT FIZETETT KIÁLLÍTÓK. Szűk lista, szándékosan: a Dijnet fizető-portál, a számlák kiállítóit a kivonatból
- * nem lehet kiolvasni, és egy összeg-egyezés bármely számlával (a név ismerete nélkül) tévedne. Egy szolgáltató a
- * listára akkor kerül, ha a Dijnet-fizetései megvannak a kivonatban (a név az első szóra illeszkedik, kis- és nagybetű
- * nélkül). Ma: MOHU MOL Hulladékgazdálkodási Zrt. (mérve 2026-11-12, 10 882 Ft).
- */
-export const DIJNET_ISSUERS: readonly RegExp[] = [/^\s*mohu\b/i];
-
-export const isDijnetIssuer = (supplierName: string): boolean =>
-  DIJNET_ISSUERS.some((issuer) => issuer.test(supplierName));
 
 /** KEREKÍTÉSSEL: HUF-ban 5 Ft-ig Megvan (acrobot 25265 a). */
 const rounded = (gap: Prisma.Decimal | null, currency: string) =>
@@ -862,6 +846,11 @@ export interface MatchMonthInput {
    * nem jelent elmaradt visszatérítést. Nélküle semmi sem „elmaradt”.
    */
   asOf?: string;
+  /**
+   * A FIZETÉSI KÖZVETÍTŐK (`payment-intermediaries.ts`, a konfigból): a bank közleménye a közvetítőt nevezi meg, nem a
+   * számla kiállítóját. Nélküle (üresen) a 3d szabály nem fut.
+   */
+  intermediaries?: readonly PaymentIntermediary[];
 }
 
 /**
@@ -908,11 +897,39 @@ export function matchMonth(input: MatchMonthInput): Map<string, MatchOutcome> {
   // 0b. A BEGYŰJTŐ ÁLTAL A FIZETÉS(EK)HEZ KÖTÖTT SZÁMLA (acrobot 25691): az
   // összeg és a partner a begyűjtéskor már egyezett, és több fizetésnél csak
   // így kerülhet egy számla mindegyikhez. Csak ha MINDEGYIK fizetés szabad.
-  for (const document of input.documents) {
+  // A DÍJBEKÉRŐ ITT IS CSAK TARTALÉK (acrobot 64069, UNAS ONLINE 2026-11-23; acrobot 25607 6. szabály): a begyűjtő a díjbekérőt is köti a
+  // kártyás fizetéshez, mert annak végösszege és kiállítója ugyanaz, mint a végszámláé. Ha a partnertől van pontos összegű, még szabad
+  // valódi számla az ablakban, a díjbekérő nem köt, és a terhelés a további szabályokhoz megy (a valódi számla előbb jön, mint a díjbekérő).
+  const realInvoiceFor = (
+    proforma: CandidateDocument,
+    debits: MatchableDebit[],
+  ) =>
+    proforma.gross !== null &&
+    input.documents.some(
+      (d) =>
+        d.kind === "INVOICE" &&
+        d.id !== proforma.id &&
+        !used.has(d.id) &&
+        d.currency === proforma.currency &&
+        d.gross !== null &&
+        exact(d.gross.minus(proforma.gross!).abs(), d.currency) &&
+        debits.some(
+          (debit) =>
+            debit.counterpartyName !== null &&
+            samePartner(d.supplierName, debit.counterpartyName, 0.5) &&
+            inWindow(debit.bookingDate, d.date),
+        ),
+    );
+  for (const document of [...input.documents].sort(proformaLast)) {
     const ids = document.cardPaymentIds ?? [];
     if (!ids.length || used.has(document.id)) continue;
     const debits = ids.map((id) => input.debits.find((d) => d.id === id));
     if (debits.some((d) => !d || outcomes.has(d.id))) continue;
+    if (
+      document.kind === "PROFORMA" &&
+      realInvoiceFor(document, debits as MatchableDebit[])
+    )
+      continue;
     used.add(document.id);
     for (const debit of debits as MatchableDebit[])
       outcomes.set(debit.id, {
@@ -1405,48 +1422,103 @@ export function matchMonth(input: MatchMonthInput): Map<string, MatchOutcome> {
         `kártyás vásárlás: a kereskedő („${debit.counterpartyName ?? ""}”) egy másik párosítás szerint a(z) ${invoices[0]!.supplierName} számláját hozza`,
       );
   }
-  // 3d. DIJNET-FIZETÉS A DIJNETES KIÁLLÍTÓ SZÁMLÁJÁVAL (acrobot 49440, Balázs 2026-11-12 este: „ezek maguktól
-  // párosodjanak”). A Dijnet fizető-portál: a bank közleménye („SIMPLEP*dijnet”) a PORTÁLT nevezi meg, a számla
-  // kiállítóját soha, ezért a név szerinti szabályok (3., 4., 5.) nem látnak jelöltet, és a fizetés „Nincs számla”
-  // marad, holott a szolgáltató számlája megvan (mérve: MOHU MOL Hulladékgazdálkodási Zrt., 10 882 Ft, két azonos
-  // összegű számla). A szabály szűk: a fizetés Dijnet-fizetés, a számla kiállítója a Dijnet-en át fizetett
-  // szolgáltatók ismert listáján áll (`DIJNET_ISSUERS`), az összeg pontos, és a számla a fizetés napján vagy ELŐTTE
-  // kelt (a havi számlát a fizetés előtt állítják ki, az utána kelt a KÖVETKEZŐ hónapé: a jev-jelöltek szabálya,
-  // `missing-invoice-jev-candidates.ts`). Több azonos összegű számlánál a fizetéshez időben legközelebbi nyer, a
-  // már elvitt (`used`) számla ki van zárva, és a rangsor globális, mint a 3.-ban (egy számlát egy fizetés visz).
-  const dijnetPairs = open
-    .filter((debit) => !outcomes.has(debit.id) && isDijnetPayment(debit))
-    .flatMap((debit) =>
-      window(debit)
-        .filter(
-          (d) =>
-            d.gross !== null &&
-            !zeroTotal(d) &&
-            d.date <= debit.bookingDate &&
-            isDijnetIssuer(d.supplierName) &&
-            exact(amountGap(debit, d.gross, d.currency), d.currency),
+  // 3d. FIZETÉSI KÖZVETÍTŐN ÁT FIZETETT SZÁMLA (acrobot 49440, Balázs 2026-11-12 este: „ezek maguktól
+  // párosodjanak”; általánosítva 2026-11-20: acrobot 58103 és 58107). A bank közleménye a KÖZVETÍTŐT nevezi meg
+  // („SIMPLEP*dijnet” a Dijnet-en át fizetett szolgáltatók helyett, „PCSOMAG356” a csomagautomata mögötti webshop
+  // helyett), a számla kiállítóját soha, ezért a név szerinti szabályok (3., 4., 5.) nem látnak jelöltet, és a fizetés
+  // „Nincs számla” marad, holott a számla megvan (mérve: MOHU 10 882 Ft, két azonos összegű számla; Csatornázási
+  // Művek 27 329 Ft; Micro-Trend 26 975 Ft). A szabály szűk: a fizetés egy konfigban megnevezett közvetítőé
+  // (`intermediaries`), a számla kiállítója ugyanannak a leképezésnek a listáján áll, az összeg pontos, és a számla a
+  // fizetés napján vagy ELŐTTE kelt (a havi számlát a fizetés előtt állítják ki, az utána kelt a KÖVETKEZŐ hónapé: a
+  // jev-jelöltek szabálya, `missing-invoice-jev-candidates.ts`). Több azonos összegű számlánál a fizetéshez időben
+  // legközelebbi nyer, a már elvitt (`used`) számla ki van zárva, és a rangsor globális, mint a 3.-ban (egy számlát
+  // egy fizetés visz). A leképezés a kiállító-NÉV elvárást váltja ki; az összeg és a kelte nem enged.
+  const intermediaries = input.intermediaries ?? [];
+  const intermediaryPairs = intermediaries.length
+    ? open
+        .filter((debit) => !outcomes.has(debit.id))
+        .flatMap((debit) => {
+          const issuers = issuersForPayment(intermediaries, debit);
+          if (!issuers.length) return [];
+          return window(debit)
+            .filter(
+              (d) =>
+                d.gross !== null &&
+                !zeroTotal(d) &&
+                d.date <= debit.bookingDate &&
+                isIntermediaryIssuer(issuers, d.supplierName) &&
+                exact(amountGap(debit, d.gross, d.currency), d.currency),
+            )
+            .map((d) => ({
+              debit,
+              document: d,
+              days: dayDistance(d.date, debit.bookingDate),
+            }));
+        })
+        .sort(
+          (x, y) =>
+            proformaLast(x.document, y.document) ||
+            x.days - y.days ||
+            x.debit.bookingDate.localeCompare(y.debit.bookingDate) ||
+            x.debit.id.localeCompare(y.debit.id) ||
+            x.document.id.localeCompare(y.document.id),
         )
-        .map((d) => ({
-          debit,
-          document: d,
-          days: dayDistance(d.date, debit.bookingDate),
-        })),
-    )
-    .sort(
-      (x, y) =>
-        proformaLast(x.document, y.document) ||
-        x.days - y.days ||
-        x.debit.bookingDate.localeCompare(y.debit.bookingDate) ||
-        x.debit.id.localeCompare(y.debit.id) ||
-        x.document.id.localeCompare(y.document.id),
-    );
-  for (const pair of dijnetPairs) {
+    : [];
+  for (const pair of intermediaryPairs) {
     if (outcomes.has(pair.debit.id) || used.has(pair.document.id)) continue;
     found(
       pair.debit,
       [pair.document],
-      "Dijnet-fizetés: egyező összegű, a fizetés napján vagy előtte kelt számla a Dijnet-en át fizetett kiállítótól",
+      "fizetési közvetítő: egyező összegű, a fizetés napján vagy előtte kelt számla a közvetítőn át fizetett kiállítótól",
     );
+  }
+  // 3d-b. TÖBB SZÁMLA EGY KÖZVETÍTŐS FIZETÉSBEN (task t-20261202-kilenc-terheles, acrobot 64630): a „SIMPLEP*ugyfelkapu”
+  // kártyás fizetés a Merkantil Bank KÉT, azonos napon kelt számláját fizette (196 093 + 7 000 = 203 093 Ft), és a 3d csak
+  // egy pontos számlát keres, az 5. szabály pedig a partner NEVE szerint, ami itt a közvetítőé. Ugyanaz a szűk feltétel,
+  // mint a 3d-ben (a leképezés kiállítója, a fizetés napján vagy előtte kelt számla), és mint az 5.-ben (legfeljebb 5
+  // számla, egy pénznem, pontos összeg, és csak ha EGYETLEN összeállítás adja ki).
+  for (const debit of open) {
+    if (outcomes.has(debit.id) || !intermediaries.length) continue;
+    const issuers = issuersForPayment(intermediaries, debit);
+    if (!issuers.length) continue;
+    const fitting = subsets(
+      window(debit)
+        .filter(
+          (d) =>
+            d.kind === "INVOICE" &&
+            d.gross !== null &&
+            !zeroTotal(d) &&
+            d.date <= debit.bookingDate &&
+            isIntermediaryIssuer(issuers, d.supplierName),
+        )
+        // the 12 closest to the payment (barracuda 64650): the input order is not the date order, and an older batch of
+        // the same issuer would push the real pair out of the cap (that is only a miss, never a wrong pair)
+        .sort(
+          (a, b) =>
+            dayDistance(a.date, debit.bookingDate) -
+              dayDistance(b.date, debit.bookingDate) ||
+            a.id.localeCompare(b.id),
+        )
+        .slice(0, 12),
+      5,
+    ).filter(
+      (set) =>
+        set.every((d) => d.currency === set[0]!.currency) &&
+        exact(
+          amountGap(
+            debit,
+            set.reduce((sum, d) => sum.plus(d.gross!), new Prisma.Decimal(0)),
+            set[0]!.currency,
+          ),
+          set[0]!.currency,
+        ),
+    );
+    if (fitting.length === 1)
+      found(
+        debit,
+        fitting[0]!,
+        `fizetési közvetítő: ${fitting[0]!.length} számla egy fizetésben, a közvetítőn át fizetett kiállítótól`,
+      );
   }
   for (const debit of open) {
     if (outcomes.has(debit.id)) continue;
@@ -1600,8 +1672,72 @@ export function matchMonth(input: MatchMonthInput): Map<string, MatchOutcome> {
         reason: `${outcome.reason}; nincs digitális számla, az eredeti papíron megvan`,
       });
   }
-  markDoublePaid(outcomes);
+  markAwaitingCollector(outcomes, input.debits, input.asOf);
+  markDoublePaid(outcomes, input.debits, input.credits ?? [], usedCredits);
   return outcomes;
+}
+
+/** The reason of a payment that simply did not pair (no ambiguity, no named number). */
+const PLAIN_NOT_MATCHED =
+  "a partnertől van számla, de ez a fizetés nem párosodott";
+
+/**
+ * GYŰJTŐSZÁMLÁRA VÁR (Balázs, 2026-11-15, Acropora OS szál: „hogy lehetne azt elérni, hogy a banki
+ * párosodások ne legyenek ennyire gyatrák?”). Mérve aznap az éles lapon: a „van jelölt, mégsem párosodott”
+ * 20 sorból 18 a novemberi Parkl-fizetés volt, egy kártyáé, és mind a december 1-5. között kelő havi
+ * gyűjtőszámlára várt (3b/3c szabály). Ilyen számla még nem létezett, tehát a sor nem párosodhatott, a lap
+ * mégis hiánynak mutatta: a lista háromnegyede zaj volt, és eltemette a valódi hiányt.
+ *
+ * Egy NEM PÁROSODOTT kártyás fizetés akkor vár, ha MIND:
+ *   - a partnere ugyanebben a számításban már párosodott gyűjtőszámlával (BÁRMELY hónapja, ugyanez is,
+ *     `group:` párosítás): a gyűjtőszámla a partner szokása, nem feltevés. Ha a hónap számlája már
+ *     megjött, a maradék sor legfeljebb a határidőig vár (barracuda, #2586);
+ *   - a vásárlás hónapjának gyűjtőszámla-határideje (a következő hónap 5-e) a kivonat utolsó napja
+ *     (`asOf`) után van: ami a határidő után sem jött, az újra hiány;
+ *   - a nem-párosodás oka a sima „nincs pontos összegű számla” (nem kétértelműség, nem elírás-gyanú).
+ * Nincs `asOf`: semmi nem vár (a hívó nem mondta meg, meddig ér a kivonat).
+ */
+function markAwaitingCollector(
+  outcomes: Map<string, MatchOutcome>,
+  debits: readonly MatchableDebit[],
+  asOf: string | undefined,
+): void {
+  if (!asOf) return;
+  const byId = new Map(debits.map((debit) => [debit.id, debit]));
+  const collectorPartners = new Set<string>();
+  for (const [id, outcome] of outcomes) {
+    const name = byId.get(id)?.counterpartyName;
+    if (outcome.pairing?.startsWith("group:") && name)
+      collectorPartners.add(normalizeName(name));
+  }
+  if (!collectorPartners.size) return;
+  for (const debit of debits) {
+    const outcome = outcomes.get(debit.id);
+    if (
+      outcome?.state !== "NOT_MATCHED" ||
+      outcome.matchedBy !== null ||
+      outcome.reason !== PLAIN_NOT_MATCHED ||
+      !debit.counterpartyName ||
+      !collectorPartners.has(normalizeName(debit.counterpartyName))
+    )
+      continue;
+    const card = /^(\d{4})\.(\d{2})\.\d{2}\s+\d{6,}\s/.exec(
+      `${debit.narrative.trim()} `,
+    );
+    if (!card) continue;
+    const next = new Date(`${card[1]}-${card[2]}-01T00:00:00Z`);
+    next.setUTCMonth(next.getUTCMonth() + 1);
+    const due = `${next.toISOString().slice(0, 7)}-${String(MONTHLY_INVOICE_LAST_DAY).padStart(2, "0")}`;
+    // on the due day itself the invoice may still come
+    if (asOf > due) continue;
+    outcomes.set(debit.id, {
+      ...outcome,
+      state: "AWAITING_COLLECTOR",
+      reason:
+        `gyűjtőszámlára vár: a ${card[1]}-${card[2]} havi kártyás fizetések számlája ` +
+        `${due}-ig kel (a partner korábbi hónapja is így párosodott)`,
+    });
+  }
 }
 
 /** A számlaszám összevetési alakja: csak betűk és számjegyek, kisbetűvel. Üres: nincs szám. */
@@ -1634,6 +1770,133 @@ const SETTLED_LIKE: ReadonlySet<ItemState> = new Set([
   "NOT_MATCHED",
 ]);
 
+/** A kettős fizetés visszautalása legfeljebb ennyi nappal a későbbi terhelés után jöhet (acrobot 55733). */
+const DOUBLE_PAYMENT_REFUND_DAYS = 90;
+
+/**
+ * A KETTŐS FIZETÉS, AMIT A PARTNER VISSZAUTALT (acrobot 55733; éles: a Sopro KB-2855/2026 két 172 006 Ft-os terhelése 09-28-án és
+ * 09-29-én, a 172 006 Ft-os, a számlaszámot megnevező visszautaló jóváírás 10-02-án, és a két tétel azóta is DOUBLE_PAID). Eddig
+ * semmi nem kötötte a jóváírást a kettős fizetéshez.
+ *
+ * Egy PÁR feloldódik, ha MIND a három független egyezés áll (mint a sztornózott vásárlás visszatérítésénél):
+ *   1. pontosan KÉT terhelés osztozik az azonosságon (három vagy több: ember nézze), azonos devizában és összegben;
+ *   2. van egy még fel nem használt jóváírás ugyanabban a devizában, PONTOSAN a terhelés összegével, ugyanattól a partnertől,
+ *      a KÉSŐBBI terhelés napján vagy után, legfeljebb 90 napon belül;
+ *   3. a jóváírás közleménye megnevezi a két terhelés valamelyik dokumentumának számát (tömörített alak, legalább 5 jel).
+ *
+ * A KÉSŐBBI terhelés NO_INVOICE_NEEDED lesz, és az indoklása KIMONDJA, hogy ez megállapodás: a két utalás megkülönböztethetetlen,
+ * a későbbit tekintjük feleslegesnek. A KORÁBBI érintetlen marad (a számlája és a párosítása), kivéve ha a fájlján osztozó, beolvasott számlát a későbbi hordozta: azt a korábbi kapja meg (lásd lent). Részleges vagy más összegű
+ * visszautalás, más partner, szám nélküli közlemény, korábbi jóváírás: nem old fel, marad DOUBLE_PAID. Egy jóváírás egy párt zár.
+ */
+function resolveRefundedDoublePayments(
+  outcomes: Map<string, MatchOutcome>,
+  others: Map<string, Set<string>>,
+  debits: readonly MatchableDebit[],
+  credits: readonly MatchableCredit[],
+  usedCredits: Set<string>,
+): void {
+  if (credits.length === 0) return;
+  const byId = new Map(debits.map((d) => [d.id, d]));
+  const pairs: [MatchableDebit, MatchableDebit][] = [];
+  for (const [id, with_] of others) {
+    const other = with_.size === 1 ? [...with_][0]! : null;
+    if (!other || id >= other) continue;
+    // mutual and only two: the other names no one else
+    if (others.get(other)?.size !== 1 || !others.get(other)!.has(id)) continue;
+    const a = byId.get(id);
+    const b = byId.get(other);
+    if (!a || !b) continue;
+    pairs.push(
+      a.bookingDate < b.bookingDate ||
+        (a.bookingDate === b.bookingDate && a.id < b.id)
+        ? [a, b]
+        : [b, a],
+    );
+  }
+  // the earlier pair first, so a credit naming two pairs closes the earlier one
+  pairs.sort(
+    (x, y) =>
+      x[0].bookingDate.localeCompare(y[0].bookingDate) ||
+      x[0].id.localeCompare(y[0].id),
+  );
+  for (const [earlier, later] of pairs) {
+    if (
+      earlier.currency !== later.currency ||
+      !earlier.amount.equals(later.amount) ||
+      !later.counterpartyName
+    )
+      continue;
+    const numbers = [earlier.id, later.id]
+      .flatMap((id) => outcomes.get(id)?.documents ?? [])
+      .map((d) => invoiceNumberForm(d.number))
+      .filter((n) => n.length >= 5);
+    if (numbers.length === 0) continue;
+    const limit = addDays(later.bookingDate, DOUBLE_PAYMENT_REFUND_DAYS);
+    const refund = credits
+      .filter(
+        (c) =>
+          !usedCredits.has(c.id) &&
+          c.currency === later.currency &&
+          c.amount.equals(later.amount) &&
+          c.bookingDate >= later.bookingDate &&
+          c.bookingDate <= limit &&
+          !!c.counterpartyName &&
+          samePartner(c.counterpartyName, later.counterpartyName!, 0.6) &&
+          numbers.some((n) => invoiceNumberForm(c.narrative).includes(n)),
+      )
+      .sort(
+        (a, b) =>
+          a.bookingDate.localeCompare(b.bookingDate) ||
+          a.id.localeCompare(b.id),
+      )[0];
+    const outcome = outcomes.get(later.id);
+    if (!refund || !outcome) continue;
+    usedCredits.add(refund.id);
+    /*
+      A KORÁBBI TERHELÉS A SAJÁT FÁJLJA HELYETT A BEOLVASOTT SZÁMLÁT KAPJA (acrobot 58155, éles: a Sopro 09-28-i terhelése). A két
+      terhelés ugyanazon fájlon osztozott (azonos lenyomat), de a korábbi egy OLVASATLAN feltöltést hordozott (vevő ismeretlen:
+      Nem párosodott, nulla jelölt), a későbbi pedig ugyanannak a fájlnak a beolvasott, összevont számláját (a NAV- és a feed-sorral,
+      a cégre szóló vevővel). A későbbit most feleslegesnek tekintjük, tehát a számlája nem veszhet el: a korábbi kapja meg, azzal
+      a fájllal együtt, amelyiken osztoztak. Csak az a dokumentum cserélődik, amelyik azonosságon osztozik, a többi marad; ugyanaz a
+      dokumentum (a megszokott eset: mindkettő ugyanahhoz van kötve) nem változik.
+    */
+    const earlierOutcome = outcomes.get(earlier.id);
+    if (earlierOutcome) {
+      const identitiesOf = (d: CandidateDocument) => d.identities ?? [];
+      const shares = (a: CandidateDocument, b: CandidateDocument) =>
+        identitiesOf(a).some((identity) => identitiesOf(b).includes(identity));
+      const takeover = outcome.documents.filter(
+        (d) =>
+          !earlierOutcome.documents.some((e) => e.id === d.id) &&
+          earlierOutcome.documents.some((e) => shares(e, d)),
+      );
+      if (takeover.length > 0) {
+        const documents = [
+          ...earlierOutcome.documents.filter(
+            (e) => !takeover.some((d) => shares(e, d)),
+          ),
+          ...takeover,
+        ];
+        outcomes.set(earlier.id, {
+          ...earlierOutcome,
+          documents,
+          state: stateOf(documents),
+          reason: `${earlierOutcome.reason}; a visszautalt későbbi utalás ugyanazon fájlja a beolvasott számlával (${takeover.map((d) => d.number).join(", ")}) ide kerül`,
+        });
+      }
+    }
+    outcomes.set(later.id, {
+      ...outcome,
+      state: "NO_INVOICE_NEEDED",
+      documents: [],
+      candidates: [],
+      reason: `kettős fizetés: a második utalás (${later.bookingDate}) visszautalva, a jóváírás napja ${refund.bookingDate}; a két utalás megkülönböztethetetlen, ezért a későbbit tekintjük feleslegesnek (megállapodás szerint)`,
+    });
+    others.delete(earlier.id);
+    others.delete(later.id);
+  }
+}
+
 /**
  * KÉTSZER FIZETETT SZÁMLA (acrobot 25636, éles: a Sopro KB-2855/2026 két
  * 172 006 Ft-os terheléshez, ugyanaz a PDF kétszer feltöltve). Ha ugyanaz a
@@ -1644,7 +1907,12 @@ const SETTLED_LIKE: ReadonlySet<ItemState> = new Set([
  * acrobot 25708) EGY párosítás: a tagjai egymás miatt nem kétszer fizetettek.
  * Mérve 2026-10-01: e nélkül egy Parkl-hónap minden fizetése DOUBLE_PAID lett.
  */
-function markDoublePaid(outcomes: Map<string, MatchOutcome>): void {
+function markDoublePaid(
+  outcomes: Map<string, MatchOutcome>,
+  debits: readonly MatchableDebit[],
+  credits: readonly MatchableCredit[],
+  usedCredits: Set<string>,
+): void {
   // azonosság -> párosítás -> { a párosítás terhelései, a bennük álló dokumentumok számai }
   const pairingsOf = new Map<
     string,
@@ -1693,6 +1961,7 @@ function markDoublePaid(outcomes: Map<string, MatchOutcome>): void {
       reason: `${outcome.reason}; ugyanaz a fájl más számlaszámmal egy másik terheléshez is párosítva (${[...with_].sort().join(", ")}): nem kettős fizetés, de érdemes megnézni`,
     });
   }
+  resolveRefundedDoublePayments(outcomes, others, debits, credits, usedCredits);
   for (const [debitId, with_] of others) {
     const outcome = outcomes.get(debitId)!;
     if (!SETTLED_LIKE.has(outcome.state)) continue;

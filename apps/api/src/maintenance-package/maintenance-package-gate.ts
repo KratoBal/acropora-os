@@ -16,27 +16,35 @@ import {
  *    nélkül és számla nélkül a KÜLDÉS elutasít, egyértelmű okkal. A csomag
  *    LETÖLTÉSE számla nélkül mehet (belső ellenőrzéshez), a kiküldés nem."
  *
- * === AZ ÉRTELMEZÉS, KIMONDVA (mert a mondat két feltételt egy mondatba von
- * össze `SEND`-hez, de csak az egyiket nevezi meg letöltésnél kivételként) ===
+ * === A LETÖLTÉS KAPUJA 2026-11-18 14:43 UTC ÓTA CSAK A MUNKALAPOKAT KÉRI (Luca) ===
  *
- * A mondat SZÁMLA NÉLKÜL menti fel a letöltést -- az ALÁÍRT IGAZOLÁS
- * követelményét nem nevezi meg kivételként. Ebből az következik, hogy az
- * aláírt igazolás MINDKÉT műveletnél kell (ugyanúgy, ahogy a munkalapok
- * lezárt/kiadott állapota is mindkettőnél kell -- azt a hibajegyes minta
- * sem engedi el letöltésnél), és EGYEDÜL a számla az, ami a kettőt
- * megkülönbözteti. Ha ez az értelmezés téves, egyetlen sor változik:
- * a `purpose === "send"` feltétel a `certificate` ágakra is kiterjed.
+ * Az eredeti értelmezés (az aláírt igazolás MINDKÉT műveletnél kell, csak a számla különbözteti meg a kettőt) ezzel elavult. Luca szó szerint (közös szál, msg
+ * 1572623199433269353): „ha le akarom tölteni a csomagot akkor tudjam letölteni. ne legyenek feltételek. egy feltétel maradjon, hogy a munkalap legyen lezárva.” Ezért a
+ * LETÖLTÉS (`purpose === "download"`) a teljesítési igazolást nem kéri, se kiállítva, se aláírva: a csomagba bekerül, ha van (az aláírt PDF, ennek hiányában a kiállított).
+ * A lezárt, de kiadott példány nélküli munkalap (adathiba) a letöltésnél is hiba marad. A KIKÜLDÉS (`send`) kapuja VÁLTOZATLAN: igazolás, annak aláírt példánya és számla
+ * kell hozzá (arról Luca nem döntött).
  */
 export type MaintenancePackageJobBlockReason =
-  "no-certificate" | "certificate-not-signed" | "no-invoice";
+  | "no-certificate"
+  | "certificate-not-signed"
+  | "no-invoice"
+  | "invoice-cancelled";
 
 export interface MaintenancePackageBlockers {
   worksheets: readonly BlockingPackageWorksheet[];
+  /**
+   * A HOZZÁRENDELT (KAPCSOLÓDÓ) MUNKALAPOK (Luca, 2026-11-25, kártya 5afb868a): a csomagba a kiadott PDF-jük kerül, ezért ugyanaz a
+   * kapu áll rájuk (lezárt és kiadott példányos), de a mondat más, mert a teendő más: a hozzárendelt lap nem ide tartozik, tehát
+   * nem "vedd le a lapról", hanem "zárd le, vagy vedd le a kapcsolatot".
+   */
+  linkedWorksheets: readonly BlockingPackageWorksheet[];
   job: readonly MaintenancePackageJobBlockReason[];
 }
 
 export function maintenancePackageBlockers(input: {
   worksheets: readonly PackageWorksheetState[];
+  /** Hiányában nincs hozzárendelt lap (a régi hívók és tesztek változatlanok). */
+  linkedWorksheets?: readonly PackageWorksheetState[];
   hasCertificate: boolean;
   certificateSigned: boolean;
   /**
@@ -45,6 +53,12 @@ export function maintenancePackageBlockers(input: {
    * tartalom. Lásd a modul saját `maintenanceInvoicePresent` helyét lent.
    */
   invoicePresent: boolean;
+  /**
+   * A KIÁLLÍTOTT SZÁMLÁT AZÓTA SZTORNÓZTÁK (kártya 2cd1ed80; barracuda a #2935-ön): ugyanaz a jel, mint a számla-panelen és a
+   * lépéssoron (`MaintenanceInvoiceRepository.isCancelled`). A sztornózott számla nem kiállított számla: a kiküldés megáll. Hiányában
+   * nincs sztornó (a régi hívók és tesztek változatlanok).
+   */
+  invoiceCancelled?: boolean;
   purpose: "download" | "send";
 }): MaintenancePackageBlockers {
   const worksheets = worksheetsBlockingPackage({
@@ -59,18 +73,30 @@ export function maintenancePackageBlockers(input: {
     scope: "internal",
   });
 
-  const job: MaintenancePackageJobBlockReason[] = [];
-  if (!input.hasCertificate) job.push("no-certificate");
-  else if (!input.certificateSigned) job.push("certificate-not-signed");
-  if (input.purpose === "send" && !input.invoicePresent) job.push("no-invoice");
+  const linkedWorksheets = worksheetsBlockingPackage({
+    worksheets: input.linkedWorksheets ?? [],
+    scope: "internal",
+  });
 
-  return { worksheets, job };
+  const job: MaintenancePackageJobBlockReason[] = [];
+  if (input.purpose === "send") {
+    if (!input.hasCertificate) job.push("no-certificate");
+    else if (!input.certificateSigned) job.push("certificate-not-signed");
+    if (!input.invoicePresent) job.push("no-invoice");
+    else if (input.invoiceCancelled) job.push("invoice-cancelled");
+  }
+
+  return { worksheets, linkedWorksheets, job };
 }
 
 export function maintenancePackageIsBlocked(
   blockers: MaintenancePackageBlockers,
 ): boolean {
-  return blockers.worksheets.length > 0 || blockers.job.length > 0;
+  return (
+    blockers.worksheets.length > 0 ||
+    blockers.linkedWorksheets.length > 0 ||
+    blockers.job.length > 0
+  );
 }
 
 /**
@@ -83,11 +109,21 @@ export function maintenancePackageBlockMessage(
   blockers: MaintenancePackageBlockers,
 ): string {
   const nev = (sheet: PackageWorksheetState): string => {
-    const alap = sheet.number ?? "szám nélküli munkalap";
+    const alap =
+      sheet.number ??
+      (sheet.subject
+        ? `„${sheet.subject}” (piszkozat)`
+        : "szám nélküli munkalap");
     return sheet.hidden ? `${alap} (rejtett)` : alap;
   };
   const nevekAhol = (ok: "not-closed" | "no-issued-sheet"): string =>
     blockers.worksheets
+      .filter((tetel) => tetel.reason === ok)
+      .map((tetel) => nev(tetel.sheet))
+      .join(", ");
+
+  const kapcsolodoNevekAhol = (ok: "not-closed" | "no-issued-sheet"): string =>
+    blockers.linkedWorksheets
       .filter((tetel) => tetel.reason === ok)
       .map((tetel) => nev(tetel.sheet))
       .join(", ");
@@ -104,6 +140,17 @@ export function maintenancePackageBlockMessage(
       `Le van zárva, de a kiadott munkalap hiányzik: ${peldanytalan}. ` +
         "Ezt lezárással nem lehet pótolni, szólj a fejlesztésnek.",
     );
+  const kapcsolodoLezaratlan = kapcsolodoNevekAhol("not-closed");
+  if (kapcsolodoLezaratlan)
+    reszek.push(
+      `A hozzárendelt munkalap nincs lezárva: ${kapcsolodoLezaratlan}. Zárd le, vagy vedd le a kapcsolatot a karbantartási lapról.`,
+    );
+  const kapcsolodoPeldanytalan = kapcsolodoNevekAhol("no-issued-sheet");
+  if (kapcsolodoPeldanytalan)
+    reszek.push(
+      `A hozzárendelt munkalap le van zárva, de a kiadott példánya hiányzik: ${kapcsolodoPeldanytalan}. ` +
+        "Ezt lezárással nem lehet pótolni, szólj a fejlesztésnek.",
+    );
   if (blockers.job.includes("no-certificate"))
     reszek.push("Nincs kiállítva teljesítési igazolás.");
   if (blockers.job.includes("certificate-not-signed"))
@@ -112,6 +159,10 @@ export function maintenancePackageBlockMessage(
     );
   if (blockers.job.includes("no-invoice"))
     reszek.push("Nincs kiállítva számla.");
+  if (blockers.job.includes("invoice-cancelled"))
+    reszek.push(
+      "A kiállított számlát sztornózták: a kiküldéshez új, kiállított számla kell.",
+    );
 
   return [
     "A karbantartási lap dokumentumcsomagja nem adható át, amíg ezek nincsenek rendben.",

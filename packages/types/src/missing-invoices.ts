@@ -62,6 +62,19 @@ export const MISSING_INVOICE_ITEM_STATES = [
    * a Nincs számla mellé kerül, hogy ne maradjon csendben.
    */
   "REFUND_MISSING",
+  /**
+   * GYŰJTŐSZÁMLÁRA VÁR (Balázs, 2026-11-15): kártyás fizetés egy olyan
+   * partnernek, akinek a havi gyűjtőszámlája egy korábbi hónapban már
+   * párosodott, és a vásárlás hónapjának számlája a határidején (a következő
+   * hónap 5-e) belül még jöhet. Nem hiány, de a hónap sem kész.
+   */
+  "AWAITING_COLLECTOR",
+  /**
+   * A SZÁMLA MEGVAN ÉS A BANKKAL PÁROSÍTVA, DE A PDF-JE HIÁNYZIK (Balázs, 2026-12-01 07:53 UTC, OS szál; acrobot 64088): a könyvelői csomagban a
+   * számla fájlja nem szerepel (nincs fájl, nem PDF, vagy a feed csak az adatsort hozta). A hónap lapja SZÁMOLJA, a Hiányzik fülön áll, és ugyanazt a
+   * csomag-mérést használja, mint a sárga sáv: a kettő nem térhet el. A párosító nem adja; a hónap lapja a Megvan sorból képezi.
+   */
+  "PDF_MISSING",
 ] as const;
 export type MissingInvoiceItemState =
   (typeof MISSING_INVOICE_ITEM_STATES)[number];
@@ -83,6 +96,8 @@ export const MISSING_INVOICE_STATE_LABELS: Readonly<
   NO_INVOICE_NEEDED: "Nem kell számla",
   REFUND_EXPECTED: "Sztornózva, visszatérítés várható",
   REFUND_MISSING: "Visszatérítés elmaradt",
+  AWAITING_COLLECTOR: "Gyűjtőszámlára vár",
+  PDF_MISSING: "PDF hiányzik",
 };
 
 export const MISSING_INVOICE_MONTH_STATUSES = [
@@ -203,6 +218,11 @@ export interface MissingInvoiceItem {
    */
   documentNumbers: string[];
   /**
+   * Hány, ehhez a terheléshez illő dokumentum vár a Javasolt számlák között (kártya 3e166786): a sor jelzése. Csak párosítatlan
+   * terhelésnél, és csak a havi listán; hiányzik, ha nem számolták.
+   */
+  pendingSuggestionCount?: number;
+  /**
    * A közlemény által megnevezett, de hiányzó számlák NÉV SZERINT (Balázs: „ki
    * kellene írni melyik hiányzik”): aminek nincs eredetije, vagy semmilyen
    * dokumentuma. Ha nem üres, a tétel nem Megvan.
@@ -253,6 +273,13 @@ export const MISSING_INVOICE_ACTIONS = [
   "PROVIDE_PREMIUM_NOTICE",
   /** Sztornózott vásárlás: a visszatérítés elmaradt, vissza kell kérni (acrobot 25933). */
   "CHASE_REFUND",
+  /**
+   * Nincs a partnertől számla, de az ÖSSZEGE egyezik néhány számláéval (a kiállító neve nem: közvetítőn át fizetés,
+   * kártyás vásárlás): előbb azokat kell megnézni, utána kérni a számlát (acrobot 58107 a).
+   */
+  "CHECK_AMOUNT_CANDIDATES",
+  /** A számla megvan és párosított, de a PDF-je hiányzik: csatolni kell (Balázs, 2026-12-01). */
+  "ATTACH_PDF",
 ] as const;
 export type MissingInvoiceAction = (typeof MISSING_INVOICE_ACTIONS)[number];
 
@@ -363,7 +390,27 @@ export interface MissingInvoiceCandidateDiagnosis {
   } | null;
 }
 
+/**
+ * A JAVASOLT SZÁMLÁK KÖZÖTT VÁRÓ DOKUMENTUM (kártya 3e166786, J1): a begyűjtés eltárolta, de ember még nem hagyta jóvá, ezért NEM jelölt.
+ * A Hiányzó számlák sor csak megmutatja, hol vár; az elfogadás a Javasolt számlák lapon történik.
+ */
+export interface MissingInvoicePendingSuggestion {
+  documentId: string;
+  /** `UNASSIGNED`: semmi nem kötötte; `SUGGESTED`: a Jev javasolta. */
+  state: "UNASSIGNED" | "SUGGESTED";
+  fileName: string;
+  sender: string | null;
+  /** ISO: a levél érkezése (ennek híján a tárolás ideje). */
+  receivedAt: string;
+  gross: string | null;
+  currency: string | null;
+  /** `AMOUNT`: a bruttó a terhelés (könyvelt vagy eredeti) összege; `SENDER`: a partner neve a feladó tartományában áll. */
+  match: "AMOUNT" | "SENDER";
+}
+
 export interface MissingInvoiceItemDetail extends MissingInvoiceItem {
+  /** A Javasolt számlák között váró, ehhez a terheléshez illő dokumentumok (kártya 3e166786): jelzés, nem jelölt. */
+  pendingSuggestions: MissingInvoicePendingSuggestion[];
   /** A partner ablakba eső, még nem párosított számlái (a drawer jelöltjei). */
   candidates: MissingInvoiceCandidate[];
   /** A párosított számlák közül a kézzel jelölhető vevőjűek. */
@@ -459,7 +506,17 @@ export interface MissingInvoiceMonthDetail {
     notMatched: number;
     noInvoice: number;
     noInvoiceNeeded: number;
+    /** Gyűjtőszámlára vár: nem hiány, de a hónap nem kész (Balázs, 2026-11-15). */
+    awaitingCollector: number;
+    /** Megvan terhelés, aminek a csomagbeli PDF-je hiányzik (a sárga sáv mérése); nincs a Megvan csempében. */
+    pdfMissing: number;
   };
+  /**
+   * A GYŰJTŐSZÁMLÁRA VÁRÓ TÉTELEK PARTNERENKÉNT (Balázs, 2026-11-15, acrobot
+   * 53030): hány tétel vár, melyik partnertől, mennyi összegben (HUF-sorok
+   * összege, tizedes szöveg). A legtöbb tételes partner elöl.
+   */
+  awaitingCollector: { partner: string; count: number; amountHuf: string }[];
   items: MissingInvoiceItem[];
   pagination: {
     page: number;
@@ -561,6 +618,11 @@ export interface MissingInvoicePackageCheck {
   lackingCount: number;
   items: MissingInvoicePackageCheckItem[];
   unpaid: MissingInvoicePackageUnpaidInvoice[];
+  /**
+   * A banki terhelés nélkül rendezett számlák (nulla összeg, jóváíró, utánvét-levonás, a számlán „Fizetve”), amelyeknek a PDF-je
+   * hiányzik a csomagból: a `lackingCount` ezeket is számolja, és enélkül egyik listán sem látszanának.
+   */
+  settledLacking: MissingInvoicePackageUnpaidInvoice[];
 }
 
 export interface MissingInvoiceMonthQuery {
@@ -621,15 +683,210 @@ export interface InvoiceCollectionSuggestion {
   gross: string | null;
   currency: string | null;
   createdAt: string;
+  /**
+   * MIÉRT MARADT EMBERRE, HA EGY SZÁLLÍTÓI SZABÁLY ILLESZKEDETT (kártya e09190c8): az ok és a szabály neve, a begyűjtés (vagy az
+   * újraolvasás) idején. `null`: egy szabály kulcsa sem illeszkedett.
+   */
+  ruleRefusal: {
+    reason: SupplierRuleRefusalCode;
+    ruleLabel: string | null;
+  } | null;
+  /** Az ugyanazon számlaszámú és feladó-tartományú, többször érkezett példányok (egy számlaszám egy sor): a sor "N másolat" jelzése. */
+  copies: InvoiceCollectionSuggestionAttachment[];
+  /** A számlájához kötött nyugták (nem külön sorok). */
+  receipts: InvoiceCollectionSuggestionAttachment[];
+  /** A nyitott terhelés, aminek ez a párja (a lista elején), vagy null. */
+  debitPair: InvoiceCollectionSuggestionDebitPair | null;
+  /** Ha nincs pár: miért nem. */
+  pairNote: InvoiceCollectionSuggestionPairNote | null;
 }
+
+/**
+ * A SZÁLLÍTÓI SZABÁLY ILLESZKEDETT, DE NEM FOGADOTT EL (kártya e09190c8):
+ * - `SENDER_MISMATCH`: más feladótól jött, mint a szabályé;
+ * - `UNTRUSTED_NAME_SENDER`: név-szabály, de a PDF a saját továbbítónkon át jött (a név-szabályhoz a szállító saját feladója kell);
+ * - `NOT_AUTHENTICATED`: a feladó tartománya nem hitelesített (nincs `dmarc=pass` a Gmail fejlécében, vagy Drive-fájl);
+ * - `NEW_CURRENCY`: ebben a pénznemben a szabály még nem fogadott el számlát;
+ * - `OUTLIER`: az összeg több, mint az eddig elfogadott legnagyobb háromszorosa;
+ * - `NO_AMOUNT`: az összeg nem olvasható;
+ * - `SAME_NUMBER`: ugyanilyen számú dokumentum már tárolva van.
+ */
+export type SupplierRuleRefusalCode =
+  | "SENDER_MISMATCH"
+  | "UNTRUSTED_NAME_SENDER"
+  | "NOT_AUTHENTICATED"
+  | "NEW_CURRENCY"
+  | "OUTLIER"
+  | "NO_AMOUNT"
+  | "SAME_NUMBER";
+
+/**
+ * A "NEM SZÁMLA" KUPAC OKA (Balázs 2026-12-02, task t-20261202-javasolt-szamlak-szures): amiért egy begyűjtött PDF nem a Javasolt számlák listára kerül. A tartalom
+ * megmarad (visszaállítható); az oka a soron MAGYARUL áll, hogy egy pillantásból látsszon, miért ott van.
+ */
+export type SuggestionNotInvoiceReason =
+  | "ORDER_CONFIRMATION"
+  | "PROFORMA"
+  | "LEGAL"
+  | "OTHER_DOCUMENT"
+  | "REMINDER"
+  | "UNREADABLE"
+  /** Egy elvetett számla másolata vagy nyugtája: nem törlődik, a kupacba kerül, visszaállítható (barracuda, #3133). */
+  | "REJECTED_WITH_MAIN"
+  /** Nulla végösszegű számla (Google Payments ingyenes kvóta, t-20261202-nulla-osszegu-szamla): nincs mit párosítani. */
+  | "ZERO_TOTAL"
+  /** Értesítő, munkalap vagy űrlap (GLS kompenzációs értesítő, PO-kérelem munkalappal, bankgarancia-űrlap; t-20261202-javasolt-67-atnezes). */
+  | "NOTICE"
+  /** A teszt szerver próbacímre terített levele (`[eredeti: ...]` tárgy, t-20261202-teritett-teszt-level): TESZT-számla, soha nem szállítói. */
+  | "TEST_REDIRECT";
+
+export const SUGGESTION_NOT_INVOICE_LABELS: Record<
+  SuggestionNotInvoiceReason,
+  string
+> = {
+  ORDER_CONFIRMATION: "Rendelés-visszaigazolás",
+  PROFORMA: "Díjbekérő",
+  LEGAL: "Jogi tájékoztató",
+  OTHER_DOCUMENT: "Ajánlat vagy szerződés",
+  REMINDER: "Fizetési emlékeztető",
+  UNREADABLE: "Olvashatatlan (nincs számlaszám)",
+  REJECTED_WITH_MAIN: "Elvetett számla másolata vagy nyugtája",
+  TEST_REDIRECT: "A teszt szerver levele (próbacímre terítve)",
+  ZERO_TOTAL: "Nulla összegű számla",
+  NOTICE: "Értesítő, munkalap vagy űrlap",
+};
+
+/** Egy elem a "Nem számla" kupacban. */
+export interface InvoiceCollectionNotInvoice {
+  documentId: string;
+  fileName: string;
+  sender: string | null;
+  subject: string | null;
+  receivedAt: string | null;
+  reason: SuggestionNotInvoiceReason;
+  invoiceNumber: string | null;
+  gross: string | null;
+  currency: string | null;
+}
+
+export interface InvoiceCollectionNotInvoiceResponse {
+  items: InvoiceCollectionNotInvoice[];
+}
+
+/** Egy melléklet a javasolt számla során: a nyugta, vagy az ugyanazon számlaszámú másolat. */
+export interface InvoiceCollectionSuggestionAttachment {
+  documentId: string;
+  fileName: string;
+  subject: string | null;
+  receivedAt: string | null;
+}
+
+/**
+ * A TERHELÉS, AMELYNEK A JAVASLAT A PÁRJA (acrobot 64552): a javaslat szállítója ÉS összege egy nyitott (`NOT_MATCHED`) banki terheléssel egyezik. A lista az ilyen sort
+ * ELÖL mutatja, jelölve, és a terhelés során a J1 jelzés egy kattintással elfogadhatóvá teszi. A kézi elfogadás elve marad.
+ */
+export interface InvoiceCollectionSuggestionDebitPair {
+  itemId: string;
+  month: string;
+  bookingDate: string;
+  partner: string | null;
+  amount: string;
+  currency: string;
+}
+
+/** Miért NEM párosodott egy javaslat nyitott terheléssel (a sor megmondja): a lap magyarul írja ki. */
+export type InvoiceCollectionSuggestionPairNote =
+  "NO_OPEN_DEBIT" | "AMOUNT_DIFFERS" | "NO_AMOUNT";
 
 export interface InvoiceCollectionSuggestionsResponse {
   items: InvoiceCollectionSuggestion[];
+  /** Hány dokumentum áll a "Nem számla" kupacban (a lap füle ezt mutatja). */
+  notInvoiceCount: number;
   /** Ennyi napja vár döntésre egy `UNASSIGNED` fájl, mire a lista figyelmeztet. */
   staleAfterDays: number;
   /** Hány `UNASSIGNED` fájl vár a határnál régebben döntésre (a napi számla-ellenőrzés ezt olvassa). */
   staleCount: number;
+  /**
+   * AZ ISMERT SZÁLLÍTÓ SZABÁLYAINAK KAPCSOLÓJA A FELÜLETNEK (nautilus 58009): a lap a szabály-felületet csak `live` mellett mutatja.
+   * `live`: az `INVOICE_SUPPLIER_RULES=live` fut; `amountlessAccepted`: az összeg nélküli PDF-et is elfogadja a szabály.
+   */
+  supplierRules: { live: boolean; amountlessAccepted: boolean };
 }
+
+/**
+ * AZ ISMERT SZÁLLÍTÓ SZABÁLYA (PDF-javaslatok 2. útja; acrobot 57881, 57884). Egy szállítót egy ember fogad el egyszer, és a
+ * szállító következő PDF-jét a begyűjtés magától elfogadja (naplózva, visszavonhatóan). `TAX`: a PDF-ből kiolvasott
+ * adószám/EU-adószám; `NAME`: a szállító jellemző neve a PDF szövegében, csak külső feladóval.
+ */
+export type SupplierRuleKind = "TAX" | "NAME";
+
+export interface SupplierRuleView {
+  id: string;
+  kind: SupplierRuleKind;
+  /** a szállító neve a lapon: amit az ember beírt, vagy az adószám */
+  label: string;
+  /** TAX: a normalizált adószám; NAME: a jellemző szavak */
+  key: string;
+  /** a feladó tartománya, vagy null: megbízott továbbítótól jött (csak TAX) */
+  senderDomain: string | null;
+  /** pénznemenként a legnagyobb elfogadott bruttó, centben */
+  grossCeilings: Record<string, number>;
+  acceptedCount: number;
+  createdAt: string;
+  /** null: él; különben mikor kapcsolták ki */
+  disabledAt: string | null;
+}
+
+/** Mit tehet az ember egy döntésre váró PDF-fel a szabály létrehozásához (`GET suggestions/:id/rule-preview`). */
+export interface SupplierRulePreview {
+  documentId: string;
+  /** a PDF-ből olvasható normalizált adószám, vagy null: nincs (név alapú szabály kell) */
+  taxKey: string | null;
+  /** igaz, ha a feladó külső (nem a begyűjtött postafiókunk tartománya): név alapú szabály csak ilyennel él */
+  externalSender: boolean;
+  senderDomain: string | null;
+  /** ugyanattól a külső feladótól álló függő PDF-ek KÜLÖNBÖZŐ adószámot hordoznak: valószínűleg olvasó-hiba, név alapú szabály javasolt */
+  taxLooksUnstable: boolean;
+  /** hány MÁSIK függő PDF fogadódna el azonnal, ha a szabály létrejönne (a mai szabály-egyeztetéssel) */
+  pendingCount: Record<SupplierRuleKind, number>;
+  /**
+   * Melyik szabály hozható létre ebből a PDF-ből (a szerver döntése, a kliens nem számolja újra): TAX kell hozzá olvasható adószám ÉS
+   * ismert, szabályos feladó-tartomány; NAME csak külső feladóval él (saját továbbítótól érkezett PDF-hez csak adószám-szabály lehet).
+   */
+  canCreate: Record<SupplierRuleKind, boolean>;
+}
+
+export interface AcceptWithRuleInput {
+  kind: SupplierRuleKind;
+  /** a szállító neve a PDF-en: a NAME kulcs forrása (kötelező), TAX-nál a lapon látszó név */
+  vendorName?: string;
+  /** a függő, a szabály alá eső többi PDF-et is elfogadja (az ember megerősítésével) */
+  alsoPending?: boolean;
+}
+
+export interface AcceptWithRuleResult {
+  ruleId: string;
+  /** hamis: már élt ugyanilyen szabály, azt használtuk */
+  created: boolean;
+  /** hány további függő PDF fogadódott el a szabály alapján */
+  alsoAccepted: number;
+}
+
+/** Egy, a szabály nevén elfogadott PDF a visszavonás listájához. */
+export interface AutoAcceptedView {
+  documentId: string;
+  fileName: string;
+  sender: string | null;
+  receivedAt: string | null;
+  acceptedAt: string;
+  ruleId: string;
+  invoiceNumber: string | null;
+  gross: string | null;
+  currency: string | null;
+}
+
+/** A visszavonás eredménye: UNDONE, vagy IN_USE (közben párosult/csatolták: előbb azt kell visszavonni). */
+export type AutoAcceptUndoResult = "UNDONE" | "IN_USE";
 
 /** A javaslat sorsa: elfogadva jelölt lesz, elvetve a dokumentum törlődik. */
 export type InvoiceCollectionSuggestionDecision = "ACCEPT" | "REJECT";

@@ -9,7 +9,7 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
-import type { Prisma } from "@acropora/database";
+import { Prisma } from "@acropora/database";
 import {
   checkBillingIssueDates,
   type BillingIssueConfirmation,
@@ -43,9 +43,16 @@ import {
 } from "../billing/billing-document-issue.js";
 import { budapestDayKey } from "../dashboard/budapest-day.js";
 import { maintenanceIssueSummary } from "./maintenance-invoice-confirmation.js";
+import {
+  LINE_SHAPE_CHANGED_MESSAGE,
+  sameLineShape,
+} from "./maintenance-invoice-line-shape.js";
 import { maintenanceInvoiceIssueEnabled } from "./maintenance-invoice-issue.config.js";
 import { effectivePaymentDueDays } from "../customers/partner-payment-terms.js";
-import { MaintenanceInvoiceRepository } from "./maintenance-invoice.repository.js";
+import {
+  InvoiceSupersededMeanwhile,
+  MaintenanceInvoiceRepository,
+} from "./maintenance-invoice.repository.js";
 import { TIG_ISSUED_PDF as ISSUED_PDF } from "../billing/issued-pdf-key.js";
 
 /** The environment the issue switch is read from (a test hands in its own). */
@@ -76,6 +83,7 @@ function toSummary(
     syncError?: string | null;
   },
   issueEnabled: boolean,
+  cancelled = false,
 ): MaintenanceInvoiceSummary {
   return {
     id: invoice.id,
@@ -99,6 +107,8 @@ function toSummary(
         }
       : {}),
     issueEnabled,
+    // csak a sztornózott kiállított számlán áll (elhagyva: nem sztornózott), a kimenet többi része változatlan
+    ...(cancelled && invoice.status === "ISSUED" ? { cancelled: true } : {}),
   };
 }
 
@@ -166,8 +176,13 @@ export class MaintenanceInvoiceDraftService {
 
   private summary(
     invoice: Parameters<typeof toSummary>[0],
+    cancelled = false,
   ): MaintenanceInvoiceSummary {
-    return toSummary(invoice, maintenanceInvoiceIssueEnabled(this.environment));
+    return toSummary(
+      invoice,
+      maintenanceInvoiceIssueEnabled(this.environment),
+      cancelled,
+    );
   }
 
   /**
@@ -179,7 +194,53 @@ export class MaintenanceInvoiceDraftService {
     certificateId: string,
   ): Promise<MaintenanceInvoiceSummary | null> {
     const existing = await this.repository.existingInvoice(certificateId);
-    return existing ? this.summary(existing) : null;
+    if (!existing) return null;
+    // a sztornót csak a kiállított számlán kérdezzük (a piszkozat nem sztornózható): a panel és a lépéssor ebből mondja ki
+    const cancelled =
+      existing.status === "ISSUED"
+        ? await this.repository.isCancelled({
+            id: existing.id,
+            invoiceNumber: existing.invoiceNumber ?? null,
+          })
+        : false;
+    return this.summary(existing, cancelled);
+  }
+
+  /**
+   * A PISZKOZAT TÖRLÉSE (Luca kérése, acrobot 61225): utána a "Piszkozat készítése" újra, friss előnézettel, a TIG mostani
+   * leképezésével. A szabály és az írás a tárolóban (`deleteDraft`); az előnézet PDF a tranzakció UTÁN törlődik a dokumentum-
+   * tárolóból, és ha az nem sikerül, a sor akkor is törölve van (a PDF kulcsa a sor azonosítójához kötött, egy árva fájl nem
+   * ütközik semmivel, és nem látszik sehol). A tároló hibája naplózódik, nem dobódik tovább.
+   */
+  async deleteDraft(
+    invoiceId: string,
+    actor: { id: string } | null,
+  ): Promise<{ deleted: true }> {
+    const result = await this.repository.deleteDraft({
+      invoiceId,
+      actorUserId: actor?.id ?? null,
+    });
+    if ("refusal" in result) {
+      if (result.refusal.code === "NOT_FOUND")
+        throw new NotFoundException(result.refusal.message);
+      throw new ConflictException(result.refusal.message);
+    }
+    if (result.removed.pdfStorageKey) {
+      await this.documentStore
+        .delete({
+          owner: "invoice",
+          ownerId: invoiceId,
+          documentId: PREVIEW_PDF,
+        })
+        .catch((error: unknown) =>
+          this.logger.warn(
+            `A törölt piszkozat előnézet-PDF-je nem törölhető a tárolóból (${invoiceId}): ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          ),
+        );
+    }
+    return { deleted: true };
   }
 
   /**
@@ -191,6 +252,17 @@ export class MaintenanceInvoiceDraftService {
    * számla PDF nélkül (a Számlázz.hu nem küldte) HANGOSAN hibát ad, és soha
    * nem az előnézetet.
    */
+  /**
+   * SZTORNÓZTÁK-E A KIÁLLÍTOTT SZÁMLÁT (kártya 2cd1ed80): a csomag kiküldési kapuja ugyanezt a jelet kérdezi, mint a panel
+   * (`byCertificate`), hogy a szerver és a felület ugyanazt mondja (barracuda a #2935-ön).
+   */
+  isCancelled(invoice: {
+    id: string;
+    invoiceNumber: string | null;
+  }): Promise<boolean> {
+    return this.repository.isCancelled(invoice);
+  }
+
   async pdfFor(invoiceId: string): Promise<Buffer> {
     return (await this.pdfDocument(invoiceId)).bytes;
   }
@@ -344,7 +416,22 @@ export class MaintenanceInvoiceDraftService {
     } = {},
   ): Promise<MaintenanceInvoiceSummary> {
     const existing = await this.repository.existingInvoice(certificateId);
-    if (existing) return this.summary(existing);
+    /*
+      SZTORNÓ UTÁN ÚJ SZÁMLA UGYANARRA AZ IGAZOLÁSRA (acrobot döntése, 2026-11-26, 62227): a teljesítés nem változott, csak a számla
+      volt hibás. A sztornó két jelét ugyanaz a kérdés látja, mint a panelt és a csomag kapuját (`isCancelled`); ha a live számla
+      sztornózott, az új piszkozat felváltja (`supersedes`), ugyanabban a tranzakcióban. Sztornó nélkül a meglévő jön vissza, mint eddig.
+    */
+    let supersedes: string | undefined;
+    if (existing) {
+      const cancelled =
+        existing.status === "ISSUED" &&
+        (await this.repository.isCancelled({
+          id: existing.id,
+          invoiceNumber: existing.invoiceNumber ?? null,
+        }));
+      if (!cancelled) return this.summary(existing);
+      supersedes = existing.id;
+    }
 
     const { certificate, customer, mapped } = await this.prepare(
       certificateId,
@@ -401,7 +488,8 @@ export class MaintenanceInvoiceDraftService {
     const signed = certificate.documents.some(
       (document) => document.type === "SIGNED_FORM",
     );
-    const created = await this.repository.createDraft({
+    const created = await this.createDraftOrLive(certificateId, {
+      ...(supersedes ? { supersedes } : {}),
       id: invoiceId,
       completionCertificateId: certificateId,
       customerId: customer.id,
@@ -410,12 +498,16 @@ export class MaintenanceInvoiceDraftService {
       currency: mapped.xmlInput.currency,
       totals: mapped.totals,
       pdfStorageKey: storageKeyFor(documentKey),
+      // A TÁROLT SOR A KIMENT TÉTEL (barracuda L6): a mennyiség, az egység és az egységár a Számlázz.hu-nak küldött tételé,
+      // nem az igazolásé újraolvasva; a kiállítás ebből veti össze, mit mutatott az előnézet (L7)
       lines: certificate.items.map((item, index) => {
         const amounts = mapped.lineAmounts[index]!;
+        const sent = mapped.xmlInput.items[index]!;
         return {
           description: item.description,
-          quantity: item.quantity,
-          unitNet: item.unitNet,
+          quantity: new Prisma.Decimal(sent.quantity),
+          unit: sent.unit,
+          unitNet: new Prisma.Decimal(sent.netUnitPrice),
           vatRatePercent: item.vatRatePercent,
           netAmount: amounts.netAmount,
           vatAmount: amounts.vatAmount,
@@ -432,6 +524,27 @@ export class MaintenanceInvoiceDraftService {
           }),
     });
     return this.summary(created);
+  }
+
+  /**
+   * The draft row, or, when another request superseded the cancelled invoice first (two clicks on "new invoice"), the live invoice
+   * that request made: one live invoice per certificate, and the second click gets the same answer as the first.
+   */
+  private async createDraftOrLive(
+    certificateId: string,
+    input: Parameters<MaintenanceInvoiceRepository["createDraft"]>[0],
+  ) {
+    try {
+      return await this.repository.createDraft(input);
+    } catch (error) {
+      if (!(error instanceof InvoiceSupersededMeanwhile)) throw error;
+      const live = await this.repository.existingInvoice(certificateId);
+      if (!live)
+        throw new ConflictException(
+          "A számlát közben más kérés váltotta fel. Töltsd újra a lapot.",
+        );
+      return live;
+    }
   }
 
   /**
@@ -511,6 +624,9 @@ export class MaintenanceInvoiceDraftService {
       throw new ConflictException(
         "A teljesítési igazolás a piszkozat óta megváltozott: az összeg már nem egyezik. Készíts új piszkozatot.",
       );
+    // az ÖSSZEG mellett a sorok alakja is (barracuda L7): az előnézet alakját tárolt sorok vs a mostani tételek
+    if (!sameLineShape(invoice.lines, mapped.xmlInput.items))
+      throw new ConflictException(LINE_SHAPE_CHANGED_MESSAGE);
 
     // WHAT THE WINDOW SHOWED IS WHAT THE INVOICE CARRIES (card 7ba97e0d, S3), as on the billing editor
     const today = budapestDayKey(now);

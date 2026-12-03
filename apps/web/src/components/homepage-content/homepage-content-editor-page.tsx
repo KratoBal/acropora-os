@@ -40,6 +40,7 @@ import {
   blockMeta,
   blocksForSave,
   effectiveBlocks,
+  HOMEPAGE_STANDALONE_GROUPS,
 } from "./homepage-blocks";
 import {
   Kapcsolo,
@@ -53,6 +54,7 @@ import { HomepageNewsletterEditor } from "./homepage-newsletter-editor";
 import { HomepagePreview } from "./homepage-preview";
 import { previewRecord } from "./homepage-preview-protocol";
 import { HomepageSlidesEditor } from "./homepage-slides-editor";
+import { menuEyebrow } from "@/components/navigation";
 
 /**
  * THE WEB SHOP'S HOME PAGE ADMIN, "Beállítások / Kezdőlap" (Balázs, 2026-10-20;
@@ -343,10 +345,11 @@ export function HomepageContentEditorPage() {
       </div>
     </div>
   );
-  const selectedBlock =
-    selected === "footer" || selected === "newsletter"
-      ? null
-      : (draft.blocks.find((block) => block.key === selected) ?? null);
+  const fixedPanel =
+    selected === "footer" || selected === "newsletter" || selected === "header";
+  const selectedBlock = fixedPanel
+    ? null
+    : (draft.blocks.find((block) => block.key === selected) ?? null);
   const setVisible = (key: HomepageBlockKey, visible: boolean) =>
     setDraft((d) => ({
       ...d,
@@ -356,7 +359,8 @@ export function HomepageContentEditorPage() {
   return (
     <PilotThemeRoot className="space-y-6">
       <PageHeader
-        eyebrow="Beállítások"
+        // the line above the title is the page's menu entry (Picasso 3.18, acrobot 62633): Webshop / Kezdőlap, not "Beállítások"
+        eyebrow={menuEyebrow("/admin/kezdolap") ?? undefined}
         title="Kezdőlap"
         description="A webshop kezdőlapjának tartalma és megjelenése."
       />
@@ -365,13 +369,23 @@ export function HomepageContentEditorPage() {
         <div className="min-w-60 flex-1">
           <div className="flex items-center gap-3">
             <Kapcsolo
+              tone="publish"
               label="Küldés a webshopba: a kezdőlap tartalma menjen a webshopba (és a képek is feltölthetők legyenek)"
               checked={projectionEnabled}
               disabled={!canSwitch || !projectionAllowed}
               onChange={(enabled) => void switchProjection(enabled)}
             />
             <span className="text-sm font-semibold text-pilot-grey-900">
-              Küldés a webshopba
+              Küldés a webshopba:{" "}
+              <span
+                className={
+                  projectionEnabled
+                    ? "text-pilot-accent-warm-text"
+                    : "text-pilot-grey-500"
+                }
+              >
+                {projectionEnabled ? "BE" : "KI"}
+              </span>
             </span>
           </div>
           {!projectionAllowed ? (
@@ -455,7 +469,9 @@ export function HomepageContentEditorPage() {
                 ? "Lábléc"
                 : selected === "newsletter"
                   ? "Hírlevél"
-                  : blockMeta(selected).label}
+                  : selected === "header"
+                    ? "Fejléc info-sáv"
+                    : blockMeta(selected).label}
             </h2>
             {selectedBlock ? (
               <span className="flex items-center gap-2 text-xs text-pilot-grey-600">
@@ -468,7 +484,17 @@ export function HomepageContentEditorPage() {
               </span>
             ) : null}
           </div>
-          {selected === "footer" ? (
+          {selected === "header" ? (
+            <>
+              <p className="text-xs text-pilot-grey-600">
+                A fejléc fölötti sáv két marketing-szövege, minden oldalon. Üres
+                szöveggel a sor nem jelenik meg a kirakaton. A nyitvatartás és a
+                telefonszám a bolt céges adatából jön, ugyanabból, mint a
+                lábléc: itt nem szerkeszthető.
+              </p>
+              {HOMEPAGE_STANDALONE_GROUPS.map(fieldsOf)}
+            </>
+          ) : selected === "footer" ? (
             <HomepageFooterEditor
               footer={draft.footer}
               onChange={(footer) => setDraft((d) => ({ ...d, footer }))}
@@ -519,9 +545,7 @@ export function HomepageContentEditorPage() {
         <HomepagePreview
           storefrontUrl={storefrontUrl}
           record={record}
-          selected={
-            selected === "footer" || selected === "newsletter" ? null : selected
-          }
+          selected={fixedPanel ? null : selected}
           onSelect={setSelected}
         />
       </div>

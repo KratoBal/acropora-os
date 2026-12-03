@@ -10,6 +10,8 @@ import type {
   WorksheetSelectablePartnerListResponse,
 } from "@acropora/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { answered } from "@/test/answered";
+import { listedSelect } from "@/test/listed-option";
 
 import {
   savotMond,
@@ -45,17 +47,27 @@ const orders = vi.hoisted(() => ({ createContractJob: vi.fn() }));
  *     sajat szerverere. A teszt viselkedese igy nem a kodtol fugg, hanem
  *     attol, mi fut meg a gepen.
  */
-const assets = vi.hoisted(() => ({ list: vi.fn() }));
+const assets = vi.hoisted(() => ({ list: vi.fn(), maintenanceStart: vi.fn() }));
 
 const sheets = vi.hoisted(() => ({
   selectablePartners: vi.fn(),
   departments: vi.fn(),
   assignableUsers: vi.fn(),
 }));
-const navigation = vi.hoisted(() => ({ push: vi.fn() }));
+const navigation = vi.hoisted(() => ({
+  push: vi.fn(),
+  params: new URLSearchParams(),
+}));
 const auth = vi.hoisted(() => ({ session: null as Session | null }));
 
-vi.mock("next/navigation", () => ({ useRouter: () => navigation }));
+// the form stands in the Pilot theme root now (the shared form scaffold), which loads a local font
+vi.mock("next/font/local", () => ({
+  default: () => ({ className: "pilot-inter-stub" }),
+}));
+vi.mock("next/navigation", () => ({
+  useRouter: () => navigation,
+  useSearchParams: () => navigation.params,
+}));
 vi.mock("@/components/auth/auth-provider", () => ({
   useAuth: () => ({ session: auth.session }),
 }));
@@ -104,6 +116,8 @@ describe("ServiceJobEditorPage", () => {
   beforeEach(() => {
     auth.session = sessionAs("SERVICE");
     api.uploadDocument.mockReset().mockResolvedValue([]);
+    navigation.params = new URLSearchParams();
+    assets.maintenanceStart.mockReset();
     /*
       AZ ESZKOZ-LISTA ALAPBOL URES, DE LETEZIK. A valaszto csak helyszin
       valasztasa utan hiv; ha a dupla nem adna valaszt, a `response.items`
@@ -148,17 +162,18 @@ describe("ServiceJobEditorPage", () => {
    * is, ha a másik eltűnik - és a hiányt épp az venné észre, akinek kellett
    * volna.
    */
-  it("a cím fölött és a láblécben is van kiút, és nem ugyanaz", async () => {
+  it("a cím fölött és a gombsorban is van kiút, és nem ugyanaz", async () => {
+    navigation.push.mockReset();
     render(<ServiceJobEditorPage />);
-    await screen.findByText("Partner és helyszín");
+    await screen.findByText("Kinek és hol?");
 
+    // a bal felső nyíl-link (a közös visszalépés, picasso R12) és a Mégse (a gombsorban) két külön vezérlő, ugyanoda visznek
     const fentre = screen.getByRole("link", { name: "Hibajegyek" });
-    const megsem = screen.getByRole("link", { name: "Mégsem" });
-
+    const megse = screen.getByRole("button", { name: "Mégse" });
+    expect(fentre).not.toBe(megse);
     expect(fentre.getAttribute("href")).toBe("/szerviz/hibajegyek");
-    expect(megsem.getAttribute("href")).toBe("/szerviz/hibajegyek");
-    // KÉT KÜLÖN ELEM: ugyanoda visznek, de nem egy elem kétszer megtalálva.
-    expect(fentre).not.toBe(megsem);
+    fireEvent.click(megse);
+    expect(navigation.push.mock.calls).toEqual([["/szerviz/hibajegyek"]]);
   });
 
   /*
@@ -169,7 +184,7 @@ describe("ServiceJobEditorPage", () => {
   */
   it("a karbantartási űrlap a saját nevét és a saját listáját mutatja", async () => {
     render(<ServiceJobEditorPage kind="MAINTENANCE" />);
-    await screen.findByText("Partner és helyszín");
+    await screen.findByText("Kinek és hol?");
 
     expect(
       screen.getByRole("heading", { name: "Új karbantartási lap" }),
@@ -178,19 +193,284 @@ describe("ServiceJobEditorPage", () => {
     expect(
       screen.getByRole("link", { name: "Karbantartás" }).getAttribute("href"),
     ).toBe("/szerviz/karbantartas");
+    fireEvent.click(screen.getByRole("button", { name: "Mégse" }));
+    expect(navigation.push).toHaveBeenLastCalledWith("/szerviz/karbantartas");
+  });
+
+  /*
+    A KARBANTARTÁS SZAVAI (Balázs 2026-11-18 11:31: "a karbantartásnak semmi köze a hibajegyekhez"; a stage-végigjárás találta, acrobot 56068): a karbantartási űrlap a hibajegy
+    szavait használta ("Hibajegy megnyitása", "A hiba leírása", "Mi a baj?", "értesítést kapnak a jegyről"), és a létrehozás után a hibajegyek útvonalára vitt. MI PIROSÍT: ha a
+    karbantartási űrlap bármely szövegében újra megjelenik a "jegy" szó; ha a gomb nem "Karbantartási lap megnyitása"; ha a címke újra "Mi a baj?"; ha a létrehozás után nem a
+    karbantartási lap útvonalára visz; és ha a hibajegy-űrlap szavai megváltoznak.
+  */
+  it("a karbantartási űrlap egyetlen szövegében sincs hibajegy-szó, a gomb és a címke a karbantartásé", async () => {
+    render(<ServiceJobEditorPage kind="MAINTENANCE" />);
+    await screen.findByText("Kinek és hol?");
+
+    const leftover = (document.body.textContent ?? "").match(
+      /.{0,30}(hiba|(?<![a-zé])jegy).{0,30}/i,
+    )?.[0];
+    if (leftover) throw new Error(`LEFTOVER<<${leftover}>>`);
     expect(
-      screen.getByRole("link", { name: "Mégsem" }).getAttribute("href"),
-    ).toBe("/szerviz/karbantartas");
+      screen.getByRole("button", { name: "Karbantartási lap megnyitása" }),
+    ).toBeTruthy();
+    expect(screen.getByLabelText(/^Mi a feladat\?/)).toBeTruthy();
+    expect(screen.queryByLabelText(/^Mi a baj\?/)).toBeNull();
+    expect(screen.getByText("Mi a munka?")).toBeTruthy();
+  });
+
+  it("a karbantartási lap létrehozása után a karbantartási lap útvonalára visz", async () => {
+    sheets.departments.mockResolvedValue({
+      items: [
+        {
+          id: "unit-1",
+          parentId: null,
+          code: "NAG",
+          name: "Nagy fókamedence",
+          isActive: true,
+        },
+      ],
+    });
+    render(<ServiceJobEditorPage kind="MAINTENANCE" />);
+    fireEvent.change(await screen.findByLabelText(/^Mi a feladat\?/), {
+      target: { value: "Havi szűrőtisztítás" },
+    });
+    fireEvent.change(await listedSelect(/^Partner/, "vevo-1"), {
+      target: { value: "vevo-1" },
+    });
+    fireEvent.change(await listedSelect(/^Helyszín/, "unit-1"), {
+      target: { value: "unit-1" },
+    });
+    fireEvent.change(screen.getByLabelText(/^Karbantartás fajtája/), {
+      target: { value: "PREVENTIVE" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Karbantartási lap megnyitása" }),
+    );
+    await waitFor(() =>
+      expect(navigation.push).toHaveBeenCalledWith(
+        "/szerviz/karbantartas/job-uj",
+      ),
+    );
+  });
+
+  /*
+    A KARBANTARTÁS FAJTÁJA (kártya c8f4ec0c): a lapon megelőző vagy általános, és a létrehozás a kiválasztottat küldi. MI PIROSÍT: ha a
+    választó eltűnik; ha a fajta nélküli lap elmegy; ha a kiválasztott fajta nem kerül a kérésbe; ha a hibajegy-űrlap is megkapja.
+  */
+  it("a karbantartási lap a kiválasztott fajtával jön létre, fajta nélkül nem megy el", async () => {
+    sheets.departments.mockResolvedValue({
+      items: [
+        {
+          id: "unit-1",
+          parentId: null,
+          code: "NAG",
+          name: "Nagy fókamedence",
+          isActive: true,
+        },
+      ],
+    });
+    api.create.mockResolvedValue({ id: "job-uj", jobNumber: "KB-2026-001" });
+    render(<ServiceJobEditorPage kind="MAINTENANCE" />);
+    fireEvent.change(await screen.findByLabelText(/^Mi a feladat\?/), {
+      target: { value: "Éves általános" },
+    });
+    fireEvent.change(await listedSelect(/^Partner/, "vevo-1"), {
+      target: { value: "vevo-1" },
+    });
+    fireEvent.change(await listedSelect(/^Helyszín/, "unit-1"), {
+      target: { value: "unit-1" },
+    });
+    const kindSelect = screen.getByLabelText(/^Karbantartás fajtája/);
+    expect(
+      Array.from((kindSelect as HTMLSelectElement).options).map(
+        (option) => option.textContent,
+      ),
+    ).toEqual([
+      "Válassz fajtát",
+      "Megelőző karbantartás",
+      "Általános karbantartás",
+    ]);
+
+    // fajta nélkül a mentés nem indul
+    fireEvent.click(
+      screen.getByRole("button", { name: "Karbantartási lap megnyitása" }),
+    );
+    expect(api.create).not.toHaveBeenCalled();
+
+    fireEvent.change(kindSelect, { target: { value: "GENERAL" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Karbantartási lap megnyitása" }),
+    );
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+    expect(api.create.mock.calls[0]![1]).toMatchObject({
+      kind: "MAINTENANCE",
+      maintenanceKind: "GENERAL",
+    });
+  });
+
+  /*
+    A KARBANTARTÁS INDÍTÁSA AZ ESZKÖZBŐL (kártya c8f4ec0c): az `?assetId=&kind=` előtölti a partnert, a helyszínt, az eszközt és a fajtát; a sorrend kötött (a partnerváltás
+    a helyszínt, a helyszínváltás az eszközöket nullázza). MI PIROSÍT: ha a partner, a helyszín vagy az eszköz kimarad a kérésből; ha az URL fajtája nem nyer a javasolttal szemben;
+    ha az előtöltés nélküli űrlap is hív; ha a nem választható partner csendben marad.
+  */
+  const startOf = (over: Record<string, unknown> = {}) => ({
+    assetId: "asset-9",
+    assetNumber: "ESZ-0009",
+    assetName: "Külső szűrő",
+    partner: {
+      customerId: "vevo-1",
+      name: "Fővárosi Állat- És Növénykert",
+      partnerCode: "FANK",
+    },
+    departmentId: "unit-1",
+    suggestedKind: "PREVENTIVE",
+    ...over,
+  });
+  const nagyFokamedence = {
+    id: "unit-1",
+    parentId: null,
+    code: "NAG",
+    name: "Nagy fókamedence",
+    isActive: true,
+  };
+
+  it("az eszközből indítva a partner, a helyszín, az eszköz és a fajta előtöltődik, és a kérés ezt küldi", async () => {
+    navigation.params = new URLSearchParams("assetId=asset-9&kind=GENERAL");
+    assets.maintenanceStart.mockResolvedValue(startOf());
+    sheets.departments.mockResolvedValue({ items: [nagyFokamedence] });
+    // az eszköz a helyszín listáján áll: a kijelölését a jelölőnégyzet mutatja, tehát a teszt arra vár, nem az időzítésre
+    assets.list.mockResolvedValue({
+      items: [
+        {
+          id: "asset-9",
+          assetNumber: "ESZ-0009",
+          name: "Külső szűrő",
+          kind: "EQUIPMENT",
+          status: "ACTIVE",
+          criticality: "NORMAL",
+          owner: {
+            type: "SUPPLIER",
+            id: "sup-1",
+            code: "P-001",
+            displayName: "Fővárosi Állat- És Növénykert",
+          },
+        },
+      ],
+      pagination: { page: 1, pageSize: 100, totalItems: 1, totalPages: 1 },
+    });
+    api.create.mockResolvedValue({ id: "job-uj", jobNumber: "KT-2026-001" });
+    render(<ServiceJobEditorPage kind="MAINTENANCE" />);
+
+    // a lánc (partner, helyszínek, helyszín) egymás után késő válaszokra vár: a keresés ideje a terhelt futón is elég hosszú
+    expect(
+      await screen.findByText(
+        "Fővárosi Állat- És Növénykert",
+        {},
+        { timeout: 5000 },
+      ),
+    ).toBeTruthy();
+    await waitFor(
+      () =>
+        expect(
+          (screen.getByLabelText(/^Karbantartás fajtája/) as HTMLSelectElement)
+            .value,
+        ).toBe("GENERAL"),
+      { timeout: 5000 },
+    );
+    await waitFor(
+      () =>
+        expect(
+          (document.getElementById("hibajegy-helyszin") as HTMLSelectElement)
+            .value,
+        ).toBe("unit-1"),
+      { timeout: 5000 },
+    );
+    expect(
+      (screen.getByLabelText(/^Mi a feladat\?/) as HTMLInputElement).value,
+    ).toBe("Általános karbantartás: Külső szűrő");
+    await waitFor(
+      () =>
+        expect(
+          (
+            screen.getByRole("checkbox", {
+              name: /Külső szűrő/,
+            }) as HTMLInputElement
+          ).checked,
+        ).toBe(true),
+      { timeout: 5000 },
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Karbantartási lap megnyitása" }),
+    );
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1), {
+      timeout: 5000,
+    });
+    expect(api.create.mock.calls[0]![1]).toMatchObject({
+      kind: "MAINTENANCE",
+      maintenanceKind: "GENERAL",
+      customerId: "vevo-1",
+      departmentId: "unit-1",
+      assetIds: ["asset-9"],
+    });
+    expect(assets.maintenanceStart).toHaveBeenCalledWith(
+      "token-1",
+      "asset-9",
+      expect.anything(),
+    );
+  });
+
+  it("fajta nélküli linknél a szerver javasolta fajta áll be", async () => {
+    navigation.params = new URLSearchParams("assetId=asset-9");
+    assets.maintenanceStart.mockResolvedValue(
+      startOf({ suggestedKind: "GENERAL" }),
+    );
+    sheets.departments.mockResolvedValue({ items: [nagyFokamedence] });
+    render(<ServiceJobEditorPage kind="MAINTENANCE" />);
+    await waitFor(
+      () =>
+        expect(
+          (screen.getByLabelText(/^Karbantartás fajtája/) as HTMLSelectElement)
+            .value,
+        ).toBe("GENERAL"),
+      { timeout: 5000 },
+    );
+  });
+
+  it("ha az eszköz tulajdonosa nem választható partner, a többit nem találja ki, és kimondja", async () => {
+    navigation.params = new URLSearchParams("assetId=asset-9&kind=PREVENTIVE");
+    assets.maintenanceStart.mockResolvedValue(startOf({ partner: null }));
+    render(<ServiceJobEditorPage kind="MAINTENANCE" />);
+
+    expect(await screen.findByText(/nem választható partner/)).toBeTruthy();
+    expect(screen.queryByText("Fővárosi Állat- És Növénykert")).toBeNull();
+    expect(
+      (screen.getByLabelText(/^Karbantartás fajtája/) as HTMLSelectElement)
+        .value,
+    ).toBe("PREVENTIVE");
+  });
+
+  it("előtöltés nélküli űrlap nem hívja az eszköz-előtöltést", async () => {
+    render(<ServiceJobEditorPage kind="MAINTENANCE" />);
+    await screen.findByText("Kinek és hol?");
+    expect(assets.maintenanceStart).not.toHaveBeenCalled();
+  });
+
+  it("a hibajegy-űrlapon nincs fajta-választó", async () => {
+    render(<ServiceJobEditorPage />);
+    await screen.findByText("Kinek és hol?");
+    expect(screen.queryByLabelText(/^Karbantartás fajtája/)).toBeNull();
   });
 
   it("a hibajegy-űrlap a hibajegy nevét és listáját mutatja", async () => {
     render(<ServiceJobEditorPage />);
-    await screen.findByText("Partner és helyszín");
+    await screen.findByText("Kinek és hol?");
 
     expect(screen.getByRole("heading", { name: "Új hibajegy" })).toBeTruthy();
-    expect(
-      screen.getByRole("link", { name: "Mégsem" }).getAttribute("href"),
-    ).toBe("/szerviz/hibajegyek");
+    navigation.push.mockReset();
+    fireEvent.click(screen.getByRole("button", { name: "Mégse" }));
+    expect(navigation.push).toHaveBeenLastCalledWith("/szerviz/hibajegyek");
   });
 
   /**
@@ -203,11 +483,12 @@ describe("ServiceJobEditorPage", () => {
   it("partner és helyszín nélkül a gomb tiltva marad, és nem hív felvitelt", async () => {
     render(<ServiceJobEditorPage />);
 
-    fireEvent.change(screen.getByLabelText("Mi a baj?"), {
+    fireEvent.change(screen.getByLabelText(/^Mi a baj\?/), {
       target: { value: "A hármas medence szivattyúja nem indul" },
     });
     const gomb = screen.getByRole("button", { name: "Hibajegy megnyitása" });
-    expect((gomb as HTMLButtonElement).disabled).toBe(true);
+    // halvány, de kattintható (aria-disabled): a kattintás a hibákat mutatja, hívás nincs
+    expect(gomb.getAttribute("aria-disabled")).toBe("true");
 
     fireEvent.click(gomb);
     expect(api.create).not.toHaveBeenCalled();
@@ -225,9 +506,10 @@ describe("ServiceJobEditorPage", () => {
     await waitFor(() =>
       expect(sheets.selectablePartners).toHaveBeenCalledTimes(1),
     );
-    const valaszto = await screen.findByLabelText("Partner");
+    const valaszto = await screen.findByLabelText(/^Partner/);
+    // the options come with the partners' answer, after the field
     expect(
-      within(valaszto).getByRole("option", {
+      await within(valaszto).findByRole("option", {
         name: "Fővárosi Állat- És Növénykert (FANK)",
       }),
     ).toBeTruthy();
@@ -258,13 +540,13 @@ describe("ServiceJobEditorPage", () => {
       expect(sheets.selectablePartners).toHaveBeenCalledTimes(1),
     );
 
-    fireEvent.change(screen.getByLabelText("Mi a baj?"), {
+    fireEvent.change(screen.getByLabelText(/^Mi a baj\?/), {
       target: { value: "A hármas medence szivattyúja nem indul" },
     });
-    fireEvent.change(await screen.findByLabelText("Partner"), {
+    fireEvent.change(await listedSelect(/^Partner/, "vevo-1"), {
       target: { value: "vevo-1" },
     });
-    fireEvent.change(await screen.findByLabelText("Helyszín"), {
+    fireEvent.change(await listedSelect(/^Helyszín/, "unit-1"), {
       target: { value: "unit-1" },
     });
     fireEvent.click(
@@ -300,7 +582,7 @@ describe("ServiceJobEditorPage", () => {
     expect(
       await screen.findByText(/Nincs kiválasztható szervizpartner/),
     ).toBeTruthy();
-    expect(screen.queryByLabelText("Partner")).toBeNull();
+    expect(screen.queryByLabelText(/^Partner/)).toBeNull();
   });
 
   /**
@@ -313,7 +595,7 @@ describe("ServiceJobEditorPage", () => {
     expect(
       screen.getByText("Nincs jogosultságod hibajegyet nyitni"),
     ).toBeTruthy();
-    expect(screen.queryByLabelText("Mi a baj?")).toBeNull();
+    expect(screen.queryByLabelText(/^Mi a baj\?/)).toBeNull();
   });
   /**
    * A SORREND ALLITASSAL VAN ROGZITVE, mert Balazs KERT egy sorrendet
@@ -328,6 +610,12 @@ describe("ServiceJobEditorPage", () => {
     render(<ServiceJobEditorPage />);
     await waitFor(() =>
       expect(sheets.selectablePartners).toHaveBeenCalledTimes(1),
+    );
+    // the delegation rows come with the assignable users' answer, not with the partners'
+    await answered(
+      sheets.selectablePartners,
+      sheets.departments,
+      sheets.assignableUsers,
     );
 
     // CSAK A NEVES FELIRATOK: az `Input` komponens sajat, ures `label` elemet is
@@ -350,19 +638,25 @@ describe("ServiceJobEditorPage", () => {
     /*
       AZ UTOLSO KET ELEM NEM MEZO-FELIRAT, HANEM A DELEGALAS SORAI. A
       jelolonegyzeteket a `WorksheetAssigneePicker` rajzolja, es mindegyik a
-      SAJAT feliratat viszi -- a csoport felirata ("Delegált kollégák") `span`,
+      SAJAT feliratat viszi -- a csoport felirata ("Felelős") `span`,
       ugyanugy, mint az "Érintett eszközök"-e.
 
       ES EPP EZERT MER EZ TOBBET: a ket nev jelenlete a lista VEGEN azt
       bizonyitja, hogy a delegalas tenyleg a sorrend vegen all -- Balazs
       2026-09-14-i listaja szerint.
     */
-    expect(feliratok).toEqual([
+    // a jelölés (csillag, "(kötelező)" a felolvasónak, "(nem kötelező)") a címke része: a sorrendhez a nevet vesszük
+    const nevek = feliratok.map((szoveg) =>
+      szoveg!.replace(/\*? ?\(kötelező\)|\(nem kötelező\)|\*/g, "").trim(),
+    );
+    expect(nevek).toEqual([
       "Partner",
       "Helyszín",
       "Mi a baj?",
       "Részletek",
+      "Érintett eszközök",
       "Fényképek és fájlok",
+      "Felelős",
       "Sanyi",
       "Éva",
     ]);
@@ -378,8 +672,16 @@ describe("ServiceJobEditorPage", () => {
   it("partner nelkul megmondja, hogy elobb partnert kell valasztani", async () => {
     render(<ServiceJobEditorPage />);
 
-    expect(await screen.findByText(/Előbb válassz partnert/)).toBeTruthy();
-    expect(screen.queryByLabelText("Helyszín")).toBeNull();
+    // Picasso 3.7: the field stays in its place, disabled, saying what it waits for; the why is the field's small grey help
+    const waiting = await screen.findByRole("option", {
+      name: "Előbb válassz partnert",
+    });
+    expect(waiting.closest("select")).toBeDisabled();
+    expect(screen.getByLabelText(/^Helyszín/)).toBeDisabled();
+    expect(
+      screen.getByText("A helyszínek a partner saját fájából jönnek.")
+        .className,
+    ).toBe("text-xs text-pilot-grey-400");
   });
 
   /**
@@ -391,10 +693,10 @@ describe("ServiceJobEditorPage", () => {
     render(<ServiceJobEditorPage />);
     // A CIM MEG VAN ADVA, hogy a gomb tiltasat KIZAROLAG a hianyzo helyszin
     // okozza -- kulonben a tiltas a cim hianyat is bizonyithatna.
-    fireEvent.change(screen.getByLabelText("Mi a baj?"), {
+    fireEvent.change(screen.getByLabelText(/^Mi a baj\?/), {
       target: { value: "A hármas medence szivattyúja nem indul" },
     });
-    fireEvent.change(await screen.findByLabelText("Partner"), {
+    fireEvent.change(await listedSelect(/^Partner/, "vevo-1"), {
       target: { value: "vevo-1" },
     });
 
@@ -402,12 +704,10 @@ describe("ServiceJobEditorPage", () => {
       await screen.findByText(/Ehhez a partnerhez nincs felvéve helyszín/),
     ).toBeTruthy();
     expect(
-      (
-        screen.getByRole("button", {
-          name: "Hibajegy megnyitása",
-        }) as HTMLButtonElement
-      ).disabled,
-    ).toBe(true);
+      screen
+        .getByRole("button", { name: "Hibajegy megnyitása" })
+        .getAttribute("aria-disabled"),
+    ).toBe("true");
   });
 
   /**
@@ -453,10 +753,10 @@ describe("ServiceJobEditorPage", () => {
     });
 
     render(<ServiceJobEditorPage />);
-    fireEvent.change(await screen.findByLabelText("Partner"), {
+    fireEvent.change(await listedSelect(/^Partner/, "vevo-1"), {
       target: { value: "vevo-1" },
     });
-    fireEvent.change(await screen.findByLabelText("Helyszín"), {
+    fireEvent.change(await listedSelect(/^Helyszín/, "unit-1"), {
       target: { value: "unit-1" },
     });
 
@@ -486,17 +786,17 @@ describe("ServiceJobEditorPage", () => {
       ],
     });
     render(<ServiceJobEditorPage />);
-    fireEvent.change(await screen.findByLabelText("Partner"), {
+    fireEvent.change(await listedSelect(/^Partner/, "vevo-1"), {
       target: { value: "vevo-1" },
     });
 
-    const helyszin = await screen.findByLabelText("Helyszín");
+    const helyszin = await screen.findByLabelText(/^Helyszín/);
     expect(
       within(helyszin).getByText("Nagy fókamedence / Biodóm (BIO)"),
     ).toBeTruthy();
 
     fireEvent.change(helyszin, { target: { value: "unit-2" } });
-    fireEvent.change(screen.getByLabelText("Mi a baj?"), {
+    fireEvent.change(screen.getByLabelText(/^Mi a baj\?/), {
       target: { value: "A hármas medence szivattyúja nem indul" },
     });
     fireEvent.click(
@@ -544,19 +844,19 @@ describe("ServiceJobEditorPage", () => {
       ],
     });
     render(<ServiceJobEditorPage />);
-    fireEvent.change(await screen.findByLabelText("Partner"), {
+    fireEvent.change(await listedSelect(/^Partner/, "vevo-1"), {
       target: { value: "vevo-1" },
     });
-    const helyszin = await screen.findByLabelText("Helyszín");
+    const helyszin = await screen.findByLabelText(/^Helyszín/);
     fireEvent.change(helyszin, { target: { value: "unit-1" } });
     expect((helyszin as HTMLSelectElement).value).toEqual("unit-1");
 
     fireEvent.click(screen.getByRole("button", { name: "Másik partner" }));
-    fireEvent.change(await screen.findByLabelText("Partner"), {
+    fireEvent.change(await listedSelect(/^Partner/, "vevo-2"), {
       target: { value: "vevo-2" },
     });
 
-    const ujHelyszin = await screen.findByLabelText("Helyszín");
+    const ujHelyszin = await screen.findByLabelText(/^Helyszín/);
     expect((ujHelyszin as HTMLSelectElement).value).toEqual("");
   });
 
@@ -582,16 +882,16 @@ describe("ServiceJobEditorPage", () => {
       ],
     });
     render(<ServiceJobEditorPage />);
-    fireEvent.change(await screen.findByLabelText("Mi a baj?"), {
+    fireEvent.change(await screen.findByLabelText(/^Mi a baj\?/), {
       target: { value: "Nem indul a szivattyú" },
     });
-    fireEvent.change(await screen.findByLabelText("Partner"), {
+    fireEvent.change(await listedSelect(/^Partner/, "vevo-1"), {
       target: { value: "vevo-1" },
     });
-    fireEvent.change(await screen.findByLabelText("Helyszín"), {
+    fireEvent.change(await listedSelect(/^Helyszín/, "unit-1"), {
       target: { value: "unit-1" },
     });
-    fireEvent.change(screen.getByLabelText("Fényképek és fájlok"), {
+    fireEvent.change(screen.getByLabelText(/^Fényképek és fájlok/), {
       target: { files: fajlok },
     });
   }
@@ -697,13 +997,13 @@ describe("ServiceJobEditorPage", () => {
       ],
     });
     render(<ServiceJobEditorPage />);
-    fireEvent.change(await screen.findByLabelText("Mi a baj?"), {
+    fireEvent.change(await screen.findByLabelText(/^Mi a baj\?/), {
       target: { value: "Nem indul a szivattyú" },
     });
-    fireEvent.change(await screen.findByLabelText("Partner"), {
+    fireEvent.change(await listedSelect(/^Partner/, "vevo-1"), {
       target: { value: "vevo-1" },
     });
-    fireEvent.change(await screen.findByLabelText("Helyszín"), {
+    fireEvent.change(await listedSelect(/^Helyszín/, "unit-1"), {
       target: { value: "unit-1" },
     });
     fireEvent.click(await screen.findByLabelText("Éva"));
@@ -752,13 +1052,13 @@ describe("ServiceJobEditorPage", () => {
       ],
     });
     render(<ServiceJobEditorPage />);
-    fireEvent.change(await screen.findByLabelText("Mi a baj?"), {
+    fireEvent.change(await screen.findByLabelText(/^Mi a baj\?/), {
       target: { value: "Nem indul a szivattyú" },
     });
-    fireEvent.change(await screen.findByLabelText("Partner"), {
+    fireEvent.change(await listedSelect(/^Partner/, "vevo-1"), {
       target: { value: "vevo-1" },
     });
-    fireEvent.change(await screen.findByLabelText("Helyszín"), {
+    fireEvent.change(await listedSelect(/^Helyszín/, "unit-1"), {
       target: { value: "unit-1" },
     });
     fireEvent.click(
@@ -892,20 +1192,20 @@ describe("ServiceJobEditorPage -- karbantartási lap szerződésből", () => {
 
   const pickContract = async () => {
     render(<ServiceJobEditorPage kind="MAINTENANCE" />);
-    fireEvent.change(await screen.findByLabelText("Mi a baj?"), {
+    fireEvent.change(await screen.findByLabelText(/^Mi a feladat\?/), {
       target: { value: "Negyedéves karbantartás" },
     });
-    fireEvent.change(await screen.findByLabelText("Partner"), {
+    fireEvent.change(await listedSelect(/^Partner/, "vevo-1"), {
       target: { value: "vevo-1" },
     });
-    fireEvent.change(await screen.findByLabelText("Szerződés"), {
+    fireEvent.change(await listedSelect("Szerződés", "contract-1"), {
       target: { value: "contract-1" },
     });
   };
 
   it("WEB-JOB-CONTRACT-LIST: csak a partner aktív karbantartási szerződéseit kínálja", async () => {
     render(<ServiceJobEditorPage kind="MAINTENANCE" />);
-    fireEvent.change(await screen.findByLabelText("Partner"), {
+    fireEvent.change(await listedSelect(/^Partner/, "vevo-1"), {
       target: { value: "vevo-1" },
     });
     const select = (await screen.findByLabelText(
@@ -927,7 +1227,7 @@ describe("ServiceJobEditorPage -- karbantartási lap szerződésből", () => {
     expect(harmadik.hasAttribute("disabled")).toBe(true);
     expect(screen.getAllByText(/Helyszín: Nagy fókamedence/)).toHaveLength(2);
     expect(screen.getAllByText(/2 eszköz/)).toHaveLength(2);
-    expect(screen.queryByLabelText("Helyszín")).toBeNull();
+    expect(screen.queryByLabelText(/^Helyszín/)).toBeNull();
     expect(
       screen.getByText(/A kijelölt szerződéstételek eszközei kerülnek a lapra/),
     ).toBeTruthy();
@@ -936,7 +1236,7 @@ describe("ServiceJobEditorPage -- karbantartási lap szerződésből", () => {
   it("WEB-JOB-CONTRACT-SUBMIT: a szerződés végpontján nyit, a leírás és a delegálás a létrejött lapra megy", async () => {
     await pickContract();
     fireEvent.click(screen.getByRole("checkbox", { name: /2\. Vízcsere/ }));
-    fireEvent.change(screen.getByLabelText("Részletek"), {
+    fireEvent.change(screen.getByLabelText(/^Részletek/), {
       target: { value: "Mindkét medence." },
     });
     fireEvent.click(await screen.findByLabelText("Éva"));
@@ -946,7 +1246,7 @@ describe("ServiceJobEditorPage -- karbantartási lap szerződésből", () => {
 
     await waitFor(() =>
       expect(navigation.push).toHaveBeenCalledWith(
-        "/szerviz/hibajegyek/job-szerz",
+        "/szerviz/karbantartas/job-szerz",
       ),
     );
     expect(api.create).not.toHaveBeenCalled();
@@ -970,8 +1270,8 @@ describe("ServiceJobEditorPage -- karbantartási lap szerződésből", () => {
     expect(
       screen
         .getByRole("button", { name: "Karbantartási lap megnyitása" })
-        .hasAttribute("disabled"),
-    ).toBe(true);
+        .getAttribute("aria-disabled"),
+    ).toBe("true");
   });
 
   it("WEB-JOB-CONTRACT-RETRY: ha a leírás mentése bukik, kimondja, hogy a lap létrejött, és az újrapróbálás nem nyit másodikat", async () => {
@@ -980,7 +1280,7 @@ describe("ServiceJobEditorPage -- karbantartási lap szerződésből", () => {
       .mockRejectedValueOnce(new Error("A szerver nem érhető el."))
       .mockResolvedValueOnce({});
     await pickContract();
-    fireEvent.change(screen.getByLabelText("Részletek"), {
+    fireEvent.change(screen.getByLabelText(/^Részletek/), {
       target: { value: "Mindkét medence." },
     });
     fireEvent.click(
@@ -995,7 +1295,7 @@ describe("ServiceJobEditorPage -- karbantartási lap szerződésből", () => {
 
     await waitFor(() =>
       expect(navigation.push).toHaveBeenCalledWith(
-        "/szerviz/hibajegyek/job-szerz",
+        "/szerviz/karbantartas/job-szerz",
       ),
     );
     expect(orders.createContractJob).toHaveBeenCalledTimes(1);
@@ -1025,9 +1325,9 @@ describe("ServiceJobEditorPage -- karbantartási lap szerződésből", () => {
         .getByRole("checkbox", { name: /1\. Szűrőcsere/ })
         .hasAttribute("disabled"),
     ).toBe(true);
-    expect(screen.getByLabelText("Mi a baj?").hasAttribute("disabled")).toBe(
-      true,
-    );
+    expect(
+      screen.getByLabelText(/^Mi a feladat\?/).hasAttribute("disabled"),
+    ).toBe(true);
     expect(
       screen
         .getByRole("button", { name: "Másik partner" })
@@ -1039,7 +1339,7 @@ describe("ServiceJobEditorPage -- karbantartási lap szerződésből", () => {
     );
     await waitFor(() =>
       expect(navigation.push).toHaveBeenCalledWith(
-        "/szerviz/hibajegyek/job-szerz",
+        "/szerviz/karbantartas/job-szerz",
       ),
     );
     const [first, second] = orders.createContractJob.mock.calls.map(
@@ -1075,18 +1375,21 @@ describe("ServiceJobEditorPage -- karbantartási lap szerződésből", () => {
   it("WEB-JOB-CONTRACT-NONE: szerződés nélkül a régi út marad, a helyszín választható", async () => {
     api.create.mockResolvedValue({ id: "job-uj", jobNumber: "KB-2026-001" });
     render(<ServiceJobEditorPage kind="MAINTENANCE" />);
-    fireEvent.change(await screen.findByLabelText("Mi a baj?"), {
+    fireEvent.change(await screen.findByLabelText(/^Mi a feladat\?/), {
       target: { value: "Negyedéves karbantartás" },
     });
-    fireEvent.change(await screen.findByLabelText("Partner"), {
+    fireEvent.change(await listedSelect(/^Partner/, "vevo-1"), {
       target: { value: "vevo-1" },
     });
     await screen.findByLabelText("Szerződés");
-    fireEvent.change(await screen.findByLabelText("Helyszín"), {
+    fireEvent.change(await listedSelect(/^Helyszín/, "unit-1"), {
       target: { value: "unit-1" },
     });
+    fireEvent.change(screen.getByLabelText(/^Karbantartás fajtája/), {
+      target: { value: "PREVENTIVE" },
+    });
     fireEvent.click(
-      screen.getByRole("button", { name: "Hibajegy megnyitása" }),
+      screen.getByRole("button", { name: "Karbantartási lap megnyitása" }),
     );
     await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
     expect(orders.createContractJob).not.toHaveBeenCalled();
@@ -1095,20 +1398,77 @@ describe("ServiceJobEditorPage -- karbantartási lap szerződésből", () => {
   it("WEB-JOB-CONTRACT-PERMISSION: partners.manage nélkül, és hibajegynél nincs szerződésválasztó", async () => {
     auth.session = sessionAs("SERVICE");
     const { unmount } = render(<ServiceJobEditorPage kind="MAINTENANCE" />);
-    fireEvent.change(await screen.findByLabelText("Partner"), {
+    fireEvent.change(await listedSelect(/^Partner/, "vevo-1"), {
       target: { value: "vevo-1" },
     });
-    await screen.findByLabelText("Helyszín");
+    await screen.findByLabelText(/^Helyszín/);
     expect(screen.queryByLabelText("Szerződés")).toBeNull();
     unmount();
 
     auth.session = sessionAs("OWNER");
     render(<ServiceJobEditorPage />);
-    fireEvent.change(await screen.findByLabelText("Partner"), {
+    fireEvent.change(await listedSelect(/^Partner/, "vevo-1"), {
       target: { value: "vevo-1" },
     });
-    await screen.findByLabelText("Helyszín");
+    await screen.findByLabelText(/^Helyszín/);
     expect(screen.queryByLabelText("Szerződés")).toBeNull();
     expect(contracts.list).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * A KARBANTARTÁS (ÉS A RÉGI HIBAJEGY) ŰRLAP A KÖZÖS VÁZON (picasso leltár 3.7, acrobot 2026-11-25): ugyanazok a csoport-címek, ugyanaz a jelölés és összesítő,
+ * mint az új hibajegy és az új munkalap űrlapon (a "Mikor?" csoport itt nincs: nincs dátum-mező). MI PIROSÍT: ha a csoportok címe vagy sorrendje eltér; ha a
+ * kötelező mező csillag nélkül, a nem kötelező "(nem kötelező)" nélkül marad; ha az összesítő más alakú; ha a halvány mentésre kattintva nem a mező hibái
+ * jelennek meg (vagy mégis mentene); ha a szerződéses úton a helyszín kötelező marad. A kötelezőségi szabály és a hívások a fenti tesztek.
+ */
+describe("ServiceJobEditorPage: a közös űrlap-váz", () => {
+  it("a csoportok kérdés-című kártyák: Kinek és hol? / Mi a munka? / Ki felel érte?", async () => {
+    render(<ServiceJobEditorPage kind="MAINTENANCE" />);
+    await screen.findByText("Kinek és hol?");
+    const titles = screen
+      .getAllByRole("heading", { level: 2 })
+      .map((heading) => heading.textContent)
+      .filter((text) => text !== "Mi történik ezután");
+    expect(titles).toEqual(["Kinek és hol?", "Mi a munka?", "Ki felel érte?"]);
+  });
+
+  it("a kötelező mezők csillagosak, a többi '(nem kötelező)'", async () => {
+    render(<ServiceJobEditorPage kind="MAINTENANCE" />);
+    await screen.findByText("Kinek és hol?");
+    for (const name of ["Partner", "Mi a feladat?"]) {
+      const label = screen.getByText(name, { selector: "label" });
+      expect(label.textContent, name).toContain("*");
+    }
+    for (const name of [
+      "Részletek",
+      "Érintett eszközök",
+      "Fényképek és fájlok",
+      "Felelős",
+    ]) {
+      const label = screen.getByText(name, { selector: "label" });
+      expect(label.textContent, name).toContain("(nem kötelező)");
+    }
+  });
+
+  it("az összesítő egy alakban; a halvány mentésre a hibák a mezőknél jelennek meg, és nem ment", async () => {
+    render(<ServiceJobEditorPage kind="MAINTENANCE" />);
+    await screen.findByText("Kinek és hol?");
+    expect(screen.getByRole("status").textContent).toBe(
+      "Hiányzik: Partner, Helyszín, Mi a feladat?, Karbantartás fajtája",
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Karbantartási lap megnyitása" }),
+    );
+    expect(
+      screen.getAllByRole("alert").map((alert) => alert.textContent),
+    ).toEqual([
+      "Válassz partnert.",
+      "Válassz helyszínt.",
+      "Írd le röviden, mi a feladat.",
+      "Válaszd ki, megelőző vagy általános karbantartás ez.",
+    ]);
+    expect(api.create).not.toHaveBeenCalled();
   });
 });

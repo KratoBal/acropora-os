@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PilotContractsPage } from "./pilot-contracts-page";
 import { ApiError } from "@/lib/api/client";
+import { listedSelect } from "@/test/listed-option";
 
 /**
  * ÁTMÁSOLVA A RÉGI `contracts-page.component.test.tsx`-BŐL (2026-09-25,
@@ -77,9 +78,9 @@ describe("PilotContractsPage -- új szerződés tételének helyszíne", () => {
     assetsApi.list.mockReset().mockResolvedValue({ items: [] });
   });
 
-  function openFormAndPickCustomer() {
+  async function openFormAndPickCustomer() {
     fireEvent.click(screen.getByText("Új szerződés"));
-    fireEvent.change(screen.getByLabelText("Partner"), {
+    fireEvent.change(await listedSelect("Partner", "customer-1"), {
       target: { value: "customer-1" },
     });
   }
@@ -92,7 +93,7 @@ describe("PilotContractsPage -- új szerződés tételének helyszíne", () => {
     expect(screen.queryByText("Helyszínek betöltése…")).toBeNull();
     expect(worksheetsApi.departments).not.toHaveBeenCalled();
 
-    fireEvent.change(screen.getByLabelText("Partner"), {
+    fireEvent.change(await listedSelect("Partner", "customer-1"), {
       target: { value: "customer-1" },
     });
 
@@ -104,7 +105,7 @@ describe("PilotContractsPage -- új szerződés tételének helyszíne", () => {
   it("a kiválasztott helyszín a tétel többi adatával együtt megy a mentéskor", async () => {
     render(<PilotContractsPage />);
     await screen.findByText("Új szerződés");
-    openFormAndPickCustomer();
+    await openFormAndPickCustomer();
     await screen.findByRole("option", { name: "Cápasuli (CAP)" });
 
     fireEvent.change(screen.getByLabelText("Szerződésszám *"), {
@@ -175,9 +176,9 @@ describe("PilotContractsPage -- új szerződés, duplikált szerződésszám (40
     assetsApi.list.mockReset().mockResolvedValue({ items: [] });
   });
 
-  function fillMinimalForm() {
+  async function fillMinimalForm() {
     fireEvent.click(screen.getByText("Új szerződés"));
-    fireEvent.change(screen.getByLabelText("Partner"), {
+    fireEvent.change(await listedSelect("Partner", "customer-1"), {
       target: { value: "customer-1" },
     });
     fireEvent.change(screen.getByLabelText("Szerződésszám *"), {
@@ -213,7 +214,7 @@ describe("PilotContractsPage -- új szerződés, duplikált szerződésszám (40
 
     render(<PilotContractsPage />);
     await screen.findByText("Új szerződés");
-    fillMinimalForm();
+    await fillMinimalForm();
 
     fireEvent.click(screen.getByText("Szerződés mentése"));
 
@@ -243,7 +244,7 @@ describe("PilotContractsPage -- új szerződés, duplikált szerződésszám (40
 
       render(<PilotContractsPage />);
       await screen.findByText("Új szerződés");
-      fillMinimalForm();
+      await fillMinimalForm();
 
       fireEvent.click(screen.getByText("Szerződés mentése"));
 
@@ -270,7 +271,7 @@ describe("PilotContractsPage -- új szerződés, duplikált szerződésszám (40
 
     render(<PilotContractsPage />);
     await screen.findByText("Új szerződés");
-    fillMinimalForm();
+    await fillMinimalForm();
 
     fireEvent.click(screen.getByText("Szerződés mentése"));
 
@@ -284,7 +285,7 @@ describe("PilotContractsPage -- új szerződés, duplikált szerződésszám (40
     api.create.mockRejectedValueOnce(new ApiError("Első hiba.", 400));
     render(<PilotContractsPage />);
     await screen.findByText("Új szerződés");
-    fillMinimalForm();
+    await fillMinimalForm();
     fireEvent.click(screen.getByText("Szerződés mentése"));
     await screen.findByTestId("contract-save-error");
 
@@ -330,7 +331,7 @@ describe("PilotContractsPage -- új szerződés, tétel törlése", () => {
     render(<PilotContractsPage />);
     await screen.findByText("Új szerződés");
     fireEvent.click(screen.getByText("Új szerződés"));
-    fireEvent.change(screen.getByLabelText("Partner"), {
+    fireEvent.change(await listedSelect("Partner", "customer-1"), {
       target: { value: "customer-1" },
     });
     fireEvent.change(screen.getByLabelText("Szerződésszám *"), {
@@ -395,7 +396,7 @@ describe("PilotContractsPage -- javítási díjak", () => {
     render(<PilotContractsPage />);
     await screen.findByText("Új szerződés");
     fireEvent.click(screen.getByText("Új szerződés"));
-    fireEvent.change(screen.getByLabelText("Partner"), {
+    fireEvent.change(await listedSelect("Partner", "customer-1"), {
       target: { value: "customer-1" },
     });
     fireEvent.change(screen.getByLabelText("Szerződésszám *"), {
@@ -418,13 +419,13 @@ describe("PilotContractsPage -- javítási díjak", () => {
   it("a kitöltött díjak a szerver számalakjában mennek, az üresek nullként", async () => {
     await fillContract();
     fireEvent.change(
-      screen.getByLabelText("1. tétel Munkanapon, munkaidőben (Ft)"),
+      screen.getByLabelText("1. tétel Munkanapon, munkaidőben (nettó Ft)"),
       { target: { value: "9 000" } },
     );
     fireEvent.change(screen.getByLabelText("1. tétel Súlyszám"), {
       target: { value: "90" },
     });
-    fireEvent.change(screen.getByLabelText("1. tétel Összesen (Ft)"), {
+    fireEvent.change(screen.getByLabelText("1. tétel Összesen (nettó Ft)"), {
       target: { value: "10 125 000" },
     });
     fireEvent.click(screen.getByText("Szerződés mentése"));
@@ -452,6 +453,47 @@ describe("PilotContractsPage -- javítási díjak", () => {
         .closest("button")!
         .hasAttribute("disabled"),
     ).toBe(true);
+  });
+
+  /*
+    A TÉTEL SZÁMOLT ÖSSZEGE AZ ŰRLAPON (kártya 51898ed9): élőben, ahogy a mezők kitöltődnek. MI PIROSÍT: ha nem látszik, vagy nem
+    követi a mezőket; ha a félig beírt tétel összeget ír; ha az Összesen mező súlyszám nélkül szerkeszthető.
+  */
+  it("az összeg élőben követi a mezőket, és csak érvényes mezőkből áll elő", async () => {
+    await fillContract();
+    // az egységár 0, a darabszám és az alkalom még nincs: az összeg nulla
+    expect(screen.getByTestId("contract-item-amounts").textContent).toMatch(
+      /nettó 0 Ft, bruttó 0 Ft/,
+    );
+    fireEvent.change(screen.getByLabelText("Nettó egységár"), {
+      target: { value: "15000" },
+    });
+    fireEvent.change(screen.getByLabelText("Darabszám"), {
+      target: { value: "10" },
+    });
+    fireEvent.change(screen.getByLabelText("Alkalom / év"), {
+      target: { value: "3" },
+    });
+    expect(screen.getByTestId("contract-item-amounts").textContent).toMatch(
+      /^Összesen: nettó 450\s000 Ft, bruttó 571\s500 Ft$/,
+    );
+    fireEvent.change(screen.getByLabelText("Alkalom / év"), {
+      target: { value: "" },
+    });
+    expect(screen.queryByTestId("contract-item-amounts")).toBeNull();
+  });
+
+  it("az Összesen mező súlyszám nélkül tiltott, súlyszámmal szerkeszthető", async () => {
+    await fillContract();
+    const total = () =>
+      screen.getByLabelText("1. tétel Összesen (nettó Ft)") as HTMLInputElement;
+    expect(total().disabled).toBe(true);
+    expect(screen.getByTestId("repair-total-hint")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("1. tétel Súlyszám"), {
+      target: { value: "90" },
+    });
+    expect(total().disabled).toBe(false);
+    expect(screen.queryByTestId("repair-total-hint")).toBeNull();
   });
 });
 
@@ -484,7 +526,7 @@ describe("PilotContractsPage -- beszerzési szerződés", () => {
     render(<PilotContractsPage />);
     await screen.findByText("Új szerződés");
     fireEvent.click(screen.getByText("Új szerződés"));
-    fireEvent.change(screen.getByLabelText("Partner"), {
+    fireEvent.change(await listedSelect("Partner", "customer-1"), {
       target: { value: "customer-1" },
     });
     fireEvent.click(screen.getByRole("radio", { name: "Beszerzés" }));
@@ -533,7 +575,7 @@ describe("PilotContractsPage -- beszerzési szerződés", () => {
     render(<PilotContractsPage />);
     await screen.findByText("Új szerződés");
     fireEvent.click(screen.getByText("Új szerződés"));
-    fireEvent.change(screen.getByLabelText("Partner"), {
+    fireEvent.change(await listedSelect("Partner", "customer-1"), {
       target: { value: "customer-1" },
     });
     fireEvent.click(screen.getByRole("radio", { name: "Beszerzés" }));
@@ -552,5 +594,46 @@ describe("PilotContractsPage -- beszerzési szerződés", () => {
         .hasAttribute("disabled"),
       "WEB-CONTRACT-PURCHASE-UNIT",
     ).toBe(true);
+  });
+});
+
+describe("PilotContractsPage szerződés-kártya (Picasso 3.22)", () => {
+  const contract = (id: string) =>
+    ({
+      id,
+      number: `SZ-2026-${id}`,
+      kind: "PURCHASE",
+      title: `Szerződés ${id}`,
+      customer: { id: "customer-1", displayName: "Fővárosi Állatkert" },
+      validFrom: "2026-01-01T00:00:00.000Z",
+      validTo: null,
+      items: [],
+      documents: [],
+    }) as never;
+
+  beforeEach(() => {
+    auth.session = session();
+    api.list.mockReset().mockResolvedValue([contract("1"), contract("2")]);
+    api.customers.mockReset().mockResolvedValue([]);
+    worksheetsApi.departments.mockReset().mockResolvedValue({ items: [] });
+    assetsApi.list.mockReset().mockResolvedValue({ items: [] });
+  });
+
+  it("a PDF feltöltése nem zöld elsődleges gomb: a kártyákon nincs elsődleges gomb", async () => {
+    render(<PilotContractsPage />);
+    const labels = await screen.findAllByText("PDF feltöltése");
+    expect(labels).toHaveLength(2);
+    for (const label of labels) {
+      const box = label.closest("label")!;
+      expect(box.className).not.toContain("bg-pilot-aqua-600");
+      expect(box.className).toContain("border-pilot-grey-200");
+    }
+  });
+
+  it("the header names the page's place in the menu, like the other list pages (Picasso 3.22)", async () => {
+    render(<PilotContractsPage />);
+    expect(
+      await screen.findByText("Értékesítés / Szerződések"),
+    ).toBeInTheDocument();
   });
 });

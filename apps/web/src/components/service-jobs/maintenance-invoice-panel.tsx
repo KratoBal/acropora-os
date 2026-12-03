@@ -8,13 +8,14 @@ import {
   type MaintenanceInvoiceIssueResult,
   type MaintenanceInvoiceSummary,
 } from "@acropora/types";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
 import {
   ServicePanel,
   ServicePanelHeading,
 } from "@/components/service/service-detail-chrome";
+import { MaintenanceInvoiceDraftDelete } from "./maintenance-invoice-draft-delete";
 import { completionCertificatesApi } from "@/lib/api/completion-certificates";
 import { maintenanceInvoiceApi } from "@/lib/api/maintenance-invoice";
 import {
@@ -46,11 +47,19 @@ import {
  */
 export function MaintenanceInvoicePanel({
   serviceJobId,
+  refreshKey = 0,
+  onChanged,
 }: {
   serviceJobId: string;
+  /** A számla változott (piszkozat készült, kiállítás, törlés): a lap lépéssora újraolvas. Elhagyva nem történik semmi. */
+  onChanged?: () => void;
+  /** Egy másik panel (a teljesítési igazolásé) változtatott: a kulcs változására az igazolás és a számla újratöltődik. */
+  refreshKey?: number;
 }) {
   const { session } = useAuth();
   const token = session?.token ?? "";
+  // the explanation beside a disabled Kiállítás, which the button points to (aria-describedby)
+  const issueWhyId = useId();
   const canIssue = Boolean(
     session && hasPermission(session.user, PERMISSIONS.FINANCE_MANAGE),
   );
@@ -74,18 +83,20 @@ export function MaintenanceInvoicePanel({
         serviceJobId,
       );
       const certificate = certificates[0] ?? null;
-      setCertificateId(certificate?.id ?? null);
+      /*
+        THE INVOICE IS READ BEFORE THE CERTIFICATE IS SET, and the three are set together: between the two reads the panel saw the
+        certificate without its invoice, took the not-yet-read invoice for "no draft" and offered "Piszkozat készítése" (measured on
+        stage, 1440 px, 2026-11-26). Until all three are in, the panel says it is loading.
+      */
+      const found = certificate
+        ? await maintenanceInvoiceApi.byCertificate(token, certificate.id)
+        : null;
+      setInvoice(found);
       setSigned(
         certificate?.documents.some((doc) => doc.type === "SIGNED_FORM") ??
           false,
       );
-      if (certificate) {
-        setInvoice(
-          await maintenanceInvoiceApi.byCertificate(token, certificate.id),
-        );
-      } else {
-        setInvoice(null);
-      }
+      setCertificateId(certificate?.id ?? null);
     } catch (cause) {
       setError(
         cause instanceof Error
@@ -101,7 +112,7 @@ export function MaintenanceInvoicePanel({
   // `load()`-ot SOHA nem futtatná le.
   useEffect(() => {
     void load();
-  }, [serviceJobId, token]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [serviceJobId, token, refreshKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const createDraft = async () => {
     if (!certificateId) return;
@@ -109,6 +120,7 @@ export function MaintenanceInvoicePanel({
     setError(null);
     try {
       setInvoice(await maintenanceInvoiceApi.draft(token, certificateId));
+      onChanged?.();
     } catch (cause) {
       setError(
         cause instanceof Error
@@ -127,6 +139,7 @@ export function MaintenanceInvoicePanel({
     onIssued: (result) => {
       setInvoice(result.invoice);
       setMail(result.mail);
+      onChanged?.();
     },
     onFailed: (message) => {
       setError(message);
@@ -170,7 +183,10 @@ export function MaintenanceInvoicePanel({
       ) : null}
 
       {certificateId === undefined ? (
-        <p className="text-sm text-muted">Betöltés…</p>
+        // a failed read is said by the alert above; "Betöltés…" under it would promise data that is not coming
+        error ? null : (
+          <p className="text-sm text-muted">Betöltés…</p>
+        )
       ) : certificateId === null ? (
         <p className="text-sm text-muted">
           Nincs kiállítva teljesítési igazolás, piszkozat-számla enélkül nem
@@ -199,6 +215,24 @@ export function MaintenanceInvoicePanel({
               </div>
             ) : null}
           </dl>
+          {invoice.cancelled ? (
+            // A SZTORNÓZOTT SZÁMLA NEM "KÉSZ" (kártya 2cd1ed80): a szerver ugyanazt a jelet adja, mint a számlázás lista; a lap számlázása újra nyitott
+            // SZTORNÓ UTÁN ÚJ SZÁMLA UGYANARRA AZ IGAZOLÁSRA (acrobot 62227): a teljesítés nem változott, a szerver a sztornózottat
+            // felváltja (`supersededAt`), és az új piszkozat lesz a lap élő számlája
+            <Alert
+              variant="danger"
+              title="Ez a számla sztornózva van"
+              description="A kiállított számlát sztornózták, ezért a karbantartási lap számlázása nincs kész. Ugyanerre a teljesítési igazolásra új számla készíthető."
+              action={
+                <PilotButton
+                  disabled={creating}
+                  onClick={() => void createDraft()}
+                >
+                  {creating ? "Piszkozat készítése…" : "Új számla-piszkozat"}
+                </PilotButton>
+              }
+            />
+          ) : null}
           {invoice.status === "ISSUING" ? (
             <Alert
               variant="danger"
@@ -227,6 +261,9 @@ export function MaintenanceInvoicePanel({
               <>
                 <PilotButton
                   disabled={!invoice.issueEnabled || !canIssue || issuing.busy}
+                  aria-describedby={
+                    !invoice.issueEnabled || !canIssue ? issueWhyId : undefined
+                  }
                   onClick={() => {
                     setError(null);
                     void issuing.start();
@@ -238,16 +275,33 @@ export function MaintenanceInvoicePanel({
                   LÁTHATÓ FELIRAT, NEM CSAK `title`: egy tiltott gomb
                   `pointer-events: none` szabállyal jár (lásd a `PilotButton`
                   stílusát), ami a böngésző hover-buborékát is megakadályozhatja.
+                  A GOMB MELLETT ÁLL, NEM A TÖRLÉS UTÁN (Picasso leltár 3.29, acrobot 62594): az olvasás sorrendje "Kiállítás, miért nem,
+                  Piszkozat törlése", és a gomb a mondatra hivatkozik (`aria-describedby`).
                 */}
                 {!invoice.issueEnabled ? (
-                  <span className="text-sm text-muted">
+                  <span id={issueWhyId} className="text-sm text-muted">
                     A kiállítás még nincs bekapcsolva.
                   </span>
                 ) : !canIssue ? (
-                  <span className="text-sm text-muted">
+                  <span id={issueWhyId} className="text-sm text-muted">
                     A kiállításhoz pénzügyi jogosultság kell.
                   </span>
                 ) : null}
+                <MaintenanceInvoiceDraftDelete
+                  token={token}
+                  invoiceId={invoice.id}
+                  onDeleted={() => {
+                    setError(null);
+                    setInvoice(null);
+                    void load();
+                    onChanged?.();
+                  }}
+                  onError={(message) => {
+                    setError(message);
+                    // a szerver döntött (például a kiállítás közben elindult): újraolvassuk az állapotot
+                    void load();
+                  }}
+                />
               </>
             ) : null}
           </div>

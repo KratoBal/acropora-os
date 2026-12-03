@@ -21,6 +21,7 @@ import type {
   CreateWorksheetDto,
   UpdateWorksheetDraftDto,
 } from "./dto/worksheet.dto.js";
+import { InMemoryDocumentStore } from "../service-assets/document-store/in-memory-document-store.js";
 import type { WorksheetsRepository } from "./worksheets.repository.js";
 import { WorksheetsService } from "./worksheets.service.js";
 import type {
@@ -59,6 +60,8 @@ function versionRow(
     updatedAt: CREATED_AT,
     closedAt: null,
     closedById: null,
+    createdByNameAtClose: null,
+    assigneeNamesAtClose: [],
     /*
       A KET UJ OSZLOP 2026-09-21 OTA KOTELEZO A DUPLAN IS, es ezt a FORDITO
       kenyszeritette ki -- nem en vettem eszre. A mezok `DateTime?` es `String?`
@@ -118,6 +121,8 @@ function worksheetRow(
     // lap keletkezhet hibajegy nélkül, és addig nincs átadva, amíg a szerelő
     // nem végzett. Ami ezt méri, az `overrides`-szal állítja be.
     serviceJobId: null,
+    // alapból önálló munkalap: a karbantartási lap felelőseit nem követi (kártya d91005e9)
+    followsJobAssignees: false,
     // A BETOLTOTT JEGY IS `null` ALAPBOL, nem csak az azonosito. A ketto kulon
     // mezo: az egyik a kapcsolat, a masik az, amit a reszletlap KIIR. Ha csak
     // az azonosito allna itt, a lekepezes egy nem letezo sorra hivatkozna.
@@ -130,6 +135,12 @@ function worksheetRow(
     handedOverBy: null,
     hiddenAt: null,
     hiddenById: null,
+    workStartedAt: null,
+    workStartedById: null,
+    workStartedBy: null,
+    workFinishedAt: null,
+    workFinishedById: null,
+    workFinishedBy: null,
     customerId: "customer-1",
     continuesWorksheetId: null,
     continues: null,
@@ -197,11 +208,12 @@ function repository(
     }),
     existingAssetIds: async () => new Set<string>(),
     assignableUserIds: async (ids: readonly string[]) => new Set(ids),
+    currentAssigneeIds: async () => new Set<string>(),
     createDraft: async () => "worksheet-1",
     replaceDraftContent: async () => true,
     close: async () => ({ ok: true }),
     amend: async () => ({ ok: true, version: 2 }),
-    sign: async () => ({ ok: true }),
+    sign: async () => ({ ok: true, autoTicket: null }),
     ...overrides,
   } as unknown as WorksheetsRepository;
 }
@@ -469,7 +481,7 @@ describe("WorksheetsService", () => {
       repository({
         sign: async () => {
           signCalled = true;
-          return { ok: true };
+          return { ok: true, autoTicket: null };
         },
       }),
     );
@@ -505,7 +517,7 @@ describe("WorksheetsService", () => {
         detail: async () => alairhatoLap(),
         sign: async (input: { note?: string | null }) => {
           received = input;
-          return { ok: true };
+          return { ok: true, autoTicket: null };
         },
       }),
     );
@@ -543,31 +555,107 @@ describe("WorksheetsService", () => {
   });
 
   /**
-   * A BEKOTES ALLITASA, NEM A SZABALYE. A szabalyt a
-   * `worksheet-signature-gate.spec.ts` meri; ez azt meri, hogy a szolgaltatas
-   * HIVJA is. A ketto kulon romolhat el: egy tiszta fuggveny, amit senki nem
-   * hiv, zolden all a keszletben, es a kapu kozben nyitva van.
+   * A BEKOTES ALLITASA, NEM A SZABALYE. A dontest a `worksheet-auto-ticket.spec.ts` meri, a tranzakciot az
+   * integracios spec; ez azt meri, hogy a szolgaltatas a ket hatokort KULON viszi tovabb.
    *
-   * A LAP ITT AZ ALAPERTELMEZETT SOR, ami jegy NELKULI -- tehat ez az allitas
-   * egyben azt is rogziti, hogy a jegy nelkuli lap a rendes kiindulas.
+   * A LAP ITT AZ ALAPERTELMEZETT SOR, ami jegy NELKULI. Luca es Balazs 2026-11-20-i kerese ota a belso kollega
+   * utjan ez nem megallas, hanem jegynyitas: a szolgaltatas engedi a tarba, es jelzi, hogy ott nyilhat jegy.
    */
-  it("jegy nelkul nem irhato ala a lap (belso kollega mondata)", async () => {
-    const service = new WorksheetsService(repository());
+  it("jegy nelkuli lapot a belso kollega alairhat: a tar nyitja a jegyet", async () => {
+    let received: { openTicketIfMissing?: boolean } | null = null;
+    const service = new WorksheetsService(
+      repository({
+        sign: async (input: { openTicketIfMissing?: boolean }) => {
+          received = input;
+          return {
+            ok: true,
+            autoTicket: { id: "job-9", jobNumber: "HJ-2026-009" },
+          };
+        },
+      }),
+    );
+    await service.sign(
+      "worksheet-1",
+      { decision: "ACCEPTED", signerName: "Kovács Béla" },
+      BELSOS_KERO,
+    );
+    assert.equal(
+      (received as { openTicketIfMissing?: boolean } | null)
+        ?.openTicketIfMissing,
+      true,
+    );
+  });
+
+  it("a partner utja valtozatlan: jegy nelkul a regi mondat, a tarig el sem jut", async () => {
+    let called = false;
+    const service = new WorksheetsService(
+      repository({
+        sign: async () => {
+          called = true;
+          return { ok: true, autoTicket: null };
+        },
+      }),
+    );
     await assert.rejects(
       service.sign(
         "worksheet-1",
         { decision: "ACCEPTED", signerName: "Kovács Béla" },
-        BELSOS_KERO,
+        {
+          id: "partner-1",
+          customerId: "customer-1",
+          supplierId: null,
+        } as never,
       ),
-      (hiba: unknown) => {
-        assert.ok(hiba instanceof BadRequestException);
-        const uzenet = (hiba as BadRequestException).message;
-        assert.match(uzenet, /nincs fölötte hibajegy/);
-        // A TEENDOT IS MEGMONDJA: a belso kollega tud jegyet nyitni vagy csatolni.
-        assert.match(uzenet, /Nyiss fölé hibajegyet, vagy csatold/);
-        return true;
-      },
+      (hiba: unknown) =>
+        hiba instanceof BadRequestException &&
+        /hiányzik hozzá a hibajegy\. Szólj nekünk, és pótoljuk\./.test(
+          hiba.message,
+        ),
     );
+    assert.equal(called, false);
+  });
+
+  it("a karbantartasi laphoz kotott lap jegy nelkul alairhato, es az ertesites a KT feladat nyitojahoz megy", async () => {
+    const ertesitesek: unknown[] = [];
+    const service = new WorksheetsService(
+      repository({
+        sign: async () => ({
+          ok: true,
+          autoTicket: null,
+          maintenanceJobId: "kt-job-1",
+        }),
+      }),
+      undefined,
+      undefined,
+      {
+        notifyWorksheetSigned: (bemenet: unknown) => {
+          ertesitesek.push(bemenet);
+        },
+      } as never,
+    );
+    await service.sign(
+      "worksheet-1",
+      { decision: "ACCEPTED", signerName: "Kovács Béla" },
+      BELSOS_KERO,
+    );
+    assert.deepEqual(ertesitesek, [
+      { serviceJobId: "kt-job-1", actorUserId: "user-1" },
+    ]);
+  });
+
+  it("jegy es KT-kotes nelkul az alairas nem kuld ertesitest", async () => {
+    const ertesitesek: unknown[] = [];
+    const service = new WorksheetsService(repository(), undefined, undefined, {
+      notifyWorksheetSigned: (bemenet: unknown) => {
+        ertesitesek.push(bemenet);
+      },
+    } as never);
+    await service.sign(
+      "worksheet-1",
+      { decision: "ACCEPTED", signerName: "Kovács Béla" },
+      BELSOS_KERO,
+    );
+    assert.deepEqual(ertesitesek, []);
   });
 
   it("reports a missing worksheet as not found", async () => {
@@ -760,6 +848,74 @@ describe("WorksheetsService.create és a felelősök", () => {
   });
 
   /**
+   * A MUNKALAP A KARBANTARTÁSI LAP FELELŐSEIT KÖVETI, HA A NYITÁSKOR PONTOSAN AZOK A FELELŐSEI (kártya d91005e9). MI
+   * PIROSÍT: a követés hibajegy alatt vagy jegy nélkül; egy másképp kiosztott (vagy részben egyező) lista követőnek
+   * számít; az üres lista egy kiosztatlan karbantartási lap alatt nem követő (a rendszer által nyitott lap ilyen); a
+   * sorrend számít az egyezésnél.
+   */
+  describe("a karbantartási lap felelőseinek követése", () => {
+    const open = async (
+      ticket: unknown,
+      assigneeIds: string[] | undefined,
+      withJob = true,
+    ) => {
+      let received: unknown = null;
+      const service = new WorksheetsService(
+        repository({
+          ticketPartner: async () => ticket as never,
+          assignableUserIds: async (ids: readonly string[]) => new Set(ids),
+          currentAssigneeIds: async () => new Set<string>(),
+          createDraft: async (input: unknown) => {
+            received = input;
+            return "worksheet-1";
+          },
+        }),
+      );
+      await service.create(
+        {
+          ...contentDto(),
+          ...(withJob ? { serviceJobId: "job-1" } : {}),
+          ...(assigneeIds ? { assigneeIds } : {}),
+        },
+        BELSOS_KERO,
+      );
+      return (received as { followsJobAssignees?: boolean })
+        .followsJobAssignees;
+    };
+    const lap = (kind: string, ids: string[]) => ({
+      customerId: "customer-1",
+      kind,
+      assignees: ids.map((userId) => ({ userId })),
+    });
+
+    it("a lap felelőseivel azonos lista követő, sorrendtől függetlenül", async () => {
+      assert.equal(
+        await open(lap("MAINTENANCE", ["a", "b"]), ["b", "a"]),
+        true,
+      );
+    });
+
+    it("más lista, részben egyező, vagy több/kevesebb nem követő", async () => {
+      assert.equal(await open(lap("MAINTENANCE", ["a", "b"]), ["a"]), false);
+      assert.equal(await open(lap("MAINTENANCE", ["a"]), ["a", "b"]), false);
+      assert.equal(
+        await open(lap("MAINTENANCE", ["a", "b"]), ["a", "c"]),
+        false,
+      );
+    });
+
+    it("a kiosztatlan karbantartási lap alá kiosztatlanul nyitott lap követő (a rendszer által nyitott lap ilyen)", async () => {
+      assert.equal(await open(lap("MAINTENANCE", []), undefined), true);
+      assert.equal(await open(lap("MAINTENANCE", []), []), true);
+    });
+
+    it("hibajegy alatt, jegy nélkül és ismeretlen jegynél önálló, ha az azonos lista is", async () => {
+      assert.equal(await open(lap("REPAIR", ["a"]), ["a"]), false);
+      assert.equal(await open(lap("MAINTENANCE", ["a"]), ["a"], false), false);
+    });
+  });
+
+  /**
    * A HELYSZINI ROGZITES KULCSA A TAROLOIG JUT EL.
    *
    * A telefon sorba teszi a lapot, es a sor a halozati hibat ujraprobalja. Ha a
@@ -863,7 +1019,7 @@ describe("WorksheetsService.create és a felelősök", () => {
         { ...contentDto(), serviceJobId: "hianyzik" },
         BELSOS_KERO,
       ),
-      /hibajegy nem található/,
+      /hibajegy vagy karbantartási lap nem található/,
     );
     assert.equal(created, false);
   });
@@ -1117,5 +1273,304 @@ describe("WorksheetsService.setHandedOver", () => {
 
     assert.equal(detail.handedOverAt, "2026-09-21T10:00:00.000Z");
     assert.equal(detail.handedOverByName, null);
+  });
+});
+
+/*
+  A KARBANTARTÁS A TELEFONON, A SZOLGÁLTATÁS OLDALÁN (kártya 593d8014). MI PIROSÍT: ha a sorból újraküldött kép második sort hoz létre, vagy
+  egy másik lap kulcsa csendben átmegy; ha a fázisos kép egy eszközös lapon nem kötődik az eszközhöz, vagy idegen eszköz kerülhet rá; ha a
+  késve beérkező fázisos kép után a lezárt, nem aláírt lap PDF-je nem rajzolódik újra (vagy archív sort hagy), illetve ha az aláírt lap
+  automatikusan újrarajzolódik; ha egy újraküldött kezdés felülírja az első időpontot; ha a befejezés a leírást nem a piszkozat
+  verzióba írja, vagy a sorból előbb beérő befejezés nem pótolja a kezdést; ha partner kezdhet.
+*/
+describe("WorksheetsService: karbantartás a telefonon", () => {
+  const KEP = {
+    originalname: "kep.jpg",
+    mimetype: "image/jpeg",
+    buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]),
+  } as unknown as Express.Multer.File;
+  const egyEszkozos = () =>
+    worksheetRow({
+      assets: [
+        {
+          id: "wa-1",
+          assetId: "asset-1",
+          createdAt: CREATED_AT,
+          asset: { assetNumber: "E-1", name: "Szűrő" },
+        },
+      ],
+    } as Partial<WorksheetDetailRow>);
+
+  function feltolto(
+    overrides: Partial<Record<keyof WorksheetsRepository, unknown>> = {},
+  ) {
+    const irasok: Record<string, unknown>[] = [];
+    const ujrarajzolasok: unknown[] = [];
+    const service = new WorksheetsService(
+      repository({
+        detail: async () => egyEszkozos(),
+        documentBytesInUse: async () => 0,
+        documentByClientOperationId: async () => null,
+        addDocument: async (input: Record<string, unknown>) => {
+          irasok.push(input);
+          return { id: "doc-1" };
+        },
+        regenerateIssuedSheet: async (_id: string, input: unknown) => {
+          ujrarajzolasok.push(input);
+          return { ok: true, changed: true };
+        },
+        ...overrides,
+      }),
+      undefined,
+      new InMemoryDocumentStore(),
+    );
+    return { service, irasok, ujrarajzolasok };
+  }
+
+  it("a fázisos kép egy eszközös lapon az eszközhöz kötődik, a kulccsal együtt", async () => {
+    const { service, irasok } = feltolto();
+    await service.addDocument(
+      "worksheet-1",
+      "PHOTO",
+      KEP,
+      "user-1",
+      { kind: "internal" },
+      null,
+      { phase: "BEFORE", clientOperationId: "wsph-0001-abcd" },
+    );
+    assert.equal(irasok.length, 1);
+    assert.equal(irasok[0]!.phase, "BEFORE");
+    assert.equal(irasok[0]!.assetId, "asset-1");
+    assert.equal(irasok[0]!.clientOperationId, "wsph-0001-abcd");
+  });
+
+  it("idegen eszközre 400, és nem ír", async () => {
+    const { service, irasok } = feltolto();
+    await assert.rejects(
+      service.addDocument(
+        "worksheet-1",
+        "PHOTO",
+        KEP,
+        "user-1",
+        { kind: "internal" },
+        null,
+        { phase: "AFTER", assetId: "asset-9" },
+      ),
+      BadRequestException,
+    );
+    assert.equal(irasok.length, 0);
+  });
+
+  it("az újraküldött kép a korábbi sort kapja; más lap kulcsára 409", async () => {
+    const korabbi = { id: "doc-0", phase: "AFTER" };
+    const { service, irasok } = feltolto({
+      documentByClientOperationId: async () => ({
+        worksheetId: "worksheet-1",
+        uploadedById: "user-1",
+        document: korabbi,
+      }),
+    });
+    const valasz = await service.addDocument(
+      "worksheet-1",
+      "PHOTO",
+      KEP,
+      "user-1",
+      { kind: "internal" },
+      null,
+      { phase: "AFTER", clientOperationId: "wsph-0001-abcd" },
+    );
+    assert.equal(valasz, korabbi);
+    assert.equal(irasok.length, 0);
+    await assert.rejects(
+      service.addDocument(
+        "worksheet-2",
+        "PHOTO",
+        KEP,
+        "user-1",
+        { kind: "internal" },
+        null,
+        { phase: "AFTER", clientOperationId: "wsph-0001-abcd" },
+      ),
+      ConflictException,
+    );
+  });
+
+  it("lezárt, nem aláírt lapon a késői fázisos kép újrarajzolja a PDF-et, archív sor nélkül; aláírtnál nem", async () => {
+    const lezart = (status: "AWAITING_SIGNATURE" | "SIGNED") =>
+      worksheetRow({
+        ...egyEszkozos(),
+        versions: [
+          versionRow({
+            status,
+            closedAt: new Date("2026-11-30T21:40:00.000Z"),
+          }),
+        ],
+      });
+    const varo = feltolto({ detail: async () => lezart("AWAITING_SIGNATURE") });
+    await varo.service.addDocument(
+      "worksheet-1",
+      "PHOTO",
+      KEP,
+      "user-1",
+      { kind: "internal" },
+      null,
+      { phase: "AFTER" },
+    );
+    assert.equal(varo.ujrarajzolasok.length, 1);
+    assert.equal(
+      (varo.ujrarajzolasok[0] as { archive?: boolean }).archive,
+      false,
+    );
+
+    const alairt = feltolto({ detail: async () => lezart("SIGNED") });
+    await alairt.service.addDocument(
+      "worksheet-1",
+      "PHOTO",
+      KEP,
+      "user-1",
+      { kind: "internal" },
+      null,
+      { phase: "AFTER" },
+    );
+    assert.equal(alairt.ujrarajzolasok.length, 0);
+
+    // aláírásra kiküldött lapnál a régi példány archív sora megmarad (barracuda 63914): a partner láthatta
+    const kikuldott = feltolto({
+      detail: async () =>
+        worksheetRow({
+          ...egyEszkozos(),
+          versions: [
+            versionRow({
+              status: "AWAITING_SIGNATURE",
+              closedAt: new Date("2026-11-30T21:40:00.000Z"),
+              sentForSignatureAt: new Date("2026-11-30T21:45:00.000Z"),
+            }),
+          ],
+        }),
+    });
+    await kikuldott.service.addDocument(
+      "worksheet-1",
+      "PHOTO",
+      KEP,
+      "user-1",
+      { kind: "internal" },
+      null,
+      { phase: "AFTER" },
+    );
+    assert.equal(
+      (kikuldott.ujrarajzolasok[0] as { archive?: boolean }).archive,
+      true,
+    );
+
+    const fazisNelkul = feltolto({
+      detail: async () => lezart("AWAITING_SIGNATURE"),
+    });
+    await fazisNelkul.service.addDocument(
+      "worksheet-1",
+      "PHOTO",
+      KEP,
+      "user-1",
+      { kind: "internal" },
+    );
+    assert.equal(fazisNelkul.ujrarajzolasok.length, 0);
+  });
+
+  it("a kezdés a telefon idejét írja, fotó-kapu nélkül; újraküldve nem ír újra", async () => {
+    const kezdesek: { at: Date; byUserId: string }[] = [];
+    let lap = worksheetRow();
+    const service = new WorksheetsService(
+      repository({
+        detail: async () => lap,
+        setWorkStarted: async (
+          _id: string,
+          input: { at: Date; byUserId: string },
+        ) => {
+          kezdesek.push(input);
+          return 1;
+        },
+      }),
+    );
+    const most = new Date("2026-11-30T22:00:00.000Z");
+    await service.startWork(
+      "worksheet-1",
+      { at: "2026-11-30T20:05:00.000Z" },
+      BELSOS_KERO,
+      most,
+    );
+    assert.deepEqual(kezdesek, [
+      { at: new Date("2026-11-30T20:05:00.000Z"), byUserId: "user-1" },
+    ]);
+    lap = worksheetRow({ workStartedAt: new Date("2026-11-30T20:05:00.000Z") });
+    await service.startWork("worksheet-1", {}, BELSOS_KERO, most);
+    assert.equal(kezdesek.length, 1);
+  });
+
+  it("partner nem kezdhet karbantartást", async () => {
+    const service = new WorksheetsService(repository());
+    await assert.rejects(
+      service.startWork("worksheet-1", {}, {
+        id: "user-9",
+        customerId: "customer-1",
+        supplierId: null,
+      } as never),
+    );
+  });
+
+  it("a befejezés a leírást a piszkozat verzióba írja; leírás nélkül 409; a hiányzó kezdést a telefon idejével pótolja", async () => {
+    const befejezesek: unknown[] = [];
+    let lap = worksheetRow({
+      workStartedAt: new Date("2026-11-30T20:05:00.000Z"),
+    });
+    const service = new WorksheetsService(
+      repository({
+        detail: async () => lap,
+        setWorkFinished: async (_id: string, input: unknown) => {
+          befejezesek.push(input);
+          return 1;
+        },
+      }),
+    );
+    const most = new Date("2026-11-30T22:00:00.000Z");
+    await assert.rejects(
+      service.finishWork(
+        "worksheet-1",
+        { description: "  " },
+        BELSOS_KERO,
+        most,
+      ),
+      (error: unknown) =>
+        error instanceof ConflictException && /leírás/.test(error.message),
+    );
+    await service.finishWork(
+      "worksheet-1",
+      { description: "  Szűrőcsere  ", at: "2026-11-30T21:10:00.000Z" },
+      BELSOS_KERO,
+      most,
+    );
+    lap = worksheetRow();
+    await service.finishWork(
+      "worksheet-1",
+      {
+        description: "Szűrőcsere",
+        startedAt: "2026-11-30T20:00:00.000Z",
+        at: "2026-11-30T21:00:00.000Z",
+      },
+      BELSOS_KERO,
+      most,
+    );
+    assert.deepEqual(befejezesek, [
+      {
+        startedAt: new Date("2026-11-30T20:05:00.000Z"),
+        at: new Date("2026-11-30T21:10:00.000Z"),
+        byUserId: "user-1",
+        draftVersion: { id: "version-1", description: "Szűrőcsere" },
+      },
+      {
+        startedAt: new Date("2026-11-30T20:00:00.000Z"),
+        at: new Date("2026-11-30T21:00:00.000Z"),
+        byUserId: "user-1",
+        draftVersion: { id: "version-1", description: "Szűrőcsere" },
+      },
+    ]);
   });
 });

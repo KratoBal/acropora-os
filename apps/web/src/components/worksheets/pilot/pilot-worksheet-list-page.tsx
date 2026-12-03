@@ -8,13 +8,17 @@ import {
   Pagination,
   Skeleton,
   PilotDataTable,
+  PilotDateField,
   PilotSelect,
   type PilotTableColumn,
   PAGE_GUTTER_X,
+  ServiceListTabs,
 } from "@acropora/ui";
 import {
+  commonServiceStatusLabel,
   hasPermission,
   PERMISSIONS,
+  type WorksheetCopyResult,
   type WorksheetListResponse,
   type WorksheetSelectablePartner,
   type WorksheetVersionStatus,
@@ -22,22 +26,36 @@ import {
 } from "@acropora/types";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
 import { ServiceOfflineNotice } from "@/components/service/service-offline-notice";
 import { worksheetsApi } from "@/lib/api/worksheets";
+import { sortFromParams, useUrlSort } from "@/lib/navigation/use-url-sort";
 import {
+  BULK_SELECTION_MAX,
+  bulkSummary,
+  copySummary,
+  newCopyRequestId,
+  pageSelection,
+  toggleSelected,
+  togglePage,
+} from "../worksheet-bulk";
+import { serviceJobRef } from "../service-job-ref";
+import {
+  formatDay,
   formatLaborHours,
-  worksheetDisplayLabel,
-  worksheetDisplayPilotVariant,
+  worksheetCommonState,
+  worksheetReasonText,
 } from "../worksheet-labels";
+import { commonPilotVariant } from "@/components/service-jobs/common-status-view";
 import {
   PilotBadge,
   PilotButton,
   PilotCard,
   PilotThemeRoot,
 } from "@/components/pilot/pilot-ui";
+import { menuEyebrow } from "@/components/navigation";
 
 /**
  * A FIGMA MAKE TERV ÁTÜLTETÉSE -- MUNKALAPOK LISTA (8. kör, 1/3 rész).
@@ -116,7 +134,7 @@ const FIGMA_TAB_ORDER: {
   { key: "", label: "Összes" },
   { key: "DRAFT", label: "Új és folyamatban" },
   { key: "AWAITING_SIGNATURE", label: "Elkészült" },
-  { key: "SIGNED", label: "Lezárva" },
+  { key: "SIGNED", label: "Lezárt" },
   { key: "REJECTED", label: "Elutasítva" },
 ];
 
@@ -144,7 +162,7 @@ const STAT_TILES: {
   },
   {
     key: "SIGNED",
-    label: "Lezárva",
+    label: "Lezárt",
     detail: "aláírva",
     tone: "text-pilot-aqua-700",
   },
@@ -187,13 +205,16 @@ type WorksheetRow = WorksheetListResponse["items"][number];
   végi nyíl csak asztali jelzés. A fő sor a munkalap TÁRGYA, alatta a szám (Balázs, 2026-10-26
   12:48 UTC, OS szál, msg 1564259312728150148): mindenhol egyformán.
 */
-export const WORKSHEET_TABLE_MIN_WIDTH = 1080;
+/** A kijelölő pipa oszlopának szélessége (a `WORKSHEET_COLUMNS` mellé kerül, kártya a785e580). */
+export const WORKSHEET_SELECT_COLUMN_WIDTH = 40;
+/** A tábla legkisebb szélessége: a főág oszlopai (1140, a Megnyitva oszloppal, #2745) és a kijelölő oszlop. */
+export const WORKSHEET_TABLE_MIN_WIDTH = 1140 + WORKSHEET_SELECT_COLUMN_WIDTH;
 
 export const WORKSHEET_COLUMNS: PilotTableColumn<WorksheetRow>[] = [
   {
     id: "worksheet",
     header: "Munkalap",
-    width: "280px",
+    width: "260px",
     cell: (worksheet) => (
       <>
         <p className="break-words text-sm font-semibold text-pilot-grey-900">
@@ -220,8 +241,9 @@ export const WORKSHEET_COLUMNS: PilotTableColumn<WorksheetRow>[] = [
   },
   {
     id: "customer",
+    sortable: true,
     header: "Partner / helyszín",
-    width: "240px",
+    width: "220px",
     cell: (worksheet) => (
       <>
         <p className="break-words text-pilot-grey-900">
@@ -238,7 +260,7 @@ export const WORKSHEET_COLUMNS: PilotTableColumn<WorksheetRow>[] = [
   {
     id: "assignees",
     header: "Felelős",
-    width: "150px",
+    width: "140px",
     cell: (worksheet) =>
       worksheet.assigneeNames.length > 0 ? (
         <span className="text-pilot-grey-900">
@@ -251,22 +273,40 @@ export const WORKSHEET_COLUMNS: PilotTableColumn<WorksheetRow>[] = [
   {
     id: "status",
     header: "Állapot",
-    width: "140px",
+    width: "130px",
+    cell: (worksheet) => {
+      // a KÖZÖS állapot az okkal (kártya 7f23785c): a közös szótár számolja a változatból és a tételszámból
+      const state = worksheetCommonState(worksheet);
+      const reason = worksheetReasonText(state);
+      return (
+        <div className="flex flex-col items-start gap-0.5">
+          <PilotBadge variant={commonPilotVariant(state)}>
+            {commonServiceStatusLabel[state.status]}
+          </PilotBadge>
+          {reason ? (
+            <span className="text-xs text-pilot-grey-500">{reason}</span>
+          ) : null}
+        </div>
+      );
+    },
+  },
+  {
+    id: "createdAt",
+    sortable: true,
+    // a megnyitás (létrehozás) napja, budapesti naptári nap (kártya a785e580, Luca 2026-11-19)
+    header: "Megnyitva",
+    width: "110px",
+    nowrap: true,
     cell: (worksheet) => (
-      <PilotBadge
-        variant={worksheetDisplayPilotVariant(
-          worksheet.status,
-          worksheet.lineCount ?? 0,
-        )}
-      >
-        {worksheetDisplayLabel(worksheet.status, worksheet.lineCount ?? 0)}
-      </PilotBadge>
+      <span className="text-pilot-grey-900">
+        {formatDay(worksheet.createdAt)}
+      </span>
     ),
   },
   {
     id: "hours",
     header: "Munkaóra",
-    width: "110px",
+    width: "100px",
     nowrap: true,
     cell: (worksheet) => (
       <span className="text-pilot-grey-900">
@@ -276,18 +316,27 @@ export const WORKSHEET_COLUMNS: PilotTableColumn<WorksheetRow>[] = [
   },
   {
     id: "serviceJob",
-    header: "Hibajegy",
+    // a sorban hibajegy (HJ-) és karbantartási lap (KT-) száma is áll: a fejléc semleges, a cella kimondja a fajtát (picasso 3.9)
+    header: "Jegy / lap",
     width: "120px",
     nowrap: true,
     cell: (worksheet) =>
       worksheet.serviceJob ? (
-        <Link
-          href={`/szerviz/hibajegyek/${worksheet.serviceJob.id}`}
-          onClick={(event) => event.stopPropagation()}
-          className="font-mono text-xs text-pilot-aqua-700 hover:text-pilot-aqua-800"
-        >
-          {worksheet.serviceJob.jobNumber}
-        </Link>
+        <>
+          {/* a fajta a jegyé, nem az előtagé: egy régi karbantartási lap HJ-számot is viselhet */}
+          <span className="block text-xs text-pilot-grey-500">
+            {worksheet.serviceJob.kind === "MAINTENANCE"
+              ? "Karbantartás"
+              : "Hibajegy"}
+          </span>
+          <Link
+            href={serviceJobRef(worksheet.serviceJob).href}
+            onClick={(event) => event.stopPropagation()}
+            className="font-mono text-xs text-pilot-aqua-700 hover:text-pilot-aqua-800"
+          >
+            {worksheet.serviceJob.jobNumber}
+          </Link>
+        </>
       ) : (
         <span className="text-pilot-grey-400">—</span>
       ),
@@ -308,6 +357,40 @@ export const WORKSHEET_COLUMNS: PilotTableColumn<WorksheetRow>[] = [
   },
 ];
 
+/** A kapcsolt munka fajtájának szűrője: a `value` a `jobKind` kérés-paraméter, az üres a Mind. */
+const JOB_KIND_FILTERS: readonly { label: string; value: string }[] = [
+  { label: "Mind", value: "" },
+  { label: "Hibajegyes", value: "REPAIR" },
+  { label: "Karbantartási", value: "MAINTENANCE" },
+];
+
+/** A lista rendezhető oszlopai: a táblázat oszlop-azonosítója -> a szerver rendezési mezeje (`WORKSHEET_LIST_SORT_FIELDS`). Csak kettő van; az indok a típusnál áll. */
+export const WORKSHEET_SORT_COLUMNS = {
+  customer: "customerName",
+  createdAt: "createdAt",
+} as const;
+
+/**
+ * A kérés az oldal URL-jéből. Az oldal az URL paramétereit továbbadja az API-nak, ezért a rendezés CSAK akkor marad benne, ha ismert
+ * mezőre és érvényes irányra szól: egy régi vagy kézzel írt link ne törje el a listát 400-zal.
+ */
+export function worksheetListQuery(params: URLSearchParams): URLSearchParams {
+  const value = new URLSearchParams(params.toString());
+  value.delete("sort");
+  value.delete("direction");
+  const sort = sortFromParams(params, WORKSHEET_SORT_COLUMNS);
+  if (sort) {
+    value.set(
+      "sort",
+      WORKSHEET_SORT_COLUMNS[sort.id as keyof typeof WORKSHEET_SORT_COLUMNS],
+    );
+    value.set("direction", sort.direction);
+  }
+  if (!value.has("page")) value.set("page", "1");
+  if (!value.has("pageSize")) value.set("pageSize", "25");
+  return value;
+}
+
 export function PilotWorksheetListPage() {
   const { session } = useAuth();
   const router = useRouter();
@@ -318,12 +401,30 @@ export function PilotWorksheetListPage() {
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState(params.get("search") ?? "");
   const [partners, setPartners] = useState<WorksheetSelectablePartner[]>([]);
+  // a bepipált lapok azonosítói: a lapozás és a szűrés között is megmaradnak (kártya a785e580, 2. szelet)
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [bulkBusy, setBulkBusy] = useState<
+    "download" | "print" | "copy" | null
+  >(null);
+  const [bulkNote, setBulkNote] = useState<string | null>(null);
+  const [bulkError, setBulkError] = useState<string | null>(null);
+  // a legutóbbi másolás laponkénti eredménye, a forrás lap nevével (kártya a785e580)
+  const [copyRows, setCopyRows] = useState<
+    { label: string; row: WorksheetCopyResult["results"][number] }[] | null
+  >(null);
+  // a betöltött oldalak lapjainak neve: a kijelölés más oldalról is megmarad, az eredmény-lista ebből nevezi meg őket
+  const rowLabels = useRef(new Map<string, string>());
+  // egy válasz nélkül maradt másolás azonosítója: az újrapróbálás ugyanezzel megy, és nem ad második másolatot
+  const copyRequestId = useRef<string | null>(null);
   const canView = Boolean(
     session && hasPermission(session.user, PERMISSIONS.SERVICE_VIEW),
   );
   const canManage = Boolean(
     session && hasPermission(session.user, PERMISSIONS.SERVICE_MANAGE),
   );
+  // a másolás belsős lépés: a szerver partnernek (vevőhöz vagy szállítóhoz kötött fióknak) nem engedi
+  const canCopy =
+    canManage && !session?.user.customerId && !session?.user.supplierId;
   const canHide = Boolean(
     session && hasPermission(session.user, PERMISSIONS.SERVICE_HIDE),
   );
@@ -332,13 +433,10 @@ export function PilotWorksheetListPage() {
   const mineOnly = params.get("assigneeId") === userId && Boolean(userId);
   const activeStatus = params.get("status") ?? "";
   const includeHidden = params.get("includeHidden") === "true";
+  const activeJobKind = params.get("jobKind") ?? "";
 
-  const query = useMemo(() => {
-    const value = new URLSearchParams(params.toString());
-    if (!value.has("page")) value.set("page", "1");
-    if (!value.has("pageSize")) value.set("pageSize", "25");
-    return value;
-  }, [params]);
+  const { sort, onSort } = useUrlSort(WORKSHEET_SORT_COLUMNS);
+  const query = useMemo(() => worksheetListQuery(params), [params]);
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -401,6 +499,162 @@ export function PilotWorksheetListPage() {
     filter("status", key === activeStatus ? "" : key);
   };
 
+  const pageIds = useMemo(
+    () => (data?.items ?? []).map((worksheet) => worksheet.id),
+    [data],
+  );
+  useEffect(() => {
+    for (const worksheet of data?.items ?? [])
+      rowLabels.current.set(worksheet.id, worksheetListLines(worksheet).main);
+  }, [data]);
+  const pageState = pageSelection(selected, pageIds);
+  const limitNote = `Legfeljebb ${BULK_SELECTION_MAX} munkalap jelölhető ki egyszerre.`;
+
+  const toggleOne = (id: string) => {
+    setBulkError(null);
+    const result = toggleSelected(selected, id);
+    setBulkNote(result.full ? limitNote : null);
+    setSelected(result.selected);
+  };
+
+  const togglePageAll = () => {
+    setBulkError(null);
+    const result = togglePage(selected, pageIds);
+    setBulkNote(result.full ? limitNote : null);
+    setSelected(result.selected);
+  };
+
+  const columns = useMemo<PilotTableColumn<WorksheetRow>[]>(
+    () => [
+      {
+        id: "select",
+        header: (
+          <span onClick={(event) => event.stopPropagation()}>
+            <input
+              type="checkbox"
+              aria-label="Az oldal összes munkalapjának kijelölése"
+              className="h-4 w-4 cursor-pointer"
+              checked={pageState === "all"}
+              ref={(input) => {
+                if (input) input.indeterminate = pageState === "some";
+              }}
+              onChange={togglePageAll}
+            />
+          </span>
+        ),
+        width: `${WORKSHEET_SELECT_COLUMN_WIDTH}px`,
+        phone: "hide",
+        cell: (worksheet) => (
+          <span
+            onClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => event.stopPropagation()}
+          >
+            <input
+              type="checkbox"
+              aria-label={`Kijelölés: ${worksheetListLines(worksheet).main}`}
+              className="h-4 w-4 cursor-pointer"
+              checked={selected.has(worksheet.id)}
+              onChange={() => toggleOne(worksheet.id)}
+            />
+          </span>
+        ),
+      },
+      ...WORKSHEET_COLUMNS,
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [pageState, selected, pageIds],
+  );
+
+  /** A kijelölt lapok kiadott PDF-jei: letöltés zipben, vagy egy összefűzött PDF új lapon (nyomtatáshoz). */
+  const runBulk = async (action: "download" | "print") => {
+    if (selected.size === 0 || bulkBusy) return;
+    setBulkBusy(action);
+    setBulkNote(null);
+    setBulkError(null);
+    setCopyRows(null);
+    // a nyomtatáshoz az új lapot a kattintás pillanatában nyitjuk (a várakozás utáni megnyitást a böngésző tiltja)
+    const printWindow = action === "print" ? window.open("", "_blank") : null;
+    try {
+      const result = await worksheetsApi.bulkSheets(
+        token,
+        [...selected],
+        action === "download" ? "zip" : "merged",
+      );
+      const url = URL.createObjectURL(result.blob);
+      if (action === "print" && printWindow) {
+        printWindow.location.href = url;
+      } else {
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = result.fileName;
+        document.body.appendChild(link);
+        link.click();
+        // removeChild: the confirm guard reads the element's own remove call as the api clients' delete method
+        document.body.removeChild(link);
+      }
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      setBulkNote(
+        bulkSummary({
+          action,
+          included: result.included,
+          skipped: result.skipped,
+          skippedNumbers: result.skippedNumbers,
+        }) +
+          (action === "print" && !printWindow
+            ? " Az új lap nem nyílt meg (a böngésző letiltotta), ezért a PDF letöltődött."
+            : ""),
+      );
+    } catch (cause) {
+      printWindow?.close();
+      setBulkError(
+        cause instanceof Error
+          ? cause.message
+          : "A kijelölt munkalapok PDF-je nem készült el.",
+      );
+    } finally {
+      setBulkBusy(null);
+    }
+  };
+
+  /**
+   * A kijelölt lapok másolata: laponként egy új piszkozat ugyanazon a szülőn. A válasz után a kijelölés törlődik (egy
+   * második kattintás ne másoljon újra), a lista frissül, és a sáv alatt laponként látszik az új lap vagy az, hogy miért
+   * nem készült el.
+   */
+  const runCopy = async () => {
+    if (selected.size === 0 || bulkBusy) return;
+    setBulkBusy("copy");
+    setBulkNote(null);
+    setBulkError(null);
+    setCopyRows(null);
+    copyRequestId.current ??= newCopyRequestId();
+    try {
+      const response = await worksheetsApi.copy(
+        token,
+        [...selected],
+        copyRequestId.current,
+      );
+      copyRequestId.current = null;
+      setCopyRows(
+        response.results.map((row) => ({
+          row,
+          label: rowLabels.current.get(row.sourceId) ?? "Munkalap",
+        })),
+      );
+      setBulkNote(copySummary(response.results));
+      setSelected(new Set());
+      void load();
+    } catch (cause) {
+      setBulkError(
+        cause instanceof Error
+          ? cause.message
+          : "A kijelölt munkalapok másolása nem sikerült.",
+      );
+    } finally {
+      setBulkBusy(null);
+    }
+  };
+
   const goToPage = (page: number) => {
     const next = new URLSearchParams(params.toString());
     next.set("page", String(page));
@@ -426,7 +680,18 @@ export function PilotWorksheetListPage() {
     return counts[key];
   };
 
-  const hasFilters = Boolean(search || params.get("customerId"));
+  const createdFrom = params.get("createdFrom") ?? "";
+  const createdTo = params.get("createdTo") ?? "";
+  const hasFilters = Boolean(
+    search ||
+    params.get("customerId") ||
+    activeJobKind ||
+    createdFrom ||
+    createdTo,
+  );
+  // a fordított tartomány a szerveren 400: itt előbb kimondjuk, mi a baj (a lista addig a hibaüzenetet mutatja)
+  const reversedRange =
+    Boolean(createdFrom && createdTo) && createdFrom > createdTo;
 
   return (
     <PilotThemeRoot
@@ -434,14 +699,15 @@ export function PilotWorksheetListPage() {
       className={`flex min-h-screen flex-col gap-6 bg-pilot-grey-50 ${PAGE_GUTTER_X} py-8`}
     >
       <PageHeader
-        eyebrow="Szerviz / Munkatér"
+        // the line above the title is the page's menu entry (Picasso R7)
+        eyebrow={menuEyebrow("/szerviz/munkalapok") ?? undefined}
         title="Munkalapok"
         description="A helyszíni munka teljes életútja: kiosztás, tételek, napló, átadás és aláírás."
         actions={
           canManage ? (
             <Link href="/szerviz/munkalapok/uj">
               <PilotButton variant="primary" size="regular">
-                <Icon name="plus" size={13} />
+                <Icon name="plus" size={14} />
                 Új munkalap
               </PilotButton>
             </Link>
@@ -466,9 +732,13 @@ export function PilotWorksheetListPage() {
         />
       ) : null}
 
+      {/*
+        ON THE PHONE THE THREE TILES SHARE ONE ROW (Picasso R4, acrobot 62633): stacked, they took a screen before the first worksheet.
+        As the ticket list (#2885): smaller padding and text, the detail line from `sm` up.
+      */}
       <div
         aria-label="Munkalapok állapot szerint"
-        className="grid grid-cols-1 gap-4 sm:grid-cols-3 lg:max-w-[780px]"
+        className="grid grid-cols-3 gap-2 sm:gap-4 lg:max-w-[780px]"
       >
         {STAT_TILES.map((tile) => (
           <button
@@ -476,49 +746,42 @@ export function PilotWorksheetListPage() {
             type="button"
             aria-pressed={activeStatus === tile.key}
             onClick={() => selectStatus(tile.key)}
-            className={`cursor-pointer rounded-xl bg-white px-4 py-4 text-left ring-1 transition-colors ${
+            className={`cursor-pointer rounded-xl bg-white px-3 py-3 text-left ring-1 transition-colors sm:px-4 sm:py-4 ${
               activeStatus === tile.key
                 ? "ring-2 ring-pilot-aqua-500"
                 : "ring-pilot-grey-200 hover:ring-pilot-grey-300"
             }`}
           >
-            <span className="block text-sm text-pilot-grey-600">
+            <span className="block text-xs text-pilot-grey-600 sm:text-sm">
               {tile.label}
             </span>
-            <span className="mt-2 flex items-baseline gap-4">
+            <span className="mt-1 flex items-baseline gap-4 sm:mt-2">
               <span className={`text-2xl font-semibold ${tile.tone}`}>
                 {counts ? counts[tile.key] : "–"}
               </span>
-              <span className="text-xs text-pilot-grey-500">{tile.detail}</span>
+              <span className="hidden text-xs text-pilot-grey-500 sm:inline">
+                {tile.detail}
+              </span>
             </span>
           </button>
         ))}
       </div>
 
-      <div className="flex flex-wrap gap-1" role="tablist">
-        {FIGMA_TAB_ORDER.map((tab) => {
-          const active = activeStatus === tab.key;
-          return (
-            <button
-              key={tab.key || "all"}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => selectStatus(tab.key)}
-              className={`flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-4 py-2 text-sm transition-colors ${
-                active
-                  ? "bg-pilot-aqua-50 font-semibold text-pilot-aqua-700"
-                  : "text-pilot-grey-600 hover:text-pilot-grey-900"
-              }`}
-            >
-              {tab.label}
-              <span className="text-xs font-normal text-pilot-grey-400">
-                {tabCount(tab.key) ?? "–"}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+      {/* the lists' one tab shape (Picasso R9) and the shared tab keyboard (arrows, Home, End; barracuda on #2991); "Összes" is the empty status */}
+      <ServiceListTabs
+        variant="pill"
+        label="Munkalapok szűrése"
+        className="flex flex-wrap gap-1"
+        idPrefix="munkalap-ful"
+        panelId="munkalap-lista"
+        active={activeStatus || "all"}
+        onSelect={(key) => selectStatus(key === "all" ? "" : key)}
+        tabs={FIGMA_TAB_ORDER.map((tab) => ({
+          key: tab.key || "all",
+          label: tab.label,
+          count: tabCount(tab.key) ?? "–",
+        }))}
+      />
 
       <div className="flex flex-wrap items-center gap-3">
         <input
@@ -547,6 +810,63 @@ export function PilotWorksheetListPage() {
             </PilotSelect>
           </label>
         ) : null}
+        {/*
+          A MEGNYITÁS NAPJÁNAK TÓL-IG SZŰRŐJE (kártya a785e580): mindkét határnap benne van, bármelyik elhagyható. A sor TÖRHET:
+          a felirat és a két 160 pixeles mező együtt kb. 430 pixel, 390 pixeles telefonon a második mező 47 pixellel kilógott,
+          és az egész lap oldalra gördült (OS hibakör, 2026-11-19).
+        */}
+        <div
+          className="flex flex-wrap items-center gap-2 text-sm text-pilot-grey-700"
+          role="group"
+          aria-label="Megnyitás napja"
+        >
+          <span>Megnyitva</span>
+          <PilotDateField
+            aria-label="Megnyitva ettől a naptól"
+            value={createdFrom}
+            max={createdTo || undefined}
+            onChange={(day) => {
+              // gépelés közben a félig beírt nap üres értéket ad: az nem szűrőváltozás
+              if (day !== createdFrom) filter("createdFrom", day);
+            }}
+            className="w-40"
+          />
+          <span aria-hidden="true">–</span>
+          <PilotDateField
+            aria-label="Megnyitva eddig a napig"
+            value={createdTo}
+            min={createdFrom || undefined}
+            onChange={(day) => {
+              if (day !== createdTo) filter("createdTo", day);
+            }}
+            className="w-40"
+          />
+          {reversedRange ? (
+            <span role="alert" className="text-xs font-medium text-red-600">
+              A kezdő dátum a záró dátum után van.
+            </span>
+          ) : null}
+        </div>
+        {/*
+          A KAPCSOLT MUNKA FAJTÁJA (kártya 8219e7d6): a szűrést a szerver végzi (`jobKind`), a lista lapozott. A hibajegy nélküli (önálló) lap csak a Mind alatt áll.
+        */}
+        <div
+          className="flex gap-1"
+          role="group"
+          aria-label="Kapcsolt munka fajtája"
+        >
+          {JOB_KIND_FILTERS.map((option) => (
+            <PilotButton
+              key={option.label}
+              variant={activeJobKind === option.value ? "primary" : "secondary"}
+              size="regular"
+              aria-pressed={activeJobKind === option.value}
+              onClick={() => filter("jobKind", option.value)}
+            >
+              {option.label}
+            </PilotButton>
+          ))}
+        </div>
         <PilotButton
           variant={mineOnly ? "primary" : "secondary"}
           size="regular"
@@ -569,7 +889,14 @@ export function PilotWorksheetListPage() {
             type="button"
             onClick={() => {
               setSearch("");
-              filter("customerId", "");
+              // EGY lépésben: két `filter` hívás ugyanarra a kiindulásra építene, és az utolsó felülírná az elsőt
+              const next = new URLSearchParams(params.toString());
+              next.delete("customerId");
+              next.delete("jobKind");
+              next.delete("createdFrom");
+              next.delete("createdTo");
+              next.set("page", "1");
+              router.replace(`${pathname}?${next}`);
             }}
             className="cursor-pointer text-xs text-pilot-grey-500 transition hover:text-pilot-grey-800"
           >
@@ -578,61 +905,159 @@ export function PilotWorksheetListPage() {
         ) : null}
       </div>
 
-      {loading && !data ? (
-        <div className="space-y-3">
-          <Skeleton className="h-16" />
-          <Skeleton className="h-64" />
+      {selected.size > 0 ? (
+        <div
+          role="region"
+          aria-label="Kijelölt munkalapok"
+          className="flex flex-wrap items-center gap-3 rounded-xl bg-white px-4 py-3 ring-1 ring-pilot-aqua-500"
+        >
+          <span className="text-sm font-medium text-pilot-grey-900">
+            {selected.size} munkalap kijelölve
+          </span>
+          <PilotButton
+            variant="secondary"
+            size="regular"
+            disabled={bulkBusy !== null}
+            onClick={() => void runBulk("download")}
+          >
+            {bulkBusy === "download" ? "Készül…" : "Letöltés (zip)"}
+          </PilotButton>
+          <PilotButton
+            variant="secondary"
+            size="regular"
+            disabled={bulkBusy !== null}
+            onClick={() => void runBulk("print")}
+          >
+            {bulkBusy === "print" ? "Készül…" : "Nyomtatás"}
+          </PilotButton>
+          {canCopy ? (
+            <PilotButton
+              variant="secondary"
+              size="regular"
+              disabled={bulkBusy !== null}
+              onClick={() => void runCopy()}
+            >
+              {bulkBusy === "copy" ? "Másolás…" : "Másolás"}
+            </PilotButton>
+          ) : null}
+          <button
+            type="button"
+            className="cursor-pointer text-xs text-pilot-grey-500 transition hover:text-pilot-grey-800"
+            onClick={() => {
+              setSelected(new Set());
+              setBulkNote(null);
+              setBulkError(null);
+              copyRequestId.current = null;
+              setCopyRows(null);
+            }}
+          >
+            Kijelölés törlése
+          </button>
         </div>
-      ) : data?.items.length ? (
-        <PilotCard className="overflow-hidden">
-          <PilotDataTable
-            columns={WORKSHEET_COLUMNS}
-            rows={data.items}
-            rowKey={(worksheet) => worksheet.id}
-            rowTestId="worksheet-row"
-            minWidth={WORKSHEET_TABLE_MIN_WIDTH}
-            onRowActivate={(worksheet) =>
-              router.push(`/szerviz/munkalapok/${worksheet.id}`)
-            }
-            rowLabel={(worksheet) =>
-              `${worksheetListLines(worksheet).main} megnyitása`
-            }
-            rowClassName={(worksheet) => (worksheet.hidden ? "opacity-50" : "")}
-          />
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-pilot-grey-100 px-4 py-3 text-xs text-pilot-grey-500">
-            <span>
-              {data.items.length} / {data.pagination.totalItems} munkalap
-            </span>
-            <Pagination
-              position="bottom"
-              page={data.pagination.page}
-              totalPages={data.pagination.totalPages}
-              onPageChange={goToPage}
-            />
-          </div>
-        </PilotCard>
-      ) : data ? (
-        <EmptyState
-          title={hasFilters ? "Nincs találat" : "Nincs munkalap"}
-          description={
-            hasFilters
-              ? "Módosítsd a keresést, vagy töröld a szűrőket."
-              : mineOnly
-                ? "Rád jelenleg nincs munkalap kiosztva."
-                : "Vegyél fel új munkalapot."
-          }
-          action={
-            !hasFilters && canManage ? (
-              <Link href="/szerviz/munkalapok/uj">
-                <PilotButton variant="primary">
-                  <Icon name="plus" size={13} />
-                  Új munkalap
-                </PilotButton>
-              </Link>
-            ) : undefined
-          }
-        />
       ) : null}
+      {bulkNote ? (
+        <p role="status" className="text-sm text-pilot-grey-700">
+          {bulkNote}
+        </p>
+      ) : null}
+      {bulkError ? (
+        <p role="alert" className="text-sm font-medium text-red-600">
+          {bulkError}
+        </p>
+      ) : null}
+      {copyRows ? (
+        <ul
+          aria-label="A másolás eredménye"
+          className="space-y-1 text-sm text-pilot-grey-700"
+        >
+          {copyRows.map(({ label, row }) => (
+            <li key={row.sourceId}>
+              <span className="font-medium text-pilot-grey-900">{label}</span>
+              {": "}
+              {row.ok ? (
+                <Link
+                  href={`/szerviz/munkalapok/${row.id}`}
+                  className="text-pilot-aqua-700 hover:text-pilot-aqua-800"
+                >
+                  {row.number
+                    ? `új lap: ${row.number}`
+                    : "új piszkozat (még nincs száma)"}
+                </Link>
+              ) : (
+                <span className="text-red-600">{row.message}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      {/* the panel the tabs show (aria-controls): the list's loading, empty and table states, one at a time */}
+      <div
+        id="munkalap-lista"
+        role="tabpanel"
+        aria-labelledby={`munkalap-ful-${activeStatus || "all"}`}
+        className="empty:hidden"
+      >
+        {loading && !data ? (
+          <div className="space-y-3">
+            <Skeleton className="h-16" />
+            <Skeleton className="h-64" />
+          </div>
+        ) : data?.items.length ? (
+          <PilotCard className="overflow-hidden">
+            <PilotDataTable
+              columns={columns}
+              sort={sort}
+              onSort={onSort}
+              rows={data.items}
+              rowKey={(worksheet) => worksheet.id}
+              rowTestId="worksheet-row"
+              minWidth={WORKSHEET_TABLE_MIN_WIDTH}
+              onRowActivate={(worksheet) =>
+                router.push(`/szerviz/munkalapok/${worksheet.id}`)
+              }
+              rowLabel={(worksheet) =>
+                `${worksheetListLines(worksheet).main} megnyitása`
+              }
+              rowClassName={(worksheet) =>
+                worksheet.hidden ? "opacity-50" : ""
+              }
+            />
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-pilot-grey-100 px-4 py-3 text-xs text-pilot-grey-500">
+              <span>
+                {data.items.length} / {data.pagination.totalItems} munkalap
+              </span>
+              <Pagination
+                position="bottom"
+                page={data.pagination.page}
+                totalPages={data.pagination.totalPages}
+                onPageChange={goToPage}
+              />
+            </div>
+          </PilotCard>
+        ) : data ? (
+          <EmptyState
+            title={hasFilters ? "Nincs találat" : "Nincs munkalap"}
+            description={
+              hasFilters
+                ? "Módosítsd a keresést, vagy töröld a szűrőket."
+                : mineOnly
+                  ? "Rád jelenleg nincs munkalap kiosztva."
+                  : "Vegyél fel új munkalapot."
+            }
+            action={
+              !hasFilters && canManage ? (
+                <Link href="/szerviz/munkalapok/uj">
+                  <PilotButton variant="primary" size="regular">
+                    <Icon name="plus" size={14} />
+                    Új munkalap
+                  </PilotButton>
+                </Link>
+              ) : undefined
+            }
+          />
+        ) : null}
+      </div>
     </PilotThemeRoot>
   );
 }

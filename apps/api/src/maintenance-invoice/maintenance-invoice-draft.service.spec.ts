@@ -12,7 +12,10 @@ import {
 import { budapestDayKey } from "../dashboard/budapest-day.js";
 import { MaintenanceInvoiceDraftService } from "./maintenance-invoice-draft.service.js";
 import type { CompletionCertificatesRepository } from "../completion-certificates/completion-certificates.repository.js";
-import type { MaintenanceInvoiceRepository } from "./maintenance-invoice.repository.js";
+import {
+  InvoiceSupersededMeanwhile,
+  type MaintenanceInvoiceRepository,
+} from "./maintenance-invoice.repository.js";
 import type { SzamlazzCredentialProvider } from "../integrations/szamlazz/szamlazz-credential.provider.js";
 import type { DocumentStore } from "../service-assets/document-store/document-store.js";
 import type { SzamlazzAgentClient } from "../integrations/szamlazz/szamlazz-agent.client.js";
@@ -67,6 +70,11 @@ const SUCCESS_RESPONSE = {
 function service(options: {
   certificate?: typeof baseCertificate | null;
   existingInvoice?: unknown;
+  /** the cancellation signal of an issued invoice (card 2cd1ed80); the calls are recorded */
+  cancelled?: boolean;
+  /** `createDraft` fails with this (a supersede lost to another request), and `existingInvoice` then answers `liveAfterRace` */
+  createError?: Error;
+  liveAfterRace?: unknown;
   clientResponse?: unknown;
   clientError?: Error;
   credentialsError?: Error;
@@ -79,6 +87,7 @@ function service(options: {
   }[];
 }) {
   const created: unknown[] = [];
+  const cancelChecks: unknown[] = [];
   const stored: { key: unknown; bytes: Uint8Array }[] = [];
 
   const certificates = {
@@ -92,9 +101,17 @@ function service(options: {
       partnerQueries += 1;
       return options.partnerTerms ?? [];
     },
-    existingInvoice: async () => options.existingInvoice ?? null,
+    existingInvoice: async () =>
+      created.length > 0 && options.createError
+        ? (options.liveAfterRace ?? null)
+        : (options.existingInvoice ?? null),
+    isCancelled: async (invoice: unknown) => {
+      cancelChecks.push(invoice);
+      return options.cancelled ?? false;
+    },
     createDraft: async (input: unknown) => {
       created.push(input);
+      if (options.createError) throw options.createError;
       return {
         id: "invoice-1",
         status: "DRAFT",
@@ -151,6 +168,7 @@ function service(options: {
         return audit ? [audit] : [];
       }),
     created,
+    cancelChecks,
     stored,
     clientCalls: () => clientCalls,
     partnerQueries: () => partnerQueries,
@@ -380,6 +398,69 @@ describe("MaintenanceInvoiceDraftService.draftFor", () => {
     assert.equal(input.completionCertificateId, "cert-1");
     assert.equal(input.customerId, "customer-1");
     assert.equal(input.totals.netAmount.toNumber(), 100000);
+  });
+});
+
+/*
+  SZTORNÓ UTÁN ÚJ SZÁMLA UGYANARRA AZ IGAZOLÁSRA (acrobot 62227). MI PIROSÍT: ha a sztornózott élő számla mellett nem készül új
+  piszkozat, vagy készül, de nem váltja fel a régit (`supersedes`); ha sztornó nélkül is új készül (az idempotencia elveszne);
+  ha egy piszkozatra is sztornót kérdez; ha egy elvesztett verseny után nem az élő számla jön vissza.
+*/
+describe("MaintenanceInvoiceDraftService.draftFor, sztornó után új számla", () => {
+  const issued = {
+    id: "invoice-old",
+    status: "ISSUED",
+    invoiceNumber: "SZ2026-00042",
+    currency: "HUF",
+    netAmount: new Prisma.Decimal(100000),
+    vatAmount: new Prisma.Decimal(27000),
+    grossAmount: new Prisma.Decimal(127000),
+    createdAt: new Date("2026-09-24T18:00:00.000Z"),
+  };
+
+  it("a sztornózott élő számla helyett új piszkozat készül, ami felváltja a régit", async () => {
+    const run = service({ existingInvoice: issued, cancelled: true });
+    const result = await run.service.draftFor("cert-1");
+    assert.equal(result.id, "invoice-1");
+    assert.deepEqual(run.cancelChecks, [
+      { id: "invoice-old", invoiceNumber: "SZ2026-00042" },
+    ]);
+    assert.equal(run.created.length, 1);
+    assert.equal(
+      (run.created[0] as { supersedes?: string }).supersedes,
+      "invoice-old",
+    );
+    assert.equal(run.clientCalls(), 1);
+  });
+
+  it("sztornó nélkül a meglévő kiállított számla jön vissza, új piszkozat és Számlázz.hu-hívás nélkül", async () => {
+    const run = service({ existingInvoice: issued, cancelled: false });
+    const result = await run.service.draftFor("cert-1");
+    assert.equal(result.id, "invoice-old");
+    assert.equal(run.created.length, 0);
+    assert.equal(run.clientCalls(), 0);
+  });
+
+  it("piszkozatra nem kérdez sztornót (piszkozat nem sztornózható)", async () => {
+    const run = service({
+      existingInvoice: { ...issued, status: "DRAFT", invoiceNumber: null },
+      cancelled: true,
+    });
+    const result = await run.service.draftFor("cert-1");
+    assert.equal(result.id, "invoice-old");
+    assert.deepEqual(run.cancelChecks, []);
+    assert.equal(run.created.length, 0);
+  });
+
+  it("ha egy másik kérés váltotta fel előbb, az ő élő számlája jön vissza", async () => {
+    const run = service({
+      existingInvoice: issued,
+      cancelled: true,
+      createError: new InvoiceSupersededMeanwhile(),
+      liveAfterRace: { ...issued, id: "invoice-other", status: "DRAFT" },
+    });
+    const result = await run.service.draftFor("cert-1");
+    assert.equal(result.id, "invoice-other");
   });
 });
 
@@ -665,6 +746,61 @@ describe("MaintenanceInvoiceDraftService.byCertificate", () => {
   });
 });
 
+/*
+  A SZTORNÓZOTT SZÁMLA JELE (kártya 2cd1ed80, acrobot 62110): a panel és a lépéssor ebből mondja ki, hogy a kiállított számla sztornózva van. MI PIROSÍT: ha a jel
+  nem a repository két jelét (`isCancelled`) hozza; ha piszkozaton vagy kiállítás alatti soron is lekérdezi vagy állítja; ha nem sztornózott kiállított számlán megjelenik.
+*/
+describe("MaintenanceInvoiceDraftService.byCertificate: cancelled", () => {
+  const issued = {
+    id: "invoice-1",
+    status: "ISSUED",
+    currency: "HUF",
+    netAmount: new Prisma.Decimal(100000),
+    vatAmount: new Prisma.Decimal(27000),
+    grossAmount: new Prisma.Decimal(127000),
+    createdAt: new Date("2026-09-24T18:00:00.000Z"),
+    invoiceNumber: "TIG-2026-5",
+    issueDate: new Date("2026-09-25T08:00:00.000Z"),
+  };
+
+  it("an issued invoice that was cancelled says so, and the check gets its id and number", async () => {
+    const { service: subject, cancelChecks } = service({
+      existingInvoice: issued,
+      cancelled: true,
+    });
+    const summary = await subject.byCertificate("cert-1");
+    assert.equal(summary?.status, "ISSUED");
+    assert.equal(summary?.invoiceNumber, "TIG-2026-5");
+    assert.equal(summary?.cancelled, true);
+    assert.deepEqual(cancelChecks, [
+      { id: "invoice-1", invoiceNumber: "TIG-2026-5" },
+    ]);
+  });
+
+  it("an issued invoice that was not cancelled carries no cancelled key", async () => {
+    const { service: subject } = service({
+      existingInvoice: issued,
+      cancelled: false,
+    });
+    const summary = await subject.byCertificate("cert-1");
+    assert.equal(summary?.status, "ISSUED");
+    assert.equal("cancelled" in (summary ?? {}), false);
+  });
+
+  it("a draft and an invoice mid-issue are never asked and never cancelled, even if the signal were true", async () => {
+    for (const status of ["DRAFT", "ISSUING"]) {
+      const { service: subject, cancelChecks } = service({
+        existingInvoice: { ...issued, status, invoiceNumber: null },
+        cancelled: true,
+      });
+      const summary = await subject.byCertificate("cert-1");
+      assert.equal(summary?.status, status);
+      assert.equal("cancelled" in (summary ?? {}), false, status);
+      assert.equal(cancelChecks.length, 0, status);
+    }
+  });
+});
+
 describe("MaintenanceInvoiceDraftService.pdfFor", () => {
   it("throws NotFoundException when the invoice doesn't exist", async () => {
     const { service: subject } = service({ pdfLookup: null });
@@ -693,5 +829,81 @@ describe("MaintenanceInvoiceDraftService.pdfFor", () => {
     const { service: subject } = service({});
     const bytes = await subject.pdfFor("invoice-1");
     assert.equal(bytes.toString("utf8"), "stored-pdf-bytes");
+  });
+});
+
+/*
+  A TÁROLT SZÁMLA-SOR A KIMENT TÉTEL (barracuda L6, acrobot 61289, kártya 4a59885d). MI PIROSÍT: ha a tárolt sor egysége "db"
+  marad (mint eddig, rögzítve), holott az XML "alkalom"-ot vagy az igazolás egységét küldte; ha a mennyiség vagy az egységár
+  nem a kiment tételé; ha a kiállítás ezért nem tudja összevetni, mit mutatott az előnézet (L7).
+*/
+describe("MaintenanceInvoiceDraftService.draftFor: a tárolt sorok a kiment tételek", () => {
+  const withItems = (items: unknown) =>
+    ({
+      ...baseCertificate,
+      items,
+    }) as unknown as typeof baseCertificate;
+
+  it("az egység nélküli, több alkalmas sor a tárolóban is 2 alkalom x 450 000, nem 1 db", async () => {
+    const { service: subject, created } = service({
+      certificate: withItems([
+        {
+          description: "Cápasuli középső medence",
+          quantity: new Prisma.Decimal(2),
+          unitNet: new Prisma.Decimal(450000),
+          vatRatePercent: new Prisma.Decimal(27),
+        },
+      ]),
+    });
+    await subject.draftFor("cert-1");
+    const [line] = (
+      created[0] as {
+        lines: {
+          quantity: Prisma.Decimal;
+          unit: string;
+          unitNet: Prisma.Decimal;
+        }[];
+      }
+    ).lines;
+    assert.deepEqual(
+      [line!.quantity.toString(), line!.unit, line!.unitNet.toString()],
+      ["2", "alkalom", "450000"],
+    );
+  });
+
+  it("a megrendeléses sor a saját egységével és a tört egységárral tárolódik, ahogy az XML-be ment", async () => {
+    const {
+      service: subject,
+      created,
+      sentXml,
+    } = service({
+      certificate: withItems([
+        {
+          description: "Üvegtisztítás",
+          quantity: new Prisma.Decimal(3),
+          unitNet: new Prisma.Decimal("3333.3333"),
+          vatRatePercent: new Prisma.Decimal(27),
+          quantityUnit: "m2",
+        },
+      ]),
+    });
+    await subject.draftFor("cert-1");
+    const [line] = (
+      created[0] as {
+        lines: {
+          quantity: Prisma.Decimal;
+          unit: string;
+          unitNet: Prisma.Decimal;
+        }[];
+      }
+    ).lines;
+    assert.deepEqual(
+      [line!.quantity.toString(), line!.unit, line!.unitNet.toString()],
+      ["3", "m2", "3333.3333"],
+    );
+    // és ugyanez ment a Számlázz.hu-nak
+    assert.match(sentXml[0]!, /<mennyiseg>3<\/mennyiseg>/);
+    assert.match(sentXml[0]!, /<mennyisegiEgyseg>m2<\/mennyisegiEgyseg>/);
+    assert.match(sentXml[0]!, /<nettoEgysegar>3333\.3333<\/nettoEgysegar>/);
   });
 });

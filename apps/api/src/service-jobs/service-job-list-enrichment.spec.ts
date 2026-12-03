@@ -15,7 +15,10 @@ import { ServiceJobsService } from "./service-jobs.service.js";
  */
 describe("a hibajegy-lista delegáltak és helyszín-kód mezői", () => {
   it("a departmentCode változatlanul átmegy, az assignees a becenevet használja", async () => {
-    const repository: Pick<ServiceJobsRepository, "list" | "countsByStatus"> = {
+    const repository: Pick<
+      ServiceJobsRepository,
+      "list" | "countsByStatus" | "commonCounts" | "commonWorksheetFacts"
+    > = {
       list: async () => ({
         rows: [
           {
@@ -51,6 +54,14 @@ describe("a hibajegy-lista delegáltak és helyszín-kód mezői", () => {
         ],
         truncated: false,
       }),
+      commonCounts: async () => ({
+        NEW: 0,
+        IN_PROGRESS: 0,
+        WAITING: 0,
+        DONE: 0,
+        CLOSED: 0,
+      }),
+      commonWorksheetFacts: async () => new Map(),
       countsByStatus: async () => ({
         NEW: 1,
         TRIAGED: 0,
@@ -87,7 +98,10 @@ describe("a hibajegy-lista delegáltak és helyszín-kód mezői", () => {
     jönnek, függetlenül attól, mit ad a repository.
   */
   it("helyszín és delegált nélkül departmentCode null, assignees üres tömb", async () => {
-    const repository: Pick<ServiceJobsRepository, "list" | "countsByStatus"> = {
+    const repository: Pick<
+      ServiceJobsRepository,
+      "list" | "countsByStatus" | "commonCounts" | "commonWorksheetFacts"
+    > = {
       list: async () => ({
         rows: [
           {
@@ -107,6 +121,14 @@ describe("a hibajegy-lista delegáltak és helyszín-kód mezői", () => {
         ],
         truncated: false,
       }),
+      commonCounts: async () => ({
+        NEW: 0,
+        IN_PROGRESS: 0,
+        WAITING: 0,
+        DONE: 0,
+        CLOSED: 0,
+      }),
+      commonWorksheetFacts: async () => new Map(),
       countsByStatus: async () => ({
         NEW: 1,
         TRIAGED: 0,
@@ -170,6 +192,14 @@ describe("a hibajegy-lista partner alakja", () => {
   const service = () =>
     new ServiceJobsService({
       list: async () => ({ rows: [sor], truncated: false }),
+      commonCounts: async () => ({
+        NEW: 0,
+        IN_PROGRESS: 0,
+        WAITING: 0,
+        DONE: 0,
+        CLOSED: 0,
+      }),
+      commonWorksheetFacts: async () => new Map(),
       countsByStatus: async () => counts,
       // a partner lathatosaga a kiosztott egysegeken all; itt nincs egyseg
       assignedUnitIds: async () => [],
@@ -207,5 +237,103 @@ describe("a hibajegy-lista partner alakja", () => {
       [["Gabi", "user-1", "2026-10-04T10:00:00.000Z"]],
     );
     assert.equal("assigneeNames" in item, false);
+  });
+});
+
+/*
+  A KARBANTARTÁS ÁLLAPOTA A LISTÁBAN (Balázs, 2026-11-18; acrobot 55782). A lista sora a karbantartási lapot nyitja (Luca, 14:43:46, acrobot 55968), ezért az egyetlen
+  munkalap azonosítója (`soleWorksheetId`, 55781) megszűnt: a mező és a mögötte álló lekérdezés nincs többé. MI PIROSÍT: ha a mező visszakerül a belső vagy a partner
+  válaszba; ha a karbantartás állapota nem megy át a listába.
+*/
+describe("a karbantartás-lista sora", () => {
+  const sor = (id: string, count: number) => ({
+    id,
+    jobNumber: `HJ-2026-${id}`,
+    title: "Karbantartás",
+    kind: "MAINTENANCE" as const,
+    status: "NEW" as const,
+    customerName: "Cápárium",
+    departmentPath: null,
+    departmentCode: null,
+    assignees: [],
+    createdAt: new Date("2026-11-18T09:00:00.000Z"),
+    worksheetCount: count,
+    hiddenAt: null,
+  });
+  const counts = {
+    NEW: 3,
+    TRIAGED: 0,
+    SCHEDULED: 0,
+    IN_PROGRESS: 0,
+    WAITING_FOR_PARTS: 0,
+    WAITING_FOR_CUSTOMER: 0,
+    COMPLETED: 0,
+    CANCELLED: 0,
+  };
+  const service = () =>
+    new ServiceJobsService({
+      list: async () => ({
+        rows: [sor("1", 1), sor("2", 2), sor("3", 0)],
+        truncated: false,
+      }),
+      commonCounts: async () => ({
+        NEW: 0,
+        IN_PROGRESS: 0,
+        WAITING: 0,
+        DONE: 0,
+        CLOSED: 0,
+      }),
+      commonWorksheetFacts: async () => new Map(),
+      countsByStatus: async () => counts,
+      assignedUnitIds: async () => [],
+    } as unknown as ServiceJobsRepository);
+
+  it("a belső lista sem hordozza az egyetlen munkalap azonosítóját", async () => {
+    const response = await service().list({}, {
+      id: "office-user",
+      role: "ADMIN",
+    } as AuthenticatedUser);
+    for (const item of response.items)
+      assert.equal("soleWorksheetId" in item, false);
+  });
+
+  it("a karbantartás állapota (minden munkalap aláírva) átmegy a listába, hibajegynél hiányzik", async () => {
+    const response = await new ServiceJobsService({
+      list: async () => ({
+        rows: [
+          { ...sor("1", 1), maintenanceDone: true },
+          { ...sor("2", 2), maintenanceDone: false },
+          { ...sor("3", 0), kind: "REPAIR" as const },
+        ],
+        truncated: false,
+      }),
+      commonCounts: async () => ({
+        NEW: 0,
+        IN_PROGRESS: 0,
+        WAITING: 0,
+        DONE: 0,
+        CLOSED: 0,
+      }),
+      commonWorksheetFacts: async () => new Map(),
+      countsByStatus: async () => counts,
+      assignedUnitIds: async () => [],
+    } as unknown as ServiceJobsRepository).list({}, {
+      id: "office-user",
+      role: "ADMIN",
+    } as AuthenticatedUser);
+    assert.deepEqual(
+      response.items.map((item) => item.maintenanceDone),
+      [true, false, undefined],
+    );
+  });
+
+  it("a partner válaszában sincs munkalap-azonosító", async () => {
+    const response = await service().list({}, {
+      id: "partner-user",
+      role: "PARTNER_SERVICE",
+      customerId: "c-1",
+    } as unknown as AuthenticatedUser);
+    for (const item of response.items)
+      assert.equal("soleWorksheetId" in item, false);
   });
 });

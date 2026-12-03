@@ -16,6 +16,7 @@ import {
   quoteListItemDto,
   type QuoteRow,
 } from "./quote-dto.mapper.js";
+import { quoteMoneyFixed, quoteTotals } from "./pdf/quote-pdf-layout.js";
 import { QuotesService } from "./quotes.service.js";
 import { QuotesRepository } from "./quotes.repository.js";
 import { QuotesController } from "./quotes.controller.js";
@@ -94,6 +95,7 @@ export function quoteFixture(): QuoteRow {
                 unitNetPrice: d("100000.1234"),
                 vatRatePercent: d("27"),
                 isOptional: false,
+                replacesItemId: null,
               },
               {
                 id: "optional",
@@ -107,6 +109,7 @@ export function quoteFixture(): QuoteRow {
                 unitNetPrice: d("0.3333"),
                 vatRatePercent: d("27"),
                 isOptional: true,
+                replacesItemId: null,
               },
             ],
           },
@@ -346,6 +349,8 @@ test("list query fetches only a bounded header/version projection and list mappe
       "priceDisplay",
       "publishedAt",
       "netTotal",
+      // the list's gross total (Luca 2026-11-26): the PDF's number, rounded the PDF's way
+      "grossTotal",
     ].sort(),
   );
   noCosts(dto);
@@ -355,6 +360,84 @@ test("list query fetches only a bounded header/version projection and list mappe
     null,
   );
 });
+/*
+  THE LIST'S GROSS TOTAL (Luca 2026-11-26, acrobot 62637): the exact gross sum per version from the database, rounded ONCE the PDF's way (`quoteMoneyFixed`:
+  forint to the whole, half up; other currencies two places). WHAT TURNS IT RED: a forint total with decimals; a rounding that is not half up (the .5 case);
+  two places missing on a euro quote; a version with no lines showing something else than zero; the sum rounded per line instead of once.
+*/
+test("the list's gross total is rounded once, the PDF's way: forint whole half up, euro two places, no lines zero", () => {
+  const gross = (sum: string | undefined, currency = "HUF") => {
+    const row = quoteFixture();
+    row.versions[0]!.currency = currency;
+    return quoteListItemDto(
+      row,
+      new Map(),
+      sum === undefined ? new Map() : new Map([["v", sum]]),
+    ).latestVersion!.grossTotal;
+  };
+  assert.equal(gross("1049.999895"), "1050");
+  assert.equal(gross("1049.5"), "1050", "half up");
+  assert.equal(gross("1049.49999"), "1049");
+  assert.equal(gross("6172200"), "6172200");
+  assert.equal(gross("12.345", "EUR"), "12.35");
+  assert.equal(gross("12.344", "EUR"), "12.34");
+  assert.equal(gross(undefined), "0");
+  assert.equal(gross(undefined, "EUR"), "0.00");
+});
+test("the PDF and the list agree on a mixed-VAT total: the same lines, the same sum, the same rounding", () => {
+  const items = [
+    ["3", "333.3333", "5"],
+    ["1", "1234.5678", "0"],
+    ["2", "1500", "27"],
+    ["1", "50000", "27"],
+  ].map(([quantity, unitNetPrice, vatRatePercent]) => ({
+    name: "x",
+    description: null,
+    unit: "db",
+    isOptional: false,
+    quantity: new Prisma.Decimal(quantity!),
+    unitNetPrice: new Prisma.Decimal(unitNetPrice!),
+    vatRatePercent: new Prisma.Decimal(vatRatePercent!),
+  }));
+  const pdfGross = quoteTotals([{ items }] as never).gross;
+  // what the database sums: quantity * net * (1 + rate / 100), unrounded
+  const sqlSum = items.reduce(
+    (sum, item) =>
+      sum.plus(
+        item.quantity
+          .times(item.unitNetPrice)
+          .times(
+            new Prisma.Decimal(1).plus(item.vatRatePercent.dividedBy(100)),
+          ),
+      ),
+    new Prisma.Decimal(0),
+  );
+  const row = quoteFixture();
+  const dto = quoteListItemDto(
+    row,
+    new Map(),
+    new Map([["v", sqlSum.toFixed()]]),
+  );
+  assert.equal(dto.latestVersion!.grossTotal, quoteMoneyFixed(pdfGross, "HUF"));
+  // 1049.999895 + 1234.5678 + 3810 + 63500 = 69594.567695: rounded once, 69595
+  assert.equal(dto.latestVersion!.grossTotal, "69595");
+});
+// KIVÁLTOTT TÉTEL (card 2540d9d4): a szerkesztő látja, melyik tételt váltja ki az opcionális; az ügyfél-DTO-ban nincs belső azonosító
+test("the writer's items name the replaced line, the customer's do not", () => {
+  const row = quoteFixture();
+  row.versions[0]!.blocks[0]!.items[1]!.replacesItemId = "item";
+  const internal = internalQuoteDto(row).versions[0]!.blocks[0]!.items;
+  assert.deepEqual(
+    internal.map((i) => [i.id, i.replacesItemId]),
+    [
+      ["item", null],
+      ["optional", "item"],
+    ],
+  );
+  for (const item of customerQuoteDto(row).versions[0]!.blocks[0]!.items)
+    assert.equal("replacesItemId" in item, false);
+});
+
 test("three allowlisted DTO shapes, decimal precision and no customer/internal cost-free leakage", () => {
   const row = quoteFixture(),
     customer = customerQuoteDto(row),
@@ -467,6 +550,8 @@ test("cost-free API reads and writes use the safe mapper and VIEWER cannot reach
     create: async () => row,
     update: async () => row,
     netTotals: async () => new Map(),
+    grossTotals: async () => new Map(),
+    copySources: async () => new Map(),
   } as unknown as QuotesRepository;
   const service = new QuotesService(repo);
   noCosts(await service.get("q", user("SALES")));
@@ -522,6 +607,97 @@ test("P1: the detail carries the names and the offered/optional net totals, exac
   // 2.000001 * 100000.1234 = 200000.3468001234 -> 4 places; the option apart
   assert.equal(dto.versions[0]!.netTotal, "200000.3468");
   assert.equal(dto.versions[0]!.optionalNetTotal, "0.9999");
+  // the gross beside them (card 7337010c): 200000.3468001234 * 1.27 = 254000.44..., rounded once; the option 0.9999 * 1.27 = 1.27
+  assert.equal(dto.versions[0]!.grossTotal, "254000");
+  assert.equal(dto.versions[0]!.optionalGrossTotal, "1");
+});
+
+/*
+  THE INTERNAL COSTING'S GROSS IS THE PDF'S (Luca 2026-11-26, card 7337010c). What turns this red: a gross counted at one rate for the
+  whole quote, a gross rounded per line (or per rate) instead of once, the options counted into the offered gross or left out of their own.
+*/
+test("the internal detail's gross totals are the PDF's: offered and optional apart, each line at its own rate", () => {
+  const row = quoteFixture();
+  const block = row.versions[0]!.blocks[0]!;
+  const template = block.items[0]!;
+  block.items = (
+    [
+      ["3", "333.3333", "5", false],
+      ["1", "1234.5678", "0", false],
+      ["2", "1500", "27", false],
+      ["1", "50000", "27", false],
+      ["2", "1000.5", "5", true],
+      ["1", "999.99", "27", true],
+    ] as const
+  ).map(([quantity, unitNetPrice, rate, isOptional], position) => ({
+    ...template,
+    id: position === 0 ? template.id : `line-${position}`,
+    position,
+    quantity: new Prisma.Decimal(quantity),
+    unitNetPrice: new Prisma.Decimal(unitNetPrice),
+    vatRatePercent: new Prisma.Decimal(rate),
+    isOptional,
+  }));
+  const version = internalQuoteDto(row).versions[0]!;
+  const pdf = quoteTotals([{ items: block.items }] as never);
+  assert.equal(version.grossTotal, quoteMoneyFixed(pdf.gross, "HUF"));
+  assert.equal(
+    version.optionalGrossTotal,
+    quoteMoneyFixed(pdf.optionalGross, "HUF"),
+  );
+  // 1049.999895 + 1234.5678 + 3810 + 63500 = 69594.567695 -> 69595
+  assert.equal(version.grossTotal, "69595");
+  // 2101.05 + 1269.9873 = 3371.0373 -> 3371
+  assert.equal(version.optionalGrossTotal, "3371");
+});
+
+/*
+  AZ OPCIÓK HATÁSA AZ ÖSSZEGRE (Luca 2026-11-26, card 2540d9d4, a Belső kalkuláció): a helyükre lépő opció a kiváltott tétel árát VONJA LE, nem hozzáadódik.
+  Az alap: 100 000 + 50 000 nettó (190 500 bruttó). MI PIROSÍT: ha a kiváltott tétel az opciók összegéből nem esik ki (a régi 50 000, a helyes 0); ha egy
+  olcsóbb kiváltó opció nem negatív hatást ad; ha a kiváltás nélküli opció összege elmozdul; ha a bruttó nem ugyanígy követi a nettót.
+*/
+test("the options' total takes the replaced line off: a replacing option is not an addition", () => {
+  const sample = (optionalPrice: string, extra: boolean) => {
+    const row = quoteFixture();
+    const block = row.versions[0]!.blocks[0]!;
+    const template = block.items[0]!;
+    const make = (
+      id: string,
+      price: string,
+      isOptional: boolean,
+      replacesItemId: string | null,
+    ) => ({
+      ...template,
+      id,
+      position: 0,
+      quantity: new Prisma.Decimal("1"),
+      unitNetPrice: new Prisma.Decimal(price),
+      vatRatePercent: new Prisma.Decimal("27"),
+      isOptional,
+      replacesItemId,
+    });
+    block.items = [
+      make("a", "100000", false, null),
+      make("b", "50000", false, null),
+      make("o1", optionalPrice, true, "b"),
+      ...(extra ? [make("o2", "20000", true, null)] : []),
+    ].map((item, position) => ({ ...item, position }));
+    return internalQuoteDto(row).versions[0]!;
+  };
+  // 30 000 takes the place of 50 000, the 20 000 supplement adds: 30 000 + 20 000 - 50 000 = 0
+  const same = sample("30000", true);
+  assert.equal(same.netTotal, "150000.0000");
+  assert.equal(same.optionalNetTotal, "0.0000");
+  assert.equal(same.grossTotal, "190500");
+  assert.equal(same.optionalGrossTotal, "0");
+  // a dearer replacement adds the difference (80 000 - 50 000), a cheaper one is negative (20 000 - 50 000)
+  assert.equal(sample("80000", false).optionalNetTotal, "30000.0000");
+  assert.equal(sample("80000", false).optionalGrossTotal, "38100");
+  assert.equal(sample("20000", false).optionalNetTotal, "-30000.0000");
+  assert.equal(sample("20000", false).optionalGrossTotal, "-38100");
+  // without any replacement the options are the plain sum (the supplement alone)
+  const row = quoteFixture();
+  assert.equal(internalQuoteDto(row).versions[0]!.optionalNetTotal, "0.9999");
 });
 
 test("P1: a linked variant is named on the internal detail only", () => {
@@ -576,4 +752,41 @@ test("P4a: the detail carries the acceptance and the closing fields; the event p
     JSON.stringify(customerQuoteDto(quoteFixture())),
     /Kovács|acceptances/,
   );
+});
+
+/*
+  ALTERNATÍVÁK A BELSŐ KALKULÁCIÓBAN (Luca 2026-11-27, card 2540d9d4): egy tételt több opció is kiválthat, és kizárják egymást, ezért az opciók összege a
+  LEGDRÁGÁBB alternatíva hatása. Az alap: 100 000 + 50 000 nettó; a 50 000 helyére a 30 000 és a 40 000 lép. MI PIROSÍT: ha az opciók összege mindkét
+  alternatívát hozzáadja (70 000 - 50 000 = 20 000 a helyes -10 000 helyett); ha a legolcsóbbat számolja (-20 000); ha a bruttó nem követi a nettót.
+*/
+test("with several alternatives the options' total is the dearest alternative's effect", () => {
+  const row = quoteFixture();
+  const block = row.versions[0]!.blocks[0]!;
+  const template = block.items[0]!;
+  const make = (
+    id: string,
+    price: string,
+    isOptional: boolean,
+    replacesItemId: string | null,
+  ) => ({
+    ...template,
+    id,
+    position: 0,
+    quantity: new Prisma.Decimal("1"),
+    unitNetPrice: new Prisma.Decimal(price),
+    vatRatePercent: new Prisma.Decimal("27"),
+    isOptional,
+    replacesItemId,
+  });
+  block.items = [
+    make("a", "100000", false, null),
+    make("b", "50000", false, null),
+    make("o1", "30000", true, "b"),
+    make("o2", "40000", true, "b"),
+  ].map((item, position) => ({ ...item, position }));
+  const version = internalQuoteDto(row).versions[0]!;
+  assert.equal(version.netTotal, "150000.0000");
+  // 40 000 takes the place of 50 000: -10 000, once
+  assert.equal(version.optionalNetTotal, "-10000.0000");
+  assert.equal(version.optionalGrossTotal, "-12700");
 });

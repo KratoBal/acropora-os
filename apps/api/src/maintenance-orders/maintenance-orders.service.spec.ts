@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { ConflictException } from "@nestjs/common";
+import { BadRequestException, ConflictException } from "@nestjs/common";
 import { Prisma } from "@acropora/database";
 import type { AuthenticatedUser } from "@acropora/types";
 
@@ -322,7 +322,11 @@ describe("MaintenanceOrdersService.issue", () => {
     const { service } = makeService({
       reserveOccasions: async (input: unknown) => {
         asked = input;
-        return { ok: false, exhausted: ["Cápasuli RO karbantartás"] };
+        return {
+          ok: false,
+          exhausted: ["Cápasuli RO karbantartás"],
+          short: [],
+        };
       },
       issue: async () => {
         issueCalls += 1;
@@ -349,6 +353,7 @@ describe("MaintenanceOrdersService.issue", () => {
               contractItemId: "item-1",
               description: "Cápasuli RO karbantartás",
               occasionsPerYear: 4,
+              requested: 1,
             },
           ],
         },
@@ -904,7 +909,7 @@ describe("MaintenanceOrdersService: állapot-átmenetek", () => {
 describe("MaintenanceOrdersService.createJobFromContract", () => {
   type Reserved =
     | { ok: true }
-    | { ok: false; exhausted: string[] }
+    | { ok: false; exhausted: string[]; short: string[] }
     | { ok: false; busy: true };
 
   function harness(
@@ -924,6 +929,8 @@ describe("MaintenanceOrdersService.createJobFromContract", () => {
     const inserted: unknown[] = [];
     const moved: unknown[] = [];
     const jobInputs: unknown[] = [];
+    const reserveInputs: unknown[] = [];
+    const worksheetInputs: unknown[] = [];
     const queue = [...(opts.reservations ?? [{ ok: true }, { ok: true }])];
     const repository = fakeRepository({
       contractForIssuance: async () => opts.contract ?? contractRow(),
@@ -932,6 +939,7 @@ describe("MaintenanceOrdersService.createJobFromContract", () => {
         write: (tx: unknown) => Promise<unknown>,
       ) => {
         calls.push("reserve");
+        reserveInputs.push(input);
         years.push(input.year);
         const next = queue.shift() ?? { ok: true };
         if (!next.ok) return next;
@@ -982,15 +990,16 @@ describe("MaintenanceOrdersService.createJobFromContract", () => {
           jobInputs.push(input);
           return { id: "job-1" };
         },
-        move: async (...args: unknown[]) => {
-          calls.push("move");
+        // a rendszer saját visszavonása (kártya f1c14dcb): nem a felhasználói `move`, nincs is rajta, hogy egy régi hívás TypeError-ral jelezzen
+        cancelFailedCreation: async (...args: unknown[]) => {
+          calls.push("cancel");
           moved.push(args);
-          return { id: "job-1" };
         },
       } as never,
       {
-        create: async () => {
+        create: async (input: unknown) => {
           calls.push("worksheet");
+          worksheetInputs.push(input);
           return { id: "worksheet-1" };
         },
       } as never,
@@ -1011,8 +1020,161 @@ describe("MaintenanceOrdersService.createJobFromContract", () => {
           (error: unknown) =>
             `${(error as { getStatus?: () => number }).getStatus?.() ?? "?"}: ${(error as Error).message}`,
         );
-    return { run, calls, years, inserted, moved, jobInputs };
+    return {
+      run,
+      calls,
+      years,
+      inserted,
+      moved,
+      jobInputs,
+      reserveInputs,
+      worksheetInputs,
+    };
   }
+
+  /*
+    ANNYI MUNKALAP, AHÁNY ALKALMAT ÁTVITTEK, TÉTELENKÉNT KÜLÖN (Luca, 2026-11-19; 2026-11-13-ig egy munkalap fedte az
+    egészet). MI PIROSÍT: ha a kért darab- és alkalomszám nem a tételsorba és a foglalásba kerül, vagy az alkalmak száma
+    nem a munkalapok száma; ha a tételenkénti mód egy lapra teszi az összes tételt, vagy az egyik keretét nem előre
+    ellenőrzi (az első lap létrejönne, a második elbukna); ha az egyalkalmas tételnél alkalom-sor kerül a munkalapra.
+  */
+  const twoItems = () =>
+    contractRow({
+      items: [
+        {
+          id: "item-1",
+          position: 1,
+          description: "Cápasuli RO karbantartás",
+          unitNet: "410000",
+          quantity: "1",
+          occasionsPerYear: 12,
+          vatRatePercent: "27",
+          departmentId: "department-1",
+        },
+        {
+          id: "item-2",
+          position: 2,
+          description: "UV-lámpa csere",
+          unitNet: "120000",
+          quantity: "1",
+          occasionsPerYear: 4,
+          vatRatePercent: "27",
+          departmentId: "department-2",
+        },
+      ],
+    });
+
+  it("a kért darab- és alkalomszám a tételsorba és a foglalásba megy, a munkalapokra alkalmanként egy lap (kártya c873bf3a)", async () => {
+    const h = harness();
+    await h.run({
+      lines: [{ itemId: "item-1", quantity: "2,5", occasions: 3 }],
+    });
+    const stored = (h.inserted[0] as { items: Array<Record<string, unknown>> })
+      .items[0]!;
+    assert.equal(String(stored.quantity), "2.5");
+    assert.equal(stored.occasions, 3);
+    assert.equal(
+      (h.reserveInputs[0] as { items: Array<{ requested: number }> }).items[0]!
+        .requested,
+      3,
+    );
+    // HÁROM ALKALOM, HÁROM MUNKALAP (Luca, 2026-11-19), mindegyik a tétel darabszámával, "alkalmak száma" sor nélkül
+    assert.equal(h.worksheetInputs.length, 3);
+    for (const input of h.worksheetInputs) {
+      const lines = (input as { lines: Array<Record<string, unknown>> }).lines;
+      assert.deepEqual(
+        lines.map((line) => [line.unit, line.quantity]),
+        [["db", 2.5]],
+      );
+    }
+  });
+
+  it("egy alkalomnál nincs alkalom-sor a munkalapon", async () => {
+    const h = harness();
+    await h.run();
+    const lines = (
+      h.worksheetInputs[0] as { lines: Array<Record<string, unknown>> }
+    ).lines;
+    assert.equal(lines.length, 1);
+  });
+
+  it("tételenként külön: minden tételből önálló lap saját kulccsal, a keret előre, és külön helyszínen is mehet", async () => {
+    const h = harness({ contract: twoItems() });
+    const result = (await h.run({
+      itemIds: ["item-1", "item-2"],
+      separate: true,
+      title: "Téli",
+      lines: [
+        { itemId: "item-1", quantity: "1", occasions: 4 },
+        { itemId: "item-2", quantity: "2", occasions: 1 },
+      ],
+    })) as { serviceJobId: string; serviceJobIds: string[] };
+    const jobs = h.jobInputs as Array<Record<string, unknown>>;
+    assert.deepEqual(
+      jobs.map((job) => [job.clientOperationId, job.title, job.departmentId]),
+      [
+        [
+          "contract-job-kulcs-0001-item-1",
+          "Téli: Cápasuli RO karbantartás",
+          "department-1",
+        ],
+        [
+          "contract-job-kulcs-0001-item-2",
+          "Téli: UV-lámpa csere",
+          "department-2",
+        ],
+      ],
+    );
+    assert.equal(result.serviceJobIds.length, 2);
+    // az első foglalás az ELŐRE-ellenőrzés, mindkét tétel kért alkalmával
+    assert.deepEqual(
+      (h.reserveInputs[0] as { items: Array<{ requested: number }> }).items.map(
+        (item) => item.requested,
+      ),
+      [4, 1],
+    );
+    // minden lap a saját tételsorával
+    assert.deepEqual(
+      (
+        h.inserted as Array<{
+          items: Array<{ contractItemId: string; occasions: number }>;
+        }>
+      ).map((entry) =>
+        entry.items.map((item) => [item.contractItemId, item.occasions]),
+      ),
+      [[["item-1", 4]], [["item-2", 1]]],
+    );
+  });
+
+  it("tételenként külön: ha a második tételnek nincs helyszíne, 409, és sem lap, sem foglalás nem jön létre", async () => {
+    const contract = twoItems();
+    contract.items[1] = { ...contract.items[1]!, departmentId: null };
+    const h = harness({ contract });
+    const result = await h.run({
+      itemIds: ["item-1", "item-2"],
+      separate: true,
+    });
+    assert.match(String(result), /^409: .*UV-lámpa csere.*helyszín/);
+    // a helyszín-szabály MINDEN tételre fut, mielőtt bármi létrejönne vagy foglalódna
+    assert.deepEqual(h.calls, []);
+    assert.equal(h.jobInputs.length, 0);
+    assert.equal(h.reserveInputs.length, 0);
+    assert.equal(h.inserted.length, 0);
+  });
+
+  it("tételenként külön: ha az egyik tétel kerete elfogyott, egyetlen lap sem jön létre", async () => {
+    const h = harness({
+      contract: twoItems(),
+      reservations: [{ ok: false, exhausted: ["UV-lámpa csere"], short: [] }],
+    });
+    const result = await h.run({
+      itemIds: ["item-1", "item-2"],
+      separate: true,
+    });
+    assert.match(String(result), /^409: .*UV-lámpa csere/);
+    assert.equal(h.jobInputs.length, 0);
+    assert.equal(h.inserted.length, 0);
+  });
 
   it("csak aktív karbantartási szerződésből, és csak a saját tételeiből", async () => {
     const results = [
@@ -1029,6 +1191,55 @@ describe("MaintenanceOrdersService.createJobFromContract", () => {
     ]);
   });
 
+  it("a lap címe a tétel megnevezése, ha nincs kifejezett cím (kártya 17e6fcf2)", async () => {
+    const h = harness();
+    await h.run();
+    assert.equal(
+      (h.jobInputs[0] as { title: string }).title,
+      "Cápasuli RO karbantartás",
+    );
+  });
+
+  it("több tételnél az első tétel és az „és még N tétel” (egy lapon, közös helyszínen)", async () => {
+    const contract = twoItems();
+    // egy lapra csak közös helyszínű tételek kerülhetnek
+    contract.items[1]!.departmentId = "department-1";
+    const h = harness({ contract });
+    await h.run({
+      itemIds: ["item-1", "item-2"],
+      lines: [
+        { itemId: "item-1", quantity: "1", occasions: 1 },
+        { itemId: "item-2", quantity: "2", occasions: 1 },
+      ],
+    });
+    assert.equal(
+      (h.jobInputs[0] as { title: string }).title,
+      "Cápasuli RO karbantartás és még 1 tétel",
+    );
+  });
+
+  it("tételenként külön lapnál minden lap a saját tételét viseli, cím nélkül is", async () => {
+    const h = harness({ contract: twoItems() });
+    await h.run({
+      itemIds: ["item-1", "item-2"],
+      separate: true,
+      lines: [
+        { itemId: "item-1", quantity: "1", occasions: 1 },
+        { itemId: "item-2", quantity: "2", occasions: 1 },
+      ],
+    });
+    assert.deepEqual(
+      (h.jobInputs as Array<{ title: string }>).map((job) => job.title),
+      ["Cápasuli RO karbantartás", "UV-lámpa csere"],
+    );
+  });
+
+  it("a kifejezetten beírt cím előbb áll, mint a tétel megnevezése", async () => {
+    const h = harness();
+    await h.run({ title: "Saját cím" });
+    assert.equal((h.jobInputs[0] as { title: string }).title, "Saját cím");
+  });
+
   it("a rendes út: előellenőrzés, lap a közös úton, tételsorok a szerződéses áron, a lap évére", async () => {
     const h = harness({ createdAt: new Date("2026-12-31T23:30:00.000Z") });
     const result = await h.run({ title: "  Téli karbantartás  " });
@@ -1041,7 +1252,7 @@ describe("MaintenanceOrdersService.createJobFromContract", () => {
         inserted: h.inserted,
       },
       {
-        result: { serviceJobId: "job-1" },
+        result: { serviceJobId: "job-1", serviceJobIds: ["job-1"] },
         calls: [
           "lookup",
           "reserve",
@@ -1056,6 +1267,8 @@ describe("MaintenanceOrdersService.createJobFromContract", () => {
         job: {
           title: "Téli karbantartás",
           kind: "MAINTENANCE",
+          // a szerződéses lap alapból megelőző (kártya c8f4ec0c)
+          maintenanceKind: "PREVENTIVE",
           contractId: "contract-1",
           customerId: "customer-1",
           departmentId: "department-1",
@@ -1072,6 +1285,7 @@ describe("MaintenanceOrdersService.createJobFromContract", () => {
                 description: "Cápasuli RO karbantartás",
                 unitNet: new Prisma.Decimal("410000"),
                 quantity: new Prisma.Decimal("1"),
+                occasions: 1,
                 vatRatePercent: new Prisma.Decimal("27"),
               },
             ],
@@ -1083,7 +1297,9 @@ describe("MaintenanceOrdersService.createJobFromContract", () => {
 
   it("a szokásos túllépés lap létrehozása NÉLKÜL ad 409-et", async () => {
     const h = harness({
-      reservations: [{ ok: false, exhausted: ["Cápasuli RO karbantartás"] }],
+      reservations: [
+        { ok: false, exhausted: ["Cápasuli RO karbantartás"], short: [] },
+      ],
     });
     const result = await h.run();
     assert.deepEqual(
@@ -1099,21 +1315,21 @@ describe("MaintenanceOrdersService.createJobFromContract", () => {
     const h = harness({
       reservations: [
         { ok: true },
-        { ok: false, exhausted: ["Cápasuli RO karbantartás"] },
+        { ok: false, exhausted: ["Cápasuli RO karbantartás"], short: [] },
       ],
     });
     const result = await h.run();
-    const [jobId, move] = h.moved[0] as [string, { to: string }];
+    const [jobId, note] = h.moved[0] as [string, string];
     assert.deepEqual(
-      [String(result).slice(0, 4), h.calls, jobId, move.to, h.inserted],
+      [String(result).slice(0, 4), h.calls, jobId, h.inserted],
       [
         "409:",
-        ["lookup", "reserve", "job", "worksheet", "state", "reserve", "move"],
+        ["lookup", "reserve", "job", "worksheet", "state", "reserve", "cancel"],
         "job-1",
-        "CANCELLED",
         [],
       ],
     );
+    assert.match(note, /tételek nélkül lemondva/);
   });
 
   it("újrahívás: ha a kulcs alatti lapnak már vannak tételsorai, nem foglal újra (az előellenőrzés sem)", async () => {
@@ -1121,7 +1337,10 @@ describe("MaintenanceOrdersService.createJobFromContract", () => {
     const result = await h.run();
     assert.deepEqual(
       [result, h.calls],
-      [{ serviceJobId: "job-1" }, ["lookup", "job", "worksheet", "state"]],
+      [
+        { serviceJobId: "job-1", serviceJobIds: ["job-1"] },
+        ["lookup", "job", "worksheet", "state"],
+      ],
     );
   });
 
@@ -1154,5 +1373,121 @@ describe("MaintenanceOrdersService.createJobFromContract", () => {
       await h.run(),
       "409: A szerződés alkalomkeretét most egy másik művelet foglalja. Próbáld újra.",
     );
+  });
+});
+
+/*
+  A KIÁLLÍTÁS DARAB- ÉS ALKALOMSZÁMA (Luca, 2026-11-13: „pontosan hány db és hány alkalom számot szeretnék
+  áthúzni a megrendelőbe"). MI PIROSÍT: ha a kért darab- és alkalomszám nem a tárolt sorba és a foglalásba kerül;
+  ha a megadás nélküli kiállítás eltér az eddigitől (a szerződés darabszáma, egy alkalom); ha egy nem kiválasztott
+  tételre szóló sor csendben átmegy; ha a részben beférő kérés „elfogyott"-ként jelenik meg.
+*/
+describe("MaintenanceOrdersService.issue: darab- és alkalomszám", () => {
+  const capture = () => {
+    const seen: { reserve?: any; issue?: any } = {};
+    const made = makeService({
+      reserveOccasions: async (
+        input: unknown,
+        write: (tx: unknown) => Promise<unknown>,
+      ) => {
+        seen.reserve = input;
+        return { ok: true, value: await write({}) };
+      },
+      issue: async (input: unknown) => {
+        seen.issue = input;
+        return { id: "order-1" };
+      },
+    });
+    return { ...made, seen };
+  };
+
+  it("a kért darab- és alkalomszám a tárolt sorba és a foglalásba megy", async () => {
+    const { service, seen } = capture();
+    await service.issue(
+      {
+        contractId: "contract-1",
+        itemIds: ["item-1"],
+        lines: [{ itemId: "item-1", quantity: "3", occasions: 2 }],
+      },
+      ACTOR,
+    );
+    assert.equal(seen.issue.items[0].quantity.toString(), "3");
+    assert.equal(seen.issue.items[0].occasions, 2);
+    assert.equal(seen.reserve.items[0].requested, 2);
+  });
+
+  it("megadás nélkül marad az eddigi: a szerződés darabszáma, egy alkalom", async () => {
+    const { service, seen } = capture();
+    await service.issue(
+      { contractId: "contract-1", itemIds: ["item-1"] },
+      ACTOR,
+    );
+    assert.equal(seen.issue.items[0].quantity.toString(), "1");
+    assert.equal(seen.issue.items[0].occasions, 1);
+    assert.equal(seen.reserve.items[0].requested, 1);
+  });
+
+  it("a tizedesvessző is darabszám, és a hiányzó alkalom egy", async () => {
+    const { service, seen } = capture();
+    await service.issue(
+      {
+        contractId: "contract-1",
+        itemIds: ["item-1"],
+        lines: [{ itemId: "item-1", quantity: "2,5" }],
+      },
+      ACTOR,
+    );
+    assert.equal(seen.issue.items[0].quantity.toString(), "2.5");
+    assert.equal(seen.issue.items[0].occasions, 1);
+  });
+
+  it("nem kiválasztott tételre szóló sor, kettős sor és nulla darab 400, és nem foglal, nem ír", async () => {
+    for (const lines of [
+      [{ itemId: "item-9", quantity: "1", occasions: 1 }],
+      [
+        { itemId: "item-1", occasions: 1 },
+        { itemId: "item-1", occasions: 2 },
+      ],
+      [{ itemId: "item-1", quantity: "0", occasions: 1 }],
+    ]) {
+      const { service, seen } = capture();
+      await assert.rejects(
+        () =>
+          service.issue(
+            { contractId: "contract-1", itemIds: ["item-1"], lines },
+            ACTOR,
+          ),
+        BadRequestException,
+      );
+      assert.equal(seen.reserve, undefined);
+      assert.equal(seen.issue, undefined);
+    }
+  });
+
+  it("a részben beférő kérés nem „elfogyott”, hanem megnevezi a kértet és a hátralévőt", async () => {
+    const { service } = makeService({
+      reserveOccasions: async () => ({
+        ok: false,
+        exhausted: [],
+        short: ["Cápasuli RO karbantartás (kért: 3, hátralévő: 1)"],
+      }),
+    });
+    const message = await service
+      .issue(
+        {
+          contractId: "contract-1",
+          itemIds: ["item-1"],
+          lines: [{ itemId: "item-1", occasions: 3 }],
+        },
+        ACTOR,
+      )
+      .then(
+        () => "nem dobott",
+        (error: unknown) =>
+          error instanceof ConflictException ? error.message : String(error),
+      );
+    assert.match(message, /nem fér bele a kért alkalom az évi keretbe/);
+    assert.match(message, /kért: 3, hátralévő: 1/);
+    assert.doesNotMatch(message, /elfogyott/);
   });
 });

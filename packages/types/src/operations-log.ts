@@ -64,6 +64,8 @@ export const OPERATIONS_TEMPLATE_LIMITS = {
   unitMax: 16,
   keyMax: 40,
   fieldsMax: 30,
+  /** Egy eszközlista-célú sablonban legfeljebb ennyi eszköz (a kérés mérete és a lista áttekinthetősége). */
+  assetsMax: 200,
 } as const;
 
 export interface OperationsTaskFieldDto {
@@ -82,9 +84,15 @@ export interface OperationsTaskFieldDto {
   removedAt: string | null;
 }
 
-/** A sablon célja: egy eszköz VAGY egy eszköz-kategória (pontosan az egyik). */
+/**
+ * A sablon célja: kézzel választott eszközlista (legalább egy eszköz; egy eszköz egy elemű lista) VAGY egy eszköz-kategória (pontosan az
+ * egyik). A lista elemei az eszköz száma szerint rendezettek.
+ */
 export type OperationsTaskTarget =
-  | { kind: "ASSET"; assetId: string; assetNumber: string; name: string }
+  | {
+      kind: "ASSETS";
+      assets: { assetId: string; assetNumber: string; name: string }[];
+    }
   | { kind: "CATEGORY"; categoryId: string; name: string };
 
 export interface OperationsTaskTemplateDto {
@@ -95,6 +103,11 @@ export interface OperationsTaskTemplateDto {
   target: OperationsTaskTarget;
   /** A kivezetett sablon nem törlődik: a kínálatból esik ki, a régi bejegyzések mellett olvasható marad. */
   isActive: boolean;
+  /**
+   * EGYSÉGES RÖGZÍTÉS (kártya d2222173): bekapcsolva a csoportos rögzítésnél a sablon szám, igen/nem és szöveg mezőit EGYSZER kell beírni, és
+   * minden eszköz bejegyzésére rákerülnek; a fénykép mezők és a rendellenesség eszközönként maradnak. A mobil űrlap olvassa.
+   */
+  uniformRecording: boolean;
   /** Az AKTÍV mezők, a megadott sorrendben. */
   fields: OperationsTaskFieldDto[];
   /**
@@ -128,8 +141,11 @@ export interface OperationsTaskTemplateInput {
   name: string;
   description?: string | null;
   frequency: OperationsTaskFrequency;
-  assetId?: string | null;
+  /** A cél: eszközlista (legalább egy azonosító) VAGY kategória, pontosan az egyik; egy eszköz egy elemű lista. */
+  assetIds?: string[] | null;
   assetCategoryId?: string | null;
+  /** Lásd `OperationsTaskTemplateDto.uniformRecording`. Létrehozáskor a hiánya kikapcsolt; módosításkor a hiánya NEM változtat a beállításon. */
+  uniformRecording?: boolean;
   /** A mezők a megadott sorrendben állnak; a lista a TELJES mezőkészletet adja (ami nincs benne, kikerül). */
   fields: OperationsTaskFieldInput[];
 }

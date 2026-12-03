@@ -398,6 +398,13 @@ describe("AuthController", () => {
         MEDUSA_PROJECT_HOMEPAGE_CONTENT: "true",
         REEFCLUB_WEB_URL: "https://reefclub-staging.acropora.hu",
         REEFCLUB_LINKING_ENABLED: "true",
+        MEDUSA_WEBSHOP_COUPONS: "true",
+        MEDUSA_WEBSHOP_SHIPPING_SETTINGS: "true",
+        MEDUSA_WEBSHOP_PRICE_RULES: "true",
+        MEDUSA_WEBSHOP_CUSTOMER_TEXTS: "true",
+        AI_GLOSSARY_EDITOR: "true",
+        MEDUSA_WEBSHOP_GIFT_CARDS: "true",
+        LOYALTY_CARD: "on",
       },
     ]) {
       const controller = new AuthController(

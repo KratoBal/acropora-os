@@ -12,10 +12,18 @@ import {
 import {
   formatMoney,
   hasPermission,
+  servedNavigationFeatures,
   PERMISSIONS,
+  POS_INTERNAL_USE_NOTE_MAX,
   POS_MANUAL_LINE_SKU,
   POS_MANUAL_VAT_RATES,
+  checkPosRedemption,
+  maxPosRedeemablePoints,
+  type PosInternalUseListItem,
+  type PosCustomerLookup,
+  type PosInternalUseResult,
   type PosPaymentMethod,
+  type PosSaleLoyalty,
   type PosProductSearchResult,
   type PosSaleListItem,
   type PosSaleResult,
@@ -144,17 +152,71 @@ const PAYMENT_METHOD_LABEL: Record<PosPaymentMethod, string> = {
  * fizetési mód, hanem átadás az Új számla oldalnak, eladás nélkül. A korábbi
  * átutalásos eladások felirata (`PAYMENT_METHOD_LABEL`) marad.
  */
-type CheckoutChoice = PosPaymentMethod | "INVOICE";
+type CheckoutChoice = PosPaymentMethod | "INVOICE" | "INTERNAL_USE";
 const CHECKOUT_OPTIONS: { label: string; value: CheckoutChoice }[] = [
   { label: "Pénztárgép", value: "CASH" },
   { label: "Kártya", value: "CARD" },
   { label: "Számlázás", value: "INVOICE" },
 ];
-/** A három gomb alatt, teljes szélességben: a pénztárgépen nem átmenő készpénz. */
+/** A három gomb alatt: a pénztárgépen nem átmenő készpénz. */
 const CASH_DESK_OPTION: { label: string; value: CheckoutChoice } = {
   label: "Kassza",
   value: "CASH_DESK",
 };
+/**
+ * A „BELSŐ FELHASZNÁLÁS” A KASSZA MELLETT (Balázs, 2026-11-20 15:10 UTC, kártya ec51e614): „amit leveszünk a polcról magunknak”,
+ * kötelező megjegyzéssel. NEM eladás: nincs fizetés, és a bevételbe nem számít (saját rekord a szerveren, nem `SalesOrder`).
+ * A készlet ugyanúgy csökken. Csak termék: kézi tétel nem lehet benne.
+ */
+const INTERNAL_USE_OPTION: { label: string; value: CheckoutChoice } = {
+  label: "Belső felhasználás",
+  value: "INTERNAL_USE",
+};
+
+/**
+ * A VEVŐ HŰSÉGPONTJA az eladás után (e295215d, 3. szelet): mit mond a kassza az eladónak. A jóváírás sosem akasztja meg az eladást, ezért ez
+ * tájékoztatás; ha a pont NEM írható jóvá, az eladó előtt kimondja az okot (a vevő ott áll).
+ */
+export function loyaltySentence(loyalty: PosSaleLoyalty): string {
+  if (loyalty.state === "ACCRUED")
+    return `Hűségpont jóváírva: ${loyalty.points} pont.`;
+  if (loyalty.state === "PENDING")
+    return "A hűségpont jóváírása később megy át (a webshop most nem érhető el); az eladás kész.";
+  // a UNAS-egyenleg útja (c6607f50)
+  if (loyalty.state === "DRY_RUN")
+    return `Próbafuttatás: ${loyalty.points} pont járna a webshop-egyenlegre, írás nem történt.`;
+  if (loyalty.state === "DIVERGED")
+    return "A hűségpont jóváírása kézi ellenőrzésre vár: a webshop-egyenleg közben megváltozott. Az eladás kész.";
+  switch (loyalty.reason) {
+    case "NO_EMAIL":
+      return `Hűségpont nem írható jóvá: a vevőnek nincs e-mail-címe (${loyalty.points} pont járna). Add meg az e-mail-címét a vevő adatlapján.`;
+    case "ACCRUAL_OFF":
+      return "Hűségpont nem jár: a pontgyűjtés a webshopban nincs bekapcsolva.";
+    case "BELOW_ONE_POINT":
+      return "Hűségpont nem jár: az összeg nem éri el az egy pontot.";
+    case "LINK_CONFLICT":
+      return "Hűségpont nem írható jóvá: a vevő webshop-fiókja ütközik egy másik vevőével.";
+    case "NO_MEDUSA_CUSTOMER":
+      return "Hűségpont nem írható jóvá: a webshop nem ismeri a vevőt.";
+    case "NO_UNAS_ACCOUNT":
+      return `Hűségpont nem írható jóvá: ezzel az e-mail-címmel nincs webshop-fiók (${loyalty.points} pont járna).`;
+    case "UNAS_AMBIGUOUS":
+      return "Hűségpont nem írható jóvá: két webshop-fiók is ezzel az e-mail-címmel áll.";
+    case "BALANCE_UNKNOWN":
+      return "Hűségpont nem írható jóvá: a webshop nem adta meg a pontegyenleget.";
+    default:
+      return "Hűségpont nem írható jóvá: a többszöri próba sem sikerült.";
+  }
+}
+
+/** A fizetési kísérlet azonosítója a pontbeváltáshoz: a szerver ebből tudja, hogy az ismétlés ugyanaz a beváltás, nem egy új. */
+function newRedeemKey(): string {
+  const id =
+    typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  return `pos-${id}`;
+}
 
 function localDayRange(now = new Date()): {
   createdFrom: string;
@@ -193,8 +255,8 @@ function NumberInput({
   suffix?: string;
 }) {
   return (
-    <label className="flex min-w-0 flex-col gap-1 text-xs">
-      <span className="text-[10px] font-medium text-pilot-grey-500">
+    <label className="flex min-w-0 flex-col gap-1 text-[13px]">
+      <span className="text-[13px] font-medium text-pilot-grey-500">
         {label}
       </span>
       <div className="relative">
@@ -205,12 +267,12 @@ function NumberInput({
           value={value}
           aria-label={ariaLabel}
           onChange={(event) => onChange(Number(event.target.value))}
-          className={`h-[38px] w-full min-w-0 rounded-lg bg-white px-3 py-2 text-right text-xs text-pilot-grey-900 ring-1 ring-pilot-grey-200 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500 ${
+          className={`h-[38px] w-full min-w-0 rounded-lg bg-white px-3 py-2 text-right text-[13px] text-pilot-grey-900 ring-1 ring-pilot-grey-200 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500 ${
             suffix ? "pr-7" : ""
           }`}
         />
         {suffix ? (
-          <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-pilot-grey-300">
+          <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[13px] text-pilot-grey-300">
             {suffix}
           </span>
         ) : null}
@@ -229,6 +291,10 @@ export function PilotPosTerminalPage() {
   const canManage = Boolean(
     session && hasPermission(session.user, PERMISSIONS.ORDERS_MANAGE),
   );
+  // the customer field and the sale's points only where the loyalty card is on (the server's `LOYALTY_CARD`; off live until the release)
+  const loyaltyCard = servedNavigationFeatures(session?.navigation).has(
+    "loyalty-card",
+  );
   // a számla vázlatát ugyanez a jog hozza létre (`billing.create`)
   const canInvoice = Boolean(
     session && hasPermission(session.user, PERMISSIONS.BILLING_CREATE),
@@ -245,10 +311,24 @@ export function PilotPosTerminalPage() {
   const [cart, setCart] = useState<CartLine[]>([]);
   const [paymentMethod, setPaymentMethod] = useState<CheckoutChoice>("CASH");
   const [discountPercent, setDiscountPercent] = useState(0);
+  // A VEVŐ-MEZŐ (e295215d, 3. szelet): vevőszám beírva vagy a QR beolvasva (a szkenner billentyűzetként ír, Enterrel zár)
+  const [customerNumber, setCustomerNumber] = useState("");
+  const [customer, setCustomer] = useState<PosCustomerLookup | null>(null);
+  const [customerError, setCustomerError] = useState<string | null>(null);
+  const [lookingUpCustomer, setLookingUpCustomer] = useState(false);
+  // a pontból fizetett rész (4. szelet): a pontszám, és a fizetési kísérlet kulcsa (a pont módosítása és a vevő cseréje új kulcsot ad)
+  const [redeemPoints, setRedeemPoints] = useState(0);
+  const redeemKeyRef = useRef<string | null>(null);
   const [checkingOut, setCheckingOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<PosSaleResult | null>(null);
+  const [lastInternalUse, setLastInternalUse] =
+    useState<PosInternalUseResult | null>(null);
+  const [internalNote, setInternalNote] = useState("");
   const [recentSales, setRecentSales] = useState<PosSaleListItem[]>([]);
+  const [recentInternalUses, setRecentInternalUses] = useState<
+    PosInternalUseListItem[]
+  >([]);
   const [loadingRecent, setLoadingRecent] = useState(true);
   const [lastAdded, setLastAdded] = useState<LastAdded | null>(null);
   /** A nyitott kézi-tétel űrlap, vagy `null`, ha zárva van. */
@@ -275,6 +355,15 @@ export function PilotPosTerminalPage() {
       })
       .catch(() => undefined)
       .finally(() => setLoadingRecent(false));
+    // the day's internal uses, a list of their own: they are no sales (card ec51e614)
+    void posApi
+      .listInternalUses(token, { page: 1, pageSize: 10, ...dayRange })
+      .then((response) => {
+        if (dayRange.createdFrom === localDayRange().createdFrom) {
+          setRecentInternalUses(response.items);
+        }
+      })
+      .catch(() => undefined);
   }, [canView, token]);
 
   useEffect(() => {
@@ -287,6 +376,7 @@ export function PilotPosTerminalPage() {
       if (day !== currentDay) {
         currentDay = day;
         setRecentSales([]);
+        setRecentInternalUses([]);
         loadRecentSales();
       }
     };
@@ -468,6 +558,21 @@ export function PilotPosTerminalPage() {
     [cart],
   );
   const totalGross = subtotalGross * (1 - discountPercent / 100);
+  // A PONTBEVÁLTÁS (4. szelet): csak eladásnál (a számla-átadásnál és a belső felhasználásnál nincs), és csak ha a vevőhöz a szerver szabályt adott
+  const redemptionRules =
+    paymentMethod !== "INVOICE" && paymentMethod !== "INTERNAL_USE"
+      ? (customer?.redemption ?? null)
+      : null;
+  const redemptionCheck =
+    redemptionRules && redeemPoints > 0
+      ? checkPosRedemption(redeemPoints, totalGross, redemptionRules)
+      : null;
+  const redeemedHuf = redemptionCheck?.ok ? redemptionCheck.valueHuf : 0;
+  const redemptionRefused = redemptionCheck !== null && !redemptionCheck.ok;
+  const resetRedemption = () => {
+    setRedeemPoints(0);
+    redeemKeyRef.current = null;
+  };
   // a számla tételenként egész forintra kerekít: Számlázásnál a kiírt összeg a
   // kerekített sorok összege, hogy a számla végösszegével egyezzen
   const invoiceLines = useMemo(
@@ -478,21 +583,61 @@ export function PilotPosTerminalPage() {
   const stockWarnings = useMemo(() => getCartStockWarnings(cart), [cart]);
   const missingVat = cart.filter((line) => line.vatRate === null);
 
+  const lookupCustomer = () => {
+    const number = customerNumber.trim();
+    if (!number || lookingUpCustomer) return;
+    setLookingUpCustomer(true);
+    setCustomerError(null);
+    void posApi
+      .lookupCustomer(token, number)
+      .then((found) => {
+        setCustomer(found);
+        resetRedemption();
+        setCustomerNumber("");
+      })
+      .catch((cause: unknown) => {
+        setCustomer(null);
+        resetRedemption();
+        setCustomerError(
+          cause instanceof Error && cause.message
+            ? cause.message
+            : "A vevő keresése nem sikerült.",
+        );
+      })
+      .finally(() => setLookingUpCustomer(false));
+  };
+
   const checkout = () => {
     // Mirrors the button's own `canManage ? ... : null` rendering guard -
     // reasserted here so this can't silently no-op or (worse) proceed if
     // ever called from anywhere else. Not a token check: apiRequest
     // relies on the session cookie in production, same as everywhere
     // else in this component.
-    if (!canManage || cart.length === 0 || checkingOut || missingVat.length > 0)
+    if (
+      !canManage ||
+      cart.length === 0 ||
+      checkingOut ||
+      missingVat.length > 0 ||
+      redemptionRefused
+    )
       return;
-    if (paymentMethod === "INVOICE") return;
+    // neither one is a sale: the invoice hands over, the internal use has its own record (`recordInternalUse`)
+    if (paymentMethod === "INVOICE" || paymentMethod === "INTERNAL_USE") return;
     setCheckingOut(true);
     setError(null);
     void posApi
       .createSale(token, {
         paymentMethod,
         discountPercent,
+        ...(customer ? { customerId: customer.id } : {}),
+        ...(redemptionCheck?.ok
+          ? {
+              loyaltyRedeem: {
+                points: redeemPoints,
+                key: (redeemKeyRef.current ??= newRedeemKey()),
+              },
+            }
+          : {}),
         lines: cart.map((line) =>
           line.manual
             ? {
@@ -512,9 +657,14 @@ export function PilotPosTerminalPage() {
       })
       .then((result) => {
         setLastResult(result);
+        setLastInternalUse(null);
         setLastAdded(null);
         setCart([]);
         setDiscountPercent(0);
+        setCustomer(null);
+        resetRedemption();
+        setCustomerNumber("");
+        setCustomerError(null);
         setSearchTerm("");
         setSearchResults([]);
         loadRecentSales();
@@ -524,6 +674,51 @@ export function PilotPosTerminalPage() {
           cause instanceof Error
             ? cause.message
             : "Az eladás rögzítése nem sikerült.",
+        ),
+      )
+      .finally(() => setCheckingOut(false));
+  };
+
+  const internalUse = paymentMethod === "INTERNAL_USE";
+  const internalUseManualLines = cart.filter((line) => line.manual);
+  const internalNoteMissing = internalNote.trim() === "";
+  const recordInternalUse = () => {
+    if (
+      !canManage ||
+      cart.length === 0 ||
+      checkingOut ||
+      internalNoteMissing ||
+      internalUseManualLines.length > 0
+    )
+      return;
+    setCheckingOut(true);
+    setError(null);
+    void posApi
+      .createInternalUse(token, {
+        note: internalNote.trim(),
+        // no price, no discount: an internal use carries none (the server values it at purchase price)
+        lines: cart.map((line) => ({
+          variantId: line.variantId,
+          quantity: line.quantity,
+        })),
+      })
+      .then((result) => {
+        setLastInternalUse(result);
+        setLastResult(null);
+        setLastAdded(null);
+        setCart([]);
+        setDiscountPercent(0);
+        setInternalNote("");
+        setPaymentMethod("CASH");
+        setSearchTerm("");
+        setSearchResults([]);
+        loadRecentSales();
+      })
+      .catch((cause: unknown) =>
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : "A belső felhasználás rögzítése nem sikerült.",
         ),
       )
       .finally(() => setCheckingOut(false));
@@ -559,14 +754,16 @@ export function PilotPosTerminalPage() {
         type="button"
         aria-pressed={selected}
         onClick={() => setPaymentMethod(value)}
-        className={`h-12 cursor-pointer rounded-lg py-2.5 text-[11px] font-semibold ring-1 transition-colors ${selected ? "bg-pilot-aqua-600 text-white ring-pilot-aqua-600" : "bg-white text-pilot-grey-900 ring-pilot-grey-200 hover:bg-pilot-grey-50"}`}
+        className={`h-12 cursor-pointer rounded-lg py-2.5 text-[13px] font-semibold ring-1 transition-colors ${selected ? "bg-pilot-aqua-600 text-white ring-pilot-aqua-600" : "bg-white text-pilot-grey-900 ring-pilot-grey-200 hover:bg-pilot-grey-50"}`}
       >
         {label}
       </button>
     );
   };
   const invoicing = paymentMethod === "INVOICE";
-  const payableGross = invoicing ? posInvoiceTotal(invoiceLines) : totalGross;
+  const payableGross = invoicing
+    ? posInvoiceTotal(invoiceLines)
+    : totalGross - redeemedHuf;
 
   if (!canView) {
     return (
@@ -597,13 +794,22 @@ export function PilotPosTerminalPage() {
           description="Keresés, kosár és fizetés egy képernyőn. A készlet az Acropora OS-ből jön."
         />
         {canView ? (
-          <button
-            type="button"
-            onClick={() => router.push("/pos/osszesito")}
-            className="mt-3 text-[11px] font-semibold text-pilot-aqua-700 hover:underline"
-          >
-            Összesítő fizetési módonként
-          </button>
+          <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1">
+            <button
+              type="button"
+              onClick={() => router.push("/pos/osszesito")}
+              className="text-[13px] font-semibold text-pilot-aqua-700 hover:underline"
+            >
+              Összesítő fizetési módonként
+            </button>
+            <button
+              type="button"
+              onClick={() => router.push("/pos/belso-felhasznalas")}
+              className="text-[13px] font-semibold text-pilot-aqua-700 hover:underline"
+            >
+              Belső felhasználás havonta
+            </button>
+          </div>
         ) : null}
       </div>
 
@@ -620,12 +826,40 @@ export function PilotPosTerminalPage() {
             description={
               lastResult.stockWarnings.length > 0
                 ? `Figyelem, negatívba fordult a nyilvántartott készlet: ${lastResult.stockWarnings.map((warning) => `${warning.productName} (${warning.resultingQty})`).join(", ")}. Ez nem akadályozta meg az eladás rögzítését.`
-                : "A készlet helyileg lekönyvelve. A UNAS-szinkron a háttérben, ettől függetlenül fut."
+                : `A készlet helyileg lekönyvelve. A UNAS-szinkron a háttérben, ettől függetlenül fut.${lastResult.detail.loyaltyRedeemedPoints ? ` Pontból fizetve: ${lastResult.detail.loyaltyRedeemedPoints} pont.` : ""}${lastResult.loyalty ? ` ${loyaltySentence(lastResult.loyalty)}` : ""}`
             }
             action={
               <button
                 type="button"
                 onClick={() => setLastResult(null)}
+                aria-label="Bezárás"
+              >
+                <Icon name="x" size={14} />
+              </button>
+            }
+          />
+        </div>
+      ) : null}
+
+      {lastInternalUse ? (
+        <div className={`${PAGE_GUTTER_MX} mb-5`}>
+          <Alert
+            variant="info"
+            className={
+              lastInternalUse.stockWarnings.length > 0
+                ? "!border-pilot-amber-100 !bg-pilot-amber-50 !text-pilot-amber-700"
+                : "!border-pilot-aqua-200 !bg-pilot-aqua-50 !text-pilot-aqua-700"
+            }
+            title={`Belső felhasználás rögzítve: ${lastInternalUse.detail.number}`}
+            description={
+              lastInternalUse.stockWarnings.length > 0
+                ? `Figyelem, negatívba fordult a nyilvántartott készlet: ${lastInternalUse.stockWarnings.map((warning) => `${warning.productName} (${warning.resultingQty})`).join(", ")}. Ez nem akadályozta meg a rögzítést.`
+                : "Nem eladás: a bevételbe nem számít. A készlet helyileg lekönyvelve, a UNAS-szinkron a háttérben fut."
+            }
+            action={
+              <button
+                type="button"
+                onClick={() => setLastInternalUse(null)}
                 aria-label="Bezárás"
               >
                 <Icon name="x" size={14} />
@@ -673,9 +907,9 @@ export function PilotPosTerminalPage() {
                 ).map(([field, label, type]) => (
                   <label
                     key={field}
-                    className="flex min-w-0 flex-col gap-1 text-xs"
+                    className="flex min-w-0 flex-col gap-1 text-[13px]"
                   >
-                    <span className="text-[10px] font-medium text-pilot-grey-500">
+                    <span className="text-[13px] font-medium text-pilot-grey-500">
                       {label}
                     </span>
                     <input
@@ -691,12 +925,12 @@ export function PilotPosTerminalPage() {
                             : current,
                         )
                       }
-                      className="h-[38px] w-full min-w-0 rounded-lg bg-white px-3 py-2 text-xs text-pilot-grey-900 ring-1 ring-pilot-grey-200 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
+                      className="h-[38px] w-full min-w-0 rounded-lg bg-white px-3 py-2 text-[13px] text-pilot-grey-900 ring-1 ring-pilot-grey-200 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
                     />
                   </label>
                 ))}
-                <label className="flex min-w-0 flex-col gap-1 text-xs">
-                  <span className="text-[10px] font-medium text-pilot-grey-500">
+                <label className="flex min-w-0 flex-col gap-1 text-[13px]">
+                  <span className="text-[13px] font-medium text-pilot-grey-500">
                     ÁFA
                   </span>
                   <PilotSelect
@@ -718,13 +952,13 @@ export function PilotPosTerminalPage() {
                     ))}
                   </PilotSelect>
                 </label>
-                <p className="text-[10px] text-pilot-grey-600 sm:col-span-4">
+                <p className="text-[13px] text-pilot-grey-600 sm:col-span-4">
                   Készletet nem von le; a végösszegben és a számlán benne van.
                 </p>
                 {manualTried && manualProblem ? (
                   <p
                     role="alert"
-                    className="text-[11px] text-pilot-red-700 sm:col-span-4"
+                    className="text-[13px] text-pilot-red-700 sm:col-span-4"
                   >
                     {manualProblem}
                   </p>
@@ -757,7 +991,7 @@ export function PilotPosTerminalPage() {
                 onChange={(event) => setSearchTerm(event.target.value)}
                 placeholder="Cikkszám, terméknév vagy vonalkód…"
                 aria-label="Termék keresése"
-                className="h-[50px] w-full min-w-0 rounded-lg bg-white pl-10 pr-3 text-xs text-pilot-grey-900 ring-1 ring-pilot-grey-200 placeholder:text-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
+                className="h-[50px] w-full min-w-0 rounded-lg bg-white pl-10 pr-3 text-[13px] text-pilot-grey-900 ring-1 ring-pilot-grey-200 placeholder:text-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
               />
             </div>
             {/*
@@ -768,7 +1002,7 @@ export function PilotPosTerminalPage() {
             <p
               role="status"
               aria-live="polite"
-              className={`mt-3 flex h-[50px] items-center rounded-lg px-3 text-[11px] text-pilot-aqua-700 ${
+              className={`mt-3 flex h-[50px] items-center rounded-lg px-3 text-[13px] text-pilot-aqua-700 ${
                 lastAdded ? "bg-pilot-aqua-50" : ""
               }`}
             >
@@ -794,7 +1028,8 @@ export function PilotPosTerminalPage() {
                 <Skeleton className="h-4 w-1/2" />
               </div>
             ) : searchResults.length === 0 ? (
-              <p className="px-5 py-8 text-xs text-pilot-grey-500">
+              /* an empty card is one line, not a tall box (Picasso 3.19, acrobot 62633; the same below for the day's sales and internal uses) */
+              <p className="px-5 py-3 text-[13px] text-pilot-grey-500">
                 {searchTerm.trim()
                   ? "Nincs találat."
                   : "Keress cikkszám, terméknév vagy vonalkód alapján."}
@@ -811,7 +1046,7 @@ export function PilotPosTerminalPage() {
                     <span className="block break-words text-[13px] font-semibold text-pilot-grey-900">
                       {product.productName}
                     </span>
-                    <span className="mt-1 block break-all text-[10px] text-pilot-grey-500">
+                    <span className="mt-1 block break-all text-[13px] text-pilot-grey-500">
                       {product.sku}
                     </span>
                   </span>
@@ -824,7 +1059,7 @@ export function PilotPosTerminalPage() {
                         : "Nincs ár"}
                     </span>
                     <span
-                      className={`mt-1 block text-[10px] tabular-nums ${Number(product.currentStock) <= 0 ? "text-pilot-amber-700" : "text-pilot-grey-600"}`}
+                      className={`mt-1 block text-[13px] tabular-nums ${Number(product.currentStock) <= 0 ? "text-pilot-amber-700" : "text-pilot-grey-600"}`}
                     >
                       Készlet: {product.currentStock} {product.unit}
                     </span>
@@ -844,7 +1079,7 @@ export function PilotPosTerminalPage() {
             <PilotCardHeader
               title="Mai eladások"
               action={
-                <span className="text-[10px] text-pilot-grey-500">
+                <span className="text-[13px] text-pilot-grey-500">
                   Csak a mai nap · legfeljebb 10
                 </span>
               }
@@ -854,7 +1089,7 @@ export function PilotPosTerminalPage() {
                 <Skeleton className="h-4 w-1/3" />
               </div>
             ) : recentSales.length === 0 ? (
-              <p className="px-5 py-8 text-center text-xs text-pilot-grey-500">
+              <p className="px-5 py-3 text-[13px] text-pilot-grey-500">
                 Ma még nem történt eladás.
               </p>
             ) : (
@@ -867,10 +1102,10 @@ export function PilotPosTerminalPage() {
                     className="grid w-full grid-cols-[minmax(0,1fr)_auto_12px] items-center gap-3 border-b border-pilot-grey-100 py-4 text-left last:border-0 hover:bg-pilot-grey-50"
                   >
                     <span className="min-w-0">
-                      <span className="block break-all text-xs font-semibold text-pilot-grey-900">
+                      <span className="block break-all text-[13px] font-semibold text-pilot-grey-900">
                         {sale.orderNumber}
                       </span>
-                      <span className="mt-1 block text-[10px] text-pilot-grey-500">
+                      <span className="mt-1 block text-[13px] text-pilot-grey-500">
                         {new Date(sale.createdAt).toLocaleTimeString("hu-HU", {
                           hour: "2-digit",
                           minute: "2-digit",
@@ -882,7 +1117,7 @@ export function PilotPosTerminalPage() {
                         · {sale.lineCount} tétel
                       </span>
                     </span>
-                    <span className="whitespace-nowrap text-xs font-semibold tabular-nums text-pilot-grey-900">
+                    <span className="whitespace-nowrap text-[13px] font-semibold tabular-nums text-pilot-grey-900">
                       {formatMoney(sale.totalGross, "HUF", {
                         fractionDigits: 2,
                       })}
@@ -891,6 +1126,54 @@ export function PilotPosTerminalPage() {
                       ›
                     </span>
                   </button>
+                ))}
+              </div>
+            )}
+          </PilotCard>
+
+          <PilotCard>
+            <PilotCardHeader
+              title="Mai belső felhasználások"
+              action={
+                <span className="text-[13px] text-pilot-grey-500">
+                  Nem eladás · beszerzési áron
+                </span>
+              }
+            />
+            {recentInternalUses.length === 0 ? (
+              <p className="px-5 py-3 text-[13px] text-pilot-grey-500">
+                Ma még nem volt belső felhasználás.
+              </p>
+            ) : (
+              <div className="px-4" data-testid="pos-internal-uses">
+                {recentInternalUses.map((item) => (
+                  <div
+                    key={item.id}
+                    className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-pilot-grey-100 py-4 last:border-0"
+                  >
+                    <span className="min-w-0">
+                      <span className="block break-all text-[13px] font-semibold text-pilot-grey-900">
+                        {item.number}
+                      </span>
+                      <span className="mt-1 block text-[13px] text-pilot-grey-500">
+                        {new Date(item.occurredAt).toLocaleTimeString("hu-HU", {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}{" "}
+                        · {item.performedByName ?? "—"} · {item.lineCount} tétel
+                      </span>
+                      <span className="mt-1 block break-words text-[13px] text-pilot-grey-700">
+                        {item.note}
+                      </span>
+                    </span>
+                    <span className="whitespace-nowrap text-[13px] font-semibold tabular-nums text-pilot-grey-900">
+                      {item.totalCost === null
+                        ? "ár nélkül"
+                        : formatMoney(item.totalCost, "HUF", {
+                            fractionDigits: 0,
+                          })}
+                    </span>
+                  </div>
                 ))}
               </div>
             )}
@@ -913,7 +1196,7 @@ export function PilotPosTerminalPage() {
               {cart.length === 0 ? (
                 <div className="flex flex-col items-center gap-3 px-5 py-10 text-center">
                   <Icon name="cart" size={24} className="text-pilot-grey-500" />
-                  <p className="text-xs text-pilot-grey-500">
+                  <p className="text-[13px] text-pilot-grey-500">
                     A kosár üres. Keress rá egy termékre a hozzáadáshoz.
                   </p>
                 </div>
@@ -932,7 +1215,7 @@ export function PilotPosTerminalPage() {
                           <p className="break-words text-[13px] font-semibold leading-4 text-pilot-grey-900">
                             {line.productName}
                           </p>
-                          <p className="mt-0.5 break-all text-[10px] leading-[14px] text-pilot-grey-500">
+                          <p className="mt-0.5 break-all text-[13px] leading-[14px] text-pilot-grey-500">
                             {line.manual
                               ? `Kézi tétel · ${line.vatRate}% ÁFA · készlet nélkül`
                               : line.sku}
@@ -979,7 +1262,7 @@ export function PilotPosTerminalPage() {
                           }
                         />
                       </div>
-                      <p className="mt-1 text-right text-xs font-semibold leading-4 tabular-nums text-pilot-grey-900">
+                      <p className="mt-1 text-right text-[13px] font-semibold leading-4 tabular-nums text-pilot-grey-900">
                         {formatMoney(
                           line.unitGross *
                             line.quantity *
@@ -998,6 +1281,140 @@ export function PilotPosTerminalPage() {
               data-testid="pos-cart-footer"
               className="flex shrink-0 flex-col gap-3 border-t border-pilot-grey-200 bg-white p-4"
             >
+              {loyaltyCard ? (
+                <div data-testid="pos-customer" className="flex flex-col gap-2">
+                  <p className="text-[13px] font-medium text-pilot-grey-500">
+                    Vevő (hűségpont)
+                  </p>
+                  {customer ? (
+                    <div
+                      data-testid="pos-customer-chosen"
+                      className="flex items-start justify-between gap-2 rounded-lg bg-pilot-aqua-50 px-3 py-2 text-[13px] text-pilot-grey-900"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold">
+                          {customer.name}
+                        </p>
+                        <p className="text-pilot-grey-600">
+                          {customer.customerNumber}
+                          {customer.email ? ` · ${customer.email}` : ""}
+                        </p>
+                        {customer.email ? (
+                          <p className="text-pilot-grey-600">
+                            {customer.loyaltyBalance === null
+                              ? "Még nincs pont-egyenlege a webshopban."
+                              : `Egyenleg: ${customer.loyaltyBalance} pont`}
+                          </p>
+                        ) : (
+                          <p className="text-pilot-amber-700">
+                            Nincs e-mail-címe: a pont nem írható jóvá.
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setCustomer(null)}
+                        aria-label="Vevő levétele"
+                        className="shrink-0"
+                      >
+                        <Icon name="x" size={14} />
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={customerNumber}
+                        onChange={(event) =>
+                          setCustomerNumber(event.target.value)
+                        }
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") {
+                            event.preventDefault();
+                            lookupCustomer();
+                          }
+                        }}
+                        aria-label="Vevőszám vagy QR"
+                        placeholder="Vevőszám, vagy olvasd be a QR-kódot"
+                        autoComplete="off"
+                        className="h-[38px] min-w-0 flex-1 rounded-lg bg-white px-3 py-2 text-[13px] text-pilot-grey-900 ring-1 ring-pilot-grey-200 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={lookupCustomer}
+                        disabled={!customerNumber.trim() || lookingUpCustomer}
+                        className="h-[38px] shrink-0 cursor-pointer rounded-lg bg-pilot-aqua-600 px-3 text-[13px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        Keresés
+                      </button>
+                    </div>
+                  )}
+                  {customer && redemptionRules && customer.loyaltyBalance ? (
+                    <div
+                      data-testid="pos-redeem"
+                      className="flex flex-col gap-1 rounded-lg ring-1 ring-pilot-grey-200 p-2 text-[13px]"
+                    >
+                      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
+                        <NumberInput
+                          label="Beváltott pont"
+                          ariaLabel="Beváltott pont"
+                          suffix="pont"
+                          value={redeemPoints}
+                          min={0}
+                          onChange={(value) => {
+                            setRedeemPoints(
+                              Number.isFinite(value) && value > 0 ? value : 0,
+                            );
+                            redeemKeyRef.current = null;
+                          }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRedeemPoints(
+                              maxPosRedeemablePoints(
+                                customer.loyaltyBalance ?? 0,
+                                totalGross,
+                                redemptionRules,
+                              ),
+                            );
+                            redeemKeyRef.current = null;
+                          }}
+                          className="h-[38px] shrink-0 cursor-pointer rounded-lg bg-pilot-aqua-600 px-3 text-[13px] font-semibold text-white"
+                        >
+                          Mind
+                        </button>
+                      </div>
+                      {redemptionCheck && !redemptionCheck.ok ? (
+                        <p
+                          role="alert"
+                          data-testid="pos-redeem-error"
+                          className="text-pilot-red-700"
+                        >
+                          {redemptionCheck.reason}
+                        </p>
+                      ) : null}
+                      {redemptionCheck?.ok ? (
+                        <p
+                          data-testid="pos-redeem-value"
+                          className="text-pilot-grey-600"
+                        >
+                          {`Pontból: −${formatMoney(redemptionCheck.valueHuf, "HUF", { fractionDigits: 0 })}`}
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null}
+                  {customerError ? (
+                    <p
+                      role="alert"
+                      data-testid="pos-customer-error"
+                      className="text-[13px] text-pilot-red-700"
+                    >
+                      {customerError}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
               <div className="grid grid-cols-[160px_minmax(0,1fr)] items-center gap-3">
                 <NumberInput
                   label="Végösszeg kedvezmény"
@@ -1007,51 +1424,91 @@ export function PilotPosTerminalPage() {
                   min={0}
                   onChange={(value) => setDiscountPercent(clampDiscount(value))}
                 />
-                <div className="flex items-center justify-end gap-2 text-[11px]">
+                <div className="flex items-center justify-end gap-2 text-[13px]">
                   <span className="text-pilot-grey-600">Részösszeg</span>
                   <span className="whitespace-nowrap font-medium tabular-nums text-pilot-grey-900">
                     {formatMoney(subtotalGross, "HUF", { fractionDigits: 2 })}
                   </span>
                 </div>
               </div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs text-pilot-grey-600">Fizetendő</span>
-                <p className="text-[26px] font-semibold leading-tight tabular-nums text-pilot-grey-900">
-                  {formatMoney(payableGross, "HUF", { fractionDigits: 2 })}
+              {internalUse ? (
+                <p
+                  className="rounded-lg bg-pilot-grey-100 px-3 py-3 text-[13px] text-pilot-grey-700"
+                  data-testid="pos-internal-use-notice"
+                >
+                  Belső felhasználás: nem eladás, nincs fizetés, és a bevételbe
+                  nem számít. A készlet csökken, az érték beszerzési áron kerül
+                  a nyilvántartásba.
                 </p>
-              </div>
+              ) : (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[13px] text-pilot-grey-600">
+                    Fizetendő
+                  </span>
+                  <p className="text-[26px] font-semibold leading-tight tabular-nums text-pilot-grey-900">
+                    {formatMoney(payableGross, "HUF", { fractionDigits: 2 })}
+                  </p>
+                </div>
+              )}
               <div>
-                <p className="mb-2 text-[11px] text-pilot-grey-600">
+                <p className="mb-2 text-[13px] text-pilot-grey-600">
                   Fizetési mód
                 </p>
                 <div
-                  className={`grid ${checkoutOptions.length === 3 ? "grid-cols-3" : "grid-cols-2"} gap-2 text-[11px] font-semibold`}
+                  className={`grid ${checkoutOptions.length === 3 ? "grid-cols-3" : "grid-cols-2"} gap-2 text-[13px] font-semibold`}
                 >
                   {checkoutOptions.map(renderCheckoutOption)}
                 </div>
-                <div className="mt-2 grid grid-cols-1 text-[11px] font-semibold">
+                <div className="mt-2 grid grid-cols-2 gap-2 text-[13px] font-semibold">
                   {renderCheckoutOption(CASH_DESK_OPTION)}
+                  {renderCheckoutOption(INTERNAL_USE_OPTION)}
                 </div>
               </div>
+              {internalUse ? (
+                <label className="block text-[13px] text-pilot-grey-700">
+                  <span className="mb-1 block font-semibold">
+                    Miért vették ki? (kötelező)
+                  </span>
+                  <textarea
+                    value={internalNote}
+                    onChange={(event) => setInternalNote(event.target.value)}
+                    maxLength={POS_INTERNAL_USE_NOTE_MAX}
+                    rows={3}
+                    className="w-full rounded-lg border border-pilot-grey-200 bg-white px-3 py-2 text-[13px] text-pilot-grey-900 focus:border-pilot-aqua-600 focus:outline-none"
+                    placeholder="Például: a bemutató akváriumba, műhely, csere a vevőnek"
+                  />
+                  <span className="mt-1 block text-right text-[13px] text-pilot-grey-500">
+                    {internalNote.length} / {POS_INTERNAL_USE_NOTE_MAX}
+                  </span>
+                </label>
+              ) : null}
+              {internalUse && internalUseManualLines.length > 0 ? (
+                <Alert
+                  variant="danger"
+                  className="!px-3 !py-2 [&_p]:!text-[13px]"
+                  title="Kézi tétel nem lehet belső felhasználás"
+                  description={`Csak termék rögzíthető így; vedd ki a kosárból: ${internalUseManualLines.map((line) => line.productName).join(", ")}.`}
+                />
+              ) : null}
               {stockWarnings.length > 0 ? (
                 <div data-testid="pos-stock-warning">
                   <Alert
                     variant="info"
                     role="alert"
-                    className="!border-pilot-amber-100 !bg-pilot-amber-50 !text-pilot-amber-700 !px-3 !py-2 [&_p]:!text-[10px]"
+                    className="!border-pilot-amber-100 !bg-pilot-amber-50 !text-pilot-amber-700 !px-3 !py-2 [&_p]:!text-[13px]"
                     title="A mennyiség meghaladja a készletet"
                     description={`${stockWarnings[0]!.sku}: kosár ${stockWarnings[0]!.quantity} ${stockWarnings[0]!.unit}, készlet ${stockWarnings[0]!.currentStock} ${stockWarnings[0]!.unit}${stockWarnings.length > 1 ? `; további ${stockWarnings.length - 1} termék` : ""}. Eladás engedélyezett; keresési készlet alapján becslés.`}
                   />
                 </div>
               ) : (
-                <p className="rounded-lg bg-pilot-grey-100 px-3 py-4 text-[10px] text-pilot-grey-600">
+                <p className="rounded-lg bg-pilot-grey-100 px-3 py-4 text-[13px] text-pilot-grey-600">
                   Negatív készlet engedélyezett, figyelmeztetéssel.
                 </p>
               )}
               {missingVat.length > 0 ? (
                 <Alert
                   variant="danger"
-                  className="!px-3 !py-2 [&_p]:!text-[10px]"
+                  className="!px-3 !py-2 [&_p]:!text-[13px]"
                   title="Hiányzó ÁFA kulcs"
                   description={`Nincs beállítva ÁFA kulcs ehhez a termékhez: ${missingVat[0]!.sku}${missingVat.length > 1 ? ` (+${missingVat.length - 1} termék)` : ""}.`}
                 />
@@ -1059,7 +1516,7 @@ export function PilotPosTerminalPage() {
               {error ? (
                 <Alert
                   variant="danger"
-                  className="!px-3 !py-2 [&_p]:!text-[10px]"
+                  className="!px-3 !py-2 [&_p]:!text-[13px]"
                   title="Hiba történt"
                   description={error}
                   action={
@@ -1074,7 +1531,7 @@ export function PilotPosTerminalPage() {
                 />
               ) : null}
               {invoicing && canInvoice ? (
-                <div className="text-xs font-semibold [&_button]:!h-[42px] [&_button]:!rounded-lg">
+                <div className="text-[13px] font-semibold [&_button]:!h-[42px] [&_button]:!rounded-lg">
                   <PilotButton
                     variant="primary"
                     size="regular"
@@ -1085,20 +1542,42 @@ export function PilotPosTerminalPage() {
                     {`Tovább a számlához · ${formatMoney(payableGross, "HUF", { fractionDigits: 2 })}`}
                   </PilotButton>
                 </div>
+              ) : internalUse && canManage ? (
+                <div className="text-[13px] font-semibold [&_button]:!h-[42px] [&_button]:!rounded-lg">
+                  <PilotButton
+                    variant="primary"
+                    size="regular"
+                    fullWidth
+                    onClick={recordInternalUse}
+                    disabled={
+                      cart.length === 0 ||
+                      checkingOut ||
+                      internalNoteMissing ||
+                      internalUseManualLines.length > 0
+                    }
+                  >
+                    {checkingOut
+                      ? "Rögzítés folyamatban…"
+                      : "Belső felhasználás rögzítése"}
+                  </PilotButton>
+                </div>
               ) : !invoicing && canManage ? (
-                <div className="text-xs font-semibold [&_button]:!h-[42px] [&_button]:!rounded-lg">
+                <div className="text-[13px] font-semibold [&_button]:!h-[42px] [&_button]:!rounded-lg">
                   <PilotButton
                     variant="primary"
                     size="regular"
                     fullWidth
                     onClick={checkout}
                     disabled={
-                      cart.length === 0 || checkingOut || missingVat.length > 0
+                      cart.length === 0 ||
+                      checkingOut ||
+                      missingVat.length > 0 ||
+                      redemptionRefused
                     }
                   >
                     {checkingOut
                       ? "Fizetés folyamatban…"
-                      : `Fizetés · ${formatMoney(totalGross, "HUF", { fractionDigits: 2 })}`}
+                      : `Fizetés · ${formatMoney(totalGross - redeemedHuf, "HUF", { fractionDigits: 2 })}`}
                   </PilotButton>
                 </div>
               ) : null}

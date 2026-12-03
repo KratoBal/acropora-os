@@ -17,6 +17,7 @@ const invoiceApi = vi.hoisted(() => ({
   issueSummary: vi.fn(),
   issue: vi.fn(),
   downloadPdf: vi.fn(),
+  deleteDraft: vi.fn(),
 }));
 const auth = vi.hoisted(() => ({ session: null as Session | null }));
 
@@ -135,6 +136,43 @@ describe("MaintenanceInvoicePanel", () => {
     await screen.findByText("127 000 Ft");
   });
 
+  // measured on stage (2026-11-26, 1440 px): the button showed while the existing draft was still being read
+  it("while the invoice is still being read, it offers no create-draft button; then it shows the existing draft", async () => {
+    certificatesApi.list.mockResolvedValue([signedCertificate]);
+    let answer: (value: MaintenanceInvoiceSummary | null) => void = () => {};
+    invoiceApi.byCertificate.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+
+    render(<MaintenanceInvoicePanel serviceJobId="job-1" />);
+
+    await waitFor(() => expect(invoiceApi.byCertificate).toHaveBeenCalled());
+    expect(screen.getByText("Betöltés…")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Piszkozat készítése" }),
+    ).toBeNull();
+    answer(invoiceSummary);
+    await screen.findByText("127 000 Ft");
+    expect(
+      screen.queryByRole("button", { name: "Piszkozat készítése" }),
+    ).toBeNull();
+  });
+
+  it("a failed invoice read says so once, with no loading line under it", async () => {
+    certificatesApi.list.mockResolvedValue([signedCertificate]);
+    invoiceApi.byCertificate.mockRejectedValue(new Error("Hálózati hiba."));
+
+    render(<MaintenanceInvoicePanel serviceJobId="job-1" />);
+
+    await screen.findByText("Hálózati hiba.");
+    expect(screen.queryByText("Betöltés…")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Piszkozat készítése" }),
+    ).toBeNull();
+  });
+
   it("shows the amount, a download button and a disabled, labelled Kiállítás button when a draft exists", async () => {
     certificatesApi.list.mockResolvedValue([signedCertificate]);
     invoiceApi.byCertificate.mockResolvedValue(invoiceSummary);
@@ -147,6 +185,17 @@ describe("MaintenanceInvoicePanel", () => {
     expect(screen.getByText("A kiállítás még nincs bekapcsolva.")).toBeTruthy();
     expect(
       screen.getByRole("button", { name: "Előnézet letöltése" }),
+    ).toBeTruthy();
+    // Picasso 3.29 (acrobot 62594): the reason stands beside the disabled button, before Piszkozat törlése, and the button names it
+    const why = screen.getByText("A kiállítás még nincs bekapcsolva.");
+    expect(issueButton.getAttribute("aria-describedby")).toBe(why.id);
+    const remove = screen.getByRole("button", { name: /Piszkozat törlése/ });
+    expect(
+      issueButton.compareDocumentPosition(why) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      why.compareDocumentPosition(remove) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   });
 
@@ -332,5 +381,167 @@ describe("MaintenanceInvoicePanel", () => {
     await screen.findByText(/válasza nem érkezett meg/);
     expect(screen.queryByRole("button", { name: "Kiállítás" })).toBeNull();
     expect(screen.queryByRole("button", { name: /letöltése/ })).toBeNull();
+  });
+});
+
+/*
+  A SZÁMLA-KÁRTYA ÚJRATÖLT, HA A TESTVÉR-PANEL VÁLTOZTATOTT (stage-végigjárás, 2026-11-18): az aláírt igazolás feltöltése után a kártya a régi mondatot mutatta. MI PIROSÍT: ha a
+  `refreshKey` változása nem tölti újra az igazolást és a számlát.
+*/
+describe("MaintenanceInvoicePanel -- újratöltés a testvér-panel jelzésére", () => {
+  it("a refreshKey változására újra lekéri az igazolást", async () => {
+    auth.session = session("dev-token");
+    certificatesApi.list.mockReset().mockResolvedValue([]);
+    const { rerender } = render(
+      <MaintenanceInvoicePanel serviceJobId="job-1" refreshKey={0} />,
+    );
+    await waitFor(() => expect(certificatesApi.list).toHaveBeenCalledTimes(1));
+    rerender(<MaintenanceInvoicePanel serviceJobId="job-1" refreshKey={1} />);
+    await waitFor(() => expect(certificatesApi.list).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe("MaintenanceInvoicePanel -- a piszkozat törlése (Luca kérése, KT-2026-009)", () => {
+  const withDraft = () => {
+    certificatesApi.list.mockResolvedValue([signedCertificate]);
+    invoiceApi.byCertificate.mockResolvedValue(invoiceSummary);
+  };
+
+  it("offers the delete on a draft, asks first, and after the delete offers a fresh draft", async () => {
+    withDraft();
+    invoiceApi.deleteDraft.mockResolvedValue({ deleted: true });
+    render(<MaintenanceInvoicePanel serviceJobId="job-1" />);
+    await screen.findByText("127 000 Ft");
+    // the reload after the delete finds no invoice any more
+    invoiceApi.byCertificate.mockResolvedValue(null);
+
+    fireEvent.click(screen.getByRole("button", { name: "Piszkozat törlése" }));
+    expect(invoiceApi.deleteDraft).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: "Törlöm" }));
+
+    await waitFor(() =>
+      expect(invoiceApi.deleteDraft).toHaveBeenCalledWith(
+        "dev-token",
+        "invoice-1",
+      ),
+    );
+    await screen.findByRole("button", { name: "Piszkozat készítése" });
+    expect(screen.queryByText("127 000 Ft")).toBeNull();
+  });
+
+  it("sends nothing when the question is cancelled", async () => {
+    withDraft();
+    render(<MaintenanceInvoicePanel serviceJobId="job-1" />);
+    await screen.findByText("127 000 Ft");
+
+    fireEvent.click(screen.getByRole("button", { name: "Piszkozat törlése" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Mégsem" }));
+
+    expect(invoiceApi.deleteDraft).not.toHaveBeenCalled();
+    expect(screen.getByText("127 000 Ft")).toBeTruthy();
+  });
+
+  it("shows the server's sentence and keeps the draft when the delete is refused", async () => {
+    withDraft();
+    invoiceApi.deleteDraft.mockRejectedValue(
+      new Error(
+        "A kiállítás elindult, és a kimenete még nem ismert, ezért a bizonylat nem törölhető.",
+      ),
+    );
+    render(<MaintenanceInvoicePanel serviceJobId="job-1" />);
+    await screen.findByText("127 000 Ft");
+
+    fireEvent.click(screen.getByRole("button", { name: "Piszkozat törlése" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Törlöm" }));
+
+    await screen.findByText(/A kiállítás elindult/);
+    expect(screen.getByText("127 000 Ft")).toBeTruthy();
+  });
+
+  /*
+    A SZTORNÓZOTT SZÁMLA JELE (kártya 2cd1ed80): a panel kimondja, hogy a kiállított számla sztornózva van. MI PIROSÍT: ha a jelzés nem a szerver `cancelled` jeléből
+    jön; ha egy nem sztornózott kiállított számlán is megjelenik; ha a piszkozaton megjelenne.
+  */
+  // acrobot 62227: after a cancellation a new invoice can be made on the same certificate; the server supersedes the cancelled one
+  it("a cancelled invoice offers a new draft on the same certificate, and the new draft takes its place", async () => {
+    certificatesApi.list.mockResolvedValue([signedCertificate]);
+    invoiceApi.byCertificate.mockResolvedValue({
+      ...invoiceSummary,
+      status: "ISSUED",
+      invoiceNumber: "E-ACR-2026-77",
+      cancelled: true,
+    });
+    invoiceApi.draft.mockResolvedValue({
+      ...invoiceSummary,
+      id: "invoice-2",
+      grossAmount: "130000",
+    });
+    render(<MaintenanceInvoicePanel serviceJobId="job-1" />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Új számla-piszkozat" }),
+    );
+    await waitFor(() =>
+      expect(invoiceApi.draft).toHaveBeenCalledWith("dev-token", "cert-1"),
+    );
+    await screen.findByText("130 000 Ft");
+    expect(screen.queryByText("Ez a számla sztornózva van")).toBeNull();
+  });
+
+  it("a plain issued invoice offers no new draft", async () => {
+    certificatesApi.list.mockResolvedValue([signedCertificate]);
+    invoiceApi.byCertificate.mockResolvedValue({
+      ...invoiceSummary,
+      status: "ISSUED",
+      invoiceNumber: "E-ACR-2026-78",
+    });
+    render(<MaintenanceInvoicePanel serviceJobId="job-1" />);
+    await screen.findByText("E-ACR-2026-78");
+    expect(
+      screen.queryByRole("button", { name: "Új számla-piszkozat" }),
+    ).toBeNull();
+  });
+
+  it("says a cancelled issued invoice is cancelled, and says nothing on a plain issued one or a draft", async () => {
+    certificatesApi.list.mockResolvedValue([signedCertificate]);
+    invoiceApi.byCertificate.mockResolvedValue({
+      ...invoiceSummary,
+      status: "ISSUED",
+      invoiceNumber: "E-ACR-2026-77",
+      cancelled: true,
+    });
+    const first = render(<MaintenanceInvoicePanel serviceJobId="job-1" />);
+    await screen.findByText("E-ACR-2026-77");
+    expect(screen.getByText("Ez a számla sztornózva van")).toBeTruthy();
+    first.unmount();
+
+    invoiceApi.byCertificate.mockResolvedValue({
+      ...invoiceSummary,
+      status: "ISSUED",
+      invoiceNumber: "E-ACR-2026-78",
+    });
+    const second = render(<MaintenanceInvoicePanel serviceJobId="job-1" />);
+    await screen.findByText("E-ACR-2026-78");
+    expect(screen.queryByText("Ez a számla sztornózva van")).toBeNull();
+    second.unmount();
+
+    invoiceApi.byCertificate.mockResolvedValue({ ...invoiceSummary });
+    render(<MaintenanceInvoicePanel serviceJobId="job-1" />);
+    await screen.findByText("127 000 Ft");
+    expect(screen.queryByText("Ez a számla sztornózva van")).toBeNull();
+  });
+
+  it("offers no delete on an issued invoice", async () => {
+    certificatesApi.list.mockResolvedValue([signedCertificate]);
+    invoiceApi.byCertificate.mockResolvedValue({
+      ...invoiceSummary,
+      status: "ISSUED",
+      invoiceNumber: "E-ACR-2026-77",
+    });
+    render(<MaintenanceInvoicePanel serviceJobId="job-1" />);
+
+    await screen.findByText("E-ACR-2026-77");
+    expect(
+      screen.queryByRole("button", { name: "Piszkozat törlése" }),
+    ).toBeNull();
   });
 });

@@ -1,5 +1,6 @@
 "use client";
 
+import { PilotBackLink } from "@/components/pilot/pilot-back-link";
 import {
   Alert,
   PilotDataGrid,
@@ -19,7 +20,7 @@ import {
   type ProductExtensionDetail,
   type ProductExtensionUpdateInput,
 } from "@acropora/types";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { FilterXSS, type IFilterXSSOptions } from "xss";
 
@@ -35,6 +36,7 @@ import { ProductHomepageCard } from "@/components/products/product-homepage-card
 import { ProductImage } from "@/components/products/product-image-source";
 import { ProductDoseEffectsCard } from "@/components/products/product-dose-effects-card";
 import { ProductManufacturerClaimsCard } from "@/components/products/product-manufacturer-claims-card";
+import { ProductDiscontinuationCard } from "@/components/products/product-discontinuation-card";
 import { ProductShippingProfileCard } from "@/components/products/product-shipping-profile-card";
 import { ProductSupplierPricesCard } from "@/components/products/product-supplier-prices-card";
 import { ProductBasicsEditor } from "@/components/products/product-basics-editor";
@@ -44,7 +46,9 @@ import { JevProductCard } from "@/components/jev-product-intelligence/jev-produc
 import { productApi } from "@/lib/api/products";
 import { currencyLabel } from "@/lib/format/currency";
 import { BarcodeEditor } from "./barcode-editor";
+import { unasStatusWithCode } from "@/lib/integrations/unas-status";
 import { VariantPriceEditor } from "./variant-price-editor";
+import { VariantVatRateEditor, vatRateLabel } from "./variant-vat-rate-editor";
 import { VariantSaleEditor } from "./variant-sale-editor";
 import { ProductImagesEditor } from "./product-images-editor";
 
@@ -253,6 +257,21 @@ const computeGrossPrice = (
   return (net * (1 + (Number.isFinite(vat) ? vat : 0) / 100)).toFixed(2);
 };
 
+/** A saját beállítás mezői, ahogy a doboz megnevezi őket, amíg nincs mentett érték (lásd a doboz jegyzetét). */
+const EXTENSION_FIELD_NAMES = [
+  "beszerzési deviza",
+  "utolsó beszerzési ár",
+  "minimumkészlet",
+  "optimális készlet",
+  "újrarendelési pont",
+  "biztonsági készlet",
+  "készletkövetés",
+  "automatikus újrarendelés",
+  "beszerzésből kizárva",
+  "kifutó termék",
+  "belső megjegyzés",
+];
+
 function ProductExtensionEditor({
   canManage,
   extension,
@@ -369,7 +388,7 @@ function ProductExtensionEditor({
               ["reorderPoint", "Újrarendelési pont", "0"],
               ["safetyStock", "Biztonsági készlet", "0"],
             ].map(([field, label, placeholder]) => (
-              <div key={field} className="text-xs font-medium text-dusk-600">
+              <div key={field} className="text-xs font-medium text-dusk-700">
                 <span>{label}</span>
                 <PilotInput
                   aria-label={label}
@@ -396,7 +415,7 @@ function ProductExtensionEditor({
             </p>
             {formIsHuf ? (
               <>
-                <div className="text-xs font-medium text-dusk-600">
+                <div className="text-xs font-medium text-dusk-700">
                   <span>Utolsó beszerzési nettó ár</span>
                   <PilotInput
                     aria-label="Utolsó beszerzési nettó ár"
@@ -409,7 +428,7 @@ function ProductExtensionEditor({
                     }
                   />
                 </div>
-                <div className="text-xs font-medium text-dusk-600">
+                <div className="text-xs font-medium text-dusk-700">
                   <span>Utolsó beszerzési ÁFA (%)</span>
                   <PilotInput
                     aria-label="Utolsó beszerzési ÁFA"
@@ -422,7 +441,7 @@ function ProductExtensionEditor({
                     }
                   />
                 </div>
-                <div className="text-xs font-medium text-dusk-600">
+                <div className="text-xs font-medium text-dusk-700">
                   <span>Bruttó ár</span>
                   <p className="mt-1 rounded-lg border border-dusk-100 bg-dusk-50 px-3 py-2 text-sm text-dusk-700">
                     {formatMoney(formGrossPrice, "HUF", { fractionDigits: 2 })}
@@ -430,7 +449,7 @@ function ProductExtensionEditor({
                 </div>
               </>
             ) : (
-              <div className="text-xs font-medium text-dusk-600">
+              <div className="text-xs font-medium text-dusk-700">
                 <span>
                   Utolsó beszerzési ár
                   {form.defaultPurchaseCurrency
@@ -469,7 +488,7 @@ function ProductExtensionEditor({
               </label>
             ))}
           </div>
-          <label className="block text-xs font-medium text-dusk-600">
+          <label className="block text-xs font-medium text-dusk-700">
             Belső megjegyzés
             <Textarea
               className="mt-1 min-h-24"
@@ -499,120 +518,131 @@ function ProductExtensionEditor({
         </form>
       ) : (
         <>
+          {/*
+            MENTETT BEÁLLÍTÁS NÉLKÜL EGY MONDAT, NEM TIZENKÉT ÜRES SOR (picasso leltár 3.21, 2026-11-26): a termék minden változatánál
+            ismétlődött ugyanaz a ~450 px-es, csupa "—" rács. A 2026-07-21-i döntés (4af1b2a14: a mezők mentés előtt is látszanak, ne egy
+            "nincs beállítva" mondat mögött) célja megmarad: a mondat megnevezi a mezőket, csak nem rajzol hozzájuk üres értéket.
+          */}
           {!extension ? (
             <p className="mt-2 text-xs text-dusk-500">
-              Ehhez a változathoz még nincs mentett saját beállítás, az alábbi
-              mezők üresek.
+              Ehhez a változathoz még nincs mentett saját beállítás. A
+              Szerkesztés gombbal adható meg: {EXTENSION_FIELD_NAMES.join(", ")}
+              .
             </p>
-          ) : null}
-          <dl className="mt-3 grid grid-cols-2 gap-3 text-xs sm:grid-cols-3">
-            <div>
-              <dt className="text-dusk-400">Beszerzési deviza</dt>
-              <dd className="mt-1 text-dusk-700">
-                {extension?.defaultPurchaseCurrency
-                  ? currencyLabel(extension.defaultPurchaseCurrency)
-                  : "—"}
-              </dd>
-            </div>
-            {isHufCurrency(extension?.defaultPurchaseCurrency) ? (
-              <>
+          ) : (
+            <dl className="mt-3 grid grid-cols-2 gap-3 text-xs sm:grid-cols-3">
+              <div>
+                <dt className="text-dusk-500">Beszerzési deviza</dt>
+                <dd className="mt-1 text-dusk-700">
+                  {extension?.defaultPurchaseCurrency
+                    ? currencyLabel(extension.defaultPurchaseCurrency)
+                    : "—"}
+                </dd>
+              </div>
+              {isHufCurrency(extension?.defaultPurchaseCurrency) ? (
+                <>
+                  <div>
+                    <dt className="text-dusk-500">
+                      Utolsó beszerzési nettó ár
+                    </dt>
+                    <dd className="mt-1 text-dusk-700">
+                      {formatMoney(extension?.lastPurchaseNetPrice, "HUF", {
+                        fractionDigits: 2,
+                      })}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-dusk-500">Utolsó beszerzési ÁFA</dt>
+                    <dd className="mt-1 text-dusk-700">
+                      {formatPercent(extension?.lastPurchaseVatRate)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-dusk-500">
+                      Utolsó beszerzési bruttó ár
+                    </dt>
+                    <dd className="mt-1 text-dusk-700">
+                      {formatMoney(
+                        computeGrossPrice(
+                          extension?.lastPurchaseNetPrice,
+                          extension?.lastPurchaseVatRate,
+                        ),
+                        "HUF",
+                        { fractionDigits: 2 },
+                      )}
+                    </dd>
+                  </div>
+                </>
+              ) : (
                 <div>
-                  <dt className="text-dusk-400">Utolsó beszerzési nettó ár</dt>
-                  <dd className="mt-1 text-dusk-700">
-                    {formatMoney(extension?.lastPurchaseNetPrice, "HUF", {
-                      fractionDigits: 2,
-                    })}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-dusk-400">Utolsó beszerzési ÁFA</dt>
-                  <dd className="mt-1 text-dusk-700">
-                    {formatPercent(extension?.lastPurchaseVatRate)}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-dusk-400">Utolsó beszerzési bruttó ár</dt>
+                  <dt className="text-dusk-500">Utolsó beszerzési ár</dt>
                   <dd className="mt-1 text-dusk-700">
                     {formatMoney(
-                      computeGrossPrice(
-                        extension?.lastPurchaseNetPrice,
-                        extension?.lastPurchaseVatRate,
-                      ),
-                      "HUF",
+                      extension?.lastPurchaseNetPrice,
+                      extension?.defaultPurchaseCurrency,
                       { fractionDigits: 2 },
                     )}
                   </dd>
                 </div>
-              </>
-            ) : (
+              )}
               <div>
-                <dt className="text-dusk-400">Utolsó beszerzési ár</dt>
+                <dt className="text-dusk-500">Minimumkészlet</dt>
                 <dd className="mt-1 text-dusk-700">
-                  {formatMoney(
-                    extension?.lastPurchaseNetPrice,
-                    extension?.defaultPurchaseCurrency,
-                    { fractionDigits: 2 },
-                  )}
+                  {value(extension?.minimumStock)}
                 </dd>
               </div>
-            )}
-            <div>
-              <dt className="text-dusk-400">Minimumkészlet</dt>
-              <dd className="mt-1 text-dusk-700">
-                {value(extension?.minimumStock)}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-dusk-400">Optimális készlet</dt>
-              <dd className="mt-1 text-dusk-700">
-                {value(extension?.optimalStock)}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-dusk-400">Újrarendelési pont</dt>
-              <dd className="mt-1 text-dusk-700">
-                {value(extension?.reorderPoint)}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-dusk-400">Biztonsági készlet</dt>
-              <dd className="mt-1 text-dusk-700">
-                {value(extension?.safetyStock)}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-dusk-400">Készletkövetés</dt>
-              <dd className="mt-1 text-dusk-700">
-                {flag(extension?.stockTrackingEnabled)}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-dusk-400">Automatikus újrarendelés</dt>
-              <dd className="mt-1 text-dusk-700">
-                {flag(extension?.autoReorderEnabled)}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-dusk-400">Beszerzésből kizárva</dt>
-              <dd className="mt-1 text-dusk-700">
-                {flag(extension?.purchasingDisabled)}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-dusk-400">Kifutó termék</dt>
-              <dd className="mt-1 text-dusk-700">
-                {flag(extension?.phaseOut)}
-              </dd>
-            </div>
-            {extension?.internalNote && !noteShownElsewhere ? (
-              <div className="sm:col-span-3">
-                <dt className="text-dusk-400">Belső megjegyzés</dt>
-                <dd className="mt-1 whitespace-pre-wrap text-dusk-700">
-                  {extension.internalNote}
+              <div>
+                <dt className="text-dusk-500">Optimális készlet</dt>
+                <dd className="mt-1 text-dusk-700">
+                  {value(extension?.optimalStock)}
                 </dd>
               </div>
-            ) : null}
-          </dl>
+              <div>
+                <dt className="text-dusk-500">Újrarendelési pont</dt>
+                <dd className="mt-1 text-dusk-700">
+                  {value(extension?.reorderPoint)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-dusk-500">Biztonsági készlet</dt>
+                <dd className="mt-1 text-dusk-700">
+                  {value(extension?.safetyStock)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-dusk-500">Készletkövetés</dt>
+                <dd className="mt-1 text-dusk-700">
+                  {flag(extension?.stockTrackingEnabled)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-dusk-500">Automatikus újrarendelés</dt>
+                <dd className="mt-1 text-dusk-700">
+                  {flag(extension?.autoReorderEnabled)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-dusk-500">Beszerzésből kizárva</dt>
+                <dd className="mt-1 text-dusk-700">
+                  {flag(extension?.purchasingDisabled)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-dusk-500">Kifutó termék</dt>
+                <dd className="mt-1 text-dusk-700">
+                  {flag(extension?.phaseOut)}
+                </dd>
+              </div>
+              {extension?.internalNote && !noteShownElsewhere ? (
+                <div className="sm:col-span-3">
+                  <dt className="text-dusk-500">Belső megjegyzés</dt>
+                  <dd className="mt-1 whitespace-pre-wrap text-dusk-700">
+                    {extension.internalNote}
+                  </dd>
+                </div>
+              ) : null}
+            </dl>
+          )}
         </>
       )}
     </div>
@@ -621,7 +651,6 @@ function ProductExtensionEditor({
 
 export function ProductDetailPage({ productId }: { productId: string }) {
   const { session } = useAuth();
-  const router = useRouter();
   const searchParams = useSearchParams();
   const returnTo = searchParams.get("returnTo");
   const listHref = returnTo ? `/products?${returnTo}` : "/products";
@@ -843,7 +872,7 @@ export function ProductDetailPage({ productId }: { productId: string }) {
                 </p>
               ) : (
                 <p className="mt-1 text-xs text-pilot-grey-500">
-                  Nyers külső státusz: {listing.externalStatus ?? "—"}
+                  Webshop státusz: {unasStatusWithCode(listing.externalStatus)}
                 </p>
               )}
               {listing.productUrl ? (
@@ -871,7 +900,10 @@ export function ProductDetailPage({ productId }: { productId: string }) {
     ismétli meg), többváltozatosnál a jegyzetes változatok, névvel.
   */
   const note = (
-    <PilotSection title="Belső megjegyzés" tone="warm">
+    <PilotSection
+      title="Belső megjegyzés"
+      tone={variantNotes.length === 0 ? "default" : "warm"}
+    >
       {variantNotes.length === 0 ? (
         <p className="text-sm text-pilot-grey-500">Nincs belső megjegyzés.</p>
       ) : activeVariants.length === 1 ? (
@@ -1067,6 +1099,15 @@ export function ProductDetailPage({ productId }: { productId: string }) {
                     {value(variant.unasReportedStock)}
                   </PilotDataItem>
                   <PilotDataItem label="Egység">{variant.unit}</PilotDataItem>
+                  {/*
+                    AZ ÁFA-KULCS (kártya f95615b5): az OS-gazdájú terméknél a lenti szerkesztő mutatja és állítja (az üres ott
+                    „Nincs megadva”); a UNAS-gazdájú termék kulcsa a tükörben áll, itt csak látszik, és az üres nem hiány.
+                  */}
+                  {product.catalogAuthority !== "ACROPORA" ? (
+                    <PilotDataItem label="ÁFA-kulcs">
+                      {vatRateLabel(variant.vatRate) ?? "—"}
+                    </PilotDataItem>
+                  ) : null}
                   <PilotDataItem label="Gyártói cikkszám">
                     {value(variant.manufacturerPartNumber)}
                   </PilotDataItem>
@@ -1078,6 +1119,16 @@ export function ProductDetailPage({ productId }: { productId: string }) {
                 </PilotDataGrid>
               </div>
 
+              {product.catalogAuthority === "ACROPORA" ? (
+                <VariantVatRateEditor
+                  productId={product.id}
+                  variantId={variant.id}
+                  vatRate={variant.vatRate}
+                  canManage={canManage}
+                  token={token}
+                  onSaved={() => setRequestVersion((current) => current + 1)}
+                />
+              ) : null}
               {product.catalogAuthority === "ACROPORA" ? (
                 <VariantPriceEditor
                   productId={product.id}
@@ -1195,26 +1246,19 @@ export function ProductDetailPage({ productId }: { productId: string }) {
 
   return (
     <PilotThemeRoot theme="light" className="space-y-6">
-      <PilotPageHeader
-        eyebrow={product.primarySku ?? "Nincs SKU"}
-        title={product.name}
-        meta={
-          <>
-            {originBadge}
-            {statusBadge}
-          </>
-        }
-        actions={
-          <PilotButton
-            size="regular"
-            variant="secondary"
-            onClick={() => router.push(listHref)}
-          >
-            <span aria-hidden="true">←</span>
-            Vissza a listához
-          </PilotButton>
-        }
-      />
+      <div>
+        <PilotBackLink href={listHref}>Termékek</PilotBackLink>
+        <PilotPageHeader
+          eyebrow={product.primarySku ?? "Nincs SKU"}
+          title={product.name}
+          meta={
+            <>
+              {originBadge}
+              {statusBadge}
+            </>
+          }
+        />
+      </div>
 
       {/*
         A PÁROS SOROK (a brief 6. pontja): minden bal kártya mellett a párja,
@@ -1233,6 +1277,20 @@ export function ProductDetailPage({ productId }: { productId: string }) {
               />
             ),
             side: basics,
+          },
+          /*
+            A véglegesen megszűnt jelölő KÉZI törzsadat (V4.2): a UNAS-szinkron nem ír rá, ezért a gazda-állapottól
+            függetlenül látszik.
+          */
+          {
+            id: "discontinuation",
+            main: (
+              <ProductDiscontinuationCard
+                token={token}
+                productId={product.id}
+                canManage={canManage}
+              />
+            ),
           },
           /*
             A szerkesztő csak az Acropora OS tulajdonában lévő terméken jelenik

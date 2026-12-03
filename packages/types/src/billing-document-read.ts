@@ -58,7 +58,36 @@ export interface BillingDocumentListQuery {
    * (`UNKNOWN`, vagy a saját számla forrás nélkül: `null`), egyik szűrőbe sem kerül, a „mind” mutatja.
    */
   paymentState?: BillingListPaymentFilter;
+  /** A rendezett oszlop és az irány (`BILLING_LIST_SORT_FIELDS`); nélkülük az eddigi sorrend (kelt szerint csökkenő, a vázlat elöl). */
+  sort?: BillingListSortField;
+  direction?: "asc" | "desc";
 }
+
+/**
+ * A NYUGTA-LISTA RENDEZHETŐ OSZLOPAI (Balázs kérése, kártya 2f6369a4): a lista egy nap nyugtáit mutatja, 50-esével lapozva, ezért a rendezés
+ * szerveroldali, az egy tábla közvetlen oszlopaira (a fizetési mód és az állapot számolt, azok nem). Az alap: kelt szerint csökkenő.
+ */
+export const CASH_REGISTER_RECEIPT_SORT_FIELDS = [
+  "issuedAt",
+  "total",
+  "receiptNumber",
+] as const;
+export type CashRegisterReceiptSortField =
+  (typeof CASH_REGISTER_RECEIPT_SORT_FIELDS)[number];
+
+/**
+ * A KIMENŐ LISTA RENDEZHETŐ OSZLOPAI (Balázs kérése, kártya 2f6369a4): a lista KÉT forrásból áll össze (a saját `Invoice` és a Számlázz.hu
+ * feedje), mindkettő az adatbázisban rendez, és az összefésülés ugyanazzal a szabállyal fésül. Ezért csak olyan mező szerepelhet itt, ami
+ * MINDKÉT táblában ugyanaz a szám vagy nap: a kiállítás napja, a határidő és a bruttó összeg. A szöveges oszlopok (vevő, bizonylatszám,
+ * fizetési mód) nem: a két tábla szövegét a Postgres kollációja rendezné, az összefésülés JS-ben másként, és a lista rossz sorrendet
+ * mutatna. Azok egy egységes lekérdezést kérnek, külön munka.
+ */
+export const BILLING_LIST_SORT_FIELDS = [
+  "issueDate",
+  "dueDate",
+  "grossAmount",
+] as const;
+export type BillingListSortField = (typeof BILLING_LIST_SORT_FIELDS)[number];
 
 /** A kimenő lista fizetés-szűrőjének két értéke; hiányzó: mind. */
 export const BILLING_LIST_PAYMENT_FILTERS = ["PAID", "UNPAID"] as const;
@@ -72,6 +101,19 @@ export type BillingListPaymentFilter =
  */
 export const BILLING_DOCUMENT_ORIGINS = ["OWN", "EXTERNAL"] as const;
 export type BillingDocumentOrigin = (typeof BILLING_DOCUMENT_ORIGINS)[number];
+
+/**
+ * A TIG-SZÁMLA PISZKOZAT HELYE (Luca kérése, acrobot 61225; KT-2026-009): a lista a piszkozatot a számlázás saját vázlatai mellett
+ * mutatja, de a sora a szerviz munka (`serviceJobId`, `jobKind`) vagy a megrendelés (`partnerOrderId`) lapjára visz, mert a tétel az
+ * igazolásból jön, nem szerkeszthető, és ott van a "Piszkozat törlése" és az újra elkészítés.
+ */
+export interface BillingMaintenanceDraftLink {
+  serviceJobId: string | null;
+  /** `MAINTENANCE` a karbantartási lapnak, `REPAIR` a hibajegynek; a megrendeléses TIG-nél `null`. */
+  jobKind: "MAINTENANCE" | "REPAIR" | null;
+  partnerOrderId: string | null;
+  certificateNumber: string;
+}
 
 /**
  * A sor kattintásának célja (brief 24. pont): vázlatnál a szerkesztő, minden
@@ -94,7 +136,16 @@ export const BILLING_LIST_PATH = "/penzugy/szamlazas";
 export function billingDocumentPath(item: {
   id: string;
   opens: BillingDocumentListTarget;
+  maintenanceDraft?: BillingMaintenanceDraftLink | null;
 }): string {
+  // a TIG piszkozat NEM számlázási szerkesztő-vázlat: a tétele az igazolásból jön, ezért a saját panelje (a szerviz munka vagy a
+  // megrendelés lapja) a hely, ahol törölhető és újra elkészíthető
+  const draft = item.maintenanceDraft;
+  if (draft?.partnerOrderId) return `/megrendelesek/${draft.partnerOrderId}`;
+  if (draft?.serviceJobId)
+    return draft.jobKind === "MAINTENANCE"
+      ? `/szerviz/karbantartas/${draft.serviceJobId}`
+      : `/szerviz/hibajegyek/${draft.serviceJobId}`;
   if (item.opens === "EDITOR")
     return `${BILLING_LIST_PATH}/${item.id}/szerkesztes`;
   // a Számlázz.hu-ból kapott külső bizonylat: csak olvasható adatlap (acrobot 25812)
@@ -142,6 +193,8 @@ export interface BillingDocumentListItem {
   status: BillingDocumentStatus;
   emailStatus: BillingEmailStatus | null;
   opens: BillingDocumentListTarget;
+  /** Csak a TIG-számla piszkozatán: hová vigyen a sor (lásd `BillingMaintenanceDraftLink`); a többi soron hiányzik. */
+  maintenanceDraft?: BillingMaintenanceDraftLink | null;
   origin: BillingDocumentOrigin;
   /**
    * Külső bizonylatnál a Számlázz.hu bizonylattípusának felirata (Számla,
@@ -203,8 +256,11 @@ export interface BillingDocumentPdfState {
  * meg (a rendelésszám szerint), és ha abban visszatérítés is van, azt jelöljük
  * (acrobot 25979).
  */
-/** Egy külső kimenő bizonylat forrása. */
-export type ExternalBillingSource = "SZAMLAZZ" | "EBIZ";
+/**
+ * Egy külső kimenő bizonylat forrása. A `NAV` a NAV Online Számla kimenő lekérdezéséből jött sor (kártya 785dfea6): csak a számla
+ * LÉTEZÉSÉT tudjuk belőle (szám, kelt, összeg, vevő), fizetést és PDF-et nem; a Számlázz.hu és az eBIZ átveszi, ha ugyanazt hozza.
+ */
+export type ExternalBillingSource = "SZAMLAZZ" | "EBIZ" | "NAV";
 
 export type BillingPaymentSource =
   | "SZAMLAZZ"
@@ -224,7 +280,17 @@ export type BillingPaymentSource =
   /** egy banki jóváírás több saját számlára, a közleményből (kártya aeddb2c3) */
   | "MARK_BANK_TRANSFER"
   /** Bejövő számla: a Hiányzó számlák banki párosítása (acrobot 25988). */
-  | "BANK_PAIRING";
+  | "BANK_PAIRING"
+  /**
+   * Bejövő számla: a futár (Foxpost, GLS) levonta a díjszámláját az utánvét-utalásból (acrobot 58315, 58343): a díjszámlához nincs banki terhelés,
+   * a kifizetettséget az elszámolás és a hozzá tartozó jóváírás adja.
+   */
+  | "CARRIER_SETOFF"
+  /**
+   * Bejövő számla: a számlán álló fizetési mód pontosan „Fizetve” (a kiállító állítása, ma csak a SimplePay díjszámlái), és a Számlázz.hu nem ismer fizetést
+   * (acrobot 58529, 58530). A kifizetés napja nem ismert.
+   */
+  | "ISSUER_PAID";
 
 /**
  * EGY SAJÁT KIFIZETETT-JELÖLÉS, AMIT A SZÁMLÁZZ.HU ELFOGADOTT (acrobot 26027).

@@ -13,10 +13,14 @@ import {
 } from "@acropora/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { listedSelect } from "@/test/listed-option";
 import { pickMonth } from "@/test/month-field";
 
 import { AttendanceSheetPage } from "./attendance-sheet-page";
-import { formatAttendanceHours } from "./attendance-sheet-table";
+import {
+  AttendanceSheetTable,
+  formatAttendanceHours,
+} from "./attendance-sheet-table";
 
 const api = vi.hoisted(() => ({
   employees: vi.fn(),
@@ -27,6 +31,8 @@ const api = vi.hoisted(() => ({
   days: vi.fn(),
   printForSignature: vi.fn(),
   signedSheetPdf: vi.fn(),
+  saveDayNote: vi.fn(),
+  deleteDayNote: vi.fn(),
 }));
 const auth = vi.hoisted(() => ({ session: null as Session | null }));
 
@@ -102,7 +108,7 @@ function sheetFor(
 
 async function openSheet() {
   render(<AttendanceSheetPage />);
-  fireEvent.change(await screen.findByLabelText("Munkatárs"), {
+  fireEvent.change(await listedSelect("Munkatárs", "u-1"), {
     target: { value: "u-1" },
   });
   pickMonth("Hónap", "2026-11");
@@ -140,6 +146,46 @@ describe("AttendanceSheetPage", () => {
       );
     api.saveDay.mockReset().mockResolvedValue({});
     api.deleteDay.mockReset().mockResolvedValue(undefined);
+    api.saveDayNote.mockReset().mockResolvedValue({});
+    api.deleteDayNote.mockReset().mockResolvedValue(undefined);
+  });
+
+  it("writes a day's note with the mark, and shows it after the kind (t-20261201-jelenleti-sajat-nap)", async () => {
+    api.sheet.mockImplementation(
+      async (_t: string, _u: string, month: string) => ({
+        userId: "u-1",
+        ...attendanceSheet({
+          month,
+          schedules: [schedule],
+          entries: [entry("2026-11-13", "SICK")],
+          notes: [{ date: "2026-11-13", note: "orvosi igazolás" }],
+          now: LATER,
+        }),
+        signedCopy: null,
+      }),
+    );
+    const table = await openSheet();
+    const row = within(table)
+      .getByText(/2026\. 11\. 13\./)
+      .closest("tr")!;
+    expect(within(row).getByText("Betegség · orvosi igazolás")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("2026. 11. 16. módosítása"));
+    fireEvent.click(screen.getByLabelText("Szabadnap"));
+    fireEvent.change(screen.getByLabelText("Megjegyzés"), {
+      target: { value: "Biodom ügyelet" },
+    });
+    fireEvent.click(screen.getByText("Mentés"));
+    await waitFor(() =>
+      expect(api.saveDayNote).toHaveBeenCalledWith(
+        "token-1",
+        "u-1",
+        "2026-11-16",
+        "Biodom ügyelet",
+      ),
+    );
+    expect(api.saveDay).toHaveBeenCalledWith("token-1", "u-1", "2026-11-16", {
+      kind: "DAY_OFF",
+    });
   });
 
   it("formats minutes as hours and minutes", () => {
@@ -171,6 +217,12 @@ describe("AttendanceSheetPage", () => {
       .getByText(/2026\. 11\. 13\./)
       .closest("tr")!;
     expect(within(sick).getAllByText("B")).toHaveLength(2);
+    // Picasso 3.20: the paper codes say what they mean, on hover and to the screen reader
+    for (const code of within(sick).getAllByText("B")) {
+      expect(code.tagName).toBe("ABBR");
+      expect(code.getAttribute("title")).toBe("Betegség");
+      expect(code.getAttribute("aria-label")).toBe("Betegség");
+    }
     const monday = within(table)
       .getByText(/2026\. 11\. 02\./)
       .closest("tr")!;
@@ -196,6 +248,14 @@ describe("AttendanceSheetPage", () => {
     expect(
       await screen.findByText(/áthelyezett munkanapok erre az évre/),
     ).toBeTruthy();
+  });
+
+  // Picasso 3.20 (acrobot 62633): the row action is the small action size, so a future row is not taller than a past one
+  it("the row's Módosítás is the small action button", async () => {
+    await openSheet();
+    const edit = await screen.findByLabelText("2026. 11. 16. módosítása");
+    expect(edit.className).toContain("h-8");
+    expect(edit.className).not.toContain("py-1.5");
   });
 
   it("marks a day sick, and reloads the month", async () => {
@@ -433,6 +493,10 @@ describe("AttendanceSheetPage", () => {
     });
     await openSheet();
     fireEvent.click(screen.getByLabelText("2026. 11. 18. módosítása"));
+    // the time fields wait for the stored times (barracuda on #2520)
+    expect(
+      (screen.getByLabelText("Távozás") as HTMLInputElement).disabled,
+    ).toBe(true);
     await waitFor(() =>
       expect((screen.getByLabelText("Távozás") as HTMLInputElement).value).toBe(
         "18:00",
@@ -441,6 +505,11 @@ describe("AttendanceSheetPage", () => {
     expect((screen.getByLabelText("Érkezés") as HTMLInputElement).value).toBe(
       "07:00",
     );
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText("Távozás") as HTMLInputElement).disabled,
+      ).toBe(false),
+    );
     expect(api.days).toHaveBeenCalledWith(
       "token-1",
       "u-1",
@@ -448,5 +517,53 @@ describe("AttendanceSheetPage", () => {
       "2026-11-18",
       expect.anything(),
     );
+  });
+});
+
+describe("AttendanceSheetTable code letters (Picasso 3.20)", () => {
+  const row = (date: string, mark: string | null) =>
+    ({
+      date,
+      weekday: 1,
+      kind: mark ? "LEAVE" : "WORK",
+      start: null,
+      end: null,
+      mark,
+      minutes: 0,
+      future: false,
+      note: null,
+    }) as never;
+
+  it("SZ is Szabadság and B is Betegség on hover and for the screen reader, an unknown mark stays plain text", () => {
+    render(
+      <AttendanceSheetTable
+        sheet={
+          {
+            rows: [
+              row("2026-11-02", "SZ"),
+              row("2026-11-03", "B"),
+              row("2026-11-04", "X"),
+            ],
+            totalMinutes: 0,
+            sickDays: 1,
+            leaveDays: 1,
+          } as never
+        }
+        canEdit={() => false}
+        onEdit={() => {}}
+      />,
+    );
+    const sz = screen.getAllByText("SZ");
+    expect(sz).toHaveLength(2);
+    for (const code of sz) {
+      expect(code.tagName).toBe("ABBR");
+      expect(code.getAttribute("title")).toBe("Szabadság");
+    }
+    for (const code of screen.getAllByText("B")) {
+      expect(code.getAttribute("title")).toBe("Betegség");
+    }
+    for (const code of screen.getAllByText("X")) {
+      expect(code.tagName).not.toBe("ABBR");
+    }
   });
 });

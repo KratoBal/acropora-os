@@ -11,12 +11,12 @@ import {
   type MissingInvoiceSortDirection,
   type MissingInvoiceSortField,
 } from "@acropora/types";
-import { ConfirmDialog, Icon } from "@acropora/ui";
-import Link from "next/link";
+import { ConfirmDialog } from "@acropora/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
 import { MISSING_INVOICES_PATH } from "@/components/navigation";
+import { PilotBackLink } from "@/components/pilot/pilot-back-link";
 import { PilotThemeRoot } from "@/components/pilot/pilot-ui";
 import { billingDocumentsApi } from "@/lib/api/billing-documents";
 import {
@@ -28,11 +28,16 @@ import {
   urlPage,
   useUrlQuery,
 } from "@/lib/navigation/use-url-query";
+import { useUrlSort } from "@/lib/navigation/use-url-sort";
 
 import {
   MissingInvoicesDrawer,
   type ChargeDetailExtras,
 } from "./missing-invoices-drawer";
+import {
+  usePdfNumberConfirm,
+  withPdfNumberConfirm,
+} from "@/components/billing/pdf-number-confirm";
 import { MissingInvoicesDuplicates } from "./missing-invoices-duplicates";
 import { MissingInvoicesImportResult } from "./missing-invoices-import-result";
 import {
@@ -104,18 +109,8 @@ export function MissingInvoicesMonthPage({ month }: { month: string }) {
   const page = urlPage(params);
   // A RENDEZÉS AZ URL-BEN ÁLL (mint a szűrők): a frissítés és a visszalépés megtartja,
   // és a szerver rendez, a lapozás előtt (missing-invoice-sort.ts). Egyszerre egy oszlop.
-  const sortField = urlChoice<MissingInvoiceSortField | "">(
-    params,
-    "sort",
-    ["", ...Object.values(SORT_FIELD_OF_COLUMN)],
-    "",
-  );
-  const sortDirection = urlChoice<MissingInvoiceSortDirection>(
-    params,
-    "direction",
-    ["asc", "desc"],
-    "asc",
-  );
+  // A közös horog (`useUrlSort`, kártya 2f6369a4): az URL `sort` és `direction` kulcsa, asc, desc, alap
+  const { sort, onSort, apiSort } = useUrlSort(SORT_FIELD_OF_COLUMN);
   // „csak a csomagból PDF nélkül hiányzók”: a szerver szűr, a lapozás előtt
   const packagePdfOnly = params.get("packagePdf") === "MISSING";
   const appliedSearch = params.get("q") ?? "";
@@ -154,6 +149,7 @@ export function MissingInvoicesMonthPage({ month }: { month: string }) {
   const [packageCheck, setPackageCheck] = useState<
     MissingInvoicePackageCheck | null | undefined
   >(null);
+  const pdfNumber = usePdfNumberConfirm();
   const [attachingId, setAttachingId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -184,8 +180,11 @@ export function MissingInvoicesMonthPage({ month }: { month: string }) {
               ...(packagePdfOnly ? { packagePdf: "MISSING" as const } : {}),
               page,
               pageSize: PAGE_SIZE,
-              ...(sortField
-                ? { sort: sortField, direction: sortDirection }
+              ...(apiSort
+                ? {
+                    sort: apiSort.sort as MissingInvoiceSortField,
+                    direction: apiSort.direction as MissingInvoiceSortDirection,
+                  }
                 : {}),
             },
             signal,
@@ -208,8 +207,7 @@ export function MissingInvoicesMonthPage({ month }: { month: string }) {
       month,
       packagePdfOnly,
       page,
-      sortDirection,
-      sortField,
+      apiSort,
       tab,
       token,
     ],
@@ -268,19 +266,6 @@ export function MissingInvoicesMonthPage({ month }: { month: string }) {
     if (patch.category !== undefined) next.category = patch.category || null;
     if (patch.accountId !== undefined) next.accountId = patch.accountId || null;
     if (Object.keys(next).length > 0) update({ ...next, page: null });
-  };
-
-  /**
-   * A FEJLÉCRE KATTINTÁS: az új oszlop növekvőben indul, ugyanarra a másodikra
-   * csökkenőre fordul, a harmadik újra növekvő. Rendezéskor az 1. oldal jön (a
-   * 3. oldalon állva az új sorrend 3. oldala nem az, amit a felhasználó várna).
-   */
-  const sortBy = (columnId: string) => {
-    const field = SORT_FIELD_OF_COLUMN[columnId];
-    if (!field) return;
-    const direction =
-      sortField === field && sortDirection === "asc" ? "desc" : "asc";
-    update({ sort: field, direction, page: null });
   };
 
   const applyItem = (item: MissingInvoiceItemDetail) => {
@@ -462,8 +447,13 @@ export function MissingInvoicesMonthPage({ month }: { month: string }) {
     setAttachingId(rowId);
     setNotice(null);
     try {
-      await billingDocumentsApi.attachIncomingPdf(token, rowId, file);
-      await Promise.all([load(), loadCheck()]);
+      // a más számú PDF megerősítést kér (`pdf-number-confirm.tsx`); a mégse nem csatol és nem hibázik
+      const attached = await withPdfNumberConfirm(
+        (confirm) =>
+          billingDocumentsApi.attachIncomingPdf(token, rowId, file, confirm),
+        pdfNumber.ask,
+      );
+      if (attached) await Promise.all([load(), loadCheck()]);
     } catch (cause) {
       setNotice(
         cause instanceof Error
@@ -491,7 +481,7 @@ export function MissingInvoicesMonthPage({ month }: { month: string }) {
   };
 
   /**
-   * A KÉT EXPORT (nautilus #1308): a fájl a szerver adta néven töltődik le. Egy
+   * AZ EXPORT (nautilus #1308; a könyvelői csomag és a kimenő számlák 2026-12-03 óta az Elszámolásokban állnak): a fájl a szerver adta néven töltődik le. Egy
    * elutasítás (jog, hónap alakja) a szerver mondatával jelenik meg fent.
    */
   const download = async (
@@ -527,13 +517,10 @@ export function MissingInvoicesMonthPage({ month }: { month: string }) {
 
   return (
     <PilotThemeRoot className="space-y-6">
-      <Link
-        href={MISSING_INVOICES_PATH}
-        className="inline-flex items-center gap-1.5 rounded-md bg-white px-3 py-2 text-sm font-medium text-pilot-grey-800 ring-1 ring-pilot-grey-200 hover:bg-pilot-grey-50"
-      >
-        <Icon name="chevron-left" size={14} />
-        Vissza a hónapokhoz
-      </Link>
+      {pdfNumber.dialog}
+      <PilotBackLink href={MISSING_INVOICES_PATH} flush>
+        Hiányzó számlák
+      </PilotBackLink>
       {notice ? (
         <p role="alert" className="text-sm text-pilot-red-700">
           {notice}
@@ -549,7 +536,9 @@ export function MissingInvoicesMonthPage({ month }: { month: string }) {
         month={month}
         accounts={detail?.accounts ?? []}
         state={detail?.status ?? null}
-        summary={detail ? toSummary(detail.tiles) : null}
+        summary={
+          detail ? toSummary(detail.tiles, detail.awaitingCollector) : null
+        }
         tab={tab}
         onTab={(next) =>
           update({ tab: next === "MISSING" ? null : next, page: null })
@@ -562,8 +551,8 @@ export function MissingInvoicesMonthPage({ month }: { month: string }) {
         pageSize={detail?.pagination.pageSize ?? PAGE_SIZE}
         totalPages={detail?.pagination.totalPages ?? 1}
         onPage={(next) => update({ page: next === 1 ? null : String(next) })}
-        sort={sortField ? { id: sortField, direction: sortDirection } : null}
-        onSort={sortBy}
+        sort={sort}
+        onSort={onSort}
         onOpenRow={openRow}
         error={error}
         onRetry={() => void load()}
@@ -571,14 +560,6 @@ export function MissingInvoicesMonthPage({ month }: { month: string }) {
         onUploadStatement={() => statementInput.current?.click()}
         onDownloadMissing={() =>
           void download(() => missingInvoicesApi.missingXlsx(token, month))
-        }
-        onDownloadPackage={() =>
-          void download(() =>
-            missingInvoicesApi.accountantPackage(token, month),
-          )
-        }
-        onDownloadOutgoing={() =>
-          void download(() => missingInvoicesApi.outgoingPackage(token, month))
         }
         exporting={exporting}
         packageCheck={packageCheck}

@@ -1,23 +1,19 @@
 "use client";
 
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  Icon,
-  PageHeader,
-  type IconName,
-} from "@acropora/ui";
+import { Icon, PilotCard, PilotPageHeader, type IconName } from "@acropora/ui";
 import {
   hasPermission,
   isNavigationEntryVisible,
   PERMISSIONS,
   servedNavigationFeatures,
+  type NavigationFeature,
   type Permission,
 } from "@acropora/types";
 import Link from "next/link";
 
 import { useAuth } from "@/components/auth/auth-provider";
+import { PilotThemeRoot } from "@/components/pilot/pilot-ui";
+
 import { AppearanceSettingsCard } from "./appearance-settings-card";
 
 /**
@@ -53,7 +49,17 @@ import { AppearanceSettingsCard } from "./appearance-settings-card";
  * link is azt kapja. Ha kesobb menupont lesz belole, ez `entryId`-re valt.
  */
 export type SettingsLink =
-  | { label: string; description: string; href: string; entryId: string }
+  | {
+      label: string;
+      description: string;
+      href: string;
+      entryId: string;
+      /** The text to show when this switch is NOT on (the page is there with less: t-20261203-torzskartya-szoveg-eles). */
+      descriptionWithout?: {
+        feature: NavigationFeature;
+        text: string;
+      };
+    }
   | {
       label: string;
       description: string;
@@ -175,6 +181,19 @@ export const SETTINGS_AREAS: SettingsArea[] = [
     ],
   },
   {
+    title: "Pénzügy",
+    icon: "finance",
+    links: [
+      {
+        label: "Lejáró számlák levele",
+        description:
+          "A heti Utalási jegyzék PDF: kinek megy, mikor (legkorábban, legkésőbb), ki a feladó, és kikapcsolható.",
+        href: "/beallitasok/lejaro-szamlak",
+        permission: PERMISSIONS.FINANCE_MANAGE,
+      },
+    ],
+  },
+  {
     title: "AI csevegés",
     icon: "settings",
     links: [
@@ -185,6 +204,19 @@ export const SETTINGS_AREAS: SettingsArea[] = [
           "A kollégai felajánlás, a kapcsolat-kérés címzettje és az üzenetek, kérések megőrzési ideje.",
         href: "/beallitasok/ai-cseveges",
         permission: PERMISSIONS.AI_SETTINGS_MANAGE,
+      },
+    ],
+  },
+  {
+    title: "AI szójegyzék",
+    icon: "settings",
+    links: [
+      {
+        label: "Az AI szójegyzéke",
+        description:
+          "A rövidítések, amiket az AI az első előfordulásnál kibont, az eredeti kifejezéssel és a magyar névvel; verziózva, előzménnyel és visszaállítással.",
+        href: "/beallitasok/ai-szojegyzek",
+        entryId: "ai-glossary",
       },
     ],
   },
@@ -241,6 +273,23 @@ export const SETTINGS_AREAS: SettingsArea[] = [
         href: "/beallitasok/partner-duplikatumok",
         entryId: "partner-duplicates",
       },
+      {
+        label: "Hátralékos megrendelések",
+        description:
+          "Hány nap mozgás nélkül után jelezzen hátralékosnak a Megrendelések lista egy nyitott megrendelést.",
+        href: "/beallitasok/megrendeles-hatralek",
+        entryId: "partner-order-backlog",
+      },
+    ],
+  },
+  /*
+    AZ ELJÁRÁSOK (picasso leltár 3.24, acrobot döntése 2026-11-26): egyszer lefutó műveletek (próba, végrehajtás, visszaállítás), nem
+    beállítások; eddig a Mértékegységek kártyában álltak a törzsadat-listák között. A menüben ugyanígy külön alcsoport.
+  */
+  {
+    title: "Eljárások",
+    icon: "settings",
+    links: [
       {
         label: "Partner-átvezetés",
         description:
@@ -306,6 +355,22 @@ export const WEBSHOP_SETTINGS_AREAS: SettingsArea[] = [
         href: "/admin/integrations/medusa/connection",
         entryId: "medusa-connection",
       },
+      {
+        // a vetítő ár-felének tárolt megállásai (task t-20261117-arstop-web): menüpont nincs, a végpont INVENTORY_VIEW-t kér
+        label: "Ár-megállások",
+        description:
+          "Azok a termékek, amelyeknek az ára nem megy ki a webshopba, és miért.",
+        href: "/admin/integrations/medusa/price-stops",
+        permission: PERMISSIONS.INVENTORY_VIEW,
+      },
+      {
+        // a vetítés terve (task t-20261118-vetites-oldal): mit változtatna a következő átirányítás-vetítés a bolt listáján; menüpont nincs, a végpont INVENTORY_VIEW-t kér
+        label: "Átirányítások vetítése",
+        description:
+          "Mit változtatna a következő vetítés a webshop átirányítás-listáján: új, módosuló és eltűnő sorok.",
+        href: "/admin/integrations/medusa/redirect-plan",
+        permission: PERMISSIONS.INVENTORY_VIEW,
+      },
     ],
   },
   {
@@ -331,6 +396,77 @@ export const WEBSHOP_SETTINGS_AREAS: SettingsArea[] = [
           "A vevőknek menő webshop-levelek tárgya és szövege, a Levélsablonok Webshop fülén.",
         href: "/beallitasok/levelsablonok?csoport=webshop",
         permission: PERMISSIONS.SETTINGS_MANAGE,
+      },
+    ],
+  },
+  {
+    title: "Kuponok",
+    icon: "cart",
+    links: [
+      {
+        label: "Kuponok",
+        description:
+          "Kuponkódok a webshop pénztárához: százalék vagy forint a termékárból, érvényesség, felhasználási korlát, be- és kikapcsolás.",
+        href: "/webshop/kuponok",
+        entryId: "webshop-coupons",
+      },
+      {
+        label: "Egyedi kedvezmények",
+        description:
+          "Vevőnként beállítható százalékos kedvezmény a termékárból, minden rendelésére. Be- és kikapcsolás.",
+        href: "/webshop/egyedi-kedvezmenyek",
+        entryId: "webshop-coupons",
+      },
+      {
+        label: "Ajándékkártyák",
+        description:
+          "Ajándékkártya kiadása (a kód csak a kiadáskor látszik), a kártyák egyenlege és naplója, kikapcsolás.",
+        href: "/webshop/ajandekkartyak",
+        entryId: "webshop-gift-cards",
+      },
+    ],
+  },
+  {
+    title: "Szállítás és fizetés",
+    icon: "cart",
+    links: [
+      {
+        label: "Szállítási díjak és fizetési módok",
+        description:
+          "A szállítási díjak, az ingyenes szállítás küszöbei, az utánvét díja, és szállítási módonként a fizetési módok sorrendje.",
+        href: "/webshop/szallitas-fizetes",
+        entryId: "webshop-shipping-settings",
+      },
+    ],
+  },
+  {
+    title: "Hűségpont és árszabályok",
+    icon: "star",
+    links: [
+      {
+        label: "Hűségpont-beváltás és Omnibus-küszöb",
+        description:
+          "A pontbeváltás kapcsolója, a pont értéke és a beváltás határai, és hány napos ár-előzmény kell egy áthúzott árhoz.",
+        href: "/webshop/arszabalyok",
+        entryId: "webshop-price-rules",
+      },
+    ],
+  },
+  {
+    title: "Vevői szövegek",
+    icon: "mail",
+    links: [
+      {
+        label: "A kirakat vevőnek szóló szövegei",
+        description:
+          "Pénztár, rendelés, elállás, hibabejelentés, fiók, hírlevél és süti-ablak szövegei a vevő útja szerint, kereséssel; a levelek a Levélsablonok között. A törzskártya levelének és telefonos kártyájának szövegei és képei ugyanitt, a Törzskártya csoportban.",
+        href: "/webshop/vevoi-szovegek",
+        entryId: "webshop-customer-texts",
+        // where only the loyalty card is on (production) the page holds the card's group alone
+        descriptionWithout: {
+          feature: "webshop-customer-texts-shop",
+          text: "A törzskártya levelének és telefonos kártyájának (Apple Wallet, Google Wallet) szövegei és képei.",
+        },
       },
     ],
   },
@@ -369,16 +505,28 @@ export function SettingsAreaGrid({
       ? isNavigationEntryVisible(link.entryId, viewer, features)
       : hasPermission(viewer, link.permission);
   };
+  const described = (link: SettingsLink): SettingsLink =>
+    "descriptionWithout" in link &&
+    link.descriptionWithout &&
+    !features.has(link.descriptionWithout.feature)
+      ? {
+          ...link,
+          description: link.descriptionWithout.text,
+        }
+      : link;
   const shown = areas
-    .map((area) => ({ ...area, links: area.links.filter(visible) }))
+    .map((area) => ({
+      ...area,
+      links: area.links.filter(visible).map(described),
+    }))
     .filter((area) => area.links.length > 0);
   return <AreaCards areas={shown} />;
 }
 
 export function SettingsOverviewPage() {
   return (
-    <div className="space-y-6">
-      <PageHeader
+    <PilotThemeRoot className="space-y-6">
+      <PilotPageHeader
         title="Beállítások"
         description="A rendszer beállítható területei. Minden hivatkozás egy meglévő oldalra visz."
       />
@@ -401,60 +549,64 @@ export function SettingsOverviewPage() {
         pedig lathatatlan maradna.
       */}
       <SettingsAreaGrid areas={SETTINGS_AREAS} />
-    </div>
+    </PilotThemeRoot>
   );
 }
 
+/**
+ * THE AREA CARDS ON THE PILOT SET, IN BALANCED COLUMNS (Picasso 3.16, card f0b70dbd): the old two-column grid stretched every card of a
+ * row to the tallest one, and a one-link card stood beside a five-link one with half of it empty. Columns let each card keep its own
+ * height (`break-inside-avoid` keeps a card whole); the order in the page, and so for a screen reader, is unchanged.
+ */
 function AreaCards({ areas }: { areas: readonly SettingsArea[] }) {
   return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+    <div className="gap-4 sm:columns-2 xl:columns-3">
       {areas.map((area) => {
         const cim = (
-          <h2 className="flex items-center gap-2 text-sm font-semibold text-dusk-900">
-            <Icon name={area.icon} className="size-4 text-dusk-400" />
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-pilot-grey-900">
+            <Icon name={area.icon} className="size-4 text-pilot-grey-400" />
             {area.title}
           </h2>
         );
         const egyetlen = area.links.length === 1 ? area.links[0] : null;
         return (
-          <Card key={area.title}>
+          <PilotCard
+            key={area.title}
+            className="mb-4 break-inside-avoid overflow-hidden"
+          >
             {egyetlen ? (
               <Link
                 href={egyetlen.href}
-                className="block rounded-lg transition hover:bg-dusk-50"
+                className="block p-5 transition hover:bg-pilot-grey-50"
               >
-                <CardHeader>{cim}</CardHeader>
-                <CardContent>
-                  <p className="text-xs text-dusk-500">
-                    {egyetlen.description}
-                  </p>
-                </CardContent>
+                {cim}
+                <p className="mt-2 text-xs text-pilot-grey-600">
+                  {egyetlen.description}
+                </p>
               </Link>
             ) : (
-              <>
-                <CardHeader>{cim}</CardHeader>
-                <CardContent>
-                  <ul className="space-y-2">
-                    {area.links.map((link) => (
-                      <li key={link.href}>
-                        <Link
-                          href={link.href}
-                          className="block rounded-md border border-dusk-200 px-3 py-2 transition hover:border-brand-500 hover:bg-dusk-50"
-                        >
-                          <span className="block text-sm font-medium text-dusk-900">
-                            {link.label}
-                          </span>
-                          <span className="block text-xs text-dusk-500">
-                            {link.description}
-                          </span>
-                        </Link>
-                      </li>
-                    ))}
-                  </ul>
-                </CardContent>
-              </>
+              <div className="p-5">
+                {cim}
+                <ul className="mt-3 space-y-2">
+                  {area.links.map((link) => (
+                    <li key={link.href}>
+                      <Link
+                        href={link.href}
+                        className="block rounded-md border border-pilot-grey-200 px-3 py-2 transition hover:border-pilot-aqua-600 hover:bg-pilot-grey-50"
+                      >
+                        <span className="block text-sm font-medium text-pilot-grey-900">
+                          {link.label}
+                        </span>
+                        <span className="block text-xs text-pilot-grey-600">
+                          {link.description}
+                        </span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             )}
-          </Card>
+          </PilotCard>
         );
       })}
     </div>

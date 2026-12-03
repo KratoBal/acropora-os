@@ -1,27 +1,38 @@
 "use client";
 
+import { PilotBackLink } from "@/components/pilot/pilot-back-link";
 import {
   Alert,
-  PilotButton,
+  PageHeader,
+  PAGE_GUTTER_X,
+  PilotField,
   PilotFileInput,
+  PilotFormActions,
+  PilotFormCard,
+  PilotFormLayout,
   PilotInput,
   PilotSelect,
+  PILOT_FIELD_HINT_CLASS,
 } from "@acropora/ui";
 import {
+  ASSET_MAINTENANCE_KIND_LABELS,
+  ASSET_MAINTENANCE_KINDS,
+  isAssetMaintenanceKind,
+  type AssetMaintenanceKind,
+  type AssetMaintenanceStart,
   hasPermission,
   PERMISSIONS,
   type WorksheetSelectablePartner,
   uploadAccept,
 } from "@acropora/types";
 import type { WorksheetDepartmentSummary } from "@acropora/types";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
-import { ServiceListHeader } from "@/components/service/service-list-chrome";
 import { ServiceOfflineNotice } from "@/components/service/service-offline-notice";
-import { ServiceBackLink } from "@/components/service/service-detail-chrome";
+import { PilotThemeRoot } from "@/components/pilot/pilot-ui";
+import { assetsApi } from "@/lib/api/assets";
 import { maintenanceOrdersApi } from "@/lib/api/maintenance-orders";
 import { serviceJobsApi } from "@/lib/api/service-jobs";
 import { worksheetsApi } from "@/lib/api/worksheets";
@@ -35,8 +46,8 @@ import {
   type ContractJobChoice,
 } from "./contract-job-picker";
 import { JobAssetPicker } from "./job-asset-picker";
+import { PilotWaitingField } from "@/components/pilot/pilot-waiting-field";
 import { PartnerPicker } from "./partner-picker";
-import { ServiceJobStepCard } from "./service-job-page-chrome";
 import {
   toggleAssignee,
   useAssignableUsers,
@@ -84,6 +95,9 @@ export function ServiceJobEditorPage({
   // Where the way out leads: the list this form was opened from (the tickets, or the maintenance sheets).
   const listHref =
     kind === "MAINTENANCE" ? "/szerviz/karbantartas" : "/szerviz/hibajegyek";
+  // A karbantartásnak semmi köze a hibajegyekhez (Balázs, 2026-11-18): a karbantartási űrlap a saját szavait használja.
+  const maintenance = kind === "MAINTENANCE";
+  const titleLabel = maintenance ? "Mi a feladat?" : "Mi a baj?";
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [customer, setCustomer] = useState<WorksheetSelectablePartner | null>(
@@ -102,8 +116,17 @@ export function ServiceJobEditorPage({
   const [departmentsLoaded, setDepartmentsLoaded] = useState(false);
   const [departmentId, setDepartmentId] = useState("");
   const [assetIds, setAssetIds] = useState<string[]>([]);
+  /**
+   * A KARBANTARTÁS FAJTÁJA (kártya c8f4ec0c): megelőző vagy általános. Ebből számolódik az eszközök esedékessége, ha a
+   * lap munkalapját aláírják. A szerződésből nyitott lap (a szerződéses út) nem kap fajtát.
+   */
+  const [maintenanceKind, setMaintenanceKind] = useState<
+    AssetMaintenanceKind | ""
+  >("");
   const [files, setFiles] = useState<File[]>([]);
   const [assigneeIds, setAssigneeIds] = useState<string[]>([]);
+  // a mező-hibák az első mentési kísérlet UTÁN látszanak (előtte az összesítő és a halvány gomb jelez)
+  const [showErrors, setShowErrors] = useState(false);
   /**
    * A MAR LETREJOTT JEGY, HA A CSATOLMANYOK FELTOLTESE BUKOTT EL.
    *
@@ -215,6 +238,101 @@ export function ServiceJobEditorPage({
   }, [departmentId]);
 
   /**
+   * A KARBANTARTÁS INDÍTÁSA AZ ESZKÖZBŐL (kártya c8f4ec0c): az `?assetId=` (és a `&kind=`) előtölti a partnert, a helyszínt, az eszközt és a fajtát.
+   * A partnert és a helyszínt a szerver oldja fel az eszközből (`maintenance-start`: a szállítói eszköz partnere egy tükör-sor).
+   *
+   * A SORREND KÖTÖTT, mert a fenti két hatás esésre épül: a partner beállítása után a helyszínek betöltődnek (és a partnerváltás kinullázza a
+   * helyszínt), a helyszín beállítása kinullázza az eszközöket. Ezért a lépések egymás UTÁN futnak: partner, majd a betöltött helyszínek közül az
+   * eszköz helye, majd a helyszín beállítása után az eszköz. Ha az eszköz tulajdonosa nem választható partner, vagy az eszköznek nincs helyszíne,
+   * a többit a kezelő adja meg: az előtöltés nem talál ki semmit.
+   */
+  const searchParams = useSearchParams();
+  const prefillAssetId = maintenance ? searchParams.get("assetId") : null;
+  const prefillKindParam = searchParams.get("kind");
+  const [prefill, setPrefill] = useState<AssetMaintenanceStart | null>(null);
+  const [prefillNote, setPrefillNote] = useState<string | null>(null);
+  const prefillStage = useRef<"start" | "department" | "asset" | "done">(
+    "start",
+  );
+
+  useEffect(() => {
+    // NINCS TOKEN-FELTÉTEL: az éles belépés sütis, a munkamenetnek nincs olvasható tokenje (kártya 6f8e6f23)
+    if (!prefillAssetId || prefillStage.current !== "start") return;
+    const controller = new AbortController();
+    assetsApi
+      .maintenanceStart(token, prefillAssetId, controller.signal)
+      .then((start) => {
+        const kindFromUrl = isAssetMaintenanceKind(prefillKindParam)
+          ? prefillKindParam
+          : null;
+        setMaintenanceKind(kindFromUrl ?? start.suggestedKind ?? "");
+        setTitle(
+          (current) =>
+            current ||
+            `${
+              ASSET_MAINTENANCE_KIND_LABELS[
+                kindFromUrl ?? start.suggestedKind ?? "PREVENTIVE"
+              ]
+            }: ${start.assetName}`,
+        );
+        setPrefill(start);
+        if (start.partner) {
+          prefillStage.current = "department";
+          setCustomer(start.partner);
+        } else {
+          prefillStage.current = "done";
+          setPrefillNote(
+            "Az eszköz tulajdonosa nem választható partner: add meg a partnert, a helyszínt és az eszközt kézzel.",
+          );
+        }
+      })
+      .catch((cause) => {
+        if (cause instanceof DOMException && cause.name === "AbortError")
+          return;
+        prefillStage.current = "done";
+        setPrefillNote(
+          "Az eszköz adatai nem tölthetők be: add meg a partnert, a helyszínt és az eszközt kézzel.",
+        );
+      });
+    return () => controller.abort();
+  }, [prefillAssetId, prefillKindParam, token]);
+
+  // a partner helyszínei betöltődtek: az eszköz helye (ha van, és a választható helyszínek közt szerepel)
+  useEffect(() => {
+    if (
+      prefillStage.current !== "department" ||
+      !prefill?.partner ||
+      customer?.customerId !== prefill.partner.customerId ||
+      !departmentsLoaded
+    )
+      return;
+    if (
+      prefill.departmentId &&
+      departments.some((department) => department.id === prefill.departmentId)
+    ) {
+      prefillStage.current = "asset";
+      setDepartmentId(prefill.departmentId);
+    } else {
+      prefillStage.current = "done";
+      setPrefillNote(
+        "Az eszköz helye nem választható helyszín: add meg a helyszínt és az eszközt kézzel.",
+      );
+    }
+  }, [prefill, customer, departments, departmentsLoaded]);
+
+  // a helyszín beállítása után (a fenti, eszközöket kinullázó hatás UTÁN deklarálva, tehát a másodiknak futó nyer): az eszköz
+  useEffect(() => {
+    if (
+      prefillStage.current !== "asset" ||
+      !prefill ||
+      departmentId !== prefill.departmentId
+    )
+      return;
+    prefillStage.current = "done";
+    setAssetIds([prefill.assetId]);
+  }, [prefill, departmentId]);
+
+  /**
    * A VALASZTO A TELJES UTAT MUTATJA, NEM CSAK A LEVEL NEVET. A kod es a nev
    * csak TESTVEREK kozott egyedi (ADR-010), tehat ket kulonbozo ag alatt
    * ugyanaz a "Biodom" megengedett. Ugyanaz a `buildSiteOptions`, amit a
@@ -238,19 +356,59 @@ export function ServiceJobEditorPage({
    * ag a csatolmany-ujraprobalkozast fedi: ha a jegy mar letrejott, a gomb mar
    * nem felvitel, tehat a mezok ervenyesseget nem kell ujra megkovetelni.
    */
-  const canSubmit =
-    Boolean(created) ||
-    (Boolean(title.trim()) &&
-      Boolean(customer) &&
-      (contractChoice
-        ? contractChoice.itemIds.length > 0
-        : Boolean(departmentId)));
+  // a hiányzó kötelező mezők (a szabály a régi: partner, helyszín vagy szerződéses tétel, cím), a megjelenő név és a doboz azonosítója
+  const missingFields: { label: string; fieldId: string }[] = [];
+  if (!created) {
+    if (!customer)
+      missingFields.push({
+        label: "Partner",
+        fieldId: "hibajegy-partner-mezo",
+      });
+    if (contractChoice) {
+      if (contractChoice.itemIds.length === 0)
+        missingFields.push({
+          label: "Szerződéses tétel",
+          fieldId: "hibajegy-szerzodes-mezo",
+        });
+    } else if (!departmentId)
+      missingFields.push({
+        label: "Helyszín",
+        fieldId: "hibajegy-helyszin-mezo",
+      });
+    if (!title.trim())
+      missingFields.push({ label: titleLabel, fieldId: "hibajegy-cim-mezo" });
+    if (maintenance && !contractChoice && !maintenanceKind)
+      missingFields.push({
+        label: "Karbantartás fajtája",
+        fieldId: "karbantartas-fajta-mezo",
+      });
+  }
+  const missing = missingFields.map((field) => field.label);
+  const canSubmit = missing.length === 0;
+  const errorOf = (label: string, sentence: string) =>
+    showErrors && missing.includes(label) ? sentence : null;
+  // a halvány mentés gomb kattintható: hiányzó mezőnél megmutatja a hibákat és az első hibás mezőhöz görget (nem ment)
+  const onSubmitClick = () => {
+    if (canSubmit) {
+      void submit();
+      return;
+    }
+    setShowErrors(true);
+    const first = missingFields[0];
+    if (first) {
+      const box = document.getElementById(first.fieldId);
+      box?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+      box
+        ?.querySelector<HTMLElement>("input, select, textarea, button")
+        ?.focus({ preventScroll: true });
+    }
+  };
 
   if (!canManage)
     return (
       <Alert
         variant="danger"
-        title="Nincs jogosultságod hibajegyet nyitni"
+        title={`Nincs jogosultságod ${maintenance ? "karbantartási lapot" : "hibajegyet"} nyitni`}
         description="service.manage jogosultság szükséges."
       />
     );
@@ -332,7 +490,12 @@ export function ServiceJobEditorPage({
               departmentId: departmentId || null,
               assetIds,
               assigneeIds,
-              ...(kind === "MAINTENANCE" ? { kind } : {}),
+              ...(kind === "MAINTENANCE"
+                ? {
+                    kind,
+                    ...(maintenanceKind ? { maintenanceKind } : {}),
+                  }
+                : {}),
             });
       } catch (cause) {
         // a válasz nélküli és az 5xx hibánál a lap létezhet: ugyanaz a kulcs
@@ -347,7 +510,9 @@ export function ServiceJobEditorPage({
             ? cause.message
             : contractChoice
               ? "A karbantartási lap nem jött létre."
-              : "A hibajegy nem jött létre.",
+              : maintenance
+                ? "A karbantartási lap nem jött létre."
+                : "A hibajegy nem jött létre.",
         );
         setSaving(false);
         return;
@@ -385,10 +550,10 @@ export function ServiceJobEditorPage({
         setError(
           (job.viaContract
             ? "A karbantartási lap LÉTREJÖTT"
-            : `A(z) ${job.jobNumber} hibajegy LÉTREJÖTT`) +
+            : `A(z) ${job.jobNumber} ${maintenance ? "karbantartási lap" : "hibajegy"} LÉTREJÖTT`) +
             ", de a csatolmányok feltöltése nem sikerült: " +
             (cause instanceof Error ? cause.message : "ismeretlen hiba") +
-            ". A fájlok kiválasztva maradtak, a gombbal újrapróbálhatod, vagy a jegy lapján is feltöltheted.",
+            `. A fájlok kiválasztva maradtak, a gombbal újrapróbálhatod, vagy a ${maintenance ? "lapon" : "jegy lapján"} is feltöltheted.`,
         );
         setSaving(false);
         return;
@@ -397,79 +562,101 @@ export function ServiceJobEditorPage({
 
     // A FRISS JEGY LAPJÁRA VISZÜNK, nem a listára: aki most nyitotta, azt
     // akarja folytatni - munkalapot csatolni, léptetni.
-    router.push(`/szerviz/hibajegyek/${job.id}`);
+    router.push(`${listHref}/${job.id}`);
   };
 
+  const submitLabel = created
+    ? created.viaContract
+      ? "Befejezés újra"
+      : "Csatolmányok feltöltése újra"
+    : maintenance
+      ? "Karbantartási lap megnyitása"
+      : "Hibajegy megnyitása";
+
   return (
-    <div className="space-y-6">
-      <ServiceOfflineNotice state={{ kind: "form" }} />
-      {/*
-        A KILÉPÉS A CÍM FÖLÖTT ÁLL, ÉS NEM HELYETTESÍTI A „MÉGSEM"-ET.
+    <PilotThemeRoot
+      bleed
+      className="flex min-h-screen flex-col bg-pilot-grey-50"
+    >
+      <div className={`${PAGE_GUTTER_X} pt-6`}>
+        {/*
+          A KILÉPÉS A CÍM FÖLÖTT ÁLL, ÉS NEM HELYETTESÍTI A „MÉGSE"-T: a kettő MÁS HELYZETRE való (a gombsor Mégse-je akkor, ha végigolvastad az
+          űrlapot és nem viszed végig; ez akkor, ha rossz lapra jöttél). FIX CÉL, NEM `useReturnTo`: erre a lapra egyetlen helyről lehet eljutni
+          (a lista „Új ..." gombjáról), egy menekülő-útnak pedig kiszámíthatónak kell lennie.
+        */}
+        <PilotBackLink href={listHref}>
+          {maintenance ? "Karbantartás" : "Hibajegyek"}
+        </PilotBackLink>
+        <PageHeader
+          title={maintenance ? "Új karbantartási lap" : "Új hibajegy"}
+          description={
+            maintenance
+              ? "A karbantartási lap is a lánc első eleme. A munkalapokat utólag lehet alá csatolni - a munkalap keletkezhet előbb is, mint a karbantartási lap."
+              : "A hibajegy a lánc első eleme. A munkalapokat utólag lehet alá csatolni - a lap keletkezhet előbb is, mint a jegy."
+          }
+        />
+      </div>
 
-        A kettő MÁS HELYZETRE VALÓ, és a prototípus is mind a kettőt kiteszi: a
-        láblécben álló „Mégsem" akkor, ha végigolvastad az űrlapot és úgy döntesz,
-        hogy nem viszed végig; ez itt akkor, ha rossz lapra jöttél, és azonnal
-        kilépnél - anélkül, hogy a mezők mellett végig kellene görgetned.
-
-        FIX CÉL, NEM `useReturnTo`. A ház mindkét mintát ismeri, de ide a fix
-        cím illik: erre a lapra EGYETLEN helyről lehet eljutni (a lista „Új
-        hibajegy" gombjáról - lemérve, egy hivatkozás az egész alkalmazásban),
-        tehát az előzmény ma ugyanoda vezetne. Egy menekülő-útnak pedig
-        KISZÁMÍTHATÓNAK kell lennie: ugyanaz a link ugyanoda vigyen, ne attól
-        függjön, honnan érkeztél. A hibajegy ADATLAPJA is így áll.
-      */}
-      <ServiceBackLink href={listHref}>
-        {kind === "MAINTENANCE" ? "Karbantartás" : "Hibajegyek"}
-      </ServiceBackLink>
-      <ServiceListHeader
-        eyebrow="Új bejegyzés"
-        title={kind === "MAINTENANCE" ? "Új karbantartási lap" : "Új hibajegy"}
-        lead={
-          kind === "MAINTENANCE"
-            ? "A karbantartási lap is a lánc első eleme. A munkalapokat utólag lehet alá csatolni - a munkalap keletkezhet előbb is, mint a karbantartási lap."
-            : "A hibajegy a lánc első eleme. A munkalapokat utólag lehet alá csatolni - a lap keletkezhet előbb is, mint a jegy."
-        }
-      />
-      {error ? (
-        <Alert variant="danger" title="Nem sikerült" description={error} />
-      ) : null}
-      {/*
-        A SORREND BALAZS KERESE, 2026-09-14, es nem izles kerdese: "Elso helyre
-        keruljon a Partner kivalasztasa. Ez most lejebb van es nem is szepen van
-        megoldva. Utana a Partnerhez kotodo helyszin valasztas jojjon a szokasos
-        fa strukturaban. Ez alatt a Mi a baj mezo, majd ez alatt a reszletek
-        mezo."
-
-        AMIERT A FELVITEL SORRENDJE TARTALMI KERDES: a helyszin a partnertol
-        FUGG. Ha a partner a lap aljan all, a kozbulso mezoket ugy tolti ki a
-        kezelo, hogy a helyszin-valaszto meg ures -- vissza kell lepnie, es a
-        lap ket iranyban olvashato. Elol a fuggoseg feje, alatta ami rola
-        kovetkezik.
-      */}
-      {/*
-        KET HASAB, ES A JOBB OLDALON NINCS MEZO.
-
-        A felvitel MARAD egy oszlopban: egy urlap, aminek a mezoi ket hasabra
-        szakadnak, ket kulonbozo olvasasi sorrendet kinal, es epp a sorrend az,
-        ami itt tartalmi kerdes. A jobb hasab ezert csak ELMONDJA, mi kovetkezik
-        -- nem kertez.
-      */}
-      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <div className="space-y-6">
-          <ServiceJobStepCard number="01" title="Partner és helyszín">
-            <div className="space-y-1">
-              <label
-                className="block text-sm font-semibold"
-                htmlFor="hibajegy-partner"
-              >
-                Partner
-              </label>
+      <div className={`flex-1 ${PAGE_GUTTER_X} py-6`}>
+        {/*
+          A SORREND BALAZS KERESE, 2026-09-14, es nem izles kerdese: eloszor a Partner, utana a partnerhez kotodo helyszin a szokasos fa
+          strukturaban, alatta a Mi a baj, majd a reszletek. A felvitel sorrendje tartalmi kerdes: a helyszin a partnertol FUGG.
+        */}
+        <PilotFormLayout
+          top={
+            <>
+              <ServiceOfflineNotice state={{ kind: "form" }} pilot />
+              {error ? (
+                <Alert
+                  variant="danger"
+                  title="Nem sikerült"
+                  description={error}
+                />
+              ) : null}
+              {prefillNote ? (
+                <Alert
+                  variant="info"
+                  title="Az eszközből nem minden töltődött elő"
+                  description={prefillNote}
+                />
+              ) : null}
+            </>
+          }
+          afterText={
+            maintenance
+              ? "Mentés után megnyílik az új karbantartási lap adatlapja, ahol munkalapot csatolhatsz alá. A felelősnek kiosztott kollégák értesítést kapnak, a fájlok a megnyitás után töltődnek fel."
+              : "Mentés után megnyílik az új hibajegy adatlapja. A felelősnek kiosztott kollégák értesítést kapnak, a fotók a megnyitás után töltődnek fel."
+          }
+          actions={
+            <PilotFormActions
+              missing={missing}
+              busy={saving}
+              submitLabel={submitLabel}
+              busyLabel="Mentés…"
+              onCancel={() => router.push(listHref)}
+              onSubmit={onSubmitClick}
+            />
+          }
+        >
+          <PilotFormCard title="Kinek és hol?">
+            <PilotField
+              id="hibajegy-partner-mezo"
+              label="Partner"
+              requirement="required"
+              htmlFor={customer ? undefined : "hibajegy-partner"}
+              error={errorOf("Partner", "Válassz partnert.")}
+              help={
+                customer
+                  ? undefined
+                  : "Helyszín csak partnerhez rendelve létezik."
+              }
+            >
               {customer ? (
                 <div className="flex items-center gap-2 text-sm">
                   <span className="font-medium">{customer.name}</span>
                   <button
                     type="button"
-                    className="text-xs text-dusk-500 underline disabled:no-underline disabled:opacity-50"
+                    className="text-xs text-pilot-grey-400 underline disabled:no-underline disabled:opacity-50"
                     disabled={contractUnresolved}
                     onClick={() => setCustomer(null)}
                   >
@@ -477,25 +664,37 @@ export function ServiceJobEditorPage({
                   </button>
                 </div>
               ) : (
-                <>
-                  <PartnerPicker id="hibajegy-partner" onPick={setCustomer} />
-                  <p className="pt-1 text-xs text-dusk-500">
-                    Kötelező: helyszín csak partnerhez rendelve létezik.
-                  </p>
-                </>
+                <PartnerPicker
+                  variant="pilot"
+                  id="hibajegy-partner"
+                  onPick={setCustomer}
+                />
               )}
-            </div>
+            </PilotField>
 
             {canUseContract && customer ? (
-              <ContractJobPicker
-                key={customer.customerId}
-                token={token}
-                customerId={customer.customerId}
-                siteOptions={departmentOptions}
-                value={contractChoice}
-                onChange={setContractChoice}
-                locked={contractUnresolved}
-              />
+              <div id="hibajegy-szerzodes-mezo">
+                <ContractJobPicker
+                  key={customer.customerId}
+                  token={token}
+                  customerId={customer.customerId}
+                  siteOptions={departmentOptions}
+                  value={contractChoice}
+                  onChange={setContractChoice}
+                  locked={contractUnresolved}
+                />
+                {errorOf(
+                  "Szerződéses tétel",
+                  "Jelölj ki legalább egy tételt.",
+                ) ? (
+                  <p
+                    role="alert"
+                    className="mt-1 text-xs font-medium text-pilot-red-700"
+                  >
+                    Jelölj ki legalább egy tételt.
+                  </p>
+                ) : null}
+              </div>
             ) : null}
             {contractUnresolved ? (
               <p className="text-sm font-medium text-rose-600">
@@ -507,34 +706,37 @@ export function ServiceJobEditorPage({
             ) : null}
 
             {contractChoice ? null : (
-              <div className="space-y-1">
-                <label
-                  className="block text-sm font-semibold"
-                  htmlFor="hibajegy-helyszin"
-                >
-                  Helyszín
-                </label>
+              <PilotField
+                id="hibajegy-helyszin-mezo"
+                label="Helyszín"
+                requirement="required"
+                htmlFor="hibajegy-helyszin"
+                error={errorOf("Helyszín", "Válassz helyszínt.")}
+                help={
+                  !customer
+                    ? "A helyszínek a partner saját fájából jönnek."
+                    : undefined
+                }
+              >
                 {/*
-            HAROM KULON ALLAPOT, HAROM KULON MONDAT, es ez nem bobeszedusseg.
-            Nincs partner / meg toltunk / a partnernek nincs helyszine -- a
-            telefonos urlapon pontosan ez a kulonbseg hianyzott, es egy ures
-            valaszto ugy nezett ki, mintha a partnernek nem lenne helyszine.
-            Aki egy ures listat lat magyarazat nelkul, a rossz helyen kezd
-            keresni.
-          */}
+                  HAROM KULON ALLAPOT, HAROM KULON MONDAT: nincs partner / meg toltunk / a partnernek nincs helyszine -- egy ures valaszto ugy
+                  nezne ki, mintha a partnernek nem lenne helyszine.
+                */}
+                {/* the disabled field in its place, not a sentence (Picasso 3.7) */}
                 {!customer ? (
-                  <p className="text-sm text-dusk-500">
-                    Előbb válassz partnert. A helyszínek a partner saját fájából
-                    jönnek.
-                  </p>
+                  <PilotWaitingField
+                    id="hibajegy-helyszin"
+                    waitingFor="Előbb válassz partnert"
+                  />
                 ) : !departmentsLoaded ? (
-                  <p className="text-sm text-dusk-500">
+                  <p className={PILOT_FIELD_HINT_CLASS}>
                     Helyszínek betöltése...
                   </p>
                 ) : nincsValaszthatoHelyszin ? (
-                  <p className="text-sm text-dusk-500">
+                  <p className="text-sm text-pilot-grey-500">
                     Ehhez a partnerhez nincs felvéve helyszín, ezért egyelőre
-                    nem nyitható jegy rá. Vegyél fel egyet a partner lapján.
+                    nem nyitható {maintenance ? "lap" : "jegy"} rá. Vegyél fel
+                    egyet a partner lapján.
                   </p>
                 ) : (
                   <PilotSelect
@@ -552,81 +754,119 @@ export function ServiceJobEditorPage({
                     ))}
                   </PilotSelect>
                 )}
-              </div>
+              </PilotField>
             )}
-          </ServiceJobStepCard>
+          </PilotFormCard>
 
-          <ServiceJobStepCard number="02" title="A hiba leírása">
-            <div className="space-y-1">
-              <label className="text-sm font-semibold" htmlFor="hibajegy-cim">
-                Mi a baj?
-              </label>
+          <PilotFormCard title="Mi a munka?">
+            <PilotField
+              id="hibajegy-cim-mezo"
+              label={titleLabel}
+              requirement="required"
+              htmlFor="hibajegy-cim"
+              error={errorOf(
+                titleLabel,
+                maintenance
+                  ? "Írd le röviden, mi a feladat."
+                  : "Írd le röviden, mi a baj.",
+              )}
+            >
               <PilotInput
                 id="hibajegy-cim"
                 value={title}
                 disabled={contractUnresolved}
                 onChange={setTitle}
-                placeholder="Például: a hármas medence szivattyúja nem indul"
+                placeholder={
+                  maintenance
+                    ? "Például: a hármas medence havi szűrőtisztítása"
+                    : "Például: a hármas medence szivattyúja nem indul"
+                }
               />
-            </div>
+            </PilotField>
 
-            <div className="space-y-1">
-              <label
-                className="text-sm font-semibold"
-                htmlFor="hibajegy-leiras"
+            {maintenance && !contractChoice ? (
+              <PilotField
+                id="karbantartas-fajta-mezo"
+                label="Karbantartás fajtája"
+                requirement="required"
+                htmlFor="karbantartas-fajta"
+                error={errorOf(
+                  "Karbantartás fajtája",
+                  "Válaszd ki, megelőző vagy általános karbantartás ez.",
+                )}
               >
-                Részletek
-              </label>
+                <PilotSelect
+                  id="karbantartas-fajta"
+                  className="w-full"
+                  value={maintenanceKind}
+                  disabled={Boolean(created)}
+                  onChange={(nextValue) =>
+                    setMaintenanceKind(nextValue as AssetMaintenanceKind | "")
+                  }
+                  chevron
+                >
+                  <option value="">Válassz fajtát</option>
+                  {ASSET_MAINTENANCE_KINDS.map((option) => (
+                    <option key={option} value={option}>
+                      {ASSET_MAINTENANCE_KIND_LABELS[option]}
+                    </option>
+                  ))}
+                </PilotSelect>
+              </PilotField>
+            ) : null}
+
+            <PilotField
+              label="Részletek"
+              requirement="optional"
+              htmlFor="hibajegy-leiras"
+            >
               <textarea
                 id="hibajegy-leiras"
-                className="w-full rounded border px-2 py-1 text-sm"
+                className="w-full resize-y rounded-md px-3 py-2 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-200 placeholder:text-pilot-grey-300 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
                 rows={4}
                 value={description}
                 onChange={(event) => setDescription(event.target.value)}
               />
-            </div>
+            </PilotField>
 
-            <div className="space-y-1">
-              <span className="text-sm font-semibold">Érintett eszközök</span>
-              {/*
-            A CIMKE ITT `span`, NEM `label`. Egy `label` egyetlen mezohoz
-            tartozik, itt viszont egy JELOLONEGYZET-LISTA all: a felirat a
-            csoportra vonatkozik, es a sajat feliratat minden sor viszi. Egy
-            `htmlFor` nelkuli `label` csendben semmire nem mutatna.
-          */}
+            <PilotField
+              label="Érintett eszközök"
+              requirement="optional"
+              help={
+                !contractChoice && !departmentId
+                  ? "Az eszközök a helyszínhez és az alatta lévő egységekhez tartoznak."
+                  : undefined
+              }
+            >
+              {/* A CIMKE `label`, de egy JELOLONEGYZET-LISTA all alatta (nincs `htmlFor`): a csoportra vonatkozik, a sorok a sajat feliratukat viszik. */}
               {contractChoice ? (
-                <p className="text-sm text-dusk-500">
+                <p className="text-sm text-pilot-grey-500">
                   A kijelölt szerződéstételek eszközei kerülnek a lapra.
                 </p>
-              ) : (
+              ) : departmentId ? (
                 <JobAssetPicker
+                  hintClassName={PILOT_FIELD_HINT_CLASS}
                   departmentId={departmentId}
                   selected={assetIds}
                   onChange={setAssetIds}
                 />
+              ) : (
+                <PilotWaitingField waitingFor="Előbb válassz helyszínt" />
               )}
-            </div>
-          </ServiceJobStepCard>
+            </PilotField>
 
-          {/*
-          A SORREND BALAZS 2026-09-14-I LISTAJAT KOVETI, es a ket uj mezo a
-          VEGERE megy: a lista a HIBAT irja le, majd azt, amit erint, majd a
-          bizonyitekot. A harmadik lepes EZT a ket mezot fogja ossze.
-        */}
-          <ServiceJobStepCard number="03" title="Fájlok és delegálás">
-            <div className="space-y-1">
-              <label
-                className="block text-sm font-semibold"
-                htmlFor="hibajegy-fajlok"
-              >
-                Fényképek és fájlok
-              </label>
-              {/* A SZAGGATOTT KERET A TERVBOL JON, es CSAK keret: a mezo
-                  maga valtozatlan, az azonositoja es a felirata is. A kettot
-                  nem szabad osszekotni -- egy "szebb" sajat gomb elvenne a
-                  bongeszo sajat fajlvalasztojat, es azzal a billentyuzetes
-                  utat is. */}
-              <div className="rounded-xl border border-dashed border-brand-200 bg-brand-50/40 px-4 py-5">
+            <PilotField
+              label="Fényképek és fájlok"
+              requirement="optional"
+              htmlFor="hibajegy-fajlok"
+              help={
+                files.length
+                  ? `${files.length} fájl feltöltésre vár. A ${maintenance ? "karbantartási lap" : "hibajegy"} megnyitása után töltjük fel.`
+                  : "JPEG, PNG vagy PDF, fájlonként legfeljebb 10 MB."
+              }
+            >
+              {/* A SZAGGATOTT KERET csak keret: a mezo maga valtozatlan (a bongeszo sajat fajlvalasztoja marad, a billentyuzetes utat is megorizve). */}
+              <div className="rounded-xl border border-dashed border-pilot-grey-200 bg-pilot-grey-50 px-4 py-5">
                 <PilotFileInput
                   id="hibajegy-fajlok"
                   multiple
@@ -637,27 +877,17 @@ export function ServiceJobEditorPage({
                   }
                 />
               </div>
-              {/*
-            A SORRENDET KI KELL MONDANI. A fajl a jegy LETREJOTTE UTAN megy fel,
-            mert addig nincs mihez kotni -- es ha errol hallgatnank, egy lassu
-            feltoltes ugy nezne ki, mintha a felvitel akadt volna el.
-          */}
-              <p className="pt-1 text-xs text-dusk-500">
-                {files.length
-                  ? `${files.length} fájl feltöltésre vár. A hibajegy megnyitása után töltjük fel.`
-                  : "Elhagyható. JPEG, PNG vagy PDF, fájlonként legfeljebb 10 MB."}
-              </p>
-            </div>
+            </PilotField>
+          </PilotFormCard>
 
-            <div className="space-y-1">
-              {/*
-            A CIMKE ITT `span`, NEM `label` -- ugyanabbol az okbol, amiert az
-            "Érintett eszközök" felirata is az: egy jelolonegyzet-LISTA all
-            alatta, es a sajat feliratat minden sor viszi. Egy `htmlFor`
-            nelkuli `label` csendben semmire nem mutatna.
-          */}
-              <span className="text-sm font-semibold">Delegált kollégák</span>
+          <PilotFormCard title="Ki felel érte?">
+            <PilotField
+              label="Felelős"
+              requirement="optional"
+              help={`A kiosztott kollégák értesítést kapnak a ${maintenance ? "lapról" : "jegyről"}.`}
+            >
               <WorksheetAssigneePicker
+                pilot
                 candidates={candidates}
                 selected={assigneeIds}
                 onToggle={(userId) =>
@@ -669,83 +899,10 @@ export function ServiceJobEditorPage({
                   {candidatesError}
                 </p>
               ) : null}
-              {/*
-            MIERT A VEGEN: Balazs 2026-09-14-i sorrendje a HIBAT irja le, majd
-            azt, amit erint, majd a bizonyitekot. A delegalas az egyetlen mezo,
-            ami nem a hibarol szol, hanem a SZERVEZESROL -- aki a munkat
-            kiadja, a legvegen dont rola.
-          */}
-              <p className="pt-1 text-xs text-dusk-500">
-                Elhagyható. A delegált kollégák értesítést kapnak a jegyről.
-              </p>
-            </div>
-          </ServiceJobStepCard>
-
-          {/*
-            A ZARO SAV KULON DOBOZ, NEM AZ UTOLSO LEPES ALJA.
-
-            A gomb az EGESZ urlapra vonatkozik, nem a fajlokra es a delegalasra
-            -- az utolso lepesen belul viszont pont ugy nezne ki, mintha csak
-            azt mentene. A "Megsem" is ide tartozik: eddig SEHOL nem allt kiut
-            a lapon, es a bongeszo vissza-gombja nem ugyanaz, mert a felvitt
-            szoveg sorsarol semmit nem mond.
-          */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dusk-200/80 bg-white px-5 py-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-            <p className="text-xs text-dusk-500">
-              A „Mi a baj?”, a partner és a helyszín megadása kötelező, a többi
-              elhagyható.
-            </p>
-            <div className="flex items-center gap-2">
-              <Link href={listHref}>
-                <PilotButton variant="secondary">Mégsem</PilotButton>
-              </Link>
-              <PilotButton
-                disabled={!canSubmit || saving}
-                onClick={() => void submit()}
-              >
-                {created
-                  ? created.viaContract
-                    ? "Befejezés újra"
-                    : "Csatolmányok feltöltése újra"
-                  : contractChoice
-                    ? "Karbantartási lap megnyitása"
-                    : "Hibajegy megnyitása"}
-              </PilotButton>
-            </div>
-          </div>
-        </div>
-
-        {/*
-          A JOBB HASAB NEM ISMETLI A MEZOKET, HANEM A MENETET MONDJA EL.
-
-          Harom sor, ugyanaz a harom lepes, ami balra all. Nem dísz: a felvitel
-          sorrendje itt fuggosegi kerdes (a helyszin a partnertol jon), es ez az
-          egyetlen hely, ahol ez SZOVEGBEN is ki van mondva.
-        */}
-        <aside className="space-y-3 rounded-xl border border-dusk-200/80 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-          <h2 className="text-base font-bold tracking-tight text-dusk-950">
-            Rövid út a kész feladatig
-          </h2>
-          <p className="text-sm leading-6 text-dusk-500">
-            A hibajegy összefogja a bejelentést, az eszközöket és a
-            munkalapokat.
-          </p>
-          <ol className="space-y-2 text-sm text-dusk-600">
-            <li className="flex gap-2">
-              <span className="font-semibold text-brand-700">1.</span>
-              Partner és pontos helyszín
-            </li>
-            <li className="flex gap-2">
-              <span className="font-semibold text-brand-700">2.</span>
-              Rövid, felismerhető leírás
-            </li>
-            <li className="flex gap-2">
-              <span className="font-semibold text-brand-700">3.</span>A munka
-              kiosztása a csapatnak
-            </li>
-          </ol>
-        </aside>
+            </PilotField>
+          </PilotFormCard>
+        </PilotFormLayout>
       </div>
-    </div>
+    </PilotThemeRoot>
   );
 }

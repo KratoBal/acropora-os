@@ -1,5 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { Prisma, prisma } from "@acropora/database";
+
+import { customerSnapshot } from "./quote-publish.service.js";
 import type {
   CreateQuoteInput,
   QuoteCloseReasonValue,
@@ -7,6 +9,12 @@ import type {
   UpdateQuoteInput,
 } from "@acropora/types";
 
+import { createdAtRange } from "./quote-created-range.js";
+import {
+  quoteListOrderBy,
+  type QuoteSortDirection,
+  type QuoteSortField,
+} from "./quote-list-order.js";
 import { expiredWhere } from "./quote-expiry.js";
 import { nextQuoteNumber } from "./quote-number.js";
 import type { TemplateBlock } from "./quote-editor-input.js";
@@ -42,6 +50,12 @@ export interface QuoteListFilter {
   status?: QuoteStatusValue;
   closeReason?: QuoteCloseReasonValue;
   expired?: boolean;
+  /** The creation day (Budapest, `YYYY-MM-DD`), both ends included (`createdAtRange`). */
+  createdFrom?: string;
+  createdTo?: string;
+  /** The column the list is sorted by and the direction (`quoteListOrderBy`); default: modified last first. */
+  sort?: QuoteSortField;
+  direction?: QuoteSortDirection;
 }
 export type QuoteListRow = Prisma.QuoteGetPayload<{
   select: typeof QUOTE_LIST_SELECT;
@@ -83,7 +97,10 @@ export const QUOTE_DETAIL_INCLUDE = {
       },
     },
   },
-  events: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
+  events: {
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    include: { actor: { select: { displayName: true } } },
+  },
   mailDeliveries: {
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     include: {
@@ -114,6 +131,59 @@ export class QuotesRepository {
     return prisma.quote.findUnique({
       where: { id },
       include: QUOTE_DETAIL_INCLUDE,
+    });
+  }
+  /**
+   * A MÁSOLATOK FORRÁSA (Luca, 672b8462): a megadott ajánlatok közül azokéi, amelyek másolatként jöttek létre. A forrás SZÁMA a létrehozás
+   * eseményének adatából jön (a másolás oda írja), tehát a forrás törlése után is megvan; az azonosító a szám alapján oldódik fel, és
+   * `null`, ha a forrás már nincs.
+   */
+  async copySources(
+    quoteIds: string[],
+  ): Promise<Map<string, { quoteNumber: string; quoteId: string | null }>> {
+    const result = new Map<
+      string,
+      { quoteNumber: string; quoteId: string | null }
+    >();
+    if (!quoteIds.length) return result;
+    const events = await prisma.quoteEvent.findMany({
+      where: { quoteId: { in: quoteIds }, kind: "CREATED" },
+      select: { quoteId: true, payload: true },
+    });
+    const numbers = new Map<string, string>();
+    for (const event of events) {
+      const payload = event.payload as Record<string, unknown> | null;
+      const number = payload?.copiedFromQuoteNumber;
+      if (typeof number === "string" && number)
+        numbers.set(event.quoteId, number);
+    }
+    if (!numbers.size) return result;
+    const sources = await prisma.quote.findMany({
+      where: { quoteNumber: { in: [...new Set(numbers.values())] } },
+      select: { id: true, quoteNumber: true },
+    });
+    const idByNumber = new Map(sources.map((s) => [s.quoteNumber, s.id]));
+    for (const [quoteId, quoteNumber] of numbers)
+      result.set(quoteId, {
+        quoteNumber,
+        quoteId: idByNumber.get(quoteNumber) ?? null,
+      });
+    return result;
+  }
+  /**
+   * A VISSZAVONT AJÁNLAT HELYETTESÍTŐI: az ajánlatok, amik a megadott verziók másolataként jöttek létre (`copyAsNew` a forrás verziót
+   * `createdFromVersionId`-ben tárolja; egy ajánlaton belüli új verzió ugyanazt a mezőt használja, ezért a saját ajánlat kizárva),
+   * a legújabb elöl.
+   */
+  replacementsOf(quoteId: string, versionIds: string[]) {
+    if (!versionIds.length) return Promise.resolve([]);
+    return prisma.quote.findMany({
+      where: {
+        id: { not: quoteId },
+        versions: { some: { createdFromVersionId: { in: versionIds } } },
+      },
+      select: { id: true, quoteNumber: true, status: true, createdAt: true },
+      orderBy: { createdAt: "desc" },
     });
   }
   template(id: string) {
@@ -156,6 +226,26 @@ export class QuotesRepository {
       );
     return totals;
   }
+  /**
+   * The offered (non-optional) GROSS total per version, as the PDF counts it (`quoteTotals` in `pdf/quote-pdf-layout.ts`): each line's net times
+   * (1 + its own VAT rate), the lines summed UNROUNDED, in the database. The caller rounds the sum once with `quoteMoneyFixed`, the PDF's own
+   * rounding, so a mixed-VAT quote's list gross is the PDF's gross.
+   */
+  async grossTotals(versionIds: string[]): Promise<Map<string, string>> {
+    if (!versionIds.length) return new Map();
+    const rows = await prisma.$queryRaw<
+      Array<{ versionId: string; total: Prisma.Decimal | null }>
+    >(
+      Prisma.sql`SELECT "versionId", SUM("quantity" * "unitNetPrice" * (1 + "vatRatePercent" / 100)) AS "total"
+        FROM "QuoteItem"
+        WHERE "versionId" IN (${Prisma.join(versionIds)}) AND NOT "isOptional"
+        GROUP BY "versionId"`,
+    );
+    const totals = new Map(versionIds.map((id) => [id, "0"]));
+    for (const r of rows)
+      totals.set(r.versionId, new Prisma.Decimal(r.total ?? 0).toFixed());
+    return totals;
+  }
   async list(page: number, pageSize: number, filter: QuoteListFilter = {}) {
     const { q } = filter;
     const where: Prisma.QuoteWhereInput = {
@@ -169,16 +259,23 @@ export class QuotesRepository {
         : {}),
       // P8: the lifecycle filters; the expiry has its own status condition,
       // so it goes under AND and the two narrow each other
-      ...(filter.status ? { status: filter.status } : {}),
+      // Luca (acrobot 64908, 2026-12-02): a VISSZAVONT ajánlat alapból nem látszik a listán, csak a "Visszavonva" állapot-szűrővel. A
+      // kiválasztott állapot (akár a visszavont) és a lemondás-ok szűrő (ami a visszavontakra is vonatkozik) viszont mindent mutat.
+      ...(filter.status
+        ? { status: filter.status }
+        : filter.closeReason
+          ? {}
+          : { status: { not: "CANCELLED" as const } }),
       ...(filter.closeReason ? { closeReason: filter.closeReason } : {}),
       ...(filter.expired ? { AND: [expiredWhere()] } : {}),
+      ...(createdAtRange(filter) ? { createdAt: createdAtRange(filter)! } : {}),
     };
     const [items, total] = await prisma.$transaction(
       [
         prisma.quote.findMany({
           where,
           select: QUOTE_LIST_SELECT,
-          orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+          orderBy: quoteListOrderBy(filter),
           skip: (page - 1) * pageSize,
           take: pageSize,
         }),
@@ -291,14 +388,43 @@ export class QuotesRepository {
         })
       )
         throw new QuoteWriteConflict();
+      const before =
+        input.customerId !== undefined
+          ? await tx.quote.findUniqueOrThrow({
+              where: { id },
+              select: { customerId: true },
+            })
+          : null;
       await tx.quote.update({ where: { id }, data: input });
+      const changedPartner =
+        before !== null && before.customerId !== (input.customerId ?? null);
+      if (changedPartner)
+        // A COPY CARRIES THE SOURCE'S PARTNER SNAPSHOT (`quote-lifecycle.service.ts`, "Másolat új ajánlatként"; Luca 2026-11-20: the
+        // partner could not be changed on a copy). The version's snapshot is what the PDF prints, so a swap rebuilds it for the new
+        // partner at once (publication rebuilds it again from the quote's partner); no draft version keeps the old partner's data.
+        await tx.quoteVersion.updateMany({
+          where: { quoteId: id, status: "DRAFT" },
+          data: {
+            customerSnapshot:
+              (await customerSnapshot(tx, input.customerId ?? null)) ??
+              Prisma.DbNull,
+          },
+        });
       await tx.auditLog.create({
         data: {
           action: "quote.header_updated",
           entityType: "Quote",
           entityId: id,
           userId: actorUserId,
-          metadata: { fields: Object.keys(input) },
+          metadata: {
+            fields: Object.keys(input),
+            ...(changedPartner
+              ? {
+                  customerFrom: before!.customerId,
+                  customerTo: input.customerId ?? null,
+                }
+              : {}),
+          },
         },
       });
       return tx.quote.findUniqueOrThrow({

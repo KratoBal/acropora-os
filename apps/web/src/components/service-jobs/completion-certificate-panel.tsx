@@ -13,6 +13,11 @@ import {
   completionCertificatesApi,
   type CompletionCertificateSummary,
 } from "@/lib/api/completion-certificates";
+import {
+  DROP_ZONE_ACTIVE,
+  singleDroppedFile,
+  useFileDrop,
+} from "@/components/service/use-file-drop";
 
 /**
  * "GOMB A KARBANTARTÁSI LAPON" -- 679d4c04 kanban-kártya.
@@ -30,8 +35,14 @@ import {
  */
 export function CompletionCertificatePanel({
   serviceJobId,
+  blockedReason = null,
+  onChanged,
 }: {
   serviceJobId: string;
+  /** A kiállítás vagy az aláírt PDF feltöltése UTÁN hívódik: a testvér-panelek (a számla-kártya) ebből tudják, hogy újra kell tölteniük az igazolást. */
+  onChanged?: () => void;
+  /** Ha meg van adva, a kiállítás gombja tiltott, és az ok látszik mellette (nincs forrás: a szerver úgyis 400-zal utasítaná el). */
+  blockedReason?: string | null;
 }) {
   const { session } = useAuth();
   const token = session?.token ?? "";
@@ -70,6 +81,7 @@ export function CompletionCertificatePanel({
     try {
       await completionCertificatesApi.issue(token, serviceJobId);
       await load();
+      onChanged?.();
     } catch (cause) {
       setError(
         cause instanceof Error
@@ -90,6 +102,7 @@ export function CompletionCertificatePanel({
         file,
       );
       await load();
+      onChanged?.();
     } catch (cause) {
       setError(
         cause instanceof Error
@@ -132,52 +145,99 @@ export function CompletionCertificatePanel({
       {certificates === null ? (
         <p className="text-sm text-muted">Betöltés…</p>
       ) : certificates.length === 0 ? (
-        <PilotButton disabled={issuing} onClick={() => void issue()}>
-          {issuing ? "Kiállítás…" : "Teljesítési igazolás kiállítása"}
-        </PilotButton>
+        <>
+          <PilotButton
+            disabled={issuing || Boolean(blockedReason)}
+            onClick={() => void issue()}
+          >
+            {issuing ? "Kiállítás…" : "Teljesítési igazolás kiállítása"}
+          </PilotButton>
+          {blockedReason ? (
+            <p className="mt-2 text-sm text-muted">{blockedReason}</p>
+          ) : null}
+        </>
       ) : (
         certificates.map((certificate) => (
-          <div key={certificate.id} className="rounded-lg border p-3 text-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-medium">{certificate.number}</span>
-              <label className="cursor-pointer text-brand-700 underline">
-                Aláírt PDF feltöltése
-                <input
-                  type="file"
-                  accept={uploadAccept(["pdf"])}
-                  className="hidden"
-                  onChange={(event) => {
-                    const file = event.target.files?.[0];
-                    if (file) void uploadSigned(certificate.id, file);
-                    event.target.value = "";
-                  }}
-                />
-              </label>
-            </div>
-            <ul className="mt-2 space-y-1">
-              {certificate.documents.map((documentSummary) => (
-                <li key={documentSummary.id}>
-                  <button
-                    type="button"
-                    className="text-brand-700 underline"
-                    onClick={() =>
-                      void download(
-                        certificate.id,
-                        documentSummary.id,
-                        documentSummary.fileName,
-                      )
-                    }
-                  >
-                    {documentSummary.type === "SIGNED_FORM"
-                      ? "Aláírt igazolás"
-                      : "Generált igazolás"}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
+          <CertificateRow
+            key={certificate.id}
+            certificate={certificate}
+            onUpload={(file) => void uploadSigned(certificate.id, file)}
+            onRejected={setError}
+            onDownload={(documentId, fileName) =>
+              void download(certificate.id, documentId, fileName)
+            }
+          />
         ))
       )}
     </ServicePanel>
+  );
+}
+
+/**
+ * EGY IGAZOLÁS SORA. Saját komponens, mert a behúzás (task t-20261202-karbantartas-foto-behuzas) igazolásonként áll: a sorra
+ * húzott PDF ennek az igazolásnak az aláírt lapja, ugyanazzal a feltöltéssel, mint az „Aláírt PDF feltöltése" tallózója.
+ */
+function CertificateRow({
+  certificate,
+  onUpload,
+  onRejected,
+  onDownload,
+}: {
+  certificate: CompletionCertificateSummary;
+  onUpload: (file: File) => void;
+  onRejected: (message: string) => void;
+  onDownload: (documentId: string, fileName: string) => void;
+}) {
+  const drop = useFileDrop((files) => {
+    const picked = singleDroppedFile(files, ["pdf"], "PDF");
+    if ("error" in picked) onRejected(picked.error);
+    else onUpload(picked.file);
+  });
+  return (
+    <div
+      className={`rounded-lg border p-3 text-sm transition-colors ${
+        drop.dragging ? DROP_ZONE_ACTIVE : ""
+      }`}
+      {...drop.handlers}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-medium">{certificate.number}</span>
+        <label className="cursor-pointer text-pilot-aqua-700 underline">
+          Aláírt PDF feltöltése
+          <input
+            type="file"
+            accept={uploadAccept(["pdf"])}
+            className="hidden"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (file) onUpload(file);
+              event.target.value = "";
+            }}
+          />
+        </label>
+      </div>
+      <p className="mt-1 text-xs text-pilot-grey-500">
+        {drop.dragging
+          ? "Engedd el a feltöltéshez."
+          : "Az aláírt PDF ide is húzható."}
+      </p>
+      <ul className="mt-2 space-y-1">
+        {certificate.documents.map((documentSummary) => (
+          <li key={documentSummary.id}>
+            <button
+              type="button"
+              className="text-pilot-aqua-700 underline"
+              onClick={() =>
+                onDownload(documentSummary.id, documentSummary.fileName)
+              }
+            >
+              {documentSummary.type === "SIGNED_FORM"
+                ? "Aláírt igazolás"
+                : "Generált igazolás"}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

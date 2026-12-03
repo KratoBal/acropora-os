@@ -2,6 +2,7 @@ import type { WorksheetLineKind } from "@acropora/database";
 import { Transform, Type } from "class-transformer";
 import {
   ArrayMaxSize,
+  ArrayMinSize,
   IsArray,
   IsBoolean,
   IsIn,
@@ -19,6 +20,12 @@ import {
   ValidateNested,
 } from "class-validator";
 
+import {
+  WORKSHEET_LIST_SORT_FIELDS,
+  WORKSHEET_PHOTO_PHASES,
+  type WorksheetListSortField,
+  type WorksheetPhotoPhase,
+} from "@acropora/types";
 import { optionalQueryBoolean } from "../../common/query-boolean.util.js";
 import { DOCUMENT_CAPTION_MAX_LENGTH } from "../../documents/document-caption.js";
 
@@ -63,6 +70,22 @@ export class WorksheetListQueryDto {
   /** A szerelő saját lapjai: erre a szűrőre épül a "nekem kiosztva" lista. */
   @IsString() @IsOptional() assigneeId?: string;
   /**
+   * A MEGNYITÁS NAPJÁNAK TÓL-IG SZŰRŐJE (kártya a785e580, Luca 2026-11-19): `ÉÉÉÉ-HH-NN`, a budapesti naptári nap, mindkét
+   * határ a napot is magában foglalja. Bármelyik elhagyható. A kezdő nem lehet a záró utáni nap.
+   */
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: "A dátum alakja ÉÉÉÉ-HH-NN." })
+  @IsOptional()
+  createdFrom?: string;
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: "A dátum alakja ÉÉÉÉ-HH-NN." })
+  @IsOptional()
+  createdTo?: string;
+  /**
+   * A KAPCSOLT MUNKA FAJTÁJA (kártya 8219e7d6): `REPAIR` a hibajegyhez, `MAINTENANCE` a karbantartási laphoz kötött lapok. Hiányában minden lap (az önállók is). Lásd `worksheetJobKindWhere`.
+   */
+  @IsIn(["REPAIR", "MAINTENANCE"])
+  @IsOptional()
+  jobKind?: "REPAIR" | "MAINTENANCE";
+  /**
    * ÁLLAPOT SZERINTI SZŰRÉS, a LEGUTOLSÓ verzió állapotára.
    *
    * Sokáig szándékosan nem volt ilyen szűrő, és az indok most is érvényes: a
@@ -95,6 +118,12 @@ export class WorksheetListQueryDto {
   @Transform(({ value }: { value: unknown }) => optionalQueryBoolean(value))
   @IsBoolean()
   includeHidden?: boolean;
+
+  /** The sort column and direction (whitelist: `WORKSHEET_LIST_SORT_FIELDS`); without them the last change, newest first. */
+  @IsIn(WORKSHEET_LIST_SORT_FIELDS)
+  @IsOptional()
+  sort?: WorksheetListSortField;
+  @IsIn(["asc", "desc"]) @IsOptional() direction?: "asc" | "desc";
 }
 
 export class WorksheetLineDto {
@@ -183,9 +212,11 @@ export class WorksheetContentDto {
   // első tagja és a lapon látható egység elcsúszhatna egymástól, pedig
   // ez egy fogalom.
   @IsString() @MaxLength(4000) @IsOptional() description?: string | null;
-  @IsISO8601() @IsOptional() issueDate?: string | null;
-  @IsISO8601() @IsOptional() fulfillmentDate?: string | null;
-  @IsISO8601() @IsOptional() dueDate?: string | null;
+  // SZIGORÚ (t-20261115-munkalap-datum): a nem szigorú alak a lehetetlen napot (2026-02-30) is átengedi, és az
+  // csendben a következő hónapba fordult volna a számla alapján
+  @IsISO8601({ strict: true }) @IsOptional() issueDate?: string | null;
+  @IsISO8601({ strict: true }) @IsOptional() fulfillmentDate?: string | null;
+  @IsISO8601({ strict: true }) @IsOptional() dueDate?: string | null;
   @IsArray()
   @ArrayMaxSize(200)
   @ValidateNested({ each: true })
@@ -561,6 +592,61 @@ export class UploadWorksheetDocumentDto {
   @MaxLength(DOCUMENT_CAPTION_MAX_LENGTH)
   @IsOptional()
   caption?: string;
+
+  /** A KARBANTARTÁSI FÁZIS (593d8014). Csak fényképen; a fázis nélküli feltöltés a régi, közös galériába megy. */
+  @IsIn(WORKSHEET_PHOTO_PHASES, {
+    message:
+      "A fénykép fázisa csak Előtte, Közben, Cserélt alkatrészek vagy Utána lehet.",
+  })
+  @IsOptional()
+  phase?: WorksheetPhotoPhase;
+
+  /** AZ ESZKÖZ, AMELYRŐL A KÉP KÉSZÜLT: a lap eszközei közül (a szolgáltatás ellenőrzi). Egy eszközös lapnál elhagyható, a szerver kitölti. */
+  @IsString()
+  @MaxLength(64)
+  @IsOptional()
+  assetId?: string;
+
+  /**
+   * A TELEFON MŰVELET-AZONOSÍTÓJA: a sorból újraküldött feltöltés ugyanazt a sort kapja vissza, nem egy másodikat. Ugyanaz a minta, mint a
+   * lap létrehozásánál. Kulccsal egy kérés EGY fájlt vihet (a kulcs egy sorhoz tartozik).
+   */
+  @Matches(/^[A-Za-z0-9_.:-]{8,128}$/, {
+    message:
+      "A művelet-azonosító 8-128 karakter lehet: betű, szám, kötőjel, aláhúzás, pont és kettőspont.",
+  })
+  @IsOptional()
+  clientOperationId?: string;
+}
+
+/**
+ * A KARBANTARTÁS KEZDÉSE A HELYSZÍNEN (593d8014). Az időpont a TELEFONÉ: a sorból később beérkező kezdés is a valódi időt viszi. Elhagyva a
+ * szerver ideje; a jövőbe mutató időt a szerver a mostanira vágja.
+ */
+export class StartWorksheetWorkDto {
+  @IsISO8601({}, { message: "A kezdés ideje érvénytelen." })
+  @IsOptional()
+  at?: string;
+}
+
+/**
+ * A KARBANTARTÁS BEFEJEZÉSE (593d8014). A leírás kötelező (acrobot 63878: a verzió leírás-mezőjébe megy): ha itt jön, a piszkozat verzió
+ * leírását írja; ha nem jön, a verzióban már meglévő leírás kell.
+ */
+export class FinishWorksheetWorkDto {
+  @IsISO8601({}, { message: "A befejezés ideje érvénytelen." })
+  @IsOptional()
+  at?: string;
+
+  /** A kezdés ideje a telefonról: ha a kezdés még nem ért be a sorból, a befejezés ezzel tölti ki. */
+  @IsISO8601({}, { message: "A kezdés ideje érvénytelen." })
+  @IsOptional()
+  startedAt?: string;
+
+  @IsString()
+  @MaxLength(4000)
+  @IsOptional()
+  description?: string;
 }
 
 /**
@@ -626,4 +712,43 @@ export class SendWorksheetForSignatureDto {
   @IsString({ message: "Válassz aláírót a listáról." })
   @MinLength(1, { message: "Válassz aláírót a listáról." })
   signerUserId!: string;
+}
+
+/**
+ * A KIJELÖLT LAPOK KIADOTT PDF-JEI EGYBEN (kártya a785e580). `zip`: lapok szerint egy PDF egy zipben;
+ * `merged`: egy összefűzött PDF a nyomtatáshoz. A felső határ a kérés mérete és a válasz ideje miatt van.
+ */
+export class BulkWorksheetSheetsDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(50)
+  @IsString({ each: true })
+  @MinLength(1, { each: true })
+  @MaxLength(64, { each: true })
+  ids!: string[];
+
+  @IsIn(["zip", "merged"])
+  format!: "zip" | "merged";
+}
+
+/**
+ * A KIJELÖLT MUNKALAPOK MÁSOLÁSA (kártya a785e580): 1-50 lap, és egy elhagyható kérés-azonosító. Ha van, a másolatok
+ * művelet-azonosítója ebből és a forrás-lapból képződik, tehát egy újraküldött kérés ugyanazokat a lapokat adja vissza.
+ * A lap-azonosító itt is legfeljebb 64 karakter, mint a PDF-kérésnél; a kérés-azonosítóval együtt a kulcs 128-on belül marad.
+ */
+export class CopyWorksheetsDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(50)
+  @IsString({ each: true })
+  @MinLength(1, { each: true })
+  @MaxLength(54, { each: true })
+  ids!: string[];
+
+  @Matches(/^[A-Za-z0-9_.:-]{8,64}$/, {
+    message:
+      "A kérés-azonosító 8-64 karakter lehet: betű, szám, kötőjel, aláhúzás, pont és kettőspont.",
+  })
+  @IsOptional()
+  requestId?: string;
 }

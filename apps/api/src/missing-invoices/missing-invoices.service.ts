@@ -37,6 +37,7 @@ import { SupplierInvoiceImportService } from "../purchasing/supplier-invoice-imp
 import { pdfTextLines } from "../purchasing/supplier-invoice-import/pdf-text-lines.js";
 import {
   classifyTransaction,
+  isCardTransaction,
   NO_INVOICE_CATEGORIES,
   payrollNamesOf,
   type BankCategory,
@@ -55,6 +56,10 @@ import {
   type ItemState,
   type MatchOutcome,
 } from "./missing-invoice-matching.js";
+import {
+  parsePaymentIntermediaries,
+  type PaymentIntermediary,
+} from "./payment-intermediaries.js";
 import {
   FOXPOST_TAX_BASE,
   GLS_TAX_BASE,
@@ -75,6 +80,7 @@ import {
   paperOriginalOfRow,
   pairingNumberKeys,
 } from "../billing/incoming-billing-documents.js";
+import { isIssuerPaid } from "../billing/incoming-issuer-paid.js";
 import {
   type DebitAmount,
   identityCandidateMatch,
@@ -86,6 +92,7 @@ import {
   storedValues,
 } from "../billing/foreign-invoice/reading-values.js";
 import { buildMissingInvoicesXlsx } from "./missing-invoices-xlsx.js";
+import { pendingSuggestionsFor } from "./missing-invoice-pending-suggestions.js";
 import {
   freeDocuments,
   jevPairInput,
@@ -107,6 +114,8 @@ const MISSING_STATES: ReadonlySet<ItemState> = new Set([
   "PROFORMA_ONLY",
   "DOUBLE_PAID",
   "REFUND_MISSING",
+  // a számla megvan és párosított, de a PDF-je hiányzik (Balázs, 2026-12-01): a hónap lapja képezi a Megvan sorból
+  "PDF_MISSING",
 ]);
 // a kétszer fizetett tételnek sincs saját számlája: a „Nincs számla” csempébe
 // számít, és a hiányzó összegbe is (acrobot 25636)
@@ -123,6 +132,12 @@ const NO_INVOICE_NEEDED_TILE: ReadonlySet<ItemState> = new Set([
   "NO_INVOICE_NEEDED",
   "REFUND_EXPECTED",
 ]);
+// A HÓNAP NEM KÉSZ, amíg gyűjtőszámlára vár valami: nem hiány (nincs a
+// Hiányzik fülön, nincs teendő), de a könyvelőnek sem kész (Balázs, 2026-11-15)
+const MONTH_OPEN_STATES: ReadonlySet<ItemState> = new Set([
+  ...MISSING_STATES,
+  "AWAITING_COLLECTOR",
+]);
 
 /** A tétel-lista lapmérete, ha a kérés nem ad (szerződés: 1..100, 25). */
 const DEFAULT_PAGE_SIZE = 25;
@@ -136,6 +151,13 @@ function shiftMonth(month: string, by: number): string {
   return `${Math.floor(total / 12)}-${String((total % 12) + 1).padStart(2, "0")}`;
 }
 
+/** A bank saját díj-levonása (a „BANK_FEE” besorolású terhelés): a nap, az összeg és a pénznem; sem partner, sem közlemény. */
+export interface BankFeeDebit {
+  bookingDate: string;
+  amount: string;
+  currency: string;
+}
+
 /** Egy forrás-dokumentum párosítása (a Számlázás „Bejövő számlák” nézetéhez). */
 export interface DocumentPairing {
   payee: CandidateDocument["payee"];
@@ -146,6 +168,11 @@ export interface DocumentPairing {
     currency: string;
     /** a bank által közölt eredeti összeg, ha a terhelés átváltott (az automatikus jóváhagyásnak) */
     original?: { amount: string; currency: string } | null;
+    /**
+     * Kártyás-e a terhelés (`isCardTransaction`): a Lejáró számlák „valószínűleg nem utalandó” szakasza ebből látja, hogy a szállító számláit kártyával fizettük.
+     * Hiányzó = nem kártyás (a hiányzó típus nem kártya).
+     */
+    card?: boolean;
   }[];
   /**
    * A TERHELÉSEK A TELJES SZÁMLÁT FIZETIK (murena lelete, 26014): minden
@@ -228,6 +255,25 @@ export class MissingInvoicesService {
     private readonly jev?: MissingInvoiceJevService,
   ) {}
 
+  private intermediariesCache: readonly PaymentIntermediary[] | null = null;
+
+  /**
+   * A fizetési közvetítők a konfigból (`payment-intermediaries.ts`), egyszer olvasva. Egy hibás bejegyzés kimarad és
+   * a naplóba kerül (a többi marad), egy hibás egész érték üres listát ad: a szabály ilyenkor nem fut, nem téved.
+   */
+  private paymentIntermediaries(): readonly PaymentIntermediary[] {
+    if (this.intermediariesCache) return this.intermediariesCache;
+    const parsed = parsePaymentIntermediaries(
+      this.environment.MISSING_INVOICES_PAYMENT_INTERMEDIARIES,
+    );
+    for (const problem of parsed.problems)
+      this.logger.warn(
+        `MISSING_INVOICES_PAYMENT_INTERMEDIARIES skipped: ${problem}`,
+      );
+    this.intermediariesCache = parsed.intermediaries;
+    return parsed.intermediaries;
+  }
+
   async months(): Promise<MissingInvoiceMonthsResponse> {
     const computed = await this.compute();
     const months: MissingInvoiceMonth[] = computed.months
@@ -261,7 +307,7 @@ export class MissingInvoicesService {
           status: statusOf(
             missingAccounts.length,
             computed.accounts.length,
-            count(MISSING_STATES),
+            count(MONTH_OPEN_STATES),
           ),
           missingStatementAccounts: missingAccounts,
         };
@@ -281,20 +327,14 @@ export class MissingInvoicesService {
     query: MissingInvoiceMonthQuery,
   ): Promise<MissingInvoiceMonthDetail> {
     const computed = await this.compute();
-    const all = computed.items.filter((item) => item.month === month);
+    const computedMonth = computed.items.filter((item) => item.month === month);
     const q = query.q?.trim().toLowerCase();
     const tab = query.tab ?? "MISSING";
-    // a „PDF nélkül” szűrő a csomag döntéséből jön (packageCheck), a lapozás ELŐTT
-    const lacking =
-      query.packagePdf === "MISSING"
-        ? new Set(
-            (await this.packageCheck(month)).items
-              .filter((entry) =>
-                MISSING_INVOICE_PACKAGE_PDF_LACKING.has(entry.pdf),
-              )
-              .map((entry) => entry.id),
-          )
-        : null;
+    // A „PDF HIÁNYZIK” ÁLLAPOT ÉS A „PDF NÉLKÜL” SZŰRŐ EGY FORRÁSBÓL JÖN (Balázs, 2026-12-01; acrobot 64088): a csomag döntéséből (packageCheck), a
+    // lapozás ELŐTT. A sárga sáv és az állapot ezért nem térhet el egymástól.
+    const lackingIds = await this.pdfLackingItemIds(month, computed);
+    const lacking = query.packagePdf === "MISSING" ? lackingIds : null;
+    const all = withPdfMissingState(computedMonth, lackingIds);
     const filtered = all.filter(
       (item) =>
         (!lacking || lacking.has(item.id)) &&
@@ -330,10 +370,12 @@ export class MissingInvoicesService {
       all.filter((item) => predicate(item.state)).length;
     return {
       month,
+      // a hónap állapota a párosítás állapotaiból jön, mint a hónapok listáján: a PDF-hiány a sárga sávé és a Hiányzik fülé, nem változtatja a hónapot
       status: statusOf(
         missingAccounts.length,
         computed.accounts.length,
-        count((s) => MISSING_STATES.has(s)),
+        computedMonth.filter((item) => MONTH_OPEN_STATES.has(item.state))
+          .length,
       ),
       accounts: computed.accounts.map((account) => ({
         ...account,
@@ -345,10 +387,15 @@ export class MissingInvoicesService {
         notMatched: count((s) => s === "NOT_MATCHED"),
         noInvoice: count((s) => NO_INVOICE_TILE.has(s)),
         noInvoiceNeeded: count((s) => NO_INVOICE_NEEDED_TILE.has(s)),
+        awaitingCollector: count((s) => s === "AWAITING_COLLECTOR"),
+        pdfMissing: count((s) => s === "PDF_MISSING"),
       },
-      items: sorted
-        .slice((page - 1) * pageSize, page * pageSize)
-        .map(({ month: _month, accountId: _accountId, ...item }) => item),
+      awaitingCollector: awaitingByPartner(all),
+      items: await this.withPendingSuggestionCounts(
+        sorted
+          .slice((page - 1) * pageSize, page * pageSize)
+          .map(({ month: _month, accountId: _accountId, ...item }) => item),
+      ),
       pagination: {
         page,
         pageSize,
@@ -483,14 +530,78 @@ export class MissingInvoicesService {
     };
   }
 
+  /**
+   * A HAVI LISTA SORAINAK JELZÉSE (kártya 3e166786, J1): a párosítatlan sorok közül azok, amelyekhez a Javasolt számlák között egy illő
+   * dokumentum vár. Egy lekérdezés laponként, és csak ha van párosítatlan sor a lapon.
+   */
+  private async withPendingSuggestionCounts<
+    T extends Parameters<typeof pendingSuggestionsFor>[0] & {
+      document: unknown;
+    },
+  >(items: T[]): Promise<(T & { pendingSuggestionCount?: number })[]> {
+    if (!items.some((item) => item.document === null)) return items;
+    const documents = await this.repository.pendingSuggestionDocuments();
+    if (documents.length === 0) return items;
+    return items.map((item) => {
+      if (item.document !== null) return item;
+      const count = pendingSuggestionsFor(item, documents).length;
+      return count ? { ...item, pendingSuggestionCount: count } : item;
+    });
+  }
+
+  /**
+   * A NYITOTT TERHELÉSEK A JAVASOLT SZÁMLÁK PÁROSÍTÁSÁHOZ (acrobot 64552): a nem párosított, `NOT_MATCHED` sorok a párosításhoz kellő mezőkkel. A Javasolt számlák
+   * lista ezzel mutatja elöl azt a javaslatot, aminek a szállítója ÉS összege egy nyitott terheléssel egyezik. Csak olvas.
+   */
+  async openDebitsForSuggestions(): Promise<
+    {
+      itemId: string;
+      month: string;
+      bookingDate: string;
+      partner: string | null;
+      amount: string;
+      currency: string;
+      original: { amount: string; currency: string } | null;
+    }[]
+  > {
+    const computed = await this.compute();
+    return computed.items
+      .filter((item) => item.document === null && item.state === "NOT_MATCHED")
+      .map((item) => ({
+        itemId: item.id,
+        month: item.month,
+        bookingDate: item.bookingDate,
+        partner: item.partner,
+        amount: item.amount,
+        currency: item.currency,
+        original: item.original,
+      }));
+  }
+
   async item(id: string): Promise<MissingInvoiceItemDetail> {
     const computed = await this.compute();
-    const found = computed.items.find((item) => item.id === id);
-    if (!found) throw new NotFoundException("A banki terhelés nem található.");
+    const computedItem = computed.items.find((item) => item.id === id);
+    if (!computedItem)
+      throw new NotFoundException("A banki terhelés nem található.");
+    // a drawer ugyanazt az állapotot mutatja, mint a lista (a PDF-hiány a csomag döntéséből): csak a Megvan sornál kell mérni
+    const found = withPdfMissingState(
+      [computedItem],
+      computedItem.state === "FOUND"
+        ? await this.pdfLackingItemIds(computedItem.month, computed)
+        : new Set<string>(),
+    )[0]!;
     const { month: _month, accountId: _accountId, ...item } = found;
     const outcome = computed.outcomes.get(id);
     return {
       ...item,
+      // a Javasolt számlák között váró, ide illő dokumentum: jelzés a jóváhagyás helyére, nem jelölt (kártya 3e166786, J1)
+      pendingSuggestions:
+        item.document === null
+          ? pendingSuggestionsFor(
+              item,
+              await this.repository.pendingSuggestionDocuments(),
+            )
+          : [],
       candidates: [
         ...(outcome?.candidates ?? []).map((d) => ({ d, amountOnly: false })),
         ...(outcome?.amountCandidates ?? []).map((d) => ({
@@ -524,7 +635,11 @@ export class MissingInvoicesService {
       action:
         item.state === "NO_INVOICE" && item.category === "INSURANCE"
           ? "PROVIDE_PREMIUM_NOTICE"
-          : ACTION[item.state],
+          : // a jelöltek közt van olyan, amelyiknek az összege pontosan egyezik: azt kell előbb megnézni, nem a
+            // számlát kérni (a név nem egyezik: közvetítőn át fizetés vagy kártyás vásárlás)
+            item.state === "NO_INVOICE" && outcome?.amountCandidates?.length
+            ? "CHECK_AMOUNT_CANDIDATES"
+            : ACTION[item.state],
       driveFolderUrl: httpsOrNull(
         this.environment.MISSING_INVOICES_DRIVE_FOLDER_URL,
       ),
@@ -574,7 +689,31 @@ export class MissingInvoicesService {
    * mellette a dokumentum vevő-ítélete és fajtája (a „nem párosítandó”-hoz).
    */
   async documentPairings(): Promise<Map<string, DocumentPairing>> {
+    return this.pairingsOf(await this.compute());
+  }
+
+  /**
+   * A LEJÁRÓ SZÁMLÁK BANKI BEMENETE EGY SZÁMÍTÁSBÓL (acrobot 58915): a párosítás ÉS a bank saját díj-levonásai (a „BANK_FEE” besorolású terhelések, a kézi átsorolással együtt). A `compute` nehéz
+   * (az összes dokumentumot és terhelést betölti), ezért a két bemenet EGY hívásból jön, nem kettőből.
+   */
+  async dueInvoicesBankData(): Promise<{
+    pairings: Map<string, DocumentPairing>;
+    bankFeeDebits: BankFeeDebit[];
+  }> {
     const computed = await this.compute();
+    return {
+      pairings: this.pairingsOf(computed),
+      bankFeeDebits: computed.classified
+        .filter(({ classification }) => classification.category === "BANK_FEE")
+        .map(({ debit }) => ({
+          bookingDate: debit.bookingDate.toISOString().slice(0, 10),
+          amount: debit.amount.toFixed(debit.currency === "HUF" ? 0 : 2),
+          currency: debit.currency,
+        })),
+    };
+  }
+
+  private pairingsOf(computed: Computed): Map<string, DocumentPairing> {
     const result = new Map<string, DocumentPairing>();
     const entry = (document: CandidateDocument) => {
       const ids = [document.id, ...(document.aliasIds ?? [])];
@@ -591,6 +730,11 @@ export class MissingInvoicesService {
       return pairing;
     };
     for (const document of computed.documents) entry(document);
+    const cardDebits = new Set(
+      computed.classified
+        .filter(({ debit }) => isCardTransaction(debit))
+        .map(({ debit }) => debit.id),
+    );
     for (const item of computed.items) {
       const outcome = computed.outcomes.get(item.id);
       const inFull =
@@ -606,6 +750,7 @@ export class MissingInvoicesService {
           amount: item.amount,
           currency: item.currency,
           original: item.original,
+          card: cardDebits.has(item.id),
         });
       }
     }
@@ -988,16 +1133,22 @@ export class MissingInvoicesService {
   }
 
   /**
-   * A HIÁNYLISTA (brief 13. pont): a hónap Hiányzik fülének minden tétele,
-   * lapozás nélkül. A számla száma a párosítotté (a hibás számláé is, például a
+   * A HIÁNYLISTA (brief 13. pont): a hónap Hiányzik fülének minden tétele
+   * (a PDF hiányzik állapotúak is), lapozás nélkül. A számla száma a párosítotté (a hibás számláé is, például a
    * díjbekérőé), ha nincs ilyen, a jelölteké.
    */
   async missingXlsx(
     month: string,
   ): Promise<{ fileName: string; content: Buffer }> {
     const computed = await this.compute();
-    const rows = computed.items
-      .filter((item) => item.month === month && MISSING_STATES.has(item.state))
+    // a hiánylista a Hiányzik fül minden tétele, a PDF hiányzik állapotúak is (Balázs, 2026-12-01; acrobot 64105): a könyvelő ezt a listát kapja, és ugyanaz a mérés adja,
+    // mint a lap állapotát és a sárga sávot
+    const items = withPdfMissingState(
+      computed.items.filter((item) => item.month === month),
+      await this.pdfLackingItemIds(month, computed),
+    );
+    const rows = items
+      .filter((item) => MISSING_STATES.has(item.state))
       .map((item) => {
         const outcome = computed.outcomes.get(item.id);
         const documents = outcome?.documents.length
@@ -1052,14 +1203,35 @@ export class MissingInvoicesService {
   }
 
   /**
+   * A HÓNAP TERHELÉSEI, AMELYEKNEK A CSOMAGBELI PDF-JE HIÁNYZIK: a `packageCheck` döntése (nincs fájl, nem PDF, vagy a feed csak az adatsort hozta). A hónap lapja ebből képezi a
+   * „PDF hiányzik” állapotot és a „PDF nélkül” szűrőt, a sárga sáv ugyanebből a döntésből számol: egy forrás.
+   */
+  private async pdfLackingItemIds(
+    month: string,
+    computed: Computed,
+  ): Promise<ReadonlySet<string>> {
+    const check = await this.packageCheck(month, computed);
+    return new Set(
+      check.items
+        .filter((entry) => MISSING_INVOICE_PACKAGE_PDF_LACKING.has(entry.pdf))
+        .map((entry) => entry.id),
+    );
+  }
+
+  /**
    * A HÓNAP LAPJÁNAK CSOMAGELLENŐRZÉSE: ugyanaz a tételválasztás és ugyanaz a
    * számla-döntés (`headOutcome`), mint a csomag PDF-jében, de a fájloknak csak
    * az első öt bájtját olvassa. A nem olvasható PDF (pdf-lib) ezért itt nem
    * látszik: azt csak a csomag építése deríti ki.
    */
-  async packageCheck(month: string): Promise<MissingInvoicePackageCheck> {
-    const { entries } = await this.packageSelection(month, (ids) =>
-      this.repository.originalHeads(ids),
+  async packageCheck(
+    month: string,
+    computed?: Computed,
+  ): Promise<MissingInvoicePackageCheck> {
+    const { entries } = await this.packageSelection(
+      month,
+      (ids) => this.repository.originalHeads(ids),
+      computed,
     );
     const worst = (
       entry: (typeof entries)[number],
@@ -1081,17 +1253,32 @@ export class MissingInvoicesService {
         attach: entry.source,
       })),
     );
+    const invoiceOf = (entry: (typeof entries)[number]) => ({
+      id: entry.source.id,
+      number: entry.documents[0]?.number ?? "",
+      supplier: entry.partner,
+      amount: entry.amount,
+      currency: entry.currency,
+      date: entry.bookingDate,
+      pdf: worst(entry),
+    });
     const unpaid = entries
       .filter((entry) => entry.source.kind === "ROW" && !entry.paid)
-      .map((entry) => ({
-        id: entry.source.id,
-        number: entry.documents[0]?.number ?? "",
-        supplier: entry.partner,
-        amount: entry.amount,
-        currency: entry.currency,
-        date: entry.bookingDate,
-        pdf: worst(entry),
-      }));
+      .map(invoiceOf);
+    /*
+      A TERHELÉS NÉLKÜL RENDEZETT SZÁMLA, AMINEK HIÁNYZIK A PDF-JE (t-20261202-novemberi-csomag): a nulla összegű, a jóváíró, az
+      utánvét-elszámolásban levont és a számlán „Fizetve” jelölt sor nem kifizetetlen, és terhelés-sora sincs, tehát eddig egyik
+      listán sem állt, a `lackingCount` mégis számolta (2026-11: a 8-ból egy). Itt látszik, és ide is csatolható a PDF.
+    */
+    const settledLacking = entries
+      .filter(
+        (entry) =>
+          entry.source.kind === "ROW" &&
+          entry.paid &&
+          entry.itemIds.length === 0 &&
+          MISSING_INVOICE_PACKAGE_PDF_LACKING.has(worst(entry)),
+      )
+      .map(invoiceOf);
     return {
       month,
       lackingCount: entries.filter((entry) =>
@@ -1099,6 +1286,7 @@ export class MissingInvoicesService {
       ).length,
       items,
       unpaid,
+      settledLacking,
     };
   }
 
@@ -1114,9 +1302,11 @@ export class MissingInvoicesService {
     readFiles: (
       ids: readonly string[],
     ) => Promise<Map<string, { fileName: string; content: Uint8Array }>>,
+    /** a hívó már kiszámolta a párosítást (a hónap lapja): ne fusson le másodszor */
+    already?: Computed,
   ) {
     const [computed, billing, deduction] = await Promise.all([
-      this.compute(),
+      already ?? this.compute(),
       this.repository.packageBillingRows(month),
       this.repository.settledByDeduction(),
     ]);
@@ -1401,11 +1591,13 @@ export class MissingInvoicesService {
           ],
           source: { kind: "ROW" as const, id: row.id },
           // a nulla összegű számlát (Telekom, Pólus, október) terhelés nem fizethet, tehát nem „kifizetetlen”; és amit az utánvét-elszámolás
-          // levon (Foxpost, GLS), azt sem bankból fizetik (settledByDeduction)
+          // levon (Foxpost, GLS), azt sem bankból fizetik (settledByDeduction); és amit a kiállító a számlán „Fizetve”-nek ír (SimplePay díjszámla)
+          // a jóváíró (negatív összeg, Sun Koi-Farm E-SA1-2026-452, t-20261202-novemberi-csomag) sem a mi fizetésünk: nem „kifizetetlen”
           paid:
             itemId !== undefined ||
-            row.grossAmount.isZero() ||
-            settledByDeduction(row),
+            row.grossAmount.lte(0) ||
+            settledByDeduction(row) ||
+            isIssuerPaid(row),
           itemIds: itemId ? [itemId] : [],
         };
       }),
@@ -1591,6 +1783,7 @@ export class MissingInvoicesService {
         asOf: [...debits, ...credits]
           .map((t) => dayOf(t.bookingDate))
           .reduce((a, b) => (a > b ? a : b)),
+        intermediaries: this.paymentIntermediaries(),
       });
     // a kézzel párosított, olvashatatlan feltöltés a számla sorával egy (7ff26bc9)
     const firstPass = mergeManualUploads(loaded, manual, matchable);
@@ -1723,6 +1916,56 @@ function statusOf(
   return missingItems > 0 ? "INCOMPLETE" : "READY";
 }
 
+/**
+ * A GYŰJTŐSZÁMLÁRA VÁRÓ TÉTELEK PARTNERENKÉNT (Balázs, 2026-11-15, acrobot
+ * 53030): a hónap lapján egy sor mondja meg, hány tétel vár és kitől, mert a
+ * Hiányzik fül ezeket nem mutatja, a hónap mégsem kész. A partner a banki
+ * partnernév (ugyanaz, ami a sorban áll); az összeg a HUF-sorok összege.
+ */
+export function awaitingByPartner(
+  items: readonly {
+    state: ItemState;
+    partner: string | null;
+    amount: Prisma.Decimal.Value;
+    currency: string;
+  }[],
+): { partner: string; count: number; amountHuf: string }[] {
+  const byPartner = new Map<string, { count: number; huf: Prisma.Decimal }>();
+  for (const item of items) {
+    if (item.state !== "AWAITING_COLLECTOR") continue;
+    const partner = item.partner?.trim() || "?";
+    const row = byPartner.get(partner) ?? {
+      count: 0,
+      huf: new Prisma.Decimal(0),
+    };
+    row.count += 1;
+    if (item.currency === "HUF") row.huf = row.huf.plus(item.amount);
+    byPartner.set(partner, row);
+  }
+  return [...byPartner.entries()]
+    .map(([partner, row]) => ({
+      partner,
+      count: row.count,
+      amountHuf: row.huf.toFixed(0),
+    }))
+    .sort((a, b) => b.count - a.count || a.partner.localeCompare(b.partner));
+}
+
+/**
+ * A MEGVAN TÉTEL, AMELYNEK A PDF-JE HIÁNYZIK, „PDF hiányzik” állapotú (Balázs, 2026-12-01). Csak a Megvan sort képezi át: más állapotnak (Eredeti hiányzik, Nem párosodott, ...) saját
+ * teendője van, és a papíron megvan jelölés a csomag döntésében már nem hiányzó (PAPER).
+ */
+export function withPdfMissingState<T extends { id: string; state: ItemState }>(
+  items: readonly T[],
+  lackingIds: ReadonlySet<string>,
+): T[] {
+  return items.map((item) =>
+    item.state === "FOUND" && lackingIds.has(item.id)
+      ? { ...item, state: "PDF_MISSING" as const }
+      : item,
+  );
+}
+
 /** A „Mit kell tenni” kulcsa állapotonként. */
 const ACTION: Record<ItemState, MissingInvoiceAction> = {
   FOUND: "NONE",
@@ -1735,6 +1978,8 @@ const ACTION: Record<ItemState, MissingInvoiceAction> = {
   NO_INVOICE_NEEDED: "NONE",
   REFUND_EXPECTED: "NONE",
   REFUND_MISSING: "CHASE_REFUND",
+  AWAITING_COLLECTOR: "NONE",
+  PDF_MISSING: "ATTACH_PDF",
 };
 
 /** A Drive-mappa hivatkozása csak https alakban; fiktív link nem lehet (brief 11). */

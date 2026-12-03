@@ -34,6 +34,9 @@ const CSATORNAK: { ertek: ContentChannel; cimke: string }[] = [
   { ertek: "FACEBOOK_POST", cimke: "Facebook poszt" },
   { ertek: "FACEBOOK_AD", cimke: "Facebook hirdetés" },
   { ertek: "ARTICLE", cimke: "Cikk" },
+  { ertek: "VIDEO_SCRIPT", cimke: "Videó-forgatókönyv" },
+  { ertek: "TEACHING_SOURCE", cimke: "Oktatóanyag" },
+  { ertek: "NEWSLETTER", cimke: "Hírlevél" },
   { ertek: "OTHER", cimke: "Egyéb" },
 ];
 
@@ -154,7 +157,7 @@ export function ContentCreatePage() {
               onClick={() => setMode(option.mode)}
               className={
                 selected
-                  ? "rounded-lg border-2 border-brand-600 bg-brand-50 p-4 text-left"
+                  ? "rounded-lg border-2 border-pilot-aqua-600 bg-pilot-aqua-50 p-4 text-left"
                   : "rounded-lg border border-dusk-200 bg-white p-4 text-left hover:border-dusk-300"
               }
             >
@@ -246,16 +249,17 @@ export function ContentCreatePage() {
               </>
             ) : null}
 
-            <div className="flex flex-wrap gap-2 pt-2">
-              <PilotButton type="submit" disabled={!kuldheto || saving}>
-                {saving ? "Mentés…" : "Mentés"}
-              </PilotButton>
+            {/* the form's actions at its end on the right, Mégse then the primary (Picasso 3.26, R11): they stood at the bottom left, the primary first */}
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
               <PilotButton
                 type="button"
                 variant="secondary"
                 onClick={() => router.push("/tartalom")}
               >
                 Mégse
+              </PilotButton>
+              <PilotButton type="submit" disabled={!kuldheto || saving}>
+                {saving ? "Mentés…" : "Mentés"}
               </PilotButton>
             </div>
           </form>

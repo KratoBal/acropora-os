@@ -9,8 +9,16 @@ import { prisma } from "@acropora/database";
 import { integrationDatabaseGate } from "../common/integration-database.js";
 import type { WorksheetContentDto } from "./dto/worksheet.dto.js";
 import { normalizeWorksheetContent } from "./worksheet-content.js";
+import { hideSupersededIssuedSheets } from "./worksheet-sheet-document.js";
 import { worksheetYear } from "./worksheet-number.js";
 import { FIRST_LINE_STEP_NOTE } from "./first-line-ticket-step.js";
+import { lastServiceJobNumber } from "../service-jobs/service-job-last-number.js";
+import {
+  nextServiceJobNumber,
+  serviceJobNumberPrefix,
+} from "../service-jobs/service-job-number.js";
+import { ServiceAssetsRepository } from "../service-assets/service-assets.repository.js";
+import { ServiceJobsRepository } from "../service-jobs/service-jobs.repository.js";
 import { WorksheetsRepository } from "./worksheets.repository.js";
 import { toWorksheetDetail } from "./worksheets.types.js";
 
@@ -164,6 +172,19 @@ describe(
           }),
         },
         {
+          nev: "a suite automatikus jegyei bent maradtak a takaritas utan",
+          darab: await prisma.serviceJob.count({
+            where: {
+              clientOperationId: { startsWith: "worksheet-auto-ticket:" },
+              department: {
+                customer: {
+                  customerNumber: { startsWith: TEST_CUSTOMER_PREFIX },
+                },
+              },
+            },
+          }),
+        },
+        {
           nev: "a suite eszkozei bent maradtak a takaritas utan",
           darab: await prisma.asset.count({
             where: { assetNumber: { startsWith: TEST_ASSET_PREFIX } },
@@ -199,6 +220,11 @@ describe(
         }
         await prisma.worksheet.deleteMany({
           where: { customerId: { in: customerIds } },
+        });
+        // AZ AUTOMATIKUS JEGYEK (worksheet-auto-ticket.ts) valodi HJ-szamot kapnak, tehat az elotag-szuro nem latja oket;
+        // a helyszinuk viszont a suite-e, es a helyszin `Restrict`: bent maradva a vevo torleset allitanak meg.
+        await prisma.serviceJob.deleteMany({
+          where: { department: { customerId: { in: customerIds } } },
         });
         /**
          * A SAJAT HIBAJEGYEK, ELOTAGRA SZURVE -- ES EZ A SOR EDDIG HIANYZOTT.
@@ -237,6 +263,13 @@ describe(
           });
           if (removed.count === 0) break;
         }
+        // a vevo portal-felhasznaloi (az automatikus jegy tesztjeinek alairoi): a `User.customer` `Restrict`, tehat a vevo elott
+        await prisma.user.deleteMany({
+          where: {
+            customerId: { in: customerIds },
+            email: { endsWith: `@${TEST_EMAIL_DOMAIN}` },
+          },
+        });
         await prisma.customer.deleteMany({
           where: { id: { in: customerIds } },
         });
@@ -550,6 +583,54 @@ describe(
       });
       assert.equal(version.status, "AWAITING_SIGNATURE");
       assert.notEqual(version.closedAt, null);
+    });
+
+    it("freezes the creator's name at closing time, so a rename does not reach the sheet (card f450672c)", async () => {
+      const id = await createDraft(bioDepartmentId);
+      const creator = await prisma.worksheetVersion.findFirstOrThrow({
+        where: { worksheetId: id },
+        select: { createdBy: { select: { displayName: true } } },
+      });
+      assert.ok(creator.createdBy?.displayName);
+      assert.deepEqual(await repository.close(id, actorUserId, new Date()), {
+        ok: true,
+      });
+
+      const version = await prisma.worksheetVersion.findFirstOrThrow({
+        where: { worksheetId: id },
+        select: { createdByNameAtClose: true },
+      });
+      assert.equal(version.createdByNameAtClose, creator.createdBy.displayName);
+    });
+
+    it("freezes the assignee names at closing time and the author name at writing time (card f450672c)", async () => {
+      const id = await createDraft(bioDepartmentId);
+      await prisma.worksheetAssignee.create({
+        data: { worksheetId: id, userId: technicianUserId },
+      });
+      const technician = await prisma.user.findUniqueOrThrow({
+        where: { id: technicianUserId },
+        select: { displayName: true },
+      });
+      await repository.addEntry({
+        worksheetId: id,
+        body: "Szivattyú zajos.",
+        authorId: technicianUserId,
+      });
+      assert.deepEqual(await repository.close(id, actorUserId, new Date()), {
+        ok: true,
+      });
+
+      const version = await prisma.worksheetVersion.findFirstOrThrow({
+        where: { worksheetId: id },
+        select: { assigneeNamesAtClose: true },
+      });
+      assert.deepEqual(version.assigneeNamesAtClose, [technician.displayName]);
+      const entry = await prisma.worksheetEntry.findFirstOrThrow({
+        where: { worksheetId: id },
+        select: { authorName: true },
+      });
+      assert.equal(entry.authorName, technician.displayName);
     });
 
     /**
@@ -867,6 +948,7 @@ describe(
           az elso, tul szeles kapum elzart volna.
         */
         requireSent: false,
+        openTicketIfMissing: true,
         now: new Date(),
       });
 
@@ -1187,6 +1269,461 @@ describe(
      * eset, mert azt egyébként semmi nem írhatja át.
      */
     /**
+     * AZ AUTOMATIKUS HIBAJEGY (Luca es Balazs, 2026-11-20; `worksheet-auto-ticket.ts`). Minden alairasi utat merunk
+     * (a vevonek kikuldott, a gepelt nevvel rogzitett, a sajat es a vevo munkatarsanak kivalasztott alairasat; a mobil
+     * ugyanezt a vegpontot hivja), es a negy esetet, amikor NEM nyilhat jegy: a partner utja, a KT-hoz kotott lap, a
+     * mar meglevo jegy, es az elbukott alairas, ami utan jegy sem maradhat.
+     */
+    describe("automatikus hibajegy alairaskor", () => {
+      async function closedSheet(subject = "Szivattyú csere a Biodómban") {
+        const id = await repository.createDraft({
+          customerId,
+          departmentId: bioDepartmentId,
+          content: content({ subject }),
+          actorUserId,
+        });
+        await repository.close(id, actorUserId, new Date());
+        return id;
+      }
+      async function expectedNumber() {
+        const y = new Date().getFullYear();
+        return nextServiceJobNumber({
+          year: y,
+          lastNumber: await lastServiceJobNumber(
+            prisma,
+            serviceJobNumberPrefix(y),
+          ),
+        });
+      }
+      async function ticketOf(worksheetId: string) {
+        const sheet = await prisma.worksheet.findUniqueOrThrow({
+          where: { id: worksheetId },
+          select: {
+            number: true,
+            serviceJob: {
+              select: {
+                id: true,
+                jobNumber: true,
+                kind: true,
+                status: true,
+                title: true,
+                customerId: true,
+                departmentId: true,
+                openedById: true,
+                events: {
+                  select: {
+                    kind: true,
+                    fromStatus: true,
+                    toStatus: true,
+                    worksheetId: true,
+                    actorUserId: true,
+                    note: true,
+                  },
+                },
+              },
+            },
+          },
+        });
+        return sheet;
+      }
+      const sign = (
+        worksheetId: string,
+        extra: Partial<Parameters<WorksheetsRepository["sign"]>[0]> = {},
+      ) =>
+        repository.sign({
+          worksheetId,
+          decision: "ACCEPTED",
+          signerUserId: null,
+          signerSource: "TYPED" as const,
+          signerName: "Kovács Béla",
+          note: null,
+          actorUserId,
+          requireSent: false,
+          openTicketIfMissing: true,
+          now: new Date(),
+          ...extra,
+        });
+
+      it("gépelt névvel aláírva HJ-jegyet nyit: a lap adataival, a lap alatt, Folyamatban, három naplósorral", async () => {
+        const id = await closedSheet();
+        const expected = await expectedNumber();
+        const result = await sign(id);
+        const sheet = await ticketOf(id);
+        const job = sheet.serviceJob;
+        assert.ok(job);
+        const note = `Automatikusan a munkalapból (${sheet.number}), aláíráskor.`;
+        assert.deepEqual(
+          {
+            result,
+            job: { ...job, id: undefined, events: undefined },
+            events: job.events
+              .map(
+                (e) =>
+                  `${e.kind}|${e.fromStatus}|${e.toStatus}|${e.worksheetId === id}|${e.actorUserId === actorUserId}|${e.note}`,
+              )
+              .sort(),
+            version: (
+              await prisma.worksheetVersion.findFirstOrThrow({
+                where: { worksheetId: id },
+                select: { status: true },
+              })
+            ).status,
+          },
+          {
+            result: {
+              ok: true,
+              autoTicket: { id: job.id, jobNumber: expected },
+            },
+            job: {
+              id: undefined,
+              jobNumber: expected,
+              kind: "REPAIR",
+              status: "IN_PROGRESS",
+              title: "Szivattyú csere a Biodómban",
+              customerId,
+              departmentId: bioDepartmentId,
+              openedById: actorUserId,
+              events: undefined,
+            },
+            events: [
+              `STATUS_CHANGE|NEW|IN_PROGRESS|false|true|${note} A lapon már vannak tételsorok.`,
+              `STATUS_CHANGE|null|NEW|false|true|${note}`,
+              `WORKSHEET_ATTACHED|null|null|true|true|${note}`,
+            ],
+            version: "SIGNED",
+          },
+        );
+      });
+
+      it("a saját (INTERNAL) és a vevő kiválasztott munkatársának (SELECTED) aláírása is jegyet nyit", async () => {
+        const vevoMunkatars = await prisma.user.create({
+          data: {
+            email: `worksheets-signer-${suffix}@${TEST_EMAIL_DOMAIN}`,
+            displayName: "Vevő Vilma",
+            role: "PARTNER_SERVICE",
+            customerId,
+            isActive: true,
+          },
+          select: { id: true },
+        });
+        const sajat = await closedSheet();
+        const kivalasztott = await closedSheet();
+        const a = await sign(sajat, {
+          signerSource: "INTERNAL" as const,
+          signerUserId: actorUserId,
+          signerName: "Worksheets Integration Actor",
+        });
+        const b = await sign(kivalasztott, {
+          signerSource: "SELECTED" as const,
+          signerUserId: vevoMunkatars.id,
+          signerName: "Vevő Vilma",
+        });
+        assert.deepEqual(
+          [
+            a.ok && a.autoTicket !== null,
+            b.ok && b.autoTicket !== null,
+            (await ticketOf(sajat)).serviceJob?.status,
+            (await ticketOf(kivalasztott)).serviceJob?.status,
+          ],
+          [true, true, "IN_PROGRESS", "IN_PROGRESS"],
+        );
+      });
+
+      /*
+        A KÉT KIADOTT LAP: AZ ALÁÍRT `-alairt` UTÓTAGOT KAP, ÉS A LISTÁBAN CSAK Ő ÁLL (Balázs 2026-11-30 19:42 UTC: a munkalap-VAR-2026-019.pdf
+        kétszer állt a fájlok között; acrobot). MI PIROSIT: ha az aláírt lap a lezáráskori nevét kapja (két egyforma fájlnév); ha az aláírás
+        előtti lezáráskori lap kapja az utótagot; ha az aláírás után a lezáráskori is listázódik; ha a lezáráskori lap TÖRLŐDIK (tárolva marad).
+      */
+      it("az aláírt lap `-alairt` nevet kap, és a fájlok listájában csak ő áll; a lezáráskori tárolva marad", async () => {
+        const id = await closedSheet();
+        const elotte = await prisma.worksheetDocument.findMany({
+          where: {
+            worksheetId: id,
+            type: { in: ["GENERATED_SHEET", "SIGNED_SHEET"] },
+          },
+        });
+        assert.deepEqual(
+          elotte.map((sheet) => sheet.type),
+          ["GENERATED_SHEET"],
+        );
+        assert.ok(!elotte[0]!.fileName.endsWith("-alairt.pdf"));
+        // aláírás előtt a lezáráskori lap látszik
+        assert.deepEqual(
+          (await repository.documents(id)).map((item) => item.type),
+          ["GENERATED_SHEET"],
+        );
+
+        const signed = await sign(id, {
+          signerSource: "INTERNAL" as const,
+          signerUserId: actorUserId,
+          signerName: "Worksheets Integration Actor",
+        });
+        assert.ok(signed.ok);
+
+        const stored = await prisma.worksheetDocument.findMany({
+          where: {
+            worksheetId: id,
+            type: { in: ["GENERATED_SHEET", "SIGNED_SHEET"] },
+          },
+        });
+        const generated = stored.find(
+          (sheet) => sheet.type === "GENERATED_SHEET",
+        );
+        const final = stored.find((sheet) => sheet.type === "SIGNED_SHEET");
+        assert.ok(generated, "a lezáráskori lap tárolva marad");
+        assert.ok(final, "az aláírás után van végleges lap");
+        assert.ok(final.fileName.endsWith("-alairt.pdf"), final.fileName);
+        assert.equal(
+          final.fileName,
+          generated.fileName.replace(/\.pdf$/, "-alairt.pdf"),
+        );
+        // a rejtés a szolgáltatás rétege (`WorksheetsService.documents`): a repository mindkét sort adja, a szabály a lista közös függvénye
+        assert.deepEqual(
+          hideSupersededIssuedSheets(await repository.documents(id)).map(
+            (item) => item.type,
+          ),
+          ["SIGNED_SHEET"],
+        );
+      });
+
+      it("aláírásra küldéskor nyit jegyet, és a vevő aláírása utána már nem nyit másodikat", async () => {
+        const vevo = await prisma.user.create({
+          data: {
+            email: `worksheets-recipient-${suffix}@${TEST_EMAIL_DOMAIN}`,
+            displayName: "Vevő Viktor",
+            role: "PARTNER_SERVICE",
+            customerId,
+            isActive: true,
+          },
+          select: { id: true },
+        });
+        const id = await closedSheet();
+        const sent = await repository.sendForSignature({
+          worksheetId: id,
+          signerUserId: vevo.id,
+          actorUserId,
+          openTicketIfMissing: true,
+          now: new Date(),
+        });
+        const afterSend = await ticketOf(id);
+        // a vevo (partner) utja: kikuldes kell, jegyet nem nyithat
+        const signed = await sign(id, {
+          requireSent: true,
+          openTicketIfMissing: false,
+          actorUserId: vevo.id,
+          signerSource: "SELECTED" as const,
+          signerUserId: vevo.id,
+          signerName: "Vevő Viktor",
+        });
+        const jobs = await prisma.serviceJob.count({
+          where: {
+            clientOperationId: { startsWith: `worksheet-auto-ticket:${id}:` },
+          },
+        });
+        assert.deepEqual(
+          {
+            sent:
+              sent.ok &&
+              sent.autoTicket?.jobNumber === afterSend.serviceJob?.jobNumber,
+            sendNote: afterSend.serviceJob?.events.some(
+              (e) =>
+                e.note ===
+                `Automatikusan a munkalapból (${afterSend.number}), aláírásra küldéskor.`,
+            ),
+            signed,
+            jobs,
+          },
+          {
+            sent: true,
+            sendNote: true,
+            signed: { ok: true, autoTicket: null },
+            jobs: 1,
+          },
+        );
+      });
+
+      it("a partner útja (openTicketIfMissing: false) jegy nélkül NO_TICKET, és nem ír semmit", async () => {
+        const id = await closedSheet();
+        const result = await sign(id, { openTicketIfMissing: false });
+        assert.deepEqual(
+          {
+            result,
+            version: (
+              await prisma.worksheetVersion.findFirstOrThrow({
+                where: { worksheetId: id },
+                select: { status: true },
+              })
+            ).status,
+            signatures: await prisma.worksheetVersionSignature.count({
+              where: { worksheetVersion: { worksheetId: id } },
+            }),
+            ticket: (await ticketOf(id)).serviceJob,
+          },
+          {
+            result: { ok: false, reason: "NO_TICKET" },
+            version: "AWAITING_SIGNATURE",
+            signatures: 0,
+            ticket: null,
+          },
+        );
+      });
+
+      it("a karbantartási laphoz kötött lap nem kap jegyet, mégis aláírható (Balázs, 2026-11-24): kiküldésnél és aláírásnál jegy nélkül megy", async () => {
+        const kt = await prisma.serviceJob.create({
+          data: {
+            jobNumber: `${TEST_JOB_PREFIX}KT${suffix}`,
+            title: "Havi karbantartás",
+            kind: "MAINTENANCE",
+            customerId,
+            departmentId: bioDepartmentId,
+          },
+          select: { id: true },
+        });
+        const id = await closedSheet();
+        await prisma.serviceJobLinkedWorksheet.create({
+          data: {
+            serviceJobId: kt.id,
+            worksheetId: id,
+            linkedById: actorUserId,
+          },
+        });
+        const vevo = await prisma.user.create({
+          data: {
+            email: `worksheets-kt-recipient-${suffix}@${TEST_EMAIL_DOMAIN}`,
+            displayName: "Vevő Klára",
+            role: "PARTNER_SERVICE",
+            customerId,
+            isActive: true,
+          },
+          select: { id: true },
+        });
+        const sent = await repository.sendForSignature({
+          worksheetId: id,
+          signerUserId: vevo.id,
+          actorUserId,
+          openTicketIfMissing: true,
+          now: new Date(),
+        });
+        const signed = await sign(id);
+        assert.deepEqual(
+          {
+            signed,
+            sentTicket: sent.ok ? sent.autoTicket : "nem ment ki",
+            ticket: (await ticketOf(id)).serviceJob,
+            signatures: await prisma.worksheetVersionSignature.count({
+              where: { worksheetVersion: { worksheetId: id } },
+            }),
+          },
+          {
+            signed: { ok: true, autoTicket: null, maintenanceJobId: kt.id },
+            sentTicket: null,
+            ticket: null,
+            signatures: 1,
+          },
+        );
+      });
+
+      it("a jegyéről leválasztott lap újra kiküldve ÚJ automatikus jegyet kap, hiba nélkül (barracuda, #2765)", async () => {
+        const vevo = await prisma.user.create({
+          data: {
+            email: `worksheets-resend-${suffix}@${TEST_EMAIL_DOMAIN}`,
+            displayName: "Vevő Vince",
+            role: "PARTNER_SERVICE",
+            customerId,
+            isActive: true,
+          },
+          select: { id: true },
+        });
+        const id = await closedSheet();
+        const send = () =>
+          repository.sendForSignature({
+            worksheetId: id,
+            signerUserId: vevo.id,
+            actorUserId,
+            openTicketIfMissing: true,
+            now: new Date(),
+          });
+        const first = await send();
+        // a leválasztás útja (`detachWorksheet`): a lap a jegy nélküli állapotba kerül vissza, a jegy megmarad
+        await prisma.worksheet.update({
+          where: { id },
+          data: { serviceJobId: null },
+        });
+        const second = await send();
+        const firstId = first.ok ? first.autoTicket?.id : null;
+        const secondId = second.ok ? second.autoTicket?.id : null;
+        assert.deepEqual(
+          {
+            ok: [first.ok, second.ok],
+            two: Boolean(firstId && secondId && firstId !== secondId),
+            sheetUnder: (await ticketOf(id)).serviceJob?.id === secondId,
+            autoJobs: await prisma.serviceJob.count({
+              where: {
+                clientOperationId: {
+                  startsWith: `worksheet-auto-ticket:${id}:`,
+                },
+              },
+            }),
+          },
+          { ok: [true, true], two: true, sheetUnder: true, autoJobs: 2 },
+        );
+      });
+
+      it("meglévő jegy alatt nem nyit újat, és elbukott aláírás után jegy sem marad", async () => {
+        const job = await prisma.serviceJob.create({
+          data: {
+            jobNumber: `${TEST_JOB_PREFIX}AT${suffix}`,
+            title: "Meglévő jegy",
+            customerId,
+            departmentId: bioDepartmentId,
+          },
+          select: { id: true },
+        });
+        const alatta = await repository.createDraft({
+          customerId,
+          departmentId: bioDepartmentId,
+          content: content(),
+          actorUserId,
+          serviceJobId: job.id,
+        });
+        await repository.close(alatta, actorUserId, new Date());
+        const meglevo = await sign(alatta);
+        // piszkozat: a feltételes írás elbukik, és a jegy-nyitás csak utána jönne
+        const piszkozat = await repository.createDraft({
+          customerId,
+          departmentId: bioDepartmentId,
+          content: content(),
+          actorUserId,
+        });
+        const elbukott = await sign(piszkozat);
+        assert.deepEqual(
+          {
+            meglevo,
+            jegyAlatt: (await ticketOf(alatta)).serviceJob?.id === job.id,
+            elbukott,
+            piszkozatJegye: (await ticketOf(piszkozat)).serviceJob,
+            autoJegyek: await prisma.serviceJob.count({
+              where: {
+                OR: [alatta, piszkozat].map((sheet) => ({
+                  clientOperationId: {
+                    startsWith: `worksheet-auto-ticket:${sheet}:`,
+                  },
+                })),
+              },
+            }),
+          },
+          {
+            meglevo: { ok: true, autoTicket: null },
+            jegyAlatt: true,
+            elbukott: { ok: false, reason: "NOT_AWAITING_SIGNATURE" },
+            piszkozatJegye: null,
+            autoJegyek: 0,
+          },
+        );
+      });
+    });
+
+    /**
      * A JEGY ALA NYITOTT LAP -- ES EZ AZ EGYETLEN HELY, AHOL A BEIRAS MERHETO.
      *
      * A service oldalan a repository DUPLA, tehat ott az allitas annyit mond,
@@ -1218,6 +1755,278 @@ describe(
         select: { serviceJobId: true },
       });
       assert.equal(row.serviceJobId, job.id);
+    });
+
+    /**
+     * AZ ALÁÍRT KARBANTARTÁSI MUNKALAP LÉPTETI AZ ESZKÖZ ESEDÉKESSÉGÉT (kártya c8f4ec0c). Valódi adatbázis kell hozzá: a lépés az aláírás
+     * tranzakciójában fut, és az `Asset` oszlopait írja. MI PIROSÍT: ha az aláírás nem lépteti az eszközt; ha a fajta nélküli lap is
+     * léptet; ha az elutasított aláírás léptet.
+     */
+    describe("karbantartási fajta és az eszköz esedékessége", () => {
+      const SIGNED_AT = new Date("2026-11-30T10:00:00.000Z");
+
+      // minden hívás saját sorszámot kap: két teszt ugyanazzal a fajtával ugyanarra az eszközszámra és jegyszámra ütközne (CI: Unique constraint failed on assetNumber)
+      let sheetSequence = 0;
+      async function sheetOfJob(maintenanceKind: "PREVENTIVE" | null) {
+        sheetSequence += 1;
+        const asset = await prisma.asset.create({
+          data: {
+            customerId,
+            departmentId: bioDepartmentId,
+            assetNumber: `${TEST_ASSET_PREFIX}KS${suffix}-${sheetSequence}`,
+            name: "Szűrő",
+            preventiveIntervalMonths: 1,
+          },
+        });
+        const job = await prisma.serviceJob.create({
+          data: {
+            jobNumber: `${TEST_JOB_PREFIX}KS${suffix}-${sheetSequence}`,
+            title: "Havi karbantartás",
+            kind: "MAINTENANCE",
+            maintenanceKind,
+            customerId,
+            departmentId: bioDepartmentId,
+            assets: { create: { assetId: asset.id } },
+          },
+          select: { id: true },
+        });
+        const worksheetId = await repository.createDraft({
+          customerId,
+          departmentId: bioDepartmentId,
+          content: content(),
+          actorUserId,
+          serviceJobId: job.id,
+        });
+        await repository.close(worksheetId, actorUserId, new Date());
+        return { asset, worksheetId };
+      }
+
+      const sign = (worksheetId: string, decision: "ACCEPTED" | "REJECTED") =>
+        repository.sign({
+          worksheetId,
+          decision,
+          signerUserId: null,
+          signerSource: "TYPED" as const,
+          signerName: "Gondnok Gábor",
+          note: null,
+          actorUserId,
+          requireSent: false,
+          openTicketIfMissing: true,
+          now: SIGNED_AT,
+        });
+
+      it("az elfogadott aláírás a lap fajtájára lépteti az eszköz utolsó elvégzését és az esedékességet", async () => {
+        const { asset, worksheetId } = await sheetOfJob("PREVENTIVE");
+        assert.equal((await sign(worksheetId, "ACCEPTED")).ok, true);
+
+        const row = await prisma.asset.findUniqueOrThrow({
+          where: { id: asset.id },
+        });
+        assert.equal(
+          row.preventiveLastDoneAt?.toISOString(),
+          SIGNED_AT.toISOString(),
+        );
+        assert.equal(row.generalLastDoneAt, null);
+        assert.equal(
+          row.lastServicedAt?.toISOString(),
+          SIGNED_AT.toISOString(),
+        );
+        assert.equal(
+          row.nextServiceAt?.toISOString(),
+          "2026-12-30T10:00:00.000Z",
+        );
+      });
+
+      it("a fajta nélküli lap aláírása nem nyúl az eszközhöz", async () => {
+        const { asset, worksheetId } = await sheetOfJob(null);
+        assert.equal((await sign(worksheetId, "ACCEPTED")).ok, true);
+
+        const row = await prisma.asset.findUniqueOrThrow({
+          where: { id: asset.id },
+        });
+        assert.equal(row.preventiveLastDoneAt, null);
+        assert.equal(row.lastServicedAt, null);
+        assert.equal(row.nextServiceAt, null);
+      });
+
+      it("az elutasított aláírás nem lépteti az eszközt", async () => {
+        const { asset, worksheetId } = await sheetOfJob("PREVENTIVE");
+        assert.equal((await sign(worksheetId, "REJECTED")).ok, true);
+
+        const row = await prisma.asset.findUniqueOrThrow({
+          where: { id: asset.id },
+        });
+        assert.equal(row.preventiveLastDoneAt, null);
+      });
+    });
+
+    /**
+     * AZ ÁLTALÁNOS KARBANTARTÁS LÉPÉSEI ÉS A SZERVIZBEN KELETKEZETT MUNKALAP (kártya e8d15fd8). Valódi adatbázis kell: az írás az általános lapra szűr, a "szervizben" jelzés relációs szűrő, és a sorrendet CHECK őrzi.
+     * MI PIROSÍT: ha a lépés megelőző lapra is ír; ha a "szervizben" a visszaszerelés után vagy lezárt lapon is áll; ha a szerviz munkalap a laphoz kötve nem listázódik; ha a CHECK a sorrendet nem őrzi; ha az aláírás
+     * nem látszik a `hasAcceptedSignature`-ben.
+     */
+    describe("általános karbantartás: lépések, szervizben, szerviz munkalap", () => {
+      const jobs = new ServiceJobsRepository();
+      const assetsRepository = new ServiceAssetsRepository();
+      let sequence = 0;
+
+      async function generalJob(
+        maintenanceKind: "GENERAL" | "PREVENTIVE" = "GENERAL",
+      ) {
+        sequence += 1;
+        const asset = await prisma.asset.create({
+          data: {
+            customerId,
+            departmentId: bioDepartmentId,
+            assetNumber: `${TEST_ASSET_PREFIX}GM${suffix}-${sequence}`,
+            name: "Szűrő",
+          },
+        });
+        const job = await prisma.serviceJob.create({
+          data: {
+            jobNumber: `${TEST_JOB_PREFIX}GM${suffix}-${sequence}`,
+            title: "Éves általános karbantartás",
+            kind: "MAINTENANCE",
+            maintenanceKind,
+            customerId,
+            departmentId: bioDepartmentId,
+            assets: { create: { assetId: asset.id } },
+          },
+          select: { id: true },
+        });
+        return { asset, jobId: job.id };
+      }
+
+      it("a lépés az általános lapra ír, a megelőző lapra nem", async () => {
+        const general = await generalJob("GENERAL");
+        const preventive = await generalJob("PREVENTIVE");
+        const at = new Date("2026-11-30T09:00:00.000Z");
+        assert.equal(
+          await jobs.setMaintenanceSteps({
+            serviceJobId: general.jobId,
+            data: { removedAt: at },
+            note: "kiszerelve",
+            actorUserId,
+          }),
+          "OK",
+        );
+        assert.equal(
+          await jobs.setMaintenanceSteps({
+            serviceJobId: preventive.jobId,
+            data: { removedAt: at },
+            note: "kiszerelve",
+            actorUserId,
+          }),
+          "NOT_GENERAL",
+        );
+        const state = await jobs.maintenanceStepState(general.jobId);
+        assert.equal(state?.steps.REMOVED?.toISOString(), at.toISOString());
+        const untouched = await jobs.maintenanceStepState(preventive.jobId);
+        assert.equal(untouched?.steps.REMOVED, null);
+      });
+
+      it("a lépések sorrendjét az adatbázis is őrzi: beüzemelés visszaszerelés nélkül elutasított", async () => {
+        const { jobId } = await generalJob("GENERAL");
+        await assert.rejects(() =>
+          prisma.serviceJob.update({
+            where: { id: jobId },
+            data: { commissionedAt: new Date() },
+          }),
+        );
+      });
+
+      it("a szervizben jelzés a szervizbe vitel után áll, a visszaszerelés és a lezárás megszünteti", async () => {
+        const { asset, jobId } = await generalJob("GENERAL");
+        assert.equal(await assetsRepository.atService(asset.id), null);
+
+        const at = new Date("2026-11-30T09:00:00.000Z");
+        await prisma.serviceJob.update({
+          where: { id: jobId },
+          data: { removedAt: at, atServiceAt: at },
+        });
+        const marked = await assetsRepository.atService(asset.id);
+        assert.equal(marked?.serviceJobId, jobId);
+        assert.equal(marked?.since, at.toISOString());
+
+        await prisma.serviceJob.update({
+          where: { id: jobId },
+          data: { reinstalledAt: at },
+        });
+        assert.equal(await assetsRepository.atService(asset.id), null);
+
+        await prisma.serviceJob.update({
+          where: { id: jobId },
+          data: { reinstalledAt: null, status: "COMPLETED" },
+        });
+        assert.equal(await assetsRepository.atService(asset.id), null);
+      });
+
+      it("a laphoz kötött szerviz munkalap listázódik, a más lapé és a más fajtájú irat nem", async () => {
+        const { asset, jobId } = await generalJob("GENERAL");
+        const other = await generalJob("GENERAL");
+        const data = (
+          assetId: string,
+          serviceJobId: string | null,
+          type: "SERVICE_WORKSHEET" | "OTHER",
+        ) => ({
+          assetId,
+          type,
+          fileName: `${type}-${serviceJobId ?? "nincs"}.pdf`,
+          contentType: "application/pdf",
+          sizeBytes: 3,
+          sha256: "a".repeat(64),
+          content: Uint8Array.from([1, 2, 3]),
+          serviceJobId,
+        });
+        await prisma.assetDocument.create({
+          data: data(asset.id, jobId, "SERVICE_WORKSHEET"),
+        });
+        await prisma.assetDocument.create({
+          data: data(asset.id, jobId, "OTHER"),
+        });
+        await prisma.assetDocument.create({
+          data: data(other.asset.id, other.jobId, "SERVICE_WORKSHEET"),
+        });
+        const listed = await jobs.serviceWorksheetsOf(jobId);
+        assert.deepEqual(
+          listed.map((item) => item.fileName),
+          [`SERVICE_WORKSHEET-${jobId}.pdf`],
+        );
+        assert.equal(
+          await assetsRepository.assetOnMaintenanceJob(asset.id, jobId),
+          true,
+        );
+        assert.equal(
+          await assetsRepository.assetOnMaintenanceJob(asset.id, other.jobId),
+          false,
+        );
+      });
+
+      it("az elfogadott aláírás látszik a hasAcceptedSignature-ben, az elutasított nem", async () => {
+        const { jobId } = await generalJob("GENERAL");
+        assert.equal(await jobs.hasAcceptedSignature(jobId), false);
+        const worksheetId = await repository.createDraft({
+          customerId,
+          departmentId: bioDepartmentId,
+          content: content(),
+          actorUserId,
+          serviceJobId: jobId,
+        });
+        await repository.close(worksheetId, actorUserId, new Date());
+        await repository.sign({
+          worksheetId,
+          decision: "REJECTED",
+          signerUserId: null,
+          signerSource: "TYPED" as const,
+          signerName: "Gondnok Gábor",
+          note: null,
+          actorUserId,
+          requireSent: false,
+          openTicketIfMissing: true,
+          now: new Date(),
+        });
+        assert.equal(await jobs.hasAcceptedSignature(jobId), false);
+      });
     });
 
     /**
@@ -1264,9 +2073,11 @@ describe(
       );
       const item = items.find((row) => row.id === worksheetId);
       assert.ok(item, "the new sheet is not on the list");
+      // a jegy fajtája is megy (a karbantartási lap hivatkozása a Karbantartás alá visz; ez a jegy hibajegy, az alapértelmezés)
       assert.deepEqual(item.serviceJob, {
         id: job.id,
         jobNumber: job.jobNumber,
+        kind: "REPAIR",
       });
       const detailRow = await repository.detail(worksheetId, {
         kind: "internal",
@@ -1275,6 +2086,76 @@ describe(
       const detail = toWorksheetDetail(detailRow);
       assert.equal(item.laborHours, detail.currentVersion.laborHours);
       assert.equal(Number(item.laborHours), 3);
+    });
+
+    /**
+     * A LISTA SZURO A KAPCSOLT MUNKA FAJTAJA SZERINT (kartya 8219e7d6, acrobot 56321): a hibajegyes lista csak a hibajegyhez, a karbantartasi csak a karbantartashoz kotott
+     * lapokat hozza, az onallo lap (jegy nelkul) csak a szuretlen listaban van, es a csempe-szamlalo kovet. MI PIROSIT: ha a szuro nem hat, vagy keveri a ket fajtat, vagy az
+     * onallo lap atcsuszik egy fajtara szurt listaba, vagy a szamlalo a szuretlen halmazt szamolja.
+     */
+    it("filters the list by the kind of the linked job, and counts what it lists", async () => {
+      const mk = (kind: "REPAIR" | "MAINTENANCE", tag: string) =>
+        prisma.serviceJob.create({
+          data: {
+            jobNumber: `${TEST_JOB_PREFIX}K${tag}${suffix}`,
+            title: `Fajta ${tag}`,
+            kind,
+            customerId,
+            departmentId: bioDepartmentId,
+          },
+          select: { id: true },
+        });
+      const sheet = async (serviceJobId?: string) =>
+        repository.createDraft({
+          customerId,
+          departmentId: bioDepartmentId,
+          content: content(),
+          actorUserId,
+          ...(serviceJobId ? { serviceJobId } : {}),
+        });
+      const repairSheet = await sheet((await mk("REPAIR", "R")).id);
+      const maintenanceSheet = await sheet((await mk("MAINTENANCE", "M")).id);
+      const standaloneSheet = await sheet();
+
+      const ids = async (jobKind?: "REPAIR" | "MAINTENANCE") => {
+        const result = await repository.list(
+          { page: 1, pageSize: 100, ...(jobKind ? { jobKind } : {}) },
+          { kind: "internal" },
+          [],
+        );
+        return {
+          ids: new Set(result.items.map((row) => row.id)),
+          draftCount: result.counts.DRAFT,
+          total: result.pagination.totalItems,
+        };
+      };
+
+      const all = await ids();
+      const repair = await ids("REPAIR");
+      const maintenance = await ids("MAINTENANCE");
+
+      for (const id of [repairSheet, maintenanceSheet, standaloneSheet])
+        assert.ok(all.ids.has(id), "a szuretlen lista mindhármat hozza");
+
+      assert.ok(repair.ids.has(repairSheet));
+      assert.ok(!repair.ids.has(maintenanceSheet));
+      assert.ok(
+        !repair.ids.has(standaloneSheet),
+        "az önálló lap nem hibajegyes",
+      );
+
+      assert.ok(maintenance.ids.has(maintenanceSheet));
+      assert.ok(!maintenance.ids.has(repairSheet));
+      assert.ok(!maintenance.ids.has(standaloneSheet));
+
+      // a szamlalo a szurt halmazt szamolja, es a ket fajta egyutt nem tobb a szuretlennel
+      assert.equal(repair.total, repair.ids.size);
+      assert.equal(maintenance.total, maintenance.ids.size);
+      assert.ok(repair.total + maintenance.total <= all.total);
+      assert.ok(
+        repair.draftCount < all.draftCount,
+        "a csempe-szamlalo a szurt halmazt szamolja, nem a szuretlent",
+      );
     });
 
     /**
@@ -1335,6 +2216,7 @@ describe(
         note: null,
         actorUserId,
         requireSent: false,
+        openTicketIfMissing: true,
         now: new Date(),
       });
       assert.equal(signed.ok, true);
@@ -1483,6 +2365,86 @@ describe(
      * elcsúszhat, és azt az esetet az EGYEDI INDEX vágja el. Mockkal ez a rés
      * láthatatlan marad.
      */
+    /*
+      A KARBANTARTÁS A TELEFONON (kártya 593d8014), ADATBÁZISON. MI PIROSÍT: ha egy újraküldött kezdés vagy befejezés felülírja az első
+      időpontot (a feltételes írás a `null`-ra); ha a befejezés leírása nem a piszkozat verzióba kerül; ha ugyanaz a telefon-kulcs két
+      fotósort hozhat létre, vagy a kulccsal visszakeresett sor nem hozza a fázist és az eszközt.
+    */
+    describe("karbantartás a telefonon", () => {
+      it("a kezdés és a befejezés csak az üres mezőt tölti ki, a leírás a piszkozatba megy", async () => {
+        const id = await createDraft(bioDepartmentId);
+        const elso = new Date("2026-11-30T20:05:00.000Z");
+        assert.equal(
+          await repository.setWorkStarted(id, {
+            at: elso,
+            byUserId: actorUserId,
+          }),
+          1,
+        );
+        assert.equal(
+          await repository.setWorkStarted(id, {
+            at: new Date("2026-11-30T21:00:00.000Z"),
+            byUserId: actorUserId,
+          }),
+          0,
+        );
+        const version = await prisma.worksheetVersion.findFirstOrThrow({
+          where: { worksheetId: id },
+          select: { id: true },
+        });
+        assert.equal(
+          await repository.setWorkFinished(id, {
+            startedAt: new Date("2026-11-30T19:00:00.000Z"),
+            at: new Date("2026-11-30T21:10:00.000Z"),
+            byUserId: actorUserId,
+            draftVersion: { id: version.id, description: "Szűrőcsere" },
+          }),
+          1,
+        );
+        const row = await prisma.worksheet.findUniqueOrThrow({
+          where: { id },
+          select: {
+            workStartedAt: true,
+            workFinishedAt: true,
+            versions: { select: { description: true } },
+          },
+        });
+        assert.equal(row.workStartedAt?.toISOString(), elso.toISOString());
+        assert.equal(
+          row.workFinishedAt?.toISOString(),
+          "2026-11-30T21:10:00.000Z",
+        );
+        assert.deepEqual(row.versions, [{ description: "Szűrőcsere" }]);
+      });
+
+      it("a telefon-kulcs egy fotósort enged, és visszakereshető a fázissal", async () => {
+        const id = await createDraft(bioDepartmentId);
+        const foto = (documentId: string) => ({
+          id: documentId,
+          worksheetId: id,
+          type: "PHOTO" as const,
+          fileName: "elotte.jpg",
+          contentType: "image/jpeg",
+          sizeBytes: 3,
+          sha256: "a".repeat(64),
+          content: Buffer.from([1, 2, 3]),
+          thumbnail: null,
+          caption: null,
+          actorUserId,
+          phase: "BEFORE" as const,
+          clientOperationId: `wsph-${id}`,
+        });
+        await repository.addDocument(foto(`doc-a-${id}`));
+        await assert.rejects(repository.addDocument(foto(`doc-b-${id}`)));
+        const talalat = await repository.documentByClientOperationId(
+          `wsph-${id}`,
+        );
+        assert.equal(talalat?.worksheetId, id);
+        assert.equal(talalat?.uploadedById, actorUserId);
+        assert.equal(talalat?.document.phase, "BEFORE");
+      });
+    });
+
     describe("a kliens művelet-azonosítója", () => {
       const KULCS = "worksheet-create:WS-INT:2026-09-03T10:00:00.000Z";
       const MASIK = "worksheet-create:WS-INT:2026-09-03T10:05:00.000Z";

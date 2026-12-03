@@ -2,24 +2,18 @@
 
 import {
   Alert,
-  ConfirmDialog,
   EmptyState,
   PilotButton,
   PilotCard,
-  PilotDialog,
   PilotFormField,
-  PilotInput,
   PilotMonthField,
   PilotPageHeader,
-  PilotRadioGroup,
   PilotSelect,
   Skeleton,
 } from "@acropora/ui";
 import {
-  attendanceDayProblem,
   hasPermission,
   PERMISSIONS,
-  type AttendanceDayKind,
   type AttendanceEmployee,
   type AttendanceSheetResponse,
   type AttendanceSheetRow,
@@ -30,38 +24,9 @@ import { useAuth } from "@/components/auth/auth-provider";
 import { UserAttendanceSchedule } from "@/components/users/user-attendance-schedule";
 import { attendanceApi } from "@/lib/api/attendance";
 
-import {
-  AttendanceSheetTable,
-  RESTING,
-  rowNote,
-  WEEKDAY_SHORT,
-} from "./attendance-sheet-table";
-import {
-  budapestDayOf,
-  formatDateTimeHu,
-  formatDayHu,
-} from "@/lib/format/date";
-
-type Choice = "SCHEDULE" | AttendanceDayKind;
-
-const CHOICES: { value: Choice; label: string }[] = [
-  { value: "SCHEDULE", label: "Munkarend szerint" },
-  { value: "WORKED", label: "Eltérő munkaidő" },
-  { value: "SICK", label: "Betegség (B)" },
-  { value: "LEAVE", label: "Szabadság (SZ)" },
-  { value: "DAY_OFF", label: "Szabadnap" },
-];
-
-const choiceOf = (row: AttendanceSheetRow): Choice =>
-  row.source !== "ENTRY"
-    ? "SCHEDULE"
-    : row.kind === "WORK"
-      ? "WORKED"
-      : row.kind === "SICK"
-        ? "SICK"
-        : row.kind === "LEAVE"
-          ? "LEAVE"
-          : "DAY_OFF";
+import { adminDayWrites, AttendanceDayDialog } from "./attendance-day-dialog";
+import { AttendanceSheetTable } from "./attendance-sheet-table";
+import { budapestDayOf, formatDateTimeHu } from "@/lib/format/date";
 
 /**
  * THE ATTENDANCE SHEET PAGE (os-jelenleti-iv, S2b): one employee, one month, every day computed from the schedule and the
@@ -209,7 +174,7 @@ export function AttendanceSheetPage() {
     <div className="space-y-4">
       <PilotPageHeader
         title="Jelenléti ív"
-        description="A heti munkarendből és a naptárból töltődik ki. Egy napra kattintva jelölhető a betegség, a szabadság, a szabadnap vagy az eltérő munkaidő."
+        description="A heti munkarendből és a naptárból töltődik ki. Egy napra kattintva jelölhető a betegség, a szabadság, a szabadnap vagy az eltérő munkaidő, és írható hozzá megjegyzés."
       />
 
       {listError ? (
@@ -353,10 +318,9 @@ export function AttendanceSheetPage() {
       ) : null}
 
       {editing && shown ? (
-        <DayEditor
+        <AttendanceDayDialog
           row={editing}
-          token={token}
-          userId={shown.userId}
+          writes={adminDayWrites(token, shown.userId, editing.date)}
           onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null);
@@ -365,170 +329,5 @@ export function AttendanceSheetPage() {
         />
       ) : null}
     </div>
-  );
-}
-
-/** One day's mark: back to the schedule (the entry is removed), other times, sick, leave or day off. */
-function DayEditor({
-  row,
-  token,
-  userId,
-  onClose,
-  onSaved,
-}: {
-  row: AttendanceSheetRow;
-  token: string;
-  userId: string;
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  const [choice, setChoice] = useState<Choice>(() => choiceOf(row));
-  const [start, setStart] = useState(
-    row.source === "ENTRY" ? (row.start ?? "") : "",
-  );
-  const [end, setEnd] = useState(row.source === "ENTRY" ? (row.end ?? "") : "");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [confirming, setConfirming] = useState(false);
-
-  /*
-    A STORED "OTHER TIMES" ENTRY WHOSE TIMES THE SHEET DOES NOT SHOW YET (a later day, or today before the departure):
-    the row is cut to now, so its times are read from the stored entry, not retyped (barracuda on #2520).
-  */
-  useEffect(() => {
-    if (row.source !== "ENTRY" || row.kind !== "WORK" || (row.start && row.end))
-      return;
-    const controller = new AbortController();
-    attendanceApi
-      .days(token, userId, row.date, row.date, controller.signal)
-      .then((list) => {
-        const stored = list.items.find((item) => item.date === row.date);
-        if (stored?.kind === "WORKED") {
-          setStart(stored.start ?? "");
-          setEnd(stored.end ?? "");
-        }
-      })
-      .catch(() => {
-        // the dialog still works: the times are then typed again
-      });
-    return () => controller.abort();
-  }, [row, token, userId]);
-
-  /** Back to the schedule removes the day's entry: asked first, like every delete a screen can start. */
-  const reset = async () => {
-    setBusy(true);
-    try {
-      await attendanceApi.deleteDay(token, userId, row.date);
-      onSaved();
-    } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "A mentés nem sikerült.",
-      );
-    } finally {
-      setBusy(false);
-      setConfirming(false);
-    }
-  };
-
-  const save = async () => {
-    setError(null);
-    if (choice === "SCHEDULE") {
-      if (row.source === "ENTRY") setConfirming(true);
-      else onClose();
-      return;
-    }
-    const input =
-      choice === "WORKED" ? { kind: choice, start, end } : { kind: choice };
-    const problem = attendanceDayProblem(input);
-    if (problem) {
-      setError(problem);
-      return;
-    }
-    setBusy(true);
-    try {
-      await attendanceApi.saveDay(token, userId, row.date, input);
-      onSaved();
-    } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "A mentés nem sikerült.",
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  if (confirming)
-    return (
-      <ConfirmDialog
-        open
-        title="Visszaállítod a napot a munkarendre?"
-        consequence={`A(z) ${formatDayHu(row.date)} napi jelölése törlődik, és a nap ismét a munkarend és a naptár szerint számít.`}
-        recovery="A jelölés bármikor újra megadható. A változás a naplóban megmarad."
-        confirmLabel="Visszaállítás"
-        busy={busy}
-        onConfirm={() => void reset()}
-        onCancel={() => setConfirming(false)}
-      />
-    );
-
-  return (
-    <PilotDialog open onClose={onClose}>
-      <div
-        role="dialog"
-        aria-labelledby="nap-jeloles-cim"
-        className="space-y-3 p-5"
-      >
-        <h2 id="nap-jeloles-cim" className="text-sm font-semibold">
-          {formatDayHu(row.date)} {WEEKDAY_SHORT[row.weekday - 1]}
-        </h2>
-        <PilotRadioGroup
-          name="napi-jeloles"
-          label="A nap"
-          options={CHOICES}
-          value={choice}
-          onChange={setChoice}
-        />
-        {choice === "WORKED" ? (
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <PilotFormField label="Érkezés" required>
-              <PilotInput
-                type="time"
-                value={start}
-                onChange={setStart}
-                aria-label="Érkezés"
-              />
-            </PilotFormField>
-            <PilotFormField label="Távozás" required>
-              <PilotInput
-                type="time"
-                value={end}
-                onChange={setEnd}
-                aria-label="Távozás"
-              />
-            </PilotFormField>
-          </div>
-        ) : null}
-        {/* barracuda on #2502: leave on a day that is not a working day still counts as a day of leave */}
-        {choice === "LEAVE" &&
-        row.source !== "ENTRY" &&
-        RESTING.has(row.kind) ? (
-          <p className="text-xs text-pilot-amber-700">
-            Ez a nap nem munkanap ({rowNote(row).toLowerCase()}): a szabadság
-            itt is egy napnak számít.
-          </p>
-        ) : null}
-        {error ? (
-          <Alert variant="danger" title="Nem sikerült" description={error} />
-        ) : null}
-        <div className="flex justify-end gap-2">
-          <PilotButton variant="secondary" disabled={busy} onClick={onClose}>
-            Mégse
-          </PilotButton>
-          <PilotButton disabled={busy} onClick={() => void save()}>
-            {busy ? "Mentés…" : "Mentés"}
-          </PilotButton>
-        </div>
-      </div>
-    </PilotDialog>
   );
 }

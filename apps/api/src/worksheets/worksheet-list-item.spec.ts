@@ -22,12 +22,17 @@ function row(overrides: Partial<Record<string, unknown>> = {}) {
   return {
     id: "ws-1",
     number: "ML-2026-00001",
+    createdAt: new Date("2026-10-03T21:30:00.000Z"),
     updatedAt: new Date("2026-10-04T08:00:00.000Z"),
     hiddenAt: null,
     customer: { displayName: "Kitalált Partner Kft." },
     department: { id: "unit-1", code: "KIT" },
     assignees: [],
-    serviceJob: { id: "job-1", jobNumber: "HJ-2026-0001" },
+    serviceJob: {
+      id: "job-1",
+      jobNumber: "HJ-2026-0001",
+      kind: "REPAIR" as const,
+    },
     _count: { versions: 1 },
     versions: [
       {
@@ -55,6 +60,52 @@ function row(overrides: Partial<Record<string, unknown>> = {}) {
 }
 
 describe("a munkalap-lista sora", () => {
+  // card 28f31715: the partner overview's "aláírásra vár" reads it; the partner's sheet detail gates on the same timestamp
+  it("says whether the newest version was sent for signature, not when", () => {
+    const sent = (sentForSignatureAt: Date | null) =>
+      toWorksheetListItem(
+        row({
+          versions: [
+            {
+              version: 1,
+              status: "AWAITING_SIGNATURE",
+              subject: "Kitalált munka",
+              grossAmount: new Prisma.Decimal("0"),
+              sentForSignatureAt,
+              _count: { lines: 0 },
+              lines: [],
+            },
+          ],
+        }),
+      ).sentForSignature;
+    assert.equal(sent(new Date("2026-11-25T10:00:00.000Z")), true);
+    assert.equal(sent(null), false);
+  });
+
+  // card 6e2d07b0: the partner portal marks a sheet that awaits THIS user's signature; it needs who the sheet was sent to. MI PIROSIT: a
+  // recipient that is dropped from the row (every sheet looks like someone else's), or an undefined instead of null when the account was deleted
+  it("carries who the newest version was sent to (null when the recipient account is gone)", () => {
+    const sentTo = (sentForSignatureToUserId: string | null) =>
+      toWorksheetListItem(
+        row({
+          versions: [
+            {
+              version: 1,
+              status: "AWAITING_SIGNATURE",
+              subject: "Kitalált munka",
+              grossAmount: new Prisma.Decimal("0"),
+              sentForSignatureAt: new Date("2026-11-30T19:00:00.000Z"),
+              sentForSignatureToUserId,
+              _count: { lines: 0 },
+              lines: [],
+            },
+          ],
+        }),
+      ).sentForSignatureToUserId;
+    assert.equal(sentTo("user-1"), "user-1");
+    assert.equal(sentTo(null), null);
+  });
+
   it("kiadja a jelenlegi verzió összes munkaóráját", () => {
     assert.equal(toWorksheetListItem(row()).laborHours, "4");
   });
@@ -77,11 +128,35 @@ describe("a munkalap-lista sora", () => {
     assert.equal(item.laborHours, "0");
   });
 
+  it("kiadja a megnyitás pillanatát ISO-ként (a Megnyitva oszlop és szűrő alapja, a785e580)", () => {
+    assert.equal(
+      toWorksheetListItem(row()).createdAt,
+      "2026-10-03T21:30:00.000Z",
+    );
+  });
+
   it("kiadja a kapcsolódó hibajegyet", () => {
     assert.deepEqual(toWorksheetListItem(row()).serviceJob, {
       id: "job-1",
       jobNumber: "HJ-2026-0001",
+      kind: "REPAIR",
     });
+  });
+
+  // a karbantartási lap nem hibajegy: a jegy fajtája megy a sorban, hogy a hivatkozás a Karbantartás alá vigyen (Balázs, 2026-11-18)
+  it("a karbantartási lap fajtáját is kiadja", () => {
+    assert.equal(
+      toWorksheetListItem(
+        row({
+          serviceJob: {
+            id: "job-2",
+            jobNumber: "HJ-2026-0002",
+            kind: "MAINTENANCE",
+          },
+        }),
+      ).serviceJob?.kind,
+      "MAINTENANCE",
+    );
   });
 
   it("hibajegy nélküli lapnál a mező null", () => {

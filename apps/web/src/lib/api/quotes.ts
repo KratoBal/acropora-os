@@ -18,6 +18,7 @@ import type {
   QuoteBomItemInput,
   QuoteBomItemPatch,
   QuoteCostingDto,
+  QuoteVariantListPriceDto,
   QuoteDetailDto,
   QuoteItemInput,
   QuoteItemPatch,
@@ -269,6 +270,20 @@ export const quotesApi = {
       { signal },
     );
   },
+  /** A változat mai eladási ára nettóban (a tétel kitöltéséhez, mentés nélkül). */
+  variantListPrice(
+    token: string,
+    quoteId: string,
+    versionId: string,
+    variantId: string,
+    signal?: AbortSignal,
+  ) {
+    return apiRequest<QuoteVariantListPriceDto>(
+      `/quotes/${id(quoteId)}/versions/${id(versionId)}/variants/${id(variantId)}/list-price`,
+      token,
+      { signal },
+    );
+  },
   addBlock(
     token: string,
     quoteId: string,
@@ -289,6 +304,20 @@ export const quotesApi = {
   ) {
     return apiRequest<QuoteDetailDto>(
       `/quotes/${id(quoteId)}/versions/${id(versionId)}/blocks/reorder`,
+      token,
+      json("POST", { ids }),
+    );
+  },
+  /** A blokk tételeinek új sorrendje: a blokk MINDEN tételének azonosítója, a kívánt sorrendben (a szerver más listát elutasít). */
+  reorderItems(
+    token: string,
+    quoteId: string,
+    versionId: string,
+    blockId: string,
+    ids: string[],
+  ) {
+    return apiRequest<QuoteDetailDto>(
+      `/quotes/${id(quoteId)}/versions/${id(versionId)}/blocks/${id(blockId)}/items/reorder`,
       token,
       json("POST", { ids }),
     );

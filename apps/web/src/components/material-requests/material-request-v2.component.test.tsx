@@ -25,6 +25,7 @@ const api = vi.hoisted(() => ({
   detail: vi.fn(),
   handlerOptions: vi.fn(),
   claim: vi.fn(),
+  assign: vi.fn(),
   order: vi.fn(),
   receiveAll: vi.fn(),
   cancel: vi.fn(),
@@ -61,6 +62,7 @@ const session: Session = {
 
 const NO_ACTIONS: MaterialRequestActions = {
   claim: false,
+  assign: false,
   reassign: false,
   order: false,
   receiveItems: false,
@@ -189,6 +191,71 @@ describe("anyagigény részletei", () => {
     expect(api.claim).toHaveBeenCalledWith("token-1", "mr-1");
     expect(onChanged).toHaveBeenCalled();
     expect(screen.getByText("INTÉZÉS ALATT")).toBeTruthy();
+  });
+
+  // card e2534a36: the handler can be picked on an OPEN request, "Én intézem" stays the quick button
+  it("kijelölhető igényen a gomb alatt ott a kolléga-választó, és a kijelölés a kiválasztott kollégát küldi", async () => {
+    api.handlerOptions.mockResolvedValue({
+      items: [
+        { id: "user-beszerzo", displayName: "Kitalált Beszerző" },
+        { id: "user-masik", displayName: "Másik Kolléga" },
+      ],
+    });
+    api.detail.mockResolvedValue(
+      detail({
+        actions: { ...NO_ACTIONS, claim: true, assign: true, comment: true },
+      }),
+    );
+    api.assign.mockResolvedValue(
+      detail({
+        status: "IN_PROGRESS",
+        handlerId: "user-masik",
+        handlerName: "Másik Kolléga",
+        handlerAssignedAt: "2026-10-02T07:59:00.000Z",
+      }),
+    );
+    render(
+      <MaterialRequestDetail
+        id="mr-1"
+        variant="panel"
+        now={now}
+        onChanged={vi.fn()}
+      />,
+    );
+    expect(
+      await screen.findByRole("button", { name: "Én intézem a beszerzést" }),
+    ).toBeTruthy();
+    const kijeloles = screen.getByRole("button", { name: "Kijelölés" });
+    expect((kijeloles as HTMLButtonElement).disabled).toBe(true);
+    const select = await screen.findByLabelText("Felelős kijelölése");
+    await waitFor(() =>
+      expect(within(select).getAllByRole("option").length).toBe(3),
+    );
+    fireEvent.change(select, { target: { value: "user-masik" } });
+    fireEvent.click(screen.getByRole("button", { name: "Kijelölés" }));
+    expect(await screen.findByText("Ő INTÉZI")).toBeTruthy();
+    expect(api.assign).toHaveBeenCalledWith("token-1", "mr-1", "user-masik");
+    expect(api.claim).not.toHaveBeenCalled();
+    expect(screen.getByText(/Másik Kolléga/)).toBeTruthy();
+  });
+
+  it("kijelölési jog nélkül (vagy ha nincs kit kijelölni) nincs választó, a vállalás gombja marad", async () => {
+    api.detail.mockResolvedValue(
+      detail({ actions: { ...NO_ACTIONS, claim: true, comment: true } }),
+    );
+    render(
+      <MaterialRequestDetail
+        id="mr-1"
+        variant="panel"
+        now={now}
+        onChanged={vi.fn()}
+      />,
+    );
+    expect(
+      await screen.findByRole("button", { name: "Én intézem a beszerzést" }),
+    ).toBeTruthy();
+    expect(screen.queryByLabelText("Felelős kijelölése")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Kijelölés" })).toBeNull();
   });
 
   // #1582 P5b: a quote handoff's shortage is a project's request
@@ -348,6 +415,17 @@ describe("anyagigény részletei", () => {
     );
   });
 
+  it("a Visszavonás gomb veszélyes stílusú, nem a halvány szürke (egy élő gomb ne látsszon letiltottnak)", async () => {
+    api.detail.mockResolvedValue(
+      detail({ actions: { ...NO_ACTIONS, cancel: true } }),
+    );
+    render(<MaterialRequestDetail id="mr-1" variant="page" now={now} />);
+    const button = await screen.findByRole("button", { name: "Visszavonás" });
+    expect(button.className).toContain("text-red-600");
+    expect(button.className).toContain("ring-red-200");
+    expect(button.className).not.toContain("text-pilot-grey-500");
+  });
+
   it("a 404 nem üres oldal, hanem érthető üzenet", async () => {
     api.detail.mockRejectedValue(new ApiError("Not found", 404));
     render(<MaterialRequestDetail id="mr-x" variant="page" now={now} />);
@@ -379,6 +457,76 @@ describe("anyagigények áttekintője", () => {
       view: "active",
       q: undefined,
     });
+  });
+
+  it("ha minden számláló nulla és a lista üres, egy üres állapot áll egy mondattal, nem öt nulla és két üres doboz (Picasso 3.17)", async () => {
+    api.overview.mockResolvedValue({ items: [], nextCursor: null });
+    api.summary.mockResolvedValue({
+      open: 0,
+      inProgress: 0,
+      ordered: 0,
+      partiallyReceived: 0,
+      receivedLast7Days: 0,
+    });
+    render(<MaterialRequestOverviewPage />);
+    expect(await screen.findByText("Nincs anyagigény")).toBeTruthy();
+    expect(
+      screen.getByText(/anyagot kell beszerezni, az igény itt jelenik meg/),
+    ).toBeTruthy();
+    // sem a nulla számlálók, sem a "Válassz egy anyagigényt" doboz, sem a szűrősor nem látszik
+    expect(
+      screen.queryByText("Válassz egy anyagigényt a listából."),
+    ).toBeNull();
+    expect(screen.queryByRole("group", { name: "Szűrés" })).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("a nulla számlálóval sem lesz üres állapot, ha a lista nem üres vagy keresés fut, és a betöltés alatt álló szám nem nulla", async () => {
+    const zero = {
+      open: 0,
+      inProgress: 0,
+      ordered: 0,
+      partiallyReceived: 0,
+      receivedLast7Days: 0,
+    };
+    // a számláló hibás ("—"): nem tudjuk, hogy nulla, ezért nincs üres állapot
+    api.overview.mockResolvedValue({ items: [], nextCursor: null });
+    api.summary.mockRejectedValue(new ApiError("boom", 500));
+    const { unmount } = render(<MaterialRequestOverviewPage />);
+    expect((await screen.findByRole("status")).textContent).toBe(
+      "Nincs aktív anyagigény.",
+    );
+    expect(screen.queryByText("Nincs anyagigény")).toBeNull();
+    unmount();
+    // a lista nem üres, a számlálók nullák: a lista áll
+    api.overview.mockResolvedValue({ items: [summary()], nextCursor: null });
+    api.summary.mockResolvedValue(zero);
+    render(<MaterialRequestOverviewPage />);
+    expect(
+      await screen.findByText("Teszt Ügyfél Kft. · Teszt részleg"),
+    ).toBeTruthy();
+    expect(screen.queryByText("Nincs anyagigény")).toBeNull();
+  });
+
+  it("a másik szűrőn a nulla és az üres lista nem viszi el a szűrősort: onnan vissza kell tudni lépni", async () => {
+    const zero = {
+      open: 0,
+      inProgress: 0,
+      ordered: 0,
+      partiallyReceived: 0,
+      receivedLast7Days: 0,
+    };
+    api.overview.mockResolvedValue({ items: [summary()], nextCursor: null });
+    api.summary.mockResolvedValue(counts);
+    render(<MaterialRequestOverviewPage />);
+    await screen.findByText("Teszt Ügyfél Kft. · Teszt részleg");
+    // a lista közben kiürül (egy élő frissítés után), miközben a "Visszavont" szűrő áll
+    api.overview.mockResolvedValue({ items: [], nextCursor: null });
+    api.summary.mockResolvedValue(zero);
+    fireEvent.click(screen.getByRole("button", { name: "Visszavont" }));
+    expect((await screen.findByRole("status")).textContent).toMatch(/Nincs/);
+    expect(screen.queryByText("Nincs anyagigény")).toBeNull();
+    expect(screen.getByRole("group", { name: "Szűrés" })).toBeTruthy();
   });
 
   it("hibás számláló '—', nem nulla; hibás lista hiba, nem üres", async () => {

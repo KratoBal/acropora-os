@@ -1,4 +1,8 @@
 "use client";
+import {
+  PilotBackLink,
+  backLinkLabel,
+} from "@/components/pilot/pilot-back-link";
 import { useAssistantEntity } from "../assistant/page-context";
 import {
   Alert,
@@ -26,6 +30,7 @@ import {
   type PilotBadgeVariant,
 } from "@/components/pilot/pilot-ui";
 import { navIncomingInvoicesApi } from "@/lib/api/nav-incoming-invoices";
+import { connectionErrorText } from "@/lib/integrations/connection-error-text";
 import { currencyLabel } from "@/lib/format/currency";
 
 import { navGross } from "./nav-incoming-invoice-list-page";
@@ -140,6 +145,22 @@ function NavLineCard({
  * tartalom a mai: a termékpárosítás a bevételezés szerkesztőjében történik,
  * ezért itt nincs.
  */
+/**
+ * A szerver a NAV kapcsolati hibát KÓDKÉNT adja (`NAV_CREDENTIAL_DECRYPT_FAILED`, 503 törzsében és a számla `errorCode` mezőjében):
+ * ezt a kapcsolat-beállító lap szótára magyarra fordítja, egy már magyar üzenet pedig változatlan marad.
+ */
+const navText = (message: string) =>
+  /^NAV_[A-Z0-9_]+$/.test(message)
+    ? connectionErrorText(message, "NAV")
+    : message;
+
+/** A NAV hibakód a tooltipben marad (a kapcsolat-beállító lap mintájára): a mondat az embernek, a kód a hibakereséshez. Más üzenetnek nincs kódja. */
+const navCode = (message: string) =>
+  /^NAV_[A-Z0-9_]+$/.test(message) ? message : undefined;
+
+/** A mondat végére pont, ha nincs. */
+const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
+
 export function NavIncomingInvoiceDetailPage({
   navInvoiceId,
 }: {
@@ -195,14 +216,12 @@ export function NavIncomingInvoiceDetailPage({
 
   return (
     <PilotThemeRoot className="space-y-6">
+      <PilotBackLink href={backToList.href} flush>
+        {backLinkLabel(backToList, "NAV számlák")}
+      </PilotBackLink>
       <PilotPageHeader
         title="NAV számla részletei"
         description="A NAV Online Számla rendszerből lekért bejövő számla adatai és tételei."
-        actions={
-          <PilotButton variant="secondary" onClick={backToList.goBack}>
-            {backToList.fromWithinApp ? "Vissza" : "Vissza a NAV számlákhoz"}
-          </PilotButton>
-        }
       />
 
       {loading ? (
@@ -213,7 +232,13 @@ export function NavIncomingInvoiceDetailPage({
       ) : null}
 
       {error ? (
-        <Alert variant="danger" title="Hiba történt" description={error} />
+        <div title={navCode(error)}>
+          <Alert
+            variant="danger"
+            title="Hiba történt"
+            description={navText(error)}
+          />
+        </div>
       ) : null}
 
       {detail ? (
@@ -251,11 +276,13 @@ export function NavIncomingInvoiceDetailPage({
           />
 
           {detail.errorCode ? (
-            <Alert
-              variant="danger"
-              title="A teljes számlaadat lekérdezése nem sikerült"
-              description={`${detail.errorCode}. Próbáld újra a lap frissítésével.`}
-            />
+            <div title={navCode(detail.errorCode)}>
+              <Alert
+                variant="danger"
+                title="A teljes számlaadat lekérdezése nem sikerült"
+                description={`${sentence(navText(detail.errorCode))} Próbáld újra a lap frissítésével.`}
+              />
+            </div>
           ) : null}
 
           <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">

@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  formatMoney,
   type MissingInvoicePackageCheck,
   type MissingInvoicePackageCheckItem,
   type MissingInvoicePackageUnpaidInvoice,
@@ -17,6 +18,7 @@ import {
   type PilotTableColumn,
   type PilotTableSort,
 } from "@acropora/ui";
+import Link from "next/link";
 
 import {
   CHARGE_STATE_BADGES,
@@ -51,6 +53,11 @@ export interface MonthSummary {
   /** Csak NAV-adat, eredeti nincs: az ÖTÖDIK csempe (acrobot 25328). */
   originalMissing: number;
   noInvoiceNeeded: number;
+  /** Gyűjtőszámlára vár (Balázs, 2026-11-15): a csempék alatti sor, ha van. */
+  awaitingCollector: number;
+  /** Megvan terhelés, aminek a PDF-je hiányzik (Balázs, 2026-12-01): a hatodik csempe. */
+  pdfMissing: number;
+  awaitingPartners: { partner: string; count: number; amountHuf: string }[];
 }
 
 export interface MonthFilters {
@@ -97,8 +104,6 @@ export function MissingInvoicesMonthDetail({
   canManage,
   onUploadStatement,
   onDownloadMissing,
-  onDownloadPackage,
-  onDownloadOutgoing,
   exporting,
   packageCheck,
   packagePdfOnly = false,
@@ -138,12 +143,10 @@ export function MissingInvoicesMonthDetail({
    * letöltést).
    */
   onDownloadMissing?: () => void;
-  onDownloadPackage?: () => void;
   /**
    * A havi kimenő számlák csomagja. A kivonattól független: a kimenő számlák
    * a számlázásból jönnek, nem a banki terhelésekből.
    */
-  onDownloadOutgoing?: () => void;
   exporting: boolean;
   /**
    * A KÖNYVELŐI CSOMAG SZEMÉVEL (Balázs, 2026-11-02 22:37 UTC): melyik Megvan
@@ -280,6 +283,10 @@ export function MissingInvoicesMonthDetail({
               {CHARGE_STATE_LABELS[row.state]}
             </PilotBadge>
             {entry && lacking ? <PackagePdfBadge pdf={entry.pdf} /> : null}
+            {/* a Javasolt számlák között egy illő dokumentum vár jóváhagyásra (kártya 3e166786): jelzés, a sor megnyitva mutatja, hol */}
+            {row.pendingSuggestionCount ? (
+              <PilotBadge variant="amber">Jóváhagyásra vár</PilotBadge>
+            ) : null}
             {entry &&
             lacking &&
             canManage &&
@@ -355,53 +362,57 @@ export function MissingInvoicesMonthDetail({
       tone: "text-pilot-amber-700",
     },
     {
+      label: "PDF hiányzik",
+      value: summary?.pdfMissing,
+      tone: "text-pilot-amber-700",
+    },
+    {
       label: "Nem kell számla",
       value: summary?.noInvoiceNeeded,
       tone: "text-pilot-grey-600",
     },
   ];
 
-  const statementExports =
-    hasStatement && Boolean(onDownloadMissing || onDownloadPackage);
-  const actions =
-    canManage && (statementExports || onDownloadOutgoing) ? (
-      <div
-        role="group"
-        aria-label="Exportok"
-        className="flex max-w-full flex-wrap justify-end gap-2"
+  /*
+    A KÖNYVELŐI CSOMAG ÉS A KIMENŐ SZÁMLÁK AZ ELSZÁMOLÁSOKBAN ÁLL (kártya 26596047; Balázs, 2026-12-03 12:55 UTC): innen csak a hiánylista
+    tölthető le, a másik kettő helyén hivatkozás áll a hónappal. A látszás feltétele a régi gomboké: `canManage` (a végpontok
+    finance.manage), a könyvelői csomagnál ráadásul a hónaphoz legyen bankkivonat.
+  */
+  const linkClass =
+    "inline-flex h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md bg-white px-4 text-sm font-semibold leading-none text-pilot-grey-900 ring-1 ring-pilot-grey-200 transition-all duration-100 hover:bg-pilot-grey-50 active:bg-pilot-grey-100";
+  const statementExports = hasStatement && Boolean(onDownloadMissing);
+  const actions = canManage ? (
+    <div
+      role="group"
+      aria-label="Exportok"
+      className="flex max-w-full flex-wrap justify-end gap-2"
+    >
+      {!statementExports || allFound || !onDownloadMissing ? null : (
+        <PilotButton
+          variant="secondary"
+          size="regular"
+          disabled={exporting}
+          onClick={onDownloadMissing}
+        >
+          Hiánylista letöltése
+        </PilotButton>
+      )}
+      {hasStatement ? (
+        <Link
+          href={`/penzugy/konyveloi-csomag?honap=${month}`}
+          className={linkClass}
+        >
+          Könyvelői csomag
+        </Link>
+      ) : null}
+      <Link
+        href={`/penzugy/kimeno-szamlak?honap=${month}`}
+        className={linkClass}
       >
-        {!statementExports || allFound || !onDownloadMissing ? null : (
-          <PilotButton
-            variant="secondary"
-            size="regular"
-            disabled={exporting}
-            onClick={onDownloadMissing}
-          >
-            Hiánylista letöltése
-          </PilotButton>
-        )}
-        {statementExports && onDownloadPackage ? (
-          <PilotButton
-            variant="secondary"
-            size="regular"
-            disabled={exporting}
-            onClick={onDownloadPackage}
-          >
-            Könyvelői csomag
-          </PilotButton>
-        ) : null}
-        {onDownloadOutgoing ? (
-          <PilotButton
-            variant="secondary"
-            size="regular"
-            disabled={exporting}
-            onClick={onDownloadOutgoing}
-          >
-            Kimenő számlák
-          </PilotButton>
-        ) : null}
-      </div>
-    ) : null;
+        Kimenő számlák
+      </Link>
+    </div>
+  ) : null;
 
   return (
     <div className="space-y-6">
@@ -472,7 +483,7 @@ export function MissingInvoicesMonthDetail({
               ) : null}
             </div>
           ) : null}
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
             {tiles.map((tile) => (
               <article
                 key={tile.label}
@@ -487,6 +498,25 @@ export function MissingInvoicesMonthDetail({
               </article>
             ))}
           </div>
+
+          {/*
+            GYŰJTŐSZÁMLÁRA VÁR (Balázs, 2026-11-15, acrobot 53030): ezek a
+            tételek nincsenek a Hiányzik fülön, a hónap mégsem kész. Ez a sor
+            mondja meg, hány tétel vár és kitől; a tételek a Mind fülön.
+          */}
+          {summary && summary.awaitingCollector > 0 ? (
+            <p className="text-sm text-pilot-grey-700">
+              Gyűjtőszámlára vár: {summary.awaitingCollector} tétel (
+              {summary.awaitingPartners
+                .map(
+                  (p) =>
+                    `${p.partner}: ${p.count}, ${formatMoney(p.amountHuf, "HUF")}`,
+                )
+                .join("; ")}
+              ). A számla a következő hónap 5-ig jöhet; a tételek a Mind fülön
+              látszanak.
+            </p>
+          ) : null}
 
           {packageCheck ? (
             <PackageCheckBanner
@@ -619,6 +649,20 @@ export function MissingInvoicesMonthDetail({
               canManage={canManage}
               busyId={attachingId}
               onAttach={(invoice, file) => onAttachPdf?.(invoice, file)}
+            />
+          ) : null}
+          {/*
+            A TERHELÉS NÉLKÜL RENDEZETT, PDF NÉLKÜLI SZÁMLÁK (t-20261202-novemberi-csomag): a csomag-jelzés számolja őket, de egyik
+            lista sem mutatta, tehát a „hiányzik 8” mellett csak 7-et lehetett megtalálni és pótolni.
+          */}
+          {packageCheck?.settledLacking?.length ? (
+            <PackageUnpaidBlock
+              invoices={packageCheck.settledLacking}
+              canManage={canManage}
+              busyId={attachingId}
+              onAttach={(invoice, file) => onAttachPdf?.(invoice, file)}
+              title="Rendezett számlák, PDF nélkül"
+              description="Nulla összegű, jóváíró, utánvét-elszámolásban levont vagy a számlán Fizetve jelölt számlák: banki terhelés nem tartozik hozzájuk, de a PDF-jük hiányzik a könyvelői csomagból."
             />
           ) : null}
         </>

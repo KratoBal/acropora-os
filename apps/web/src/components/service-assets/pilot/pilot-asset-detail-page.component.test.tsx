@@ -332,6 +332,99 @@ describe("AssetDetailPage megerősítései", () => {
  *
  * Ket dolgot merunk, es mind a ketto olyan, aminek az elromlasa NEMA lenne.
  */
+/*
+  A KARBANTARTÁS FAJTÁI AZ ESZKÖZ LAPJÁN (kártya c8f4ec0c): a bekapcsolt fajta gyakorisága, utolsó elvégzése és esedékessége látszik; a ki nem kapcsolt fajta nem. MI PIROSÍT: ha a
+  sor eltűnik; ha a ki nem kapcsolt fajta is megjelenik; ha a még el nem végzett fajta nem mondja ki, hogy azonnal esedékes.
+*/
+/*
+  A "SZERVIZBEN" JELZÉS (kártya e8d15fd8): az általános karbantartás miatt kiszerelt eszköz lapján látszik, a lapra mutató linkkel; enélkül a jelzés hiányzik.
+*/
+describe("AssetDetailPage szervizben jelzés", () => {
+  it("a szervizben lévő eszköz jelzést kap a karbantartási lap linkjével", async () => {
+    api.detail.mockResolvedValue({
+      ...asset,
+      atService: {
+        serviceJobId: "job-9",
+        jobNumber: "KT-2026-009",
+        since: "2026-11-30T10:00:00.000Z",
+      },
+    } as unknown as AssetDetail);
+    render(<AssetDetailPage assetId="asset-1" />);
+    expect(await screen.findByText("Szervizben")).toBeInTheDocument();
+    expect(screen.getByText(/KT-2026-009/)).toBeInTheDocument();
+    expect(
+      screen
+        .getByRole("link", { name: "Ugrás a karbantartási lapra" })
+        .getAttribute("href"),
+    ).toBe("/szerviz/karbantartas/job-9");
+  });
+
+  it("jelzés nélkül nincs Szervizben felirat", async () => {
+    render(<AssetDetailPage assetId="asset-1" />);
+    await screen.findByRole("heading", { level: 1 });
+    expect(screen.queryByText("Szervizben")).toBeNull();
+  });
+});
+
+describe("AssetDetailPage karbantartási fajták", () => {
+  it("a bekapcsolt fajta gyakorisága és esedékessége látszik, a ki nem kapcsolt fajta nem", async () => {
+    api.detail.mockResolvedValue({
+      ...asset,
+      preventiveIntervalMonths: 1,
+      preventiveLastDoneAt: "2020-01-10T10:00:00.000Z",
+    } as unknown as AssetDetail);
+    render(<AssetDetailPage assetId="asset-1" />);
+
+    const label = await screen.findByText("Megelőző karbantartás");
+    expect(label).toBeInTheDocument();
+    expect(screen.getByText(/1 hónaponként\. Utolsó:/)).toBeInTheDocument();
+    expect(screen.getByText(/\(esedékes\)/)).toBeInTheDocument();
+    expect(screen.queryByText("Általános karbantartás")).toBeNull();
+  });
+
+  it("a Karbantartás indítása gomb az eszközt és a legsürgősebb fajtát viszi az űrlapra", async () => {
+    api.detail.mockResolvedValue({
+      ...asset,
+      preventiveIntervalMonths: 1,
+      preventiveLastDoneAt: "2999-01-01T00:00:00.000Z",
+      generalIntervalMonths: 12,
+    } as unknown as AssetDetail);
+    render(<AssetDetailPage assetId="asset-1" />);
+
+    const link = await screen.findByRole("link", {
+      name: /Karbantartás indítása/,
+    });
+    // a megelőzőt a távoli jövőben végezték, az általános még nem volt: az általános a sürgősebb
+    expect(link.getAttribute("href")).toBe(
+      "/szerviz/karbantartas/uj?assetId=asset-1&kind=GENERAL",
+    );
+  });
+
+  it("fajta nélküli eszköznél a gomb csak az eszközt viszi", async () => {
+    render(<AssetDetailPage assetId="asset-1" />);
+    const link = await screen.findByRole("link", {
+      name: /Karbantartás indítása/,
+    });
+    expect(link.getAttribute("href")).toBe(
+      "/szerviz/karbantartas/uj?assetId=asset-1",
+    );
+  });
+
+  it("a még el nem végzett fajta azonnal esedékes", async () => {
+    api.detail.mockResolvedValue({
+      ...asset,
+      generalIntervalMonths: 12,
+    } as unknown as AssetDetail);
+    render(<AssetDetailPage assetId="asset-1" />);
+
+    expect(
+      await screen.findByText(
+        "12 hónaponként. Még nem volt elvégezve, azonnal esedékes.",
+      ),
+    ).toBeInTheDocument();
+  });
+});
+
 describe("AssetDetailPage fejléc", () => {
   /**
    * A LAP CIME AZ ESZKOZ NEVE, a szama a folotte allo kis sor. Forditva volt.
@@ -765,5 +858,117 @@ describe("AssetDetailPage fogyasztás-mezőinek egysége", () => {
     expect(screen.getByText("0,75 kW")).toBeTruthy();
     expect(screen.queryByText("3 A A")).toBeNull();
     expect(screen.queryByText("0,75 kW kW")).toBeNull();
+  });
+});
+
+/*
+  A KARBANTARTÁS KÁRTYA ÜRESEN (Picasso 3.20): ha sem a telepítés, sem a garancia, sem az intervallum, sem a következő karbantartás nincs kitöltve, a kártya felirat nélküli üres doboz volt.
+  MI PIROSÍT: ha üresen nem áll a mondat; ha kitöltött adatnál is ott áll; ha a kitöltött mező elvész.
+*/
+describe("AssetDetailPage karbantartás kártya", () => {
+  it("üresen kimondja, hogy nincs karbantartási adat", async () => {
+    api.detail.mockResolvedValue(asset);
+    render(<AssetDetailPage assetId="asset-1" />);
+    expect(
+      await screen.findByText(/Még nincs karbantartási adat/),
+    ).toBeTruthy();
+  });
+
+  it("kitöltött adatnál nincs ilyen mondat, és az adat látszik", async () => {
+    api.detail.mockResolvedValue({
+      ...asset,
+      serviceIntervalDays: 90,
+    } as unknown as AssetDetail);
+    render(<AssetDetailPage assetId="asset-1" />);
+    expect(await screen.findByText("90 nap")).toBeTruthy();
+    expect(screen.queryByText(/Még nincs karbantartási adat/)).toBeNull();
+  });
+});
+
+/**
+ * EGY MENTÉS (Picasso 3.20-a). Eddig az oldalsáv "Helyszíni állapot" kártyája a saját "Állapot mentése" gombjával írta a
+ * státuszt, a következő karbantartást és a belső megjegyzést, a szerkesztő pedig ugyanezt a hármat a többivel. Most csak a
+ * szerkesztő ír; az adatlap olvasva mutatja őket. Ami pirosra fordítja: egy második mentés-gomb vagy státusz-választó az
+ * adatlapon, a szerkesztőre vivő út hiánya, vagy egy elnyelt belső megjegyzés.
+ */
+describe("AssetDetailPage: egy mentés, a szerkesztőben", () => {
+  it("az adatlapon nincs külön állapot-mentés és státusz-választó; a módosítás a szerkesztőre visz", async () => {
+    render(<AssetDetailPage assetId="asset-1" />);
+    await screen.findByRole("heading", { level: 1 });
+    expect(
+      screen.queryByRole("button", { name: /Állapot mentése/ }),
+    ).toBeNull();
+    expect(screen.queryByText("Helyszíni állapot")).toBeNull();
+    expect(screen.queryByText("Eszköz státusza")).toBeNull();
+    expect(screen.queryAllByRole("option", { name: "Aktív" })).toHaveLength(0);
+    const edit = screen.getByRole("link", { name: /Eszköz módosítása/ });
+    expect(edit.getAttribute("href")).toBe(
+      "/szerviz/eszkozok/asset-1/szerkesztes",
+    );
+    expect(api.update).not.toHaveBeenCalled();
+  });
+
+  it("a belső megjegyzés olvasva látszik; üresen megmondja, hol adható meg", async () => {
+    api.detail.mockResolvedValue({ ...asset, notes: "A szűrő\nnegyedévente" });
+    const { unmount } = render(<AssetDetailPage assetId="asset-1" />);
+    expect(await screen.findByText(/A szűrő/)).toBeTruthy();
+    expect(
+      screen.queryByRole("textbox", { name: "Belső megjegyzés" }),
+    ).toBeNull();
+    unmount();
+
+    api.detail.mockResolvedValue({ ...asset, notes: null });
+    render(<AssetDetailPage assetId="asset-1" />);
+    expect(
+      await screen.findByText(
+        "Nincs belső megjegyzés; az Eszköz módosítása lapon adható meg.",
+      ),
+    ).toBeTruthy();
+  });
+});
+
+/**
+ * A VESZÉLYES SZAKASZ A LEGUTOLSÓ (acrobot 63509, murena 390 px-es képe): telefonon a két oszlop egymás alá kerül, és az Eszköz
+ * kivezetése eddig a QR-kártya és a Belső megjegyzés ELŐTT állt. A happy-dom nem rendez el: a telefonos sorrend a DOM-sorrend, a széles
+ * képernyős hely a rács-osztályokból olvasható. MI PIROSÍT: a kivezetés a QR, a megjegyzés vagy a hierarchia elé kerül; széles képernyőn
+ * nem a bal oszlop alatt áll.
+ */
+describe("AssetDetailPage: a kivezetés a lap végén", () => {
+  it("a DOM-ban (telefonon) az Eszköz kivezetése a QR, a Belső megjegyzés és a hierarchia UTÁN áll", async () => {
+    api.detail.mockResolvedValue({
+      ...asset,
+      ancestors: [{ id: "p1", assetNumber: "ESZ-0000", name: "Főegység" }],
+    });
+    render(<AssetDetailPage assetId="asset-1" />);
+    await screen.findByRole("heading", { level: 1 });
+    const retire = screen.getByRole("heading", { name: "Eszköz kivezetése" });
+    for (const title of [
+      "QR-azonosító",
+      "Belső megjegyzés",
+      "Eszközhierarchia",
+    ]) {
+      const card = screen.getAllByText(title).at(-1)!;
+      expect(
+        card.compareDocumentPosition(retire) & Node.DOCUMENT_POSITION_FOLLOWING,
+        title,
+      ).toBeTruthy();
+    }
+  });
+
+  it("széles képernyőn a bal oszlop alatt: a második sor első oszlopa, a jobb oszlop két sort fog át", async () => {
+    render(<AssetDetailPage assetId="asset-1" />);
+    await screen.findByRole("heading", { level: 1 });
+    const retireBox = screen
+      .getByRole("heading", { name: "Eszköz kivezetése" })
+      .closest("div.empty\\:hidden") as HTMLElement;
+    expect(retireBox.className).toMatch(/lg:col-start-1/);
+    expect(retireBox.className).toMatch(/lg:row-start-2/);
+    const grid = retireBox.parentElement as HTMLElement;
+    expect(grid.className).toMatch(/lg:grid-rows-\[auto_1fr\]/);
+    const right = screen
+      .getAllByText("QR-azonosító")
+      .at(-1)!
+      .closest("div.lg\\:row-span-2");
+    expect(right).not.toBeNull();
   });
 });

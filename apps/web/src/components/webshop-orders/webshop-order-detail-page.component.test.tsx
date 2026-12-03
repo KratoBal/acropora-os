@@ -29,6 +29,8 @@ const api = vi.hoisted(() => ({
   resendStatusMail: vi.fn(),
   editLine: vi.fn(),
   releaseHold: vi.fn(),
+  switchToTransfer: vi.fn(),
+  settleManualRefund: vi.fn(),
   sendPaymentLink: vi.fn(),
   updateAddress: vi.fn(),
   saveInternalNote: vi.fn(),
@@ -39,18 +41,29 @@ const api = vi.hoisted(() => ({
   changeShippingMethod: vi.fn(),
   saveNotes: vi.fn(),
   split: vi.fn(),
+  shortages: vi.fn(),
+  openShortage: vi.fn(),
+  agreeShortage: vi.fn(),
+  resolveShortage: vi.fn(),
   replacementVariants: vi.fn(),
   issueInvoice: vi.fn(),
   invoiceSummary: vi.fn(),
+  issueAdvanceInvoice: vi.fn(),
+  advanceInvoiceSummary: vi.fn(),
+  issueFinalInvoice: vi.fn(),
+  finalInvoiceSummary: vi.fn(),
   issueDeliveryNote: vi.fn(),
   sendProforma: vi.fn(),
   proformaSummary: vi.fn(),
   recordTransferReceived: vi.fn(),
+  recordBalanceReceived: vi.fn(),
   syncTransferToShop: vi.fn(),
   createParcel: vi.fn(),
   parcelLabel: vi.fn(),
   releaseParcel: vi.fn(),
   parcelTracking: vi.fn(),
+  loyalty: vi.fn(),
+  adjustLoyalty: vi.fn(),
 }));
 const billing = vi.hoisted(() => ({ pdf: vi.fn() }));
 const auth = vi.hoisted(() => ({ session: null as Session | null }));
@@ -87,6 +100,8 @@ const PROFORMA_SUMMARY = {
   ...INVOICE_SUMMARY,
   documentId: "doc_p1",
   buyerEmail: "rendeles@example.hu",
+  grossAmount: "20840.0000",
+  advance: false,
 };
 const PROFORMA_CONFIRMED = {
   issueDate: PROFORMA_SUMMARY.issueDate,
@@ -220,6 +235,7 @@ const detail: WebshopOrderDetail = {
     discount: 0,
     shipping: 1490,
     codFee: 450,
+    credits: [],
     total: 20840,
   },
   payment: {
@@ -234,9 +250,13 @@ const detail: WebshopOrderDetail = {
   invoiceNumber: null,
   invoice: null,
   deliveryNote: null,
+  advanceInvoice: null,
+  finalInvoice: null,
   bankTransfer: false,
   proforma: null,
   transferReceipt: null,
+  balanceReceipt: null,
+  balanceDue: null,
   externalInvoice: null,
   parcel: null,
   cardPayment: null,
@@ -254,6 +274,7 @@ const detail: WebshopOrderDetail = {
     shipping: { allowed: true, reason: null },
   },
   lineEdit: { allowed: true, reason: null },
+  transferSwitch: { allowed: false, reason: null },
   splitEdit: { allowed: true, reason: null },
   split: { from: null, into: [] },
   steps: [
@@ -299,6 +320,9 @@ const detail: WebshopOrderDetail = {
 };
 
 beforeEach(() => {
+  // the loyalty card loads on its own; a guest-like answer keeps it out of the way of the page's own tests
+  api.loyalty.mockReset().mockResolvedValue({ available: false });
+  api.adjustLoyalty.mockReset();
   api.parcelTracking.mockReset().mockResolvedValue({
     events: [],
     checkedAt: "2026-10-06T08:00:00.000Z",
@@ -309,20 +333,28 @@ beforeEach(() => {
   api.resendStatusMail.mockReset();
   api.editLine.mockReset();
   api.releaseHold.mockReset();
+  api.switchToTransfer.mockReset();
+  api.settleManualRefund.mockReset();
   api.sendPaymentLink.mockReset();
   api.updateAddress.mockReset();
   api.saveInternalNote.mockReset();
   api.split.mockReset();
+  api.shortages.mockReset().mockResolvedValue([]);
   api.shippingOptions.mockReset();
   api.shippingOptionPoints.mockReset();
   api.changeShippingMethod.mockReset();
   api.replacementVariants.mockReset();
   api.issueInvoice.mockReset();
   api.invoiceSummary.mockReset().mockResolvedValue(INVOICE_SUMMARY);
+  api.issueAdvanceInvoice.mockReset();
+  api.advanceInvoiceSummary.mockReset().mockResolvedValue(INVOICE_SUMMARY);
+  api.issueFinalInvoice.mockReset();
+  api.finalInvoiceSummary.mockReset().mockResolvedValue(INVOICE_SUMMARY);
   api.issueDeliveryNote.mockReset();
   api.sendProforma.mockReset();
   api.proformaSummary.mockReset().mockResolvedValue(PROFORMA_SUMMARY);
   api.recordTransferReceived.mockReset();
+  api.recordBalanceReceived.mockReset();
   api.syncTransferToShop.mockReset();
   api.createParcel.mockReset();
   api.parcelLabel.mockReset();
@@ -367,6 +399,85 @@ describe("WebshopOrderDetailPage", () => {
     expect(
       screen.getByRole("link", { name: "Hívás" }).getAttribute("href"),
     ).toBe("tel:+36305550137");
+  });
+
+  // the back-step is the shared small left arrow link to the order list (Picasso R12): a link, not a button, and the same target as before
+  it("steps back to the order list with the shared arrow link", async () => {
+    api.detail.mockResolvedValue(detail);
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    await screen.findByRole("heading", { name: "#38" });
+    const back = screen.getByRole("link", { name: "Rendelések" });
+    expect(back.getAttribute("href")).toBe("/webshop/rendelesek");
+    expect(back.className).toContain("text-pilot-grey-400");
+    expect(screen.queryByText(/Vissza a rendelésekhez/)).toBeNull();
+  });
+
+  it("shows every credit between the totals, so the rows add up to the total (card e62a1a64)", async () => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      totals: {
+        ...detail.totals,
+        credits: [
+          {
+            id: "cl_p",
+            kind: "loyalty",
+            label: "Hűségpont",
+            amount: 400,
+            points: 400,
+          },
+          {
+            id: "cl_g",
+            kind: "gift_card",
+            label: "Ajándékkártya",
+            amount: 5000,
+            points: null,
+          },
+        ],
+        total: 15440,
+      },
+    });
+    api.shortages.mockResolvedValue([]);
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    await screen.findByRole("heading", { name: "#38" });
+    const labels = (await screen.findAllByTestId("order-credit-label")).map(
+      (node) => node.textContent,
+    );
+    const amounts = screen
+      .getAllByTestId("order-credit-amount")
+      .map((node) => node.textContent?.replace(/\s/g, " "));
+    expect(labels).toEqual(["Hűségpont (400 pont)", "Ajándékkártya"]);
+    expect(amounts).toHaveLength(2);
+    expect(amounts[0]).toMatch(/^−.*400/);
+    expect(amounts[1]).toMatch(/^−.*5\s?000/);
+  });
+
+  it("an order without a credit shows no credit row", async () => {
+    api.detail.mockResolvedValue(detail);
+    api.shortages.mockResolvedValue([]);
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    await screen.findByRole("heading", { name: "#38" });
+    expect(screen.queryAllByTestId("order-credit-label")).toHaveLength(0);
+  });
+
+  it("carries the stock shortage card under the lines, loaded for this order", async () => {
+    api.detail.mockResolvedValue(detail);
+    api.shortages.mockResolvedValue([]);
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    await screen.findByRole("heading", { name: "#38" });
+    const card = await screen.findByRole("region", { name: "Készlethiány" });
+    expect(
+      await within(card).findByText(
+        "Nincs rögzített készlethiány ezen a rendelésen.",
+      ),
+    ).toBeTruthy();
+    expect(api.shortages).toHaveBeenCalledWith(
+      "token",
+      detail.id,
+      expect.anything(),
+    );
+    expect(
+      within(card).getByRole("button", { name: "Hiány felvétele" }),
+    ).toBeTruthy();
   });
 
   it("copies the Stripe ID, and shows no button for an action not wired yet", async () => {
@@ -464,6 +575,216 @@ describe("WebshopOrderDetailPage", () => {
     expect(
       screen.getByText("Ehhez az állapothoz nem tartozik levél."),
     ).toBeTruthy();
+  });
+
+  /*
+    A KISZÁLLÍTÁSI KAPU FELÜLBÍRÁLÁSA (kártya 33a0d3c7). MI PIROSÍT: ha a felülbírálás a kapu mondata nélkül (más 409-nél, elavult lapnál) is
+    megjelenik; ha jog nélkül megjelenik; ha indok nélkül (vagy 10 karakter alatt) elküldhető; ha az indok nem jut el a kérésig; ha az
+    első, indok nélküli próbálkozás is indokot küld.
+  */
+  describe("shipping gate override", () => {
+    const GATE =
+      "A Kiszállítás előtt kell: kiállított számla és feladott csomag. Hiányzik: kiállított számla, feladott csomag. (A sorrend: számla, csomag, kiszállítás; a kártyás levonás a Kiszállításra fut.)";
+    const shippingDetail = {
+      ...detail,
+      nextStatuses: [{ status: "out_for_delivery", label: "Kiszállítás" }],
+    } as WebshopOrderDetail;
+    const openDialog = async () => {
+      api.detail.mockResolvedValue(shippingDetail);
+      render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Státusz módosítása" }),
+      );
+      return screen.getByRole("dialog", { name: "Státusz módosítása" });
+    };
+
+    it("the gate's sentence shows the override for a user with the right; the reason is required and goes with the request", async () => {
+      api.changeStatus.mockRejectedValueOnce(new Error(GATE));
+      const dialog = await openDialog();
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Státusz módosítása" }),
+      );
+      expect((await within(dialog).findByRole("alert")).textContent).toContain(
+        "Hiányzik: kiállított számla, feladott csomag",
+      );
+      // the first, plain attempt sent no reason
+      expect(api.changeStatus).toHaveBeenCalledWith(
+        "token",
+        "order_38",
+        "out_for_delivery",
+        true,
+      );
+      const save = within(dialog).getByRole("button", {
+        name: "Mentés felülbírálással",
+      }) as HTMLButtonElement;
+      const reason = within(dialog).getByLabelText(
+        "Indoklás a felülbíráláshoz",
+      );
+      expect(save.disabled).toBe(true);
+      fireEvent.change(reason, { target: { value: "rövid" } });
+      expect(save.disabled).toBe(true);
+      fireEvent.change(reason, {
+        target: { value: "  A csomagot a GLS portálján adtuk fel kézzel  " },
+      });
+      expect(save.disabled).toBe(false);
+      api.changeStatus.mockResolvedValueOnce({
+        order: { ...shippingDetail, nextStatuses: [] },
+        mail: { sent: false, reason: "no_mail_for_status" },
+        shippingGateOverridden: true,
+      });
+      fireEvent.click(save);
+      await waitFor(() => expect(api.changeStatus).toHaveBeenCalledTimes(2));
+      expect(api.changeStatus).toHaveBeenLastCalledWith(
+        "token",
+        "order_38",
+        "out_for_delivery",
+        true,
+        "A csomagot a GLS portálján adtuk fel kézzel",
+      );
+    });
+
+    /*
+      A SZEMÉLYES KISZÁLLÍTÁS (Luca, 2026-11-20): külön választás a Kiszállítás lépésnél, nem rejtett felülbírálás. MI PIROSÍT: ha a választás nem látszik a
+      Kiszállításnál (vagy más lépésnél, vagy bolti átvételnél is látszik); ha a bejelölés nem jut el a kérésig; ha jelölés nélkül is megy; ha jog nélküli
+      kezelőnek is látszik/nem látszik (nem kell hozzá jog); ha a bejelölt választás mellett a felülbírálás indok-mezője is áll; ha a visszalépés nem törli.
+    */
+    it("the Kiszállítás step offers the personal delivery as its own choice, for a user without the override right too", async () => {
+      auth.session = session("SALES");
+      const dialog = await openDialog();
+      const box = within(dialog).getByRole("checkbox", {
+        name: /Személyes kiszállítás: a kolléga viszi ki, csomag nélkül/,
+      }) as HTMLInputElement;
+      expect(box.checked).toBe(false);
+      expect(dialog.textContent).toContain("Számla ilyenkor is kell");
+    });
+
+    it("a ticked personal delivery goes with the request; unticked, the plain four arguments", async () => {
+      api.changeStatus.mockResolvedValue({
+        order: { ...shippingDetail, nextStatuses: [] },
+        mail: { sent: false, reason: "no_mail_for_status" },
+        personalDelivery: true,
+      });
+      const dialog = await openDialog();
+      fireEvent.click(
+        within(dialog).getByRole("checkbox", {
+          name: /Személyes kiszállítás/,
+        }),
+      );
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Státusz módosítása" }),
+      );
+      await waitFor(() => expect(api.changeStatus).toHaveBeenCalledTimes(1));
+      expect(api.changeStatus).toHaveBeenLastCalledWith(
+        "token",
+        "order_38",
+        "out_for_delivery",
+        true,
+        undefined,
+        true,
+      );
+    });
+
+    it("an unticked personal delivery sends the plain request", async () => {
+      api.changeStatus.mockResolvedValue({
+        order: { ...shippingDetail, nextStatuses: [] },
+        mail: { sent: false, reason: "no_mail_for_status" },
+      });
+      const dialog = await openDialog();
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Státusz módosítása" }),
+      );
+      await waitFor(() => expect(api.changeStatus).toHaveBeenCalledTimes(1));
+      expect(api.changeStatus).toHaveBeenLastCalledWith(
+        "token",
+        "order_38",
+        "out_for_delivery",
+        true,
+      );
+    });
+
+    it("the personal choice is not offered for another step or for a store pickup", async () => {
+      api.detail.mockResolvedValue(detail);
+      render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Státusz módosítása" }),
+      );
+      const dialog = screen.getByRole("dialog", { name: "Státusz módosítása" });
+      expect(
+        within(dialog).queryByRole("checkbox", {
+          name: /Személyes kiszállítás/,
+        }),
+      ).toBeNull();
+      cleanup();
+      api.detail.mockResolvedValue({
+        ...shippingDetail,
+        shipping: { ...shippingDetail.shipping, storePickup: true },
+      } as WebshopOrderDetail);
+      render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Státusz módosítása" }),
+      );
+      expect(
+        within(
+          screen.getByRole("dialog", { name: "Státusz módosítása" }),
+        ).queryByRole("checkbox", { name: /Személyes kiszállítás/ }),
+      ).toBeNull();
+    });
+
+    it("with the personal choice ticked the override's reason field is not shown (the choice is the reason)", async () => {
+      api.changeStatus.mockRejectedValueOnce(new Error(GATE));
+      const dialog = await openDialog();
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Státusz módosítása" }),
+      );
+      await within(dialog).findByRole("alert");
+      expect(
+        within(dialog).getByLabelText("Indoklás a felülbíráláshoz"),
+      ).toBeTruthy();
+      fireEvent.click(
+        within(dialog).getByRole("checkbox", { name: /Személyes kiszállítás/ }),
+      );
+      expect(
+        within(dialog).queryByLabelText("Indoklás a felülbíráláshoz"),
+      ).toBeNull();
+    });
+
+    it("a user without the right sees the gate's sentence and no way around it", async () => {
+      auth.session = session("SALES");
+      api.changeStatus.mockRejectedValueOnce(new Error(GATE));
+      const dialog = await openDialog();
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Státusz módosítása" }),
+      );
+      expect((await within(dialog).findByRole("alert")).textContent).toContain(
+        "Hiányzik",
+      );
+      expect(
+        within(dialog).queryByLabelText("Indoklás a felülbíráláshoz"),
+      ).toBeNull();
+      expect(
+        within(dialog).queryByRole("button", {
+          name: "Mentés felülbírálással",
+        }),
+      ).toBeNull();
+    });
+
+    it("another conflict (a stale page) does not offer the override, even with the right", async () => {
+      api.changeStatus.mockRejectedValueOnce(
+        new Error(
+          "A rendelés „Visszaigazolva” állapotból nem léptethető „Kiszállítás” állapotba. Frissítsd az oldalt.",
+        ),
+      );
+      const dialog = await openDialog();
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Státusz módosítása" }),
+      );
+      expect((await within(dialog).findByRole("alert")).textContent).toContain(
+        "Frissítsd az oldalt",
+      );
+      expect(
+        within(dialog).queryByLabelText("Indoklás a felülbíráláshoz"),
+      ).toBeNull();
+    });
   });
 
   /**
@@ -1511,6 +1832,256 @@ describe("WebshopOrderDetailPage", () => {
     },
   });
 
+  // card d31a66a3 (nautilus 63452): the label comes from the payment state and the link, not from the card state alone
+  it.each([
+    ["REFUNDED", null, "Visszatérítve"],
+    ["PARTIALLY_REFUNDED", null, "Részben visszatérítve"],
+    ["CAPTURED", null, "Kártyáról levonva"],
+    [
+      "CAPTURED",
+      {
+        sentAt: "2026-10-05T10:00:00.000Z",
+        expiresAt: "2026-10-08T10:00:00.000Z",
+        remindedAt: null,
+        amount: 9500,
+        url: "https://pay.example/x",
+      },
+      "Linken fizetve",
+    ],
+  ] as const)(
+    "a paid card order (payment %s) reads %j as its card payment",
+    async (paymentState, link, label) => {
+      api.detail.mockResolvedValue({
+        ...card({
+          state: "paid",
+          holdExpiresAt: null,
+          holdWarning: null,
+          paidAt: "2026-11-26T16:33:31.690Z",
+          link,
+          canRelease: false,
+        }),
+        payment: { ...detail.payment!, state: paymentState },
+      });
+      render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+      const field = (await screen.findByText("Kártyás fizetés")).parentElement!;
+      expect(field.textContent).toContain(label);
+      expect(field.textContent).not.toContain(
+        label === "Linken fizetve" ? "Kártyáról" : "Linken fizetve",
+      );
+    },
+  );
+
+  it("a closed-unsuccessfully order with a captured card amount nobody refunded says so, with the amount (card 527ba41e)", async () => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      cardPayment: null,
+      manualRefund: {
+        amount: 40700,
+        creditLines: 1,
+        at: "2026-11-24T20:11:59.000Z",
+      },
+    });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const notice = await screen.findByTestId("manual-refund-notice");
+    expect(notice.getAttribute("role")).toBe("alert");
+    expect(notice.textContent).toMatch(/Kézi visszatérítés kell/);
+    expect(notice.textContent).toMatch(/40\s?700/);
+    expect(notice.textContent).toMatch(/nem térítette vissza/);
+  });
+
+  const OPEN_REFUND = {
+    amount: 40700,
+    creditLines: 1,
+    at: "2026-11-24T20:11:59.000Z",
+    settled: null,
+  };
+
+  it("the Visszatérítve button asks first, sends the optional note, and the notice turns into who and when (card abf3f8f4)", async () => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      cardPayment: null,
+      manualRefund: OPEN_REFUND,
+    });
+    api.settleManualRefund.mockResolvedValue({
+      ...detail,
+      cardPayment: null,
+      manualRefund: {
+        ...OPEN_REFUND,
+        settled: {
+          by: "Kiss Anna",
+          at: "2026-11-25T09:50:00.000Z",
+          note: "Stripe irányítópult, re_123",
+        },
+      },
+    });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    await screen.findByTestId("manual-refund-notice");
+    fireEvent.click(screen.getByRole("button", { name: "Visszatérítve" }));
+    // asked first: nothing is sent yet
+    expect(api.settleManualRefund).not.toHaveBeenCalled();
+    expect(
+      screen.getByText(/Biztosan elvégezted a kártyás visszatérítést/),
+    ).toBeTruthy();
+    fireEvent.change(screen.getByTestId("manual-refund-note"), {
+      target: { value: "Stripe irányítópult, re_123" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Rögzítem" }));
+    const settled = await screen.findByTestId("manual-refund-settled");
+    expect(api.settleManualRefund).toHaveBeenCalledTimes(1);
+    // only the note travels: the WHO is the server's
+    expect(api.settleManualRefund.mock.calls[0]!.slice(2)).toEqual([
+      "Stripe irányítópult, re_123",
+    ]);
+    expect(settled.textContent).toMatch(/Kézi visszatérítés rendezve/);
+    expect(settled.textContent).toMatch(/Kiss Anna/);
+    expect(settled.textContent).toMatch(/Stripe irányítópult, re_123/);
+    expect(settled.textContent).toMatch(/nyoma megmarad/);
+    expect(screen.queryByTestId("manual-refund-notice")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Visszatérítve" })).toBeNull();
+  });
+
+  it("Mégse closes the question and sends nothing", async () => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      cardPayment: null,
+      manualRefund: OPEN_REFUND,
+    });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    await screen.findByTestId("manual-refund-notice");
+    fireEvent.click(screen.getByRole("button", { name: "Visszatérítve" }));
+    fireEvent.click(screen.getByRole("button", { name: "Mégse" }));
+    expect(screen.queryByRole("button", { name: "Rögzítem" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Visszatérítve" })).toBeTruthy();
+    expect(api.settleManualRefund).not.toHaveBeenCalled();
+  });
+
+  it("a refused settlement shows the shop's sentence and the notice stays", async () => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      cardPayment: null,
+      manualRefund: OPEN_REFUND,
+    });
+    api.settleManualRefund.mockRejectedValue(
+      new Error("A webshop szerint a rögzített összeg már vissza van térítve."),
+    );
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    await screen.findByTestId("manual-refund-notice");
+    fireEvent.click(screen.getByRole("button", { name: "Visszatérítve" }));
+    fireEvent.click(screen.getByRole("button", { name: "Rögzítem" }));
+    const failure = await screen.findByTestId("manual-refund-failure");
+    expect(failure.textContent).toMatch(/már vissza van térítve/);
+    expect(screen.getByTestId("manual-refund-notice")).toBeTruthy();
+    expect(screen.queryByTestId("manual-refund-settled")).toBeNull();
+  });
+
+  it("without the right to manage orders the notice shows but there is no button", async () => {
+    auth.session = session("OWNER");
+    auth.session = {
+      ...auth.session,
+      user: { ...auth.session.user, role: "WAREHOUSE" },
+    } as never;
+    api.detail.mockResolvedValue({
+      ...detail,
+      cardPayment: null,
+      manualRefund: OPEN_REFUND,
+    });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    await screen.findByTestId("manual-refund-notice");
+    expect(screen.queryByRole("button", { name: "Visszatérítve" })).toBeNull();
+  });
+
+  it("an already settled order shows who and when, and no button", async () => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      cardPayment: null,
+      manualRefund: {
+        ...OPEN_REFUND,
+        settled: { by: "Első", at: "2026-11-25T09:00:00.000Z", note: null },
+      },
+    });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const settled = await screen.findByTestId("manual-refund-settled");
+    expect(settled.textContent).toMatch(/Első/);
+    expect(settled.textContent).not.toMatch(/\(\)/);
+    expect(screen.queryByRole("button", { name: "Visszatérítve" })).toBeNull();
+    expect(screen.queryByTestId("manual-refund-notice")).toBeNull();
+  });
+
+  it("an order with nothing to refund by hand shows no such notice", async () => {
+    api.detail.mockResolvedValue({ ...detail, manualRefund: null });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    await screen.findByRole("region", { name: "Fizetés" });
+    expect(screen.queryByTestId("manual-refund-notice")).toBeNull();
+  });
+
+  /*
+    ÁTÁLLÍTÁS ELŐRE UTALÁSRA (kártya d31a66a3). MI PIROSÍT: a gomb a megerősítés nélkül ír; a megerősítés nem mondja meg, mi lesz
+    a mostani fizetéssel (utánvétnél a díj); a válasz után nem a friss adatlap és nem a díjbekérő lépés látszik; ha most nem
+    állítható át, nem derül ki, miért.
+  */
+  it("Átállítás előre utalásra asks first, says what happens to cash on delivery, switches, and the proforma follows", async () => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      payment: { ...detail.payment!, method: "Utánvét" },
+      transferSwitch: { allowed: true, reason: null },
+    });
+    api.switchToTransfer.mockResolvedValue({
+      order: {
+        ...detail,
+        bankTransfer: true,
+        transferSwitch: {
+          allowed: false,
+          reason: "A rendelés már előre utalásos.",
+        },
+      },
+      switched: true,
+      from: "COD",
+      removedCodFee: true,
+    });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const pay = await screen.findByRole("region", { name: "Fizetés" });
+    fireEvent.click(
+      within(pay).getByRole("button", { name: "Átállítás előre utalásra" }),
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Átállítás előre utalásra",
+    });
+    expect(
+      within(dialog).getByText(/utánvét kezelési díja lekerül/),
+    ).toBeTruthy();
+    expect(api.switchToTransfer).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Átállítás" }));
+    await waitFor(() =>
+      expect(api.switchToTransfer).toHaveBeenCalledWith("token", "order_38"),
+    );
+    expect(
+      (
+        await screen.findAllByText(
+          /Átállítva előre utalásra, az utánvét-díj lekerült/,
+        )
+      ).length,
+    ).toBeGreaterThan(0);
+    expect(within(pay).queryByTestId("transfer-switch")).toBeNull();
+  });
+
+  it("when the switch is not possible, the reason stands in place of the button", async () => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      transferSwitch: {
+        allowed: false,
+        reason: "A rendelésen már van számla.",
+      },
+    });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const pay = await screen.findByRole("region", { name: "Fizetés" });
+    expect(
+      within(pay).getByTestId("transfer-switch-reason").textContent,
+    ).toMatch(/már van számla/);
+    expect(
+      within(pay).queryByRole("button", { name: "Átállítás előre utalásra" }),
+    ).toBeNull();
+  });
+
   it("warns from the 5th day, and Csúszik a szállítás asks first, then releases with the notify choice", async () => {
     api.detail.mockResolvedValue(card({}));
     api.releaseHold.mockResolvedValue({
@@ -2268,10 +2839,12 @@ describe("the proforma on the Fizetés card", () => {
       within(confirm).getByRole("button", { name: "Díjbekérő kiküldése" }),
     );
     expect(await within(payment).findByText("TESZT-D-1")).toBeTruthy();
+    // the amount the window showed goes back with the send, and the issue checks it (barracuda on #2837)
     expect(api.sendProforma).toHaveBeenCalledWith(
       "token",
       "order_38",
       PROFORMA_CONFIRMED,
+      { grossAmount: PROFORMA_SUMMARY.grossAmount },
     );
     expect(within(payment).getByText("2026-10-14")).toBeTruthy();
     expect(within(payment).getByText("Kiküldve")).toBeTruthy();
@@ -2280,6 +2853,65 @@ describe("the proforma on the Fizetés card", () => {
         .getByRole("link", { name: "Megnyitás a Számlázásban" })
         .getAttribute("href"),
     ).toBe("/penzugy/szamlazas/doc_p1");
+  });
+
+  /*
+    THE ADVANCE PROFORMA (card d31a66a3, 2a). WHAT TURNS IT RED: the window is opened for the whole order although an advance was
+    typed; the send does not carry the advance and the amount the window showed; the window or the issued proforma does not say
+    it asks for an advance.
+  */
+  it("an advance: the typed forints go to the window, the window says the amount, and the send carries both back", async () => {
+    api.detail.mockResolvedValue(transfer);
+    api.proformaSummary.mockResolvedValue({
+      ...PROFORMA_SUMMARY,
+      grossAmount: "10000.0000",
+      advance: true,
+    });
+    api.sendProforma.mockResolvedValue(issued({ grossAmount: "10000.0000" }));
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const payment = await card();
+    fireEvent.change(within(payment).getByLabelText("A díjbekérő összege"), {
+      target: { value: "AMOUNT" },
+    });
+    fireEvent.change(within(payment).getByTestId("proforma-advance-value"), {
+      target: { value: "10000" },
+    });
+    fireEvent.click(
+      within(payment).getByRole("button", { name: "Díjbekérő kiküldése" }),
+    );
+    const confirm = await screen.findByRole("dialog", {
+      name: "Díjbekérő kiküldése",
+    });
+    await within(confirm).findByText(PROFORMA_SUMMARY.buyerName);
+    expect(api.proformaSummary).toHaveBeenCalledWith("token", "order_38", {
+      amount: "10000",
+    });
+    expect(confirm.textContent).toMatch(/Összege: 10\s000\sFt \(előleg\)/);
+    fireEvent.click(
+      within(confirm).getByRole("button", { name: "Díjbekérő kiküldése" }),
+    );
+    expect(await within(payment).findByText("TESZT-D-1")).toBeTruthy();
+    expect(api.sendProforma).toHaveBeenCalledWith(
+      "token",
+      "order_38",
+      PROFORMA_CONFIRMED,
+      { advance: { amount: "10000" }, grossAmount: "10000.0000" },
+    );
+    expect(within(payment).getByTestId("proforma-amount").textContent).toMatch(
+      /\(előleg\)$/,
+    );
+  });
+
+  it("the whole order's proforma is no advance, and the choice is gone once it is issued", async () => {
+    api.detail.mockResolvedValue({
+      ...issued({ grossAmount: String(detail.totals.total) }),
+    });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const payment = await card();
+    expect(
+      within(payment).getByTestId("proforma-amount").textContent,
+    ).not.toContain("előleg");
+    expect(within(payment).queryByLabelText("A díjbekérő összege")).toBeNull();
   });
 
   it("once sent, the button resends the same one; an expired one is marked and can be resent", async () => {
@@ -2356,6 +2988,7 @@ describe("the proforma on the Fizetés card", () => {
       amount: "20840.0000",
       currency: "HUF",
       recordedBy: "Teszt Elek",
+      advance: false,
       ...over,
     },
   });
@@ -2373,6 +3006,108 @@ describe("the proforma on the Fizetés card", () => {
     expect(
       within(payment).queryByRole("button", { name: /Díjbekérő|Utalás/ }),
     ).toBeNull();
+  });
+
+  // an advance arrived, the balance not yet (card d31a66a3, 2b): the order is not "Kifizetve"
+  it("an advance received says Előleg beérkezett, not Kifizetve", async () => {
+    const advance = paid({ amount: "8000.0000" });
+    api.detail.mockResolvedValue({
+      ...advance,
+      payment: { ...advance.payment!, state: "PARTIALLY_CAPTURED" },
+    });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const payment = await card();
+    expect(within(payment).getByText("Előleg beérkezett")).toBeTruthy();
+    expect(within(payment).queryByText("Kifizetve")).toBeNull();
+  });
+
+  /*
+    AZ ELŐLEG UTÁNI HÁTRALÉK (kártya d31a66a3, S3). MI PIROSÍT: előleg után nem látszik a várt hátralék vagy a gomb; a gomb a beérkezés
+    után is áll; az ablak nem a hátralék összegét mondja, vagy az előleg napja előtti napot is menti; a mentés nem a hátralék
+    végpontjára megy; a rögzített hátralék adatai nem látszanak.
+  */
+  const advanceIn = (): WebshopOrderDetail => {
+    const order = paid({
+      amount: "8000.0000",
+      advance: true,
+      receivedOn: "2026-10-06",
+    });
+    return {
+      ...order,
+      payment: { ...order.payment!, state: "PARTIALLY_CAPTURED" },
+      balanceDue: "12840.0000",
+    };
+  };
+
+  it("after an advance: the expected balance, and Hátralék beérkezett records it at the balance endpoint", async () => {
+    api.detail.mockResolvedValue(advanceIn());
+    api.recordBalanceReceived.mockResolvedValue({
+      ...advanceIn(),
+      balanceDue: null,
+      balanceReceipt: {
+        source: "MANUAL",
+        receivedOn: "2026-10-09",
+        reference: "OTP hátralék 21",
+        amount: "12840.0000",
+        currency: "HUF",
+        recordedBy: "Teszt Elek",
+      },
+    });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const payment = await card();
+    expect(within(payment).getByTestId("balance-due").textContent).toMatch(
+      /12\s?840/,
+    );
+    fireEvent.click(
+      within(payment).getByRole("button", { name: "Hátralék beérkezett" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Hátralék beérkezett" });
+    expect(dialog.textContent).toMatch(/12\s?840.*hátralékkal/);
+    fireEvent.change(within(dialog).getByLabelText("Banki hivatkozás"), {
+      target: { value: " OTP hátralék 21 " },
+    });
+    const save = within(dialog).getByRole("button", { name: "Mentés" });
+    expect((save as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(save);
+    expect(await within(payment).findByText("OTP hátralék 21")).toBeTruthy();
+    expect(api.recordBalanceReceived).toHaveBeenCalledWith(
+      "token",
+      "order_38",
+      expect.objectContaining({ reference: "OTP hátralék 21" }),
+    );
+    expect(api.recordTransferReceived).not.toHaveBeenCalled();
+    expect(
+      within(payment).queryByRole("button", { name: "Hátralék beérkezett" }),
+    ).toBeNull();
+  });
+
+  it("no balance button before an advance, after a whole-order transfer, or once the balance is in", async () => {
+    for (const order of [
+      issued(),
+      paid(),
+      {
+        ...advanceIn(),
+        balanceDue: null,
+        balanceReceipt: {
+          source: "BANK_PAIRING" as const,
+          receivedOn: "2026-10-09",
+          reference: "x",
+          amount: "12840.0000",
+          currency: "HUF",
+          recordedBy: null,
+        },
+      },
+    ]) {
+      api.detail.mockResolvedValue(order);
+      const view = render(
+        createElement(WebshopOrderDetailPage, { id: "order_38" }),
+      );
+      const payment = await card();
+      expect(
+        within(payment).queryByRole("button", { name: "Hátralék beérkezett" }),
+      ).toBeNull();
+      view.unmount();
+    }
   });
 
   it("a bank pairing is named as such", async () => {
@@ -2519,12 +3254,168 @@ describe("the proforma on the Fizetés card", () => {
     },
   });
 
-  it("before the Számlázz.hu invoice the Számla card offers no OS invoice", async () => {
+  /*
+    AZ OS ÁLLÍTJA KI, A BEÉRKEZÉS UTÁN (d31a66a3, S1; az Autokassza ki van kapcsolva). MI PIROSÍT: beérkezés nélkül vagy előleg-
+    beérkezésre kiállítás-gombot ad, vagy nem mondja meg, mire vár; a beérkezett teljes utalás után nincs gomb.
+  */
+  it("before the transfer is in, the Számla card offers no invoice and says what it waits for", async () => {
     api.detail.mockResolvedValue(issued());
     render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
     const invoiceCard = await screen.findByRole("region", { name: "Számla" });
-    expect(invoiceCard.textContent).toContain("a Számlázz.hu állítja ki");
+    expect(invoiceCard.textContent).toContain(
+      "az utalás beérkezése után állítható ki",
+    );
     expect(within(invoiceCard).queryByRole("button")).toBeNull();
+  });
+
+  it("an advance transfer gets no whole-order invoice button", async () => {
+    api.detail.mockResolvedValue(paid({ advance: true }));
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const invoiceCard = await screen.findByRole("region", { name: "Számla" });
+    expect(invoiceCard.textContent).toContain("Előleg érkezett");
+    expect(
+      within(invoiceCard).queryByRole("button", { name: "Számla kiállítása" }),
+    ).toBeNull();
+  });
+
+  /*
+    AZ ELŐLEGSZÁMLA (d31a66a3, S2). MI PIROSÍT: az előleg-beérkezés után nincs Előlegszámla gomb; a gomb ablak nélkül állít ki, vagy
+    a számla útját hívja; a kiállított előlegszámla száma nem látszik; teljes utalásnál is megjelenik.
+  */
+  it("an advance transfer offers the advance invoice through the window, and shows it issued", async () => {
+    const before = paid({ advance: true });
+    api.detail.mockResolvedValue(before);
+    api.issueAdvanceInvoice.mockResolvedValue({
+      order: {
+        ...before,
+        advanceInvoice: {
+          id: "advance-proforma_38",
+          status: "ISSUED",
+          number: "E-ACR-2026-80",
+        },
+      },
+      mail: null,
+    });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const card = await screen.findByRole("region", { name: "Számla" });
+    fireEvent.click(
+      within(card).getByRole("button", { name: "Előlegszámla kiállítása" }),
+    );
+    const confirm = await screen.findByRole("dialog", {
+      name: "Biztos, hogy kiállítod az előlegszámlát?",
+    });
+    expect(confirm.textContent).toContain("valódi előlegszámla készül");
+    // the window shows the advance's own summary before it can be confirmed
+    await vi.waitFor(() =>
+      expect(confirm.textContent).toContain(INVOICE_SUMMARY.buyerAddress),
+    );
+    expect(api.advanceInvoiceSummary).toHaveBeenCalledWith("token", "order_38");
+    expect(api.issueAdvanceInvoice).not.toHaveBeenCalled();
+    fireEvent.click(within(confirm).getByRole("button", { name: "Kiállítom" }));
+    expect(await within(card).findByText("E-ACR-2026-80")).toBeTruthy();
+    expect(api.issueAdvanceInvoice).toHaveBeenCalledWith("token", "order_38", {
+      ...CONFIRMED,
+      send: false,
+    });
+    expect(api.issueInvoice).not.toHaveBeenCalled();
+    expect(api.invoiceSummary).not.toHaveBeenCalled();
+  });
+
+  /*
+    A VÉGSZÁMLA A HÁTRALÉKRA (d31a66a3, S4). MI PIROSÍT: a kiállított előlegszámla és a beérkezett hátralék után nincs Végszámla gomb;
+    hátralék vagy kiállított előlegszámla nélkül is van; a gomb ablak nélkül állít ki, vagy a számla vagy az előlegszámla útját hívja.
+  */
+  const withBalance = (): WebshopOrderDetail => ({
+    ...paid({ advance: true, amount: "8000.0000" }),
+    advanceInvoice: {
+      id: "advance-proforma_38",
+      status: "ISSUED",
+      number: "E-ACR-2026-80",
+    },
+    balanceReceipt: {
+      source: "MANUAL",
+      receivedOn: "2026-10-09",
+      reference: "OTP hátralék 21",
+      amount: "12840.0000",
+      currency: "HUF",
+      recordedBy: "Teszt Elek",
+    },
+  });
+
+  it("the balance in and the advance invoice issued: the final invoice through its own window", async () => {
+    api.detail.mockResolvedValue(withBalance());
+    api.issueFinalInvoice.mockResolvedValue({
+      order: {
+        ...withBalance(),
+        finalInvoice: { id: "final-1", status: "ISSUED", number: "V-1" },
+        invoice: { id: "final-1", status: "ISSUED", number: "V-1" },
+      },
+      mail: null,
+    });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const card = await screen.findByRole("region", { name: "Számla" });
+    fireEvent.click(
+      within(card).getByRole("button", { name: "Végszámla kiállítása" }),
+    );
+    const confirm = await screen.findByRole("dialog", {
+      name: "Biztos, hogy kiállítod a végszámlát?",
+    });
+    expect(confirm.textContent).toContain("az előlegszámlát levonva");
+    await vi.waitFor(() =>
+      expect(confirm.textContent).toContain(INVOICE_SUMMARY.buyerAddress),
+    );
+    expect(api.finalInvoiceSummary).toHaveBeenCalledWith("token", "order_38");
+    fireEvent.click(within(confirm).getByRole("button", { name: "Kiállítom" }));
+    expect(await within(card).findByText("V-1")).toBeTruthy();
+    expect(api.issueFinalInvoice).toHaveBeenCalledWith("token", "order_38", {
+      ...CONFIRMED,
+      send: false,
+    });
+    expect(api.issueAdvanceInvoice).not.toHaveBeenCalled();
+    expect(api.issueInvoice).not.toHaveBeenCalled();
+  });
+
+  it("no final invoice button before the balance or before the advance invoice is issued", async () => {
+    for (const order of [
+      { ...withBalance(), balanceReceipt: null },
+      {
+        ...withBalance(),
+        advanceInvoice: {
+          id: "advance-proforma_38",
+          status: "DRAFT" as const,
+          number: null,
+        },
+      },
+    ]) {
+      api.detail.mockResolvedValue(order);
+      const view = render(
+        createElement(WebshopOrderDetailPage, { id: "order_38" }),
+      );
+      const card = await screen.findByRole("region", { name: "Számla" });
+      expect(
+        within(card).queryByRole("button", { name: "Végszámla kiállítása" }),
+      ).toBeNull();
+      view.unmount();
+    }
+  });
+
+  it("a whole transfer has no advance invoice button", async () => {
+    api.detail.mockResolvedValue(paid());
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const card = await screen.findByRole("region", { name: "Számla" });
+    expect(
+      within(card).queryByRole("button", { name: "Előlegszámla kiállítása" }),
+    ).toBeNull();
+  });
+
+  it("the whole transfer in, the Számla card offers the invoice", async () => {
+    api.detail.mockResolvedValue(paid());
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const invoiceCard = await screen.findByRole("region", { name: "Számla" });
+    expect(
+      within(invoiceCard).getByRole("button", { name: "Számla kiállítása" }),
+    ).toBeTruthy();
+    expect(invoiceCard.textContent).not.toContain("beérkezése után");
   });
 
   it("the Számlázz.hu invoice shows with its link, and paid by it says Kifizetve", async () => {

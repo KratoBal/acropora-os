@@ -15,7 +15,6 @@ import {
   type AssetDetail,
   type AssetDocumentType,
   type AssetQrCode,
-  type AssetStatus,
   ASSET_CURRENT_DRAW_UNIT,
   ASSET_POWER_CONSUMPTION_UNIT,
   assetPhaseConnectionLabel,
@@ -32,6 +31,11 @@ import { ServiceOfflineNotice } from "@/components/service/service-offline-notic
 import { assetsApi } from "@/lib/api/assets";
 import { PilotAssetStepper, useAssetNeighbors } from "./pilot-asset-stepper";
 import {
+  maintenanceCadenceRows,
+  mostUrgentMaintenanceKind,
+} from "../asset-maintenance-form";
+import { startMaintenanceHref } from "../maintenance-due-url";
+import {
   assetEventLabel,
   assetStatusLabel,
   assetStatusPilotVariant,
@@ -42,7 +46,6 @@ import {
   PilotCard,
   PilotCardHeader,
   PilotFormField,
-  PilotInput,
   PilotSelect,
   PilotThemeRoot,
 } from "@/components/pilot/pilot-ui";
@@ -79,12 +82,16 @@ import {
  * tulajdonos lehet vevő vagy szállító partner, de nincs KÉT külön mező.
  * Ez a kártya ezért csak EGYSZER mutatja, "Tulajdonos" néven.
  *
- * === "KÖVETKEZŐ KARBANTARTÁS": SZERKESZTHETŐ, NEM CSAK OLVASHATÓ ===
+ * === EGY MENTÉS: AZ ÁLLAPOT IS AZ ADATLAP RÉSZE (Picasso 3.20-a) ===
  *
- * A Figma a "Karbantartás" kártyában olvasható mezőként kéri. A valóságban
- * ez a "Helyszíni állapot" kártya SZERKESZTHETŐ mezője (a mai adatlapon
- * is ott van, nem a műszaki rácsban) -- ott is marad, hogy a szerkesztés
- * ne szakadjon két helyre.
+ * Eddig két mentés volt: az "Eszköz módosítása" szerkesztője, és az oldalsáv
+ * "Helyszíni állapot" kártyája a saját "Állapot mentése" gombjával, ugyanarra
+ * a három mezőre (státusz, következő karbantartás, belső megjegyzés), amit a
+ * szerkesztő is ír. Most ezek CSAK a szerkesztőben módosíthatók, egy mentéssel;
+ * az adatlap olvasva mutatja őket: a státuszt a fejléc jelvénye, a következő
+ * karbantartást a "Karbantartás" kártya, a belső megjegyzést az oldalsáv.
+ * A státusz-váltás eseménye (STATUS_CHANGED) a szerver frissítésében
+ * keletkezik, akármelyik lap hívja, tehát a szerkesztő mentésével is megmarad.
  *
  * === TÖBBSZINTŰ HIERARCHIA, NEM CSAK EGY SZÜLŐ ===
  *
@@ -93,15 +100,13 @@ import {
  * képesség megmarad, nem szűkül egyetlen szülőre.
  */
 
-const inputDate = (value?: string) => (value ? value.slice(0, 10) : "");
-const isoDate = (value: string) => (value ? `${value}T00:00:00.000Z` : null);
-
 const documentTypeLabel: Record<AssetDocumentType, string> = {
   INVOICE: "Számla",
   WARRANTY: "Garanciajegy",
   MANUAL: "Használati utasítás",
   OTHER: "Egyéb",
   PHOTO: "Fénykép",
+  SERVICE_WORKSHEET: "Szerviz munkalap",
 };
 
 type PendingConfirm =
@@ -172,9 +177,6 @@ export function PilotAssetDetailPage({ assetId }: { assetId: string }) {
 
   const [asset, setAsset] = useState<AssetDetail | null>(null);
   const [qr, setQr] = useState<AssetQrCode | null>(null);
-  const [status, setStatus] = useState<AssetStatus>("ACTIVE");
-  const [nextServiceAt, setNextServiceAt] = useState("");
-  const [notes, setNotes] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<PendingConfirm | null>(null);
@@ -205,9 +207,6 @@ export function PilotAssetDetailPage({ assetId }: { assetId: string }) {
         ]);
         setAsset(detail);
         setQr(code);
-        setStatus(detail.status);
-        setNextServiceAt(inputDate(detail.nextServiceAt));
-        setNotes(detail.notes ?? "");
       } catch (cause) {
         if (!(cause instanceof DOMException && cause.name === "AbortError"))
           setError(
@@ -228,29 +227,6 @@ export function PilotAssetDetailPage({ assetId }: { assetId: string }) {
     return () => controller.abort();
   }, [load]);
 
-  const save = async () => {
-    if (!asset || busy) return;
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const updated = await assetsApi.update(token, asset.id, {
-        status,
-        nextServiceAt: isoDate(nextServiceAt),
-        notes: notes.trim() || null,
-        expectedUpdatedAt: asset.updatedAt,
-      });
-      setAsset(updated);
-      setNotice("Az eszköz állapota és karbantartási adatai elmentve.");
-    } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "A módosítás nem menthető.",
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const retire = async () => {
     if (!asset || busy) return;
     setPending(null);
@@ -263,9 +239,8 @@ export function PilotAssetDetailPage({ assetId }: { assetId: string }) {
         expectedUpdatedAt: asset.updatedAt,
       });
       setAsset(updated);
-      setStatus("RETIRED");
       setNotice(
-        "Az eszköz kivezetve. Az aktív listákban nem jelenik meg, de megmaradt, és bármikor visszaállítható itt, az állapot mezőben.",
+        "Az eszköz kivezetve. Az aktív listákban nem jelenik meg, de megmaradt, és bármikor visszaállítható az Eszköz módosítása lapon, a Státusz mezőben.",
       );
     } catch (cause) {
       setError(
@@ -478,6 +453,20 @@ export function PilotAssetDetailPage({ assetId }: { assetId: string }) {
                       elsodleges gombjaval), ugyanaz a jogosultsagi felteteles
                       ag, mint a listaoldalon.
                     */}
+                    {/* A KARBANTARTÁS INDÍTÁSA AZ ESZKÖZ LAPJÁRÓL (kártya c8f4ec0c, Balázs 2026-11-30 21:13 UTC): az előtöltött új karbantartási lap, a legsürgősebb bekapcsolt fajtával */}
+                    <Link
+                      href={startMaintenanceHref(
+                        asset.id,
+                        mostUrgentMaintenanceKind(
+                          maintenanceCadenceRows(asset, new Date()),
+                        ),
+                      )}
+                    >
+                      <PilotButton variant="secondary">
+                        <Icon name="plus" size={12} />
+                        Karbantartás indítása
+                      </PilotButton>
+                    </Link>
                     <Link href="/szerviz/eszkozok/uj">
                       <PilotButton variant="secondary">
                         <Icon name="plus" size={12} />
@@ -505,6 +494,21 @@ export function PilotAssetDetailPage({ assetId }: { assetId: string }) {
               />
             </div>
           ) : null}
+          {asset.atService ? (
+            <div className={`${PAGE_GUTTER_X} pt-4`}>
+              <Alert
+                variant="info"
+                title="Szervizben"
+                description={`Az eszközt az általános karbantartás miatt kiszerelték és szervizbe vitték (${new Intl.DateTimeFormat("hu-HU", { dateStyle: "medium" }).format(new Date(asset.atService.since))}), visszaszerelve még nincs. Karbantartási lap: ${asset.atService.jobNumber}.`}
+              />
+              <Link
+                href={`/szerviz/karbantartas/${asset.atService.serviceJobId}`}
+                className="mt-1 inline-block text-sm text-pilot-blue-700 hover:underline"
+              >
+                Ugrás a karbantartási lapra
+              </Link>
+            </div>
+          ) : null}
           {notice ? (
             <div className={`${PAGE_GUTTER_X} pt-4`}>
               <Alert variant="info" title="Mentve" description={notice} />
@@ -512,9 +516,9 @@ export function PilotAssetDetailPage({ assetId }: { assetId: string }) {
           ) : null}
 
           <div
-            className={`grid grid-cols-1 items-start gap-6 ${PAGE_GUTTER_X} py-6 lg:grid-cols-[minmax(0,1fr)_320px]`}
+            className={`grid grid-cols-1 items-start gap-6 ${PAGE_GUTTER_X} py-6 lg:grid-cols-[minmax(0,1fr)_320px] lg:grid-rows-[auto_1fr]`}
           >
-            <div className="flex flex-col gap-5">
+            <div className="flex flex-col gap-5 lg:col-start-1 lg:row-start-1">
               <PilotCard>
                 <PilotCardHeader title="Azonosítás" />
                 <div className="grid grid-cols-2 gap-x-8 gap-y-4 p-5">
@@ -601,7 +605,7 @@ export function PilotAssetDetailPage({ assetId }: { assetId: string }) {
                   <Field label="Akvárium" value={asset.aquarium?.name} />
                   {asset.owner.type === "SUPPLIER" ? (
                     <Field
-                      label="Alegység"
+                      label="Helyszín"
                       value={
                         asset.unit
                           ? `${asset.unit.path.join(" / ")} (${asset.unit.code})`
@@ -618,7 +622,19 @@ export function PilotAssetDetailPage({ assetId }: { assetId: string }) {
 
               <PilotCard>
                 <PilotCardHeader title="Karbantartás" />
-                <div className="grid grid-cols-2 gap-x-8 gap-y-4 p-5">
+                {/* ÜRES KÁRTYATÖRZS HELYETT EGY MONDAT (Picasso 3.20): ha egy mező sincs kitöltve, a kártya felirat nélküli üres doboz volt */}
+                {!asset.installedAt &&
+                !asset.warrantyExpiresAt &&
+                !asset.serviceIntervalDays &&
+                !asset.preventiveIntervalMonths &&
+                !asset.generalIntervalMonths &&
+                !asset.nextServiceAt ? (
+                  <p className="p-5 text-sm text-pilot-grey-500">
+                    Még nincs karbantartási adat: telepítés, garancia és
+                    intervallum a szerkesztésben adható meg.
+                  </p>
+                ) : null}
+                <div className="grid grid-cols-2 gap-x-8 gap-y-4 p-5 empty:hidden">
                   <Field
                     label="Telepítés"
                     value={formatDate(asset.installedAt)}
@@ -636,15 +652,26 @@ export function PilotAssetDetailPage({ assetId }: { assetId: string }) {
                     }
                   />
                   {/*
-                    A "KÖVETKEZŐ KARBANTARTÁS" NEM ITT SZERKESZTHETŐ -- lásd a
-                    fájl fejlécét: a jobb oldali "Helyszíni állapot" kártya
-                    mezője, hogy a szerkesztés ne szakadjon két helyre. Itt
-                    csak OLVASHATÓ formában jelenik meg, ha van érték.
+                    A "KÖVETKEZŐ KARBANTARTÁS" ITT CSAK OLVASHATÓ -- lásd a
+                    fájl fejlécét: az "Eszköz módosítása" szerkesztőjében
+                    módosítható, a többi adattal egy mentéssel.
                   */}
                   <Field
                     label="Következő karbantartás"
                     value={formatDate(asset.nextServiceAt)}
                   />
+                  {/* A KARBANTARTÁS FAJTÁI (kártya c8f4ec0c): a bekapcsolt fajta gyakorisága, utolsó elvégzése és esedékessége */}
+                  {maintenanceCadenceRows(asset, new Date()).map((row) => (
+                    <Field
+                      key={row.kind}
+                      label={row.label}
+                      value={
+                        row.lastDoneAt
+                          ? `${row.frequencyText}. Utolsó: ${formatDate(row.lastDoneAt)}. Esedékes: ${formatDate(row.dueAt)}${row.due ? " (esedékes)" : ""}.`
+                          : `${row.frequencyText}. Még nem volt elvégezve, azonnal esedékes.`
+                      }
+                    />
+                  ))}
                 </div>
               </PilotCard>
 
@@ -772,51 +799,9 @@ export function PilotAssetDetailPage({ assetId }: { assetId: string }) {
                   ))}
                 </div>
               </PilotCard>
-
-              {/*
-                A KIVEZETÉS/TÖRLÉS A RÉGI GOMB- ÉS MEGERŐSÍTŐ-LOGIKÁVAL MARAD
-                ("varrat") -- lásd a mai adatlap fejlécét: a törlés
-                szándékosan NEM egyenrangú a kivezetéssel, egy lépéssel
-                bentebb áll.
-              */}
-              {canManage ? (
-                <PilotCard>
-                  <div className="border-b border-pilot-grey-100 px-5 py-4">
-                    <h3 className="text-sm font-semibold text-red-700">
-                      Eszköz kivezetése
-                    </h3>
-                  </div>
-                  <div className="p-5">
-                    <p className="mb-3 text-xs text-pilot-grey-500">
-                      A kivezetett eszköz megmarad a nyilvántartásban a teljes
-                      történetével együtt, csak az aktív listákból kerül ki.
-                    </p>
-                    <PilotButton
-                      variant="secondary"
-                      disabled={busy || asset.status === "RETIRED"}
-                      onClick={() => setPending({ kind: "retire" })}
-                    >
-                      {asset.status === "RETIRED"
-                        ? "Már kivezetett"
-                        : "Eszköz kivezetése"}
-                    </PilotButton>
-                    {asset.status === "RETIRED" && canDelete ? (
-                      <p className="mt-3 text-sm">
-                        <button
-                          type="button"
-                          className="cursor-pointer text-pilot-grey-500 underline"
-                          onClick={() => setPending({ kind: "delete-asset" })}
-                        >
-                          Végleges törlés
-                        </button>
-                      </p>
-                    ) : null}
-                  </div>
-                </PilotCard>
-              ) : null}
             </div>
 
-            <div className="flex flex-col gap-5">
+            <div className="flex flex-col gap-5 lg:col-start-2 lg:row-span-2 lg:row-start-1">
               <PilotCard>
                 <PilotCardHeader title="QR-azonosító" />
                 <div className="flex flex-col items-center gap-3 p-5">
@@ -849,49 +834,20 @@ export function PilotAssetDetailPage({ assetId }: { assetId: string }) {
                 </div>
               </PilotCard>
 
+              {/* the internal note, read here and edited with the rest of the asset (Picasso 3.20-a); only for who edits, as before */}
               {canManage ? (
                 <PilotCard>
-                  <PilotCardHeader title="Helyszíni állapot" />
-                  <div className="flex flex-col gap-4 p-5">
-                    <PilotFormField label="Eszköz státusza">
-                      <PilotSelect
-                        value={status}
-                        onChange={(value) => setStatus(value as AssetStatus)}
-                      >
-                        {Object.entries(assetStatusLabel).map(
-                          ([value, label]) => (
-                            <option key={value} value={value}>
-                              {label}
-                            </option>
-                          ),
-                        )}
-                      </PilotSelect>
-                    </PilotFormField>
-                    <PilotFormField label="Következő karbantartás">
-                      <PilotInput
-                        type="date"
-                        value={nextServiceAt}
-                        onChange={setNextServiceAt}
-                      />
-                    </PilotFormField>
-                    <PilotFormField label="Belső megjegyzés (csak nekünk látható)">
-                      <textarea
-                        rows={3}
-                        aria-label="Belső megjegyzés"
-                        value={notes}
-                        onChange={(event) => setNotes(event.target.value)}
-                        placeholder="Megjegyzés…"
-                        className="w-full resize-none rounded-md px-3 py-2 text-sm text-pilot-grey-800 ring-1 ring-pilot-grey-200 placeholder:text-pilot-grey-300 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
-                      />
-                    </PilotFormField>
-                    <PilotButton
-                      variant="primary"
-                      disabled={busy}
-                      onClick={() => void save()}
-                    >
-                      {busy ? "Mentés…" : "Állapot mentése"}
-                    </PilotButton>
-                  </div>
+                  <PilotCardHeader title="Belső megjegyzés" />
+                  <p
+                    className={`whitespace-pre-line p-5 text-sm ${
+                      asset.notes
+                        ? "text-pilot-grey-800"
+                        : "text-pilot-grey-500"
+                    }`}
+                  >
+                    {asset.notes ||
+                      "Nincs belső megjegyzés; az Eszköz módosítása lapon adható meg."}
+                  </p>
                 </PilotCard>
               ) : null}
 
@@ -941,6 +897,56 @@ export function PilotAssetDetailPage({ assetId }: { assetId: string }) {
                           ))}
                         </div>
                       </div>
+                    ) : null}
+                  </div>
+                </PilotCard>
+              ) : null}
+            </div>
+
+            {/*
+              A VESZÉLYES SZAKASZ A LEGUTOLSÓ (acrobot 63509, murena képe 390 px-en): telefonon a két oszlop egymás alá kerül, és a
+              kivezetés eddig a bal oszlop alján, a QR-kártya és a Belső megjegyzés ELŐTT állt. Most külön rácselem a végén: telefonon az
+              utolsó, széles képernyőn a második sorban a bal oszlop alatt (a jobb oszlop két sort fog át, az első sor a bal oszlop
+              magassága), tehát ott a helye nem változik.
+            */}
+            <div className="flex flex-col gap-5 empty:hidden lg:col-start-1 lg:row-start-2">
+              {/*
+                  A KIVEZETÉS/TÖRLÉS A RÉGI GOMB- ÉS MEGERŐSÍTŐ-LOGIKÁVAL MARAD
+                  ("varrat") -- lásd a mai adatlap fejlécét: a törlés
+                  szándékosan NEM egyenrangú a kivezetéssel, egy lépéssel
+                  bentebb áll.
+                */}
+              {canManage ? (
+                <PilotCard>
+                  <div className="border-b border-pilot-grey-100 px-5 py-4">
+                    <h3 className="text-sm font-semibold text-red-700">
+                      Eszköz kivezetése
+                    </h3>
+                  </div>
+                  <div className="p-5">
+                    <p className="mb-3 text-xs text-pilot-grey-500">
+                      A kivezetett eszköz megmarad a nyilvántartásban a teljes
+                      történetével együtt, csak az aktív listákból kerül ki.
+                    </p>
+                    <PilotButton
+                      variant="secondary"
+                      disabled={busy || asset.status === "RETIRED"}
+                      onClick={() => setPending({ kind: "retire" })}
+                    >
+                      {asset.status === "RETIRED"
+                        ? "Már kivezetett"
+                        : "Eszköz kivezetése"}
+                    </PilotButton>
+                    {asset.status === "RETIRED" && canDelete ? (
+                      <p className="mt-3 text-sm">
+                        <button
+                          type="button"
+                          className="cursor-pointer text-pilot-grey-500 underline"
+                          onClick={() => setPending({ kind: "delete-asset" })}
+                        >
+                          Végleges törlés
+                        </button>
+                      </p>
                     ) : null}
                   </div>
                 </PilotCard>

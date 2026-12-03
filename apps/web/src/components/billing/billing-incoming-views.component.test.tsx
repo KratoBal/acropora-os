@@ -376,6 +376,61 @@ describe("the incoming list", () => {
     );
   });
 
+  /* A bejövő lista rendezése (Balázs kérése, kártya 2f6369a4): az oszlop nevére kattintva, szerveroldalon, az URL-ben. */
+  it("a rendezés az URL-ből a kérésbe megy, és a fejlécre kattintva asc, desc, alap körbe jár, oldalnullázással", async () => {
+    urlNavigation.reset(
+      "/penzugy/szamlazas",
+      "nezet=bejovo&oldal=3&sort=grossAmount&direction=desc",
+    );
+    render(<BillingDocumentListPage />);
+    await waitFor(() => expect(api.incomingList).toHaveBeenCalled());
+    expect(lastIncomingQuery()).toMatchObject({
+      sort: "grossAmount",
+      direction: "desc",
+    });
+    const totals = await screen.findByRole("columnheader", {
+      name: /Összegek/,
+    });
+    expect(totals).toHaveAttribute("aria-sort", "descending");
+
+    // a harmadik kattintás visszaadja az alapot (a kulcsok törlődnek), és az oldal is az elsőre áll
+    fireEvent.click(within(totals).getByRole("button"));
+    await waitFor(() => expect(lastIncomingQuery()).not.toHaveProperty("sort"));
+    expect(lastIncomingQuery()).not.toHaveProperty("direction");
+    expect(lastIncomingQuery().page).toBe("1");
+
+    // egy MÁSIK oszlop (Szállító) növekvőben indul
+    fireEvent.click(
+      within(
+        await screen.findByRole("columnheader", { name: /Szállító/ }),
+      ).getByRole("button"),
+    );
+    await waitFor(() =>
+      expect(lastIncomingQuery()).toMatchObject({
+        sort: "supplierName",
+        direction: "asc",
+      }),
+    );
+  });
+
+  it("csak a négy adat-oszlop rendezhető: a Fizetés, a Deviza és az Állapot / bank nem", async () => {
+    urlNavigation.reset("/penzugy/szamlazas", "nezet=bejovo");
+    render(<BillingDocumentListPage />);
+    await waitFor(() => expect(api.incomingList).toHaveBeenCalled());
+    for (const name of [/Számla/, /Szállító/, /Dátumok/, /Összegek/])
+      expect(
+        within(await screen.findByRole("columnheader", { name })).getAllByRole(
+          "button",
+        ),
+      ).toHaveLength(1);
+    for (const name of [/Fizetés/, /Deviza/, /Állapot \/ bank/])
+      expect(
+        within(await screen.findByRole("columnheader", { name })).queryByRole(
+          "button",
+        ),
+      ).toBeNull();
+  });
+
   it("the filters go to the request from the URL: a month as its first and last day, on the fulfillment date", async () => {
     urlNavigation.reset(
       "/penzugy/szamlazas",
@@ -421,26 +476,46 @@ describe("the incoming list", () => {
     expect(urlNavigation.search).toBe("nezet=bejovo");
   });
 
-  // A SZŰRŐSOR RÁCSA, ugyanaz, mint a kimenő listán (Balázs, 2026-11-04): MI PIROSÍT: ha a bejövő szűrősor ismét nyújtó
-  // (flex-grow) alakú, vagy egy szűrő saját nyújtó méretet kap; ha a fizetés szűrője nem „mind”-del kezdődik.
-  it("the filter row is the same fixed-column fill grid as on the outgoing list, and the payment filter starts at 'all'", async () => {
+  // A SZŰRŐSOR, ugyanaz a váz, mint a kimenő listán (Balázs, 2026-11-04; Picasso 3.12): MI PIROSÍT: ha a bejövő szűrősor ismét nyújtó alakú, vagy
+  // egy ritka szűrő visszakerül a sorba; ha a fizetés szűrője nem „mind”-del kezdődik.
+  it("the filter bar is the same shared bar as on the outgoing list: three frequent filters in the row, four behind További szűrők, and the payment filter starts at 'all'", async () => {
     urlNavigation.reset("/penzugy/szamlazas", "nezet=bejovo");
     render(<BillingDocumentListPage />);
     const search = await screen.findByLabelText("Szállító keresése");
-    const grid = search.closest("div[class*='grid']") as HTMLElement;
-    expect(grid.className).toContain("grid-cols-1");
-    expect(grid.className).toContain(
-      "sm:grid-cols-[repeat(auto-fill,minmax(190px,1fr))]",
+    const bar = search.closest("section[aria-label='Szűrők']") as HTMLElement;
+    expect(bar).not.toBeNull();
+    for (const name of ["Időszak", "Fizetés", "Banki párosítás"])
+      expect(within(bar).getByRole("combobox", { name })).toBeInTheDocument();
+    for (const name of ["Dátum alapja", "Típus", "Pénznem", "Ellenőrzés"])
+      expect(within(bar).queryByRole("combobox", { name })).toBeNull();
+    fireEvent.click(
+      within(bar).getByRole("button", { name: /További szűrők/ }),
     );
-    expect(grid.className).not.toMatch(/flex|auto-fit/);
-    for (const child of grid.children)
-      expect((child as HTMLElement).className).not.toMatch(
-        /flex-\[|min-w-\[|flex-grow|\bgrow\b/,
-      );
+    for (const name of ["Dátum alapja", "Típus", "Pénznem", "Ellenőrzés"])
+      expect(within(bar).getByRole("combobox", { name })).toBeInTheDocument();
+    for (const select of bar.querySelectorAll("select")) {
+      const cls = (select.parentElement as HTMLElement).className;
+      expect(cls).toContain("sm:w-[180px]");
+      expect(cls).toContain("shrink-0");
+    }
     const payment = screen.getByRole("combobox", {
       name: "Fizetés",
     }) as HTMLSelectElement;
     expect(payment.options[0]!.textContent).toBe("Fizetés: mind");
+  });
+
+  it("one pager, at the bottom, on the incoming list too", async () => {
+    urlNavigation.reset("/penzugy/szamlazas", "nezet=bejovo");
+    render(<BillingDocumentListPage />);
+    await screen.findByLabelText("Szállító keresése");
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("navigation", { name: "Lapozás, felül" }),
+      ).toBeNull(),
+    );
+    expect(
+      await screen.findByRole("navigation", { name: "Lapozás, alul" }),
+    ).toBeInTheDocument();
   });
 });
 

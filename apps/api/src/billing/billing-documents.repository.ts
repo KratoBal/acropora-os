@@ -8,7 +8,15 @@ import {
 import { prisma, Prisma } from "@acropora/database";
 import type { PartnerTaxHint } from "@acropora/types";
 
+import { foreignFeedInvoicesOf } from "../orders/webshop-orders/webshop-foreign-feed-invoices.js";
+import { WEBSHOP_ADVANCE_TAG } from "../orders/webshop-orders/webshop-order-invoice.rules.js";
+import type {
+  WebshopOrderInvoiceFact,
+  WebshopBalanceFacts,
+  WebshopTransferFacts,
+} from "./billing-document-issue.js";
 import type { NormalizedBillingDraft } from "./billing-document-draft.js";
+import { quoteBasisFrom, type QuoteBasis } from "./billing-final-lines.js";
 import {
   loadRelatedBillingDocuments,
   type RelatedBillingDocuments,
@@ -17,6 +25,13 @@ import {
 // the own-row scope lives in one place; re-exported for the existing importers
 export { OWN_ROWS } from "./billing-own-rows.js";
 import { OWN_ROWS } from "./billing-own-rows.js";
+import {
+  draftDeleteRefusal,
+  type DraftDeleteRefusal,
+} from "./billing-draft-delete.js";
+
+/** A törlés tranzakciója közben megváltozott a vázlat: visszagördítés (a hívó `STALE`-t mond). */
+class DraftChangedDuringDelete extends Error {}
 
 /** Mentés csak vázlaton és elutasított kiállításon (#1267 állapotgépe). */
 const EDITABLE = ["DRAFT", "ISSUE_FAILED"] as const;
@@ -50,6 +65,11 @@ const DETAIL_INCLUDE = {
       invoiceNumber: true,
       grossAmount: true,
       currency: true,
+      // a webshop-végszámla rendelése (barracuda a #2980-on): a szerkesztő a végszámla-vázlat forrását átírhatja, a hivatkozott
+      // előlegszámláét nem (kiállított); az előleg rendelése a saját forrása, vagy (átírt előleg-vázlatból) a díjbekérőjéé
+      sourceType: true,
+      sourceId: true,
+      proformaInvoice: { select: { sourceType: true, sourceId: true } },
       // a végszámla kiállítása előtt: sztornózták-e közben az előleget
       correctionInvoices: {
         where: { documentType: "STORNO", status: "ISSUED" },
@@ -57,8 +77,11 @@ const DETAIL_INCLUDE = {
       },
     },
   },
-  // díjbekérőből készült előlegnél a díjbekérő száma a kiállításhoz (brief, 2.)
-  proformaInvoice: { select: { id: true, invoiceNumber: true } },
+  // díjbekérőből készült előlegnél a díjbekérő száma a kiállításhoz (brief, 2.); a forrása a webshop-őrzőknek: a kiállított
+  // díjbekérő nem szerkeszthető, tehát a rendelése akkor is megmarad, ha a vázlat forrását átírták (barracuda a #2884-en)
+  proformaInvoice: {
+    select: { id: true, invoiceNumber: true, sourceType: true, sourceId: true },
+  },
   // a díjbekérőn: a belőle készült előleg (legfeljebb egy, `advanceIdFor`)
   invoicesFromProforma: {
     where: { documentType: "ADVANCE_INVOICE" },
@@ -304,6 +327,316 @@ export class BillingDocumentsRepository {
       select: { id: true },
     });
     return twin !== null;
+  }
+
+  /**
+   * AZ AJÁNLAT, AMELYNEK EZ A DÍJBEKÉRŐ A MÉRFÖLDKÖVE (kártya 2650d371): `null`, ha a díjbekérő nem egy mérföldkő díjbekérője (kézi, teljes
+   * ellenértékű, kötés nélküli), vagy a mérföldkő nem az ajánlat ELFOGADOTT verzióján van (akkor a kötés nem egyértelmű). Az
+   * elfogadott tételek ugyanazzal a szűréssel, mint a díjbekérőé (`createMilestoneProforma`): a nem opcionálisak és az elfogadó által
+   * kért opcionálisak, az ajánlat sorrendjében.
+   */
+  async quoteBasisOfProforma(
+    proformaInvoiceId: string,
+  ): Promise<QuoteBasis | null> {
+    const milestone = await this.database.quotePaymentMilestone.findFirst({
+      where: { proformaInvoiceId },
+      select: {
+        id: true,
+        percent: true,
+        versionId: true,
+        version: {
+          select: {
+            quoteId: true,
+            quote: { select: { quoteNumber: true, acceptedVersionId: true } },
+          },
+        },
+      },
+    });
+    if (!milestone) return null;
+    // a verzió MÁS mérföldkövei, amelyeknek már van díjbekérőjük: több előleg esetén a végszámla tételei nem az ajánlat teljes tételei
+    const otherProformaMilestones =
+      await this.database.quotePaymentMilestone.count({
+        where: {
+          versionId: milestone.versionId,
+          id: { not: milestone.id },
+          proformaInvoiceId: { not: null },
+        },
+      });
+    const acceptance = await this.database.quoteAcceptance.findFirst({
+      where: {
+        quoteId: milestone.version.quoteId,
+        quoteVersionId: milestone.versionId,
+        revokedAt: null,
+      },
+      select: { selectedOptionalItemIds: true },
+    });
+    const items = await this.database.quoteItem.findMany({
+      where: { versionId: milestone.versionId },
+      orderBy: [{ block: { position: "asc" } }, { position: "asc" }],
+      select: {
+        id: true,
+        isOptional: true,
+        replacesItemId: true,
+        name: true,
+        quantity: true,
+        unit: true,
+        unitNetPrice: true,
+        vatRatePercent: true,
+      },
+    });
+    return quoteBasisFrom(
+      {
+        percent: milestone.percent,
+        versionId: milestone.versionId,
+        quote: milestone.version.quote,
+        otherProformaMilestones,
+      },
+      acceptance?.selectedOptionalItemIds ?? [],
+      items,
+    );
+  }
+
+  /**
+   * A DÍJBEKÉRŐ FIZETÉSI TÉNYEI A FEEDBŐL (kártya 00926d89): a kifizetett összeg, a bruttó, a pénznem és a sztornó jele. `null`: nincs
+   * feed-sora. A döntést (teljes fedezet-e) NEM ez hozza: azt `advancePaidByProforma` az előlegszámla saját bruttójával veti össze.
+   */
+  /**
+   * THE OTHER INVOICES OF A WEBSHOP ORDER (card d31a66a3, S1): its issued or issuing invoice, advance and final invoice besides
+   * `excludeId`, with whether each is cancelled (an issued OS storno, or the Számlázz.hu twin cancelled on the site). The
+   * over-invoicing rule (`webshopOverbillingProblem`) decides from these.
+   */
+  async webshopOrderInvoices(
+    orderId: string,
+    excludeId: string,
+  ): Promise<WebshopOrderInvoiceFact[]> {
+    const rows = await this.database.invoice.findMany({
+      where: {
+        // the order's documents by their own source, OR by the proforma they settle (a draft relabelled in the editor), OR (a final
+        // invoice relabelled in the editor, barracuda on #2980) by the advance invoice they deduct, or that advance's proforma
+        OR: [
+          { sourceType: "WEBSHOP_ORDER", sourceId: orderId },
+          {
+            proformaInvoice: {
+              is: { sourceType: "WEBSHOP_ORDER", sourceId: orderId },
+            },
+          },
+          {
+            referencedInvoice: {
+              is: {
+                OR: [
+                  { sourceType: "WEBSHOP_ORDER", sourceId: orderId },
+                  {
+                    proformaInvoice: {
+                      is: { sourceType: "WEBSHOP_ORDER", sourceId: orderId },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        ],
+        id: { not: excludeId },
+        documentType: { in: ["INVOICE", "ADVANCE_INVOICE", "FINAL_INVOICE"] },
+        status: { in: ["ISSUED", "ISSUING"] },
+      },
+      select: {
+        documentType: true,
+        status: true,
+        invoiceNumber: true,
+        correctionInvoices: {
+          where: { documentType: "STORNO", status: "ISSUED" },
+          select: { id: true },
+        },
+      },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    });
+    const numbers = rows.flatMap((row) =>
+      row.invoiceNumber ? [row.invoiceNumber] : [],
+    );
+    const siteCancelled = numbers.length
+      ? new Set(
+          (
+            await this.database.externalBillingDocument.findMany({
+              where: { documentNumber: { in: numbers }, cancelled: true },
+              select: { documentNumber: true },
+            })
+          ).map((doc) => doc.documentNumber),
+        )
+      : new Set<string>();
+    return rows.map((row) => ({
+      documentType: row.documentType as WebshopOrderInvoiceFact["documentType"],
+      status: row.status as WebshopOrderInvoiceFact["status"],
+      number: row.invoiceNumber,
+      cancelled:
+        row.correctionInvoices.length > 0 ||
+        (row.invoiceNumber !== null && siteCancelled.has(row.invoiceNumber)),
+    }));
+  }
+
+  /**
+   * THE WEBSHOP TRANSFER THAT PAID A PROFORMA (card d31a66a3, S1): the order's recorded transfer receipt, when it paid this very
+   * proforma, with the proforma's advance mark. `null`: no transfer recorded for the order, or it paid another proforma.
+   */
+  async webshopTransferFacts(
+    orderId: string,
+    proformaId: string,
+  ): Promise<WebshopTransferFacts | null> {
+    const receipt = await this.database.webshopTransferReceipt.findUnique({
+      where: { orderId },
+      select: { proformaId: true, amount: true, currency: true },
+    });
+    if (!receipt || receipt.proformaId !== proformaId) return null;
+    const proforma = await this.database.invoice.findUnique({
+      where: { id: proformaId },
+      select: { tags: true },
+    });
+    return {
+      amount: receipt.amount,
+      currency: receipt.currency,
+      advance: proforma?.tags.includes(WEBSHOP_ADVANCE_TAG) ?? false,
+    };
+  }
+
+  /**
+   * THE BALANCE THAT CAME IN AFTER AN ADVANCE (card d31a66a3, S4): the order's recorded balance receipt (S3). `null`: none yet.
+   */
+  async webshopBalanceFacts(
+    orderId: string,
+  ): Promise<WebshopBalanceFacts | null> {
+    const balance = await this.database.webshopBalanceReceipt.findUnique({
+      where: { orderId },
+      select: { amount: true, currency: true },
+    });
+    return balance
+      ? { amount: balance.amount, currency: balance.currency }
+      : null;
+  }
+
+  /**
+   * THE AUTOKASSZA CHECK ON THE SHARED ISSUE (barracuda on #2884): the same query the order page runs
+   * (`foreignFeedInvoicesOf`), for a webshop invoice draft issued from the billing editor. The proforma's number, reference
+   * and day come from the proforma row; a proforma without a number has nothing in the feed to compare with.
+   */
+  async webshopForeignFeedInvoices(
+    orderId: string,
+    proformaId: string,
+  ): Promise<string[]> {
+    const proforma = await this.database.invoice.findUnique({
+      where: { id: proformaId },
+      select: { invoiceNumber: true, reference: true, createdAt: true },
+    });
+    if (!proforma?.invoiceNumber) return [];
+    return foreignFeedInvoicesOf(this.database, orderId, {
+      number: proforma.invoiceNumber,
+      reference: proforma.reference,
+      issuedOn: proforma.createdAt,
+    });
+  }
+
+  async proformaPaymentFacts(documentNumber: string): Promise<{
+    paidAmount: Prisma.Decimal;
+    grossAmount: Prisma.Decimal;
+    currency: string;
+    cancelled: boolean;
+  } | null> {
+    return this.database.externalBillingDocument.findFirst({
+      where: { documentNumber },
+      select: {
+        paidAmount: true,
+        grossAmount: true,
+        currency: true,
+        cancelled: true,
+      },
+    });
+  }
+
+  /**
+   * EGY VÁZLAT TÖRLÉSE (kártya 6a75f15c): a döntés a `draftDeleteRefusal`-é, itt az olvasás és az írás egy tranzakcióban. A sor
+   * KAPCSOLATAI NEM MARADNAK LÓGVA: a mérföldkő, amelynek ez a díjbekérője volt, felszabadul (új díjbekérő készülhet rá; a mérföldkő
+   * hivatkozása `Restrict`, tehát nélküle a törlés el sem indulna), a tételek és a levelezési rekordok vele mennek, és a törlésről
+   * auditnapló-sor készül. Az írás feltételes (állapot, sorszám, `updatedAt`): ha közben mentették vagy kiállítás indult, a tranzakció
+   * visszagördül, és `STALE` a válasz.
+   */
+  async deleteDraft(input: {
+    id: string;
+    expectedUpdatedAt: Date;
+    actorUserId: string;
+  }): Promise<DraftDeleteRefusal | null> {
+    try {
+      return await this.database.$transaction(async (transaction) => {
+        const row = await transaction.invoice.findFirst({
+          where: { id: input.id, ...OWN_ROWS },
+          select: {
+            id: true,
+            status: true,
+            invoiceNumber: true,
+            updatedAt: true,
+            documentType: true,
+            partnerName: true,
+            reference: true,
+            quoteMilestone: { select: { id: true } },
+          },
+        });
+        if (!row)
+          return { code: "NOT_FOUND", message: "A bizonylat nem található." };
+        const referencedBy = await transaction.invoice.count({
+          where: {
+            OR: [
+              { referencedInvoiceId: input.id },
+              { proformaInvoiceId: input.id },
+            ],
+          },
+        });
+        const refusal = draftDeleteRefusal(
+          row,
+          referencedBy,
+          input.expectedUpdatedAt,
+        );
+        if (refusal) return refusal;
+        if (row.quoteMilestone)
+          await transaction.quotePaymentMilestone.update({
+            where: { id: row.quoteMilestone.id },
+            data: { proformaInvoiceId: null },
+          });
+        await transaction.invoiceLine.deleteMany({
+          where: { invoiceId: input.id },
+        });
+        const removed = await transaction.invoice.deleteMany({
+          where: {
+            id: input.id,
+            ...OWN_ROWS,
+            status: "DRAFT",
+            invoiceNumber: null,
+            updatedAt: input.expectedUpdatedAt,
+          },
+        });
+        // közben mentették vagy kiállítás indult: a mérföldkő-felszabadítás és a tételek törlése is visszagördül
+        if (removed.count !== 1) throw new DraftChangedDuringDelete();
+        await transaction.auditLog.create({
+          data: {
+            action: "billing.draft_deleted",
+            entityType: "Invoice",
+            entityId: input.id,
+            userId: input.actorUserId,
+            metadata: {
+              documentType: row.documentType,
+              partnerName: row.partnerName,
+              reference: row.reference,
+              releasedQuoteMilestoneId: row.quoteMilestone?.id ?? null,
+            },
+          },
+        });
+        return null;
+      });
+    } catch (error) {
+      if (error instanceof DraftChangedDuringDelete)
+        return {
+          code: "STALE",
+          message:
+            "A vázlatot időközben más is mentette, vagy a kiállítása elindult. Töltsd újra, és nézd meg, mi változott.",
+        };
+      throw error;
+    }
   }
 
   /**

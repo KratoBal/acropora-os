@@ -16,6 +16,7 @@ import {
   type GlsCodReportDetail,
   type GlsCodReportLine,
   type GlsCodReportListResponse,
+  type GlsCodReportSortField,
   type GlsCodReportStatus,
   type GlsCodReportSummary,
   type GlsInvoiceSummary,
@@ -25,12 +26,14 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
+import { PilotBackButton } from "@/components/pilot/pilot-back-link";
 import {
   PilotBadge,
   PilotButton,
   PilotThemeRoot,
 } from "@/components/pilot/pilot-ui";
 import { glsSettlementsApi } from "@/lib/api/gls-settlements";
+import { useUrlSort } from "@/lib/navigation/use-url-sort";
 
 import {
   SettlementApproveField,
@@ -68,6 +71,8 @@ const LINE_ERRORS: Record<GlsCodLineError, string> = {
   ORDER_NOT_INVOICED: "A rendelésnek még nincs számlája",
   PREFIX_MISSING: "Előtag nélküli számlaszám",
   REFERENCE_UNKNOWN: "Ismeretlen hivatkozás",
+  WEBSHOP_ORDER_AMBIGUOUS: "A csomagszámhoz több webshop-rendelés tartozik",
+  WEBSHOP_INVOICE_AMBIGUOUS: "A webshop-rendelésnek több élő számlája van",
 };
 
 function lineResolution(line: GlsCodReportLine) {
@@ -78,7 +83,9 @@ function lineResolution(line: GlsCodReportLine) {
       <PilotBadge variant="success">
         {line.resolutionSource === "ORDER_KEY"
           ? "Párosítva rendelésből"
-          : "Párosítva"}
+          : line.resolutionSource === "WEBSHOP_PARCEL"
+            ? "Párosítva webshop-csomagból"
+            : "Párosítva"}
       </PilotBadge>
     );
   return (
@@ -105,6 +112,13 @@ function drafts(detail: GlsCodReportDetail): Record<string, string> {
     detail.lines.map((line) => [line.id, line.suggestedInvoiceNumber ?? ""]),
   );
 }
+
+/** Az utalás-lista rendezhető oszlopai: a táblázat oszlop-azonosítója -> a szerver rendezési mezeje (`GLS_COD_REPORT_SORT_FIELDS`). A "Párosítva" és az "Állapot" nem rendezhető. */
+const COD_SORT_COLUMNS = {
+  date: "transferDate",
+  file: "fileName",
+  total: "total",
+} as const;
 
 export function GlsSettlementsPage() {
   const { session } = useAuth();
@@ -133,6 +147,12 @@ export function GlsSettlementsPage() {
   );
   const [downloading, setDownloading] = useState(false);
   const [listPage, setListPage] = useState(1);
+  const { sort, onSort, apiSort } = useUrlSort(COD_SORT_COLUMNS);
+  // a lap száma itt állapot, nem URL: egy új sorrend az 1. oldalról indul (a 3. oldalon állva az új sorrend 3. oldala nem az, amit várnak)
+  const sortBy = (columnId: string) => {
+    setListPage(1);
+    onSort(columnId);
+  };
 
   const load = useCallback(async () => {
     if (!canView) return;
@@ -143,8 +163,14 @@ export function GlsSettlementsPage() {
         glsSettlementsApi.list(token, {
           page: listPage,
           pageSize: SETTLEMENT_PAGE_SIZE,
+          ...(apiSort
+            ? {
+                sort: apiSort.sort as GlsCodReportSortField,
+                direction: apiSort.direction,
+              }
+            : {}),
         }),
-        // the monthly summary's window: the latest ones, newest first
+        // the monthly summary's window: the latest ones, newest first, and NEVER in the table's sort (the month card reads "the latest")
         glsSettlementsApi.list(token, {
           page: 1,
           pageSize: SETTLEMENT_RECENT_SIZE,
@@ -165,7 +191,7 @@ export function GlsSettlementsPage() {
     } finally {
       setLoading(false);
     }
-  }, [canView, token, listPage]);
+  }, [canView, token, listPage, apiSort]);
 
   useEffect(() => {
     void load();
@@ -408,7 +434,7 @@ export function GlsSettlementsPage() {
             <SettlementApproveField
               label={`Számlaszám – ${line.parcelNumber}`}
               value={invoiceDrafts[line.id] ?? ""}
-              placeholder="ACRW-2026/00000"
+              placeholder="Számlaszám(ok), vesszővel"
               disabled={working}
               onChange={(value) =>
                 setInvoiceDrafts((current) => ({
@@ -441,27 +467,22 @@ export function GlsSettlementsPage() {
     const open = selected.lineCount - selected.resolvedLineCount;
     return (
       <PilotThemeRoot className="space-y-6">
+        <PilotBackButton onClick={() => setSelected(null)} flush>
+          Elszámolások
+        </PilotBackButton>
         <PilotPageHeader
           title={`GLS utalás · ${formatDate(selected.transferDate)}`}
           description={`${selected.fileName} · heti utánvét-részletező`}
           actions={
-            <>
-              {canManage && selected.status !== "COMPLETED" ? (
-                <PilotButton
-                  variant="secondary"
-                  onClick={() => void reprocess()}
-                  disabled={working}
-                >
-                  Újrafeldolgozás
-                </PilotButton>
-              ) : null}
+            canManage && selected.status !== "COMPLETED" ? (
               <PilotButton
                 variant="secondary"
-                onClick={() => setSelected(null)}
+                onClick={() => void reprocess()}
+                disabled={working}
               >
-                Vissza a listához
+                Újrafeldolgozás
               </PilotButton>
-            </>
+            ) : null
           }
         />
         <SettlementTabs />
@@ -527,18 +548,21 @@ export function GlsSettlementsPage() {
   const listColumns: PilotTableColumn<GlsCodReportSummary>[] = [
     {
       id: "date",
+      sortable: true,
       header: "Utalás napja",
       width: "17%",
       cell: (item) => formatDate(item.transferDate),
     },
     {
       id: "file",
+      sortable: true,
       header: "Fájl",
       width: "33%",
       cell: (item) => item.fileName,
     },
     {
       id: "total",
+      sortable: true,
       header: "Összeg",
       width: "17%",
       cell: (item) => (
@@ -690,6 +714,8 @@ export function GlsSettlementsPage() {
         >
           <PilotDataTable
             columns={listColumns}
+            sort={sort}
+            onSort={sortBy}
             rows={data.items}
             rowKey={(item) => item.id}
             rowTestId="gls-utalas"

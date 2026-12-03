@@ -92,6 +92,8 @@ export interface QuoteEventDto {
   versionId: string | null;
   kind: string;
   actorUserId: string | null;
+  /** The actor's display name for the page's Események block; null when the actor is gone or the event is the system's. */
+  actorName?: string | null;
   createdAt: string;
   payload: Record<string, string | number | boolean> | null;
 }
@@ -120,6 +122,8 @@ export interface QuoteInternalBlock extends Omit<QuoteCustomerBlock, "items"> {
       variantId: string | null;
       /** "Product · Variant (SKU)" of a linked variant (P1) */
       variantLabel: string | null;
+      /** KIVÁLTOTT TÉTEL: az a (nem opcionális) tétel, amelynek a helyére ez az opcionális tétel lép; null: kiegészítés. Csak a szerkesztő látja (a nyilvános oldalra a nautilus utáni PR hozza a megjelenítendő nevet). */
+      replacesItemId: string | null;
     }
   >;
 }
@@ -132,8 +136,17 @@ export interface QuoteInternalVersion extends Omit<
   publishedAt: string | null;
   /** the offered (non-optional) lines' net total, exact decimal (P1) */
   netTotal: string;
-  /** the optional lines' net total, shown apart (P1) */
+  /**
+   * the optional lines' net total, shown apart (P1): what the options ADD when every one is chosen. An option that stands in for a line takes
+   * that line's price off (KIVÁLTOTT TÉTEL), so it can be zero or negative.
+   */
   optionalNetTotal: string;
+  /**
+   * the offered and the optional lines' GROSS totals as the PDF counts them (each line's own VAT rate, summed unrounded, rounded once:
+   * forint whole, other currencies two places). Optional: an older answer has none (Luca 2026-11-26, card 7337010c, the internal costing).
+   */
+  grossTotal?: string;
+  optionalGrossTotal?: string;
   blocks: QuoteInternalBlock[];
   /** the internal BOM, without cost fields unless `quotes.costs.view` */
   bomItems: QuoteBomLineDto[];
@@ -197,6 +210,24 @@ export interface QuoteSendInput {
   /** plain text; the PDF goes as an attachment */
   body: string;
 }
+/**
+ * A VISSZAVONT AJÁNLAT HELYETTESÍTŐJE (Luca 2026-12-02, acrobot 64908): az ajánlat, ami a visszavont egyik verziójának másolataként
+ * jött létre (`copyAsNew` a forrás verziót eltárolja: `createdFromVersionId`). Csak visszavont ajánlatnál töltődik; a legújabb elöl.
+ */
+export interface QuoteReplacementDto {
+  id: string;
+  quoteNumber: string;
+  status: QuoteStatusValue;
+  createdAt: string;
+}
+/**
+ * A MÁSOLAT FORRÁSA (Luca 2026-12-02, 672b8462): melyik ajánlatból készült ez másolatként. A szám a létrehozás eseményéből jön, tehát a
+ * forrás törlése után is megmarad; az azonosító csak akkor van, ha a forrás még létezik (kattintható), különben `null`.
+ */
+export interface QuoteCopySourceDto {
+  quoteNumber: string;
+  quoteId: string | null;
+}
 export interface QuoteInternalDto {
   audience: "internal";
   id: string;
@@ -228,6 +259,10 @@ export interface QuoteInternalDto {
   isExpired: boolean;
   /** P6: the project started from this quote, or null */
   handoff: QuoteHandoffSummaryDto | null;
+  /** The quotes made as a copy of this one, newest first; filled for a CANCELLED quote only (the page's "Visszavonva, helyette" band). */
+  replacedBy?: QuoteReplacementDto[];
+  /** The quote this one was copied from, or null when it was made from a template or from scratch. */
+  copiedFrom?: QuoteCopySourceDto | null;
 }
 export interface QuoteBomItemDto extends QuoteBomLineDto {
   unitCost: string | null;
@@ -264,6 +299,8 @@ export interface QuoteListItemDto {
   createdByName: string | null;
   createdAt: string;
   updatedAt: string;
+  /** The quote this one was copied from, or null (Luca 2026-12-02, 672b8462). */
+  copiedFrom?: QuoteCopySourceDto | null;
   latestVersion: {
     id: string;
     versionNumber: number;
@@ -274,6 +311,11 @@ export interface QuoteListItemDto {
     publishedAt: string | null;
     /** the offered (non-optional) lines' net total of this version (P1) */
     netTotal: string;
+    /**
+     * the offered lines' GROSS total as the PDF counts it (each line's own VAT rate, summed unrounded, rounded once: forint whole, other
+     * currencies two places). Optional: an older answer has none (Luca 2026-11-26, the list's gross column).
+     */
+    grossTotal?: string;
   } | null;
 }
 export interface QuoteListResponse {
@@ -367,9 +409,18 @@ export interface QuoteItemInput {
   unitNetPrice: string;
   vatRatePercent: string;
   isOptional?: boolean;
+  /** the item this OPTIONAL item stands in for (same version, not optional); null clears it; only with isOptional */
+  replacesItemId?: string | null;
   position?: number;
 }
-export type QuoteItemPatch = Partial<Omit<QuoteItemInput, "position">>;
+export type QuoteItemPatch = Partial<Omit<QuoteItemInput, "position">> & {
+  /**
+   * BOM -> STANDALONE IN ONE STEP (Luca, task t-20261116-bom-tetel-visszavaltas): a standalone item has no BOM, so the
+   * switch was refused while the item had BOM lines. With this the switch deletes the item's BOM lines in the same
+   * write, after the user confirmed it on the screen. Only the draft's lines go; a published version keeps its own.
+   */
+  dropBomItems?: boolean;
+};
 
 export interface QuoteBomItemInput {
   kind: QuoteBomKindValue;
@@ -418,6 +469,19 @@ export interface QuoteCostingLineDto {
   marginAmount: string | null;
   marginPercent: string | null;
   warnings: string[];
+}
+/**
+ * A VÁLTOZAT MAI ELADÁSI ÁRA NETTÓBAN, egy tétel kitöltéséhez (Luca, 2026-11-13: a termék kiválasztása után
+ * a név és az ár nem töltődött ki, csak mentés és újranyitás után). Ugyanaz az ár, amit a javasolt egységár ad
+ * (`loadVariantListPrices`): a törzsadat gazdája dönt, a nettót a változat áfakulcsa adja. Ha nincs ár,
+ * `unitNetPrice` null és a `reason` megnevezi az okot, soha nem nulla.
+ */
+export interface QuoteVariantListPriceDto {
+  variantId: string;
+  unitNetPrice: string | null;
+  /** futó akciós ár */
+  sale: boolean;
+  reason: string | null;
 }
 export interface QuoteCostingDto {
   versionId: string;
@@ -516,6 +580,8 @@ export interface PublicQuoteDto {
   versionNumber: number;
   /** YYYY-MM-DD */
   validUntil: string;
+  /** YYYY-MM-DD, Budapest: the day this version was published, i.e. when the offer the customer sees was last changed (Luca 2026-12-02, 672b8462). Optional: an older answer has none. */
+  modifiedAt?: string;
   currency: string;
   priceDisplay: string;
   customerName: string | null;
@@ -529,13 +595,41 @@ export interface PublicQuoteDto {
     vatRatePercent: string;
     netTotal: string;
     isOptional: boolean;
+    /** KIVÁLTOTT TÉTEL: egy opcionális tételen az a (nem opcionális) tétel neve, amelynek a helyére lép; null: kiegészítés vagy nem opcionális */
+    replacesName: string | null;
+    /**
+     * ALTERNATÍVA (Luca 2026-11-27): ha egy tételt TÖBB opcionális is kivált, ezeken a kiváltott tétel helye a `items` listában; az azonos értékű
+     * opciók kizárják egymást (a lap a bejelölésnél a többit leveszi). Null: nem alternatíva (egyetlen kiváltó, kiegészítés vagy nem opcionális).
+     */
+    alternativeOf: number | null;
+    /** az ELFOGADOTT kiválasztás szerint ezt a tételt kiváltották (áthúzva mutatandó); elfogadás előtt mindig false */
+    replaced: boolean;
+    /** az ELFOGADOTT kiválasztás szerint ezt az opcionális tételt kérték; elfogadás előtt mindig false */
+    chosen: boolean;
   }>;
   netTotal: string;
   optionalNetTotal: string;
+  /** az összes opcionális tétellel együtt, a kiváltott tételek nélkül (a szerveren számolva); alternatíváknál csoportonként a legdrágábbal */
+  netTotalWithOptionals: string;
+  /** igaz, ha van olyan tétel, amelyet több opció válthat ki: ekkor a fenti összeg a legdrágább alternatívákkal számol */
+  hasAlternatives: boolean;
+  /** az elfogadott kiválasztás nettó összege (a kiváltott tételek nélkül), elfogadás előtt null */
+  acceptedNetTotal: string | null;
   /** OPEN: it can be accepted; ACCEPTED: it was (date below); CLOSED: no */
   state: "OPEN" | "ACCEPTED" | "CLOSED";
   /** YYYY-MM-DD, when state is ACCEPTED */
   acceptedAt: string | null;
+}
+
+/** A nyilvános lap végösszeg-kérése egy kiválasztásra (a szerver számol). */
+export interface PublicQuoteTotalInput {
+  selectedOptionalItemIds?: string[];
+}
+export interface PublicQuoteTotalDto {
+  /** a kiválasztott tételekkel számolt nettó összeg */
+  netTotal: string;
+  /** a kiváltott tételek helye a nyilvános lap `items` listájában (a sorrend stabil) */
+  replacedItems: number[];
 }
 
 export interface PublicQuoteAcceptInput {

@@ -21,6 +21,8 @@ import {
   labelledTotal,
   withKnownNumber,
   withLabelledTotal,
+  sellerName,
+  withSellerName,
   type KnownInvoiceNumber,
 } from "./invoice-text.js";
 
@@ -126,6 +128,44 @@ describe("readInvoiceText", () => {
         supplierTaxNumber: "12345678-2-42",
       },
     );
+  });
+
+  /*
+    A KORÁBBI / ELŐZŐ SZÁMLA SZÁMA SEM A DOKUMENTUMÉ (kártya c6e8632f, FCSM 224565SZC26, Balázs 2026-11-30 19:09 UTC): egy havi díjszámla
+    kiírja az ELŐZŐ havi számla számát, és a „számla száma” címke azt adta a dokumentumnak. A szűrő eddig csak az eredeti, módosított,
+    helyesbített, sztornózott, hivatkozott és korrigált szót ismerte. MI PIROSIT: ha az „Előző havi számla száma” vagy a „Korábbi számla”
+    utáni szám a dokumentum saját számává válik (a párosító a PDF-et a ROSSZ sorhoz kötné).
+  */
+  it("never takes the previous or an earlier invoice's number for the document's own", () => {
+    for (const label of [
+      "Előző havi számla száma: DN26/00041",
+      "Előző számla száma: DN26/00041",
+      "Korábbi számla: DN26/00041",
+      "Previous invoice number: DN26/00041",
+    ]) {
+      const lines = [
+        "DN26/00042 | 1/1. oldal",
+        SUPPLIER,
+        US,
+        label,
+        "Fizetendő: | 27.329 | Ft",
+      ];
+      const reading = readInvoiceText(lines, {
+        navNumbers: () => ["DN26/00041", "DN26/00042"],
+      });
+      assert.equal(reading.invoiceNumber, "DN26/00042", label);
+    }
+    // ISMERT POZITÍV KONTROLL: a saját címkés szám továbbra is a dokumentumé, az előzőre hivatkozó sor mellett
+    const own = readInvoiceText(
+      [
+        "Számla száma: DN26/00042",
+        SUPPLIER,
+        US,
+        "Előző havi számla száma: DN26/00041",
+      ],
+      { navNumbers: () => ["DN26/00041", "DN26/00042"] },
+    );
+    assert.equal(own.invoiceNumber, "DN26/00042");
   });
 
   /*
@@ -621,6 +661,28 @@ describe("cardPaymentMatch: a NAV-less invoice and the card payment(s) it was pa
   });
 });
 
+/*
+  A HOLLAND SZÁMLA-SZÓ (acrobot 64329, a holland szállító végszámlája). MI PIROSÍT: ha egy „Factuur” című PDF, külön
+  „invoice” szó nélkül, NOT_INVOICE lesz; ha egy holland hírlevél vagy egy összetett szó („factuuradres”) számla lesz; ha
+  egy „Factuur” cellájú fejléc mellett a lejjebb álló „proforma” díjbekérővé teszi.
+*/
+describe("the Dutch invoice word", () => {
+  it("a Factuur title is an invoice; a newsletter and a compound word are not", () => {
+    assert.equal(looksLikeInvoice("FACTUUR\nFactuurnummer: 2026-118"), true);
+    assert.equal(looksLikeInvoice("Ocean's Jewels\nFactuur 2026-118"), true);
+    assert.equal(
+      looksLikeInvoice(
+        "Nieuwsbrief december\nBekijk onze nieuwe koralen\nUw factuuradres wijzigen? Log in.",
+      ),
+      false,
+    );
+    assert.equal(
+      looksLikeProforma("Factuur | 2026-118\nVorige proforma: PF-12"),
+      false,
+    );
+  });
+});
+
 describe("contracts, offers and customs declarations are not invoices (acrobot 25784)", () => {
   it("by the title: the kind alone, or the kind and its number", () => {
     for (const title of [
@@ -630,6 +692,9 @@ describe("contracts, offers and customs declarations are not invoices (acrobot 2
       "Ajánlat",
       "Quotation #Q-2026/0412",
       "Megállapodás",
+      // a holland ajánlat (acrobot 64329, Oceansjewels „OF-00006”)
+      "OFFERTE",
+      "Offerte OF-00006",
     ])
       assert.equal(
         looksLikeOtherDocument(["Acropora Kft.", title, "szöveg"], "a.pdf"),
@@ -651,6 +716,7 @@ describe("contracts, offers and customs declarations are not invoices (acrobot 2
       "26HU123 árunyilatkozat.frx.pdf",
       "Angebot_4711.pdf",
       "mycarAjanlat_AMC297489479.pdf",
+      "Offerte_OF-00006.pdf",
     ])
       assert.equal(otherDocumentFileName(name), true, name);
     for (const name of ["inv26007910.pdf", "Szamla_2026-09.pdf", null])
@@ -1050,10 +1116,92 @@ describe("table cells and customer ids (FleetCor, 2026-10-04)", () => {
     );
   });
 
-  it("a value the reader split into cells is not a number (Stripe)", () => {
-    // the hyphen of 53AEF736-256060 comes through as a NUL character
-    assert.equal(
+  it("a value the reader split into cells is the whole number, never the prefix alone (Stripe)", () => {
+    // the hyphen of 53AEF736-256060 comes through as a NUL character; the prefix is the same on every invoice of the customer
+    assert.deepEqual(
       readInvoiceText(["Invoice number | 53AEF736 | \u0000 | 256060"], {
+        fileName: "Invoice.pdf",
+      }),
+      {
+        invoiceNumber: "53AEF736-256060",
+        numberFrom: "LABEL",
+        supplierTaxNumber: null,
+      },
+    );
+  });
+
+  // Balázs, 2026-11-18, Számlák/bank szál: két OpenAI-számla (20D3D94E-0001, -0002) két tranzakcióhoz, és a rendszer duplának mondta.
+  // A feltöltés a fájlnevet is átadja; a fájlnév-ág a „Invoice-20D3D94E-0001.pdf” darabjai közül a szövegben önálló szóként álló
+  // „20D3D94E”-t vette számnak, tehát mindkét számla ugyanazt a számot (és azonosságot) kapta.
+  it("two Stripe invoices of one customer read as two numbers, with the upload's file name too", () => {
+    const stripe = (serial: string) => [
+      "OpenAI, LLC | @openai | Bill to | Ship to",
+      `Invoice number | 20D3D94E | \u0000 | ${serial}`,
+      "Date of issue | November 17, 2026",
+    ];
+    for (const [serial, fileName] of [
+      ["0001", "Invoice-20D3D94E-0001.pdf"],
+      ["0002", "Invoice-20D3D94E-0002.pdf"],
+      ["0001", "Invoice.pdf"],
+      ["0002", undefined],
+    ] as const) {
+      const reading = readInvoiceText(
+        stripe(serial),
+        fileName ? { fileName } : {},
+      );
+      assert.equal(
+        reading.invoiceNumber,
+        `20D3D94E-${serial}`,
+        String(fileName),
+      );
+      assert.equal(reading.numberFrom, "LABEL", String(fileName));
+    }
+  });
+
+  it("the Stripe cells with a dash cell, or the number in one cell, read the same whole number", () => {
+    for (const line of [
+      "Invoice number | 20D3D94E | - | 0001",
+      "Invoice number | 20D3D94E | \u2013 | 0001",
+      "Invoice number | 20D3D94E-0001",
+    ])
+      assert.equal(
+        readInvoiceText([line], { fileName: "Invoice-20D3D94E-0001.pdf" })
+          .invoiceNumber,
+        "20D3D94E-0001",
+        line,
+      );
+  });
+
+  it("only the Stripe shape is joined: a short serial, a lowercase or short prefix, or another label stays as it was", () => {
+    // a two-digit serial is not a Stripe serial; the empty cell after the value still means a split value, so no label value
+    assert.equal(
+      readInvoiceText(["Invoice number | 20D3D94E | \u0000 | 01"], {
+        fileName: "Invoice.pdf",
+      }).invoiceNumber,
+      null,
+    );
+    // an EMPTY middle cell is a generic table layout, not the Stripe hyphen (a NUL, a hyphen or an en dash): no joined number
+    // (barracuda, #2681: "Invoice number | 2026001 | | 123" must not become 2026001-123)
+    for (const line of [
+      "Invoice number | 20D3D94E | | 0001",
+      "Invoice number | 20D3D94E |   | 0001",
+      "Invoice number | 2026001A | | 123",
+    ])
+      assert.equal(
+        readInvoiceText([line], { fileName: "Invoice.pdf" }).invoiceNumber,
+        null,
+        line,
+      );
+    // an all-digit prefix is not the Stripe prefix (a 6-12 digit number, an empty-looking cell and 3-6 digits would join silently)
+    assert.equal(
+      readInvoiceText(["Invoice number | 2026001 | \u0000 | 123"], {
+        fileName: "Invoice.pdf",
+      }).invoiceNumber,
+      null,
+    );
+    // a prefix under six characters is not the customer prefix
+    assert.equal(
+      readInvoiceText(["Invoice number | AB12 | \u0000 | 0001"], {
         fileName: "Invoice.pdf",
       }).invoiceNumber,
       null,
@@ -1190,6 +1338,72 @@ describe("a known number when the text names no supplier tax number (Tisza 97)",
       withKnownNumber(read, TISZA, KNOWN).supplierTaxNumber,
       "14880568-2-43",
     );
+  });
+});
+
+/*
+  A GLS SZÁMLASZÁMA NEM ADÓSZÁM (acrobot 57891, 57900; mérve élesen 2026-11-20, 13 függő GLS PDF). A GLS számlaszáma HU + 8 jegy
+  (`HU00956903`), ami egy EU-s adószám alakja is: az olvasó adószámnak vette, a fájlnév ügyfélszámát (`100031291_20261112.pdf`)
+  számlaszámnak, és a NAV-sor (szám + a GLS adószáma) soha nem találkozott a PDF-fel. MI PIROSÍT: ha az olvasat adószáma egy ISMERT
+  számlaszám (NAV, feed, beszerzés), és mégis megmarad adószámnak; ha a szám nem az ismert számot kapja; ha a szállító adószáma nem
+  a NAV-soré lesz; ha egy valódi EU-s adószám (ami nem ismert számlaszám) is elvész.
+*/
+describe("a known invoice number that looks like a tax number (GLS)", () => {
+  const GLS = [
+    "GLS General Logistics Systems Hungary Kft.",
+    "SZÁMLA / INVOICE",
+    "HU00956903",
+    "Vevő: Acropora Kft.",
+    "Customer 100031291",
+    "Fizetendő: 15 240 Ft",
+  ];
+  const KNOWN_GLS = [
+    { number: "HU00956903", supplierTaxNumber: "12369410-2-41" },
+    { number: "HU00948583", supplierTaxNumber: "12369410-2-41" },
+  ];
+  const hints = { fileName: "100031291_20261112.pdf", subject: null };
+
+  it("the plain reading takes the number for a tax number and the customer number for the invoice number (the fault)", () => {
+    const read = readInvoiceText(GLS, hints);
+    assert.equal(read.supplierTaxNumber, "HU00956903");
+    assert.equal(read.invoiceNumber, "100031291");
+  });
+
+  it("the known number is the invoice number, and the supplier's tax number is the NAV row's", () => {
+    const read = withKnownNumber(
+      readInvoiceText(GLS, hints),
+      GLS,
+      KNOWN_GLS,
+      hints,
+    );
+    assert.deepEqual(
+      [read.invoiceNumber, read.numberFrom, read.supplierTaxNumber],
+      ["HU00956903", "NAV", "12369410-2-41"],
+    );
+  });
+
+  it("a real EU tax number that is not a known invoice number stays the supplier's", () => {
+    const read = {
+      invoiceNumber: "RE-1",
+      numberFrom: "LABEL" as const,
+      supplierTaxNumber: "HU12345678",
+    };
+    assert.equal(withKnownNumber(read, GLS, KNOWN_GLS, hints), read);
+  });
+
+  it("a real tax number stays the supplier's even when a known number stands in the text and the number came from the file name", () => {
+    // the early return is the guard: only a tax number that IS a known invoice number is let through it
+    const read = {
+      invoiceNumber: "IMG_1",
+      numberFrom: "FILE_NAME" as const,
+      supplierTaxNumber: "HU12345678",
+    };
+    assert.equal(withKnownNumber(read, GLS, KNOWN_GLS, hints), read);
+  });
+
+  it("an unknown number stays what the reader made of it (nothing to correct it with)", () => {
+    const read = readInvoiceText(GLS, hints);
+    assert.equal(withKnownNumber(read, GLS, [], hints), read);
   });
 });
 
@@ -1770,5 +1984,279 @@ describe("a bank account written in groups is not an invoice number", () => {
         number,
         line,
       );
+  });
+});
+
+/*
+  A JAVASOLT SZÁMLÁK „AZ ÖSSZEG NEM OLVASHATÓ” SORAI (task t-20261202-osszeg-nem-olvashato; mérve élesen 16 dokumentum
+  szövegén, acrobot 64743: a mainen 0, ezzel 10 végösszeg). A sorok a valódi számlák összesítő sorainak ALAKJA, cím és
+  személyes adat nélkül. MI PIROSÍT: ha egy új címke kimarad; ha a „Subtotal, no tax” címkének számít; ha a zárójeles
+  pénznem nem kerül be, vagy egy zárójeles SZÓ („Total (net)”) címke lesz; ha a csak ismert pénznemű találatra szűkítés
+  két ismert pénznem döntetlenjét is eldönti.
+*/
+describe("labelledTotal: the suggestions list's unread totals", () => {
+  const total = (lines: string[]) => labelledTotal(lines);
+
+  it("Kia Charge and EPODEX: Teljes (bruttó) összeg", () => {
+    assert.deepEqual(
+      total([
+        "Havi díj kezdve 2026. nov. 1. - 2026. nov. 30. | 1518,00 HUF | 1518,00 HUF",
+        "Teljes összeg* | 1518,00 HUF | 1518,00 HUF",
+        "Teljes bruttó összeg | 1518,00 HUF",
+      ]),
+      { gross: "1518", currency: "HUF" },
+    );
+    assert.deepEqual(
+      total([
+        "Nettó összeg | | HUF 74957.48",
+        "ÁFA | | HUF 0.00",
+        "Teljes összeg | | HUF 74957.48",
+      ]),
+      { gross: "74957.48", currency: "HUF" },
+    );
+  });
+
+  it("IONITY: Total invoice amount", () => {
+    assert.deepEqual(
+      total([
+        "Sum of individual amounts without value added tax | 3.717 HUF",
+        "VAT due on taxable supplies (27,00 %) | 1.003 HUF",
+        "Total invoice amount | 4.720 HUF",
+      ]),
+      { gross: "4720", currency: "HUF" },
+    );
+  });
+
+  it("Tessie, Budapest Airport, a Stripe receipt: Esedékes összeg, A kifizetett összeg, Amount paid", () => {
+    assert.deepEqual(
+      total([
+        "Részösszeg | 12,99 USD",
+        "Összesen | 12,99 USD",
+        "Esedékes összeg | 12,99 USD",
+      ]),
+      { gross: "12.99", currency: "USD" },
+    );
+    assert.deepEqual(
+      total([
+        "Összesen: Ft17.220,00",
+        "Nettó ár: | Ft13.559,00",
+        "A kifizetett összeg: Ft17.220,00",
+      ]),
+      { gross: "17220", currency: "HUF" },
+    );
+    assert.deepEqual(
+      total([
+        "Amount paid | $50.00",
+        "Subtotal | $50.00",
+        "Amount paid | $50.00",
+      ]),
+      { gross: "50", currency: "USD" },
+    );
+  });
+
+  it("Waterro: Total with discount, not the bare Total before the discount", () => {
+    assert.deepEqual(
+      total([
+        "Currency: EUR",
+        // both totals in a known currency, so only the label decides (the known-currency filter would not)
+        "Total : | | | | 3 517,56 EUR | 63,99 EUR | 3 517,56 EUR",
+        "Total with discount : | 3 453,57",
+        "TOTAL : | 3 453,57 EUR",
+      ]),
+      { gross: "3453.57", currency: "EUR" },
+    );
+  });
+
+  it("Schutznetze: Total, no tax; CONTROL: the Subtotal, no tax alone is no total", () => {
+    assert.deepEqual(
+      total([
+        "Subtotal, no tax | 198,00 €",
+        "Shipping with DHL | 12,00 €",
+        "Total, no tax | 210,00 €",
+      ]),
+      { gross: "210", currency: "EUR" },
+    );
+    assert.equal(total(["Subtotal, no tax | 198,00 €"]), null);
+  });
+
+  it("DOO Aquadecor: Total (€) and Total (RSD), the one in a currency we know", () => {
+    assert.deepEqual(
+      total(["Total (€) | 30.908,00", "Total (RSD) | 3.627.294,88"]),
+      { gross: "30908", currency: "EUR" },
+    );
+  });
+
+  it("CONTROL: a word in brackets is no currency, and two known currencies stay a tie", () => {
+    assert.equal(
+      total(["Total (net) | 100,00", "Total (gross) | 127,00", "Ft"]),
+      null,
+    );
+    assert.equal(total(["Total (€) | 10,00", "Total (HUF) | 4000"]), null);
+  });
+});
+
+/*
+  A TÁBLÁZAT-SOR VÉGÖSSZEGE (t-20261202-osszeg-nem-olvashato, második mérés: acrobot 64767, 10 élő dokumentum). A sorok a valódi
+  összesítő sorok ALAKJA, cím és név nélkül. MI PIROSÍT: ha a magyar „Összesen” sor nem tartalék-címke; ha a fejléc-„Total”
+  oszlopa nem a következő sorból olvas; ha a tételtáblázat „Total” oszlopa dönt az összesítőé helyett; ha a „Total -” fejléc
+  nem ismerős; ha a Total után nem csak pénznem-cella áll, és mégis fejlécnek számít.
+*/
+describe("labelledTotal: table rows", () => {
+  it("vidaXL and a negative Murexin document: the Hungarian Összesen row, its last value", () => {
+    assert.deepEqual(
+      labelledTotal([
+        "Fizetendő pénznem: HUF",
+        "Részösszeg | | | | 64606.30 | 0.00 | 64606.30",
+        "Összesen | | | 64606.30 | 0.00 | 64606.30",
+      ]),
+      { gross: "64606.3", currency: "HUF" },
+    );
+    assert.deepEqual(
+      labelledTotal([
+        "Összesen: | -1 221 883 | -329 908 | -1 551 791",
+        "áfa 27 %: | -329 908",
+        "Összesen:",
+        "-1 551 791 HUF",
+      ]),
+      { gross: "-1551791", currency: "HUF" },
+    );
+  });
+
+  it("Trotec: Total as the summary table's last column header, the value in the next row", () => {
+    assert.deepEqual(
+      labelledTotal([
+        "Pos. | Item No. | Description | Qty | Unit | Price | Price/each | Total | HUF",
+        "1 | 4610000201 | Pump TDP 370 E | 1,00 | pcs | 56692,13 | 56692,13",
+        "Net amount - | HUF | Freight | Sum b.tax | Total - | HUF",
+        "56692,13 | 2204,72 | 58896,85 | 58896,85",
+      ]),
+      { gross: "58896.85", currency: "HUF" },
+    );
+  });
+
+  it("CONTROL: a Total header followed by a value column is no total header", () => {
+    assert.equal(
+      labelledTotal([
+        "Item | Total | Discount",
+        "Pump | 100,00 | 10,00",
+        "EUR",
+      ]),
+      null,
+    );
+  });
+});
+
+/*
+  A NULLA ÖSSZEGŰ SZÁMLA (t-20261202-nulla-osszegu-szamla, acrobot 64793; a sorok a Google Payments élő számláinak ALAKJA). MI
+  PIROSÍT: ha a csupa nulla végösszeg-sor nem nulla bruttót ad; ha egy nem nulla végösszeg mellett a nulla dönt; ha a nulla sor
+  „üres” marad, és a következő sor idegen száma lesz a végösszeg; ha a mondat közepi „esedékes összeget” címke.
+*/
+describe("labelledTotal: a zero total", () => {
+  it("Google Payments: every total line is 0,00, so the total is zero, in the label's currency", () => {
+    assert.deepEqual(
+      labelledTotal([
+        "Részösszeg ebben a pénznemben: USD | | USD 0,00",
+        "teljes összeg ebben a pénznemben: USD | | USD 0,00",
+        "Árfolyam: USD 1 = HUF 329.615",
+        "Az esedékes összeget a fiókjához rendelt fizetési módon terheljük.",
+        "1. számú melléklet, összesen:",
+        "teljes összeg ebben a pénznemben: USD | | USD 0,00",
+      ]),
+      { gross: "0", currency: "USD" },
+    );
+  });
+
+  it("CONTROL: a non-zero total wins over a zero payable line (a paid invoice)", () => {
+    assert.deepEqual(
+      labelledTotal(["Végösszeg: 12 700 Ft", "Fizetendő: 0 Ft"]),
+      { gross: "12700", currency: "HUF" },
+    );
+  });
+
+  it("CONTROL: a zero on the label's line is its value: the next line's foreign number is not taken", () => {
+    // before: the zero was dropped, the label looked empty, and the next line's 3620 became the total
+    assert.deepEqual(labelledTotal(["Teljes összeg: 0,00 |", "3620 | USD"]), {
+      gross: "0",
+      currency: "USD",
+    });
+  });
+
+  it("CONTROL: the words inside a sentence are no label (az esedékes összeget)", () => {
+    assert.equal(
+      labelledTotal([
+        // no full stop and few words: without the word boundary the next line's number would be the total
+        "az esedékes összeget levonjuk",
+        "3620 USD",
+      ]),
+      null,
+    );
+  });
+});
+
+/*
+  AZ ELADÓ NEVE A SZÖVEGBŐL (t-20261202-javasolt-67-atnezes; a sorok az élő, továbbított számlák fejlécének ALAKJA, cím és személyes adat
+  nélkül; mérve 25 élő szövegen: 19 helyes név, 6 üres, rossz név nulla). MI PIROSÍT: ha egy alak (név + jogi forma, jogi forma + név,
+  idézőjeles név, kisbetűs márkanév) nem jön ki; ha a saját nevünk, egy tőke- vagy banksor, vagy két különböző cég mellett is nevet ad;
+  ha a kis- és nagybetűs írásmód két névnek számít; ha egy meglévő szállítónevet felülír.
+*/
+describe("sellerName", () => {
+  it("the live shapes: the name before or after its legal form, quoted, or a lower-case brand", () => {
+    assert.equal(
+      sellerName(["EPODEX GmbH | Gewerbestr. 1", "Acropora Kft."]),
+      "EPODEX GmbH",
+    );
+    assert.equal(
+      sellerName(["DOO AQUADECOR BACKGROUNDS ZRENJANIN"]),
+      "DOO AQUADECOR BACKGROUNDS ZRENJANIN",
+    );
+    assert.equal(
+      sellerName(["”KOM-ÉP Forgács” Kft. | Bank neve: | K&H"]),
+      "KOM-ÉP Forgács Kft.",
+    );
+    assert.equal(
+      sellerName(["vidaXL Commerce Europe B.V."]),
+      "vidaXL Commerce Europe B.V.",
+    );
+  });
+  it("the same company written twice is one name", () => {
+    assert.equal(
+      sellerName(["Fauna Marin GmbH", "FAUNA MARIN GmbH | Registergericht"]),
+      "Fauna Marin GmbH",
+    );
+  });
+  it("CONTROL: our own name, a capital or bank line, two companies, or no legal form give no name", () => {
+    assert.equal(sellerName(["Acropora Kft. | Budapest"]), null);
+    assert.equal(
+      sellerName(["Head office | S.A. with a capital of €40.000,00"]),
+      null,
+    );
+    assert.equal(sellerName(["EPODEX GmbH", "DHL Express GmbH"]), null);
+    assert.equal(sellerName(["Rechnung 40136785", "Kunden-Nr. 33620"]), null);
+  });
+  it("withSellerName keeps an existing supplier name", () => {
+    assert.deepEqual(
+      withSellerName(
+        {
+          invoiceNumber: "X",
+          numberFrom: null,
+          supplierTaxNumber: null,
+          supplierName: "Számlázz Kft.",
+        },
+        ["EPODEX GmbH"],
+      ),
+      {
+        invoiceNumber: "X",
+        numberFrom: null,
+        supplierTaxNumber: null,
+        supplierName: "Számlázz Kft.",
+      },
+    );
+    assert.equal(
+      withSellerName(
+        { invoiceNumber: "X", numberFrom: null, supplierTaxNumber: null },
+        ["EPODEX GmbH"],
+      ).sellerName,
+      "EPODEX GmbH",
+    );
   });
 });

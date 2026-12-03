@@ -7,6 +7,7 @@ import type {
 } from "@acropora/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { listedSelect } from "@/test/listed-option";
 import { OperationsTemplateEditorPage } from "./operations-template-editor-page";
 import { OperationsTemplatesPage } from "./operations-templates-page";
 
@@ -41,6 +42,29 @@ vi.mock("@/lib/api/asset-categories", () => ({
 }));
 const assets = vi.hoisted(() => ({ list: vi.fn() }));
 vi.mock("@/lib/api/assets", () => ({ assetsApi: assets }));
+const worksheets = vi.hoisted(() => ({ departments: vi.fn() }));
+vi.mock("@/lib/api/worksheets", () => ({ worksheetsApi: worksheets }));
+// a partner-választó saját tesztje megvan: itt egy gomb, ami egy partnert választ
+vi.mock("@/components/service-jobs/partner-picker", () => ({
+  PartnerPicker: ({
+    onPick,
+  }: {
+    onPick: (partner: {
+      customerId: string;
+      name: string;
+      partnerCode: string;
+    }) => void;
+  }) => (
+    <button
+      type="button"
+      onClick={() =>
+        onPick({ customerId: "c-fank", name: "Fánk", partnerCode: "FA" })
+      }
+    >
+      Partner kiválasztása
+    </button>
+  ),
+}));
 
 const auth = vi.hoisted(() => ({
   role: "ADMIN" as UserRole,
@@ -70,11 +94,10 @@ const TEMPLATE: OperationsTaskTemplateDto = {
   name: "Homokszűrő visszamosás",
   description: "Heti rutin",
   frequency: "WEEKLY",
+  uniformRecording: false,
   target: {
-    kind: "ASSET",
-    assetId: "a1",
-    assetNumber: "V2196",
-    name: "Homokszűrő",
+    kind: "ASSETS",
+    assets: [{ assetId: "a1", assetNumber: "V2196", name: "Homokszűrő" }],
   },
   isActive: true,
   fields: [
@@ -195,8 +218,9 @@ describe("a sablon szerkesztője", () => {
       name: "Új név",
       description: "Heti rutin",
       frequency: "WEEKLY",
-      assetId: "a1",
+      assetIds: ["a1"],
       assetCategoryId: null,
+      uniformRecording: false,
       fields: [
         {
           key: "vizora_elotte",
@@ -218,6 +242,181 @@ describe("a sablon szerkesztője", () => {
     });
   });
 
+  it("a többeszközös lista megmarad mentéskor, és a cél felirata a darabszámot mondja (task t-20261117-sablon-eszkozlista)", async () => {
+    const LIST: OperationsTaskTemplateDto = {
+      ...TEMPLATE,
+      target: {
+        kind: "ASSETS",
+        assets: [
+          { assetId: "a1", assetNumber: "V2196", name: "Homokszűrő" },
+          { assetId: "a2", assetNumber: "V2197", name: "Másik szűrő" },
+        ],
+      },
+    };
+    api.get.mockResolvedValue(LIST);
+    api.update.mockResolvedValue({ ...LIST, name: "Új név" });
+    render(<OperationsTemplateEditorPage templateId="t1" />);
+    fireEvent.change(await screen.findByLabelText("Sablon neve"), {
+      target: { value: "Új név" },
+    });
+    expect(screen.getByText("A sablon eszközei (2)")).toBeTruthy();
+    expect(screen.getByText("V2196 · Homokszűrő")).toBeTruthy();
+    expect(screen.getByText("V2197 · Másik szűrő")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Sablon mentése" }));
+    await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1));
+    expect(api.update.mock.calls[0]![2]).toMatchObject({
+      assetIds: ["a1", "a2"],
+      assetCategoryId: null,
+    });
+  });
+
+  it("helyszínről adható hozzá: partner, helyszín, jelölés, hozzáadás; a már a listában lévő nem jelölhető újra, és a mentés a teljes listát küldi (task t-20261117-sablon-eszkozlista)", async () => {
+    worksheets.departments.mockResolvedValue({
+      items: [
+        {
+          id: "d1",
+          parentId: null,
+          code: "BIO",
+          name: "Biodom",
+          isActive: true,
+        },
+      ],
+    });
+    assets.list.mockImplementation(
+      async (_token: string, query: URLSearchParams) =>
+        query.get("departmentId") === "d1"
+          ? {
+              items: [
+                { id: "a1", assetNumber: "V2196", name: "Homokszűrő" },
+                { id: "a5", assetNumber: "V2200", name: "Fehérjeleválasztó" },
+                { id: "a6", assetNumber: "V2201", name: "UV előtét" },
+              ],
+              pagination: {
+                page: 1,
+                pageSize: 100,
+                totalItems: 3,
+                totalPages: 1,
+              },
+            }
+          : {
+              items: [],
+              pagination: {
+                page: 1,
+                pageSize: 20,
+                totalItems: 0,
+                totalPages: 0,
+              },
+            },
+    );
+    api.get.mockResolvedValue(TEMPLATE);
+    api.update.mockResolvedValue(TEMPLATE);
+    render(<OperationsTemplateEditorPage templateId="t1" />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Partner kiválasztása" }),
+    );
+    fireEvent.change(await listedSelect("Helyszín", "d1"), {
+      target: { value: "d1" },
+    });
+    // a lista már tartalmazza az a1-et: az nem jelölhető újra
+    const listed = (await screen.findByLabelText(
+      /V2196 · Homokszűrő\s*\(már a listában\)/,
+    )) as HTMLInputElement;
+    expect(listed.disabled).toBe(true);
+    // csak a bejelölt kerül be: előbb egy, aztán a másik
+    fireEvent.click(await screen.findByLabelText("V2200 · Fehérjeleválasztó"));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Kijelöltek hozzáadása (1)" }),
+    );
+    expect(await screen.findByText("A sablon eszközei (2)")).toBeTruthy();
+    expect(screen.getByText("1 eszköz bekerült a listába.")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("V2201 · UV előtét"));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Kijelöltek hozzáadása (1)" }),
+    );
+    expect(await screen.findByText("A sablon eszközei (3)")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Sablon neve"), {
+      target: { value: "Új név" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Sablon mentése" }));
+    await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1));
+    expect(api.update.mock.calls[0]![2]).toMatchObject({
+      assetIds: ["a1", "a5", "a6"],
+      assetCategoryId: null,
+    });
+  });
+
+  it("a kételemű listából a megnevezett eszköz megy el, nem az első (a másik marad)", async () => {
+    api.get.mockResolvedValue({
+      ...TEMPLATE,
+      target: {
+        kind: "ASSETS",
+        assets: [
+          { assetId: "a1", assetNumber: "V2196", name: "Homokszűrő" },
+          { assetId: "a2", assetNumber: "V2197", name: "Másik szűrő" },
+        ],
+      },
+    });
+    render(<OperationsTemplateEditorPage templateId="t1" />);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Eltávolítás a listából: V2197 · Másik szűrő",
+      }),
+    );
+    expect(screen.getByText("A sablon eszközei (1)")).toBeTruthy();
+    expect(screen.getByText("V2196 · Homokszűrő")).toBeTruthy();
+    expect(screen.queryByText("V2197 · Másik szűrő")).toBeNull();
+  });
+
+  it("a gyors keresés mezőjének szövege rövid, hogy 1440 px-en se vágódjon le (acrobot, 2026-11-17: a hosszú szöveg levágódott)", async () => {
+    api.get.mockResolvedValue(TEMPLATE);
+    render(<OperationsTemplateEditorPage templateId="t1" />);
+    const field = (await screen.findByLabelText(
+      "Eszköz keresése",
+    )) as HTMLInputElement;
+    expect(field.placeholder).toMatch(/^Keresés számra vagy névre/);
+    expect(field.placeholder.length).toBeLessThanOrEqual(50);
+    // a doboz a szélesebb max-w-md, nem a szűk max-w-sm
+    expect(field.closest(".max-w-md")).not.toBeNull();
+  });
+
+  it("a gyors keresés csak az üzemben lévő eszközt kéri (az archiváltat a szerver mentéskor úgyis elutasítaná), és a találat a listára kerül", async () => {
+    assets.list.mockResolvedValue({
+      items: [{ id: "a9", assetNumber: "V2300", name: "Új szűrő" }],
+      pagination: { page: 1, pageSize: 20, totalItems: 1, totalPages: 1 },
+    });
+    api.get.mockResolvedValue(TEMPLATE);
+    render(<OperationsTemplateEditorPage templateId="t1" />);
+    fireEvent.change(await screen.findByLabelText("Eszköz keresése"), {
+      target: { value: "V23" },
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "V2300 · Új szűrő" }),
+    );
+    expect(await screen.findByText("A sablon eszközei (2)")).toBeTruthy();
+    const query = assets.list.mock.calls.at(-1)![1] as URLSearchParams;
+    expect(query.get("search")).toBe("V23");
+    expect(query.get("status")).toBe("IN_PLACE");
+  });
+
+  it("egy eszköz eltávolítható a listából, és az utolsó eltávolítása után a mentés tiltott (cél nélkül nem menthető)", async () => {
+    api.get.mockResolvedValue(TEMPLATE);
+    render(<OperationsTemplateEditorPage templateId="t1" />);
+    const save = (await screen.findByRole("button", {
+      name: "Sablon mentése",
+    })) as HTMLButtonElement;
+    fireEvent.change(await screen.findByLabelText("Sablon neve"), {
+      target: { value: "Új név" },
+    });
+    expect(save.disabled).toBe(false);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Eltávolítás a listából: V2196 · Homokszűrő",
+      }),
+    );
+    expect(screen.getByText("A sablon eszközei (0)")).toBeTruthy();
+    expect(save.disabled).toBe(true);
+  });
+
   it("a kivezetett mezők olvashatóan állnak a sablon alatt", async () => {
     api.get.mockResolvedValue(TEMPLATE);
     render(<OperationsTemplateEditorPage templateId="t1" />);
@@ -237,7 +436,7 @@ describe("a sablon szerkesztője", () => {
     // eszköz nélkül (az alapértelmezett cél eszköz) nem menthető
     expect(save.disabled).toBe(true);
     fireEvent.click(screen.getByText("Eszköz-kategória"));
-    fireEvent.change(screen.getByLabelText("Eszköz-kategória"), {
+    fireEvent.change(await listedSelect("Eszköz-kategória", "c1"), {
       target: { value: "c1" },
     });
     expect(save.disabled).toBe(false);
@@ -270,7 +469,7 @@ describe("a sablon szerkesztője", () => {
       target: { value: "Heti rutin" },
     });
     fireEvent.click(screen.getByText("Eszköz-kategória"));
-    fireEvent.change(screen.getByLabelText("Eszköz-kategória"), {
+    fireEvent.change(await listedSelect("Eszköz-kategória", "c1"), {
       target: { value: "c1" },
     });
     fireEvent.click(screen.getByRole("button", { name: "+ Mező hozzáadása" }));
@@ -298,8 +497,10 @@ describe("a sablon szerkesztője", () => {
       },
     ]);
     expect(api.create.mock.calls[0]![1].assetCategoryId).toBe("c1");
-    expect(navigation.replace).toHaveBeenCalledWith(
-      "/beallitasok/uzemeltetesi-naplo-sablonok/t9",
+    await waitFor(() =>
+      expect(navigation.replace).toHaveBeenCalledWith(
+        "/beallitasok/uzemeltetesi-naplo-sablonok/t9",
+      ),
     );
   });
 

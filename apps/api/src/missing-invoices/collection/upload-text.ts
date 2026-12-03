@@ -4,6 +4,7 @@ import {
   withBankReference,
   withKnownNumber,
   withLabelledTotal,
+  withSellerName,
   type InvoiceTextReading,
   type KnownInvoiceNumber,
 } from "./invoice-text.js";
@@ -52,5 +53,5 @@ export async function readUploadText(
     const reference = bankReference(lines, reading, hints, narratives);
     if (reference) reading = withBankReference(reading, lines, reference);
   }
-  return withLabelledTotal(reading, lines);
+  return withSellerName(withLabelledTotal(reading, lines), lines);
 }

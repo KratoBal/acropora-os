@@ -14,6 +14,7 @@ import type {
 import { createElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { answered } from "@/test/answered";
 import {
   lineState,
   PurchaseInvoiceEuEditorPage,
@@ -243,6 +244,32 @@ describe("PurchaseInvoiceEuEditorPage NAV bevételezés", () => {
     expect(purchasingApiMock.create).not.toHaveBeenCalled();
   });
 
+  /*
+    A VISSZALÉPÉS BAL FELÜL, KIS NYÍLLAL (Picasso 3.16): MI PIROSÍT: ha a hivatkozás újra a fejléc jobb oldalán áll gombként, vagy a cél vagy a felirat változik
+    (a NAV-számláról érkezve a NAV számlához, egyébként a listához).
+  */
+  it("the back link stands top left above the title, to the list (or to the NAV invoice when coming from it)", async () => {
+    navigation.params = new URLSearchParams();
+    const first = render(createElement(PurchaseInvoiceEuEditorPage));
+    const back = screen.getByRole("link", { name: "Vissza a listához" });
+    expect(back.getAttribute("href")).toBe("/beszerzes");
+    const title = screen.getByRole("heading", { level: 1 });
+    // it comes BEFORE the title in the page, and is not a button in the header's action area
+    expect(
+      back.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Vissza a/ })).toBeNull();
+    first.unmount();
+
+    navigation.params = new URLSearchParams("navInvoiceId=nav-invoice-1");
+    render(createElement(PurchaseInvoiceEuEditorPage));
+    expect(
+      screen
+        .getByRole("link", { name: "Vissza a NAV számlához" })
+        .getAttribute("href"),
+    ).toBe("/beszerzes/nav-szamlak/nav-invoice-1");
+  });
+
   it("a pénznemet fixen HUF-ként jeleníti meg", async () => {
     render(createElement(PurchaseInvoiceEuEditorPage));
 
@@ -255,9 +282,12 @@ describe("PurchaseInvoiceEuEditorPage NAV bevételezés", () => {
     render(createElement(PurchaseInvoiceEuEditorPage));
     await screen.findByRole("textbox", { name: "Pénznem" });
 
-    expect(
-      screen.getByText("Nettó összeg").nextElementSibling?.textContent,
-    ).toMatch(/^10\s?000 Ft$/);
+    // the field is there before the invoice is: the sum comes with the answer
+    await waitFor(() =>
+      expect(
+        screen.getByText("Nettó összeg").nextElementSibling?.textContent,
+      ).toMatch(/^10\s?000 Ft$/),
+    );
   });
 
   it("a rögzítési kérésben is HUF pénznemet küld", async () => {
@@ -554,8 +584,8 @@ describe("PurchaseInvoiceEuEditorPage NAV bevételezés", () => {
               name: "Teszt termék",
               primaryCategoryId: "category-1",
               brandId: undefined,
-              // #1199 P-026: a new product starts at the Hungarian standard rate
-              vatRate: 27,
+              // card f95615b5: nothing typed, so no rate is sent; the server takes the invoice line's own rate
+              vatRate: undefined,
               ean: undefined,
               supplierSku: undefined,
               webshopDraft: false,
@@ -1164,7 +1194,7 @@ describe("PurchaseInvoiceEuEditorPage új termék a számlasorból", () => {
       name: "Dupla Marin Coral Plugs 10 St., SB",
       primaryCategoryId: undefined,
       brandId: "brand-dupla",
-      vatRate: 27,
+      vatRate: undefined,
       ean: "4011444815934",
       supplierSku: "81593",
       // not asked for the webshop: the product stays out of the Medusa projection
@@ -1577,11 +1607,18 @@ describe("PurchaseInvoiceEuEditorPage várható beérkezésből", () => {
   it("the save books the arrival and closes the kept run", async () => {
     render(createElement(PurchaseInvoiceEuEditorPage));
     fireEvent.click(await screen.findByRole("button", { name: "Elfogadom" }));
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: "Számla rögzítése és készlet frissítése",
-      }),
+    const save = screen.getByRole("button", {
+      name: "Számla rögzítése és készlet frissítése",
+    });
+    // the form fills from a chain of answers (arrival, supplier, rate, suggestion): a save before the last one finds the
+    // form incomplete and sends nothing
+    await answered(
+      arrivalsApi.detail,
+      suppliersApiMock.detail,
+      purchasingApiMock.getExchangeRate,
+      purchasingApiMock.suggestLine,
     );
+    fireEvent.click(save);
 
     await waitFor(() => expect(purchasingApiMock.create).toHaveBeenCalled());
     const [, keres] = purchasingApiMock.create.mock.calls[0] ?? [];

@@ -87,6 +87,15 @@ function repositoryWith(
         inputs.push(price.toString());
         return variantId === "variant-1" ? { id: "priced" } : null;
       },
+      setVariantVatRate: async (
+        _id: string,
+        variantId: string,
+        rate: { toString(): string } | null,
+      ) => {
+        calls.push("setVariantVatRate");
+        inputs.push(rate === null ? null : rate.toString());
+        return variantId === "variant-1" ? { id: "vat-set" } : null;
+      },
       setImageAltText: async (
         _id: string,
         imageId: string,
@@ -469,6 +478,40 @@ describe("ProductService", () => {
         ),
       NotFoundException,
     );
+  });
+
+  /*
+    A VÁLTOZAT ÁFA-KULCSA (kártya f95615b5). MI PIROSÍT: ha egy UNAS-gazdájú termék kulcsa írható (a tükör tartja); ha a
+    törlés (null) nem jut el a tárolóig; ha egy másik termék változata 404 helyett csendben átmegy.
+  */
+  it("sets or clears a variant's VAT rate only on a product the OS owns", async () => {
+    const own = repositoryWith({
+      id: "product-1",
+      catalogAuthority: "ACROPORA",
+    });
+    const service = new ProductService(own.repository);
+    assert.deepEqual(
+      await service.setVariantVatRate("product-1", "variant-1", 18, "user-1"),
+      { id: "vat-set" },
+    );
+    await service.setVariantVatRate("product-1", "variant-1", null);
+    assert.deepEqual(own.inputs, ["18", null]);
+    await assert.rejects(
+      () => service.setVariantVatRate("product-1", "variant-of-another", 27),
+      NotFoundException,
+    );
+
+    const unas = repositoryWith({ id: "product-1", catalogAuthority: "UNAS" });
+    await assert.rejects(
+      () =>
+        new ProductService(unas.repository).setVariantVatRate(
+          "product-1",
+          "variant-1",
+          27,
+        ),
+      ConflictException,
+    );
+    assert.deepEqual(unas.calls, []);
   });
 
   /** THE IMAGE EDITOR (T4.1-D3, slice 4): OS-owned products only; a blank alt is no alt. */

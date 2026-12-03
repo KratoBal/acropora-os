@@ -54,6 +54,11 @@ export interface AttendanceSchedule {
 export interface AttendanceDayEntry {
   /** "YYYY-MM-DD". */
   date: string;
+  /**
+   * Whether the employee set this entry themselves (their own advance mark, S3), as against an admin. Present where the
+   * server knows it; the own sheet offers to change or undo only these (barracuda on #2516).
+   */
+  setByEmployee?: boolean;
   kind: AttendanceDayKind;
   /** Only on a WORKED day; null on the others (they print a mark, not times). */
   start: string | null;
@@ -184,40 +189,79 @@ export function attendanceDayProblem(input: AttendanceDayInput): string | null {
   return null;
 }
 
-/**
- * WHAT AN EMPLOYEE MAY MARK FOR THEMSELVES (os-jelenleti-iv, S3; brief point 3): leave and day off, IN ADVANCE, from
- * tomorrow on. Sick days, other times and anything in the past stay with the admin (`attendance.manage`), and so does a day
- * an admin already marked otherwise: the employee neither overwrites nor removes it.
- */
-export const ATTENDANCE_SELF_KINDS = [
-  "LEAVE",
-  "DAY_OFF",
-] as const satisfies readonly AttendanceDayKind[];
-
 /** The sentence for a day an admin already marked otherwise (also the API's 409 when that happens during the write). */
 export const ATTENDANCE_SELF_TAKEN =
   "Ezen a napon már más jelölés áll; módosítani az adminisztrátor tud.";
 
-const isSelfKind = (kind: AttendanceDayKind | null | undefined) =>
-  kind !== null &&
-  kind !== undefined &&
-  (ATTENDANCE_SELF_KINDS as readonly string[]).includes(kind);
+/**
+ * THE EMPLOYEE'S OWN DAYS (t-20261201-jelenleti-sajat-nap; Balázs 2026-12-01 05:58 UTC: "Visszamenoleg nem tud beirni az
+ * illeto es elore is csak szabadnapot es szabadsagot lehet rogziteni", 05:59 UTC: "Lezarasig visszamenoleg eleg").
+ *
+ * An employee writes and corrects their own days, any kind (other times, sick, leave, day off), back to the past and ahead,
+ * UNTIL THE MONTH IS CLOSED: a month is closed once a copy was printed for signature (S2d), and from then on only an admin
+ * (`attendance.manage`) changes it, and the sheet flags the difference from the signed copy. Every change is audited (who,
+ * when, the old and the new value), like an admin's.
+ *
+ * Two limits stay: a sick day is not marked ahead (it is not known yet), and a day an admin marked is not the employee's to
+ * overwrite or remove (barracuda on #2515: Luca's reconciled leave stays hers).
+ */
+export const ATTENDANCE_OWN_MONTH_CLOSED =
+  "Ez a hónap már aláírásra került; módosítani az adminisztrátor tud.";
+export const ATTENDANCE_OWN_SICK_AHEAD =
+  "Betegséget csak a mai napig lehet jelölni, előre nem.";
+/** A note an admin wrote is not the employee's to change or remove, like an admin's mark (barracuda on #3097). */
+export const ATTENDANCE_NOTE_TAKEN =
+  "Ezt a megjegyzést az adminisztrátor írta; módosítani ő tud.";
 
-/** Why an employee may not set or remove their own mark on `date`; null when they may. `today` is the Budapest day. */
-export function attendanceSelfMarkProblem(input: {
-  /** The mark to set; undefined when removing. */
-  kind?: AttendanceDayKind;
+/** Why an employee may not set (`day`) or remove (no `day`) their own entry on `date`; null when they may. */
+export function attendanceOwnDayProblem(input: {
+  /** The entry to set; undefined when removing. */
+  day?: AttendanceDayInput;
   date: string;
+  /** The Budapest day. */
   today: string;
-  /** The kind already on the day, or null. */
-  existing: AttendanceDayKind | null;
+  /** A copy of the date's month was printed for signature. */
+  monthClosed: boolean;
+  /** The day carries an entry someone else (an admin) set. */
+  takenByOther: boolean;
 }): string | null {
-  if (input.kind !== undefined && !isSelfKind(input.kind))
-    return "Magadnak csak szabadságot vagy szabadnapot jelölhetsz.";
   if (!isAttendanceDate(input.date)) return `Nem érvényes dátum: ${input.date}`;
-  if (input.date <= input.today)
-    return "Előre, a holnapi vagy egy későbbi napra jelölhetsz; a mai és a korábbi napokat az adminisztrátor módosítja.";
-  if (input.existing !== null && !isSelfKind(input.existing))
-    return ATTENDANCE_SELF_TAKEN;
+  if (input.day) {
+    const problem = attendanceDayProblem(input.day);
+    if (problem) return problem;
+    if (input.day.kind === "SICK" && input.date > input.today)
+      return ATTENDANCE_OWN_SICK_AHEAD;
+  }
+  if (input.monthClosed) return ATTENDANCE_OWN_MONTH_CLOSED;
+  if (input.takenByOther) return ATTENDANCE_SELF_TAKEN;
   return null;
+}
+
+/**
+ * A DAY'S NOTE (Balázs 2026-12-01 06:00 UTC: the employee writes a note to a day, e.g. "Biodom ügyelet", and the monthly
+ * sheet shows it). One line, because the sheet and its PDF print it in one cell.
+ */
+export const ATTENDANCE_NOTE_MAX_LENGTH = 120;
+
+/** The note as stored: trimmed, inner runs of spaces kept as they are. */
+export const attendanceNoteText = (note: string): string => note.trim();
+
+/** Why a note is refused; null when it is fine. An empty note is a removal, not a save. */
+export function attendanceNoteProblem(note: string): string | null {
+  const text = attendanceNoteText(note);
+  if (!text) return "A megjegyzés üres.";
+  if (text.length > ATTENDANCE_NOTE_MAX_LENGTH)
+    return `A megjegyzés legfeljebb ${ATTENDANCE_NOTE_MAX_LENGTH} karakter lehet.`;
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(text))
+    return "A megjegyzés egy sor legyen, sortörés nélkül.";
+  return null;
+}
+
+export interface AttendanceDayNote {
+  /** "YYYY-MM-DD". */
+  date: string;
+  note: string;
+  /** Whether the employee wrote it themselves, where the server knows it: only such a note is theirs to change. */
+  setByEmployee?: boolean;
 }

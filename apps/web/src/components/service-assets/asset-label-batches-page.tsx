@@ -222,6 +222,7 @@ export function AssetLabelBatchesPage() {
   return (
     <div className="space-y-4">
       <PageHeader
+        eyebrow="Beállítások"
         title="Eszköz-matricák"
         description="Kódok generálása kötegben, a korábbi kötegek listája, nyomtatható CSV letöltése."
       />
@@ -382,12 +383,12 @@ export function AssetLabelBatchesPage() {
               return (
                 <li
                   key={batch.id}
-                  className="flex flex-wrap items-center gap-2 border-b pb-2 text-sm last:border-0"
+                  className="flex flex-wrap items-center gap-2 border-b border-pilot-grey-200 pb-2 text-sm last:border-0"
                 >
                   <span className="font-medium">
                     {batchTimestampLabel(batch.createdAt)}
                   </span>
-                  <span className="text-dusk-600">
+                  <span className="text-dusk-700">
                     {batchSummaryLine(batch)}
                   </span>
                   {azonosPerc ? (

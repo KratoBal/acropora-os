@@ -17,7 +17,6 @@ import {
 } from "@acropora/ui";
 import {
   hasPermission,
-  PARTNER_ORDER_BACKLOG_DAYS_MAX,
   PARTNER_ORDER_CHAIN_FILTERS,
   PARTNER_ORDER_STATUSES,
   PERMISSIONS,
@@ -26,6 +25,7 @@ import {
   type PartnerOrderListItemDto,
   type PartnerOrderListResponse,
 } from "@acropora/types";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -33,6 +33,7 @@ import { useAuth } from "@/components/auth/auth-provider";
 import { PilotThemeRoot } from "@/components/pilot/pilot-ui";
 import { partnerOrdersApi } from "@/lib/api/partner-orders";
 import { urlPage, useUrlQuery } from "@/lib/navigation/use-url-query";
+import { useUrlSort } from "@/lib/navigation/use-url-sort";
 import {
   errorText,
   formatQuoteMoney,
@@ -46,6 +47,7 @@ import {
   PARTNER_ORDER_STATUS,
   PARTNER_ORDERS_PATH,
 } from "./partner-order-format";
+import { menuEyebrow } from "@/components/navigation";
 
 const PAGE_SIZE = 25;
 
@@ -54,6 +56,12 @@ const PAGE_SIZE = 25;
  * állapot és a lap az URL-ben áll. Az „Elfogadott ajánlatok” sáv azokat az ajánlatokat mutatja, amelyekből
  * még nincs megrendelés: innen lehet továbbvinni őket az elfogadás után.
  */
+/** A lista rendezhető oszlopai: a táblázat oszlop-azonosítója -> a szerver rendezési mezeje (`PARTNER_ORDER_LIST_SORT_FIELDS`). Csak a szám és a partner; az indok a típusnál áll. */
+export const PARTNER_ORDER_SORT_COLUMNS = {
+  order: "orderNumber",
+  partner: "customerName",
+} as const;
+
 export function PartnerOrderListPage() {
   const { session } = useAuth();
   const router = useRouter();
@@ -66,6 +74,7 @@ export function PartnerOrderListPage() {
   );
 
   const { params, update } = useUrlQuery();
+  const { sort, onSort, apiSort } = useUrlSort(PARTNER_ORDER_SORT_COLUMNS);
   const page = urlPage(params);
   const appliedSearch = params.get("q") ?? "";
   const statusFilter = params.get("status") ?? "";
@@ -80,9 +89,6 @@ export function PartnerOrderListPage() {
   const backlogOnly = params.get("backlog") === "1";
   // the days setting (S4b): the saved value, and what is typed in the field
   const [backlogDays, setBacklogDays] = useState<number | null>(null);
-  const [daysText, setDaysText] = useState("");
-  const [savingDays, setSavingDays] = useState(false);
-  const [daysError, setDaysError] = useState<string | null>(null);
   const [dense, setDense] = useState(false);
   const [search, setSearch] = useState(appliedSearch);
   const [data, setData] = useState<PartnerOrderListResponse | null>(null);
@@ -134,8 +140,21 @@ export function PartnerOrderListPage() {
     if (stageFilter) value.set("stage", stageFilter);
     if (openOnly) value.set("open", "1");
     if (backlogOnly) value.set("backlog", "1");
+    // a rendezés csak ismert mezőre és érvényes irányra kerül a kérésbe (a lista kérése amúgy is felsorolt mezőkből épül)
+    if (apiSort) {
+      value.set("sort", apiSort.sort);
+      value.set("direction", apiSort.direction);
+    }
     return value;
-  }, [appliedSearch, backlogOnly, openOnly, page, stageFilter, statusFilter]);
+  }, [
+    apiSort,
+    appliedSearch,
+    backlogOnly,
+    openOnly,
+    page,
+    stageFilter,
+    statusFilter,
+  ]);
 
   useEffect(() => {
     if (!canView) return;
@@ -144,34 +163,11 @@ export function PartnerOrderListPage() {
       .settings(token, controller.signal)
       .then((settings) => {
         setBacklogDays(settings.backlogDays);
-        setDaysText(String(settings.backlogDays));
       })
       // the list works without the setting: a failed read leaves the field empty and the badge rule is the server's
       .catch(() => undefined);
     return () => controller.abort();
   }, [canView, token]);
-
-  const daysValid =
-    /^\d{1,3}$/.test(daysText.trim()) &&
-    Number(daysText) <= PARTNER_ORDER_BACKLOG_DAYS_MAX;
-  const saveDays = async () => {
-    if (!daysValid) return;
-    setSavingDays(true);
-    setDaysError(null);
-    try {
-      const saved = await partnerOrdersApi.saveSettings(
-        token,
-        Number(daysText),
-      );
-      setBacklogDays(saved.backlogDays);
-      setDaysText(String(saved.backlogDays));
-      await load();
-    } catch (cause) {
-      setDaysError(errorText(cause, "A beállítás nem menthető."));
-    } finally {
-      setSavingDays(false);
-    }
-  };
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -216,6 +212,7 @@ export function PartnerOrderListPage() {
   const columns: PilotTableColumn<PartnerOrderListItemDto>[] = [
     {
       id: "order",
+      sortable: true,
       header: "Megrendelés",
       width: "24%",
       cell: (row) => (
@@ -227,6 +224,7 @@ export function PartnerOrderListPage() {
     },
     {
       id: "partner",
+      sortable: true,
       header: "Partner",
       width: "17%",
       cell: (row) => row.customerName ?? "—",
@@ -312,7 +310,8 @@ export function PartnerOrderListPage() {
   return (
     <PilotThemeRoot theme="light" className="space-y-6">
       <PilotPageHeader
-        eyebrow="Értékesítés / Megrendelések"
+        // the line above the title is the page's menu entry (Picasso R7)
+        eyebrow={menuEyebrow("/megrendelesek") ?? undefined}
         title="Megrendelések"
         description="Az elfogadott ajánlatoktól a számláig: aláírt megrendelőlap, teljesítésigazolás és számla egy helyen."
       />
@@ -428,43 +427,22 @@ export function PartnerOrderListPage() {
         </PilotButton>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 text-sm text-pilot-grey-600">
-        <span>
-          Hátralékos: nyitott megrendelés, teljesítetlen tétellel, amelyen ennyi
-          napja nincs mozgás:
-        </span>
-        <div className="w-20">
-          <PilotInput
-            aria-label="Hátralék napjai"
-            inputMode="numeric"
-            value={daysText}
-            disabled={!canManage || backlogDays === null}
-            onChange={setDaysText}
-          />
-        </div>
-        <span>nap</span>
-        {canManage ? (
-          <PilotButton
-            variant="secondary"
-            disabled={
-              !daysValid || savingDays || Number(daysText) === backlogDays
-            }
-            onClick={() => void saveDays()}
-          >
-            {savingDays ? "Mentés…" : "Mentés"}
-          </PilotButton>
-        ) : null}
-        {!daysValid && daysText !== "" ? (
-          <span role="alert" className="text-pilot-red-700">
-            0 és {PARTNER_ORDER_BACKLOG_DAYS_MAX} közötti egész szám kell.
-          </span>
-        ) : null}
-        {daysError ? (
-          <span role="alert" className="text-pilot-red-700">
-            {daysError}
-          </span>
-        ) : null}
-      </div>
+      {/*
+        A HÁTRALÉK HATÁRA MÁR NEM ITT ÁLL (Picasso 3.8): a beállítás a Beállítások alatt van; a lista kimondja a mostani értéket, és oda mutat.
+      */}
+      <p className="text-sm text-pilot-grey-600">
+        Hátralékos: nyitott megrendelés, teljesítetlen tétellel
+        {backlogDays !== null
+          ? `, amelyen ${backlogDays} napja nincs mozgás`
+          : ""}
+        .{" "}
+        <Link
+          href="/beallitasok/megrendeles-hatralek"
+          className="text-pilot-aqua-700 hover:underline"
+        >
+          A határ beállítása
+        </Link>
+      </p>
 
       {error ? (
         <Alert
@@ -493,6 +471,8 @@ export function PartnerOrderListPage() {
         <>
           <PilotDataTable
             columns={columns}
+            sort={sort}
+            onSort={onSort}
             rows={data.items}
             rowKey={(row) => row.id}
             dense={dense}

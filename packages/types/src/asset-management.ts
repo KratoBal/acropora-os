@@ -188,7 +188,7 @@ export type AssetOwnerType = "CUSTOMER" | "SUPPLIER";
  * A DTO masolata ugyanakkor MEGSZUNT: az a fajl mar ebbol a halmazbol dolgozik.
  */
 export type AssetDocumentType =
-  "INVOICE" | "WARRANTY" | "MANUAL" | "OTHER" | "PHOTO";
+  "INVOICE" | "WARRANTY" | "MANUAL" | "OTHER" | "PHOTO" | "SERVICE_WORKSHEET";
 
 export type AssetEventType =
   | "CREATED"
@@ -581,6 +581,20 @@ export interface AssetDetail extends AssetListItem {
   warrantyExpiresAt?: string;
   serviceIntervalDays?: number;
   lastServicedAt?: string;
+  /**
+   * "SZERVIZBEN" (kártya e8d15fd8): az eszközt egy nyitott általános karbantartás miatt kiszerelték és szervizbe vitték, visszaszerelve még nincs. SZÁRMAZTATOTT jelzés a lap lépéseiből,
+   * nem tárolt állapot: a lap lezárása vagy a visszaszerelés megszünteti.
+   */
+  atService?: { serviceJobId: string; jobNumber: string; since: string };
+  /**
+   * A KARBANTARTÁS GYAKORISÁGA FAJTÁNKÉNT, HÓNAPBAN (kártya c8f4ec0c). A mező megléte a fajta bekapcsolt
+   * állapota: hiányzik = nincs bekapcsolva. Az utolsó elvégzés az utolsó aláírt, ilyen fajtájú karbantartási
+   * munkalap ideje; a következő esedékes nap az `asset-maintenance.ts` szabálya szerint számolódik.
+   */
+  preventiveIntervalMonths?: number;
+  generalIntervalMonths?: number;
+  preventiveLastDoneAt?: string;
+  generalLastDoneAt?: string;
   notes?: string;
   archivedAt?: string;
   product?: AssetProductSummary;
@@ -597,7 +611,13 @@ export interface AssetDetail extends AssetListItem {
  * allitas irhato.
  */
 export interface AssetDeletionBlockers {
+  /** A HIBAJEGYEK (`kind: "REPAIR"`), amelyeken az eszköz áll. */
   serviceJobs: number;
+  /**
+   * A KARBANTARTÁSI LAPOK (`kind: "MAINTENANCE"`), amelyeken az eszköz áll: KÜLÖN szám és külön szó, mert a karbantartási lap nem hibajegy
+   * (Balázs, 2026-11-18 11:31 UTC; acrobot 56109). Akadály ugyanúgy, mint a hibajegy (a kapcsolat `Restrict`).
+   */
+  maintenanceSheets: number;
   worksheetLines: number;
   childAssets: number;
   /**
@@ -688,6 +708,9 @@ export interface CreateAssetInput {
   serviceIntervalDays?: number;
   lastServicedAt?: string;
   nextServiceAt?: string;
+  /** Gyakoriság hónapban fajtánként; a megléte a bekapcsolás (kártya c8f4ec0c). */
+  preventiveIntervalMonths?: number;
+  generalIntervalMonths?: number;
   notes?: string;
   /**
    * AZ ELŐRE NYOMTATOTT MATRICA KÓDJA, ha a szerelő a helyszínen beolvasta.
@@ -763,6 +786,9 @@ export interface UpdateAssetInput {
   serviceIntervalDays?: number | null;
   lastServicedAt?: string | null;
   nextServiceAt?: string | null;
+  /** `null` kikapcsolja a fajtát, szám bekapcsolja vagy átírja (hónap); hiányzó mező nem változtat. */
+  preventiveIntervalMonths?: number | null;
+  generalIntervalMonths?: number | null;
   notes?: string | null;
   expectedUpdatedAt: string;
   /**

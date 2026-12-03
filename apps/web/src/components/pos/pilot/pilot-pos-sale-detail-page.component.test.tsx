@@ -30,6 +30,8 @@ const navigation = vi.hoisted(() => ({
 
 const api = vi.hoisted(() => ({
   getSale: vi.fn(),
+  // the point reversal card (d21d0594): no accrued point here, so the card stays away
+  saleLoyaltyReversals: vi.fn(),
 }));
 
 const auth = vi.hoisted(() => ({
@@ -101,9 +103,18 @@ beforeEach(() => {
   auth.session = ownerSession;
   navigation.push.mockReset();
   api.getSale.mockReset();
+  api.saleLoyaltyReversals.mockReset();
+  api.saleLoyaltyReversals.mockResolvedValue({ mode: null });
 });
 
 describe("PilotPosSaleDetailPage", () => {
+  it("visszalép a pénztárhoz a közös nyíl-linkkel", async () => {
+    api.getSale.mockResolvedValue(saleDetail);
+    render(createElement(PilotPosSaleDetailPage, { saleId: "sale-1" }));
+    const back = await screen.findByRole("link", { name: "Pénztár" });
+    expect(back).toHaveAttribute("href", "/pos");
+  });
+
   it("orders.view jogosultság nélkül megtagadja a hozzáférést, és nem indul API-hívás", () => {
     auth.session = null;
 

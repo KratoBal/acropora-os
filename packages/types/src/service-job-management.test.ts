@@ -65,6 +65,47 @@ function removal(id: string, removedAt: string) {
   };
 }
 
+describe("serviceJobTimeline: az általános karbantartás lépései", () => {
+  const steps = {
+    removedAt: "2026-09-10T08:00:00.000Z",
+    atServiceAt: "2026-09-10T09:00:00.000Z",
+    reinstalledAt: null,
+    commissionedAt: null,
+  };
+
+  it("a rögzített lépések idővonal-bejegyzést kapnak, a rögzítetlenek nem", () => {
+    const timeline = serviceJobTimeline({
+      documentRemovals: [],
+      events: [event("e1", "2026-09-01T08:00:00.000Z")],
+      worksheets: [],
+      assets: [],
+      maintenanceSteps: steps,
+    });
+    assert.deepEqual(
+      timeline.map((entry) => `${entry.kind}:${entry.sortKey}`),
+      ["step:1", "step:0", "status:e1"],
+    );
+    const step = timeline[0];
+    assert.equal(step?.kind === "step" ? step.step : null, "AT_SERVICE");
+  });
+
+  it("lépések nélkül (hibajegy, megelőző lap) nincs lépés-bejegyzés", () => {
+    for (const maintenanceSteps of [undefined, null]) {
+      const timeline = serviceJobTimeline({
+        documentRemovals: [],
+        events: [event("e1", "2026-09-01T08:00:00.000Z")],
+        worksheets: [],
+        assets: [],
+        maintenanceSteps,
+      });
+      assert.deepEqual(
+        timeline.map((entry) => entry.kind),
+        ["status"],
+      );
+    }
+  });
+});
+
 describe("serviceJobTimeline", () => {
   it("a három forrást egy sorba fésüli, legújabb felül", () => {
     const timeline = serviceJobTimeline({

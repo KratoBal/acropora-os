@@ -36,6 +36,8 @@ import {
 import {
   BANK_TRANSFER_PROVIDER_ID,
   orderPaymentProviderId,
+  primaryPaymentCollection,
+  externalSettlingNumber,
 } from "./webshop-orders.rules.js";
 import { WebshopOrdersRepository } from "./webshop-orders.repository.js";
 import { WebshopOrdersService } from "./webshop-orders.service.js";
@@ -46,6 +48,9 @@ const statusOf = (
   code && (WEBSHOP_ORDER_STATUSES as readonly string[]).includes(code)
     ? (code as WebshopOrderStatus)
     : null;
+
+/** A táblába írt részlet felső határa: a kliens szerződése szerint csak kulcsnevek, de a hossz ettől független. */
+const AUDIT_DETAIL_LIMIT = 500;
 
 /** A szállító hibája HTTP-ként, a kollegának szóló mondattal (a részlet csak naplóba megy). */
 const HTTP_OF: Record<CarrierErrorCode, number> = {
@@ -61,6 +66,7 @@ const HTTP_OF: Record<CarrierErrorCode, number> = {
   DUPLICATE: 409,
   UNCONFIRMED: 409,
   NO_PARCEL: 404,
+  READ_ONLY: 409,
 };
 
 /**
@@ -83,7 +89,11 @@ export class WebshopOrderParcelService {
   ) {}
 
   /** A szállító hibája a felületnek; minden más változatlanul megy tovább. */
-  private async carrier<T>(work: () => Promise<T>): Promise<T> {
+  private async carrier<T>(
+    work: () => Promise<T>,
+    /** Ha megvan, a szállító VÁRATLAN válasza táblába is kerül (a napló egy újraindítással elvész). */
+    audit?: { orderId: string; operation: string; userId: string | null },
+  ): Promise<T> {
     try {
       return await work();
     } catch (error) {
@@ -91,6 +101,21 @@ export class WebshopOrderParcelService {
         this.logger.warn(
           `${error.message}${error.detail ? `: ${error.detail}` : ""}`,
         );
+        if (audit && error.code === "UNEXPECTED_RESPONSE")
+          await this.repository
+            .recordCarrierUnexpectedResponse({
+              userId: audit.userId,
+              orderId: audit.orderId,
+              operation: audit.operation,
+              carrier: error.carrier,
+              detail: error.detail?.slice(0, AUDIT_DETAIL_LIMIT) ?? null,
+            })
+            // best effort: a kollegának szóló válasz nem változik azon, hogy a nyom nem íródott
+            .catch((auditError: unknown) =>
+              this.logger.warn(
+                `carrier answer audit failed: ${auditError instanceof Error ? auditError.name : "UNKNOWN"}`,
+              ),
+            );
         throw new HttpException(error.userMessage, HTTP_OF[error.code]);
       }
       throw error;
@@ -104,8 +129,11 @@ export class WebshopOrderParcelService {
     now = new Date(),
   ): Promise<WebshopOrderParcelResult> {
     const { order, status } = await this.orders.source(orderId);
-    const invoice = (await this.repository.invoices([orderId])).get(orderId);
-    // előre utalásnál a számlát a Számlázz.hu állítja ki (bb3a6bd5)
+    // the invoice, or after an advance the issued final invoice (S4): either releases the parcel
+    const invoice = (await this.repository.settlingInvoices([orderId])).get(
+      orderId,
+    );
+    // előre utalásnál a Számlázz.hu számlája is számít (bb3a6bd5; az Autokassza ma ki van kapcsolva, d31a66a3 S1)
     const external =
       invoice?.status === "ISSUED"
         ? undefined
@@ -115,10 +143,14 @@ export class WebshopOrderParcelService {
       status: statusOf(status?.status),
       storePickup: shipping.storePickup,
       carrier: shipping.carrier,
-      invoiceIssued: invoice?.status === "ISSUED" || external !== undefined,
+      // an advance invoice (ES, or the OS's own advance) does not release the parcel: only an invoice or a final invoice (S2)
+      invoiceIssued:
+        invoice?.status === "ISSUED" ||
+        externalSettlingNumber(external) !== null,
       bankTransfer:
-        orderPaymentProviderId(order.payment_collections?.[0]) ===
-        BANK_TRANSFER_PROVIDER_ID,
+        orderPaymentProviderId(
+          primaryPaymentCollection(order.payment_collections),
+        ) === BANK_TRANSFER_PROVIDER_ID,
     });
     if (refusal) throw new ConflictException(refusal);
     // a fizetés útja: feloldott zárolásnál csak a link kifizetése után (a webshop 5xx-e itt NEM nyelődik el)
@@ -135,31 +167,33 @@ export class WebshopOrderParcelService {
 
     const parcelSize = sizeFor(input.carrier, size);
     const courierNote = notesOf(order.metadata).carrier ?? undefined;
-    const parcel = await this.carrier(() =>
-      this.parcels.createParcel({
-        commerceOrderId: order.id,
-        displayId: order.display_id,
-        carrier: input.carrier,
-        recipient: input.recipient,
-        destination: input.destination,
-        ...(parcelSize ? { size: parcelSize } : {}),
-        ...(input.codHuf ? { codHuf: input.codHuf } : {}),
-        // az utánvét hivatkozása a számla sorszáma, a címkén a rendelésszám (Balázs, emlék 2109)
-        ...(input.codHuf && invoice?.number
-          ? { codReference: invoice.number }
-          : {}),
-        /*
+    const parcel = await this.carrier(
+      () =>
+        this.parcels.createParcel({
+          commerceOrderId: order.id,
+          displayId: order.display_id,
+          carrier: input.carrier,
+          recipient: input.recipient,
+          destination: input.destination,
+          ...(parcelSize ? { size: parcelSize } : {}),
+          ...(input.codHuf ? { codHuf: input.codHuf } : {}),
+          // az utánvét hivatkozása a számla sorszáma, a címkén a rendelésszám (Balázs, emlék 2109)
+          ...(input.codHuf && invoice?.number
+            ? { codReference: invoice.number }
+            : {}),
+          /*
           A SZÁLLÍTÓNAK SZÓLÓ ÜZENET (commerce #493) a rendelés metaadatán áll,
           és csak házhoz szállításnál értelmes (a pénztár másutt törli). GLS-nél
           a címke szövegébe kerül a rendelésszám után (a kliens 40 karakterre
           vág), Foxpostnál a futárnak szóló mezőbe.
         */
-        labelContent: courierNote
-          ? `Rendelés #${order.display_id} · ${courierNote}`
-          : `Rendelés #${order.display_id}`,
-        ...(courierNote ? { courierNote } : {}),
-        createdByUserId: user.id,
-      }),
+          labelContent: courierNote
+            ? `Rendelés #${order.display_id} · ${courierNote}`
+            : `Rendelés #${order.display_id}`,
+          ...(courierNote ? { courierNote } : {}),
+          createdByUserId: user.id,
+        }),
+      { orderId: order.id, operation: "create", userId: user.id },
     );
 
     let notice: WebshopShippingNoticeOutcome;

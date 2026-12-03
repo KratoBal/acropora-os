@@ -11,7 +11,10 @@ import {
   MedusaAdminHttpError,
   type MedusaAdminClient,
 } from "../../integrations/medusa/medusa-admin.client.js";
-import { WebshopMailOutboxService } from "./webshop-mail-outbox.service.js";
+import {
+  WebshopMailOutboxService,
+  type WebshopMailAudit,
+} from "./webshop-mail-outbox.service.js";
 import type { WebshopOrdersService } from "./webshop-orders.service.js";
 
 const STUCK = {
@@ -29,10 +32,30 @@ const STUCK = {
   alerted_at: "2026-10-05T20:00:01.000Z",
 };
 
-const service = (client: Partial<MedusaAdminClient>) =>
-  new WebshopMailOutboxService({
-    adminClient: async () => client as MedusaAdminClient,
-  } as unknown as WebshopOrdersService);
+const auditFake = (fail = false) => {
+  const rows: Parameters<WebshopMailAudit["auditLog"]["create"]>[0][] = [];
+  const audit: WebshopMailAudit = {
+    auditLog: {
+      create: async (args) => {
+        if (fail) throw new Error("db down");
+        rows.push(args);
+        return {};
+      },
+    },
+  };
+  return { rows, audit };
+};
+
+const service = (
+  client: Partial<MedusaAdminClient>,
+  audit: WebshopMailAudit = auditFake().audit,
+) =>
+  new WebshopMailOutboxService(
+    {
+      adminClient: async () => client as MedusaAdminClient,
+    } as unknown as WebshopOrdersService,
+    audit,
+  );
 
 describe("the webshop's stuck mails, through the admin client", () => {
   /* the exact request the webshop's W2 endpoint accepts (murena 26562, 26565) */
@@ -69,6 +92,33 @@ describe("the webshop's stuck mails, through the admin client", () => {
         url: "https://shop.test/admin/webshop-mail/outbox/wmout_1/retry",
         method: "POST",
         body: "{}",
+      },
+    ]);
+  });
+
+  /* card ab9a3cff: the request the webshop's discard endpoint accepts (commerce POST /admin/webshop-mail/outbox/:id/discard) */
+  it("posts the discard with the colleague's name and id", async () => {
+    const calls: { url: string; method: string; body: unknown }[] = [];
+    const fetchImpl = (async (url: string, init?: RequestInit) => {
+      calls.push({ url, method: init?.method ?? "GET", body: init?.body });
+      return new Response(JSON.stringify(STUCK), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+    const client = new HttpMedusaAdminClient(
+      { baseUrl: "https://shop.test", apiKey: "k" },
+      fetchImpl,
+    );
+    assert.deepEqual(
+      await client.discardStuckMail("wmout_1", "Teszt Elek (user_1)"),
+      STUCK,
+    );
+    assert.deepEqual(calls, [
+      {
+        url: "https://shop.test/admin/webshop-mail/outbox/wmout_1/discard",
+        method: "POST",
+        body: '{"discarded_by":"Teszt Elek (user_1)"}',
       },
     ]);
   });
@@ -132,5 +182,80 @@ describe("the webshop's stuck mails, through the admin client", () => {
         e instanceof ServiceUnavailableException &&
         e.message === "A webshop levél-sora most nem érhető el (HTTP 502).",
     );
+  });
+});
+
+/*
+  THE DISCARD (card ab9a3cff: "Elvetés", after a confirmation). WHAT TURNS RED: the webshop not told who threw the mail away; no audit
+  row (who, which mail, which order), or one that carries the customer's address; a refusal of the webshop swallowed; a failed audit
+  write undoing a discard the webshop already made.
+*/
+describe("the discard of a stuck mail", () => {
+  const user = { id: "user_1", displayName: "Teszt Elek" };
+
+  it("tells the webshop the colleague's name and id, and writes one audit row without the address", async () => {
+    const calls: Array<[string, string]> = [];
+    const { rows, audit } = auditFake();
+    const out = await service(
+      {
+        discardStuckMail: async (id, by) => (calls.push([id, by]), STUCK),
+      },
+      audit,
+    ).discard("wmout_1", user);
+    assert.deepEqual(out, STUCK);
+    assert.deepEqual(calls, [["wmout_1", "Teszt Elek (user_1)"]]);
+    assert.equal(rows.length, 1);
+    assert.deepEqual(rows[0]!.data, {
+      userId: "user_1",
+      action: "webshop_mail.discarded",
+      entityType: "WebshopMail",
+      entityId: "wmout_1",
+      metadata: {
+        template: "order-shipped",
+        orderNumber: 38,
+        resourceId: "order_38",
+      },
+    });
+    assert.ok(!JSON.stringify(rows[0]).includes("vevo@example.hu"));
+  });
+
+  it("the webshop's refusal reaches the colleague in its own sentence, and nothing is logged", async () => {
+    const { rows, audit } = auditFake();
+    const failing = (status: number, message: string) =>
+      service(
+        {
+          discardStuckMail: async () => {
+            throw new MedusaAdminHttpError(status, JSON.stringify({ message }));
+          },
+        },
+        audit,
+      ).discard("wmout_1", user);
+    await assert.rejects(
+      failing(409, "Ez a levél már kiment, nem lehet elvetni."),
+      (e: unknown) =>
+        e instanceof ConflictException &&
+        e.message === "Ez a levél már kiment, nem lehet elvetni.",
+    );
+    await assert.rejects(
+      failing(404, "Nincs ilyen levél a webshop levél-sorában."),
+      NotFoundException,
+    );
+    await assert.rejects(
+      service({
+        discardStuckMail: async () => {
+          throw new MedusaAdminHttpError(502, "bad gateway");
+        },
+      }).discard("wmout_1", user),
+      ServiceUnavailableException,
+    );
+    assert.deepEqual(rows, [], "a refused discard leaves no audit row");
+  });
+
+  it("a failed audit write does not undo the discard (the webshop's row has who and when)", async () => {
+    const out = await service(
+      { discardStuckMail: async () => STUCK },
+      auditFake(true).audit,
+    ).discard("wmout_1", user);
+    assert.deepEqual(out, STUCK);
   });
 });

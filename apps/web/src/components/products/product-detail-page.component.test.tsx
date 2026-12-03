@@ -25,6 +25,7 @@ const api = vi.hoisted(() => ({
     kapjon a duplatol, nem csak azt, amit a teszt allit.
   */
   getShippingProfile: vi.fn(async () => null),
+  getDiscontinuation: vi.fn(async () => null),
   // the husbandry card of a live animal (V2.2 S2) asks its own endpoint
   husbandry: vi.fn(async () => ({
     productId: "product-1",
@@ -70,6 +71,14 @@ vi.mock("@/components/auth/auth-provider", () => ({
 }));
 vi.mock("@/lib/api/products", () => ({ productApi: api }));
 vi.mock("@/lib/api/price-lists", () => ({ priceListsApi: priceLists }));
+/*
+  A TERMÉKLAP KEZDŐLAP-KÁRTYÁJA a mountkor lekéri a kiemelt termékeket (`homepageContentApi.featured`); mockolatlanul a hívás a happy-dom alapcímére
+  (127.0.0.1:3000) ment, ECONNREFUSED-del bukott (41 hívás egy futásban, mérve 2026-12-01, task d3d8c2c9). Üres lista, azonnali válasz: a kártya mérése nem e
+  spec tárgya.
+*/
+vi.mock("@/lib/api/homepage-content", () => ({
+  homepageContentApi: { featured: async () => [], setFeatured: vi.fn() },
+}));
 // The dose list card (ReefClub slice 7) asks its own API: no row, no suggestion.
 vi.mock("@/lib/api/dose-effects", () => ({
   doseEffectApi: {
@@ -309,6 +318,46 @@ describe("ProductDetailPage mirror ownership", () => {
     terméknél egy változat értékét adná ki a termékének, vagy ha a lap a sötét
     preferenciát követné, amihez a tervnek nincs értéke.
   */
+  /*
+    AZ ÁFA-KULCS A VÁLTOZATNÁL (kártya f95615b5). MI PIROSÍT: ha egy Acropora-gazdájú termék üres kulcsa nem látszik
+    hiánynak (a számla és a pénztár ebből dolgozik); ha a UNAS-gazdájú termék üres kulcsa hiánynak látszik (ott a tükör
+    tartja); ha a tárolt „27.00” nem 27%-ként áll.
+  */
+  it("az ÁFA-kulcs a változatnál: Acropora-terméknél az üres hiány, UNAS-terméknél nem", async () => {
+    const variant = detail.variants[0]!;
+    api.detail.mockResolvedValue({
+      ...detail,
+      catalogAuthority: "ACROPORA",
+      variants: [{ ...variant, vatRate: null }],
+    });
+    const { unmount } = render(<ProductDetailPage productId="product-1" />);
+    const own = await screen.findByText("Változatok és SKU-k");
+    const ownSection = own.closest("section")!;
+    expect(within(ownSection).getByText("Nincs megadva")).toBeInTheDocument();
+    unmount();
+
+    api.detail.mockResolvedValue({
+      ...detail,
+      variants: [{ ...variant, vatRate: null }],
+    });
+    const second = render(<ProductDetailPage productId="product-1" />);
+    const mirrored = (await screen.findByText("Változatok és SKU-k")).closest(
+      "section",
+    )!;
+    expect(within(mirrored).queryByText("Nincs megadva")).toBeNull();
+    second.unmount();
+
+    api.detail.mockResolvedValue({
+      ...detail,
+      variants: [{ ...variant, vatRate: "27.00" }],
+    });
+    render(<ProductDetailPage productId="product-1" />);
+    const stated = (await screen.findByText("Változatok és SKU-k")).closest(
+      "section",
+    )!;
+    expect(within(stated).getByText("27%")).toBeInTheDocument();
+  });
+
   it("a kártyák páronként állnak: bal, jobb, bal, jobb", async () => {
     render(<ProductDetailPage productId="product-1" />);
     await screen.findByText("UNAS terméktükör");
@@ -318,6 +367,8 @@ describe("ProductDetailPage mirror ownership", () => {
     expect(titles).toEqual([
       "Katalógusgazda",
       "Alapadatok",
+      // the manual permanently-discontinued mark (V4.2) in its own row, with no card beside it
+      "Véglegesen megszűnt termék",
       "Szállítási jellemzők",
       // the product dose list (ReefClub slice 7) under the shipping card
       "Adag-hatás",
@@ -428,6 +479,25 @@ describe("ProductDetailPage mirror ownership", () => {
     expect(field("Minimum")).toBe("Minimum2");
     expect(field("Optimális")).toBe("Optimális8");
     expect(field("Újrarendelési pont")).toBe("Újrarendelési pont3");
+  });
+
+  // Picasso 3.21: an empty internal note read "Nincs belső megjegyzés" inside a warm (orange) box, which looks like a warning
+  it("üres belső megjegyzés nem meleg (narancs) kártyában áll", async () => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      variants: detail.variants.map((variant) => ({
+        ...variant,
+        extension: variant.extension
+          ? { ...variant.extension, internalNote: null }
+          : variant.extension,
+      })),
+    } as typeof detail);
+    render(<ProductDetailPage productId="product-1" />);
+    await screen.findByText("UNAS terméktükör");
+    const line = screen.getByText("Nincs belső megjegyzés.");
+    const card = line.closest("section");
+    expect(card?.querySelector("h2")?.textContent).toBe("Belső megjegyzés");
+    expect(card?.className).not.toContain("bg-pilot-accent-warm-soft");
   });
 
   it("többváltozatos terméknél a készlet-kártya a Változatok kártyára utal, nem egy változat értékét adja ki", async () => {
@@ -657,18 +727,19 @@ describe("ProductDetailPage mirror ownership", () => {
     render(<ProductDetailPage productId="product-1" />);
     await screen.findByText("UNAS terméktükör");
 
-    fireEvent.click(screen.getByRole("button", { name: "Vissza a listához" }));
-
-    expect(navigation.push).toHaveBeenCalledWith("/products?q=reef&page=3");
+    // a visszalépés a bal felső nyíl-link (a közös alak, picasso R12): a cél a szűrt lista
+    expect(
+      screen.getByRole("link", { name: "Termékek" }).getAttribute("href"),
+    ).toBe("/products?q=reef&page=3");
   });
 
   it("returnTo paraméter nélkül az alap lista URL-re lép vissza", async () => {
     render(<ProductDetailPage productId="product-1" />);
     await screen.findByText("UNAS terméktükör");
 
-    fireEvent.click(screen.getByRole("button", { name: "Vissza a listához" }));
-
-    expect(navigation.push).toHaveBeenCalledWith("/products");
+    expect(
+      screen.getByRole("link", { name: "Termékek" }).getAttribute("href"),
+    ).toBe("/products");
   });
 
   it("a termékleírást a Képek kártya fölött, külön kártyában jeleníti meg", async () => {
@@ -683,18 +754,21 @@ describe("ProductDetailPage mirror ownership", () => {
     ).toBeTruthy();
   });
 
-  it("mentett beállítás nélkül is kiírja a deviza és ár mezőket üresen", async () => {
+  // picasso leltár 3.21: mentett beállítás nélkül EGY mondat nevezi meg a mezőket (a 07-21-i döntés szerint a mezők mentés előtt is
+  // ismertek), nem tizenkét üres "—" sor változatonként. Az ellenpróba a következő eset: mentett beállításnál a rács áll.
+  it("mentett beállítás nélkül egy mondat nevezi meg a mezőket, üres rács nélkül", async () => {
     api.detail.mockResolvedValue(noExtensionDetail);
     render(<ProductDetailPage productId="product-1" />);
     await screen.findByText("UNAS terméktükör");
 
-    expect(
-      screen.getByText(
-        "Ehhez a változathoz még nincs mentett saját beállítás, az alábbi mezők üresek.",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Beszerzési deviza")).toBeInTheDocument();
-    expect(screen.getByText("Utolsó beszerzési ár")).toBeInTheDocument();
+    const sentence = screen.getByText(
+      /^Ehhez a változathoz még nincs mentett saját beállítás\./,
+    );
+    expect(sentence.textContent).toContain("beszerzési deviza");
+    expect(sentence.textContent).toContain("utolsó beszerzési ár");
+    expect(sentence.textContent).toContain("minimumkészlet");
+    expect(screen.queryByText("Beszerzési deviza")).not.toBeInTheDocument();
+    expect(screen.queryByText("Minimumkészlet")).not.toBeInTheDocument();
   });
 
   it("nem forintos devizánál egyetlen beszerzési ár mezőt mutat", async () => {
@@ -722,7 +796,10 @@ describe("ProductDetailPage mirror ownership", () => {
         ?.textContent,
     ).toBe("1000 Ft");
     expect(screen.getByText("Utolsó beszerzési ÁFA")).toBeInTheDocument();
-    expect(screen.getByText("27%")).toBeInTheDocument();
+    // its own field: the variant's VAT rate stands on the page too (card f95615b5)
+    expect(
+      screen.getByText("Utolsó beszerzési ÁFA").nextElementSibling?.textContent,
+    ).toBe("27%");
     expect(screen.getByText("Utolsó beszerzési bruttó ár")).toBeInTheDocument();
     // was the raw "1270.00" (T1.5): the computed gross goes through the formatter
     expect(

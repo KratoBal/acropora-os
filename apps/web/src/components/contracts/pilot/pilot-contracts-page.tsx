@@ -13,6 +13,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
+import { menuEyebrow } from "@/components/navigation";
 import { JobAssetPicker } from "@/components/service-jobs/job-asset-picker";
 import { buildSiteOptions } from "@/lib/partners/site-tree";
 import { ApiError } from "@/lib/api/client";
@@ -41,6 +42,7 @@ import {
   QuantityUnitSelect,
   useQuantityUnits,
 } from "./contract-kind";
+import { ContractItemAmounts } from "./contract-item-amounts";
 import { ContractRepairFees } from "./contract-repair-fees";
 
 export type DraftItem = {
@@ -393,7 +395,8 @@ export function PilotContractsPage() {
       <div className="flex min-h-full flex-col">
         <PageHeader
           className={`${PAGE_GUTTER_X} pt-6`}
-          eyebrow="Partnerek"
+          // the menu's own place (Picasso 3.22): the page is under Értékesítés, the eyebrow said "Partnerek"
+          eyebrow={menuEyebrow("/partnerek/szerzodesek") ?? undefined}
           title="Szerződések"
           description="Az éves díj a tétel egységárából, darabszámából és alkalomszámából számolódik."
           actions={
@@ -617,6 +620,10 @@ export function PilotContractsPage() {
                           />
                         </PilotFormField>
                       </div>
+                      <ContractItemAmounts
+                        item={item}
+                        kind={draft.kind ?? "MAINTENANCE"}
+                      />
                       {purchase ? null : (
                         <ContractRepairFees
                           values={item}
@@ -821,13 +828,14 @@ export function PilotContractsPage() {
                     </Link>
                     {/*
                       NATÍV `label` + rejtett `input[type=file]`, PilotButton
-                      "primary" kinézetével -- egy nézhetőleg gomb, ami
+                      "secondary" kinézetével (Picasso 3.22: öt zöld elsődleges
+                      gomb állt egy képernyőn) -- egy nézhetőleg gomb, ami
                       valójában a fájl-választót nyitja meg. Ugyanaz a minta,
                       mint a régi kódban, csak a pilot stílussal: egy
                       beágyazott `<button>` a `<label>`-ben NEM váltaná ki a
                       natív fájl-választót ugyanolyan megbízhatóan.
                     */}
-                    <label className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md bg-pilot-aqua-600 px-3.5 py-1.5 text-sm font-medium text-white transition-all duration-100 hover:bg-pilot-aqua-700 active:bg-pilot-aqua-800">
+                    <label className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-pilot-grey-200 bg-white px-3.5 py-1.5 text-sm font-medium text-pilot-grey-900 transition-all duration-100 hover:bg-pilot-grey-50 active:bg-pilot-grey-100">
                       {uploading === contract.id
                         ? "Feltöltés…"
                         : "PDF feltöltése"}
@@ -847,9 +855,11 @@ export function PilotContractsPage() {
                   {contract.items.map((item) =>
                     contract.kind === "PURCHASE" ? (
                       <li key={item.id}>
-                        {item.position}. {item.description}: {item.quantity}{" "}
-                        {item.unitOfMeasure?.code ?? ""} × {money(item.unitNet)}{" "}
-                        Ft ={" "}
+                        <strong className="font-semibold">
+                          {item.position}. {item.description}
+                        </strong>
+                        : {item.quantity} {item.unitOfMeasure?.code ?? ""} ×{" "}
+                        {money(item.unitNet)} Ft ={" "}
                         {money(
                           String(Number(item.unitNet) * Number(item.quantity)),
                         )}{" "}
@@ -857,7 +867,10 @@ export function PilotContractsPage() {
                       </li>
                     ) : (
                       <li key={item.id}>
-                        {item.position}. {item.description} —{" "}
+                        <strong className="font-semibold">
+                          {item.position}. {item.description}
+                        </strong>{" "}
+                        —{" "}
                         {money(
                           String(
                             Number(item.unitNet) *

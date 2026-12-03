@@ -12,7 +12,8 @@ import {
   ROLE_PERMISSIONS,
   type Session,
 } from "@acropora/types";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import http from "node:http";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppShell } from "./app-shell";
 import { allNavigationPages } from "./navigation";
@@ -47,6 +48,29 @@ const favoritesApiMock = vi.hoisted(() => ({
   remove: vi.fn(),
 }));
 vi.mock("@/lib/api/favorites", () => ({ favoritesApi: favoritesApiMock }));
+/*
+  NO NETWORK IN THIS FILE (card e0ef2124; barracuda's sweep 2026-11-26): the shell's task count (`dashboardApi.summary`) and the
+  assistant's switch (`assistantApi.config`) went to localhost:3000 in every render, about 200 refused connections per run.
+  Both answer as the refused call did: no task count, no assistant. The last test below fails if any request goes out.
+*/
+vi.mock("@/lib/api/dashboard", () => ({
+  dashboardApi: { summary: vi.fn().mockResolvedValue({}) },
+}));
+vi.mock("@/lib/api/assistant", () => ({
+  assistantApi: {
+    config: vi.fn().mockResolvedValue({ enabled: false }),
+    ask: vi.fn(),
+  },
+}));
+const outgoing = vi.spyOn(http, "request");
+afterAll(() => {
+  expect(
+    outgoing.mock.calls.map(([target]) => {
+      const to = target as unknown as { href?: string; path?: string } | string;
+      return typeof to === "string" ? to : (to.href ?? to.path ?? "?");
+    }),
+  ).toEqual([]);
+});
 vi.mock("./auth/user-menu", () => ({
   UserMenu: () => <div>Felhasználói menü</div>,
 }));
@@ -145,13 +169,13 @@ describe("AppShell business navigation groups", () => {
     render(<AppShell>Oldaltartalom</AppShell>);
 
     expect(
-      screen.queryByRole("link", { name: "UNAS Megrendelések" }),
+      screen.queryByRole("link", { name: "UNAS megrendelések" }),
     ).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Webshop" }));
 
     expect(
-      screen.getByRole("link", { name: "UNAS Megrendelések" }),
+      screen.getByRole("link", { name: "UNAS megrendelések" }),
     ).toHaveAttribute("href", "/webshop");
     expect(screen.getByRole("link", { name: "Vevők" })).toHaveAttribute(
       "href",
@@ -189,16 +213,38 @@ describe("AppShell business navigation groups", () => {
     ).toBeNull();
   });
 
+  // f0b70dbd: the 224 px menu cuts long names ("Raktár és bes...", "Eszköznyilvántar..."); the whole name is on hover
+  // Picasso's inventory R2, acrobot 62463 (way B): the menu stays 224 px and a long name wraps; it is not cut
+  it("a long menu heading and menu item wrap instead of being cut", () => {
+    render(<AppShell>Oldaltartalom</AppShell>);
+    const heading = screen.getByRole("button", {
+      name: "Raktár és beszerzés",
+    });
+    const headingLabel = within(heading).getByText("Raktár és beszerzés");
+    expect(headingLabel).not.toHaveClass("truncate");
+    expect(headingLabel).toHaveClass("break-words", "min-w-0", "flex-1");
+    expect(heading).toHaveClass("min-h-10");
+    expect(heading).not.toHaveClass("h-10");
+    fireEvent.click(heading);
+    const item = screen.getByRole("link", { name: "Beszerzés" });
+    const itemLabel = within(item).getByText("Beszerzés");
+    expect(itemLabel).not.toHaveClass("truncate");
+    expect(itemLabel).toHaveClass("break-words");
+    expect(item).toHaveClass("min-h-9");
+    expect(item).not.toHaveClass("h-9");
+  });
+
   /*
     AZ ELSZÁMOLÁSOK A RÉGI ÚTVONALAKON IS AKTÍV (Balázs, 2026-09-30): a fülek a
     saját útvonalukon élnek, és ott a menüpont a jelenlegi. MI PIROSÍT: ha az
     `alsoActiveOn` elveszne, és a GLS oldalon egyik menüpont sem lenne aktív.
   */
-  it("marks Elszámolások on each of the three settlement pages", () => {
+  it("marks Elszámolások on each of the provider settlement pages", () => {
     for (const pathname of [
       "/penzugy/foxpost",
       "/penzugy/gls",
       "/penzugy/simplepay",
+      "/penzugy/stripe",
     ]) {
       navigation.pathname = pathname;
       const { unmount } = render(<AppShell>Oldaltartalom</AppShell>);
@@ -302,7 +348,7 @@ describe("AppShell business navigation groups", () => {
     fireEvent.click(screen.getByRole("button", { name: "Webshop" }));
 
     expect(
-      screen.getByRole("link", { name: "UNAS Megrendelések" }),
+      screen.getByRole("link", { name: "UNAS megrendelések" }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("link", { name: "Termékek a webshopban" }),
@@ -351,6 +397,39 @@ describe("AppShell #1122 utáni regressziók", () => {
     auth.session = ownerSession;
     navigation.pathname = "/";
     window.localStorage.clear();
+  });
+
+  /*
+    THE MENU'S SCROLL HINT (Picasso's inventory R1). WHAT TURNS RED: no hint while there is menu below; the hint stays at the end
+    of the menu or when everything fits; it catches the clicks; a screen reader reads it.
+  */
+  it("a fade over the menu's bottom edge while there is more below, gone at the end", () => {
+    render(<AppShell>Oldaltartalom</AppShell>);
+    const nav = screen.getByRole("navigation", { name: "Fő navigáció" });
+    const box = (
+      scrollTop: number,
+      clientHeight: number,
+      scrollHeight: number,
+    ) => {
+      for (const [key, value] of Object.entries({
+        scrollTop,
+        clientHeight,
+        scrollHeight,
+      }))
+        Object.defineProperty(nav, key, { configurable: true, value });
+      fireEvent.scroll(nav);
+    };
+    const hint = () =>
+      nav.parentElement!.querySelector("[data-nav-scroll-hint]");
+
+    box(0, 719, 832);
+    expect(hint()).not.toBeNull();
+    expect(hint()).toHaveAttribute("aria-hidden", "true");
+    expect(hint()).toHaveClass("pointer-events-none");
+    box(113, 719, 832);
+    expect(hint()).toBeNull();
+    box(0, 900, 832);
+    expect(hint()).toBeNull();
   });
 
   it("a navigáció saját függőleges görgetést kap", () => {
@@ -885,8 +964,11 @@ describe("AppShell menu numbers", () => {
     render(<AppShell>Oldaltartalom</AppShell>);
     await szerviz();
     const hibajegyek = await screen.findByRole("link", { name: /Hibajegyek/ });
+    // the numbers come with the counters' answer, after the links
     expect(
-      within(hibajegyek).getByLabelText("3 nekem kiosztott, nyitott hibajegy"),
+      await within(hibajegyek).findByLabelText(
+        "3 nekem kiosztott, nyitott hibajegy",
+      ),
     ).toHaveTextContent("3");
     expect(
       within(screen.getByRole("link", { name: /Munkalapok/ })).queryByText("0"),

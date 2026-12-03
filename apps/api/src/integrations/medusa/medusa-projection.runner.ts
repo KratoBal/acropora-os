@@ -54,7 +54,12 @@ import {
   deriveLivestockKind,
   liveAnimalKindSubtrees,
 } from "./medusa-livestock.policy.js";
-import { omnibusInputsFor } from "./medusa-variant-omnibus.js";
+import { shippingSettingsClientFromEnvironment } from "../../webshop-shipping-settings/webshop-shipping-settings.client.js";
+import {
+  omnibusInputsFor,
+  omnibusProjectionEnabled,
+  readOmnibusMinHistoryDays,
+} from "./medusa-variant-omnibus.js";
 import {
   betoltTiltoLista,
   tiltottKodBarmelyikValtozaton,
@@ -90,6 +95,7 @@ import {
 import { MedusaShippingOnCreate } from "./medusa-shipping-on-create.js";
 import {
   MedusaProductProjectionService,
+  stoppedProductIsRunFailure,
   type ProjectionPublicationReport,
 } from "./medusa-product-projection.service.js";
 import {
@@ -127,6 +133,11 @@ import {
 } from "./medusa-product-knowledge.service.js";
 import { PrismaWebshopSlugStore } from "../../products/slug/webshop-slug.repository.js";
 import { WebshopSlugService } from "../../products/slug/webshop-slug.service.js";
+import {
+  loadOldShopLinkRules,
+  rewriteOldShopLinks,
+  type OldShopLinkRules,
+} from "./medusa-description-links.js";
 import { copyProductImages } from "./product-image-copier.js";
 import { publishProductImages } from "./product-image-publisher.js";
 import {
@@ -532,7 +543,16 @@ export function csatornaBemenet(
 
 export async function runProjectionCli(
   productIds: string[],
-  out: { stdout(value: string): void; stderr(value: string): void } = {
+  out: {
+    stdout(value: string): void;
+    stderr(value: string): void;
+    /**
+     * A FUTAS KILEPESI KODJAT NOVELO TERMEK-KUDARCOK FAJTAJA (task t-20261116-vetito-felkodok, acrobot 53800): minden `failed += 1`
+     * helyen egy KOD (`sku-lookup`, `product-not-found`, `unknown-authority`, `stopped`, `knowledge-projection`, `brand-link`), termek-
+     * azonositoval, de a hivo csak a fajtat szamolja. Opcionalis: a CLI nem adja. A hibasor szovege valtozatlanul a `stderr`-re megy.
+     */
+    failed?(productId: string, kind: string): void;
+  } = {
     stdout: (value) => process.stdout.write(value),
     stderr: (value) => process.stderr.write(value),
   },
@@ -557,6 +577,13 @@ export async function runProjectionCli(
    * adatbázis-dupla mellé a futtató nem nyúl a globális adatbázishoz.
    */
   ensureWebshopSlug?: (productId: string) => Promise<string>,
+  /**
+   * A RÉGI BOLTRA MUTATÓ LEÍRÁS-LINKEK ÁTÍRÁSÁNAK SZABÁLYAI (card aaf002d3): kisbetűs forrás-út -> cél az aktív
+   * átirányítások közül. Megadva ez fut; megadás nélkül a valódi adatbázisból tölt, de CSAK a valódi adatbázissal
+   * (ugyanaz a rend, mint a webshop-slugnál: egy adatbázis-dupla mellé a futtató nem nyúl a globális adatbázishoz).
+   * Ha a betöltés elbukik, a linkek érintetlenek maradnak, és a kimenet kimondja.
+   */
+  loadLinkRules?: () => Promise<OldShopLinkRules>,
 ): Promise<number> {
   const slugKepzes =
     ensureWebshopSlug ??
@@ -566,6 +593,45 @@ export async function runProjectionCli(
             productId,
           )
       : null);
+  const linkSzabalyok =
+    loadLinkRules ??
+    (db === (prisma as unknown as ProjectionDatabase)
+      ? () => loadOldShopLinkRules(prisma)
+      : null);
+  /**
+   * AZ OMNIBUS ELŐZMÉNY-KÜSZÖB (a webshop `omnibus_min_history_days` beállítása, card 90c54873, Balázs 2026-11-24): FUTÁSONKÉNT EGYSZER
+   * olvassa a Medusa admin API-ról, és csak ha az Omnibus-vetítés be van kapcsolva. Olvashatatlan vagy határon kívüli válasznál a 15 nap
+   * (a rendelet alsó határa) érvényes, és a futás kimondja.
+   */
+  let omnibusKuszob: Promise<number> | undefined;
+  const omnibusKuszobMost = (): Promise<number> =>
+    (omnibusKuszob ??= readOmnibusMinHistoryDays(
+      async (key) => {
+        const resolved = await credentials.resolve();
+        return shippingSettingsClientFromEnvironment(
+          resolved.apiKey,
+          env,
+          fetchImpl,
+        ).getSetting(key);
+      },
+      (message) => out.stderr(`${message}\n`),
+    ));
+  /** `undefined`: még nem töltöttük; `null`: nincs (nincs betöltő, vagy elbukott): a linkek érintetlenek. */
+  let linkSzabalyKeszlet: OldShopLinkRules | null | undefined;
+  const linkSzabalyokMost = async (): Promise<OldShopLinkRules | null> => {
+    if (linkSzabalyKeszlet !== undefined) return linkSzabalyKeszlet;
+    try {
+      linkSzabalyKeszlet = linkSzabalyok ? await linkSzabalyok() : null;
+    } catch {
+      linkSzabalyKeszlet = null;
+      out.stderr(
+        "A régi bolt linkjeinek szabályai nem töltődtek be: a leírás linkjei érintetlenek.\n",
+      );
+    }
+    return linkSzabalyKeszlet;
+  };
+  let linkAtirt = 0;
+  const linkNemLekepezett = new Set<string>();
   if (!productIds.length) {
     out.stderr("Adj meg legalább egy termékazonosítót.\n");
     return 1;
@@ -861,6 +927,7 @@ export async function runProjectionCli(
           `${describeSkuLookupFailure(argument.slice(4), lookup.reason)}\n`,
         );
         failed += 1;
+        out.failed?.(argument, "sku-lookup");
         continue;
       }
       productId = lookup.productId;
@@ -1033,6 +1100,7 @@ export async function runProjectionCli(
     if (!betoltott) {
       out.stderr(`${argument}: nincs ilyen termék (${productId})\n`);
       failed += 1;
+      out.failed?.(productId, "product-not-found");
       continue;
     }
 
@@ -1067,6 +1135,7 @@ export async function runProjectionCli(
         `${productId}: a törzsadat gazdája ismeretlen (${product.catalogAuthority ?? "nincs megadva"}), kihagyva\n`,
       );
       failed += 1;
+      out.failed?.(productId, "unknown-authority");
       continue;
     }
 
@@ -1619,14 +1688,32 @@ export async function runProjectionCli(
       db as unknown as LowestPriceDatabase,
       product.variants,
       env,
+      undefined,
+      omnibusProjectionEnabled(env) ? await omnibusKuszobMost() : undefined,
     );
+    // a UNAS-leírás régi-bolt linkjei a Commerce-címre (a jóváhagyott termékismeret-szöveget nem érinti)
+    const linkSzabaly = await linkSzabalyokMost();
+    const rovidLink = linkSzabaly
+      ? rewriteOldShopLinks(product.description, linkSzabaly)
+      : null;
+    const hosszuLink = linkSzabaly
+      ? rewriteOldShopLinks(product.descriptionLong, linkSzabaly)
+      : null;
+    const termekLinkAtirt =
+      (rovidLink?.rewritten ?? 0) + (hosszuLink?.rewritten ?? 0);
+    const termekLinkNemLekepezett = [
+      ...(rovidLink?.unmapped ?? []),
+      ...(hosszuLink?.unmapped ?? []),
+    ];
+    linkAtirt += termekLinkAtirt;
+    for (const ut of termekLinkNemLekepezett) linkNemLekepezett.add(ut);
     const outcome = await service!.project(
       {
         id: product.id,
         name: product.name,
         knowledgeCopy: tudasSzoveg,
-        description: product.description,
-        descriptionLong: product.descriptionLong,
+        description: rovidLink ? rovidLink.text : product.description,
+        descriptionLong: hosszuLink ? hosszuLink.text : product.descriptionLong,
         primarySku: product.variants[0]?.sku ?? null,
         /**
          * MIND AZ AKTIV VALTOZAT, es nem csak az elso.
@@ -1752,7 +1839,11 @@ export async function runProjectionCli(
       out.stderr(
         `${productId}: MEGÁLLT (${outcome.reason}) ${outcome.details}\n`,
       );
-      failed += 1;
+      // az `orphaned-link` ismert allapot, emberi dontest ker: nem teszi a futast hibassa (a sora kimegy, a kor `stopped`-jaba szamit)
+      if (stoppedProductIsRunFailure(outcome.reason)) {
+        failed += 1;
+        out.failed?.(productId, "stopped");
+      }
       continue;
     }
 
@@ -1794,6 +1885,13 @@ export async function runProjectionCli(
           ? `      nem került rá: ${kimaradt.join(", ")}\n`
           : "") +
         describeKepMasolas(masolas) +
+        (termekLinkAtirt || termekLinkNemLekepezett.length
+          ? `      régi-bolt link a leírásban: ${termekLinkAtirt} átírva` +
+            (termekLinkNemLekepezett.length
+              ? `, ${termekLinkNemLekepezett.length} nem leképezett (${termekLinkNemLekepezett.join(", ")})`
+              : "") +
+            "\n"
+          : "") +
         describeCimValtozas(outcome.cim) +
         (outcome.action !== "created" && outcome.barcodes
           ? describeVariantBarcodes(outcome.barcodes)
@@ -1848,6 +1946,7 @@ export async function runProjectionCli(
         })\n`,
       );
       failed += 1;
+      out.failed?.(productId, "knowledge-projection");
     }
 
     /**
@@ -1876,6 +1975,7 @@ export async function runProjectionCli(
         })\n`,
       );
       failed += 1;
+      out.failed?.(productId, "brand-link");
     }
   }
 
@@ -1930,6 +2030,15 @@ export async function runProjectionCli(
       `${tiltottVonalkod} vonalkód maradt ki a vetítési szűrő miatt. ` +
         `Ezek megmért, bizonyíthatóan téves értékek: a kód nem ezé a terméké. ` +
         `A javítás helye a forrás (UNAS); a szűrő addig tartja vissza.\n`,
+    );
+
+  if (linkAtirt || linkNemLekepezett.size)
+    out.stdout(
+      `Régi-bolt linkek a leírásokban: ${linkAtirt} átírva a Commerce-címre` +
+        (linkNemLekepezett.size
+          ? `, ${linkNemLekepezett.size} különböző út nem leképezett (érintetlen)`
+          : "") +
+        ".\n",
     );
 
   if (webshopbolKihagyott)

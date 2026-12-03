@@ -98,6 +98,8 @@ export interface ChargeRow {
   matchedBy: "RULE" | "MANUAL" | null;
   /** Minden párosított számla száma (több számla egy utalásban). */
   documentNumbers: string[];
+  /** Hány illő dokumentum vár a Javasolt számlák között (kártya 3e166786); hiányzik vagy 0: nincs jelzés. */
+  pendingSuggestionCount?: number;
   /** A megnevezett, de hiányzó számlák név szerint (acrobot 25610). */
   missingNumbers: string[];
   /** A terhelés mínusz a számlák összege, ha a tűrésen túl eltér. */
@@ -141,6 +143,8 @@ export const CHARGE_STATE_BADGES: Record<
   NO_INVOICE_NEEDED: "grey",
   REFUND_EXPECTED: "grey",
   REFUND_MISSING: "danger",
+  AWAITING_COLLECTOR: "grey",
+  PDF_MISSING: "amber",
 };
 
 export const MONTH_STATE_LABELS: Record<MonthState, string> = {
@@ -212,6 +216,8 @@ export const TAB_STATES: Record<ChargeTab, readonly ChargeInvoiceState[]> = {
     "ORIGINAL_MISSING",
     // az elmaradt visszatérítés nem marad csendben (acrobot 25933)
     "REFUND_MISSING",
+    // a számla megvan, de a PDF-je hiányzik (Balázs, 2026-12-01)
+    "PDF_MISSING",
   ],
   NOT_MATCHED: ["NOT_MATCHED"],
   FOUND: ["FOUND"],
@@ -228,6 +234,8 @@ export const TAB_STATES: Record<ChargeTab, readonly ChargeInvoiceState[]> = {
     "NO_INVOICE_NEEDED",
     "REFUND_EXPECTED",
     "REFUND_MISSING",
+    "AWAITING_COLLECTOR",
+    "PDF_MISSING",
   ],
 };
 
@@ -263,8 +271,12 @@ export function whatToDo(
     case "CHASE_REFUND":
       // acrobot 25933: a sztornózott vásárlás pénze nem jött vissza
       return "A vásárlást sztornózták, de a visszatérítés a határidőig nem jött meg: kérd vissza az eladótól, vagy kártyás vásárlásnál a banktól.";
+    case "CHECK_AMOUNT_CANDIDATES":
+      return "A partnertől nincs számla, de a javasolt számlák közül egynek az összege pontosan egyezik: ha az ennek a fizetésnek a számlája (a kiállító neve a közvetítő vagy a bolt miatt más lehet), párosítsd. Ha egyik sem, kérd el a számlát a partnertől.";
     case "PAIR_OR_UPLOAD":
       return "Van számla ettől a partnertől, de egyik sem egyezik ezzel a terheléssel: párosítsd a javasolt számlák közül, vagy töltsd fel a hiányzót.";
+    case "ATTACH_PDF":
+      return "A számla megvan és párosítva van, de a PDF-je hiányzik: csatold a PDF-et.";
     case "NONE":
       return null;
     default:
@@ -323,3 +335,38 @@ export function chargeAmountText(
     return formatMoney(row.amount, row.currency);
   return formatMoney(-abs, row.currency);
 }
+
+/**
+ * A HÓNAP-LISTA RENDEZÉSE (Balázs kérése, kártya 2f6369a4): a táblázat oszlop-azonosítója -> a rendezési érték. A lista minden hónapot
+ * betölt, ezért a böngészőben rendezünk (`sortRows`). A kivonat nélküli hónap számai ISMERETLENEK (a cella "—"), ezért az értékük `null`,
+ * és a rendezésben mindkét irányban a végén állnak, nem 0-ként elöl. A hiányzó összeg decimális szöveg: `Number()`-rel megy be.
+ * Nem rendezhető: az "Állapot" (a kijelzett felirat nem az állapot sorrendje).
+ */
+export const MONTH_SORT_COLUMNS = {
+  month: "month",
+  charges: "charges",
+  found: "found",
+  unmatched: "unmatched",
+  noInvoice: "noInvoice",
+  originalMissing: "originalMissing",
+  missingAmount: "missingAmount",
+} as const;
+
+const monthUnknown = (row: MonthRow) => row.state === "STATEMENT_MISSING";
+
+export const MONTH_SORT_GETTERS: Readonly<
+  Record<
+    keyof typeof MONTH_SORT_COLUMNS,
+    (row: MonthRow) => string | number | null
+  >
+> = {
+  month: (row) => row.month,
+  charges: (row) => (monthUnknown(row) ? null : row.counts.charges),
+  found: (row) => (monthUnknown(row) ? null : row.counts.found),
+  unmatched: (row) => (monthUnknown(row) ? null : row.counts.notMatched),
+  noInvoice: (row) => (monthUnknown(row) ? null : row.counts.noInvoice),
+  originalMissing: (row) =>
+    monthUnknown(row) ? null : row.counts.originalMissing,
+  missingAmount: (row) =>
+    monthUnknown(row) ? null : Number(row.missingAmountHuf),
+};

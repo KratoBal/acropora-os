@@ -228,7 +228,7 @@ export function UnasConnectionSettingsPage() {
       {view ? (
         <Card>
           <CardHeader>
-            <p className="text-sm font-semibold text-dusk-800">Állapot</p>
+            <p className="text-sm font-semibold text-dusk-900">Állapot</p>
             <Badge variant={view.configured ? "success" : "neutral"}>
               {view.configured ? "Beállítva" : "Nincs beállítva"}
             </Badge>
@@ -287,7 +287,7 @@ export function UnasConnectionSettingsPage() {
                 {testing ? "Tesztelés…" : "Kapcsolat tesztelése"}
               </Button>
               <Button
-                variant="danger"
+                variant="ghost"
                 disabled={!view.configured || disabling}
                 onClick={() => setConfirmDisable(true)}
               >
@@ -300,7 +300,7 @@ export function UnasConnectionSettingsPage() {
 
       <Card>
         <CardHeader>
-          <p className="text-sm font-semibold text-dusk-800">
+          <p className="text-sm font-semibold text-dusk-900">
             Új API-kulcs mentése
           </p>
         </CardHeader>

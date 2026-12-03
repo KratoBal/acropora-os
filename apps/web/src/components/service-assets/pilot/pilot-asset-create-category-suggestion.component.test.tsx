@@ -307,13 +307,13 @@ describe("a létrehozó űrlap: a szülőeszköz keresése", () => {
   /**
    * Balázs, 2026-10-01: a szülőeszköz-lista a partner első 100 eszközét hozta
    * betűrendben, a FANK 406 eszközéből így csak AKV kezdetűek jöttek fel. A
-   * kérés most az alegység részfájára és a keresőre szűkít.
+   * kérés most a helyszín részfájára és a keresőre szűkít.
    */
   const utolsoKeres = () =>
     (api.list.mock.calls.at(-1)?.[1] as URLSearchParams | undefined) ??
     new URLSearchParams();
 
-  it("a beírt keresést és a választott alegységet is elküldi", async () => {
+  it("a beírt keresést és a választott helyszínt is elküldi", async () => {
     api.owners.mockResolvedValue({
       items: [
         {
@@ -348,10 +348,10 @@ describe("a létrehozó űrlap: a szülőeszköz keresése", () => {
 
     await waitFor(() =>
       expect(
-        (screen.getByLabelText("Alegység") as HTMLSelectElement).options.length,
+        (screen.getByLabelText("Helyszín") as HTMLSelectElement).options.length,
       ).toBe(2),
     );
-    fireEvent.change(screen.getByLabelText("Alegység"), {
+    fireEvent.change(screen.getByLabelText("Helyszín"), {
       target: { value: "dep-biodom" },
     });
     await waitFor(() =>
@@ -381,5 +381,29 @@ describe("a létrehozó űrlap: a szülőeszköz keresése", () => {
     expect(
       [...(valaszto as HTMLSelectElement).options].map((o) => o.textContent),
     ).toContain("Nincs megadva");
+  });
+});
+
+/*
+  A GOMBSOR A KÖZÖS ŰRLAP-MINTA SZERINT (Picasso 3.20, acrobot 62278): bal oldalt a hiányzó mezők, jobb oldalt a Mégse és a mentés (a Mégse bal, a létrehozás középen állt). MI PIROSÍT: ha a gombok újra
+  a hiányzó-lista mellett balra állnak; ha a hiányzó mezők nem a gombsor bal oldalán állnak.
+*/
+describe("a létrehozó űrlap gombsora", () => {
+  it("a Mégse és a létrehozás jobb oldalt áll, a hiányzó mezők bal oldalt", async () => {
+    await megjelenit();
+    const create = screen.getByRole("button", { name: "Eszköz létrehozása" });
+    const cancel = screen.getByRole("button", { name: "Mégse" });
+    const right = create.parentElement!;
+    expect(right.className).toContain("sm:justify-end");
+    expect(right.contains(cancel)).toBe(true);
+    const bar = right.parentElement!;
+    expect(bar.className).toContain("sm:justify-between");
+    // the missing-fields text is in the left part, a sibling BEFORE the buttons
+    const left = bar.firstElementChild!;
+    expect(left).not.toBe(right);
+    expect(left.textContent).toContain("Hiányzik:");
+    expect(
+      left.compareDocumentPosition(right) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 });

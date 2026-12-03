@@ -1,3 +1,7 @@
+import type {
+  CommonServiceStatus,
+  CommonServiceStatusReason,
+} from "./common-service-status.js";
 import type { ServiceJobStatusValue } from "./service-job-management.js";
 import type { WorksheetVersionStatus } from "./worksheet-management.js";
 
@@ -30,11 +34,22 @@ export const MY_SERVICE_WORK_VIEWS: readonly MyServiceWorkView[] = [
 
 export interface MyServiceWorkItem {
   kind: MyServiceWorkKind;
+  /**
+   * A JEGY FAJTÁJA (`SERVICE_JOB` tételnél): a rám osztott karbantartási lap is ide jön, de nem hibajegy (Balázs, 2026-11-18 11:31 UTC;
+   * acrobot 56109), tehát a jelölése és a linkje a fajtából jön. Hiányzó érték (régi válasz) hibajegynek számít.
+   */
+  jobKind?: "REPAIR" | "MAINTENANCE";
   id: string;
   /** HJ-2026-0141, M-2026-0871; számozatlan munkalapnál `null`. */
   number: string | null;
   /** Hibajegynél a `ServiceJobStatusValue`, munkalapnál a `WorksheetDisplayStatus`. */
   status: string;
+  /**
+   * A KÖZÖS ÁLLAPOT ÉS AZ OKA (kártya 7f23785c, a közös szótár a lista és az adatlap után): a szerver vezeti le a tárolt állapotból és a
+   * munkalapok tényeiből, ugyanúgy, mint a hibajegy-listán. Csak `SERVICE_JOB` tételen; opcionális: a régi válasz és a fixtúrák nélküle épülnek.
+   */
+  commonStatus?: CommonServiceStatus;
+  commonReason?: CommonServiceStatusReason | null;
   /** Hibajegynél a cím; munkalapnál `null`. */
   title: string | null;
   /** A partner és a helyszín, ahogy a listák mutatják. */

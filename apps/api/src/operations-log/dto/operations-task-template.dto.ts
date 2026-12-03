@@ -80,14 +80,24 @@ class OperationsTaskTemplateBodyDto {
 
   @IsIn(OPERATIONS_TASK_FREQUENCIES) frequency!: OperationsTaskFrequency;
 
-  /** A sablon pontosan egy célra szól: ezek közül PONTOSAN az egyik (a szolgáltatás ellenőrzi). */
+  /** A sablon pontosan egy célra szól: az eszközlista (`assetIds`) és a kategória (`assetCategoryId`) közül PONTOSAN az egyik (a szolgáltatás ellenőrzi). */
   @ValidateIf((_object, value) => value !== undefined && value !== null)
-  @IsString()
-  assetId?: string | null;
+  @IsArray()
+  @ArrayMaxSize(L.assetsMax, {
+    message: `Egy sablonban legfeljebb ${L.assetsMax} eszköz lehet.`,
+  })
+  @IsString({ each: true })
+  assetIds?: string[] | null;
 
   @ValidateIf((_object, value) => value !== undefined && value !== null)
   @IsString()
   assetCategoryId?: string | null;
+
+  /** Egységes rögzítés (kártya d2222173): igaz/hamis; a hiánya létrehozáskor kikapcsolt, módosításkor nem változtat a beállításon. */
+  // a null NEM hiány: a tároló nem-null logikai oszlopot kapna (egy 500), ezért a null is 400
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsBoolean()
+  uniformRecording?: boolean;
 
   /**
    * A TELJES MEZŐKÉSZLET, a megadott sorrendben: ami nincs benne, kikerül a sablonból. A felső határ a szolgáltatás szabályával
@@ -105,7 +115,7 @@ export class CreateOperationsTaskTemplateDto extends OperationsTaskTemplateBodyD
 export class UpdateOperationsTaskTemplateDto extends OperationsTaskTemplateBodyDto {
   /** Az egyidejűség-őr: a betöltött sablon `updatedAt`-je (ISO); eltérésnél a szerver 409-et ad. */
   @ValidateIf((_object, value) => value !== undefined && value !== null)
-  @IsISO8601()
+  @IsISO8601({ strict: true })
   expectedUpdatedAt?: string | null;
 
   /** A kivezetés ezen a mezőn megy (a `DELETE` is ezt állítja át); a visszaállítás is. */

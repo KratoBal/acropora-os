@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   Icon,
   type IconName,
@@ -45,8 +45,13 @@ const MUSZAKI_MENU: {
   icon: IconName;
   entryId?: string;
 }[] = [
+  // a kezdőlap: a partner teendői (kártya 28f31715)
+  { href: "/attekintes", label: "Áttekintés", icon: "clipboard" },
   { href: "/hibajegyek", label: "Hibajegyek", icon: "clipboard" },
+  // a sorrend a belső web menüjéé (Hibajegyek, Munkalapok, Karbantartás; picasso P8, acrobot 62248): ugyanaz a három pont, ugyanott
   { href: "/munkalapok", label: "Munkalapok", icon: "clipboard" },
+  // a karbantartási lap NEM hibajegy, külön menüpont (Luca, 2026-11-18 14:50 UTC; acrobot 55980)
+  { href: "/karbantartas", label: "Karbantartás", icon: "clipboard" },
   { href: "/eszkozok", label: "Eszközök", icon: "box" },
   {
     href: "/megrendelesek",
@@ -126,6 +131,28 @@ export function PortalShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const { effectiveTheme } = useThemePreference();
+  // the phone's menu (picasso's screen inventory, f0b70dbd: below `lg` the portal had no menu at all); a new page closes it
+  const [menuOpen, setMenuOpen] = useState(false);
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [pathname]);
+  /*
+    BILLENTYŰZETTEL IS (barracuda a #2859-en, kártya a6663ab3): nyitáskor a fókusz a menü első pontjára kerül, az Escape
+    bezárja, és a fókusz visszakerül a Menü gombra, ahonnan indult.
+  */
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!menuOpen) return;
+    menuRef.current?.querySelector<HTMLElement>("a, button")?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setMenuOpen(false);
+      menuButtonRef.current?.focus();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [menuOpen]);
 
   useEffect(() => {
     if (!loading && !user) router.replace("/login");
@@ -278,13 +305,54 @@ export function PortalShell({ children }: { children: ReactNode }) {
         amit ez a javitas felszamol, csak MASIK ket lapon. A hatokor tehat
         szandekosan az oldalsavra szukul.
       */}
-      <aside
+      {/*
+        TELEFONON (az `lg` alatt) FELSŐ SÁV ÉS LENYÍLÓ MENÜ (picasso képernyő-leltára, 2026-11-25, f0b70dbd): az oldalsáv eddig
+        `hidden lg:flex` volt, tehát 390 px-en a portálon nem volt menü, egyik lapról sem lehetett a másikra jutni. Ugyanaz az
+        oldalsáv elem nyílik ki, nem egy második másolat: a menüpontok szűrése (szerver `navigation`) így egy helyen marad.
+      */}
+      <div
         data-theme={effectiveTheme}
-        className="fixed inset-y-0 left-0 z-30 hidden w-52 flex-col border-r border-pilot-grey-200 bg-white lg:flex"
+        className="sticky top-0 z-20 flex h-12 items-center justify-between border-b border-pilot-grey-200 bg-white px-4 lg:hidden"
+      >
+        <Link
+          href="/attekintes"
+          className="flex items-center gap-2 text-xs font-bold text-pilot-grey-900 no-underline"
+        >
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-pilot-aqua-600 text-white">
+            <Icon name="droplet" size={14} />
+          </span>
+          Acropora
+        </Link>
+        <button
+          ref={menuButtonRef}
+          type="button"
+          aria-expanded={menuOpen}
+          aria-controls="partner-menu"
+          onClick={() => setMenuOpen((open) => !open)}
+          className="flex h-9 items-center gap-1.5 rounded-lg border border-pilot-grey-200 bg-white px-3 text-sm font-medium text-pilot-grey-700"
+        >
+          <Icon name="menu" size={15} />
+          Menü
+        </button>
+      </div>
+      {menuOpen ? (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 z-40 bg-black/30 lg:hidden"
+          onClick={() => setMenuOpen(false)}
+        />
+      ) : null}
+      <aside
+        ref={menuRef}
+        id="partner-menu"
+        data-theme={effectiveTheme}
+        className={`fixed inset-y-0 left-0 w-52 flex-col border-r border-pilot-grey-200 bg-white lg:z-30 lg:flex lg:shadow-none ${
+          menuOpen ? "z-50 flex shadow-2xl" : "z-30 hidden"
+        }`}
       >
         <div className="border-b border-pilot-grey-100 px-5 py-4">
           <Link
-            href="/hibajegyek"
+            href="/attekintes"
             className="flex items-center gap-2 no-underline"
           >
             <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-pilot-aqua-600 text-white">

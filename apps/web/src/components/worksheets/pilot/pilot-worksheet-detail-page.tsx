@@ -1,7 +1,12 @@
 "use client";
 
 import {
+  PilotBackLink,
+  backLinkLabel,
+} from "@/components/pilot/pilot-back-link";
+import {
   Alert,
+  ConfirmDialog,
   Icon,
   PageHeader,
   PilotDataTable,
@@ -10,6 +15,7 @@ import {
   PAGE_GUTTER_X,
 } from "@acropora/ui";
 import {
+  commonServiceStatusLabel,
   hasPermission,
   PERMISSIONS,
   type WorksheetDetail,
@@ -31,13 +37,18 @@ import { WorksheetMaterialRequests } from "../worksheet-material-requests";
 import { WorksheetAssetEditor } from "../worksheet-asset-editor";
 import { WorksheetAssigneeEditor } from "../worksheet-assignee-editor";
 import { WorksheetDocuments } from "../worksheet-documents";
+import { serviceJobRef } from "../service-job-ref";
+import { WorksheetDelete } from "../worksheet-delete";
+import { handoverNote, worksheetProgressSteps } from "../worksheet-progress";
+import { commonPilotVariant } from "@/components/service-jobs/common-status-view";
+import { PilotMoreMenu } from "@/components/pilot/pilot-more-menu";
 import {
   formatDate,
   formatDateTime,
   formatLaborHours,
-  worksheetDisplayLabel,
-  worksheetDisplayPilotVariant,
-  worksheetStatusLabel,
+  worksheetCommonState,
+  worksheetReasonText,
+  worksheetVersionText,
   worksheetStatusPilotVariant,
 } from "../worksheet-labels";
 import {
@@ -55,7 +66,14 @@ import {
 type WorksheetVersionRow = WorksheetDetail["versions"][number];
 
 export const WORKSHEET_LINE_TABLE_MIN_WIDTH = 640;
-export const WORKSHEET_VERSION_TABLE_MIN_WIDTH = 920;
+/*
+  THE VERSIONS TABLE IS FULL WIDTH, BELOW THE TWO COLUMNS (picasso's screen inventory, 2026-11-25, f0b70dbd; acrobot 2026-11-25). In the
+  left column its card was 760 px at 1440 but only 600 px at 1280 and 344 px at 1024 (measured on the stage), so the signature column
+  was cut off with no sign that it scrolls. Full width, the card is the content area: 992 px at 1280 and 736 px at 1024 (the
+  1024 px sidebar layout). The fixed columns take 630 px and the reason keeps at least 90; below 720 the table scrolls, and below
+  md it is the shared card list.
+*/
+export const WORKSHEET_VERSION_TABLE_MIN_WIDTH = 720;
 
 /*
   A MUNKALAP TÁBLÁI A KÖZÖS TÁBLÁN (UI-áttekintés, 3. csomag, 2026-11-03). A munkalapot a szerelő
@@ -128,23 +146,23 @@ export const WORKSHEET_VERSION_COLUMNS: PilotTableColumn<WorksheetVersionRow>[] 
     {
       id: "version",
       header: "Verzió",
-      width: "120px",
+      width: "96px",
       cell: (version) => version.label ?? `${version.version}. verzió`,
     },
     {
       id: "status",
       header: "Állapot",
-      width: "130px",
+      width: "104px",
       cell: (version) => (
         <PilotBadge variant={worksheetStatusPilotVariant(version.status)}>
-          {worksheetStatusLabel[version.status]}
+          {worksheetVersionText(version.status)}
         </PilotBadge>
       ),
     },
     {
       id: "createdBy",
       header: "Készítette",
-      width: "150px",
+      width: "140px",
       cell: (version) => (
         <span className="text-xs text-pilot-grey-600">
           {version.createdByName ?? "—"}
@@ -157,7 +175,7 @@ export const WORKSHEET_VERSION_COLUMNS: PilotTableColumn<WorksheetVersionRow>[] 
     {
       id: "closedBy",
       header: "Lezárta",
-      width: "150px",
+      width: "140px",
       cell: (version) => (
         <span className="text-xs text-pilot-grey-600">
           {version.closedByName ?? "—"}
@@ -179,7 +197,7 @@ export const WORKSHEET_VERSION_COLUMNS: PilotTableColumn<WorksheetVersionRow>[] 
     {
       id: "signature",
       header: "Aláírás",
-      width: "220px",
+      width: "150px",
       cell: (version) => (
         <span className="text-xs text-pilot-grey-600">
           {version.signature ? (
@@ -226,11 +244,14 @@ export const WORKSHEET_VERSION_COLUMNS: PilotTableColumn<WorksheetVersionRow>[] 
  *   requests, the issued sheet with the attachments, and the versions.
  * - RIGHT: Összesítés, Munkalap adatai (now with the assignees' names, as
  *   the design lists them), the assignees' editor, the affected assets,
- *   "Helyszíni lezárás", and the two signature cards.
- * - "HELYSZÍNI LEZÁRÁS" holds the hand-over and the close, which used to sit
- *   in the header. The lines above its buttons are facts, not gates
- *   (decision E7): the close needs a draft and `service.manage`, nothing
- *   else, exactly as the server checks it.
+ *   and the customer's decision card.
+ * - ABOVE BOTH COLUMNS (picasso 3.1, 2026-11-26): the progress bar and the
+ *   "Következő lépés" box with ONE main button, the rest behind Továbbiak.
+ *   The box replaced the design's "Helyszíni lezárás" panel (it stood at the
+ *   bottom of the right column) and holds the hand-over, the close and the
+ *   send for signature. The lines above the close are facts, not gates
+ *   (decision E7): the close needs a draft with lines and `service.manage`,
+ *   exactly as the server checks it.
  * - THE ISSUED SHEET AND THE ATTACHMENTS still move together (one
  *   component, see below); the design's place for files is the left column,
  *   so both are there now.
@@ -253,10 +274,11 @@ export const WORKSHEET_VERSION_COLUMNS: PilotTableColumn<WorksheetVersionRow>[] 
  *
  * === EVERY ACTION STAYS, SOME MOVED ===
  *
- * Rejtés/Visszaállítás (`canHide`), Szerkesztés (`canManage && isDraft`) and
- * Folytatás új munkalapon (`canManage && isSigned`) stay in the header; the
- * hand-over (`canManage`) and Kiállítás és lezárás (`canManage && isDraft`)
- * are in "Helyszíni lezárás"; the conditions are unchanged.
+ * Rejtés/Visszaállítás (`canHide`) and Szerkesztés (`canManage && isDraft`,
+ * secondary since 3.1) stay in the header; the hand-over (`canManage`),
+ * Kiállítás és lezárás (`canManage && isDraft`), the send for signature and
+ * Folytatás új munkalapon (`canManage && isSigned`) are in the "Következő
+ * lépés" box; the conditions are unchanged.
  *
  * === A MEGJEGYZÉS MINDIG LÁTHATÓ (Balázs döntése, 2026-09-25 11:09) ===
  *
@@ -283,6 +305,9 @@ export function PilotWorksheetDetailPage({
   );
   const canHide = Boolean(
     session && hasPermission(session.user, PERMISSIONS.SERVICE_HIDE),
+  );
+  const canDelete = Boolean(
+    session && hasPermission(session.user, PERMISSIONS.SERVICE_JOB_DELETE),
   );
 
   const [worksheet, setWorksheet] = useState<WorksheetDetail | null>(null);
@@ -325,6 +350,8 @@ export function PilotWorksheetDetailPage({
   }, [load]);
 
   const [sendToUserId, setSendToUserId] = useState("");
+  // kártya 6e2d07b0: a kiküldés rákérdez, ha a jelölt nem látja a lap helyszínét (nem tilt)
+  const [confirmUnseen, setConfirmUnseen] = useState(false);
   const [signers, setSigners] = useState<WorksheetSignerListResponse | null>(
     null,
   );
@@ -381,9 +408,54 @@ export function PilotWorksheetDetailPage({
     );
 
   const current = worksheet.currentVersion;
+  // a KÖZÖS állapot (kártya 7f23785c): a közös szótár számolja a változatból és a tételszámból (a lap-válasz is hozza, `commonStatus`, de a web a tiszta levezetést olvassa a mezőiből)
+  const commonState = worksheetCommonState({
+    status: current.status,
+    lineCount: current.lines.length,
+  });
   const isDraft = current.status === "DRAFT";
   const isSigned = current.status === "SIGNED";
+  const isAwaiting = current.status === "AWAITING_SIGNATURE";
+  // a kiküldés jelöltje és a lap helyszíne a rákérdezéshez (kártya 6e2d07b0)
+  const sendToSigner = signers?.items.find(
+    (jelolt) => jelolt.id === sendToUserId,
+  );
+  const locationText =
+    worksheet.department.path?.join(" / ") ?? worksheet.department.name;
   const osszMunkaorak = current.laborHours;
+  const progress = worksheetProgressSteps(
+    current.status,
+    current.lines.length,
+    Boolean(worksheet.handedOverAt),
+  );
+  const handover = handoverNote({
+    handedOver: Boolean(worksheet.handedOverAt),
+    serviceJob: worksheet.serviceJob,
+  });
+  // what the box says the next step is, by the state (the facts under it are facts, not gates: decision E7)
+  const nextStepSentence = isDraft
+    ? "Kiállítás és lezárás: utána következik az aláírás."
+    : isAwaiting
+      ? current.sentForSignatureAt
+        ? `Aláírásra vár. Kiküldve ${formatDateTime(current.sentForSignatureAt)}${
+            current.sentForSignatureToName
+              ? `: ${current.sentForSignatureToName}`
+              : ""
+          }. Ha a levél nem érkezett meg, küldd ki újra: új levél megy, az aláírás állapota nem változik.`
+        : "Aláírásra vár, de még nem küldtük ki. Amíg nem megy ki, az ügyfél a partnerportálon sem tudja aláírni."
+      : isSigned
+        ? (handover?.text ?? "A lap aláírva és átadva.")
+        : "Az ügyfél elutasította ezt a verziót.";
+  const toggleHandover = () =>
+    run(() =>
+      worksheetsApi.setHandedOver(token, worksheet.id, !worksheet.handedOverAt),
+    );
+  const continueOnNewSheet = () =>
+    run(async () => {
+      const created = await worksheetsApi.continueFrom(token, worksheet.id);
+      router.push(`/szerviz/munkalapok/${created.id}/szerkesztes`);
+      return created;
+    });
 
   const fieldRow = (label: string, value: ReactNode) => (
     <PilotDataRow label={label} labelWidth="96px" value={value} />
@@ -397,31 +469,27 @@ export function PilotWorksheetDetailPage({
       {/*
         THE HEADER OF THE SERVICE REDESIGN (Figma 423:662): back, the sheet's
         number, the subject as the title, the display status and where the
-        work is. Hiding and continuing stay here; handing over and closing
-        moved to the "Helyszíni lezárás" panel, where the design puts them.
+        work is. Hiding and editing stay here; the steps (closing, sending,
+        handing over, continuing) are in the "Következő lépés" box below.
       */}
       <div>
-        <Link
-          href={backToList.href}
-          className="text-sm text-pilot-aqua-700 transition-colors hover:text-pilot-aqua-800"
-        >
-          <span aria-hidden="true">← </span>
-          {backToList.fromWithinApp ? "Vissza" : "Munkalapok"}
-        </Link>
+        <PilotBackLink href={backToList.href}>
+          {backLinkLabel(backToList, "Munkalapok")}
+        </PilotBackLink>
         <PageHeader
-          className="mt-4"
           eyebrow={current.label ?? "Piszkozat"}
           title={current.subject}
           meta={
             <>
-              <PilotBadge
-                variant={worksheetDisplayPilotVariant(
-                  current.status,
-                  current.lines.length,
-                )}
-              >
-                {worksheetDisplayLabel(current.status, current.lines.length)}
+              {/* a KÖZÖS állapot az okkal (kártya 7f23785c): a közös szótár számolja a változatból és a tételszámból */}
+              <PilotBadge variant={commonPilotVariant(commonState)}>
+                {commonServiceStatusLabel[commonState.status]}
               </PilotBadge>
+              {worksheetReasonText(commonState) ? (
+                <span className="text-sm text-pilot-grey-500">
+                  {worksheetReasonText(commonState)}
+                </span>
+              ) : null}
               <span className="break-words text-sm text-pilot-grey-500">
                 {worksheet.customer.displayName}
                 {worksheet.department.path?.length
@@ -463,33 +531,14 @@ export function PilotWorksheetDetailPage({
                   {worksheet.hidden ? "Visszaállítás" : "Elrejtés"}
                 </PilotButton>
               ) : null}
+              {/* a fő gomb a Következő lépés dobozé (picasso 3.1): a szerkesztés itt másodlagos */}
               {canManage && isDraft ? (
                 <Link href={`/szerviz/munkalapok/${worksheet.id}/szerkesztes`}>
-                  <PilotButton variant="primary">
+                  <PilotButton variant="secondary">
                     <Icon name="pencil" size={12} />
                     Szerkesztés
                   </PilotButton>
                 </Link>
-              ) : null}
-              {canManage && isSigned ? (
-                <PilotButton
-                  variant="primary"
-                  disabled={busy}
-                  onClick={() =>
-                    void run(async () => {
-                      const created = await worksheetsApi.continueFrom(
-                        token,
-                        worksheet.id,
-                      );
-                      router.push(
-                        `/szerviz/munkalapok/${created.id}/szerkesztes`,
-                      );
-                      return created;
-                    })
-                  }
-                >
-                  Folytatás új munkalapon
-                </PilotButton>
               ) : null}
             </>
           }
@@ -526,6 +575,216 @@ export function PilotWorksheetDetailPage({
         </div>
       ) : null}
 
+      {/*
+        A FOLYAMATSÁV ÉS A KÖVETKEZŐ LÉPÉS (picasso képernyő-leltár 3.1; acrobot 62182, 62184). Felül a lap útja (Folyamatban, Elkészült,
+        Lezárt, Átadva: a jelvény szavai, ugyanabból a forrásból, `worksheet-progress.ts`), alatta a következő lépés EGY fő gombbal, a
+        többi a közös "Továbbiak" menüben (`PilotMoreMenu`), mint a hibajegynél (3.2). A "Helyszíni lezárás" doboz eddig a jobb oszlop
+        legalján állt; a tartalma (a tények, az átadás, a kiállítás) ide került, és aláírásra váró lapon a kiküldés is.
+      */}
+      <ol
+        aria-label="A munkalap útja"
+        className="grid grid-cols-2 gap-2 sm:grid-cols-4"
+      >
+        {progress.map((stepItem, index) => (
+          <li
+            key={stepItem.key}
+            aria-current={stepItem.state === "current" ? "step" : undefined}
+            data-state={stepItem.state}
+            className={`flex items-center gap-2 rounded-lg px-3 py-2 text-sm ring-1 ${
+              stepItem.state === "done"
+                ? "bg-pilot-aqua-50 text-pilot-aqua-700 ring-pilot-aqua-200"
+                : stepItem.state === "current"
+                  ? "bg-white font-semibold text-pilot-grey-900 ring-2 ring-pilot-aqua-500"
+                  : stepItem.state === "rejected"
+                    ? "bg-pilot-red-50 font-semibold text-pilot-red-700 ring-pilot-red-100"
+                    : "bg-white text-pilot-grey-500 ring-pilot-grey-200"
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              className="flex size-5 shrink-0 items-center justify-center rounded-full bg-white text-xs ring-1 ring-current"
+            >
+              {stepItem.state === "done" ? "✓" : index + 1}
+            </span>
+            {stepItem.label}
+          </li>
+        ))}
+      </ol>
+
+      {canManage ? (
+        <section
+          aria-label="Következő lépés"
+          className="rounded-xl bg-pilot-aqua-50 px-5 py-5 ring-1 ring-pilot-aqua-200"
+        >
+          <h2 className="text-base font-semibold text-pilot-grey-900">
+            Következő lépés
+          </h2>
+          <p className="mt-1 text-sm text-pilot-grey-700">{nextStepSentence}</p>
+          {isDraft ? (
+            <ul className="mt-3 space-y-1 text-sm text-pilot-grey-800">
+              <li>
+                Tételek:{" "}
+                {current.lines.length
+                  ? `${current.lines.length} rögzítve`
+                  : "még nincs"}
+              </li>
+              <li>
+                Felelős:{" "}
+                {worksheet.assignees.length ? "megadva" : "nincs kiosztva"}
+              </li>
+              <li>
+                Átadás:{" "}
+                {worksheet.handedOverAt ? "rögzítve" : "még nincs rögzítve"}
+              </li>
+            </ul>
+          ) : null}
+          {isAwaiting ? (
+            <div className="mt-3 max-w-md">
+              <PilotFormField label="Kinek küldjük ki">
+                <PilotSelect
+                  value={sendToUserId}
+                  onChange={setSendToUserId}
+                  aria-label="Kinek küldjük ki"
+                >
+                  <option value="">Válassz aláírót</option>
+                  {signers?.items.map((jelolt) => (
+                    <option key={jelolt.id} value={jelolt.id}>
+                      {jelolt.name}
+                      {jelolt.seesLocation === false
+                        ? " (nem látja a helyszínt)"
+                        : ""}
+                    </option>
+                  ))}
+                </PilotSelect>
+                {signers?.emptyReason ? (
+                  <p className="mt-1 text-xs text-pilot-grey-400">
+                    {signers.emptyReason}
+                  </p>
+                ) : null}
+                {sendToSigner?.seesLocation === false ? (
+                  <p
+                    className="mt-1 text-xs text-pilot-amber-700"
+                    data-testid="signer-location-warning"
+                  >
+                    {sendToSigner.name} nem látja a lap helyszínét a partner
+                    portálon: amíg a helyszín nincs hozzárendelve, a lapot nem
+                    fogja látni.
+                  </p>
+                ) : null}
+              </PilotFormField>
+              <ConfirmDialog
+                open={confirmUnseen}
+                tone="accent"
+                title="Kiküldöd olyannak, aki nem látja a helyszínt?"
+                consequence={`${sendToSigner?.name ?? "A kiválasztott aláíró"} nem látja a lap helyszínét (${locationText}) a partner portálon, ezért a lapot nem fogja látni, amíg a helyszínt nem rendeled hozzá a felhasználóhoz.`}
+                recovery="A helyszín hozzárendelése után a lap azonnal látszik neki, a kiküldést nem kell visszavonni."
+                confirmLabel="Mégis kiküldöm"
+                busy={busy}
+                onConfirm={() => {
+                  setConfirmUnseen(false);
+                  void run(() =>
+                    worksheetsApi.sendForSignature(
+                      token,
+                      worksheet.id,
+                      sendToUserId,
+                    ),
+                  );
+                }}
+                onCancel={() => setConfirmUnseen(false)}
+              />
+            </div>
+          ) : null}
+          <div className="mt-4 flex flex-wrap items-start gap-2">
+            {isDraft ? (
+              <PilotButton
+                variant="primary"
+                size="regular"
+                disabled={busy || current.lines.length === 0}
+                aria-describedby={
+                  current.lines.length === 0
+                    ? "munkalap-lezaras-akadaly"
+                    : undefined
+                }
+                onClick={() =>
+                  void run(() => worksheetsApi.close(token, worksheet.id))
+                }
+              >
+                Kiállítás és lezárás
+              </PilotButton>
+            ) : null}
+            {isAwaiting ? (
+              <PilotButton
+                variant="primary"
+                size="regular"
+                disabled={busy || sendToUserId === ""}
+                onClick={() => {
+                  // olyan jelölt, aki nem látja a helyszínt: előbb rákérdezünk (kártya 6e2d07b0)
+                  if (sendToSigner?.seesLocation === false) {
+                    setConfirmUnseen(true);
+                    return;
+                  }
+                  void run(() =>
+                    worksheetsApi.sendForSignature(
+                      token,
+                      worksheet.id,
+                      sendToUserId,
+                    ),
+                  );
+                }}
+              >
+                {current.sentForSignatureAt
+                  ? "Újraküldöm"
+                  : "Elküldöm aláírásra"}
+              </PilotButton>
+            ) : null}
+            {isSigned && !worksheet.handedOverAt ? (
+              <PilotButton
+                variant="primary"
+                size="regular"
+                disabled={busy}
+                onClick={() => void toggleHandover()}
+              >
+                Átadás rögzítése
+              </PilotButton>
+            ) : null}
+            <PilotMoreMenu
+              items={[
+                ...(isSigned && !worksheet.handedOverAt
+                  ? []
+                  : [
+                      {
+                        key: "handover",
+                        label: worksheet.handedOverAt
+                          ? "Átadás visszavonása"
+                          : "Átadás rögzítése",
+                        disabled: busy,
+                        onSelect: () => void toggleHandover(),
+                      },
+                    ]),
+                ...(isSigned
+                  ? [
+                      {
+                        key: "continue",
+                        label: "Folytatás új munkalapon",
+                        disabled: busy,
+                        onSelect: () => void continueOnNewSheet(),
+                      },
+                    ]
+                  : []),
+              ]}
+            />
+          </div>
+          {isDraft && current.lines.length === 0 ? (
+            <p
+              id="munkalap-lezaras-akadaly"
+              className="mt-2 text-xs text-pilot-grey-600"
+            >
+              Tétel nélküli munkalap nem zárható le.
+            </p>
+          ) : null}
+        </section>
+      ) : null}
+
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_368px]">
         <div className="flex min-w-0 flex-col gap-5">
           <PilotCard>
@@ -556,7 +815,7 @@ export function PilotWorksheetDetailPage({
                   <Link
                     href={`/szerviz/munkalapok/${worksheet.id}/szerkesztes`}
                   >
-                    <PilotButton variant="primary">
+                    <PilotButton variant="secondary">
                       <Icon name="pencil" size={12} />
                       Tételek szerkesztése
                     </PilotButton>
@@ -591,11 +850,15 @@ export function PilotWorksheetDetailPage({
           </PilotCard>
 
           {/* the work log ("Munkanapló" in the design): who wrote what, when */}
-          <WorksheetEntries worksheetId={worksheet.id} canWrite={canManage} />
+          <WorksheetEntries
+            worksheetId={worksheet.id}
+            canWrite={canManage && !isSigned}
+          />
 
+          {/* a lezárt (aláírt) lapon a napló és az anyagigénylés is csak olvasható (picasso 3.1), mint a felelősök és az eszközök */}
           <WorksheetMaterialRequests
             worksheetId={worksheet.id}
-            canWrite={canManage}
+            canWrite={canManage && !isSigned}
           />
 
           {/*
@@ -607,18 +870,8 @@ export function PilotWorksheetDetailPage({
             worksheetId={worksheet.id}
             token={token}
             canView={canView}
+            canRegenerate={canManage}
           />
-
-          <PilotCard>
-            <PilotCardHeader title="Verziók" />
-            <PilotDataTable
-              columns={WORKSHEET_VERSION_COLUMNS}
-              rows={worksheet.versions}
-              rowKey={(version) => version.id}
-              rowTestId="worksheet-version-row"
-              minWidth={WORKSHEET_VERSION_TABLE_MIN_WIDTH}
-            />
-          </PilotCard>
         </div>
 
         <div className="flex flex-col gap-5">
@@ -645,16 +898,18 @@ export function PilotWorksheetDetailPage({
             <div className="px-5 py-2">
               {fieldRow("Partner", worksheet.customer.displayName)}
               {fieldRow(
-                "Alegység",
+                "Helyszín",
                 worksheet.department.path?.length
                   ? worksheet.department.path.join(" / ")
                   : `${worksheet.department.code}: ${current.unitName ?? "—"}`,
               )}
               {fieldRow(
-                "Hibajegy",
+                worksheet.serviceJob
+                  ? serviceJobRef(worksheet.serviceJob).label
+                  : "Hibajegy",
                 worksheet.serviceJob ? (
                   <Link
-                    href={`/szerviz/hibajegyek/${worksheet.serviceJob.id}`}
+                    href={serviceJobRef(worksheet.serviceJob).href}
                     className="text-pilot-aqua-700 hover:text-pilot-aqua-800"
                   >
                     {worksheet.serviceJob.jobNumber}
@@ -664,7 +919,7 @@ export function PilotWorksheetDetailPage({
                 ),
               )}
               {fieldRow(
-                "Felelősök",
+                "Felelős",
                 worksheet.assignees.length
                   ? worksheet.assignees.map((person) => person.name).join(", ")
                   : "Nincs kiosztva",
@@ -682,7 +937,7 @@ export function PilotWorksheetDetailPage({
                           ? ` · ${worksheet.handedOverByName}`
                           : ""
                       }`
-                    : "Átadás nincs rögzítve"}
+                    : `Nincs rögzítve. ${handover?.text ?? ""}`}
                 </span>,
               )}
               {fieldRow(
@@ -700,7 +955,9 @@ export function PilotWorksheetDetailPage({
             worksheetId={worksheet.id}
             token={token}
             assignees={worksheet.assignees}
-            canManage={canManage}
+            // a lezárt (aláírt) lapon a felelősök és az eszközök csak olvashatók (picasso 3.1/4, acrobot 2026-11-25); a szerver ma NEM tiltja
+            // az írást (mérve a teszten: 200), ezt a felület kezeli, a szerveroldali tiltás külön döntés
+            canManage={canManage && !isSigned}
             onSaved={setWorksheet}
           />
 
@@ -709,140 +966,27 @@ export function PilotWorksheetDetailPage({
             token={token}
             departmentId={worksheet.department.id}
             assets={worksheet.assets}
-            canManage={canManage}
+            canManage={canManage && !isSigned}
             onSaved={setWorksheet}
           />
 
           {/*
-            HELYSZÍNI LEZÁRÁS (Figma 423:662): handing over and closing, kept
-            next to each other. The facts above the buttons are facts, not
-            gates (decision E7): closing needs a draft and the permission,
-            exactly as the server checks, and the hand-over does not block it.
+            A VÉGLEGES TÖRLÉS (a hibajegy-törlés 2. szelete; acrobot 55770): csak az ÖNÁLLÓ lapon (a jegy alatti lapot a jegy törlése viszi, vagy előbb le kell választani), a
+            törlési joggal (`service.job.delete`). A gomb előnézetet kér, megerősítés után töröl; a lista a törlés után nyílik.
           */}
-          {canManage ? (
-            <section
-              aria-label="Helyszíni lezárás"
-              className="rounded-xl bg-pilot-aqua-50 px-5 py-5 ring-1 ring-pilot-aqua-200"
-            >
-              <h2 className="text-base font-semibold text-pilot-grey-900">
-                Helyszíni lezárás
-              </h2>
-              <p className="mt-1 text-xs text-pilot-grey-600">
-                {isDraft
-                  ? "A lezárás után következik az aláírás."
-                  : `Ez a lap már ki van állítva (${worksheetStatusLabel[
-                      current.status
-                    ].toLowerCase()}). Kiállítani csak piszkozatot lehet.`}
-              </p>
-              <ul className="mt-3 space-y-1 text-sm text-pilot-grey-800">
-                <li>
-                  Tételek:{" "}
-                  {current.lines.length
-                    ? `${current.lines.length} rögzítve`
-                    : "még nincs"}
-                </li>
-                <li>
-                  Felelősök:{" "}
-                  {worksheet.assignees.length ? "megadva" : "nincs kiosztva"}
-                </li>
-                <li>
-                  Átadás:{" "}
-                  {worksheet.handedOverAt ? "rögzítve" : "még nincs rögzítve"}
-                </li>
-              </ul>
-              <div className="mt-4 flex flex-col gap-2">
-                <PilotButton
-                  variant="secondary"
-                  size="regular"
-                  fullWidth
-                  disabled={busy}
-                  onClick={() =>
-                    void run(() =>
-                      worksheetsApi.setHandedOver(
-                        token,
-                        worksheet.id,
-                        !worksheet.handedOverAt,
-                      ),
-                    )
-                  }
-                >
-                  {worksheet.handedOverAt
-                    ? "Átadás visszavonása"
-                    : "Átadás rögzítése"}
-                </PilotButton>
-                {isDraft ? (
-                  <PilotButton
-                    variant="primary"
-                    size="regular"
-                    fullWidth
-                    disabled={busy}
-                    onClick={() =>
-                      void run(() => worksheetsApi.close(token, worksheet.id))
-                    }
-                  >
-                    Kiállítás és lezárás
-                  </PilotButton>
-                ) : null}
-              </div>
-            </section>
-          ) : null}
-          {/* the block stays after the first send: a mail that did not arrive
-              can be sent again (see `worksheet-detail-page.tsx`) */}
-          {canManage && current.status === "AWAITING_SIGNATURE" ? (
+          {canDelete && !worksheet.serviceJob ? (
             <PilotCard>
-              <PilotCardHeader
-                title={
-                  current.sentForSignatureAt
-                    ? "Újraküldés aláírásra"
-                    : "Kiküldés aláírásra"
-                }
-              />
-              <div className="flex flex-col gap-3 p-5">
-                <p className="text-xs text-pilot-grey-400">
-                  {current.sentForSignatureAt
-                    ? `Kiküldve ${formatDateTime(current.sentForSignatureAt)}${
-                        current.sentForSignatureToName
-                          ? `: ${current.sentForSignatureToName}`
-                          : ""
-                      }. Ha a levél nem érkezett meg, küldd ki újra: új levél megy, az aláírás állapota nem változik.`
-                    : "A lap ki van állítva, de még nem küldtük ki. Amíg nem megy ki, az ügyfél a partnerportálon sem tudja aláírni."}
+              <PilotCardHeader title="Törlés" />
+              <div className="space-y-3 px-5 py-4">
+                <p className="text-xs text-pilot-grey-500">
+                  Az önálló munkalap véglegesen törölhető, amíg nincs aláírva,
+                  lezárva vagy átadva.
                 </p>
-                <PilotFormField label="Kinek küldjük ki">
-                  <PilotSelect
-                    value={sendToUserId}
-                    onChange={setSendToUserId}
-                    aria-label="Kinek küldjük ki"
-                  >
-                    <option value="">Válassz aláírót</option>
-                    {signers?.items.map((jelolt) => (
-                      <option key={jelolt.id} value={jelolt.id}>
-                        {jelolt.name}
-                      </option>
-                    ))}
-                  </PilotSelect>
-                  {signers?.emptyReason ? (
-                    <p className="mt-1 text-xs text-pilot-grey-400">
-                      {signers.emptyReason}
-                    </p>
-                  ) : null}
-                </PilotFormField>
-                <PilotButton
-                  variant="primary"
-                  disabled={busy || sendToUserId === ""}
-                  onClick={() =>
-                    void run(() =>
-                      worksheetsApi.sendForSignature(
-                        token,
-                        worksheet.id,
-                        sendToUserId,
-                      ),
-                    )
-                  }
-                >
-                  {current.sentForSignatureAt
-                    ? "Újraküldöm"
-                    : "Elküldöm aláírásra"}
-                </PilotButton>
+                <WorksheetDelete
+                  token={token}
+                  worksheetId={worksheet.id}
+                  onDeleted={() => router.push("/szerviz/munkalapok")}
+                />
               </div>
             </PilotCard>
           ) : null}
@@ -985,6 +1129,18 @@ export function PilotWorksheetDetailPage({
           ) : null}
         </div>
       </div>
+
+      {/* THE VERSIONS TABLE IS FULL WIDTH, below the two columns (picasso 3.1/2, acrobot 2026-11-25): in the left column it had 600 px at 1280 and 344 px at 1024, so its Aláírás column was cut off. */}
+      <PilotCard>
+        <PilotCardHeader title="Verziók" />
+        <PilotDataTable
+          columns={WORKSHEET_VERSION_COLUMNS}
+          rows={worksheet.versions}
+          rowKey={(version) => version.id}
+          rowTestId="worksheet-version-row"
+          minWidth={WORKSHEET_VERSION_TABLE_MIN_WIDTH}
+        />
+      </PilotCard>
     </PilotThemeRoot>
   );
 }

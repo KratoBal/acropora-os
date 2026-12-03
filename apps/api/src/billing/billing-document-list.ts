@@ -8,9 +8,16 @@ import {
   type BillingDocumentStatus,
   type BillingDocumentType,
   type BillingEmailStatus,
+  type BillingListSortField,
+  type BillingMaintenanceDraftLink,
   type InvoiceFormat,
 } from "@acropora/types";
 
+import {
+  listOrderBy,
+  type ListSortSpec,
+  type SortDirection,
+} from "../common/list-sort.js";
 import { startOfBudapestDay } from "../dashboard/budapest-day.js";
 import { szamlazzAmountsOfLine } from "./billing-document-issue.js";
 import type { BillingDocumentListRow } from "./billing-document-list.repository.js";
@@ -18,15 +25,20 @@ import {
   EXTERNAL_KIND_LABELS,
   type ExternalInvoicePayment,
 } from "./external-szamlazz-invoice.js";
+import { TIG_DRAFT_ROWS } from "./billing-own-rows.js";
 import { OWN_ROWS } from "./billing-documents.repository.js";
+import { externalSourceOf } from "./external-billing-one-row.js";
 
 /**
  * A BIZONYLATLISTA (Számlázás v0.1; szerződés:
  * agents/nautilus/megosztas/szamlazas-kiallitas-lista-reszletek-vegpontok.md).
  *
- * A HATÓKÖR PONTOSAN A RÉSZLETEKÉ (`OWN_ROWS`, murena repository-ja): ami a
- * listán áll, azt a részletek meg is nyitják. A karbantartási számla és a
- * bejövő vagy tükör-sor nem kerül ide, mert a részletek 404-et adnának rá.
+ * A HATÓKÖR A RÉSZLETEKÉ (`OWN_ROWS`, murena repository-ja) ÉS EGY KIVÉTEL: ami a
+ * listán áll, azt a részletek meg is nyitják. A bejövő vagy tükör-sor nem kerül
+ * ide, mert a részletek 404-et adnának rá. A KIVÉTEL a TIG-számla PISZKOZATA
+ * (`TIG_DRAFT_ROWS`, Luca kérése 2026-11-25): a részletek 404-et adnának rá, ezért a
+ * sora nem a részletekre mutat, hanem a szerviz munka vagy a megrendelés lapjára
+ * (`maintenanceDraft`, `billingDocumentPath`), ahol törölhető és újra elkészíthető.
  *
  * TISZTA FÜGGVÉNYEK: a szűrő, a rendezés és a sor-leképezés; a repository csak
  * lefuttatja őket. A `select` a repository-ban áll, a hívás mellett: a
@@ -36,7 +48,10 @@ import { OWN_ROWS } from "./billing-documents.repository.js";
 export function listWhere(
   query: BillingDocumentListQuery,
 ): Prisma.InvoiceWhereInput {
-  const where: Prisma.InvoiceWhereInput = { ...OWN_ROWS };
+  // a saját sorok ÉS a TIG-számla piszkozatai (`TIG_DRAFT_ROWS`); a keresés saját `OR`-ja külön áll, ezért `AND` alatt
+  const where: Prisma.InvoiceWhereInput = {
+    AND: [{ OR: [OWN_ROWS, TIG_DRAFT_ROWS] }],
+  };
   if (query.documentType) where.documentType = query.documentType;
   if (query.invoiceFormat) where.invoiceFormat = query.invoiceFormat;
   if (query.status) where.status = query.status;
@@ -180,10 +195,40 @@ function customerName(row: BillingDocumentListRow): string {
   );
 }
 
+/**
+ * A TIG-SZÁMLA PISZKOZATA-E, ÉS HOVA VIGYEN A SORA: csak a `TIG_DRAFT_ROWS` alakú sor (vázlat, `sourceType` nélkül, igazoláshoz
+ * kötött), egyébként `null`. Egy kiállított TIG-számla saját sor, a részletei megnyílnak: annak nincs ilyen jelölése.
+ */
+export function maintenanceDraftOf(row: {
+  status: string;
+  sourceType: string | null;
+  completionCertificate?: {
+    number: string;
+    serviceJobId: string | null;
+    partnerOrderId: string | null;
+    serviceJob: { kind: string } | null;
+  } | null;
+}): BillingMaintenanceDraftLink | null {
+  const certificate = row.completionCertificate;
+  if (row.status !== "DRAFT" || row.sourceType !== null || !certificate)
+    return null;
+  return {
+    serviceJobId: certificate.serviceJobId,
+    jobKind:
+      certificate.serviceJob?.kind === "MAINTENANCE" ||
+      certificate.serviceJob?.kind === "REPAIR"
+        ? certificate.serviceJob.kind
+        : null,
+    partnerOrderId: certificate.partnerOrderId,
+    certificateNumber: certificate.number,
+  };
+}
+
 export function toListItem(
   row: BillingDocumentListRow,
 ): BillingDocumentListItem {
   const status = row.status as BillingDocumentStatus;
+  const maintenanceDraft = maintenanceDraftOf(row);
   return {
     id: row.id,
     documentType: row.documentType as BillingDocumentType,
@@ -198,7 +243,12 @@ export function toListItem(
     currency: row.currency,
     status,
     emailStatus: (row.emailStatus as BillingEmailStatus | null) ?? null,
-    opens: status === "DRAFT" ? "EDITOR" : "DETAIL",
+    opens: maintenanceDraft
+      ? "DETAIL"
+      : status === "DRAFT"
+        ? "EDITOR"
+        : "DETAIL",
+    ...(maintenanceDraft ? { maintenanceDraft } : {}),
     origin: "OWN",
     externalKindLabel: null,
     // a saját bizonylat kifizetéséről ma nincs forrásunk
@@ -377,6 +427,51 @@ export const EXTERNAL_LIST_ORDER_BY = [
   { createdAt: "desc" },
   { id: "desc" },
 ] satisfies Prisma.ExternalBillingDocumentOrderByWithRelationInput[];
+
+/**
+ * A KIMENŐ LISTA RENDEZÉSE (Balázs kérése, kártya 2f6369a4): a két forrás (saját és külső) mindegyike az adatbázisban rendez, ugyanarra a
+ * mezőre, és az összefésülés (`mergeListRows`) ugyanezt a szabályt követi. Üres érték (nincs kelt: a vázlat; nincs határidő) a Postgres
+ * szabálya szerint a legnagyobb: növekvőben a végén, csökkenőben az elején (ez az eddigi alapsorrend is: a vázlat elöl). A döntetlen:
+ * létrehozás, majd azonosító, ugyanabban az irányban. Rendezés nélkül az eddigi sorrend (`LIST_ORDER_BY`).
+ */
+const nullsFor = (direction: SortDirection): "first" | "last" =>
+  direction === "asc" ? "last" : "first";
+
+const OWN_SORT: ListSortSpec<
+  BillingListSortField,
+  Prisma.InvoiceOrderByWithRelationInput
+> = {
+  fields: {
+    issueDate: (d) => ({ issueDate: { sort: d, nulls: nullsFor(d) } }),
+    dueDate: (d) => ({ dueDate: { sort: d, nulls: nullsFor(d) } }),
+    grossAmount: (d) => ({ grossAmount: { sort: d, nulls: nullsFor(d) } }),
+  },
+  fallback: LIST_ORDER_BY,
+  tieBreaker: (d) => [{ createdAt: d }, { id: d }],
+};
+
+const EXTERNAL_SORT: ListSortSpec<
+  BillingListSortField,
+  Prisma.ExternalBillingDocumentOrderByWithRelationInput
+> = {
+  fields: {
+    issueDate: (d) => ({ issueDate: d }),
+    dueDate: (d) => ({ dueDate: { sort: d, nulls: nullsFor(d) } }),
+    grossAmount: (d) => ({ grossAmount: d }),
+  },
+  fallback: EXTERNAL_LIST_ORDER_BY,
+  tieBreaker: (d) => [{ createdAt: d }, { id: d }],
+};
+
+export const ownListOrderBy = (
+  sort: BillingListSortField | undefined,
+  direction: SortDirection | undefined,
+) => listOrderBy(OWN_SORT, sort, direction);
+
+export const externalListOrderBy = (
+  sort: BillingListSortField | undefined,
+  direction: SortDirection | undefined,
+) => listOrderBy(EXTERNAL_SORT, sort, direction);
 
 export interface ExternalListRow {
   id: string;
@@ -723,7 +818,7 @@ export function toExternalListItem(
     opens: "EXTERNAL_DETAIL",
     origin: "EXTERNAL",
     externalKindLabel: externalKindLabel(row.kindCode),
-    externalSource: row.source === "EBIZ" ? "EBIZ" : "SZAMLAZZ",
+    externalSource: externalSourceOf(row.source),
     ...externalPaymentFields(row, simplePay, marks),
     pdf: row.pdfStorageKey
       ? { available: true, missingReason: null }
@@ -738,6 +833,9 @@ export interface MergeRow {
   createdAt: Date;
   id: string;
   item: BillingDocumentListItem;
+  /** A határidő és a bruttó a rendezett összefésüléshez (hiányuk: nincs érték, a legnagyobb). */
+  dueDate?: Date | null;
+  grossAmount?: Prisma.Decimal | null;
 }
 
 /**
@@ -751,8 +849,40 @@ export function mergeListRows(
   external: readonly MergeRow[],
   offset: number,
   limit: number,
+  sort?: {
+    field: BillingListSortField | undefined;
+    direction: SortDirection | undefined;
+  },
 ): BillingDocumentListItem[] {
+  const field = sort?.field;
+  const direction: SortDirection = sort?.direction ?? "asc";
+  // a RENDEZETT összefésülés: ugyanaz a kulcs, mint az adatbázisban (üres = legnagyobb), a döntetlen a létrehozás és az azonosító
+  const keyOf = (row: MergeRow): number | null => {
+    const value =
+      field === "issueDate"
+        ? row.issueDate
+        : field === "dueDate"
+          ? row.dueDate
+          : row.grossAmount;
+    if (value === null || value === undefined) return null;
+    return value instanceof Date ? value.getTime() : value.toNumber();
+  };
+  const sortedBefore = (a: MergeRow, b: MergeRow): boolean => {
+    const x = keyOf(a);
+    const y = keyOf(b);
+    const sign = direction === "asc" ? 1 : -1;
+    if (x !== y) {
+      // üres = legnagyobb: növekvőben hátul, csökkenőben elöl
+      if (x === null) return sign < 0;
+      if (y === null) return sign > 0;
+      return (x - y) * sign < 0;
+    }
+    if (a.createdAt.getTime() !== b.createdAt.getTime())
+      return (a.createdAt.getTime() - b.createdAt.getTime()) * sign < 0;
+    return (a.id < b.id ? -1 : a.id > b.id ? 1 : 0) * sign < 0;
+  };
   const before = (a: MergeRow, b: MergeRow): boolean => {
+    if (field) return sortedBefore(a, b);
     if ((a.issueDate === null) !== (b.issueDate === null))
       return a.issueDate === null;
     if (

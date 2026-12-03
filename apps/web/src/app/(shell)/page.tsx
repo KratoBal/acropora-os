@@ -2,7 +2,12 @@
 
 import { Alert, Icon, Skeleton, type IconName } from "@acropora/ui";
 import {
+  commonServiceStateText,
+  commonWorksheetStatus,
   worksheetStatusLabel,
+  type WorksheetVersionStatus,
+  type CommonServiceStatus,
+  type CommonServiceStatusReason,
   type DashboardActivity,
   type DashboardSummary,
 } from "@acropora/types";
@@ -95,16 +100,34 @@ function DaysPill({ days }: { days: number }) {
   );
 }
 
+/**
+ * A MUNKALAP ÁLLAPOTA A KEZDŐLAPON A KÖZÖS SZAVAKKAL (kártya 7f23785c, acrobot 62451): a nyitott munkalapok csempéje a változat-állapotot kapja,
+ * tételszám nélkül. A piszkozat az összevont „Új és folyamatban" (nem találgat Új és Folyamatban között), a többi a közös szótár szava az okkal
+ * („Elkészült · aláírásra vár", „Folyamatban · elutasítva", „Lezárt"): ugyanazt mondja, mint a munkalap-lista, hogy a Lezárt/Lezárva kettősség
+ * ne maradjon a weben. Ismeretlen állapotnál a nyers kód.
+ */
 function worksheetStatusText(status: string) {
-  return Object.hasOwn(worksheetStatusLabel, status)
-    ? worksheetStatusLabel[status as keyof typeof worksheetStatusLabel]
-    : status;
+  if (!Object.hasOwn(worksheetStatusLabel, status)) return status;
+  const version = status as WorksheetVersionStatus;
+  return version === "DRAFT"
+    ? worksheetStatusLabel.DRAFT
+    : commonServiceStateText(commonWorksheetStatus(version, 1));
 }
 
-function ticketStatusText(status: string) {
-  return Object.hasOwn(serviceJobStatusLabel, status)
-    ? serviceJobStatusLabel[status as keyof typeof serviceJobStatusLabel]
-    : status;
+/** A jegy közös állapota (kártya 7f23785c), ha a szerver küldi; régi válasznál a tárolt állapot neve. */
+function ticketStatusText(item: {
+  status: string;
+  commonStatus?: CommonServiceStatus;
+  commonReason?: CommonServiceStatusReason | null;
+}) {
+  if (item.commonStatus)
+    return commonServiceStateText({
+      status: item.commonStatus,
+      reason: item.commonReason ?? null,
+    });
+  return Object.hasOwn(serviceJobStatusLabel, item.status)
+    ? serviceJobStatusLabel[item.status as keyof typeof serviceJobStatusLabel]
+    : item.status;
 }
 
 /**
@@ -351,7 +374,7 @@ export function DashboardCards({ summary }: { summary: DashboardSummary }) {
                           </span>
                         </Link>
                         <PilotBadge variant="grey">
-                          {ticketStatusText(item.status)}
+                          {ticketStatusText(item)}
                         </PilotBadge>
                       </li>
                     ))}

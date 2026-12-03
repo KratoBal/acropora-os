@@ -548,6 +548,12 @@ export const ANONYMIZATION_REGISTER: Readonly<
     // a further UNAS account of the same company: an identifier, like `ExternalReference.externalId`
     externalId: "identifier",
   },
+  // the loyalty card request (card e295215d): the address the card went to, and the webshop customer it was linked to
+  LoyaltyCardRequest: {
+    email: "email",
+    medusaCustomerId: "identifier",
+    kind: "business",
+  },
   CustomerMergeLog: {
     actorUserId: "identifier",
     reason: "freeText",
@@ -670,6 +676,7 @@ export const ANONYMIZATION_REGISTER: Readonly<
     requestId: "identifier",
   },
   ServiceJob: {
+    previousNumber: "identifier",
     jobNumber: "identifier",
     clientOperationId: "identifier",
     title: "freeText",
@@ -890,6 +897,11 @@ export const ANONYMIZATION_REGISTER: Readonly<
   AttendanceDay: {
     updatedById: "identifier",
   },
+  // The employee's own words on a day ("Biodom ügyelet"): free text, it may name a person or a place.
+  AttendanceDayNote: {
+    note: "freeText",
+    updatedById: "identifier",
+  },
   // The sheet printed for signature (S2d): the PDF carries the employee's name and days, like any stored document.
   AttendanceSignedSheet: {
     month: "business",
@@ -912,6 +924,7 @@ export const ANONYMIZATION_REGISTER: Readonly<
     storageKey: "storageReference",
     thumbnail: "fileContent",
     caption: "freeText",
+    clientOperationId: "identifier",
   },
   WorksheetDocument: {
     fileName: "freeText",
@@ -921,6 +934,7 @@ export const ANONYMIZATION_REGISTER: Readonly<
     storageKey: "storageReference",
     thumbnail: "fileContent",
     caption: "freeText",
+    clientOperationId: "identifier",
   },
   ServiceJobDocument: {
     fileName: "freeText",
@@ -939,6 +953,9 @@ export const ANONYMIZATION_REGISTER: Readonly<
   },
   ServiceJobAsset: {
     notes: "freeText",
+  },
+  ServiceJobLinkedWorksheet: {
+    linkedById: "identifier",
   },
   WorksheetDepartment: {
     code: "business",
@@ -961,6 +978,8 @@ export const ANONYMIZATION_REGISTER: Readonly<
     description: "freeText",
     currency: "business",
     changeReason: "freeText",
+    createdByNameAtClose: "personName",
+    assigneeNamesAtClose: "personName",
   },
   WorksheetLine: {
     description: "freeText",
@@ -969,6 +988,7 @@ export const ANONYMIZATION_REGISTER: Readonly<
   },
   WorksheetEntry: {
     body: "freeText",
+    authorName: "personName",
   },
   MaterialRequest: {
     note: "freeText",
@@ -1154,6 +1174,28 @@ export const ANONYMIZATION_REGISTER: Readonly<
     activeKey: "business",
     errorCode: "business",
   },
+  StripePayout: {
+    stripePayoutId: "identifier",
+    currency: "business",
+    errorCode: "business",
+  },
+  StripeTransactionLine: {
+    stripeTransactionId: "identifier",
+    type: "business",
+    reportingCategory: "business",
+    currency: "business",
+    paymentIntentId: "identifier",
+    chargeId: "identifier",
+    refundId: "identifier",
+    webshopOrderIds: "identifier",
+    orderNumbers: "identifier",
+    invoiceNumbers: "identifier",
+    errorCode: "business",
+  },
+  StripeSyncRun: {
+    activeKey: "business",
+    errorCode: "business",
+  },
   GlsCodReport: {
     fileName: "freeText",
     sha256: "identifier",
@@ -1237,6 +1279,19 @@ export const ANONYMIZATION_REGISTER: Readonly<
   LivestockArrival: {
     label: "business",
     note: "freeText",
+    createdById: "identifier",
+  },
+  ContentTemplateRule: {
+    label: "business",
+  },
+  ContentCalendarSetting: {
+    id: "identifier",
+    updatedById: "identifier",
+  },
+  CalendarEvent: {
+    title: "freeText",
+    location: "business",
+    responsibleUserId: "identifier",
     createdById: "identifier",
   },
   OutgoingPaymentMark: {
@@ -1331,6 +1386,10 @@ export const ANONYMIZATION_REGISTER: Readonly<
     externalPostId: "identifier",
     externalUrl: "business",
     discardReason: "freeText",
+    calendarEventKey: "identifier",
+  },
+  ContentResultWeek: {
+    enteredById: "identifier",
   },
   ContentComment: {
     authorId: "identifier",
@@ -1384,6 +1443,52 @@ export const ANONYMIZATION_REGISTER: Readonly<
     sha256: "identifier",
     content: "ownCompany",
     uploadedById: "identifier",
+  },
+  // A teaching material's source (T5.2): the text is the author's and the
+  // editor's; the document holds the parts and the number table as JSON.
+  TeachingSource: {
+    subtitle: "freeText",
+    author: "freeText",
+    editor: "freeText",
+    publicBasis: "freeText",
+    disclaimer: "freeText",
+    document: "json",
+    contentHash: "business",
+    updatedById: "identifier",
+  },
+  TeachingSourceVersion: {
+    title: "freeText",
+    subtitle: "freeText",
+    author: "freeText",
+    editor: "freeText",
+    publicBasis: "freeText",
+    disclaimer: "freeText",
+    document: "json",
+    contentHash: "business",
+    createdById: "identifier",
+  },
+  // A generated output (T5.2): the source's text in another shape, and where it went.
+  TeachingOutput: {
+    body: "json",
+    generatedById: "identifier",
+    sentTo: "freeText",
+    sentById: "identifier",
+  },
+  // An edited output file (T5.2): the editor's copy of a generated deck.
+  TeachingOutputEdit: {
+    fileName: "freeText",
+    contentType: "business",
+    sha256: "identifier",
+    content: "fileContent",
+    slides: "json",
+    text: "freeText",
+    uploadedById: "identifier",
+    decisionNote: "freeText",
+    decidedById: "identifier",
+  },
+  ServiceJobDeletion: {
+    jobNumber: "identifier",
+    deletedById: "identifier",
   },
   TicketMailDelivery: {
     serviceJobId: "identifier",
@@ -1463,6 +1568,62 @@ export const ANONYMIZATION_REGISTER: Readonly<
     reviewState: "business",
     suggestionDecisionRunId: "identifier",
     reviewedByUserId: "identifier",
+    acceptedByRuleId: "identifier",
+    ruleRefusal: "business",
+    ruleRefusalRuleId: "identifier",
+    reviewReason: "business",
+    mainDocumentId: "identifier",
+  },
+  // a bolti eladás hűségpont-jóváírása: azonosítók és a webshop főkönyvi sorának azonosítója, egy ok-kód, egy rövid hibaszöveg (személyes adat nélkül)
+  PosLoyaltyAccrual: {
+    customerId: "identifier",
+    reason: "business",
+    medusaCustomerId: "identifier",
+    entryId: "identifier",
+    lastError: "business",
+  },
+  // a bolti pont a UNAS-egyenlegen (c6607f50): azonosítók, okok és rövid hibakód, személyes adat nélkül; a jóváhagyás a döntés hivatkozása
+  PosLoyaltyUnasAccrual: {
+    customerId: "identifier",
+    reason: "business",
+    unasCustomerId: "identifier",
+    approval: "business",
+    lastError: "business",
+    reverseReason: "business",
+  },
+  // a bolti pont visszavonása: azonosítók (a kassza kulcsa, a vevők, a főkönyvi sor, a kérő), a tételek (azonosító és darab), okok és rövid hibakód
+  PosLoyaltyReversal: {
+    requestKey: "identifier",
+    customerId: "identifier",
+    lines: "business",
+    reason: "business",
+    medusaCustomerId: "identifier",
+    entryId: "identifier",
+    unasCustomerId: "identifier",
+    approval: "business",
+    lastError: "business",
+    createdById: "identifier",
+  },
+  // a bolti beváltás: azonosítók (a pénztár kulcsa, a vevők, a főkönyvi sorok), egy rövid hibaszöveg személyes adat nélkül
+  PosLoyaltyRedemption: {
+    redeemKey: "identifier",
+    customerId: "identifier",
+    medusaCustomerId: "identifier",
+    entryId: "identifier",
+    undoEntryId: "identifier",
+    lastError: "business",
+  },
+  // az ismert szállító szabálya: cégadat (adószám, név), egy tartomány, számok; vevő és magánszemély nincs benne
+  IncomingSupplierRule: {
+    kind: "business",
+    taxKey: "partyTaxNumber",
+    nameKey: "partyName",
+    senderDomain: "business",
+    label: "partyName",
+    grossCeilings: "json",
+    sourceDocumentId: "identifier",
+    createdByUserId: "identifier",
+    disabledByUserId: "identifier",
   },
   SupplierInvoiceMailMessage: {
     gmailMessageId: "identifier",
@@ -1539,6 +1700,15 @@ export const ANONYMIZATION_REGISTER: Readonly<
     referencedProformaNumber: "identifier",
     sourceDocumentId: "identifier",
   },
+  SupplierBankAccountFill: {
+    supplierKey: "identifier",
+    supplierName: "partyName",
+    supplierTaxNumber: "partyTaxNumber",
+    supplierEuTaxNumber: "partyTaxNumber",
+    account: "bankAccount",
+    evidenceIds: "identifier",
+    enteredByUserId: "identifier",
+  },
   BankTransactionSourceKey: {
     key: "identifier",
   },
@@ -1608,6 +1778,14 @@ export const ANONYMIZATION_REGISTER: Readonly<
     messageId: "identifier",
     subject: "freeText",
     originalText: "rawMessage",
+    fromAddress: "email",
+    authVerdict: "business",
+    skipReason: "business",
+  },
+  ServiceDraftMailFailure: {
+    mailbox: "ownCompany",
+    messageId: "identifier",
+    lastCode: "business",
   },
   ServiceTicketDraft: {
     source: "business",
@@ -1623,6 +1801,9 @@ export const ANONYMIZATION_REGISTER: Readonly<
     repeatedFromId: "identifier",
     jevClass: "business",
     decisionRunId: "identifier",
+    senderUserId: "identifier",
+    aiSummary: "freeText",
+    aiExtractedBy: "business",
   },
   ServiceDraftAttachment: {
     fileName: "freeText",
@@ -1692,6 +1873,21 @@ export const ANONYMIZATION_REGISTER: Readonly<
     status: "business",
     updatedByUserId: "identifier",
   },
+  WebshopOrderShortage: {
+    orderId: "identifier",
+    agreementNote: "freeText",
+    splitOrderId: "identifier",
+    resolutionNote: "freeText",
+    detectedByUserId: "identifier",
+    resolvedByUserId: "identifier",
+  },
+  WebshopOrderShortageLine: {
+    itemId: "identifier",
+    sku: "business",
+    title: "business",
+    replacementVariantId: "identifier",
+    replacementSku: "business",
+  },
   WebshopOrderNote: {
     orderId: "identifier",
     text: "freeText",
@@ -1700,6 +1896,13 @@ export const ANONYMIZATION_REGISTER: Readonly<
   WebshopTransferReceipt: {
     orderId: "identifier",
     proformaId: "identifier",
+    bankTransactionId: "identifier",
+    reference: "freeText",
+    currency: "business",
+    recordedByUserId: "identifier",
+  },
+  WebshopBalanceReceipt: {
+    // orderId: a foreign key to WebshopTransferReceipt.orderId, decided there
     bankTransactionId: "identifier",
     reference: "freeText",
     currency: "business",
@@ -1727,6 +1930,15 @@ export const ANONYMIZATION_REGISTER: Readonly<
   },
   MortalityLocation: {
     name: "business",
+  },
+  PosInternalUse: {
+    number: "identifier",
+    note: "freeText",
+  },
+  PosInternalUseLine: {
+    sku: "business",
+    productName: "business",
+    unit: "business",
   },
   MortalityRecordDocument: {
     fileName: "freeText",
@@ -1769,6 +1981,41 @@ export const ANONYMIZATION_REGISTER: Readonly<
   PartnerOrderSetting: {
     id: "identifier",
     updatedById: "identifier",
+  },
+  // the Lejáró számlák weekly mail (acrobot 58227, 58230): the recipients and the sender are e-mail addresses, the rest settings
+  DueInvoicesMailSetting: {
+    id: "identifier",
+    recipients: "email",
+    fromAddress: "email",
+    earliest: "business",
+    latest: "business",
+    lastSentDay: "business",
+    updatedById: "identifier",
+  },
+  // the loyalty card's own wording (card e295215d): company text written by the staff, no personal data
+  LoyaltyCardText: {
+    key: "identifier",
+    hu: "business",
+    updatedById: "identifier",
+  },
+  // the loyalty card's Wallet images (card 55864e4c): the company's own pictures, uploaded by staff
+  LoyaltyCardImage: {
+    slot: "identifier",
+    contentType: "business",
+    sha256: "identifier",
+    content: "ownCompany",
+    updatedById: "identifier",
+  },
+  // the Wallet refresh outcomes (task t-20261203-wallet-egeszseg): outcome names, counts and short codes, no customer data
+  WalletRun: {
+    kind: "business",
+    outcome: "business",
+    code: "business",
+  },
+  // the Apple Wallet device registrations (card ec749b25): the device's address for the update notice; a secret, so the row is deleted on stage
+  AppleWalletRegistration: {
+    deviceLibraryIdentifier: "secret",
+    pushToken: "secret",
   },
   PartnerOrderDocument: {
     fileName: "freeText",
@@ -1824,6 +2071,8 @@ export const ANONYMIZATION_REGISTER: Readonly<
   // (rendellenesség, belső megjegyzés, szöveg érték) a kollégák saját szavai
   OperationsLogEntry: {
     clientOperationId: "identifier",
+    // a csoportos rögzítés azonosítója (kártya 1a35e8f3): a telefon adja, kulcs, nem személyes adat
+    groupId: "identifier",
     templateName: "business",
     anomalyNote: "freeText",
     internalNote: "freeText",
@@ -2021,5 +2270,10 @@ export const ANONYMIZATION_REGISTER: Readonly<
     input: "business",
     queries: "business",
     report: "business",
+  },
+  // Research questions (card 77f91576, R1): the editor's own question text, and the search terms it starts the discovery with.
+  KnowledgeResearchQuestion: {
+    question: "freeText",
+    searchTerms: "business",
   },
 };

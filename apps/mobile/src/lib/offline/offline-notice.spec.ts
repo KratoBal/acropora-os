@@ -12,6 +12,7 @@ import {
   describeOfflineNotice,
   describeUnloadableDetail,
   isCacheStale,
+  SERVICE_JOB_NOTICE_SUBJECT,
   STALE_AFTER_HOURS,
 } from "./offline-notice";
 
@@ -532,5 +533,16 @@ describe("az adatlap, ami nem tölthető be", () => {
       errorMessage: "A szerver jelenleg nem érhető el.",
     });
     assert.equal(uzenet.title, "Az eszköz nem tölthető be");
+  });
+});
+
+/*
+  A HIBAJEGYEK LISTÁJA CSAK HIBAJEGYET MUTAT (acrobot 56224, c pont): a karbantartási lapoknak saját listájuk van (`MAINTENANCE_LIST_COPY.noticeListName`), tehát a "még nem volt letöltve" mondat itt csak a hibajegyet nevezi meg.
+  MI PIROSÍT: ha a név a karbantartási lapot is említi (a másik lista másolatáról szólna), vagy nem a hibajegyet nevezi meg.
+*/
+describe("a hibajegy-lista neve a mentett másolat mondatában", () => {
+  it("csak a hibajegyet nevezi meg", () => {
+    assert.match(SERVICE_JOB_NOTICE_SUBJECT.listName, /hibajegy/);
+    assert.doesNotMatch(SERVICE_JOB_NOTICE_SUBJECT.listName, /karbantart/);
   });
 });

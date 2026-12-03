@@ -7,13 +7,23 @@ import { describe, expect, it, vi } from "vitest";
 import { mainNavigation, navigationItems } from "../navigation";
 import { SETTINGS_AREAS, SettingsOverviewPage } from "./settings-overview-page";
 
-const auth = vi.hoisted(() => ({ role: "OWNER" as "OWNER" | "SALES" }));
+// the pages draw PilotThemeRoot since Picasso 3.16, and its font is a build-time asset
+vi.mock("next/font/local", () => ({
+  default: () => ({ className: "pilot-inter-stub", variable: "pilot-inter" }),
+}));
+
+const auth = vi.hoisted(() => ({
+  role: "OWNER" as "OWNER" | "ADMIN" | "MANAGER" | "SALES",
+  // a szerver által kiszolgált menü: a `quotes` kapcsoló akkor áll, ha egy rá váró menüpont megjött
+  navigation: [] as { id: string }[],
+}));
 
 vi.mock("@/components/auth/auth-provider", () => ({
   useAuth: () => ({
     session: {
       token: "token-1",
       user: { id: "user-1", email: "b@acropora.local", role: auth.role },
+      navigation: auth.navigation,
     },
   }),
 }));
@@ -90,12 +100,32 @@ describe("beállítások gyűjtőoldal", () => {
    */
   it("minden területet megmutat a tulajdonosnak", () => {
     auth.role = "OWNER";
+    // az AI szójegyzék kártyája kapcsolóhoz kötött (`ai-glossary`): a szerver által kiszolgált menüben ott áll, ahol az AI_GLOSSARY_EDITOR be van kapcsolva
+    auth.navigation = [{ id: "ai-glossary" }];
     render(<SettingsOverviewPage />);
     for (const area of SETTINGS_AREAS) {
       expect(screen.getAllByText(area.title).length).toBeGreaterThan(0);
     }
     // ES A LISTA NEM URES: egy ures tombre a fenti ciklus le sem futna.
     expect(SETTINGS_AREAS.length).toBeGreaterThanOrEqual(6);
+  });
+
+  // picasso leltár 3.24: az egyszer lefutó műveletek külön csoportban, nem a törzsadat-listák között
+  it("a Partner-átvezetés és a Szállítási jelzők feltöltése az Eljárások csoportban áll, és csak ott", () => {
+    const hol = (href: string) =>
+      SETTINGS_AREAS.filter((area) =>
+        area.links.some((link) => link.href === href),
+      ).map((area) => area.title);
+    expect(hol("/beallitasok/partner-atvezetes")).toEqual(["Eljárások"]);
+    expect(hol("/beallitasok/szallitasi-jelzok")).toEqual(["Eljárások"]);
+    expect(
+      SETTINGS_AREAS.find((area) => area.title === "Eljárások")!.links.map(
+        (link) => link.href,
+      ),
+    ).toEqual([
+      "/beallitasok/partner-atvezetes",
+      "/beallitasok/szallitasi-jelzok",
+    ]);
   });
 
   /**
@@ -109,6 +139,21 @@ describe("beállítások gyűjtőoldal", () => {
    * Ez nem esztetikai allitas: egy ketszer kiirt nev azt sugallja, hogy KET
    * kulonbozo dologrol van szo.
    */
+  /*
+    A KÁRTYÁK KIEGYENSÚLYOZOTT OSZLOPOKBAN, A PILOT KÉSZLETTEL (Picasso 3.16, kártya f0b70dbd). MI PIROSÍT: a régi kétoszlopos rács
+    vissza (egy sor minden kártyája a legmagasabbhoz nyúlt, az egy-linkes fele üresen állt); egy kártya, ami két oszlopra törhet.
+  */
+  it("a területek kiegyensúlyozott oszlopokban, minden kártya egyben", () => {
+    auth.role = "OWNER";
+    const { container } = render(<SettingsOverviewPage />);
+    const first = screen.getAllByRole("heading", { level: 2 })[1]!;
+    const card = first.closest("[class*='break-inside-avoid']");
+    expect(card).not.toBeNull();
+    const columns = card!.parentElement!;
+    expect(columns.className).toContain("sm:columns-2");
+    expect(container.innerHTML).not.toContain("sm:grid-cols-2");
+  });
+
   it("egy-linkes területnél a nevet nem írja ki kétszer", () => {
     auth.role = "OWNER";
     render(<SettingsOverviewPage />);
@@ -132,6 +177,8 @@ describe("beállítások gyűjtőoldal", () => {
   // az Integrációk kártyán a NAV és a Számlázz.hu maradt
   it("a több oldalas területnél minden hivatkozás ott áll", () => {
     auth.role = "OWNER";
+    // a megrendelés-hátralék beállítása az Árajánlatok kapcsolója mögött áll
+    auth.navigation = [{ id: "quotes" }];
     render(<SettingsOverviewPage />);
     const tobbLinkes = SETTINGS_AREAS.filter((area) => area.links.length > 1);
     expect(tobbLinkes.map((area) => area.title)).toContain("Integrációk");
@@ -140,6 +187,22 @@ describe("beállítások gyűjtőoldal", () => {
         screen.getByRole("link", { name: new RegExp(link.label) }),
       ).toHaveAttribute("href", link.href);
     }
+  });
+
+  it("a hátralékos megrendelések beállítása csak ott áll, ahol az árajánlat-kapcsoló él", () => {
+    auth.role = "OWNER";
+    auth.navigation = [];
+    const { unmount } = render(<SettingsOverviewPage />);
+    expect(
+      screen.queryByRole("link", { name: /Hátralékos megrendelések/ }),
+    ).toBeNull();
+    unmount();
+
+    auth.navigation = [{ id: "quotes" }];
+    render(<SettingsOverviewPage />);
+    expect(
+      screen.getByRole("link", { name: /Hátralékos megrendelések/ }),
+    ).toHaveAttribute("href", "/beallitasok/megrendeles-hatralek");
   });
 
   // NEM DUPLÁZÓDIK (acrobot, 2026-10-26): ami a Webshop beállítások oldalon
@@ -189,5 +252,19 @@ describe("beállítások gyűjtőoldal", () => {
     expect(screen.queryByText("Matricák")).not.toBeInTheDocument();
     expect(screen.queryByText("Felhasználók")).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /NAV/ })).not.toBeInTheDocument();
+  });
+
+  // Picasso 3.16 (acrobot 62278): the Fejlesztés card (Komponens-katalógus) is for the admin roles only; a manager has no `settings.manage`
+  it("the Fejlesztés card is shown to the admin and the owner, and not to a manager", () => {
+    for (const role of ["OWNER", "ADMIN"] as const) {
+      auth.role = role;
+      const { unmount } = render(<SettingsOverviewPage />);
+      expect(screen.getAllByText("Fejlesztés").length).toBeGreaterThan(0);
+      unmount();
+    }
+    auth.role = "MANAGER";
+    render(<SettingsOverviewPage />);
+    expect(screen.queryByText("Fejlesztés")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Komponens-katalógus/)).not.toBeInTheDocument();
   });
 });

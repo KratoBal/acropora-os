@@ -13,6 +13,7 @@ import {
   Post,
   Put,
   Query,
+  Res,
   StreamableFile,
   UploadedFiles,
   UseInterceptors,
@@ -30,7 +31,9 @@ import { RequirePermissions } from "../auth/decorators/require-permissions.decor
 import {
   AmendWorksheetDto,
   AttachableWorksheetQueryDto,
+  BulkWorksheetSheetsDto,
   CreateWorksheetDepartmentDto,
+  CopyWorksheetsDto,
   CreateWorksheetDto,
   CreateWorksheetEntryDto,
   CreateWorksheetLineDto,
@@ -45,6 +48,8 @@ import {
   UpdateWorksheetDocumentCaptionDto,
   UploadWorksheetDocumentDto,
   SetWorksheetHandedOverDto,
+  StartWorksheetWorkDto,
+  FinishWorksheetWorkDto,
   SetWorksheetHiddenDto,
   WorksheetListQueryDto,
 } from "./dto/worksheet.dto.js";
@@ -65,6 +70,42 @@ export class WorksheetsController {
       user,
       hasPermission(user, PERMISSIONS.SERVICE_HIDE),
     );
+  }
+
+  /**
+   * A KIJELÖLT LAPOK KIADOTT PDF-JEI EGYBEN (kártya a785e580): `zip` a letöltéshez, `merged` a nyomtatáshoz.
+   * `POST`, mert a kijelölés listája a törzsben megy (a címsor hossza nem határ). A hatókört laponként a
+   * szolgáltatás tartja. A kihagyottakról (nincs még kiadott PDF-jük) a fejlécek szólnak: `X-Sheets-Included`,
+   * `X-Sheets-Skipped` (darab) és `X-Sheets-Skipped-Numbers` (a sorszámok, vesszővel).
+   */
+  @Post("bulk/sheets")
+  @RequirePermissions(PERMISSIONS.SERVICE_VIEW)
+  @Header("Cache-Control", "private, no-store")
+  async bulkSheets(
+    @Body() input: BulkWorksheetSheetsDto,
+    @CurrentUser() user: AuthenticatedUser,
+    @Res({ passthrough: true })
+    response: { setHeader(name: string, value: string): unknown },
+  ) {
+    const result = await this.service.bulkIssuedSheets(
+      input.ids,
+      input.format,
+      partnerScopeOf(user),
+    );
+    response.setHeader("X-Sheets-Included", String(result.included));
+    response.setHeader("X-Sheets-Skipped", String(result.skipped.length));
+    response.setHeader(
+      "X-Sheets-Skipped-Numbers",
+      result.skipped
+        .map((sheet) => sheet.number)
+        .filter((number): number is string => Boolean(number))
+        .join(","),
+    );
+    return new StreamableFile(result.bytes, {
+      type: result.contentType,
+      length: result.bytes.length,
+      disposition: `attachment; filename*=UTF-8''${encodeURIComponent(result.fileName)}`,
+    });
   }
 
   @Get("customers/:customerId/departments")
@@ -151,6 +192,19 @@ export class WorksheetsController {
   @RequirePermissions(PERMISSIONS.SERVICE_VIEW)
   assignableUsers(@CurrentUser() user: AuthenticatedUser) {
     return this.service.assignableUsers(partnerScopeOf(user));
+  }
+
+  /**
+   * A KIJELÖLT MUNKALAPOK MÁSOLÁSA (kártya a785e580): laponként egy új piszkozat ugyanazon a szülőn, laponként
+   * eredménnyel (`WorksheetsService.copyWorksheets`). Statikus útvonal, a `:id` alakúak előtt.
+   */
+  @Post("bulk/copy")
+  @RequirePermissions(PERMISSIONS.SERVICE_MANAGE)
+  copyWorksheets(
+    @Body() input: CopyWorksheetsDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.copyWorksheets(input.ids, user, input.requestId);
   }
 
   @Get(":id")
@@ -382,6 +436,30 @@ export class WorksheetsController {
     return this.service.setHandedOver(id, input.handedOver, user);
   }
 
+  /**
+   * A KARBANTARTÁS KEZDÉSE ÉS BEFEJEZÉSE A HELYSZÍNEN (kártya 593d8014). `SERVICE_MANAGE`, mint az átadás; a belsős hatókört a szolgáltatás
+   * követeli meg. A befejezéshez leírás kell; a fényképeket a telefon kéri meg, mert a sorból később is beérhetnek. Mindkettő újraküldhető.
+   */
+  @Post(":id/start")
+  @RequirePermissions(PERMISSIONS.SERVICE_MANAGE)
+  startWork(
+    @Param("id") id: string,
+    @Body() input: StartWorksheetWorkDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.startWork(id, input, user);
+  }
+
+  @Post(":id/finish")
+  @RequirePermissions(PERMISSIONS.SERVICE_MANAGE)
+  finishWork(
+    @Param("id") id: string,
+    @Body() input: FinishWorksheetWorkDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.finishWork(id, input, user);
+  }
+
   @Post(":id/close")
   @RequirePermissions(PERMISSIONS.SERVICE_MANAGE)
   close(@Param("id") id: string, @CurrentUser() user: AuthenticatedUser) {
@@ -430,6 +508,18 @@ export class WorksheetsController {
   }
 
   /**
+   * A LEZÁRT LAP KIADOTT PDF-JE ÚJRA, A MOSTANI ELRENDEZÉSSEL (kártya 47e07a53). A régi példány a lap csatolmányai között marad. Belsős lépés: a hatókört a szolgáltatás tartja.
+   */
+  @Post(":id/sheet/regenerate")
+  @RequirePermissions(PERMISSIONS.SERVICE_MANAGE)
+  regenerateSheet(
+    @Param("id") id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.regenerateIssuedSheet(id, user);
+  }
+
+  /**
    * FENYKEP A MUNKALAPHOZ, A HELYSZINROL.
    *
    * UGYANAZ AZ ALAK, MINT AZ ESZKOZNEL, es ez nem masolas: a feltoltes
@@ -464,6 +554,11 @@ export class WorksheetsController {
     // EGYESEVEL, SORBAN, NEM PARHUZAMOSAN: a keret-ellenorzes a mar
     // felhasznalt helyet olvassa a tablabol, es parhuzamos irasoknal mindegyik
     // ugyanazt a regi osszeget latna.
+    // a telefon kulcsa EGY sort azonosít, tehát kulccsal egy fájl jöhet (593d8014)
+    if (input.clientOperationId && files.length > 1)
+      throw new BadRequestException(
+        "Művelet-azonosítóval egyszerre egy fájl tölthető fel.",
+      );
     const created = [];
     for (const file of files) {
       created.push(
@@ -474,6 +569,11 @@ export class WorksheetsController {
           user.id,
           partnerScopeOf(user),
           input.caption,
+          {
+            phase: input.phase,
+            assetId: input.assetId,
+            clientOperationId: input.clientOperationId,
+          },
         ),
       );
     }

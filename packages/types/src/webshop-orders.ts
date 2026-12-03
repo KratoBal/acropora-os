@@ -153,7 +153,18 @@ export interface WebshopTransferReceipt {
   currency: string;
   /** Kézi rögzítésnél ki (a megjelenítendő név); párosításnál `null`. */
   recordedBy: string | null;
+  /**
+   * The transfer paid an advance proforma (card d31a66a3): part of the order is paid, and the order's invoice is not the
+   * whole-order invoice. False for a whole-order proforma, which the OS invoices once the transfer is in (S1).
+   */
+  advance: boolean;
 }
+
+/**
+ * AZ ELŐLEG UTÁNI HÁTRALÉK BEÉRKEZÉSE (kártya d31a66a3, S3): ugyanaz az alak, mint az előleg beérkezése, csak nincs előleg-jele.
+ * Az összeg a webshop szerinti maradék.
+ */
+export type WebshopBalanceReceipt = Omit<WebshopTransferReceipt, "advance">;
 
 /**
  * A SZÁMLÁZZ.HU ÁLTAL KIÁLLÍTOTT SZÁMLA (bb3a6bd5): előre utalásnál a
@@ -196,6 +207,8 @@ export type WebshopOrderPaymentState =
   | "AWAITING"
   | "AUTHORIZED"
   | "CAPTURED"
+  /** An advance arrived by transfer, the balance not yet (card d31a66a3, 2b): part of the order is paid. */
+  | "PARTIALLY_CAPTURED"
   | "PARTIALLY_REFUNDED"
   | "REFUNDED"
   | "CANCELED"
@@ -208,6 +221,7 @@ export const WEBSHOP_ORDER_PAYMENT_STATE_LABELS: Record<
   AWAITING: "Fizetésre vár",
   AUTHORIZED: "Zárolva",
   CAPTURED: "Levonva",
+  PARTIALLY_CAPTURED: "Előleg fizetve",
   PARTIALLY_REFUNDED: "Részben visszatérítve",
   REFUNDED: "Visszatérítve",
   CANCELED: "Megszakítva",
@@ -266,6 +280,11 @@ export interface WebshopOrderListItem {
   proformaMissing: boolean;
   /** Az előre utalás pénze megjött (bb3a6bd5): a listán „Kifizetve”. */
   transferReceived: boolean;
+  /**
+   * AKTÍV KÉSZLETHIÁNY a rendelésen (card ac167fc2): a nyitott (OPEN) és a megállapodott (AGREED) hiányok száma; `null`, ha nincs.
+   * Az OS saját rekordja (`WebshopOrderShortage`), a rendelés a webshopban marad.
+   */
+  stockShortage: { open: number; agreed: number } | null;
   status: {
     code: WebshopOrderStatus | null;
     label: string | null;
@@ -295,6 +314,8 @@ export interface WebshopOrderListQuery {
   invoice?: "issued" | "missing";
   customerType?: "registered" | "guest";
   newCustomer?: boolean;
+  /** `active`: csak a nyitott (OPEN vagy AGREED) készlethiányos rendelések (card ac167fc2). */
+  shortage?: "active";
   sort?: WebshopOrderSortField;
   direction?: "asc" | "desc";
   page?: number;
@@ -309,6 +330,8 @@ export interface WebshopOrderListResponse {
   pageSize: number;
   /** A számlálók a nézet szerint (Nyitott/Összes), a többi szűrőtől függetlenül. */
   counters: Record<WebshopOrderStage, number>;
+  /** A nyitott (OPEN vagy AGREED) készlethiányos rendelések száma a nézetben, a többi szűrőtől függetlenül (card ac167fc2). */
+  shortageOrders: number;
   /** A szűrők választéka: a ténylegesen előforduló módok. */
   shippingMethods: string[];
   paymentMethods: string[];
@@ -372,9 +395,45 @@ export interface WebshopOrderMailState {
 export type WebshopStatusMailOutcome =
   { sent: true } | { sent: false; reason: string };
 
+/**
+ * A KISZÁLLÍTÁSI KAPU FELÜLBÍRÁLÁSÁNAK INDOKA (kártya 33a0d3c7): kötelező, szabad szöveg, a naplóba kerül. Az alsó határ nem kényelem:
+ * egy "x" vagy "ok" indok nem indok, és a napló épp az indokért van.
+ */
+export const SHIPPING_OVERRIDE_REASON_MIN = 10;
+
+/**
+ * A KAPU 409-ES MONDATÁNAK ELEJE: a felület ebből ismeri fel, hogy a váltást a kiszállítási kapu tartotta vissza (és nem egy másik
+ * ütközés, például egy elavult lap), és csak akkor kínálja a felülbírálást. A mondatot a szerver ezzel kezdi (`shippingGateRefusal`).
+ */
+export const SHIPPING_GATE_SENTENCE_PREFIX = "A Kiszállítás előtt kell:";
+export const SHIPPING_OVERRIDE_REASON_MAX = 500;
+
+/**
+ * A SZEMÉLYES KISZÁLLÍTÁS (Luca, 2026-11-20 08:17 UTC, a Kiszállítás kivétele a kapu alól; acrobot 57771): ritkán, de a kolléga viszi ki a csomagot, ilyenkor
+ * csomag nincs, SZÁMLA viszont kell. Nem felülbírálás: külön, kimondott választás a Kiszállítás gombnál, saját naplósorral (ki, mikor, ok). Az ok állandó, a
+ * kezelő nem ír indokot: a választás maga az ok.
+ */
+export const PERSONAL_DELIVERY_REASON =
+  "Személyes kiszállítás: a kolléga viszi ki, csomag nélkül.";
+
 export interface WebshopOrderStatusChangeResult {
   order: WebshopOrderDetail;
   mail: WebshopStatusMailOutcome;
+  /** Igaz, ha a Kiszállítás a kapu felülbírálásával ment át (a napló az indokot tartalmazza). */
+  shippingGateOverridden?: boolean;
+  /** Igaz, ha a Kiszállítás személyes kiszállításként ment át (csomag nélkül; a napló tartalmazza, ki és mikor). */
+  personalDelivery?: boolean;
+}
+
+/** Egy jóváírás a rendelésen: a Medusa `credit_lines` sora (kártya e62a1a64). `other`: ismeretlen hivatkozás, nem találgatjuk. */
+export interface WebshopOrderCredit {
+  id: string;
+  kind: "loyalty" | "gift_card" | "other";
+  label: string;
+  /** a jóváírt összeg (pozitív, a végösszeget csökkenti) */
+  amount: number;
+  /** a beváltott pontok száma (csak hűségpontnál, ha a sor megmondja) */
+  points: number | null;
 }
 
 export interface WebshopOrderDetail {
@@ -436,6 +495,11 @@ export interface WebshopOrderDetail {
     shipping: number;
     /** Az utánvét kezelési díja (külön díjsor a webshopban). */
     codFee: number;
+    /**
+     * A rendelés jóváírásai (kártya e62a1a64): a beváltott hűségpont és az ajándékkártya. A `total` ezek UTÁN számolt összeg, tehát
+     * `subtotal + shipping + codFee - discount - a jóváírások = total`; enélkül a sorok nem adják ki a végösszeget.
+     */
+    credits: WebshopOrderCredit[];
     total: number;
   };
   payment: {
@@ -457,6 +521,24 @@ export interface WebshopOrderDetail {
    * nincs még szám).
    */
   invoice: {
+    id: string;
+    status: "DRAFT" | "ISSUING" | "ISSUED" | "ISSUE_FAILED";
+    number: string | null;
+  } | null;
+  /**
+   * THE ADVANCE INVOICE (card d31a66a3, S2): made from the advance proforma once the advance transfer is in, issued by the OS.
+   * `null` until it is made. Like `invoice`, the draft, the issuing and the refused one show too.
+   */
+  advanceInvoice: {
+    id: string;
+    status: "DRAFT" | "ISSUING" | "ISSUED" | "ISSUE_FAILED";
+    number: string | null;
+  } | null;
+  /**
+   * THE FINAL INVOICE ON THE BALANCE (card d31a66a3, S4): made once the balance came in, deducting the advance invoice, the
+   * whole order's lines. `null` until it is made; the draft, the issuing and the refused one show too.
+   */
+  finalInvoice: {
     id: string;
     status: "DRAFT" | "ISSUING" | "ISSUED" | "ISSUE_FAILED";
     number: string | null;
@@ -485,6 +567,13 @@ export interface WebshopOrderDetail {
   proforma: WebshopOrderProforma | null;
   /** Az előre utalás beérkezése, ha már rögzítve van; különben `null`. */
   transferReceipt: WebshopTransferReceipt | null;
+  /** Az előleg utáni hátralék beérkezése (kártya d31a66a3, S3), ha rögzítve van; különben `null`. */
+  balanceReceipt: WebshopBalanceReceipt | null;
+  /**
+   * A még várt hátralék, tizedesponttal (a rendelés végösszege mínusz a beérkezett előleg), amíg az előleg megjött és a hátralék
+   * még nem; minden más esetben `null`. Ezt az összeget rögzíti a "Hátralék beérkezett" gomb, és ezt fogadja el a webshop.
+   */
+  balanceDue: string | null;
   /** A Számlázz.hu számlája, ha bejött és a rendeléshez köthető; különben `null`. */
   externalInvoice: WebshopExternalInvoice | null;
   /** A vevő OS-partnere, ha a számlázás már bekötötte (Medusa-kötés); különben `null`. */
@@ -516,6 +605,23 @@ export interface WebshopOrderDetail {
   };
   /** A kártyás fizetés útja (zárolás, feloldás, fizetési link); más fizetésnél `null`. */
   cardPayment: WebshopOrderCardPayment | null;
+  /**
+   * KÉZI VISSZATÉRÍTÉS KELL (commerce #895, kártya 527ba41e): a sikertelen lezárás a pontot és az ajándékkártyát visszaadta, de a
+   * kártyán RÖGZÍTETT összeget nem térítette vissza (a feladott csomag fulfillmentjét a webshop nem mondja le, így a rendelés sem
+   * mondható le). `amount` a rögzített, vissza nem térített összeg a rendelés pénznemében, `creditLines` a visszaadott jóváírás-sorok
+   * száma, `at` a jelölés ideje. `null` vagy hiányzó: nincs ilyen teendő. Opcionális: a régebbi kliensek nem ismerik.
+   */
+  manualRefund?: {
+    amount: number;
+    creditLines: number;
+    at: string | null;
+    /**
+     * RENDEZVE (kártya abf3f8f4): a visszatérítést valaki a Stripe irányítópultján elvégezte, és a „Visszatérítve” gombbal rögzítette
+     * (a webshop nem látja a Stripe-ban indított visszatérítést). A jelzés helyén ilyenkor ki és mikor áll; a lezárás nyoma megmarad.
+     * `null` vagy hiányzó: még nincs rendezve.
+     */
+    settled?: { by: string; at: string; note: string | null } | null;
+  } | null;
   /** A rendelés aktív csomagja az OS-ben (Rendelések, 5. PR), ha van. */
   parcel: WebshopOrderParcel | null;
   /**
@@ -523,6 +629,11 @@ export interface WebshopOrderDetail {
    * miért (Rendelések, 6. PR).
    */
   lineEdit: { allowed: boolean; reason: string | null };
+  /**
+   * Átállítható-e most a rendelés előre utalásra (kártya d31a66a3; Balázs, 2026-11-25: a vevő bármivel rendel, előleget kérünk,
+   * és MI állítjuk át, MI készítjük a díjbekérőt), és ha nem, miért.
+   */
+  transferSwitch: { allowed: boolean; reason: string | null };
   /**
    * Bontható-e most a rendelés (kártya 0a14f739 C/3). Ugyanaz a határ, mint a
    * tételeké: a bontás az eredeti rendelés tételeit csökkenti. A webshop a
@@ -650,6 +761,26 @@ export const WEBSHOP_CARD_PAYMENT_STATE_LABELS: Record<
   paid: "Linken fizetve",
   expired: "A fizetési link lejárt",
 };
+
+/**
+ * A KÁRTYÁS FIZETÉS FELIRATA AZ ADATLAPON (card d31a66a3, nautilus 63452 a 160. és 161. teszt-rendelésen): a `paid` állapot mindig
+ * „Linken fizetve” volt, pedig a `paid` a webshop saját állapota, és nem mondja meg sem azt, hogy link volt-e, sem azt, hogy a pénz
+ * azóta visszament. A felirat a rendelés fizetési állapotából (`payment.state`) és a link meglétéből áll össze:
+ * visszatérített kártyás rendelés „Visszatérítve” / „Részben visszatérítve”; link nélküli `paid` „Kártyáról levonva”;
+ * a link után fizetett marad „Linken fizetve”. Más kártya-állapotot nem érint (a zárolás, a link és a lejárat felirata változatlan).
+ */
+export function webshopCardPaymentLabel(
+  card: { state: WebshopCardPaymentState; link: unknown },
+  paymentState: WebshopOrderPaymentState | null | undefined,
+): string {
+  if (card.state !== "paid")
+    return WEBSHOP_CARD_PAYMENT_STATE_LABELS[card.state];
+  if (paymentState === "REFUNDED") return "Visszatérítve";
+  if (paymentState === "PARTIALLY_REFUNDED") return "Részben visszatérítve";
+  return card.link
+    ? WEBSHOP_CARD_PAYMENT_STATE_LABELS.paid
+    : "Kártyáról levonva";
+}
 
 /** A zárolás lejáratának jelzése: két napon belül (`soon`) vagy már lejárt (`expired`). */
 export type WebshopHoldWarning = "soon" | "expired" | null;
@@ -829,6 +960,12 @@ export interface WebshopOrderMethodResult {
   };
 }
 
+/** A kézi kártya-visszatérítés rendezése (kártya abf3f8f4): csak egy rövid megjegyzés; a „ki” a bejelentkezett felhasználóból jön, SOHA a kérésből. */
+export const WEBSHOP_MANUAL_REFUND_NOTE_MAX = 300;
+export interface WebshopOrderManualRefundSettleInput {
+  note?: string;
+}
+
 export interface WebshopOrderNotesInput {
   /** Hiányzó mező: nem változik; üres szöveg: törlődik. */
   customerNote?: string;
@@ -881,4 +1018,15 @@ export interface WebshopOrderAttentionResponse {
   reason?: "not_found" | "error";
   count: number;
   items: WebshopOrderAttentionItem[];
+}
+
+/** „Átállítás előre utalásra” (kártya d31a66a3): a webshop válasza és a friss adatlap. */
+export interface WebshopOrderTransferSwitchResult {
+  order: WebshopOrderDetail;
+  /** `false`: már előre utalásos volt, nem történt semmi. */
+  switched: boolean;
+  /** Honnan: a webshop fizetési szerepe (ONLINE_CARD, COD, PAY_AT_STORE). */
+  from: string | null;
+  /** Lekerült-e az utánvét-díj sora. */
+  removedCodFee: boolean;
 }

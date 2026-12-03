@@ -5,7 +5,7 @@ import type {
   MaintenanceInvoiceSummary,
 } from "@acropora/types";
 
-import { ApiError, apiAuthHeaders, apiRequest } from "./client";
+import { ApiError, apiAuthHeaders, apiErrorOf, apiRequest } from "./client";
 import { API_PREFIX } from "./api-prefix";
 
 const base = "/partners/maintenance-invoice";
@@ -53,6 +53,17 @@ export const maintenanceInvoiceApi = {
         : { method: "POST" },
     );
   },
+  /**
+   * A piszkozat törlése (Luca kérése, acrobot 61225): csak sorszám nélküli piszkozat; a szerver 409 mondata az okkal (kiállítás
+   * indult, közben megváltozott) az `apiRequest` hibájában érkezik.
+   */
+  deleteDraft(token: string, invoiceId: string) {
+    return apiRequest<{ deleted: true }>(
+      `${base}/${encodeURIComponent(invoiceId)}`,
+      token,
+      { method: "DELETE" },
+    );
+  },
   /** A VALÓDI kiállítás (146ccc61): a szerver csak bekapcsolt kapcsolóval engedi. */
   /** The confirmation window's values (card 7ba97e0d, S3), from the issue's own mapping. */
   issueSummary(token: string, invoiceId: string) {
@@ -82,7 +93,8 @@ export const maintenanceInvoiceApi = {
       `${API_PREFIX}${base}/${encodeURIComponent(invoiceId)}/pdf`,
       { credentials: "same-origin", headers: apiAuthHeaders(token) },
     );
-    if (!response.ok) throw new Error("A számla PDF-je nem tölthető le.");
+    // the server's own reason, the same error every apiRequest call gives (barracuda on #2695)
+    if (!response.ok) throw await apiErrorOf(response);
     return response.blob();
   },
 };

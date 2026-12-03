@@ -5,6 +5,7 @@ import type {
   AuthenticatedUser,
   BillingDocumentDetail,
   WebshopOrderDetail,
+  WebshopOrderTaxCheck,
 } from "@acropora/types";
 
 import type { BillingDocumentIssueService } from "../../billing/billing-document-issue.service.js";
@@ -63,6 +64,7 @@ const ORDER: MedusaOrderDetailRow = {
       variant_sku: "RSP-20",
       quantity: 1,
       unit_price: 18900,
+      is_tax_inclusive: true,
       total: 18900,
       metadata: null,
       tax_lines: [{ rate: 27 }],
@@ -102,29 +104,53 @@ function setup(
     buyerEmail?: string | null;
     /** The mail service throws (a closed gate, a provider error). */
     sendFails?: boolean;
+    /** The NAV check of the order's tax number (c977aed2, P2); alapból NONE. */
+    taxCheck?: WebshopOrderTaxCheck;
+    /** The prepaid order's recorded transfer (d31a66a3, S1); absent: none recorded. */
+    receipt?: { amount: string; advance?: boolean; receivedOn?: string };
+    /** Számlázz.hu feed invoices of the order not issued by the OS (the Autokassza check). */
+    foreign?: string[];
+    /** The saved draft's gross (alapból 18900.00). */
+    gross?: string;
+    /** The order's advance invoice row (d31a66a3, S2); absent: none. */
+    advanceInvoice?: WebshopOrderInvoiceRow;
+    /** The order's final invoice row (S4); absent: none. */
+    finalInvoice?: WebshopOrderInvoiceRow;
+    /** The balance after the advance (S3); absent: none recorded. */
+    balance?: { amount: string; receivedOn?: string };
+    /** The advance invoice's gross (S4), alapból 4800.00. */
+    advanceGross?: string;
+    /** The advance invoice's and the drafts' lines (barracuda N3b), alapból one 27% line each (4800 and 18900 gross). */
+    advanceLines?: { vatRatePercent: string; unitNet: string }[];
+    draftLines?: { vatRatePercent: string; unitNet: string }[];
+    /** Medusa's own order state (barracuda N3a). */
+    orderStatus?: string;
   } = {},
 ) {
   const calls: string[] = [];
   const orders = {
     source: async () => {
       calls.push("source");
+      const order = over.provider
+        ? {
+            ...ORDER,
+            payment_collections: [
+              {
+                payments: [],
+                payment_sessions: [
+                  {
+                    provider_id: over.provider,
+                    status: "pending_authorization",
+                  },
+                ],
+              },
+            ],
+          }
+        : (over.orderOverride ?? ORDER);
       return {
-        order: over.provider
-          ? {
-              ...ORDER,
-              payment_collections: [
-                {
-                  payments: [],
-                  payment_sessions: [
-                    {
-                      provider_id: over.provider,
-                      status: "pending_authorization",
-                    },
-                  ],
-                },
-              ],
-            }
-          : (over.orderOverride ?? ORDER),
+        order: over.orderStatus
+          ? { ...order, status: over.orderStatus }
+          : order,
         status: {
           status: over.status ?? "confirmed",
         } as MedusaOrderBusinessStatus,
@@ -136,8 +162,37 @@ function setup(
     },
   } as unknown as WebshopOrdersService;
   const repository = {
-    invoices: async (ids: string[]) =>
-      new Map(over.invoice ? [[ids[0]!, over.invoice]] : []),
+    // the order's invoice, or its issued final invoice (S4): the fake's own invoices here
+    settlingInvoices(
+      this: { invoices: (ids: string[]) => unknown },
+      ids: string[],
+    ) {
+      return this.invoices(ids);
+    },
+    invoices: async (ids: string[], type?: string) =>
+      type === "ADVANCE_INVOICE"
+        ? new Map(over.advanceInvoice ? [[ids[0]!, over.advanceInvoice]] : [])
+        : type === "FINAL_INVOICE"
+          ? new Map(over.finalInvoice ? [[ids[0]!, over.finalInvoice]] : [])
+          : new Map(over.invoice ? [[ids[0]!, over.invoice]] : []),
+    balanceReceipts: async (ids: string[]) =>
+      new Map(
+        over.balance
+          ? [
+              [
+                ids[0]!,
+                {
+                  source: "MANUAL",
+                  receivedOn: over.balance.receivedOn ?? "2026-10-09",
+                  reference: "UT-38-B",
+                  amount: over.balance.amount,
+                  currency: "HUF",
+                  recordedBy: null,
+                },
+              ],
+            ]
+          : [],
+      ),
     customerByKey: async (key: string) => {
       calls.push(`customerByKey ${key}`);
       return over.linked ?? null;
@@ -158,6 +213,48 @@ function setup(
       return customerId;
     },
     customerBuyer: async () => over.buyer ?? SAME_BUYER,
+    transferReceipts: async (ids: string[]) => {
+      calls.push("transferReceipts");
+      return new Map(
+        over.receipt
+          ? [
+              [
+                ids[0]!,
+                {
+                  source: "MANUAL",
+                  receivedOn: over.receipt.receivedOn ?? "2026-10-03",
+                  reference: "UT-38",
+                  amount: over.receipt.amount,
+                  currency: "HUF",
+                  recordedBy: "Teszt Elek",
+                  advance: over.receipt.advance ?? false,
+                },
+              ],
+            ]
+          : [],
+      );
+    },
+    transferReceiptProforma: async () => ({
+      id: "proforma_38",
+      number: "D-ACR-2026-12",
+      reference: "Webshop rendelés #38",
+      issuedOn: new Date("2026-10-01T09:00:00.000Z"),
+    }),
+    foreignFeedInvoices: async (
+      orderId: string,
+      proforma: { number: string },
+    ) => {
+      calls.push(`foreignFeedInvoices ${orderId} ${proforma.number}`);
+      return over.foreign ?? [];
+    },
+    linkInvoiceProforma: async (invoiceId: string, proformaId: string) => {
+      calls.push(`link proforma ${proformaId} to ${invoiceId}`);
+      return true;
+    },
+    setDraftDays: async (invoiceId: string, day: string) => {
+      calls.push(`days ${invoiceId} ${day}`);
+      return true;
+    },
   } as unknown as WebshopOrdersRepository;
   const customers = {
     create: async (input: { displayName: string }) => {
@@ -166,20 +263,72 @@ function setup(
       return { id: "cust_new" };
     },
   } as unknown as CustomersRepository;
+  const line = (l: { vatRatePercent: string; unitNet: string }) => ({
+    kind: "ITEM",
+    quantity: "1",
+    unitNet: l.unitNet,
+    netAmount: l.unitNet,
+    vatRatePercent: l.vatRatePercent,
+  });
   const doc = (id: string) =>
-    ({ id, updatedAt: "2026-10-05T12:00:01.000Z" }) as BillingDocumentDetail;
+    ({
+      id,
+      updatedAt: "2026-10-05T12:00:01.000Z",
+      currency: "HUF",
+      lines: (id.startsWith("adv-")
+        ? (over.advanceLines ?? [{ vatRatePercent: "27", unitNet: "3779.53" }])
+        : (over.draftLines ?? [{ vatRatePercent: "27", unitNet: "14881.89" }])
+      ).map(line),
+      totals: {
+        netAmount: "14882.00",
+        vatAmount: "4018.00",
+        grossAmount: over.gross ?? "18900.00",
+      },
+    }) as BillingDocumentDetail;
+  const drafts: { fulfillmentDate: string; dueDate: string }[] = [];
   const documents = {
+    advanceFromProforma: async (proformaId: string) => {
+      calls.push(`advance from ${proformaId}`);
+      return { ...doc("advance-proforma_38"), status: "DRAFT" };
+    },
     create: async (input: {
       id: string;
       customerId: string;
       sourceId: string;
+      fulfillmentDate: string;
+      dueDate: string;
     }) => {
       calls.push(
         `create draft ${input.id} for ${input.customerId} from ${input.sourceId}`,
       );
+      drafts.push({
+        fulfillmentDate: input.fulfillmentDate,
+        dueDate: input.dueDate,
+      });
       return doc(input.id);
     },
-    detail: async (id: string) => doc(id),
+    // the advance invoice (S4) has its own gross; every other document the draft's
+    detail: async (id: string) =>
+      id.startsWith("adv-")
+        ? {
+            ...doc(id),
+            customer: { id: "cust_adv" },
+            totals: {
+              ...doc(id).totals,
+              grossAmount: over.advanceGross ?? "4800.00",
+            },
+          }
+        : doc(id),
+    finalFromAdvance: async (
+      advanceId: string,
+      _user: unknown,
+      options: { lines?: unknown[] },
+    ) => {
+      calls.push(
+        `final from ${advanceId} with ${options.lines?.length ?? "its own"} lines`,
+      );
+      return { ...doc(`final-${advanceId}`), status: "DRAFT" };
+    },
     update: async (id: string, input: { expectedUpdatedAt: string }) => {
       calls.push(`update draft ${id} at ${input.expectedUpdatedAt}`);
       return doc(id);
@@ -230,6 +379,7 @@ function setup(
     calls,
     confirmations,
     sent,
+    drafts,
     service: new WebshopOrderInvoiceService(
       orders,
       repository,
@@ -238,9 +388,66 @@ function setup(
       issuing,
       email as never,
       emailDrafts as never,
+      {
+        check: async () => {
+          return (
+            over.taxCheck ?? {
+              state: "NONE",
+              taxNumber: null,
+              navName: null,
+              nameMatches: null,
+            }
+          );
+        },
+      } as never,
     ),
   };
 }
+
+/**
+ * A NAV-ELLENŐRZÉS A SZÁMLA ELŐTT (kártya c977aed2, P2). MI PIROSÍT: ha a NAV által ismeretlen vagy hibás alakú adószámra számla
+ * indul; ha emiatt előbb már OS-partner vagy vázlat jött létre; ha a NAV kiesése megállítja a számlát.
+ */
+describe("WebshopOrderInvoiceService: the tax number check", () => {
+  const check = (
+    state: WebshopOrderTaxCheck["state"],
+    taxNumber: string | null = "12345678-2-41",
+  ): WebshopOrderTaxCheck => ({
+    state,
+    taxNumber,
+    navName: null,
+    nameMatches: null,
+  });
+
+  for (const state of ["INVALID", "MALFORMED"] as const)
+    it(`${state}: 409 that names the number, before any partner or draft is created`, async () => {
+      const { calls, service } = setup({ taxCheck: check(state) });
+      await assert.rejects(
+        service.issue("order_38", USER, NOW),
+        (error: unknown) => {
+          assert.equal((error as { status: number }).status, 409);
+          assert.match((error as Error).message, /12345678-2-41/);
+          return true;
+        },
+      );
+      assert.deepEqual(calls, ["source"]);
+    });
+
+  it("the summary window asks the same question, and stops the same way", async () => {
+    const { calls, service } = setup({ taxCheck: check("INVALID") });
+    await assert.rejects(service.invoiceSummary("order_38", USER, NOW), {
+      status: 409,
+    });
+    assert.deepEqual(calls, ["source"]);
+  });
+
+  for (const state of ["VALID", "UNAVAILABLE", "NONE"] as const)
+    it(`${state}: the invoice goes on (NAV being down does not stop an invoice)`, async () => {
+      const { calls, service } = setup({ taxCheck: check(state) });
+      await service.issue("order_38", USER, NOW);
+      assert.ok(calls.some((call) => call.startsWith("issue ")));
+    });
+});
 
 describe("WebshopOrderInvoiceService", () => {
   it("a guest gets a partner and a link, then one draft and one issue", async () => {
@@ -300,16 +507,156 @@ describe("WebshopOrderInvoiceService", () => {
   });
 
   /*
-    ELŐRE UTALÁSNÁL A SZÁMLÁT A SZÁMLÁZZ.HU ÁLLÍTJA KI (bb3a6bd5; Balázs,
-    2026-10-06 18:22 UTC). MI PIROSÍT: az OS is kiállít mellé egyet.
+    ELŐRE UTALÁSNÁL AZ OS ÁLLÍTJA KI, A BEÉRKEZÉS UTÁN (d31a66a3, S1; az Autokassza ki van kapcsolva). MI PIROSÍT: beérkezés
+    nélkül, előleg-beérkezésre vagy egy már meglévő, nem OS-es Számlázz.hu-számla mellé kiállít, vagy közben partnert hoz
+    létre; a kifizetett számla nem a beérkezés napjával, nem a díjbekérőre hivatkozva, vagy más összeggel megy ki.
   */
-  it("a prepaid order gets no OS invoice: Számlázz.hu issues it", async () => {
-    const { calls, service } = setup({ provider: "pp_acropora_transfer" });
+  const TRANSFER = "pp_acropora_transfer";
+
+  it("a prepaid order without a recorded transfer gets no invoice, and no partner", async () => {
+    const { calls, service } = setup({ provider: TRANSFER });
     await assert.rejects(service.issue("order_38", USER, NOW), {
       status: 409,
-      message: /Számlázz\.hu állítja ki/,
+      message: /beérkezése után állítható ki/,
     });
-    assert.deepEqual(calls, ["source"]);
+    assert.deepEqual(calls, ["source", "transferReceipts"]);
+  });
+
+  it("an advance transfer is not invoiced as the whole order", async () => {
+    const { calls, service } = setup({
+      provider: TRANSFER,
+      receipt: { amount: "5670.0000", advance: true },
+    });
+    await assert.rejects(service.issue("order_38", USER, NOW), {
+      status: 409,
+      message: /előleg érkezett/,
+    });
+    assert.deepEqual(calls, ["source", "transferReceipts"]);
+  });
+
+  it("a Számlázz.hu invoice the OS did not issue stops it, by its number", async () => {
+    const { calls, service } = setup({
+      provider: TRANSFER,
+      receipt: { amount: "18900.0000" },
+      foreign: ["E-ACR-2026-77"],
+    });
+    await assert.rejects(service.issue("order_38", USER, NOW), {
+      status: 409,
+      message: /E-ACR-2026-77/,
+    });
+    assert.deepEqual(calls, [
+      "source",
+      "transferReceipts",
+      "foreignFeedInvoices order_38 D-ACR-2026-12",
+    ]);
+  });
+
+  it("a paid transfer is invoiced on its day, settling the proforma", async () => {
+    const { calls, drafts, service } = setup({
+      provider: TRANSFER,
+      receipt: { amount: "18900.0000", receivedOn: "2026-10-03" },
+    });
+    await service.issue("order_38", USER, NOW);
+    assert.deepEqual(drafts, [
+      { fulfillmentDate: "2026-10-03", dueDate: "2026-10-03" },
+    ]);
+    assert.deepEqual(calls.slice(-4), [
+      "create draft webshop-order_38 for cust_new from order_38",
+      "link proforma proforma_38 to webshop-order_38",
+      "issue webshop-order_38 2026-10-05T12:00:01.000Z",
+      "detail order_38",
+    ]);
+  });
+
+  /*
+    AZ ELŐLEGSZÁMLA AZ ELŐLEG BEÉRKEZÉSEKOR (d31a66a3, S2). MI PIROSÍT: beérkezés nélkül, egy TELJES utalásra vagy egy idegen
+    Számlázz.hu-számla mellett előlegszámla készül; az előlegszámla nem az előleg-díjbekérőből, nem a beérkezés napjával, vagy más
+    összeggel megy ki; a visszaigazolatlan rendelés előlege nem számlázható; egy kiállított előlegszámla mellé új készül.
+  */
+  it("an advance invoice needs the advance in, and no partner is made before", async () => {
+    const none = setup({ provider: TRANSFER });
+    await assert.rejects(none.service.issueAdvance("order_38", USER, NOW), {
+      status: 409,
+      message: /előleg beérkezése után/,
+    });
+    assert.deepEqual(none.calls, ["source", "transferReceipts"]);
+    const whole = setup({
+      provider: TRANSFER,
+      receipt: { amount: "18900.0000" },
+    });
+    await assert.rejects(whole.service.issueAdvance("order_38", USER, NOW), {
+      status: 409,
+      message: /teljes összeg érkezett/,
+    });
+  });
+
+  it("the advance is invoiced from its proforma, on its day, also before the order is confirmed", async () => {
+    const { calls, service } = setup({
+      provider: TRANSFER,
+      status: "pending_processing",
+      receipt: {
+        amount: "18900.0000",
+        advance: true,
+        receivedOn: "2026-10-03",
+      },
+    });
+    await service.issueAdvance("order_38", USER, NOW);
+    assert.deepEqual(calls.slice(-5), [
+      "foreignFeedInvoices order_38 D-ACR-2026-12",
+      "advance from proforma_38",
+      "days advance-proforma_38 2026-10-03",
+      "issue advance-proforma_38 2026-10-05T12:00:01.000Z",
+      "detail order_38",
+    ]);
+  });
+
+  it("an advance invoice whose gross is not the advance, or beside a foreign one, is not issued", async () => {
+    const off = setup({
+      provider: TRANSFER,
+      receipt: { amount: "5670.0000", advance: true },
+    });
+    await assert.rejects(off.service.issueAdvance("order_38", USER, NOW), {
+      status: 409,
+      message: /Az előlegszámla bruttója .* nem egyezik/,
+    });
+    assert.ok(!off.calls.some((call) => call.startsWith("issue ")));
+    const foreign = setup({
+      provider: TRANSFER,
+      receipt: { amount: "18900.0000", advance: true },
+      foreign: ["E-ACR-2026-78"],
+    });
+    await assert.rejects(foreign.service.issueAdvance("order_38", USER, NOW), {
+      status: 409,
+      message: /E-ACR-2026-78/,
+    });
+    assert.ok(!foreign.calls.some((call) => call.startsWith("advance from")));
+  });
+
+  it("an issued advance invoice is answered, not issued again", async () => {
+    const { calls, service } = setup({
+      provider: TRANSFER,
+      receipt: { amount: "18900.0000", advance: true },
+      advanceInvoice: {
+        id: "advance-proforma_38",
+        status: "ISSUED",
+        number: "E-ACR-2026-80",
+      },
+    });
+    await service.issueAdvance("order_38", USER, NOW);
+    assert.deepEqual(calls, ["detail order_38"]);
+  });
+
+  it("a draft whose gross is not the transfer is not issued", async () => {
+    const { calls, service } = setup({
+      provider: TRANSFER,
+      receipt: { amount: "18900.0000" },
+      gross: "19350.00",
+    });
+    await assert.rejects(service.issue("order_38", USER, NOW), {
+      status: 409,
+      message: /nem egyezik a beérkezett utalással \(18900 HUF\)/,
+    });
+    assert.ok(!calls.some((call) => call.startsWith("issue ")));
   });
 
   it("an unconfirmed order is refused before any partner is made", async () => {
@@ -758,5 +1105,121 @@ describe("WebshopOrderInvoiceService, the confirmation window (card 7ba97e0d)", 
       send: false,
     });
     assert.equal(quiet.mail, null);
+  });
+});
+
+/*
+  A VÉGSZÁMLA A HÁTRALÉKRA (kártya d31a66a3, S4; acrobot 62375). MI PIROSÍT: hátralék, kiállított előlegszámla vagy előleg nélkül
+  (teljes utalásnál) is készül; nem a rendelés teljes soraiból, nem a hátralék napjára, nem az előlegszámlából készül; egy fillérre
+  nem egyező fizetendő mégis kiállításra kerül, vagy az üzenet nem nevezi meg a két összeget; a kiállított végszámla újra kimegy.
+*/
+describe("the final invoice on the balance (S4)", () => {
+  // the order is 18900 gross: the advance invoice 4800, the balance 14100
+  const ready = {
+    receipt: { amount: "4800.0000", advance: true },
+    balance: { amount: "14100.0000", receivedOn: "2026-10-09" },
+    advanceInvoice: { id: "adv-1", status: "ISSUED", number: "E-1" },
+    provider: "pp_acropora_transfer",
+  } as const;
+
+  it("made from the advance invoice with the whole order's lines, on the balance's day, then the window", async () => {
+    const { service, calls } = setup({ ...ready });
+    const summary = await service.finalSummary("order_38", USER, NOW);
+    assert.equal(summary.documentId, "final-adv-1");
+    assert.ok(
+      // the order's own line (one item, no shipping), not the advance proforma's: invoiceDraftOf, not the default
+      calls.includes("final from adv-1 with 1 lines"),
+      calls.join(" | "),
+    );
+    assert.ok(calls.includes("days final-adv-1 2026-10-09"), calls.join(" | "));
+    assert.ok(calls.includes("summary final-adv-1"));
+  });
+
+  it("needs the balance, the issued advance invoice and an advance transfer", async () => {
+    for (const [over, pattern] of [
+      [{ ...ready, balance: undefined }, /hátralék beérkezése után/],
+      [
+        { ...ready, advanceInvoice: undefined },
+        /előbb állítsd ki az előlegszámlát/,
+      ],
+      [
+        {
+          ...ready,
+          advanceInvoice: { id: "adv-1", status: "DRAFT", number: null },
+        },
+        /előbb állítsd ki az előlegszámlát/,
+      ],
+      [
+        { ...ready, receipt: { amount: "18900.0000", advance: false } },
+        /teljes összeg érkezett/,
+      ],
+    ] as const) {
+      const { service, calls } = setup(over as never);
+      await assert.rejects(
+        service.finalSummary("order_38", USER, NOW),
+        pattern,
+      );
+      assert.ok(!calls.some((call) => call.startsWith("final from")));
+    }
+  });
+
+  it("a payable off the balance stops before the window, naming both amounts and the difference", async () => {
+    const { service, calls } = setup({
+      ...ready,
+      balance: { amount: "14000.0000" },
+    });
+    await assert.rejects(
+      service.finalSummary("order_38", USER, NOW),
+      (error: Error) =>
+        /fizetendője .*14100\.00 HUF/.test(error.message) &&
+        /hátralék 14000\.00 HUF/.test(error.message) &&
+        /eltérés 100\.00 HUF/.test(error.message),
+    );
+    assert.ok(!calls.some((call) => call.startsWith("summary")));
+  });
+
+  // barracuda N3a: a cancelled order gets no final invoice, whichever way it was cancelled
+  it("a cancelled or unsuccessfully closed order gets no final invoice, and nothing is made", async () => {
+    for (const over of [
+      { orderStatus: "canceled" },
+      { status: "closed_unsuccessfully" },
+    ]) {
+      const { service, calls } = setup({ ...ready, ...over });
+      await assert.rejects(
+        service.finalSummary("order_38", USER, NOW),
+        /(le van mondva|sikertelenül lezárt).*végszámla nem állítható ki/,
+        JSON.stringify(over),
+      );
+      assert.ok(!calls.some((call) => call.startsWith("final from")));
+    }
+  });
+
+  // barracuda N3b: the order edited after the advance; the advance's 5% part has no 5% item left on the final invoice
+  it("an advance rate the final invoice does not cover stops before the window, naming the rate and both amounts", async () => {
+    const { service, calls } = setup({
+      ...ready,
+      // the advance: about 3000 at 27% and 1800 at 5%; the final: 18900 at 27% only
+      advanceLines: [
+        { vatRatePercent: "27", unitNet: "2362.20" },
+        { vatRatePercent: "5", unitNet: "1714.29" },
+      ],
+    });
+    await assert.rejects(
+      service.finalSummary("order_38", USER, NOW),
+      (error: Error) =>
+        /előleg 5%-os része 1800\.00 HUF/.test(error.message) &&
+        /5%-os tételei csak 0\.00 HUF/.test(error.message),
+    );
+    assert.ok(!calls.some((call) => call.startsWith("summary")));
+  });
+
+  it("an issued final invoice is answered, not issued again", async () => {
+    const { service, calls } = setup({
+      ...ready,
+      finalInvoice: { id: "final-adv-1", status: "ISSUED", number: "V-1" },
+    });
+    await service.issueFinal("order_38", USER, NOW);
+    assert.ok(!calls.some((call) => call.startsWith("issue ")));
+    assert.ok(!calls.some((call) => call.startsWith("final from")));
   });
 });

@@ -10,9 +10,14 @@ import {
   partnerStatusBadgeVariant,
   serviceToneClass,
 } from "@acropora/ui";
+import {
+  PARTNER_STATUS_LABELS,
+  partnerClosedReasonLabel,
+} from "@acropora/types";
 
 import { partnerApi } from "@/lib/api";
 import { ticketScopeTotal } from "@/lib/ticket-scope-counts";
+import { TICKET_WORDING, ticketHref, type TicketKind } from "@/lib/ticket-kind";
 import { PANEL_CIM } from "./frame";
 
 /**
@@ -56,16 +61,34 @@ import { PANEL_CIM } from "./frame";
  * `ticketScopeTotal` importjának indokát.
  */
 
-const SCOPE_TABS: { key: "open" | "closed" | "all"; label: string }[] = [
-  { key: "open", label: "Nyitott ügyek" },
-  { key: "closed", label: "Lezárt ügyek" },
-  { key: "all", label: "Összes ügy" },
+// `short`: telefonon (sm alatt) a rövid felirat látszik, hogy a három fül egy sorba férjen (picasso 1b, acrobot 2026-11-25); a teljes felirat az
+// elérhető név (`aria-label`) és az sm fölötti látvány
+const SCOPE_TABS: {
+  key: "open" | "closed" | "all";
+  label: string;
+  short: string;
+}[] = [
+  { key: "open", label: "Nyitott ügyek", short: "Nyitott" },
+  { key: "closed", label: "Lezárt ügyek", short: "Lezárt" },
+  { key: "all", label: "Összes ügy", short: "Összes" },
 ];
 
 const dateFormatter = new Intl.DateTimeFormat("hu-HU", { dateStyle: "medium" });
 
-export function TicketList() {
-  const [scope, setScope] = useState<"open" | "closed" | "all">("open");
+/**
+ * A `kind` A LISTA FAJTÁJA: a Hibajegyek menüpont `REPAIR`, a Karbantartás menüpont `MAINTENANCE` (Luca, 2026-11-18 14:50 UTC; acrobot 55980). A szavak, az útvonal és a lekérdezés is ebből jön
+ * (`TICKET_WORDING`); karbantartásnál nincs "Új ... nyitása" gomb (a partner csak hibajegyet nyithat), és a sor állapota a "kész" jelző, nem a partneri hibajegy-állapot.
+ */
+export function TicketList({ kind = "REPAIR" }: { kind?: TicketKind }) {
+  const words = TICKET_WORDING[kind];
+  /*
+    A KARBANTARTÁS LISTÁN NINCS ÁLLAPOTSZŰRŐ (barracuda, #2698 review): a Nyitott / Lezárt fül a jegy STATUS mezőjén szűr (COMPLETED és CANCELLED = lezárt), egy karbantartási lap státusza viszont
+    sosem COMPLETED (nincs állapotgépe, a kézi állapotváltást a szerver tiltja), tehát a "Nyitott" fülön a KÉSZ lapok is ott állnának, a "Lezárt" fül pedig mindig üres volna. A lista mindent mutat
+    (`all`), a sor a Kész / Folyamatban jelzőt viseli, a lábléc az összest számolja.
+  */
+  const [scope, setScope] = useState<"open" | "closed" | "all">(
+    kind === "MAINTENANCE" ? "all" : "open",
+  );
   const [data, setData] = useState<Awaited<
     ReturnType<typeof partnerApi.tickets>
   > | null>(null);
@@ -74,37 +97,41 @@ export function TicketList() {
   const load = useCallback(async () => {
     setError(null);
     try {
-      setData(await partnerApi.tickets(scope));
+      setData(await partnerApi.tickets(scope, kind));
     } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "A hibajegyek nem tölthetők be.",
-      );
+      setError(cause instanceof Error ? cause.message : words.listLoadError);
     }
-  }, [scope]);
+  }, [scope, kind, words.listLoadError]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
+  // a lista megnyitása (kártya 28f31715, PR 2): az áttekintés Újdonságai ettől számolnak; a jegy és a karbantartás egy terület
+  useEffect(() => {
+    partnerApi.markSeen("TICKETS").catch(() => undefined);
+  }, []);
+
   return (
     <PilotThemeRoot className="flex min-h-screen flex-col bg-pilot-grey-50">
-      <div className="flex items-center justify-between border-b border-pilot-grey-100 bg-white px-8 py-5">
+      {/* 390 px-en a "Új hibajegy nyitása" gomb három sorra tört a cím mellett (acrobot mérése, 2026-11-25): telefonon a cím alá kerül */}
+      <div className="flex flex-col gap-3 border-b border-pilot-grey-100 bg-white px-5 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-8">
         <div>
           <h1 className="text-xl font-semibold text-pilot-grey-900">
-            Hibajegyek
+            {words.listTitle}
           </h1>
-          <p className="mt-0.5 text-sm text-pilot-grey-400">
-            Tekintse át a saját cége hibajegyeit és azok aktuális állapotát.
-          </p>
+          <p className="mt-0.5 text-sm text-pilot-grey-400">{words.listLead}</p>
         </div>
-        <Link href="/hibajegyek/uj">
-          <PilotButton variant="primary">
-            <Icon name="plus" size={14} />
-            Új hibajegy nyitása
-          </PilotButton>
-        </Link>
+        {kind === "REPAIR" ? (
+          <Link href="/hibajegyek/uj" className="self-start sm:self-auto">
+            {/* telefonon "Új hibajegy" (a hosszú felirat három sorra tört); az elérhető név mindenhol a teljes */}
+            <PilotButton variant="primary" aria-label="Új hibajegy nyitása">
+              <Icon name="plus" size={14} />
+              <span className="sm:hidden">Új hibajegy</span>
+              <span className="hidden sm:inline">Új hibajegy nyitása</span>
+            </PilotButton>
+          </Link>
+        ) : null}
       </div>
 
       {/*
@@ -122,22 +149,26 @@ export function TicketList() {
         Ellenorizve az eles CSS-en (2026-09-25 16:2x): a `@layer base`
         maga helyesen all, a hianyzo darab ez az egy sor volt.
       */}
-      <div className="flex items-center gap-1 border-b border-pilot-grey-100 bg-white px-8 py-4">
-        {SCOPE_TABS.map((tab) => (
-          <button
-            key={tab.key}
-            type="button"
-            onClick={() => setScope(tab.key)}
-            className={`cursor-pointer rounded-md px-4 py-2 text-sm font-medium transition-all ${
-              scope === tab.key
-                ? "bg-pilot-aqua-50 text-pilot-aqua-700"
-                : "bg-transparent text-pilot-grey-500 hover:bg-pilot-grey-50 hover:text-pilot-grey-800"
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
+      {kind === "REPAIR" ? (
+        <div className="flex items-center gap-1 overflow-x-auto border-b border-pilot-grey-100 bg-white px-5 py-4 sm:px-8">
+          {SCOPE_TABS.map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => setScope(tab.key)}
+              aria-label={tab.label}
+              className={`cursor-pointer whitespace-nowrap rounded-md px-3 py-2 text-sm font-medium transition-all sm:px-4 ${
+                scope === tab.key
+                  ? "bg-pilot-aqua-50 text-pilot-aqua-700"
+                  : "bg-transparent text-pilot-grey-500 hover:bg-pilot-grey-50 hover:text-pilot-grey-800"
+              }`}
+            >
+              <span className="sm:hidden">{tab.short}</span>
+              <span className="hidden sm:inline">{tab.label}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
 
       {error ? (
         <div className="px-8 py-4">
@@ -159,7 +190,7 @@ export function TicketList() {
 
       {!data && !error ? (
         <p className="px-8 py-6 text-sm text-pilot-grey-400">
-          Hibajegyek betöltése…
+          {words.listLoading}
         </p>
       ) : null}
 
@@ -169,20 +200,25 @@ export function TicketList() {
             <Icon name="service" size={24} className="text-pilot-aqua-600" />
           </div>
           <p className="text-base font-semibold text-pilot-grey-700">
-            Nincs megjeleníthető hibajegy
+            {words.emptyTitle}
           </p>
           <p className="max-w-xs text-sm text-pilot-grey-400">
-            Ebben az állapotszűrőben jelenleg nincs saját hibajegye.
+            {words.emptyText}
           </p>
         </div>
       ) : null}
 
       {data?.items.length ? (
-        <div className="flex-1 overflow-x-auto">
-          <table className="w-full min-w-[720px] border-collapse text-sm">
-            <thead>
+        /*
+          TELEFONON KÁRTYALISTA (picasso képernyő-leltára, 2026-11-25, f0b70dbd): 390 px-en a 720 px-es tábla jobbra kifutott, a
+          helyszín és az állapot nem látszott. Ugyanaz a `<table>`, csak az `md` alatt blokk-elrendezésre vált (mint a közös
+          `PilotDataTable`): a sor egy kártya, a cím alatt a helyszín, az állapot és a dátum. A fejléc a képernyőolvasónak marad.
+        */
+        <div className="flex-1 md:overflow-x-auto">
+          <table className="w-full border-collapse text-sm max-md:block md:min-w-[720px]">
+            <thead className="max-md:sr-only">
               <tr className="border-b border-pilot-grey-100">
-                {["Hibajegy", "Helyszín", "Állapot", "Létrehozva"].map(
+                {[words.column, "Helyszín", "Állapot", "Létrehozva"].map(
                   (col) => (
                     <th
                       key={col}
@@ -194,18 +230,18 @@ export function TicketList() {
                 )}
               </tr>
             </thead>
-            <tbody>
+            <tbody className="max-md:block">
               {data.items.map((ticket, index) => (
                 <tr
                   key={ticket.id}
-                  className={`border-b border-pilot-grey-100 transition-colors hover:bg-pilot-aqua-50/40 ${
+                  className={`border-b border-pilot-grey-100 transition-colors hover:bg-pilot-aqua-50/40 max-md:block max-md:px-5 max-md:py-3 ${
                     index % 2 === 0 ? "bg-white" : "bg-pilot-grey-50/50"
                   }`}
                 >
-                  <td className="px-5 py-3">
+                  <td className="px-5 py-3 max-md:block max-md:p-0">
                     <Link
                       className="font-medium text-pilot-grey-900 hover:text-pilot-aqua-700"
-                      href={`/hibajegyek/${ticket.id}`}
+                      href={ticketHref(kind, ticket.id)}
                     >
                       {ticket.title}
                     </Link>
@@ -218,18 +254,43 @@ export function TicketList() {
                       </p>
                     ) : null}
                   </td>
-                  <td className="px-5 py-3 text-pilot-grey-500">
+                  <td className="px-5 py-3 text-pilot-grey-500 max-md:block max-md:p-0 max-md:pt-1.5 max-md:text-xs">
                     {ticket.departmentPath?.join(" / ") ??
                       "Helyszín nincs megadva"}
                   </td>
-                  <td className="px-5 py-3">
-                    <PilotBadge
-                      variant={partnerStatusBadgeVariant(ticket.partnerStatus)}
-                    >
-                      {ticket.partnerStatusLabel}
-                    </PilotBadge>
+                  <td className="px-5 py-3 max-md:inline-block max-md:p-0 max-md:pr-3 max-md:pt-2">
+                    {kind === "MAINTENANCE" ? (
+                      /* a karbantartásnak nincs állapotgépe: a sor állapota a "kész" jelző (minden munkalap aláírva), nem a hibajegy partneri állapota */
+                      <PilotBadge
+                        variant={ticket.maintenanceDone ? "success" : "blue"}
+                      >
+                        {ticket.maintenanceDone
+                          ? PARTNER_STATUS_LABELS.CLOSED
+                          : "Folyamatban"}
+                      </PilotBadge>
+                    ) : (
+                      <>
+                        <PilotBadge
+                          variant={partnerStatusBadgeVariant(
+                            ticket.partnerStatus,
+                          )}
+                        >
+                          {ticket.partnerStatusLabel}
+                        </PilotBadge>
+                        {/* a meghiúsult lezárt jegy második sora (kártya 7f23785c, 4. szelet) */}
+                        {ticket.partnerClosedReason ? (
+                          <p className="mt-1 text-xs text-pilot-grey-500">
+                            {
+                              partnerClosedReasonLabel[
+                                ticket.partnerClosedReason
+                              ]
+                            }
+                          </p>
+                        ) : null}
+                      </>
+                    )}
                   </td>
-                  <td className="whitespace-nowrap px-5 py-3 text-pilot-grey-500">
+                  <td className="whitespace-nowrap px-5 py-3 text-pilot-grey-500 max-md:inline-block max-md:p-0 max-md:pt-2 max-md:text-xs">
                     <time dateTime={ticket.createdAt}>
                       {dateFormatter.format(new Date(ticket.createdAt))}
                     </time>
@@ -239,7 +300,7 @@ export function TicketList() {
             </tbody>
           </table>
           <div className="border-t border-pilot-grey-100 bg-white px-5 py-3 text-xs text-pilot-grey-400">
-            {ticketScopeTotal(data.counts, scope)} hibajegy összesen
+            {ticketScopeTotal(data.counts, scope)} {words.totalSuffix}
             {data.truncated
               ? " (a lista a megjelenített résznél hosszabb)"
               : ""}

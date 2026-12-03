@@ -24,6 +24,8 @@ const ATADVA = new Date("2026-09-20T12:00:00Z");
 
 function serviceWith(behaviour: {
   status: ServiceJobStatus | null;
+  /** A jegy fajtája; alapból hibajegy (REPAIR). */
+  kind?: "REPAIR" | "MAINTENANCE";
   moved?: boolean;
   /** A LEPES UTANI allapot, ahogy a tarolo mar latja. */
   utana?: ServiceJobStatus;
@@ -52,8 +54,13 @@ function serviceWith(behaviour: {
     | "detail"
     | "documentRemovals"
     | "worksheetSignatureStates"
+    | "kindOf"
+    | "commonWorksheetFacts"
   > = {
+    // the detail of an IN_PROGRESS job reads the worksheet facts for the shared status (card 7f23785c)
+    commonWorksheetFacts: async () => new Map(),
     statusOf: async () => behaviour.status,
+    kindOf: async () => behaviour.kind ?? "REPAIR",
     /*
       A LEZARASI KAPU EZT OLVASSA. Alapbol URES: a jegyek tobbsegehez nincs lap,
       es Balazs 3. szabalya szerint az ilyen jegy lezarhato. Amelyik allitas a
@@ -89,13 +96,13 @@ describe("egy lépés a hibajegyen", () => {
   it("a megengedett lépés átmegy, és a naplóhoz továbbadja, honnan hova", async () => {
     const { service, calls } = serviceWith({ status: "NEW" });
 
-    await service.move("job-1", { to: "TRIAGED" }, "user-1", BELSOS);
+    await service.move("job-1", { to: "IN_PROGRESS" }, "user-1", BELSOS);
 
     assert.equal(calls.length, 1);
     assert.deepEqual(calls[0], {
       id: "job-1",
       from: "NEW",
-      to: "TRIAGED",
+      to: "IN_PROGRESS",
       note: null,
       actorUserId: "user-1",
     });
@@ -115,7 +122,7 @@ describe("egy lépés a hibajegyen", () => {
 
     await assert.rejects(
       () => service.move("job-1", { to: "COMPLETED" }, "user-1", BELSOS),
-      /TRIAGED/,
+      /IN_PROGRESS/,
     );
     assert.equal(calls.length, 0);
   });
@@ -268,6 +275,37 @@ describe("egy lépés a hibajegyen", () => {
     assert.equal(calls.length, 0);
   });
 
+  /* a karbantartási lap nem hibajegy (Balázs, 2026-11-18 11:31 UTC; acrobot 56118): a belső elállás (maintenance-orders, foglalási verseny)
+     ugyanebbe a kapuba fut, és a mondat a lapot nevezi meg. MI PIROSÍT: ha karbantartási lapon "hibajegy" szó áll a mondatban. */
+  it("karbantartási lapon a mondat a lapot nevezi meg, nem a hibajegyet", async () => {
+    const { service } = serviceWith({
+      status: "NEW",
+      kind: "MAINTENANCE",
+      lapok: [
+        {
+          id: "ws-6",
+          number: "BIO-2026-009",
+          hiddenAt: null,
+          handedOverAt: null,
+          versions: [{ status: "SIGNED" }],
+        },
+      ],
+    });
+    await assert.rejects(
+      () => service.move("kt-1", { to: "CANCELLED" }, "user-1", BELSOS),
+      (hiba: unknown) => {
+        const uzenet = (hiba as { message: string }).message;
+        assert.match(
+          uzenet,
+          /^Ez a karbantartási lap nem állítható elállt állapotba\./,
+        );
+        assert.match(uzenet, /vedd le a karbantartási lapról/);
+        assert.doesNotMatch(uzenet, /hibajegy/);
+        return true;
+      },
+    );
+  });
+
   it("a jeloletlen lap a lezarast is visszatartja, alairva is", async () => {
     const { service, calls } = serviceWith({
       status: "IN_PROGRESS",
@@ -344,7 +382,7 @@ describe("egy lépés a hibajegyen", () => {
     const { service } = serviceWith({ status: "NEW", moved: false });
 
     await assert.rejects(
-      () => service.move("job-1", { to: "TRIAGED" }, "user-1", BELSOS),
+      () => service.move("job-1", { to: "IN_PROGRESS" }, "user-1", BELSOS),
       /időközben/,
     );
   });
@@ -417,7 +455,7 @@ describe("egy lépés a hibajegyen", () => {
     const { service } = serviceWith({ status: null });
 
     await assert.rejects(
-      () => service.move("hianyzik", { to: "TRIAGED" }, "user-1", BELSOS),
+      () => service.move("hianyzik", { to: "IN_PROGRESS" }, "user-1", BELSOS),
       /nem található/,
     );
   });
@@ -440,11 +478,11 @@ describe("egy lépés a hibajegyen", () => {
    * hiányzott.
    */
   it("a lépés a friss részletlapot adja vissza, nem nyugtát", async () => {
-    const { service } = serviceWith({ status: "NEW", utana: "TRIAGED" });
+    const { service } = serviceWith({ status: "NEW", utana: "IN_PROGRESS" });
 
     const valasz = await service.move(
       "job-1",
-      { to: "TRIAGED" },
+      { to: "IN_PROGRESS" },
       "user-1",
       BELSOS,
     );
@@ -452,7 +490,7 @@ describe("egy lépés a hibajegyen", () => {
     // A LEPES UTANI ALLAPOT: a valasz a tarolotol frissen olvasott sorbol
     // epul, nem a keresben kuldott cel-allapotbol. Enelkul egy valasz, ami
     // egyszeruen visszatukrozi a bemenetet, ugyanigy zold lenne.
-    assert.equal(valasz.status, "TRIAGED");
+    assert.equal(valasz.status, "IN_PROGRESS");
     // A NAPLO A LEPES BIZONYITEKA, es a telefon ebbol rajzolja a lap aljat.
     assert.ok(valasz.timeline.length > 0);
     // A KOVETKEZO LEPESEKET IS VISZI: enelkul a kepernyo gombjai a lepes utan

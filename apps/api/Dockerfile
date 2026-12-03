@@ -118,11 +118,11 @@ COPY --from=pruner /app/out/json/ .
 RUN --mount=type=cache,id=acropora-pnpm-store,target=/root/.local/share/pnpm/store \
     pnpm install --frozen-lockfile
 
-# Bring in the real source and build. `turbo run build` has no explicit
-# --filter here on purpose: the pruned workspace already contains only
-# @acropora/api and the internal packages it depends on (database, types,
-# config), so an unfiltered build compiles exactly that set, in the correct
-# dependency order (turbo.json's "build" task depends on "^build").
+# Bring in the real source and build. The pruned workspace already contains
+# only @acropora/api and the internal packages it depends on (database, types,
+# config, ...), so the Turbo build below compiles exactly that set, in the
+# correct dependency order (turbo.json's "build" task depends on "^build"); the
+# API itself is built in a second, leaner step (see the build step below).
 COPY --from=pruner /app/out/full/ .
 
 # Generate the Prisma Client here, explicitly, OUTSIDE Turbo's task graph —
@@ -162,8 +162,32 @@ WORKDIR /app/packages/database
 RUN node --input-type=module -e "import { PrismaClient } from '@prisma/client'; const client = new PrismaClient(); await client.\$disconnect(); console.log('Prisma Client generated and loadable OK (builder stage, pre-turbo-build)');"
 WORKDIR /app
 
+# The build runs in two steps so the API compile can be lean on memory.
+#
+# 1. The internal packages (database, types, config, ...) go through Turbo as
+#    before; `^...` selects the API's dependencies and leaves the API itself out.
+#    These are small compiles that finish in well under 30 seconds.
+# 2. The API itself is emitted with `build:image` (`tsc -p tsconfig.image.json`):
+#    the same compile as `nest build` (the project has no Nest plugins, asset
+#    copying or path aliases), with `noCheck`, so it skips the full type-check
+#    pass. The API's program is ~3000 files (it type-checks against the
+#    workspace packages' sources and the generated Prisma types), and the
+#    type-check pass pushed `nest build` past a 2 GB heap on the stage builder
+#    (exit 137, six deploys in a row on 2026-11-15). The emitted JavaScript is
+#    identical (compared on a 105-file sample with decorator metadata); only the
+#    property order of some inferred types in the .d.ts files differs, and
+#    nothing consumes them. The type-check is not lost: it still runs in CI
+#    (`pnpm typecheck`, `pnpm build`), which gates every merge to main. The Node
+#    heap ceiling is raised as headroom only: a ceiling costs nothing when the
+#    compile stays below it.
+#
+# Why not `--concurrency`: the API build is the last task in the graph and runs
+# alone (every dependency has finished when it starts), so limiting Turbo's
+# parallelism does not change its peak memory.
 RUN --mount=type=cache,id=acropora-api-turbo-cache,target=/app/.turbo \
-    pnpm turbo run build
+    pnpm turbo run build --filter='@acropora/api^...'
+RUN NODE_OPTIONS=--max-old-space-size=3072 \
+    pnpm --filter @acropora/api run build:image
 
 # -----------------------------------------------------------------------------
 # 3. Deploy: produce a self-contained, portable production directory for
@@ -320,8 +344,12 @@ FROM node:${NODE_VERSION}-alpine AS runner
 #
 # A reszletes indoklas (miert nem verzio-rogzites) az apps/web/Dockerfile-ban
 # all, ugyanennel a lepesnel.
+# busybox, busybox-binsh, ssl_client: AZ ALAPKEP csomagjai. A CI vizsgaloja 2026-12-02-en egy javithato HIGH talalatot jelentett
+# rajuk (CVE-2026-140044, telepitve 1.37.0-r31, javitva 1.37.0-r32), es ettol az api, a web es a partner kepe elbukott, kodvaltozas
+# nelkul. Ugyanaz a celzott frissites, mint a libcrypto3/libssl3-nal (indoklas: apps/web/Dockerfile).
 ARG OS_PATCH_EPOCH=local
 RUN echo "OS patch epoch: ${OS_PATCH_EPOCH}" \
+  && apk add --no-cache --upgrade busybox busybox-binsh ssl_client \
   && apk add --no-cache libc6-compat openssl tini \
   && addgroup -g 1001 -S nodejs \
   && adduser -S -u 1001 -G nodejs nestjs
@@ -369,6 +397,13 @@ RUN if [ -n "$RELEASE_COMMIT_SHA" ]; then \
       (echo "RELEASE_COMMIT_SHA=\"$RELEASE_COMMIT_SHA\" is not a well-formed 40-char lowercase hex git commit SHA" >&2 && exit 1); \
     fi
 ENV RELEASE_IMAGE_COMMIT_SHA=${RELEASE_COMMIT_SHA}
+# The RUNTIME commit too, as a default (task t-20261117-ghcr-kepek). A Coolify build passes no build argument and sets RELEASE_COMMIT_SHA at run
+# time from ${SOURCE_COMMIT}; an image built elsewhere and only pulled (GHCR) has no source commit on the platform, so that variable would resolve to
+# EMPTY and `currentReleaseCommitSha()` would be null. A platform value still wins over this default, and so does an EMPTY one: on an application
+# that pulls a pre-built image the `RELEASE_COMMIT_SHA=${SOURCE_COMMIT}` variable must therefore be REMOVED (docs/GHCR-IMAGES.md). With both set
+# from the same build argument `commitSourceState` reads `match` by construction; the measure of a deploy stays: the runtime commit equals the
+# commit the image was built from.
+ENV RELEASE_COMMIT_SHA=${RELEASE_COMMIT_SHA}
 
 # The deploy output is already @acropora/api's own root (package.json,
 # dist/, node_modules/ at the top level) — no apps/api subdirectory to

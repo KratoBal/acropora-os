@@ -8,7 +8,12 @@ import type {
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { RentalDeskPage } from "./rental-desk-page";
-import { emptyRentalForm, rentalRequest, type RentalForm } from "./rental-form";
+import {
+  emptyRentalForm,
+  rentalMissing,
+  rentalRequest,
+  type RentalForm,
+} from "./rental-form";
 import {
   emptyRentalReturnForm,
   rentalReturnRequest,
@@ -151,6 +156,28 @@ describe("the rental request", () => {
     ).toBe(false);
   });
 
+  // Picasso R11: the form row names the empty required fields, the same ones rentalRequest asks for
+  it("names the empty required fields by their labels; a chosen customer drops the renter's", () => {
+    expect(rentalMissing(emptyRentalForm(NOW), null)).toEqual([
+      "Eszköz",
+      "Név",
+      "Telefon",
+      "E-mail",
+      "Irányítószám",
+      "Város",
+      "Utca, házszám",
+    ]);
+    expect(
+      rentalMissing({ ...typed, startsAt: "", plannedReturnAt: " " }, null),
+    ).toEqual(["Kezdés", "Tervezett visszahozás"]);
+    expect(
+      rentalMissing({ ...emptyRentalForm(NOW), equipmentId: "eq-1" }, {
+        id: "c-1",
+      } as never),
+    ).toEqual([]);
+    expect(rentalMissing(typed, null)).toEqual([]);
+  });
+
   it("sends only the id of a chosen customer, whatever is typed", () => {
     const request = rentalRequest({ ...typed, phone: "" }, known);
     expect(request.ok && request.input.customerId).toBe("c-1");
@@ -242,6 +269,12 @@ describe("RentalDeskPage", () => {
 
   it("offers the device's deposit and the fee, and records with a chosen customer", async () => {
     render(<RentalDeskPage now={() => NOW} />);
+    // Picasso R11: before anything is chosen, the row names what is missing
+    expect(
+      await screen.findByText(
+        "Hiányzik: Eszköz, Név, Telefon, E-mail, Irányítószám, Város, Utca, házszám",
+      ),
+    ).toBeTruthy();
 
     await screen.findByRole("option", { name: /Ozmózis víztisztító/ });
     fireEvent.change(screen.getByLabelText("Eszköz"), {
@@ -258,7 +291,14 @@ describe("RentalDeskPage", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: "Ezt választom" }),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Bérlés rögzítése" }));
+    // Picasso R11: the button at the form's end, the missing fields beside it, gone once everything is there
+    const create = screen.getByRole("button", { name: "Bérlés létrehozása" });
+    expect(
+      screen.getByLabelText("Megjegyzés").compareDocumentPosition(create) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.queryByText(/^Hiányzik:/)).toBeNull();
+    fireEvent.click(create);
 
     await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
     expect(api.create).toHaveBeenCalledWith("token-1", {
@@ -305,6 +345,74 @@ describe("RentalDeskPage", () => {
 
     expect(await screen.findByText(/nem engedte megnyitni/)).toBeTruthy();
     expect(api.contractPdf).toHaveBeenCalledWith("token-1", "r-1");
+  });
+
+  // the dusk `Input` wraps its input in a label of its own: the field's label is the OUTERMOST label above the control
+  const outerLabel = (control: HTMLElement): HTMLElement => {
+    let found: HTMLElement | null = null;
+    for (let node = control.parentElement; node; node = node.parentElement)
+      if (node.tagName === "LABEL") found = node;
+    return found!;
+  };
+
+  /*
+    A KÖTELEZŐ ÉS A NEM KÖTELEZŐ MEZŐ JELÖLÉSE (Picasso 3.14): MI PIROSÍT: ha egy kötelező mező csillag és "kötelező" nélkül marad, vagy egy nem kötelező a
+    "(nem kötelező)" nélkül; ha a jelölés nem azt mondja, amit a `rentalRequest` megkövetel (a két lista egy helyen, a próbában kapcsolva).
+  */
+  it("marks every required field with the star and every optional one with '(nem kötelező)', as the request requires", async () => {
+    render(<RentalDeskPage now={() => NOW} />);
+    await screen.findByRole("option", { name: /Ozmózis víztisztító/ });
+    const REQUIRED: [string, keyof RentalForm | null][] = [
+      ["Eszköz", "equipmentId"],
+      ["Név", "name"],
+      ["Telefon", "phone"],
+      ["E-mail", "email"],
+      ["Irányítószám", "postalCode"],
+      ["Város", "city"],
+      ["Utca, házszám", "line1"],
+      ["Kezdés", "startsAt"],
+      ["Tervezett visszahozás", "plannedReturnAt"],
+    ];
+    for (const [label, key] of REQUIRED) {
+      const control = screen.getByLabelText(label);
+      expect(control.getAttribute("aria-required"), label).toBe("true");
+      const text = outerLabel(control).textContent ?? "";
+      expect(text, label).toContain("*");
+      expect(text, label).toContain("(kötelező)");
+      expect(text, label).not.toContain("(nem kötelező)");
+      // ... and the request really refuses the form without it (the typed form is otherwise complete)
+      expect(rentalRequest({ ...typed, [key!]: "" }, null).ok, label).toBe(
+        false,
+      );
+    }
+    for (const [label, key] of [
+      ["Kaució (Ft)", "depositHuf"],
+      ["Megjegyzés", "note"],
+    ] as const) {
+      const control = screen.getByLabelText(label);
+      expect(control.getAttribute("aria-required"), label).not.toBe("true");
+      const text = outerLabel(control).textContent ?? "";
+      expect(text, label).toContain("(nem kötelező)");
+      expect(text, label).not.toContain("*");
+      expect(rentalRequest({ ...typed, [key]: "" }, null).ok, label).toBe(true);
+    }
+  });
+
+  it("a chosen existing renter takes the renter fields away, so their stars go with them", async () => {
+    render(<RentalDeskPage now={() => NOW} />);
+    await screen.findByRole("option", { name: /Ozmózis víztisztító/ });
+    fireEvent.change(screen.getByLabelText("Telefon"), {
+      target: { value: "+36 30 123 4567" },
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Ezt választom" }),
+    );
+    expect(screen.queryByLabelText("Név")).toBeNull();
+    expect(screen.queryByLabelText("Város")).toBeNull();
+    // the device and the times stay required
+    expect(screen.getByLabelText("Eszköz").getAttribute("aria-required")).toBe(
+      "true",
+    );
   });
 
   it("marks an overdue rental", async () => {

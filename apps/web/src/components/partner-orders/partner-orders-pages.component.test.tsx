@@ -382,61 +382,33 @@ describe("a megrendelések listája", () => {
     );
   });
 
-  it("shows the saved days, saves what is typed (zero too) and reloads the list", async () => {
-    api.saveSettings.mockResolvedValue({ backlogDays: 0 });
+  /*
+    A HÁTRALÉK HATÁRA MÁR NEM A LISTÁN ÁLL (Picasso 3.8, acrobot 62141): a beállítás a Beállítások alatt van (`partner-order-backlog-settings-page`, saját teszt). MI PIROSÍT:
+    ha a lista újra beviteli mezőt és Mentés gombot kap; ha a mondat nem mondja ki a mostani értéket; ha a hivatkozás nem a beállítás-oldalra mutat.
+  */
+  it("says the current backlog limit in a sentence and links to the setting, without a field or a save button", async () => {
     render(<PartnerOrderListPage />);
-    const field = (await screen.findByLabelText(
-      "Hátralék napjai",
-    )) as HTMLInputElement;
-    await waitFor(() => expect(field.value).toBe("14"));
-    const save = screen.getByRole("button", { name: "Mentés" });
-    expect(save).toBeDisabled();
-    fireEvent.change(field, { target: { value: "0" } });
-    expect(save).toBeEnabled();
-    const loads = api.list.mock.calls.length;
-    fireEvent.click(save);
-    await waitFor(() =>
-      expect(api.saveSettings).toHaveBeenCalledWith("token-1", 0),
-    );
-    await waitFor(() =>
-      expect(api.list.mock.calls.length).toBeGreaterThan(loads),
-    );
-    expect(field.value).toBe("0");
-  });
-
-  it("does not let an invalid number be saved, and says why", async () => {
-    render(<PartnerOrderListPage />);
-    const field = (await screen.findByLabelText(
-      "Hátralék napjai",
-    )) as HTMLInputElement;
-    await waitFor(() => expect(field.value).toBe("14"));
-    for (const bad of ["-1", "1.5", "x", "366", "1000"]) {
-      fireEvent.change(field, { target: { value: bad } });
-      expect(
-        screen.getByRole("button", { name: "Mentés" }),
-        bad,
-      ).toBeDisabled();
-      expect(
-        screen.getByText(/0 és 365 közötti egész szám kell/),
-      ).toBeInTheDocument();
-    }
-    fireEvent.change(field, { target: { value: "365" } });
-    expect(screen.getByRole("button", { name: "Mentés" })).toBeEnabled();
-  });
-
-  it("a failed save says so and keeps the typed value", async () => {
-    api.saveSettings.mockRejectedValue(new Error("A beállítás nem menthető."));
-    render(<PartnerOrderListPage />);
-    const field = (await screen.findByLabelText(
-      "Hátralék napjai",
-    )) as HTMLInputElement;
-    await waitFor(() => expect(field.value).toBe("14"));
-    fireEvent.change(field, { target: { value: "7" } });
-    fireEvent.click(screen.getByRole("button", { name: "Mentés" }));
+    await screen.findByText("MR-2026-0042");
     expect(
-      await screen.findByText("A beállítás nem menthető."),
+      await screen.findByText(/amelyen 14 napja nincs mozgás/),
     ).toBeInTheDocument();
-    expect(field.value).toBe("7");
+    expect(
+      screen.getByRole("link", { name: "A határ beállítása" }),
+    ).toHaveAttribute("href", "/beallitasok/megrendeles-hatralek");
+    expect(screen.queryByLabelText("Hátralék napjai")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Mentés" })).toBeNull();
+  });
+
+  it("the sentence still reads when the setting could not be read: no number, no claim", async () => {
+    api.settings.mockRejectedValue(new Error("boom"));
+    render(<PartnerOrderListPage />);
+    await screen.findByText("MR-2026-0042");
+    expect(
+      screen.getByText(
+        /Hátralékos: nyitott megrendelés, teljesítetlen tétellel/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/napja nincs mozgás/)).toBeNull();
   });
 
   it("opens the order on a click", async () => {
@@ -668,6 +640,33 @@ describe("egy megrendelés", () => {
     expect(screen.getByText("Szűrő csere")).toBeInTheDocument();
   });
 
+  // Picasso 3.29: three ways back (a blue link, a breadcrumb-like eyebrow, the menu), blue links in a green system, seven equal Csatolás buttons
+  it("has one way back (the shared arrow link), no breadcrumb-like eyebrow, and green links", async () => {
+    render(<PartnerOrderDetailPage orderId="o1" />);
+    const back = await screen.findByRole("link", { name: "Megrendelések" });
+    expect(back.getAttribute("href")).toBe("/megrendelesek");
+    expect(screen.queryByText("Értékesítés / Megrendelések")).toBeNull();
+    const quoteLink = screen.getByRole("link", { name: /^AJ-/ });
+    expect(quoteLink.className).toContain("text-pilot-aqua-700");
+    expect(quoteLink.className).not.toContain("blue");
+  });
+
+  it("the Csatolás buttons are quiet and each names its step", async () => {
+    render(<PartnerOrderDetailPage orderId="o1" />);
+    await screen.findByText("Szűrő csere");
+    const buttons = screen.getAllByRole("button", { name: /^Csatolás: / });
+    expect(buttons.length).toBeGreaterThanOrEqual(6);
+    for (const button of buttons) {
+      expect(button.className).toContain("bg-transparent");
+      expect(button.className).not.toContain("ring-1");
+    }
+    expect(
+      screen.getByRole("button", {
+        name: "Csatolás: Aláírt teljesítésigazolás",
+      }),
+    ).toBeInTheDocument();
+  });
+
   it("attaches a file to the chosen step", async () => {
     api.uploadDocument.mockResolvedValue({});
     render(<PartnerOrderDetailPage orderId="o1" />);
@@ -721,5 +720,88 @@ describe("egy megrendelés", () => {
     await waitFor(() =>
       expect(api.deleteDocument).toHaveBeenCalledWith("token-1", "o1", "d1"),
     );
+  });
+});
+
+/*
+  A LISTA RENDEZÉSE AZ OSZLOPFEJEN (Balázs kérése, kártya 2f6369a4). MI PIROSÍT: ha a megrendelés vagy a partner fejléce nem a saját
+  szerver-mezőjét írja a címbe; ha a ciklus (növekvő, csökkenő, alap) elakad; ha a rendezés nem nullázza a lapot, vagy elveszíti a
+  szűrőket; ha a cím rendezése nem jut a kérésbe, vagy egy ismeretlen mező igen; ha a nettó összeg, az állapot, a "Hol tart" vagy a
+  hátralék oszlop rendezhetőnek látszik.
+*/
+describe("a megrendelések listájának rendezése", () => {
+  const lastAddress = () =>
+    new URL(String(navigation.replace.mock.calls.at(-1)![0]), "http://x")
+      .searchParams;
+
+  it("a fejléc a saját mezőjét írja a címbe, növekvőben kezd, az első oldalra lapoz és megtartja a szűrőt", async () => {
+    navigation.search = new URLSearchParams("page=3&stage=AWAITING_INVOICE");
+    render(<PartnerOrderListPage />);
+    const table = await screen.findByRole("table");
+    for (const [name, field] of [
+      ["Megrendelés", "orderNumber"],
+      ["Partner", "customerName"],
+    ] as const) {
+      navigation.replace.mockClear();
+      fireEvent.click(within(table).getByRole("button", { name }));
+      const url = lastAddress();
+      expect(url.get("sort"), name).toBe(field);
+      expect(url.get("direction"), name).toBe("asc");
+      expect(url.has("page"), name).toBe(false);
+      expect(url.get("stage"), name).toBe("AWAITING_INVOICE");
+    }
+  });
+
+  it("a második kattintás csökkenő, a harmadik törli a rendezést", async () => {
+    navigation.search = new URLSearchParams("sort=orderNumber&direction=asc");
+    const first = render(<PartnerOrderListPage />);
+    const table = await screen.findByRole("table");
+    fireEvent.click(within(table).getByRole("button", { name: "Megrendelés" }));
+    expect(lastAddress().get("direction")).toBe("desc");
+    first.unmount();
+
+    navigation.search = new URLSearchParams("sort=orderNumber&direction=desc");
+    navigation.replace.mockClear();
+    render(<PartnerOrderListPage />);
+    const again = await screen.findByRole("table");
+    fireEvent.click(within(again).getByRole("button", { name: "Megrendelés" }));
+    expect(lastAddress().has("sort")).toBe(false);
+    expect(lastAddress().has("direction")).toBe(false);
+  });
+
+  it("a cím rendezése átmegy a szerverhez", async () => {
+    navigation.search = new URLSearchParams("sort=customerName&direction=desc");
+    render(<PartnerOrderListPage />);
+    await screen.findByText("MR-2026-0042");
+    const query = api.list.mock.calls.at(-1)![1] as URLSearchParams;
+    expect(query.get("sort")).toBe("customerName");
+    expect(query.get("direction")).toBe("desc");
+  });
+
+  it.each([
+    "sort=netTotal&direction=asc",
+    "sort=orderNumber",
+    "sort=orderNumber&direction=up",
+    "direction=asc",
+  ])(
+    "az érvénytelen rendezés (%s) nem megy el a szerverhez",
+    async (search) => {
+      navigation.search = new URLSearchParams(search);
+      render(<PartnerOrderListPage />);
+      await screen.findByText("MR-2026-0042");
+      const query = api.list.mock.calls.at(-1)![1] as URLSearchParams;
+      expect(query.has("sort")).toBe(false);
+      expect(query.has("direction")).toBe(false);
+    },
+  );
+
+  it("csak a megrendelés és a partner oszlopnak van rendezés-gombja", async () => {
+    render(<PartnerOrderListPage />);
+    const table = await screen.findByRole("table");
+    const sortable = within(table)
+      .getAllByRole("columnheader")
+      .filter((header) => within(header).queryByRole("button"))
+      .map((header) => header.textContent?.replace(/[⇅↑↓]/g, ""));
+    expect(sortable).toEqual(["Megrendelés", "Partner"]);
   });
 });

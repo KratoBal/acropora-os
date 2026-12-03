@@ -6,6 +6,10 @@ import { PERMISSIONS } from "@acropora/types";
 
 import { REQUIRED_PERMISSIONS_KEY } from "../auth/decorators/require-permissions.decorator.js";
 import { PosController } from "./pos.controller.js";
+import type { PosInternalUseService } from "./pos-internal-use.service.js";
+import type { PosLoyaltyReversalService } from "./pos-loyalty-reversal.service.js";
+import type { PosLoyaltyUnasService } from "./pos-loyalty-unas.service.js";
+import type { PosLoyaltyService } from "./pos-loyalty.service.js";
 import type { PosProductSearchService } from "./pos-product-search.service.js";
 import type { PosSaleService } from "./pos-sale.service.js";
 
@@ -31,6 +35,70 @@ describe("PosController permissions", () => {
       PERMISSIONS.ORDERS_MANAGE,
     ]);
   });
+
+  it("the internal use (card ec51e614): the same rights as a sale, view to read, manage to record", () => {
+    assert.deepEqual(
+      [
+        permissionsFor(PosController.prototype.listInternalUses),
+        permissionsFor(PosController.prototype.getInternalUse),
+        permissionsFor(PosController.prototype.createInternalUse),
+      ],
+      [
+        [PERMISSIONS.ORDERS_VIEW],
+        [PERMISSIONS.ORDERS_VIEW],
+        [PERMISSIONS.ORDERS_MANAGE],
+      ],
+    );
+  });
+
+  // card ada14a7c: the monthly view reads with the right to read; it is declared before `:id`, or "summary" would match as an id
+  it("the internal-use summary needs orders.view and comes before the :id route", () => {
+    assert.deepEqual(
+      permissionsFor(PosController.prototype.internalUseSummary),
+      [PERMISSIONS.ORDERS_VIEW],
+    );
+    const order = Object.getOwnPropertyNames(PosController.prototype);
+    assert.ok(
+      order.indexOf("internalUseSummary") < order.indexOf("getInternalUse"),
+      order.join(", "),
+    );
+  });
+});
+
+describe("PosController customer lookup (e295215d, 3rd slice)", () => {
+  it("is read with orders.view, like the product search", () => {
+    assert.deepEqual(permissionsFor(PosController.prototype.lookupCustomer), [
+      PERMISSIONS.ORDERS_VIEW,
+    ]);
+  });
+
+  const controllerWith = (found: unknown) =>
+    new PosController(
+      {} as PosProductSearchService,
+      {} as PosSaleService,
+      {} as PosInternalUseService,
+      { lookup: async () => found } as unknown as PosLoyaltyService,
+      {} as unknown as PosLoyaltyUnasService,
+      {} as unknown as PosLoyaltyReversalService,
+    );
+
+  it("answers the customer the number names, and 404 for an unknown number", async () => {
+    const customer = {
+      id: "c1",
+      customerNumber: "VEVO-1",
+      name: "Teszt Vevő",
+      email: "teszt@example.com",
+      loyaltyBalance: 120,
+    };
+    assert.deepEqual(
+      await controllerWith(customer).lookupCustomer({ number: "vevo-1" }),
+      customer,
+    );
+    await assert.rejects(
+      () => controllerWith(null).lookupCustomer({ number: "nincs" }),
+      /Nincs ilyen vevőszám/,
+    );
+  });
 });
 
 describe("PosController delegation", () => {
@@ -49,6 +117,10 @@ describe("PosController delegation", () => {
           };
         },
       } as unknown as PosSaleService,
+      {} as PosInternalUseService,
+      {} as PosLoyaltyService,
+      {} as unknown as PosLoyaltyUnasService,
+      {} as unknown as PosLoyaltyReversalService,
     );
 
     await controller.createSale({ paymentMethod: "CASH", lines: [] }, {
@@ -68,10 +140,116 @@ describe("PosController delegation", () => {
         },
       } as unknown as PosProductSearchService,
       {} as PosSaleService,
+      {} as PosInternalUseService,
+      {} as PosLoyaltyService,
+      {} as unknown as PosLoyaltyUnasService,
+      {} as unknown as PosLoyaltyReversalService,
     );
 
     await controller.searchProducts({ q: "reef" });
 
     assert.equal(capturedQuery, "reef");
+  });
+
+  it("passes the current user's id when recording an internal use (card ec51e614)", async () => {
+    let captured: unknown[] = [];
+    const controller = new PosController(
+      {} as PosProductSearchService,
+      {} as PosSaleService,
+      {
+        create: async (input: unknown, userId: string) => {
+          captured = [input, userId];
+          return { detail: {}, stockWarnings: [] };
+        },
+      } as unknown as PosInternalUseService,
+      {} as PosLoyaltyService,
+      {} as unknown as PosLoyaltyUnasService,
+      {} as unknown as PosLoyaltyReversalService,
+    );
+    const input = { note: "x", lines: [{ variantId: "v", quantity: 1 }] };
+    await controller.createInternalUse(input, { id: "user-7" } as never);
+    assert.deepEqual(captured, [input, "user-7"]);
+  });
+});
+
+describe("PosController: the UNAS points issues (c6607f50)", () => {
+  it("hands the service's list on, behind orders.manage", async () => {
+    const issues = [{ salesOrderId: "s1", state: "DIVERGED" }];
+    const controller = new PosController(
+      {} as PosProductSearchService,
+      {} as PosSaleService,
+      {} as PosInternalUseService,
+      {} as PosLoyaltyService,
+      { issues: async () => issues } as unknown as PosLoyaltyUnasService,
+      {} as unknown as PosLoyaltyReversalService,
+    );
+    assert.equal(await controller.loyaltyUnasIssues(), issues);
+  });
+});
+
+describe("PosController: the point reversal (d21d0594)", () => {
+  it("reads with orders.view, reverses and lists the issues with orders.manage", () => {
+    assert.deepEqual(
+      [
+        permissionsFor(PosController.prototype.saleLoyaltyReversals),
+        permissionsFor(PosController.prototype.reverseSaleLoyalty),
+        permissionsFor(PosController.prototype.loyaltyReversalIssues),
+      ],
+      [
+        [PERMISSIONS.ORDERS_VIEW],
+        [PERMISSIONS.ORDERS_MANAGE],
+        [PERMISSIONS.ORDERS_MANAGE],
+      ],
+    );
+  });
+
+  it("passes the sale, the request and the current user's id on", async () => {
+    let captured: unknown[] = [];
+    const controller = new PosController(
+      {} as PosProductSearchService,
+      {} as PosSaleService,
+      {} as PosInternalUseService,
+      {} as PosLoyaltyService,
+      {} as unknown as PosLoyaltyUnasService,
+      {
+        request: async (...args: unknown[]) => {
+          captured = args;
+          return { id: "r1" };
+        },
+      } as unknown as PosLoyaltyReversalService,
+    );
+    const input = {
+      key: "pos-12345678",
+      lines: [{ lineId: "l1", quantity: 1 }],
+    };
+    await controller.reverseSaleLoyalty("sale-1", input, {
+      id: "user-9",
+    } as never);
+    assert.deepEqual(captured, ["sale-1", input, "user-9"]);
+  });
+});
+
+describe("PosController: the UNAS dry run by customer (c6607f50)", () => {
+  it("is behind orders.manage, and passes the customer id and the gross on", async () => {
+    assert.deepEqual(
+      permissionsFor(PosController.prototype.loyaltyUnasDryRun),
+      [PERMISSIONS.ORDERS_MANAGE],
+    );
+    let captured: unknown;
+    const controller = new PosController(
+      {} as PosProductSearchService,
+      {} as PosSaleService,
+      {} as PosInternalUseService,
+      {} as PosLoyaltyService,
+      {
+        dryRunForCustomer: async (input: unknown) => {
+          captured = input;
+          return { points: 300 };
+        },
+      } as unknown as PosLoyaltyUnasService,
+      {} as unknown as PosLoyaltyReversalService,
+    );
+    await controller.loyaltyUnasDryRun({ customerId: "c1", gross: 10000 });
+    assert.deepEqual(captured, { customerId: "c1", basisGross: 10000 });
   });
 });

@@ -1,5 +1,9 @@
 "use client";
 import {
+  PilotBackLink,
+  backLinkLabel,
+} from "@/components/pilot/pilot-back-link";
+import {
   Alert,
   Badge,
   Button,
@@ -15,11 +19,11 @@ import {
   huTaxNumberProblem,
   normalizeEuTaxNumber,
   PERMISSIONS,
+  servedNavigationFeatures,
   type CustomerAddress,
   type CustomerDetail,
   type UpdateCustomerAddressInput,
 } from "@acropora/types";
-import Link from "next/link";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
@@ -34,6 +38,9 @@ import {
   emptyAddress,
   parsePaymentDueDays,
 } from "./customer-form-parts";
+import { CustomerOrdersPanel } from "./customer-orders-panel";
+import { CustomerPointsPanel } from "./customer-points-panel";
+import { LoyaltyCardPanel } from "./loyalty-card-panel";
 
 const ADDRESS_TITLE: Record<CustomerAddress["type"], string> = {
   BILLING: "Számlázási cím",
@@ -91,6 +98,14 @@ export function CustomerDetailPage({ customerId }: { customerId: string }) {
   );
   const canManage = Boolean(
     session && hasPermission(session.user, PERMISSIONS.CUSTOMERS_MANAGE),
+  );
+  // the customer's orders (card 5cb844bf): the list needs orders.view too, as the server does
+  const canViewOrders = Boolean(
+    session && hasPermission(session.user, PERMISSIONS.ORDERS_VIEW),
+  );
+  // the loyalty card's panel only where the card is on (the server's `LOYALTY_CARD`; off live until the release, acrobot 65143)
+  const loyaltyCard = servedNavigationFeatures(session?.navigation).has(
+    "loyalty-card",
   );
 
   const [customer, setCustomer] = useState<CustomerDetail | null>(null);
@@ -315,19 +330,17 @@ export function CustomerDetailPage({ customerId }: { customerId: string }) {
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title={customer.companyName || customer.displayName}
-        description={`${customer.customerNumber} · ${
-          customer.type === "COMPANY" ? "Cég" : "Magánszemély"
-        }`}
-        actions={
-          <Link href={backToList.href}>
-            <Button variant="secondary">
-              {backToList.fromWithinApp ? "Vissza" : "Vissza a listához"}
-            </Button>
-          </Link>
-        }
-      />
+      <div>
+        <PilotBackLink href={backToList.href}>
+          {backLinkLabel(backToList, "Vevők")}
+        </PilotBackLink>
+        <PageHeader
+          title={customer.companyName || customer.displayName}
+          description={`${customer.customerNumber} · ${
+            customer.type === "COMPANY" ? "Cég" : "Magánszemély"
+          }`}
+        />
+      </div>
       {/* the badge row: the place of the roles later (customer, supplier, service partner) */}
       <div className="flex flex-wrap gap-2" data-testid="customer-badges">
         <Badge variant={fromUnas ? "info" : "neutral"}>
@@ -437,7 +450,7 @@ export function CustomerDetailPage({ customerId }: { customerId: string }) {
                 {/* the same-named partner's tax number (#2161): a hint where to copy it from, never copied by itself */}
                 {!readOnly && !taxNumber.trim() && customer.partnerTaxHint ? (
                   <p
-                    className="mt-1 text-xs text-dusk-600"
+                    className="mt-1 text-xs text-dusk-700"
                     data-testid="partner-tax-hint"
                   >
                     A Partnerek között {customer.partnerTaxHint.partnerName}{" "}
@@ -583,6 +596,28 @@ export function CustomerDetailPage({ customerId }: { customerId: string }) {
           </div>
         )}
       </form>
+
+      {/* the UNAS points balance and the orders (card 5cb844bf): the saved mirror, a refresh for one customer */}
+      {!mirror ? (
+        <CustomerPointsPanel
+          key={customer.id}
+          token={token}
+          customerId={customer.id}
+          initial={customer.unasPoints}
+          canRefresh={canManage}
+        />
+      ) : null}
+      {canViewOrders ? (
+        <CustomerOrdersPanel token={token} customerId={customer.id} />
+      ) : null}
+
+      {canManage && !mirror && loyaltyCard ? (
+        <LoyaltyCardPanel
+          token={token}
+          customerId={customer.id}
+          savedEmail={customer.email}
+        />
+      ) : null}
     </div>
   );
 }

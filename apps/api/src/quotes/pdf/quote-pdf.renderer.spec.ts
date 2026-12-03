@@ -13,7 +13,13 @@ import {
   type QuotePdfInput,
   type QuotePdfItem,
 } from "./quote-pdf-layout.js";
-import { coverLayout, renderQuotePdf } from "./quote-pdf.renderer.js";
+import {
+  coverLayout,
+  LABELS,
+  optionalTagLine,
+  renderQuotePdf,
+  replacedNameForTag,
+} from "./quote-pdf.renderer.js";
 
 const d = (v: string) => new Prisma.Decimal(v);
 const doc = (...texts: string[]): QuoteRichText => ({
@@ -95,6 +101,177 @@ describe("quote PDF content", () => {
     assert.equal(t.net.toString(), "200000");
     assert.equal(t.gross.toString(), "254000");
     assert.equal(t.optionalNet.toString(), "10");
+  });
+
+  /*
+    KIVÁLTOTT TÉTEL (card 2540d9d4): az "együtt" összeg a kiváltott sort kihagyja. A Régi szűrő (50 000 nettó) helyére az Új szűrő (30 000) lép.
+    MI PIROSÍT: ha az "együtt" összeg a kiváltott sort is hozzáadja (régi hiba: 228 600 helyett a helyes 165 100); ha az alapösszeg elmozdul; ha egy
+    kiváltás nélküli opció összegét módosítja a kiváltás kezelése.
+  */
+  it("totals: a replaced line drops out of the with-options total, the offered total stays", () => {
+    const blocks = [
+      block("SECTION", {
+        items: [
+          item("Akvárium", { ref: "a", unitNetPrice: d("100000") }),
+          item("Régi szűrő", { ref: "b", unitNetPrice: d("50000") }),
+          item("Új szűrő", {
+            isOptional: true,
+            unitNetPrice: d("30000"),
+            replacesRef: "b",
+            replacesName: "Régi szűrő",
+          }),
+          item("Kiegészítés", {
+            isOptional: true,
+            unitNetPrice: d("10000"),
+          }),
+        ],
+      }),
+    ];
+    const totals = quoteTotals(blocks);
+    assert.equal(totals.gross.toString(), "190500"); // 150 000 net x 1.27
+    assert.equal(totals.replacedGross.toString(), "63500");
+    assert.equal(totals.replacedNet.toString(), "50000");
+    assert.equal(totals.optionalGross.toString(), "50800");
+    // 190 500 - 63 500 + 50 800 = 177 800 (not 190 500 + 50 800 = 241 300)
+    assert.equal(
+      totals.gross
+        .minus(totals.replacedGross)
+        .plus(totals.optionalGross)
+        .toString(),
+      "177800",
+    );
+    // without any replacement nothing is replaced
+    const plain = quoteTotals([
+      block("SECTION", { items: [item("A", { ref: "a" })] }),
+    ]);
+    assert.equal(plain.replacedGross.toString(), "0");
+  });
+
+  /*
+    ALTERNATÍVÁK (Luca 2026-11-27, card 2540d9d4): egy tételt több opció is kiválthat, és kizárják egymást: az "együtt" összeg csoportonként a LEGDRÁGÁBBAT
+    számolja, egyszer. MI PIROSÍT: ha az "együtt" összeg mindkét alternatívát hozzáadja; ha a legolcsóbbat számolja; ha a kiváltott sor kimarad a kivonásból;
+    ha az alternatívás ajánlat felirata nem mondja ki a legdrágább alternatívát; ha kiváltás nélküli ajánlatnál a felirat megváltozik.
+  */
+  it("totals: with several alternatives the with-options total counts the dearest one once", () => {
+    const blocks = [
+      block("SECTION", {
+        items: [
+          item("Akvárium", { ref: "a", unitNetPrice: d("100000") }),
+          item("Régi szűrő", { ref: "b", unitNetPrice: d("50000") }),
+          item("Szűrő A", {
+            ref: "x1",
+            isOptional: true,
+            unitNetPrice: d("30000"),
+            replacesRef: "b",
+          }),
+          item("Szűrő B", {
+            ref: "x2",
+            isOptional: true,
+            unitNetPrice: d("40000"),
+            replacesRef: "b",
+          }),
+          item("Kiegészítés", {
+            ref: "x3",
+            isOptional: true,
+            unitNetPrice: d("10000"),
+          }),
+        ],
+      }),
+    ];
+    const t = quoteTotals(blocks);
+    assert.equal(t.hasAlternatives, true);
+    // 40 000 + 10 000 net x 1.27, not 80 000 (both alternatives)
+    assert.equal(t.optionalNet.toString(), "50000");
+    assert.equal(t.optionalGross.toString(), "63500");
+    assert.equal(t.replacedNet.toString(), "50000");
+    // 190 500 - 63 500 + 63 500 = 190 500
+    assert.equal(
+      t.gross.minus(t.replacedGross).plus(t.optionalGross).toString(),
+      "190500",
+    );
+    // a single replacer is not an alternative
+    const single = quoteTotals([
+      block("SECTION", {
+        items: [
+          item("Régi", { ref: "b", unitNetPrice: d("50000") }),
+          item("Új", {
+            ref: "x1",
+            isOptional: true,
+            unitNetPrice: d("30000"),
+            replacesRef: "b",
+          }),
+        ],
+      }),
+    ]);
+    assert.equal(single.hasAlternatives, false);
+    assert.equal(single.optionalNet.toString(), "30000");
+  });
+
+  it("the summary says the with-options total counts the dearest alternative, only when there is one", async () => {
+    const withAlternatives = [
+      block("SECTION", {
+        items: [
+          item("Régi szűrő", { ref: "b" }),
+          item("Szűrő A", {
+            ref: "x1",
+            isOptional: true,
+            replacesRef: "b",
+            replacesName: "Régi szűrő",
+          }),
+          item("Szűrő B", {
+            ref: "x2",
+            isOptional: true,
+            replacesRef: "b",
+            replacesName: "Régi szűrő",
+          }),
+        ],
+      }),
+    ];
+    const pdf = await renderQuotePdf(input(withAlternatives));
+    assert.ok(
+      (await readPdfTextLines(pdf.bytes)).some((l) =>
+        l.text.includes("legdrágább alternatívával"),
+      ),
+    );
+    const plain = await renderQuotePdf(
+      input([
+        block("SECTION", {
+          items: [
+            item("Régi", { ref: "b" }),
+            item("Opció", { isOptional: true }),
+          ],
+        }),
+      ]),
+    );
+    const lines = await readPdfTextLines(plain.bytes);
+    assert.ok(
+      lines.some((l) => l.text.includes("Az opcionális tételekkel együtt")),
+    );
+    assert.ok(!lines.some((l) => l.text.includes("legdrágább")));
+  });
+
+  it("the optional tag names what the item replaces, in both languages, and cuts a long name to one line", () => {
+    const opt = item("Új szűrő", {
+      isOptional: true,
+      replacesRef: "b",
+      replacesName: "Régi szűrő",
+    });
+    assert.equal(
+      optionalTagLine(LABELS.hu, opt),
+      "Opcionális · „Régi szűrő” helyett",
+    );
+    assert.equal(
+      optionalTagLine(LABELS.en, opt),
+      "Optional · instead of “Régi szűrő”",
+    );
+    assert.equal(
+      optionalTagLine(LABELS.hu, item("Más", { isOptional: true })),
+      "Opcionális · kiegészítés",
+    );
+    const long = "Nagyon hosszú megnevezés ".repeat(8);
+    const cut = replacedNameForTag(long, 30);
+    assert.ok(cut.length <= 30 && cut.endsWith("…"), cut);
+    assert.equal(replacedNameForTag("Rövid név"), "Rövid név");
   });
 
   it("money: forint whole and grouped from four digits, other currencies to two places", () => {
@@ -595,6 +772,99 @@ describe("quote PDF rendering (Figma 579:2898 rules)", () => {
   });
 
   /**
+   * THE OPTIONAL ITEMS OF A SECTION (card 2540d9d4, Luca 2026-11-26). What must fail: an optional item among the offered rows (the
+   * old layout, a "+" before its price); an optional item without its tag; the group without the band saying it is not part of the
+   * total; the summary without the total with the options, or with that row on a quote that has none.
+   */
+  it("a section's optional items stand apart at its bottom, each tagged, and the summary adds the total with them", async () => {
+    const linesOf = async (items: QuotePdfItem[]) =>
+      (
+        await readPdfTextLines(
+          (
+            await renderQuotePdf(
+              input([block("SECTION", { title: "Akvárium", items })]),
+            )
+          ).bytes,
+        )
+      ).map((l) => l.text);
+    // the option is FIRST in the block: the group must still come after the offered rows
+    const lines = await linesOf([
+      item("Opció elöl", { isOptional: true, unitNetPrice: d("10000") }),
+      item("Medence"),
+      item("Világítás", { unitNetPrice: d("50000") }),
+    ]);
+    const all = lines.join(" | ");
+    const at = (needle: string) => lines.findIndex((t) => t.includes(needle));
+    const band = "Opcionális tételek · Nem részei a végösszegnek.";
+    assert.ok(at("Medence") >= 0 && at("Medence") < at("Világítás"), all);
+    assert.ok(at("Világítás") < at(band), all);
+    assert.ok(at(band) < at("Opció elöl"), all);
+    assert.equal(lines[at("Opció elöl") + 1], "Opcionális · kiegészítés", all);
+    assert.equal(
+      lines.filter((t) => t === "Opcionális · kiegészítés").length,
+      1,
+      all,
+    );
+    // no "+" before an amount (the footer's phone number has one, without Ft)
+    assert.doesNotMatch(all, /\+\s?\d[\d\s\u00a0]* Ft/);
+    // offered: 150 000 net, 190 500 gross; with the option: 160 000 net, 203 200 gross
+    assert.match(all, /BRUTTÓ VÉGÖSSZEG · OPCIÓK NÉLKÜL 190 500 Ft/);
+    assert.match(all, /Az opcionális tételekkel együtt 203 200 Ft/);
+
+    const plain = (await linesOf([item("Medence")])).join(" | ");
+    assert.doesNotMatch(plain, /opcionális|Opcionális/);
+  });
+
+  /*
+    KIVÁLTOTT TÉTEL a PDF-en (card 2540d9d4): az opcionális tétel címkéje a kiváltott tétel nevét írja, az "együtt" összeg a kiváltott sort kihagyja.
+    MI PIROSÍT: ha a címke "kiegészítés" marad kiváltó tételnél; ha a kiváltott név nem a címkén áll; ha az "együtt" összeg a kiváltott sort is
+    hozzáadja; ha a hosszú név a címkét több sorba töri.
+  */
+  it("a replacing option says what it replaces, and the with-options total leaves the replaced line out", async () => {
+    const longName = "Nagyon hosszú megnevezésű régi szűrőegység "
+      .repeat(4)
+      .trim();
+    const lines = (
+      await readPdfTextLines(
+        (
+          await renderQuotePdf(
+            input([
+              block("SECTION", {
+                title: "Szűrés",
+                items: [
+                  item("Akvárium", { ref: "a", unitNetPrice: d("100000") }),
+                  item(longName, { ref: "b", unitNetPrice: d("50000") }),
+                  item("Új szűrő", {
+                    isOptional: true,
+                    unitNetPrice: d("30000"),
+                    replacesRef: "b",
+                    replacesName: longName,
+                  }),
+                ],
+              }),
+            ]),
+          )
+        ).bytes,
+      )
+    ).map((l) => l.text);
+    const all = lines.join(" | ");
+    const at = lines.findIndex((t) => t.includes("Új szűrő"));
+    assert.ok(at >= 0, all);
+    // the tag is ONE line under the name, with the cut replaced name
+    assert.match(
+      lines[at + 1]!,
+      /^Opcionális · „Nagyon hosszú .*…” helyett$/,
+      all,
+    );
+    // ONE line: the next text line is not a continuation of the tag
+    assert.doesNotMatch(lines[at + 2] ?? "", /helyett|régi|szűrő/, all);
+    // offered 150 000 net = 190 500 gross; with the option and without the replaced line: 100 000 + 30 000 = 130 000 net = 165 100 gross
+    assert.match(all, /BRUTTÓ VÉGÖSSZEG · OPCIÓK NÉLKÜL 190 500 Ft/);
+    assert.match(all, /Az opcionális tételekkel együtt 165 100 Ft/);
+    assert.doesNotMatch(all, /228 600 Ft/);
+  });
+
+  /**
    * LUCA'S SAMPLE (AJ-2026-0005 v1, the zoo's four items): it printed on two
    * pages, with the summary alone on the second. What must fail: a quote of
    * four to six items that does not fit one page; a total that is not the sum
@@ -753,10 +1023,15 @@ describe("quote PDF rendering (Figma 579:2898 rules)", () => {
       "OPTIONAL ITEMS",
       "Not included in the total.",
       "Item Quantity Gross unit price Gross total",
+      "Optional · addition",
+      "Including the optional items",
       "Acropora Kft. · MARINE AQUARIUMS · DESIGN · INSTALLATION",
     ])
       assert.ok(text.includes(needle), `${needle}: ${text}`);
-    assert.doesNotMatch(text, /ÁRAJÁNLAT|Érvényes|Nem részei|Tétel neve/);
+    assert.doesNotMatch(
+      text,
+      /ÁRAJÁNLAT|Érvényes|Nem részei|Tétel neve|Opcionális|kiegészítés/,
+    );
   });
 
   it("the money is in Ft, and the design's Noto Sans pair is embedded", async () => {

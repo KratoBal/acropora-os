@@ -91,6 +91,8 @@ import {
   worksheetAssetsChanged,
 } from "@/lib/worksheets/worksheet-assets";
 import { WorksheetAssetPicker } from "@/components/worksheets/WorksheetAssetPicker";
+import { MaintenanceSteps } from "@/components/worksheets/MaintenanceSteps";
+import { showsMaintenanceSteps } from "@/lib/worksheets/maintenance-steps";
 import {
   buildWorksheetLinePayload,
   describeQueuedWorksheetLines,
@@ -127,10 +129,12 @@ import {
   worksheetDetailRows,
   worksheetLabelOrDraft,
   worksheetLineSummary,
-  worksheetDisplayLabel,
-  worksheetStatusLabel,
-  worksheetStatusTone,
+  worksheetVersionLabel,
 } from "@/lib/worksheets/worksheet-presentation";
+import {
+  worksheetStateText,
+  worksheetStateTone,
+} from "@/lib/worksheets/worksheet-state";
 
 /**
  * MUNKALAP A HELYSZÍNEN.
@@ -937,9 +941,15 @@ export default function WorksheetDetailScreen() {
           </Text>
           {current
             ? (() => {
+                const state = {
+                  status: current.status,
+                  lineCount: current.lines.length,
+                  commonStatus: data?.commonStatus,
+                  commonReason: data?.commonReason,
+                };
                 const tone = statusToneColors(
                   tokens,
-                  worksheetStatusTone(current.status),
+                  worksheetStateTone(state),
                 );
                 return (
                   <View
@@ -949,10 +959,7 @@ export default function WorksheetDetailScreen() {
                     ]}
                   >
                     <Text style={[styles.statusText, { color: tone.text }]}>
-                      {worksheetDisplayLabel(
-                        current.status,
-                        current.lines.length,
-                      )}
+                      {worksheetStateText(state)}
                     </Text>
                   </View>
                 );
@@ -1902,6 +1909,18 @@ export default function WorksheetDetailScreen() {
               ))}
             </View>
 
+            {/*
+              A KARBANTARTÁS LÉPÉSEI (593d8014): karbantartási lap alatti munkalapon, vagy ahol már elkezdődött. A mentett (térerő nélküli)
+              másolaton is: a gépteremben épp ott kell.
+            */}
+            {capabilities.worksheetsManage && showsMaintenanceSteps(data) ? (
+              <MaintenanceSteps
+                worksheet={data}
+                documents={csatolmanyok}
+                closed={current.status !== "DRAFT"}
+              />
+            ) : null}
+
             {capabilities.worksheetsManage ? (
               <>
                 <SectionTitle style={{ marginTop: 6 }}>Fénykép</SectionTitle>
@@ -2447,7 +2466,7 @@ export default function WorksheetDetailScreen() {
                         {worksheetLabelOrDraft(version.label)}
                       </Text>
                       <Text style={styles.value}>
-                        {worksheetStatusLabel[version.status]}
+                        {worksheetVersionLabel[version.status]}
                       </Text>
                     </View>
                     {version.changeReason ? (

@@ -61,6 +61,12 @@ export interface BillingDocumentForIssue {
   reference: string | null;
   /** A díjbekérő Számlázz.hu-s száma, ha ebből készül. */
   proformaNumber: string | null;
+  /**
+   * A díjbekérő, amelyből ez készül, KI VAN FIZETVE (előlegszámlán a Számlázz.hu feedje, webshop-számlán az OS-ben rögzített
+   * beérkezés szerint: `proformaPaidOf`). Az előlegszámlán és a számlán számít (`settlesPaidProforma`): ott a kérésbe
+   * `fizetve=true` kerül és a fizetési határidő a kiállítás napja. Hiányzó vagy hamis: semmi nem változik.
+   */
+  proformaPaid?: boolean;
   /** Végszámlán a levont előlegszámla Számlázz.hu-s száma (kötelező). */
   advanceNumber: string | null;
   buyer: {
@@ -79,6 +85,23 @@ export interface BillingDocumentForIssue {
     taxSubject: { type: string | null; partnerMirror: boolean };
   };
   lines: readonly BillingDocumentLineForIssue[];
+}
+
+/**
+ * A KIÁLLÍTÁSI HIBA MONDATA A KEZELŐNEK. A kód zárójelben marad (keresni arra lehet), de a fizetési feltétel hiányánál megmondjuk,
+ * mit kell tenni: ez az a hiba, amit egy ajánlatból készült díjbekérő (üres fizetési móddal indul) a kezelő felé hozott.
+ */
+export function adapterErrorSentence(
+  error: BillingDocumentAdapterError,
+  action: "issue" | "preview",
+): string {
+  const head =
+    action === "issue"
+      ? "A bizonylat nem küldhető a Számlázz.hu-ra"
+      : "Az előnézet nem kérhető a Számlázz.hu-tól";
+  if (error.code === "BILLING_PAYMENT_TERMS_REQUIRED")
+    return `${head}: a fizetési határidő vagy a fizetési mód hiányzik a mentett vázlatból. Add meg mindkettőt, mentsd a vázlatot, és próbáld újra (${error.code}).`;
+  return `${head} (${error.code}).`;
 }
 
 export class BillingDocumentAdapterError extends Error {
@@ -139,9 +162,36 @@ function orderedLines(
   ]);
 }
 
+/**
+ * THE DOCUMENT SETTLES A PAID PROFORMA, so it goes out with `fizetve=true` and is due on its issue day: an advance invoice whose
+ * proforma the feed shows paid (card 00926d89), a webshop invoice whose proforma the recorded transfer paid (card d31a66a3,
+ * S1), or a webshop final invoice whose balance came in (S4). Who decides "paid" is `proformaPaidOf`; this only says which
+ * document types may carry it.
+ */
+export function settlesPaidProforma(
+  document: Pick<
+    BillingDocumentForIssue,
+    "documentType" | "proformaNumber" | "proformaPaid"
+  >,
+): boolean {
+  if (document.proformaPaid !== true) return false;
+  // a webshop final invoice is paid by the recorded balance (card d31a66a3, S4): it settles no proforma of its own
+  if (document.documentType === "FINAL_INVOICE") return true;
+  return (
+    (document.documentType === "ADVANCE_INVOICE" ||
+      document.documentType === "INVOICE") &&
+    document.proformaNumber !== null
+  );
+}
+
 export function toSzamlazzAgentInput(
   document: BillingDocumentForIssue,
-  options: { agentKey: string; previewOnly: boolean },
+  options: {
+    agentKey: string;
+    previewOnly: boolean;
+    /** yyyy-MM-dd, ma Budapesten: a kifizetett díjbekérőből készülő előleg határideje, ha a bizonylatnak még nincs kelte (előnézet). */
+    today?: string;
+  },
 ): SzamlazzAgentInvoiceInput {
   const format = resolveInvoiceFormat(
     document.documentType,
@@ -160,9 +210,15 @@ export function toSzamlazzAgentInput(
     throw new BillingDocumentAdapterError("BILLING_LANGUAGE_NOT_SUPPORTED");
 
   const { showsPaymentFields } = getDocumentCapabilities(document.documentType);
-  const dueDate = showsPaymentFields
+  // KIFIZETETT DÍJBEKÉRŐBŐL KÉSZÜLŐ ELŐLEGSZÁMLA (kártya 00926d89) ÉS A BEÉRKEZETT ELŐRE UTALÁS SZÁMLÁJA (d31a66a3, S1): fizetve=true,
+  // és a határidő a kiállítás napja (a megerősített kelte, előnézetben a mai nap). Más bizonylaton és fizetetlen díjbekérőn ez az ág nem fut.
+  const advancePaid = settlesPaidProforma(document);
+  const baseDueDate = showsPaymentFields
     ? document.dueDate
     : (document.dueDate ?? document.fulfillmentDate);
+  const dueDate = advancePaid
+    ? (document.issueDate ?? options.today ?? baseDueDate)
+    : baseDueDate;
   const paymentMethod = showsPaymentFields
     ? document.paymentMethod
     : (document.paymentMethod ?? DELIVERY_NOTE_PAYMENT_METHOD);
@@ -178,6 +234,7 @@ export function toSzamlazzAgentInput(
     externalId: document.id,
     language,
     ...(document.issueDate ? { issueDate: document.issueDate } : {}),
+    ...(advancePaid ? { paid: true } : {}),
     fulfillmentDate: document.fulfillmentDate,
     paymentDueDate: dueDate,
     paymentMethod: paymentMethod.trim(),

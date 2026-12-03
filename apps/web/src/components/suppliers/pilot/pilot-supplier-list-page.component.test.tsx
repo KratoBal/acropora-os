@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -13,6 +14,9 @@ import {
   PilotSupplierListPage,
   SUPPLIER_COLUMNS,
   SUPPLIER_TABLE_MIN_WIDTH,
+  SUPPLIER_TABLE_MIN_WIDTH_WITHOUT_CONTACT,
+  supplierColumnsFor,
+  supplierListQuery,
 } from "./pilot-supplier-list-page";
 
 /**
@@ -79,6 +83,9 @@ function response(page: number): SupplierListResponse {
         isService: false,
         country: "HU",
         isActive: true,
+        contactPersonName: "Kovács Anna",
+        email: "anna@aqua.example",
+        phone: "+36 30 000 0000",
         createdAt: "2026-08-19T10:00:00.000Z",
         updatedAt: "2026-08-19T10:00:00.000Z",
       },
@@ -129,7 +136,7 @@ describe("PilotSupplierListPage paging", () => {
       [...row.querySelectorAll("td")].map((td) =>
         td.getAttribute("data-label"),
       ),
-    ).toEqual(["Kód", "Név", "Ország", "Ügyintéző", "Elérhetőség", "Státusz"]);
+    ).toEqual(["Kód", "Név", "Ország", "Kapcsolattartó", "Státusz"]);
     expect(row.getAttribute("aria-label")).toContain("megnyitása");
   });
 
@@ -244,5 +251,238 @@ describe("PilotSupplierListPage paging", () => {
     await waitFor(() => expect(navigation.replace).toHaveBeenCalled());
     const target = String(navigation.replace.mock.calls.at(-1)?.[0]);
     expect(new URLSearchParams(target.split("?")[1]).get("page")).toBe("3");
+  });
+});
+
+/*
+  A LISTA RENDEZÉSE AZ OSZLOPFEJEN (Balázs kérése, kártya 2f6369a4). MI PIROSÍT: ha egy fejléc nem a saját szerver-mezőjét írja az URL-be
+  (a kód, a név, az ország, az ügyintéző); ha a ciklus (növekvő, csökkenő, alap) elakad; ha a rendezés nem nullázza a lapot, vagy
+  elveszíti a szűrőt; ha az URL rendezése nem jut a kérésbe, vagy egy ismeretlen mező (régi vagy kézzel írt link) igen (az API 400-at
+  adna, és az egész lista eltörne); ha az elérhetőség vagy a státusz oszlop rendezhetőnek látszik.
+*/
+describe("PilotSupplierListPage sorting", () => {
+  beforeEach(() => {
+    auth.session = session;
+    navigation.params = new URLSearchParams("page=3&kind=SERVICE");
+    navigation.replace.mockReset();
+    api.list.mockReset().mockResolvedValue(response(3));
+  });
+
+  const lastReplace = () =>
+    new URLSearchParams(
+      String(navigation.replace.mock.calls.at(-1)?.[0]).split("?")[1],
+    );
+
+  it("a header writes its own server field, ascending first, drops the page and keeps the filter", async () => {
+    render(<PilotSupplierListPage />);
+    await screen.findAllByTestId("supplier-row");
+    fireEvent.click(screen.getByRole("button", { name: /Kapcsolattartó/ }));
+    const url = lastReplace();
+    expect(url.get("sort")).toBe("contactPersonName");
+    expect(url.get("direction")).toBe("asc");
+    expect(url.has("page")).toBe(false);
+    expect(url.get("kind")).toBe("SERVICE");
+  });
+
+  it("each sortable header sends its own field", async () => {
+    render(<PilotSupplierListPage />);
+    await screen.findAllByTestId("supplier-row");
+    for (const [name, field] of [
+      ["Kód", "code"],
+      ["Név", "name"],
+      ["Ország", "country"],
+    ] as const) {
+      navigation.replace.mockReset();
+      fireEvent.click(screen.getByRole("button", { name }));
+      expect(lastReplace().get("sort"), name).toBe(field);
+    }
+  });
+
+  it("the second click is descending, the third clears the sort", async () => {
+    navigation.params = new URLSearchParams("sort=name&direction=asc");
+    render(<PilotSupplierListPage />);
+    await screen.findAllByTestId("supplier-row");
+    fireEvent.click(screen.getByRole("button", { name: /Név/ }));
+    expect(lastReplace().get("direction")).toBe("desc");
+
+    // a mock a címet csak értesítésre olvassa újra: az URL "megváltozott"
+    navigation.params = new URLSearchParams("sort=name&direction=desc");
+    act(() => {
+      for (const listener of navigation.listeners) listener();
+    });
+    navigation.replace.mockReset();
+    fireEvent.click(screen.getByRole("button", { name: /Név/ }));
+    expect(lastReplace().has("sort")).toBe(false);
+    expect(lastReplace().has("direction")).toBe(false);
+  });
+
+  it("the URL's sort reaches the request, and an unknown or incomplete one does not", async () => {
+    navigation.params = new URLSearchParams("sort=country&direction=desc");
+    render(<PilotSupplierListPage />);
+    await screen.findAllByTestId("supplier-row");
+    const sent = api.list.mock.calls.at(-1)?.[1] as URLSearchParams;
+    expect(sent.get("sort")).toBe("country");
+    expect(sent.get("direction")).toBe("desc");
+
+    for (const bad of [
+      "sort=email&direction=asc",
+      "sort=country",
+      "sort=country&direction=up",
+      "direction=asc",
+    ]) {
+      const query = supplierListQuery(new URLSearchParams(bad));
+      expect(query.has("sort"), bad).toBe(false);
+      expect(query.has("direction"), bad).toBe(false);
+    }
+    expect(
+      Object.fromEntries(
+        supplierListQuery(new URLSearchParams("kind=SERVICE")),
+      ),
+    ).toEqual({ kind: "SERVICE", page: "1", pageSize: "25" });
+  });
+
+  it("only the state has no sort button (the contact column sorts by the contact person)", async () => {
+    render(<PilotSupplierListPage />);
+    const table = await screen.findByRole("table");
+    const sortable = within(table)
+      .getAllByRole("columnheader")
+      .filter((header) => within(header).queryByRole("button"))
+      .map((header) => header.textContent?.replace(/[⇅↑↓]/g, ""));
+    expect(sortable).toEqual(["Kód", "Név", "Ország", "Kapcsolattartó"]);
+  });
+});
+
+/*
+  A PARTNERLISTA (Picasso 3.6, acrobot 61991): az Ügyintéző és az Elérhetőség tíz sorból kilencben üres volt, ezért egy "Kapcsolattartó" oszlop lett belőlük
+  (a név, alatta az e-mail és a telefon), ami el is tűnik, ha az oldal egyetlen sorában sincs semmi; a szűrők egy sorban állnak; a leírás a tartalomról szól.
+  MI PIROSÍT: ha az üres oszlop újra áll; ha egy kapcsolati adat nélküli sor miatt eltűnik egy másiké; ha a leírás újra csak beszállítóról szól;
+  ha a szűrők újra nyúlnak vagy külön sorba törnek.
+*/
+describe("PilotSupplierListPage: kapcsolattartó, szűrősor, leírás", () => {
+  const row = (over: Record<string, unknown> = {}) =>
+    ({
+      ...response(1).items[0]!,
+      ...over,
+    }) as SupplierListResponse["items"][number];
+
+  beforeEach(() => {
+    auth.session = session;
+    navigation.params = new URLSearchParams("");
+    navigation.replace.mockReset();
+    api.list.mockReset().mockResolvedValue(response(1));
+  });
+
+  it("the contact column is one cell: the person, the e-mail and the phone", async () => {
+    render(<PilotSupplierListPage />);
+    const cell = (await screen.findByText("Kovács Anna")).closest("td")!;
+    expect(cell.textContent).toContain("anna@aqua.example");
+    expect(cell.textContent).toContain("+36 30 000 0000");
+    expect(
+      screen.queryByRole("columnheader", { name: /Elérhetőség/ }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("columnheader", { name: /Ügyintéző/ }),
+    ).toBeNull();
+  });
+
+  it("the column is hidden when no partner on the page has any contact data, and the table minimum shrinks with it", async () => {
+    const bare = row({ contactPersonName: null, email: null, phone: null });
+    expect(supplierColumnsFor([bare, bare]).map((c) => c.id)).not.toContain(
+      "contact",
+    );
+    expect(supplierColumnsFor([bare, bare])).toHaveLength(
+      SUPPLIER_COLUMNS.length - 1,
+    );
+    expect(SUPPLIER_TABLE_MIN_WIDTH_WITHOUT_CONTACT).toBeLessThan(
+      SUPPLIER_TABLE_MIN_WIDTH,
+    );
+
+    api.list.mockResolvedValue({ ...response(1), items: [bare] });
+    render(<PilotSupplierListPage />);
+    await screen.findByText("Aqua Kereskedés Kft.");
+    expect(
+      screen.queryByRole("columnheader", { name: /Kapcsolattartó/ }),
+    ).toBeNull();
+  });
+
+  it("one partner with a phone alone keeps the column for the whole page, and an empty page keeps all columns", () => {
+    const bare = row({ contactPersonName: null, email: null, phone: null });
+    const phoneOnly = row({
+      id: "s2",
+      contactPersonName: null,
+      email: null,
+      phone: "+36 1 000 0000",
+    });
+    expect(supplierColumnsFor([bare, phoneOnly]).map((c) => c.id)).toContain(
+      "contact",
+    );
+    expect(supplierColumnsFor([])).toBe(SUPPLIER_COLUMNS);
+  });
+
+  it("the contact column stays while the list is sorted by it, even when nobody on the page has contact data (barracuda, #2913)", async () => {
+    const bare = row({ contactPersonName: null, email: null, phone: null });
+    expect(
+      supplierColumnsFor([bare, bare], "contact").map((c) => c.id),
+    ).toContain("contact");
+    expect(
+      supplierColumnsFor([bare, bare], "name").map((c) => c.id),
+    ).not.toContain("contact");
+
+    navigation.params = new URLSearchParams(
+      "sort=contactPersonName&direction=asc",
+    );
+    api.list.mockResolvedValue({ ...response(1), items: [bare] });
+    render(<PilotSupplierListPage />);
+    await screen.findByText("Aqua Kereskedés Kft.");
+    expect(
+      screen.getByRole("columnheader", { name: /Kapcsolattartó/ }),
+    ).toHaveAttribute("aria-sort", "ascending");
+  });
+
+  it("a partner without contact data shows a pale dash in the column the others fill", async () => {
+    api.list.mockResolvedValue({
+      ...response(1),
+      items: [
+        row(),
+        row({
+          id: "s2",
+          name: "Üres Kft.",
+          contactPersonName: null,
+          email: null,
+          phone: null,
+        }),
+      ],
+    });
+    render(<PilotSupplierListPage />);
+    const cell = (await screen.findByText("Üres Kft."))
+      .closest("tr")!
+      .querySelectorAll("td")[3]!;
+    expect(cell.textContent).toBe("—");
+  });
+
+  it("the description speaks about suppliers AND service partners, not only suppliers", async () => {
+    render(<PilotSupplierListPage />);
+    await screen.findByText("Aqua Kereskedés Kft.");
+    expect(
+      screen.getByText(/Beszállítók és szerviz partnerek/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Beszállítói törzsadatok/)).toBeNull();
+    expect(screen.getByLabelText("Partner keresése")).toBeInTheDocument();
+  });
+
+  it("the filter bar: the search is capped, the two selects have a fixed width that does not shrink, and the type filter says what it filters", async () => {
+    render(<PilotSupplierListPage />);
+    await screen.findByText("Aqua Kereskedés Kft.");
+    const search = screen
+      .getByLabelText("Partner keresése")
+      .closest("div[class*='sm:max-w']");
+    expect(search).not.toBeNull();
+    for (const label of ["Státusz", "Partner típusa"]) {
+      const wrapper = screen.getByLabelText(label).parentElement!;
+      expect(wrapper.className).toContain("shrink-0");
+      expect(wrapper.className).toMatch(/sm:w-\[\d+px\]/);
+    }
+    const kind = screen.getByLabelText("Partner típusa") as HTMLSelectElement;
+    expect(kind.options[0]!.textContent).toBe("Minden típus");
   });
 });

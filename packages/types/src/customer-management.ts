@@ -53,6 +53,33 @@ export interface CustomerSummary {
    * Csak a partner-sornál van; a vevőnél hiányzik.
    */
   partnerRoles?: CustomerPartnerRole[];
+  /**
+   * A UNAS-beli pontegyenleg, ahogy legutóbb olvastuk (kártya 5cb844bf): a vevő-szinkron vagy az adatlap Frissítés gombja. A lista
+   * NEM kérdezi a UNAS-t; `null`, ha még nem olvastuk.
+   */
+  /** The saved UNAS balance: exact, up to 2 decimals (the UNAS keeps fractional points, acrobot 65561); show it rounded down. */
+  unasPoints?: { balance: number; readAt: string } | null;
+}
+
+/** A vevő egy rendelése az adatlapon (kártya 5cb844bf): a legújabb elöl, a csatorna saját adatlapjára mutat. */
+export interface CustomerOrderListItem {
+  id: string;
+  orderNumber: string;
+  channel: string;
+  status: string;
+  businessStatus: string | null;
+  totalGross: string;
+  currency: string;
+  /** A rendelés ideje (a UNAS rendelés kelte, különben a rögzítésé). */
+  orderedAt: string;
+  /** Az OS-beli adatlap útja (`/webshop/<id>`, `/pos/<id>`), vagy `null`, ha a csatornának nincs adatlapja. */
+  href: string | null;
+}
+
+export interface CustomerOrderListResponse {
+  items: CustomerOrderListItem[];
+  /** Az összes rendelése; ha több, mint a lista, a lista a legújabbakat mutatja. */
+  total: number;
 }
 
 /** A partner szerepei a vevő-soron. */
@@ -111,6 +138,14 @@ export interface CustomerDetail extends CustomerSummary {
  * stage, and the picker showed "Nincs találat." (2026-09-30).
  */
 export const CUSTOMER_LIST_PAGE_SIZE = { min: 10, max: 100 } as const;
+
+/**
+ * A VEVŐK LISTÁJÁNAK RENDEZHETŐ OSZLOPAI (Balázs kérése, kártya 2f6369a4). A lista lapozott, ezért a rendezés a szerveren történik.
+ * CSAK A NÉV rendezhető: a "Partnerkód" a webshop azonosítója, ennek hiányában a vevőszám (két forrásból számolt érték), a "Cím" több
+ * mezőből összerakott szöveg, a "Forrás" pedig ebből a külső azonosítóból következik. Egyik sem egy tárolt mező. Az alap sorrend a név.
+ */
+export const CUSTOMER_LIST_SORT_FIELDS = ["displayName"] as const;
+export type CustomerListSortField = (typeof CUSTOMER_LIST_SORT_FIELDS)[number];
 
 export interface CustomerListResponse {
   items: CustomerSummary[];

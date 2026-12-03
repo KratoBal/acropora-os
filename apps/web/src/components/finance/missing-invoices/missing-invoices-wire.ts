@@ -61,6 +61,10 @@ export function toChargeRow(item: MissingInvoiceItem): ChargeRow {
     matchedBy: item.matchedBy,
     comment: item.comment,
     documentNumbers: item.documentNumbers,
+    // egy a mezőt még nem küldő API (a web előbb települ): nincs jelzés
+    ...(item.pendingSuggestionCount
+      ? { pendingSuggestionCount: item.pendingSuggestionCount }
+      : {}),
     missingNumbers: item.missingNumbers,
     amountDifference: item.amountDifference,
     // egy a mezőt még nem ismerő API (a web előbb települ) ne döntse el a sort
@@ -73,8 +77,16 @@ export function toChargeRow(item: MissingInvoiceItem): ChargeRow {
 
 export function toSummary(
   tiles: MissingInvoiceMonthDetail["tiles"],
+  awaitingCollector?: MissingInvoiceMonthDetail["awaitingCollector"],
 ): MonthSummary {
-  return { ...tiles };
+  return {
+    ...tiles,
+    // egy a mezőt még nem küldő API (a web előbb települ): nincs várakozó
+    awaitingCollector: tiles.awaitingCollector ?? 0,
+    // egy a mezőt még nem küldő API (a web előbb települ): nincs PDF nélküli
+    pdfMissing: tiles.pdfMissing ?? 0,
+    awaitingPartners: awaitingCollector ?? [],
+  };
 }
 
 /** A drawer második kérésből jövő része (`GET /missing-invoices/items/:id`). */
@@ -89,5 +101,7 @@ export function toExtras(detail: MissingInvoiceItemDetail): ChargeDetailExtras {
     doublePaidWith: detail.doublePaidWith ?? [],
     // egy a mezőt még nem küldő API (a web előbb települ) ne döntse el a drawert
     manualDocuments: detail.manualDocuments ?? [],
+    // egy a mezőt még nem küldő API (a web előbb települ): nincs jelzés
+    pendingSuggestions: detail.pendingSuggestions ?? [],
   };
 }

@@ -16,6 +16,7 @@ import { isPrismaUniqueConstraintViolation } from "../common/prisma-error.util.j
 const ENTRY_SELECT = {
   id: true,
   clientOperationId: true,
+  groupId: true,
   templateId: true,
   templateName: true,
   frequency: true,
@@ -81,6 +82,8 @@ export interface OperationsLogEntryValueWrite {
 
 export interface OperationsLogEntryWrite {
   clientOperationId: string;
+  /** A csoportos rögzítés azonosítója; `null`: önálló bejegyzés. */
+  groupId: string | null;
   templateId: string;
   templateName: string;
   frequency: OperationsTaskFrequency;
@@ -138,6 +141,7 @@ function toDto(row: EntryRow): OperationsLogEntryDto {
   return {
     id: row.id,
     clientOperationId: row.clientOperationId,
+    groupId: row.groupId,
     templateId: row.templateId,
     templateName: row.templateName,
     frequency: row.frequency,
@@ -176,7 +180,7 @@ export class OperationsLogEntriesRepository {
 
   async assignableColleagues(): Promise<{ id: string; name: string }[]> {
     const rows = await prisma.user.findMany({
-      where: assignableUserWhere(),
+      where: { ...assignableUserWhere(), isServiceAccount: false },
       select: { id: true, displayName: true, nickname: true },
     });
     return rows
@@ -184,14 +188,36 @@ export class OperationsLogEntriesRepository {
       .sort((a, b) => a.name.localeCompare(b.name, "hu"));
   }
 
-  /** A megadottak közül azok, akik választhatók (aktív belső kolléga). */
+  /**
+   * A megadottak közül azok, akik választhatók (aktív belső KOLLÉGA, nem gépi fiók): a lista és az ellenőrzés ugyanazt a szabályt
+   * követi, különben egy kézzel küldött azonosítóval a gépi fiók mégis résztvevő lehetne.
+   */
   async assignableIds(ids: readonly string[]): Promise<Set<string>> {
     if (ids.length === 0) return new Set();
     const rows = await prisma.user.findMany({
-      where: { id: { in: [...ids] }, ...assignableUserWhere() },
+      where: {
+        id: { in: [...ids] },
+        ...assignableUserWhere(),
+        isServiceAccount: false,
+      },
       select: { id: true },
     });
     return new Set(rows.map((row) => row.id));
+  }
+
+  /**
+   * VAN-E MÁS RÖGZÍTŐTŐL BEJEGYZÉS EZZEL A CSOPORT-AZONOSÍTÓVAL (kártya 1a35e8f3). A csoport-azonosítót a telefon adja, ezért egy másik
+   * felhasználó ugyanazt az azonosítót használva egy idegen csoport kimutatás-számításába kerülhetne: ezt a szolgáltatás elutasítja.
+   */
+  async groupRecordedByOther(
+    groupId: string,
+    actorId: string,
+  ): Promise<boolean> {
+    const other = await prisma.operationsLogEntry.findFirst({
+      where: { groupId, recordedById: { not: actorId } },
+      select: { id: true },
+    });
+    return other !== null;
   }
 
   async byClientOperationId(
@@ -256,6 +282,7 @@ export class OperationsLogEntriesRepository {
       const row = await prisma.operationsLogEntry.create({
         data: {
           clientOperationId: input.clientOperationId,
+          groupId: input.groupId,
           templateId: input.templateId,
           assetId: input.assetId,
           departmentId: input.departmentId,

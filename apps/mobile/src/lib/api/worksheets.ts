@@ -2,6 +2,7 @@ import { apiRequest } from "./client";
 import type { ServiceDocumentSummary } from "@/lib/documents/document-view";
 import { buildDocumentUpload, type PickedFile } from "./document-upload";
 import type { WorksheetLineKind } from "../worksheets/worksheet-line-kind";
+import type { WorksheetPhotoPhase } from "../worksheets/maintenance-steps";
 
 /*
   A FAJTA TIPUSA FUGGOSEG NELKULI MODULBOL JON, es ez a fajl csak
@@ -77,6 +78,13 @@ export interface WorksheetListItem {
    * kuldi, es akkor az osszevont nev latszik (`worksheetDisplayLabel`).
    */
   lineCount?: number;
+  /**
+   * A KÖZÖS ÁLLAPOT ÉS AZ OKA (kártya 7f23785c, acrobot 62402; API #2983): szöveg és elhagyható, mint a hibajegyé (`commonStatus` a
+   * `service-jobs/types.ts`-ben): a régi szerver nem küldi, egy újabb ismeretlen értéket küldhet; mindkettőnél a megjelenített állapot áll
+   * (`worksheetStateText`).
+   */
+  commonStatus?: string | null;
+  commonReason?: string | null;
   version: number;
   versionCount: number;
   grossAmount: string;
@@ -89,7 +97,12 @@ export interface WorksheetListItem {
    * rather than "0 óra" or "no job".
    */
   laborHours?: string;
-  serviceJob?: { id: string; jobNumber: string } | null;
+  serviceJob?: {
+    id: string;
+    jobNumber: string;
+    /** A lap fajtája: a karbantartási lap nem hibajegy, a mondatok ennek megfelelően szólnak (Balázs, 2026-11-18). Hiányzik a régi válaszból. */
+    kind?: "REPAIR" | "MAINTENANCE";
+  } | null;
   updatedAt: string;
 }
 
@@ -234,6 +247,9 @@ export interface WorksheetAssetLink {
 
 export interface WorksheetDetail {
   id: string;
+  /** A KÖZÖS ÁLLAPOT ÉS AZ OKA, mint a lista-soron (kártya 7f23785c); elhagyható. */
+  commonStatus?: string | null;
+  commonReason?: string | null;
   number: string | null;
   customer: {
     id: string;
@@ -258,7 +274,12 @@ export interface WorksheetDetail {
    * tipusabol hianyzott, tehat a mezo megerkezett es eldobodott -- nem hianyzo
    * kepesseg volt, hanem be nem kotott.
    */
-  serviceJob: { id: string; jobNumber: string } | null;
+  serviceJob: {
+    id: string;
+    jobNumber: string;
+    /** A lap fajtája: a karbantartási lap nem hibajegy, a mondatok ennek megfelelően szólnak (Balázs, 2026-11-18). Hiányzik a régi válaszból. */
+    kind?: "REPAIR" | "MAINTENANCE";
+  } | null;
   /**
    * AZ ATADAS: VISSZAKERULT-E AZ UGYFEL ESZKOZE, ES KITOL.
    *
@@ -272,6 +293,11 @@ export interface WorksheetDetail {
    */
   handedOverAt: string | null;
   handedOverByName: string | null;
+  /** A KARBANTARTÁS KEZDETE ÉS BEFEJEZÉSE A HELYSZÍNEN, és ki rögzítette (kártya 593d8014). Hiányzik a régebbi szerver válaszából. */
+  workStartedAt?: string | null;
+  workStartedByName?: string | null;
+  workFinishedAt?: string | null;
+  workFinishedByName?: string | null;
   assignees: WorksheetAssignee[];
   /**
    * AZ ESZKOZOK, AMIKROL A LAP SZOL.
@@ -575,10 +601,23 @@ export function listWorksheetDocuments(id: string) {
 
 export async function uploadWorksheetDocuments(
   id: string,
-  input: { files: readonly PickedFile[] },
+  input: {
+    files: readonly PickedFile[];
+    /**
+     * A KARBANTARTÁSI FÁZIS, AZ ESZKÖZ ÉS A KÉP KULCSA (kártya 593d8014). Kulccsal a szerver egy fájlt fogad, és az újraküldött kép a
+     * korábbi sort kapja vissza; ezért a karbantartási kép egyesével megy. A régi hívók egyiket sem adják.
+     */
+    phase?: WorksheetPhotoPhase;
+    assetId?: string;
+    clientOperationId?: string;
+  },
 ): Promise<{ id: string; fileName: string }[]> {
   const built = buildDocumentUpload({ type: "PHOTO", files: input.files });
   if (!built.ok) throw new Error(built.reason);
+  if (input.phase) built.body.append("phase", input.phase);
+  if (input.assetId) built.body.append("assetId", input.assetId);
+  if (input.clientOperationId)
+    built.body.append("clientOperationId", input.clientOperationId);
 
   return apiRequest<{ id: string; fileName: string }[]>(
     `${BASE}/${encodeURIComponent(id)}/documents`,
@@ -717,6 +756,37 @@ export function sendWorksheetForSignature(id: string, signerUserId: string) {
   return apiRequest<WorksheetDetail>(
     `${BASE}/${encodeURIComponent(id)}/send-for-signature`,
     { method: "POST", body: JSON.stringify({ signerUserId }) },
+  );
+}
+
+/**
+ * A KARBANTARTÁS KEZDÉSE ÉS BEFEJEZÉSE (kártya 593d8014). Az időpont a TELEFONÉ: térerő nélkül a lépés a sorba kerül, és a szerver a valódi
+ * időt kapja, nem a beérkezését. A befejezés a kezdés idejét is viszi: ha a kezdés a sorban még nem ért be, a szerver ebből pótolja.
+ */
+export interface StartWorksheetWorkInput {
+  at: string;
+}
+
+export interface FinishWorksheetWorkInput {
+  at: string;
+  startedAt?: string;
+  description: string;
+}
+
+export function startWorksheetWork(id: string, input: StartWorksheetWorkInput) {
+  return apiRequest<WorksheetDetail>(
+    `${BASE}/${encodeURIComponent(id)}/start`,
+    { method: "POST", body: JSON.stringify(input) },
+  );
+}
+
+export function finishWorksheetWork(
+  id: string,
+  input: FinishWorksheetWorkInput,
+) {
+  return apiRequest<WorksheetDetail>(
+    `${BASE}/${encodeURIComponent(id)}/finish`,
+    { method: "POST", body: JSON.stringify(input) },
   );
 }
 

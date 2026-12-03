@@ -142,6 +142,13 @@ const UNTOUCHED = {
 };
 
 describe("HomepageContentEditorPage", () => {
+  // Picasso 3.18 (acrobot 62633): the line above the title is the menu entry, Webshop / Kezdőlap, not "Beállítások"
+  it("HP-ED-EYEBROW: the line above the title is its menu entry", async () => {
+    render(<HomepageContentEditorPage />);
+    expect(await screen.findByText("Webshop / Kezdőlap")).toBeTruthy();
+    expect(screen.queryByText("Beállítások")).toBeNull();
+  });
+
   it("HP-ED-DEFAULT: shows the starting value and the sample tag, nothing edited", async () => {
     render(<HomepageContentEditorPage />);
     expect(
@@ -393,6 +400,42 @@ describe("HomepageContentEditorPage", () => {
     expect(sent()).toEqual(UNTOUCHED);
   });
 
+  // Picasso 3.18 (acrobot 62278): the send-to-the-shop switch was the same small green switch as a block's visibility: two actions of different weight, one sign
+  it("HP-ED-SWITCH-LOOK: the send switch has its own look and state word, the visibility switch stays the small green one", async () => {
+    api.get.mockResolvedValue(stored({ projectionEnabled: true }));
+    render(<HomepageContentEditorPage />);
+    const send = await screen.findByLabelText(/menjen a webshopba/);
+    expect(send.className).toContain("h-7");
+    expect(send.className).toContain("bg-pilot-accent-warm");
+    expect(send.className).not.toContain("bg-pilot-aqua-600");
+    expect(screen.getByText("BE")).toBeTruthy();
+    const visibility = await screen.findByRole("switch", {
+      name: "Márkák: látszik",
+    });
+    expect(visibility.className).toContain("h-5");
+    expect(visibility.className).not.toContain("bg-pilot-accent-warm");
+  });
+
+  it("HP-ED-SWITCH-WORD: the state word says KI while the send switch is off", async () => {
+    render(<HomepageContentEditorPage />);
+    await screen.findByLabelText(/menjen a webshopba/);
+    expect(screen.getByText("KI")).toBeTruthy();
+    expect(screen.queryByText("BE")).toBeNull();
+  });
+
+  // Picasso 3.18: the fields cut their text; the full value is the tooltip
+  it("HP-ED-TOOLTIP: a single-line field carries its full value as the tooltip", async () => {
+    render(<HomepageContentEditorPage />);
+    const inputs = await screen.findAllByRole("textbox");
+    const withTitle = inputs.filter(
+      (input) =>
+        input instanceof HTMLInputElement &&
+        input.value.length > 0 &&
+        input.getAttribute("title") === input.value,
+    );
+    expect(withTitle.length).toBeGreaterThan(0);
+  });
+
   it("HP-ED-SWITCH-RIGHTS: an editor without settings.manage sees the switch but cannot use it", async () => {
     auth.role = "MANAGER";
     render(<HomepageContentEditorPage />);
@@ -612,6 +655,58 @@ describe("HomepageContentEditorPage", () => {
       text: "Iratkozz fel a hírlevelünkre és értesülj elsőként az újdonságokról, akciókról, ajánlatokról!",
       consentText: "Hozzájárulok a hírlevélhez.",
       button: "Feliratkozás",
+    });
+  });
+
+  /*
+    THE HEADER INFO BAR (card 409ba396). What turns it red: the bar missing from the editor, or shown as a block with a
+    switch and a place in the order; the opening hours or the phone editable here (their one source is the shop's company
+    record, like the footer's); a starting value tagged as a sample; an untouched save claiming a starting value; an edit,
+    or an EMPTY text, not saved as the editor's own value (an empty one hides its line on the shop).
+  */
+  it("HP-ED-HEADER: the info bar has its own panel with the two marketing lines, no block switch, no hours or phone; its texts are saved, an empty one too", async () => {
+    render(<HomepageContentEditorPage />);
+    await open("Fejléc info-sáv");
+    expect(
+      ((await field("Fejléc: info-sáv: Bal oldal, első")) as HTMLInputElement)
+        .value,
+    ).toBe("Élőállat kizárólag személyes átvétellel, a budapesti boltban");
+    expect(
+      (
+        (await field(
+          "Fejléc: info-sáv: Bal oldal, második",
+        )) as HTMLInputElement
+      ).value,
+    ).toBe("Technika és vegyszer: Foxpost csomagpont és GLS házhozszállítás");
+    // the opening hours and the phone come from the company record: no field for them
+    expect(
+      screen.queryByLabelText("Fejléc: info-sáv: Jobb oldal, első"),
+    ).toBeNull();
+    expect(
+      screen.queryByLabelText("Fejléc: info-sáv: Jobb oldal, második"),
+    ).toBeNull();
+    expect(
+      screen.getByText(/nyitvatartás és a telefonszám a bolt céges adatából/i),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("switch", { name: /Fejléc info-sáv: látszik/ }),
+    ).toBeNull();
+    save();
+    await waitFor(() => expect(api.save).toHaveBeenCalledTimes(1));
+    expect(sent()).toEqual(UNTOUCHED);
+
+    api.save.mockClear();
+    fireEvent.change(await field("Fejléc: info-sáv: Bal oldal, első"), {
+      target: { value: "Ma zárva" },
+    });
+    fireEvent.change(await field("Fejléc: info-sáv: Bal oldal, második"), {
+      target: { value: "" },
+    });
+    save();
+    await waitFor(() => expect(api.save).toHaveBeenCalledTimes(1));
+    expect(sent().texts).toEqual({
+      "fejlec.sav.1": "Ma zárva",
+      "fejlec.sav.2": "",
     });
   });
 

@@ -13,11 +13,13 @@ import {
   type PilotTableColumn,
 } from "@acropora/ui";
 import {
+  budapestDayKey,
   hasPermission,
   PERMISSIONS,
   type QuoteDetailDto,
   type QuoteInternalVersion,
 } from "@acropora/types";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
@@ -29,6 +31,7 @@ import {
   errorText,
   formatQuoteDay,
   formatQuoteMoney,
+  signedQuoteMoney,
   isAbort,
   QUOTE_STATUS,
   QUOTE_VERSION_STATUS,
@@ -39,10 +42,21 @@ import {
   QuoteOutcomeDrawer,
   type QuoteOutcomeAction,
 } from "./quote-outcome";
+import { quoteDeleteVerdict } from "./quote-delete-rule";
 import { QuoteHandoffCard, QuoteHandoffDrawer } from "./quote-handoff";
+import { QuoteEventsCard } from "./quote-events";
 import { QuoteMilestonesCard } from "./quote-proforma";
 import { QuoteAcceptanceLinkCard } from "./quote-link";
-import { QuoteDeliveryLog, QuoteSendDrawer } from "./quote-send";
+import {
+  QuoteDeliveryLog,
+  quoteMailState,
+  QuoteSendDrawer,
+} from "./quote-send";
+import {
+  PilotMoreMenu,
+  type PilotMoreMenuItem,
+} from "@/components/pilot/pilot-more-menu";
+import { QuotePartnerEditor } from "./quote-partner-editor";
 import { canEditQuoteTitle, QuoteTitleEditor } from "./quote-title-editor";
 
 /** A legújabb verzió (a verziók számuk szerint növekvő sorrendben jönnek). */
@@ -59,6 +73,13 @@ export function latestVersion(
  * kiküldés a későbbi fázisoké (P2-P4): adat nélkül nem rajzoljuk ki.
  */
 export function QuoteDetailPage({ quoteId }: { quoteId: string }) {
+  // A LAP ÁLLAPOTA AZ AJÁNLATÉ, ÉS AZ AZONOSÍTÓVAL VÁLT (Luca 2026-12-02, acrobot 64914): a Másolat után a böngésző ugyanerre az
+  // útvonalra lép az új azonosítóval, és a komponens nem épül újra: az előző ajánlat adatai és a `busy` jelző az új cím alatt maradtak,
+  // és a Publikálás a RÉGI ajánlat piszkozatát publikálhatta volna. A `key` újraépíti, tehát minden állapot tiszta.
+  return <QuoteDetailView key={quoteId} quoteId={quoteId} />;
+}
+
+function QuoteDetailView({ quoteId }: { quoteId: string }) {
   const { session } = useAuth();
   const router = useRouter();
   const token = session?.token ?? "";
@@ -74,6 +95,9 @@ export function QuoteDetailPage({ quoteId }: { quoteId: string }) {
   );
   const canSend = Boolean(
     session && hasPermission(session.user, PERMISSIONS.QUOTES_SEND),
+  );
+  const canPublish = Boolean(
+    session && hasPermission(session.user, PERMISSIONS.QUOTES_PUBLISH),
   );
   const canLink = Boolean(
     session &&
@@ -91,9 +115,11 @@ export function QuoteDetailPage({ quoteId }: { quoteId: string }) {
   const [sending, setSending] = useState(false);
   const [quote, setQuote] = useState<QuoteDetailDto | null>(null);
   const [editingTitle, setEditingTitle] = useState(false);
+  const [editingPartner, setEditingPartner] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [publishing, setPublishing] = useState(false);
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -132,11 +158,11 @@ export function QuoteDetailPage({ quoteId }: { quoteId: string }) {
   const editable = ["DRAFT", "SENT", "POSTPONED"].includes(quote.status);
   const hasPublished = quote.versions.some((v) => v.status === "PUBLISHED");
   // P3: the version the customer gets is the one PUBLISHED now
-  const sendable = quote.versions.find((v) => v.status === "PUBLISHED") ?? null;
-  const canMail =
-    canSend &&
-    sendable !== null &&
-    ["DRAFT", "SENT", "POSTPONED", "ACCEPTED"].includes(quote.status);
+  const {
+    sendable,
+    canMail,
+    label: mailLabel,
+  } = quoteMailState(quote, canSend);
 
   const newVersion = async () => {
     setBusy(true);
@@ -154,8 +180,12 @@ export function QuoteDetailPage({ quoteId }: { quoteId: string }) {
   // be copied as a new quote (card 534b2de4: an open one too, to send a similar
   // one to the same customer in parallel). The server decides; the delete
   // flag only shows the button where it can work.
-  const neverPublished = quote.versions.every((v) => v.status === "DRAFT");
-  const deletable = quote.status === "DRAFT" && neverPublished;
+  // Luca 2026-12-02 (acrobot 64913): a publikált, de SOSEM kiküldött ajánlat is törölhető (a PDF-jével együtt); a szabály az `quote-delete-rule.ts`-ben
+  const deleteVerdict = quoteDeleteVerdict(quote);
+  const deletable = deleteVerdict.deletable;
+  const deletePublished = deleteVerdict.deletable
+    ? deleteVerdict.publishedVersions
+    : 0;
   const deleteDraft = async () => {
     setBusy(true);
     setError(null);
@@ -165,6 +195,21 @@ export function QuoteDetailPage({ quoteId }: { quoteId: string }) {
     } catch (cause) {
       setDeleting(false);
       setError(errorText(cause, "Az ajánlat nem törölhető."));
+      setBusy(false);
+    }
+  };
+  // The draft the primary "Publikálás" publishes (acrobot 61941): the same call and the same confirmation as the PDF page.
+  const draftVersion = quote.versions.find((v) => v.status === "DRAFT") ?? null;
+  const publishDraft = async () => {
+    if (!draftVersion) return;
+    setPublishing(false);
+    setBusy(true);
+    setError(null);
+    try {
+      setQuote(await quotesApi.publish(token, quote.id, draftVersion.id));
+    } catch (cause) {
+      setError(errorText(cause, "A publikálás nem sikerült."));
+    } finally {
       setBusy(false);
     }
   };
@@ -179,6 +224,69 @@ export function QuoteDetailPage({ quoteId }: { quoteId: string }) {
       setBusy(false);
     }
   };
+
+  // Picasso 3.4 (acrobot 61933): one primary button (Szerkesztés / Új verzió), the send next to it where a published
+  // version exists, everything else behind "Továbbiak". The delete stays out of the menu, at the bottom of the page.
+  const titleEditable = canEditQuoteTitle(quote, canManage);
+  const moreItems: PilotMoreMenuItem[] = [
+    ...(editable && canManage
+      ? [
+          {
+            key: "reject",
+            label: "Elutasítás",
+            danger: true,
+            onSelect: () => setOutcome("reject"),
+          },
+          {
+            key: "postpone",
+            label: "Halasztás",
+            onSelect: () => setOutcome("postpone"),
+          },
+          {
+            key: "cancel",
+            label: "Visszavonás",
+            danger: true,
+            onSelect: () => setOutcome("cancel"),
+          },
+        ]
+      : []),
+    ...(canManage
+      ? [
+          {
+            key: "copy",
+            label: "Másolat új ajánlatként",
+            disabled: busy,
+            onSelect: () => void copyAsNew(),
+          },
+        ]
+      : []),
+    ...(titleEditable
+      ? [
+          {
+            key: "title",
+            label: "Cím szerkesztése",
+            disabled: busy,
+            onSelect: () => setEditingTitle(true),
+          },
+          {
+            key: "partner",
+            label: "Partner cseréje",
+            disabled: busy,
+            onSelect: () => setEditingPartner(true),
+          },
+        ]
+      : []),
+  ];
+  // acrobot 61941: the send is the primary button where a version is published, else the Publikálás of the draft; the
+  // Szerkesztés / Új verzió becomes the secondary one then. The order of the steps (Publikálás, then Küldés) is unchanged.
+  const canPublishDraft =
+    !canMail && canPublish && draftVersion !== null && editable;
+  const sendOrPublishIsPrimary = canMail || canPublishDraft;
+  const primaryActions =
+    canPublishDraft ||
+    canMail ||
+    (editable && canManage) ||
+    (editable && canRecord && hasPublished);
 
   const columns: PilotTableColumn<QuoteInternalVersion>[] = [
     {
@@ -239,8 +347,37 @@ export function QuoteDetailPage({ quoteId }: { quoteId: string }) {
 
   return (
     <PilotThemeRoot theme="light" className="space-y-6">
+      {quote.status === "CANCELLED" ? (
+        // Luca (acrobot 64908, 2026-12-02): a visszavont ajánlat lapja felül mondja ki, hogy visszavont, és mi lett a helyette
+        <div
+          role="status"
+          data-testid="quote-cancelled-band"
+          className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900"
+        >
+          <span className="font-semibold">Visszavonva</span>
+          {quote.replacedBy && quote.replacedBy.length > 0 ? (
+            <>
+              , helyette:{" "}
+              {quote.replacedBy.map((copy, index) => (
+                <span key={copy.id}>
+                  {index > 0 ? ", " : ""}
+                  <Link
+                    href={`${QUOTES_PATH}/${copy.id}`}
+                    className="font-semibold underline"
+                    data-testid="quote-cancelled-band-link"
+                  >
+                    {copy.quoteNumber}
+                  </Link>
+                </span>
+              ))}
+            </>
+          ) : (
+            "."
+          )}
+        </div>
+      ) : null}
       <PilotPageHeader
-        eyebrow="Pénzügy / Árajánlatok"
+        eyebrow="Értékesítés / Árajánlatok"
         title={`${quote.quoteNumber} · ${quote.customerName ?? quote.title}`}
         description={quote.title}
         meta={
@@ -257,46 +394,45 @@ export function QuoteDetailPage({ quoteId }: { quoteId: string }) {
                 {formatQuoteDay(latest.validUntil)}
               </span>
             ) : null}
+            <span data-testid="quote-dates">
+              Készítve {formatQuoteDay(budapestDayKey(quote.createdAt))} ·
+              Utoljára módosítva{" "}
+              {formatQuoteDay(budapestDayKey(quote.updatedAt))}
+            </span>
+            {quote.copiedFrom ? (
+              <span data-testid="quote-copied-from">
+                Másolat ebből:{" "}
+                {quote.copiedFrom.quoteId ? (
+                  <Link
+                    href={`${QUOTES_PATH}/${quote.copiedFrom.quoteId}`}
+                    className="font-semibold underline"
+                  >
+                    {quote.copiedFrom.quoteNumber}
+                  </Link>
+                ) : (
+                  <span className="font-semibold">
+                    {quote.copiedFrom.quoteNumber}
+                  </span>
+                )}
+              </span>
+            ) : null}
           </div>
         }
         actions={
-          (editable && (canManage || canRecord)) || canMail || canManage ? (
-            <div className="flex flex-wrap gap-2">
+          primaryActions || moreItems.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2">
               {canMail ? (
+                <PilotButton size="regular" onClick={() => setSending(true)}>
+                  {mailLabel}
+                </PilotButton>
+              ) : canPublishDraft ? (
                 <PilotButton
                   size="regular"
-                  variant="secondary"
-                  onClick={() => setSending(true)}
+                  disabled={busy}
+                  onClick={() => setPublishing(true)}
                 >
-                  {quote.deliveries.some(
-                    (d) =>
-                      d.versionId === sendable?.id && d.outcome !== "FAILED",
-                  )
-                    ? "Újraküldés"
-                    : "Kiküldés"}
+                  Publikálás
                 </PilotButton>
-              ) : null}
-              {editable && canManage ? (
-                <>
-                  <PilotButton
-                    variant="ghost"
-                    onClick={() => setOutcome("reject")}
-                  >
-                    Elutasítás
-                  </PilotButton>
-                  <PilotButton
-                    variant="ghost"
-                    onClick={() => setOutcome("postpone")}
-                  >
-                    Halasztás
-                  </PilotButton>
-                  <PilotButton
-                    variant="ghost"
-                    onClick={() => setOutcome("cancel")}
-                  >
-                    Visszavonás
-                  </PilotButton>
-                </>
               ) : null}
               {editable && canRecord && hasPublished ? (
                 <PilotButton
@@ -307,38 +443,11 @@ export function QuoteDetailPage({ quoteId }: { quoteId: string }) {
                   Elfogadás rögzítése
                 </PilotButton>
               ) : null}
-              {canManage ? (
-                <PilotButton
-                  size="regular"
-                  variant="secondary"
-                  disabled={busy}
-                  onClick={() => void copyAsNew()}
-                >
-                  Másolat új ajánlatként
-                </PilotButton>
-              ) : null}
-              {canEditQuoteTitle(quote, canManage) ? (
-                <PilotButton
-                  variant="ghost"
-                  disabled={busy}
-                  onClick={() => setEditingTitle(true)}
-                >
-                  Cím szerkesztése
-                </PilotButton>
-              ) : null}
-              {canManage && deletable ? (
-                <PilotButton
-                  variant="ghost"
-                  disabled={busy}
-                  onClick={() => setDeleting(true)}
-                >
-                  Törlés
-                </PilotButton>
-              ) : null}
               {editable && canManage ? (
                 hasDraft ? (
                   <PilotButton
                     size="regular"
+                    variant={sendOrPublishIsPrimary ? "secondary" : "primary"}
                     onClick={() =>
                       router.push(`${QUOTES_PATH}/${quote.id}/szerkesztes`)
                     }
@@ -348,6 +457,7 @@ export function QuoteDetailPage({ quoteId }: { quoteId: string }) {
                 ) : (
                   <PilotButton
                     size="regular"
+                    variant={sendOrPublishIsPrimary ? "secondary" : "primary"}
                     disabled={busy}
                     onClick={() => void newVersion()}
                   >
@@ -355,6 +465,7 @@ export function QuoteDetailPage({ quoteId }: { quoteId: string }) {
                   </PilotButton>
                 )
               ) : null}
+              <PilotMoreMenu items={moreItems} />
             </div>
           ) : undefined
         }
@@ -368,6 +479,28 @@ export function QuoteDetailPage({ quoteId }: { quoteId: string }) {
           onSaved={(title) => {
             setQuote({ ...quote, title });
             setEditingTitle(false);
+          }}
+        />
+      ) : null}
+
+      {editingPartner && canEditQuoteTitle(quote, canManage) ? (
+        <QuotePartnerEditor
+          token={token}
+          quote={quote}
+          canCreateCustomer={Boolean(
+            session &&
+            hasPermission(session.user, PERMISSIONS.CUSTOMERS_MANAGE),
+          )}
+          onClose={() => setEditingPartner(false)}
+          onSaved={(customer) => {
+            setQuote({
+              ...quote,
+              customerId: customer.id,
+              customerName: customer.displayName,
+            });
+            setEditingPartner(false);
+            // the send's recipient and the printed partner come from the quote's partner: read the page again
+            void load();
           }}
         />
       ) : null}
@@ -389,7 +522,7 @@ export function QuoteDetailPage({ quoteId }: { quoteId: string }) {
             label="Opciók"
             value={
               latest
-                ? `+${formatQuoteMoney(latest.optionalNetTotal, latest.currency)}`
+                ? signedQuoteMoney(latest.optionalNetTotal, latest.currency)
                 : "—"
             }
           />
@@ -431,6 +564,8 @@ export function QuoteDetailPage({ quoteId }: { quoteId: string }) {
         onRevoke={() => setOutcome("revoke")}
       />
 
+      <QuoteEventsCard quote={quote} />
+
       <PilotCard>
         <PilotCardHeader title="Verziók" />
         <div className="space-y-3 p-5">
@@ -442,9 +577,42 @@ export function QuoteDetailPage({ quoteId }: { quoteId: string }) {
             rows={[...quote.versions].reverse()}
             rowKey={(v) => v.id}
             minWidth={640}
+            dense
           />
         </div>
       </PilotCard>
+
+      {canManage && deletable ? (
+        <PilotCard>
+          <PilotCardHeader title="Törlés" />
+          <div className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm text-pilot-grey-600">
+              {deletePublished > 0
+                ? "Ez az ajánlat publikálva van, de még nem ment ki az ügyfélnek (nincs levél, elfogadási link, átadás), ezért törölhető: a rögzített PDF-jével együtt, véglegesen."
+                : "Ez a tervezet még sosem lett publikálva, ezért törölhető. A törlés végleges."}
+            </p>
+            <PilotButton
+              size="regular"
+              variant="danger"
+              disabled={busy}
+              onClick={() => setDeleting(true)}
+            >
+              Törlés
+            </PilotButton>
+          </div>
+        </PilotCard>
+      ) : canManage && !deleteVerdict.deletable ? (
+        // a hiányzó kártya hibának látszott (Luca): ahol nem törölhető, egy mondat mondja meg, miért, és mi a teendő
+        <PilotCard>
+          <PilotCardHeader title="Törlés" />
+          <p
+            className="p-5 text-sm text-pilot-grey-600"
+            data-testid="quote-delete-blocked"
+          >
+            {deleteVerdict.reason}
+          </p>
+        </PilotCard>
+      ) : null}
 
       <QuoteHandoffDrawer
         token={token}
@@ -460,10 +628,24 @@ export function QuoteDetailPage({ quoteId }: { quoteId: string }) {
       />
 
       <ConfirmDialog
+        open={publishing}
+        title={`v${draftVersion?.versionNumber ?? ""} publikálása`}
+        consequence="A verzió zárolódik, a PDF-je rögzül a dokumentumtárban, és az előző publikált verzió felülírtnak számít. Ez még nem küld semmit az ügyfélnek."
+        recovery="Publikált verzió nem szerkeszthető; módosításhoz új verziót kell nyitni az adatlapon."
+        confirmLabel="Publikálás"
+        busy={busy}
+        onConfirm={() => void publishDraft()}
+        onCancel={() => setPublishing(false)}
+      />
+      <ConfirmDialog
         open={deleting}
         title={`${quote.quoteNumber} törlése`}
-        consequence="Az ajánlat tervezete a tartalmával együtt végleg törlődik; a száma nem kerül újra kiadásra."
-        recovery="Csak sosem publikált, sosem kiküldött tervezet törölhető. A törölt ajánlat nem állítható vissza, újra fel kell venni."
+        consequence={
+          deletePublished > 0
+            ? "Az ajánlat a publikált verziójával és a rögzített PDF-jével együtt végleg törlődik; a száma nem kerül újra kiadásra."
+            : "Az ajánlat tervezete a tartalmával együtt végleg törlődik; a száma nem kerül újra kiadásra."
+        }
+        recovery="Csak sosem kiküldött ajánlat törölhető (levél, elfogadási link vagy átadás nélkül). A törölt ajánlat nem állítható vissza, újra fel kell venni."
         confirmLabel="Törlés"
         busy={busy}
         onConfirm={() => void deleteDraft()}

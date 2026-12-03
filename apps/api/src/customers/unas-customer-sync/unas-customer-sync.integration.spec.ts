@@ -234,3 +234,146 @@ describe(
     });
   },
 );
+
+/*
+  THE POINTS BALANCE FROM THE SYNC (card 5cb844bf). WHAT TURNS RED: a new customer without its balance; a balance-only change not
+  saved because the record's hash did not change; an answer without a balance wiping the saved one or moving its read time.
+*/
+describe(
+  "the UNAS customer sync's points balance",
+  { skip: gate.mode === "skip" },
+  () => {
+    const externalId = id(6);
+    const reference = () =>
+      prisma.externalReference.findFirst({
+        where: { system: "UNAS", entityType: "Customer", externalId },
+      });
+    const cleanup = async () => {
+      const found = await reference();
+      if (!found) return;
+      await prisma.externalReference.delete({ where: { id: found.id } });
+      await prisma.customer.deleteMany({ where: { id: found.entityId } });
+    };
+    const points = async () =>
+      prisma.customer.findUniqueOrThrow({
+        where: { id: (await reference())!.entityId },
+        select: { unasPointsBalance: true, unasPointsReadAt: true },
+      });
+    before(async () => {
+      if (gate.mode === "refuse") throw new Error(gate.reason);
+      await cleanup();
+    });
+    after(cleanup);
+
+    it("saves the balance of a new customer and a balance-only change, and keeps it when the answer has none", async () => {
+      await apply([{ ...customer(6, address()), pointsBalance: 100 }]);
+      const first = await points();
+      assert.equal(Number(first.unasPointsBalance), 100);
+      assert.ok(first.unasPointsReadAt);
+
+      const result = await apply([
+        { ...customer(6, address()), pointsBalance: 350 },
+      ]);
+      assert.equal(
+        result.unchangedCount,
+        1,
+        "the record itself did not change",
+      );
+      const second = await points();
+      assert.equal(Number(second.unasPointsBalance), 350);
+
+      await apply([customer(6, address())]);
+      const third = await points();
+      assert.equal(Number(third.unasPointsBalance), 350);
+      assert.deepEqual(third.unasPointsReadAt, second.unasPointsReadAt);
+    });
+  },
+);
+
+/*
+  THE POINTS-ONLY SYNC ON A REAL POSTGRES (card 5cb844bf). WHAT TURNS RED: a field other than the balance and its time changed, a
+  customer created for an unlinked UNAS record, or a balance-less answer wiping the saved one.
+*/
+describe(
+  "the UNAS customer points-only sync",
+  { skip: gate.mode === "skip" },
+  () => {
+    const externalId = id(7);
+    const reference = () =>
+      prisma.externalReference.findFirst({
+        where: { system: "UNAS", entityType: "Customer", externalId },
+      });
+    const cleanup = async () => {
+      const found = await reference();
+      if (!found) return;
+      await prisma.externalReference.delete({ where: { id: found.id } });
+      await prisma.customer.deleteMany({ where: { id: found.entityId } });
+    };
+    before(async () => {
+      if (gate.mode === "refuse") throw new Error(gate.reason);
+      await cleanup();
+    });
+    after(cleanup);
+
+    it("writes only the balance and its time onto the linked customer, and creates nobody", async () => {
+      await apply([customer(7, address())]);
+      const linked = (await reference())!;
+      const before = await prisma.customer.findUniqueOrThrow({
+        where: { id: linked.entityId },
+        include: { addresses: true },
+      });
+      const unlinked = id(8);
+      const at = new Date("2026-12-03T11:00:00.000Z");
+      const counts = await repository.applyPoints(
+        [
+          {
+            ...customer(7, address({ street: "Más utca 2." }), "Más név"),
+            pointsBalance: 777,
+          },
+          { ...customer(8, address()), pointsBalance: 5 },
+        ],
+        at,
+      );
+      assert.equal(counts.written, 1);
+      assert.equal(counts.noOsRow, 1);
+      const after = await prisma.customer.findUniqueOrThrow({
+        where: { id: linked.entityId },
+        include: { addresses: true },
+      });
+      assert.equal(Number(after.unasPointsBalance), 777);
+      assert.deepEqual(after.unasPointsReadAt, at);
+      assert.equal(after.displayName, before.displayName);
+      assert.deepEqual(
+        after.addresses.map((row) => row.line1),
+        before.addresses.map((row) => row.line1),
+      );
+      assert.equal(
+        await prisma.externalReference.count({
+          where: {
+            system: "UNAS",
+            entityType: "Customer",
+            externalId: unlinked,
+          },
+        }),
+        0,
+      );
+
+      await repository.applyPoints([customer(7, address())], new Date());
+      const kept = await prisma.customer.findUniqueOrThrow({
+        where: { id: linked.entityId },
+      });
+      assert.equal(Number(kept.unasPointsBalance), 777);
+      assert.deepEqual(kept.unasPointsReadAt, at);
+
+      // a fractional balance is stored exactly (the UNAS keeps fractional points, acrobot 65561): 902.7, not 902 or 903
+      await repository.applyPoints(
+        [{ ...customer(7, address()), pointsBalance: 902.7 }],
+        new Date(),
+      );
+      const fractional = await prisma.customer.findUniqueOrThrow({
+        where: { id: linked.entityId },
+      });
+      assert.equal(fractional.unasPointsBalance?.toString(), "902.7");
+    });
+  },
+);

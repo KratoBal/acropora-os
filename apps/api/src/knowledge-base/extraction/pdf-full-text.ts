@@ -6,6 +6,7 @@ import { BlockList, isIP, type LookupFunction } from "node:net";
 import { Readable } from "node:stream";
 
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { PDFJS_VERBOSITY_ERRORS_ONLY } from "../../documents/pdf/pdfjs-verbosity.js";
 
 import {
   ALLOW_ALL,
@@ -64,10 +65,13 @@ export const NOT_PUBLIC_ADDRESS = "NOT_PUBLIC_ADDRESS";
 export type PdfFetch = (
   url: string,
   init: {
-    method: "GET";
+    /** POST only for a form-like step on the same guarded path (the cmfx Vaadin app's first UIDL request, 785dfea6) */
+    method: "GET" | "POST";
     headers: Record<string, string>;
     redirect: "manual";
     signal: AbortSignal;
+    /** a text body, only with POST */
+    body?: string;
   },
 ) => Promise<Response>;
 
@@ -218,7 +222,12 @@ export function guardedFetch(
       const client = target.protocol === "https:" ? https : http;
       const request = client.request(
         target,
-        { method: "GET", headers: init.headers, lookup, signal: init.signal },
+        {
+          method: init.method,
+          headers: init.headers,
+          lookup,
+          signal: init.signal,
+        },
         (incoming) => {
           const headers = new Headers();
           for (const [name, value] of Object.entries(incoming.headers))
@@ -237,7 +246,7 @@ export function guardedFetch(
         },
       );
       request.on("error", reject);
-      request.end();
+      request.end(init.method === "POST" ? (init.body ?? "") : undefined);
     });
 }
 
@@ -562,6 +571,7 @@ export async function pdfSections(bytes: Uint8Array): Promise<PdfSections> {
     data: new Uint8Array(bytes),
     useWorkerFetch: false,
     useSystemFonts: true,
+    verbosity: PDFJS_VERBOSITY_ERRORS_ONLY,
   });
   const sections: TextSection[] = [];
   const afterReferences: TextSection[] = [];

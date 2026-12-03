@@ -1,6 +1,11 @@
 "use client";
 
-import { PilotBadge, PilotButton, PilotCard } from "@acropora/ui";
+import {
+  ConfirmDialog,
+  PilotBadge,
+  PilotButton,
+  PilotCard,
+} from "@acropora/ui";
 import {
   MAIL_TEMPLATE_EVENTS,
   WEBSHOP_MAIL_KEYS,
@@ -59,6 +64,10 @@ export function WebshopStuckMails({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [rowError, setRowError] = useState<Record<string, string>>({});
+  // the discard asks first (ConfirmDialog), as every delete a screen can start does
+  const [pendingDiscard, setPendingDiscard] = useState<WebshopStuckMail | null>(
+    null,
+  );
 
   const load = useCallback(async () => {
     try {
@@ -89,6 +98,23 @@ export function WebshopStuckMails({
     }
   };
 
+  /** Card ab9a3cff: the mail is never sent and not listed again; the OS and the webshop keep who and when. */
+  const discard = async (mail: WebshopStuckMail) => {
+    setBusy(mail.id);
+    try {
+      await webshopMailOutboxApi.discard(token, mail.id);
+      setRowError(({ [mail.id]: _, ...rest }) => rest);
+      await load();
+    } catch (e) {
+      setRowError((r) => ({
+        ...r,
+        [mail.id]: e instanceof Error ? e.message : "Nem sikerült.",
+      }));
+    } finally {
+      setBusy(null);
+    }
+  };
+
   if (error)
     return (
       <p className="text-xs text-pilot-grey-500">
@@ -104,7 +130,8 @@ export function WebshopStuckMails({
       </h2>
       <p className="mt-1 text-xs text-pilot-grey-500">
         Ezek a levelek nem mentek ki a vevőnek. A sablon-hibát javítsd a
-        sablonban, utána tedd újra sorba: a webshop két percen belül elküldi.
+        sablonban, utána tedd újra sorba: a webshop két percen belül elküldi. Ha
+        a levélre nincs szükség (például egy próba-levél), el lehet vetni.
       </p>
       <ul
         aria-label="Elakadt levelek"
@@ -153,18 +180,46 @@ export function WebshopStuckMails({
                   </p>
                 ) : null}
               </div>
-              <PilotButton
-                variant="secondary"
-                disabled={busy !== null}
-                aria-label={`Újra sorba: ${templateName(mail.template)} #${mail.display_id ?? ""}`}
-                onClick={() => void retry(mail.id)}
-              >
-                {busy === mail.id ? "Sorba teszem…" : "Újra sorba"}
-              </PilotButton>
+              <div className="flex flex-wrap items-center gap-2">
+                <PilotButton
+                  variant="secondary"
+                  disabled={busy !== null}
+                  aria-label={`Újra sorba: ${templateName(mail.template)} #${mail.display_id ?? ""}`}
+                  onClick={() => void retry(mail.id)}
+                >
+                  {busy === mail.id ? "Sorba teszem…" : "Újra sorba"}
+                </PilotButton>
+                <PilotButton
+                  variant="danger"
+                  disabled={busy !== null}
+                  aria-label={`Elvetés: ${templateName(mail.template)} #${mail.display_id ?? ""}`}
+                  onClick={() => setPendingDiscard(mail)}
+                >
+                  Elvetés
+                </PilotButton>
+              </div>
             </li>
           );
         })}
       </ul>
+      <ConfirmDialog
+        open={pendingDiscard !== null}
+        title={`Elveted ezt a levelet: ${
+          pendingDiscard ? templateName(pendingDiscard.template) : ""
+        }${pendingDiscard?.display_id != null ? ` #${pendingDiscard.display_id}` : ""}?`}
+        consequence={`A levél nem megy ki${
+          pendingDiscard ? ` (${pendingDiscard.to})` : ""
+        }, és többé nem látszik ezen a listán.`}
+        recovery="Nem vonható vissza innen. A napló megőrzi, ki és mikor vetette el."
+        confirmLabel="Elvetés"
+        busy={busy !== null}
+        onConfirm={() => {
+          const mail = pendingDiscard;
+          setPendingDiscard(null);
+          if (mail) void discard(mail);
+        }}
+        onCancel={() => setPendingDiscard(null)}
+      />
     </PilotCard>
   );
 }

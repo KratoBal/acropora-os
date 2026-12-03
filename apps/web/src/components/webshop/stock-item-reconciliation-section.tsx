@@ -1,6 +1,13 @@
 "use client";
 
-import { Alert, Card, CardContent, CardHeader, Skeleton } from "@acropora/ui";
+import {
+  Alert,
+  Card,
+  CardContent,
+  CardHeader,
+  Pagination,
+  Skeleton,
+} from "@acropora/ui";
 import type {
   StockItemReconciliationPage,
   StockItemReconciliationSummary,
@@ -41,6 +48,7 @@ export function StockItemReconciliationSection() {
   );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [pageNumber, setPageNumber] = useState(1);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -49,7 +57,7 @@ export function StockItemReconciliationSection() {
     Promise.all([
       stockItemReconciliationApi.page(
         token,
-        { pageSize: 25 },
+        { page: pageNumber, pageSize: 25 },
         controller.signal,
       ),
       stockItemReconciliationApi.summary(token, controller.signal),
@@ -71,7 +79,7 @@ export function StockItemReconciliationSection() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [token]);
+  }, [token, pageNumber]);
 
   return (
     <Card>
@@ -133,10 +141,10 @@ export function StockItemReconciliationSection() {
                     <td className="px-5 py-3 font-mono text-xs text-dusk-700">
                       {row.sku}
                     </td>
-                    <td className="px-4 py-3 text-sm text-dusk-600">
+                    <td className="px-4 py-3 text-sm text-dusk-700">
                       {row.warehouseCode}
                     </td>
-                    <td className="px-4 py-3 text-right text-sm text-dusk-600">
+                    <td className="px-4 py-3 text-right text-sm text-dusk-700">
                       {row.localOnHand ?? "nincs sor"}
                     </td>
                     {/*
@@ -145,15 +153,15 @@ export function StockItemReconciliationSection() {
                       és azt ki kell írni, mert egy üres cella tévedésből
                       egyezésnek látszik.
                     */}
-                    <td className="px-4 py-3 text-right text-sm text-dusk-600">
+                    <td className="px-4 py-3 text-right text-sm text-dusk-700">
                       {row.ledgerProvable
                         ? (row.ledgerExpectedOnHand ?? "-")
                         : "nem bizonyítható"}
                     </td>
-                    <td className="px-4 py-3 text-right text-sm text-dusk-600">
+                    <td className="px-4 py-3 text-right text-sm text-dusk-700">
                       {row.unasOnHand ?? "nincs kapcsolat"}
                     </td>
-                    <td className="px-4 py-3 text-xs text-dusk-600">
+                    <td className="px-4 py-3 text-xs text-dusk-700">
                       {row.status}
                     </td>
                   </tr>
@@ -161,10 +169,19 @@ export function StockItemReconciliationSection() {
               </tbody>
             </table>
             {page.totalPages > 1 ? (
-              <p className="px-5 py-3 text-xs text-dusk-500">
-                Az első {page.items.length} sor látszik a {page.totalItems}-ből.
-                A lapozás és a javítás a következő kör.
-              </p>
+              <div className="flex flex-col gap-2 px-5 py-3 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-xs text-dusk-500">
+                  {page.page}. oldal: {page.items.length} sor, összesen{" "}
+                  {page.totalItems.toLocaleString("hu-HU")}.
+                </p>
+                <Pagination
+                  variant="directionF"
+                  position="bottom"
+                  page={page.page}
+                  totalPages={page.totalPages}
+                  onPageChange={setPageNumber}
+                />
+              </div>
             ) : null}
           </div>
         ) : null}

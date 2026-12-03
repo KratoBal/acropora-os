@@ -22,8 +22,51 @@ import type { MedusaOrderOverviewRow } from "../../integrations/medusa/medusa-ad
  * sorából a lista sora, a számlálók, a szűrés, a rendezés és a lapozás.
  */
 
-/** A webshop szállítási módja a seed nevével (commerce `initial-data-seed.ts`). */
+/**
+ * A webshop szállítási módja a seed nevével (commerce `initial-data-seed.ts`).
+ * Csak TARTALÉK: a név a rendelés létrehozásakor a rendelésre másolódik, és egy
+ * admin átnevezheti az opciót, ezért a döntést az opció azonosítója hozza
+ * (`isStorePickupMethod`).
+ */
 export const STORE_PICKUP_METHOD = "Bolti átvétel";
+
+/** The shipping option id of the store pickup; the same variable the commerce role table reads. */
+export const STORE_PICKUP_OPTION_ENV = "ACROPORA_SO_PICKUP";
+
+/** The configured pickup option id, or null when the variable is missing or blank. */
+export function storePickupOptionIdFrom(
+  env: NodeJS.ProcessEnv = process.env,
+): string | null {
+  return env[STORE_PICKUP_OPTION_ENV]?.trim() || null;
+}
+
+/**
+ * IS THIS ORDER SHIPPING METHOD THE STORE PICKUP. One function for the list, the
+ * detail, the parcel plan and the address rules, so they cannot disagree.
+ *
+ * WHEN THE ID IS KNOWN ON BOTH SIDES (the variable is set and the row carries
+ * `shipping_option_id`, which the Medusa cart completion copies to the order
+ * together with the name), ONLY THE ID DECIDES. An admin rename of the pickup
+ * option then changes nothing, and another option renamed to "Bolti átvétel"
+ * does not become a pickup either (barracuda, #2637: that case would remove the
+ * parcel plan of a delivery order, which then never ships).
+ *
+ * The name decides only when one side of the id is missing: a row without an id
+ * (an older commerce answer, the list until the commerce overview carries it) or
+ * an environment where the variable is not set. That is the weaker rule.
+ * Known cost: if the pickup option were deleted and recreated (new id), old
+ * orders carrying the old id would read as deliveries once the variable names
+ * the new one.
+ */
+export function isStorePickupMethod(
+  method: { shippingOptionId?: string | null; name?: string | null },
+  pickupOptionId: string | null = storePickupOptionIdFrom(),
+): boolean {
+  const optionId = method.shippingOptionId ?? null;
+  if (pickupOptionId !== null && optionId !== null)
+    return optionId === pickupOptionId;
+  return (method.name ?? null) === STORE_PICKUP_METHOD;
+}
 
 /**
  * A FIZETÉSI SZOLGÁLTATÓ NEVE. Csak a biztosan ismert azonosítók kapnak nevet: a
@@ -79,6 +122,19 @@ export function orderPaymentProviderId(
   return live?.provider_id ?? null;
 }
 
+/**
+ * A RENDELÉS FIZETÉSI GYŰJTŐJE: az első, ami nincs lemondva. Egy előre utalásra átállított rendelés (kártya d31a66a3) megtartja
+ * az első, lemondott kártyás vagy utánvétes gyűjtőjét, és az új, átutalásos utána jön; az első gyűjtő olvasása a régi módot
+ * mutatná, és a díjbekérő gomb meg sem jelenne. Ha minden gyűjtő le van mondva (egy feloldott kártya-zárolás a link előtt), az
+ * első, ahogy eddig. A webshop ugyanígy olvassa (commerce `orderPaymentRoleOf`, `order-query-projection`).
+ */
+export function primaryPaymentCollection<
+  T extends { status?: string | null } | null | undefined,
+>(collections: readonly T[] | null | undefined): T | undefined {
+  const list = collections ?? [];
+  return list.find((c) => c?.status !== "canceled") ?? list[0];
+}
+
 /** A fizetés állapota a fizetési gyűjtő összegeiből és állapotából. */
 export function paymentStateOf(
   payment: MedusaOrderOverviewRow["payment"],
@@ -92,6 +148,18 @@ export function paymentStateOf(
       : "PARTIALLY_REFUNDED";
   if (payment.status === "canceled") return "CANCELED";
   if (payment.status === "failed") return "FAILED";
+  /*
+    AN ADVANCE BY TRANSFER (card d31a66a3, 2b): the webshop captured the advance's amount on the order's transfer payment, the
+    balance is still to come. Only for the transfer: a card order captured for less than its hold after an order edit is paid in
+    full (its collection keeps the hold's amount).
+  */
+  if (
+    payment.provider_id === BANK_TRANSFER_PROVIDER_ID &&
+    captured > 0 &&
+    payment.amount !== null &&
+    captured < payment.amount
+  )
+    return "PARTIALLY_CAPTURED";
   if (captured > 0 || payment.status === "completed") return "CAPTURED";
   if (
     payment.status === "authorized" ||
@@ -133,6 +201,8 @@ export interface WebshopOrderFacts {
   transferReceived: boolean;
   /** Előre utalásos rendelés, két napja áll, díjbekérő nincs kiállítva (P1/6). */
   proformaMissing: boolean;
+  /** Az aktív (OPEN vagy AGREED) készlethiányok darabszáma; `null`, ha nincs (card ac167fc2). */
+  stockShortage: { open: number; agreed: number } | null;
 }
 export const NO_FACTS: WebshopOrderFacts = {
   invoiceNumber: null,
@@ -142,7 +212,20 @@ export const NO_FACTS: WebshopOrderFacts = {
   proformaExpired: false,
   transferReceived: false,
   proformaMissing: false,
+  stockShortage: null,
 };
+
+/**
+ * THE SZÁMLÁZZ.HU DOCUMENT THAT INVOICES THE ORDER (card d31a66a3, S2): its number, when it is an invoice (SZ) or a final invoice
+ * (VS). An advance invoice (ES) settles part of the order: the invoice step is not done, and the parcel is not released by it.
+ */
+export function externalSettlingNumber(
+  external: { number: string; kindCode: string } | null | undefined,
+): string | null {
+  return external && external.kindCode.toUpperCase() !== "ES"
+    ? external.number
+    : null;
+}
 
 /** A tények a rendelés számlájából és aktív csomagjából. */
 export function factsOf(
@@ -154,6 +237,8 @@ export function factsOf(
   externalInvoiceNumber: string | null = null,
   /** Lásd `proformaMissingOf`. */
   proformaMissing = false,
+  /** Az aktív készlethiányok darabszáma a rendelésen (card ac167fc2). */
+  stockShortage: { open: number; agreed: number } | null = null,
 ): WebshopOrderFacts {
   const issuedNumber =
     invoice?.status === "ISSUED" ? (invoice.number ?? null) : null;
@@ -167,6 +252,7 @@ export function factsOf(
     transferReceived,
     // a kifizetett rendelésnek nincs mit kiállítani
     proformaMissing: proformaMissing && !transferReceived,
+    stockShortage,
   };
 }
 
@@ -237,7 +323,10 @@ export function toListItem(
   const code = isStatus(row.business_status.code)
     ? row.business_status.code
     : null;
-  const storePickup = row.shipping_method === STORE_PICKUP_METHOD;
+  const storePickup = isStorePickupMethod({
+    shippingOptionId: row.shipping_option_id,
+    name: row.shipping_method,
+  });
   return {
     id: row.id,
     displayId: row.display_id,
@@ -271,6 +360,7 @@ export function toListItem(
     proformaExpired: facts.proformaExpired,
     proformaMissing: facts.proformaMissing,
     transferReceived: facts.transferReceived,
+    stockShortage: facts.stockShortage,
     status: {
       code,
       label: code ? WEBSHOP_ORDER_STATUS_LABELS[code] : null,
@@ -363,6 +453,7 @@ export function applyFilters(
       return false;
     if (query.invoice === "issued" && !item.invoiceNumber) return false;
     if (query.invoice === "missing" && item.invoiceNumber) return false;
+    if (query.shortage === "active" && !item.stockShortage) return false;
     if (query.customerType === "guest" && !item.customer.guest) return false;
     if (query.customerType === "registered" && item.customer.guest)
       return false;
@@ -416,3 +507,25 @@ export const distinctSorted = (values: readonly (string | null)[]): string[] =>
   [...new Set(values.filter((value): value is string => !!value))].sort(
     byName.compare,
   );
+
+/**
+ * A KÉSZLETHIÁNY-REKORDOK (rendelés, állapot) CSOPORTOSÍTOTT SZÁMAIBÓL RENDELÉSENKÉNTI NYITOTT/MEGÁLLAPODOTT SZÁM (card ac167fc2). Csak az OPEN
+ * és az AGREED számít aktívnak; más állapot nem kerül a térképbe, akkor sem, ha a lekérdezés tévedésből odaadná.
+ */
+export function shortageCountsOf(
+  rows: readonly {
+    orderId: string;
+    status: string;
+    _count: { _all: number };
+  }[],
+): Map<string, { open: number; agreed: number }> {
+  const result = new Map<string, { open: number; agreed: number }>();
+  for (const row of rows) {
+    if (row.status !== "OPEN" && row.status !== "AGREED") continue;
+    const entry = result.get(row.orderId) ?? { open: 0, agreed: 0 };
+    if (row.status === "OPEN") entry.open += row._count._all;
+    else entry.agreed += row._count._all;
+    result.set(row.orderId, entry);
+  }
+  return result;
+}

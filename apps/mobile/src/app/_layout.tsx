@@ -9,6 +9,8 @@ import { LockedScreen } from "@/components/LockedScreen";
 import { RestoringScreen } from "@/components/RestoringScreen";
 import { environment } from "@/config/env";
 import { AuthProvider, useAuth } from "@/lib/auth/AuthProvider";
+import { SERVICE_JOB_LIST_COPY } from "@/lib/service-jobs/list-copy";
+import { MAINTENANCE_LIST_COPY } from "@/lib/service-jobs/maintenance-list-copy";
 import { MessageStreamProvider } from "@/components/messages/MessageStream";
 import { foregroundNotificationFor } from "@/lib/notifications/push-foreground";
 import { MessagesBadgeSync } from "@/components/messages/MessagesBadge";
@@ -195,7 +197,11 @@ function RootNavigator() {
       */}
       <Stack.Screen
         name="service-jobs/index"
-        options={{ title: "Hibajegyek" }}
+        options={{ title: SERVICE_JOB_LIST_COPY.screenTitle }}
+      />
+      <Stack.Screen
+        name="maintenance/index"
+        options={{ title: MAINTENANCE_LIST_COPY.screenTitle }}
       />
       <Stack.Screen name="service-jobs/[id]" options={{ title: "Hibajegy" }} />
       <Stack.Screen
@@ -309,11 +315,40 @@ function RootNavigator() {
         name="aquariums/[id]/measurement"
         options={{ title: "Vízmérés rögzítése" }}
       />
-      {/* Üzemeltetési napló: bejegyzés rögzítése (task os-uzemeltetesi-naplo, S2c); az eszköz lapjáról nyílik. */}
+      {/* Üzemeltetési napló kezdőképernyő: partner, helyszín, eszköz, sablon (kártya f6694b49); a kezdőlap csempéjéről nyílik. */}
       <Stack.Screen
-        name="operations-log/record"
+        name="operations-log/index"
         options={{ title: "Üzemeltetési napló" }}
       />
+      {/* Üzemeltetési napló csoportos rögzítés: több azonos sablonú eszköz egy űrlapon (kártya 1a35e8f3); az eszközlistáról nyílik. A két rögzítő képernyő a SAJÁT fejlécét (Mégse / cím / Kész) rajzolja, ezért a Stack fejléce kikapcsolt: kettős cím volt (task t-20261117-csoportos-kijeloles). */}
+      <Stack.Screen
+        name="operations-log/group"
+        options={{ title: "Csoportos rögzítés", headerShown: false }}
+      />
+      {/* Üzemeltetési napló: bejegyzés rögzítése (task os-uzemeltetesi-naplo, S2c); az eszköz lapjáról és a kezdőképernyőről nyílik. */}
+      <Stack.Screen
+        name="operations-log/record"
+        options={{ title: "Üzemeltetési napló", headerShown: false }}
+      />
+      {/* Jelenléti ív, kezelői oldal (t-20261130-jelenleti-iv-mobil): attendance.manage, a Profilról nyílik. */}
+      <Stack.Screen
+        name="jelenleti-iv/index"
+        options={{ title: "Jelenléti ív" }}
+      />
+      <Stack.Screen
+        name="jelenleti-iv/[userId]/index"
+        options={{ title: "Jelenléti ív" }}
+      />
+      <Stack.Screen
+        name="jelenleti-iv/[userId]/[date]"
+        options={{ title: "Nap jelölése" }}
+      />
+      {/* A saját jelenléti ív és egy napja (t-20261201-jelenleti-sajat-nap): jog nélkül, a Beállításokról nyílik. */}
+      <Stack.Screen
+        name="jelenleti-ivem/index"
+        options={{ title: "Jelenléti ívem" }}
+      />
+      <Stack.Screen name="jelenleti-ivem/[date]" options={{ title: "Napom" }} />
     </Stack>
   );
 }

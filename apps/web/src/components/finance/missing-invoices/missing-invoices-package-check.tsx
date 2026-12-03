@@ -153,26 +153,26 @@ export function PackageUnpaidBlock({
   canManage,
   busyId,
   onAttach,
+  title = "Ki nem fizetett bejövő számlák",
+  description = "A hónap számlái, amelyekhez még nincs banki terhelés. A könyvelői csomagban a számla kelte szerint szerepelnek.",
 }: {
   invoices: readonly MissingInvoicePackageUnpaidInvoice[];
   canManage: boolean;
   busyId: string | null;
   onAttach: (invoice: MissingInvoicePackageUnpaidInvoice, file: File) => void;
+  /** a blokk címe és magyarázata (a terhelés nélkül rendezett számlák ugyanezt a táblát használják) */
+  title?: string;
+  description?: string;
 }) {
   if (invoices.length === 0) return null;
   return (
     <section
-      aria-label="Ki nem fizetett bejövő számlák"
+      aria-label={title}
       className="overflow-hidden rounded-xl bg-white ring-1 ring-pilot-grey-200"
     >
       <div className="px-5 py-4">
-        <h2 className="text-base font-semibold text-pilot-grey-900">
-          Ki nem fizetett bejövő számlák
-        </h2>
-        <p className="mt-1 text-xs text-pilot-grey-500">
-          A hónap számlái, amelyekhez még nincs banki terhelés. A könyvelői
-          csomagban a számla kelte szerint szerepelnek.
-        </p>
+        <h2 className="text-base font-semibold text-pilot-grey-900">{title}</h2>
+        <p className="mt-1 text-xs text-pilot-grey-500">{description}</p>
       </div>
       <PilotDataTable
         columns={[

@@ -10,6 +10,7 @@ import {
 import {
   PERMISSIONS,
   type AuthenticatedUser,
+  type InvoiceCollectionNotInvoiceResponse,
   type InvoiceCollectionSuggestionsResponse,
 } from "@acropora/types";
 
@@ -34,6 +35,13 @@ export class InvoiceCollectionSuggestionsController {
     return this.suggestions.list();
   }
 
+  /** A "Nem számla" kupac, okkal (Balázs 2026-12-02): a lista mellett a fül ezt mutatja. */
+  @Get("not-invoice")
+  @RequirePermissions(PERMISSIONS.FINANCE_VIEW)
+  notInvoice(): Promise<InvoiceCollectionNotInvoiceResponse> {
+    return this.suggestions.notInvoice();
+  }
+
   /** A javasolt PDF, a böngészőben megnyitva (inline): a döntéshez látni kell. */
   @Get(":id/file")
   @Header("Cache-Control", "private, no-store")
@@ -52,6 +60,14 @@ export class InvoiceCollectionSuggestionsController {
   @RequirePermissions(PERMISSIONS.FINANCE_MANAGE)
   accept(@Param("id") id: string, @CurrentUser() user: AuthenticatedUser) {
     return this.suggestions.accept(id, user);
+  }
+
+  /** Vissza a kupacból a döntésre váró listára (a tartalom nem törlődött). */
+  @Post(":id/restore")
+  @HttpCode(204)
+  @RequirePermissions(PERMISSIONS.FINANCE_MANAGE)
+  restore(@Param("id") id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.suggestions.restore(id, user);
   }
 
   @Post(":id/reject")

@@ -3,15 +3,27 @@ import {
   IsBoolean,
   IsArray,
   IsIn,
+  IsInt,
+  IsISO8601,
   IsOptional,
   IsString,
   Matches,
+  Max,
   MaxLength,
+  Min,
   MinLength,
   ValidateIf,
 } from "class-validator";
 
-import { Transform } from "class-transformer";
+import { Transform, Type } from "class-transformer";
+import {
+  ALL_SERVICE_JOB_STATUS_VALUES,
+  COMMON_SERVICE_STATUSES,
+  SERVICE_JOB_LIST_SORT_FIELDS,
+  type CommonServiceStatus,
+  type ServiceJobListSortField,
+  type ServiceJobStatusValue,
+} from "@acropora/types";
 
 import { optionalQueryBoolean } from "../common/query-boolean.util.js";
 import {
@@ -56,6 +68,14 @@ export class CreateServiceJobDto {
   @IsIn(["REPAIR", "MAINTENANCE"])
   @IsOptional()
   kind?: "REPAIR" | "MAINTENANCE";
+  /**
+   * A KARBANTARTÁSI LAP FAJTÁJA (kártya c8f4ec0c): megelőző vagy általános. Csak `kind: MAINTENANCE` mellett adható
+   * meg (a szolgáltatás elutasítja máskülönben), és csak az a lap léptet előre eszköz-esedékességet, amelyiknek van
+   * fajtája. A régi kliensek nem küldik: `null` marad.
+   */
+  @IsIn(["PREVENTIVE", "GENERAL"])
+  @IsOptional()
+  maintenanceKind?: "PREVENTIVE" | "GENERAL" | null;
   /** Csak karbantartási munkához köthető keretszerződés. */
   @IsString() @IsOptional() contractId?: string | null;
   @IsString() @IsOptional() customerId?: string | null;
@@ -245,23 +265,39 @@ export class SetServiceJobAssigneesDto {
  * A HATAROK UGYANAZOK, mint a leirasnal: ugyanaz a `descriptionEditBlocker`,
  * ugyanaz a naplosor. Nem uj ut, egy mezovel tobb.
  */
+// semleges szavak: a hibajegy és a karbantartási lap ugyanezen a végponton szerkeszthető, a validátor a fajtát nem látja (acrobot 56118)
 export class UpdateServiceJobFieldsDto {
   /** A felvitel szabalyaval egyezoen (`CreateServiceJobDto`): 1..300. */
   @IsOptional()
-  @IsString({ message: "A hibajegy címe szöveg legyen." })
-  @MinLength(1, { message: "A hibajegy címét nem lehet üresen hagyni." })
+  @IsString({ message: "A cím szöveg legyen." })
+  @MinLength(1, { message: "A címet nem lehet üresen hagyni." })
   @MaxLength(300, {
-    message: "A hibajegy címe legfeljebb 300 karakter lehet.",
+    message: "A cím legfeljebb 300 karakter lehet.",
   })
   title?: string;
 
   @IsOptional()
   @ValidateIf((_, value) => value !== null)
-  @IsString({ message: "A hibajegy leírása szöveg legyen." })
+  @IsString({ message: "A leírás szöveg legyen." })
   @MaxLength(4000, {
-    message: "A hibajegy leírása legfeljebb 4000 karakter lehet.",
+    message: "A leírás legfeljebb 4000 karakter lehet.",
   })
   description?: string | null;
+}
+
+/** A karbantartási lap fajtájának átállítása (kártya c8f4ec0c): az aláírás előtt megelőzőről általánosra (vagy vissza). */
+export class SetMaintenanceKindDto {
+  @IsIn(["PREVENTIVE", "GENERAL"]) maintenanceKind!: "PREVENTIVE" | "GENERAL";
+}
+
+/**
+ * AZ ÁLTALÁNOS KARBANTARTÁS EGY LÉPÉSÉNEK RÖGZÍTÉSE (kártya e8d15fd8). Az `at` a telefon ideje (offline sorból órákkal később is beérhet, és a beérkezés ideje hamis lenne);
+ * a szerver a mostanira vágja, és a lap létrehozása előtti időt a létrehozásra emeli. Hiányában a szerver ideje.
+ */
+export class RecordMaintenanceStepDto {
+  @IsIn(["REMOVED", "AT_SERVICE", "REINSTALLED", "COMMISSIONED"])
+  step!: "REMOVED" | "AT_SERVICE" | "REINSTALLED" | "COMMISSIONED";
+  @IsISO8601({ strict: true }) @IsOptional() at?: string;
 }
 
 export class SetServiceJobPlacementDto {
@@ -334,6 +370,14 @@ export class ServiceJobListQueryDto {
   scope?: ServiceJobListScope;
 
   /**
+   * A KARBANTARTÁS FÜLE (f4590db6): `progress` a még nem kész, `done` a kész lapok (minden munkalapjuk legutolsó verziója aláírt). Csak
+   * `kind=MAINTENANCE` mellett hat; a szerver szűr, nem a kliens, mert a lista a legújabb kétszázat adja.
+   */
+  @IsIn(["progress", "done"])
+  @IsOptional()
+  maintenanceState?: "progress" | "done";
+
+  /**
    * SZABAD SZAVAS KERESES, A SZERVEREN.
    *
    * A MUNKALAP-LISTA MAR IGY MUKODIK (worksheets.repository.ts), es ugyanaz a
@@ -355,6 +399,18 @@ export class ServiceJobListQueryDto {
   search?: string;
 
   /**
+   * A LÉTREHOZÁS NAPJÁNAK TÓL-IG SZŰRŐJE (Luca, 2026-11-20 09:39 UTC): `ÉÉÉÉ-HH-NN`, a budapesti naptári nap, mindkét határnap
+   * benne van, bármelyik elhagyható. Ugyanaz a szabály, mint a munkalap-lista „Megnyitva" szűrőjéé (`createdDayRange`). A
+   * SZERVEREN szűr, mert a lista a legújabb kétszázat adja: kliensoldalon egy régebbi tartomány üresnek látszana.
+   */
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: "A dátum alakja ÉÉÉÉ-HH-NN." })
+  @IsOptional()
+  createdFrom?: string;
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: "A dátum alakja ÉÉÉÉ-HH-NN." })
+  @IsOptional()
+  createdTo?: string;
+
+  /**
    * A REJTETT JEGYEK IS JÖJJENEK. Alapból nem jönnek.
    *
    * Ugyanaz a mező és ugyanaz a szabály, mint a munkalap-listán: a kapcsoló
@@ -366,6 +422,72 @@ export class ServiceJobListQueryDto {
   @Transform(({ value }: { value: unknown }) => optionalQueryBoolean(value))
   @IsBoolean()
   includeHidden?: boolean;
+
+  /**
+   * A LAPOZÁS (picasso, f0b70dbd, 8. pont; acrobot 61735). A `page` MEGADÁSA KAPCSOLJA BE: nélküle a lista a régi alakú (a legújabb
+   * kétszáz sor és a `truncated` jelző, amit a mobil és a régi lista ismer), vele a válasz egy oldal és a `pagination`. A `pageSize` alapja 25.
+   */
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @IsOptional()
+  page?: number;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(10)
+  @Max(100)
+  @IsOptional()
+  pageSize?: number;
+
+  /** A rendezett oszlop és az irány (`SERVICE_JOB_LIST_SORT_FIELDS`); nélkülük a létrehozás ideje, a legújabb elöl. */
+  @IsIn(SERVICE_JOB_LIST_SORT_FIELDS)
+  @IsOptional()
+  sort?: ServiceJobListSortField;
+
+  @IsIn(["asc", "desc"])
+  @IsOptional()
+  direction?: "asc" | "desc";
+
+  /**
+   * AZ ÁLLAPOT-SZŰRŐ, VESSZŐVEL ELVÁLASZTVA (`NEW,TRIAGED`): a fülek ezt kérik, hogy a ful száma, az oldalszám és a sorok mindig
+   * egyezzenek (eddig a fülek a betöltött sorokon szűrtek). Üres vagy hiányzó: minden állapot. Az ismeretlen állapot 400.
+   */
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === "string"
+      ? value
+          .split(",")
+          .map((part) => part.trim())
+          .filter(Boolean)
+      : value,
+  )
+  @IsArray()
+  @ArrayMaxSize(ALL_SERVICE_JOB_STATUS_VALUES.length)
+  @IsIn(ALL_SERVICE_JOB_STATUS_VALUES, { each: true })
+  statuses?: ServiceJobStatusValue[];
+
+  /**
+   * A KÖZÖS ÁLLAPOT-SZŰRŐ, VESSZŐVEL ELVÁLASZTVA (`NEW,DONE`; kártya 7f23785c): a közös öt állapot füleié. A levezetett Elkészült a
+   * szerveren szűrődik, ugyanazzal a feltétellel, mint a számlálója (`common-status-where.ts`). Üres vagy hiányzó: nincs szűkítés.
+   */
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === "string"
+      ? value
+          .split(",")
+          .map((part) => part.trim())
+          .filter(Boolean)
+      : value,
+  )
+  @IsArray()
+  @ArrayMaxSize(COMMON_SERVICE_STATUSES.length)
+  @IsIn(COMMON_SERVICE_STATUSES, { each: true })
+  commonStatuses?: CommonServiceStatus[];
+
+  /** A partner és a helyszín szűrője (a hibajegy partnere, illetve pontosan az a helyszín): eddig a lap szűrt a betöltött sorokon. */
+  @IsString() @IsOptional() customerId?: string;
+  @IsString() @IsOptional() departmentId?: string;
 }
 
 /**

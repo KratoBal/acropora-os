@@ -611,6 +611,18 @@ describe("ContentRowActions -- the article editor link", () => {
     ).toHaveAttribute("href", "/tartalom/c1/cikk");
   });
 
+  it("links a video script to the same editor page, under its own name", () => {
+    render(
+      <ContentRowActions
+        item={item({ channel: "VIDEO_SCRIPT" })}
+        onDone={() => {}}
+      />,
+    );
+    expect(
+      screen.getByRole("link", { name: "Forgatókönyv szerkesztése" }),
+    ).toHaveAttribute("href", "/tartalom/c1/cikk");
+  });
+
   it("offers no editor link on a post", () => {
     render(<ContentRowActions item={item()} onDone={() => {}} />);
     expect(

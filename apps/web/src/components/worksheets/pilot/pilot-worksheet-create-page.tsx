@@ -1,6 +1,16 @@
 "use client";
 
-import { Alert, Icon, PageHeader, PAGE_GUTTER_X } from "@acropora/ui";
+import { PilotBackLink } from "@/components/pilot/pilot-back-link";
+import {
+  Alert,
+  PageHeader,
+  PAGE_GUTTER_X,
+  PilotField,
+  PilotFieldPair,
+  PilotFormActions,
+  PilotFormCard,
+  PilotFormLayout,
+} from "@acropora/ui";
 import {
   hasPermission,
   PERMISSIONS,
@@ -9,7 +19,7 @@ import {
 } from "@acropora/types";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
 import { useReturnTo } from "@/components/navigation-history";
@@ -17,12 +27,17 @@ import { ServiceOfflineNotice } from "@/components/service/service-offline-notic
 import { serviceJobsApi } from "@/lib/api/service-jobs";
 import { worksheetsApi } from "@/lib/api/worksheets";
 import { JobAssetPicker } from "@/components/service-jobs/job-asset-picker";
+import { PilotWaitingField } from "@/components/pilot/pilot-waiting-field";
 import { buildSiteOptions } from "@/lib/partners/site-tree";
 import {
   toggleAssignee,
   useAssignableUsers,
   WorksheetAssigneePicker,
 } from "../worksheet-assignee-picker";
+import {
+  maintenanceAssigneePrefill,
+  type PrefillJobAssignee,
+} from "./worksheet-assignee-prefill";
 import {
   emptyLine,
   toLineInput,
@@ -31,9 +46,6 @@ import {
 } from "../worksheet-line-editor";
 import {
   PilotButton,
-  PilotCard,
-  PilotCardHeader,
-  PilotFormField,
   PilotInput,
   PilotSelect,
   PilotThemeRoot,
@@ -117,6 +129,9 @@ interface HeaderDraft {
   dueDate: string;
 }
 
+/** A munkalap tárgyának hossz-korlátja (a szerver `MaxLength(500)`-ja): az előtöltött cím nem lehet hosszabb. */
+const SUBJECT_MAX_LENGTH = 500;
+
 function emptyHeader(): HeaderDraft {
   return {
     subject: "",
@@ -159,7 +174,19 @@ export function PilotWorksheetCreatePage() {
     name: "",
   });
   const [assigneeIds, setAssigneeIds] = useState<string[]>([]);
+  // A karbantartási lap felelősei (kártya d91005e9): a lap betöltése után, és csak karbantartási lapnál, előtöltik a
+  // felelősöket. A felvivő bármikor átírhatja: ha már nyúlt a listához, az előtöltés nem írja felül.
+  const [jobAssignees, setJobAssignees] = useState<PrefillJobAssignee[] | null>(
+    null,
+  );
+  const [prefillDropped, setPrefillDropped] = useState<PrefillJobAssignee[]>(
+    [],
+  );
+  const assigneesTouched = useRef(false);
+  const assigneesPrefilled = useRef(false);
   const [assetIds, setAssetIds] = useState<string[]>([]);
+  // a mező-hibák az első mentési kísérlet UTÁN látszanak (előtte az összesítő és a halvány gomb jelez)
+  const [showErrors, setShowErrors] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [ticketCustomerId, setTicketCustomerId] = useState<string | null>(null);
@@ -170,12 +197,37 @@ export function PilotWorksheetCreatePage() {
     string | null
   >(null);
   const [ticketJobNumber, setTicketJobNumber] = useState<string | null>(null);
+  // A karbantartásnak semmi köze a hibajegyekhez (Balázs, 2026-11-18): a karbantartási lapról nyitott űrlap a karbantartás szavait és útvonalát használja.
+  const [ticketKind, setTicketKind] = useState<"REPAIR" | "MAINTENANCE">(
+    "REPAIR",
+  );
+  const maintenance = ticketKind === "MAINTENANCE";
+  const parentHref = `${maintenance ? "/szerviz/karbantartas" : "/szerviz/hibajegyek"}/${ticketId}`;
   const [ticketError, setTicketError] = useState<string | null>(null);
 
   const { candidates, error: candidatesError } = useAssignableUsers(
     token,
     canManage,
   );
+
+  useEffect(() => {
+    if (
+      jobAssignees === null ||
+      assigneesPrefilled.current ||
+      assigneesTouched.current
+    )
+      return;
+    // a kiosztható kollégák listája kell hozzá: addig nem tudjuk, kik oszthatók ki
+    if (candidates.length === 0 && !candidatesError) return;
+    assigneesPrefilled.current = true;
+    const { selected, dropped } = maintenanceAssigneePrefill({
+      kind: "MAINTENANCE",
+      jobAssignees,
+      candidates,
+    });
+    setAssigneeIds(selected);
+    setPrefillDropped(dropped);
+  }, [candidates, candidatesError, jobAssignees]);
 
   useEffect(() => {
     if (!canManage) return;
@@ -242,9 +294,29 @@ export function PilotWorksheetCreatePage() {
       .then((job) => {
         setTicketError(null);
         setTicketJobNumber(job.jobNumber);
+        setTicketKind(job.kind === "MAINTENANCE" ? "MAINTENANCE" : "REPAIR");
+        // A MUNKALAP TÁRGYA A LAP CÍME (Luca, 2026-11-20): a hibajegyből és a karbantartási lapról nyitott munkalap tárgya
+        // előre a lap címe, szerkeszthetően. CSAK ÜRES mezőt tölt: amit a felvivő már beírt, azt nem írja felül (a betöltés
+        // alatt is gépelhet), és a mező jogos kiürítése után sem tér vissza (az előtöltés a betöltéskor fut, egyszer).
+        const title = typeof job.title === "string" ? job.title.trim() : "";
+        if (title)
+          setHeader((current) =>
+            current.subject.trim()
+              ? current
+              : { ...current, subject: title.slice(0, SUBJECT_MAX_LENGTH) },
+          );
+        if (job.kind === "MAINTENANCE")
+          setJobAssignees(
+            (job.assignees ?? []).map((assignee) => ({
+              userId: assignee.userId,
+              name: assignee.name,
+            })),
+          );
         if (job.customerId === null) {
           setTicketError(
-            "Ehhez a hibajegyhez még nincs partner. Először állítsd be a hibajegy partnerét, és utána nyiss alá munkalapot.",
+            job.kind === "MAINTENANCE"
+              ? "Ehhez a karbantartási laphoz még nincs partner. Először állítsd be a lap partnerét, és utána nyiss alá munkalapot."
+              : "Ehhez a hibajegyhez még nincs partner. Először állítsd be a hibajegy partnerét, és utána nyiss alá munkalapot.",
           );
           return;
         }
@@ -259,7 +331,7 @@ export function PilotWorksheetCreatePage() {
         setTicketError(
           cause instanceof Error
             ? cause.message
-            : "A hibajegy nem tölthető be, ezért a partnere sem állítható be automatikusan.",
+            : "A lap nem tölthető be, ezért a partnere sem állítható be automatikusan.",
         );
       });
     return () => controller.abort();
@@ -340,164 +412,214 @@ export function PilotWorksheetCreatePage() {
     ticketCustomerId === null ||
     partners.some((partner) => partner.customerId === ticketCustomerId);
 
-  const missing: string[] = [];
-  if (!customerId) missing.push("Partner");
-  if (!departmentId) missing.push("Alegység");
-  if (!header.subject.trim()) missing.push("Tárgy");
+  // a hiányzó kötelező mezők (a szabály a régi: partner, helyszín, tárgy), a megjelenő név és a doboz azonosítója (ide görget a mentés gomb)
+  const missingFields: { label: string; fieldId: string }[] = [];
+  if (!customerId)
+    missingFields.push({ label: "Partner", fieldId: "munkalap-partner-mezo" });
+  if (!departmentId)
+    missingFields.push({
+      label: "Helyszín",
+      fieldId: "munkalap-helyszin-mezo",
+    });
+  if (!header.subject.trim())
+    missingFields.push({ label: "Tárgy", fieldId: "munkalap-targy-mezo" });
+  const missing = missingFields.map((field) => field.label);
   const canSubmit = missing.length === 0;
+  const errorOf = (label: string, sentence: string) =>
+    showErrors && missing.includes(label) ? sentence : null;
+  // a halvány mentés gomb kattintható: hiányzó mezőnél megmutatja a hibákat és az első hibás mezőhöz görget (nem ment)
+  const onSubmitClick = () => {
+    if (canSubmit) {
+      void submit();
+      return;
+    }
+    setShowErrors(true);
+    const first = missingFields[0];
+    if (first) {
+      const box = document.getElementById(first.fieldId);
+      box?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+      box
+        ?.querySelector<HTMLElement>("input, select, textarea, button")
+        ?.focus({ preventScroll: true });
+    }
+  };
 
   return (
     <PilotThemeRoot bleed className="min-h-screen bg-pilot-grey-50">
       <div className={`${PAGE_GUTTER_X} pt-6`}>
-        <Link
-          href={backToList.href}
-          className="mb-3 flex items-center gap-1.5 text-xs text-pilot-grey-400 transition-colors hover:text-pilot-grey-700"
-        >
-          <Icon name="chevron-left" size={12} />
+        <PilotBackLink href={backToList.href}>
           {backToList.fromWithinApp ? "Vissza" : "Munkalapok"}
-        </Link>
+        </PilotBackLink>
         <PageHeader title="Új munkalap" />
       </div>
 
-      <div className={`flex max-w-3xl flex-col gap-5 ${PAGE_GUTTER_X} py-6`}>
-        <ServiceOfflineNotice state={{ kind: "form" }} pilot />
-        {error ? (
-          <Alert variant="danger" title="Hiba" description={error} />
-        ) : null}
-        {ticketError ? (
-          <Alert
-            variant="danger"
-            title="A hibajegy oldaláról"
-            description={ticketError}
-          />
-        ) : null}
-        {/*
-          A (C) HIÁNY 1/2: A HIBAJEGY SORA. Csak akkor jelenik meg, ha a lap
-          egy jegyből nyílt ÉS a jegy száma megjött -- a Figma feltétel nélkül
-          rajzolja (`linkedHibajegy &&`), itt a valódi betöltés dönti el.
-        */}
-        {ticketId && ticketJobNumber ? (
-          <div className="rounded-lg bg-pilot-grey-50 px-4 py-3 text-sm text-pilot-grey-600 ring-1 ring-pilot-grey-200">
-            Hibajegy:{" "}
-            <Link
-              href={`/szerviz/hibajegyek/${ticketId}`}
-              className="font-mono font-medium text-pilot-grey-800 hover:text-pilot-aqua-700"
-            >
-              {ticketJobNumber}
-            </Link>
-          </div>
-        ) : null}
-
-        <PilotCard>
-          <PilotCardHeader title="Hozzárendelés" />
-          <div className="grid grid-cols-1 gap-x-6 gap-y-5 p-5 sm:grid-cols-2">
-            <PilotFormField
-              label="Partner"
-              required
-              help={
-                noSelectablePartners
-                  ? "Csak az a partner választható, akinél be van pipálva a Szerviz, és van munkalap-rövidítése. A rövidítést a partner adatlapján lehet felvinni."
-                  : undefined
-              }
-            >
-              <PilotSelect
-                aria-label="Partner"
-                value={customerId}
-                disabled={ticketCustomerId !== null}
-                onChange={(value) => {
-                  setCustomerId(value);
-                  setDepartmentId("");
-                }}
-              >
-                <option value="">
-                  {noSelectablePartners
-                    ? "Nincs választható szerviz partner"
-                    : "Válassz partnert…"}
-                </option>
-                {partnerOptions.map((partner) => (
-                  <option key={partner.id} value={partner.id}>
-                    {partner.displayName}
-                  </option>
-                ))}
-              </PilotSelect>
-            </PilotFormField>
-            <PilotFormField
-              label="Alegység"
-              required
-              help={
-                ticketUnitArchived
-                  ? `A hibajegy helyszíne (${ticketDepartmentName ?? "ismeretlen"}) archivált, ezért nem tölthető elő. Válassz aktív alegységet.`
-                  : noSelectableUnits
-                    ? ticketPartnerIsMirror
-                      ? "Ehhez a partnerhez még nincs alegység. Vegyél fel egyet lent."
-                      : "Ehhez a hibajegyhez nem tartozhat alegység: a partnere nem szerviz partnerként van felvéve. A jegy partnerét kell rendbe tenni."
-                    : "A munkalapszám első tagja is ebből lesz."
-              }
-            >
-              <PilotSelect
-                aria-label="Alegység"
-                value={departmentId}
-                disabled={!customerId}
-                onChange={setDepartmentId}
-              >
-                <option value="">Válasszon alegységet…</option>
-                {departmentOptions.map((department) => (
-                  <option key={department.id} value={department.id}>
-                    {department.label}
-                  </option>
-                ))}
-              </PilotSelect>
-              <button
-                type="button"
-                onClick={() => setNewDepartmentOpen((open) => !open)}
-                disabled={!customerId}
-                className="mt-1.5 cursor-pointer text-xs text-pilot-aqua-600 transition hover:text-pilot-aqua-800 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                {newDepartmentOpen ? "− Mégsem" : "+ Új alegység hozzáadása"}
-              </button>
-            </PilotFormField>
-            {newDepartmentOpen && customerId ? (
-              <>
-                <PilotFormField label="Szülő helyszín">
-                  <PilotSelect
-                    aria-label="Szülő helyszín"
-                    value={newDepartment.parentId}
-                    onChange={(value) =>
-                      setNewDepartment((current) => ({
-                        ...current,
-                        parentId: value,
-                      }))
-                    }
-                  >
-                    <option value="">Legfelső szint</option>
-                    {departmentOptions.map((department) => (
-                      <option key={department.id} value={department.id}>
-                        {department.label}
-                      </option>
-                    ))}
-                  </PilotSelect>
-                </PilotFormField>
-                <PilotFormField label="Új alegység kódja">
-                  <PilotInput
-                    aria-label="Új alegység kódja"
-                    value={newDepartment.code}
-                    placeholder="pl. CAP-UJ"
-                    onChange={(value) =>
-                      setNewDepartment((current) => ({
-                        ...current,
-                        code: value,
-                      }))
-                    }
-                  />
-                </PilotFormField>
-                <PilotFormField
-                  label="Új alegység neve"
-                  required
-                  className="sm:col-span-2"
+      <div className={`${PAGE_GUTTER_X} py-6`}>
+        <PilotFormLayout
+          top={
+            <>
+              <ServiceOfflineNotice state={{ kind: "form" }} pilot />
+              {error ? (
+                <Alert variant="danger" title="Hiba" description={error} />
+              ) : null}
+              {ticketError ? (
+                <Alert
+                  variant="danger"
+                  title={
+                    maintenance
+                      ? "A karbantartási lapról"
+                      : "A hibajegy oldaláról"
+                  }
+                  description={ticketError}
+                />
+              ) : null}
+            </>
+          }
+          afterText="Mentés után megnyílik az új munkalap adatlapja, ahol a tételeket és a felelőst is szerkesztheted, és ahol a munkalapot kiállíthatod és lezárhatod. A felelősnek kiosztott kollégák értesítést kapnak."
+          actions={
+            <PilotFormActions
+              missing={missing}
+              busy={saving}
+              submitLabel="Mentés"
+              busyLabel="Mentés…"
+              onCancel={() => router.push(backToList.href)}
+              onSubmit={onSubmitClick}
+            />
+          }
+        >
+          <PilotFormCard title="Kinek és hol?">
+            {/*
+              A HIBAJEGY SORA. Csak akkor jelenik meg, ha a lap egy jegyből nyílt ÉS a jegy száma megjött -- a Figma feltétel nélkül
+              rajzolja (`linkedHibajegy &&`), itt a valódi betöltés dönti el.
+            */}
+            {ticketId && ticketJobNumber ? (
+              <div className="rounded-lg bg-pilot-grey-50 px-4 py-3 text-sm text-pilot-grey-600 ring-1 ring-pilot-grey-200">
+                {maintenance ? "Karbantartási lap:" : "Hibajegy:"}{" "}
+                <Link
+                  href={parentHref}
+                  className="font-mono font-medium text-pilot-grey-800 hover:text-pilot-aqua-700"
                 >
-                  <div className="flex gap-2">
+                  {ticketJobNumber}
+                </Link>
+              </div>
+            ) : null}
+            <PilotFieldPair>
+              <PilotField
+                id="munkalap-partner-mezo"
+                label="Partner"
+                requirement="required"
+                error={errorOf("Partner", "Válassz partnert.")}
+                help={
+                  noSelectablePartners
+                    ? "Csak az a partner választható, akinél be van pipálva a Szerviz, és van munkalap-rövidítése. A rövidítést a partner adatlapján lehet felvinni."
+                    : undefined
+                }
+              >
+                <PilotSelect
+                  aria-label="Partner"
+                  value={customerId}
+                  disabled={ticketCustomerId !== null}
+                  onChange={(value) => {
+                    setCustomerId(value);
+                    setDepartmentId("");
+                  }}
+                >
+                  <option value="">
+                    {noSelectablePartners
+                      ? "Nincs választható szerviz partner"
+                      : "Válassz partnert…"}
+                  </option>
+                  {partnerOptions.map((partner) => (
+                    <option key={partner.id} value={partner.id}>
+                      {partner.displayName}
+                    </option>
+                  ))}
+                </PilotSelect>
+              </PilotField>
+              <PilotField
+                id="munkalap-helyszin-mezo"
+                label="Helyszín"
+                requirement="required"
+                error={errorOf("Helyszín", "Válassz helyszínt.")}
+                help={
+                  ticketUnitArchived
+                    ? `A ${maintenance ? "karbantartási lap" : "hibajegy"} helyszíne (${ticketDepartmentName ?? "ismeretlen"}) archivált, ezért nem tölthető elő. Válassz aktív helyszínt.`
+                    : noSelectableUnits
+                      ? ticketPartnerIsMirror
+                        ? "Ehhez a partnerhez még nincs helyszín. Vegyél fel egyet lent."
+                        : maintenance
+                          ? "Ehhez a karbantartási laphoz nem tartozhat helyszín: a partnere nem szerviz partnerként van felvéve. A lap partnerét kell rendbe tenni."
+                          : "Ehhez a hibajegyhez nem tartozhat helyszín: a partnere nem szerviz partnerként van felvéve. A jegy partnerét kell rendbe tenni."
+                      : "A munkalapszám első tagja is ebből lesz."
+                }
+              >
+                <PilotSelect
+                  aria-label="Helyszín"
+                  value={departmentId}
+                  disabled={!customerId}
+                  onChange={setDepartmentId}
+                >
+                  {/* the disabled field says what it waits for (Picasso 3.7) */}
+                  <option value="">
+                    {customerId
+                      ? "Válassz helyszínt…"
+                      : "Előbb válassz partnert"}
+                  </option>
+                  {departmentOptions.map((department) => (
+                    <option key={department.id} value={department.id}>
+                      {department.label}
+                    </option>
+                  ))}
+                </PilotSelect>
+                <button
+                  type="button"
+                  onClick={() => setNewDepartmentOpen((open) => !open)}
+                  disabled={!customerId}
+                  className="mt-1.5 cursor-pointer self-start text-xs text-pilot-aqua-600 transition hover:text-pilot-aqua-800 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {newDepartmentOpen ? "− Mégsem" : "+ Új helyszín hozzáadása"}
+                </button>
+              </PilotField>
+            </PilotFieldPair>
+            {newDepartmentOpen && customerId ? (
+              <div className="flex flex-col gap-5 rounded-lg bg-pilot-grey-50 p-4 ring-1 ring-pilot-grey-200">
+                <PilotFieldPair>
+                  <PilotField label="Szülő helyszín" requirement="optional">
+                    <PilotSelect
+                      aria-label="Szülő helyszín"
+                      value={newDepartment.parentId}
+                      onChange={(value) =>
+                        setNewDepartment((current) => ({
+                          ...current,
+                          parentId: value,
+                        }))
+                      }
+                    >
+                      <option value="">Legfelső szint</option>
+                      {departmentOptions.map((department) => (
+                        <option key={department.id} value={department.id}>
+                          {department.label}
+                        </option>
+                      ))}
+                    </PilotSelect>
+                  </PilotField>
+                  <PilotField label="Új helyszín kódja" requirement="required">
                     <PilotInput
-                      aria-label="Új alegység neve"
+                      aria-label="Új helyszín kódja"
+                      value={newDepartment.code}
+                      placeholder="pl. CAP-UJ"
+                      onChange={(value) =>
+                        setNewDepartment((current) => ({
+                          ...current,
+                          code: value,
+                        }))
+                      }
+                    />
+                  </PilotField>
+                </PilotFieldPair>
+                <PilotField label="Új helyszín neve" requirement="required">
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <PilotInput
+                      aria-label="Új helyszín neve"
                       value={newDepartment.name}
                       placeholder="pl. Hátsó medence"
                       onChange={(value) =>
@@ -514,19 +636,21 @@ export function PilotWorksheetCreatePage() {
                       }
                       onClick={() => void addDepartment()}
                     >
-                      Alegység felvitele
+                      Helyszín felvitele
                     </PilotButton>
                   </div>
-                </PilotFormField>
-              </>
+                </PilotField>
+              </div>
             ) : null}
-          </div>
-        </PilotCard>
+          </PilotFormCard>
 
-        <PilotCard>
-          <PilotCardHeader title="Munkalap adatai" />
-          <div className="grid grid-cols-1 gap-x-6 gap-y-5 p-5 sm:grid-cols-2">
-            <PilotFormField label="Tárgy" required className="sm:col-span-2">
+          <PilotFormCard title="Mi a munka?">
+            <PilotField
+              id="munkalap-targy-mezo"
+              label="Tárgy"
+              requirement="required"
+              error={errorOf("Tárgy", "Add meg a munkalap tárgyát.")}
+            >
               <PilotInput
                 aria-label="Tárgy"
                 value={header.subject}
@@ -535,62 +659,8 @@ export function PilotWorksheetCreatePage() {
                   setHeader((current) => ({ ...current, subject: value }))
                 }
               />
-            </PilotFormField>
-            <PilotFormField label="Keltezés">
-              <PilotInput
-                aria-label="Keltezés"
-                type="date"
-                value={header.issueDate}
-                onChange={(value) =>
-                  setHeader((current) => ({ ...current, issueDate: value }))
-                }
-              />
-            </PilotFormField>
-            <PilotFormField label="Határidő">
-              <PilotInput
-                aria-label="Határidő"
-                type="date"
-                value={header.dueDate}
-                onChange={(value) =>
-                  setHeader((current) => ({ ...current, dueDate: value }))
-                }
-              />
-            </PilotFormField>
-            <PilotFormField label="Teljesítés">
-              <PilotInput
-                aria-label="Teljesítés"
-                type="date"
-                value={header.fulfillmentDate}
-                onChange={(value) =>
-                  setHeader((current) => ({
-                    ...current,
-                    fulfillmentDate: value,
-                  }))
-                }
-              />
-            </PilotFormField>
-            <PilotFormField
-              label="Felelősök"
-              className="sm:col-span-2"
-              help="Elhagyható: a kiosztás a lap adatlapján később is elvégezhető."
-            >
-              <div className="space-y-1">
-                <WorksheetAssigneePicker
-                  pilot
-                  candidates={candidates}
-                  selected={assigneeIds}
-                  onToggle={(userId) =>
-                    setAssigneeIds((current) => toggleAssignee(current, userId))
-                  }
-                />
-                {candidatesError ? (
-                  <p className="text-xs font-medium text-red-600">
-                    {candidatesError}
-                  </p>
-                ) : null}
-              </div>
-            </PilotFormField>
-            <PilotFormField label="Megjegyzés" className="sm:col-span-2">
+            </PilotField>
+            <PilotField label="Megjegyzés" requirement="optional">
               <textarea
                 aria-label="Megjegyzés"
                 rows={3}
@@ -603,64 +673,123 @@ export function PilotWorksheetCreatePage() {
                 }
                 className="w-full resize-none rounded-md px-3 py-1.5 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-200 placeholder:text-pilot-grey-300 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
               />
-            </PilotFormField>
-          </div>
-        </PilotCard>
-
-        <WorksheetLineEditor
-          pilot
-          lines={lines}
-          onChange={setLines}
-          disabled={saving}
-        />
-
-        <PilotCard>
-          <PilotCardHeader title="Érintett eszközök" />
-          <div className="p-5">
-            {departmentId ? (
-              <>
-                <p className="mb-3 text-xs text-pilot-grey-400">
-                  Elhagyható. A hibajegyből nyitott lap a jegy eszközeivel
-                  indul; itt levehetők és továbbiak felvehetők.
-                </p>
+            </PilotField>
+            <WorksheetLineEditor
+              pilot
+              bare
+              lines={lines}
+              onChange={setLines}
+              disabled={saving}
+            />
+            <PilotField
+              label="Érintett eszközök"
+              requirement="optional"
+              help={
+                departmentId
+                  ? maintenance
+                    ? "A karbantartási lapból nyitott munkalap a lap eszközeivel indul; itt levehetők és továbbiak felvehetők."
+                    : "A hibajegyből nyitott lap a jegy eszközeivel indul; itt levehetők és továbbiak felvehetők."
+                  : "Az eszközök a helyszín részfájából jönnek."
+              }
+            >
+              {departmentId ? (
                 <JobAssetPicker
                   departmentId={departmentId}
                   selected={assetIds}
                   onChange={setAssetIds}
                 />
-              </>
-            ) : (
-              <p className="text-xs italic text-pilot-grey-400">
-                Előbb válassz alegységet: az eszközök a helyszín részfájából
-                jönnek.
-              </p>
-            )}
-          </div>
-        </PilotCard>
+              ) : (
+                <PilotWaitingField waitingFor="Előbb válassz helyszínt" />
+              )}
+            </PilotField>
+          </PilotFormCard>
 
-        {/*
-          A (C) HIÁNY 2/2: "KÖTELEZŐ: X, Y" A MENTÉS GOMB ALATT, csak amíg a
-          gomb inaktív -- a minta a pilot-asset-create-page.tsx-ből jön.
-        */}
-        <div className="flex items-center gap-4 pb-8">
-          <Link href={backToList.href}>
-            <PilotButton variant="secondary" disabled={saving}>
-              Mégse
-            </PilotButton>
-          </Link>
-          <PilotButton
-            variant="primary"
-            disabled={!canSubmit || saving}
-            onClick={() => void submit()}
-          >
-            {saving ? "Mentés…" : "Mentés"}
-          </PilotButton>
-          {missing.length > 0 ? (
-            <p className="text-xs text-pilot-grey-400">
-              Kötelező: {missing.join(", ")}
-            </p>
-          ) : null}
-        </div>
+          <PilotFormCard title="Mikor?">
+            <PilotFieldPair>
+              <PilotField label="Keltezés" requirement="optional">
+                <PilotInput
+                  aria-label="Keltezés"
+                  type="date"
+                  value={header.issueDate}
+                  onChange={(value) =>
+                    setHeader((current) => ({ ...current, issueDate: value }))
+                  }
+                />
+              </PilotField>
+              <PilotField label="Határidő" requirement="optional">
+                <PilotInput
+                  aria-label="Határidő"
+                  type="date"
+                  value={header.dueDate}
+                  onChange={(value) =>
+                    setHeader((current) => ({ ...current, dueDate: value }))
+                  }
+                />
+              </PilotField>
+            </PilotFieldPair>
+            <PilotFieldPair>
+              <PilotField label="Teljesítés" requirement="optional">
+                <PilotInput
+                  aria-label="Teljesítés"
+                  type="date"
+                  value={header.fulfillmentDate}
+                  onChange={(value) =>
+                    setHeader((current) => ({
+                      ...current,
+                      fulfillmentDate: value,
+                    }))
+                  }
+                />
+              </PilotField>
+            </PilotFieldPair>
+          </PilotFormCard>
+
+          <PilotFormCard title="Ki felel érte?">
+            <PilotField
+              label="Felelős"
+              requirement="optional"
+              help="A kiosztás a lap adatlapján később is elvégezhető."
+            >
+              <div className="space-y-1">
+                <WorksheetAssigneePicker
+                  pilot
+                  candidates={candidates}
+                  selected={assigneeIds}
+                  onToggle={(userId) => {
+                    assigneesTouched.current = true;
+                    setAssigneeIds((current) =>
+                      toggleAssignee(current, userId),
+                    );
+                  }}
+                />
+                {jobAssignees && jobAssignees.length > 0 ? (
+                  <p
+                    className="text-xs text-pilot-grey-500"
+                    data-testid="assignee-prefill-note"
+                  >
+                    A karbantartási lap felelősei előre ki vannak jelölve; itt
+                    módosíthatók.
+                  </p>
+                ) : null}
+                {prefillDropped.length > 0 ? (
+                  <p
+                    className="text-xs font-medium text-amber-700"
+                    data-testid="assignee-prefill-dropped"
+                  >
+                    A karbantartási lap felelősei közül nem jelölhető ki a
+                    munkalapra: {prefillDropped.map((p) => p.name).join(", ")}{" "}
+                    (a szerepkörük nem engedi).
+                  </p>
+                ) : null}
+                {candidatesError ? (
+                  <p className="text-xs font-medium text-red-600">
+                    {candidatesError}
+                  </p>
+                ) : null}
+              </div>
+            </PilotField>
+          </PilotFormCard>
+        </PilotFormLayout>
       </div>
     </PilotThemeRoot>
   );

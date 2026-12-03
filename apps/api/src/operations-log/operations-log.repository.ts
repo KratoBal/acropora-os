@@ -1,5 +1,8 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Logger } from "@nestjs/common";
 import { prisma, type Prisma } from "@acropora/database";
+import { assetOwnerScopeWhere } from "../service-assets/service-assets.types.js";
+import { buildUnitPaths } from "../service-assets/unit-path.js";
+import { targetOfRow } from "./template-target.js";
 import type {
   OperationsMeterRole,
   OperationsTaskFieldDto,
@@ -13,11 +16,13 @@ const TEMPLATE_SELECT = {
   name: true,
   description: true,
   frequency: true,
-  assetId: true,
   assetCategoryId: true,
   isActive: true,
+  uniformRecording: true,
   updatedAt: true,
-  asset: { select: { id: true, assetNumber: true, name: true } },
+  assets: {
+    select: { asset: { select: { id: true, assetNumber: true, name: true } } },
+  },
   assetCategory: { select: { id: true, name: true } },
   fields: {
     select: {
@@ -53,15 +58,26 @@ export interface OperationsTaskTemplateWrite {
   name: string;
   description: string | null;
   frequency: OperationsTaskFrequency;
-  assetId: string | null;
+  /** A kézzel választott eszközlista (az azonosítók egyediek); üres, ha a cél kategória. */
+  assetIds: string[];
   assetCategoryId: string | null;
+  /** `undefined`: a módosítás nem változtat a beállításon (a létrehozás mindig megadja). */
+  uniformRecording?: boolean;
   fields: OperationsTaskFieldWrite[];
 }
 
 /** A mezőt módosította-e közben más: a betöltött `updatedAt` már nem egyezik (409). */
 export class OperationsTemplateConflictError extends Error {}
 
-function toDto(row: TemplateRow): OperationsTaskTemplateDto {
+const templateLog = new Logger("OperationsTemplates");
+
+export function toDto(row: TemplateRow): OperationsTaskTemplateDto {
+  const target = targetOfRow(row);
+  // egy közvetlen írás (import, kézi SQL) kategóriát ÉS eszközlistát is hagyhatott: a felület a kategóriát mutatja, a rögzítés mindkettőt engedi
+  if (target.both)
+    templateLog.error(
+      `A sablon (${row.id}) kategória-célú ÉS eszközlistát is hordoz: szabálysértő sor, a felület csak a kategóriát mutatja, a rögzítés mindkettőt engedi.`,
+    );
   const all: OperationsTaskFieldDto[] = row.fields.map((field) => ({
     id: field.id,
     key: field.key,
@@ -80,24 +96,47 @@ function toDto(row: TemplateRow): OperationsTaskTemplateDto {
     name: row.name,
     description: row.description,
     frequency: row.frequency,
-    // a CHECK tartja: a kettő közül pontosan egy kitöltött
-    target: row.asset
-      ? {
-          kind: "ASSET",
-          assetId: row.asset.id,
-          assetNumber: row.asset.assetNumber,
-          name: row.asset.name,
-        }
-      : {
-          kind: "CATEGORY",
-          categoryId: row.assetCategory!.id,
-          name: row.assetCategory!.name,
-        },
+    // a szolgáltatás tartja: kategória XOR nem üres eszközlista; a lista az eszköz száma szerint rendezett
+    target: target.target,
     isActive: row.isActive,
+    uniformRecording: row.uniformRecording,
     fields,
     retiredFields,
     updatedAt: row.updatedAt.toISOString(),
   };
+}
+
+/**
+ * A SABLONOK CÉLJAI: az eszközök és a kategóriák azonosítói, ismétlés nélkül. A sablon PONTOSAN egy célra szól (kategória VAGY nem üres
+ * eszközlista, a szolgáltatás tartja), de a függvény az üres listájú és kategória nélküli sort is elbírja: semmit nem vesz fel.
+ */
+export function templateTargets(
+  rows: readonly {
+    assets: readonly { assetId: string }[];
+    assetCategoryId: string | null;
+  }[],
+): { assetIds: string[]; categoryIds: string[] } {
+  const assetIds = new Set<string>();
+  const categoryIds = new Set<string>();
+  for (const row of rows) {
+    for (const entry of row.assets) assetIds.add(entry.assetId);
+    if (row.assetCategoryId) categoryIds.add(row.assetCategoryId);
+  }
+  return { assetIds: [...assetIds], categoryIds: [...categoryIds] };
+}
+
+/**
+ * A KEZDŐKÉPERNYŐ KATALÓGUSÁNAK EGY ESZKÖZE (kártya f6694b49): amit a telefon a partner, helyszín, eszköz választáshoz olvas. Ugyanaz az
+ * alak, mint az eszköz-lista sora azokon a mezőkön (a `unit.path` a gyökértől a helyszínig tartó nevek), hogy a telefon a mentett
+ * másolatból (helyszín-letöltés) is ugyanezt a szerkezetet építse.
+ */
+export interface OperationsStartAsset {
+  id: string;
+  assetNumber: string;
+  name: string;
+  category?: string;
+  owner: { id: string; displayName: string };
+  unit: { id: string; path: string[] };
 }
 
 @Injectable()
@@ -125,7 +164,7 @@ export class OperationsLogRepository {
       where: {
         isActive: true,
         OR: [
-          { assetId: asset.id },
+          { assets: { some: { assetId: asset.id } } },
           ...(asset.categoryId ? [{ assetCategoryId: asset.categoryId }] : []),
         ],
       },
@@ -133,6 +172,106 @@ export class OperationsLogRepository {
       orderBy: [{ name: "asc" }, { id: "asc" }],
     });
     return rows.map(toDto);
+  }
+
+  /**
+   * AZ ESZKÖZÖK, AMELYEKHEZ VAN AKTÍV SABLON: a telefon üzemeltetési napló kezdőképernyője ebből szűri a választható gépeket
+   * (task f6694b49). UGYANAZ A SZABÁLY, mint az `activeTemplatesForAsset`-é: az eszközre VAGY az eszköz kategóriájára szóló, AKTÍV
+   * sablon számít, a kivezetett nem. Az archivált eszköz nem szerepel (a sablonja sem kínál rá semmit).
+   *
+   * CSAK AZONOSÍTÓKAT ADUNK, és ez szándékos: a láthatóságot (partner, helyszín) a telefon az eszköz-listából hozza, ami a saját
+   * hatókör-szűrőjén megy át; ez a lista csak azt mondja meg, melyik azonosítónak van mit rögzíteni. Egy azonosító-halmaz
+   * nem hordoz nevet, partnert vagy helyszínt.
+   */
+  async assetIdsWithActiveTemplates(): Promise<string[]> {
+    const templates = await prisma.operationsTaskTemplate.findMany({
+      where: { isActive: true },
+      select: { assets: { select: { assetId: true } }, assetCategoryId: true },
+    });
+    const { assetIds, categoryIds } = templateTargets(templates);
+    const targets: Prisma.AssetWhereInput[] = [
+      ...(assetIds.length ? [{ id: { in: assetIds } }] : []),
+      ...(categoryIds.length ? [{ categoryId: { in: categoryIds } }] : []),
+    ];
+    // az üres `OR` a Prismában semmire sem illeszkedik (nem mindenre), tehát az eredmény ugyanaz lenne; a korai kilépés a felesleges lekérdezést spórolja
+    if (targets.length === 0) return [];
+    const rows = await prisma.asset.findMany({
+      where: { archivedAt: null, OR: targets },
+      select: { id: true },
+      orderBy: { id: "asc" },
+    });
+    return rows.map((row) => row.id);
+  }
+
+  /**
+   * A KEZDŐKÉPERNYŐ KATALÓGUSA: a szerviz-partnerek AKTÍV, nem archivált eszközei, amelyekhez van aktív sablon (az eszközre vagy a
+   * kategóriájára), a partnerrel és a helyszín teljes útjával. A telefon ebből építi a három listát: így a partner és a helyszín
+   * is csak akkor szerepel, ha van ott rögzíthető eszköz (Balázs, 2026-11-15: "az OSSZES helyszin megjelenik").
+   *
+   * A HATÓKÖR UGYANAZ, mint az eszköz-listáé a telefonon (`ownerScope=SERVICE_PARTNER`, `status=ACTIVE`): a rögzítő jog belső
+   * szerepeké, és a partner neve és a helyszín útja azokat a mezőket adja, amelyeket az eszköz-lista úgyis. Hely nélküli (nem
+   * partner-alegységen álló) eszköz kimarad: nincs mit választani.
+   */
+  async startCatalogue(): Promise<OperationsStartAsset[]> {
+    const templates = await prisma.operationsTaskTemplate.findMany({
+      where: { isActive: true },
+      select: { assets: { select: { assetId: true } }, assetCategoryId: true },
+    });
+    const { assetIds, categoryIds } = templateTargets(templates);
+    const targets: Prisma.AssetWhereInput[] = [
+      ...(assetIds.length ? [{ id: { in: assetIds } }] : []),
+      ...(categoryIds.length ? [{ categoryId: { in: categoryIds } }] : []),
+    ];
+    if (targets.length === 0) return [];
+    const rows = await prisma.asset.findMany({
+      where: {
+        archivedAt: null,
+        status: "ACTIVE",
+        ...assetOwnerScopeWhere("SERVICE_PARTNER"),
+        OR: targets,
+      },
+      select: {
+        id: true,
+        assetNumber: true,
+        name: true,
+        categoryRef: { select: { name: true } },
+        supplier: { select: { id: true, name: true } },
+        department: {
+          select: { id: true, name: true, parentId: true, customerId: true },
+        },
+      },
+      orderBy: { id: "asc" },
+    });
+    const customerIds = [
+      ...new Set(
+        rows
+          .map((row) => row.department?.customerId)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    ];
+    const units = customerIds.length
+      ? await prisma.worksheetDepartment.findMany({
+          where: { customerId: { in: customerIds } },
+          select: { id: true, name: true, parentId: true },
+        })
+      : [];
+    const paths = buildUnitPaths(units);
+    const out: OperationsStartAsset[] = [];
+    for (const row of rows) {
+      if (!row.supplier || !row.department) continue;
+      out.push({
+        id: row.id,
+        assetNumber: row.assetNumber,
+        name: row.name,
+        ...(row.categoryRef ? { category: row.categoryRef.name } : {}),
+        owner: { id: row.supplier.id, displayName: row.supplier.name },
+        unit: {
+          id: row.department.id,
+          path: paths.get(row.department.id) ?? [row.department.name],
+        },
+      });
+    }
+    return out;
   }
 
   async templateById(id: string): Promise<OperationsTaskTemplateDto | null> {
@@ -168,13 +307,13 @@ export class OperationsLogRepository {
     };
   }
 
-  /** Létezik-e az eszköz, és nem archivált (a sablon csak élő eszközre szólhat). */
-  async assetIsLive(assetId: string): Promise<boolean> {
-    const row = await prisma.asset.findUnique({
-      where: { id: assetId },
-      select: { archivedAt: true },
+  /** Az átadott azonosítók közül azok, amelyek eszköze létezik és nem archivált (a sablon csak élő eszközre szólhat). */
+  async liveAssetIds(assetIds: readonly string[]): Promise<Set<string>> {
+    const rows = await prisma.asset.findMany({
+      where: { id: { in: [...assetIds] }, archivedAt: null },
+      select: { id: true },
     });
-    return row !== null && row.archivedAt === null;
+    return new Set(rows.map((row) => row.id));
   }
 
   /** Létezik-e az eszköz-kategória, és aktív. */
@@ -195,10 +334,13 @@ export class OperationsLogRepository {
         name: input.name,
         description: input.description,
         frequency: input.frequency,
-        assetId: input.assetId,
         assetCategoryId: input.assetCategoryId,
+        uniformRecording: input.uniformRecording ?? false,
         createdById: actorId,
         updatedById: actorId,
+        assets: {
+          create: input.assetIds.map((assetId) => ({ assetId })),
+        },
         fields: {
           create: input.fields.map((field, index) => ({
             ...field,
@@ -277,20 +419,40 @@ export class OperationsLogRepository {
             data: { ...field, templateId: id, sortOrder: index },
           });
       }
-      const updated = await tx.operationsTaskTemplate.update({
+      await tx.operationsTaskTemplate.update({
         where: { id },
         data: {
           name: input.name,
           description: input.description,
           frequency: input.frequency,
-          assetId: input.assetId,
           assetCategoryId: input.assetCategoryId,
           ...(input.isActive === undefined ? {} : { isActive: input.isActive }),
+          ...(input.uniformRecording === undefined
+            ? {}
+            : { uniformRecording: input.uniformRecording }),
           updatedById: actorId,
         },
+        select: { id: true },
+      });
+      // A CÉL CSERÉJE ugyanabban a tranzakcióban, a sor zárja alatt: a lista a megadottra áll (a kategória-célnál üres)
+      await tx.operationsTaskTemplateAsset.deleteMany({
+        where: {
+          templateId: id,
+          ...(input.assetIds.length > 0
+            ? { assetId: { notIn: input.assetIds } }
+            : {}),
+        },
+      });
+      if (input.assetIds.length > 0)
+        await tx.operationsTaskTemplateAsset.createMany({
+          data: input.assetIds.map((assetId) => ({ templateId: id, assetId })),
+          skipDuplicates: true,
+        });
+      const reread = await tx.operationsTaskTemplate.findUniqueOrThrow({
+        where: { id },
         select: TEMPLATE_SELECT,
       });
-      return toDto(updated);
+      return toDto(reread);
     });
   }
 

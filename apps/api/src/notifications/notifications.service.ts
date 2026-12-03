@@ -77,6 +77,11 @@ export interface ServiceJobAssignmentNotice {
   subject: string;
   /** The colleagues now delegated to the ticket. */
   userIds: readonly string[];
+  /**
+   * A lap fajtája, CSAK karbantartási lapnál adott át (a hibajegy értesítésének alakja nem változik): a push címe ettől "Új karbantartási lap került hozzád" (hibajegy-maradek lista, acrobot 56144;
+   * Balázs 2026-11-18: a karbantartásnak semmi köze a hibajegyekhez).
+   */
+  kind?: "REPAIR" | "MAINTENANCE";
 }
 
 /**
@@ -140,7 +145,7 @@ export interface MaterialRequestReceivedNotice {
 
 /** V2: claim, order and withdrawal of a material request (one notice shape). */
 export interface MaterialRequestStepNotice {
-  step: "claimed" | "ordered" | "cancelled";
+  step: "claimed" | "assigned" | "ordered" | "cancelled";
   materialRequestId: string;
   worksheetId: string;
   worksheetLabel: string;
@@ -152,6 +157,7 @@ const MATERIAL_REQUEST_STEP_TITLE: Record<
   string
 > = {
   claimed: "Beszerzés átvéve",
+  assigned: "Kijelöltek a beszerzés felelősének",
   ordered: "Anyag megrendelve",
   cancelled: "Anyagigény visszavonva",
 };
@@ -319,9 +325,12 @@ export class NotificationsService {
   async deliverServiceJobAssignment(
     notice: ServiceJobAssignmentNotice,
   ): Promise<AssignmentSummary> {
+    const maintenance = notice.kind === "MAINTENANCE";
     return this.deliver({
       userIds: notice.userIds,
-      title: "Új hibajegy került hozzád",
+      title: maintenance
+        ? "Új karbantartási lap került hozzád"
+        : "Új hibajegy került hozzád",
       body: notice.subject,
       data: {
         targetType: "serviceJob",
@@ -333,7 +342,7 @@ export class NotificationsService {
           attempts,
         }),
       failureLine: (summary) =>
-        `Hibajegy-értesítés: ${summary.sent} kiment, ${summary.failed} nem sikerült, ${summary.retired} eszköz-token elévült (${notice.serviceJobId}).`,
+        `${maintenance ? "Karbantartási lap" : "Hibajegy"}-értesítés: ${summary.sent} kiment, ${summary.failed} nem sikerült, ${summary.retired} eszköz-token elévült (${notice.serviceJobId}).`,
     });
   }
 
@@ -647,6 +656,30 @@ export class NotificationsService {
           attempts,
         }),
       failureLine: () => "Cápasuli piszkozat értesítése sikertelen.",
+    });
+  }
+
+  /**
+   * A TICKET@ POSTAFIOKBA ERKEZETT, BEKAPCSOLT FELADOTOL VALO LEVELEK (kartya ec7b947b, S4a): ugyanaz a push, mint a Capasuli piszkozatoke
+   * (`deliverServiceDraftsArrived`): a celpont a Piszkozatok lista, az azonosito a levele, a naplo-bejegyzes ugyanaz a fajta; csak a cim es a
+   * szoveg mas, es a hiba-sor. KIKAPCSOLT vagy ISMERETLEN felado leveleire nem megy push ("csak egy feluleten jelzi", Balazs 2026-09-18).
+   */
+  deliverTicketMailDraftsArrived(notice: {
+    mailId: string;
+    userIds: readonly string[];
+    count: number;
+  }) {
+    return this.deliver({
+      userIds: notice.userIds,
+      title: "Új hibabejelentés a ticket@ címről",
+      body: `${notice.count} bejelentés vár elbírálásra a Szerviz / Piszkozatok oldalon.`,
+      data: { targetType: "serviceDrafts", targetId: notice.mailId },
+      record: (attempts) =>
+        this.log.recordServiceDraftsArrived({
+          mailId: notice.mailId,
+          attempts,
+        }),
+      failureLine: () => "Ticket levél piszkozat értesítése sikertelen.",
     });
   }
 

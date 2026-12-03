@@ -58,9 +58,13 @@ const NOT_SECRET_INTERNAL_NAMES = new Set([
   // the article images' public address base (2026-10-26): an origin, not a secret
   "ARTICLE_IMAGE_PUBLIC_BASE_URL",
   "ASSET_QR_BASE_URL",
+  // the switch of the AI service's glossary editor (card 7a5ea203, part C): exactly "true" turns it on, a boolean, not a secret
+  "AI_GLOSSARY_EDITOR",
   // the OCR of a scanned asset document (card 126f9b92): exactly "true" turns it on, a boolean, not a secret
   "ASSET_DOCUMENT_OCR",
   "BILLING_ISSUE_ENABLED",
+  // the loyalty point line's shape on the webshop invoice (card e62a1a64): `discount` or `payment`, a switch, not a secret
+  "WEBSHOP_LOYALTY_INVOICE_SHAPE",
   // the daily buyer tax-number check of the issued invoices (card aaf4f09d): a switch, not a secret
   "BUYER_TAX_CHECK_ENABLED",
   // the one-partner-register duplicate measurement (step 1): a switch, not a secret
@@ -83,10 +87,30 @@ const NOT_SECRET_INTERNAL_NAMES = new Set([
   "INCOMING_FOREIGN_READ_ENABLED",
   "INCOMING_FOREIGN_READ_INTERVAL_MINUTES",
   "INCOMING_FOREIGN_READ_SINCE",
+  // the known-supplier rules' switch and its two settings (acrobot 57884): a switch, a switch and a domain list, none a secret
+  "INVOICE_SUPPLIER_RULES",
+  "INVOICE_SUPPLIER_RULES_AMOUNTLESS",
+  "INVOICE_SUPPLIER_RULE_TRUSTED_DOMAINS",
   // the research source discovery's switch (S2): on | off, not a secret
   "KNOWLEDGE_DISCOVERY",
+  // the loyalty card's switch (acrobot 65143): `on` or anything else, not a secret
+  "LOYALTY_CARD",
+  // the loyalty card mail's From: address and display name (card e295215d): an address, not a secret
+  "LOYALTY_CARD_MAIL_FROM",
+  "LOYALTY_CARD_MAIL_FROM_NAME",
   "MAINTENANCE_INVOICE_ISSUE_ENABLED",
   "MISSING_INVOICES_DRIVE_FOLDER_URL",
+  // the payment intermediaries of the missing-invoices matching (acrobot 58103): a list of name patterns, not a secret
+  "MISSING_INVOICES_PAYMENT_INTERMEDIARIES",
+  // the Lejáró számlák weekly mail (acrobot 58274): the default sender address and name and the scheduler's kill-switch, none a secret
+  "DUE_INVOICES_MAIL_FROM",
+  "DUE_INVOICES_MAIL_FROM_NAME",
+  // the account-keeping bank's tax base for the due list's bank-deduction reason (barracuda 58920): company data, not a secret
+  "DUE_INVOICES_ACCOUNT_BANK_TAX_BASES",
+  "DUE_INVOICES_MAIL_SCHEDULER",
+  // the CI runner's own marker (set to "true" by GitHub Actions): the wallet tests read it to make a missing openssl a FAILURE in CI
+  // instead of a silent skip; a boolean, not a secret
+  "CI",
   "MNB_API_URL",
   "NEV",
   "NEXT_PROXY_TIMEOUT_MS",
@@ -98,6 +122,8 @@ const NOT_SECRET_INTERNAL_NAMES = new Set([
   "JATEK_PUBLIC_URL",
   // the giveaway's daily mail cap (acrobot, 2026-11-05): a number, not a secret
   "JATEK_MAIL_DAILY_CAP",
+  // the switch of the giveaway's scheduled mail queue drain (card 31445d0f): a switch, not a secret
+  "JATEK_MAIL_QUEUE_AUTO",
   // the giveaway's sender and Reply-To addresses (acrobot 44556): addresses, not secrets (its SMTP login and key are under
   // JATEK_SMTP_, which the ReefClub rule refuses as an internal integration)
   "JATEK_MAIL_FROM",
@@ -114,9 +140,19 @@ const NOT_SECRET_INTERNAL_NAMES = new Set([
   "PAID_MARKS_AUTO_HOUR",
   // the parcel status sync's thank-you mail on closing (card ef84489d): exactly "true" turns it on, a boolean, not a secret
   "PARCEL_STATUS_SYNC_NOTIFY_CUSTOMER",
+  // the carrier status observer's schedule (task t-20261130-futar-megfigyelo-utemezett): an interval and a start-up delay in minutes, numbers, not secrets
+  "PARCEL_STATUS_OBSERVE_INTERVAL_MINUTES",
+  "PARCEL_STATUS_OBSERVE_STARTUP_DELAY_MINUTES",
   "PARTNER_URL",
   "PELDA_KOMMENT",
   "PELDA_KOZVETLEN",
+  // the till's loyalty redemption switch (card e295215d, 4th slice): exactly "on" turns it on, off by default, a boolean, not a secret
+  "POS_LOYALTY_REDEMPTION",
+  // the store points on the UNAS balance (c6607f50): switches, the approval reference and a percent, not secrets
+  "POS_LOYALTY_UNAS",
+  "POS_LOYALTY_UNAS_APPROVAL",
+  "POS_LOYALTY_UNAS_PERCENT",
+  "POS_LOYALTY_UNAS_WRITE",
   "PORT",
   "PUSH_REDIRECT_TO_USER_IDS",
   "QUOTES_ENABLED",
@@ -140,6 +176,9 @@ const NOT_SECRET_INTERNAL_NAMES = new Set([
   "RUN_DB_INTEGRATION",
   // the global search's time limit for an external group, in milliseconds: a number, not a secret
   "SEARCH_EXTERNAL_GROUP_TIMEOUT_MS",
+  // the Stripe settlement pull (A9): a switch and a minute count, not secrets (the OS holds no Stripe key)
+  "STRIPE_SETTLEMENT_SYNC_ENABLED",
+  "STRIPE_SETTLEMENT_SYNC_INTERVAL_MINUTES",
   "VIES_API_URL",
   // the webshop problem report pull (V1.2): a switch, two minute counts and a user id: not secrets
   "WEBSHOP_COMPLAINT_ASSIGNEE_ID",
@@ -151,6 +190,8 @@ const NOT_SECRET_INTERNAL_NAMES = new Set([
   "WEBSHOP_WITHDRAWAL_PULL_ENABLED",
   "WEBSHOP_WITHDRAWAL_PULL_INTERVAL_MINUTES",
   "WEBSHOP_WITHDRAWAL_PULL_STARTUP_DELAY_MINUTES",
+  // the webshop transfers' live bank pairing (card d31a66a3, S5): a three-way switch (off | observe | write), not a secret
+  "WEBSHOP_TRANSFER_PAIRING_MODE",
   // the guest invoice download's public API address (V1.1): an origin, not a secret (its SECRET twin is refused by the rule)
   "WEBSHOP_INVOICE_PUBLIC_BASE_URL",
   "WEB_URL",

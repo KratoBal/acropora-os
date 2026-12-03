@@ -38,6 +38,12 @@ export interface UserDetail extends UserSummary {
    * jelentene.
    */
   serviceCapabilities: ServiceCapabilityValue[];
+  /**
+   * GÉPI / FLOTTA FIÓK-E (card f6694b49, b2e74712). KIFEJEZETT JELÖLŐ, nem szerep és nem név: a flotta fiókja ugyanolyan szerepű, mint egy
+   * ember. Aki jelölt, az nem osztható felelősnek (munkalap, hibajegy, üzemeltetési napló), és nem kap ticket@ levélfogadást. KÖTELEZŐ
+   * mező `false` értékkel, nem elhagyható: a hiányzó és a hamis a képernyőn ugyanúgy nézne ki (nincs bejelölve), de mást jelentene.
+   */
+  isServiceAccount: boolean;
   avatarUrl?: string;
   passwordUpdatedAt?: string;
   /**
@@ -76,6 +82,16 @@ export interface UserDetail extends UserSummary {
 }
 
 export type UserStatusFilter = "ACTIVE" | "INACTIVE" | "ALL";
+
+/**
+ * A FELHASZNÁLÓK LISTÁJÁNAK RENDEZHETŐ OSZLOPAI (Balázs kérése, kártya 2f6369a4). A lista lapozott, ezért a rendezés a szerveren
+ * történik. KÉT OSZLOP rendezhető: a név és az e-mail. A "Név" oszlop a becenevet írja ki, ha van, különben a megjelenítendő nevet;
+ * a rendezés a MEGJELENÍTENDŐ NÉV szerint áll, tehát a beceneves felhasználó a megjelenítendő neve helyén áll, nem a kiírt becenév
+ * helyén (a becenév nem külön tárolt, rendezhető mező). Nem rendezhető: a "Szerepkör" (a kijelzett felirat nem az enum sorrendje), a
+ * "Státusz" (kétállapotú jelző, szűrője van) és a "Jelszó". Az alap sorrend a vezetéknév, a keresztnév, az azonosító.
+ */
+export const USER_LIST_SORT_FIELDS = ["displayName", "email"] as const;
+export type UserListSortField = (typeof USER_LIST_SORT_FIELDS)[number];
 
 export interface UserListResponse {
   items: UserSummary[];
@@ -116,6 +132,8 @@ export interface UpdateUserInput {
   notificationRoles?: NotificationRoleValue[];
   /** A PARJA, UGYANAZZAL AZ ALAKKAL -- lasd a `notificationRoles` fejlecet. */
   serviceCapabilities?: ServiceCapabilityValue[];
+  /** A gépi / flotta fiók jelölő (card b2e74712): hiányzó mező nem nyúl hozzá. */
+  isServiceAccount?: boolean;
   firstName?: string;
   lastName?: string;
   /** Empty string clears it, absent leaves it alone. */

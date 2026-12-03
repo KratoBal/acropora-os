@@ -18,6 +18,8 @@ import {
   setOnLine,
 } from "@/components/service/service-offline-notice.testing";
 
+import { listedSelect } from "@/test/listed-option";
+
 import { PilotWorksheetDetailPage as WorksheetDetailPage } from "./pilot-worksheet-detail-page";
 
 /**
@@ -81,6 +83,18 @@ vi.mock("@/components/navigation-history", () => ({
   }),
 }));
 vi.mock("@/lib/api/worksheets", () => ({ worksheetsApi: api }));
+/*
+  A BEÁGYAZOTT WIDGETEK HÁLÓZATI HÍVÁSAI (2026-12-01, pelyhes teszt, kártya 5e23892a): ez a spec a VALÓDI widgeteket rajzolja (az anyagigény-lista és az
+  eszköz-választó), amik a mountkor a saját API-jukat hívják. Mockolatlanul a hívás a happy-dom alap-címére (127.0.0.1:3000) megy, ECONNREFUSED-del
+  bukik, és a widget egy KISSÉ KÉSŐBB, kiszámíthatatlan pillanatban állít hibát: ez a teszt futását vezérli, nem a lapét. Üres, azonnali válasz: a
+  widgetek mérése a saját specjeikben áll, itt csak az kell, hogy nincs hálózat.
+*/
+vi.mock("@/lib/api/material-requests", () => ({
+  materialRequestsApi: { listForWorksheet: async () => ({ items: [] }) },
+}));
+vi.mock("@/lib/api/assets", () => ({
+  assetsApi: { list: async () => ({ items: [] }) },
+}));
 
 const session: Session = {
   id: "session-1",
@@ -351,9 +365,10 @@ describe("WorksheetDetailPage és az aláíró", () => {
       },
     });
     render(<WorksheetDetailPage worksheetId="worksheet-1" />);
-    await waitFor(() =>
-      expect(screen.getByText("Kiküldés aláírásra")).toBeTruthy(),
-    );
+    // the send is the next step's main button (picasso 3.1); the decision card stays the other way
+    expect(
+      await screen.findByRole("button", { name: "Elküldöm aláírásra" }),
+    ).toBeTruthy();
     expect(screen.getByText("Ügyfél döntésének rögzítése")).toBeTruthy();
   });
 
@@ -374,8 +389,10 @@ describe("WorksheetDetailPage és az aláíró", () => {
     await waitFor(() =>
       expect(screen.getByText("Ügyfél döntésének rögzítése")).toBeTruthy(),
     );
-    expect(screen.queryByText("Kiküldés aláírásra")).toBeNull();
-    expect(screen.getByText("Újraküldés aláírásra")).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Elküldöm aláírásra" }),
+    ).toBeNull();
+    expect(screen.getByRole("button", { name: "Újraküldöm" })).toBeTruthy();
     expect(screen.getByText(/Kiküldve .*: Vevő Vilmos\./)).toBeTruthy();
   });
 
@@ -394,6 +411,67 @@ describe("WorksheetDetailPage és az aláíró", () => {
     ]);
   });
 
+  /*
+    A KIKÜLDÉS RÁKÉRDEZ, HA A JELÖLT NEM LÁTJA A LAP HELYSZÍNÉT (kártya 6e2d07b0; Balázs 2026-11-30 19:35 UTC: a KOM-2026-020-at olyannak
+    küldték ki, akinek a portálon a helyszín nem volt a hozzárendelt egységei között). NEM TILT. MI PIROSIT: ha a jelölt a figyelmeztetés
+    nélkül választható; ha a kiküldés rákérdezés NÉLKÜL elmegy; ha a „Mégsem" is kiküld; ha a látó jelöltet is kérdezzük (minden
+    kiküldés kérdéssel járna); ha a kérdés nem nevezi meg a helyszínt.
+  */
+  it("a helyszínt nem látó jelöltnél a kiküldés rákérdez; a megerősítés kiküld, a Mégsem nem", async () => {
+    api.detail.mockResolvedValue(awaitingSignature());
+    // a hívásszám ebben a tesztben nulláról számol: a megelőző tesztek hívásait nem örökli
+    api.sendForSignature.mockReset().mockResolvedValue(awaitingSignature());
+    api.signers.mockResolvedValue({
+      items: [
+        { id: "kontakt-1", name: "Vevő Vilmos", seesLocation: true },
+        { id: "kontakt-2", name: "Vevő Vera", seesLocation: false },
+      ],
+      emptyReason: null,
+    });
+    render(<WorksheetDetailPage worksheetId="worksheet-1" />);
+    const valaszto = await screen.findByLabelText("Kinek küldjük ki");
+    await within(valaszto).findByRole("option", {
+      name: "Vevő Vera (nem látja a helyszínt)",
+    });
+    // a látó jelölt: nincs figyelmeztetés, nincs kérdés, a kiküldés megy
+    fireEvent.change(valaszto, { target: { value: "kontakt-1" } });
+    expect(screen.queryByTestId("signer-location-warning")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Újraküldöm" }));
+    await waitFor(() => expect(api.sendForSignature).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // a hívás VÁLASZÁRA is várunk: amíg a kiküldés fut, a gomb foglalt, és a következő kattintás nem nyitna kérdést (a billegés oka, terhelt futón)
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Újraküldöm" })).toBeEnabled(),
+    );
+    // a nem látó jelölt: figyelmeztetés, és a kiküldés előtt kérdés a helyszín nevével
+    fireEvent.change(valaszto, { target: { value: "kontakt-2" } });
+    expect(screen.getByTestId("signer-location-warning")).toHaveTextContent(
+      /Vevő Vera nem látja a lap helyszínét/,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Újraküldöm" }));
+    const dialog = await screen.findByRole("dialog", {}, { timeout: 3000 });
+    expect(dialog).toHaveTextContent(/Vevő Vera nem látja a lap helyszínét \(/);
+    expect(api.sendForSignature).toHaveBeenCalledTimes(1);
+    // Mégsem: nem küld
+    fireEvent.click(within(dialog).getByRole("button", { name: "Mégsem" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.sendForSignature).toHaveBeenCalledTimes(1);
+    // Mégis kiküldöm: küld, a választott azonosítóval
+    fireEvent.click(screen.getByRole("button", { name: "Újraküldöm" }));
+    const send = within(await screen.findByRole("dialog")).getByRole("button", {
+      name: "Mégis kiküldöm",
+    });
+    // nem romboló megerősítés: akcentus színű gomb, nem piros (acrobot 63809)
+    expect(send.className).not.toMatch(/rose/);
+    expect(send.className).toMatch(/bg-action/);
+    fireEvent.click(send);
+    await waitFor(() => expect(api.sendForSignature).toHaveBeenCalledTimes(2));
+    expect(api.sendForSignature.mock.lastCall?.slice(1)).toEqual([
+      "worksheet-1",
+      "kontakt-2",
+    ]);
+  });
+
   it("a LISTÁRÓL választott aláírónál CSAK az azonosító megy fel", async () => {
     /*
       EZ A LEGFONTOSABB ALLITAS. A nevet a SZERVER veszi a valasztott sorbol; ha
@@ -404,8 +482,8 @@ describe("WorksheetDetailPage és az aláíró", () => {
     */
     api.detail.mockResolvedValue(awaitingSignature());
     render(<WorksheetDetailPage worksheetId="worksheet-1" />);
-    await screen.findByLabelText("Aláíró");
-    fireEvent.change(screen.getByLabelText("Aláíró"), {
+    // a választás a megjelent SORRA megy (a jelöltek külön hívás válaszával jönnek, a mező előbb áll ott)
+    fireEvent.change(await listedSelect("Aláíró", "kontakt-1"), {
       target: { value: "kontakt-1" },
     });
     fireEvent.change(screen.getByLabelText("Aláírókód"), {
@@ -436,12 +514,11 @@ describe("WorksheetDetailPage és az aláíró", () => {
     */
     api.detail.mockResolvedValue(awaitingSignature());
     render(<WorksheetDetailPage worksheetId="worksheet-1" />);
-    await screen.findByLabelText("Aláíró");
+    // a mező előbb jelenik meg, mint a listája (a jelöltek külön hívás válaszával jönnek): a választás a megjelent SORRA megy, nem egy még nem létezőre
+    const signer = await listedSelect("Aláíró", "kontakt-1");
     expect(screen.getByLabelText("Aláíró neve")).toBeTruthy();
     expect(screen.getByText(/a nevet te írtad be/)).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("Aláíró"), {
-      target: { value: "kontakt-1" },
-    });
+    fireEvent.change(signer, { target: { value: "kontakt-1" } });
     await waitFor(() =>
       expect(screen.queryByLabelText("Aláíró neve")).toBeNull(),
     );
@@ -557,11 +634,9 @@ describe("WorksheetDetailPage és az aláírókód", () => {
     */
     api.detail.mockResolvedValue(awaitingSignature());
     render(<WorksheetDetailPage worksheetId="worksheet-1" />);
-    await screen.findByLabelText("Aláíró");
+    const signer = await listedSelect("Aláíró", "kontakt-1");
     expect(screen.queryByLabelText("Aláírókód")).toBeNull();
-    fireEvent.change(screen.getByLabelText("Aláíró"), {
-      target: { value: "kontakt-1" },
-    });
+    fireEvent.change(signer, { target: { value: "kontakt-1" } });
     await waitFor(() =>
       expect(screen.getByLabelText("Aláírókód")).toBeTruthy(),
     );
@@ -576,8 +651,8 @@ describe("WorksheetDetailPage és az aláírókód", () => {
     */
     api.detail.mockResolvedValue(awaitingSignature());
     render(<WorksheetDetailPage worksheetId="worksheet-1" />);
-    await screen.findByLabelText("Aláíró");
-    fireEvent.change(screen.getByLabelText("Aláíró"), {
+    // a választás a megjelent SORRA megy (a jelöltek külön hívás válaszával jönnek, a mező előbb áll ott)
+    fireEvent.change(await listedSelect("Aláíró", "kontakt-1"), {
       target: { value: "kontakt-1" },
     });
     fireEvent.change(await screen.findByLabelText("Aláírókód"), {
@@ -942,7 +1017,11 @@ describe("a kiállítás a munkalap adatlapján", () => {
 
     render(<WorksheetDetailPage worksheetId="worksheet-1" />);
 
-    expect(await screen.findByText(/Ez a lap már ki van állítva/)).toBeTruthy();
+    // the progress bar stands on Elkészült (the badge's word), and the close is gone
+    const bar = await screen.findByRole("list", { name: "A munkalap útja" });
+    expect(bar.querySelector("[aria-current='step']")?.textContent).toContain(
+      "Elkészült",
+    );
     expect(
       screen.queryByRole("button", { name: /Kiállítás és lezárás/ }),
     ).toBeNull();
@@ -983,8 +1062,36 @@ describe("WorksheetDetailPage és az eszköz átadása", () => {
     // hianya a betoltes lassusagat merne, nem az allapotot.
     await screen.findByText("Kompresszor bevizsgálás");
 
+    // a standalone sheet: nothing waits for the hand-over, and the row says so (picasso 3.1)
     expect(screen.getByTestId("munkalap-atadas").textContent).toBe(
-      "Átadás nincs rögzítve",
+      "Nincs rögzítve. Ennél a lapnál az átadás rögzítése nem kötelező.",
+    );
+  });
+
+  it("hibajegy alatti lapon kimondja, hogy a hibajegy lezárása vár rá; karbantartási lapon nem kötelező", async () => {
+    api.detail.mockResolvedValue({
+      ...detail(null),
+      serviceJob: { id: "job-1", jobNumber: "HJ-2026-0042", kind: "REPAIR" },
+    });
+    const ticket = render(<WorksheetDetailPage worksheetId="worksheet-1" />);
+    await screen.findByText("Kompresszor bevizsgálás");
+    expect(screen.getByTestId("munkalap-atadas").textContent).toBe(
+      "Nincs rögzítve. A HJ-2026-0042 hibajegy csak az átadás rögzítése után zárható le.",
+    );
+    ticket.unmount();
+
+    api.detail.mockResolvedValue({
+      ...detail(null),
+      serviceJob: {
+        id: "job-2",
+        jobNumber: "KT-2026-0007",
+        kind: "MAINTENANCE",
+      },
+    });
+    render(<WorksheetDetailPage worksheetId="worksheet-1" />);
+    await screen.findByText("Kompresszor bevizsgálás");
+    expect(screen.getByTestId("munkalap-atadas").textContent).toBe(
+      "Nincs rögzítve. Ennél a lapnál az átadás rögzítése nem kötelező.",
     );
   });
 
@@ -1056,7 +1163,9 @@ describe("WorksheetDetailPage és az eszköz átadása", () => {
       handedOverByName: "Szerelő Sándor",
     });
     render(<WorksheetDetailPage worksheetId="worksheet-1" />);
-    const gomb = await screen.findByRole("button", {
+    // on a draft the undo sits behind Továbbiak (the main step is the close)
+    fireEvent.click(await screen.findByRole("button", { name: "Továbbiak" }));
+    const gomb = screen.getByRole("button", {
       name: "Átadás visszavonása",
     });
 

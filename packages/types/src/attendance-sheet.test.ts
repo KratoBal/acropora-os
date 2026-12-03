@@ -425,4 +425,61 @@ describe("the sheet as of now (Balázs on stage, 2026-11-13: never filled ahead)
       "08:00",
     );
   });
+
+  it("says which entries the employee set themselves (S3, barracuda on #2516)", () => {
+    const sheet = attendanceSheet({
+      month: "2026-11",
+      schedules,
+      entries: [
+        { ...entry("2026-11-20", "LEAVE"), setByEmployee: true },
+        { ...entry("2026-11-23", "LEAVE"), setByEmployee: false },
+        entry("2026-11-24", "DAY_OFF"),
+      ],
+      now: new Date("2026-11-13T12:00:00.000Z"),
+    });
+    const own = (date: string) =>
+      sheet.rows.find((r) => r.date === date)!.ownEntry;
+    assert.deepEqual(
+      [
+        own("2026-11-20"),
+        own("2026-11-23"),
+        own("2026-11-24"),
+        own("2026-11-16"),
+      ],
+      [true, false, false, false],
+    );
+  });
+
+  it("carries a day's note on its row, whatever the day's kind, and a future row keeps it (t-20261201-jelenleti-sajat-nap)", () => {
+    const sheet = attendanceSheet({
+      month: "2026-11",
+      schedules,
+      entries: [entry("2026-11-10", "SICK")],
+      notes: [
+        { date: "2026-11-09", note: "Biodom ügyelet", setByEmployee: true },
+        { date: "2026-11-10", note: "orvosi igazolás leadva" },
+        { date: "2026-11-20", note: "Biodom ügyelet" },
+      ],
+      now: new Date("2026-11-13T12:00:00.000Z"),
+    });
+    const row = (date: string) => sheet.rows.find((r) => r.date === date)!;
+    assert.deepEqual(
+      [row("2026-11-09").note, row("2026-11-09").kind],
+      ["Biodom ügyelet", "WORK"],
+    );
+    assert.deepEqual(
+      [row("2026-11-10").note, row("2026-11-10").kind],
+      ["orvosi igazolás leadva", "SICK"],
+    );
+    assert.deepEqual(
+      [row("2026-11-20").note, row("2026-11-20").future],
+      ["Biodom ügyelet", true],
+    );
+    assert.equal(row("2026-11-11").note, null);
+    // whose note: the employee's own only where the server said so (barracuda on #3097)
+    assert.deepEqual(
+      ["2026-11-09", "2026-11-10", "2026-11-11"].map((d) => row(d).ownNote),
+      [true, false, false],
+    );
+  });
 });

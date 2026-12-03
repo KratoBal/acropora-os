@@ -9,10 +9,15 @@ import {
   addressOf,
   historyOf,
   linesOf,
+  manualRefundOf,
+  outstandingCapturedOf,
   shippingOf,
   stepsOf,
   TRANSFER_INVOICE_STEP,
+  TRANSFER_PARCEL_WAIT,
   toDetail,
+  transferSwitchOf,
+  balanceDueOf,
 } from "./webshop-order-detail.rules.js";
 import { NO_FACTS } from "./webshop-orders.rules.js";
 
@@ -67,6 +72,7 @@ const order = (
       variant_sku: "RSP-20",
       quantity: 1,
       unit_price: 18900,
+      is_tax_inclusive: true,
       total: 18900,
       metadata: null,
     },
@@ -78,6 +84,7 @@ const order = (
       variant_sku: "CF-100",
       quantity: 2,
       unit_price: 3000,
+      is_tax_inclusive: true,
       total: 6000,
       metadata: null,
     },
@@ -89,6 +96,7 @@ const order = (
       variant_sku: null,
       quantity: 1,
       unit_price: 450,
+      is_tax_inclusive: true,
       total: 450,
       metadata: {
         acropora_line_item_kind: "fee",
@@ -187,12 +195,202 @@ describe("the detail", () => {
     assert.equal(detail().steps[1]!.detail, "Számla kiállítása");
   });
 
+  /*
+    A BEÉRKEZETT TELJES UTALÁS UTÁN A SZÁMLA KIÁLLÍTHATÓ (d31a66a3, S1). MI PIROSÍT: a lépés a beérkezés után is az utalásra vár, vagy
+    egy előleg-beérkezés után már kiállítást kínál (arra nem a teljes számla jár).
+  */
+  it("a prepaid order's invoice step stops waiting once the whole transfer is in, not after an advance", () => {
+    const receipt = (advance: boolean) =>
+      toDetail({
+        order: order({
+          payment_collections: [
+            {
+              payment_sessions: [
+                { provider_id: "pp_acropora_transfer", status: "pending" },
+              ],
+            },
+          ],
+        } as unknown as Partial<MedusaOrderDetailRow>),
+        status: status("confirmed"),
+        facts: NO_FACTS,
+        customerOrderCount: 1,
+        relatedDisplayId: 39,
+        now: NOW,
+        transferReceipt: {
+          source: "MANUAL",
+          receivedOn: "2026-10-03",
+          reference: "UT-38",
+          amount: "18900.0000",
+          currency: "HUF",
+          recordedBy: null,
+          advance,
+        },
+      });
+    assert.equal(receipt(false).steps[1]!.detail, "Számla kiállítása");
+    // the parcel now waits for the invoice, not for the transfer
+    assert.equal(receipt(false).steps[2]!.detail, "Előbb állítsd ki a számlát");
+    assert.equal(receipt(true).steps[1]!.detail, TRANSFER_INVOICE_STEP);
+    assert.equal(receipt(true).steps[2]!.detail, TRANSFER_PARCEL_WAIT);
+  });
+
+  /*
+    ÁTÁLLÍTÁS ELŐRE UTALÁSRA (kártya d31a66a3). MI PIROSÍT: egy átállított rendelés az első, lemondott utánvétes gyűjtőjét olvassa
+    (nem látszik előre utalásosnak, a díjbekérő gomb meg sem jelenik, a mód "Utánvét" marad); egy feloldott kártya-zárolás
+    (minden gyűjtő lemondva) elveszti a módját; a gomb olyankor is kínálja magát, amikor a webshop elutasítaná.
+  */
+  it("a switched order reads its open transfer collection: bank transfer, the method, and no switch offered", () => {
+    const result = detail({
+      payment_collections: [
+        {
+          status: "canceled",
+          payments: [],
+          payment_sessions: [
+            { provider_id: "pp_acropora_cod", status: "pending_authorization" },
+          ],
+        },
+        {
+          status: "not_paid",
+          payments: [],
+          payment_sessions: [
+            {
+              provider_id: "pp_acropora_transfer",
+              status: "pending_authorization",
+            },
+          ],
+        },
+      ],
+    } as unknown as Partial<MedusaOrderDetailRow>);
+    assert.equal(result.bankTransfer, true);
+    assert.equal(result.payment?.method, "Előre utalás");
+    assert.deepEqual(result.transferSwitch, {
+      allowed: false,
+      reason: "A rendelés már előre utalásos.",
+    });
+    // a released card hold: every collection canceled, the first stands
+    const released = detail({
+      payment_collections: [
+        {
+          status: "canceled",
+          payments: [{ provider_id: "pp_stripe_stripe", data: { id: "pi_1" } }],
+          payment_sessions: [
+            { provider_id: "pp_stripe_stripe", status: "canceled" },
+          ],
+        },
+      ],
+    } as unknown as Partial<MedusaOrderDetailRow>);
+    assert.equal(released.payment?.method, "Stripe");
+  });
+
+  /*
+    A FIZETÉSI LINKES RENDELÉS (barracuda, #2835 review): a feloldott kártya-zárolás gyűjtője lemondva, a link gyűjtője kifizetve.
+    Eddig az első (lemondott) gyűjtőt olvastuk, és a rendelés "lemondott" fizetésűnek látszott; MI PIROSÍT: ha a rendelés megint
+    az első gyűjtőt olvassa, az állapot CANCELED, a PaymentIntent a zárolásé, és az átállítás a kifizetett rendelésen is kínálja magát.
+  */
+  it("a payment-link order reads the paid link collection, not the released hold, and refuses the switch as paid", () => {
+    const result = detail({
+      // a single order: the fixture's pickup pair would refuse the switch for its own reason
+      metadata: {},
+      payment_collections: [
+        {
+          status: "canceled",
+          amount: 26390,
+          authorized_amount: 26390,
+          captured_amount: 0,
+          refunded_amount: 0,
+          payments: [
+            { provider_id: "pp_stripe_stripe", data: { id: "pi_hold" } },
+          ],
+          payment_sessions: [
+            { provider_id: "pp_stripe_stripe", status: "canceled" },
+          ],
+        },
+        {
+          status: "completed",
+          amount: 26390,
+          authorized_amount: 26390,
+          captured_amount: 26390,
+          refunded_amount: 0,
+          payments: [
+            { provider_id: "pp_stripe_stripe", data: { id: "pi_link" } },
+          ],
+          payment_sessions: [
+            { provider_id: "pp_stripe_stripe", status: "authorized" },
+          ],
+        },
+      ],
+    } as unknown as Partial<MedusaOrderDetailRow>);
+    assert.equal(result.payment?.method, "Stripe");
+    assert.equal(result.payment?.state, "CAPTURED");
+    assert.equal(result.payment?.captured, 26390);
+    assert.equal(result.payment?.stripePaymentIntentId, "pi_link");
+    assert.equal(result.bankTransfer, false);
+    assert.deepEqual(result.transferSwitch, {
+      allowed: false,
+      reason: "A rendelést már kifizették.",
+    });
+  });
+
+  it("the switch is offered on an open, unpaid, uninvoiced, single order with a known method, and says why not otherwise", () => {
+    const base: Parameters<typeof transferSwitchOf>[0] = {
+      bankTransfer: false,
+      status: "confirmed",
+      paymentMethod: "Utánvét",
+      paymentState: "AWAITING",
+      invoice: null,
+      related: false,
+    };
+    assert.deepEqual(transferSwitchOf(base), { allowed: true, reason: null });
+    const reasons: [Partial<typeof base>, RegExp][] = [
+      [{ bankTransfer: true }, /már előre utalásos/],
+      [{ status: "out_for_delivery" }, /úton van vagy lezárult/],
+      [{ status: "closed_unsuccessfully" }, /úton van vagy lezárult/],
+      [{ related: true }, /Vegyes kosár/],
+      [{ invoice: { number: "ACR-1" } }, /már van számla/],
+      [{ paymentState: "CAPTURED" }, /már kifizették/],
+      [{ paymentMethod: null }, /nem ismert/],
+    ];
+    for (const [over, reason] of reasons) {
+      const result = transferSwitchOf({ ...base, ...over });
+      assert.equal(result.allowed, false);
+      assert.match(result.reason ?? "", reason);
+    }
+  });
+
   it("carries only the PaymentIntent id: no client_secret, no other provider data", () => {
     const result = detail();
     assert.equal(result.payment?.stripePaymentIntentId, "pi_3QX8fJ");
     const wire = JSON.stringify(result);
     assert.equal(wire.includes(SECRET), false);
     assert.equal(wire.includes("client_secret"), false);
+  });
+
+  it("the credits (points, gift card) are listed in the totals, so the rows add up to the total (card e62a1a64)", () => {
+    const result = detail({
+      credit_lines: [
+        {
+          id: "cl_p",
+          amount: 400,
+          reference: "loyalty_points",
+          reference_id: "cus_1",
+          metadata: { points: 400 },
+        },
+        {
+          id: "cl_g",
+          amount: 5000,
+          reference: "gift_card",
+          reference_id: "gc_1",
+          metadata: null,
+        },
+      ],
+    } as unknown as Partial<MedusaOrderDetailRow>);
+    assert.deepEqual(
+      result.totals.credits.map((credit) => [credit.kind, credit.amount]),
+      [
+        ["loyalty", 400],
+        ["gift_card", 5000],
+      ],
+    );
+    assert.equal(result.totals.credits[0]!.points, 400);
   });
 
   it("the cash-on-delivery fee is its own total line, never a product, and not in the subtotal", () => {
@@ -206,6 +404,7 @@ describe("the detail", () => {
       discount: 0,
       shipping: 1490,
       codFee: 450,
+      credits: [],
       total: 26390,
     });
     assert.deepEqual(
@@ -278,6 +477,21 @@ describe("the detail", () => {
     );
   });
 
+  it("the store pickup comes from the option id, the name is the fallback", () => {
+    const pick = (method: { name: string; shipping_option_id?: string }) =>
+      shippingOf([{ ...method, data: null }], "so_pickup").storePickup;
+    assert.deepEqual(
+      [
+        pick({ name: "Átvétel az üzletben", shipping_option_id: "so_pickup" }),
+        pick({ name: "Bolti átvétel" }),
+        pick({ name: "GLS csomagpont", shipping_option_id: "so_gls" }),
+        pick({ name: "Bolti átvétel", shipping_option_id: "so_gls" }),
+      ],
+      [true, true, false, false],
+    );
+    assert.equal(shippingOf([], "so_pickup").storePickup, false);
+  });
+
   it("a GLS point is GLS, and an empty address is no address", () => {
     assert.equal(
       shippingOf([
@@ -323,6 +537,7 @@ describe("the processing bar", () => {
             proformaExpired: false,
             transferReceived: false,
             proformaMissing: false,
+            stockShortage: null,
           },
           false,
           false,
@@ -349,6 +564,7 @@ describe("the processing bar", () => {
             proformaExpired: false,
             transferReceived: false,
             proformaMissing: false,
+            stockShortage: null,
           },
           true,
           false,
@@ -372,6 +588,7 @@ describe("the processing bar", () => {
             proformaExpired: false,
             transferReceived: false,
             proformaMissing: false,
+            stockShortage: null,
           },
           false,
           false,
@@ -403,8 +620,8 @@ describe("the processing bar", () => {
       "closed:todo",
     ]);
     assert.equal(steps[1]!.detail, TRANSFER_INVOICE_STEP);
-    assert.equal(steps[1]!.detail, "A Számlázz.hu állítja ki a kifizetéskor");
-    assert.equal(steps[2]!.detail, "A számla a díjbekérő kifizetése után jön");
+    assert.equal(steps[1]!.detail, "Kiállítható az utalás beérkezése után");
+    assert.equal(steps[2]!.detail, "A számla az utalás beérkezése után jön");
     assert.ok(
       steps.every((step) => !/kiállítása|állítsd ki/.test(step.detail)),
     );
@@ -538,5 +755,198 @@ describe("the GLS point's kind", () => {
       }),
       "FOXPOST automata",
     );
+  });
+});
+
+/*
+  A KÉZI KÁRTYA-VISSZATÉRÍTÉS JELZÉSE (kártya 527ba41e; commerce #895). MI PIROSÍT: a sikertelen lezárás nyoma a rendelés metaadatán nem
+  jut el az adatlapra, így a vissza nem térített, rögzített kártyás összegről csak egy naplósor szól; jelzés nulla vagy hiányzó összegnél
+  (nyom nélküli, régi vagy pont-only rendelésen); a nyom hibás alakja kivételt dob az adatlapra; az összeg nem a nyomé.
+*/
+describe("the manual refund notice", () => {
+  const mark = (over: Record<string, unknown> = {}) => ({
+    unsuccessful_close_credits_given_back: {
+      credit_lines: 1,
+      captured_unrefunded: 40700,
+      at: "2026-11-24T20:11:59.000Z",
+      ...over,
+    },
+  });
+
+  it("carries the captured, unrefunded amount from the order's metadata to the detail", () => {
+    assert.deepEqual(manualRefundOf(mark()), {
+      amount: 40700,
+      creditLines: 1,
+      at: "2026-11-24T20:11:59.000Z",
+      settled: null,
+    });
+    const result = toDetail({
+      order: order({
+        metadata: mark(),
+        payment_collections: [
+          {
+            status: "captured",
+            amount: 40700,
+            authorized_amount: 40700,
+            captured_amount: 40700,
+            refunded_amount: null,
+            payments: [],
+          },
+        ],
+      } as never),
+      status: status("closed_unsuccessfully"),
+      facts: NO_FACTS,
+      customerOrderCount: 1,
+      relatedDisplayId: null,
+      now: NOW,
+    });
+    assert.deepEqual(result.manualRefund, {
+      amount: 40700,
+      creditLines: 1,
+      at: "2026-11-24T20:11:59.000Z",
+      settled: null,
+    });
+  });
+
+  it("is null without a trace, with a zero or a broken amount: nothing to refund by hand", () => {
+    assert.equal(manualRefundOf(null), null);
+    assert.equal(manualRefundOf(undefined), null);
+    assert.equal(manualRefundOf({}), null);
+    assert.equal(
+      manualRefundOf({ unsuccessful_close_credits_given_back: "x" }),
+      null,
+    );
+    assert.equal(manualRefundOf(mark({ captured_unrefunded: 0 })), null);
+    assert.equal(manualRefundOf(mark({ captured_unrefunded: -5 })), null);
+    assert.equal(
+      manualRefundOf(mark({ captured_unrefunded: "nem szám" })),
+      null,
+    );
+    assert.equal(detail().manualRefund, null);
+  });
+
+  it("tolerates a trace without the time or the credit lines", () => {
+    assert.deepEqual(
+      manualRefundOf({
+        unsuccessful_close_credits_given_back: { captured_unrefunded: 1200 },
+      }),
+      { amount: 1200, creditLines: 0, at: null, settled: null },
+    );
+  });
+
+  it("the notice goes away when the refund is made through the shop: the amount is the smaller of the mark and what is still outstanding (barracuda, OS #2833)", () => {
+    const m = mark();
+    assert.equal(manualRefundOf(m, 40700)?.amount, 40700);
+    assert.equal(manualRefundOf(m, 10000)?.amount, 10000);
+    assert.equal(manualRefundOf(m, 0), null);
+    assert.equal(manualRefundOf(m, -5), null);
+    // the figures not readable: the mark's amount stays
+    assert.equal(manualRefundOf(m, null)?.amount, 40700);
+    assert.equal(manualRefundOf(m)?.amount, 40700);
+    // an outstanding larger than the mark does not raise it
+    assert.equal(manualRefundOf(m, 99999)?.amount, 40700);
+  });
+
+  it("outstandingCapturedOf is captured minus refunded over the shop's payments, null when there are none", () => {
+    assert.equal(outstandingCapturedOf(undefined), null);
+    assert.equal(outstandingCapturedOf([]), null);
+    assert.equal(
+      outstandingCapturedOf([
+        { captured_amount: 40700, refunded_amount: null },
+      ] as never),
+      40700,
+    );
+    assert.equal(
+      outstandingCapturedOf([
+        { captured_amount: 40700, refunded_amount: 40700 },
+      ] as never),
+      0,
+    );
+  });
+
+  it("through toDetail: a fully refunded payment clears the notice, a still captured one keeps it", () => {
+    const run = (refunded: number | null) =>
+      toDetail({
+        order: order({
+          metadata: mark(),
+          payment_collections: [
+            {
+              status: "captured",
+              amount: 40700,
+              authorized_amount: 40700,
+              captured_amount: 40700,
+              refunded_amount: refunded,
+              payments: [],
+            },
+          ],
+        } as never),
+        status: status("closed_unsuccessfully"),
+        facts: NO_FACTS,
+        customerOrderCount: 1,
+        relatedDisplayId: null,
+        now: NOW,
+      }).manualRefund;
+    assert.equal(run(null)?.amount, 40700);
+    assert.equal(run(40700), null);
+    assert.equal(run(700)?.amount, 40000);
+  });
+
+  it("a SETTLED mark shows who and when and stays (the trace of the close), whatever the shop's outstanding amount is (card abf3f8f4)", () => {
+    const settled = mark({
+      settled_at: "2026-11-25T09:50:00.000Z",
+      settled_by: "Kiss Anna",
+      settled_note: "Stripe irányítópult, re_123",
+    });
+    const expected = {
+      amount: 40700,
+      creditLines: 1,
+      at: "2026-11-24T20:11:59.000Z",
+      settled: {
+        by: "Kiss Anna",
+        at: "2026-11-25T09:50:00.000Z",
+        note: "Stripe irányítópult, re_123",
+      },
+    };
+    assert.deepEqual(manualRefundOf(settled, 40700), expected);
+    // the shop shows it refunded as well (or the figures are not readable): the settlement stays visible
+    assert.deepEqual(manualRefundOf(settled, 0), expected);
+    assert.deepEqual(manualRefundOf(settled), expected);
+    // no note: null
+    const bare = manualRefundOf(
+      mark({ settled_at: "2026-11-25T09:50:00.000Z", settled_by: "Kiss Anna" }),
+    );
+    assert.equal(bare?.settled?.note, null);
+    // a settled mark with a zero amount still shows nothing
+    assert.equal(
+      manualRefundOf(
+        mark({
+          captured_unrefunded: 0,
+          settled_at: "2026-11-25T09:50:00.000Z",
+        }),
+      ),
+      null,
+    );
+  });
+});
+
+/*
+  AZ ELŐLEG UTÁNI HÁTRALÉK (kártya d31a66a3, S3). MI PIROSÍT: hátralékot mutat előleg nélkül vagy egész díjbekérő után, vagy a
+  beérkezett hátralék után is; az összeg nem a végösszeg mínusz az előleg; nulla vagy negatív maradékot hátraléknak mond.
+*/
+describe("balanceDueOf (S3)", () => {
+  const advance = { advance: true, amount: "4800.0000" };
+  it("az előleg után a végösszeg mínusz az előleg, a beérkezett hátralékig", () => {
+    assert.equal(balanceDueOf(13000, advance, null), "8200.0000");
+    assert.equal(balanceDueOf("13000.5", advance, null), "8200.5000");
+    assert.equal(balanceDueOf(13000, advance, { amount: "8200.0000" }), null);
+  });
+  it("előleg nélkül, egész díjbekérő után és nulla maradéknál nincs hátralék", () => {
+    assert.equal(balanceDueOf(13000, null, null), null);
+    assert.equal(
+      balanceDueOf(13000, { ...advance, advance: false }, null),
+      null,
+    );
+    assert.equal(balanceDueOf(4800, advance, null), null);
+    assert.equal(balanceDueOf(4000, advance, null), null);
   });
 });

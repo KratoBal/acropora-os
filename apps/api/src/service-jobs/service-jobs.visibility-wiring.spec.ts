@@ -24,7 +24,11 @@ function serviceWith(kapott: {
 }) {
   const repository: Pick<
     ServiceJobsRepository,
-    "list" | "assignedUnitIds" | "countsByStatus"
+    | "list"
+    | "assignedUnitIds"
+    | "countsByStatus"
+    | "commonCounts"
+    | "commonWorksheetFacts"
   > = {
     assignedUnitIds: async () => ["u1"],
     list: async (_scope, visibility, search) => {
@@ -37,6 +41,14 @@ function serviceWith(kapott: {
      * a kerdesre, es a masodik bekotese kulon tud elromlani -- akkor a partner
      * a sajat listaja folott a HAZ osszesitojet latna.
      */
+    commonCounts: async () => ({
+      NEW: 0,
+      IN_PROGRESS: 0,
+      WAITING: 0,
+      DONE: 0,
+      CLOSED: 0,
+    }),
+    commonWorksheetFacts: async () => new Map(),
     countsByStatus: async (visibility, search) => {
       kapott.szamlaloWhere = visibility;
       kapott.szamlaloKereses = search;

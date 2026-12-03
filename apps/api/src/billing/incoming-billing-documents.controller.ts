@@ -52,6 +52,8 @@ import {
   setIncomingNotBookable,
 } from "./incoming-not-bookable.js";
 import { setIncomingPaperOriginal } from "./incoming-paper-original.js";
+import { loadSetOffPayments } from "./incoming-set-off.loader.js";
+import { setOffKeyOf } from "./incoming-set-off.js";
 import { loadRelatedDocuments } from "./incoming-related-documents.js";
 import {
   incomingListResponse,
@@ -113,7 +115,10 @@ export class IncomingBillingDocumentsController {
         loadPurchaseSubjects(this.database),
         attachedPdfIds(this.database),
       ]);
-    const manualPaid = await loadManualPurchasePayments(this.database, rows);
+    const [manualPaid, setOff] = await Promise.all([
+      loadManualPurchasePayments(this.database, rows),
+      loadSetOffPayments(this.database, rows),
+    ]);
     return incomingListResponse(
       incomingListItems({
         rows,
@@ -122,6 +127,7 @@ export class IncomingBillingDocumentsController {
         readings,
         purchases,
         manualPaid,
+        setOff,
       }),
       query,
     );
@@ -175,13 +181,14 @@ export class IncomingBillingDocumentsController {
       where: { id },
     });
     if (!row) throw new NotFoundException("Nincs ilyen bejövő számla.");
-    const [pairings, collected, manualPaid, attached, related] =
+    const [pairings, collected, manualPaid, attached, related, setOff] =
       await Promise.all([
         this.missing.documentPairings(),
         this.collectedIndex(),
         loadManualPurchasePayments(this.database, [row]),
         attachedPdfIds(this.database, [row.id]),
         loadRelatedDocuments(this.database, row.sourceDocumentId),
+        loadSetOffPayments(this.database, [row]),
       ]);
     return toIncomingDetail(
       row,
@@ -189,6 +196,7 @@ export class IncomingBillingDocumentsController {
       incomingHasPdf(row, { attached, collected }),
       manualPaid.get(row.externalId) ?? null,
       related,
+      setOff.get(setOffKeyOf(row)) ?? null,
     );
   }
 
@@ -264,6 +272,8 @@ export class IncomingBillingDocumentsController {
     @Param("id") id: string,
     @UploadedFile() file: Express.Multer.File | undefined,
     @CurrentUser() user: AuthenticatedUser,
+    // multipart mező: a szöveg "true" a megerősítés (`PDF_NUMBER_MISMATCH` után)
+    @Body("confirmNumberCheck") confirmNumberCheck?: string,
   ): Promise<IncomingDocumentDetail> {
     if (!file) throw new BadRequestException("A fájl kötelező.");
     const row = await this.database.incomingBillingDocument.findUnique({
@@ -286,6 +296,7 @@ export class IncomingBillingDocumentsController {
       file,
       userId: user.id,
       hasPdf: incomingHasPdf(row, { attached, collected }),
+      confirmNumberCheck: confirmNumberCheck === "true",
     });
     return this.detail(row.id);
   }
@@ -323,6 +334,7 @@ export class IncomingBillingDocumentsController {
       documentId: input.documentId,
       userId: user.id,
       hasPdf: incomingHasPdf(row, { attached, collected }),
+      confirmNumberCheck: input.confirmNumberCheck === true,
     });
     return this.detail(row.id);
   }

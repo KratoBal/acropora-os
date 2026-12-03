@@ -138,6 +138,18 @@ function fake() {
         createdAt: new Date("2026-10-04T10:00:00Z"),
         assignedUserId: "c",
         customer: { displayName: "FANK" },
+      } as Record<string, unknown>,
+    ],
+    [
+      "kt1",
+      {
+        id: "kt1",
+        jobNumber: "KT-2026-004",
+        kind: "MAINTENANCE",
+        status: "IN_PROGRESS",
+        createdAt: new Date("2026-11-18T10:00:00Z"),
+        assignedUserId: "c",
+        customer: { displayName: "FANK" },
       },
     ],
   ]);
@@ -260,6 +272,18 @@ function fake() {
     }) => void audits.push(input),
     worksheetForContext: async (id: string) => worksheets.get(id) ?? null,
     serviceJobForContext: async (id: string) => jobs.get(id) ?? null,
+    // the shared state of the card's job (card 7f23785c): the server derives it from the sheets; here a fixed answer, deliberately not
+    // the stored IN_PROGRESS's plain reading, so the card can be seen to carry it
+    commonStateOfJob: async () => ({
+      status: "DONE",
+      reason: "AWAITING_SIGNATURE",
+    }),
+    serviceJobKinds: async (ids: readonly string[]) =>
+      ids.flatMap((id) => {
+        const kind = jobs.get(id)?.kind;
+        return kind ? [{ id, kind }] : [];
+      }),
+    conversationsOf: async () => [...conversations.values()].map(row),
     unreadCounts: async () => new Map<string, number>(),
     messagesByIds: async () => [],
   };
@@ -332,9 +356,32 @@ describe("the conversation of a worksheet or a service job", () => {
       ["a", "c"],
     );
     assert.equal(detail.context?.status, "IN_PROGRESS");
+    // the shared state rides next to the stored one (card 7f23785c)
+    assert.deepEqual(
+      [detail.context?.commonStatus, detail.context?.commonReason],
+      ["DONE", "AWAITING_SIGNATURE"],
+    );
     assert.equal(
       repo.messages.at(-1)!.text,
       "Teljes a beszélgetést indított ehhez a hibajegyhez: HJ-2026-007.",
+    );
+  });
+
+  /* a karbantartási lap nem hibajegy (Balázs, 2026-11-18 11:31 UTC; acrobot 56118): a kártya és a lista a fajtáját viszi, hogy a web
+     "Karbantartási laphoz kapcsolva"-t írjon és a lap saját oldalára vigyen. MI PIROSÍT: ha a kártya vagy a lista elem nem viszi a fajtát. */
+  it("from a maintenance sheet: the card and the list item carry its kind", async () => {
+    const { service } = fake();
+    const detail = await service.openContextConversation(
+      viewer("a"),
+      "SERVICE_JOB",
+      "kt1",
+    );
+    assert.equal(detail.context?.jobKind, "MAINTENANCE");
+    assert.equal(detail.contextJobKind, "MAINTENANCE");
+    const { items } = await service.list(viewer("a"));
+    assert.equal(
+      items.find((item) => item.id === detail.id)?.contextJobKind,
+      "MAINTENANCE",
     );
   });
 
@@ -442,6 +489,58 @@ describe("linking an existing group", () => {
       "Teljes b ehhez a munkalaphoz kapcsolta a beszélgetést: BIO-2026-001.",
     );
     assert.ok(f.repo.audits.some((a) => a.action === "conversation.linked"));
+  });
+
+  /*
+    A KARBANTARTÁSI LAP A SAJÁT NEVÉN SZEREPEL A RENDSZERSOROKBAN (hibajegy-maradek lista, acrobot 56117; Balázs 2026-11-18: "a karbantartásnak semmi köze a hibajegyekhez"): a KT-lapon indított,
+    hozzá kötött és róla leválasztott beszélgetés sora, és a "már tartozik beszélgetés" hiba "karbantartási lap"-ot mond, a hibajegyé marad "hibajegy". MI PIROSÍT: ha a KT-lap sora újra "hibajegyhez"
+    / "hibajegyről"; ha a hibajegy sora megváltozik; ha a kötés hibája a hibajegy szavát használja KT-lapra.
+  */
+  it("a maintenance sheet's system lines and the duplicate error say 'karbantartási lap', a ticket's stay 'hibajegy'", async () => {
+    const f = fake();
+    await f.service.openContextConversation(viewer("a"), "SERVICE_JOB", "kt1");
+    assert.equal(
+      f.repo.messages.at(-1)!.text,
+      "Teljes a beszélgetést indított ehhez a karbantartási laphoz: KT-2026-004.",
+    );
+    const id = await group(f);
+    await assert.rejects(
+      () =>
+        f.service.linkContext(viewer("a"), id, {
+          type: "SERVICE_JOB",
+          id: "kt1",
+        }),
+      /Ehhez a karbantartási laphoz már tartozik beszélgetés\./,
+    );
+    const other = fake();
+    const otherId = await group(other);
+    await other.service.linkContext(viewer("a"), otherId, {
+      type: "SERVICE_JOB",
+      id: "kt1",
+    });
+    assert.equal(
+      other.repo.messages.at(-1)!.text,
+      "Teljes a ehhez a karbantartási laphoz kapcsolta a beszélgetést: KT-2026-004.",
+    );
+    await other.service.unlinkContext(viewer("a"), otherId);
+    assert.equal(
+      other.repo.messages.at(-1)!.text,
+      "Teljes a leválasztotta a beszélgetést erről a karbantartási lapról: KT-2026-004.",
+    );
+  });
+
+  it("a ticket's duplicate-link error still says 'hibajegy'", async () => {
+    const f = fake();
+    await f.service.openContextConversation(viewer("a"), "SERVICE_JOB", "job1");
+    const id = await group(f);
+    await assert.rejects(
+      () =>
+        f.service.linkContext(viewer("a"), id, {
+          type: "SERVICE_JOB",
+          id: "job1",
+        }),
+      /Ehhez a hibajegyhez már tartozik beszélgetés\./,
+    );
   });
 
   it("a worksheet that already has a conversation: 409", async () => {
@@ -634,6 +733,10 @@ describe("the system lines", () => {
     assert.equal(
       systemText.unlinked("Kovács Anna", "SERVICE_JOB", "HJ-1"),
       "Kovács Anna leválasztotta a beszélgetést erről a hibajegyről: HJ-1.",
+    );
+    assert.equal(
+      systemText.started("Kovács Anna", "MAINTENANCE", "KT-2026-004"),
+      "Kovács Anna beszélgetést indított ehhez a karbantartási laphoz: KT-2026-004.",
     );
     assert.equal(
       systemText.added("Balázs", ["Kiss Dániel", "Nagy Péter"]),

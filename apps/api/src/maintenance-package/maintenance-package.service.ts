@@ -110,22 +110,32 @@ export class MaintenancePackageService {
     const job = await this.repository.packageData(id);
     if (!job) throw new NotFoundException("A karbantartási lap nem található.");
 
-    const certificateDocument = job.completionCertificate?.documents[0] ?? null;
+    // the certificate's two copies, the newest first: the signed one is the package's certificate, the issued one when there is no signed one (Luca, 2026-11-18)
+    const certificateDocuments = job.completionCertificate?.documents ?? [];
+    const signedCertificate =
+      certificateDocuments.find((d) => d.type === "SIGNED_FORM") ?? null;
+    const certificateDocument =
+      signedCertificate ??
+      certificateDocuments.find((d) => d.type === "GENERATED_FORM") ??
+      null;
     const issuedInvoice = job.completionCertificate?.invoices[0] ?? null;
+    // a sztornót csak a kiküldés kérdezi (a letöltés nem vár a számlára); ugyanaz a jel, mint a panelen (kártya 2cd1ed80)
+    const invoiceCancelled =
+      purpose === "send" && issuedInvoice
+        ? await this.invoices.isCancelled({
+            id: issuedInvoice.id,
+            invoiceNumber: issuedInvoice.invoiceNumber ?? null,
+          })
+        : false;
 
     const blockers = maintenancePackageBlockers({
-      worksheets: job.worksheets.map((worksheet) => ({
-        id: worksheet.id,
-        number: worksheet.number,
-        hidden: worksheet.hiddenAt !== null,
-        closed: worksheet.versions[0]?.closedAt != null,
-        hasIssuedSheet: worksheet.documents.some(
-          (document) =>
-            document.worksheetVersionId === worksheet.versions[0]?.id,
-        ),
-      })),
+      worksheets: job.worksheets.map(worksheetState),
+      // a hozzárendelt (kapcsolódó) lapok ugyanazzal a kapuval, külön mondattal (Luca, kártya 5afb868a)
+      linkedWorksheets: job.linkedWorksheets.map(({ worksheet }) =>
+        worksheetState(worksheet),
+      ),
       hasCertificate: job.completionCertificate != null,
-      certificateSigned: certificateDocument != null,
+      certificateSigned: signedCertificate != null,
       /*
         CSAK A VALÓDI KIÁLLÍTÁS ELÉGÍTI KI. A kiállítás 2026-09-29 óta
         megvan, de a `MAINTENANCE_INVOICE_ISSUE_ENABLED` kapcsoló (alapból KI)
@@ -133,6 +143,7 @@ export class MaintenancePackageService {
         megfigyelhető viselkedés, mint eddig, és a SÉMÁBÓL következik.
       */
       invoicePresent: issuedInvoice != null,
+      invoiceCancelled,
       purpose,
     });
     if (maintenancePackageIsBlocked(blockers))
@@ -140,14 +151,18 @@ export class MaintenancePackageService {
 
     const entries: ZipEntry[] = [];
 
-    const orderDocument = job.maintenanceOrder?.documents[0] ?? null;
-    entries.push({
-      name: orderDocument?.fileName ?? "megrendelolap.pdf",
-      bytes: this.inlineBytes(
-        orderDocument,
-        "A megrendelőlap aláírt PDF-je nem érhető el, holott a karbantartási lap ebből jött létre.",
-      ),
-    });
+    // a lap, ami megrendelőlap nélkül született ("megrendelőlap és szerződés nélkül"), nem hordoz megrendelőlapot: ott nincs elem. Ha VAN megrendelőlap, de a PDF-je hiányzik,
+    // az hangos hiba marad (a stage-végigjárás találta, 2026-11-18: a hamis "ebből jött létre" mondat 503-mal állította meg az ilyen lapok letöltését)
+    if (job.maintenanceOrder) {
+      const orderDocument = job.maintenanceOrder.documents[0] ?? null;
+      entries.push({
+        name: orderDocument?.fileName ?? "megrendelolap.pdf",
+        bytes: this.inlineBytes(
+          orderDocument,
+          "A megrendelőlap aláírt PDF-je nem érhető el, holott a karbantartási lap ebből jött létre.",
+        ),
+      });
+    }
 
     for (const worksheet of job.worksheets) {
       if (worksheet.hiddenAt !== null) continue;
@@ -164,13 +179,36 @@ export class MaintenancePackageService {
       });
     }
 
-    entries.push({
-      name: certificateDocument?.fileName ?? "teljesitesi-igazolas.pdf",
-      bytes: this.inlineBytes(
-        certificateDocument,
-        "A teljesítési igazolás aláírt PDF-je nem érhető el.",
-      ),
-    });
+    /*
+      A HOZZÁRENDELT (KAPCSOLÓDÓ) MUNKALAPOK KIADOTT PDF-JE (Luca, 2026-11-25, kártya 5afb868a; a hibajegy-csomag mintája,
+      `service-job-package.service.ts`): `kapcsolodo-` előtaggal, hogy a csomagban látszik a hivatkozás, és a fájlneve nem ütközhet
+      a lapon létrehozott lapokéval. A rejtett lapot a saját lapokhoz hasonlóan kihagyjuk.
+    */
+    for (const { worksheet } of job.linkedWorksheets) {
+      if (worksheet.hiddenAt !== null) continue;
+      const currentVersionId = worksheet.versions[0]?.id;
+      const document = preferSignedSheet(
+        worksheet.documents.filter(
+          (candidate) => candidate.worksheetVersionId === currentVersionId,
+        ),
+      );
+      if (!document) continue;
+      entries.push({
+        name: `kapcsolodo-${document.fileName}`,
+        bytes: await this.worksheetBytes(worksheet.id, document),
+      });
+    }
+
+    // the download goes without a certificate (Luca): then there is no certificate entry; the send gate lets a call through to here only with one
+    if (certificateDocument) {
+      entries.push({
+        name: certificateDocument.fileName,
+        bytes: this.inlineBytes(
+          certificateDocument,
+          "A teljesítési igazolás PDF-je nem érhető el.",
+        ),
+      });
+    }
 
     /*
       A NEGYEDIK ELEM: A SZÁMLA. Ma a gyakorlatban SOHA nem fut le --
@@ -198,6 +236,26 @@ export class MaintenancePackageService {
       bytes: serviceJobPackageZip(entries),
     };
   }
+}
+
+/** A munkalap kapu-állapota (lezárt-e, van-e kiadott példánya a legutóbbi verzióhoz): a lapon létrehozott és a hozzárendelt lapra ugyanaz. */
+function worksheetState(worksheet: {
+  id: string;
+  number: string | null;
+  hiddenAt: Date | null;
+  versions: { id: string; closedAt: Date | null; subject: string | null }[];
+  documents: { worksheetVersionId: string | null }[];
+}) {
+  return {
+    id: worksheet.id,
+    number: worksheet.number,
+    subject: worksheet.versions[0]?.subject ?? null,
+    hidden: worksheet.hiddenAt !== null,
+    closed: worksheet.versions[0]?.closedAt != null,
+    hasIssuedSheet: worksheet.documents.some(
+      (document) => document.worksheetVersionId === worksheet.versions[0]?.id,
+    ),
+  };
 }
 
 function maintenancePackageFileName(jobNumber: string): string {

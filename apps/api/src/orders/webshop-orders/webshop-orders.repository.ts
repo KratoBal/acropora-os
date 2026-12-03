@@ -4,6 +4,7 @@ import {
   WEBSHOP_STALE_THRESHOLD_DEFAULTS,
   type BillingDocumentStatus,
   type WebshopStaleThreshold,
+  type WebshopBalanceReceipt,
   type WebshopTransferReceipt,
 } from "@acropora/types";
 
@@ -12,7 +13,13 @@ import {
   euKey,
   huBase,
 } from "../../partner-duplicates/partner-duplicate-groups.js";
-import type { OrderTaxKey } from "./webshop-order-invoice.rules.js";
+import {
+  WEBSHOP_ADVANCE_TAG,
+  tagsWithAdvance,
+  type OrderTaxKey,
+} from "./webshop-order-invoice.rules.js";
+import { foreignFeedInvoicesOf } from "./webshop-foreign-feed-invoices.js";
+import { shortageCountsOf } from "./webshop-orders.rules.js";
 
 import {
   linkExternalInvoices,
@@ -43,6 +50,40 @@ const CUSTOMER_REFERENCE = {
   entityType: "Customer",
 } as const;
 
+/** A kapu felülbírálásának naplósora: külön `action`, hogy külön szűrhető legyen. */
+export const SHIPPING_OVERRIDE_ACTION =
+  "webshop-order.shipping-gate-overridden";
+
+/** A személyes kiszállítás naplósora (Luca, 2026-11-20): saját `action`, hogy ne keveredjen a felülbírálással ("ki kerülte meg a kaput" kontra "ki vitte ki személyesen"). */
+export const PERSONAL_DELIVERY_ACTION = "webshop-order.personal-delivery";
+
+export type ShippingOverrideTrace = {
+  /** Melyik kivétel: a felülbírálás (alapértelmezés) vagy a személyes kiszállítás; ez dönti el a napló `action`-jét. */
+  kind?: "override" | "personal";
+  userId: string;
+  orderId: string;
+  from: string | null;
+  to: string;
+  reason: string;
+  missing: string[];
+};
+
+const shippingTraceAction = (input: ShippingOverrideTrace) =>
+  input.kind === "personal"
+    ? PERSONAL_DELIVERY_ACTION
+    : SHIPPING_OVERRIDE_ACTION;
+
+const shippingOverrideMetadata = (
+  input: ShippingOverrideTrace,
+  status: "requested" | "applied",
+) => ({
+  status,
+  from: input.from,
+  to: input.to,
+  reason: input.reason,
+  missing: input.missing,
+});
+
 /**
  * AZ OS SAJÁT NYOMA A WEBSHOP RENDELÉSEKEN. A státuszváltást a webshop
  * `admin` szereplőként rögzíti, név nélkül; KI nyomta meg, azt csak az OS
@@ -50,6 +91,7 @@ const CUSTOMER_REFERENCE = {
  */
 @Injectable()
 export class WebshopOrdersRepository {
+  /** A STÁTUSZVÁLTÁS NAPLÓJA: egy sor, `webshop-order.status-changed`, a váltás UTÁN. */
   async recordStatusChange(input: {
     userId: string;
     orderId: string;
@@ -64,6 +106,37 @@ export class WebshopOrdersRepository {
         entityId: input.orderId,
         metadata: { from: input.from, to: input.to },
       },
+    });
+  }
+
+  /**
+   * A KISZÁLLÍTÁSI KAPU FELÜLBÍRÁLÁSÁNAK NYOMA (kártya 33a0d3c7, barracuda #2724; a minta az ajándékkártya-kiadás, #2739). A sor a
+   * webshop-hívás ELŐTT íródik `requested` állapottal (ki, honnan hová, az indok, mi hiányzott), és ha nem íródik meg, a lépés nem
+   * indul: egy megkerült kapu nem maradhat név és indok nélkül (a levonás lefuthat, és az újrapróbálás már más ágra futna). Külön
+   * `action`, hogy szűrhető legyen ("ki kerülte meg a kaput és miért"). Visszaadja a sor azonosítóját az `applied`-re állításhoz.
+   */
+  async requestShippingOverride(input: ShippingOverrideTrace): Promise<string> {
+    const row = await prisma.auditLog.create({
+      data: {
+        userId: input.userId,
+        action: shippingTraceAction(input),
+        entityType: "WebshopOrder",
+        entityId: input.orderId,
+        metadata: shippingOverrideMetadata(input, "requested"),
+      },
+      select: { id: true },
+    });
+    return row.id;
+  }
+
+  /** A webshop elfogadta a váltást: a `requested` sor `applied` lesz (a tartalma ugyanaz). Ha ez bukik, a hívó csak naplózza. */
+  async markShippingOverrideApplied(
+    rowId: string,
+    input: ShippingOverrideTrace,
+  ): Promise<void> {
+    await prisma.auditLog.update({
+      where: { id: rowId },
+      data: { metadata: shippingOverrideMetadata(input, "applied") },
     });
   }
 
@@ -167,6 +240,24 @@ export class WebshopOrdersRepository {
     });
   }
 
+  /** Átállítás előre utalásra (kártya d31a66a3): ki nyomta, honnan, lekerült-e az utánvét-díj. */
+  async recordTransferSwitch(input: {
+    userId: string;
+    orderId: string;
+    from: string | null;
+    removedCodFee: boolean;
+  }): Promise<void> {
+    await prisma.auditLog.create({
+      data: {
+        userId: input.userId,
+        action: "webshop-order.switched-to-transfer",
+        entityType: "WebshopOrder",
+        entityId: input.orderId,
+        metadata: { from: input.from, removedCodFee: input.removedCodFee },
+      },
+    });
+  }
+
   /** A státuszlevél újraküldése: ki kérte, és mi lett a sorsa. */
   async recordStatusMailResent(input: {
     userId: string;
@@ -200,13 +291,48 @@ export class WebshopOrdersRepository {
   }
 
   /**
+   * A SZÁLLÍTÓ VÁRATLAN VÁLASZA, TÁBLÁBAN (kártya 6077cda9, task t-20261116-foxpost-kulcsnevek; acrobot 53880).
+   *
+   * Az éles Foxpost csomag-létrehozás válaszának kulcsneve nem mért, és a kliens a hiányzó `barcode` esetén a kulcsneveket
+   * naplóba írja: a napló viszont csak az aktuális konténeré, és minden telepítés újat indít, tehát a bizonyíték elvész. Az
+   * `AuditLog` tábla nincs ürítve és nem kell hozzá migráció. A `detail` CSAK kulcsneveket és a `set`/`empty` jelzést hordozza (a
+   * kliens szerződése), értéket (csomagszám, név, cím) nem.
+   */
+  async recordCarrierUnexpectedResponse(input: {
+    userId: string | null;
+    orderId: string;
+    operation: string;
+    carrier: string | null;
+    detail: string | null;
+  }): Promise<void> {
+    await prisma.auditLog.create({
+      data: {
+        userId: input.userId,
+        action: "webshop-order.carrier-unexpected-response",
+        entityType: "WebshopOrder",
+        entityId: input.orderId,
+        metadata: {
+          operation: input.operation,
+          carrier: input.carrier,
+          detail: input.detail,
+        },
+      },
+    });
+  }
+
+  /**
    * A RENDELÉSEK SZÁMLÁI. Rendelésenként a legutóbbi `WEBSHOP_ORDER` forrású
    * számla (a vázlat azonosítója rendelésenként egy, tehát a gyakorlatban
    * egyetlen sor). Ugyanez adja a szállítólevelet is (`DELIVERY_NOTE`).
    */
   async invoices(
     orderIds: string[],
-    documentType: "INVOICE" | "DELIVERY_NOTE" | "PROFORMA" = "INVOICE",
+    documentType:
+      | "INVOICE"
+      | "DELIVERY_NOTE"
+      | "PROFORMA"
+      | "ADVANCE_INVOICE"
+      | "FINAL_INVOICE" = "INVOICE",
   ): Promise<Map<string, WebshopOrderInvoiceRow>> {
     if (!orderIds.length) return new Map();
     const rows = await prisma.invoice.findMany({
@@ -230,6 +356,26 @@ export class WebshopOrdersRepository {
   }
 
   /**
+   * THE DOCUMENT THAT INVOICES THE ORDER (card d31a66a3, S4): its invoice, or, after an advance, its ISSUED final invoice. The
+   * invoice step, the parcel's release, the delivery note and the list read the order's invoice from here, so an OS-issued
+   * final invoice closes them as an invoice does (the OS's own documents are not linked back from the feed, S2). A final
+   * invoice draft does not count: until it is issued the order is not invoiced. The advance invoice never counts here.
+   */
+  async settlingInvoices(
+    orderIds: string[],
+  ): Promise<Map<string, WebshopOrderInvoiceRow>> {
+    const [invoices, finals] = await Promise.all([
+      this.invoices(orderIds),
+      this.invoices(orderIds, "FINAL_INVOICE"),
+    ]);
+    const result = new Map(invoices);
+    for (const [orderId, row] of finals)
+      if (!result.has(orderId) && row.status === "ISSUED")
+        result.set(orderId, row);
+    return result;
+  }
+
+  /**
    * A SZÁMLÁZZ.HU ÁLTAL KIÁLLÍTOTT SZÁMLA A RENDELÉSHEZ (bb3a6bd5): a
    * kifizetett díjbekérőből az Autokassza állítja ki, a kimenő továbbítás
    * hozza be. A kötés szabálya `linkExternalInvoices`; itt csak a bemenete áll
@@ -237,12 +383,15 @@ export class WebshopOrdersRepository {
    * kimenő számlák, és hogy melyik nyers üzenet nevezi meg a díjbekérő számát.
    * `paid`: a számla a saját kifizetései szerint ki van egyenlítve.
    */
-  async externalInvoices(
-    orderIds: string[],
-  ): Promise<
+  async externalInvoices(orderIds: string[]): Promise<
     Map<
       string,
-      LinkedExternalInvoice & { paid: boolean; paidOn: string | null }
+      LinkedExternalInvoice & {
+        paid: boolean;
+        paidOn: string | null;
+        /** The feed's kind: SZ invoice, ES advance, VS final (the parcel gate opens on SZ and VS only). */
+        kindCode: string;
+      }
     >
   > {
     if (!orderIds.length) return new Map();
@@ -285,8 +434,27 @@ export class WebshopOrdersRepository {
       input[0]!.issuedOn,
     );
     const sinceDate = new Date(`${since}T00:00:00Z`);
+    /*
+      THE OS'S OWN DOCUMENTS ARE NOT "EXTERNAL" (card d31a66a3, S2; the plan's 4th risk). An invoice or advance invoice the OS issued
+      for the order comes back through the outgoing feed as its twin, with the order number on it, and would link here as the
+      Számlázz.hu's invoice: the step would look done, and an advance would open the parcel. The order's own numbers are left out.
+    */
+    const ownNumbers = (
+      await prisma.invoice.findMany({
+        where: {
+          sourceType: "WEBSHOP_ORDER",
+          sourceId: { in: orderIds },
+          invoiceNumber: { not: null },
+          documentType: { not: "PROFORMA" },
+        },
+        select: { invoiceNumber: true },
+      })
+    ).flatMap((row) => (row.invoiceNumber ? [row.invoiceNumber] : []));
     const documents = await prisma.externalBillingDocument.findMany({
-      where: { issueDate: { gte: sinceDate } },
+      where: {
+        issueDate: { gte: sinceDate },
+        ...(ownNumbers.length ? { documentNumber: { notIn: ownNumbers } } : {}),
+      },
       select: {
         id: true,
         externalId: true,
@@ -347,10 +515,30 @@ export class WebshopOrdersRepository {
             paidOn: doc.lastPaymentDate
               ? doc.lastPaymentDate.toISOString().slice(0, 10)
               : null,
+            kindCode: doc.kindCode.toUpperCase(),
           },
         ];
       }),
     );
+  }
+
+  /**
+   * AZ AKTÍV KÉSZLETHIÁNYOK a megadott rendelésekre (card ac167fc2): rendelésenként a nyitott (OPEN) és a megállapodott (AGREED) hiányok
+   * száma. EGY kötegelt olvasás az oldal összes azonosítójára; hiány nélküli rendelés nincs a térképben.
+   */
+  async activeShortages(
+    orderIds: string[],
+  ): Promise<Map<string, { open: number; agreed: number }>> {
+    if (!orderIds.length) return new Map();
+    const rows = await prisma.webshopOrderShortage.groupBy({
+      by: ["orderId", "status"],
+      where: {
+        orderId: { in: orderIds },
+        status: { in: ["OPEN", "AGREED"] },
+      },
+      _count: { _all: true },
+    });
+    return shortageCountsOf(rows);
   }
 
   /**
@@ -362,6 +550,60 @@ export class WebshopOrdersRepository {
   ): Promise<Map<string, WebshopTransferReceipt>> {
     if (!orderIds.length) return new Map();
     const rows = await prisma.webshopTransferReceipt.findMany({
+      where: { orderId: { in: orderIds } },
+    });
+    const userIds = [
+      ...new Set(
+        rows.flatMap((row) =>
+          row.recordedByUserId ? [row.recordedByUserId] : [],
+        ),
+      ),
+    ];
+    const users = userIds.length
+      ? await prisma.user.findMany({
+          where: { id: { in: userIds } },
+          select: { id: true, displayName: true },
+        })
+      : [];
+    const names = new Map(users.map((user) => [user.id, user.displayName]));
+    // the paid proforma's own mark says whether the transfer was an advance (`WEBSHOP_ADVANCE_TAG`, as `receiptProformaIsAdvance`)
+    const proformas = rows.length
+      ? await prisma.invoice.findMany({
+          where: { id: { in: rows.map((row) => row.proformaId) } },
+          select: { id: true, tags: true },
+        })
+      : [];
+    const advance = new Set(
+      proformas
+        .filter((row) => row.tags.includes(WEBSHOP_ADVANCE_TAG))
+        .map((row) => row.id),
+    );
+    return new Map(
+      rows.map((row) => [
+        row.orderId,
+        {
+          source: row.source,
+          receivedOn: row.receivedOn.toISOString().slice(0, 10),
+          reference: row.reference,
+          amount: row.amount.toFixed(4),
+          currency: row.currency,
+          recordedBy: row.recordedByUserId
+            ? (names.get(row.recordedByUserId) ?? null)
+            : null,
+          advance: advance.has(row.proformaId),
+        },
+      ]),
+    );
+  }
+
+  /**
+   * THE BALANCE RECEIPTS AFTER AN ADVANCE (card d31a66a3, S3), per order, with the recording person's display name.
+   */
+  async balanceReceipts(
+    orderIds: string[],
+  ): Promise<Map<string, WebshopBalanceReceipt>> {
+    if (!orderIds.length) return new Map();
+    const rows = await prisma.webshopBalanceReceipt.findMany({
       where: { orderId: { in: orderIds } },
     });
     const userIds = [
@@ -393,6 +635,121 @@ export class WebshopOrdersRepository {
         },
       ]),
     );
+  }
+
+  /**
+   * THE BALANCE'S RECEIPT (card d31a66a3, S3). One per order, after the order's (advance) receipt (the foreign key): a second one
+   * answers `false` and writes nothing (the person and a later bank pairing race; the first wins), as `createTransferReceipt`.
+   */
+  async createBalanceReceipt(input: {
+    orderId: string;
+    source: "BANK_PAIRING" | "MANUAL";
+    bankTransactionId: string | null;
+    reference: string;
+    receivedOn: string;
+    amount: Prisma.Decimal;
+    currency: string;
+    recordedByUserId: string | null;
+  }): Promise<boolean> {
+    try {
+      await prisma.webshopBalanceReceipt.create({
+        data: {
+          ...input,
+          receivedOn: new Date(`${input.receivedOn}T00:00:00Z`),
+        },
+      });
+      return true;
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === "P2002"
+      )
+        return false;
+      throw error;
+    }
+  }
+
+  /**
+   * THE ADVANCE INVOICE DRAFT'S DAYS (card d31a66a3, S2): fulfilled and due on the day the advance came in. Only on a draft, as
+   * `linkInvoiceProforma`; answers whether it wrote (a write moves `updatedAt`, which the issue checks).
+   */
+  async setDraftDays(invoiceId: string, day: string): Promise<boolean> {
+    const row = await prisma.invoice.findUnique({
+      where: { id: invoiceId },
+      select: { status: true, fulfillmentDate: true, dueDate: true },
+    });
+    const date = new Date(`${day}T00:00:00.000Z`);
+    if (
+      !row ||
+      row.status !== "DRAFT" ||
+      (row.fulfillmentDate?.getTime() === date.getTime() &&
+        row.dueDate?.getTime() === date.getTime())
+    )
+      return false;
+    await prisma.invoice.update({
+      where: { id: invoiceId },
+      data: { fulfillmentDate: date, dueDate: date },
+    });
+    return true;
+  }
+
+  /**
+   * The proforma the order's recorded transfer paid, with what the Autokassza check needs of it (`null`: no transfer
+   * recorded). The day is the proforma's creation, the same day `externalInvoices` links from.
+   */
+  async transferReceiptProforma(orderId: string): Promise<{
+    id: string;
+    number: string | null;
+    reference: string | null;
+    issuedOn: Date;
+  } | null> {
+    const row = await prisma.webshopTransferReceipt.findUnique({
+      where: { orderId },
+      select: { proformaId: true },
+    });
+    if (!row) return null;
+    const proforma = await prisma.invoice.findUnique({
+      where: { id: row.proformaId },
+      select: { invoiceNumber: true, reference: true, createdAt: true },
+    });
+    return proforma
+      ? {
+          id: row.proformaId,
+          number: proforma.invoiceNumber,
+          reference: proforma.reference,
+          issuedOn: proforma.createdAt,
+        }
+      : null;
+  }
+
+  /**
+   * THE ORDER INVOICE DRAFT NAMES THE PROFORMA IT SETTLES (card d31a66a3, S1): Számlázz.hu gets its number
+   * (`dijbekeroSzamlaszam`) and takes the proforma as settled. Only on a draft, as `markProformaAdvance`; answers whether it
+   * wrote, since a write moves the draft's `updatedAt`, which the issue checks.
+   */
+  async linkInvoiceProforma(
+    invoiceId: string,
+    proformaId: string,
+  ): Promise<boolean> {
+    const row = await prisma.invoice.findUnique({
+      where: { id: invoiceId },
+      select: { proformaInvoiceId: true, status: true },
+    });
+    if (!row || row.status !== "DRAFT" || row.proformaInvoiceId === proformaId)
+      return false;
+    await prisma.invoice.update({
+      where: { id: invoiceId },
+      data: { proformaInvoiceId: proformaId },
+    });
+    return true;
+  }
+
+  /** The Autokassza check's input for this order (`foreignFeedInvoicesOf`, shared with the billing issue). */
+  foreignFeedInvoices(
+    orderId: string,
+    proforma: { number: string; reference: string | null; issuedOn: Date },
+  ): Promise<string[]> {
+    return foreignFeedInvoicesOf(prisma, orderId, proforma);
   }
 
   /**
@@ -428,6 +785,237 @@ export class WebshopOrdersRepository {
     }
   }
 
+  /**
+   * THE LIVE BANK PAIRING'S PROFORMAS (card d31a66a3, S5): per webshop order its latest proforma, when that one is issued, unpaid,
+   * numbered and priced, and the order has no receipt yet (whole order or advance alike; the receipt's kind is the proforma's own
+   * mark). An older proforma the order replaced is not a target: the manual button records to the latest too.
+   */
+  async pairingProformas(): Promise<
+    {
+      id: string;
+      orderId: string;
+      number: string;
+      grossAmount: Prisma.Decimal;
+      currency: string;
+      issuedAt: Date;
+    }[]
+  > {
+    const open = await prisma.invoice.findMany({
+      where: {
+        sourceType: "WEBSHOP_ORDER",
+        documentType: "PROFORMA",
+        status: "ISSUED",
+        isPaid: false,
+        invoiceNumber: { not: null },
+        grossAmount: { not: null },
+        sourceId: { not: null },
+      },
+      select: {
+        id: true,
+        sourceId: true,
+        invoiceNumber: true,
+        grossAmount: true,
+        currency: true,
+        createdAt: true,
+      },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    });
+    if (!open.length) return [];
+    const orderIds = [...new Set(open.map((row) => row.sourceId!))];
+    const [latest, received] = await Promise.all([
+      this.proformas(orderIds),
+      prisma.webshopTransferReceipt.findMany({
+        where: { orderId: { in: orderIds } },
+        select: { orderId: true },
+      }),
+    ]);
+    const done = new Set(received.map((row) => row.orderId));
+    return open
+      .filter(
+        (row) =>
+          latest.get(row.sourceId!)?.id === row.id && !done.has(row.sourceId!),
+      )
+      .map((row) => ({
+        id: row.id,
+        orderId: row.sourceId!,
+        number: row.invoiceNumber!,
+        grossAmount: row.grossAmount!,
+        currency: row.currency,
+        issuedAt: row.createdAt,
+      }));
+  }
+
+  /**
+   * THE LIVE BANK PAIRING'S BALANCES (S5): the orders whose receipt paid an ADVANCE proforma and whose balance has not come in,
+   * with that proforma's number (the balance's transfer names it, as the advance's did) and the advance received.
+   */
+  async pairingBalances(): Promise<
+    {
+      orderId: string;
+      number: string;
+      advanceAmount: Prisma.Decimal;
+      advanceReceivedOn: string;
+      currency: string;
+    }[]
+  > {
+    const receipts = await prisma.webshopTransferReceipt.findMany({
+      where: { balance: { is: null } },
+      select: {
+        orderId: true,
+        proformaId: true,
+        amount: true,
+        receivedOn: true,
+        currency: true,
+      },
+      orderBy: { orderId: "asc" },
+    });
+    if (!receipts.length) return [];
+    const proformas = await prisma.invoice.findMany({
+      where: {
+        id: { in: receipts.map((row) => row.proformaId) },
+        tags: { has: WEBSHOP_ADVANCE_TAG },
+        invoiceNumber: { not: null },
+      },
+      select: { id: true, invoiceNumber: true },
+    });
+    const numbers = new Map(
+      proformas.map((row) => [row.id, row.invoiceNumber!]),
+    );
+    return receipts.flatMap((row) => {
+      const number = numbers.get(row.proformaId);
+      return number
+        ? [
+            {
+              orderId: row.orderId,
+              number,
+              advanceAmount: row.amount,
+              advanceReceivedOn: row.receivedOn.toISOString().slice(0, 10),
+              currency: row.currency,
+            },
+          ]
+        : [];
+    });
+  }
+
+  /**
+   * THE CREDITS THE LIVE PAIRING MAY USE (S5), from `since`: incoming, not marked as a duplicate, bound to no document
+   * (`BankTransactionMatch`), and recorded as no receipt in EITHER receipt table (barracuda 62377: one bank line pays one receipt).
+   */
+  async pairingCredits(since: Date): Promise<
+    {
+      id: string;
+      amount: Prisma.Decimal;
+      currency: string;
+      bookingDate: Date;
+      narrative: string;
+    }[]
+  > {
+    const [transfers, balances] = await Promise.all([
+      prisma.webshopTransferReceipt.findMany({
+        where: { bankTransactionId: { not: null } },
+        select: { bankTransactionId: true },
+      }),
+      prisma.webshopBalanceReceipt.findMany({
+        where: { bankTransactionId: { not: null } },
+        select: { bankTransactionId: true },
+      }),
+    ]);
+    const used = [...transfers, ...balances].map(
+      (row) => row.bankTransactionId!,
+    );
+    return prisma.bankTransaction.findMany({
+      where: {
+        direction: "CREDIT",
+        duplicateMarkedAt: null,
+        bookingDate: { gte: since },
+        matches: { none: {} },
+        ...(used.length ? { id: { notIn: used } } : {}),
+      },
+      select: {
+        id: true,
+        amount: true,
+        currency: true,
+        bookingDate: true,
+        narrative: true,
+      },
+      orderBy: [{ bookingDate: "asc" }, { id: "asc" }],
+    });
+  }
+
+  /**
+   * THE LIVE PAIRING'S ONE WRITE (S5): the order's receipt (`transfer`, to the paid proforma) or its balance (`balance`), from the
+   * bank line, and nothing else. In one transaction, under a lock on the bank line: the line must be bound to no document and
+   * recorded in neither receipt table (the cross-check, barracuda 62377), and the order's slot must be empty. A manual recording
+   * that won the race leaves the line free: `order-recorded`, nothing written. Only this path writes a bank line's id, always
+   * under its lock, so the line's own uniqueness cannot race; a unique violation here is the order's slot.
+   */
+  async recordPairedReceipt(
+    input: ({ kind: "transfer"; proformaId: string } | { kind: "balance" }) & {
+      orderId: string;
+      bankTransactionId: string;
+      reference: string;
+      receivedOn: string;
+      amount: Prisma.Decimal;
+      currency: string;
+    },
+  ): Promise<"recorded" | "credit-used" | "order-recorded"> {
+    const row = {
+      orderId: input.orderId,
+      source: "BANK_PAIRING" as const,
+      bankTransactionId: input.bankTransactionId,
+      reference: input.reference,
+      receivedOn: new Date(`${input.receivedOn}T00:00:00Z`),
+      amount: input.amount,
+      currency: input.currency,
+      recordedByUserId: null,
+    };
+    try {
+      return await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`webshop-transfer-pairing:${input.bankTransactionId}`}, 0))`;
+        const bound =
+          (await tx.bankTransactionMatch.count({
+            where: { bankTransactionId: input.bankTransactionId },
+          })) +
+          (await tx.webshopTransferReceipt.count({
+            where: { bankTransactionId: input.bankTransactionId },
+          })) +
+          (await tx.webshopBalanceReceipt.count({
+            where: { bankTransactionId: input.bankTransactionId },
+          }));
+        if (bound > 0) return "credit-used" as const;
+        if (input.kind === "transfer") {
+          if (
+            await tx.webshopTransferReceipt.findUnique({
+              where: { orderId: input.orderId },
+              select: { orderId: true },
+            })
+          )
+            return "order-recorded" as const;
+          await tx.webshopTransferReceipt.create({
+            data: { ...row, proformaId: input.proformaId },
+          });
+        } else {
+          if (
+            await tx.webshopBalanceReceipt.findUnique({
+              where: { orderId: input.orderId },
+              select: { orderId: true },
+            })
+          )
+            return "order-recorded" as const;
+          await tx.webshopBalanceReceipt.create({ data: row });
+        }
+        return "recorded" as const;
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === "P2002"
+      )
+        return "order-recorded";
+      throw error;
+    }
+  }
+
   /** Akiknél a „Webshop befizetés-felelős” értesítési szerep be van jelölve. */
   async transferRecipients(): Promise<string[]> {
     const rows = await prisma.userNotificationRole.findMany({
@@ -436,6 +1024,60 @@ export class WebshopOrdersRepository {
       orderBy: { userId: "asc" },
     });
     return rows.map((row) => row.userId);
+  }
+
+  /** Whether the order's recorded transfer paid an advance proforma (the document's own mark, `WEBSHOP_ADVANCE_TAG`). */
+  async receiptProformaIsAdvance(orderId: string): Promise<boolean> {
+    return (await this.receiptAdvanceProforma(orderId)) !== null;
+  }
+
+  /**
+   * The advance proforma the order's recorded transfer paid, with its Számlázz.hu number (card d31a66a3, acrobot 63071: the guest
+   * page names it for the balance's transfer). `null`: no recorded transfer, or not an advance proforma's.
+   */
+  async receiptAdvanceProforma(
+    orderId: string,
+  ): Promise<{ number: string | null } | null> {
+    const receipt = await prisma.webshopTransferReceipt.findUnique({
+      where: { orderId },
+      select: { proformaId: true },
+    });
+    if (!receipt) return null;
+    const proforma = await prisma.invoice.findUnique({
+      where: { id: receipt.proformaId },
+      select: { tags: true, invoiceNumber: true },
+    });
+    return proforma?.tags.includes(WEBSHOP_ADVANCE_TAG)
+      ? { number: proforma.invoiceNumber }
+      : null;
+  }
+
+  /**
+   * The proforma draft's advance mark (card 2c5fbfb5): set when the window was opened for an advance, cleared when for the whole
+   * order. Only on a draft: an issued proforma keeps what it was issued as. Answers whether it wrote: a write moves the draft's
+   * `updatedAt`, and the caller then reads the fresh one (the issue checks it).
+   */
+  async markProformaAdvance(
+    proformaId: string,
+    advance: boolean,
+  ): Promise<boolean> {
+    const row = await prisma.invoice.findUnique({
+      where: { id: proformaId },
+      select: { tags: true, status: true },
+    });
+    if (!row || row.status !== "DRAFT") return false;
+    const tags = tagsWithAdvance(row.tags, advance);
+    // no write when the mark is already so: a write moves the draft's `updatedAt`, which the issue checks
+    if (
+      tags.length === row.tags.length &&
+      tags.every((tag) => row.tags.includes(tag))
+    )
+      return false;
+    await prisma.invoice.update({
+      where: { id: proformaId },
+      data: { tags },
+    });
+    return true;
   }
 
   /** A díjbekérő bruttó összege és devizája (a kézi rögzítés ezt írja be). */
@@ -547,9 +1189,13 @@ export class WebshopOrdersRepository {
     action:
       | "pickup-point-changed"
       | "notes-edited"
+      | "loyalty-adjusted"
+      | "manual-refund-settled"
       | "split"
       | "shipping-method-changed";
     before: unknown;
+    /** Plus mezok a naplosorra (a `before` mellett), pl. a KESEI potlas jelzese; a `before` nem irhato felul. */
+    extra?: Record<string, unknown>;
   }): Promise<void> {
     await prisma.auditLog.create({
       data: {
@@ -557,9 +1203,25 @@ export class WebshopOrdersRepository {
         action: `webshop-order.${input.action}`,
         entityType: "WebshopOrder",
         entityId: input.orderId,
-        metadata: { before: input.before } as Prisma.InputJsonValue,
+        metadata: {
+          ...(input.extra ?? {}),
+          before: input.before,
+        } as Prisma.InputJsonValue,
       },
     });
+  }
+
+  /** Van-e mar az OS-ben ilyen rendeles-szerkesztesi naplosor (a keso potlas ebbol dont). */
+  async hasOrderEdit(orderId: string, action: "manual-refund-settled") {
+    const row = await prisma.auditLog.findFirst({
+      where: {
+        action: `webshop-order.${action}`,
+        entityType: "WebshopOrder",
+        entityId: orderId,
+      },
+      select: { id: true },
+    });
+    return row !== null;
   }
 
   async recordAddressEdit(input: {

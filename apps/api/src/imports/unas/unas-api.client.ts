@@ -1,4 +1,4 @@
-import { BadGatewayException, Injectable } from "@nestjs/common";
+import { BadGatewayException, Injectable, Logger } from "@nestjs/common";
 import type {
   UnasApiCategory,
   UnasApiCustomer,
@@ -8,6 +8,13 @@ import type {
   UnasApiStock,
 } from "@acropora/types";
 import { SaxesParser } from "saxes";
+
+import { stripLostEmoji } from "./description-lost-emoji.js";
+import {
+  formatUnasPoints,
+  isWritableUnasPoints,
+  parseUnasPoints,
+} from "./unas-points-amount.js";
 
 const DEFAULT_API_BASE_URL = "https://api.unas.eu/shop";
 const MAX_XML_BYTES = 10 * 1024 * 1024;
@@ -480,7 +487,11 @@ function parameterValue(
   );
 }
 
-export function parseUnasProductResponse(xml: string): UnasApiProduct[] {
+export function parseUnasProductResponse(
+  xml: string,
+  /** Called per product that had a lost-emoji run (`description-lost-emoji.ts`), with the counts. */
+  onLostEmoji?: (sku: string, removed: number, remaining: number) => void,
+): UnasApiProduct[] {
   const root = parseXml(xml);
   if (root.name === "Error") throw new UnasApiError("API_REJECTED");
   if (root.name !== "Products")
@@ -599,6 +610,17 @@ export function parseUnasProductResponse(xml: string): UnasApiProduct[] {
       });
       const meta = child(product, "Meta");
       const description = child(product, "Description");
+      // the UNAS gives an emoji as "????" already (see `description-lost-emoji.ts`): the run is taken out, and a warning counts it
+      const short = stripLostEmoji(
+        description ? (value(description, "Short") ?? null) : null,
+      );
+      const long = stripLostEmoji(
+        description ? (value(description, "Long") ?? null) : null,
+      );
+      const lostRemoved = short.removed + long.removed;
+      const lostRemaining = short.remaining + long.remaining;
+      if (onLostEmoji && lostRemoved + lostRemaining > 0)
+        onLostEmoji(sku, lostRemoved, lostRemaining);
       const prices = child(product, "Prices");
       const packageComponents = children(
         child(product, "PackageComponents"),
@@ -681,12 +703,8 @@ export function parseUnasProductResponse(xml: string): UnasApiProduct[] {
         inquireOnly: flag(value(product, "Inquire")),
         sourceCreatedAt: unixTimestamp(value(product, "CreateTime")),
         sourceUpdatedAt: unixTimestamp(value(product, "LastModTime")),
-        descriptionShort: description
-          ? (value(description, "Short") ?? null)
-          : null,
-        descriptionLong: description
-          ? (value(description, "Long") ?? null)
-          : null,
+        descriptionShort: short.text,
+        descriptionLong: long.text,
         descriptionShortIsHtml: description
           ? flag(value(description, "ShortIsHtml"))
           : null,
@@ -1075,8 +1093,97 @@ export function parseUnasCustomerResponse(xml: string): UnasApiCustomer[] {
       sourceUpdatedAt: dates
         ? looseOrderDateTime(value(dates, "Modification"))
         : null,
+      // the balance (card 5cb844bf); an unreadable one is "not known", it does not stop the sync of the other fields
+      pointsBalance: pointsBalanceOf(customer) ?? null,
     };
   });
+}
+
+/**
+ * A VEVŐ PONTEGYENLEGE (c6607f50, Balázs 2026-12-02: a bolti pont a UNAS-egyenlegre). A UNAS vevő-adatszerkezete szerint a
+ * `PointsAccount` alatt egyetlen `Balance` mező áll (acrobot mérése); a `setCustomer` ABSZOLÚT értéket ír (a doksi példája: "a
+ * pontegyenleg 3520 pont lesz"), jóváírás-művelet nincs. Ezért a hívó olvas, számol, ír, és újraolvas.
+ */
+export interface UnasPointsCustomer {
+  externalId: string;
+  email: string | null;
+  /** `PointsAccount/Balance`, legfeljebb 2 tizedes; `null`, ha a válasz nem adja. */
+  pointsBalance: number | null;
+}
+
+/** Egy vevő e-mail-cím szerint; a `LimitNum` 2, hogy két azonos című fiók (nem dönthető el, melyik) látsszon. */
+export function buildUnasGetCustomerByEmailXml(email: string) {
+  const trimmed = email.trim();
+  if (!trimmed || !trimmed.includes("@"))
+    throw new UnasApiError("REQUEST_INVALID");
+  return paramsXml({ Email: trimmed, LimitNum: 2 });
+}
+
+/**
+ * A `PointsAccount/Balance` egy vevő-elemből: a pont legfeljebb 2 tizedessel (a UNAS törtpontot is tárol, acrobot 65561), `null`, ha
+ * nincs (üres vagy hiányzik), `undefined`, ha nem ilyen alakú. A kassza útja (`parseUnasPointsCustomers`) erre elutasít, a
+ * vevő-szinkron ismeretlennek veszi.
+ */
+function pointsBalanceOf(customer: XmlNode): number | null | undefined {
+  const account = child(customer, "PointsAccount");
+  const raw = account ? value(account, "Balance") : undefined;
+  return raw === undefined ? null : parseUnasPoints(raw);
+}
+
+export function parseUnasPointsCustomers(xml: string): UnasPointsCustomer[] {
+  const root = parseXml(xml);
+  if (root.name === "Error") throw new UnasApiError("API_REJECTED");
+  if (root.name !== "Customers")
+    throw new UnasApiError("RESPONSE_SHAPE_INVALID");
+  return children(root, "Customer").map((customer) => {
+    const externalId = value(customer, "Id");
+    if (!externalId || !/^\d+$/.test(externalId))
+      throw new UnasApiError("FIELD_FORMAT_INVALID");
+    const pointsBalance = pointsBalanceOf(customer);
+    if (pointsBalance === undefined)
+      throw new UnasApiError("FIELD_FORMAT_INVALID");
+    return {
+      externalId,
+      email: value(customer, "Email") ?? null,
+      pointsBalance,
+    };
+  });
+}
+
+/**
+ * A PONTEGYENLEG ÍRÁSA: `setCustomer` modify, a vevő `Id`-je szerint, és KIZÁRÓLAG a `PointsAccount/Balance` node. A UNAS a
+ * kérésben nem szereplő node-ot nem módosítja, tehát a vevő többi adata érintetlen marad. Negatív érték nem megy ki, a tört legfeljebb 2 tizedessel pontosan.
+ */
+export function buildUnasSetCustomerPointsXml(request: {
+  externalId: string;
+  balance: number;
+}) {
+  if (!/^\d+$/.test(request.externalId))
+    throw new UnasApiError("REQUEST_INVALID");
+  // a tört is pontosan megy ki (acrobot 65561): a századra kerekített érték önmaga, tizedesponttal, exponens nélkül
+  if (!isWritableUnasPoints(request.balance))
+    throw new UnasApiError("REQUEST_INVALID");
+  return (
+    `<?xml version="1.0" encoding="UTF-8"?><Customers><Customer>` +
+    `<Action>modify</Action>` +
+    `<Id>${escapeXml(request.externalId)}</Id>` +
+    `<PointsAccount><Balance>${formatUnasPoints(request.balance)}</Balance></PointsAccount>` +
+    `</Customer></Customers>`
+  );
+}
+
+export function parseUnasSetCustomerResponse(xml: string): {
+  externalId: string | null;
+} {
+  const root = parseXml(xml);
+  if (root.name === "Error") throw new UnasApiError("API_REJECTED");
+  if (root.name !== "Customers")
+    throw new UnasApiError("RESPONSE_SHAPE_INVALID");
+  const customer = child(root, "Customer");
+  if (!customer) throw new UnasApiError("RESPONSE_SHAPE_INVALID");
+  if (value(customer, "Status") !== "ok")
+    throw new UnasApiError("API_REJECTED");
+  return { externalId: value(customer, "Id") ?? null };
 }
 
 export function buildUnasSetStockXml(request: UnasSetStockRequest) {
@@ -1151,6 +1258,8 @@ export function parseUnasCategoryResponse(xml: string): UnasApiCategory[] {
 
 @Injectable()
 export class UnasApiClient {
+  private readonly logger = new Logger(UnasApiClient.name);
+
   async login(apiKey: string): Promise<UnasLoginResult> {
     const xml = await this.post("login", paramsXml({ ApiKey: apiKey }));
     const root = parseXml(xml);
@@ -1183,7 +1292,11 @@ export class UnasApiClient {
       buildUnasProductPageXml(request),
       token,
     );
-    return parseUnasProductResponse(response);
+    return parseUnasProductResponse(response, (sku, removed, remaining) =>
+      this.logger.warn(
+        `UNAS description of ${sku}: ${removed} lost-emoji run(s) ("????") removed, ${remaining} left in the text`,
+      ),
+    );
   }
 
   async getCategoryPage(
@@ -1252,6 +1365,40 @@ export class UnasApiClient {
       token,
     );
     return parseUnasCustomerResponse(response);
+  }
+
+  /** A vevő(k) e-mail-cím szerint, a pontegyenleggel (c6607f50). */
+  async getCustomersByEmail(
+    token: string,
+    email: string,
+  ): Promise<UnasPointsCustomer[]> {
+    const response = await this.post(
+      "getCustomer",
+      buildUnasGetCustomerByEmailXml(email),
+      token,
+    );
+    return parseUnasPointsCustomers(response);
+  }
+
+  /**
+   * A pontegyenleg ÍRÁSA (abszolút érték). A hívó az `approval` mezőben megnevezi, mire hivatkozva ír (a kapcsoló és a döntés),
+   * és ez a naplóba kerül, mint a `unas.sh` post_write útján. Az újraküldés (a HTTP-réteg saját próbája) ugyanazt az értéket
+   * írja, tehát nem dupláz.
+   */
+  async setCustomerPoints(
+    token: string,
+    request: { externalId: string; balance: number; approval: string },
+  ): Promise<{ externalId: string | null }> {
+    if (!request.approval.trim()) throw new UnasApiError("REQUEST_INVALID");
+    this.logger.log(
+      `UNAS setCustomer PointsAccount: vevő ${request.externalId} -> ${formatUnasPoints(request.balance)} (${request.approval.slice(0, 200)})`,
+    );
+    const response = await this.post(
+      "setCustomer",
+      buildUnasSetCustomerPointsXml(request),
+      token,
+    );
+    return parseUnasSetCustomerResponse(response);
   }
 
   async setStock(

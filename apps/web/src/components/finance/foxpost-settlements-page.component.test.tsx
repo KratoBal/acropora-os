@@ -1,9 +1,17 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import type { FoxpostSettlementListResponse, Session } from "@acropora/types";
 import { createElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { answered } from "@/test/answered";
 import { expectMonth, pickMonth } from "@/test/month-field";
+import { urlNavigation } from "@/test/url-navigation";
 
 import { FoxpostSettlementsPage } from "./foxpost-settlements-page";
 
@@ -22,6 +30,10 @@ const auth = vi.hoisted(() => ({
   session: null as Session | null,
 }));
 
+vi.mock(
+  "next/navigation",
+  async () => (await import("@/test/url-navigation")).nextNavigationModule,
+);
 // a lap a Figma 45 · OS / Settlements óta `PilotThemeRoot` alatt áll (Inter, `next/font/local`)
 vi.mock("next/font/local", () => ({
   default: () => ({ className: "pilot-inter-stub" }),
@@ -80,6 +92,7 @@ const settlements: FoxpostSettlementListResponse = {
 };
 
 beforeEach(() => {
+  urlNavigation.reset("/penzugy/elszamolasok/foxpost");
   auth.session = ownerSession;
   api.list.mockReset().mockResolvedValue(settlements);
   api.reports.mockReset().mockResolvedValue([]);
@@ -104,6 +117,33 @@ beforeEach(() => {
 });
 
 describe("FoxpostSettlementsPage", () => {
+  /*
+    A RÉSZLET A LISTA HELYÉN ÁLL (ugyanaz az URL), ezért a nyíl GOMB, nem link: a kattintás a kijelölést törli, és sehova nem navigál.
+    MI PIROSÍT: ha a nyíl linkké válik (útvonalat kapna), ha a kattintás URL-t ír vagy lapot vált, ha a részlet a kattintás után is marad.
+  */
+  it("the arrow in the detail clears the selection and navigates nowhere", async () => {
+    api.detail.mockResolvedValue({
+      ...settlements.items[0]!,
+      gmailMessageId: "gmail-message-1",
+      xlsxFileName: "foxpost.xlsx",
+      pdfFileName: "foxpost.pdf",
+      lines: [],
+    });
+    render(createElement(FoxpostSettlementsPage));
+    await answered(api.reports);
+    fireEvent.click(await screen.findByText("26H31"));
+    await screen.findByRole("button", { name: "Elszámolások" });
+    const replaced = urlNavigation.replace.mock.calls.length;
+    expect(screen.queryByRole("link", { name: "Elszámolások" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Elszámolások" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Elszámolások" })).toBeNull(),
+    );
+    expect(screen.getByText("26H31")).toBeInTheDocument();
+    expect(urlNavigation.push).not.toHaveBeenCalled();
+    expect(urlNavigation.replace.mock.calls.length).toBe(replaced);
+  });
+
   it("says the automatic pull is off, and why, as the server reads it", async () => {
     // Measured on production 2026-09-29: the pull never ran by itself in
     // seven weeks, and the page said nothing. This line is that finding.
@@ -113,12 +153,22 @@ describe("FoxpostSettlementsPage", () => {
       intervalMinutes: 60,
     });
     render(createElement(FoxpostSettlementsPage));
+    await answered(api.reports);
     expect(
       await screen.findByText("Az automatikus Gmail-behúzás ki van kapcsolva"),
     ).toBeInTheDocument();
     expect(
       screen.getByText(/se nem true, se nem false.*Gmail ellenőrzése most/),
     ).toBeInTheDocument();
+    // one line, not two (Picasso 3.22): the name leads the sentence in the same paragraph
+    const name = screen.getByText(
+      "Az automatikus Gmail-behúzás ki van kapcsolva",
+    );
+    expect(name.tagName).toBe("SPAN");
+    expect(name.parentElement!.tagName).toBe("P");
+    expect(name.parentElement!.textContent).toMatch(
+      /^Az automatikus Gmail-behúzás ki van kapcsolva\. Ok: /,
+    );
     expect(
       screen.getByRole("button", { name: "Gmail ellenőrzése most" }),
     ).toBeInTheDocument();
@@ -131,6 +181,7 @@ describe("FoxpostSettlementsPage", () => {
       intervalMinutes: 60,
     });
     render(createElement(FoxpostSettlementsPage));
+    await answered(api.reports);
     expect(
       await screen.findByText(/nincs Gmail-kulcs.*kézzel sem/),
     ).toBeInTheDocument();
@@ -168,6 +219,7 @@ describe("FoxpostSettlementsPage", () => {
       },
     });
     render(createElement(FoxpostSettlementsPage));
+    await answered(api.reports);
     expect(
       await screen.findByText(
         /Automatikus Gmail-behúzás: 30 percenként\. Utolsó automatikus futás: .*1 új elszámolás/,
@@ -181,6 +233,7 @@ describe("FoxpostSettlementsPage", () => {
 
   it("when on but no automatic run is recorded, says so, not that it never ran", async () => {
     render(createElement(FoxpostSettlementsPage));
+    await answered(api.reports);
     expect(
       await screen.findByText(/Automatikus futás még nincs rögzítve\./),
     ).toBeInTheDocument();
@@ -188,6 +241,7 @@ describe("FoxpostSettlementsPage", () => {
 
   it("shows the imported settlement and its bookkeeping totals", async () => {
     render(createElement(FoxpostSettlementsPage));
+    await answered(api.reports);
     expect(await screen.findByText("26H31")).toBeInTheDocument();
     expect(screen.getByText("97 500 Ft")).toBeInTheDocument();
     expect(screen.getByText("89 183 Ft")).toBeInTheDocument();
@@ -208,12 +262,82 @@ describe("FoxpostSettlementsPage", () => {
       ],
     });
     render(createElement(FoxpostSettlementsPage));
+    await answered(api.reports);
     expect(
       await screen.findByRole("heading", { name: "Utánvét-utalások" }),
     ).toBeInTheDocument();
     expect(screen.getByText("1 utalás")).toBeInTheDocument();
     expect(screen.getByText("3 / 4")).toBeInTheDocument();
     expect(screen.queryByText("FX01015386")).not.toBeInTheDocument();
+  });
+
+  // f0b70dbd: a failed mail had no date, code or amounts, and its row was dashes and "Hiba"; it now says which mail and why
+  it("a failed mail's row shows the mail's day, that processing failed, and the error code", async () => {
+    api.list.mockResolvedValue({
+      ...settlements,
+      items: [
+        {
+          id: "failed-1",
+          gmailInternalDate: "2026-05-10T22:30:00.000Z",
+          gmailSubject: "Foxpost elszámolás 26H18",
+          currency: "HUF",
+          status: "ERROR",
+          matchedLineCount: 0,
+          unresolvedLineCount: 0,
+          errorCode: "FOXPOST_MESSAGE_PROCESSING_FAILED",
+          createdAt: "2026-05-11T06:00:00.000Z",
+        },
+      ],
+    });
+    render(createElement(FoxpostSettlementsPage));
+    await answered(api.reports);
+    // the mail came at 00:30 Budapest time on the 11th: the day is Budapest's, not UTC's
+    expect(await screen.findByText("levél: 2026. 05. 11.")).toBeInTheDocument();
+    expect(screen.getByText("Feldolgozási hiba")).toBeInTheDocument();
+    expect(
+      screen.getByText("FOXPOST_MESSAGE_PROCESSING_FAILED"),
+    ).toBeInTheDocument();
+  });
+
+  // barracuda on #2860: the reprocess hint names a button only the manager has
+  it("a failed mail's detail points to reprocessing only for the one who can run it", async () => {
+    const failed = {
+      id: "failed-1",
+      gmailInternalDate: "2026-05-10T22:30:00.000Z",
+      gmailSubject: "Foxpost elszámolás 26H18",
+      currency: "HUF",
+      status: "ERROR" as const,
+      matchedLineCount: 0,
+      unresolvedLineCount: 0,
+      errorCode: "FOXPOST_MESSAGE_PROCESSING_FAILED",
+      createdAt: "2026-05-11T06:00:00.000Z",
+    };
+    api.list.mockResolvedValue({ ...settlements, items: [failed] });
+    api.detail.mockResolvedValue({
+      ...failed,
+      gmailMessageId: "gmail-message-9",
+      xlsxFileName: "foxpost.xlsx",
+      pdfFileName: "foxpost.pdf",
+      lines: [],
+    });
+    const hint = /Az Újrafeldolgozás a levél tárolt mellékleteivel/;
+    for (const [role, shown] of [
+      ["OWNER", true],
+      ["SALES", false],
+    ] as const) {
+      auth.session = {
+        ...ownerSession,
+        user: { ...ownerSession.user, role },
+      };
+      const view = render(createElement(FoxpostSettlementsPage));
+      await answered(api.reports);
+      fireEvent.click(await screen.findByText("Feldolgozási hiba"));
+      expect(
+        await screen.findByText("A levél feldolgozása nem sikerült"),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(hint) !== null).toBe(shown);
+      view.unmount();
+    }
   });
 
   it("picks the month to download, and says when that month has no report", async () => {
@@ -234,10 +358,12 @@ describe("FoxpostSettlementsPage", () => {
       },
     ]);
     render(createElement(FoxpostSettlementsPage));
+    await answered(api.reports);
 
-    await screen.findByLabelText("A riport hónapja, év");
-    // The picker opens on the latest report, not on the calendar month.
-    expectMonth("A riport hónapja", "2026-08");
+    // The picker opens on the latest report, not on the calendar month. The field is drawn empty before the page's three
+    // calls (list, reports, sync status) have all answered, and the month is set after the last one: wait for the value, not
+    // for the field (card f94126d9: the field-only wait raced on a loaded runner and read an empty year).
+    await waitFor(() => expectMonth("A riport hónapja", "2026-08"));
     const download = screen.getByRole("button", { name: "XLSX letöltése" });
     expect(download).toBeEnabled();
     expect(screen.getByText(/Utalt 280 000 Ft/)).toBeInTheDocument();
@@ -258,6 +384,7 @@ describe("FoxpostSettlementsPage", () => {
 
   it("runs the Gmail check and reports the result", async () => {
     render(createElement(FoxpostSettlementsPage));
+    await answered(api.reports);
     fireEvent.click(
       await screen.findByRole("button", { name: "Gmail ellenőrzése most" }),
     );
@@ -285,6 +412,7 @@ describe("FoxpostSettlementsPage", () => {
       },
     ]);
     render(createElement(FoxpostSettlementsPage));
+    await answered(api.reports);
 
     const download = await screen.findByRole("button", {
       name: "XLSX letöltése",
@@ -346,6 +474,8 @@ describe("FoxpostSettlementsPage", () => {
     });
 
     render(createElement(FoxpostSettlementsPage));
+
+    await answered(api.reports);
     fireEvent.click(await screen.findByText("26H31"));
     const invoiceInput = await screen.findByRole("textbox", {
       name: "Számlaszám – ACRW-2026/00400",
@@ -403,6 +533,7 @@ describe("FoxpostSettlementsPage", () => {
       ],
     });
     render(createElement(FoxpostSettlementsPage));
+    await answered(api.reports);
     fireEvent.click(await screen.findByText("26H31"));
     expect(
       await screen.findByRole("textbox", { name: "Számlaszám – 2026/00011" }),
@@ -413,5 +544,86 @@ describe("FoxpostSettlementsPage", () => {
     expect(
       screen.getAllByText(/Ilyen kimenő számla nálunk nincs/),
     ).toHaveLength(1);
+  });
+  const listQueries = () =>
+    api.list.mock.calls.map((call) => call[1] as Record<string, unknown>);
+
+  it("sorts by a header, as server queries: ascending, descending, back to the default", async () => {
+    render(createElement(FoxpostSettlementsPage));
+    await screen.findAllByTestId("foxpost-utalas");
+    expect(listQueries().at(-1)).not.toHaveProperty("sort");
+
+    fireEvent.click(screen.getByRole("button", { name: /Beszedett/ }));
+    await waitFor(() =>
+      expect(listQueries().at(-1)).toMatchObject({
+        sort: "collectedAmount",
+        direction: "asc",
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Beszedett/ }));
+    await waitFor(() =>
+      expect(listQueries().at(-1)).toMatchObject({
+        sort: "collectedAmount",
+        direction: "desc",
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Beszedett/ }));
+    await waitFor(() =>
+      expect(listQueries().at(-1)).not.toHaveProperty("sort"),
+    );
+  });
+
+  it("sends the right server field for each sortable header", async () => {
+    render(createElement(FoxpostSettlementsPage));
+    await screen.findAllByTestId("foxpost-utalas");
+    for (const [name, field] of [
+      ["Kelte", "invoiceIssueDate"],
+      ["Elszámolás", "settlementCode"],
+      ["Utalt", "transferredAmount"],
+    ] as const) {
+      fireEvent.click(screen.getByRole("button", { name }));
+      await waitFor(() =>
+        expect(listQueries().at(-1)).toMatchObject({
+          sort: field,
+          direction: "asc",
+        }),
+      );
+      fireEvent.click(screen.getByRole("button", { name }));
+      fireEvent.click(screen.getByRole("button", { name }));
+      await waitFor(() =>
+        expect(listQueries().at(-1)).not.toHaveProperty("sort"),
+      );
+    }
+  });
+
+  it("a new sort goes back to the first page", async () => {
+    api.list.mockResolvedValue({
+      ...settlements,
+      pagination: { page: 1, pageSize: 20, totalItems: 120, totalPages: 6 },
+    });
+    render(createElement(FoxpostSettlementsPage));
+    await screen.findAllByTestId("foxpost-utalas");
+    fireEvent.click(
+      within(
+        screen.getByRole("navigation", { name: "Lapozás, alul" }),
+      ).getByRole("button", { name: "Következő" }),
+    );
+    await waitFor(() =>
+      expect(listQueries().at(-1)).toMatchObject({ page: 2 }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Utalt/ }));
+    await waitFor(() =>
+      expect(listQueries().at(-1)).toMatchObject({
+        page: 1,
+        sort: "transferredAmount",
+      }),
+    );
+  });
+
+  it("the pairing and the state have no sort button", async () => {
+    render(createElement(FoxpostSettlementsPage));
+    await screen.findAllByTestId("foxpost-utalas");
+    expect(screen.queryByRole("button", { name: /Párosítva/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Állapot/ })).toBeNull();
   });
 });

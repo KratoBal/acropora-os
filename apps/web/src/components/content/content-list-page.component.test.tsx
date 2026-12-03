@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { urlNavigation } from "@/test/url-navigation";
@@ -94,6 +100,19 @@ describe("what the content list says when the load fails", () => {
       expect(screen.getByText("Semmi nem vár képre.")).toBeTruthy(),
     );
     expect(screen.queryByText("A lista nem tölthető be")).toBeNull();
+  });
+
+  // Picasso 3.26: an empty section is one status line, not a tall framed box
+  it("an empty section is one line of text, not a framed empty-state box", async () => {
+    render(<ContentListPage />);
+    const line = await screen.findByText("Semmi nem vár képre.");
+    expect(line.tagName).toBe("P");
+    expect(line.getAttribute("role")).toBe("status");
+    expect(line.textContent).toContain(
+      "Ha ez váratlan, töltsd újra az oldalt.",
+    );
+    // the old box was a block with its own title and description elements
+    expect(line.querySelector("h3, h2, [data-slot]")).toBeNull();
   });
 
   /**
@@ -281,5 +300,32 @@ describe("a nézet az URL-ben", () => {
     await waitFor(() =>
       expect(api.waiting.mock.calls.at(-1)?.[1]).toBe("approver"),
     );
+  });
+});
+
+/*
+  AZ ELLENŐRIZETLEN KUTATÁSI VÁZLATBÓL INDULT CIKK A LISTÁN (kártya 77f91576, R3). MI PIROSÍT: ha a kiküldésre készülők között
+  nem látszik, melyik indult ellenőrizetlen vázlatból; ha egy jelölés nélküli sor is ilyen jelvényt kap.
+*/
+describe("an article from an unverified research draft on the list", () => {
+  it("carries the unverified badge, and only that row", async () => {
+    api.waitingOnMe.mockResolvedValue({
+      items: [
+        item({
+          id: "c1",
+          title: "Ellenőrizetlen cikk",
+          channel: "ARTICLE",
+          unverifiedResearch: true,
+        }),
+        item({ id: "c2", title: "Rendes poszt" }),
+      ],
+      notCovered: [],
+    });
+    render(<ContentListPage />);
+    const row = (await screen.findByText("Ellenőrizetlen cikk")).closest(
+      "div.flex",
+    )!.parentElement!;
+    expect(within(row).getByText("Ellenőrizetlen")).toBeInTheDocument();
+    expect(screen.getAllByText("Ellenőrizetlen")).toHaveLength(1);
   });
 });

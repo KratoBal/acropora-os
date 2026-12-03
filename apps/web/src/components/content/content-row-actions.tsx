@@ -2,6 +2,7 @@
 
 import { Alert, Button, Textarea } from "@acropora/ui";
 import {
+  hasArticleBody,
   hasPermission,
   PERMISSIONS,
   type ContentListItem,
@@ -194,12 +195,22 @@ export function ContentRowActions({
           sor alatti szakasz egy blogcikk szövegének és előnézetének szűk. A
           lépések (jóváhagyás, közzététel) továbbra is itt, a soron vannak.
         */}
-        {item.channel === "ARTICLE" ? (
+        {hasArticleBody(item.channel) ? (
           <Link
             href={`/tartalom/${encodeURIComponent(item.id)}/cikk`}
             className={`${QUIET_CONTROL} text-sm`}
           >
-            Cikk szerkesztése
+            {item.channel === "VIDEO_SCRIPT"
+              ? "Forgatókönyv szerkesztése"
+              : "Cikk szerkesztése"}
+          </Link>
+        ) : null}
+        {item.channel === "TEACHING_SOURCE" ? (
+          <Link
+            href={`/tartalom/${encodeURIComponent(item.id)}/forras`}
+            className={`${QUIET_CONTROL} text-sm`}
+          >
+            Forrás szerkesztése
           </Link>
         ) : null}
 

@@ -18,18 +18,24 @@ import { serviceJobVisibilityWhere } from "./service-job-visibility.js";
 import { ertesitendoDelegaltak } from "./ertesitendo-delegaltak.js";
 import { mayWriteServiceJob } from "./service-job-write-scope.js";
 import {
-  DESCRIPTION_EDIT_BLOCKER_MESSAGES,
+  descriptionEditBlockerMessage,
   descriptionEditBlocker,
 } from "./description-edit-boundary.js";
 import { mayAssignUnit } from "./visibility-assignment.js";
+import { serviceJobNoun } from "./service-job-noun.js";
+import { needsWorksheetFacts, statusFields } from "./common-status-where.js";
 
 import {
+  applyMaintenanceStep,
+  commonJobStatus,
   hasPermission,
+  MAINTENANCE_STEP_LABELS,
   PERMISSIONS,
   personDisplayName,
   serviceJobTimeline,
   type ServiceJobDetail,
   type ServiceJobListItem,
+  type ServiceJobListFacets,
   type ServiceJobListResponse,
   partnerServiceJobDetail,
   partnerServiceJobListItem,
@@ -41,6 +47,8 @@ import type {
   MoveServiceJobDto,
   ServiceJobListQueryDto,
   SetServiceJobAssigneesDto,
+  RecordMaintenanceStepDto,
+  SetMaintenanceKindDto,
   SetServiceJobPlacementDto,
   UpdateServiceJobFieldsDto,
 } from "./dto.js";
@@ -51,10 +59,6 @@ import {
   nextServiceJobNumber,
   serviceJobNumberPrefix,
 } from "./service-job-number.js";
-import {
-  partnerStatusLabel,
-  partnerVisibleStatus,
-} from "./service-job-status.js";
 import { mayWorksheetJoinTicket } from "../common/worksheet-under-ticket.js";
 import { sumWorksheetLaborHours } from "../worksheets/worksheet-labor.js";
 import {
@@ -65,8 +69,16 @@ import {
   allowedServiceJobSteps,
   isServiceJobStepAllowed,
 } from "./service-job-transitions.js";
+import {
+  maintenanceBlock,
+  type MaintenanceBlockedAction,
+} from "./maintenance-guard.js";
 import { serviceJobSource } from "./service-job-source.js";
-import { ServiceJobsRepository } from "./service-jobs.repository.js";
+import { createdDayRange } from "../worksheets/worksheet-created-range.js";
+import {
+  LIST_PAGE_SIZE,
+  ServiceJobsRepository,
+} from "./service-jobs.repository.js";
 
 @Injectable()
 export class ServiceJobsService {
@@ -148,8 +160,11 @@ export class ServiceJobsService {
     await this.requireAssignableUsers(assigneeIds);
 
     const year = now.getFullYear();
+    // a szám a létrehozáskor kapott FAJTA szerint keletkezik: a karbantartási lap KT-, a hibajegy HJ-sorozatból (Balázs, 2026-11-18)
+    const numberKind = input.kind ?? "REPAIR";
+    const noun = serviceJobNoun(numberKind);
     const last = await this.repository.lastNumberOfYear(
-      serviceJobNumberPrefix(year),
+      serviceJobNumberPrefix(year, numberKind),
     );
     /**
      * AMIT A TELEFON NEM TUD MEGADNI, AZT AZ ESZKOZBOL VEZETJUK LE.
@@ -165,11 +180,11 @@ export class ServiceJobsService {
     if (honnan && !eredet) {
       if (partnerScope.kind === "customer") {
         throw new BadRequestException(
-          "Hibajegyet csak a saját cégéhez lehet nyitni.",
+          `${noun.accusativeCapital} csak a saját cégéhez lehet nyitni.`,
         );
       }
       throw new BadRequestException(
-        "A megadott eszköz nem található, ezért nem tudom, hova tartozik a jegy.",
+        `A megadott eszköz nem található, ezért nem tudom, hova tartozik a ${noun.short}.`,
       );
     }
     /*
@@ -182,12 +197,20 @@ export class ServiceJobsService {
     if (partnerScope.kind === "customer") {
       if (customerId !== null && customerId !== partnerScope.customerId)
         throw new BadRequestException(
-          "Hibajegyet csak a saját cégéhez lehet nyitni.",
+          `${noun.accusativeCapital} csak a saját cégéhez lehet nyitni.`,
         );
       customerId = partnerScope.customerId;
     }
     if (partnerScope.kind === "supplier")
-      throw new NotFoundException("A hibajegy nem található.");
+      throw new NotFoundException(
+        "A hibajegy vagy karbantartási lap nem található.",
+      );
+    // A karbantartási lap belső tétel (a Karbantartás menü, a szerződés, a TIG): a partner a javítási hibajegyet nyithatja. A PARTNER_SERVICE szerep a `service.manage` jogot is viseli, ezért
+    // a kérés eddig átment, és a felelősök "Új hibajegyet nyitott" push-t kaptak a karbantartási lapról (hibajegy-maradek lista, acrobot 56144).
+    if (partnerScope.kind === "customer" && input.kind === "MAINTENANCE")
+      throw new BadRequestException(
+        "Karbantartási lapot csak a szerviz nyithat: a partner javítási hibajegyet nyithat.",
+      );
 
     /**
      * AZ EREDET-ESZKOZ ES A JEGY PARTNERE NEM MONDHAT ELLENT EGYMASNAK.
@@ -263,7 +286,7 @@ export class ServiceJobsService {
           eredet.customerId !== assertedCustomerId;
       if (contradiction)
         throw new BadRequestException(
-          "A megadott eszköz másik partnerhez tartozik, mint a hibajegy partnere. Vagy a partnert javítsd, vagy az eszközt.",
+          `A megadott eszköz másik partnerhez tartozik, mint a ${noun.nominative} partnere. Vagy a partnert javítsd, vagy az eszközt.`,
         );
     }
     const departmentId =
@@ -331,7 +354,7 @@ export class ServiceJobsService {
           await this.repository.assignedUnitIds(actorUserId);
         if (!sajatHelyszinek.includes(departmentId)) {
           throw new BadRequestException(
-            "Erre a helyszínre nem nyithatsz hibajegyet: nincs hozzád rendelve.",
+            `Erre a helyszínre nem nyithatsz ${noun.accusative}: nincs hozzád rendelve.`,
           );
         }
       }
@@ -374,6 +397,12 @@ export class ServiceJobsService {
       ? [...new Set([...valasztott, honnan])]
       : valasztott;
     const kind = input.kind ?? "REPAIR";
+    // a karbantartás fajtája csak karbantartási lapon van értelmezve (a CHECK az adatbázisban is kimondja)
+    const maintenanceKind = input.maintenanceKind ?? null;
+    if (maintenanceKind !== null && kind !== "MAINTENANCE")
+      throw new BadRequestException(
+        "A karbantartás fajtája csak karbantartási laphoz adható meg.",
+      );
     const contractId = input.contractId?.trim() || null;
     if (contractId) {
       if (kind !== "MAINTENANCE")
@@ -401,7 +430,11 @@ export class ServiceJobsService {
     }
     const title = input.title.trim();
     const created = await this.repository.create({
-      jobNumber: nextServiceJobNumber({ year, lastNumber: last }),
+      jobNumber: nextServiceJobNumber({
+        year,
+        lastNumber: last,
+        kind: numberKind,
+      }),
       title,
       description: input.description?.trim() || null,
       ...(input.reporterPersonName !== undefined
@@ -413,6 +446,7 @@ export class ServiceJobsService {
       actorUserId,
       assigneeIds,
       kind,
+      maintenanceKind,
       contractId,
       clientOperationId: kulcs,
     });
@@ -435,6 +469,7 @@ export class ServiceJobsService {
         serviceJobId: created.id,
         subject: title,
         userIds: ertesitendok,
+        ...(kind === "MAINTENANCE" ? { kind } : {}),
       });
 
     /**
@@ -531,14 +566,21 @@ export class ServiceJobsService {
   ): Promise<ServiceJobDetail> {
     this.requireWriteScope(user);
     const userIds = normalizeAssigneeIds(input.userIds);
-    await this.requireAssignableUsers(userIds);
+    // a már rajta lévők maradhatnak (egy rájuk kiosztott gépi fiók sem akadályoz), csak az ÚJAK mennek át a szűrőn
+    await this.requireAssignableUsers(
+      userIds,
+      await this.repository.currentAssigneeIds(id),
+    );
 
     const updated = await this.repository.setAssignees({
       serviceJobId: id,
       userIds,
       actorUserId: user.id,
     });
-    if (!updated.ok) throw new NotFoundException("A hibajegy nem található.");
+    if (!updated.ok)
+      throw new NotFoundException(
+        "A hibajegy vagy karbantartási lap nem található.",
+      );
 
     const detail = await this.internalDetail(id, user);
 
@@ -556,6 +598,7 @@ export class ServiceJobsService {
         serviceJobId: id,
         subject: detail.title,
         userIds: ujErtesitendok,
+        ...(detail.kind === "MAINTENANCE" ? { kind: detail.kind } : {}),
       });
 
     return detail;
@@ -566,10 +609,14 @@ export class ServiceJobsService {
    * kollega / a szerepkore nem engedi), es ez szandekos: a kettot
    * szetvalasztva a valasz elarulna, letezik-e egy adott azonosito.
    */
-  private async requireAssignableUsers(userIds: readonly string[]) {
-    if (userIds.length === 0) return;
-    const assignable = await this.repository.assignableUserIds(userIds);
-    const rejected = userIds.filter((userId) => !assignable.has(userId));
+  private async requireAssignableUsers(
+    userIds: readonly string[],
+    keep: ReadonlySet<string> = new Set(),
+  ) {
+    const asked = userIds.filter((userId) => !keep.has(userId));
+    if (asked.length === 0) return;
+    const assignable = await this.repository.assignableUserIds(asked);
+    const rejected = asked.filter((userId) => !assignable.has(userId));
     if (rejected.length > 0) {
       throw new BadRequestException(
         "A delegált kolléga nem található, vagy a szerepköre nem engedi a szerviz-munka kezelését.",
@@ -730,7 +777,7 @@ export class ServiceJobsService {
       hasWorksheet: await this.repository.hasWorksheet(id),
     });
     if (akadaly !== null) {
-      const mondat = DESCRIPTION_EDIT_BLOCKER_MESSAGES[akadaly];
+      const mondat = descriptionEditBlockerMessage(akadaly, jegy.kind);
       /**
        * KET KULON HIBAKOD, MERT KET KULON DOLGOT MOND.
        *
@@ -762,7 +809,7 @@ export class ServiceJobsService {
        */
       if (cim.length === 0)
         throw new BadRequestException(
-          "A hibajegy címét nem lehet üresen hagyni.",
+          `A ${serviceJobNoun(jegy.kind).nominative} címét nem lehet üresen hagyni.`,
         );
       mezok.title = cim;
       valtozott.push("címe");
@@ -784,12 +831,132 @@ export class ServiceJobsService {
        * ugyanazt mondana egy cim-javitasra es egy leiras-uritesre -- a naplo
        * pont attol hasznalhato, hogy a kettot meg lehet kulonboztetni.
        */
-      note: `A hibajegy ${valtozott.join(" és ")} módosult.`,
+      note: `A ${serviceJobNoun(jegy.kind).nominative} ${valtozott.join(" és ")} módosult.`,
       actorUserId: user.id,
     });
-    if (!ok) throw new NotFoundException("A hibajegy nem található.");
+    if (!ok)
+      throw new NotFoundException(
+        "A hibajegy vagy karbantartási lap nem található.",
+      );
 
     return this.detail(id, user);
+  }
+
+  /**
+   * A KARBANTARTÁSI LAP FAJTÁJÁNAK ÁTÁLLÍTÁSA (kártya c8f4ec0c, acrobot 63898): a szerződésből nyitott lap alapból megelőző, és az aláírás előtt
+   * általánosra állítható. Csak belső író, csak karbantartási lap, csak nyitott lap, és csak amíg nincs elfogadott aláírás a lap munkalapjain
+   * (az már léptette az eszközöket a régi fajtára, és a dátum nem vonódna vissza).
+   */
+  async setMaintenanceKind(
+    id: string,
+    input: SetMaintenanceKindDto,
+    user: AuthenticatedUser,
+  ): Promise<ServiceJobDetail> {
+    this.requireWriteScope(user);
+    const job = await this.internalDetail(id, user);
+    if (job.kind !== "MAINTENANCE")
+      throw new BadRequestException(
+        "A karbantartás fajtája csak karbantartási lapon állítható.",
+      );
+    if (job.status === "COMPLETED" || job.status === "CANCELLED")
+      throw new ConflictException(
+        "A lezárt karbantartási lap fajtája már nem módosítható.",
+      );
+    if (job.maintenanceKind === input.maintenanceKind) return job;
+    // az általános karbantartás lépései csak az általános lapon állhatnak (a CHECK is kimondja): rögzített lépés mellett a fajta nem vehető el
+    if (Object.values(job.maintenanceSteps ?? {}).some((value) => value))
+      throw new ConflictException(
+        "Az általános karbantartás lépéseit már rögzítették, ezért a karbantartás fajtája nem módosítható.",
+      );
+    const label = (kind: "PREVENTIVE" | "GENERAL" | null | undefined) =>
+      kind === "PREVENTIVE"
+        ? "megelőző"
+        : kind === "GENERAL"
+          ? "általános"
+          : "nincs megadva";
+    // az aláírás és a rögzített lépések ellenőrzése a lap sorának zárja ALATT dől el (az aláírás ugyanezt a sort zárolja): a döntés itt a tárolóé
+    const outcome = await this.repository.setMaintenanceKind({
+      serviceJobId: id,
+      maintenanceKind: input.maintenanceKind,
+      note: `A karbantartás fajtája módosult: ${label(job.maintenanceKind)} → ${label(input.maintenanceKind)}.`,
+      actorUserId: user.id,
+    });
+    if (outcome === "SIGNED")
+      throw new ConflictException(
+        "A lap munkalapját már aláírták, ezért a karbantartás fajtája nem módosítható: az aláírás a régi fajtára léptette az eszközöket.",
+      );
+    if (outcome === "STEPS_RECORDED")
+      throw new ConflictException(
+        "Az általános karbantartás lépéseit már rögzítették, ezért a karbantartás fajtája nem módosítható.",
+      );
+    if (outcome === "NOT_FOUND")
+      throw new NotFoundException(
+        "A hibajegy vagy karbantartási lap nem található.",
+      );
+    return (await this.internalDetail(id, user)) as ServiceJobDetail;
+  }
+
+  /**
+   * AZ ÁLTALÁNOS KARBANTARTÁS EGY LÉPÉSE (kártya e8d15fd8, nautilus 63909): kiszerelve, szervizben, visszaszerelve, beüzemelve. Az idő a telefoné (`at`), a szerver a mostanira vágja; egy későbbi lépés
+   * kitölti a hiányzó korábbiakat ugyanazzal az idővel (a sor sorrendje nem garantált, és egy 409 emberre várna); az újraküldés no-op. A 409 csak: nem általános karbantartási lap, vagy lezárt lap.
+   */
+  async recordMaintenanceStep(
+    id: string,
+    input: RecordMaintenanceStepDto,
+    user: AuthenticatedUser,
+  ): Promise<ServiceJobDetail> {
+    this.requireWriteScope(user);
+    const job = await this.internalDetail(id, user);
+    if (job.kind !== "MAINTENANCE" || job.maintenanceKind !== "GENERAL")
+      throw new ConflictException(
+        "A lépések csak az általános fajtájú karbantartási lapon rögzíthetők.",
+      );
+    if (job.status === "COMPLETED" || job.status === "CANCELLED")
+      throw new ConflictException(
+        "A lezárt karbantartási lapon a lépések már nem rögzíthetők.",
+      );
+    const state = await this.repository.maintenanceStepState(id);
+    if (!state)
+      throw new NotFoundException(
+        "A hibajegy vagy karbantartási lap nem található.",
+      );
+    const now = new Date();
+    const result = applyMaintenanceStep({
+      current: state.steps,
+      step: input.step,
+      at: input.at ? new Date(input.at) : now,
+      now,
+      floor: state.createdAt,
+    });
+    if (result.changed.length === 0) return job;
+    const field = {
+      REMOVED: "removedAt",
+      AT_SERVICE: "atServiceAt",
+      REINSTALLED: "reinstalledAt",
+      COMMISSIONED: "commissionedAt",
+    } as const;
+    const data: Record<string, Date> = {};
+    for (const step of result.changed) {
+      const value = result.values[step];
+      if (value) data[field[step]] = value;
+    }
+    const outcome = await this.repository.setMaintenanceSteps({
+      serviceJobId: id,
+      data,
+      note: `Az általános karbantartás lépése: ${result.changed
+        .map((step) => MAINTENANCE_STEP_LABELS[step].toLowerCase())
+        .join(", ")}.`,
+      actorUserId: user.id,
+    });
+    if (outcome === "NOT_GENERAL")
+      throw new ConflictException(
+        "A lap fajtáját közben átállították, a lépések csak az általános fajtájú karbantartási lapon rögzíthetők.",
+      );
+    if (outcome === "NOT_FOUND")
+      throw new NotFoundException(
+        "A hibajegy vagy karbantartási lap nem található.",
+      );
+    return this.internalDetail(id, user);
   }
 
   async setPlacement(
@@ -799,7 +966,10 @@ export class ServiceJobsService {
   ): Promise<ServiceJobDetail> {
     this.requireWriteScope(user);
     const job = await this.repository.jobAttachState(id);
-    if (!job) throw new NotFoundException("A hibajegy nem található.");
+    if (!job)
+      throw new NotFoundException(
+        "A hibajegy vagy karbantartási lap nem található.",
+      );
     if (!job.customerId)
       throw new BadRequestException(
         "Helyszínt csak partnerrel együtt lehet megadni.",
@@ -862,7 +1032,10 @@ export class ServiceJobsService {
       worksheetIds: movable.map((sheet) => sheet.id),
       actorUserId: user.id,
     });
-    if (!ok) throw new NotFoundException("A hibajegy nem található.");
+    if (!ok)
+      throw new NotFoundException(
+        "A hibajegy vagy karbantartási lap nem található.",
+      );
 
     return this.internalDetail(id, user);
   }
@@ -900,9 +1073,34 @@ export class ServiceJobsService {
    * iras a tranzakcioban MAR megtortent. Egy hatokor-ellenorzes a valasz
    * oldalan nem hatokor-ellenorzes, hanem elfedes.
    */
+  /**
+   * A KARBANTARTÁS-ŐR A HTTP-BELÉPŐKÖN (t-20261118-karbantartas-szerver-tiltas). A vezérlő hívja a tiltott műveletek ELŐTT; a
+   * metódusok maguk NEM, mert a `MaintenanceOrdersService` belsőleg is lép (`move`, CANCELLED egy tétel nélküli karbantartási lapon),
+   * és az a rendszer saját lépése, nem kézi hibajegy-kezelés.
+   *
+   * A SORREND A METÓDUSOKÉ: előbb az írási jogkör (a partner 404-et kap, a létezést sem tudja meg), aztán a létezés (404), és csak
+   * ezután a fajta (409). Így a tiltás nem árul el többet a jegyről, mint amit a hívó a művelettől egyébként is megtudna.
+   */
+  async rejectIfMaintenance(
+    id: string,
+    action: MaintenanceBlockedAction,
+    user: AuthenticatedUser,
+  ): Promise<void> {
+    this.requireWriteScope(user);
+    const kind = await this.repository.kindOf(id);
+    if (kind === null)
+      throw new NotFoundException(
+        "A hibajegy vagy karbantartási lap nem található.",
+      );
+    const reason = maintenanceBlock(kind, action);
+    if (reason) throw new ConflictException(reason);
+  }
+
   private requireWriteScope(user: AuthenticatedUser): void {
     if (!mayWriteServiceJob(partnerScopeOf(user)))
-      throw new NotFoundException("A hibajegy nem található.");
+      throw new NotFoundException(
+        "A hibajegy vagy karbantartási lap nem található.",
+      );
   }
 
   /**
@@ -936,6 +1134,8 @@ export class ServiceJobsService {
       to,
     });
     if (blocking.length === 0) return;
+    // a maintenance sheet is no ticket (acrobot 56118): the sentences name the job by its kind; asked only when the step is refused
+    const lap = await this.jobWords(serviceJobId);
 
     const nev = (sheet: { number: string | null; hidden: boolean }): string => {
       const alap = sheet.number ?? "szám nélküli munkalap";
@@ -960,23 +1160,36 @@ export class ServiceJobsService {
     const alairatlan = nevekAhol("unsigned");
     if (alairatlan)
       reszek.push(
-        `Nincs aláírva: ${alairatlan}. Írasd alá a lapot, vagy ha nem ide tartozik, vedd le a hibajegyről.`,
+        `Nincs aláírva: ${alairatlan}. Írasd alá a lapot, vagy ha nem ide tartozik, vedd le ${lap.rol}.`,
       );
     const jeloletlen = nevekAhol("not-handed-over");
     if (jeloletlen)
       reszek.push(
-        `Az átadás nincs rögzítve: ${jeloletlen}. Jelöld meg a lapon, hogy az átadás megtörtént, vagy vedd le a hibajegyről.`,
+        `Az átadás nincs rögzítve: ${jeloletlen}. Jelöld meg a lapon, hogy az átadás megtörtént, vagy vedd le ${lap.rol}.`,
       );
     if (blocking.some((tetel) => tetel.sheet.hidden))
       reszek.push(
-        "A rejtett lap a hibajegy alatt nem látszik: a munkalap-listán, a „Rejtettek is” jelölővel találod meg.",
+        `A rejtett lap ${lap.alatt} nem látszik: a munkalap-listán, a „Rejtettek is” jelölővel találod meg.`,
       );
 
     const nyito =
       to === "COMPLETED"
-        ? "Ez a hibajegy nem zárható le."
-        : "Ez a hibajegy nem állítható elállt állapotba.";
+        ? `${lap.ez} nem zárható le.`
+        : `${lap.ez} nem állítható elállt állapotba.`;
     throw new BadRequestException([nyito, ...reszek].join(" "));
+  }
+
+  /** A jegy szavai a fajtája szerint (a közös `serviceJobNoun`-ból): a karbantartási lap nem hibajegy (Balázs, 2026-11-18 11:31 UTC; acrobot 56118). */
+  private async jobWords(
+    id: string,
+  ): Promise<{ a: string; ez: string; rol: string; alatt: string }> {
+    const noun = serviceJobNoun(await this.repository.kindOf(id));
+    return {
+      a: `A ${noun.nominative}`,
+      ez: `Ez a ${noun.nominative}`,
+      rol: `a ${noun.delative}`,
+      alatt: `a ${noun.nominative} alatt`,
+    };
   }
 
   private async visibilityFor(
@@ -1082,6 +1295,29 @@ export class ServiceJobsService {
     return this.repository.countAssignedOpen(visibility, user.id);
   }
 
+  /**
+   * A LISTA LÁTHATÓSÁGI SZŰRŐJE EGY HELYEN (barracuda, #2883 javaslata): a hozzárendelés szerinti láthatóság, a rejtés és a létrehozás napjának
+   * tól-ig tartománya. A lista, a számlálók ÉS a szűrő-lehetőségek (`listFacets`) ugyanezt kapják, hogy szerkezetileg ne csússzanak szét:
+   * egy második, szó szerint másolt blokk az egyik oldalon elmaradó változtatást csendben engedné át. Hibás vagy fordított tartomány: 400.
+   */
+  private async listVisibility(
+    query: ServiceJobListQueryDto,
+    user: AuthenticatedUser,
+  ): Promise<Prisma.ServiceJobWhereInput> {
+    const created = createdDayRange(query.createdFrom, query.createdTo);
+    return {
+      AND: [
+        await this.visibilityFor(user),
+        hiddenRowsWhere(
+          partnerScopeOf(user),
+          query.includeHidden,
+          hasPermission(user, PERMISSIONS.SERVICE_HIDE),
+        ),
+        ...(created ? [{ createdAt: created }] : []),
+      ],
+    };
+  }
+
   async list(
     query: ServiceJobListQueryDto,
     user: AuthenticatedUser,
@@ -1105,40 +1341,66 @@ export class ServiceJobsService {
      * A KAPCSOLOT A HATOKOR ERTELMEZI, nem a hivo (`hiddenRowsWhere`): a
      * partner portaljan a rejtett jegy soha nem ertelmezett, akarmit kuld.
      */
-    const visibility: Prisma.ServiceJobWhereInput = {
-      AND: [
-        await this.visibilityFor(user),
-        hiddenRowsWhere(
-          partnerScopeOf(user),
-          query.includeHidden,
-          hasPermission(user, PERMISSIONS.SERVICE_HIDE),
-        ),
-      ],
-    };
+    /*
+      A LÉTREHOZÁS NAPJA (Luca, 2026-11-20) UGYANEBBE AZ ÁGBA KERÜL, ugyanazért, amiért a rejtés: a lista és a számlálók egy
+      változóból kapják, tehát a csempéken álló szám a szűrt listáé, nem az egészé. Hibás vagy fordított tartomány: 400.
+    */
+    const visibility = await this.listVisibility(query, user);
     const kind = query.kind ?? "REPAIR";
-    const [{ rows, truncated }, counts] = await Promise.all([
+    // a `page` megadása kapcsolja be a lapozást; nélküle a régi alak (a legújabb kétszáz sor és a `truncated`) marad
+    const paged = query.page !== undefined;
+    const pageSize = query.pageSize ?? LIST_PAGE_SIZE;
+    const [
+      { rows, truncated, totalItems },
+      counts,
+      commonCounts,
+      maintenanceCounts,
+    ] = await Promise.all([
       this.repository.list(
         query.scope ?? "open",
         visibility,
         query.search,
         kind,
         user.id,
+        query.maintenanceState,
+        {
+          statuses: query.statuses,
+          commonStatuses: query.commonStatuses,
+          customerId: query.customerId,
+          departmentId: query.departmentId,
+          page: query.page,
+          pageSize: paged ? pageSize : undefined,
+          sort: query.sort,
+          direction: query.direction,
+        },
       ),
       this.repository.countsByStatus(visibility, query.search, kind),
+      this.repository.commonCounts(visibility, query.search, kind),
+      // the maintenance list's tabs count by the badge's rule, not by the ticket status (f4590db6)
+      kind === "MAINTENANCE"
+        ? this.repository.maintenanceStateCounts(visibility, query.search)
+        : Promise.resolve(undefined),
     ]);
     /*
       A PARTNER SAJAT ALAKOT KAP (kartya a0660885): ugyanaz a `!== "internal"`
       elagazas, mint a reszletlapon, tehat a szallito is a szukebb iranyba esik.
     */
     const partner = partnerScopeOf(user).kind !== "internal";
+    // the common status (card 7f23785c): the sheets are read in one batch, only for the rows whose status depends on them
+    const facts = await this.repository.commonWorksheetFacts(
+      rows.filter(needsWorksheetFacts).map((row) => row.id),
+    );
     const items: ServiceJobListItem[] = rows.map((row) => ({
       id: row.id,
       jobNumber: row.jobNumber,
       title: row.title,
       kind: row.kind,
+      maintenanceKind: row.maintenanceKind ?? null,
       status: row.status,
-      partnerStatus: partnerVisibleStatus(row.status),
-      partnerStatusLabel: partnerStatusLabel(row.status),
+      // the partner's four words come from the same derived state (card 7f23785c, slice 4)
+      ...statusFields(
+        commonJobStatus(row.status, facts.get(row.id) ?? [], row.kind),
+      ),
       customerName: row.customerName,
       reporterPersonName: row.reporterPersonName ?? null,
       reporterName: row.reporterName ?? null,
@@ -1152,14 +1414,50 @@ export class ServiceJobsService {
         assignedAt: assignee.assignedAt.toISOString(),
       })),
       worksheetCount: row.worksheetCount,
+      ...(row.maintenanceDone === undefined
+        ? {}
+        : { maintenanceDone: row.maintenanceDone }),
       createdAt: row.createdAt.toISOString(),
       hidden: row.hiddenAt !== null,
     }));
     return {
       counts,
+      commonCounts,
+      ...(maintenanceCounts ? { maintenanceCounts } : {}),
       truncated,
+      ...(paged && totalItems !== undefined
+        ? {
+            pagination: {
+              page: query.page ?? 1,
+              pageSize,
+              totalItems,
+              totalPages: Math.max(1, Math.ceil(totalItems / pageSize)),
+            },
+          }
+        : {}),
       items: partner ? items.map(partnerServiceJobListItem) : items,
     };
+  }
+
+  /**
+   * A SZŰRŐ-LEHETŐSÉGEK (`GET /service/jobs/facets`): ugyanaz a láthatósági szűrő és hatókör, mint a listán, a partner- és helyszín-szűrő
+   * nélkül. A partner portálján a lista saját szűkítése érvényes, tehát csak a saját helyszínei látszanak.
+   */
+  async listFacets(
+    query: ServiceJobListQueryDto,
+    user: AuthenticatedUser,
+  ): Promise<ServiceJobListFacets> {
+    const visibility = await this.listVisibility(query, user);
+    return this.repository.listFacets(
+      query.scope ?? "open",
+      visibility,
+      query.search,
+      query.kind ?? "REPAIR",
+      user.id,
+      query.maintenanceState,
+      query.statuses,
+      query.commonStatuses,
+    );
   }
 
   /**
@@ -1201,7 +1499,10 @@ export class ServiceJobsService {
       id,
       await this.visibilityFor(user),
     );
-    if (row === null) throw new NotFoundException("A hibajegy nem található.");
+    if (row === null)
+      throw new NotFoundException(
+        "A hibajegy vagy karbantartási lap nem található.",
+      );
 
     /**
      * A TOROLT CSATOLMANYOK NYOMA -- A LATHATOSAG UTAN, NEM ELOTTE.
@@ -1218,7 +1519,33 @@ export class ServiceJobsService {
     const belso: ServiceJobDetail = {
       id: row.id,
       jobNumber: row.jobNumber,
+      previousNumber: row.previousNumber ?? null,
       kind: row.kind,
+      maintenanceKind: row.maintenanceKind ?? null,
+      maintenanceSteps:
+        row.kind === "MAINTENANCE" && row.maintenanceKind === "GENERAL"
+          ? {
+              removedAt: row.removedAt?.toISOString() ?? null,
+              atServiceAt: row.atServiceAt?.toISOString() ?? null,
+              reinstalledAt: row.reinstalledAt?.toISOString() ?? null,
+              commissionedAt: row.commissionedAt?.toISOString() ?? null,
+            }
+          : null,
+      serviceWorksheets:
+        row.kind === "MAINTENANCE" && row.maintenanceKind === "GENERAL"
+          ? (await this.repository.serviceWorksheetsOf(row.id)).map(
+              (document) => ({
+                documentId: document.id,
+                assetId: document.assetId,
+                assetNumber: document.asset.assetNumber,
+                assetName: document.asset.name,
+                fileName: document.fileName,
+                contentType: document.contentType,
+                sizeBytes: document.sizeBytes,
+                createdAt: document.createdAt.toISOString(),
+              }),
+            )
+          : [],
       title: row.title,
       description: row.description,
       reporterPersonName: row.reporterPersonName ?? null,
@@ -1234,8 +1561,17 @@ export class ServiceJobsService {
        */
       hidden: row.hiddenAt !== null,
       status: row.status,
-      partnerStatus: partnerVisibleStatus(row.status),
-      partnerStatusLabel: partnerStatusLabel(row.status),
+      ...statusFields(
+        commonJobStatus(
+          row.status,
+          needsWorksheetFacts(row)
+            ? ((await this.repository.commonWorksheetFacts([row.id])).get(
+                row.id,
+              ) ?? [])
+            : [],
+          row.kind,
+        ),
+      ),
       customerName: row.customer?.displayName ?? null,
       customerId: row.customerId,
       departmentId: row.departmentId,
@@ -1358,6 +1694,16 @@ export class ServiceJobsService {
               typeof meta.uploadedAt === "string" ? meta.uploadedAt : null,
           } as const;
         }),
+        // az általános karbantartás lépései az idővonalra is felkerülnek (kártya e8d15fd8, acrobot 63965)
+        maintenanceSteps:
+          row.kind === "MAINTENANCE" && row.maintenanceKind === "GENERAL"
+            ? {
+                removedAt: row.removedAt?.toISOString() ?? null,
+                atServiceAt: row.atServiceAt?.toISOString() ?? null,
+                reinstalledAt: row.reinstalledAt?.toISOString() ?? null,
+                commissionedAt: row.commissionedAt?.toISOString() ?? null,
+              }
+            : null,
       }),
       /**
        * ES UGYANEZ SAJAT LISTAKENT IS. NEM duplikacio: a naplo az IDORENDET
@@ -1456,7 +1802,10 @@ export class ServiceJobsService {
   ) {
     this.requireWriteScope(user);
     const job = await this.repository.jobAttachState(jobId);
-    if (job === null) throw new NotFoundException("A hibajegy nem található.");
+    if (job === null)
+      throw new NotFoundException(
+        "A hibajegy vagy karbantartási lap nem található.",
+      );
 
     const sheet = await this.repository.worksheetAttachState(worksheetId);
     if (sheet === null)
@@ -1511,6 +1860,7 @@ export class ServiceJobsService {
     const attached = await this.repository.attachWorksheet({
       serviceJobId: jobId,
       worksheetId,
+      actorUserId: user.id,
     });
     // A FELTETEL A `WHERE`-BEN IS OTT VOLT: ha kozben mas csatolta, itt derul
     // ki, es nem irjuk felul csendben.
@@ -1549,7 +1899,10 @@ export class ServiceJobsService {
   async setPartner(jobId: string, customerId: string, user: AuthenticatedUser) {
     this.requireWriteScope(user);
     const job = await this.repository.jobAttachState(jobId);
-    if (job === null) throw new NotFoundException("A hibajegy nem található.");
+    if (job === null)
+      throw new NotFoundException(
+        "A hibajegy vagy karbantartási lap nem található.",
+      );
     if (job.customerId !== null)
       throw new ConflictException(
         "Ennek a hibajegynek már van partnere. A partner megváltoztatása átsorolás, arra ma nincs út.",
@@ -1595,7 +1948,10 @@ export class ServiceJobsService {
     // szabad kell hogy legyen, ha a partner idokozben elmozdult -- kulonben
     // epp a hibas allapotot zarnank be.
     const job = await this.repository.jobAttachState(jobId);
-    if (job === null) throw new NotFoundException("A hibajegy nem található.");
+    if (job === null)
+      throw new NotFoundException(
+        "A hibajegy vagy karbantartási lap nem található.",
+      );
 
     const sheet = await this.repository.worksheetAttachState(worksheetId);
     if (sheet === null)
@@ -1671,8 +2027,34 @@ export class ServiceJobsService {
      */
     const status = await this.repository.statusOf(id);
     if (status === null)
-      throw new NotFoundException("A hibajegy nem található.");
+      throw new NotFoundException(
+        "A hibajegy vagy karbantartási lap nem található.",
+      );
     await this.repository.setHidden(id, hidden ? new Date() : null, user.id);
+  }
+
+  /**
+   * A RENDSZER SAJÁT VISSZAVONÁSA egy sikertelen létrehozásnál (kártya f1c14dcb; acrobot 56144, 56153): a karbantartási lap létrehozása közben a szerződés alkalomkeretét egy párhuzamos
+   * foglalás elvitte, a lap és a munkalap-piszkozatai viszont már léteznek. NEM esik a felhasználói lezárási kapu alá (`move` -> `requireClosableWorksheets`): az a vevő eszközét védi, ez a
+   * lap másodperce jött létre, gép nem érkezett. A lap LEMONDVA marad (nyom marad róla), az érintetlen piszkozatai el vannak rejtve. Csak NEW állapotú lapot ír át: ha közben más
+   * lépett, vagy már lemondták, nem nyúl hozzá (nem hiba: a hívó a saját hibáját dobja tovább). Felhasználói útról nem hívható: nincs végpontja.
+   */
+  async cancelFailedCreation(
+    id: string,
+    note: string,
+    actorUserId: string,
+  ): Promise<void> {
+    const from = await this.repository.statusOf(id);
+    if (from !== "NEW") return;
+    const result = await this.repository.cancelFailedCreation({
+      id,
+      note,
+      actorUserId,
+    });
+    if (!result.ok)
+      this.logger.warn(
+        `A sikertelen létrehozás visszavonása kimaradt (${id}): közben más állapotba lépett.`,
+      );
   }
 
   async move(
@@ -1683,13 +2065,16 @@ export class ServiceJobsService {
   ) {
     this.requireWriteScope(user);
     const from = await this.repository.statusOf(id);
-    if (from === null) throw new NotFoundException("A hibajegy nem található.");
+    if (from === null)
+      throw new NotFoundException(
+        "A hibajegy vagy karbantartási lap nem található.",
+      );
 
     if (!isServiceJobStepAllowed(from, input.to)) {
       const lehet = allowedServiceJobSteps(from);
       throw new BadRequestException(
         lehet.length === 0
-          ? "Ez a hibajegy lezárult, nincs több lépése."
+          ? `${(await this.jobWords(id)).ez} lezárult, nincs több lépése.`
           : `Ebből az állapotból ezek a lépések mehetnek: ${lehet.join(", ")}.`,
       );
     }
@@ -1738,7 +2123,7 @@ export class ServiceJobsService {
     // csendben, hanem megmondjuk, hogy elmozdult alattunk.
     if (!moved.ok)
       throw new ConflictException(
-        "A hibajegy időközben másik állapotba került. Töltsd újra, és nézd meg, mi történt.",
+        `${(await this.jobWords(id)).a} időközben másik állapotba került. Töltsd újra, és nézd meg, mi történt.`,
       );
 
     /**

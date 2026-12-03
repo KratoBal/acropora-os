@@ -2,9 +2,11 @@
 
 import {
   Alert,
+  ConfirmDialog,
   PilotButton,
   PilotDrawer,
   PilotFormField,
+  PilotSelect,
   PilotInput,
 } from "@acropora/ui";
 import { RichTextEditor } from "@acropora/ui/rich-text-editor";
@@ -17,11 +19,12 @@ import {
   type QuoteItemSourceValue,
   type QuoteRichText,
 } from "@acropora/types";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { quotesApi } from "@/lib/api/quotes";
 
 import { errorText, formatQuoteMoney } from "./quote-format";
+import { grossFromNet, netFromGross } from "./quote-gross-price";
 import { QuoteVariantPicker, type PickedVariant } from "./quote-variant-picker";
 
 type Item = QuoteInternalBlock["items"][number];
@@ -43,10 +46,17 @@ const SOURCES: ReadonlyArray<{
   },
   {
     value: "BOM",
-    label: "Belső BOM-hoz kapcsolva",
-    help: "Több termék, egyedi anyag és szolgáltatás alkotja a háttérkalkulációt.",
+    label: "Belső anyaglistából (BOM) számolva",
+    help: "A tétel mentése után a tétel alatt veszed fel az anyaglistát: termékek, egyedi anyag, szolgáltatás. Az ügyfél csak a sort látja; az anyaglista adja az önköltséget, a javasolt árat és a projekt raktári foglalását.",
   },
 ];
+
+/** A lista-ár hiányának okkódjai (`loadVariantListPrices`), emberi szóval. */
+const LIST_PRICE_REASON: Record<string, string> = {
+  "price-missing": "a termékhez nincs ár megadva",
+  "vat-rate-missing": "a változatnak nincs ÁFA-kulcsa",
+  "unknown-variant": "ismeretlen változat",
+};
 
 const SUGGESTION_SOURCE = {
   LIST_PRICE: "a termék mai eladási árából",
@@ -76,6 +86,8 @@ export function QuoteItemDrawer({
   blockId,
   item,
   costing,
+  bomCount = 0,
+  lines = [],
   onSaved,
 }: {
   open: boolean;
@@ -89,6 +101,10 @@ export function QuoteItemDrawer({
   item: Item | null;
   /** a tétel kalkulációs sora, csak `quotes.costs.view` mellett */
   costing: QuoteCostingLineDto | null;
+  /** a meglévő tétel BOM-sorainak száma: önállóra váltáskor a váltás ezeket törli, megerősítés után */
+  bomCount?: number;
+  /** a piszkozat összes tétele: az opcionális tétel ezek közül választhatja ki, melyiket váltja ki */
+  lines?: ReadonlyArray<Item>;
   onSaved: (quote: QuoteDetailDto) => void;
 }) {
   const [name, setName] = useState("");
@@ -100,9 +116,30 @@ export function QuoteItemDrawer({
   const [quantity, setQuantity] = useState("1");
   const [unit, setUnit] = useState("db");
   const [unitNetPrice, setUnitNetPrice] = useState("");
+  /**
+   * A BRUTTÓ EGYSÉGÁR (Luca, 2026-11-13: bolti vásárlónak bruttóban árazunk). A tétel nettót tárol: ha a
+   * bruttót írod, abból az ÁFA-kulccsal visszaszámolt nettó megy el; ha a nettót, a bruttó csak mutatja.
+   * Az utoljára szerkesztett mező marad fix, ha az ÁFA változik.
+   */
+  const [unitGrossPrice, setUnitGrossPrice] = useState("");
+  /** Mit töltöttünk ki mi magunk a termékválasztáskor: csak azt írjuk felül, amit a felhasználó nem érintett. */
+  const autoFilled = useRef({ name: "", price: "" });
+  // az aktuális nettó ár, a válasz megérkezésekor: közben beírt árat nem írunk felül
+  const netNow = useRef("");
+  // a legutóbb választott változat és a mai ÁFA-kulcs: a késve érkező ár-válasz ezekhez képest dől el (a
+  // lezárásban rögzített érték a válasz érkezésekor már elavult lehet)
+  const pickedNow = useRef<string | null>(null);
+  const vatNow = useRef("27");
+  const [priceNote, setPriceNote] = useState<string | null>(null);
+  const [priceBase, setPriceBase] = useState<"net" | "gross">("net");
   const [vat, setVat] = useState("27");
   const [optional, setOptional] = useState(false);
+  /** KIVÁLTOTT TÉTEL: annak a (nem opcionális) tételnek az azonosítója, amelynek a helyére ez az opcionális tétel lép; üres: kiegészítés */
+  const [replaces, setReplaces] = useState("");
   const [saving, setSaving] = useState(false);
+  // BOM -> ÖNÁLLÓ (Luca): a váltás a BOM-sorokat is viszi, de csak kimondott megerősítés után
+  const [confirmDrop, setConfirmDrop] = useState(false);
+  const dropsBom = Boolean(item) && source === "STANDALONE" && bomCount > 0;
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -116,6 +153,7 @@ export function QuoteItemDrawer({
         ? {
             variantId: item.variantId,
             label: "Kapcsolt OS-termék",
+            name: item.name,
             unit: item.unit,
             vatRate: null,
           }
@@ -124,16 +162,85 @@ export function QuoteItemDrawer({
     setQuantity(item?.quantity ?? "1");
     setUnit(item?.unit ?? "db");
     setUnitNetPrice(item?.unitNetPrice ?? "");
+    setUnitGrossPrice(
+      grossFromNet(item?.unitNetPrice ?? "", item?.vatRatePercent ?? "27") ??
+        "",
+    );
+    setPriceBase("net");
+    setPriceNote(null);
+    autoFilled.current = { name: "", price: "" };
+    pickedNow.current = item?.variantId ?? null;
     setVat(item?.vatRatePercent ?? "27");
     setOptional(item?.isOptional ?? false);
+    setReplaces(item?.replacesItemId ?? "");
   }, [item, open]);
+
+  netNow.current = unitNetPrice;
+  vatNow.current = vat;
+  const changeNet = (value: string) => {
+    setPriceBase("net");
+    setUnitNetPrice(value);
+    setUnitGrossPrice(grossFromNet(value, vatNow.current) ?? "");
+  };
+  const changeGross = (value: string) => {
+    setPriceBase("gross");
+    setUnitGrossPrice(value);
+    setUnitNetPrice(netFromGross(value, vatNow.current) ?? "");
+  };
+  /** Az ÁFA-kulcs változásakor az utoljára szerkesztett ár marad, a másik számolódik újra. */
+  const changeVat = (value: string) => {
+    vatNow.current = value;
+    setVat(value);
+    if (priceBase === "gross")
+      setUnitNetPrice(netFromGross(unitGrossPrice, value) ?? "");
+    else setUnitGrossPrice(grossFromNet(unitNetPrice, value) ?? "");
+  };
 
   const pickVariant = (picked: PickedVariant | null) => {
     setVariant(picked);
-    if (picked) {
-      setUnit(picked.unit);
-      if (picked.vatRate) setVat(picked.vatRate);
+    setPriceNote(null);
+    pickedNow.current = picked?.variantId ?? null;
+    if (!picked) return;
+    setUnit(picked.unit);
+    if (picked.vatRate) changeVat(picked.vatRate);
+    // a megnevezést és az árat a termékből töltjük ki (Luca, 2026-11-13): csak ha a mező üres, vagy az előző
+    // termékválasztás töltötte ki, a kézzel beírtat nem írjuk felül
+    if (!name.trim() || name === autoFilled.current.name) {
+      setName(picked.name);
+      autoFilled.current.name = picked.name;
     }
+    void quotesApi
+      .variantListPrice(token, quoteId, versionId, picked.variantId)
+      .then((answer) => {
+        // egy korábbi választás késve érkező válasza nem írhat az újabb termék tételére
+        if (pickedNow.current !== picked.variantId) return;
+        const untouched =
+          !netNow.current.trim() || netNow.current === autoFilled.current.price;
+        if (answer.unitNetPrice === null) {
+          setPriceNote(
+            `Ehhez a termékhez nincs eladási ár (${LIST_PRICE_REASON[answer.reason ?? ""] ?? answer.reason ?? "ismeretlen ok"}): add meg kézzel.`,
+          );
+          return;
+        }
+        if (!untouched) {
+          setPriceNote(
+            "A beírt árat nem írtam felül. A termék mai eladási ára: " +
+              `${answer.unitNetPrice} Ft nettó.`,
+          );
+          return;
+        }
+        changeNet(answer.unitNetPrice);
+        autoFilled.current.price = answer.unitNetPrice;
+        setPriceNote(
+          answer.sale
+            ? "Az ár a termék most futó akciós árából jött."
+            : "Az ár a termék mai eladási ára.",
+        );
+      })
+      .catch((cause: unknown) => {
+        if (pickedNow.current !== picked.variantId) return;
+        setPriceNote(errorText(cause, "A termék ára nem tölthető be."));
+      });
   };
 
   const ready =
@@ -144,7 +251,13 @@ export function QuoteItemDrawer({
     vat.trim() &&
     (source !== "PRODUCT" || variant);
 
-  const save = async () => {
+  // KIVÁLTHATÓ TÉTELEK: nem opcionálisak és nem ez a tétel. Az is kiváltható, amit már egy másik opció kivált (alternatíva, Luca 2026-11-27):
+  // az ügyfél közülük egyet választ, a kiváltott tétel pedig a listában marad.
+  const replaceCandidates = lines.filter(
+    (line) => !line.isOptional && line.id !== item?.id,
+  );
+
+  const save = async (dropBomItems = false) => {
     setSaving(true);
     setError(null);
     let parsed: QuoteRichText | null = null;
@@ -163,6 +276,8 @@ export function QuoteItemDrawer({
       unitNetPrice: unitNetPrice.trim(),
       vatRatePercent: vat.trim(),
       isOptional: optional,
+      replacesItemId: optional && replaces ? replaces : null,
+      ...(dropBomItems ? { dropBomItems: true } : {}),
     };
     try {
       const quote = item
@@ -189,7 +304,10 @@ export function QuoteItemDrawer({
           <PilotButton variant="secondary" onClick={onClose}>
             Mégse
           </PilotButton>
-          <PilotButton disabled={!ready || saving} onClick={() => void save()}>
+          <PilotButton
+            disabled={!ready || saving}
+            onClick={() => (dropsBom ? setConfirmDrop(true) : void save())}
+          >
             Tétel mentése
           </PilotButton>
         </div>
@@ -246,6 +364,11 @@ export function QuoteItemDrawer({
               picked={variant}
               onPick={pickVariant}
             />
+            {priceNote ? (
+              <p role="status" className="mt-2 text-xs text-pilot-grey-600">
+                {priceNote}
+              </p>
+            ) : null}
           </PilotFormField>
         ) : null}
 
@@ -293,7 +416,7 @@ export function QuoteItemDrawer({
             {costing.suggestedUnitPrice ? (
               <PilotButton
                 variant="secondary"
-                onClick={() => setUnitNetPrice(costing.suggestedUnitPrice!)}
+                onClick={() => changeNet(costing.suggestedUnitPrice!)}
               >
                 Javasolt ár átvétele
               </PilotButton>
@@ -305,7 +428,7 @@ export function QuoteItemDrawer({
           </section>
         ) : null}
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-5">
           <PilotFormField label="Mennyiség" required>
             <PilotInput
               aria-label="Mennyiség"
@@ -322,7 +445,22 @@ export function QuoteItemDrawer({
               aria-label="Nettó egységár"
               inputMode="decimal"
               value={unitNetPrice}
-              onChange={setUnitNetPrice}
+              onChange={changeNet}
+            />
+          </PilotFormField>
+          <PilotFormField
+            label="Bruttó egységár"
+            help={
+              unitGrossPrice.trim() && !netFromGross(unitGrossPrice, vat)
+                ? "Az összeg csak szám lehet, szóköz nélkül (pl. 1270 vagy 1270,50)."
+                : "Ha ezt írod, a nettó az ÁFA-kulccsal visszaszámolva kerül a tételre."
+            }
+          >
+            <PilotInput
+              aria-label="Bruttó egységár"
+              inputMode="decimal"
+              value={unitGrossPrice}
+              onChange={changeGross}
             />
           </PilotFormField>
           <PilotFormField label="ÁFA %" required>
@@ -330,7 +468,7 @@ export function QuoteItemDrawer({
               aria-label="ÁFA %"
               inputMode="decimal"
               value={vat}
-              onChange={setVat}
+              onChange={changeVat}
             />
           </PilotFormField>
         </div>
@@ -339,7 +477,10 @@ export function QuoteItemDrawer({
           <input
             type="checkbox"
             checked={optional}
-            onChange={(event) => setOptional(event.target.checked)}
+            onChange={(event) => {
+              setOptional(event.target.checked);
+              if (!event.target.checked) setReplaces("");
+            }}
           />
           <span>
             <span className="block text-sm font-semibold">
@@ -350,7 +491,40 @@ export function QuoteItemDrawer({
             </span>
           </span>
         </label>
+        {optional ? (
+          <PilotFormField
+            label="Kiváltott tétel"
+            help="Ha az ügyfél ezt az opcionális tételt választja, a kiváltott tétel kiesik az összegből, és ez lép a helyére. Ugyanazt a tételt több opció is kiválthatja: az ügyfél közülük egyet választ. Üresen az opcionális tétel kiegészítés: hozzáadódik."
+          >
+            <PilotSelect
+              chevron
+              aria-label="Kiváltott tétel"
+              value={replaces}
+              onChange={setReplaces}
+            >
+              <option value="">Nincs (kiegészítés)</option>
+              {replaceCandidates.map((line) => (
+                <option key={line.id} value={line.id}>
+                  {line.name}
+                </option>
+              ))}
+            </PilotSelect>
+          </PilotFormField>
+        ) : null}
       </div>
+      <ConfirmDialog
+        open={confirmDrop}
+        title="Váltás önálló tételre"
+        consequence={`Az önálló tételnek nincs BOM-ja: a tétel ${bomCount} BOM-sora és a hozzájuk tartozó költség-pillanatkép kikerül ebből a piszkozatból.`}
+        recovery="A korábbi, publikált verziókban a BOM-sorok megmaradnak; ebben a piszkozatban újra felvehetők, a költség ekkor a mai utolsó beszerzésből jön."
+        confirmLabel="Váltás és a BOM-sorok törlése"
+        busy={saving}
+        onConfirm={() => {
+          setConfirmDrop(false);
+          void save(true);
+        }}
+        onCancel={() => setConfirmDrop(false)}
+      />
     </PilotDrawer>
   );
 }

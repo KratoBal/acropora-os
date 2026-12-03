@@ -1,5 +1,6 @@
 "use client";
 
+import { PilotBackLink } from "@/components/pilot/pilot-back-link";
 import {
   Alert,
   ConfirmDialog,
@@ -24,7 +25,6 @@ import {
   operationsFieldErrors,
   PERMISSIONS,
   type AssetCategory,
-  type AssetListItem,
   type OperationsMeterRole,
   type OperationsTaskFieldType,
   type OperationsTaskFrequency,
@@ -37,7 +37,6 @@ import { useEffect, useState } from "react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { PilotThemeRoot } from "@/components/pilot/pilot-ui";
 import { assetCategoriesApi } from "@/lib/api/asset-categories";
-import { assetsApi } from "@/lib/api/assets";
 import { operationsLogApi } from "@/lib/api/operations-log";
 
 import {
@@ -47,6 +46,8 @@ import {
   OPERATIONS_FREQUENCY_LABELS,
   OPERATIONS_TEMPLATES_PATH,
 } from "./operations-format";
+import { TemplateAssetListEditor } from "./template-asset-list-editor";
+import { assetLabel, type ListedAsset } from "./template-asset-list";
 
 /** Egy mező a szerkesztőben: a `rowKey` csak a listához kell, a `key` a meglévő mező tárolt azonosítója. */
 interface DraftField {
@@ -63,11 +64,13 @@ interface Draft {
   name: string;
   description: string;
   frequency: OperationsTaskFrequency;
+  /** "ASSET": a kézzel választott eszközlista; "CATEGORY": az eszköz-kategória. */
   targetKind: "ASSET" | "CATEGORY";
-  assetId: string;
-  /** A kiválasztott eszköz felirata (szám és név), a keresőmező alatt. */
-  assetText: string;
+  /** A cél eszközlistája (azonosító és felirat), a hozzáadás sorrendjében. */
+  assets: ListedAsset[];
   categoryId: string;
+  /** Egységes rögzítés (kártya d2222173): a csoportos rögzítésnél a sablon értékeit egyszer kell beírni. */
+  uniformRecording: boolean;
   fields: DraftField[];
 }
 
@@ -79,9 +82,9 @@ const EMPTY: Draft = {
   description: "",
   frequency: "WEEKLY",
   targetKind: "ASSET",
-  assetId: "",
-  assetText: "",
+  assets: [],
   categoryId: "",
+  uniformRecording: false,
   fields: [],
 };
 
@@ -95,19 +98,22 @@ const emptyField = (): DraftField => ({
   meterRole: "",
 });
 
-function draftOf(template: OperationsTaskTemplateDto): Draft {
+export function draftOf(template: OperationsTaskTemplateDto): Draft {
   return {
     name: template.name,
     description: template.description ?? "",
     frequency: template.frequency,
-    targetKind: template.target.kind,
-    assetId: template.target.kind === "ASSET" ? template.target.assetId : "",
-    assetText:
-      template.target.kind === "ASSET"
-        ? `${template.target.assetNumber} ${template.target.name}`
-        : "",
+    targetKind: template.target.kind === "ASSETS" ? "ASSET" : "CATEGORY",
+    assets:
+      template.target.kind === "ASSETS"
+        ? template.target.assets.map((asset) => ({
+            id: asset.assetId,
+            label: assetLabel(asset),
+          }))
+        : [],
     categoryId:
       template.target.kind === "CATEGORY" ? template.target.categoryId : "",
+    uniformRecording: template.uniformRecording,
     fields: template.fields.map((field) => ({
       rowKey: rowKey(),
       key: field.key,
@@ -134,7 +140,7 @@ function fieldInputs(draft: Draft): OperationsTaskTemplateInput["fields"] {
   }));
 }
 
-function inputOf(
+export function inputOf(
   draft: Draft,
   expectedUpdatedAt?: string,
 ): OperationsTaskTemplateInput {
@@ -144,24 +150,62 @@ function inputOf(
     name: draft.name.trim(),
     description: draft.description.trim() || null,
     frequency: draft.frequency,
-    assetId: draft.targetKind === "ASSET" ? draft.assetId : null,
+    assetIds:
+      draft.targetKind === "ASSET"
+        ? draft.assets.map((asset) => asset.id)
+        : null,
     assetCategoryId: draft.targetKind === "CATEGORY" ? draft.categoryId : null,
+    // mindig küldjük: egy mentés, amely nem viszi a kapcsolót, csendben nem kapcsolhatja ki
+    uniformRecording: draft.uniformRecording,
     fields: fieldInputs(draft),
   };
+}
+
+/** A kapcsoló súgója: mit változtat, és mi marad eszközönként (a mobil csoportos űrlap szabálya). */
+export const UNIFORM_RECORDING_HELP =
+  "Csoportos rögzítésnél a szám, igen/nem és szöveg mezőket egyszer kell beírni, és minden eszköz bejegyzése megkapja (például három homokszűrő azonos visszamosási ideje). A fénykép és a rendellenesség eszközönként marad.";
+
+/** Az „Egységes rögzítés” kapcsoló a sablon alapadatain (kártya d2222173, Balázs 2026-11-18). */
+export function UniformRecordingSwitch({
+  checked,
+  readOnly,
+  onChange,
+}: {
+  checked: boolean;
+  readOnly: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <div className="min-w-72 flex-[1_1_100%]">
+      <label className="flex items-center gap-2 text-sm font-medium text-pilot-grey-900">
+        <input
+          type="checkbox"
+          aria-label="Egységes rögzítés"
+          checked={checked}
+          disabled={readOnly}
+          onChange={(event) => onChange(event.target.checked)}
+        />
+        Egységes rögzítés
+      </label>
+      <p className="mt-1 text-xs text-pilot-grey-600">
+        {UNIFORM_RECORDING_HELP}
+      </p>
+    </div>
+  );
 }
 
 /** A mentés előtti hibák: a név, a cél és a mezők szabályai (ugyanazok, mint a szerveren). */
 export function draftErrors(draft: Draft): string[] {
   const errors: string[] = [];
   if (draft.name.trim() === "") errors.push("A sablon nevét meg kell adni.");
-  if (draft.targetKind === "ASSET" && draft.assetId === "")
-    errors.push("Válassz eszközt, amelyre a sablon szól.");
+  if (draft.targetKind === "ASSET" && draft.assets.length === 0)
+    errors.push("Adj a listához legalább egy eszközt, amelyre a sablon szól.");
   if (draft.targetKind === "CATEGORY" && draft.categoryId === "")
     errors.push("Válassz eszköz-kategóriát, amelyre a sablon szól.");
   return [...errors, ...operationsFieldErrors(fieldInputs(draft))];
 }
 
-const TARGET_OPTIONS = ["Eszköz", "Eszköz-kategória"] as const;
+const TARGET_OPTIONS = ["Eszközlista", "Eszköz-kategória"] as const;
 const L = OPERATIONS_TEMPLATE_LIMITS;
 
 /**
@@ -192,8 +236,6 @@ export function OperationsTemplateEditorPage({
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [retiring, setRetiring] = useState(false);
-  const [search, setSearch] = useState("");
-  const [found, setFound] = useState<AssetListItem[]>([]);
 
   useEffect(() => {
     if (!canManage) return;
@@ -218,26 +260,6 @@ export function OperationsTemplateEditorPage({
     }
     return () => controller.abort();
   }, [canManage, templateId, token]);
-
-  useEffect(() => {
-    const needle = search.trim();
-    if (!canManage || needle.length < 2) {
-      setFound([]);
-      return;
-    }
-    const controller = new AbortController();
-    const query = new URLSearchParams({ search: needle, pageSize: "20" });
-    const timer = setTimeout(() => {
-      assetsApi
-        .list(token, query, controller.signal)
-        .then((response) => setFound(response.items))
-        .catch(() => setFound([]));
-    }, 250);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [canManage, search, token]);
 
   if (!canManage)
     return (
@@ -326,49 +348,49 @@ export function OperationsTemplateEditorPage({
 
   return (
     <PilotThemeRoot theme="light" className="space-y-6">
-      <PilotPageHeader
-        eyebrow="Beállítások / Üzemeltetési napló"
-        title={template ? `Sablon · ${template.name}` : "Új sablon"}
-        description="A sablon mondja meg, mit kell rögzíteni egy üzemeltetési feladathoz. A mezők kód nélkül épülnek fel."
-        actions={
-          <div className="flex flex-wrap gap-2">
-            <PilotButton
-              variant="ghost"
-              onClick={() => router.push(OPERATIONS_TEMPLATES_PATH)}
-            >
-              Vissza a sablonokhoz
-            </PilotButton>
-            {template ? (
-              template.isActive ? (
-                <PilotButton
-                  variant="secondary"
-                  size="regular"
-                  disabled={busy}
-                  onClick={() => setRetiring(true)}
-                >
-                  Kivezetés
-                </PilotButton>
-              ) : (
-                <PilotButton
-                  variant="secondary"
-                  size="regular"
-                  disabled={busy || !ready}
-                  onClick={() => void setActive(true)}
-                >
-                  Visszaállítás
-                </PilotButton>
-              )
-            ) : null}
-            <PilotButton
-              size="regular"
-              disabled={!ready || busy || readOnly}
-              onClick={() => void save()}
-            >
-              Sablon mentése
-            </PilotButton>
-          </div>
-        }
-      />
+      {/* a visszalépés a közös bal felső "‹" nyíl, nem egy gomb a jobb felső sarokban (picasso leltár 3.24, R12) */}
+      <div>
+        <PilotBackLink href={OPERATIONS_TEMPLATES_PATH}>
+          Üzemeltetési napló sablonjai
+        </PilotBackLink>
+        <PilotPageHeader
+          eyebrow="Beállítások / Üzemeltetési napló"
+          title={template ? `Sablon · ${template.name}` : "Új sablon"}
+          description="A sablon mondja meg, mit kell rögzíteni egy üzemeltetési feladathoz. A mezők kód nélkül épülnek fel."
+          actions={
+            <div className="flex flex-wrap gap-2">
+              {template ? (
+                template.isActive ? (
+                  <PilotButton
+                    variant="secondary"
+                    size="regular"
+                    disabled={busy}
+                    onClick={() => setRetiring(true)}
+                  >
+                    Kivezetés
+                  </PilotButton>
+                ) : (
+                  <PilotButton
+                    variant="secondary"
+                    size="regular"
+                    disabled={busy || !ready}
+                    onClick={() => void setActive(true)}
+                  >
+                    Visszaállítás
+                  </PilotButton>
+                )
+              ) : null}
+              <PilotButton
+                size="regular"
+                disabled={!ready || busy || readOnly}
+                onClick={() => void save()}
+              >
+                Sablon mentése
+              </PilotButton>
+            </div>
+          }
+        />
+      </div>
 
       {error ? (
         <Alert variant="danger" title="Hiba történt" description={error} />
@@ -419,6 +441,11 @@ export function OperationsTemplateEditorPage({
                   onChange={(description) => change({ description })}
                 />
               </PilotFormField>
+              <UniformRecordingSwitch
+                checked={draft.uniformRecording}
+                readOnly={readOnly}
+                onChange={(uniformRecording) => change({ uniformRecording })}
+              />
               {template ? (
                 <PilotBadge variant={template.isActive ? "success" : "grey"}>
                   {template.isActive ? "Aktív" : "Kivezetett"}
@@ -433,56 +460,23 @@ export function OperationsTemplateEditorPage({
               <PilotSegmentedControl
                 options={TARGET_OPTIONS}
                 value={
-                  draft.targetKind === "ASSET" ? "Eszköz" : "Eszköz-kategória"
+                  draft.targetKind === "ASSET"
+                    ? "Eszközlista"
+                    : "Eszköz-kategória"
                 }
                 onChange={(value) =>
                   change({
-                    targetKind: value === "Eszköz" ? "ASSET" : "CATEGORY",
+                    targetKind: value === "Eszközlista" ? "ASSET" : "CATEGORY",
                   })
                 }
               />
               {draft.targetKind === "ASSET" ? (
-                <div className="space-y-3">
-                  <p className="text-sm text-pilot-grey-700">
-                    {draft.assetId
-                      ? `Kiválasztva: ${draft.assetText}`
-                      : "Még nincs eszköz kiválasztva."}
-                  </p>
-                  {readOnly ? null : (
-                    <>
-                      <div className="w-full max-w-sm">
-                        <PilotInput
-                          aria-label="Eszköz keresése"
-                          placeholder="Keresés számra vagy névre (legalább 2 karakter)…"
-                          value={search}
-                          onChange={setSearch}
-                        />
-                      </div>
-                      {found.length ? (
-                        <ul className="max-w-xl divide-y divide-pilot-grey-200 rounded-md ring-1 ring-pilot-grey-200">
-                          {found.map((asset) => (
-                            <li key={asset.id}>
-                              <button
-                                type="button"
-                                className="block w-full px-3 py-2 text-left text-sm text-pilot-grey-800 hover:bg-pilot-grey-50"
-                                onClick={() => {
-                                  change({
-                                    assetId: asset.id,
-                                    assetText: `${asset.assetNumber} ${asset.name}`,
-                                  });
-                                  setSearch("");
-                                  setFound([]);
-                                }}
-                              >
-                                {asset.assetNumber} · {asset.name}
-                              </button>
-                            </li>
-                          ))}
-                        </ul>
-                      ) : null}
-                    </>
-                  )}
-                </div>
+                <TemplateAssetListEditor
+                  token={token}
+                  assets={draft.assets}
+                  readOnly={readOnly}
+                  onChange={(assets) => change({ assets })}
+                />
               ) : (
                 <PilotFormField label="Eszköz-kategória" className="max-w-sm">
                   <PilotSelect

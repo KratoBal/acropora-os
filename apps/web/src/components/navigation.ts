@@ -89,6 +89,9 @@ export const MISSING_INVOICES_PATH = "/penzugy/hianyzo-szamlak";
 
 export const SETTLEMENTS_PATH = "/penzugy/elszamolasok";
 
+/** A Lejáró számlák (Balázs, 2026-11-20): az átutalással fizetendő, még ki nem fizetett bejövő számlák. */
+export const DUE_INVOICES_PATH = "/penzugy/lejaro-szamlak";
+
 /** A katalógus adatminőség-nézete (JEV 5. fázis, Figma 394:316). */
 export const PRODUCT_DATA_QUALITY_PATH = "/products/adatminoseg";
 
@@ -111,6 +114,12 @@ export const SETTLEMENT_TABS: ReadonlyArray<{
     entryId: "simplepay-settlement",
   },
   {
+    // Balázs, 2026-11-18 20:16 UTC: "átállunk majd a stripera. Ilyen elszámolásunk nincs." (kártya 6339b04c)
+    href: "/penzugy/stripe",
+    label: "Stripe",
+    entryId: "stripe-settlement",
+  },
+  {
     // Balázs, 2026-11-04: egy utalás négy számlára (kártya aeddb2c3)
     href: "/penzugy/atutalasok",
     label: "Banki átutalások",
@@ -121,6 +130,19 @@ export const SETTLEMENT_TABS: ReadonlyArray<{
     href: "/penzugy/napi-jeloles",
     label: "Napi jelölés",
     entryId: "paid-marks-settlement",
+  },
+  {
+    // Balázs, 2026-12-03 12:55 UTC: "a Hiányzó számláktól át kellene rakni a könyvelői csomagot az elszámolások menüpontba a
+    // kimenő számlákkal együtt" (kártya 26596047). Két új fül; a jog finance.manage, mint a letöltésé (a Hiányzó számlák havi
+    // oldalán ott a gomb helyén egy hivatkozás áll)
+    href: "/penzugy/konyveloi-csomag",
+    label: "Könyvelői csomag",
+    entryId: "accountant-package-settlement",
+  },
+  {
+    href: "/penzugy/kimeno-szamlak",
+    label: "Kimenő számlák",
+    entryId: "outgoing-invoices-settlement",
   },
 ];
 
@@ -303,7 +325,7 @@ const mainNavigationGroups: AppNavigationGroup[] = [
         href: "/webshop",
         // Balázs, 2026-10-05 11:31 UTC: a mai lista UNAS-adat, csak megtekintő;
         // az új bolt rendeléseitől így különül el. Az útvonal nem változik.
-        label: "UNAS Megrendelések",
+        label: "UNAS megrendelések",
         icon: "cart",
         entryId: "webshop-orders",
       },
@@ -362,7 +384,15 @@ const mainNavigationGroups: AppNavigationGroup[] = [
         alsoActiveOn: [
           "/admin/integrations/unas",
           "/admin/integrations/medusa/connection",
+          "/admin/integrations/medusa/price-stops",
+          "/admin/integrations/medusa/redirect-plan",
           "/beallitasok/rendeles-elavulas",
+          "/webshop/kuponok",
+          "/webshop/egyedi-kedvezmenyek",
+          "/webshop/szallitas-fizetes",
+          "/webshop/arszabalyok",
+          "/webshop/vevoi-szovegek",
+          "/webshop/ajandekkartyak",
         ],
       },
     ],
@@ -455,6 +485,13 @@ const mainNavigationGroups: AppNavigationGroup[] = [
         entryId: "missing-invoices",
       },
       {
+        // Lejáró számlák (Balázs, 2026-11-20): a Hiányzó számlák mellett, ugyanazzal a joggal.
+        href: DUE_INVOICES_PATH,
+        label: "Lejáró számlák",
+        icon: "calendar",
+        entryId: "due-invoices",
+      },
+      {
         // Balázs, 2026-09-30 15:06 UTC: "Szintén a Pénzügyek alá készüljön
         // egy Elszámolások menüpont. Ez alá kerüljön be a Foxpost a GLS és a
         // Simple Pay elszámolás." A menü két szintű, ezért a három fül a
@@ -524,6 +561,13 @@ const mainNavigationGroups: AppNavigationGroup[] = [
         label: "Tartalom",
         icon: "clipboard",
         entryId: "content",
+      },
+      {
+        // az oktatóanyag-források (Picasso 3.17): eddig csak a Tartalom oldalról volt elérhető
+        href: "/tartalom/oktatoanyagok",
+        label: "Oktatóanyagok",
+        icon: "file-text",
+        entryId: "teaching-sources",
       },
       {
         // a karácsonyi nyereményjáték kezelése (kártya 31445d0f)
@@ -652,8 +696,9 @@ const mainNavigationGroups: AppNavigationGroup[] = [
         entryId: "partner-duplicates",
       },
       {
-        // Egy partnertörzs, egyszeri átvezetés: a partnerek terve, csak olvas.
-        subgroup: "Törzsadatok",
+        // AZ ELJÁRÁSOK (picasso leltár 3.24, acrobot döntése 2026-11-26): egyszer lefutó műveletek, nem törzsadat, ezért saját alcsoport;
+        // a hely a menüben nem változik (Balázs sorrendje, 2026-10-26). Egy partnertörzs, egyszeri átvezetés: a partnerek terve, csak olvas.
+        subgroup: "Eljárások",
         href: "/beallitasok/partner-atvezetes",
         label: "Partner-átvezetés",
         icon: "settings",
@@ -661,7 +706,7 @@ const mainNavigationGroups: AppNavigationGroup[] = [
       },
       {
         // a82ed229: a szállítási jelzők egyszeri feltöltése a UNAS-ból (próba, írás a lenyomattal)
-        subgroup: "Törzsadatok",
+        subgroup: "Eljárások",
         href: "/beallitasok/szallitasi-jelzok",
         label: "Szállítási jelzők feltöltése",
         icon: "settings",
@@ -683,6 +728,14 @@ const mainNavigationGroups: AppNavigationGroup[] = [
         label: "Ajánlatsablonok",
         icon: "settings",
         entryId: "quote-templates",
+      },
+      {
+        // A HÁTRALÉKOS MEGRENDELÉS HATÁRA (Picasso 3.8): a Megrendelések lista tetejéről ide költözött; az ajánlat-láncé, ezért az Árajánlat alcsoportban áll
+        subgroup: "Árajánlat",
+        href: "/beallitasok/megrendeles-hatralek",
+        label: "Hátralékos megrendelések",
+        icon: "settings",
+        entryId: "partner-order-backlog",
       },
     ],
   },
@@ -769,6 +822,9 @@ export function favoritesGroup(
  * order list. Without `others` the outer entry lights up as well, and two
  * headings in the same group look equally current.
  *
+ * A path an entry lists in `alsoActiveOn` counts as that entry's own here
+ * too, or the shorter entry above it lights up beside it.
+ *
  * `exact` stays for the case the paths cannot express: an entry that owns its
  * own page and nothing underneath it.
  */
@@ -787,10 +843,16 @@ export function isNavigationItemActive(
   if (item.exact) return false;
   if (!pathname.startsWith(`${item.href}/`)) return false;
 
+  // an entry also owns the paths it lists in `alsoActiveOn`: /webshop/vevoi-szovegek is Webshop beállítások, not the UNAS order
+  // list it starts with (picasso, f0b70dbd; seen on the test web 2026-12-03, where the favourite star took the order list too)
   return !others.some(
     (other) =>
-      other.href.length > item.href.length &&
-      (pathname === other.href || pathname.startsWith(`${other.href}/`)),
+      other !== item &&
+      [other.href, ...(other.alsoActiveOn ?? [])].some(
+        (path) =>
+          path.length > item.href.length &&
+          (pathname === path || pathname.startsWith(`${path}/`)),
+      ),
   );
 }
 
@@ -810,3 +872,20 @@ export function isNavigationItemActive(
  */
 export const allNavigationPages: AppNavigationItem[] =
   navigationItems(mainNavigation);
+
+/**
+ * THE GREY LINE ABOVE A PAGE TITLE FOLLOWS THE MENU (Picasso's screen inventory 2026-11-25, R7; acrobot 62575). The lists said
+ * "Szerviz / Munkatér" over three of their pages and "Pénzügy / Árajánlatok" over the quotes long after the quotes moved under
+ * Értékesítés (Balázs, 2026-10-26): a hand-written line does not follow the menu when the menu moves. This one is the page's own
+ * menu entry, "<menu group> / <menu item>", read from the menu itself (the same matching that marks the entry as current).
+ * `null`: the path is under no menu entry.
+ */
+export function menuEyebrow(pathname: string): string | null {
+  for (const group of mainNavigation)
+    for (const item of group.children)
+      if (isNavigationItemActive(pathname, item, allNavigationPages))
+        return group.label === item.label
+          ? group.label
+          : `${group.label} / ${item.label}`;
+  return null;
+}

@@ -46,6 +46,7 @@ const api = vi.hoisted(() => ({
   researchDraft: vi.fn(),
   startResearchDraft: vi.fn(),
   vocabulary: vi.fn(),
+  articleDraftFromResearchDraft: vi.fn(),
 }));
 vi.mock("@/lib/api/knowledge-base", () => ({ knowledgeBaseApi: api }));
 
@@ -243,6 +244,38 @@ describe("ResearchDraftPage", () => {
     expect(
       screen.queryByRole("region", { name: "Modell-szöveg külső forrásokból" }),
     ).toBeNull();
+    // no summary, no unverified draft into Tartalom (R3)
+    expect(
+      screen.queryByRole("button", {
+        name: "Ellenőrizetlen vázlat a Tartalomba",
+      }),
+    ).toBeNull();
+  });
+
+  /*
+    AZ ELLENŐRIZETLEN VÁZLAT A TARTALOMBA (kártya 77f91576, R3). MI PIROSÍT: ha a gomb nem a kész vázlaton áll; ha a hívás
+    nem ezt a vázlatot nevezi; ha a kész vázlat nem visz a szerkesztőbe; ha a jelölés figyelmeztetése elmarad.
+  */
+  it("a finished draft goes into Tartalom as an unverified article draft, and links to the editor", async () => {
+    api.articleDraftFromResearchDraft.mockResolvedValue({
+      contentId: "cnt-9",
+      title: "t",
+    });
+    render(<ResearchDraftPage />);
+    const button = await screen.findByRole("button", {
+      name: "Ellenőrizetlen vázlat a Tartalomba",
+    });
+    expect(screen.getByText(/nem vehető le/)).toBeInTheDocument();
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(api.articleDraftFromResearchDraft).toHaveBeenCalledWith(
+        expect.any(String),
+        detail().id,
+      ),
+    );
+    expect(
+      await screen.findByRole("link", { name: "Megnyitás a szerkesztőben" }),
+    ).toHaveAttribute("href", "/tartalom/cnt-9/cikk");
   });
 
   it("names a stale run's end as well", async () => {
@@ -353,6 +386,27 @@ describe("ResearchDraftPage", () => {
     );
     expect(within(container).getByText("Források")).toBeInTheDocument();
     expect(within(container).queryByText("AI próba")).toBeNull();
+  });
+
+  // Picasso 3.17 (acrobot 62278): the eight tabs get the common tab shape (underlined active tab on a rule), not framed pill buttons
+  // the lists' one tab shape (Picasso R9, acrobot 62497): the solid green pill, not the 3.17 underline
+  it("draws the tabs as the lists' one tab shape: a rule under the row, the active tab filled green, the others not framed", () => {
+    const { container } = render(
+      <KnowledgeBaseTabs active="/tudasbazis/forrasok" />,
+    );
+    const nav = container.querySelector("nav")!;
+    expect(nav.className).toContain("border-b");
+    expect(nav.className).not.toContain("flex-wrap gap-2");
+    const active = within(container).getByText("Források");
+    expect(active.getAttribute("aria-current")).toBe("page");
+    expect(active).toHaveClass("bg-pilot-aqua-600", "text-white");
+    const other = within(container).getByText("Szótár");
+    expect(other).not.toHaveClass("bg-pilot-aqua-600");
+    expect(other).not.toHaveClass("border-b-2");
+    // no framed button look on any tab
+    // no frame on any tab (the old bordered button tab): the pill is filled or plain
+    for (const tab of container.querySelectorAll("a"))
+      expect(tab.className).not.toMatch(/(^|\s)ring-1(\s|$)/);
   });
 
   it("shows the tab to an editor", () => {

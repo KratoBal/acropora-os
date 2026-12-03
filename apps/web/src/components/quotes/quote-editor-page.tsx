@@ -42,15 +42,23 @@ import { quotesApi } from "@/lib/api/quotes";
 
 import { bomLineName, QuoteBomDrawer } from "./quote-bom-drawer";
 import {
+  blockSaveError,
   errorText,
   formatQuantity,
   formatQuoteMoney,
+  signedQuoteMoney,
   isAbort,
   QUOTE_BLOCK_LABEL,
   QUOTE_PRICE_DISPLAY,
 } from "./quote-format";
 import { QuoteItemDrawer } from "./quote-item-drawer";
+import {
+  centsToDecimal,
+  grossFromNet,
+  itemLineAmounts,
+} from "./quote-gross-price";
 import { QUOTES_PATH } from "./quote-list-page";
+import { quoteMailState, QuoteSendDrawer } from "./quote-send";
 import { canEditQuoteTitle, QuoteTitleEditor } from "./quote-title-editor";
 
 type Item = QuoteInternalBlock["items"][number];
@@ -72,6 +80,23 @@ const ADDABLE: ReadonlyArray<QuoteBlockKindValue> = [
   "PAGE_BREAK",
 ];
 const EMPTY = JSON.stringify(EMPTY_QUOTE_RICH_TEXT);
+
+/**
+ * A MENTÉS ÁLLAPOTA A FEJLÉCBEN (Balázs 2026-11-25, card b22949e8): egy összesítő a blokkok és a fizetési ütemezés mentetlen állapotából,
+ * hogy ne kelljen végigmenni a lapon. A szám UGYANAZ, amit az elhagyáskori figyelmeztetés ("N mentetlen rész") mond: egy forrás
+ * (`dirtyBlocks`). `role="status"`, hogy a felolvasó is szóljon, ha megváltozik.
+ */
+export function QuoteSaveStatus({ unsaved }: { unsaved: number }) {
+  return (
+    <span role="status" aria-live="polite">
+      {unsaved > 0 ? (
+        <PilotBadge variant="amber">{unsaved} mentetlen rész</PilotBadge>
+      ) : (
+        <PilotBadge variant="success">Minden mentve</PilotBadge>
+      )}
+    </span>
+  );
+}
 
 /** A szerkeszthető verzió: az egyetlen DRAFT, ha van. */
 export function draftVersion(
@@ -96,6 +121,7 @@ export function QuoteEditorPage({ quoteId }: { quoteId: string }) {
   const canManage = Boolean(
     user && hasPermission(user, PERMISSIONS.QUOTES_MANAGE),
   );
+  const canSend = Boolean(user && hasPermission(user, PERMISSIONS.QUOTES_SEND));
   const canCosts = Boolean(
     user && hasPermission(user, PERMISSIONS.QUOTES_COSTS_VIEW),
   );
@@ -105,6 +131,7 @@ export function QuoteEditorPage({ quoteId }: { quoteId: string }) {
 
   const [quote, setQuote] = useState<QuoteDetailDto | null>(null);
   const [editingTitle, setEditingTitle] = useState(false);
+  const [sending, setSending] = useState(false);
   const [costing, setCosting] = useState<QuoteCostingDto | null>(null);
   const [snippets, setSnippets] = useState<QuoteSnippetDto[]>([]);
   const [snippetId, setSnippetId] = useState("");
@@ -240,7 +267,11 @@ export function QuoteEditorPage({ quoteId }: { quoteId: string }) {
   }, [canManage, canView, loadCosting, quoteId, token]);
 
   /** Egy írás: a válasz a friss ajánlat, utána a kalkuláció is frissül. */
-  const write = async (action: () => Promise<QuoteDetailDto>) => {
+  const write = async (
+    action: () => Promise<QuoteDetailDto>,
+    /** a hibát a hívó mutatja (a blokk a saját gombja alatt), nem az oldal tetején */
+    onError?: (cause: unknown) => void,
+  ) => {
     setBusy(true);
     setError(null);
     try {
@@ -249,7 +280,8 @@ export function QuoteEditorPage({ quoteId }: { quoteId: string }) {
       await loadCosting(next);
       return true;
     } catch (cause) {
-      setError(errorText(cause, "A módosítás nem menthető."));
+      if (onError) onError(cause);
+      else setError(errorText(cause, "A módosítás nem menthető."));
       return false;
     } finally {
       setBusy(false);
@@ -272,39 +304,86 @@ export function QuoteEditorPage({ quoteId }: { quoteId: string }) {
     return <Alert variant="danger" title="Hiba történt" description={error} />;
   if (!quote) return <Skeleton className="h-64 w-full" />;
 
+  // THE HEADER'S SAVED INDICATOR AND SEND BUTTON (Balázs 2026-11-25, card b22949e8): the same rule as the detail page's button
+  const mail = quoteMailState(quote, canSend);
+  const unsaved = dirtyBlocks.size;
   const header = (
-    <PilotPageHeader
-      eyebrow="Pénzügy / Árajánlatok"
-      title={`${quote.quoteNumber} · ${quote.title}`}
-      description="Szerkeszd az ügyfélnek látható ajánlati dokumentumot blokkokból, miközben a belső kalkuláció külön marad."
-      actions={
-        <div className="flex flex-wrap gap-3">
-          {canEditQuoteTitle(quote, canManage) ? (
+    <>
+      <PilotPageHeader
+        eyebrow="Értékesítés / Árajánlatok"
+        title={`${quote.quoteNumber} · ${quote.title}`}
+        description="Szerkeszd az ügyfélnek látható ajánlati dokumentumot blokkokból, miközben a belső kalkuláció külön marad."
+        actions={
+          <div className="flex flex-wrap items-center gap-3">
+            {version && canManage ? (
+              <QuoteSaveStatus unsaved={unsaved} />
+            ) : null}
+            {mail.canMail && mail.sendable ? (
+              <>
+                <PilotButton
+                  variant="secondary"
+                  size="regular"
+                  disabled={unsaved > 0 || busy}
+                  aria-describedby="quote-send-note"
+                  onClick={() => setSending(true)}
+                >
+                  {mail.label}
+                </PilotButton>
+                {/* said out loud, not in a tooltip on a grey button: why it is grey, or WHICH version goes out */}
+                <span
+                  id="quote-send-note"
+                  className="text-xs text-pilot-grey-600"
+                >
+                  {unsaved > 0
+                    ? "Előbb mentsd a mentetlen részeket."
+                    : // without a draft there is nothing "edited" to contrast with: the plain sentence (measured on the stage, AJ-2026-0011)
+                      version
+                      ? `A publikált v${mail.sendable.versionNumber} megy ki, nem a szerkesztett piszkozat.`
+                      : `A publikált v${mail.sendable.versionNumber} megy ki.`}
+                </span>
+              </>
+            ) : null}
+            {canEditQuoteTitle(quote, canManage) ? (
+              <PilotButton
+                variant="secondary"
+                size="regular"
+                onClick={() => setEditingTitle(true)}
+              >
+                Cím szerkesztése
+              </PilotButton>
+            ) : null}
             <PilotButton
               variant="secondary"
               size="regular"
-              onClick={() => setEditingTitle(true)}
+              onClick={() => go(`${QUOTES_PATH}/${quote.id}`)}
             >
-              Cím szerkesztése
+              Ajánlat adatlapja
             </PilotButton>
-          ) : null}
-          <PilotButton
-            variant="secondary"
-            size="regular"
-            onClick={() => go(`${QUOTES_PATH}/${quote.id}`)}
-          >
-            Ajánlat adatlapja
-          </PilotButton>
-          <PilotButton
-            variant="secondary"
-            size="regular"
-            onClick={() => go(`${QUOTES_PATH}/${quote.id}/pdf`)}
-          >
-            PDF előnézet
-          </PilotButton>
-        </div>
-      }
-    />
+            <PilotButton
+              variant="secondary"
+              size="regular"
+              onClick={() => go(`${QUOTES_PATH}/${quote.id}/pdf`)}
+            >
+              PDF előnézet
+            </PilotButton>
+          </div>
+        }
+      />
+      {/* mounted only while it is open: a closed drawer keeps its content in the page, and this page already has a title and a dirty-count to find by text */}
+      {sending ? (
+        <QuoteSendDrawer
+          token={token}
+          quote={quote}
+          version={mail.sendable}
+          open
+          onClose={() => setSending(false)}
+          onDone={(next) => {
+            saved(next);
+            setSending(false);
+          }}
+        />
+      ) : null}
+    </>
   );
 
   if (!version || !canManage)
@@ -325,11 +404,30 @@ export function QuoteEditorPage({ quoteId }: { quoteId: string }) {
 
   const v = version;
   const blocks = v.blocks;
+  // the replaced item may stand in any block of the version (murena #3026): one lookup over all of them
+  const itemNames = new Map(
+    v.blocks.flatMap((b) => b.items).map((i) => [i.id, i.name] as const),
+  );
+  const itemName = (id: string) => itemNames.get(id) ?? null;
   const move = (index: number, delta: number) => {
     const ids = blocks.map((b) => b.id);
     const target = index + delta;
     [ids[index], ids[target]] = [ids[target]!, ids[index]!];
     void write(() => quotesApi.reorderBlocks(token, quote.id, v.id, ids));
+  };
+  /** A TÉTELEK SORRENDJE blokkonként, ugyanúgy fel-le, mint a blokkoké (Luca, 2026-11-26): a blokk minden tételének azonosítója az új sorrendben. */
+  const moveItem = (
+    block: QuoteInternalBlock,
+    index: number,
+    delta: number,
+  ) => {
+    const ids = block.items.map((item) => item.id);
+    const target = index + delta;
+    if (target < 0 || target >= ids.length) return;
+    [ids[index], ids[target]] = [ids[target]!, ids[index]!];
+    void write(() =>
+      quotesApi.reorderItems(token, quote.id, v.id, block.id, ids),
+    );
   };
   const addBlock = (kind: QuoteBlockKindValue) =>
     void write(() =>
@@ -419,6 +517,7 @@ export function QuoteEditorPage({ quoteId }: { quoteId: string }) {
             <BlockCard
               key={block.id}
               block={block}
+              itemName={itemName}
               currency={v.currency}
               busy={busy}
               first={index === 0}
@@ -433,13 +532,22 @@ export function QuoteEditorPage({ quoteId }: { quoteId: string }) {
                     quotesApi.deleteBlock(token, quote.id, v.id, block.id),
                 })
               }
-              onSave={(patch) =>
-                write(() =>
-                  quotesApi.updateBlock(token, quote.id, v.id, block.id, patch),
+              onSave={(patch, onError) =>
+                write(
+                  () =>
+                    quotesApi.updateBlock(
+                      token,
+                      quote.id,
+                      v.id,
+                      block.id,
+                      patch,
+                    ),
+                  onError,
                 )
               }
               onAddItem={() => setItemDrawer({ blockId: block.id, item: null })}
               onEditItem={(item) => setItemDrawer({ blockId: null, item })}
+              onMoveItem={(index, delta) => moveItem(block, index, delta)}
               onBom={(item) => setBomItemId(item.id)}
               onDeleteItem={(item) =>
                 setAsking({
@@ -564,13 +672,24 @@ export function QuoteEditorPage({ quoteId }: { quoteId: string }) {
                 </p>
                 {costing ? (
                   <>
+                    {/* the gross under the net (Luca 2026-11-26, card 7337010c): the server's, rounded the PDF's way, so a price-sensitive quote needs no sum in the head and no PDF */}
                     <Fact
                       label="Eladási ár (nettó)"
                       value={formatQuoteMoney(costing.totals.net, v.currency)}
+                      detail={
+                        v.grossTotal
+                          ? `bruttó ${formatQuoteMoney(v.grossTotal, v.currency)}`
+                          : null
+                      }
                     />
                     <Fact
                       label="Kiválasztott opciók"
-                      value={formatQuoteMoney(v.optionalNetTotal, v.currency)}
+                      value={signedQuoteMoney(v.optionalNetTotal, v.currency)}
+                      detail={
+                        v.optionalGrossTotal
+                          ? `bruttó ${formatQuoteMoney(v.optionalGrossTotal, v.currency)}`
+                          : null
+                      }
                     />
                     <Fact
                       label="Becsült beszerzés"
@@ -653,6 +772,13 @@ export function QuoteEditorPage({ quoteId }: { quoteId: string }) {
         blockId={itemDrawer?.blockId ?? null}
         item={itemDrawer?.item ?? null}
         costing={itemDrawer?.item ? lineFor(itemDrawer.item.id) : null}
+        bomCount={
+          itemDrawer?.item
+            ? v.bomItems.filter((b) => b.quoteItemId === itemDrawer.item!.id)
+                .length
+            : 0
+        }
+        lines={v.blocks.flatMap((b) => b.items)}
         onSaved={saved}
       />
       <QuoteBomDrawer
@@ -675,6 +801,7 @@ export function QuoteEditorPage({ quoteId }: { quoteId: string }) {
 
 function BlockCard({
   block,
+  itemName,
   currency,
   busy,
   first,
@@ -684,24 +811,31 @@ function BlockCard({
   onSave,
   onAddItem,
   onEditItem,
+  onMoveItem,
   onBom,
   onDeleteItem,
   bomCount,
   onDirtyChange,
 }: {
   block: QuoteInternalBlock;
+  /** an item's name by its id, across the version: the replaced item of an option */
+  itemName: (id: string) => string | null;
   currency: string;
   busy: boolean;
   first: boolean;
   last: boolean;
   onMove: (delta: number) => void;
   onDelete: () => void;
-  onSave: (patch: {
-    title?: string | null;
-    content?: unknown;
-  }) => Promise<boolean>;
+  onSave: (
+    patch: {
+      title?: string | null;
+      content?: unknown;
+    },
+    onError: (cause: unknown) => void,
+  ) => Promise<boolean>;
   onAddItem: () => void;
   onEditItem: (item: Item) => void;
+  onMoveItem: (index: number, delta: number) => void;
   onBom: (item: Item) => void;
   onDeleteItem: (item: Item) => void;
   bomCount: (itemId: string) => number;
@@ -713,6 +847,10 @@ function BlockCard({
       : EMPTY;
   const [title, setTitle] = useState(block.title ?? "");
   const [text, setText] = useState(initialText);
+  const [saveError, setSaveError] = useState<{
+    message: string;
+    hint: string | null;
+  } | null>(null);
   // the title is saved trimmed, so it is compared trimmed
   const dirty = title.trim() !== (block.title ?? "") || text !== initialText;
   /*
@@ -727,6 +865,15 @@ function BlockCard({
   const subtotal = block.items
     .filter((i) => !i.isOptional)
     .reduce((sum, i) => sum + Number(i.quantity) * Number(i.unitNetPrice), 0);
+  // the block's gross: the sum of the lines' grosses (each rounded once), null when a line cannot be read
+  const grossLines = block.items
+    .filter((i) => !i.isOptional)
+    .map((i) => itemLineAmounts(i.quantity, i.unitNetPrice, i.vatRatePercent));
+  const subtotalGross = grossLines.every((line) => line !== null)
+    ? centsToDecimal(
+        grossLines.reduce((sum, line) => sum + line!.grossCents, 0n),
+      )
+    : null;
 
   return (
     <PilotCard>
@@ -789,22 +936,33 @@ function BlockCard({
         {block.kind !== "PAGE_BREAK" && dirty ? (
           <PilotButton
             disabled={busy}
-            onClick={() =>
-              void onSave({
-                title: title.trim() || null,
-                ...(TEXT_KINDS.has(block.kind)
-                  ? { content: JSON.parse(text) as unknown }
-                  : {}),
-              })
-            }
+            onClick={() => {
+              setSaveError(null);
+              void onSave(
+                {
+                  title: title.trim() || null,
+                  ...(TEXT_KINDS.has(block.kind)
+                    ? { content: JSON.parse(text) as unknown }
+                    : {}),
+                },
+                (cause) => setSaveError(blockSaveError(cause)),
+              );
+            }}
           >
             Blokk mentése
           </PilotButton>
         ) : null}
+        {/* a mentés hibája ITT, a gomb alatt (acrobot 62710): az oldal tetején egy hosszú ajánlatnál nem látszott */}
+        {saveError ? (
+          <div role="alert" className="space-y-1 text-sm text-pilot-red-700">
+            <p>{saveError.message}</p>
+            {saveError.hint ? <p>{saveError.hint}</p> : null}
+          </div>
+        ) : null}
 
         {ITEM_KINDS.has(block.kind) ? (
           <div className="space-y-2">
-            {block.items.map((item) => (
+            {block.items.map((item, itemIndex) => (
               <div
                 key={item.id}
                 className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-pilot-grey-200 p-4"
@@ -814,6 +972,12 @@ function BlockCard({
                     {item.isOptional ? "☐ " : ""}
                     {item.name}
                   </p>
+                  {/* what the option does, as on the PDF and the public page (card 2540d9d4): an addition, or which item it replaces */}
+                  {item.isOptional ? (
+                    <p className="text-xs font-semibold text-pilot-aqua-700">
+                      {optionalItemNote(item, itemName)}
+                    </p>
+                  ) : null}
                   {item.variantLabel ? (
                     <p className="text-xs text-pilot-grey-600">
                       {item.variantLabel}
@@ -826,9 +990,27 @@ function BlockCard({
                     {formatQuantity(item.quantity)} {item.unit} ×{" "}
                     {formatQuoteMoney(item.unitNetPrice, currency, {
                       fractionDigits: 2,
-                    })}
+                    })}{" "}
+                    nettó
                   </p>
+                  <ItemGrossLines item={item} currency={currency} />
                   <div className="mt-2 flex flex-wrap justify-end gap-1">
+                    <PilotButton
+                      variant="ghost"
+                      aria-label={`${item.name}: feljebb`}
+                      disabled={busy || itemIndex === 0}
+                      onClick={() => onMoveItem(itemIndex, -1)}
+                    >
+                      ↑
+                    </PilotButton>
+                    <PilotButton
+                      variant="ghost"
+                      aria-label={`${item.name}: lejjebb`}
+                      disabled={busy || itemIndex === block.items.length - 1}
+                      onClick={() => onMoveItem(itemIndex, 1)}
+                    >
+                      ↓
+                    </PilotButton>
                     <PilotButton
                       variant="ghost"
                       aria-label={`${item.name}: szerkesztés`}
@@ -846,7 +1028,8 @@ function BlockCard({
                       </PilotButton>
                     ) : null}
                     <PilotButton
-                      variant="ghost"
+                      // the delete looks dangerous, not like the quiet edit beside it (Picasso 3.21, acrobot 62633)
+                      variant="danger"
                       aria-label={`${item.name}: törlés`}
                       disabled={busy}
                       onClick={() => onDeleteItem(item)}
@@ -869,7 +1052,11 @@ function BlockCard({
                 <p className="text-sm font-semibold text-pilot-aqua-700">
                   {block.kind === "OPTIONS"
                     ? "Az opcionális tételek alapból nem számítanak bele a főösszegbe."
-                    : `Részösszeg: ${formatQuoteMoney(String(subtotal), currency)}`}
+                    : `Részösszeg: ${formatQuoteMoney(String(subtotal), currency)} nettó${
+                        subtotalGross
+                          ? ` · ${formatQuoteMoney(subtotalGross, currency)} bruttó`
+                          : ""
+                      }`}
                 </p>
               ) : null}
             </div>
@@ -958,11 +1145,78 @@ function MilestonesCard({
   );
 }
 
-function Fact({ label, value }: { label: string; value: string }) {
+/**
+ * A TÉTEL BRUTTÓJA A SZERKESZTŐBEN (Luca, 2026-11-20: a tétel felvitelekor a nettó ÉS a bruttó beírható, de utána a sorban csak egy "1x
+ * nettó" összeg látszott; a hibák elkerülése miatt a szerkesztés alatt is mindkettő kell). Az egységár bruttója az ÁFA-kulccsal, és ha a
+ * sor összesen (sorösszeg) nettó és bruttó, mennyiségtől függetlenül (Luca, 2026-11-20: egy darabnál is). A bruttó csak MUTAT: a tétel továbbra is nettó egységárat tárol.
+ */
+function ItemGrossLines({
+  item,
+  currency,
+}: {
+  item: QuoteInternalVersion["blocks"][number]["items"][number];
+  currency: string;
+}) {
+  const unitGross = grossFromNet(item.unitNetPrice, item.vatRatePercent);
+  const line = itemLineAmounts(
+    item.quantity,
+    item.unitNetPrice,
+    item.vatRatePercent,
+  );
+  return (
+    <>
+      <p className="text-sm text-pilot-grey-700">
+        {unitGross !== null
+          ? `${formatQuoteMoney(unitGross, currency, { fractionDigits: 2 })} bruttó · ÁFA ${formatQuantity(item.vatRatePercent)}%`
+          : `ÁFA ${formatQuantity(item.vatRatePercent)}%`}
+      </p>
+      {line ? (
+        <p className="text-xs text-pilot-grey-600">
+          Összesen:{" "}
+          {formatQuoteMoney(centsToDecimal(line.netCents), currency, {
+            fractionDigits: 2,
+          })}{" "}
+          nettó ·{" "}
+          {formatQuoteMoney(centsToDecimal(line.grossCents), currency, {
+            fractionDigits: 2,
+          })}{" "}
+          bruttó
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * THE NOTE UNDER AN OPTIONAL ITEM IN THE EDITOR (card 2540d9d4; acrobot 62814): "Opcionális · kiegészítés", or, when the option replaces
+ * an item (`replacesItemId`, murena #3026), the replaced item's name: "Opcionális · a(z) „…” helyett". A replaced item no longer in
+ * the version (deleted since) reads as an addition, as the server treats it.
+ */
+export function optionalItemNote(
+  item: { replacesItemId?: string | null },
+  itemName: (id: string) => string | null,
+): string {
+  const replaced = item.replacesItemId ? itemName(item.replacesItemId) : null;
+  return replaced
+    ? `Opcionális · a(z) „${replaced}” helyett`
+    : "Opcionális · kiegészítés";
+}
+
+function Fact({
+  label,
+  value,
+  detail,
+}: {
+  label: string;
+  value: string;
+  /** a second line under the value (the gross under a net amount) */
+  detail?: string | null;
+}) {
   return (
     <div>
       <p className="text-xs text-pilot-grey-600">{label}</p>
       <p className="mt-1 font-semibold text-pilot-grey-900">{value}</p>
+      {detail ? <p className="text-xs text-pilot-grey-600">{detail}</p> : null}
     </div>
   );
 }

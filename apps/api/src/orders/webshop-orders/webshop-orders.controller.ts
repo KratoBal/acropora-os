@@ -10,7 +10,11 @@ import {
   Query,
   StreamableFile,
 } from "@nestjs/common";
-import { PERMISSIONS, type AuthenticatedUser } from "@acropora/types";
+import {
+  hasPermission,
+  PERMISSIONS,
+  type AuthenticatedUser,
+} from "@acropora/types";
 
 import { CurrentUser } from "../../auth/decorators/current-user.decorator.js";
 import { RequirePermissions } from "../../auth/decorators/require-permissions.decorator.js";
@@ -26,20 +30,26 @@ import { WebshopOrderNotifyDto } from "./dto/webshop-order-notify.dto.js";
 import {
   WebshopOrderAddressDto,
   WebshopOrderNoteDto,
+  WebshopLoyaltyAdjustmentDto,
+  WebshopOrderManualRefundSettleDto,
   WebshopOrderNotesDto,
   WebshopOrderMethodDto,
   WebshopOrderPointDto,
   WebshopOrderSplitDto,
 } from "./dto/webshop-order-edits.dto.js";
 import { WebshopOrderEditsService } from "./webshop-order-edits.service.js";
+import { WebshopOrderLoyaltyService } from "./webshop-order-loyalty.service.js";
 import { WebshopOrderSplitService } from "./webshop-order-split.service.js";
 import { WebshopOrderShippingMethodService } from "./webshop-order-shipping-method.service.js";
 import { WebshopStaleThresholdsDto } from "./dto/webshop-order-stale-thresholds.dto.js";
 import { WebshopOrderPaymentService } from "./webshop-order-payment.service.js";
 import { WebshopOrderInvoiceService } from "./webshop-order-invoice.service.js";
+import { WebshopOrderTaxCheckService } from "./webshop-order-tax-check.service.js";
 import {
   WebshopOrderInvoiceIssueDto,
+  WebshopProformaAdvanceDto,
   WebshopProformaSendDto,
+  proformaAdvanceOf,
 } from "./dto/webshop-order-invoice-issue.dto.js";
 import { WebshopOrderParcelService } from "./webshop-order-parcel.service.js";
 import { WebshopOrdersService } from "./webshop-orders.service.js";
@@ -53,10 +63,12 @@ export class WebshopOrdersController {
   constructor(
     private readonly orders: WebshopOrdersService,
     private readonly invoices: WebshopOrderInvoiceService,
+    private readonly taxCheck: WebshopOrderTaxCheckService,
     private readonly parcels: WebshopOrderParcelService,
     private readonly lines: WebshopOrderLinesService,
     private readonly payments: WebshopOrderPaymentService,
     private readonly edits: WebshopOrderEditsService,
+    private readonly loyaltyPoints: WebshopOrderLoyaltyService,
     private readonly splits: WebshopOrderSplitService,
     private readonly methods: WebshopOrderShippingMethodService,
     private readonly transfers: WebshopOrderTransferService,
@@ -172,6 +184,37 @@ export class WebshopOrdersController {
     return this.edits.saveNotes(id, body, user);
   }
 
+  /** A kézi kártya-visszatérítés rendezése („Visszatérítve”, kártya abf3f8f4): a „ki” a bejelentkezett felhasználó. */
+  @Post(":id/manual-refund-settled")
+  @HttpCode(200)
+  @RequirePermissions(PERMISSIONS.ORDERS_MANAGE)
+  settleManualRefund(
+    @Param("id") id: string,
+    @Body() body: WebshopOrderManualRefundSettleDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.edits.settleManualRefund(id, body, user);
+  }
+
+  /** A rendelés vevőjének hűségpontjai: egyenleg és a legújabb sorok (commerce #808). Vendég rendelésnél `available: false`. */
+  @Get(":id/loyalty")
+  @RequirePermissions(PERMISSIONS.ORDERS_VIEW)
+  loyalty(@Param("id") id: string) {
+    return this.loyaltyPoints.read(id);
+  }
+
+  /** Kézi hűségpont-jóírás vagy -levonás; a `requestId` az újraküldés kulcsa. */
+  @Post(":id/loyalty/adjustments")
+  @HttpCode(200)
+  @RequirePermissions(PERMISSIONS.ORDERS_MANAGE)
+  adjustLoyalty(
+    @Param("id") id: string,
+    @Body() body: WebshopLoyaltyAdjustmentDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.loyaltyPoints.adjust(id, body, user);
+  }
+
   /** „Csúszik a szállítás”: a kártyás zárolás feloldása, levél a vevőnek. */
   @Post(":id/payment/release-hold")
   @HttpCode(200)
@@ -182,6 +225,17 @@ export class WebshopOrdersController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.payments.releaseHold(id, body.notifyCustomer ?? true, user);
+  }
+
+  /** „Átállítás előre utalásra” (kártya d31a66a3): előleghez, a vevő beleegyezése után. */
+  @Post(":id/payment/switch-to-transfer")
+  @HttpCode(200)
+  @RequirePermissions(PERMISSIONS.ORDERS_MANAGE)
+  switchToTransfer(
+    @Param("id") id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.payments.switchToTransfer(id, user);
   }
 
   /** „Fizetési link küldése”: a rendelés mostani végösszegére. */
@@ -253,6 +307,16 @@ export class WebshopOrdersController {
     return this.orders.saveStaleThresholds(body.thresholds, user.id);
   }
 
+  /**
+   * A RENDELÉS ADÓSZÁMA A NAV-NÁL (kártya c977aed2, P2): kérésre, nem az adatlap minden megnyitásakor (minden hívás egy NAV-kérés).
+   * Csak olvas. A számla kiállítása ugyanezt az ellenőrzést futtatja, és csak a NAV "nincs ilyen" válaszánál áll meg.
+   */
+  @Get(":id/tax-check")
+  @RequirePermissions(PERMISSIONS.ORDERS_VIEW)
+  checkTaxNumber(@Param("id") id: string) {
+    return this.taxCheck.checkOrder(id);
+  }
+
   @Get(":id")
   @RequirePermissions(PERMISSIONS.ORDERS_VIEW)
   detail(@Param("id") id: string) {
@@ -272,6 +336,13 @@ export class WebshopOrdersController {
       body.status,
       user.id,
       body.notifyCustomer ?? true,
+      new Date(),
+      {
+        overrideReason: body.overrideReason,
+        personalDelivery: body.personalDelivery === true,
+        // a külön jog dönti el, nem a rendelés-kezelés: a kapu felülbírálása számla és csomag nélkül mozgat pénzt (33a0d3c7)
+        canOverride: hasPermission(user, PERMISSIONS.ORDERS_SHIPPING_OVERRIDE),
+      },
     );
   }
 
@@ -325,6 +396,72 @@ export class WebshopOrdersController {
   }
 
   /**
+   * AZ ELŐLEGSZÁMLA (kártya d31a66a3, S2): az előleg-díjbekérő rögzített beérkezésére, a rendelés számlájával azonos két joggal,
+   * megerősítő ablakkal. A válasz a friss adatlap.
+   */
+  @Post(":id/advance-invoice")
+  @HttpCode(200)
+  @RequirePermissions(PERMISSIONS.ORDERS_MANAGE, PERMISSIONS.BILLING_ISSUE)
+  issueAdvanceInvoice(
+    @Param("id") id: string,
+    @Body() input: WebshopOrderInvoiceIssueDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.invoices.issueAdvance(id, user, new Date(), {
+      issueDate: input.issueDate,
+      fulfillmentDate: input.fulfillmentDate,
+      dueDate: input.dueDate ?? null,
+      fingerprint: input.fingerprint,
+      send: input.send,
+    });
+  }
+
+  /** Az előlegszámla megerősítő ablakának értékei; POST, mert a vázlatot elkészíti és menti, ahogy a kiállítás. */
+  @Post(":id/advance-invoice/summary")
+  @HttpCode(200)
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermissions(PERMISSIONS.ORDERS_MANAGE, PERMISSIONS.BILLING_ISSUE)
+  advanceInvoiceSummary(
+    @Param("id") id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.invoices.advanceSummary(id, user);
+  }
+
+  /**
+   * A VÉGSZÁMLA A HÁTRALÉKRA (kártya d31a66a3, S4): a hátralék rögzített beérkezése és a kiállított előlegszámla után, a rendelés
+   * számlájával azonos két joggal, megerősítő ablakkal. A válasz a friss adatlap.
+   */
+  @Post(":id/final-invoice")
+  @HttpCode(200)
+  @RequirePermissions(PERMISSIONS.ORDERS_MANAGE, PERMISSIONS.BILLING_ISSUE)
+  issueFinalInvoice(
+    @Param("id") id: string,
+    @Body() input: WebshopOrderInvoiceIssueDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.invoices.issueFinal(id, user, new Date(), {
+      issueDate: input.issueDate,
+      fulfillmentDate: input.fulfillmentDate,
+      dueDate: input.dueDate ?? null,
+      fingerprint: input.fingerprint,
+      send: input.send,
+    });
+  }
+
+  /** A végszámla megerősítő ablakának értékei; POST, mert a vázlatot elkészíti és menti, ahogy a kiállítás. */
+  @Post(":id/final-invoice/summary")
+  @HttpCode(200)
+  @Header("Cache-Control", "private, no-store")
+  @RequirePermissions(PERMISSIONS.ORDERS_MANAGE, PERMISSIONS.BILLING_ISSUE)
+  finalInvoiceSummary(
+    @Param("id") id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.invoices.finalSummary(id, user);
+  }
+
+  /**
    * A RENDELÉS SZÁLLÍTÓLEVELE a kiállított számla tételeiből, ugyanazzal a
    * kiállítással (kártya 0a14f739 C/1). Ugyanaz a két jog kell, mint a
    * számlához. A válasz a friss adatlap.
@@ -370,6 +507,21 @@ export class WebshopOrdersController {
   }
 
   /**
+   * „HÁTRALÉK BEÉRKEZETT” (kártya d31a66a3, S3): az előleg utáni maradék kézi rögzítése; ugyanaz a jog és ugyanaz a bemenet, mint
+   * az előleg beérkezésénél. Az összeget a szerver számolja (a rendelés végösszege mínusz az előleg).
+   */
+  @Post(":id/balance-received")
+  @HttpCode(200)
+  @RequirePermissions(PERMISSIONS.ORDERS_MANAGE, PERMISSIONS.FINANCE_MANAGE)
+  recordBalanceReceived(
+    @Param("id") id: string,
+    @Body() body: WebshopTransferReceiptDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.transfers.recordBalanceManual(id, body, user);
+  }
+
+  /**
    * A DÍJBEKÉRŐ KIÁLLÍTÁSA ÉS KIKÜLDÉSE (kártya bb3a6bd5), előre utalásos
    * rendelésnél; ha már kiment, újraküldés. Ugyanaz a két jog, mint a
    * számlához, plusz a kiküldésé. A válasz a friss adatlap.
@@ -398,6 +550,8 @@ export class WebshopOrdersController {
             fingerprint: input.fingerprint,
           }
         : undefined,
+      proformaAdvanceOf(input),
+      input?.grossAmount,
     );
   }
 
@@ -415,9 +569,15 @@ export class WebshopOrdersController {
   )
   proformaSummary(
     @Param("id") id: string,
+    @Body() input: WebshopProformaAdvanceDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.invoices.proformaSummary(id, user);
+    return this.invoices.proformaSummary(
+      id,
+      user,
+      new Date(),
+      proformaAdvanceOf(input),
+    );
   }
 
   /**

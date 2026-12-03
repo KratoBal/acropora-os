@@ -67,6 +67,25 @@ export type ScreeningDecisionInput =
   | { decision: "EXCLUDE"; reason: ExclusionReason; note?: string }
   | { decision: "RESET" };
 
+/** One decision for many sources (Picasso 3.26-b); a reset stays on its row. */
+export type BulkScreeningInput = Exclude<
+  ScreeningDecisionInput,
+  { decision: "RESET" }
+> & { ids: string[] };
+
+/** decided now; decided in the meantime (kept as it was); no such source */
+export interface BulkScreeningResult {
+  decided: number;
+  notPending: number;
+  missing: number;
+}
+
+/** The filter's pending sources over every page; `total` above `ids.length`: the list is longer than one decision takes. */
+export interface PendingSourceIds {
+  ids: string[];
+  total: number;
+}
+
 export type OverviewStage =
   | "DISCOVERY"
   | "SCREENING"
@@ -74,6 +93,29 @@ export type OverviewStage =
   | "CHECKING"
   | "CONCLUSION"
   | "ARTICLE";
+
+/** Egy kutatási kérdés a listán (kártya 77f91576, R1), a legutóbbi felderítésével. */
+export interface ResearchQuestionRow {
+  id: string;
+  question: string;
+  searchTerms: string[];
+  createdAt: string;
+  createdBy: string;
+  latestRun: {
+    id: string;
+    status: string;
+    startedAt: string;
+    finishedAt: string | null;
+    sourcesCreated: number;
+  } | null;
+}
+
+/** A felvétel válasza: a kérdés eltárolva; a felderítés elindult, vagy nem, és miért nem. */
+export interface ResearchQuestionCreated {
+  id: string;
+  discovery:
+    { started: true; runId: string } | { started: false; reason: string };
+}
 
 export interface KnowledgeOverview {
   question: string;
@@ -232,6 +274,8 @@ export interface ClaimReviewInput {
   applicability: { value: Applicability; reason: string } | null;
   /** The editor compared the figure reading with the image. */
   imageCompared?: boolean;
+  /** Accept although the same claim is already verified (the server refuses a repeat otherwise). */
+  confirmDuplicate?: boolean;
 }
 
 export type ClaimLayer =
@@ -480,6 +524,8 @@ export interface ResearchDraftDetail extends ResearchDraftRow {
 const base = "/knowledge-base/sources";
 const claimsBase = "/knowledge-base/claims";
 const overviewPath = "/knowledge-base/overview";
+/** A kutatási kérdések (kártya 77f91576, R1). */
+const researchQuestionsBase = "/knowledge-base/research-questions";
 const vocabularyBase = "/knowledge-base/vocabulary";
 const researchDraftsBase = "/knowledge-base/research-drafts";
 
@@ -636,6 +682,27 @@ export const knowledgeBaseApi = {
   },
   overview(token: string, signal?: AbortSignal) {
     return apiRequest<KnowledgeOverview>(overviewPath, token, { signal });
+  },
+  researchQuestions(token: string, signal?: AbortSignal) {
+    return apiRequest<ResearchQuestionRow[]>(researchQuestionsBase, token, {
+      signal,
+    });
+  },
+  createResearchQuestion(
+    token: string,
+    body: { question: string; searchTerms: string[] },
+  ) {
+    return apiRequest<ResearchQuestionCreated>(researchQuestionsBase, token, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+  startQuestionDiscovery(token: string, id: string) {
+    return apiRequest<{ id: string; status: "RUNNING" }>(
+      `${researchQuestionsBase}/${encodeURIComponent(id)}/discovery-runs`,
+      token,
+      { method: "POST" },
+    );
   },
   sources(token: string, params: URLSearchParams, signal?: AbortSignal) {
     // the screen always sends at least `status`, so the query is never empty
@@ -807,6 +874,19 @@ export const knowledgeBaseApi = {
       { method: "POST" },
     );
   },
+  /** Cikkvázlat a Tartalomba egy jóváhagyott következtetésből (kártya 77f91576, R2). */
+  /** A draft in Tartalom: an article, or a video script in scenes (R4), with the same citations. */
+  articleDraftFromConclusion(
+    token: string,
+    id: string,
+    format: "ARTICLE" | "VIDEO_SCRIPT" = "ARTICLE",
+  ) {
+    return apiRequest<{ contentId: string; title: string; citations: number }>(
+      `/knowledge-base/conclusions/${encodeURIComponent(id)}/article-draft`,
+      token,
+      { method: "POST", body: JSON.stringify({ format }) },
+    );
+  },
   withdrawConclusion(token: string, id: string, reason: string) {
     return apiRequest<KnowledgeConclusion>(
       `/knowledge-base/conclusions/${encodeURIComponent(id)}/withdraw`,
@@ -832,6 +912,14 @@ export const knowledgeBaseApi = {
     return apiRequest<ResearchDraftRow[]>(researchDraftsBase, token, {
       signal,
     });
+  },
+  /** Ellenőrizetlen cikkvázlat a Tartalomba a kutatási vázlatból (R3); csak ahol a kutatás be van kapcsolva. */
+  articleDraftFromResearchDraft(token: string, id: string) {
+    return apiRequest<{ contentId: string; title: string }>(
+      `${researchDraftsBase}/${encodeURIComponent(id)}/article-draft`,
+      token,
+      { method: "POST" },
+    );
   },
   researchDraft(token: string, id: string, signal?: AbortSignal) {
     return apiRequest<ResearchDraftDetail>(
@@ -893,6 +981,19 @@ export const knowledgeBaseApi = {
       token,
       { method: "POST", body: JSON.stringify(input) },
     );
+  },
+  /** "Select all": the screen's filters, every page, only what waits for a decision (Picasso 3.26-b). */
+  pendingSourceIds(token: string, params: URLSearchParams) {
+    return apiRequest<PendingSourceIds>(
+      `${base}/pending-ids?${params.toString()}`,
+      token,
+    );
+  },
+  screenMany(token: string, input: BulkScreeningInput) {
+    return apiRequest<BulkScreeningResult>(`${base}/screening`, token, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
   },
   /** The study type of an included source no anchor classifies (research-diagram-irany). */
   classifySource(token: string, sourceId: string, input: StudyTypeInput) {

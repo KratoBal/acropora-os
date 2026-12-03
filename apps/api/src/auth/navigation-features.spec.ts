@@ -76,16 +76,37 @@ describe("the production switches before the 40524dac release (acrobot 34365)", 
     const off = navigationFeatures({}, "u1");
     assert.equal(off.has("homepage-content"), false);
     assert.equal(off.has("reefclub-linking"), false);
+    assert.equal(off.has("webshop-coupons"), false);
+    assert.equal(off.has("webshop-shipping-settings"), false);
+    assert.equal(off.has("webshop-price-rules"), false);
+    assert.equal(off.has("webshop-customer-texts"), false);
+    assert.equal(off.has("webshop-gift-cards"), false);
+    assert.equal(off.has("ai-glossary"), false);
+    assert.equal(off.has("loyalty-card"), false);
     const on = navigationFeatures(
       {
         MEDUSA_PROJECT_HOMEPAGE_CONTENT: "true",
         REEFCLUB_WEB_URL: "https://reefclub-staging.acropora.hu",
         REEFCLUB_LINKING_ENABLED: "true",
+        MEDUSA_WEBSHOP_COUPONS: "true",
+        MEDUSA_WEBSHOP_SHIPPING_SETTINGS: "true",
+        MEDUSA_WEBSHOP_PRICE_RULES: "true",
+        MEDUSA_WEBSHOP_CUSTOMER_TEXTS: "true",
+        MEDUSA_WEBSHOP_GIFT_CARDS: "true",
+        AI_GLOSSARY_EDITOR: "true",
+        LOYALTY_CARD: "on",
       },
       "u1",
     );
     assert.equal(on.has("homepage-content"), true);
     assert.equal(on.has("reefclub-linking"), true);
+    assert.equal(on.has("webshop-coupons"), true);
+    assert.equal(on.has("webshop-shipping-settings"), true);
+    assert.equal(on.has("webshop-price-rules"), true);
+    assert.equal(on.has("webshop-customer-texts"), true);
+    assert.equal(on.has("webshop-gift-cards"), true);
+    assert.equal(on.has("ai-glossary"), true);
+    assert.equal(on.has("loyalty-card"), true);
     assert.equal(
       navigationFeatures(
         { MEDUSA_PROJECT_HOMEPAGE_CONTENT: "false" },
@@ -93,5 +114,31 @@ describe("the production switches before the 40524dac release (acrobot 34365)", 
       ).has("homepage-content"),
       false,
     );
+  });
+});
+
+// t-20261203-torzskartya-szoveg-eles (acrobot 65406): the Customer texts page holds the loyalty card's texts and images, so where the card
+// is on the page exists even though the webshop's own texts (a write into the test shop) stay off.
+describe("the Customer texts page's feature", () => {
+  it("is on where the webshop texts' switch is, OR where the loyalty card is, and off with neither", () => {
+    const has = (env: NodeJS.ProcessEnv) =>
+      navigationFeatures(env, "u1").has("webshop-customer-texts");
+    assert.equal(has({}), false);
+    assert.equal(has({ MEDUSA_WEBSHOP_CUSTOMER_TEXTS: "true" }), true);
+    assert.equal(has({ LOYALTY_CARD: "on" }), true);
+    assert.equal(has({ LOYALTY_CARD: "off" }), false);
+    // only the exact words count (the same rule as each switch alone)
+    assert.equal(
+      has({ MEDUSA_WEBSHOP_CUSTOMER_TEXTS: "1", LOYALTY_CARD: "true" }),
+      false,
+    );
+  });
+
+  it("the shop part is a feature of its own: on only where the webshop texts' switch is (the Settings tile reads it)", () => {
+    const shop = (env: NodeJS.ProcessEnv) =>
+      navigationFeatures(env, "u1").has("webshop-customer-texts-shop");
+    assert.equal(shop({}), false);
+    assert.equal(shop({ LOYALTY_CARD: "on" }), false);
+    assert.equal(shop({ MEDUSA_WEBSHOP_CUSTOMER_TEXTS: "true" }), true);
   });
 });

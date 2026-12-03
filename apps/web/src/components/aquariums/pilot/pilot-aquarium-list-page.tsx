@@ -19,6 +19,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { aquariumsApi } from "@/lib/api/aquariums";
+import { sortFromParams, useUrlSort } from "@/lib/navigation/use-url-sort";
 import {
   ownershipLabel,
   WATER_BODY_LABEL,
@@ -28,7 +29,7 @@ import {
   PilotAvatar,
   PilotBadge,
   PilotButton,
-  PilotSegmentedControl,
+  PilotSelect,
   PilotThemeRoot,
   pilotAvatarColor,
   pilotInitials,
@@ -44,12 +45,61 @@ const litersFormatter = new Intl.NumberFormat("hu-HU", {
   maximumFractionDigits: 0,
 });
 
-const OWNERSHIP_OPTIONS = ["Mind", "Saját", "Ügyfél"] as const;
-const WATER_BODY_OPTIONS = ["Mind", "Akvárium", "Tó"] as const;
-
 type AquariumRow = AquariumListResponse["items"][number];
 
-export const AQUARIUM_TABLE_MIN_WIDTH = 1240;
+/*
+  A TÁBLA 1440 PX-EN GÖRGETÉS NÉLKÜL ELFÉR (Picasso 3.15, acrobot 62134): a minimum 1240 volt, a tartalom szélessége 1440 px-en 1216, ezért a tábla vízszintesen görgetett, és az
+  "Utolsó vízmérés" oszlop a képernyő szélén, jobb oldali margó nélkül állt. A Név és az Ügyfél oszlop 20-20 px-szel keskenyebb (a hosszú név úgyis két sorba tör).
+*/
+export const AQUARIUM_TABLE_MIN_WIDTH = 1200;
+
+/** A lista rendezhető oszlopai: a táblázat oszlop-azonosítója -> a szerver rendezési mezeje (`AQUARIUM_LIST_SORT_FIELDS`). */
+export const AQUARIUM_SORT_COLUMNS = {
+  name: "name",
+  customer: "customerName",
+  liters: "systemVolumeLiters",
+} as const;
+
+/** A két szűrő értékei: az URL-ben csak ezek számítanak, bármi más (régi vagy kézzel írt link) olyan, mintha a szűrő nem állna ("Minden ..."). */
+const OWNERSHIP_FILTER_VALUES = ["OWN", "CUSTOMER"] as const;
+const WATER_BODY_FILTER_VALUES = ["AKVARIUM", "TO"] as const;
+
+function knownFilterValue(
+  params: URLSearchParams,
+  key: string,
+  allowed: readonly string[],
+): string {
+  const value = params.get(key);
+  return value !== null && allowed.includes(value) ? value : "";
+}
+
+/**
+ * A kérés az oldal URL-jéből. Az oldal az URL paramétereit továbbadja az API-nak, ezért a rendezés CSAK akkor marad benne, ha ismert
+ * mezőre és érvényes irányra szól: egy régi vagy kézzel írt link ne törje el a listát 400-zal. A tulajdon- és típusszűrő is csak ismert értékkel
+ * marad a kérésben (különben a választó "Minden ..."-t mutatna, a szerver pedig szűrt volna: barracuda a #2928-on).
+ */
+export function aquariumListQuery(params: URLSearchParams): URLSearchParams {
+  const q = new URLSearchParams(params.toString());
+  q.delete("sort");
+  q.delete("direction");
+  for (const [key, allowed] of [
+    ["ownershipType", OWNERSHIP_FILTER_VALUES],
+    ["waterBodyType", WATER_BODY_FILTER_VALUES],
+  ] as const) {
+    if (!knownFilterValue(params, key, allowed)) q.delete(key);
+  }
+  const sort = sortFromParams(params, AQUARIUM_SORT_COLUMNS);
+  if (sort) {
+    q.set(
+      "sort",
+      AQUARIUM_SORT_COLUMNS[sort.id as keyof typeof AQUARIUM_SORT_COLUMNS],
+    );
+    q.set("direction", sort.direction);
+  }
+  if (!q.has("page")) q.set("page", "1");
+  if (!q.has("pageSize")) q.set("pageSize", "25");
+  return q;
+}
 
 /*
   AZ AKVÁRIUMLISTA OSZLOPAI A KÖZÖS TÁBLÁN (UI-áttekintés, 3. csomag, 2026-11-03). Telefonon a tábla
@@ -60,8 +110,9 @@ export const AQUARIUM_TABLE_MIN_WIDTH = 1240;
 export const AQUARIUM_COLUMNS: PilotTableColumn<AquariumRow>[] = [
   {
     id: "name",
+    sortable: true,
     header: "Név",
-    width: "200px",
+    width: "180px",
     cell: (item) => (
       <>
         <span className="font-medium text-pilot-grey-900">{item.name}</span>
@@ -83,8 +134,10 @@ export const AQUARIUM_COLUMNS: PilotTableColumn<AquariumRow>[] = [
   },
   {
     id: "customer",
+    sortable: true,
     header: "Ügyfél",
-    width: "170px",
+    width: "150px",
+    phoneHideWhen: (item) => !item.customerName,
     cell: (item) => (
       <span className="text-pilot-grey-500">{item.customerName ?? "—"}</span>
     ),
@@ -103,6 +156,7 @@ export const AQUARIUM_COLUMNS: PilotTableColumn<AquariumRow>[] = [
     id: "water",
     header: "Víz",
     width: "100px",
+    phoneHideWhen: (item) => !item.waterType,
     cell: (item) =>
       item.waterType ? (
         <span className="text-pilot-grey-600">
@@ -114,8 +168,10 @@ export const AQUARIUM_COLUMNS: PilotTableColumn<AquariumRow>[] = [
   },
   {
     id: "liters",
+    sortable: true,
     header: "Liter",
     width: "110px",
+    phoneHideWhen: (item) => item.systemVolumeLiters == null,
     align: "right",
     nowrap: true,
     cell: (item) => (
@@ -130,6 +186,7 @@ export const AQUARIUM_COLUMNS: PilotTableColumn<AquariumRow>[] = [
     id: "equipment",
     header: "Berendezések",
     width: "120px",
+    phoneHideWhen: (item) => item.equipmentCount === 0,
     cell: (item) => (
       <span className="text-pilot-grey-500">{item.equipmentCount}</span>
     ),
@@ -138,6 +195,7 @@ export const AQUARIUM_COLUMNS: PilotTableColumn<AquariumRow>[] = [
     id: "maintainers",
     header: "Karbantartók",
     width: "140px",
+    phoneHideWhen: (item) => item.maintainers.length === 0,
     cell: (item) => (
       <div className="flex -space-x-1.5">
         {item.maintainers.map((maintainer) => (
@@ -155,6 +213,7 @@ export const AQUARIUM_COLUMNS: PilotTableColumn<AquariumRow>[] = [
     id: "lastMeasured",
     header: "Utolsó vízmérés",
     width: "170px",
+    phoneHideWhen: (item) => !item.lastMeasuredAt,
     nowrap: true,
     cell: (item) => (
       <span className="text-pilot-grey-500">
@@ -204,12 +263,8 @@ export function PilotAquariumListPage() {
     session && hasPermission(session.user, PERMISSIONS.AQUARIUMS_MANAGE),
   );
   const token = session?.token ?? "";
-  const query = useMemo(() => {
-    const q = new URLSearchParams(params.toString());
-    if (!q.has("page")) q.set("page", "1");
-    if (!q.has("pageSize")) q.set("pageSize", "25");
-    return q;
-  }, [params]);
+  const { sort, onSort } = useUrlSort(AQUARIUM_SORT_COLUMNS);
+  const query = useMemo(() => aquariumListQuery(params), [params]);
   const load = useCallback(
     async (signal?: AbortSignal) => {
       if (!canView) return;
@@ -256,19 +311,6 @@ export function PilotAquariumListPage() {
     next.set("page", String(page));
     router.replace(`${pathname}?${next}`);
   };
-  const ownershipFilter =
-    params.get("ownershipType") === "OWN"
-      ? "Saját"
-      : params.get("ownershipType") === "CUSTOMER"
-        ? "Ügyfél"
-        : "Mind";
-  const waterBodyFilter =
-    params.get("waterBodyType") === "AKVARIUM"
-      ? "Akvárium"
-      : params.get("waterBodyType") === "TO"
-        ? "Tó"
-        : "Mind";
-
   if (!canView)
     return (
       <Alert
@@ -319,40 +361,37 @@ export function PilotAquariumListPage() {
             className="w-72 rounded-md py-1.5 pl-8 pr-3 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-200 placeholder:text-pilot-grey-300 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
           />
         </div>
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-medium text-pilot-grey-400">
-            Tulajdon:
-          </span>
-          <PilotSegmentedControl
-            options={OWNERSHIP_OPTIONS}
-            value={ownershipFilter}
-            onChange={(value) =>
-              filter(
-                "ownershipType",
-                value === "Saját"
-                  ? "OWN"
-                  : value === "Ügyfél"
-                    ? "CUSTOMER"
-                    : "",
-              )
-            }
-          />
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-medium text-pilot-grey-400">
-            Típus:
-          </span>
-          <PilotSegmentedControl
-            options={WATER_BODY_OPTIONS}
-            value={waterBodyFilter}
-            onChange={(value) =>
-              filter(
-                "waterBodyType",
-                value === "Akvárium" ? "AKVARIUM" : value === "Tó" ? "TO" : "",
-              )
-            }
-          />
-        </div>
+        {/* SZEGMENTÁLT SZŰRŐK HELYETT LEGÖRDÜLŐK (Picasso 3.15): a többi lista így szűr; ugyanazok az URL-szűrők (ownershipType, waterBodyType), ugyanazok az értékek */}
+        <PilotSelect
+          chevron
+          aria-label="Tulajdon"
+          value={knownFilterValue(
+            params,
+            "ownershipType",
+            OWNERSHIP_FILTER_VALUES,
+          )}
+          onChange={(value) => filter("ownershipType", value)}
+          className="w-full shrink-0 sm:w-[160px]"
+        >
+          <option value="">Minden tulajdon</option>
+          <option value="OWN">Saját</option>
+          <option value="CUSTOMER">Ügyfél</option>
+        </PilotSelect>
+        <PilotSelect
+          chevron
+          aria-label="Típus"
+          value={knownFilterValue(
+            params,
+            "waterBodyType",
+            WATER_BODY_FILTER_VALUES,
+          )}
+          onChange={(value) => filter("waterBodyType", value)}
+          className="w-full shrink-0 sm:w-[160px]"
+        >
+          <option value="">Minden típus</option>
+          <option value="AKVARIUM">Akvárium</option>
+          <option value="TO">Tó</option>
+        </PilotSelect>
       </div>
 
       {error ? (
@@ -425,6 +464,8 @@ export function PilotAquariumListPage() {
           */}
           <div className="flex-1">
             <PilotDataTable
+              sort={sort}
+              onSort={onSort}
               columns={AQUARIUM_COLUMNS}
               rows={data.items}
               rowKey={(item) => item.id}

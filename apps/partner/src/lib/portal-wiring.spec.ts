@@ -247,10 +247,17 @@ describe("a bejelentő űrlap fájl-melléklete", () => {
       csak a MÁR LÉTREJÖTT jegy adatlapján lehetett, tehát a bejelentőnek két
       lépésben kellett elmondania ugyanazt.
 
-      A MINTA A MEZŐ ALAKJÁRA ILLESZT (`type="file"`), nem a "file" szóra: az
-      utóbbit egy komment vagy egy változónév zölden tartaná.
+      A MINTA A MEZŐ ALAKJÁRA ILLESZT, nem a "file" szóra: az utóbbit egy
+      komment vagy egy változónév zölden tartaná. 2026-11-26 óta a mező a
+      saját fájlválasztó (`FilePick`, picasso P3) mögött áll: a bejelentő
+      űrlapja a komponenst teszi ki, a komponens a rejtett `type="file"`
+      mezőt (fajl-valaszto-wiring.spec.ts).
     */
-    assert.match(olvas(BEJELENTO), /type="file"/);
+    assert.match(olvas(BEJELENTO), /<FilePick\b[^]*?multiple/);
+    assert.match(
+      readFileSync("src/components/file-pick.tsx", "utf8"),
+      /type="file"/,
+    );
   });
 
   it("a feltöltés a MÁR LÉTREJÖTT jegy azonosítójára megy", () => {
@@ -315,9 +322,14 @@ describe("a bejelentő űrlap fájl-melléklete", () => {
 });
 
 describe("a dokumentumcsomag letöltése", () => {
-  it("a partner felületén a letöltés csak elkészült jegynél jelenik meg", () => {
+  // a lezárt jegy 2026-11-25 óta Lezárva (kártya 7f23785c, 4. szelet): a csomag a teljesült lezárt jegyé, nem a partner Elkészültjéé
+  it("a partner felületén a letöltés csak a teljesült, lezárt jegynél jelenik meg", () => {
     const s = olvas(HIBAJEGY_RESZLET);
-    assert.match(s, /ticket\.partnerStatus === "COMPLETED"/);
+    assert.match(
+      s,
+      /ticket\.partnerStatus === "CLOSED" &&\s*!ticket\.partnerClosedReason/,
+    );
+    assert.doesNotMatch(s, /ticket\.partnerStatus === "COMPLETED"/);
     assert.match(s, /Dokumentumcsomag letöltése/);
   });
 });
@@ -756,7 +768,12 @@ describe("a partner munkalap-adatlapja", () => {
    */
   it("a hibajegy hivatkozás a portál útvonalára megy", () => {
     const s = olvas(MUNKALAP_RESZLET);
-    assert.match(s, /href=\{`\/hibajegyek\/\$\{worksheet\.serviceJob\.id\}`\}/);
+    // a fajta szerinti útvonal (hibajegy: /hibajegyek/<id>, karbantartás: /karbantartas/<id>) a `ticketHref`-ből jön, a portál saját útvonalára (Luca, 2026-11-18 14:50 UTC)
+    assert.match(
+      s,
+      /href=\{ticketHref\(\s*worksheet\.serviceJob\.kind \?\? "REPAIR",\s*worksheet\.serviceJob\.id,?\s*\)\}/,
+    );
+    assert.doesNotMatch(s, /href=\{`\/szerviz\//);
     assert.ok(!/\/szerviz\//.test(kod(MUNKALAP_RESZLET)));
   });
 
@@ -775,16 +792,31 @@ describe("a partner munkalap-adatlapja", () => {
      * tetelei szama szerint "Új" vagy "Folyamatban". A felirat tovabbra is a
      * kozos szotarbol jon, csak a megjelenitett allapot tablajabol.
      */
+    /*
+     * 2026-11-26 A PARTNER NEGY SZAVA A KOZOSBOL (kartya 7f23785c, acrobot
+     * 62704): a jelveny a partnerWorksheetState-bol jon, a tetelszammal, a
+     * listan es az adatlapon ugyanazzal a komponenssel; a belso megjelenitett
+     * allapot (Folyamatban, Elutasitva jelveny) a portalon sehol.
+     */
     assert.match(
       olvas(MUNKALAP_RESZLET),
-      /worksheetDisplayStatusLabel\[\s*worksheetDisplayStatus\(current\.status, current\.lines\.length\)/,
+      /<PartnerWorksheetStatus\s+status=\{current\.status\}\s+lineCount=\{current\.lines\.length\}/,
     );
     assert.match(
       olvas(MUNKALAP_LISTA),
-      /worksheetDisplayStatusLabel\[\s*worksheetDisplayStatus\(\s*worksheet\.status,\s*worksheet\.lineCount/,
+      /<PartnerWorksheetStatus\s+status=\{worksheet\.status\}\s+lineCount=\{worksheet\.lineCount \?\? 0\}/,
     );
-    /* ES A NYERS ERTEK SEHOL: egy bennmaradt alak a masik helyen allna. */
-    assert.doesNotMatch(olvas(MUNKALAP_LISTA), /\{worksheet\.status\}/);
+    for (const fajl of [MUNKALAP_RESZLET, MUNKALAP_LISTA])
+      assert.doesNotMatch(olvas(fajl), /worksheetDisplayStatus/);
+    /*
+     * ES A NYERS ERTEK SEHOL SZOVEGKENT: egy bennmaradt alak a masik helyen
+     * allna. Csak a kirajzolt szoveget nezi (a `status={worksheet.status}`
+     * prop a jelveny bemenete, nem kiirt ertek).
+     */
+    assert.doesNotMatch(
+      olvas(MUNKALAP_LISTA),
+      /(^|[^=])\{worksheet\.status\}/m,
+    );
   });
 
   /**

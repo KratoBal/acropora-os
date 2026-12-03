@@ -45,6 +45,12 @@ const APPLY_TEXT: Partial<
     recovery:
       "Egy újabb futás az OS mostani állapotára írja vissza a kötéseket; egy archivált márka kötése ilyenkor törlődik.",
   },
+  "brand-from-name": {
+    consequence:
+      "A márka nélküli termékek a nevük elején álló márkát kapják (a próba kimenetében tételesen). Csak üres márkájú terméket ír; ami közben márkát kapott, kimarad. A napló téged nevez meg felelősként.",
+    recovery:
+      "Nincs egy gombos visszavonás: a termék márkája a termék lapján törölhető; a próba kimenete megmondja, melyik terméket érintette.",
+  },
   categories: {
     consequence:
       "A teszt webshop meglévő kategóriái (azonos név, azonos szülő) megkapják a mi azonosítónkat, a rövid nevet és a webcímet; a termék-hozzárendelésük megmarad. Ami még nincs meg, létrejön. A régi azonosító csak a próba kimenetében marad meg: mentsd el a végrehajtás előtt.",
@@ -214,25 +220,40 @@ export function CatalogActionsPanel({ token }: { token: string }) {
                 <h3 className="font-medium">{action.title}</h3>
                 <p className="text-sm text-dusk-500">{action.description}</p>
               </div>
-              <div className="flex gap-2">
-                <PilotButton
-                  variant="secondary"
-                  disabled={busy || Boolean(running) || Boolean(hostBlock)}
-                  onClick={() =>
-                    void start(() => catalogActionsApi.plan(token, action.kind))
-                  }
+              {action.requiresInput ? (
+                <p
+                  className="max-w-xs text-xs text-dusk-500"
+                  data-testid="catalog-action-input-note"
                 >
-                  Próba
-                </PilotButton>
-                <PilotButton
-                  disabled={
-                    busy || Boolean(running) || Boolean(hostBlock) || !canApply
-                  }
-                  onClick={() => setConfirming(action.kind)}
-                >
-                  Végrehajtás
-                </PilotButton>
-              </div>
+                  Ez a művelet egy listát kér, ezért nincs gombja: az API-n át
+                  indul, és a végrehajtás a próba listáját írja.
+                </p>
+              ) : (
+                <div className="flex gap-2">
+                  <PilotButton
+                    variant="secondary"
+                    disabled={busy || Boolean(running) || Boolean(hostBlock)}
+                    onClick={() =>
+                      void start(() =>
+                        catalogActionsApi.plan(token, action.kind),
+                      )
+                    }
+                  >
+                    Próba
+                  </PilotButton>
+                  <PilotButton
+                    disabled={
+                      busy ||
+                      Boolean(running) ||
+                      Boolean(hostBlock) ||
+                      !canApply
+                    }
+                    onClick={() => setConfirming(action.kind)}
+                  >
+                    Végrehajtás
+                  </PilotButton>
+                </div>
+              )}
             </div>
             {run ? (
               <div className="space-y-2 text-sm">
@@ -271,7 +292,7 @@ export function CatalogActionsPanel({ token }: { token: string }) {
                       {runSummary(run.output)}
                     </pre>
                     <details>
-                      <summary className="cursor-pointer text-xs text-brand-700">
+                      <summary className="cursor-pointer text-xs text-pilot-aqua-700">
                         Teljes kimenet
                       </summary>
                       <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded bg-dusk-50 p-2 text-xs">

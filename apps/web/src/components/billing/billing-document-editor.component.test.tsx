@@ -14,6 +14,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BillingDocumentEditor } from "./billing-document-editor";
+import { BILLING_LIST_PATH } from "./billing-document-table";
 import {
   readPosInvoiceHandoff,
   writePosInvoiceHandoff,
@@ -53,6 +54,7 @@ const api = vi.hoisted(() => ({
   templateDraft: vi.fn(),
   storno: vi.fn(),
   stornoPdf: vi.fn(),
+  deleteDraft: vi.fn(),
 }));
 vi.mock("@/lib/api/billing-documents", () => ({ billingDocumentsApi: api }));
 
@@ -237,7 +239,88 @@ function addLine(description: string, quantity: string, unitNet: string) {
   });
 }
 
+/*
+  AZ ELMENTETLEN VÁLTOZÁS ŐRE (acrobot 62936, barracuda #3034): a szerkesztőnek nincs automatikus mentése, a belső hivatkozásos kilépés eddig jelzés
+  nélkül elvitte a beírt tételeket. MI PIROSÍT: ha egy üres, érintetlen szerkesztő kérdez; ha a beírt tétel után a kilépés nem kérdez; ha a mentés
+  után is kérdez (a tárolt vázlat a mostani tartalom); ha a megerősítés nem visz el a kért címre.
+*/
+describe("BillingDocumentEditor unsaved changes", () => {
+  const LEAVE = "Kilépsz a mentetlen változtatásokkal?";
+  function renderWithLink() {
+    navigation.push.mockReset();
+    render(
+      <>
+        <BillingDocumentEditor />
+        <a
+          href="/penzugy/szamlazas"
+          onClick={(event) => event.preventDefault()}
+        >
+          Kilépő link
+        </a>
+      </>,
+    );
+  }
+
+  it("an untouched editor lets the user leave without a question", () => {
+    renderWithLink();
+    fireEvent.click(screen.getByRole("link", { name: "Kilépő link" }));
+    expect(screen.queryByText(LEAVE)).toBeNull();
+  });
+
+  it("after a line is typed, leaving asks, and the confirmation goes where the link pointed", async () => {
+    renderWithLink();
+    addLine("Munkadíj", "1", "280000");
+    fireEvent.click(screen.getByRole("link", { name: "Kilépő link" }));
+    expect(await screen.findByText(LEAVE)).toBeInTheDocument();
+    expect(navigation.push).not.toHaveBeenCalled();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Kilépés mentés nélkül" }),
+    );
+    expect(navigation.push).toHaveBeenCalledWith("/penzugy/szamlazas");
+  });
+
+  // a kiállítás megerősítése előbb elmenti a vázlatot, és csak az időbélyegét írja az állapotba: az sem szerkesztés
+  it("after the issue confirmation saved the draft, leaving does not ask", async () => {
+    renderWithLink();
+    fireEvent.click(radio("Papír alapú"));
+    await pickPartner();
+    addLine("Munkadíj", "1", "280000");
+    fireEvent.click(screen.getByRole("button", { name: "Számla kiállítása" }));
+    await waitFor(() => expect(api.issueSummary).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    fireEvent.click(screen.getByRole("link", { name: "Kilépő link" }));
+    expect(
+      screen.queryByText("Kilépsz a mentetlen változtatásokkal?"),
+    ).toBeNull();
+  });
+
+  it("after the draft is saved, leaving does not ask", async () => {
+    renderWithLink();
+    addLine("Munkadíj", "1", "280000");
+    await pickPartner();
+    fireEvent.click(
+      screen.getByRole("button", { name: /Vázlat mentése|Mentés…/ }),
+    );
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+    await screen.findByText(/Mentve/);
+    // az állapotcsere utáni hatás is lefut, mielőtt kattintunk (különben a negatív állítás üres lenne)
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    fireEvent.click(screen.getByRole("link", { name: "Kilépő link" }));
+    expect(screen.queryByText(LEAVE)).toBeNull();
+  });
+});
+
 describe("BillingDocumentEditor", () => {
+  it("steps back to the invoice list with the shared arrow link", () => {
+    render(<BillingDocumentEditor />);
+    const back = screen.getByRole("link", { name: "Számlák" });
+    expect(back.getAttribute("href")).toBe("/penzugy/szamlazas");
+  });
+
   it("defaults: Számla, E-számla, the invoice title, summary and disabled issue button", () => {
     render(<BillingDocumentEditor />);
     expect(
@@ -717,26 +800,48 @@ describe("BillingDocumentEditor", () => {
       ).toBeEnabled();
     });
 
-    it("shows the server's sentence and closes the empty tab when the preview fails", async () => {
+    it("shows the server's sentence under the preview's OWN title (the save succeeded) and closes the empty tab when the preview fails", async () => {
       api.preview.mockRejectedValue(
         new Error("Az előnézet ezen a szerveren nincs bekapcsolva."),
       );
       await readyDraft();
       fireEvent.click(screen.getByRole("button", { name: "Előnézet" }));
-      expect(await screen.findByRole("alert")).toHaveTextContent(
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent("Az előnézet nem készült el");
+      expect(alert).toHaveTextContent(
         "Az előnézet ezen a szerveren nincs bekapcsolva.",
       );
+      // the draft WAS saved: the box must not say that the save failed
+      expect(alert).not.toHaveTextContent("A mentés nem sikerült");
+      expect(api.create).toHaveBeenCalledTimes(1);
       expect(tab.close).toHaveBeenCalledTimes(1);
       expect(tab.location.href).toBe("");
     });
 
-    it("asks for no preview when the save fails", async () => {
-      api.create.mockRejectedValue(new Error("A mentés nem sikerült."));
+    it("the preview's error goes away with the next save, and a failed save keeps the save's title", async () => {
+      api.preview.mockRejectedValue(
+        new Error("A partnernek nincs számlázási címe."),
+      );
       await readyDraft();
       fireEvent.click(screen.getByRole("button", { name: "Előnézet" }));
-      expect(await screen.findByRole("alert")).toHaveTextContent(
-        "A mentés nem sikerült.",
+      expect(
+        await screen.findByText("Az előnézet nem készült el"),
+      ).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: /Vázlat mentése/ }));
+      await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1));
+      await waitFor(() =>
+        expect(screen.queryByText("Az előnézet nem készült el")).toBeNull(),
       );
+    });
+
+    it("asks for no preview when the save fails, and the box says the SAVE failed", async () => {
+      api.create.mockRejectedValue(new Error("Az adatbázis nem érhető el."));
+      await readyDraft();
+      fireEvent.click(screen.getByRole("button", { name: "Előnézet" }));
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent("A mentés nem sikerült");
+      expect(alert).toHaveTextContent("Az adatbázis nem érhető el.");
+      expect(alert).not.toHaveTextContent("Az előnézet nem készült el");
       expect(api.preview).not.toHaveBeenCalled();
       expect(tab.close).toHaveBeenCalledTimes(1);
     });
@@ -1327,6 +1432,80 @@ describe("BillingDocumentEditor", () => {
         await screen.findByText("A valódi kiállítás ki van kapcsolva."),
       ).toBeInTheDocument();
       expect(screen.queryByText("Csak olvasható")).toBeNull();
+    });
+
+    /*
+      A MENTÉS IDŐBÉLYEGE A KIÁLLÍTÁS UTÁN (Luca díjbekérője, 2026-11-16). MI PIROSÍT: ha a kiállítás előtti mentés új időbélyegét
+      az állapot nem kapja meg (egy elbukott kiállítás után a "Vázlat mentése" és az előnézet a régit küldi, a szerver
+      "időközben más is mentette" ütközést ad; új bizonylatnál az újrapróba újra LÉTREHOZNA ugyanazzal az azonosítóval); ha az
+      elbukott kiállítási kísérlet után az aktuális időbélyeget nem olvassuk vissza.
+    */
+    it("after a refused issue the next save updates the draft with the timestamp of the save that the issue made", async () => {
+      api.create.mockImplementation(async (_token, body) => ({
+        ...detailFrom(body, body.id),
+        updatedAt: "2026-09-30T10:06:00.000Z",
+      }));
+      api.issue.mockRejectedValue(new Error("A kiállítás elutasítva."));
+      // the read back after the refusal fails: the save's own timestamp stays
+      api.detail.mockReset().mockRejectedValue(new Error("nem olvasható"));
+      await readyPaperInvoice();
+      fireEvent.click(
+        screen.getByRole("button", { name: "Számla kiállítása" }),
+      );
+      fireEvent.click(
+        (await readyDialog()).getByRole("button", { name: "Kiállítom" }),
+      );
+      expect(
+        await screen.findByText("A kiállítás elutasítva."),
+      ).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "Vázlat mentése" }));
+      await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1));
+      // the document exists since the issue's own save: no second create
+      expect(api.create).toHaveBeenCalledTimes(1);
+      expect(api.update.mock.calls[0]![2].expectedUpdatedAt).toBe(
+        "2026-09-30T10:06:00.000Z",
+      );
+    });
+
+    it("after a refused issue the document is read back whole: the next save sends the server's content with its timestamp", async () => {
+      api.create.mockImplementation(async (_token, body) => ({
+        ...detailFrom(body, body.id),
+        updatedAt: "2026-09-30T10:06:00.000Z",
+      }));
+      api.issue.mockRejectedValue(new Error("A kiállítás elutasítva."));
+      await readyPaperInvoice();
+      // somebody else saved the document while the issue attempt ran: another note and due date, a newer timestamp
+      api.detail.mockReset().mockImplementationOnce(async (_token, id) => ({
+        ...detailFrom(
+          { ...api.create.mock.calls[0]![1], note: "Más megjegyzés" },
+          id,
+        ),
+        dueDate: "2026-12-24",
+        status: "ISSUE_FAILED",
+        updatedAt: "2026-09-30T10:09:00.000Z",
+      }));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Számla kiállítása" }),
+      );
+      fireEvent.click(
+        (await readyDialog()).getByRole("button", { name: "Kiállítom" }),
+      );
+      expect(
+        await screen.findByText("A kiállítás elutasítva."),
+      ).toBeInTheDocument();
+      await waitFor(() => expect(api.detail).toHaveBeenCalledTimes(1));
+      expect(api.detail.mock.calls[0]![1]).toBe(
+        api.create.mock.calls[0]![1].id,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "Vázlat mentése" }));
+      await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1));
+      const sent = api.update.mock.calls[0]![2];
+      // the server's content with the server's timestamp, not the old local content with a newer timestamp
+      expect(sent.expectedUpdatedAt).toBe("2026-09-30T10:09:00.000Z");
+      expect(sent.note).toBe("Más megjegyzés");
+      expect(sent.dueDate).toBe("2026-12-24");
     });
 
     /*
@@ -1988,6 +2167,70 @@ describe("BillingDocumentEditor", () => {
     ).toBeInTheDocument();
   });
 
+  /*
+    AZ ÜRESEN INDULT VÉGSZÁMLA-VÁZLAT MAGYARÁZATA (kártya 02fc4b7f, barracuda #2639). MI PIROSÍT: ha a kezelő nem látja, MIÉRT üres a vázlat és
+    mi kerüljön rá; ha a "TELJES ellenérték" mondat ilyenkor is áll (ellentmondana a magyarázatnak); ha magyarázat nélküli végszámlán megjelenne
+    a sáv; ha a sáv a számlán nyomtatott megjegyzés mezőbe kerülne.
+  */
+  it("a final draft that started empty for several advance milestones shows the band, and not the 'full price' sentence", async () => {
+    api.detail.mockReset().mockResolvedValue({
+      ...detailFrom(
+        {
+          documentType: "FINAL_INVOICE",
+          invoiceFormat: "ELECTRONIC",
+          currency: "HUF",
+          language: "hu",
+          lines: [],
+          note: null,
+        },
+        "fin-2",
+      ),
+      deductedAdvance: {
+        id: "adv-1",
+        number: "E-ELO-1",
+        grossAmount: "38100.0000",
+      },
+      finalInvoiceNotice: {
+        code: "MULTIPLE_ADVANCES",
+        message:
+          "Az ajánlatnak több előleg-mérföldköve van díjbekérővel. A végszámlára csak a még nem kiszámlázott rész kerüljön.",
+      },
+    });
+    render(<BillingDocumentEditor documentId="fin-2" />);
+    expect(
+      await screen.findByText("Több előleg-mérföldkő az ajánlaton"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/csak a még nem kiszámlázott rész kerüljön/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/A tételek a TELJES ellenérték/)).toBeNull();
+    expect(screen.getByText(/E-ELO-1 előleget/)).toBeInTheDocument();
+    // a magyarázat a felület sávja, NEM a számlán nyomtatott megjegyzés
+    expect(screen.queryByDisplayValue(/több előleg-mérföldkö/)).toBeNull();
+  });
+
+  it("a final draft without the notice keeps the 'full price' sentence and shows no band", async () => {
+    api.detail.mockReset().mockResolvedValue({
+      ...detailFrom(
+        {
+          documentType: "FINAL_INVOICE",
+          invoiceFormat: "ELECTRONIC",
+          currency: "HUF",
+          language: "hu",
+          lines: [],
+        },
+        "fin-3",
+      ),
+      deductedAdvance: { id: "adv-1", number: "E-ELO-1", grossAmount: null },
+      finalInvoiceNotice: null,
+    });
+    render(<BillingDocumentEditor documentId="fin-3" />);
+    expect(
+      await screen.findByText(/A tételek a TELJES ellenérték/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Több előleg-mérföldkő az ajánlaton")).toBeNull();
+  });
+
   it("an invoice's draft carries no final-invoice note", async () => {
     api.detail.mockReset().mockResolvedValue(
       detailFrom(
@@ -2038,5 +2281,80 @@ describe("BillingDocumentEditor", () => {
       expect(screen.queryByText(/Autokasszája/)).toBeNull();
       view.unmount();
     }
+  });
+  /*
+    A VÁZLAT TÖRLÉSE A SZERKESZTŐBEN (kártya 6a75f15c, Balázs kérdése). MI PIROSÍT: ha a gomb egy betöltött vázlaton hiányzik; ha egy
+    kiállított bizonylaton is megjelenne; ha a megerősítés után a kérés nem a betöltött azonosítóval és időbélyeggel menne; ha siker után
+    nem a bizonylatlistára lépne a lap.
+  */
+  it("a loaded draft can be deleted: the confirmed request carries its id and timestamp, then the list opens", async () => {
+    api.detail.mockReset().mockResolvedValue(
+      detailFrom(
+        {
+          documentType: "INVOICE",
+          invoiceFormat: "PAPER",
+          currency: "HUF",
+          language: "hu",
+          lines: [],
+        },
+        "draft-del",
+      ),
+    );
+    api.deleteDraft.mockReset().mockResolvedValue({ deleted: true });
+    navigation.replace.mockReset();
+    render(<BillingDocumentEditor documentId="draft-del" />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Vázlat törlése" }),
+    );
+    expect(api.deleteDraft).not.toHaveBeenCalled();
+    const dialog = screen.getByRole("dialog", {
+      name: "Biztos, hogy törlöd ezt a vázlatot?",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Törlöm" }));
+    await waitFor(() => expect(api.deleteDraft).toHaveBeenCalledTimes(1));
+    expect(api.deleteDraft).toHaveBeenCalledWith(
+      "token-1",
+      "draft-del",
+      "2026-09-30T10:05:00.000Z",
+    );
+    await waitFor(() =>
+      expect(navigation.replace).toHaveBeenCalledWith(BILLING_LIST_PATH),
+    );
+  });
+
+  it("an issued document is never offered the delete button", async () => {
+    api.detail.mockReset().mockResolvedValue({
+      ...detailFrom(
+        {
+          documentType: "INVOICE",
+          invoiceFormat: "PAPER",
+          currency: "HUF",
+          language: "hu",
+          lines: [],
+        },
+        "doc-issued-del",
+      ),
+      status: "ISSUED",
+      documentNumber: "AC-2026-000009",
+      pdf: { available: true },
+    });
+    render(<BillingDocumentEditor documentId="doc-issued-del" />);
+    await screen.findByText("Kiállítva: AC-2026-000009");
+    expect(screen.queryByRole("button", { name: "Vázlat törlése" })).toBeNull();
+  });
+
+  // Picasso 3.21: three orange (warning-coloured) boxes carried plain information on the new invoice; orange is for something to act on
+  it("the plain information boxes on the new invoice are not the warning colour", async () => {
+    render(<BillingDocumentEditor />);
+    const selector = await screen.findByRole("region", {
+      name: "Számlázz.hu bizonylat",
+    });
+    expect(selector.className).not.toContain("accent-warm");
+    const lines = screen.getByText("A sorösszegek automatikusan számolódnak");
+    expect(
+      lines.closest("div[class]")?.parentElement?.innerHTML ?? "",
+    ).not.toContain("accent-warm");
+    const note = screen.getByText(/A bizonylat számát a Számlázz\.hu adja/);
+    expect(note.className).not.toContain("accent-warm");
   });
 });

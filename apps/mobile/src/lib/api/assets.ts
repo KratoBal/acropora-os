@@ -172,6 +172,14 @@ export interface AssetDetail extends AssetListItem {
   warrantyExpiresAt?: string;
   serviceIntervalDays?: number;
   lastServicedAt?: string;
+  /**
+   * A KARBANTARTÁS GYAKORISÁGA FAJTÁNKÉNT, HÓNAPBAN (kártya c8f4ec0c), a közös `AssetDetail` mezői. A mező hiánya = a fajta nincs
+   * bekapcsolva. A "Karbantartás indítása" ebből választja a fajtát (`karbantartas-inditas.ts`, kártya 9b2232d4).
+   */
+  preventiveIntervalMonths?: number;
+  generalIntervalMonths?: number;
+  preventiveLastDoneAt?: string;
+  generalLastDoneAt?: string;
   notes?: string;
   product?: { variantId: string; sku: string; name: string };
   ancestors: AssetHierarchyItem[];
@@ -455,7 +463,7 @@ export function getAssetQr(id: string) {
  * veti össze - ha a szerveren egy hatodik fajta keletkezik, itt semmi nem szól.
  */
 export type AssetDocumentType =
-  "INVOICE" | "WARRANTY" | "MANUAL" | "OTHER" | "PHOTO";
+  "INVOICE" | "WARRANTY" | "MANUAL" | "OTHER" | "PHOTO" | "SERVICE_WORKSHEET";
 
 /**
  * Egy feltöltött dokumentum sora, ahogy a végpont visszaadja.
@@ -542,13 +550,49 @@ export function setAssetDocumentCaption(
 
 export async function uploadAssetDocuments(
   id: string,
-  input: { type?: AssetDocumentType; files: readonly PickedFile[] },
+  input: {
+    type?: AssetDocumentType;
+    files: readonly PickedFile[];
+    /** A telefon kulcsa (`assetPhotoClientKey`, barracuda 63979): kulccsal egy fájl megy, és az újraküldés a korábbi sort kapja. */
+    clientOperationId?: string;
+  },
 ): Promise<AssetDocumentSummary[]> {
-  const built = buildDocumentUpload(input);
+  const built = buildDocumentUpload({ type: input.type, files: input.files });
   if (!built.ok) throw new Error(built.reason);
+  if (input.clientOperationId)
+    built.body.append("clientOperationId", input.clientOperationId);
 
   return apiRequest<AssetDocumentSummary[]>(
     `${BASE}/${encodeURIComponent(id)}/documents`,
+    { method: "POST", body: built.body },
+  );
+}
+
+/**
+ * A KÜLSŐ SZERVIZ-MUNKALAP FELTÖLTÉSE AZ ESZKÖZHÖZ (kártya e8d15fd8): `SERVICE_WORKSHEET` fajtával és a karbantartási lap azonosítójával.
+ *
+ * KÜLÖN FÜGGVÉNY, NEM AZ `uploadAssetDocuments` `type` MEZŐJE: ott a fajtát a szerver a fájl bájtjaiból dönti el, és ezt az
+ * `asset-upload-no-type.spec.ts` őrzi. A szerviz-munkalap fajtáját viszont a bájtok nem mondják meg (egy papírlap fényképe), tehát ez
+ * tudatos, nevesített kivétel, nem egy hívóhely tippje.
+ */
+export async function uploadServiceWorksheet(
+  assetId: string,
+  input: {
+    files: readonly PickedFile[];
+    serviceJobId: string;
+    clientOperationId?: string;
+  },
+): Promise<AssetDocumentSummary[]> {
+  const built = buildDocumentUpload({
+    type: "SERVICE_WORKSHEET",
+    files: input.files,
+  });
+  if (!built.ok) throw new Error(built.reason);
+  built.body.append("serviceJobId", input.serviceJobId);
+  if (input.clientOperationId)
+    built.body.append("clientOperationId", input.clientOperationId);
+  return apiRequest<AssetDocumentSummary[]>(
+    `${BASE}/${encodeURIComponent(assetId)}/documents`,
     { method: "POST", body: built.body },
   );
 }

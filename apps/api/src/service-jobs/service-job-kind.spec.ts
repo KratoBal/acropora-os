@@ -47,7 +47,10 @@ describe("service job kind filtering", () => {
       worksheetCount: 0,
       hiddenAt: null,
     };
-    const repository: Pick<ServiceJobsRepository, "list" | "countsByStatus"> = {
+    const repository: Pick<
+      ServiceJobsRepository,
+      "list" | "countsByStatus" | "commonCounts" | "commonWorksheetFacts"
+    > = {
       list: async (_scope, _visibility, _search, kind) => {
         kapottFajtak.push(kind);
         return {
@@ -55,6 +58,14 @@ describe("service job kind filtering", () => {
           truncated: false,
         };
       },
+      commonCounts: async () => ({
+        NEW: 0,
+        IN_PROGRESS: 0,
+        WAITING: 0,
+        DONE: 0,
+        CLOSED: 0,
+      }),
+      commonWorksheetFacts: async () => new Map(),
       countsByStatus: async () => ({
         NEW: 0,
         TRIAGED: 0,

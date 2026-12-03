@@ -1,4 +1,5 @@
 "use client";
+import { PilotBackLink } from "@/components/pilot/pilot-back-link";
 import {
   Alert,
   Button,
@@ -17,7 +18,6 @@ import {
   type SeoLandingOptions,
   type SeoLandingPage,
 } from "@acropora/types";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/components/auth/auth-provider";
@@ -185,15 +185,13 @@ export function SeoLandingEditorPage({ landingId }: { landingId?: string }) {
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title={page ? page.title : "Új válogatás"}
-        description="Kiemelt termékválogatás saját címmel a webshopban."
-        actions={
-          <Link href={SEO_LANDING_LIST_PATH}>
-            <Button variant="secondary">Vissza a listához</Button>
-          </Link>
-        }
-      />
+      <div>
+        <PilotBackLink href={SEO_LANDING_LIST_PATH}>Válogatások</PilotBackLink>
+        <PageHeader
+          title={page ? page.title : "Új válogatás"}
+          description="Kiemelt termékválogatás saját címmel a webshopban."
+        />
+      </div>
       {error ? (
         <Alert
           variant="danger"
@@ -265,7 +263,7 @@ export function SeoLandingEditorPage({ landingId }: { landingId?: string }) {
         </Card>
         <Card className="p-6">
           <h2 className="font-semibold">Melyik termékek kerülnek rá</h2>
-          <p className="mt-1 text-sm text-dusk-600">
+          <p className="mt-1 text-sm text-dusk-700">
             A kiválasztott kategóriák bármelyikében (az alkategóriáikkal együtt)
             és a kiválasztott márkák bármelyikéből. Ha az egyik oldalon nincs
             kiválasztás, az nem szűr. Legalább egy kategória vagy márka kell.
@@ -305,6 +303,9 @@ export function SeoLandingEditorPage({ landingId }: { landingId?: string }) {
               onChange={(event) => setIsPublished(event.target.checked)}
             />
             Közzétéve a webshopban
+            <span className="text-xs text-dusk-500">
+              Bekapcsolva a válogatás a mentéskor megjelenik a webshopban.
+            </span>
           </label>
           <Button type="submit" disabled={busy}>
             {page ? "Mentés" : "Létrehozás"}
@@ -341,11 +342,19 @@ function ChoiceList({
         onChange={(event) => onSearch(event.target.value)}
         placeholder="Keresés"
       />
-      <ul className="max-h-72 space-y-1 overflow-y-auto rounded-md border p-2 text-sm">
+      <ul className="max-h-72 space-y-1 overflow-y-auto rounded-md border border-pilot-grey-200 p-2 text-sm">
+        {/* ÜRES LISTA = EGY MONDAT, NEM EGY FELIRAT NÉLKÜLI KERET (Picasso 3.23) */}
+        {items.length === 0 ? (
+          <li className="text-dusk-500">
+            {search.trim()
+              ? "Nincs a keresésnek megfelelő elem."
+              : `Nincs elérhető ${label.toLowerCase().replace("ák", "a")}.`}
+          </li>
+        ) : null}
         {items.map((item) => (
           <li key={item.id}>
             <label
-              className={`flex items-center gap-2 ${item.muted ? "text-dusk-400" : ""}`}
+              className={`flex items-center gap-2 ${item.muted ? "text-dusk-500" : ""}`}
             >
               <input
                 type="checkbox"

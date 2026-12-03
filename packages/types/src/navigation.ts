@@ -69,6 +69,19 @@ export type NavigationVisibility =
  * issuing a ReefClub code (and e-mailing it to a customer) exists only where the ReefClub runs, so
  * no customer gets a letter about a service that is not there, or a localhost link.
  *
+ * `webshop-coupons` is `MEDUSA_WEBSHOP_COUPONS=true`: the coupon list and entry write the TEST shop's promotions
+ * (card 393ae5cb), so they exist only where the OS may write it. `webshop-shipping-settings` is
+ * `MEDUSA_WEBSHOP_SHIPPING_SETTINGS=true`: the shipping fees and the payment methods per shipping method write the TEST
+ * shop's settings (card e0e2378b), so they exist only where the OS may write it. `webshop-price-rules` is
+ * `MEDUSA_WEBSHOP_PRICE_RULES=true`: the loyalty redemption and the Omnibus threshold write the TEST shop's settings
+ * (acrobot 60467; commerce #880, #881), so they exist only where the OS may write it. `webshop-customer-texts` is
+ * `MEDUSA_WEBSHOP_CUSTOMER_TEXTS=true`: the customer texts write the TEST shop's overrides (card 7bfca4eb; commerce #888,
+ * #889), so the page exists only where the OS may write it.
+ * `webshop-gift-cards` is `MEDUSA_WEBSHOP_GIFT_CARDS=true`: issuing a gift card writes money into the TEST shop (card
+ * 495c0007), so the page exists only where the OS may write it.
+ * `ai-glossary` is `AI_GLOSSARY_EDITOR=true`: the editor of the AI service's aquarium glossary (card 7a5ea203, part C) saves a new
+ * version of the abbreviation list the model is told, so the page exists only where the OS may write it (the test OS first).
+ *
  * `jev-product-enrichment` is `JEV_PRODUCT_ENRICHMENT` not being `off`
  * (docs/jev-product-intelligence/v1-discovery.md, answer 6). Only the server
  * reads the variable; it passes the switches that are on to
@@ -80,6 +93,14 @@ export const NAVIGATION_FEATURES = [
   "quotes",
   "homepage-content",
   "reefclub-linking",
+  "webshop-coupons",
+  "webshop-shipping-settings",
+  "webshop-price-rules",
+  "webshop-customer-texts",
+  "webshop-customer-texts-shop",
+  "webshop-gift-cards",
+  "ai-glossary",
+  "loyalty-card",
 ] as const;
 export type NavigationFeature = (typeof NAVIGATION_FEATURES)[number];
 
@@ -216,7 +237,7 @@ export const NAVIGATION_ENTRIES: readonly NavigationEntry[] = [
   {
     /** A karbantartás a szervizmunka külön listája, nem új technikusi jog. */
     id: "maintenance",
-    surfaces: ["web"],
+    surfaces: ["web", "mobile"],
     visibility: permission(PERMISSIONS.SERVICE_VIEW),
   },
   {
@@ -302,6 +323,12 @@ export const NAVIGATION_ENTRIES: readonly NavigationEntry[] = [
   },
   {
     id: "content",
+    surfaces: ["web"],
+    visibility: permission(PERMISSIONS.CONTENT_VIEW),
+  },
+  {
+    /** Az oktatóanyag-források listája (Picasso 3.17, acrobot 62278: kapjon menüpontot a Tartalom alatt): az olvasás ugyanaz a jog, mint a Tartalomé (`content.view`). */
+    id: "teaching-sources",
     surfaces: ["web"],
     visibility: permission(PERMISSIONS.CONTENT_VIEW),
   },
@@ -453,6 +480,15 @@ export const NAVIGATION_ENTRIES: readonly NavigationEntry[] = [
     visibility: permission(PERMISSIONS.FINANCE_VIEW),
   },
   {
+    /**
+     * LEJÁRÓ SZÁMLÁK (Balázs, 2026-11-20): az átutalással fizetendő, még ki nem fizetett bejövő számlák, a határidő szerint. A
+     * Hiányzó számlák mellett, ugyanazzal a joggal (`finance.view`): a lista bankszámlaszámokat hordoz.
+     */
+    id: "due-invoices",
+    surfaces: ["web"],
+    visibility: permission(PERMISSIONS.FINANCE_VIEW),
+  },
+  {
     id: "foxpost-settlement",
     surfaces: ["web"],
     visibility: permission(PERMISSIONS.FINANCE_VIEW),
@@ -468,6 +504,12 @@ export const NAVIGATION_ENTRIES: readonly NavigationEntry[] = [
     visibility: permission(PERMISSIONS.FINANCE_VIEW),
   },
   {
+    // a Stripe-kifizetések (A9, kártya 6339b04c): a SimplePay kivezetésének helye
+    id: "stripe-settlement",
+    surfaces: ["web"],
+    visibility: permission(PERMISSIONS.FINANCE_VIEW),
+  },
+  {
     // egy banki jóváírás több saját számlára (kártya aeddb2c3); a beíráshoz a végpont billing.issue jogot kér
     id: "bank-transfer-settlement",
     surfaces: ["web"],
@@ -478,6 +520,23 @@ export const NAVIGATION_ENTRIES: readonly NavigationEntry[] = [
     id: "paid-marks-settlement",
     surfaces: ["web"],
     visibility: permission(PERMISSIONS.FINANCE_VIEW),
+  },
+  {
+    /**
+     * A KÖNYVELŐI CSOMAG AZ ELSZÁMOLÁSOK KÖZÖTT (kártya 26596047; Balázs, 2026-12-03 12:55 UTC: "a Hiányzó számláktól át kellene rakni a
+     * könyvelői csomagot az elszámolások menüpontba a kimenő számlákkal együtt"). Eddig egy gomb a Hiányzó számlák havi oldalán. A
+     * JOG UGYANAZ, MINT A GOMBÉ VOLT: a letöltés a végponton `finance.manage`, ezért a fül is csak annak látszik (a többi fül és az
+     * Elszámolások pont változatlanul `finance.view`).
+     */
+    id: "accountant-package-settlement",
+    surfaces: ["web"],
+    visibility: permission(PERMISSIONS.FINANCE_MANAGE),
+  },
+  {
+    // a kimenő számlák havi csomagja, ugyanonnan és ugyanazzal a joggal (`finance.manage` a végponton, kártya 26596047)
+    id: "outgoing-invoices-settlement",
+    surfaces: ["web"],
+    visibility: permission(PERMISSIONS.FINANCE_MANAGE),
   },
   {
     id: "inventory",
@@ -600,6 +659,102 @@ export const NAVIGATION_ENTRIES: readonly NavigationEntry[] = [
     surfaces: ["web"],
     visibility: permission(PERMISSIONS.AQUARIUMS_MANAGE),
     feature: "reefclub-linking",
+  },
+  {
+    /**
+     * A DIGITÁLIS TÖRZSKÁRTYA panel a vevő oldalán (nem menüpont; e295215d). Ugyanaz a jog, mint a küldő végponté
+     * (`customers.manage`), és csak ahol a törzskártya be van kapcsolva (`LOYALTY_CARD=on`, élesen a kiadásig KI, acrobot 65143).
+     */
+    id: "loyalty-card",
+    surfaces: ["web"],
+    visibility: permission(PERMISSIONS.CUSTOMERS_MANAGE),
+    feature: "loyalty-card",
+  },
+  {
+    /**
+     * A PÉNZTÁR VEVŐ-MEZŐJE (vevőszám vagy QR) és a bolti hűségpont (e295215d). Ugyanaz a jog, mint a POS-é (`orders.view`), és
+     * ugyanaz a kapcsoló, mint a törzskártyáé: kikapcsolva a mező nem látszik, a keresés 404, és az eladás nem ír pontot.
+     */
+    id: "pos-loyalty",
+    surfaces: ["web"],
+    visibility: permission(PERMISSIONS.ORDERS_VIEW),
+    feature: "loyalty-card",
+  },
+  {
+    /**
+     * A WEBSHOP KUPONJAI (/webshop/kuponok; kártya 393ae5cb). Nem menüpont: a Webshop beállítások lap kártyája. Ugyanaz a
+     * jog, mint a végpontoké (`settings.manage`), és csak ahol az OS a teszt-webshopba írhat (`webshop-coupons`).
+     */
+    id: "webshop-coupons",
+    surfaces: ["web"],
+    visibility: permission(PERMISSIONS.SETTINGS_MANAGE),
+    feature: "webshop-coupons",
+  },
+  {
+    /**
+     * A WEBSHOP SZÁLLÍTÁSI DÍJAI ÉS FIZETÉSI MÓDJAI (/webshop/szallitas-fizetes; kártya e0e2378b). Nem menüpont: a Webshop
+     * beállítások lap kártyája. Ugyanaz a jog, mint a végpontoké (`settings.manage`), és csak ahol az OS a teszt-webshopba
+     * írhat (`webshop-shipping-settings`).
+     */
+    id: "webshop-shipping-settings",
+    surfaces: ["web"],
+    visibility: permission(PERMISSIONS.SETTINGS_MANAGE),
+    feature: "webshop-shipping-settings",
+  },
+  {
+    /**
+     * A WEBSHOP HŰSÉGPONT- ÉS ÁRSZABÁLYAI (/webshop/arszabalyok; acrobot 60467): a pontbeváltás és az Omnibus-küszöb. Nem
+     * menüpont: a Webshop beállítások lap kártyája. Ugyanaz a jog, mint a végpontoké (`settings.manage`), és csak ahol az OS
+     * a teszt-webshopba írhat (`webshop-price-rules`).
+     */
+    id: "webshop-price-rules",
+    surfaces: ["web"],
+    visibility: permission(PERMISSIONS.SETTINGS_MANAGE),
+    feature: "webshop-price-rules",
+  },
+  {
+    /**
+     * A WEBSHOP VEVŐI SZÖVEGEI (/webshop/vevoi-szovegek; kártya 7bfca4eb): a kirakat vevőnek szóló szövegei a vevő útja szerint.
+     * Nem menüpont: a Webshop beállítások lap kártyája. Ugyanaz a jog, mint a végpontoké (`settings.manage`), és csak ahol az OS
+     * a teszt-webshopba írhat (`webshop-customer-texts`).
+     */
+    id: "webshop-customer-texts",
+    surfaces: ["web"],
+    visibility: permission(PERMISSIONS.SETTINGS_MANAGE),
+    feature: "webshop-customer-texts",
+  },
+  {
+    /**
+     * A VEVŐI SZÖVEGEK LAP WEBSHOP-RÉSZE (t-20261203-torzskartya-szoveg-eles, acrobot 65429): a lap ott is megvan, ahol csak a törzskártya
+     * van bekapcsolva (`webshop-customer-texts`), és ott a kirakat szövegei nincsenek rajta. Ez a kapcsoló-hordozó azt mondja meg a
+     * kliensnek, hogy a webshop szövegei IS ott vannak (`MEDUSA_WEBSHOP_CUSTOMER_TEXTS=true`), hogy a Beállítások csempéje a valót írja.
+     * Nem menüpont és nem oldal; ugyanaz a jog, mint a lapé.
+     */
+    id: "webshop-customer-texts-shop",
+    surfaces: ["web"],
+    visibility: permission(PERMISSIONS.SETTINGS_MANAGE),
+    feature: "webshop-customer-texts-shop",
+  },
+  {
+    /**
+     * A WEBSHOP AJÁNDÉKKÁRTYÁI (/webshop/ajandekkartyak; kártya 495c0007). Nem menüpont: a Webshop beállítások lap kártyája.
+     * Ugyanaz a jog, mint a végpontoké (`settings.manage`), és csak ahol az OS a teszt-webshopba írhat (`webshop-gift-cards`).
+     */
+    id: "webshop-gift-cards",
+    surfaces: ["web"],
+    visibility: permission(PERMISSIONS.SETTINGS_MANAGE),
+    feature: "webshop-gift-cards",
+  },
+  {
+    /**
+     * AZ AI SZÓJEGYZÉKE (/beallitasok/ai-szojegyzek; kártya 7a5ea203, C3): a rövidítések, amiket a modell kibont, a magyar nevükkel, verziózva.
+     * Nem menüpont: a Beállítások lap kártyája. Ugyanaz a jog, mint a végpontoké (`settings.manage`), és csak ahol az OS írhatja
+     * (`ai-glossary`, az `AI_GLOSSARY_EDITOR` kapcsoló).
+     */
+    id: "ai-glossary",
+    surfaces: ["web"],
+    visibility: permission(PERMISSIONS.SETTINGS_MANAGE),
+    feature: "ai-glossary",
   },
   {
     id: "settings-general",
@@ -743,6 +898,18 @@ export const NAVIGATION_ENTRIES: readonly NavigationEntry[] = [
     id: "quote-templates",
     surfaces: ["web"],
     visibility: permission(PERMISSIONS.QUOTES_TEMPLATES_MANAGE),
+    feature: "quotes",
+  },
+  {
+    /**
+     * THE ORDER BACKLOG SETTING (Picasso 3.8): how many days without movement
+     * before the Orders list calls an open order backlogged. Moved here from the
+     * list, where it sat as a field next to the filters. Seen with the same right
+     * as the Orders list; the page itself only lets `quotes.manage` save.
+     */
+    id: "partner-order-backlog",
+    surfaces: ["web"],
+    visibility: permission(PERMISSIONS.QUOTES_VIEW),
     feature: "quotes",
   },
   {

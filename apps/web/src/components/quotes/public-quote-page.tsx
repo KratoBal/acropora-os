@@ -6,7 +6,7 @@ import {
   PilotInput,
   type PilotTableColumn,
 } from "@acropora/ui";
-import type { PublicQuoteDto } from "@acropora/types";
+import type { PublicQuoteDto, PublicQuoteTotalDto } from "@acropora/types";
 import {
   useEffect,
   useMemo,
@@ -37,6 +37,35 @@ async function failure(response: Response, fallback: string): Promise<string> {
 
 type QuoteItem = PublicQuoteDto["items"][number];
 
+/**
+ * THE TAG UNDER AN OPTIONAL ITEM'S NAME (card 2540d9d4, Luca 2026-11-26), as on the PDF: an addition, or the item it stands in for
+ * (the server names it: `replacesName`).
+ */
+export function optionalItemLabel(item: QuoteItem): string {
+  // ALTERNATÍVA (Luca 2026-11-27): ha ugyanazt a tételt több opció is kiváltja, az ügyfél közülük egyet választ
+  return item.replacesName
+    ? `Opcionális · „${item.replacesName}” helyett${item.alternativeOf !== null ? " · válassz egyet" : ""}`
+    : "Opcionális · kiegészítés";
+}
+
+/** The tag as a line of its own under the name. */
+function OptionalTag({ item }: { item: QuoteItem }) {
+  return (
+    <span className="block text-xs font-semibold text-pilot-aqua-700">
+      {optionalItemLabel(item)}
+    </span>
+  );
+}
+
+/** A kiváltott tétel jelölése (a név marad látható, az összeg áthúzva, a végösszegbe nem számít). */
+function ReplacedTag() {
+  return (
+    <span className="block text-xs font-semibold text-pilot-grey-600">
+      Kiváltva
+    </span>
+  );
+}
+
 export const QUOTE_ITEM_TABLE_MIN_WIDTH = 640;
 
 /*
@@ -50,20 +79,32 @@ export function quoteItemColumns({
   canChoose,
   chosen,
   setChosen,
+  isReplaced = () => false,
+  alternativesOf = () => [],
 }: {
   currency: string;
   canChoose: boolean;
   chosen: string[];
   setChosen: Dispatch<SetStateAction<string[]>>;
+  /** az azonos tételt kiváltó TÖBBI opció azonosítói: a bejelölés leveszi őket (egy tételt egy opció válthat ki, Luca 2026-11-27) */
+  alternativesOf?: (item: QuoteItem) => string[];
+  /** a kiváltott tétel (a kiválasztás szerint): áthúzva, "Kiváltva" jelöléssel, a végösszegbe nem számít */
+  isReplaced?: (item: QuoteItem) => boolean;
 }): PilotTableColumn<QuoteItem>[] {
   return [
     {
       id: "name",
       header: "Tétel",
       cell: (item) => (
-        <span className="text-pilot-grey-900">
+        <span
+          className={
+            isReplaced(item)
+              ? "text-pilot-grey-500 line-through"
+              : "text-pilot-grey-900"
+          }
+        >
           {item.isOptional && item.id && canChoose ? (
-            <label className="flex items-center gap-2">
+            <label className="flex items-start gap-2">
               <input
                 type="checkbox"
                 checked={chosen.includes(item.id)}
@@ -71,24 +112,27 @@ export function quoteItemColumns({
                   // Read before the updater runs: a controlled checkbox is put back to its
                   // state value, so a lazily run updater would see the old `checked`.
                   const checked = event.target.checked;
+                  const others = alternativesOf(item);
                   setChosen((current) =>
                     checked
-                      ? [...current, item.id!]
+                      ? [
+                          ...current.filter((id) => !others.includes(id)),
+                          item.id!,
+                        ]
                       : current.filter((id) => id !== item.id),
                   );
                 }}
               />
-              {item.name}
-              <span className="text-xs text-pilot-grey-500">(opcionális)</span>
+              <span>
+                {item.name}
+                <OptionalTag item={item} />
+              </span>
             </label>
           ) : (
             <>
               {item.name}
-              {item.isOptional ? (
-                <span className="ml-2 text-xs text-pilot-grey-500">
-                  (opcionális)
-                </span>
-              ) : null}
+              {item.isOptional ? <OptionalTag item={item} /> : null}
+              {isReplaced(item) ? <ReplacedTag /> : null}
             </>
           )}
         </span>
@@ -109,7 +153,15 @@ export function quoteItemColumns({
       align: "right",
       nowrap: true,
       cell: (item) =>
-        formatQuoteMoney(item.unitNetPrice, currency, { fractionDigits: 2 }),
+        isReplaced(item) ? (
+          <span className="line-through">
+            {formatQuoteMoney(item.unitNetPrice, currency, {
+              fractionDigits: 2,
+            })}
+          </span>
+        ) : (
+          formatQuoteMoney(item.unitNetPrice, currency, { fractionDigits: 2 })
+        ),
     },
     {
       id: "netTotal",
@@ -117,7 +169,14 @@ export function quoteItemColumns({
       width: "130px",
       align: "right",
       nowrap: true,
-      cell: (item) => formatQuoteMoney(item.netTotal, currency),
+      cell: (item) =>
+        isReplaced(item) ? (
+          <span className="line-through">
+            {formatQuoteMoney(item.netTotal, currency)}
+          </span>
+        ) : (
+          formatQuoteMoney(item.netTotal, currency)
+        ),
     },
   ];
 }
@@ -133,6 +192,8 @@ export function PublicQuotePage({ token }: { token: string }) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [chosen, setChosen] = useState<string[]>([]);
+  // a kiválasztás végösszege: a SZERVER számolja (kiváltott tétel), a lap csak mutatja
+  const [selection, setSelection] = useState<PublicQuoteTotalDto | null>(null);
   const [agreed, setAgreed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [acceptError, setAcceptError] = useState<string | null>(null);
@@ -155,6 +216,26 @@ export function PublicQuotePage({ token }: { token: string }) {
     };
   }, [token]);
 
+  useEffect(() => {
+    if (!chosen.length || quote?.state !== "OPEN") {
+      setSelection(null);
+      return;
+    }
+    let live = true;
+    publicQuotesApi
+      .total(token, { selectedOptionalItemIds: chosen })
+      .then(async (response) => {
+        if (!live) return;
+        setSelection(
+          response.ok ? ((await response.json()) as PublicQuoteTotalDto) : null,
+        );
+      })
+      .catch(() => live && setSelection(null));
+    return () => {
+      live = false;
+    };
+  }, [chosen, quote?.state, token]);
+
   const accept = async () => {
     setBusy(true);
     setAcceptError(null);
@@ -176,6 +257,37 @@ export function PublicQuotePage({ token }: { token: string }) {
       setBusy(false);
     }
   };
+
+  const offered = quote?.items.filter((item) => !item.isOptional) ?? [];
+  const optional = quote?.items.filter((item) => item.isOptional) ?? [];
+  // az áthúzott (kiváltott) tétel: elfogadás után a szerver jelölése, előtte a bejelöléskor kért kiválasztás szerint
+  const isReplaced = (item: QuoteItem) =>
+    quote?.state === "ACCEPTED"
+      ? item.replaced
+      : (selection?.replacedItems.includes(quote?.items.indexOf(item) ?? -1) ??
+        false);
+  // az azonos tételt kiváltó többi opció (a `alternativeOf` ugyanaz): az egyik bejelölése leveszi a többit
+  const alternativesOf = (item: QuoteItem) =>
+    item.alternativeOf === null
+      ? []
+      : (quote?.items ?? [])
+          .filter(
+            (other) =>
+              other !== item &&
+              other.alternativeOf === item.alternativeOf &&
+              other.id !== null,
+          )
+          .map((other) => other.id!);
+  const columns = quoteItemColumns({
+    currency: quote?.currency ?? "HUF",
+    canChoose: quote?.state === "OPEN",
+    chosen,
+    setChosen,
+    isReplaced,
+    alternativesOf,
+  });
+  const rowKey = (item: QuoteItem) =>
+    item.id ?? `${quote?.items.indexOf(item)}-${item.name}`;
 
   return (
     <PilotThemeRoot
@@ -204,6 +316,12 @@ export function PublicQuotePage({ token }: { token: string }) {
             <p className="text-sm text-pilot-grey-600">
               {quote.customerName ? `${quote.customerName} · ` : ""}Érvényes:{" "}
               {formatQuoteDay(quote.validUntil)}
+              {quote.modifiedAt ? (
+                <span data-testid="public-quote-modified">
+                  {" "}
+                  · Módosítva: {formatQuoteDay(quote.modifiedAt)}
+                </span>
+              ) : null}
             </p>
             <a
               className="inline-block text-sm font-medium text-pilot-aqua-700 underline"
@@ -215,30 +333,77 @@ export function PublicQuotePage({ token }: { token: string }) {
             </a>
           </header>
 
+          {/*
+            THE OPTIONAL ITEMS APART (card 2540d9d4, Luca 2026-11-26), as on the PDF: the offered items first, then the optional ones
+            in a group of their own that says they are not part of the total, each tagged; under the total, the one with them.
+          */}
           <section className="rounded-xl bg-white ring-1 ring-pilot-grey-200">
-            <PilotDataTable
-              columns={quoteItemColumns({
-                currency: quote.currency,
-                canChoose: quote.state === "OPEN",
-                chosen,
-                setChosen,
-              })}
-              rows={quote.items}
-              rowKey={(item) =>
-                item.id ?? `${quote.items.indexOf(item)}-${item.name}`
-              }
-              rowTestId="quote-item-row"
-              minWidth={QUOTE_ITEM_TABLE_MIN_WIDTH}
-            />
+            {offered.length ? (
+              <PilotDataTable
+                columns={columns}
+                rows={offered}
+                rowKey={rowKey}
+                rowTestId="quote-item-row"
+                minWidth={QUOTE_ITEM_TABLE_MIN_WIDTH}
+              />
+            ) : null}
+            {optional.length ? (
+              <div
+                className={
+                  offered.length ? "border-t border-pilot-grey-100" : undefined
+                }
+              >
+                <div className="px-4 pt-4">
+                  <h2 className="text-sm font-semibold text-pilot-grey-900">
+                    Opcionális tételek
+                  </h2>
+                  <p className="text-xs text-pilot-grey-600">
+                    Nem részei a végösszegnek.
+                    {quote.state === "OPEN"
+                      ? " Jelöld be, amelyiket kéred."
+                      : ""}
+                  </p>
+                </div>
+                <PilotDataTable
+                  columns={columns}
+                  rows={optional}
+                  rowKey={rowKey}
+                  rowTestId="quote-item-row"
+                  minWidth={QUOTE_ITEM_TABLE_MIN_WIDTH}
+                />
+              </div>
+            ) : null}
             <div className="space-y-1 border-t border-pilot-grey-100 px-4 py-3 text-right text-sm">
               <p className="font-semibold text-pilot-grey-900">
-                Nettó összesen:{" "}
-                {formatQuoteMoney(quote.netTotal, quote.currency)} + ÁFA
+                {quote.state === "ACCEPTED" && quote.acceptedNetTotal
+                  ? "Elfogadott nettó összeg: "
+                  : "Nettó összesen: "}
+                {formatQuoteMoney(
+                  quote.state === "ACCEPTED" && quote.acceptedNetTotal
+                    ? quote.acceptedNetTotal
+                    : quote.netTotal,
+                  quote.currency,
+                )}{" "}
+                + ÁFA
               </p>
-              {Number(quote.optionalNetTotal) > 0 ? (
+              {selection && chosen.length ? (
+                <p className="font-semibold text-pilot-aqua-700">
+                  A kiválasztott tételekkel:{" "}
+                  {formatQuoteMoney(selection.netTotal, quote.currency)} + ÁFA
+                </p>
+              ) : null}
+              {optional.length && quote.state !== "ACCEPTED" ? (
                 <p className="text-pilot-grey-600">
-                  Opcionális tételek: +
-                  {formatQuoteMoney(quote.optionalNetTotal, quote.currency)}
+                  Az opcionális tételekkel együtt
+                  {quote.hasAlternatives
+                    ? " (a legdrágább alternatívával)"
+                    : ""}
+                  :{" "}
+                  {formatQuoteMoney(
+                    quote.netTotalWithOptionals,
+                    quote.currency,
+                  )}{" "}
+                  + ÁFA
                 </p>
               ) : null}
             </div>

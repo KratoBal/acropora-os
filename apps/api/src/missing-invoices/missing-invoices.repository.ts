@@ -1,6 +1,6 @@
 import { loadCollectedPdfIndex } from "../billing/incoming-collected-pdf.js";
 import { attachedPdfIds } from "../billing/incoming-pdf-attach.js";
-import { incomingPdfIds } from "../billing/incoming-pdf-state.js";
+import { pdfIdsToRead } from "../billing/supplier-bank-account-extract.js";
 import { postedPurchaseForArrival } from "../billing/purchase-incoming.js";
 import { InvoiceCollectionRepository } from "./collection/invoice-collection.repository.js";
 import type {
@@ -477,11 +477,17 @@ export interface PackageBillingRow {
   /** külföldi szállítónál itt áll az adószám: az azonosság ebből épül, ha a `supplierTaxNumber` üres */
   supplierEuTaxNumber: string | null;
   sourceDocumentId: string | null;
+  /** a feed hozott-e valódi PDF-et; hamis mellett a `sourceDocumentId` az XML-adatlap (`pdfIdsToRead`) */
+  hasPdf: boolean;
   grossAmount: Prisma.Decimal;
   currency: string;
   issueDate: Date;
   /** A soron álló „Papíron megvan” jelölés (a párosított terhelésen álló külön). */
   paperOriginalAt: Date | null;
+  /** a sor forrása, a számlán álló fizetési mód és hogy a Számlázz.hu ismer-e fizetést: a „Fizetve” módú számla rendezett (`isIssuerPaid`, acrobot 58530) */
+  source: string;
+  paymentMethod: string | null;
+  paymentsKnown: boolean | null;
   /** A PDF-et hordozhatő dokumentumok azonosítói, a használat sorrendjében. */
   pdfIds: string[];
 }
@@ -845,6 +851,25 @@ export class MissingInvoicesRepository {
     if (row)
       return { kind: "billingRow", sourceDocumentId: row.sourceDocumentId };
     return { kind: "unknown" };
+  }
+
+  /**
+   * A JAVASOLT SZÁMLÁK KÖZÖTT VÁRÓ DOKUMENTUMOK (kártya 3e166786, J1): ugyanaz a halmaz, mint a Javasolt számlák lapé (`UNASSIGNED` és
+   * `SUGGESTED`), csak a jelzéshez kellő mezőkkel. Tartalmat nem olvas.
+   */
+  pendingSuggestionDocuments() {
+    return this.database.incomingSupplierDocument.findMany({
+      where: { reviewState: { in: ["UNASSIGNED", "SUGGESTED"] } },
+      select: {
+        id: true,
+        reviewState: true,
+        fileName: true,
+        sender: true,
+        receivedAt: true,
+        createdAt: true,
+        textReading: true,
+      },
+    });
   }
 
   /** A jelöltek egy dátumablakban, mind a négy forrásból. */
@@ -1418,10 +1443,14 @@ export class MissingInvoicesRepository {
           supplierTaxNumber: true,
           supplierEuTaxNumber: true,
           sourceDocumentId: true,
+          hasPdf: true,
           grossAmount: true,
           currency: true,
           issueDate: true,
           paperOriginalAt: true,
+          source: true,
+          paymentMethod: true,
+          paymentsKnown: true,
         },
         orderBy: [{ issueDate: "asc" }, { documentNumber: "asc" }],
       }),
@@ -1441,7 +1470,13 @@ export class MissingInvoicesRepository {
       refs,
       rows: rows.map((row) => ({
         ...row,
-        pdfIds: incomingPdfIds(row, { attached, collected }),
+        /*
+          A FEED SAJÁT DOKUMENTUMA CSAK AKKOR, HA PDF (t-20261202-novemberi-csomag): a Számlázz.hu feed `sourceDocumentId`-ja
+          `hasPdf` hamis mellett az XML-adatlapra mutat. A csomag eddig azt vette első fájlnak, és a borító „nem PDF, nincs benne”-t
+          írt egy olyan számlára, aminek a PDF-je egyszerűen nem érkezett meg (2026-11: a hiányzó 8 mind ilyen). Ugyanaz a szabály,
+          mint a #2800 és a #2805 olvasóinál (`pdfIdsToRead`): így a jelzés „a PDF hiányzik”.
+        */
+        pdfIds: pdfIdsToRead(row, { attached, collected }),
       })),
     };
   }

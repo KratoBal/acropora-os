@@ -6,6 +6,14 @@ import { MedusaConnectionService } from "./medusa-connection.service.js";
 import { MedusaConnectionStartupValidator } from "./medusa-connection-startup.validator.js";
 import { MedusaCredentialCryptoService } from "./medusa-credential-crypto.service.js";
 import { MedusaCredentialProvider } from "./medusa-credential.provider.js";
+import { MedusaPriceDedupeController } from "./medusa-price-dedupe.controller.js";
+import { MedusaPriceDedupeService } from "./medusa-price-dedupe.service.js";
+import { MedusaPriceAuditController } from "./medusa-price-audit.controller.js";
+import { MedusaRedirectPlanController } from "./medusa-redirect-plan.controller.js";
+import { MedusaRedirectPlanService } from "./medusa-redirect-plan.service.js";
+import { MedusaPriceStopsController } from "./medusa-price-stops.controller.js";
+import { MedusaPriceStopsService } from "./medusa-price-stops.service.js";
+import { MedusaPriceAuditService } from "./medusa-price-audit.service.js";
 import { MedusaPickupAdoptionController } from "./medusa-pickup-adoption.controller.js";
 import { MedusaPickupAdoptionService } from "./medusa-pickup-adoption.service.js";
 import { MedusaProjectionScheduler } from "./medusa-projection.scheduler.js";
@@ -33,8 +41,12 @@ import { MedusaInventoryScheduler } from "./medusa-inventory.scheduler.js";
 @Module({
   controllers: [
     MedusaConnectionController,
+    MedusaRedirectPlanController,
     MedusaProjectionStatusController,
     MedusaPickupAdoptionController,
+    MedusaPriceAuditController,
+    MedusaPriceStopsController,
+    MedusaPriceDedupeController,
   ],
   providers: [
     MedusaConnectionRepository,
@@ -45,6 +57,10 @@ import { MedusaInventoryScheduler } from "./medusa-inventory.scheduler.js";
     MedusaProjectionScheduler,
     MedusaInventoryScheduler,
     MedusaPickupAdoptionService,
+    MedusaPriceAuditService,
+    MedusaPriceStopsService,
+    MedusaPriceDedupeService,
+    MedusaRedirectPlanService,
   ],
   exports: [
     MedusaConnectionService,

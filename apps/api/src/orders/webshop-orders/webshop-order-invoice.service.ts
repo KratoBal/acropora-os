@@ -17,12 +17,20 @@ import {
   type WebshopInvoiceConfirmation,
   type WebshopInvoiceIssueResult,
   type WebshopInvoiceSummary,
+  type WebshopProformaAdvance,
+  type WebshopProformaSummary,
   type WebshopOrderDetail,
   type WebshopOrderStatus,
 } from "@acropora/types";
+import { Prisma } from "@acropora/database";
 
 import { BillingDocumentEmailDraftService } from "../../billing/billing-document-email-draft.service.js";
 import { BillingDocumentEmailService } from "../../billing/billing-document-email.service.js";
+import {
+  advanceRateUncovered,
+  finalBalanceMismatch,
+  grossByVatRate,
+} from "../../billing/billing-document-issue.js";
 import { BillingDocumentIssueService } from "../../billing/billing-document-issue.service.js";
 import { BillingDocumentsService } from "../../billing/billing-documents.service.js";
 import type { BillingDocumentDraftDto } from "../../billing/dto/billing-document-draft.dto.js";
@@ -33,20 +41,27 @@ import {
   buyerMismatch,
   customerKeyOf,
   deliveryNoteDraftOf,
+  cancelledOrderOf,
+  cancelledOrderRefusal,
   invoiceDraftOf,
   invoiceRefusal,
   newCustomerOf,
   orderTaxKeyOf,
   orderLanguageOf,
+  advanceProformaDraftOf,
   proformaDraftOf,
   proformaRefusal,
 } from "./webshop-order-invoice.rules.js";
+import { loyaltyInvoiceShapeOf } from "./webshop-order-credits.rules.js";
 import {
   BANK_TRANSFER_PROVIDER_ID,
   orderPaymentProviderId,
+  primaryPaymentCollection,
 } from "./webshop-orders.rules.js";
 import { WebshopOrdersRepository } from "./webshop-orders.repository.js";
 import { WebshopOrdersService } from "./webshop-orders.service.js";
+import { WebshopOrderTaxCheckService } from "./webshop-order-tax-check.service.js";
+import { taxCheckRefusal } from "./webshop-order-tax-check.rules.js";
 
 const statusOf = (
   code: string | null | undefined,
@@ -54,6 +69,25 @@ const statusOf = (
   code && (WEBSHOP_ORDER_STATUSES as readonly string[]).includes(code)
     ? (code as WebshopOrderStatus)
     : null;
+
+/**
+ * THE DOCUMENT IS THE MONEY THAT CAME IN (S1, S2): it goes out paid, so its gross must be the transfer, to the fillér. An order
+ * changed since the proforma (a line edit) would issue a paid document for an amount nobody paid.
+ */
+function requireTransferGross(
+  saved: BillingDocumentDetail,
+  paid: { amount: string; currency: string },
+  what: string,
+): void {
+  if (
+    Math.round(Number(saved.totals.grossAmount) * 100) !==
+      Math.round(Number(paid.amount) * 100) ||
+    saved.currency.toUpperCase() !== paid.currency.toUpperCase()
+  )
+    throw new ConflictException(
+      `${what} bruttója (${Number(saved.totals.grossAmount)} ${saved.currency}) nem egyezik a beérkezett utalással (${Number(paid.amount)} ${paid.currency}): a rendelés a díjbekérő óta változott. ${what} nem készül el; nézd meg a rendelést és a díjbekérőt.`,
+    );
+}
 
 /**
  * A WEBSHOP RENDELÉS SZÁMLÁJA (Rendelések, 4. PR). A rendelésből vázlat
@@ -84,6 +118,7 @@ export class WebshopOrderInvoiceService {
     private readonly issuing: BillingDocumentIssueService,
     private readonly email: BillingDocumentEmailService,
     private readonly emailDrafts: BillingDocumentEmailDraftService,
+    private readonly taxCheck: WebshopOrderTaxCheckService,
   ) {}
 
   /**
@@ -102,9 +137,20 @@ export class WebshopOrderInvoiceService {
     user: AuthenticatedUser,
     now = new Date(),
     confirmation?: BillingIssueConfirmation,
+    /** An advance proforma (card d31a66a3, 2a): the same one the window was opened with. */
+    advance?: WebshopProformaAdvance,
+    /** The amount the window showed: every first send carries it, and the issue checks it (barracuda on #2837). */
+    shownGross?: string,
   ): Promise<WebshopOrderDetail> {
     return this.serial(orderId, () =>
-      this.sendProformaNow(orderId, user, now, confirmation),
+      this.sendProformaNow(
+        orderId,
+        user,
+        now,
+        confirmation,
+        advance,
+        shownGross,
+      ),
     );
   }
 
@@ -117,9 +163,10 @@ export class WebshopOrderInvoiceService {
     orderId: string,
     user: AuthenticatedUser,
     now = new Date(),
-  ): Promise<WebshopInvoiceSummary> {
+    advance?: WebshopProformaAdvance,
+  ): Promise<WebshopProformaSummary> {
     return this.serial(orderId, async () => {
-      const prepared = await this.prepareProforma(orderId, user, now);
+      const prepared = await this.prepareProforma(orderId, user, now, advance);
       if (prepared.kind === "issued")
         throw new ConflictException(
           "A díjbekérő már ki van állítva: az újraküldés nem kér megerősítést.",
@@ -130,7 +177,13 @@ export class WebshopOrderInvoiceService {
         now,
         prepared.order.email?.trim() || null,
       );
-      return { ...summary, documentId: prepared.saved.id };
+      return {
+        ...summary,
+        documentId: prepared.saved.id,
+        // what the proforma asks for, so the window can say it (an advance's first send checks it back)
+        grossAmount: prepared.saved.totals.grossAmount,
+        advance: advance !== undefined,
+      };
     });
   }
 
@@ -142,6 +195,7 @@ export class WebshopOrderInvoiceService {
     orderId: string,
     user: AuthenticatedUser,
     now: Date,
+    advance?: WebshopProformaAdvance,
   ): Promise<
     | { kind: "issued"; order: MedusaOrderDetailRow }
     | {
@@ -153,8 +207,9 @@ export class WebshopOrderInvoiceService {
     this.requireIssuing();
     const { order, status } = await this.orders.source(orderId);
     if (
-      orderPaymentProviderId(order.payment_collections?.[0]) !==
-      BANK_TRANSFER_PROVIDER_ID
+      orderPaymentProviderId(
+        primaryPaymentCollection(order.payment_collections),
+      ) !== BANK_TRANSFER_PROVIDER_ID
     )
       throw new ConflictException(
         "Díjbekérő csak előre utalásos rendeléshez küldhető.",
@@ -188,15 +243,35 @@ export class WebshopOrderInvoiceService {
       );
     if (proforma?.status === "ISSUED") return { kind: "issued", order };
 
+    /*
+      A NAV ÁLTAL ISMERETLEN VAGY HIBÁS ALAKÚ ADÓSZÁMRA NEM ÁLLÍTUNK KI SZÁMLÁT (kártya c977aed2, P2). A vevő létrehozása ELŐTT áll: egy hibás adószámmal ne maradjon utána OS-partner. A kirakat pénztára a céges vásárlás adószámát
+      a formátum és az ellenőrző számjegy szerint őrzi; hogy a cég LÉTEZIK-e, itt dől el, a kiállítás előtt. Csak a NAV egyértelmű
+      "nincs ilyen" válasza állít meg: ha a NAV nem érhető el, a számla nem akad el rajta.
+    */
+    const taxRefusal = taxCheckRefusal(await this.taxCheck.check(order));
+    if (taxRefusal) throw new ConflictException(taxRefusal);
+
     const customerId = await this.customerFor(order, user);
     const buyer = await this.repository.customerBuyer(customerId);
     if (!buyer)
       throw new ConflictException("A rendelés OS-partnere nem található.");
     const mismatch = buyerMismatch(order, buyer);
     if (mismatch) throw new ConflictException(mismatch);
-    const draft = proformaDraftOf(order, { customerId, now });
+    // an advance proforma asks for part of the total (card d31a66a3, 2a); without one, the whole order as before
+    const draft = advance
+      ? advanceProformaDraftOf(order, {
+          customerId,
+          now,
+          loyaltyShape: loyaltyInvoiceShapeOf(),
+          advance,
+        })
+      : proformaDraftOf(order, {
+          customerId,
+          now,
+          loyaltyShape: loyaltyInvoiceShapeOf(),
+        });
     if (!draft.ok) throw new UnprocessableEntityException(draft.message);
-    const saved: BillingDocumentDetail = proforma
+    let saved: BillingDocumentDetail = proforma
       ? await this.documents.update(
           proforma.id,
           this.dto({
@@ -207,6 +282,15 @@ export class WebshopOrderInvoiceService {
           }),
         )
       : await this.documents.create(this.dto(draft.draft), user);
+    /*
+      the document carries what it is (card 2c5fbfb5): the shop is told an advance only for a proforma made as one. A changed mark
+      is a write, so the draft's `updatedAt` moves: the issue checks it (`billing-document-issue.service`, "A vázlatot időközben
+      mentették"), so the send goes on with the fresh one, not the one the save answered (the #2844 regression, acrobot 61414).
+    */
+    if (
+      await this.repository.markProformaAdvance(saved.id, advance !== undefined)
+    )
+      saved = await this.documents.detail(saved.id);
     return { kind: "draft", saved, order };
   }
 
@@ -215,14 +299,31 @@ export class WebshopOrderInvoiceService {
     user: AuthenticatedUser,
     now: Date,
     confirmation?: BillingIssueConfirmation,
+    advance?: WebshopProformaAdvance,
+    shownGross?: string,
   ): Promise<WebshopOrderDetail> {
-    const prepared = await this.prepareProforma(orderId, user, now);
+    const prepared = await this.prepareProforma(orderId, user, now, advance);
     const { order } = prepared;
     if (prepared.kind === "draft") {
       // a new proforma is made only through the window (a resend needs none): the route's one caller is the page
       if (!confirmation)
         throw new BadRequestException(
           "A díjbekérő kiállítása előtt nyisd meg a megerősítést.",
+        );
+      /*
+        THE AMOUNT THE WINDOW SHOWED IS THE AMOUNT ISSUED (card d31a66a3, 2a; barracuda on #2837): the window's digest covers the
+        buyer and the dates, not the lines, and an advance proforma's lines come from what the person typed. So every first send
+        carries the amount its window showed, with an advance or without: a window opened for an advance and a send that comes
+        without it (a stale tab, a retry) would otherwise issue the whole order's proforma the person never saw. A send with
+        another amount, or none, stops here instead of issuing what was not shown.
+      */
+      if (shownGross === undefined)
+        throw new BadRequestException(
+          "A díjbekérő összege hiányzik a kiküldésből: nyisd meg újra a megerősítést.",
+        );
+      if (Number(shownGross) !== Number(prepared.saved.totals.grossAmount))
+        throw new ConflictException(
+          "A díjbekérő összege nem az, amit a megerősítés mutatott. Nyisd meg újra a megerősítést.",
         );
       // what the window showed is what the proforma carries (the shared issuer re-checks the digest and the dates)
       await this.issuing.issue(
@@ -296,8 +397,90 @@ export class WebshopOrderInvoiceService {
     confirmation?: WebshopInvoiceConfirmation,
   ): Promise<WebshopInvoiceIssueResult<WebshopOrderDetail>> {
     return this.serial(orderId, () =>
-      this.issueNow(orderId, user, now, confirmation),
+      this.issueNow(
+        (id, by, at) => this.prepareInvoice(id, by, at),
+        orderId,
+        user,
+        now,
+        confirmation,
+      ),
     );
+  }
+
+  /**
+   * THE ADVANCE INVOICE OF AN ADVANCE TRANSFER (card d31a66a3, S2): the same window and issue as the order's invoice, on the
+   * draft made from the advance proforma (`prepareAdvance`). The route requires the confirmation.
+   */
+  issueAdvance(
+    orderId: string,
+    user: AuthenticatedUser,
+    now = new Date(),
+    confirmation?: WebshopInvoiceConfirmation,
+  ): Promise<WebshopInvoiceIssueResult<WebshopOrderDetail>> {
+    return this.serial(orderId, () =>
+      this.issueNow(
+        (id, by, at) => this.prepareAdvance(id, by, at),
+        orderId,
+        user,
+        now,
+        confirmation,
+      ),
+    );
+  }
+
+  /**
+   * THE FINAL INVOICE ON THE BALANCE (card d31a66a3, S4): the same window and issue as the order's invoice, on the draft made
+   * from the advance invoice with the whole order's lines (`prepareFinal`). The route requires the confirmation.
+   */
+  issueFinal(
+    orderId: string,
+    user: AuthenticatedUser,
+    now = new Date(),
+    confirmation?: WebshopInvoiceConfirmation,
+  ): Promise<WebshopInvoiceIssueResult<WebshopOrderDetail>> {
+    return this.serial(orderId, () =>
+      this.issueNow(
+        (id, by, at) => this.prepareFinal(id, by, at),
+        orderId,
+        user,
+        now,
+        confirmation,
+      ),
+    );
+  }
+
+  /** The final invoice's confirmation window: the draft the issue makes, saved, and the shared summary of it. */
+  finalSummary(
+    orderId: string,
+    user: AuthenticatedUser,
+    now = new Date(),
+  ): Promise<WebshopInvoiceSummary> {
+    return this.serial(orderId, async () => {
+      const prepared = await this.prepareFinal(orderId, user, now);
+      if (prepared.kind === "issued")
+        throw new ConflictException(
+          "A rendelés végszámlája már ki van állítva.",
+        );
+      const summary = await this.issuing.summary(prepared.saved.id, now);
+      return { ...summary, documentId: prepared.saved.id };
+    });
+  }
+
+  /** The advance invoice's confirmation window: the draft the issue makes, saved, and the shared summary of it. */
+  advanceSummary(
+    orderId: string,
+    user: AuthenticatedUser,
+    now = new Date(),
+  ): Promise<WebshopInvoiceSummary> {
+    return this.serial(orderId, async () => {
+      const prepared = await this.prepareAdvance(orderId, user, now);
+      if (prepared.kind === "issued")
+        throw new ConflictException(
+          "A rendelés előlegszámlája már ki van állítva.",
+        );
+      const summary = await this.issuing.summary(prepared.saved.id, now);
+      return { ...summary, documentId: prepared.saved.id };
+    });
   }
 
   /**
@@ -330,12 +513,17 @@ export class WebshopOrderInvoiceService {
   }
 
   private async issueNow(
+    prepare: (
+      orderId: string,
+      user: AuthenticatedUser,
+      now: Date,
+    ) => ReturnType<WebshopOrderInvoiceService["prepareInvoice"]>,
     orderId: string,
     user: AuthenticatedUser,
     now: Date,
     confirmation?: WebshopInvoiceConfirmation,
   ): Promise<WebshopInvoiceIssueResult<WebshopOrderDetail>> {
-    const prepared = await this.prepareInvoice(orderId, user, now);
+    const prepared = await prepare(orderId, user, now);
     if (prepared.kind === "issued")
       return { order: await this.orders.detail(orderId, now), mail: null };
     const { saved, order } = prepared;
@@ -447,20 +635,20 @@ export class WebshopOrderInvoiceService {
     const { order, status } = await this.orders.source(orderId);
     const refusal = invoiceRefusal(statusOf(status?.status));
     if (refusal) throw new ConflictException(refusal);
+    const paid =
+      orderPaymentProviderId(
+        primaryPaymentCollection(order.payment_collections),
+      ) === BANK_TRANSFER_PROVIDER_ID
+        ? await this.paidTransfer(orderId, "whole")
+        : null;
+
     /*
-      ELŐRE UTALÁSNÁL AZ OS NEM ÁLLÍT KI SZÁMLÁT (bb3a6bd5; Balázs, 2026-10-06
-      18:22 UTC: „be van kapcsolva az automatikus szamlazas ha kifizetik a
-      dijbekerot”). A Számlázz.hu Autokassza a kifizetett díjbekérőből maga
-      állítja ki, és a kimenő továbbítás behozza: egy második, OS-ből
-      kiállított valódi számla kettős számlázás lenne.
+      A NAV ÁLTAL ISMERETLEN VAGY HIBÁS ALAKÚ ADÓSZÁMRA NEM ÁLLÍTUNK KI SZÁMLÁT (kártya c977aed2, P2). A vevő létrehozása ELŐTT áll: egy hibás adószámmal ne maradjon utána OS-partner. A kirakat pénztára a céges vásárlás adószámát
+      a formátum és az ellenőrző számjegy szerint őrzi; hogy a cég LÉTEZIK-e, itt dől el, a kiállítás előtt. Csak a NAV egyértelmű
+      "nincs ilyen" válasza állít meg: ha a NAV nem érhető el, a számla nem akad el rajta.
     */
-    if (
-      orderPaymentProviderId(order.payment_collections?.[0]) ===
-      BANK_TRANSFER_PROVIDER_ID
-    )
-      throw new ConflictException(
-        "Előre utalásnál a számlát a Számlázz.hu állítja ki a díjbekérő kifizetésekor, és a rendelésen magától megjelenik. Az OS nem állít ki mellé másikat.",
-      );
+    const taxRefusal = taxCheckRefusal(await this.taxCheck.check(order));
+    if (taxRefusal) throw new ConflictException(taxRefusal);
 
     const customerId = await this.customerFor(order, user);
     const buyer = await this.repository.customerBuyer(customerId);
@@ -468,11 +656,15 @@ export class WebshopOrderInvoiceService {
       throw new ConflictException("A rendelés OS-partnere nem található.");
     const mismatch = buyerMismatch(order, buyer);
     if (mismatch) throw new ConflictException(mismatch);
-
-    const draft = invoiceDraftOf(order, { customerId, now });
+    const draft = invoiceDraftOf(order, {
+      customerId,
+      now,
+      loyaltyShape: loyaltyInvoiceShapeOf(),
+      ...(paid ? { paidOn: paid.receivedOn } : {}),
+    });
     if (!draft.ok) throw new UnprocessableEntityException(draft.message);
 
-    const saved: BillingDocumentDetail = existing
+    let saved: BillingDocumentDetail = existing
       ? await this.documents.update(
           existing.id,
           this.dto({
@@ -483,7 +675,250 @@ export class WebshopOrderInvoiceService {
           }),
         )
       : await this.documents.create(this.dto(draft.draft), user);
+    if (paid) {
+      // the invoice names the proforma it settles; a write moves `updatedAt`, so the issue goes on with the fresh draft
+      if (await this.repository.linkInvoiceProforma(saved.id, paid.proformaId))
+        saved = await this.documents.detail(saved.id);
+      requireTransferGross(saved, paid, "A számla");
+    }
     return { kind: "draft", saved, order };
+  }
+
+  /**
+   * THE ADVANCE INVOICE DRAFT (card d31a66a3, S2). Made from the advance proforma the recorded transfer paid, through the
+   * billing's own `advanceFromProforma` (one per proforma, linked to it, so Számlázz.hu gets its number), fulfilled and due on
+   * the day the advance came in, and its gross must be the advance to the fillér. The same three gates as the invoice's,
+   * turned the other way: no transfer, a WHOLE transfer (that is the order's invoice), or a foreign Számlázz.hu invoice stops it.
+   * Not tied to the order's confirmation: an advance is invoiced when it comes in.
+   */
+  private async prepareAdvance(
+    orderId: string,
+    user: AuthenticatedUser,
+    _now: Date,
+  ): Promise<
+    | { kind: "issued" }
+    | {
+        kind: "draft";
+        saved: BillingDocumentDetail;
+        order: MedusaOrderDetailRow;
+      }
+  > {
+    this.requireIssuing();
+    const existing = (
+      await this.repository.invoices([orderId], "ADVANCE_INVOICE")
+    ).get(orderId);
+    if (existing?.status === "ISSUED") return { kind: "issued" };
+    if (existing?.status === "ISSUING")
+      throw new ConflictException(
+        "A rendelés előlegszámlája már kiállítás alatt van, és ellenőrzésre vár: nézd meg a Számlázz.hu-n, mielőtt újra próbálod.",
+      );
+    if (existing?.status === "ISSUE_FAILED")
+      throw new ConflictException(
+        "A rendelés előlegszámlájának kiállítása elutasítva maradt. Nyisd meg a bizonylatot a Számlázásban, ott látod az okát.",
+      );
+
+    const { order, status } = await this.orders.source(orderId);
+    const refusal = proformaRefusal(statusOf(status?.status));
+    if (refusal) throw new ConflictException(refusal);
+    if (
+      orderPaymentProviderId(
+        primaryPaymentCollection(order.payment_collections),
+      ) !== BANK_TRANSFER_PROVIDER_ID
+    )
+      throw new ConflictException(
+        "Előlegszámla csak előre utalásos rendeléshez állítható ki.",
+      );
+    const paid = await this.paidTransfer(orderId, "advance");
+    const made = await this.documents.advanceFromProforma(
+      paid.proformaId,
+      user,
+    );
+    // a concurrent issue from the billing editor: the order page then shows it
+    if (made.status === "ISSUED") return { kind: "issued" };
+    if (made.status !== "DRAFT")
+      throw new ConflictException(
+        "A rendelés előlegszámlája kiállítás alatt van vagy elutasítva maradt: nézd meg a Számlázásban.",
+      );
+    const saved = (await this.repository.setDraftDays(made.id, paid.receivedOn))
+      ? await this.documents.detail(made.id)
+      : made;
+    requireTransferGross(saved, paid, "Az előlegszámla");
+    return { kind: "draft", saved, order };
+  }
+
+  /**
+   * THE FINAL INVOICE DRAFT (card d31a66a3, S4). After an advance and its advance invoice, once the balance came in (S3): the
+   * billing's own `finalFromAdvance` (one per advance invoice, deducting it), with the WHOLE order's lines as its invoice would
+   * carry them (`invoiceDraftOf`; the advance proforma's single line would leave nothing to pay), fulfilled and due on the
+   * balance's day, and going out paid. What it leaves to pay must be the balance to the fillér (acrobot 62375: otherwise it
+   * stops, naming both amounts; the customer has paid already). The gates: an advance transfer (not a whole one), its issued
+   * advance invoice, the recorded balance, and no foreign Számlázz.hu invoice (`paidTransfer`).
+   */
+  private async prepareFinal(
+    orderId: string,
+    user: AuthenticatedUser,
+    now: Date,
+  ): Promise<
+    | { kind: "issued" }
+    | {
+        kind: "draft";
+        saved: BillingDocumentDetail;
+        order: MedusaOrderDetailRow;
+      }
+  > {
+    this.requireIssuing();
+    const existing = (
+      await this.repository.invoices([orderId], "FINAL_INVOICE")
+    ).get(orderId);
+    if (existing?.status === "ISSUED") return { kind: "issued" };
+    if (existing?.status === "ISSUING")
+      throw new ConflictException(
+        "A rendelés végszámlája már kiállítás alatt van, és ellenőrzésre vár: nézd meg a Számlázz.hu-n, mielőtt újra próbálod.",
+      );
+    if (existing?.status === "ISSUE_FAILED")
+      throw new ConflictException(
+        "A rendelés végszámlájának kiállítása elutasítva maradt. Nyisd meg a bizonylatot a Számlázásban, ott látod az okát.",
+      );
+
+    const { order, status } = await this.orders.source(orderId);
+    // a cancelled order gets no final invoice (barracuda N3a), before the status rule, which knows only the unsuccessful close
+    const cancelled = cancelledOrderOf(order, status?.status);
+    if (cancelled)
+      throw new ConflictException(
+        cancelledOrderRefusal(cancelled, "végszámla nem állítható ki"),
+      );
+    const refusal = invoiceRefusal(statusOf(status?.status));
+    if (refusal) throw new ConflictException(refusal);
+    if (
+      orderPaymentProviderId(
+        primaryPaymentCollection(order.payment_collections),
+      ) !== BANK_TRANSFER_PROVIDER_ID
+    )
+      throw new ConflictException(
+        "Végszámla a hátralékra csak előre utalásos rendeléshez állítható ki.",
+      );
+    await this.paidTransfer(orderId, "advance");
+    const balance = (await this.repository.balanceReceipts([orderId])).get(
+      orderId,
+    );
+    if (!balance)
+      throw new ConflictException(
+        "A végszámla a hátralék beérkezése után állítható ki: előbb rögzítsd a hátralékot (Hátralék beérkezett).",
+      );
+    const advanceInvoice = (
+      await this.repository.invoices([orderId], "ADVANCE_INVOICE")
+    ).get(orderId);
+    if (advanceInvoice?.status !== "ISSUED")
+      throw new ConflictException(
+        "A végszámla az előlegszámlát vonja le: előbb állítsd ki az előlegszámlát.",
+      );
+
+    const advance = await this.documents.detail(advanceInvoice.id);
+    if (!advance.customer)
+      throw new ConflictException("Az előlegszámlának nincs partnere.");
+    const draft = invoiceDraftOf(order, {
+      customerId: advance.customer.id,
+      now,
+      loyaltyShape: loyaltyInvoiceShapeOf(),
+      paidOn: balance.receivedOn,
+    });
+    if (!draft.ok) throw new UnprocessableEntityException(draft.message);
+    const made = await this.documents.finalFromAdvance(
+      advanceInvoice.id,
+      user,
+      {
+        lines: draft.draft.lines,
+      },
+    );
+    if (made.status === "ISSUED") return { kind: "issued" };
+    if (made.status !== "DRAFT")
+      throw new ConflictException(
+        "A rendelés végszámlája kiállítás alatt van vagy elutasítva maradt: nézd meg a Számlázásban.",
+      );
+    const saved = (await this.repository.setDraftDays(
+      made.id,
+      balance.receivedOn,
+    ))
+      ? await this.documents.detail(made.id)
+      : made;
+    const mismatch = finalBalanceMismatch(
+      saved.totals.grossAmount,
+      advance.totals.grossAmount,
+      saved.currency,
+      {
+        amount: new Prisma.Decimal(balance.amount),
+        currency: balance.currency,
+      },
+    );
+    if (mismatch) throw new ConflictException(mismatch);
+    // the advance rate by rate on the final invoice (barracuda N3b), here too, so the window says it before the issue
+    const uncovered = advanceRateUncovered(
+      grossByVatRate(advance.lines, advance.currency),
+      grossByVatRate(saved.lines, saved.currency),
+      saved.currency,
+    );
+    if (uncovered) throw new ConflictException(uncovered);
+    return { kind: "draft", saved, order };
+  }
+
+  /**
+   * ELŐRE UTALÁSNÁL AZ OS ÁLLÍTJA KI A SZÁMLÁT, A BEÉRKEZÉS UTÁN (kártya d31a66a3, S1; acrobot 61615). A Számlázz.hu
+   * „Díjbekérő automatikus számlázása” (Autokassza) KI van kapcsolva (emlék 2954, 2955), tehát a kifizetett díjbekérőből
+   * nem készül magától számla: eddig az OS 409-cel elutasított, és így senki nem számlázott.
+   *
+   * Három kapu, a vevő és a vázlat ELŐTT, hogy egy elutasításnál ne maradjon utána semmi:
+   * - beérkezés nélkül nincs számla (a pénz még nincs itt);
+   * - előleg-díjbekérő beérkezésére nem a teljes számla jár, hanem előleg- és végszámla (S2, S4);
+   * - ha a Számlázz.hu-n már van NEM az OS által kiállított számla ehhez a rendeléshez (az Autokassza visszakapcsolva, vagy
+   *   kézzel kiállítva), a kiállítás megáll a számával: két számla ugyanarra a pénzre sztornót jelent.
+   */
+  private async paidTransfer(
+    orderId: string,
+    kind: "whole" | "advance",
+  ): Promise<{
+    receivedOn: string;
+    amount: string;
+    currency: string;
+    proformaId: string;
+  }> {
+    const receipt = (await this.repository.transferReceipts([orderId])).get(
+      orderId,
+    );
+    if (!receipt)
+      throw new ConflictException(
+        kind === "whole"
+          ? "Előre utalásnál a számla az utalás beérkezése után állítható ki: előbb rögzítsd a beérkezést."
+          : "Az előlegszámla az előleg beérkezése után állítható ki: előbb rögzítsd a beérkezést.",
+      );
+    // the whole transfer is invoiced by the order's invoice (S1), an advance one by the advance invoice (S2): never crosswise
+    if (kind === "whole" && receipt.advance)
+      throw new ConflictException(
+        "Erre a rendelésre előleg érkezett: az előlegre előlegszámla jár (Előlegszámla kiállítása), a hátralékra később végszámla, nem egy teljes számla.",
+      );
+    if (kind === "advance" && !receipt.advance)
+      throw new ConflictException(
+        "Erre a rendelésre a teljes összeg érkezett: a rendelés számlája jár, nem előlegszámla.",
+      );
+    const proforma = await this.repository.transferReceiptProforma(orderId);
+    if (!proforma?.number)
+      throw new ConflictException(
+        "A beérkezéshez rögzített díjbekérő nem található, vagy nincs száma, ezért a számla nem köthető hozzá.",
+      );
+    const foreign = await this.repository.foreignFeedInvoices(orderId, {
+      number: proforma.number,
+      reference: proforma.reference,
+      issuedOn: proforma.issuedOn,
+    });
+    if (foreign.length)
+      throw new ConflictException(
+        `A Számlázz.hu-n már van számla ehhez a rendeléshez, amit nem az OS állított ki (${foreign.join(", ")}). Az OS nem állít ki mellé másikat: nézd meg a Számlázásban, ez-e a rendelés számlája.`,
+      );
+    return {
+      receivedOn: receipt.receivedOn,
+      amount: receipt.amount,
+      currency: receipt.currency,
+      proformaId: proforma.id,
+    };
   }
 
   /**
@@ -526,7 +961,10 @@ export class WebshopOrderInvoiceService {
         "A rendelés szállítólevelének kiállítása elutasítva maradt. Nyisd meg a bizonylatot a Számlázásban, ott látod az okát.",
       );
 
-    const invoice = (await this.repository.invoices([orderId])).get(orderId);
+    // the delivery note follows the order's invoice, or after an advance its issued final invoice (S4)
+    const invoice = (await this.repository.settlingInvoices([orderId])).get(
+      orderId,
+    );
     if (invoice?.status !== "ISSUED")
       throw new ConflictException(
         "A szállítólevél a kiállított számla tételeiből készül: előbb állítsd ki a számlát.",

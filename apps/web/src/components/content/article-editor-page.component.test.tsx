@@ -184,6 +184,12 @@ describe("suggestArticleSlug", () => {
 });
 
 describe("ArticleEditorPage", () => {
+  it("steps back to the content list with the shared arrow link", async () => {
+    await loaded();
+    const back = await screen.findByRole("link", { name: "Tartalom" });
+    expect(back.getAttribute("href")).toBe("/tartalom");
+  });
+
   it("starts a new article from the title's slug and the blog channel", async () => {
     api.article.mockResolvedValue(editorData({ article: null }));
     await loaded();
@@ -311,6 +317,48 @@ describe("ArticleEditorPage", () => {
       preview.querySelector('img[src*="static.acropora.hu"]'),
     ).not.toBeNull();
     expect(preview.querySelector('img[src*="cdn.unas.hu"]')).toBeNull();
+  });
+
+  /*
+    THE VIDEO SCRIPT (card 77f91576, R4): the article's editor, but no place to show. What turns this red: the webshop blog
+    or ReefClub offered on a script, or a new script saved with the blog channel the server refuses.
+  */
+  it("edits a video script with no place to show, and saves it with no channel", async () => {
+    api.detail.mockResolvedValue(contentDetail({ channel: "VIDEO_SCRIPT" }));
+    api.article.mockResolvedValue(editorData({ article: null }));
+    await loaded();
+    expect(screen.queryByRole("checkbox", { name: "Webshop blog" })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: "ReefClub" })).toBeNull();
+    expect(screen.getByText(/sehol nem jelenik meg/)).toBeInTheDocument();
+    expect(screen.getByText(/Jelenetenként egy alcím/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("URL-rész"), {
+      target: { value: "foszfat-video" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Mentés" }));
+    await waitFor(() => expect(api.saveArticle).toHaveBeenCalledTimes(1));
+    expect(api.saveArticle.mock.calls[0]?.[2]).toEqual(
+      expect.objectContaining({ slug: "foszfat-video", channels: [] }),
+    );
+  });
+
+  /*
+    AZ ELLENŐRIZETLEN KUTATÁSI VÁZLATBÓL INDULT CIKK (R3). MI PIROSÍT: ha a jelölés nem látszik a szerkesztőben; ha egy
+    jelölés nélküli cikk is figyelmeztetést kap.
+  */
+  it("warns on an article from an unverified research draft, and only there", async () => {
+    api.article.mockResolvedValue(
+      editorData({ article: { ...stored, unverifiedResearchDraftId: "rd-1" } }),
+    );
+    const { unmount } = render(<ArticleEditorPage contentId="c1" />);
+    expect(
+      await screen.findByText("Ellenőrizetlen kutatási vázlatból"),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/A jelölés nem vehető le/)).toBeInTheDocument();
+    unmount();
+
+    api.article.mockResolvedValue(editorData());
+    await loaded();
+    expect(screen.queryByText("Ellenőrizetlen kutatási vázlatból")).toBeNull();
   });
 
   it("refuses an item that is not an article", async () => {

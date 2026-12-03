@@ -11,6 +11,7 @@ import {
   type ServiceDraftFilterState,
 } from "@acropora/database";
 import { ServiceJobsRepository } from "../service-jobs/service-jobs.repository.js";
+import { lastServiceJobNumber } from "../service-jobs/service-job-last-number.js";
 import {
   nextServiceJobNumber,
   serviceJobNumberPrefix,
@@ -19,6 +20,11 @@ import { extractCapasuliReports } from "./capasuli-extractor.js";
 import type { CapasuliGmailMessage } from "./capasuli-gmail.client.js";
 import { capasuliConfig } from "./capasuli-gmail.config.js";
 import { OUR_TECHNICAL_FAULT } from "./capasuli-filter.js";
+import {
+  ticketAttachmentDocumentType,
+  ticketJobOpener,
+} from "./ticket-mail/ticket-mail-accept.js";
+import { TICKET_MAIL_SOURCE } from "./ticket-mail/ticket-mail.repository.js";
 
 /** Egy tétel szűrési eredménye, ahogy a piszkozatra kerül. */
 export interface DraftFilter {
@@ -177,17 +183,32 @@ export class ServiceDraftsRepository {
    * listából kimaradnak, és a `filtered()` adja őket a "Kiszűrve" szakasznak.
    * Az elfogadott és az elutasított fül változatlan.
    */
-  async list(status: "PENDING" | "ACCEPTED" | "REJECTED", cursor?: string) {
+  async list(
+    status: "PENDING" | "ACCEPTED" | "REJECTED",
+    cursor?: string,
+    source?: "TICKET_MAIL" | "CAPASULI_DAILY_REPORT",
+  ) {
     const rows = await prisma.serviceTicketDraft.findMany({
       where: {
         status,
+        // A FORRAS SZERINTI SZURES (kartya ec7b947b, S4): a ticket@ vazlat ranezesre mas es kulon is listazhato
+        ...(source ? { source } : {}),
         ...(status === "PENDING" ? { filterState: { not: "FILTERED" } } : {}),
       },
       orderBy: [{ reportDate: "desc" }, { id: "desc" }],
       take: 51,
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
       include: {
-        mail: { select: { originalText: true, subject: true, mailbox: true } },
+        mail: {
+          select: {
+            originalText: true,
+            subject: true,
+            mailbox: true,
+            fromAddress: true,
+            droppedAttachments: true,
+            authVerdict: true,
+          },
+        },
         attachments: {
           select: {
             id: true,
@@ -198,6 +219,25 @@ export class ServiceDraftsRepository {
         },
       },
     });
+    // THE SENDER'S PARTNER (card 1eefb610): a partner account's draft is accepted only on its own partner's places, and the picker narrows to them
+    const senderIds = [
+      ...new Set(
+        rows
+          .slice(0, 50)
+          .map((r) => r.senderUserId)
+          .filter((id): id is string => id !== null),
+      ),
+    ];
+    const senderCustomer = new Map(
+      senderIds.length
+        ? (
+            await prisma.user.findMany({
+              where: { id: { in: senderIds }, isActive: true },
+              select: { id: true, customerId: true },
+            })
+          ).map((u) => [u.id, u.customerId] as const)
+        : [],
+    );
     const items = await Promise.all(
       rows.slice(0, 50).map(async (r) => {
         const earlier = r.repeatKey
@@ -219,6 +259,9 @@ export class ServiceDraftsRepository {
           : [];
         return {
           ...r,
+          senderCustomerId: r.senderUserId
+            ? (senderCustomer.get(r.senderUserId) ?? null)
+            : null,
           reportDate: r.reportDate.toISOString().slice(0, 10),
           createdAt: r.createdAt.toISOString(),
           decidedAt: r.decidedAt?.toISOString() ?? null,
@@ -287,6 +330,15 @@ export class ServiceDraftsRepository {
                 openedById: null,
               };
             }
+            // A TICKET@ LEVELBOL KESZULT VAZLAT (kartya ec7b947b, S2c): mas helyszin-keszlet es mas nyito, mint a Capasulinal
+            if (draft.source === TICKET_MAIL_SOURCE)
+              return this.acceptTicketMailDraft(
+                tx,
+                draft,
+                actorId,
+                departmentId,
+                reporterPersonName,
+              );
             const locations = await this.locations(c.departmentId, tx);
             const department = locations.find((d) => d.id === departmentId);
             if (!department)
@@ -307,18 +359,15 @@ export class ServiceDraftsRepository {
                 "Állítsd be a Cápasuli aktív partnerfelhasználóját (CAPASULI_OPENED_BY_USER_ID).",
               );
             const year = new Date().getFullYear();
-            const last = await tx.serviceJob.findFirst({
-              where: {
-                jobNumber: { startsWith: serviceJobNumberPrefix(year) },
-              },
-              orderBy: { jobNumber: "desc" },
-              select: { jobNumber: true },
-            });
+            const last = await lastServiceJobNumber(
+              tx,
+              serviceJobNumberPrefix(year),
+            );
             const job = await this.jobs.createInTransaction(
               {
                 jobNumber: nextServiceJobNumber({
                   year,
-                  lastNumber: last?.jobNumber ?? null,
+                  lastNumber: last,
                 }),
                 title: draft.title,
                 description: draft.originalProblem,
@@ -391,6 +440,135 @@ export class ServiceDraftsRepository {
         throw error;
       }
     throw new ConflictException("Próbáld újra a döntést.");
+  }
+  /**
+   * A TICKET@ VAZLAT ELFOGADASA, a hivo tranzakciojaban (a zarat es a sor-zarolast a `decide` mar megtette). A helyszin BARMELY aktiv helyszin
+   * (aktiv, nem archivalt ugyfelnel): a felado hozzarendelt helyszine csak javaslat, a kezelo valaszt. A jegyet az nyitja, aki a bejelentest
+   * kuldte (ismert felado, aktiv fiok), kulonben az elfogado kezelo. A jegy ugyanaz a `ServiceJob`, ugyanazzal a szamozassal es kulccsal
+   * (`service-draft:<id>`), mint a Capasuli vazlatnal: ketszeri elfogadas nem hoz masodik jegyet.
+   */
+  private async acceptTicketMailDraft(
+    tx: Prisma.TransactionClient,
+    draft: Prisma.ServiceTicketDraftGetPayload<{
+      include: { attachments: true };
+    }>,
+    actorId: string,
+    departmentId: string | undefined,
+    reporterPersonName: string | null | undefined,
+  ) {
+    const department = departmentId
+      ? await tx.worksheetDepartment.findFirst({
+          where: {
+            id: departmentId,
+            isActive: true,
+            customer: { isActive: true, archivedAt: null },
+          },
+          select: { id: true, customerId: true },
+        })
+      : null;
+    if (!department) throw new BadRequestException("Válassz aktív helyszínt.");
+    const sender = draft.senderUserId
+      ? await tx.user.findFirst({
+          where: { id: draft.senderUserId, isActive: true },
+          select: { id: true, customerId: true },
+        })
+      : null;
+    /*
+      A PARTNER-FIÓK VÁZLATA CSAK A SAJÁT PARTNERE HELYSZÍNÉRE FOGADHATÓ EL (kártya 1eefb610). A jegyet a feladó nyitja, és a partner-fiók a saját
+      nyitott jegyeit látja (a nyitó-tengely): egy másik ügyfél helyszínére elfogadva az ő adatait mutatná neki. A belsős feladó helyszíne
+      továbbra is szabad, és egy közben kikapcsolt partner-fiók jegyét a kezelő nyitja, tehát arra nincs megkötés.
+    */
+    if (sender?.customerId && department.customerId !== sender.customerId)
+      throw new BadRequestException(
+        "A bejelentő partner-fiók: a vázlat csak a saját partnere helyszínére fogadható el.",
+      );
+    const openerId = ticketJobOpener({
+      senderUserId: draft.senderUserId,
+      senderActive: sender !== null,
+      actorUserId: actorId,
+    });
+    const year = new Date().getFullYear();
+    const last = await lastServiceJobNumber(tx, serviceJobNumberPrefix(year));
+    const reporter =
+      reporterPersonName === undefined
+        ? draft.reporterPersonName
+        : reporterPersonName?.trim() || null;
+    const job = await this.jobs.createInTransaction(
+      {
+        jobNumber: nextServiceJobNumber({
+          year,
+          lastNumber: last,
+        }),
+        title: draft.title,
+        description: draft.originalProblem,
+        customerId: department.customerId,
+        departmentId: department.id,
+        actorUserId: openerId,
+        reporterPersonName: reporter,
+        assetIds: [],
+        assigneeIds: [],
+        kind: "REPAIR",
+        contractId: null,
+        clientOperationId: `service-draft:${draft.id}`,
+      },
+      tx,
+    );
+    for (const a of draft.attachments) {
+      const type = ticketAttachmentDocumentType(a.contentType);
+      if (!type) continue;
+      await tx.serviceJobDocument.create({
+        data: {
+          serviceJobId: job.id,
+          type,
+          fileName: a.fileName,
+          contentType: a.contentType,
+          sizeBytes: a.sizeBytes,
+          sha256: a.sha256,
+          content: a.content,
+          uploadedById: actorId,
+        },
+      });
+    }
+    await tx.serviceTicketDraft.update({
+      where: { id: draft.id },
+      data: {
+        status: "ACCEPTED",
+        decidedById: actorId,
+        decidedAt: new Date(),
+        acceptedServiceJobId: job.id,
+        proposedDepartmentId: department.id,
+        reporterPersonName: reporter,
+      },
+    });
+    return {
+      serviceJobId: job.id,
+      created: true,
+      title: draft.title,
+      openedById: openerId,
+    };
+  }
+  /**
+   * A TICKET@ VAZLAT ELFOGADASANAK HELYSZIN-KESZLETE (kartya ec7b947b, S4): minden aktiv helyszin aktiv, nem archivalt ugyfelnel, az ugyfel nevevel,
+   * ugyfel es helyszin szerint rendezve. A Capasuli vazlat a sajat gyokeregyseg-fajat kapja (`locations`), ez attol fuggetlen.
+   */
+  async places() {
+    const rows = await prisma.worksheetDepartment.findMany({
+      where: { isActive: true, customer: { isActive: true, archivedAt: null } },
+      select: {
+        id: true,
+        name: true,
+        customerId: true,
+        customer: { select: { displayName: true } },
+      },
+      orderBy: [{ customer: { displayName: "asc" } }, { name: "asc" }],
+      take: 2000,
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      customerId: row.customerId,
+      customerName: row.customer.displayName,
+    }));
   }
   attachment(id: string) {
     return prisma.serviceDraftAttachment.findUnique({ where: { id } });

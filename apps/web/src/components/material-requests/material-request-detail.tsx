@@ -221,6 +221,10 @@ export function MaterialRequestDetail({
       detail={detail}
       busy={busy}
       onClaim={() => void run(() => materialRequestsApi.claim(token, id))}
+      onAssign={(handlerId) =>
+        run(() => materialRequestsApi.assign(token, id, handlerId))
+      }
+      token={token}
     />
   );
   const items = (
@@ -329,10 +333,14 @@ function OwnerBox({
   detail,
   busy,
   onClaim,
+  onAssign,
+  token,
 }: {
   detail: MaterialRequestFullDetail;
   busy: boolean;
   onClaim: () => void;
+  onAssign: (handlerId: string) => Promise<boolean>;
+  token: string;
 }) {
   if (detail.status === "DRAFT" || detail.status === "CANCELLED") return null;
   if (detail.handlerId === null) {
@@ -355,6 +363,15 @@ function OwnerBox({
             >
               Én intézem a beszerzést
             </PilotButton>
+            {/* card e2534a36: or hand it to a colleague (the same right as the claim) */}
+            {detail.actions.assign ? (
+              <AssignPicker
+                detail={detail}
+                busy={busy}
+                token={token}
+                onAssign={onAssign}
+              />
+            ) : null}
           </>
         ) : (
           <p className="text-xs leading-4 text-pilot-grey-600">
@@ -454,7 +471,7 @@ function ProcurementActions({
         ) : null}
         {actions.cancel ? (
           <PilotButton
-            variant="ghost"
+            variant="danger"
             size="regular"
             disabled={busy}
             onClick={() => setConfirmCancel(true)}
@@ -604,6 +621,68 @@ function PartialReceiveForm({
         </PilotButton>
       </div>
     </form>
+  );
+}
+
+/** "Kijelölés" (card e2534a36): on an OPEN request nobody has taken, pick the colleague who handles it. */
+function AssignPicker({
+  detail,
+  busy,
+  token,
+  onAssign,
+}: {
+  detail: MaterialRequestFullDetail;
+  busy: boolean;
+  token: string;
+  onAssign: (handlerId: string) => Promise<boolean>;
+}) {
+  const [options, setOptions] = useState<MaterialRequestHandlerOption[] | null>(
+    null,
+  );
+  const [choice, setChoice] = useState("");
+  useEffect(() => {
+    let alive = true;
+    materialRequestsApi
+      .handlerOptions(token)
+      .then((response) => alive && setOptions(response.items))
+      .catch(() => alive && setOptions([]));
+    return () => {
+      alive = false;
+    };
+    // read once per request; `token` changes identity, not value
+  }, [detail.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (options !== null && options.length === 0) return null;
+  return (
+    <div className="flex w-full flex-wrap items-center gap-2 border-t border-pilot-amber-100 pt-2">
+      <span className="w-full text-xs leading-4 text-pilot-grey-600">
+        Vagy jelölj ki valakit
+      </span>
+      <div className="min-w-[200px] flex-1">
+        <PilotSelect
+          aria-label="Felelős kijelölése"
+          value={choice}
+          onChange={setChoice}
+          disabled={busy || options === null}
+        >
+          <option value="">Válassz kollégát</option>
+          {(options ?? []).map((option) => (
+            <option key={option.id} value={option.id}>
+              {option.displayName}
+            </option>
+          ))}
+        </PilotSelect>
+      </div>
+      <PilotButton
+        variant="secondary"
+        size="regular"
+        disabled={busy || !choice}
+        onClick={() =>
+          void onAssign(choice).then((ok) => (ok ? setChoice("") : undefined))
+        }
+      >
+        Kijelölés
+      </PilotButton>
+    </div>
   );
 }
 

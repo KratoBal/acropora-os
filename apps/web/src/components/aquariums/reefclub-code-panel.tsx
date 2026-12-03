@@ -204,7 +204,7 @@ export function ReefClubCodePanel({
               <span className="text-sm text-emerald-700">Kimásolva.</span>
             ) : null}
             {copied === "no" ? (
-              <span className="text-sm text-dusk-600">
+              <span className="text-sm text-dusk-700">
                 A vágólap nem érhető el: jelöld ki és másold a kódot.
               </span>
             ) : null}

@@ -2,7 +2,6 @@
 
 import {
   Alert,
-  EmptyState,
   PageHeader,
   PilotBadge,
   PilotButton,
@@ -156,10 +155,11 @@ function Section({
       {count ? (
         children
       ) : (
-        <EmptyState
-          title="Nincs találat"
-          description="Ebben a listában ma nincs tétel."
-        />
+        /* ÜRES SZAKASZ = EGY SOR (Picasso 3.28): három üres, 290 px magas doboz egymás alatt 1380 px magas lapot adott */
+        <p className="text-sm text-pilot-grey-500">
+          <span className="font-medium">Nincs találat</span>
+          {": ebben a listában ma nincs tétel."}
+        </p>
       )}
     </section>
   );
@@ -213,6 +213,7 @@ export function PartnerDuplicatesPage() {
   return (
     <div className="space-y-6">
       <PageHeader
+        eyebrow="Beállítások"
         title="Partner-duplikátumok"
         description="Ugyanaz a cég több helyen: vevőként, szállítóként vagy webshopos vásárlóként. A lista csak olvasható, innen semmi nem vonódik össze."
         actions={

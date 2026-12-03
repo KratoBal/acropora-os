@@ -8,6 +8,8 @@ import {
   Skeleton,
 } from "@acropora/ui";
 import {
+  BANK_TRANSFER_NOT_A_PAYMENT_LABEL,
+  BANK_TRANSFER_SETTLED_BADGE,
   formatMoney,
   hasPermission,
   PERMISSIONS,
@@ -17,6 +19,7 @@ import {
 import { useCallback, useEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
+import { PilotMoreMenu } from "@/components/pilot/pilot-more-menu";
 import {
   PilotBadge,
   PilotButton,
@@ -33,6 +36,25 @@ const errorText = (cause: unknown) =>
 export const BANK_TRANSFERS_LIST_TIMEOUT_MS = 60_000;
 
 /** Where a credit stands, in one badge and an optional line. */
+/**
+ * NOTHING TO DO ON THIS ROW (Balázs 2026-12-01 07:39 UTC, OS thread msg 1577227588173045821): already booked by Számlázz.hu, refunded, a
+ * díjbekérő, a CASHMAN invoice, or not an invoice's payment at all. The row says so with a calm badge, so a "Párosítás" button next to it
+ * contradicted it. A manual override may still be needed, so it moves into the row's "…" menu instead of disappearing. A possible double
+ * payment is not "nothing to do": a person looks at it, the button stays.
+ */
+export function creditNeedsNobody(credit: BankTransferCreditView): boolean {
+  if (credit.written.length > 0 || credit.decision.markable) return false;
+  if (
+    credit.decision.refusal === "PAID_EARLIER" ||
+    credit.decision.possibleDouble === true
+  )
+    return false;
+  return (
+    BANK_TRANSFER_SETTLED_BADGE[credit.decision.refusal] !== undefined ||
+    BANK_TRANSFER_NOT_A_PAYMENT_LABEL[credit.decision.refusal] !== undefined
+  );
+}
+
 function CreditState({ credit }: { credit: BankTransferCreditView }) {
   if (credit.written.length > 0)
     return (
@@ -40,9 +62,28 @@ function CreditState({ credit }: { credit: BankTransferCreditView }) {
     );
   if (credit.decision.markable)
     return <PilotBadge variant="teal">Egyezik: a napi futás beírja</PilotBadge>;
+  // not an invoice's payment (our own accounts, the card and SimplePay settlements, an eBIZ invoice): said, grey, nothing to decide
+  const notAPayment =
+    BANK_TRANSFER_NOT_A_PAYMENT_LABEL[credit.decision.refusal];
+  // done or waiting on Számlázz.hu's own work (already booked, refunded, a díjbekérő): said calmly, nothing to decide; but an
+  // "already booked" credit another credit names too, or an invoice paid on another day, may be a double payment
+  const possibleDouble =
+    credit.decision.refusal === "PAID_EARLIER" ||
+    credit.decision.possibleDouble === true;
+  const settled = possibleDouble
+    ? undefined
+    : BANK_TRANSFER_SETTLED_BADGE[credit.decision.refusal];
   return (
     <span className="flex flex-wrap items-center gap-2">
-      <PilotBadge variant="amber">Kézi párosítás kell</PilotBadge>
+      {possibleDouble ? (
+        <PilotBadge variant="amber">Lehet, hogy kétszer fizették</PilotBadge>
+      ) : settled ? (
+        <PilotBadge variant={settled.variant}>{settled.label}</PilotBadge>
+      ) : notAPayment ? (
+        <PilotBadge variant="grey">{notAPayment}</PilotBadge>
+      ) : (
+        <PilotBadge variant="amber">Kézi párosítás kell</PilotBadge>
+      )}
       <span className="text-xs text-pilot-grey-600">
         {credit.decision.reason}
         {credit.decision.detail ? ` (${credit.decision.detail})` : ""}
@@ -304,7 +345,23 @@ export function BankTransfersPage() {
                   </div>
                   <CreditState credit={credit} />
                 </div>
-                {canIssue && credit.written.length === 0 ? (
+                {canIssue && creditNeedsNobody(credit) ? (
+                  <PilotMoreMenu
+                    label="…"
+                    ariaLabel="A jóváírás további műveletei"
+                    groupLabel="A jóváírás további műveletei"
+                    items={[
+                      {
+                        key: "pair",
+                        label: "Kézi párosítás",
+                        onSelect: () =>
+                          setOpen((current) =>
+                            current === credit.id ? null : credit.id,
+                          ),
+                      },
+                    ]}
+                  />
+                ) : canIssue && credit.written.length === 0 ? (
                   <PilotButton
                     variant="secondary"
                     onClick={() =>

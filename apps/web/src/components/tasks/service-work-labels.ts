@@ -1,4 +1,7 @@
 import {
+  commonServiceStateText,
+  commonServiceStateTone,
+  type CommonServiceState,
   type MyServiceWorkItem,
   type ServiceJobStatusValue,
   type WorksheetDisplayStatus,
@@ -11,6 +14,8 @@ import {
   serviceJobStatusLabel,
   serviceJobStatusTone,
 } from "@/components/service-jobs/service-job-labels";
+import { serviceJobRef } from "@/components/worksheets/service-job-ref";
+import { commonStateOfDisplayStatus } from "@/components/worksheets/worksheet-labels";
 
 /**
  * A FELADATAIM SZERVIZES TÉTELEINEK SZÖVEGEI (kártya 041a3dd5, tervrajz:
@@ -19,21 +24,50 @@ import {
  * lássa, mint a listákon.
  */
 
-export const SERVICE_WORK_KIND_LABEL: Record<
-  MyServiceWorkItem["kind"],
-  string
-> = {
-  SERVICE_JOB: "Hibajegy",
-  WORKSHEET: "Munkalap",
-};
+/**
+ * A TÉTEL JELÖLÉSE: munkalap, hibajegy vagy karbantartási lap. A rám osztott karbantartási lap is `SERVICE_JOB` tételként jön, de nem
+ * hibajegy (Balázs, 2026-11-18 11:31 UTC; acrobot 56109): a jelölése és a linkje a jegy fajtájából jön (`serviceJobRef`, ugyanaz, mint a
+ * munkalap hivatkozása).
+ */
+export function serviceWorkKindLabel(item: MyServiceWorkItem): string {
+  return item.kind === "SERVICE_JOB"
+    ? serviceJobRef({ id: item.id, kind: item.jobKind }).label
+    : "Munkalap";
+}
+
+/**
+ * A JEGY KÖZÖS ÁLLAPOTA (kártya 7f23785c), ha a szerver küldi: ugyanaz a szó és szín, mint a hibajegy-listán („Elkészült · aláírásra
+ * vár"). A tárolt állapotból itt nem vezetünk le semmit; régi válasznál a tárolt állapot neve áll.
+ */
+function jobCommonState(item: MyServiceWorkItem): CommonServiceState | null {
+  return item.kind === "SERVICE_JOB" && item.commonStatus
+    ? { status: item.commonStatus, reason: item.commonReason ?? null }
+    : null;
+}
+
+/**
+ * A MUNKALAP-TÉTEL KÖZÖS ÁLLAPOTA (kártya 7f23785c, acrobot 62402): a válasz a megjelenített állapot kulcsát hozza, a közös szótár ugyanazt a
+ * négy-öt állapotot mondja a hibajegyével azonos szavakkal és színnel („Elkészült · aláírásra vár", „Lezárt").
+ */
+function worksheetCommonState(
+  item: MyServiceWorkItem,
+): CommonServiceState | null {
+  return item.kind === "WORKSHEET"
+    ? commonStateOfDisplayStatus(item.status)
+    : null;
+}
 
 export function serviceWorkStatusLabel(item: MyServiceWorkItem): string {
+  const common = jobCommonState(item) ?? worksheetCommonState(item);
+  if (common) return commonServiceStateText(common);
   return item.kind === "SERVICE_JOB"
     ? serviceJobStatusLabel[item.status as ServiceJobStatusValue]
     : worksheetDisplayStatusLabel[item.status as WorksheetDisplayStatus];
 }
 
 export function serviceWorkStatusTone(item: MyServiceWorkItem): ServiceTone {
+  const common = jobCommonState(item) ?? worksheetCommonState(item);
+  if (common) return commonServiceStateTone(common);
   return item.kind === "SERVICE_JOB"
     ? serviceJobStatusTone(item.status as ServiceJobStatusValue)
     : worksheetDisplayStatusTone(item.status as WorksheetDisplayStatus);
@@ -103,6 +137,7 @@ export function serviceWorkNextStep(item: MyServiceWorkItem): string {
 /** Az adatlap címe a tétel fajtája szerint. */
 export function serviceWorkHref(item: MyServiceWorkItem): string {
   return item.kind === "SERVICE_JOB"
-    ? `/szerviz/hibajegyek/${encodeURIComponent(item.id)}`
+    ? serviceJobRef({ id: encodeURIComponent(item.id), kind: item.jobKind })
+        .href
     : `/szerviz/munkalapok/${encodeURIComponent(item.id)}`;
 }

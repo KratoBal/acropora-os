@@ -11,10 +11,15 @@ import {
 import { Prisma } from "@acropora/database";
 import type { AuthenticatedUser } from "@acropora/types";
 
+import { budapestDayKey } from "../dashboard/budapest-day.js";
 import type { SzamlazzAgentClient } from "../integrations/szamlazz/szamlazz-agent.client.js";
 import type { SzamlazzAgentResponse } from "../integrations/szamlazz/szamlazz-agent-xml.js";
 import type { SzamlazzCredentialProvider } from "../integrations/szamlazz/szamlazz-credential.provider.js";
-import type { DocumentStore } from "../service-assets/document-store/document-store.js";
+import {
+  DocumentStoreNotReadyError,
+  type DocumentStore,
+} from "../service-assets/document-store/document-store.js";
+import type { WebshopOrderInvoiceFact } from "./billing-document-issue.js";
 import type { BillingDocumentIssueRepository } from "./billing-document-issue.repository.js";
 import type { BillingDocumentStockRepository } from "./billing-document-stock.repository.js";
 import { BillingDocumentIssueService } from "./billing-document-issue.service.js";
@@ -105,17 +110,32 @@ function row(status = "DRAFT", invoiceFormat = "ELECTRONIC") {
 
 function setup(
   options: {
+    /** The advance invoice a final invoice deducts, as `find` reads it (barracuda N3b); absent: `find` answers the row itself. */
+    advanceLines?: { vatRatePercent: string; unitNet: string }[];
+    /** The webshop order's cancel state as the shared issue reads it (card ba6b8256); absent: not cancelled. */
+    cancellation?: { of: (orderId: string) => Promise<string | null> };
     status?: string;
     format?: string;
     claim?: boolean;
     env?: NodeJS.ProcessEnv;
     respond?: () => Promise<SzamlazzAgentResponse>;
     stockFails?: boolean;
+    /** the document store is not ready and refuses the write (card 3e5e85d0) */
+    storeRefuses?: boolean;
     over?: Record<string, unknown>;
     /** The buyer's payment days (`customerPaymentDueDays`); null: none set. */
     paymentDueDays?: number | null;
     partnerHint?: { partnerName: string; taxNumber: string } | null;
     feedCancelled?: boolean;
+    /**
+     * What the Számlázz.hu feed knows about the proforma's payment (`proformaPaymentFacts`): the paid amount (the draft's gross is 1270),
+     * optionally another currency or a cancelled flag; null: no feed row (the default).
+     */
+    proformaFacts?: {
+      paid: string;
+      currency?: string;
+      cancelled?: boolean;
+    } | null;
     /** A foglalás UTÁN látszó előleg-sztornó (OS: ISSUING/ISSUED; feed). */
     stornoAfterClaim?: "OS" | "FEED";
     /** A forrás-szerződés tételei és a MÁSHOL számlázott sorai, a foglalás előtt / után. */
@@ -123,6 +143,14 @@ function setup(
       items: Array<{ id: string; quantity: string }>;
       billed: Array<{ contractItemId: string; quantity: string }>;
     };
+    /** The webshop order's other invoices (d31a66a3, S1), before / after the claim. */
+    webshopInvoices?: (afterClaim: boolean) => WebshopOrderInvoiceFact[];
+    /** The webshop transfer that paid the proforma (d31a66a3, S1); null: none (the default). */
+    transfer?: { amount: string; advance?: boolean } | null;
+    /** The webshop order's recorded balance after an advance (S3); absent: none. */
+    balance?: { amount: string };
+    /** Számlázz.hu feed invoices of the order the OS did not issue (the Autokassza check, barracuda on #2884). */
+    foreign?: string[];
   } = {},
 ) {
   const calls = {
@@ -137,17 +165,45 @@ function setup(
     excluded: [] as string[][],
     xml: [] as string[],
     paymentDaysFor: [] as string[],
+    proformaFactsFor: [] as string[],
+    webshopAsked: [] as string[],
   };
   let current = {
     ...row(options.status, options.format),
     ...options.over,
   } as BillingDocumentRow;
   const documents = {
-    find: async () => current,
+    find: async (id: string) =>
+      options.advanceLines && id === "adv-1"
+        ? ({
+            ...row(),
+            id: "adv-1",
+            documentType: "ADVANCE_INVOICE",
+            lines: options.advanceLines.map((line, index) => ({
+              ...row().lines[0]!,
+              id: `adv-line-${index}`,
+              unitNet: d(line.unitNet),
+              netAmount: d(line.unitNet),
+              vatRatePercent: d(line.vatRatePercent),
+            })),
+          } as unknown as BillingDocumentRow)
+        : current,
     partnerTaxHint: async () => options.partnerHint ?? null,
     customerPaymentDueDays: async (id: string) => {
       calls.paymentDaysFor.push(id);
       return options.paymentDueDays === undefined ? 30 : options.paymentDueDays;
+    },
+    proformaPaymentFacts: async (number: string) => {
+      calls.proformaFactsFor.push(number);
+      const facts = options.proformaFacts;
+      return facts
+        ? {
+            paidAmount: d(facts.paid),
+            grossAmount: d("1270"),
+            currency: facts.currency ?? "HUF",
+            cancelled: facts.cancelled ?? false,
+          }
+        : null;
     },
     feedTwinCancelled: async () =>
       (options.feedCancelled ?? false) ||
@@ -159,6 +215,30 @@ function setup(
       return (
         options.contractFacts?.(calls.claim > 0) ?? { items: [], billed: [] }
       );
+    },
+    webshopOrderInvoices: async (orderId: string, excludeId: string) => {
+      calls.webshopAsked.push(`invoices ${orderId} without ${excludeId}`);
+      return options.webshopInvoices?.(calls.claim > 0) ?? [];
+    },
+    webshopForeignFeedInvoices: async (orderId: string, proformaId: string) => {
+      calls.webshopAsked.push(`feed ${orderId} ${proformaId}`);
+      return options.foreign ?? [];
+    },
+    webshopBalanceFacts: async (orderId: string) => {
+      calls.webshopAsked.push(`balance ${orderId}`);
+      return options.balance
+        ? { amount: d(options.balance.amount), currency: "HUF" }
+        : null;
+    },
+    webshopTransferFacts: async (orderId: string, proformaId: string) => {
+      calls.webshopAsked.push(`transfer ${orderId} ${proformaId}`);
+      return options.transfer
+        ? {
+            amount: d(options.transfer.amount),
+            currency: "HUF",
+            advance: options.transfer.advance ?? false,
+          }
+        : null;
     },
   } as unknown as BillingDocumentsRepository;
   const repository = {
@@ -188,6 +268,11 @@ function setup(
   } as unknown as SzamlazzCredentialProvider;
   const store = {
     put: async (key: unknown) => {
+      if (options.storeRefuses)
+        throw new DocumentStoreNotReadyError({
+          state: "not-configured",
+          reason: "A jelölő fájl hiányzik",
+        });
       calls.pdf.push(key);
     },
   } as unknown as DocumentStore;
@@ -223,6 +308,7 @@ function setup(
     credentials,
     store,
     stock,
+    (options.cancellation ?? { of: async () => null }) as never,
     client,
     options.env ?? ON,
   );
@@ -247,6 +333,9 @@ const contractRow = {
   ],
 };
 const ONE_ITEM = [{ id: "ci-1", quantity: "3" }];
+
+// Kártya d31a66a3, S1: a webshop rendelés számlája
+const webshopRow = { sourceType: "WEBSHOP_ORDER", sourceId: "order_38" };
 
 describe("BillingDocumentIssueService", () => {
   /*
@@ -327,6 +416,362 @@ describe("BillingDocumentIssueService", () => {
     });
     await issue(service).catch(() => undefined);
     assert.deepEqual(calls.excluded[0], ["doc-1", "adv-1"]);
+  });
+
+  /*
+    EGY WEBSHOP RENDELÉS EGYSZER (kártya d31a66a3, S1). MI PIROSÍT: egy második „teljes” bizonylat eljut a Számlázz.hu-ig; a
+    foglalás előtti őr foglal; a foglalás után kiderülő verseny (egy közben foglalt előleg) nem ISSUE_FAILED, vagy mégis hív; egy
+    nem webshop bizonylat is a webshop rendelést kérdezi.
+  */
+  it("WEBSHOP-OVERBILL: an invoice beside the order's advance is refused before the claim, by its number", async () => {
+    const { service, calls } = setup({
+      over: webshopRow,
+      webshopInvoices: () => [
+        {
+          documentType: "ADVANCE_INVOICE",
+          status: "ISSUED",
+          number: "E-ACR-9",
+          cancelled: false,
+        },
+      ],
+    });
+    await assert.rejects(
+      issue(service),
+      (error: unknown) =>
+        error instanceof ConflictException && /E-ACR-9/.test(error.message),
+    );
+    assert.deepEqual([calls.claim, calls.generate], [0, 0]);
+    assert.deepEqual(calls.webshopAsked, ["invoices order_38 without doc-1"]);
+  });
+
+  it("WEBSHOP-RACE: an advance claimed meanwhile shows up after the claim: ISSUE_FAILED, no call", async () => {
+    const { service, calls } = setup({
+      over: webshopRow,
+      webshopInvoices: (afterClaim) =>
+        afterClaim
+          ? [
+              {
+                documentType: "ADVANCE_INVOICE",
+                status: "ISSUING",
+                number: null,
+                cancelled: false,
+              },
+            ]
+          : [],
+    });
+    await assert.rejects(issue(service), ConflictException);
+    assert.deepEqual([calls.claim, calls.generate], [1, 0]);
+    assert.match(calls.failed[0] ?? "", /előlegszámla \(kiállítás alatt\)/);
+  });
+
+  it("WEBSHOP-PAID: the transfer-paid invoice goes out paid, with the proforma's number, due on its issue day", async () => {
+    const { service, calls } = setup({
+      over: {
+        ...webshopRow,
+        proformaInvoice: { id: "p-38", invoiceNumber: "D-ACR-12" },
+      },
+      transfer: { amount: "1270" },
+    });
+    assert.equal((await issue(service)).status, "ISSUED");
+    const xml = calls.xml[0] ?? "";
+    assert.match(xml, /<dijbekeroSzamlaszam>D-ACR-12<\/dijbekeroSzamlaszam>/);
+    assert.match(xml, /<fizetve>true<\/fizetve>/);
+    assert.match(
+      xml,
+      new RegExp(`<fizetesiHataridoDatum>${budapestDayKey(new Date())}<`),
+    );
+    assert.ok(calls.webshopAsked.includes("transfer order_38 p-38"));
+  });
+
+  /*
+    A SZERKESZTŐBŐL KIÁLLÍTOTT WEBSHOP-SZÁMLA (barracuda a #2884-en, CHANGES A). A rendelés oldalának őrzői a vázlat mentésekor
+    futnak; ugyanaz a vázlat a Számlázás szerkesztőjéből a közös kiállításon át is kimehet. MI PIROSÍT: egy szerkesztett (más
+    bruttójú) számla kimegy, fizetve vagy anélkül; egy nem OS-es Számlázz.hu-számla mellé kimegy; egy előleg-beérkezésre teljes
+    számla megy ki; beérkezés nélkül megáll, vagy egy nem webshop bizonylat a webshopot kérdezi.
+  */
+  const linkedWebshop = {
+    ...webshopRow,
+    proformaInvoice: { id: "p-38", invoiceNumber: "D-ACR-12" },
+  };
+
+  it("WEBSHOP-EDITOR-AMOUNT: a gross that is not the transfer is refused before the claim, paid or not", async () => {
+    for (const amount of ["1300", "1200"]) {
+      const { service, calls } = setup({
+        over: linkedWebshop,
+        transfer: { amount },
+      });
+      await assert.rejects(
+        issue(service),
+        (error: unknown) =>
+          error instanceof ConflictException &&
+          /nem egyezik a rendelés beérkezett utalásával/.test(error.message),
+      );
+      assert.deepEqual([calls.claim, calls.generate], [0, 0], amount);
+    }
+  });
+
+  it("WEBSHOP-EDITOR-FOREIGN: a Számlázz.hu invoice the OS did not issue stops it, by its number", async () => {
+    const { service, calls } = setup({
+      over: linkedWebshop,
+      transfer: { amount: "1270" },
+      foreign: ["E-ACR-77"],
+    });
+    await assert.rejects(
+      issue(service),
+      (error: unknown) =>
+        error instanceof ConflictException && /E-ACR-77/.test(error.message),
+    );
+    assert.deepEqual([calls.claim, calls.generate], [0, 0]);
+    assert.ok(calls.webshopAsked.includes("feed order_38 p-38"));
+  });
+
+  it("WEBSHOP-EDITOR-ADVANCE: an advance transfer gets no whole invoice", async () => {
+    const { service, calls } = setup({
+      over: linkedWebshop,
+      transfer: { amount: "1270", advance: true },
+    });
+    await assert.rejects(
+      issue(service),
+      (error: unknown) =>
+        error instanceof ConflictException && /előleg/.test(error.message),
+    );
+    assert.deepEqual([calls.claim, calls.generate], [0, 0]);
+  });
+
+  it("WEBSHOP-EDITOR-ADVANCE-INVOICE (S2): the advance invoice of an advance transfer is checked the same way, and goes out paid", async () => {
+    const advanceRow = { ...linkedWebshop, documentType: "ADVANCE_INVOICE" };
+    const off = setup({
+      over: advanceRow,
+      transfer: { amount: "1300", advance: true },
+    });
+    await assert.rejects(
+      issue(off.service),
+      (error: unknown) =>
+        error instanceof ConflictException &&
+        /nem egyezik a rendelés beérkezett utalásával/.test(error.message),
+    );
+    assert.deepEqual([off.calls.claim, off.calls.generate], [0, 0]);
+    const whole = setup({ over: advanceRow, transfer: { amount: "1270" } });
+    await assert.rejects(
+      issue(whole.service),
+      (error: unknown) =>
+        error instanceof ConflictException &&
+        /teljes összegét/.test(error.message),
+    );
+    const ok = setup({
+      over: advanceRow,
+      transfer: { amount: "1270", advance: true },
+    });
+    assert.equal((await issue(ok.service)).status, "ISSUED");
+    assert.match(ok.calls.xml[0] ?? "", /<fizetve>true<\/fizetve>/);
+  });
+
+  /*
+    A WEBSHOP VÉGSZÁMLÁJA A HÁTRALÉKRA, A KÖZÖS KIÁLLÍTÁSON (S4; acrobot 62375). MI PIROSÍT: hátralék nélkül, vagy egy fillérre nem
+    egyező fizetendővel kimegy (a szerkesztőből is), vagy egyező hátraléknál nem "fizetve" megy.
+  */
+  const webshopFinal = {
+    documentType: "FINAL_INVOICE",
+    sourceType: "WEBSHOP_ORDER",
+    sourceId: "order_38",
+    referencedInvoiceId: "adv-1",
+    referencedInvoice: {
+      id: "adv-1",
+      documentType: "ADVANCE_INVOICE",
+      invoiceNumber: "E-ELO-1",
+      grossAmount: d("270"),
+      currency: "HUF",
+      correctionInvoices: [],
+    },
+  };
+
+  it("WEBSHOP-FINAL (S4): it goes out paid when it leaves the balance to pay; without the balance or 1 Ft off it stops before the claim", async () => {
+    const none = setup({ over: webshopFinal });
+    await assert.rejects(
+      issue(none.service),
+      (error: unknown) =>
+        error instanceof ConflictException &&
+        /hátralék beérkezése után/.test(error.message),
+    );
+    const off = setup({ over: webshopFinal, balance: { amount: "999" } });
+    await assert.rejects(
+      issue(off.service),
+      (error: unknown) =>
+        error instanceof ConflictException &&
+        /eltérés 1\.00 HUF/.test(error.message),
+    );
+    assert.deepEqual(
+      [none.calls.claim, off.calls.claim, off.calls.generate],
+      [0, 0, 0],
+    );
+    // the draft's gross (1270) minus the advance (270): the balance of 1000
+    const ok = setup({ over: webshopFinal, balance: { amount: "1000" } });
+    assert.equal((await issue(ok.service)).status, "ISSUED");
+    assert.match(ok.calls.xml[0] ?? "", /<fizetve>true<\/fizetve>/);
+  });
+
+  /*
+    AZ ELŐLEG KULCSONKÉNT A VÉGSZÁMLÁN (barracuda N3b): az előleg után szerkesztett rendelésen egy kulcs tétele kikerült, és a Számlázz.hu
+    ott negatív sorral vonná le az előleget. MI PIROSÍT: a végszámla mégis foglal vagy kimegy; a lefedett kulcsú előleg megáll.
+  */
+  it("WEBSHOP-FINAL-RATES (barracuda N3b): an advance rate the final invoice does not cover stops before the claim; a covered one goes", async () => {
+    // the final: 1270 at 27%; the advance 270 gross: 127 at 27% and 143 at 5% (the 5% item left the order)
+    const uncovered = setup({
+      over: webshopFinal,
+      balance: { amount: "1000" },
+      advanceLines: [
+        { vatRatePercent: "27", unitNet: "100" },
+        { vatRatePercent: "5", unitNet: "136.19" },
+      ],
+    });
+    await assert.rejects(
+      issue(uncovered.service),
+      (error: unknown) =>
+        error instanceof ConflictException &&
+        /előleg 5%-os része 143\.00 HUF/.test(error.message) &&
+        /5%-os tételei csak 0\.00 HUF/.test(error.message),
+    );
+    assert.deepEqual([uncovered.calls.claim, uncovered.calls.generate], [0, 0]);
+    // the same advance all at 27%: covered by the final's 1270
+    const covered = setup({
+      over: webshopFinal,
+      balance: { amount: "1000" },
+      advanceLines: [{ vatRatePercent: "27", unitNet: "212.60" }],
+    });
+    assert.equal((await issue(covered.service)).status, "ISSUED");
+  });
+
+  /*
+    A LEMONDOTT RENDELÉS VÉGSZÁMLÁJA A SZERKESZTŐBŐL (kártya ba6b8256, barracuda a #2992-n). MI PIROSÍT: a lemondás előtt kész vázlat a
+    lemondás után kimegy; olvashatatlan webshopnál kimegy; nem webshopos végszámlánál a webshopot olvassa.
+  */
+  it("WEBSHOP-FINAL-CANCELLED (ba6b8256): a cancelled order's final draft stops before the claim, also when the shop cannot be read", async () => {
+    const asked: string[] = [];
+    for (const [state, pattern] of [
+      ["canceled", /le van mondva a webshopban: végszámla nem állítható ki/],
+      [
+        "closed_unsuccessfully",
+        /sikertelenül lezárt: végszámla nem állítható ki/,
+      ],
+      ["unreadable", /a webshop nem olvasható/i],
+    ] as const) {
+      const s = setup({
+        over: webshopFinal,
+        balance: { amount: "1000" },
+        cancellation: {
+          of: async (orderId: string) => {
+            asked.push(orderId);
+            return state;
+          },
+        },
+      });
+      await assert.rejects(issue(s.service), pattern, state);
+      assert.deepEqual([s.calls.claim, s.calls.generate], [0, 0], state);
+    }
+    assert.deepEqual(asked, ["order_38", "order_38", "order_38"]);
+    // a plain final invoice (no webshop order) does not ask the shop
+    const plain = setup({
+      over: { documentType: "FINAL_INVOICE" },
+      cancellation: {
+        of: async (orderId: string) => {
+          asked.push(`plain ${orderId}`);
+          return "canceled";
+        },
+      },
+    });
+    await issue(plain.service).catch(() => undefined);
+    assert.equal(asked.length, 3);
+  });
+
+  it("WEBSHOP-FINAL-RELABELLED (barracuda on #2980): a final invoice written to MANUAL still meets the balance and claims nothing", async () => {
+    const relabelled = {
+      ...webshopFinal,
+      sourceType: "MANUAL",
+      sourceId: null,
+      referencedInvoice: {
+        ...webshopFinal.referencedInvoice,
+        sourceType: "WEBSHOP_ORDER",
+        sourceId: "order_38",
+      },
+    };
+    const off = setup({ over: relabelled, balance: { amount: "999" } });
+    await assert.rejects(
+      issue(off.service),
+      (error: unknown) =>
+        error instanceof ConflictException &&
+        /eltérés 1\.00 HUF/.test(error.message),
+    );
+    assert.deepEqual([off.calls.claim, off.calls.generate], [0, 0]);
+    assert.ok(off.calls.webshopAsked.includes("balance order_38"));
+    // the order's other invoices are asked for this order too (the overbilling guard)
+    assert.ok(
+      off.calls.webshopAsked.some((asked) =>
+        asked.startsWith("invoices order_38"),
+      ),
+      off.calls.webshopAsked.join(" | "),
+    );
+  });
+
+  /*
+    A SZERKESZTŐBEN MANUAL-RA ÁTÍRT WEBSHOP-VÁZLAT (S2 követés). A szerkesztő a forrást és a típust menti, a díjbekérő-kötést nem;
+    a kiállított díjbekérő forrása megmarad. MI PIROSÍT: az átírt vázlat kikerül az összeg-, az előleg-, az Autokassza- vagy a
+    túlszámlázás-őrzőből, vagy nem a díjbekérő rendelését kérdezi.
+  */
+  const relabelled = {
+    sourceType: "MANUAL",
+    sourceId: null,
+    proformaInvoice: {
+      id: "p-38",
+      invoiceNumber: "D-ACR-12",
+      sourceType: "WEBSHOP_ORDER",
+      sourceId: "order_38",
+    },
+  };
+
+  it("WEBSHOP-RELABELLED: a MANUAL draft naming the order's proforma keeps every webshop guard", async () => {
+    const amount = setup({ over: relabelled, transfer: { amount: "1300" } });
+    await assert.rejects(
+      issue(amount.service),
+      (error: unknown) =>
+        error instanceof ConflictException &&
+        /nem egyezik a rendelés beérkezett utalásával/.test(error.message),
+    );
+    assert.ok(amount.calls.webshopAsked.includes("transfer order_38 p-38"));
+    const foreign = setup({
+      over: relabelled,
+      transfer: { amount: "1270" },
+      foreign: ["E-ACR-77"],
+    });
+    await assert.rejects(issue(foreign.service), /E-ACR-77/);
+    const twice = setup({
+      over: relabelled,
+      webshopInvoices: () => [
+        {
+          documentType: "INVOICE",
+          status: "ISSUED",
+          number: "E-ACR-1",
+          cancelled: false,
+        },
+      ],
+    });
+    await assert.rejects(issue(twice.service), /E-ACR-1/);
+    assert.ok(
+      twice.calls.webshopAsked.includes("invoices order_38 without doc-1"),
+    );
+    for (const run of [amount, foreign, twice])
+      assert.deepEqual([run.calls.claim, run.calls.generate], [0, 0]);
+  });
+
+  it("WEBSHOP-UNPAID: without a transfer for the proforma it goes out as before, unpaid; a contract invoice never asks", async () => {
+    const { service, calls } = setup({ over: linkedWebshop, transfer: null });
+    assert.equal((await issue(service)).status, "ISSUED");
+    assert.doesNotMatch(calls.xml[0] ?? "", /fizetve/);
+    const contract = setup({
+      over: contractRow,
+      contractFacts: () => ({ items: ONE_ITEM, billed: [] }),
+    });
+    await issue(contract.service);
+    assert.deepEqual(contract.calls.webshopAsked, []);
   });
 
   it("CONTRACT-OK: within the remainder the invoice goes out", async () => {
@@ -567,6 +1012,20 @@ describe("BillingDocumentIssueService", () => {
     const { service, calls } = setup();
     await issue(service);
     assert.equal(calls.stock, 1);
+  });
+
+  /*
+    A STORE THAT REFUSES THE PDF (card 3e5e85d0, acrobot 63239 (a)): the invoice exists at Számlázz.hu, so it must stay issued
+    here, recorded, with its stock booked; only the PDF is missing, and the PDF endpoint fetches it again later. WHAT TURNS THIS
+    RED: the refusal undoing or failing the issue, or a PDF key recorded for a file that was never written.
+  */
+  it("keeps the issued document, without a PDF key, when the document store refuses the PDF", async () => {
+    const { service, calls } = setup({ storeRefuses: true });
+    const detail = await issue(service);
+    assert.equal(detail.status, "ISSUED");
+    assert.equal(calls.issued.length, 1);
+    assert.equal(calls.stock, 1);
+    assert.deepEqual(calls.pdf, []);
   });
 
   it("keeps the issued document when the stock booking fails", async () => {
@@ -964,5 +1423,109 @@ describe("the invoice confirmation (card 7ba97e0d)", () => {
       [null, "2026-09-30", "2026-10-08"],
     );
     assert.equal("fulfillmentDate" in (calls.issued[0] as object), false);
+  });
+  /*
+    A KIFIZETETT DÍJBEKÉRŐBŐL KÉSZÜLŐ ELŐLEGSZÁMLA (kártya 00926d89, Balázs kérése; barracuda #2638: a `fizetve` a TELJES kiegyenlítést
+    állítja). MI PIROSÍT: ha a jelző kimarad egy teljesen kifizetett díjbekérőből; ha RÉSZFIZETÉSNÉL, más pénznemnél, sztornózott vagy
+    ismeretlen állapotú díjbekérőnél is menne (a "van rajta fizetés" alak); ha a határidő a vázlaté marad; ha a nem előleg-bizonylat
+    (számla) egyáltalán megkérdezné a feedet; ha az ablak összesítője nem követné a kiállítás napját.
+  */
+  const advance = (over: Record<string, unknown> = {}) => ({
+    documentType: "ADVANCE_INVOICE",
+    proformaInvoice: { invoiceNumber: "D-CRPR-7" },
+    ...over,
+  });
+  const confirmed = (fingerprint: string) => ({
+    issueDate: "2026-11-10",
+    fulfillmentDate: "2026-11-10",
+    dueDate: "2026-12-31",
+    fingerprint,
+  });
+
+  it("an advance whose gross the proforma's payment REACHES (exact or more): fizetve, due on the confirmed issue date", async () => {
+    for (const paid of ["1270", "2000"]) {
+      const { service, calls } = setup({
+        over: advance(),
+        proformaFacts: { paid },
+      });
+      const summary = await service.summary("doc-1", NOW);
+      assert.equal(summary.dueDateFollowsIssueDate, true, paid);
+      assert.equal(summary.dueDate, summary.issueDate, paid);
+      await service.issue(
+        "doc-1",
+        "2026-09-30T10:00:00.000Z",
+        USER,
+        confirmed(summary.fingerprint),
+        NOW,
+      );
+      const xml = calls.xml[0]!;
+      assert.equal(tag(xml, "fizetve"), "true", paid);
+      assert.equal(tag(xml, "fizetesiHataridoDatum"), "2026-11-10", paid);
+      assert.equal(tag(xml, "elolegszamla"), "true", paid);
+      assert.deepEqual(calls.proformaFactsFor, ["D-CRPR-7", "D-CRPR-7"], paid);
+      assert.equal(
+        (calls.issued[0] as { dueDate: Date }).dueDate
+          .toISOString()
+          .slice(0, 10),
+        "2026-11-10",
+        paid,
+      );
+    }
+  });
+
+  it("a part payment, another currency, a cancelled proforma or no feed row: nothing changes (no fizetve, the draft's due date)", async () => {
+    const cases = [
+      { name: "part payment", facts: { paid: "1000" } },
+      { name: "one forint short", facts: { paid: "1269.99" } },
+      { name: "nothing paid", facts: { paid: "0" } },
+      { name: "other currency", facts: { paid: "1270", currency: "EUR" } },
+      { name: "cancelled", facts: { paid: "1270", cancelled: true } },
+      { name: "no feed row", facts: null },
+    ];
+    for (const { name, facts } of cases) {
+      const { service, calls } = setup({
+        over: advance(),
+        proformaFacts: facts,
+      });
+      const summary = await service.summary("doc-1", NOW);
+      assert.equal(summary.dueDateFollowsIssueDate, false, name);
+      await service.issue(
+        "doc-1",
+        "2026-09-30T10:00:00.000Z",
+        USER,
+        confirmed(summary.fingerprint),
+        NOW,
+      );
+      const xml = calls.xml[0]!;
+      assert.equal(tag(xml, "fizetve"), null, name);
+      assert.equal(tag(xml, "fizetesiHataridoDatum"), "2026-12-31", name);
+    }
+  });
+
+  it("an internal caller without a window: a fully paid advance is dated today all the same", async () => {
+    const { service, calls } = setup({
+      over: advance(),
+      proformaFacts: { paid: "1270" },
+    });
+    await service.issue(
+      "doc-1",
+      "2026-09-30T10:00:00.000Z",
+      USER,
+      undefined,
+      NOW,
+    );
+    const xml = calls.xml[0]!;
+    assert.equal(tag(xml, "fizetve"), "true");
+    assert.equal(tag(xml, "fizetesiHataridoDatum"), budapestDayKey(NOW));
+  });
+
+  it("an invoice (not an advance) never asks the feed and never carries fizetve", async () => {
+    const { service, calls } = setup({
+      over: { proformaInvoice: { invoiceNumber: "D-CRPR-7" } },
+      proformaFacts: { paid: "1270" },
+    });
+    await issue(service);
+    assert.deepEqual(calls.proformaFactsFor, []);
+    assert.equal(tag(calls.xml[0]!, "fizetve"), null);
   });
 });

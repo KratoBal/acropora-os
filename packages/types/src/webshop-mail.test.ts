@@ -11,6 +11,8 @@ import {
   WEBSHOP_USAGE_GUIDE_LIMITS,
   hungarianDay,
   mailDay,
+  safeBuyerCompany,
+  safeLegalUrls,
   safeOrderViewUrl,
   mailForint,
   parseWebshopMailFacts,
@@ -21,6 +23,7 @@ import {
   webshopMailText,
   type WebshopMailFacts,
   type WebshopMailOrder,
+  type WebshopPlacedOrder,
 } from "./webshop-mail.js";
 
 const BLOCKS = new Set(
@@ -35,8 +38,8 @@ describe("the webshop events and their derivation", () => {
       webshop.map((e) => e.id).sort(),
       [...keys, ...keys.map((k) => `${k}_EN`)].sort(),
     );
-    // sixteen templates (the fifteenth: the withdrawal acknowledgement; the sixteenth: the stock alert's arrival), each with its English twin
-    assert.equal(webshop.length, 32);
+    // seventeen templates (the sixteenth: the stock alert's arrival; the seventeenth: the password reset), each with its English twin
+    assert.equal(webshop.length, 34);
   });
 
   /*
@@ -160,6 +163,36 @@ describe("the derived content", () => {
       content.blocks.rendeles_tetelek?.html ?? "",
       /Só &lt;22 kg&gt; × 2/,
     );
+  });
+
+  // A15: "we are getting your order ready" would promise the parcel before the money has arrived
+  it("the next step of a shipped order paid by bank transfer waits for the payment", () => {
+    const next = (orders: WebshopPlacedOrder[], locale?: "en") =>
+      webshopMailContent({ template: "order-placed", orders, locale }).values
+        .kovetkezo_lepes;
+    const transfer = {
+      ...ORDER,
+      payment: "BANK_TRANSFER" as const,
+      pickup: false,
+    };
+    assert.equal(
+      next([transfer]),
+      "A rendelésedet a befizetés beérkezése után állítjuk össze. Követési szám csak a csomag feladása után lesz.",
+    );
+    // some shipped orders by transfer, some by card: the general sentence and the transfer one
+    assert.equal(
+      next([transfer, { ...ORDER, display_id: 39, pickup: false }]),
+      "Összekészítjük a rendelésedet. Követési szám csak a csomag feladása után lesz. Az előre utalással fizetett rendelést a befizetés beérkezése után állítjuk össze.",
+    );
+    // a pickup order paid by transfer does not change the shipped order's sentence
+    assert.equal(
+      next([
+        { ...ORDER, pickup: false },
+        { ...ORDER, display_id: 39, payment: "BANK_TRANSFER", pickup: true },
+      ]),
+      "Összekészítjük a rendelésedet. Követési szám csak a csomag feladása után lesz.\nAz élő állatos rendelést a boltban veszed át.",
+    );
+    assert.match(next([transfer], "en") ?? "", /once the payment has arrived/);
   });
 
   it("the pay-on-pickup box only where something is due on pickup", () => {
@@ -320,10 +353,10 @@ describe("the derived content", () => {
   });
 
   /*
-    V3.3 S3 (card 69b5f2ef): the shop sends the parcel's usage guides. WHAT TURNS THIS RED: a missing or odd list refusing the mail
-    (the deploy order is free); an entry without a name or an excerpt let through; a non-https link written into an href; an
-    excerpt over the limit not cut on a word; the block drawn with no guide (the mail would change for every parcel); the
-    variable not declared for the shipped mail or its English twin.
+    V3.3 (card 69b5f2ef, korall's spec): the shop sends the parcel's usage guides. WHAT TURNS THIS RED: a missing or odd list
+    refusing the mail (the deploy order is free); an entry without a name, or with nothing to show (no excerpt, no readable
+    dose, not a treatment), let through; a dose that is not the OS canonical form kept; more than two doses kept; a non-https
+    link written into an href; an excerpt over the limit not cut on a word.
   */
   it("usage guides: a missing or odd list leaves them out, bad entries are dropped, never a refused mail", () => {
     const facts = JSON.parse(
@@ -345,8 +378,22 @@ describe("the derived content", () => {
         url: "https://shop.example/hu/termek/kz-amino",
       },
       { title: "", excerpt: "név nélkül" },
-      { title: "Nincs kivonat" },
+      { title: "Nincs semmi" },
+      { title: "Nem kezelőszer", excerpt: "", fallback_scope: "true" },
       { title: "Rossz link", excerpt: "Szöveg.", url: "javascript:alert(1)" },
+      {
+        title: "Csak adag",
+        dosing: [
+          "1 ml/100 L/day",
+          "5 ml / 100 liter naponta",
+          7,
+          "2 drop/100 L, 1-2/week",
+          "3 drop/100 L/week",
+        ],
+        url: "https://shop.example/hu/termek/b",
+      },
+      { title: "Csak rossz adag", dosing: ["1-2 ml/100 L/day"] },
+      { title: "Kezelőszer", fallback_scope: true },
       7,
     ];
     assert.deepEqual(guidesOf(), [
@@ -356,6 +403,18 @@ describe("the derived content", () => {
         url: "https://shop.example/hu/termek/kz-amino",
       },
       { title: "Rossz link", excerpt: "Szöveg.", url: null },
+      {
+        title: "Csak adag",
+        excerpt: "",
+        dosing: ["1 ml/100 L/day", "2 drop/100 L, 1-2/week"],
+        url: "https://shop.example/hu/termek/b",
+      },
+      {
+        title: "Kezelőszer",
+        excerpt: "",
+        fallback_scope: true,
+        url: null,
+      },
     ]);
     facts.shipped.usage_guides = [
       { title: "Hosszú", excerpt: "szó ".repeat(200) },
@@ -368,39 +427,161 @@ describe("the derived content", () => {
     assert.match(long, /szó…$/);
   });
 
-  it("usage guides: drawn after the parcel's content with the product page's link; with none, no block", () => {
+  /*
+    THE FOUR CASES AND THE FRAME (spec points 2, 4 and 6). WHAT TURNS THIS RED: case A without its dose line or with the
+    fallback sentence; case B without the fallback sentence in place of the dose; case C without the link or with the fallback;
+    case D drawn outside the treatments or without the fallback inside; the parcel's order not kept; the title, the intro or
+    the closing line missing, or the closing line drawn more than once; the HTML and the text version saying different things.
+  */
+  it("usage guides: the four cases, in the parcel's order, with the title, the intro and one closing line", () => {
     const shipped = WEBSHOP_MAIL_SAMPLE_FACTS["order-shipped"];
     if (shipped.template !== "order-shipped") throw new Error("sample");
-    assert.equal(webshopMailContent(shipped).blocks.hasznalati_utmutato, null);
     const block = webshopMailContent({
       ...shipped,
       shipped: {
         ...shipped.shipped,
         usage_guides: [
           {
-            title: "KZ <Amino>",
-            excerpt: "Rázd fel.",
+            title: "A <termék>",
+            excerpt: "Kalciumot pótol.",
+            dosing: ["0.5 ml/100 L/day"],
             url: "https://shop.example/a",
           },
-          { title: "Másik", excerpt: "Kevesebbel kezdj.", url: null },
+          {
+            title: "B termék",
+            excerpt: "Aminosavat ad.",
+            url: "https://shop.example/b",
+          },
+          {
+            title: "C termék",
+            excerpt: "",
+            dosing: ["2 drop/1000 L, 1-2/week"],
+            url: "https://shop.example/c",
+          },
+          {
+            title: "D kezelőszer",
+            excerpt: "",
+            fallback_scope: true,
+            url: null,
+          },
+          { title: "D berendezés", excerpt: "", url: "https://shop.example/d" },
         ],
       },
     }).blocks.hasznalati_utmutato;
-    assert.match(block?.html ?? "", /Használati útmutató/);
-    assert.match(block?.html ?? "", /<strong>KZ &lt;Amino&gt;<\/strong>/);
-    assert.match(
-      block?.html ?? "",
-      /<a href="https:\/\/shop\.example\/a">A teljes útmutató a termékoldalon<\/a>/,
+    const fallback =
+      "Kövesd a csomagoláson található gyártói utasítást. Kérdés esetén keress minket.";
+    const closing =
+      "A pontos adagolás és a biztonsági tudnivalók a termék oldalán és a csomagoláson vannak. Ha kérdésed van, keress minket.";
+    assert.equal(
+      block?.text,
+      [
+        "Használati útmutató a rendelt termékeidhez",
+        "Röviden összefoglaltuk, hogyan használd a megrendelt termékeket. A teljes útmutató a termék oldalán van.",
+        "A <termék>\nKalciumot pótol.\nAdagolás (a gyártó szerint): 0,5 ml / 100 liter, naponta\nTeljes útmutató a termék oldalán: https://shop.example/a",
+        `B termék\nAminosavat ad.\n${fallback}\nTeljes útmutató a termék oldalán: https://shop.example/b`,
+        "C termék\nAdagolás (a gyártó szerint): 2 csepp / 1\u00a0000 liter, hetente 1-2 alkalommal\nTeljes útmutató a termék oldalán: https://shop.example/c",
+        `D kezelőszer\n${fallback}`,
+        closing,
+      ].join("\n\n"),
     );
-    assert.equal((block?.html.match(/<a /g) ?? []).length, 1);
+    const html = block?.html ?? "";
     assert.match(
-      block?.text ?? "",
-      /^Használati útmutató:\n\nKZ <Amino>\nRázd fel\.\nA teljes útmutató a termékoldalon: https:\/\/shop\.example\/a/,
+      html,
+      /<h2 [^>]*>Használati útmutató a rendelt termékeidhez<\/h2>/,
+    );
+    assert.match(
+      html,
+      /<strong>A &lt;termék&gt;<\/strong><br \/>Kalciumot pótol\.<br \/>Adagolás \(a gyártó szerint\): 0,5 ml \/ 100 liter, naponta<br \/><a href="https:\/\/shop\.example\/a">Teljes útmutató a termék oldalán<\/a>/,
+    );
+    assert.match(
+      html,
+      new RegExp(`<strong>D kezelőszer</strong><br />${fallback}</p>`),
+    );
+    assert.doesNotMatch(html, /D berendezés|shop\.example\/d/);
+    assert.equal(html.split(closing).length - 1, 1);
+    // the same products, in the same order, in both versions
+    const order = (text: string) =>
+      ["A ", "B termék", "C termék", "D kezelőszer"].map((n) =>
+        text.indexOf(n),
+      );
+    assert.deepEqual(
+      order(html.replace(/&lt;/g, "<")).map((i) => i >= 0),
+      [true, true, true, true],
+    );
+    assert.ok(
+      order(block!.text).every((i, n, all) => n === 0 || i > all[n - 1]!),
     );
     for (const id of ["WEBSHOP_ORDER_SHIPPED", "WEBSHOP_ORDER_SHIPPED_EN"]) {
       const event = MAIL_TEMPLATE_EVENTS.find((e) => e.id === id);
       assert.ok(event?.variables.includes("hasznalati_utmutato"), id);
     }
+  });
+
+  /*
+    WHEN THERE IS NO SECTION AT ALL (spec points 1, 4 and 6). WHAT TURNS THIS RED: a block drawn with no guide (the mail would
+    change for every parcel); a parcel of treatments with neither excerpt nor dose getting a block of fallback sentences; an
+    English mail getting the Hungarian section.
+  */
+  it("usage guides: no section without a guide, with only treatments in case D, or in an English mail", () => {
+    const shipped = WEBSHOP_MAIL_SAMPLE_FACTS["order-shipped"];
+    if (shipped.template !== "order-shipped") throw new Error("sample");
+    const withGuides = (
+      usage_guides: NonNullable<typeof shipped.shipped.usage_guides>,
+      locale?: "hu" | "en",
+    ) =>
+      webshopMailContent({
+        ...shipped,
+        ...(locale ? { locale } : {}),
+        shipped: { ...shipped.shipped, usage_guides },
+      }).blocks.hasznalati_utmutato;
+    assert.equal(webshopMailContent(shipped).blocks.hasznalati_utmutato, null);
+    assert.equal(withGuides([]), null);
+    assert.equal(
+      withGuides([
+        { title: "D1", excerpt: "", fallback_scope: true, url: null },
+        { title: "D2", excerpt: "", fallback_scope: true, url: null },
+      ]),
+      null,
+    );
+    const one = [{ title: "A", excerpt: "Szöveg.", url: null }];
+    assert.notEqual(withGuides(one, "hu"), null);
+    assert.equal(withGuides(one, "en"), null);
+  });
+
+  /*
+    AT MOST EIGHT (spec point 4). WHAT TURNS THIS RED: the ninth product drawn; the "rest" line missing after eight, or drawn
+    with exactly eight; a product left out in case D counted towards the eight.
+  */
+  it("usage guides: at most eight products, then one line about the rest", () => {
+    const shipped = WEBSHOP_MAIL_SAMPLE_FACTS["order-shipped"];
+    if (shipped.template !== "order-shipped") throw new Error("sample");
+    const rest = "A többi termék útmutatója a termék oldalán van.";
+    const text = (n: number, leftOut = 0) =>
+      webshopMailContent({
+        ...shipped,
+        shipped: {
+          ...shipped.shipped,
+          usage_guides: [
+            ...Array.from({ length: leftOut }, (_, i) => ({
+              title: `Kimarad ${i + 1}`,
+              excerpt: "",
+              url: null,
+            })),
+            ...Array.from({ length: n }, (_, i) => ({
+              title: `Termék ${i + 1}`,
+              excerpt: "Szöveg.",
+              url: null,
+            })),
+          ],
+        },
+      }).blocks.hasznalati_utmutato?.text ?? "";
+    assert.match(text(9), /Termék 8\n/);
+    assert.doesNotMatch(text(9), /Termék 9/);
+    assert.match(text(9), new RegExp(rest));
+    assert.match(text(8), /Termék 8\n/);
+    assert.doesNotMatch(text(8), new RegExp(rest));
+    assert.match(text(8, 2), /Termék 8\n/);
+    assert.doesNotMatch(text(8, 2), new RegExp(rest));
   });
 
   it("the akklimatizacio value is declared for the order confirmation and its English twin", () => {
@@ -698,6 +879,249 @@ describe("the guest order page's address in the mail", () => {
       }).values.rendeles_megtekintes_mondat;
       assert.equal(v, "", String(nincs));
     }
+  });
+});
+
+/*
+  AZ ASZF ES AZ ADATKEZELESI TAJEKOZTATO CIME A VISSZAIGAZOLO LEVELBEN (acrobot 50140; a regi bolt PDF-et csatolt, az nalunk a Fogyasztobarat
+  domain-kotese miatt nem megy). MI PIROSIT: csak az egyik cim kerul a mondatba (a mondat mindkettot nevezi meg); a bolt barmilyen
+  szovege (http, szokoz, tag-jel) egy vevo levelebe jut; a mondat nyelve nem a level nyelve; a cim nelkuli level valamit mutat (a
+  bekezdes nem tunik el); a mas sablon (nem a visszaigazolas) is hordozza; a bolt a cimpar nelkul KUDARCOT kap (kiegeszito, sosem
+  utasitott el level).
+*/
+describe("the legal pages' addresses in the order confirmation", () => {
+  const ASZF = "https://shop.example/hu/jogi/aszf";
+  const AT = "https://shop.example/hu/jogi/adatkezeles";
+
+  it("is declared for the order confirmation and its English twin only", () => {
+    for (const id of ["WEBSHOP_ORDER_PLACED", "WEBSHOP_ORDER_PLACED_EN"]) {
+      const event = MAIL_TEMPLATE_EVENTS.find((e) => e.id === id);
+      assert.ok(event?.variables.includes("jogi_linkek_mondat"), id);
+    }
+    const confirmed = MAIL_TEMPLATE_EVENTS.find(
+      (e) => e.id === "WEBSHOP_ORDER_CONFIRMED",
+    );
+    assert.equal(confirmed?.variables.includes("jogi_linkek_mondat"), false);
+  });
+
+  it("only a pair of plain https addresses passes: one alone, or a bad one, is no sentence", () => {
+    assert.deepEqual(safeLegalUrls({ aszf: ASZF, adatkezeles: AT }), {
+      aszf: ASZF,
+      adatkezeles: AT,
+    });
+    for (const rossz of [
+      undefined,
+      null,
+      "",
+      42,
+      { aszf: ASZF },
+      { adatkezeles: AT },
+      { aszf: ASZF, adatkezeles: "http://shop.example/hu/jogi/adatkezeles" },
+      { aszf: "https://shop.example/<script>", adatkezeles: AT },
+      { aszf: "https://shop.example/ x", adatkezeles: AT },
+      { aszf: 7, adatkezeles: AT },
+    ])
+      assert.equal(safeLegalUrls(rossz), null, JSON.stringify(rossz));
+  });
+
+  it("the parser keeps a good pair, makes a bad or missing one null, and never refuses the mail for it", () => {
+    const sample = JSON.parse(
+      JSON.stringify(WEBSHOP_MAIL_SAMPLE_FACTS["order-placed"]),
+    ) as Record<string, unknown>;
+    const urls = (v: unknown) => {
+      const parsed = parseWebshopMailFacts("order-placed", {
+        ...sample,
+        legal_urls: v,
+      });
+      assert.equal(parsed.ok, true);
+      return (parsed as { facts: { legal_urls?: unknown } }).facts.legal_urls;
+    };
+    assert.deepEqual(urls({ aszf: ASZF, adatkezeles: AT }), {
+      aszf: ASZF,
+      adatkezeles: AT,
+    });
+    for (const rossz of [undefined, null, "x", { aszf: ASZF }, ["x"]])
+      assert.equal(urls(rossz), null, JSON.stringify(rossz));
+  });
+
+  /** The sentence for the sample confirmation with these extra facts (the key is not on the other templates' type). */
+  const sentence = (
+    extra: Record<string, unknown>,
+    template = "order-placed",
+  ) =>
+    webshopMailContent({
+      ...WEBSHOP_MAIL_SAMPLE_FACTS[
+        template as keyof typeof WEBSHOP_MAIL_SAMPLE_FACTS
+      ],
+      ...extra,
+    } as unknown as WebshopMailFacts).values.jogi_linkek_mondat;
+
+  it("the value is a sentence naming both pages in the mail's language, and empty without them", () => {
+    assert.equal(
+      sentence({ legal_urls: { aszf: ASZF, adatkezeles: AT } }),
+      `Az általános szerződési feltételeket (${ASZF}) és az adatkezelési tájékoztatót (${AT}) a webshopunkban olvashatod.`,
+    );
+    assert.equal(
+      sentence({
+        locale: "en",
+        legal_urls: {
+          aszf: "https://shop.example/en-hu/jogi/aszf",
+          adatkezeles: "https://shop.example/en-hu/jogi/adatkezeles",
+        },
+      }),
+      "You can read our terms and conditions (https://shop.example/en-hu/jogi/aszf) and our privacy notice (https://shop.example/en-hu/jogi/adatkezeles) in our webshop.",
+    );
+    for (const nincs of [undefined, null, { aszf: ASZF }])
+      assert.equal(sentence({ legal_urls: nincs }), "", JSON.stringify(nincs));
+  });
+
+  it("another template has no such value at all, even if its facts had the key", () => {
+    assert.equal(
+      sentence(
+        { legal_urls: { aszf: ASZF, adatkezeles: AT } },
+        "order-status-confirmed",
+      ),
+      undefined,
+    );
+  });
+});
+
+/*
+  A15 (card aba7120c): A CEGES VASARLAS CEGE ES ADOSZAMA A VISSZAIGAZOLO LEVELBEN. MI PIROSIT: a magan vasarlas levele kap sort; a ceges
+  nem; a mondat nyelve nem a level nyelve; a vegen levo pont megduplazodik ("Teszt Kft.."); az adoszam nelkuli ceg "adoszam: null"-t
+  ir; a bolt barmilyen szovege (nem szoveg, ures nev, tul hosszu) egy vevo levelebe jut, vagy KUDARCOT okoz (kiegeszito, sosem utasitott
+  el level); a mas sablon is hordozza; a ket repo mondata elter (a bolt sajat szovege ugyanezt a mondatot irja).
+*/
+describe("the company of a company purchase in the order confirmation", () => {
+  it("is declared for the order confirmation and its English twin only", () => {
+    for (const id of ["WEBSHOP_ORDER_PLACED", "WEBSHOP_ORDER_PLACED_EN"]) {
+      const event = MAIL_TEMPLATE_EVENTS.find((e) => e.id === id);
+      assert.ok(event?.variables.includes("ceg_mondat"), id);
+    }
+    const confirmed = MAIL_TEMPLATE_EVENTS.find(
+      (e) => e.id === "WEBSHOP_ORDER_CONFIRMED",
+    );
+    assert.equal(confirmed?.variables.includes("ceg_mondat"), false);
+  });
+
+  it("only a company name that is text passes; the tax number is optional and text; nothing else is kept", () => {
+    assert.deepEqual(
+      safeBuyerCompany({
+        name: "  Teszt Kft. ",
+        tax_number: " 12345676-2-13 ",
+      }),
+      { name: "Teszt Kft.", tax_number: "12345676-2-13" },
+    );
+    assert.deepEqual(safeBuyerCompany({ name: "Teszt Kft." }), {
+      name: "Teszt Kft.",
+      tax_number: null,
+    });
+    for (const tax of [null, 7, "  ", "x".repeat(41), {}])
+      assert.deepEqual(
+        safeBuyerCompany({ name: "Teszt Kft.", tax_number: tax }),
+        {
+          name: "Teszt Kft.",
+          tax_number: null,
+        },
+      );
+    for (const rossz of [
+      undefined,
+      null,
+      "",
+      "Teszt Kft.",
+      42,
+      [],
+      {},
+      { name: "" },
+      { name: "   " },
+      { name: 7 },
+      { name: "x".repeat(201) },
+      { tax_number: "12345676-2-13" },
+    ])
+      assert.equal(safeBuyerCompany(rossz), null, JSON.stringify(rossz));
+  });
+
+  it("the parser keeps a good company, makes a bad or missing one null, and never refuses the mail for it", () => {
+    const sample = JSON.parse(
+      JSON.stringify(WEBSHOP_MAIL_SAMPLE_FACTS["order-placed"]),
+    ) as Record<string, unknown>;
+    const company = (v: unknown) => {
+      const parsed = parseWebshopMailFacts("order-placed", {
+        ...sample,
+        buyer_company: v,
+      });
+      assert.equal(parsed.ok, true);
+      return (parsed as { facts: { buyer_company?: unknown } }).facts
+        .buyer_company;
+    };
+    assert.deepEqual(
+      company({ name: "Teszt Kft.", tax_number: "12345676-2-13" }),
+      {
+        name: "Teszt Kft.",
+        tax_number: "12345676-2-13",
+      },
+    );
+    for (const rossz of [undefined, null, "x", { name: 7 }, ["x"]])
+      assert.equal(company(rossz), null, JSON.stringify(rossz));
+  });
+
+  const sentence = (
+    extra: Record<string, unknown>,
+    template = "order-placed",
+  ) =>
+    webshopMailContent({
+      ...WEBSHOP_MAIL_SAMPLE_FACTS[
+        template as keyof typeof WEBSHOP_MAIL_SAMPLE_FACTS
+      ],
+      ...extra,
+    } as unknown as WebshopMailFacts).values.ceg_mondat;
+
+  it("the value is the billing sentence in the mail's language, empty for a private purchase", () => {
+    assert.equal(
+      sentence({
+        buyer_company: { name: "Teszt Kft.", tax_number: "12345676-2-13" },
+      }),
+      "Számlázási adatok: Teszt Kft., adószám: 12345676-2-13.",
+    );
+    assert.equal(
+      sentence({
+        locale: "en",
+        buyer_company: { name: "Teszt Kft.", tax_number: "12345676-2-13" },
+      }),
+      "Billing details: Teszt Kft., tax number: 12345676-2-13.",
+    );
+    // the name alone: no tax number text, and no second full stop after "Kft."
+    assert.equal(
+      sentence({ buyer_company: { name: "Teszt Kft.", tax_number: null } }),
+      "Számlázási adatok: Teszt Kft.",
+    );
+    assert.equal(
+      sentence({ buyer_company: { name: "Teszt Bt", tax_number: null } }),
+      "Számlázási adatok: Teszt Bt.",
+    );
+    assert.equal(
+      sentence({
+        locale: "en",
+        buyer_company: { name: "Teszt Bt", tax_number: null },
+      }),
+      "Billing details: Teszt Bt.",
+    );
+    for (const nincs of [undefined, null])
+      assert.equal(
+        sentence({ buyer_company: nincs }),
+        "",
+        JSON.stringify(nincs),
+      );
+  });
+
+  it("another template has no such value at all, even if its facts had the key", () => {
+    assert.equal(
+      sentence(
+        { buyer_company: { name: "Teszt Kft.", tax_number: null } },
+        "order-status-confirmed",
+      ),
+      undefined,
+    );
   });
 });
 

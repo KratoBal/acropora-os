@@ -246,7 +246,7 @@ export function NavConnectionSettingsPage() {
       {view ? (
         <Card>
           <CardHeader>
-            <p className="text-sm font-semibold text-dusk-800">Állapot</p>
+            <p className="text-sm font-semibold text-dusk-900">Állapot</p>
             <Badge variant={view.configured ? "success" : "neutral"}>
               {view.configured ? "Beállítva" : "Nincs beállítva"}
             </Badge>
@@ -305,7 +305,7 @@ export function NavConnectionSettingsPage() {
                 {testing ? "Tesztelés…" : "Kapcsolat tesztelése"}
               </Button>
               <Button
-                variant="danger"
+                variant="ghost"
                 disabled={!view.configured || disabling}
                 onClick={() => setConfirmDisable(true)}
               >
@@ -319,7 +319,7 @@ export function NavConnectionSettingsPage() {
       <Card>
         <CardHeader>
           <div>
-            <p className="text-sm font-semibold text-dusk-800">
+            <p className="text-sm font-semibold text-dusk-900">
               Technikai felhasználó és szoftveradatok
             </p>
             <p className="mt-1 text-xs text-dusk-500">
@@ -444,9 +444,12 @@ export function NavConnectionSettingsPage() {
               </FormField>
             </div>
 
-            <Button type="submit" disabled={saving || !complete}>
-              {saving ? "Mentés és ellenőrzés…" : "Mentés és ellenőrzés"}
-            </Button>
+            {/* the form's primary at its end, on the right (Picasso 3.22, R11): it stood at the bottom left */}
+            <div className="flex justify-end">
+              <Button type="submit" disabled={saving || !complete}>
+                {saving ? "Mentés és ellenőrzés…" : "Mentés és ellenőrzés"}
+              </Button>
+            </div>
           </form>
         </CardContent>
       </Card>

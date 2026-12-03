@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type * as ImagePicker from "expo-image-picker";
-import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
+import { Redirect, Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -20,12 +21,13 @@ import type { ThemeTokens } from "@/lib/theme/tokens";
 import { DocumentImage } from "@/components/documents/DocumentImage";
 import { OfflineNoticeCard } from "@/components/offline/OfflineNoticeCard";
 import { SectionTitle } from "@/components/SectionTitle";
+import { GeneralMaintenanceSteps } from "@/components/service-jobs/GeneralMaintenanceSteps";
+import { showsGeneralMaintenance } from "@/lib/service-jobs/general-maintenance";
 import { BottomNav } from "@/components/home/BottomNav";
 import { serviceJobAssigneeLine } from "@/lib/service-jobs/list-card";
 import { timelineRows } from "@/lib/service-jobs/timeline-rows";
 import {
   formatWorksheetQuantity,
-  worksheetDisplayLabel,
   worksheetListLines,
 } from "@/lib/worksheets/worksheet-presentation";
 import { toPickedImages } from "@/lib/api/picked-image";
@@ -64,7 +66,14 @@ import {
   readCachedServiceJob,
   rememberServiceJobDetail,
 } from "@/lib/offline/service-job-cache";
-import { OFFLINE_COPY_NOTICE } from "@/lib/service-jobs/offline-copy-notice";
+import { offlineCopyNoticeFor } from "@/lib/service-jobs/offline-copy-notice";
+import { BOTH_NOUN, jobWords } from "@/lib/service-jobs/job-words";
+import {
+  serviceJobStateText,
+  serviceJobStepLabel,
+  stepConfirmation,
+} from "@/lib/service-jobs/common-status";
+import { worksheetStateText } from "@/lib/worksheets/worksheet-state";
 import {
   serviceJobStatusLabel,
   shortPath,
@@ -181,7 +190,7 @@ export default function ServiceJobDetailScreen() {
     mutationFn: (to: ServiceJobStatusValue) => moveServiceJob(id!, to, note),
     onSuccess: async (moved) => {
       setNote("");
-      setNotice(`A jegy állapota: ${serviceJobStatusLabel(moved.status)}.`);
+      setNotice(`A jegy állapota: ${serviceJobStateText(moved)}.`);
       await rememberServiceJobDetail(moved);
       queryClient.setQueryData(["service-job", id], moved);
       /**
@@ -366,8 +375,8 @@ export default function ServiceJobDetailScreen() {
         ) : (
           <Text style={styles.empty}>
             {online
-              ? "Ez a hibajegy nem tölthető be."
-              : "Nincs kapcsolat, és ez a jegy nincs mentve erre a készülékre. Térerőnél nyisd meg egyszer."}
+              ? `Ez a ${BOTH_NOUN} nem tölthető be.`
+              : `Nincs kapcsolat, és ez a ${BOTH_NOUN} nincs mentve erre a készülékre. Térerőnél nyisd meg egyszer.`}
           </Text>
         )}
       </SafeAreaView>
@@ -382,10 +391,38 @@ export default function ServiceJobDetailScreen() {
    */
   const fejlec = jegyFejlec(detail, masolatbol, serviceJobStatusLabel);
   const lephet = masolatbol || partnerAlak(detail) ? [] : detail.allowedSteps;
-  const naplo = timelineRows(detail.timeline, new Date());
+  // A lap fajtája (a partner alakból hiányzik: ott hibajegy): a szavak, a mentett másolat mondatai és a napló ehhez igazodnak (hibajegy-maradek lista, acrobot 56196)
+  const kind = "kind" in detail ? detail.kind : undefined;
+  /*
+    A LÉPÉS-GOMBOK A SZERVER `allowedSteps`-ÉBŐL RAJZOLÓDNAK (a partner-alakban a lista üres, a `from` ott nem számít), a felirat ige, és a két végállapot
+    (Lezárás, Meghiúsultnak jelölés) elé megerősítés áll: belőlük nincs visszaút (kártya 7f23785c, 5. szelet, terv 9. pont).
+  */
+  const from: ServiceJobStatusValue = partnerAlak(detail)
+    ? "NEW"
+    : detail.status;
+  const askStep = (to: ServiceJobStatusValue) => {
+    const confirmation = stepConfirmation(to, detail.jobNumber, kind);
+    if (!confirmation) {
+      step.mutate(to);
+      return;
+    }
+    Alert.alert(confirmation.title, confirmation.message, [
+      { text: "Mégse", style: "cancel" },
+      {
+        text: confirmation.confirmLabel,
+        style: "destructive",
+        onPress: () => step.mutate(to),
+      },
+    ]);
+  };
+  const words = jobWords(kind);
+  const copyNotice = offlineCopyNoticeFor(kind);
+  const naplo = timelineRows(detail.timeline, new Date(), kind);
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["left", "right"]}>
+      {/* a fejléc címe a lap fajtáját követi: a navigátorban a "Hibajegy" az alapértelmezés, a karbantartási lapon "Karbantartási lap" */}
+      <Stack.Screen options={{ title: words.nounCap }} />
       <ScrollView contentContainerStyle={styles.page}>
         {offlineNotice ? <OfflineNoticeCard notice={offlineNotice} /> : null}
 
@@ -528,7 +565,7 @@ export default function ServiceJobDetailScreen() {
           <View style={styles.block}>
             <SectionTitle>Fénykép</SectionTitle>
             {masolatbol ? (
-              <Text style={styles.meta}>{OFFLINE_COPY_NOTICE.photo}</Text>
+              <Text style={styles.meta}>{copyNotice.photo}</Text>
             ) : null}
             <Pressable
               accessibilityRole="button"
@@ -553,6 +590,13 @@ export default function ServiceJobDetailScreen() {
           </View>
         ) : null}
 
+        {/* az általános karbantartás lépései (e8d15fd8): csak belső kezelőnek, GENERAL fajtájú karbantartási lapon, a mentett másolaton is */}
+        {capabilities?.serviceJobsManage &&
+        !partnerAlak(detail) &&
+        showsGeneralMaintenance(detail) ? (
+          <GeneralMaintenanceSteps job={detail} fromCache={masolatbol} />
+        ) : null}
+
         <View style={styles.block}>
           <SectionTitle>Munkalapok</SectionTitle>
           {/*
@@ -561,7 +605,9 @@ export default function ServiceJobDetailScreen() {
             `undefined.length`-en omlott ossze, MEGNYITASKOR.
           */}
           {worksheetsOf(detail.timeline).length === 0 ? (
-            <Text style={styles.meta}>Még nincs munkalap ezen a jegyen.</Text>
+            <Text style={styles.meta}>
+              Még nincs munkalap ezen a {words.on}.
+            </Text>
           ) : (
             worksheetsOf(detail.timeline).map((sheet) => (
               <Pressable
@@ -589,7 +635,7 @@ export default function ServiceJobDetailScreen() {
                   */}
                   {sheet.status ? (
                     <Text style={styles.status}>
-                      {worksheetDisplayLabel(sheet.status, sheet.lineCount)}
+                      {worksheetStateText({ ...sheet, status: sheet.status })}
                     </Text>
                   ) : null}
                 </View>
@@ -628,7 +674,7 @@ export default function ServiceJobDetailScreen() {
           {user && belsosIrasEngedett(user) ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Új munkalap ehhez a jegyhez"
+              accessibilityLabel={`Új munkalap ehhez a ${words.to}`}
               onPress={() =>
                 router.push({
                   pathname: "/worksheets/new",
@@ -645,7 +691,7 @@ export default function ServiceJobDetailScreen() {
             </Pressable>
           ) : (
             <Text style={styles.meta}>
-              A munkalapot a szerviz készíti ehhez a hibajegyhez.
+              A munkalapot a szerviz készíti ehhez a {words.to}.
             </Text>
           )}
         </View>
@@ -658,7 +704,7 @@ export default function ServiceJobDetailScreen() {
           <SectionTitle>Ami történt</SectionTitle>
           {naplo.length === 0 ? (
             <Text style={styles.meta}>
-              Ezen a jegyen még nem történt semmi.
+              Ezen a {words.on} még nem történt semmi.
             </Text>
           ) : (
             naplo.map((row) => (
@@ -691,7 +737,7 @@ export default function ServiceJobDetailScreen() {
               Csak az engedélyezett állapotváltás jelenik meg.
             </Text>
             {masolatbol ? (
-              <Text style={styles.meta}>{OFFLINE_COPY_NOTICE.step}</Text>
+              <Text style={styles.meta}>{copyNotice.step}</Text>
             ) : lephet.length === 0 ? (
               <Text style={styles.meta}>
                 Ebből az állapotból nincs több lépés.
@@ -712,9 +758,9 @@ export default function ServiceJobDetailScreen() {
                   <Pressable
                     key={to}
                     accessibilityRole="button"
-                    accessibilityLabel={serviceJobStatusLabel(to)}
+                    accessibilityLabel={serviceJobStepLabel(from, to)}
                     disabled={step.isPending}
-                    onPress={() => step.mutate(to)}
+                    onPress={() => askStep(to)}
                     style={({ pressed }) => [
                       styles.action,
                       styles.actionLarge,
@@ -722,7 +768,7 @@ export default function ServiceJobDetailScreen() {
                     ]}
                   >
                     <Text style={styles.actionText}>
-                      Tovább → {serviceJobStatusLabel(to)}
+                      {serviceJobStepLabel(from, to)}
                     </Text>
                   </Pressable>
                 ))}
@@ -799,7 +845,7 @@ export default function ServiceJobDetailScreen() {
 
           {capabilities?.serviceJobsManage && nagyKepSor ? (
             masolatbol ? (
-              <Text style={styles.meta}>{OFFLINE_COPY_NOTICE.caption}</Text>
+              <Text style={styles.meta}>{copyNotice.caption}</Text>
             ) : (
               <>
                 <TextInput

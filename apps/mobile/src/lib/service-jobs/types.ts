@@ -1,3 +1,4 @@
+import type { MaintenanceStepTimes } from "./general-maintenance";
 /**
  * A HIBAJEGY VÁLASZ-TÍPUSAI, A HÁLÓZATTÓL KÜLÖN.
  *
@@ -36,11 +37,23 @@ export interface ServiceJobListItem {
   title: string;
   kind: "REPAIR" | "MAINTENANCE";
   status: ServiceJobStatusValue;
+  /**
+   * A KÖZÖS ÁLLAPOT ÉS AZ OKA (kártya 7f23785c, 5. szelet): a szerver számolja, a telefon csak kirajzolja (`common-status.ts`). ELHAGYHATÓ ÉS
+   * SZÖVEG, nem szűk típus: a régi válasz és a mentett másolat nélküle épül, egy újabb szerver pedig olyan értéket küldhet, amit ez a
+   * build nem ismer; mindkettőnél a mai tartalék (a tárolt állapot neve) áll. A partner-alakban nincs.
+   */
+  commonStatus?: string | null;
+  commonReason?: string | null;
   partnerStatusLabel: string;
   customerName: string | null;
   /** A helyszín teljes útja, a gyökértől lefelé. `null`, ha nincs helyszín. */
   departmentPath: string[] | null;
   worksheetCount: number;
+  /**
+   * A KARBANTARTÁS ÁLLAPOTA A LISTÁN (Balázs, 2026-11-18 11:31; acrobot 55782): minden munkalap aláírva = `true`, különben `false`. Csak a MAINTENANCE sorokon van, és a mentett sorokon is hiányozhat (a részletlap
+   * nem hordozza), ezért ELHAGYHATÓ: hiány = ISMERETLEN (`cachedMaintenanceForTab`).
+   */
+  maintenanceDone?: boolean;
   createdAt: string;
   /**
    * WHO THE JOB IS ASSIGNED TO (service redesign, 2026-10-04): the server has
@@ -81,6 +94,10 @@ export interface ServiceJobListResponse {
    * reason as `truncated`: a saved or older answer may not carry it.
    */
   counts?: Record<ServiceJobStatusValue, number>;
+  /**
+   * A KARBANTARTÁS FÜLEINEK SZÁMA (`kind=MAINTENANCE` kérésnél, #2711): a még nem kész és a kész lapok. A láthatóság és a keresés beleszámít, a hatókör nem. A hibajegy-listán hiányzik, és régebbi szervernél is.
+   */
+  maintenanceCounts?: { progress: number; done: number };
 }
 
 /**
@@ -252,9 +269,10 @@ export interface ServiceJobPartnerDetail {
  * Az `Omit` ezt MONDJA KI, a csendes orokles helyett.
  */
 // `assigneeNames` is the partner LIST's field only (#1449): the detail never carries it
+// `maintenanceDone` is the LIST's field (and the partner detail's): the internal detail does not send it, so the phone derives it from the timeline (`maintenanceDoneFromDetail`)
 export interface ServiceJobDetail extends Omit<
   ServiceJobListItem,
-  "worksheetCount" | "assigneeNames"
+  "worksheetCount" | "assigneeNames" | "maintenanceDone"
 > {
   description: string | null;
   /**
@@ -299,6 +317,24 @@ export interface ServiceJobDetail extends Omit<
    * megvan, a parancs nincs.
    */
   assignees: ServiceJobAssignee[];
+  /** A karbantartás fajtája (c8f4ec0c): csak karbantartási lapon, ha megadták. Hiányzik a régebbi szerver válaszából. */
+  maintenanceKind?: "PREVENTIVE" | "GENERAL" | null;
+  /** Az általános karbantartás négy lépésének ideje (e8d15fd8): csak GENERAL lapon, egyébként `null`. */
+  maintenanceSteps?: MaintenanceStepTimes | null;
+  /** A szervizben keletkezett külső munkalapok az eszközök iratai közül, a lap szerint (e8d15fd8). */
+  serviceWorksheets?: ServiceJobServiceWorksheet[];
+}
+
+/** Egy külső szerviz-munkalap: az eszköz dokumentuma, a karbantartási laphoz kötve (e8d15fd8). Tükör: `packages/types` `ServiceJobServiceWorksheet`. */
+export interface ServiceJobServiceWorksheet {
+  documentId: string;
+  assetId: string;
+  assetNumber: string;
+  assetName: string;
+  fileName: string;
+  contentType: string;
+  sizeBytes: number;
+  createdAt: string;
 }
 
 /** Egy felelos a jegyen. A `name` a becenev, ha van. */
@@ -339,6 +375,10 @@ export interface CreateServiceJobInput {
   customerId?: string;
   /** Csak gep NELKUL, es csak partnerrel egyutt -- a szerver is ezt orzi. */
   departmentId?: string;
+  /** Karbantartási lap (kártya 9b2232d4); hiányában hibajegy. A szerver alapértelmezése a `REPAIR`. */
+  kind?: "MAINTENANCE";
+  /** A karbantartás fajtája: csak `kind: MAINTENANCE` mellett, a szerver ezt is őrzi. */
+  maintenanceKind?: "PREVENTIVE" | "GENERAL";
   /**
    * A SOR AZONOSITOJA, ami a szerver IDEMPOTENCIA-KULCSA is. A sor a halozati
    * hibat SZANDEKOSAN ujraprobalja, es epp ott lehet, hogy a szerver mar

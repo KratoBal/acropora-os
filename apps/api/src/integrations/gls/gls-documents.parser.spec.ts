@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { glsXlsx } from "../../testing/gls-xlsx.fixture.js";
-import { classifyCodReference, orderKeyOf } from "./gls-cod-reference.js";
+import {
+  classifyCodReference,
+  orderKeyOf,
+  splitInvoiceNumbers,
+} from "./gls-cod-reference.js";
 import {
   GlsDocumentError,
   readGlsDocument,
@@ -306,9 +310,42 @@ describe("classifyCodReference", () => {
       kind: "BARE_INVOICE",
       suggestion: "ACRW-2026/00123",
     });
-    assert.deepEqual(classifyCodReference("CRPRW-2022-5"), { kind: "UNKNOWN" });
+    // the hyphen series is an invoice number too (it was UNKNOWN before 2026-12-01)
+    assert.deepEqual(classifyCodReference("CRPRW-2022-5"), {
+      kind: "INVOICES",
+      invoiceNumbers: ["CRPRW-2022-5"],
+    });
+    assert.deepEqual(classifyCodReference("not a number"), { kind: "UNKNOWN" });
     assert.deepEqual(classifyCodReference(" "), { kind: "EMPTY" });
     assert.deepEqual(classifyCodReference(null), { kind: "EMPTY" });
+  });
+
+  it("reads the shorthand list: a bare number continues the series before it", () => {
+    assert.deepEqual(classifyCodReference("CRPR-2026-28, 29"), {
+      kind: "INVOICES",
+      invoiceNumbers: ["CRPR-2026-28", "CRPR-2026-29"],
+    });
+    assert.deepEqual(classifyCodReference("CRPR-2026-28; 29 30"), {
+      kind: "INVOICES",
+      invoiceNumbers: ["CRPR-2026-28", "CRPR-2026-29", "CRPR-2026-30"],
+    });
+    // the slash series is five digits wide, and the width follows the full number
+    assert.deepEqual(classifyCodReference("ACRW-2026/00469, 470"), {
+      kind: "INVOICES",
+      invoiceNumbers: ["ACRW-2026/00469", "ACRW-2026/00470"],
+    });
+    assert.deepEqual(classifyCodReference("CRPR-2026-08, 9"), {
+      kind: "INVOICES",
+      invoiceNumbers: ["CRPR-2026-08", "CRPR-2026-09"],
+    });
+  });
+
+  it("never completes a bare number from nothing", () => {
+    assert.deepEqual(classifyCodReference("29, CRPR-2026-28"), {
+      kind: "UNKNOWN",
+    });
+    assert.deepEqual(classifyCodReference("29"), { kind: "UNKNOWN" });
+    assert.deepEqual(splitInvoiceNumbers("29, 30"), ["29", "30"]);
   });
 
   it("reads a client reference as an order key only when it is one", () => {

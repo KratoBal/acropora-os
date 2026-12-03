@@ -366,6 +366,29 @@ describe("a hibajegy delegálásának értesítése", () => {
     assert.equal(sent[0]?.body, "Nem indul a szivattyú");
   });
 
+  /*
+    A PUSH CÍME A LAP FAJTÁJÁT MONDJA (hibajegy-maradek lista, F-jelű, acrobot 56144): a KT-lapra delegált kolléga "Új hibajegy került hozzád"-at kapott. MI PIROSÍT: ha a karbantartási lap push-a
+    újra hibajegyet mond; ha a hibajegyé (fajta nélkül is) megváltozik.
+  */
+  it("a cím a lap fajtája szerint szól: karbantartási lap, különben hibajegy", async () => {
+    const kt = serviceFor(log());
+    await kt.service.deliverServiceJobAssignment({
+      ...jobNotice,
+      kind: "MAINTENANCE",
+    });
+    assert.equal(kt.sent[0]?.title, "Új karbantartási lap került hozzád");
+    assert.equal(kt.sent[0]?.body, "Nem indul a szivattyú");
+    const hj = serviceFor(log());
+    await hj.service.deliverServiceJobAssignment({
+      ...jobNotice,
+      kind: "REPAIR",
+    });
+    assert.equal(hj.sent[0]?.title, "Új hibajegy került hozzád");
+    const none = serviceFor(log());
+    await none.service.deliverServiceJobAssignment(jobNotice);
+    assert.equal(none.sent[0]?.title, "Új hibajegy került hozzád");
+  });
+
   it("a célpont a jegy, típussal együtt", async () => {
     const written = log();
     const { service, sent } = serviceFor(written);
@@ -878,6 +901,51 @@ describe("a Cápasuli piszkozat értesítésének célpontja", () => {
       targetType: "serviceDrafts",
       targetId: "mail-7",
     });
+    assert.equal(recorded.length, 1);
+  });
+});
+
+/**
+ * A TICKET@ LEVELBOL KESZULT VAZLAT ERTESITESE (kartya ec7b947b, S4a). MI PIROSIT: ha a celpont nem a Piszkozatok lista a level azonositojaval; ha
+ * a cim a Capasuli piszkozatoke (a menedzser nem tudna, honnan jon); ha a szoveg nem a darabszamot mondja; ha a naplo-bejegyzes elmarad.
+ */
+describe("a ticket@ levélből készült vázlat értesítése", () => {
+  it("a Piszkozatok listára visz a levél azonosítójával, saját címmel és a darabszámmal, és naplózza", async () => {
+    const { sender: apns, sent } = sender();
+    const written = log();
+    const recorded: unknown[] = [];
+    const service = new NotificationsService(
+      tokens([
+        {
+          userId: "user-2",
+          token: "dd".repeat(32),
+          bundleId: "hu.acropora.os",
+        },
+      ]),
+      apns,
+      {
+        ...written.log,
+        recordServiceDraftsArrived: async (outcome: unknown) => {
+          recorded.push(outcome);
+        },
+      } as unknown as NotificationLogRepository,
+      fcmSender().sender,
+    );
+
+    await service.deliverTicketMailDraftsArrived({
+      mailId: "mail-9",
+      userIds: ["user-2"],
+      count: 2,
+    });
+
+    assert.equal(sent.length, 1);
+    assert.deepEqual(sent[0]?.data, {
+      targetType: "serviceDrafts",
+      targetId: "mail-9",
+    });
+    assert.match(String(sent[0]?.title), /ticket@/);
+    assert.doesNotMatch(String(sent[0]?.title), /Cápasuli/);
+    assert.match(String(sent[0]?.body), /^2 bejelentés/);
     assert.equal(recorded.length, 1);
   });
 });

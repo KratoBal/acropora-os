@@ -86,6 +86,7 @@ describe("a jegy az eredet-eszközből veszi az elhelyezését", () => {
       actorUserId: "user-1",
       assigneeIds: [],
       kind: "REPAIR",
+      maintenanceKind: null,
       contractId: null,
       /*
         A HELYSZINI BEJELENTES KULCSA, ITT `null`: ez a fixture nem kuld ilyet
@@ -191,6 +192,44 @@ describe("a jegy az eredet-eszközből veszi az elhelyezését", () => {
    * eredetkent megadott gep "B" partneré. A regi kod CSENDBEN az "A"-t
    * valasztotta, es a "B" gepet ugyanugy felvette a jegyre.
    */
+  it("ismeretlen eredet-eszköznél a mondat a lap fajtáját követi: karbantartási lapnál 'lap', hibajegynél 'jegy'", async () => {
+    for (const [kind, vege] of [
+      ["MAINTENANCE", "hova tartozik a lap\\."],
+      ["REPAIR", "hova tartozik a jegy\\."],
+    ] as const) {
+      const { service, created } = serviceWith({ placement: null });
+      await assert.rejects(
+        () =>
+          service.create(
+            torzs({ originAssetId: "ismeretlen", kind }),
+            BELSOS.id,
+          ),
+        new RegExp(vege),
+      );
+      assert.deepEqual(created, []);
+    }
+  });
+
+  it("karbantartási lapnál az ellentmondás mondata a karbantartási lapot nevezi meg", async () => {
+    const { service, created } = serviceWith({
+      placement: { customerId: "partner-B", departmentId: null },
+    });
+
+    await assert.rejects(
+      () =>
+        service.create(
+          torzs({
+            originAssetId: "asset-5",
+            customerId: "partner-A",
+            kind: "MAINTENANCE",
+          }),
+          BELSOS.id,
+        ),
+      /másik partnerhez tartozik, mint a karbantartási lap partnere/,
+    );
+    assert.deepEqual(created, []);
+  });
+
   it("eltérő partnernél ELUTASÍTÁS, és a jegy nem jön létre", async () => {
     const { service, created } = serviceWith({
       placement: { customerId: "partner-B", departmentId: null },
@@ -349,5 +388,58 @@ describe("a jegy az eredet-eszközből veszi az elhelyezését", () => {
       /másik partnerhez tartozik, mint a hibajegy partnere/,
     );
     assert.deepEqual(created, [], "a jegy nem jöhetett létre");
+  });
+});
+
+/**
+ * A KARBANTARTÁS FAJTÁJA A LAPON (kártya c8f4ec0c). MI PIROSÍT: ha a fajta nem jut el a tárolóig; ha a hibajegy is kaphat fajtát (az
+ * adatbázis CHECK-je csak karbantartási lapon engedi, a szolgáltatás előbb mondja ki); ha a fajta nélküli lap hibát kap.
+ */
+describe("a karbantartási lap fajtája", () => {
+  it("a megadott fajta eljut a tárolóig", async () => {
+    const { service, created } = serviceWith({
+      placement: { customerId: "customer-1", departmentId: "dep-1" },
+    });
+    await service.create(
+      torzs({
+        originAssetId: "asset-1",
+        kind: "MAINTENANCE",
+        maintenanceKind: "GENERAL",
+      }),
+      BELSOS.id,
+    );
+    assert.equal(
+      (created[0] as { maintenanceKind: unknown }).maintenanceKind,
+      "GENERAL",
+    );
+  });
+
+  it("fajta nélkül a lap létrejön, a fajta null (a régi és a szerződéses út)", async () => {
+    const { service, created } = serviceWith({
+      placement: { customerId: "customer-1", departmentId: "dep-1" },
+    });
+    await service.create(
+      torzs({ originAssetId: "asset-1", kind: "MAINTENANCE" }),
+      BELSOS.id,
+    );
+    assert.equal(
+      (created[0] as { maintenanceKind: unknown }).maintenanceKind,
+      null,
+    );
+  });
+
+  it("hibajegyhez nem adható fajta, és nem jön létre semmi", async () => {
+    const { service, created } = serviceWith({
+      placement: { customerId: "customer-1", departmentId: "dep-1" },
+    });
+    await assert.rejects(
+      () =>
+        service.create(
+          torzs({ originAssetId: "asset-1", maintenanceKind: "PREVENTIVE" }),
+          BELSOS.id,
+        ),
+      /csak karbantartási laphoz/,
+    );
+    assert.deepEqual(created, []);
   });
 });

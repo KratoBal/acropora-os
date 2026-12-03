@@ -35,8 +35,10 @@ const jobRow = (
   status: string,
   scheduledAt: string | null = null,
   createdAt = "2026-09-01T08:00:00.000Z",
+  kind: "REPAIR" | "MAINTENANCE" = "REPAIR",
 ) => ({
   id,
+  kind,
   jobNumber: id,
   status,
   title: `Jegy ${id}`,
@@ -74,6 +76,8 @@ const service = (rows: {
   open?: unknown[];
   closed?: unknown[];
   sheets?: unknown[];
+  /** the shared state per job id (card 7f23785c); missing: none, as an older server */
+  common?: Record<string, { status: string; reason: string | null }>;
 }) => {
   const asked: { closed: boolean }[] = [];
   const repository = {
@@ -82,6 +86,7 @@ const service = (rows: {
       return (closed ? rows.closed : rows.open) ?? [];
     },
     worksheets: async () => rows.sheets ?? [],
+    commonStates: async () => new Map(Object.entries(rows.common ?? {})),
   };
   return {
     asked,
@@ -90,6 +95,31 @@ const service = (rows: {
 };
 
 describe("the service view of Feladataim", () => {
+  /*
+    THE SHARED STATE GOES OUT ON THE JOB, NOT ON THE SHEET (card 7f23785c): the server reads it in one batch with the list's rule
+    (`commonJobStates`), and the item carries it next to the stored status. The first job is stored IN_PROGRESS and its common state is
+    Elkészült: a client that read the stored status would say Folyamatban. A sheet has its own display status and gets no common field.
+  */
+  it("a job carries its shared state from the server, a sheet none", async () => {
+    const { service: s } = service({
+      open: [jobRow("HJ-kesz", "IN_PROGRESS"), jobRow("HJ-uj", "NEW")],
+      sheets: [sheetRow("M-piszkozat", "DRAFT")],
+      common: {
+        "HJ-kesz": { status: "DONE", reason: "AWAITING_SIGNATURE" },
+        "HJ-uj": { status: "NEW", reason: null },
+      },
+    });
+    const result = await s.list(tech, "OPEN", now);
+    const items = [...result.mine, ...result.others];
+    const byId = new Map(items.map((item) => [item.id, item]));
+    assert.deepEqual(
+      [byId.get("HJ-kesz")?.commonStatus, byId.get("HJ-kesz")?.commonReason],
+      ["DONE", "AWAITING_SIGNATURE"],
+    );
+    assert.equal(byId.get("HJ-uj")?.commonStatus, "NEW");
+    assert.equal("commonStatus" in byId.get("M-piszkozat")!, false);
+  });
+
   it("sorts the open jobs and sheets into yours and someone else's, as the blueprint does", async () => {
     const { service: s } = service({
       open: [
@@ -157,6 +187,20 @@ describe("the service view of Feladataim", () => {
     assert.equal(sheet.unitName, "PP Üzemeltetés");
     assert.equal(job.status, "IN_PROGRESS");
     assert.equal(job.title, "Jegy HJ-1");
+  });
+
+  // a rám osztott karbantartási lap is a listán áll, de a fajtáját viszi (acrobot 56109): a web ebből jelöli "Karbantartási lap"-nak
+  it("a job carries its kind, so a maintenance sheet is not shown as a ticket", async () => {
+    const { service: s } = service({
+      open: [
+        jobRow("HJ-1", "IN_PROGRESS"),
+        jobRow("KT-1", "NEW", null, "2026-09-01T08:00:00.000Z", "MAINTENANCE"),
+      ],
+    });
+    const result = await s.list(tech, "OPEN", now);
+    const all = [...result.mine, ...result.others];
+    assert.equal(all.find((i) => i.id === "HJ-1")!.jobKind, "REPAIR");
+    assert.equal(all.find((i) => i.id === "KT-1")!.jobKind, "MAINTENANCE");
   });
 
   it("the open view asks no closed jobs; the closed view shows only the closed, with the open count unchanged", async () => {

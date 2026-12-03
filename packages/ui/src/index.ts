@@ -104,6 +104,15 @@ export {
   PILOT_SHELL_BLEED,
 } from "./pilot-ui";
 export type { PilotBadgeVariant } from "./pilot-ui";
+export {
+  PilotFormCard,
+  PilotFieldPair,
+  PilotField,
+  PilotMissingSummary,
+  PilotFormActions,
+  PilotFormLayout,
+  PILOT_FIELD_HINT_CLASS,
+} from "./pilot-form";
 export { CalculatorCard } from "./calculator-card";
 export type {
   CalculatorAquariumOption,

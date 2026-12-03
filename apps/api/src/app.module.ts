@@ -22,10 +22,18 @@ import { AuthModule } from "./auth/auth.module.js";
 import { CatalogActionsModule } from "./catalog-actions/catalog-actions.module.js";
 import { BrandsModule } from "./brands/brands.module.js";
 import { HomepageContentModule } from "./homepage-content/homepage-content.module.js";
+import { WebshopCouponsModule } from "./webshop-coupons/webshop-coupons.module.js";
+import { WebshopCustomerDiscountsModule } from "./webshop-customer-discounts/webshop-customer-discounts.module.js";
+import { WebshopShippingSettingsModule } from "./webshop-shipping-settings/webshop-shipping-settings.module.js";
+import { WebshopPriceRulesModule } from "./webshop-price-rules/webshop-price-rules.module.js";
+import { AiGlossaryModule } from "./ai-glossary/ai-glossary.module.js";
+import { WebshopCustomerTextsModule } from "./webshop-customer-texts/webshop-customer-texts.module.js";
+import { WebshopGiftCardsModule } from "./webshop-gift-cards/webshop-gift-cards.module.js";
 import { SeoLandingModule } from "./seo-landing/seo-landing.module.js";
 import { AuthGuard } from "./auth/guards/auth.guard.js";
 import { PermissionGuard } from "./auth/guards/permission.guard.js";
 import { CustomersModule } from "./customers/customers.module.js";
+import { LoyaltyCardModule } from "./loyalty-card/loyalty-card.module.js";
 import { UnasCustomerSyncModule } from "./customers/unas-customer-sync/unas-customer-sync.module.js";
 import { WebshopOrdersModule } from "./orders/webshop-orders/webshop-orders.module.js";
 import { HealthModule } from "./health/health.module.js";
@@ -50,6 +58,7 @@ import { GlsSettlementModule } from "./integrations/gls/gls-settlement.module.js
 import { PaidMarksModule } from "./billing/paid-marks/paid-marks.module.js";
 import { EbizModule } from "./integrations/ebiz/ebiz.module.js";
 import { SimplePaySettlementModule } from "./integrations/simplepay/simplepay-settlement.module.js";
+import { StripeSettlementModule } from "./integrations/stripe-settlement/stripe-settlement.module.js";
 import { InventoryModule } from "./inventory/inventory.module.js";
 import { AssetCategoriesModule } from "./asset-categories/asset-categories.module.js";
 import { AssetFunctionsModule } from "./asset-functions/asset-functions.module.js";
@@ -59,6 +68,7 @@ import { AttendanceModule } from "./attendance/attendance.module.js";
 import { UnitsModule } from "./units/units.module.js";
 import { UnasOrderSyncModule } from "./orders/unas-order-sync/unas-order-sync.module.js";
 import { CarrierShipmentModule } from "./orders/carrier-shipment/carrier-shipment.module.js";
+import { LoyaltyWalletModule } from "./loyalty-wallet/loyalty-wallet.module.js";
 import { PosModule } from "./pos/pos.module.js";
 import { ProductModule } from "./products/product.module.js";
 import { PurchasingModule } from "./purchasing/purchasing.module.js";
@@ -74,6 +84,7 @@ import { MessagesModule } from "./messages/messages.module.js";
 import { ContractsModule } from "./contracts/contracts.module.js";
 import { MaintenanceOrdersModule } from "./maintenance-orders/maintenance-orders.module.js";
 import { CompletionCertificatesModule } from "./completion-certificates/completion-certificates.module.js";
+import { PartnerOverviewModule } from "./partner-overview/partner-overview.module.js";
 import { MaintenancePackageModule } from "./maintenance-package/maintenance-package.module.js";
 import { BillingModule } from "./billing/billing.module.js";
 import { MissingInvoicesModule } from "./missing-invoices/missing-invoices.module.js";
@@ -111,13 +122,22 @@ import { OperationsLogModule } from "./operations-log/operations-log.module.js";
     CatalogActionsModule,
     SeoLandingModule,
     HomepageContentModule,
+    WebshopCouponsModule,
+    WebshopCustomerDiscountsModule,
+    WebshopShippingSettingsModule,
+    WebshopPriceRulesModule,
+    WebshopCustomerTextsModule,
+    AiGlossaryModule,
+    WebshopGiftCardsModule,
     ProductModule,
     UnasImportModule,
     InventoryModule,
     PosModule,
+    LoyaltyWalletModule,
     UnasOrderSyncModule,
     CarrierShipmentModule,
     CustomersModule,
+    LoyaltyCardModule,
     UnasCustomerSyncModule,
     WebshopOrdersModule,
     AiUserContextModule,
@@ -140,6 +160,7 @@ import { OperationsLogModule } from "./operations-log/operations-log.module.js";
     PaidMarksModule,
     EbizModule,
     SimplePaySettlementModule,
+    StripeSettlementModule,
     SuppliersModule,
     PurchasingModule,
     ContentModule,
@@ -149,6 +170,7 @@ import { OperationsLogModule } from "./operations-log/operations-log.module.js";
     ContractsModule,
     MaintenanceOrdersModule,
     CompletionCertificatesModule,
+    PartnerOverviewModule,
     MaintenancePackageModule,
     BillingModule,
     CashRegisterModule,

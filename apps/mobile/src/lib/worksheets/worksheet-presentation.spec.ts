@@ -15,6 +15,7 @@ import {
   worksheetDisplayLabel,
   worksheetDisplayStatusLabel,
   worksheetStatusLabel,
+  worksheetVersionLabel,
   worksheetStatusTone,
   worksheetFilterSummary,
   worksheetListStartsMineOnly,
@@ -162,14 +163,10 @@ describe("worksheetDisplayLabel", () => {
   it("the list and the detail screen pass the line count", () => {
     const lista = readFileSync("src/app/worksheets/index.tsx", "utf8");
     const adatlap = readFileSync("src/app/worksheets/[id].tsx", "utf8");
-    assert.match(
-      lista,
-      /worksheetDisplayLabel\(item\.status, item\.lineCount\)/,
-    );
-    assert.match(
-      adatlap,
-      /worksheetDisplayLabel\(\s*current\.status,\s*current\.lines\.length,?\s*\)/,
-    );
+    // a jelvény a közös állapotból áll elő (kártya 7f23785c): a lista a teljes sort adja át (a tételszámmal), az adatlap a saját tételszámát
+    assert.match(lista, /worksheetStateText\(item\)/);
+    assert.match(adatlap, /lineCount:\s*current\.lines\.length/);
+    assert.match(adatlap, /worksheetStateText\(state\)/);
   });
 
   it("without a line count it says the combined name, not 'Új'", () => {
@@ -527,7 +524,7 @@ describe("WORKSHEET_STATUS_FILTERS", () => {
   it("labels them exactly as the rows do", () => {
     for (const filter of WORKSHEET_STATUS_FILTERS)
       if (filter.value)
-        assert.equal(filter.label, worksheetStatusLabel[filter.value]);
+        assert.equal(filter.label, worksheetVersionLabel[filter.value]);
   });
 });
 
@@ -679,5 +676,36 @@ describe("a munkalap-lista alapszűrése", () => {
       (filter) => filter.value === DEFAULT_WORKSHEET_STATUS_FILTER,
     );
     assert.equal(fül?.label, "Új és folyamatban");
+  });
+});
+
+/*
+  A MUNKALAP LAPJÁN A KARBANTARTÁSI LAP A SAJÁT NEVÉN SZEREPEL (hibajegy-maradek lista, 4. fejezet, acrobot 56196): a szerver a `serviceJob.kind`-ot küldi, a sor felirata ebből jön.
+  MI PIROSÍT: ha a karbantartási lap alatti munkalap sora újra "Hibajegy"; ha a hibajegyé, a fajta nélkülié vagy a jegy nélkülié megváltozik.
+*/
+describe("a munkalap lapjának hibajegy-sora a lap fajtája szerint", () => {
+  const sor = (serviceJob: unknown) =>
+    worksheetDetailRows({ ...worksheet, serviceJob } as never).find((row) =>
+      /^(Hibajegy|Karbantartási lap)$/.test(row.label),
+    );
+
+  it("a karbantartási lap a saját nevét viseli, az átkattintás megmarad", () => {
+    assert.deepEqual(
+      sor({ id: "job-9", jobNumber: "KT-2026-004", kind: "MAINTENANCE" }),
+      {
+        label: "Karbantartási lap",
+        value: "KT-2026-004",
+        serviceJobId: "job-9",
+      },
+    );
+  });
+
+  it("a hibajegy és a fajta nélküli válasz felirata nem változik", () => {
+    for (const kind of ["REPAIR", undefined]) {
+      assert.equal(
+        sor({ id: "job-7", jobNumber: "HJ-2026-007", kind })?.label,
+        "Hibajegy",
+      );
+    }
   });
 });

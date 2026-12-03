@@ -1,6 +1,8 @@
+import { USER_LIST_SORT_FIELDS, type UserListSortField } from "@acropora/types";
 import { Type } from "class-transformer";
 import {
   IsArray,
+  IsBoolean,
   IsEmail,
   IsIn,
   IsInt,
@@ -69,6 +71,13 @@ export class UpdateUserDto {
   @IsIn(SERVICE_CAPABILITY_VALUES, { each: true })
   @IsOptional()
   serviceCapabilities?: ServiceCapabilityValue[];
+  /**
+   * GÉPI / FLOTTA FIÓK JELÖLŐ (card b2e74712). Hiányzó mező: nem nyúl hozzá. A jelölt fiók nem osztható felelősnek, és nem kap
+   * ticket@ levélfogadást; a módosítás a `changedFields` nevével az auditnaplóba kerül, mint a többi mező.
+   */
+  @IsBoolean()
+  @IsOptional()
+  isServiceAccount?: boolean;
 
   @IsString() expectedUpdatedAt!: string;
 }
@@ -84,4 +93,7 @@ export class UserListQueryDto {
   @IsIn(["ACTIVE", "INACTIVE", "ALL"]) @IsOptional() status:
     "ACTIVE" | "INACTIVE" | "ALL" = "ACTIVE";
   @IsIn(ASSIGNABLE_ROLES) @IsOptional() role?: UserRole;
+  /** The sort column and direction (whitelist: `USER_LIST_SORT_FIELDS`); without them the last name, the first name. */
+  @IsIn(USER_LIST_SORT_FIELDS) @IsOptional() sort?: UserListSortField;
+  @IsIn(["asc", "desc"]) @IsOptional() direction?: "asc" | "desc";
 }

@@ -5,13 +5,16 @@ import {
 } from "./worksheet-labor.js";
 import { describeSignerSource } from "./worksheet-signer.js";
 import {
+  commonWorksheetStatus,
   formatWorksheetVersionLabel,
   personDisplayName,
+  personLegalName,
   type WorksheetAssignee,
   type WorksheetDetail,
   type WorksheetListItem,
   type WorksheetSignatureDetail,
   type WorksheetVersionDetail,
+  type WorksheetVersionStatus,
   type WorksheetVersionSummary,
 } from "@acropora/types";
 
@@ -62,6 +65,20 @@ export const worksheetAssigneeInclude = {
   },
 } satisfies Prisma.WorksheetInclude;
 
+/** Egy csatolmány sora a válaszban (feltöltés, újraküldés): tartalom nélkül, a karbantartási fázissal és az eszközzel (593d8014). */
+export const WORKSHEET_DOCUMENT_SUMMARY_SELECT = {
+  id: true,
+  type: true,
+  fileName: true,
+  contentType: true,
+  sizeBytes: true,
+  sha256: true,
+  caption: true,
+  phase: true,
+  assetId: true,
+  createdAt: true,
+} satisfies Prisma.WorksheetDocumentSelect;
+
 export const worksheetDetailInclude = {
   ...worksheetAssigneeInclude,
   customer: {
@@ -91,7 +108,7 @@ export const worksheetDetailInclude = {
    * mond semmit annak, aki nezi, a `HJ-2026-001` igen. Kulon lekerdezes nelkul
    * jon, ugyanabban a sorban.
    */
-  serviceJob: { select: { id: true, jobNumber: true } },
+  serviceJob: { select: { id: true, jobNumber: true, kind: true } },
   /** Both ends of the chain. A link only one side knows about is no use to
    * whoever finds the other side first -- and on a signed sheet the only way
    * onward IS the continuation, so the sheet has to name it. */
@@ -129,10 +146,12 @@ export const worksheetDetailInclude = {
    * ott, es utolag nem potolhato.
    */
   handedOverBy: { select: { displayName: true as const } },
+  workStartedBy: { select: { displayName: true as const } },
+  workFinishedBy: { select: { displayName: true as const } },
   documents: {
     where: { type: "PHOTO" as const },
     orderBy: [{ createdAt: "asc" as const }, { id: "asc" as const }],
-    select: { thumbnail: true, caption: true },
+    select: { thumbnail: true, caption: true, phase: true },
   },
   versions: {
     include: worksheetVersionInclude,
@@ -153,6 +172,10 @@ export const worksheetSummaryInclude = {
       status: true,
       subject: true,
       grossAmount: true,
+      // the partner overview's "aláírásra vár" (card 28f31715): sent for signature, as the partner's sheet detail gates
+      sentForSignatureAt: true,
+      // the partner portal's "az Ön aláírására vár" (card 6e2d07b0): who the sheet was sent to
+      sentForSignatureToUserId: true,
       // a megjelenített állapothoz (Új vagy Folyamatban): van-e már tétel
       _count: { select: { lines: true } },
       // the list's labour hours: only the three inputs of the shared rule
@@ -163,7 +186,7 @@ export const worksheetSummaryInclude = {
     take: 1,
   },
   // the list's "Hibajegy" column: the same pair the detail returns
-  serviceJob: { select: { id: true, jobNumber: true } },
+  serviceJob: { select: { id: true, jobNumber: true, kind: true } },
   _count: { select: { versions: true } },
 } satisfies Prisma.WorksheetInclude;
 
@@ -255,7 +278,9 @@ export function toVersionSummary(
     label: formatWorksheetVersionLabel(worksheetNumber, row.version),
     status: row.status,
     changeReason: row.changeReason,
-    createdByName: row.createdBy?.displayName ?? null,
+    // A lezaraskor rogzitett nev elol jar (card f450672c): a kiadott lap nem kovetheti egy atnevezett vagy torolt fiokot.
+    createdByName:
+      row.createdByNameAtClose ?? row.createdBy?.displayName ?? null,
     createdAt: row.createdAt.toISOString(),
     closedAt: row.closedAt?.toISOString() ?? null,
     closedByName: row.closedBy?.displayName ?? null,
@@ -267,6 +292,7 @@ export function toVersionSummary(
     */
     sentForSignatureAt: row.sentForSignatureAt?.toISOString() ?? null,
     sentForSignatureToName: row.sentForSignatureTo?.displayName ?? null,
+    sentForSignatureToUserId: row.sentForSignatureToUserId ?? null,
     netAmount: row.netAmount.toString(),
     vatAmount: row.vatAmount.toString(),
     grossAmount: row.grossAmount.toString(),
@@ -342,6 +368,25 @@ export function currentVersionRow(
 }
 
 /**
+ * A "DOLGOZOTT RAJTA" NEVEK A KIADOTT LAPON (card f450672c). Lezart verzional a LEZARAS PILLANATABAN rogzitett lista az iranyado, akkor is, ha ures (egy azota levett vagy torolt felelos nem irhatja at a lapot); piszkozatnal az elo kiosztas nevei. A lezart-e kerdest a `closedAt` dönti el, nem a lista hossza.
+ */
+export function sheetAssigneeNames(row: WorksheetDetailRow): string[] {
+  const current = currentVersionRow(row);
+  if (current.closedAt) return [...current.assigneeNamesAtClose];
+  return row.assignees.map((assignee) => personLegalName(assignee.user));
+}
+
+/**
+ * A NAPLO-SOR SZERZOJE: az iras pillanataban rogzitett nev elol jar, az elo kapcsolat csak a rogzites nelkuli sorra marad (card f450672c).
+ */
+export function entryAuthorName(row: {
+  authorName: string | null;
+  author: { displayName: string } | null;
+}): string | null {
+  return row.authorName ?? row.author?.displayName ?? null;
+}
+
+/**
  * AZ ATADAS ALLAPOTA, KET KULON ALAKKENT -- NEM KET FUGGETLEN MEZOKENT.
  *
  * A `handedOverAt` es a `handedOverById` EGYUTT JAR: egy datum nelkuli nev azt
@@ -355,6 +400,18 @@ export function currentVersionRow(
  */
 export type WorksheetHandover =
   { handedOver: true; at: Date; byUserId: string } | { handedOver: false };
+
+/**
+ * A KÖZÖS ÁLLAPOT A VÁLASZBAN (kártya 7f23785c, acrobot 62402): a legutolsó változat állapotából és tételszámából, a közös szótár függvényével
+ * (`commonWorksheetStatus`), a listán és az adatlapon UGYANAZ a hívás. A hibajegy `statusFields`-ének párja.
+ */
+function commonStatusFields(
+  status: WorksheetVersionStatus,
+  lineCount: number,
+): Pick<WorksheetListItem, "commonStatus" | "commonReason"> {
+  const state = commonWorksheetStatus(status, lineCount);
+  return { commonStatus: state.status, commonReason: state.reason };
+}
 
 export function toWorksheetDetail(row: WorksheetDetailRow): WorksheetDetail {
   const current = currentVersionRow(row);
@@ -395,8 +452,16 @@ export function toWorksheetDetail(row: WorksheetDetailRow): WorksheetDetail {
     */
     handedOverAt: row.handedOverAt?.toISOString() ?? null,
     handedOverByName: row.handedOverBy?.displayName ?? null,
+    workStartedAt: row.workStartedAt?.toISOString() ?? null,
+    workStartedByName: row.workStartedBy?.displayName ?? null,
+    workFinishedAt: row.workFinishedAt?.toISOString() ?? null,
+    workFinishedByName: row.workFinishedBy?.displayName ?? null,
     serviceJob: row.serviceJob
-      ? { id: row.serviceJob.id, jobNumber: row.serviceJob.jobNumber }
+      ? {
+          id: row.serviceJob.id,
+          jobNumber: row.serviceJob.jobNumber,
+          kind: row.serviceJob.kind,
+        }
       : null,
     assignees: row.assignees.map(toAssignee),
     assets: row.assets.map((link) => ({
@@ -411,6 +476,7 @@ export function toWorksheetDetail(row: WorksheetDetailRow): WorksheetDetail {
     continues: row.continues ?? null,
     continuedBy: row.continuedBy,
     currentVersion: toVersionDetail(current, row.number),
+    ...commonStatusFields(current.status, current.lines.length),
     versions: row.versions.map((version) =>
       toVersionSummary(version, row.number),
     ),
@@ -440,7 +506,10 @@ export function toWorksheetListItem(
     departmentPath: departmentPaths?.get(row.department.id) ?? null,
     subject: current.subject,
     status: current.status,
+    sentForSignature: current.sentForSignatureAt !== null,
+    sentForSignatureToUserId: current.sentForSignatureToUserId ?? null,
     lineCount: current._count.lines,
+    ...commonStatusFields(current.status, current._count.lines),
     version: current.version,
     versionCount: row._count.versions,
     grossAmount: current.grossAmount.toString(),
@@ -449,8 +518,13 @@ export function toWorksheetListItem(
     ),
     laborHours: sumWorksheetLaborHours(current.lines).toString(),
     serviceJob: row.serviceJob
-      ? { id: row.serviceJob.id, jobNumber: row.serviceJob.jobNumber }
+      ? {
+          id: row.serviceJob.id,
+          jobNumber: row.serviceJob.jobNumber,
+          kind: row.serviceJob.kind,
+        }
       : null,
+    createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     /**
      * A JELOLO AZ IDOBELYEGBOL, NEM MAGA AZ IDOBELYEG. A felulet arra

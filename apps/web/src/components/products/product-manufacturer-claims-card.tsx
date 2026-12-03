@@ -11,6 +11,7 @@ import {
   PilotSelect,
   Textarea,
 } from "@acropora/ui";
+import { hasArticleBody } from "@acropora/types";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
@@ -336,7 +337,7 @@ export function ProductManufacturerClaimsCard({
                 </PilotBadge>
               </span>
             </div>
-            <p className="text-dusk-800">
+            <p className="text-dusk-900">
               „{claim.claimText}”
               {claim.output.attribution ? (
                 <span className="text-dusk-500">
@@ -503,11 +504,11 @@ export function ProductManufacturerClaimsCard({
                     <li key={item.id}>
                       <Link
                         href={
-                          item.channel === "ARTICLE"
+                          hasArticleBody(item.channel)
                             ? `/tartalom/${encodeURIComponent(item.id)}/cikk`
                             : "/tartalom"
                         }
-                        className="text-brand-600 underline"
+                        className="text-pilot-aqua-700 underline"
                       >
                         {item.title}
                       </Link>{" "}
@@ -667,7 +668,7 @@ export function ProductManufacturerClaimsCard({
       <p className="text-xs">
         <Link
           href="/products/gyartoi-allitasok"
-          className="text-brand-600 underline"
+          className="text-pilot-aqua-700 underline"
         >
           Az összes gyártói állítás, ellenőrzésre várók
         </Link>

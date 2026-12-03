@@ -301,6 +301,16 @@ export const MAIL_TEMPLATE_VARIABLES: readonly MailTemplateVariable[] = [
       "A mondat a vendég rendelés-lapjáról (rendelésszámmal és e-mail-címmel nézhető meg a rendelés), a lap címével. Üres, ha a bolt nem küldte a lap címét.",
   },
   {
+    name: "jogi_linkek_mondat",
+    description:
+      "A mondat a bolt ÁSZF és adatkezelési tájékoztató oldalának címével. Üres, ha a bolt nem küldte a két címet (a Fogyasztóbarát-kapcsoló mögött küldi).",
+  },
+  {
+    name: "ceg_mondat",
+    description:
+      "Céges vásárlásnál a számlázási adatok mondata: a cég neve és az adószáma. Üres magánszemélyes vásárlásnál.",
+  },
+  {
     name: "akklimatizacio",
     description:
       "Az élő állatnak szóló akklimatizációs útmutató, fajtánként (hal, gerinctelen, korall). Üres, ha a rendelésben nincs élő állat, vagy ha a fajtához még nincs jóváhagyott szöveg.",
@@ -362,6 +372,17 @@ export const MAIL_TEMPLATE_VARIABLES: readonly MailTemplateVariable[] = [
     name: "hirlevel_leiratkozo_link",
     description: "A hírlevélről leiratkozó link. Nem jár le.",
     kind: "link",
+  },
+  {
+    name: "jelszo_visszaallito_link",
+    description:
+      "A jelszó-visszaállító link: az új jelszót megadó oldalra visz. Egyszer használható, és csak rövid ideig él (lásd: jelszo_link_ervenyesseg).",
+    kind: "link",
+  },
+  {
+    name: "jelszo_link_ervenyesseg",
+    description:
+      "Meddig működik a jelszó-visszaállító link, a kérés pillanatától, például 15 perc.",
   },
   {
     name: "ertesites_megerosito_link",
@@ -460,7 +481,7 @@ export const MAIL_TEMPLATE_VARIABLES: readonly MailTemplateVariable[] = [
   {
     name: "hasznalati_utmutato",
     description:
-      "Blokk: a csomag termékeinek jóváhagyott használati útmutatója, termékenként az első bekezdés és a termékoldal linkje. Ha egyiknek sincs, nem jelenik meg.",
+      "Blokk: a csomag termékeinek használati útmutatója, termékenként a jóváhagyott útmutató „Mire való” része, a gyártói adagolás és a termékoldal linkje, legfeljebb 8 termék. Csak magyar rendelésnél, és csak ha az OS-ben be van kapcsolva (ACROPORA_WEBSHOP_MAIL_USAGE_GUIDES). Ha egyik terméknek sincs útmutatója vagy adagolása, nem jelenik meg.",
     kind: "block",
   },
   // #1582 P3: the quote mail's own variables
@@ -626,6 +647,20 @@ const HUNGARIAN_MAIL_TEMPLATE_EVENTS: readonly MailTemplateEvent[] = [
     ],
   },
   {
+    id: "MATERIAL_REQUEST_ASSIGNED",
+    group: "SERVICE",
+    name: "Kijelöltek a beszerzés felelősének",
+    description:
+      "Akkor megy ki, amikor egy kolléga egy anyagigény beszerzésének felelősének kijelöl valakit (nyitott igénynél a „Kijelölés”, átvett igénynél az „Átadás”). Címzettje a kijelölt kolléga; ha magát jelöli ki, nem megy ki.",
+    variables: [
+      "cimzett",
+      "kuldo_neve",
+      "munkalap_szama",
+      "tetelek",
+      "munkalap_belso_linkje",
+    ],
+  },
+  {
     id: "MATERIAL_REQUEST_ORDERED",
     group: "SERVICE",
     name: "Anyag megrendelve",
@@ -716,12 +751,14 @@ const HUNGARIAN_MAIL_TEMPLATE_EVENTS: readonly MailTemplateEvent[] = [
       "ugyfel_neve",
       "rendeles_datum",
       "rendeles_megtekintes_mondat",
+      "jogi_linkek_mondat",
       "rendeles_szamok",
       "vegyes_kosar_mondat",
       "osszesen",
       "kovetkezo_lepes",
       "akklimatizacio",
       "rendeles_tetelek",
+      "ceg_mondat",
     ],
   },
   {
@@ -854,6 +891,21 @@ const HUNGARIAN_MAIL_TEMPLATE_EVENTS: readonly MailTemplateEvent[] = [
       "hirlevel_megerosito_link",
       "megerosites_lejarat",
       "hirlevel_leiratkozo_link",
+    ],
+  },
+  {
+    id: "WEBSHOP_PASSWORD_RESET",
+    group: "WEBSHOP",
+    name: "Jelszó-visszaállítás",
+    description:
+      "Amikor egy fiókos vevő az „Elfelejtett jelszó” oldalon új jelszót kér: a link, amelyen az újat beállíthatja. A link egyszer használható és rövid ideig él, ezt a levélnek ki kell mondania. Ha a címhez nincs fiók, levél nem megy.",
+    // rendeles_datum and rendeles_megtekintes_mondat are every webshop mail's; here they are always empty (no order)
+    variables: [
+      "ugyfel_neve",
+      "rendeles_datum",
+      "rendeles_megtekintes_mondat",
+      "jelszo_visszaallito_link",
+      "jelszo_link_ervenyesseg",
     ],
   },
   {

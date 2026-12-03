@@ -24,9 +24,10 @@ import {
 } from "@acropora/types";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
+import { UnsavedChangesGuard } from "@/components/common/unsaved-changes-guard";
 import { useMailImages } from "@/components/settings/mail-image-picker";
 import { PilotThemeRoot } from "@/components/pilot/pilot-ui";
 import { billingDocumentsApi } from "@/lib/api/billing-documents";
@@ -49,7 +50,9 @@ import {
 } from "./billing-document-storno";
 import { BillingDocumentLineEditor } from "./billing-document-line-editor";
 import { BillingDocumentSummary } from "./billing-document-summary";
+import { PilotBackLink } from "@/components/pilot/pilot-back-link";
 import { BILLING_LIST_PATH } from "./billing-document-table";
+import { BillingDraftDelete, deleteOffered } from "./billing-draft-delete";
 import { BillingDocumentTypeSelector } from "./billing-document-type-selector";
 import {
   billingPreview,
@@ -166,13 +169,34 @@ export function BillingDocumentEditor({
   /** Végszámlán a levonandó előleg (számlázási brief, 3. pont). */
   const [deductedAdvance, setDeductedAdvance] =
     useState<BillingDocumentDetail["deductedAdvance"]>(null);
+  /** Üresen indult végszámla-vázlaton a magyarázat (több előleg-mérföldkő; kártya 02fc4b7f). */
+  const [finalNotice, setFinalNotice] =
+    useState<BillingDocumentDetail["finalInvoiceNotice"]>(null);
   /** Díjbekérőből készült bizonylaton a díjbekérő (és hogy kifizették-e). */
   const [proforma, setProforma] =
     useState<BillingDocumentDetail["proforma"]>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  // az előnézet SAJÁT hibája: a mentés sikerülhetett, az előnézet nem (Luca, 2026-11-16: a doboz címe tévesen azt mondta, a mentés bukott)
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState<string | null>(null);
+  /*
+    AZ ELMENTETLEN VÁLTOZÁS (acrobot 62936, barracuda #3034): a szerkesztőnek nincs automatikus mentése, ezért egy oldalsávos vagy nyilas kilépés a beírt
+    tételeket jelzés nélkül elvitte. A `dirty` a mentés vagy betöltés utáni első állapotváltozástól igaz; a betöltés és a mentés a saját állapotcseréje
+    előtt `skipDirty`-et emel, hogy a szerver állapota ne számítson változtatásnak. Az új, üres bizonylat az első állapotával tiszta.
+  */
+  const [dirty, setDirty] = useState(false);
+  const skipDirty = useRef(!documentId);
+  useEffect(() => {
+    if (!state) return;
+    if (skipDirty.current) {
+      skipDirty.current = false;
+      setDirty(false);
+      return;
+    }
+    setDirty(true);
+  }, [state]);
   const [drawerOpen, setDrawerOpen] = useState(false);
   /*
     A LEVÉL KÉPEI: olvasni számlaküldési vagy beállítás-kezelési joggal,
@@ -306,9 +330,11 @@ export function BillingDocumentEditor({
     billingDocumentsApi
       .detail(token, documentId, controller.signal)
       .then((detail) => {
+        skipDirty.current = true;
         setState(fromDetail(detail));
         setStatus(detail.status);
         setDeductedAdvance(detail.deductedAdvance ?? null);
+        setFinalNotice(detail.finalInvoiceNotice ?? null);
         setProforma(detail.proforma ?? null);
         setIssued(issuedOf(detail));
         setCancellation(detail.cancellation ?? null);
@@ -407,10 +433,12 @@ export function BillingDocumentEditor({
     if (missing.length > 0) return null;
     setSaving(true);
     setSaveError(null);
+    setPreviewError(null);
     try {
       const { detail, created } = await persist();
       // A TÁROLT ÁLLAPOT A MÉRVADÓ (a szerver számolt), a termék-sor alcíme
       // viszont csak a szerkesztőben él: sorrend szerint átvesszük.
+      skipDirty.current = true;
       setState((previous) => {
         const next = fromDetail(detail);
         next.lines = next.lines.map((line, index) => ({
@@ -463,7 +491,8 @@ export function BillingDocumentEditor({
       else window.open(url, "_blank");
     } catch (cause) {
       tab?.close();
-      setSaveError(
+      // a mentés ekkor MÁR sikerült (a save() előbb lefutott): az előnézet hibája a saját címét kapja, nem a mentését
+      setPreviewError(
         cause instanceof Error
           ? cause.message
           : "Az előnézet nem készíthető el.",
@@ -480,6 +509,7 @@ export function BillingDocumentEditor({
    */
   const openIssueConfirm = async () => {
     setSaveError(null);
+    setPreviewError(null);
     setSummary(null);
     setSummaryError(null);
     setPending(null);
@@ -487,6 +517,16 @@ export function BillingDocumentEditor({
     setConfirmIssue(true);
     try {
       const saved = await persist();
+      // A MENTÉS ÚJ IDŐBÉLYEGE AZ ÁLLAPOTBA IS (Luca díjbekérője, 2026-11-16): a mentés a sor `updatedAt`-ját léptette, és a
+      // következő mentés ezt kéri vissza. Ha az állapot a régit tartja, egy elbukott kiállítás után minden mentés és az
+      // előnézet is "időközben más is mentette" ütközést ad (és egy új bizonylat újrapróbája újra létrehozni próbálná).
+      // a mentés időbélyege nem szerkesztés: a tárolt vázlat a mostani tartalom, nincs mit elveszíteni
+      skipDirty.current = true;
+      setState((previous) =>
+        previous
+          ? { ...previous, savedUpdatedAt: saved.detail.updatedAt }
+          : previous,
+      );
       setPending(saved);
       setSummary(
         await billingDocumentsApi.issueSummary(token, saved.detail.id),
@@ -521,6 +561,7 @@ export function BillingDocumentEditor({
         saved.updatedAt,
         confirmation,
       );
+      skipDirty.current = true;
       setState(fromDetail(issued));
       setStatus(issued.status);
       setIssued(issuedOf(issued));
@@ -542,6 +583,29 @@ export function BillingDocumentEditor({
       setSaveError(
         cause instanceof Error ? cause.message : "A kiállítás nem sikerült.",
       );
+      // a kiállítási kísérlet (foglalás, elutasítás) is lépteti a sor időbélyegét. A bizonylatot TELJESEN visszaolvassuk (tartalom,
+      // állapot és időbélyeg együtt, mint a betöltés): a kiállítás előtt minden el volt mentve, tehát nincs mit elveszíteni, és
+      // a következő mentés arra épül, ami a szerveren van. Csak az időbélyeg átvétele a 409 védelmet kerülné meg: ha közben más
+      // mentett, a mi régi tartalmunk csendben felülírná az övét (barracuda, #2633 review).
+      try {
+        const current = await billingDocumentsApi.detail(
+          token,
+          pending.detail.id,
+        );
+        setStatus(current.status);
+        skipDirty.current = true;
+        setState((previous) => {
+          const next = fromDetail(current);
+          // a termék-sor alcíme csak a szerkesztőben él: sorrend szerint átvesszük, mint a mentés
+          next.lines = next.lines.map((line, index) => ({
+            ...line,
+            productLabel: previous?.lines[index]?.productLabel ?? null,
+          }));
+          return next;
+        });
+      } catch {
+        // az olvasás hibája nem rontja a kiállítás hibaüzenetét; a következő mentés a szerver ütközésével jelez
+      }
     } finally {
       setIssuing(false);
       setConfirmIssue(false);
@@ -655,6 +719,11 @@ export function BillingDocumentEditor({
 
   return (
     <PilotThemeRoot theme="light" className="space-y-6">
+      {/* az oldalsávos és bármely belső hivatkozásos kilépés is rákérdez, ha van mentetlen változás (nincs automatikus mentés) */}
+      <UnsavedChangesGuard when={dirty && editable} />
+      <PilotBackLink href={BILLING_LIST_PATH} flush>
+        Számlák
+      </PilotBackLink>
       <PilotPageHeader
         title={capabilities.newTitle}
         description={`${format === "ELECTRONIC" && state.documentType === "INVOICE" ? "E-számla" : capabilities.label} kiállítása Számlázz.hu-n keresztül.`}
@@ -690,11 +759,22 @@ export function BillingDocumentEditor({
         />
       ) : null}
 
+      {state.documentType === "FINAL_INVOICE" && finalNotice && !issued ? (
+        <Alert
+          // a túlszámlázás kockázata: egy kiállított végszámla csak sztornóval javítható
+          variant="danger"
+          title="Több előleg-mérföldkő az ajánlaton"
+          description={finalNotice.message}
+        />
+      ) : null}
+
       {state.documentType === "FINAL_INVOICE" ? (
         <Alert
           variant="info"
           title="Végszámla"
-          description={`A tételek a TELJES ellenérték, nem a maradék. ${
+          description={`${
+            finalNotice ? "" : "A tételek a TELJES ellenérték, nem a maradék. "
+          }${
             deductedAdvance
               ? `A(z) ${deductedAdvance.number ?? "előlegszámla"} előleget${
                   deductedAdvance.grossAmount
@@ -822,6 +902,13 @@ export function BillingDocumentEditor({
           description={saveError}
         />
       ) : null}
+      {previewError ? (
+        <Alert
+          variant="danger"
+          title="Az előnézet nem készült el"
+          description={previewError}
+        />
+      ) : null}
 
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
         <div className="flex min-w-0 flex-col gap-6">
@@ -941,6 +1028,20 @@ export function BillingDocumentEditor({
               </>
             }
           />
+          {deleteOffered({
+            documentId,
+            status,
+            savedUpdatedAt: state.savedUpdatedAt,
+            issued: issued !== null,
+            canManage,
+          }) ? (
+            <BillingDraftDelete
+              token={token}
+              id={state.id}
+              updatedAt={state.savedUpdatedAt ?? ""}
+              onDeleted={() => router.replace(BILLING_LIST_PATH)}
+            />
+          ) : null}
         </aside>
       </div>
 

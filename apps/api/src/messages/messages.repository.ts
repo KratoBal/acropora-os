@@ -6,6 +6,7 @@ import type { PartnerScope } from "../auth/partner-scope.util.js";
 import { sumDocumentBytesInUse } from "../documents/document-bytes-in-use.js";
 import { assignedUnitIdsFor } from "../service-jobs/assigned-units.query.js";
 import { serviceJobVisibilityWhere } from "../service-jobs/service-job-visibility.js";
+import { commonJobStates } from "../service-jobs/common-job-states.js";
 
 /**
  * AZ ÜZENETEK ADATELÉRÉSE (kártya 51d7aba0). A jogosultságot nem ez dönti el:
@@ -418,6 +419,24 @@ export class MessagesRepository extends Repository {
   }
 
   /** A hibajegy a kártyához és az automatikus tagsághoz (4. fázis). */
+  /** A kapcsolt jegyek fajtája egy lekérdezésben, a beszélgetéslista alcíméhez (acrobot 56118). */
+  serviceJobKinds(ids: readonly string[]) {
+    if (ids.length === 0) return Promise.resolve([]);
+    return this.database.serviceJob.findMany({
+      where: { id: { in: [...ids] } },
+      select: { id: true, kind: true },
+    });
+  }
+
+  /** A kártya jegyének közös állapota (kártya 7f23785c), ugyanúgy, mint a hibajegy-listán. */
+  async commonStateOfJob(job: {
+    id: string;
+    status: Parameters<typeof commonJobStates>[1][number]["status"];
+    kind: "REPAIR" | "MAINTENANCE";
+  }) {
+    return (await commonJobStates(this.database, [job])).get(job.id) ?? null;
+  }
+
   serviceJobForContext(id: string) {
     return this.database.serviceJob.findUnique({
       where: { id },
@@ -425,6 +444,8 @@ export class MessagesRepository extends Repository {
         id: true,
         jobNumber: true,
         status: true,
+        // a karbantartási jegyen nincs partneres beszélgetés (service-jobs/maintenance-guard.ts)
+        kind: true,
         createdAt: true,
         assignedUserId: true,
         customer: { select: { displayName: true } },

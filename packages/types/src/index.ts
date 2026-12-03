@@ -26,6 +26,7 @@ export {
 } from "./document-variant.js";
 export {
   ALL_SERVICE_JOB_STATUS_VALUES,
+  SERVICE_JOB_LIST_SORT_FIELDS,
   SERVICE_JOB_FINISHED_STATUSES,
   isFinishedServiceJob,
   PARTNER_STATUS_LABELS,
@@ -68,6 +69,7 @@ export type {
   InvoiceFormat,
 } from "./billing-document.js";
 export { computeBillingDocumentAmounts } from "./billing-document-amounts.js";
+export { trimPercentText } from "./percent-text.js";
 export {
   CONTRACT_BILLING_STATE_LABELS,
   contractBilling,
@@ -94,6 +96,7 @@ export type {
 export type {
   BillingDocumentAdvanceLink,
   BillingDocumentDeductedAdvance,
+  BillingDocumentFinalInvoiceNotice,
   BillingDocumentFinalInvoiceLink,
   BillingRelatedDocument,
   BillingDocumentCancellation,
@@ -117,6 +120,8 @@ export {
   BILLING_DOCUMENT_LIST_PAGE_SIZE,
   BILLING_DOCUMENT_ORIGINS,
   BILLING_LIST_PAYMENT_FILTERS,
+  BILLING_LIST_SORT_FIELDS,
+  CASH_REGISTER_RECEIPT_SORT_FIELDS,
   BILLING_EMAIL_MODES,
   BILLING_LINE_STOCK_OUTCOMES,
   BILLING_LIST_PATH,
@@ -133,8 +138,11 @@ export type {
   BillingDocumentListQuery,
   BillingDocumentListResponse,
   BillingDocumentListTarget,
+  BillingMaintenanceDraftLink,
   BillingDocumentOrigin,
   BillingListPaymentFilter,
+  BillingListSortField,
+  CashRegisterReceiptSortField,
   BillingDocumentPdfInfo,
   BillingDocumentPdfState,
   BillingOwnPaymentMark,
@@ -148,6 +156,11 @@ export type {
   BillingLineStockOutcome,
 } from "./billing-document-read.js";
 export { billingProductPrice } from "./billing-product-price.js";
+export type {
+  ProductDiscontinuation,
+  ProductDiscontinuationReplacement,
+  SetProductDiscontinuationInput,
+} from "./product-discontinuation.js";
 export {
   outgoingMissingPayments,
   FIZMODUNIFIED_MISSING_PAYMENTS,
@@ -230,10 +243,14 @@ export {
   WEBSHOP_STATUS_TEMPLATES,
   mailForint,
   mailDay,
+  mailMinutes,
   hungarianDay,
   isWebshopMailTemplate,
   parseWebshopMailFacts,
+  PASSWORD_RESET_URL_MAX_LENGTH,
   safeOrderViewUrl,
+  safeBuyerCompany,
+  safeLegalUrls,
   webshopMailContent,
   webshopMailKey,
   webshopMailLocaleOf,
@@ -269,6 +286,10 @@ export type {
   WebshopAcclimationTexts,
   WebshopLivestockKind,
 } from "./webshop-acclimation.js";
+export {
+  WEBSHOP_USAGE_GUIDE_TEXT,
+  webshopDoseLine,
+} from "./webshop-usage-guide.js";
 export {
   LIVESTOCK_ARRIVAL_KINDS,
   LIVESTOCK_ARRIVAL_KIND_LABELS,
@@ -307,6 +328,8 @@ export type {
   WebshopMailOrder,
   WebshopMailTemplate,
   WebshopPaymentRole,
+  WebshopBuyerCompany,
+  WebshopLegalUrls,
   WebshopPlacedOrder,
   WebshopRefundFacts,
   WebshopShippedFacts,
@@ -315,6 +338,30 @@ export type {
   WebshopStuckMail,
   WebshopStuckMailList,
 } from "./webshop-mail.js";
+export {
+  COMMON_SERVICE_STATUSES,
+  commonJobStatus,
+  commonServiceReasonLabel,
+  commonServiceStateText,
+  commonServiceStateTone,
+  commonServiceStatusLabel,
+  commonWorksheetStatus,
+  partnerClosedReasonLabel,
+  partnerStatusFromCommon,
+  partnerWorksheetRejectedLabel,
+  partnerWorksheetState,
+  partnerWorksheetVersionLabel,
+} from "./common-service-status.js";
+export type {
+  CommonJobWorksheetFacts,
+  CommonServiceState,
+  CommonServiceStatus,
+  CommonServiceStatusReason,
+  CommonServiceTone,
+  PartnerClosedReason,
+  PartnerCommonState,
+  PartnerWorksheetState,
+} from "./common-service-status.js";
 export {
   worksheetStatusLabel,
   worksheetStatusTone,
@@ -341,7 +388,10 @@ export type {
   ServiceJobHandoverMailSkipReason,
   ServiceJobKind,
   ServiceJobListItem,
+  ServiceJobListFacets,
+  ServiceJobServiceWorksheet,
   ServiceJobListResponse,
+  ServiceJobListSortField,
   ServiceJobStatusCounts,
   ServiceJobPartnerDetail,
   ServiceJobPartnerStatus,
@@ -354,6 +404,11 @@ export type {
   ServiceJobStatusValue,
   ServiceJobTimelineEntry,
   ServiceJobWorksheetLink,
+  ServiceJobLinkedWorksheet,
+  ServiceJobLinkedWorksheetEvent,
+  ServiceJobLinkedWorksheetsResponse,
+  ServiceJobLinkableWorksheet,
+  ServiceJobLinkableWorksheetsResponse,
 } from "./service-job-management.js";
 export type { NamedPerson } from "./person-name.js";
 export type {
@@ -521,6 +576,7 @@ export type {
   BrandDetail,
   BrandExternalMapping,
   BrandListResponse,
+  BrandListSortField,
   BrandMutationResponse,
   BrandStatusFilter,
   BrandSummary,
@@ -528,6 +584,7 @@ export type {
   CreateBrandInput,
   UpdateBrandInput,
 } from "./brand-management.js";
+export { BRAND_LIST_SORT_FIELDS } from "./brand-management.js";
 export type {
   AuthenticatedUser,
   PermissionSubject,
@@ -588,6 +645,31 @@ export {
   ASSET_EXPORT_MAX,
   assetExportCells,
 } from "./asset-export.js";
+export {
+  addMonthsClamped,
+  applyMaintenanceStep,
+  isMaintenanceStep,
+  MAINTENANCE_STEP_LABELS,
+  MAINTENANCE_STEPS,
+  ASSET_MAINTENANCE_DEFAULT_MONTHS,
+  ASSET_MAINTENANCE_KIND_LABELS,
+  ASSET_MAINTENANCE_KINDS,
+  ASSET_MAINTENANCE_MAX_MONTHS,
+  assetCombinedNextDue,
+  assetMaintenanceNextDue,
+  isAssetMaintenanceKind,
+  isValidMaintenanceMonths,
+} from "./asset-maintenance.js";
+export type {
+  AssetMaintenanceCadence,
+  AssetMaintenanceDueItem,
+  AssetMaintenanceDueResponse,
+  AssetMaintenanceKind,
+  AssetMaintenanceStart,
+  MaintenanceStep,
+  MaintenanceStepDates,
+  MaintenanceStepTimes,
+} from "./asset-maintenance.js";
 export type { AssetLabel, AssetLabelIssueResult } from "./asset-label.js";
 export type {
   UnitOfMeasure,
@@ -627,11 +709,54 @@ export type {
   ContentViewerRole,
   ContentWaitingOnMeResponse,
 } from "./content-management.js";
+export {
+  CONTENT_CALENDAR_GAP_DAYS,
+  CONTENT_CALENDAR_SETTING_LIMITS,
+  CONTENT_TEMPLATE_ANCHORS,
+  CONTENT_TEMPLATE_EVENT_KINDS,
+  CONTENT_TEMPLATE_EVENT_KIND_LABELS,
+  CONTENT_TEMPLATE_LIMITS,
+  CONTENT_TEMPLATE_ONE_DAY_KINDS,
+  CALENDAR_EVENT_KINDS,
+  CALENDAR_EVENT_KIND_LABELS,
+  CALENDAR_EVENT_LIMITS,
+  CONTENT_CALENDAR_ENTRY_KINDS,
+  CONTENT_CALENDAR_MAX_DAYS,
+  CONTENT_CALENDAR_UNKNOWN,
+} from "./content-calendar.js";
+export type {
+  CalendarDay,
+  CalendarDayOrUnknown,
+  CalendarEvent,
+  CalendarEventKind,
+  CalendarEventResponsible,
+  CalendarEventResponsibleOption,
+  ContentCalendarContentEntry,
+  ContentCalendarEntry,
+  ContentCalendarEntryKind,
+  ContentCalendarEventEntry,
+  ContentTemplateAnchor,
+  ContentTemplateEventKind,
+  ContentTemplateRule,
+  ContentCalendarFeed,
+  ContentCalendarLivestockEntry,
+  ContentCalendarPurchaseEntry,
+  ContentCalendarSaleEntry,
+  ContentCalendarSaleSource,
+  ContentCalendarSlotsResult,
+  ContentCalendarGapEvent,
+  ContentCalendarGapSlot,
+  ContentCalendarGaps,
+  ContentCalendarSettings,
+  ContentCalendarSlotStatus,
+  LivestockArrivalCalendarState,
+} from "./content-calendar.js";
 export type {
   AquariumDetail,
   AquariumEquipment,
   AquariumEquipmentKind,
   AquariumListResponse,
+  AquariumListSortField,
   AquariumMaintainer,
   AquariumMeasurementListResponse,
   AquariumMeasurementOccasion,
@@ -651,6 +776,7 @@ export type {
   WaterType,
 } from "./aquarium-management.js";
 export {
+  AQUARIUM_LIST_SORT_FIELDS,
   AQUARIUM_MEASUREMENT_PARAMETER_COLOR,
   AQUARIUM_MEASUREMENT_PARAMETERS,
   AQUARIUM_MEASUREMENT_TARGET_RANGE,
@@ -701,8 +827,11 @@ export type {
   CustomerAddress,
   CustomerAddressType,
   CustomerDetail,
+  CustomerOrderListItem,
+  CustomerOrderListResponse,
   CustomerListResponse,
   CustomerListRole,
+  CustomerListSortField,
   CustomerPartnerRole,
   CustomerSource,
   CustomerStatusFilter,
@@ -714,8 +843,15 @@ export type {
 export {
   CUSTOMER_LIST_PAGE_SIZE,
   CUSTOMER_LIST_ROLES,
+  CUSTOMER_LIST_SORT_FIELDS,
   CUSTOMER_PARTNER_ROLES,
 } from "./customer-management.js";
+export type {
+  LoyaltyCardLinkSource,
+  LoyaltyCardRequestResult,
+  LoyaltyCardWalletRefreshPreview,
+  LoyaltyCardWalletRefreshResult,
+} from "./loyalty-card.js";
 export type {
   AcroporaDomainEvent,
   CatalogImportApplied,
@@ -746,11 +882,13 @@ export type {
 export type {
   CreateSupplierInput,
   SupplierListResponse,
+  SupplierListSortField,
   PartnerDeletionPlan,
   PartnerReferenceSummary,
   SupplierSummary,
   UpdateSupplierInput,
 } from "./supplier-management.js";
+export { SUPPLIER_LIST_SORT_FIELDS } from "./supplier-management.js";
 export type {
   CreatePurchaseInvoiceInput,
   CreatePurchaseInvoiceLineInput,
@@ -770,6 +908,7 @@ export type {
   PurchaseInvoiceResult,
   PurchaseInvoiceSource,
   PurchaseInvoiceStatus,
+  PurchaseInvoiceSortField,
   PurchaseInvoiceSummary,
   PurchaseProductConflictLookup,
   PurchaseProductConflictOwner,
@@ -790,25 +929,58 @@ export type {
   ExpectedArrivalListResponse,
   ExpectedArrivalSource,
 } from "./purchasing.js";
-export { EXPECTED_ARRIVAL_LIST_PAGE_SIZE } from "./purchasing.js";
+export {
+  EXPECTED_ARRIVAL_LIST_PAGE_SIZE,
+  PURCHASE_INVOICE_SORT_FIELDS,
+} from "./purchasing.js";
 export type {
+  CreatePosInternalUseInput,
   CreatePosSaleInput,
   CreatePosSaleLineInput,
+  PosInternalUseDetail,
+  PosInternalUseLineDetail,
+  PosInternalUseListItem,
+  PosInternalUseListResponse,
+  PosInternalUseSummaryResponse,
+  PosInternalUseResult,
+  PosCustomerLookup,
+  PosLoyaltyRedeemInput,
+  PosLoyaltySkipReason,
+  PosLoyaltyState,
   PosPaymentMethod,
   PosPaymentSummaryCell,
   PosPaymentSummaryDay,
   PosPaymentSummaryKey,
   PosPaymentSummaryResponse,
   PosProductSearchResult,
+  PosRedemptionRules,
   PosSaleDetail,
   PosSaleLineDetail,
   PosSaleListItem,
   PosSaleListResponse,
+  PosLoyaltyUnasIssue,
+  CreatePosLoyaltyReversalInput,
+  PosLoyaltyReversalIssue,
+  PosLoyaltyReversalMode,
+  PosLoyaltyReversalState,
+  PosLoyaltyReversalView,
+  PosSaleLoyaltyReversals,
+  PosSaleLoyalty,
   PosSaleResult,
   PosSaleStockWarning,
   SalesOrderLineSyncStatus,
 } from "./pos.js";
-export { POS_MANUAL_LINE_SKU, POS_MANUAL_VAT_RATES } from "./pos.js";
+export type { PosRedemptionCheck } from "./pos-redemption.js";
+export {
+  checkPosRedemption,
+  maxPosRedeemablePoints,
+} from "./pos-redemption.js";
+export {
+  POS_INTERNAL_USE_NOTE_MAX,
+  POS_LOYALTY_REVERSAL_KEY_PATTERN,
+  POS_MANUAL_LINE_SKU,
+  POS_MANUAL_VAT_RATES,
+} from "./pos.js";
 export type {
   InventoryCountApplyResult,
   InventoryCountDetail,
@@ -816,9 +988,11 @@ export type {
   InventoryCountLineSyncStatus,
   InventoryCountListItem,
   InventoryCountListResponse,
+  InventoryCountSortField,
   InventoryCountStatus,
   InventoryCountUploadResult,
 } from "./inventory-count.js";
+export { INVENTORY_COUNT_SORT_FIELDS } from "./inventory-count.js";
 export { IMPORT_ISSUE_SEVERITIES } from "./integrations/import-staging.js";
 export type {
   BrandResolutionCandidate,
@@ -897,6 +1071,10 @@ export type {
   UnasConnectionView,
 } from "./integrations/unas-connection.js";
 export type {
+  WebshopOrderTaxCheck,
+  WebshopOrderTaxCheckState,
+} from "./webshop-order-tax-check.js";
+export type {
   NavTaxpayerAddress,
   NavTaxpayerLookupResult,
 } from "./integrations/nav-taxpayer.js";
@@ -908,6 +1086,11 @@ export type {
   MedusaCredentialSource,
   MedusaIntegrationStateKind,
 } from "./integrations/medusa-connection.js";
+export type {
+  MedusaPriceStopKindView,
+  MedusaPriceStopsView,
+  MedusaPriceStopView,
+} from "./integrations/medusa-price-stops.js";
 export type {
   NavConnectionCredentialInput,
   NavConnectionVerificationStatus,
@@ -929,12 +1112,14 @@ export type {
   NavIncomingInvoiceListResponse,
   NavIncomingInvoiceOperation,
   NavIncomingInvoiceProductCode,
+  NavIncomingInvoiceSortField,
   NavIncomingInvoiceStatus,
   NavIncomingInvoiceSummary,
   NavInvoiceSyncRun,
   NavInvoiceSyncRunStatus,
   NavInvoiceSyncSummary,
 } from "./integrations/nav-incoming-invoice.js";
+export { NAV_INCOMING_INVOICE_SORT_FIELDS } from "./integrations/nav-incoming-invoice.js";
 export type {
   FoxpostManualApprovalInput,
   FoxpostManualApprovalResult,
@@ -946,12 +1131,14 @@ export type {
   FoxpostSettlementLineStatus,
   FoxpostSettlementListResponse,
   FoxpostSettlementStatus,
+  FoxpostSettlementSortField,
   FoxpostSettlementSummary,
   FoxpostSyncRunSummary,
   FoxpostSyncState,
   FoxpostSyncStatus,
   FoxpostSyncSummary,
 } from "./integrations/foxpost-settlement.js";
+export { FOXPOST_SETTLEMENT_SORT_FIELDS } from "./integrations/foxpost-settlement.js";
 export type {
   GlsCodLineError,
   GlsCodLineStatus,
@@ -959,6 +1146,7 @@ export type {
   GlsCodReportLine,
   GlsCodReportListResponse,
   GlsCodReportStatus,
+  GlsCodReportSortField,
   GlsCodReportSummary,
   GlsCodResolutionSource,
   GlsDocumentUploadResult,
@@ -968,6 +1156,7 @@ export type {
   GlsSyncState,
   GlsSyncStatus,
 } from "./integrations/gls-settlement.js";
+export { GLS_COD_REPORT_SORT_FIELDS } from "./integrations/gls-settlement.js";
 export type {
   SimplePayLineError,
   SimplePayLineStatus,
@@ -975,6 +1164,7 @@ export type {
   SimplePayReportDetail,
   SimplePayReportListResponse,
   SimplePayReportStatus,
+  SimplePayReportSortField,
   SimplePayReportSummary,
   SimplePayReportUploadResult,
   SimplePayResolutionSource,
@@ -983,6 +1173,24 @@ export type {
   SimplePaySyncStatus,
   SimplePayTransactionLine,
 } from "./integrations/simplepay-settlement.js";
+export { SIMPLEPAY_REPORT_SORT_FIELDS } from "./integrations/simplepay-settlement.js";
+export type {
+  StripeLineError,
+  StripeLineStatus,
+  StripeManualApprovalInput,
+  StripePayoutDetail,
+  StripePayoutError,
+  StripePayoutListResponse,
+  StripePayoutStatus,
+  StripePayoutSortField,
+  StripePayoutSummary,
+  StripeResolutionSource,
+  StripeSyncRunSummary,
+  StripeSyncState,
+  StripeSyncStatus,
+  StripeTransactionLine,
+} from "./integrations/stripe-settlement.js";
+export { STRIPE_PAYOUT_SORT_FIELDS } from "./integrations/stripe-settlement.js";
 export {
   AI_ACCURACY_RATINGS,
   AI_LANGUAGE_RATINGS,
@@ -1058,19 +1266,25 @@ export type {
   UpdateUserInput,
   UserDetail,
   UserListResponse,
+  UserListSortField,
   UserStatusFilter,
   UserSummary,
 } from "./user-management.js";
+export { USER_LIST_SORT_FIELDS } from "./user-management.js";
 export {
   formatWorksheetNumber,
   formatWorksheetSequence,
   formatWorksheetVersionLabel,
   isWorksheetIssuedSheet,
   preferSignedSheet,
+  worksheetIssuedSheetLabel,
   WORKSHEET_DEPARTMENT_CODE_PATTERN,
   WORKSHEET_ISSUED_SHEET_TYPES,
+  WORKSHEET_LIST_SORT_FIELDS,
   WORKSHEET_PARTNER_CODE_PATTERN,
+  WORKSHEET_PHOTO_PHASES,
   WORKSHEET_SEQUENCE_MIN_DIGITS,
+  worksheetPhotoPhaseLabel,
 } from "./worksheet-management.js";
 export type {
   AmendWorksheetInput,
@@ -1099,7 +1313,9 @@ export type {
   WorksheetLineKindValue,
   WorksheetListItem,
   WorksheetListResponse,
+  WorksheetListSortField,
   WorksheetChainLink,
+  WorksheetCopyResult,
   WorksheetSelectablePartner,
   WorksheetSelectablePartnerListResponse,
   WorksheetSignerCandidate,
@@ -1113,8 +1329,10 @@ export type {
   WorksheetDisplayStatus,
   WorksheetVersionSummary,
   WorksheetDocumentListResponse,
+  WorksheetSheetRegeneration,
   WorksheetDocumentSummary,
   WorksheetDocumentType,
+  WorksheetPhotoPhase,
 } from "./worksheet-management.js";
 
 export {
@@ -1204,6 +1422,7 @@ export type {
 } from "./operations-report.js";
 export {
   operationsDurationText,
+  operationsMeterSharedNote,
   operationsMonthTitle,
   operationsNumberText,
   operationsPeriodText,
@@ -1314,6 +1533,7 @@ export {
   INVOICE_COLLECTION_ITEM_SOURCES,
   INVOICE_COLLECTION_ITEM_VERDICTS,
   INVOICE_COLLECTION_REASONS,
+  SUGGESTION_NOT_INVOICE_LABELS,
 } from "./missing-invoices.js";
 export type {
   BankStatementImportResult,
@@ -1324,8 +1544,22 @@ export type {
   InvoiceCollectionItemsResponse,
   InvoiceCollectionRunRow,
   InvoiceCollectionRunsResponse,
+  AcceptWithRuleInput,
+  AcceptWithRuleResult,
+  AutoAcceptUndoResult,
+  AutoAcceptedView,
+  InvoiceCollectionNotInvoice,
+  InvoiceCollectionNotInvoiceResponse,
   InvoiceCollectionSuggestion,
+  InvoiceCollectionSuggestionAttachment,
+  InvoiceCollectionSuggestionDebitPair,
   InvoiceCollectionSuggestionDecision,
+  InvoiceCollectionSuggestionPairNote,
+  SuggestionNotInvoiceReason,
+  SupplierRuleKind,
+  SupplierRulePreview,
+  SupplierRuleRefusalCode,
+  SupplierRuleView,
   InvoiceCollectionSuggestionsResponse,
   MissingInvoiceAction,
   MissingInvoiceCandidate,
@@ -1341,6 +1575,7 @@ export type {
   MissingInvoiceItem,
   MissingInvoiceItemDetail,
   MissingInvoiceJevSuggestion,
+  MissingInvoicePendingSuggestion,
   MissingInvoiceMatchInput,
   MissingInvoicePaperOriginalInput,
   MissingInvoicePayeeDocument,
@@ -1363,8 +1598,10 @@ export {
   INCOMING_BANK_MATCH_LABELS,
   INCOMING_BANK_MATCH_STATES,
   INCOMING_NOT_TO_PAIR_REASON_LABELS,
+  incomingBankMatchLabel,
   INCOMING_PAYMENT_STATE_LABELS,
   INCOMING_PAYMENT_STATES,
+  INCOMING_SORT_FIELDS,
   INCOMING_READING_FIELD_LABELS,
   INCOMING_READING_FIELDS,
   INCOMING_READING_REQUIRED,
@@ -1389,6 +1626,7 @@ export type {
   IncomingReviewState,
   IncomingDocumentOrigin,
   IncomingDocumentListQuery,
+  IncomingSortField,
   IncomingDocumentListResponse,
   IncomingPaymentState,
   ReceiptsResponse,
@@ -1499,6 +1737,10 @@ export type {
   ServiceDraftItem,
   ServiceDraftListResponse,
   ServiceDraftFilterState,
+  ServiceDraftIntakeState,
+  ServiceDraftPlace,
+  ServiceDraftSource,
+  TicketMailIntakeStatus,
   ServiceDraftFilteredItem,
   ServiceDraftJevClass,
   ServiceDraftStatus,
@@ -1568,10 +1810,15 @@ export {
   WEBSHOP_ORDER_STAGE_LABELS,
   WEBSHOP_ORDER_STALE_DEFAULTS,
   WEBSHOP_ORDER_STATUSES,
+  SHIPPING_GATE_SENTENCE_PREFIX,
+  SHIPPING_OVERRIDE_REASON_MIN,
+  SHIPPING_OVERRIDE_REASON_MAX,
+  PERSONAL_DELIVERY_REASON,
   WEBSHOP_ORDER_STATUS_LABELS,
   WEBSHOP_PARCEL_SIZES,
   WEBSHOP_CARD_PAYMENT_STATES,
   WEBSHOP_CARD_PAYMENT_STATE_LABELS,
+  webshopCardPaymentLabel,
   WEBSHOP_STALE_STATUSES,
   WEBSHOP_STALE_THRESHOLD_DEFAULTS,
   staleHoursOf,
@@ -1580,15 +1827,18 @@ export {
   foxpostPointType,
   WEBSHOP_CARRIER_NOTE_MAX,
   WEBSHOP_CUSTOMER_NOTE_MAX,
+  WEBSHOP_MANUAL_REFUND_NOTE_MAX,
 } from "./webshop-orders.js";
 export type {
   WebshopOrderAddress,
   WebshopOrderAttentionItem,
   WebshopOrderAttentionKind,
   WebshopOrderAttentionResponse,
+  WebshopOrderCredit,
   WebshopOrderDetail,
   WebshopOrderProforma,
   WebshopTransferReceipt,
+  WebshopBalanceReceipt,
   WebshopExternalInvoice,
   WebshopTransferReceiptInput,
   WebshopOrderHistoryEntry,
@@ -1613,6 +1863,7 @@ export type {
   WebshopStaleStatus,
   WebshopStaleThreshold,
   WebshopOrderAddressInput,
+  WebshopOrderManualRefundSettleInput,
   WebshopOrderNotesInput,
   WebshopParcelTracking,
   WebshopOrderSplitInput,
@@ -1627,6 +1878,7 @@ export type {
   WebshopStaleUnit,
   WebshopVariantOption,
   WebshopOrderStatusChangeResult,
+  WebshopOrderTransferSwitchResult,
   WebshopStatusMailOutcome,
   WebshopParcelSize,
   WebshopShippingNoticeOutcome,
@@ -1657,6 +1909,7 @@ export type {
 } from "./my-service-work.js";
 export {
   MORTALITY_LIST_PAGE_SIZE,
+  MORTALITY_LIST_SORT_FIELDS,
   MORTALITY_SOURCE_LABELS,
   MORTALITY_PRODUCT_NAME_MAX,
   MORTALITY_SOURCE_NOTE_MAX,
@@ -1669,6 +1922,7 @@ export type {
   MortalityListItem,
   MortalityListQuery,
   MortalityListResponse,
+  MortalityListSortField,
   MortalityLocationOption,
   MortalityPhoto,
   MortalityProductOption,
@@ -1718,6 +1972,8 @@ export type {
   QuoteCustomerDto,
   QuoteEventDto,
   QuoteInternalDto,
+  QuoteCopySourceDto,
+  QuoteReplacementDto,
   QuoteInternalBlock,
   QuoteInternalVersion,
   QuoteBomItemDto,
@@ -1744,6 +2000,7 @@ export type {
   QuoteReorderInput,
   QuoteCostingLineDto,
   QuoteCostingDto,
+  QuoteVariantListPriceDto,
   QuoteSnippetDto,
   QuoteSnippetInput,
   QuoteSnippetPatch,
@@ -1754,6 +2011,8 @@ export type {
   QuoteAcceptanceLinkIssuedDto,
   PublicQuoteDto,
   PublicQuoteAcceptInput,
+  PublicQuoteTotalDto,
+  PublicQuoteTotalInput,
   QuoteCloseReasonValue,
   QuoteAcceptanceDto,
   RecordQuoteAcceptanceInput,
@@ -1862,12 +2121,15 @@ export type {
   HomepageTextField,
 } from "./homepage-content.js";
 export {
+  ARTICLE_BODY_CHANNELS,
   ARTICLE_CHANNELS,
   ARTICLE_DIFF_FIELDS,
   ARTICLE_LIMITS,
   ARTICLE_SLUG,
   ARTICLE_TAXON_KEY,
+  hasArticleBody,
   parseArticleBodyInput,
+  publishableChannels,
 } from "./article.js";
 export type {
   ArticleBodyInput,
@@ -1883,6 +2145,111 @@ export type {
   ArticleRevisionSummary,
   ArticleTaxonOption,
 } from "./article.js";
+export {
+  analyzeTeachingSource,
+  findTeachingReferences,
+  parseTeachingSourceInput,
+  TEACHING_AUDIENCES,
+  TEACHING_KEY,
+  TEACHING_NOTE_STATES,
+  TEACHING_NUMBER_STATES,
+  TEACHING_SOURCE_LIMITS,
+} from "./teaching-source.js";
+export type {
+  TeachingAudience,
+  TeachingFormKey,
+  TeachingInflection,
+  TeachingLocation,
+  TeachingNoteState,
+  TeachingNumber,
+  TeachingNumberState,
+  TeachingOpenQuestion,
+  TeachingPart,
+  TeachingProblem,
+  TeachingProblemCode,
+  TeachingQuantity,
+  TeachingReference,
+  TeachingSourceAnalysis,
+  TeachingSourceDetail,
+  TeachingSourceDocument,
+  TeachingSourceEditorData,
+  TeachingSourceInput,
+  TeachingSourceListItem,
+  TeachingSourceParse,
+  TeachingSourceVersionSummary,
+  TeachingSpeakerNote,
+  TeachingSubpart,
+  TeachingTypedNumber,
+  TeachingValue,
+} from "./teaching-source.js";
+export {
+  buildTeachingNarration,
+  buildTeachingOutput,
+  buildTeachingPrintable,
+  buildTeachingSlides,
+  fillTeachingText,
+  parseTeachingSentInput,
+  TEACHING_OPEN_MARK,
+  TEACHING_OUTPUT_KINDS,
+  TEACHING_SENT_TO_MAX,
+  TEACHING_PART_SLIDES,
+  TEACHING_CAPTION_MAX,
+  TEACHING_NOTE_MAX,
+  TEACHING_SLIDE_POINTS,
+  TEACHING_SLIDE_POINTS_WITH_ORPHAN,
+  TEACHING_SUBPART_SLIDES,
+  TEACHING_TABLE_ROWS,
+  teachingOutputFlags,
+  teachingOutputStamp,
+  teachingSentences,
+} from "./teaching-output.js";
+export type {
+  TeachingNarration,
+  TeachingNarrationChapter,
+  TeachingOutputBody,
+  TeachingOutputDetail,
+  TeachingOutputKind,
+  TeachingOutputSent,
+  TeachingOutputSource,
+  TeachingOutputSummary,
+  TeachingOutputStamp,
+  TeachingOverFrame,
+  TeachingPrintable,
+  TeachingPrintableNumberRow,
+  TeachingPrintablePart,
+  TeachingSlide,
+  TeachingSlideDeck,
+  TeachingSlideKind,
+  TeachingSlideTable,
+  TeachingTableOverflow,
+} from "./teaching-output.js";
+export {
+  estimateTeachingTableHeight,
+  fitTeachingTable,
+  TEACHING_TABLE_FONT_SIZES,
+} from "./teaching-table-fit.js";
+export type { TeachingTableFit } from "./teaching-table-fit.js";
+export {
+  cleanEditedSlides,
+  compareTeachingDecks,
+  compareTeachingTexts,
+  parseTeachingEditDecision,
+  TEACHING_EDIT_NOTE_MAX,
+  TEACHING_TEXT_SENTENCES_MAX,
+  teachingDeckText,
+  teachingTextSentences,
+} from "./teaching-edit.js";
+export type {
+  TeachingDeckDiff,
+  TeachingEditDecision,
+  TeachingEditDiff,
+  TeachingTextDiff,
+  TeachingOutputEditDetail,
+  TeachingOutputEditSummary,
+  TeachingSlideChange,
+  TeachingSlideDiff,
+  TeachingSlideText,
+} from "./teaching-edit.js";
 export { parseSeoLandingInput, SEO_LANDING_LIMITS } from "./seo-landing.js";
 export type {
   SeoLandingAttributeFilter,
@@ -1915,6 +2282,7 @@ export {
   PARTNER_ORDER_BACKLOG_DAYS_MAX,
   PARTNER_ORDER_CHAIN_FILTERS,
   PARTNER_ORDER_DOCUMENT_STEPS,
+  PARTNER_ORDER_LIST_SORT_FIELDS,
   PARTNER_ORDER_STATUSES,
   partnerOrderBacklog,
   partnerOrderMatchesChainFilter,
@@ -1930,6 +2298,7 @@ export type {
   PartnerOrderLineDto,
   PartnerOrderListItemDto,
   PartnerOrderListResponse,
+  PartnerOrderListSortField,
   PartnerOrderSettingsDto,
   PartnerOrderStatusValue,
   PartnerOrderTotalsDto,
@@ -1972,7 +2341,12 @@ export type {
   PartnerMergeSide,
   PartnerMergeUndoResult,
 } from "./partner-merge.js";
-export { BANK_TRANSFER_REFUSAL_TEXT } from "./bank-transfer-pairing.js";
+export {
+  BANK_TRANSFER_NOT_A_PAYMENT_LABEL,
+  BANK_TRANSFER_POSSIBLE_DOUBLE_TEXT,
+  BANK_TRANSFER_REFUSAL_TEXT,
+  BANK_TRANSFER_SETTLED_BADGE,
+} from "./bank-transfer-pairing.js";
 export type {
   BankTransferCreditView,
   BankTransferDecisionView,
@@ -2082,16 +2456,23 @@ export type {
   WebshopInvoiceConfirmation,
   WebshopInvoiceIssueResult,
   WebshopInvoiceSummary,
+  WebshopProformaAdvance,
+  WebshopProformaSummary,
 } from "./billing-issue-summary.js";
 export {
   ATTENDANCE_DAY_KIND_LABELS,
   ATTENDANCE_DAY_KINDS,
   ATTENDANCE_WEEKDAYS,
-  ATTENDANCE_SELF_KINDS,
+  ATTENDANCE_NOTE_MAX_LENGTH,
+  ATTENDANCE_NOTE_TAKEN,
+  ATTENDANCE_OWN_MONTH_CLOSED,
+  ATTENDANCE_OWN_SICK_AHEAD,
   ATTENDANCE_SELF_TAKEN,
   attendanceDayProblem,
+  attendanceNoteProblem,
+  attendanceNoteText,
+  attendanceOwnDayProblem,
   attendanceRangeProblem,
-  attendanceSelfMarkProblem,
   attendanceWeekProblem,
   formatAttendanceClock,
   isAttendanceDate,
@@ -2101,6 +2482,7 @@ export {
 export type {
   AttendanceDayEntry,
   AttendanceDayInput,
+  AttendanceDayNote,
   AttendanceEmployee,
   AttendanceEmployeeListResponse,
   AttendanceDayKind,
@@ -2137,3 +2519,211 @@ export type {
   AttendanceSheetRowKind,
   AttendanceSignedCopy,
 } from "./attendance-sheet.js";
+export {
+  CONTENT_RESULT_FIELDS,
+  CONTENT_RESULT_FIELD_LABELS,
+  CONTENT_RESULT_LIMITS,
+  contentDaypart,
+  contentTrackingUrl,
+} from "./content-results.js";
+export type {
+  ContentDaypart,
+  ContentResultValues,
+  ContentResultWeek,
+  ContentResults,
+  ContentResultsSummary,
+} from "./content-results.js";
+
+export {
+  WEBSHOP_SHORTAGE_CHANNELS,
+  WEBSHOP_SHORTAGE_CHOICES,
+  WEBSHOP_SHORTAGE_STATUSES,
+} from "./webshop-order-shortages.js";
+export type {
+  WebshopOrderShortageAgreementInput,
+  WebshopOrderShortageLineView,
+  WebshopOrderShortageOpenInput,
+  WebshopOrderShortageResolveInput,
+  WebshopOrderShortageView,
+  WebshopShortageChannel,
+  WebshopShortageChoice,
+  WebshopShortageStatus,
+} from "./webshop-order-shortages.js";
+export type {
+  MedusaRedirectPlanChange,
+  MedusaRedirectPlanRow,
+  MedusaRedirectPlanState,
+  MedusaRedirectPlanView,
+  MedusaRedirectRetargeted,
+} from "./integrations/medusa-redirect-plan.js";
+
+export type {
+  ServiceJobDeletePreview,
+  ServiceJobDeleteResult,
+  WorksheetDeletePreview,
+  WorksheetDeleteResult,
+} from "./service-job-delete.js";
+export {
+  parseWebshopCouponInput,
+  WEBSHOP_COUPON_LIMITS,
+} from "./webshop-coupons.js";
+export type {
+  WebshopCoupon,
+  WebshopCouponInput,
+  WebshopCouponKind,
+  WebshopCouponParse,
+  WebshopCouponState,
+} from "./webshop-coupons.js";
+export {
+  parseWebshopCustomerDiscountInput,
+  WEBSHOP_CUSTOMER_DISCOUNT_LIMITS,
+} from "./webshop-customer-discounts.js";
+export type {
+  WebshopCustomerDiscount,
+  WebshopCustomerDiscountInput,
+  WebshopCustomerDiscountParse,
+  WebshopCustomerHit,
+} from "./webshop-customer-discounts.js";
+export {
+  WEBSHOP_LOYALTY_POINTS_MAX,
+  WEBSHOP_LOYALTY_REASON_MAX,
+  isLoyaltyPoints,
+} from "./webshop-order-loyalty.js";
+export type {
+  WebshopLoyaltyAdjustmentInput,
+  WebshopLoyaltyAdjustmentResult,
+  WebshopLoyaltyEntry,
+  WebshopOrderLoyalty,
+} from "./webshop-order-loyalty.js";
+export {
+  impossiblePaymentReason,
+  parseWebshopPaymentMatrixInput,
+  parseWebshopShippingFeesInput,
+  WEBSHOP_PAYMENT_ROLE_LABELS,
+  WEBSHOP_PAYMENT_ROLES,
+  WEBSHOP_SHIPPING_FEE_MAX,
+  WEBSHOP_SHIPPING_FEES,
+  WEBSHOP_SHIPPING_ROLE_LABELS,
+  WEBSHOP_SHIPPING_ROLES,
+} from "./webshop-shipping-settings.js";
+export type {
+  WebshopPaymentMatrix,
+  WebshopPaymentMatrixParse,
+  WebshopShippingFeeField,
+  WebshopShippingFees,
+  WebshopShippingFeesParse,
+  WebshopShippingRole,
+  WebshopShippingSettings,
+} from "./webshop-shipping-settings.js";
+export {
+  parseWebshopPriceRulesInput,
+  WEBSHOP_PRICE_RULE_SECTIONS,
+  WEBSHOP_PRICE_RULES,
+} from "./webshop-price-rules.js";
+export type {
+  WebshopPriceRuleField,
+  WebshopPriceRules,
+  WebshopPriceRulesParse,
+  WebshopPriceRuleSection,
+  WebshopPriceRuleSource,
+  WebshopPriceRuleValues,
+} from "./webshop-price-rules.js";
+export {
+  isLoyaltyCardImageSlot,
+  isLoyaltyCardTextKey,
+  LOYALTY_CARD_IMAGE_SLOTS,
+  LOYALTY_CARD_TEXT_CATALOG,
+  LOYALTY_CARD_TEXT_DEFAULTS,
+  LOYALTY_CARD_TEXT_GROUP,
+} from "./loyalty-card-texts.js";
+export type {
+  LoyaltyCardImageInfo,
+  LoyaltyCardImageSlot,
+  LoyaltyCardTextKey,
+  LoyaltyCardTexts,
+} from "./loyalty-card-texts.js";
+export {
+  customerTextProblem,
+  customerTextSlots,
+  parseWebshopCustomerTextInput,
+  searchWebshopCustomerTexts,
+  WEBSHOP_CUSTOMER_MAIL_TEMPLATES_HREF,
+  WEBSHOP_CUSTOMER_TEXT_GROUPS,
+  WEBSHOP_CUSTOMER_TEXT_LOCALES,
+  WEBSHOP_CUSTOMER_TEXT_MAX_LENGTH,
+} from "./webshop-customer-texts.js";
+export type {
+  WebshopCustomerText,
+  WebshopCustomerTextGroup,
+  WebshopCustomerTextInput,
+  WebshopCustomerTextLocale,
+  WebshopCustomerTextParse,
+  WebshopCustomerTexts,
+} from "./webshop-customer-texts.js";
+export {
+  AI_GLOSSARY_LANGUAGES,
+  AI_GLOSSARY_LIMITS,
+  hasAiGlossaryControlCharacter,
+  parseAiGlossarySaveInput,
+} from "./ai-glossary.js";
+export type {
+  AiGlossaryEntry,
+  AiGlossaryEntryInput,
+  AiGlossaryLanguage,
+  AiGlossaryParse,
+  AiGlossarySaveInput,
+  AiGlossarySaveResult,
+  AiGlossaryVersion,
+  AiGlossaryVersionInfo,
+} from "./ai-glossary.js";
+export {
+  parseWebshopGiftCardIssueInput,
+  WEBSHOP_GIFT_CARD_LIMITS,
+  WEBSHOP_GIFT_CARD_TRANSACTION_LABELS,
+} from "./webshop-gift-cards.js";
+export type {
+  WebshopGiftCard,
+  WebshopGiftCardDetail,
+  WebshopGiftCardIssued,
+  WebshopGiftCardIssueInput,
+  WebshopGiftCardIssueParse,
+  WebshopGiftCardStatus,
+  WebshopGiftCardTransaction,
+  WebshopGiftCardTransactionKind,
+} from "./webshop-gift-cards.js";
+export {
+  DUE_INVOICE_ACCOUNT_SOURCE_NOTES,
+  probablyNotTransferNote,
+} from "./due-invoices.js";
+export type {
+  DueInvoiceAccountSource,
+  DueInvoiceItem,
+  DueInvoicesMailSettings,
+  DueInvoicesMailSettingsInput,
+  DueInvoicesMailSettingsView,
+  DueInvoicesResponse,
+  ProbablyNotTransferEvidence,
+  ProbablyNotTransferItem,
+} from "./due-invoices.js";
+export {
+  PARTNER_NEWS_FIRST_VISIT_DAYS,
+  PARTNER_NEWS_LABELS,
+  partnerNewsOf,
+  partnerNewsSince,
+  PARTNER_TODO_ITEMS,
+  PARTNER_TODO_LABELS,
+  certificateAwaitsSignedCopy,
+  maintenanceOrderAwaitsSignedCopy,
+  partnerTodosOf,
+  ticketAwaitsPartnerReply,
+  worksheetAwaitsPartnerSignature,
+  worksheetAwaitsMySignature,
+} from "./partner-overview.js";
+export type {
+  PartnerNewsGroup,
+  PartnerSeenArea,
+  PartnerOverview,
+  PartnerTodoGroup,
+  PartnerTodoItem,
+  PartnerTodoKind,
+} from "./partner-overview.js";

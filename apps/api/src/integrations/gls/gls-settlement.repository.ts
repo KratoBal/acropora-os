@@ -1,4 +1,5 @@
 import { Prisma, prisma } from "@acropora/database";
+import { liveInvoiceNumbersByWebshopOrder } from "../webshop-live-invoices.js";
 import {
   ConflictException,
   Injectable,
@@ -9,10 +10,13 @@ import type {
   GlsCodReportDetail,
   GlsCodReportLine,
   GlsCodReportListResponse,
+  GlsCodReportSortField,
   GlsCodReportSummary,
   GlsInvoiceSummary,
 } from "@acropora/types";
 
+import { listOrderBy, type SortDirection } from "../../common/list-sort.js";
+import { COD_REPORT_SORT } from "./gls-cod-report-sort.js";
 import type { GlsLineResolution } from "./gls-cod-resolution.js";
 import type { GlsCompensation } from "./gls-compensation.parser.js";
 import type {
@@ -63,6 +67,13 @@ export function codReportContentKey(report: GlsCodReport): string {
       .sort(),
   ].join("|");
 }
+
+/** A kifizetettnek jelölhető kimenő bizonylatok: a számla fajtái; a sztornó, a helyesbítő és a díjbekérő nem. */
+const LIVE_DOCUMENT_TYPES = [
+  "INVOICE",
+  "FINAL_INVOICE",
+  "ADVANCE_INVOICE",
+] as const;
 
 @Injectable()
 export class GlsSettlementRepository {
@@ -241,10 +252,20 @@ export class GlsSettlementRepository {
     numbers: readonly string[],
   ): Promise<Set<string>> {
     if (numbers.length === 0) return new Set();
+    // CSAK ÉLŐ SZÁMLA (barracuda és acrobot, 2026-12-01): a sztornózott számla, a sztornó, a helyesbítő és a díjbekérő száma nem kapja meg a feloldást, mert a könyvelői havi
+    // jelentés a feloldott számlát kifizetettnek mutatja. Ugyanaz a mérce, mint a kézi jóváhagyásnál (`approvalFacts`, `live`).
     const invoices = await prisma.invoice.findMany({
       where: {
         direction: "OUTBOUND",
         invoiceNumber: { in: [...new Set(numbers)] },
+        status: "ISSUED",
+        documentType: { in: [...LIVE_DOCUMENT_TYPES] },
+        correctionInvoices: {
+          none: {
+            documentType: "STORNO",
+            status: { in: ["ISSUED", "ISSUING"] },
+          },
+        },
       },
       select: { invoiceNumber: true },
     });
@@ -289,6 +310,45 @@ export class GlsSettlementRepository {
         order.invoices.map((invoice) => invoice.invoiceNumber!),
       );
     }
+    return out;
+  }
+
+  /**
+   * GLS parcel number -> the webshop orders the OS created that parcel for (WebshopParcel, any status: a cancelled and re-created
+   * parcel keeps its order) and their LIVE outgoing invoice numbers. A parcel number that is not a webshop parcel is missing from
+   * the map. The test shop's parcels carry a STUB- number, never a real GLS one, so they never meet a real report line.
+   */
+  async webshopParcels(
+    parcelNumbers: readonly string[],
+  ): Promise<Map<string, { orderIds: string[]; invoiceNumbers: string[] }>> {
+    const out = new Map<
+      string,
+      { orderIds: string[]; invoiceNumbers: string[] }
+    >();
+    if (parcelNumbers.length === 0) return out;
+    const parcels = await prisma.webshopParcel.findMany({
+      where: {
+        carrier: "gls",
+        parcelNumber: { in: [...new Set(parcelNumbers)] },
+      },
+      select: { parcelNumber: true, commerceOrderId: true },
+    });
+    if (parcels.length === 0) return out;
+    const invoices = await liveInvoiceNumbersByWebshopOrder(
+      parcels.map((parcel) => parcel.commerceOrderId),
+    );
+    const orders = new Map<string, Set<string>>();
+    for (const parcel of parcels) {
+      if (!parcel.parcelNumber) continue;
+      const set = orders.get(parcel.parcelNumber) ?? new Set<string>();
+      set.add(parcel.commerceOrderId);
+      orders.set(parcel.parcelNumber, set);
+    }
+    for (const [parcelNumber, orderIds] of orders)
+      out.set(parcelNumber, {
+        orderIds: [...orderIds],
+        invoiceNumbers: [...orderIds].flatMap((id) => invoices.get(id) ?? []),
+      });
     return out;
   }
 
@@ -337,10 +397,71 @@ export class GlsSettlementRepository {
     }
   }
 
+  /**
+   * WHAT THE MANUAL APPROVAL IS CHECKED AGAINST: the line's amount and the gross of the named outgoing invoices. `null`: no such
+   * line in that report. A number can exist more than once (one row per source); the caller refuses a number whose rows disagree.
+   */
+  async approvalFacts(
+    reportId: string,
+    lineId: string,
+    invoiceNumbers: readonly string[],
+  ): Promise<{
+    lineAmount: Prisma.Decimal;
+    invoices: {
+      invoiceNumber: string;
+      grossAmount: Prisma.Decimal | null;
+      currency: string;
+      /** `true`: egy kiállított számla, amit nem sztornóztak (vagy sztornózás alatt áll): csak ilyen jelölhető kifizetettnek */
+      live: boolean;
+    }[];
+  } | null> {
+    const line = await prisma.glsCodReportLine.findFirst({
+      where: { id: lineId, reportId },
+      select: { amount: true },
+    });
+    if (!line) return null;
+    const invoices = await prisma.invoice.findMany({
+      where: {
+        direction: "OUTBOUND",
+        invoiceNumber: { in: [...invoiceNumbers] },
+      },
+      select: {
+        invoiceNumber: true,
+        grossAmount: true,
+        currency: true,
+        documentType: true,
+        status: true,
+        // a sztornó, ami erre a számlára mutat: kiállított vagy kiállítás alatt álló sztornó kiveszi a számlát (mint a webshop élő számlái)
+        correctionInvoices: {
+          where: {
+            documentType: "STORNO",
+            status: { in: ["ISSUED", "ISSUING"] },
+          },
+          select: { id: true },
+          take: 1,
+        },
+      },
+    });
+    return {
+      lineAmount: line.amount,
+      invoices: invoices.map((invoice) => ({
+        invoiceNumber: invoice.invoiceNumber!,
+        grossAmount: invoice.grossAmount,
+        currency: invoice.currency,
+        live:
+          invoice.status === "ISSUED" &&
+          (LIVE_DOCUMENT_TYPES as readonly string[]).includes(
+            invoice.documentType,
+          ) &&
+          invoice.correctionInvoices.length === 0,
+      })),
+    };
+  }
+
   async approveLine(input: {
     reportId: string;
     lineId: string;
-    invoiceNumber: string;
+    invoiceNumbers: readonly string[];
     expectedUpdatedAt: Date;
     actorUserId: string;
   }): Promise<void> {
@@ -353,7 +474,7 @@ export class GlsSettlementRepository {
       data: {
         status: "RESOLVED",
         resolutionSource: "MANUAL",
-        invoiceNumbers: [input.invoiceNumber],
+        invoiceNumbers: [...input.invoiceNumbers],
         errorCode: null,
         manualApprovedByUserId: input.actorUserId,
         manualApprovedAt: new Date(),
@@ -373,13 +494,15 @@ export class GlsSettlementRepository {
     status?: "COMPLETED" | "NEEDS_REVIEW";
     page: number;
     pageSize: number;
+    sort?: GlsCodReportSortField;
+    direction?: SortDirection;
   }): Promise<GlsCodReportListResponse> {
     const where = query.status ? { status: query.status } : {};
     const [total, reports] = await Promise.all([
       prisma.glsCodReport.count({ where }),
       prisma.glsCodReport.findMany({
         where,
-        orderBy: [{ transferDate: "desc" }, { createdAt: "desc" }],
+        orderBy: listOrderBy(COD_REPORT_SORT, query.sort, query.direction),
         skip: (query.page - 1) * query.pageSize,
         take: query.pageSize,
         select: {

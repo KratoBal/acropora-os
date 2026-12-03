@@ -17,7 +17,16 @@ export type ContentState =
   | "DISCARDED";
 
 export type ContentChannel =
-  "FACEBOOK_POST" | "FACEBOOK_AD" | "ARTICLE" | "OTHER";
+  | "FACEBOOK_POST"
+  | "FACEBOOK_AD"
+  | "ARTICLE"
+  /** A teaching material's source (T5.2): its body is a `TeachingSource`. */
+  | "TEACHING_SOURCE"
+  | "OTHER"
+  /** The newsletter (T5.5 S4): two rows of the calendar template are newsletters. */
+  | "NEWSLETTER"
+  /** A video script (card 77f91576, R4): its body is an article body; it is never published or sent. */
+  | "VIDEO_SCRIPT";
 
 /** Melyik szerep szemével kérdezzük, hogy „mi vár rám". */
 export type ContentViewerRole = "author" | "reviewer" | "approver" | "sender";
@@ -80,6 +89,11 @@ export interface ContentListItem {
   sentAt: string | null;
   externalUrl: string | null;
   updatedAt: string;
+  /**
+   * ELLENŐRIZETLEN KUTATÁSI VÁZLATBÓL INDULT CIKK (kártya 77f91576, R3): a jelölés nem vehető le, és amíg minden mondata
+   * nem hivatkozik ellenőrzött állításra, nem hagyható jóvá. Opcionális: a régebbi szerver nem küldi.
+   */
+  unverifiedResearch?: boolean;
   /**
    * MIT LEHET EBBŐL A SORBÓL LÉPNI. A szerver számolja, a felület megjeleníti.
    *

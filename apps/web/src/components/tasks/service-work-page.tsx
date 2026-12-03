@@ -21,8 +21,8 @@ import { ServiceStatusBadge } from "@/components/service/service-list-chrome";
 import { tasksApi } from "@/lib/api/tasks";
 
 import {
-  SERVICE_WORK_KIND_LABEL,
   serviceWorkHref,
+  serviceWorkKindLabel,
   serviceWorkNextStep,
   serviceWorkOverdueText,
   serviceWorkStatusLabel,
@@ -83,7 +83,7 @@ export function ServiceWorkPage() {
     <div className="space-y-6">
       <PageHeader
         title="Feladataim"
-        description="A rád osztott hibajegyek és munkalapok, aszerint, kin múlik a következő lépés."
+        description="A rád osztott hibajegyek, karbantartási lapok és munkalapok, aszerint, kin múlik a következő lépés."
       />
 
       {error ? (
@@ -113,7 +113,7 @@ export function ServiceWorkPage() {
           Lezárt
         </Button>
         {data ? (
-          <span className="ml-auto text-sm text-dusk-600">
+          <span className="ml-auto text-sm text-dusk-700">
             {data.openCount} nyitott
           </span>
         ) : null}
@@ -132,8 +132,8 @@ export function ServiceWorkPage() {
           title="Nincs megjeleníthető tétel"
           description={
             view === "OPEN"
-              ? "Most nincs rád osztott nyitott hibajegy vagy munkalap."
-              : "Még nincs lezárt hibajegyed vagy munkalapod."
+              ? "Most nincs rád osztott nyitott hibajegy, karbantartási lap vagy munkalap."
+              : "Még nincs lezárt hibajegyed, karbantartási lapod vagy munkalapod."
           }
         />
       ) : null}
@@ -233,7 +233,7 @@ function WorkCard({ item }: { item: MyServiceWorkItem }) {
     >
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-[11px] font-semibold uppercase tracking-wide text-dusk-500">
-          {SERVICE_WORK_KIND_LABEL[item.kind]}
+          {serviceWorkKindLabel(item)}
         </span>
         <span className="text-base font-semibold text-dusk-900">
           {item.number ?? "Számozatlan munkalap"}
@@ -242,7 +242,7 @@ function WorkCard({ item }: { item: MyServiceWorkItem }) {
           {serviceWorkStatusLabel(item)}
         </ServiceStatusBadge>
       </div>
-      <p className="mt-1 text-sm text-dusk-600">
+      <p className="mt-1 text-sm text-dusk-700">
         {[place, serviceWorkNextStep(item)].filter(Boolean).join(" · ")}
       </p>
       {overdue ? (

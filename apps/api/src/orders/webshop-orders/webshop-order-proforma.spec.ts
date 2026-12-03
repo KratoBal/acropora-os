@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import type {
-  AuthenticatedUser,
-  BillingDocumentDetail,
-  WebshopOrderDetail,
+import {
+  szamlazzDocumentTotals,
+  szamlazzLineAmounts,
+  type AuthenticatedUser,
+  type BillingDocumentDetail,
+  type WebshopOrderDetail,
 } from "@acropora/types";
 
 import type { MedusaOrderDetailRow } from "../../integrations/medusa/medusa-admin.client.js";
@@ -61,6 +63,7 @@ const order = (
         variant_sku: "NRP",
         quantity: 1,
         unit_price: 4800,
+        is_tax_inclusive: true,
         total: 4800,
         metadata: null,
         tax_lines: [{ rate: 27 }],
@@ -85,6 +88,24 @@ const order = (
   }) as MedusaOrderDetailRow;
 
 type Row = { id: string; status: string; number: string | null };
+
+/** The saved draft's total as the billing reads it (each line to the forint), from the lines the service wrote. */
+const totalsOf = (input: Record<string, unknown>) => ({
+  grossAmount: szamlazzDocumentTotals(
+    (
+      input.lines as {
+        quantity: string;
+        unitNet: string;
+        vatRatePercent: string;
+      }[]
+    ).map((line) => {
+      const amounts = szamlazzLineAmounts({ ...line, currency: "HUF" });
+      assert.ok(amounts.ok);
+      return amounts;
+    }),
+    "HUF",
+  ).grossAmount,
+});
 
 /** What the confirmation window showed and the person confirmed (card 7ba97e0d follow-up): the first send needs it. */
 const CONFIRMED = {
@@ -115,6 +136,12 @@ function setup(over: {
   const sentSubjects: string[] = [];
   const confirmations: unknown[] = [];
   const sendTos: unknown[] = [];
+  const marks: string[] = [];
+  /** The `updatedAt` each issue was given: a mark write moves the draft's, and the issue checks it. */
+  const issuedAt: string[] = [];
+  let marked = false;
+  let fresh = "u1";
+  let totals: unknown;
   const service = new WebshopOrderInvoiceService(
     {
       source: async () => ({
@@ -139,6 +166,13 @@ function setup(over: {
       detail: async (id: string) => ({ id }) as WebshopOrderDetail,
     } as never,
     {
+      // the order's invoice, or its issued final invoice (S4): the fake's own invoices here
+      settlingInvoices(
+        this: { invoices: (ids: string[]) => unknown },
+        ids: string[],
+      ) {
+        return this.invoices(ids);
+      },
       invoices: async (ids: string[], type?: string) => {
         calls.push(`invoices ${type ?? "INVOICE"}`);
         return new Map(
@@ -146,6 +180,13 @@ function setup(over: {
         );
       },
       customerByKey: async () => "cust_1",
+      markProformaAdvance: async (id: string, advance: boolean) => {
+        marks.push(`${id} ${advance}`);
+        if (advance === marked) return false;
+        marked = advance;
+        fresh = `marked ${marks.length}`;
+        return true;
+      },
       customerBuyer: async () => ({
         name: "Teszt Elek",
         taxNumber: null,
@@ -162,16 +203,23 @@ function setup(over: {
         return {
           id: "doc_1",
           updatedAt: "u1",
+          totals: (totals = totalsOf(input)),
         } as BillingDocumentDetail;
       },
-      update: async (id: string) => {
+      update: async (id: string, input: Record<string, unknown>) => {
+        drafts.push(input);
         calls.push(`update ${id}`);
-        return { id, updatedAt: "u2" } as BillingDocumentDetail;
+        return {
+          id,
+          updatedAt: "u2",
+          totals: (totals = totalsOf(input)),
+        } as BillingDocumentDetail;
       },
       detail: async (id: string) =>
         ({
           id,
-          updatedAt: "u1",
+          updatedAt: fresh,
+          totals,
           emailStatus: over.emailStatus ?? null,
         }) as BillingDocumentDetail,
     } as never,
@@ -192,13 +240,14 @@ function setup(over: {
       },
       issue: async (
         id: string,
-        _updatedAt: string,
+        updatedAt: string,
         _user: unknown,
         confirmation: unknown,
         _now: unknown,
         sendTo: unknown,
       ) => {
         calls.push(`issue ${id}`);
+        issuedAt.push(updatedAt);
         confirmations.push(confirmation);
         sendTos.push(sendTo);
         proforma = {
@@ -231,6 +280,7 @@ function setup(over: {
         }
       ),
     } as never,
+    { check: async () => ({ state: "NONE" }) } as never,
   );
   return {
     service,
@@ -240,6 +290,8 @@ function setup(over: {
     sentSubjects,
     confirmations,
     sendTos,
+    marks,
+    issuedAt,
   };
 }
 
@@ -257,7 +309,16 @@ describe("sending the proforma from the order page", () => {
     for (const provider of ["pp_acropora_cod", "pp_stripe_stripe", null]) {
       const { service, calls } = setup({ provider });
       assert.equal(
-        await status(service.sendProforma("order_55", USER, NOW, CONFIRMED)),
+        await status(
+          service.sendProforma(
+            "order_55",
+            USER,
+            NOW,
+            CONFIRMED,
+            undefined,
+            "4800",
+          ),
+        ),
         409,
       );
       assert.ok(
@@ -274,7 +335,16 @@ describe("sending the proforma from the order page", () => {
     ] as const) {
       const { service, calls } = setup({ orderStatus });
       assert.equal(
-        await status(service.sendProforma("order_55", USER, NOW, CONFIRMED)),
+        await status(
+          service.sendProforma(
+            "order_55",
+            USER,
+            NOW,
+            CONFIRMED,
+            undefined,
+            "4800",
+          ),
+        ),
         expected,
         String(orderStatus),
       );
@@ -287,7 +357,14 @@ describe("sending the proforma from the order page", () => {
 
   it("the first press issues it and sends it to the buyer's address", async () => {
     const { service, calls, drafts } = setup({});
-    await service.sendProforma("order_55", USER, NOW, CONFIRMED);
+    await service.sendProforma(
+      "order_55",
+      USER,
+      NOW,
+      CONFIRMED,
+      undefined,
+      "4800",
+    );
     assert.deepEqual(
       calls.filter((c) => !c.startsWith("invoices")),
       [
@@ -304,7 +381,14 @@ describe("sending the proforma from the order page", () => {
       proforma: { id: "doc_1", status: "ISSUED", number: "D-1" },
       emailStatus: "SENT",
     });
-    await service.sendProforma("order_55", USER, NOW, CONFIRMED);
+    await service.sendProforma(
+      "order_55",
+      USER,
+      NOW,
+      CONFIRMED,
+      undefined,
+      "4800",
+    );
     assert.deepEqual(
       calls.filter((c) => !c.startsWith("invoices")),
       ["send doc_1 RESEND to vevo@example.test"],
@@ -317,7 +401,16 @@ describe("sending the proforma from the order page", () => {
         proforma: { id: "doc_1", status: s, number: null },
       });
       assert.equal(
-        await status(service.sendProforma("order_55", USER, NOW, CONFIRMED)),
+        await status(
+          service.sendProforma(
+            "order_55",
+            USER,
+            NOW,
+            CONFIRMED,
+            undefined,
+            "4800",
+          ),
+        ),
         409,
       );
       assert.ok(!calls.some((c) => /^(create|update|issue|send)/.test(c)));
@@ -326,7 +419,14 @@ describe("sending the proforma from the order page", () => {
 
   it("the first send issues what the window confirmed; without the window nothing is issued", async () => {
     const confirmed = setup({});
-    await confirmed.service.sendProforma("order_55", USER, NOW, CONFIRMED);
+    await confirmed.service.sendProforma(
+      "order_55",
+      USER,
+      NOW,
+      CONFIRMED,
+      undefined,
+      "4800",
+    );
     assert.deepEqual(confirmed.confirmations, [CONFIRMED]);
     // the issue re-checks the digest with the address the window named: the order's (barracuda on #2429)
     assert.deepEqual(confirmed.sendTos, ["vevo@example.test"]);
@@ -343,7 +443,16 @@ describe("sending the proforma from the order page", () => {
     // a registered buyer: a guest order without e-mail has no customer key and stops even earlier
     const { service, calls } = setup({ email: null, customerId: "cus_1" });
     assert.equal(
-      await status(service.sendProforma("order_55", USER, NOW, CONFIRMED)),
+      await status(
+        service.sendProforma(
+          "order_55",
+          USER,
+          NOW,
+          CONFIRMED,
+          undefined,
+          "4800",
+        ),
+      ),
       409,
     );
     assert.ok(!calls.some((c) => /^(create|update|issue|send)/.test(c)));
@@ -353,7 +462,14 @@ describe("sending the proforma from the order page", () => {
     const unfinished = setup({ issueEnds: "ISSUING" });
     assert.equal(
       await status(
-        unfinished.service.sendProforma("order_55", USER, NOW, CONFIRMED),
+        unfinished.service.sendProforma(
+          "order_55",
+          USER,
+          NOW,
+          CONFIRMED,
+          undefined,
+          "4800",
+        ),
       ),
       409,
     );
@@ -365,7 +481,14 @@ describe("sending the proforma from the order page", () => {
     });
     assert.equal(
       await status(
-        noEmail.service.sendProforma("order_55", USER, NOW, CONFIRMED),
+        noEmail.service.sendProforma(
+          "order_55",
+          USER,
+          NOW,
+          CONFIRMED,
+          undefined,
+          "4800",
+        ),
       ),
       409,
     );
@@ -394,7 +517,14 @@ describe("the language of the proforma's mail (d5c6befd, P4)", () => {
       [null, "hu", "Bizonylat"],
     ] as const) {
       const { service, languages, sentSubjects } = setup({ locale });
-      await service.sendProforma("order_55", USER, NOW, CONFIRMED);
+      await service.sendProforma(
+        "order_55",
+        USER,
+        NOW,
+        CONFIRMED,
+        undefined,
+        "4800",
+      );
       assert.deepEqual(languages, [language], String(locale));
       assert.deepEqual(sentSubjects, [subject], String(locale));
     }
@@ -406,7 +536,14 @@ describe("the language of the proforma's mail (d5c6befd, P4)", () => {
       proforma: { id: "doc_1", status: "ISSUED", number: "D-1" },
       emailStatus: "SENT",
     });
-    await service.sendProforma("order_55", USER, NOW, CONFIRMED);
+    await service.sendProforma(
+      "order_55",
+      USER,
+      NOW,
+      CONFIRMED,
+      undefined,
+      "4800",
+    );
     assert.deepEqual(sentSubjects, ["Document"]);
     assert.deepEqual(
       calls.filter((c) => !c.startsWith("invoices")),
@@ -418,8 +555,22 @@ describe("the language of the proforma's mail (d5c6befd, P4)", () => {
   it("the document itself is built the same for an English order (the PDF language is not touched here)", async () => {
     const en = setup({ locale: "en" });
     const hu = setup({});
-    await en.service.sendProforma("order_55", USER, NOW, CONFIRMED);
-    await hu.service.sendProforma("order_55", USER, NOW, CONFIRMED);
+    await en.service.sendProforma(
+      "order_55",
+      USER,
+      NOW,
+      CONFIRMED,
+      undefined,
+      "4800",
+    );
+    await hu.service.sendProforma(
+      "order_55",
+      USER,
+      NOW,
+      CONFIRMED,
+      undefined,
+      "4800",
+    );
     assert.deepEqual(en.drafts, hu.drafts);
   });
 });
@@ -430,7 +581,7 @@ describe("a closed mail gate", () => {
       "A számlázási bizonylatok kiküldése ebben a környezetben ki van kapcsolva (TICKET_MAIL_BILLING_DOCUMENT).";
     const { service, calls } = setup({ mailClosed: closed });
     await assert.rejects(
-      service.sendProforma("order_55", USER, NOW, CONFIRMED),
+      service.sendProforma("order_55", USER, NOW, CONFIRMED, undefined, "4800"),
       {
         status: 503,
         message: closed,
@@ -446,7 +597,16 @@ describe("a closed mail gate", () => {
       emailStatus: "SENT",
     });
     assert.equal(
-      await status(service.sendProforma("order_55", USER, NOW, CONFIRMED)),
+      await status(
+        service.sendProforma(
+          "order_55",
+          USER,
+          NOW,
+          CONFIRMED,
+          undefined,
+          "4800",
+        ),
+      ),
       503,
     );
     assert.ok(!calls.some((c) => c.startsWith("send")));
@@ -509,5 +669,144 @@ describe("the proforma's confirmation window", () => {
       await status(service.proformaSummary("order_55", USER, NOW)),
       409,
     );
+  });
+});
+
+/*
+  THE ADVANCE PROFORMA (card d31a66a3, 2a). WHAT TURNS IT RED: the window does not say the amount the proforma asks for; the send
+  issues an advance other than the one the window showed (another amount typed, or none shown); an advance that is the whole
+  total or more is issued.
+*/
+describe("the advance proforma", () => {
+  it("the window shows the amount asked for: the advance's, or the whole order's without one", async () => {
+    const advance = setup({});
+    const summary = await advance.service.proformaSummary(
+      "order_55",
+      USER,
+      NOW,
+      { amount: "2000" },
+    );
+    assert.equal(Number(summary.grossAmount), 2000);
+    assert.equal(summary.advance, true);
+    assert.deepEqual(
+      (advance.drafts[0]!.lines as { description: string }[]).map(
+        (line) => line.description,
+      ),
+      ["Előleg: webshop rendelés #55"],
+    );
+    const whole = setup({});
+    const plain = await whole.service.proformaSummary("order_55", USER, NOW);
+    assert.equal(Number(plain.grossAmount), 4800);
+    assert.equal(plain.advance, false);
+  });
+
+  it("the first send issues the advance the window showed; another amount, or none shown, issues nothing", async () => {
+    const shown = setup({});
+    await shown.service.sendProforma(
+      "order_55",
+      USER,
+      NOW,
+      CONFIRMED,
+      { percent: "40" },
+      "1920",
+    );
+    assert.ok(shown.calls.includes("issue doc_1"));
+
+    for (const [gross, code] of [
+      ["4800", 409],
+      [undefined, 400],
+    ] as const) {
+      const other = setup({});
+      assert.equal(
+        await status(
+          other.service.sendProforma(
+            "order_55",
+            USER,
+            NOW,
+            CONFIRMED,
+            { percent: "40" },
+            gross,
+          ),
+        ),
+        code,
+      );
+      assert.ok(!other.calls.some((c) => c.startsWith("issue")));
+    }
+  });
+
+  // barracuda on #2837: the check ran only with an advance, so a window opened for one and a send without it issued the whole order
+  // card 2c5fbfb5: the document carries what it is, so the shop is told an advance only for a proforma made as one
+  it("the saved draft is marked an advance for an advance window, and unmarked when the window is for the whole order", async () => {
+    const { service, marks } = setup({});
+    await service.proformaSummary("order_55", USER, NOW, { amount: "2000" });
+    await service.proformaSummary("order_55", USER, NOW);
+    assert.deepEqual(marks, ["doc_1 true", "doc_1 false"]);
+  });
+
+  // the #2844 regression (acrobot 61414): the mark wrote after the draft's save, and the issue got the stale `updatedAt` -> 409
+  it("an advance first send issues with the draft's `updatedAt` after the mark wrote; a whole-order send keeps the saved one", async () => {
+    const advance = setup({});
+    const gross = "2000";
+    await advance.service.sendProforma(
+      "order_55",
+      USER,
+      NOW,
+      CONFIRMED,
+      { amount: gross },
+      gross,
+    );
+    assert.deepEqual(advance.marks, ["doc_1 true"]);
+    assert.deepEqual(advance.issuedAt, ["marked 1"]);
+
+    const whole = setup({});
+    await whole.service.sendProforma(
+      "order_55",
+      USER,
+      NOW,
+      CONFIRMED,
+      undefined,
+      "4800",
+    );
+    assert.deepEqual(whole.marks, ["doc_1 false"]);
+    assert.deepEqual(whole.issuedAt, ["u1"]);
+  });
+
+  it("a window opened for an advance and a send that comes without it issues nothing; a first send without the amount neither", async () => {
+    const stale = setup({});
+    await stale.service.proformaSummary("order_55", USER, NOW, {
+      amount: "2000",
+    });
+    assert.equal(
+      await status(
+        stale.service.sendProforma(
+          "order_55",
+          USER,
+          NOW,
+          CONFIRMED,
+          undefined,
+          "2000",
+        ),
+      ),
+      409,
+    );
+    assert.ok(!stale.calls.some((c) => c.startsWith("issue")));
+
+    const blind = setup({});
+    assert.equal(
+      await status(
+        blind.service.sendProforma("order_55", USER, NOW, CONFIRMED),
+      ),
+      400,
+    );
+    assert.ok(!blind.calls.some((c) => c.startsWith("issue")));
+  });
+
+  it("an advance that is the whole total or more makes no proforma, and says why", async () => {
+    const { service, calls } = setup({});
+    await assert.rejects(
+      service.proformaSummary("order_55", USER, NOW, { amount: "4800" }),
+      /nem lehet a rendelés végösszege/,
+    );
+    assert.ok(!calls.some((c) => c.startsWith("create")));
   });
 });

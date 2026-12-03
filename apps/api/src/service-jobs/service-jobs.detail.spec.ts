@@ -39,8 +39,17 @@ const PARTNER = {
 function serviceWith(detailRow: ServiceJobDetailRow) {
   const repository: Pick<
     ServiceJobsRepository,
-    "detail" | "documentRemovals" | "assignedUnitIds" | "openerDisplayName"
+    | "detail"
+    | "documentRemovals"
+    | "assignedUnitIds"
+    | "openerDisplayName"
+    | "commonWorksheetFacts"
+    | "serviceWorksheetsOf"
   > = {
+    // az általános karbantartási lap részletéhez (kártya e8d15fd8): nincs feltöltött szerviz munkalap
+    serviceWorksheetsOf: async () => [],
+    // the maintenance detail reads its sheets for the shared status (card 7f23785c)
+    commonWorksheetFacts: async () => new Map(),
     detail: async () => detailRow,
     openerDisplayName: async () => "Cápasuli",
     /*
@@ -108,6 +117,39 @@ describe("a hibajegy részletlapja", () => {
       detail.timeline.map((entry) => entry.kind),
       ["asset", "worksheet", "status"],
     );
+  });
+
+  /**
+   * AZ ÁLTALÁNOS KARBANTARTÁS LÉPÉSEI AZ IDŐVONALON (kártya e8d15fd8, acrobot 63965). MI PIROSÍT: ha a rögzített lépés nem kerül az idővonalra; ha a megelőző lapon is megjelenik; ha a partner
+   * kapja meg belső bejegyzésként.
+   */
+  it("az általános lap rögzített lépései az idővonalon vannak, a partner idővonalán nem", async () => {
+    const general = row({
+      kind: "MAINTENANCE",
+      maintenanceKind: "GENERAL",
+      removedAt: new Date("2026-09-12T08:00:00Z"),
+      atServiceAt: new Date("2026-09-12T09:00:00Z"),
+    } as never);
+    const internal = belsoReszletlap(
+      await serviceWith(general).detail("job-1", BELSOS),
+    );
+    assert.deepEqual(
+      internal.timeline.filter((entry) => entry.kind === "step").length,
+      2,
+    );
+    const partner = await serviceWith(general).detail("job-1", PARTNER);
+    assert.ok(
+      !(partner as { timeline: { kind: string }[] }).timeline.some(
+        (entry) => entry.kind === "step",
+      ),
+    );
+
+    const preventive = belsoReszletlap(
+      await serviceWith(
+        row({ kind: "MAINTENANCE", maintenanceKind: "PREVENTIVE" } as never),
+      ).detail("job-1", BELSOS),
+    );
+    assert.ok(!preventive.timeline.some((entry) => entry.kind === "step"));
   });
 
   /**

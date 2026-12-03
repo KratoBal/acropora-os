@@ -9,6 +9,8 @@ import {
 import type {
   AuthenticatedUser,
   BillingDocumentDetail,
+  BillingDocumentDraftInput,
+  BillingDocumentFinalInvoiceNotice,
   BillingDocumentStatus,
   BillingDocumentType,
   BillingEmailStatus,
@@ -33,7 +35,14 @@ import {
   BillingDocumentsRepository,
   type BillingDocumentRow,
 } from "./billing-documents.repository.js";
+import { draftLinesOf } from "./billing-draft-lines.js";
 import { budapestDayKey } from "../dashboard/budapest-day.js";
+import {
+  finalInvoiceNoticeOf,
+  finalLineOfQuoteItem,
+  finalLinesSource,
+  type FinalDraftLine,
+} from "./billing-final-lines.js";
 import type { BillingDocumentDraftDto } from "./dto/billing-document-draft.dto.js";
 
 /**
@@ -46,6 +55,21 @@ import type { BillingDocumentDraftDto } from "./dto/billing-document-draft.dto.j
 @Injectable()
 export class BillingDocumentsService {
   constructor(private readonly repository: BillingDocumentsRepository) {}
+
+  /** A végszámla-vázlat magyarázata: az előlegének díjbekérője alapján, a `finalFromAdvance` döntésével. */
+  private async finalInvoiceNoticeOf(
+    row: BillingDocumentRow,
+  ): Promise<BillingDocumentFinalInvoiceNotice | null> {
+    const advanceId = row.referencedInvoice?.id;
+    if (!advanceId) return null;
+    const advance = await this.repository.find(advanceId);
+    if (!advance?.proformaInvoiceId) return null;
+    return finalInvoiceNoticeOf(
+      finalLinesSource(
+        await this.repository.quoteBasisOfProforma(advance.proformaInvoiceId),
+      ),
+    );
+  }
 
   async detail(id: string): Promise<BillingDocumentDetail> {
     const row = await this.repository.find(id);
@@ -74,10 +98,17 @@ export class BillingDocumentsService {
         ? await this.repository.finalInvoiceOf(id)
         : null;
     const related = await this.repository.related(id);
+    // A VÉGSZÁMLA-VÁZLAT ÜRES TÉTELEINEK MAGYARÁZATA (kártya 02fc4b7f): olvasáskor számítjuk, ugyanabból a döntésből, amelyből a vázlat tételei
+    // készültek (`finalLinesSource`); kiállított végszámlán nincs
+    const finalInvoiceNotice =
+      row.documentType === "FINAL_INVOICE" && row.status === "DRAFT"
+        ? await this.finalInvoiceNoticeOf(row)
+        : null;
     return {
       ...detail,
       relatedDocuments: related.documents,
       relatedDocumentsTruncated: related.truncated,
+      ...(row.documentType === "FINAL_INVOICE" ? { finalInvoiceNotice } : {}),
       ...(row.documentType === "ADVANCE_INVOICE"
         ? {
             finalInvoice: final
@@ -296,6 +327,12 @@ export class BillingDocumentsService {
   async finalFromAdvance(
     advanceId: string,
     user: AuthenticatedUser,
+    /**
+     * A webshop order's final invoice (card d31a66a3, S4): the whole order's lines, as its invoice would carry them. The
+     * advance proforma's own line is the advance alone, so the default (the proforma's lines) would leave nothing to pay.
+     * Used only when the draft is made; an existing draft is returned as it is (its caller updates it).
+     */
+    options: { lines?: BillingDocumentDraftInput["lines"] } = {},
   ): Promise<BillingDocumentDetail> {
     const advance = await this.repository.find(advanceId);
     if (!advance) throw new NotFoundException("Az előlegszámla nem található.");
@@ -332,6 +369,25 @@ export class BillingDocumentsService {
     const proforma = advance.proformaInvoiceId
       ? await this.repository.find(advance.proformaInvoiceId)
       : null;
+    // A TÉTELEK (kártya 2650d371): egy ajánlat MÉRFÖLDKŐ-díjbekérője a százalékos rész, tehát a végszámla az ajánlat teljes
+    // tételeivel készül, különben a Számlázz.hu a levont előleg után nullát hagyna. A döntés a tiszta `finalLinesSource`-é (a több
+    // előleg-mérföldkős ajánlat üres vázlatot ad, kézi kitöltésre); minden más díjbekérőnél a díjbekérő tételei.
+    const source = finalLinesSource(
+      proforma ? await this.repository.quoteBasisOfProforma(proforma.id) : null,
+    );
+    if (source.kind === "REFUSED") throw new ConflictException(source.message);
+    const finalLines:
+      | ReturnType<typeof draftLinesOf>
+      | FinalDraftLine[]
+      | BillingDocumentDraftInput["lines"] = options.lines
+      ? options.lines
+      : source.kind === "QUOTE"
+        ? source.items.map(finalLineOfQuoteItem)
+        : source.kind === "EMPTY"
+          ? []
+          : proforma
+            ? draftLinesOf(proforma)
+            : [];
     const { draft, partner } = await this.prepare({
       id,
       documentType: "FINAL_INVOICE",
@@ -350,7 +406,7 @@ export class BillingDocumentsService {
       note: null,
       sourceType: advance.sourceType as BillingSourceType | null,
       sourceId: advance.sourceId,
-      lines: proforma ? draftLinesOf(proforma) : [],
+      lines: finalLines,
     });
     await this.repository.create({
       id,
@@ -361,6 +417,32 @@ export class BillingDocumentsService {
       referencedInvoiceId: advanceId,
     });
     return this.detail(id);
+  }
+
+  /**
+   * EGY KIMENŐ VÁZLAT TÖRLÉSE (kártya 6a75f15c, Balázs kérdése): a szabály a `draftDeleteRefusal`-ban (csak sorszám nélküli vázlat, amire
+   * nem hivatkozik másik bizonylat), az írás a tárolóban, egy tranzakcióban a kapcsolatok rendezésével. A `expectedUpdatedAt` a legutóbb
+   * betöltött állapot: ha közben mentették, 409, ahogy a mentésnél.
+   */
+  async deleteDraft(
+    id: string,
+    expectedUpdatedAt: string | undefined,
+    user: AuthenticatedUser,
+  ): Promise<{ deleted: true }> {
+    const expected = expectedUpdatedAt ? new Date(expectedUpdatedAt) : null;
+    if (!expected || Number.isNaN(expected.getTime()))
+      throw new BadRequestException(
+        "A törléshez a legutóbb betöltött állapot időbélyege kell.",
+      );
+    const refusal = await this.repository.deleteDraft({
+      id,
+      expectedUpdatedAt: expected,
+      actorUserId: user.id,
+    });
+    if (!refusal) return { deleted: true };
+    if (refusal.code === "NOT_FOUND")
+      throw new NotFoundException(refusal.message);
+    throw new ConflictException(refusal.message);
   }
 
   async update(
@@ -570,25 +652,3 @@ const FINAL_ONLY_FROM_ADVANCE =
 /** Az OS-ben kiállított sztornója van-e (a kapcsolat előtti sorokon hiányzik). */
 const stornoed = (row: BillingDocumentRow) =>
   (row.correctionInvoices ?? []).some((storno) => storno.status === "ISSUED");
-
-/**
- * Egy bizonylat tételei vázlat-bemenetként. Csak a tételek: a kedvezmény-sort
- * a normalizálás a tétel százalékából újraépíti, egyszer.
- */
-function draftLinesOf(row: BillingDocumentRow) {
-  return row.lines
-    .filter((line) => line.kind === "ITEM")
-    .map((line) => ({
-      productId: line.productId,
-      variantId: line.variantId,
-      // a díjbekérő -> előleg -> végszámla lánc a szerződés-tételt is viszi
-      contractItemId: line.contractItemId,
-      description: line.description,
-      quantity: line.quantity.toString(),
-      unit: line.unit,
-      unitNet: line.unitNet.toString(),
-      vatRatePercent: line.vatRatePercent.toString(),
-      discountPercent: line.discountPercent?.toString() ?? null,
-      comment: line.comment,
-    }));
-}

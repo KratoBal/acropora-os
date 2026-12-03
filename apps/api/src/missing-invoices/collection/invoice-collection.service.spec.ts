@@ -20,6 +20,8 @@ import {
 import type { KnownInvoiceFacts } from "./invoice-corroboration.js";
 import type { CardDebit, KnownInvoiceNumber } from "./invoice-text.js";
 import type { LetterClassJevService } from "./letter-class-jev.service.js";
+import type { SupplierRule } from "./supplier-rule.js";
+import type { SupplierRulesRepository } from "./supplier-rules.repository.js";
 import {
   INVOICE_COLLECTION_HEARTBEAT_MS,
   InvoiceCollectionService,
@@ -87,6 +89,8 @@ function setup(input: {
   facts?: KnownInvoiceFacts;
   /** a levél feladója (alapból szamla@szallito.hu) */
   sender?: string;
+  /** a levél `Authentication-Results` fejlécei (alapból nincs) */
+  authenticationResults?: string[];
   debits?: string[];
   cardDebits?: CardDebit[];
   retryDue?: boolean;
@@ -98,6 +102,11 @@ function setup(input: {
   before?: string | null;
   /** a már tárolt dokumentumok számlaszám szerint */
   storedNumbers?: Record<string, { fileName: string; origin: string }[]>;
+  /** az ismert szállító szabályai; hiányában a szolgáltatás nem kap szabály-tárolót */
+  supplierRules?: SupplierRule[];
+  /** a szabály alá eső PDF a már tárolt, még nem párosodott példány tartalma is (újraolvasás) */
+  /** a nyugta főszámlája számlaszám szerint (alapból nincs) */
+  receiptOwners?: Record<string, string>;
   /** a Jev levél-besorolója (4. szelet); hiányában nincs javaslat */
   classify?: (letter: {
     fileName: string;
@@ -106,6 +115,7 @@ function setup(input: {
   }) => Promise<unknown>;
 }) {
   const classified: string[] = [];
+  const accepted: Record<string, unknown>[] = [];
   const stored: CollectedDocumentInput[] = [];
   const promoted: { id: string; document: CollectedDocumentInput }[] = [];
   const refreshed: { id: string; textReading: object; payee: string }[] = [];
@@ -155,6 +165,7 @@ function setup(input: {
       promoted.push({ id, document });
       return id;
     },
+    receiptOwner: async (n: string) => input.receiptOwners?.[n] ?? null,
     sameNumberDocuments: async (n: string) => input.storedNumbers?.[n] ?? [],
     navNumbers: async (base: string) => input.nav?.[base] ?? [],
     knownNumbers: async () => input.knownInvoices ?? [],
@@ -209,6 +220,7 @@ function setup(input: {
         receivedAt: null,
         subject: input.subjects?.[id] ?? null,
         sender: input.sender ?? "szamla@szallito.hu",
+        authenticationResults: input.authenticationResults,
         pdfs: input.messages[id]!,
         skippedTooLarge: 0,
       };
@@ -246,7 +258,17 @@ function setup(input: {
             },
           } as unknown as LetterClassJevService)
         : null,
+      input.supplierRules
+        ? ({
+            activeRules: async () => input.supplierRules!,
+            recordAccepted: async (entry: Record<string, unknown>) => {
+              accepted.push(entry);
+              return true;
+            },
+          } as unknown as SupplierRulesRepository)
+        : null,
     ),
+    accepted,
     classified,
     stored,
     promoted,
@@ -325,6 +347,7 @@ describe("InvoiceCollectionService", () => {
             invoiceNumber: "SZ-2026/0815",
             numberFrom: "NAV",
             supplierTaxNumber: "12345678-2-42",
+            sellerName: "Szállító Kft.",
           },
         ],
       ],
@@ -443,6 +466,7 @@ describe("InvoiceCollectionService", () => {
       [
         {
           invoiceNumber: null,
+          sellerName: "FleetCor Hungary Kft.",
           numberFrom: null,
           supplierTaxNumber: "25103272-2-42",
           bankReference: "HU00008659",
@@ -1138,6 +1162,66 @@ describe("InvoiceCollectionService", () => {
   });
 
   /**
+   * A BESOROLÁS TÁROLÁSKOR (Balázs 2026-12-02, task t-20261202-javasolt-szamlak-szures): a Javasolt számlák lista csak olvasható számlát kap. MI PIROSÍT: a
+   * rendelés-visszaigazolás, ami a listára kerülne; egy rendes, olvasható számla, ami a kupacba menne; a nyugta, aminek a számlája már tárolt, és mégis külön sor
+   * marad; a nyugta, aminek nincs párja, és eltűnik.
+   */
+  it("sorts what it keeps for a person: the order confirmation to the pile, the receipt to its stored invoice, the readable invoice stays on the list", async () => {
+    const text = (kind: string, number: string) => [
+      kind,
+      "SIA Waterro",
+      `Invoice no.: ${number}`,
+      "Total 10.00 EUR",
+    ];
+    const s = setup({
+      environment: env(["GMAIL_FOXPOST"]),
+      messages: {
+        "m-1": [
+          {
+            fileName: "ORDERCONFIRMATION_9.pdf",
+            buffer: await pdf(text("INVOICE", "WR26-0223")),
+          },
+        ],
+        "m-2": [
+          {
+            fileName: "Invoice-X7.pdf",
+            buffer: await pdf(text("INVOICE", "WR26-0221")),
+          },
+        ],
+        "m-3": [
+          {
+            fileName: "Receipt-1.pdf",
+            buffer: await pdf(text("RECEIPT Invoice", "WR26-0221")),
+          },
+        ],
+        "m-4": [
+          {
+            fileName: "Receipt-2.pdf",
+            buffer: await pdf(text("RECEIPT Invoice", "WR26-0222")),
+          },
+        ],
+      },
+      receiptOwners: { "WR26-0221": "doc-main" },
+    });
+    await s.collection.run("MANUAL");
+    assert.deepEqual(
+      untied(s.stored).map((d) => [d.fileName, d.sorted]),
+      [
+        [
+          "ORDERCONFIRMATION_9.pdf",
+          { reviewState: "NOT_INVOICE", reviewReason: "ORDER_CONFIRMATION" },
+        ],
+        ["Invoice-X7.pdf", undefined],
+        [
+          "Receipt-1.pdf",
+          { reviewState: "RECEIPT", mainDocumentId: "doc-main" },
+        ],
+        ["Receipt-2.pdf", undefined],
+      ],
+    );
+  });
+
+  /**
    * A SZÁRAZ ÚJRAÉRTÉKELÉS NEM HÍV (nautilus kikötése): a hívás DecisionRun-t
    * ír, a száraz út pedig semmit nem írhat.
    */
@@ -1378,6 +1462,59 @@ describe("InvoiceCollectionService keeps what nothing ties (UNASSIGNED)", () => 
     assert.deepEqual(again.reasons, ["m-3/RE67456.pdf:DUPLICATE:SAME_CONTENT"]);
   });
 
+  /*
+    HOLLAND SZÁLLÍTÓ (acrobot 64329). MI PIROSÍT: ha a „Factuur” PDF NOT_INVOICE (a végszámla elveszne); ha az ajánlat,
+    ami a későbbi factuurt említi, számla-jelölt lesz, vagy nem a saját okát kapja; ha a holland hírlevél számla lesz.
+  */
+  it("keeps a Dutch Factuur; an offerte that names the factuur is an offer; a Dutch newsletter is no invoice", async () => {
+    const { collection, stored, reasons } = setup({
+      environment: env(["GMAIL_BALAZS"]),
+      messages: {
+        "m-1": [
+          {
+            fileName: "F-2026-118.pdf",
+            buffer: await pdf([
+              "FACTUUR",
+              "Factuurnummer: F-2026-118",
+              "Totaal 480.00 EUR",
+              "Klant: Acropora Kft. Budapest",
+            ]),
+          },
+        ],
+        "m-2": [
+          {
+            fileName: "OF-00006.pdf",
+            buffer: await pdf([
+              "Offerte OF-00006",
+              "Klant: Acropora Kft. Budapest",
+              "Totaal 480.00 EUR",
+              "Na akkoord volgt de factuur.",
+            ]),
+          },
+        ],
+        "m-3": [
+          {
+            fileName: "nieuwsbrief.pdf",
+            buffer: await pdf([
+              "Nieuwsbrief december",
+              "Bekijk onze nieuwe koralen",
+              "Uw factuuradres wijzigen? Log in.",
+            ]),
+          },
+        ],
+      },
+    });
+    await collection.run("MANUAL");
+    assert.deepEqual(
+      stored.map((d) => [d.fileName, d.kind]),
+      [["F-2026-118.pdf", "INVOICE"]],
+    );
+    assert.ok(reasons.includes("m-2/OF-00006.pdf:NOT_INVOICE:OTHER_DOCUMENT"));
+    assert.ok(
+      reasons.includes("m-3/nieuwsbrief.pdf:NOT_INVOICE:NO_INVOICE_WORDS"),
+    );
+  });
+
   it("keeps an untied INVOICE addressed to the company from the balazs@ mailbox too (Balázs's decision, 2026-11-12)", async () => {
     const { collection, stored, recorded } = setup({
       environment: env(["GMAIL_BALAZS"]),
@@ -1605,6 +1742,7 @@ describe("InvoiceCollectionService keeps what nothing ties (UNASSIGNED)", () => 
       assert.equal(promoted[0]!.document.unassigned, undefined);
       assert.deepEqual(promoted[0]!.document.textReading, {
         invoiceNumber: "SZ-2026/0815",
+        sellerName: "Szállító Kft.",
         numberFrom: "NAV",
         supplierTaxNumber: "12345678-2-42",
       });
@@ -1647,5 +1785,330 @@ describe("InvoiceCollectionService keeps what nothing ties (UNASSIGNED)", () => 
       );
       assert.equal(counts.suggestedCount, 1);
     });
+  });
+});
+
+/*
+  A GLS SZÁMLASZÁMA NEM ADÓSZÁM, A TELJES ÚTON (acrobot 57891, 57900): az olvasó a `HU00956903` GLS-számlaszámot adószámnak, a fájlnév
+  ügyfélszámát számlaszámnak vette, ezért a NAV-sor (szám + a GLS adószáma) nem találkozott a PDF-fel, és 13 PDF kötetlen maradt.
+  MI PIROSÍT: ha a PDF a GLS-számmal ÉS a NAV-sor adószámával kötetlenül marad; ha a második jel (összeg) hiányában mégis köt.
+*/
+describe("InvoiceCollectionService ties a GLS PDF whose number looked like a tax number", () => {
+  const lines = [
+    "GLS General Logistics Systems Hungary Kft.",
+    "SZÁMLA / INVOICE",
+    "HU00956903",
+    "Vevő: Acropora Kft.",
+    "Customer 100031291",
+    "Fizetendő: 15 240 Ft",
+  ];
+  const known = [
+    { number: "HU00956903", supplierTaxNumber: "12369410-2-41" },
+    { number: "HU00948583", supplierTaxNumber: "12369410-2-41" },
+  ];
+
+  it("ties it to the NAV row: the known number is the invoice number, the NAV row's supplier is the supplier", async () => {
+    const { collection, stored } = setup({
+      environment: env(["GMAIL_FOXPOST"]),
+      messages: {
+        "m-1": [
+          { fileName: "100031291_20261112.pdf", buffer: await pdf(lines) },
+        ],
+      },
+      knownInvoices: known,
+      facts: {
+        grossCents: [1524000],
+        supplierNames: ["GLS General Logistics Systems Hungary Kft."],
+      },
+      sender: "szamla@gls-hungary.com",
+    });
+    await collection.run("MANUAL");
+    assert.deepEqual(untied(stored), []);
+    assert.deepEqual(
+      tied(stored).map((d) => d.textReading),
+      [
+        {
+          invoiceNumber: "HU00956903",
+          sellerName: "General Logistics Systems Hungary Kft.",
+          numberFrom: "NAV",
+          supplierTaxNumber: "12369410-2-41",
+          gross: "15240",
+          currency: "HUF",
+        },
+      ],
+    );
+  });
+
+  it("keeps it for a person when nothing corroborates the number (no amount, name or sender)", async () => {
+    const { collection, stored } = setup({
+      environment: env(["GMAIL_FOXPOST"]),
+      messages: {
+        "m-1": [
+          {
+            fileName: "100031291_20261112.pdf",
+            buffer: await pdf(["Hello", "HU00956903", "Customer 100031291"]),
+          },
+        ],
+      },
+      knownInvoices: known,
+      facts: {
+        grossCents: [1524000],
+        supplierNames: ["GLS General Logistics Systems Hungary Kft."],
+      },
+      sender: "valaki@mas-domain.example",
+    });
+    await collection.run("MANUAL");
+    assert.deepEqual(tied(stored), []);
+  });
+});
+
+/*
+  AZ ISMERT SZÁLLÍTÓ SZABÁLYA A BEGYŰJTÉSBEN (acrobot 57881, 57884). MI PIROSÍT: ha a szabály kapcsoló nélkül is elfogad; ha a kiugró
+  összeg, az összeg nélküli PDF (alapból), a másik feladó, a díjbekérő vagy a már tárolt azonos számú dokumentum mégis átmegy; ha az
+  elfogadás nem naplózódik a szabály azonosítójával és az összeggel; ha a Jev még hívódik egy szabály alá eső PDF-re; ha a száraz
+  újraértékelés ír.
+*/
+describe("InvoiceCollectionService accepts by a known supplier's rule", () => {
+  const rule = {
+    id: "rule-1",
+    kind: "TAX" as const,
+    taxKey: "DE152405660",
+    nameKey: null,
+    senderDomain: "szallito.hu",
+    grossCeilings: { USD: 5000 },
+  };
+  const lines = (total = "Amount due: $20.50 USD", extra: string[] = []) => [
+    "Invoice",
+    "Supplier VAT: DE152405660",
+    "Invoice number: RE67456",
+    // the buyer is the company: a PDF addressed to anyone else is never accepted by a rule
+    "Bill to: Acropora Kft. Budapest",
+    total,
+    ...extra,
+  ];
+  const PASS = (domain: string) =>
+    `mx.google.com; dmarc=pass header.from=${domain}`;
+  const run = async (options: {
+    lines?: string[];
+    live?: boolean;
+    extraEnv?: Record<string, string>;
+    sender?: string;
+    /** the mail's Authentication-Results (default: Gmail's dmarc=pass for the sender's own domain) */
+    authentication?: string[] | null;
+    storedNumbers?: Record<string, { fileName: string; origin: string }[]>;
+    dry?: boolean;
+    /** the Jev is sure enough to suggest it (default: under the threshold) */
+    jevSure?: boolean;
+  }) => {
+    const buffer = await pdf(options.lines ?? lines());
+    const made = setup({
+      environment: env(["GMAIL_FOXPOST"], {
+        ...(options.live === false ? {} : { INVOICE_SUPPLIER_RULES: "live" }),
+        ...options.extraEnv,
+      }),
+      messages: { "m-1": [{ fileName: "RE67456.pdf", buffer }] },
+      supplierRules: [rule],
+      sender: options.sender,
+      authenticationResults:
+        options.authentication === null
+          ? undefined
+          : (options.authentication ?? [
+              PASS((options.sender ?? "szamla@szallito.hu").split("@")[1]!),
+            ]),
+      storedNumbers: options.storedNumbers,
+      // a classifier under the threshold: it is asked when no rule decided, and never makes a suggestion
+      classify: async () => ({
+        kind: "BEJOVO_SZAMLA",
+        confidence: options.jevSure ? 0.95 : 0.1,
+        decisionRunId: "run-jev-1",
+      }),
+    });
+    const changes = options.dry
+      ? (await made.collection.reevaluate(false)).changes
+      : (await made.collection.run("MANUAL"), []);
+    return { ...made, changes };
+  };
+
+  it("stores the PDF as an ordinary collected document and logs the rule, the amount and the currency; the Jev is not asked", async () => {
+    const { stored, accepted, classified, recorded } = await run({});
+    assert.deepEqual(untied(stored), []);
+    assert.equal(tied(stored).length, 1);
+    assert.deepEqual(
+      accepted.map((a) => [a.ruleId, a.grossCents, a.currency, a.userId]),
+      [["rule-1", 2050, "USD", null]],
+    );
+    assert.deepEqual(classified, []);
+    assert.deepEqual(recorded, []);
+  });
+
+  it("does nothing without the live switch: the PDF waits for a person", async () => {
+    const { stored, accepted } = await run({ live: false });
+    assert.equal(untied(stored).length, 1);
+    assert.deepEqual(accepted, []);
+  });
+
+  it("an outlier amount waits for a person", async () => {
+    const { stored, accepted } = await run({
+      lines: lines("Amount due: $200.00 USD"),
+    });
+    assert.equal(untied(stored).length, 1);
+    assert.deepEqual(accepted, []);
+  });
+
+  it("a PDF without a readable amount waits for a person, unless the amountless switch is set", async () => {
+    const noAmount = lines("Thank you for your business");
+    const waiting = await run({ lines: noAmount });
+    assert.equal(untied(waiting.stored).length, 1);
+    assert.deepEqual(waiting.accepted, []);
+    const allowed = await run({
+      lines: noAmount,
+      extraEnv: { INVOICE_SUPPLIER_RULES_AMOUNTLESS: "accept" },
+    });
+    assert.equal(tied(allowed.stored).length, 1);
+    assert.deepEqual(
+      allowed.accepted.map((a) => [a.grossCents, a.currency]),
+      [[null, null]],
+    );
+  });
+
+  // barracuda #2769: the From header is written by the sender; only Gmail's dmarc=pass for the From domain is believed
+  it("a PDF whose sender is not authenticated waits for a person: no header, dmarc fail, another header.from, a foreign authserv", async () => {
+    for (const authentication of [
+      null,
+      ["mx.google.com; dmarc=fail header.from=szallito.hu"],
+      ["mx.google.com; dmarc=pass header.from=other.example"],
+      ["mx.evil.example; dmarc=pass header.from=szallito.hu"],
+      // two headers that disagree: one failing one is enough
+      [
+        PASS("szallito.hu"),
+        "mx.google.com; dmarc=fail header.from=szallito.hu",
+      ],
+    ]) {
+      const { stored, accepted } = await run({ authentication });
+      assert.equal(untied(stored).length, 1, JSON.stringify(authentication));
+      assert.deepEqual(accepted, [], JSON.stringify(authentication));
+    }
+  });
+
+  it("another sender's PDF with the same VAT number waits for a person", async () => {
+    const { stored, accepted } = await run({ sender: "x@evil.example" });
+    assert.equal(untied(stored).length, 1);
+    assert.deepEqual(accepted, []);
+  });
+
+  it("a proforma is never accepted by a rule", async () => {
+    const { stored, accepted } = await run({
+      // the first line says the kind (`looksLikeProforma`)
+      lines: ["Proforma invoice", ...lines().slice(1)],
+    });
+    assert.deepEqual(accepted, []);
+    assert.equal(tied(stored).length, 0);
+  });
+
+  it("a PDF whose number is already on another stored document waits for a person", async () => {
+    const { stored, accepted } = await run({
+      storedNumbers: {
+        RE67456: [{ fileName: "other.pdf", origin: "UPLOAD" }],
+      },
+    });
+    assert.equal(untied(stored).length, 1);
+    assert.deepEqual(accepted, []);
+  });
+
+  it("the dry re-evaluation only lists it", async () => {
+    const { stored, accepted, changes } = await run({ dry: true });
+    assert.deepEqual([stored, accepted], [[], []]);
+    assert.deepEqual(
+      changes.map((c) => [c.fileName, c.after, c.detail]),
+      [["RE67456.pdf", "STORED", "szállítói szabály (TAX): DE152405660"]],
+    );
+  });
+
+  /*
+    MIÉRT MARADT EMBERRE (kártya e09190c8, acrobot 58517). MI PIROSÍT: ha egy illeszkedő szabály mellett emberre maradt PDF
+    dokumentumára nem kerül rá az ok és a szabály; ha rossz ok kerül rá (a nem hitelesített feladó a döntés előtt áll); ha egy
+    PDF, amire egy szabály kulcsa sem illeszkedett, vagy a kikapcsolt szabályok mellett jött, okot kap.
+  */
+  it("puts on the document why a matching rule left it to a person, and which rule", async () => {
+    const cases: [string, Parameters<typeof run>[0], unknown][] = [
+      ["outlier", { lines: lines("Amount due: $200.00 USD") }, "OUTLIER"],
+      [
+        "new currency",
+        { lines: lines("Amount due: 20.50 EUR") },
+        "NEW_CURRENCY",
+      ],
+      [
+        "no amount",
+        { lines: lines("Thank you for your business") },
+        "NO_AMOUNT",
+      ],
+      [
+        "another authenticated sender",
+        { sender: "x@evil.example" },
+        "SENDER_MISMATCH",
+      ],
+      [
+        "not authenticated, even with an outlier amount",
+        {
+          lines: lines("Amount due: $200.00 USD"),
+          authentication: ["mx.google.com; dmarc=fail header.from=szallito.hu"],
+        },
+        "NOT_AUTHENTICATED",
+      ],
+      [
+        "same number stored",
+        {
+          storedNumbers: {
+            RE67456: [{ fileName: "other.pdf", origin: "UPLOAD" }],
+          },
+        },
+        "SAME_NUMBER",
+      ],
+    ];
+    for (const [label, options, reason] of cases) {
+      const { stored } = await run(options);
+      assert.deepEqual(
+        untied(stored).map((document) => document.ruleRefusal),
+        [{ reason, ruleId: "rule-1" }],
+        label,
+      );
+    }
+  });
+
+  it("a Jev suggestion carries the reason too", async () => {
+    const { stored } = await run({
+      lines: lines("Amount due: $200.00 USD"),
+      jevSure: true,
+    });
+    assert.deepEqual(
+      stored.map((document) => [
+        Boolean(document.suggestion),
+        document.ruleRefusal,
+      ]),
+      [[true, { reason: "OUTLIER", ruleId: "rule-1" }]],
+    );
+  });
+
+  it("no reason where no rule's key matched, or the rules are off", async () => {
+    for (const [label, options] of [
+      [
+        "another VAT number",
+        {
+          lines: [
+            "Invoice",
+            "Supplier VAT: FR12345678901",
+            ...lines().slice(2),
+          ],
+        },
+      ],
+      ["rules off", { live: false, lines: lines("Amount due: $200.00 USD") }],
+    ] as [string, Parameters<typeof run>[0]][]) {
+      const { stored } = await run(options);
+      assert.deepEqual(
+        stored.map((document) => document.ruleRefusal ?? null),
+        [null],
+        label,
+      );
+    }
   });
 });

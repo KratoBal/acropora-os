@@ -6,6 +6,7 @@ import {
   readInvoiceText,
   withKnownNumber,
   withLabelledTotal,
+  withSellerName,
   type InvoiceTextReading,
   type KnownInvoiceNumber,
 } from "./invoice-text.js";
@@ -72,6 +73,17 @@ export interface StoredTextSelector {
    * terhelés közleménye) előtt tárolt olvasat pótlása; `since`: ettől a naptól
    */
   failedUploads?: { since: Date | null };
+  /**
+   * a Javasolt számlák lista (SUGGESTED, UNASSIGNED) dokumentumai, amelyeknek az olvasatában nincs bruttó
+   * (t-20261202-osszeg-nem-olvashato, acrobot 64747): egy javított összeg-olvasó után EGY parancs, azonosító-lista nélkül
+   * (a Coolify parancssora 255 karakteres, 45 azonosító nem fér bele)
+   */
+  pendingWithoutAmount?: true;
+  /**
+   * a Javasolt számlák lista MINDEN dokumentuma (SUGGESTED, UNASSIGNED): egy új olvasott mező (az eladó neve,
+   * t-20261202-javasolt-67-atnezes) a gyűjtés 150 napos ablakán kívüli soroknak is egy paranccsal
+   */
+  pending?: true;
 }
 
 export interface StoredTextRereadDeps {
@@ -240,7 +252,7 @@ export async function rereadStoredText(
         : {}),
       ...(oldName ? { supplierName: oldName } : {}),
     };
-    const next = withLabelledTotal(kept, lines);
+    const next = withSellerName(withLabelledTotal(kept, lines), lines);
     const amount = { before: amountOf(old), after: amountOf(next) };
     const kind =
       document.kind === "INVOICE" &&

@@ -1,5 +1,15 @@
 import { assignedUnitIdsFor } from "../service-jobs/assigned-units.query.js";
+import { advanceAssetMaintenance } from "../service-assets/asset-maintenance-advance.js";
+import {
+  worksheetUnitAllowed,
+  worksheetUnitWhere,
+} from "./worksheet-unit-scope.js";
 import { advanceTicketOnFirstLine } from "./first-line-ticket-step.js";
+import {
+  AutoTicketLost,
+  autoTicketDecision,
+  openTicketForWorksheet,
+} from "./worksheet-auto-ticket.js";
 import {
   rowBelongsToScope,
   scopeOwnWhereForAndBranch,
@@ -10,6 +20,7 @@ import { randomUUID } from "node:crypto";
 
 import { Injectable } from "@nestjs/common";
 import { Prisma, Repository, prisma } from "@acropora/database";
+import { listOrderBy } from "../common/list-sort.js";
 import { assetsOutsideDepartment } from "../common/assets-in-department.js";
 import { unitPathFor, unitPathsFor } from "../common/unit-path-lookup.js";
 import { sumDocumentBytesInUse } from "../documents/document-bytes-in-use.js";
@@ -21,6 +32,7 @@ import {
   type WorksheetDepartmentListResponse,
   type WorksheetDepartmentSummary,
   type WorksheetListResponse,
+  type WorksheetPhotoPhase,
   type WorksheetVersionStatus,
 } from "@acropora/types";
 
@@ -43,6 +55,7 @@ import type {
 } from "./worksheet-content.js";
 import { hiddenRowsWhere } from "../common/hidden-rows.js";
 import type { WorksheetSignerSource } from "./worksheet-signer.js";
+import { WORKSHEET_LIST_SORT } from "./worksheet-list-sort.js";
 import { signedSheetTypeFor } from "./worksheet-signed-sheet.js";
 import { attachableWorksheetFilters } from "./attachable-worksheets.js";
 import {
@@ -52,18 +65,35 @@ import {
 import { buildWorksheetNumber, worksheetYear } from "./worksheet-number.js";
 import {
   requireClosedSheetLabel,
+  signedSheetFileName,
   worksheetSheetDocument,
 } from "./worksheet-sheet-document.js";
-import { worksheetSheetInput } from "./worksheet-sheet-mapping.js";
 import {
+  entriesUpToClose,
+  worksheetSheetInput,
+} from "./worksheet-sheet-mapping.js";
+import { worksheetCreatedRange } from "./worksheet-created-range.js";
+import { worksheetJobKindWhere } from "./worksheet-job-kind-filter.js";
+import {
+  archiveOfIssuedSheet,
+  sheetToRegenerate,
+  type RegenerateIssuedSheetResult,
+} from "./worksheet-sheet-regeneration.js";
+import {
+  entryAuthorName,
+  sheetAssigneeNames,
   toWorksheetDetail,
   type WorksheetHandover,
   toWorksheetListItem,
+  WORKSHEET_DOCUMENT_SUMMARY_SELECT,
   worksheetDetailInclude,
   worksheetSummaryInclude,
   type WorksheetDetailRow,
   type WorksheetLineWriteResult,
 } from "./worksheets.types.js";
+
+/** A feltételes csere elvesztése (közben más cserélt): a kivétel visszagörgeti az archív sort is, a hívó `CONFLICT`-ot kap. */
+class SheetReplaceLost extends Error {}
 
 /**
  * A lezárás kudarcai. A `NOT_FOUND` az egyetlen, ami NEM a feltétel-listából
@@ -83,8 +113,20 @@ export type WorksheetAmendResult =
       reason: "NOT_FOUND" | "NOT_CLOSED" | "SIGNED" | "CONCURRENT_VERSION";
     };
 
+/** Az aláíráskor vagy kiküldéskor automatikusan nyitott jegy (`worksheet-auto-ticket.ts`), vagy `null`. */
+export type AutoOpenedTicket = { id: string; jobNumber: string } | null;
+
 export type WorksheetSignResult =
-  | { ok: true }
+  | {
+      ok: true;
+      autoTicket: AutoOpenedTicket;
+      /**
+       * A KARBANTARTÁSI (KT) LAP, AMIHEZ A LAP HIVATKOZÁSSAL KÖTÖTT, ha van ilyen (és csak akkor van a kulcs). Az ilyen lap
+       * jegy nélkül íródik alá (Balázs, 2026-11-18, kártya e2651523: a karbantartási lap munkalapként él, KT sorozat, hibajegy
+       * NÉLKÜL), ezért az aláírás értesítése nem a lap jegyének, hanem a KT feladatnak a nyitójához megy.
+       */
+      maintenanceJobId?: string;
+    }
   | {
       ok: false;
       /**
@@ -98,7 +140,8 @@ export type WorksheetSignResult =
        * Amig csak az elso letezett, a lezaras MAGA tette alairhatova a lapot --
        * es a portalon MINDEN lezart lap alairhatonak latszott.
        */
-      reason: "NOT_FOUND" | "NOT_AWAITING_SIGNATURE" | "NOT_SENT";
+      /** `NO_TICKET`: a lapnak nincs jegye, és ezen az úton nem nyílhat (a partner útja). A KT-hoz kötött lap jegy nélkül is aláírható. */
+      reason: "NOT_FOUND" | "NOT_AWAITING_SIGNATURE" | "NOT_SENT" | "NO_TICKET";
     };
 
 /**
@@ -108,11 +151,36 @@ export type WorksheetSignResult =
  * neve kerulne.
  */
 export type WorksheetSendForSignatureResult =
-  | { ok: true; signerName: string; signerEmail: string }
+  | {
+      ok: true;
+      signerName: string;
+      signerEmail: string;
+      autoTicket: AutoOpenedTicket;
+    }
   | {
       ok: false;
       reason: "NOT_FOUND" | "NOT_AWAITING_SIGNATURE" | "SIGNER_NOT_IN_PARTNER";
     };
+
+/**
+ * AZ AUTOMATIKUS JEGY ÚJRAPRÓBÁJA. Két ütközés ad újrapróbát, és mindkettő a tranzakció visszagörgetésével jár: egy
+ * egyidejű jegynyitás ugyanarra a számra (egyedi index), és egy közben kézzel csatolt jegy (`AutoTicketLost`). A
+ * második próba a már meglévő jegyet látja, és nem nyit újat. Más hiba nem nyelődik el.
+ */
+async function withAutoTicketRetry<T>(run: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await run();
+    } catch (error) {
+      const retriable =
+        error instanceof AutoTicketLost ||
+        (error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === "P2002" &&
+          isPrismaUniqueConstraintViolation(error, "jobNumber"));
+      if (!retriable || attempt >= 3) throw error;
+    }
+  }
+}
 
 type TransactionClient = Prisma.TransactionClient;
 
@@ -309,10 +377,8 @@ export function worksheetListWheres(
     eszkoz nem, ugyanaz a felhasznalo ket felulet kozott mast latna, es a
     kulonbsegre semmilyen szabaly nem mutatna ra.
   */
-  const egysegTengely: Prisma.WorksheetWhereInput =
-    scope.kind === "customer"
-      ? { departmentId: { in: [...assignedUnitIds] } }
-      : {};
+  // a szabály egy helyen áll, a részletes nézet is ezt olvassa (`worksheet-unit-scope.ts`, kártya 5f4af2aa)
+  const egysegTengely = worksheetUnitWhere(scope, assignedUnitIds);
 
   return {
     list: {
@@ -614,6 +680,18 @@ export class WorksheetsRepository extends Repository {
   }
 
   /** A megadottak közül azok, akik ma tényleg kioszthatók. */
+  /**
+   * A MÁR RAJTA LÉVŐ FELELŐSÖK (a jelenlegi sorok azonosítói): a mentés ezeket NEM kérdőjelezi meg újra. Egy gépi fiók
+   * (`isServiceAccount`) ma már nem osztható újra, de a rá korábban kiosztott sor megmarad, és nem akadályozza a többi felelős mentését.
+   */
+  async currentAssigneeIds(id: string): Promise<Set<string>> {
+    const rows = await this.database.worksheetAssignee.findMany({
+      where: { worksheetId: id },
+      select: { userId: true },
+    });
+    return new Set(rows.map((row) => row.userId));
+  }
+
   async assignableUserIds(ids: readonly string[]): Promise<Set<string>> {
     if (ids.length === 0) return new Set();
     const rows = await this.database.user.findMany({
@@ -775,6 +853,13 @@ export class WorksheetsRepository extends Repository {
       });
       const alreadyAssigned = new Set(before.map((row) => row.userId));
 
+      // A KÉZI MENTÉS A FELÜLBÍRÁLÁS (kártya d91005e9): a munkalap onnantól nem követi a karbantartási lap felelőseit,
+      // akkor sem, ha a mentett lista történetesen ugyanaz: a döntés a munkalapé lett
+      await transaction.worksheet.update({
+        where: { id: input.worksheetId },
+        data: { followsJobAssignees: false },
+      });
+
       await transaction.worksheetAssignee.deleteMany({
         where: {
           worksheetId: input.worksheetId,
@@ -887,6 +972,8 @@ export class WorksheetsRepository extends Repository {
     const userWhereWithoutStatus: Prisma.WorksheetWhereInput = {
       ...(query.customerId ? { customerId: query.customerId } : {}),
       ...(query.departmentId ? { departmentId: query.departmentId } : {}),
+      ...worksheetJobKindWhere(query.jobKind),
+      ...worksheetCreatedRange(query.createdFrom, query.createdTo),
       ...(query.assigneeId
         ? { assignees: { some: { userId: query.assigneeId } } }
         : {}),
@@ -930,7 +1017,7 @@ export class WorksheetsRepository extends Repository {
       this.database.worksheet.findMany({
         where,
         include: worksheetSummaryInclude,
-        orderBy: { updatedAt: "desc" },
+        orderBy: listOrderBy(WORKSHEET_LIST_SORT, query.sort, query.direction),
         skip: (query.page - 1) * query.pageSize,
         take: query.pageSize,
       }),
@@ -1059,7 +1146,19 @@ export class WorksheetsRepository extends Repository {
   ): Promise<WorksheetDetailRow | null> {
     const row = await this.detailRow(id);
     if (!row) return null;
-    return rowBelongsToScope(row, scope) ? row : null;
+    if (!rowBelongsToScope(row, scope)) return null;
+    /*
+      A VEVŐN BELÜL AZ EGYSÉG IS (kártya 5f4af2aa): ugyanaz a szabály, mint a listán. Minden partner-oldali olvasás
+      (részletes nézet, csatolmány és PDF, többes letöltés) ezen a ponton megy át. Egy kézzel épített, felhasználó nélküli
+      vevő-hatókör itt ZÁR: nem tudjuk, kinek az egységeit kellene nézni.
+    */
+    if (scope.kind === "customer") {
+      const unitIds = scope.userId
+        ? await this.assignedUnitIds(scope.userId)
+        : [];
+      if (!worksheetUnitAllowed(row.department.id, scope, unitIds)) return null;
+    }
+    return row;
   }
 
   /**
@@ -1107,7 +1206,12 @@ export class WorksheetsRepository extends Repository {
   async ticketPartner(serviceJobId: string) {
     const row = await this.database.serviceJob.findUnique({
       where: { id: serviceJobId },
-      select: { customerId: true },
+      select: {
+        customerId: true,
+        kind: true,
+        // a karbantartasi lap felelosei: a munkalap ezeket koveti, ha a nyitaskor pontosan ezek (kartya d91005e9)
+        assignees: { select: { userId: true } },
+      },
     });
     return row ?? undefined;
   }
@@ -1145,6 +1249,8 @@ export class WorksheetsRepository extends Repository {
     assetIds?: readonly string[];
     /** A hibajegy, ami alá a lap kerül. `null`, ha jegy nélkül keletkezik. */
     serviceJobId?: string | null;
+    /** A karbantartási lap felelőseit követi (kártya d91005e9): a `followsJobAssignees` mező kezdőértéke. Alap: hamis. */
+    followsJobAssignees?: boolean;
     /**
      * A HELYSZÍNI RÖGZÍTÉS IDEMPOTENCIA-KULCSA. `undefined` a webes felvitelnél
      * -- az nem sorba áll, tehát nincs mit újraküldeni.
@@ -1201,6 +1307,7 @@ export class WorksheetsRepository extends Repository {
     assigneeIds?: readonly string[];
     assetIds?: readonly string[];
     serviceJobId?: string | null;
+    followsJobAssignees?: boolean;
     clientOperationId?: string;
   }): Promise<string> {
     return this.database.$transaction(async (transaction) => {
@@ -1218,6 +1325,7 @@ export class WorksheetsRepository extends Repository {
           // kulon hivas elbukhatna, es epp az a jegy nelkuli lap keletkezne,
           // amit a felhasznalo nem keresne ott.
           serviceJobId: input.serviceJobId ?? null,
+          followsJobAssignees: input.followsJobAssignees ?? false,
           clientOperationId: input.clientOperationId ?? null,
           versions: {
             create: {
@@ -1342,54 +1450,81 @@ export class WorksheetsRepository extends Repository {
     worksheetId: string;
     signerUserId: string;
     actorUserId: string;
+    /** Belső kolléga útja: a hiányzó jegyet a rendszer nyitja meg (`worksheet-auto-ticket.ts`). */
+    openTicketIfMissing: boolean;
     now: Date;
   }): Promise<WorksheetSendForSignatureResult> {
-    return this.database.$transaction(async (transaction) => {
-      const worksheet = await transaction.worksheet.findUnique({
-        where: { id: input.worksheetId },
-        select: { customerId: true },
-      });
-      if (!worksheet) return { ok: false, reason: "NOT_FOUND" } as const;
+    return withAutoTicketRetry(() =>
+      this.database.$transaction(async (transaction) => {
+        const worksheet = await transaction.worksheet.findUnique({
+          where: { id: input.worksheetId },
+          select: {
+            customerId: true,
+            serviceJobId: true,
+            linkedToJob: { select: { serviceJobId: true } },
+          },
+        });
+        if (!worksheet) return { ok: false, reason: "NOT_FOUND" } as const;
 
-      const signer = await transaction.user.findFirst({
-        where: {
-          id: input.signerUserId,
-          customerId: worksheet.customerId,
-          isActive: true,
-        },
-        select: { displayName: true, email: true },
-      });
-      if (!signer)
-        return { ok: false, reason: "SIGNER_NOT_IN_PARTNER" } as const;
+        const signer = await transaction.user.findFirst({
+          where: {
+            id: input.signerUserId,
+            customerId: worksheet.customerId,
+            isActive: true,
+          },
+          select: { displayName: true, email: true },
+        });
+        if (!signer)
+          return { ok: false, reason: "SIGNER_NOT_IN_PARTNER" } as const;
 
-      const current = await transaction.worksheetVersion.findFirst({
-        where: { worksheetId: input.worksheetId },
-        orderBy: { version: "desc" },
-        select: { id: true },
-      });
-      if (!current) return { ok: false, reason: "NOT_FOUND" } as const;
+        const current = await transaction.worksheetVersion.findFirst({
+          where: { worksheetId: input.worksheetId },
+          orderBy: { version: "desc" },
+          select: { id: true },
+        });
+        if (!current) return { ok: false, reason: "NOT_FOUND" } as const;
 
-      /*
+        /*
         FELTETELES IRAS, ugyanugy, mint a lezarasnal es az alairasnal: az
         allapotot a LEKERDEZES zarja le, nem egy elotte allo olvasas. Ket kulon
         lepes kozott a lapot alairhatnak vagy visszavehetnek piszkozatba.
       */
-      const claimed = await transaction.worksheetVersion.updateMany({
-        where: { id: current.id, status: "AWAITING_SIGNATURE" },
-        data: {
-          sentForSignatureAt: input.now,
-          sentForSignatureToUserId: input.signerUserId,
-        },
-      });
-      if (claimed.count !== 1)
-        return { ok: false, reason: "NOT_AWAITING_SIGNATURE" } as const;
+        const claimed = await transaction.worksheetVersion.updateMany({
+          where: { id: current.id, status: "AWAITING_SIGNATURE" },
+          data: {
+            sentForSignatureAt: input.now,
+            sentForSignatureToUserId: input.signerUserId,
+          },
+        });
+        if (claimed.count !== 1)
+          return { ok: false, reason: "NOT_AWAITING_SIGNATURE" } as const;
 
-      return {
-        ok: true,
-        signerName: signer.displayName,
-        signerEmail: signer.email,
-      } as const;
-    });
+        // A KIKÜLDÉS UTÁN, ugyanebben a tranzakcióban: ha a feltételes írás elbukott, jegy sem keletkezett. A KT-hoz
+        // kötött lap kiküldése változatlan (jegy nélkül megy, ahogy eddig).
+        const autoTicket =
+          input.openTicketIfMissing &&
+          autoTicketDecision({
+            serviceJobId: worksheet.serviceJobId,
+            linkedJobId: worksheet.linkedToJob?.serviceJobId ?? null,
+          }) === "open"
+            ? await openTicketForWorksheet(transaction, {
+                worksheetId: input.worksheetId,
+                actorUserId: input.actorUserId,
+                trigger: "send",
+                now: input.now,
+              })
+            : null;
+
+        return {
+          ok: true,
+          signerName: signer.displayName,
+          signerEmail: signer.email,
+          autoTicket: autoTicket
+            ? { id: autoTicket.id, jobNumber: autoTicket.jobNumber }
+            : null,
+        } as const;
+      }),
+    );
   }
 
   /**
@@ -1417,7 +1552,13 @@ export class WorksheetsRepository extends Repository {
               id: true,
               status: true,
               _count: { select: { lines: true } },
+              createdBy: { select: { displayName: true } },
             },
+          },
+          // the names the sheet freezes at close (card f450672c): same order and same name as the live list
+          assignees: {
+            select: { user: { select: { displayName: true } } },
+            orderBy: [{ assignedAt: "asc" }, { userId: "asc" }],
           },
         },
       });
@@ -1454,6 +1595,11 @@ export class WorksheetsRepository extends Repository {
           status: "AWAITING_SIGNATURE",
           closedAt: now,
           closedById: actorUserId,
+          // Freeze the creator's name (card f450672c): the sheet PDF must not follow a later rename or a deleted account.
+          createdByNameAtClose: current.createdBy?.displayName ?? null,
+          assigneeNamesAtClose: worksheet.assignees.map(
+            (assignee) => assignee.user.displayName,
+          ),
         },
       });
       if (claimed.count !== 1)
@@ -1659,22 +1805,13 @@ export class WorksheetsRepository extends Repository {
     */
     requireClosedSheetLabel(detail.currentVersion.label, worksheetId);
 
-    const entries = await this.entries(worksheetId, transaction);
-    const document = await worksheetSheetDocument(
-      worksheetSheetInput(
-        detail,
-        detail.currentVersion,
-        entries?.rows.map((entry) => ({
-          body: entry.body,
-          authorName: entry.authorName,
-        })) ?? [],
-        row.assignees.map((assignee) => personLegalName(assignee.user)),
-        (row.documents ?? []).flatMap((document) =>
-          document.thumbnail
-            ? [{ thumbnail: document.thumbnail, caption: document.caption }]
-            : [],
-        ),
-      ),
+    const document = await this.buildSheetDocument(
+      transaction,
+      worksheetId,
+      row,
+      detail,
+      {},
+      type,
     );
 
     await transaction.worksheetDocument.create({
@@ -1693,6 +1830,162 @@ export class WorksheetsRepository extends Repository {
       },
       select: { id: true },
     });
+  }
+
+  /**
+   * A LAP BÁJTJAI A MOSTANI ELRENDEZÉSSEL: a lezáráskori út és az újragenerálás UGYANAZT a törzset használja (két helyen ugyanaz a szabály előbb-utóbb elcsúszna).
+   */
+  private async buildSheetDocument(
+    transaction: TransactionClient,
+    worksheetId: string,
+    row: WorksheetDetailRow,
+    detail: ReturnType<typeof toWorksheetDetail>,
+    options: { creationDate?: Date } = {},
+    /** a végleges (aláírt) lap `-alairt` utótagot kap a fájlnevén (`signedSheetFileName`) */
+    type: "GENERATED_SHEET" | "SIGNED_SHEET" = "GENERATED_SHEET",
+  ) {
+    const entries = await this.entries(worksheetId, transaction);
+    const document = await worksheetSheetDocument(
+      worksheetSheetInput(
+        detail,
+        detail.currentVersion,
+        entriesUpToClose(
+          entries?.rows ?? [],
+          detail.currentVersion.closedAt,
+        ).map((entry) => ({
+          body: entry.body,
+          authorName: entry.authorName,
+        })),
+        sheetAssigneeNames(row),
+        (row.documents ?? []).flatMap((document) =>
+          document.thumbnail
+            ? [
+                {
+                  thumbnail: document.thumbnail,
+                  caption: document.caption,
+                  phase: document.phase,
+                },
+              ]
+            : [],
+        ),
+      ),
+      options,
+    );
+    return type === "SIGNED_SHEET"
+      ? { ...document, fileName: signedSheetFileName(document.fileName) }
+      : document;
+  }
+
+  /**
+   * A LEZÁRT LAP KIADOTT PDF-JE ÚJRA, A MOSTANI ELRENDEZÉSSEL (acrobot 56321; a döntés indoka: `worksheet-sheet-regeneration.ts`).
+   *
+   * EGY TRANZAKCIÓ, ÉS A SORREND SZÁMÍT: előbb az archív sor (a régi bájtok), aztán a feltételes csere (`updateMany` a régi hashre). Ha a csere nem talál sort (közben
+   * más cserélt), a kivétel visszagörgeti az archívumot is, tehát egy dupla kattintás nem hagy árva archívumot. A készítési idő rögzített (a sor eredeti ideje), így az azonos
+   * bájt azonos hash: ha az új hash egyezik a tároltal, nem írunk semmit (`changed: false`).
+   */
+  async regenerateIssuedSheet(
+    worksheetId: string,
+    input: {
+      actorName: string;
+      at: string;
+      /**
+       * A RÉGI PÉLDÁNY ARCHÍV SORA. Alapból igen (az elrendezés-csere régi példánya visszakereshető marad); a késve beérkező karbantartási
+       * fotó utáni újrarajzolásnál nem: ott a régi példány ugyanannak a munkának a hiányos változata, nem korábbi elrendezés (acrobot 63878).
+       */
+      archive?: boolean;
+    },
+  ): Promise<RegenerateIssuedSheetResult> {
+    try {
+      return await this.database.$transaction(async (transaction) => {
+        const row = await this.detailRow(worksheetId, transaction);
+        if (!row) return { ok: false, reason: "NOT_FOUND" } as const;
+        const detail = toWorksheetDetail(row);
+        const versionId = detail.currentVersion.id;
+
+        const stored = await transaction.worksheetDocument.findMany({
+          where: {
+            worksheetVersionId: versionId,
+            type: { in: ["GENERATED_SHEET", "SIGNED_SHEET"] },
+          },
+          select: {
+            id: true,
+            type: true,
+            fileName: true,
+            contentType: true,
+            sizeBytes: true,
+            sha256: true,
+            content: true,
+            storageKey: true,
+            createdAt: true,
+            uploadedById: true,
+          },
+        });
+        const target = sheetToRegenerate(
+          {
+            status: detail.currentVersion.status,
+            closedAt: detail.currentVersion.closedAt,
+          },
+          stored.flatMap((sheet) =>
+            sheet.type === "GENERATED_SHEET" || sheet.type === "SIGNED_SHEET"
+              ? [{ ...sheet, type: sheet.type }]
+              : [],
+          ),
+        );
+        if (!target.ok) return target;
+        const old = target.row;
+
+        requireClosedSheetLabel(detail.currentVersion.label, worksheetId);
+        const document = await this.buildSheetDocument(
+          transaction,
+          worksheetId,
+          row,
+          detail,
+          { creationDate: old.createdAt },
+          old.type,
+        );
+        if (document.sha256 === old.sha256)
+          return { ok: true, changed: false } as const;
+
+        const archive = archiveOfIssuedSheet(old, {
+          at: input.at,
+          byName: input.actorName,
+        });
+        if (input.archive !== false)
+          await transaction.worksheetDocument.create({
+            data: {
+              worksheetId,
+              worksheetVersionId: null,
+              type: "OTHER",
+              fileName: archive.fileName,
+              contentType: old.contentType,
+              sizeBytes: old.sizeBytes,
+              sha256: old.sha256,
+              content: old.content ? Uint8Array.from(old.content) : null,
+              storageKey: old.storageKey,
+              caption: archive.caption,
+              uploadedById: old.uploadedById,
+              createdAt: archive.createdAt,
+            },
+            select: { id: true },
+          });
+        const replaced = await transaction.worksheetDocument.updateMany({
+          where: { id: old.id, sha256: old.sha256 },
+          data: {
+            content: Uint8Array.from(document.content),
+            storageKey: null,
+            thumbnail: null,
+            sizeBytes: document.sizeBytes,
+            sha256: document.sha256,
+          },
+        });
+        if (replaced.count !== 1) throw new SheetReplaceLost();
+        return { ok: true, changed: true } as const;
+      });
+    } catch (error) {
+      if (error instanceof SheetReplaceLost)
+        return { ok: false, reason: "CONFLICT" };
+      throw error;
+    }
   }
 
   /**
@@ -1848,17 +2141,46 @@ export class WorksheetsRepository extends Repository {
      * KIMARAD, tehat a helyi zold errol semmit nem allitott.
      */
     requireSent: boolean;
+    /** Belső kolléga útja (gépelt név, saját aláírás, mobil): a hiányzó jegyet a rendszer nyitja meg. */
+    openTicketIfMissing: boolean;
     now: Date;
   }): Promise<WorksheetSignResult> {
-    return this.database.$transaction(async (transaction) => {
-      const current = await transaction.worksheetVersion.findFirst({
-        where: { worksheetId: input.worksheetId },
-        orderBy: { version: "desc" },
-        select: { id: true, status: true },
-      });
-      if (!current) return { ok: false, reason: "NOT_FOUND" } as const;
+    return withAutoTicketRetry(() =>
+      this.database.$transaction(async (transaction) => {
+        const current = await transaction.worksheetVersion.findFirst({
+          where: { worksheetId: input.worksheetId },
+          orderBy: { version: "desc" },
+          select: { id: true, status: true },
+        });
+        if (!current) return { ok: false, reason: "NOT_FOUND" } as const;
 
-      /*
+        /*
+        A JEGY-KAPU A TRANZAKCIÓBAN IS, MINDEN ÍRÁS ELŐTT. A szolgáltatás a partnert már a kérés elején megállítja;
+        itt a döntés a tranzakció saját olvasásán áll, és egy visszaadott (nem dobott) `NO_TICKET` így nem hagy maga
+        után aláírt, jegy nélküli lapot.
+      */
+        const sheet = await transaction.worksheet.findUniqueOrThrow({
+          where: { id: input.worksheetId },
+          select: {
+            serviceJobId: true,
+            linkedToJob: { select: { serviceJobId: true } },
+          },
+        });
+        const decision = autoTicketDecision({
+          serviceJobId: sheet.serviceJobId,
+          linkedJobId: sheet.linkedToJob?.serviceJobId ?? null,
+        });
+        /*
+          A KT-HOZ KÖTÖTT LAP JEGY NÉLKÜL IS ALÁÍRHATÓ (Balázs, 2026-11-24 10:49 UTC, Luca KAR-2026-021 lapja; a 2026-11-18-i
+          döntés, e2651523: a karbantartási lap munkalapként él, hibajegy NÉLKÜL). Eddig itt `maintenance-link` is NO_TICKET volt
+          (6f374841, 2026-11-20: a KT-hoz kötött lap nem kap mellé javítási jegyet): a jegyet jól nem nyitotta, de az aláírást is
+          megtagadta, és a kiküldés jegy nélkül ment, tehát egy lap kiküldhető volt, de aláírhatatlan. A jegy-kapu a jegy NÉLKÜLI,
+          de KT-hez nem kötött lapon áll (a partner útján `open`, és nem nyithat).
+        */
+        if (decision === "open" && !input.openTicketIfMissing)
+          return { ok: false, reason: "NO_TICKET" } as const;
+
+        /*
         KET FELTETEL, ES A MASODIK 2026-09-21 OTA ALL ITT: a lap legyen
         KIALLITVA (`AWAITING_SIGNATURE`) ES KI IS KULDVE alairasra.
 
@@ -1871,44 +2193,70 @@ export class WorksheetsRepository extends Repository {
         sort a bukas utan -- nem azert, hogy "szebb" legyen az uzenet, hanem mert
         egy "nem irhato ala" mondat a ket esetre MAST jelent.
       */
-      const claimed = await transaction.worksheetVersion.updateMany({
-        where: {
-          id: current.id,
-          status: "AWAITING_SIGNATURE",
-          ...(input.requireSent ? { sentForSignatureAt: { not: null } } : {}),
-        },
-        data: {
-          status: input.decision === "ACCEPTED" ? "SIGNED" : "REJECTED",
-        },
-      });
-      if (claimed.count !== 1) {
-        const allapot = await transaction.worksheetVersion.findUnique({
-          where: { id: current.id },
-          select: { status: true, sentForSignatureAt: true },
+        const claimed = await transaction.worksheetVersion.updateMany({
+          where: {
+            id: current.id,
+            status: "AWAITING_SIGNATURE",
+            ...(input.requireSent ? { sentForSignatureAt: { not: null } } : {}),
+          },
+          data: {
+            status: input.decision === "ACCEPTED" ? "SIGNED" : "REJECTED",
+          },
         });
-        return {
-          ok: false,
-          reason:
-            input.requireSent && allapot?.status === "AWAITING_SIGNATURE"
-              ? "NOT_SENT"
-              : "NOT_AWAITING_SIGNATURE",
-        } as const;
-      }
+        if (claimed.count !== 1) {
+          const allapot = await transaction.worksheetVersion.findUnique({
+            where: { id: current.id },
+            select: { status: true, sentForSignatureAt: true },
+          });
+          return {
+            ok: false,
+            reason:
+              input.requireSent && allapot?.status === "AWAITING_SIGNATURE"
+                ? "NOT_SENT"
+                : "NOT_AWAITING_SIGNATURE",
+          } as const;
+        }
 
-      await transaction.worksheetVersionSignature.create({
-        data: {
-          worksheetVersionId: current.id,
-          decision: input.decision,
-          signerName: input.signerName,
-          signerUserId: input.signerUserId,
-          signerSource: input.signerSource,
-          signedByUserId: input.actorUserId,
-          signedAt: input.now,
-          note: input.note,
-        },
-      });
+        // A JEGY AZ ALÁÍRÁS SORA ÉS A VÉGLEGES LAP ELŐTT: a lap a jegy számával készül el.
+        const autoTicket =
+          decision === "open"
+            ? await openTicketForWorksheet(transaction, {
+                worksheetId: input.worksheetId,
+                actorUserId: input.actorUserId,
+                trigger: "sign",
+                now: input.now,
+              })
+            : null;
 
-      /*
+        await transaction.worksheetVersionSignature.create({
+          data: {
+            worksheetVersionId: current.id,
+            decision: input.decision,
+            signerName: input.signerName,
+            signerUserId: input.signerUserId,
+            signerSource: input.signerSource,
+            signedByUserId: input.actorUserId,
+            signedAt: input.now,
+            note: input.note,
+          },
+        });
+
+        /*
+          AZ ELFOGADOTT ALÁÍRÁS LÉPTETI AZ ESZKÖZ UTOLSÓ ELVÉGZÉSÉT (kártya c8f4ec0c): ha a lap fajtával rendelkező
+          karbantartási laphoz tartozik, az eszközök esedékessége ugyanebben a tranzakcióban mozdul. Elutasított aláírás
+          nem léptet. A lépés tartalma és az indoka: `advanceAssetMaintenance`.
+        */
+        if (input.decision === "ACCEPTED")
+          await advanceAssetMaintenance(transaction, {
+            worksheetId: input.worksheetId,
+            jobIds: [
+              sheet.serviceJobId,
+              sheet.linkedToJob?.serviceJobId,
+            ].filter((id): id is string => typeof id === "string"),
+            signedAt: input.now,
+          });
+
+        /*
         A VEGLEGES LAP ITT KESZUL EL -- ES A SORREND A LENYEG, NEM A HELY.
 
         A lap tartalmat ugyanaz a fuggveny allitja elo, mint a lezaraskor. A
@@ -1929,18 +2277,27 @@ export class WorksheetsRepository extends Repository {
         ez a tetel lezar. Es tartalmilag sem vegleges: elutasitas utan a munka
         folytatodik, uj lappal.
       */
-      const vegleges = signedSheetTypeFor(input.decision);
-      if (vegleges)
-        await this.writeGeneratedSheet(
-          transaction,
-          input.worksheetId,
-          current.id,
-          input.actorUserId,
-          vegleges,
-        );
+        const vegleges = signedSheetTypeFor(input.decision);
+        if (vegleges)
+          await this.writeGeneratedSheet(
+            transaction,
+            input.worksheetId,
+            current.id,
+            input.actorUserId,
+            vegleges,
+          );
 
-      return { ok: true } as const;
-    });
+        return {
+          ok: true,
+          autoTicket: autoTicket
+            ? { id: autoTicket.id, jobNumber: autoTicket.jobNumber }
+            : null,
+          ...(decision === "maintenance-link" && sheet.linkedToJob
+            ? { maintenanceJobId: sheet.linkedToJob.serviceJobId }
+            : {}),
+        } as const;
+      }),
+    );
   }
 
   private async writeLines(
@@ -2180,6 +2537,7 @@ export class WorksheetsRepository extends Repository {
   ): Promise<{
     worksheetCreatedById: string | null;
     serviceJobOpenedById: string | null;
+    serviceJobKind: "REPAIR" | "MAINTENANCE" | null;
     rows: {
       id: string;
       body: string;
@@ -2192,7 +2550,7 @@ export class WorksheetsRepository extends Repository {
       where: { id: worksheetId },
       select: {
         createdById: true,
-        serviceJob: { select: { openedById: true } },
+        serviceJob: { select: { openedById: true, kind: true } },
         entries: {
           orderBy: { createdAt: "asc" },
           select: {
@@ -2200,6 +2558,7 @@ export class WorksheetsRepository extends Repository {
             body: true,
             createdAt: true,
             updatedAt: true,
+            authorName: true,
             author: { select: { displayName: true } },
           },
         },
@@ -2209,10 +2568,11 @@ export class WorksheetsRepository extends Repository {
     return {
       worksheetCreatedById: worksheet.createdById,
       serviceJobOpenedById: worksheet.serviceJob?.openedById ?? null,
+      serviceJobKind: worksheet.serviceJob?.kind ?? null,
       rows: worksheet.entries.map((row) => ({
         id: row.id,
         body: row.body,
-        authorName: row.author?.displayName ?? null,
+        authorName: entryAuthorName(row),
         createdAt: row.createdAt,
         updatedAt: row.updatedAt,
       })),
@@ -2267,11 +2627,17 @@ export class WorksheetsRepository extends Repository {
     body: string;
     authorId: string;
   }): Promise<void> {
+    const author = await this.database.user.findUnique({
+      where: { id: input.authorId },
+      select: { displayName: true },
+    });
     await this.database.worksheetEntry.create({
       data: {
         worksheetId: input.worksheetId,
         body: input.body,
         authorId: input.authorId,
+        // frozen at writing time (card f450672c)
+        authorName: author?.displayName ?? null,
       },
     });
   }
@@ -2420,6 +2786,10 @@ export class WorksheetsRepository extends Repository {
     thumbnail: Buffer | null;
     caption: string | null;
     actorUserId: string;
+    /** A karbantartási fázis, az eszköz és a telefon idempotencia-kulcsa (593d8014); a régi hívóknál hiányzik. */
+    phase?: WorksheetPhotoPhase | null;
+    assetId?: string | null;
+    clientOperationId?: string | null;
   }) {
     return this.database.worksheetDocument.create({
       data: {
@@ -2440,17 +2810,79 @@ export class WorksheetsRepository extends Repository {
         thumbnail: input.thumbnail ? Uint8Array.from(input.thumbnail) : null,
         caption: input.caption,
         uploadedById: input.actorUserId,
+        phase: input.phase ?? null,
+        assetId: input.assetId ?? null,
+        clientOperationId: input.clientOperationId ?? null,
       },
+      select: WORKSHEET_DOCUMENT_SUMMARY_SELECT,
+    });
+  }
+
+  /** A telefon újraküldött feltöltése: a korábbi sor, a lapjával és a feltöltőjével (az idempotencia-ellenőrzéshez). */
+  async documentByClientOperationId(clientOperationId: string) {
+    const row = await this.database.worksheetDocument.findUnique({
+      where: { clientOperationId },
       select: {
-        id: true,
-        type: true,
-        fileName: true,
-        contentType: true,
-        sizeBytes: true,
-        sha256: true,
-        caption: true,
-        createdAt: true,
+        ...WORKSHEET_DOCUMENT_SUMMARY_SELECT,
+        worksheetId: true,
+        uploadedById: true,
       },
+    });
+    if (!row) return null;
+    const { worksheetId, uploadedById, ...document } = row;
+    return { worksheetId, uploadedById, document };
+  }
+
+  /**
+   * A KEZDÉS ÉS A BEFEJEZÉS ÍRÁSA, FELTÉTELESEN: csak az üres mezőt tölti ki (`updateMany` a `null`-ra). Egy sorból újraküldött kezdés így
+   * nem írja felül az első időpontot; a visszatérés az érintett sorok száma, a hívó ebből tudja, hogy már megvolt.
+   * A befejezés a piszkozat verzió leírását is írhatja, ugyanabban a tranzakcióban: a kötelező leírás a verzió `description` mezőjébe megy (acrobot 63878).
+   * Ha a kezdés még hiányzik, a befejezés tölti ki (a telefon sorában a kettő sorrendje nem garantált).
+   */
+  async setWorkStarted(
+    id: string,
+    input: { at: Date; byUserId: string },
+  ): Promise<number> {
+    const result = await this.database.worksheet.updateMany({
+      where: { id, workStartedAt: null },
+      data: { workStartedAt: input.at, workStartedById: input.byUserId },
+    });
+    return result.count;
+  }
+
+  async setWorkFinished(
+    id: string,
+    input: {
+      /** A kezdés ideje, ha a kezdés még nem ért be a sorból: csak az üres mezőt tölti ki. */
+      startedAt: Date;
+      at: Date;
+      byUserId: string;
+      draftVersion: { id: string; description: string } | null;
+    },
+  ): Promise<number> {
+    return this.database.$transaction(async (transaction) => {
+      await transaction.worksheet.updateMany({
+        where: { id, workStartedAt: null },
+        data: {
+          workStartedAt: input.startedAt,
+          workStartedById: input.byUserId,
+        },
+      });
+      if (input.draftVersion)
+        await transaction.worksheetVersion.updateMany({
+          where: {
+            id: input.draftVersion.id,
+            worksheetId: id,
+            status: "DRAFT",
+            closedAt: null,
+          },
+          data: { description: input.draftVersion.description },
+        });
+      const result = await transaction.worksheet.updateMany({
+        where: { id, workFinishedAt: null },
+        data: { workFinishedAt: input.at, workFinishedById: input.byUserId },
+      });
+      return result.count;
     });
   }
 
@@ -2498,6 +2930,8 @@ export class WorksheetsRepository extends Repository {
       where: { id: documentId, worksheetId },
       select: {
         id: true,
+        type: true,
+        caption: true,
         fileName: true,
         contentType: true,
         sizeBytes: true,
@@ -2514,12 +2948,16 @@ export class WorksheetsRepository extends Repository {
       orderBy: { createdAt: "asc" },
       select: {
         id: true,
+        // a verzió: a lezáráskori lapot elrejti az ugyanahhoz a verzióhoz tartozó aláírt (`hideSupersededIssuedSheets`), a válaszba nem kerül
+        worksheetVersionId: true,
         type: true,
         fileName: true,
         contentType: true,
         sizeBytes: true,
         sha256: true,
         caption: true,
+        phase: true,
+        assetId: true,
         createdAt: true,
       },
     });

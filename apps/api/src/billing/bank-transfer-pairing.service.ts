@@ -8,6 +8,7 @@ import {
 } from "@nestjs/common";
 import { Repository, prisma } from "@acropora/database";
 import {
+  BANK_TRANSFER_POSSIBLE_DOUBLE_TEXT,
   BANK_TRANSFER_REFUSAL_TEXT,
   type AuthenticatedUser,
   type BankTransferCreditView,
@@ -26,8 +27,9 @@ import {
 } from "../integrations/szamlazz/szamlazz-agent.client.js";
 import { StubSzamlazzAgentClient } from "../integrations/szamlazz/szamlazz-agent-stub.client.js";
 import {
+  bankTransferListed,
   decideBankCredit,
-  decideBankTransfer,
+  decideBankTransfers,
   loadBankTransfers,
   pairBankCredit,
   type BankTransferDecision,
@@ -54,7 +56,12 @@ export function decisionView(
     : {
         markable: false,
         refusal: decision.refusal,
-        reason: BANK_TRANSFER_REFUSAL_TEXT[decision.refusal],
+        ...(decision.sharedWith?.length
+          ? {
+              reason: BANK_TRANSFER_POSSIBLE_DOUBLE_TEXT,
+              possibleDouble: true,
+            }
+          : { reason: BANK_TRANSFER_REFUSAL_TEXT[decision.refusal] }),
         detail: decision.detail,
       };
 }
@@ -112,20 +119,17 @@ export class BankTransferPairingService {
 
   /** The credits since `from`; without `all`, only those whose text names one of ours or that wrote a mark. */
   async list(from: string, all = false): Promise<BankTransferCreditView[]> {
-    const { credits, invoices } = await loadBankTransfers(from);
+    const { credits, invoices, debits } = await loadBankTransfers(from);
     const written = await this.repository.writtenFor(credits.map((c) => c.id));
+    const decisions = decideBankTransfers(credits, invoices, debits);
     return credits
-      .map((credit) => ({
+      .map((credit, index) => ({
         credit,
-        decision: decideBankTransfer(credit, invoices),
+        decision: decisions[index]!,
         written: written.get(credit.id) ?? [],
       }))
-      .filter(
-        ({ decision, written: marks }) =>
-          all ||
-          marks.length > 0 ||
-          decision.markable ||
-          decision.refusal !== "NO_REFERENCE",
+      .filter(({ decision, written: marks }) =>
+        bankTransferListed(decision, marks, all),
       )
       .reverse()
       .map(({ credit, decision, written: marks }) => ({

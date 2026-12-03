@@ -18,12 +18,17 @@ import {
 } from "./settings-overview-page";
 import { WebshopSettingsPage } from "./webshop-settings-page";
 
+// the pages draw PilotThemeRoot since Picasso 3.16, and its font is a build-time asset
+vi.mock("next/font/local", () => ({
+  default: () => ({ className: "pilot-inter-stub", variable: "pilot-inter" }),
+}));
+
 /*
   THE WEBSHOP SETTINGS PAGE (Balázs, 2026-10-26 13:05 UTC, msg
   1564263673932026020; acrobot's decision). WHAT TURNS RED: a card links to a
   page that does not exist; a card shows to someone its own entry or right
-  would hide it from; the feature-gated home page card ignores the served
-  switch; the menu entry's rule drifts from the union of its cards.
+  would hide it from; a feature-gated card (the home page, the coupons) ignores
+  its served switch; the menu entry's rule drifts from the union of its cards.
 */
 const auth = vi.hoisted(() => ({
   role: "OWNER" as UserRole,
@@ -79,8 +84,23 @@ describe("Webshop beállítások", () => {
       "/admin/integrations/unas/connection",
       "/admin/integrations/unas",
       "/admin/integrations/medusa/connection",
+      // the stored price stops list (task t-20261117-arstop-web): no menu entry, the endpoint asks inventory.view
+      "/admin/integrations/medusa/price-stops",
+      "/admin/integrations/medusa/redirect-plan",
       "/beallitasok/rendeles-elavulas",
       "/beallitasok/levelsablonok?csoport=webshop",
+      // the coupons (card 393ae5cb): behind their own served switch, like the home page
+      "/webshop/kuponok",
+      // the customer discount (card 20713f62): the same switch and right as the coupons
+      "/webshop/egyedi-kedvezmenyek",
+      // the gift cards (card 495c0007): behind their own served switch
+      "/webshop/ajandekkartyak",
+      // the shipping fees and payment methods (card e0e2378b): behind their own served switch
+      "/webshop/szallitas-fizetes",
+      // the loyalty redemption and the Omnibus threshold (acrobot 60467): behind their own served switch
+      "/webshop/arszabalyok",
+      // the customer texts (card 7bfca4eb): behind their own served switch
+      "/webshop/vevoi-szovegek",
       "/admin/kezdolap",
     ]);
     expect(links.filter((link) => !existsSync(oldalFajlja(link.href)))).toEqual(
@@ -91,16 +111,29 @@ describe("Webshop beállítások", () => {
     expect(existsSync(oldalFajlja("/webshop/beallitasok"))).toBe(true);
   });
 
-  it("shows the owner every card, the home page one only with the served switch", () => {
+  it("shows the owner every card, the home page and the coupon ones only with their served switches", () => {
     render(<WebshopSettingsPage />);
     expect(screen.getByRole("heading", { name: "Webshop beállítások" }));
     const without = hrefsOnScreen();
     expect(without).not.toContain("/admin/kezdolap");
+    expect(without).not.toContain("/webshop/kuponok");
+    expect(without).not.toContain("/webshop/egyedi-kedvezmenyek");
+    expect(without).not.toContain("/webshop/szallitas-fizetes");
+    expect(without).not.toContain("/webshop/ajandekkartyak");
+    expect(without).not.toContain("/webshop/arszabalyok");
+    expect(without).not.toContain("/webshop/vevoi-szovegek");
     expect(without).toContain("/admin/integrations/medusa/connection");
   });
 
-  it("the served home page switch brings its card", () => {
-    auth.navigation = [{ id: "homepage-content" }];
+  it("the served switches bring their cards", () => {
+    auth.navigation = [
+      { id: "homepage-content" },
+      { id: "webshop-coupons" },
+      { id: "webshop-shipping-settings" },
+      { id: "webshop-price-rules" },
+      { id: "webshop-customer-texts" },
+      { id: "webshop-gift-cards" },
+    ];
     render(<WebshopSettingsPage />);
     expect(hrefsOnScreen().sort()).toEqual(
       links.map((link) => link.href).sort(),
@@ -108,7 +141,14 @@ describe("Webshop beállítások", () => {
   });
 
   it("shows each role exactly the cards its rights reach", () => {
-    auth.navigation = [{ id: "homepage-content" }];
+    auth.navigation = [
+      { id: "homepage-content" },
+      { id: "webshop-coupons" },
+      { id: "webshop-shipping-settings" },
+      { id: "webshop-price-rules" },
+      { id: "webshop-customer-texts" },
+      { id: "webshop-gift-cards" },
+    ];
     for (const role of USER_ROLES) {
       auth.role = role;
       const { unmount } = render(<WebshopSettingsPage />);
@@ -143,5 +183,24 @@ describe("Webshop beállítások", () => {
     expect(
       USER_ROLES.some((role) => !links.some((l) => linkVisible(l, role))),
     ).toBe(true);
+  });
+
+  // t-20261203-torzskartya-szoveg-eles (acrobot 65429): in production the Customer texts page holds the card's group alone, and the tile must say so
+  it("the Customer texts card tells the truth: the shop's texts where they are on the page, the loyalty card's alone where only the card is on", () => {
+    auth.role = "OWNER";
+    auth.navigation = [
+      { id: "webshop-customer-texts" },
+      { id: "webshop-customer-texts-shop" },
+    ];
+    const { unmount } = render(<WebshopSettingsPage />);
+    expect(screen.getByText(/Pénztár, rendelés, elállás/)).toBeTruthy();
+    unmount();
+    // production: the card is on, the webshop texts' switch is off
+    auth.navigation = [{ id: "webshop-customer-texts" }];
+    render(<WebshopSettingsPage />);
+    expect(screen.queryByText(/Pénztár, rendelés, elállás/)).toBeNull();
+    expect(screen.getByText(/Apple Wallet, Google Wallet/)).toBeTruthy();
+    // the card still leads to the same page
+    expect(hrefsOnScreen()).toContain("/webshop/vevoi-szovegek");
   });
 });

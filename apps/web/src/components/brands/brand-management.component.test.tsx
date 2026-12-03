@@ -41,6 +41,12 @@ vi.mock("@/components/auth/auth-provider", () => ({
 vi.mock("@/lib/api/brands", () => ({ brandsApi: api }));
 const homepage = vi.hoisted(() => ({ uploadImage: vi.fn() }));
 vi.mock("@/lib/api/homepage-content", () => ({ homepageContentApi: homepage }));
+// A KATALÓGUS-MŰVELETEK PANELJE mountkor lekéri az áttekintést; mockolatlanul a hívás 127.0.0.1:3000-re ment (ECONNREFUSED, task d3d8c2c9). A termelés-szerű "nem engedélyezett" válasz: a panel nem rajzol semmit, ami ennek a specnek a tárgya lenne.
+vi.mock("@/lib/api/catalog-actions", () => ({
+  catalogActionsApi: {
+    overview: async () => ({ enabled: false, actions: [] }),
+  },
+}));
 
 const owner: Session = {
   id: "s",
@@ -161,8 +167,10 @@ describe("Brand management UI", () => {
         }),
       ),
     );
-    expect(router.push).toHaveBeenCalledWith(
-      expect.stringContaining("brandCreated=b1"),
+    await waitFor(() =>
+      expect(router.push).toHaveBeenCalledWith(
+        expect.stringContaining("brandCreated=b1"),
+      ),
     );
   });
   /*
@@ -171,6 +179,25 @@ describe("Brand management UI", () => {
     endpoint is a 404); the uploaded address not landing in the URL field, so
     the save would not store it; a failed upload not said.
   */
+  /*
+    PICASSO LELTÁR 3.23: a Változások mentése a lap közepén áll, alatta Aliasok, Használat, Audit. What turns these red: the sentence on
+    the save's scope missing on an existing brand (or shown on a new one, which has no aliases); the alias button free to wrap.
+  */
+  it("says what the save covers on an existing brand, and the alias button does not wrap", async () => {
+    render(<BrandEditorPage brandId="b1" />);
+    await screen.findByText("Használat és források");
+    expect(screen.getByTestId("brand-save-scope").textContent).toContain(
+      "az archiválás külön művelet",
+    );
+    expect(
+      screen.getByRole("button", { name: "Alias hozzáadása" }).parentElement!
+        .className,
+    ).toContain("whitespace-nowrap");
+    cleanup();
+    render(<BrandEditorPage />);
+    expect(screen.queryByTestId("brand-save-scope")).toBeNull();
+  });
+
   it("offers the logo upload only where the home page editor is served, and the address goes into the save", async () => {
     render(<BrandEditorPage brandId="b1" />);
     await screen.findByText("Használat és források");

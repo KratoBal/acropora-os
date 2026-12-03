@@ -2,6 +2,7 @@ import type {
   InventoryCountApplyResult,
   InventoryCountDetail,
   InventoryCountListResponse,
+  InventoryCountSortField,
   InventoryCountUploadResult,
   StockItemReconciliationPage,
   StockItemReconciliationSummary,
@@ -15,6 +16,8 @@ export interface InventoryCountListQuery {
   page?: number;
   pageSize?: number;
   status?: "DRAFT" | "UPLOADED" | "CORRECTED";
+  sort?: InventoryCountSortField;
+  direction?: "asc" | "desc";
 }
 
 function listQueryString(query: InventoryCountListQuery): string {
@@ -22,6 +25,10 @@ function listQueryString(query: InventoryCountListQuery): string {
   if (query.page) params.set("page", String(query.page));
   if (query.pageSize) params.set("pageSize", String(query.pageSize));
   if (query.status) params.set("status", query.status);
+  if (query.sort && query.direction) {
+    params.set("sort", query.sort);
+    params.set("direction", query.direction);
+  }
   return params.toString();
 }
 
@@ -243,12 +250,18 @@ export const stockSyncOutboxApi = {
 
   list(
     token: string,
-    query: { status?: StockSyncOutboxStatus; limit?: number } = {},
+    query: {
+      status?: StockSyncOutboxStatus;
+      limit?: number;
+      /** A lapozás kezdete a legújabbtól számítva; nélküle az első oldal. */
+      offset?: number;
+    } = {},
     signal?: AbortSignal,
   ) {
     const params = new URLSearchParams();
     if (query.status) params.set("status", query.status);
     if (query.limit) params.set("limit", String(query.limit));
+    if (query.offset) params.set("offset", String(query.offset));
     const suffix = params.toString() ? `?${params.toString()}` : "";
     return apiRequest<StockSyncOutboxRow[]>(`${OUTBOX_BASE}${suffix}`, token, {
       signal,

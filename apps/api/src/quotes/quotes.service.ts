@@ -72,14 +72,25 @@ export class QuotesService {
   ): Promise<QuoteListResponse> {
     permission(user);
     const result = await this.repository.list(page, pageSize, filter);
-    const totals = await this.repository.netTotals(
-      result.items.flatMap((row) => row.versions.map((v) => v.id)),
+    const versionIds = result.items.flatMap((row) =>
+      row.versions.map((v) => v.id),
     );
+    const [totals, grossTotals, sources] = await Promise.all([
+      this.repository.netTotals(versionIds),
+      this.repository.grossTotals(versionIds),
+      this.repository.copySources(result.items.map((row) => row.id)),
+    ]);
     return {
       total: result.total,
-      items: result.items.map((row) =>
-        quoteListItemDto(row, totals, result.expired.has(row.id)),
-      ),
+      items: result.items.map((row) => ({
+        ...quoteListItemDto(
+          row,
+          totals,
+          grossTotals,
+          result.expired.has(row.id),
+        ),
+        copiedFrom: sources.get(row.id) ?? null,
+      })),
       page,
       pageSize,
     };
@@ -88,7 +99,25 @@ export class QuotesService {
     permission(user);
     const row = await this.repository.find(id);
     if (!row) throw new NotFoundException("Az ajánlat nem található.");
-    return quoteDto(row, user);
+    const base = quoteDto(row, user);
+    const copiedFrom =
+      (await this.repository.copySources([row.id])).get(row.id) ?? null;
+    const dto = { ...base, copiedFrom };
+    // a visszavont ajánlat lapja megmondja, mi lett a helyette (Luca, acrobot 64908): a másolat(ok), a legújabb elöl
+    if (row.status !== "CANCELLED") return dto;
+    const copies = await this.repository.replacementsOf(
+      row.id,
+      row.versions.map((v) => v.id),
+    );
+    return {
+      ...dto,
+      replacedBy: copies.map((c) => ({
+        id: c.id,
+        quoteNumber: c.quoteNumber,
+        status: c.status,
+        createdAt: c.createdAt.toISOString(),
+      })),
+    };
   }
   async create(input: CreateQuoteFromTemplateInput, user: AuthenticatedUser) {
     permission(user, true);
@@ -147,9 +176,11 @@ export class QuotesService {
     try {
       const row = await this.repository.update(id, clean, user.id);
       if (!row) throw new NotFoundException("Az ajánlat nem található.");
+      const versionIds = row.versions.map((v) => v.id);
       return quoteListItemDto(
         row,
-        await this.repository.netTotals(row.versions.map((v) => v.id)),
+        await this.repository.netTotals(versionIds),
+        await this.repository.grossTotals(versionIds),
       );
     } catch (e) {
       writeError(e);

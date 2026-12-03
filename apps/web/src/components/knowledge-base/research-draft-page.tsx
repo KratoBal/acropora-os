@@ -234,6 +234,12 @@ export function ResearchDraftPage() {
   const canManage = Boolean(
     session && hasPermission(session.user, PERMISSIONS.KNOWLEDGE_MANAGE),
   );
+  // the unverified draft into Tartalom (R3) also writes a content item
+  const canDraftArticle = Boolean(
+    canManage &&
+    session &&
+    hasPermission(session.user, PERMISSIONS.CONTENT_MANAGE),
+  );
 
   const [list, setList] = useState<ResearchDraftRow[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -484,7 +490,12 @@ export function ResearchDraftPage() {
               </PilotCard>
             )
           ) : (
-            <DraftView draft={shown} labels={labels} />
+            <DraftView
+              draft={shown}
+              labels={labels}
+              token={token}
+              canDraftArticle={canDraftArticle}
+            />
           )}
         </div>
       </div>
@@ -493,12 +504,77 @@ export function ResearchDraftPage() {
   );
 }
 
+/**
+ * AZ ELLENŐRIZETLEN VÁZLAT A TARTALOMBA (kártya 77f91576, R3; Balázs 2026-12-01). A cikk ellenőrizetlen jelöléssel születik,
+ * ami nem vehető le: amíg minden mondata nem hivatkozik ellenőrzött állításra vagy jóváhagyott következtetésre, nem hagyható
+ * jóvá, nem ütemezhető és nem publikálható.
+ */
+function UnverifiedToContent({
+  draftId,
+  token,
+}: {
+  draftId: string;
+  token: string;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [made, setMade] = useState<string | null>(null);
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-3">
+        <PilotButton
+          variant="secondary"
+          disabled={busy || made !== null}
+          onClick={() => {
+            setBusy(true);
+            setError(null);
+            knowledgeBaseApi
+              .articleDraftFromResearchDraft(token, draftId)
+              .then((result) => setMade(result.contentId))
+              .catch((cause: unknown) =>
+                setError(
+                  (cause as Error)?.message ?? "A vázlat nem készült el.",
+                ),
+              )
+              .finally(() => setBusy(false));
+          }}
+        >
+          Ellenőrizetlen vázlat a Tartalomba
+        </PilotButton>
+        {made ? (
+          <span className="text-sm text-pilot-grey-700">
+            Elkészült, ellenőrizetlen jelöléssel.{" "}
+            <a
+              href={`/tartalom/${encodeURIComponent(made)}/cikk`}
+              className="font-medium text-pilot-aqua-700 underline"
+            >
+              Megnyitás a szerkesztőben
+            </a>
+          </span>
+        ) : null}
+      </div>
+      <p className="text-xs text-pilot-grey-500">
+        A cikk ellenőrizetlen jelölést kap, ami nem vehető le. Amíg minden
+        mondata nem hivatkozik ellenőrzött állításra vagy jóváhagyott
+        következtetésre, nem hagyható jóvá, nem ütemezhető és nem publikálható.
+      </p>
+      {error ? (
+        <Alert variant="danger" title="Hiba" description={error} />
+      ) : null}
+    </div>
+  );
+}
+
 function DraftView({
   draft,
   labels,
+  token,
+  canDraftArticle,
 }: {
   draft: ResearchDraftDetail;
   labels: Labels;
+  token: string;
+  canDraftArticle: boolean;
 }) {
   const report = draft.report;
   const dropped = [
@@ -578,6 +654,10 @@ function DraftView({
               )}
             </p>
           </section>
+        ) : null}
+
+        {draft.status === "DRAFT" && draft.summary && canDraftArticle ? (
+          <UnverifiedToContent draftId={draft.id} token={token} />
         ) : null}
 
         {draft.status !== "RUNNING" ? (

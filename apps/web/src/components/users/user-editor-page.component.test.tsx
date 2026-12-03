@@ -8,12 +8,17 @@ import {
 import type { Session } from "@acropora/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { usersApi } from "@/lib/api/users";
 import { UserEditorPage } from "./user-editor-page";
 
 const router = vi.hoisted(() => ({ push: vi.fn() }));
 const auth = vi.hoisted(() => ({ session: null as Session | null }));
 
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
+// the editor draws PilotThemeRoot since Picasso 3.20 slice 2, and its font is a build-time asset
+vi.mock("next/font/local", () => ({
+  default: () => ({ className: "pilot-inter-stub", variable: "pilot-inter" }),
+}));
 vi.mock("@/components/auth/auth-provider", () => ({
   useAuth: () => ({ session: auth.session }),
 }));
@@ -27,6 +32,8 @@ vi.mock("@acropora/types", () => ({
   PERMISSIONS: { USERS_MANAGE: "users.manage" },
   hasPermission: () => true,
   isNavigationEntryVisible: () => false,
+  // a meglévő fiók betöltése (a jelenléti beosztás szakasz) hívja; az új fióknál ez az ág nem fut
+  isAttendanceEmployeeRole: (role: string) => role === "STAFF",
   /*
     KEZZEL IRT TUKOR, NEM A VALODI LISTA -- ES EZ SZANDEKOS.
 
@@ -78,6 +85,12 @@ vi.mock("@acropora/types", () => ({
       description: "A partner portálon hozzárendelheti az eszközöket.",
       audience: "partner",
     },
+    {
+      value: "TICKET_MAIL_AI_WATCH",
+      label: "E-mail AI figyelése",
+      description: "A ticket@ levélből vázlat készül.",
+      audience: "both",
+    },
   ],
 }));
 vi.mock("@/components/service-jobs/partner-picker", () => ({
@@ -111,8 +124,33 @@ vi.mock("@/components/service-jobs/partner-picker", () => ({
 }));
 // a jog-táblázatnak saját tesztje van (`user-permission-table.component.test.tsx`);
 // itt a közös csomag részleges dublőre mellett nem töltődhet be
-vi.mock("./user-permission-table", () => ({
-  UserPermissionTable: () => null,
+// a dupla SAJÁT állapotot tart (mint a valódi táblázat): ezen látszik, ha egy fülváltás lecsatolja a szakaszt
+vi.mock("./user-permission-table", async () => {
+  const { useState } = await import("react");
+  function UserPermissionTable() {
+    const [draft, setDraft] = useState("");
+    return (
+      <>
+        <input
+          aria-label="Jog-vázlat"
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+        />
+        <button type="button">Jogosultságok mentése</button>
+      </>
+    );
+  }
+  return { UserPermissionTable };
+});
+// the visible units have their own test, and the real one fetches: here it would go to the network for every loaded account
+vi.mock("./user-visible-units", () => ({
+  UserVisibleUnits: () => <p>Látható egységek</p>,
+}));
+// a munkarendnek is saját tesztje van; itt csak az számít, melyik fülön áll a mentése
+vi.mock("./user-attendance-schedule", () => ({
+  UserAttendanceSchedule: () => (
+    <button type="button">Munkarend mentése</button>
+  ),
 }));
 vi.mock("./role-labels", () => ({
   ROLE_LABELS: {
@@ -139,10 +177,36 @@ const session: Session = {
   },
 };
 
+/** An internal account (no partner), loaded: since slice 2 the editor always edits a loaded account (the new one has UserCreatePage). */
+const internalUser = {
+  id: "u1",
+  firstName: "Anna",
+  lastName: "Kiss",
+  displayName: "Kiss Anna",
+  nickname: null,
+  email: "anna@acropora.local",
+  role: "VIEWER",
+  isActive: true,
+  hasPassword: true,
+  createdAt: "2026-11-01T10:00:00.000Z",
+  updatedAt: "2026-11-25T10:00:00.000Z",
+  notificationRoles: [],
+  serviceCapabilities: [],
+  isServiceAccount: false,
+  customerId: null,
+  supplierId: null,
+};
+const renderLoaded = async () => {
+  vi.mocked(usersApi.detail).mockResolvedValue(internalUser as never);
+  render(<UserEditorPage userId="u1" />);
+  await screen.findByLabelText("Vezetéknév");
+};
+
 describe("UserEditorPage partner szerepköre", () => {
   beforeEach(() => {
     auth.session = session;
     router.push.mockReset();
+    vi.mocked(usersApi.detail).mockReset();
   });
 
   /**
@@ -159,7 +223,7 @@ describe("UserEditorPage partner szerepköre", () => {
    * olyan lapon is zold lenne, ahol a doboz SOHA nem jelenik meg.
    */
   it("az értesítési jelölőnégyzet csak saját kollégánál jelenik meg", async () => {
-    render(<UserEditorPage />);
+    await renderLoaded();
 
     expect(
       screen.getByRole("checkbox", { name: /Hibajegy-felelős/ }),
@@ -184,7 +248,7 @@ describe("UserEditorPage partner szerepköre", () => {
    * KULON allapot.
    */
   it("a két értesítési szerep egymástól függetlenül kapcsolható", async () => {
-    render(<UserEditorPage />);
+    await renderLoaded();
 
     const hibajegy = screen.getByRole("checkbox", {
       name: /Hibajegy-felelős/,
@@ -222,7 +286,7 @@ describe("UserEditorPage partner szerepköre", () => {
    * ágú kontrollal együtt.
    */
   it("a belsős képesség (audience: internal) csak saját kollégánál jelenik meg", async () => {
-    render(<UserEditorPage />);
+    await renderLoaded();
 
     expect(
       screen.getByRole("checkbox", { name: /Anyag beérkezésének jelölése/ }),
@@ -253,7 +317,7 @@ describe("UserEditorPage partner szerepköre", () => {
    * indul.
    */
   it("a partner-képesség (audience: partner) csak partner-fióknál jelenik meg", async () => {
-    render(<UserEditorPage />);
+    await renderLoaded();
 
     expect(
       screen.queryByRole("checkbox", {
@@ -273,6 +337,31 @@ describe("UserEditorPage partner szerepköre", () => {
   });
 
   /**
+   * A MINDKÉT FIÓKON ÉRTELMES KÉPESSÉG (`audience: "both"`, kártya 1eefb610): az "E-mail AI figyelése" a saját kollégánál ÉS a partner-fióknál is
+   * ott áll. MI PIROSÍT: ha a szűrő csak a két régi értéket ismerné (a "both" egyik ágon sem jelenne meg), vagy ha csak az egyik ágon.
+   */
+  it("a mindkét fiókra való képesség (audience: both) belsősnél és partner-fióknál is megjelenik", async () => {
+    await renderLoaded();
+
+    expect(
+      screen.getByRole("checkbox", { name: /E-mail AI figyelése/ }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Vevő kiválasztása" }));
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("checkbox", {
+          name: /Eszköz hozzárendelése akváriumhoz/,
+        }),
+      ).toBeInTheDocument(),
+    );
+    expect(
+      screen.getByRole("checkbox", { name: /E-mail AI figyelése/ }),
+    ).toBeInTheDocument();
+  });
+
+  /**
    * A KET KESZLET FUGGETLEN ALLAPOTBAN ALL -- Balazs kifejezett kerese
    * (2026-09-22 20:28:56 UTC, "Nem. Ket kulon jelolo legyen").
    *
@@ -281,7 +370,7 @@ describe("UserEditorPage partner szerepköre", () => {
    * bejelolese a masikat is bejelolne, vagy a levetele elvinne a masikat is.
    */
   it("a képesség jelölése nem hat az értesítési szerepekre, és fordítva", async () => {
-    render(<UserEditorPage />);
+    await renderLoaded();
 
     const anyagigenyErtesules = screen.getByRole("checkbox", {
       name: /Anyagigény-felelős/,
@@ -304,7 +393,7 @@ describe("UserEditorPage partner szerepköre", () => {
   });
 
   it("vevő kiválasztásakor csak a Partner szerviz szerepet kínálja és megmagyarázza", async () => {
-    render(<UserEditorPage />);
+    await renderLoaded();
 
     fireEvent.click(screen.getByRole("button", { name: "Vevő kiválasztása" }));
 
@@ -333,7 +422,7 @@ describe("UserEditorPage partner szerepköre", () => {
    * valasztas SEM allitja at a szerepet.
    */
   it("a vevő törlése a szerepkört is visszaveszi", async () => {
-    render(<UserEditorPage />);
+    await renderLoaded();
     const role = screen.getByLabelText("Szerepkör") as HTMLSelectElement;
 
     fireEvent.click(screen.getByRole("button", { name: "Vevő kiválasztása" }));
@@ -345,5 +434,284 @@ describe("UserEditorPage partner szerepköre", () => {
     // ES A VALASZTO UJRA A TELJES LISTAT KINALJA: a szerep tudatos dontes marad,
     // nem egy ottfelejtett ertek.
     expect(within(role).getAllByRole("option")).toHaveLength(2);
+  });
+});
+
+/**
+ * A GÉPI / FLOTTA FIÓK JELÖLŐ A SZERKESZTŐBEN (card b2e74712, acrobot 2026-11-25): eddig csak adatbázis-úton volt állítható. MI PIROSÍT: ha a
+ * kapcsoló új fióknál vagy partner-fióknál is megjelenik (egy partner nem lehet gép, egy új fiók embernek indul); ha a bejelölés nem megy át a
+ * mentésbe; ha egy bejelölt partner-fióknál a mentés mégis igazat küld; ha a betöltött érték nem a jelölőt mutatja.
+ */
+describe("UserEditorPage gépi fiók jelölő", () => {
+  const detail = (over: Record<string, unknown> = {}) => ({
+    id: "u1",
+    firstName: "Acro",
+    lastName: "Bot",
+    displayName: "Acro Bot",
+    nickname: null,
+    email: "bot@acropora.local",
+    role: "VIEWER",
+    isActive: true,
+    hasPassword: true,
+    createdAt: "2026-11-01T10:00:00.000Z",
+    updatedAt: "2026-11-25T10:00:00.000Z",
+    notificationRoles: [],
+    serviceCapabilities: [],
+    isServiceAccount: false,
+    customerId: null,
+    supplierId: null,
+    ...over,
+  });
+  const toggle = () =>
+    screen.getByRole("checkbox", {
+      name: /Gépi \/ flotta fiók/,
+    }) as HTMLInputElement;
+
+  beforeEach(() => {
+    auth.session = session;
+    router.push.mockReset();
+    vi.mocked(usersApi.detail).mockReset();
+    vi.mocked(usersApi.update).mockReset();
+  });
+
+  it("a betöltött jelölőt mutatja, és a bejelölés a mentésben elmegy", async () => {
+    vi.mocked(usersApi.detail).mockResolvedValue(
+      detail({ isServiceAccount: true }) as never,
+    );
+    vi.mocked(usersApi.update).mockResolvedValue(detail() as never);
+    render(<UserEditorPage userId="u1" />);
+    await waitFor(() => expect(toggle().checked).toBe(true));
+    fireEvent.click(toggle());
+    expect(toggle().checked).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: /Változások mentése/ }));
+    await waitFor(() => expect(usersApi.update).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(usersApi.update).mock.calls[0]![2]).toMatchObject({
+      isServiceAccount: false,
+      expectedUpdatedAt: "2026-11-25T10:00:00.000Z",
+    });
+  });
+
+  it("a bejelölés igazként megy, és egy partner-fióknál nincs kapcsoló, és a mentés hamisat küld", async () => {
+    vi.mocked(usersApi.detail).mockResolvedValue(detail() as never);
+    vi.mocked(usersApi.update).mockResolvedValue(detail() as never);
+    const first = render(<UserEditorPage userId="u1" />);
+    await waitFor(() => expect(toggle().checked).toBe(false));
+    fireEvent.click(toggle());
+    fireEvent.click(screen.getByRole("button", { name: /Változások mentése/ }));
+    await waitFor(() => expect(usersApi.update).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(usersApi.update).mock.calls[0]![2]).toMatchObject({
+      isServiceAccount: true,
+    });
+    first.unmount();
+
+    vi.mocked(usersApi.update).mockClear();
+    vi.mocked(usersApi.detail).mockResolvedValue(
+      detail({
+        customerId: "c1",
+        role: "PARTNER_SERVICE",
+        isServiceAccount: true,
+      }) as never,
+    );
+    render(<UserEditorPage userId="u1" />);
+    // wait until the partner account is really loaded (the save button exists then), THEN look for the switch
+    const save = await screen.findByRole("button", {
+      name: /Változások mentése/,
+    });
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText("Szerepkör") as HTMLSelectElement).value,
+      ).toBe("PARTNER_SERVICE"),
+    );
+    expect(
+      screen.queryByRole("checkbox", { name: /Gépi \/ flotta fiók/ }),
+    ).toBeNull();
+    fireEvent.click(save);
+    await waitFor(() => expect(usersApi.update).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(usersApi.update).mock.calls[0]![2]).toMatchObject({
+      isServiceAccount: false,
+    });
+  });
+});
+
+describe("UserEditorPage meglévő fiók űrlapja (Picasso 3.20)", () => {
+  const existing = {
+    id: "u9",
+    firstName: "Béla",
+    lastName: "Nagy",
+    displayName: "Nagy Béla",
+    nickname: null,
+    email: "bela@acropora.local",
+    role: "VIEWER",
+    isActive: true,
+    hasPassword: true,
+    createdAt: "2026-11-01T10:00:00.000Z",
+    updatedAt: "2026-11-25T10:00:00.000Z",
+    notificationRoles: [],
+    serviceCapabilities: [],
+    isServiceAccount: false,
+    customerId: null,
+    supplierId: null,
+  };
+
+  beforeEach(() => {
+    auth.session = session;
+    router.push.mockReset();
+    vi.mocked(usersApi.detail).mockReset();
+  });
+
+  it("meglévő fióknál a gomb a változások mentését mondja", async () => {
+    vi.mocked(usersApi.detail).mockResolvedValue(existing as never);
+    render(<UserEditorPage userId="u9" />);
+    expect(
+      await screen.findByRole("button", { name: "Változások mentése" }),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Felhasználó létrehozása" }),
+    ).toBeNull();
+  });
+
+  it("a kötelező mezők csillagot kapnak (a felolvasónak kötelező), a becenév nem kötelező", async () => {
+    vi.mocked(usersApi.detail).mockResolvedValue(existing as never);
+    render(<UserEditorPage userId="u9" />);
+    await screen.findByRole("button", { name: "Változások mentése" });
+    for (const name of ["Vezetéknév", "Keresztnév", "E-mail cím"]) {
+      const label = screen.getByText(name, { selector: "label" });
+      expect(label.textContent, name).toContain("*");
+      expect(label.textContent, name).toContain("(kötelező)");
+    }
+    const nick = screen.getByText("Becenév", { selector: "label" });
+    expect(nick.textContent).toContain("(nem kötelező)");
+    expect(nick.textContent).not.toContain("*");
+  });
+
+  // Picasso 3.20 slice 2: the editor is on the pilot set (PilotThemeRoot), and it has no new-account branch any more
+  it("a szerkesztő a pilot készleten áll, és nincs benne létrehozó ág", async () => {
+    vi.mocked(usersApi.detail).mockResolvedValue(existing as never);
+    const { container } = render(<UserEditorPage userId="u9" />);
+    await screen.findByRole("button", { name: "Változások mentése" });
+    expect(container.querySelector(".pilot-inter-stub")).not.toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Felhasználó létrehozása" }),
+    ).toBeNull();
+  });
+
+  it("meglévő fióknál nincs jelszó mező az alapadatok között", async () => {
+    vi.mocked(usersApi.detail).mockResolvedValue(existing as never);
+    render(<UserEditorPage userId="u9" />);
+    await screen.findByRole("button", { name: "Változások mentése" });
+    expect(screen.queryByLabelText("Jelszó")).toBeNull();
+  });
+
+  it("a partner-kötés felirata érthető, és megmondja, mit jelent", async () => {
+    vi.mocked(usersApi.detail).mockResolvedValue(existing as never);
+    render(<UserEditorPage userId="u9" />);
+    await screen.findByRole("button", { name: "Változások mentése" });
+    expect(screen.getByText("Partnerhez kötött fiók")).toBeTruthy();
+    expect(
+      screen.getByText(/csak annak a partnernek az adatait látja/),
+    ).toBeTruthy();
+    expect(screen.queryByText("Vevő nevében lép be")).toBeNull();
+  });
+});
+
+/*
+  A MEGLÉVŐ FELHASZNÁLÓ NÉGY FÜLÖN, FÜLENKÉNT EGY MENTÉSSEL (picasso leltár 3.23, acrobot 2026-11-26). MI PIROSÍT: egy fülön újra több mentés
+  gomb látszik; a fülváltás elveszti a félbehagyott szerkesztést; a Munkarend fül olyan fióknál is ott áll, ahol a szakasz nem jelenik meg;
+  egy új felhasználónál fülek jelennek meg.
+*/
+describe("UserEditorPage fülei", () => {
+  const existing = (role: string) => ({
+    id: "u1",
+    firstName: "Anna",
+    lastName: "Kiss",
+    displayName: "Kiss Anna",
+    nickname: null,
+    email: "anna@acropora.local",
+    role,
+    isActive: true,
+    hasPassword: true,
+    createdAt: "2026-11-01T10:00:00.000Z",
+    updatedAt: "2026-11-25T10:00:00.000Z",
+    notificationRoles: [],
+    serviceCapabilities: [],
+    isServiceAccount: false,
+    customerId: null,
+    supplierId: null,
+  });
+  const saves = () =>
+    screen
+      .queryAllByRole("button", { name: /mentése$/ })
+      .map((button) => button.textContent);
+
+  beforeEach(() => {
+    auth.session = session;
+    vi.mocked(usersApi.detail).mockReset();
+  });
+
+  it("minden fülön egy mentés látszik, és csak az övé", async () => {
+    vi.mocked(usersApi.detail).mockResolvedValue(existing("STAFF") as never);
+    render(<UserEditorPage userId="u1" />);
+    const tablist = await screen.findByRole("tablist", {
+      name: "A felhasználó lapjai",
+    });
+    expect(
+      within(tablist)
+        .getAllByRole("tab")
+        .map((t) => t.textContent),
+    ).toEqual(["Adatok", "Jogosultságok", "Munkarend", "Biztonság"]);
+    expect(saves()).toEqual(["Változások mentése"]);
+    for (const [name, save] of [
+      ["Jogosultságok", "Jogosultságok mentése"],
+      ["Munkarend", "Munkarend mentése"],
+      ["Biztonság", "Jelszó mentése"],
+    ] as const) {
+      fireEvent.click(within(tablist).getByRole("tab", { name }));
+      expect(saves()).toEqual([save]);
+    }
+  });
+
+  it("a fülváltás nem veszti el a félbehagyott szerkesztést (egy szakasz saját állapotát sem)", async () => {
+    vi.mocked(usersApi.detail).mockResolvedValue(existing("VIEWER") as never);
+    render(<UserEditorPage userId="u1" />);
+    const tablist = await screen.findByRole("tablist");
+    fireEvent.click(
+      within(tablist).getByRole("tab", { name: "Jogosultságok" }),
+    );
+    fireEvent.change(screen.getByLabelText("Jog-vázlat"), {
+      target: { value: "kezelés" },
+    });
+    fireEvent.click(within(tablist).getByRole("tab", { name: "Biztonság" }));
+    fireEvent.click(
+      within(tablist).getByRole("tab", { name: "Jogosultságok" }),
+    );
+    expect(
+      (screen.getByLabelText("Jog-vázlat") as HTMLInputElement).value,
+    ).toBe("kezelés");
+  });
+
+  it("név nélküli fióknál a cím az e-mail, nem üres", async () => {
+    vi.mocked(usersApi.detail).mockResolvedValue({
+      ...existing("VIEWER"),
+      firstName: "",
+      lastName: "",
+      displayName: "",
+      email: "flotta-smoke@acropora.local",
+    } as never);
+    render(<UserEditorPage userId="u1" />);
+    expect(
+      await screen.findByRole("heading", {
+        level: 1,
+        name: "flotta-smoke@acropora.local",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("a Munkarend fül csak ott áll, ahol a szakasz megjelenne", async () => {
+    vi.mocked(usersApi.detail).mockResolvedValue(existing("VIEWER") as never);
+    render(<UserEditorPage userId="u1" />);
+    const tablist = await screen.findByRole("tablist");
+    expect(
+      within(tablist).queryByRole("tab", { name: "Munkarend" }),
+    ).toBeNull();
   });
 });

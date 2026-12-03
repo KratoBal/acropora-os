@@ -79,7 +79,7 @@ describe("navigation", () => {
     expect(
       group("Webshop").children.map((item) => [item.href, item.label]),
     ).toEqual([
-      ["/webshop", "UNAS Megrendelések"],
+      ["/webshop", "UNAS megrendelések"],
       // 2026-10-05: az új webshop rendelései, a UNAS lista mellett
       ["/webshop/rendelesek", "Rendelések"],
       ["/vevok", "Vevők"],
@@ -193,7 +193,13 @@ describe("navigation", () => {
       ],
       [
         "Pénzügy",
-        ["Számlázás", "NAV számla lekérés", "Hiányzó számlák", "Elszámolások"],
+        [
+          "Számlázás",
+          "NAV számla lekérés",
+          "Hiányzó számlák",
+          "Lejáró számlák",
+          "Elszámolások",
+        ],
       ],
       [
         "Raktár és beszerzés",
@@ -223,12 +229,18 @@ describe("navigation", () => {
       ],
       [
         "Tartalom és tudás",
-        ["Tartalom", "Nyereményjáték", "Tudásbázis", "AI teszt"],
+        [
+          "Tartalom",
+          "Oktatóanyagok",
+          "Nyereményjáték",
+          "Tudásbázis",
+          "AI teszt",
+        ],
       ],
       [
         "Webshop",
         [
-          "UNAS Megrendelések",
+          "UNAS megrendelések",
           "Rendelések",
           "Vevők",
           "Termékek a webshopban",
@@ -257,6 +269,7 @@ describe("navigation", () => {
           "Szállítási jelzők feltöltése",
           "Ajánlat szövegrészletek",
           "Ajánlatsablonok",
+          "Hátralékos megrendelések",
         ],
       ],
     ]);
@@ -407,10 +420,11 @@ describe("navigation", () => {
       ["Törzsadatok", "rental-equipment"],
       ["Törzsadatok", "rental-contract"],
       ["Törzsadatok", "partner-duplicates"],
-      ["Törzsadatok", "partner-migration"],
-      ["Törzsadatok", "shipping-fill"],
+      ["Eljárások", "partner-migration"],
+      ["Eljárások", "shipping-fill"],
       ["Árajánlat", "quote-snippets"],
       ["Árajánlat", "quote-templates"],
+      ["Árajánlat", "partner-order-backlog"],
     ]);
     // egy alcsoport csak a Beállításokban él
     for (const entry of mainNavigation.filter(
@@ -433,7 +447,7 @@ describe("navigation", () => {
     ["/feladataim", "my-tasks", "Feladataim"],
     ["/uzenetek", "messages", "Üzenetek"],
     ["/pos", "pos", "POS"],
-    ["/webshop", "webshop-orders", "UNAS Megrendelések"],
+    ["/webshop", "webshop-orders", "UNAS megrendelések"],
     ["/webshop/rendelesek", "webshop-medusa-orders", "Rendelések"],
     ["/vevok", "webshop-customers", "Vevők"],
     ["/webshop/termekek", "webshop-products", "Termékek a webshopban"],
@@ -455,6 +469,7 @@ describe("navigation", () => {
     ["/berles", "rentals", "Bérlés"],
     ["/penzugy/elszamolasok", "settlements", "Elszámolások"],
     ["/penzugy/hianyzo-szamlak", "missing-invoices", "Hiányzó számlák"],
+    ["/penzugy/lejaro-szamlak", "due-invoices", "Lejáró számlák"],
     ["/raktar", "inventory", "Leltár"],
     ["/keszlet-egyeztetes", "inventory-reconciliation", "Készlet-egyeztetés"],
     ["/keszlet-kimenosor", "stock-sync-outbox", "Készlet-kimenősor"],
@@ -471,6 +486,7 @@ describe("navigation", () => {
     ["/szerviz/uzemeltetesi-naplo", "operations-log", "Üzemeltetési napló"],
     ["/szerviz/anyagigenyek", "material-requests-pending", "Anyagigények"],
     ["/tartalom", "content", "Tartalom"],
+    ["/tartalom/oktatoanyagok", "teaching-sources", "Oktatóanyagok"],
     ["/tartalom/nyeremenyjatek", "game", "Nyereményjáték"],
     ["/ai-teszt", "ai-test", "AI teszt"],
     ["/tudasbazis", "knowledge-base", "Tudásbázis"],
@@ -519,6 +535,11 @@ describe("navigation", () => {
       "Ajánlat szövegrészletek",
     ],
     ["/beallitasok/ajanlat-sablonok", "quote-templates", "Ajánlatsablonok"],
+    [
+      "/beallitasok/megrendeles-hatralek",
+      "partner-order-backlog",
+      "Hátralékos megrendelések",
+    ],
   ];
 
   it("keeps exactly the same pages, entries and labels as before the move", () => {
@@ -619,6 +640,29 @@ describe("navigation", () => {
         true,
       );
       expect(active("/webshop/rendelesek/order_1", "/webshop")).toBe(false);
+    });
+
+    /**
+     * THE SETTINGS PAGES UNDER /webshop (picasso, f0b70dbd; the test web, 2026-12-03): Webshop beállítások lists them in
+     * `alsoActiveOn`, and the UNAS order list (/webshop) lit up beside it, so the favourite star took the order list. Every such
+     * path from the real menu, so a new one is covered the day it is added; the UNAS order list keeps its own page and its detail.
+     */
+    it("hands the pages Webshop beállítások lists in alsoActiveOn to it alone, not to the UNAS order list", () => {
+      const settings = item("/webshop/beallitasok");
+      const owned = (settings.alsoActiveOn ?? []).filter((path) =>
+        path.startsWith("/webshop/"),
+      );
+      expect(owned).toContain("/webshop/vevoi-szovegek");
+      for (const path of owned) {
+        expect([path, active(path, "/webshop/beallitasok")]).toEqual([
+          path,
+          true,
+        ]);
+        expect([path, active(path, "/webshop")]).toEqual([path, false]);
+        expect([path, active(`${path}/x`, "/webshop")]).toEqual([path, false]);
+      }
+      expect(active("/webshop", "/webshop")).toBe(true);
+      expect(active("/webshop/order-42", "/webshop")).toBe(true);
     });
   });
 
@@ -790,6 +834,8 @@ describe("navigation", () => {
     // `settings.manage` adja pontosan ezt a ket szerepet.
     "/szerviz/piszkozatok": "settings.manage",
     "/tartalom": "content.view",
+    // Picasso 3.17: az Oktatóanyagok menüpont; az olvasás ugyanaz a jog, mint a Tartalomé
+    "/tartalom/oktatoanyagok": "content.view",
     "/tartalom/nyeremenyjatek": "game.view",
     // a webshop kezdolapja a Webshop csoportban (2026-10-26): ugyanaz a jog,
     // mint a Beallitasok kartyajae es az API vegpontjaie
@@ -834,6 +880,8 @@ describe("navigation", () => {
     // A Hiányzó számlák 2026-09-30-án jött, a bevezetés UTÁN; a jog az
     // Elszámolásoké (`finance.view`).
     "/penzugy/hianyzo-szamlak": "finance.view",
+    // A Lejáró számlák 2026-11-20-án jött, a bevezetés UTÁN; a jog a Hiányzó számlákéval azonos (`finance.view`).
+    "/penzugy/lejaro-szamlak": "finance.view",
     "/raktar": "inventory.view",
     "/keszlet-egyeztetes": "inventory.view",
     "/keszlet-kimenosor": "inventory.view",
@@ -868,6 +916,8 @@ describe("navigation", () => {
     "/beallitasok/partner-atvezetes": "settings.manage",
     // a82ed229: a szállítási jelzők feltöltése, ugyanaz a jog, mint a végponté
     "/beallitasok/szallitasi-jelzok": "settings.manage",
+    // Picasso 3.8: a hátralék-határ beállítása, ugyanaz a jog, mint a Megrendelések listáé
+    "/beallitasok/megrendeles-hatralek": "quotes.view",
     // AZ ESZKOZ-KATEGORIAK UGYANAZ A FAJTA TETEL, es ugyanaz a bontas: a
     // szerelo HASZNALJA a listat (az eszkoz-szerkeszto legordulojet
     // `service.view` olvassa), de nem IRJA. Ha az iras is `service.view`
@@ -1001,6 +1051,7 @@ describe("Elszámolások", () => {
       "/penzugy/foxpost",
       "/penzugy/gls/2026-09",
       "/penzugy/simplepay",
+      "/penzugy/stripe",
     ])
       expect([pathname, isNavigationItemActive(pathname, entry)]).toEqual([
         pathname,

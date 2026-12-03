@@ -12,6 +12,9 @@ import { ProductHusbandryController } from "./product-husbandry.controller.js";
 import { ProductHusbandryRepository } from "./product-husbandry.repository.js";
 import { ProductHusbandryService } from "./product-husbandry.service.js";
 import { ProductShippingProfileBulkController } from "./product-shipping-profile-bulk.controller.js";
+import { ProductDiscontinuationController } from "./product-discontinuation.controller.js";
+import { ProductDiscontinuationRepository } from "./product-discontinuation.repository.js";
+import { ProductDiscontinuationService } from "./product-discontinuation.service.js";
 import { ProductShippingProfileController } from "./product-shipping-profile.controller.js";
 import { ShippingProfileFillController } from "./shipping-profile-fill.controller.js";
 import {
@@ -25,6 +28,11 @@ import {
   PrismaEnrichmentReader,
 } from "./enrichment/enrichment-read.repository.js";
 import { ProductEnrichmentQueueController } from "./product-enrichment-queue.controller.js";
+import { ProductEnrichmentRunsController } from "./product-enrichment-runs.controller.js";
+import {
+  ENRICHMENT_RUNS_READER,
+  PrismaEnrichmentRunsReader,
+} from "./enrichment/enrichment-runs.read.js";
 import { ProductEnrichmentReviewController } from "./product-enrichment-review.controller.js";
 import { ProductEnrichmentReviewService } from "./product-enrichment-review.service.js";
 import {
@@ -46,6 +54,16 @@ import {
   CATEGORY_BACKFILL_DB,
   CategoryRedirectBackfillService,
 } from "./redirect/category-redirect-backfill.service.js";
+import { ProductRedirectBackfillController } from "./redirect/product-redirect-backfill.controller.js";
+import { RedirectUndoController } from "./redirect/redirect-undo.controller.js";
+import {
+  REDIRECT_UNDO_DB,
+  RedirectUndoService,
+} from "./redirect/redirect-undo.service.js";
+import {
+  PRODUCT_BACKFILL_DB,
+  ProductRedirectBackfillService,
+} from "./redirect/product-redirect-backfill.service.js";
 import { UrlRedirectController } from "./redirect/url-redirect.controller.js";
 import {
   REDIRECT_TRANSACTOR,
@@ -53,6 +71,11 @@ import {
   prismaRedirectTransactor,
 } from "./redirect/url-redirect.service.js";
 import { WebshopSlugController } from "./slug/webshop-slug.controller.js";
+import { WebshopSlugPlanController } from "./slug/webshop-slug-plan.controller.js";
+import {
+  SLUG_PLAN_DB,
+  WebshopSlugPlanService,
+} from "./slug/webshop-slug-plan.service.js";
 import { PrismaWebshopSlugStore } from "./slug/webshop-slug.repository.js";
 import {
   WEBSHOP_SLUG_STORE,
@@ -72,18 +95,23 @@ import { CustomerCandidateSource } from "../aquariums/recommendation/customer-ca
     ProductBarcodeController,
     ProductExtensionController,
     ProductShippingProfileController,
+    ProductDiscontinuationController,
     ProductHusbandryController,
     ProductShippingProfileBulkController,
     ShippingProfileFillController,
     CatalogOptionsController,
     ProductEnrichmentReviewController,
     ProductEnrichmentQueueController,
+    ProductEnrichmentRunsController,
     ProductKnowledgeController,
     AttributeController,
     ProductAttributeSetController,
     WebshopSlugController,
+    WebshopSlugPlanController,
     UrlRedirectController,
     CategoryRedirectBackfillController,
+    ProductRedirectBackfillController,
+    RedirectUndoController,
   ],
   providers: [
     AttributeSetAdminService,
@@ -100,6 +128,8 @@ import { CustomerCandidateSource } from "../aquariums/recommendation/customer-ca
     ProductBarcodeService,
     ProductExtensionRepository,
     ProductShippingProfileRepository,
+    ProductDiscontinuationRepository,
+    ProductDiscontinuationService,
     ProductHusbandryRepository,
     ProductHusbandryService,
     ShippingProfileFillRepository,
@@ -108,6 +138,7 @@ import { CustomerCandidateSource } from "../aquariums/recommendation/customer-ca
     ProductExtensionService,
     ProductEnrichmentReviewService,
     { provide: ENRICHMENT_READER, useClass: PrismaEnrichmentReader },
+    { provide: ENRICHMENT_RUNS_READER, useClass: PrismaEnrichmentRunsReader },
     ProductKnowledgeService,
     { provide: KNOWLEDGE_STORE, useClass: PrismaKnowledgeStore },
     WebshopSlugService,
@@ -116,6 +147,12 @@ import { CustomerCandidateSource } from "../aquariums/recommendation/customer-ca
     { provide: REDIRECT_TRANSACTOR, useValue: prismaRedirectTransactor },
     CategoryRedirectBackfillService,
     { provide: CATEGORY_BACKFILL_DB, useValue: prisma },
+    ProductRedirectBackfillService,
+    { provide: PRODUCT_BACKFILL_DB, useValue: prisma },
+    { provide: SLUG_PLAN_DB, useValue: prisma },
+    WebshopSlugPlanService,
+    RedirectUndoService,
+    { provide: REDIRECT_UNDO_DB, useValue: prisma },
   ],
   exports: [
     ProductService,

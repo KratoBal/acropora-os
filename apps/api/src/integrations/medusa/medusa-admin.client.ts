@@ -444,7 +444,7 @@ export interface MedusaCollectionInput {
 
 export interface MedusaCollectionListResult {
   rows: MedusaCollectionRow[];
-  /** Igaz, ha a valasz kimeritette a limitet, tehat lehet tobb is. */
+  /** Igaz, ha a lapozas a biztonsagi felso hatarba utkozott, tehat lehet tobb is (nem a 500-as oldalmeret miatt). */
   truncated: boolean;
 }
 
@@ -457,6 +457,9 @@ export interface MedusaCollectionListResult {
  * letrehozni, amik mar leteznek.
  */
 export const COLLECTION_LIST_LIMIT = 500;
+
+/** A lapozas biztonsagi felso hatara: 20 oldal x 500 = 10 000 gyujtemeny. Ennel tobbnel a lista csonkoltnak szamit. */
+export const COLLECTION_LIST_MAX_PAGES = 20;
 
 /**
  * A kategoria-lista felso hatara.
@@ -590,6 +593,11 @@ export interface MedusaOrderOverviewRow {
     changed_at: string | null;
   };
   shipping_method: string | null;
+  /**
+   * The id of the shipping option behind `shipping_method`. Absent from an older
+   * commerce answer; the pickup marker then falls back to the name.
+   */
+  shipping_option_id?: string | null;
   /** `type`: a GLS-pont fajtája (`parcel-shop` / `parcel-locker`), ha a webshop adja. */
   pickup_point: {
     id: string | null;
@@ -717,6 +725,59 @@ export interface MedusaOrderMethodChange {
   payment_state: string | null;
 }
 
+/**
+ * A vevő hűségpont-főkönyve (`GET /admin/loyalty/:customer_id`, commerce #808): az egyenleg és a legújabb sorok. Az
+ * egyenleg a sorok összege, nincs külön oszlopa; az OS semmit nem tart belőle saját példányban.
+ */
+export interface MedusaLoyaltyEntry {
+  id: string;
+  kind: string;
+  points: number;
+  order_id: string | null;
+  reference: string | null;
+  reason: string;
+  actor: string;
+  created_at: string;
+}
+
+export interface MedusaLoyalty {
+  customer_id: string;
+  balance: number;
+  entries: MedusaLoyaltyEntry[];
+}
+
+/**
+ * `POST /admin/loyalty/adjustments`: 201 az új sor, 200 az ugyanazon `reference` újraküldése (a már tárolt sor). A 404
+ * (nincs ilyen vevő) és a 409 (`reference_conflict`, `overdraw`) hibaként érkezik, nem ebben az alakban.
+ */
+/**
+ * A webshop vevője, amennyit a törzskártya összekötése használ (`GET`/`POST /admin/customers`, a Medusa saját végpontjai). A
+ * `has_account` hamis: a vevőnek nincs webshop-fiókja (vendég, vagy az OS hozta létre a kártyához); igaz: regisztrált.
+ */
+export interface MedusaCustomerRef {
+  id: string;
+  email: string;
+  has_account: boolean;
+}
+
+/** Egy webshop-vevő a metaadatával együtt (a `merged_into` jelzés miatt, e295215d). */
+export interface MedusaCustomerDetail extends MedusaCustomerRef {
+  metadata: Record<string, unknown> | null;
+}
+
+export interface MedusaLoyaltyAdjustment {
+  balance: number;
+  entry: MedusaLoyaltyEntry;
+}
+
+/** `POST /admin/order-manual-refund/:id/settle` (commerce #904): ki és mikor rendezte; ismételt hívás az ELSŐ rendezést adja vissza. */
+export interface MedusaManualRefundSettled {
+  settled_at: string;
+  settled_by: string;
+  settled_note: string | null;
+  already: boolean;
+}
+
 /** `POST /admin/order-notes/:id` (commerce #493): a mentés utáni állapot. */
 export interface MedusaOrderNotes {
   customer_note: string | null;
@@ -773,6 +834,8 @@ export interface MedusaWithdrawal {
 
 export interface MedusaOrderDetailRow {
   id: string;
+  /** Medusa's own order state (`pending`, `completed`, `canceled`, ...); an older answer lacks it. */
+  status?: string | null;
   display_id: number;
   created_at: string;
   email: string | null;
@@ -783,6 +846,19 @@ export interface MedusaOrderDetailRow {
   subtotal: number;
   discount_total: number;
   shipping_total: number;
+  /**
+   * A JÓVÁÍRÁSOK (kártya e62a1a64): a beváltott hűségpont (`loyalty_points`) és az ajándékkártya (`gift_card`) a rendelés
+   * credit line-ja; a `total` ezek UTÁN számolt összeg. Régi válaszból hiányozhat.
+   */
+  credit_lines?:
+    | {
+        id: string;
+        amount: number | string | null;
+        reference: string | null;
+        reference_id: string | null;
+        metadata: Record<string, unknown> | null;
+      }[]
+    | null;
   shipping_address: MedusaOrderAddressRow | null;
   billing_address: MedusaOrderAddressRow | null;
   items: {
@@ -793,6 +869,11 @@ export interface MedusaOrderDetailRow {
     variant_sku: string | null;
     quantity: number;
     unit_price: number;
+    /**
+     * Whether `unit_price` contains the tax (a stored field). The shop prices gross, and asserts it for its own goods total
+     * (commerce `goods-total.ts`); the invoice's line check (L3) refuses a line that does not say so. Older answers lack it.
+     */
+    is_tax_inclusive?: boolean | null;
     total: number;
     metadata: Record<string, unknown> | null;
     /** Az ÁFA-kulcs a webshop adóterületéből; a számla ebből veszi a kulcsot. */
@@ -800,6 +881,8 @@ export interface MedusaOrderDetailRow {
   }[];
   shipping_methods: {
     name: string;
+    /** The option the method was created from (a stored order field); the store pickup is decided on it. */
+    shipping_option_id?: string | null;
     data: Record<string, unknown> | null;
     /**
      * SZÁMOLT MEZŐ, és kifejezett `fields` listával a webshop NEM adja
@@ -893,6 +976,63 @@ export interface MedusaOrderPayment {
   due?: { amount: number; reason: "released" | "difference" } | null;
 }
 
+/**
+ * STRIPE'S PAYOUTS AND THEIR BALANCE TRANSACTIONS, as the backend's read-only feed gives them (A9, commerce #803, #804): the OS has
+ * no Stripe key of its own. Amounts come in Stripe's smallest unit (`*_minor`) and in the major unit (forint). A transaction names
+ * the shop orders its PaymentIntent paid (`orders`), none when no order carries it.
+ */
+export interface MedusaStripePayout {
+  id: string;
+  status: string;
+  currency: string;
+  amount_minor: number;
+  amount: number;
+  /** Unix seconds. */
+  arrival_date: number;
+  created: number;
+  automatic: boolean;
+}
+
+export interface MedusaStripePayoutPage {
+  payouts: MedusaStripePayout[];
+  has_more: boolean;
+  next_cursor: string | null;
+}
+
+export interface MedusaStripeTransaction {
+  id: string;
+  type: string;
+  reporting_category: string | null;
+  /** Unix seconds. */
+  created: number;
+  currency: string;
+  amount_minor: number;
+  fee_minor: number;
+  net_minor: number;
+  amount: number;
+  fee: number;
+  net: number;
+  source_kind: string | null;
+  /** The id of what the transaction came from (a charge, a refund, a payout...). */
+  source_id: string | null;
+  payment_intent: string | null;
+  charge: string | null;
+  refund: string | null;
+  orders: {
+    id: string;
+    display_id: number | null;
+    total: number;
+    currency_code: string;
+  }[];
+}
+
+export interface MedusaStripeTransactionPage {
+  transactions: MedusaStripeTransaction[];
+  has_more: boolean;
+  next_cursor: string | null;
+  orders_truncated: boolean;
+}
+
 /** Egy változat a cseréhez (`GET /admin/product-variants`). */
 export interface MedusaVariantSearchRow {
   id: string;
@@ -957,6 +1097,15 @@ export interface MedusaUrlRedirectList {
   hash: string;
   redirects: MedusaUrlRedirect[];
 }
+
+/** A webshop válasza az átállításra (commerce #905). */
+export type MedusaTransferSwitch = {
+  switched: boolean;
+  from: string | null;
+  amount: number;
+  collection_id: string | null;
+  removed_cod_fee: boolean;
+};
 
 export interface MedusaAdminClient {
   /**
@@ -1082,10 +1231,32 @@ export interface MedusaAdminClient {
    * szállítás”) és a fizetési link küldése.
    */
   orderPayment(orderId: string): Promise<MedusaOrderPayment | null>;
+  /**
+   * Stripe's payouts from `createdGte` (unix seconds) on, one page, paid ones only (the backend's read-only feed). `startingAfter`
+   * is the previous page's `next_cursor`.
+   */
+  stripePayouts(input: {
+    createdGte?: number;
+    startingAfter?: string;
+    limit?: number;
+  }): Promise<MedusaStripePayoutPage>;
+  /** The balance transactions one payout paid out, with the orders each intent paid; one page. */
+  stripePayoutTransactions(
+    payoutId: string,
+    input?: { startingAfter?: string },
+  ): Promise<MedusaStripeTransactionPage>;
   /** Megjött az előre utalás: a webshop levont fizetéssé teszi (commerce #509). */
   recordTransferReceipt(
     orderId: string,
-    receipt: { reference: string; received_at: string; amount: number },
+    receipt: {
+      reference: string;
+      received_at: string;
+      amount: number;
+      /** An advance proforma's transfer (commerce #908): only then may it be below the order. */
+      advance?: boolean;
+      /** With an advance: the proforma's number, which the guest page asks the customer to name on the balance (commerce #914). */
+      balance_reference?: string;
+    },
   ): Promise<{ recorded: boolean; payment_id: string }>;
   releaseHold(
     orderId: string,
@@ -1095,6 +1266,11 @@ export interface MedusaAdminClient {
     orderId: string,
     notifyCustomer: boolean,
   ): Promise<MedusaStatusNotification>;
+  /** Átállítás előre utalásra (kártya d31a66a3, commerce #905); `actor`: aki megnyomta. */
+  switchToTransfer(
+    orderId: string,
+    actor: string,
+  ): Promise<MedusaTransferSwitch>;
   /**
    * A rendelés címének frissítése a webshop beépített útján
    * (`POST /admin/orders/:id`, `billing_address` vagy `shipping_address`).
@@ -1133,6 +1309,44 @@ export interface MedusaAdminClient {
     orderId: string,
     input: { point_id: string; source?: "finder" | "fallback"; actor?: string },
   ): Promise<MedusaOrderPointChange>;
+  /** A vevő hűségpont-egyenlege és legújabb sorai (commerce #808). */
+  customerLoyalty(customerId: string, limit?: number): Promise<MedusaLoyalty>;
+  /**
+   * A webshop vevői ezekkel az e-mail-címekkel (a vendég és a regisztrált is). A Medusa `email` szűrője pontos egyezés, ezért a
+   * hívó adja meg a cím alakjait (például az eredetit és a kisbetűset).
+   */
+  findCustomersByEmail(emails: readonly string[]): Promise<MedusaCustomerRef[]>;
+  /** Egy vevő az azonosítója szerint, metaadattal; a webshop 404-e `null` (nincs ilyen vevő), minden más hiba kivétel. */
+  retrieveCustomer(id: string): Promise<MedusaCustomerDetail | null>;
+  /**
+   * Fiók és jelszó nélküli webshop-vevő (`has_account` hamis) a törzskártyához (acrobot 64894): a pont az ő főkönyvére kerül.
+   * Ha később ugyanezzel a címmel regisztrál, a Medusa ÚJ vevőt hoz létre (commerce `credit-order-accrual.ts`), tehát az egyenleg
+   * átvezetése külön lépés.
+   */
+  createCustomer(input: {
+    email: string;
+    first_name?: string | null;
+    last_name?: string | null;
+    metadata?: Record<string, unknown>;
+  }): Promise<MedusaCustomerRef>;
+  /**
+   * Kézi jóírás (pozitív) vagy levonás (negatív). A `reference` az újraküldés kulcsa: ugyanaz a mozgás egyszer
+   * tárolódik. `created`: az új sor (201) kontra a már tárolt (200).
+   */
+  adjustCustomerLoyalty(input: {
+    customer_id: string;
+    points: number;
+    reason: string;
+    reference?: string;
+  }): Promise<{ created: boolean; adjustment: MedusaLoyaltyAdjustment }>;
+  /**
+   * A kézi kártya-visszatérítés rendezése (commerce #904, kártya abf3f8f4): a rendelés markerére ki és mikor kerül. A `settled_by` az OS
+   * bejelentkezett felhasználója, a hívó tölti, soha nem a böngésző.
+   */
+  settleManualRefund(
+    orderId: string,
+    input: { settled_by: string; note?: string | null },
+  ): Promise<MedusaManualRefundSettled>;
   /** A vevő és a szállító megjegyzése (commerce #493); a hiányzó kulcs nem változik. */
   updateOrderNotes(
     orderId: string,
@@ -1178,6 +1392,12 @@ export interface MedusaAdminClient {
    * it has gone out already.
    */
   retryStuckMail(id: string): Promise<WebshopStuckMail>;
+  /**
+   * One stuck mail thrown away (`POST /admin/webshop-mail/outbox/:id/discard`, card ab9a3cff): never sent, not listed again; the
+   * webshop keeps who and when on the row (`discardedBy` is the colleague's name and id). 404: no such mail; 409: it has gone out
+   * already, or it was discarded before.
+   */
+  discardStuckMail(id: string, discardedBy: string): Promise<WebshopStuckMail>;
   /** Egy kategoria letrehozasa. A valaszban jon a Medusa-azonosito. */
   createProductCategory(input: MedusaCategoryInput): Promise<MedusaCategoryRow>;
   /**
@@ -1200,6 +1420,13 @@ export interface MedusaAdminClient {
    * A reszletek a megvalositas mellett allnak.
    */
   listProductCollections(): Promise<MedusaCollectionListResult>;
+  /**
+   * Egy gyujtemeny termekeinek azonositoi, lapozva (kartya ec82b629: a handle-t foglalo gyujtemeny tartalma). `truncated`: a
+   * lapozas a biztonsagi felso hatarba utkozott.
+   */
+  listCollectionProductIds(
+    collectionId: string,
+  ): Promise<{ ids: string[]; truncated: boolean }>;
   /** Egy gyujtemeny letrehozasa. EZ IR A BOLTI OLDALRA. */
   createProductCollection(
     input: MedusaCollectionInput,
@@ -1442,6 +1669,43 @@ export interface MedusaAdminClient {
    */
   listVariantPrices(productId: string): Promise<MedusaVariantPriceLookupResult>;
   /**
+   * A VÁLTOZAT AKCIÓS ÁRLISTÁI (kártya 54bb3779): a `description` pontosan a kulcs (`os-sale:<változat>`). A keresés (`q`)
+   * csak szűkít, a pontos egyezést ez a metódus nézi. Egynél több találat is lehet, ha egy korábbi futás kettőt hozott
+   * létre: a hívó nem találgat (a vetítés megáll).
+   */
+  findSaleLists(key: string): Promise<MedusaPriceListRow[]>;
+  /** Új `sale` árlista egyetlen árral. A `description` a kulcs, a `status` aktív. */
+  createSaleList(input: {
+    key: string;
+    title: string;
+    variantId: string;
+    amount: number;
+    currencyCode: string;
+    startsAt: Date | null;
+    endsAt: Date | null;
+  }): Promise<MedusaPriceListRow>;
+  /** Az árlista ideje és állapota; a kihagyott mező nem változik, a `null` törli a határt. */
+  updateSaleList(
+    listId: string,
+    patch: {
+      startsAt?: Date | null;
+      endsAt?: Date | null;
+      status?: "active";
+    },
+  ): Promise<void>;
+  /** Az árlista sorai a Medusa köteg-útján. */
+  batchSaleListPrices(
+    listId: string,
+    ops: {
+      variantId: string;
+      currencyCode: string;
+      create: { amount: number }[];
+      update: { id: string; amount: number }[];
+      delete: string[];
+    },
+  ): Promise<void>;
+  deleteSaleList(listId: string): Promise<void>;
+  /**
    * A változatok vonalkód-mezői (SEO P0 PR 4): a frissítés-ág ebből látja, mi áll
    * ma a boltban, és csak az eltérőt írja. A töröltek nélkül: egy eltemetett
    * változatra nem írunk.
@@ -1568,6 +1832,14 @@ export interface MedusaPriceRow {
   id: string;
   currency_code: string;
   amount: number;
+  /**
+   * A sor fajtájának jelei (550b80d1): árlista, szabály, mennyiségi sáv. Csak a kétértelmű ár MÉRÉSÉHEZ olvassuk
+   * (`priceConflictShape`), a döntéshez nem. A `?` szándékos: hogy a `*prices` alak hozza-e őket, épp az a mérés része.
+   */
+  price_list_id?: string | null;
+  rules_count?: number | null;
+  min_quantity?: number | null;
+  max_quantity?: number | null;
 }
 
 /** Egy változat az áraival. */
@@ -1581,6 +1853,26 @@ export interface MedusaVariantPriceRow {
    * hogy nincs ára, a hiány viszont azt jelentené, hogy nem kérdeztünk jól.
    */
   prices?: MedusaPriceRow[];
+}
+
+/**
+ * A SALE PRICE LIST OF OURS, AS THE SHOP REPORTS IT (`GET /admin/price-lists`, card 54bb3779). The planner's input
+ * (`ExistingSaleList`) is built from this. The row's `variant_id` is read when the answer brings it; the planner does not
+ * need it (our list holds one price).
+ */
+export interface MedusaPriceListRow {
+  id: string;
+  title?: string | null;
+  description?: string | null;
+  status: string;
+  starts_at: string | null;
+  ends_at: string | null;
+  prices?: {
+    id: string;
+    variant_id?: string | null;
+    currency_code: string;
+    amount: number;
+  }[];
 }
 
 export interface MedusaVariantPriceLookupResult {
@@ -1801,6 +2093,8 @@ export function describeMedusaFailure(error: unknown): string {
 /** A rendelés-részlet mezői (`order`); a fizetés `data`-ja csak szerveren marad. */
 export const ORDER_DETAIL_FIELDS = [
   "id",
+  // Medusa's own state: `canceled` after the shop's cancel (barracuda N3a: the OS stops the balance, the final invoice and the pairing)
+  "status",
   "display_id",
   "created_at",
   "email",
@@ -1811,6 +2105,11 @@ export const ORDER_DETAIL_FIELDS = [
   "subtotal",
   "discount_total",
   "shipping_total",
+  "credit_lines.id",
+  "credit_lines.amount",
+  "credit_lines.reference",
+  "credit_lines.reference_id",
+  "credit_lines.metadata",
   "shipping_address.*",
   "billing_address.*",
   "items.id",
@@ -1820,10 +2119,12 @@ export const ORDER_DETAIL_FIELDS = [
   "items.variant_sku",
   "items.quantity",
   "items.unit_price",
+  "items.is_tax_inclusive",
   "items.total",
   "items.metadata",
   "items.tax_lines.rate",
   "shipping_methods.name",
+  "shipping_methods.shipping_option_id",
   "shipping_methods.data",
   "shipping_methods.total",
   "shipping_methods.amount",
@@ -1955,6 +2256,26 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
       throw new MedusaAdminHttpError(response.status, body.slice(0, 500));
     }
     return (await response.json()) as T;
+  }
+
+  /**
+   * UGYANAZ, MINT A `request`, DE A STÁTUSZT IS ADJA: egy 201 és egy 200 ugyanazzal a törzzsel jön, és a hívónak tudnia
+   * kell, melyik volt (a kézi hűségpont-mozgás újraküldése 200, az új sor 201). A hibás státusz ugyanúgy
+   * `MedusaAdminHttpError`.
+   */
+  private async requestWithStatus<T>(
+    path: string,
+    init?: RequestInit,
+  ): Promise<{ status: number; body: T }> {
+    const response = await this.fetchImpl(`${this.config.baseUrl}${path}`, {
+      ...init,
+      headers: this.requestHeaders(init?.headers),
+    });
+    if (!response.ok) {
+      const body = await response.text();
+      throw new MedusaAdminHttpError(response.status, body.slice(0, 500));
+    }
+    return { status: response.status, body: (await response.json()) as T };
   }
 
   async findByExternalId(externalId: string): Promise<MedusaLookupResult> {
@@ -2181,6 +2502,32 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
     }
   }
 
+  async stripePayouts(input: {
+    createdGte?: number;
+    startingAfter?: string;
+    limit?: number;
+  }): Promise<MedusaStripePayoutPage> {
+    const params = new URLSearchParams({ status: "paid" });
+    if (input.createdGte !== undefined)
+      params.set("created_gte", String(input.createdGte));
+    if (input.startingAfter) params.set("starting_after", input.startingAfter);
+    params.set("limit", String(input.limit ?? 50));
+    return this.request<MedusaStripePayoutPage>(
+      `/admin/stripe-settlement/payouts?${params.toString()}`,
+    );
+  }
+
+  async stripePayoutTransactions(
+    payoutId: string,
+    input: { startingAfter?: string } = {},
+  ): Promise<MedusaStripeTransactionPage> {
+    const params = new URLSearchParams({ limit: "100" });
+    if (input.startingAfter) params.set("starting_after", input.startingAfter);
+    return this.request<MedusaStripeTransactionPage>(
+      `/admin/stripe-settlement/payouts/${encodeURIComponent(payoutId)}/transactions?${params.toString()}`,
+    );
+  }
+
   async releaseHold(
     orderId: string,
     notifyCustomer: boolean,
@@ -2202,11 +2549,34 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
    */
   async recordTransferReceipt(
     orderId: string,
-    receipt: { reference: string; received_at: string; amount: number },
+    receipt: {
+      reference: string;
+      received_at: string;
+      amount: number;
+      /** An advance proforma's transfer (commerce #908): only then may it be below the order. */
+      advance?: boolean;
+      /** With an advance: the proforma's number, which the guest page asks the customer to name on the balance (commerce #914). */
+      balance_reference?: string;
+    },
   ): Promise<{ recorded: boolean; payment_id: string }> {
     return this.request(
       `/admin/order-payment/${encodeURIComponent(orderId)}/transfer-receipt`,
       { method: "POST", body: JSON.stringify(receipt) },
+    );
+  }
+
+  /**
+   * ÁTÁLLÍTÁS ELŐRE UTALÁSRA (kártya d31a66a3, commerce #905): a webshop a kártyás zárolást feloldja, az utánvét-díjat leveszi,
+   * és a rendelés végösszegére átutalásos fizetést nyit. Kifizetett, úton levő vagy lezárt rendelésre, vegyes kosár párjára 409,
+   * magyar mondattal; a második hívás `switched: false`.
+   */
+  async switchToTransfer(
+    orderId: string,
+    actor: string,
+  ): Promise<MedusaTransferSwitch> {
+    return this.request<MedusaTransferSwitch>(
+      `/admin/order-payment/${encodeURIComponent(orderId)}/switch-to-transfer`,
+      { method: "POST", body: JSON.stringify({ actor }) },
     );
   }
 
@@ -2297,6 +2667,80 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
     );
   }
 
+  async findCustomersByEmail(
+    emails: readonly string[],
+  ): Promise<MedusaCustomerRef[]> {
+    const params = new URLSearchParams({
+      fields: "id,email,has_account",
+      limit: "20",
+    });
+    for (const email of emails) params.append("email", email);
+    const body = await this.request<{ customers?: MedusaCustomerRef[] }>(
+      `/admin/customers?${params.toString()}`,
+    );
+    return body.customers ?? [];
+  }
+
+  async retrieveCustomer(id: string): Promise<MedusaCustomerDetail | null> {
+    try {
+      const body = await this.request<{ customer?: MedusaCustomerDetail }>(
+        `/admin/customers/${encodeURIComponent(id)}?fields=${encodeURIComponent("id,email,has_account,metadata")}`,
+      );
+      return body.customer ?? null;
+    } catch (error) {
+      if (error instanceof MedusaAdminHttpError && error.status === 404)
+        return null;
+      throw error;
+    }
+  }
+
+  async createCustomer(input: {
+    email: string;
+    first_name?: string | null;
+    last_name?: string | null;
+    metadata?: Record<string, unknown>;
+  }): Promise<MedusaCustomerRef> {
+    const body = await this.request<{ customer: MedusaCustomerRef }>(
+      `/admin/customers`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+    return body.customer;
+  }
+
+  async customerLoyalty(
+    customerId: string,
+    limit = 20,
+  ): Promise<MedusaLoyalty> {
+    const params = new URLSearchParams({ limit: String(limit) });
+    return this.request<MedusaLoyalty>(
+      `/admin/loyalty/${encodeURIComponent(customerId)}?${params.toString()}`,
+    );
+  }
+
+  async adjustCustomerLoyalty(input: {
+    customer_id: string;
+    points: number;
+    reason: string;
+    reference?: string;
+  }): Promise<{ created: boolean; adjustment: MedusaLoyaltyAdjustment }> {
+    const { status, body } =
+      await this.requestWithStatus<MedusaLoyaltyAdjustment>(
+        `/admin/loyalty/adjustments`,
+        { method: "POST", body: JSON.stringify(input) },
+      );
+    return { created: status === 201, adjustment: body };
+  }
+
+  async settleManualRefund(
+    orderId: string,
+    input: { settled_by: string; note?: string | null },
+  ): Promise<MedusaManualRefundSettled> {
+    return this.request<MedusaManualRefundSettled>(
+      `/admin/order-manual-refund/${encodeURIComponent(orderId)}/settle`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  }
+
   async updateOrderNotes(
     orderId: string,
     input: { customer_note?: string | null; carrier_note?: string | null },
@@ -2365,6 +2809,19 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
     );
   }
 
+  async discardStuckMail(
+    id: string,
+    discardedBy: string,
+  ): Promise<WebshopStuckMail> {
+    return this.request<WebshopStuckMail>(
+      `/admin/webshop-mail/outbox/${encodeURIComponent(id)}/discard`,
+      {
+        method: "POST",
+        body: JSON.stringify({ discarded_by: discardedBy }),
+      },
+    );
+  }
+
   async countCustomerOrders(customerId: string): Promise<number> {
     const params = new URLSearchParams({
       customer_id: customerId,
@@ -2401,15 +2858,60 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
    * A valasz kulcsa ugyanebbol a forrasbol: `{ collections, count, offset, limit }`.
    */
   async listProductCollections(): Promise<MedusaCollectionListResult> {
-    const params = new URLSearchParams({
-      fields: "id,title,handle,external_id",
-      limit: String(COLLECTION_LIST_LIMIT),
-    });
-    const body = await this.request<{
-      collections: MedusaCollectionRow[];
-    }>(`/admin/collections?${params.toString()}`);
-    const rows = body.collections ?? [];
-    return { rows, truncated: rows.length >= COLLECTION_LIST_LIMIT };
+    /*
+      LAPOZVA (kartya ec82b629): az elso oldal 500 sornal megallt, es `truncated` megtagadta a lepest, amint a bolt gyujtemenyeinek
+      szama ezt elerte -- pedig a valasz a `count`-ot es az `offset`-et is hozza. Most a `count`-ig (vagy az elso nem teli oldalig)
+      lapozunk, es CSAK a biztonsagi felso hatar (`COLLECTION_LIST_MAX_PAGES` oldal) elerese csonkolt: egy vegtelen ciklus ellen
+      kell, nem a normal eset.
+    */
+    const rows: MedusaCollectionRow[] = [];
+    for (let page = 0; page < COLLECTION_LIST_MAX_PAGES; page += 1) {
+      const params = new URLSearchParams({
+        fields: "id,title,handle,external_id",
+        limit: String(COLLECTION_LIST_LIMIT),
+        offset: String(rows.length),
+      });
+      const body = await this.request<{
+        collections: MedusaCollectionRow[];
+        count?: number;
+      }>(`/admin/collections?${params.toString()}`);
+      const batch = body.collections ?? [];
+      rows.push(...batch);
+      const more =
+        typeof body.count === "number"
+          ? rows.length < body.count
+          : batch.length >= COLLECTION_LIST_LIMIT;
+      // egy ures oldal a `count` ellenere is megall: a visszaadott szam nem tarthat vegtelen ciklusban
+      if (!more || batch.length === 0) return { rows, truncated: false };
+    }
+    return { rows, truncated: true };
+  }
+
+  async listCollectionProductIds(
+    collectionId: string,
+  ): Promise<{ ids: string[]; truncated: boolean }> {
+    // ugyanaz a lapozas, mint a gyujtemeny-listanal: a `count`-ig, a biztonsagi felso hataron belul
+    const ids: string[] = [];
+    for (let page = 0; page < COLLECTION_LIST_MAX_PAGES; page += 1) {
+      const params = new URLSearchParams({
+        fields: "id",
+        limit: String(COLLECTION_LIST_LIMIT),
+        offset: String(ids.length),
+      });
+      params.append("collection_id[]", collectionId);
+      const body = await this.request<{
+        products: { id: string }[];
+        count?: number;
+      }>(`/admin/products?${params.toString()}`);
+      const batch = body.products ?? [];
+      ids.push(...batch.map((product) => product.id));
+      const more =
+        typeof body.count === "number"
+          ? ids.length < body.count
+          : batch.length >= COLLECTION_LIST_LIMIT;
+      if (!more || batch.length === 0) return { ids, truncated: false };
+    }
+    return { ids, truncated: true };
   }
 
   /**
@@ -3010,6 +3512,117 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
       `/admin/products/${encodeURIComponent(productId)}` +
         `/variants/${encodeURIComponent(variantId)}`,
       { method: "POST", body: JSON.stringify({ prices }) },
+    );
+  }
+
+  async findSaleLists(key: string): Promise<MedusaPriceListRow[]> {
+    const params = new URLSearchParams({
+      q: key,
+      fields: "id,title,description,status,starts_at,ends_at,*prices",
+      limit: "20",
+    });
+    const body = await this.request<{ price_lists?: MedusaPriceListRow[] }>(
+      `/admin/price-lists?${params.toString()}`,
+    );
+    // the search narrows; the exact key is the match (a list named alike by hand is not ours)
+    return (body.price_lists ?? []).filter((row) => row.description === key);
+  }
+
+  async createSaleList(input: {
+    key: string;
+    title: string;
+    variantId: string;
+    amount: number;
+    currencyCode: string;
+    startsAt: Date | null;
+    endsAt: Date | null;
+  }): Promise<MedusaPriceListRow> {
+    const body = await this.request<{ price_list: MedusaPriceListRow }>(
+      `/admin/price-lists`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          title: input.title,
+          description: input.key,
+          type: "sale",
+          status: "active",
+          starts_at: input.startsAt?.toISOString() ?? null,
+          ends_at: input.endsAt?.toISOString() ?? null,
+          metadata: { acropora_os_sale: true },
+          prices: [
+            {
+              variant_id: input.variantId,
+              currency_code: input.currencyCode,
+              amount: input.amount,
+            },
+          ],
+        }),
+      },
+    );
+    return body.price_list;
+  }
+
+  async updateSaleList(
+    listId: string,
+    patch: {
+      startsAt?: Date | null;
+      endsAt?: Date | null;
+      status?: "active";
+    },
+  ): Promise<void> {
+    await this.request<unknown>(
+      `/admin/price-lists/${encodeURIComponent(listId)}`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          ...(patch.startsAt !== undefined
+            ? { starts_at: patch.startsAt?.toISOString() ?? null }
+            : {}),
+          ...(patch.endsAt !== undefined
+            ? { ends_at: patch.endsAt?.toISOString() ?? null }
+            : {}),
+          ...(patch.status ? { status: patch.status } : {}),
+        }),
+      },
+    );
+  }
+
+  async batchSaleListPrices(
+    listId: string,
+    ops: {
+      variantId: string;
+      currencyCode: string;
+      create: { amount: number }[];
+      update: { id: string; amount: number }[];
+      delete: string[];
+    },
+  ): Promise<void> {
+    await this.request<unknown>(
+      `/admin/price-lists/${encodeURIComponent(listId)}/prices/batch`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          create: ops.create.map((row) => ({
+            variant_id: ops.variantId,
+            currency_code: ops.currencyCode,
+            amount: row.amount,
+          })),
+          update: ops.update.map((row) => ({
+            id: row.id,
+            variant_id: ops.variantId,
+            currency_code: ops.currencyCode,
+            amount: row.amount,
+          })),
+          delete: ops.delete,
+        }),
+      },
+    );
+  }
+
+  async deleteSaleList(listId: string): Promise<void> {
+    await this.request<unknown>(
+      `/admin/price-lists/${encodeURIComponent(listId)}`,
+      { method: "DELETE" },
     );
   }
 

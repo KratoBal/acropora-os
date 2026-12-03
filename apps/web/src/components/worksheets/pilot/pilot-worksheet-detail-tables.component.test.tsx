@@ -161,9 +161,12 @@ describe("WORKSHEET_VERSION_COLUMNS", () => {
     expect(screen.getByText("Rendben")).toBeTruthy();
   });
 
-  it("leaves the flexible reason column at least 150 px at the table minimum", () => {
-    expect(fixedSum(WORKSHEET_VERSION_COLUMNS) + 150).toBeLessThanOrEqual(
+  // f0b70dbd: the table is full width below the two columns; at a 1024 px screen the content area is 736 px, so the table minimum plus the
+  // card border must fit it (the reason keeps at least 90 px there)
+  it("leaves the flexible reason column at least 90 px at the table minimum, and fits the 736 px content area at 1024", () => {
+    expect(fixedSum(WORKSHEET_VERSION_COLUMNS) + 90).toBeLessThanOrEqual(
       WORKSHEET_VERSION_TABLE_MIN_WIDTH,
     );
+    expect(WORKSHEET_VERSION_TABLE_MIN_WIDTH + 2).toBeLessThanOrEqual(736);
   });
 });

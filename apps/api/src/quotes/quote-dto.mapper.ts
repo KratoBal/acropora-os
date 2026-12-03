@@ -16,10 +16,17 @@ import {
   type QuoteRichText,
 } from "@acropora/types";
 import { isExpired } from "./quote-expiry.js";
+import {
+  allOptionsSelection,
+  replacedItemIds,
+} from "./quote-accepted-items.js";
+import { quoteMoneyFixed } from "./pdf/quote-pdf-layout.js";
 import type { QuoteListRow, QuoteRow } from "./quotes.repository.js";
 export function quoteListItemDto(
   row: QuoteListRow,
   netTotals: ReadonlyMap<string, string> = new Map(),
+  /** the exact gross sums per version (`QuotesRepository.grossTotals`); rounded here the PDF's way */
+  grossTotals: ReadonlyMap<string, string> = new Map(),
   /** P8: computed by the list's own query (`expiredWhere`) */
   expired = false,
 ): QuoteListItemDto {
@@ -48,6 +55,10 @@ export function quoteListItemDto(
           >["priceDisplay"],
           publishedAt: version.publishedAt?.toISOString() ?? null,
           netTotal: netTotals.get(version.id) ?? "0.0000",
+          grossTotal: quoteMoneyFixed(
+            new Prisma.Decimal(grossTotals.get(version.id) ?? 0),
+            version.currency,
+          ),
         }
       : null,
   };
@@ -112,6 +123,8 @@ export function quoteEventPayload(
     "source",
     "closeReason",
     "postponedUntil",
+    // a másolat létrehozásánál a forrás száma (nem név, nem költség): a lap "Másolat" sora ebből jön
+    "copiedFromQuoteNumber",
   ]) {
     const v = input[key];
     if (
@@ -211,19 +224,48 @@ export function variantLabel(
   if (!v) return null;
   return `${v.product.name}${v.name ? ` · ${v.name}` : ""} (${v.sku})`;
 }
-/** Offered and optional net totals of a version, exact (P1). */
+/**
+ * Offered and optional net totals of a version, exact (P1), and their GROSS totals as the PDF counts them (Luca 2026-11-26, card
+ * 7337010c: the editor's internal costing shows the gross beside the net): each line at its own VAT rate, summed unrounded, rounded once
+ * by `quoteMoneyFixed` (the PDF's and the quote list's rule), so a mixed-rate quote's gross is the PDF's to the unit.
+ */
 function netTotals(v: QuoteRow["versions"][number]) {
   let offered = new Prisma.Decimal(0);
   let optional = new Prisma.Decimal(0);
-  for (const b of v.blocks)
-    for (const i of b.items) {
-      const line = i.quantity.times(i.unitNetPrice);
-      if (i.isOptional) optional = optional.plus(line);
-      else offered = offered.plus(line);
+  let offeredGross = new Prisma.Decimal(0);
+  let optionalGross = new Prisma.Decimal(0);
+  // KIVÁLTOTT TÉTEL (card 2540d9d4, Luca): az opciók összege az opciók HATÁSA az összegre: a helyükre lépő opció a kiváltott tétel árát vonja le,
+  // nem hozzáadódik (150 000 + 30 000 + 20 000 helyett, ha a 30 000 az 50 000 helyére lép: 0). Kiváltás nélkül a sima összeg.
+  // ALTERNATÍVÁK (Luca 2026-11-27): egy tételt kiváltó opciók kizárják egymást, ezért csoportonként a legdrágábbat számoljuk (a legnagyobb hatás).
+  const all = v.blocks.flatMap((b) => b.items);
+  const lineOf = (i: (typeof all)[number]) => i.quantity.times(i.unitNetPrice);
+  const counted = new Set(
+    allOptionsSelection(all, (a, b) => lineOf(a).greaterThan(lineOf(b))),
+  );
+  const replaced = replacedItemIds(all, counted);
+  for (const i of all) {
+    const line = lineOf(i);
+    const gross = line.times(
+      new Prisma.Decimal(1).plus(i.vatRatePercent.dividedBy(100)),
+    );
+    if (i.isOptional) {
+      if (!counted.has(i.id)) continue;
+      optional = optional.plus(line);
+      optionalGross = optionalGross.plus(gross);
+    } else {
+      offered = offered.plus(line);
+      offeredGross = offeredGross.plus(gross);
+      if (replaced.has(i.id)) {
+        optional = optional.minus(line);
+        optionalGross = optionalGross.minus(gross);
+      }
     }
+  }
   return {
     netTotal: offered.toDecimalPlaces(4).toFixed(4),
     optionalNetTotal: optional.toDecimalPlaces(4).toFixed(4),
+    grossTotal: quoteMoneyFixed(offeredGross, v.currency),
+    optionalGrossTotal: quoteMoneyFixed(optionalGross, v.currency),
   };
 }
 function internalVersionDto(
@@ -258,6 +300,7 @@ function internalVersionDto(
         variantLabel: variantLabel(
           v.blocks[index]!.items[itemIndex]!.variant ?? null,
         ),
+        replacesItemId: v.blocks[index]!.items[itemIndex]!.replacesItemId,
       })),
     })),
   };
@@ -337,6 +380,7 @@ export function internalQuoteDto(row: QuoteRow): QuoteInternalDto {
       versionId: e.versionId,
       kind: e.kind,
       actorUserId: e.actorUserId,
+      actorName: e.actor?.displayName ?? null,
       createdAt: e.createdAt.toISOString(),
       payload: quoteEventPayload(e.payload),
     })),

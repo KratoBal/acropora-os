@@ -58,11 +58,15 @@ describe(
         })
       ).id;
 
-    const article = async (state: string, bodyHtml: string) => {
+    const article = async (
+      state: string,
+      bodyHtml: string,
+      channel: "ARTICLE" | "VIDEO_SCRIPT" = "ARTICLE",
+    ) => {
       const item = await prisma.contentItem.create({
         data: {
           title: "Mennyi foszfát ideális?",
-          channel: "ARTICLE",
+          channel,
           state: state as never,
           article: {
             create: {
@@ -403,6 +407,107 @@ describe(
         await prisma.articleRevision.count({ where: { contentId: id } }),
         1,
       );
+    });
+
+    it("KB-CIT-VIDEO: a video script's scenes and narration are cited and gated like an article's, and its approved script is never published", async () => {
+      const id = await article(
+        "DRAFTING",
+        "<h2>Első jelenet: a mérés</h2><p>A foszfát csökkentette a kalcifikációt.</p>",
+        "VIDEO_SCRIPT",
+      );
+      const narration = "A foszfát csökkentette a kalcifikációt.";
+      const report = await citations.add(
+        id,
+        { sentence: narration, kind: "CLAIM", targetId: verifiedId },
+        userId,
+      );
+      assert.equal(
+        report.sentences.find((s) => s.sentence === narration)?.citations[0]
+          ?.kind,
+        "CLAIM",
+      );
+      // the scene heading is a sentence of the script too: uncited, it holds the approval back
+      assert.ok(
+        report.sentences.some(
+          (s) =>
+            s.sentence === "Első jelenet: a mérés" && s.status === "UNCITED",
+        ),
+      );
+      await prisma.contentItem.update({
+        where: { id },
+        data: { state: "AWAITING_APPROVAL" },
+      });
+      await assert.rejects(
+        content.moveState({
+          id,
+          from: "AWAITING_APPROVAL" as never,
+          to: "READY_TO_SEND" as never,
+          actorUserId: userId,
+        }),
+        ArticleStepError,
+      );
+
+      // a script whose every sentence is answered is approved (the gate as in KB-CIT-GATE, on neutral sentences)
+      const clean = await article(
+        "AWAITING_REVISION",
+        "<h2>Első jelenet</h2><p>Ez egy átvezető mondat.</p>",
+        "VIDEO_SCRIPT",
+      );
+      for (const sentence of [
+        "Mennyi foszfát ideális?",
+        "Első jelenet",
+        "Ez egy átvezető mondat.",
+      ])
+        await citations.add(
+          clean,
+          {
+            sentence,
+            kind: "NOT_TECHNICAL",
+            reason: "cím, jelenet, átvezetés",
+          },
+          userId,
+        );
+      await prisma.contentItem.update({
+        where: { id: clean },
+        data: { state: "AWAITING_APPROVAL" },
+      });
+      assert.equal((await citations.report(clean)).clean, true);
+      assert.equal(
+        await content.moveState({
+          id: clean,
+          from: "AWAITING_APPROVAL" as never,
+          to: "READY_TO_SEND" as never,
+          actorUserId: userId,
+        }),
+        true,
+      );
+      const revision = await prisma.articleRevision.findFirstOrThrow({
+        where: { contentId: clean },
+        select: { channels: true },
+      });
+      assert.deepEqual(revision.channels, []);
+
+      // SENT is refused at the step itself, not only by the move table
+      await assert.rejects(
+        content.moveState({
+          id: clean,
+          from: "READY_TO_SEND" as never,
+          to: "SENT" as never,
+          actorUserId: userId,
+        }),
+        (error: unknown) =>
+          error instanceof ArticleStepError &&
+          /videó-forgatókönyv nem publikálható/.test(error.message),
+      );
+      const after = await prisma.contentItem.findUniqueOrThrow({
+        where: { id: clean },
+        select: {
+          state: true,
+          article: { select: { publishedRevisionId: true } },
+        },
+      });
+      assert.equal(after.state, "READY_TO_SEND");
+      assert.equal(after.article?.publishedRevisionId, null);
     });
 
     it("KB-CIT-KNOWLEDGE: the first citation makes a knowledge article for good; with every citation removed it is still gated and still not published", async () => {

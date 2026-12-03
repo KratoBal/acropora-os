@@ -5,7 +5,18 @@ import type {
   AssetOwnerListResponse,
   Session,
 } from "@acropora/types";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import http from "node:http";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import { listedSelect } from "@/test/listed-option";
+import { answered } from "@/test/answered";
 
 import {
   savotMond,
@@ -77,6 +88,22 @@ vi.mock("@/lib/api/units-of-measure", () => ({
 vi.mock("@/lib/api/asset-categories", () => ({
   assetCategoriesApi: categories,
 }));
+/*
+  NO NETWORK IN THIS FILE (card e0ef2124; barracuda's sweep 2026-11-26): the functions list (`assetFunctionsApi.list`) went to
+  localhost:3000 on every render. An empty list here; the last test below fails if any request goes out.
+*/
+vi.mock("@/lib/api/asset-functions", () => ({
+  assetFunctionsApi: { list: vi.fn().mockResolvedValue({ items: [] }) },
+}));
+const outgoing = vi.spyOn(http, "request");
+afterAll(() => {
+  expect(
+    outgoing.mock.calls.map(([target]) => {
+      const to = target as unknown as { href?: string; path?: string } | string;
+      return typeof to === "string" ? to : (to.href ?? to.path ?? "?");
+    }),
+  ).toEqual([]);
+});
 
 const session: Session = {
   id: "session-1",
@@ -201,6 +228,8 @@ describe("AssetEditorPage kategória-választója", () => {
 
     render(<AssetEditorPage assetId="asset-1" />);
 
+    await answered(api.detail, api.owners);
+
     expect(
       await screen.findByRole("option", { name: "Szivattyú" }),
     ).toBeInTheDocument();
@@ -221,6 +250,8 @@ describe("AssetEditorPage kategória-választója", () => {
 
     render(<AssetEditorPage assetId="asset-1" />);
 
+    await answered(api.detail, api.owners);
+
     expect(
       await screen.findByRole("option", {
         name: "Régi világítás (kivezetett)",
@@ -240,6 +271,8 @@ describe("AssetEditorPage kategória-választója", () => {
     api.owners.mockResolvedValue(owners([servicePartner, inheritedCustomer]));
 
     render(<AssetEditorPage assetId="asset-1" />);
+
+    await answered(api.detail, api.owners);
 
     await waitFor(() =>
       expect(screen.getByLabelText("Kategória")).toHaveProperty(
@@ -265,6 +298,8 @@ describe("AssetEditorPage kategória-választója", () => {
 
     render(<AssetEditorPage assetId="asset-1" />);
 
+    await answered(api.detail, api.owners);
+
     expect(
       await screen.findByRole("option", { name: "Kivezetett kategória" }),
     ).toBeInTheDocument();
@@ -277,6 +312,8 @@ describe("AssetEditorPage tulajdonos-listája", () => {
     api.owners.mockResolvedValue(owners([servicePartner, inheritedCustomer]));
 
     render(<AssetEditorPage assetId="asset-1" />);
+
+    await answered(api.detail, api.owners);
 
     await waitFor(() => expect(api.owners).toHaveBeenCalled());
     // A HARMADIK argumentum a lényeg: enélkül a lista a szerviz-partnereké, és
@@ -292,6 +329,8 @@ describe("AssetEditorPage tulajdonos-listája", () => {
     api.owners.mockResolvedValue(owners([servicePartner, inheritedCustomer]));
 
     render(<AssetEditorPage assetId="asset-1" />);
+
+    await answered(api.detail, api.owners);
 
     const option = await screen.findByRole("option", {
       name: /Webshopos Vevő/,
@@ -387,8 +426,8 @@ describe("AssetEditorPage matricakód", () => {
   beforeEach(() => {
     api.owners.mockResolvedValue(owners([servicePartner]));
     api.create.mockResolvedValue({ ...asset, id: "asset-uj" });
-    // Az alegység SUPPLIER-tulajdonosnál kötelező (lásd lent, külön describe
-    // blokk) -- enélkül ezek az állítások a "kötelező alegység" hibát
+    // A helyszín SUPPLIER-tulajdonosnál kötelező (lásd lent, külön describe
+    // blokk) -- enélkül ezek az állítások a "kötelező helyszín" hibát
     // kapnák, nem a matricakód-ét.
     suppliers.units.mockResolvedValue({
       items: [
@@ -405,12 +444,12 @@ describe("AssetEditorPage matricakód", () => {
     render(<AssetEditorPage />);
 
     await user.selectOptions(
-      await screen.findByLabelText("Partner"),
+      await listedSelect("Partner", "SUPPLIER:supplier-1"),
       "SUPPLIER:supplier-1",
     );
     await user.type(screen.getByLabelText("Eszköz neve"), "Kompresszor");
     await user.selectOptions(
-      await screen.findByLabelText("Alegység"),
+      await listedSelect("Helyszín", "department-1"),
       "department-1",
     );
     await user.type(screen.getByLabelText("Matrica kódja"), " v2196 ");
@@ -434,12 +473,12 @@ describe("AssetEditorPage matricakód", () => {
     render(<AssetEditorPage />);
 
     await user.selectOptions(
-      await screen.findByLabelText("Partner"),
+      await listedSelect("Partner", "SUPPLIER:supplier-1"),
       "SUPPLIER:supplier-1",
     );
     await user.type(screen.getByLabelText("Eszköz neve"), "Kompresszor");
     await user.selectOptions(
-      await screen.findByLabelText("Alegység"),
+      await listedSelect("Helyszín", "department-1"),
       "department-1",
     );
     await user.click(
@@ -459,12 +498,12 @@ describe("AssetEditorPage matricakód", () => {
     render(<AssetEditorPage />);
 
     await user.selectOptions(
-      await screen.findByLabelText("Partner"),
+      await listedSelect("Partner", "SUPPLIER:supplier-1"),
       "SUPPLIER:supplier-1",
     );
     await user.type(screen.getByLabelText("Eszköz neve"), "Kompresszor");
     await user.selectOptions(
-      await screen.findByLabelText("Alegység"),
+      await listedSelect("Helyszín", "department-1"),
       "department-1",
     );
     await user.type(screen.getByLabelText("Matrica kódja"), "ROSSZ");
@@ -500,6 +539,7 @@ describe("AssetEditorPage matricakód", () => {
     api.owners.mockResolvedValue(owners([servicePartner, inheritedCustomer]));
     api.detail.mockResolvedValue({ ...asset, labelCode: "V2196" });
     render(<AssetEditorPage assetId="asset-1" />);
+    await answered(api.detail, api.owners);
 
     const mezo = await screen.findByLabelText("Matrica kódja");
     // AZ ELOTOLTES A LENYEG, nem a mezo letezese: egy URES doboz azt allitana,
@@ -525,6 +565,7 @@ describe("AssetEditorPage matricakód", () => {
     api.owners.mockResolvedValue(owners([servicePartner, inheritedCustomer]));
     api.detail.mockResolvedValue({ ...asset, labelCode: "V2196" });
     render(<AssetEditorPage assetId="asset-1" />);
+    await answered(api.detail, api.owners);
 
     await screen.findByLabelText("Matrica kódja");
     expect(screen.getByText(/kiürítése nem szedi le/)).toBeTruthy();
@@ -540,6 +581,7 @@ describe("AssetEditorPage matricakód", () => {
     api.detail.mockResolvedValue(asset);
     api.update.mockResolvedValue({ ...asset, labelCode: "V2196" });
     render(<AssetEditorPage assetId="asset-1" />);
+    await answered(api.detail, api.owners);
 
     const user = userEvent.setup();
     await user.type(await screen.findByLabelText("Matrica kódja"), " v2196 ");
@@ -565,6 +607,7 @@ describe("AssetEditorPage matricakód", () => {
     api.detail.mockResolvedValue({ ...asset, labelCode: "V2196" });
     api.update.mockResolvedValue(asset);
     render(<AssetEditorPage assetId="asset-1" />);
+    await answered(api.detail, api.owners);
 
     const user = userEvent.setup();
     await user.clear(await screen.findByLabelText("Matrica kódja"));
@@ -596,10 +639,114 @@ describe("AssetEditorPage matricakód", () => {
     expect(kuldott.notes).toBe(null);
   });
 
+  /*
+    A KARBANTARTÁS GYAKORISÁGA FAJTÁNKÉNT (kártya c8f4ec0c). MI PIROSÍT: ha a kapcsoló és a szám nem megy fel a mentéssel; ha a
+    kikapcsolt fajta nem `null`-t küld (a hiányzó mező a szerveren nem kapcsol ki semmit); ha a bekapcsolt, de érvénytelen gyakoriság átmegy.
+  */
+  it("a mentés a bekapcsolt fajtát hónappal küldi, a kikapcsoltat null-lal", async () => {
+    api.owners.mockResolvedValue(owners([servicePartner, inheritedCustomer]));
+    api.detail.mockResolvedValue({ ...asset, generalIntervalMonths: 12 });
+    api.update.mockResolvedValue(asset);
+    render(<AssetEditorPage assetId="asset-1" />);
+    await answered(api.detail, api.owners);
+
+    const user = userEvent.setup();
+    // az általános már be van kapcsolva a tárolt eszközön, a megelőzőt bekapcsoljuk (alap: 1)
+    const general = await screen.findByLabelText("Általános karbantartás");
+    expect((general as HTMLInputElement).checked).toBe(true);
+    await user.click(screen.getByLabelText("Megelőző karbantartás"));
+    await user.clear(
+      screen.getByLabelText("Általános karbantartás: gyakoriság (hónap)"),
+    );
+    await user.type(
+      screen.getByLabelText("Általános karbantartás: gyakoriság (hónap)"),
+      "6",
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Módosítások mentése" }),
+    );
+
+    await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1));
+    const sent = api.update.mock.calls[0]?.[2];
+    expect(sent?.preventiveIntervalMonths).toBe(1);
+    expect(sent?.generalIntervalMonths).toBe(6);
+  });
+
+  it("a kikapcsolt fajta null-t küld, így a szerver ki is kapcsolja", async () => {
+    api.owners.mockResolvedValue(owners([servicePartner, inheritedCustomer]));
+    api.detail.mockResolvedValue({ ...asset, preventiveIntervalMonths: 1 });
+    api.update.mockResolvedValue(asset);
+    render(<AssetEditorPage assetId="asset-1" />);
+    await answered(api.detail, api.owners);
+
+    const user = userEvent.setup();
+    await user.click(await screen.findByLabelText("Megelőző karbantartás"));
+    await user.click(
+      screen.getByRole("button", { name: "Módosítások mentése" }),
+    );
+
+    await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1));
+    const kuldott = JSON.parse(
+      JSON.stringify(api.update.mock.calls[0]?.[2] ?? {}),
+    );
+    expect(kuldott.preventiveIntervalMonths).toBe(null);
+    expect(kuldott.generalIntervalMonths).toBe(null);
+  });
+
+  /*
+    A RÉGI NAPOS ALAPADATOK ELREJTÉSE (acrobot 63934): bekapcsolt fajtánál a régi "Intervallum (nap)" és a kézi "Következő karbantartás" nem érvényes, a rendszer számolja, ezért nincs a lapon; a fajták nélkül
+    a régi mezők ugyanúgy ott vannak. MI PIROSÍT: ha a két régi mező a bekapcsolt fajta mellett is látszik; ha a fajta nélküli eszközön eltűnnek.
+  */
+  it("bekapcsolt fajtánál a régi intervallum és a kézi dátum mező nincs a lapon, kikapcsolva újra ott van", async () => {
+    api.owners.mockResolvedValue(owners([servicePartner, inheritedCustomer]));
+    api.detail.mockResolvedValue(asset);
+    render(<AssetEditorPage assetId="asset-1" />);
+    await answered(api.detail, api.owners);
+
+    const user = userEvent.setup();
+    expect(
+      await screen.findByLabelText("Karbantartási intervallum"),
+    ).toBeTruthy();
+    expect(screen.getAllByLabelText("Következő karbantartás").length).toBe(1);
+
+    await user.click(screen.getByLabelText("Megelőző karbantartás"));
+    expect(screen.queryByLabelText("Karbantartási intervallum")).toBeNull();
+    expect(screen.queryByLabelText("Következő karbantartás")).toBeNull();
+
+    await user.click(screen.getByLabelText("Megelőző karbantartás"));
+    expect(screen.getByLabelText("Karbantartási intervallum")).toBeTruthy();
+    expect(screen.getAllByLabelText("Következő karbantartás").length).toBe(1);
+  });
+
+  it("a bekapcsolt fajta érvénytelen gyakorisága megállítja a mentést", async () => {
+    api.owners.mockResolvedValue(owners([servicePartner, inheritedCustomer]));
+    api.detail.mockResolvedValue({ ...asset, generalIntervalMonths: 12 });
+    render(<AssetEditorPage assetId="asset-1" />);
+    await answered(api.detail, api.owners);
+
+    const user = userEvent.setup();
+    const months = await screen.findByLabelText(
+      "Általános karbantartás: gyakoriság (hónap)",
+    );
+    // az üresen hagyott szám a böngésző saját ellenőrzésén átmegy, ezért ezt az űrlap őrzi (a 0 és a 121 a `min`/`max` miatt a böngészőnél áll meg)
+    await user.clear(months);
+    await user.click(
+      screen.getByRole("button", { name: "Módosítások mentése" }),
+    );
+
+    expect(
+      await screen.findByText(
+        "Általános karbantartás: a gyakoriság 1 és 120 közötti egész hónap legyen.",
+      ),
+    ).toBeTruthy();
+    expect(api.update).not.toHaveBeenCalled();
+  });
+
   it("a rossz ALAK a szerkesztő ágon is megállítja a mentést", async () => {
     api.owners.mockResolvedValue(owners([servicePartner, inheritedCustomer]));
     api.detail.mockResolvedValue(asset);
     render(<AssetEditorPage assetId="asset-1" />);
+    await answered(api.detail, api.owners);
 
     const user = userEvent.setup();
     await user.type(await screen.findByLabelText("Matrica kódja"), "ROSSZ");
@@ -643,11 +790,11 @@ describe("AssetEditorPage név-ütközés figyelmeztetése", () => {
     render(<AssetEditorPage />);
 
     await user.selectOptions(
-      await screen.findByLabelText("Partner"),
+      await listedSelect("Partner", "SUPPLIER:supplier-1"),
       "SUPPLIER:supplier-1",
     );
     await user.selectOptions(
-      await screen.findByLabelText("Alegység"),
+      await listedSelect("Helyszín", "department-1"),
       "department-1",
     );
     await user.type(screen.getByLabelText("Eszköz neve"), "Homokszűrő");
@@ -686,11 +833,11 @@ describe("AssetEditorPage név-ütközés figyelmeztetése", () => {
     render(<AssetEditorPage />);
 
     await user.selectOptions(
-      await screen.findByLabelText("Partner"),
+      await listedSelect("Partner", "SUPPLIER:supplier-1"),
       "SUPPLIER:supplier-1",
     );
     await user.selectOptions(
-      await screen.findByLabelText("Alegység"),
+      await listedSelect("Helyszín", "department-1"),
       "department-1",
     );
     await user.type(screen.getByLabelText("Eszköz neve"), "Homokszűrő");
@@ -731,11 +878,11 @@ describe("AssetEditorPage név-ütközés figyelmeztetése", () => {
     render(<AssetEditorPage />);
 
     await user.selectOptions(
-      await screen.findByLabelText("Partner"),
+      await listedSelect("Partner", "SUPPLIER:supplier-1"),
       "SUPPLIER:supplier-1",
     );
     await user.selectOptions(
-      await screen.findByLabelText("Alegység"),
+      await listedSelect("Helyszín", "department-1"),
       "department-1",
     );
     await user.type(screen.getByLabelText("Eszköz neve"), "Homokszűrő");
@@ -786,11 +933,11 @@ describe("AssetEditorPage név-ütközés figyelmeztetése", () => {
     render(<AssetEditorPage />);
 
     await user.selectOptions(
-      await screen.findByLabelText("Partner"),
+      await listedSelect("Partner", "SUPPLIER:supplier-1"),
       "SUPPLIER:supplier-1",
     );
     await user.selectOptions(
-      await screen.findByLabelText("Alegység"),
+      await listedSelect("Helyszín", "department-1"),
       "department-1",
     );
     const nameField = screen.getByLabelText("Eszköz neve");
@@ -838,11 +985,11 @@ describe("AssetEditorPage név-ütközés figyelmeztetése", () => {
     render(<AssetEditorPage />);
 
     await user.selectOptions(
-      await screen.findByLabelText("Partner"),
+      await listedSelect("Partner", "SUPPLIER:supplier-1"),
       "SUPPLIER:supplier-1",
     );
     await user.selectOptions(
-      await screen.findByLabelText("Alegység"),
+      await listedSelect("Helyszín", "department-1"),
       "department-1",
     );
     await user.type(screen.getByLabelText("Eszköz neve"), "Homokszűrő");
@@ -879,6 +1026,7 @@ describe("AssetEditorPage teljesítmény-mezője", () => {
   it("a sorozatszám mellett a partner belső kódja áll, a teljesítmény mellett a mértékegység", async () => {
     api.owners.mockResolvedValue(owners([servicePartner, inheritedCustomer]));
     render(<AssetEditorPage assetId="asset-1" />);
+    await answered(api.detail, api.owners);
     await screen.findByLabelText("Sorozatszám");
 
     const sorrend = [
@@ -910,6 +1058,8 @@ describe("AssetEditorPage teljesítmény-mezője", () => {
 
     render(<AssetEditorPage assetId="asset-1" />);
 
+    await answered(api.detail, api.owners);
+
     const mezo = await screen.findByLabelText("Teljesítmény");
     await waitFor(() => expect((mezo as HTMLInputElement).value).toBe("500"));
     const egyseg = screen.getByLabelText("Mértékegység") as HTMLSelectElement;
@@ -937,6 +1087,8 @@ describe("AssetEditorPage teljesítmény-mezője", () => {
 
     render(<AssetEditorPage assetId="asset-1" />);
 
+    await answered(api.detail, api.owners);
+
     const egyseg = (await screen.findByLabelText(
       "Mértékegység",
     )) as HTMLSelectElement;
@@ -952,6 +1104,7 @@ describe("AssetEditorPage teljesítmény-mezője", () => {
 
     const user = userEvent.setup();
     render(<AssetEditorPage assetId="asset-1" />);
+    await answered(api.detail, api.owners);
 
     await user.type(await screen.findByLabelText("Teljesítmény"), "500");
     await user.click(
@@ -971,6 +1124,7 @@ describe("AssetEditorPage teljesítmény-mezője", () => {
 
     const user = userEvent.setup();
     render(<AssetEditorPage assetId="asset-1" />);
+    await answered(api.detail, api.owners);
 
     await user.type(await screen.findByLabelText("Teljesítmény"), "0,5");
     await user.selectOptions(screen.getByLabelText("Mértékegység"), "uom-w");
@@ -1001,6 +1155,7 @@ describe("AssetEditorPage teljesítmény-mezője", () => {
 
     const user = userEvent.setup();
     render(<AssetEditorPage assetId="asset-1" />);
+    await answered(api.detail, api.owners);
 
     await user.clear(await screen.findByLabelText("Teljesítmény"));
     await user.selectOptions(screen.getByLabelText("Mértékegység"), "");
@@ -1038,6 +1193,8 @@ describe("a mértékegységek hibája megkülönböztethető az ürestől", () =
 
     render(<AssetEditorPage assetId="asset-1" />);
 
+    await answered(api.detail, api.owners);
+
     expect(await screen.findByText(UZENET)).toBeTruthy();
   });
 
@@ -1047,6 +1204,8 @@ describe("a mértékegységek hibája megkülönböztethető az ürestől", () =
     unitsOfMeasure.list.mockResolvedValue({ items: [] });
 
     render(<AssetEditorPage assetId="asset-1" />);
+
+    await answered(api.detail, api.owners);
 
     /*
       A RENDERRE VARUNK, NEM A HIVASRA (26162440).
@@ -1069,6 +1228,8 @@ describe("a mértékegységek hibája megkülönböztethető az ürestől", () =
     );
 
     render(<AssetEditorPage assetId="asset-1" />);
+
+    await answered(api.detail, api.owners);
 
     // UGYANAZ, MINT FENT: a renderre varunk, es csak azutan allitunk hianyt.
     expect(await screen.findByLabelText("Partner")).toBeTruthy();
@@ -1093,6 +1254,8 @@ describe("AssetEditorPage electricalCode felirata", () => {
 
     render(<AssetEditorPage assetId="asset-1" />);
 
+    await answered(api.detail, api.owners);
+
     expect(await screen.findByLabelText("FP / Elektromos")).toBeTruthy();
     expect(screen.queryByLabelText("MAT kód (elektromos)")).toBeNull();
     expect(screen.queryByText(/MAT kód/)).toBeNull();
@@ -1108,18 +1271,18 @@ describe("AssetEditorPage electricalCode felirata", () => {
  * a KÜLDÉS ELŐTT jelez, ugyanazzal a szabállyal, mint a szerver
  * (`assetDepartmentPresenceRefusal`).
  */
-describe("AssetEditorPage alegység kötelezősége", () => {
+describe("AssetEditorPage helyszín kötelezősége", () => {
   beforeEach(() => {
     api.owners.mockResolvedValue(owners([servicePartner]));
     api.create.mockResolvedValue({ ...asset, id: "asset-uj" });
   });
 
-  it("SUPPLIER tulajdonosnál alegység nélkül a mentés el sem megy", async () => {
+  it("SUPPLIER tulajdonosnál helyszín nélkül a mentés el sem megy", async () => {
     const user = userEvent.setup();
     render(<AssetEditorPage />);
 
     await user.selectOptions(
-      await screen.findByLabelText("Partner"),
+      await listedSelect("Partner", "SUPPLIER:supplier-1"),
       "SUPPLIER:supplier-1",
     );
     await user.type(screen.getByLabelText("Eszköz neve"), "Kompresszor");
@@ -1129,7 +1292,7 @@ describe("AssetEditorPage alegység kötelezősége", () => {
 
     expect(
       await screen.findByText(
-        "Szerviz partner eszközéhez alegység megadása kötelező.",
+        "Szerviz partner eszközéhez helyszín megadása kötelező.",
       ),
     ).toBeTruthy();
     expect(api.create).not.toHaveBeenCalled();
@@ -1138,9 +1301,9 @@ describe("AssetEditorPage alegység kötelezősége", () => {
   /**
    * TESTVÉR-KONTROLL: a fenti állítás akkor is zöld lenne, ha a mentés
    * SUPPLIER tulajdonosnál MINDIG el lenne utasítva -- ez bizonyítja, hogy a
-   * feltétel valóban az alegység HIÁNYÁN múlik, nem a tulajdonos típusán.
+   * feltétel valóban a helyszín HIÁNYÁN múlik, nem a tulajdonos típusán.
    */
-  it("kontroll: alegység kiválasztva a mentés elmegy, a departmentId benne van", async () => {
+  it("kontroll: helyszín kiválasztva a mentés elmegy, a departmentId benne van", async () => {
     suppliers.units.mockResolvedValue({
       items: [
         { id: "department-1", name: "Biodóm", parentId: null, code: "BIO" },
@@ -1150,12 +1313,12 @@ describe("AssetEditorPage alegység kötelezősége", () => {
     render(<AssetEditorPage />);
 
     await user.selectOptions(
-      await screen.findByLabelText("Partner"),
+      await listedSelect("Partner", "SUPPLIER:supplier-1"),
       "SUPPLIER:supplier-1",
     );
     await user.type(screen.getByLabelText("Eszköz neve"), "Kompresszor");
     await user.selectOptions(
-      await screen.findByLabelText("Alegység"),
+      await listedSelect("Helyszín", "department-1"),
       "department-1",
     );
     await user.click(
@@ -1168,13 +1331,13 @@ describe("AssetEditorPage alegység kötelezősége", () => {
 
   /** CUSTOMER-TULAJDONOSNÁL A MEZŐ EL SEM ÉRHETŐ, tehát a szabály rá nem
    * vonatkozhat -- ezt a `CUSTOMER_OWNER` fedi (lásd a szerver oldalát). */
-  it("CUSTOMER tulajdonosnál a mentés alegység nélkül is elmegy", async () => {
+  it("CUSTOMER tulajdonosnál a mentés helyszín nélkül is elmegy", async () => {
     api.owners.mockResolvedValue(owners([inheritedCustomer]));
     const user = userEvent.setup();
     render(<AssetEditorPage />);
 
     await user.selectOptions(
-      await screen.findByLabelText("Partner"),
+      await listedSelect("Partner", "CUSTOMER:customer-9"),
       "CUSTOMER:customer-9",
     );
     await user.type(screen.getByLabelText("Eszköz neve"), "Kompresszor");
@@ -1190,7 +1353,7 @@ describe("AssetEditorPage alegység kötelezősége", () => {
 /*
   A SZÜLŐESZKÖZ A SZERKESZTŐN (Balázs, 2026-10-02 07:38 UTC; acrobot 26045).
   MI PIROSÍT: ha a lista nem zárná ki az eszközt és a leszármazottait; ha nem
-  az alegységre szűkítene (a régi „első száz” lista); ha a mostani szülő, amit
+  a helyszínre szűkítene (a régi „első száz” lista); ha a mostani szülő, amit
   a lista nem hoz, nem látszana kiválasztva (a mező „Önálló”-t mutatna,
   miközben a mentés a régi szülőt küldené).
 */
@@ -1217,6 +1380,7 @@ describe("AssetEditorPage szülőeszköz-választója", () => {
     api.detail.mockResolvedValue(withParent);
     api.owners.mockResolvedValue(owners([servicePartner]));
     render(<AssetEditorPage assetId="asset-1" />);
+    await answered(api.detail, api.owners);
     await waitFor(() =>
       expect(
         api.list.mock.calls.some(
@@ -1244,9 +1408,10 @@ describe("AssetEditorPage szülőeszköz-választója", () => {
       pagination: { page: 1, pageSize: 500, totalItems: 640, totalPages: 2 },
     });
     render(<AssetEditorPage assetId="asset-1" />);
+    await answered(api.detail, api.owners);
     expect(
       await screen.findByText(
-        "640 találatból az első 1 látszik. Szűkíts alegységre vagy keresővel.",
+        "640 találatból az első 1 látszik. Szűkíts helyszínre vagy keresővel.",
       ),
     ).toBeInTheDocument();
     expect(
@@ -1260,6 +1425,7 @@ describe("AssetEditorPage szülőeszköz-választója", () => {
     api.detail.mockResolvedValue(withParent);
     api.owners.mockResolvedValue(owners([servicePartner]));
     render(<AssetEditorPage assetId="asset-1" />);
+    await answered(api.detail, api.owners);
     const select = (await screen.findByLabelText(
       "Szülőeszköz",
     )) as HTMLSelectElement;
@@ -1288,6 +1454,7 @@ describe("AssetEditorPage áramfelvétele és bekötése", () => {
       powerConsumptionRaw: "0,75 kW",
     } as unknown as AssetDetail);
     render(<AssetEditorPage assetId="asset-1" />);
+    await answered(api.detail, api.owners);
 
     expect(await screen.findByLabelText("Áramfelvétel")).toHaveProperty(
       "value",
@@ -1315,6 +1482,7 @@ describe("AssetEditorPage áramfelvétele és bekötése", () => {
     api.owners.mockResolvedValue(owners([servicePartner, inheritedCustomer]));
     api.detail.mockResolvedValue(asset);
     render(<AssetEditorPage assetId="asset-1" />);
+    await answered(api.detail, api.owners);
 
     const aram = await screen.findByLabelText("Áramfelvétel");
     const eredeti = screen.getByLabelText("Fogyasztás (eredeti bejegyzés)");
@@ -1329,6 +1497,7 @@ describe("AssetEditorPage áramfelvétele és bekötése", () => {
     api.detail.mockResolvedValue(asset);
     api.update.mockResolvedValue(asset);
     render(<AssetEditorPage assetId="asset-1" />);
+    await answered(api.detail, api.owners);
 
     const user = userEvent.setup();
     await user.type(await screen.findByLabelText("Áramfelvétel"), " 6,15/5,5 ");
@@ -1354,6 +1523,7 @@ describe("AssetEditorPage áramfelvétele és bekötése", () => {
     } as unknown as AssetDetail);
     api.update.mockResolvedValue(asset);
     render(<AssetEditorPage assetId="asset-1" />);
+    await answered(api.detail, api.owners);
 
     const user = userEvent.setup();
     await user.clear(await screen.findByLabelText("Áramfelvétel"));
@@ -1380,6 +1550,7 @@ describe("AssetEditorPage mezők egysége", () => {
     api.owners.mockResolvedValue(owners([servicePartner, inheritedCustomer]));
     api.detail.mockResolvedValue(asset);
     render(<AssetEditorPage assetId="asset-1" />);
+    await answered(api.detail, api.owners);
 
     const aram = await screen.findByLabelText("Áramfelvétel");
     const fogyasztas = screen.getByLabelText("Fogyasztás (eredeti bejegyzés)");
@@ -1396,6 +1567,7 @@ describe("AssetEditorPage mezők egysége", () => {
     api.detail.mockResolvedValue(asset);
     api.update.mockResolvedValue(asset);
     render(<AssetEditorPage assetId="asset-1" />);
+    await answered(api.detail, api.owners);
 
     const user = userEvent.setup();
     await user.type(await screen.findByLabelText("Áramfelvétel"), "6,15/5,5");
@@ -1420,6 +1592,7 @@ describe("AssetEditorPage mezők egysége", () => {
       powerConsumptionRaw: "6,15/5,5",
     } as unknown as AssetDetail);
     render(<AssetEditorPage assetId="asset-1" />);
+    await answered(api.detail, api.owners);
 
     const aram = await screen.findByLabelText("Áramfelvétel");
     await waitFor(() => expect(aram).toHaveProperty("value", "6,15/5,5"));
@@ -1437,6 +1610,7 @@ describe("AssetEditorPage mezők egysége", () => {
       powerConsumptionRaw: "1,5",
     } as unknown as AssetDetail);
     render(<AssetEditorPage assetId="asset-1" />);
+    await answered(api.detail, api.owners);
 
     const fogyasztas = await screen.findByLabelText(
       "Fogyasztás (eredeti bejegyzés)",
@@ -1445,5 +1619,49 @@ describe("AssetEditorPage mezők egysége", () => {
     expect(
       fogyasztas.closest("div.flex")?.querySelector("span")?.textContent,
     ).toBe("kW");
+  });
+});
+
+describe("AssetEditorPage visszalépés", () => {
+  it("a nyíl az eszközök listájára visz, a közös nyíl-linkkel", async () => {
+    api.detail.mockResolvedValue(asset as unknown as AssetDetail);
+    api.owners.mockResolvedValue(owners([servicePartner, inheritedCustomer]));
+
+    render(<AssetEditorPage assetId="asset-1" />);
+
+    const back = await screen.findByRole("link", { name: "Eszközök" });
+    expect(back.getAttribute("href")).toBe("/szerviz/eszkozok");
+  });
+});
+
+/**
+ * EGY MENTÉS (Picasso 3.20-a): az adatlap oldalsávja már nem ír, tehát a státusz, a következő karbantartás és a belső
+ * megjegyzés csak itt módosítható. Ami pirosra fordítja: ha a szerkesztő mentése bármelyiket nem viszi el, vagy kettéválik.
+ */
+describe("AssetEditorPage: a státusz a többi adattal egy mentésben", () => {
+  it("a státusz és a belső megjegyzés egy frissítésben megy el, a többi mezővel együtt", async () => {
+    api.owners.mockResolvedValue(owners([servicePartner, inheritedCustomer]));
+    api.detail.mockResolvedValue(asset);
+    api.update.mockResolvedValue({ ...asset, status: "IN_REPAIR" });
+    render(<AssetEditorPage assetId="asset-1" />);
+    await answered(api.detail, api.owners);
+
+    const user = userEvent.setup();
+    await user.selectOptions(
+      await screen.findByLabelText("Eszköz státusza"),
+      "IN_REPAIR",
+    );
+    await user.type(screen.getByLabelText("Belső megjegyzés"), "szűrőcsere");
+    await user.click(
+      screen.getByRole("button", { name: "Módosítások mentése" }),
+    );
+
+    await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1));
+    const body = api.update.mock.calls[0]?.[2];
+    expect([body?.status, body?.notes, body?.name]).toEqual([
+      "IN_REPAIR",
+      "szűrőcsere",
+      asset.name,
+    ]);
   });
 });

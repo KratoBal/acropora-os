@@ -198,6 +198,33 @@ export class ProductService {
   }
 
   /**
+   * A VÁLTOZAT ÁFA-KULCSA (kártya f95615b5). Csak az OS-gazdájú terméknél: UNAS-gazdánál a kulcsot a tükör adja (409,
+   * ugyanaz, mint a többi törzsadat-írásnál). Az ÁFA nélküli termék a pénztárban nem adható el, és az árajánlat kihagyja;
+   * a számlasorból felvett terméknél a kulcs a sorból jön, de EU-s vagy kulcs nélküli sornál itt kell megadni.
+   */
+  async setVariantVatRate(
+    id: string,
+    variantId: string,
+    vatRate: number | null,
+    actorUserId?: string,
+  ) {
+    const product = await this.requireProduct(id);
+    this.assertLocallyManaged(product);
+    const updated = await this.products.setVariantVatRate(
+      id,
+      variantId,
+      vatRate === null ? null : new Prisma.Decimal(vatRate),
+      actorUserId,
+    );
+    if (!updated)
+      throw new NotFoundException({
+        code: "PRODUCT_VARIANT_NOT_FOUND",
+        message: "A változat nem ehhez a termékhez tartozik.",
+      });
+    return updated;
+  }
+
+  /**
    * A VÁLTOZAT SAJÁT AKCIÓJA (T4.1-D3, akciós ár 1. szelet). Csak OS-gazdájú
    * terméknél (UNAS-gazdánál a tükör akciója áll). A vég a kezdet után, és a
    * jövőben kell legyen: egy már lejárt akció beállítása elírás. Az akció a

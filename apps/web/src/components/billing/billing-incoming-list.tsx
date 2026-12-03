@@ -16,6 +16,7 @@ import {
   currencyLabel,
   BILLING_DOCUMENT_LIST_PAGE_SIZE,
   INCOMING_BANK_MATCH_LABELS,
+  incomingBankMatchLabel,
   INCOMING_BANK_MATCH_STATES,
   INCOMING_PAYMENT_STATE_LABELS,
   INCOMING_PAYMENT_STATES,
@@ -35,11 +36,9 @@ import {
   urlPage,
   useUrlQuery,
 } from "@/lib/navigation/use-url-query";
+import { useUrlSort } from "@/lib/navigation/use-url-sort";
 import { listAmount } from "./billing-amount-format";
-import {
-  BillingFilterGrid,
-  FILTER_GRID_SEARCH_CLASS,
-} from "./billing-filter-grid";
+import { BILLING_SELECT_CLASS, BillingFilterBar } from "./billing-filter-bar";
 import { formatDay } from "./billing-document-table";
 import { incomingReviewHref } from "./billing-incoming-review-page";
 import { PAYMENT_STATE_TONE, PaymentBadge } from "./billing-payment";
@@ -81,6 +80,17 @@ const bankTone = (state: IncomingDocumentListItem["bankMatch"]["state"]) =>
       ? "text-pilot-grey-500"
       : "text-pilot-accent-warm-text";
 
+/**
+ * A RENDEZHETŐ OSZLOPOK (Balázs kérése, kártya 2f6369a4): a tábla oszlop-azonosítója -> a szerver mezője. A "Dátumok" a kelt szerint
+ * rendez (a teljesítés és a határidő a cellában csak mellette áll), az "Összegek" a bruttó szerint (a devizák nyers összege, nincs átváltás).
+ */
+export const INCOMING_SORT_COLUMNS = {
+  invoice: "documentNumber",
+  supplier: "supplierName",
+  dates: "issueDate",
+  totals: "grossAmount",
+} as const;
+
 /** Az oszlopok a Figma 374:651 kerete szerint. */
 export const INCOMING_COLUMNS: readonly PilotTableColumn<IncomingDocumentListItem>[] =
   [
@@ -88,6 +98,7 @@ export const INCOMING_COLUMNS: readonly PilotTableColumn<IncomingDocumentListIte
       id: "invoice",
       header: "Számla",
       width: "140px",
+      sortable: true,
       cell: (item) => (
         <span className="flex flex-col gap-0.5">
           <span className="truncate font-semibold text-pilot-grey-900">
@@ -112,6 +123,7 @@ export const INCOMING_COLUMNS: readonly PilotTableColumn<IncomingDocumentListIte
     {
       id: "supplier",
       header: "Szállító",
+      sortable: true,
       cell: (item) => (
         <span className="flex min-w-0 flex-col gap-0.5">
           <span
@@ -130,6 +142,7 @@ export const INCOMING_COLUMNS: readonly PilotTableColumn<IncomingDocumentListIte
       id: "dates",
       header: "Dátumok",
       width: "150px",
+      sortable: true,
       cell: (item) => (
         <span className="flex flex-col gap-0.5 text-xs text-pilot-grey-600">
           <span>Kelt: {formatDay(item.issueDate)}</span>
@@ -144,6 +157,7 @@ export const INCOMING_COLUMNS: readonly PilotTableColumn<IncomingDocumentListIte
       id: "payment",
       header: "Fizetés",
       width: "130px",
+      phone: "hide",
       cell: (item) => (
         <span className="flex flex-col gap-0.5">
           <span className="text-pilot-grey-900">
@@ -184,6 +198,7 @@ export const INCOMING_COLUMNS: readonly PilotTableColumn<IncomingDocumentListIte
       id: "currency",
       header: "Deviza",
       width: "80px",
+      phone: "hide",
       cell: (item) => (
         <span className="flex flex-col gap-0.5">
           <span className="font-semibold text-pilot-grey-900">
@@ -200,6 +215,7 @@ export const INCOMING_COLUMNS: readonly PilotTableColumn<IncomingDocumentListIte
       header: "Összegek",
       width: "170px",
       align: "right",
+      sortable: true,
       cell: (item) => (
         <span className="flex flex-col items-end gap-0.5 whitespace-nowrap tabular-nums">
           <span className="text-xs text-pilot-grey-600">
@@ -228,7 +244,7 @@ export const INCOMING_COLUMNS: readonly PilotTableColumn<IncomingDocumentListIte
             {INCOMING_PAYMENT_STATE_LABELS[item.paymentState]}
           </span>
           <span className={bankTone(item.bankMatch.state)}>
-            {INCOMING_BANK_MATCH_LABELS[item.bankMatch.state]}
+            {incomingBankMatchLabel(item.bankMatch)}
           </span>
         </span>
       ),
@@ -285,6 +301,7 @@ const FILTER_KEYS = [
 export function BillingIncomingList({ token }: { token: string }) {
   const router = useRouter();
   const { params, update } = useUrlQuery();
+  const { sort, onSort, apiSort } = useUrlSort(INCOMING_SORT_COLUMNS);
   const months = useMemo(() => monthOptions(), []);
   const period = urlChoice(
     params,
@@ -359,6 +376,10 @@ export function BillingIncomingList({ token }: { token: string }) {
     if (currency) value.set("currency", currency);
     if (bankMatch) value.set("bankMatch", bankMatch);
     if (review) value.set("review", review);
+    if (apiSort) {
+      value.set("sort", apiSort.sort);
+      value.set("direction", apiSort.direction);
+    }
     return value;
   }, [
     appliedSearch,
@@ -370,6 +391,7 @@ export function BillingIncomingList({ token }: { token: string }) {
     page,
     paymentState,
     period,
+    apiSort,
   ]);
 
   const load = useCallback(
@@ -409,8 +431,8 @@ export function BillingIncomingList({ token }: { token: string }) {
 
   return (
     <>
-      <BillingFilterGrid>
-        <div className={FILTER_GRID_SEARCH_CLASS}>
+      <BillingFilterBar
+        search={
           <PilotInput
             aria-label="Szállító keresése"
             value={search}
@@ -419,113 +441,123 @@ export function BillingIncomingList({ token }: { token: string }) {
             placeholder="Szállító neve vagy adószáma…"
             className="h-10"
           />
-        </div>
-        <PilotSelect
-          chevron
-          aria-label="Időszak"
-          value={period}
-          onChange={(value) => setFilter("idoszak", value)}
-          className="[&_select]:h-10"
-        >
-          <option value="">Időszak: mind</option>
-          {months.map((month) => (
-            <option key={month.value} value={month.value}>
-              Időszak: {month.label}
-            </option>
-          ))}
-        </PilotSelect>
-        <PilotSelect
-          chevron
-          aria-label="Dátum alapja"
-          value={dateBasis}
-          onChange={(value) =>
-            setFilter("datum", value === "kelt" ? "" : value)
-          }
-          className="[&_select]:h-10"
-        >
-          <option value="kelt">Dátum: kelt</option>
-          <option value="teljesites">Dátum: teljesítés</option>
-        </PilotSelect>
-        <PilotSelect
-          chevron
-          aria-label="Fizetés"
-          value={paymentState}
-          onChange={(value) => setFilter("fizetes", value)}
-          className="[&_select]:h-10"
-        >
-          <option value="">Fizetés: mind</option>
-          {INCOMING_PAYMENT_STATES.map((state) => (
-            <option key={state} value={state}>
-              {INCOMING_PAYMENT_STATE_LABELS[state]}
-            </option>
-          ))}
-        </PilotSelect>
-        <PilotSelect
-          chevron
-          aria-label="Típus"
-          value={kindCode}
-          onChange={(value) => setFilter("tipus", value)}
-          className="[&_select]:h-10"
-        >
-          <option value="">Minden típus</option>
-          {(data?.facets.kindCodes ?? []).map((kind) => (
-            <option key={kind.code} value={kind.code}>
-              {kind.label}
-            </option>
-          ))}
-        </PilotSelect>
-        <PilotSelect
-          chevron
-          aria-label="Pénznem"
-          value={currency}
-          onChange={(value) => setFilter("penznem", value)}
-          className="[&_select]:h-10"
-        >
-          <option value="">Minden pénznem</option>
-          {(data?.facets.currencies ?? []).map((code) => (
-            <option key={code} value={code}>
-              {code}
-            </option>
-          ))}
-        </PilotSelect>
-        <PilotSelect
-          chevron
-          aria-label="Banki párosítás"
-          value={bankMatch}
-          onChange={(value) => setFilter("bank", value)}
-          className="[&_select]:h-10"
-        >
-          <option value="">Bankkal párosodott / nem</option>
-          {INCOMING_BANK_MATCH_STATES.map((state) => (
-            <option key={state} value={state}>
-              {INCOMING_BANK_MATCH_LABELS[state]}
-            </option>
-          ))}
-        </PilotSelect>
-        <PilotSelect
-          chevron
-          aria-label="Ellenőrzés"
-          value={review}
-          onChange={(value) => setFilter("ellenorzes", value)}
-          className="[&_select]:h-10"
-        >
-          <option value="">Ellenőrzés: mind</option>
-          {INCOMING_REVIEW_STATES.map((state) => (
-            <option key={state} value={state}>
-              {INCOMING_REVIEW_LABELS[state]}
-            </option>
-          ))}
-        </PilotSelect>
-        {hasFilters ? (
-          <button
-            type="button"
-            onClick={clearFilters}
-            className="cursor-pointer justify-self-start whitespace-nowrap text-xs text-pilot-accent-warm-text hover:underline"
-          >
-            Szűrők törlése
-          </button>
-        ) : null}
-      </BillingFilterGrid>
+        }
+        primary={
+          <>
+            <PilotSelect
+              chevron
+              aria-label="Időszak"
+              value={period}
+              onChange={(value) => setFilter("idoszak", value)}
+              className={`${BILLING_SELECT_CLASS} [&_select]:h-10`}
+            >
+              <option value="">Időszak: mind</option>
+              {months.map((month) => (
+                <option key={month.value} value={month.value}>
+                  Időszak: {month.label}
+                </option>
+              ))}
+            </PilotSelect>
+            <PilotSelect
+              chevron
+              aria-label="Fizetés"
+              value={paymentState}
+              onChange={(value) => setFilter("fizetes", value)}
+              className={`${BILLING_SELECT_CLASS} [&_select]:h-10`}
+            >
+              <option value="">Fizetés: mind</option>
+              {INCOMING_PAYMENT_STATES.map((state) => (
+                <option key={state} value={state}>
+                  {INCOMING_PAYMENT_STATE_LABELS[state]}
+                </option>
+              ))}
+            </PilotSelect>
+            <PilotSelect
+              chevron
+              aria-label="Banki párosítás"
+              value={bankMatch}
+              onChange={(value) => setFilter("bank", value)}
+              className={`${BILLING_SELECT_CLASS} [&_select]:h-10`}
+            >
+              <option value="">Bankkal párosodott / nem</option>
+              {INCOMING_BANK_MATCH_STATES.map((state) => (
+                <option key={state} value={state}>
+                  {INCOMING_BANK_MATCH_LABELS[state]}
+                </option>
+              ))}
+            </PilotSelect>
+          </>
+        }
+        more={
+          <>
+            <PilotSelect
+              chevron
+              aria-label="Dátum alapja"
+              value={dateBasis}
+              onChange={(value) =>
+                setFilter("datum", value === "kelt" ? "" : value)
+              }
+              className={`${BILLING_SELECT_CLASS} [&_select]:h-10`}
+            >
+              <option value="kelt">Dátum: kelt</option>
+              <option value="teljesites">Dátum: teljesítés</option>
+            </PilotSelect>
+            <PilotSelect
+              chevron
+              aria-label="Típus"
+              value={kindCode}
+              onChange={(value) => setFilter("tipus", value)}
+              className={`${BILLING_SELECT_CLASS} [&_select]:h-10`}
+            >
+              <option value="">Minden típus</option>
+              {(data?.facets.kindCodes ?? []).map((kind) => (
+                <option key={kind.code} value={kind.code}>
+                  {kind.label}
+                </option>
+              ))}
+            </PilotSelect>
+            <PilotSelect
+              chevron
+              aria-label="Pénznem"
+              value={currency}
+              onChange={(value) => setFilter("penznem", value)}
+              className={`${BILLING_SELECT_CLASS} [&_select]:h-10`}
+            >
+              <option value="">Minden pénznem</option>
+              {(data?.facets.currencies ?? []).map((code) => (
+                <option key={code} value={code}>
+                  {code}
+                </option>
+              ))}
+            </PilotSelect>
+            <PilotSelect
+              chevron
+              aria-label="Ellenőrzés"
+              value={review}
+              onChange={(value) => setFilter("ellenorzes", value)}
+              className={`${BILLING_SELECT_CLASS} [&_select]:h-10`}
+            >
+              <option value="">Ellenőrzés: mind</option>
+              {INCOMING_REVIEW_STATES.map((state) => (
+                <option key={state} value={state}>
+                  {INCOMING_REVIEW_LABELS[state]}
+                </option>
+              ))}
+            </PilotSelect>
+          </>
+        }
+        primaryCount={
+          (period ? 1 : 0) + (paymentState ? 1 : 0) + (bankMatch ? 1 : 0)
+        }
+        moreCount={
+          (dateBasis !== "kelt" ? 1 : 0) +
+          (kindCode ? 1 : 0) +
+          (currency ? 1 : 0) +
+          (review ? 1 : 0)
+        }
+        hasFilters={hasFilters}
+        onClear={clearFilters}
+      />
 
       {error ? (
         <Alert
@@ -553,21 +585,17 @@ export function BillingIncomingList({ token }: { token: string }) {
               aria-hidden="true"
               className="absolute inset-x-4 top-0 h-0.5 bg-pilot-accent-warm"
             />
-            <div className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+            {/* EGY LAPOZÓ, ALUL (Picasso 3.12, acrobot 61971): felül csak a darabszám áll */}
+            <div className="px-5 py-4">
               <p className="text-sm text-pilot-accent-warm-text">
                 {data.pagination.totalItems.toLocaleString("hu-HU")} bejövő
                 számla
               </p>
-              <Pagination
-                variant="directionF"
-                position="top"
-                page={data.pagination.page}
-                totalPages={data.pagination.totalPages}
-                onPageChange={goToPage}
-              />
             </div>
             <PilotDataTable
               columns={INCOMING_COLUMNS}
+              sort={sort}
+              onSort={onSort}
               rows={data.items}
               rowKey={(item) => item.id}
               onRowActivate={(item) =>

@@ -10,6 +10,8 @@ import type { CandidateDocument } from "./missing-invoice-matching.js";
 import type { MissingInvoicesRepository } from "./missing-invoices.repository.js";
 import { MissingInvoicesService } from "./missing-invoices.service.js";
 import type { SupplierInvoiceImportService } from "../purchasing/supplier-invoice-import/supplier-invoice-import.service.js";
+import { packageRepositoryFake } from "../testing/package-repository.fixture.js";
+import type { PendingSuggestionDocument } from "./missing-invoice-pending-suggestions.js";
 
 const READER = {
   read: async () => {
@@ -83,6 +85,8 @@ function service(input: {
   >;
   /** az összevont tagok lenyomatai (`documentHashes`) */
   hashes?: { id: string; origin: string; sha256: string }[];
+  /** a Javasolt számlák között váró dokumentumok (`pendingSuggestionDocuments`, kártya 3e166786) */
+  pending?: PendingSuggestionDocument[];
   /** a saját kimenő számlák a feedből (`ownOutgoingDocuments`) */
   ownDocuments?: {
     documentNumber: string;
@@ -103,6 +107,7 @@ function service(input: {
     statementCoverage: async () => new Set(input.coverage),
     manualMatches: async () => input.manual ?? new Map(),
     manualMatchRows: async () => [],
+    pendingSuggestionDocuments: async () => input.pending ?? [],
     candidates: async (from: string, to: string) => {
       ranges.push([from, to]);
       return input.documents ?? [];
@@ -115,6 +120,7 @@ function service(input: {
     queryFields: async (id: string) => input.queryFields?.get(id) ?? null,
     documentHashes: async (ids: string[]) =>
       (input.hashes ?? []).filter((h) => ids.includes(h.id)),
+    ...packageRepositoryFake(),
     uncheckedMailboxContent: async () => input.mailbox ?? [],
     setPayee: async (id: string, payee: string) =>
       void stored.push([id, payee]),
@@ -478,6 +484,49 @@ describe("MissingInvoicesService.months", () => {
         ["2026-06", "READY", []],
       ],
     );
+  });
+});
+
+/*
+  A JAVASOLT SZÁMLÁK KÖZÖTT VÁRÓ DOKUMENTUM A SORON (kártya 3e166786, J1): a szolgáltatás a párosítatlan terhelés részletébe és a havi lista
+  sorába is beteszi, a párosítottéba nem. MI PIROSÍT: ha a szolgáltatás nem hívja a tárolót, vagy a párosított sorra is jelzést tesz.
+*/
+describe("MissingInvoicesService: a document waiting among the suggestions", () => {
+  const waiting: PendingSuggestionDocument = {
+    id: "pending-1",
+    reviewState: "UNASSIGNED",
+    fileName: "FA00009368.pdf",
+    sender: "contact@aquarioom.com",
+    receivedAt: new Date("2026-08-06T07:46:00Z"),
+    createdAt: new Date("2026-08-06T08:00:00Z"),
+    textReading: { gross: "2500", currency: "HUF" },
+  };
+  const setup = () =>
+    service({
+      debits: [
+        debit("2026-08-03", 1000, "Szállító Kft."),
+        debit("2026-08-04", 2500, "Senki Bt."),
+      ],
+      documents: [nav("2026-08-01", 1000, "Szállító Kft.")],
+      coverage: [`${MAIN.id}:2026-08`, `${CARD.id}:2026-08`],
+      pending: [waiting],
+    });
+
+  it("the unmatched debit's detail lists it and the month row counts it; the matched one has neither", async () => {
+    const { missing } = setup();
+    const rows = (await missing.month("2026-08", { tab: "ALL" })).items;
+    const unmatched = rows.find((row) => row.partner === "Senki Bt.")!;
+    const matched = rows.find((row) => row.partner === "Szállító Kft.")!;
+    assert.equal(unmatched.pendingSuggestionCount, 1);
+    assert.equal(matched.pendingSuggestionCount, undefined);
+    assert.deepEqual(
+      (await missing.item(unmatched.id)).pendingSuggestions.map((p) => [
+        p.documentId,
+        p.match,
+      ]),
+      [["pending-1", "AMOUNT"]],
+    );
+    assert.deepEqual((await missing.item(matched.id)).pendingSuggestions, []);
   });
 });
 
@@ -1018,5 +1067,96 @@ describe("MissingInvoicesService refund of one of our own invoices", () => {
     const result = await run(false);
     assert.deepEqual(result.notNeeded, []);
     assert.equal(result.missing.length, 1);
+  });
+});
+
+/*
+  GYŰJTŐSZÁMLÁRA VÁR A HÓNAP LAPJÁN (Balázs, 2026-11-15, acrobot 53030). MI PIROSÍT: a várakozó tétel a
+  Hiányzik fülre kerül; a hónap kész, pedig vár valami; a csempe vagy a partnerenkénti sor nem a várakozó
+  tételeket számolja, vagy rossz összeget ad.
+*/
+describe("MissingInvoicesService: the month says what waits for a summary invoice", () => {
+  const card = (date: string, amount: number) =>
+    debit(date, amount, "SIMPLEP*PARKL.NET", {
+      bankAccountId: CARD.id,
+      narrative: `${date.replace(/-/g, ".")} 0194683438 SIMPLEP*PARKL .NET`,
+      transactionType: "KÁRTYATRANZAKCIÓ",
+    });
+
+  it("counts the waiting card payments by partner, keeps them off the missing tab, and the month is not ready", async () => {
+    const { missing } = service({
+      debits: [
+        card("2026-09-05", 400),
+        card("2026-09-17", 800),
+        card("2026-11-03", 382),
+        card("2026-11-13", 373),
+      ],
+      documents: [nav("2026-10-01", 1200, "Parkl Digital Technologies Kft.")],
+      coverage: ["2026-09", "2026-10", "2026-11"].flatMap((m) => [
+        `${MAIN.id}:${m}`,
+        `${CARD.id}:${m}`,
+      ]),
+    });
+    const detail = await missing.month("2026-11", { tab: "ALL" });
+    assert.equal(detail.tiles.awaitingCollector, 2);
+    assert.deepEqual(detail.awaitingCollector, [
+      { partner: "SIMPLEP*PARKL.NET", count: 2, amountHuf: "755" },
+    ]);
+    assert.equal(detail.status, "INCOMPLETE");
+    assert.deepEqual(
+      (await missing.month("2026-11", { tab: "MISSING" })).items,
+      [],
+    );
+    // the September month: paired, nothing waits
+    const september = await missing.month("2026-09", {});
+    assert.equal(september.tiles.awaitingCollector, 0);
+    assert.deepEqual(september.awaitingCollector, []);
+  });
+});
+
+/*
+  A LEJÁRÓ SZÁMLÁK BANKI BEMENETE (acrobot 58915). MI PIROSÍT: ha a bemenet más párosítást ad, mint a `documentPairings`; ha a kártyás terhelés nem kártyás jelet kap, vagy az átutalás kap; ha a bank
+  díj-levonásai közé a bank-díj besorolásúnál más terhelés kerül (egy átutalás, egy kártyás vásárlás), vagy a díj-levonás kimarad; ha a díj összege vagy napja torzul.
+*/
+describe("MissingInvoicesService.dueInvoicesBankData", () => {
+  it("gives the same pairings as documentPairings, a card flag per debit, and ONLY the bank-fee debits as deductions", async () => {
+    const exact = nav("2026-08-01", 1000, "Alfa Kft.");
+    const card = {
+      ...nav("2026-08-12", -85000, "Tesla Hungary Kft."),
+      source: "SZAMLAZZ" as const,
+    };
+    const { missing } = service({
+      debits: [
+        debit("2026-08-03", 1000, "Alfa Kft."),
+        debit("2026-08-11", 85000, "Tesla Inc", {
+          bankAccountId: CARD.id,
+          transactionType: "KÁRTYÁS VÁSÁRLÁS",
+          narrative: "2026.08.10 7413124583 Tesla Inc -APPLE",
+        }),
+        // a bank saját díja: nincs partner, a típus díj
+        debit("2026-08-05", 9525, "", {
+          transactionType: "SZÁMLAVEZETÉSI DÍJ",
+        }),
+      ],
+      documents: [exact, card],
+      coverage: [`${MAIN.id}:2026-08`, `${CARD.id}:2026-08`],
+    });
+    const data = await missing.dueInvoicesBankData();
+    const direct = await missing.documentPairings();
+    assert.deepEqual(
+      [...data.pairings.keys()].sort(),
+      [...direct.keys()].sort(),
+    );
+    assert.deepEqual(
+      data.pairings.get(exact.id)?.debits.map((d) => d.card),
+      [false],
+    );
+    assert.deepEqual(
+      data.pairings.get(card.id)?.debits.map((d) => d.card),
+      [true],
+    );
+    assert.deepEqual(data.bankFeeDebits, [
+      { bookingDate: "2026-08-05", amount: "9525", currency: "HUF" },
+    ]);
   });
 });

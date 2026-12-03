@@ -1,21 +1,44 @@
 import {
   SERVICE_JOB_FINISHED_STATUSES,
   serviceJobReporterName,
+  type ServiceJobListFacets,
+  type ServiceJobListSortField,
 } from "@acropora/types";
 import { Injectable } from "@nestjs/common";
-import type { NamedPerson } from "@acropora/types";
+import type {
+  CommonJobWorksheetFacts,
+  CommonServiceStatus,
+  NamedPerson,
+} from "@acropora/types";
 
 import { NOT_HIDDEN } from "../common/hidden-rows.js";
+import { listOrderBy, type SortDirection } from "../common/list-sort.js";
+import {
+  SERVICE_JOB_LIST_SORT,
+  STATUS_SORT_WITHIN,
+  statusSortOrder,
+  statusSortSlices,
+} from "./service-job-list-sort.js";
 import { assignedUnitIdsFor } from "./assigned-units.query.js";
 import { assetsOutsideDepartment } from "../common/assets-in-department.js";
 import { isPrismaUniqueConstraintViolation } from "../common/prisma-error.util.js";
 import { assignableUserWhere } from "../common/service-assignment.js";
 import { DOCUMENT_DELETED_ACTION } from "./service-job-documents.repository.js";
+import { lastServiceJobNumber } from "./service-job-last-number.js";
 import {
   serviceJobScopeWhere,
   type ServiceJobListScope,
 } from "./service-job-list-scope.js";
 import { ALL_SERVICE_JOB_STATUSES } from "./service-job-status.js";
+import {
+  commonStatusesWhere,
+  commonStatusWhere,
+} from "./common-status-where.js";
+import {
+  MAINTENANCE_DONE,
+  maintenanceStateWhere,
+  type MaintenanceListState,
+} from "./maintenance-done.js";
 import {
   prisma,
   type Prisma,
@@ -24,6 +47,8 @@ import {
   type NotificationRole,
 } from "@acropora/database";
 import { unitPathFor, unitPathsFor } from "../common/unit-path-lookup.js";
+import { readCommonWorksheetFacts } from "./common-job-states.js";
+import { advanceTicketOnAttach } from "../worksheets/first-line-ticket-step.js";
 
 /**
  * A LISTA HATARA. Nevet kapott, mert ket helyen kell: a lekerdezesben es abban
@@ -31,6 +56,22 @@ import { unitPathFor, unitPathsFor } from "../common/unit-path-lookup.js";
  * elobb-utobb elcsuszik, es a kulonbseg itt NEMA lenne.
  */
 const LIST_LIMIT = 200;
+
+/** A lapozott lista alap oldalmérete (a `page` megadásakor, ha a `pageSize` hiányzik). */
+export const LIST_PAGE_SIZE = 25;
+
+/** A lista lapozása, rendezése és új szűrői; a `page` megadása kapcsolja be a lapozást (lásd a repository `list`-jét). */
+export interface ServiceJobListOptions {
+  statuses?: ServiceJobStatus[];
+  /** A közös állapot szerinti fül (`common-status-where.ts`); a `statuses`-szal együtt mindkettő érvényes. */
+  commonStatuses?: CommonServiceStatus[];
+  customerId?: string;
+  departmentId?: string;
+  page?: number;
+  pageSize?: number;
+  sort?: ServiceJobListSortField;
+  direction?: SortDirection;
+}
 
 /**
  * A SZABAD SZAVAS KERESES FELTETELE.
@@ -43,12 +84,16 @@ const LIST_LIMIT = 200;
  * A HAROM MEZO UGYANAZ, MINT A MUNKALAP-LISTAN: azonosito, partner neve, es a
  * sajat szoveg (ott a targy, itt a cim). Ket szerviz-lista, egy szabaly.
  */
-function searchWhere(search: string | undefined): Prisma.ServiceJobWhereInput {
+export function serviceJobSearchWhere(
+  search: string | undefined,
+): Prisma.ServiceJobWhereInput {
   const trimmed = search?.trim();
   if (!trimmed) return {};
   return {
     OR: [
       { jobNumber: { contains: trimmed, mode: "insensitive" } },
+      // a karbantartások régi (HJ) száma: az átszámozás után is megtalálható
+      { previousNumber: { contains: trimmed, mode: "insensitive" } },
       { title: { contains: trimmed, mode: "insensitive" } },
       {
         customer: {
@@ -59,11 +104,34 @@ function searchWhere(search: string | undefined): Prisma.ServiceJobWhereInput {
   };
 }
 
+/** A fajta-átállítás kimenete: a zár alatt dőlt el, és a szolgáltatás ebből mond mondatot. */
+/** A lépés-írás kimenete: `NOT_GENERAL` = a lap fajtáját közben átállították (a hívó 409-et mond). */
+export type SetMaintenanceStepsOutcome = "OK" | "NOT_FOUND" | "NOT_GENERAL";
+
+export type SetMaintenanceKindOutcome =
+  "OK" | "NOT_FOUND" | "STEPS_RECORDED" | "SIGNED";
+
+/** A lap (és a hozzá kapcsolt munkalapok) elfogadott aláírásai: egy helyen, hogy a számláló és a zár alatti ellenőrzés ugyanazt kérdezze. */
+function acceptedSignatureWhere(
+  serviceJobId: string,
+): Prisma.WorksheetVersionSignatureWhereInput {
+  return {
+    decision: "ACCEPTED",
+    worksheetVersion: {
+      worksheet: {
+        OR: [{ serviceJobId }, { linkedToJob: { serviceJobId } }],
+      },
+    },
+  };
+}
+
 export interface ServiceJobRow {
   id: string;
   jobNumber: string;
   title: string;
   kind: "REPAIR" | "MAINTENANCE";
+  /** A karbantartás fajtája (kártya c8f4ec0c); `null` hibajegyen és fajta nélküli lapon. */
+  maintenanceKind?: "PREVENTIVE" | "GENERAL" | null;
   status: ServiceJobStatus;
   customerName: string | null;
   reporterPersonName?: string | null;
@@ -80,6 +148,8 @@ export interface ServiceJobRow {
   departmentCode: string | null;
   createdAt: Date;
   worksheetCount: number;
+  /** MAINTENANCE sornal: minden munkalap legutolso verzioja alairt (nincs munkalap: false); hibajegynel hianyzik. */
+  maintenanceDone?: boolean;
   /** A rejtes idopontja, vagy `null`. A felulet ebbol csinal jelolot. */
   hiddenAt: Date | null;
   /**
@@ -248,6 +318,7 @@ export class ServiceJobsRepository {
     actorUserId: string;
     assigneeIds: readonly string[];
     kind: "REPAIR" | "MAINTENANCE";
+    maintenanceKind?: "PREVENTIVE" | "GENERAL" | null;
     contractId: string | null;
     /** A helyszini bejelentes idempotencia-kulcsa; a weben nincs ilyen. */
     clientOperationId?: string | null;
@@ -300,6 +371,7 @@ export class ServiceJobsRepository {
       actorUserId: string;
       assigneeIds: readonly string[];
       kind: "REPAIR" | "MAINTENANCE";
+      maintenanceKind?: "PREVENTIVE" | "GENERAL" | null;
       contractId: string | null;
       clientOperationId?: string | null;
     },
@@ -337,6 +409,7 @@ export class ServiceJobsRepository {
          */
         departmentId: input.departmentId!,
         kind: input.kind,
+        maintenanceKind: input.maintenanceKind ?? null,
         contractId: input.contractId,
         // A NYITO A JEGYEN, NEM CSAK A NAPLOBAN. Ugyanaz az aktor kerul mindket
         // helyre, egy tranzakcioban -- de a naplo aktora `SetNull` egy kesobbi
@@ -383,6 +456,18 @@ export class ServiceJobsRepository {
    * URES BEMENETRE URES HALMAZ, lekerdezes NELKUL: egy `in: []` szuro minden
    * sort kizarna, tehat ugyanaz jonne vissza -- csak egy felesleges korrel.
    */
+  /**
+   * A MÁR RAJTA LÉVŐ FELELŐSÖK (a jelenlegi sorok azonosítói): a mentés ezeket NEM kérdőjelezi meg újra. Egy gépi fiók
+   * (`isServiceAccount`) ma már nem osztható újra, de a rá korábban kiosztott sor megmarad, és nem akadályozza a többi felelős mentését.
+   */
+  async currentAssigneeIds(id: string): Promise<Set<string>> {
+    const rows = await this.database.serviceJobAssignee.findMany({
+      where: { serviceJobId: id },
+      select: { userId: true },
+    });
+    return new Set(rows.map((row) => row.userId));
+  }
+
   async assignableUserIds(ids: readonly string[]): Promise<Set<string>> {
     if (ids.length === 0) return new Set();
     const rows = await this.database.user.findMany({
@@ -415,7 +500,7 @@ export class ServiceJobsRepository {
     return this.database.$transaction(async (transaction) => {
       const job = await transaction.serviceJob.findUnique({
         where: { id: input.serviceJobId },
-        select: { id: true },
+        select: { id: true, kind: true },
       });
       if (!job) return { ok: false, added: [] };
 
@@ -443,6 +528,42 @@ export class ServiceJobsRepository {
           })),
           skipDuplicates: true,
         });
+      }
+
+      // A KARBANTARTÁSI LAP FELELŐSEI ÁTMENNEK A MUNKALAPJAIRA, amelyek követik őket (kártya d91005e9, Luca 2026-11-19):
+      // ugyanabban a tranzakcióban, hogy a lap és a munkalapjai ne mutassanak két különböző kiosztást. Csak a követő
+      // munkalapok (a `followsJobAssignees` igaz: a nyitáskor a lap felelősei voltak, és senki nem írta át őket), a
+      // többi, köztük minden már meglévő munkalap érintetlen. Értesítést ez nem küld: a lap új felelősei a lap saját
+      // értesítését kapják, a munkalapé másodszor ugyanazt zörgetné.
+      if (job.kind === "MAINTENANCE") {
+        // SORZÁR, HOGY EGY EGYIDEJŰ KÉZI MENTÉS NE VESZHESSEN EL (barracuda, #2743 B): a munkalap kézi mentése először a
+        // `followsJobAssignees` mezőt állítja hamisra (sorzárat vesz), a követők kiválasztása pedig megvárja azt, és az
+        // ELKÖTÖTT állapotot olvassa: a már felülbírált munkalap nem követő többé, a lap nem ír a kézi kiosztás fölé.
+        const following = await transaction.$queryRaw<{ id: string }[]>`
+          SELECT "id" FROM "Worksheet"
+          WHERE "serviceJobId" = ${input.serviceJobId} AND "followsJobAssignees" = true
+          ORDER BY "id"
+          FOR UPDATE
+        `;
+        for (const worksheet of following) {
+          await transaction.worksheetAssignee.deleteMany({
+            where: {
+              worksheetId: worksheet.id,
+              ...(input.userIds.length > 0
+                ? { userId: { notIn: [...input.userIds] } }
+                : {}),
+            },
+          });
+          if (input.userIds.length > 0)
+            await transaction.worksheetAssignee.createMany({
+              data: input.userIds.map((userId) => ({
+                worksheetId: worksheet.id,
+                userId,
+                assignedById: input.actorUserId,
+              })),
+              skipDuplicates: true,
+            });
+        }
       }
 
       return {
@@ -627,6 +748,153 @@ export class ServiceJobsRepository {
       select: { customer: { select: { worksheetPartnerCode: true } } },
     });
     return sor?.customer?.worksheetPartnerCode ?? null;
+  }
+
+  /**
+   * VAN-E A LAPNAK ELFOGADOTT ALÁÍRÁSA (kártya c8f4ec0c): a lap saját munkalapjai és a hozzá kapcsoltak közül bármelyiké. Az elfogadott aláírás már
+   * léptette az eszközök esedékességét a lap fajtájára, tehát a fajta utána nem írható át: a léptetett dátum nem vonódna vissza.
+   */
+  async hasAcceptedSignature(serviceJobId: string): Promise<boolean> {
+    const count = await this.database.worksheetVersionSignature.count({
+      where: acceptedSignatureWhere(serviceJobId),
+    });
+    return count > 0;
+  }
+
+  /** A lap lépései és a létrehozás ideje (kártya e8d15fd8): a rögzítés a mostani állapotból számol. */
+  async maintenanceStepState(serviceJobId: string) {
+    const row = await this.database.serviceJob.findUnique({
+      where: { id: serviceJobId },
+      select: {
+        createdAt: true,
+        removedAt: true,
+        atServiceAt: true,
+        reinstalledAt: true,
+        commissionedAt: true,
+      },
+    });
+    if (!row) return null;
+    return {
+      createdAt: row.createdAt,
+      steps: {
+        REMOVED: row.removedAt,
+        AT_SERVICE: row.atServiceAt,
+        REINSTALLED: row.reinstalledAt,
+        COMMISSIONED: row.commissionedAt,
+      },
+    };
+  }
+
+  /**
+   * A LÉPÉSEK ÍRÁSA A NAPLÓSORRAL EGY TRANZAKCIÓBAN, A LAP SORÁNAK ZÁRA ALATT (barracuda, #3101 maradék; acrobot 64063). A fajtát a zár alatt olvassuk újra, ugyanazt a sort
+   * zárolva, mint a fajta-átállítás: egy közben átállított lapra nem írunk lépést, és ennek külön neve van (`NOT_GENERAL`), hogy a hívó 409-et mondjon, ne a 404-et, ami
+   * "nincs ilyen lap"-ot jelentene.
+   */
+  async setMaintenanceSteps(input: {
+    serviceJobId: string;
+    data: {
+      removedAt?: Date;
+      atServiceAt?: Date;
+      reinstalledAt?: Date;
+      commissionedAt?: Date;
+    };
+    note: string;
+    actorUserId: string | null;
+  }): Promise<SetMaintenanceStepsOutcome> {
+    return this.database.$transaction(async (transaction) => {
+      const locked = await transaction.$queryRaw<
+        { kind: string; maintenanceKind: string | null }[]
+      >`
+        SELECT "kind", "maintenanceKind" FROM "ServiceJob"
+        WHERE "id" = ${input.serviceJobId}
+        FOR UPDATE`;
+      const current = locked[0];
+      if (!current || current.kind !== "MAINTENANCE") return "NOT_FOUND";
+      if (current.maintenanceKind !== "GENERAL") return "NOT_GENERAL";
+      await transaction.serviceJob.update({
+        where: { id: input.serviceJobId },
+        data: input.data,
+      });
+      await transaction.serviceJobEvent.create({
+        data: {
+          serviceJobId: input.serviceJobId,
+          kind: "FIELDS_EDITED",
+          note: input.note,
+          actorUserId: input.actorUserId,
+        },
+      });
+      return "OK";
+    });
+  }
+
+  /** A szervizben keletkezett külső munkalapok: az eszközök iratai, a laphoz kötve (kártya e8d15fd8). */
+  async serviceWorksheetsOf(serviceJobId: string) {
+    return this.database.assetDocument.findMany({
+      where: { serviceJobId, type: "SERVICE_WORKSHEET" },
+      select: {
+        id: true,
+        assetId: true,
+        fileName: true,
+        contentType: true,
+        sizeBytes: true,
+        createdAt: true,
+        asset: { select: { assetNumber: true, name: true } },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+  }
+
+  /**
+   * A FAJTA ÍRÁSA A NAPLÓSORRAL, A LAP SORÁNAK ZÁRA ALATT (barracuda, #3086; acrobot 64045). A határt itt, a zár alatt döntjük el, nem előtte: az elfogadott aláírás és a
+   * rögzített lépések ellenőrzése és az írás UGYANABBAN a tranzakcióban áll, és a munkalap aláírása ugyanezt a sort zárolja (`advanceAssetMaintenance`), tehát egy pont akkor
+   * beérkező aláírás nem léptetheti az eszközöket a régi fajtára egy már átállított lapon.
+   */
+  async setMaintenanceKind(input: {
+    serviceJobId: string;
+    maintenanceKind: "PREVENTIVE" | "GENERAL";
+    note: string;
+    actorUserId: string | null;
+  }): Promise<SetMaintenanceKindOutcome> {
+    return this.database.$transaction(async (transaction) => {
+      const locked = await transaction.$queryRaw<{ id: string }[]>`
+        SELECT "id" FROM "ServiceJob"
+        WHERE "id" = ${input.serviceJobId} AND "kind" = 'MAINTENANCE'
+        FOR UPDATE`;
+      if (locked.length !== 1) return "NOT_FOUND";
+      const row = await transaction.serviceJob.findUniqueOrThrow({
+        where: { id: input.serviceJobId },
+        select: {
+          removedAt: true,
+          atServiceAt: true,
+          reinstalledAt: true,
+          commissionedAt: true,
+        },
+      });
+      if (
+        row.removedAt ||
+        row.atServiceAt ||
+        row.reinstalledAt ||
+        row.commissionedAt
+      )
+        return "STEPS_RECORDED";
+      const signed = await transaction.worksheetVersionSignature.count({
+        where: acceptedSignatureWhere(input.serviceJobId),
+      });
+      if (signed > 0) return "SIGNED";
+      await transaction.serviceJob.update({
+        where: { id: input.serviceJobId },
+        data: { maintenanceKind: input.maintenanceKind },
+      });
+      await transaction.serviceJobEvent.create({
+        data: {
+          serviceJobId: input.serviceJobId,
+          kind: "FIELDS_EDITED",
+          note: input.note,
+          actorUserId: input.actorUserId,
+        },
+      });
+      return "OK";
+    });
   }
 
   async hasWorksheet(serviceJobId: string): Promise<boolean> {
@@ -961,7 +1229,32 @@ export class ServiceJobsRepository {
      * ugy nez ki, mint "nincs rad kiosztva semmi".
      */
     viewerUserId: string,
-  ): Promise<{ rows: ServiceJobRow[]; truncated: boolean }> {
+    /**
+     * A KARBANTARTÁS FÜLE (f4590db6): csak a még nem kész vagy csak a kész lapok. A SZERVEREN szűr, mert a lista a legújabb kétszázat adja,
+     * és a karbantartási lap sosem zárul: kliensoldali szűrésnél épp a régi, beragadt "Folyamatban" lap esne ki elsőként (barracuda, #2710).
+     */
+    maintenanceState?: MaintenanceListState,
+    /**
+     * A LAPOZAS, A RENDEZES ES A SZUROK (picasso, f0b70dbd). A `page` MEGADASA kapcsolja be a lapozast: nelkule a regi alak (a legujabb
+     * ketszaz sor es a `truncated`) marad valtozatlanul, mert a mobil es a regi lista azt varja.
+     */
+    options: ServiceJobListOptions = {},
+  ): Promise<{
+    rows: ServiceJobRow[];
+    truncated: boolean;
+    totalItems?: number;
+  }> {
+    const where = this.listWhere(
+      scope,
+      visibility,
+      search,
+      kind,
+      viewerUserId,
+      maintenanceState,
+      options,
+    );
+    const paged = options.page !== undefined;
+    const pageSize = options.pageSize ?? LIST_PAGE_SIZE;
     /**
      * A LATHATOSAGI SZURO `AND` AGBAN ALL, nem kulcskent. Ugyanaz az indok, mint
      * a partner-hatokornel: a felso szintu objektum implicit ES, es egy kesobbi
@@ -973,18 +1266,6 @@ export class ServiceJobsRepository {
      * "ram kiosztva" SZUKIT a lathatoon belul, nem nyit meg semmit, amit a
      * nezo amugy nem lathatna.
      */
-    const where: Prisma.ServiceJobWhereInput = {
-      AND: [
-        visibility,
-        // Az `ALL` nem Prisma-érték: ilyenkor nincs fajta-szűkítés. Az üres
-        // ág szándékosan az `AND` tömbben marad, hogy a jogosultsági és scope
-        // feltételek szerkezete mindkét kérésnél azonos legyen.
-        kind === "ALL" ? {} : { kind },
-        serviceJobScopeWhere(scope, viewerUserId),
-        searchWhere(search),
-      ],
-    };
-
     /**
      * EGGYEL TOBBET KERUNK, MINT AMENNYIT ADUNK.
      *
@@ -993,32 +1274,58 @@ export class ServiceJobsRepository {
      * megkulonbozteti a levagott listatol -- egy sima `length === LIMIT`
      * osszehasonlitas a ket esetet EGYFORMAN vagottnak mondana.
      */
-    const rows = await this.database.serviceJob.findMany({
-      where,
-      orderBy: { createdAt: "desc" },
-      take: LIST_LIMIT + 1,
-      select: {
-        id: true,
-        jobNumber: true,
-        title: true,
-        kind: true,
-        status: true,
-        createdAt: true,
-        hiddenAt: true,
-        openedById: true,
-        reporterPersonName: true,
-        customer: { select: { displayName: true } },
-        // A HELYSZIN AZONOSITOJA A LISTARA IS. A nevet nem kerjuk el: a listan
-        // a TELJES ut all majd, azt pedig egy kotegelt lekerdezes epiti fel,
-        // nem ez a `select`.
-        departmentId: true,
-        // A DARABSZÁM A LISTÁN LÁTSZIK, mert a jegy értéke abból derül ki,
-        // hány munka áll mögötte. Egy külön lekérdezés soronként N+1 lenne.
-        _count: { select: { worksheets: true } },
-      },
-    });
+    const window = paged
+      ? { skip: ((options.page ?? 1) - 1) * pageSize, take: pageSize }
+      : { take: LIST_LIMIT + 1 };
+    const findRows = (
+      args: Pick<
+        Prisma.ServiceJobFindManyArgs,
+        "where" | "orderBy" | "skip" | "take"
+      >,
+    ) =>
+      this.database.serviceJob.findMany({
+        ...args,
+        select: {
+          id: true,
+          jobNumber: true,
+          title: true,
+          kind: true,
+          maintenanceKind: true,
+          status: true,
+          createdAt: true,
+          hiddenAt: true,
+          openedById: true,
+          reporterPersonName: true,
+          customer: { select: { displayName: true } },
+          // A HELYSZIN AZONOSITOJA A LISTARA IS. A nevet nem kerjuk el: a listan
+          // a TELJES ut all majd, azt pedig egy kotegelt lekerdezes epiti fel,
+          // nem ez a `select`.
+          departmentId: true,
+          // A DARABSZÁM A LISTÁN LÁTSZIK, mert a jegy értéke abból derül ki,
+          // hány munka áll mögötte. Egy külön lekérdezés soronként N+1 lenne.
+          _count: { select: { worksheets: true } },
+        },
+      });
+    const sort = options.sort;
+    const [rows, totalItems] = await Promise.all([
+      sort === "status"
+        ? this.rowsByCommonStatus(where, options.direction, window, findRows)
+        : findRows({
+            where,
+            orderBy: listOrderBy(
+              SERVICE_JOB_LIST_SORT,
+              sort,
+              options.direction,
+            ),
+            ...window,
+          }),
+      // a lapozott kérésnél a szűrt halmaz összes találata (az oldalszámhoz); a régi alaknál nincs rá szükség
+      paged
+        ? this.database.serviceJob.count({ where })
+        : Promise.resolve(undefined),
+    ]);
 
-    const lap = rows.slice(0, LIST_LIMIT);
+    const lap = paged ? rows : rows.slice(0, LIST_LIMIT);
     /**
      * A TELJES UTAK EGY KOTEGBEN. Ket lekerdezes, fuggetlenul attol, hany sor
      * jott: a `unitPathFor` soronkent ketto lenne, ami ezen a listan
@@ -1077,6 +1384,25 @@ export class ServiceJobsRepository {
       delegaltTerkep.set(sor.serviceJobId, lista);
     }
 
+    // A KARBANTARTAS ALLAPOTA: minden munkalap LEGUTOLSO verzioja alairt (a lista ebbol nem tud hibajegy-allapotot mutatni:
+    // a karbantartasnak nincs allapotgepe). Egy kotegelt lekerdezes csak a MAINTENANCE sorok munkalapjaira.
+    const maintenanceIds = lap
+      .filter((row) => row.kind === "MAINTENANCE" && row._count.worksheets > 0)
+      .map((row) => row.id);
+    // the page's ids only (at most LIST_LIMIT), with the same rule as the tabs
+    const doneMaintenance = new Set(
+      maintenanceIds.length === 0
+        ? []
+        : (
+            await this.database.serviceJob.findMany({
+              where: {
+                AND: [{ id: { in: maintenanceIds } }, MAINTENANCE_DONE],
+              },
+              select: { id: true },
+            })
+          ).map((job) => job.id),
+    );
+
     const openerIds = [
       ...new Set(
         lap.map((r) => r.openedById).filter((id): id is string => !!id),
@@ -1093,6 +1419,7 @@ export class ServiceJobsRepository {
         jobNumber: row.jobNumber,
         title: row.title,
         kind: row.kind,
+        maintenanceKind: row.maintenanceKind,
         status: row.status,
         reporterPersonName: row.reporterPersonName,
         reporterName: serviceJobReporterName(
@@ -1109,9 +1436,129 @@ export class ServiceJobsRepository {
         assignees: delegaltTerkep.get(row.id) ?? [],
         createdAt: row.createdAt,
         worksheetCount: row._count.worksheets,
+        ...(row.kind === "MAINTENANCE"
+          ? {
+              maintenanceDone: doneMaintenance.has(row.id),
+            }
+          : {}),
         hiddenAt: row.hiddenAt,
       })),
-      truncated: rows.length > LIST_LIMIT,
+      // lapozva a lista nem "vágott": az oldalak adják a többit
+      truncated: paged ? false : rows.length > LIST_LIMIT,
+      ...(totalItems !== undefined ? { totalItems } : {}),
+    };
+  }
+
+  /**
+   * A LISTA FELTÉTELE EGY HELYEN, A LISTA ÉS A SZŰRŐ-LEHETŐSÉGEK KÖZÖSEN (barracuda, #2710 szelleme: ket lekerdezes, egy `where`): a
+   * lathatosag, a fajta, a hatokor, a kereses, a karbantartas fule, es az uj allapot-, partner- es helyszin-szuro. A szuro-lehetosegek
+   * (`listFacets`) ugyanezt kapjak a partner- es helyszin-szuro NELKUL.
+   */
+  private listWhere(
+    scope: ServiceJobListScope,
+    visibility: Prisma.ServiceJobWhereInput,
+    search: string | undefined,
+    kind: "REPAIR" | "MAINTENANCE" | "ALL",
+    viewerUserId: string,
+    maintenanceState: MaintenanceListState | undefined,
+    filters: Pick<
+      ServiceJobListOptions,
+      "statuses" | "commonStatuses" | "customerId" | "departmentId"
+    >,
+  ): Prisma.ServiceJobWhereInput {
+    const where: Prisma.ServiceJobWhereInput = {
+      AND: [
+        visibility,
+        // Az `ALL` nem Prisma-érték: ilyenkor nincs fajta-szűkítés. Az üres
+        // ág szándékosan az `AND` tömbben marad, hogy a jogosultsági és scope
+        // feltételek szerkezete mindkét kérésnél azonos legyen.
+        kind === "ALL" ? {} : { kind },
+        serviceJobScopeWhere(scope, viewerUserId),
+        serviceJobSearchWhere(search),
+        ...(filters.statuses && filters.statuses.length > 0
+          ? [{ status: { in: filters.statuses } }]
+          : []),
+        ...(filters.commonStatuses && filters.commonStatuses.length > 0
+          ? [commonStatusesWhere(filters.commonStatuses)]
+          : []),
+        ...(filters.customerId ? [{ customerId: filters.customerId }] : []),
+        ...(filters.departmentId
+          ? [{ departmentId: filters.departmentId }]
+          : []),
+      ],
+    };
+    // the tab is one more `AND` part: EXISTS / NOT EXISTS subqueries in the same query, no id list (a9db2779)
+    if (maintenanceState && kind === "MAINTENANCE") {
+      (where.AND as Prisma.ServiceJobWhereInput[]).push(
+        maintenanceStateWhere(maintenanceState),
+      );
+    }
+    return where;
+  }
+
+  /**
+   * A SZŰRŐ-LEHETŐSÉGEK: a szűrt halmaz (kereső, fül, hatókör) partnerei és helyszínei, a PARTNER- ÉS HELYSZÍN-SZŰRŐ NÉLKÜL. Két
+   * csoportosítás és két névkeresés, egy-egy kötegben: nem soronként. A helyszín felirata ugyanaz, mint a listán: a kódja és a levele.
+   */
+  async listFacets(
+    scope: ServiceJobListScope,
+    visibility: Prisma.ServiceJobWhereInput,
+    search: string | undefined,
+    kind: "REPAIR" | "MAINTENANCE" | "ALL",
+    viewerUserId: string,
+    maintenanceState: MaintenanceListState | undefined,
+    statuses: ServiceJobStatus[] | undefined,
+    commonStatuses?: CommonServiceStatus[],
+  ): Promise<ServiceJobListFacets> {
+    const where = this.listWhere(
+      scope,
+      visibility,
+      search,
+      kind,
+      viewerUserId,
+      maintenanceState,
+      { statuses, commonStatuses },
+    );
+    const [byCustomer, byDepartment] = await Promise.all([
+      this.database.serviceJob.groupBy({
+        by: ["customerId"],
+        where: { AND: [where, { customerId: { not: null } }] },
+      }),
+      this.database.serviceJob.groupBy({ by: ["departmentId"], where }),
+    ]);
+    const customerIds = byCustomer
+      .map((row) => row.customerId)
+      .filter((id): id is string => id !== null);
+    const departmentIds = byDepartment.map((row) => row.departmentId);
+    const [customers, paths, departments] = await Promise.all([
+      customerIds.length
+        ? this.database.customer.findMany({
+            where: { id: { in: customerIds } },
+            select: { id: true, displayName: true },
+          })
+        : Promise.resolve([]),
+      unitPathsFor(this.database, departmentIds),
+      departmentIds.length
+        ? this.database.worksheetDepartment.findMany({
+            where: { id: { in: departmentIds } },
+            select: { id: true, code: true },
+          })
+        : Promise.resolve([]),
+    ]);
+    const codes = new Map(departments.map((unit) => [unit.id, unit.code]));
+    return {
+      partners: customers
+        .map((customer) => ({ id: customer.id, name: customer.displayName }))
+        .sort((a, b) => a.name.localeCompare(b.name, "hu")),
+      locations: departmentIds
+        .flatMap((id) => {
+          const path = paths.get(id);
+          if (!path?.length) return [];
+          const leaf = path[path.length - 1]!;
+          const code = codes.get(id);
+          return [{ id, label: code ? `${code} · ${leaf}` : leaf }];
+        })
+        .sort((a, b) => a.label.localeCompare(b.label, "hu")),
     };
   }
 
@@ -1152,6 +1599,29 @@ export class ServiceJobsRepository {
     });
   }
 
+  /**
+   * A KARBANTARTÁS FÜLEINEK SZÁMA (f4590db6): a látható, a keresésnek megfelelő karbantartási lapok közül hány van folyamatban és hány
+   * kész. Ugyanaz a szabály, mint a jelvényé; a scope nem számít bele, ugyanúgy, mint a `countsByStatus`-nál.
+   */
+  async maintenanceStateCounts(
+    visibility: Prisma.ServiceJobWhereInput,
+    search?: string,
+  ): Promise<{ progress: number; done: number }> {
+    const where: Prisma.ServiceJobWhereInput[] = [
+      visibility,
+      { kind: "MAINTENANCE" },
+      serviceJobSearchWhere(search),
+    ];
+    // two counts, no id list (a9db2779): all the matching sheets, and those the rule calls done
+    const [all, done] = await Promise.all([
+      this.database.serviceJob.count({ where: { AND: where } }),
+      this.database.serviceJob.count({
+        where: { AND: [...where, MAINTENANCE_DONE] },
+      }),
+    ]);
+    return { progress: all - done, done };
+  }
+
   async countsByStatus(
     visibility: Prisma.ServiceJobWhereInput,
     search?: string,
@@ -1169,7 +1639,11 @@ export class ServiceJobsRepository {
     const rows = await this.database.serviceJob.groupBy({
       by: ["status"],
       where: {
-        AND: [visibility, kind === "ALL" ? {} : { kind }, searchWhere(search)],
+        AND: [
+          visibility,
+          kind === "ALL" ? {} : { kind },
+          serviceJobSearchWhere(search),
+        ],
       },
       _count: { _all: true },
     });
@@ -1187,14 +1661,96 @@ export class ServiceJobsRepository {
     return counts;
   }
 
-  /** Az idei legnagyobb sorszám, a következő szám kiosztásához. */
+  /**
+   * A LISTA ÁLLAPOT SZERINT, LAPOZVA (picasso lista-terv 9. pont, D1). Az öt közös állapot felosztja a jegyeket (minden jegy pontosan
+   * egybe esik), tehát az állapot szerint rendezett lista az állapotok egymás után, a folyamat sorrendjében (`desc`-nél fordítva). A lap
+   * az állapotonkénti darabszámokból vágódik ki (`statusSortSlices`), és szeletenként EGY lekérdezés megy, ugyanazzal a feltétellel,
+   * mint a felirat, a számláló és a fül (`commonStatusWhere`). Nyers SQL és új nézet nem kell; egy állapoton belül a legújabb elöl.
+   */
+  private async rowsByCommonStatus<Row>(
+    where: Prisma.ServiceJobWhereInput,
+    direction: SortDirection | undefined,
+    window: { skip?: number; take: number },
+    findRows: (
+      args: Pick<
+        Prisma.ServiceJobFindManyArgs,
+        "where" | "orderBy" | "skip" | "take"
+      >,
+    ) => Promise<Row[]>,
+  ): Promise<Row[]> {
+    const buckets = statusSortOrder(direction).map(
+      (status): Prisma.ServiceJobWhereInput => ({
+        AND: [where, commonStatusWhere(status)],
+      }),
+    );
+    const counts = await Promise.all(
+      buckets.map((bucket) =>
+        this.database.serviceJob.count({ where: bucket }),
+      ),
+    );
+    const slices = statusSortSlices(counts, window.skip ?? 0, window.take);
+    const parts = await Promise.all(
+      slices.map((slice) =>
+        findRows({
+          where: buckets[slice.bucket],
+          orderBy: STATUS_SORT_WITHIN,
+          skip: slice.skip,
+          take: slice.take,
+        }),
+      ),
+    );
+    return parts.flat();
+  }
+
+  /**
+   * A KÖZÖS ÖT ÁLLAPOT DARABSZÁMA a csempékhez és a fülekhez: ugyanaz a láthatóság, fajta és keresés, mint a `countsByStatus`-nál, és
+   * MINDEN állapot ugyanazzal a feltétellel, mint a fül szűrője (`commonStatusWhere`). Öt `count`, nem a tárolt számokból összeadva:
+   * a karbantartás szabálya a tárolt állapottól független (2c, stage-mérés 2026-11-25), tehát csak a szűrő maga adhat egyező számot.
+   */
+  async commonCounts(
+    visibility: Prisma.ServiceJobWhereInput,
+    search?: string,
+    kind: "REPAIR" | "MAINTENANCE" | "ALL" = "REPAIR",
+  ): Promise<Record<CommonServiceStatus, number>> {
+    const base: Prisma.ServiceJobWhereInput[] = [
+      visibility,
+      kind === "ALL" ? {} : { kind },
+      serviceJobSearchWhere(search),
+    ];
+    const statuses: CommonServiceStatus[] = [
+      "NEW",
+      "IN_PROGRESS",
+      "WAITING",
+      "DONE",
+      "CLOSED",
+    ];
+    const counts = await Promise.all(
+      statuses.map((status) =>
+        this.database.serviceJob.count({
+          where: { AND: [...base, commonStatusWhere(status)] },
+        }),
+      ),
+    );
+    return Object.fromEntries(
+      statuses.map((status, index) => [status, counts[index]!]),
+    ) as Record<CommonServiceStatus, number>;
+  }
+
+  /**
+   * A JEGYEK MUNKALAP-TÉNYEI A KÖZÖS ÁLLAPOTHOZ, EGY KÖTEGBEN (a lista egy lapjára vagy egy adatlapra).
+   *
+   * UGYANAZ A TÉNY, MINT A SZŰRŐÉ: a legutolsó verzió a `WorksheetLatestVersion` nézetből, a rejtett lap is (ahogy a lezárás kapujánál,
+   * `worksheetSignatureStates`). A hívó csak az IN_PROGRESS jegyek azonosítóit adja: a levezetés a többire nem fut.
+   */
+  async commonWorksheetFacts(
+    serviceJobIds: readonly string[],
+  ): Promise<Map<string, CommonJobWorksheetFacts[]>> {
+    return readCommonWorksheetFacts(this.database, serviceJobIds);
+  }
+
+  /** Az idei legnagyobb sorszám (élő ÉS törölt/felszabadított szám), a következő szám kiosztásához. */
   async lastNumberOfYear(prefix: string): Promise<string | null> {
-    const row = await this.database.serviceJob.findFirst({
-      where: { jobNumber: { startsWith: prefix } },
-      orderBy: { jobNumber: "desc" },
-      select: { jobNumber: true },
-    });
-    return row?.jobNumber ?? null;
+    return lastServiceJobNumber(this.database, prefix);
   }
 
   /**
@@ -1230,6 +1786,46 @@ export class ServiceJobsRepository {
         },
       });
       return { ok: true as const };
+    });
+  }
+
+  /**
+   * A SIKERTELEN LÉTREHOZÁS VISSZAVONÁSA (kártya f1c14dcb): a lap LEMONDVA marad (a napló megjegyzéssel mutatja, mi történt), és a hozzá tartozó ÉRINTETLEN munkalapok
+   * (nem lezártak, nem átadottak, nincs bejegyzésük és dokumentumuk, a lap létrehozása közben készült piszkozatok) el vannak rejtve, hogy ne maradjanak árván a listán.
+   * Egy tranzakció, és a `NEW` feltétel a WHERE-ben: egy közben más állapotba lépett lapot nem ír át (`ok: false`).
+   */
+  async cancelFailedCreation(input: {
+    id: string;
+    note: string;
+    actorUserId: string;
+  }) {
+    return this.database.$transaction(async (transaction) => {
+      const moved = await transaction.serviceJob.updateMany({
+        where: { id: input.id, status: "NEW" },
+        data: { status: "CANCELLED" },
+      });
+      if (moved.count !== 1) return { ok: false as const };
+      await transaction.serviceJobEvent.create({
+        data: {
+          serviceJobId: input.id,
+          fromStatus: "NEW",
+          toStatus: "CANCELLED",
+          note: input.note,
+          actorUserId: input.actorUserId,
+        },
+      });
+      const hidden = await transaction.worksheet.updateMany({
+        where: {
+          serviceJobId: input.id,
+          hiddenAt: null,
+          handedOverAt: null,
+          entries: { none: {} },
+          documents: { none: {} },
+          versions: { every: { closedAt: null } },
+        },
+        data: { hiddenAt: new Date(), hiddenById: input.actorUserId },
+      });
+      return { ok: true as const, hiddenSheets: hidden.count };
     });
   }
 
@@ -1311,7 +1907,13 @@ export class ServiceJobsRepository {
       select: {
         id: true,
         jobNumber: true,
+        previousNumber: true,
         kind: true,
+        maintenanceKind: true,
+        removedAt: true,
+        atServiceAt: true,
+        reinstalledAt: true,
+        commissionedAt: true,
         title: true,
         description: true,
         openedById: true,
@@ -1458,12 +2060,21 @@ export class ServiceJobsRepository {
    * menne, hanem mert az ATSOROLAS mas muvelet, mas kerdesekkel (mi tortenjen a
    * regi jegy naplojaval, latja-e a partner) - es azokra ma nincs dontes.
    */
-  async attachWorksheet(input: { serviceJobId: string; worksheetId: string }) {
-    const attached = await this.database.worksheet.updateMany({
-      where: { id: input.worksheetId, serviceJobId: null },
-      data: { serviceJobId: input.serviceJobId },
+  async attachWorksheet(input: {
+    serviceJobId: string;
+    worksheetId: string;
+    actorUserId: string;
+  }) {
+    // a jegy léptetése a csatolással egy tranzakcióban (`advanceTicketOnAttach`, közös állapot-lista 8/a)
+    return this.database.$transaction(async (transaction) => {
+      const attached = await transaction.worksheet.updateMany({
+        where: { id: input.worksheetId, serviceJobId: null },
+        data: { serviceJobId: input.serviceJobId },
+      });
+      if (attached.count !== 1) return { ok: false };
+      await advanceTicketOnAttach(transaction, input);
+      return { ok: true };
     });
-    return { ok: attached.count === 1 };
   }
 
   /**
@@ -1587,6 +2198,15 @@ export class ServiceJobsRepository {
       where: { id },
       select: { customerId: true },
     });
+  }
+
+  /** A jegy fajtája, a karbantartás-őrhöz (`maintenance-guard.ts`); `null`, ha nincs ilyen jegy. */
+  async kindOf(id: string): Promise<"REPAIR" | "MAINTENANCE" | null> {
+    const row = await this.database.serviceJob.findUnique({
+      where: { id },
+      select: { kind: true },
+    });
+    return row?.kind ?? null;
   }
 
   async statusOf(id: string): Promise<ServiceJobStatus | null> {

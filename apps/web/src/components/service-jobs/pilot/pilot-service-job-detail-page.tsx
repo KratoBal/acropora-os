@@ -1,5 +1,6 @@
 "use client";
 
+import { PilotBackLink } from "@/components/pilot/pilot-back-link";
 import {
   Alert,
   ConfirmDialog,
@@ -13,6 +14,7 @@ import {
 import {
   hasPermission,
   isFinishedServiceJob,
+  MAINTENANCE_STEP_LABELS,
   PERMISSIONS,
   type ServiceJobDetail,
   type ServiceJobDocumentSummary,
@@ -24,6 +26,7 @@ import {
   uploadAccept,
 } from "@acropora/types";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
@@ -43,23 +46,44 @@ import { KULDES_KIHAGYAS_OKA } from "../handover-mail-skip-reason";
 import { PartnerPicker } from "../partner-picker";
 import { ServiceDocumentGallery } from "@/components/service/service-document-gallery";
 import { ServiceOfflineNotice } from "@/components/service/service-offline-notice";
+import {
+  DROP_ZONE_ACTIVE,
+  splitByKinds,
+  useFileDrop,
+} from "@/components/service/use-file-drop";
 import { PilotDelegatedColleaguesCard } from "./pilot-delegated-colleagues-card";
+import { PilotLinkedWorksheetsCard } from "./pilot-linked-worksheets-card";
 import { ServiceJobPlacementEditor } from "../service-job-placement-editor";
+import { GeneralMaintenanceCard } from "../general-maintenance-card";
+import { MaintenanceKindControl } from "../maintenance-kind-control";
 import { ServiceJobFieldsEditor } from "../service-job-fields-editor";
+import { ServiceJobDelete } from "../service-job-delete";
 import { CompletionCertificatePanel } from "../completion-certificate-panel";
 import { MaintenanceInvoicePanel } from "../maintenance-invoice-panel";
 import { MaintenancePackagePanel } from "../maintenance-package-panel";
 import {
+  MaintenanceProcessSteps,
+  maintenanceProcessSteps,
+  packageSendBlockedReason,
+  type StepInputs,
+} from "../maintenance-process-steps";
+import {
   serviceJobNoteDescription,
+  completionCertificateBlockedReason,
   serviceJobSourceText,
   serviceJobStatusLabel,
   serviceJobWorksheetLabel,
 } from "../service-job-labels";
+import { assigneeNames, NO_ASSIGNEE } from "./pilot-service-job-list-view";
 import {
-  assigneeNames,
-  NO_ASSIGNEE,
-  STATUS_BADGE_VARIANT,
-} from "./pilot-service-job-list-view";
+  closeBlockedSentence,
+  commonLabel,
+  commonPilotVariant,
+  commonReasonText,
+  commonStateOf,
+  serviceJobStepLabel,
+} from "../common-status-view";
+import { PilotMoreMenu } from "@/components/pilot/pilot-more-menu";
 import {
   PilotBadge,
   PilotButton,
@@ -140,8 +164,8 @@ import {
  *
  * TÉVES FELTEVÉS ÁLLT ITT KORÁBBAN, acrobot javította (msg 23174,
  * 2026-09-24): a `/szerviz/hibajegyek/[id]` útvonal NEM csak hibajegyeket
- * (REPAIR) szolgál ki. A karbantartás-lista (`service-job-list-page.tsx`,
- * `kind="MAINTENANCE"`) MINDEN sorát erre az útvonalra viszi -- a
+ * (REPAIR) szolgál ki. A karbantartás-lista (akkor a régi közös lista,
+ * `kind="MAINTENANCE"`, 2026-11-26 óta törölve) MINDEN sorát erre az útvonalra viszi -- a
  * `/szerviz/karbantartas/` alatt NINCS saját `[id]/page.tsx`, csak
  * `page.tsx` (lista) és `uj/` (felvitel). A mai (nem-pilot)
  * `service-job-detail-page.tsx` ezért `job.kind === "MAINTENANCE"`
@@ -156,15 +180,42 @@ import {
  * kártyái közé.
  */
 
-function timelineLine(entry: ServiceJobTimelineEntry): string {
+/** A karbantartási lap naplójában a hibajegy-állapotváltások nem látszanak: ott nincs állapotgép, csak a létrejötte. */
+/**
+ * WHAT THE "+ FOTÓ" PICKER OFFERS, AND WHAT A DROPPED FILE IS CHECKED AGAINST (Balázs 2026-12-02, task
+ * t-20261202-karbantartas-foto-behuzas: a colleague could only browse, not drag a photo onto the maintenance sheet). The
+ * dialog filters by `accept`, a drop does not, so both paths go through `splitByKinds` before the upload.
+ */
+const DOCUMENT_KINDS = ["jpeg", "png", "pdf"] as const;
+
+const visibleTimeline = (
+  timeline: readonly ServiceJobTimelineEntry[],
+  maintenance: boolean,
+) =>
+  maintenance
+    ? timeline.filter(
+        (entry) => entry.kind !== "status" || entry.event.fromStatus === null,
+      )
+    : timeline;
+
+function timelineLine(
+  entry: ServiceJobTimelineEntry,
+  maintenance: boolean,
+): string {
   if (entry.kind === "status") {
     const to = serviceJobStatusLabel[entry.event.toStatus];
-    if (entry.event.fromStatus === null) return `A hibajegy létrejött (${to}).`;
+    if (entry.event.fromStatus === null)
+      return maintenance
+        ? "A karbantartási lap létrejött."
+        : `A hibajegy létrejött (${to}).`;
     const from = serviceJobStatusLabel[entry.event.fromStatus];
     return `${from} → ${to}`;
   }
   if (entry.kind === "worksheet")
-    return `Munkalap a jegy alatt: ${serviceJobWorksheetLabel(entry.worksheet)}`;
+    return `Munkalap a ${maintenance ? "karbantartási lap" : "jegy"} alatt: ${serviceJobWorksheetLabel(entry.worksheet)}`;
+  // az általános karbantartás lépései (kártya e8d15fd8): Kiszerelve, Szervizben, Visszaszerelve, Beüzemelve
+  if (entry.kind === "step")
+    return `Az általános karbantartás lépése: ${MAINTENANCE_STEP_LABELS[entry.step].toLowerCase()}`;
   if (entry.kind === "document") {
     const mi =
       entry.removal.documentType === "PHOTO"
@@ -174,7 +225,7 @@ function timelineLine(entry: ServiceJobTimelineEntry): string {
       ? `${entry.removal.actorName} törölt egy ${mi}`
       : `Törölt ${mi}`;
   }
-  return `Eszköz a jegyen: ${entry.asset.assetNumber} (${entry.asset.assetName})`;
+  return `Eszköz a ${maintenance ? "karbantartási lapon" : "jegyen"}: ${entry.asset.assetNumber} (${entry.asset.assetName})`;
 }
 
 /** Where the maintenance job's items come from (karbantartási felmérés S7). */
@@ -220,6 +271,12 @@ function TimelineIcon({ kind }: { kind: ServiceJobTimelineEntry["kind"] }) {
       stroke: "#6b7583",
       path: "M4 6h8M4 9h6",
     },
+    // az általános karbantartás lépése (kártya e8d15fd8): az eszköz-ikon rokona, nyíl a szerviz felé
+    step: {
+      bg: "bg-pilot-aqua-100",
+      stroke: "#0b7a6e",
+      path: "M3 8h9M9 5l3 3-3 3",
+    },
   };
   const { bg, stroke, path } = cfg[kind];
   return (
@@ -242,10 +299,99 @@ function TimelineIcon({ kind }: { kind: ServiceJobTimelineEntry["kind"] }) {
   );
 }
 
-export function PilotServiceJobDetailPage({ jobId }: { jobId: string }) {
+/**
+ * THE NEXT STEP'S BUTTONS (Picasso 3.2): the first allowed step is the one primary button, the rest sit behind "További lépések".
+ * A blocked Lezárás is dimmed wherever it stands, and the sentence under it says what is missing.
+ */
+function NextStepButtons({
+  status,
+  steps,
+  stepping,
+  closeBlocked,
+  onChoose,
+}: {
+  status: ServiceJobStatusValue;
+  steps: readonly ServiceJobStatusValue[];
+  stepping: boolean;
+  closeBlocked: string | null;
+  onChoose: (to: ServiceJobStatusValue) => void;
+}) {
+  const [main, ...rest] = steps;
+  const blockedOf = (to: ServiceJobStatusValue) =>
+    to === "COMPLETED" ? closeBlocked : null;
+  const blocked =
+    (main ? blockedOf(main) : null) ??
+    rest.map(blockedOf).find((reason) => reason) ??
+    null;
+  return (
+    <>
+      {main ? (
+        <PilotButton
+          variant={main === "CANCELLED" ? "danger" : "primary"}
+          size="regular"
+          fullWidth
+          disabled={stepping || blockedOf(main) !== null}
+          aria-describedby={blocked ? "pilot-lezaras-akadaly" : undefined}
+          onClick={() => onChoose(main)}
+        >
+          {serviceJobStepLabel(status, main)}
+        </PilotButton>
+      ) : null}
+      {blocked ? (
+        <p id="pilot-lezaras-akadaly" className="text-xs text-pilot-grey-600">
+          {blocked}
+        </p>
+      ) : null}
+      <PilotMoreMenu
+        label="További lépések"
+        groupLabel="A többi megengedett lépés"
+        items={rest.map((to) => ({
+          key: to,
+          label: serviceJobStepLabel(status, to),
+          danger: to === "CANCELLED",
+          disabled: stepping || blockedOf(to) !== null,
+          onSelect: () => onChoose(to),
+        }))}
+      />
+    </>
+  );
+}
+
+/**
+ * A KARBANTARTÁSI LAP NEM HIBAJEGY (Balázs és Luca, 2026-11-18, Luca-Balázs-Acrobot szál; acrobot 55781-55787): ugyanez az adatlap
+ * szolgálja ki a háttérben ServiceJob(MAINTENANCE)-ként élő karbantartási lapot is, de a felhasználó SEHOL nem láthatja hibajegyként.
+ * `route`: melyik útvonalon áll a lap (`/szerviz/hibajegyek/[id]` vagy `/szerviz/karbantartas/[id]`); ha a jegy fajtája nem ehhez az
+ * útvonalhoz tartozik, a lap átvált a sajátjára (minden régi link, levél, keresési találat így működik tovább). Elhagyva: nincs átváltás.
+ *
+ * A karbantartási lapon NINCS hibajegy-állapotgép (a Következő lépés), partner-állapot, Kezelés blokk (Helyszín, Elrejtés), meglévő
+ * munkalap csatolása/leválasztása, és a partner felé szóló beszélgetés: az állapot a munkalapok aláírásából jön (minden aláírva = Kész,
+ * különben Folyamatban), és a munkalapok az első blokk.
+ */
+export type ServiceJobRoute = "hibajegyek" | "karbantartas";
+
+const routeOfKind = (kind: ServiceJobDetail["kind"]): ServiceJobRoute =>
+  kind === "MAINTENANCE" ? "karbantartas" : "hibajegyek";
+
+export function PilotServiceJobDetailPage({
+  jobId,
+  route,
+}: {
+  jobId: string;
+  route?: ServiceJobRoute;
+}) {
   const { session } = useAuth();
+  const router = useRouter();
   const listHref = useListHref("/szerviz/hibajegyek");
+  const maintenanceListHref = useListHref("/szerviz/karbantartas");
   const [job, setJob] = useState<ServiceJobDetail | null>(null);
+  // A teljesítési igazolás panel változása (kiállítás, aláírt PDF) újratölti a mellette álló számla-kártyát (stage-végigjárás, 2026-11-18).
+  const [certificateVersion, setCertificateVersion] = useState(0);
+  // a számla-panel változása (piszkozat, kiállítás, törlés): a lépéssor újraolvas (a panelek maguktól nem szólnak egymásnak)
+  const [invoiceVersion, setInvoiceVersion] = useState(0);
+  // what the maintenance step strip read (certificates, invoice): the page decides from the same data which step's panel can act
+  const [processData, setProcessData] = useState<
+    Pick<StepInputs, "certificates" | "invoice">
+  >({ certificates: null, invoice: undefined });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   /*
@@ -259,6 +405,10 @@ export function PilotServiceJobDetailPage({ jobId }: { jobId: string }) {
   const [editingPlacement, setEditingPlacement] = useState(false);
   const [stepError, setStepError] = useState<string | null>(null);
   const [stepping, setStepping] = useState(false);
+  // a két végállapot-lépés (Lezárás, Meghiúsultnak jelölés) megerősítő ablaka: a lépés célja, amíg nyitva van
+  const [confirmStep, setConfirmStep] = useState<
+    "COMPLETED" | "CANCELLED" | null
+  >(null);
   const [note, setNote] = useState("");
   const [noteCelja, setNoteCelja] = useState<ServiceJobStatusValue | null>(
     null,
@@ -272,6 +422,8 @@ export function PilotServiceJobDetailPage({ jobId }: { jobId: string }) {
   const [documents, setDocuments] = useState<ServiceJobDocumentSummary[]>([]);
   const [documentsError, setDocumentsError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  // its own state, not `documentsError`: the reload after the upload clears that one, and the notice must stay
+  const [skippedFiles, setSkippedFiles] = useState<string[]>([]);
   const [documentToDelete, setDocumentToDelete] =
     useState<ServiceJobDocumentSummary | null>(null);
   const [downloadingPackage, setDownloadingPackage] = useState(false);
@@ -291,6 +443,9 @@ export function PilotServiceJobDetailPage({ jobId }: { jobId: string }) {
   );
   const canHide = Boolean(
     session && hasPermission(session.user, PERMISSIONS.SERVICE_HIDE),
+  );
+  const canDelete = Boolean(
+    session && hasPermission(session.user, PERMISSIONS.SERVICE_JOB_DELETE),
   );
   const token = session?.token ?? "";
 
@@ -321,6 +476,13 @@ export function PilotServiceJobDetailPage({ jobId }: { jobId: string }) {
     return () => controller.abort();
   }, [load]);
 
+  // a lap a saját fajtájának útvonalára tér át (a régi hibajegy-linkek a karbantartási lapot is idehozzák)
+  const wrongRoute = job && route && route !== routeOfKind(job.kind);
+  useEffect(() => {
+    if (job && route && route !== routeOfKind(job.kind))
+      router.replace(`/szerviz/${routeOfKind(job.kind)}/${jobId}`);
+  }, [job, route, jobId, router]);
+
   const jobCustomerId = job?.customerId ?? null;
   useEffect(() => {
     if (!canManage || jobCustomerId === null) return;
@@ -337,10 +499,15 @@ export function PilotServiceJobDetailPage({ jobId }: { jobId: string }) {
       szoveg: note,
       celzott: noteCelja,
       most: to,
-      cimke: (lepes) => serviceJobStatusLabel[lepes],
+      cimke: (lepes) =>
+        job
+          ? serviceJobStepLabel(job.status, lepes)
+          : serviceJobStatusLabel[lepes],
     });
     if (!ellenorzes.rendben) {
       setStepError(ellenorzes.uzenet);
+      // the confirm dialog closes too: the reason is in the panel, under the buttons
+      setConfirmStep(null);
       return;
     }
 
@@ -361,6 +528,7 @@ export function PilotServiceJobDetailPage({ jobId }: { jobId: string }) {
       setNoteCelja(note.trim() === "" ? null : to);
     } finally {
       setStepping(false);
+      setConfirmStep(null);
     }
   };
 
@@ -419,8 +587,11 @@ export function PilotServiceJobDetailPage({ jobId }: { jobId: string }) {
     kozbenso `documentFiles` allapotot -- a valasztas es a feltoltes EGY
     lepes, a felhasznalo nem kattint kulon "Feltöltés" gombra.
   */
-  const uploadDocuments = async (files: File[]) => {
-    if (files.length === 0 || uploading) return;
+  const uploadDocuments = async (picked: File[]) => {
+    if (picked.length === 0 || uploading) return;
+    const { accepted: files, skipped } = splitByKinds(picked, DOCUMENT_KINDS);
+    setSkippedFiles(skipped.map((file) => file.name));
+    if (files.length === 0) return;
     setUploading(true);
     setDocumentsError(null);
     try {
@@ -439,6 +610,12 @@ export function PilotServiceJobDetailPage({ jobId }: { jobId: string }) {
       setUploading(false);
     }
   };
+  // the whole card body takes a drop (several files at once), the same `uploadDocuments` as the picker; only with the
+  // manage permission, and `uploadDocuments` itself ignores a drop while an upload runs
+  const documentDrop = useFileDrop(
+    (files) => void uploadDocuments(files),
+    canManage,
+  );
 
   const downloadDocument = async (item: ServiceJobDocumentSummary) => {
     setDocumentsError(null);
@@ -584,12 +761,17 @@ export function PilotServiceJobDetailPage({ jobId }: { jobId: string }) {
     return (
       <Alert
         variant="danger"
-        title="Nincs hozzáférésed a hibajegyekhez"
+        title={
+          // the sheet is not loaded yet: the route tells which list it belongs to (a maintenance sheet is no ticket, Balázs 2026-11-18)
+          route === "karbantartas"
+            ? "Nincs hozzáférésed a karbantartási lapokhoz"
+            : "Nincs hozzáférésed a hibajegyekhez"
+        }
         description="service.view jogosultság szükséges."
       />
     );
 
-  if (loading && !job)
+  if ((loading && !job) || wrongRoute)
     return (
       <PilotThemeRoot bleed className="min-h-screen bg-pilot-grey-50 p-8">
         {offlineSav}
@@ -622,7 +804,28 @@ export function PilotServiceJobDetailPage({ jobId }: { jobId: string }) {
   const worksheets = job.timeline.flatMap((entry) =>
     entry.kind === "worksheet" ? [entry.worksheet] : [],
   );
-  const finished = isFinishedServiceJob(job.status);
+  const maintenance = job.kind === "MAINTENANCE";
+  // a közös állapot a szerveré (kártya 7f23785c): a karbantartásé is, a jelvény szabályával (Lezárt = minden munkalap aláírva)
+  const common = commonStateOf(job);
+  const commonReason = common ? commonReasonText(common, job.kind) : null;
+  const closeBlocked = common ? closeBlockedSentence(common, worksheets) : null;
+  const finished = !maintenance && isFinishedServiceJob(job.status);
+  /*
+    A KARBANTARTÁS LÉPÉSEI A PANELEKHEZ (Picasso 3.3, acrobot 62195): ugyanabból az adatból, amit a lépéssor olvasott. Egy lépés panelje akkor áll a lapon, ha a
+    lépés nem "várakozik" (a szerver ma elutasítaná); ilyenkor a lépéssor mondja meg, mire vár. Ismeretlen állapotnál (betöltés, hiba) a panel marad: a felület
+    nem találgat, a kapu a szerveren van.
+  */
+  const processSteps = maintenance
+    ? maintenanceProcessSteps({
+        worksheets,
+        ...processData,
+        certificateBlockedReason: completionCertificateBlockedReason(
+          job.source,
+        ),
+      })
+    : [];
+  const processStep = (key: "certificate" | "invoice") =>
+    processSteps.find((step) => step.key === key)?.tone !== "waiting";
 
   const creation = job.timeline.find(
     (entry) => entry.kind === "status" && entry.event.fromStatus === null,
@@ -648,25 +851,49 @@ export function PilotServiceJobDetailPage({ jobId }: { jobId: string }) {
         the partner's status as two separate badges (the brief, point 3).
       */}
       <div>
-        <Link
-          href={listHref}
-          className="text-sm text-pilot-aqua-700 transition-colors hover:text-pilot-aqua-800"
-        >
-          <span aria-hidden="true">← </span>
-          Hibajegyek
-        </Link>
+        <PilotBackLink href={maintenance ? maintenanceListHref : listHref}>
+          {maintenance ? "Karbantartás" : "Hibajegyek"}
+        </PilotBackLink>
         <PageHeader
-          className="mt-4"
-          eyebrow={job.jobNumber}
+          eyebrow={
+            job.previousNumber
+              ? `${job.jobNumber} (régi szám: ${job.previousNumber})`
+              : job.jobNumber
+          }
           title={job.title}
           meta={
             <>
-              <PilotBadge variant={STATUS_BADGE_VARIANT[job.status]}>
-                {serviceJobStatusLabel[job.status]}
-              </PilotBadge>
-              <PilotBadge variant="blue">
-                Partner: {job.partnerStatusLabel}
-              </PilotBadge>
+              {/*
+                A KÖZÖS ÁLLAPOT ÉS MELLETTE AZ OKA (picasso 1. pont): „Elkészült · aláírásra vár", „Lezárt · meghiúsult". A
+                szerver hiányzó mezőjénél (régi válasz) a tárolt állapot neve áll, szín nélkül.
+              */}
+              <span
+                data-testid={maintenance ? "maintenance-status" : "job-status"}
+                className="inline-flex flex-wrap items-center gap-1.5"
+              >
+                {common ? (
+                  <>
+                    <PilotBadge variant={commonPilotVariant(common)}>
+                      {commonLabel(common)}
+                    </PilotBadge>
+                    {commonReason ? (
+                      <span className="text-xs text-pilot-grey-600">
+                        {commonReason}
+                      </span>
+                    ) : null}
+                  </>
+                ) : (
+                  <PilotBadge variant="grey">
+                    {serviceJobStatusLabel[job.status]}
+                  </PilotBadge>
+                )}
+              </span>
+              {/* A PARTNER ÁLLAPOTA EGYSZER, KIS BETŰVEL (picasso leltár 3.2): nem második jelvény, hanem a jelvény melletti megjegyzés */}
+              {maintenance ? null : (
+                <span className="text-xs text-pilot-grey-500">
+                  A partner ezt látja: {job.partnerStatusLabel}
+                </span>
+              )}
               {job.hidden ? (
                 <PilotBadge variant="amber">Rejtett</PilotBadge>
               ) : null}
@@ -675,12 +902,15 @@ export function PilotServiceJobDetailPage({ jobId }: { jobId: string }) {
           actions={
             <>
               <ContextConversationButton kind="service-job" objectId={job.id} />
-              <ContextConversationButton
-                kind="service-job"
-                objectId={job.id}
-                partner
-              />
-              {job.partnerStatus === "COMPLETED" ? (
+              {maintenance ? null : (
+                <ContextConversationButton
+                  kind="service-job"
+                  objectId={job.id}
+                  partner
+                />
+              )}
+              {/* a lezárt jegy csomagja: a tárolt COMPLETED, nem a partner szava (a partner Elkészültje 2026-11-25 óta még aláírásra vár) */}
+              {!maintenance && job.status === "COMPLETED" ? (
                 <div className="flex flex-wrap gap-2">
                   <PilotButton
                     variant="secondary"
@@ -742,11 +972,24 @@ export function PilotServiceJobDetailPage({ jobId }: { jobId: string }) {
         onCancel={() => setMailOpen(false)}
       />
 
+      {/* A FOLYAMAT LÉPÉSSORA (Picasso 3.3, acrobot 62058, 62195): a kapu a szerveren marad; a lap a sor adatából csak azt dönti el, melyik lépés panelje áll (`processStep`) */}
+      {maintenance ? (
+        <MaintenanceProcessSteps
+          serviceJobId={job.id}
+          worksheets={worksheets}
+          certificateBlockedReason={completionCertificateBlockedReason(
+            job.source,
+          )}
+          refreshKey={certificateVersion + invoiceVersion}
+          onData={setProcessData}
+        />
+      ) : null}
+
       <div className="grid flex-1 grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_368px]">
         <div className="flex min-w-0 flex-col gap-5">
           <PilotCard>
             <PilotCardHeader
-              title="A bejelentés"
+              title={maintenance ? "Leírás" : "A bejelentés"}
               action={
                 finished ? (
                   <span className="text-xs italic text-pilot-grey-400">
@@ -770,7 +1013,9 @@ export function PilotServiceJobDetailPage({ jobId }: { jobId: string }) {
                 </p>
               ) : (
                 <p className="text-sm italic text-pilot-grey-400">
-                  A bejelentéshez nem írtak leírást.
+                  {maintenance
+                    ? "A karbantartási laphoz nem írtak leírást."
+                    : "A bejelentéshez nem írtak leírást."}
                 </p>
               )}
               {/*
@@ -779,13 +1024,23 @@ export function PilotServiceJobDetailPage({ jobId }: { jobId: string }) {
                 (decision E1): a job has no priority.
               */}
               <p className="text-xs text-pilot-grey-500">
-                Bejelentette: {reporter ?? "ismeretlen"} ·{" "}
-                {formatDateTime(job.createdAt)}
+                {maintenance ? "Létrehozta" : "Bejelentette"}:{" "}
+                {reporter ?? "ismeretlen"} · {formatDateTime(job.createdAt)}
               </p>
+              {maintenance ? (
+                <MaintenanceKindControl
+                  jobId={jobId}
+                  token={token}
+                  value={job.maintenanceKind}
+                  editable={canManage && !finished}
+                  onSaved={setJob}
+                />
+              ) : null}
               {canManage && !finished ? (
                 <ServiceJobFieldsEditor
                   jobId={jobId}
                   token={token}
+                  maintenance={maintenance}
                   title={job.title}
                   description={job.description}
                   onSaved={() => load()}
@@ -796,18 +1051,49 @@ export function PilotServiceJobDetailPage({ jobId }: { jobId: string }) {
             </div>
           </PilotCard>
 
+          {maintenance && job.maintenanceKind === "GENERAL" ? (
+            <GeneralMaintenanceCard
+              job={job}
+              token={token}
+              editable={canManage && !finished}
+              onChanged={setJob}
+            />
+          ) : null}
+
           <PilotCard>
             <PilotCardHeader title="Fényképek és fájlok" />
-            <div className="space-y-3 px-5 py-4">
+            {/*
+              THE WHOLE CARD BODY IS THE DROP ZONE, not only the 80 px tile: a file dragged from the desktop lands anywhere on
+              the gallery, several at once, and goes through the same `uploadDocuments` as the picker. Only a drag that carries
+              files lights it up (a thumbnail dragged inside the page does not).
+            */}
+            <div
+              className={`space-y-3 rounded-b-xl px-5 py-4 transition-colors ${
+                documentDrop.dragging ? DROP_ZONE_ACTIVE : ""
+              }`}
+              {...documentDrop.handlers}
+            >
               <p className="text-xs text-pilot-grey-500">
                 {photoCount} fénykép · {fileCount} fájl. JPEG, PNG vagy PDF,
                 fájlonként legfeljebb 10 MB.
+                {canManage
+                  ? documentDrop.dragging
+                    ? " Engedd el a feltöltéshez."
+                    : " Ide is húzhatod a fájlokat, egyszerre többet is."
+                  : null}
               </p>
               {documentsError ? (
                 <Alert
                   variant="danger"
                   title="A csatolmányokkal baj van"
                   description={documentsError}
+                />
+              ) : null}
+              {skippedFiles.length ? (
+                <Alert
+                  variant="info"
+                  title="Csak JPEG, PNG vagy PDF tölthető fel"
+                  description={`Kimaradt: ${skippedFiles.join(", ")}.`}
                 />
               ) : null}
               <ServiceDocumentGallery
@@ -834,7 +1120,11 @@ export function PilotServiceJobDetailPage({ jobId }: { jobId: string }) {
                       }
                     : undefined
                 }
-                emptyText="Ehhez a jegyhez még nincs fénykép vagy fájl csatolva."
+                emptyText={
+                  maintenance
+                    ? "Ehhez a karbantartási laphoz még nincs fénykép vagy fájl csatolva."
+                    : "Ehhez a jegyhez még nincs fénykép vagy fájl csatolva."
+                }
               />
               {/*
                 THE "+ FOTÓ" TILE STAYS THE UPLOAD TRIGGER (Balázs, 2026-09-25:
@@ -865,22 +1155,24 @@ export function PilotServiceJobDetailPage({ jobId }: { jobId: string }) {
             </div>
           </PilotCard>
 
-          <PilotCard>
+          <PilotCard className={maintenance ? "order-first" : ""}>
             <PilotCardHeader
-              title="Munkalapok a jegy mögött"
+              title={maintenance ? "Munkalapok" : "Munkalapok a jegy mögött"}
               action={
                 canManage && job.customerId !== null ? (
                   <Link
                     href={`/szerviz/munkalapok/uj?hibajegy=${encodeURIComponent(jobId)}`}
                   >
-                    <PilotButton variant="primary">Új munkalap</PilotButton>
+                    <PilotButton variant="secondary">Új munkalap</PilotButton>
                   </Link>
                 ) : undefined
               }
             />
             {worksheets.length === 0 ? (
               <p className="px-5 py-8 text-center text-sm text-pilot-grey-400">
-                Még nincs munkalap ehhez a hibajegyhez.
+                {maintenance
+                  ? "Még nincs munkalap ehhez a karbantartási laphoz."
+                  : "Még nincs munkalap ehhez a hibajegyhez."}
               </p>
             ) : (
               <div className="divide-y divide-pilot-grey-50">
@@ -889,7 +1181,12 @@ export function PilotServiceJobDetailPage({ jobId }: { jobId: string }) {
                     key={worksheet.id}
                     className="flex flex-wrap items-center gap-x-6 gap-y-2 px-5 py-3"
                   >
-                    <div className="min-w-0 flex-1">
+                    {/*
+                      TELEFONON A TÁRGY SAJÁT SORT KAP, az állapot, a munkaóra és a leválasztás alá tör (teszt OS, 390 px,
+                      2026-11-20: a `flex-1` 0-s alapja miatt a sor sosem tört, és a hosszú tárgy betűnként tördelődött egy keskeny
+                      oszlopban). `sm`-től a régi elrendezés: a tárgy kitölti, ami a többiek mellett marad.
+                    */}
+                    <div className="min-w-0 grow basis-full sm:basis-0">
                       {/*
                         A FŐ SOR A MUNKALAP TÁRGYA, ALATTA A SZÁM (Balázs,
                         2026-10-26 12:48 UTC, msg 1564259312728150148), mint
@@ -934,7 +1231,7 @@ export function PilotServiceJobDetailPage({ jobId }: { jobId: string }) {
                           Átadva: {formatDateTime(worksheet.handedOverAt)}
                         </span>
                       ) : null}
-                      {canManage ? (
+                      {canManage && !maintenance ? (
                         <button
                           type="button"
                           className="cursor-pointer underline hover:text-pilot-aqua-700"
@@ -949,7 +1246,7 @@ export function PilotServiceJobDetailPage({ jobId }: { jobId: string }) {
                 ))}
               </div>
             )}
-            {canManage ? (
+            {canManage && !maintenance ? (
               <div className="space-y-2 border-t border-pilot-grey-100 px-5 py-4">
                 <label
                   className="block text-xs font-medium text-pilot-grey-700"
@@ -996,6 +1293,15 @@ export function PilotServiceJobDetailPage({ jobId }: { jobId: string }) {
                 )}
               </div>
             ) : null}
+            {/* a saját és a hozzákapcsolt munkalapok EGY szakaszban (Picasso 3.3): a kapcsolódó lapok a kártya alsó része, nem külön kártya */}
+            {maintenance ? (
+              <PilotLinkedWorksheetsCard
+                token={token}
+                jobId={jobId}
+                canManage={canManage}
+                embedded
+              />
+            ) : null}
           </PilotCard>
 
           <div id="hibajegy-eszkoz" className="scroll-mt-6">
@@ -1019,6 +1325,7 @@ export function PilotServiceJobDetailPage({ jobId }: { jobId: string }) {
                   <ServiceJobPlacementEditor
                     jobId={jobId}
                     token={token}
+                    maintenance={maintenance}
                     customerId={job.customerId}
                     departmentId={job.departmentId}
                     departmentPath={job.departmentPath}
@@ -1033,7 +1340,9 @@ export function PilotServiceJobDetailPage({ jobId }: { jobId: string }) {
                 </div>
               ) : job.assets.length === 0 ? (
                 <p className="px-5 py-4 text-sm italic text-pilot-grey-400">
-                  Ehhez a jegyhez nincs eszköz rendelve.
+                  {maintenance
+                    ? "Ehhez a karbantartási laphoz nincs eszköz rendelve."
+                    : "Ehhez a jegyhez nincs eszköz rendelve."}
                 </p>
               ) : (
                 <div className="divide-y divide-pilot-grey-50">
@@ -1079,11 +1388,13 @@ export function PilotServiceJobDetailPage({ jobId }: { jobId: string }) {
             <PilotCardHeader title="Ami történt" />
             <div className="px-5 py-4">
               <p className="mb-2 text-xs text-pilot-grey-500">
-                A jegy, a munkalapok és a csatolmányok közös naplója.
+                {maintenance
+                  ? "A karbantartási lap, a munkalapok és a csatolmányok közös naplója."
+                  : "A jegy, a munkalapok és a csatolmányok közös naplója."}
               </p>
-              {job.timeline.length ? (
+              {visibleTimeline(job.timeline, maintenance).length ? (
                 <ol className="flex flex-col">
-                  {job.timeline.map((entry) => (
+                  {visibleTimeline(job.timeline, maintenance).map((entry) => (
                     <li
                       key={`${entry.kind}-${entry.sortKey}`}
                       className="grid grid-cols-[24px_96px_minmax(0,1fr)] gap-x-3 border-b border-pilot-grey-50 py-3 last:border-0 xl:grid-cols-[24px_96px_minmax(0,1fr)_minmax(0,1fr)]"
@@ -1093,7 +1404,7 @@ export function PilotServiceJobDetailPage({ jobId }: { jobId: string }) {
                         {formatDateTime(entry.at)}
                       </span>
                       <span className="text-sm font-medium text-pilot-grey-900">
-                        {timelineLine(entry)}
+                        {timelineLine(entry, maintenance)}
                       </span>
                       <span className="col-start-3 text-xs text-pilot-grey-600 xl:col-start-4">
                         {entry.kind === "status" && entry.event.actorName
@@ -1121,7 +1432,11 @@ export function PilotServiceJobDetailPage({ jobId }: { jobId: string }) {
               ) : (
                 <EmptyState
                   title="Nincs bejegyzés"
-                  description="Ezen a jegyen még nem történt semmi."
+                  description={
+                    maintenance
+                      ? "Ezen a karbantartási lapon még nem történt semmi."
+                      : "Ezen a jegyen még nem történt semmi."
+                  }
                 />
               )}
             </div>
@@ -1134,7 +1449,7 @@ export function PilotServiceJobDetailPage({ jobId }: { jobId: string }) {
             the steps the server allows are drawn (`allowedSteps`); the page
             decides nothing about which step comes next.
           */}
-          {canManage ? (
+          {canManage && !maintenance ? (
             <section
               aria-label="Következő lépés"
               className="rounded-xl bg-pilot-aqua-50 px-5 py-5 ring-1 ring-pilot-aqua-200"
@@ -1145,12 +1460,16 @@ export function PilotServiceJobDetailPage({ jobId }: { jobId: string }) {
               <p className="mt-1 text-xs text-pilot-grey-600">
                 Csak a megengedett átmenetek jelennek meg.
               </p>
-              <p className="mt-3 text-sm text-pilot-grey-900">
-                Jelenleg:{" "}
-                <span className="font-semibold">
-                  {serviceJobStatusLabel[job.status]}
-                </span>
-              </p>
+              {/*
+                AZ ELKÉSZÜLT MAGÁTÓL ÁLL BE, NINCS RÁ GOMB (picasso 2. pont): a lap kimondja, hogy a munka kész, és mi
+                a hátralévő lépés.
+              */}
+              {common?.status === "DONE" ? (
+                <p className="mt-1 text-xs text-pilot-grey-600">
+                  A munkalapok elkészültek. A hibajegy az aláírás és az átadás
+                  után zárható le.
+                </p>
+              ) : null}
               <div className="mt-4 space-y-3">
                 {stepError ? (
                   <Alert
@@ -1183,18 +1502,28 @@ export function PilotServiceJobDetailPage({ jobId }: { jobId: string }) {
                       </p>
                     </div>
                     <div className="flex flex-col gap-2">
-                      {job.allowedSteps.map((to) => (
-                        <PilotButton
-                          key={to}
-                          variant="primary"
-                          size="regular"
-                          fullWidth
-                          disabled={stepping}
-                          onClick={() => void step(to)}
-                        >
-                          Tovább → {serviceJobStatusLabel[to]}
-                        </PilotButton>
-                      ))}
+                      {/*
+                        EGY ELSŐDLEGES GOMB, A TÖBBI LENYÍLÓBAN (picasso képernyő-leltár 3.2; f0b70dbd): az első megengedett lépés
+                        a menet fő iránya (`service-job-transitions.ts`: előre áll elöl, a várakozás és a meghiúsulás utána), ez az
+                        egyetlen gomb. A többi megengedett lépés ugyanúgy megvan, a "További lépések" mögött (`PilotMoreMenu`), a
+                        meghiúsulás pirossal.
+
+                        A FELIRAT IGE (kártya 7f23785c, picasso 3. pont), és a két végállapot (Lezárás, Meghiúsultnak
+                        jelölés) megerősítő ablakon át megy, mert belőlük nincs visszaút (`service-job-transitions.ts`). A
+                        Lezárás halvány, ahol a közös állapotból biztos, hogy a kapu nem engedi, és alatta a mondat
+                        mondja meg, mi hiányzik (`closeBlockedSentence`).
+                      */}
+                      <NextStepButtons
+                        status={job.status}
+                        steps={job.allowedSteps}
+                        stepping={stepping}
+                        closeBlocked={closeBlocked}
+                        onChoose={(to) =>
+                          to === "COMPLETED" || to === "CANCELLED"
+                            ? setConfirmStep(to)
+                            : void step(to)
+                        }
+                      />
                     </div>
                   </>
                 ) : (
@@ -1231,7 +1560,7 @@ export function PilotServiceJobDetailPage({ jobId }: { jobId: string }) {
                 />
               ) : null}
               <PilotDataRow
-                label="Felelősök"
+                label="Felelős"
                 labelWidth="110px"
                 value={names ?? NO_ASSIGNEE}
               />
@@ -1240,11 +1569,14 @@ export function PilotServiceJobDetailPage({ jobId }: { jobId: string }) {
                 labelWidth="110px"
                 value={formatDateTime(job.createdAt)}
               />
-              <PilotDataRow
-                label="A partner ezt látja"
-                labelWidth="110px"
-                value={job.partnerStatusLabel}
-              />
+              {/* AZ IDŐPONT SOR, NEM ÁLLAPOT (terv 3. pont): az Ütemezve állapot kivezetve, a dátum megmarad */}
+              {job.scheduledAt ? (
+                <PilotDataRow
+                  label="Ütemezve"
+                  labelWidth="110px"
+                  value={formatDateTime(job.scheduledAt)}
+                />
+              ) : null}
             </div>
           </PilotCard>
 
@@ -1267,7 +1599,7 @@ export function PilotServiceJobDetailPage({ jobId }: { jobId: string }) {
             location and assets editor, hiding and restoring, and setting a
             partner on a job without one. Each keeps its own permission.
           */}
-          {canManage || canHide ? (
+          {(canManage || canHide) && !maintenance ? (
             <PilotCard>
               <PilotCardHeader title="Kezelés" />
               <div className="space-y-4 px-5 py-4">
@@ -1342,25 +1674,84 @@ export function PilotServiceJobDetailPage({ jobId }: { jobId: string }) {
             KISZOLGÁL -- lásd a fejléc "A ROUTE MAINTENANCE JEGYET IS
             KISZOLGÁL" szakaszát.
           */}
-          {job.kind === "MAINTENANCE" ? (
-            <CompletionCertificatePanel serviceJobId={job.id} />
+          {job.kind === "MAINTENANCE" && processStep("certificate") ? (
+            <CompletionCertificatePanel
+              serviceJobId={job.id}
+              blockedReason={completionCertificateBlockedReason(job.source)}
+              onChanged={() => setCertificateVersion((value) => value + 1)}
+            />
           ) : null}
           {/*
             A PISZKOZAT-SZÁMLA (ADR-014, 4. szelet), VISSZAHOZVA (kártya 0baba3b9, acrobot 44712): a régi részletlapon
             állt, és a pilot lapra váltáskor csendben kimaradt. Ugyanaz a hely, mint ott: a teljesítési igazolás után.
           */}
-          {job.kind === "MAINTENANCE" ? (
-            <MaintenanceInvoicePanel serviceJobId={job.id} />
+          {job.kind === "MAINTENANCE" && processStep("invoice") ? (
+            <MaintenanceInvoicePanel
+              serviceJobId={job.id}
+              refreshKey={certificateVersion}
+              onChanged={() => setInvoiceVersion((value) => value + 1)}
+            />
           ) : null}
           {job.kind === "MAINTENANCE" ? (
             <MaintenancePackagePanel
               serviceJobId={job.id}
               jobNumber={job.jobNumber}
+              sendBlockedReason={packageSendBlockedReason({
+                worksheets,
+                ...processData,
+              })}
             />
+          ) : null}
+          {/*
+            A VÉGLEGES TÖRLÉS (Balázs, 2026-11-18; acrobot 55766): mindkét fajtán, a Kezelés blokktól külön (az a karbantartási lapon nincs). A jog szigorúbb a
+            kezelésnél (`service.job.delete`); a gomb előnézetet kér, és megerősítés után töröl; a lista a törlés után nyílik.
+          */}
+          {canDelete ? (
+            <PilotCard>
+              <PilotCardHeader title="Törlés" />
+              <div className="space-y-3 px-5 py-4">
+                <p className="text-xs text-pilot-grey-500">
+                  {maintenance
+                    ? "A karbantartási lap a munkalapjaival együtt véglegesen törölhető, amíg nincs lezárva vagy aláírva."
+                    : "A hibajegy a munkalapjaival együtt véglegesen törölhető, amíg nincs lezárva vagy aláírva."}
+                </p>
+                <ServiceJobDelete
+                  token={token}
+                  jobId={jobId}
+                  onDeleted={() =>
+                    router.push(maintenance ? maintenanceListHref : listHref)
+                  }
+                />
+              </div>
+            </PilotCard>
           ) : null}
         </div>
       </div>
 
+      {/*
+        A KÉT VÉGÁLLAPOT ELÉ MEGERŐSÍTŐ ABLAK (terv 9. pont, picasso D minta): a cím a műveletet nevezi, a szöveg a
+        következményt, a visszaút helyén kimondva, hogy nincs. A lépés megjegyzése (a mező a panelen) ugyanúgy megy vele.
+      */}
+      <ConfirmDialog
+        open={confirmStep === "COMPLETED"}
+        title="Lezárod a hibajegyet?"
+        consequence={`A ${job.jobNumber} hibajegy lezárul, és nem nyitható újra. A partner is lezártként látja.`}
+        recovery="Ez nem vonható vissza."
+        confirmLabel="Lezárás"
+        busy={stepping}
+        onConfirm={() => void step("COMPLETED")}
+        onCancel={() => setConfirmStep(null)}
+      />
+      <ConfirmDialog
+        open={confirmStep === "CANCELLED"}
+        title="Meghiúsultnak jelölöd a hibajegyet?"
+        consequence={`A ${job.jobNumber} hibajegy meghiúsultként lezárul, és nem nyitható újra. A partner lezártként látja. Ha az okot a megjegyzésbe írtad, a naplóban ott marad.`}
+        recovery="Ez nem vonható vissza."
+        confirmLabel="Meghiúsultnak jelölés"
+        busy={stepping}
+        onConfirm={() => void step("CANCELLED")}
+        onCancel={() => setConfirmStep(null)}
+      />
       <ConfirmDialog
         open={sheetToDetach !== null}
         title="Leválasztod ezt a munkalapot a hibajegyről?"
@@ -1378,7 +1769,7 @@ export function PilotServiceJobDetailPage({ jobId }: { jobId: string }) {
         title="Törlöd ezt a csatolmányt?"
         consequence={
           documentToDelete
-            ? `A(z) ${documentToDelete.fileName} végleg törlődik a hibajegyről.`
+            ? `A(z) ${documentToDelete.fileName} végleg törlődik a ${maintenance ? "karbantartási lapról" : "hibajegyről"}.`
             : ""
         }
         recovery="Nem állítható vissza: csak úgy kerül vissza, ha újra feltöltöd."

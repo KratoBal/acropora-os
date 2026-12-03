@@ -23,6 +23,8 @@ import {
   SetServiceJobAssigneesDto,
   SetServiceJobHiddenDto,
   SetServiceJobPartnerDto,
+  RecordMaintenanceStepDto,
+  SetMaintenanceKindDto,
   SetServiceJobPlacementDto,
   UpdateServiceJobFieldsDto,
 } from "./dto.js";
@@ -60,6 +62,18 @@ export class ServiceJobsController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.service.list(query, user);
+  }
+
+  /**
+   * A LISTA SZŰRŐ-LEHETŐSÉGEI (partnerek, helyszínek): KONKRÉT ÚT, A `:id` ELÉ.
+   */
+  @Get("facets")
+  @RequirePermissions(PERMISSIONS.SERVICE_VIEW)
+  listFacets(
+    @Query() query: ServiceJobListQueryDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.listFacets(query, user);
   }
 
   /**
@@ -153,11 +167,12 @@ export class ServiceJobsController {
    */
   @Post(":id/partner")
   @RequirePermissions(PERMISSIONS.SERVICE_MANAGE)
-  setPartner(
+  async setPartner(
     @Param("id") id: string,
     @Body() input: SetServiceJobPartnerDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
+    await this.service.rejectIfMaintenance(id, "setPartner", user);
     return this.service.setPartner(id, input.customerId, user);
   }
 
@@ -169,11 +184,12 @@ export class ServiceJobsController {
    */
   @Post(":id/worksheets")
   @RequirePermissions(PERMISSIONS.SERVICE_MANAGE)
-  attachWorksheet(
+  async attachWorksheet(
     @Param("id") id: string,
     @Body() input: AttachWorksheetDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
+    await this.service.rejectIfMaintenance(id, "attachWorksheet", user);
     return this.service.attachWorksheet(id, input.worksheetId, user);
   }
 
@@ -183,11 +199,12 @@ export class ServiceJobsController {
    */
   @Delete(":id/worksheets/:worksheetId")
   @RequirePermissions(PERMISSIONS.SERVICE_MANAGE)
-  detachWorksheet(
+  async detachWorksheet(
     @Param("id") id: string,
     @Param("worksheetId") worksheetId: string,
     @CurrentUser() user: AuthenticatedUser,
   ) {
+    await this.service.rejectIfMaintenance(id, "detachWorksheet", user);
     return this.service.detachWorksheet(id, worksheetId, user);
   }
 
@@ -253,6 +270,28 @@ export class ServiceJobsController {
     return this.service.updateFields(id, input, user);
   }
 
+  /** A karbantartási lap fajtájának átállítása az aláírás előtt (kártya c8f4ec0c). */
+  @Patch(":id/maintenance-kind")
+  @RequirePermissions(PERMISSIONS.SERVICE_MANAGE)
+  setMaintenanceKind(
+    @Param("id") id: string,
+    @Body() input: SetMaintenanceKindDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.setMaintenanceKind(id, input, user);
+  }
+
+  /** Az általános karbantartás egy lépése (kártya e8d15fd8): kiszerelve, szervizben, visszaszerelve, beüzemelve. */
+  @Post(":id/maintenance-steps")
+  @RequirePermissions(PERMISSIONS.SERVICE_MANAGE)
+  recordMaintenanceStep(
+    @Param("id") id: string,
+    @Body() input: RecordMaintenanceStepDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.recordMaintenanceStep(id, input, user);
+  }
+
   @Post(":id/placement")
   @RequirePermissions(PERMISSIONS.SERVICE_MANAGE)
   setPlacement(
@@ -278,21 +317,25 @@ export class ServiceJobsController {
    */
   @Post(":id/hidden")
   @RequirePermissions(PERMISSIONS.SERVICE_HIDE)
-  setHidden(
+  async setHidden(
     @Param("id") id: string,
     @Body() input: SetServiceJobHiddenDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
+    // csak az ELREJTÉS tiltott karbantartáson; a visszavonás nem, hogy egy már elrejtett lap ne ragadjon be (maintenance-guard.ts)
+    if (input.hidden) await this.service.rejectIfMaintenance(id, "hide", user);
     return this.service.setHidden(id, input.hidden, user);
   }
 
   @Post(":id/move")
   @RequirePermissions(PERMISSIONS.SERVICE_MANAGE)
-  move(
+  async move(
     @Param("id") id: string,
     @Body() input: MoveServiceJobDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
+    // a HTTP-belépőn, nem a `move()` belsejében: a karbantartási rendelés belsőleg is lemond egy lapot (maintenance-guard.ts)
+    await this.service.rejectIfMaintenance(id, "move", user);
     return this.service.move(id, input, user.id, user);
   }
 }

@@ -23,8 +23,12 @@ import {
   type OperationsLogEntryValueWrite,
 } from "./operations-log-entries.repository.js";
 import { ServiceJobsService } from "../service-jobs/service-jobs.service.js";
+import { targetShapeOf, templateAppliesTo } from "./template-target.js";
 import type { CreateServiceJobDto } from "../service-jobs/dto.js";
-import { OperationsLogRepository } from "./operations-log.repository.js";
+import {
+  OperationsLogRepository,
+  type OperationsStartAsset,
+} from "./operations-log.repository.js";
 
 const DEFAULT_LIMIT = 50;
 
@@ -60,8 +64,28 @@ export class OperationsLogEntriesService {
     return { items: await this.templates.activeTemplatesForAsset(asset) };
   }
 
-  async colleagues() {
-    return { items: await this.entries.assignableColleagues() };
+  /**
+   * A KEZDŐKÉPERNYŐ: azok az eszközök, amelyekhez van aktív sablon. `assetIds` a korábbi, azonosító-lista alak (a már kiadott telefonos
+   * build ezt olvassa, ezért marad); `assets` a katalógus (partner, helyszín-út, eszköz), amelyből a telefon a három listát építi.
+   */
+  async assetsWithTemplates(): Promise<{
+    assetIds: string[];
+    assets: OperationsStartAsset[];
+  }> {
+    const [assetIds, assets] = await Promise.all([
+      this.templates.assetIdsWithActiveTemplates(),
+      this.templates.startCatalogue(),
+    ]);
+    return { assetIds, assets };
+  }
+
+  /**
+   * A RÖGZÍTÉS RÉSZTVEVŐI: a kollégák, A HÍVÓ NÉLKÜL. A rögzítő mindig résztvevő, ezért a listán nem szerepelhet (Balázs, 2026-11-15:
+   * „a bejelentkezett felhasználó ne legyen a listában").
+   */
+  async colleagues(callerId: string) {
+    const items = await this.entries.assignableColleagues();
+    return { items: items.filter((item) => item.id !== callerId) };
   }
 
   async get(id: string): Promise<OperationsLogEntryDto> {
@@ -117,9 +141,18 @@ export class OperationsLogEntriesService {
       input.participantIds ?? [],
       actorId,
     );
+    // a csoport-azonosítót a telefon adja: egy másik felhasználó ugyanazzal az azonosítóval nem kerülhet egy idegen csoportba
+    if (
+      input.groupId &&
+      (await this.entries.groupRecordedByOther(input.groupId, actorId))
+    )
+      throw new ConflictException(
+        "Ez a csoport-azonosító már egy másik rögzítésé.",
+      );
 
     const write = {
       clientOperationId: input.clientOperationId,
+      groupId: input.groupId ?? null,
       templateId: template.id,
       templateName: template.name,
       frequency: template.frequency,
@@ -218,9 +251,7 @@ export class OperationsLogEntriesService {
     template: OperationsTaskTemplateDto,
     asset: { id: string; categoryId: string | null },
   ): boolean {
-    return template.target.kind === "ASSET"
-      ? template.target.assetId === asset.id
-      : template.target.categoryId === asset.categoryId;
+    return templateAppliesTo(targetShapeOf(template.target), asset);
   }
 
   /** A rögzítő mindig résztvevő; a többieknek aktív belső kollégának kell lenniük. */

@@ -5,6 +5,8 @@ import {
 import {
   WEBSHOP_INVOICE_DUE_DAYS,
   WEBSHOP_PROFORMA_DUE_DAYS,
+  szamlazzDocumentTotals,
+  szamlazzLineAmounts,
   szamlazzUnitNetFromGross,
   webshopProformaExpired,
   type BillingDocumentDetail,
@@ -13,8 +15,13 @@ import {
   type BillingDocumentDraftInput,
   type BillingDocumentLineInput,
   type WebshopOrderStatus,
+  type WebshopProformaAdvance,
 } from "@acropora/types";
 
+import {
+  orderCreditsOf,
+  type LoyaltyInvoiceShape,
+} from "./webshop-order-credits.rules.js";
 import type {
   MedusaOrderAddressRow,
   MedusaOrderDetailRow,
@@ -26,6 +33,7 @@ import {
 import {
   COD_PROVIDER_ID,
   orderPaymentProviderId,
+  primaryPaymentCollection,
 } from "./webshop-orders.rules.js";
 
 /**
@@ -107,6 +115,29 @@ export function deliveryNoteDraftOf(
     },
   };
 }
+
+/**
+ * A CANCELLED WEBSHOP ORDER (barracuda's pre-release review of d31a66a3, N3a): the shop canceled it (Medusa's own `status`), or
+ * closed it unsuccessfully (the business status; that close cancels the order, or, where Medusa cannot, gives the credits back).
+ * On such an order the OS does not record a balance, issue a final invoice or pair a bank transfer: the money that came in is a
+ * refund case, which a person settles. `null`: not cancelled.
+ */
+export function cancelledOrderOf(
+  order: { status?: string | null },
+  businessStatus: string | null | undefined,
+): "canceled" | "closed_unsuccessfully" | null {
+  if (order.status === "canceled") return "canceled";
+  if (businessStatus === "closed_unsuccessfully")
+    return "closed_unsuccessfully";
+  return null;
+}
+
+/** The sentence for a cancelled order: what does not happen, and what to do. */
+export const cancelledOrderRefusal = (
+  cancelled: "canceled" | "closed_unsuccessfully",
+  what: string,
+) =>
+  `A rendelés ${cancelled === "canceled" ? "le van mondva a webshopban" : "sikertelenül lezárt"}: ${what}. A beérkezett pénz visszatérítés, kézzel rendezd.`;
 
 /** Ezekben az állapotokban még (vagy már) nem állítunk ki számlát. */
 const NOT_INVOICEABLE: readonly WebshopOrderStatus[] = [
@@ -277,7 +308,9 @@ const CARD_PAYMENT_METHOD = "Bankkártya";
 export function invoicePaymentMethodOf(order: MedusaOrderDetailRow): string {
   // az utánvétnek csak munkamenete van a leadáskor: a rekordra várva a
   // számlán „Átutalás” állt volna (mérve a stage-en, 2026-10-06)
-  const provider = orderPaymentProviderId(order.payment_collections?.[0]);
+  const provider = orderPaymentProviderId(
+    primaryPaymentCollection(order.payment_collections),
+  );
   if (provider === "pp_stripe_stripe") return CARD_PAYMENT_METHOD;
   if (provider === COD_PROVIDER_ID) return "Utánvét";
   return "Átutalás";
@@ -331,6 +364,8 @@ interface SourceLine {
   gross: number | null;
   taxLines: { rate: number }[] | null | undefined;
   comment: string | null;
+  /** The shop's own price of an item line (L3), for `lineMatchProblem`; `null` on a shipping line. */
+  shop: { unitPrice: number | null; taxInclusive: boolean | null } | null;
 }
 
 /**
@@ -359,6 +394,10 @@ function sourceLinesOf(order: MedusaOrderDetailRow): SourceLine[] {
       taxLines: item.tax_lines,
       comment:
         !fee && item.variant_sku ? `Cikkszám: ${item.variant_sku}` : null,
+      shop: {
+        unitPrice: amountOf(item.unit_price),
+        taxInclusive: item.is_tax_inclusive ?? null,
+      },
     });
   }
   for (const method of order.shipping_methods ?? []) {
@@ -370,9 +409,130 @@ function sourceLinesOf(order: MedusaOrderDetailRow): SourceLine[] {
       gross,
       taxLines: method.tax_lines,
       comment: null,
+      shop: null,
     });
   }
   return lines;
+}
+
+/**
+ * A JÓVÁÍRÁSOK SORAI A SZÁMLÁN ÉS A DÍJBEKÉRŐN (kártya e62a1a64; Balázs 2026-11-24: a B-hez is kell munka). A rendelés végösszege a
+ * jóváírások UTÁN számolt, a tételek és a szállítás összege nélkülük adja ki: a különbséget egy negatív sor viszi, hogy a számla
+ * bruttója a rendelés végösszege (a vevő által pénzben fizetendő) legyen.
+ *
+ * AZ ALAK KAPCSOLHATÓ, mert a döntés (és a könyvelő válasza) még nincs meg:
+ *   `payment` (B): a jóváírás FIZETÉS. A negatív sor 0 százalékos ÁFA-kulccsal áll, tehát az ÁFA-alap a teljes ár marad, csak a
+ *     fizetendő bruttó csökken. A leírás megmondja, mivel fizették ki.
+ *   `discount` (ALAP, A; Balázs döntése 2026-11-24): a hűségpont ÁRENGEDMÉNY. A negatív sorok a tételek ÁFA-kulcsai szerint, a bruttójuk arányában oszlanak meg, tehát az
+ *     ÁFA-alap is csökken.
+ * Az AJÁNDÉKKÁRTYA mindig fizetés (az `payment` alak), a kapcsoló csak a hűségpontra vonatkozik. Ismeretlen jóváírást NEM találgatunk:
+ * a számla nem készül el, mert nem tudjuk, adóalapot csökkent-e.
+ * Váltás B-re: a `WEBSHOP_LOYALTY_INVOICE_SHAPE=payment` környezeti változó az OS API-n (lásd `loyaltyInvoiceShapeOf`).
+ */
+type CreditLinesResult =
+  | { ok: true; lines: BillingDocumentLineInput[]; gross: number }
+  | { ok: false; message: string };
+
+/** A kedvezmény-sor neve: „Hűségpont kedvezmény” (a régi bolt „kedvezmény”-t írt); több ÁFA-kulcsnál a kulcs is áll rajta. */
+const discountDescription = (
+  points: number | null,
+  rate: number,
+  rateCount: number,
+) =>
+  `Hűségpont kedvezmény (${[points ? `${points} pont` : null, rateCount > 1 ? `${rate}% ÁFA` : null].filter(Boolean).join(", ")})`.replace(
+    / \(\)$/,
+    "",
+  );
+
+function creditLinesOf(
+  order: MedusaOrderDetailRow,
+  itemParts: { rate: number; gross: number }[],
+  shape: LoyaltyInvoiceShape,
+  currency: string,
+): CreditLinesResult {
+  const credits = orderCreditsOf(order);
+  const lines: BillingDocumentLineInput[] = [];
+  let gross = 0;
+  const unknown = credits.find((credit) => credit.kind === "other");
+  if (unknown)
+    return {
+      ok: false,
+      message: `A rendelésen ismeretlen jóváírás áll („${unknown.label}”, ${unknown.amount} ${currency}), ezért a számla nem készül el: nem tudjuk, az ÁFA-alapot csökkenti-e.`,
+    };
+  const paymentLine = (description: string, amount: number) => {
+    lines.push({
+      productId: null,
+      description,
+      quantity: "1",
+      // a credit line counts once: "db", said here, since the issue no longer fills an empty unit (L5, c37ea343)
+      unit: "db",
+      unitNet: `-${decimalText(amount)}`,
+      vatRatePercent: "0",
+      discountPercent: null,
+      comment: null,
+    });
+    gross = Math.round((gross - amount) * 100) / 100;
+  };
+  for (const credit of credits) {
+    if (credit.kind === "gift_card") {
+      paymentLine("Ajándékkártyával kifizetve", credit.amount);
+    } else if (shape === "payment") {
+      paymentLine(
+        credit.points
+          ? `Hűségpontból kifizetve (${credit.points} pont)`
+          : "Hűségpontból kifizetve",
+        credit.amount,
+      );
+    } else {
+      // ÁRENGEDMÉNY: kulcsonként, a tételek bruttójának arányában; az utolsó kulcs viszi a kerekítési maradékot
+      const byRate = new Map<number, number>();
+      for (const part of itemParts)
+        byRate.set(part.rate, (byRate.get(part.rate) ?? 0) + part.gross);
+      const rates = [...byRate.keys()].sort((a, b) => a - b);
+      const base = rates.reduce((sum, rate) => sum + byRate.get(rate)!, 0);
+      if (!(base > 0))
+        return {
+          ok: false,
+          message:
+            "A hűségpont árengedményét nincs mire felosztani: a rendelésnek nincs adóköteles tétele.",
+        };
+      let left = credit.amount;
+      rates.forEach((rate, index) => {
+        const share =
+          index === rates.length - 1
+            ? left
+            : Math.round(((credit.amount * byRate.get(rate)!) / base) * 100) /
+              100;
+        left = Math.round((left - share) * 100) / 100;
+        if (!(share > 0)) return;
+        const amounts = rate
+          ? szamlazzUnitNetFromGross({
+              grossAmount: decimalText(share),
+              quantity: "1",
+              vatRatePercent: decimalText(rate),
+              currency,
+            })
+          : null;
+        const unitNet =
+          amounts && amounts.ok ? amounts.unitNet : decimalText(share);
+        const lineGross =
+          amounts && amounts.ok ? Number(amounts.grossAmount) : share;
+        lines.push({
+          productId: null,
+          description: discountDescription(credit.points, rate, rates.length),
+          quantity: "1",
+          // as above: "db", since the issue no longer fills an empty unit (L5, c37ea343)
+          unit: "db",
+          unitNet: `-${unitNet}`,
+          vatRatePercent: decimalText(rate),
+          discountPercent: null,
+          comment: null,
+        });
+        gross = Math.round((gross - lineGross) * 100) / 100;
+      });
+    }
+  }
+  return { ok: true, lines, gross };
 }
 
 export type InvoiceDraftResult =
@@ -385,6 +545,41 @@ export type InvoiceDraftResult =
   | { ok: false; message: string };
 
 /**
+ * THE INVOICE LINE AGAINST THE SHOP'S LINE (L3; barracuda's line sweep 2026-11-25, acrobot 61617 (a)). Until now only the
+ * invoice's total was compared with the order's (1 Ft); a line could be wrong as long as the total was not. The quantity is the
+ * shop's, copied as it is. The price:
+ *   - the shop's unit price must be gross (`is_tax_inclusive`): the line total and the invoice's gross are read as gross, and a
+ *     net price would put a smaller amount on the invoice without a word;
+ *   - the line total cannot be MORE than the unit price times the quantity (there is no surcharge on a line: such a line is not
+ *     the shop's price);
+ *   - without a discount the line total IS the unit price times the quantity, and the invoice's line is back-calculated from it
+ *     (the Számlázz.hu rounding stays under a fillér per line, the invoice total's 1 Ft rule bounds the rest);
+ *   - a discounted line keeps today's shape: a lower unit price, no separate discount line (acrobot 61617 (c): the customer's
+ *     invoice as it is today).
+ * Answers the reason the invoice is not made, naming the item, or `null`.
+ *
+ * THE UNIT (61617 (b), "from the variant if it has one"): neither the shop's variant nor its order line carries a unit today
+ * (measured on the commerce main and the OS, 2026-11-26), so every line stays "db"; a unit field would be a new shop field.
+ */
+function lineMatchProblem(
+  source: Pick<SourceLine, "description" | "quantity" | "gross" | "shop">,
+  currency: string,
+): string | null {
+  if (!source.shop || source.gross === null) return null;
+  const name = `„${source.description}”`;
+  if (source.shop.taxInclusive !== true)
+    return source.shop.taxInclusive === false
+      ? `A webshop a ${name} tétel árát nettóként adta meg, a számla bruttó árakkal számol: a számla nem készül el.`
+      : `A webshop nem mondta meg, hogy a ${name} tétel ára bruttó-e: a számla nem készül el.`;
+  if (source.shop.unitPrice === null)
+    return `A webshop nem adta meg a ${name} tétel egységárát: a számla nem készül el.`;
+  const full = Math.round(source.shop.unitPrice * source.quantity * 100) / 100;
+  if (source.gross > full + 0.005)
+    return `A ${name} tétel összege (${source.gross} ${currency}) több, mint az egységára és a mennyisége szorzata (${source.shop.unitPrice} × ${source.quantity} = ${full} ${currency}): a webshop sora nem egyezik, a számla nem készül el.`;
+  return null;
+}
+
+/**
  * A VÁZLAT A RENDELÉSBŐL. A soronkénti bruttóból visszaszámolt nettó a
  * Számlázz.hu szabályával nem mindig adja vissza pontosan a bruttót (mérve:
  * 27%-on a sorok kb. ötödénél 1 fillér az eltérés). Fillérnyi eltérés
@@ -394,10 +589,21 @@ export type InvoiceDraftResult =
  */
 export function invoiceDraftOf(
   order: MedusaOrderDetailRow,
-  input: { customerId: string; now: Date },
+  input: {
+    customerId: string;
+    now: Date;
+    /** A hűségpont sorának alakja (kártya e62a1a64); alap `discount` (Balázs döntése), lásd `creditLinesOf`. */
+    loyaltyShape?: LoyaltyInvoiceShape;
+    /**
+     * ÉÉÉÉ-HH-NN: the day the prepaid transfer came in (card d31a66a3, S1). The invoice of a paid transfer is fulfilled
+     * and due on that day: the money is in, nothing is left to pay.
+     */
+    paidOn?: string;
+  },
 ): InvoiceDraftResult {
   const currency = (order.currency_code ?? "huf").toUpperCase();
   const lines: BillingDocumentLineInput[] = [];
+  const itemParts: { rate: number; gross: number }[] = [];
   let invoiceGross = 0;
   for (const source of sourceLinesOf(order)) {
     const rate = rateOf(source.taxLines);
@@ -427,8 +633,11 @@ export function invoiceDraftOf(
         ok: false,
         message: `A tétel nettó ára nem számolható vissza: „${source.description}” (${amounts.error}).`,
       };
+    const mismatch = lineMatchProblem(source, currency);
+    if (mismatch) return { ok: false, message: mismatch };
     invoiceGross =
       Math.round((invoiceGross + Number(amounts.grossAmount)) * 100) / 100;
+    itemParts.push({ rate: Number(rate), gross: Number(amounts.grossAmount) });
     lines.push({
       productId: null,
       description: source.description,
@@ -442,6 +651,16 @@ export function invoiceDraftOf(
   }
   if (!lines.length)
     return { ok: false, message: "A rendelésnek nincs számlázható tétele." };
+  // A JÓVÁÍRÁSOK (hűségpont, ajándékkártya) negatív sorai: a számla bruttója a rendelés végösszege (a pénzben fizetendő) legyen
+  const credit = creditLinesOf(
+    order,
+    itemParts,
+    input.loyaltyShape ?? "discount",
+    currency,
+  );
+  if (!credit.ok) return { ok: false, message: credit.message };
+  lines.push(...credit.lines);
+  invoiceGross = Math.round((invoiceGross + credit.gross) * 100) / 100;
   const orderTotal = amountOf(order.total);
   if (orderTotal === null)
     return {
@@ -453,7 +672,7 @@ export function invoiceDraftOf(
   if (Math.abs(difference) >= 1)
     return {
       ok: false,
-      message: `A számla tételei (${invoiceGross} ${currency}) nem adják ki a rendelés végösszegét (${orderTotal} ${currency}). Valószínűleg kedvezmény vagy jóváírás áll a rendelésen, amit a tételek nem viselnek; a számla nem készül el.`,
+      message: `A számla tételei (${invoiceGross} ${currency}) nem adják ki a rendelés végösszegét (${orderTotal} ${currency}). Valószínűleg kedvezmény áll a rendelésen, amit a tételek nem viselnek; a számla nem készül el.`,
     };
   const today = budapestDayKey(input.now);
   // a fizetési mód a rendelés fizetési gyűjtőjének szolgáltatójából jön (`invoicePaymentMethodOf`)
@@ -466,17 +685,19 @@ export function invoiceDraftOf(
       documentType: "INVOICE",
       invoiceFormat: "ELECTRONIC",
       customerId: input.customerId,
-      fulfillmentDate: today,
+      fulfillmentDate: input.paidOn ?? today,
       // A HATÁRIDŐ (Balázs, 2026-11-11 12:07 és 12:10 UTC): bankkártyás (Stripe) rendelésnél a Számlázás gombra a Stripe levonja az
       // összeget, és a számla kelte, a teljesítés napja ÉS a fizetési határidő UGYANAZ a nap: a kiállítás napja (ahogy eddig). Minden
       // más fizetési módnál (előreutalás, utánvét ...) a kiállítás napja + 8 nap, a vevő saját napjaitól függetlenül. A nap Budapest
       // szerint számít, mint a díjbekérőnél.
+      // A paid transfer's invoice (S1) is due the day the money came in.
       dueDate:
-        paymentMethod === CARD_PAYMENT_METHOD
+        input.paidOn ??
+        (paymentMethod === CARD_PAYMENT_METHOD
           ? today
           : budapestDayKey(
               startOfBudapestDay(input.now, WEBSHOP_INVOICE_DUE_DAYS),
-            ),
+            )),
       paymentMethod,
       currency,
       language: "hu",
@@ -546,7 +767,11 @@ export function buyerMismatch(
  */
 export function proformaDraftOf(
   order: MedusaOrderDetailRow,
-  input: { customerId: string; now: Date },
+  input: {
+    customerId: string;
+    now: Date;
+    loyaltyShape?: LoyaltyInvoiceShape;
+  },
 ): InvoiceDraftResult {
   const invoice = invoiceDraftOf(order, input);
   if (!invoice.ok) return invoice;
@@ -563,6 +788,164 @@ export function proformaDraftOf(
       paymentMethod: "Átutalás",
     },
   };
+}
+
+/**
+ * AZ ELŐLEG-DÍJBEKÉRŐ (kártya d31a66a3, 2a; Balázs, 2026-11-25 10:19 UTC): nagy értékű terméknél a rendelést előre utalásra állítjuk,
+ * és a díjbekérő nem a teljes összeget kéri, hanem előleget. A kezelő a végösszeg százalékát VAGY egy forintösszeget ír be.
+ *
+ * A SOROK: ÁFA-kulcsonként egy „Előleg” sor, a teljes díjbekérő kulcsonkénti bruttója szerint arányosan (mint az árajánlat
+ * mérföldkövénél, #1634, csak bruttóból: a vevő forintban kapja meg, mennyi az előleg). A forint-maradék a legnagyobb kulcsra megy,
+ * tehát a díjbekérő végösszege (a Számlázz.hu szabályával, tételenként forintra kerekítve) PONTOSAN a beírt előleg: a banki
+ * párosítás erre az összegre vár.
+ *
+ * Amit elutasít: nem forintos rendelés; üres, nem szám, 0 vagy kisebb, a végösszeg vagy nagyobb (az már nem előleg: arra a teljes
+ * díjbekérő való); egy sor, amelynek bruttója nem jön ki pontosan.
+ */
+export function advanceProformaDraftOf(
+  order: MedusaOrderDetailRow,
+  input: {
+    customerId: string;
+    now: Date;
+    loyaltyShape?: LoyaltyInvoiceShape;
+    advance: WebshopProformaAdvance;
+  },
+): InvoiceDraftResult {
+  const full = proformaDraftOf(order, input);
+  if (!full.ok) return full;
+  const currency = full.draft.currency;
+  if (currency !== "HUF")
+    return {
+      ok: false,
+      message: "Előleg-díjbekérő csak forintos rendelésre készíthető.",
+    };
+  const total = amountOf(order.total);
+  if (total === null)
+    return {
+      ok: false,
+      message:
+        "A webshop nem adta meg a rendelés végösszegét, ezért az előleg nem számolható.",
+    };
+  const advance = advanceAmountOf(input.advance, total);
+  if (typeof advance === "string") return { ok: false, message: advance };
+
+  // the full proforma's gross per VAT rate, its credits included (the order's total is what they add up to)
+  const byRate = new Map<string, number>();
+  for (const line of full.draft.lines) {
+    const amounts = szamlazzLineAmounts({
+      quantity: line.quantity,
+      unitNet: line.unitNet,
+      vatRatePercent: line.vatRatePercent,
+      currency,
+    });
+    if (!amounts.ok)
+      return {
+        ok: false,
+        message: `A díjbekérő egy tételének összege nem számolható: „${line.description}”.`,
+      };
+    const key = String(line.vatRatePercent);
+    byRate.set(
+      key,
+      Math.round(((byRate.get(key) ?? 0) + Number(amounts.grossAmount)) * 100) /
+        100,
+    );
+  }
+  // a credit taken as a payment (points, a gift card: a negative 0% line) is no rate of the goods: the advance splits over the
+  // rates that carry goods, so a rate whose lines add up to nothing or less gives no share
+  const rates = [...byRate]
+    .filter(([, gross]) => gross > 0)
+    .sort((a, b) => b[1] - a[1] || Number(b[0]) - Number(a[0]));
+  const base = rates.reduce((sum, [, gross]) => sum + gross, 0);
+  const shares = rates.map(([, gross]) => Math.floor((advance * gross) / base));
+  if (shares.length)
+    shares[0] = shares[0]! + advance - shares.reduce((sum, x) => sum + x, 0);
+
+  const lines: BillingDocumentLineInput[] = [];
+  for (const [i, [rate]] of rates.entries()) {
+    const gross = shares[i]!;
+    if (gross <= 0) continue;
+    const amounts = szamlazzUnitNetFromGross({
+      grossAmount: String(gross),
+      quantity: "1",
+      vatRatePercent: rate,
+      currency,
+    });
+    // a forint invoice's total rounds each line to the forint (`szamlazzDocumentTotals`, what the stored total and the bank
+    // pairing read): 27% of 10 000,00 comes out as 10 000,01, which is 10 000 on the proforma
+    if (!amounts.ok || Math.round(Number(amounts.grossAmount)) !== gross)
+      return {
+        ok: false,
+        message: `Az előleg ${rate}% ÁFA-kulcsú része (${gross} Ft) nem állítható elő pontosan; adj meg más összeget.`,
+      };
+    lines.push({
+      productId: null,
+      description: `${ADVANCE_LINE_PREFIX}${order.display_id}`,
+      quantity: "1",
+      unit: "db",
+      unitNet: amounts.unitNet,
+      vatRatePercent: rate,
+      discountPercent: null,
+      comment: null,
+    });
+  }
+  lines.sort((a, b) => Number(b.vatRatePercent) - Number(a.vatRatePercent));
+  const proformaGross = Number(
+    szamlazzDocumentTotals(
+      lines.map((line) => {
+        const amounts = szamlazzLineAmounts({ ...line, currency });
+        if (!amounts.ok) throw new Error("ADVANCE_LINE_AMOUNTS");
+        return amounts;
+      }),
+      currency,
+    ).grossAmount,
+  );
+  if (proformaGross !== advance)
+    return {
+      ok: false,
+      message: `Az előleg-díjbekérő végösszege (${proformaGross} Ft) nem a beírt előleg (${advance} Ft); adj meg más összeget.`,
+    };
+  return { ok: true, difference: 0, draft: { ...full.draft, lines } };
+}
+
+/** Every line of an advance proforma starts so (`advanceProformaDraftOf`). */
+export const ADVANCE_LINE_PREFIX = "Előleg: webshop rendelés #";
+
+/**
+ * AN ADVANCE PROFORMA, STORED ON THE DOCUMENT (card 2c5fbfb5; barracuda on #2839): the shop takes a transfer below the order as an
+ * advance only when the OS says so, and the OS says so only for a proforma it made as one. The mark is the document's own tag,
+ * written when the proforma's draft is saved: not the lines' text, which the billing editor may change, and not the amounts, since a
+ * full proforma is also below the order's total when the order was edited after it. Nothing else reads or writes `Invoice.tags`.
+ */
+export const WEBSHOP_ADVANCE_TAG = "WEBSHOP_ADVANCE";
+
+/** The document's tags with the advance mark set or cleared, the others kept. */
+export const tagsWithAdvance = (
+  tags: readonly string[],
+  advance: boolean,
+): string[] => {
+  const others = tags.filter((tag) => tag !== WEBSHOP_ADVANCE_TAG);
+  return advance ? [...others, WEBSHOP_ADVANCE_TAG] : others;
+};
+
+/** The advance in whole forints, or why it cannot be one. */
+export function advanceAmountOf(
+  advance: WebshopProformaAdvance,
+  total: number,
+): number | string {
+  const tooLarge =
+    "Az előleg nem lehet a rendelés végösszege vagy annál több: arra a teljes díjbekérő való.";
+  if ("percent" in advance) {
+    const text = advance.percent.trim().replace(",", ".");
+    if (!/^\d{1,2}(\.\d{1,2})?$/.test(text) || !(Number(text) > 0))
+      return "Az előleg százaléka 0-nál nagyobb, 100-nál kisebb szám legyen (legfeljebb két tizedessel).";
+    const amount = Math.round((total * Number(text)) / 100);
+    if (amount <= 0) return "Az előleg ennél a százaléknál 0 Ft lenne.";
+    return amount >= total ? tooLarge : amount;
+  }
+  const text = advance.amount.trim().replace(/\s/g, "");
+  if (!/^\d+$/.test(text) || !(Number(text) > 0))
+    return "Az előleg összege egész forint legyen, 0-nál nagyobb.";
+  return Number(text) >= total ? tooLarge : Number(text);
 }
 
 /** A lista jelölése: a rendelés díjbekérője lejárt-e (nincs díjbekérő: nem). */

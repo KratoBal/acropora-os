@@ -1,4 +1,5 @@
 import type { PilotBadgeVariant } from "@acropora/ui";
+import { ApiError } from "@/lib/api/client";
 import { formatDayHu } from "@/lib/format/date";
 import type {
   QuoteAcceptanceSourceValue,
@@ -84,7 +85,18 @@ export const QUOTE_BLOCK_LABEL: Record<QuoteBlockKindValue, string> = {
  * A közös formázó (`@acropora/types`, T1.5) a megszokott néven; egy egységár (nettó egységár,
  * egységköltség, javasolt ár) `{ fractionDigits: 2 }`-vel hívja, mert ott a fillér valódi adat.
  */
+import { formatMoney } from "@acropora/types";
+
 export { formatMoney as formatQuoteMoney } from "@acropora/types";
+
+/**
+ * What the options add, with its sign (card 2540d9d4): "+30 000 Ft" when they add, "0 Ft" when a replacing option only takes the replaced line's
+ * place, "-10 000 Ft" when the replacing option is cheaper than the line it replaces.
+ */
+export function signedQuoteMoney(value: string, currency: string): string {
+  const text = formatMoney(value, currency);
+  return Number(value) > 0 ? `+${text}` : text;
+}
 
 /** `2026-11-06` → `2026. 11. 06.` (the one list date format, see `lib/format/date.ts`). */
 export function formatQuoteDay(value: string | null): string {
@@ -108,6 +120,30 @@ export function dayAfter(days: number, now = new Date()): string {
 /** Az API hibája a felületre: a szerver magyar üzenete, vagy egy tartalék. */
 export function errorText(cause: unknown, fallback: string): string {
   return cause instanceof Error && cause.message ? cause.message : fallback;
+}
+
+/**
+ * A BLOKK MENTÉSÉNEK HIBÁJA A BLOKK SAJÁT GOMBJA ALATT (card fa6d7fa6, acrobot 62710): a szerver teljes szövege, és a két 409 esetnél az, hogy
+ * mit tegyen a felhasználó. A tanács a szerver ismert szövegéhez kötött (a kód üzenete: `quote-version-editor.ts`, `lockDraft`): más 409-hez nincs
+ * tanács, mert azt nem ismerjük.
+ */
+export function blockSaveError(cause: unknown): {
+  message: string;
+  hint: string | null;
+} {
+  const message = errorText(cause, "A blokk nem menthető.");
+  const conflict = cause instanceof ApiError && cause.status === 409;
+  if (conflict && message.startsWith("Publikált verzió nem módosítható"))
+    return {
+      message,
+      hint: "Nyiss új verziót az ajánlat adatlapján (Új verzió gomb), és ott szerkeszd tovább. A beírt szöveg ezen az oldalon megmarad, amíg el nem hagyod, érdemes kimásolni.",
+    };
+  if (conflict && message.startsWith("Lezárt ajánlat"))
+    return {
+      message,
+      hint: "Az ajánlat már lezárt állapotú. Az állapotát az ajánlat adatlapján látod. A beírt szöveg ezen az oldalon megmarad, amíg el nem hagyod, érdemes kimásolni.",
+    };
+  return { message, hint: null };
 }
 
 export const isAbort = (cause: unknown) =>

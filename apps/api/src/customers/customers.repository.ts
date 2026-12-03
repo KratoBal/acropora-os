@@ -5,12 +5,16 @@ import { Prisma, Repository, prisma } from "@acropora/database";
 import type {
   CustomerAddress,
   CustomerDetail,
+  CustomerOrderListItem,
+  CustomerOrderListResponse,
   CustomerListResponse,
   CustomerListRole,
   CustomerPartnerRole,
   CustomerSummary,
 } from "@acropora/types";
 
+import { listOrderBy } from "../common/list-sort.js";
+import { CUSTOMER_LIST_SORT } from "./customer-list-sort.js";
 import { withUniqueCode } from "../common/unique-code.util.js";
 import {
   linkedPartnerTaxHint,
@@ -227,7 +231,7 @@ export class CustomersRepository extends Repository {
       prisma.customer.findMany({
         where,
         include,
-        orderBy: [{ displayName: "asc" }, { id: "asc" }],
+        orderBy: listOrderBy(CUSTOMER_LIST_SORT, query.sort, query.direction),
         skip: (query.page - 1) * query.pageSize,
         take: query.pageSize,
       }),
@@ -299,6 +303,78 @@ export class CustomersRepository extends Repository {
       select: { entityId: true },
     });
     return references.map((reference) => reference.entityId);
+  }
+
+  /** A vevő rendelései (kártya 5cb844bf), a legújabb elöl, legfeljebb `limit`; `null`, ha nincs ilyen vevő. */
+  async orders(
+    customerId: string,
+    limit = CUSTOMER_ORDER_LIST_LIMIT,
+  ): Promise<CustomerOrderListResponse | null> {
+    const exists = await prisma.customer.findUnique({
+      where: { id: customerId },
+      select: { id: true },
+    });
+    if (!exists) return null;
+    const [total, rows] = await Promise.all([
+      prisma.salesOrder.count({ where: { customerId } }),
+      prisma.salesOrder.findMany({
+        where: { customerId },
+        orderBy: [
+          { orderedAt: { sort: "desc", nulls: "last" } },
+          { createdAt: "desc" },
+        ],
+        take: limit,
+        select: {
+          id: true,
+          orderNumber: true,
+          channel: true,
+          status: true,
+          businessStatus: true,
+          totalGross: true,
+          currency: true,
+          orderedAt: true,
+          createdAt: true,
+        },
+      }),
+    ]);
+    return { total, items: rows.map(customerOrderItem) };
+  }
+
+  /** A pontegyenleg frissítéséhez: a vevő címe és a UNAS-azonosítója (a szinkron kötése); `null`, ha nincs ilyen vevő. */
+  async unasPointsTarget(
+    customerId: string,
+  ): Promise<{ email: string | null; unasExternalId: string | null } | null> {
+    const customer = await prisma.customer.findUnique({
+      where: { id: customerId },
+      select: { email: true },
+    });
+    if (!customer) return null;
+    const reference = await prisma.externalReference.findUnique({
+      where: {
+        system_entityType_entityId: {
+          system: "UNAS",
+          entityType: EXTERNAL_ENTITY_TYPE,
+          entityId: customerId,
+        },
+      },
+      select: { externalId: true },
+    });
+    return {
+      email: customer.email?.trim() || null,
+      unasExternalId: reference?.externalId ?? null,
+    };
+  }
+
+  /** A frissen olvasott egyenleg és az olvasás ideje; csak tükör, a UNAS-ba nem ír. */
+  async saveUnasPoints(
+    customerId: string,
+    balance: number,
+    readAt: Date,
+  ): Promise<void> {
+    await prisma.customer.update({
+      where: { id: customerId },
+      data: { unasPointsBalance: balance, unasPointsReadAt: readAt },
+    });
   }
 
   async detail(id: string): Promise<CustomerDetail | null> {
@@ -535,6 +611,15 @@ export class CustomersRepository extends Repository {
       taxNumber: customer.taxNumber ?? undefined,
       partnerMirror: isPartnerMirror(customer.partner),
       ...partnerRolesOf(customer.partner),
+      // the saved UNAS balance (card 5cb844bf): the list never asks the UNAS; exact, with up to 2 decimals (acrobot 65561), the
+      // screen shows it rounded down
+      unasPoints:
+        customer.unasPointsBalance !== null && customer.unasPointsReadAt
+          ? {
+              balance: Number(customer.unasPointsBalance),
+              readAt: customer.unasPointsReadAt.toISOString(),
+            }
+          : null,
       createdAt: customer.createdAt.toISOString(),
       updatedAt: customer.updatedAt.toISOString(),
     };
@@ -576,4 +661,38 @@ export class CustomersRepository extends Repository {
       },
     });
   }
+}
+
+/** A vevő adatlapjának rendelés-listája ennyi sorig tart (a legújabbak); a `total` mondja meg, ha több van. */
+export const CUSTOMER_ORDER_LIST_LIMIT = 100;
+
+/** A rendelés OS-beli adatlapja csatornánként: a UNAS rendelésé a webshop adatlapja, a kasszáé a POS adatlapja. */
+export function customerOrderHref(channel: string, id: string): string | null {
+  if (channel === "UNAS") return `/webshop/${encodeURIComponent(id)}`;
+  if (channel === "POS") return `/pos/${encodeURIComponent(id)}`;
+  return null;
+}
+
+function customerOrderItem(row: {
+  id: string;
+  orderNumber: string;
+  channel: string;
+  status: string;
+  businessStatus: string | null;
+  totalGross: Prisma.Decimal;
+  currency: string;
+  orderedAt: Date | null;
+  createdAt: Date;
+}): CustomerOrderListItem {
+  return {
+    id: row.id,
+    orderNumber: row.orderNumber,
+    channel: row.channel,
+    status: row.status,
+    businessStatus: row.businessStatus,
+    totalGross: row.totalGross.toString(),
+    currency: row.currency,
+    orderedAt: (row.orderedAt ?? row.createdAt).toISOString(),
+    href: customerOrderHref(row.channel, row.id),
+  };
 }

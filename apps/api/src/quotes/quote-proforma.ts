@@ -7,15 +7,18 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { Prisma, prisma } from "@acropora/database";
-import type {
-  AuthenticatedUser,
-  QuoteProformaResultDto,
+import {
+  trimPercentText,
+  type AuthenticatedUser,
+  type QuoteProformaResultDto,
 } from "@acropora/types";
 
 import { normalizeBillingDraft } from "../billing/billing-document-draft.js";
 import { insertBillingDraft } from "../billing/billing-documents.repository.js";
 import { retryOnSerializationConflict } from "../common/transaction-retry.util.js";
-import { allocateMilestone } from "./quote-billing.js";
+import { allocateMilestone, milestoneProformaLines } from "./quote-billing.js";
+import { acceptedItemIds } from "./quote-accepted-items.js";
+import { proformaNote } from "./quote-proforma-text.js";
 
 type Tx = Prisma.TransactionClient;
 
@@ -93,20 +96,24 @@ export async function createMilestoneProforma(
     },
     select: { selectedOptionalItemIds: true },
   });
-  const selected = new Set(acceptance?.selectedOptionalItemIds ?? []);
   const items = await tx.quoteItem.findMany({
     where: { versionId: quote.acceptedVersionId },
     select: {
       id: true,
       isOptional: true,
+      replacesItemId: true,
       quantity: true,
       unitNetPrice: true,
       vatRatePercent: true,
     },
   });
+  const accepted = acceptedItemIds(
+    items,
+    acceptance?.selectedOptionalItemIds ?? [],
+  );
   const split = allocateMilestone(
     items
-      .filter((i) => !i.isOptional || selected.has(i.id))
+      .filter((i) => accepted.has(i.id))
       .map((i) => ({
         net: i.quantity.times(i.unitNetPrice),
         vatRatePercent: i.vatRatePercent,
@@ -122,7 +129,6 @@ export async function createMilestoneProforma(
       "Az elfogadott tételek összege nulla, nincs miből díjbekérőt készíteni.",
     );
 
-  const percent = milestone.percent.toString().replace(/\.?0+$/, "");
   const normalized = normalizeBillingDraft(
     {
       documentType: "PROFORMA",
@@ -134,19 +140,18 @@ export async function createMilestoneProforma(
       currency: "HUF",
       language: "hu",
       reference: quote.quoteNumber,
-      note: `${milestone.label} (${percent}%) a(z) ${quote.quoteNumber} ajánlathoz.`,
+      note: proformaNote({
+        label: milestone.label,
+        percent: milestone.percent,
+        quoteNumber: quote.quoteNumber,
+      }),
       sourceType: quote.project ? "PROJECT" : "MANUAL",
       sourceId: quote.project?.id ?? null,
-      lines: split.lines.map((line) => ({
-        productId: null,
-        description: `${milestone.label} (${percent}%), ${quote.quoteNumber}`,
-        quantity: "1",
-        unit: "db",
-        unitNet: line.net,
-        vatRatePercent: line.vatRatePercent,
-        discountPercent: null,
-        comment: null,
-      })),
+      lines: milestoneProformaLines(split.lines, {
+        label: milestone.label,
+        percent: milestone.percent,
+        quoteNumber: quote.quoteNumber,
+      }),
     },
     randomUUID,
   );
@@ -188,7 +193,7 @@ export async function createMilestoneProforma(
       actorUserId: args.userId,
       payload: {
         milestone: milestone.label,
-        percent,
+        percent: trimPercentText(milestone.percent.toString()),
         net: split.total,
         invoiceId,
       },

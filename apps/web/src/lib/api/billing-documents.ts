@@ -126,9 +126,17 @@ export const billingDocumentsApi = {
     day: string,
     page: number,
     signal?: AbortSignal,
+    /** A rendezett oszlop és az irány (`CASH_REGISTER_RECEIPT_SORT_FIELDS`); nélküle az alap sorrend. */
+    sort?: { sort: string; direction: "asc" | "desc" } | null,
   ) {
+    // a lekérdezés a sablonon KÍVÜL áll: a telefon-végpont őr (`mobile-api-routes.spec`) a sablon-szövegből olvassa az útvonalat
+    const query = new URLSearchParams({ day, page: String(page) });
+    if (sort) {
+      query.set("sort", sort.sort);
+      query.set("direction", sort.direction);
+    }
     return apiRequest<CashRegisterReceiptListResponse>(
-      `/billing/cash-register-receipts?${new URLSearchParams({ day, page: String(page) })}`,
+      `/billing/cash-register-receipts?${query}`,
       token,
       { signal },
     );
@@ -163,14 +171,24 @@ export const billingDocumentsApi = {
    * EGY NEM PÁROSODOTT, TÁROLT LEVÉL-PDF HOZZÁRENDELÉSE A BEJÖVŐ SZÁMLÁHOZ
    * (acrobot 35522/35529). A sornak még nem lehet PDF-je (409).
    */
-  assignIncomingDocument(token: string, rowId: string, documentId: string) {
+  assignIncomingDocument(
+    token: string,
+    rowId: string,
+    documentId: string,
+    /** after a `PDF_NUMBER_MISMATCH` (see `isPdfNumberMismatch`): the person confirmed the file carries another number */
+    confirmNumberCheck = false,
+  ) {
     return apiRequest<IncomingDocumentDetail>(
       `/billing/incoming-documents/${encodeURIComponent(rowId)}/assign-document`,
       token,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ documentId }),
+        body: JSON.stringify(
+          confirmNumberCheck
+            ? { documentId, confirmNumberCheck: true }
+            : { documentId },
+        ),
       },
     );
   },
@@ -252,9 +270,16 @@ export const billingDocumentsApi = {
    * a feed-sor azonosítójával; PDF-es sorra a szerver 409-et ad. A válasz a sor
    * friss adatlapja.
    */
-  attachIncomingPdf(token: string, id: string, file: File) {
+  attachIncomingPdf(
+    token: string,
+    id: string,
+    file: File,
+    /** after a `PDF_NUMBER_MISMATCH` (see `isPdfNumberMismatch`): the person confirmed the PDF carries another number */
+    confirmNumberCheck = false,
+  ) {
     const body = new FormData();
     body.append("file", file);
+    if (confirmNumberCheck) body.append("confirmNumberCheck", "true");
     return apiRequest<IncomingDocumentDetail>(
       `/billing/incoming-documents/${encodeURIComponent(id)}/pdf`,
       token,
@@ -407,6 +432,17 @@ export const billingDocumentsApi = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(input),
     });
+  },
+  /**
+   * EGY VÁZLAT TÖRLÉSE (kártya 6a75f15c): csak sorszám nélküli vázlat, amire nem hivatkozik másik bizonylat. Az `expectedUpdatedAt` a
+   * legutóbb betöltött állapot; ha közben mentették, 409 (a szerver mondata az okkal).
+   */
+  deleteDraft(token: string, id: string, expectedUpdatedAt: string) {
+    return apiRequest<{ deleted: true }>(
+      `/billing/documents/${encodeURIComponent(id)}?expectedUpdatedAt=${encodeURIComponent(expectedUpdatedAt)}`,
+      token,
+      { method: "DELETE" },
+    );
   },
   /**
    * DÍJBEKÉRŐBŐL ELŐLEGSZÁMLA (számlázási brief, 2. pont, #1670): kitöltött

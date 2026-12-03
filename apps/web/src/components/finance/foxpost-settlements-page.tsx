@@ -17,6 +17,7 @@ import {
   type FoxpostSettlementLine,
   type FoxpostSettlementListResponse,
   type FoxpostSettlementStatus,
+  type FoxpostSettlementSortField,
   type FoxpostSettlementSummary,
   type FoxpostSyncState,
   type FoxpostSyncStatus,
@@ -24,12 +25,14 @@ import {
 import { useCallback, useEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
+import { PilotBackButton } from "@/components/pilot/pilot-back-link";
 import {
   PilotBadge,
   PilotButton,
   PilotThemeRoot,
 } from "@/components/pilot/pilot-ui";
 import { foxpostSettlementsApi } from "@/lib/api/foxpost-settlements";
+import { useUrlSort } from "@/lib/navigation/use-url-sort";
 
 import {
   SettlementApproveField,
@@ -48,6 +51,19 @@ function formatDate(value?: string): string {
   return value
     ? new Date(value).toLocaleDateString("hu-HU", { timeZone: "UTC" })
     : "—";
+}
+
+/*
+  A HIBÁS FELDOLGOZÁS IS MEGNEVEZI MAGÁT (picasso képernyő-leltára, 2026-11-25, f0b70dbd): egy sikertelenül feldolgozott levélnek
+  nincs számla-kelte, elszámolás-kódja és összege, ezért a listán csupa "—" állt "Hiba" jelvénnyel, és nem lehetett tudni, melyik
+  levélről van szó. A levél napja (Budapest szerint), a tárgya és a hibakód mind megvan: azokat mutatjuk.
+*/
+function mailDay(value?: string): string | null {
+  return value
+    ? new Date(value).toLocaleDateString("hu-HU", {
+        timeZone: "Europe/Budapest",
+      })
+    : null;
 }
 
 const STATUS_LABEL: Record<FoxpostSettlementStatus, string> = {
@@ -118,6 +134,14 @@ function latestReportMonth(reports: FoxpostMonthlyReportSummary[]): string {
   return keys.at(-1) ?? new Date().toISOString().slice(0, 7);
 }
 
+/** Az elszámolás-lista rendezhető oszlopai: a táblázat oszlop-azonosítója -> a szerver rendezési mezeje (`FOXPOST_SETTLEMENT_SORT_FIELDS`). A "Párosítva" és az "Állapot" nem rendezhető. */
+const SETTLEMENT_SORT_COLUMNS = {
+  date: "invoiceIssueDate",
+  code: "settlementCode",
+  collected: "collectedAmount",
+  transferred: "transferredAmount",
+} as const;
+
 export function FoxpostSettlementsPage() {
   const { session } = useAuth();
   const token = session?.token ?? "";
@@ -143,6 +167,12 @@ export function FoxpostSettlementsPage() {
   );
   const [reportMonth, setReportMonth] = useState("");
   const [listPage, setListPage] = useState(1);
+  const { sort, onSort, apiSort } = useUrlSort(SETTLEMENT_SORT_COLUMNS);
+  // a lap száma itt állapot, nem URL: egy új sorrend az 1. oldalról indul (a 3. oldalon állva az új sorrend 3. oldala nem az, amit várnak)
+  const sortBy = (columnId: string) => {
+    setListPage(1);
+    onSort(columnId);
+  };
 
   const load = useCallback(async () => {
     if (!canView) return;
@@ -153,6 +183,12 @@ export function FoxpostSettlementsPage() {
         foxpostSettlementsApi.list(token, {
           page: listPage,
           pageSize: SETTLEMENT_PAGE_SIZE,
+          ...(apiSort
+            ? {
+                sort: apiSort.sort as FoxpostSettlementSortField,
+                direction: apiSort.direction,
+              }
+            : {}),
         }),
         foxpostSettlementsApi.reports(token),
         foxpostSettlementsApi.syncStatus(token),
@@ -173,7 +209,7 @@ export function FoxpostSettlementsPage() {
     } finally {
       setLoading(false);
     }
-  }, [canView, token, listPage]);
+  }, [canView, token, listPage, apiSort]);
 
   useEffect(() => {
     void load();
@@ -421,27 +457,22 @@ export function FoxpostSettlementsPage() {
     ];
     return (
       <PilotThemeRoot className="space-y-6">
+        <PilotBackButton onClick={() => setSelected(null)} flush>
+          Elszámolások
+        </PilotBackButton>
         <PilotPageHeader
           title={`Foxpost elszámolás · ${selected.settlementCode ?? "ismeretlen"}`}
           description={`${formatDate(selected.periodStart)} – ${formatDate(selected.periodEnd)} · heti XLSX + Foxpost díjszámla`}
           actions={
-            <>
-              {canManage && selected.status !== "COMPLETED" ? (
-                <PilotButton
-                  variant="secondary"
-                  onClick={() => void reprocess()}
-                  disabled={working}
-                >
-                  Újrafeldolgozás
-                </PilotButton>
-              ) : null}
+            canManage && selected.status !== "COMPLETED" ? (
               <PilotButton
                 variant="secondary"
-                onClick={() => setSelected(null)}
+                onClick={() => void reprocess()}
+                disabled={working}
               >
-                Vissza a listához
+                Újrafeldolgozás
               </PilotButton>
-            </>
+            ) : null
           }
         />
         <SettlementTabs />
@@ -473,7 +504,19 @@ export function FoxpostSettlementsPage() {
             { label: "Állapot", value: STATUS_LABEL[selected.status] },
           ]}
         />
-        {selected.errorCode || selected.unresolvedLineCount > 0 ? (
+        {selected.status === "ERROR" ? (
+          <SettlementNotice
+            tone="check"
+            title="A levél feldolgozása nem sikerült"
+          >
+            {selected.gmailSubject ? `Levél: ${selected.gmailSubject}. ` : ""}
+            Hibakód: {selected.errorCode ?? "ismeretlen"}.
+            {/* the button is the manager's (barracuda on #2860): a viewer is not pointed at one they do not have */}
+            {canManage
+              ? " Az Újrafeldolgozás a levél tárolt mellékleteivel újra megpróbálja; ha a melléklet nem tárolódott el, újra hibát ad."
+              : ""}
+          </SettlementNotice>
+        ) : selected.errorCode || selected.unresolvedLineCount > 0 ? (
           <SettlementNotice
             tone="check"
             title={`${selected.unresolvedLineCount.toLocaleString("hu-HU")} tétel kézi ellenőrzést kér`}
@@ -514,19 +557,37 @@ export function FoxpostSettlementsPage() {
   const listColumns: PilotTableColumn<FoxpostSettlementSummary>[] = [
     {
       id: "date",
+      sortable: true,
       header: "Kelte",
       nowrap: true,
       width: "16%",
-      cell: (item) => formatDate(item.invoiceIssueDate),
+      cell: (item) =>
+        item.invoiceIssueDate || !mailDay(item.gmailInternalDate)
+          ? formatDate(item.invoiceIssueDate)
+          : `levél: ${mailDay(item.gmailInternalDate)}`,
     },
     {
       id: "code",
+      sortable: true,
       header: "Elszámolás",
       width: "18%",
-      cell: (item) => item.settlementCode ?? "—",
+      cell: (item) =>
+        item.status === "ERROR" && !item.settlementCode ? (
+          <span className="block min-w-0" title={item.gmailSubject}>
+            <span className="block text-pilot-grey-900">Feldolgozási hiba</span>
+            {item.errorCode ? (
+              <span className="block truncate font-mono text-xs text-pilot-grey-500">
+                {item.errorCode}
+              </span>
+            ) : null}
+          </span>
+        ) : (
+          (item.settlementCode ?? "—")
+        ),
     },
     {
       id: "collected",
+      sortable: true,
       header: "Beszedett",
       width: "17%",
       cell: (item) => (
@@ -537,6 +598,7 @@ export function FoxpostSettlementsPage() {
     },
     {
       id: "transferred",
+      sortable: true,
       header: "Utalt",
       width: "17%",
       cell: (item) => (
@@ -683,6 +745,8 @@ export function FoxpostSettlementsPage() {
         >
           <PilotDataTable
             columns={listColumns}
+            sort={sort}
+            onSort={sortBy}
             rows={data.items}
             rowKey={(item) => item.id}
             rowTestId="foxpost-utalas"

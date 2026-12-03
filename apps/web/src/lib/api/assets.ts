@@ -2,7 +2,11 @@ import {
   DOCUMENT_THUMBNAIL_VARIANT,
   DOCUMENT_VARIANT_PARAM,
 } from "@acropora/types";
-import type { AssetLabelBatchSummary } from "@acropora/types";
+import type {
+  AssetLabelBatchSummary,
+  AssetMaintenanceDueResponse,
+  AssetMaintenanceStart,
+} from "@acropora/types";
 import type {
   AssetDetail,
   AssetLabelScanResult,
@@ -18,7 +22,7 @@ import type {
   UpdateAssetInput,
 } from "@acropora/types";
 
-import { apiAuthHeaders, apiRequest } from "./client";
+import { apiAuthHeaders, apiErrorOf, apiRequest } from "./client";
 import { API_PREFIX } from "./api-prefix";
 import { readExport, type FileExport } from "./file-export";
 
@@ -117,6 +121,22 @@ export const assetLabelsApi = {
 };
 
 export const assetsApi = {
+  /** Az "Esedékes karbantartások" lista (kártya c8f4ec0c): fajta, partner, helyszín szűrővel; `withinDays` a közelgőket is hozza. */
+  maintenanceDue(token: string, query: URLSearchParams, signal?: AbortSignal) {
+    return apiRequest<AssetMaintenanceDueResponse>(
+      `/service/assets/maintenance-due?${query}`,
+      token,
+      { signal },
+    );
+  },
+  /** A "Karbantartás indítása" előtöltése az eszközből: partner, helyszín, javasolt fajta. */
+  maintenanceStart(token: string, id: string, signal?: AbortSignal) {
+    return apiRequest<AssetMaintenanceStart>(
+      `/service/assets/${encodeURIComponent(id)}/maintenance-start`,
+      token,
+      { signal },
+    );
+  },
   list(token: string, query: URLSearchParams, signal?: AbortSignal) {
     return apiRequest<AssetListResponse>(`/service/assets?${query}`, token, {
       signal,
@@ -293,9 +313,12 @@ export const assetsApi = {
     id: string,
     type: AssetDocumentType,
     file: File,
+    /** A karbantartási lap, ha a dokumentum a szervizben keletkezett külső munkalap (kártya e8d15fd8): `type=SERVICE_WORKSHEET` mellett kötelező, máskor nem adható meg. */
+    serviceJobId?: string,
   ) {
     const body = new FormData();
     body.append("type", type);
+    if (serviceJobId) body.append("serviceJobId", serviceJobId);
     body.append("file", file);
     // LISTÁT AD VISSZA, EGY FÁJLNÁL IS. A végpont több fájlt fogad ugyanezen a
     // mezőnéven, és mindig listával válaszol. Ez a felület ma egy fájlt
@@ -337,7 +360,8 @@ export const assetsApi = {
       `${API_PREFIX}/service/assets/${encodeURIComponent(id)}/documents/${encodeURIComponent(documentId)}?${DOCUMENT_VARIANT_PARAM}=${DOCUMENT_THUMBNAIL_VARIANT}`,
       { credentials: "same-origin", headers: apiAuthHeaders(token) },
     );
-    if (!response.ok) throw new Error("A dokumentum nem tölthető le.");
+    // the server's own reason, the same error every apiRequest call gives (barracuda on #2695)
+    if (!response.ok) throw await apiErrorOf(response);
     return response.blob();
   },
   async downloadDocument(token: string, id: string, documentId: string) {
@@ -345,7 +369,8 @@ export const assetsApi = {
       `${API_PREFIX}/service/assets/${encodeURIComponent(id)}/documents/${encodeURIComponent(documentId)}`,
       { credentials: "same-origin", headers: apiAuthHeaders(token) },
     );
-    if (!response.ok) throw new Error("A dokumentum nem tölthető le.");
+    // the server's own reason, the same error every apiRequest call gives (barracuda on #2695)
+    if (!response.ok) throw await apiErrorOf(response);
     return response.blob();
   },
   deleteDocument(token: string, id: string, documentId: string) {

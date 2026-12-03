@@ -5,10 +5,7 @@ import { Prisma } from "@acropora/database";
 
 import { candidateDocument } from "../testing/billing-documents.fixture.js";
 import {
-  DIJNET_ISSUERS,
   inWindow,
-  isDijnetIssuer,
-  isDijnetPayment,
   matchMonth,
   namedMonth,
   normalizeName,
@@ -17,6 +14,7 @@ import {
   type MatchableCredit,
   type MatchableDebit,
 } from "./missing-invoice-matching.js";
+import { type PaymentIntermediary } from "./payment-intermediaries.js";
 import { sequenceRatio } from "./sequence-ratio.js";
 
 const D = (v: string | number) => new Prisma.Decimal(v);
@@ -2187,13 +2185,28 @@ describe("a fixed monthly surcharge, for a listed partner", () => {
 });
 
 /*
-  A DIJNET-FIZETÉS (acrobot 49440, 2026-11-12). MI PIROSÍT: ha a „SIMPLEP*dijnet” fizetés a pontos összegű, Dijnet-es
-  kiállítótól (MOHU) jövő számlával nem párosodik; ha a fizetés UTÁN kelt számlát visz el (a havi számlát előtte
-  állítják ki); ha két azonos összegű számlánál nem a fizetéshez időben legközelebbit; ha egy másik kiállító vagy
-  egy másik összeg párosodik; ha egy már elvitt számlát kap meg; ha egy nem-Dijnet fizetést érint.
+  A FIZETÉSI KÖZVETÍTŐ (acrobot 49440, 58103, 58107; 2026-11-12 és 2026-11-20). MI PIROSÍT: ha a „SIMPLEP*dijnet”
+  fizetés a pontos összegű, a leképezésben álló kiállítótól (MOHU, Csatornázási Művek) jövő számlával nem párosodik;
+  ha a fizetés UTÁN kelt számlát visz el (a havi számlát előtte állítják ki); ha két azonos összegű számlánál nem a
+  fizetéshez időben legközelebbit; ha egy másik kiállító vagy egy másik összeg párosodik; ha egy már elvitt számlát
+  kap meg; ha egy nem-közvetítős fizetést érint; ha az egyik közvetítő kiállítója egy másik közvetítő fizetését
+  viszi; ha a leképezés nélkül (üres lista) is fut; ha a második leképezés (PCSOMAG, Micro-Trend) nem működik.
 */
-describe("Dijnet payment: paired with the exact-amount invoice of a Dijnet-paid issuer", () => {
+describe("payment intermediary: paired with the exact-amount invoice of an issuer the intermediary pays for", () => {
   const MOHU = "MOHU MOL Hulladékgazdálkodási Zrt.";
+  const MAPPING: PaymentIntermediary[] = [
+    {
+      payment: /simplep[*]dijne/i,
+      issuers: [/^\s*mohu\b/i, /csatornazasi muvek/i],
+    },
+    { payment: /pcsomag/i, issuers: [/micro-?trend/i] },
+  ];
+  const runWith = (
+    debits: MatchableDebit[],
+    documents: CandidateDocument[],
+    manual = new Map<string, string[]>(),
+    intermediaries: readonly PaymentIntermediary[] = MAPPING,
+  ) => matchMonth({ debits, documents, manual, intermediaries });
   const payment = (overrides: Partial<MatchableDebit> = {}) =>
     debit({
       bookingDate: "2026-11-05",
@@ -2209,7 +2222,7 @@ describe("Dijnet payment: paired with the exact-amount invoice of a Dijnet-paid 
     const d = payment();
     const before = mohu("2026-09-21");
     const after = mohu("2026-11-12");
-    const out = run([d], [before, after]).get(d.id)!;
+    const out = runWith([d], [before, after]).get(d.id)!;
     assert.equal(out.state, "FOUND");
     assert.deepEqual(
       out.documents.map((x) => x.id),
@@ -2218,11 +2231,31 @@ describe("Dijnet payment: paired with the exact-amount invoice of a Dijnet-paid 
     assert.equal(out.matchedBy, "RULE");
   });
 
+  it("the second measured case (2026-11-05, 27 329 Ft): the sewage company's invoice of 10-21 is taken, the equal one of 11-20 is not", () => {
+    const d = payment({ amount: D(27329) });
+    const october = doc({
+      date: "2026-10-21",
+      gross: D(27329),
+      supplierName: "Fővárosi Csatornázási Művek Zrt.",
+    });
+    const november = doc({
+      date: "2026-11-20",
+      gross: D(27329),
+      supplierName: "Fővárosi Csatornázási Művek Zrt.",
+    });
+    const out = runWith([d], [november, october]).get(d.id)!;
+    assert.equal(out.state, "FOUND");
+    assert.deepEqual(
+      out.documents.map((x) => x.id),
+      [october.id],
+    );
+  });
+
   it("of two invoices issued before, the one closest to the payment date wins, and the other stays free", () => {
     const d = payment();
     const far = mohu("2026-09-21");
     const near = mohu("2026-10-20");
-    const out = run([d], [far, near]).get(d.id)!;
+    const out = runWith([d], [far, near]).get(d.id)!;
     assert.deepEqual(
       out.documents.map((x) => x.id),
       [near.id],
@@ -2232,24 +2265,24 @@ describe("Dijnet payment: paired with the exact-amount invoice of a Dijnet-paid 
   it("an invoice dated on the payment day is taken; one dated after the payment alone is not", () => {
     const sameDay = payment();
     assert.equal(
-      run([sameDay], [mohu("2026-11-05")]).get(sameDay.id)?.state,
+      runWith([sameDay], [mohu("2026-11-05")]).get(sameDay.id)?.state,
       "FOUND",
     );
     const later = payment();
-    const out = run([later], [mohu("2026-11-12")]).get(later.id)!;
+    const out = runWith([later], [mohu("2026-11-12")]).get(later.id)!;
     assert.notEqual(out.state, "FOUND");
     assert.deepEqual(out.documents, []);
   });
 
-  it("only a Dijnet-paid issuer and only the exact amount: another issuer or another amount is not paired", () => {
+  it("only an issuer of the mapping and only the exact amount: another issuer or another amount is not paired", () => {
     const other = payment();
-    const outOther = run(
+    const outOther = runWith(
       [other],
       [mohu("2026-10-20", { supplierName: "Valami Szolgáltató Zrt." })],
     ).get(other.id)!;
     assert.notEqual(outOther.state, "FOUND");
     const wrongAmount = payment();
-    const outAmount = run(
+    const outAmount = runWith(
       [wrongAmount],
       [mohu("2026-10-20", { gross: D(10990) })],
     ).get(wrongAmount.id)!;
@@ -2257,19 +2290,19 @@ describe("Dijnet payment: paired with the exact-amount invoice of a Dijnet-paid 
     // the 1 Ft HUF tolerance of every exact match holds here too
     const oneForint = payment();
     assert.equal(
-      run([oneForint], [mohu("2026-10-20", { gross: D(10883) })]).get(
+      runWith([oneForint], [mohu("2026-10-20", { gross: D(10883) })]).get(
         oneForint.id,
       )?.state,
       "FOUND",
     );
   });
 
-  it("two Dijnet payments of the same amount take two different invoices (an invoice is taken once); a manually paired invoice is not offered", () => {
+  it("two intermediary payments of the same amount take two different invoices (an invoice is taken once); a manually paired invoice is not offered", () => {
     const first = payment({ bookingDate: "2026-10-05", id: "dj-1" });
     const second = payment({ bookingDate: "2026-11-05", id: "dj-2" });
     const a = mohu("2026-09-21");
     const b = mohu("2026-10-02");
-    const out = run([first, second], [a, b]);
+    const out = runWith([first, second], [a, b]);
     assert.deepEqual(
       out.get("dj-1")?.documents.map((x) => x.id),
       [b.id],
@@ -2278,11 +2311,11 @@ describe("Dijnet payment: paired with the exact-amount invoice of a Dijnet-paid 
       out.get("dj-2")?.documents.map((x) => x.id),
       [a.id],
     );
-    // a manually paired invoice belongs to its payment: the Dijnet payment does not take it
+    // a manually paired invoice belongs to its payment: the intermediary payment does not take it
     const manualPaid = mohu("2026-10-20");
     const mine = payment();
     const elsewhere = debit({ id: "elsewhere", bookingDate: "2026-10-21" });
-    const taken = run(
+    const taken = runWith(
       [mine, elsewhere],
       [manualPaid],
       new Map([[elsewhere.id, [manualPaid.id]]]),
@@ -2291,38 +2324,652 @@ describe("Dijnet payment: paired with the exact-amount invoice of a Dijnet-paid 
     assert.deepEqual(taken.documents, []);
   });
 
-  it("a payment that is not a Dijnet payment is not touched, even beside a MOHU invoice of the same amount", () => {
+  it("a payment that is not an intermediary payment is not touched, even beside a MOHU invoice of the same amount", () => {
     const card = debit({
       bookingDate: "2026-11-05",
       amount: D(10882),
       counterpartyName: "VALAMI WEBSHOP",
       narrative: "2026.11.04 0194683438 VALAMI WEBSHOP",
     });
-    const out = run([card], [mohu("2026-10-20")]).get(card.id)!;
+    const out = runWith([card], [mohu("2026-10-20")]).get(card.id)!;
+    assert.notEqual(out.state, "FOUND");
+    // the Vízművek payment is a different partner, it is not a Dijnet payment
+    const vizmuvek = payment({
+      counterpartyName: "SIMPLEP*VIZMUVEK.HU",
+      narrative: "",
+    });
+    assert.notEqual(
+      runWith([vizmuvek], [mohu("2026-10-20")]).get(vizmuvek.id)?.state,
+      "FOUND",
+    );
+  });
+
+  it("the parcel locker payment is paired with the Micro-Trend invoice (26 975 Ft, 11-13 before 11-19), and with nothing else", () => {
+    const locker = debit({
+      bookingDate: "2026-11-19",
+      amount: D(26975),
+      counterpartyName: "PCSOMAG356",
+      narrative: "2026.11.18 PCSOMAG356",
+    });
+    const microTrend = doc({
+      date: "2026-11-13",
+      gross: D(26975),
+      supplierName: "Micro-Trend Kft.",
+    });
+    const out = runWith([locker], [microTrend]).get(locker.id)!;
+    assert.equal(out.state, "FOUND");
+    assert.deepEqual(
+      out.documents.map((x) => x.id),
+      [microTrend.id],
+    );
+    // an issuer of ANOTHER mapping does not pair here: the sewage company does not issue to a parcel locker
+    const sewage = doc({
+      date: "2026-11-13",
+      gross: D(26975),
+      supplierName: "Fővárosi Csatornázási Művek Zrt.",
+    });
+    assert.notEqual(runWith([locker], [sewage]).get(locker.id)?.state, "FOUND");
+    // and the Micro-Trend invoice does not pair with a Dijnet payment of the same amount
+    const dijnet = payment({ amount: D(26975), id: "dj-mt" });
+    assert.notEqual(
+      runWith([dijnet], [microTrend]).get(dijnet.id)?.state,
+      "FOUND",
+    );
+  });
+
+  it("no mapping, no rule: without the configuration (undefined or empty) the same payment is not paired", () => {
+    const d = payment();
+    const invoice = mohu("2026-10-20");
+    assert.notEqual(
+      matchMonth({ debits: [d], documents: [invoice], manual: new Map() }).get(
+        d.id,
+      )?.state,
+      "FOUND",
+    );
+    assert.notEqual(
+      runWith([d], [invoice], new Map(), []).get(d.id)?.state,
+      "FOUND",
+    );
+  });
+});
+
+/*
+  TÖBB SZÁMLA EGY KÖZVETÍTŐS FIZETÉSBEN (task t-20261202-kilenc-terheles, acrobot 64630; mért: a 2026-11-23-i „SIMPLEP*ugyfelkapu”
+  203 093 Ft a Merkantil Bank két 11-02-i számlája, 196 093 + 7 000). MI PIROSÍT: ha a két számla együtt nem párosodik; ha két
+  különböző összeállítás is kiadja az összeget, és mégis választ; ha a fizetés UTÁN kelt számlát is beveszi; ha a leképezés
+  nélkül (más kiállító, vagy nem közvetítős fizetés) is párosít; ha az egy pontos számla esete nem az egy számlás szabályon megy.
+*/
+describe("payment intermediary: several invoices in one payment", () => {
+  const MERKANTIL = "MERKANTIL BANK Zrt.";
+  const MAPPING: PaymentIntermediary[] = [
+    { payment: /ugyfelkapu/i, issuers: [/merkantil/i] },
+  ];
+  const runWith = (
+    debits: MatchableDebit[],
+    documents: CandidateDocument[],
+    intermediaries: readonly PaymentIntermediary[] = MAPPING,
+  ) => matchMonth({ debits, documents, manual: new Map(), intermediaries });
+  const payment = (amount: number) =>
+    debit({
+      bookingDate: "2026-11-23",
+      amount: D(amount),
+      counterpartyName: "SIMPLEP*ugyfelkapu",
+      narrative: "2026.11.20 7413124583 SIMPLEP*ugyfelkapu       -APPLE",
+    });
+  const merkantil = (
+    gross: number,
+    date = "2026-11-02",
+    supplierName = MERKANTIL,
+  ) => doc({ date, gross: D(gross), supplierName });
+
+  it("the measured case: two Merkantil invoices of the same day add up to the payment and are both paired", () => {
+    const d = payment(203093);
+    const a = merkantil(196093);
+    const b = merkantil(7000);
+    const out = runWith([d], [a, b]).get(d.id)!;
+    assert.equal(out.state, "FOUND");
+    assert.equal(out.matchedBy, "RULE");
+    assert.deepEqual(
+      out.documents.map((x) => x.id).sort(),
+      [a.id, b.id].sort(),
+    );
+    assert.match(out.reason ?? "", /2 számla egy fizetésben/);
+  });
+
+  it("the 12-candidate cap keeps the invoices closest to the payment, not the first ones given", () => {
+    const d = payment(203093);
+    // twelve older Merkantil invoices come FIRST in the input; none of them, alone or together, makes the amount
+    const older = Array.from({ length: 12 }, (_, i) =>
+      merkantil(101 + i, `2026-07-${String(10 + i).padStart(2, "0")}`),
+    );
+    const a = merkantil(196093);
+    const b = merkantil(7000);
+    const out = runWith([d], [...older, a, b]).get(d.id)!;
+    assert.equal(out.state, "FOUND");
+    assert.deepEqual(
+      out.documents.map((x) => x.id).sort(),
+      [a.id, b.id].sort(),
+    );
+  });
+
+  it("CONTROL: two different sets give the amount, so nothing is chosen", () => {
+    const d = payment(10000);
+    const out = runWith(
+      [d],
+      [merkantil(6000), merkantil(4000), merkantil(7000), merkantil(3000)],
+    ).get(d.id)!;
+    assert.notEqual(out.state, "FOUND");
+    assert.deepEqual(out.documents, []);
+  });
+
+  it("CONTROL: an invoice issued after the payment does not count", () => {
+    const d = payment(203093);
+    const out = runWith(
+      [d],
+      [merkantil(196093), merkantil(7000, "2026-11-25")],
+    ).get(d.id)!;
     assert.notEqual(out.state, "FOUND");
   });
 
-  it("the Dijnet detection reads the counterparty and the narrative, and the truncated statement form; the issuer list is MOHU only", () => {
-    assert.equal(
-      isDijnetPayment({ counterpartyName: "SIMPLEP*dijnet", narrative: "" }),
-      true,
+  it("CONTROL: without the mapping, or for another issuer, nothing is paired", () => {
+    const d = payment(203093);
+    const docs = [merkantil(196093), merkantil(7000)];
+    assert.notEqual(runWith([d], docs, []).get(d.id)!.state, "FOUND");
+    const other = [
+      merkantil(196093, "2026-11-02", "Másik Bank Zrt."),
+      merkantil(7000, "2026-11-02", "Másik Bank Zrt."),
+    ];
+    assert.notEqual(runWith([d], other).get(d.id)!.state, "FOUND");
+  });
+
+  it("CONTROL: one exact invoice still goes on the one-invoice rule", () => {
+    const d = payment(196093);
+    const a = merkantil(196093);
+    const out = runWith([d], [a, merkantil(7000)]).get(d.id)!;
+    assert.deepEqual(
+      out.documents.map((x) => x.id),
+      [a.id],
     );
-    assert.equal(
-      isDijnetPayment({
-        counterpartyName: null,
-        narrative: "2026.05.10 SIMPLEP*DIJNE 1234",
+    assert.match(out.reason ?? "", /egyező összegű/);
+  });
+});
+
+/*
+  GYŰJTŐSZÁMLÁRA VÁR (Balázs, 2026-11-15: „hogy lehetne azt elérni, hogy a banki párosodások ne legyenek
+  ennyire gyatrák?”). Az éles eset, mérve aznap: a szeptemberi Parkl-fizetések a 10-01-i gyűjtőszámlához
+  párosodtak, a novemberiek (11-03 .. 11-13, egy kártya) a december elején kelő számlára várnak, és a lap
+  mindet hiánynak mutatta. MI PIROSÍT: a novemberi fizetés hiány marad a határidő előtt; a határidő után
+  nem esik vissza hiányba; egy gyűjtőszámla-előzmény nélküli partner kártyás fizetése is vár; egy kétes
+  (kézi választást kérő) sor vár, ahelyett hogy döntést kérne; `asOf` nélkül bármi vár.
+*/
+describe("a card payment waits for its monthly summary invoice until the deadline", () => {
+  const card = (date: string, amount: number, partner = "SIMPLEP*PARKL.NET") =>
+    debit({
+      bookingDate: date,
+      amount: D(amount),
+      counterpartyName: partner,
+      narrative: `${date.replace(/-/g, ".")} 0194683438 ${partner.replace(".NET", " .NET")}`,
+      category: "CARD_SUBSCRIPTION",
+    });
+  const parkl = doc({
+    number: "E-PAR-2026-46439",
+    date: "2026-10-01",
+    gross: D(1200),
+    supplierName: "Parkl Digital Technologies Kft.",
+  });
+  const setup = () => {
+    const september = [card("2026-09-05", 400), card("2026-09-17", 800)];
+    const november = [card("2026-11-03", 382), card("2026-11-13", 373)];
+    return { september, november };
+  };
+  const decide = (debits: MatchableDebit[], asOf?: string) =>
+    matchMonth({
+      debits,
+      documents: [parkl],
+      manual: new Map(),
+      ...(asOf ? { asOf } : {}),
+    });
+
+  it("a partner whose earlier month paired with a summary invoice: this month waits until the 5th of the next", () => {
+    const { september, november } = setup();
+    const out = decide([...september, ...november], "2026-11-13");
+    for (const d of september) assert.equal(out.get(d.id)?.state, "FOUND");
+    for (const d of november) {
+      assert.equal(out.get(d.id)?.state, "AWAITING_COLLECTOR");
+      assert.match(
+        out.get(d.id)?.reason ?? "",
+        /^gyűjtőszámlára vár: a 2026-11 havi .* 2026-12-05-ig kel/,
+      );
+    }
+  });
+
+  it("after the deadline, or with no statement day given, it is missing again", () => {
+    for (const asOf of ["2026-12-06", undefined]) {
+      const { september, november } = setup();
+      const out = decide([...september, ...november], asOf);
+      for (const d of november)
+        assert.equal(out.get(d.id)?.state, "NOT_MATCHED", String(asOf));
+    }
+    const { september, november } = setup();
+    const onDue = decide([...september, ...november], "2026-12-05");
+    for (const d of november)
+      assert.equal(onDue.get(d.id)?.state, "AWAITING_COLLECTOR", "the due day");
+  });
+
+  it("a partner with no summary invoice before is not assumed to send one", () => {
+    const lone = [
+      card("2026-11-03", 990, "SIMPLEP*MASIK.NET"),
+      card("2026-11-04", 500, "SIMPLEP*MASIK.NET"),
+    ];
+    const other = doc({
+      number: "M-1",
+      date: "2026-10-20",
+      gross: D(77),
+      supplierName: "SIMPLEP*MASIK.NET",
+    });
+    const out = matchMonth({
+      debits: [...setup().september, ...lone],
+      documents: [parkl, other],
+      manual: new Map(),
+      asOf: "2026-11-13",
+    });
+    for (const d of lone) assert.equal(out.get(d.id)?.state, "NOT_MATCHED");
+  });
+
+  it("a row asking for a manual choice stays on the missing tab, not waiting (barracuda on #2586)", () => {
+    const november = card("2026-11-03", 382);
+    // two invoices, each a few forints off: "több kerekítési találat: kézi választás"
+    const near = [384, 385].map((gross, i) =>
+      doc({
+        number: `E-PAR-2026-9${i}`,
+        date: "2026-10-20",
+        gross: D(gross),
+        supplierName: "Parkl Digital Technologies Kft.",
       }),
-      true,
+    );
+    const out = matchMonth({
+      debits: [...setup().september, november],
+      documents: [parkl, ...near],
+      manual: new Map(),
+      asOf: "2026-11-13",
+    });
+    assert.equal(out.get(november.id)?.state, "NOT_MATCHED");
+    assert.match(out.get(november.id)?.reason ?? "", /kézi választás/);
+  });
+
+  it("a transfer to the same partner that is no card payment does not wait", () => {
+    const transfer = debit({
+      bookingDate: "2026-11-05",
+      amount: D(990),
+      counterpartyName: "SIMPLEP*PARKL.NET",
+      narrative: "PARKL HAVIDIJ NOVEMBER",
+      category: "CARD_SUBSCRIPTION",
+    });
+    const out = matchMonth({
+      debits: [...setup().september, transfer],
+      documents: [parkl],
+      manual: new Map(),
+      asOf: "2026-11-13",
+    });
+    assert.equal(out.get(transfer.id)?.state, "NOT_MATCHED");
+  });
+});
+
+/*
+  A KETTŐS FIZETÉS, AMIT A PARTNER VISSZAUTALT (the Banki átutalások survey, 2026-11-18, acrobot 55733; live: the Sopro KB-2855/2026
+  paid twice, 172 006 Ft each, 09-28 and 09-29, and the refund of 172 006 Ft on 10-02 naming the number; both debits were still
+  DOUBLE_PAID). The numbers here are invented, the shape is the live one: one unread upload and one read invoice sharing a file
+  print. WHAT TURNS THIS RED: the refund not resolving the pair; the EARLIER debit changed (its invoice and pairing stay); the
+  resolution not saying it is a convention (the two payments cannot be told apart); a refund of another amount, before the
+  second payment, after 90 days, from another partner, not naming the number, or one credit closing two pairs, or three debits on
+  one invoice, resolving anything.
+*/
+describe("a double payment the partner paid back", () => {
+  const partner = "Minta Szállító Kft.";
+  const payment = (
+    id: string,
+    day: string,
+    over: Partial<MatchableDebit> = {},
+  ) =>
+    debit({
+      id,
+      bookingDate: day,
+      amount: D(50000),
+      counterpartyName: partner,
+      narrative: "KB-7777/2026",
+      ...over,
+    });
+  const refund = (over: Partial<MatchableCredit> = {}): MatchableCredit => ({
+    id: "cr-1",
+    bookingDate: "2026-10-02",
+    amount: D(50000),
+    currency: "HUF",
+    counterpartyName: "MINTA SZALLITO KFT",
+    narrative: "kb-7777/2026 szla visszautalasa (dupla utalas)",
+    ...over,
+  });
+  // an unread upload (no number) and the read invoice, one file print
+  const unread = (id: string) =>
+    doc({
+      id,
+      source: "UPLOAD",
+      gross: null,
+      number: "",
+      // the live shape: a scanned file whose buyer could not be read
+      payee: "UNKNOWN",
+      identities: ["sha:dp-1"],
+    });
+  const read = (id: string, number = "KB-7777/2026") =>
+    doc({ id, number, identities: ["sha:dp-1"] });
+  const settle = (
+    credits: MatchableCredit[],
+    extra: { debits?: MatchableDebit[]; documents?: CandidateDocument[] } = {},
+  ) => {
+    const a = payment("dp-a", "2026-09-28");
+    const b = payment("dp-b", "2026-09-29");
+    const manual = new Map<string, string[]>([
+      [a.id, ["dp-d1"]],
+      [b.id, ["dp-d2"]],
+    ]);
+    for (const [index, d] of (extra.debits ?? []).entries())
+      manual.set(d.id, [`dp-x${index}`]);
+    const out = matchMonth({
+      debits: [a, b, ...(extra.debits ?? [])],
+      documents: [unread("dp-d1"), read("dp-d2"), ...(extra.documents ?? [])],
+      manual,
+      credits,
+    });
+    return {
+      a: out.get("dp-a"),
+      b: out.get("dp-b"),
+    };
+  };
+
+  it("the refund resolves the pair: the later payment needs no invoice (a convention, said), the earlier keeps its own state", () => {
+    const { a, b } = settle([refund()]);
+    assert.equal(b?.state, "NO_INVOICE_NEEDED");
+    assert.match(b?.reason ?? "", /kettős fizetés/);
+    assert.match(b?.reason ?? "", /2026-10-02/);
+    assert.match(
+      b?.reason ?? "",
+      /megkülönböztethetetlen.*későbbi.*felesleges/,
+      "the later one is the extra by convention, and the reason says so",
+    );
+    assert.notEqual(a?.state, "DOUBLE_PAID");
+    assert.equal(a?.doublePaidWith, undefined);
+    assert.equal(b?.doublePaidWith, undefined);
+    // without the refund the pair stays what it was
+    const without = settle([]);
+    assert.deepEqual(
+      [without.a?.state, without.b?.state],
+      ["DOUBLE_PAID", "DOUBLE_PAID"],
+    );
+  });
+
+  /*
+    A KORÁBBI KAPJA A BEOLVASOTT SZÁMLÁT (acrobot 58155, éles: a Sopro 09-28-i terhelése Nem párosodott maradt, 0 jelölttel). MI
+    PIROSÍT: ha a korábbi terhelés a visszautalás után is az olvasatlan feltöltésnél marad (a számla a feleslegesnek mondott
+    későbbinél veszik el); ha a csere a fájlon NEM osztozó dokumentumot is viszi; ha a csere visszautalás nélkül is megtörténik;
+    ha ugyanahhoz a dokumentumhoz kötött pár (a megszokott eset) megváltozik; ha a későbbi tétel a számlát megtartja.
+  */
+  it("the earlier payment takes the read invoice its file print shares, and the later one lets go of it", () => {
+    const { a, b } = settle([refund()]);
+    assert.equal(b?.state, "NO_INVOICE_NEEDED");
+    assert.deepEqual(b?.documents, []);
+    assert.deepEqual(
+      a?.documents.map((d) => d.id),
+      ["dp-d2"],
+    );
+    // the unread upload left the earlier payment as Not matched (buyer unknown); the read invoice makes it Found
+    assert.equal(a?.state, "FOUND");
+    assert.match(a?.reason ?? "", /ide kerül/);
+    assert.match(a?.reason ?? "", /KB-7777\/2026/);
+  });
+
+  it("only the document that shares the file print is replaced: another document of the earlier payment stays", () => {
+    const a = payment("dp-a", "2026-09-28");
+    const b = payment("dp-b", "2026-09-29");
+    const other = doc({ id: "dp-other", number: "SZ-OTHER-1", gross: D(10) });
+    // a document of the LATER payment that shares no print with the earlier one: it is not handed over
+    const lateOnly = doc({ id: "dp-late", number: "SZ-LATE-1", gross: D(20) });
+    const out = matchMonth({
+      debits: [a, b],
+      documents: [unread("dp-d1"), read("dp-d2"), other, lateOnly],
+      manual: new Map([
+        [a.id, ["dp-d1", "dp-other"]],
+        [b.id, ["dp-d2", "dp-late"]],
+      ]),
+      credits: [refund()],
+    });
+    assert.equal(out.get("dp-b")?.state, "NO_INVOICE_NEEDED");
+    assert.deepEqual(
+      out
+        .get("dp-a")
+        ?.documents.map((d) => d.id)
+        .sort(),
+      ["dp-d2", "dp-other"],
+    );
+  });
+
+  it("without the refund nothing is exchanged: the pair stays double paid and the earlier keeps its own document", () => {
+    const { a } = settle([]);
+    assert.equal(a?.state, "DOUBLE_PAID");
+    assert.deepEqual(
+      a?.documents.map((d) => d.id),
+      ["dp-d1"],
+    );
+  });
+
+  it("a pair bound to the same document is not changed by the exchange (the usual case)", () => {
+    const a = payment("dp-a", "2026-09-28");
+    const b = payment("dp-b", "2026-09-29");
+    const out = matchMonth({
+      debits: [a, b],
+      documents: [read("dp-d2")],
+      manual: new Map([
+        [a.id, ["dp-d2"]],
+        [b.id, ["dp-d2"]],
+      ]),
+      credits: [refund()],
+    });
+    const earlier = out.get("dp-a");
+    assert.deepEqual(
+      earlier?.documents.map((d) => d.id),
+      ["dp-d2"],
+    );
+    assert.doesNotMatch(earlier?.reason ?? "", /ide kerül/);
+    assert.equal(out.get("dp-b")?.state, "NO_INVOICE_NEEDED");
+  });
+
+  it("a refund that is not exactly this one resolves nothing", () => {
+    for (const [label, credit] of [
+      ["another amount", refund({ amount: D(49999) })],
+      ["another currency", refund({ currency: "EUR" })],
+      ["before the second payment", refund({ bookingDate: "2026-09-28" })],
+      ["after 90 days", refund({ bookingDate: "2027-01-05" })],
+      ["another partner", refund({ counterpartyName: "Más Cég Zrt." })],
+      [
+        "not naming the number",
+        refund({ narrative: "visszautalas (dupla utalas)" }),
+      ],
+      [
+        "naming another number",
+        refund({ narrative: "kb-8888/2026 visszautalas" }),
+      ],
+    ] as const) {
+      const { a, b } = settle([credit]);
+      assert.deepEqual(
+        [a?.state, b?.state],
+        ["DOUBLE_PAID", "DOUBLE_PAID"],
+        label,
+      );
+    }
+    // on the day of the second payment, and on the 90th day, it still counts
+    assert.equal(
+      settle([refund({ bookingDate: "2026-09-29" })]).b?.state,
+      "NO_INVOICE_NEEDED",
     );
     assert.equal(
-      isDijnetPayment({
-        counterpartyName: "SIMPLEP*VIZMUVEK.HU",
-        narrative: "",
-      }),
-      false,
+      settle([refund({ bookingDate: "2026-12-28" })]).b?.state,
+      "NO_INVOICE_NEEDED",
     );
-    assert.equal(isDijnetIssuer(MOHU), true);
-    assert.equal(isDijnetIssuer("Dijnet Zrt."), false);
-    assert.equal(DIJNET_ISSUERS.length, 1);
+  });
+
+  it("three debits on one invoice are not resolved: a person looks", () => {
+    const third = payment("dp-c", "2026-09-30");
+    const { a, b } = settle([refund()], {
+      debits: [third],
+      documents: [read("dp-x0")],
+    });
+    assert.deepEqual([a?.state, b?.state], ["DOUBLE_PAID", "DOUBLE_PAID"]);
+  });
+
+  it("one refund closes one pair, not two", () => {
+    const c = payment("dp-c", "2026-09-30", { narrative: "KB-8888/2026" });
+    const d = payment("dp-d", "2026-10-01", { narrative: "KB-8888/2026" });
+    const documents = [
+      doc({
+        id: "dp-y1",
+        source: "UPLOAD",
+        gross: null,
+        number: "",
+        identities: ["sha:dp-2"],
+      }),
+      doc({ id: "dp-y2", number: "KB-8888/2026", identities: ["sha:dp-2"] }),
+      unread("dp-d1"),
+      read("dp-d2"),
+    ];
+    const out = matchMonth({
+      debits: [
+        payment("dp-a", "2026-09-28"),
+        payment("dp-b", "2026-09-29"),
+        c,
+        d,
+      ],
+      documents,
+      manual: new Map([
+        ["dp-a", ["dp-d1"]],
+        ["dp-b", ["dp-d2"]],
+        ["dp-c", ["dp-y1"]],
+        ["dp-d", ["dp-y2"]],
+      ]),
+      // one credit naming both numbers
+      credits: [
+        refund({ narrative: "kb-7777/2026 es kb-8888/2026 visszautalas" }),
+      ],
+    });
+    assert.deepEqual(
+      ["dp-b", "dp-d"].map((id) => out.get(id)?.state),
+      ["NO_INVOICE_NEEDED", "DOUBLE_PAID"],
+      "the earlier pair takes the credit; the second pair stays for a person",
+    );
+  });
+});
+
+/*
+  A KÁRTYÁHOZ KÖTÖTT DÍJBEKÉRŐ ENGEDI A VALÓDI SZÁMLÁT (UNAS ONLINE 2026-11-23, acrobot 64069; 6. szabály). A begyűjtő a díjbekérőt is köti a kártyás fizetéshez
+  (ugyanaz a végösszeg és kiállító), a 0b szabály pedig a 3. szabály "valódi számla előbb" rendezése ELŐTT fut. MI PIROSÍT: ha a kötött díjbekérő elviszi a terhelést a
+  pontos összegű, szabad valódi számla elől; ha a díjbekérő a valódi számla nélkül is elenged; ha egy MÁS összegű számla elengedteti vele; ha a kötésre a sorrend dönt.
+*/
+describe("a card-bound proforma yields to the real invoice of the same partner and total", () => {
+  const card = () =>
+    debit({
+      bookingDate: "2026-11-23",
+      amount: D(22313),
+      counterpartyName: "UNAS ONLINE KFT.",
+      narrative: "2026.11.19 0194683438 UNAS ONLINE KFT.",
+    });
+  const proforma = (d: MatchableDebit, over: Partial<CandidateDocument> = {}) =>
+    doc({
+      number: "DN-1923339",
+      date: "2026-11-02",
+      gross: D(22313),
+      supplierName: "UNAS ONLINE KFT.",
+      kind: "PROFORMA",
+      source: "MAILBOX",
+      cardPaymentIds: [d.id],
+      ...over,
+    });
+  const invoice = (over: Partial<CandidateDocument> = {}) =>
+    doc({
+      number: "UO-431674/2026",
+      date: "2026-11-19",
+      gross: D(22313),
+      supplierName: "UNAS Online Kft.",
+      kind: "INVOICE",
+      source: "MAILBOX",
+      ...over,
+    });
+
+  it("the invoice wins, and the proforma stays free", () => {
+    const d = card();
+    const pf = proforma(d);
+    const inv = invoice();
+    const out = run([d], [pf, inv]).get(d.id)!;
+    assert.equal(out.state, "FOUND");
+    assert.deepEqual(
+      out.documents.map((x) => x.number),
+      ["UO-431674/2026"],
+    );
+  });
+
+  it("the same when the invoice is bound to the payment too, in either order", () => {
+    for (const reversed of [false, true]) {
+      const d = card();
+      const docs = [proforma(d), invoice({ cardPaymentIds: [d.id] })];
+      const out = run([d], reversed ? docs.reverse() : docs).get(d.id)!;
+      assert.deepEqual(
+        out.documents.map((x) => x.number),
+        ["UO-431674/2026"],
+      );
+    }
+  });
+
+  it("a proforma whose total the reading did not give still yields to the invoice bound to the same payment (the order decides)", () => {
+    const d = card();
+    const out = run(
+      [d],
+      [proforma(d, { gross: null }), invoice({ cardPaymentIds: [d.id] })],
+    ).get(d.id)!;
+    assert.deepEqual(
+      out.documents.map((x) => x.number),
+      ["UO-431674/2026"],
+    );
+  });
+
+  it("without a real invoice the bound proforma still pairs, and the state says proforma only", () => {
+    const d = card();
+    const out = run([d], [proforma(d)]).get(d.id)!;
+    assert.equal(out.state, "PROFORMA_ONLY");
+    assert.deepEqual(
+      out.documents.map((x) => x.number),
+      ["DN-1923339"],
+    );
+  });
+
+  it("an invoice of another total does not release the proforma", () => {
+    const d = card();
+    const out = run([d], [proforma(d), invoice({ gross: D(22000) })]).get(
+      d.id,
+    )!;
+    // the card binding decided (not a later rule that happens to reach the same proforma)
+    assert.match(out.reason, /kártyás fizetés/);
+    assert.deepEqual(
+      out.documents.map((x) => x.number),
+      ["DN-1923339"],
+    );
+  });
+
+  it("an invoice of another partner does not release the proforma", () => {
+    const d = card();
+    const out = run(
+      [d],
+      [proforma(d), invoice({ supplierName: "Teljesen Mas Kft." })],
+    ).get(d.id)!;
+    assert.match(out.reason, /kártyás fizetés/);
+    assert.deepEqual(
+      out.documents.map((x) => x.number),
+      ["DN-1923339"],
+    );
   });
 });

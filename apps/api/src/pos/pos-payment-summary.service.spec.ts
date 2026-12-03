@@ -57,10 +57,12 @@ describe("PosSaleRepository.paymentSummary", () => {
         lt: new Date("2026-10-31T00:00:00Z"),
       },
     });
+    // a pontból fizetett rész is kell: az összesítő a pénztárba érkezett pénzt számolja (4. szelet)
     assert.deepEqual(captured.args.select, {
       createdAt: true,
       paymentMethod: true,
       totalGross: true,
+      loyaltyRedeemedHuf: true,
     });
     assert.deepEqual(result.totals.byMethod.CASH_DESK, {
       count: 1,

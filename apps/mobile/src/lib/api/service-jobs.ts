@@ -1,5 +1,6 @@
 import { apiRequest } from "./client";
 import type { ServiceJobScope } from "../service-jobs/list-scope";
+import type { GeneralMaintenanceStep } from "../service-jobs/general-maintenance";
 import { buildDocumentUpload, type PickedFile } from "./document-upload";
 import type {
   CreateServiceJobInput,
@@ -84,9 +85,12 @@ export function listServiceJobs(
   kind: "REPAIR" | "MAINTENANCE" | "ALL" = "ALL",
   /** A szerver keres (szám, cím, partner); az Üzenetek kapcsolása szám szerint keres. */
   search?: string,
+  /** A karbantartás füle (#2711): a szerver szűr, csak `kind=MAINTENANCE` mellett hat. Hiányában minden lap. */
+  maintenanceState?: "progress" | "done",
 ) {
   const query = new URLSearchParams({ scope, kind });
   if (search?.trim()) query.set("search", search.trim());
+  if (maintenanceState) query.set("maintenanceState", maintenanceState);
   return apiRequest<ServiceJobListResponse>(`${BASE}?${query}`);
 }
 
@@ -220,5 +224,21 @@ export async function uploadServiceJobPhotos(
   return apiRequest<ServiceJobDocumentSummary[]>(
     `${BASE}/${encodeURIComponent(id)}/documents`,
     { method: "POST", body: built.body },
+  );
+}
+
+/** Az általános karbantartás egy lépése (e8d15fd8). Az `at` a telefon ideje: a sorból később beérve is a valódi időt viszi. */
+export interface RecordMaintenanceStepInput {
+  step: GeneralMaintenanceStep;
+  at: string;
+}
+
+export function recordMaintenanceStep(
+  id: string,
+  input: RecordMaintenanceStepInput,
+) {
+  return apiRequest<ServiceJobDetail>(
+    `${BASE}/${encodeURIComponent(id)}/maintenance-steps`,
+    { method: "POST", body: JSON.stringify(input) },
   );
 }

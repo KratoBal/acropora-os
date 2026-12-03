@@ -1,4 +1,8 @@
 import type { UserRole } from "./auth.js";
+import type {
+  CommonServiceStatus,
+  CommonServiceStatusReason,
+} from "./common-service-status.js";
 
 export type WorksheetVersionStatus =
   "DRAFT" | "AWAITING_SIGNATURE" | "SIGNED" | "REJECTED";
@@ -390,6 +394,13 @@ export interface WorksheetSignatureDetail {
 export interface WorksheetSignerCandidate {
   id: string;
   name: string;
+  /**
+   * LÁTJA-E A JELÖLT A LAP HELYSZÍNÉT (kártya 6e2d07b0, Balázs 2026-11-30 19:35 UTC: a KOM-2026-020-at kiküldte, a partner pedig nem látta a
+   * portálon, mert a helyszín nem volt a hozzá rendelt egységek között). A portál csak a hozzárendelt egységek lapjait adja
+   * (`worksheetUnitAllowed`); a belsős választó ezt a jelölt SAJÁT hozzárendeléséből számolja, és a kiküldés rákérdez, ha hamis. Nem tilt.
+   * Hiányzik a régi válaszból és a partner saját (egy elemű) listájából, ahol a kérdés nem merül fel.
+   */
+  seesLocation?: boolean;
 }
 
 export interface WorksheetSignerListResponse {
@@ -430,6 +441,12 @@ export interface WorksheetVersionSummary {
    */
   sentForSignatureAt: string | null;
   sentForSignatureToName: string | null;
+  /**
+   * A KIKÜLDÉS CÍMZETTJÉNEK AZONOSÍTÓJA (kártya 6e2d07b0): a partner portál ebből tudja, hogy a bejelentkezett felhasználó az ALÁÍRÓ-e
+   * (`worksheetAwaitsMySignature`), és kiemeli a lapot. `null`, ha a címzett fiókja törölhető volt (`SetNull`); ilyenkor a lap a
+   * dátumra kapuzott, kiemelés nélkül (a név mellett megy ki, ugyanazzal a megfontolással).
+   */
+  sentForSignatureToUserId?: string | null;
   netAmount: string;
   vatAmount: string;
   grossAmount: string;
@@ -568,6 +585,14 @@ export interface WorksheetDetail {
   handedOverAt: string | null;
   handedOverByName: string | null;
   /**
+   * A KARBANTARTÁS KEZDETE ÉS BEFEJEZÉSE A HELYSZÍNEN, ÉS KI RÖGZÍTETTE (kártya 593d8014). `null`, amíg nem történt meg. A név külön ágon áll,
+   * mint az átadásnál: egy törölt kolléga nem viszi magával a tényt. Hiányzik a régi válaszból (OTA-kliens régebbi API-val).
+   */
+  workStartedAt?: string | null;
+  workStartedByName?: string | null;
+  workFinishedAt?: string | null;
+  workFinishedByName?: string | null;
+  /**
    * A HIBAJEGY, AMI MÖGÖTT EZ A LAP ÁLL. `null`, amíg nincs.
    *
    * NEM HIÁNY, HANEM AZ EGYIK RENDES ÚT: a lap keletkezhet hibajegy nélkül
@@ -576,7 +601,12 @@ export interface WorksheetDetail {
    * mondani - és a SZÁM is kell hozzá, nem csak az azonosító: egy azonosító
    * nem mond semmit annak, aki nézi.
    */
-  serviceJob: { id: string; jobNumber: string } | null;
+  serviceJob: {
+    id: string;
+    jobNumber: string;
+    /** A jegy fajtája: a karbantartási lap nem hibajegy, a hivatkozás ennek megfelelően megy (Balázs, 2026-11-18). Hiányzik a régi válaszból. */
+    kind?: "REPAIR" | "MAINTENANCE";
+  } | null;
   /**
    * A lap felelősei. A munkalap azonosságához tartozik, nem a verzióhoz:
    * lezárt lapon is javítható, és nem jelenik meg a verzió-eltérésben.
@@ -612,6 +642,9 @@ export interface WorksheetDetail {
   continuedBy: WorksheetChainLink[];
   /** A legmagasabb sorszámú verzió: ez a lap mai állapota. */
   currentVersion: WorksheetVersionDetail;
+  /** A KÖZÖS ÁLLAPOT ÉS AZ OKA, mint a lista-soron (kártya 7f23785c): a legutolsó változat állapotából és tételszámából; opcionális, a régi válasz nélküle épül. */
+  commonStatus?: CommonServiceStatus;
+  commonReason?: CommonServiceStatusReason | null;
   /** Minden verzió, a legújabbtól visszafelé. A lezártak változatlanok. */
   versions: WorksheetVersionSummary[];
 }
@@ -639,6 +672,20 @@ export interface WorksheetListItem {
   subject: string;
   status: WorksheetVersionStatus;
   /**
+   * A KÖZÖS ÁLLAPOT ÉS AZ OKA (kártya 7f23785c, a munkalap válasza; acrobot 62402): a szerver számolja a legutolsó változat állapotából és a tételszámból
+   * (`commonWorksheetStatus`), ugyanúgy a listán és az adatlapon. Opcionális, mint a hibajegynél: a régi válasz és a fixtúrák nélküle épülnek, a felület
+   * ilyenkor a mai megjelenített állapotot (`worksheetDisplayStatus`) mondja. A partner portál a saját megjelenített állapotát számolja, ezt nem olvassa.
+   */
+  commonStatus?: CommonServiceStatus;
+  commonReason?: CommonServiceStatusReason | null;
+  /**
+   * KIKÜLDTÉK-E A LEGUTOLSÓ VÁLTOZATOT ALÁÍRÁSRA (kártya 28f31715, a partner áttekintése): a jelölő az időbélyegből, ahogy a
+   * `hidden`. A partner adatlapja ugyanígy kapuz (`sentForSignatureAt !== null`). Hiányzik a régi válaszból.
+   */
+  sentForSignature?: boolean;
+  /** A legutolsó változat kiküldésének címzettje (lásd a `WorksheetVersionDetail.sentForSignatureToUserId`-t). */
+  sentForSignatureToUserId?: string | null;
+  /**
    * A legutolsó változat tételsorainak száma: ebből és az állapotból jön a
    * megjelenített állapot (`worksheetDisplayStatus`, Új vagy Folyamatban).
    */
@@ -661,7 +708,17 @@ export interface WorksheetListItem {
    * `serviceJob`, so a partner sees nothing here that its sheet detail does
    * not already show.
    */
-  serviceJob: { id: string; jobNumber: string } | null;
+  serviceJob: {
+    id: string;
+    jobNumber: string;
+    /** A jegy fajtája: a karbantartási lap nem hibajegy, a hivatkozás ennek megfelelően megy (Balázs, 2026-11-18). Hiányzik a régi válaszból. */
+    kind?: "REPAIR" | "MAINTENANCE";
+  } | null;
+  /**
+   * A MUNKALAP MEGNYITÁSÁNAK (LÉTREHOZÁSÁNAK) PILLANATA, ISO (kártya a785e580, Luca 2026-11-19): a lista "Megnyitva"
+   * oszlopa és a tól-ig szűrője. A nap a budapesti naptári nap; a megjelenítés és a szűrő is azt használja.
+   */
+  createdAt: string;
   updatedAt: string;
   /**
    * EL VAN-E REJTVE. Alapból egyetlen listán sem szerepel rejtett sor, tehát
@@ -675,6 +732,32 @@ export interface WorksheetListItem {
    */
   hidden: boolean;
 }
+
+/**
+ * A kijelölt munkalapok másolásának válasza (`POST service/worksheets/bulk/copy`, kártya a785e580): laponként egy sor,
+ * a forrás azonosítójával. Sikernél az új piszkozat azonosítója és sorszáma (a piszkozatnak még lehet, hogy nincs), hibánál
+ * a mondat, amiért abból a lapból nem lett másolat.
+ */
+export interface WorksheetCopyResult {
+  results: (
+    | { sourceId: string; ok: true; id: string; number: string | null }
+    | { sourceId: string; ok: false; message: string }
+  )[];
+}
+
+/**
+ * A MUNKALAPOK LISTÁJÁNAK RENDEZHETŐ OSZLOPAI (Balázs kérése, kártya 2f6369a4). A lista lapozott, ezért a rendezés a szerveren
+ * történik. CSAK KÉT OSZLOP rendezhető: a partner neve (a partner táblából) és a megnyitás napja. A többi nem tárolt mező a lapon:
+ * a "Munkalap" fő sora a TÁRGY, ami a legutolsó VERZIÓN áll (egy sok-az-egyhez kapcsolat mezője szerint az adatbázis nem rendez, és a
+ * szám, ami alatta áll, nem az, ami a fő sorban látszik), az "Állapot" szintén a legutolsó verzió, a "Felelős" több ember, a "Munkaóra"
+ * a tételek összege. Az alap sorrend az utolsó módosítás ideje.
+ */
+export const WORKSHEET_LIST_SORT_FIELDS = [
+  "customerName",
+  "createdAt",
+] as const;
+export type WorksheetListSortField =
+  (typeof WORKSHEET_LIST_SORT_FIELDS)[number];
 
 export interface WorksheetListResponse {
   items: WorksheetListItem[];
@@ -849,6 +932,25 @@ export type WorksheetDocumentType =
   "PHOTO" | "OTHER" | "GENERATED_SHEET" | "SIGNED_SHEET";
 
 /**
+ * A KARBANTARTÁSI FOTÓ FÁZISA (kártya 593d8014; a cserélt alkatrész az általános karbantartásé, e8d15fd8). A sorrend a munka sorrendje: a
+ * web, a mobil és a PDF ebben a sorrendben csoportosít. A régi és a fázis nélküli fotónál a mező `null`.
+ */
+export const WORKSHEET_PHOTO_PHASES = [
+  "BEFORE",
+  "DURING",
+  "REPLACED_PARTS",
+  "AFTER",
+] as const;
+export type WorksheetPhotoPhase = (typeof WORKSHEET_PHOTO_PHASES)[number];
+
+export const worksheetPhotoPhaseLabel: Record<WorksheetPhotoPhase, string> = {
+  BEFORE: "Előtte",
+  DURING: "Közben",
+  REPLACED_PARTS: "Cserélt alkatrészek",
+  AFTER: "Utána",
+};
+
+/**
  * A RENDSZER ALTAL KIADOTT LAPOK -- szemben azzal, amit EMBER toltott fel.
  *
  * KET ERTEK, MERT KET PILLANAT VAN: a lezaraskori lap es az alairas utani,
@@ -898,6 +1000,26 @@ export function preferSignedSheet<T extends { type: WorksheetDocumentType }>(
 }
 
 /**
+ * A KIADOTT LAP CÍMKÉJE A FÁJLOK KÖZÖTT (Balázs 2026-11-30 19:42 UTC, a munkalap-VAR-2026-019.pdf kétszer állt a Fényképei és fájljai
+ * blokkban; acrobot döntése): a végleges lap (`SIGNED_SHEET`) „Aláírt", az aláírás előtti lezáráskori (`GENERATED_SHEET`) „Aláírásra vár".
+ * A kettő soha nem áll egyszerre egy verzióhoz: ha van aláírt, a szerver a lezáráskorit nem listázza (tárolva marad). Más típusnak nincs címkéje.
+ */
+export function worksheetIssuedSheetLabel(
+  type: WorksheetDocumentType,
+): string | null {
+  if (type === "SIGNED_SHEET") return "Aláírt";
+  if (type === "GENERATED_SHEET") return "Aláírásra vár";
+  return null;
+}
+
+/**
+ * A KIADOTT PDF ÚJRAGENERÁLÁSÁNAK VÁLASZA (kártya 47e07a53; acrobot 56321): `changed: false`, ha a tárolt példány már a mostani elrendezésű (azonos bájt), és ilyenkor archív példány sem keletkezik.
+ */
+export interface WorksheetSheetRegeneration {
+  changed: boolean;
+}
+
+/**
  * EGY CSATOLMÁNY A MUNKALAPON -- a leíró adat, a bájtok nélkül.
  *
  * A `contentType` LITERÁL UNIÓ, és ez nem szűkítés: a tárolt érték a
@@ -920,6 +1042,10 @@ export interface WorksheetDocumentSummary {
    * megkülönböztethetetlen lenne.
    */
   caption: string | null;
+  /** A karbantartási fázis; régi és fázis nélküli képnél `null`. Hiányzik a régi válaszból. */
+  phase?: WorksheetPhotoPhase | null;
+  /** Az eszköz (a lap eszközei közül), amelyről a kép készült; `null`, ha nincs kötve. Hiányzik a régi válaszból. */
+  assetId?: string | null;
   createdAt: string;
 }
 

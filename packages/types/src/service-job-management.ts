@@ -1,4 +1,14 @@
+import type {
+  CommonServiceStatus,
+  CommonServiceStatusReason,
+  PartnerClosedReason,
+} from "./common-service-status.js";
 import type { WorksheetVersionStatus } from "./worksheet-management.js";
+import type {
+  AssetMaintenanceKind,
+  MaintenanceStep,
+  MaintenanceStepTimes,
+} from "./asset-maintenance.js";
 
 /**
  * A HIBAJEGY, AHOGY A FELÜLET LÁTJA.
@@ -60,6 +70,18 @@ export function isFinishedServiceJob(status: ServiceJobStatusValue): boolean {
 export type ServiceJobPartnerStatus =
   "NEW" | "IN_PROGRESS" | "COMPLETED" | "CLOSED";
 
+/** Egy külső szerviz-munkalap: az eszköz dokumentuma, a karbantartási laphoz kötve (kártya e8d15fd8). */
+export interface ServiceJobServiceWorksheet {
+  documentId: string;
+  assetId: string;
+  assetNumber: string;
+  assetName: string;
+  fileName: string;
+  contentType: string;
+  sizeBytes: number;
+  createdAt: string;
+}
+
 export interface ServiceJobListItem {
   reporterPersonName?: string | null;
   /** Shared formatted label, including the partner-side person. */
@@ -69,9 +91,26 @@ export interface ServiceJobListItem {
   title: string;
   /** Javítás vagy szerződéses karbantartás; a kliens ebből nevezi meg a sort. */
   kind: "REPAIR" | "MAINTENANCE";
+  /** A karbantartás fajtája (megelőző vagy általános); `null` a hibajegyen és a fajta nélküli lapon (kártya c8f4ec0c). */
+  maintenanceKind?: AssetMaintenanceKind | null;
   status: ServiceJobStatusValue;
   partnerStatus: ServiceJobPartnerStatus;
   partnerStatusLabel: string;
+  /**
+   * A KÖZÖS ÁLLAPOT ÉS AZ OKA (kártya 7f23785c, `common-service-status.ts`): a
+   * tárolt állapotból és a munkalapok tényeiből levezetve, a szerveren. A
+   * szerver 2026-11-25 óta mindig küldi; a típusban azért opcionális, mert a
+   * kliensek fixtúrái és a régi mobil buildek nélküle épülnek. A partner
+   * rövidebb listája a 4. szeletben ebből készül.
+   */
+  commonStatus?: CommonServiceStatus;
+  commonReason?: CommonServiceStatusReason | null;
+  /**
+   * A PARTNER LEZÁRT JEGYÉNEK KIMENETELE (kártya 7f23785c, 4. szelet; acrobot 61894): `CANCELLED`, ha a lezárt jegy meghiúsult, minden
+   * más esetben `null`. A partner `Lezárva` szava a teljesült és a meghiúsult jegyre is áll; ez a mező mondja ki a különbséget
+   * („Nem teljesült" második sor), és erre áll a dokumentumcsomag kapuja is. Opcionális, mint a `commonStatus`: a szerver mindig küldi.
+   */
+  partnerClosedReason?: PartnerClosedReason | null;
   customerName: string | null;
   /**
    * A HELYSZIN TELJES UTJA, a partner neve ala.
@@ -118,6 +157,11 @@ export interface ServiceJobListItem {
    */
   assigneeNames?: string[];
   worksheetCount: number;
+  /**
+   * A KARBANTARTÁS ÁLLAPOTA A LISTÁN (Balázs, 2026-11-18 11:31; acrobot 55782): minden munkalap aláírva (a munkalap LEGUTOLSÓ verziója
+   * aláírt) = `true`, különben `false`. Csak a MAINTENANCE sorokon van; a hibajegyén nincs (annak az állapotgép az állapota).
+   */
+  maintenanceDone?: boolean;
   createdAt: string;
   /**
    * EL VAN-E REJTVE. Ugyanaz a mező és ugyanaz a szabály, mint a
@@ -144,9 +188,43 @@ export interface ServiceJobListItem {
  */
 export type ServiceJobStatusCounts = Record<ServiceJobStatusValue, number>;
 
+/**
+ * A HIBAJEGY-LISTA RENDEZHETŐ OSZLOPAI (picasso, f0b70dbd, 9. pont; acrobot 61735). A lista szerveroldali lapozású, ezért a rendezés a
+ * szerveren történik. Három oszlop rendezhető: a hibajegy kódja, a létrehozás ideje és az állapot. Az ÁLLAPOT sorrendje a közös öt állapot
+ * folyamat-sorrendje (`COMMON_SERVICE_STATUSES`: Új, Folyamatban, Vár valamire, Elkészült, Lezárt; Balázs D1, 2026-11-25), nem a felirat
+ * betűrendje és nem a tárolt enum: a levezetett Elkészült a tárolt IN_PROGRESS része. Az alap sorrend a létrehozás ideje, a legújabb elöl.
+ */
+export const SERVICE_JOB_LIST_SORT_FIELDS = [
+  "jobNumber",
+  "createdAt",
+  "status",
+] as const;
+export type ServiceJobListSortField =
+  (typeof SERVICE_JOB_LIST_SORT_FIELDS)[number];
+
+/**
+ * A LISTA SZŰRŐ-LEHETŐSÉGEI (`GET /service/jobs/facets`): azok a partnerek és helyszínek, amelyekhez a szűrt halmazban van hibajegy. A
+ * szűrő maga (partner, helyszín) NEM szűkíti őket, különben a választott partner mellett csak ő maradna a legördülőben.
+ */
+export interface ServiceJobListFacets {
+  partners: { id: string; name: string }[];
+  locations: { id: string; label: string }[];
+}
+
 export interface ServiceJobListResponse {
   items: ServiceJobListItem[];
   counts: ServiceJobStatusCounts;
+  /**
+   * A KÖZÖS ÖT ÁLLAPOT DARABSZÁMA (csempék, fülek), ugyanazzal a láthatósággal és kereséssel, mint a `counts`. Az Elkészült ugyanabból a
+   * szűrőből számolódik, mint a fül szűrője és a sor felirata (terv 8/c). A régi nyolckulcsos `counts` marad: a régi mobil és a partner
+   * számlálója azt olvassa.
+   */
+  commonCounts?: Record<CommonServiceStatus, number>;
+  /**
+   * A KARBANTARTÁS FÜLEINEK SZÁMA (`kind=MAINTENANCE` kérésnél): a még nem kész és a kész lapok, a jelvény szabálya szerint (minden
+   * munkalap legutolsó verziója aláírt = kész). A hibajegy-listán hiányzik.
+   */
+  maintenanceCounts?: { progress: number; done: number };
   /**
    * IGAZ, HA A LISTA A HATARBA UTKOZOTT, tehat van tobb sor, ami nem fert bele.
    * A SZERVER mondja meg, nem a kliens szamolja: a hatar a lekerdezese, es egy
@@ -154,6 +232,16 @@ export interface ServiceJobListResponse {
    * hatar valaha valtozik.
    */
   truncated: boolean;
+  /**
+   * LAPOZOTT KÉRÉSNÉL (`page` megadva) a találatok száma és az oldalak. A lapozatlan, régi alakú kérésnél hiányzik, és a `truncated` az
+   * ismert marad (a mobil és a régi lista nem ismeri a lapozást).
+   */
+  pagination?: {
+    page: number;
+    pageSize: number;
+    totalItems: number;
+    totalPages: number;
+  };
 }
 
 /**
@@ -369,16 +457,42 @@ export interface ServiceJobDetail {
   hidden: boolean;
   jobNumber: string;
   /**
+   * A KARBANTARTÁSI LAP RÉGI HJ-SZÁMA (KT-átszámozás, 2026-11-18). Csak belső nézetben; a partner-részlet
+   * mezőnként másol, ezt nem viszi.
+   */
+  previousNumber?: string | null;
+  /**
    * A LAP ÜZLETI EREDETE. Ez dönti el, jár-e hozzá "Teljesítési igazolás
    * kiállítása" gomb (csak MAINTENANCE-hez) -- lásd a felület saját
    * feltételét, nem itt.
    */
   kind: ServiceJobKind;
+  /** A karbantartás fajtája (kártya c8f4ec0c): csak karbantartási lapon, és csak ha megadták. */
+  maintenanceKind?: AssetMaintenanceKind | null;
+  /** Az általános karbantartás lépései (kártya e8d15fd8): csak a GENERAL fajtájú lapon, egyébként `null`. */
+  maintenanceSteps?: MaintenanceStepTimes | null;
+  /** A szervizben keletkezett külső munkalapok az eszköz iratai közül, a lap szerint (kártya e8d15fd8). Belső nézet. */
+  serviceWorksheets?: ServiceJobServiceWorksheet[];
   title: string;
   description: string | null;
   status: ServiceJobStatusValue;
   partnerStatus: ServiceJobPartnerStatus;
   partnerStatusLabel: string;
+  /**
+   * A KÖZÖS ÁLLAPOT ÉS AZ OKA (kártya 7f23785c, `common-service-status.ts`): a
+   * tárolt állapotból és a munkalapok tényeiből levezetve, a szerveren. A
+   * szerver 2026-11-25 óta mindig küldi; a típusban azért opcionális, mert a
+   * kliensek fixtúrái és a régi mobil buildek nélküle épülnek. A partner
+   * rövidebb listája a 4. szeletben ebből készül.
+   */
+  commonStatus?: CommonServiceStatus;
+  commonReason?: CommonServiceStatusReason | null;
+  /**
+   * A PARTNER LEZÁRT JEGYÉNEK KIMENETELE (kártya 7f23785c, 4. szelet; acrobot 61894): `CANCELLED`, ha a lezárt jegy meghiúsult, minden
+   * más esetben `null`. A partner `Lezárva` szava a teljesült és a meghiúsult jegyre is áll; ez a mező mondja ki a különbséget
+   * („Nem teljesült" második sor), és erre áll a dokumentumcsomag kapuja is. Opcionális, mint a `commonStatus`: a szerver mindig küldi.
+   */
+  partnerClosedReason?: PartnerClosedReason | null;
   customerName: string | null;
   /**
    * A PARTNER AZONOSITOJA, A NEVE MELLE.
@@ -554,6 +668,13 @@ export type ServiceJobTimelineEntry =
       at: string;
       sortKey: string;
       removal: ServiceJobDocumentRemoval;
+    }
+  /** Az általános karbantartás egy lépése (kártya e8d15fd8, acrobot 63965): belső bejegyzés, a partner idővonalába nem kerül. */
+  | {
+      kind: "step";
+      at: string;
+      sortKey: string;
+      step: MaintenanceStep;
     };
 
 /**
@@ -565,6 +686,22 @@ export type ServiceJobTimelineEntry =
  * sorrendben adná vissza ugyanazokat a sorokat. A másodlagos kulcs a fajta,
  * a harmadlagos az azonosító - mindkettő állandó.
  */
+/** A rögzített lépések idővonal-bejegyzései; a `sortKey` a lépés sorszáma, hogy azonos időnél is a lépések sorrendje maradjon. */
+function maintenanceStepEntries(
+  steps: MaintenanceStepTimes | null | undefined,
+): ServiceJobTimelineEntry[] {
+  if (!steps) return [];
+  const fields: Array<[MaintenanceStep, string | null]> = [
+    ["REMOVED", steps.removedAt],
+    ["AT_SERVICE", steps.atServiceAt],
+    ["REINSTALLED", steps.reinstalledAt],
+    ["COMMISSIONED", steps.commissionedAt],
+  ];
+  return fields.flatMap(([step, at], index) =>
+    at ? [{ kind: "step" as const, at, sortKey: String(index), step }] : [],
+  );
+}
+
 export function serviceJobTimeline(detail: {
   events: ServiceJobStatusEvent[];
   worksheets: ServiceJobWorksheetLink[];
@@ -577,6 +714,8 @@ export function serviceJobTimeline(detail: {
    * senki semmit. Kötelezőként a fordító kérdezi meg a hívót, nem a felhasználó.
    */
   documentRemovals: ServiceJobDocumentRemoval[];
+  /** Az általános karbantartás lépései (kártya e8d15fd8): a rögzített lépések idővonal-bejegyzést kapnak. Elhagyható: hibajegyen és a nem általános lapon nincs. */
+  maintenanceSteps?: MaintenanceStepTimes | null;
 }): ServiceJobTimelineEntry[] {
   const entries: ServiceJobTimelineEntry[] = [
     ...detail.events.map((event): ServiceJobTimelineEntry => ({
@@ -603,6 +742,7 @@ export function serviceJobTimeline(detail: {
       sortKey: removal.id,
       removal,
     })),
+    ...maintenanceStepEntries(detail.maintenanceSteps),
   ];
 
   return entries.sort((a, b) => {
@@ -712,6 +852,16 @@ export const PARTNER_STATUS_LABELS: Record<ServiceJobPartnerStatus, string> = {
  * leképezés továbbra is EGY helyen áll. Az `apps/api` innen olvassa, a saját
  * Prisma-típusára szabott burkolókkal, és a séma-tükör őrzője ott is marad --
  * ez a csomag a kliensé is, tehát nem függhet az adatbázis-klienstől.
+ *
+ * === A COMPLETED 2026-11-25 ÓTA LEZÁRVA, NEM ELKÉSZÜLT (kártya 7f23785c) ===
+ *
+ * A közös állapot-listában az Elkészült a kész, de még aláírásra vagy
+ * átadásra váró munka, a lezárt (aláírt és átadott) jegy Lezárva. Ez a tábla
+ * a munkalapok tényei NÉLKÜL képez (napló-esemény, kimutatás, csomag-napló),
+ * tehát pontosan azt adja, amit a közös leképezés tények nélkül
+ * (`partnerStatusFromCommon(commonJobStatus(s, []))`; a teszt soronként
+ * összeveti). Az Elkészült így csak a lista és az adatlap jegyére áll be, ahol
+ * a szerver a lapokat is olvassa.
  */
 const PARTNER_STATUS: Record<ServiceJobStatusValue, ServiceJobPartnerStatus> = {
   NEW: "NEW",
@@ -720,7 +870,7 @@ const PARTNER_STATUS: Record<ServiceJobStatusValue, ServiceJobPartnerStatus> = {
   IN_PROGRESS: "IN_PROGRESS",
   WAITING_FOR_PARTS: "IN_PROGRESS",
   WAITING_FOR_CUSTOMER: "IN_PROGRESS",
-  COMPLETED: "COMPLETED",
+  COMPLETED: "CLOSED",
   CANCELLED: "CLOSED",
 };
 
@@ -751,7 +901,7 @@ export function partnerStatusLabel(status: ServiceJobStatusValue): string {
  * A NEGY LATSZO ALLAPOT SZINE, A PARTNER-PORTAL JELVENYENEK.
  *
  * UJ, 2026-09-24 (a hibajegy-lista es -adatlap arculati parositasa a
- * `service-job-list-page.tsx` mintaja szerint). A visszateresi ertek SZO
+ * regi `service-job-list-page.tsx` mintaja szerint, 2026-11-26 ota torolve). A visszateresi ertek SZO
  * SZERINT ugyanaz a hat-erteku unio, mint a `@acropora/ui`
  * `ServiceTone`-ja -- a tipust itt NEM importaljuk onnan, mert az egy React-
  * komponens-csomag, ez a fajl pedig keret- es UI-fuggetlen marad (lasd a
@@ -822,6 +972,14 @@ export function partnerStatusTone(
  * megy ki -- pontosan ezert letezik a ket partner-mezo.
  */
 export interface ServiceJobPartnerDetail {
+  /**
+   * A LAP FAJTÁJA (Luca, 2026-11-18; acrobot 55980): a partner portál ebből dönti el, melyik menüpont alatt (Hibajegyek vagy Karbantartás) és milyen szavakkal mutatja.
+   */
+  kind: ServiceJobKind;
+  /**
+   * KARBANTARTÁSNÁL: minden munkalap aláírva (a karbantartásnak nincs állapotgépe, a partneri állapot-felirat nem értelmezhető rá). Csak a MAINTENANCE lapon van.
+   */
+  maintenanceDone?: boolean;
   reporterPersonName?: string | null;
   /** Shared formatted label, including the partner-side person. */
   reporterName?: string | null;
@@ -831,6 +989,8 @@ export interface ServiceJobPartnerDetail {
   description: string | null;
   partnerStatus: ServiceJobPartnerStatus;
   partnerStatusLabel: string;
+  /** Lásd `ServiceJobDetail.partnerClosedReason`: a „Nem teljesült" sor és a csomag kapuja. */
+  partnerClosedReason?: PartnerClosedReason | null;
   departmentPath: string[] | null;
   createdAt: string;
   timeline: ServiceJobPartnerTimelineEntry[];
@@ -943,11 +1103,22 @@ export type ServiceJobPartnerTimelineEntry =
  * A belso allapot (`status`) es a szamlalo-kulcsok maradnak: a partner portal
  * a `counts`-ot a belso allapotok szerint osszegzi
  * (`apps/partner/src/lib/ticket-scope-counts.ts`). Szemelyes adat nincs bennuk.
+ *
+ * A KOZOS ALLAPOT ES AZ OKA NEM MEGY KI (kartya 7f23785c, 4. szelet; barracuda
+ * 61910 kerdese): a `commonReason` belso munkaszervezes („alkatreszre",
+ * „atadasra var"), a partner a rovidebb listat kapja a `partnerStatus`-ban es a
+ * `partnerClosedReason`-ben. Ugyanaz az elv, mint a reszletlapon (2026-10-04, 2.
+ * dontes): a partner nem kap uj mezot, amit ma sem lat.
  */
 export function partnerServiceJobListItem(
   item: ServiceJobListItem,
 ): ServiceJobListItem {
-  const { assignees, ...partner } = item;
+  const {
+    assignees,
+    commonStatus: _commonStatus,
+    commonReason: _commonReason,
+    ...partner
+  } = item;
   return {
     ...partner,
     assigneeNames: (assignees ?? []).map((assignee) => assignee.name),
@@ -957,9 +1128,20 @@ export function partnerServiceJobListItem(
 export function partnerServiceJobDetail(
   detail: ServiceJobDetail,
 ): ServiceJobPartnerDetail {
+  const sheets = detail.timeline.flatMap((entry) =>
+    entry.kind === "worksheet" ? [entry.worksheet] : [],
+  );
   return {
     id: detail.id,
     jobNumber: detail.jobNumber,
+    kind: detail.kind,
+    ...(detail.kind === "MAINTENANCE"
+      ? {
+          maintenanceDone:
+            sheets.length > 0 &&
+            sheets.every((sheet) => sheet.status === "SIGNED"),
+        }
+      : {}),
     title: detail.title,
     description: detail.description,
     ...(detail.reporterPersonName
@@ -970,44 +1152,51 @@ export function partnerServiceJobDetail(
       : {}),
     partnerStatus: detail.partnerStatus,
     partnerStatusLabel: detail.partnerStatusLabel,
+    partnerClosedReason: detail.partnerClosedReason ?? null,
     departmentPath: detail.departmentPath,
     createdAt: detail.createdAt,
     assets: detail.assets,
-    timeline: detail.timeline.map((entry) =>
-      entry.kind === "status"
-        ? {
-            kind: "status" as const,
-            at: entry.at,
-            sortKey: entry.sortKey,
-            event: {
-              id: entry.event.id,
-              isCreation: entry.event.fromStatus === null,
-              /*
+    // az általános karbantartás lépései belső bejegyzések: a partner idővonalába nem kerülnek
+    timeline: detail.timeline
+      .filter(
+        (entry): entry is Exclude<typeof entry, { kind: "step" }> =>
+          entry.kind !== "step",
+      )
+      .map((entry) =>
+        entry.kind === "status"
+          ? {
+              kind: "status" as const,
+              at: entry.at,
+              sortKey: entry.sortKey,
+              event: {
+                id: entry.event.id,
+                isCreation: entry.event.fromStatus === null,
+                /*
                 A BELSO ERTEKBOL LESZ PARTNERI FELIRAT, ES A NYERS ERTEK ITT
                 MARAD. Ez a fuggveny az EGYETLEN hely, ahol a ketto talalkozik
                 -- ezert all a lekepezes ugyanebben a fajlban, es ezert nem kell
                 hozza sem uj vegpont, sem szerver-oldali szamitas.
               */
-              partnerStatusLabel: partnerStatusLabel(entry.event.toStatus),
-              actorName: entry.event.actorName,
-              createdAt: entry.event.createdAt,
-            },
-          }
-        : entry.kind === "worksheet"
-          ? {
-              kind: "worksheet" as const,
-              at: entry.at,
-              sortKey: entry.sortKey,
-              worksheet: {
-                id: entry.worksheet.id,
-                number: entry.worksheet.number,
-                subject: entry.worksheet.subject,
-                createdAt: entry.worksheet.createdAt,
-                handedOverAt: entry.worksheet.handedOverAt,
+                partnerStatusLabel: partnerStatusLabel(entry.event.toStatus),
+                actorName: entry.event.actorName,
+                createdAt: entry.event.createdAt,
               },
             }
-          : entry,
-    ),
+          : entry.kind === "worksheet"
+            ? {
+                kind: "worksheet" as const,
+                at: entry.at,
+                sortKey: entry.sortKey,
+                worksheet: {
+                  id: entry.worksheet.id,
+                  number: entry.worksheet.number,
+                  subject: entry.worksheet.subject,
+                  createdAt: entry.worksheet.createdAt,
+                  handedOverAt: entry.worksheet.handedOverAt,
+                },
+              }
+            : entry,
+      ),
   };
 }
 
@@ -1090,6 +1279,12 @@ export type ServiceJobHandoverMailPreview =
       readonly recipients: readonly ServiceJobHandoverMailRecipient[];
       /** Az elotoltott targy. A kezelo atirhatja, es akkor az ove megy ki. */
       readonly subject: string;
+      /**
+       * A mondat a hibajegy linkjevel a partner-portalon, SZO SZERINT, ahogy a level a kezelo szovege ala kerul
+       * (Balazs 2026-10-08). A szerver adja, a felulet nem epiti ujra: egy forras. Ures string, ha a szerver nem
+       * ismeri a portal webcimet: akkor nem kerul a levelbe semmi.
+       */
+      readonly portalLinkLine?: string;
     }
   | {
       readonly kind: "skip";
@@ -1191,3 +1386,60 @@ export type MaintenancePackageMailResult =
       readonly reason: MaintenancePackageMailSendSkipReason;
     }
   | { readonly kind: "refused"; readonly message: string };
+
+/**
+ * A WORKSHEET REFERENCED ON A MAINTENANCE SHEET (card 5b366f5d, Luca 2026-11-19). A REFERENCE, NOT A MOVE: the worksheet stays
+ * where it is (its `serviceJobId` does not change) and counts into no sum, settlement or invoice of the maintenance sheet; the
+ * link only makes the settlement traceable. Deliberately WITHOUT labour hours and price: a field added here would invite a sum.
+ */
+export interface ServiceJobLinkedWorksheet {
+  worksheetId: string;
+  number: string | null;
+  subject: string;
+  createdAt: string;
+  handedOverAt: string | null;
+  status: WorksheetVersionStatus;
+  /** The location of the worksheet, root first; `null` when it cannot be derived. */
+  departmentPath: string[] | null;
+  /** The number of the ticket or maintenance sheet the worksheet lives under; `null` for a standalone worksheet. */
+  homeJobNumber: string | null;
+  /** When the link was made. */
+  linkedAt: string;
+  /** Internal only: a partner never sees who linked. */
+  linkedByName: string | null;
+}
+
+/** One entry of the link history (internal only): who linked or unlinked which worksheet, and when. */
+export interface ServiceJobLinkedWorksheetEvent {
+  id: string;
+  kind: "LINKED" | "UNLINKED";
+  worksheetId: string | null;
+  /** The worksheet number and subject as they were when the event happened. */
+  note: string | null;
+  actorName: string | null;
+  createdAt: string;
+}
+
+export interface ServiceJobLinkedWorksheetsResponse {
+  items: ServiceJobLinkedWorksheet[];
+  /** Empty for a partner: the history is the internal log. */
+  history: ServiceJobLinkedWorksheetEvent[];
+}
+
+/** A worksheet offered for linking. The ones in the maintenance sheet's own location (and below it) come first. */
+export interface ServiceJobLinkableWorksheet {
+  worksheetId: string;
+  number: string | null;
+  subject: string;
+  createdAt: string;
+  status: WorksheetVersionStatus;
+  departmentPath: string[] | null;
+  homeJobNumber: string | null;
+  inSameLocation: boolean;
+}
+
+export interface ServiceJobLinkableWorksheetsResponse {
+  items: ServiceJobLinkableWorksheet[];
+  /** True when more matched than the page shows: the picker asks for a narrower search. */
+  truncated: boolean;
+}

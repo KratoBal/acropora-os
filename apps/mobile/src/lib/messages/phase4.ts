@@ -1,5 +1,7 @@
+import { commonStateOf, commonStateText } from "../service-jobs/common-status";
 import { SERVICE_JOB_STATUS_LABELS } from "../service-jobs/service-job-status";
-import { worksheetDisplayStatusLabel } from "../worksheets/worksheet-presentation";
+import type { WorksheetDisplayStatus } from "../worksheets/worksheet-presentation";
+import { WORKSHEET_DISPLAY_COMMON } from "../worksheets/worksheet-state";
 import type {
   ConversationContextCard,
   ConversationContextType,
@@ -13,15 +15,38 @@ import type {
  * alcíme. A képernyőn csak a bekötés marad.
  */
 
-export function contextSubtitle(type: ConversationContextType): string {
-  return type === "WORKSHEET"
-    ? "Munkalaphoz kapcsolva"
+/**
+ * A kapcsolt lap neve a lap fajtája szerint (hibajegy-maradek lista, 4. fejezet, acrobot 56196; Balázs 2026-11-18: a karbantartásnak semmi köze a hibajegyekhez): a szerver a kártyán
+ * `jobKind`-ot küld, a karbantartási lap a saját nevén szerepel. A fajta nélküli kártya (régi válasz) hibajegynek számít, ahogy a szerver is mondja.
+ */
+export function contextSubtitle(
+  type: ConversationContextType,
+  jobKind?: "REPAIR" | "MAINTENANCE" | null,
+): string {
+  if (type === "WORKSHEET") return "Munkalaphoz kapcsolva";
+  return jobKind === "MAINTENANCE"
+    ? "Karbantartási laphoz kapcsolva"
     : "Hibajegyhez kapcsolva";
 }
 
-export function contextCardTitle(type: ConversationContextType): string {
-  return type === "WORKSHEET" ? "KAPCSOLT MUNKALAP" : "KAPCSOLT HIBAJEGY";
+export function contextCardTitle(
+  type: ConversationContextType,
+  jobKind?: "REPAIR" | "MAINTENANCE" | null,
+): string {
+  if (type === "WORKSHEET") return "KAPCSOLT MUNKALAP";
+  return jobKind === "MAINTENANCE"
+    ? "KAPCSOLT KARBANTARTÁSI LAP"
+    : "KAPCSOLT HIBAJEGY";
 }
+
+/** A kapcsolás képernyőjének szövegei: a keresés a hibajegyeket ÉS a karbantartási lapokat együtt keresi (`kind=ALL`). */
+export const LINK_COPY = {
+  lead: "Keresd meg a munkalapot, a hibajegyet vagy a karbantartási lapot a száma szerint.",
+  serviceJobTab: "Hibajegy / karbantartás",
+  serviceJobPlaceholder: "a hibajegy vagy a karbantartási lap száma",
+  dataScreenLink:
+    "Kapcsolás munkalaphoz, hibajegyhez vagy karbantartási laphoz",
+} as const;
 
 /**
  * A „Megnyitás” képernyője a telefonon; korlátozott kártyánál nincs (a
@@ -44,10 +69,19 @@ export function contextStatusLabel(
   card: ConversationContextCard,
 ): string | null {
   if (!card.status) return null;
-  const labels: Record<string, string> =
-    card.type === "WORKSHEET"
-      ? worksheetDisplayStatusLabel
-      : SERVICE_JOB_STATUS_LABELS;
+  // a hibajegy kártyáján a KÖZÖS állapot az okkal, ha a szerver hozza (kártya 7f23785c, 5. szelet); munkalapnál és régi válasznál a mai felirat
+  if (card.type !== "WORKSHEET") {
+    const common = commonStateOf(card);
+    if (common) return commonStateText(common);
+  }
+  // a munkalap kártyája a közös szavakkal (kártya 7f23785c, acrobot 62402): a válasz a megjelenített állapot kulcsát hozza
+  if (card.type === "WORKSHEET")
+    return Object.hasOwn(WORKSHEET_DISPLAY_COMMON, card.status)
+      ? commonStateText(
+          WORKSHEET_DISPLAY_COMMON[card.status as WorksheetDisplayStatus],
+        )
+      : null;
+  const labels: Record<string, string> = SERVICE_JOB_STATUS_LABELS;
   return labels[card.status] ?? null;
 }
 

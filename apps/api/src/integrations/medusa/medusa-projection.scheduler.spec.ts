@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { stoppedProductIsRunFailure } from "./medusa-product-projection.service.js";
 import {
+  countStoppedLines,
   medusaProjectionScheduleConfig,
   MedusaProjectionScheduler,
+  projectionRefreshConfig,
   type ProjectionRunner,
   type ProjectionSchedulerDatabase,
 } from "./medusa-projection.scheduler.js";
@@ -363,7 +366,10 @@ describe("MedusaProjectionScheduler ar-vetitese", () => {
       return (
         hivas.metodus === "externalReference.findMany" &&
         args.where?.entityType === "Product" &&
-        !args.select?.lastSyncedAt
+        !args.select?.lastSyncedAt &&
+        // a jelolt arva kotesek kulon, a kor ELEJEN futo olvasasa (`entityId`, `metadata`) is `lastSyncedAt` nelkuli: a kor vegi
+        // lekerdezest az `externalId` kulonbozteti meg (task t-20261116-arva-kotes)
+        args.select?.externalId
       );
     })?.args;
     assert.deepEqual(kotesLekerdezes, {
@@ -809,8 +815,16 @@ describe("MedusaProjectionScheduler, az akció határa", () => {
     const { kapott } = await korLista(
       [
         { productId: "jovo", saleStartsAt: ORAJA(30), saleEndsAt: null },
-        { productId: "vetitve", saleStartsAt: ORAJA(-20), saleEndsAt: null },
-        { productId: "kotetlen", saleStartsAt: ORAJA(-20), saleEndsAt: null },
+        {
+          productId: "vetitve",
+          saleStartsAt: ORAJA(-20),
+          saleEndsAt: ORAJA(-10),
+        },
+        {
+          productId: "kotetlen",
+          saleStartsAt: ORAJA(-20),
+          saleEndsAt: ORAJA(-10),
+        },
       ],
       [
         { entityId: "jovo", lastSyncedAt: ORAJA(-60) },
@@ -830,7 +844,14 @@ describe("MedusaProjectionScheduler, az akció határa", () => {
       lte: MOST_ORA,
     };
     assert.deepEqual(args.where, {
-      OR: [{ saleStartsAt: ablak }, { saleEndsAt: ablak }],
+      OR: [
+        { saleStartsAt: ablak },
+        { saleEndsAt: ablak },
+        {
+          saleStartsAt: { lte: MOST_ORA },
+          OR: [{ saleEndsAt: null }, { saleEndsAt: { gt: MOST_ORA } }],
+        },
+      ],
       product: { isActive: true, webshopExcluded: false },
     });
   });
@@ -937,7 +958,7 @@ describe("MedusaProjectionScheduler, a saját akció határa", () => {
         {
           productId: "vetitve",
           sellingSaleStartsAt: ORAJA(-20),
-          sellingSaleEndsAt: ORAJA(600),
+          sellingSaleEndsAt: ORAJA(-10),
         },
       ],
       [
@@ -959,13 +980,178 @@ describe("MedusaProjectionScheduler, a saját akció határa", () => {
     };
     assert.deepEqual(args.where, {
       isActive: true,
-      OR: [{ sellingSaleStartsAt: ablak }, { sellingSaleEndsAt: ablak }],
+      OR: [
+        { sellingSaleStartsAt: ablak },
+        { sellingSaleEndsAt: ablak },
+        {
+          sellingSaleStartsAt: { lte: MOST_ORA },
+          OR: [
+            { sellingSaleEndsAt: null },
+            { sellingSaleEndsAt: { gt: MOST_ORA } },
+          ],
+        },
+      ],
       product: {
         isActive: true,
         webshopExcluded: false,
         catalogAuthority: "ACROPORA",
       },
     });
+  });
+});
+
+/**
+ * A FUTÓ AKCIÓ EGYSZERI ÚJRA-VETÍTÉSE (card 54bb3779, a #2733 éles kiadása). A #2733 az akció vetítésének alakját változtatta; a már
+ * vetített, futó akciójú termék a határa miatt nem esedékes, ezért a régi alakban maradna. MI PIROSÍT: a futó akció (UNAS tükör vagy
+ * saját) a vetítés UTÁN sem kerül be az első körben; ugyanabban a folyamatban újra bekerül (nem egyszeri); a keret által levágott
+ * nem számít vetítettnek; a lejárt, a jövőbeli vagy a kötés nélküli bekerül; a vég nélküli futó akció kimarad.
+ */
+describe("MedusaProjectionScheduler, a futó akció egyszeri újra-vetítése", () => {
+  const MOST_ORA = new Date("2026-11-19T03:00:00.000Z");
+  const ORAJA = (perc: number) => new Date(MOST_ORA.getTime() + perc * 60_000);
+  const futo = (productId: string, vegeperc: number | null = 600) => ({
+    productId,
+    saleStartsAt: ORAJA(-300),
+    saleEndsAt: vegeperc === null ? null : ORAJA(vegeperc),
+  });
+  const sajatFuto = (productId: string) => ({
+    productId,
+    sellingSaleStartsAt: ORAJA(-300),
+    sellingSaleEndsAt: ORAJA(600),
+  });
+  // a vetítés a határ UTÁN volt: a régi szabály szerint nem esedékes
+  const vetitve = (...azonositok: string[]) =>
+    azonositok.map((entityId) => ({ entityId, lastSyncedAt: ORAJA(-5) }));
+
+  const korok = async (
+    meret: number,
+    kor: number,
+    akcioSorok: Parameters<typeof adatbazis>[3],
+    lekepezesek: { entityId: string; lastSyncedAt: Date | null }[],
+    sajatAkcioSorok: {
+      productId: string;
+      sellingSaleStartsAt: Date | null;
+      sellingSaleEndsAt: Date | null;
+    }[] = [],
+  ) => {
+    const { db } = adatbazis(
+      [],
+      lekepezesek,
+      undefined,
+      akcioSorok,
+      [],
+      [],
+      [],
+      [],
+      sajatAkcioSorok,
+    );
+    const { run, kapott } = futtato();
+    const scheduler = new MedusaProjectionScheduler({
+      db,
+      runProjection: run,
+      runPricing: arFuttato().run,
+      environment: {
+        ...BEKAPCSOLVA,
+        MEDUSA_PROJECTION_SCHEDULE_BATCH_SIZE: String(meret),
+      } as NodeJS.ProcessEnv,
+      logger: naplo().logger,
+      now: () => MOST_ORA,
+    });
+    for (let i = 0; i < kor; i += 1) await scheduler.runOnce();
+    return kapott;
+  };
+
+  it("a vetítés után futó tükör-akció az első körben bekerül, a másodikban nem", async () => {
+    const kapott = await korok(100, 2, [futo("tukros")], vetitve("tukros"));
+    assert.deepEqual(kapott, [["tukros"]]);
+  });
+
+  it("a saját futó akció is: az első körben bekerül, a másodikban nem", async () => {
+    const kapott = await korok(100, 2, [], vetitve("sajat"), [
+      sajatFuto("sajat"),
+    ]);
+    assert.deepEqual(kapott, [["sajat"]]);
+  });
+
+  it("a lejárt és a jövőbeli akció, a kötés nélküli és a vég nélküli futó akció a határ szabálya szerint marad", async () => {
+    const kapott = await korok(
+      100,
+      1,
+      [
+        {
+          productId: "lejart",
+          saleStartsAt: ORAJA(-300),
+          saleEndsAt: ORAJA(-10),
+        },
+        { productId: "jovo", saleStartsAt: ORAJA(60), saleEndsAt: ORAJA(600) },
+        futo("kotetlen"),
+      ],
+      vetitve("lejart", "jovo"),
+    );
+    assert.deepEqual(kapott, []);
+  });
+
+  it("a vég nélküli futó akció is újra-vetítődik", async () => {
+    const kapott = await korok(
+      100,
+      1,
+      [futo("nyitott", null)],
+      vetitve("nyitott"),
+    );
+    assert.deepEqual(kapott, [["nyitott"]]);
+  });
+
+  it("a kötések lekérdezése szeletenként megy, egyedi azonosítókkal: sok futó akció sem ad egy óriási in listát", async () => {
+    const sok = Array.from({ length: 2500 }, (_, i) => futo(`p${i}`));
+    // az első termék két változata: kétszer szerepel a sorok között, a listában egyszer
+    sok.push(futo("p0"));
+    const { db, hivasok } = adatbazis(
+      [],
+      vetitve(...sok.map((s) => s.productId)),
+      undefined,
+      sok,
+    );
+    const { run, kapott } = futtato();
+    const scheduler = new MedusaProjectionScheduler({
+      db,
+      runProjection: run,
+      runPricing: arFuttato().run,
+      environment: {
+        ...BEKAPCSOLVA,
+        MEDUSA_PROJECTION_SCHEDULE_BATCH_SIZE: "3",
+      } as NodeJS.ProcessEnv,
+      logger: naplo().logger,
+      now: () => MOST_ORA,
+    });
+    await scheduler.runOnce();
+    const kotesLekerdezesek = hivasok
+      .filter((h) => h.metodus === "externalReference.findMany")
+      .map(
+        (h) =>
+          (h.args as { where: { entityId?: { in?: string[] } } }).where.entityId
+            ?.in,
+      )
+      .filter((lista): lista is string[] => Array.isArray(lista));
+    // az akció ágának szeletei: 1000 + 1000 + 500 egyedi azonosító
+    const akcioSzeletek = kotesLekerdezesek.filter((l) => l.length > 100);
+    assert.deepEqual(
+      akcioSzeletek.map((l) => l.length),
+      [1000, 1000, 500],
+    );
+    for (const szelet of akcioSzeletek)
+      assert.equal(new Set(szelet).size, szelet.length);
+    // és a döntés ugyanaz: a keret (3) viszi az első hármat
+    assert.deepEqual(kapott, [["p0", "p1", "p2"]]);
+  });
+
+  it("a keret által levágott futó akció a következő körben jön, a vitt nem ismétlődik", async () => {
+    const kapott = await korok(
+      1,
+      3,
+      [futo("egy"), futo("ketto")],
+      vetitve("egy", "ketto"),
+    );
+    assert.deepEqual(kapott, [["egy"], ["ketto"]]);
   });
 });
 
@@ -1076,10 +1262,11 @@ describe("MedusaProjectionScheduler, az elbukott ár", () => {
   it("egy óránál régebbi ár-kudarc forrás-változás nélkül újrapróbál, CSAK az árat", async () => {
     const ketOraja = new Date(MOST.getTime() - 2 * 60 * 60 * 1000);
     // egy forrás szerint esedékes termék is van a körben, hogy a termék-vetítés
-    // fusson: a próba az, hogy a prod-9 NEM kerül bele
+    // fusson: a próba az, hogy a prod-9 NEM kerül bele. A prod-9 aktív, webshopos
+    // és vetített (az újrapróba csak az árazhatóra szól, 550b80d1)
     const { db, hivasok } = adatbazis(
-      [termek()],
-      [],
+      [termek(), termek({ id: "prod-9" })],
+      [{ entityId: "prod-9", lastSyncedAt: new Date(MOST.getTime() + 1000) }],
       [
         { entityId: "prod-1", externalId: "prod_m1" },
         { entityId: "prod-9", externalId: "prod_m9" },
@@ -1140,6 +1327,163 @@ describe("MedusaProjectionScheduler, az elbukott ár", () => {
     assert.equal(await scheduler.runOnce(), "SKIPPED");
     assert.deepEqual(ar.kapott, []);
   });
+
+  /*
+    CSAK AZ ÁRAZHATÓ PRÓBÁL ÚJRA (550b80d1; stage 2026-11-15: 15 termék, minden második kör FAILED). MI PIROSIT: az
+    inaktivált, a nem webshopos, a törölt vagy a kötés nélküli termék ára újrapróbál (minden körben ugyanazzal bukna),
+    a kimaradók száma nem látszik a health-ben, vagy a kimaradó sora íródik.
+  */
+  it("az inaktivált, a nem webshopos, a kihagyott, a törölt és a kötés nélküli ár-kudarc kimarad, az árazható újrapróbál", async () => {
+    const ketOraja = new Date(
+      MOST.getTime() - 2 * 60 * 60 * 1000,
+    ).toISOString();
+    const kudarc = (entityId: string) => ({
+      entityId,
+      lastSyncedAt: null,
+      metadata: { failedAt: ketOraja },
+    });
+    const { db, hivasok } = adatbazis(
+      [
+        termek({ id: "p-ok" }),
+        termek({ id: "p-inaktiv", isActive: false }),
+        termek({ id: "p-nem-webshop", webshopSellable: false }),
+        // aktív és webshopos, de kihagyott: a termék-vetítés sem esedékesíti (barracuda, #2616)
+        termek({ id: "p-kizart", webshopExcluded: true }),
+        termek({ id: "p-kotetlen" }),
+      ],
+      // mind vetítve, a forrásuk nem változott, és a kifutott jelölő (2026-11-09) után:
+      // a termék-vetítésbe egyik sem esedékes, tehát a kimaradást az ár szűrője adja
+      ["p-ok", "p-inaktiv", "p-nem-webshop", "p-kizart", "p-kotetlen"].map(
+        (entityId) => ({
+          entityId,
+          lastSyncedAt: new Date("2026-11-10T00:00:00.000Z"),
+        }),
+      ),
+      [
+        { entityId: "p-ok", externalId: "prod_ok" },
+        { entityId: "p-inaktiv", externalId: "prod_in" },
+        { entityId: "p-nem-webshop", externalId: "prod_nw" },
+        { entityId: "p-kizart", externalId: "prod_kz" },
+      ] as never,
+      [],
+      [
+        "p-ok",
+        "p-inaktiv",
+        "p-nem-webshop",
+        "p-kizart",
+        "p-kotetlen",
+        "p-torolt",
+      ].map(kudarc),
+    );
+    const termekVetites = futtato();
+    const ar = arFuttato();
+    const scheduler = new MedusaProjectionScheduler({
+      db,
+      runProjection: termekVetites.run,
+      runPricing: ar.run,
+      environment: BEKAPCSOLVA,
+      logger: naplo().logger,
+      now: () => MOST,
+    });
+    assert.equal(await scheduler.runOnce(), "APPLIED");
+    assert.deepEqual(termekVetites.kapott, []);
+    assert.deepEqual(ar.kapott, [["p-ok"]]);
+    assert.deepEqual(
+      hivasok
+        .filter((h) => h.metodus === "externalReference.upsert")
+        .map(
+          (h) =>
+            (
+              h.args as {
+                where: { system_entityType_entityId: { entityId: string } };
+              }
+            ).where.system_entityType_entityId.entityId,
+        ),
+      ["p-ok"],
+    );
+    const kor = scheduler.allapot().lastRound!;
+    assert.equal(kor.priceRetry, 1);
+    assert.equal(kor.priceRetryDropped, 5);
+    assert.deepEqual(kor.priceFailures, {});
+  });
+
+  it("a kétértelmű árak ütköző sorai összeadva a health-ben, és null, ha nem volt ilyen (550b80d1)", async () => {
+    const alak = (priceList: number, plain: number) => ({
+      rows: priceList + plain,
+      priceList,
+      rules: 0,
+      quantity: 0,
+      plain,
+      unknown: 0,
+    });
+    const { db } = adatbazis([termek(), termek({ id: "prod-2" })], [], [
+      { entityId: "prod-1", externalId: "prod_m1" },
+      { entityId: "prod-2", externalId: "prod_m2" },
+    ] as never);
+    const scheduler = new MedusaProjectionScheduler({
+      db,
+      runProjection: futtato().run,
+      runPricing: async (_ids, out) => {
+        out.failed?.("prod-1", "SKU-1: ambiguous-price", alak(1, 1));
+        out.failed?.("prod-2", "SKU-2: ambiguous-price", alak(0, 2));
+        out.failed?.("prod-2", "SKU-3: variant-not-found");
+        return 1;
+      },
+      environment: BEKAPCSOLVA,
+      logger: naplo().logger,
+      now: () => MOST,
+    });
+    assert.equal(await scheduler.runOnce(), "FAILED");
+    assert.deepEqual(scheduler.allapot().lastRound!.priceConflictRows, {
+      rows: 4,
+      priceList: 1,
+      rules: 0,
+      quantity: 0,
+      plain: 3,
+      unknown: 0,
+    });
+
+    const masik = adatbazis([termek()], [], [
+      { entityId: "prod-1", externalId: "prod_m1" },
+    ] as never);
+    const tiszta = new MedusaProjectionScheduler({
+      db: masik.db,
+      runProjection: futtato().run,
+      runPricing: arFuttato().run,
+      environment: BEKAPCSOLVA,
+      logger: naplo().logger,
+      now: () => MOST,
+    });
+    await tiszta.runOnce();
+    assert.equal(tiszta.allapot().lastRound!.priceConflictRows, null);
+  });
+
+  it("a kör ár-kudarcai fajtánként a health-ben, cikkszám nélkül", async () => {
+    const { db } = adatbazis([termek(), termek({ id: "prod-2" })], [], [
+      { entityId: "prod-1", externalId: "prod_m1" },
+      { entityId: "prod-2", externalId: "prod_m2" },
+    ] as never);
+    const scheduler = new MedusaProjectionScheduler({
+      db,
+      runProjection: futtato().run,
+      runPricing: async (_ids, out) => {
+        out.failed?.("prod-1", "SKU-1: MEGÁLLT (own-price-missing) üres");
+        out.failed?.("prod-2", "SKU-2: MEGÁLLT (own-price-missing) üres");
+        out.failed?.("prod-2", "SKU-3: variant-not-found");
+        return 1;
+      },
+      environment: BEKAPCSOLVA,
+      logger: naplo().logger,
+      now: () => MOST,
+    });
+    assert.equal(await scheduler.runOnce(), "FAILED");
+    const kudarcok = scheduler.allapot().lastRound!.priceFailures;
+    assert.deepEqual(kudarcok, {
+      "own-price-missing": 2,
+      "variant-not-found": 1,
+    });
+    assert.ok(!JSON.stringify(kudarcok).includes("SKU"));
+  });
 });
 
 /*
@@ -1191,7 +1535,7 @@ describe("az átirányítás-lista köre (SEO P0 PR 7b)", () => {
           status: "unchanged",
           count: 0,
           hash: "h",
-          retargeted: { brand: 0, gone: 0 },
+          retargeted: { brand: 0, gone: 0, moved: 0 },
         };
       },
     });
@@ -1216,7 +1560,7 @@ describe("az átirányítás-lista köre (SEO P0 PR 7b)", () => {
           hash: "h",
           remoteCount: 0,
           remoteHash: "r",
-          retargeted: { brand: 0, gone: 0 },
+          retargeted: { brand: 0, gone: 0, moved: 0 },
         };
       },
     });
@@ -1455,6 +1799,11 @@ describe("a lista-lépések számai a kör állapotában (acrobot 45814)", () =>
         cleared: 1,
         unpaired: 1,
       },
+      brandCollections: {
+        enabled: false,
+        switchPresent: false,
+        switchLooksTrue: false,
+      },
       arrivals: { failed: false, status: "unchanged", count: 7, leftOut: 3 },
     });
   });
@@ -1464,6 +1813,11 @@ describe("a lista-lépések számai a kör állapotában (acrobot 45814)", () =>
     await kikapcsolt.runOnce();
     assert.deepEqual(kikapcsolt.allapot().lastRound!.steps, {
       leftoverKind: null,
+      brandCollections: {
+        enabled: false,
+        switchPresent: false,
+        switchLooksTrue: false,
+      },
       arrivals: null,
     });
     const dobo = indit(
@@ -1484,6 +1838,11 @@ describe("a lista-lépések számai a kör állapotában (acrobot 45814)", () =>
     await dobo.runOnce();
     assert.deepEqual(dobo.allapot().lastRound!.steps, {
       leftoverKind: { failed: true },
+      brandCollections: {
+        enabled: false,
+        switchPresent: false,
+        switchLooksTrue: false,
+      },
       arrivals: { failed: false, status: "sent", count: 2, leftOut: 0 },
     });
   });
@@ -2107,6 +2466,7 @@ describe("a vetítő sorának állapota kívülről (ca422e92, acrobot 45402)", 
       brand: 0,
       general: 1,
       inactive: 3,
+      refresh: 0,
     });
     assert.deepEqual(kor.taken, {
       sale: 0,
@@ -2114,6 +2474,7 @@ describe("a vetítő sorának állapota kívülről (ca422e92, acrobot 45402)", 
       brand: 0,
       general: 1,
       inactive: 2,
+      refresh: 0,
     });
     // a vágás előtt: mind a négy esedékes, nem csak a körbe vágott három
     assert.equal(kor.inactiveDueTotal, 4);
@@ -2155,5 +2516,1407 @@ describe("a vetítő sorának állapota kívülről (ca422e92, acrobot 45402)", 
     assert.ok(allapot.lastRound!.finishedAt);
     allapot.lastRound!.taken!.general = 99;
     assert.equal(scheduler.allapot().lastRound!.taken!.general, 1);
+  });
+});
+
+/**
+ * A LAPOZOTT ESEDEKESSEG (kartya 550b80d1; merve 2026-11-15 a stage-en). Az altalanos jelolt-lekerdezes eddig a
+ * legutobb modositott `batchSize * 4` termek kozul valasztott: ha az ablak minden termeke naprakesz volt, a kor
+ * jelolt nelkul allt meg, es a mogotte allo esedekes termek SOHA nem kerult be. Egy teljes UNAS-futas pont ezt
+ * csinalja (az ablakot a mar kivitt termekekkel tolti meg).
+ *
+ * A DUPLA ITT KOVETI A `skip`-ET ES A `take`-ET, mert az altalanos `adatbazis` duplaja mindig ugyanazt a listat
+ * adja: egy ilyen dupla a lapozast nem tudna megkulonboztetni az ablaktol, es a teszt akkor is zold lenne, ha a
+ * lapozas hibas.
+ */
+describe("MedusaProjectionScheduler altalanos esedekessege lapozva", () => {
+  const KORE = {
+    ...BEKAPCSOLVA,
+    MEDUSA_PROJECTION_SCHEDULE_BATCH_SIZE: "5",
+  } as NodeJS.ProcessEnv;
+  const ABLAK = 5 * 4;
+
+  type Lapozo = {
+    skip?: number;
+    take?: number;
+    where?: { isActive?: boolean };
+  };
+
+  /** A termekek `updatedAt` szerint csokkenoen, ahogy a lekerdezes rendezi oket; az also: a regi, esedekes termek. */
+  function lapozottDb(naprakeszDarab: number, esedekesDarab: number) {
+    const naprakesz = Array.from({ length: naprakeszDarab }, (_, i) =>
+      termek({
+        id: `friss-${String(i).padStart(3, "0")}`,
+        updatedAt: new Date(MOST.getTime() - i * 1000),
+      }),
+    );
+    const esedekes = Array.from({ length: esedekesDarab }, (_, i) =>
+      termek({
+        id: `regi-${String(i).padStart(3, "0")}`,
+        updatedAt: new Date(REGEN.getTime() + 86_400_000 - i * 1000),
+      }),
+    );
+    const termekek = [...naprakesz, ...esedekes];
+    const lekepezesek = [
+      // naprakesz: az utolso vetites KESOBBI, mint barmelyik forras-idobelyeg
+      ...naprakesz.map((t) => ({
+        entityId: t.id as string,
+        lastSyncedAt: new Date(MOST.getTime() + 60_000),
+      })),
+      // esedekes: az utolso vetites a forras ELOTT volt
+      ...esedekes.map((t) => ({
+        entityId: t.id as string,
+        lastSyncedAt: new Date(REGEN.getTime() - 86_400_000),
+      })),
+    ];
+    const { db, hivasok } = adatbazis(termekek, lekepezesek);
+    const oldalak: (number | undefined)[] = [];
+    (
+      db as unknown as {
+        product: { findMany: (a: Lapozo) => Promise<unknown> };
+      }
+    ).product.findMany = async (args: Lapozo) => {
+      // csak az altalanos jelolt-lekerdezes (aktiv termekek) szamit lapozasnak
+      if (args.where?.isActive === true) oldalak.push(args.skip);
+      const kezdet = args.skip ?? 0;
+      return termekek.slice(kezdet, kezdet + (args.take ?? termekek.length));
+    };
+    return { db, hivasok, oldalak };
+  }
+
+  it("az ablak MOGOTTI esedekes termek is sorra kerul (ez a kalibralt eset: 25 naprakesz termek egy 20-as ablak elott)", async () => {
+    const { db, oldalak } = lapozottDb(25, 1);
+    const { run, kapott } = futtato();
+    const scheduler = new MedusaProjectionScheduler({
+      db,
+      runProjection: run,
+      runPricing: arFuttato().run,
+      environment: KORE,
+      logger: naplo().logger,
+    });
+
+    assert.equal(await scheduler.runOnce(), "APPLIED");
+    assert.deepEqual(kapott, [["regi-000"]]);
+    assert.deepEqual(oldalak, [0, ABLAK]);
+  });
+
+  it("megall, amint osszejon a batchSize: nem olvassa vegig a katalogust", async () => {
+    // 40 esedekes termek, az elso lapon mind: az elso ot kerul a koreb, a masodik lapot nem is kerdezi le
+    const { db, oldalak } = lapozottDb(0, 40);
+    const { run, kapott } = futtato();
+    const scheduler = new MedusaProjectionScheduler({
+      db,
+      runProjection: run,
+      runPricing: arFuttato().run,
+      environment: KORE,
+      logger: naplo().logger,
+    });
+
+    assert.equal(await scheduler.runOnce(), "APPLIED");
+    assert.equal(kapott[0]?.length, 5);
+    assert.deepEqual(oldalak, [0]);
+  });
+
+  it("ha minden termek naprakesz, vegigmegy a lapokon, es SKIPPED-del er veget (a rovid utolso lap allitja meg)", async () => {
+    const { db, oldalak } = lapozottDb(45, 0);
+    const { run, kapott } = futtato();
+    const scheduler = new MedusaProjectionScheduler({
+      db,
+      runProjection: run,
+      runPricing: arFuttato().run,
+      environment: KORE,
+      logger: naplo().logger,
+    });
+
+    assert.equal(await scheduler.runOnce(), "SKIPPED");
+    assert.deepEqual(kapott, []);
+    assert.deepEqual(oldalak, [0, ABLAK, 2 * ABLAK]);
+  });
+
+  it("a felso korlat megallitja a lapozast, ha a lekerdezes sosem er veget (nincs vegtelen ciklus)", async () => {
+    const naprakesz = Array.from({ length: ABLAK }, (_, i) =>
+      termek({ id: `friss-${i}` }),
+    );
+    const { db } = adatbazis(
+      naprakesz,
+      naprakesz.map((t) => ({
+        entityId: t.id as string,
+        lastSyncedAt: new Date(MOST.getTime() + 60_000),
+      })),
+    );
+    let hivasok = 0;
+    // egy hibas lekerdezes, ami minden lapra ugyanazt a teljes lapot adja
+    (
+      db as unknown as {
+        product: { findMany: (a: Lapozo) => Promise<unknown> };
+      }
+    ).product.findMany = async (args: Lapozo) => {
+      if (args.where?.isActive === true) hivasok += 1;
+      return naprakesz;
+    };
+    const scheduler = new MedusaProjectionScheduler({
+      db,
+      runProjection: futtato().run,
+      runPricing: arFuttato().run,
+      environment: KORE,
+      logger: naplo().logger,
+    });
+
+    assert.equal(await scheduler.runOnce(), "SKIPPED");
+    assert.equal(hivasok, 50);
+  });
+});
+
+/**
+ * A LASSU FRISSITESI FORGAS (kartya d8b512cb, acrobot 53592). MI PIROSIT: a forgas kapcsolo nelkul is fut, vagy kapcsolo
+ * nelkul is lekerdez; nem a legregebben vetitettek mennek (a sorrend a lekerdezes sorrendjetol fugg, a dupla viszont
+ * osszekeverve adja a sorokat); egy esedekes termek ketszer megy, vagy a forgas kiszoritja az esedekest; inaktiv, nem
+ * webshopos, kizart, kotes nelkuli vagy soha nem vetitett termek kerul a forgasba mint forgas-jelolt; egy beragadt
+ * (a `lastSyncedAt`-et nem leptető) termek minden korben az elen marad; a jelentes forgas-szama nem kulon latszik.
+ */
+describe("projectionRefreshConfig", () => {
+  it("alapbol KI; bekapcsolva R alap 5, korlat 1..50, ervenytelen ertek kivetel", () => {
+    assert.deepEqual(projectionRefreshConfig({}), {
+      enabled: false,
+      perRound: 0,
+    });
+    // a darabszam onmagaban nem kapcsol be semmit
+    assert.deepEqual(
+      projectionRefreshConfig({
+        MEDUSA_PROJECTION_REFRESH_PER_ROUND: "7",
+      } as NodeJS.ProcessEnv),
+      { enabled: false, perRound: 0 },
+    );
+    const be = { MEDUSA_PROJECTION_REFRESH_ENABLED: "true" };
+    assert.deepEqual(projectionRefreshConfig(be as NodeJS.ProcessEnv), {
+      enabled: true,
+      perRound: 5,
+    });
+    for (const ertek of ["1", "50"])
+      assert.equal(
+        projectionRefreshConfig({
+          ...be,
+          MEDUSA_PROJECTION_REFRESH_PER_ROUND: ertek,
+        } as NodeJS.ProcessEnv).perRound,
+        Number(ertek),
+      );
+    for (const ertek of ["0", "51", "x", "2.5"])
+      assert.throws(
+        () =>
+          projectionRefreshConfig({
+            ...be,
+            MEDUSA_PROJECTION_REFRESH_PER_ROUND: ertek,
+          } as NodeJS.ProcessEnv),
+        /MEDUSA_PROJECTION_REFRESH_INVALID/,
+      );
+  });
+});
+
+describe("MedusaProjectionScheduler lassu frissitesi forgasa", () => {
+  const napokUtan = (napok: number) =>
+    new Date(MOST.getTime() + napok * 86_400_000);
+  const FORGAS = (perRound: string, extra: Record<string, string> = {}) =>
+    ({
+      ...BEKAPCSOLVA,
+      MEDUSA_PROJECTION_REFRESH_ENABLED: "true",
+      MEDUSA_PROJECTION_REFRESH_PER_ROUND: perRound,
+      ...extra,
+    }) as NodeJS.ProcessEnv;
+  /** A forgas SAJAT lekerdezese: a kotesek, a legregebben vetitettek elol (mas forras ilyen rendezest nem hasznal). */
+  const forgasHivas = (h: { metodus: string; args: unknown }) =>
+    h.metodus === "externalReference.findMany" &&
+    JSON.stringify(h.args).includes('"lastSyncedAt":"asc"');
+  /** `n` naprakesz termek: a kotes `lastSyncedAt`-je a `napok` szerint kesobbi, mint minden forras-idobelyeg. */
+  const naprakesz = (id: string, napok: number) => ({
+    termek: termek({ id }),
+    kotes: { entityId: id, lastSyncedAt: napokUtan(napok) },
+  });
+  const felallit = (
+    sorok: { termek: Record<string, unknown>; kotes: object }[],
+    env: NodeJS.ProcessEnv,
+    /** Az adatbazis valodi viselkedese: a forgas lekerdezeset rendezi es a `take`-nel vagja (a dupla alapbol nem). */
+    ablakkal = false,
+  ) => {
+    const { db, hivasok } = adatbazis(
+      sorok.map((s) => s.termek),
+      sorok.map(
+        (s) => s.kotes as { entityId: string; lastSyncedAt: Date | null },
+      ),
+    );
+    if (ablakkal) {
+      type Sor = { entityId: string; lastSyncedAt: Date | null };
+      const tarolt = db.externalReference as unknown as {
+        findMany: (args: unknown) => Promise<Sor[]>;
+      };
+      const eredeti = tarolt.findMany.bind(tarolt);
+      tarolt.findMany = async (args: unknown) => {
+        const sorok = await eredeti(args);
+        const { orderBy, take } = args as { orderBy?: unknown; take?: number };
+        if (!JSON.stringify(orderBy ?? null).includes('"lastSyncedAt":"asc"'))
+          return sorok;
+        return sorok
+          .filter((sor) => sor.lastSyncedAt !== null)
+          .sort(
+            (a, b) =>
+              a.lastSyncedAt!.getTime() - b.lastSyncedAt!.getTime() ||
+              (a.entityId < b.entityId ? -1 : 1),
+          )
+          .slice(0, take);
+      };
+    }
+    const { run, kapott } = futtato(0);
+    const scheduler = new MedusaProjectionScheduler({
+      db,
+      runProjection: run,
+      runPricing: arFuttato().run,
+      environment: env,
+      logger: naplo().logger,
+    });
+    return { scheduler, kapott, hivasok };
+  };
+
+  it("kapcsolo nelkul nem ker le semmit, es a jelentesben a forgas 0", async () => {
+    const { scheduler, kapott, hivasok } = felallit(
+      [naprakesz("a", 1), naprakesz("b", 2)],
+      BEKAPCSOLVA,
+    );
+
+    assert.equal(await scheduler.runOnce(), "SKIPPED");
+    assert.deepEqual(kapott, []);
+    const forgasLekerdezes = hivasok.filter(forgasHivas);
+    assert.equal(
+      forgasLekerdezes.length,
+      0,
+      JSON.stringify(forgasLekerdezes.map((h) => h.args)),
+    );
+    const kor = scheduler.allapot().lastRound!;
+    assert.equal(kor.candidates!.refresh, 0);
+    assert.equal(kor.taken!.refresh, 0);
+  });
+
+  it("bekapcsolva a legregebben vetitett, nem esedekes termekek mennek, R db, regitol ujig", async () => {
+    // a dupla a sorokat osszekeverve adja: a sorrend nem a lekerdezestol fugg
+    const sorok = [
+      naprakesz("p3", 3),
+      naprakesz("p1", 1),
+      naprakesz("p6", 6),
+      naprakesz("p2", 2),
+      naprakesz("p5", 5),
+      naprakesz("p4", 4),
+    ];
+    const { scheduler, kapott, hivasok } = felallit(sorok, FORGAS("3"));
+
+    assert.equal(await scheduler.runOnce(), "APPLIED");
+    assert.deepEqual(kapott, [["p1", "p2", "p3"]]);
+    const lekerdezes = hivasok.find(forgasHivas)!;
+    const args = lekerdezes.args as { orderBy: unknown; take: number };
+    assert.deepEqual(args.orderBy, [
+      { lastSyncedAt: "asc" },
+      { entityId: "asc" },
+    ]);
+    // az ablak: R * 4, es az esedekesek szama (itt 0)
+    assert.equal(args.take, 12);
+    const kor = scheduler.allapot().lastRound!;
+    assert.equal(kor.candidates!.refresh, 3);
+    assert.equal(kor.taken!.refresh, 3);
+    assert.equal(kor.candidates!.general, 0);
+  });
+
+  it("R alapbol 5 darab", async () => {
+    const sorok = [1, 2, 3, 4, 5, 6, 7].map((n) => naprakesz(`p${n}`, n));
+    const { scheduler, kapott } = felallit(sorok, {
+      ...BEKAPCSOLVA,
+      MEDUSA_PROJECTION_REFRESH_ENABLED: "true",
+    } as NodeJS.ProcessEnv);
+
+    await scheduler.runOnce();
+
+    assert.deepEqual(kapott, [["p1", "p2", "p3", "p4", "p5"]]);
+  });
+
+  it("az esedekes termek elsobbseget elvez, ketszer nem szerepel, a forgas csak a maradek keretet tolti", async () => {
+    const sorok = [
+      {
+        termek: termek({ id: "d1", updatedAt: MOST }),
+        // regebbi a vetites a forras-idobelyegnel: esedekes, es az ablak ELEJEN all
+        kotes: { entityId: "d1", lastSyncedAt: REGEN },
+      },
+      naprakesz("n1", 1),
+      naprakesz("n2", 2),
+      naprakesz("n3", 3),
+    ];
+    const { scheduler, kapott } = felallit(
+      sorok,
+      FORGAS("5", { MEDUSA_PROJECTION_SCHEDULE_BATCH_SIZE: "3" }),
+    );
+
+    await scheduler.runOnce();
+
+    // a keret 3: az esedekes d1 elol (egyszer), mogotte a legregebbi ket forgas-termek
+    assert.deepEqual(kapott, [["d1", "n1", "n2"]]);
+    const kor = scheduler.allapot().lastRound!;
+    assert.equal(kor.candidates!.general, 1);
+    assert.equal(kor.candidates!.refresh, 3);
+    assert.equal(kor.taken!.general, 1);
+    assert.equal(kor.taken!.refresh, 2);
+  });
+
+  it("inaktiv, nem webshopos, kizart termek nem forgas-jelolt; a soha nem vetitett az altalanos soron megy", async () => {
+    // a lastSyncedAt a kifutott-jelolo (2026-11-09) UTAN all: az inaktiv/nem webshopos sor ezeket nem tartja esedekesnek
+    const sorok = [
+      naprakesz("regi-inaktiv", 80),
+      naprakesz("regi-nem-webshopos", 81),
+      naprakesz("regi-kizart", 82),
+      naprakesz("jo", 90),
+      {
+        termek: termek({ id: "soha" }),
+        kotes: { entityId: "soha", lastSyncedAt: null },
+      },
+    ];
+    sorok[0]!.termek = termek({ id: "regi-inaktiv", isActive: false });
+    sorok[1]!.termek = termek({
+      id: "regi-nem-webshopos",
+      webshopSellable: false,
+    });
+    sorok[2]!.termek = termek({ id: "regi-kizart", webshopExcluded: true });
+    const { scheduler, kapott } = felallit(sorok, FORGAS("5"));
+
+    await scheduler.runOnce();
+
+    // a "soha" az altalanos soron (elol), a forgasbol CSAK a "jo"
+    assert.deepEqual(kapott, [["soha", "jo"]]);
+    const kor = scheduler.allapot().lastRound!;
+    assert.equal(kor.candidates!.general, 1);
+    assert.equal(kor.candidates!.refresh, 1);
+  });
+
+  it("a termek nelkuli kotes (arva), akar van lastSyncedAt-je, akar nincs, nem forgas-jelolt es nem dob", async () => {
+    const sorok = [
+      naprakesz("n1", 1),
+      naprakesz("n2", 2),
+      // a kotes termek nelkul: a termek-lekerdezes nem adja vissza, az altalanos sor sem latja
+      {
+        termek: termek({ id: "arva-datummal" }),
+        kotes: { entityId: "arva-datummal", lastSyncedAt: napokUtan(0.5) },
+      },
+      {
+        termek: termek({ id: "arva-datum-nelkul" }),
+        kotes: { entityId: "arva-datum-nelkul", lastSyncedAt: null },
+      },
+    ];
+    const { db } = adatbazis(
+      // a dupla minden termek-lekerdezesre ezt adja: az arvak termekei kimaradnak
+      sorok.slice(0, 2).map((s) => s.termek),
+      sorok.map(
+        (s) => s.kotes as { entityId: string; lastSyncedAt: Date | null },
+      ),
+    );
+    const { run, kapott } = futtato(0);
+    const scheduler = new MedusaProjectionScheduler({
+      db,
+      runProjection: run,
+      runPricing: arFuttato().run,
+      environment: FORGAS("5"),
+      logger: naplo().logger,
+    });
+
+    await scheduler.runOnce();
+
+    assert.deepEqual(kapott, [["n1", "n2"]]);
+  });
+
+  it("a beragadt termek (a lastSyncedAt nem lep) a sor vegere kerul, a mogotte allok sorra kerulnek", async () => {
+    const sorok = [1, 2, 3, 4].map((n) => naprakesz(`n${n}`, n));
+    // a dupla kotesei nem valtoznak: ugy tunik, mintha a vetites nem leptetne a kotest
+    const { scheduler, kapott } = felallit(sorok, FORGAS("2"));
+
+    await scheduler.runOnce();
+    await scheduler.runOnce();
+
+    assert.deepEqual(kapott, [
+      ["n1", "n2"],
+      ["n3", "n4"],
+    ]);
+  });
+  it("4R+1 beragadt termek a legregebbiek kozott sem allitja meg a forgast: a mogottuk allo jo termek sorra kerul", async () => {
+    // R=2, ablak 8: kilenc beragadt (a kotes nem lep) elol, mogottuk egy jo termek
+    const sorok = [
+      ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => naprakesz(`n${n}`, n)),
+      naprakesz("jo", 20),
+    ];
+    const { scheduler, kapott } = felallit(sorok, FORGAS("2"), true);
+
+    for (let i = 0; i < 5; i += 1) await scheduler.runOnce();
+
+    // a beragadtak sorban, utolsonak a jo termek: az ablak a beragadtak szamaval szelesedik
+    assert.deepEqual(kapott, [
+      ["n1", "n2"],
+      ["n3", "n4"],
+      ["n5", "n6"],
+      ["n7", "n8"],
+      ["n9", "jo"],
+    ]);
+  });
+
+  it("a lepett termek jegyzete kitisztul: az ablak nem szelesedik a mar nem beragadtakkal", async () => {
+    const sorok = [1, 2, 3, 4].map((n) => naprakesz(`n${n}`, n));
+    const { scheduler, kapott, hivasok } = felallit(sorok, FORGAS("2"), true);
+
+    await scheduler.runOnce();
+    // a vetites most mar leptette a kotest: az elso ket termek a lista vegere kerult
+    for (const sor of sorok.slice(0, 2))
+      (sor.kotes as { lastSyncedAt: Date }).lastSyncedAt = napokUtan(30);
+    await scheduler.runOnce();
+
+    assert.deepEqual(kapott, [
+      ["n1", "n2"],
+      ["n3", "n4"],
+    ]);
+    const ablakok = hivasok
+      .filter(forgasHivas)
+      .map((h) => (h.args as { take: number }).take);
+    // R*4 = 8, esedekes nincs, es a jegyzetben nincs beragadt: mind a ket korben 8
+    assert.deepEqual(ablakok, [8, 8]);
+  });
+
+  it("a forgas hibas beallitasa az inditaskor bukik, nem minden korben; kikapcsolt utemezonel nem dob", () => {
+    const keszit = (environment: NodeJS.ProcessEnv) =>
+      new MedusaProjectionScheduler({
+        db: adatbazis([]).db,
+        runProjection: futtato(0).run,
+        runPricing: arFuttato().run,
+        environment,
+        logger: naplo().logger,
+      });
+
+    for (const rossz of ["0", "100", "x"])
+      assert.throws(
+        () => keszit(FORGAS(rossz)).onModuleInit(),
+        /MEDUSA_PROJECTION_REFRESH_INVALID/,
+        rossz,
+      );
+    // az utemezo maga ki van kapcsolva: a forgas beallitasa nem szamit, az inditas nem dob
+    assert.doesNotThrow(() =>
+      keszit({
+        MEDUSA_PROJECTION_REFRESH_ENABLED: "true",
+        MEDUSA_PROJECTION_REFRESH_PER_ROUND: "100",
+      } as NodeJS.ProcessEnv).onModuleInit(),
+    );
+  });
+});
+
+/**
+ * A MEGALLT TERMEKEK OKFAJTANKENT A KOR ALLAPOTABAN (acrobot 53685): a stage naploja a flottanak nem olvashato, a FAILED kor oka
+ * (a futtato minden megallt termekre `failed`-et noveli) viszont csak ott allt. MI PIROSIT: a megallt sor nem szamlalodik, vagy
+ * a termek-azonosito/reszlet kulcs lesz, vagy egy szabad szoveg kulcsnak megy at (szuretlenul); egy `constructor` nevu ok
+ * elrontja a szamlalot; a megallt nelkuli kor `null`-t ad `{}` helyett (vagy forditva az ures kor); a visszaadott allapot elo
+ * hivatkozas; a hibasor a naplobol kimarad.
+ */
+describe("a megallt termekek okfajtankent a kor allapotaban", () => {
+  const MEGALLT = [
+    "prod-a: MEGÁLLT (no-sku) a termék-azonosító és a részlet nem kerülhet a számlálóba\n",
+    "prod-b: MEGÁLLT (ambiguous) x\n",
+    "prod-c: MEGÁLLT (no-sku) y\n",
+    "prod-d: kész (frissítve)\n",
+    "figyelmeztetés: MEGÁLLT valami zárójel nélkül\n",
+  ];
+  const kesz = (
+    sorok: string[],
+    kotesek: { entityId: string; lastSyncedAt: Date | null }[] = [],
+  ) => {
+    const { db } = adatbazis([termek()], kotesek);
+    const n = naplo();
+    const scheduler = new MedusaProjectionScheduler({
+      db,
+      runProjection: async (_ids, out) => {
+        for (const sor of sorok) out.stderr(sor);
+        return sorok.some((sor) => sor.includes("MEGÁLLT")) ? 1 : 0;
+      },
+      runPricing: arFuttato().run,
+      environment: BEKAPCSOLVA,
+      logger: n.logger,
+    });
+    return { scheduler, naploSorok: n.sorok };
+  };
+
+  it("okfajtankent szamol, az azonositot es a reszletet nem, a nem megallt sort nem; a sor a naploba tovabbra is megy", async () => {
+    const { scheduler, naploSorok } = kesz(MEGALLT);
+
+    assert.equal(await scheduler.runOnce(), "FAILED");
+
+    const stopped = scheduler.allapot().lastRound!.stopped;
+    assert.deepEqual(stopped, { "no-sku": 2, ambiguous: 1 });
+    assert.ok(!JSON.stringify(stopped).includes("prod-"));
+    assert.ok(naploSorok.some((sor) => sor.includes("prod-a: MEGÁLLT")));
+  });
+
+  it("megallt nelkul a kor `{}`, a kor nelkuli (SKIPPED) allapot `null`", async () => {
+    const tiszta = kesz(["prod-d: kész\n"]);
+    assert.equal(await tiszta.scheduler.runOnce(), "APPLIED");
+    assert.deepEqual(tiszta.scheduler.allapot().lastRound!.stopped, {});
+
+    // minden termek naprakesz: nincs mit vetiteni, a vetites nem fut
+    const ures = kesz(MEGALLT, [{ entityId: "prod-1", lastSyncedAt: MOST }]);
+    assert.equal(await ures.scheduler.runOnce(), "SKIPPED");
+    assert.equal(ures.scheduler.allapot().lastRound!.stopped, null);
+  });
+
+  it("egy szabad szoveg nem lehet kulcs: kisbetusre es [a-z0-9-]-re szurve megy, az ures `unknown`", () => {
+    const into: Record<string, number> = {};
+    countStoppedLines(
+      "p1: MEGÁLLT (Bad Reason!) r\np2: MEGÁLLT () r\np3: MEGÁLLT (variant-options) r\n",
+      into,
+    );
+    assert.deepEqual(into, {
+      badreason: 1,
+      unknown: 1,
+      "variant-options": 1,
+    });
+  });
+
+  it("egy `constructor` nevu ok sem rontja el a szamlalot", () => {
+    const into: Record<string, number> = {};
+    countStoppedLines("p1: MEGÁLLT (constructor) r\n", into);
+    countStoppedLines("p2: MEGÁLLT (constructor) r\n", into);
+    assert.deepEqual(into, { constructor: 2 });
+  });
+
+  it("az ar-futtato megallt sora NEM szamlalodik: a stopped a termek-vetites megallt termekeit mondja (a priceFailures az arakat)", async () => {
+    const { db } = adatbazis([termek()], [], [{ entityId: "prod-1" }]);
+    const n = naplo();
+    const arKapott: string[][] = [];
+    const scheduler = new MedusaProjectionScheduler({
+      db,
+      runProjection: async (_ids, out) => {
+        out.stderr("prod-1: MEGÁLLT (no-sku) r\n");
+        return 1;
+      },
+      runPricing: async (ids, out) => {
+        arKapott.push(ids);
+        out.stderr("SKU-1: MEGÁLLT (ambiguous-price) x\n");
+        out.stderr("SKU-2: MEGÁLLT (own-price-missing) x\n");
+        return 1;
+      },
+      environment: BEKAPCSOLVA,
+      logger: n.logger,
+    });
+
+    await scheduler.runOnce();
+
+    // az ar-futas LEFUTOTT (különben a teszt semmit nem bizonyit), es a sorai a naploba mentek
+    assert.deepEqual(arKapott, [["prod-1"]]);
+    assert.ok(n.sorok.some((sor) => sor.includes("ambiguous-price")));
+    // de a stopped csak a termek-vetites megallt termeke
+    assert.deepEqual(scheduler.allapot().lastRound!.stopped, { "no-sku": 1 });
+  });
+
+  it("egy hivasban tobb sor is szamlalodik, es a visszaadott allapot masolat", async () => {
+    const { scheduler } = kesz([MEGALLT.slice(0, 3).join("")]);
+    await scheduler.runOnce();
+
+    const elso = scheduler.allapot().lastRound!.stopped!;
+    assert.deepEqual(elso, { "no-sku": 2, ambiguous: 1 });
+    elso["no-sku"] = 99;
+    assert.deepEqual(scheduler.allapot().lastRound!.stopped, {
+      "no-sku": 2,
+      ambiguous: 1,
+    });
+  });
+});
+
+/**
+ * A JELOLT ARVA KOTES NEM ESEDEKES, ES NEM BUKTAT (task t-20261116-arva-kotes, acrobot 53748). A stage-en egyetlen `orphaned-link` termek
+ * (a bolti termek 404-et ad) minden kort FAILED-re tett, es minden korben elfoglalt egy helyet. MI PIROSIT: a jelolt arva a general, az
+ * inaktivalt vagy a forgas listaba bekerul; a tenyvaltozas listaja visszahozza; a szam nem latszik a statuszban (a jel eltunne); a
+ * kotesek olvasasanak bukasa kihagyja a termeket (egy hianyzo szuro helyett egy hibas); a futtato az `orphaned-link`-et hibanak szamolja.
+ */
+describe("a jelölt árva kötés nem esedékes, és nem buktat", () => {
+  const JEL = {
+    medusaOrphan: {
+      firstObservedAt: "2026-11-15T20:00:00.000Z",
+      lastObservedAt: "2026-11-16T07:00:00.000Z",
+      medusaProductId: "prod_regi",
+    },
+  };
+  const arva = (entityId: string) => ({ entityId, metadata: JEL });
+  const ep = (entityId: string) => ({ entityId, metadata: {} });
+  const kor = (
+    db: ProjectionSchedulerDatabase,
+    environment: NodeJS.ProcessEnv = BEKAPCSOLVA,
+  ) => {
+    const { run, kapott } = futtato(0);
+    const scheduler = new MedusaProjectionScheduler({
+      db,
+      runProjection: run,
+      runPricing: arFuttato().run,
+      environment,
+      logger: naplo().logger,
+      now: () => new Date(MOST.getTime() + 1_000),
+    });
+    return { scheduler, kapott };
+  };
+
+  it("a general listabol kimarad, az ep termek megy, es a szam a statuszban latszik", async () => {
+    const { db } = adatbazis(
+      [termek({ id: "prod-1" }), termek({ id: "prod-2" })],
+      [],
+      [arva("prod-1"), ep("prod-2")] as { entityId: string }[],
+    );
+    const { scheduler, kapott } = kor(db);
+
+    assert.equal(await scheduler.runOnce(), "APPLIED");
+
+    assert.deepEqual(kapott, [["prod-2"]]);
+    assert.equal(scheduler.allapot().lastRound!.orphanedLinks, 1);
+  });
+
+  it("az inaktivalt listabol es a forgasbol is kimarad", async () => {
+    const regen = new Date("2026-11-01T00:00:00.000Z");
+    const { db } = adatbazis(
+      [
+        termek({ id: "i-arva", isActive: false, updatedAt: MOST }),
+        termek({ id: "i-ep", isActive: false, updatedAt: MOST }),
+      ],
+      [
+        { entityId: "i-arva", lastSyncedAt: regen },
+        { entityId: "i-ep", lastSyncedAt: regen },
+      ],
+      [arva("i-arva"), ep("i-ep")] as { entityId: string }[],
+    );
+    const inaktiv = kor(db);
+    await inaktiv.scheduler.runOnce();
+    assert.deepEqual(inaktiv.kapott, [["i-ep"]]);
+
+    const kesobb = (n: number) => new Date(MOST.getTime() + n * 86_400_000);
+    const { db: forgasDb } = adatbazis(
+      [termek({ id: "n1" }), termek({ id: "n2" })],
+      [
+        { entityId: "n1", lastSyncedAt: kesobb(1) },
+        { entityId: "n2", lastSyncedAt: kesobb(2) },
+      ],
+      [arva("n1"), ep("n2")] as { entityId: string }[],
+    );
+    const forgas = kor(forgasDb, {
+      ...BEKAPCSOLVA,
+      MEDUSA_PROJECTION_REFRESH_ENABLED: "true",
+      MEDUSA_PROJECTION_REFRESH_PER_ROUND: "5",
+    } as NodeJS.ProcessEnv);
+    await forgas.scheduler.runOnce();
+    assert.deepEqual(forgas.kapott, [["n2"]]);
+  });
+
+  it("a tenyvaltozas listajabol is kimarad (jel nelkul bekerulne)", async () => {
+    const kotes = [
+      { entityId: "prod-1", lastSyncedAt: new Date(MOST.getTime() - 60_000) },
+    ];
+    const tenyek = [{ productId: "prod-1", updatedAt: MOST }];
+    const kerdezett = async (kotesek: { entityId: string }[]) => {
+      const { db } = adatbazis(
+        [termek({ updatedAt: REGEN })],
+        kotes,
+        kotesek,
+        [],
+        [],
+        tenyek,
+      );
+      const eredmeny = kor(db, ISMERETTEL);
+      await eredmeny.scheduler.runOnce();
+      return eredmeny.kapott;
+    };
+
+    assert.deepEqual(await kerdezett([ep("prod-1")] as never), [["prod-1"]]);
+    assert.deepEqual(await kerdezett([arva("prod-1")] as never), []);
+  });
+
+  it("ha a kotesek olvasasa elbukik, semmi nem marad ki, es a szam null (egy hibas szuro eltuntetne a termeket)", async () => {
+    const { db } = adatbazis([termek({ id: "prod-1" })], [], [
+      arva("prod-1"),
+    ] as { entityId: string }[]);
+    const tarolt = db.externalReference as unknown as {
+      findMany: (args: unknown) => Promise<unknown[]>;
+    };
+    const eredeti = tarolt.findMany.bind(tarolt);
+    tarolt.findMany = async (args: unknown) => {
+      const a = args as {
+        where?: { entityType?: string };
+        select?: { metadata?: unknown };
+      };
+      // csak a kotesek (Product) jelolt-arva olvasasa bukik: az ar-sorok (ProductPrice) metaadat-olvasasa mas kerdes
+      if (a.where?.entityType === "Product" && a.select?.metadata)
+        throw new Error("olvasas elbukott");
+      return eredeti(args);
+    };
+    const { scheduler, kapott } = kor(db);
+
+    await scheduler.runOnce();
+
+    assert.deepEqual(kapott, [["prod-1"]]);
+    assert.equal(scheduler.allapot().lastRound!.orphanedLinks, null);
+  });
+
+  it("a futtato csak az orphaned-link megallast nem szamolja futasi hibanak", () => {
+    assert.equal(stoppedProductIsRunFailure("orphaned-link"), false);
+    for (const ok of [
+      "no-sku",
+      "ambiguous",
+      "medusa-write-failed",
+      "medusa-read-failed",
+      "broken-identity-chain",
+    ] as const)
+      assert.equal(stoppedProductIsRunFailure(ok), true, ok);
+  });
+});
+
+/**
+ * A KOR KET FELENEK KILEPESI KODJA ES A TERMEK-KUDARCOK FAJTANKENT (task t-20261116-vetito-felkodok, acrobot 53800). 2026-11-16-an a
+ * stage-en a `stopped` ures volt, a kor mégis FAILED (az ar-fel bukott: egy ambiguous-price). MI PIROSIT: a ket fel kodja nem
+ * latszik, vagy felcserelodik, vagy nem-futott felnel 0 all null helyett; az ar-futtato kudarcai a TERMEK-kudarcok koze keverednek
+ * (ugyanaz a hiba, mint az elso valtozat `stopped`-je); a fajta kulcsa szuretlen szoveg lehet; a `constructor` kulcs elrontja a
+ * szamlalot; a visszaadott allapot elo hivatkozas.
+ */
+describe("a kör két felének kilépési kódja és a termék-kudarcok fajtánként", () => {
+  const kor = (
+    projekcio: ProjectionRunner,
+    ar: ProjectionRunner,
+    kotesek: { entityId: string; lastSyncedAt?: Date | null }[] = [
+      { entityId: "prod-1" },
+    ],
+    lekepezesek: { entityId: string; lastSyncedAt: Date | null }[] = [],
+  ) => {
+    const { db } = adatbazis([termek()], lekepezesek, kotesek as never);
+    return new MedusaProjectionScheduler({
+      db,
+      runProjection: projekcio,
+      runPricing: ar,
+      environment: BEKAPCSOLVA,
+      logger: naplo().logger,
+    });
+  };
+  const kod =
+    (n: number): ProjectionRunner =>
+    async () =>
+      n;
+
+  it("a termek-fel bukik: projectionExit 1, pricingExit 0", async () => {
+    const scheduler = kor(kod(1), kod(0));
+
+    assert.equal(await scheduler.runOnce(), "FAILED");
+
+    const k = scheduler.allapot().lastRound!;
+    assert.equal(k.projectionExit, 1);
+    assert.equal(k.pricingExit, 0);
+  });
+
+  it("az ar-fel bukik (a termek-fel tiszta): projectionExit 0, pricingExit 1, es a termek-kudarcok ures", async () => {
+    const scheduler = kor(kod(0), kod(1));
+
+    assert.equal(await scheduler.runOnce(), "FAILED");
+
+    const k = scheduler.allapot().lastRound!;
+    assert.equal(k.projectionExit, 0);
+    assert.equal(k.pricingExit, 1);
+    assert.deepEqual(k.productFailures, {});
+  });
+
+  it("ami nem futott, az null (nem 0): minden termek naprakesz, nincs termek-vetites es ar-futas sem", async () => {
+    const scheduler = kor(
+      kod(1),
+      kod(1),
+      [{ entityId: "prod-1" }],
+      [{ entityId: "prod-1", lastSyncedAt: MOST }],
+    );
+
+    assert.equal(await scheduler.runOnce(), "SKIPPED");
+
+    const k = scheduler.allapot().lastRound!;
+    assert.equal(k.projectionExit, null);
+    assert.equal(k.pricingExit, null);
+    assert.equal(k.productFailures, null);
+  });
+
+  it("ha nem futott ar-futas (nincs kotott termek), a pricingExit null, a termek-fel kodja viszont megvan", async () => {
+    const scheduler = kor(kod(0), kod(1), []);
+
+    assert.equal(await scheduler.runOnce(), "APPLIED");
+
+    const k = scheduler.allapot().lastRound!;
+    assert.equal(k.projectionExit, 0);
+    assert.equal(k.pricingExit, null);
+  });
+
+  it("csak ar-ujraproba van (nincs esedekes termek): a termek-fel nem futott (projectionExit, productFailures null), az ar-fel igen (pricingExit 0)", async () => {
+    const ketOraja = new Date(MOST.getTime() - 2 * 60 * 60 * 1000);
+    const { db } = adatbazis(
+      [termek({ id: "prod-9" })],
+      [{ entityId: "prod-9", lastSyncedAt: new Date(MOST.getTime() + 1000) }],
+      [{ entityId: "prod-9", externalId: "prod_m9" }] as never,
+      [],
+      [
+        {
+          entityId: "prod-9",
+          lastSyncedAt: null,
+          metadata: { failedAt: ketOraja.toISOString() },
+        },
+      ],
+    );
+    const termekVetites = futtato(1);
+    const ar = arFuttato(0);
+    const scheduler = new MedusaProjectionScheduler({
+      db,
+      runProjection: termekVetites.run,
+      runPricing: ar.run,
+      environment: BEKAPCSOLVA,
+      logger: naplo().logger,
+      now: () => MOST,
+    });
+
+    assert.equal(await scheduler.runOnce(), "APPLIED");
+
+    assert.deepEqual(termekVetites.kapott, []);
+    assert.deepEqual(ar.kapott, [["prod-9"]]);
+    const k = scheduler.allapot().lastRound!;
+    assert.equal(k.projectionExit, null);
+    assert.equal(k.productFailures, null);
+    assert.equal(k.pricingExit, 0);
+  });
+
+  it("a termek-kudarcok fajtankent szamolnak, az ar-futtato kudarcai NEM kerulnek ide (azok a priceFailures-ben allnak)", async () => {
+    const scheduler = kor(
+      async (_ids, out) => {
+        out.failed?.("prod-1", "stopped");
+        out.failed?.("prod-1", "stopped");
+        out.failed?.("prod-1", "knowledge-projection");
+        return 1;
+      },
+      async (_ids, out) => {
+        out.failed?.("prod-1", "SKU-1: MEGÁLLT (ambiguous-price) x");
+        return 1;
+      },
+    );
+
+    await scheduler.runOnce();
+
+    const k = scheduler.allapot().lastRound!;
+    assert.deepEqual(k.productFailures, {
+      stopped: 2,
+      "knowledge-projection": 1,
+    });
+    assert.ok(k.priceFailures);
+    assert.equal(k.priceFailures!["ambiguous-price"], 1);
+  });
+
+  it("a fajta kulcsa szurt, az ures `unknown`, a `constructor` is szamolodik, es a visszaadott allapot masolat", async () => {
+    const scheduler = kor(async (_ids, out) => {
+      out.failed?.("p", "Bad Kind!");
+      out.failed?.("p", "");
+      out.failed?.("p", "constructor");
+      out.failed?.("p", "constructor");
+      return 1;
+    }, kod(0));
+    await scheduler.runOnce();
+
+    const elso = scheduler.allapot().lastRound!.productFailures!;
+    assert.deepEqual(elso, { badkind: 1, unknown: 1, constructor: 2 });
+    elso.badkind = 99;
+    assert.equal(scheduler.allapot().lastRound!.productFailures!.badkind, 1);
+  });
+});
+
+describe("a health az utolso sikertelen kor pillanatkepet megorzi (lastFailedRound)", () => {
+  const kor = (
+    projekcio: ProjectionRunner,
+    ar: ProjectionRunner,
+    lekepezesek: { entityId: string; lastSyncedAt: Date | null }[] = [],
+  ) => {
+    const { db } = adatbazis([termek()], lekepezesek, [
+      { entityId: "prod-1" },
+    ] as never);
+    return new MedusaProjectionScheduler({
+      db,
+      runProjection: projekcio,
+      runPricing: ar,
+      environment: BEKAPCSOLVA,
+      logger: naplo().logger,
+    });
+  };
+
+  it("egy FAILED kort a kovetkezo UR kor (SKIPPED) nem ir felul: a lastRound az ures kor, a lastFailedRound a FAILED", async () => {
+    const lekepezesek: { entityId: string; lastSyncedAt: Date | null }[] = [];
+    const scheduler = kor(
+      async (_ids, out) => {
+        out.failed?.("prod-1", "stopped");
+        return 1;
+      },
+      async () => 0,
+      lekepezesek,
+    );
+
+    assert.equal(await scheduler.runOnce(), "FAILED");
+    const elso = scheduler.allapot().lastRound!.startedAt;
+    lekepezesek.push({ entityId: "prod-1", lastSyncedAt: MOST });
+    assert.equal(await scheduler.runOnce(), "SKIPPED");
+
+    const allapot = scheduler.allapot();
+    assert.equal(allapot.lastRound!.outcome, "SKIPPED");
+    assert.equal(allapot.lastFailedRound!.outcome, "FAILED");
+    assert.equal(allapot.lastFailedRound!.startedAt, elso);
+    assert.equal(allapot.lastFailedRound!.projectionExit, 1);
+    assert.deepEqual(allapot.lastFailedRound!.productFailures, { stopped: 1 });
+  });
+
+  it("egy sikeres (APPLIED) kor sem torli: a sikeres kor nem bizonyitja, hogy a hiba megszunt", async () => {
+    let kilepes = 1;
+    const scheduler = kor(
+      async () => kilepes,
+      async () => 0,
+    );
+
+    assert.equal(await scheduler.runOnce(), "FAILED");
+    kilepes = 0;
+    assert.equal(await scheduler.runOnce(), "APPLIED");
+
+    const allapot = scheduler.allapot();
+    assert.equal(allapot.lastRound!.outcome, "APPLIED");
+    assert.equal(allapot.lastFailedRound!.outcome, "FAILED");
+    assert.equal(allapot.lastFailedRound!.projectionExit, 1);
+  });
+
+  it("az ERROR kor (a futtato dob) is megmarad", async () => {
+    let dob = true;
+    const scheduler = kor(
+      async () => {
+        if (dob) throw new Error("kapcsolat megszakadt");
+        return 0;
+      },
+      async () => 0,
+    );
+
+    await assert.rejects(() => scheduler.runOnce());
+    dob = false;
+    assert.equal(await scheduler.runOnce(), "APPLIED");
+
+    const allapot = scheduler.allapot();
+    assert.equal(allapot.lastFailedRound!.outcome, "ERROR");
+    assert.equal(allapot.lastRound!.outcome, "APPLIED");
+  });
+
+  it("CONTROL: ha nem volt sikertelen kor, a mezo null (a folyamat indulasa ota nem bukott semmi)", async () => {
+    const scheduler = kor(
+      async () => 0,
+      async () => 0,
+    );
+    assert.equal(scheduler.allapot().lastFailedRound, null);
+    assert.equal(await scheduler.runOnce(), "APPLIED");
+    assert.equal(scheduler.allapot().lastFailedRound, null);
+  });
+
+  it("a visszaadott lastFailedRound masolat, nem elo hivatkozas", async () => {
+    const scheduler = kor(
+      async (_ids, out) => {
+        out.failed?.("prod-1", "stopped");
+        return 1;
+      },
+      async () => 0,
+    );
+    await scheduler.runOnce();
+
+    const elso = scheduler.allapot().lastFailedRound!.productFailures!;
+    elso.stopped = 99;
+
+    assert.equal(
+      scheduler.allapot().lastFailedRound!.productFailures!.stopped,
+      1,
+    );
+  });
+});
+
+/*
+  AZ ÁR-FÉL ADAT-MEGÁLLÁSAI NEM BUKTATJÁK A KÖRT (t-20261117-vetito-ar-megallas, kártya 7ee90727, acrobot 54976 és 54985).
+  A stage-en 2026-11-17 17:44Z a kör FAILED volt `priceFailures {"price-not-whole-forint": 1, "own-price-missing": 2}` miatt:
+  három termék, amelynél egy ember dönt az adatról. ADR-017 szerint a FAILED a valódi futási hibát jelentse. MI FORDÍTJA PIROSRA:
+  egy adat-megállás FAILED-e teszi a kört; egy futási hiba (bolt olvasás/írás, ismeretlen fajta, termék nélküli bukás) APPLIED marad;
+  a számok eltűnnek a `priceFailures`-ből; a nyers `pricingExit` eltűnik.
+*/
+describe("az ár-félnek az emberi adat-megállásai nem teszik FAILED-dé a kört", () => {
+  const ADAT_ALLAPOTOK = [
+    "price-not-whole-forint",
+    "own-price-missing",
+    "mirror-price-missing",
+    "mirror-row-missing",
+    "authority-unknown",
+    "price-negative",
+    "ambiguous-price",
+    "foreign-currency-price-present",
+    "ambiguous-variant",
+  ];
+  const FUTASI_HIBAK = [
+    "medusa-read-failed",
+    "medusa-write-failed",
+    "write-not-visible",
+    "prices-not-returned",
+    "variant-lookup-truncated",
+    "tax-inclusive-not-set",
+    "no-product-link",
+    "variant-not-found",
+    "variant-identity-chain-broken",
+    "valami-uj-fajta",
+  ];
+
+  const kor = (ar: ProjectionRunner) => {
+    const { db } = adatbazis([termek()], [], [
+      { entityId: "prod-1", externalId: "prod_m1" },
+    ] as never);
+    return new MedusaProjectionScheduler({
+      db,
+      runProjection: futtato().run,
+      runPricing: ar,
+      environment: BEKAPCSOLVA,
+      logger: naplo().logger,
+      now: () => MOST,
+    });
+  };
+  const megall =
+    (fajta: string): ProjectionRunner =>
+    async (_ids, out) => {
+      out.failed?.("prod-1", `SKU-1: MEGÁLLT (${fajta}) részlet`);
+      return 1;
+    };
+
+  for (const fajta of ADAT_ALLAPOTOK)
+    it(`${fajta}: emberi adat-állapot, a kör APPLIED, a szám látszik`, async () => {
+      const scheduler = kor(megall(fajta));
+      assert.equal(await scheduler.runOnce(), "APPLIED");
+      const allapot = scheduler.allapot();
+      assert.deepEqual(allapot.lastRound!.priceFailures, { [fajta]: 1 });
+      assert.equal(allapot.lastRound!.pricingExit, 1);
+      assert.equal(allapot.lastFailedRound, null);
+    });
+
+  for (const fajta of FUTASI_HIBAK)
+    it(`${fajta}: futási hiba, a kör FAILED`, async () => {
+      const scheduler = kor(megall(fajta));
+      assert.equal(await scheduler.runOnce(), "FAILED");
+      assert.deepEqual(scheduler.allapot().lastRound!.priceFailures, {
+        [fajta]: 1,
+      });
+      assert.equal(scheduler.allapot().lastFailedRound!.outcome, "FAILED");
+    });
+
+  it("egy adat-megállás és egy futási hiba együtt: FAILED (a futási hiba nem bújik el)", async () => {
+    const scheduler = kor(async (_ids, out) => {
+      out.failed?.("prod-1", "SKU-1: MEGÁLLT (own-price-missing) üres");
+      out.failed?.("prod-1", "SKU-2: MEGÁLLT (medusa-write-failed) 500");
+      return 1;
+    });
+    assert.equal(await scheduler.runOnce(), "FAILED");
+  });
+
+  it("a termék nélküli bukás (a bolt hitelesítése) FAILED marad", async () => {
+    const scheduler = kor(async () => 1);
+    assert.equal(await scheduler.runOnce(), "FAILED");
+    assert.deepEqual(scheduler.allapot().lastRound!.priceFailures, {
+      "run-failed": 1,
+    });
+  });
+
+  it("a kivétellel leálló ár-futás FAILED marad", async () => {
+    const scheduler = kor(async () => {
+      throw new Error("váratlan");
+    });
+    assert.equal(await scheduler.runOnce(), "FAILED");
+    assert.deepEqual(scheduler.allapot().lastRound!.priceFailures, {
+      "run-threw": 1,
+    });
+  });
+
+  it("egy ismeretlen alakú üzenet (other) FAILED: a tévedés iránya a hangos", async () => {
+    const scheduler = kor(async (_ids, out) => {
+      out.failed?.("prod-1", "valami egészen más szöveg");
+      return 1;
+    });
+    assert.equal(await scheduler.runOnce(), "FAILED");
+    assert.deepEqual(scheduler.allapot().lastRound!.priceFailures, {
+      other: 1,
+    });
+  });
+});
+
+describe("a hiányzó márka-gyűjtemények köre (kártya ec82b629)", () => {
+  /**
+   * MI PIROSIT: a lépés kapcsoló nélkül is fut (a boltba ír); a termék-vetítés UTÁN fut (akkor a frissen leképezett
+   * márka termékei csak a következő körben kapnák a gyűjteményt); egy ütközés vagy megállás nem figyelmeztetés a
+   * naplóban; egy hiba megállítja a termékek körét; a változás nem kerül a naplóba.
+   */
+  const ures = () =>
+    adatbazis([termek()], [{ entityId: "prod-1", lastSyncedAt: MOST }]).db;
+  const BEKAPCS = { ...BEKAPCSOLVA, MEDUSA_ENSURE_BRAND_COLLECTIONS: "true" };
+  const kesz = {
+    status: "applied" as const,
+    planned: {
+      create: 2,
+      mapOnly: 0,
+      staleMapping: 0,
+      skip: 5,
+      conflict: 0,
+      skipArchived: 0,
+      handleTaken: 0,
+      linkedByHandle: 0,
+      handleCurated: 0,
+      handleOtherBrand: 0,
+      handleStaleMapping: 0,
+      handleUnchecked: 0,
+    },
+    created: 2,
+    linkedOnly: 0,
+    relinked: 0,
+    touched: 2,
+    conflicts: [] as string[],
+    handleTaken: [] as string[],
+    failures: [],
+  };
+
+  it("kikapcsolva (alapból) nem fut", async () => {
+    let hivas = 0;
+    const scheduler = new MedusaProjectionScheduler({
+      db: ures(),
+      runProjection: futtato().run,
+      runPricing: arFuttato().run,
+      environment: BEKAPCSOLVA,
+      logger: naplo().logger,
+      runBrandCollections: async () => {
+        hivas += 1;
+        return kesz;
+      },
+    });
+    await scheduler.runOnce();
+    assert.equal(hivas, 0);
+  });
+
+  it("bekapcsolva a termék-vetítés ELŐTT fut, üres körben is, és a változást naplózza", async () => {
+    const sorrend: string[] = [];
+    const n = naplo();
+    const { run } = futtato(0);
+    const scheduler = new MedusaProjectionScheduler({
+      db: adatbazis([termek()], []).db,
+      runProjection: async (ids, out) => {
+        sorrend.push("termekek");
+        return run(ids, out);
+      },
+      runPricing: arFuttato().run,
+      environment: BEKAPCS,
+      logger: n.logger,
+      runBrandCollections: async () => {
+        sorrend.push("markak");
+        return kesz;
+      },
+    });
+    await scheduler.runOnce();
+    assert.deepEqual(sorrend, ["markak", "termekek"]);
+    assert.ok(
+      n.sorok.some(
+        (s) => s.includes("2 létrehozva") && s.includes("2 márka megérintve"),
+      ),
+      n.sorok.join("\n"),
+    );
+  });
+
+  it("üres körben is lefut (nincs esedékes termék, a márkát mégis biztosítani kell)", async () => {
+    let hivas = 0;
+    const scheduler = new MedusaProjectionScheduler({
+      db: ures(),
+      runProjection: futtato().run,
+      runPricing: arFuttato().run,
+      environment: BEKAPCS,
+      logger: naplo().logger,
+      runBrandCollections: async () => {
+        hivas += 1;
+        return { status: "unchanged" as const, planned: kesz.planned };
+      },
+    });
+    assert.equal(await scheduler.runOnce(), "SKIPPED");
+    assert.equal(hivas, 1);
+  });
+
+  it("a változatlan kör nem ír a naplóba, az ütközés és a megállás figyelmeztetés", async () => {
+    const esetek: [
+      (
+        | Awaited<
+            ReturnType<
+              NonNullable<
+                ConstructorParameters<typeof MedusaProjectionScheduler>[0]
+              >["runBrandCollections" & keyof object]
+            >
+          >
+        | { status: "unchanged"; planned: typeof kesz.planned }
+        | { status: "refused"; reason: string }
+        | typeof kesz
+      ),
+      string | null,
+      "warn" | "log" | null,
+    ][] = [
+      [{ status: "unchanged", planned: kesz.planned }, null, null],
+      [
+        { ...kesz, created: 0, touched: 0, conflicts: ["brand-9"] },
+        "ÜTKÖZÉS, érintetlen marad: brand-9",
+        "warn",
+      ],
+      [
+        { status: "refused", reason: "a lista csonkolt" },
+        "a lépés megállt (a lista csonkolt)",
+        "warn",
+      ],
+    ];
+    for (const [eredmeny, szoveg, szint] of esetek) {
+      const figyelmeztetesek: string[] = [];
+      const sorok: string[] = [];
+      const scheduler = new MedusaProjectionScheduler({
+        db: ures(),
+        runProjection: futtato().run,
+        runPricing: arFuttato().run,
+        environment: BEKAPCS,
+        logger: {
+          log: (m) => void sorok.push(m),
+          warn: (m) => void figyelmeztetesek.push(m),
+          error: () => undefined,
+        },
+        runBrandCollections: async () => eredmeny as never,
+      });
+      await scheduler.runOnce();
+      if (szoveg === null) {
+        assert.ok(
+          !sorok
+            .concat(figyelmeztetesek)
+            .some((s) => s.startsWith("Márka-gyűjtemények")),
+        );
+      } else {
+        const hova = szint === "warn" ? figyelmeztetesek : sorok;
+        assert.ok(
+          hova.some((s) => s.includes(szoveg)),
+          `${szint}: ${[...sorok, ...figyelmeztetesek].join("\n")}`,
+        );
+      }
+    }
+  });
+
+  /**
+   * A LEPES A KOR ALLAPOTABAN (acrobot 13:10, a stage-en a lepes eredmenye meretlen volt). MI PIROSIT: ha a kikapcsolt lepes
+   * `null` maradna (a hianyzo es a rossz alakban allo kapcsolo megkulonboztethetetlen); ha a nyers kapcsolo-ertek a pillanatkepbe
+   * kerulne; ha egy lefutott, egy megallt es egy dobo lepes ugyanazt mutatna; ha a kovetkezo kor az elozo szamait vinne tovabb;
+   * ha a health olvaso elo hivatkozast kapna.
+   */
+  const lepes = (env: NodeJS.ProcessEnv, run?: () => Promise<unknown>) =>
+    new MedusaProjectionScheduler({
+      db: ures(),
+      runProjection: futtato().run,
+      runPricing: arFuttato().run,
+      environment: env,
+      logger: naplo().logger,
+      ...(run ? { runBrandCollections: run as never } : {}),
+    });
+  const allapotuk = (scheduler: MedusaProjectionScheduler) =>
+    scheduler.allapot().lastRound!.steps.brandCollections as Record<
+      string,
+      unknown
+    > & { planned?: { create: number } };
+
+  it("a kapcsoló állapota a pillanatképben: hiányzik, rossz alakban áll", async () => {
+    const hianyzik = lepes(BEKAPCSOLVA);
+    await hianyzik.runOnce();
+    assert.deepEqual(allapotuk(hianyzik), {
+      enabled: false,
+      switchPresent: false,
+      switchLooksTrue: false,
+    });
+    const rossz = lepes({
+      ...BEKAPCSOLVA,
+      MEDUSA_ENSURE_BRAND_COLLECTIONS: '"titkos-true"',
+    });
+    await rossz.runOnce();
+    assert.deepEqual(allapotuk(rossz), {
+      enabled: false,
+      switchPresent: true,
+      switchLooksTrue: false,
+    });
+    const idezojeles = lepes({
+      ...BEKAPCSOLVA,
+      MEDUSA_ENSURE_BRAND_COLLECTIONS: '"true"',
+    });
+    await idezojeles.runOnce();
+    assert.deepEqual(allapotuk(idezojeles), {
+      enabled: false,
+      switchPresent: true,
+      switchLooksTrue: true,
+    });
+    assert.ok(!JSON.stringify(rossz.allapot()).includes("titkos"));
+  });
+
+  it("a lefutott, a megállt és a dobó lépés három különböző érték", async () => {
+    const valtozatlan = lepes(BEKAPCS, async () => ({
+      status: "unchanged",
+      planned: { ...kesz.planned, create: 45 },
+    }));
+    await valtozatlan.runOnce();
+    assert.equal(allapotuk(valtozatlan).status, "unchanged");
+    assert.equal(allapotuk(valtozatlan).planned!.create, 45);
+
+    const megallt = lepes(BEKAPCS, async () => ({
+      status: "refused",
+      reason: "a lista csonkolt",
+    }));
+    await megallt.runOnce();
+    assert.equal(allapotuk(megallt).status, "refused");
+    assert.equal(allapotuk(megallt).reason, "a lista csonkolt");
+
+    const dobo = lepes(BEKAPCS, async () => {
+      throw new Error("HTTP 400 handle exists");
+    });
+    await dobo.runOnce();
+    assert.deepEqual(allapotuk(dobo), {
+      enabled: true,
+      failed: true,
+      error: "HTTP 400 handle exists",
+    });
+  });
+
+  it("a következő kör nem viszi tovább az előző számait, és az állapot másolat", async () => {
+    let kor = 0;
+    const scheduler = lepes(BEKAPCS, async () => {
+      kor += 1;
+      return kor === 1 ? kesz : { status: "unchanged", planned: kesz.planned };
+    });
+    await scheduler.runOnce();
+    const elso = allapotuk(scheduler);
+    assert.equal(elso.status, "applied");
+    assert.equal(elso.created, 2);
+    elso.planned!.create = 999;
+    elso.created = 999;
+    assert.equal(allapotuk(scheduler).planned!.create, 2);
+    assert.equal(allapotuk(scheduler).created, 2);
+    await scheduler.runOnce();
+    assert.equal(allapotuk(scheduler).status, "unchanged");
+    assert.equal(allapotuk(scheduler).created, 0);
+  });
+
+  it("egy hiba a naplóba megy, és a termékek köre fut tovább", async () => {
+    const n = naplo();
+    const { run, kapott } = futtato(0);
+    const scheduler = new MedusaProjectionScheduler({
+      db: adatbazis([termek()], []).db,
+      runProjection: run,
+      runPricing: arFuttato().run,
+      environment: BEKAPCS,
+      logger: n.logger,
+      runBrandCollections: async () => {
+        throw new Error("HTTP 502");
+      },
+    });
+    assert.equal(await scheduler.runOnce(), "APPLIED");
+    assert.deepEqual(kapott, [["prod-1"]]);
+    assert.ok(
+      n.sorok.some((s) =>
+        s.startsWith("Márka-gyűjtemények: a kör nem futott le"),
+      ),
+      n.sorok.join("\n"),
+    );
   });
 });

@@ -1,6 +1,8 @@
 import {
   WEBSHOP_CARRIER_NOTE_MAX,
   WEBSHOP_CUSTOMER_NOTE_MAX,
+  WEBSHOP_MANUAL_REFUND_NOTE_MAX,
+  type WebshopOrderManualRefundSettleInput,
   type WebshopOrderAddressInput,
   type WebshopOrderMethodInput,
   type WebshopOrderNotesInput,
@@ -62,6 +64,17 @@ export class WebshopOrderNotesDto implements WebshopOrderNotesInput {
   carrierNote?: string;
 }
 
+/**
+ * A kézi kártya-visszatérítés rendezése (kártya abf3f8f4). CSAK a megjegyzés jön a kérésből: a „ki” a bejelentkezett felhasználó, a
+ * szolgáltatás tölti (barracuda, commerce #904: nem a böngészőből jövő törzsből).
+ */
+export class WebshopOrderManualRefundSettleDto implements WebshopOrderManualRefundSettleInput {
+  @IsOptional()
+  @IsString()
+  @MaxLength(WEBSHOP_MANUAL_REFUND_NOTE_MAX)
+  note?: string;
+}
+
 /** Egy kijelölt tétel a bontáshoz. */
 export class WebshopOrderSplitLineDto {
   @IsString() @MinLength(1) @MaxLength(100) itemId!: string;
@@ -84,4 +97,14 @@ export class WebshopOrderSplitDto implements WebshopOrderSplitInput {
 export class WebshopOrderMethodDto implements WebshopOrderMethodInput {
   @IsString() @MinLength(1) @MaxLength(100) optionId!: string;
   @IsOptional() @IsString() @MinLength(1) @MaxLength(100) pointId?: string;
+}
+
+/**
+ * A kézi hűségpont-mozgás (kártya dfb79916): egész, előjeles, nem nulla pont, kötelező indok, és a párbeszédablak
+ * kérés-azonosítója (a webshop idempotencia-kulcsa: az újraküldés egyszer tárolódik). A tartományt a szolgáltatás is méri.
+ */
+export class WebshopLoyaltyAdjustmentDto {
+  @IsInt() points!: number;
+  @IsString() @MinLength(1) @MaxLength(500) reason!: string;
+  @IsString() @MinLength(1) @MaxLength(100) requestId!: string;
 }

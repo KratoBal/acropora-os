@@ -1,36 +1,46 @@
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
-  StyleSheet,
   Switch,
   Text,
   TextInput,
   View,
+  Alert,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { ConnectivityBanner } from "@/components/offline/ConnectivityBanner";
-import { PhotoFieldInput } from "@/components/operations-log/PhotoFieldInput";
+import {
+  FieldRow,
+  createRecordStyles,
+} from "@/components/operations-log/record-ui";
 import { ApiError } from "@/lib/api/client";
 import {
   createOperationsEntry,
   uploadOperationsEntryPhoto,
-  type OperationsTemplateField,
 } from "@/lib/api/operations-log";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { getServiceCapabilities } from "@/lib/auth/webshop-authorization";
 import { deviceConnectivity, useIsOnline } from "@/lib/offline/connectivity";
+import { offlineDatabase } from "@/lib/offline/database";
+import {
+  deleteOperationsDraft,
+  loadOperationsDraft,
+  saveOperationsDraft,
+} from "@/lib/offline/operations-draft-store";
 import {
   enqueueOperationsEntry,
   enqueuePhoto,
 } from "@/lib/offline/queue-store";
+import { confirmQueuedAndLeave } from "@/lib/offline/queued-confirmation";
 import { saveOrQueue } from "@/lib/offline/save-or-queue";
+import { entryDraftKey } from "@/lib/operations-log/entry-draft";
 import {
   buildOperationsEntry,
   emptyOperationsEntryForm,
@@ -43,9 +53,9 @@ import {
   loadOperationsColleagues,
   loadOperationsTemplates,
 } from "@/lib/operations-log/operations-load";
+import { selectableColleagues } from "@/lib/operations-log/participants";
 import { operationsPhotoClientKey } from "@/lib/operations-log/photo-key";
 import { useAppTheme } from "@/lib/theme/useAppTheme";
-import type { ThemeTokens } from "@/lib/theme/tokens";
 
 /**
  * ÜZEMELTETÉSI NAPLÓ BEJEGYZÉS RÖGZÍTÉSE (task os-uzemeltetesi-naplo, S2c).
@@ -75,7 +85,7 @@ export default function RecordOperationsEntryScreen() {
   const capabilities = user ? getServiceCapabilities(user) : null;
   const online = useIsOnline();
   const { tokens } = useAppTheme();
-  const styles = useMemo(() => createStyles(tokens), [tokens]);
+  const styles = useMemo(() => createRecordStyles(tokens), [tokens]);
 
   const enabled = Boolean(
     assetId && capabilities?.operationsLogRecord && status === "authenticated",
@@ -167,6 +177,8 @@ export default function RecordOperationsEntryScreen() {
         return;
       }
       const { outcome, photoMessage } = result;
+      // a rögzítés fent van vagy a sorban várja a feltöltést: a piszkozatra nincs többé szükség ("rejected" és "lost" ágon marad)
+      if (outcome.type === "saved" || outcome.type === "queued") discardDraft();
       if (outcome.type === "saved") {
         // a rögzítés fent van; a képekről szóló mondat a következő képernyőn már nem látszana, ezért itt maradunk, ha volt mit mondani
         if (photoMessage) setNotice(`A rögzítés felment. ${photoMessage}`);
@@ -175,8 +187,13 @@ export default function RecordOperationsEntryScreen() {
         return;
       }
       if (outcome.type === "queued") {
-        setNotice([outcome.message, photoMessage].filter(Boolean).join(" "));
+        // Balázs 2026-11-17: not an empty form in place, but a confirmation and back to where the recording started
         setForm(emptyOperationsEntryForm());
+        confirmQueuedAndLeave(
+          [outcome.message, photoMessage].filter(Boolean).join(" "),
+          () => router.back(),
+          Alert.alert,
+        );
         return;
       }
       // "rejected" vagy "lost": az űrlap tartalma megmarad, a szerelő javíthat és újra próbálkozhat.
@@ -192,6 +209,85 @@ export default function RecordOperationsEntryScreen() {
       });
     },
   });
+
+  /**
+   * A FÉLBEHAGYOTT RÖGZÍTÉS PISZKOZATA (`entry-draft.ts`: miért kell). A képernyő megnyitásakor visszatölti a mentett űrlapot (ha van,
+   * és nem régebbi 24 óránál), minden változás után rövid késleltetéssel menti, a képernyő megszűnésekor (zárolás, kényszerű
+   * újra-belépés) a még el nem mentett utolsó változást is. A sikeres mentés, a sorba tétel és a „Mégse" törli.
+   * A HOROGNAK AZ ELSŐ KORAI VISSZATÉRÉS ELŐTT KELL ÁLLNIA: a `status` változásakor a képernyő `/login`-ra irányít, és a horog-
+   * sorrend nem borulhat.
+   */
+  const draftKey =
+    user && assetId && templateId
+      ? entryDraftKey(user.id, assetId, templateId)
+      : null;
+  const [draftLoaded, setDraftLoaded] = useState(false);
+  const unsavedDraft = useRef(false);
+  const latest = useRef({ draftKey, form });
+  useEffect(() => {
+    latest.current = { draftKey, form };
+  }, [draftKey, form]);
+
+  useEffect(() => {
+    if (!draftKey) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const draft = await loadOperationsDraft(
+          await offlineDatabase(),
+          draftKey,
+        );
+        if (cancelled) return;
+        if (draft) {
+          setForm(draft);
+          setNotice(
+            "Visszaállítottam a félbehagyott rögzítést: a beírt adatok és a kiválasztott képek megvannak.",
+          );
+        }
+      } catch {
+        // a piszkozat kényelem: egy elhasalt betöltés üres űrlapot ad, nem hibát
+      }
+      if (!cancelled) setDraftLoaded(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [draftKey]);
+
+  useEffect(() => {
+    if (!draftKey || !draftLoaded) return;
+    unsavedDraft.current = true;
+    const timer = setTimeout(() => {
+      void offlineDatabase()
+        .then((database) => saveOperationsDraft(database, draftKey, form))
+        .then((saved) => {
+          if (saved) unsavedDraft.current = false;
+        })
+        .catch(() => undefined);
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [draftKey, draftLoaded, form]);
+
+  // a képernyő megszűnésekor (zárolás) a még el nem mentett utolsó változás sem veszhet el
+  useEffect(
+    () => () => {
+      const { draftKey: key, form: last } = latest.current;
+      if (!key || !unsavedDraft.current) return;
+      void offlineDatabase()
+        .then((database) => saveOperationsDraft(database, key, last))
+        .catch(() => undefined);
+    },
+    [],
+  );
+
+  /** A piszkozat törlése: a rögzítés felment vagy sorba került, vagy a kolléga a „Mégse"-t nyomta. */
+  function discardDraft() {
+    unsavedDraft.current = false;
+    if (!draftKey) return;
+    void offlineDatabase()
+      .then((database) => deleteOperationsDraft(database, draftKey))
+      .catch(() => undefined);
+  }
 
   if (status !== "authenticated" || !user) return <Redirect href="/login" />;
   if (!capabilities?.operationsLogRecord) return <Redirect href="/" />;
@@ -212,18 +308,30 @@ export default function RecordOperationsEntryScreen() {
   const startedLabel = form.startedAt
     ? form.startedAt.toLocaleTimeString("hu-HU", { timeStyle: "short" })
     : null;
+  // a bejelentkezett felhasználó nem választható résztvevő (a rögzítő mindig résztvevő): lásd `participants.ts`
+  const selectableList = selectableColleagues(
+    colleagues.data?.items ?? [],
+    user?.id,
+  );
   const fromCache =
     templates.data?.fromCache === true || colleagues.data?.fromCache === true;
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={["bottom", "left", "right"]}>
+    <SafeAreaView
+      style={styles.safeArea}
+      edges={["top", "bottom", "left", "right"]}
+    >
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
         <View style={styles.navBar}>
           <Pressable
-            onPress={() => router.back()}
+            onPress={() => {
+              // a „Mégse" szándékos eldobás: a piszkozat nem tér vissza a következő megnyitáskor
+              discardDraft();
+              router.back();
+            }}
             disabled={mutation.isPending}
           >
             <Text style={styles.navCancel}>Mégse</Text>
@@ -335,9 +443,9 @@ export default function RecordOperationsEntryScreen() {
                 <Text style={styles.hint}>
                   Te automatikusan szerepelsz. Ki dolgozott még veled?
                 </Text>
-                {colleagues.data && colleagues.data.items.length > 0 ? (
+                {selectableList.length > 0 ? (
                   <View style={styles.chips}>
-                    {colleagues.data.items.map((colleague) => {
+                    {selectableList.map((colleague) => {
                       const selected = form.participantIds.includes(
                         colleague.id,
                       );
@@ -434,213 +542,4 @@ export default function RecordOperationsEntryScreen() {
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
-}
-
-function FieldRow(props: {
-  field: OperationsTemplateField;
-  divider: boolean;
-  form: OperationsEntryForm;
-  invalid: boolean;
-  onValue: (value: string | boolean) => void;
-  onPhotos: (files: OperationsEntryForm["photos"][string]) => void;
-  styles: ReturnType<typeof createStyles>;
-  tokens: ThemeTokens;
-}) {
-  const { field, form, styles, tokens } = props;
-  const raw = form.values[field.key];
-  const label = field.required ? `${field.label} *` : field.label;
-  return (
-    <View style={[styles.paramRow, props.divider && styles.paramRowDivider]}>
-      <Text style={styles.paramRowLabel}>{label}</Text>
-      {field.type === "NUMBER" ? (
-        <View style={styles.paramRowInputWrap}>
-          <TextInput
-            value={typeof raw === "string" ? raw : ""}
-            onChangeText={props.onValue}
-            keyboardType="decimal-pad"
-            placeholder="—"
-            placeholderTextColor={tokens.textMuted}
-            style={[
-              styles.paramRowInput,
-              props.invalid && styles.paramRowInputError,
-            ]}
-          />
-          {field.unit ? (
-            <Text style={styles.paramRowUnit}>{field.unit}</Text>
-          ) : null}
-        </View>
-      ) : field.type === "BOOLEAN" ? (
-        <View style={styles.yesNo}>
-          {([true, false] as const).map((choice) => (
-            <Pressable
-              key={String(choice)}
-              onPress={() => props.onValue(choice)}
-              style={[
-                styles.yesNoButton,
-                raw === choice && styles.yesNoSelected,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.yesNoText,
-                  raw === choice && styles.yesNoTextSelected,
-                ]}
-              >
-                {choice ? "Igen" : "Nem"}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-      ) : field.type === "TEXT" ? (
-        <TextInput
-          value={typeof raw === "string" ? raw : ""}
-          onChangeText={props.onValue}
-          placeholder="—"
-          placeholderTextColor={tokens.textMuted}
-          style={[styles.textInput, props.invalid && styles.paramRowInputError]}
-          maxLength={ENTRY_LIMITS.textMax}
-          multiline
-        />
-      ) : (
-        <PhotoFieldInput
-          files={form.photos[field.key] ?? []}
-          onChange={props.onPhotos}
-          max={ENTRY_LIMITS.photosPerFieldMax}
-        />
-      )}
-    </View>
-  );
-}
-
-function createStyles(t: ThemeTokens) {
-  return StyleSheet.create({
-    safeArea: { flex: 1, backgroundColor: t.background },
-    flex: { flex: 1 },
-    container: { padding: 18, paddingBottom: 48, gap: 14 },
-    navBar: {
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "space-between",
-      paddingHorizontal: 18,
-      paddingTop: 8,
-      paddingBottom: 12,
-      borderBottomWidth: 1,
-      borderBottomColor: t.border,
-      backgroundColor: t.surface,
-      gap: 12,
-    },
-    navCancel: { color: t.accent, fontSize: 14 },
-    navTitle: {
-      color: t.textPrimary,
-      fontSize: 16,
-      fontWeight: "800",
-      flexShrink: 1,
-    },
-    navSave: { color: t.accent, fontSize: 14, fontWeight: "800" },
-    assetName: { color: t.textPrimary, fontSize: 18, fontWeight: "800" },
-    paramCard: {
-      backgroundColor: t.surface,
-      borderColor: t.border,
-      borderWidth: 1,
-      borderRadius: 14,
-      overflow: "hidden",
-    },
-    paramRow: {
-      gap: 8,
-      paddingHorizontal: 14,
-      paddingVertical: 12,
-    },
-    paramRowDivider: { borderTopWidth: 1, borderTopColor: t.border },
-    paramRowLabel: { color: t.textPrimary, fontSize: 14, fontWeight: "700" },
-    paramRowInputWrap: { flexDirection: "row", alignItems: "center", gap: 6 },
-    paramRowInput: {
-      color: t.textPrimary,
-      fontSize: 15,
-      textAlign: "right",
-      minWidth: 96,
-      flex: 1,
-      borderWidth: 1,
-      borderColor: t.border,
-      borderRadius: 8,
-      paddingHorizontal: 8,
-      paddingVertical: 6,
-      backgroundColor: t.background,
-    },
-    paramRowInputError: { borderColor: t.danger },
-    paramRowUnit: { color: t.textSecondary, fontSize: 12, minWidth: 40 },
-    textInput: {
-      color: t.textPrimary,
-      fontSize: 15,
-      borderWidth: 1,
-      borderColor: t.border,
-      borderRadius: 8,
-      paddingHorizontal: 10,
-      paddingVertical: 8,
-      minHeight: 44,
-      backgroundColor: t.background,
-    },
-    yesNo: { flexDirection: "row", gap: 8 },
-    yesNoButton: {
-      flex: 1,
-      borderWidth: 1,
-      borderColor: t.border,
-      borderRadius: 10,
-      paddingVertical: 10,
-      alignItems: "center",
-      backgroundColor: t.background,
-    },
-    yesNoSelected: { backgroundColor: t.accent, borderColor: t.accent },
-    yesNoText: { color: t.textPrimary, fontSize: 14, fontWeight: "700" },
-    yesNoTextSelected: { color: t.textOnAccent },
-    section: {
-      backgroundColor: t.surface,
-      borderColor: t.border,
-      borderWidth: 1,
-      borderRadius: 14,
-      padding: 14,
-      gap: 10,
-    },
-    sectionTitle: { color: t.textPrimary, fontSize: 15, fontWeight: "800" },
-    timeRow: { flexDirection: "row", alignItems: "center", gap: 12 },
-    startButton: {
-      borderWidth: 1,
-      borderColor: t.accent,
-      borderRadius: 10,
-      paddingHorizontal: 16,
-      paddingVertical: 10,
-    },
-    startButtonText: { color: t.accent, fontSize: 14, fontWeight: "800" },
-    timeValue: { color: t.textPrimary, fontSize: 15 },
-    chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-    chip: {
-      borderWidth: 1,
-      borderColor: t.border,
-      borderRadius: 999,
-      paddingHorizontal: 12,
-      paddingVertical: 6,
-      backgroundColor: t.background,
-    },
-    chipSelected: { backgroundColor: t.accent, borderColor: t.accent },
-    chipText: { color: t.textPrimary, fontSize: 13 },
-    chipTextSelected: { color: t.textOnAccent, fontWeight: "700" },
-    switchRow: {
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "space-between",
-    },
-    input: {
-      color: t.textPrimary,
-      fontSize: 15,
-      borderWidth: 1,
-      borderColor: t.border,
-      borderRadius: 10,
-      paddingHorizontal: 12,
-      paddingVertical: 10,
-      backgroundColor: t.background,
-    },
-    notesInput: { minHeight: 70, textAlignVertical: "top" },
-    hint: { color: t.textSecondary, fontSize: 12 },
-    notice: { color: t.accent, fontSize: 13 },
-    error: { color: t.danger, fontSize: 13 },
-  });
 }

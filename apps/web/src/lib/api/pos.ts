@@ -1,9 +1,17 @@
 import type {
+  CreatePosInternalUseInput,
+  CreatePosLoyaltyReversalInput,
   CreatePosSaleInput,
+  PosCustomerLookup,
+  PosInternalUseListResponse,
+  PosInternalUseResult,
+  PosInternalUseSummaryResponse,
+  PosLoyaltyReversalView,
   PosProductSearchResult,
   PosPaymentSummaryResponse,
   PosSaleDetail,
   PosSaleListResponse,
+  PosSaleLoyaltyReversals,
   PosSaleResult,
 } from "@acropora/types";
 
@@ -34,6 +42,14 @@ export const posApi = {
       token,
     );
   },
+  /** A vevő-mező: vevőszám szerint (a QR is ezt hordozza); 404, ha nincs ilyen. */
+  lookupCustomer(token: string, number: string) {
+    const params = new URLSearchParams({ number });
+    return apiRequest<PosCustomerLookup>(
+      `/pos/customers/lookup?${params.toString()}`,
+      token,
+    );
+  },
   createSale(token: string, input: CreatePosSaleInput) {
     return apiRequest<PosSaleResult>(`/pos/sales`, token, {
       method: "POST",
@@ -54,10 +70,54 @@ export const posApi = {
       token,
     );
   },
+  // a „Belső felhasználás” (kártya ec51e614): saját rekord, nem eladás
+  createInternalUse(token: string, input: CreatePosInternalUseInput) {
+    return apiRequest<PosInternalUseResult>(`/pos/internal-uses`, token, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
+  },
+  listInternalUses(token: string, query: PosSaleListQuery) {
+    return apiRequest<PosInternalUseListResponse>(
+      `/pos/internal-uses?${listQueryString(query)}`,
+      token,
+    );
+  },
+  // a budapesti napok belső felhasználása beszerzési értéken, az ár nélküli tételek külön (kártya ada14a7c)
+  internalUseSummary(token: string, query: { from: string; to: string }) {
+    const params = new URLSearchParams({ from: query.from, to: query.to });
+    return apiRequest<PosInternalUseSummaryResponse>(
+      `/pos/internal-uses/summary?${params.toString()}`,
+      token,
+    );
+  },
   getSale(token: string, id: string) {
     return apiRequest<PosSaleDetail>(
       `/pos/sales/${encodeURIComponent(id)}`,
       token,
+    );
+  },
+  // az eladás pontja és visszavonásai (d21d0594): csak a pont, a pénz és a készlet nem változik
+  saleLoyaltyReversals(token: string, id: string) {
+    return apiRequest<PosSaleLoyaltyReversals>(
+      `/pos/sales/${encodeURIComponent(id)}/loyalty-reversals`,
+      token,
+    );
+  },
+  reverseSaleLoyalty(
+    token: string,
+    id: string,
+    input: CreatePosLoyaltyReversalInput,
+  ) {
+    return apiRequest<PosLoyaltyReversalView>(
+      `/pos/sales/${encodeURIComponent(id)}/loyalty-reversals`,
+      token,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      },
     );
   },
 };

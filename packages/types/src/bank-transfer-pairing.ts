@@ -11,7 +11,15 @@ export type BankTransferRefusalValue =
   | "DIFFERENT_CUSTOMERS"
   | "AMOUNT_MISMATCH"
   | "ALREADY_PAID"
-  | "CREDIT_USED";
+  | "PAID_EARLIER"
+  | "PROFORMA"
+  | "REFUNDED"
+  | "CREDIT_USED"
+  | "OTHER_SYSTEM"
+  | "OTHER_PROGRAM"
+  | "OWN_ACCOUNT"
+  | "CARD_SETTLEMENT"
+  | "PAYMENT_PROVIDER";
 
 /** What the invoice numbers decide against the credit. */
 export type BankTransferDecisionView =
@@ -28,6 +36,8 @@ export type BankTransferDecisionView =
       /** the person-readable sentence */
       reason: string;
       detail: string;
+      /** ALREADY_PAID, but another credit names the same invoice too: one of them may be a double payment */
+      possibleDouble?: boolean;
     };
 
 export interface BankTransferCreditView {
@@ -61,7 +71,60 @@ export const BANK_TRANSFER_REFUSAL_TEXT: Readonly<
   DIFFERENT_CUSTOMERS: "A számlák nem ugyanannak a vevőnek szólnak.",
   AMOUNT_MISMATCH:
     "Az összeg nem egyezik a számlák nyitott összegével, ezért nem írom be.",
-  ALREADY_PAID: "Mindegyik számla már ki van fizetve.",
+  ALREADY_PAID:
+    "A Számlázz.hu ezt az utalást már a számlára könyvelte, nincs teendő.",
+  PAID_EARLIER:
+    "A számla már korábban ki lett fizetve, ez a jóváírás nem az a kifizetés: lehet, hogy kétszer fizették. Nézd meg, és ha igen, utald vissza.",
+  PROFORMA:
+    "Díjbekérő kifizetése: a számlát a Számlázz.hu automatikusan állítja ki (Autokassza), ezen a lapon nincs mit beírni. Kifizetett számla még nincs hozzá: ha nem jelenik meg, nézd meg a Számlázz.hu-ban.",
+  REFUNDED:
+    "A számlát sztornózták, és az utalt összeget visszautalták: nincs teendő, a Számlázz.hu-ba nem írunk.",
   CREDIT_USED:
     "Ezt a jóváírást már más számla kifizetéseként beírtuk; egy utalás pénze nem zárhat le két számlát.",
+  OTHER_SYSTEM:
+    "Ez eBIZ-számla (EINV): a kifizetése nem a Számlázz.hu-ba íródik, ezen a lapon nincs mit beírni.",
+  OTHER_PROGRAM:
+    "A számla a CASHMAN-ben készült, a Számlázz.hu nem ismeri: a kifizetését a CASHMAN-ben kell rögzíteni, ezen a lapon nincs mit beírni.",
+  OWN_ACCOUNT:
+    "A saját cég nevén érkezett jóváírás (átvezetés, devizaváltás): nem ügyfélfizetés, nincs mit párosítani.",
+  CARD_SETTLEMENT:
+    "Bankkártya-elfogadói elszámolás (OTP): összesített jóváírás, nem egy számla kifizetése, ezen a lapon nincs mit párosítani.",
+  PAYMENT_PROVIDER:
+    "SimplePay-elszámolás: összesített jóváírás, a SimplePay saját elszámolási útján rendeződik, ezen a lapon nincs mit párosítani.",
+};
+
+/** ALREADY_PAID with a second credit naming the same invoice: the sentence that replaces the plain one. */
+export const BANK_TRANSFER_POSSIBLE_DOUBLE_TEXT =
+  "A Számlázz.hu ezt az utalást már a számlára könyvelte, de egy másik jóváírás is ugyanezt a számlát nevezi meg: lehet, hogy kétszer fizették. Nézd meg a két jóváírást.";
+
+/**
+ * The credits that need nobody (the second survey, 2026-11-18, Luca's three rows): the calm badge a row carries instead of
+ * "Kézi párosítás kell". Already paid and refunded are done (green), a díjbekérő waits for Számlázz.hu's own invoicing and its paid invoice (amber: nothing to write, but a person sees it if the invoice does not come).
+ */
+export const BANK_TRANSFER_SETTLED_BADGE: Readonly<
+  Partial<
+    Record<
+      BankTransferRefusalValue,
+      { label: string; variant: "success" | "grey" | "amber" }
+    >
+  >
+> = {
+  ALREADY_PAID: { label: "Rendben: a Számlázz.hu beírta", variant: "success" },
+  REFUNDED: { label: "Visszafizetve", variant: "success" },
+  PROFORMA: { label: "Díjbekérő: számlára vár", variant: "amber" },
+  // the money is an invoice's payment, but the invoice lives in CASHMAN: a person records it there, nothing to pair here
+  OTHER_PROGRAM: { label: "CASHMAN-számla", variant: "grey" },
+};
+
+/**
+ * The credits that are not an invoice's payment (the survey of 2026-11-18): the badge a row carries instead of "Kézi párosítás
+ * kell". A refusal without an entry here (no reference, unresolved, already paid, used) is a case a person may still decide.
+ */
+export const BANK_TRANSFER_NOT_A_PAYMENT_LABEL: Readonly<
+  Partial<Record<BankTransferRefusalValue, string>>
+> = {
+  OTHER_SYSTEM: "Más rendszer (eBIZ)",
+  OWN_ACCOUNT: "Saját számla",
+  CARD_SETTLEMENT: "Kártya-elszámolás",
+  PAYMENT_PROVIDER: "SimplePay-elszámolás",
 };

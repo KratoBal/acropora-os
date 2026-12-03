@@ -6,6 +6,7 @@ import { TICKET_MAIL_ENV } from "./gmail-mail.sender.js";
 import { mailBodyFields, renderMailBody } from "./mail-body.js";
 import { MAIL_SENDER, type MailSender } from "./mail.port.js";
 import { headerSafe } from "./mail-header.js";
+import { ticketTemplateForKind } from "./ticket-wording.js";
 import { internalTicketLink } from "./ticket-link.js";
 import { partnerWorksheetLink } from "./partner-portal-link.js";
 import { TicketMailRepository } from "./ticket-mail.repository.js";
@@ -184,6 +185,8 @@ export const DEFAULT_MATERIAL_REQUEST_RECEIVED_TEMPLATE = {
  * Levelezés page like them.
  */
 export const MATERIAL_REQUEST_CLAIMED = "MATERIAL_REQUEST_CLAIMED";
+/** Card e2534a36: the colleague picked as the handler of an OPEN request (or handed one) is told; modelled on the claimed notice. */
+export const MATERIAL_REQUEST_ASSIGNED = "MATERIAL_REQUEST_ASSIGNED";
 export const MATERIAL_REQUEST_ORDERED = "MATERIAL_REQUEST_ORDERED";
 export const MATERIAL_REQUEST_CANCELLED = "MATERIAL_REQUEST_CANCELLED";
 
@@ -193,6 +196,20 @@ export const DEFAULT_MATERIAL_REQUEST_CLAIMED_TEMPLATE = {
     "Kedves {{cimzett}}!",
     "",
     "{{kuldo_neve}} átvette a(z) {{munkalap_szama}} munkalaphoz kért anyag beszerzését.",
+    "",
+    "Kért tételek:",
+    "{{tetelek}}",
+    "",
+    "Munkalap: {{munkalap_belso_linkje}}",
+  ].join("\n"),
+} as const;
+
+export const DEFAULT_MATERIAL_REQUEST_ASSIGNED_TEMPLATE = {
+  subject: "Kijelöltek a beszerzés felelősének: {{munkalap_szama}}",
+  body: [
+    "Kedves {{cimzett}}!",
+    "",
+    "{{kuldo_neve}} téged jelölt ki a(z) {{munkalap_szama}} munkalaphoz kért anyag beszerzésének felelősének.",
     "",
     "Kért tételek:",
     "{{tetelek}}",
@@ -229,7 +246,8 @@ export const DEFAULT_MATERIAL_REQUEST_CANCELLED_TEMPLATE = {
   ].join("\n"),
 } as const;
 
-export type MaterialRequestStep = "claimed" | "ordered" | "cancelled";
+export type MaterialRequestStep =
+  "claimed" | "assigned" | "ordered" | "cancelled";
 
 const MATERIAL_REQUEST_STEP_MAIL: Record<
   MaterialRequestStep,
@@ -243,6 +261,11 @@ const MATERIAL_REQUEST_STEP_MAIL: Record<
     eventId: MATERIAL_REQUEST_CLAIMED,
     template: DEFAULT_MATERIAL_REQUEST_CLAIMED_TEMPLATE,
     label: '"Beszerzés átvéve"',
+  },
+  assigned: {
+    eventId: MATERIAL_REQUEST_ASSIGNED,
+    template: DEFAULT_MATERIAL_REQUEST_ASSIGNED_TEMPLATE,
+    label: '"Kijelölve a beszerzés felelősének"',
   },
   ordered: {
     eventId: MATERIAL_REQUEST_ORDERED,
@@ -345,10 +368,14 @@ export class TicketMailService {
     }
 
     const tarolt = await this.repository.template(WORKSHEET_SIGNED);
-    const sablon = tarolt ?? DEFAULT_WORKSHEET_SIGNED_TEMPLATE;
+    const sablon = ticketTemplateForKind(
+      tarolt ?? DEFAULT_WORKSHEET_SIGNED_TEMPLATE,
+      context.kind,
+    );
     const link = internalTicketLink({
       webUrl: this.environment.WEB_URL,
       serviceJobId: input.serviceJobId,
+      kind: context.kind,
     });
     if (!link)
       this.logger.warn(
@@ -388,6 +415,7 @@ export class TicketMailService {
       event: torzs.text,
       ...(torzs.html === undefined ? {} : { eventHtml: torzs.html }),
       freeText: input.freeText ?? null,
+      ...(context.kind === undefined ? {} : { kind: context.kind }),
     });
 
     if (!this.sender) return { kind: "skipped", reason: "no-sender" };
@@ -418,6 +446,7 @@ export class TicketMailService {
       note: mailAuditNote(
         decision,
         mailRedirect(this.environment.TICKET_MAIL_REDIRECT_TO),
+        context.kind,
       ),
       actorUserId: input.actorUserId,
     });
@@ -481,10 +510,14 @@ export class TicketMailService {
     }
 
     const tarolt = await this.repository.template(SERVICE_JOB_OPENED);
-    const sablon = tarolt ?? DEFAULT_SERVICE_JOB_OPENED_TEMPLATE;
+    const sablon = ticketTemplateForKind(
+      tarolt ?? DEFAULT_SERVICE_JOB_OPENED_TEMPLATE,
+      context.kind,
+    );
     const link = internalTicketLink({
       webUrl: this.environment.WEB_URL,
       serviceJobId: input.serviceJobId,
+      kind: context.kind,
     });
     if (!link)
       this.logger.warn(

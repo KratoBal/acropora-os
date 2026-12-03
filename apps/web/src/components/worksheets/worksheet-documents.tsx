@@ -1,12 +1,20 @@
 "use client";
 
-import type { WorksheetDocumentSummary } from "@acropora/types";
+import {
+  worksheetIssuedSheetLabel,
+  type WorksheetDocumentSummary,
+} from "@acropora/types";
 import { useCallback, useEffect, useState } from "react";
 
 import { worksheetsApi } from "@/lib/api/worksheets";
 import { ServiceDocumentGallery } from "@/components/service/service-document-gallery";
 import { splitWorksheetDocuments } from "./worksheet-issued-sheet";
-import { PilotCard, PilotCardHeader } from "@/components/pilot/pilot-ui";
+import { attachmentPhaseGroups } from "./worksheet-photo-phases";
+import {
+  PilotButton,
+  PilotCard,
+  PilotCardHeader,
+} from "@/components/pilot/pilot-ui";
 
 /**
  * A MUNKALAP CSATOLMANYAI A WEBES LAPON.
@@ -37,18 +45,34 @@ import { PilotCard, PilotCardHeader } from "@/components/pilot/pilot-ui";
  * "torol, de le van tiltva" allapotba kerulni, es nem igerunk olyan gombot,
  * ami a szerveren nem letezik.
  */
+/**
+ * A KIADOTT LAP FAJTÁJA A FELIRATA (picasso képernyő-leltára, 2026-11-25, f0b70dbd; Balázs 2026-11-30 19:42 UTC, acrobot döntése): egy verzióhoz
+ * a szerver CSAK a végleges (aláírt) lapot listázza, ha van; az aláírás előtt a lezáráskori áll, „Aláírásra vár" felirattal. A felirat a közös
+ * csomagból jön (`worksheetIssuedSheetLabel`), a partner portállal egy forrásból.
+ */
+export function issuedSheetLabel(
+  item: WorksheetDocumentSummary,
+): string | null {
+  return worksheetIssuedSheetLabel(item.type);
+}
+
 export function WorksheetDocuments({
   worksheetId,
   token,
   canView,
+  canRegenerate = false,
 }: {
   worksheetId: string;
   token: string;
   canView: boolean;
+  /** A kiadott PDF újragenerálása kezelői jog (a lap kezelője); a partner oldalán nincs ilyen. */
+  canRegenerate?: boolean;
 }) {
   const [items, setItems] = useState<WorksheetDocumentSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [regenerating, setRegenerating] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -98,9 +122,14 @@ export function WorksheetDocuments({
    * A szetvalasztas a MEGJELENITESROL szol, nem az elerésről: a kiadott lap ma
    * is letoltheto a meglevo vegponton at, es ez a valtozas azt NEM irja at.
    */
-  const galeria = (sorok: WorksheetDocumentSummary[], ures: string) => (
+  const galeria = (
+    sorok: WorksheetDocumentSummary[],
+    ures: string,
+    itemLabel?: (item: WorksheetDocumentSummary) => string | null,
+  ) => (
     <ServiceDocumentGallery
       items={sorok}
+      itemLabel={itemLabel}
       loadBlob={(documentId) =>
         worksheetsApi.downloadDocumentThumbnail(token, worksheetId, documentId)
       }
@@ -137,14 +166,32 @@ export function WorksheetDocuments({
         <p className="mb-3 text-sm font-medium text-rose-600">{error}</p>
       ) : null}
       <PilotCard>
-        <PilotCardHeader title="A kiadott munkalap" />
+        <PilotCardHeader
+          title="A kiadott munkalap"
+          action={
+            canRegenerate && issued.length > 0 ? (
+              <PilotButton
+                variant="secondary"
+                size="regular"
+                disabled={regenerating}
+                onClick={() => void ujragenerals()}
+              >
+                PDF újragenerálása
+              </PilotButton>
+            ) : undefined
+          }
+        />
         <div className="p-5">
+          {notice ? (
+            <p className="mb-3 text-sm text-pilot-grey-700">{notice}</p>
+          ) : null}
           {error ? null : loading ? (
             <p className="text-sm text-dusk-500">A kiadott lap töltődik…</p>
           ) : (
             galeria(
               issued,
               "Ez a munkalap még nincs lezárva, ezért kiadott példány sem készült róla.",
+              issuedSheetLabel,
             )
           )}
         </div>
@@ -155,15 +202,56 @@ export function WorksheetDocuments({
           {error ? null : loading ? (
             <p className="text-sm text-dusk-500">A csatolmányok töltődnek…</p>
           ) : (
-            galeria(
-              attachments,
-              "Ehhez a munkalaphoz még nincs fénykép vagy fájl csatolva.",
-            )
+            // a karbantartási fotók fázis szerint (593d8014); fázis nélküli lapon egy csoport, cím nélkül, mint eddig
+            attachmentPhaseGroups(attachments).map((group) => (
+              <div key={group.title ?? "osszes"} className="mb-4 last:mb-0">
+                {group.title ? (
+                  <h3 className="mb-2 text-sm font-semibold text-pilot-grey-700">
+                    {group.title}
+                  </h3>
+                ) : null}
+                {galeria(
+                  group.items,
+                  "Ehhez a munkalaphoz még nincs fénykép vagy fájl csatolva.",
+                )}
+              </div>
+            ))
           )}
         </div>
       </PilotCard>
     </>
   );
+
+  /**
+   * A KIADOTT PDF UJRAGENERALASA (kartya 47e07a53). A gomb a hivas alatt tiltott (dupla kattintas), siker utan a lista ujratoltodik: a regi peldany a Csatolmanyok kozott jelenik meg.
+   * A "nem valtozott" es a "megtortent" KULON mondat: az elso azt mondja, hogy a lap mar a mostani elrendezes szerinti.
+   */
+  async function ujragenerals() {
+    if (regenerating) return;
+    setRegenerating(true);
+    setNotice(null);
+    try {
+      const result = await worksheetsApi.regenerateIssuedSheet(
+        token,
+        worksheetId,
+      );
+      setNotice(
+        result.changed
+          ? "A PDF újragenerálva a mostani elrendezéssel. A korábbi példány a Csatolmányok között marad."
+          : "A PDF már a mostani elrendezésű, nem változott semmi.",
+      );
+      setError(null);
+      if (result.changed) await load();
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "A PDF újragenerálása nem sikerült.",
+      );
+    } finally {
+      setRegenerating(false);
+    }
+  }
 
   /**
    * A LETOLTES UGYANAZT A BLOBOT HASZNALJA, amit a galeria a csempehez: egy

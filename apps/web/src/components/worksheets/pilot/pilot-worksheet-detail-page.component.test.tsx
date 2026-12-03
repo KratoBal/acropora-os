@@ -18,16 +18,25 @@ vi.mock("next/font/local", () => ({
   default: () => ({ className: "pilot-inter-stub" }),
 }));
 vi.mock("../worksheet-entries", () => ({
-  WorksheetEntries: () => <div data-testid="entries-stub" />,
+  WorksheetEntries: ({ canWrite }: { canWrite: boolean }) => (
+    <div data-testid="entries-stub" data-can-write={String(canWrite)} />
+  ),
 }));
 vi.mock("../worksheet-material-requests", () => ({
-  WorksheetMaterialRequests: () => <div data-testid="material-stub" />,
+  WorksheetMaterialRequests: ({ canWrite }: { canWrite: boolean }) => (
+    <div data-testid="material-stub" data-can-write={String(canWrite)} />
+  ),
 }));
 vi.mock("../worksheet-asset-editor", () => ({
-  WorksheetAssetEditor: () => <div data-testid="assets-stub" />,
+  // the stubs report whether the page lets them write (the real editors are tested on their own)
+  WorksheetAssetEditor: ({ canManage }: { canManage: boolean }) => (
+    <div data-testid="assets-stub" data-can-manage={String(canManage)} />
+  ),
 }));
 vi.mock("../worksheet-assignee-editor", () => ({
-  WorksheetAssigneeEditor: () => <div data-testid="assignees-stub" />,
+  WorksheetAssigneeEditor: ({ canManage }: { canManage: boolean }) => (
+    <div data-testid="assignees-stub" data-can-manage={String(canManage)} />
+  ),
 }));
 vi.mock("../worksheet-documents", () => ({
   WorksheetDocuments: () => <div data-testid="documents-stub" />,
@@ -201,6 +210,26 @@ describe("PilotWorksheetDetailPage -- redesign", () => {
     expect(screen.getAllByText("3 óra").length).toBeGreaterThan(0);
   });
 
+  it("a Törlés blokk csak a törlési joggal és csak az önálló lapon látszik", async () => {
+    for (const [role, serviceJob, shown] of [
+      ["ADMIN", null, true],
+      ["ADMIN", { id: "job-1", jobNumber: "HJ-2026-0001" }, false],
+      ["SERVICE", null, false],
+    ] as const) {
+      auth.session = sessionAs(role);
+      api.detail.mockResolvedValue(sheet({ serviceJob }));
+      const { unmount } = render(
+        <PilotWorksheetDetailPage worksheetId="ws-1" />,
+      );
+      await screen.findByText("Hiba feltárása");
+      expect(
+        screen.queryByRole("button", { name: "Törlés" }) !== null,
+        `${role} ${serviceJob === null ? "önálló" : "jegy alatti"}`,
+      ).toBe(shown);
+      unmount();
+    }
+  });
+
   it("the sheet carries the Beszélgetés button for itself", async () => {
     api.detail.mockResolvedValue(sheet());
     render(<PilotWorksheetDetailPage worksheetId="ws-1" />);
@@ -231,7 +260,7 @@ describe("PilotWorksheetDetailPage -- redesign", () => {
     api.close.mockResolvedValue(sheet());
     render(<PilotWorksheetDetailPage worksheetId="ws-1" />);
     const panel = await screen.findByRole("region", {
-      name: "Helyszíni lezárás",
+      name: "Következő lépés",
     });
     expect(panel.textContent).toContain("Átadás: még nincs rögzítve");
     const close = screen.getByRole("button", { name: "Kiállítás és lezárás" });
@@ -242,13 +271,13 @@ describe("PilotWorksheetDetailPage -- redesign", () => {
     );
   });
 
-  it("records the hand-over from the closing panel", async () => {
+  it("records the hand-over from the next-step box, behind Továbbiak on a draft", async () => {
     api.detail.mockResolvedValue(sheet());
     api.setHandedOver.mockResolvedValue(sheet());
     render(<PilotWorksheetDetailPage worksheetId="ws-1" />);
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Átadás rögzítése" }),
-    );
+    // on a draft the main step is the close: the hand-over is a secondary step
+    fireEvent.click(await screen.findByRole("button", { name: "Továbbiak" }));
+    fireEvent.click(screen.getByRole("button", { name: "Átadás rögzítése" }));
     await waitFor(() =>
       expect(api.setHandedOver).toHaveBeenCalledWith("token-1", "ws-1", true),
     );
@@ -267,12 +296,115 @@ describe("PilotWorksheetDetailPage -- redesign", () => {
     );
     render(<PilotWorksheetDetailPage worksheetId="ws-1" />);
     const panel = await screen.findByRole("region", {
-      name: "Helyszíni lezárás",
+      name: "Következő lépés",
     });
-    expect(panel.textContent).toContain("Kiállítani csak piszkozatot lehet");
+    // a signed sheet under a ticket: the hand-over is the next step, and the box says why it matters
+    expect(panel.textContent).toContain(
+      "A HJ-2026-0001 hibajegy csak az átadás rögzítése után zárható le.",
+    );
     expect(
       screen.queryByRole("button", { name: "Kiállítás és lezárás" }),
     ).toBeNull();
+    const primary = Array.from(panel.querySelectorAll("button")).filter(
+      (button) => button.className.includes("bg-pilot-aqua-600"),
+    );
+    expect(primary.map((button) => button.textContent)).toEqual([
+      "Átadás rögzítése",
+    ]);
+  });
+
+  /*
+    LEZÁRT (ALÁÍRT) LAPON A FELELŐSÖK ÉS AZ ESZKÖZÖK CSAK OLVASHATÓK (picasso 3.1/4, acrobot 2026-11-25). MI PIROSÍT: ha az aláírt lapon is ott
+    marad a kereső, a jelölőnégyzet-lista és a mentés-gomb (szerkesztő vezérlők egy lezárt lapon); ha a lista maga (a nevek, az eszközök)
+    eltűnik a szerkesztő vezérlőkkel együtt; ha a piszkozaton hiányoznak (a kontroll, enélkül egy üres oldal is zöld lenne).
+  */
+  /*
+    A VERZIÓK KÁRTYA TELJES SZÉLES, A KÉT OSZLOP ALATT (picasso 3.1/2): a bal oszlopban 1280-on 600, 1024-en 344 px jutott neki, és az Aláírás oszlop
+    levágódott. MI PIROSÍT: ha a kártya visszakerül a kétoszlopos rácsba (a kontroll: az "Összesítés" kártya benne van).
+  */
+  it("renders the versions card below the two columns, not inside them", async () => {
+    api.detail.mockResolvedValue(sheet());
+    render(<PilotWorksheetDetailPage worksheetId="ws-1" />);
+    const versions = await screen.findByText("Verziók");
+    const summary = screen.getByText("Összesítés");
+    const columns = '[class*="lg:grid-cols-"]';
+    expect(summary.closest(columns)).not.toBeNull();
+    expect(versions.closest(columns)).toBeNull();
+  });
+
+  // a verziótörténet az ok nélkül nem mondhatja az elutasított változatot (barracuda, #2984): ugyanaz a lap két helyen ugyanazt mondja
+  it("a verziótörténet a közös szavakat mondja az okkal: Folyamatban · elutasítva, Elkészült · aláírásra vár, Lezárt", async () => {
+    const version = (n: number, status: string) =>
+      ({
+        id: `v${n}`,
+        version: n,
+        label: `ML-1/${n}`,
+        status,
+        changeReason: null,
+        createdByName: "Készítő",
+        createdAt: "2026-10-01T08:00:00.000Z",
+        closedAt: null,
+        closedByName: null,
+        sentForSignatureAt: null,
+        sentForSignatureToName: null,
+        netAmount: "0",
+        vatAmount: "0",
+        grossAmount: "0",
+        laborHours: "0",
+        signature: null,
+      }) as never;
+    api.detail.mockResolvedValue(
+      sheet({
+        versions: [
+          version(3, "REJECTED"),
+          version(2, "AWAITING_SIGNATURE"),
+          version(1, "SIGNED"),
+        ],
+      }),
+    );
+    render(<PilotWorksheetDetailPage worksheetId="ws-1" />);
+    const card = (await screen.findByText("Verziók")).closest(
+      "section, div",
+    )!.parentElement!;
+    expect(card.textContent).toContain("Folyamatban · elutasítva");
+    expect(card.textContent).toContain("Elkészült · aláírásra vár");
+    expect(card.textContent).toContain("Lezárt");
+    expect(card.textContent).not.toContain("Lezárva");
+  });
+
+  it("a signed sheet gives its assignee, asset, log and material editors NO write right, a draft does", async () => {
+    api.detail.mockResolvedValue(sheet());
+    const draft = render(<PilotWorksheetDetailPage worksheetId="ws-1" />);
+    const writes = async () => [
+      (await screen.findByTestId("assignees-stub")).getAttribute(
+        "data-can-manage",
+      ),
+      (await screen.findByTestId("assets-stub")).getAttribute(
+        "data-can-manage",
+      ),
+      (await screen.findByTestId("entries-stub")).getAttribute(
+        "data-can-write",
+      ),
+      (await screen.findByTestId("material-stub")).getAttribute(
+        "data-can-write",
+      ),
+    ];
+    expect(await writes()).toEqual(["true", "true", "true", "true"]);
+    draft.unmount();
+
+    api.detail.mockResolvedValue(
+      sheet({
+        number: "ML-2026-00001",
+        currentVersion: {
+          ...sheet().currentVersion,
+          label: "ML-2026-00001/1",
+          status: "SIGNED",
+        },
+      }),
+    );
+    render(<PilotWorksheetDetailPage worksheetId="ws-1" />);
+    await screen.findByRole("region", { name: "Következő lépés" });
+    expect(await writes()).toEqual(["false", "false", "false", "false"]);
   });
 
   it("shows no closing panel to a reader without the manage permission", async () => {

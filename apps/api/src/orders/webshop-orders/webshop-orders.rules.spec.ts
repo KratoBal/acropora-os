@@ -5,9 +5,12 @@ import type { MedusaOrderOverviewRow } from "../../integrations/medusa/medusa-ad
 import {
   NO_FACTS,
   applyFilters,
+  shortageCountsOf,
   countersOf,
   inView,
   isStale,
+  isStorePickupMethod,
+  storePickupOptionIdFrom,
   factsOf,
   matchesSearch,
   orderPaymentProviderId,
@@ -160,6 +163,34 @@ describe("payment", () => {
     );
   });
 
+  /*
+    AN ADVANCE BY TRANSFER (card d31a66a3, 2b). WHAT TURNS IT RED: a transfer order with only its advance captured reads paid
+    ("Levonva", and the switch's "már kifizették" stops being the reason it is); the balance captured does not read paid; a card
+    order captured for less than its hold after an order edit (paid in full) reads as an advance.
+  */
+  it("a transfer with its advance captured reads as an advance; with the balance, paid; a card captured below its hold, paid", () => {
+    const transfer = (captured: number) =>
+      paymentStateOf({
+        provider_id: "pp_acropora_transfer",
+        status: captured >= 4800 ? "completed" : "partially_captured",
+        amount: 4800,
+        captured_amount: captured,
+        refunded_amount: 0,
+      });
+    assert.equal(transfer(1920), "PARTIALLY_CAPTURED");
+    assert.equal(transfer(4800), "CAPTURED");
+    assert.equal(
+      paymentStateOf({
+        provider_id: "pp_stripe_stripe",
+        status: "partially_captured",
+        amount: 14000,
+        captured_amount: 12000,
+        refunded_amount: 0,
+      }),
+      "CAPTURED",
+    );
+  });
+
   it("names only the providers it knows, and says the rest as they are", () => {
     assert.deepEqual(
       [
@@ -307,6 +338,7 @@ describe("stage", () => {
       proformaExpired: false,
       transferReceived: false,
       proformaMissing: false,
+      stockShortage: null,
     };
     const shipped = {
       invoiceNumber: "ACR-2026-1",
@@ -316,6 +348,7 @@ describe("stage", () => {
       proformaExpired: false,
       transferReceived: false,
       proformaMissing: false,
+      stockShortage: null,
     };
     assert.deepEqual(
       [
@@ -525,5 +558,154 @@ describe("view, counters and sort", () => {
       sortItems(items, "createdAt", "asc").map((each) => each.id),
       ["old-stock", "new-stock", "pending"],
     );
+  });
+});
+
+describe("the store pickup marker follows the option id (task t-20261116-bolti-jelolo-id)", () => {
+  /*
+    MI PIROSÍT: az azonosító nem számít (csak a név); a név tartalékként
+    kiesik; a név hamisat mond egy azonosítóval jelölt opcióra; a beállítás
+    nélküli környezet nem a név-egyezésre esik vissza hibásan.
+  */
+  const PICKUP_ID = "so_pickup";
+
+  it("the id matches: pickup, whatever the name was renamed to", () => {
+    assert.equal(
+      isStorePickupMethod(
+        { shippingOptionId: PICKUP_ID, name: "Átvétel az üzletben" },
+        PICKUP_ID,
+      ),
+      true,
+    );
+  });
+
+  it("one side of the id missing: the name decides, the fallback", () => {
+    assert.equal(
+      isStorePickupMethod({ name: "Bolti átvétel" }, PICKUP_ID),
+      true,
+    );
+    assert.equal(
+      isStorePickupMethod(
+        { shippingOptionId: "so_any", name: "Bolti átvétel" },
+        null,
+      ),
+      true,
+    );
+    assert.equal(
+      isStorePickupMethod({ shippingOptionId: PICKUP_ID }, null),
+      false,
+    );
+  });
+
+  it("neither matches: not a pickup", () => {
+    assert.equal(
+      isStorePickupMethod(
+        { shippingOptionId: "so_gls", name: "GLS csomagpont" },
+        PICKUP_ID,
+      ),
+      false,
+    );
+    assert.equal(isStorePickupMethod({}, PICKUP_ID), false);
+    // the id is known on both sides: another option renamed to the old name is NOT a pickup
+    assert.equal(
+      isStorePickupMethod(
+        { shippingOptionId: "so_other", name: "Bolti átvétel" },
+        PICKUP_ID,
+      ),
+      false,
+    );
+  });
+
+  it("a blank or missing variable is no id", () => {
+    assert.equal(storePickupOptionIdFrom({}), null);
+    assert.equal(storePickupOptionIdFrom({ ACROPORA_SO_PICKUP: "  " }), null);
+    assert.equal(
+      storePickupOptionIdFrom({ ACROPORA_SO_PICKUP: " so_pickup " }),
+      "so_pickup",
+    );
+  });
+
+  it("the list row: a renamed pickup is a pickup and waits for no parcel", () => {
+    const before = process.env.ACROPORA_SO_PICKUP;
+    process.env.ACROPORA_SO_PICKUP = PICKUP_ID;
+    try {
+      const renamed = item({
+        id: "r",
+        shipping_method: "Átvétel az üzletben",
+        shipping_option_id: PICKUP_ID,
+      });
+      assert.equal(renamed.shipping.storePickup, true);
+      const gls = item({
+        id: "g",
+        shipping_method: "GLS csomagpont",
+        shipping_option_id: "so_gls",
+      });
+      assert.equal(gls.shipping.storePickup, false);
+      const impostor = item({
+        id: "i",
+        shipping_method: "Bolti átvétel",
+        shipping_option_id: "so_gls",
+      });
+      assert.equal(impostor.shipping.storePickup, false);
+    } finally {
+      if (before === undefined) delete process.env.ACROPORA_SO_PICKUP;
+      else process.env.ACROPORA_SO_PICKUP = before;
+    }
+  });
+});
+
+describe("the active stock shortage on the list item (card ac167fc2)", () => {
+  it("toListItem carries the facts' shortage, and no fact means null", () => {
+    assert.equal(
+      toListItem(row({ id: "x" }), NO_FACTS, NOW).stockShortage,
+      null,
+    );
+    assert.deepEqual(
+      toListItem(
+        row({ id: "x" }),
+        { ...NO_FACTS, stockShortage: { open: 1, agreed: 2 } },
+        NOW,
+      ).stockShortage,
+      { open: 1, agreed: 2 },
+    );
+  });
+
+  it("the shortage filter keeps only the items with an active shortage, and no filter keeps all", () => {
+    const withShortage = toListItem(
+      row({ id: "a" }),
+      { ...NO_FACTS, stockShortage: { open: 1, agreed: 0 } },
+      NOW,
+    );
+    const without = toListItem(row({ id: "b" }), NO_FACTS, NOW);
+    assert.deepEqual(
+      applyFilters([withShortage, without], { shortage: "active" }).map(
+        (item) => item.id,
+      ),
+      ["a"],
+    );
+    assert.equal(applyFilters([withShortage, without], {}).length, 2);
+  });
+});
+
+describe("the counts of the active stock shortages by order (card ac167fc2)", () => {
+  it("folds the grouped rows into open and agreed per order, merging an order's rows", () => {
+    const counts = shortageCountsOf([
+      { orderId: "a", status: "OPEN", _count: { _all: 2 } },
+      { orderId: "a", status: "AGREED", _count: { _all: 1 } },
+      { orderId: "b", status: "AGREED", _count: { _all: 3 } },
+    ]);
+    assert.deepEqual(Object.fromEntries(counts), {
+      a: { open: 2, agreed: 1 },
+      b: { open: 0, agreed: 3 },
+    });
+  });
+
+  it("only OPEN and AGREED count: a done or withdrawn row is no active shortage even if it were handed in", () => {
+    const counts = shortageCountsOf([
+      { orderId: "a", status: "DONE", _count: { _all: 4 } },
+      { orderId: "b", status: "WITHDRAWN", _count: { _all: 1 } },
+      { orderId: "c", status: "OPEN", _count: { _all: 1 } },
+    ]);
+    assert.deepEqual([...counts.keys()], ["c"]);
   });
 });

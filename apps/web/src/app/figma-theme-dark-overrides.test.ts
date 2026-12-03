@@ -43,17 +43,13 @@ describe("figma-theme.css -- beágyazott közös komponensek sötét szövegszí
     "utf8",
   );
 
+  // since the three text shades (500 / 700 / 900, card 8d07432d) the embedded components carry only these three
   const usedByEmbeddedComponents = [
-    // ConfirmDialog: title/consequence/recovery
+    // ConfirmDialog: title/consequence/recovery; FormField label
     "dusk-900",
+    // ConfirmDialog; Button "secondary" variant; Pagination page number
     "dusk-700",
     "dusk-500",
-    // Button "secondary" variant
-    "dusk-700",
-    // Pagination oldalszám-felirat
-    "dusk-600",
-    // FormField felirata (CustomerPicker rajta keresztül)
-    "dusk-800",
   ];
 
   it.each([...new Set(usedByEmbeddedComponents)])(

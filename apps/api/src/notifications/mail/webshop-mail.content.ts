@@ -112,11 +112,15 @@ const RAW: Readonly<
     bodyHtml: [
       `<p>Köszönjük a rendelésedet! ${v("vegyes_kosar_mondat")}</p>`,
       own("rendeles_tetelek"),
+      // a company purchase: the company and its tax number; empty (and no paragraph) for a private one (A15)
+      own("ceg_mondat"),
       own("kovetkezo_lepes"),
       // V2.6: empty (and no paragraph) until the kind's guide is in `webshop-acclimation.ts`
       own("akklimatizacio"),
       // the guest order page's address; empty (and no paragraph) when the shop sends none
       own("rendeles_megtekintes_mondat"),
+      // the shop's ASZF and privacy-notice pages; empty (and no paragraph) when the shop sends no addresses (its Fogyasztóbarát switch is off)
+      own("jogi_linkek_mondat"),
     ].join(""),
   },
   WEBSHOP_ORDER_CONFIRMED: status(
@@ -210,24 +214,33 @@ const RAW: Readonly<
       `<p>Ha később nem kérsz több levelet, itt bármikor leiratkozhatsz: <a href="{{hirlevel_leiratkozo_link}}">leiratkozás</a>.</p>`,
     ].join(""),
   },
+  WEBSHOP_PASSWORD_RESET: {
+    subject: "Új jelszó beállítása",
+    bodyHtml: [
+      "<p>Új jelszót kértél az Acropora webshop fiókodhoz.</p>",
+      `<p data-cta=""><a href="{{jelszo_visszaallito_link}}">Új jelszó beállítása</a></p>`,
+      `<p>A link egyszer használható, és ${v("jelszo_link_ervenyesseg")} múlva lejár. Ha lejárt, kérj újat az „Elfelejtett jelszó” oldalon.</p>`,
+      "<p>Ha nem te kérted, nincs teendőd: a jelszavad addig nem változik, amíg a fenti linken új jelszót nem adsz meg.</p>",
+    ].join(""),
+  },
   WEBSHOP_STOCK_ALERT_CONFIRM: {
     subject: "Erősítsd meg az értesítés-kérésedet",
     bodyHtml: [
-      `<p>Értesítést kértél tőlünk, ha ebből újra érkezik: <strong>${v("ertesites_targya")}</strong>.</p>`,
+      `<p>Értesítést kértél tőlünk, ha újra kapható ez: <strong>${v("ertesites_targya")}</strong>.</p>`,
       "<p>Az értesítés akkor él, ha megerősíted a lenti gombbal. Amíg ez nem történik meg, nem írunk erről.</p>",
       `<p data-cta=""><a href="{{ertesites_megerosito_link}}">Értesítés-kérés megerősítése</a></p>`,
-      `<p>A link ${v("megerosites_lejarat")} végéig működik. Ha nem te kérted, nincs teendőd: megerősítés nélkül erről nem kapsz levelet.</p>`,
-      `<p>Nem kérsz több értesítést erről? <a href="{{ertesites_leiratkozo_link}}">Leiratkozás</a></p>`,
+      `<p>Megerősítés után egyetlen levelet küldünk, amikor ebből kapható lesz. A link ${v("megerosites_lejarat")} végéig működik. Ha nem te kérted, nincs teendőd: megerősítés nélkül erről nem kapsz levelet.</p>`,
+      `<p>Nem kérsz több értesítést erről? <a href="{{ertesites_leiratkozo_link}}">Leiratkozás</a> (egy kattintás, bejelentkezés nélkül).</p>`,
     ].join(""),
   },
   WEBSHOP_STOCK_ALERT_ARRIVAL: {
-    subject: "Megérkezett: {{ertesites_targya}}",
+    subject: "Újra kapható: {{ertesites_targya}}",
     bodyHtml: [
-      `<p>Értesítést kértél, ha ebből újra érkezik: <strong>${v("ertesites_targya")}</strong>. Most kapható:</p>`,
+      `<p>Értesítést kértél tőlünk, ha újra kapható ez: <strong>${v("ertesites_targya")}</strong>. Most kapható:</p>`,
       `<p><strong>${v("ertesites_termek_neve")}</strong></p>`,
       `<p data-cta=""><a href="{{ertesites_termek_link}}">Megnézem</a></p>`,
-      "<p>Erről a kérésről ez az egyetlen levelünk. Ha a következő darabról is tudni szeretnél, kérd újra.</p>",
-      `<p>Nem kérsz több értesítést erről? <a href="{{ertesites_leiratkozo_link}}">Leiratkozás</a></p>`,
+      "<p>Azért kapod ezt a levelet, mert ezen az e-mail-címen értesítést kértél, és megerősítetted. Erről a kérésről ez az egyetlen levelünk, többet nem küldünk. Ha a következő darabról is tudni szeretnél, kérd újra a webshopban.</p>",
+      `<p>Nem kérsz több értesítést erről? <a href="{{ertesites_leiratkozo_link}}">Leiratkozás</a> (egy kattintás, bejelentkezés nélkül).</p>`,
     ].join(""),
   },
   WEBSHOP_SHIPPING_DELAYED: {
@@ -280,11 +293,15 @@ const RAW_EN: typeof RAW = {
     bodyHtml: [
       `<p>Thank you for your order! ${v("vegyes_kosar_mondat")}</p>`,
       own("rendeles_tetelek"),
+      // a company purchase: the company and its tax number; empty (and no paragraph) for a private one (A15)
+      own("ceg_mondat"),
       own("kovetkezo_lepes"),
       // V2.6: empty (and no paragraph) until the kind's guide is in `webshop-acclimation.ts`
       own("akklimatizacio"),
       // the guest order page's address; empty (and no paragraph) when the shop sends none
       own("rendeles_megtekintes_mondat"),
+      // the shop's ASZF and privacy-notice pages; empty (and no paragraph) when the shop sends no addresses (its Fogyasztóbarát switch is off)
+      own("jogi_linkek_mondat"),
     ].join(""),
   },
   WEBSHOP_ORDER_CONFIRMED: status(
@@ -385,24 +402,33 @@ const RAW_EN: typeof RAW = {
       `<p>If you no longer want our mails later, you can leave at any time here: <a href="{{hirlevel_leiratkozo_link}}">unsubscribe</a>.</p>`,
     ].join(""),
   },
+  WEBSHOP_PASSWORD_RESET: {
+    subject: "Set a new password",
+    bodyHtml: [
+      "<p>You asked for a new password for your Acropora webshop account.</p>",
+      `<p data-cta=""><a href="{{jelszo_visszaallito_link}}">Set a new password</a></p>`,
+      `<p>The link works once and expires after ${v("jelszo_link_ervenyesseg")}. If it has expired, ask for a new one on the "Forgot password" page.</p>`,
+      "<p>If it was not you, there is nothing to do: your password does not change until you set a new one through the link above.</p>",
+    ].join(""),
+  },
   WEBSHOP_STOCK_ALERT_CONFIRM: {
     subject: "Confirm your notification request",
     bodyHtml: [
-      `<p>You asked us to tell you when this arrives again: <strong>${v("ertesites_targya")}</strong>.</p>`,
+      `<p>You asked us to tell you when this is available again: <strong>${v("ertesites_targya")}</strong>.</p>`,
       "<p>The request starts once you confirm it with the button below. Until then, we do not write about it.</p>",
       `<p data-cta=""><a href="{{ertesites_megerosito_link}}">Confirm the request</a></p>`,
-      `<p>The link works until ${v("megerosites_lejarat")}. If it was not you, there is nothing to do: without a confirmation, you get no mail about it.</p>`,
-      `<p>No more notifications about this? <a href="{{ertesites_leiratkozo_link}}">Unsubscribe</a></p>`,
+      `<p>After you confirm, we send you one mail when it is available. The link works until ${v("megerosites_lejarat")}. If it was not you, there is nothing to do: without a confirmation, you get no mail about it.</p>`,
+      `<p>No more notifications about this? <a href="{{ertesites_leiratkozo_link}}">Unsubscribe</a> (one click, no login).</p>`,
     ].join(""),
   },
   WEBSHOP_STOCK_ALERT_ARRIVAL: {
-    subject: "It has arrived: {{ertesites_targya}}",
+    subject: "Available again: {{ertesites_targya}}",
     bodyHtml: [
-      `<p>You asked us to tell you when this arrives again: <strong>${v("ertesites_targya")}</strong>. Available now:</p>`,
+      `<p>You asked us to tell you when this is available again: <strong>${v("ertesites_targya")}</strong>. Available now:</p>`,
       `<p><strong>${v("ertesites_termek_neve")}</strong></p>`,
       `<p data-cta=""><a href="{{ertesites_termek_link}}">Take a look</a></p>`,
-      "<p>This is our only mail for this request. To hear about the next piece too, ask again.</p>",
-      `<p>No more notifications about this? <a href="{{ertesites_leiratkozo_link}}">Unsubscribe</a></p>`,
+      "<p>You get this e-mail because you asked for a notification at this address and confirmed it. This is our only mail for this request, and we will not send more. To hear about the next piece too, ask again in the webshop.</p>",
+      `<p>No more notifications about this? <a href="{{ertesites_leiratkozo_link}}">Unsubscribe</a> (one click, no login).</p>`,
     ].join(""),
   },
   WEBSHOP_SHIPPING_DELAYED: {

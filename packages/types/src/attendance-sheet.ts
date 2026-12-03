@@ -1,6 +1,7 @@
 import {
   parseAttendanceClock,
   type AttendanceDayEntry,
+  type AttendanceDayNote,
   type AttendanceSchedule,
 } from "./attendance.js";
 import {
@@ -68,6 +69,15 @@ export interface AttendanceSheetRow {
    * advance leave), for the own input screen only. Every sheet, PDF and total leaves it empty.
    */
   future: boolean;
+  /** The row's entry was set by the employee themselves (S3): only such a day is theirs to change or undo. */
+  ownEntry: boolean;
+  /**
+   * The day's own note ("Biodom ügyelet"; Balázs 2026-12-01 06:00 UTC), whatever the day's kind; null when there is none.
+   * Kept on a future row too, for the own input screen; the printed sheet leaves a future day empty, its note with it.
+   */
+  note: string | null;
+  /** The note was written by the employee themselves: only such a note is theirs to change (barracuda on #3097). */
+  ownNote: boolean;
 }
 
 export interface AttendanceSheet {
@@ -202,6 +212,9 @@ const blank = (
   source,
   holiday: null,
   future: false,
+  ownEntry: false,
+  note: null,
+  ownNote: false,
 });
 
 function rowOf(
@@ -209,21 +222,30 @@ function rowOf(
   entry: AttendanceDayEntry | undefined,
   schedules: readonly AttendanceSchedule[],
 ): AttendanceSheetRow {
-  if (entry) {
-    if (entry.kind === "WORKED" && entry.start && entry.end)
-      return {
-        ...blank(date, "WORK", "ENTRY"),
-        start: entry.start,
-        end: entry.end,
-        minutes: span(entry.start, entry.end),
-      };
-    if (entry.kind === "SICK")
-      return { ...blank(date, "SICK", "ENTRY"), mark: "B" };
-    if (entry.kind === "LEAVE")
-      return { ...blank(date, "LEAVE", "ENTRY"), mark: "SZ" };
-    return blank(date, "DAY_OFF", "ENTRY");
-  }
+  if (entry)
+    return { ...entryRow(date, entry), ownEntry: entry.setByEmployee === true };
+  return calendarOrScheduleRow(date, schedules);
+}
 
+function entryRow(date: string, entry: AttendanceDayEntry): AttendanceSheetRow {
+  if (entry.kind === "WORKED" && entry.start && entry.end)
+    return {
+      ...blank(date, "WORK", "ENTRY"),
+      start: entry.start,
+      end: entry.end,
+      minutes: span(entry.start, entry.end),
+    };
+  if (entry.kind === "SICK")
+    return { ...blank(date, "SICK", "ENTRY"), mark: "B" };
+  if (entry.kind === "LEAVE")
+    return { ...blank(date, "LEAVE", "ENTRY"), mark: "SZ" };
+  return blank(date, "DAY_OFF", "ENTRY");
+}
+
+function calendarOrScheduleRow(
+  date: string,
+  schedules: readonly AttendanceSchedule[],
+): AttendanceSheetRow {
   const calendar = hungarianCalendarDay(date);
   if (calendar.kind === "HOLIDAY")
     return { ...blank(date, "HOLIDAY", "CALENDAR"), holiday: calendar.name };
@@ -253,15 +275,20 @@ export function attendanceSheet(input: {
   month: string;
   schedules: readonly AttendanceSchedule[];
   entries: readonly AttendanceDayEntry[];
+  /** The month's day notes; a day without one has none. */
+  notes?: readonly AttendanceDayNote[];
   now: Date;
 }): AttendanceSheet {
   if (!isAttendanceMonth(input.month))
     throw new Error(`Nem érvényes hónap: ${input.month}`);
   const entries = new Map(input.entries.map((entry) => [entry.date, entry]));
+  const notes = new Map((input.notes ?? []).map((n) => [n.date, n]));
   const clock = attendanceClock(input.now);
-  const rows = monthDays(input.month).map((date) =>
-    asOf(rowOf(date, entries.get(date), input.schedules), clock),
-  );
+  const rows = monthDays(input.month).map((date) => ({
+    ...asOf(rowOf(date, entries.get(date), input.schedules), clock),
+    note: notes.get(date)?.note ?? null,
+    ownNote: notes.get(date)?.setByEmployee === true,
+  }));
   const counted = rows.filter((row) => !row.future);
   const year = Number(input.month.slice(0, 4));
   return {

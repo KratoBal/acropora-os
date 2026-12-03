@@ -84,6 +84,7 @@ function service(input: {
     statementCoverage: async () => new Set([`${ACCOUNT.id}:2026-08`]),
     manualMatches: async () => new Map(),
     manualMatchRows: async () => [],
+    pendingSuggestionDocuments: async () => [],
     candidates: async () => input.documents,
     uncheckedMailboxContent: async () => [],
     setPayee: async () => undefined,
@@ -151,7 +152,8 @@ describe("the missing list (xlsx)", () => {
           kind: "PROFORMA",
         }),
       ],
-      files: {},
+      // az "ok" számlának van PDF-je: Megvan, nem kerül a listára (a PDF nélküli számla igen, lásd lent)
+      files: { ok: await pdfOfPages(1) },
     });
     const { fileName, content } = await missing.missingXlsx("2026-08");
     assert.equal(fileName, "hianyzo-szamlak-2026-08.xlsx");
@@ -167,6 +169,48 @@ describe("the missing list (xlsx)", () => {
         ["Senki Bt.", 777, "Nincs számla", "", ""],
       ],
     );
+  });
+});
+
+/*
+  A HIÁNYLISTA A „PDF HIÁNYZIK” TÉTELT IS HOZZA (Balázs, 2026-12-01; acrobot 64105): a könyvelő ezt a listát kapja, és a PDF nélküli számla neki hiány. MI PIROSÍT: ha a PDF nélküli
+  Megvan tétel nem kerül a listára; ha a PDF-es is rákerül (kontroll); ha az állapot felirata nem a közös; ha a párosított számla száma elmarad; ha a papíron megvan jelölés is hiánynak látszik.
+*/
+describe("the missing list carries the Megvan debits without a PDF", () => {
+  const list = async (paperMarked: boolean) => {
+    const { missing } = service({
+      debits: [
+        debit("2026-08-03", 1000, "Szállító Kft."),
+        debit("2026-08-04", 2000, "Másik Bt."),
+      ],
+      documents: [
+        document({ id: "has-pdf", number: "SZ-pdf", gross: D(1000) }),
+        document({
+          id: "no-pdf",
+          number: "SZ-nopdf",
+          gross: D(2000),
+          supplierName: "Másik Bt.",
+          ...(paperMarked ? { paperMarked: true } : {}),
+        }),
+      ],
+      files: { "has-pdf": await pdfOfPages(1) },
+    });
+    const { content } = await missing.missingXlsx("2026-08");
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(content as unknown as ExcelJS.Buffer);
+    return (
+      workbook.worksheets[0]!.getSheetValues().slice(2) as unknown[][]
+    ).map((row) => [row[3], row[10], row[12]]);
+  };
+
+  it("the PDF-less Megvan debit is a row with the shared label and its invoice number; the PDF-ful one is not", async () => {
+    assert.deepEqual(await list(false), [
+      ["Másik Bt.", "PDF hiányzik", "SZ-nopdf"],
+    ]);
+  });
+
+  it("a paper-marked invoice is not a missing row", async () => {
+    assert.deepEqual(await list(true), []);
   });
 });
 
@@ -664,10 +708,15 @@ describe("the accountant package by invoice date", () => {
     supplierTaxNumber: "12345678-2-41",
     supplierEuTaxNumber: null,
     sourceDocumentId: `src-${overrides.id}`,
+    // the fixture's feed document is its PDF (`pdfIds` below); a feed XML row is `hasPdf: false` with no such id
+    hasPdf: true,
     grossAmount: D(56420),
     currency: "HUF",
     issueDate: new Date("2026-10-22T00:00:00Z"),
     paperOriginalAt: null,
+    source: "SZAMLAZZ",
+    paymentMethod: null,
+    paymentsKnown: false,
     pdfIds: [`src-${overrides.id}`],
     ...overrides,
   });
@@ -1247,6 +1296,57 @@ describe("the accountant package by invoice date", () => {
     assert.ok(cover.includes("KS-BROKEN: a PDF nem olvasható"), cover);
   });
 
+  /*
+    A NOVEMBERI CSOMAG KÉT HAMIS JELZÉSE (t-20261202-novemberi-csomag). MI PIROSÍT: ha a jóváíró (negatív összeg) „kifizetetlen”;
+    ha egy terhelés nélkül rendezett, PDF nélküli sort a `lackingCount` számol, de egyik lista sem mutat.
+  */
+  it("a credit note is not unpaid, and a settled row without a PDF shows in its own list, as the count says", async () => {
+    const { missing } = service({
+      debits: [],
+      documents: [],
+      billing: [
+        // a Sun Koi-Farm jóváírója: negatív, PDF-fel
+        billingRow({
+          id: "credit",
+          documentNumber: "E-SA1-2026-452",
+          grossAmount: D(-352494),
+        }),
+        // nulla összegű, PDF nélkül: rendezett, de a csomagból hiányzik a PDF-je
+        billingRow({
+          id: "zero",
+          documentNumber: "NULLA-1",
+          grossAmount: D(0),
+          pdfIds: [],
+        }),
+        // valóban kifizetetlen, PDF nélkül
+        billingRow({
+          id: "open",
+          documentNumber: "NYITOTT-1",
+          grossAmount: D(1000),
+          pdfIds: [],
+        }),
+      ],
+      files: { "src-credit": await pdfOfPages(1) },
+    });
+    const check = await missing.packageCheck("2026-10");
+    assert.deepEqual(
+      check.unpaid.map((i) => i.number),
+      ["NYITOTT-1"],
+    );
+    assert.deepEqual(
+      check.settledLacking.map((i) => [i.id, i.number, i.pdf]),
+      [["zero", "NULLA-1", "PDF_MISSING"]],
+    );
+    // the count is exactly what the three lists show as lacking
+    const shown = [
+      ...check.items.filter((i) => i.pdf !== "ATTACHED" && i.pdf !== "PAPER"),
+      ...check.unpaid.filter((i) => i.pdf !== "ATTACHED" && i.pdf !== "PAPER"),
+      ...check.settledLacking,
+    ].length;
+    assert.equal(check.lackingCount, 2);
+    assert.equal(shown, check.lackingCount);
+  });
+
   it("a PAID invoice shows on its debit: the missing PDF is attached to the invoice ROW, and it is not in the unpaid block", async () => {
     const paid = debit("2026-10-05", 56420, "Fluidra Magyarország Kft.");
     const { missing } = service({
@@ -1318,6 +1418,37 @@ describe("the accountant package by invoice date", () => {
     assert.equal((await missing.item(first.id)).state, "DOUBLE_PAID");
     const check = await missing.packageCheck("2026-10");
     assert.deepEqual(check.unpaid, []);
+  });
+
+  /*
+    A SZÁMLÁN ÁLLÓ „FIZETVE” (acrobot 58530): a SimplePay díjszámlái. MI PIROSÍT: ha a Fizetve módú, fizetést nem ismerő számla „kifizetetlen” maradna; ha a Számlázz.hu által
+    ismert fizetés mellett, vagy más módú számlán is kikerülne; ha a postafiókos sorra is hatna.
+  */
+  it("an invoice the issuer marks Fizetve is not unpaid, only when the invoicing service knows no payment and the row is a feed row", async () => {
+    const check = async (over: Partial<PackageBillingRow>) =>
+      (
+        await service({
+          debits: [],
+          documents: [],
+          billing: [
+            billingRow({
+              id: "sp",
+              documentNumber: "E-P3-2026-21536",
+              pdfIds: [],
+              paymentMethod: "Fizetve",
+              ...over,
+            }),
+          ],
+          files: {},
+        }).missing.packageCheck("2026-10")
+      ).unpaid.map((invoice) => invoice.number);
+    assert.deepEqual(await check({}), []);
+    assert.deepEqual(await check({ paymentsKnown: true }), ["E-P3-2026-21536"]);
+    assert.deepEqual(await check({ paymentMethod: "átutalás" }), [
+      "E-P3-2026-21536",
+    ]);
+    assert.deepEqual(await check({ paymentMethod: null }), ["E-P3-2026-21536"]);
+    assert.deepEqual(await check({ source: "MAILBOX" }), ["E-P3-2026-21536"]);
   });
 
   /*
@@ -1467,13 +1598,13 @@ describe("the accountant package by invoice date", () => {
       files: { "mb-1": await pdfOfPages(1) },
     });
     const all = await missing.month("2026-10", {
-      tab: "FOUND",
+      tab: "ALL",
       page: 1,
       pageSize: 25,
     });
     assert.equal(all.pagination.totalItems, 2);
     const lacking = await missing.month("2026-10", {
-      tab: "FOUND",
+      tab: "ALL",
       packagePdf: "MISSING",
       page: 1,
       pageSize: 25,
@@ -1483,6 +1614,191 @@ describe("the accountant package by invoice date", () => {
       [bad.id],
     );
     assert.equal(lacking.pagination.totalItems, 1);
+  });
+});
+
+/*
+  A „PDF HIÁNYZIK” ÁLLAPOT (Balázs, 2026-12-01 07:53 UTC, acrobot 64088): a bankkal párosított, de PDF nélküli számla a Hiányzik fülön áll, és a csempe számolja. MI PIROSÍT: ha a
+  PDF nélküli Megvan tétel a Megvan fülön marad; ha a PDF-es tétel is áthelyeződik (kontroll); ha a Hiányzik fül nem hozza; ha a csempe nem számolja, vagy a Megvan csempe még
+  számolja; ha a sárga sáv és az állapot más tételeket jelöl (egy forrás); ha a papíron megvan jelölés is PDF-hiányosnak látszik; ha a drawer még Megvan; ha a hónap állapota megváltozik.
+*/
+describe("the Megvan debit without its PDF is PDF hiányzik", () => {
+  const build = async (paperMarked = false) => {
+    const good = debit("2026-10-03", 1000, "Szállító Kft.");
+    const bad = debit("2026-10-04", 2000, "Másik Bt.");
+    const harness = service({
+      debits: [good, bad],
+      documents: [
+        document({
+          id: "mb-1",
+          number: "MB-1",
+          date: "2026-10-02",
+          gross: D(1000),
+        }),
+        document({
+          id: "mb-2",
+          number: "MB-2",
+          date: "2026-10-02",
+          gross: D(2000),
+          supplierName: "Másik Bt.",
+          ...(paperMarked ? { paperMarked: true } : {}),
+        }),
+      ],
+      billing: [],
+      files: { "mb-1": await pdfOfPages(1) },
+    });
+    return { ...harness, good, bad };
+  };
+  const query = (tab: "MISSING" | "FOUND" | "ALL") => ({
+    tab,
+    page: 1,
+    pageSize: 25,
+  });
+
+  it("the Hiányzik tab lists it with the state, the Megvan tab does not, and the PDF-ful item stays Megvan", async () => {
+    const { missing, good, bad } = await build();
+    const hiányzik = await missing.month("2026-10", query("MISSING"));
+    assert.deepEqual(
+      hiányzik.items.map((item) => [item.id, item.state]),
+      [[bad.id, "PDF_MISSING"]],
+    );
+    const found = await missing.month("2026-10", query("FOUND"));
+    assert.deepEqual(
+      found.items.map((item) => [item.id, item.state]),
+      [[good.id, "FOUND"]],
+    );
+  });
+
+  it("the tiles count it once: the PDF hiányzik tile has it, the Megvan tile no longer does", async () => {
+    const { missing } = await build();
+    const month = await missing.month("2026-10", query("ALL"));
+    assert.equal(month.tiles.pdfMissing, 1);
+    assert.equal(month.tiles.found, 1);
+  });
+
+  it("the band and the state are one measurement: the same ids", async () => {
+    const { missing } = await build();
+    const check = await missing.packageCheck("2026-10");
+    const lackingIds = check.items
+      .filter((entry) =>
+        ["NOT_PDF", "NO_FILE", "PDF_MISSING"].includes(entry.pdf),
+      )
+      .map((entry) => entry.id)
+      .sort();
+    const month = await missing.month("2026-10", query("ALL"));
+    assert.deepEqual(
+      month.items
+        .filter((item) => item.state === "PDF_MISSING")
+        .map((item) => item.id)
+        .sort(),
+      lackingIds,
+    );
+  });
+
+  it("a paper-marked invoice is not lacking: the debit stays Megvan", async () => {
+    const { missing, bad } = await build(true);
+    const month = await missing.month("2026-10", query("ALL"));
+    assert.equal(
+      month.items.find((item) => item.id === bad.id)!.state,
+      "FOUND",
+    );
+    assert.equal(month.tiles.pdfMissing, 0);
+  });
+
+  /*
+    A SOR SAJÁT PAPÍROS JELÖLÉSE A PDF HIÁNYZIK SORON (Balázs, 2026-12-02 09:30 UTC, task t-20261202-papiron-pdf-hianyzik): a fiók
+    négyzete a terhelés-sort jelöli, nem a számlát. MI PIROSÍT: ha a jelölt sor PDF hiányzik marad, vagy a számláló számolja; ha a
+    csomagban nem papíros tételként áll; ha a jelölés visszavonása után nem tér vissza PDF hiányzik-ra.
+  */
+  it("a row marked paper on the PDF hiányzik debit is Megvan, the counter drops, the package has it on paper; unmarked it is back", async () => {
+    const make = (paperOriginalAt: Date | null) => {
+      const bad = debit("2026-10-04", 2000, "Másik Bt.", { paperOriginalAt });
+      const harness = service({
+        debits: [bad],
+        documents: [
+          document({
+            id: "mb-2",
+            number: "MB-2",
+            date: "2026-10-02",
+            gross: D(2000),
+            supplierName: "Másik Bt.",
+          }),
+        ],
+        billing: [],
+        files: {},
+      });
+      return { ...harness, bad };
+    };
+
+    const marked = make(new Date("2026-12-02T09:31:00Z"));
+    const month = await marked.missing.month("2026-10", query("ALL"));
+    assert.deepEqual(
+      month.items.map((item) => [item.state, item.paperOriginal]),
+      [["FOUND", true]],
+    );
+    assert.equal(month.tiles.pdfMissing, 0);
+    assert.deepEqual(
+      (await marked.missing.month("2026-10", query("MISSING"))).items,
+      [],
+    );
+    const check = await marked.missing.packageCheck("2026-10");
+    assert.deepEqual(
+      check.items.map((entry) => entry.pdf),
+      ["PAPER"],
+    );
+    assert.equal(check.lackingCount, 0);
+    assert.equal((await marked.missing.item(marked.bad.id)).state, "FOUND");
+
+    // CONTROL: the same debit unmarked is PDF hiányzik again, and counted
+    const unmarked = make(null);
+    const back = await unmarked.missing.month("2026-10", query("ALL"));
+    assert.deepEqual(
+      back.items.map((item) => item.state),
+      ["PDF_MISSING"],
+    );
+    assert.equal(back.tiles.pdfMissing, 1);
+  });
+
+  it("the drawer shows the same state and the attach action, and the month status does not change", async () => {
+    const { missing, bad } = await build();
+    const detail = await missing.item(bad.id);
+    assert.deepEqual(
+      [detail.state, detail.action],
+      ["PDF_MISSING", "ATTACH_PDF"],
+    );
+  });
+
+  it("the month status is the same as on the month list: a missing PDF does not make the month Hiányos", async () => {
+    // a 2026-08 az egyetlen hónap, aminek van kivonata a próbapadon: ott a hónap Kész, a lista és a lap egyaránt
+    const good = debit("2026-08-03", 1000, "Szállító Kft.");
+    const bad = debit("2026-08-04", 2000, "Másik Bt.");
+    const { missing } = service({
+      debits: [good, bad],
+      documents: [
+        document({
+          id: "mb-1",
+          number: "MB-1",
+          date: "2026-08-02",
+          gross: D(1000),
+        }),
+        document({
+          id: "mb-2",
+          number: "MB-2",
+          date: "2026-08-02",
+          gross: D(2000),
+          supplierName: "Másik Bt.",
+        }),
+      ],
+      billing: [],
+      files: { "mb-1": await pdfOfPages(1) },
+    });
+    const month = await missing.month("2026-08", query("ALL"));
+    assert.equal(month.tiles.pdfMissing, 1);
+    const listed = (await missing.months()).months.find(
+      (entry) => entry.month === "2026-08",
+    )!;
+    assert.equal(listed.status, "READY");
+    assert.equal(month.status, listed.status);
   });
 });
 
@@ -1526,7 +1842,11 @@ describe("the paper mark of the invoice shows on its paired debit", () => {
     assert.deepEqual([marked.state, marked.paperOriginal], ["FOUND", true]);
     // a jelölés a SZÁMLÁN áll: a terhelésen itt nem vonható vissza
     assert.equal(marked.paperOriginalMarkedHere, false);
-    assert.deepEqual([plain.state, plain.paperOriginal], ["FOUND", false]);
+    // a jelöletlen számlának itt nincs tárolt fájlja: a PDF-je hiányzik (2026-12-01 óta külön állapot), és papíron sem jelölt
+    assert.deepEqual(
+      [plain.state, plain.paperOriginal],
+      ["PDF_MISSING", false],
+    );
   });
 
   it("a mark on the debit itself is marked here, with or without the invoice's", async () => {

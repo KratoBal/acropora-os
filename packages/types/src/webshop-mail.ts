@@ -29,6 +29,10 @@ import {
   type WebshopLivestockKind,
 } from "./webshop-acclimation.js";
 import {
+  WEBSHOP_USAGE_GUIDE_TEXT,
+  webshopDoseLine,
+} from "./webshop-usage-guide.js";
+import {
   WEBSHOP_ENGLISH_KEY_SUFFIX,
   type MailTemplateValues,
 } from "./mail-template.js";
@@ -68,18 +72,42 @@ export interface WebshopPlacedOrder extends WebshopMailOrder {
 }
 
 /**
- * One product's usage guide in the shipped mail (V3.3 S3, card 69b5f2ef): the product's name, the first paragraph of its
- * approved guide (the shop sends only what the OS projected under the VERIFIED gate), and the product page where the whole
- * guide stands.
+ * One product's usage guide in the shipped mail (V3.3, card 69b5f2ef, korall's spec point 3): the product's name, the
+ * "Mire való" part of its approved guide, the manufacturer's dose, and the product page where the whole guide stands. The
+ * spec's four cases come from which of them the shop sends:
+ *
+ *   A  excerpt and dose          the excerpt, the dose line(s), the link
+ *   B  excerpt, no dose          the excerpt, the fallback sentence in place of the dose, the link
+ *   C  dose, no excerpt          the dose line(s), the link
+ *   D  neither                   only a treatment (`fallback_scope`) stays, with the fallback sentence; others are dropped
  */
 export interface WebshopUsageGuide {
   readonly title: string;
+  /** Empty when the product has no approved guide (cases C and D). */
   readonly excerpt: string;
+  /**
+   * The manufacturer's dose in the OS canonical form (`5 ml/100 L/day`, `webshopDoseLine`), from a VERIFIED, public fact
+   * only; at most `WEBSHOP_USAGE_GUIDE_LIMITS.dosing`. Missing or empty: no dose. OPTIONAL: an older shop does not send it.
+   */
+  readonly dosing?: readonly string[];
+  /**
+   * A water treatment, additive or chemical (the Product Knowledge scope, spec point 4): with neither an excerpt nor a dose
+   * it still gets the fallback sentence under its name (case D). OPTIONAL, missing is false.
+   */
+  readonly fallback_scope?: boolean;
   readonly url: string | null;
 }
 
-/** At most this many guides, each excerpt at most this long: a mail is not a manual. */
-export const WEBSHOP_USAGE_GUIDE_LIMITS = { count: 10, excerpt: 400 } as const;
+/**
+ * A mail is not a manual: at most `shown` products get a section (then one "the rest is on the product page" line), and the
+ * reader keeps at most `count`, enough to know there are more; an excerpt at most `excerpt` long, at most `dosing` lines.
+ */
+export const WEBSHOP_USAGE_GUIDE_LIMITS = {
+  count: 10,
+  shown: 8,
+  excerpt: 400,
+  dosing: 2,
+} as const;
 
 /** commerce `ShippedMailFacts`. */
 export interface WebshopShippedFacts {
@@ -152,6 +180,18 @@ export interface WebshopMailCommonFacts {
 export const WEBSHOP_MAIL_LOCALES = ["hu", "en"] as const;
 export type WebshopMailLocale = (typeof WEBSHOP_MAIL_LOCALES)[number];
 
+/** The two legal pages of the shop the confirmation links to. */
+export interface WebshopLegalUrls {
+  readonly aszf: string;
+  readonly adatkezeles: string;
+}
+
+/** The company of a company purchase (commerce `buyer_company`): the billing address's company name and its tax number. */
+export interface WebshopBuyerCompany {
+  readonly name: string;
+  readonly tax_number: string | null;
+}
+
 /** The facts of one mail, by the webshop's own template name. */
 export type WebshopMailFacts = WebshopMailCommonFacts & WebshopTemplateFacts;
 
@@ -166,6 +206,19 @@ type WebshopTemplateFacts =
        * no legal part, as before.
        */
       readonly legal_version?: string | null;
+      /**
+       * The addresses of the shop's ASZF and privacy-notice pages in the mail's language (commerce `legal_urls`), or
+       * null: the shop sends them only behind its Fogyasztóbarát switch. The confirmation carries a sentence with the
+       * two links. OPTIONAL and tolerant, like `order_view_url`: anything that is not a plain https address pair means
+       * no sentence, never a refused mail (`facts_version` stays 1).
+       */
+      readonly legal_urls?: WebshopLegalUrls | null;
+      /**
+       * The company and the tax number of a COMPANY purchase (commerce `buyer_company`, card aba7120c, A15), or absent/null for a
+       * private one. The confirmation carries a billing sentence with them. OPTIONAL and tolerant, like `legal_urls`: anything
+       * that is not a company name (text) means no sentence, never a refused mail (`facts_version` stays 1).
+       */
+      readonly buyer_company?: WebshopBuyerCompany | null;
     }
   | {
       readonly template: (typeof WEBSHOP_STATUS_TEMPLATES)[number];
@@ -258,6 +311,20 @@ type WebshopTemplateFacts =
     }
   | {
       /**
+       * The customer's password-reset link (`auth.password_reset`, commerce
+       * card 7bfca4eb): the link to the storefront's new-password page with the
+       * token in the query, and how long it lives (Medusa's fixed 15 minutes),
+       * so the mail can say it. There is no order behind it: the common
+       * `order_created_at` and `order_view_url` are null, `customer_name` is the
+       * account's name when it has one. The text is a proposal; the shop sends
+       * it only behind ACROPORA_PASSWORD_RESET_MAIL on the test shop.
+       */
+      readonly template: "password-reset";
+      readonly reset_url: string;
+      readonly valid_minutes: number;
+    }
+  | {
+      /**
        * The stock alert's confirmation ("Szólj, ha jön hasonló", commerce
        * card 0c1265d2, acropora-commerce #701): the newsletter's double
        * opt-in, plus what the address signed up for (`subject_label`, a
@@ -321,6 +388,7 @@ export const WEBSHOP_MAIL_KEYS = {
   "problem-report-received": "WEBSHOP_PROBLEM_REPORT_RECEIVED",
   "withdrawal-received": "WEBSHOP_WITHDRAWAL_RECEIVED",
   "newsletter-confirm": "WEBSHOP_NEWSLETTER_CONFIRM",
+  "password-reset": "WEBSHOP_PASSWORD_RESET",
   "stock-alert-confirm": "WEBSHOP_STOCK_ALERT_CONFIRM",
   "stock-alert-arrival": "WEBSHOP_STOCK_ALERT_ARRIVAL",
 } as const satisfies Record<WebshopMailTemplate, string>;
@@ -363,6 +431,26 @@ export function mailDay(
     month: "long",
     day: "numeric",
   }).format(new Date(iso));
+}
+
+/**
+ * A link's lifetime as the mail says it: "15 perc" / "15 minutes" (whole minutes; one hour or more as whole hours: "1 óra" / "1 hour").
+ * The password-reset link lives for minutes, not days, so `mailDay` cannot name it.
+ */
+export function mailMinutes(
+  minutes: number,
+  locale: WebshopMailLocale | undefined,
+): string {
+  const whole = Math.max(1, Math.round(minutes));
+  if (whole >= 60 && whole % 60 === 0) {
+    const hours = whole / 60;
+    return locale === "en"
+      ? `${hours} ${hours === 1 ? "hour" : "hours"}`
+      : `${hours} óra`;
+  }
+  return locale === "en"
+    ? `${whole} ${whole === 1 ? "minute" : "minutes"}`
+    : `${whole} perc`;
 }
 
 function escapeHtml(value: string): string {
@@ -426,36 +514,66 @@ function listBlock(
 }
 
 /**
- * THE USAGE GUIDES IN THE SHIPPED MAIL (V3.3 S3): per product its name, the first paragraph of the guide, and a link to the
- * whole guide on the product page; `null` with none, so the mail is word for word today's.
+ * THE USAGE GUIDES IN THE SHIPPED MAIL (V3.3, korall's spec points 2-4): a title and an intro, per product its name, the
+ * excerpt, the dose line(s) or the fallback sentence, and the product page's link, then one closing line. `null` when no
+ * product has an excerpt or a dose (a parcel of treatments with neither gets no section either: the fallback sentence alone
+ * would fill a mail with nothing), so the mail is word for word today's.
  */
 function usageGuideBlock(
   guides: readonly WebshopUsageGuide[],
-  t: WebshopMailText,
 ): MailBlock | null {
-  if (guides.length === 0) return null;
+  const u = WEBSHOP_USAGE_GUIDE_TEXT;
+  const drawn = guides
+    .map((g) => {
+      const doses = (g.dosing ?? [])
+        .map(webshopDoseLine)
+        .filter((line): line is string => line !== null)
+        .slice(0, WEBSHOP_USAGE_GUIDE_LIMITS.dosing)
+        .map((line) => `${u.dosePrefix} ${line}`);
+      const content = g.excerpt !== "" || doses.length > 0;
+      // case D outside the treatments: the product is left out
+      if (!content && g.fallback_scope !== true) return null;
+      return {
+        title: g.title,
+        content,
+        lines: [
+          ...(g.excerpt ? [g.excerpt] : []),
+          ...(doses.length > 0 ? doses : [u.fallback]),
+        ],
+        url: content ? g.url : null,
+      };
+    })
+    .filter((g) => g !== null);
+  if (!drawn.some((g) => g.content)) return null;
+  const shown = drawn.slice(0, WEBSHOP_USAGE_GUIDE_LIMITS.shown);
+  const rest = drawn.length > shown.length;
   return {
     html:
-      `<h2 ${H2}>${escapeHtml(t.usageGuide)}</h2>` +
-      guides
+      `<h2 ${H2}>${escapeHtml(u.title)}</h2>` +
+      `<p>${escapeHtml(u.intro)}</p>` +
+      shown
         .map(
           (g) =>
-            `<p style="margin:0 0 12px;"><strong>${escapeHtml(g.title)}</strong><br />${escapeHtml(g.excerpt)}` +
+            `<p style="margin:0 0 12px;"><strong>${escapeHtml(g.title)}</strong>` +
+            g.lines.map((l) => `<br />${escapeHtml(l)}`).join("") +
             (g.url
-              ? `<br /><a href="${escapeHtml(g.url)}">${escapeHtml(t.usageGuideLink)}</a>`
+              ? `<br /><a href="${escapeHtml(g.url)}">${escapeHtml(u.link)}</a>`
               : "") +
             "</p>",
         )
-        .join(""),
+        .join("") +
+      (rest ? `<p>${escapeHtml(u.rest)}</p>` : "") +
+      `<p>${escapeHtml(u.closing)}</p>`,
     text: [
-      `${t.usageGuide}:`,
-      ...guides.map((g) =>
-        [
-          g.title,
-          g.excerpt,
-          ...(g.url ? [`${t.usageGuideLink}: ${g.url}`] : []),
-        ].join("\n"),
+      u.title,
+      u.intro,
+      ...shown.map((g) =>
+        [g.title, ...g.lines, ...(g.url ? [`${u.link}: ${g.url}`] : [])].join(
+          "\n",
+        ),
       ),
+      ...(rest ? [u.rest] : []),
+      u.closing,
     ].join("\n\n"),
   };
 }
@@ -498,8 +616,6 @@ export interface WebshopMailText {
   readonly dueBox: string;
   readonly yourOrder: string;
   readonly inYourParcel: string;
-  readonly usageGuide: string;
-  readonly usageGuideLink: string;
   readonly yourOrderNumbered: (id: number | string) => string;
   readonly yourPickupOrderNumbered: (id: number | string) => string;
   readonly shippingNow: (id: number | string) => string;
@@ -508,9 +624,17 @@ export interface WebshopMailText {
   readonly mixedOrders: string;
   readonly mixedOneCardPayment: string;
   readonly nextShipped: string;
+  /** Every shipped order is paid by advance bank transfer: it is packed only after the money has arrived (A15). */
+  readonly nextShippedTransfer: string;
+  /** Added to `nextShipped` when only SOME of the shipped orders are paid by advance bank transfer. */
+  readonly nextShippedTransferNote: string;
   readonly nextPickup: string;
   /** The sentence that carries the guest order page's address (`order_view_url`). */
   readonly orderViewLine: (url: string) => string;
+  /** The sentence that carries the ASZF and privacy-notice pages' addresses (`legal_urls`). */
+  readonly legalLinksLine: (aszf: string, adatkezeles: string) => string;
+  /** The billing sentence of a company purchase (`buyer_company`): the company, and its tax number when there is one. */
+  readonly buyerCompanyLine: (name: string, taxNumber: string | null) => string;
   readonly glsPoint: string;
   readonly glsHome: string;
   readonly glsLogoLocker: string;
@@ -558,8 +682,6 @@ const HU_TEXT: WebshopMailText = {
   dueBox: "FIZETENDŐ",
   yourOrder: "A rendelésed",
   inYourParcel: "A csomagban",
-  usageGuide: "Használati útmutató",
-  usageGuideLink: "A teljes útmutató a termékoldalon",
   yourOrderNumbered: (id) => `A rendelésed (#${id})`,
   yourPickupOrderNumbered: (id) => `Bolti átvételes rendelésed (#${id})`,
   shippingNow: (id) => `Most indul (#${id})`,
@@ -572,9 +694,20 @@ const HU_TEXT: WebshopMailText = {
     "A kártyás fizetés a kettőre együtt, egy lépésben történt.",
   nextShipped:
     "Összekészítjük a rendelésedet. Követési szám csak a csomag feladása után lesz.",
+  nextShippedTransfer:
+    "A rendelésedet a befizetés beérkezése után állítjuk össze. Követési szám csak a csomag feladása után lesz.",
+  nextShippedTransferNote:
+    "Az előre utalással fizetett rendelést a befizetés beérkezése után állítjuk össze.",
   nextPickup: "Az élő állatos rendelést a boltban veszed át.",
   orderViewLine: (url) =>
     `A rendelésed állapotát bármikor megnézheted a rendelésszámmal és az e-mail-címeddel: ${url}`,
+  legalLinksLine: (aszf, adatkezeles) =>
+    `Az általános szerződési feltételeket (${aszf}) és az adatkezelési tájékoztatót (${adatkezeles}) a webshopunkban olvashatod.`,
+  buyerCompanyLine: (name, taxNumber) =>
+    taxNumber
+      ? `Számlázási adatok: ${name}, adószám: ${taxNumber}.`
+      : // a name that ends in a full stop ("Teszt Kft.") needs no second one
+        `Számlázási adatok: ${name}${name.endsWith(".") ? "" : "."}`,
   glsPoint: "GLS csomagpont",
   glsHome: "GLS házhozszállítás",
   glsLogoLocker: "GLS Automata",
@@ -625,8 +758,6 @@ const EN_TEXT: WebshopMailText = {
   dueBox: "TO PAY",
   yourOrder: "Your order",
   inYourParcel: "In your parcel",
-  usageGuide: "Usage guide",
-  usageGuideLink: "The full guide on the product page",
   yourOrderNumbered: (id) => `Your order (#${id})`,
   yourPickupOrderNumbered: (id) => `Your pickup order (#${id})`,
   shippingNow: (id) => `Shipping now (#${id})`,
@@ -638,9 +769,19 @@ const EN_TEXT: WebshopMailText = {
   mixedOneCardPayment: "The card payment covered both in one step.",
   nextShipped:
     "We are getting your order ready. You will get a tracking number only once the parcel has been shipped.",
+  nextShippedTransfer:
+    "We will get your order ready once the payment has arrived. You will get a tracking number only once the parcel has been shipped.",
+  nextShippedTransferNote:
+    "The order paid by bank transfer is made ready once the payment has arrived.",
   nextPickup: "You pick up the live-animal order at the store.",
   orderViewLine: (url) =>
     `You can check your order at any time with your order number and e-mail address: ${url}`,
+  legalLinksLine: (aszf, adatkezeles) =>
+    `You can read our terms and conditions (${aszf}) and our privacy notice (${adatkezeles}) in our webshop.`,
+  buyerCompanyLine: (name, taxNumber) =>
+    taxNumber
+      ? `Billing details: ${name}, tax number: ${taxNumber}.`
+      : `Billing details: ${name}${name.endsWith(".") ? "" : "."}`,
   glsPoint: "GLS parcel point",
   glsHome: "GLS home delivery",
   glsLogoLocker: "GLS Parcel Locker",
@@ -716,6 +857,16 @@ export function webshopMailContent(
         const url = safeOrderViewUrl(facts.order_view_url);
         return url ? t.orderViewLine(url) : "";
       })(),
+      // only the confirmation has the variable (the other templates do not declare it); empty (and no paragraph in the
+      // default mail) without a usable address pair
+      ...(facts.template === "order-placed"
+        ? {
+            jogi_linkek_mondat: (() => {
+              const urls = safeLegalUrls(facts.legal_urls);
+              return urls ? t.legalLinksLine(urls.aszf, urls.adatkezeles) : "";
+            })(),
+          }
+        : {}),
     },
     blocks: own.blocks,
   };
@@ -753,8 +904,22 @@ function templateContent(
       }));
       const items = listBlock(sections, false);
       const total = orders.reduce((sum, o) => sum + o.total, 0);
+      // an advance bank transfer is packed only after the money has arrived: "we are getting it ready" would promise it too early
+      const shipped = orders.filter((o) => !o.pickup);
+      const transferShipped = shipped.filter(
+        (o) => o.payment === "BANK_TRANSFER",
+      );
+      const nextShipped = !shipped.length
+        ? []
+        : transferShipped.length === shipped.length
+          ? [t.nextShippedTransfer]
+          : [
+              transferShipped.length
+                ? `${t.nextShipped} ${t.nextShippedTransferNote}`
+                : t.nextShipped,
+            ];
       const next = [
-        ...(orders.some((o) => !o.pickup) ? [t.nextShipped] : []),
+        ...nextShipped,
         ...(orders.some((o) => o.pickup) ? [t.nextPickup] : []),
       ].join("\n");
       return {
@@ -766,6 +931,14 @@ function templateContent(
           vegyes_kosar_mondat: mixedLine,
           osszesen: mailForint(total),
           kovetkezo_lepes: next,
+          // a company purchase names its company and tax number; empty (and no paragraph) for a private one
+          ceg_mondat: (() => {
+            // sanitised here too (like `legal_urls`): the content may be asked for facts that did not come through the parser
+            const company = safeBuyerCompany(facts.buyer_company);
+            return company
+              ? t.buyerCompanyLine(company.name, company.tax_number)
+              : "";
+          })(),
           akklimatizacio: webshopAcclimationValue(
             orders.flatMap((o) => o.livestock_kinds ?? []),
             locale === "en" ? "en" : "hu",
@@ -901,7 +1074,9 @@ function templateContent(
               lines: s.items.map((i) => `${i.title} × ${i.quantity}`),
             },
           ]),
-          hasznalati_utmutato: usageGuideBlock(s.usage_guides ?? [], t),
+          // Hungarian only (spec points 1 and 7): an English mail never gets the section
+          hasznalati_utmutato:
+            locale === "en" ? null : usageGuideBlock(s.usage_guides ?? []),
         },
       };
     }
@@ -1048,6 +1223,15 @@ function templateContent(
         blocks: {},
       };
 
+    case "password-reset":
+      return {
+        values: {
+          jelszo_visszaallito_link: facts.reset_url,
+          jelszo_link_ervenyesseg: mailMinutes(facts.valid_minutes, locale),
+        },
+        blocks: {},
+      };
+
     case "stock-alert-confirm":
       return {
         values: {
@@ -1121,6 +1305,11 @@ export const WEBSHOP_MAIL_SAMPLE_FACTS: Readonly<
     template: "order-placed",
     orders: [{ ...SAMPLE_ORDER, pickup: false }],
     legal_version: "unas-shop-2026-09-29",
+    legal_urls: {
+      aszf: "https://shop.example/hu/jogi/aszf",
+      adatkezeles: "https://shop.example/hu/jogi/adatkezeles",
+    },
+    buyer_company: { name: "Minta Kft.", tax_number: "12345678-2-13" },
   },
   "order-status-confirmed": {
     ...SAMPLE_COMMON,
@@ -1234,6 +1423,14 @@ export const WEBSHOP_MAIL_SAMPLE_FACTS: Readonly<
     confirm_url: "https://shop.example/hu/hirlevel/megerosites?token=minta",
     unsubscribe_url: "https://shop.example/hu/hirlevel/leiratkozas?token=minta",
     expires_at: "2026-10-12T09:21:00.000Z",
+  },
+  "password-reset": {
+    ...SAMPLE_COMMON,
+    order_created_at: null,
+    order_view_url: null,
+    template: "password-reset",
+    reset_url: "https://shop.example/hu/uj-jelszo?token=minta",
+    valid_minutes: 15,
   },
   "stock-alert-confirm": {
     ...SAMPLE_COMMON,
@@ -1392,13 +1589,17 @@ function order(v: unknown, path: string): WebshopMailOrder {
   };
 }
 
+/** The longest link the password-reset mail may carry (the reset token is a JWT: 405 characters for a normal address, 704 at worst). */
+export const PASSWORD_RESET_URL_MAX_LENGTH = 1000;
+
 /**
  * THE GUEST ORDER PAGE'S ADDRESS, if it is one a mail may carry: a plain https address, no credentials, no spaces or
  * control characters, at most 300 characters. Anything else is null (no link): the value goes into a customer's mail
  * as it stands, so only an address that looks like an address is let through. Not a check that the page exists.
  */
-export function safeOrderViewUrl(v: unknown): string | null {
-  if (typeof v !== "string" || v.length === 0 || v.length > 300) return null;
+export function safeOrderViewUrl(v: unknown, maxLength = 300): string | null {
+  if (typeof v !== "string" || v.length === 0 || v.length > maxLength)
+    return null;
   if (/[\s\u0000-\u001f\u007f<>"']/.test(v)) return null;
   try {
     const url = new URL(v);
@@ -1407,6 +1608,32 @@ export function safeOrderViewUrl(v: unknown): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * THE SHOP'S ASZF AND PRIVACY-NOTICE ADDRESSES, if both are ones a mail may carry (`safeOrderViewUrl`'s rule for each). A
+ * missing or half pair is null: the sentence names both pages, so one alone would be a wrong sentence.
+ */
+export function safeLegalUrls(v: unknown): WebshopLegalUrls | null {
+  if (typeof v !== "object" || v === null) return null;
+  const { aszf, adatkezeles } = v as Record<string, unknown>;
+  const a = safeOrderViewUrl(aszf);
+  const b = safeOrderViewUrl(adatkezeles);
+  return a && b ? { aszf: a, adatkezeles: b } : null;
+}
+
+/**
+ * THE COMPANY OF A COMPANY PURCHASE, if the shop sent one a mail may carry: a name that is text (trimmed, not empty, at most 200
+ * characters) and a tax number that is text (trimmed, at most 40) or nothing. Anything else is null: the billing sentence is a
+ * courtesy, never a reason to refuse the confirmation.
+ */
+export function safeBuyerCompany(v: unknown): WebshopBuyerCompany | null {
+  if (typeof v !== "object" || v === null) return null;
+  const { name, tax_number: tax } = v as Record<string, unknown>;
+  const n = typeof name === "string" ? name.trim() : "";
+  if (!n || n.length > 200) return null;
+  const t = typeof tax === "string" ? tax.trim() : "";
+  return { name: n, tax_number: t && t.length <= 40 ? t : null };
 }
 
 /** `hu` or `en`; missing is `hu`, anything else is refused (400): a wrong language must not become Hungarian silently. */
@@ -1497,6 +1724,8 @@ function parseTemplateFacts(
         template,
         orders,
         legal_version: strOrNull(f.legal_version, "facts.legal_version"),
+        legal_urls: safeLegalUrls(f.legal_urls),
+        buyer_company: safeBuyerCompany(f.buyer_company),
       };
     }
     case "order-status-confirmed":
@@ -1646,6 +1875,29 @@ function parseTemplateFacts(
         throw new FactsError("facts.subject_label: nem lehet üres");
       return { template, ...links, subject_label };
     }
+    case "password-reset": {
+      // the link goes into an href: a clean https address or the mail is refused (422), never sent without it
+      // LONGER THAN THE OTHER LINKS (measured on the test shop 2026-11-24, the first reset mail the OS refused for good: `permanent`):
+      // the link carries Medusa's reset token, a JWT, which is 350 characters for a normal address and the whole link 405, and 704 in the
+      // worst case (a 254-character address in the token); the general limit of 300 refused every one. A thousand covers the worst case.
+      const reset_url = safeOrderViewUrl(
+        f.reset_url,
+        PASSWORD_RESET_URL_MAX_LENGTH,
+      );
+      if (!reset_url)
+        throw new FactsError("facts.reset_url: tiszta https cím kell");
+      // how long the link lives: a whole number of minutes, one to a day (Medusa's reset token is a fixed 15)
+      const valid_minutes = num(f.valid_minutes, "facts.valid_minutes");
+      if (
+        !Number.isInteger(valid_minutes) ||
+        valid_minutes < 1 ||
+        valid_minutes > 1440
+      )
+        throw new FactsError(
+          "facts.valid_minutes: 1 és 1440 közötti egész kell",
+        );
+      return { template, reset_url, valid_minutes };
+    }
     case "stock-alert-arrival": {
       // the product's page and the leaving link go into an href: a clean https address or the mail is refused (422)
       const link = (value: unknown, at: string) => {
@@ -1711,12 +1963,13 @@ export interface WebshopStuckMailList {
 }
 
 /**
- * THE USAGE GUIDES, TOLERANTLY (V3.3 S3): an entry without a name or an excerpt is dropped, not refused; the excerpt is cut at
- * the limit on a word; a link that is not a plain https address is dropped (the guide stays without it). At most the limit's
- * count.
+ * THE USAGE GUIDES, TOLERANTLY (V3.3): an entry without a name is dropped, not refused, and so is one with nothing to show
+ * (no excerpt, no readable dose, not a treatment); the excerpt is cut at the limit on a word; a dose that is not the OS
+ * canonical form is dropped (the guide stays without it); a link that is not a plain https address is dropped (the guide
+ * stays without it). At most the limit's count.
  */
 function usageGuides(raw: readonly unknown[]): WebshopUsageGuide[] {
-  const { count, excerpt: max } = WEBSHOP_USAGE_GUIDE_LIMITS;
+  const { count, excerpt: max, dosing: maxDoses } = WEBSHOP_USAGE_GUIDE_LIMITS;
   const guides: WebshopUsageGuide[] = [];
   for (const entry of raw) {
     if (guides.length >= count) break;
@@ -1727,7 +1980,16 @@ function usageGuides(raw: readonly unknown[]): WebshopUsageGuide[] {
       typeof e.excerpt === "string"
         ? e.excerpt.replace(/\s+/g, " ").trim()
         : "";
-    if (!title || !text) continue;
+    const dosing = Array.isArray(e.dosing)
+      ? e.dosing
+          .filter(
+            (d): d is string =>
+              typeof d === "string" && webshopDoseLine(d) !== null,
+          )
+          .slice(0, maxDoses)
+      : [];
+    const fallbackScope = e.fallback_scope === true;
+    if (!title || (!text && dosing.length === 0 && !fallbackScope)) continue;
     const excerpt =
       text.length <= max
         ? text
@@ -1735,6 +1997,8 @@ function usageGuides(raw: readonly unknown[]): WebshopUsageGuide[] {
     guides.push({
       title: title.slice(0, 200),
       excerpt,
+      ...(dosing.length > 0 ? { dosing } : {}),
+      ...(fallbackScope ? { fallback_scope: true } : {}),
       url: safeOrderViewUrl(e.url),
     });
   }

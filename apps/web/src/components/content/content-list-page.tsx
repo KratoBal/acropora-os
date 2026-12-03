@@ -1,14 +1,6 @@
 "use client";
 
-import {
-  Alert,
-  Badge,
-  Card,
-  EmptyState,
-  PageHeader,
-  Select,
-  Skeleton,
-} from "@acropora/ui";
+import { Alert, Badge, Card, PageHeader, Select, Skeleton } from "@acropora/ui";
 import {
   hasPermission,
   PERMISSIONS,
@@ -190,14 +182,34 @@ export function ContentListPage() {
         title="Tartalom"
         description="Ami rád vár, és ami képre vár."
         actions={
-          canCreate ? (
+          <div className="flex flex-wrap items-center gap-4">
             <Link
-              href="/tartalom/uj"
-              className="text-sm font-medium text-brand-700 underline-offset-4 hover:underline"
+              href="/tartalom/eredmenyek"
+              className="text-sm font-medium text-pilot-aqua-700 underline-offset-4 hover:underline"
             >
-              Új tétel felvitele →
+              Eredmények →
             </Link>
-          ) : undefined
+            <Link
+              href="/tartalom/naptar"
+              className="text-sm font-medium text-pilot-aqua-700 underline-offset-4 hover:underline"
+            >
+              Naptár →
+            </Link>
+            <Link
+              href="/tartalom/oktatoanyagok"
+              className="text-sm font-medium text-pilot-aqua-700 underline-offset-4 hover:underline"
+            >
+              Oktatóanyagok →
+            </Link>
+            {canCreate ? (
+              <Link
+                href="/tartalom/uj"
+                className="text-sm font-medium text-pilot-aqua-700 underline-offset-4 hover:underline"
+              >
+                Új tétel felvitele →
+              </Link>
+            ) : null}
+          </div>
         }
       />
 
@@ -324,10 +336,13 @@ function ContentSection({
         {title} ({items.length})
       </h2>
       {items.length === 0 ? (
-        <EmptyState
-          title={empty}
-          description="Ha ez váratlan, töltsd újra az oldalt."
-        />
+        /* EGY SOR, NEM EGY DOBOZ (Picasso 3.26): az üres "Képre vár" 290 px magas keretet foglalt, miközben a valódi lista a görgetés alatt kezdődött */
+        <p role="status" className="text-sm text-pilot-grey-600">
+          {empty}
+          <span className="ml-1 text-xs text-pilot-grey-500">
+            Ha ez váratlan, töltsd újra az oldalt.
+          </span>
+        </p>
       ) : (
         <div className="space-y-2">
           {items.map((item) => (
@@ -419,6 +434,10 @@ function ContentRow({
         képernyőn kicsordulna.
       */}
       <div className="flex flex-wrap items-center gap-2">
+        {/* az ellenőrizetlen kutatási vázlatból indult cikk (R3): a kiküldésre készülők között is látszódjon */}
+        {item.unverifiedResearch ? (
+          <Badge variant="danger">Ellenőrizetlen</Badge>
+        ) : null}
         {/*
           A KOR-CÍMKE MINDEN SORON. A szekció létezése kiemeli a csoportot, az
           egymáshoz képesti sürgősséget viszont csak ez mutatja meg: e nélkül a

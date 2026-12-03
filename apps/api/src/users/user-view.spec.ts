@@ -21,6 +21,8 @@ const row = (overrides: Partial<User> = {}): User => ({
   passwordUpdatedAt: new Date("2026-01-02T00:00:00.000Z"),
   role: "SALES",
   isActive: true,
+  /** A gépi / flotta fiók jelölője (card f6694b49): a fixtura a teljes sort adja, tehát az új oszlop itt fordítási hibát ad. */
+  isServiceAccount: false,
   avatarUrl: null,
   customerId: null,
   supplierId: null,
@@ -119,5 +121,17 @@ describe("toUserDetail", () => {
     const detail = toUserDetail(row(), [], []);
     assert.deepEqual(detail.serviceCapabilities, []);
     assert.ok("serviceCapabilities" in detail);
+  });
+
+  /** A jelölő a kiadott részletben KÖTELEZŐ mezőként áll (a mezőt a fejléc szerint a lekéṕezés ejtheti el némán). */
+  it("a gépi fiók jelölőt a részlet kiadja, igaz és hamis értékkel is", () => {
+    assert.equal(
+      toUserDetail(row({ isServiceAccount: true }), [], []).isServiceAccount,
+      true,
+    );
+    assert.equal(
+      toUserDetail(row({ isServiceAccount: false }), [], []).isServiceAccount,
+      false,
+    );
   });
 });

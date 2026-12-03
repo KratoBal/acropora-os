@@ -46,14 +46,14 @@ import {
   serviceJobStatTiles,
 } from "@/lib/service-jobs/list-card";
 import { BottomNav } from "@/components/home/BottomNav";
-import {
-  serviceJobStatusLabel,
-  shortPath,
-} from "@/lib/service-jobs/service-job-status";
+import { serviceJobStateText } from "@/lib/service-jobs/common-status";
+import { shortPath } from "@/lib/service-jobs/service-job-status";
 import {
   ujJegyEszkozzel,
   valaszthatoEszkozok,
 } from "@/lib/service-jobs/uj-jegy-eszkoz";
+import { SERVICE_JOB_LIST_COPY } from "@/lib/service-jobs/list-copy";
+import { repairRowsOf } from "@/lib/service-jobs/repair-rows";
 import { readCachedAssets } from "@/lib/offline/asset-cache";
 import { sessionKey } from "@/lib/session/session-memory";
 import { useSessionState } from "@/lib/session/useSessionState";
@@ -102,10 +102,10 @@ export default function ServiceJobListScreen() {
     // halmazt mutatna a masik felirat alatt, amig az uj lekerdezes befut.
     // "Várakozik" asks for the open list and narrows it, so the two share
     // one answer (`serverScopeOf`).
-    queryKey: ["service-jobs", serverScope, "ALL"],
+    queryKey: ["service-jobs", serverScope, "REPAIR"],
     // A hívás akkor is elindul, ha a készülék offline-nak mondja magát: a
     // jelzése tévedhet, és egy működő lekérdezést nem tarthat vissza.
-    queryFn: () => listServiceJobs(serverScope, "ALL"),
+    queryFn: () => listServiceJobs(serverScope, "REPAIR"),
     enabled:
       status === "authenticated" && Boolean(capabilities?.serviceJobsView),
     placeholderData: keepPreviousData,
@@ -165,8 +165,8 @@ export default function ServiceJobListScreen() {
     megnyitasa es a visszalepes sem ker ujra.
   */
   const fullList = useQuery({
-    queryKey: ["service-jobs", OFFLINE_COPY_SCOPE, "ALL"],
-    queryFn: () => listServiceJobs(OFFLINE_COPY_SCOPE, "ALL"),
+    queryKey: ["service-jobs", OFFLINE_COPY_SCOPE, "REPAIR"],
+    queryFn: () => listServiceJobs(OFFLINE_COPY_SCOPE, "REPAIR"),
     enabled:
       serverScope !== OFFLINE_COPY_SCOPE &&
       status === "authenticated" &&
@@ -184,9 +184,7 @@ export default function ServiceJobListScreen() {
   if (status === "authenticated" && !capabilities?.serviceJobsView)
     return (
       <SafeAreaView style={styles.safeArea}>
-        <Text style={styles.empty}>
-          Nincs hozzáférésed a hibajegyekhez. Ha ez tévedés, szólj az irodának.
-        </Text>
+        <Text style={styles.empty}>{SERVICE_JOB_LIST_COPY.noAccess}</Text>
       </SafeAreaView>
     );
 
@@ -197,7 +195,7 @@ export default function ServiceJobListScreen() {
    * elhasalt -- a `query.isError` ág ezért számít bele. Enélkül egy hálózati
    * hiba ÜRES listát adna, ami ugyanúgy néz ki, mint egy valóban üres nap.
    */
-  const cachedItems = cached.data?.items ?? [];
+  const cachedItems = repairRowsOf(cached.data?.items ?? []);
   /**
    * A MASOLAT A VALASZTOTT SZUROVEL, VAGY EGY KIMONDOTT NEMMEL.
    *
@@ -289,9 +287,7 @@ export default function ServiceJobListScreen() {
             </View>
             {scopeNeedsConnection ? (
               <Text style={styles.hint}>
-                Ehhez a szűréshez kapcsolat kell: a mentett másolat egy része
-                még nem tudja, kire van kiosztva egy jegy. A többi szűrő offline
-                is működik.
+                {SERVICE_JOB_LIST_COPY.scopeNeedsConnection}
               </Text>
             ) : null}
             {/*
@@ -379,11 +375,7 @@ export default function ServiceJobListScreen() {
               eldönteni, melyikről van szó.
             */}
             <Text style={styles.hint}>
-              Telefonon a jegy olvasható, léptethető, fényképet lehet rátenni,
-              és új jegy is nyitható: a fenti gombbal vagy a gép adatlapjáról
-              (Eszközök, majd Hibajegy nyitása). Mindkét úton a gépből
-              következik a partner és a helyszín. Partnert váltani és delegálni
-              a webes felületen lehet.
+              {SERVICE_JOB_LIST_COPY.capabilities}
             </Text>
           </View>
         }
@@ -395,8 +387,8 @@ export default function ServiceJobListScreen() {
               {scopeNeedsConnection
                 ? "Ehhez a szűréshez kapcsolat kell."
                 : online
-                  ? "Ebben a szűrésben nincs hibajegy."
-                  : "Nincs kapcsolat, és nincs mentett hibajegy ezen a készüléken."}
+                  ? SERVICE_JOB_LIST_COPY.emptyFiltered
+                  : SERVICE_JOB_LIST_COPY.emptyOffline}
             </Text>
           )
         }
@@ -417,15 +409,10 @@ export default function ServiceJobListScreen() {
                 <Text style={styles.title}>{item.title}</Text>
                 <Text style={styles.number}>{item.jobNumber}</Text>
               </View>
-              <Text style={styles.status}>
-                {serviceJobStatusLabel(item.status)}
-              </Text>
+              <Text style={styles.status}>{serviceJobStateText(item)}</Text>
             </View>
             {item.reporterPersonName && item.reporterName ? (
               <Text style={styles.meta}>Bejelentő: {item.reporterName}</Text>
-            ) : null}
-            {item.kind === "MAINTENANCE" ? (
-              <Text style={styles.maintenance}>Karbantartás</Text>
             ) : null}
             {item.customerName ? (
               <Text style={styles.partner}>{item.customerName}</Text>
@@ -530,7 +517,6 @@ function createStyles(t: ThemeTokens) {
     number: { color: t.textSecondary, fontSize: 13 },
     status: { ...statusBadgeStyle(t), alignSelf: "flex-start" },
     title: { color: t.textPrimary, fontSize: 17, fontWeight: "700" },
-    maintenance: { ...statusBadgeStyle(t), alignSelf: "flex-start" },
     partner: { color: t.textPrimary, fontSize: 14, marginTop: 6 },
     meta: { color: t.textSecondary, fontSize: 13 },
   });

@@ -8,6 +8,8 @@ import {
   type InvoiceCollectionSource,
   unmatchedRetryDue,
 } from "./invoice-collection.config.js";
+import type { SupplierRuleRefusalCode } from "@acropora/types";
+
 import type { KnownInvoiceFacts } from "./invoice-corroboration.js";
 import type { CardDebit, KnownInvoiceNumber } from "./invoice-text.js";
 
@@ -80,9 +82,32 @@ export interface CollectedDocumentInput {
    * az újraolvasás később még összekötheti.
    */
   unassigned?: boolean;
+  /**
+   * A BESOROLÁS TÁROLÁSKOR (Balázs 2026-12-02, task t-20261202-javasolt-szamlak-szures; `suggestion-classify.ts`): ami nem olvasható számla, a „Nem számla” kupacba kerül
+   * (`reviewState = NOT_INVOICE`, oka a `reviewReason`), a számlájához kötött nyugta a főlap melléklete (`RECEIPT`, `mainDocumentId`). A tartalom mindkét esetben megmarad.
+   * Hiányában a `unassigned` a megszokott `UNASSIGNED` állapotot adja.
+   */
+  sorted?: {
+    reviewState: string;
+    reviewReason?: string;
+    mainDocumentId?: string;
+  };
   /** Az UNMATCHED sor oka (`INVOICE_COLLECTION_REASONS`), a `unassigned` tároláskor a sorra kerül. */
   reason?: string;
+  /** A szállítói szabály, ami illeszkedett, de emberre hagyta (kártya e09190c8); a dokumentumra kerül. */
+  ruleRefusal?: RuleRefusalRecord | null;
 }
+
+/** Miért nem fogadta el egy illeszkedő szállítói szabály, és melyik szabály volt az. */
+export interface RuleRefusalRecord {
+  reason: SupplierRuleRefusalCode;
+  ruleId: string;
+}
+
+const ruleRefusalData = (refusal: RuleRefusalRecord | null | undefined) => ({
+  ruleRefusal: refusal?.reason ?? null,
+  ruleRefusalRuleId: refusal?.ruleId ?? null,
+});
 
 /** A dokumentum állapota, amíg a gyűjtő egy ember döntésére hagyja (`IncomingSupplierDocument.reviewState`). */
 export const UNASSIGNED = "UNASSIGNED";
@@ -467,6 +492,26 @@ export class InvoiceCollectionRepository {
     });
   }
 
+  /**
+   * A NYUGTA FŐSZÁMLÁJA (tároláskor): a már tárolt, nem nyugta nevű dokumentum, aminek ugyanez a számlaszáma (pontos egyezés; az egyszeri átsorolás a betű- és
+   * elválasztó-független egyezést is méri). Csak lista-sor vagy rendes tárolt dokumentum (nem a kupac, nem nyugta, nem másolat).
+   */
+  async receiptOwner(invoiceNumber: string): Promise<string | null> {
+    const row = await this.database.incomingSupplierDocument.findFirst({
+      where: {
+        textReading: { path: ["invoiceNumber"], equals: invoiceNumber },
+        OR: [
+          { reviewState: null },
+          { reviewState: { in: [UNASSIGNED, "SUGGESTED"] } },
+        ],
+        NOT: { fileName: { contains: "receipt", mode: "insensitive" } },
+      },
+      orderBy: { createdAt: "asc" },
+      select: { id: true },
+    });
+    return row?.id ?? null;
+  }
+
   /** A dokumentum és a látott-sor EGY tranzakcióban: félig tárolt fájl nincs. */
   async store(input: CollectedDocumentInput): Promise<string> {
     return this.database.$transaction(async (transaction) => {
@@ -500,6 +545,7 @@ export class InvoiceCollectionRepository {
           payeeCheck: input.payee,
           origin:
             input.source === "DRIVE" ? "COLLECTED_DRIVE" : "COLLECTED_MAIL",
+          ...ruleRefusalData(input.ruleRefusal),
           ...(input.suggestion
             ? {
                 reviewState: "SUGGESTED",
@@ -507,7 +553,13 @@ export class InvoiceCollectionRepository {
                 suggestionDecisionRunId: input.suggestion.decisionRunId,
               }
             : input.unassigned
-              ? { reviewState: UNASSIGNED }
+              ? input.sorted
+                ? {
+                    reviewState: input.sorted.reviewState,
+                    reviewReason: input.sorted.reviewReason ?? null,
+                    mainDocumentId: input.sorted.mainDocumentId ?? null,
+                  }
+                : { reviewState: UNASSIGNED }
               : {}),
         },
         select: { id: true },
@@ -582,11 +634,16 @@ export class InvoiceCollectionRepository {
     id: string,
     textReading: object,
     payee: string,
+    ruleRefusal: RuleRefusalRecord | null = null,
   ): Promise<void> {
     await this.database.$transaction([
+      // a szabály-ok is a mai: egy azóta felvett szabály, vagy egy azóta emelt plafon a mai okot adja
       this.database.incomingSupplierDocument.updateMany({
         where: { id, reviewState: UNASSIGNED },
-        data: { textReading: textReading as Prisma.InputJsonValue },
+        data: {
+          textReading: textReading as Prisma.InputJsonValue,
+          ...ruleRefusalData(ruleRefusal),
+        },
       }),
       // A KÉZI VEVŐ-JELÖLÉST NEM ÍRJA FELÜL (barracuda, #2489): a `payeeCheck`-be a Hiányzó számlák lapja is ír
       // (`markPayee`, jelölővel és idővel); a mai olvasás csak ott állítja, ahol ember nem jelölt
@@ -630,6 +687,7 @@ export class InvoiceCollectionRepository {
               ? Prisma.DbNull
               : (input.textReading as Prisma.InputJsonValue),
           payeeCheck: input.payee,
+          ...ruleRefusalData(input.ruleRefusal),
           reviewState: input.suggestion ? "SUGGESTED" : null,
           suggestionConfidence: input.suggestion?.confidence ?? null,
           suggestionDecisionRunId: input.suggestion?.decisionRunId ?? null,

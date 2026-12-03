@@ -12,6 +12,7 @@ import {
   PilotSelect,
   type PilotTableColumn,
   PAGE_GUTTER_X,
+  ServiceListTabs,
 } from "@acropora/ui";
 import {
   hasPermission,
@@ -34,6 +35,7 @@ import { useAuth } from "@/components/auth/auth-provider";
 import { ServiceIcon } from "@/components/service/service-list-chrome";
 import { assetsApi } from "@/lib/api/assets";
 import { assetCategoriesApi } from "@/lib/api/asset-categories";
+import { useUrlSort } from "@/lib/navigation/use-url-sort";
 import {
   assetKindLabel,
   assetStatusLabel,
@@ -41,6 +43,7 @@ import {
 } from "../asset-labels";
 import { TABS } from "../asset-list-page";
 import {
+  ASSET_SORT_COLUMNS,
   assetListQuery,
   DEFAULT_PAGE_SIZE,
   manualFilterOf,
@@ -53,6 +56,7 @@ import {
   PilotButton,
   PilotThemeRoot,
 } from "@/components/pilot/pilot-ui";
+import { menuEyebrow } from "@/components/navigation";
 
 /**
  * A FIGMA MAKE TERV ÁTÜLTETÉSE -- ESZKÖZNYILVÁNTARTÁS LISTA (7. kör).
@@ -74,7 +78,7 @@ import {
  *
  * === A BAL OLDALI HELYSZÍN-FA VÁLTOZATLAN MARAD ("varrat") ===
  *
- * A Figma-terv NEM mutat helyszín-fát, csak egy sima "Alegység"
+ * A Figma-terv NEM mutat helyszín-fát, csak egy sima "Helyszín"
  * legördülőt. A mai fa TÖBBET tud (több csomópont egyszerre
  * kiválasztható, Balázs kérése), ez a képesség nem tűnhet el csendben --
  * ugyanaz az elv, mint a hibajegyes/akváriumos köröknél az összetett,
@@ -83,9 +87,9 @@ import {
  *
  * === AMI A TERVBEN VAN, DE A MAI ADATBAN NINCS -- NEM TALÁLTUK KI ===
  *
- * A Figma tábla oszlopai (Eszköz, Partner, Alegység, Kategória, Gyártó és
+ * A Figma tábla oszlopai (Eszköz, Partner, Helyszín, Kategória, Gyártó és
  * modell, Hierarchia, Státusz) a valós `AssetListItem` mezőkből épülnek.
- * A "Partner" és "Alegység" a mai listán EGY "Elhelyezés" oszlopba van
+ * A "Partner" és "Helyszín" a mai listán EGY "Elhelyezés" oszlopba van
  * összevonva (tulajdonos + hely) -- ezt a Figma két oszlopra bontja, és
  * mivel mindkét adat MEGVAN, ez a bontás átvehető adatvesztés nélkül.
  */
@@ -104,18 +108,22 @@ export const ASSET_TABLE_MIN_WIDTH = 1220;
 export const ASSET_COLUMNS: PilotTableColumn<AssetRow>[] = [
   {
     id: "asset",
+    sortable: true,
     header: "Eszköz",
     width: "300px",
     cell: (asset) => (
       <>
         <p className="text-sm font-medium text-pilot-grey-900">{asset.name}</p>
-        <p className="mt-0.5 break-all font-mono text-[11px] text-pilot-grey-400">
+        <p className="mt-0.5 break-all font-mono text-xs text-pilot-grey-700">
           {asset.assetNumber}
           {asset.partnerInternalCode ? ` · ${asset.partnerInternalCode}` : ""}
         </p>
         {asset.labelCode ? (
-          <p className="mt-0.5 text-[11px] text-pilot-grey-400">
-            Matricakód: <span className="font-mono">{asset.labelCode}</span>
+          <p className="mt-0.5 text-xs text-pilot-grey-600">
+            Matricakód:{" "}
+            <span className="font-mono text-pilot-grey-700">
+              {asset.labelCode}
+            </span>
           </p>
         ) : null}
       </>
@@ -123,6 +131,7 @@ export const ASSET_COLUMNS: PilotTableColumn<AssetRow>[] = [
   },
   {
     id: "partner",
+    sortable: true,
     header: "Partner",
     width: "160px",
     cell: (asset) => (
@@ -133,7 +142,7 @@ export const ASSET_COLUMNS: PilotTableColumn<AssetRow>[] = [
   },
   {
     id: "unit",
-    header: "Alegység",
+    header: "Helyszín",
     width: "200px",
     cell: (asset) => (
       <span className="text-xs text-pilot-grey-500">
@@ -190,6 +199,7 @@ export const ASSET_COLUMNS: PilotTableColumn<AssetRow>[] = [
   },
   {
     id: "status",
+    sortable: true,
     header: "Státusz",
     width: "110px",
     cell: (asset) => (
@@ -199,6 +209,35 @@ export const ASSET_COLUMNS: PilotTableColumn<AssetRow>[] = [
     ),
   },
 ];
+
+/*
+  A SZŰRŐSOR EGY SORBAN ÁLL 1440 PX-EN (acrobot 61977, a stage-képről: a kategória-választó a leghosszabb választék szélességére nyúlt, és a
+  Kézikönyv-szűrő a második sorba esett). A választók FIX szélességet kapnak és nem zsugorodnak, a kereső a maradékot tölti, de legfeljebb 260 px-et;
+  keskeny képernyőn a sor tördel (`flex-wrap`), telefonon a választó a teljes szélességet kapja.
+*/
+export const FILTER_SEARCH_CLASS =
+  "relative min-w-52 flex-[1_1_208px] sm:max-w-[260px]";
+export const FILTER_SELECT_CLASS = "w-full shrink-0 sm:w-[170px]";
+
+const HIERARCHY_COLUMN_WIDTH = 150;
+export const ASSET_TABLE_MIN_WIDTH_WITHOUT_HIERARCHY =
+  ASSET_TABLE_MIN_WIDTH - HIERARCHY_COLUMN_WIDTH;
+
+/**
+ * A HIERARCHIA OSZLOP CSAK AKKOR ÁLL, HA VAN MIT MONDANIA (Picasso 3.5, acrobot 61933): ha az oldal MINDEN sora önálló eszköz
+ * (nincs szülője és nincs részegysége), az oszlop minden sorban ugyanazt írná, és helyet visz. Üres oldalon a teljes oszlopkészlet
+ * marad (nincs sor, amiből dönteni lehetne).
+ */
+export function assetColumnsFor(
+  items: readonly AssetRow[],
+): PilotTableColumn<AssetRow>[] {
+  const allStandalone =
+    items.length > 0 &&
+    items.every((asset) => !asset.parent && !asset.childCount);
+  return allStandalone
+    ? ASSET_COLUMNS.filter((column) => column.id !== "hierarchy")
+    : ASSET_COLUMNS;
+}
 
 export function PilotAssetListPage() {
   const { session } = useAuth();
@@ -220,6 +259,7 @@ export function PilotAssetListPage() {
   const token = session?.token ?? "";
   const activeStatus = params.get("status") ?? "IN_PLACE";
 
+  const { sort, onSort } = useUrlSort(ASSET_SORT_COLUMNS);
   const query = useMemo(() => assetListQuery(params), [params]);
 
   /*
@@ -387,6 +427,7 @@ export function PilotAssetListPage() {
       />
     );
 
+  const tableColumns = assetColumnsFor(data?.items ?? []);
   const counts = data?.counts ?? null;
   const tabCounts: Record<string, number | null> = counts
     ? {
@@ -404,37 +445,27 @@ export function PilotAssetListPage() {
       <div
         className={`border-b border-pilot-grey-100 bg-white ${PAGE_GUTTER_X}`}
       >
-        <div className="flex gap-0 overflow-x-auto">
-          {TABS.map((t) => (
-            <button
-              key={t.key}
-              type="button"
-              onClick={() => selectStatus(t.key)}
-              className={`flex cursor-pointer items-center gap-1.5 whitespace-nowrap border-b-2 px-4 py-3 text-sm font-medium transition-all ${
-                activeStatus === t.key
-                  ? "border-pilot-aqua-600 text-pilot-aqua-700"
-                  : "border-transparent text-pilot-grey-500 hover:text-pilot-grey-800"
-              }`}
-            >
-              {t.label}
-              <span
-                className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
-                  activeStatus === t.key
-                    ? "bg-pilot-aqua-100 text-pilot-aqua-700"
-                    : "bg-pilot-grey-100 text-pilot-grey-500"
-                }`}
-              >
-                {tabCounts[t.key] ?? "…"}
-              </span>
-            </button>
-          ))}
-        </div>
+        {/* the lists' one tab shape (Picasso R9) and the shared tab keyboard (arrows, Home, End; barracuda on #2991) */}
+        <ServiceListTabs
+          variant="pill"
+          label="Eszközök szűrése"
+          className="flex flex-wrap gap-1 py-3"
+          idPrefix="eszkoz-ful"
+          panelId="eszkoz-lista"
+          active={activeStatus}
+          onSelect={selectStatus}
+          tabs={TABS.map((t) => ({
+            key: t.key,
+            label: t.label,
+            count: tabCounts[t.key] ?? "…",
+          }))}
+        />
       </div>
 
       <div
         className={`flex flex-wrap items-center gap-3 border-b border-pilot-grey-100 bg-white ${PAGE_GUTTER_X} py-3`}
       >
-        <div className="relative min-w-52 flex-1">
+        <div className={FILTER_SEARCH_CLASS}>
           <Icon
             name="search"
             size={14}
@@ -455,6 +486,7 @@ export function PilotAssetListPage() {
           value={params.get("kind") ?? ""}
           onChange={(nextValue) => filter("kind", nextValue)}
           chevron
+          className={FILTER_SELECT_CLASS}
         >
           <option value="">Minden típus</option>
           {Object.entries(assetKindLabel).map(([value, label]) => (
@@ -468,6 +500,7 @@ export function PilotAssetListPage() {
           value={categoryFilterValue}
           onChange={(nextValue) => setCategoryFilter(nextValue)}
           chevron
+          className={FILTER_SELECT_CLASS}
         >
           <option value="">Minden kategória</option>
           {categories.map((category) => (
@@ -484,33 +517,28 @@ export function PilotAssetListPage() {
           value={manualFilterValue}
           onChange={(nextValue) => setManualFilter(nextValue)}
           chevron
+          className={FILTER_SELECT_CLASS}
         >
           <option value="">Kézikönyv: mind</option>
           <option value="with">Van kézikönyve</option>
           <option value="without">Nincs kézikönyve</option>
         </PilotSelect>
-        <PilotSelect
-          aria-label="Hány eszköz egy oldalon"
-          value={params.get("pageSize") ?? DEFAULT_PAGE_SIZE}
-          onChange={(nextValue) => filter("pageSize", nextValue)}
-          chevron
+        <div
+          role="group"
+          aria-label="Lista kimenete"
+          className="flex items-center gap-3 sm:ml-auto sm:border-l sm:border-pilot-grey-200 sm:pl-3"
         >
-          {PAGE_SIZES.map((size) => (
-            <option key={size} value={String(size)}>
-              {size} / oldal
-            </option>
-          ))}
-        </PilotSelect>
-        <PilotButton variant="secondary" onClick={printList}>
-          Nyomtatás
-        </PilotButton>
-        <PilotButton
-          variant="secondary"
-          disabled={exporting}
-          onClick={() => void downloadExcel()}
-        >
-          {exporting ? "Excel…" : "Excel"}
-        </PilotButton>
+          <PilotButton variant="secondary" onClick={printList}>
+            Nyomtatás
+          </PilotButton>
+          <PilotButton
+            variant="secondary"
+            disabled={exporting}
+            onClick={() => void downloadExcel()}
+          >
+            {exporting ? "Excel…" : "Excel"}
+          </PilotButton>
+        </div>
       </div>
       {exportError ? (
         <p
@@ -521,59 +549,87 @@ export function PilotAssetListPage() {
         </p>
       ) : null}
 
-      {loading && !data ? (
-        <div
-          className={`space-y-3 ${PAGE_GUTTER_X} py-6`}
-          aria-label="Eszközök betöltése"
-        >
-          <Skeleton className="h-16" />
-          <Skeleton className="h-64" />
-        </div>
-      ) : null}
-
-      {data?.items.length ? (
-        <>
-          <PilotDataTable
-            columns={ASSET_COLUMNS}
-            rows={data.items}
-            rowKey={(asset) => asset.id}
-            rowTestId="asset-row"
-            minWidth={ASSET_TABLE_MIN_WIDTH}
-            onRowActivate={(asset) =>
-              router.push(`/szerviz/eszkozok/${asset.id}`)
-            }
-            rowLabel={(asset) => `${asset.name} megnyitása`}
-          />
+      {/* the panel the tabs show (aria-controls): the list's loading, empty and table states, one at a time */}
+      <div
+        id="eszkoz-lista"
+        role="tabpanel"
+        aria-labelledby={`eszkoz-ful-${activeStatus}`}
+        className="empty:hidden"
+      >
+        {loading && !data ? (
           <div
-            className={`flex items-center justify-between border-t border-pilot-grey-100 bg-white ${PAGE_GUTTER_X} py-3`}
+            className={`space-y-3 ${PAGE_GUTTER_X} py-6`}
+            aria-label="Eszközök betöltése"
           >
-            <p className="text-xs text-pilot-grey-400">
-              {data.items.length} / {data.pagination.totalItems} eszköz
-            </p>
-            {/*
+            <Skeleton className="h-16" />
+            <Skeleton className="h-64" />
+          </div>
+        ) : null}
+
+        {data?.items.length ? (
+          <>
+            <PilotDataTable
+              columns={tableColumns}
+              sort={sort}
+              onSort={onSort}
+              rows={data.items}
+              rowKey={(asset) => asset.id}
+              rowTestId="asset-row"
+              minWidth={
+                tableColumns.length === ASSET_COLUMNS.length
+                  ? ASSET_TABLE_MIN_WIDTH
+                  : ASSET_TABLE_MIN_WIDTH_WITHOUT_HIERARCHY
+              }
+              onRowActivate={(asset) =>
+                router.push(`/szerviz/eszkozok/${asset.id}`)
+              }
+              rowLabel={(asset) => `${asset.name} megnyitása`}
+            />
+            <div
+              className={`flex items-center justify-between border-t border-pilot-grey-100 bg-white ${PAGE_GUTTER_X} py-3`}
+            >
+              <div className="flex items-center gap-3">
+                <p className="text-xs text-pilot-grey-400">
+                  {data.items.length} / {data.pagination.totalItems} eszköz
+                </p>
+                <PilotSelect
+                  aria-label="Hány eszköz egy oldalon"
+                  value={params.get("pageSize") ?? DEFAULT_PAGE_SIZE}
+                  onChange={(nextValue) => filter("pageSize", nextValue)}
+                  chevron
+                >
+                  {PAGE_SIZES.map((size) => (
+                    <option key={size} value={String(size)}>
+                      {size} / oldal
+                    </option>
+                  ))}
+                </PilotSelect>
+              </div>
+              {/*
               SZÁMOZOTT GOMBOK, NYÍL NÉLKÜL, A SAJÁT TERVKÖR SZERINT
               (2026-09-25, acrobot döntése): a web Eszköz lista terve
               (`EszközScreen.tsx` 439-447. sor) így adja, sötét (aktív)
               gombbal -- ez a lista saját mintája, nem a "prevNext"
               alapértelmezés.
             */}
-            <Pagination
-              position="bottom"
-              variant="numberedGrey"
-              page={data.pagination.page}
-              totalPages={data.pagination.totalPages}
-              onPageChange={goToPage}
+              <Pagination
+                position="bottom"
+                variant="numberedGrey"
+                page={data.pagination.page}
+                totalPages={data.pagination.totalPages}
+                onPageChange={goToPage}
+              />
+            </div>
+          </>
+        ) : data ? (
+          <div className="p-5">
+            <EmptyState
+              title="Nincs találat"
+              description="Módosítsd a szűrőket, vagy rögzíts új partnereszközt."
             />
           </div>
-        </>
-      ) : data ? (
-        <div className="p-5">
-          <EmptyState
-            title="Nincs találat"
-            description="Módosítsd a szűrőket, vagy rögzíts új partnereszközt."
-          />
-        </div>
-      ) : null}
+        ) : null}
+      </div>
     </div>
   );
 
@@ -584,12 +640,13 @@ export function PilotAssetListPage() {
     >
       <PageHeader
         className={`${PAGE_GUTTER_X} pb-5 pt-6`}
-        eyebrow="Szerviz"
+        // the line above the title is the page's menu entry (Picasso R7)
+        eyebrow={menuEyebrow("/szerviz/eszkozok") ?? undefined}
         title="Eszköznyilvántartás"
         actions={
           canManage ? (
             <Link href="/szerviz/eszkozok/uj">
-              <PilotButton variant="primary">
+              <PilotButton variant="primary" size="regular">
                 <Icon name="plus" size={14} />
                 Új eszköz
               </PilotButton>

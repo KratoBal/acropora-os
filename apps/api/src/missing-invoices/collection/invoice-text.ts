@@ -41,6 +41,11 @@ export interface InvoiceTextReading {
   currency?: string | null;
   /** csak a Számlázz.hu továbbítás írja; az általános olvasó nem nyeri ki */
   supplierName?: string;
+  /**
+   * Az eladó cégneve a szövegből (`withSellerName`), ha pontosan EGY cégnév áll benne a sajátunkon kívül. Csak a Javasolt
+   * számlák lap mutatja, ha a `supplierName` üres; a párosító nem olvassa (t-20261202-javasolt-67-atnezes).
+   */
+  sellerName?: string;
 }
 
 /** Egy kártyás terhelés, amennyit a számla felismeréséhez kell. */
@@ -79,10 +84,11 @@ export interface InvoiceTextHints {
 
 /**
  * A SZÁMLA-SZÓ ÖNÁLLÓ SZÓKÉNT: a „bankszámlaszám” nem számla. A `\b` az
- * ékezetes betűt nem tartja betűnek, ezért saját határ áll itt.
+ * ékezetes betűt nem tartja betűnek, ezért saját határ áll itt. A holland „factuur”
+ * (acrobot 64329, holland szállító, Oceansjewels) ugyanígy: a „factuuradres” nem számla.
  */
 const INVOICE_WORD =
-  /(?<!\p{L})(számla|szamla|e-számla|invoice|rechnung|facture|faktura|fattura|factura|díjbekérő|díjértesítő|díjértesítés)(?!\p{L})/iu;
+  /(?<!\p{L})(számla|szamla|e-számla|invoice|rechnung|facture|faktura|fattura|factura|factuur|díjbekérő|díjértesítő|díjértesítés)(?!\p{L})/iu;
 
 /**
  * A SZÁMLASZÁM CÍMKÉI. A sorrend számít: a hosszabb, pontosabb címke áll
@@ -234,6 +240,25 @@ const usable = (value: string | undefined): string | null => {
 };
 
 /**
+ * A STRIPE-SZÁMLA SZÁMA HÁROM CELLÁBAN: `Invoice number | 20D3D94E | NUL | 0001` (a kötőjel NUL, kötőjel vagy gondolatjel cellaként
+ * jön át). A teljes szám `20D3D94E-0001`; az előtag az ügyfél számla-előtagja, minden számlán ugyanaz. Eddig ez nem adott számot, és a
+ * fájlnév-ág a `Invoice-20D3D94E-0001.pdf` darabjai közül az önálló szóként álló előtagot vette számnak: Balázs 2026-11-18-án két
+ * OpenAI-számlát (-0001, -0002) töltött fel két tranzakcióhoz, mindkettő `20D3D94E` lett, azonos azonosság, és a rendszer duplának
+ * mondta. Ugyanaz a megkötés, mint a külföldi számla olvasójának `hostedInvoiceNumber`-ében: 6-12 karakteres nagybetűs-számjegyes
+ * előtag (legalább egy betűvel), üres/NUL/kötőjeles középső cella, 3-6 jegyű sorszám. Más alakot nem fűz össze.
+ */
+function hostedSplitNumber(prefix: string, after: string): string | null {
+  // at least one letter: a 6-12 digit number, a cell and 3 digits would join silently (barracuda, #2681)
+  if (!/^(?=.*[A-Z])[A-Z0-9]{6,12}$/.test(prefix)) return null;
+  // the middle cell must HOLD the hyphen (a NUL, a hyphen or an en dash); an empty cell is a generic table column, not Stripe's
+  const serial =
+    /^\s*\|(?=[^|]*[\u0000\-\u2013])[\s\u0000-\u001f\-\u2013]*\|\s*(\d{3,6})\s*(?:\||$)/.exec(
+      after,
+    )?.[1];
+  return serial ? `${prefix}-${serial}` : null;
+}
+
+/**
  * A CÍMKE UTÁNI ÉRTÉK, A CELLÁJÁVAL EGYÜTT MEGÍTÉLVE (2026-10-04, a `|` előtag
  * bekapcsolásakor az exchange 517 számlaszerű PDF-jén mérve):
  *
@@ -249,6 +274,8 @@ function cellValue(text: string): string | null {
   const match = NUMBER_TOKEN.exec(text);
   if (!match) return null;
   const after = text.slice(match[0].length);
+  const hosted = hostedSplitNumber(match[1]!, after);
+  if (hosted) return hosted;
   const raw = `${match[1]}${after.split("|")[0]}`.trim();
   const cell = raw.replace(/\s+/g, "");
   if (BANK_ACCOUNT.test(cell) || GROUPED_BANK_ACCOUNT.test(raw)) return null;
@@ -266,13 +293,13 @@ function cellValue(text: string): string | null {
  * módosítót tette volna be. Az ilyen szó után álló címke nem a dokumentumé.
  */
 const REFERENCE_BEFORE =
-  /(eredeti|m[óo]dos[íi]tott|helyesb[íi]tett|sztorn[óo]zott|hivatkozott|korrig[áa]lt|original|referenced|corrected|cancelled)(\s+(sz[áa]mla|invoice))?\s*$/iu;
+  /(eredeti|m[óo]dos[íi]tott|helyesb[íi]tett|sztorn[óo]zott|hivatkozott|korrig[áa]lt|kor[áa]bbi|el[őo]z[őo]|original|referenced|corrected|cancelled|previous|prior|earlier)(\s+havi)?(\s+(sz[áa]mla|invoice))?\s*$/iu;
 
 /** A dokumentumban hivatkozott MÁS számlák számai (tömör alakban). */
 export function referencedNumbers(lines: readonly string[]): Set<string> {
   const found = new Set<string>();
   const reference =
-    /(eredeti|m[óo]dos[íi]tott|helyesb[íi]tett|sztorn[óo]zott|hivatkozott|korrig[áa]lt)\s+sz[áa]mla(\s+(sorsz[áa]ma|sz[áa]ma))?|(original|referenced|corrected|cancelled)\s+invoice(\s+(number|no\.?|#))?/giu;
+    /(eredeti|m[óo]dos[íi]tott|helyesb[íi]tett|sztorn[óo]zott|hivatkozott|korrig[áa]lt|kor[áa]bbi|el[őo]z[őo])(\s+havi)?\s+sz[áa]mla(\s+(sorsz[áa]ma|sz[áa]ma))?|(original|referenced|corrected|cancelled|previous|prior|earlier)\s+invoice(\s+(number|no\.?|#))?/giu;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     for (const match of line.matchAll(reference)) {
@@ -476,13 +503,13 @@ export function reminderFileName(fileName: string | null | undefined): boolean {
  * számlát egyet sem. Mind a 10-et a fájlneve fogja meg; a cím a fájlnév nélküli
  * új levelekre való.
  */
-const OTHER_DOCUMENT_KIND = String.raw`(?:adásvételi\s+|vállalkozási\s+|bérleti\s+)?(?:keret)?szerződés|megállapodás|árajánlat|ajánlat|quotation|angebot|devis|árunyilatkozat|vámáru-nyilatkozat`;
+const OTHER_DOCUMENT_KIND = String.raw`(?:adásvételi\s+|vállalkozási\s+|bérleti\s+)?(?:keret)?szerződés|megállapodás|árajánlat|ajánlat|quotation|angebot|devis|offerte|árunyilatkozat|vámáru-nyilatkozat`;
 const OTHER_DOCUMENT_TITLE = new RegExp(
   String.raw`^[\s|:\-–]*(?:${OTHER_DOCUMENT_KIND})(?:[\s|#\-–]+[\p{Lu}\d][\p{L}\d/._-]*\d[\p{L}\d/._-]*)?[\s|\-–]*$`,
   "iu",
 );
 const OTHER_DOCUMENT_NAME =
-  /(?<!\p{L})(szerződés|szerzodes|árajánlat|arajanlat|ajánlat|ajanlat|árunyilatkozat|arunyilatkozat|quotation|angebot)/iu;
+  /(?<!\p{L})(szerződés|szerzodes|árajánlat|arajanlat|ajánlat|ajanlat|árunyilatkozat|arunyilatkozat|quotation|angebot|offerte)/iu;
 
 /** A fájlnév szerződésé, ajánlaté vagy vámnyilatkozaté (a tárolt dokumentumnál csak ez van kéznél). */
 export function otherDocumentFileName(
@@ -527,7 +554,7 @@ export function looksLikeReminder(
  * „Bankszámla”, „Számla száma” nem az: a cella egésze a szó.
  */
 const INVOICE_TITLE_CELL =
-  /(?:^|\|)\s*(?:sz[áa]mla|invoice|rechnung|facture)\s*(?:\||$)/imu;
+  /(?:^|\|)\s*(?:sz[áa]mla|invoice|rechnung|facture|factuur)\s*(?:\||$)/imu;
 
 /**
  * DÍJBEKÉRŐ-E A DOKUMENTUM.
@@ -966,7 +993,20 @@ export function withKnownNumber(
   known: readonly KnownInvoiceNumber[],
   hints?: KnownNumberHints,
 ): InvoiceTextReading {
-  if (reading.supplierTaxNumber) return reading;
+  /*
+    AZ ADÓSZÁMNAK OLVASOTT ÉRTÉK EGY ISMERT SZÁMLASZÁM IS LEHET (acrobot 57891, 57900; a GLS: a számlaszáma `HU00956903`, HU + 8
+    jegy, ami egy EU-s adószám alakja is). Ha az olvasat "adószáma" egy ismert számlaszám (NAV, feed, beszerzés), akkor az a
+    dokumentum SZÁMA, nem a szállító adószáma: az olvasat nem marad meg, hanem az ismert szám és annak a sornak a szállítója dönt.
+    A valódi EU-s adószám (ami nem ismert számlaszám) továbbra is az olvasaté marad.
+  */
+  const taxIsKnownNumber =
+    Boolean(reading.supplierTaxNumber) &&
+    known.some(
+      (candidate) =>
+        compactNumber(candidate.number) ===
+        compactNumber(reading.supplierTaxNumber!),
+    );
+  if (reading.supplierTaxNumber && !taxIsKnownNumber) return reading;
   const hit = knownNumberInText(lines, known, hints);
   if (!hit) return reading;
   if (
@@ -999,6 +1039,55 @@ export function withKnownNumber(
  * lásd a PR leírását.
  */
 const OWN_NAME = /^acropora/;
+
+/*
+  AZ ELADÓ CÉGNEVE A SZÖVEGBŐL (t-20261202-javasolt-67-atnezes; mérve 13 élő, a saját tartományról továbbított számlán: 11-ből
+  pontosan egy, helyes név jön, a kettő üres: egy szöveg nélküli szkennelés és egy név nélküli „S.A.”). A Javasolt számlák lapján a
+  továbbított soroknál eddig semmi nem mondta meg, ki a szállító (a feladó a saját címünk, a Supplier tábla 16 sora nem fedi őket).
+  Cellánként (`|`) keres: a jogi forma a név után (EPODEX GmbH, Schutznetze24 GmbH, XL Commerce Europe B.V., „KOM-ÉP Forgács” Kft.)
+  vagy előtte (DOO AQUADECOR BACKGROUNDS); a saját nevünk, és a cégjegyzék-, tőke- és banksorok kimaradnak. Csak ha a különböző
+  nevek (kis- és nagybetűtől függetlenül) EGYET adnak ki; két cég (pl. egy szállítmányozó) mellett nem dönt.
+*/
+const SELLER_SUFFIX = String.raw`(?:GmbH(?:\s*&\s*Co\.?\s*KG)?|Kft\.?|Zrt\.?|Nyrt\.?|Bt\.?|AG|S\.A\.S?\.?|SARL|S\.r\.l\.|SRL|B\.V\.?|N\.V\.?|d\.o\.o\.|Ltd\.?|Limited|LLC|Inc\.?|sp\.\s*z\s*o\.o\.|s\.r\.o\.|ApS|Oy)`;
+// a szó nagybetűvel vagy számmal kezdődik, vagy kisbetűvel, ha nagybetű is van benne (vidaXL Commerce Europe B.V., eBay)
+const SELLER_WORD = String.raw`[„“”"']?(?:[\p{Lu}0-9]|\p{Ll}+\p{Lu})[\p{L}\p{N}&.\-]*[„“”"']?`;
+const SELLER_AFTER = new RegExp(
+  String.raw`(?<![\p{L}\p{N}])((?:${SELLER_WORD}\s+){1,4}${SELLER_SUFFIX})(?![\p{L}\p{N}])`,
+  "gu",
+);
+const SELLER_BEFORE = new RegExp(
+  String.raw`(?<![\p{L}\p{N}])((?:DOO|SIA|UAB|OOO)\s+(?:\p{Lu}[\p{L}\p{N}&.\-]*\s*){1,4})`,
+  "gu",
+);
+const NOT_SELLER = /acropora|capital|court|register|gericht|bank/iu;
+
+export function sellerName(lines: readonly string[]): string | null {
+  const names = new Map<string, string>();
+  for (const line of lines)
+    for (const cell of line.normalize("NFC").split("|"))
+      for (const rx of [SELLER_AFTER, SELLER_BEFORE])
+        for (const m of cell.matchAll(rx)) {
+          const name = m[1]!
+            .replace(/[„“”"']/gu, "")
+            .replace(/\s+/gu, " ")
+            .replace(/[,\s]+$/gu, "")
+            .trim();
+          if (NOT_SELLER.test(name)) continue;
+          const key = name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+          if (key && !names.has(key)) names.set(key, name);
+        }
+  return names.size === 1 ? [...names.values()][0]! : null;
+}
+
+/** Az eladó neve az olvasatba, ha a szöveg egyértelműen megnevezi, és nincs még szállítónév (a Számlázz.hu-é erősebb). */
+export function withSellerName(
+  reading: InvoiceTextReading,
+  lines: readonly string[],
+): InvoiceTextReading {
+  if (reading.supplierName || reading.sellerName) return reading;
+  const name = sellerName(lines);
+  return name ? { ...reading, sellerName: name } : reading;
+}
 
 /** A szöveg pénzösszeg-alakú számai, értékként (két tizedesre kerekítve, centben). */
 export function moneyValues(text: string): Set<number> {
@@ -1075,8 +1164,17 @@ export function largestMoney(
   esetén nem döntünk, és pénznem nélkül sem (a HUF alapérték devizás számlán
   hamis bruttót adna).
 */
+/*
+  ÚJ CÍMKÉK A JAVASOLT SZÁMLÁK „AZ ÖSSZEG NEM OLVASHATÓ” SORAIBÓL (task t-20261202-osszeg-nem-olvashato; Balázs 2026-12-02,
+  mérve élesen 16 dokumentum szövegén, acrobot 64743): a Kia Charge és az EPODEX „Teljes (bruttó) összeg”, az IONITY „Total
+  invoice amount”, a Tessie „Esedékes összeg” (számla) és „Kifizetett összeg” (nyugta, a Budapest Airport parkolása is),
+  egy Stripe-nyugta „Amount paid”, a Waterro „Total with discount” (a csupasz „Total :” ott a kedvezmény ELŐTTI összeg), a
+  Schutznetze „Total, no tax” (a „Subtotal, no tax” nem az: előtte betű nem állhat). A három magyar címke után betű nem
+  állhat (t-20261202-nulla-osszegu-szamla): a Google-számla mondata, „…az esedékes összeget…”, különben címke lett, és a
+  következő sor első száma („1.”) végösszegnek látszott.
+*/
 const TOTAL_LABEL =
-  /(v[ée]g[öo]sszeg|fizetend[őo]|brutt[óo]\s+[öo]sszesen|[öo]sszesen\s+fizetend[őo]|sz[áa]mla\s+[öo]sszege|total\s+(amount|due|to\s+pay)|amount\s+due|grand\s+total|invoice\s+total|gesamtbetrag|rechnungsbetrag|endbetrag|zu\s+zahlen|totale\s+(fattura|da\s+pagare)|montant\s+total)/iu;
+  /(v[ée]g[öo]sszeg|fizetend[őo]|brutt[óo]\s+[öo]sszesen|[öo]sszesen\s+fizetend[őo]|sz[áa]mla\s+[öo]sszege|teljes\s+(?:brutt[óo]\s+)?[öo]sszeg(?!\p{L})|esed[ée]kes\s+[öo]sszeg(?!\p{L})|kifizetett\s+[öo]sszeg(?!\p{L})|total\s+(amount|due|to\s+pay)|total\s+invoice\s+amount|total\s+with\s+discount|(?<!\p{L})total,\s*no\s+tax|amount\s+due|amount\s+paid|grand\s+total|invoice\s+total|gesamtbetrag|rechnungsbetrag|endbetrag|zu\s+zahlen|totale\s+(fattura|da\s+pagare)|montant\s+total)/iu;
 /*
   A CSUPASZ „TOTAL” A SOR ELEJÉN (Hetzner, kártya f7ece26b; mérve a 2026-08-05 és 2026-09-05 számlán): az összesítő sor
   „Total | € nettó | € ÁFA | € bruttó”, és a sor utolsó értéke a bruttó. Csak a sor elején, és csak ha utána elválasztó,
@@ -1087,8 +1185,11 @@ const TOTAL_LABEL =
   címkés bruttó mellé eltérő értékeket tettek: a döntetlen két helyes bruttót ürített ki. Ezért a csupasz „Total”
   sorokat csak akkor nézzük, ha a fenti címkék közül egy sem adott értéket.
 */
+// a pénznem zárójelben is állhat („Total (€)”, „Total (RSD)”, DOO Aquadecor), de csak pénznem: a „Total (net)” nem címke.
+// A MAGYAR TÁBLÁZAT „ÖSSZESEN” SORA ugyanez (vidaXL, Murexin; t-20261202-osszeg-nem-olvashato, acrobot 64767): „Összesen | nettó |
+// áfa | bruttó”, a sor utolsó értéke a bruttó, és ugyanúgy csak tartalék, ha más címke nem adott értéket
 const BARE_TOTAL_LABEL =
-  /^\s*total(?=\s*(?:[|:€$£\d]|(?:HUF|EUR|USD|GBP|Ft)(?!\p{L})|$))/iu;
+  /^\s*(?:total|[öo]sszesen)(?=\s*(?:[|:€$£\d]|(?:HUF|EUR|USD|GBP|Ft)(?!\p{L})|\(\s*(?:[€$£]|HUF|EUR|USD|GBP|Ft|RSD|CHF|PLN|CZK|RON)\s*\)|$))/iu;
 const SIGNED_AMOUNT =
   /(?<![\d.,])([-\u2212]\s?)?(\d{1,3}(?:[ \u00a0.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)(?!\d)/gu;
 // a kód nem lehet egy szó része (az „EUROPA” nem euró): előtte, utána nem állhat betű
@@ -1137,12 +1238,90 @@ export function labelledTotal(
   lines: readonly string[],
 ): { gross: string; currency: string } | null {
   const labelled = labelHits(lines, TOTAL_LABEL);
-  const hits = labelled.length ? labelled : labelHits(lines, BARE_TOTAL_LABEL);
+  const hits = labelled.length ? labelled : bareTotalHits(lines);
+  if (hits.length === 0) return zeroTotal(lines);
   const distinct = [...new Set(hits.map((h) => h.value))];
   if (distinct.length !== 1) return null;
   const currency =
     hits.find((h) => h.currency)?.currency ?? onlyCurrency(lines);
   return currency ? { gross: String(distinct[0]), currency } : null;
+}
+
+/**
+ * A NULLA ÖSSZEGŰ SZÁMLA (t-20261202-nulla-osszegu-szamla, acrobot 64793): a Google Payments havi számlája „teljes összeg ebben
+ * a pénznemben: USD 0,00” (ingyenes kvóta). A címkés olvasó a nullát szándékosan elejti (egy kifizetett számla „Fizetendő: 0”
+ * sora ne üsse ki a végösszeget), ezért eddig ezek „az összeg nem olvasható” sorok voltak. Csak akkor hívódik, ha sem címkés,
+ * sem csupasz végösszeg-sor nem adott nem nulla értéket: egy valódi végösszeg mellett a nulla soha nem dönt. Nulla, ha legalább
+ * egy végösszeg-címke sorában nulla áll. A pénznem a címke soráé, vagy a dokumentum egyetlen pénzneme.
+ */
+function zeroTotal(
+  lines: readonly string[],
+): { gross: string; currency: string } | null {
+  let currency: string | null = null;
+  let zero = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!.normalize("NFC");
+    const label = TOTAL_LABEL.exec(line);
+    if (!label) continue;
+    const place = line.slice(label.index + label[0].length);
+    const values = [...place.matchAll(SIGNED_AMOUNT)].map((m) =>
+      amountValue(m[2]!),
+    );
+    if (values.length === 0) continue;
+    zero = true;
+    currency ??= currencyIn(place) ?? currencyIn(line);
+  }
+  currency ??= onlyCurrency(lines);
+  return zero && currency ? { gross: "0", currency } : null;
+}
+
+/**
+ * A CSUPASZ „TOTAL” SOROK, és ha eltérnek, csak a NÁLUNK ISMERT pénznemű (DOO Aquadecor, 72/26, 67/26, 68/26: „Total € |
+ * 30.908,00” és „Total RSD | 3.627.294,88”; a dinár-átszámítás nem a mi összegünk, és a döntetlen az eurót is elvitte).
+ * Csak akkor szűr, ha van pénznem nélküli és pénznemes találat is: ha mind ismert pénznemű, a döntetlen marad.
+ */
+function bareTotalHits(
+  lines: readonly string[],
+): { value: number; currency: string | null }[] {
+  const bare = labelHits(lines, BARE_TOTAL_LABEL);
+  const hits = bare.length ? bare : headerTotalHits(lines);
+  if (new Set(hits.map((h) => h.value)).size <= 1) return hits;
+  const known = hits.filter((h) => h.currency);
+  return known.length && known.length < hits.length ? known : hits;
+}
+
+/**
+ * A „TOTAL” MINT TÁBLÁZAT-FEJLÉC (Trotec 47458815, t-20261202-osszeg-nem-olvashato): „Net amount | HUF | Freight | Sum tax |
+ * Total | HUF”, az értékek a KÖVETKEZŐ sorban, és a sor utolsó értéke a „Total” oszlopé. Csak ha a „Total” cella után már
+ * csak pénznem (vagy üres) cella áll, vagyis a Total a táblázat utolsó érték-oszlopa; a pénznem a fejlécé. Több ilyen fejléc
+ * közül az utolsó (az összesítő táblázat) dönt, mert a tételtáblázat fejlécében is állhat „Total”. Az utolsó tartalék:
+ * címke és csupasz „Total”/„Összesen” sor híján.
+ */
+function headerTotalHits(
+  lines: readonly string[],
+): { value: number; currency: string | null }[] {
+  const hits: { value: number; currency: string | null }[] = [];
+  for (let i = 0; i + 1 < lines.length; i++) {
+    const cells = lines[i]!.split("|").map((cell) => cell.trim());
+    // „Total -” is (Trotec: a kötőjel a fejléc-cella része)
+    const at = cells.findIndex((cell) => /^total(?:\s*[-:])?$/iu.test(cell));
+    if (at <= 0) continue;
+    const after = cells.slice(at + 1);
+    if (
+      !after.every((cell) => /^(?:HUF|EUR|USD|GBP|Ft\.?|[€$£])?$/u.test(cell))
+    )
+      continue;
+    const values = [...lines[i + 1]!.matchAll(SIGNED_AMOUNT)]
+      .map((m) => (m[1] ? -1 : 1) * amountValue(m[2]!))
+      .filter((v) => Number.isFinite(v) && v !== 0);
+    if (values.length === 0) continue;
+    hits.push({
+      value: values[values.length - 1]!,
+      currency: currencyIn(after.join(" ")),
+    });
+  }
+  // a tételtáblázatnak is lehet „Total” oszlopa (Trotec: a tétel sora előbb áll): az UTOLSÓ, az összesítő táblázat dönt
+  return hits.slice(-1);
 }
 
 /** Egy címke-fajta találatai: a címke utáni (vagy, ha a címke egyedül áll, a következő sor) utolsó összege. */
@@ -1161,8 +1340,12 @@ function labelHits(
         .filter((v) => Number.isFinite(v) && v !== 0);
     let place = line.slice(label.index + label[0].length);
     let values = scan(place);
+    // a NULLA ÉRTÉK IS ÉRTÉK A SORBAN (t-20261202-nulla-osszegu-szamla): a Google-számla „teljes összeg ...: USD 0,00” sora
+    // eddig üresnek látszott, és a következő sor egy idegen száma (ügyfél-azonosító, dátum) lett a végösszeg-jelölt
+    const hasZero = [...place.matchAll(SIGNED_AMOUNT)].length > 0;
     if (
       values.length === 0 &&
+      !hasZero &&
       i + 1 < lines.length &&
       labelStandsAlone(place)
     ) {

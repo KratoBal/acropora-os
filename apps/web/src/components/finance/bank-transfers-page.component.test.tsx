@@ -4,6 +4,7 @@ import type {
   Session,
   UserRole,
 } from "@acropora/types";
+import { BANK_TRANSFER_REFUSAL_TEXT } from "@acropora/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
@@ -130,6 +131,218 @@ describe("BankTransfersPage", () => {
     expect(screen.getAllByRole("button", { name: "Párosítás" })).toHaveLength(
       2,
     );
+  });
+
+  // the calibration of kapu.py found it (2026-11-18): the reason sentence of a row was changed to "" and every test stayed green
+  it("a row that needs a person shows WHY, in the server's own words", async () => {
+    api.list.mockResolvedValue([
+      credit({
+        decision: {
+          markable: false,
+          refusal: "UNRESOLVED",
+          reason:
+            "Nem minden számlaszám található meg egyértelműen (hiányzik, sztornózott vagy díjbekérő).",
+          detail: "D-CRPR-7 nem fizetendő: D-CRPR-7 díjbekérő",
+        },
+      }),
+    ]);
+    render(<BankTransfersPage />);
+    expect(
+      await screen.findByText(
+        /Nem minden számlaszám található meg egyértelműen.*\(D-CRPR-7 nem fizetendő: D-CRPR-7 díjbekérő\)/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Kézi párosítás kell")).toBeInTheDocument();
+  });
+
+  // Luca's three rows (2026-11-18): already booked, refunded and a díjbekérő need nobody; a possible double payment does
+  it("already booked, refunded and a díjbekérő are said calmly, a possible double payment asks a person", async () => {
+    const row = (
+      id: string,
+      refusal: "ALREADY_PAID" | "REFUNDED" | "PROFORMA" | "PAID_EARLIER",
+      reason: string,
+      extra: { possibleDouble?: boolean } = {},
+    ) =>
+      credit({
+        id,
+        decision: { markable: false, refusal, reason, detail: "", ...extra },
+      });
+    api.list.mockResolvedValue([
+      row(
+        "paid",
+        "ALREADY_PAID",
+        "A Számlázz.hu ezt az utalást már a számlára könyvelte, nincs teendő.",
+      ),
+      row(
+        "back",
+        "REFUNDED",
+        "A számlát sztornózták, és az utalt összeget visszautalták.",
+      ),
+      row(
+        "pro",
+        "PROFORMA",
+        "Díjbekérő kifizetése: a számlát a Számlázz.hu állítja ki.",
+      ),
+      row("twice", "ALREADY_PAID", "Másik jóváírás is megnevezi.", {
+        possibleDouble: true,
+      }),
+      row("earlier", "PAID_EARLIER", "A számla már korábban ki lett fizetve."),
+    ]);
+    render(<BankTransfersPage />);
+    expect(
+      await screen.findByText("Rendben: a Számlázz.hu beírta"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Visszafizetve")).toBeInTheDocument();
+    expect(screen.getByText("Díjbekérő: számlára vár")).toBeInTheDocument();
+    // the two possible double payments are the only rows that still ask a person
+    expect(screen.getAllByText("Lehet, hogy kétszer fizették")).toHaveLength(2);
+    expect(screen.queryByText("Kézi párosítás kell")).not.toBeInTheDocument();
+  });
+
+  it("a credit that is not an invoice's payment says what it is, grey, not 'Kézi párosítás kell'", async () => {
+    const decision = (
+      refusal:
+        "OWN_ACCOUNT" | "CARD_SETTLEMENT" | "PAYMENT_PROVIDER" | "OTHER_SYSTEM",
+      reason: string,
+    ) => ({ markable: false as const, refusal, reason, detail: "" });
+    api.list.mockResolvedValue([
+      credit({
+        id: "own",
+        decision: decision(
+          "OWN_ACCOUNT",
+          "A saját cég nevén érkezett jóváírás.",
+        ),
+      }),
+      credit({
+        id: "card",
+        decision: decision(
+          "CARD_SETTLEMENT",
+          "Bankkártya-elfogadói elszámolás.",
+        ),
+      }),
+      credit({
+        id: "sp",
+        decision: decision("PAYMENT_PROVIDER", "SimplePay-elszámolás."),
+      }),
+      credit({
+        id: "ebiz",
+        decision: decision("OTHER_SYSTEM", "Ez eBIZ-számla."),
+      }),
+    ]);
+    render(<BankTransfersPage />);
+    for (const [label, reason] of [
+      ["Saját számla", /A saját cég nevén érkezett jóváírás/],
+      ["Kártya-elszámolás", /Bankkártya-elfogadói elszámolás/],
+      ["SimplePay-elszámolás", /^SimplePay-elszámolás\.$/],
+      ["Más rendszer (eBIZ)", /Ez eBIZ-számla/],
+    ] as const) {
+      expect(await screen.findByText(label)).toBeInTheDocument();
+      expect(screen.getByText(reason)).toBeInTheDocument();
+    }
+    expect(screen.queryByText("Kézi párosítás kell")).not.toBeInTheDocument();
+  });
+
+  it("an invoice made in CASHMAN is named grey with the sentence that says where its payment goes (2026-11-26)", async () => {
+    api.list.mockResolvedValue([
+      credit({
+        id: "allatkert",
+        decision: {
+          markable: false as const,
+          refusal: "OTHER_PROGRAM",
+          reason: BANK_TRANSFER_REFUSAL_TEXT.OTHER_PROGRAM,
+          detail: "2026/00058",
+        },
+      }),
+    ]);
+    render(<BankTransfersPage />);
+    expect(await screen.findByText("CASHMAN-számla")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /a kifizetését a CASHMAN-ben kell rögzíteni.*\(2026\/00058\)/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Kézi párosítás kell")).not.toBeInTheDocument();
+  });
+
+  /*
+    NINCS TEENDŐ, NINCS GOMB (Balázs 2026-12-01 07:39 UTC, OS szál msg 1577227588173045821): a "Rendben: a Számlázz.hu beírta", a
+    "Visszafizetve", a díjbekérő, a CASHMAN-számla és a nem-számla-kifizetés során a Párosítás gomb ellentmondott a sor saját
+    állapotának. A kézi felülírás a sor "…" menüjébe költözik. A MÁSIK IRÁNY ugyanitt: a kézi párosítás kell, az egyező és a lehet
+    kétszer fizették sor gombja marad (egy mindent menübe tevő változat az első felén átmenne).
+  */
+  it("a row with nothing to do has no Párosítás button, only the row menu; the rows that ask a person keep it", async () => {
+    const no = (
+      id: string,
+      refusal:
+        | "ALREADY_PAID"
+        | "REFUNDED"
+        | "PROFORMA"
+        | "OTHER_PROGRAM"
+        | "OWN_ACCOUNT",
+    ) =>
+      credit({
+        id,
+        decision: { markable: false, refusal, reason: id, detail: "" },
+      });
+    api.list.mockResolvedValue([
+      no("paid", "ALREADY_PAID"),
+      no("back", "REFUNDED"),
+      no("pro", "PROFORMA"),
+      no("cashman", "OTHER_PROGRAM"),
+      no("own", "OWN_ACCOUNT"),
+      credit({ id: "person" }),
+      credit({
+        id: "match",
+        decision: { markable: true, marks: [], paidBefore: [] },
+      }),
+      credit({
+        id: "twice",
+        decision: {
+          markable: false,
+          refusal: "ALREADY_PAID",
+          reason: "twice",
+          detail: "",
+          possibleDouble: true,
+        },
+      }),
+    ]);
+    render(<BankTransfersPage />);
+    expect(
+      await screen.findByText("Rendben: a Számlázz.hu beírta"),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Párosítás" })).toHaveLength(
+      3,
+    );
+    const menus = screen.getAllByRole("button", {
+      name: "A jóváírás további műveletei",
+    });
+    expect(menus).toHaveLength(5);
+
+    // the override is still there: the menu opens the same pairing panel
+    fireEvent.click(menus[0]!);
+    fireEvent.click(
+      screen.getAllByRole("button", { name: "Kézi párosítás" })[0]!,
+    );
+    expect(await screen.findByLabelText(/Számlaszám/)).toBeInTheDocument();
+  });
+
+  it("without the issue right there is no row menu either", async () => {
+    auth.session = as("VIEWER");
+    api.list.mockResolvedValue([
+      credit({
+        decision: {
+          markable: false,
+          refusal: "REFUNDED",
+          reason: "r",
+          detail: "",
+        },
+      }),
+    ]);
+    render(<BankTransfersPage />);
+    expect(await screen.findByText("Visszafizetve")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "A jóváírás további műveletei" }),
+    ).toBeNull();
   });
 
   it("writes only after a matching check of the same text, sends that text, and reads again", async () => {
