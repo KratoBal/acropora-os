@@ -102,14 +102,13 @@ export function LoyaltyCardWalletRefresh({
 
   const send = async () => {
     if (!preview) return;
-    const beforeIso = fromLocalInput(before);
-    if (!beforeIso) return;
     setSending(true);
     try {
-      const fromIso = fromLocalInput(from);
+      // the window the SHOWN number and list are for (the preview's own), never the fields' present text: a window typed after the
+      // count and not counted again would send to a different crowd, and the server's count check would not always see it (barracuda, #3196)
       const done = await loyaltyCardRefreshApi.send(token, {
-        ...(fromIso ? { from: fromIso } : {}),
-        before: beforeIso,
+        ...(preview.from ? { from: preview.from } : {}),
+        before: preview.before,
         expectedCount: preview.candidates,
         confirm: typed,
       });
@@ -131,10 +130,16 @@ export function LoyaltyCardWalletRefresh({
   if (unavailable === "off") return null;
   const candidates = preview?.candidates ?? 0;
   const tooMany = preview ? candidates > preview.limit : false;
+  // the fields were changed after the count: the number is for the old window, so nothing is sent until it is counted again
+  const windowChanged =
+    preview !== null &&
+    (fromLocalInput(from) !== preview.from ||
+      fromLocalInput(before) !== preview.before);
   const canSend =
     preview !== null &&
     candidates > 0 &&
     !tooMany &&
+    !windowChanged &&
     typed === WALLET_REFRESH_CONFIRMATION &&
     !sending &&
     !loading;
@@ -224,6 +229,12 @@ export function LoyaltyCardWalletRefresh({
             Az ablak: {preview.from ? when(preview.from) : "az elejétől"} –{" "}
             {when(preview.before)}.
           </p>
+          {windowChanged ? (
+            <p className="text-sm text-pilot-grey-700" role="status">
+              Az ablak megváltozott: a szám a régi ablakra szól. Nyomd meg a
+              Számolás gombot, addig a küldés tiltott.
+            </p>
+          ) : null}
           {tooMany ? (
             <p className="text-sm text-pilot-red-700" role="status">
               Egy küldés legfeljebb {preview.limit} vevőnek megy: szűkítsd az

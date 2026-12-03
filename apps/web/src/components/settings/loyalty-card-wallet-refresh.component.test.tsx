@@ -310,4 +310,49 @@ describe("LoyaltyCardWalletRefresh", () => {
     expect(result).toHaveTextContent("Elküldve: 6 a 9-ból.");
     expect(result).toHaveTextContent("Kihagyva: 3 (másik küldés tartja).");
   });
+
+  it("a window typed after the count is not sent: the button stays off until it is counted again, and the send carries the window the number is for", async () => {
+    mount();
+    await screen.findByTestId("ujrakuldes-szamok");
+    type(WALLET_REFRESH_CONFIRMATION);
+    expect(sendButton()).not.toBeDisabled();
+    // the boundary is moved without counting again
+    fireEvent.change(screen.getByLabelText("Eddig: a frissítő kiadás ideje"), {
+      target: { value: "2026-12-03T17:00:00" },
+    });
+    expect(sendButton()).toBeDisabled();
+    expect(
+      screen.getByText(/Az ablak megváltozott: a szám a régi ablakra szól/),
+    ).toBeInTheDocument();
+    // counting again makes it the shown window, and the send is allowed again
+    fireEvent.click(screen.getByRole("button", { name: "Számolás" }));
+    await waitFor(() => expect(api.preview).toHaveBeenCalledTimes(2));
+  });
+
+  it("the send carries the previewed window even if the fields were set back after a change (never the text typed in between)", async () => {
+    api.send.mockResolvedValue({
+      requested: 9,
+      sent: 9,
+      skipped: 0,
+      failed: [],
+    });
+    mount();
+    await screen.findByTestId("ujrakuldes-szamok");
+    const field = screen.getByLabelText("Eddig: a frissítő kiadás ideje");
+    const original = (field as HTMLInputElement).value;
+    fireEvent.change(field, { target: { value: "2026-12-03T17:00:00" } });
+    fireEvent.change(field, { target: { value: original } });
+    type(WALLET_REFRESH_CONFIRMATION);
+    fireEvent.click(sendButton());
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Elküldöm",
+      }),
+    );
+    await waitFor(() => expect(api.send).toHaveBeenCalledTimes(1));
+    expect(api.send.mock.calls[0]![1]).toMatchObject({
+      from: DEFAULT_REFRESH_FROM,
+      before: DEFAULT_REFRESH_BEFORE,
+    });
+  });
 });
