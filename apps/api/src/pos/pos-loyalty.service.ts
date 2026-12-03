@@ -29,6 +29,7 @@ import {
 import { PosLoyaltyRepository } from "./pos-loyalty.repository.js";
 import { PosLoyaltyUnasService } from "./pos-loyalty-unas.service.js";
 import {
+  huLayoutScanCandidate,
   posAccrualPoints,
   posAccrualReason,
   posAccrualReference,
@@ -307,7 +308,13 @@ export class PosLoyaltyService {
   /** A POS vevő-mezője: vevőszám szerint, az egyenleg a webshop főkönyvéből, ha a vevőnek már van kötése és a webshop elérhető. */
   async lookup(number: string): Promise<PosCustomerLookup | null> {
     if (!this.enabled) throw new NotFoundException(LOYALTY_CARD_OFF_MESSAGE);
-    const customer = await this.rows.customerByNumber(number.trim());
+    const typed = number.trim();
+    // a beírt szám az első; egy amerikai kiosztású olvasó magyar gépen 0 helyett ö-t, kötőjel helyett ü-t ír, ezt csak
+    // sikertelen keresés után próbáljuk (`huLayoutScanCandidate`, acrobot 65688)
+    const candidate = huLayoutScanCandidate(typed);
+    const customer =
+      (await this.rows.customerByNumber(typed)) ??
+      (candidate ? await this.rows.customerByNumber(candidate) : null);
     if (!customer) return null;
     // EGY KORLÁT AZ EGÉSZRE (3 mp, barracuda #3153): az egyenleg és a beváltás-szabály (`shop.settings()`) ugyanazon a határidőn osztozik, tehát a
     // szabály nem egy negyedik, korlátlan webshop-hívás a pénztáron; ha csak a szabály késik, az egyenleg akkor is látszik
