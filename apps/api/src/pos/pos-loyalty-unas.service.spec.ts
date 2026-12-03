@@ -3,7 +3,10 @@ import { describe, it } from "node:test";
 
 import { Prisma, type PosLoyaltyUnasAccrual } from "@acropora/database";
 
-import { formatUnasPoints } from "../imports/unas/unas-points-amount.js";
+import {
+  formatUnasPoints,
+  parseUnasPoints,
+} from "../imports/unas/unas-points-amount.js";
 import {
   DRY_RUN_USAGE,
   runPosLoyaltyUnasDryRun,
@@ -33,7 +36,9 @@ import { PosLoyaltyUnasService } from "./pos-loyalty-unas.service.js";
   - the dry run writing anything, or printing the address;
   - a fractional balance (the UNAS keeps them, 126 live customers, acrobot 65561) not accrued, rounded on the write, or a sum done in
     floating point (2.74 + 27 = 29.740000000000002) stored or compared as it is, so a correct readback turns DIVERGED;
-  - the till showing a fraction, or rounding it up.
+  - the till showing a fraction, or rounding it up;
+  - the UNAS's own floating-point remainder (1265.2925 read, 1292.2900000001 read back, acrobot 65616) stopping the accrual or
+    turning a correct write DIVERGED.
 */
 const ON = {
   LOYALTY_CARD: "on",
@@ -304,6 +309,48 @@ describe("PosLoyaltyUnasService.accrueForSale", () => {
       assert.equal(row.state, "DONE");
       assert.equal(formatUnasPoints(after), written);
     }
+  });
+
+  it("a balance the UNAS keeps with a floating-point remainder: read to the hundredth, written exactly, its own remainder on the readback is DONE (acrobot 65616)", async () => {
+    // the UNAS's raw text, as getCustomer gives it; the port parses it the way the client does
+    let raw = "1265.2925";
+    const writes: string[] = [];
+    const port: UnasPointsPort = {
+      find: async () => [
+        { externalId: "75150422", balance: parseUnasPoints(raw) ?? null },
+      ],
+      write: async (_id, balance) => {
+        writes.push(formatUnasPoints(balance));
+        // the UNAS stores what it was sent with a remainder of its own
+        raw = String(Number(formatUnasPoints(balance)) + 1e-10);
+      },
+    };
+    const { repo, rows } = memoryRows();
+    const service = new PosLoyaltyUnasService(repo, port, ON);
+    const result = await service.accrueForSale({ ...SALE, basisGross: "900" });
+    assert.deepEqual(result, {
+      state: "DONE",
+      points: 27,
+      reason: null,
+      balanceBefore: 1265.29,
+      balanceAfter: 1292.29,
+    });
+    assert.deepEqual(writes, ["1292.29"]);
+    assert.equal(raw, "1292.2900000001");
+    assert.equal(Number([...rows.values()][0]!.balanceRead), 1292.29);
+
+    // the negative zero around 0 is a zero balance: the accrual writes the points, not a negative sum
+    raw = "-4.54747350886E-13";
+    writes.length = 0;
+    const second = await new PosLoyaltyUnasService(
+      memoryRows().repo,
+      port,
+      ON,
+    ).accrueForSale({ ...SALE, id: "sale-2", basisGross: "900" });
+    assert.deepEqual(
+      [second?.state, second?.balanceBefore, writes],
+      ["DONE", 0, ["27"]],
+    );
   });
 
   it("is off without the switch: no row, no call", async () => {

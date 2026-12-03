@@ -13,8 +13,9 @@ import {
 /*
   THE CUSTOMER'S POINTS IN THE UNAS (c6607f50). WHAT TURNS RED: the read not filtered to one address, or asking for one row only
   (two accounts with the same address must show); the balance not read from `PointsAccount/Balance`, or a missing balance read as
-  0 (it is unknown, not zero); a fractional balance (the UNAS keeps them: 902.7, acrobot 65561) refused or rounded, or one with
-  three decimals, a comma or a letter accepted; the write carrying ANY node besides the id and the balance (the UNAS changes every
+  0 (it is unknown, not zero); a fractional balance (the UNAS keeps them: 902.7, acrobot 65561) refused or rounded; the UNAS's own
+  floating-point remainder (0.400000000001, 1265.2925, -4.54747350886E-13, acrobot 65616) refused instead of rounded to the
+  hundredth, or the negative zero read as negative; a comma, a letter or a number too big for the column accepted; the write carrying ANY node besides the id and the balance (the UNAS changes every
   node it is sent), a fraction written other than exactly, a negative balance or one with three decimals, or an id that is not
   UNAS's number; a write answer other than `ok` taken as done; a write without the approval reference that names what it relies on.
 */
@@ -67,8 +68,34 @@ describe("reading a customer's points by address", () => {
     );
   });
 
-  it("refuses a balance with three decimals, a comma or a letter, an id that is not a number, and an error answer", () => {
-    for (const balance of ["12.345", "12,5", "12.", "1e3", "abc"])
+  it("rounds the UNAS's floating-point remainder to the hundredth, the exponent form and the negative zero too (acrobot 65616)", () => {
+    // the three live raw values
+    assert.deepEqual(
+      parseUnasPointsCustomers(
+        customers(
+          "<Customer><Id>221581490</Id><PointsAccount><Balance>0.400000000001</Balance></PointsAccount></Customer>" +
+            "<Customer><Id>75150422</Id><PointsAccount><Balance>1265.2925</Balance></PointsAccount></Customer>" +
+            "<Customer><Id>233767769</Id><PointsAccount><Balance>-4.54747350886E-13</Balance></PointsAccount></Customer>" +
+            "<Customer><Id>4</Id><PointsAccount><Balance>1.5e3</Balance></PointsAccount></Customer>",
+        ),
+      ).map((row) => [row.externalId, row.pointsBalance]),
+      [
+        ["221581490", 0.4],
+        ["75150422", 1265.29],
+        ["233767769", 0],
+        ["4", 1500],
+      ],
+    );
+    const [zero] = parseUnasPointsCustomers(
+      customers(
+        "<Customer><Id>1</Id><PointsAccount><Balance>-4.54747350886E-13</Balance></PointsAccount></Customer>",
+      ),
+    );
+    assert.ok(Object.is(zero!.pointsBalance, 0), "zero, not negative zero");
+  });
+
+  it("refuses a comma, a letter, a bare point, a number too big for the column, an id that is not a number, and an error answer", () => {
+    for (const balance of ["12,5", "12.", ".5", "abc", "1e999", "12345678901"])
       assert.throws(
         () =>
           parseUnasPointsCustomers(
