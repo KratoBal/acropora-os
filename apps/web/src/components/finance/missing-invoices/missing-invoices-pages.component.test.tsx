@@ -1202,33 +1202,18 @@ describe("MissingInvoicesMonthPage", () => {
     }
   });
 
-  it("a refused package says why", async () => {
+  it("the package and outgoing links carry the month to the Elszámolások tabs; nothing downloads here (card 26596047)", async () => {
     urlNavigation.reset("/penzugy/hianyzo-szamlak/2026-08");
-    api.accountantPackage.mockRejectedValue(
-      new Error("A könyvelői csomaghoz finance.manage jog kell."),
-    );
     render(<MissingInvoicesMonthPage month="2026-08" />);
     const exports = await screen.findByRole("group", { name: "Exportok" });
-    fireEvent.click(
-      within(exports).getByRole("button", { name: "Könyvelői csomag" }),
-    );
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "A könyvelői csomaghoz finance.manage jog kell.",
-    );
-    expect(api.accountantPackage).toHaveBeenCalledWith("token-1", "2026-08");
-  });
-
-  it("the outgoing package asks for the month's outgoing invoices", async () => {
-    urlNavigation.reset("/penzugy/hianyzo-szamlak/2026-08");
-    api.outgoingPackage.mockRejectedValue(new Error("nem sikerült"));
-    render(<MissingInvoicesMonthPage month="2026-08" />);
-    const exports = await screen.findByRole("group", { name: "Exportok" });
-    fireEvent.click(
-      within(exports).getByRole("button", { name: "Kimenő számlák" }),
-    );
-    expect(await screen.findByRole("alert")).toHaveTextContent("nem sikerült");
-    expect(api.outgoingPackage).toHaveBeenCalledWith("token-1", "2026-08");
+    expect(
+      within(exports).getByRole("link", { name: "Könyvelői csomag" }),
+    ).toHaveAttribute("href", "/penzugy/konyveloi-csomag?honap=2026-08");
+    expect(
+      within(exports).getByRole("link", { name: "Kimenő számlák" }),
+    ).toHaveAttribute("href", "/penzugy/kimeno-szamlak?honap=2026-08");
     expect(api.accountantPackage).not.toHaveBeenCalled();
+    expect(api.outgoingPackage).not.toHaveBeenCalled();
   });
 
   it("a viewer (finance.view only) reads the drawer, but cannot pair, move or save", async () => {

@@ -15,6 +15,8 @@ const DESCRIPTION: Record<string, string> = {
   "/penzugy/stripe": "Kifizetések, díjak, rendelés és számla",
   "/penzugy/atutalasok": "Egy utalás több számlára",
   "/penzugy/napi-jeloles": "Kifizetett-jelölés, futtatás most",
+  "/penzugy/konyveloi-csomag": "A hónap bejövő számlái egy PDF-ben",
+  "/penzugy/kimeno-szamlak": "A hónap kimenő számlái egy PDF-ben",
 };
 
 /**
@@ -35,7 +37,12 @@ export function SettlementTabs() {
   if (tabs.length === 0) return null;
   return (
     <nav aria-label="Elszámolások">
-      <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+      {/* hat kártya fér egy sorba; a könyvelői csomaggal és a kimenő számlákkal (finance.manage) nyolc lett, az négyes sorokban áll */}
+      <ul
+        className={`grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 ${
+          tabs.length > 6 ? "xl:grid-cols-4" : "xl:grid-cols-6"
+        }`}
+      >
         {tabs.map((tab) => {
           const active =
             pathname === tab.href || pathname.startsWith(`${tab.href}/`);
