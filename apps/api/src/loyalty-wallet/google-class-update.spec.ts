@@ -142,6 +142,26 @@ describe("GoogleAccessTokens", () => {
     assert.doesNotMatch(reason, /SECRET-DETAIL|private_key|BEGIN/);
   });
 
+  it("an error field that is not a short code (free text, capitals, too long) is left out of the reason: it is kept and shown in the health view", async () => {
+    for (const error of [
+      "The account SECRET-DETAIL is disabled for user a@b.test",
+      "INVALID_GRANT",
+      "x".repeat(65),
+      "invalid grant",
+    ]) {
+      const net = fakeNetwork(() => ({ status: 400, body: { error } }));
+      const outcome = await new GoogleAccessTokens(config, net.fetchImpl).get(
+        NOW,
+      );
+      const reason = (outcome as { reason: string }).reason;
+      assert.equal(
+        reason,
+        "a Google a token-kérést elutasította (HTTP 400)",
+        error,
+      );
+    }
+  });
+
   it("a network failure is a named outcome, not an exception", async () => {
     const net = fakeNetwork(() => new Error("ECONNRESET with SECRET"));
     const outcome = await new GoogleAccessTokens(config, net.fetchImpl).get(
