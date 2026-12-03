@@ -471,7 +471,7 @@ function ProcurementActions({
         ) : null}
         {actions.cancel ? (
           <PilotButton
-            variant="ghost"
+            variant="danger"
             size="regular"
             disabled={busy}
             onClick={() => setConfirmCancel(true)}
