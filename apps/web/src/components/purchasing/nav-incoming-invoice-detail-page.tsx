@@ -30,6 +30,7 @@ import {
   type PilotBadgeVariant,
 } from "@/components/pilot/pilot-ui";
 import { navIncomingInvoicesApi } from "@/lib/api/nav-incoming-invoices";
+import { connectionErrorText } from "@/lib/integrations/connection-error-text";
 import { currencyLabel } from "@/lib/format/currency";
 
 import { navGross } from "./nav-incoming-invoice-list-page";
@@ -144,6 +145,18 @@ function NavLineCard({
  * tartalom a mai: a termékpárosítás a bevételezés szerkesztőjében történik,
  * ezért itt nincs.
  */
+/**
+ * A szerver a NAV kapcsolati hibát KÓDKÉNT adja (`NAV_CREDENTIAL_DECRYPT_FAILED`, 503 törzsében és a számla `errorCode` mezőjében):
+ * ezt a kapcsolat-beállító lap szótára magyarra fordítja, egy már magyar üzenet pedig változatlan marad.
+ */
+const navText = (message: string) =>
+  /^NAV_[A-Z0-9_]+$/.test(message)
+    ? connectionErrorText(message, "NAV")
+    : message;
+
+/** A mondat végére pont, ha nincs. */
+const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
+
 export function NavIncomingInvoiceDetailPage({
   navInvoiceId,
 }: {
@@ -175,7 +188,7 @@ export function NavIncomingInvoiceDetailPage({
       .catch((cause: unknown) =>
         setError(
           cause instanceof Error
-            ? cause.message
+            ? navText(cause.message)
             : "A NAV számla adatai nem tölthetők be.",
         ),
       )
@@ -256,7 +269,7 @@ export function NavIncomingInvoiceDetailPage({
             <Alert
               variant="danger"
               title="A teljes számlaadat lekérdezése nem sikerült"
-              description={`${detail.errorCode}. Próbáld újra a lap frissítésével.`}
+              description={`${sentence(navText(detail.errorCode))} Próbáld újra a lap frissítésével.`}
             />
           ) : null}
 

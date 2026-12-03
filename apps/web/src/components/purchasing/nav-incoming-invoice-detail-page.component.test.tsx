@@ -123,6 +123,44 @@ describe("NavIncomingInvoiceDetailPage (Figma 614:1369)", () => {
     ]);
   });
 
+  it("a NAV kapcsolati hibakód magyarul látszik, nem nyers kódként (a teszt API 503 NAV_CREDENTIAL_DECRYPT_FAILED válasza)", async () => {
+    api.detail.mockRejectedValue(new Error("NAV_CREDENTIAL_DECRYPT_FAILED"));
+    render(
+      createElement(NavIncomingInvoiceDetailPage, { navInvoiceId: "nav-1" }),
+    );
+    expect(
+      await screen.findByText(
+        "A tárolt hozzáférési adatokat nem sikerült visszafejteni.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/NAV_CREDENTIAL_DECRYPT_FAILED/)).toBeNull();
+  });
+
+  it("a számlán tárolt NAV hibakód is magyarul áll, mondatvégi ponttal, és egy ismeretlen NAV-kód a szótár általános mondatát kapja", async () => {
+    api.detail.mockResolvedValue(
+      invoice({ errorCode: "NAV_CONNECTION_TIMEOUT" }),
+    );
+    const first = render(
+      createElement(NavIncomingInvoiceDetailPage, { navInvoiceId: "nav-1" }),
+    );
+    expect(
+      await screen.findByText(
+        "A NAV nem válaszolt időben. Próbáld újra a lap frissítésével.",
+      ),
+    ).toBeInTheDocument();
+    first.unmount();
+    api.detail.mockResolvedValue(invoice({ errorCode: "NAV_MAS_KOD" }));
+    render(
+      createElement(NavIncomingInvoiceDetailPage, { navInvoiceId: "nav-1" }),
+    );
+    expect(
+      await screen.findByText(
+        "A kapcsolat ellenőrzése nem sikerült (ismeretlen ok). Próbáld újra a lap frissítésével.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/NAV_MAS_KOD/)).toBeNull();
+  });
+
   it("NAV-DETAIL-NOT-BOOKABLE: a storno document, an unknown supplier, or a viewer: no booking", async () => {
     api.detail.mockResolvedValue(
       invoice({
