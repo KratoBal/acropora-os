@@ -23,6 +23,7 @@ import {
   shownNumber,
 } from "../missing-invoices/missing-invoice-matching.js";
 import { supplierTaxBase } from "./billing-duplicates.js";
+import { isCashPaymentMethod } from "./due-invoices-payment-method.js";
 import {
   identityAmountMatches,
   identityTaxNumber,
@@ -157,6 +158,8 @@ export function bankMatchOf(
     currency?: string;
     /** „Nem könyvelendő” (Balázs, 2026-10-26): ez nyer minden más ok előtt. */
     notBookable?: boolean;
+    /** A feed fizetési módja (`fizmod`), nyersen: a készpénzes számlához nem lesz banki tétel (kártya c25b21bf). */
+    paymentMethod?: string | null;
   },
   pairings: ReadonlyMap<string, DocumentPairing>,
 ): IncomingBankMatch {
@@ -169,6 +172,9 @@ export function bankMatchOf(
     return { state: "NOT_TO_PAIR", reason: "PROFORMA", debits: [] };
   if (pairing && pairing.debits.length > 0)
     return { state: "PAIRED", reason: null, debits: pairing.debits };
+  // KÉSZPÉNZ (Balázs, 2026-12-03, kártya c25b21bf): banki tétel nem lesz hozzá; egy mégis megtalált banki pár fent nyer
+  if (isCashPaymentMethod(row.paymentMethod))
+    return { state: "NOT_TO_PAIR", reason: "CASH", debits: [] };
   // nulla végösszeg: nincs mit fizetni; a kézi párosítás fent nyer (847bca33)
   if (row.grossAmount.isZero())
     return { state: "NOT_TO_PAIR", reason: "ZERO_TOTAL", debits: [] };

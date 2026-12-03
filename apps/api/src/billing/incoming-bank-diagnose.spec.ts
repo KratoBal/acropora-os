@@ -81,6 +81,21 @@ describe("why an incoming invoice reads as unpaired", () => {
     assert.equal(line?.paidByFeed, true);
   });
 
+  it("a cash invoice is not a missing bank pair (card c25b21bf); the same row by transfer is", () => {
+    assert.deepEqual(
+      diagnoseUnpaired([row({ paymentMethod: "Készpénz" })], new Map(), [
+        debit(),
+      ]),
+      [],
+    );
+    assert.equal(
+      diagnoseUnpaired([row({ paymentMethod: "Átutalás" })], new Map(), [
+        debit(),
+      ]).length,
+      1,
+    );
+  });
+
   it("a 2099 due date (no due date) does not widen the window; a row without debits says so", () => {
     const [line] = diagnoseUnpaired(
       [

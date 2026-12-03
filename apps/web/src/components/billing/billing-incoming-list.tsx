@@ -16,6 +16,7 @@ import {
   currencyLabel,
   BILLING_DOCUMENT_LIST_PAGE_SIZE,
   INCOMING_BANK_MATCH_LABELS,
+  incomingBankMatchLabel,
   INCOMING_BANK_MATCH_STATES,
   INCOMING_PAYMENT_STATE_LABELS,
   INCOMING_PAYMENT_STATES,
@@ -243,7 +244,7 @@ export const INCOMING_COLUMNS: readonly PilotTableColumn<IncomingDocumentListIte
             {INCOMING_PAYMENT_STATE_LABELS[item.paymentState]}
           </span>
           <span className={bankTone(item.bankMatch.state)}>
-            {INCOMING_BANK_MATCH_LABELS[item.bankMatch.state]}
+            {incomingBankMatchLabel(item.bankMatch)}
           </span>
         </span>
       ),

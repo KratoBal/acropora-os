@@ -162,3 +162,18 @@ export function formatPaymentMethodReport(
   );
   return `${out.join("\n")}\n`;
 }
+
+/**
+ * KÉSZPÉNZES-E EGY FIZETÉSI MÓD MEZŐ ÉRTÉKE (kártya c25b21bf): a bejövő számla `paymentMethod`-ja (a Számlázz.hu feed `fizmod`-ja,
+ * nyersen: „Készpénz”, „Átutalás”, „Bankkártya”, „Utánvét”, ...). Ugyanaz az osztályozás, mint fent, ugyanabban a sorrendben: csak
+ * akkor készpénz, ha az ELSŐ találat a készpénz, tehát egy vegyes mező („Átutalás / készpénz”, „Bankkártya vagy készpénz”) nem az,
+ * mert ahhoz banki tétel jöhet (barracuda, #3170). Az utánvét sem (a „cash on delivery” a készpénz mintájára is illeszkedne), és az
+ * üres mező sem.
+ */
+export function isCashPaymentMethod(value: string | null | undefined): boolean {
+  const text = value?.trim();
+  if (!text) return false;
+  const first = CLASSES.find(([, pattern]) => pattern.test(text))?.[0];
+  const utanvet = CLASSES.find(([kind]) => kind === "UTANVET")![1];
+  return first === "KESZPENZ" && !utanvet.test(text);
+}
