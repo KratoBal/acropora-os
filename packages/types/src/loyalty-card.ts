@@ -16,6 +16,10 @@ export interface LoyaltyCardRequestResult {
   email: string;
   /** The number the card carries, as text and as the QR's payload. */
   customerNumber: string;
-  medusaCustomerId: string;
-  source: LoyaltyCardLinkSource;
+  /**
+   * The webshop customer the card was linked to; `null` in UNAS mode (`POS_LOYALTY_UNAS`, source `unas`): the points live on the
+   * UNAS balance by e-mail address, and the card request does not touch the webshop at all (acrobot 65354).
+   */
+  medusaCustomerId: string | null;
+  source: LoyaltyCardLinkSource | "unas";
 }
