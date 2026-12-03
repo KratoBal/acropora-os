@@ -18,6 +18,7 @@ import {
   type PilotTableColumn,
   type PilotTableSort,
 } from "@acropora/ui";
+import Link from "next/link";
 
 import {
   CHARGE_STATE_BADGES,
@@ -103,8 +104,6 @@ export function MissingInvoicesMonthDetail({
   canManage,
   onUploadStatement,
   onDownloadMissing,
-  onDownloadPackage,
-  onDownloadOutgoing,
   exporting,
   packageCheck,
   packagePdfOnly = false,
@@ -144,12 +143,10 @@ export function MissingInvoicesMonthDetail({
    * letöltést).
    */
   onDownloadMissing?: () => void;
-  onDownloadPackage?: () => void;
   /**
    * A havi kimenő számlák csomagja. A kivonattól független: a kimenő számlák
    * a számlázásból jönnek, nem a banki terhelésekből.
    */
-  onDownloadOutgoing?: () => void;
   exporting: boolean;
   /**
    * A KÖNYVELŐI CSOMAG SZEMÉVEL (Balázs, 2026-11-02 22:37 UTC): melyik Megvan
@@ -376,47 +373,46 @@ export function MissingInvoicesMonthDetail({
     },
   ];
 
-  const statementExports =
-    hasStatement && Boolean(onDownloadMissing || onDownloadPackage);
-  const actions =
-    canManage && (statementExports || onDownloadOutgoing) ? (
-      <div
-        role="group"
-        aria-label="Exportok"
-        className="flex max-w-full flex-wrap justify-end gap-2"
+  /*
+    A KÖNYVELŐI CSOMAG ÉS A KIMENŐ SZÁMLÁK AZ ELSZÁMOLÁSOKBAN ÁLL (kártya 26596047; Balázs, 2026-12-03 12:55 UTC): innen csak a hiánylista
+    tölthető le, a másik kettő helyén hivatkozás áll a hónappal. A látszás feltétele a régi gomboké: `canManage` (a végpontok
+    finance.manage), a könyvelői csomagnál ráadásul a hónaphoz legyen bankkivonat.
+  */
+  const linkClass =
+    "inline-flex h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md bg-white px-4 text-sm font-semibold leading-none text-pilot-grey-900 ring-1 ring-pilot-grey-200 transition-all duration-100 hover:bg-pilot-grey-50 active:bg-pilot-grey-100";
+  const statementExports = hasStatement && Boolean(onDownloadMissing);
+  const actions = canManage ? (
+    <div
+      role="group"
+      aria-label="Exportok"
+      className="flex max-w-full flex-wrap justify-end gap-2"
+    >
+      {!statementExports || allFound || !onDownloadMissing ? null : (
+        <PilotButton
+          variant="secondary"
+          size="regular"
+          disabled={exporting}
+          onClick={onDownloadMissing}
+        >
+          Hiánylista letöltése
+        </PilotButton>
+      )}
+      {hasStatement ? (
+        <Link
+          href={`/penzugy/konyveloi-csomag?honap=${month}`}
+          className={linkClass}
+        >
+          Könyvelői csomag
+        </Link>
+      ) : null}
+      <Link
+        href={`/penzugy/kimeno-szamlak?honap=${month}`}
+        className={linkClass}
       >
-        {!statementExports || allFound || !onDownloadMissing ? null : (
-          <PilotButton
-            variant="secondary"
-            size="regular"
-            disabled={exporting}
-            onClick={onDownloadMissing}
-          >
-            Hiánylista letöltése
-          </PilotButton>
-        )}
-        {statementExports && onDownloadPackage ? (
-          <PilotButton
-            variant="secondary"
-            size="regular"
-            disabled={exporting}
-            onClick={onDownloadPackage}
-          >
-            Könyvelői csomag
-          </PilotButton>
-        ) : null}
-        {onDownloadOutgoing ? (
-          <PilotButton
-            variant="secondary"
-            size="regular"
-            disabled={exporting}
-            onClick={onDownloadOutgoing}
-          >
-            Kimenő számlák
-          </PilotButton>
-        ) : null}
-      </div>
-    ) : null;
+        Kimenő számlák
+      </Link>
+    </div>
+  ) : null;
 
   return (
     <div className="space-y-6">

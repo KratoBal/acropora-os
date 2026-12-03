@@ -487,7 +487,6 @@ describe("MissingInvoicesMonthDetail", () => {
     canManage: true,
     onUploadStatement: vi.fn(),
     onDownloadMissing: vi.fn(),
-    onDownloadPackage: vi.fn(),
     exporting: false,
   });
 
@@ -516,9 +515,16 @@ describe("MissingInvoicesMonthDetail", () => {
     expect(
       within(exports).getByRole("button", { name: "Hiánylista letöltése" }),
     ).toBeInTheDocument();
+    // a könyvelői csomag és a kimenő számlák az Elszámolásokban állnak (kártya 26596047): itt hivatkozás, a hónappal
     expect(
-      within(exports).getByRole("button", { name: "Könyvelői csomag" }),
-    ).toBeInTheDocument();
+      within(exports).getByRole("link", { name: "Könyvelői csomag" }),
+    ).toHaveAttribute("href", "/penzugy/konyveloi-csomag?honap=2026-08");
+    expect(
+      within(exports).getByRole("link", { name: "Kimenő számlák" }),
+    ).toHaveAttribute("href", "/penzugy/kimeno-szamlak?honap=2026-08");
+    expect(
+      within(exports).queryByRole("button", { name: "Könyvelői csomag" }),
+    ).toBeNull();
   });
 
   /*
@@ -705,12 +711,20 @@ describe("MissingInvoicesMonthDetail", () => {
     fireEvent.click(screen.getByRole("button", { name: "Kivonat feltöltése" }));
     expect(props.onUploadStatement).toHaveBeenCalled();
     expect(screen.queryByRole("table")).toBeNull();
-    expect(screen.queryByRole("group", { name: "Exportok" })).toBeNull();
+    // kivonat nélkül csak a kimenő számlák hivatkozása áll (az nem kér kivonatot); a hiánylista és a könyvelői csomag nem
+    const exports = screen.getByRole("group", { name: "Exportok" });
+    expect(
+      within(exports)
+        .getAllByRole("link")
+        .map((link) => link.textContent),
+    ).toEqual(["Kimenő számlák"]);
+    expect(within(exports).queryAllByRole("button")).toEqual([]);
     unmount();
     render(<MissingInvoicesMonthDetail {...props} canManage={false} />);
     expect(
       screen.queryByRole("button", { name: "Kivonat feltöltése" }),
     ).toBeNull();
+    expect(screen.queryByRole("group", { name: "Exportok" })).toBeNull();
   });
 
   it("a partial statement: the page stands, and a strip names the account without one", () => {
@@ -842,12 +856,11 @@ describe("MissingInvoicesMonthDetail", () => {
       within(exports).queryByRole("button", { name: "Hiánylista letöltése" }),
     ).toBeNull();
     expect(
-      within(exports).getByRole("button", { name: "Könyvelői csomag" }),
+      within(exports).getByRole("link", { name: "Könyvelői csomag" }),
     ).toBeInTheDocument();
   });
 
-  it("the outgoing package stands without a statement, and only it", () => {
-    const onDownloadOutgoing = vi.fn();
+  it("the outgoing package link stands without a statement, and only it", () => {
     const props = {
       ...base(),
       state: "STATEMENT_MISSING" as const,
@@ -856,19 +869,15 @@ describe("MissingInvoicesMonthDetail", () => {
         hasStatement: false,
       })),
       rows: [],
-      onDownloadOutgoing,
     };
     const { unmount } = render(<MissingInvoicesMonthDetail {...props} />);
     const exports = screen.getByRole("group", { name: "Exportok" });
+    expect(within(exports).queryAllByRole("button")).toEqual([]);
     expect(
       within(exports)
-        .getAllByRole("button")
-        .map((button) => button.textContent),
+        .getAllByRole("link")
+        .map((link) => link.textContent),
     ).toEqual(["Kimenő számlák"]);
-    fireEvent.click(
-      within(exports).getByRole("button", { name: "Kimenő számlák" }),
-    );
-    expect(onDownloadOutgoing).toHaveBeenCalled();
     unmount();
     render(<MissingInvoicesMonthDetail {...props} canManage={false} />);
     expect(screen.queryByRole("group", { name: "Exportok" })).toBeNull();

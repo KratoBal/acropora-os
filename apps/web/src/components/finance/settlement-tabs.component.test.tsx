@@ -45,7 +45,7 @@ beforeEach(() => {
 });
 
 describe("SettlementTabs", () => {
-  it("shows the six tabs, pointing to their own paths, the current one marked", () => {
+  it("shows the eight tabs to who manages finance, pointing to their own paths, the current one marked", () => {
     render(<SettlementTabs />);
     const links = screen.getAllByRole("link");
     expect(links.map((link) => link.getAttribute("href"))).toEqual([
@@ -57,6 +57,9 @@ describe("SettlementTabs", () => {
       // card aeddb2c3: one transfer for several invoices
       "/penzugy/atutalasok",
       "/penzugy/napi-jeloles",
+      // card 26596047: the two packages that used to be buttons on the Hiányzó számlák month page
+      "/penzugy/konyveloi-csomag",
+      "/penzugy/kimeno-szamlak",
     ]);
     expect(screen.getByRole("link", { name: "GLS" })).toHaveAttribute(
       "aria-current",
@@ -80,6 +83,31 @@ describe("SettlementTabs", () => {
       screen.getByText("Kifizetések, díjak, rendelés és számla"),
     ).toBeInTheDocument();
     expect(screen.getByText("Egy utalás több számlára")).toBeInTheDocument();
+  });
+
+  it("finance.view alone sees the six old tabs and not the two packages (the same right as the old buttons)", () => {
+    auth.session = as("VIEWER");
+    render(<SettlementTabs />);
+    expect(
+      screen.getAllByRole("link").map((link) => link.getAttribute("href")),
+    ).toEqual([
+      "/penzugy/foxpost",
+      "/penzugy/gls",
+      "/penzugy/simplepay",
+      "/penzugy/stripe",
+      "/penzugy/atutalasok",
+      "/penzugy/napi-jeloles",
+    ]);
+  });
+
+  it("the two package cards say what they hold", () => {
+    render(<SettlementTabs />);
+    expect(
+      screen.getByText("A hónap bejövő számlái egy PDF-ben"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("A hónap kimenő számlái egy PDF-ben"),
+    ).toBeInTheDocument();
   });
 
   it("shows no tab to a role without the finance view", () => {

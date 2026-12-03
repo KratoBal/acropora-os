@@ -481,7 +481,7 @@ export function MissingInvoicesMonthPage({ month }: { month: string }) {
   };
 
   /**
-   * A KÉT EXPORT (nautilus #1308): a fájl a szerver adta néven töltődik le. Egy
+   * AZ EXPORT (nautilus #1308; a könyvelői csomag és a kimenő számlák 2026-12-03 óta az Elszámolásokban állnak): a fájl a szerver adta néven töltődik le. Egy
    * elutasítás (jog, hónap alakja) a szerver mondatával jelenik meg fent.
    */
   const download = async (
@@ -560,14 +560,6 @@ export function MissingInvoicesMonthPage({ month }: { month: string }) {
         onUploadStatement={() => statementInput.current?.click()}
         onDownloadMissing={() =>
           void download(() => missingInvoicesApi.missingXlsx(token, month))
-        }
-        onDownloadPackage={() =>
-          void download(() =>
-            missingInvoicesApi.accountantPackage(token, month),
-          )
-        }
-        onDownloadOutgoing={() =>
-          void download(() => missingInvoicesApi.outgoingPackage(token, month))
         }
         exporting={exporting}
         packageCheck={packageCheck}

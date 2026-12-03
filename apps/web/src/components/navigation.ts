@@ -131,6 +131,19 @@ export const SETTLEMENT_TABS: ReadonlyArray<{
     label: "Napi jelölés",
     entryId: "paid-marks-settlement",
   },
+  {
+    // Balázs, 2026-12-03 12:55 UTC: "a Hiányzó számláktól át kellene rakni a könyvelői csomagot az elszámolások menüpontba a
+    // kimenő számlákkal együtt" (kártya 26596047). Két új fül; a jog finance.manage, mint a letöltésé (a Hiányzó számlák havi
+    // oldalán ott a gomb helyén egy hivatkozás áll)
+    href: "/penzugy/konyveloi-csomag",
+    label: "Könyvelői csomag",
+    entryId: "accountant-package-settlement",
+  },
+  {
+    href: "/penzugy/kimeno-szamlak",
+    label: "Kimenő számlák",
+    entryId: "outgoing-invoices-settlement",
+  },
 ];
 
 /**

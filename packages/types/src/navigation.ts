@@ -522,6 +522,23 @@ export const NAVIGATION_ENTRIES: readonly NavigationEntry[] = [
     visibility: permission(PERMISSIONS.FINANCE_VIEW),
   },
   {
+    /**
+     * A KÖNYVELŐI CSOMAG AZ ELSZÁMOLÁSOK KÖZÖTT (kártya 26596047; Balázs, 2026-12-03 12:55 UTC: "a Hiányzó számláktól át kellene rakni a
+     * könyvelői csomagot az elszámolások menüpontba a kimenő számlákkal együtt"). Eddig egy gomb a Hiányzó számlák havi oldalán. A
+     * JOG UGYANAZ, MINT A GOMBÉ VOLT: a letöltés a végponton `finance.manage`, ezért a fül is csak annak látszik (a többi fül és az
+     * Elszámolások pont változatlanul `finance.view`).
+     */
+    id: "accountant-package-settlement",
+    surfaces: ["web"],
+    visibility: permission(PERMISSIONS.FINANCE_MANAGE),
+  },
+  {
+    // a kimenő számlák havi csomagja, ugyanonnan és ugyanazzal a joggal (`finance.manage` a végponton, kártya 26596047)
+    id: "outgoing-invoices-settlement",
+    surfaces: ["web"],
+    visibility: permission(PERMISSIONS.FINANCE_MANAGE),
+  },
+  {
     id: "inventory",
     surfaces: ["web"],
     visibility: permission(PERMISSIONS.INVENTORY_VIEW),
