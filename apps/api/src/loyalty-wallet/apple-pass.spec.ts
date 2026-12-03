@@ -209,4 +209,43 @@ describe("buildPkpass", { skip }, () => {
       'Kiss "Béla" \\ Kft.',
     );
   });
+
+  it("carries the update address and token in pass.json only when given (card ec749b25), and a pass without them is as it was", async () => {
+    const webService = {
+      url: "https://os.example.test/api/public/loyalty-wallet/apple-ws",
+      authenticationToken: "t".repeat(43),
+    };
+    const plain = JSON.parse(passJson(config, customer));
+    assert.equal("webServiceURL" in plain, false);
+    assert.equal("authenticationToken" in plain, false);
+    const withService = JSON.parse(
+      passJson(config, customer, undefined, webService),
+    );
+    assert.equal(withService.webServiceURL, webService.url);
+    assert.equal(
+      withService.authenticationToken,
+      webService.authenticationToken,
+    );
+    // the rest of the pass is the same either way
+    const {
+      webServiceURL: _url,
+      authenticationToken: _token,
+      ...rest
+    } = withService;
+    assert.deepEqual(rest, plain);
+    const zip = new PizZip(
+      await buildPkpass(
+        config,
+        customer,
+        undefined,
+        undefined,
+        null,
+        webService,
+      ),
+    );
+    assert.equal(
+      JSON.parse(zip.file("pass.json")!.asText()).webServiceURL,
+      webService.url,
+    );
+  });
 });

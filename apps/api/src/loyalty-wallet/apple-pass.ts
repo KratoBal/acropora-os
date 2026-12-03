@@ -89,13 +89,30 @@ export async function passLogoPng(): Promise<Buffer> {
   return (await passImages()).get("logo@3x.png")!;
 }
 
+/**
+ * The pass's update address and its authentication token (card ec749b25). Both keys go into pass.json together or not at all: with them the
+ * Wallet app registers the device and asks for newer versions; the token must not change between versions (Apple: pass.json keys
+ * `webServiceURL` and `authenticationToken`, at least 16 characters, HTTPS).
+ */
+export interface PassWebService {
+  url: string;
+  authenticationToken: string;
+}
+
 export function passJson(
   config: AppleWalletConfig,
   customer: PassCustomer,
   texts: LoyaltyCardTexts = LOYALTY_CARD_TEXT_DEFAULTS,
+  webService: PassWebService | null = null,
 ): string {
   return JSON.stringify({
     formatVersion: 1,
+    ...(webService
+      ? {
+          webServiceURL: webService.url,
+          authenticationToken: webService.authenticationToken,
+        }
+      : {}),
     passTypeIdentifier: config.passTypeId,
     teamIdentifier: config.teamId,
     serialNumber: customer.customerNumber,
@@ -148,11 +165,16 @@ export async function buildPkpass(
   texts: LoyaltyCardTexts = LOYALTY_CARD_TEXT_DEFAULTS,
   /** The optional strip behind the number (55864e4c), in three densities; none, the pass looks as it did. */
   strip: { x1: Buffer; x2: Buffer; x3: Buffer } | null = null,
+  /** The update address and token (card ec749b25); none, the pass is a one-off that never updates. */
+  webService: PassWebService | null = null,
 ): Promise<Buffer> {
   if (!isLatin1(customer.customerNumber))
     throw new Error("A vevőszám nem latin-1: a vonalkód nem kódolható.");
   const files = new Map<string, Buffer>([
-    ["pass.json", Buffer.from(passJson(config, customer, texts), "utf8")],
+    [
+      "pass.json",
+      Buffer.from(passJson(config, customer, texts, webService), "utf8"),
+    ],
   ]);
   for (const [name, content] of await passImages()) files.set(name, content);
   if (strip) {
