@@ -8,8 +8,10 @@ import { REQUIRED_PERMISSIONS_KEY } from "../auth/decorators/require-permissions
 import { PosLoyaltyUnasHealthController } from "./pos-loyalty-unas-health.controller.js";
 import {
   summarizeLedger,
+  summarizeRedemptions,
   type LedgerFacts,
   type PosLoyaltyUnasHealthRepository,
+  type RedemptionFacts,
 } from "./pos-loyalty-unas-health.js";
 
 /*
@@ -91,11 +93,46 @@ describe("the UNAS points summary", () => {
   });
 });
 
+const redemptionFacts: RedemptionFacts = {
+  states: [
+    { state: "COMPLETED", count: 7 },
+    { state: "UNDO_PENDING", count: 1 },
+    { state: "DIVERGED", count: 1 },
+  ],
+  openUpdatedAt: [minutesAgo(3), minutesAgo(90)],
+  diverged: [
+    {
+      id: "red_7",
+      reason: "ACCOUNT_CHANGED",
+      points: 300,
+      updatedAt: minutesAgo(12),
+    },
+  ],
+};
+
+describe("the UNAS redemption summary (e295215d)", () => {
+  it("counts the states, puts the open rows (undo waiting, sale-less debit) in their age bucket, and lists the DIVERGED rows", () => {
+    assert.deepEqual(summarizeRedemptions(redemptionFacts, NOW), {
+      byState: { COMPLETED: 7, UNDO_PENDING: 1, DIVERGED: 1 },
+      openByAge: { under15m: 1, under1h: 0, under24h: 1, over24h: 0 },
+      diverged: [
+        {
+          redemptionId: "red_7",
+          reason: "ACCOUNT_CHANGED",
+          points: 300,
+          updatedAt: "2026-12-03T09:48:00.000Z",
+        },
+      ],
+    });
+  });
+});
+
 describe("GET /health/pos-loyalty-unas", () => {
   const repository = {
     accruals: async () => facts(),
     reversals: async () =>
       facts({ states: [{ state: "DONE", count: 1 }], diverged: [] }),
+    redemptions: async () => redemptionFacts,
   } as unknown as PosLoyaltyUnasHealthRepository;
 
   it("is behind orders.view (the fleet account has it, orders.manage it has not)", () => {
@@ -121,11 +158,30 @@ describe("GET /health/pos-loyalty-unas", () => {
       write: true,
       approvalSet: true,
       percent: 3,
+      redeem: false,
     });
     const text = JSON.stringify(answer);
     assert.doesNotMatch(text, /Balazs|acrobot 65351/);
     assert.doesNotMatch(text, /@|email|unasCustomerId|customerId/i);
     assert.equal(answer.accruals.diverged[0]?.orderNumber, "POS-9");
     assert.equal(answer.reversals.byState.DONE, 1);
+    assert.equal(answer.redemptions.diverged[0]?.reason, "ACCOUNT_CHANGED");
+  });
+
+  it("names the redemption switch: on only with the write and the approval", async () => {
+    const on = await new PosLoyaltyUnasHealthController(repository, {
+      LOYALTY_CARD: "on",
+      POS_LOYALTY_UNAS: "on",
+      POS_LOYALTY_UNAS_WRITE: "on",
+      POS_LOYALTY_UNAS_APPROVAL: "x",
+      POS_LOYALTY_UNAS_REDEEM: "on",
+    }).status();
+    assert.equal(on.switches.redeem, true);
+    const noWrite = await new PosLoyaltyUnasHealthController(repository, {
+      LOYALTY_CARD: "on",
+      POS_LOYALTY_UNAS: "on",
+      POS_LOYALTY_UNAS_REDEEM: "on",
+    }).status();
+    assert.equal(noWrite.switches.redeem, false);
   });
 });

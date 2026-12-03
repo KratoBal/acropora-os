@@ -6,6 +6,7 @@ import { LOYALTY_CARD_ENV } from "../loyalty-card/loyalty-card.switch.js";
 import {
   PosLoyaltyUnasHealthRepository,
   summarizeLedger,
+  summarizeRedemptions,
   type UnasPointsHealth,
 } from "./pos-loyalty-unas-health.js";
 import { posLoyaltyUnasConfig } from "./pos-loyalty-unas.rules.js";
@@ -31,9 +32,10 @@ export class PosLoyaltyUnasHealthController {
   async status(): Promise<UnasPointsHealth> {
     const now = new Date();
     const config = posLoyaltyUnasConfig(this.environment);
-    const [accruals, reversals] = await Promise.all([
+    const [accruals, reversals, redemptions] = await Promise.all([
       this.rows.accruals(now),
       this.rows.reversals(now),
+      this.rows.redemptions(),
     ]);
     return {
       generatedAt: now.toISOString(),
@@ -42,9 +44,11 @@ export class PosLoyaltyUnasHealthController {
         write: config.write,
         approvalSet: config.approval !== null,
         percent: config.percent,
+        redeem: config.redeem,
       },
       accruals: summarizeLedger(accruals, now),
       reversals: summarizeLedger(reversals, now),
+      redemptions: summarizeRedemptions(redemptions, now),
     };
   }
 }
