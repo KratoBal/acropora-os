@@ -6,6 +6,7 @@ import {
   isNavigationEntryVisible,
   PERMISSIONS,
   servedNavigationFeatures,
+  type NavigationFeature,
   type Permission,
 } from "@acropora/types";
 import Link from "next/link";
@@ -48,7 +49,17 @@ import { AppearanceSettingsCard } from "./appearance-settings-card";
  * link is azt kapja. Ha kesobb menupont lesz belole, ez `entryId`-re valt.
  */
 export type SettingsLink =
-  | { label: string; description: string; href: string; entryId: string }
+  | {
+      label: string;
+      description: string;
+      href: string;
+      entryId: string;
+      /** The text to show when this switch is NOT on (the page is there with less: t-20261203-torzskartya-szoveg-eles). */
+      descriptionWithout?: {
+        feature: NavigationFeature;
+        text: string;
+      };
+    }
   | {
       label: string;
       description: string;
@@ -451,6 +462,11 @@ export const WEBSHOP_SETTINGS_AREAS: SettingsArea[] = [
           "Pénztár, rendelés, elállás, hibabejelentés, fiók, hírlevél és süti-ablak szövegei a vevő útja szerint, kereséssel; a levelek a Levélsablonok között. A törzskártya levelének és telefonos kártyájának szövegei és képei ugyanitt, a Törzskártya csoportban.",
         href: "/webshop/vevoi-szovegek",
         entryId: "webshop-customer-texts",
+        // where only the loyalty card is on (production) the page holds the card's group alone
+        descriptionWithout: {
+          feature: "webshop-customer-texts-shop",
+          text: "A törzskártya levelének és telefonos kártyájának (Apple Wallet, Google Wallet) szövegei és képei.",
+        },
       },
     ],
   },
@@ -489,8 +505,20 @@ export function SettingsAreaGrid({
       ? isNavigationEntryVisible(link.entryId, viewer, features)
       : hasPermission(viewer, link.permission);
   };
+  const described = (link: SettingsLink): SettingsLink =>
+    "descriptionWithout" in link &&
+    link.descriptionWithout &&
+    !features.has(link.descriptionWithout.feature)
+      ? {
+          ...link,
+          description: link.descriptionWithout.text,
+        }
+      : link;
   const shown = areas
-    .map((area) => ({ ...area, links: area.links.filter(visible) }))
+    .map((area) => ({
+      ...area,
+      links: area.links.filter(visible).map(described),
+    }))
     .filter((area) => area.links.length > 0);
   return <AreaCards areas={shown} />;
 }
