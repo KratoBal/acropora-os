@@ -268,6 +268,49 @@ describe("az üzemeltetési napló havi kimutatása", () => {
     expect(query.update).toHaveBeenLastCalledWith({ month: "2026-03" });
   });
 
+  it("a mostani évben a jövőbeli hónapok le vannak tiltva, a korábbi évben nem; az évváltás nem visz a jövőbe", () => {
+    // az óra március 10-én áll: decemberben a jövőbeli sor lista üres volna, és a mérés vak
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 2, 10) });
+    try {
+      query.params = new URLSearchParams("month=2026-03");
+      render(<OperationsReportPage />);
+      const select = screen.getByLabelText("Hónap", {
+        exact: true,
+      }) as HTMLSelectElement;
+      const disabled = Array.from(select.options)
+        .filter((option) => option.disabled)
+        .map((option) => option.value);
+      expect(disabled).toEqual([
+        "04",
+        "05",
+        "06",
+        "07",
+        "08",
+        "09",
+        "10",
+        "11",
+        "12",
+      ]);
+      // KONTROLL: egy korábbi évben egyik sor sem le van tiltva
+      query.params = new URLSearchParams("month=2025-12");
+      render(<OperationsReportPage />);
+      const past = screen
+        .getAllByLabelText("Hónap", { exact: true })
+        .at(-1) as HTMLSelectElement;
+      expect(Array.from(past.options).some((option) => option.disabled)).toBe(
+        false,
+      );
+      // az évváltás a jövőbe nem vihet: 2025-12 + „2026" a mostani hónap (2026-03)
+      fireEvent.change(
+        screen.getAllByLabelText("Év", { exact: true }).at(-1) as HTMLElement,
+        { target: { value: "2026" } },
+      );
+      expect(query.update).toHaveBeenLastCalledWith({ month: "2026-03" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("januárból a vissza-gomb az előző év decemberére lép", () => {
     query.params = new URLSearchParams("month=2026-01");
     render(<OperationsReportPage />);

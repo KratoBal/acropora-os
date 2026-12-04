@@ -101,3 +101,16 @@ export function yearOptions(month: string, now: Date = new Date()): string[] {
 export function canStepForward(month: string, now: Date = new Date()): boolean {
   return month < defaultMonth(now);
 }
+
+/** A mostani hónapnál későbbi hónap-kulcs (a legördülő sorai ilyenkor le vannak tiltva: oda nincs mit nézni). */
+export function isFutureMonth(key: string, now: Date = new Date()): boolean {
+  return key > defaultMonth(now);
+}
+
+/** Egy jövőbeli kulcs a mostani hónapra áll vissza (az évváltás nem vihet a jövőbe: 2025-12 + „2026" a mostani hónap, ha az még nem december). */
+export function clampToCurrentMonth(
+  key: string,
+  now: Date = new Date(),
+): string {
+  return isFutureMonth(key, now) ? defaultMonth(now) : key;
+}
