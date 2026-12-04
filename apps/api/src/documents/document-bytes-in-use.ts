@@ -1,7 +1,17 @@
 import { prisma } from "@acropora/database";
 
+import {
+  DOCUMENT_TABLES,
+  type DocumentDb,
+  type DocumentTable,
+} from "./document-tables.js";
+
 /**
  * A FELHASZNALT HELY, EGY HELYEN OSSZEGEZVE.
+ *
+ * A TABLALISTA 2026-12-04 OTA NEM ITT ALL, hanem a `document-tables.ts`-ben,
+ * es a tarolo-egyezteto is onnan dolgozik. A lenti indoklas a lista
+ * szuksegerol szol, es igaz maradt; csak a hely valtozott.
  *
  * === MIERT KOZOS FUGGVENY, ES MIERT NEM HAROM REPOSITORY-METODUS ===
  *
@@ -22,46 +32,20 @@ import { prisma } from "@acropora/database";
  * dontesi fuggvenye tudja. Ez csak a FELHASZNALT oldal, es szandekosan nem
  * tobb: a ket kerdes kulon romolhat el.
  */
-export async function sumDocumentBytesInUse(): Promise<number> {
-  const [
-    eszkoz,
-    munkalap,
-    hibajegy,
-    szerzodes,
-    megrendeloLap,
-    igazolas,
-    uzenet,
-    elhullas,
-    megrendeles,
-    uzemeltetes,
-  ] = await Promise.all([
-    prisma.assetDocument.aggregate({ _sum: { sizeBytes: true } }),
-    prisma.worksheetDocument.aggregate({ _sum: { sizeBytes: true } }),
-    prisma.serviceJobDocument.aggregate({ _sum: { sizeBytes: true } }),
-    prisma.contractDocument.aggregate({ _sum: { sizeBytes: true } }),
-    prisma.maintenanceOrderDocument.aggregate({ _sum: { sizeBytes: true } }),
-    prisma.completionCertificateDocument.aggregate({
-      _sum: { sizeBytes: true },
-    }),
-    // a chat csatolmánya ugyanabból a keretből fogy (acrobot 26242, emlék 2076)
-    prisma.messageAttachment.aggregate({ _sum: { sizeBytes: true } }),
-    // az elhullási napló fényképei (kártya 115c9740)
-    prisma.mortalityRecordDocument.aggregate({ _sum: { sizeBytes: true } }),
-    // a megrendelések csatolmányai (Értékesítés > Megrendelések, 2026-11-04)
-    prisma.partnerOrderDocument.aggregate({ _sum: { sizeBytes: true } }),
-    // az üzemeltetési napló fénykép mezőinek képei (S2b)
-    prisma.operationsLogEntryDocument.aggregate({ _sum: { sizeBytes: true } }),
-  ]);
-  return (
-    (eszkoz._sum.sizeBytes ?? 0) +
-    (munkalap._sum.sizeBytes ?? 0) +
-    (hibajegy._sum.sizeBytes ?? 0) +
-    (szerzodes._sum.sizeBytes ?? 0) +
-    (megrendeloLap._sum.sizeBytes ?? 0) +
-    (igazolas._sum.sizeBytes ?? 0) +
-    (uzenet._sum.sizeBytes ?? 0) +
-    (elhullas._sum.sizeBytes ?? 0) +
-    (megrendeles._sum.sizeBytes ?? 0) +
-    (uzemeltetes._sum.sizeBytes ?? 0)
+export async function sumDocumentBytesInUse(
+  tables: readonly DocumentTable[] = DOCUMENT_TABLES,
+  db: DocumentDb = prisma,
+): Promise<number> {
+  /*
+    THE LIST IS `document-tables.ts`, NOT THIS FILE (2026-12-04). A table that
+    does not count is still an entry there, with the reason, so a table is never
+    missing from the sum by silence. Only the entries that say `counts: true`
+    are added here.
+  */
+  const sums = await Promise.all(
+    tables.map((table) =>
+      table.quota.counts ? table.quota.bytes(db) : Promise.resolve(0),
+    ),
   );
+  return sums.reduce((total, bytes) => total + bytes, 0);
 }
