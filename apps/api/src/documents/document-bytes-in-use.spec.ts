@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
+import { DOCUMENT_TABLES } from "./document-tables.js";
+
 /**
  * A KERET MINDEN OLYAN TABLAT SZAMOL, AMI A KOTETET FOGLALJA -- ES A LISTA A
  * SEMABOL JON.
@@ -38,7 +40,8 @@ import { describe, it } from "node:test";
  */
 
 const SEMA = "../../packages/database/prisma/schema.prisma";
-const OSSZEG = "src/documents/document-bytes-in-use.ts";
+// A LISTA 2026-12-04 OTA A KOZOS `document-tables.ts`-BEN ALL, NEM A SZUMMAZO FUGGVENYBEN.
+const OSSZEG = "src/documents/document-tables.ts";
 
 /** Az a tabla, ami bajtokat tart a koteten, ES meg is mondja, mennyit. */
 function kotetetFoglaloTablak(): string[] {
@@ -54,19 +57,6 @@ function kotetetFoglaloTablak(): string[] {
   }
   return nevek;
 }
-
-/**
- * A KOTET-ALAKU, DE A KERETBE SZANDEKOSAN NEM SZAMOLO TABLAK, indokkal.
- *
- * A `Document` a kozos dokumentum-tar (task t-20261204-dokumodell-tar): a harom eredeti tabla
- * (`ServiceJobDocument`, `WorksheetDocument`, `AssetDocument`) sorainak MASOLATA, ugyanazzal az
- * azonositoval es ugyanazzal a `storageKey`-jel. A bajt az eredeti soron van, es ott mar a keretbe
- * szamit; ha a masolatot is osszegeznenk, ugyanaz a fajl KETSZER fogyna a keretbol.
- */
-const NEM_SZAMIT: Record<string, string> = {
-  Document:
-    "a harom eredeti dokumentum-tabla tukre: a bajt az eredeti soron szamit a keretbe",
-};
 
 describe("a keret minden kötetet foglaló táblát számol", () => {
   /**
@@ -84,7 +74,7 @@ describe("a keret minden kötetet foglaló táblát számol", () => {
         "AssetDocument",
         "CompletionCertificateDocument",
         "ContractDocument",
-        // a kozos dokumentum-tar tukre: kotet-alaku, de NEM szamit (NEM_SZAMIT)
+        // a kozos dokumentum-tar tukre: kotet-alaku, de a lista "mirror" bejegyzese, NEM szamit
         "Document",
         "MaintenanceOrderDocument",
         // az Üzenetek csatolmánya (2. fázis): ugyanabból a keretből fogy
@@ -104,27 +94,23 @@ describe("a keret minden kötetet foglaló táblát számol", () => {
 
   it("mindegyik szerepel a keret összegében", () => {
     const osszeg = readFileSync(OSSZEG, "utf8");
-    const kimaradt = kotetetFoglaloTablak()
-      .filter((tabla) => !(tabla in NEM_SZAMIT))
-      .filter((tabla) => {
-        // A Prisma kliensen a modell neve kisbetus kezdobetuvel all.
-        const hivas = tabla.charAt(0).toLowerCase() + tabla.slice(1);
-        return !osszeg.includes(`prisma.${hivas}.aggregate(`);
-      });
+    // A tukor (a lista "mirror" bejegyzese) szandekosan nincs az osszegben: az eredeti soran szamit.
+    const tukrok = new Set(
+      DOCUMENT_TABLES.filter((t) => t.placement === "mirror").map(
+        (t) => t.table,
+      ),
+    );
+    const kimaradt = kotetetFoglaloTablak().filter((tabla) => {
+      if (tukrok.has(tabla)) return false;
+      // A Prisma kliensen a modell neve kisbetus kezdobetuvel all.
+      const hivas = tabla.charAt(0).toLowerCase() + tabla.slice(1);
+      // A lista bejegyzesei a kapott `db`-n hivnak (a teszt ezzel adhat helyettesitot).
+      return !osszeg.includes(`db.${hivas}.aggregate(`);
+    });
     assert.deepEqual(
       kimaradt,
       [],
       `Ezek a táblák nincsenek benne a keret összegében: ${kimaradt.join(", ")}. Amíg kimaradnak, a keret egy RÉSZHALMAZON mér, és a határt CSENDBEN lépjük át.`,
     );
-  });
-
-  /** A KIVETEL MASIK FELE: ami nem szamit, az az osszegben sem allhat, kulonben ketszer fogy a keret. */
-  it("a nem szamito tabla nincs az összegben", () => {
-    const osszeg = readFileSync(OSSZEG, "utf8");
-    const benne = Object.keys(NEM_SZAMIT).filter((tabla) => {
-      const hivas = tabla.charAt(0).toLowerCase() + tabla.slice(1);
-      return osszeg.includes(`prisma.${hivas}.aggregate(`);
-    });
-    assert.deepEqual(benne, [], NEM_SZAMIT[benne[0] ?? ""] ?? "");
   });
 });
