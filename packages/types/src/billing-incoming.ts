@@ -1,6 +1,9 @@
 import type { DecimalText } from "./billing-document-amounts.js";
 import type { InvoiceFormat } from "./billing-document.js";
-import type { BillingPaymentSource } from "./billing-document-read.js";
+import type {
+  BillingListCurrencyTotal,
+  BillingPaymentSource,
+} from "./billing-document-read.js";
 
 /**
  * A SZÁMLÁZÁS „BEJÖVŐ SZÁMLÁK” NÉZETE (Balázs újraterv-promptja, acrobot 25869):
@@ -354,6 +357,8 @@ export interface IncomingDocumentListResponse {
     kindCodes: { code: string; label: string }[];
     currencies: string[];
   };
+  /** A szűrt találatok összesítése pénznemenként (a kimenő listával azonos alak); a lap és a rendezés nem hat rá. */
+  totals: BillingListCurrencyTotal[];
 }
 
 export interface IncomingDocumentLine {

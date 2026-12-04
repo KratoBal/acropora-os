@@ -985,6 +985,138 @@ describe("sortIncoming", () => {
   });
 });
 
+// A SZŰRT BEJÖVŐ LISTA ÖSSZESÍTÉSE (Luca, 2026-12-04, kártya 3f5291c5). MI PIROSÍT: ha az összeg csak a látható oldalból állna; ha a szűrő nem
+// hatna rá (a szűrt halmaz helyett mindent adna); ha az EUR a HUF-ba folyna; ha a rendezés vagy a lapozás megváltoztatná.
+describe("incomingListResponse totals", () => {
+  const rows = [
+    item({
+      id: "t1",
+      currency: "HUF",
+      issueDate: "2026-11-02",
+      grossAmount: "1270",
+      netAmount: "1000",
+      kindCode: "SZ",
+    }),
+    item({
+      id: "t2",
+      currency: "HUF",
+      issueDate: "2026-11-03",
+      grossAmount: "635",
+      netAmount: "500",
+      kindCode: "SZ",
+    }),
+    item({
+      id: "t3",
+      currency: "EUR",
+      issueDate: "2026-11-04",
+      grossAmount: "127.00",
+      netAmount: "100.00",
+      kindCode: "SZ",
+    }),
+    item({
+      id: "t4",
+      currency: "HUF",
+      issueDate: "2026-10-30",
+      grossAmount: "9999",
+      netAmount: "9000",
+      kindCode: "SZ",
+    }),
+    item({
+      id: "t5",
+      currency: "HUF",
+      issueDate: "2026-11-05",
+      grossAmount: "-635",
+      netAmount: "-500",
+      kindCode: "SS",
+    }),
+  ];
+  const november = { from: "2026-11-01", to: "2026-11-30" };
+
+  it("sums ALL the filtered rows, not the visible page, per currency", () => {
+    const response = incomingListResponse(rows, {
+      page: 1,
+      pageSize: 1,
+      ...november,
+    });
+    assert.equal(response.items.length, 1);
+    assert.deepEqual(response.totals, [
+      {
+        currency: "EUR",
+        count: 1,
+        grossAmount: "127.00",
+        netAmount: "100.00",
+        netIncomplete: false,
+      },
+      // 1270 + 635 - 635 (the storno row keeps its negative sign); the row of 30 October is out of the filter
+      {
+        currency: "HUF",
+        count: 3,
+        grossAmount: "1270",
+        netAmount: "1000",
+        netIncomplete: false,
+      },
+    ]);
+  });
+
+  it("does not change with the page or the sort", () => {
+    const first = incomingListResponse(rows, {
+      page: 1,
+      pageSize: 2,
+      ...november,
+    });
+    const last = incomingListResponse(rows, {
+      page: 2,
+      pageSize: 2,
+      sort: "grossAmount",
+      direction: "desc",
+      ...november,
+    });
+    assert.deepEqual(last.totals, first.totals);
+  });
+
+  it("follows the filter: a currency filter leaves only that currency, an unfiltered list adds the October row too", () => {
+    assert.deepEqual(
+      incomingListResponse(rows, {
+        page: 1,
+        pageSize: 25,
+        ...november,
+        currency: "EUR",
+      }).totals.map((t) => t.currency),
+      ["EUR"],
+    );
+    const everything = incomingListResponse(rows, { page: 1, pageSize: 25 });
+    assert.equal(
+      everything.totals.find((t) => t.currency === "HUF")!.grossAmount,
+      "11269",
+    );
+  });
+
+  it("a row without a net amount makes the net total incomplete, and an empty filter gives no totals", () => {
+    const withGap = incomingListResponse(
+      [
+        ...rows,
+        item({
+          id: "t6",
+          currency: "HUF",
+          issueDate: "2026-11-06",
+          grossAmount: "100",
+          netAmount: null,
+        }),
+      ],
+      { page: 1, pageSize: 25, ...november },
+    );
+    assert.equal(
+      withGap.totals.find((t) => t.currency === "HUF")!.netIncomplete,
+      true,
+    );
+    assert.deepEqual(
+      incomingListResponse(rows, { page: 1, pageSize: 25, from: "2030-01-01" })
+        .totals,
+      [],
+    );
+  });
+});
+
 /*
   THE MAILBOX-ONLY PAID INVOICES (card 096607af, acrobot 26716; the cases are
   the 2026-10-06 production measurement's). WHAT TURNS RED: a paid invoice

@@ -45,6 +45,7 @@ import {
   billingDocumentHref,
 } from "./billing-document-table";
 import { BILLING_SELECT_CLASS, BillingFilterBar } from "./billing-filter-bar";
+import { BillingListTotals } from "./billing-list-totals";
 import {
   BillingIncomingList,
   monthOptions,
@@ -498,6 +499,7 @@ function OutgoingList({
               sort={sort}
               onSort={onSort}
             />
+            <BillingListTotals totals={data.totals} noun="bizonylat" />
             <div className="flex flex-col gap-3 border-t border-pilot-grey-200 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
               <p className="text-xs text-pilot-grey-500">
                 {pageRange(data.pagination)}
