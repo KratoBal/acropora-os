@@ -38,7 +38,8 @@ import { describe, it } from "node:test";
  */
 
 const SEMA = "../../packages/database/prisma/schema.prisma";
-const OSSZEG = "src/documents/document-bytes-in-use.ts";
+// A LISTA 2026-12-04 OTA A KOZOS `document-tables.ts`-BEN ALL, NEM A SZUMMAZO FUGGVENYBEN.
+const OSSZEG = "src/documents/document-tables.ts";
 
 /** Az a tabla, ami bajtokat tart a koteten, ES meg is mondja, mennyit. */
 function kotetetFoglaloTablak(): string[] {
@@ -92,7 +93,8 @@ describe("a keret minden kötetet foglaló táblát számol", () => {
     const kimaradt = kotetetFoglaloTablak().filter((tabla) => {
       // A Prisma kliensen a modell neve kisbetus kezdobetuvel all.
       const hivas = tabla.charAt(0).toLowerCase() + tabla.slice(1);
-      return !osszeg.includes(`prisma.${hivas}.aggregate(`);
+      // A lista bejegyzesei a kapott `db`-n hivnak (a teszt ezzel adhat helyettesitot).
+      return !osszeg.includes(`db.${hivas}.aggregate(`);
     });
     assert.deepEqual(
       kimaradt,

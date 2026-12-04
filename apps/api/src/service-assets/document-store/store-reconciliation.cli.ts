@@ -3,10 +3,14 @@ import { pathToFileURL } from "node:url";
 import { prisma } from "@acropora/database";
 
 import {
+  type RowWithSize,
+  VOLUME_TABLES,
+} from "../../documents/document-tables.js";
+
+import {
   collectDocumentKeys,
   DOCUMENT_OWNERS,
   type DocumentKey,
-  type DocumentOwner,
   type DocumentStore,
   type DocumentStoreStatus,
 } from "./document-store.js";
@@ -57,226 +61,27 @@ import {
  * elveszi a `storageKey: { not: null }` szurest -- es akkor a `content`-es
  * sorok is bejonnenek, amiknek nincs is fajljuk: MINDEN mai sor "elveszett
  * sornak" latszana.
+ *
+ * A `RowWithSize` alakja (es a `null` meret jelentese: "nem tudjuk", nem
+ * "ures") a `document-tables.ts`-ben all.
  */
-export interface RowWithSize {
-  key: DocumentKey;
-  /**
-   * A TABLA allitasa a fajl mereterol -- ezt vetjuk ossze a taroloeval.
-   *
-   * `null`, ha a tabla NEM TART meretet. A termekkepeknel ez az eset: a
-   * `ProductImage` sor a forras URL-jet es a tarolo-kulcsot hordozza, meretet
-   * nem. A kulcs-osszevetes (arva es hianyzo fajl) attol meg mukodik -- a
-   * meret-osszevetes az, ami ott kimarad.
-   *
-   * MIERT NEM NULLA: a nulla azt allitana, hogy a fajl URES, es egy valodi
-   * ures fajl mellett ugyanaz a szam allna. A `null` azt mondja, hogy NEM
-   * TUDJUK -- es a kimenetben is igy jelenik meg.
-   */
-  sizeBytes: number | null;
-}
+export type { RowWithSize };
 
 export type FetchRowsWithStorageKey = () => Promise<RowWithSize[]>;
 
 /**
- * MINDEN GAZDA LEKERDEZESE, ES A LISTA A ZART HALMAZBOL JON.
+ * MINDEN GAZDA LEKERDEZESE, ES A LISTA A KOZOS TABLALISTABOL JON.
  *
- * MIERT KELLETT ATIRNI: a tarolo oldalarol a bejaras MAR MA is minden gazdat
- * lat (a `DOCUMENT_OWNERS` halmazon megy), a TABLA oldalarol viszont egyetlen
- * lekerdezes futott, az `AssetDocument`-re. Vagyis minden mas fajl ARVANAK
- * latszott: ma a munkalap-fenykepek, a termekkep-masolo utan pedig 3426 kep.
- *
- * A KAR NEM ADATVESZTES (az egyeztetes nem torol), hanem hogy a MERO valik
- * hasznalhatatlanna: ezer hamis arva mellett egy valodi elveszne a listaban.
- *
- * ES A LENYEG A `Record` ALAK: aki uj gazdat vesz fel a halmazba, FORDITASI
- * HIBAT kap, amig ide is be nem irja a lekerdezeset. Egy kezzel irt lista
- * pontosan az uj gazdat hagyna ki -- azt, amiert a mero letezik.
+ * 2026-12-04 OTA a lekerdezesek a `documents/document-tables.ts`-ben allnak
+ * (`VOLUME_TABLES`, `Record<DocumentOwner, ...>`), ugyanott, ahol a keret-osszeg
+ * tablai. A ket olvaso igy nem terhet el: a keret es az egyeztetes UGYANAZT a
+ * listat latja. A `Record` alak megmaradt: aki uj gazdat vesz fel a
+ * `DOCUMENT_OWNERS` halmazba, forditasi hibat kap, amig a listaba be nem irja.
  */
-const OWNER_QUERIES: Record<DocumentOwner, () => Promise<RowWithSize[]>> = {
-  quote: async () =>
-    (
-      await prisma.quoteVersion.findMany({
-        where: { pdfStorageKey: { not: null } },
-        select: { quoteId: true, pdfStorageKey: true },
-      })
-    ).map((v) => ({
-      key: {
-        owner: "quote" as const,
-        ownerId: v.quoteId,
-        documentId: v.pdfStorageKey!.split("/").pop() ?? v.pdfStorageKey!,
-      },
-      sizeBytes: null,
-    })),
-  asset: async () =>
-    (
-      await prisma.assetDocument.findMany({
-        where: { storageKey: { not: null } },
-        select: { assetId: true, id: true, sizeBytes: true },
-      })
-    ).map((sor) => ({
-      key: {
-        owner: "asset" as const,
-        ownerId: sor.assetId,
-        documentId: sor.id,
-      },
-      sizeBytes: sor.sizeBytes,
-    })),
-  worksheet: async () =>
-    (
-      await prisma.worksheetDocument.findMany({
-        where: { storageKey: { not: null } },
-        select: { worksheetId: true, id: true, sizeBytes: true },
-      })
-    ).map((sor) => ({
-      key: {
-        owner: "worksheet" as const,
-        ownerId: sor.worksheetId,
-        documentId: sor.id,
-      },
-      sizeBytes: sor.sizeBytes,
-    })),
-  "service-job": async () =>
-    (
-      await prisma.serviceJobDocument.findMany({
-        where: { storageKey: { not: null } },
-        select: { serviceJobId: true, id: true, sizeBytes: true },
-      })
-    ).map((sor) => ({
-      key: {
-        owner: "service-job" as const,
-        ownerId: sor.serviceJobId,
-        documentId: sor.id,
-      },
-      sizeBytes: sor.sizeBytes,
-    })),
-  /**
-   * A TERMEKKEPEK MERET NELKUL JONNEK, es a kulcs a TAROLT `storageKey`-bol
-   * olvasodik vissza, nem az URL-bol szamolodik ujra.
-   *
-   * MIERT A TAROLT ERTEKBOL: a kulcs az URL lenyomatabol keletkezik, es ha a
-   * szamitas valaha valtozik, a KET alak elterne -- a mero ilyenkor ARVANAK
-   * latna minden regi fajlt. A tarolt kulcs azt mondja meg, hova IRTUK, es a
-   * mero pontosan azt keresi.
-   */
-  product: async () =>
-    (
-      await prisma.productImage.findMany({
-        where: { storageKey: { not: null } },
-        select: { productId: true, storageKey: true },
-      })
-    ).map((sor) => ({
-      key: {
-        owner: "product" as const,
-        ownerId: sor.productId,
-        documentId: sor.storageKey!.split("/").pop() ?? sor.storageKey!,
-      },
-      sizeBytes: null,
-    })),
-  /**
-   * A SZÁMLA-ELŐNÉZET PDF-JE ugyanúgy csak a `pdfStorageKey`-t hordozza,
-   * méretet nem -- a `product` mintáját követi.
-   */
-  invoice: async () =>
-    (
-      await prisma.invoice.findMany({
-        where: { pdfStorageKey: { not: null } },
-        select: { id: true, pdfStorageKey: true },
-      })
-    ).map((sor) => ({
-      key: {
-        owner: "invoice" as const,
-        ownerId: sor.id,
-        documentId: sor.pdfStorageKey!.split("/").pop() ?? sor.pdfStorageKey!,
-      },
-      sizeBytes: null,
-    })),
-  /** A külső kimenő számla PDF-je: ugyanaz a minta, mint az `invoice`-é. */
-  "external-invoice": async () =>
-    (
-      await prisma.externalBillingDocument.findMany({
-        where: { pdfStorageKey: { not: null } },
-        select: { id: true, pdfStorageKey: true },
-      })
-    ).map((sor) => ({
-      key: {
-        owner: "external-invoice" as const,
-        ownerId: sor.id,
-        documentId: sor.pdfStorageKey!.split("/").pop() ?? sor.pdfStorageKey!,
-      },
-      sizeBytes: null,
-    })),
-  /**
-   * AZ ÜZENETEK CSATOLMÁNYA (2. fázis): az eredeti a mérettel, és képnél a
-   * bélyegkép (`<id>-thumb`) méret nélkül -- a tábla annak a méretét nem tartja.
-   */
-  message: async () =>
-    (
-      await prisma.messageAttachment.findMany({
-        select: {
-          id: true,
-          conversationId: true,
-          sizeBytes: true,
-          thumbnailKey: true,
-        },
-      })
-    ).flatMap((sor) => [
-      {
-        key: {
-          owner: "message" as const,
-          ownerId: sor.conversationId,
-          documentId: sor.id,
-        },
-        sizeBytes: sor.sizeBytes,
-      },
-      ...(sor.thumbnailKey
-        ? [
-            {
-              key: {
-                owner: "message" as const,
-                ownerId: sor.conversationId,
-                documentId: `${sor.id}-thumb`,
-              },
-              sizeBytes: null,
-            },
-          ]
-        : []),
-    ]),
-  /** Az elhullási napló fényképei (kártya 115c9740), a hibajegy mintájára. */
-  mortality: async () =>
-    (
-      await prisma.mortalityRecordDocument.findMany({
-        where: { storageKey: { not: null } },
-        select: { mortalityRecordId: true, id: true, sizeBytes: true },
-      })
-    ).map((sor) => ({
-      key: {
-        owner: "mortality" as const,
-        ownerId: sor.mortalityRecordId,
-        documentId: sor.id,
-      },
-      sizeBytes: sor.sizeBytes,
-    })),
-  /** Az üzemeltetési napló fénykép mezőinek képei (S2b), az elhullási napló fényképeinek mintájára. */
-  "operations-log": async () =>
-    (
-      await prisma.operationsLogEntryDocument.findMany({
-        where: { storageKey: { not: null } },
-        select: { entryId: true, id: true, sizeBytes: true },
-      })
-    ).map((sor) => ({
-      key: {
-        owner: "operations-log" as const,
-        ownerId: sor.entryId,
-        documentId: sor.id,
-      },
-      sizeBytes: sor.sizeBytes,
-    })),
-};
-
 const fetchFromPrisma: FetchRowsWithStorageKey = async () => {
   const sorok: RowWithSize[] = [];
   for (const owner of DOCUMENT_OWNERS)
-    sorok.push(...(await OWNER_QUERIES[owner]()));
+    sorok.push(...(await VOLUME_TABLES[owner].rows()));
   return sorok;
 };
 
