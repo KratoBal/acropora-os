@@ -225,7 +225,7 @@ export function OperationsReportPage() {
             <span className="mb-1 block text-xs font-medium text-pilot-grey-600">
               Hónap
             </span>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <PilotButton
                 variant="secondary"
                 size="regular"
@@ -242,7 +242,7 @@ export function OperationsReportPage() {
                 onChange={(value) =>
                   update({ month: monthKey(value, monthParts(month).month) })
                 }
-                className="min-w-0 flex-1 [&_select]:h-10"
+                className="min-w-[88px] flex-[1_1_88px] [&_select]:h-10"
               >
                 {yearOptions(month).map((year) => (
                   <option key={year} value={year}>
@@ -257,7 +257,7 @@ export function OperationsReportPage() {
                 onChange={(value) =>
                   update({ month: monthKey(monthParts(month).year, value) })
                 }
-                className="min-w-0 flex-[1.6] [&_select]:h-10"
+                className="min-w-0 flex-[1.4_1_100px] [&_select]:h-10"
               >
                 {MONTH_OPTIONS.map((option) => (
                   <option key={option.value} value={option.value}>
