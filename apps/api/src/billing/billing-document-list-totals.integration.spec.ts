@@ -87,8 +87,12 @@ describe(
     const list = new BillingDocumentListRepository();
     const november = { from: "2026-11-01", to: "2026-11-30" };
 
-    /** A lista minden oldalát végigolvassa (kis lapmérettel, hogy a két forrás összefésülése is lapozzon), és a sorokból összegez. */
-    async function sumOfAllPages(query: object) {
+    /**
+     * A lista minden oldalát végigolvassa (kis lapmérettel, hogy a két forrás összefésülése is lapozzon), és a sorokból összegez. A „mi számít”
+     * szabály ITT a tesztben áll külön, a termék-kódtól függetlenül (kiállított, nem díjbekérő és nem szállítólevél), hogy a két ne tükrözze
+     * egymás hibáját; `includeAll`: kifejezetten kért típus vagy állapot mellett minden sor számít.
+     */
+    async function sumOfAllPages(query: object, includeAll = false) {
       const items: BillingDocumentListItem[] = [];
       for (let page = 1; page < 50; page += 1) {
         const response = await list.list({
@@ -100,7 +104,15 @@ describe(
         items.push(...response.items);
         if (page >= response.pagination.totalPages) break;
       }
-      return { items, totals: totalsOfRows(items) };
+      const counted = includeAll
+        ? items
+        : items.filter(
+            (item) =>
+              item.status === "ISSUED" &&
+              item.documentType !== "PROFORMA" &&
+              item.documentType !== "DELIVERY_NOTE",
+          );
+      return { items, totals: totalsOfRows(counted) };
     }
 
     before(async () => {
@@ -153,6 +165,30 @@ describe(
           grossAmount: decimal("1016"),
         },
       });
+      // egy díjbekérő és az előlegszámlája ugyanazzal az összeggel (a feedben „D” és „ES”, acrobot mérése élesen): a díjbekérő az összesítésből
+      // kimarad, mert duplán számolna
+      await ownInvoice("own-proforma", {
+        documentType: "PROFORMA",
+        netAmount: decimal("3000"),
+        vatAmount: decimal("810"),
+        grossAmount: decimal("3810"),
+      });
+      await externalDocument("ext-proforma", {
+        kindCode: "D",
+        netAmount: decimal("330"),
+        vatAmount: decimal("89"),
+        grossAmount: decimal("419"),
+        paymentsKnown: true,
+        paidAmount: decimal("0"),
+      });
+      await externalDocument("ext-advance", {
+        kindCode: "ES",
+        netAmount: decimal("330"),
+        vatAmount: decimal("89"),
+        grossAmount: decimal("419"),
+        paymentsKnown: true,
+        paidAmount: decimal("0"),
+      });
       // külső (Számlázz.hu-ból): egy HUF számla, egy EUR számla, egy sztornózott számla és a negatív sztornója
       // a nem fizetett külsők (a feed ismeri a fizetéseket, és semmi nincs kifizetve): a „Nincs fizetve” szűrő ezeket adja
       await externalDocument("ext-1", {
@@ -194,7 +230,7 @@ describe(
       if (gate.mode === "run") await removeLeftovers();
     });
 
-    it("az időszakra szűrt lista összege az összes oldal sorainak összege, pénznemenként (a vázlat, nincs kiállítási napja, kimarad)", async () => {
+    it("az időszakra szűrt lista összege az összes oldal KIÁLLÍTOTT számláinak összege, pénznemenként (a díjbekérő, a vázlat és a nem listázott sztornó sor kimarad)", async () => {
       const { items, totals } = await sumOfAllPages(november);
       const response = await list.list({
         page: 1,
@@ -204,15 +240,16 @@ describe(
       });
       assert.equal(
         items.length,
-        8,
-        "3 saját kiállított + 5 külső, a vázlat és a nem listázott sztornó sor nélkül",
+        11,
+        "4 saját kiállított (a díjbekérővel) + 7 külső (a D díjbekérővel), a vázlat és a nem listázott sztornó sor nélkül",
       );
       assert.deepEqual(response.totals, totals);
-      // kézzel: HUF bruttó 1270 + 500 + 1600 + 100 + 254 - 254 = 3470 (a sztornózott külső és a negatív sztornója kioltja egymást); nettó 1000 + 1259.84 + 79 + 200 - 200 = 2338.84 -> 2339
+      // kézzel: HUF bruttó 1270 + 500 + 1600 + 100 + 254 - 254 + 419 (az ES előlegszámla) = 3889; a díjbekérők (3810 és a D 419) nem számítanak
+      // (a sztornózott külső és a negatív sztornója kioltja egymást); nettó 1000 + 1259.84 + 79 + 200 - 200 + 330 = 2668.84 -> 2669
       const huf = response.totals.find((t) => t.currency === "HUF")!;
-      assert.equal(huf.count, 6);
-      assert.equal(huf.grossAmount, "3470");
-      assert.equal(huf.netAmount, "2339");
+      assert.equal(huf.count, 7);
+      assert.equal(huf.grossAmount, "3889");
+      assert.equal(huf.netAmount, "2669");
       assert.equal(
         huf.netIncomplete,
         true,
@@ -225,15 +262,48 @@ describe(
       assert.equal(eur.netIncomplete, false);
     });
 
-    it("dátum-szűrő nélkül a vázlat is a listán áll, és az összege a tételekből jön: az összesítés megint az oldalak összege", async () => {
+    it("dátum-szűrő nélkül a vázlat is a listán áll, de az összesítésbe nem kerül: a számok ugyanazok, mint a novemberi halmazéi", async () => {
       const { items, totals } = await sumOfAllPages({});
-      assert.equal(items.length, 9);
+      assert.equal(items.length, 12, "a vázlat a listán áll");
       const response = await list.list({ page: 1, pageSize: 25, q: SEARCH });
       assert.deepEqual(response.totals, totals);
       const huf = response.totals.find((t) => t.currency === "HUF")!;
-      // a vázlat: 2 x 400 nettó + 27% = 1016 bruttó (a tárolt 0 nem számít)
-      assert.equal(huf.grossAmount, "4486");
+      assert.equal(huf.grossAmount, "3889");
       assert.equal(huf.count, 7);
+    });
+
+    it("a kifejezetten kért állapot mellett az a halmaz számít: a „Vázlat” szűrő összege a tételekből jön", async () => {
+      const { items, totals } = await sumOfAllPages({ status: "DRAFT" }, true);
+      assert.equal(items.length, 1);
+      const response = await list.list({
+        page: 1,
+        pageSize: 25,
+        q: SEARCH,
+        status: "DRAFT",
+      });
+      assert.deepEqual(response.totals, totals);
+      // a vázlat: 2 x 400 nettó + 27% = 1016 bruttó (a tárolt 0 nem számít)
+      assert.equal(response.totals[0]!.grossAmount, "1016");
+      assert.equal(response.totals[0]!.netAmount, "800");
+    });
+
+    it("a kifejezetten kért típus mellett az a halmaz számít: a „Díjbekérő” szűrő összege nem üres, és a saját és a külső sort is tartalmazza", async () => {
+      const { items, totals } = await sumOfAllPages(
+        { ...november, documentType: "PROFORMA" },
+        true,
+      );
+      assert.equal(items.length, 2);
+      const response = await list.list({
+        page: 1,
+        pageSize: 25,
+        q: SEARCH,
+        ...november,
+        documentType: "PROFORMA",
+      });
+      assert.deepEqual(response.totals, totals);
+      assert.equal(response.totals.length, 1);
+      assert.equal(response.totals[0]!.count, 2);
+      assert.equal(response.totals[0]!.grossAmount, "4229");
     });
 
     it("a lap és a rendezés nem változtat az összesítésen", async () => {
@@ -255,32 +325,38 @@ describe(
     });
 
     it("a további szűrők (forrás) az összesítést is szűkítik, ugyanazzal a szűrővel, mint a lista", async () => {
-      const external = await list.list({
+      const external = await sumOfAllPages({
+        ...november,
+        origin: "EXTERNAL",
+      });
+      const externalResponse = await list.list({
         page: 1,
         pageSize: 25,
         q: SEARCH,
         ...november,
         origin: "EXTERNAL",
       });
-      assert.deepEqual(external.totals, totalsOfRows(external.items));
-      // csak a külsők: HUF 1600 + 100 + 254 - 254 = 1700 (a sztornózott és a negatív sztornója kioltja egymást), EUR 63.50
-      const huf = external.totals.find((t) => t.currency === "HUF")!;
-      assert.equal(huf.count, 4);
-      assert.equal(huf.grossAmount, "1700");
+      assert.deepEqual(externalResponse.totals, external.totals);
+      // csak a külsők, díjbekérő nélkül: HUF 1600 + 100 + 254 - 254 + 419 = 2119 (a sztornózott és a negatív sztornója kioltja egymást), EUR 63.50
+      const huf = externalResponse.totals.find((t) => t.currency === "HUF")!;
+      assert.equal(huf.count, 5);
+      assert.equal(huf.grossAmount, "2119");
       assert.equal(
-        external.totals.find((t) => t.currency === "EUR")!.grossAmount,
+        externalResponse.totals.find((t) => t.currency === "EUR")!.grossAmount,
         "63.50",
       );
-      const own = await list.list({
+      const own = await sumOfAllPages({ ...november, origin: "OWN" });
+      const ownResponse = await list.list({
         page: 1,
         pageSize: 25,
         q: SEARCH,
         ...november,
         origin: "OWN",
       });
-      assert.deepEqual(own.totals, totalsOfRows(own.items));
+      assert.deepEqual(ownResponse.totals, own.totals);
+      // saját: a számla (1270) és a nettó nélküli sor (500); a saját díjbekérő (3810) nem számít
       assert.equal(
-        own.totals.find((t) => t.currency === "HUF")!.grossAmount,
+        ownResponse.totals.find((t) => t.currency === "HUF")!.grossAmount,
         "1770",
       );
     });

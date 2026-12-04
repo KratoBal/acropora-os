@@ -21,7 +21,11 @@ import {
   type SimplePaySettlementLine,
   toListItem,
 } from "./billing-document-list.js";
-import { TotalsAccumulator, totalsOfRows } from "./billing-list-totals.js";
+import {
+  TotalsAccumulator,
+  totalsOfRows,
+  totalsScope,
+} from "./billing-list-totals.js";
 import { OWN_ROWS } from "./billing-documents.repository.js";
 import { UNAS_SHOP_ORDER_PREFIX } from "../integrations/simplepay/simplepay-settlement.repository.js";
 
@@ -147,6 +151,7 @@ export class BillingDocumentListRepository {
     // a külső sorok összege az adatbázisban áll össze, a kiállítatlan saját soroké (vázlat, kiállítás alatt) a tételekből, ahogy a lista
     // sora számolja (`toListItem`). Fizetés-szűrőnél a teljes találati halmaz úgyis betöltődik, ott abból összegzünk.
     const ownWhereAll = own ?? { id: { in: [] } };
+    const scope = totalsScope(query);
     const [
       ownRows,
       ownCount,
@@ -182,17 +187,19 @@ export class BillingDocumentListRepository {
       }),
       this.database.invoice.groupBy({
         by: ["currency"],
-        where: { AND: [ownWhereAll, { status: "ISSUED" }] },
+        where: { AND: [ownWhereAll, { status: "ISSUED" }, scope.own] },
         _count: { _all: true, netAmount: true },
         _sum: { grossAmount: true, netAmount: true },
       }),
       this.database.invoice.findMany({
-        where: { AND: [ownWhereAll, { status: { not: "ISSUED" } }] },
+        where: {
+          AND: [ownWhereAll, { status: { not: "ISSUED" } }, scope.own],
+        },
         select: LIST_SELECT,
       }),
       this.database.externalBillingDocument.groupBy({
         by: ["currency"],
-        where: external ?? { id: { in: [] } },
+        where: { AND: [external ?? { id: { in: [] } }, scope.external] },
         _count: { _all: true, netAmount: true },
         _sum: { grossAmount: true, netAmount: true },
       }),
@@ -305,7 +312,7 @@ export class BillingDocumentListRepository {
       : matching;
     // fizetés-szűrőnél a teljes szűrt halmaz a kész soron áll (az ikersor fizetési adata is rajta), egyébként az adatbázis-összesítés
     const totals = byPayment
-      ? totalsOfRows(matching)
+      ? totalsOfRows(matching.filter(scope.includesItem))
       : databaseTotals(
           ownIssuedSums,
           ownOpenRows.map(toListItem),

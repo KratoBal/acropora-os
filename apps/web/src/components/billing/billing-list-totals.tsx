@@ -5,7 +5,7 @@ import {
 } from "@acropora/types";
 
 /**
- * A SZŰRT LISTA ÖSSZESÍTŐ SORA (Luca, 2026-12-04, kártya 3f5291c5): a kimenő és a bejövő lista alján, a legalsó sorban a szűrés ÖSSZES
+ * A SZŰRT LISTA ÖSSZESÍTŐ SORA (Luca, 2026-12-04, kártya 3f5291c5; a díjbekérő és a vázlat kimaradása acrobot élő mérése alapján: a D és az ES ugyanazzal az összeggel áll): a kimenő és a bejövő lista alján, a legalsó sorban a szűrés ÖSSZES
  * találatának nettó és bruttó összege, nem csak a látható oldalé. Pénznemenként külön sor (az EUR és a HUF nem adódik össze). Az összeg
  * előjeles, ahogy a sorokon áll: a sztornózott számla és a Számlázz.hu-ból érkező negatív sztornója együtt nullát ad. Az összeget a szerver adja,
  * ugyanazzal a szűrővel, mint a listát: a képernyő nem számol, nem is oldalanként.
@@ -30,6 +30,10 @@ export function BillingListTotals({
     >
       <p className="text-[10px] font-semibold uppercase tracking-wide text-pilot-grey-500">
         Összesen a szűrt találatokra, minden oldalon
+      </p>
+      <p className="text-xs text-pilot-grey-500">
+        Kiállított számlák; díjbekérő, szállítólevél és vázlat nélkül, hacsak a
+        szűrő nem azt kéri.
       </p>
       <ul className="mt-1 space-y-1">
         {totals.map((total) => {

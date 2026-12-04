@@ -3,7 +3,12 @@ import { describe, it } from "node:test";
 
 import { Prisma } from "@acropora/database";
 
-import { TotalsAccumulator, totalsOfRows } from "./billing-list-totals.js";
+import {
+  NON_INVOICE_KIND_CODES,
+  TotalsAccumulator,
+  totalsOfRows,
+  totalsScope,
+} from "./billing-list-totals.js";
 
 /**
  * A SZŰRT LISTA ÖSSZESÍTÉSE (Luca, 2026-12-04, kártya 3f5291c5). MI PIROSIT: ha az EUR és a HUF egy összegbe folyna; ha a sztornó (negatív
@@ -112,5 +117,88 @@ describe("a szűrt lista összesítése pénznemenként", () => {
         .result(),
       [],
     );
+  });
+});
+
+/**
+ * MI KERÜL AZ ÖSSZESÍTÉSBE (acrobot mérése élesen, 2026-12-04: a „D” díjbekérő és az „ES” előlegszámla ugyanazzal az összeggel áll a feedben).
+ * MI PIROSIT: ha a díjbekérő vagy a szállítólevél az összegbe kerülne (duplán számolna az előlegszámlával); ha a vázlat az összegbe kerülne; ha
+ * a kifejezetten kért típus vagy állapot mellett is kimaradna (egy „Díjbekérő” szűrő összege üres lenne); ha a szabály a két ágon (az
+ * adatbázis-szűrő és a kész sor) mást jelentene.
+ */
+describe("mi kerül az összesítésbe", () => {
+  it("a díjbekérő és a szállítólevél fajta-kódja a Számlázz.hu-bizonylatok közül a D és az SL", () => {
+    assert.deepEqual([...NON_INVOICE_KIND_CODES].sort(), ["D", "SL"]);
+  });
+
+  it("szűrő nélkül csak a kiállított számla számít: a díjbekérő, a szállítólevél és a vázlat nem", () => {
+    const scope = totalsScope({});
+    const item = (status: string, documentType: string) =>
+      ({
+        status,
+        documentType,
+      }) as never;
+    assert.equal(scope.includesItem(item("ISSUED", "INVOICE")), true);
+    assert.equal(scope.includesItem(item("ISSUED", "ADVANCE_INVOICE")), true);
+    assert.equal(scope.includesItem(item("ISSUED", "FINAL_INVOICE")), true);
+    assert.equal(scope.includesItem(item("ISSUED", "PROFORMA")), false);
+    assert.equal(scope.includesItem(item("ISSUED", "DELIVERY_NOTE")), false);
+    assert.equal(scope.includesItem(item("DRAFT", "INVOICE")), false);
+    assert.equal(scope.includesItem(item("ISSUING", "INVOICE")), false);
+  });
+
+  it("a kifejezetten kért típus vagy állapot mellett az a halmaz a kérdés: a díjbekérő-szűrő összege nem üres", () => {
+    const proforma = totalsScope({ documentType: "PROFORMA" });
+    assert.equal(
+      proforma.includesItem({
+        status: "ISSUED",
+        documentType: "PROFORMA",
+      } as never),
+      true,
+    );
+    // a típus megnevezése az állapotot nem oldja fel: a vázlat továbbra sem számít
+    assert.equal(
+      proforma.includesItem({
+        status: "DRAFT",
+        documentType: "PROFORMA",
+      } as never),
+      false,
+    );
+    const drafts = totalsScope({ status: "DRAFT" });
+    assert.equal(
+      drafts.includesItem({
+        status: "DRAFT",
+        documentType: "INVOICE",
+      } as never),
+      true,
+    );
+    assert.equal(
+      drafts.includesItem({
+        status: "DRAFT",
+        documentType: "PROFORMA",
+      } as never),
+      false,
+    );
+  });
+
+  it("az adatbázis-szűrők ugyanezt mondják: a saját és a külső ág típus-kizárása csak szűrő nélkül áll", () => {
+    const open = totalsScope({});
+    assert.deepEqual(open.own.AND[0], { status: "ISSUED" });
+    assert.deepEqual(open.own.AND[1], {
+      documentType: { notIn: ["PROFORMA", "DELIVERY_NOTE"] },
+    });
+    assert.ok("NOT" in open.external);
+    const named = totalsScope({ documentType: "PROFORMA", status: "DRAFT" });
+    assert.deepEqual(named.own.AND, [{}, {}]);
+    assert.deepEqual(named.external, {});
+  });
+
+  it("a bejövő díjbekérő kimarad, hacsak a fajta-szűrő nem kéri", () => {
+    const scope = totalsScope({});
+    assert.equal(scope.includesIncomingKind("SZ", undefined), true);
+    assert.equal(scope.includesIncomingKind("D", undefined), false);
+    assert.equal(scope.includesIncomingKind("d", undefined), false);
+    assert.equal(scope.includesIncomingKind("SL", undefined), false);
+    assert.equal(scope.includesIncomingKind("D", "D"), true);
   });
 });

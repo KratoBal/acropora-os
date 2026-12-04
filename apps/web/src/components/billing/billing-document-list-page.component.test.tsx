@@ -161,6 +161,8 @@ describe("BillingDocumentListPage totals", () => {
     render(<BillingDocumentListPage />);
     const totals = await screen.findByTestId("billing-list-totals");
     expect(totals.textContent).toContain("minden oldalon");
+    // a felirat kimondja, mi nincs az összegben (a díjbekérő az előlegszámlával duplán számolna)
+    expect(totals.textContent).toContain("díjbekérő");
     const huf = within(screen.getByTestId("billing-list-total-HUF"));
     expect(huf.getByText(/5 bizonylat/)).toBeTruthy();
     // a magyar ezres tagolás törhetetlen szóközzel; az előjel megmarad (a sztornó negatív)

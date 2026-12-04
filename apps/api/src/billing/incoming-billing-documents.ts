@@ -23,7 +23,7 @@ import {
   shownNumber,
 } from "../missing-invoices/missing-invoice-matching.js";
 import { supplierTaxBase } from "./billing-duplicates.js";
-import { totalsOfRows } from "./billing-list-totals.js";
+import { totalsOfRows, totalsScope } from "./billing-list-totals.js";
 import { isCashPaymentMethod } from "./due-invoices-payment-method.js";
 import {
   identityAmountMatches,
@@ -909,11 +909,15 @@ export function incomingListResponse(
     // A SZŰRT TALÁLATOK ÖSSZESÍTÉSE (Luca, 2026-12-04): a teljes szűrt halmazból, nem a lapból; a lista a memóriában áll, tehát ugyanaz a
     // `filtered`, amiből a lap is készül (egy forrás a szűrésre)
     totals: totalsOfRows(
-      filtered.map((item) => ({
-        currency: item.currency,
-        grossAmount: item.grossAmount,
-        netAmount: item.netAmount,
-      })),
+      filtered
+        .filter((item) =>
+          totalsScope({}).includesIncomingKind(item.kindCode, query.kindCode),
+        )
+        .map((item) => ({
+          currency: item.currency,
+          grossAmount: item.grossAmount,
+          netAmount: item.netAmount,
+        })),
     ),
   };
 }

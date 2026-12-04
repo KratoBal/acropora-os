@@ -1,5 +1,14 @@
 import { Prisma } from "@acropora/database";
-import type { BillingListCurrencyTotal } from "@acropora/types";
+import type {
+  BillingDocumentListItem,
+  BillingDocumentListQuery,
+  BillingListCurrencyTotal,
+} from "@acropora/types";
+
+import {
+  EXTERNAL_KIND_TYPES,
+  externalDocumentType,
+} from "./billing-document-list.js";
 
 /**
  * A SZŰRT LISTÁK ÖSSZESÍTÉSE PÉNZNEMENKÉNT (Luca, 2026-12-04, kártya 3f5291c5). A kimenő és a bejövő lista ugyanazt az alakot adja,
@@ -100,4 +109,60 @@ export function totalsOfRows(
   rows: readonly TotalsRow[],
 ): BillingListCurrencyTotal[] {
   return new TotalsAccumulator().addRows(rows).result();
+}
+
+/**
+ * MI KERÜL AZ ÖSSZESÍTÉSBE, ÉS MI NEM (acrobot mérése élesen, 2026-12-04: a „D” díjbekérő és az „ES” előlegszámla ugyanazzal az összeggel áll
+ * a feedben, tehát a kettő összeadva duplán számolna). A lista díjbekérőt, szállítólevelet és vázlatot is mutat, de azok NEM kiállított
+ * számlák: a Luca által kért „számlák összege” a KIÁLLÍTOTT SZÁMLÁKRA szól. Ezért az összesítésből kimarad a díjbekérő, a szállítólevél, és ami
+ * nem kiállított (vázlat, kiállítás alatt, elutasított), KIVÉVE ha a szűrő kifejezetten azt kéri: egy „Díjbekérő” típus-szűrő vagy egy
+ * „Vázlat” állapot-szűrő mellett az a halmaz a kérdés, és annak az összege jár. A sorok maguk a listán továbbra is megjelennek.
+ *
+ * AMI BENNE MARAD, ELŐJELESEN: a sztornózott eredeti számla, a negatív sztornó számla és a helyesbítő pár (mérve élesen: a sztornó mind
+ * negatív, az eredeti mind pozitív, a helyesbítő egyik sora negatív, a másik pozitív).
+ */
+export const NON_INVOICE_TYPES = ["PROFORMA", "DELIVERY_NOTE"] as const;
+
+/** A Számlázz.hu-bizonylat fajta-kódjai, amik a mi típusainkban díjbekérő vagy szállítólevél (`D`, `SL`). */
+export const NON_INVOICE_KIND_CODES = Object.entries(EXTERNAL_KIND_TYPES)
+  .filter(([, type]) => (NON_INVOICE_TYPES as readonly string[]).includes(type))
+  .map(([code]) => code);
+
+export function totalsScope(
+  query: Pick<BillingDocumentListQuery, "documentType" | "status">,
+) {
+  const typeNamed = query.documentType !== undefined;
+  const statusNamed = query.status !== undefined;
+  return {
+    /** A saját sorok kiegészítő szűrője (a lista saját `where`-jéhez ÉS-elve). */
+    own: {
+      AND: [
+        statusNamed ? {} : { status: "ISSUED" as const },
+        typeNamed ? {} : { documentType: { notIn: [...NON_INVOICE_TYPES] } },
+      ],
+    },
+    /** A külső sorok kiegészítő szűrője. */
+    external: typeNamed
+      ? {}
+      : {
+          NOT: {
+            OR: NON_INVOICE_KIND_CODES.map((code) => ({
+              kindCode: { equals: code, mode: "insensitive" as const },
+            })),
+          },
+        },
+    /** Ugyanez a szabály egy kész soron (a fizetés-szűrt halmaz összegéhez): a két ágnak egy a jelentése. */
+    includesItem: (
+      item: Pick<BillingDocumentListItem, "status" | "documentType">,
+    ) =>
+      (statusNamed || item.status === "ISSUED") &&
+      (typeNamed ||
+        !(NON_INVOICE_TYPES as readonly string[]).includes(item.documentType)),
+    /** A bejövő sorra: a díjbekérő és a szállítólevél fajta-kódja kimarad, ha a fajta-szűrő nem kéri. */
+    includesIncomingKind: (kindCode: string, kindFilter?: string) =>
+      kindFilter !== undefined ||
+      !(NON_INVOICE_TYPES as readonly string[]).includes(
+        externalDocumentType(kindCode),
+      ),
+  };
 }

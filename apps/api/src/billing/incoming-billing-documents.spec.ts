@@ -1091,6 +1091,41 @@ describe("incomingListResponse totals", () => {
     );
   });
 
+  it("leaves a proforma (D) out of the total unless the kind filter asks for it, so it is not counted twice next to its advance invoice", () => {
+    const withProforma = [
+      ...rows,
+      item({
+        id: "t7",
+        currency: "HUF",
+        issueDate: "2026-11-07",
+        grossAmount: "419994",
+        netAmount: "330704",
+        kindCode: "D",
+      }),
+    ];
+    const plain = incomingListResponse(withProforma, {
+      page: 1,
+      pageSize: 25,
+      ...november,
+    });
+    // the proforma stays on the list, but not in the total
+    assert.equal(plain.pagination.totalItems, 5);
+    assert.equal(
+      plain.totals.find((t) => t.currency === "HUF")!.grossAmount,
+      "1270",
+    );
+    const proformaOnly = incomingListResponse(withProforma, {
+      page: 1,
+      pageSize: 25,
+      ...november,
+      kindCode: "D",
+    });
+    assert.equal(
+      proformaOnly.totals.find((t) => t.currency === "HUF")!.grossAmount,
+      "419994",
+    );
+  });
+
   it("a row without a net amount makes the net total incomplete, and an empty filter gives no totals", () => {
     const withGap = incomingListResponse(
       [
