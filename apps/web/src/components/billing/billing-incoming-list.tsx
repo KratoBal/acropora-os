@@ -40,6 +40,7 @@ import { useUrlSort } from "@/lib/navigation/use-url-sort";
 import { listAmount } from "./billing-amount-format";
 import { BILLING_SELECT_CLASS, BillingFilterBar } from "./billing-filter-bar";
 import { formatDay } from "./billing-document-table";
+import { BillingListTotals } from "./billing-list-totals";
 import { incomingReviewHref } from "./billing-incoming-review-page";
 import { PAYMENT_STATE_TONE, PaymentBadge } from "./billing-payment";
 
@@ -617,6 +618,7 @@ export function BillingIncomingList({ token }: { token: string }) {
               }
               minWidth={1040}
             />
+            <BillingListTotals totals={data.totals} noun="bejövő számla" />
             <div className="flex justify-end border-t border-pilot-grey-200 px-5 py-4">
               <Pagination
                 variant="directionF"

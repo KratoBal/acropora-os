@@ -94,6 +94,7 @@ function response(
       ...pagination,
     },
     facets: { paymentMethods: ["Átutalás", "Bankkártya", "Készpénz"] },
+    totals: [],
   };
 }
 
@@ -128,6 +129,72 @@ beforeEach(() => {
       { totalItems: 86, totalPages: 4 },
     ),
   );
+});
+
+describe("BillingDocumentListPage totals", () => {
+  // A SZŰRT KIMENŐ LISTA ÖSSZESÍTŐ SORA (Luca, 2026-12-04, kártya 3f5291c5). MI PIROSIT: ha az összesítés a lap sorait adná össze a szerver
+  // összege helyett (a lap két sora 2 bizonylat, az összesítés 7); ha a pénznemek egy sorba folynának; ha a sor nem a lista alján állna;
+  // ha a nettó hiányosságát nem jelezné; ha összesítés nélküli (régi) szerver-válasznál nullát mutatna.
+  it("a lista alján a szerver összesítését mutatja pénznemenként, nem a látható oldalét", async () => {
+    api.list.mockReset().mockResolvedValue({
+      ...response([item({}), item({ id: "inv-2" })], {
+        totalItems: 7,
+        totalPages: 4,
+      }),
+      totals: [
+        {
+          currency: "EUR",
+          count: 2,
+          grossAmount: "190.50",
+          netAmount: "150.00",
+          netIncomplete: false,
+        },
+        {
+          currency: "HUF",
+          count: 5,
+          grossAmount: "123456",
+          netAmount: "-9876",
+          netIncomplete: true,
+        },
+      ],
+    });
+    render(<BillingDocumentListPage />);
+    const totals = await screen.findByTestId("billing-list-totals");
+    expect(totals.textContent).toContain("minden oldalon");
+    // a felirat kimondja, mi nincs az összegben (a díjbekérő az előlegszámlával duplán számolna)
+    expect(totals.textContent).toContain("díjbekérő");
+    const huf = within(screen.getByTestId("billing-list-total-HUF"));
+    expect(huf.getByText(/5 bizonylat/)).toBeTruthy();
+    // a magyar ezres tagolás törhetetlen szóközzel; az előjel megmarad (a sztornó negatív)
+    expect(huf.getByText(/123.456/)).toBeTruthy();
+    expect(huf.getByText(/[-−]9876/)).toBeTruthy();
+    expect(huf.getByText("(részleges)")).toBeTruthy();
+    const eur = within(screen.getByTestId("billing-list-total-EUR"));
+    expect(eur.getByText(/2 bizonylat/)).toBeTruthy();
+    expect(eur.getByText(/190,50/)).toBeTruthy();
+    expect(eur.getByText(/150,00/)).toBeTruthy();
+    expect(eur.queryByText("(részleges)")).toBeNull();
+    // a sor a táblázat UTÁN áll (a lista legalsó sora), a lapozó előtt
+    const table = screen.getAllByRole("table")[0]!;
+    expect(
+      table.compareDocumentPosition(totals) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("összesítés nélküli válasznál (régi szerver) vagy üres összesítésnél nincs összesítő sor, nem nulla", async () => {
+    api.list.mockReset().mockResolvedValue({
+      ...response([item({})]),
+      totals: undefined as never,
+    });
+    const { unmount } = render(<BillingDocumentListPage />);
+    await screen.findByText(/bizonylat/);
+    expect(screen.queryByTestId("billing-list-totals")).toBeNull();
+    unmount();
+    api.list.mockReset().mockResolvedValue(response([item({})]));
+    render(<BillingDocumentListPage />);
+    await screen.findByText(/bizonylat/);
+    expect(screen.queryByTestId("billing-list-totals")).toBeNull();
+  });
 });
 
 describe("BillingDocumentListPage", () => {

@@ -21,6 +21,11 @@ import {
   type SimplePaySettlementLine,
   toListItem,
 } from "./billing-document-list.js";
+import {
+  TotalsAccumulator,
+  totalsOfRows,
+  totalsScope,
+} from "./billing-list-totals.js";
 import { OWN_ROWS } from "./billing-documents.repository.js";
 import { UNAS_SHOP_ORDER_PREFIX } from "../integrations/simplepay/simplepay-settlement.repository.js";
 
@@ -142,33 +147,63 @@ export class BillingDocumentListRepository {
     // A kifizetettség számolt érték: a szűrőnél minden találat sora betöltődik, és a kész soron szűrünk, majd lapozunk.
     const byPayment = query.paymentState !== undefined;
     const rowTake = byPayment ? PAYMENT_FILTER_ROW_LIMIT + 1 : undefined;
-    const [ownRows, ownCount, externalRows, externalCount] =
-      await this.database.$transaction([
-        this.database.invoice.findMany({
-          where: own ?? { id: { in: [] } },
-          select: LIST_SELECT,
-          orderBy: ownListOrderBy(query.sort, query.direction),
-          skip: both || byPayment ? 0 : offset,
-          take:
-            own === null
-              ? 0
-              : (rowTake ?? (both ? offset + query.pageSize : query.pageSize)),
-        }),
-        this.database.invoice.count({ where: own ?? { id: { in: [] } } }),
-        this.database.externalBillingDocument.findMany({
-          where: external ?? { id: { in: [] } },
-          select: EXTERNAL_LIST_SELECT,
-          orderBy: externalListOrderBy(query.sort, query.direction),
-          skip: both || byPayment ? 0 : offset,
-          take:
-            external === null
-              ? 0
-              : (rowTake ?? (both ? offset + query.pageSize : query.pageSize)),
-        }),
-        this.database.externalBillingDocument.count({
-          where: external ?? { id: { in: [] } },
-        }),
-      ]);
+    // AZ ÖSSZESÍTÉS UGYANAZOKKAL A SZŰRŐKKEL (`own`, `external`), ugyanabban a tranzakcióban (Luca, 2026-12-04): a kiállított saját és
+    // a külső sorok összege az adatbázisban áll össze, a kiállítatlan saját soroké (vázlat, kiállítás alatt) a tételekből, ahogy a lista
+    // sora számolja (`toListItem`). Fizetés-szűrőnél a teljes találati halmaz úgyis betöltődik, ott abból összegzünk.
+    const ownWhereAll = own ?? { id: { in: [] } };
+    const scope = totalsScope(query);
+    const [
+      ownRows,
+      ownCount,
+      externalRows,
+      externalCount,
+      ownIssuedSums,
+      ownOpenRows,
+      externalSums,
+    ] = await this.database.$transaction([
+      this.database.invoice.findMany({
+        where: own ?? { id: { in: [] } },
+        select: LIST_SELECT,
+        orderBy: ownListOrderBy(query.sort, query.direction),
+        skip: both || byPayment ? 0 : offset,
+        take:
+          own === null
+            ? 0
+            : (rowTake ?? (both ? offset + query.pageSize : query.pageSize)),
+      }),
+      this.database.invoice.count({ where: own ?? { id: { in: [] } } }),
+      this.database.externalBillingDocument.findMany({
+        where: external ?? { id: { in: [] } },
+        select: EXTERNAL_LIST_SELECT,
+        orderBy: externalListOrderBy(query.sort, query.direction),
+        skip: both || byPayment ? 0 : offset,
+        take:
+          external === null
+            ? 0
+            : (rowTake ?? (both ? offset + query.pageSize : query.pageSize)),
+      }),
+      this.database.externalBillingDocument.count({
+        where: external ?? { id: { in: [] } },
+      }),
+      this.database.invoice.groupBy({
+        by: ["currency"],
+        where: { AND: [ownWhereAll, { status: "ISSUED" }, scope.own] },
+        _count: { _all: true, netAmount: true },
+        _sum: { grossAmount: true, netAmount: true },
+      }),
+      this.database.invoice.findMany({
+        where: {
+          AND: [ownWhereAll, { status: { not: "ISSUED" } }, scope.own],
+        },
+        select: LIST_SELECT,
+      }),
+      this.database.externalBillingDocument.groupBy({
+        by: ["currency"],
+        where: { AND: [external ?? { id: { in: [] } }, scope.external] },
+        _count: { _all: true, netAmount: true },
+        _sum: { grossAmount: true, netAmount: true },
+      }),
+    ]);
     // a fizetés szerinti szűrés a találatok mindegyikét betölti: a határ fölött szűkítést kér, nem csonkít
     if (
       byPayment &&
@@ -275,6 +310,14 @@ export class BillingDocumentListRepository {
     const items = byPayment
       ? matching.slice(offset, offset + query.pageSize)
       : matching;
+    // fizetés-szűrőnél a teljes szűrt halmaz a kész soron áll (az ikersor fizetési adata is rajta), egyébként az adatbázis-összesítés
+    const totals = byPayment
+      ? totalsOfRows(matching.filter(scope.includesItem))
+      : databaseTotals(
+          ownIssuedSums,
+          ownOpenRows.map(toListItem),
+          externalSums,
+        );
     return {
       items,
       pagination: {
@@ -284,6 +327,7 @@ export class BillingDocumentListRepository {
         totalPages: Math.ceil(totalItems / query.pageSize),
       },
       facets: { paymentMethods: await this.paymentMethodFacets() },
+      totals,
     };
   }
 
@@ -308,6 +352,41 @@ export class BillingDocumentListRepository {
       [...own, ...external].map((row) => row.paymentMethod),
     );
   }
+}
+
+/** Az adatbázis-összesítés egy `groupBy` sora: a sorok száma, a nettóval bíró sorok száma és a két összeg. */
+interface CurrencyGroup {
+  currency: string;
+  _count: { _all: number; netAmount: number };
+  _sum: {
+    grossAmount: Prisma.Decimal | null;
+    netAmount: Prisma.Decimal | null;
+  };
+}
+
+/**
+ * A KIÁLLÍTOTT SAJÁT ÉS A KÜLSŐ SOROK ADATBÁZIS-ÖSSZESÍTÉSE, plusz a kiállítatlan saját sorok a lista sorából (a vázlat összege a
+ * tételekből számolt, nem tárolt, ezért az adatbázis nem tudja összeadni). Egy forrás a szűrésre: a hívó ugyanazt a `where`-t adta át.
+ */
+export function databaseTotals(
+  ownIssued: readonly CurrencyGroup[],
+  ownOpenItems: readonly {
+    currency: string;
+    grossAmount: string;
+    netAmount: string | null;
+  }[],
+  external: readonly CurrencyGroup[],
+) {
+  const totals = new TotalsAccumulator();
+  for (const group of [...ownIssued, ...external])
+    totals.addAggregate({
+      currency: group.currency,
+      count: group._count._all,
+      netKnownCount: group._count.netAmount,
+      gross: group._sum.grossAmount,
+      net: group._sum.netAmount,
+    });
+  return totals.addRows(ownOpenItems).result();
 }
 
 /** A szövegek egyszer (kis- és nagybetű nélkül), a legelső alakkal, ábécében; az üres kimarad. */

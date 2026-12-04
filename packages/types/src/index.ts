@@ -138,6 +138,7 @@ export type {
   BillingDocumentListQuery,
   BillingDocumentListResponse,
   BillingDocumentListTarget,
+  BillingListCurrencyTotal,
   BillingMaintenanceDraftLink,
   BillingDocumentOrigin,
   BillingListPaymentFilter,

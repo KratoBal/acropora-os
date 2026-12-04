@@ -376,6 +376,26 @@ export interface BillingExternalDocumentDetail {
   receivedAt: string;
 }
 
+/**
+ * A SZŰRT LISTA ÖSSZESÍTÉSE PÉNZNEMENKÉNT (Luca, 2026-12-04, kártya 3f5291c5): a lista alján a szűrés összes találatának nettó és
+ * bruttó összege, nem csak a látható oldalé. Pénznemenként külön sor: az EUR és a HUF nem adódik össze.
+ * AZ ÖSSZEG ELŐJELES, ahogy a sorokon áll: a sztornózott eredeti sor („sztornózott” jelzéssel) a saját pozitív összegével szerepel, a
+ * Számlázz.hu-ból érkező sztornó számla külső sora pedig negatív összeggel, tehát a kettő együtt nullát ad. A saját sztornó sor nem
+ * kerül a listára (nincs forrás-típusa), ezért az összesítésbe sem.
+ */
+export interface BillingListCurrencyTotal {
+  /** Nagybetűs pénznemkód (HUF, EUR). */
+  currency: string;
+  /** A pénznem sorainak száma a szűrt találatok között (nem a lapé). */
+  count: number;
+  /** A pénznem tizedeseivel (HUF: egész). */
+  grossAmount: DecimalText;
+  /** A nettók összege; `null`, ha egy sorban sincs nettó. */
+  netAmount: DecimalText | null;
+  /** `true`, ha néhány sorban nincs nettó: a nettó összeg ekkor csak az ismert sorokból áll. */
+  netIncomplete: boolean;
+}
+
 export interface BillingDocumentListResponse {
   items: BillingDocumentListItem[];
   pagination: {
@@ -389,6 +409,8 @@ export interface BillingDocumentListResponse {
    * összevonva), ábécében.
    */
   facets: { paymentMethods: string[] };
+  /** A szűrt találatok összesítése pénznemenként (lásd `BillingListCurrencyTotal`); a lap és a rendezés nem hat rá. */
+  totals: BillingListCurrencyTotal[];
 }
 
 /**

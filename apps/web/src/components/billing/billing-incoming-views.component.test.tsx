@@ -125,6 +125,7 @@ const page = (
     ],
     currencies: ["EUR", "HUF"],
   },
+  totals: [],
 });
 
 const lastIncomingQuery = () =>
@@ -248,6 +249,42 @@ describe("the incoming list", () => {
     expect(urlNavigation.push).toHaveBeenLastCalledWith(
       "/penzugy/szamlazas/bejovo/in-2",
     );
+  });
+
+  // A SZŰRT BEJÖVŐ LISTA ÖSSZESÍTŐ SORA (Luca, 2026-12-04, kártya 3f5291c5). MI PIROSÍT: ha a lap három sorának összege jelenne meg a szerver
+  // szűrt összege helyett; ha az EUR és a HUF egy sorba folyna; ha a sor nem a lista alján állna.
+  it("shows the server's total of the filtered rows per currency under the table, not the sum of the visible page", async () => {
+    urlNavigation.reset("/penzugy/szamlazas", "nezet=bejovo");
+    api.incomingList.mockResolvedValue({
+      ...page([incoming({ id: "in-1" })]),
+      pagination: { page: 1, pageSize: 25, totalItems: 40, totalPages: 2 },
+      totals: [
+        {
+          currency: "EUR",
+          count: 8,
+          grossAmount: "9000.00",
+          netAmount: "7000.00",
+          netIncomplete: false,
+        },
+        {
+          currency: "HUF",
+          count: 32,
+          grossAmount: "5400000",
+          netAmount: "4251968",
+          netIncomplete: false,
+        },
+      ],
+    });
+    render(<BillingDocumentListPage />);
+    const totals = await screen.findByTestId("billing-list-totals");
+    const huf = within(screen.getByTestId("billing-list-total-HUF"));
+    expect(huf.getByText(/32 bejövő számla/)).toBeInTheDocument();
+    expect(huf.getByText(/5.400.000/)).toBeInTheDocument();
+    expect(huf.getByText(/4.251.968/)).toBeInTheDocument();
+    const eur = within(screen.getByTestId("billing-list-total-EUR"));
+    expect(eur.getByText(/8 bejövő számla/)).toBeInTheDocument();
+    expect(eur.getByText(/9000,00/)).toBeInTheDocument();
+    expect(totals.textContent).toContain("minden oldalon");
   });
 
   // „Nem könyvelendő” (Balázs, 2026-10-26). MI PIROSÍT: ha a Fizetés oszlop a

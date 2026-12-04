@@ -1371,6 +1371,7 @@ describe("the own invoice and its Számlázz.hu twin (N2)", () => {
     (repository as unknown as { database: unknown }).database = {
       $transaction: (queries: Promise<unknown>[]) => Promise.all(queries),
       invoice: {
+        groupBy: async () => [],
         findMany: async (args: { select: Record<string, unknown> }) =>
           "lines" in args.select
             ? [ownRow]
@@ -1378,6 +1379,7 @@ describe("the own invoice and its Számlázz.hu twin (N2)", () => {
         count: async () => 1,
       },
       externalBillingDocument: {
+        groupBy: async () => [],
         findMany: async (args: { where: Record<string, unknown> }) =>
           externals.filter((r) => matches(args.where, r)),
         count: async (args: { where: Record<string, unknown> }) =>
@@ -1426,6 +1428,7 @@ describe("the payment filter of the outgoing list", () => {
     (repository as unknown as { database: unknown }).database = {
       $transaction: (queries: Promise<unknown>[]) => Promise.all(queries),
       invoice: {
+        groupBy: async () => [],
         findMany: async (args: {
           select: Record<string, unknown>;
           take?: number;
@@ -1434,6 +1437,7 @@ describe("the payment filter of the outgoing list", () => {
         count: async () => own.length,
       },
       externalBillingDocument: {
+        groupBy: async () => [],
         findMany: async (args: {
           take?: number;
           select: Record<string, unknown>;
@@ -1592,6 +1596,7 @@ describe("the cancelled own invoice on the list", () => {
     (repository as unknown as { database: unknown }).database = {
       $transaction: (queries: Promise<unknown>[]) => Promise.all(queries),
       invoice: {
+        groupBy: async () => [],
         findMany: async (args: { select: Record<string, unknown> }) =>
           "lines" in args.select
             ? owns
@@ -1599,6 +1604,7 @@ describe("the cancelled own invoice on the list", () => {
         count: async () => owns.length,
       },
       externalBillingDocument: {
+        groupBy: async () => [],
         findMany: async (args: {
           where: { documentNumber?: { in?: string[] } };
         }) =>
@@ -1720,8 +1726,13 @@ describe("the search finds an external invoice by the name the list shows", () =
     const repository = new BillingDocumentListRepository();
     (repository as unknown as { database: unknown }).database = {
       $transaction: (queries: Promise<unknown>[]) => Promise.all(queries),
-      invoice: { findMany: async () => [], count: async () => 0 },
+      invoice: {
+        findMany: async () => [],
+        count: async () => 0,
+        groupBy: async () => [],
+      },
       externalBillingDocument: {
+        groupBy: async () => [],
         findMany: async (args: { where: unknown }) => {
           externalWhereSeen ??= args.where;
           return [];
