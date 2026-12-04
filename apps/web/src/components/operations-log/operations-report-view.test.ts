@@ -3,8 +3,10 @@ import { describe, expect, it } from "vitest";
 
 import {
   canStepForward,
+  clampToCurrentMonth,
   defaultMonth,
   departmentOptions,
+  isFutureMonth,
   MONTH_OPTIONS,
   monthKey,
   monthOrDefault,
@@ -95,5 +97,16 @@ describe("a havi kimutatás oldalának logikája", () => {
     expect(canStepForward("2026-11", now)).toBe(true);
     expect(canStepForward("2026-12", now)).toBe(false);
     expect(canStepForward("2027-01", now)).toBe(false);
+  });
+
+  it("a mostani hónapnál későbbi kulcs jövőbeli, és az évváltás nem vihet a jövőbe", () => {
+    const now = new Date(2026, 2, 10); // 2026. március
+    expect(isFutureMonth("2026-03", now)).toBe(false);
+    expect(isFutureMonth("2026-04", now)).toBe(true);
+    expect(isFutureMonth("2025-12", now)).toBe(false);
+    expect(isFutureMonth("2027-01", now)).toBe(true);
+    // 2025-12 + az év „2026" = 2026-12, ami jövő: a mostani hónapra áll
+    expect(clampToCurrentMonth(monthKey("2026", "12"), now)).toBe("2026-03");
+    expect(clampToCurrentMonth("2026-02", now)).toBe("2026-02");
   });
 });

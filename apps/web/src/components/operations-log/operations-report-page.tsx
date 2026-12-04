@@ -38,7 +38,9 @@ import { useUrlQuery } from "@/lib/navigation/use-url-query";
 import { errorText, isAbort } from "./operations-format";
 import {
   canStepForward,
+  clampToCurrentMonth,
   departmentOptions,
+  isFutureMonth,
   MONTH_OPTIONS,
   monthKey,
   monthOrDefault,
@@ -240,7 +242,11 @@ export function OperationsReportPage() {
                 aria-label="Év"
                 value={monthParts(month).year}
                 onChange={(value) =>
-                  update({ month: monthKey(value, monthParts(month).month) })
+                  update({
+                    month: clampToCurrentMonth(
+                      monthKey(value, monthParts(month).month),
+                    ),
+                  })
                 }
                 className="min-w-[88px] flex-[1_1_88px] [&_select]:h-10"
               >
@@ -260,7 +266,13 @@ export function OperationsReportPage() {
                 className="min-w-0 flex-[1.4_1_100px] [&_select]:h-10"
               >
                 {MONTH_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>
+                  <option
+                    key={option.value}
+                    value={option.value}
+                    disabled={isFutureMonth(
+                      monthKey(monthParts(month).year, option.value),
+                    )}
+                  >
                     {option.label}
                   </option>
                 ))}
