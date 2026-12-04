@@ -8,6 +8,7 @@ import type {
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { OperationsReportPage } from "./operations-report-page";
+import { defaultMonth, shiftMonth } from "./operations-report-view";
 
 /**
  * AZ ÜZEMELTETÉSI NAPLÓ HAVI KIMUTATÁSA (task os-uzemeltetesi-naplo, S4b). MI PIROSIT: ha a jog nélküli felhasználó látná; ha
@@ -247,6 +248,51 @@ describe("az üzemeltetési napló havi kimutatása", () => {
     expect(screen.getByText("Hibajegy: HJ-2026-0042")).toBeTruthy();
     expect(screen.getByText("Kimaradt ütemezett feladatok")).toBeTruthy();
     expect(screen.getByText(/11\.02\.–11\.08\./)).toBeTruthy();
+  });
+
+  it("a hónap léptethető előre és vissza, és az év és a hónap külön is választható (az URL-be kerül a választás)", () => {
+    // MI PIROSIT: ha a hónap-választó csak a böngésző `month` mezője volna (Firefoxban és Safariban szövegmező, a részleges gépelés
+    // az aktuális hónapra ugrik vissza: Balázs 2026-12-04), vagy a lépés rossz irányba menne, vagy az évhatárt eltévesztené
+    render(<OperationsReportPage />);
+    fireEvent.click(screen.getByLabelText("Előző hónap"));
+    expect(query.update).toHaveBeenLastCalledWith({ month: "2026-10" });
+    fireEvent.click(screen.getByLabelText("Következő hónap"));
+    expect(query.update).toHaveBeenLastCalledWith({ month: "2026-12" });
+    fireEvent.change(screen.getByLabelText("Év"), {
+      target: { value: "2025" },
+    });
+    expect(query.update).toHaveBeenLastCalledWith({ month: "2025-11" });
+    fireEvent.change(screen.getByLabelText("Hónap"), {
+      target: { value: "03" },
+    });
+    expect(query.update).toHaveBeenLastCalledWith({ month: "2026-03" });
+  });
+
+  it("januárból a vissza-gomb az előző év decemberére lép", () => {
+    query.params = new URLSearchParams("month=2026-01");
+    render(<OperationsReportPage />);
+    fireEvent.click(screen.getByLabelText("Előző hónap"));
+    expect(query.update).toHaveBeenLastCalledWith({ month: "2025-12" });
+  });
+
+  it("a mostani hónapnál az előre-gomb le van tiltva, és nem lép", () => {
+    query.params = new URLSearchParams(`month=${defaultMonth()}`);
+    render(<OperationsReportPage />);
+    const next = screen.getByLabelText("Következő hónap") as HTMLButtonElement;
+    expect(next.disabled).toBe(true);
+    fireEvent.click(next);
+    expect(query.update).not.toHaveBeenCalled();
+    // KONTROLL: az előző hónapnál az előre-gomb él, és a mostanira lép
+    query.params = new URLSearchParams(
+      `month=${shiftMonth(defaultMonth(), -1)}`,
+    );
+    render(<OperationsReportPage />);
+    const enabled = screen
+      .getAllByLabelText("Következő hónap")
+      .at(-1) as HTMLButtonElement;
+    expect(enabled.disabled).toBe(false);
+    fireEvent.click(enabled);
+    expect(query.update).toHaveBeenLastCalledWith({ month: defaultMonth() });
   });
 
   it("üres hónapnál kimondja, hogy nincs bejegyzés", async () => {

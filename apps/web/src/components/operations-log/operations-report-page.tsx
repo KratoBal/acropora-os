@@ -6,7 +6,6 @@ import {
   PilotBadge,
   PilotButton,
   PilotDataTable,
-  PilotInput,
   PilotPageHeader,
   PilotSelect,
   Skeleton,
@@ -37,7 +36,16 @@ import { worksheetsApi } from "@/lib/api/worksheets";
 import { useUrlQuery } from "@/lib/navigation/use-url-query";
 
 import { errorText, isAbort } from "./operations-format";
-import { departmentOptions, monthOrDefault } from "./operations-report-view";
+import {
+  canStepForward,
+  departmentOptions,
+  MONTH_OPTIONS,
+  monthKey,
+  monthOrDefault,
+  monthParts,
+  shiftMonth,
+  yearOptions,
+} from "./operations-report-view";
 
 /** Az objektum-URL visszavonásának késleltetése (a partner portál `file-download.ts`-ével egyező). */
 const REVOKE_DELAY_MS = 60_000;
@@ -213,17 +221,65 @@ export function OperationsReportPage() {
               ))}
             </PilotSelect>
           </div>
-          <div className="min-w-[160px] flex-[0_1_180px]">
+          <div className="min-w-[300px] flex-[0_1_340px]">
             <span className="mb-1 block text-xs font-medium text-pilot-grey-600">
               Hónap
             </span>
-            <PilotInput
-              aria-label="Hónap"
-              type="month"
-              value={month}
-              onChange={(value) => update({ month: value })}
-              className="h-10"
-            />
+            <div className="flex items-center gap-2">
+              <PilotButton
+                variant="secondary"
+                size="regular"
+                aria-label="Előző hónap"
+                title="Előző hónap"
+                onClick={() => update({ month: shiftMonth(month, -1) })}
+              >
+                <Icon name="chevron-left" size={14} />
+              </PilotButton>
+              <PilotSelect
+                chevron
+                aria-label="Év"
+                value={monthParts(month).year}
+                onChange={(value) =>
+                  update({ month: monthKey(value, monthParts(month).month) })
+                }
+                className="min-w-0 flex-1 [&_select]:h-10"
+              >
+                {yearOptions(month).map((year) => (
+                  <option key={year} value={year}>
+                    {year}
+                  </option>
+                ))}
+              </PilotSelect>
+              <PilotSelect
+                chevron
+                aria-label="Hónap"
+                value={monthParts(month).month}
+                onChange={(value) =>
+                  update({ month: monthKey(monthParts(month).year, value) })
+                }
+                className="min-w-0 flex-[1.6] [&_select]:h-10"
+              >
+                {MONTH_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </PilotSelect>
+              <PilotButton
+                variant="secondary"
+                size="regular"
+                aria-label="Következő hónap"
+                title={
+                  canStepForward(month)
+                    ? "Következő hónap"
+                    : "A mostani hónapnál későbbit nem lehet nézni"
+                }
+                disabled={!canStepForward(month)}
+                onClick={() => update({ month: shiftMonth(month, 1) })}
+              >
+                <Icon name="chevron-left" size={14} className="rotate-180" />
+              </PilotButton>
+            </div>
           </div>
         </div>
       </section>
