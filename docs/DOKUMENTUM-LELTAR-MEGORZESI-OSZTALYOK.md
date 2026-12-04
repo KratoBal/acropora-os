@@ -41,7 +41,9 @@ Két megjegyzés, amit a takarító kódja nem hagyhat ki:
   kiegészítése, a modellben (4. szakasz) nincs benne.
 - Az `ACCOUNTING_8Y` lejárata a hosszabb a két adójogi határidő közül: az Art. szerinti megőrzés az
   adó megállapításához való jog elévüléséig tart (naptári év vége +5 év), az Áfa tv. 179. § (1) ugyanerre
-  utal. A 8 év mindkettőnél hosszabb, tehát a 8 év dönt.
+  utal. A 8 év mindkettőnél hosszabb, tehát a 8 év dönt, **kivéve ha az elévülés nyugszik vagy
+  megszakad (Art. 202. §); azt a visszatartás kezeli. [J]**: az Art. 202. § további bekezdéseit szó
+  szerint nem mértem (barracuda észrevétele, #3206 review).
 
 ## 3. Források
 
@@ -177,8 +179,17 @@ adatát is hordozhatja. Döntésig `PERMANENT`.
    tíz táblát összegez. A tároló-egyeztető (`store-reconciliation.cli.ts`) viszont a `QuoteVersion`,
    `ProductImage`, `Invoice` és `ExternalBillingDocument` kulcsait is a tárolóhoz számolja. Ezeknek a
    fájljai tehát a lemezen vannak, de a `DOCUMENT_STORE_LIMIT_BYTES` keretbe **nem számítanak bele**.
+   **Az ok szerkezeti, nem döntés:** ezeknek a tábláknak nincs méret-oszlopa (`pdfStorageKey` vagy
+   `storageKey` áll rajtuk, `sizeBytes` nem), a keret pedig a `sizeBytes` összege, és a séma ALAKJÁRA
+   keres (`sizeBytes` és `storageKey` együtt, `document-bytes-in-use.spec.ts`). A spec a `ProductImage`
+   esetét már kimondja korlátnak; a többi három ugyanez. A számításba vételük egy új méret-oszlop
+   kérdése, és a számlázási táblákon az Balázs gondos átnézésével megy.
    Ha a keret valaha be lesz kapcsolva, a határ alulmérne. Ez a lap nem javítja, de a 3. lépés
    „a lemez nem nő korlátlanul" mércéjét érinti.
+   Külön megfigyelés: a `ContractDocument`, `MaintenanceOrderDocument`, `CompletionCertificateDocument`
+   és `PartnerOrderDocument` táblán van `storageKey` oszlop, de a karbantartási csomag kódja szerint
+   egyetlen író sem tölti ki (mérve a kódban, adatbázis-sorból nem): a bájtjaik a soron állnak, és a
+   tároló-egyeztető nem is látja őket (nincs tulajdonosuk a `DOCUMENT_OWNERS` halmazban).
 
 3. **Három tábla bájtjai az adatbázisban élnek, a tárolón kívül**: `IncomingSupplierDocument.content`,
    `ServiceDraftAttachment.content` és `CashRegisterFile.payloadGzip` (a többi tábla a `content` és a
