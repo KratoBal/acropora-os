@@ -1092,6 +1092,7 @@ model User {
   uploadedWorksheetDocuments          WorksheetDocument[]                 @relation("WorksheetDocumentUploadedBy")
   /// A hibajegyekhez (ServiceJob) feltöltött csatolmányok.
   uploadedJobDocuments                ServiceJobDocument[]                @relation("ServiceJobDocumentUploadedBy")
+  createdDocuments                    Document[]                          @relation("DocumentCreatedBy")
   assignedTasks                       Task[]                              @relation("TaskAssignee")
   createdTasks                        Task[]                              @relation("TaskCreatedBy")
   closedTasks                         Task[]                              @relation("TaskClosedBy")
@@ -5835,6 +5836,69 @@ model ServiceJobDocument {
   /// A TAROLO-EGYEZTETES ES A DUPLIKATUM-KERESES UTJA, ugyanugy, mint a masik
   /// ket dokumentum-tablan.
   @@index([sha256])
+}
+
+/// THE SHARED DOCUMENT STORE, STEP 1 (task t-20261204-dokumodell-tar; plan: docs/DOKUMENTUM-MODELL-JAVASLAT-2026-09-18.md in the
+/// marveen repo, sections 4 and 5; Balazs 2026-12-04 22:09:36 UTC, Eldontendo thread, msg 1578533763049193649).
+///
+/// One row per stored file, whoever owns it; the owner is a `DocumentLink`. Today every row MIRRORS a row of one of the three
+/// original tables (`ServiceJobDocument`, `WorksheetDocument`, `AssetDocument`) with the SAME id: the migration copied them and
+/// database triggers keep the mirror in step on every insert, update and delete (cascades included), until the readers move over.
+/// The original tables stay the read path; nothing reads this one yet.
+///
+/// NO BYTES HERE: `content` and `thumbnail` stay on the original rows. A mirrored row holds the metadata and the `storageKey`; a
+/// row whose file is still inline in the original table has a null `storageKey`.
+model Document {
+  id             String       @id @default(cuid())
+  kind           DocumentKind
+  fileName       String
+  contentType    String
+  sizeBytes      Int
+  sha256         String       @db.VarChar(64)
+  storageKey     String?
+  caption        String?      @db.VarChar(500)
+  /// THE RETENTION CLASS (plan step 3): null until that step fixes the vocabulary and fills it. A cleanup must treat null as
+  /// "keep": a missing class is not an expired one.
+  retentionClass String?      @db.VarChar(64)
+  createdAt      DateTime     @default(now())
+  createdById    String?
+
+  createdBy User?          @relation("DocumentCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  links     DocumentLink[]
+
+  @@index([sha256])
+}
+
+/// WHAT A DOCUMENT BELONGS TO. No foreign key to the owner (the owner can be any table); for the three mirrored owners the
+/// original table's cascade removes the original row and its trigger removes the document, so no link outlives its owner there.
+/// `role` is the original table's `type` verbatim (the partner visibility rule reads it), `kind` on the document is the coarse one.
+model DocumentLink {
+  documentId String
+  ownerType  DocumentOwnerType
+  ownerId    String
+  role       String            @db.VarChar(40)
+  createdAt  DateTime          @default(now())
+
+  document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@id([documentId, ownerType, ownerId])
+  @@index([ownerType, ownerId, createdAt])
+}
+
+/// Plan section 4. The mapping from the original types is in the migration: PHOTO -> PHOTO; GENERATED_SHEET and SIGNED_SHEET ->
+/// GENERATED_SHEET; INVOICE, WARRANTY, MANUAL, SERVICE_WORKSHEET -> INCOMING; OTHER -> OTHER.
+enum DocumentKind {
+  PHOTO
+  GENERATED_SHEET
+  INCOMING
+  OTHER
+}
+
+/// The owners a link can name. Step 2 adds the aquarium, the partner, the order and the supplier, one at a time.
+enum DocumentOwnerType {
+  SERVICE_JOB
+  WORKSHEET
+  ASSET
 }
 
 model AssetEvent {

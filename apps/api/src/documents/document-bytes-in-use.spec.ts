@@ -55,6 +55,19 @@ function kotetetFoglaloTablak(): string[] {
   return nevek;
 }
 
+/**
+ * A KOTET-ALAKU, DE A KERETBE SZANDEKOSAN NEM SZAMOLO TABLAK, indokkal.
+ *
+ * A `Document` a kozos dokumentum-tar (task t-20261204-dokumodell-tar): a harom eredeti tabla
+ * (`ServiceJobDocument`, `WorksheetDocument`, `AssetDocument`) sorainak MASOLATA, ugyanazzal az
+ * azonositoval es ugyanazzal a `storageKey`-jel. A bajt az eredeti soron van, es ott mar a keretbe
+ * szamit; ha a masolatot is osszegeznenk, ugyanaz a fajl KETSZER fogyna a keretbol.
+ */
+const NEM_SZAMIT: Record<string, string> = {
+  Document:
+    "a harom eredeti dokumentum-tabla tukre: a bajt az eredeti soron szamit a keretbe",
+};
+
 describe("a keret minden kötetet foglaló táblát számol", () => {
   /**
    * A KONTROLL A KERESESRE, es ez az allitas tartja a masikat.
@@ -71,6 +84,8 @@ describe("a keret minden kötetet foglaló táblát számol", () => {
         "AssetDocument",
         "CompletionCertificateDocument",
         "ContractDocument",
+        // a kozos dokumentum-tar tukre: kotet-alaku, de NEM szamit (NEM_SZAMIT)
+        "Document",
         "MaintenanceOrderDocument",
         // az Üzenetek csatolmánya (2. fázis): ugyanabból a keretből fogy
         "MessageAttachment",
@@ -89,15 +104,27 @@ describe("a keret minden kötetet foglaló táblát számol", () => {
 
   it("mindegyik szerepel a keret összegében", () => {
     const osszeg = readFileSync(OSSZEG, "utf8");
-    const kimaradt = kotetetFoglaloTablak().filter((tabla) => {
-      // A Prisma kliensen a modell neve kisbetus kezdobetuvel all.
-      const hivas = tabla.charAt(0).toLowerCase() + tabla.slice(1);
-      return !osszeg.includes(`prisma.${hivas}.aggregate(`);
-    });
+    const kimaradt = kotetetFoglaloTablak()
+      .filter((tabla) => !(tabla in NEM_SZAMIT))
+      .filter((tabla) => {
+        // A Prisma kliensen a modell neve kisbetus kezdobetuvel all.
+        const hivas = tabla.charAt(0).toLowerCase() + tabla.slice(1);
+        return !osszeg.includes(`prisma.${hivas}.aggregate(`);
+      });
     assert.deepEqual(
       kimaradt,
       [],
       `Ezek a táblák nincsenek benne a keret összegében: ${kimaradt.join(", ")}. Amíg kimaradnak, a keret egy RÉSZHALMAZON mér, és a határt CSENDBEN lépjük át.`,
     );
+  });
+
+  /** A KIVETEL MASIK FELE: ami nem szamit, az az osszegben sem allhat, kulonben ketszer fogy a keret. */
+  it("a nem szamito tabla nincs az összegben", () => {
+    const osszeg = readFileSync(OSSZEG, "utf8");
+    const benne = Object.keys(NEM_SZAMIT).filter((tabla) => {
+      const hivas = tabla.charAt(0).toLowerCase() + tabla.slice(1);
+      return osszeg.includes(`prisma.${hivas}.aggregate(`);
+    });
+    assert.deepEqual(benne, [], NEM_SZAMIT[benne[0] ?? ""] ?? "");
   });
 });
