@@ -227,7 +227,10 @@ export function OperationsReportPage() {
             <span className="mb-1 block text-xs font-medium text-pilot-grey-600">
               Hónap
             </span>
-            <div className="flex items-center gap-1.5">
+            {/* THE WHOLE MONTH NAME FITS ON A PHONE (card f6694b49, measured on the test web): at 390 px the row is 316 px; with the
+                two arrow buttons, the year at its own need (84 px) and 4 px gaps, the month gets 128 px, and "szeptember", the
+                longest name, needs 123 px with the 32 px right padding (the chevron sits 28 px from the edge) */}
+            <div className="flex items-center gap-1">
               <PilotButton
                 variant="secondary"
                 size="regular"
@@ -248,7 +251,7 @@ export function OperationsReportPage() {
                     ),
                   })
                 }
-                className="min-w-[88px] flex-[1_1_88px] [&_select]:h-10"
+                className="w-[84px] flex-none [&_select]:h-10 [&_select]:pr-8"
               >
                 {yearOptions(month).map((year) => (
                   <option key={year} value={year}>
@@ -263,7 +266,7 @@ export function OperationsReportPage() {
                 onChange={(value) =>
                   update({ month: monthKey(monthParts(month).year, value) })
                 }
-                className="min-w-0 flex-[1.4_1_100px] [&_select]:h-10"
+                className="min-w-0 flex-1 [&_select]:h-10 [&_select]:pr-8"
               >
                 {MONTH_OPTIONS.map((option) => (
                   <option
