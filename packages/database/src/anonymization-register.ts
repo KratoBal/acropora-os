@@ -945,6 +945,19 @@ export const ANONYMIZATION_REGISTER: Readonly<
     thumbnail: "fileContent",
     caption: "freeText",
   },
+  /** The shared store's copy of the three tables above: the same decisions, minus the bytes it does not hold. */
+  Document: {
+    fileName: "freeText",
+    contentType: "business",
+    sha256: "identifier",
+    storageKey: "storageReference",
+    caption: "freeText",
+    retentionClass: "business",
+  },
+  DocumentLink: {
+    ownerId: "identifier",
+    role: "business",
+  },
   AssetEvent: {
     payload: "json",
   },

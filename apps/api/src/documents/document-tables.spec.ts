@@ -123,6 +123,31 @@ describe("the shared document table list", () => {
       );
     }
   });
+
+  /**
+   * THE MIRROR IS SKIPPED BECAUSE ITS ORIGINALS COUNT: if one of the tables it
+   * copies stopped counting (or left the list), skipping the mirror would hide
+   * those bytes from the quota instead of avoiding a double count.
+   */
+  it("names the mirror table, and every table it copies is counted", () => {
+    const known = models();
+    const mirrors = DOCUMENT_TABLES.filter((t) => t.placement === "mirror");
+    assert.deepEqual(
+      mirrors.map((t) => t.table),
+      ["Document"],
+    );
+    for (const mirror of mirrors) {
+      assert.ok(known.has(mirror.table), `${mirror.table}: not a model`);
+      assert.ok(mirror.mirrors.length > 0, `${mirror.table}: copies nothing`);
+      for (const original of mirror.mirrors) {
+        const entry = DOCUMENT_TABLES.find((t) => t.table === original);
+        assert.ok(
+          entry?.quota.counts,
+          `${mirror.table} copies ${original}, which does not count toward the quota`,
+        );
+      }
+    }
+  });
 });
 
 /** A stand-in database: every delegate answers `aggregate` with its own number, and remembers it was asked. */

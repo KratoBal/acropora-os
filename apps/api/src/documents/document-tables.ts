@@ -22,7 +22,7 @@ import {
  * toward the quota (`quota`), with the reason when it does not. Nothing is
  * left out silently: a table that does not count is still named here.
  *
- * === THE THREE PLACEMENTS ===
+ * === THE FOUR PLACEMENTS ===
  *
  * `volume`        the table has a storage key and its files can sit on the
  *                 document volume. One entry per `DOCUMENT_OWNERS` value: the
@@ -38,6 +38,12 @@ import {
  *                 quota that is about the volume, and the reconciliation has
  *                 nothing to compare. Named here so that nobody has to wonder
  *                 whether they were forgotten.
+ * `mirror`        the table has the shape of a volume table (size and storage
+ *                 key), but every row is a COPY of a row of other tables listed
+ *                 here (the shared `Document` store, t-20261204-dokumodell-tar).
+ *                 The bytes are counted on the original row; counting the copy
+ *                 too would take every file from the quota twice. Its keys are
+ *                 the originals' keys, so the reconciliation needs no owner.
  *
  * === WHAT THIS CHANGES AND WHAT IT DOES NOT ===
  *
@@ -92,7 +98,15 @@ export interface DatabaseOnlyTable extends DocumentTableBase {
   quota: { counts: false; reason: string };
 }
 
-export type DocumentTable = VolumeTable | InlineTable | DatabaseOnlyTable;
+export interface MirrorTable extends DocumentTableBase {
+  placement: "mirror";
+  quota: { counts: false; reason: string };
+  /** The tables whose rows this one copies (each must be a counted entry of this list). */
+  mirrors: readonly string[];
+}
+
+export type DocumentTable =
+  VolumeTable | InlineTable | DatabaseOnlyTable | MirrorTable;
 
 /** Sum of a `sizeBytes` aggregate, a missing sum counted as zero (an empty table). */
 const sum = (result: { _sum: { sizeBytes: number | null } }): number =>
@@ -489,9 +503,30 @@ const DATABASE_ONLY_TABLES: DatabaseOnlyTable[] = [
   },
 ];
 
+/**
+ * THE MIRROR TABLES. `Document` copies the three original document tables with
+ * the same id, size and storage key (database triggers keep it in step), and
+ * holds no bytes of its own.
+ */
+const MIRROR_TABLES: MirrorTable[] = [
+  {
+    placement: "mirror",
+    table: "Document",
+    holds:
+      "the shared document store: a copy of every service ticket, worksheet and asset document row",
+    mirrors: ["ServiceJobDocument", "WorksheetDocument", "AssetDocument"],
+    quota: {
+      counts: false,
+      reason:
+        "a copy of rows counted on their original tables: counting it too would take every file from the quota twice",
+    },
+  },
+];
+
 /** Every table, once. The readers iterate this; nothing else lists tables. */
 export const DOCUMENT_TABLES: readonly DocumentTable[] = [
   ...DOCUMENT_OWNERS.map((owner) => VOLUME_TABLES[owner]),
   ...INLINE_TABLES,
   ...DATABASE_ONLY_TABLES,
+  ...MIRROR_TABLES,
 ];
