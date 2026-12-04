@@ -183,7 +183,7 @@ adatát is hordozhatja. Döntésig `PERMANENT`.
    `storageKey` áll rajtuk, `sizeBytes` nem), a keret pedig a `sizeBytes` összege, és a séma ALAKJÁRA
    keres (`sizeBytes` és `storageKey` együtt, `document-bytes-in-use.spec.ts`). A spec a `ProductImage`
    esetét már kimondja korlátnak; a többi három ugyanez. A számításba vételük egy új méret-oszlop
-   kérdése, és a számlázási táblákon az Balázs gondos átnézésével megy.
+   kérdése, és a számlázási táblákon ez Balázs gondos átnézésével megy.
    Ha a keret valaha be lesz kapcsolva, a határ alulmérne. Ez a lap nem javítja, de a 3. lépés
    „a lemez nem nő korlátlanul" mércéjét érinti.
    Külön megfigyelés: a `ContractDocument`, `MaintenanceOrderDocument`, `CompletionCertificateDocument`
