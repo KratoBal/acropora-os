@@ -603,6 +603,7 @@ export class SuppliersRepository extends Repository {
       customerAssets,
       worksheetDepartments,
       worksheets,
+      documents,
     ] = await Promise.all([
       this.database.supplierProduct.count({ where: forSupplier }),
       this.database.supplierPriceList.count({ where: forSupplier }),
@@ -627,6 +628,17 @@ export class SuppliersRepository extends Repository {
         ? this.database.worksheetDepartment.count({ where: forMirror })
         : zero(),
       forMirror ? this.database.worksheet.count({ where: forMirror }) : zero(),
+      // the shared store's documents: a link has no foreign key to its owner, so only this count knows about them (the supplier profile's, and the mirror row's)
+      this.database.documentLink.count({
+        where: {
+          OR: [
+            { ownerType: "SUPPLIER", ownerId: id },
+            ...(mirrorId
+              ? [{ ownerType: "PARTNER" as const, ownerId: mirrorId }]
+              : []),
+          ],
+        },
+      }),
     ]);
 
     return {
@@ -647,6 +659,7 @@ export class SuppliersRepository extends Repository {
       customerAssets,
       worksheetDepartments,
       worksheets,
+      documents,
     };
   }
 

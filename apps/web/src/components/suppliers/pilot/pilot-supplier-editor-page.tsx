@@ -10,6 +10,8 @@ import {
 import {
   hasPermission,
   PERMISSIONS,
+  SUPPLIER_DOCUMENT_ROLES,
+  type SupplierDocumentRole,
   type SupplierSummary,
   type WorksheetDepartmentSummary,
   type ViesVatLookupResult,
@@ -20,6 +22,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/components/auth/auth-provider";
+import {
+  OwnedDocumentsCard,
+  type OwnedDocumentsApi,
+} from "@/components/documents/owned-documents-card";
+import { SUPPLIER_DOCUMENT_ROLE_LABEL } from "../supplier-labels";
 import {
   ViesConflicts,
   type ViesConflict,
@@ -49,6 +56,12 @@ import {
   PilotSelect,
   PilotThemeRoot,
 } from "@/components/pilot/pilot-ui";
+
+/** The supplier's document roles, as the upload offers them, in the order of the shared list; the first is the default. */
+const SUPPLIER_DOCUMENT_ROLE_OPTIONS = SUPPLIER_DOCUMENT_ROLES.map((value) => ({
+  value,
+  label: SUPPLIER_DOCUMENT_ROLE_LABEL[value],
+}));
 
 /**
  * A FIGMA MAKE TERV ÁTÜLTETÉSE -- PARTNER ADATLAP (ÉS ÚJ FELVITEL).
@@ -132,6 +145,25 @@ export function PilotSupplierEditorPage({
     session && hasPermission(session.user, PERMISSIONS.PARTNERS_MANAGE),
   );
   const token = session?.token ?? "";
+  // the supplier's documents (t-20261204-dokumodell-tar, step 2); memoised, because the card reloads when its api changes
+  const documentsApi = useMemo<OwnedDocumentsApi<SupplierDocumentRole> | null>(
+    () =>
+      supplierId
+        ? {
+            list: (signal) => suppliersApi.documents(token, supplierId, signal),
+            upload: (role, files) =>
+              suppliersApi.uploadDocuments(token, supplierId, role, files),
+            download: (id) =>
+              suppliersApi.downloadDocument(token, supplierId, id),
+            thumbnail: (id) =>
+              suppliersApi.downloadDocumentThumbnail(token, supplierId, id),
+            setCaption: (id, caption) =>
+              suppliersApi.setDocumentCaption(token, supplierId, id, caption),
+            remove: (id) => suppliersApi.deleteDocument(token, supplierId, id),
+          }
+        : null,
+    [token, supplierId],
+  );
   const isEu = country.trim().toUpperCase() !== "HU";
 
   useEffect(() => {
@@ -1049,6 +1081,15 @@ export function PilotSupplierEditorPage({
               </PilotButton>
             </div>
           </form>
+          {documentsApi && canManage ? (
+            <OwnedDocumentsCard
+              api={documentsApi}
+              roles={SUPPLIER_DOCUMENT_ROLE_OPTIONS}
+              canManage={canManage}
+              ownerLabel="a partnerről"
+              emptyText="Ehhez a partnerhez még nincs szerződés, árlista vagy más dokumentum."
+            />
+          ) : null}
         </div>
       </div>
     </PilotThemeRoot>

@@ -30,8 +30,8 @@ export interface PartnerReferenceKind {
 }
 
 /**
- * Mind a tizenhét hivatkozás, amit a séma ma megenged: nyolc a partner sorára,
- * és kilenc a tükör vevő-sorára. (A tizenhatodik reláció maga a tükör-kapcsolat,
+ * Mind a tizennyolc hivatkozás, amit a séma ma megenged: nyolc a partner sorára,
+ * kilenc a tükör vevő-sorára, és a közös tár dokumentumai (mindkét sorhoz). (A tizenhatodik reláció maga a tükör-kapcsolat,
  * az nem hivatkozás, hanem a partner belső részlete.)
  */
 export const PARTNER_REFERENCE_KINDS: readonly PartnerReferenceKind[] = [
@@ -75,6 +75,9 @@ export const PARTNER_REFERENCE_KINDS: readonly PartnerReferenceKind[] = [
   { key: "customerAssets", label: "eszköz (vevőként)", effect: "blocks" },
   { key: "worksheetDepartments", label: "alegység", effect: "blocks" },
   { key: "worksheets", label: "munkalap", effect: "blocks" },
+  // A közös tár dokumentumai (t-20261204-dokumodell-tar, 2. lépés): a szállítói profilhoz és a tükör vevő-sorhoz kötött fájlok. A kapcsolatnak NINCS idegen
+  // kulcsa a gazdához, tehát az adatbázis nem szólna: a partner marad, törölt jelöléssel, és a dokumentumai vele.
+  { key: "documents", label: "dokumentum", effect: "blocks" },
 ];
 
 export type PartnerReferenceCounts = Record<string, number>;
