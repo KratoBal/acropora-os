@@ -27,6 +27,13 @@ import { WorksheetsController } from "../worksheets/worksheets.controller.js";
 import { WorksheetsRepository } from "../worksheets/worksheets.repository.js";
 import { WorksheetsService } from "../worksheets/worksheets.service.js";
 import { AuthUserResolver } from "./auth-user-resolver.js";
+import { DeleteDocumentDto } from "../documents/delete-document.dto.js";
+
+// the delete body: none for the usual case; an INVOICE has the PERMANENT class (retention step), so its row goes only with an administrator's reason
+const NO_REASON = new DeleteDocumentDto();
+const WITH_REASON = Object.assign(new DeleteDocumentDto(), {
+  reason: "hibas feltoltes (teszt)",
+});
 
 /**
  * AZ OSSZESZERELES MERESE, ES CSAK AZ.
@@ -641,11 +648,13 @@ describe(
       await assets.deleteDocument(
         assetForDeletes,
         toDeleteInvoice[0]!.id,
+        WITH_REASON,
         asInternal,
       );
       await assets.deleteDocument(
         assetForDeletes,
         toDeleteWarranty[0]!.id,
+        NO_REASON,
         asInternal,
       );
 
@@ -1097,6 +1106,7 @@ describe(
         await assets.deleteDocument(
           assetForWrites,
           feltoltve[0]!.id,
+          NO_REASON,
           asInternal,
         );
       });
@@ -1126,6 +1136,7 @@ describe(
             assets.deleteDocument(
               assetForWrites,
               feltoltve[0]!.id,
+              NO_REASON,
               asCustomerA,
             ),
           /A dokumentum nem található/,
@@ -1138,6 +1149,7 @@ describe(
           await assets.deleteDocument(
             assetForWrites,
             feltoltve[0]!.id,
+            NO_REASON,
             asInternal,
           ),
           { ok: true },
@@ -1191,6 +1203,7 @@ describe(
         await assets.deleteDocument(
           assetForWrites,
           feltoltve[0]!.id,
+          WITH_REASON,
           asInternal,
         );
       });
@@ -1239,7 +1252,8 @@ describe(
 
       it("idegen vevő csatolmányát nem törölheti", async () => {
         await assert.rejects(
-          () => assets.deleteDocument(assetB, warrantyOfB, asCustomerA),
+          () =>
+            assets.deleteDocument(assetB, warrantyOfB, NO_REASON, asCustomerA),
           NotFoundException,
         );
 
@@ -1274,7 +1288,8 @@ describe(
           NotFoundException,
         );
         await assert.rejects(
-          () => assets.deleteDocument(assetA, invoiceOfA, asCustomerA),
+          () =>
+            assets.deleteDocument(assetA, invoiceOfA, NO_REASON, asCustomerA),
           NotFoundException,
         );
 

@@ -9,7 +9,10 @@ import { serviceJobDeleteRefusal } from "../service-jobs/service-job-delete.rule
 import { ServiceJobDocumentsRepository } from "../service-jobs/service-job-documents.repository.js";
 import { WorksheetDeleteRepository } from "../worksheets/worksheet-delete.repository.js";
 import { worksheetDeleteRefusal } from "../worksheets/worksheet-delete.rules.js";
-import { DocumentRetainedException } from "./document-retention-guard.js";
+import {
+  DocumentRetainedException,
+  RETENTION_OVERRIDE_ACTION,
+} from "./document-retention-guard.js";
 
 /**
  * THE RETENTION GUARD ON HOST DELETION AND ON DOCUMENT-ROW DELETION, ON A REAL DATABASE (task t-20261204-dokumodell-leltar; barracuda's
@@ -388,6 +391,73 @@ describe(
           }),
           0,
         );
+      });
+
+      /**
+       * THE ONE WAY OUT (acrobot 66351), on the job document row: an administrator's override with a reason removes a PERMANENT document's row and
+       * the audit log records it; a hold is never overridden; without an override (a non-administrator or no reason) it stays 409.
+       */
+      it("a felülírással (admin, indok) a PERMANENT dokumentum sora törölhető, és az audit napló rögzíti; felülírás nélkül és hold mellett 409", async () => {
+        const { id } = await job();
+        const documentId = await jobDocument(id, "felulir.pdf");
+        await classify(documentId, { retentionClass: "PERMANENT" });
+        const override = { reason: "hibás feltöltés", actorRole: "ADMIN" };
+
+        await assert.rejects(
+          documentsRepository.deleteDocument(id, documentId, actorId),
+          DocumentRetainedException,
+        );
+        await assertStayed(id, documentId);
+
+        await hold(documentId);
+        await assert.rejects(
+          documentsRepository.deleteDocument(id, documentId, actorId, override),
+          (error: unknown) =>
+            error instanceof DocumentRetainedException &&
+            error.message.includes("A visszatartást előbb fel kell oldani"),
+        );
+        await assertStayed(id, documentId);
+        assert.equal(
+          await prisma.auditLog.count({
+            where: { action: RETENTION_OVERRIDE_ACTION, entityId: documentId },
+          }),
+          0,
+        );
+
+        await prisma.document.update({
+          where: { id: documentId },
+          data: {
+            retentionHoldAt: null,
+            retentionHoldReason: null,
+            retentionHoldById: null,
+          },
+        });
+        assert.ok(
+          await documentsRepository.deleteDocument(
+            id,
+            documentId,
+            actorId,
+            override,
+          ),
+        );
+        assert.equal(
+          await prisma.document.count({ where: { id: documentId } }),
+          0,
+        );
+        const entries = await prisma.auditLog.findMany({
+          where: { action: RETENTION_OVERRIDE_ACTION, entityId: documentId },
+        });
+        assert.equal(entries.length, 1);
+        assert.deepEqual(entries[0]?.metadata, {
+          hostType: "SERVICE_JOB",
+          hostId: id,
+          fileName: `${PREFIX}felulir.pdf`,
+          retentionClass: "PERMANENT",
+          retentionUntil: null,
+          reason: "hibás feltöltés",
+          actorRole: "ADMIN",
+        });
+        assert.equal(entries[0]?.userId, actorId);
       });
 
       /**

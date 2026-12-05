@@ -27,6 +27,7 @@ import {
 } from "@acropora/types";
 
 import { sumDocumentBytesInUse } from "../documents/document-bytes-in-use.js";
+import { retentionOverrideFor } from "../documents/document-retention-guard.js";
 import { quoteText } from "../quotes/quote-dto.mapper.js";
 import {
   canonicalMimetypeFor,
@@ -457,8 +458,18 @@ export class PartnerOrdersService {
     };
   }
 
-  async deleteDocument(orderId: string, documentId: string) {
-    const count = await this.repository.deleteDocument(orderId, documentId);
+  async deleteDocument(
+    orderId: string,
+    documentId: string,
+    user: AuthenticatedUser,
+    reason?: string,
+  ) {
+    const count = await this.repository.deleteDocument(
+      orderId,
+      documentId,
+      user.id,
+      retentionOverrideFor(user, reason),
+    );
     if (count === 0) throw new NotFoundException("A dokumentum nem található.");
     return { deleted: true };
   }

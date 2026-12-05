@@ -15,6 +15,7 @@ import {
 } from "@nestjs/common";
 import { FilesInterceptor } from "@nestjs/platform-express";
 import { DOCUMENT_UPLOAD_LIMITS } from "../documents/document-upload-limits.js";
+import { DeleteDocumentDto } from "../documents/delete-document.dto.js";
 import { memoryStorage } from "multer";
 import { PERMISSIONS, type AuthenticatedUser } from "@acropora/types";
 
@@ -184,8 +185,9 @@ export class ServiceJobDocumentsController {
   deleteDocument(
     @Param("id") id: string,
     @Param("documentId") documentId: string,
+    @Body() input: DeleteDocumentDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.service.deleteDocument(id, documentId, user);
+    return this.service.deleteDocument(id, documentId, user, input.reason);
   }
 }

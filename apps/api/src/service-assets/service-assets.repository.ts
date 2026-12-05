@@ -60,6 +60,13 @@ import {
 } from "./partner-internal-code.js";
 
 import { sumDocumentBytesInUse } from "../documents/document-bytes-in-use.js";
+import {
+  DocumentRetainedException,
+  guardDocumentRowDeletion,
+  retainedDocumentsOfHosts,
+  type RetainedDocument,
+  type RetentionOverride,
+} from "../documents/document-retention-guard.js";
 import { isPrismaUniqueConstraintViolation } from "../common/prisma-error.util.js";
 import { withUniqueCode } from "../common/unique-code.util.js";
 import { retryOnSerializationConflict } from "../common/transaction-retry.util.js";
@@ -1126,8 +1133,34 @@ export class ServiceAssetsRepository extends Repository {
    * adatbazis maga is megtagadna -- de egy nyers adatbazis-hiba nem mondja meg,
    * MELYIK feltetel miatt, es epp az a kerdes erdekli a felhasznalot.
    */
-  async remove(id: string): Promise<void> {
-    await prisma.asset.delete({ where: { id } });
+  async remove(id: string): Promise<{ storedDocumentIds: string[] }> {
+    /**
+     * A MEGORZES KERDEZ, ES A TORLESSEL EGY SOROSITHATO TRANZAKCIOBAN. A hold es az osztaly a `Document` soron ul, es a torles kaszkadban viszi az eszkoz dokumentumait.
+     * Serializable alatt egy olvasas UTAN beallitott hold a torlest (a tukor-trigger a holdot kapott `Document` sort torolne) `P2034`-gyel buktatja, nem megy at.
+     * A tarolobol kiveendo fajlok kulcsait is itt gyujtjuk: a hivo a COMMIT UTAN torli oket (a sor nelkul maradt fajl szemet, a fajl nelkul maradt sor adatvesztes).
+     */
+    return prisma.$transaction(
+      async (tx) => {
+        const retained = await retainedDocumentsOfHosts(tx, "ASSET", [id]);
+        if (retained.length > 0)
+          throw new DocumentRetainedException(
+            retained,
+            "Az eszköz dokumentuma",
+          );
+        const stored = await tx.assetDocument.findMany({
+          where: { assetId: id, storageKey: { not: null } },
+          select: { id: true },
+        });
+        await tx.asset.delete({ where: { id } });
+        return { storedDocumentIds: stored.map((row) => row.id) };
+      },
+      { isolationLevel: "Serializable" },
+    );
+  }
+
+  /** Az eszköz dokumentumai közül azok, amelyeket a megőrzés visszatart: a tiltó mondat ebből készül, a törlés előtt. */
+  retainedDocuments(assetId: string): Promise<RetainedDocument[]> {
+    return retainedDocumentsOfHosts(prisma, "ASSET", [assetId]);
   }
 
   async validationContext(input: {
@@ -2669,6 +2702,7 @@ export class ServiceAssetsRepository extends Repository {
     documentId: string,
     actorUserId: string,
     scope: PartnerScope,
+    override?: RetentionOverride,
   ) {
     return prisma.$transaction(async (tx) => {
       const document = await tx.assetDocument.findFirst({
@@ -2677,6 +2711,7 @@ export class ServiceAssetsRepository extends Repository {
           id: true,
           type: true,
           fileName: true,
+          storageKey: true,
           asset: { select: { customerId: true, supplierId: true } },
         },
       });
@@ -2722,6 +2757,16 @@ export class ServiceAssetsRepository extends Repository {
       */
       if (!rowBelongsToScope(document.asset, scope)) return false;
       if (!scopeMaySeeDocumentType(document.type, scope)) return false;
+      /*
+          A MEGORZES KERDEZ, MIELOTT A SOR MEGY (`documents/document-retention-guard.ts`). A hatokor-szuresek UTAN fut, hogy a letezes se szivarogjon: aki a sort nem latja, 404-et kap.
+          A hold mindig tilt; a tobbi okot (orok, lejaratlan lejaratos osztaly) OWNER/ADMIN indokkal felulirhatja, es akkor az audit naplo rogziti.
+      */
+      await guardDocumentRowDeletion(tx, {
+        documentId: document.id,
+        host: { type: "ASSET", id: assetId },
+        actorUserId,
+        override,
+      });
       await tx.assetDocument.delete({ where: { id: document.id } });
       await tx.assetEvent.create({
         data: {
@@ -2736,7 +2781,8 @@ export class ServiceAssetsRepository extends Repository {
           },
         },
       });
-      return true;
+      // a fajl a COMMIT UTAN torlodik (a hivo), ha a sor tarolobol valo volt: sor nelkul maradt fajl szemet, fajl nelkul maradt sor adatvesztes
+      return { stored: document.storageKey !== null };
     });
   }
 

@@ -4,8 +4,8 @@ import { prisma, type Prisma } from "@acropora/database";
 import type { ServiceJobDocumentSummary } from "@acropora/types";
 
 import {
-  DocumentRetainedException,
-  retainedDocumentsAmong,
+  guardDocumentRowDeletion,
+  type RetentionOverride,
 } from "../documents/document-retention-guard.js";
 import { documentedContentType } from "../service-assets/service-assets.repository.js";
 
@@ -264,6 +264,7 @@ export class ServiceJobDocumentsRepository {
     serviceJobId: string,
     documentId: string,
     actorUserId: string | null,
+    override?: RetentionOverride,
   ) {
     return this.database.$transaction(async (transaction) => {
       const document = await transaction.serviceJobDocument.findFirst({
@@ -287,13 +288,15 @@ export class ServiceJobDocumentsRepository {
       });
       if (!document) return null;
       /**
-       * A MEGŐRZÉS KÉRDEZ, MIELŐTT A SOR MEGY. A hold és az osztály a `Document` soron ül (a tükör azonos azonosítóval), és ez a végpont eddig egyiket sem nézte.
-       * A `Document` sort előbb zárolja (`FOR UPDATE`), és csak utána olvassa a holdot és az osztályt: egy egyidejű hold-beállítás vagy megvárja a törlést (és akkor nincs mit
-       * visszatartani), vagy előbb commitol, és akkor a zár után már látjuk. Zár nélkül READ COMMITTED alatt a törlés egy közben beállított hold után is átmenne.
+       * A MEGŐRZÉS KÉRDEZ, MIELŐTT A SOR MEGY (`documents/document-retention-guard.ts`): a `Document` sort zárolja, és csak utána olvassa a holdot és az osztályt. A hold
+       * mindig tilt; a többi okot (örök, lejáratlan lejáratos osztály) OWNER/ADMIN indokkal felülírhatja, és akkor az audit napló rögzíti.
        */
-      await transaction.$queryRaw`SELECT "id" FROM "Document" WHERE "id" = ${document.id} FOR UPDATE`;
-      const retained = await retainedDocumentsAmong(transaction, [document.id]);
-      if (retained.length > 0) throw new DocumentRetainedException(retained);
+      await guardDocumentRowDeletion(transaction, {
+        documentId: document.id,
+        host: { type: "SERVICE_JOB", id: serviceJobId },
+        actorUserId,
+        override,
+      });
       await transaction.serviceJobDocument.deleteMany({
         where: { id: documentId, serviceJobId },
       });
