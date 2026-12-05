@@ -455,7 +455,7 @@ describe("a számla-begyűjtés tárolása", { skip: gate.mode === "skip" }, () 
    * (ACCEPTED, OVERRIDDEN); ha az elvetett dokumentum tartalma megmaradna; ha egy
    * már eldöntött javaslatról másodszor is lehetne dönteni.
    */
-  it("a suggestion is not a candidate until accepted; accepted it is, rejected it is gone, and its run is resolved", async () => {
+  it("a suggestion is not a candidate until accepted; accepted it is, rejected it goes to the pile with its PDF, and its run is resolved", async () => {
     const run = (id: string) =>
       prisma.decisionRun.create({
         data: {
@@ -549,18 +549,44 @@ describe("a számla-begyűjtés tárolása", { skip: gate.mode === "skip" }, () 
       resolvedValue: "BEJOVO_SZAMLA",
     });
 
-    // elvetve: a dokumentum törlődik, a sor NOT_INVOICE, a futás OVERRIDDEN
+    // elvetve: a dokumentum NEM törlődik, a "Nem számla" kupacba kerül a PDF-jével (Balázs 2026-12-05, t-20261205-nem-szamla-kupac);
+    // a sor NOT_INVOICE (nem olvasódik újra), de a megmaradt dokumentumra mutat; a futás OVERRIDDEN
+    const contentB = (
+      await prisma.incomingSupplierDocument.findUniqueOrThrow({
+        where: { id: docB },
+        select: { content: true },
+      })
+    ).content;
     assert.equal(await suggestions.reject(docB, user.id), true);
     assert.equal(await suggestions.reject(docB, user.id), false);
-    assert.equal(
-      await prisma.incomingSupplierDocument.count({ where: { id: docB } }),
-      0,
+    const pileB = await prisma.incomingSupplierDocument.findUniqueOrThrow({
+      where: { id: docB },
+      select: {
+        reviewState: true,
+        reviewReason: true,
+        reviewedByUserId: true,
+        content: true,
+      },
+    });
+    assert.deepEqual(
+      {
+        reviewState: pileB.reviewState,
+        reviewReason: pileB.reviewReason,
+        reviewedByUserId: pileB.reviewedByUserId,
+      },
+      {
+        reviewState: "NOT_INVOICE",
+        reviewReason: "REJECTED",
+        reviewedByUserId: user.id,
+      },
     );
+    assert.deepEqual(Buffer.from(pileB.content), Buffer.from(contentB));
+    assert.equal((await candidates()).includes(docB), false);
     const itemB = await prisma.invoiceCollectionItem.findFirstOrThrow({
       where: { externalId: "collect-it-sug-b" },
       select: { verdict: true, documentId: true },
     });
-    assert.deepEqual(itemB, { verdict: "NOT_INVOICE", documentId: null });
+    assert.deepEqual(itemB, { verdict: "NOT_INVOICE", documentId: docB });
     assert.deepEqual(await exposure(runB.id), {
       exposure: "SHOWN",
       resolution: "OVERRIDDEN",
@@ -675,7 +701,8 @@ describe("a számla-begyűjtés tárolása", { skip: gate.mode === "skip" }, () 
     );
     assert.deepEqual(await listed(), [pile]);
 
-    // elvetés: a főlap törlődik, a nyugtája és a másolata NEM: a kupacba kerülnek, okkal, és onnan visszaállíthatók (barracuda, #3133)
+    // elvetés: semmi nem törlődik. A főlap a kupacba kerül (REJECTED, t-20261205-nem-szamla-kupac), a nyugtája és a másolata is, a saját okukkal,
+    // és mindegyik külön visszaállítható (barracuda, #3133)
     const main2 = await keep("collect-it-pile-main2");
     const receipt2 = await keep("collect-it-pile-receipt2", {
       reviewState: "RECEIPT",
@@ -685,9 +712,12 @@ describe("a számla-begyűjtés tárolása", { skip: gate.mode === "skip" }, () 
     // a második sor is a tesztünké: a lista-szűrő (`listed`) ezeket is nézze
     ours.push(main2, receipt2, copy2);
     assert.equal(await suggestions.reject(main2, user.id, [copy2]), true);
-    assert.equal(
-      await prisma.incomingSupplierDocument.count({ where: { id: main2 } }),
-      0,
+    assert.deepEqual(
+      await prisma.incomingSupplierDocument.findUniqueOrThrow({
+        where: { id: main2 },
+        select: { reviewState: true, reviewReason: true },
+      }),
+      { reviewState: "NOT_INVOICE", reviewReason: "REJECTED" },
     );
     for (const id of [receipt2, copy2])
       assert.deepEqual(
@@ -707,6 +737,10 @@ describe("a számla-begyűjtés tárolása", { skip: gate.mode === "skip" }, () 
       );
     assert.equal(await suggestions.restore(copy2, user.id), true);
     assert.deepEqual((await listed()).sort(), [pile, copy2].sort());
+    // az elvetett főlap is visszahozható: újra döntésre váró sor, egyszer
+    assert.equal(await suggestions.restore(main2, user.id), true);
+    assert.equal(await suggestions.restore(main2, user.id), false);
+    assert.deepEqual((await listed()).sort(), [pile, copy2, main2].sort());
   });
   /**
    * A NEM PÁROSODOTT FÁJL TÁROLÁSA (acrobot 35522/35529; Balázs 12:53 UTC: a PDF
@@ -714,9 +748,9 @@ describe("a számla-begyűjtés tárolása", { skip: gate.mode === "skip" }, () 
    * `UNASSIGNED` dokumentum jelölt lenne döntés előtt; ha a sora nem UNMATCHED
    * maradna (az újraolvasás ezt keresi); ha az előléptetés másodszor is hatna,
    * vagy nem UNASSIGNED dokumentumon; ha az elfogadás nem tenne jelöltté és
-   * STORED-dá; ha az elvetés után a tartalom megmaradna.
+   * STORED-dá; ha az elvetés után a tartalom NEM maradna meg (2026-12-05 óta a kupacba kerül).
    */
-  it("keeps an untied file UNASSIGNED: not a candidate, promotable once, accepted it is a candidate, rejected it is gone", async () => {
+  it("keeps an untied file UNASSIGNED: not a candidate, promotable once, accepted it is a candidate, rejected it goes to the pile", async () => {
     const user = await prisma.user.create({
       data: {
         email: "collect-it-reviewer-unassigned@example.invalid",
@@ -906,16 +940,20 @@ describe("a számla-begyűjtés tárolása", { skip: gate.mode === "skip" }, () 
       documentId: docB,
     });
 
-    // elvetve: a tartalom törlődik, a sor NOT_INVOICE; másodszor nem dönthető
+    // elvetve: a tartalom megmarad, a kupacba kerül (t-20261205-nem-szamla-kupac), a sor NOT_INVOICE; másodszor nem dönthető
     assert.equal(await suggestions.reject(docC, user.id), true);
     assert.equal(await suggestions.reject(docC, user.id), false);
-    assert.equal(
-      await prisma.incomingSupplierDocument.count({ where: { id: docC } }),
-      0,
+    assert.deepEqual(
+      await prisma.incomingSupplierDocument.findUniqueOrThrow({
+        where: { id: docC },
+        select: { reviewState: true, reviewReason: true },
+      }),
+      { reviewState: "NOT_INVOICE", reviewReason: "REJECTED" },
     );
+    assert.equal((await candidates()).includes(docC), false);
     assert.deepEqual(await item("collect-it-un-c"), {
       verdict: "NOT_INVOICE",
-      documentId: null,
+      documentId: docC,
     });
   });
 

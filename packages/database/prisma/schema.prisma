@@ -9757,7 +9757,8 @@ model IncomingSupplierDocument {
   /// begyűjtés egy illesztő nélküli levél PDF-jét a Jev szerint bejövő számlának
   /// látta. SUGGESTED, amíg ember nem döntött róla: addig NEM jelölt a Hiányzó
   /// számlák között (Balázs keretdöntése: a Jev csak javasol). Elfogadva NULL lesz
-  /// (rendes begyűjtött dokumentum); elvetve a dokumentum törlődik. NULL: nem
+  /// (rendes begyűjtött dokumentum); elvetve a "Nem számla" kupacba kerül
+  /// (`NOT_INVOICE`, oka `REJECTED`, t-20261205-nem-szamla-kupac). NULL: nem
   /// javaslatból jött. OWN_INVOICE: a régen tárolt SAJÁT kimenő számlánk
   /// (`own-invoice-mark`, acrobot 26163); nem jelölt, `--undo`-val visszavonható.
   reviewState             String?
@@ -9765,8 +9766,8 @@ model IncomingSupplierDocument {
   /// visszakereshetőségéhez.
   suggestionConfidence    Decimal?                       @db.Decimal(5, 4)
   suggestionDecisionRunId String?
-  /// Ki és mikor fogadta el (az elvetésnél a dokumentum törlődik; az az
-  /// auditnaplóban látszik).
+  /// Ki és mikor döntött róla (elfogadás, elvetés, visszaállítás a kupacból); az
+  /// auditnaplóban is látszik.
   reviewedAt              DateTime?
   reviewedByUserId        String?
   /// Az ismert szállító szabálya, ami ezt a dokumentumot magától elfogadta (`IncomingSupplierRule`); NULL: ember döntött,
@@ -9778,7 +9779,8 @@ model IncomingSupplierDocument {
   ruleRefusal             String?
   ruleRefusalRuleId       String?
   /// A "NEM SZÁMLA" KUPAC OKA (Balázs 2026-12-02, task t-20261202-javasolt-szamlak-szures): `reviewState = NOT_INVOICE` mellett a besorolás
-  /// (`ORDER_CONFIRMATION`, `PROFORMA`, `LEGAL`, `OTHER_DOCUMENT`, `REMINDER`, `UNREADABLE`), hogy az ember egy pillantásból lássa, miért ott van. NULL máskor.
+  /// (`ORDER_CONFIRMATION`, `PROFORMA`, `LEGAL`, `OTHER_DOCUMENT`, `REMINDER`, `UNREADABLE`; ember elvetette: `REJECTED`, vele a mellékletei:
+  /// `REJECTED_WITH_MAIN`), hogy az ember egy pillantásból lássa, miért ott van. NULL máskor.
   reviewReason            String?
   /// A FŐDOKUMENTUM: a nyugta (`reviewState = RECEIPT`) vagy a másolat (`COPY`) a számlájának azonosítója, amelynek a melléklete. NULL máskor.
   mainDocumentId          String?

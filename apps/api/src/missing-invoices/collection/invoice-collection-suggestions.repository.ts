@@ -281,10 +281,11 @@ export class InvoiceCollectionSuggestionsRepository {
   }
 
   /**
-   * ELVETÉS: a dokumentum TÖRLŐDIK (egy nem számla PDF-jének tartalma nem marad
-   * az adatbázisban, mint a begyűjtés minden nem tárolt fájljáé); a nyugtái és másolatai a „Nem számla” kupacba mennek, nem törlődnek; a begyűjtés
-   * sora NOT_INVOICE, és a következő futás sem olvassa újra (az ítélet végleges).
-   * Az auditnapló a fájl nevét, lenyomatát és a Jev adatait őrzi, a tartalmát nem.
+   * ELVETÉS: a dokumentum NEM TÖRLŐDIK, hanem a „Nem számla” kupacba kerül (`NOT_INVOICE`, oka `REJECTED`), a PDF-jével együtt, és onnan
+   * visszaállítható (`restore`) döntésre váró javaslattá (Balázs döntése 2026-12-05 08:47:57 UTC, Eldöntendő szál, msg 1578694409007010005;
+   * task t-20261205-nem-szamla-kupac). Eddig törlődött: egy tévesen elvetett számla PDF-je nem maradt meg (a leltár, #3209). A nyugtái és
+   * másolatai ugyanúgy a kupacba mennek, mint eddig; a begyűjtés sora NOT_INVOICE, és a következő futás sem olvassa újra (az ítélet végleges),
+   * de a dokumentumára mutat, mert a dokumentum megvan. Ki és mikor: a `reviewedAt` és a `reviewedByUserId`, és az auditnapló.
    */
   reject(
     id: string,
@@ -306,11 +307,17 @@ export class InvoiceCollectionSuggestionsRepository {
         if (!before) return false;
         await transaction.invoiceCollectionItem.updateMany({
           where: { documentId: id, verdict: { in: PENDING_VERDICTS } },
-          data: { verdict: "NOT_INVOICE", documentId: null },
+          data: { verdict: "NOT_INVOICE" },
         });
-        const { count } = await transaction.incomingSupplierDocument.deleteMany(
+        const { count } = await transaction.incomingSupplierDocument.updateMany(
           {
             where: { id, reviewState: { in: PENDING_STATES } },
+            data: {
+              reviewState: NOT_INVOICE,
+              reviewReason: "REJECTED",
+              reviewedAt: new Date(),
+              reviewedByUserId: userId,
+            },
           },
         );
         // közben egy elfogadás megelőzte: a sor-módosítás se maradjon meg
@@ -318,7 +325,7 @@ export class InvoiceCollectionSuggestionsRepository {
         /*
           A SZÁMLA NYUGTÁI ÉS (a lista szerinti) MÁSOLATAI NEM TÖRLŐDNEK (barracuda, #3133): a nyugta csak a számlaszám alapján, a másolat a szigorú kulcs alapján
           kötődött a számlához, és egy tévesen kötött mellék egy másik, valódi számla lehet. A „Nem számla” kupacba kerülnek, okkal (`REJECTED_WITH_MAIN`),
-          a főlaphoz való kötés megszűnik (a főlap törlődik), és a kupacból visszaállíthatók. Csak a még kötött, vagy a még váró sorokon hat.
+          a főlaphoz való kötés megszűnik (a főlap maga is a kupacba megy, külön visszaállítható), és a kupacból visszaállíthatók. Csak a még kötött, vagy a még váró sorokon hat.
         */
         await transaction.incomingSupplierDocument.updateMany({
           where: {
@@ -353,6 +360,8 @@ export class InvoiceCollectionSuggestionsRepository {
               sha256: before.sha256,
               confidence: before.suggestionConfidence?.toString() ?? null,
               decisionRunId: before.suggestionDecisionRunId,
+              // since t-20261205-nem-szamla-kupac the document stays, in the pile; an older row of this action means it was deleted
+              keptInPile: true,
             },
           },
         });

@@ -334,7 +334,8 @@ describe("MissingInvoicesSuggestionsPage", () => {
     );
     expect(intro.textContent!.length).toBeLessThan(260);
     expect(intro.textContent).toContain(
-      "Elfogadva jelöltek lesznek, elvetve törlődik a tartalmuk.",
+      // t-20261205-nem-szamla-kupac: a rejected suggestion is no longer deleted, it goes to the pile
+      "Elfogadva jelöltek lesznek, elvetve a Nem számla kupacba kerülnek.",
     );
     expect(intro.textContent).not.toContain("Jev látta");
   });

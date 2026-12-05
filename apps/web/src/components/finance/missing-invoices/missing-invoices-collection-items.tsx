@@ -60,7 +60,7 @@ export const VERDICT_HELP: Record<InvoiceCollectionItemVerdict, string> = {
   UNMATCHED:
     "Számlának látszik, de semmi nem kötötte egy számlához vagy terheléshez. Nincs tárolva; naponta egyszer, vagy új adatnál újraolvasódik.",
   NOT_INVOICE:
-    "Nincs benne számla-szó, vagy emlékeztető, szerződés, ajánlat, vagy nincs szövege. Végleges, nincs tárolva.",
+    "Nincs benne számla-szó, vagy emlékeztető, szerződés, ajánlat, vagy nincs szövege; vagy ember vetette el a javaslatot. Végleges: nem olvasódik újra. Az elvetett javaslat PDF-je a Nem számla kupacban van, onnan visszaállítható.",
   OWN_INVOICE: "A saját kimenő számlánk, nem bejövő. Nincs tárolva.",
   DUPLICATE: "Azonos tartalom már tárolva van.",
   TOO_LARGE: "A melléklet a méretkorlát felett van. Nincs tárolva.",
