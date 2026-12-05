@@ -228,8 +228,10 @@ describe(
         (error: Error) =>
           error instanceof ConflictException &&
           error.message.includes("megőrzés alatt álló dokumentum") &&
-          error.message.includes(documentId) &&
-          error.message.includes("PERMANENT"),
+          error.message.includes("örök megőrzésű") &&
+          // for a person: no raw id and no class code (acrobot 66517)
+          !error.message.includes(documentId) &&
+          !error.message.includes("PERMANENT"),
       );
       await assertStayed(id, documentId);
     });
@@ -259,7 +261,9 @@ describe(
         () => controller.remove(dated),
         (error: Error) =>
           error instanceof ConflictException &&
-          error.message.includes("ACCOUNTING_8Y osztályú, lejár: 2099-01-01"),
+          error.message.includes(
+            "számviteli (8 éves) megőrzésű, lejár: 2099. 01. 01.",
+          ),
       );
       await assertStayed(dated, datedDocument);
     });

@@ -218,12 +218,12 @@ describe(
       [
         "örök megőrzésű (PERMANENT)",
         { retentionClass: "PERMANENT" },
-        /PERMANENT/,
+        /örök megőrzésű, nem jár le/,
       ],
       [
         "ACCOUNTING_8Y, a lejárata még nem jött el",
         { retentionClass: "ACCOUNTING_8Y", retentionUntil: FUTURE },
-        /ACCOUNTING_8Y osztályú, lejár: 2099-01-01/,
+        /számviteli \(8 éves\) megőrzésű, lejár: 2099\. 01\. 01\./,
       ],
       [
         // since c2 the database dates an ACCOUNTING_8Y row itself, so the dated class without a date is a CLAIM_5Y here
@@ -242,7 +242,9 @@ describe(
           (error: unknown) =>
             error instanceof Error &&
             error.message.includes(`${PREFIX}megtartott.pdf`) &&
-            error.message.includes(documentId) &&
+            // for a person: no raw id and no class code in the sentence (acrobot 66517)
+            !error.message.includes(documentId) &&
+            !/PERMANENT|ACCOUNTING_8Y|CLAIM_5Y|TRANSIENT/.test(error.message) &&
             expected.test(error.message),
         );
         await assertStayed(id, documentId);
@@ -330,7 +332,10 @@ describe(
         "alairt.pdf",
         "SIGNED_SHEET",
       );
-      await assert.rejects(removeSheet(id), /ACCOUNTING_8Y osztályú, lejár: /);
+      await assert.rejects(
+        removeSheet(id),
+        /számviteli \(8 éves\) megőrzésű, lejár: /,
+      );
       assert.equal(await prisma.worksheet.count({ where: { id } }), 1);
       assert.equal(
         await prisma.document.count({ where: { id: documentId } }),

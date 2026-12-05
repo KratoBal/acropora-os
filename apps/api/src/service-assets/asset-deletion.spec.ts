@@ -82,21 +82,22 @@ describe("assetDeletionRefusal", () => {
       {
         id: "d1",
         fileName: "szamla.pdf",
-        reason: "örök megőrzésű (PERMANENT), nem jár le",
+        reason: "örök megőrzésű, nem jár le",
         held: false,
         retentionClass: "PERMANENT",
         retentionUntil: null,
       },
     ];
     const alone = refusalOf(none, retained) ?? "";
-    assert.match(
+    // one colon, the file name and why; no class code, no raw id (acrobot 66517)
+    assert.equal(
       alone,
-      /Az eszköz nem törölhető, mert tartozik hozzá: megőrzés alatt álló dokumentum: „szamla\.pdf” \(d1\): örök megőrzésű/,
+      "Az eszköz nem törölhető, mert megőrzés alatt álló dokumentum tartozik hozzá: „szamla.pdf” (örök megőrzésű, nem jár le).",
     );
     const together = refusalOf({ ...none, childAssets: 1 }, retained) ?? "";
-    assert.match(
+    assert.equal(
       together,
-      /1 alárendelt eszköz, megőrzés alatt álló dokumentum/,
+      "Az eszköz nem törölhető, mert tartozik hozzá: 1 alárendelt eszköz. Ezenkívül megőrzés alatt álló dokumentum tartozik hozzá: „szamla.pdf” (örök megőrzésű, nem jár le).",
     );
     assert.equal(refusalOf(none, []), null);
   });

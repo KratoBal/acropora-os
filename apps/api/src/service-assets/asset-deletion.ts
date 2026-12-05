@@ -55,10 +55,13 @@ export function assetDeletionRefusal(
     reasons.push(
       `${blockers.operationsTemplates} üzemeltetési naplósablon (a kivezetett is)`,
     );
-  if (retainedDocuments.length > 0)
-    reasons.push(
-      `megőrzés alatt álló dokumentum: ${describeRetainedDocuments(retainedDocuments)}`,
-    );
-  if (reasons.length === 0) return null;
-  return `Az eszköz nem törölhető, mert tartozik hozzá: ${reasons.join(", ")}.`;
+  // the retained documents are their own sentence (acrobot 66517): one colon, the file names and why
+  const retained =
+    retainedDocuments.length > 0
+      ? `megőrzés alatt álló dokumentum tartozik hozzá: ${describeRetainedDocuments(retainedDocuments)}.`
+      : null;
+  if (reasons.length === 0)
+    return retained ? `Az eszköz nem törölhető, mert ${retained}` : null;
+  const counted = `Az eszköz nem törölhető, mert tartozik hozzá: ${reasons.join(", ")}.`;
+  return retained ? `${counted} Ezenkívül ${retained}` : counted;
 }

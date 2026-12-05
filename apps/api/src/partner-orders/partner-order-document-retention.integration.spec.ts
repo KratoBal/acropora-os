@@ -216,7 +216,9 @@ describe(
           repository.deleteDocument(orderId, id, actorId),
           (error: unknown) =>
             error instanceof DocumentRetainedException &&
-            error.message.includes(id) &&
+            // the id stays on the exception for a machine, not in the sentence (acrobot 66517)
+            error.retained.some((doc) => doc.id === id) &&
+            !error.message.includes(id) &&
             error.message.includes(
               "Adminisztrátor indok megadásával törölheti",
             ),

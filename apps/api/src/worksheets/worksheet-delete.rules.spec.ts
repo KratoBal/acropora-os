@@ -86,7 +86,7 @@ describe("az önálló munkalap törlésének tiltásai", () => {
           {
             id: "d1",
             fileName: "szerzodes.pdf",
-            reason: "visszatartva 2026-11-01 óta: NAV ellenőrzés",
+            reason: "visszatartva 2026. 11. 01. óta: NAV ellenőrzés",
             held: true,
             retentionClass: null,
             retentionUntil: null,
@@ -96,7 +96,7 @@ describe("az önálló munkalap törlésének tiltásai", () => {
     );
     assert.match(
       refusal ?? "",
-      /Megőrzés alatt álló dokumentum tartozik a munkalaphoz.*„szerzodes\.pdf” \(d1\): visszatartva 2026-11-01 óta/,
+      /Megőrzés alatt álló dokumentum tartozik a munkalaphoz.*„szerzodes\.pdf” \(visszatartva 2026\. 11\. 01\. óta/,
     );
     assert.equal(worksheetDeleteRefusal(facts({})), null);
   });

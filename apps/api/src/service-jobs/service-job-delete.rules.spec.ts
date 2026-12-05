@@ -128,7 +128,7 @@ describe("a hibajegy törlésének tiltásai", () => {
           {
             id: "d1",
             fileName: "alairt-lap.pdf",
-            reason: "ACCOUNTING_8Y osztályú, lejár: 2034-05-01",
+            reason: "számviteli (8 éves) megőrzésű, lejár: 2034. 05. 01.",
             held: false,
             retentionClass: "ACCOUNTING_8Y",
             retentionUntil: new Date("2034-05-01T00:00:00Z"),
@@ -138,7 +138,7 @@ describe("a hibajegy törlésének tiltásai", () => {
     );
     assert.match(
       refusal ?? "",
-      /Megőrzés alatt álló dokumentum tartozik a hibajegyhez.*„alairt-lap\.pdf” \(d1\): ACCOUNTING_8Y osztályú, lejár: 2034-05-01/,
+      /Megőrzés alatt álló dokumentum tartozik a hibajegyhez.*„alairt-lap\.pdf” \(számviteli \(8 éves\) megőrzésű, lejár: 2034\. 05\. 01\.\)/,
     );
     assert.equal(serviceJobDeleteRefusal(facts({})), null);
   });
