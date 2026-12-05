@@ -2,6 +2,7 @@ import { QuotesModule } from "./quotes/quotes.module.js";
 import { GameModule } from "./game/game.module.js";
 import { PartnerDuplicateReportModule } from "./partner-duplicates/partner-duplicate-report.module.js";
 import { PartnerMigrationModule } from "./partner-migration/partner-migration.module.js";
+import { DocumentMirrorCheckModule } from "./documents/document-mirror-check.module.js";
 import { PartnerMergeModule } from "./partner-merge/partner-merge.module.js";
 import { PartnerOrdersModule } from "./partner-orders/partner-orders.module.js";
 import { CashRegisterModule } from "./cash-registers/cash-register.module.js";
@@ -107,6 +108,7 @@ import { DocumentRetentionSummaryModule } from "./documents/document-retention-s
     PartnerDuplicateReportModule,
     PartnerMigrationModule,
     PartnerMergeModule,
+    DocumentMirrorCheckModule,
     PartnerOrdersModule,
     AssistantModule,
     AssetCategoriesModule,

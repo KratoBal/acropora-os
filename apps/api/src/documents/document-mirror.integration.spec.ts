@@ -9,6 +9,7 @@ import { integrationDatabaseGate } from "../common/integration-database.js";
 import { nincsMaradek } from "../common/takaritas-leltar.js";
 
 import { main } from "./document-mirror-check.cli.js";
+import { DocumentMirrorCheckController } from "./document-mirror-check.controller.js";
 
 /**
  * THE SHARED DOCUMENT STORE'S MIRROR, ON A REAL DATABASE (task t-20261204-dokumodell-tar).
@@ -366,9 +367,14 @@ describe("A kozos dokumentum-tar tukre", { skip: gate.mode === "skip" }, () => {
   });
 
   it("a tukor-ellenorzes tiszta, es a hatuk mogott torolt masolatot megnevezi", async () => {
+    // the read only admin endpoint (t-20261205-mirror-check-vegpont) calls the SAME reading as the command: it must give the same verdict, in every state
+    const endpoint = new DocumentMirrorCheckController();
     const clean = await run();
     assert.equal(clean.code, 0, clean.output);
     assert.match(clean.output, /a tukor egyezik/);
+    const cleanSummary = await endpoint.mirrorCheck();
+    assert.equal(cleanSummary.clean, true, JSON.stringify(cleanSummary));
+    assert.equal(cleanSummary.missing.total, 0);
 
     // NEGATIVE CONTROL: remove one copy directly (no trigger sees this), the check must name exactly that row
     await prisma.document.delete({ where: { id: jobDoc } });
@@ -378,6 +384,13 @@ describe("A kozos dokumentum-tar tukre", { skip: gate.mode === "skip" }, () => {
       broken.output.includes(`HIANYZIK A TUKORBOL  SERVICE_JOB/${jobDoc}`),
       broken.output,
     );
+    const brokenSummary = await endpoint.mirrorCheck();
+    assert.equal(brokenSummary.clean, false);
+    assert.equal(brokenSummary.missing.total, 1);
+    assert.deepEqual(brokenSummary.missing.sample, [
+      { owner: "SERVICE_JOB", id: jobDoc },
+    ]);
+    assert.equal(brokenSummary.orphan.total, 0);
 
     // the next write of the original row writes the copy again
     await prisma.serviceJobDocument.update({
@@ -386,6 +399,7 @@ describe("A kozos dokumentum-tar tukre", { skip: gate.mode === "skip" }, () => {
     });
     const healed = await run();
     assert.equal(healed.code, 0, healed.output);
+    assert.equal((await endpoint.mirrorCheck()).clean, true);
   });
 
   it("az eredeti sor torlese es a gazda torlese (cascade) viszi a masolatot", async () => {
