@@ -1093,6 +1093,7 @@ model User {
   /// A hibajegyekhez (ServiceJob) feltöltött csatolmányok.
   uploadedJobDocuments                ServiceJobDocument[]                @relation("ServiceJobDocumentUploadedBy")
   createdDocuments                    Document[]                          @relation("DocumentCreatedBy")
+  heldDocuments                       Document[]                          @relation("DocumentRetentionHoldBy")
   assignedTasks                       Task[]                              @relation("TaskAssignee")
   createdTasks                        Task[]                              @relation("TaskCreatedBy")
   closedTasks                         Task[]                              @relation("TaskClosedBy")
@@ -5857,14 +5858,25 @@ model Document {
   sha256         String       @db.VarChar(64)
   storageKey     String?
   caption        String?      @db.VarChar(500)
-  /// THE RETENTION CLASS (plan step 3): null until that step fixes the vocabulary and fills it. A cleanup must treat null as
-  /// "keep": a missing class is not an expired one.
+  /// THE RETENTION CLASS (plan step 3). The vocabulary is a database CHECK (`Document_retentionClass_known`): PERMANENT, HOST_LIFETIME,
+  /// ACCOUNTING_8Y, CLAIM_5Y, TRANSIENT. A mirrored row gets PERMANENT or HOST_LIFETIME from `document_retention_class_for` (the link's
+  /// owner type and role); a row whose class the owner has not decided stays null. A cleanup must treat null as "keep": a missing
+  /// class is not an expired one.
   retentionClass String?      @db.VarChar(64)
+  /// WHEN A DATED CLASS (ACCOUNTING_8Y, CLAIM_5Y, TRANSIENT) EXPIRES. Nothing fills it yet: the expiry rules wait for the owner's
+  /// decisions. A CHECK (`Document_retentionUntil_dated_class`) keeps a date off the classes that never expire.
+  retentionUntil DateTime?
+  /// THE HOLD: while it is set, no cleanup may remove the document, whatever its class and date. A hold without a reason, or a
+  /// reason without a hold, is refused by a CHECK (`Document_retentionHold_complete`).
+  retentionHoldAt     DateTime?
+  retentionHoldReason String?   @db.VarChar(300)
+  retentionHoldById   String?
   createdAt      DateTime     @default(now())
   createdById    String?
 
-  createdBy User?          @relation("DocumentCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
-  links     DocumentLink[]
+  createdBy       User?          @relation("DocumentCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  retentionHoldBy User?          @relation("DocumentRetentionHoldBy", fields: [retentionHoldById], references: [id], onDelete: SetNull)
+  links           DocumentLink[]
 
   @@index([sha256])
 }
