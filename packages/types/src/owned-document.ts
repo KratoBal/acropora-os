@@ -46,3 +46,12 @@ export const SUPPLIER_DOCUMENT_ROLES = [
   "OTHER",
 ] as const;
 export type SupplierDocumentRole = (typeof SUPPLIER_DOCUMENT_ROLES)[number];
+
+/**
+ * WHAT A DOCUMENT CAN BE FOR A PARTNER (step 2, the partner slice). A partner here is the CUSTOMER row, the partner master (the supplier is its
+ * role profile and has its own slice): the contract and "other". The documents are internal, as the supplier's. The contract's class is a
+ * decided NULL in the migration (the accountant's eight years from the document's date is the next slice's, `ACCOUNTING_8Y`); "other" lives with
+ * the partner (HOST_LIFETIME).
+ */
+export const PARTNER_DOCUMENT_ROLES = ["CONTRACT", "OTHER"] as const;
+export type PartnerDocumentRole = (typeof PARTNER_DOCUMENT_ROLES)[number];

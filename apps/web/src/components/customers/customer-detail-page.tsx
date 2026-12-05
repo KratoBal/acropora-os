@@ -18,15 +18,28 @@ import {
   hasPermission,
   huTaxNumberProblem,
   normalizeEuTaxNumber,
+  PARTNER_DOCUMENT_ROLES,
   PERMISSIONS,
   servedNavigationFeatures,
   type CustomerAddress,
   type CustomerDetail,
+  type PartnerDocumentRole,
   type UpdateCustomerAddressInput,
 } from "@acropora/types";
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import {
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
+import {
+  OwnedDocumentsCard,
+  type OwnedDocumentsApi,
+} from "@/components/documents/owned-documents-card";
+import { PilotThemeRoot } from "@/components/pilot/pilot-ui";
 import { useReturnTo } from "@/components/navigation-history";
 import { customersApi } from "@/lib/api/customers";
 import { navTaxpayerApi } from "@/lib/api/nav-taxpayer";
@@ -38,9 +51,16 @@ import {
   emptyAddress,
   parsePaymentDueDays,
 } from "./customer-form-parts";
+import { PARTNER_DOCUMENT_ROLE_LABEL } from "./customer-document-labels";
 import { CustomerOrdersPanel } from "./customer-orders-panel";
 import { CustomerPointsPanel } from "./customer-points-panel";
 import { LoyaltyCardPanel } from "./loyalty-card-panel";
+
+/** The partner's document roles, as the upload offers them, in the order of the shared list; the first is the default. */
+const PARTNER_DOCUMENT_ROLE_OPTIONS = PARTNER_DOCUMENT_ROLES.map((value) => ({
+  value,
+  label: PARTNER_DOCUMENT_ROLE_LABEL[value],
+}));
 
 const ADDRESS_TITLE: Record<CustomerAddress["type"], string> = {
   BILLING: "Számlázási cím",
@@ -106,6 +126,21 @@ export function CustomerDetailPage({ customerId }: { customerId: string }) {
   // the loyalty card's panel only where the card is on (the server's `LOYALTY_CARD`; off live until the release, acrobot 65143)
   const loyaltyCard = servedNavigationFeatures(session?.navigation).has(
     "loyalty-card",
+  );
+  // the partner's documents (t-20261204-dokumodell-tar, step 2); memoised, because the card reloads when its api changes. Before the early returns below: a hook
+  const documentsApi = useMemo<OwnedDocumentsApi<PartnerDocumentRole>>(
+    () => ({
+      list: (signal) => customersApi.documents(token, customerId, signal),
+      upload: (role, files) =>
+        customersApi.uploadDocuments(token, customerId, role, files),
+      download: (id) => customersApi.downloadDocument(token, customerId, id),
+      thumbnail: (id) =>
+        customersApi.downloadDocumentThumbnail(token, customerId, id),
+      setCaption: (id, caption) =>
+        customersApi.setDocumentCaption(token, customerId, id, caption),
+      remove: (id) => customersApi.deleteDocument(token, customerId, id),
+    }),
+    [token, customerId],
   );
 
   const [customer, setCustomer] = useState<CustomerDetail | null>(null);
@@ -617,6 +652,21 @@ export function CustomerDetailPage({ customerId }: { customerId: string }) {
           customerId={customer.id}
           savedEmail={customer.email}
         />
+      ) : null}
+
+      {/* the partner's documents (t-20261204-dokumodell-tar, step 2): not on a supplier's mirror row, whose real record is the supplier's page. This page is not
+          pilot-themed (the theme sits on the page roots, never on the html), so the card brings its own theme root */}
+      {!mirror ? (
+        <PilotThemeRoot>
+          <OwnedDocumentsCard
+            key={customer.id}
+            api={documentsApi}
+            roles={PARTNER_DOCUMENT_ROLE_OPTIONS}
+            canManage={canManage}
+            ownerLabel="a partnerről"
+            emptyText="Ehhez a partnerhez még nincs szerződés vagy más dokumentum."
+          />
+        </PilotThemeRoot>
       ) : null}
     </div>
   );

@@ -11,6 +11,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CustomerDetailPage } from "./customer-detail-page";
 
+// the documents card brings its own pilot theme root, which needs the font loader mocked (see the other pilot tests)
+vi.mock("next/font/local", () => ({
+  default: () => ({ className: "pilot-inter-stub" }),
+}));
 vi.mock("next/navigation", () => ({
   usePathname: () => "/vevok/customer-1",
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
@@ -30,6 +34,13 @@ const api = vi.hoisted(() => ({
   // the points and orders panels (card 5cb844bf)
   orders: vi.fn(),
   refreshUnasPoints: vi.fn(),
+  // the partner's documents (t-20261204-dokumodell-tar, step 2)
+  documents: vi.fn(),
+  uploadDocuments: vi.fn(),
+  downloadDocument: vi.fn(),
+  downloadDocumentThumbnail: vi.fn(),
+  setDocumentCaption: vi.fn(),
+  deleteDocument: vi.fn(),
 }));
 vi.mock("@/lib/api/customers", () => ({ customersApi: api }));
 vi.mock("@/lib/api/nav-taxpayer", () => ({
@@ -122,6 +133,7 @@ beforeEach(() => {
   auth.loyaltyCard = false;
   api.detail.mockResolvedValue(customer());
   api.orders.mockResolvedValue({ items: [], total: 0 });
+  api.documents.mockResolvedValue({ items: [] });
   api.update.mockImplementation(
     async (_t: string, _id: string, input: object) =>
       customer({
@@ -146,6 +158,42 @@ describe("a vevő adatlapja", () => {
     auth.loyaltyCard = true;
     await render_();
     expect(screen.getByText("Digitális törzskártya")).toBeTruthy();
+  });
+
+  /**
+   * THE PARTNER'S DOCUMENTS (t-20261204-dokumodell-tar, step 2): the card is on a customer, with the partner's roles, and asks the customer's own list
+   * address; a customer row that only mirrors a supplier's profile shows none (its real record is the supplier's page, and the API refuses a
+   * new document on it). Asserting only the card would pass on a page that shows it everywhere, so both halves are here.
+   */
+  it("shows the documents card on a customer, with the partner's roles, and asks the customer's own list", async () => {
+    render(<CustomerDetailPage customerId="customer-1" />);
+
+    expect(
+      await screen.findByRole("heading", { name: "Dokumentumok" }),
+    ).toBeTruthy();
+    expect(
+      await screen.findByText(
+        "Ehhez a partnerhez még nincs szerződés vagy más dokumentum.",
+      ),
+    ).toBeTruthy();
+    expect(api.documents).toHaveBeenCalledWith(
+      "token-1",
+      "customer-1",
+      expect.anything(),
+    );
+    const options = screen
+      .getAllByRole("option")
+      .map((option) => option.textContent);
+    expect(options).toEqual(expect.arrayContaining(["Szerződés", "Egyéb"]));
+  });
+
+  it("shows no documents card on a supplier's mirror row", async () => {
+    api.detail.mockResolvedValue(customer({ partnerMirror: true }));
+    render(<CustomerDetailPage customerId="customer-1" />);
+
+    await screen.findByText("Partner vevő-tükör");
+    expect(screen.queryByRole("heading", { name: "Dokumentumok" })).toBeNull();
+    expect(api.documents).not.toHaveBeenCalled();
   });
 
   it("shows the customer's data, with the number, the type and the source", async () => {

@@ -278,6 +278,18 @@ export async function buildPreview(
         { keptId, mergedId },
       ),
     );
+  // A PARTNER DOKUMENTUMAI (a közös tár, t-20261204-dokumodell-tar 2. lépés): a kapcsolatuknak nincs idegen kulcsa a vevő-sorhoz, és az összevonás ma nem
+  // viszi át őket (a megszűnő sor archiválódik, a dokumentumok a lapján maradnának, ahol senki nem keresi). Előre megáll, és megnevezi az okot; az áthelyezés
+  // (a napló és a visszavonás vele) külön lépés.
+  if (mergedRow) {
+    const mergedDocuments = await tx.documentLink.count({
+      where: { ownerType: "PARTNER", ownerId: mergedId },
+    });
+    if (mergedDocuments > 0)
+      fields.blockers.push(
+        `A megszűnő partnerhez ${mergedDocuments} dokumentum tartozik: az összevonás ma nem viszi át őket, ezért előbb töröld vagy töltsd fel újra a megmaradó partnerhez.`,
+      );
+  }
   const blockers = [...rows.blockers, ...fields.blockers];
   const preview: PartnerMergePreview = {
     target: describeTarget(process.env.DATABASE_URL),
