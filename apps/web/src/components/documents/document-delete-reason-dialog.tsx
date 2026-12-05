@@ -118,9 +118,10 @@ export function DocumentDeleteReasonDialog({
           {`Megőrzés alatt álló dokumentum: ${fileName}`}
         </p>
         <p className="text-sm text-dusk-700">{serverMessage}</p>
+        {/* the server's sentence already says an administrator may delete it with a reason (t-20261205-dokumodell-kepek, 390 px screenshot) */}
         <p className="text-sm text-dusk-500">
-          Adminisztrátorként indokkal törölheted. Az indok, a neved és az
-          időpont az audit-naplóba kerül. A törlés nem vonható vissza.
+          Az indok, a neved és az időpont az audit-naplóba kerül. A törlés nem
+          vonható vissza.
         </p>
         <label className="block space-y-1">
           <span className="text-sm font-medium text-dusk-800">
