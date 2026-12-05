@@ -254,6 +254,26 @@ export interface ApproveMeasurementRecommendationInput {
  *
  * NO TEXT: counts, ids, timestamps, lengths and heading names only. The draft and the approved text never leave the server here.
  */
+/**
+ * WHY A REQUEST TO THE AI FAILED (t-20261205-ajanlas-bukott-keres): the category a failed "Ajánlás kérése" leaves in the audit log and the
+ * summary counts. No text of the request or of the answer, only the kind of failure.
+ */
+export const RECOMMENDATION_FAILURE_CATEGORIES = [
+  "NOT_CONFIGURED",
+  "TIMEOUT",
+  "UNREACHABLE",
+  "HTTP_4XX",
+  "HTTP_5XX",
+  "INVALID_RESPONSE",
+  "UNKNOWN",
+] as const;
+export type RecommendationFailureCategory =
+  (typeof RECOMMENDATION_FAILURE_CATEGORIES)[number];
+
+/** The audit log action of a failed request (the entity is the aquarium; no user, no text). */
+export const RECOMMENDATION_REQUEST_FAILED_ACTION =
+  "aquarium.measurement-recommendation.request-failed";
+
 export interface MeasurementRecommendationSummary {
   /** When the server counted (ISO). */
   countedAt: string;
@@ -284,6 +304,16 @@ export interface MeasurementRecommendationSummary {
     /** The headings found in the draft, in `RECOMMENDATION_HEADINGS` order: all three when the AI answered in the three-part form. */
     headings: RecommendationHeading[];
   }[];
+  /**
+   * The requests to the AI that FAILED (they leave no recommendation row, so this is the only place they show): the last 24 hours by category,
+   * and the newest failure ever. A failure the AI client could not name is UNKNOWN.
+   */
+  failedRequests: {
+    last24h: number;
+    byCategoryLast24h: Partial<Record<RecommendationFailureCategory, number>>;
+    lastFailedAt: string | null;
+    lastFailedCategory: RecommendationFailureCategory | null;
+  };
   /** Active products by their latest JEV water-effect result, and how many can give a candidate. */
   jevSupply: {
     byStatus: Record<string, number>;

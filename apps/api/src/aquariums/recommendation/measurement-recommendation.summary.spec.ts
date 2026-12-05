@@ -3,6 +3,8 @@ import { describe, it } from "node:test";
 
 import {
   byStatusOf,
+  failedRequestsOf,
+  failureCategoryOf,
   jevSupplyOf,
   latestDraftOf,
 } from "./measurement-recommendation.summary.js";
@@ -99,5 +101,68 @@ describe("jevSupplyOf", () => {
       byStatus: { VERIFIED: 2, UNVERIFIED: 1, CONFLICT: 1 },
       usable: 2,
     });
+  });
+});
+
+/*
+  THE FAILED REQUESTS (t-20261205-ajanlas-bukott-keres). WHAT TURNS IT RED: a failure counted in a wrong category, an unknown or missing
+  category not shown as UNKNOWN, the newest failure's time or category taken from the last day's rows (it must be the newest EVER), a count
+  taken from the capped rows instead of the exact one, anything but a count, a category and a time in the output.
+*/
+describe("failedRequestsOf", () => {
+  it("names a category the build knows, and UNKNOWN for anything else", () => {
+    assert.equal(failureCategoryOf({ category: "TIMEOUT" }), "TIMEOUT");
+    assert.equal(failureCategoryOf({ category: "VALAMI_MAS" }), "UNKNOWN");
+    assert.equal(failureCategoryOf({}), "UNKNOWN");
+    assert.equal(failureCategoryOf(null), "UNKNOWN");
+    assert.equal(failureCategoryOf(["TIMEOUT"]), "UNKNOWN");
+  });
+
+  it("counts by category from the rows and keeps the exact count apart; the newest ever carries its own time and category", () => {
+    const out = failedRequestsOf({
+      last24hCount: 7,
+      last24hRows: [
+        { metadata: { category: "TIMEOUT" } },
+        { metadata: { category: "TIMEOUT" } },
+        { metadata: { category: "HTTP_5XX", httpStatus: 502 } },
+        { metadata: null },
+      ],
+      newest: {
+        createdAt: new Date("2026-12-05T16:00:00Z"),
+        metadata: { category: "UNREACHABLE" },
+      },
+    });
+    assert.deepEqual(out, {
+      last24h: 7,
+      byCategoryLast24h: { TIMEOUT: 2, HTTP_5XX: 1, UNKNOWN: 1 },
+      lastFailedAt: "2026-12-05T16:00:00.000Z",
+      lastFailedCategory: "UNREACHABLE",
+    });
+  });
+
+  it("shows no failure at all as zero, no time and no category", () => {
+    assert.deepEqual(
+      failedRequestsOf({ last24hCount: 0, last24hRows: [], newest: null }),
+      {
+        last24h: 0,
+        byCategoryLast24h: {},
+        lastFailedAt: null,
+        lastFailedCategory: null,
+      },
+    );
+  });
+
+  it("keeps the last failure older than a day: the count is 0 and the time is still there", () => {
+    const out = failedRequestsOf({
+      last24hCount: 0,
+      last24hRows: [],
+      newest: {
+        createdAt: new Date("2026-12-01T08:00:00Z"),
+        metadata: { category: "NOT_CONFIGURED" },
+      },
+    });
+    assert.equal(out.last24h, 0);
+    assert.equal(out.lastFailedAt, "2026-12-01T08:00:00.000Z");
+    assert.equal(out.lastFailedCategory, "NOT_CONFIGURED");
   });
 });

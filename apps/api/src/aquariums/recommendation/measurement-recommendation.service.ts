@@ -3,12 +3,14 @@ import {
   ConflictException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
 } from "@nestjs/common";
 import { Prisma, prisma } from "@acropora/database";
 import {
   hasMalformedRecommendationToken,
   parseRecommendationText,
+  RECOMMENDATION_REQUEST_FAILED_ACTION,
   recommendationProductIds,
   type AquariumMeasurementOccasion,
   type AuthenticatedUser,
@@ -31,8 +33,10 @@ import {
   type RecommendationInput,
 } from "./measurement-recommendation.contract.js";
 import { recommendationDeviations } from "./measurement-recommendation.deviations.js";
+import { RecommendationAiFailure } from "./measurement-recommendation.ai-client.js";
 import {
   byStatusOf,
+  failedRequestsOf,
   jevSupplyOf,
   latestDraftOf,
 } from "./measurement-recommendation.summary.js";
@@ -44,6 +48,8 @@ export const RECOMMENDATION_EXAMPLE_COUNT = 3;
 /** Az összesítő legújabb vázlatainak száma, és a „friss” kérés ablaka. */
 const LATEST_DRAFTS = 5;
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** How many of the last day's failed-request rows are read for the split by category (the count itself is exact). */
+const FAILED_ROWS_CAP = 1000;
 
 type Row = Prisma.AquariumMeasurementRecommendationGetPayload<{
   include: { approvedBy: { select: { displayName: true } } };
@@ -150,6 +156,8 @@ export function pickExamples(
  */
 @Injectable()
 export class MeasurementRecommendationService {
+  private readonly logger = new Logger(MeasurementRecommendationService.name);
+
   constructor(
     private readonly measurements: AquariumMeasurementsRepository,
     private readonly aquariums: AquariumsService,
@@ -232,11 +240,18 @@ export class MeasurementRecommendationService {
         input: row.input as unknown as RecommendationInput,
       })),
     );
-    const answer = await this.ai.recommend({
-      ...input,
-      candidates,
-      examples: examples.map((e) => e.example),
-    });
+    let answer;
+    try {
+      answer = await this.ai.recommend({
+        ...input,
+        candidates,
+        examples: examples.map((e) => e.example),
+      });
+    } catch (error) {
+      // a failed request throws before the upsert, so it would leave NO trace in the data: the audit row is the trace (t-20261205-ajanlas-bukott-keres)
+      await this.recordFailedRequest(aquariumId, occasionId, error);
+      throw error;
+    }
     const measuredAt = new Date(occasion.measuredAt);
     const data = {
       input: input as unknown as Prisma.InputJsonValue,
@@ -256,6 +271,34 @@ export class MeasurementRecommendationService {
       include: { approvedBy: { select: { displayName: true } } },
     });
     return this.view(row);
+  }
+
+  /**
+   * THE TRACE OF A FAILED REQUEST: one audit row, no user and no text, the aquarium, the measurement occasion, the kind of failure and the HTTP
+   * status the AI answered with. It never hides the original error: a trace that cannot be written is only logged by a fixed code.
+   */
+  private async recordFailedRequest(
+    aquariumId: string,
+    occasionId: string,
+    error: unknown,
+  ): Promise<void> {
+    const failure = error instanceof RecommendationAiFailure ? error : null;
+    try {
+      await prisma.auditLog.create({
+        data: {
+          action: RECOMMENDATION_REQUEST_FAILED_ACTION,
+          entityType: "Aquarium",
+          entityId: aquariumId,
+          metadata: {
+            occasionId,
+            category: failure?.category ?? "UNKNOWN",
+            httpStatus: failure?.httpStatus ?? null,
+          },
+        },
+      });
+    } catch {
+      this.logger.warn("RECOMMENDATION_FAILURE_TRACE_NOT_WRITTEN");
+    }
   }
 
   async saveDraft(
@@ -346,6 +389,9 @@ export class MeasurementRecommendationService {
       emptyLists,
       latest,
       jevRows,
+      failedCount,
+      failedRows,
+      failedNewest,
     ] = await Promise.all([
       table.count(),
       table.count({ where: { aiDraft: { not: null } } }),
@@ -379,6 +425,26 @@ export class MeasurementRecommendationService {
         },
       }),
       latestJevEffectRows(prisma, { activeProductsOnly: true }),
+      prisma.auditLog.count({
+        where: {
+          action: RECOMMENDATION_REQUEST_FAILED_ACTION,
+          createdAt: { gt: new Date(now.getTime() - DAY_MS) },
+        },
+      }),
+      prisma.auditLog.findMany({
+        where: {
+          action: RECOMMENDATION_REQUEST_FAILED_ACTION,
+          createdAt: { gt: new Date(now.getTime() - DAY_MS) },
+        },
+        orderBy: { createdAt: "desc" },
+        take: FAILED_ROWS_CAP,
+        select: { metadata: true },
+      }),
+      prisma.auditLog.findFirst({
+        where: { action: RECOMMENDATION_REQUEST_FAILED_ACTION },
+        orderBy: { createdAt: "desc" },
+        select: { createdAt: true, metadata: true },
+      }),
     ]);
     return {
       countedAt: now.toISOString(),
@@ -399,6 +465,11 @@ export class MeasurementRecommendationService {
         lastRequestedAt: span._max.aiRequestedAt?.toISOString() ?? null,
       },
       latestDrafts: latest.map(latestDraftOf),
+      failedRequests: failedRequestsOf({
+        last24hCount: failedCount,
+        last24hRows: failedRows,
+        newest: failedNewest,
+      }),
       jevSupply: jevSupplyOf(jevRows),
     };
   }
