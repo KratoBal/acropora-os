@@ -83,6 +83,9 @@ describe("assetDeletionRefusal", () => {
         id: "d1",
         fileName: "szamla.pdf",
         reason: "örök megőrzésű (PERMANENT), nem jár le",
+        held: false,
+        retentionClass: "PERMANENT",
+        retentionUntil: null,
       },
     ];
     const alone = refusalOf(none, retained) ?? "";

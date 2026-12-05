@@ -47,6 +47,10 @@ export interface RetainedDocument {
   fileName: string;
   /** One sentence in Hungarian, the reason a person can check against the row. */
   reason: string;
+  /** A hold cannot be overridden by anyone; every other reason can, on a document-row deletion, by an administrator with a reason. */
+  held: boolean;
+  retentionClass: string | null;
+  retentionUntil: Date | null;
 }
 
 type HostOwnerType = "SERVICE_JOB" | "WORKSHEET" | "ASSET";
@@ -111,7 +115,14 @@ function decide(
   for (const row of rows) {
     const reason = hostDeletionBlock(row, now);
     if (reason !== null)
-      retained.push({ id: row.id, fileName: row.fileName, reason });
+      retained.push({
+        id: row.id,
+        fileName: row.fileName,
+        reason,
+        held: row.retentionHoldAt !== null,
+        retentionClass: row.retentionClass,
+        retentionUntil: row.retentionUntil,
+      });
   }
   return retained;
 }
@@ -175,16 +186,101 @@ export function describeRetainedDocuments(
 }
 
 /**
- * Thrown by a document-row deletion that was refused, from inside its transaction (nothing was written). A `ConflictException`, so the
- * endpoint answers 409 with the sentence, and the caller of the repository needs no mapping of its own.
+ * Thrown by a refused deletion, from inside its transaction (nothing was written). A `ConflictException`, so the endpoint answers 409 with
+ * the sentence, and the caller of the repository needs no mapping of its own. A document-ROW deletion names what unblocks it (a hold must be
+ * lifted first; any other reason can be overridden by an administrator with a reason); a HOST deletion names nothing, because it cannot be
+ * overridden: a host must not take a document with a claim along as a side effect.
  */
 export class DocumentRetainedException extends ConflictException {
   constructor(
     readonly retained: readonly RetainedDocument[],
     subject = "A dokumentum",
+    options: { rowDeletion?: boolean } = {},
   ) {
+    const hint = !options.rowDeletion
+      ? ""
+      : retained.some((doc) => doc.held)
+        ? " A visszatartást előbb fel kell oldani."
+        : " Adminisztrátor indok megadásával törölheti.";
     super(
-      `${subject} megőrzés alatt áll, ezért nem törölhető: ${describeRetainedDocuments(retained)}.`,
+      `${subject} megőrzés alatt áll, ezért nem törölhető: ${describeRetainedDocuments(retained)}.${hint}`,
     );
   }
+}
+
+/**
+ * THE ONE WAY A DOCUMENT WITH A CLAIM CAN BE DELETED (acrobot 66351, 2026-12-05): the ROW of a PERMANENT or not-yet-expired document goes
+ * when an OWNER or ADMIN gives a reason, and the audit log records who, when, which document, which class and why. Everything else stays a
+ * 409: a non-administrator, an administrator without a reason, and ANY document under a hold (a hold is stronger and has to be lifted first).
+ * A HOST deletion has no such way: an invoice must not leave with its asset as a side effect.
+ */
+export const RETENTION_OVERRIDE_ACTION = "document.retention_overridden";
+
+export interface RetentionOverride {
+  /** The administrator's reason, trimmed; the endpoint already refused a reason shorter than the DTO allows. */
+  reason: string;
+  actorRole: string;
+}
+
+/**
+ * The override this caller may use, or `undefined`. Only an internal OWNER or ADMIN (no partner or supplier binding) with a non-empty reason
+ * has one; the same test the other administrator-only paths use.
+ */
+export function retentionOverrideFor(
+  user: {
+    role: string;
+    customerId?: string | null;
+    supplierId?: string | null;
+  },
+  reason: string | undefined,
+): RetentionOverride | undefined {
+  const text = reason?.trim();
+  if (!text) return undefined;
+  if (!["OWNER", "ADMIN"].includes(user.role)) return undefined;
+  if (user.customerId || user.supplierId) return undefined;
+  return { reason: text, actorRole: user.role };
+}
+
+/**
+ * The guard a document-ROW deletion runs INSIDE its transaction, before it removes the row. It locks the `Document` row first (`FOR UPDATE`) and
+ * only then reads the class and the hold: a concurrent hold either waits for the deletion (and then has nothing to hold) or commits first and
+ * is seen after the lock. Without the lock, READ COMMITTED lets the deletion pass a hold set in between.
+ *
+ * Returns when the row may go. When it goes ONLY because of an override, the audit entry is written here, in the same transaction, so the
+ * deletion and its record stand or fall together.
+ */
+export async function guardDocumentRowDeletion(
+  tx: Pick<Prisma.TransactionClient, "document" | "auditLog" | "$queryRaw">,
+  input: {
+    documentId: string;
+    host: { type: HostOwnerType; id: string };
+    actorUserId: string | null;
+    override?: RetentionOverride;
+  },
+): Promise<void> {
+  await tx.$queryRaw`SELECT "id" FROM "Document" WHERE "id" = ${input.documentId} FOR UPDATE`;
+  const retained = await retainedDocumentsAmong(tx, [input.documentId]);
+  const [document] = retained;
+  if (!document) return;
+  if (document.held || !input.override)
+    throw new DocumentRetainedException(retained, "A dokumentum", {
+      rowDeletion: true,
+    });
+  await tx.auditLog.create({
+    data: {
+      userId: input.actorUserId,
+      action: RETENTION_OVERRIDE_ACTION,
+      entityType: "Document",
+      entityId: document.id,
+      metadata: {
+        hostType: input.host.type,
+        hostId: input.host.id,
+        fileName: document.fileName,
+        retentionClass: document.retentionClass,
+        retentionUntil: document.retentionUntil?.toISOString() ?? null,
+        reason: input.override.reason,
+        actorRole: input.override.actorRole,
+      } satisfies Prisma.JsonObject,
+    },
+  });
 }

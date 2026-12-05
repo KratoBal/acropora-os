@@ -1,5 +1,6 @@
 import { assetDocumentKindForUpload } from "./uploaded-file-type.js";
 import { partnerScopeOf } from "../auth/partner-scope.util.js";
+import { DeleteDocumentDto } from "../documents/delete-document.dto.js";
 import { DOCUMENT_UPLOAD_LIMITS } from "../documents/document-upload-limits.js";
 import {
   Body,
@@ -677,9 +678,16 @@ export class ServiceAssetsController {
   async deleteDocument(
     @Param("id") id: string,
     @Param("documentId") documentId: string,
+    @Body() input: DeleteDocumentDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    await this.service.deleteDocument(id, documentId, user.id, user);
+    await this.service.deleteDocument(
+      id,
+      documentId,
+      user.id,
+      user,
+      input.reason,
+    );
     return { ok: true as const };
   }
 }

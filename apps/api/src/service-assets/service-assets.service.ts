@@ -83,6 +83,7 @@ import {
   type DocumentStore,
 } from "./document-store/document-store.js";
 import { DOCUMENT_STORE } from "./document-store/document-store.provider.js";
+import { retentionOverrideFor } from "../documents/document-retention-guard.js";
 import { assertStorageKeyMatches } from "./document-store/document-storage-key.js";
 import { documentStoreEnabled } from "./document-store/document-store.provider.js";
 import {
@@ -1175,6 +1176,7 @@ export class ServiceAssetsService {
     documentId: string,
     actorUserId: string,
     user: AuthenticatedUser,
+    reason?: string,
   ) {
     const { scope } = await this.latasiHatokor(user);
     const removed = await this.repository.deleteDocument(
@@ -1182,6 +1184,7 @@ export class ServiceAssetsService {
       documentId,
       actorUserId,
       scope,
+      retentionOverrideFor(user, reason),
     );
     if (!removed) throw new NotFoundException("A dokumentum nem található.");
     // A FAJL A COMMIT UTAN TORLODIK A TAROLOBOL (kartya 43178945: eddig arvan maradt). Ha a torles elbukik, a fajl szemet, nem adatvesztes: az egyeztetes megtalalja.

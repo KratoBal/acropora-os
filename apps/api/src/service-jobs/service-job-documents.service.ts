@@ -23,6 +23,7 @@ import {
 } from "../documents/document-intake.js";
 import { sumDocumentBytesInUse } from "../documents/document-bytes-in-use.js";
 import { normalizeDocumentCaption } from "../documents/document-caption.js";
+import { retentionOverrideFor } from "../documents/document-retention-guard.js";
 import { assertStorageKeyMatches } from "../service-assets/document-store/document-storage-key.js";
 import {
   documentUnavailableMessage,
@@ -302,6 +303,7 @@ export class ServiceJobDocumentsService {
     id: string,
     documentId: string,
     user: AuthenticatedUser,
+    reason?: string,
   ) {
     await this.requireVisibleJob(id, user);
 
@@ -309,6 +311,7 @@ export class ServiceJobDocumentsService {
       id,
       documentId,
       user.id,
+      retentionOverrideFor(user, reason),
     );
     if (!removed) throw new NotFoundException("A csatolmány nem található.");
 

@@ -62,9 +62,10 @@ import {
 import { sumDocumentBytesInUse } from "../documents/document-bytes-in-use.js";
 import {
   DocumentRetainedException,
-  retainedDocumentsAmong,
+  guardDocumentRowDeletion,
   retainedDocumentsOfHosts,
   type RetainedDocument,
+  type RetentionOverride,
 } from "../documents/document-retention-guard.js";
 import { isPrismaUniqueConstraintViolation } from "../common/prisma-error.util.js";
 import { withUniqueCode } from "../common/unique-code.util.js";
@@ -2701,6 +2702,7 @@ export class ServiceAssetsRepository extends Repository {
     documentId: string,
     actorUserId: string,
     scope: PartnerScope,
+    override?: RetentionOverride,
   ) {
     return prisma.$transaction(async (tx) => {
       const document = await tx.assetDocument.findFirst({
@@ -2756,12 +2758,15 @@ export class ServiceAssetsRepository extends Repository {
       if (!rowBelongsToScope(document.asset, scope)) return false;
       if (!scopeMaySeeDocumentType(document.type, scope)) return false;
       /*
-          A MEGORZES KERDEZ, MIELOTT A SOR MEGY (OS retention guard). A `Document` sort elobb zarolja (`FOR UPDATE`), es csak utana olvassa a holdot es az osztalyt: egy egyideju
-          hold-beallitas vagy megvarja a torlest, vagy elobb commitol, es akkor a zar utan mar latjuk. A hatokor-szuresek UTAN fut, hogy a letezes se szivarogjon: aki a sort nem latja, 404-et kap.
+          A MEGORZES KERDEZ, MIELOTT A SOR MEGY (`documents/document-retention-guard.ts`). A hatokor-szuresek UTAN fut, hogy a letezes se szivarogjon: aki a sort nem latja, 404-et kap.
+          A hold mindig tilt; a tobbi okot (orok, lejaratlan lejaratos osztaly) OWNER/ADMIN indokkal felulirhatja, es akkor az audit naplo rogziti.
       */
-      await tx.$queryRaw`SELECT "id" FROM "Document" WHERE "id" = ${document.id} FOR UPDATE`;
-      const retained = await retainedDocumentsAmong(tx, [document.id]);
-      if (retained.length > 0) throw new DocumentRetainedException(retained);
+      await guardDocumentRowDeletion(tx, {
+        documentId: document.id,
+        host: { type: "ASSET", id: assetId },
+        actorUserId,
+        override,
+      });
       await tx.assetDocument.delete({ where: { id: document.id } });
       await tx.assetEvent.create({
         data: {

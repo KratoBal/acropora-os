@@ -9,6 +9,8 @@ import { prisma } from "@acropora/database";
 import type { AuthenticatedUser } from "@acropora/types";
 
 import { integrationDatabaseGate } from "../common/integration-database.js";
+import { DeleteDocumentDto } from "../documents/delete-document.dto.js";
+import { RETENTION_OVERRIDE_ACTION } from "../documents/document-retention-guard.js";
 import { InMemoryDocumentStore } from "./document-store/in-memory-document-store.js";
 import { ServiceAssetsController } from "./service-assets.controller.js";
 import { ServiceAssetsRepository } from "./service-assets.repository.js";
@@ -39,6 +41,10 @@ const INTERNAL_USER = {
   customerId: null,
   supplierId: null,
 } as AuthenticatedUser;
+
+const NO_REASON = new DeleteDocumentDto();
+const withReason = (reason: string) =>
+  Object.assign(new DeleteDocumentDto(), { reason });
 
 describe(
   "az eszköz törlése és dokumentumának törlése: megőrzés és árva fájl (valódi adatbázis)",
@@ -282,7 +288,8 @@ describe(
       const documentId = await storedDocument(id, "INVOICE");
 
       await assert.rejects(
-        () => controller.deleteDocument(id, documentId, INTERNAL_USER),
+        () =>
+          controller.deleteDocument(id, documentId, NO_REASON, INTERNAL_USER),
         ConflictException,
       );
       await assertStayed(id, documentId);
@@ -301,8 +308,8 @@ describe(
       const inline = await inlineDocument(id);
       const user = { ...INTERNAL_USER, id: actorId } as AuthenticatedUser;
 
-      await controller.deleteDocument(id, stored, user);
-      await controller.deleteDocument(id, inline, user);
+      await controller.deleteDocument(id, stored, NO_REASON, user);
+      await controller.deleteDocument(id, inline, NO_REASON, user);
 
       assert.equal(
         await prisma.assetDocument.count({
@@ -311,6 +318,151 @@ describe(
         0,
       );
       assert.equal(await inStore(id, stored), false, "árva fájl maradt");
+    });
+
+    /**
+     * THE ONE WAY OUT (acrobot 66351): a wrongly uploaded invoice (PERMANENT) can be removed, by an administrator, with a reason, and the audit log
+     * records who, when, which document, which class and why. A non-administrator, a missing reason and a hold all stay 409.
+     */
+    describe("a feltöltött számla sorának törlése indokkal", () => {
+      const admin = () =>
+        ({ ...INTERNAL_USER, id: actorId, role: "ADMIN" }) as AuthenticatedUser;
+      const auditOf = (documentId: string) =>
+        prisma.auditLog.findMany({
+          where: { action: RETENTION_OVERRIDE_ACTION, entityId: documentId },
+        });
+
+      it("az adminisztrátor indokkal törölheti: a sor, a tükör és a fájl megy, és az audit napló rögzíti a felülírást", async () => {
+        const id = await asset();
+        const documentId = await storedDocument(id, "INVOICE");
+
+        await controller.deleteDocument(
+          id,
+          documentId,
+          withReason("hibás feltöltés"),
+          admin(),
+        );
+
+        assert.equal(
+          await prisma.assetDocument.count({ where: { id: documentId } }),
+          0,
+        );
+        assert.equal(
+          await prisma.document.count({ where: { id: documentId } }),
+          0,
+        );
+        assert.equal(await inStore(id, documentId), false);
+        const [entry, ...rest] = await auditOf(documentId);
+        assert.equal(rest.length, 0, "pontosan egy bejegyzés");
+        assert.equal(entry?.userId, actorId);
+        assert.equal(entry?.entityType, "Document");
+        assert.deepEqual(
+          { ...(entry?.metadata as Record<string, unknown>) },
+          {
+            hostType: "ASSET",
+            hostId: id,
+            fileName: (entry?.metadata as { fileName: string }).fileName,
+            retentionClass: "PERMANENT",
+            retentionUntil: null,
+            reason: "hibás feltöltés",
+            actorRole: "ADMIN",
+          },
+        );
+        assert.ok(entry && Date.now() - entry.createdAt.getTime() < 60_000);
+      });
+
+      it("a lejáratlan lejáratos osztályú dokumentum sorát is törölheti indokkal, és a lejárat az audit naplóban marad", async () => {
+        const id = await asset();
+        const documentId = await storedDocument(id, "PHOTO");
+        await prisma.document.update({
+          where: { id: documentId },
+          data: {
+            retentionClass: "ACCOUNTING_8Y",
+            retentionUntil: new Date("2099-01-01T00:00:00Z"),
+          },
+        });
+
+        await controller.deleteDocument(
+          id,
+          documentId,
+          withReason("hibás feltöltés"),
+          admin(),
+        );
+
+        assert.equal(
+          await prisma.document.count({ where: { id: documentId } }),
+          0,
+        );
+        const [entry] = await auditOf(documentId);
+        assert.equal(
+          (entry?.metadata as { retentionUntil: string }).retentionUntil,
+          "2099-01-01T00:00:00.000Z",
+        );
+      });
+
+      it("indok nélkül az adminisztrátornak is 409, és megmarad minden, naplóbejegyzés nélkül", async () => {
+        const id = await asset();
+        const documentId = await storedDocument(id, "INVOICE");
+
+        await assert.rejects(
+          () => controller.deleteDocument(id, documentId, NO_REASON, admin()),
+          (error: Error) =>
+            error instanceof ConflictException &&
+            error.message.includes(
+              "Adminisztrátor indok megadásával törölheti",
+            ),
+        );
+        await assertStayed(id, documentId);
+        assert.equal((await auditOf(documentId)).length, 0);
+      });
+
+      it("a nem adminisztrátornak indokkal is 409 (a MANAGER sem írhatja felül), és megmarad minden", async () => {
+        const id = await asset();
+        const documentId = await storedDocument(id, "INVOICE");
+        const manager = { ...admin(), role: "MANAGER" } as AuthenticatedUser;
+
+        await assert.rejects(
+          () =>
+            controller.deleteDocument(
+              id,
+              documentId,
+              withReason("hibás feltöltés"),
+              manager,
+            ),
+          ConflictException,
+        );
+        await assertStayed(id, documentId);
+        assert.equal((await auditOf(documentId)).length, 0);
+      });
+
+      it("a visszatartott dokumentumot az adminisztrátor sem törölheti indokkal: előbb fel kell oldani a visszatartást", async () => {
+        const id = await asset();
+        const documentId = await storedDocument(id, "INVOICE");
+        await hold(documentId);
+
+        await assert.rejects(
+          () =>
+            controller.deleteDocument(
+              id,
+              documentId,
+              withReason("hibás feltöltés"),
+              admin(),
+            ),
+          (error: Error) =>
+            error instanceof ConflictException &&
+            error.message.includes("A visszatartást előbb fel kell oldani"),
+        );
+        await assertStayed(id, documentId);
+        assert.equal((await auditOf(documentId)).length, 0);
+      });
+
+      it("az eszköz törlésére nincs ilyen út: az adminisztrátor indokkal sem viheti el a számlát az eszközzel", async () => {
+        const id = await asset();
+        const documentId = await storedDocument(id, "INVOICE");
+
+        await assert.rejects(() => controller.remove(id), ConflictException);
+        await assertStayed(id, documentId);
+      });
     });
 
     /**
@@ -386,7 +538,12 @@ describe(
       });
       await holdSet;
 
-      const deletion = controller.deleteDocument(id, documentId, INTERNAL_USER);
+      const deletion = controller.deleteDocument(
+        id,
+        documentId,
+        NO_REASON,
+        INTERNAL_USER,
+      );
       await new Promise((resolve) => setTimeout(resolve, 300));
       release();
       await holder;
