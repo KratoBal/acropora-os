@@ -51,6 +51,24 @@ describe(
       await prisma.document.deleteMany({
         where: { fileName: { startsWith: PREFIX } },
       });
+      // the merge test leaves a log row (and its aliases and events) that point at the customers: they go first
+      const ids = (
+        await prisma.customer.findMany({
+          where: { customerNumber: { startsWith: PREFIX } },
+          select: { id: true },
+        })
+      ).map((row) => row.id);
+      if (ids.length > 0) {
+        await prisma.customerAlias.deleteMany({
+          where: { customerId: { in: ids } },
+        });
+        await prisma.customerMergeLog.deleteMany({
+          where: { OR: [{ keptId: { in: ids } }, { mergedId: { in: ids } }] },
+        });
+        await prisma.domainEvent.deleteMany({
+          where: { aggregateId: { in: ids } },
+        });
+      }
       await prisma.customer.deleteMany({
         where: { customerNumber: { startsWith: PREFIX } },
       });
