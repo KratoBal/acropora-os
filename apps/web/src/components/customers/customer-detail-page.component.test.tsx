@@ -148,6 +148,26 @@ describe("a vevő adatlapja", () => {
     expect(screen.getByText("Digitális törzskártya")).toBeTruthy();
   });
 
+  /**
+   * THE PARTNER'S DOCUMENTS (t-20261204-dokumodell-tar, step 2): the customer page carries ONE LINK to the documents page (a pilot page of its own: this
+   * screen is not pilot, and a pilot card inside it would break the repo's keep-the-styles-apart guard). A customer row that only mirrors a supplier's profile
+   * has none: its real record is the supplier's page. Asserting only the link would pass on a page that shows it on mirror rows too, so both halves are here.
+   */
+  it("links to the partner's documents page, with the customer's own address", async () => {
+    render(<CustomerDetailPage customerId="customer-1" />);
+
+    const link = await screen.findByRole("link", { name: "Megnyitás" });
+    expect(link.getAttribute("href")).toBe("/vevok/customer-1/dokumentumok");
+  });
+
+  it("offers no documents link on a supplier's mirror row", async () => {
+    api.detail.mockResolvedValue(customer({ partnerMirror: true }));
+    render(<CustomerDetailPage customerId="customer-1" />);
+
+    await screen.findByText("Partner vevő-tükör");
+    expect(screen.queryByRole("link", { name: "Megnyitás" })).toBeNull();
+  });
+
   it("shows the customer's data, with the number, the type and the source", async () => {
     await render_();
     expect(screen.getByText("Fővárosi Állat- és Növénykert")).toBeTruthy();

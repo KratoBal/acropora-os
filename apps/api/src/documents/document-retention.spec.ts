@@ -130,6 +130,84 @@ describe("retentionVerdict", () => {
     assert.match(v.reason, /DELETE_ME/);
   });
 
+  /*
+    THE HOST-BOUND LINKS (t-20261205-dokumodell-torlo, c2): the signed worksheet sheet and every partner-order document carry state
+    their host reads, so an expired one stays while the host lives. MI PIROSÍT: if the cleanup named one; if the rule spread to the
+    other worksheet roles (a generated sheet, a photo); if it won over a hold (the hold is asked first and keeps its "would have
+    expired" flag); if a document with one host-bound link among several were named.
+  */
+  it("keeps an expired signed worksheet sheet and an expired partner-order document while their host lives", () => {
+    for (const link of [
+      { ownerType: "WORKSHEET", ownerId: "w1", role: "SIGNED_SHEET" },
+      { ownerType: "ORDER", ownerId: "o1", role: "SIGNED_ORDER_FORM" },
+      { ownerType: "ORDER", ownerId: "o1", role: "INVOICE" },
+    ]) {
+      const v = retentionVerdict(
+        row({
+          retentionClass: "ACCOUNTING_8Y",
+          retentionUntil: PAST,
+          links: [link],
+        }),
+        NOW,
+      );
+      assert.equal(v.decision, "keep-host-bound", link.role);
+      assert.match(v.reason, new RegExp(`${link.ownerType}:${link.role}`));
+    }
+  });
+
+  it("the host-bound rule is the signed sheet's only, among the worksheet roles", () => {
+    const v = retentionVerdict(
+      row({
+        retentionClass: "TRANSIENT",
+        retentionUntil: PAST,
+        links: [
+          { ownerType: "WORKSHEET", ownerId: "w1", role: "GENERATED_SHEET" },
+        ],
+      }),
+      NOW,
+    );
+    assert.equal(v.decision, "would-remove");
+  });
+
+  it("a hold still comes first on a host-bound row, and one host-bound link among several keeps the document", () => {
+    const held = retentionVerdict(
+      row({
+        retentionClass: "ACCOUNTING_8Y",
+        retentionUntil: PAST,
+        retentionHoldAt: NOW,
+        retentionHoldReason: "ado-ellenorzes",
+        links: [{ ownerType: "ORDER", ownerId: "o1", role: "INVOICE" }],
+      }),
+      NOW,
+    );
+    assert.equal(held.decision, "keep-held");
+    assert.equal(held.heldButExpired, true);
+    const mixed = retentionVerdict(
+      row({
+        retentionClass: "ACCOUNTING_8Y",
+        retentionUntil: PAST,
+        links: [
+          { ownerType: "SUPPLIER", ownerId: "s1", role: "CONTRACT" },
+          { ownerType: "ORDER", ownerId: "o1", role: "OTHER" },
+        ],
+      }),
+      NOW,
+    );
+    assert.equal(mixed.decision, "keep-host-bound");
+  });
+
+  it("an expired supplier contract (an own document, no host state) is named", () => {
+    const v = retentionVerdict(
+      row({
+        retentionClass: "ACCOUNTING_8Y",
+        retentionUntil: PAST,
+        links: [{ ownerType: "SUPPLIER", ownerId: "s1", role: "CONTRACT" }],
+      }),
+      NOW,
+    );
+    assert.equal(v.decision, "would-remove");
+  });
+
   it("the vocabulary and the dated subset agree", () => {
     for (const c of DATED_RETENTION_CLASSES)
       assert.ok((RETENTION_CLASSES as readonly string[]).includes(c));

@@ -140,11 +140,12 @@ describe("A szallito dokumentumai", { skip: gate.mode === "skip" }, () => {
       })
     ).retentionClass;
 
-  it("a szerződés döntött NULL osztályt kap és gazdátlanul marad az utolsó leválasztás után; az árlista és az egyéb HOST_LIFETIME, és a leválasztás viszi", async () => {
+  it("a szerződés ACCOUNTING_8Y osztályt kap (c2) és gazdátlanul marad az utolsó leválasztás után; az árlista és az egyéb HOST_LIFETIME, és a leválasztás viszi", async () => {
     const id = await supplier();
     const owner = { ownerType: "SUPPLIER" as const, ownerId: id };
     const expected: Record<string, string | null> = {
-      CONTRACT: null,
+      // c2 (t-20261205-dokumodell-torlo): a contract supports invoices, 8 years from the day it was stored
+      CONTRACT: "ACCOUNTING_8Y",
       PRICE_LIST: "HOST_LIFETIME",
       OTHER: "HOST_LIFETIME",
     };
