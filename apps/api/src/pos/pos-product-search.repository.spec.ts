@@ -93,6 +93,44 @@ describe("POS search package flag", () => {
       query.select.product.select.unasSnapshot.select.isPackageProduct,
       true,
     );
-    assert.equal(query.where.OR[2].barcodes.some.code.contains, "SKU");
+    assert.equal(query.where.AND[0].OR[2].barcodes.some.code.contains, "SKU");
+  });
+});
+
+/*
+  WORD BY WORD AT THE TILL (card 2c24953c): 84 product names carry a double space, and a cashier types one. WHAT TURNS IT RED: the
+  term searched as one string again, a word lost, or a zero-width character from a pasted term left in a word.
+*/
+describe("POS search, word by word", () => {
+  it("asks for every word, each in the SKU, the product name or a barcode", async () => {
+    let query: any;
+    const database: PosProductSearchDatabase = {
+      warehouse: {
+        findFirst: async () => ({ id: "main", name: "Fő raktár" }),
+        create: async () => ({ id: "main", name: "Fő raktár" }),
+      },
+      productVariant: {
+        findMany: async (args) => {
+          query = args;
+          return [];
+        },
+      },
+      stockItem: { findMany: async () => [] },
+    };
+    await new PosProductSearchRepository(database).search(
+      " Red  Sea\u200b Coral ",
+    );
+    assert.equal(query.where.OR, undefined);
+    assert.deepEqual(
+      query.where.AND.map((member: any) => member.OR[1].product.name.contains),
+      ["Red", "Sea", "Coral"],
+    );
+    // a term of only spaces and invisible characters asks the database nothing
+    query = undefined;
+    assert.deepEqual(
+      await new PosProductSearchRepository(database).search(" \u200b\u00a0"),
+      [],
+    );
+    assert.equal(query, undefined);
   });
 });

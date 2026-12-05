@@ -226,6 +226,47 @@ export class NotificationLogRepository extends Repository {
     });
   }
 
+  /**
+   * A NYEREMENYJATEK HETI JELZESE (task t-20261205-jatek-heti-jelzes): egy bejegyzes jelzesenkent, az aggregatum a kerdes. Az esemeny-tipus
+   * hordozza az esetet (`game.weekNotice.PRIZE_MISSING.notified`, `...DRAW_DUE...`), mert ugyanarra a kerdesre a ket eset kulon jelzes.
+   */
+  recordGameWeekNotice(outcome: {
+    questionId: string;
+    kind: "PRIZE_MISSING" | "DRAW_DUE";
+    attempts: NotificationAttempt[];
+  }) {
+    return this.record({
+      eventType: `game.weekNotice.${outcome.kind}.notified`,
+      aggregateType: "GameQuestion",
+      aggregateId: outcome.questionId,
+      attempts: outcome.attempts,
+    });
+  }
+
+  /**
+   * MEGKAPTA-E MAR VALAKI EZT A JELZEST: igen, ha van olyan naplosor, amelyiknek `deliveredTo` listaja nem ures. Egy sor, ami CSAK hibat
+   * tartalmaz (minden eszkoz elutasitotta), nem szamit kezbesitettnek: azt a kovetkezo futas ujraprobalja.
+   */
+  async gameWeekNoticeDelivered(
+    questionId: string,
+    kind: "PRIZE_MISSING" | "DRAW_DUE",
+  ): Promise<boolean> {
+    const rows = await this.database.domainEvent.findMany({
+      where: {
+        eventType: `game.weekNotice.${kind}.notified`,
+        aggregateType: "GameQuestion",
+        aggregateId: questionId,
+      },
+      select: { payload: true },
+    });
+    return rows.some((row) => {
+      const payload = row.payload as { deliveredTo?: unknown } | null;
+      return (
+        Array.isArray(payload?.deliveredTo) && payload.deliveredTo.length > 0
+      );
+    });
+  }
+
   private async record(input: {
     eventType: string;
     aggregateType: string;

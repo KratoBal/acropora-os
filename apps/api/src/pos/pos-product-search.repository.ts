@@ -2,6 +2,7 @@ import { Inject, Injectable, Optional } from "@nestjs/common";
 import { Prisma, Repository, prisma } from "@acropora/database";
 import type { PosProductSearchResult } from "@acropora/types";
 
+import { everyWordIn, searchWords } from "../common/search-words.js";
 import {
   ensureMainWarehouse,
   type WarehouseLookupDatabase,
@@ -63,8 +64,8 @@ export class PosProductSearchRepository extends Repository {
   }
 
   async search(query: string): Promise<PosProductSearchResult[]> {
-    const term = query.trim();
-    if (!term) return [];
+    const words = searchWords(query);
+    if (words.length === 0) return [];
 
     const warehouse = await ensureMainWarehouse(this.searchDatabase);
 
@@ -76,11 +77,12 @@ export class PosProductSearchRepository extends Repository {
         // meg a POS-ban; a beszerzési kereső ettől függetlenül mindkettőt
         // látja.
         product: { isActive: true, catalogAuthority: "UNAS" },
-        OR: [
-          { sku: { contains: term, mode: "insensitive" } },
-          { product: { name: { contains: term, mode: "insensitive" } } },
-          { barcodes: { some: { code: { contains: term } } } },
-        ],
+        // word by word (card 2c24953c): a stored double space or zero-width space no longer hides a name typed with single spaces
+        AND: everyWordIn<Prisma.ProductVariantWhereInput>(words, (word) => [
+          { sku: { contains: word, mode: "insensitive" } },
+          { product: { name: { contains: word, mode: "insensitive" } } },
+          { barcodes: { some: { code: { contains: word } } } },
+        ]),
       },
       select: {
         id: true,
