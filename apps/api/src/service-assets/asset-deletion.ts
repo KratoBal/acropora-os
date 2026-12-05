@@ -1,5 +1,10 @@
 import type { AssetDeletionBlockers } from "@acropora/types";
 
+import {
+  describeRetainedDocuments,
+  type RetainedDocument,
+} from "../documents/document-retention-guard.js";
+
 /**
  * MI TARTJA VISSZA AZ ESZKOZ TORLESET.
  *
@@ -25,9 +30,17 @@ import type { AssetDeletionBlockers } from "@acropora/types";
  * Egy elmaradt torles panaszt szul, egy csendben szetesett eszkoz-fa viszont
  * olyan allapot, amit kezzel kell visszaepiteni. Bizonytalansagnal a szukebb
  * valasz all, es ez EGY SOR, ha Balazs mast mond.
+ *
+ * A MEGORZES ALATT ALLO DOKUMENTUM A NEGYEDIK, ES A MASIK HAROMTOL KULON ALL: nem
+ * szamlalo, hanem a nevesitett dokumentumok listaja (a mondat megmondja, MELYIK
+ * dokumentum es MI tartja vissza), mert a felhasznalo azt keresi meg, hogy
+ * feloldja vagy kivarja. A lista KOTELEZO parameter, nincs alapertelmezese: egy
+ * kihagyott ertek "nincs visszatartott dokumentum"-nak olvasodna, vagyis csendben
+ * elvenne az orzot (`documents/document-retention-guard.ts`).
  */
 export function assetDeletionRefusal(
   blockers: AssetDeletionBlockers,
+  retainedDocuments: readonly RetainedDocument[],
 ): string | null {
   const reasons: string[] = [];
   if (blockers.serviceJobs > 0)
@@ -41,6 +54,10 @@ export function assetDeletionRefusal(
   if (blockers.operationsTemplates > 0)
     reasons.push(
       `${blockers.operationsTemplates} üzemeltetési naplósablon (a kivezetett is)`,
+    );
+  if (retainedDocuments.length > 0)
+    reasons.push(
+      `megőrzés alatt álló dokumentum: ${describeRetainedDocuments(retainedDocuments)}`,
     );
   if (reasons.length === 0) return null;
   return `Az eszköz nem törölhető, mert tartozik hozzá: ${reasons.join(", ")}.`;

@@ -326,9 +326,27 @@ export class ServiceAssetsService {
     const letezik = await this.repository.detail(id, { kind: "internal" }, []);
     if (!letezik) throw new NotFoundException("Az eszköz nem található.");
     const blockers = await this.repository.deletionBlockers(id);
-    const refusal = assetDeletionRefusal(blockers);
+    const retained = await this.repository.retainedDocuments(id);
+    const refusal = assetDeletionRefusal(blockers, retained);
     if (refusal) throw new ConflictException(refusal);
-    await this.repository.remove(id);
+    let removed;
+    try {
+      // a tiltas a tranzakcion BELUL is megismetlodik (`remove`): az itteni olvasas a mondathoz kell, az a dontes
+      removed = await this.repository.remove(id);
+    } catch (error) {
+      // sorosítási hiba (P2034): egy egyidejű írás (például egy hold) a törlés olvasott soraihoz ért; a törlés elmaradt, újrapróbálható
+      if ((error as { code?: string } | null)?.code === "P2034")
+        throw new ConflictException(
+          "Az eszköz közben megváltozott, ezért a törlés elmaradt. Próbáld újra.",
+        );
+      throw error;
+    }
+    // A FAJLOK A COMMIT UTAN TORLODNEK A TAROLOBOL (kartya 43178945: eddig arvan maradtak). Ha egy torles elbukik, a fajl szemet, nem adatvesztes: az egyeztetes megtalalja.
+    for (const documentId of removed.storedDocumentIds)
+      await discardStoredDocument(
+        { owner: "asset", ownerId: id, documentId },
+        { store: this.documentStore },
+      );
     return { ok: true as const };
   }
 
@@ -1159,15 +1177,19 @@ export class ServiceAssetsService {
     user: AuthenticatedUser,
   ) {
     const { scope } = await this.latasiHatokor(user);
-    if (
-      !(await this.repository.deleteDocument(
-        id,
-        documentId,
-        actorUserId,
-        scope,
-      ))
-    )
-      throw new NotFoundException("A dokumentum nem található.");
+    const removed = await this.repository.deleteDocument(
+      id,
+      documentId,
+      actorUserId,
+      scope,
+    );
+    if (!removed) throw new NotFoundException("A dokumentum nem található.");
+    // A FAJL A COMMIT UTAN TORLODIK A TAROLOBOL (kartya 43178945: eddig arvan maradt). Ha a torles elbukik, a fajl szemet, nem adatvesztes: az egyeztetes megtalalja.
+    if (removed.stored)
+      await discardStoredDocument(
+        { owner: "asset", ownerId: id, documentId },
+        { store: this.documentStore },
+      );
   }
 
   private async validateReferences(input: {
