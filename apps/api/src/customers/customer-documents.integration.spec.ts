@@ -3,6 +3,7 @@ import "reflect-metadata";
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 
+import { ConflictException } from "@nestjs/common";
 import { prisma } from "@acropora/database";
 import { PARTNER_DOCUMENT_ROLES } from "@acropora/types";
 
@@ -11,7 +12,10 @@ import { nincsMaradek } from "../common/takaritas-leltar.js";
 import { InMemoryDocumentStore } from "../service-assets/document-store/in-memory-document-store.js";
 import { OwnedDocumentsRepository } from "../documents/owned-documents.repository.js";
 import { OwnedDocumentsService } from "../documents/owned-documents.service.js";
-import { buildPreview } from "../partner-merge/partner-merge.service.js";
+import {
+  PartnerMergeRepository,
+  PartnerMergeService,
+} from "../partner-merge/partner-merge.service.js";
 
 /**
  * THE PARTNER'S (CUSTOMER'S) DOCUMENTS IN THE DATABASE (task t-20261204-dokumodell-tar, step 2, the partner slice).
@@ -21,7 +25,7 @@ import { buildPreview } from "../partner-merge/partner-merge.service.js";
  *      without an owner, for the cleanup to judge
  *   2. a customer that still has documents is not physically deleted by the database (the backstop for the paths that do not ask: the partner
  *      migration's restore, the rental cleanup, the demo-data cleaner)
- *   3. the partner merge STOPS while the merged row has documents, and names the reason: it does not move them, and the merged row is archived
+ *   3. the partner merge MOVES the merged row's documents to the kept row (log, undo, and a collision when both rows hold the same document)
  *   4. a role with no right on the links can still delete a customer that has none (the guard runs with its owner's rights)
  *
  * The route gates (the internal door before the store, the mirror row's refused upload) are the controller spec's.
@@ -48,6 +52,24 @@ describe(
       await prisma.document.deleteMany({
         where: { fileName: { startsWith: PREFIX } },
       });
+      // the merge test leaves a log row (and its aliases and events) that point at the customers: they go first
+      const ids = (
+        await prisma.customer.findMany({
+          where: { customerNumber: { startsWith: PREFIX } },
+          select: { id: true },
+        })
+      ).map((row) => row.id);
+      if (ids.length > 0) {
+        await prisma.customerAlias.deleteMany({
+          where: { customerId: { in: ids } },
+        });
+        await prisma.customerMergeLog.deleteMany({
+          where: { OR: [{ keptId: { in: ids } }, { mergedId: { in: ids } }] },
+        });
+        await prisma.domainEvent.deleteMany({
+          where: { aggregateId: { in: ids } },
+        });
+      }
       await prisma.customer.deleteMany({
         where: { customerNumber: { startsWith: PREFIX } },
       });
@@ -126,8 +148,6 @@ describe(
           select: { retentionClass: true },
         })
       ).retentionClass;
-    const previewOf = (keptId: string, mergedId: string) =>
-      prisma.$transaction((tx) => buildPreview(tx, keptId, mergedId));
 
     it("a szerződés ACCOUNTING_8Y osztályt és lejáratot kap, és gazdátlanul marad az utolsó leválasztás után; az egyéb HOST_LIFETIME, és a leválasztás viszi", async () => {
       const id = await customer();
@@ -196,36 +216,209 @@ describe(
     });
 
     /**
-     * THE MERGE STOPS. The merge moves every reference of the merged row to the kept one and ARCHIVES the merged row; it has no move for the shared
-     * store's links, so a document left on the archived row would sit where nobody looks. The preview names the reason and cannot be executed; the
-     * kept row's own documents do not matter. WHAT TURNS IT RED: a preview that does not count the documents (the merge would archive the row and
-     * strand them), or one that counts the KEPT row's.
+     * THE MERGE MOVES THE DOCUMENTS (acrobot 66428). The merge archives the merged row, so its PARTNER links go to the kept row, with the log and the undo;
+     * a document linked to BOTH rows keeps the kept row's link and the merged row's is dropped (two equal links do not fit) and built again by the undo.
+     * The supplier profile's links do not move. WHAT TURNS IT RED: a merge that leaves a link on the archived row, moves the SUPPLIER ones, loses the dropped
+     * link, or an undo that does not bring them all back.
      */
-    it("az összevonás előnézete megáll és megnevezi az okot, ha a megszűnő partnernek van dokumentuma; a megmaradóé nem számít", async () => {
+    it("az összevonás átviszi a dokumentumokat a megmaradó partnerre, az ütköző kapcsolatot eldobja és naplózza, a visszavonás mindent visszahoz", async () => {
+      const merges = new PartnerMergeService(new PartnerMergeRepository());
       const kept = await customer();
       const merged = await customer();
-      const free = await previewOf(kept, merged);
+      const shared = await upload(merged, "CONTRACT", "kozos");
+      const onlyMerged = await upload(merged, "OTHER", "csak-megszuno");
+      const onlyKept = await upload(kept, "OTHER", "csak-megmarado");
+      // the same document on both rows: the merged row's link is the collision
+      await prisma.documentLink.create({
+        data: {
+          documentId: shared.id,
+          ownerType: "PARTNER",
+          ownerId: kept,
+          role: "CONTRACT",
+        },
+      });
+      const linkOwners = async (documentId: string) =>
+        (
+          await prisma.documentLink.findMany({
+            where: { documentId },
+            select: { ownerType: true, ownerId: true },
+          })
+        )
+          .map((link) => `${link.ownerType}:${link.ownerId}`)
+          .sort();
+
+      const preview = await merges.preview(kept, merged);
+      assert.equal(preview.willMove.DocumentLink, 2);
       assert.ok(
-        !free.preview.blockers.some((text) => text.includes("dokumentum")),
-        "a kiindulás: dokumentum nélkül nincs ilyen akadály",
+        !preview.blockers.some((text) => text.includes("dokumentum")),
+        preview.blockers.join(" | "),
       );
 
-      await upload(kept, "CONTRACT", "megmarado");
-      const keptOnly = await previewOf(kept, merged);
-      assert.ok(
-        !keptOnly.preview.blockers.some((text) => text.includes("dokumentum")),
-        "a megmaradó sor dokumentuma nem akadály",
+      const entry = await merges.execute(
+        { keptId: kept, mergedId: merged, fingerprint: preview.fingerprint },
+        userId,
+      );
+      assert.equal(entry.moved.DocumentLink, 2);
+      assert.deepEqual(await linkOwners(shared.id), [`PARTNER:${kept}`]);
+      assert.deepEqual(await linkOwners(onlyMerged.id), [`PARTNER:${kept}`]);
+      assert.deepEqual(await linkOwners(onlyKept.id), [`PARTNER:${kept}`]);
+      assert.equal(
+        await prisma.documentLink.count({
+          where: { ownerType: "PARTNER", ownerId: merged },
+        }),
+        0,
+        "nothing stays on the archived row",
       );
 
-      await upload(merged, "OTHER", "megszuno");
-      const blocked = await previewOf(kept, merged);
-      assert.ok(
-        blocked.preview.blockers.some((text) =>
-          text.includes("A megszűnő partnerhez 1 dokumentum tartozik"),
-        ),
-        blocked.preview.blockers.join(" | "),
+      const undone = await merges.undo(entry.id, userId);
+      assert.equal(undone.restored.DocumentLink, 2);
+      assert.equal(undone.skipped.DocumentLink, undefined);
+      assert.deepEqual(
+        await linkOwners(shared.id),
+        [`PARTNER:${kept}`, `PARTNER:${merged}`].sort(),
       );
-      assert.equal(blocked.preview.canExecute, false);
+      assert.deepEqual(await linkOwners(onlyMerged.id), [`PARTNER:${merged}`]);
+      assert.deepEqual(await linkOwners(onlyKept.id), [`PARTNER:${kept}`]);
+      const rebuilt = await prisma.documentLink.findUniqueOrThrow({
+        where: {
+          documentId_ownerType_ownerId: {
+            documentId: shared.id,
+            ownerType: "PARTNER",
+            ownerId: merged,
+          },
+        },
+        select: { role: true },
+      });
+      assert.equal(rebuilt.role, "CONTRACT");
+    });
+
+    /**
+     * A LINK ONLY GOES ON A LIVE CUSTOMER (`partner_document_link_live_guard`, barracuda 66445). After the merge the merged row is archived and merged away; a
+     * link put on it would sit where nobody looks, so the database refuses it with a named error.
+     */
+    it("az összevont (archivált) partnerhez az adatbázis nem enged dokumentum-kapcsolatot felvenni", async () => {
+      const merges = new PartnerMergeService(new PartnerMergeRepository());
+      const kept = await customer();
+      const merged = await customer();
+      const other = await customer();
+      const { id: documentId } = await upload(other, "OTHER", "archivaltra");
+      const preview = await merges.preview(kept, merged);
+      await merges.execute(
+        { keptId: kept, mergedId: merged, fingerprint: preview.fingerprint },
+        userId,
+      );
+
+      await assert.rejects(
+        prisma.documentLink.create({
+          data: {
+            documentId,
+            ownerType: "PARTNER",
+            ownerId: merged,
+            role: "OTHER",
+          },
+        }),
+        (error: unknown) =>
+          error instanceof Error &&
+          error.message.includes(
+            `customer ${merged} is archived or merged away`,
+          ),
+      );
+      assert.equal(
+        await prisma.documentLink.count({
+          where: { ownerType: "PARTNER", ownerId: merged },
+        }),
+        0,
+      );
+      // a live row takes the link, and a supplier link is not this guard's business
+      await prisma.documentLink.create({
+        data: {
+          documentId,
+          ownerType: "PARTNER",
+          ownerId: kept,
+          role: "OTHER",
+        },
+      });
+    });
+
+    /**
+     * THE UPLOAD IN FLIGHT (barracuda 66445: "a megszűnő sorra induló közbeni feltöltés ne csússzon át"). A link is inserted on the merged row and NOT yet
+     * committed; the merge starts. The guard wrote the customer row, so the merge's own write to it meets a row changed after its snapshot and fails with
+     * a serialization error, answered as 409; nothing is archived. The retry sees the link and MOVES it. WHAT TURNS IT RED: a merge that goes through
+     * and archives the row while the link lands on it afterwards (the guard missing, or only a lock that creates no new row version).
+     */
+    it("a megszűnő partnerre induló, még nem véglegesített dokumentum-kapcsolat elbuktatja az összevonást (409), és az újrapróbálás átviszi", async () => {
+      const merges = new PartnerMergeService(new PartnerMergeRepository());
+      const kept = await customer();
+      const merged = await customer();
+      const other = await customer();
+      const { id: documentId } = await upload(other, "OTHER", "uton");
+      const preview = await merges.preview(kept, merged);
+
+      let release: () => void = () => undefined;
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let inserted: () => void = () => undefined;
+      const insertedSignal = new Promise<void>((resolve) => {
+        inserted = resolve;
+      });
+      const uploading = prisma.$transaction(async (tx) => {
+        await tx.documentLink.create({
+          data: {
+            documentId,
+            ownerType: "PARTNER",
+            ownerId: merged,
+            role: "OTHER",
+          },
+        });
+        inserted();
+        await released;
+      });
+      await insertedSignal;
+
+      const merging = merges.execute(
+        { keptId: kept, mergedId: merged, fingerprint: preview.fingerprint },
+        userId,
+      );
+      // the merge is now waiting on the customer row the link's guard changed; let the link commit
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      release();
+      await uploading;
+
+      await assert.rejects(merging, ConflictException);
+      const row = await prisma.customer.findUniqueOrThrow({
+        where: { id: merged },
+        select: { archivedAt: true, mergedIntoId: true },
+      });
+      assert.equal(row.archivedAt, null, "az összevonás elmaradt");
+      assert.equal(row.mergedIntoId, null);
+      assert.equal(
+        await prisma.documentLink.count({
+          where: { documentId, ownerType: "PARTNER", ownerId: merged },
+        }),
+        1,
+        "a feltöltés megvan",
+      );
+
+      // the retry, on a fresh snapshot, sees the link and moves it
+      const retry = await merges.preview(kept, merged);
+      assert.equal(retry.willMove.DocumentLink, 1);
+      await merges.execute(
+        { keptId: kept, mergedId: merged, fingerprint: retry.fingerprint },
+        userId,
+      );
+      assert.equal(
+        await prisma.documentLink.count({
+          where: { documentId, ownerType: "PARTNER", ownerId: kept },
+        }),
+        1,
+      );
+      assert.equal(
+        await prisma.documentLink.count({
+          where: { documentId, ownerType: "PARTNER", ownerId: merged },
+        }),
+        0,
+      );
     });
 
     /**

@@ -108,6 +108,11 @@ interface MovedRef {
   wasDefault?: boolean;
   /** csak a címnél: a cím típusa (az alapértelmezett jelző típusonként számít) */
   addressType?: string;
+  /**
+   * csak a dokumentum-kapcsolatnál, és csak ha a kapcsolat NEM átkerült, hanem elmaradt: a megmaradó sornak már volt kapcsolata ugyanahhoz a dokumentumhoz, tehát a
+   * megszűnőé törlődött (két egyforma kapcsolat nem fér el). A visszavonás ebből építi újra.
+   */
+  droppedLink?: { role: string; createdAt: string };
 }
 
 /** A napló mező-változásai: a megmaradó soron mi töltődött ki honnan, hogy a visszavonás ugyanazt vegye vissza. */
@@ -177,6 +182,10 @@ async function countReferences(
     });
     if (count > 0) counts[spec.table] = count;
   }
+  const documents = await tx.documentLink.count({
+    where: { ownerType: "PARTNER", ownerId: customerId },
+  });
+  if (documents > 0) counts.DocumentLink = documents;
   return counts;
 }
 
@@ -193,6 +202,13 @@ async function referenceIds(
     });
     if (rows.length > 0) ids[spec.table] = rows.map((row) => row.id);
   }
+  // a dokumentum-kapcsolatnak nincs önálló azonosítója: a dokumentum azonosítója azonosítja (a gazda a megszűnő vevő-sor, a fajta PARTNER)
+  const links = await tx.documentLink.findMany({
+    where: { ownerType: "PARTNER", ownerId: customerId },
+    select: { documentId: true },
+    orderBy: { documentId: "asc" },
+  });
+  if (links.length > 0) ids.DocumentLink = links.map((link) => link.documentId);
   return ids;
 }
 
@@ -278,18 +294,6 @@ export async function buildPreview(
         { keptId, mergedId },
       ),
     );
-  // A PARTNER DOKUMENTUMAI (a közös tár, t-20261204-dokumodell-tar 2. lépés): a kapcsolatuknak nincs idegen kulcsa a vevő-sorhoz, és az összevonás ma nem
-  // viszi át őket (a megszűnő sor archiválódik, a dokumentumok a lapján maradnának, ahol senki nem keresi). Előre megáll, és megnevezi az okot; az áthelyezés
-  // (a napló és a visszavonás vele) külön lépés.
-  if (mergedRow) {
-    const mergedDocuments = await tx.documentLink.count({
-      where: { ownerType: "PARTNER", ownerId: mergedId },
-    });
-    if (mergedDocuments > 0)
-      fields.blockers.push(
-        `A megszűnő partnerhez ${mergedDocuments} dokumentum tartozik: az összevonás ma nem viszi át őket, ezért előbb töröld vagy töltsd fel újra a megmaradó partnerhez.`,
-      );
-  }
   const blockers = [...rows.blockers, ...fields.blockers];
   const preview: PartnerMergePreview = {
     target: describeTarget(process.env.DATABASE_URL),
@@ -347,6 +351,23 @@ export class PartnerMergeService {
   }
 
   async execute(
+    input: PartnerMergeExecuteInput,
+    actorUserId: string | null,
+  ): Promise<PartnerMergeLogEntry> {
+    try {
+      return await this.runExecute(input, actorUserId);
+    } catch (error) {
+      // sorosítási hiba (P2034): egy egyidejű írás (például egy feltöltés a megszűnő partnerhez, `partner_document_link_live_guard`) a sorhoz ért; az összevonás
+      // elmaradt, és az újrapróbálás már friss pillanatképen látja
+      if ((error as { code?: string } | null)?.code === "P2034")
+        throw new ConflictException(
+          "A két sor közben változott (például egy dokumentum érkezett a megszűnő partnerhez), ezért az összevonás elmaradt. Nézd meg újra az előnézetet.",
+        );
+      throw error;
+    }
+  }
+
+  private async runExecute(
     input: PartnerMergeExecuteInput,
     actorUserId: string | null,
   ): Promise<PartnerMergeLogEntry> {
@@ -415,6 +436,8 @@ export class PartnerMergeService {
               : {}),
           });
       }
+      // a dokumentum-kapcsolatok: a közös tár kapcsolatának összetett a kulcsa, ezért külön lépés (a naplóban a dokumentum azonosítója az `id`)
+      moved.push(...(await moveDocumentLinks(tx, mergedRow.id, keptRow.id)));
       // az átkerült cím nem lesz alapértelmezett, ha a megmaradó sornak már van alapértelmezett ILYEN TÍPUSÚ címe (a számlázás
       // ne válasszon találomra két alapértelmezett közül); a jelző a naplóban van, a visszavonás visszaállítja
       const defaultsToClear = moved
@@ -662,6 +685,15 @@ export class PartnerMergeService {
           mergedIntoId: null,
         },
       });
+      // a dokumentum-kapcsolatok, A MEGSZŰNŐ SOR ÚJRA ÉLŐ LÉTE UTÁN (a kapcsolat beszúrását a `partner_document_link_live_guard` archivált soron elutasítja): az átkerültek vissza, az elmaradtak (a megmaradónak már volt ugyanaz) újra a megszűnő soron
+      const documents = await restoreDocumentLinks(
+        tx,
+        moved.filter((ref) => ref.table === "DocumentLink"),
+        kept.id,
+        merged.id,
+      );
+      if (documents.restored > 0) restored.DocumentLink = documents.restored;
+      if (documents.skipped > 0) skipped.DocumentLink = documents.skipped;
       await tx.customerMergeLog.update({
         where: { id: log.id },
         data: { undoneAt: new Date() },
@@ -698,6 +730,152 @@ export class PartnerMergeService {
       );
     });
   }
+}
+
+/**
+ * A MEGSZŰNŐ VEVŐ-SOR DOKUMENTUM-KAPCSOLATAI A MEGMARADÓRA (t-20261204-dokumodell-tar, partner-szelet). A kapcsolat kulcsa (dokumentum, gazdafajta, gazda), ezért nem megy át az általános,
+ * azonosító alapú lépésen. A gazdafajta PARTNER (a vevő-sor); a szállítói profil kapcsolatai (SUPPLIER) NEM mozdulnak: a profil összevonása külön lépés, és a `Supplier` kötést ez a szolgáltatás
+ * sem helyezi át.
+ *
+ * AZ ÜTKÖZÉS: ha a megmaradó sornak már van kapcsolata UGYANAHHOZA a dokumentumhoz (egy dokumentum két gazdához is köthető), két egyforma kapcsolat nem fér el. Ilyenkor a megszűnőé törlődik, és a
+ * naplóba kerül a szerepével és idejével (`droppedLink`), hogy a visszavonás újra felépíthesse. A megmaradó kapcsolata és a dokumentum változatlan marad.
+ */
+async function moveDocumentLinks(
+  tx: Tx,
+  mergedId: string,
+  keptId: string,
+): Promise<MovedRef[]> {
+  const links = await tx.documentLink.findMany({
+    where: { ownerType: "PARTNER", ownerId: mergedId },
+    select: { documentId: true, role: true, createdAt: true },
+    orderBy: { documentId: "asc" },
+  });
+  if (links.length === 0) return [];
+  const already = new Set(
+    (
+      await tx.documentLink.findMany({
+        where: {
+          ownerType: "PARTNER",
+          ownerId: keptId,
+          documentId: { in: links.map((link) => link.documentId) },
+        },
+        select: { documentId: true },
+      })
+    ).map((link) => link.documentId),
+  );
+  const toMove = links.filter((link) => !already.has(link.documentId));
+  const toDrop = links.filter((link) => already.has(link.documentId));
+  if (toMove.length > 0) {
+    const result = await tx.documentLink.updateMany({
+      where: {
+        ownerType: "PARTNER",
+        ownerId: mergedId,
+        documentId: { in: toMove.map((link) => link.documentId) },
+      },
+      data: { ownerId: keptId },
+    });
+    if (result.count !== toMove.length)
+      throw new ConflictException(
+        "A(z) DocumentLink sorai közben változtak: nézd meg újra az előnézetet.",
+      );
+  }
+  if (toDrop.length > 0) {
+    const result = await tx.documentLink.deleteMany({
+      where: {
+        ownerType: "PARTNER",
+        ownerId: mergedId,
+        documentId: { in: toDrop.map((link) => link.documentId) },
+      },
+    });
+    if (result.count !== toDrop.length)
+      throw new ConflictException(
+        "A(z) DocumentLink sorai közben változtak: nézd meg újra az előnézetet.",
+      );
+  }
+  return [
+    ...toMove.map((link): MovedRef => ({
+      table: "DocumentLink",
+      id: link.documentId,
+      field: "ownerId",
+    })),
+    ...toDrop.map((link): MovedRef => ({
+      table: "DocumentLink",
+      id: link.documentId,
+      field: "ownerId",
+      droppedLink: {
+        role: link.role,
+        createdAt: link.createdAt.toISOString(),
+      },
+    })),
+  ];
+}
+
+/**
+ * A VISSZAVONÁS A DOKUMENTUM-KAPCSOLATOKRA: csak az megy vissza, ami még a megmaradóra mutat, és amit a megszűnő sor ma nem hordoz (ami közben máshová került vagy a megszűnőre kötötték, marad, és
+ * "kihagyott"-ként számít). Az elmaradt kapcsolatot (`droppedLink`) a megszűnő soron újra felépíti, ha a dokumentum még létezik.
+ */
+async function restoreDocumentLinks(
+  tx: Tx,
+  refs: readonly MovedRef[],
+  keptId: string,
+  mergedId: string,
+): Promise<{ restored: number; skipped: number }> {
+  if (refs.length === 0) return { restored: 0, skipped: 0 };
+  const moved = refs.filter((ref) => !ref.droppedLink);
+  const dropped = refs.filter((ref) => ref.droppedLink);
+  const alreadyOnMerged = new Set(
+    (
+      await tx.documentLink.findMany({
+        where: {
+          ownerType: "PARTNER",
+          ownerId: mergedId,
+          documentId: { in: refs.map((ref) => ref.id) },
+        },
+        select: { documentId: true },
+      })
+    ).map((link) => link.documentId),
+  );
+  let restored = 0;
+  const movable = moved.filter((ref) => !alreadyOnMerged.has(ref.id));
+  if (movable.length > 0) {
+    const result = await tx.documentLink.updateMany({
+      where: {
+        ownerType: "PARTNER",
+        ownerId: keptId,
+        documentId: { in: movable.map((ref) => ref.id) },
+      },
+      data: { ownerId: mergedId },
+    });
+    restored += result.count;
+  }
+  const rebuildable = dropped.filter((ref) => !alreadyOnMerged.has(ref.id));
+  if (rebuildable.length > 0) {
+    const existing = new Set(
+      (
+        await tx.document.findMany({
+          where: { id: { in: rebuildable.map((ref) => ref.id) } },
+          select: { id: true },
+        })
+      ).map((document) => document.id),
+    );
+    const data = rebuildable
+      .filter((ref) => existing.has(ref.id))
+      .map((ref) => ({
+        documentId: ref.id,
+        ownerType: "PARTNER" as const,
+        ownerId: mergedId,
+        role: ref.droppedLink!.role,
+        createdAt: new Date(ref.droppedLink!.createdAt),
+      }));
+    if (data.length > 0) {
+      const result = await tx.documentLink.createMany({
+        data,
+        skipDuplicates: true,
+      });
+      restored += result.count;
+    }
+  }
+  return { restored, skipped: refs.length - restored };
 }
 
 function countByTable(

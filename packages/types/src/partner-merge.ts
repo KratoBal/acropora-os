@@ -26,6 +26,8 @@ export const PARTNER_MERGE_REFERENCE_TABLES = [
   "CustomerAddress",
   "CustomerAlias",
   "ExternalReference",
+  // a közös tár dokumentum-kapcsolatai (t-20261204-dokumodell-tar): összetett kulcsú tábla, ezért külön lépés viszi át (lásd a szolgáltatást)
+  "DocumentLink",
 ] as const;
 export type PartnerMergeReferenceTable =
   (typeof PARTNER_MERGE_REFERENCE_TABLES)[number];
