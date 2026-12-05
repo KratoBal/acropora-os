@@ -58,6 +58,11 @@ export interface MessageAttachmentItem {
   sizeBytes: number;
   /** Képnél van bélyegkép (`?variant=thumbnail`). */
   hasThumbnail: boolean;
+  /**
+   * A FÁJL LEJÁRT (t-20261205-dokumodell-torlo): a belső beszélgetés csatolmánya 180 nap után törlődik, a sor marad, hogy az üzenet
+   * mutassa, volt fájl. A letöltés 410. Hiányzik vagy false: a fájl megvan (a régi kliens és a mobil ezt a mezőt nem várja).
+   */
+  expired?: boolean;
 }
 
 /** Egy reakció összesítve: hányan adták, és a kérdező köztük van-e. */

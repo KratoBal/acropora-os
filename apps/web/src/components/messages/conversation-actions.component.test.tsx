@@ -374,6 +374,55 @@ describe("attachments", () => {
   után elsült a 300 ms-os újraolvasás, és „window is not defined” vitte
   pirosra a teljes futást). MI PIROSÍT: az időzítő túléli a lapot.
 */
+/*
+  THE EXPIRED ATTACHMENT (t-20261205-dokumodell-torlo): an internal chat attachment's file goes after 180 days, the row stays. MI
+  PIROSÍT: the message would draw a link or a thumbnail to a file that is gone, or would draw nothing (an empty bubble when the file was
+  the whole message).
+*/
+describe("an expired attachment", () => {
+  it("names the file as expired, with no link and no thumbnail; a live one keeps its link", async () => {
+    api.page.mockResolvedValue({
+      items: [
+        message("m7", "anna", null, {
+          attachments: [
+            {
+              id: "f-old",
+              kind: "IMAGE",
+              fileName: "regi-pumpa.jpg",
+              contentType: "image/jpeg",
+              sizeBytes: 1000,
+              hasThumbnail: false,
+              expired: true,
+            },
+            {
+              id: "f-new",
+              kind: "FILE",
+              fileName: "uj-munkalap.pdf",
+              contentType: "application/pdf",
+              sizeBytes: 2000,
+              hasThumbnail: false,
+              expired: false,
+            },
+          ],
+        }),
+      ],
+      olderCursor: null,
+    });
+    render(<MessagesPage />);
+    const expired = await screen.findByTestId("attachment-expired");
+    expect(expired.textContent).toContain("regi-pumpa.jpg");
+    expect(expired.textContent).toContain("lejárt");
+    expect(expired.closest("a")).toBeNull();
+    expect(screen.queryByAltText("regi-pumpa.jpg")).toBeNull();
+    expect(
+      screen
+        .getByText(/uj-munkalap\.pdf/)
+        .closest("a")
+        ?.getAttribute("href"),
+    ).toContain("/messages/attachments/f-new");
+  });
+});
+
 describe("the delayed list reload", () => {
   it("dies with the page: a signal right before leaving reads nothing afterwards", async () => {
     const page = render(<MessagesPage />);

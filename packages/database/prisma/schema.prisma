@@ -10608,9 +10608,14 @@ model ServiceDraftAttachment {
   draftId     String
   fileName    String
   contentType String
-  content     Bytes
+  /// NULL ONLY AFTER THE RETENTION CLEANUP (t-20261205-dokumodell-torlo, Balázs 2026-12-05, memory 3007): a decided draft's
+  /// attachment keeps 90 days from the decision (`decidedAt`), then its bytes go and `expiredAt` says when. The row stays, so the
+  /// draft still shows that there was a file. A CHECK keeps the two together.
+  content     Bytes?
   sha256      String             @db.VarChar(64)
   sizeBytes   Int
+  /// When the retention cleanup removed the bytes (see `content`). NULL: the file is there.
+  expiredAt   DateTime?
   draft       ServiceTicketDraft @relation(fields: [draftId], references: [id], onDelete: Cascade)
 
   @@unique([draftId, sha256])
@@ -10897,6 +10902,10 @@ model MessageAttachment {
   sha256           String                @db.VarChar(64)
   storageKey       String
   thumbnailKey     String?
+  /// WHEN THE RETENTION CLEANUP REMOVED THE FILE (t-20261205-dokumodell-torlo, Balázs 2026-12-05, memory 3007: an internal chat
+  /// attachment keeps 180 days). The row stays, so the message still shows there was a file; the download answers 410. NULL: the
+  /// file is there. Only INTERNAL conversations expire; a partner conversation's attachment does not.
+  expiredAt        DateTime?
   createdAt        DateTime              @default(now())
 
   conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)

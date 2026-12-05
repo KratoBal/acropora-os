@@ -751,3 +751,37 @@ describe("Service draft review -- Picasso 3.17", () => {
     }
   });
 });
+
+/*
+  THE EXPIRED DRAFT ATTACHMENT (t-20261205-dokumodell-torlo): a decided draft's attachment loses its bytes 90 days after the decision.
+  MI PIROSÍT: the page would still ask the server for the bytes (a 410, shown as "nem tölthető be"), or would drop the file's name.
+*/
+describe("an expired draft attachment", () => {
+  it("names the file as expired and does not ask for its bytes; a live one is still fetched", async () => {
+    const response = data();
+    response.items[0]!.attachments = [
+      {
+        id: "att-old",
+        fileName: "regi-kep.jpg",
+        contentType: "image/jpeg",
+        sizeBytes: 3,
+        expiredAt: "2026-09-01T00:00:00.000Z",
+      },
+      {
+        id: "att-live",
+        fileName: "friss-kep.jpg",
+        contentType: "image/jpeg",
+        sizeBytes: 3,
+        expiredAt: null,
+      },
+    ];
+    mock.list.mockResolvedValue(response);
+    mock.attachment.mockResolvedValue(new Blob(["x"]));
+    render(<ServiceDraftsPage />);
+    const expired = await screen.findByTestId("draft-attachment-expired");
+    expect(expired.textContent).toContain("regi-kep.jpg");
+    expect(expired.textContent).toContain("Lejárt");
+    await waitFor(() => expect(mock.attachment).toHaveBeenCalledTimes(1));
+    expect(mock.attachment.mock.calls[0]![1]).toBe("att-live");
+  });
+});

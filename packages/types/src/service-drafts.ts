@@ -77,6 +77,11 @@ export interface ServiceDraftItem {
     fileName: string;
     contentType: string;
     sizeBytes: number;
+    /**
+     * A MELLÉKLET LEJÁRT (t-20261205-dokumodell-torlo): a lezárt piszkozat melléklete a döntés után 90 nappal törlődik, a sor marad,
+     * hogy látszódjon, volt fájl; a letöltés 410. Null vagy hiányzik: a fájl megvan.
+     */
+    expiredAt?: string | null;
   }>;
   filterState: ServiceDraftFilterState;
   intakeState: ServiceDraftIntakeState;

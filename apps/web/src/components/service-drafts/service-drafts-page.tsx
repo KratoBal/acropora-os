@@ -29,7 +29,33 @@ import {
 } from "@/components/pilot/pilot-ui";
 import { serviceDraftsApi } from "@/lib/api/service-drafts";
 
+/**
+ * A LEJÁRT MELLÉKLET (t-20261205-dokumodell-torlo): a lezárt piszkozat melléklete a döntés után 90 nappal törlődik. A neve és a
+ * mérete marad, hogy látszódjon, volt fájl; letölteni nincs mit, ezért a kérés el sem indul.
+ */
 function DraftAttachment({
+  file,
+  token,
+}: {
+  file: ServiceDraftItem["attachments"][number];
+  token: string;
+}) {
+  if (file.expiredAt)
+    return (
+      <div
+        className="w-40 space-y-1 text-xs"
+        data-testid="draft-attachment-expired"
+      >
+        <p className="break-all text-pilot-grey-700">{file.fileName}</p>
+        <p className="text-pilot-grey-500">
+          Lejárt: a lezárt piszkozat melléklete 90 nap után törlődik.
+        </p>
+      </div>
+    );
+  return <LiveDraftAttachment file={file} token={token} />;
+}
+
+function LiveDraftAttachment({
   file,
   token,
 }: {

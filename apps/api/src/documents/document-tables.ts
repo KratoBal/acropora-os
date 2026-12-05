@@ -303,16 +303,23 @@ export const VOLUME_TABLES: Record<DocumentOwner, VolumeTable> = {
     owner: "message",
     table: "MessageAttachment",
     holds: "an attachment of a chat message, and its thumbnail",
+    // AN EXPIRED ROW HAS NO FILE (t-20261205-dokumodell-torlo, barracuda on #3225): the retention cleanup took the file and its
+    // thumbnail and kept the row. It counts toward neither the quota nor the files the reconciliation expects, or the cleanup would
+    // free nothing and every run would leave "missing" files behind for the reconciliation to report.
     quota: {
       counts: true,
       bytes: async (db) =>
         sum(
-          await db.messageAttachment.aggregate({ _sum: { sizeBytes: true } }),
+          await db.messageAttachment.aggregate({
+            where: { expiredAt: null },
+            _sum: { sizeBytes: true },
+          }),
         ),
     },
     rows: async () =>
       (
         await prisma.messageAttachment.findMany({
+          where: { expiredAt: null },
           select: {
             id: true,
             conversationId: true,

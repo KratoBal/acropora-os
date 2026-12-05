@@ -38,6 +38,8 @@ export interface MessageAttachmentItem {
   contentType: string;
   sizeBytes: number;
   hasThumbnail: boolean;
+  /** A fájl lejárt (180 nap, t-20261205-dokumodell-torlo): a név marad, megnyitni nincs mit. Hiányzik: a fájl megvan. */
+  expired?: boolean;
 }
 
 export interface MessageReactionSummary {

@@ -88,7 +88,28 @@ export function MessageBubble({
         ) : (
           <>
             {message.attachments.map((attachment) =>
-              attachment.kind === "IMAGE" ? (
+              // the retention cleanup took the file after 180 days (t-20261205-dokumodell-torlo): the name stays, nothing to open
+              attachment.expired ? (
+                <View
+                  key={attachment.id}
+                  style={styles.file}
+                  accessibilityLabel={`Lejárt csatolmány: ${attachment.fileName}`}
+                >
+                  <Ionicons
+                    name="document-text-outline"
+                    size={20}
+                    color={tokens.textSecondary}
+                  />
+                  <View style={styles.fileBody}>
+                    <Text style={styles.fileName} numberOfLines={1}>
+                      {attachment.fileName}
+                    </Text>
+                    <Text style={styles.fileMeta}>
+                      Lejárt: a csatolmány 180 nap után törlődik
+                    </Text>
+                  </View>
+                </View>
+              ) : attachment.kind === "IMAGE" ? (
                 <Pressable
                   key={attachment.id}
                   accessibilityRole="imagebutton"
