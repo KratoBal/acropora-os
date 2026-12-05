@@ -26,6 +26,7 @@ const FACTS: ServiceJobDeleteFacts = {
   worksheets: [],
   procuredMaterialRequests: 0,
   stockMovements: 0,
+  retainedDocuments: [],
 };
 const SNAPSHOT: ServiceJobDeleteSnapshot = {
   id: "job-1",

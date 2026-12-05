@@ -1,3 +1,8 @@
+import {
+  describeRetainedDocuments,
+  type RetainedDocument,
+} from "../documents/document-retention-guard.js";
+
 /**
  * AZ ÖNÁLLÓ, NEM LEZÁRT MUNKALAP VÉGLEGES TÖRLÉSÉNEK SZABÁLYA (a hibajegy-törlés 2. szelete; Balázs 2026-11-18; acrobot 55770). Tiszta függvények, mint a jegy-törlés szabálya
  * (`service-jobs/service-job-delete.rules.ts`): tiltás-mondat vagy `null`, és figyelmeztetések.
@@ -22,6 +27,11 @@ export interface WorksheetDeleteFacts {
   continuedByOther: boolean;
   procuredMaterialRequests: number;
   stockMovements: number;
+  /**
+   * A lap dokumentumai közül azok, amelyeket a megőrzés visszatart (hold, örök vagy még le nem járt lejáratos osztály): a törlés kaszkáddal vinné őket
+   * (`documents/document-retention-guard.ts`). KÖTELEZŐ mező, nincs alapértelmezése: egy kihagyott érték csendben elvenné az őrzőt.
+   */
+  retainedDocuments: readonly RetainedDocument[];
 }
 
 export function worksheetDeleteRefusal(
@@ -41,6 +51,8 @@ export function worksheetDeleteRefusal(
     return "A munkalaphoz tartozó anyagigény már a beszerzésig jutott, ezért nem törölhető.";
   if (facts.stockMovements > 0)
     return "A munkalaphoz készletmozgás tartozik, ezért nem törölhető: a készlet nem tűnhet el csendben.";
+  if (facts.retainedDocuments.length > 0)
+    return `Megőrzés alatt álló dokumentum tartozik a munkalaphoz, ezért nem törölhető: ${describeRetainedDocuments(facts.retainedDocuments)}.`;
   return null;
 }
 

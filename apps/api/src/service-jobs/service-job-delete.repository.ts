@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 
 import { prisma, type Prisma } from "@acropora/database";
 
+import { retainedDocumentsOfHosts } from "../documents/document-retention-guard.js";
 import type {
   ServiceJobDeleteFacts,
   ServiceJobDeleteSheetFacts,
@@ -205,35 +206,44 @@ async function readSnapshot(
   if (!job) return null;
   const sheetIds = job.worksheets.map((sheet) => sheet.id);
 
-  const [continuedFromOutside, procured, requestCount, stockMovements] =
-    await Promise.all([
-      sheetIds.length
-        ? db.worksheet.findMany({
-            where: {
-              continuesWorksheetId: { in: sheetIds },
-              OR: [{ serviceJobId: null }, { serviceJobId: { not: id } }],
-            },
-            select: { continuesWorksheetId: true },
-          })
-        : Promise.resolve([]),
-      sheetIds.length
-        ? db.materialRequest.count({
-            where: {
-              worksheetId: { in: sheetIds },
-              status: { in: [...PROCURED_REQUEST_STATUSES] },
-            },
-          })
-        : Promise.resolve(0),
-      sheetIds.length
-        ? db.materialRequest.count({ where: { worksheetId: { in: sheetIds } } })
-        : Promise.resolve(0),
-      db.stockMovement.count({
-        where: {
-          referenceType: { in: STOCK_REFERENCE_TYPES },
-          referenceId: { in: [id, ...sheetIds] },
-        },
-      }),
-    ]);
+  const [
+    continuedFromOutside,
+    procured,
+    requestCount,
+    stockMovements,
+    retainedOfJob,
+    retainedOfSheets,
+  ] = await Promise.all([
+    sheetIds.length
+      ? db.worksheet.findMany({
+          where: {
+            continuesWorksheetId: { in: sheetIds },
+            OR: [{ serviceJobId: null }, { serviceJobId: { not: id } }],
+          },
+          select: { continuesWorksheetId: true },
+        })
+      : Promise.resolve([]),
+    sheetIds.length
+      ? db.materialRequest.count({
+          where: {
+            worksheetId: { in: sheetIds },
+            status: { in: [...PROCURED_REQUEST_STATUSES] },
+          },
+        })
+      : Promise.resolve(0),
+    sheetIds.length
+      ? db.materialRequest.count({ where: { worksheetId: { in: sheetIds } } })
+      : Promise.resolve(0),
+    db.stockMovement.count({
+      where: {
+        referenceType: { in: STOCK_REFERENCE_TYPES },
+        referenceId: { in: [id, ...sheetIds] },
+      },
+    }),
+    // read in the same transaction as the delete (see `remove`), so a hold set in between fails the delete instead of passing a stale read
+    retainedDocumentsOfHosts(db, "SERVICE_JOB", [id]),
+    retainedDocumentsOfHosts(db, "WORKSHEET", sheetIds),
+  ]);
   const outside = new Set(
     continuedFromOutside.map((row) => row.continuesWorksheetId),
   );
@@ -259,6 +269,7 @@ async function readSnapshot(
       worksheets,
       procuredMaterialRequests: procured,
       stockMovements,
+      retainedDocuments: [...retainedOfJob, ...retainedOfSheets],
     },
     counts: {
       worksheets: job.worksheets.length,

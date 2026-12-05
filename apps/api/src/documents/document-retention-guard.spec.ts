@@ -1,0 +1,155 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import {
+  describeRetainedDocuments,
+  DocumentRetainedException,
+  hostDeletionBlock,
+  type RetainedDocument,
+  type RetentionGuardRow,
+} from "./document-retention-guard.js";
+
+/**
+ * THE RULE A HOST DELETION AND A DOCUMENT-ROW DELETION ASK (`document-retention-guard.ts`), one case per row of its table. It is NOT the
+ * cleanup's rule: the cleanup removes what has expired, a deletion removes what has no claim on the file beyond its host.
+ *
+ * WHAT TURNS IT RED: a class that is refused but should go (`HOST_LIFETIME`, null, an expired dated class: those must behave exactly as a
+ * deletion did before the guard), or one that goes but should stay (a hold, `PERMANENT`, a dated class with a future date or with no date,
+ * a class outside the vocabulary).
+ */
+const NOW = new Date("2026-12-05T12:00:00Z");
+const row = (over: Partial<RetentionGuardRow> = {}): RetentionGuardRow => ({
+  retentionClass: null,
+  retentionUntil: null,
+  retentionHoldAt: null,
+  retentionHoldReason: null,
+  ...over,
+});
+
+describe("a gazdatörlés és a sortörlés megőrzési szabálya", () => {
+  it("az osztály nélküli és a HOST_LIFETIME sor megy, ugyanúgy, mint az őrző előtt (a tárolt dátum sem számít)", () => {
+    assert.equal(hostDeletionBlock(row(), NOW), null);
+    assert.equal(
+      hostDeletionBlock(row({ retentionClass: "HOST_LIFETIME" }), NOW),
+      null,
+    );
+    assert.equal(
+      hostDeletionBlock(
+        row({
+          retentionClass: "HOST_LIFETIME",
+          retentionUntil: new Date("2099-01-01T00:00:00Z"),
+        }),
+        NOW,
+      ),
+      null,
+    );
+  });
+
+  it("a hold tilt, bármilyen osztály mellett, a null és a HOST_LIFETIME mellett is, és a lejárt dátum mellett is", () => {
+    const held = {
+      retentionHoldAt: new Date("2026-11-01T00:00:00Z"),
+      retentionHoldReason: "NAV ellenőrzés",
+    };
+    for (const retentionClass of [
+      null,
+      "HOST_LIFETIME",
+      "PERMANENT",
+      "ACCOUNTING_8Y",
+    ])
+      assert.match(
+        hostDeletionBlock(row({ ...held, retentionClass }), NOW) ?? "",
+        /visszatartva 2026-11-01 óta: NAV ellenőrzés/,
+        String(retentionClass),
+      );
+    assert.match(
+      hostDeletionBlock(
+        row({
+          ...held,
+          retentionClass: "ACCOUNTING_8Y",
+          retentionUntil: new Date("2020-01-01T00:00:00Z"),
+        }),
+        NOW,
+      ) ?? "",
+      /visszatartva/,
+    );
+  });
+
+  it("az örök (PERMANENT) osztály tilt", () => {
+    assert.match(
+      hostDeletionBlock(row({ retentionClass: "PERMANENT" }), NOW) ?? "",
+      /PERMANENT/,
+    );
+  });
+
+  it("a lejáratos osztály tilt dátum nélkül és jövőbeli dátummal, és megy, ha a dátum elérkezett (a pontos pillanatban is)", () => {
+    for (const retentionClass of ["ACCOUNTING_8Y", "CLAIM_5Y", "TRANSIENT"]) {
+      assert.match(
+        hostDeletionBlock(row({ retentionClass }), NOW) ?? "",
+        /lejárati dátum nélkül/,
+        `${retentionClass} dátum nélkül`,
+      );
+      assert.match(
+        hostDeletionBlock(
+          row({
+            retentionClass,
+            retentionUntil: new Date("2026-12-05T12:00:01Z"),
+          }),
+          NOW,
+        ) ?? "",
+        /lejár: 2026-12-05/,
+        `${retentionClass} egy másodperccel a lejárat előtt`,
+      );
+      assert.equal(
+        hostDeletionBlock(row({ retentionClass, retentionUntil: NOW }), NOW),
+        null,
+        `${retentionClass} a lejárat pillanatában`,
+      );
+      assert.equal(
+        hostDeletionBlock(
+          row({
+            retentionClass,
+            retentionUntil: new Date("2020-01-01T00:00:00Z"),
+          }),
+          NOW,
+        ),
+        null,
+        `${retentionClass} lejárt`,
+      );
+    }
+  });
+
+  it("a szótáron kívüli osztály tilt és megnevezi magát: nem találgatjuk, mit jelentett", () => {
+    assert.match(
+      hostDeletionBlock(row({ retentionClass: "UJ_OSZTALY" }), NOW) ?? "",
+      /ismeretlen megőrzési osztály \(UJ_OSZTALY\)/,
+    );
+  });
+});
+
+describe("a tiltó mondat részlete", () => {
+  const doc = (n: number): RetainedDocument => ({
+    id: `d${n}`,
+    fileName: `lap-${n}.pdf`,
+    reason: `ok ${n}`,
+  });
+
+  it("legfeljebb három dokumentumot nevez meg (név, azonosító, ok), a többit megszámolja", () => {
+    assert.equal(
+      describeRetainedDocuments([doc(1), doc(2)]),
+      "„lap-1.pdf” (d1): ok 1; „lap-2.pdf” (d2): ok 2",
+    );
+    const text = describeRetainedDocuments([1, 2, 3, 4, 5].map(doc));
+    assert.ok(text.includes("„lap-3.pdf” (d3): ok 3"));
+    assert.ok(!text.includes("lap-4.pdf"));
+    assert.ok(text.endsWith("és még 2 dokumentum"));
+  });
+
+  it("a sortörlés kivétele 409-es, és ugyanazt a mondatot hordozza", () => {
+    const error = new DocumentRetainedException([doc(1)]);
+    assert.equal(error.getStatus(), 409);
+    assert.equal(
+      error.message,
+      "A dokumentum megőrzés alatt áll, ezért nem törölhető: „lap-1.pdf” (d1): ok 1.",
+    );
+  });
+});

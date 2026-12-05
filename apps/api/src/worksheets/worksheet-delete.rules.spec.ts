@@ -22,6 +22,7 @@ const CLEAN: WorksheetDeleteFacts = {
   continuedByOther: false,
   procuredMaterialRequests: 0,
   stockMovements: 0,
+  retainedDocuments: [],
 };
 const facts = (over: Partial<WorksheetDeleteFacts>): WorksheetDeleteFacts => ({
   ...CLEAN,
@@ -76,6 +77,25 @@ describe("az önálló munkalap törlésének tiltásai", () => {
       worksheetDeleteRefusal(facts({ stockMovements: 1 })) ?? "",
       /készletmozgás/i,
     );
+  });
+
+  it("a megőrzés alatt álló dokumentum tilt, megnevezi a dokumentumot és az okot", () => {
+    const refusal = worksheetDeleteRefusal(
+      facts({
+        retainedDocuments: [
+          {
+            id: "d1",
+            fileName: "szerzodes.pdf",
+            reason: "visszatartva 2026-11-01 óta: NAV ellenőrzés",
+          },
+        ],
+      }),
+    );
+    assert.match(
+      refusal ?? "",
+      /Megőrzés alatt álló dokumentum tartozik a munkalaphoz.*„szerzodes\.pdf” \(d1\): visszatartva 2026-11-01 óta/,
+    );
+    assert.equal(worksheetDeleteRefusal(facts({})), null);
   });
 
   it("az aláírásra váró lap nem tilt, de figyelmeztet; a tiszta nem", () => {

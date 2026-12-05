@@ -3,6 +3,10 @@ import { Injectable } from "@nestjs/common";
 import { prisma, type Prisma } from "@acropora/database";
 import type { ServiceJobDocumentSummary } from "@acropora/types";
 
+import {
+  DocumentRetainedException,
+  retainedDocumentsAmong,
+} from "../documents/document-retention-guard.js";
 import { documentedContentType } from "../service-assets/service-assets.repository.js";
 
 /**
@@ -282,6 +286,14 @@ export class ServiceJobDocumentsRepository {
         },
       });
       if (!document) return null;
+      /**
+       * A MEGŐRZÉS KÉRDEZ, MIELŐTT A SOR MEGY. A hold és az osztály a `Document` soron ül (a tükör azonos azonosítóval), és ez a végpont eddig egyiket sem nézte.
+       * A `Document` sort előbb zárolja (`FOR UPDATE`), és csak utána olvassa a holdot és az osztályt: egy egyidejű hold-beállítás vagy megvárja a törlést (és akkor nincs mit
+       * visszatartani), vagy előbb commitol, és akkor a zár után már látjuk. Zár nélkül READ COMMITTED alatt a törlés egy közben beállított hold után is átmenne.
+       */
+      await transaction.$queryRaw`SELECT "id" FROM "Document" WHERE "id" = ${document.id} FOR UPDATE`;
+      const retained = await retainedDocumentsAmong(transaction, [document.id]);
+      if (retained.length > 0) throw new DocumentRetainedException(retained);
       await transaction.serviceJobDocument.deleteMany({
         where: { id: documentId, serviceJobId },
       });

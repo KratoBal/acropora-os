@@ -1,5 +1,10 @@
 import type { ServiceJobKind, ServiceJobStatusValue } from "@acropora/types";
 
+import {
+  describeRetainedDocuments,
+  type RetainedDocument,
+} from "../documents/document-retention-guard.js";
+
 /**
  * A HIBAJEGY (KARBANTARTÁSI LAP) VÉGLEGES TÖRLÉSÉNEK SZABÁLYA (Balázs, 2026-11-18; acrobot 55766, 55770). Tiszta függvények: a tényekből egy tiltás-mondat
  * (vagy `null`), és a figyelmeztetések. A tények gyűjtése a tárolóé; itt semmi nem ír és nem olvas.
@@ -34,6 +39,11 @@ export interface ServiceJobDeleteFacts {
   procuredMaterialRequests: number;
   /** A jegyhez vagy a munkalapjaihoz kötött készletmozgások száma. */
   stockMovements: number;
+  /**
+   * A jegy és a munkalapjai dokumentumai közül azok, amelyeket a megőrzés visszatart (hold, örök vagy még le nem járt lejáratos osztály): a jegy törlése kaszkáddal vinné
+   * őket (`documents/document-retention-guard.ts`). KÖTELEZŐ mező, nincs alapértelmezése: egy kihagyott érték "nincs visszatartott dokumentum"-nak olvasódna, vagyis csendben elvenné az őrzőt.
+   */
+  retainedDocuments: readonly RetainedDocument[];
 }
 
 export function serviceJobDeleteRefusal(
@@ -62,6 +72,8 @@ export function serviceJobDeleteRefusal(
     return `A munkalapjaihoz tartozó anyagigény már a beszerzésig jutott, ezért a ${thing} nem törölhető.`;
   if (facts.stockMovements > 0)
     return `A ${to} készletmozgás tartozik, ezért nem törölhető: a készlet nem tűnhet el csendben.`;
+  if (facts.retainedDocuments.length > 0)
+    return `Megőrzés alatt álló dokumentum tartozik a ${to}, ezért a ${thing} nem törölhető: ${describeRetainedDocuments(facts.retainedDocuments)}.`;
   return null;
 }
 
