@@ -24,6 +24,11 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
+import {
+  canOverrideRetention,
+  DocumentDeleteReasonDialog,
+  retentionOverrideOf,
+} from "@/components/documents/document-delete-reason-dialog";
 import { PilotBackLink } from "@/components/pilot/pilot-back-link";
 import { PilotThemeRoot } from "@/components/pilot/pilot-ui";
 import { partnerOrdersApi } from "@/lib/api/partner-orders";
@@ -79,6 +84,11 @@ export function PartnerOrderDetailPage({ orderId }: { orderId: string }) {
   const [removing, setRemoving] = useState<PartnerOrderDocumentDto | null>(
     null,
   );
+  // the second step: the server refused the deletion for retention, and an administrator may give a reason
+  const [retained, setRetained] = useState<{
+    document: PartnerOrderDocumentDto;
+    message: string;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const fileInputs = useRef<
     Partial<Record<PartnerOrderDocumentStepValue, HTMLInputElement | null>>
@@ -186,17 +196,23 @@ export function PartnerOrderDetailPage({ orderId }: { orderId: string }) {
     }
   };
 
-  const remove = async () => {
-    if (!removing) return;
+  const remove = async (target: PartnerOrderDocumentDto, reason?: string) => {
     setBusy(true);
     setDocumentError(null);
     try {
-      await partnerOrdersApi.deleteDocument(token, orderId, removing.id);
+      await partnerOrdersApi.deleteDocument(token, orderId, target.id, reason);
       setRemoving(null);
+      setRetained(null);
       await load();
     } catch (cause) {
-      setDocumentError(errorText(cause, "A dokumentum nem törölhető."));
+      const overridable = retentionOverrideOf(cause);
       setRemoving(null);
+      if (overridable && !reason && canOverrideRetention(session?.user))
+        setRetained({ document: target, message: overridable });
+      else {
+        setRetained(null);
+        setDocumentError(errorText(cause, "A dokumentum nem törölhető."));
+      }
     } finally {
       setBusy(false);
     }
@@ -579,8 +595,19 @@ export function PartnerOrderDetailPage({ orderId }: { orderId: string }) {
         recovery="Ha tévedésből törölted, töltsd fel újra az eredeti fájlt."
         confirmLabel="Törlés"
         busy={busy}
-        onConfirm={() => void remove()}
+        onConfirm={() => {
+          if (removing) void remove(removing);
+        }}
         onCancel={() => setRemoving(null)}
+      />
+      <DocumentDeleteReasonDialog
+        fileName={retained?.document.fileName ?? null}
+        serverMessage={retained?.message ?? ""}
+        busy={busy}
+        onConfirm={(reason) => {
+          if (retained) void remove(retained.document, reason);
+        }}
+        onCancel={() => setRetained(null)}
       />
     </PilotThemeRoot>
   );

@@ -12,6 +12,7 @@ import {
   savotMond,
   setOnLine,
 } from "@/components/service/service-offline-notice.testing";
+import { ApiError } from "@/lib/api/client";
 import { PilotAssetDetailPage as AssetDetailPage } from "./pilot-asset-detail-page";
 
 /**
@@ -300,10 +301,12 @@ describe("AssetDetailPage megerősítései", () => {
     fireEvent.click(screen.getByRole("button", { name: "Végleges törlés" }));
 
     await waitFor(() =>
+      // no reason: an ordinary deletion sends no body (an administrator's reason is the second step, t-20261205-dokumodell-torlo)
       expect(api.deleteDocument).toHaveBeenCalledWith(
         "token-1",
         "asset-1",
         "doc-1",
+        undefined,
       ),
     );
   });
@@ -970,5 +973,115 @@ describe("AssetDetailPage: a kivezetés a lap végén", () => {
       .at(-1)!
       .closest("div.lg\\:row-span-2");
     expect(right).not.toBeNull();
+  });
+});
+
+/**
+ * A MEGŐRZÉS ALATT ÁLLÓ DOKUMENTUM (task t-20261205-dokumodell-torlo; az API: #3219).
+ *
+ * Egy PERMANENT vagy még le nem járt dokumentum törlésére a szerver 409-et ad. Ha a kódja
+ * `DOCUMENT_RETAINED_OVERRIDABLE`, egy belső OWNER vagy ADMIN indokkal mégis törölheti: a lap ekkor
+ * egy második kérdést nyit, ami bekéri az indokot, és a törlést az indokkal ismétli meg. Mindenki
+ * más, és a visszatartott dokumentum (`DOCUMENT_RETAINED_HELD`) a szerver mondatát kapja, második
+ * kérdés nélkül.
+ */
+describe("AssetDetailPage: megőrzés alatt álló dokumentum", () => {
+  const RETAINED =
+    "A dokumentum megőrzés alatt áll, ezért nem törölhető: „szamla-2026-08.pdf” (doc-1): örök megőrzésű (PERMANENT), nem jár le. Adminisztrátor indok megadásával törölheti.";
+  const originalUser = { ...session.user };
+  afterEach(() => {
+    session.user = { ...originalUser };
+  });
+
+  async function firstAnswer(code: string) {
+    api.deleteDocument.mockRejectedValueOnce(new ApiError(RETAINED, 409, code));
+    await openDocumentConfirm();
+    fireEvent.click(screen.getByRole("button", { name: "Végleges törlés" }));
+  }
+
+  it("az adminisztrátortól indokot kér, és az indokkal ismétli a törlést", async () => {
+    await firstAnswer("DOCUMENT_RETAINED_OVERRIDABLE");
+    const dialog = await screen.findByRole("dialog", {
+      name: "Megőrzés alatt álló dokumentum törlése",
+    });
+    expect(dialog.textContent).toMatch(/PERMANENT/);
+    expect(dialog.textContent).toMatch(/szamla-2026-08\.pdf/);
+    expect(api.deleteDocument).toHaveBeenCalledTimes(1);
+
+    const submit = screen.getByRole("button", { name: "Törlés indokkal" });
+    const field = screen.getByLabelText("A törlés indoka");
+    // a szerver határa 5 karakter: a rövidebb indokot a gomb el sem küldi
+    fireEvent.change(field, { target: { value: "  abc  " } });
+    expect(submit).toBeDisabled();
+    expect(dialog.textContent).toMatch(/legalább 5 karakter/);
+
+    api.deleteDocument.mockResolvedValueOnce({ ok: true });
+    fireEvent.change(field, {
+      target: { value: "  Téves feltöltés, rossz eszköz  " },
+    });
+    expect(submit).toBeEnabled();
+    fireEvent.click(submit);
+
+    await waitFor(() =>
+      expect(api.deleteDocument).toHaveBeenLastCalledWith(
+        "token-1",
+        "asset-1",
+        "doc-1",
+        "Téves feltöltés, rossz eszköz",
+      ),
+    );
+    expect(await screen.findByText("A dokumentum törölve.")).toBeTruthy();
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", {
+          name: "Megőrzés alatt álló dokumentum törlése",
+        }),
+      ).not.toBeInTheDocument(),
+    );
+  });
+
+  it("a Mégsem nem töröl, és nem kér újra", async () => {
+    await firstAnswer("DOCUMENT_RETAINED_OVERRIDABLE");
+    await screen.findByRole("dialog", {
+      name: "Megőrzés alatt álló dokumentum törlése",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Mégsem" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    expect(api.deleteDocument).toHaveBeenCalledTimes(1);
+  });
+
+  it("nem adminisztrátornak nem kér indokot, a szerver mondatát mutatja", async () => {
+    session.user = { ...originalUser, role: "SERVICE" };
+    await firstAnswer("DOCUMENT_RETAINED_OVERRIDABLE");
+    expect(await screen.findByText(RETAINED)).toBeTruthy();
+    expect(
+      screen.queryByRole("dialog", {
+        name: "Megőrzés alatt álló dokumentum törlése",
+      }),
+    ).not.toBeInTheDocument();
+    expect(api.deleteDocument).toHaveBeenCalledTimes(1);
+  });
+
+  it("partnerhez kötött adminisztrátornak sem kér indokot", async () => {
+    session.user = { ...originalUser, customerId: "customer-1" };
+    await firstAnswer("DOCUMENT_RETAINED_OVERRIDABLE");
+    expect(await screen.findByText(RETAINED)).toBeTruthy();
+    expect(
+      screen.queryByRole("dialog", {
+        name: "Megőrzés alatt álló dokumentum törlése",
+      }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("visszatartott dokumentumnál az adminisztrátortól sem kér indokot", async () => {
+    await firstAnswer("DOCUMENT_RETAINED_HELD");
+    expect(await screen.findByText(RETAINED)).toBeTruthy();
+    expect(
+      screen.queryByRole("dialog", {
+        name: "Megőrzés alatt álló dokumentum törlése",
+      }),
+    ).not.toBeInTheDocument();
   });
 });

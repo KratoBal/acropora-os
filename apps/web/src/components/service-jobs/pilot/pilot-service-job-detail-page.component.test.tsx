@@ -1172,10 +1172,12 @@ describe("PilotServiceJobDetailPage -- a régi lapról áthozott őrök", () => 
     const dialogus = screen.getByRole("dialog");
     fireEvent.click(within(dialogus).getByRole("button", { name: "Törlés" }));
     await waitFor(() =>
+      // no reason: an ordinary deletion sends no body (an administrator's reason is the second step, t-20261205-dokumodell-torlo)
       expect(api.deleteDocument).toHaveBeenCalledWith(
         "token-1",
         "job-1",
         "doc-1",
+        undefined,
       ),
     );
   });

@@ -26,6 +26,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
 import { useReturnTo, useStepTo } from "@/components/navigation-history";
+import {
+  canOverrideRetention,
+  DocumentDeleteReasonDialog,
+  retentionOverrideOf,
+} from "@/components/documents/document-delete-reason-dialog";
 import { ServiceDocumentGallery } from "@/components/service/service-document-gallery";
 import { ServiceOfflineNotice } from "@/components/service/service-offline-notice";
 import { assetsApi } from "@/lib/api/assets";
@@ -180,6 +185,12 @@ export function PilotAssetDetailPage({ assetId }: { assetId: string }) {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<PendingConfirm | null>(null);
+  // the second step of a document deletion: the server refused it for retention, and an administrator may give a reason
+  const [retained, setRetained] = useState<{
+    documentId: string;
+    fileName: string;
+    message: string;
+  } | null>(null);
   const [deleted, setDeleted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -351,18 +362,31 @@ export function PilotAssetDetailPage({ assetId }: { assetId: string }) {
     }
   };
 
-  const deleteDocument = async (documentId: string) => {
+  const deleteDocument = async (
+    documentId: string,
+    fileName: string,
+    reason?: string,
+  ) => {
     if (!asset || busy) return;
     setPending(null);
     setBusy(true);
     try {
-      await assetsApi.deleteDocument(token, asset.id, documentId);
+      await assetsApi.deleteDocument(token, asset.id, documentId, reason);
+      setRetained(null);
       await load();
       setNotice("A dokumentum törölve.");
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "A dokumentum nem törölhető.",
-      );
+      const overridable = retentionOverrideOf(cause);
+      if (overridable && !reason && canOverrideRetention(session?.user))
+        setRetained({ documentId, fileName, message: overridable });
+      else {
+        setRetained(null);
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : "A dokumentum nem törölhető.",
+        );
+      }
     } finally {
       setBusy(false);
     }
@@ -1016,9 +1040,19 @@ export function PilotAssetDetailPage({ assetId }: { assetId: string }) {
         busy={busy}
         onConfirm={() => {
           if (pending?.kind === "delete-document")
-            void deleteDocument(pending.documentId);
+            void deleteDocument(pending.documentId, pending.fileName);
         }}
         onCancel={() => setPending(null)}
+      />
+      <DocumentDeleteReasonDialog
+        fileName={retained?.fileName ?? null}
+        serverMessage={retained?.message ?? ""}
+        busy={busy}
+        onConfirm={(reason) => {
+          if (retained)
+            void deleteDocument(retained.documentId, retained.fileName, reason);
+        }}
+        onCancel={() => setRetained(null)}
       />
     </PilotThemeRoot>
   );

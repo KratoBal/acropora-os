@@ -602,11 +602,20 @@ export const serviceJobsApi = {
       },
     );
   },
-  deleteDocument(token: string, id: string, documentId: string) {
+  /** `reason`: an administrator's reason for a document under retention (t-20261205-dokumodell-torlo); it goes in the body. */
+  deleteDocument(
+    token: string,
+    id: string,
+    documentId: string,
+    reason?: string,
+  ) {
     return apiRequest<{ removed: true }>(
       jobPath(id, `/documents/${encodeURIComponent(documentId)}`),
       token,
-      { method: "DELETE" },
+      {
+        method: "DELETE",
+        ...(reason ? { body: JSON.stringify({ reason }) } : {}),
+      },
     );
   },
   /**

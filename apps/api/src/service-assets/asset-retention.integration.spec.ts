@@ -410,7 +410,10 @@ describe(
             error instanceof ConflictException &&
             error.message.includes(
               "Adminisztrátor indok megadásával törölheti",
-            ),
+            ) &&
+            // the web asks for a reason on the code, not on the sentence (t-20261205-dokumodell-torlo)
+            (error.getResponse() as { code?: string }).code ===
+              "DOCUMENT_RETAINED_OVERRIDABLE",
         );
         await assertStayed(id, documentId);
         assert.equal((await auditOf(documentId)).length, 0);
@@ -450,7 +453,9 @@ describe(
             ),
           (error: Error) =>
             error instanceof ConflictException &&
-            error.message.includes("A visszatartást előbb fel kell oldani"),
+            error.message.includes("A visszatartást előbb fel kell oldani") &&
+            (error.getResponse() as { code?: string }).code ===
+              "DOCUMENT_RETAINED_HELD",
         );
         await assertStayed(id, documentId);
         assert.equal((await auditOf(documentId)).length, 0);

@@ -44,6 +44,11 @@ import { megjegyzesKuldheto } from "../megjegyzes-celja";
 import { HandoverMailDialog } from "../handover-mail-dialog";
 import { KULDES_KIHAGYAS_OKA } from "../handover-mail-skip-reason";
 import { PartnerPicker } from "../partner-picker";
+import {
+  canOverrideRetention,
+  DocumentDeleteReasonDialog,
+  retentionOverrideOf,
+} from "@/components/documents/document-delete-reason-dialog";
 import { ServiceDocumentGallery } from "@/components/service/service-document-gallery";
 import { ServiceOfflineNotice } from "@/components/service/service-offline-notice";
 import {
@@ -426,6 +431,12 @@ export function PilotServiceJobDetailPage({
   const [skippedFiles, setSkippedFiles] = useState<string[]>([]);
   const [documentToDelete, setDocumentToDelete] =
     useState<ServiceJobDocumentSummary | null>(null);
+  // the second step: the server refused the deletion for retention, and an administrator may give a reason
+  const [retainedDocument, setRetainedDocument] = useState<{
+    document: ServiceJobDocumentSummary;
+    message: string;
+  } | null>(null);
+  const [deletingDocument, setDeletingDocument] = useState(false);
   const [downloadingPackage, setDownloadingPackage] = useState(false);
   const [packageError, setPackageError] = useState<string | null>(null);
   const [mailOpen, setMailOpen] = useState(false);
@@ -704,16 +715,29 @@ export function PilotServiceJobDetailPage({
     }
   };
 
-  const deleteDocument = async (documentId: string) => {
+  const deleteDocument = async (
+    target: ServiceJobDocumentSummary,
+    reason?: string,
+  ) => {
     setDocumentToDelete(null);
     setDocumentsError(null);
+    setDeletingDocument(true);
     try {
-      await serviceJobsApi.deleteDocument(token, jobId, documentId);
+      await serviceJobsApi.deleteDocument(token, jobId, target.id, reason);
+      setRetainedDocument(null);
       await loadDocuments();
     } catch (cause) {
-      setDocumentsError(
-        cause instanceof Error ? cause.message : "A törlés nem sikerült.",
-      );
+      const overridable = retentionOverrideOf(cause);
+      if (overridable && !reason && canOverrideRetention(session?.user))
+        setRetainedDocument({ document: target, message: overridable });
+      else {
+        setRetainedDocument(null);
+        setDocumentsError(
+          cause instanceof Error ? cause.message : "A törlés nem sikerült.",
+        );
+      }
+    } finally {
+      setDeletingDocument(false);
     }
   };
 
@@ -1775,9 +1799,19 @@ export function PilotServiceJobDetailPage({
         recovery="Nem állítható vissza: csak úgy kerül vissza, ha újra feltöltöd."
         confirmLabel="Törlés"
         onConfirm={() => {
-          if (documentToDelete) void deleteDocument(documentToDelete.id);
+          if (documentToDelete) void deleteDocument(documentToDelete);
         }}
         onCancel={() => setDocumentToDelete(null)}
+      />
+      <DocumentDeleteReasonDialog
+        fileName={retainedDocument?.document.fileName ?? null}
+        serverMessage={retainedDocument?.message ?? ""}
+        busy={deletingDocument}
+        onConfirm={(reason) => {
+          if (retainedDocument)
+            void deleteDocument(retainedDocument.document, reason);
+        }}
+        onCancel={() => setRetainedDocument(null)}
       />
     </PilotThemeRoot>
   );
