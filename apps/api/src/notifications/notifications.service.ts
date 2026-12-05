@@ -685,8 +685,9 @@ export class NotificationsService {
 
   /**
    * A NYEREMENYJATEK HETI JELZESE (kartya 31445d0f, task t-20261205-jatek-heti-jelzes): egy rovid push a `GAME_WEEK_NOTICE` szerepunek. A szoveg a
-   * hivo dolga (melyik het, mi hianyzik, hol allithato); a `targetType` a telefonnak ismeretlen, tehat a koppintas nem navigal, es ez helyes: a
-   * hely a szovegben all (Tartalom / Nyeremenyjatek), a telefonon nincs ilyen oldal.
+   * hivo dolga (melyik het, mi hianyzik, hol allithato). NINCS koppintheto celpont (`data: {}`, mint a tobbi push, amelynek nincs telefon-kepernyoje): a
+   * hely a szovegben all (Tartalom / Nyeremenyjatek), a telefonon nincs ilyen oldal, es a push-celpontok orzoje (`push-targets.spec`) egy olyan
+   * `targetType`-ot, amit a telefon nem ismer, joggal elutasit.
    */
   deliverGameWeekNotice(notice: {
     questionId: string;
@@ -699,7 +700,7 @@ export class NotificationsService {
       userIds: notice.userIds,
       title: notice.title,
       body: notice.body,
-      data: { targetType: "gameWeek", targetId: notice.questionId },
+      data: {},
       record: (attempts) =>
         this.log.recordGameWeekNotice({
           questionId: notice.questionId,
