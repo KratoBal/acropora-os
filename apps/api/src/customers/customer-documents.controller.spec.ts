@@ -24,13 +24,20 @@ const customerBound = { id: "u2", customerId: "c1" } as AuthenticatedUser;
 const supplierBound = { id: "u3", supplierId: "s1" } as AuthenticatedUser;
 const file = { originalname: "szerzodes.pdf" } as Express.Multer.File;
 
-function setup(options: { exists: boolean; mirror?: boolean }) {
+function setup(options: {
+  exists: boolean;
+  mirror?: boolean;
+  archived?: boolean;
+}) {
   const calls: string[] = [];
   const customers = {
     detail: async () => {
       calls.push("detail");
       if (!options.exists) throw new NotFoundException("A vevő nem található.");
-      return { partnerMirror: options.mirror === true };
+      return {
+        partnerMirror: options.mirror === true,
+        archivedAt: options.archived ? "2026-12-05T10:00:00.000Z" : undefined,
+      };
     },
   } as unknown as CustomersService;
   const store = new Proxy(
@@ -137,6 +144,24 @@ describe("a partner (vevő) dokumentumainak kapui", () => {
         `store.setCaption:${OWNER}`,
         `store.unlink:${OWNER}`,
       ],
+    );
+  });
+
+  it("az archivált (összevont) partnerre nem lehet új dokumentumot tenni (409, a tár érintetlen), de olvasni és leválasztani lehet", async () => {
+    const { controller, calls } = setup({ exists: true, archived: true });
+    await assert.rejects(
+      controller.upload("c1", { role: "OTHER" }, [file], internal),
+      ConflictException,
+    );
+    assert.deepEqual(
+      calls.filter((call) => call.startsWith("store.")),
+      [],
+    );
+    await controller.list("c1", internal);
+    await controller.remove("c1", "d1", internal);
+    assert.deepEqual(
+      calls.filter((call) => call.startsWith("store.")),
+      [`store.list:${OWNER}`, `store.unlink:${OWNER}`],
     );
   });
 });

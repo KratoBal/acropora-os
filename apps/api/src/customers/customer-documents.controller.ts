@@ -64,6 +64,11 @@ export class CustomerDocumentsController {
   /** The write door: the customer's own door, and not a supplier's mirror row. */
   private async writeDoor(id: string, user: AuthenticatedUser): Promise<void> {
     const customer = await this.door(id, user);
+    // an archived row (a merged-away partner among them) takes no new document: its documents moved with the merge, and the database refuses the link too
+    if (customer.archivedAt)
+      throw new ConflictException(
+        "Archivált vagy összevont partnerhez nem tölthető fel dokumentum.",
+      );
     if (customer.partnerMirror)
       throw new ConflictException(
         "A partner vevő-tükör dokumentumai a partner lapján vannak, ide nem tölthető fel.",

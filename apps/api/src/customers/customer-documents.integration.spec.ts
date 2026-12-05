@@ -3,6 +3,7 @@ import "reflect-metadata";
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 
+import { ConflictException } from "@nestjs/common";
 import { prisma } from "@acropora/database";
 import { PARTNER_DOCUMENT_ROLES } from "@acropora/types";
 
@@ -289,6 +290,135 @@ describe(
         select: { role: true },
       });
       assert.equal(rebuilt.role, "CONTRACT");
+    });
+
+    /**
+     * A LINK ONLY GOES ON A LIVE CUSTOMER (`partner_document_link_live_guard`, barracuda 66445). After the merge the merged row is archived and merged away; a
+     * link put on it would sit where nobody looks, so the database refuses it with a named error.
+     */
+    it("az összevont (archivált) partnerhez az adatbázis nem enged dokumentum-kapcsolatot felvenni", async () => {
+      const merges = new PartnerMergeService(new PartnerMergeRepository());
+      const kept = await customer();
+      const merged = await customer();
+      const other = await customer();
+      const { id: documentId } = await upload(other, "OTHER", "archivaltra");
+      const preview = await merges.preview(kept, merged);
+      await merges.execute(
+        { keptId: kept, mergedId: merged, fingerprint: preview.fingerprint },
+        userId,
+      );
+
+      await assert.rejects(
+        prisma.documentLink.create({
+          data: {
+            documentId,
+            ownerType: "PARTNER",
+            ownerId: merged,
+            role: "OTHER",
+          },
+        }),
+        (error: unknown) =>
+          error instanceof Error &&
+          error.message.includes(
+            `customer ${merged} is archived or merged away`,
+          ),
+      );
+      assert.equal(
+        await prisma.documentLink.count({
+          where: { ownerType: "PARTNER", ownerId: merged },
+        }),
+        0,
+      );
+      // a live row takes the link, and a supplier link is not this guard's business
+      await prisma.documentLink.create({
+        data: {
+          documentId,
+          ownerType: "PARTNER",
+          ownerId: kept,
+          role: "OTHER",
+        },
+      });
+    });
+
+    /**
+     * THE UPLOAD IN FLIGHT (barracuda 66445: "a megszűnő sorra induló közbeni feltöltés ne csússzon át"). A link is inserted on the merged row and NOT yet
+     * committed; the merge starts. The guard wrote the customer row, so the merge's own write to it meets a row changed after its snapshot and fails with
+     * a serialization error, answered as 409; nothing is archived. The retry sees the link and MOVES it. WHAT TURNS IT RED: a merge that goes through
+     * and archives the row while the link lands on it afterwards (the guard missing, or only a lock that creates no new row version).
+     */
+    it("a megszűnő partnerre induló, még nem véglegesített dokumentum-kapcsolat elbuktatja az összevonást (409), és az újrapróbálás átviszi", async () => {
+      const merges = new PartnerMergeService(new PartnerMergeRepository());
+      const kept = await customer();
+      const merged = await customer();
+      const other = await customer();
+      const { id: documentId } = await upload(other, "OTHER", "uton");
+      const preview = await merges.preview(kept, merged);
+
+      let release: () => void = () => undefined;
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let inserted: () => void = () => undefined;
+      const insertedSignal = new Promise<void>((resolve) => {
+        inserted = resolve;
+      });
+      const uploading = prisma.$transaction(async (tx) => {
+        await tx.documentLink.create({
+          data: {
+            documentId,
+            ownerType: "PARTNER",
+            ownerId: merged,
+            role: "OTHER",
+          },
+        });
+        inserted();
+        await released;
+      });
+      await insertedSignal;
+
+      const merging = merges.execute(
+        { keptId: kept, mergedId: merged, fingerprint: preview.fingerprint },
+        userId,
+      );
+      // the merge is now waiting on the customer row the link's guard changed; let the link commit
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      release();
+      await uploading;
+
+      await assert.rejects(merging, ConflictException);
+      const row = await prisma.customer.findUniqueOrThrow({
+        where: { id: merged },
+        select: { archivedAt: true, mergedIntoId: true },
+      });
+      assert.equal(row.archivedAt, null, "az összevonás elmaradt");
+      assert.equal(row.mergedIntoId, null);
+      assert.equal(
+        await prisma.documentLink.count({
+          where: { documentId, ownerType: "PARTNER", ownerId: merged },
+        }),
+        1,
+        "a feltöltés megvan",
+      );
+
+      // the retry, on a fresh snapshot, sees the link and moves it
+      const retry = await merges.preview(kept, merged);
+      assert.equal(retry.willMove.DocumentLink, 1);
+      await merges.execute(
+        { keptId: kept, mergedId: merged, fingerprint: retry.fingerprint },
+        userId,
+      );
+      assert.equal(
+        await prisma.documentLink.count({
+          where: { documentId, ownerType: "PARTNER", ownerId: kept },
+        }),
+        1,
+      );
+      assert.equal(
+        await prisma.documentLink.count({
+          where: { documentId, ownerType: "PARTNER", ownerId: merged },
+        }),
+        0,
+      );
     });
 
     /**

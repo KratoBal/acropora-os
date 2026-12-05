@@ -354,6 +354,23 @@ export class PartnerMergeService {
     input: PartnerMergeExecuteInput,
     actorUserId: string | null,
   ): Promise<PartnerMergeLogEntry> {
+    try {
+      return await this.runExecute(input, actorUserId);
+    } catch (error) {
+      // sorosítási hiba (P2034): egy egyidejű írás (például egy feltöltés a megszűnő partnerhez, `partner_document_link_live_guard`) a sorhoz ért; az összevonás
+      // elmaradt, és az újrapróbálás már friss pillanatképen látja
+      if ((error as { code?: string } | null)?.code === "P2034")
+        throw new ConflictException(
+          "A két sor közben változott (például egy dokumentum érkezett a megszűnő partnerhez), ezért az összevonás elmaradt. Nézd meg újra az előnézetet.",
+        );
+      throw error;
+    }
+  }
+
+  private async runExecute(
+    input: PartnerMergeExecuteInput,
+    actorUserId: string | null,
+  ): Promise<PartnerMergeLogEntry> {
     return this.repository.transaction(async (tx) => {
       const built = await buildPreview(tx, input.keptId, input.mergedId);
       const { preview, keptRow, mergedRow } = built;
@@ -625,15 +642,6 @@ export class PartnerMergeService {
           }
         }
       }
-      // a dokumentum-kapcsolatok: az átkerültek vissza, az elmaradtak (a megmaradónak már volt ugyanaz) újra a megszűnő soron
-      const documents = await restoreDocumentLinks(
-        tx,
-        moved.filter((ref) => ref.table === "DocumentLink"),
-        kept.id,
-        merged.id,
-      );
-      if (documents.restored > 0) restored.DocumentLink = documents.restored;
-      if (documents.skipped > 0) skipped.DocumentLink = documents.skipped;
       // a régi azonosítók, amiket az összevonás vett fel
       await tx.customerAlias.deleteMany({ where: { mergeLogId: log.id } });
 
@@ -677,6 +685,15 @@ export class PartnerMergeService {
           mergedIntoId: null,
         },
       });
+      // a dokumentum-kapcsolatok, A MEGSZŰNŐ SOR ÚJRA ÉLŐ LÉTE UTÁN (a kapcsolat beszúrását a `partner_document_link_live_guard` archivált soron elutasítja): az átkerültek vissza, az elmaradtak (a megmaradónak már volt ugyanaz) újra a megszűnő soron
+      const documents = await restoreDocumentLinks(
+        tx,
+        moved.filter((ref) => ref.table === "DocumentLink"),
+        kept.id,
+        merged.id,
+      );
+      if (documents.restored > 0) restored.DocumentLink = documents.restored;
+      if (documents.skipped > 0) skipped.DocumentLink = documents.skipped;
       await tx.customerMergeLog.update({
         where: { id: log.id },
         data: { undoneAt: new Date() },
