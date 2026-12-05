@@ -32,3 +32,17 @@ export const AQUARIUM_DOCUMENT_ROLES = [
   "OTHER",
 ] as const;
 export type AquariumDocumentRole = (typeof AQUARIUM_DOCUMENT_ROLES)[number];
+
+/**
+ * WHAT A DOCUMENT CAN BE FOR A SUPPLIER (step 2, the supplier slice). A supplier here is the supplier PROFILE of a partner (the
+ * `Supplier` row, `/partnerek/[supplierId]`): its contract, its price list and "other". The documents are internal: a partner-bound
+ * account never sees them (price lists and contracts are ours). The contract's class is NOT decided here (NULL in the migration: the
+ * accountant's eight years from the document's date is the next slice's, `ACCOUNTING_8Y`); the price list and "other" live with the
+ * supplier (HOST_LIFETIME).
+ */
+export const SUPPLIER_DOCUMENT_ROLES = [
+  "CONTRACT",
+  "PRICE_LIST",
+  "OTHER",
+] as const;
+export type SupplierDocumentRole = (typeof SUPPLIER_DOCUMENT_ROLES)[number];

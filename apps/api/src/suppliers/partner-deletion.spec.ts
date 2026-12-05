@@ -78,15 +78,16 @@ describe("partner deletion plan", () => {
 
   /**
    * The list is the whole point of this module: a kind left out of it would
-   * be a physical delete on a partner something still points at. Seventeen is
+   * be a physical delete on a partner something still points at. Eighteen is
    * what the schema allows today - eight on the partner row, nine through the
-   * mirror customer row.
+   * mirror customer row, and the shared store's documents (a link has no
+   * foreign key to its owner, so nothing but this list knows about them).
    */
   it("covers every reference the schema allows", () => {
-    assert.equal(PARTNER_REFERENCE_KINDS.length, 17);
+    assert.equal(PARTNER_REFERENCE_KINDS.length, 18);
     assert.equal(
       new Set(PARTNER_REFERENCE_KINDS.map((kind) => kind.key)).size,
-      17,
+      18,
     );
     for (const kind of PARTNER_REFERENCE_KINDS) {
       assert.ok(kind.label.length > 0, `${kind.key} has no label`);
@@ -96,5 +97,14 @@ describe("partner deletion plan", () => {
         `${kind.key} label should read inside a sentence`,
       );
     }
+  });
+
+  it("a dokumentum visszatartja a törlést (a partner marad, törölt jelöléssel, a fájljai vele), és megnevezi magát", () => {
+    const plan = planPartnerDeletion({ documents: 2 });
+    assert.deepEqual(plan, {
+      action: "mark-deleted",
+      blockedBy: [{ label: "dokumentum", count: 2 }],
+    });
+    assert.equal(planPartnerDeletion({ documents: 0 }).action, "delete");
   });
 });

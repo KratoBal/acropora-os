@@ -1,3 +1,9 @@
+import {
+  DOCUMENT_THUMBNAIL_VARIANT,
+  DOCUMENT_VARIANT_PARAM,
+  type OwnedDocumentSummary,
+  type SupplierDocumentRole,
+} from "@acropora/types";
 import type {
   PartnerDeletionPlan,
   CreateWorksheetDepartmentInput,
@@ -9,7 +15,8 @@ import type {
   UpdateSupplierInput,
   UpdateWorksheetDepartmentInput,
 } from "@acropora/types";
-import { apiRequest } from "./client";
+import { apiAuthHeaders, apiErrorOf, apiRequest } from "./client";
+import { API_PREFIX } from "./api-prefix";
 
 export const suppliersApi = {
   list(token: string, query: URLSearchParams, signal?: AbortSignal) {
@@ -103,6 +110,80 @@ export const suppliersApi = {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(input),
       },
+    );
+  },
+  /*
+    THE SUPPLIER'S DOCUMENTS (t-20261204-dokumodell-tar, step 2): the contract, the price list, other files. The addresses are written out, not
+    built with a helper: the route-similarity spec reads them from this file and cannot resolve a helper call inside a template.
+  */
+  documents(token: string, supplierId: string, signal?: AbortSignal) {
+    return apiRequest<{ items: OwnedDocumentSummary[] }>(
+      `/suppliers/${encodeURIComponent(supplierId)}/documents`,
+      token,
+      { signal },
+    );
+  },
+  uploadDocuments(
+    token: string,
+    supplierId: string,
+    role: SupplierDocumentRole,
+    files: File[],
+  ) {
+    const body = new FormData();
+    body.append("role", role);
+    // the same field name for every file: the server reads `FilesInterceptor("file")`
+    for (const file of files) body.append("file", file);
+    return apiRequest<OwnedDocumentSummary[]>(
+      `/suppliers/${encodeURIComponent(supplierId)}/documents`,
+      token,
+      { method: "POST", body },
+    );
+  },
+  async downloadDocument(
+    token: string,
+    supplierId: string,
+    documentId: string,
+  ) {
+    const response = await fetch(
+      `${API_PREFIX}/suppliers/${encodeURIComponent(supplierId)}/documents/${encodeURIComponent(documentId)}`,
+      { credentials: "same-origin", headers: apiAuthHeaders(token) },
+    );
+    if (!response.ok) throw await apiErrorOf(response);
+    return response.blob();
+  },
+  async downloadDocumentThumbnail(
+    token: string,
+    supplierId: string,
+    documentId: string,
+  ) {
+    const response = await fetch(
+      `${API_PREFIX}/suppliers/${encodeURIComponent(supplierId)}/documents/${encodeURIComponent(documentId)}?${DOCUMENT_VARIANT_PARAM}=${DOCUMENT_THUMBNAIL_VARIANT}`,
+      { credentials: "same-origin", headers: apiAuthHeaders(token) },
+    );
+    if (!response.ok) throw await apiErrorOf(response);
+    return response.blob();
+  },
+  setDocumentCaption(
+    token: string,
+    supplierId: string,
+    documentId: string,
+    caption: string | null,
+  ) {
+    return apiRequest<{ ok: true }>(
+      `/suppliers/${encodeURIComponent(supplierId)}/documents/${encodeURIComponent(documentId)}`,
+      token,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ caption }),
+      },
+    );
+  },
+  deleteDocument(token: string, supplierId: string, documentId: string) {
+    return apiRequest<{ removed: true; documentDeleted: boolean }>(
+      `/suppliers/${encodeURIComponent(supplierId)}/documents/${encodeURIComponent(documentId)}`,
+      token,
+      { method: "DELETE" },
     );
   },
 };

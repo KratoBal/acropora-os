@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
-import { AQUARIUM_DOCUMENT_ROLES } from "@acropora/types";
+import {
+  AQUARIUM_DOCUMENT_ROLES,
+  SUPPLIER_DOCUMENT_ROLES,
+} from "@acropora/types";
 
 import {
   DATED_RETENTION_CLASSES,
@@ -46,6 +49,7 @@ const OWNER_ENUMS = {
  */
 const OWNED_ROLES: Record<string, readonly string[]> = {
   AQUARIUM: AQUARIUM_DOCUMENT_ROLES,
+  SUPPLIER: SUPPLIER_DOCUMENT_ROLES,
 };
 
 export function enumValues(schema: string, name: string): string[] {

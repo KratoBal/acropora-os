@@ -26,6 +26,12 @@ const suppliers = vi.hoisted(() => ({
   updateUnit: vi.fn(),
   deletionPlan: vi.fn(),
   remove: vi.fn(),
+  documents: vi.fn(),
+  uploadDocuments: vi.fn(),
+  downloadDocument: vi.fn(),
+  downloadDocumentThumbnail: vi.fn(),
+  setDocumentCaption: vi.fn(),
+  deleteDocument: vi.fn(),
 }));
 const postalCode = vi.hoisted(() => ({ lookup: vi.fn() }));
 const viesVat = vi.hoisted(() => ({ lookup: vi.fn(), check: vi.fn() }));
@@ -64,7 +70,54 @@ describe("PilotSupplierEditorPage", () => {
     suppliers.updateUnit.mockReset();
     suppliers.deletionPlan.mockReset();
     suppliers.remove.mockReset();
+    suppliers.documents.mockReset().mockResolvedValue({ items: [] });
     navigation.push.mockReset();
+  });
+
+  /**
+   * THE SUPPLIER'S DOCUMENTS (t-20261204-dokumodell-tar, step 2): the card is on a SAVED partner, with the supplier's own roles in the
+   * shared order, and asks the supplier's own list address. A new partner has no id to hang a document on, so it shows no card; asserting only
+   * the card would pass on a page that shows it everywhere.
+   */
+  it("shows the documents card on a saved partner, with the supplier's roles, and asks the supplier's own list", async () => {
+    suppliers.detail.mockResolvedValue({
+      id: "supplier-1",
+      code: "SZALL-1",
+      name: "Fankó Kft.",
+      isSupplier: true,
+      isService: false,
+      country: "HU",
+      isActive: true,
+      createdAt: "2026-08-19T10:00:00.000Z",
+      updatedAt: "2026-08-19T10:00:00.000Z",
+    });
+
+    render(<PilotSupplierEditorPage supplierId="supplier-1" />);
+
+    expect(
+      await screen.findByRole("heading", { name: "Dokumentumok" }),
+    ).toBeTruthy();
+    expect(
+      await screen.findByText(
+        "Ehhez a partnerhez még nincs szerződés, árlista vagy más dokumentum.",
+      ),
+    ).toBeTruthy();
+    expect(suppliers.documents).toHaveBeenCalledWith(
+      "token-1",
+      "supplier-1",
+      expect.anything(),
+    );
+    const options = screen
+      .getAllByRole("option")
+      .map((option) => option.textContent);
+    expect(options).toEqual(expect.arrayContaining(["Szerződés", "Árlista"]));
+  });
+
+  it("shows no documents card on a partner that does not exist yet", () => {
+    render(<PilotSupplierEditorPage />);
+
+    expect(screen.queryByRole("heading", { name: "Dokumentumok" })).toBeNull();
+    expect(suppliers.documents).not.toHaveBeenCalled();
   });
 
   it("steps back to the partner list with the shared arrow link", () => {
