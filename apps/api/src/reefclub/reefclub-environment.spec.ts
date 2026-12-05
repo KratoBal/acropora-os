@@ -77,6 +77,8 @@ const NOT_SECRET_INTERNAL_NAMES = new Set([
   // the shop-text switch of the customer candidates (V3.4 S2c): exactly "true" turns it on, a boolean, not a secret
   "CUSTOMER_CANDIDATES_ALLOW_SHOP_TEXT",
   "DEMO_DATA_ALLOWED",
+  // the document retention cleanup's apply permission (t-20261205-dokumodell-torlo): exactly "1", with --apply, a switch, not a secret
+  "DOCUMENT_RETENTION_APPLY",
   // the daily PDF catch-up switches (booleans, #1819 and the cmfx letter fill)
   "EXTERNAL_INVOICE_MAIL_PDF_SCHEDULE",
   "EXTERNAL_INVOICE_PDF_SCHEDULE",
