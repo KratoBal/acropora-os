@@ -140,6 +140,7 @@ describe("the shared document table list", () => {
       "ServiceJobDocument",
       "WorksheetDocument",
       "AssetDocument",
+      "PartnerOrderDocument",
     ]);
     for (const original of entry.mirrors ?? []) {
       const copied = DOCUMENT_TABLES.find((t) => t.table === original);

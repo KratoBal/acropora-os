@@ -39,6 +39,7 @@ describe("a dokumentum-tukor ellenorzese", () => {
       SERVICE_JOB: { original: 1, mirrored: 1 },
       WORKSHEET: { original: 1, mirrored: 1 },
       ASSET: { original: 1, mirrored: 1 },
+      ORDER: { original: 0, mirrored: 0 },
     });
   });
 
