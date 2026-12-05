@@ -1005,6 +1005,9 @@ describe("AssetDetailPage: megőrzés alatt álló dokumentum", () => {
       name: "Megőrzés alatt álló dokumentum törlése",
     });
     expect(dialog.textContent).toMatch(/PERMANENT/);
+    // said once, by the server's sentence: the dialog does not repeat it (t-20261205-dokumodell-kepek)
+    expect(dialog.textContent).toMatch(/indok megadásával törölheti/);
+    expect(dialog.textContent).not.toMatch(/indokkal törölheted/);
     expect(dialog.textContent).toMatch(/szamla-2026-08\.pdf/);
     expect(api.deleteDocument).toHaveBeenCalledTimes(1);
 
