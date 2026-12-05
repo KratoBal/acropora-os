@@ -44,6 +44,7 @@ function build(options: {
   roleUserIds?: string[];
   sent?: number;
   factsFail?: boolean;
+  doubtful?: { week: string; open: boolean; undecided: number }[];
   env?: NodeJS.ProcessEnv;
 }) {
   const reads: string[] = [];
@@ -57,6 +58,7 @@ function build(options: {
   const roleQueries: unknown[] = [];
   const told = new Set(options.told ?? []);
   const admin = {
+    doubtfulByWeek: async () => options.doubtful ?? [],
     weekNoticeFacts: async () => {
       reads.push("facts");
       if (options.factsFail)
@@ -85,6 +87,7 @@ function build(options: {
   s.now = () => NOW;
   s.database = {
     userNotificationRole: {
+      count: async () => (options.roleUserIds ?? ["u1", "u2"]).length,
       findMany: async (args: unknown) => {
         roleQueries.push(args);
         return (options.roleUserIds ?? ["u1", "u2"]).map((userId) => ({
@@ -242,5 +245,67 @@ describe("the weekly notice run", () => {
     });
     assert.deepEqual(logged, ["Game weekly notice failed: Error P2024"]);
     assert.ok(!logged.join().includes("12345"));
+  });
+});
+
+describe("the weekly notice status read", () => {
+  it("tells the switch, the holders, the cases due now (told or not), what comes next and the doubtful answers", async () => {
+    const { s } = build({
+      facts: [drawDue, missingPrize],
+      told: ["q48:DRAW_DUE"],
+      roleUserIds: ["u1", "u2", "u3"],
+      doubtful: [{ week: "2026-W49", open: true, undecided: 4 }],
+    });
+    const status = await s.status();
+    assert.equal(status.switchOn, true);
+    assert.equal(status.roleHolders, 3);
+    assert.equal(status.intervalMinutes, 15);
+    assert.deepEqual(status.due, [
+      { week: "2026-W48", kind: "DRAW_DUE", told: true },
+      { week: "2026-W49", kind: "PRIZE_MISSING", told: false },
+    ]);
+    // the open question's close is the next thing that can fall due
+    assert.ok(
+      status.upcoming.some(
+        (u) => u.week === "2026-W49" && u.kind === "DRAW_OR_REVIEW_DUE",
+      ),
+    );
+    assert.deepEqual(status.doubtful, [
+      { week: "2026-W49", open: true, undecided: 4 },
+    ]);
+  });
+
+  it("says the switch is off, and sends and writes nothing by being asked", async () => {
+    const { s, pushes } = build({ facts: [missingPrize], env: {} });
+    const status = await s.status();
+    assert.equal(status.switchOn, false);
+    assert.equal(status.scheduled, false);
+    assert.equal(status.lastRun, null);
+    assert.equal(status.nextRunAt, null);
+    assert.equal(pushes.length, 0);
+  });
+
+  it("remembers the last run, and holds no name, address, text or person id", async () => {
+    const { s } = build({ facts: [drawDue] });
+    await s.runOnce();
+    const status = await s.status();
+    assert.deepEqual(status.lastRun, {
+      at: NOW.toISOString(),
+      outcome: "RAN",
+      due: 1,
+      delivered: 1,
+    });
+    assert.deepEqual(Object.keys(status).sort(), [
+      "doubtful",
+      "due",
+      "intervalMinutes",
+      "lastRun",
+      "nextRunAt",
+      "roleHolders",
+      "scheduled",
+      "startedAt",
+      "switchOn",
+      "upcoming",
+    ]);
   });
 });

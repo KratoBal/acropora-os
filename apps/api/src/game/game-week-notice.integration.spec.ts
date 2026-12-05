@@ -17,6 +17,7 @@ const WEEKS = [
   "1999-W23",
   "1999-W24",
   "1999-W25",
+  "1999-W26",
 ];
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -110,6 +111,13 @@ describe(
         "Díj",
         "CHOICE",
       );
+      // W26 (TEXT): OPEN now, one doubtful answer waiting (the status read counts the open week too)
+      const openWeek = await make(
+        WEEKS[6]!,
+        new Date(NOW.getTime() - 1 * DAY),
+        new Date(NOW.getTime() + 6 * DAY),
+        "Díj",
+      );
       let n = 0;
       const entry = (
         questionId: string,
@@ -162,6 +170,10 @@ describe(
         confirmedAt: confirmed,
         autoCorrect: false,
       }); // a wrong choice is not doubtful
+      await entry(openWeek.id, "wn-l@x.hu", {
+        confirmedAt: confirmed,
+        autoCorrect: false,
+      });
       await entry(drawn.id, "wn-e@x.hu", { confirmedAt: confirmed });
       await prisma.gameDraw.create({
         data: {
@@ -196,6 +208,7 @@ describe(
           ["1999-W21", false, 2, 1],
           ["1999-W24", false, 0, 2],
           ["1999-W25", false, 0, 0],
+          ["1999-W26", false, 0, 0],
           ["1999-W20", false, 0, 0],
         ],
       );
@@ -207,6 +220,19 @@ describe(
           ["1999-W20", "PRIZE_MISSING"],
         ],
       );
+    });
+
+    it("counts the doubtful answers per week for the status read: open and closed TEXT weeks without a draw, nothing else", async () => {
+      const admin = new GameAdminService(new GameService(null, {}));
+      const mine = (await admin.doubtfulByWeek(NOW)).filter((q) =>
+        WEEKS.includes(q.week),
+      );
+      // W21 (closed, 1 undecided), W24 (closed, 2), W26 (open, 1); W22 has a draw, W25 is CHOICE, W20 has not opened, W23 is history
+      assert.deepEqual(mine, [
+        { week: "1999-W21", open: false, undecided: 1 },
+        { week: "1999-W24", open: false, undecided: 2 },
+        { week: "1999-W26", open: true, undecided: 1 },
+      ]);
     });
 
     it("tells a told case from an untold one", async () => {

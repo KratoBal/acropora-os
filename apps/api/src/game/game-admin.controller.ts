@@ -31,6 +31,7 @@ import {
 } from "./game-admin.dto.js";
 import { GameAdminService } from "./game-admin.service.js";
 import { GameErasureService } from "./game-erasure.service.js";
+import { GameWeekNoticeScheduler } from "./game-week-notice.scheduler.js";
 
 /**
  * THE GIVEAWAY'S ADMIN (card 31445d0f, slice 2). Its own rights (acrobot, 2026-11-05 22:41): GAME_VIEW reads the entries
@@ -43,6 +44,7 @@ export class GameAdminController {
     private readonly admin: GameAdminService,
     private readonly images: MailImageService,
     private readonly erasure: GameErasureService,
+    private readonly weekNotice: GameWeekNoticeScheduler,
   ) {}
 
   /**
@@ -146,6 +148,17 @@ export class GameAdminController {
   @RequirePermissions(PERMISSIONS.GAME_VIEW)
   verify(@Param("id") id: string) {
     return this.admin.verify(id);
+  }
+
+  /**
+   * THE WEEKLY NOTICE'S STATE, READ ONLY (task t-20261205-jatek-jelzes-allapot, acrobot 66635): the switch, how many active users hold the
+   * role, the cases due now and whether each was told, what becomes due and when, the doubtful answers waiting. Counts, week keys, cases and
+   * times; no name, address, text or id of a person. GAME_VIEW, like the other reads of the giveaway.
+   */
+  @Get("week-notice/status")
+  @RequirePermissions(PERMISSIONS.GAME_VIEW)
+  weekNoticeStatus() {
+    return this.weekNotice.status();
   }
 
   /** The mail waiting past the daily cap (acrobot, 2026-11-05 22:57). */
