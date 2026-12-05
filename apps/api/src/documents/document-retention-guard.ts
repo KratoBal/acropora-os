@@ -233,7 +233,7 @@ export class DocumentRetainedException extends ConflictException {
       ? ""
       : held
         ? " A visszatartást előbb fel kell oldani."
-        : " Adminisztrátor indok megadásával törölheti.";
+        : " Tulajdonos vagy adminisztrátor indok megadásával törölheti.";
     const code: DocumentRetainedCode = !options.rowDeletion
       ? "DOCUMENT_RETAINED"
       : held

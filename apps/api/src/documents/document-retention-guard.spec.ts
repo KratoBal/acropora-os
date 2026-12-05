@@ -234,7 +234,7 @@ describe("a tiltó mondat részlete", () => {
       new DocumentRetainedException([doc(1)], "A dokumentum", {
         rowDeletion: true,
       }).message,
-      "A dokumentum megőrzés alatt áll, ezért nem törölhető: „lap-1.pdf” (ok 1). Adminisztrátor indok megadásával törölheti.",
+      "A dokumentum megőrzés alatt áll, ezért nem törölhető: „lap-1.pdf” (ok 1). Tulajdonos vagy adminisztrátor indok megadásával törölheti.",
     );
     assert.equal(
       new DocumentRetainedException(
