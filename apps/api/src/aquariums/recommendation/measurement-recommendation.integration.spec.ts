@@ -290,6 +290,17 @@ describe("a vízmérési termékajánlás", { skip: gate.mode === "skip" }, () =
       3,
     );
 
+    // a failure two days old does not count in the last day (neither in the total nor in its category), whatever the table holds
+    await prisma.auditLog.create({
+      data: {
+        action: RECOMMENDATION_REQUEST_FAILED_ACTION,
+        entityType: "Aquarium",
+        entityId: aquariumId,
+        metadata: { occasionId, category: "TIMEOUT", httpStatus: null },
+        createdAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000),
+      },
+    });
+
     const after = await service.summary(user);
     const delta = (category: "TIMEOUT" | "HTTP_5XX" | "UNKNOWN") =>
       (after.failedRequests.byCategoryLast24h[category] ?? 0) -
