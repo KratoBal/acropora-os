@@ -201,12 +201,23 @@ describe(
       ]);
     });
 
-    it("a beszuras a tipus osztalyat irja: szamla orok, fotok es tarsaik a gazdaval elnek, az alairt lap dontetlen", async () => {
+    it("a beszuras a tipus osztalyat irja: szamla orok, fotok es tarsaik a gazdaval elnek, az alairt lap 8 ev a feltoltestol", async () => {
       assert.equal(await classOf(docs.invoice!), "PERMANENT");
       assert.equal(await classOf(docs.manual!), "HOST_LIFETIME");
       assert.equal(await classOf(docs.jobPhoto!), "HOST_LIFETIME");
       assert.equal(await classOf(docs.generatedSheet!), "HOST_LIFETIME");
-      assert.equal(await classOf(docs.signedSheet!), null);
+      // c2 (t-20261205-dokumodell-torlo): the signed sheet supports an invoice, ACCOUNTING_8Y, dated from the day it was stored
+      assert.equal(await classOf(docs.signedSheet!), "ACCOUNTING_8Y");
+      const signed = await prisma.document.findUniqueOrThrow({
+        where: { id: docs.signedSheet! },
+        select: { createdAt: true, retentionUntil: true },
+      });
+      const expected = new Date(signed.createdAt);
+      expected.setUTCFullYear(expected.getUTCFullYear() + 8);
+      assert.equal(
+        signed.retentionUntil?.toISOString(),
+        expected.toISOString(),
+      );
     });
 
     it("a feliratvaltas nem nyul az osztalyhoz, a kezzel allitott osztalyt a tipusvaltas sem irja felul", async () => {
@@ -291,28 +302,93 @@ describe(
           { retentionUntil: until },
           "Document_retentionUntil_dated_class",
         );
-        // the NULL class: `NULL IN (...)` would pass a plain CHECK, this one must not
+        // the NULL class: `NULL IN (...)` would pass a plain CHECK, this one must not (no role maps to NULL on a worksheet since
+        // c2, so the class is taken off by hand first, and put back after)
+        await prisma.document.update({
+          where: { id: docs.generatedSheet! },
+          data: { retentionClass: null },
+        });
         await refuses(
-          docs.signedSheet!,
+          docs.generatedSheet!,
           { retentionUntil: until },
           "Document_retentionUntil_dated_class",
         );
+        await prisma.document.update({
+          where: { id: docs.generatedSheet! },
+          data: { retentionClass: "HOST_LIFETIME" },
+        });
       });
 
       it("lejaratot elfogad lejarati osztalyon", async () => {
         await prisma.document.update({
-          where: { id: docs.signedSheet! },
+          where: { id: docs.generatedSheet! },
           data: {
             retentionClass: "TRANSIENT",
             retentionUntil: new Date("2031-01-01T00:00:00Z"),
           },
         });
-        assert.equal(await classOf(docs.signedSheet!), "TRANSIENT");
-        // and back to undecided, so the next tests start from the mirrored state
+        assert.equal(await classOf(docs.generatedSheet!), "TRANSIENT");
+        // and back to the mirrored state; the date goes with the dated class (the c2 trigger), no CHECK refusal
         await prisma.document.update({
-          where: { id: docs.signedSheet! },
-          data: { retentionClass: null, retentionUntil: null },
+          where: { id: docs.generatedSheet! },
+          data: { retentionClass: "HOST_LIFETIME" },
         });
+        assert.equal(
+          (
+            await prisma.document.findUniqueOrThrow({
+              where: { id: docs.generatedSheet! },
+              select: { retentionUntil: true },
+            })
+          ).retentionUntil,
+          null,
+        );
+      });
+
+      /*
+        THE DATE TRIGGER (c2). MI PIROSÍT: an ACCOUNTING_8Y row left without a date (the cleanup would keep it forever as
+        "no date"); a date set by hand overwritten; a class moved away from a dated one keeping its date (the CHECK would refuse the
+        update, so the move would fail); a date put on a dated class by hand, then the class moved, keeping it.
+      */
+      it("az ACCOUNTING_8Y datumot kap, a kezzel adott datum marad, a datum nelkuli osztalyra valtas viszi a datumot", async () => {
+        const hand = new Date("2040-06-30T00:00:00Z");
+        await prisma.document.update({
+          where: { id: docs.generatedSheet! },
+          data: { retentionClass: "ACCOUNTING_8Y" },
+        });
+        const filled = await prisma.document.findUniqueOrThrow({
+          where: { id: docs.generatedSheet! },
+          select: { createdAt: true, retentionUntil: true },
+        });
+        assert.ok(filled.retentionUntil, "the dated class got no date");
+        assert.equal(
+          filled.retentionUntil.getUTCFullYear() -
+            filled.createdAt.getUTCFullYear(),
+          8,
+        );
+        await prisma.document.update({
+          where: { id: docs.generatedSheet! },
+          data: { retentionUntil: hand },
+        });
+        assert.equal(
+          (
+            await prisma.document.findUniqueOrThrow({
+              where: { id: docs.generatedSheet! },
+              select: { retentionUntil: true },
+            })
+          ).retentionUntil?.toISOString(),
+          hand.toISOString(),
+        );
+        await prisma.document.update({
+          where: { id: docs.generatedSheet! },
+          data: { retentionClass: "HOST_LIFETIME" },
+        });
+        assert.deepEqual(
+          await prisma.document.findUniqueOrThrow({
+            where: { id: docs.generatedSheet! },
+            select: { retentionClass: true, retentionUntil: true },
+          }),
+          { retentionClass: "HOST_LIFETIME", retentionUntil: null },
+        );
       });
 
       it("visszatartast ok nelkul es okot visszatartas nelkul is visszautasit, a teljeset elfogadja", async () => {
@@ -353,12 +429,16 @@ describe(
       });
     });
 
-    it("a szaraz futas a lejart lejaratos sort nevezi meg, a visszatartottat nem, az orokot es a gazda-eletut soha, es nem torol", async () => {
+    it("a szaraz futas a lejart lejaratos sort nevezi meg, a visszatartottat nem, a gazdahoz kotottet nem, az orokot es a gazda-eletut soha, es nem torol", async () => {
       const past = new Date("2026-01-01T00:00:00Z");
-      // an expired dated row, an expired dated row under a hold, and rows that never expire
+      // an expired dated row, an expired dated row under a hold, an expired signed sheet (host-bound, c2), and rows that never expire
+      await prisma.document.update({
+        where: { id: docs.generatedSheet! },
+        data: { retentionClass: "TRANSIENT", retentionUntil: past },
+      });
       await prisma.document.update({
         where: { id: docs.signedSheet! },
-        data: { retentionClass: "TRANSIENT", retentionUntil: past },
+        data: { retentionUntil: past },
       });
       await prisma.document.update({
         where: { id: docs.manual! },
@@ -372,10 +452,13 @@ describe(
       const before = await prisma.document.count();
       const { code, output } = await dryRun();
       assert.equal(code, 1, output);
-      assert.match(output, new RegExp(`ELVINNE ${docs.signedSheet}\\b`));
+      assert.match(output, new RegExp(`ELVINNE ${docs.generatedSheet}\\b`));
+      // the signed sheet is expired, but its worksheet reads it: kept while the worksheet lives
+      assert.doesNotMatch(output, new RegExp(`ELVINNE ${docs.signedSheet}\\b`));
+      assert.match(output, /dontes keep-host-bound: [1-9]/);
       assert.doesNotMatch(output, new RegExp(`ELVINNE ${docs.manual}\\b`));
       assert.match(output, new RegExp(`VISSZATARTVA ${docs.manual}\\b`));
-      for (const id of [docs.invoice!, docs.jobPhoto!, docs.generatedSheet!])
+      for (const id of [docs.invoice!, docs.jobPhoto!])
         assert.doesNotMatch(output, new RegExp(`ELVINNE ${id}\\b`));
       assert.equal(
         await prisma.document.count(),

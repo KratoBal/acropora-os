@@ -136,12 +136,17 @@ describe(
           select: { id: true },
         })
       ).id;
-    const worksheetDocument = async (worksheetId: string, name: string) =>
+    // OTHER, a HOST_LIFETIME role: the signed sheet is ACCOUNTING_8Y since c2, and would refuse every deletion below by itself
+    const worksheetDocument = async (
+      worksheetId: string,
+      name: string,
+      type: "OTHER" | "SIGNED_SHEET" = "OTHER",
+    ) =>
       (
         await prisma.worksheetDocument.create({
           data: {
             worksheetId,
-            type: "SIGNED_SHEET",
+            type,
             fileName: `${PREFIX}${name}`,
             contentType: "application/pdf",
             sizeBytes: 3,
@@ -221,8 +226,9 @@ describe(
         /ACCOUNTING_8Y osztályú, lejár: 2099-01-01/,
       ],
       [
-        "ACCOUNTING_8Y lejárati dátum nélkül (a dátum hiánya nem lejárt)",
-        { retentionClass: "ACCOUNTING_8Y" },
+        // since c2 the database dates an ACCOUNTING_8Y row itself, so the dated class without a date is a CLAIM_5Y here
+        "CLAIM_5Y lejárati dátum nélkül (a dátum hiánya nem lejárt)",
+        { retentionClass: "CLAIM_5Y" },
         /lejárati dátum nélkül/,
       ],
     ] as const) {
@@ -307,9 +313,29 @@ describe(
       );
 
       const free = await standaloneSheet();
-      await worksheetDocument(free, "szabad.pdf");
+      const freeDocument = await worksheetDocument(free, "szabad.pdf");
+      await classify(freeDocument, { retentionClass: null });
       assert.ok(await removeSheet(free));
       assert.equal(await prisma.worksheet.count({ where: { id: free } }), 0);
+    });
+
+    /*
+      THE SIGNED SHEET, AS THE MIRROR CLASSES IT (c2, t-20261205-dokumodell-torlo): ACCOUNTING_8Y from the day it was stored, so the
+      worksheet under it cannot be deleted for eight years. Nothing is set by hand here: the class and the date are the database's.
+    */
+    it("az aláírt lap (ACCOUNTING_8Y, a tükör adja) nyolc évig megállítja a munkalap törlését", async () => {
+      const id = await standaloneSheet();
+      const documentId = await worksheetDocument(
+        id,
+        "alairt.pdf",
+        "SIGNED_SHEET",
+      );
+      await assert.rejects(removeSheet(id), /ACCOUNTING_8Y osztályú, lejár: /);
+      assert.equal(await prisma.worksheet.count({ where: { id } }), 1);
+      assert.equal(
+        await prisma.document.count({ where: { id: documentId } }),
+        1,
+      );
     });
 
     /**
