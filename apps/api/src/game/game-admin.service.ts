@@ -196,6 +196,33 @@ export class GameAdminService {
   }
 
   /**
+   * THE DOUBTFUL ANSWERS NOW, per week (the status read, task t-20261205-jatek-jelzes-allapot): the TEXT questions that are open or closed within
+   * the notice's window and have no weekly draw, with how many confirmed answers wait for a person. READ ONLY; counts and week keys, no entry.
+   */
+  async doubtfulByWeek(
+    now: Date,
+  ): Promise<{ week: string; open: boolean; undecided: number }[]> {
+    const rows = await this.database.gameQuestion.findMany({
+      where: {
+        type: "TEXT",
+        opensAt: { lte: now },
+        closesAt: { gte: new Date(now.getTime() - GAME_DRAW_WINDOW_MS) },
+        draws: { none: { kind: "WEEKLY" } },
+      },
+      orderBy: { opensAt: "asc" },
+      select: { id: true, week: true, closesAt: true },
+    });
+    const out: { week: string; open: boolean; undecided: number }[] = [];
+    for (const row of rows)
+      out.push({
+        week: row.week,
+        open: row.closesAt > now,
+        undecided: await this.undecidedOf(row.id),
+      });
+    return out;
+  }
+
+  /**
    * THE DOUBTFUL ANSWERS OF A TEXT QUESTION that wait for a person: confirmed, not accepted by the automatic check, no decision yet. An erased
    * entry is no one's any more, as in `candidatesOf`. A decision either way (`manualCorrect` true or false) takes the entry out.
    */

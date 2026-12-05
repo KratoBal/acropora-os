@@ -5,6 +5,7 @@ import {
   GAME_DRAW_WINDOW_MS,
   GAME_PRIZE_LEAD_MS,
   gameWeekNotices,
+  upcomingWeekNotices,
   weekLabel,
   type GameWeekNoticeQuestion,
 } from "./game-week-notice.js";
@@ -224,6 +225,74 @@ describe("the review notice (doubtful answers and no candidate yet)", () => {
         NOW,
       ).length,
       0,
+    );
+  });
+});
+
+describe("the upcoming cases (the status read)", () => {
+  it("lists the prize case at the lead and the close case, oldest first", () => {
+    const list = upcomingWeekNotices(
+      [question({ opensAt: at(3 * 24 * HOUR), closesAt: at(10 * 24 * HOUR) })],
+      NOW,
+    );
+    assert.deepEqual(
+      list.map((u) => [u.kind, u.dueAt.toISOString()]),
+      [
+        ["PRIZE_MISSING", at(3 * 24 * HOUR - GAME_PRIZE_LEAD_MS).toISOString()],
+        ["DRAW_OR_REVIEW_DUE", at(10 * 24 * HOUR).toISOString()],
+      ],
+    );
+  });
+
+  it("has no prize case for a question with a prize, or one past its lead (that one is due now, not upcoming)", () => {
+    const withPrize = upcomingWeekNotices(
+      [question({ opensAt: at(3 * 24 * HOUR), prizeName: "Díj" })],
+      NOW,
+    );
+    assert.deepEqual(
+      withPrize.map((u) => u.kind),
+      ["DRAW_OR_REVIEW_DUE"],
+    );
+    const pastLead = upcomingWeekNotices(
+      [question({ opensAt: at(8 * HOUR) })],
+      NOW,
+    );
+    assert.deepEqual(
+      pastLead.map((u) => u.kind),
+      ["DRAW_OR_REVIEW_DUE"],
+    );
+  });
+
+  it("has nothing for a closed question and sorts several questions by the time they fall due", () => {
+    assert.equal(
+      upcomingWeekNotices([question({ closesAt: at(-HOUR) })], NOW).length,
+      0,
+    );
+    const list = upcomingWeekNotices(
+      [
+        question({
+          id: "late",
+          week: "2026-W51",
+          opensAt: at(9 * 24 * HOUR),
+          closesAt: at(16 * 24 * HOUR),
+        }),
+        question({
+          id: "soon",
+          week: "2026-W49",
+          opensAt: at(-HOUR),
+          closesAt: at(6 * 24 * HOUR),
+          prizeName: "Díj",
+        }),
+      ],
+      NOW,
+    );
+    assert.deepEqual(
+      list.map((u) => `${u.week}:${u.kind}`),
+      [
+        "2026-W49:DRAW_OR_REVIEW_DUE",
+        "2026-W51:PRIZE_MISSING",
+        "2026-W51:DRAW_OR_REVIEW_DUE",
+      ],
     );
   });
 });

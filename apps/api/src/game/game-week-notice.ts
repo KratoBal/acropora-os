@@ -101,3 +101,38 @@ export function gameWeekNotices(
   }
   return notices;
 }
+
+/** A notice that is NOT due yet, with the time it becomes due (for the status read; nothing is sent from this). */
+export interface GameWeekUpcoming {
+  week: string;
+  /**
+   * PRIZE_MISSING: due `GAME_PRIZE_LEAD_MS` before the question opens, if it still has no prize then.
+   * DRAW_OR_REVIEW_DUE: due at the close, IF a right entry (DRAW_DUE) or a doubtful answer (REVIEW_DUE) exists then.
+   */
+  kind: "PRIZE_MISSING" | "DRAW_OR_REVIEW_DUE";
+  dueAt: Date;
+}
+
+/** What the scheduler will look at next, oldest first. The cases already due are `gameWeekNotices`'s, not these. */
+export function upcomingWeekNotices(
+  questions: readonly GameWeekNoticeQuestion[],
+  now: Date,
+): GameWeekUpcoming[] {
+  const upcoming: GameWeekUpcoming[] = [];
+  for (const question of questions) {
+    if (question.closesAt.getTime() <= now.getTime()) continue;
+    const leadAt = new Date(question.opensAt.getTime() - GAME_PRIZE_LEAD_MS);
+    if (!question.prizeName?.trim() && leadAt.getTime() > now.getTime())
+      upcoming.push({
+        week: question.week,
+        kind: "PRIZE_MISSING",
+        dueAt: leadAt,
+      });
+    upcoming.push({
+      week: question.week,
+      kind: "DRAW_OR_REVIEW_DUE",
+      dueAt: question.closesAt,
+    });
+  }
+  return upcoming.sort((a, b) => a.dueAt.getTime() - b.dueAt.getTime());
+}
