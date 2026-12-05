@@ -1,3 +1,9 @@
+import {
+  DOCUMENT_THUMBNAIL_VARIANT,
+  DOCUMENT_VARIANT_PARAM,
+  type OwnedDocumentSummary,
+  type PartnerDocumentRole,
+} from "@acropora/types";
 import type {
   CreateCustomerInput,
   CustomerDetail,
@@ -6,7 +12,8 @@ import type {
   LoyaltyCardRequestResult,
   UpdateCustomerInput,
 } from "@acropora/types";
-import { apiRequest } from "./client";
+import { apiAuthHeaders, apiErrorOf, apiRequest } from "./client";
+import { API_PREFIX } from "./api-prefix";
 
 export const customersApi = {
   list(token: string, query: URLSearchParams, signal?: AbortSignal) {
@@ -65,6 +72,80 @@ export const customersApi = {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(input),
       },
+    );
+  },
+  /*
+    THE PARTNER'S DOCUMENTS (t-20261204-dokumodell-tar, step 2): the contract and other files, on the customer row. The addresses are written out, not
+    built with a helper: the route-similarity spec reads them from this file and cannot resolve a helper call inside a template.
+  */
+  documents(token: string, customerId: string, signal?: AbortSignal) {
+    return apiRequest<{ items: OwnedDocumentSummary[] }>(
+      `/customers/${encodeURIComponent(customerId)}/documents`,
+      token,
+      { signal },
+    );
+  },
+  uploadDocuments(
+    token: string,
+    customerId: string,
+    role: PartnerDocumentRole,
+    files: File[],
+  ) {
+    const body = new FormData();
+    body.append("role", role);
+    // the same field name for every file: the server reads `FilesInterceptor("file")`
+    for (const file of files) body.append("file", file);
+    return apiRequest<OwnedDocumentSummary[]>(
+      `/customers/${encodeURIComponent(customerId)}/documents`,
+      token,
+      { method: "POST", body },
+    );
+  },
+  async downloadDocument(
+    token: string,
+    customerId: string,
+    documentId: string,
+  ) {
+    const response = await fetch(
+      `${API_PREFIX}/customers/${encodeURIComponent(customerId)}/documents/${encodeURIComponent(documentId)}`,
+      { credentials: "same-origin", headers: apiAuthHeaders(token) },
+    );
+    if (!response.ok) throw await apiErrorOf(response);
+    return response.blob();
+  },
+  async downloadDocumentThumbnail(
+    token: string,
+    customerId: string,
+    documentId: string,
+  ) {
+    const response = await fetch(
+      `${API_PREFIX}/customers/${encodeURIComponent(customerId)}/documents/${encodeURIComponent(documentId)}?${DOCUMENT_VARIANT_PARAM}=${DOCUMENT_THUMBNAIL_VARIANT}`,
+      { credentials: "same-origin", headers: apiAuthHeaders(token) },
+    );
+    if (!response.ok) throw await apiErrorOf(response);
+    return response.blob();
+  },
+  setDocumentCaption(
+    token: string,
+    customerId: string,
+    documentId: string,
+    caption: string | null,
+  ) {
+    return apiRequest<{ ok: true }>(
+      `/customers/${encodeURIComponent(customerId)}/documents/${encodeURIComponent(documentId)}`,
+      token,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ caption }),
+      },
+    );
+  },
+  deleteDocument(token: string, customerId: string, documentId: string) {
+    return apiRequest<{ removed: true; documentDeleted: boolean }>(
+      `/customers/${encodeURIComponent(customerId)}/documents/${encodeURIComponent(documentId)}`,
+      token,
+      { method: "DELETE" },
     );
   },
 };

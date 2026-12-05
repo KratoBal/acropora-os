@@ -22,6 +22,8 @@ type Row = Record<string, unknown> & { id: string };
 function world() {
   const tables = new Map<string, Row[]>();
   for (const spec of REFERENCE_SPECS) tables.set(spec.delegate, []);
+  // the shared store's links (t-20261204-dokumodell-tar, step 2): only counted by the preview, never moved
+  tables.set("documentLink", []);
   const customers = new Map<string, Row>();
   const logs: Row[] = [];
   const events: Row[] = [];
@@ -53,6 +55,7 @@ function world() {
   const tx: Record<string, unknown> = {};
   for (const spec of REFERENCE_SPECS)
     tx[spec.delegate] = delegate(spec.delegate);
+  tx.documentLink = { count: delegate("documentLink").count };
   const aliasTable = tables.get("customerAlias")!;
   const refs = tables.get("externalReference")!;
   Object.assign(tx.customerAlias as object, {
@@ -239,6 +242,37 @@ describe("PartnerMergeService.preview", () => {
     assert.match(preview.fingerprint, /^[0-9a-f]{64}$/);
     // the Product-type reference of the same entity id is not a customer reference
     assert.equal(preview.willMove.ExternalReference, 1);
+  });
+
+  /**
+   * THE SHARED STORE'S LINKS ARE NOT MOVED, SO THE MERGE STOPS (t-20261204-dokumodell-tar, step 2, the partner slice). The merged row is archived; a
+   * document linked to it would sit where nobody looks. The preview names the reason, and execution refuses the same way (both run one calculation).
+   * The kept row's own documents do not matter. WHAT TURNS IT RED: a preview that ignores the merged row's documents, one that counts the kept row's,
+   * or an execution that goes ahead.
+   */
+  it("blocks up front when the row to be merged has documents, and does not count the kept row's", async () => {
+    const w = zoo();
+    w.add("documentLink", { id: "dl1", ownerType: "PARTNER", ownerId: "k" });
+    const keptOnly = await w.service.preview("k", "m");
+    assert.ok(!keptOnly.blockers.some((b) => /dokumentum/.test(b)));
+
+    w.add("documentLink", { id: "dl2", ownerType: "PARTNER", ownerId: "m" });
+    w.add("documentLink", { id: "dl3", ownerType: "SUPPLIER", ownerId: "m" });
+    const preview = await w.service.preview("k", "m");
+    assert.equal(preview.canExecute, false);
+    assert.ok(
+      preview.blockers.some((b) =>
+        /A megszűnő partnerhez 1 dokumentum tartozik/.test(b),
+      ),
+      preview.blockers.join(" | "),
+    );
+    await assert.rejects(
+      w.service.execute(
+        { keptId: "k", mergedId: "m", fingerprint: preview.fingerprint },
+        "u1",
+      ),
+      /dokumentum tartozik/,
+    );
   });
 
   it("blocks up front when both rows already carry a UNAS account (the entity key is unique), instead of failing in the database", async () => {

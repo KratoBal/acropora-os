@@ -24,6 +24,7 @@ import {
   type CustomerDetail,
   type UpdateCustomerAddressInput,
 } from "@acropora/types";
+import Link from "next/link";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
@@ -617,6 +618,27 @@ export function CustomerDetailPage({ customerId }: { customerId: string }) {
           customerId={customer.id}
           savedEmail={customer.email}
         />
+      ) : null}
+
+      {/* the partner's documents (t-20261204-dokumodell-tar, step 2): on a page of their own (pilot), because this screen is not; not on a supplier's mirror row, whose real record is the supplier's page */}
+      {!mirror ? (
+        <Card>
+          <div className="flex items-center justify-between gap-3 p-4">
+            <div>
+              <h2 className="text-base font-semibold">Dokumentumok</h2>
+              <p className="text-sm text-muted">
+                Szerződések és más dokumentumok.
+              </p>
+            </div>
+            <Link
+              href={`/vevok/${encodeURIComponent(customer.id)}/dokumentumok`}
+            >
+              <Button type="button" variant="secondary">
+                Megnyitás
+              </Button>
+            </Link>
+          </div>
+        </Card>
       ) : null}
     </div>
   );

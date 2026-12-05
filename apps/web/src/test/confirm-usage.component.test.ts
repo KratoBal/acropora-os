@@ -101,6 +101,8 @@ const OWN_QUESTION: Record<string, string> = {
     "Visszaallithato jeloles: ujabb nyomas visszahozza, a kerdes hasznalhatatlanna tenne a gombot.",
   "src/components/suppliers/pilot/pilot-partner-delete-button.tsx":
     "Sajat, ketagú kerdes, a szervertol lekert tervvel.",
+  "src/components/customers/pilot/pilot-customer-documents-page.tsx":
+    "Csak bekoti az OwnedDocumentsCard-ot, ami a torles elott ConfirmDialog-ot kerdez; a lap sajat torlo gombot nem rajzol.",
 };
 
 /** A torlo kliens-metodusok neve, a lib/api fajlokbol kiolvasva. */
