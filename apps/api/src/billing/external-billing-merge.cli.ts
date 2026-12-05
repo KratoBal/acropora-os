@@ -51,6 +51,7 @@ import {
  *   - both have one, and they DIFFER: two different copies of an accounting document under the 8-year retention; the Számlázz.hu
  *     file stays, with a line, and the reconciliation keeps showing it.
  * A file deleted after the commit that fails to go stays as an orphan and says so in the report; the rows are already right.
+ * A pair that fails writes a HIBA line and the run goes on; the exit code is 1 when any did.
  */
 const SELECT = {
   id: true,
@@ -106,20 +107,30 @@ function pdfKeyOf(rowId: string, pdfStorageKey: string): DocumentKey {
 const sha256 = (bytes: Uint8Array) =>
   createHash("sha256").update(bytes).digest("hex");
 
+/** The database the merge writes; the spec hands in one that fails after the commit (barracuda 66370). */
+export type MergeDatabase = Pick<
+  typeof prisma,
+  "$transaction" | "externalBillingDocument"
+>;
+
+/** A pair that did not finish cleanly: the message is the report line, the pair is counted as failed. */
+class PairFailed extends Error {}
+
 async function mergePair(
   szamlazzId: string,
   ebizId: string,
   store: DocumentStore,
+  db: MergeDatabase,
 ): Promise<string[]> {
   const lines: string[] = [];
-  const before = await prisma.externalBillingDocument.findMany({
+  const before = await db.externalBillingDocument.findMany({
     where: { id: { in: [szamlazzId, ebizId] } },
     select: { id: true, documentNumber: true, pdfStorageKey: true },
   });
   const szamlazzBefore = before.find((row) => row.id === szamlazzId);
   const ebizBefore = before.find((row) => row.id === ebizId);
   if (!szamlazzBefore || !ebizBefore)
-    throw new Error(`a pár közben eltűnt: ${szamlazzId} + ${ebizId}`);
+    throw new PairFailed(`a pár közben eltűnt: ${szamlazzId} + ${ebizId}`);
   const number = szamlazzBefore.documentNumber;
   const oldKey = szamlazzBefore.pdfStorageKey
     ? pdfKeyOf(szamlazzId, szamlazzBefore.pdfStorageKey)
@@ -134,11 +145,16 @@ async function mergePair(
   let copied: DocumentKey | null = null;
   if (oldKey && oldBytes && !ebizBefore.pdfStorageKey) {
     const newKey = { ...oldKey, ownerId: ebizId };
+    // a file already there (a half-finished earlier run) is not overwritten, and not deleted by this run's error path
+    if (await store.get(newKey))
+      throw new PairFailed(
+        `${number}: az eBIZ sor kulcsán (${storageKeyFor(newKey)}) már áll egy fájl, sor nélkül: nem írom felül, a pár nem lett összevonva`,
+      );
     await store.put(newKey, oldBytes);
     const readBack = await store.get(newKey);
     if (!readBack || sha256(readBack) !== sha256(oldBytes)) {
       await store.delete(newKey).catch(() => false);
-      throw new Error(
+      throw new PairFailed(
         `${number}: a PDF másolata nem egyezik az eredetivel, a pár nem lett összevonva`,
       );
     }
@@ -147,7 +163,7 @@ async function mergePair(
 
   let tookCopy = false;
   try {
-    await prisma.$transaction(async (tx) => {
+    await db.$transaction(async (tx) => {
       const szamlazz = await tx.externalBillingDocument.findUniqueOrThrow({
         where: { id: szamlazzId },
       });
@@ -186,8 +202,25 @@ async function mergePair(
       });
     });
   } catch (error) {
-    if (copied) await store.delete(copied).catch(() => false);
-    throw error;
+    if (!copied) throw error;
+    /*
+      AN ERROR FROM THE TRANSACTION IS NOT PROOF THAT NOTHING WAS COMMITTED (barracuda 66370): the commit can go through and its
+      answer be lost. Then the eBIZ row already points at the copy, and deleting it would take an accounting document's PDF from
+      under its row without a word. So the row is read back first, and the copy goes only if the row is known NOT to point at it.
+    */
+    const copyKey = storageKeyFor(copied);
+    const after = await db.externalBillingDocument
+      .findUnique({ where: { id: ebizId }, select: { pdfStorageKey: true } })
+      .catch(() => undefined);
+    if (after !== undefined && after?.pdfStorageKey !== copyKey) {
+      await store.delete(copied).catch(() => false);
+      throw error;
+    }
+    throw new PairFailed(
+      after === undefined
+        ? `${number}: a tranzakció hibát adott, és az eBIZ sor sem olvasható vissza: a másolat (${copyKey}) MARAD, a Számlázz.hu fájl is; kézzel kell megnézni (${String(error)})`
+        : `${number}: a tranzakció hibát adott, de az összevonás lement (az eBIZ sor a másolatra mutat): a másolat (${copyKey}) marad, a Számlázz.hu fájl (${storageKeyFor(oldKey!)}) is, árvaként (${String(error)})`,
+    );
   }
 
   // AFTER THE COMMIT: the rows are right; what is left is the Számlázz.hu file
@@ -225,35 +258,47 @@ export async function mergeExternalDuplicates(
   where: Prisma.ExternalBillingDocumentWhereInput = {},
   /** The volume the PDFs are on; the command's own when left out (the spec hands in one). */
   store: DocumentStore = createDocumentStore(),
-): Promise<{ report: string; merged: number }> {
-  const rows = await prisma.externalBillingDocument.findMany({
+  db: MergeDatabase = prisma,
+): Promise<{ report: string; merged: number; failed: number }> {
+  const rows = await db.externalBillingDocument.findMany({
     where,
     select: SELECT,
   });
   const plans = planExternalMerges(rows);
   let merged = 0;
+  let failed = 0;
   const pdfLines: string[] = [];
   if (apply)
     for (const plan of plans)
       if (plan.kind === "MERGE") {
-        pdfLines.push(
-          ...(await mergePair(plan.szamlazz.id, plan.ebiz.id, store)),
-        );
-        merged++;
+        // one pair's failure is that pair's (barracuda 66370 (a)): the run goes on, and the line names it
+        try {
+          pdfLines.push(
+            ...(await mergePair(plan.szamlazz.id, plan.ebiz.id, store, db)),
+          );
+          merged++;
+        } catch (error) {
+          failed++;
+          pdfLines.push(
+            `  HIBA         ${plan.number}  ${error instanceof PairFailed ? error.message : String(error)}`,
+          );
+        }
       }
   return {
     report: [mergeReport(plans), ...pdfLines].join("\n"),
     merged,
+    failed,
   };
 }
 
 async function main(argv: readonly string[]): Promise<number> {
   const apply = argv.includes("--apply");
-  const { report, merged } = await mergeExternalDuplicates(apply);
+  const { report, merged, failed } = await mergeExternalDuplicates(apply);
   process.stdout.write(
-    `${report}\n${apply ? `ÉLES: ${merged} pár összevonva.` : "SZÁRAZ: semmi nem íródott; --apply-jal vonja össze az összevonhatókat."}\n`,
+    `${report}\n${apply ? `ÉLES: ${merged} pár összevonva${failed ? `, ${failed} pár HIBÁVAL (a HIBA sorok)` : ""}.` : "SZÁRAZ: semmi nem íródott; --apply-jal vonja össze az összevonhatókat."}\n`,
   );
-  return 0;
+  // a failed pair is not success: the exit code says so
+  return failed > 0 ? 1 : 0;
 }
 
 if (

@@ -703,10 +703,13 @@ describe(
         describe: () => inner.describe(),
         list: () => inner.list(),
       };
-      await assert.rejects(
-        mergeExternalDuplicates(true, scope, broken),
-        /nem egyezik az eredetivel/,
+      const { merged, failed, report } = await mergeExternalDuplicates(
+        true,
+        scope,
+        broken,
       );
+      assert.deepEqual([merged, failed], [0, 1]);
+      assert.match(report, /HIBA .*nem egyezik az eredetivel/);
       assert.equal(
         await prisma.externalBillingDocument.count({
           where: { id: { in: [szamlazz.id, ebiz.id] } },
@@ -722,6 +725,93 @@ describe(
         }),
         null,
         "the bad copy did not stay",
+      );
+    });
+
+    /**
+     * THE COMMIT CAN GO THROUGH AND ITS ANSWER BE LOST (barracuda 66370). A database whose transaction commits and then throws:
+     * the eBIZ row points at the copy, so the copy must stay. Deleting it on the error path would take the invoice's PDF from
+     * under its row without a word.
+     */
+    it("PDF: ha a tranzakció a commit UTÁN dob, a másolat marad, és a jelentés megnevezi", async () => {
+      const store = new InMemoryDocumentStore();
+      const { ebiz, keys, scope } = await pdfPair(
+        store,
+        "elveszett-valasz",
+        PDF_A,
+        null,
+      );
+      const lostAnswer = new Proxy(prisma, {
+        get(target, property, receiver) {
+          if (property === "$transaction")
+            return async (run: Parameters<typeof prisma.$transaction>[0]) => {
+              await prisma.$transaction(run as never);
+              throw new Error("a kapcsolat a commit után megszakadt");
+            };
+          return Reflect.get(target, property, receiver) as unknown;
+        },
+      });
+      const { merged, failed, report } = await mergeExternalDuplicates(
+        true,
+        scope,
+        store,
+        lostAnswer,
+      );
+      assert.deepEqual([merged, failed], [0, 1]);
+      assert.match(report, /HIBA .*az összevonás lement/);
+      const moved = {
+        owner: "external-invoice" as const,
+        ownerId: ebiz.id,
+        documentId: "szamlazz.pdf",
+      };
+      const row = await prisma.externalBillingDocument.findUniqueOrThrow({
+        where: { id: ebiz.id },
+        select: { pdfStorageKey: true },
+      });
+      assert.equal(
+        row.pdfStorageKey,
+        storageKeyFor(moved),
+        "the merge did commit",
+      );
+      assert.deepEqual(
+        await store.get(moved),
+        PDF_A,
+        "the copy the row points at stays",
+      );
+      assert.deepEqual(
+        await store.get(keys.szamlazz!),
+        PDF_A,
+        "the original stays too, reported",
+      );
+    });
+
+    it("PDF: ha a célkulcson már áll egy fájl, nem írja felül, és a pár nem vonódik össze", async () => {
+      const store = new InMemoryDocumentStore();
+      const { szamlazz, ebiz, scope } = await pdfPair(
+        store,
+        "foglalt",
+        PDF_A,
+        null,
+      );
+      const target = {
+        owner: "external-invoice" as const,
+        ownerId: ebiz.id,
+        documentId: "szamlazz.pdf",
+      };
+      await store.put(target, PDF_B);
+      const { merged, failed, report } = await mergeExternalDuplicates(
+        true,
+        scope,
+        store,
+      );
+      assert.deepEqual([merged, failed], [0, 1]);
+      assert.match(report, /HIBA .*már áll egy fájl/);
+      assert.deepEqual(await store.get(target), PDF_B, "not overwritten");
+      assert.equal(
+        await prisma.externalBillingDocument.count({
+          where: { id: { in: [szamlazz.id, ebiz.id] } },
+        }),
+        2,
       );
     });
   },
