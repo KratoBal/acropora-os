@@ -53,7 +53,7 @@ export interface RetainedDocument {
   retentionUntil: Date | null;
 }
 
-type HostOwnerType = "SERVICE_JOB" | "WORKSHEET" | "ASSET";
+type HostOwnerType = "SERVICE_JOB" | "WORKSHEET" | "ASSET" | "ORDER";
 type Db = Pick<Prisma.TransactionClient, "document">;
 
 const formatDay = (date: Date): string => date.toISOString().slice(0, 10);

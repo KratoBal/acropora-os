@@ -7,6 +7,10 @@ import {
 } from "@acropora/database";
 import type { PartnerOrderListSortField } from "@acropora/types";
 import { listOrderBy, type SortDirection } from "../common/list-sort.js";
+import {
+  guardDocumentRowDeletion,
+  type RetentionOverride,
+} from "../documents/document-retention-guard.js";
 import { PARTNER_ORDER_LIST_SORT } from "./partner-order-list-sort.js";
 import type { SystemDocumentSource } from "./partner-order-system-documents.js";
 import { endOfIssueDay, latestMovements } from "./partner-order-movements.js";
@@ -482,10 +486,33 @@ export class PartnerOrdersRepository {
     });
   }
 
-  async deleteDocument(orderId: string, documentId: string) {
-    const result = await prisma.partnerOrderDocument.deleteMany({
-      where: { id: documentId, orderId },
+  /**
+   * A MEGRENDELES DOKUMENTUMANAK TORLESE. A `PartnerOrderDocument` 2026-12-05 ota tukrozott (a kozos tarban azonos azonositoval), tehat kaphat holdot es osztalyt, es
+   * ez az ut eddig egyiket sem kerdezte (`documents/document-retention-guard.ts`). A `Document` sort zarolja, es csak utana olvassa a holdot es az osztalyt: a hold mindig tilt,
+   * a tobbi okot (orok, lejaratlan lejaratos osztaly) OWNER/ADMIN indokkal felulirhatja, es akkor az audit naplo rogziti. A torles es a naplo egy tranzakcioban all.
+   */
+  async deleteDocument(
+    orderId: string,
+    documentId: string,
+    actorUserId: string | null,
+    override?: RetentionOverride,
+  ) {
+    return prisma.$transaction(async (tx) => {
+      const found = await tx.partnerOrderDocument.findFirst({
+        where: { id: documentId, orderId },
+        select: { id: true },
+      });
+      if (!found) return 0;
+      await guardDocumentRowDeletion(tx, {
+        documentId: found.id,
+        host: { type: "ORDER", id: orderId },
+        actorUserId,
+        override,
+      });
+      const result = await tx.partnerOrderDocument.deleteMany({
+        where: { id: documentId, orderId },
+      });
+      return result.count;
     });
-    return result.count;
   }
 }

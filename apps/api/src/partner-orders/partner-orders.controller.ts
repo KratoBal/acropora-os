@@ -19,6 +19,7 @@ import { PERMISSIONS, type AuthenticatedUser } from "@acropora/types";
 
 import { CurrentUser } from "../auth/decorators/current-user.decorator.js";
 import { RequirePermissions } from "../auth/decorators/require-permissions.decorator.js";
+import { DeleteDocumentDto } from "../documents/delete-document.dto.js";
 import { DOCUMENT_UPLOAD_LIMITS } from "../documents/document-upload-limits.js";
 
 import {
@@ -122,7 +123,9 @@ export class PartnerOrdersController {
   deleteDocument(
     @Param("id") id: string,
     @Param("documentId") documentId: string,
+    @Body() input: DeleteDocumentDto,
+    @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.service.deleteDocument(id, documentId);
+    return this.service.deleteDocument(id, documentId, user, input.reason);
   }
 }
