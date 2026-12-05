@@ -8,7 +8,9 @@ export {
   MISSING_VALUE_TEXT,
 } from "./number-format.js";
 export type { FormatMoneyOptions } from "./number-format.js";
+export { AQUARIUM_DOCUMENT_ROLES } from "./owned-document.js";
 export type {
+  AquariumDocumentRole,
   OwnedDocumentOwnerType,
   OwnedDocumentSummary,
 } from "./owned-document.js";

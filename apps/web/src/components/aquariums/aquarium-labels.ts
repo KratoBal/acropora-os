@@ -1,9 +1,21 @@
 import type {
+  AquariumDocumentRole,
   AquariumEquipmentKind,
   AquariumOwnershipType,
   WaterBodyType,
   WaterType,
 } from "@acropora/types";
+
+/** The aquarium's document roles (t-20261204-dokumodell-tar, step 2): a `Record`, so a new role without a label does not compile. */
+export const AQUARIUM_DOCUMENT_ROLE_LABEL: Record<
+  AquariumDocumentRole,
+  string
+> = {
+  ICP_RESULT: "ICP-eredmény",
+  LOG: "Akvárium-napló",
+  PHOTO: "Fénykép",
+  OTHER: "Egyéb",
+};
 
 export const OWNERSHIP_LABEL: Record<AquariumOwnershipType, string> = {
   OWN: "Saját",

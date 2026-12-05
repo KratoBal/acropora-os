@@ -153,12 +153,12 @@ describe(
     it("a feltoltes sajat dokumentumot, linket es bajtot ir; a lista bajt nelkul jon", async () => {
       const summary = await inline.upload(
         aquarium,
-        "ICP_RESULT",
+        "NOT_A_ROLE_YET",
         pdf("icp.pdf"),
         userId,
         " elso ",
       );
-      assert.equal(summary.role, "ICP_RESULT");
+      assert.equal(summary.role, "NOT_A_ROLE_YET");
       assert.equal(summary.caption, "elso");
       const row = await prisma.document.findUniqueOrThrow({
         where: { id: summary.id },
@@ -177,7 +177,7 @@ describe(
       );
       assert.ok(row.content && Buffer.from(row.content).equals(PDF));
       assert.equal(row.storageKey, null);
-      // an aquarium pair the retention function does not know yet: NULL, "not decided, keep"
+      // a pair the retention function does not know: NULL, "not decided, keep" (never a silent class)
       assert.equal(row.retentionClass, null);
       assert.equal(row.createdById, userId);
 

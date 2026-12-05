@@ -9,8 +9,10 @@ import {
   PAGE_GUTTER_X,
 } from "@acropora/ui";
 import {
+  AQUARIUM_DOCUMENT_ROLES,
   AQUARIUM_MEASUREMENT_TARGET_RANGE,
   hasPermission,
+  type AquariumDocumentRole,
   PERMISSIONS,
   type AquariumDetail,
   type AquariumEquipment,
@@ -25,7 +27,7 @@ import {
   servedNavigationFeatures,
 } from "@acropora/types";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { UnsavedChangesGuard } from "@/components/common/unsaved-changes-guard";
 import { ApiError } from "@/lib/api/client";
@@ -34,6 +36,7 @@ import { worksheetsApi } from "@/lib/api/worksheets";
 import { buildSiteOptions } from "@/lib/partners/site-tree";
 import { CustomerPicker, type CustomerSelection } from "../customer-picker";
 import {
+  AQUARIUM_DOCUMENT_ROLE_LABEL,
   EQUIPMENT_KIND_LABEL,
   EQUIPMENT_KIND_OPTIONS,
   OWNERSHIP_LABEL,
@@ -41,6 +44,10 @@ import {
   WATER_TYPE_LABEL,
 } from "../aquarium-labels";
 import { ReefClubCodePanel } from "../reefclub-code-panel";
+import {
+  OwnedDocumentsCard,
+  type OwnedDocumentsApi,
+} from "@/components/documents/owned-documents-card";
 import {
   equipmentChanges,
   equipmentInput,
@@ -77,6 +84,12 @@ import {
   pilotInitials,
 } from "@/components/pilot/pilot-ui";
 import { equipmentTitle } from "./aquarium-equipment-title";
+
+/** The aquarium's document roles, as the upload offers them, in the order of the shared list; the first is the default. */
+const AQUARIUM_DOCUMENT_ROLE_OPTIONS = AQUARIUM_DOCUMENT_ROLES.map((value) => ({
+  value,
+  label: AQUARIUM_DOCUMENT_ROLE_LABEL[value],
+}));
 
 const EMPTY_NEW_EQUIPMENT: CreateAquariumEquipmentInput = {
   kind: "VILAGITAS",
@@ -179,6 +192,25 @@ export function PilotAquariumEditorPage({
   // a ReefClub-kód kiadása csak ott, ahol a ReefClub fut (a szerver kapcsolója; élesen KI)
   const reefClubLinking = servedNavigationFeatures(session?.navigation).has(
     "reefclub-linking",
+  );
+  // the aquarium's documents (t-20261204-dokumodell-tar, step 2); memoised, because the card reloads when its api changes
+  const documentsApi = useMemo<OwnedDocumentsApi<AquariumDocumentRole> | null>(
+    () =>
+      aquariumId
+        ? {
+            list: (signal) => aquariumsApi.documents(token, aquariumId, signal),
+            upload: (role, files) =>
+              aquariumsApi.uploadDocuments(token, aquariumId, role, files),
+            download: (id) =>
+              aquariumsApi.downloadDocument(token, aquariumId, id),
+            thumbnail: (id) =>
+              aquariumsApi.downloadDocumentThumbnail(token, aquariumId, id),
+            setCaption: (id, caption) =>
+              aquariumsApi.setDocumentCaption(token, aquariumId, id, caption),
+            remove: (id) => aquariumsApi.deleteDocument(token, aquariumId, id),
+          }
+        : null,
+    [token, aquariumId],
   );
 
   /** The page's fields from an aquarium: on load, after a save, and on "Mégse" (back to what was saved). */
@@ -602,6 +634,15 @@ export function PilotAquariumEditorPage({
                 canSendEmail={Boolean(snapshot.customerEmail)}
               />
               <PilotAquariumTargetRangesRead detail={snapshot} />
+              {documentsApi ? (
+                <OwnedDocumentsCard
+                  api={documentsApi}
+                  roles={AQUARIUM_DOCUMENT_ROLE_OPTIONS}
+                  canManage={canManage}
+                  ownerLabel="az akváriumról"
+                  emptyText="Ehhez az akváriumhoz még nincs ICP-eredmény, napló vagy más dokumentum."
+                />
+              ) : null}
             </div>
           </div>
         </div>
