@@ -246,3 +246,60 @@ export interface UpdateMeasurementRecommendationInput {
 export interface ApproveMeasurementRecommendationInput {
   expectedUpdatedAt: string;
 }
+
+/**
+ * THE RECOMMENDATION SUMMARY, READ ONLY (card 2b3983e1, t-20261205-ajanlas-osszesito): whether the chain reached the AI and came
+ * back in the three-part form, and what the JEV can offer as candidates. For the production check after switching it on: the
+ * fleet's read-only database role cannot read these tables, so the numbers come through the admin API.
+ *
+ * NO TEXT: counts, ids, timestamps, lengths and heading names only. The draft and the approved text never leave the server here.
+ */
+export interface MeasurementRecommendationSummary {
+  /** When the server counted (ISO). */
+  countedAt: string;
+  rows: {
+    total: number;
+    /** Rows with an AI draft: the AI answered at least once for them. */
+    aiAnswered: number;
+    byStatus: Record<MeasurementRecommendationStatus, number>;
+    /** Rows whose AI request is younger than a day. */
+    requestedLastDay: number;
+    /** Rows that asked the AI with an empty candidate list (the JEV had nothing for that deviation). */
+    emptyCandidateLists: number;
+    /** APPROVED rows without an approved text: must stay 0. */
+    approvedWithoutText: number;
+    /** Rows on a ReefClub (customer-owned) aquarium: must stay 0, the write paths refuse one. */
+    onReefClubAquariums: number;
+    firstRequestedAt: string | null;
+    lastRequestedAt: string | null;
+  };
+  /** The five newest rows with an AI draft, newest first. */
+  latestDrafts: {
+    id: string;
+    status: MeasurementRecommendationStatus;
+    aiModel: string | null;
+    aiRequestedAt: string | null;
+    candidateCount: number;
+    draftLength: number;
+    /** The headings found in the draft, in `RECOMMENDATION_HEADINGS` order: all three when the AI answered in the three-part form. */
+    headings: RecommendationHeading[];
+  }[];
+  /** Active products by their latest JEV water-effect result, and how many can give a candidate. */
+  jevSupply: {
+    byStatus: Record<string, number>;
+    /** VERIFIED with a value, or UNVERIFIED with an own value: the rule the candidate source applies. */
+    usable: number;
+  };
+}
+
+/** The headings a text carries, in `RECOMMENDATION_HEADINGS` order, each once. */
+export function recommendationHeadingsIn(
+  text: string,
+): RecommendationHeading[] {
+  const found = new Set(
+    recommendationBlocks(parseRecommendationText(text)).flatMap((block) =>
+      block.kind === "heading" ? [block.text] : [],
+    ),
+  );
+  return RECOMMENDATION_HEADINGS.filter((heading) => found.has(heading));
+}
