@@ -16,6 +16,7 @@ import {
   type MortalitySupplierOption,
 } from "@acropora/types";
 
+import { everyWordIn, searchWords } from "../common/search-words.js";
 import { listOrderBy } from "../common/list-sort.js";
 import { MORTALITY_LIST_SORT } from "./mortality-list-sort.js";
 import { generateCode } from "../common/code-generator.util.js";
@@ -103,24 +104,28 @@ export function mortalityWhere(
   query: MortalityListQuery,
 ): Prisma.MortalityRecordWhereInput {
   const and: Prisma.MortalityRecordWhereInput[] = [];
-  const q = query.q?.trim();
-  if (q)
-    and.push({
-      OR: [
+  // szavanként (kártya 2c24953c): a tárolt dupla vagy nulla szélességű szóköz nem rejti el az egyszerű szóközzel beírt nevet
+  and.push(
+    ...everyWordIn<Prisma.MortalityRecordWhereInput>(
+      searchWords(query.q),
+      (word) => [
         {
           product: {
             OR: [
-              { name: { contains: q, mode: "insensitive" } },
+              { name: { contains: word, mode: "insensitive" } },
               {
-                datasheet: { magyarNev: { contains: q, mode: "insensitive" } },
+                datasheet: {
+                  magyarNev: { contains: word, mode: "insensitive" },
+                },
               },
             ],
           },
         },
         // a szabad szöveggel rögzített élőlény is megtalálható
-        { productName: { contains: q, mode: "insensitive" } },
+        { productName: { contains: word, mode: "insensitive" } },
       ],
-    });
+    ),
+  );
   if (query.sourceType) and.push({ sourceType: query.sourceType });
   if (query.supplierId) and.push({ supplierId: query.supplierId });
   if (query.aquariumId) and.push({ aquariumId: query.aquariumId });
@@ -468,24 +473,16 @@ export class MortalityRepository {
   ): Promise<MortalityProductOption[]> {
     const ids = await this.liveAnimalCategoryIds();
     if (ids.size === 0) return [];
-    const needle = q?.trim();
     const rows = await this.database.product.findMany({
       where: {
         isActive: true,
         archivedAt: null,
         categories: { some: { categoryId: { in: [...ids] } } },
-        ...(needle
-          ? {
-              OR: [
-                { name: { contains: needle, mode: "insensitive" } },
-                {
-                  datasheet: {
-                    magyarNev: { contains: needle, mode: "insensitive" },
-                  },
-                },
-              ],
-            }
-          : {}),
+        // szavanként (kártya 2c24953c)
+        AND: everyWordIn<Prisma.ProductWhereInput>(searchWords(q), (word) => [
+          { name: { contains: word, mode: "insensitive" } },
+          { datasheet: { magyarNev: { contains: word, mode: "insensitive" } } },
+        ]),
       },
       orderBy: { name: "asc" },
       take: OPTION_LIMIT,

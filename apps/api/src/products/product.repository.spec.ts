@@ -1743,10 +1743,13 @@ describe("ProductRepository", () => {
 
     const where = (
       calls.find((call) => call.operation === "findMany")?.args as {
-        where: { OR?: Record<string, unknown>[] };
+        where: { AND?: { OR?: Record<string, unknown>[] }[] };
       }
     ).where;
-    const datasheet = where.OR?.find((clause) => "datasheet" in clause) as
+    // one word, one AND member: its OR holds the fields (card 2c24953c)
+    const datasheet = where.AND?.flatMap((member) => member.OR ?? []).find(
+      (clause) => "datasheet" in clause,
+    ) as
       | {
           datasheet: {
             is: { OR: Record<string, { contains: string; mode: string }>[] };
@@ -2190,7 +2193,38 @@ describe("ProductRepository", () => {
     stands (one would replace the other); no filter and a condition anyway; a row of a live animal without its husbandry state, or of an
     accessory with one.
   */
-  it("puts the husbandry filter in an AND, beside the search's OR, and asks for nothing without it", async () => {
+  /*
+    WORD BY WORD (card 2c24953c): a stored double space hid a name typed with single spaces. WHAT TURNS IT RED: the term searched
+    as one string again, a word left out, an empty word from a double space, or a word that does not reach the name, the SKU and
+    the three datasheet names.
+  */
+  it("searches word by word: every word must be found, each in any of the fields", async () => {
+    const { database, calls } = createDatabase();
+    await new ProductRepository(database).list({
+      page: 1,
+      pageSize: 10,
+      search: " red  sea\u00a0reef ",
+    });
+    const where = (
+      calls.find((call) => call.operation === "findMany")?.args as {
+        where: { OR?: unknown; AND?: { OR: Record<string, unknown>[] }[] };
+      }
+    ).where;
+    assert.equal(where.OR, undefined, "no whole-term OR at the top");
+    assert.deepEqual(
+      where.AND?.map((member) => member.OR[0]),
+      ["red", "sea", "reef"].map((word) => ({
+        name: { contains: word, mode: "insensitive" },
+      })),
+    );
+    for (const member of where.AND ?? [])
+      assert.deepEqual(
+        member.OR.map((clause) => Object.keys(clause)[0]),
+        ["name", "variants", "datasheet"],
+      );
+  });
+
+  it("puts the husbandry filter and the search's words in the one AND, and asks for nothing without them", async () => {
     const withBoth = createDatabase();
     await new ProductRepository(withBoth.database).list({
       page: 1,
@@ -2203,11 +2237,12 @@ describe("ProductRepository", () => {
         where: { OR?: unknown[]; AND?: unknown[] };
       }
     ).where;
-    assert.ok(
-      where.OR && where.OR.length > 0,
-      "the search's OR is still there",
+    assert.equal(where.OR, undefined, "the search is no longer a top OR");
+    assert.equal(
+      where.AND?.length,
+      3,
+      "the filter's two members and the one word's member",
     );
-    assert.equal(where.AND?.length, 2, "the filter is an AND of two members");
 
     const without = createDatabase();
     await new ProductRepository(without.database).list({

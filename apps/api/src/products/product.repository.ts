@@ -9,6 +9,7 @@ import type {
   ShippingFilterValue,
 } from "@acropora/types";
 
+import { everyWordIn, searchWords } from "../common/search-words.js";
 import { writeSearchDocument } from "../integrations/ai-product-search/ai-product-search.writer.js";
 import {
   takeoverPriceLog,
@@ -626,6 +627,30 @@ export class ProductRepository extends Repository {
   async list(query: ProductListQueryDto): Promise<ProductListResponse> {
     const and: Prisma.ProductWhereInput[] = [
       ...husbandryFilterMembers(query.husbandry),
+      // word by word (card 2c24953c): a stored double space or zero-width space no longer hides a name typed with single spaces;
+      // the searchable names (card 20b0dd47, Balazs 2026-08-31): the Hungarian, English and German names find it too
+      ...everyWordIn<Prisma.ProductWhereInput>(
+        searchWords(query.search),
+        (word) => [
+          { name: { contains: word, mode: "insensitive" } },
+          {
+            variants: {
+              some: { sku: { contains: word, mode: "insensitive" } },
+            },
+          },
+          {
+            datasheet: {
+              is: {
+                OR: [
+                  { magyarNev: { contains: word, mode: "insensitive" } },
+                  { angolNev: { contains: word, mode: "insensitive" } },
+                  { nemetNev: { contains: word, mode: "insensitive" } },
+                ],
+              },
+            },
+          },
+        ],
+      ),
     ];
     const where: Prisma.ProductWhereInput = {
       ...(query.active === undefined ? {} : { isActive: query.active }),
@@ -645,47 +670,6 @@ export class ProductRepository extends Repository {
         : shippingFilterWhere(query.shipping)),
       // ONE `AND` array: every filter that needs an AND puts its members here (a second top-level AND key would replace this one)
       ...(and.length > 0 ? { AND: and } : {}),
-      ...(query.search
-        ? {
-            OR: [
-              { name: { contains: query.search, mode: "insensitive" } },
-              {
-                variants: {
-                  some: {
-                    sku: { contains: query.search, mode: "insensitive" },
-                  },
-                },
-              },
-              // a keresheto nevek (kartya 20b0dd47, Balazs 2026-08-31): a magyar, az angol es a nemet nev is talal
-              {
-                datasheet: {
-                  is: {
-                    OR: [
-                      {
-                        magyarNev: {
-                          contains: query.search,
-                          mode: "insensitive",
-                        },
-                      },
-                      {
-                        angolNev: {
-                          contains: query.search,
-                          mode: "insensitive",
-                        },
-                      },
-                      {
-                        nemetNev: {
-                          contains: query.search,
-                          mode: "insensitive",
-                        },
-                      },
-                    ],
-                  },
-                },
-              },
-            ],
-          }
-        : {}),
     };
     const skip = (query.page - 1) * query.pageSize;
     const [items, totalItems] = await Promise.all([

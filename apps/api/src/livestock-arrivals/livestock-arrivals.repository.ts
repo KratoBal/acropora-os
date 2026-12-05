@@ -9,6 +9,7 @@ import {
   type LivestockArrivalStatus,
 } from "@acropora/types";
 
+import { everyWordIn, searchWords } from "../common/search-words.js";
 import {
   deriveLivestockKind,
   liveAnimalKindSubtrees,
@@ -207,24 +208,16 @@ export class LivestockArrivalsRepository {
     const subtrees = await this.kindSubtrees();
     const ids = [...subtrees.values()].flatMap((set) => [...set]);
     if (ids.length === 0) return [];
-    const needle = q?.trim();
     const rows = await prisma.product.findMany({
       where: {
         isActive: true,
         archivedAt: null,
         categories: { some: { categoryId: { in: ids } } },
-        ...(needle
-          ? {
-              OR: [
-                { name: { contains: needle, mode: "insensitive" } },
-                {
-                  datasheet: {
-                    magyarNev: { contains: needle, mode: "insensitive" },
-                  },
-                },
-              ],
-            }
-          : {}),
+        // word by word (card 2c24953c)
+        AND: everyWordIn<Prisma.ProductWhereInput>(searchWords(q), (word) => [
+          { name: { contains: word, mode: "insensitive" } },
+          { datasheet: { magyarNev: { contains: word, mode: "insensitive" } } },
+        ]),
       },
       orderBy: [{ name: "asc" }, { id: "asc" }],
       take: PRODUCT_OPTION_LIMIT,
