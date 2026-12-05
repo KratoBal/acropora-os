@@ -15,6 +15,10 @@ import {
 
 import { GAME_ERASED_PREFIX } from "./game-erasure.service.js";
 import {
+  GAME_DRAW_WINDOW_MS,
+  type GameWeekNoticeQuestion,
+} from "./game-week-notice.js";
+import {
   gameError,
   GameService,
   maskPublicEmail,
@@ -145,6 +149,45 @@ export class GameAdminService {
     return row
       ? { bytes: Buffer.from(row.content), contentType: row.contentType }
       : null;
+  }
+
+  /**
+   * WHAT THE WEEKLY NOTICE READS (task t-20261205-jatek-heti-jelzes): the questions that are open, opening, or closed within the notice's
+   * window, with whether a weekly draw exists and how many entries a draw would pick from. READ ONLY, and the candidates are the draw's
+   * own (`candidatesOf`), so the notice and the draw cannot disagree about who is in. The count is read only for a closed week without a draw.
+   */
+  async weekNoticeFacts(now: Date): Promise<GameWeekNoticeQuestion[]> {
+    const rows = await this.database.gameQuestion.findMany({
+      where: {
+        closesAt: { gte: new Date(now.getTime() - GAME_DRAW_WINDOW_MS) },
+      },
+      orderBy: { opensAt: "asc" },
+      select: {
+        id: true,
+        week: true,
+        opensAt: true,
+        closesAt: true,
+        prizeName: true,
+        draws: { where: { kind: "WEEKLY" }, select: { id: true }, take: 1 },
+      },
+    });
+    const facts: GameWeekNoticeQuestion[] = [];
+    for (const row of rows) {
+      const hasWeeklyDraw = row.draws.length > 0;
+      const closedUndrawn = row.closesAt <= now && !hasWeeklyDraw;
+      facts.push({
+        id: row.id,
+        week: row.week,
+        opensAt: row.opensAt,
+        closesAt: row.closesAt,
+        prizeName: row.prizeName,
+        hasWeeklyDraw,
+        candidateCount: closedUndrawn
+          ? (await this.candidatesOf("WEEKLY", row.id)).length
+          : 0,
+      });
+    }
+    return facts;
   }
 
   async questions() {
