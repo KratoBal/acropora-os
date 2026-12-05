@@ -68,7 +68,6 @@ describe(
     let store: FilesystemDocumentStore;
     let inline: OwnedDocumentsService;
     let volume: OwnedDocumentsService;
-    const previousRoot = process.env.DOCUMENT_STORE_ROOT;
 
     async function cleanUp() {
       await prisma.document.deleteMany({
@@ -105,7 +104,6 @@ describe(
 
     before(async () => {
       if (gate.mode === "refuse") throw new Error(gate.reason);
-      delete process.env.DOCUMENT_STORE_ROOT;
       await cleanUp();
       userId = (
         await prisma.user.create({
@@ -121,14 +119,12 @@ describe(
       // the volume path at all)
       await writeFile(join(root, MARKER_FILE), "");
       store = new FilesystemDocumentStore(root);
-      // the intake decides inline or volume from this variable at call time; the inline service runs with it unset
-      inline = new OwnedDocumentsService(repository, store);
-      volume = new OwnedDocumentsService(repository, store);
+      // the two paths of the intake, chosen here rather than through the process environment
+      inline = new OwnedDocumentsService(repository, store, false);
+      volume = new OwnedDocumentsService(repository, store, true);
     });
 
     after(async () => {
-      if (previousRoot === undefined) delete process.env.DOCUMENT_STORE_ROOT;
-      else process.env.DOCUMENT_STORE_ROOT = previousRoot;
       if (gate.mode !== "run") return;
       await cleanUp();
       await rm(root, { recursive: true, force: true });
@@ -155,7 +151,6 @@ describe(
     });
 
     it("a feltoltes sajat dokumentumot, linket es bajtot ir; a lista bajt nelkul jon", async () => {
-      delete process.env.DOCUMENT_STORE_ROOT;
       const summary = await inline.upload(
         aquarium,
         "ICP_RESULT",
@@ -211,54 +206,49 @@ describe(
     });
 
     it("a kotet-utas feltoltes a gazda-fuggetlen kulcsra ir, es a tarolobol olvas", async () => {
-      process.env.DOCUMENT_STORE_ROOT = root;
-      try {
-        const summary = await volume.upload(
-          aquarium,
-          "ICP_RESULT",
-          pdf("kotet.pdf"),
-          userId,
-        );
-        const row = await prisma.document.findUniqueOrThrow({
-          where: { id: summary.id },
-          select: { content: true, storageKey: true },
-        });
-        assert.equal(row.content, null);
-        assert.equal(row.storageKey, `documents/${summary.id}/${summary.id}`);
-        const stored = await store.get({
+      const summary = await volume.upload(
+        aquarium,
+        "ICP_RESULT",
+        pdf("kotet.pdf"),
+        userId,
+      );
+      const row = await prisma.document.findUniqueOrThrow({
+        where: { id: summary.id },
+        select: { content: true, storageKey: true },
+      });
+      assert.equal(row.content, null);
+      assert.equal(row.storageKey, `documents/${summary.id}/${summary.id}`);
+      const stored = await store.get({
+        owner: "document",
+        ownerId: summary.id,
+        documentId: summary.id,
+      });
+      assert.ok(stored && Buffer.from(stored).equals(PDF));
+      const got = await volume.bytes(aquarium, summary.id);
+      assert.ok("bytes" in got && Buffer.from(got.bytes).equals(PDF));
+
+      // HOST_LIFETIME, no hold, last link: the row and the FILE go
+      await prisma.document.update({
+        where: { id: summary.id },
+        data: { retentionClass: "HOST_LIFETIME" },
+      });
+      assert.deepEqual(await volume.unlink(aquarium, summary.id), {
+        removed: true,
+        documentDeleted: true,
+      });
+      assert.equal(
+        await prisma.document.count({ where: { id: summary.id } }),
+        0,
+      );
+      assert.equal(
+        await store.get({
           owner: "document",
           ownerId: summary.id,
           documentId: summary.id,
-        });
-        assert.ok(stored && Buffer.from(stored).equals(PDF));
-        const got = await volume.bytes(aquarium, summary.id);
-        assert.ok("bytes" in got && Buffer.from(got.bytes).equals(PDF));
-
-        // HOST_LIFETIME, no hold, last link: the row and the FILE go
-        await prisma.document.update({
-          where: { id: summary.id },
-          data: { retentionClass: "HOST_LIFETIME" },
-        });
-        assert.deepEqual(await volume.unlink(aquarium, summary.id), {
-          removed: true,
-          documentDeleted: true,
-        });
-        assert.equal(
-          await prisma.document.count({ where: { id: summary.id } }),
-          0,
-        );
-        assert.equal(
-          await store.get({
-            owner: "document",
-            ownerId: summary.id,
-            documentId: summary.id,
-          }),
-          null,
-          "the volume file went after the commit",
-        );
-      } finally {
-        delete process.env.DOCUMENT_STORE_ROOT;
-      }
+        }),
+        null,
+        "the volume file went after the commit",
+      );
     });
 
     it("tukor-dokumentum ezen az uton nem erheto el es nem kotheto", async () => {

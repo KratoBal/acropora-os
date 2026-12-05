@@ -44,6 +44,14 @@ import {
  * THE VOLUME KEY DOES NOT NAME AN OWNER: `{ owner: "document", ownerId: <id>, documentId: <id> }`. An own document can belong to
  * several owners, and a key under one of them would be wrong as soon as it gains a second, or loses the first.
  */
+/**
+ * WHETHER THE VOLUME IS ON, WHEN SOMEONE OTHER THAN THE ENVIRONMENT DECIDES. Production does not provide it (the intake reads
+ * `DOCUMENT_STORE_ROOT`); the integration suite does, so it can measure the volume path without rewriting the global environment.
+ */
+export const OWNED_DOCUMENTS_STORE_ENABLED = Symbol(
+  "OWNED_DOCUMENTS_STORE_ENABLED",
+);
+
 function storeKey(documentId: string): DocumentKey {
   return { owner: "document", ownerId: documentId, documentId };
 }
@@ -57,6 +65,9 @@ export class OwnedDocumentsService {
     @Optional()
     @Inject(DOCUMENT_STORE)
     private readonly documentStore?: DocumentStore,
+    @Optional()
+    @Inject(OWNED_DOCUMENTS_STORE_ENABLED)
+    private readonly storeEnabled?: boolean,
   ) {}
 
   async upload(
@@ -81,6 +92,7 @@ export class OwnedDocumentsService {
           store: this.documentStore,
           usedBytes: () => sumDocumentBytesInUse(),
           logger: this.logger,
+          storeEnabled: this.storeEnabled,
         },
       );
     } catch (error) {
