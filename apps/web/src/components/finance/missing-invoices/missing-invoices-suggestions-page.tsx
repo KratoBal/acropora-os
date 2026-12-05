@@ -74,7 +74,8 @@ export function ruleRefusalLine(
  * amíg itt senki nem dönt róla, NEM jelölt a Hiányzó számlák között.
  *
  *   Elfogad  a dokumentum jelölt lesz (a párosító látja)
- *   Elvet    a dokumentum törlődik; a levél többé nem jön elő
+ *   Elvet    a dokumentum a "Nem számla" kupacba kerül, onnan visszaállítható; a levél többé nem jön elő
+ *            (Balázs 2026-12-05, t-20261205-nem-szamla-kupac: eddig törlődött)
  */
 export function MissingInvoicesSuggestionsPage() {
   const { session } = useAuth();
@@ -508,13 +509,13 @@ export function MissingInvoicesSuggestionsPage() {
       </PilotBackLink>
       <PageHeader
         title="Javasolt számlák"
-        description="A begyűjtés PDF-jei, amelyeket semmi nem kötött számlához vagy terheléshez, de számlának látszanak. Döntésig nem kerülnek a párosítás jelöltjei közé. Elfogadva jelöltek lesznek, elvetve törlődik a tartalmuk."
+        description="A begyűjtés PDF-jei, amelyeket semmi nem kötött számlához vagy terheléshez, de számlának látszanak. Döntésig nem kerülnek a párosítás jelöltjei közé. Elfogadva jelöltek lesznek, elvetve a Nem számla kupacba kerülnek."
       />
       {items && items.some((item) => item.stale) ? (
         <Alert
           variant="info"
           title="Régóta döntésre váró fájlok"
-          description={`${items.filter((item) => item.stale).length} nem párosodott fájl ${staleAfterDays} napnál régebben vár döntésre. Automatikusan nem törlődnek: elfogadva jelöltek lesznek, elvetve törlődik a tartalmuk.`}
+          description={`${items.filter((item) => item.stale).length} nem párosodott fájl ${staleAfterDays} napnál régebben vár döntésre. Automatikusan nem törlődnek: elfogadva jelöltek lesznek, elvetve a Nem számla kupacba kerülnek.`}
         />
       ) : null}
       {actionError ? (

@@ -733,6 +733,8 @@ export type SuggestionNotInvoiceReason =
   | "UNREADABLE"
   /** Egy elvetett számla másolata vagy nyugtája: nem törlődik, a kupacba kerül, visszaállítható (barracuda, #3133). */
   | "REJECTED_WITH_MAIN"
+  /** Egy elvetett számla-javaslat maga: nem törlődik, a kupacba kerül, visszaállítható (Balázs 2026-12-05, t-20261205-nem-szamla-kupac). */
+  | "REJECTED"
   /** Nulla végösszegű számla (Google Payments ingyenes kvóta, t-20261202-nulla-osszegu-szamla): nincs mit párosítani. */
   | "ZERO_TOTAL"
   /** Értesítő, munkalap vagy űrlap (GLS kompenzációs értesítő, PO-kérelem munkalappal, bankgarancia-űrlap; t-20261202-javasolt-67-atnezes). */
@@ -751,6 +753,7 @@ export const SUGGESTION_NOT_INVOICE_LABELS: Record<
   REMINDER: "Fizetési emlékeztető",
   UNREADABLE: "Olvashatatlan (nincs számlaszám)",
   REJECTED_WITH_MAIN: "Elvetett számla másolata vagy nyugtája",
+  REJECTED: "Elvetett számla-javaslat",
   TEST_REDIRECT: "A teszt szerver levele (próbacímre terítve)",
   ZERO_TOTAL: "Nulla összegű számla",
   NOTICE: "Értesítő, munkalap vagy űrlap",
