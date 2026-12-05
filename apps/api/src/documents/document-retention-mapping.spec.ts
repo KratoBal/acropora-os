@@ -35,6 +35,8 @@ const OWNER_ENUMS = {
   ASSET: "AssetDocumentType",
   WORKSHEET: "WorksheetDocumentType",
   SERVICE_JOB: "ServiceJobDocumentType",
+  // the partner order's documents, mirrored since step 2 (acrobot 66325)
+  ORDER: "PartnerOrderDocumentStep",
 } as const;
 
 /**

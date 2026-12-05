@@ -20,6 +20,8 @@ const MAPPED_ENUMS = [
   "ServiceJobDocumentType",
   "WorksheetDocumentType",
   "AssetDocumentType",
+  // the partner order's documents, mirrored since step 2 (acrobot 66325)
+  "PartnerOrderDocumentStep",
 ] as const;
 
 function enumValues(schema: string, name: string): string[] {

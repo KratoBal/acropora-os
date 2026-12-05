@@ -80,10 +80,15 @@ function toSummary(link: {
     fileName: string;
     contentType: string;
     sizeBytes: number;
-    sha256: string;
+    sha256: string | null;
     caption: string | null;
   };
 }): OwnedDocumentSummary {
+  // an own document always has a hash (CHECK Document_own_has_hash); NULL is possible only on a mirror, which is never listed here
+  if (link.document.sha256 === null)
+    throw new Error(
+      `Document ${link.document.id} has no hash, but it is not a mirror`,
+    );
   return {
     id: link.document.id,
     role: link.role,

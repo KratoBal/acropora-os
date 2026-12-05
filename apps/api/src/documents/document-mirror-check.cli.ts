@@ -44,7 +44,7 @@ async function fetchOriginals(): Promise<MirrorRow[]> {
     sha256: true,
     storageKey: true,
   } as const;
-  const [jobs, worksheets, assets] = await Promise.all([
+  const [jobs, worksheets, assets, orders] = await Promise.all([
     prisma.serviceJobDocument.findMany({
       select: { ...common, serviceJobId: true },
     }),
@@ -52,6 +52,16 @@ async function fetchOriginals(): Promise<MirrorRow[]> {
       select: { ...common, worksheetId: true },
     }),
     prisma.assetDocument.findMany({ select: { ...common, assetId: true } }),
+    // the partner order's documents keep no hash: the copy's is computed from the bytes, and this check does not read bytes
+    prisma.partnerOrderDocument.findMany({
+      select: {
+        id: true,
+        orderId: true,
+        step: true,
+        sizeBytes: true,
+        storageKey: true,
+      },
+    }),
   ]);
   const row = (
     owner: MirrorOwner,
@@ -70,6 +80,9 @@ async function fetchOriginals(): Promise<MirrorRow[]> {
     ...jobs.map((r) => row("SERVICE_JOB", r.serviceJobId, r)),
     ...worksheets.map((r) => row("WORKSHEET", r.worksheetId, r)),
     ...assets.map((r) => row("ASSET", r.assetId, r)),
+    ...orders.map((r) =>
+      row("ORDER", r.orderId, { ...r, type: r.step, sha256: null }),
+    ),
   ];
 }
 
@@ -96,7 +109,8 @@ async function fetchMirrored(): Promise<MirrorRow[]> {
     ownerId: link.ownerId,
     type: link.role,
     sizeBytes: link.document.sizeBytes,
-    sha256: link.document.sha256,
+    // not compared for ORDER (see fetchOriginals)
+    sha256: link.ownerType === "ORDER" ? null : link.document.sha256,
     storageKey: link.document.storageKey,
   }));
 }

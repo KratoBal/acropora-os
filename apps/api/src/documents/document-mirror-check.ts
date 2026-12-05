@@ -17,7 +17,12 @@
  * Pure: the rows come in, a report goes out. The queries are in the command (`document-mirror-check.cli.ts`).
  */
 
-export const MIRROR_OWNERS = ["SERVICE_JOB", "WORKSHEET", "ASSET"] as const;
+export const MIRROR_OWNERS = [
+  "SERVICE_JOB",
+  "WORKSHEET",
+  "ASSET",
+  "ORDER",
+] as const;
 export type MirrorOwner = (typeof MIRROR_OWNERS)[number];
 
 /** The fields both sides carry, under one name. */
@@ -27,7 +32,8 @@ export interface MirrorRow {
   ownerId: string;
   type: string;
   sizeBytes: number;
-  sha256: string;
+  /** `null` where the original table keeps no hash (the partner order's documents): then it is not compared. */
+  sha256: string | null;
   storageKey: string | null;
 }
 

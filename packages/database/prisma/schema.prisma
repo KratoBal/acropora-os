@@ -5858,7 +5858,9 @@ model Document {
   fileName       String
   contentType    String
   sizeBytes      Int
-  sha256         String       @db.VarChar(64)
+  /// NULL ONLY ON A MIRROR OF A TABLE THAT KEEPS NO HASH AND NO BYTES IN THE ROW (`PartnerOrderDocument` without `content`; no writer
+  /// does that today). An own document always has one (CHECK `Document_own_has_hash`).
+  sha256         String?      @db.VarChar(64)
   storageKey     String?
   caption        String?      @db.VarChar(500)
   /// THE RETENTION CLASS (plan step 3). The vocabulary is a database CHECK (`Document_retentionClass_known`): PERMANENT, HOST_LIFETIME,
@@ -5920,8 +5922,8 @@ enum DocumentKind {
   OTHER
 }
 
-/// The owners a link can name. SERVICE_JOB, WORKSHEET and ASSET are mirrored (ORDER will be: the partner order's own table, acrobot
-/// 66325); AQUARIUM, PARTNER and SUPPLIER take the store's own documents (step 2).
+/// The owners a link can name. SERVICE_JOB, WORKSHEET, ASSET and ORDER (the partner order's `PartnerOrderDocument`, acrobot 66325)
+/// are mirrored; AQUARIUM, PARTNER and SUPPLIER take the store's own documents (step 2).
 enum DocumentOwnerType {
   SERVICE_JOB
   WORKSHEET
