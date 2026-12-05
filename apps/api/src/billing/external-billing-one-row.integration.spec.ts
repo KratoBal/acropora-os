@@ -16,6 +16,12 @@ import {
 import { SzamlazzFeedsRepository } from "../missing-invoices/szamlazz-feeds.repository.js";
 import { BillingDocumentListRepository } from "./billing-document-list.repository.js";
 import { mergeExternalDuplicates } from "./external-billing-merge.cli.js";
+import { storageKeyFor } from "../service-assets/document-store/document-storage-key.js";
+import type {
+  DocumentKey,
+  DocumentStore,
+} from "../service-assets/document-store/document-store.js";
+import { InMemoryDocumentStore } from "../service-assets/document-store/in-memory-document-store.js";
 import type { NavInvoiceDigestItem } from "../integrations/nav/nav-online-invoice.client.js";
 import {
   NavOutboundBackfill,
@@ -550,6 +556,173 @@ describe(
         ],
       );
       assert.equal((await mergeExternalDuplicates(true, scope)).merged, 0);
+    });
+
+    /**
+     * THE PDF IN THE MERGE (card d17c5141; acrobot 66367): the content decides. The volume is an in-memory one handed in, so the
+     * files are real bytes under the real keys, and what stays on it after the merge is what the assertions read.
+     */
+    async function pdfPair(
+      store: InMemoryDocumentStore,
+      tag: string,
+      szamlazzPdf: Uint8Array | null,
+      ebizPdf: Uint8Array | null,
+    ) {
+      const base = {
+        feedMessageId: "x",
+        feedReceivedAt: new Date(),
+        kindCode: "SZ",
+        documentNumber: `${NUMBER}PDF-${tag}`,
+        electronic: true,
+        issueDate: new Date("2026-10-02T00:00:00Z"),
+        currency: "HUF",
+        customerName: "Teszt Vevő Kft.",
+        netAmount: "100",
+        vatAmount: "27",
+        grossAmount: "127",
+        lines: [],
+        payments: [],
+        paymentsKnown: true,
+        paidAmount: "127.00",
+      };
+      const szamlazz = await prisma.externalBillingDocument.create({
+        data: {
+          ...base,
+          source: "SZAMLAZZ",
+          externalId: `${PREFIX}pdf-sz-${tag}`,
+        },
+        select: { id: true },
+      });
+      const ebiz = await prisma.externalBillingDocument.create({
+        data: { ...base, source: "EBIZ", externalId: `${PREFIX}pdf-eb-${tag}` },
+        select: { id: true },
+      });
+      const keys: { szamlazz?: DocumentKey; ebiz?: DocumentKey } = {};
+      for (const [side, id, bytes, file] of [
+        ["szamlazz", szamlazz.id, szamlazzPdf, "szamlazz.pdf"],
+        ["ebiz", ebiz.id, ebizPdf, "ebiz.pdf"],
+      ] as const) {
+        if (!bytes) continue;
+        const key = {
+          owner: "external-invoice" as const,
+          ownerId: id,
+          documentId: file,
+        };
+        await store.put(key, bytes);
+        await prisma.externalBillingDocument.update({
+          where: { id },
+          data: { pdfStorageKey: storageKeyFor(key) },
+        });
+        keys[side] = key;
+      }
+      const scope = { documentNumber: `${NUMBER}PDF-${tag}` };
+      return { szamlazz, ebiz, keys, scope };
+    }
+
+    const PDF_A = Uint8Array.from(Buffer.from("%PDF-1.4 A szamla"));
+    const PDF_B = Uint8Array.from(Buffer.from("%PDF-1.4 B masik peldany"));
+
+    it("PDF: ha az eBIZ sornak nincs, a Számlázz.hu PDF-je átkerül a kulcsára, a régi fájl megy", async () => {
+      const store = new InMemoryDocumentStore();
+      const { ebiz, keys, scope } = await pdfPair(store, "atvesz", PDF_A, null);
+      const { merged, report } = await mergeExternalDuplicates(
+        true,
+        scope,
+        store,
+      );
+      assert.equal(merged, 1);
+      const row = await prisma.externalBillingDocument.findUniqueOrThrow({
+        where: { id: ebiz.id },
+        select: { pdfStorageKey: true },
+      });
+      const moved = {
+        owner: "external-invoice" as const,
+        ownerId: ebiz.id,
+        documentId: "szamlazz.pdf",
+      };
+      assert.equal(row.pdfStorageKey, storageKeyFor(moved));
+      assert.deepEqual(await store.get(moved), PDF_A);
+      assert.equal(
+        await store.get(keys.szamlazz!),
+        null,
+        "the old file went after the commit",
+      );
+      assert.match(report, /PDF ÁTVÉVE/);
+    });
+
+    it("PDF: mindkettőn azonos tartalommal a Számlázz.hu példány törlődik, az eBIZ sajátja marad", async () => {
+      const store = new InMemoryDocumentStore();
+      const { ebiz, keys, scope } = await pdfPair(
+        store,
+        "azonos",
+        PDF_A,
+        PDF_A,
+      );
+      const { report } = await mergeExternalDuplicates(true, scope, store);
+      const row = await prisma.externalBillingDocument.findUniqueOrThrow({
+        where: { id: ebiz.id },
+        select: { pdfStorageKey: true },
+      });
+      assert.equal(row.pdfStorageKey, storageKeyFor(keys.ebiz!));
+      assert.deepEqual(await store.get(keys.ebiz!), PDF_A);
+      assert.equal(await store.get(keys.szamlazz!), null);
+      assert.match(report, /PDF AZONOS/);
+    });
+
+    it("PDF: mindkettőn eltérő tartalommal a Számlázz.hu példány MARAD, és a jelentés megnevezi", async () => {
+      const store = new InMemoryDocumentStore();
+      const { ebiz, keys, scope } = await pdfPair(store, "elter", PDF_B, PDF_A);
+      const { report } = await mergeExternalDuplicates(true, scope, store);
+      const row = await prisma.externalBillingDocument.findUniqueOrThrow({
+        where: { id: ebiz.id },
+        select: { pdfStorageKey: true },
+      });
+      assert.equal(row.pdfStorageKey, storageKeyFor(keys.ebiz!));
+      assert.deepEqual(
+        await store.get(keys.szamlazz!),
+        PDF_B,
+        "two different copies: the Számlázz.hu one stays",
+      );
+      assert.match(report, /PDF ELTÉR/);
+    });
+
+    it("PDF: ha a másolat nem egyezik az eredetivel, a pár nem vonódik össze, és a másolat sem marad", async () => {
+      const inner = new InMemoryDocumentStore();
+      const { szamlazz, ebiz, scope } = await pdfPair(
+        inner,
+        "hibas",
+        PDF_A,
+        null,
+      );
+      // a volume that stores a broken copy: the read-back differs from what was written
+      const broken: DocumentStore = {
+        get: (key) => inner.get(key),
+        put: (key, bytes) =>
+          inner.put(key, key.ownerId === ebiz.id ? PDF_B : bytes),
+        delete: (key) => inner.delete(key),
+        describe: () => inner.describe(),
+        list: () => inner.list(),
+      };
+      await assert.rejects(
+        mergeExternalDuplicates(true, scope, broken),
+        /nem egyezik az eredetivel/,
+      );
+      assert.equal(
+        await prisma.externalBillingDocument.count({
+          where: { id: { in: [szamlazz.id, ebiz.id] } },
+        }),
+        2,
+        "nothing merged",
+      );
+      assert.equal(
+        await inner.get({
+          owner: "external-invoice",
+          ownerId: ebiz.id,
+          documentId: "szamlazz.pdf",
+        }),
+        null,
+        "the bad copy did not stay",
+      );
     });
   },
 );
