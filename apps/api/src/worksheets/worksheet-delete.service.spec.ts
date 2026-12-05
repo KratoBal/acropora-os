@@ -25,6 +25,7 @@ const FACTS: WorksheetDeleteFacts = {
   continuedByOther: false,
   procuredMaterialRequests: 0,
   stockMovements: 0,
+  retainedDocuments: [],
 };
 const SNAPSHOT: WorksheetDeleteSnapshot = {
   id: "ws-1",

@@ -30,6 +30,7 @@ const CLEAN: ServiceJobDeleteFacts = {
   ],
   procuredMaterialRequests: 0,
   stockMovements: 0,
+  retainedDocuments: [],
 };
 
 const facts = (
@@ -118,6 +119,25 @@ describe("a hibajegy törlésének tiltásai", () => {
       serviceJobDeleteRefusal(facts({ stockMovements: 2 })) ?? "",
       /készletmozgás/i,
     );
+  });
+
+  it("a megőrzés alatt álló dokumentum tilt, megnevezi a dokumentumot és az okot; a visszatartott lista nélkül a jegy törölhető marad", () => {
+    const refusal = serviceJobDeleteRefusal(
+      facts({
+        retainedDocuments: [
+          {
+            id: "d1",
+            fileName: "alairt-lap.pdf",
+            reason: "ACCOUNTING_8Y osztályú, lejár: 2034-05-01",
+          },
+        ],
+      }),
+    );
+    assert.match(
+      refusal ?? "",
+      /Megőrzés alatt álló dokumentum tartozik a hibajegyhez.*„alairt-lap\.pdf” \(d1\): ACCOUNTING_8Y osztályú, lejár: 2034-05-01/,
+    );
+    assert.equal(serviceJobDeleteRefusal(facts({})), null);
   });
 
   it("több tiltás közül a legsúlyosabb szól (a lezárt jegy a munkalap előtt)", () => {

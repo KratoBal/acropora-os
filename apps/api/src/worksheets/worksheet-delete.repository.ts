@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 
 import { prisma, type Prisma } from "@acropora/database";
 
+import { retainedDocumentsOfHosts } from "../documents/document-retention-guard.js";
 import {
   SERIALIZABLE,
   type StoredDocumentRef,
@@ -52,19 +53,22 @@ async function readSnapshot(
     },
   });
   if (!sheet) return null;
-  const [continuedBy, procured, requests, stockMovements] = await Promise.all([
-    db.worksheet.count({ where: { continuesWorksheetId: id } }),
-    db.materialRequest.count({
-      where: { worksheetId: id, status: { in: [...PROCURED] } },
-    }),
-    db.materialRequest.count({ where: { worksheetId: id } }),
-    db.stockMovement.count({
-      where: {
-        referenceType: { in: ["Worksheet", "MaterialRequest"] },
-        referenceId: { equals: id },
-      },
-    }),
-  ]);
+  const [continuedBy, procured, requests, stockMovements, retained] =
+    await Promise.all([
+      db.worksheet.count({ where: { continuesWorksheetId: id } }),
+      db.materialRequest.count({
+        where: { worksheetId: id, status: { in: [...PROCURED] } },
+      }),
+      db.materialRequest.count({ where: { worksheetId: id } }),
+      db.stockMovement.count({
+        where: {
+          referenceType: { in: ["Worksheet", "MaterialRequest"] },
+          referenceId: { equals: id },
+        },
+      }),
+      // read in the same transaction as the delete (see `remove`), so a hold set in between fails the delete instead of passing a stale read
+      retainedDocumentsOfHosts(db, "WORKSHEET", [id]),
+    ]);
   return {
     id: sheet.id,
     label: sheet.number ?? sheet.versions[0]?.subject ?? sheet.id.slice(0, 8),
@@ -78,6 +82,7 @@ async function readSnapshot(
       continuedByOther: continuedBy > 0,
       procuredMaterialRequests: procured,
       stockMovements,
+      retainedDocuments: retained,
     },
     counts: { documents: sheet._count.documents, materialRequests: requests },
   };
