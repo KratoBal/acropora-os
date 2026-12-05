@@ -413,7 +413,7 @@ describe(
           (error: Error) =>
             error instanceof ConflictException &&
             error.message.includes(
-              "Adminisztrátor indok megadásával törölheti",
+              "Tulajdonos vagy adminisztrátor indok megadásával törölheti",
             ) &&
             // the web asks for a reason on the code, not on the sentence (t-20261205-dokumodell-torlo)
             (error.getResponse() as { code?: string }).code ===

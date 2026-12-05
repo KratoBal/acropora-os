@@ -988,7 +988,7 @@ describe("AssetDetailPage: a kivezetés a lap végén", () => {
 describe("AssetDetailPage: megőrzés alatt álló dokumentum", () => {
   const RETAINED =
     // the server's sentence as it is built since acrobot 66517: the Hungarian class name, no code and no raw id
-    "A dokumentum megőrzés alatt áll, ezért nem törölhető: „szamla-2026-08.pdf” (örök megőrzésű, nem jár le). Adminisztrátor indok megadásával törölheti.";
+    "A dokumentum megőrzés alatt áll, ezért nem törölhető: „szamla-2026-08.pdf” (örök megőrzésű, nem jár le). Tulajdonos vagy adminisztrátor indok megadásával törölheti.";
   const originalUser = { ...session.user };
   afterEach(() => {
     session.user = { ...originalUser };

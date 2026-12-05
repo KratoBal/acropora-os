@@ -220,7 +220,7 @@ describe(
             error.retained.some((doc) => doc.id === id) &&
             !error.message.includes(id) &&
             error.message.includes(
-              "Adminisztrátor indok megadásával törölheti",
+              "Tulajdonos vagy adminisztrátor indok megadásával törölheti",
             ),
         );
         await assertStayed(id);
