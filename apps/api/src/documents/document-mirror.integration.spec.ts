@@ -43,6 +43,7 @@ describe("A kozos dokumentum-tar tukre", { skip: gate.mode === "skip" }, () => {
   let jobId = "";
   let worksheetId = "";
   let assetId = "";
+  let secondAssetId = "";
   let userId = "";
   let jobDoc = "";
   let sheetDoc = "";
@@ -103,6 +104,16 @@ describe("A kozos dokumentum-tar tukre", { skip: gate.mode === "skip" }, () => {
         data: {
           assetNumber: `${PREFIX}${suffix}`,
           name: "Tukor teszt eszkoz",
+          supplierId: supplier.id,
+          departmentId: department.id,
+        },
+      })
+    ).id;
+    secondAssetId = (
+      await prisma.asset.create({
+        data: {
+          assetNumber: `${PREFIX}${suffix}-2`,
+          name: "Tukor teszt masodik eszkoz",
           supplierId: supplier.id,
           departmentId: department.id,
         },
@@ -247,6 +258,108 @@ describe("A kozos dokumentum-tar tukre", { skip: gate.mode === "skip" }, () => {
       kind: "INCOMING",
       links: [{ role: "WARRANTY" }],
     });
+  });
+
+  /**
+   * A MIRRORED DOCUMENT TAKES NO OTHER LINK (migration 20261205080000): its bytes are deleted with the original row, so a second
+   * owner would keep a link to nothing. Both ways in are refused, an insert and an update, and the message names the document.
+   */
+  it("a tukor-dokumentumhoz mas link sem beszurassal, sem atirassal nem kerulhet", async () => {
+    const refused = (error: unknown) =>
+      error instanceof Error &&
+      error.message.includes(
+        `document ${jobDoc} is a mirror of a SERVICE_JOB row`,
+      );
+    await assert.rejects(
+      prisma.documentLink.create({
+        data: {
+          documentId: jobDoc,
+          ownerType: "ASSET",
+          ownerId: assetId,
+          role: "PHOTO",
+        },
+      }),
+      refused,
+      "masik gazda-fajta",
+    );
+    await assert.rejects(
+      prisma.documentLink.create({
+        data: {
+          documentId: jobDoc,
+          ownerType: "SERVICE_JOB",
+          ownerId: "masik-hibajegy",
+          role: "PHOTO",
+        },
+      }),
+      refused,
+      "ugyanaz a fajta, masik gazda",
+    );
+    await assert.rejects(
+      prisma.documentLink.update({
+        where: {
+          documentId_ownerType_ownerId: {
+            documentId: jobDoc,
+            ownerType: "SERVICE_JOB",
+            ownerId: jobId,
+          },
+        },
+        data: { ownerId: "masik-hibajegy" },
+      }),
+      refused,
+      "a sajat link atirasa masik gazdara",
+    );
+    assert.deepEqual(
+      await prisma.documentLink.findMany({
+        where: { documentId: jobDoc },
+        select: { ownerType: true, ownerId: true },
+      }),
+      [{ ownerType: "SERVICE_JOB", ownerId: jobId }],
+      "a tukor linkje erintetlen maradt",
+    );
+  });
+
+  it("az eredeti sor gazdavaltasat a tukor linkje koveti, az or atengedi", async () => {
+    await prisma.assetDocument.update({
+      where: { id: assetDoc },
+      data: { assetId: secondAssetId },
+    });
+    assert.deepEqual(
+      await prisma.documentLink.findMany({
+        where: { documentId: assetDoc },
+        select: { ownerType: true, ownerId: true },
+      }),
+      [{ ownerType: "ASSET", ownerId: secondAssetId }],
+    );
+    await prisma.assetDocument.update({
+      where: { id: assetDoc },
+      data: { assetId },
+    });
+  });
+
+  /** The guard is about mirrors only: a document of the store's own (step 2) may belong to several owners. */
+  it("a nem tukor dokumentum tobb gazdahoz is kotheto", async () => {
+    const own = await prisma.document.create({
+      data: {
+        kind: "INCOMING",
+        fileName: `${PREFIX}sajat.pdf`,
+        contentType: "application/pdf",
+        sizeBytes: 1,
+        sha256: "9".repeat(64),
+        links: {
+          create: [
+            { ownerType: "ASSET", ownerId: assetId, role: "OTHER" },
+            { ownerType: "ASSET", ownerId: secondAssetId, role: "OTHER" },
+          ],
+        },
+      },
+      select: { id: true, links: { select: { ownerId: true } } },
+    });
+    try {
+      assert.equal(own.links.length, 2);
+    } finally {
+      // the mirror check below reads every ASSET link as a mirror: this one must not stay
+      await prisma.document.delete({ where: { id: own.id } });
+    }
   });
 
   it("a tukor-ellenorzes tiszta, es a hatuk mogott torolt masolatot megnevezi", async () => {
