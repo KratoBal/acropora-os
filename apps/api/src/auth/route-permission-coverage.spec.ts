@@ -29,6 +29,8 @@ import { describe, it } from "node:test";
  */
 
 const CONTROLLERS = [
+  // The retention dry run, read back (t-20261205-dokumodell-torlo): read only, settings.manage.
+  "src/documents/document-retention-summary.controller.ts",
   // The agents' keys (card c5a8e6d6, 2026-11-10): secret-making, behind users.manage.
   "src/tasks/service-token-admin.controller.ts",
   "src/service-assets/service-assets.controller.ts",
