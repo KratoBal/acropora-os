@@ -1,8 +1,10 @@
 import type { Prisma } from "@acropora/database";
 import {
+  RECOMMENDATION_FAILURE_CATEGORIES,
   recommendationHeadingsIn,
   type MeasurementRecommendationStatus,
   type MeasurementRecommendationSummary,
+  type RecommendationFailureCategory,
 } from "@acropora/types";
 
 import { effectOf, type JevEffectRow } from "./jev-candidate-source.js";
@@ -62,4 +64,43 @@ export function jevSupplyOf(
     if (effectOf(row)) usable += 1;
   }
   return { byStatus, usable };
+}
+
+/** The category a failed request wrote into its audit row, or UNKNOWN when the row carries none that this build knows. */
+export function failureCategoryOf(
+  metadata: Prisma.JsonValue | null | undefined,
+): RecommendationFailureCategory {
+  const raw =
+    metadata && typeof metadata === "object" && !Array.isArray(metadata)
+      ? metadata.category
+      : null;
+  return (RECOMMENDATION_FAILURE_CATEGORIES as readonly unknown[]).includes(raw)
+    ? (raw as RecommendationFailureCategory)
+    : "UNKNOWN";
+}
+
+/**
+ * THE FAILED REQUESTS (t-20261205-ajanlas-bukott-keres): the count of the last 24 hours (exact, from the database), their split by category
+ * (from the newest rows read, at most the cap), and the newest failure ever with its category. Nothing but a count, a category and a time.
+ */
+export function failedRequestsOf(input: {
+  last24hCount: number;
+  last24hRows: readonly { metadata: Prisma.JsonValue | null }[];
+  newest: { createdAt: Date; metadata: Prisma.JsonValue | null } | null;
+}): MeasurementRecommendationSummary["failedRequests"] {
+  const byCategoryLast24h: Partial<
+    Record<RecommendationFailureCategory, number>
+  > = {};
+  for (const row of input.last24hRows) {
+    const category = failureCategoryOf(row.metadata);
+    byCategoryLast24h[category] = (byCategoryLast24h[category] ?? 0) + 1;
+  }
+  return {
+    last24h: input.last24hCount,
+    byCategoryLast24h,
+    lastFailedAt: input.newest?.createdAt.toISOString() ?? null,
+    lastFailedCategory: input.newest
+      ? failureCategoryOf(input.newest.metadata)
+      : null,
+  };
 }

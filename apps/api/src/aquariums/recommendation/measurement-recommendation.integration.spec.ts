@@ -3,9 +3,10 @@ import { randomUUID } from "node:crypto";
 import { after, before, describe, it } from "node:test";
 
 import { prisma } from "@acropora/database";
-import type {
-  AuthenticatedUser,
-  MeasurementRecommendationCandidate,
+import {
+  RECOMMENDATION_REQUEST_FAILED_ACTION,
+  type AuthenticatedUser,
+  type MeasurementRecommendationCandidate,
 } from "@acropora/types";
 
 import { integrationDatabaseGate } from "../../common/integration-database.js";
@@ -16,6 +17,7 @@ import { AquariumsRepository } from "../aquariums.repository.js";
 import { AquariumsService } from "../aquariums.service.js";
 import type { MeasurementRecommendationAiRequest } from "./measurement-recommendation.contract.js";
 import { latestJevEffectRows } from "./jev-candidate-source.js";
+import { RecommendationAiFailure } from "./measurement-recommendation.ai-client.js";
 import { MeasurementRecommendationService } from "./measurement-recommendation.service.js";
 
 /**
@@ -36,6 +38,7 @@ describe("a vízmérési termékajánlás", { skip: gate.mode === "skip" }, () =
   const repository = new AquariumMeasurementsRepository();
   const aiCalls: MeasurementRecommendationAiRequest[] = [];
   let aiText = "";
+  let aiFailure: Error | null = null;
   let candidates: MeasurementRecommendationCandidate[] = [];
   const service = new MeasurementRecommendationService(
     repository,
@@ -43,6 +46,7 @@ describe("a vízmérési termékajánlás", { skip: gate.mode === "skip" }, () =
     {
       recommend: async (request) => {
         aiCalls.push(request);
+        if (aiFailure) throw aiFailure;
         return { text: aiText, model: "mock" };
       },
     },
@@ -107,6 +111,12 @@ describe("a vízmérési termékajánlás", { skip: gate.mode === "skip" }, () =
     await prisma.channelListing.deleteMany({ where: { productId } });
     await prisma.product.deleteMany({ where: { id: productId } });
     await prisma.auditLog.deleteMany({ where: { userId: user.id } });
+    await prisma.auditLog.deleteMany({
+      where: {
+        action: RECOMMENDATION_REQUEST_FAILED_ACTION,
+        entityId: { in: aquariumIds },
+      },
+    });
     await prisma.user.deleteMany({ where: { id: user.id } });
   });
 
@@ -189,6 +199,126 @@ describe("a vízmérési termékajánlás", { skip: gate.mode === "skip" }, () =
       ],
       "RECO-REQUEST",
     );
+  });
+
+  /*
+    THE TRACE OF A FAILED REQUEST (t-20261205-ajanlas-bukott-keres). WHAT TURNS IT RED: a failed request that leaves no audit row (the daily
+    check would never see an AI that does not answer); a trace that carries a user, a text or anything but the occasion, the category and the
+    HTTP status; a trace that changes the error the user gets; a recommendation row created by a failed request; a successful request that
+    leaves a failure trace; the summary not counting the failures of the last day, or not naming the newest category.
+  */
+  it("a failed AI request leaves one trace without text or user, throws what it threw, and the summary counts it", async () => {
+    const { aquariumId, occasionId } = await occasion(4.5);
+    const before = await service.summary(user);
+    const outcome = () =>
+      service.request(aquariumId, occasionId, user).then(
+        () => null,
+        (error: { status?: number; message?: string }) => [
+          error.status,
+          error.message,
+        ],
+      );
+
+    aiFailure = new RecommendationAiFailure(
+      "Az AI nem válaszolt időben. Próbáld újra.",
+      "TIMEOUT",
+    );
+    assert.deepEqual(await outcome(), [
+      503,
+      "Az AI nem válaszolt időben. Próbáld újra.",
+    ]);
+    aiFailure = new RecommendationAiFailure(
+      "Az AI nem adott használható ajánlást (HTTP 502).",
+      "HTTP_5XX",
+      502,
+    );
+    assert.deepEqual(await outcome(), [
+      503,
+      "Az AI nem adott használható ajánlást (HTTP 502).",
+    ]);
+    // an error that is not the client's own (a bug, a timeout of another kind) is traced as UNKNOWN and still thrown as it was
+    aiFailure = new Error("váratlan");
+    assert.deepEqual((await outcome())?.[1], "váratlan");
+
+    const traces = await prisma.auditLog.findMany({
+      where: {
+        action: RECOMMENDATION_REQUEST_FAILED_ACTION,
+        entityId: aquariumId,
+      },
+      orderBy: { createdAt: "asc" },
+    });
+    assert.deepEqual(
+      traces.map((row) => [row.userId, row.entityType, row.metadata]),
+      [
+        [
+          null,
+          "Aquarium",
+          { occasionId, category: "TIMEOUT", httpStatus: null },
+        ],
+        [
+          null,
+          "Aquarium",
+          { occasionId, category: "HTTP_5XX", httpStatus: 502 },
+        ],
+        [
+          null,
+          "Aquarium",
+          { occasionId, category: "UNKNOWN", httpStatus: null },
+        ],
+      ],
+      "RECO-FAILED-TRACE",
+    );
+    assert.equal(
+      await prisma.aquariumMeasurementRecommendation.count({
+        where: { aquariumId },
+      }),
+      0,
+      "a failed request creates no recommendation row",
+    );
+
+    // a request that works leaves no failure trace
+    aiFailure = null;
+    aiText = "Alacsony a KH.";
+    await service.request(aquariumId, occasionId, user);
+    assert.equal(
+      await prisma.auditLog.count({
+        where: {
+          action: RECOMMENDATION_REQUEST_FAILED_ACTION,
+          entityId: aquariumId,
+        },
+      }),
+      3,
+    );
+
+    // a failure two days old does not count in the last day (neither in the total nor in its category), whatever the table holds
+    await prisma.auditLog.create({
+      data: {
+        action: RECOMMENDATION_REQUEST_FAILED_ACTION,
+        entityType: "Aquarium",
+        entityId: aquariumId,
+        metadata: { occasionId, category: "TIMEOUT", httpStatus: null },
+        createdAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000),
+      },
+    });
+
+    const after = await service.summary(user);
+    const delta = (category: "TIMEOUT" | "HTTP_5XX" | "UNKNOWN") =>
+      (after.failedRequests.byCategoryLast24h[category] ?? 0) -
+      (before.failedRequests.byCategoryLast24h[category] ?? 0);
+    assert.deepEqual(
+      [
+        after.failedRequests.last24h - before.failedRequests.last24h,
+        delta("TIMEOUT"),
+        delta("HTTP_5XX"),
+        delta("UNKNOWN"),
+        after.failedRequests.lastFailedCategory,
+        Date.now() - new Date(after.failedRequests.lastFailedAt!).getTime() <
+          60_000,
+      ],
+      [3, 1, 1, 1, "UNKNOWN", true],
+      "RECO-FAILED-SUMMARY",
+    );
+    assert.ok(!JSON.stringify(after.failedRequests).includes("váratlan"));
   });
 
   /**

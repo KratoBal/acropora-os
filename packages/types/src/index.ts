@@ -2079,8 +2079,10 @@ export type { ViesAddressFields, ViesFillField } from "./vies-address.js";
 export {
   hasMalformedRecommendationToken,
   parseRecommendationText,
+  RECOMMENDATION_FAILURE_CATEGORIES,
   RECOMMENDATION_HEADINGS,
   RECOMMENDATION_PRODUCT_TOKEN,
+  RECOMMENDATION_REQUEST_FAILED_ACTION,
   recommendationBlocks,
   recommendationHeadingsIn,
   recommendationProductIds,
@@ -2094,6 +2096,7 @@ export type {
   MeasurementRecommendationView,
   RecommendationBlock,
   RecommendationCandidateBasis,
+  RecommendationFailureCategory,
   RecommendationHeading,
   RecommendationTextPart,
   UpdateMeasurementRecommendationInput,
