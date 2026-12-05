@@ -58,27 +58,43 @@ type Db = Pick<Prisma.TransactionClient, "document">;
 
 const formatDay = (date: Date): string => date.toISOString().slice(0, 10);
 
+/**
+ * THE SENTENCE IS FOR A PERSON (acrobot 66517, t-20261205-dokumodell-kepek): no class code (PERMANENT, ACCOUNTING_8Y) and no raw id in
+ * it, the Hungarian name of the class, the file name and the expiry instead. The code and the id stay where a machine reads them: the
+ * `RetainedDocument` fields (`retentionClass`, `retentionUntil`, `id`) and the audit row.
+ */
+const CLASS_LABEL: Record<string, string> = {
+  PERMANENT: "örök megőrzésű",
+  ACCOUNTING_8Y: "számviteli (8 éves) megőrzésű",
+  CLAIM_5Y: "igény-elévülési (5 éves) megőrzésű",
+  TRANSIENT: "ideiglenes megőrzésű",
+};
+
+/** A day as a Hungarian reads it: 2034. 12. 05. */
+const hungarianDay = (date: Date): string =>
+  `${formatDay(date).replaceAll("-", ". ")}.`;
+
 /** The reason a deletion must NOT take this document with it, or `null` when it may go. Pure. */
 export function hostDeletionBlock(
   row: RetentionGuardRow,
   now: Date,
 ): string | null {
   if (row.retentionHoldAt !== null)
-    return `visszatartva ${formatDay(row.retentionHoldAt)} óta: ${row.retentionHoldReason ?? "(indok nélkül)"}`;
+    return `visszatartva ${hungarianDay(row.retentionHoldAt)} óta: ${row.retentionHoldReason ?? "indok nélkül"}`;
   if (row.retentionClass === null) return null;
   if (row.retentionClass === "HOST_LIFETIME") return null;
   if (!(RETENTION_CLASSES as readonly string[]).includes(row.retentionClass))
-    return `ismeretlen megőrzési osztály (${row.retentionClass}), nem találgatjuk`;
-  if (row.retentionClass === "PERMANENT")
-    return "örök megőrzésű (PERMANENT), nem jár le";
+    return "ismeretlen megőrzési osztályú, ezért nem találgatjuk";
+  if (row.retentionClass === "PERMANENT") return "örök megőrzésű, nem jár le";
   if (
     !(DATED_RETENTION_CLASSES as readonly string[]).includes(row.retentionClass)
   )
-    return `megőrzési osztály: ${row.retentionClass}`;
+    return "megőrzés alatt áll";
+  const label = CLASS_LABEL[row.retentionClass] ?? "megőrzés alatt álló";
   if (row.retentionUntil === null)
-    return `${row.retentionClass} osztályú, lejárati dátum nélkül (a dátum hiánya nem lejárt)`;
+    return `${label}, lejárati dátum nélkül (a dátum hiánya nem lejárt)`;
   if (row.retentionUntil.getTime() > now.getTime())
-    return `${row.retentionClass} osztályú, lejár: ${formatDay(row.retentionUntil)}`;
+    return `${label}, lejár: ${hungarianDay(row.retentionUntil)}`;
   return null;
 }
 
@@ -178,7 +194,7 @@ export function describeRetainedDocuments(
 ): string {
   const named = retained
     .slice(0, NAMED)
-    .map((doc) => `„${doc.fileName}” (${doc.id}): ${doc.reason}`);
+    .map((doc) => `„${doc.fileName}” (${doc.reason})`);
   const rest = retained.length - named.length;
   return rest > 0
     ? `${named.join("; ")}; és még ${rest} dokumentum`

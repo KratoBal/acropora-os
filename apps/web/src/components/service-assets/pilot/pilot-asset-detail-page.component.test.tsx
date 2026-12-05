@@ -987,7 +987,8 @@ describe("AssetDetailPage: a kivezetés a lap végén", () => {
  */
 describe("AssetDetailPage: megőrzés alatt álló dokumentum", () => {
   const RETAINED =
-    "A dokumentum megőrzés alatt áll, ezért nem törölhető: „szamla-2026-08.pdf” (doc-1): örök megőrzésű (PERMANENT), nem jár le. Adminisztrátor indok megadásával törölheti.";
+    // the server's sentence as it is built since acrobot 66517: the Hungarian class name, no code and no raw id
+    "A dokumentum megőrzés alatt áll, ezért nem törölhető: „szamla-2026-08.pdf” (örök megőrzésű, nem jár le). Adminisztrátor indok megadásával törölheti.";
   const originalUser = { ...session.user };
   afterEach(() => {
     session.user = { ...originalUser };
@@ -1004,7 +1005,7 @@ describe("AssetDetailPage: megőrzés alatt álló dokumentum", () => {
     const dialog = await screen.findByRole("dialog", {
       name: "Megőrzés alatt álló dokumentum törlése",
     });
-    expect(dialog.textContent).toMatch(/PERMANENT/);
+    expect(dialog.textContent).toMatch(/örök megőrzésű/);
     // said once, by the server's sentence: the dialog does not repeat it (t-20261205-dokumodell-kepek)
     expect(dialog.textContent).toMatch(/indok megadásával törölheti/);
     expect(dialog.textContent).not.toMatch(/indokkal törölheted/);

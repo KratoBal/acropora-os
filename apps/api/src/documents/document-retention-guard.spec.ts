@@ -59,7 +59,7 @@ describe("a gazdatörlés és a sortörlés megőrzési szabálya", () => {
     ])
       assert.match(
         hostDeletionBlock(row({ ...held, retentionClass }), NOW) ?? "",
-        /visszatartva 2026-11-01 óta: NAV ellenőrzés/,
+        /visszatartva 2026\. 11\. 01\. óta: NAV ellenőrzés/,
         String(retentionClass),
       );
     assert.match(
@@ -75,10 +75,44 @@ describe("a gazdatörlés és a sortörlés megőrzési szabálya", () => {
     );
   });
 
-  it("az örök (PERMANENT) osztály tilt", () => {
-    assert.match(
-      hostDeletionBlock(row({ retentionClass: "PERMANENT" }), NOW) ?? "",
-      /PERMANENT/,
+  it("az örök (PERMANENT) osztály tilt, és a mondat a magyar nevét mondja, a kódját nem (acrobot 66517)", () => {
+    const reason =
+      hostDeletionBlock(row({ retentionClass: "PERMANENT" }), NOW) ?? "";
+    assert.equal(reason, "örök megőrzésű, nem jár le");
+  });
+
+  it("egyik okban sincs osztálykód: a felhasználónak a magyar név szól (acrobot 66517)", () => {
+    const reasons = [
+      "PERMANENT",
+      "ACCOUNTING_8Y",
+      "CLAIM_5Y",
+      "TRANSIENT",
+      "UJ_OSZTALY",
+    ].flatMap((retentionClass) => [
+      hostDeletionBlock(row({ retentionClass }), NOW) ?? "",
+      hostDeletionBlock(
+        row({
+          retentionClass,
+          retentionUntil: new Date("2034-12-05T00:00:00Z"),
+        }),
+        NOW,
+      ) ?? "",
+    ]);
+    for (const reason of reasons)
+      assert.doesNotMatch(
+        reason,
+        /PERMANENT|ACCOUNTING_8Y|CLAIM_5Y|TRANSIENT|HOST_LIFETIME|UJ_OSZTALY/,
+        reason,
+      );
+    assert.equal(
+      hostDeletionBlock(
+        row({
+          retentionClass: "ACCOUNTING_8Y",
+          retentionUntil: new Date("2034-12-05T00:00:00Z"),
+        }),
+        NOW,
+      ),
+      "számviteli (8 éves) megőrzésű, lejár: 2034. 12. 05.",
     );
   });
 
@@ -97,7 +131,7 @@ describe("a gazdatörlés és a sortörlés megőrzési szabálya", () => {
           }),
           NOW,
         ) ?? "",
-        /lejár: 2026-12-05/,
+        /lejár: 2026\. 12\. 05\./,
         `${retentionClass} egy másodperccel a lejárat előtt`,
       );
       assert.equal(
@@ -122,7 +156,7 @@ describe("a gazdatörlés és a sortörlés megőrzési szabálya", () => {
   it("a szótáron kívüli osztály tilt és megnevezi magát: nem találgatjuk, mit jelentett", () => {
     assert.match(
       hostDeletionBlock(row({ retentionClass: "UJ_OSZTALY" }), NOW) ?? "",
-      /ismeretlen megőrzési osztály \(UJ_OSZTALY\)/,
+      /ismeretlen megőrzési osztályú, ezért nem találgatjuk/,
     );
   });
 });
@@ -137,13 +171,14 @@ describe("a tiltó mondat részlete", () => {
     retentionUntil: null,
   });
 
-  it("legfeljebb három dokumentumot nevez meg (név, azonosító, ok), a többit megszámolja", () => {
+  it("legfeljebb három dokumentumot nevez meg (név és ok, azonosító nélkül: acrobot 66517), a többit megszámolja", () => {
     assert.equal(
       describeRetainedDocuments([doc(1), doc(2)]),
-      "„lap-1.pdf” (d1): ok 1; „lap-2.pdf” (d2): ok 2",
+      "„lap-1.pdf” (ok 1); „lap-2.pdf” (ok 2)",
     );
     const text = describeRetainedDocuments([1, 2, 3, 4, 5].map(doc));
-    assert.ok(text.includes("„lap-3.pdf” (d3): ok 3"));
+    assert.ok(text.includes("„lap-3.pdf” (ok 3)"));
+    assert.ok(!text.includes("d3"));
     assert.ok(!text.includes("lap-4.pdf"));
     assert.ok(text.endsWith("és még 2 dokumentum"));
   });
@@ -190,7 +225,7 @@ describe("a tiltó mondat részlete", () => {
     assert.equal(error.getStatus(), 409);
     assert.equal(
       error.message,
-      "A dokumentum megőrzés alatt áll, ezért nem törölhető: „lap-1.pdf” (d1): ok 1.",
+      "A dokumentum megőrzés alatt áll, ezért nem törölhető: „lap-1.pdf” (ok 1).",
     );
   });
 
@@ -199,7 +234,7 @@ describe("a tiltó mondat részlete", () => {
       new DocumentRetainedException([doc(1)], "A dokumentum", {
         rowDeletion: true,
       }).message,
-      "A dokumentum megőrzés alatt áll, ezért nem törölhető: „lap-1.pdf” (d1): ok 1. Adminisztrátor indok megadásával törölheti.",
+      "A dokumentum megőrzés alatt áll, ezért nem törölhető: „lap-1.pdf” (ok 1). Adminisztrátor indok megadásával törölheti.",
     );
     assert.equal(
       new DocumentRetainedException(
@@ -207,7 +242,7 @@ describe("a tiltó mondat részlete", () => {
         "A dokumentum",
         { rowDeletion: true },
       ).message,
-      "A dokumentum megőrzés alatt áll, ezért nem törölhető: „lap-1.pdf” (d1): ok 1. A visszatartást előbb fel kell oldani.",
+      "A dokumentum megőrzés alatt áll, ezért nem törölhető: „lap-1.pdf” (ok 1). A visszatartást előbb fel kell oldani.",
     );
     assert.ok(
       !new DocumentRetainedException(
