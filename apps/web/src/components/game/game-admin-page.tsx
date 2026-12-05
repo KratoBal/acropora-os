@@ -9,8 +9,12 @@ import {
   PilotPageHeader,
   Skeleton,
 } from "@acropora/ui";
-import { hasPermission, PERMISSIONS } from "@acropora/types";
-import { useCallback, useEffect, useState } from "react";
+import {
+  gameWindowProblems,
+  hasPermission,
+  PERMISSIONS,
+} from "@acropora/types";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
 import {
@@ -930,6 +934,15 @@ export function GameAdminPage() {
   useEffect(() => {
     void load();
   }, [load]);
+  /*
+    THE WEEKLY WINDOW AGAINST THE RULES (task t-20261205-jatek-idoablak-jelzes): every round closes on Saturday at 21:00 local time
+    and the next opens an hour later (`GAME_WEEK_SCHEDULE`, checked against the rules' table in `game-schedule.test.ts`). A week
+    that differs says so on its row; nothing is refused, the save stays the organiser's.
+  */
+  const windowProblems = useMemo(
+    () => gameWindowProblems(questions ?? []),
+    [questions],
+  );
 
   if (!canView)
     return (
@@ -981,6 +994,18 @@ export function GameAdminPage() {
                     {q.entryCount} beküldés, {q.confirmedCount} megerősítve,{" "}
                     {q.candidateCount} jelölt
                   </span>
+                  {windowProblems.has(q.id) ? (
+                    <span
+                      data-testid="game-window-warning"
+                      className="basis-full text-xs text-pilot-amber-700"
+                    >
+                      Az időablak eltér a szabályzattól:{" "}
+                      {windowProblems
+                        .get(q.id)!
+                        .map((problem) => problem.text)
+                        .join(" ")}
+                    </span>
+                  ) : null}
                 </button>
               </li>
             ))}

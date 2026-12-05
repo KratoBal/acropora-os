@@ -2385,6 +2385,9 @@ export {
   drawGameWinner,
   drawGameWinnerInOrder,
   GAME_QUESTION_TYPES,
+  GAME_WEEK_SCHEDULE,
+  gameLocalTime,
+  gameWindowProblems,
   isGameAnswerCorrect,
   normalizeGameAnswer,
   normalizeGameEmail,
@@ -2393,6 +2396,9 @@ export type {
   GameDrawCandidate,
   GameOption,
   GameQuestionType,
+  GameWindowProblem,
+  GameWindowProblemCode,
+  GameWindowQuestion,
 } from "./game.js";
 export {
   HUSBANDRY_DIFFICULTIES,

@@ -368,6 +368,58 @@ describe("GameAdminPage", () => {
     expect(within(draws).queryByTestId("game-draw-wait")).toBeNull();
   });
 
+  /*
+    THE WINDOW WARNING (task t-20261205-jatek-idoablak-jelzes), on today's production data: the W49 opens at the W48 close
+    (21:00 local, the rules say 22:00) and closes at 22:00 local (the rules say Saturday 21:00). MI PIROSÍT: no warning on the W49
+    row, a warning on the W48 row (which keeps the rules), or a warning that does not name the times.
+  */
+  it("flags a week whose window differs from the rules, on its own row, with the times; a week that keeps them shows nothing", async () => {
+    const week = (
+      id: string,
+      w: string,
+      opensAt: string,
+      closesAt: string,
+    ) => ({
+      id,
+      week: w,
+      type: "CHOICE" as const,
+      prompt: `Kérdés ${w}`,
+      options: [],
+      acceptedAnswers: [],
+      opensAt,
+      closesAt,
+      prizeName: null,
+      prizeDescription: null,
+      prizeImageId: null,
+      entryCount: 0,
+      confirmedCount: 0,
+      candidateCount: 0,
+    });
+    api.questions
+      .mockReset()
+      .mockResolvedValue([
+        week(
+          "w48",
+          "2026-W48",
+          "2026-11-28T21:00:00.000Z",
+          "2026-12-05T20:00:00.000Z",
+        ),
+        week(
+          "w49",
+          "2026-W49",
+          "2026-12-05T20:00:00.000Z",
+          "2026-12-12T21:00:00.000Z",
+        ),
+      ]);
+    render(<GameAdminPage />);
+    const warnings = await screen.findAllByTestId("game-window-warning");
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]!.closest("li")?.textContent).toContain("2026-W49");
+    expect(warnings[0]!.textContent).toContain("eltér a szabályzattól");
+    expect(warnings[0]!.textContent).toContain("2026. 12. 05. 22:00");
+    expect(warnings[0]!.textContent).toContain("szombat 21:00");
+  });
+
   it("a VIEWER sees neither the players' addresses nor a draw (acrobot: game rights are the human roles' only)", async () => {
     auth.session = as("VIEWER");
     render(<GameAdminPage />);

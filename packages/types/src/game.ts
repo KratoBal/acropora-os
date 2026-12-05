@@ -131,3 +131,150 @@ export function christmasCandidates(
     );
   return [...weeks].map(([email, set]) => ({ email, weight: set.size }));
 }
+
+/**
+ * THE WEEKLY TIME WINDOW OF THE RULES (task t-20261205-jatek-idoablak-jelzes; the rules: `apps/jatek/src/lib/jogi-szovegek.ts`,
+ * section 2 "A játék időtartama"). Every round closes on SATURDAY AT 21:00, Hungarian local time, and the next one opens ONE HOUR
+ * later (22:00): in that hour nobody can enter. The rules' table is text, approved word for word, so it is not generated from
+ * this; `game-schedule.test.ts` reads the table and checks every row against these numbers, so the two cannot drift apart silently.
+ */
+export const GAME_WEEK_SCHEDULE = {
+  timeZone: "Europe/Budapest",
+  /** 0 Sunday ... 6 Saturday */
+  closeWeekday: 6,
+  closeHour: 21,
+  closeMinute: 0,
+  /** the closed hour between a round's close and the next one's open */
+  gapMinutes: 60,
+} as const;
+
+export type GameWindowProblemCode =
+  | "CLOSES_BEFORE_OPENS"
+  | "CLOSE_NOT_SATURDAY_21"
+  | "OPEN_NOT_AFTER_GAP"
+  | "OVERLAP";
+
+export interface GameWindowProblem {
+  code: GameWindowProblemCode;
+  /** One sentence in Hungarian, with the local times, for the admin list. */
+  text: string;
+}
+
+export interface GameWindowQuestion {
+  id: string;
+  week: string;
+  opensAt: string | Date;
+  closesAt: string | Date;
+}
+
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+/** The local weekday, hour and minute of an instant, in the rules' time zone. */
+function localClock(at: Date): {
+  weekday: number;
+  hour: number;
+  minute: number;
+} {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: GAME_WEEK_SCHEDULE.timeZone,
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(at);
+  const part = (type: string) =>
+    parts.find((p) => p.type === type)?.value ?? "";
+  return {
+    weekday: WEEKDAYS.indexOf(part("weekday")),
+    hour: Number(part("hour")),
+    minute: Number(part("minute")),
+  };
+}
+
+/** An instant as the admin reads it: Hungarian local date and time. */
+export function gameLocalTime(at: string | Date): string {
+  return new Intl.DateTimeFormat("hu-HU", {
+    timeZone: GAME_WEEK_SCHEDULE.timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(new Date(at));
+}
+
+/**
+ * WHERE A WEEK'S WINDOW DIFFERS FROM THE RULES, per question id (an id with no problem is not in the map). It only SAYS so: a save
+ * is never refused on it (the organiser may have a reason, and a refused save would leave a week with no question at all).
+ *
+ *   CLOSES_BEFORE_OPENS    the window is empty or backwards
+ *   CLOSE_NOT_SATURDAY_21  the close is not Saturday 21:00 local time
+ *   OVERLAP                it opens before the previous week (by opening time) closes
+ *   OPEN_NOT_AFTER_GAP     it does not open exactly one hour after the previous week's close (the first week: not on a Saturday
+ *                          at 22:00 local time)
+ *
+ * Pure: the weeks are ordered by their opening time here, whatever order they come in.
+ */
+export function gameWindowProblems(
+  questions: readonly GameWindowQuestion[],
+): Map<string, GameWindowProblem[]> {
+  const ordered = [...questions].sort(
+    (a, b) => new Date(a.opensAt).getTime() - new Date(b.opensAt).getTime(),
+  );
+  const gapMs = GAME_WEEK_SCHEDULE.gapMinutes * 60 * 1000;
+  const problems = new Map<string, GameWindowProblem[]>();
+  const add = (id: string, problem: GameWindowProblem) =>
+    problems.set(id, [...(problems.get(id) ?? []), problem]);
+
+  ordered.forEach((question, index) => {
+    const opens = new Date(question.opensAt);
+    const closes = new Date(question.closesAt);
+    if (closes.getTime() <= opens.getTime())
+      add(question.id, {
+        code: "CLOSES_BEFORE_OPENS",
+        text: `A zárás (${gameLocalTime(closes)}) nem a nyitás (${gameLocalTime(opens)}) után van.`,
+      });
+    const close = localClock(closes);
+    if (
+      close.weekday !== GAME_WEEK_SCHEDULE.closeWeekday ||
+      close.hour !== GAME_WEEK_SCHEDULE.closeHour ||
+      close.minute !== GAME_WEEK_SCHEDULE.closeMinute ||
+      closes.getUTCSeconds() !== 0 ||
+      closes.getUTCMilliseconds() !== 0
+    )
+      add(question.id, {
+        code: "CLOSE_NOT_SATURDAY_21",
+        text: `A zárás ${gameLocalTime(closes)} (helyi idő); a szabályzat szerint szombat 21:00.`,
+      });
+    const previous = ordered[index - 1];
+    if (previous) {
+      const previousCloses = new Date(previous.closesAt);
+      const expected = new Date(previousCloses.getTime() + gapMs);
+      if (opens.getTime() < previousCloses.getTime())
+        add(question.id, {
+          code: "OVERLAP",
+          text: `Átfedés: a nyitás (${gameLocalTime(opens)}) az előző hét (${previous.week}) zárása (${gameLocalTime(previousCloses)}) előtt van.`,
+        });
+      else if (opens.getTime() !== expected.getTime())
+        add(question.id, {
+          code: "OPEN_NOT_AFTER_GAP",
+          text: `A nyitás ${gameLocalTime(opens)}; a szabályzat szerint az előző hét (${previous.week}) zárása után egy órával: ${gameLocalTime(expected)}.`,
+        });
+    } else {
+      const open = localClock(opens);
+      const openHour =
+        GAME_WEEK_SCHEDULE.closeHour + GAME_WEEK_SCHEDULE.gapMinutes / 60;
+      if (
+        open.weekday !== GAME_WEEK_SCHEDULE.closeWeekday ||
+        open.hour !== openHour ||
+        open.minute !== GAME_WEEK_SCHEDULE.closeMinute
+      )
+        add(question.id, {
+          code: "OPEN_NOT_AFTER_GAP",
+          text: `A nyitás ${gameLocalTime(opens)}; a szabályzat szerint egy forduló szombaton ${openHour}:00-kor nyílik.`,
+        });
+    }
+  });
+  return problems;
+}
