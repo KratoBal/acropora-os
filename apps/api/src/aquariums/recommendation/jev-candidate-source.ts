@@ -58,7 +58,7 @@ export function wantedMoves(
  * A sor hatása és megerősítettsége: VERIFIED-nél a független forrás értéke,
  * UNVERIFIED-nél a saját érték; minden más státusz nem jelölt.
  */
-function effectOf(
+export function effectOf(
   row: JevEffectRow,
 ): { text: string; unverified: boolean } | null {
   if (row.status === "VERIFIED" && row.value)

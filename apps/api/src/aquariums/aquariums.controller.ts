@@ -82,6 +82,16 @@ export class AquariumsController {
     return this.maintainers.selectable(user);
   }
 
+  /**
+   * AZ AJÁNLÁSOK ÖSSZESÍTŐJE (kártya 2b3983e1, t-20261205-ajanlas-osszesito): csak olvas, szöveg nélkül. A FIX SZAKASZ A `:id`
+   * FÖLÖTT ÁLL, különben a Nest akvárium-azonosítónak olvasná.
+   */
+  @Get("measurement-recommendations/summary")
+  @RequirePermissions(PERMISSIONS.AQUARIUMS_VIEW)
+  measurementRecommendationSummary(@CurrentUser() user: AuthenticatedUser) {
+    return this.recommendations.summary(user);
+  }
+
   @Get(":id")
   @RequirePermissions(PERMISSIONS.AQUARIUMS_VIEW)
   detail(@Param("id") id: string, @CurrentUser() user: AuthenticatedUser) {

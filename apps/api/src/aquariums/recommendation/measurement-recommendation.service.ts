@@ -14,6 +14,7 @@ import {
   type AuthenticatedUser,
   type MeasurementRecommendationCandidate,
   type MeasurementRecommendationSegment,
+  type MeasurementRecommendationSummary,
   type MeasurementRecommendationView,
 } from "@acropora/types";
 
@@ -30,9 +31,19 @@ import {
   type RecommendationInput,
 } from "./measurement-recommendation.contract.js";
 import { recommendationDeviations } from "./measurement-recommendation.deviations.js";
+import {
+  byStatusOf,
+  jevSupplyOf,
+  latestDraftOf,
+} from "./measurement-recommendation.summary.js";
+import { latestJevEffectRows } from "./jev-candidate-source.js";
 
 /** A kéréshez küldött mintapárok száma (a terv „Tanulás” szakasza). */
 export const RECOMMENDATION_EXAMPLE_COUNT = 3;
+
+/** Az összesítő legújabb vázlatainak száma, és a „friss” kérés ablaka. */
+const LATEST_DRAFTS = 5;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 type Row = Prisma.AquariumMeasurementRecommendationGetPayload<{
   include: { approvedBy: { select: { displayName: true } } };
@@ -311,6 +322,92 @@ export class MeasurementRecommendationService {
       },
     });
     return this.view(await this.reload(row.id));
+  }
+
+  /**
+   * AZ ÖSSZESÍTŐ AZ ÉLES ELLENŐRZÉSHEZ (t-20261205-ajanlas-osszesito, acrobot 66580): eljutott-e a lánc az AI-ig, a három
+   * részes alakban jött-e vissza, és mit adhat a JEV jelöltnek. A flotta olvasó adatbázis-szerepe ezt a táblát nem látja, ezért
+   * az admin API-n megy. Szöveg nincs benne: számok, azonosítók, időpontok, hosszak és a címek neve. Belső lépés, mint a vázlat.
+   */
+  async summary(
+    user: AuthenticatedUser,
+    now: Date = new Date(),
+  ): Promise<MeasurementRecommendationSummary> {
+    requireInternalWriter(user, "Az ajánlások összesítője");
+    const table = prisma.aquariumMeasurementRecommendation;
+    const [
+      total,
+      aiAnswered,
+      statuses,
+      requestedLastDay,
+      approvedWithoutText,
+      onReefClubAquariums,
+      span,
+      emptyLists,
+      latest,
+      jevRows,
+    ] = await Promise.all([
+      table.count(),
+      table.count({ where: { aiDraft: { not: null } } }),
+      table.groupBy({ by: ["status"], _count: { _all: true } }),
+      table.count({
+        where: { aiRequestedAt: { gt: new Date(now.getTime() - DAY_MS) } },
+      }),
+      table.count({ where: { status: "APPROVED", approvedText: null } }),
+      table.count({ where: { aquarium: { ownerAccountId: { not: null } } } }),
+      table.aggregate({
+        _min: { aiRequestedAt: true },
+        _max: { aiRequestedAt: true },
+      }),
+      prisma.$queryRaw<{ count: bigint }[]>`
+        SELECT count(*) AS count FROM "AquariumMeasurementRecommendation"
+         WHERE jsonb_typeof(candidates) = 'array' AND jsonb_array_length(candidates) = 0`,
+      table.findMany({
+        where: { aiDraft: { not: null } },
+        orderBy: [
+          { aiRequestedAt: { sort: "desc", nulls: "last" } },
+          { id: "asc" },
+        ],
+        take: LATEST_DRAFTS,
+        select: {
+          id: true,
+          status: true,
+          aiModel: true,
+          aiRequestedAt: true,
+          candidates: true,
+          aiDraft: true,
+        },
+      }),
+      latestJevEffectRows(prisma),
+    ]);
+    const active = await prisma.product.findMany({
+      where: {
+        id: { in: jevRows.map((row) => row.productId) },
+        isActive: true,
+      },
+      select: { id: true },
+    });
+    return {
+      countedAt: now.toISOString(),
+      rows: {
+        total,
+        aiAnswered,
+        byStatus: byStatusOf(
+          statuses.map((group) => ({
+            status: group.status,
+            count: group._count._all,
+          })),
+        ),
+        requestedLastDay,
+        emptyCandidateLists: Number(emptyLists[0]?.count ?? 0),
+        approvedWithoutText,
+        onReefClubAquariums,
+        firstRequestedAt: span._min.aiRequestedAt?.toISOString() ?? null,
+        lastRequestedAt: span._max.aiRequestedAt?.toISOString() ?? null,
+      },
+      latestDrafts: latest.map(latestDraftOf),
+      jevSupply: jevSupplyOf(jevRows, new Set(active.map((row) => row.id))),
+    };
   }
 
   /**

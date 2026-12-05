@@ -329,6 +329,61 @@ describe("a vízmérési termékajánlás", { skip: gate.mode === "skip" }, () =
     assert.equal(refused, 403, "RECO-PARTNER-403");
   });
 
+  /*
+    THE SUMMARY ON A REAL DATABASE (t-20261205-ajanlas-osszesito): the query shapes Prisma and Postgres must accept (the jsonb
+    count, the nulls-last order, the group by) run here, not only in a unit test. WHAT TURNS IT RED: the new draft not among the
+    newest, its headings or candidate count wrong, a word of the draft in the answer, a partner let in.
+  */
+  it("the summary shows the new draft's shape, not its words, and refuses a partner", async () => {
+    const { aquariumId, occasionId } = await occasion(6.5);
+    aiText =
+      "Vélemény: összegzo-szo.\n\nJavaslat:\n- lassan\n\nAjánlott termékek:\n- {{termek:" +
+      productId +
+      "}}";
+    const view = await service.request(aquariumId, occasionId, user);
+    const summary = await service.summary(user);
+    const draft = summary.latestDrafts.find((row) => row.id === view.id);
+    assert.deepEqual(
+      draft && [
+        draft.status,
+        draft.aiModel,
+        draft.candidateCount,
+        draft.headings,
+        draft.draftLength,
+      ],
+      [
+        "DRAFT",
+        "mock",
+        1,
+        ["Vélemény", "Javaslat", "Ajánlott termékek"],
+        aiText.length,
+      ],
+    );
+    assert.ok(
+      summary.rows.aiAnswered >= 1 &&
+        summary.rows.total >= summary.rows.aiAnswered,
+    );
+    assert.ok(summary.rows.requestedLastDay >= 1);
+    assert.equal(
+      summary.rows.byStatus.DRAFT + summary.rows.byStatus.APPROVED,
+      summary.rows.total,
+    );
+    assert.equal(typeof summary.rows.emptyCandidateLists, "number");
+    assert.ok(!JSON.stringify(summary).includes("összegzo-szo"));
+
+    const refused = await service
+      .summary({
+        ...user,
+        role: "PARTNER_SERVICE",
+        customerId: `cust-${suffix}`,
+      })
+      .then(
+        () => null,
+        (error: { status?: number }) => error.status,
+      );
+    assert.equal(refused, 403, "RECO-SUMMARY-PARTNER-403");
+  });
+
   it("deleting the occasion deletes its recommendation", async () => {
     const { aquariumId, occasionId } = await occasion(6.2);
     aiText = "Vázlat.";

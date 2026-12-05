@@ -2082,6 +2082,7 @@ export {
   RECOMMENDATION_HEADINGS,
   RECOMMENDATION_PRODUCT_TOKEN,
   recommendationBlocks,
+  recommendationHeadingsIn,
   recommendationProductIds,
 } from "./measurement-recommendation.js";
 export type {
@@ -2089,6 +2090,7 @@ export type {
   MeasurementRecommendationCandidate,
   MeasurementRecommendationSegment,
   MeasurementRecommendationStatus,
+  MeasurementRecommendationSummary,
   MeasurementRecommendationView,
   RecommendationBlock,
   RecommendationCandidateBasis,
