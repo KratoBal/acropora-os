@@ -16,8 +16,9 @@ import { buildPreview } from "../partner-merge/partner-merge.service.js";
 /**
  * THE PARTNER'S (CUSTOMER'S) DOCUMENTS IN THE DATABASE (task t-20261204-dokumodell-tar, step 2, the partner slice).
  *
- *   1. each partner role gets its class from `document_retention_class_for`: the contract a decided NULL (the dated class is the next slice's), "other"
- *      HOST_LIFETIME; so unlinking the last link takes an "other" and leaves the contract without an owner, for the cleanup to judge
+ *   1. each partner role gets its class from `document_retention_class_for`: the contract ACCOUNTING_8Y with its date filled by the database
+ *      (the day it was stored plus eight years, c2), "other" HOST_LIFETIME; so unlinking the last link takes an "other" and leaves the contract
+ *      without an owner, for the cleanup to judge
  *   2. a customer that still has documents is not physically deleted by the database (the backstop for the paths that do not ask: the partner
  *      migration's restore, the rental cleanup, the demo-data cleaner)
  *   3. the partner merge STOPS while the merged row has documents, and names the reason: it does not move them, and the merged row is archived
@@ -128,11 +129,11 @@ describe(
     const previewOf = (keptId: string, mergedId: string) =>
       prisma.$transaction((tx) => buildPreview(tx, keptId, mergedId));
 
-    it("a szerződés döntött NULL osztályt kap és gazdátlanul marad az utolsó leválasztás után; az egyéb HOST_LIFETIME, és a leválasztás viszi", async () => {
+    it("a szerződés ACCOUNTING_8Y osztályt és lejáratot kap, és gazdátlanul marad az utolsó leválasztás után; az egyéb HOST_LIFETIME, és a leválasztás viszi", async () => {
       const id = await customer();
       const owner = { ownerType: "PARTNER" as const, ownerId: id };
       const expected: Record<string, string | null> = {
-        CONTRACT: null,
+        CONTRACT: "ACCOUNTING_8Y",
         OTHER: "HOST_LIFETIME",
       };
       assert.deepEqual(
@@ -143,6 +144,20 @@ describe(
       for (const role of PARTNER_DOCUMENT_ROLES) {
         const { id: documentId } = await upload(id, role);
         assert.equal(await classOf(documentId), expected[role], role);
+        if (expected[role] === "ACCOUNTING_8Y") {
+          // the date is the database's (c2): the day the document was stored plus eight years
+          const row = await prisma.document.findUniqueOrThrow({
+            where: { id: documentId },
+            select: { createdAt: true, retentionUntil: true },
+          });
+          const until = new Date(row.createdAt);
+          until.setUTCFullYear(until.getUTCFullYear() + 8);
+          assert.equal(
+            row.retentionUntil?.getTime(),
+            until.getTime(),
+            `${role}: a lejárat a feltöltés napja + 8 év`,
+          );
+        }
         assert.deepEqual(
           await service.unlink(owner, documentId),
           {

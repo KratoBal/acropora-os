@@ -1,10 +1,12 @@
 -- THE PARTNER'S DOCUMENTS (task t-20261204-dokumodell-tar, step 2, the partner slice). A partner here is the CUSTOMER row, the partner master
 -- (the supplier profile has its own slice, 20261205120000).
 --
--- 1. The retention class of the partner's roles: the contract is a DECIDED NULL ("keep": the accountant's eight years from the document's
---    date is the next slice's, ACCOUNTING_8Y, and the function hands out no dated class before the dates are filled), "other" lives with the
---    partner (HOST_LIFETIME). The function is replaced whole, from its newest body (20261205120000, which carries the supplier lines), with the
---    two partner lines added; `document-retention-mapping.spec.ts` checks every role has a line.
+-- 1. The retention class of the partner's roles: the contract is ACCOUNTING_8Y, like the supplier's (the accountant's eight years, c2:
+--    20261205140000, which also fills the date from the day the document was stored), "other" lives with the partner (HOST_LIFETIME). The
+--    function is replaced whole, from its newest body (20261205140000), with the two partner lines added and nothing else. THIS MIGRATION
+--    CARRIES THE LATER TIMESTAMP ON PURPOSE: two migrations that replace the same function must not run in the wrong order on a database that
+--    has already applied one of them, or the older body would write the other's lines away. `document-retention-mapping.spec.ts` checks every role
+--    has a line and that the dated pair has its decision.
 -- 2. A link has no foreign key to its owner, so a customer that still has documents must not be deleted behind their back. The application
 --    keeps such a partner (the supplier's deletion plan counts the mirror row's links; the partner merge stops while the merged row has
 --    documents). The paths that delete a customer row without asking (the partner migration's restore, the rental cleanup of a row made a
@@ -12,7 +14,7 @@
 --    and the supplier's do. THE FUNCTION RUNS WITH ITS OWNER'S RIGHTS: a trigger runs as the caller, and a role that deletes customers need not
 --    have a right on "DocumentLink". The search path is fixed.
 --
--- Back: replace the function with the 20261205120000 body; DROP TRIGGER "Customer_document_links" ON "Customer"; DROP FUNCTION
+-- Back: replace the function with the 20261205140000 body; DROP TRIGGER "Customer_document_links" ON "Customer"; DROP FUNCTION
 -- "customer_document_links_guard"().
 
 CREATE OR REPLACE FUNCTION "document_retention_class_for"(p_owner_type text, p_role text)
@@ -30,7 +32,7 @@ AS $$
     WHEN 'WORKSHEET:PHOTO' THEN 'HOST_LIFETIME'
     WHEN 'WORKSHEET:OTHER' THEN 'HOST_LIFETIME'
     WHEN 'WORKSHEET:GENERATED_SHEET' THEN 'HOST_LIFETIME'
-    WHEN 'WORKSHEET:SIGNED_SHEET' THEN NULL
+    WHEN 'WORKSHEET:SIGNED_SHEET' THEN 'ACCOUNTING_8Y'
     WHEN 'SERVICE_JOB:PHOTO' THEN 'HOST_LIFETIME'
     WHEN 'SERVICE_JOB:OTHER' THEN 'HOST_LIFETIME'
     WHEN 'AQUARIUM:ICP_RESULT' THEN 'HOST_LIFETIME'
@@ -39,15 +41,15 @@ AS $$
     WHEN 'AQUARIUM:OTHER' THEN 'HOST_LIFETIME'
     WHEN 'ORDER:INQUIRY' THEN NULL
     WHEN 'ORDER:QUOTE' THEN NULL
-    WHEN 'ORDER:SIGNED_ORDER_FORM' THEN NULL
-    WHEN 'ORDER:COMPLETION' THEN NULL
-    WHEN 'ORDER:SIGNED_COMPLETION' THEN NULL
-    WHEN 'ORDER:INVOICE' THEN NULL
+    WHEN 'ORDER:SIGNED_ORDER_FORM' THEN 'ACCOUNTING_8Y'
+    WHEN 'ORDER:COMPLETION' THEN 'ACCOUNTING_8Y'
+    WHEN 'ORDER:SIGNED_COMPLETION' THEN 'ACCOUNTING_8Y'
+    WHEN 'ORDER:INVOICE' THEN 'ACCOUNTING_8Y'
     WHEN 'ORDER:OTHER' THEN 'HOST_LIFETIME'
-    WHEN 'SUPPLIER:CONTRACT' THEN NULL
+    WHEN 'SUPPLIER:CONTRACT' THEN 'ACCOUNTING_8Y'
     WHEN 'SUPPLIER:PRICE_LIST' THEN 'HOST_LIFETIME'
     WHEN 'SUPPLIER:OTHER' THEN 'HOST_LIFETIME'
-    WHEN 'PARTNER:CONTRACT' THEN NULL
+    WHEN 'PARTNER:CONTRACT' THEN 'ACCOUNTING_8Y'
     WHEN 'PARTNER:OTHER' THEN 'HOST_LIFETIME'
     ELSE NULL
   END

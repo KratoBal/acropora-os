@@ -216,7 +216,8 @@ describe("A kozos dokumentum-tar tukre", { skip: gate.mode === "skip" }, () => {
         kind: "GENERATED_SHEET",
         sizeBytes: 4,
         createdById: null,
-        retentionClass: null,
+        // c2 (t-20261205-dokumodell-torlo): the signed sheet supports an invoice
+        retentionClass: "ACCOUNTING_8Y",
         links: [
           {
             ownerType: "WORKSHEET",
