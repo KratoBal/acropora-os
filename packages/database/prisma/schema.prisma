@@ -6190,6 +6190,9 @@ enum NotificationRole {
   /// AI altal kitoltott vazlatra megy push; a kikapcsolt vagy ismeretlen felado
   /// levele "csak egy feluleten jelzi" (Balazs 12:50), push nelkul.
   SERVICE_TICKET_AI_DRAFT
+  /// A NYEREMENYJATEK HETI JELZESE (kartya 31445d0f, acrobot 66573): push, ha a kozelgo vagy nyitott kerdesnek nincs nyeremenye, vagy egy
+  /// lezart het sorsolasa esedekes. Alapbol senki nem kapja; az admin jelolt be (Balazs).
+  GAME_WEEK_NOTICE
 }
 
 /// KI KAP ERTESITEST, ES MIROL.

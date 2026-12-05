@@ -684,6 +684,33 @@ export class NotificationsService {
   }
 
   /**
+   * A NYEREMENYJATEK HETI JELZESE (kartya 31445d0f, task t-20261205-jatek-heti-jelzes): egy rovid push a `GAME_WEEK_NOTICE` szerepunek. A szoveg a
+   * hivo dolga (melyik het, mi hianyzik, hol allithato); a `targetType` a telefonnak ismeretlen, tehat a koppintas nem navigal, es ez helyes: a
+   * hely a szovegben all (Tartalom / Nyeremenyjatek), a telefonon nincs ilyen oldal.
+   */
+  deliverGameWeekNotice(notice: {
+    questionId: string;
+    kind: "PRIZE_MISSING" | "DRAW_DUE";
+    userIds: readonly string[];
+    title: string;
+    body: string;
+  }) {
+    return this.deliver({
+      userIds: notice.userIds,
+      title: notice.title,
+      body: notice.body,
+      data: { targetType: "gameWeek", targetId: notice.questionId },
+      record: (attempts) =>
+        this.log.recordGameWeekNotice({
+          questionId: notice.questionId,
+          kind: notice.kind,
+          attempts,
+        }),
+      failureLine: () => "Nyereményjáték heti jelzés értesítése sikertelen.",
+    });
+  }
+
+  /**
    * ÚJ ÜZENET (Üzenetek modul, kártya 51d7aba0). A push már az 1. fázisban megy
    * (acrobot döntése, 26174). A célpont a beszélgetés: egy régebbi telefon-köteg
    * a `conversation` típust nem ismeri, és ilyenkor nem navigál sehova -- nincs

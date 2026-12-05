@@ -15,7 +15,8 @@ export interface NotificationRoleInfo {
     | "SERVICE_JOB_OPENED"
     | "MATERIAL_REQUEST_CREATED"
     | "WEBSHOP_TRANSFER_RECEIVED"
-    | "SERVICE_TICKET_AI_DRAFT";
+    | "SERVICE_TICKET_AI_DRAFT"
+    | "GAME_WEEK_NOTICE";
   /** A jelolonegyzet felirata. */
   readonly label: string;
   /** Mit jelent, ha be van jelolve -- a felirat ala. */
@@ -46,6 +47,12 @@ export const NOTIFICATION_ROLES: readonly NotificationRoleInfo[] = [
     label: "AI hibajegy-vázlat felelős",
     description:
       "Push értesítést kap, amikor a ticket@ postafiókba érkezett levélből AI hibajegy-vázlat készült. A kikapcsolt vagy ismeretlen feladó levele push nélkül, a vázlatok listáján jelenik meg.",
+  },
+  {
+    value: "GAME_WEEK_NOTICE",
+    label: "Nyereményjáték-felelős",
+    description:
+      "Push értesítést kap, ha a nyereményjáték közelgő vagy nyitott kérdésének nincs nyereménye, vagy egy lezárt hét sorsolása esedékes. A jelzés a játék kapcsolójától függ, és nem sorsol helyette.",
   },
 ] as const;
 
