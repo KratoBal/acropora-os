@@ -55,7 +55,44 @@ function world() {
   const tx: Record<string, unknown> = {};
   for (const spec of REFERENCE_SPECS)
     tx[spec.delegate] = delegate(spec.delegate);
-  tx.documentLink = { count: delegate("documentLink").count };
+  const documents = new Set<string>();
+  const linkDelegate = delegate("documentLink");
+  tx.documentLink = {
+    count: linkDelegate.count,
+    findMany: linkDelegate.findMany,
+    updateMany: linkDelegate.updateMany,
+    deleteMany: async (args: { where: Record<string, unknown> }) => {
+      const rows = tables.get("documentLink")!;
+      let count = 0;
+      for (let i = rows.length - 1; i >= 0; i -= 1)
+        if (matches(rows[i]!, args.where)) {
+          rows.splice(i, 1);
+          count += 1;
+        }
+      return { count };
+    },
+    createMany: async (args: { data: Row[]; skipDuplicates?: boolean }) => {
+      const rows = tables.get("documentLink")!;
+      let count = 0;
+      for (const data of args.data) {
+        const clash = rows.some(
+          (row) =>
+            row.documentId === data.documentId &&
+            row.ownerType === data.ownerType &&
+            row.ownerId === data.ownerId,
+        );
+        if (clash) continue;
+        rows.push({ ...data, id: `dl-new-${++seq}` } as Row);
+        count += 1;
+      }
+      return { count };
+    },
+  };
+  // the documents that exist (the undo rebuilds a dropped link only for one that is still there)
+  tx.document = {
+    findMany: async (args: { where: { id: { in: string[] } } }) =>
+      args.where.id.in.filter((id) => documents.has(id)).map((id) => ({ id })),
+  };
   const aliasTable = tables.get("customerAlias")!;
   const refs = tables.get("externalReference")!;
   Object.assign(tx.customerAlias as object, {
@@ -157,6 +194,7 @@ function world() {
     customers,
     logs,
     events,
+    documents,
   };
 }
 
@@ -212,9 +250,11 @@ const zoo = () => {
 };
 
 describe("the reference tables", () => {
-  it("the service's list is exactly the shared list", () => {
+  // the document links have a composite key, so they are not a `ReferenceSpec` (an id-based move cannot carry them): their own step moves them
+  // (`moveDocumentLinks`), and the shared list names them. The two lists differ by exactly that one table.
+  it("the service's list is the shared list, plus the document links the service moves in a step of their own", () => {
     assert.deepEqual(
-      [...REFERENCE_SPECS.map((spec) => spec.table)].sort(),
+      [...REFERENCE_SPECS.map((spec) => spec.table), "DocumentLink"].sort(),
       [...PARTNER_MERGE_REFERENCE_TABLES].sort(),
     );
   });
@@ -245,34 +285,183 @@ describe("PartnerMergeService.preview", () => {
   });
 
   /**
-   * THE SHARED STORE'S LINKS ARE NOT MOVED, SO THE MERGE STOPS (t-20261204-dokumodell-tar, step 2, the partner slice). The merged row is archived; a
-   * document linked to it would sit where nobody looks. The preview names the reason, and execution refuses the same way (both run one calculation).
-   * The kept row's own documents do not matter. WHAT TURNS IT RED: a preview that ignores the merged row's documents, one that counts the kept row's,
-   * or an execution that goes ahead.
+   * THE SHARED STORE'S LINKS MOVE WITH THE PARTNER (t-20261204-dokumodell-tar, partner slice). The merge archives the merged row; a document linked to it
+   * would sit where nobody looks, so its PARTNER links go to the kept row, with the log and the undo like every other reference. The preview COUNTS them
+   * (`willMove`), and nothing blocks. A link has a composite key, so the document's id is its `id` in the log. The supplier profile's links (SUPPLIER) do not
+   * move: the profile merge is a separate step. WHAT TURNS IT RED: a merge that leaves the links on the archived row, that moves the SUPPLIER ones, or an
+   * undo that does not bring them back.
    */
-  it("blocks up front when the row to be merged has documents, and does not count the kept row's", async () => {
+  const withDocuments = () => {
     const w = zoo();
-    w.add("documentLink", { id: "dl1", ownerType: "PARTNER", ownerId: "k" });
-    const keptOnly = await w.service.preview("k", "m");
-    assert.ok(!keptOnly.blockers.some((b) => /dokumentum/.test(b)));
+    for (const id of ["d1", "d2", "d3"]) w.documents.add(id);
+    w.add("documentLink", {
+      id: "l1",
+      documentId: "d1",
+      ownerType: "PARTNER",
+      ownerId: "m",
+      role: "CONTRACT",
+      createdAt: new Date("2026-12-01T10:00:00Z"),
+    });
+    w.add("documentLink", {
+      id: "l2",
+      documentId: "d2",
+      ownerType: "PARTNER",
+      ownerId: "m",
+      role: "OTHER",
+      createdAt: new Date("2026-12-02T10:00:00Z"),
+    });
+    w.add("documentLink", {
+      id: "l3",
+      documentId: "d3",
+      ownerType: "SUPPLIER",
+      ownerId: "m",
+      role: "PRICE_LIST",
+      createdAt: new Date("2026-12-03T10:00:00Z"),
+    });
+    return w;
+  };
+  const linksOf = (w: ReturnType<typeof world>, owner: string) =>
+    w
+      .of("documentLink")
+      .filter((row) => row.ownerId === owner)
+      .map((row) => `${row.ownerType}:${row.documentId}`)
+      .sort();
 
-    w.add("documentLink", { id: "dl2", ownerType: "PARTNER", ownerId: "m" });
-    w.add("documentLink", { id: "dl3", ownerType: "SUPPLIER", ownerId: "m" });
+  it("counts the merged row's document links in the preview, and nothing blocks", async () => {
+    const w = withDocuments();
+    w.add("documentLink", {
+      id: "l0",
+      documentId: "d9",
+      ownerType: "PARTNER",
+      ownerId: "k",
+      role: "OTHER",
+      createdAt: new Date(),
+    });
     const preview = await w.service.preview("k", "m");
-    assert.equal(preview.canExecute, false);
-    assert.ok(
-      preview.blockers.some((b) =>
-        /A megszűnő partnerhez 1 dokumentum tartozik/.test(b),
-      ),
-      preview.blockers.join(" | "),
+    assert.equal(preview.willMove.DocumentLink, 2);
+    assert.equal(preview.kept?.references.DocumentLink, 1);
+    assert.ok(!preview.blockers.some((b) => /dokumentum/.test(b)));
+    assert.equal(preview.canExecute, true);
+  });
+
+  it("moves the PARTNER links to the kept row, leaves the supplier profile's and the kept row's own, and logs each by its document id", async () => {
+    const w = withDocuments();
+    w.add("documentLink", {
+      id: "l0",
+      documentId: "d9",
+      ownerType: "PARTNER",
+      ownerId: "k",
+      role: "OTHER",
+      createdAt: new Date(),
+    });
+    const preview = await w.service.preview("k", "m");
+    const entry = await w.service.execute(
+      { keptId: "k", mergedId: "m", fingerprint: preview.fingerprint },
+      "u1",
     );
-    await assert.rejects(
-      w.service.execute(
-        { keptId: "k", mergedId: "m", fingerprint: preview.fingerprint },
-        "u1",
-      ),
-      /dokumentum tartozik/,
+
+    assert.deepEqual(linksOf(w, "k"), [
+      "PARTNER:d1",
+      "PARTNER:d2",
+      "PARTNER:d9",
+    ]);
+    assert.deepEqual(linksOf(w, "m"), ["SUPPLIER:d3"]);
+    assert.equal(entry.moved.DocumentLink, 2);
+    const refs = (
+      w.logs[0]!.movedRefs as Array<Record<string, unknown>>
+    ).filter((ref) => ref.table === "DocumentLink");
+    assert.deepEqual(refs.map((ref) => ref.id).sort(), ["d1", "d2"]);
+    assert.ok(refs.every((ref) => ref.droppedLink === undefined));
+  });
+
+  /**
+   * THE COLLISION (acrobot 66428): the kept row already has a link to the SAME document (one document can belong to two owners), and two equal links do not
+   * fit. The merged row's is deleted and logged with its role and time, so the undo can build it again; the kept row's link and the document are untouched.
+   */
+  it("drops the merged row's link to a document the kept row already has, logs it, and the undo builds it again", async () => {
+    const w = withDocuments();
+    w.add("documentLink", {
+      id: "lk1",
+      documentId: "d1",
+      ownerType: "PARTNER",
+      ownerId: "k",
+      role: "CONTRACT",
+      createdAt: new Date("2026-11-20T10:00:00Z"),
+    });
+    const preview = await w.service.preview("k", "m");
+    assert.equal(preview.willMove.DocumentLink, 2);
+    const entry = await w.service.execute(
+      { keptId: "k", mergedId: "m", fingerprint: preview.fingerprint },
+      "u1",
     );
+
+    assert.deepEqual(linksOf(w, "k"), ["PARTNER:d1", "PARTNER:d2"]);
+    assert.equal(
+      w.of("documentLink").filter((row) => row.documentId === "d1").length,
+      1,
+      "two equal links must not exist",
+    );
+    const dropped = (
+      w.logs[0]!.movedRefs as Array<Record<string, unknown>>
+    ).find(
+      (ref) => ref.table === "DocumentLink" && ref.droppedLink !== undefined,
+    );
+    assert.deepEqual(dropped?.droppedLink, {
+      role: "CONTRACT",
+      createdAt: "2026-12-01T10:00:00.000Z",
+    });
+
+    const undone = await w.service.undo(entry.id, "u1");
+    assert.equal(undone.restored.DocumentLink, 2);
+    assert.equal(undone.skipped.DocumentLink, undefined);
+    assert.deepEqual(linksOf(w, "m"), [
+      "PARTNER:d1",
+      "PARTNER:d2",
+      "SUPPLIER:d3",
+    ]);
+    assert.deepEqual(
+      linksOf(w, "k"),
+      ["PARTNER:d1"],
+      "the kept row keeps its own link",
+    );
+    const rebuilt = w
+      .of("documentLink")
+      .find((row) => row.documentId === "d1" && row.ownerId === "m");
+    assert.equal(rebuilt?.role, "CONTRACT");
+    assert.equal(
+      (rebuilt?.createdAt as Date).toISOString(),
+      "2026-12-01T10:00:00.000Z",
+    );
+  });
+
+  it("undoes only what still points at the kept row, and does not rebuild a link of a document that is gone", async () => {
+    const w = withDocuments();
+    w.add("documentLink", {
+      id: "lk1",
+      documentId: "d1",
+      ownerType: "PARTNER",
+      ownerId: "k",
+      role: "CONTRACT",
+      createdAt: new Date("2026-11-20T10:00:00Z"),
+    });
+    const preview = await w.service.preview("k", "m");
+    const entry = await w.service.execute(
+      { keptId: "k", mergedId: "m", fingerprint: preview.fingerprint },
+      "u1",
+    );
+    // meanwhile: d2's link left the kept row (unlinked), and d1's document was deleted
+    w.of("documentLink").splice(
+      w
+        .of("documentLink")
+        .findIndex((row) => row.documentId === "d2" && row.ownerId === "k"),
+      1,
+    );
+    w.documents.delete("d1");
+
+    const undone = await w.service.undo(entry.id, "u1");
+    assert.equal(undone.restored.DocumentLink, undefined);
+    assert.equal(undone.skipped.DocumentLink, 2);
+    assert.deepEqual(linksOf(w, "m"), ["SUPPLIER:d3"]);
   });
 
   it("blocks up front when both rows already carry a UNAS account (the entity key is unique), instead of failing in the database", async () => {

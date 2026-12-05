@@ -11,7 +11,10 @@ import { nincsMaradek } from "../common/takaritas-leltar.js";
 import { InMemoryDocumentStore } from "../service-assets/document-store/in-memory-document-store.js";
 import { OwnedDocumentsRepository } from "../documents/owned-documents.repository.js";
 import { OwnedDocumentsService } from "../documents/owned-documents.service.js";
-import { buildPreview } from "../partner-merge/partner-merge.service.js";
+import {
+  PartnerMergeRepository,
+  PartnerMergeService,
+} from "../partner-merge/partner-merge.service.js";
 
 /**
  * THE PARTNER'S (CUSTOMER'S) DOCUMENTS IN THE DATABASE (task t-20261204-dokumodell-tar, step 2, the partner slice).
@@ -21,7 +24,7 @@ import { buildPreview } from "../partner-merge/partner-merge.service.js";
  *      without an owner, for the cleanup to judge
  *   2. a customer that still has documents is not physically deleted by the database (the backstop for the paths that do not ask: the partner
  *      migration's restore, the rental cleanup, the demo-data cleaner)
- *   3. the partner merge STOPS while the merged row has documents, and names the reason: it does not move them, and the merged row is archived
+ *   3. the partner merge MOVES the merged row's documents to the kept row (log, undo, and a collision when both rows hold the same document)
  *   4. a role with no right on the links can still delete a customer that has none (the guard runs with its owner's rights)
  *
  * The route gates (the internal door before the store, the mirror row's refused upload) are the controller spec's.
@@ -126,8 +129,6 @@ describe(
           select: { retentionClass: true },
         })
       ).retentionClass;
-    const previewOf = (keptId: string, mergedId: string) =>
-      prisma.$transaction((tx) => buildPreview(tx, keptId, mergedId));
 
     it("a szerződés ACCOUNTING_8Y osztályt és lejáratot kap, és gazdátlanul marad az utolsó leválasztás után; az egyéb HOST_LIFETIME, és a leválasztás viszi", async () => {
       const id = await customer();
@@ -196,36 +197,80 @@ describe(
     });
 
     /**
-     * THE MERGE STOPS. The merge moves every reference of the merged row to the kept one and ARCHIVES the merged row; it has no move for the shared
-     * store's links, so a document left on the archived row would sit where nobody looks. The preview names the reason and cannot be executed; the
-     * kept row's own documents do not matter. WHAT TURNS IT RED: a preview that does not count the documents (the merge would archive the row and
-     * strand them), or one that counts the KEPT row's.
+     * THE MERGE MOVES THE DOCUMENTS (acrobot 66428). The merge archives the merged row, so its PARTNER links go to the kept row, with the log and the undo;
+     * a document linked to BOTH rows keeps the kept row's link and the merged row's is dropped (two equal links do not fit) and built again by the undo.
+     * The supplier profile's links do not move. WHAT TURNS IT RED: a merge that leaves a link on the archived row, moves the SUPPLIER ones, loses the dropped
+     * link, or an undo that does not bring them all back.
      */
-    it("az összevonás előnézete megáll és megnevezi az okot, ha a megszűnő partnernek van dokumentuma; a megmaradóé nem számít", async () => {
+    it("az összevonás átviszi a dokumentumokat a megmaradó partnerre, az ütköző kapcsolatot eldobja és naplózza, a visszavonás mindent visszahoz", async () => {
+      const merges = new PartnerMergeService(new PartnerMergeRepository());
       const kept = await customer();
       const merged = await customer();
-      const free = await previewOf(kept, merged);
+      const shared = await upload(merged, "CONTRACT", "kozos");
+      const onlyMerged = await upload(merged, "OTHER", "csak-megszuno");
+      const onlyKept = await upload(kept, "OTHER", "csak-megmarado");
+      // the same document on both rows: the merged row's link is the collision
+      await prisma.documentLink.create({
+        data: {
+          documentId: shared.id,
+          ownerType: "PARTNER",
+          ownerId: kept,
+          role: "CONTRACT",
+        },
+      });
+      const linkOwners = async (documentId: string) =>
+        (
+          await prisma.documentLink.findMany({
+            where: { documentId },
+            select: { ownerType: true, ownerId: true },
+          })
+        )
+          .map((link) => `${link.ownerType}:${link.ownerId}`)
+          .sort();
+
+      const preview = await merges.preview(kept, merged);
+      assert.equal(preview.willMove.DocumentLink, 2);
       assert.ok(
-        !free.preview.blockers.some((text) => text.includes("dokumentum")),
-        "a kiindulás: dokumentum nélkül nincs ilyen akadály",
+        !preview.blockers.some((text) => text.includes("dokumentum")),
+        preview.blockers.join(" | "),
       );
 
-      await upload(kept, "CONTRACT", "megmarado");
-      const keptOnly = await previewOf(kept, merged);
-      assert.ok(
-        !keptOnly.preview.blockers.some((text) => text.includes("dokumentum")),
-        "a megmaradó sor dokumentuma nem akadály",
+      const entry = await merges.execute(
+        { keptId: kept, mergedId: merged, fingerprint: preview.fingerprint },
+        userId,
+      );
+      assert.equal(entry.moved.DocumentLink, 2);
+      assert.deepEqual(await linkOwners(shared.id), [`PARTNER:${kept}`]);
+      assert.deepEqual(await linkOwners(onlyMerged.id), [`PARTNER:${kept}`]);
+      assert.deepEqual(await linkOwners(onlyKept.id), [`PARTNER:${kept}`]);
+      assert.equal(
+        await prisma.documentLink.count({
+          where: { ownerType: "PARTNER", ownerId: merged },
+        }),
+        0,
+        "nothing stays on the archived row",
       );
 
-      await upload(merged, "OTHER", "megszuno");
-      const blocked = await previewOf(kept, merged);
-      assert.ok(
-        blocked.preview.blockers.some((text) =>
-          text.includes("A megszűnő partnerhez 1 dokumentum tartozik"),
-        ),
-        blocked.preview.blockers.join(" | "),
+      const undone = await merges.undo(entry.id, userId);
+      assert.equal(undone.restored.DocumentLink, 2);
+      assert.equal(undone.skipped.DocumentLink, undefined);
+      assert.deepEqual(
+        await linkOwners(shared.id),
+        [`PARTNER:${kept}`, `PARTNER:${merged}`].sort(),
       );
-      assert.equal(blocked.preview.canExecute, false);
+      assert.deepEqual(await linkOwners(onlyMerged.id), [`PARTNER:${merged}`]);
+      assert.deepEqual(await linkOwners(onlyKept.id), [`PARTNER:${kept}`]);
+      const rebuilt = await prisma.documentLink.findUniqueOrThrow({
+        where: {
+          documentId_ownerType_ownerId: {
+            documentId: shared.id,
+            ownerType: "PARTNER",
+            ownerId: merged,
+          },
+        },
+        select: { role: true },
+      });
+      assert.equal(rebuilt.role, "CONTRACT");
     });
 
     /**

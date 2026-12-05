@@ -43,6 +43,7 @@ export const TABLE_LABEL: Record<PartnerMergeReferenceTable, string> = {
   CustomerAddress: "cím",
   CustomerAlias: "régi azonosító",
   ExternalReference: "UNAS-hivatkozás",
+  DocumentLink: "dokumentum",
 };
 
 const describeCounts = (
