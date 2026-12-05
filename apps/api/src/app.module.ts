@@ -97,9 +97,11 @@ import { ServiceDraftsModule } from "./service-drafts/service-drafts.module.js";
 import { LivestockArrivalsModule } from "./livestock-arrivals/livestock-arrivals.module.js";
 import { MortalityModule } from "./mortality/mortality.module.js";
 import { OperationsLogModule } from "./operations-log/operations-log.module.js";
+import { DocumentRetentionSummaryModule } from "./documents/document-retention-summary.module.js";
 
 @Module({
   imports: [
+    DocumentRetentionSummaryModule,
     QuotesModule,
     GameModule,
     PartnerDuplicateReportModule,
