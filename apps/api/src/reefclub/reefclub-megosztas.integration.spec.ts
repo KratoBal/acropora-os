@@ -76,8 +76,23 @@ const BODIES: Record<string, unknown> = {
   },
   "POST /aquariums/:id/measurements/:occasionId/send-email": {},
   "PATCH /aquariums/:id/maintainers": { userIds: [] },
+  // the aquarium's documents (t-20261204-dokumodell-tar, step 2): a JSON body without a file still has to pass the aquarium's door
+  // first, so a private aquarium answers 404 before "the file is required"
+  "POST /aquariums/:id/documents": { role: "OTHER" },
+  "PATCH /aquariums/:id/documents/:documentId": { caption: "teszt" },
 };
-const KNOWN_PARAMS = new Set(["id", "aquariumId", "occasionId", "equipmentId"]);
+const KNOWN_PARAMS = new Set([
+  "id",
+  "aquariumId",
+  "occasionId",
+  "equipmentId",
+  "documentId",
+]);
+/**
+ * A REAL DOCUMENT OF EACH TEST AQUARIUM, for the `:documentId` routes: on a shared aquarium a read must answer 200, so the id must
+ * exist. Seeded in the database: the internal write door never opens on a ReefClub aquarium, so the API could not add one.
+ */
+const documentOf = new Map<string, string>();
 
 interface Route {
   method: string;
@@ -275,7 +290,9 @@ describe(
             ? aquariumId
             : name === "occasionId"
               ? occasionId
-              : MISSING,
+              : name === "documentId"
+                ? (documentOf.get(aquariumId) ?? MISSING)
+                : MISSING,
         ),
       );
       const response = await os(path, {
@@ -388,6 +405,28 @@ describe(
           },
         })
       ).id;
+
+      for (const aquariumId of [privateId, sharedId, shopId]) {
+        const document = await prisma.document.create({
+          data: {
+            kind: "OTHER",
+            fileName: `${NAME_PREFIX} dokumentum.pdf`,
+            contentType: "application/pdf",
+            sizeBytes: 5,
+            sha256: "0".repeat(64),
+            content: Uint8Array.from(Buffer.from("%PDF-")),
+            links: {
+              create: {
+                ownerType: "AQUARIUM",
+                ownerId: aquariumId,
+                role: "OTHER",
+              },
+            },
+          },
+          select: { id: true },
+        });
+        documentOf.set(aquariumId, document.id);
+      }
     });
 
     after(async () => {
@@ -423,6 +462,10 @@ describe(
     });
 
     async function removeLeftovers(): Promise<void> {
+      // The documents first: an aquarium that still has document links is not deleted (t-20261204-dokumodell-tar).
+      await prisma.document.deleteMany({
+        where: { fileName: { startsWith: NAME_PREFIX } },
+      });
       // Everything of an aquarium goes with it, the own aquariums with the
       // account (Cascade).
       await prisma.aquarium.deleteMany({

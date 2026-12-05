@@ -70,13 +70,14 @@ export class AquariumDocumentsController {
     @UploadedFiles() files: Express.Multer.File[] | undefined,
     @CurrentUser() user: AuthenticatedUser,
   ) {
+    // the aquarium's door first: an aquarium the caller cannot write answers 404, not "the file is required" (the ReefClub sweep)
+    await this.aquariums.writable(id, user);
     if (!files?.length)
       throw new BadRequestException("A feltöltendő fájl kötelező.");
     if (files.length > DOCUMENT_UPLOAD_LIMITS.files)
       throw new BadRequestException(
         `Egyszerre legfeljebb ${DOCUMENT_UPLOAD_LIMITS.files} fájl tölthető fel.`,
       );
-    await this.aquariums.writable(id, user);
     const created = [];
     for (const file of files)
       created.push(
