@@ -31,6 +31,13 @@ const DEFAULT_GMAIL_API_URL = "https://gmail.googleapis.com/gmail/v1";
 const DEFAULT_TOKEN_URL = "https://oauth2.googleapis.com/token";
 const REQUEST_TIMEOUT_MS = 15_000;
 
+/**
+ * A TOKEN-KERES HALOZATI HIBAJARA (nem valasz, nem idokorlat) ennyi ujraprobalas, ennyi varakozassal (t-20261205-gmail-token-halozati-hiba,
+ * acrobot 66647). Mert eset: 2026-12-05 16:01Z a teszt OS dijbekero-levele "fetch failed"-del bukott, ket perccel kesobb ugyanaz kiment.
+ * Az idokorlat NEM probalkozik ujra: az mar 15 masodpercet vart, harom ilyen tul hosszu egy kattintasra.
+ */
+export const TOKEN_RETRY_DELAYS_MS: readonly number[] = [300, 1000];
+
 export const TICKET_MAIL_FETCH = Symbol("TICKET_MAIL_FETCH");
 
 /**
@@ -52,9 +59,10 @@ export class TicketMailError extends Error {
   */
   constructor(
     readonly code: string,
-    options?: { cause?: unknown },
+    options?: { cause?: unknown; message?: string },
   ) {
-    super(code, options);
+    // a hivok a `message`-t teszik a felhasznalo ele: ahol van ertheto mondat, az megy, a kod a vegen marad (diagnozis, regi szurok)
+    super(options?.message ?? code, { cause: options?.cause });
     this.name = "TicketMailError";
   }
 }
@@ -152,6 +160,7 @@ export class GmailMailSender implements MailSender {
           a `buildMimeMessage` dobasa    fejlec-injekcio, ures cimzett-lista
           TICKET_MAIL_TOKEN_FAILED       a TOKEN-keres hasalt el
           TICKET_MAIL_TOKEN_INVALID      a token-valasz ertelmezhetetlen
+          TICKET_MAIL_TOKEN_UNREACHABLE  a TOKEN-keres halozati hibaja, rovid ujraprobalas utan is (t-20261205-gmail-token-halozati-hiba)
           (es a TOKEN-keres megszakitasa is ide tartozik: ha az esik ki, a
            kuldes-keres el sem indul)
 
@@ -217,17 +226,47 @@ export class GmailMailSender implements MailSender {
   private async token(config: TicketMailConfig): Promise<string> {
     if (this.accessToken && this.accessToken.expiresAt > Date.now() + 60_000)
       return this.accessToken.value;
-    const response = await this.request(config.tokenUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        client_id: config.clientId,
-        client_secret: config.clientSecret,
-        refresh_token: config.refreshToken,
-        grant_type: "refresh_token",
-      }),
-    });
-    if (!response.ok) throw new TicketMailError("TICKET_MAIL_TOKEN_FAILED");
+    /*
+      A TOKEN-KERES BUKASA UTAN BIZTOSAN NEM MENT KI SEMMI (a kuldes-keres csak utana indul), ezert a halozati hibaja SOHA nem
+      INDETERMINATE: az a kollegat a jogos ujrakuldestol tartana vissza (acrobot 66649). Rovid ujraprobalas a mulo DNS- vagy
+      kapcsolathibara, utana TICKET_MAIL_TOKEN_UNREACHABLE, FAILED kimenettel, ujraprobalhatoan. A VALASZ (400, 401) valodi
+      hitelesitesi hiba: azonnal TOKEN_FAILED, ujraprobalas nelkul.
+    */
+    let response: Response;
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        response = await this.request(config.tokenUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({
+            client_id: config.clientId,
+            client_secret: config.clientSecret,
+            refresh_token: config.refreshToken,
+            grant_type: "refresh_token",
+          }),
+        });
+        break;
+      } catch (cause) {
+        const timedOut = (cause as { name?: unknown })?.name === "AbortError";
+        if (timedOut || attempt >= TOKEN_RETRY_DELAYS_MS.length) {
+          this.logger.warn(
+            `A Gmail token-végpontja nem érhető el (${timedOut ? "időkorlát" : "hálózati hiba"}, ${attempt + 1} kísérlet); a levél nem ment ki.`,
+          );
+          throw new TicketMailError("TICKET_MAIL_TOKEN_UNREACHABLE", {
+            cause,
+            message:
+              "A Gmail nem volt elérhető (hálózati hiba a belépésnél), a levél nem ment ki; újrapróbálható (TICKET_MAIL_TOKEN_UNREACHABLE)",
+          });
+        }
+        await new Promise((resolve) =>
+          setTimeout(resolve, TOKEN_RETRY_DELAYS_MS[attempt]),
+        );
+      }
+    }
+    if (!response.ok)
+      throw new TicketMailError("TICKET_MAIL_TOKEN_FAILED", {
+        message: `A Gmail elutasította a belépést (HTTP ${response.status}), a levél nem ment ki; a küldő hitelesítését kell ellenőrizni (TICKET_MAIL_TOKEN_FAILED)`,
+      });
     const body = (await response.json()) as {
       access_token?: string;
       expires_in?: number;

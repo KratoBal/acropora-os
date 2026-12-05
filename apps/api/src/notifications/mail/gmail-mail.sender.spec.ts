@@ -126,6 +126,89 @@ describe("a kuldes-burok HELYE", () => {
   });
 });
 
+/*
+  A TOKEN-KERES HALOZATI HIBAJA (t-20261205-gmail-token-halozati-hiba, acrobot 66647, 66649). Mert eset: 2026-12-05 16:01Z a teszt OS
+  dijbekero-levele "fetch failed"-del bukott, egy mulo hiba a token-vegponton. A token utan indul a kuldes, tehat a token bukasa
+  utan BIZTOSAN nem ment ki semmi: rovid ujraprobalas, utana TICKET_MAIL_TOKEN_UNREACHABLE (FAILED, ujraprobalhato), soha nem
+  INDETERMINATE. A token-vegpont VALASZA (401) valodi hitelesitesi hiba: ujraprobalas nelkul TOKEN_FAILED.
+  MI PIROSIT: a mulo hiba utan nincs ujraprobalas; a tartos hiba INDETERMINATE vagy csupasz "fetch failed"; a 401 ujraprobal;
+  az idokorlat ujraprobal; a siker megvaltozik.
+*/
+describe("a token-keres halozati hibaja", () => {
+  function szamlalo(tokenValaszok: ("halozat" | "idokorlat" | "401" | "ok")[]) {
+    const hivasok = { token: 0, kuldes: 0 };
+    const fetchImpl = (async (bemenet: string | URL | Request) => {
+      const url = String(bemenet);
+      if (url.startsWith(TOKEN_URL)) {
+        const valasz =
+          tokenValaszok[Math.min(hivasok.token, tokenValaszok.length - 1)];
+        hivasok.token += 1;
+        if (valasz === "halozat") throw new TypeError("fetch failed");
+        if (valasz === "idokorlat")
+          throw new DOMException("megszakítva", "AbortError");
+        if (valasz === "401") return new Response("nem jo", { status: 401 });
+        return Response.json({
+          access_token: "kitalalt-token",
+          expires_in: 3600,
+        });
+      }
+      if (url.startsWith(API_URL)) {
+        hivasok.kuldes += 1;
+        return Response.json({ id: "kitalalt-uzenet" });
+      }
+      throw new Error(`a dupla nem ismeri ezt a cimet: ${url}`);
+    }) as typeof fetch;
+    return { kuldo: new GmailMailSender(fetchImpl, KORNYEZET), hivasok };
+  }
+
+  it("egy mulo halozati hiba utan ujraprobal, es a level kimegy", async () => {
+    const { kuldo, hivasok } = szamlalo(["halozat", "ok"]);
+    const kiment = await kuldo.send(LEVEL);
+    assert.deepEqual(
+      [kiment, hivasok],
+      [
+        { id: "kitalalt-uzenet", provider: "gmail" },
+        { token: 2, kuldes: 1 },
+      ],
+    );
+  });
+
+  it("a tartos halozati hiba harom kiserlet utan TOKEN_UNREACHABLE, ertheto mondattal, es kuldes nem indul", async () => {
+    const { kuldo, hivasok } = szamlalo(["halozat"]);
+    const hiba = await hibaja(kuldo.send(LEVEL));
+    assert.ok(hiba instanceof TicketMailError);
+    assert.equal(hiba.code, "TICKET_MAIL_TOKEN_UNREACHABLE");
+    assert.match(
+      hiba.message,
+      /nem volt elérhető .*nem ment ki; újrapróbálható/,
+    );
+    assert.doesNotMatch(hiba.message, /fetch failed/);
+    assert.deepEqual(hivasok, { token: 3, kuldes: 0 });
+  });
+
+  it("az idokorlat nem probalkozik ujra, de ugyanugy TOKEN_UNREACHABLE (nem INDETERMINATE)", async () => {
+    const { kuldo, hivasok } = szamlalo(["idokorlat", "ok"]);
+    const hiba = await hibaja(kuldo.send(LEVEL));
+    assert.equal(
+      hiba instanceof TicketMailError ? hiba.code : null,
+      "TICKET_MAIL_TOKEN_UNREACHABLE",
+    );
+    assert.deepEqual(hivasok, { token: 1, kuldes: 0 });
+  });
+
+  it("a token-vegpont 401-e ujraprobalas nelkul TOKEN_FAILED, a statusszal a mondatban", async () => {
+    const { kuldo, hivasok } = szamlalo(["401", "ok"]);
+    const hiba = await hibaja(kuldo.send(LEVEL));
+    assert.ok(hiba instanceof TicketMailError);
+    assert.equal(hiba.code, "TICKET_MAIL_TOKEN_FAILED");
+    assert.match(
+      hiba.message,
+      /elutasította a belépést \(HTTP 401\).*TICKET_MAIL_TOKEN_FAILED/,
+    );
+    assert.deepEqual(hivasok, { token: 1, kuldes: 0 });
+  });
+});
+
 /**
  * A FELADO CIME -- Balazs kerese, 2026-09-24 (Akvariumok szal, message_id
  * 1552727165714563153): a vizmeres-level `info@acropora.hu`-rol menjen, a
