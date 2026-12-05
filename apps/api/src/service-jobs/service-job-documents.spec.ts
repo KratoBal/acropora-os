@@ -373,6 +373,42 @@ describe("a hibajegy-csatolmány törlése", () => {
     assert.equal(kapott, BELSOS.id);
   });
 
+  /**
+   * A MEGŐRZÉS FELÜLÍRÁSA A SZOLGÁLTATÁSON ÁT ÉRKEZIK A TÁROLÓIG (acrobot 66351). A tároló és az őrző saját tesztje a felülírást már átvett értékkel hívja; ezt a
+   * kérdést a szolgáltatás dönti el: OWNER/ADMIN indokkal kap felülírást, mindenki más és az indok nélküli hívás NEM. Egy elmaradt átadás nem hibázik, csak
+   * mindenkire 409-et ad: ezért kell külön állítás, és nem elég a tároló tesztje.
+   */
+  it("az OWNER/ADMIN indokkal felülírást ad át a tárolónak, a többi hívó és az indok nélküli hívás nem", async () => {
+    const kapott: unknown[] = [];
+    const service = serviceWith({
+      deleteDocument: async (
+        _jobId: string,
+        _documentId: string,
+        _actorUserId: string | null,
+        override?: unknown,
+      ) => {
+        kapott.push(override);
+        return { id: "doc-1", fileName: "kep.jpg", storageKey: null };
+      },
+    });
+    const admin = { id: "user-1", role: "ADMIN" } as AuthenticatedUser;
+
+    await service.deleteDocument("job-1", "doc-1", admin, "hibás feltöltés");
+    await service.deleteDocument("job-1", "doc-1", admin);
+    await service.deleteDocument(
+      "job-1",
+      "doc-1",
+      { id: "user-2", role: "MANAGER" } as AuthenticatedUser,
+      "hibás feltöltés",
+    );
+
+    assert.deepEqual(kapott, [
+      { reason: "hibás feltöltés", actorRole: "ADMIN" },
+      undefined,
+      undefined,
+    ]);
+  });
+
   it("NEM LÉTEZŐ csatolmány: 404", async () => {
     await assert.rejects(
       () => serviceWith().deleteDocument("job-1", "doc-1", BELSOS),

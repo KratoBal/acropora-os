@@ -5,6 +5,7 @@ import {
   describeRetainedDocuments,
   DocumentRetainedException,
   hostDeletionBlock,
+  retentionOverrideFor,
   type RetainedDocument,
   type RetentionGuardRow,
 } from "./document-retention-guard.js";
@@ -131,6 +132,9 @@ describe("a tiltó mondat részlete", () => {
     id: `d${n}`,
     fileName: `lap-${n}.pdf`,
     reason: `ok ${n}`,
+    held: false,
+    retentionClass: "PERMANENT",
+    retentionUntil: null,
   });
 
   it("legfeljebb három dokumentumot nevez meg (név, azonosító, ok), a többit megszámolja", () => {
@@ -150,6 +154,79 @@ describe("a tiltó mondat részlete", () => {
     assert.equal(
       error.message,
       "A dokumentum megőrzés alatt áll, ezért nem törölhető: „lap-1.pdf” (d1): ok 1.",
+    );
+  });
+
+  it("a sortörlés kivétele megnevezi, mi oldja fel: indokkal admin törölheti; hold esetén előbb fel kell oldani; a gazdatörlés semmit nem ígér", () => {
+    assert.equal(
+      new DocumentRetainedException([doc(1)], "A dokumentum", {
+        rowDeletion: true,
+      }).message,
+      "A dokumentum megőrzés alatt áll, ezért nem törölhető: „lap-1.pdf” (d1): ok 1. Adminisztrátor indok megadásával törölheti.",
+    );
+    assert.equal(
+      new DocumentRetainedException(
+        [{ ...doc(1), held: true }],
+        "A dokumentum",
+        { rowDeletion: true },
+      ).message,
+      "A dokumentum megőrzés alatt áll, ezért nem törölhető: „lap-1.pdf” (d1): ok 1. A visszatartást előbb fel kell oldani.",
+    );
+    assert.ok(
+      !new DocumentRetainedException(
+        [doc(1)],
+        "Az eszköz dokumentuma",
+      ).message.includes("Adminisztrátor"),
+      "a gazdatörlés nem írható felül, tehát nem is ígér feloldást",
+    );
+  });
+});
+
+describe("ki írhatja felül a megőrzést egy sortörlésnél", () => {
+  const internal = { role: "ADMIN", customerId: null, supplierId: null };
+
+  it("a belső OWNER és ADMIN indokkal igen, és az indok levágva kerül tovább", () => {
+    assert.deepEqual(retentionOverrideFor(internal, "  hibás feltöltés  "), {
+      reason: "hibás feltöltés",
+      actorRole: "ADMIN",
+    });
+    assert.deepEqual(
+      retentionOverrideFor({ ...internal, role: "OWNER" }, "hibás feltöltés"),
+      { reason: "hibás feltöltés", actorRole: "OWNER" },
+    );
+  });
+
+  it("indok nélkül, üres vagy csak szóközös indokkal senki nem", () => {
+    for (const reason of [undefined, "", "   "])
+      assert.equal(retentionOverrideFor(internal, reason), undefined);
+  });
+
+  it("minden más szerep nem, és a partnerhez vagy szállítóhoz kötött fiók sem, még ADMIN szereppel sem", () => {
+    for (const role of [
+      "MANAGER",
+      "SALES",
+      "SERVICE",
+      "VIEWER",
+      "PARTNER_SERVICE",
+    ])
+      assert.equal(
+        retentionOverrideFor({ ...internal, role }, "hibás feltöltés"),
+        undefined,
+        role,
+      );
+    assert.equal(
+      retentionOverrideFor(
+        { ...internal, customerId: "c1" },
+        "hibás feltöltés",
+      ),
+      undefined,
+    );
+    assert.equal(
+      retentionOverrideFor(
+        { ...internal, supplierId: "s1" },
+        "hibás feltöltés",
+      ),
+      undefined,
     );
   });
 });
