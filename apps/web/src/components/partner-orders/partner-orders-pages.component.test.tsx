@@ -451,6 +451,12 @@ describe("a megrendelések listája", () => {
   });
 });
 
+// the lines render twice, a phone list and a table (only CSS hides one); these tests read the table's row
+const tableRow = async (name: string) =>
+  (
+    await within(await screen.findByTestId("tetelek-tablazat")).findByText(name)
+  ).closest("tr")!;
+
 describe("egy megrendelés", () => {
   beforeEach(() => {
     api.detail.mockResolvedValue(detail());
@@ -577,15 +583,15 @@ describe("egy megrendelés", () => {
   it("does not offer it on an order in another currency (the certificate rounds to whole forints)", async () => {
     api.detail.mockResolvedValue(detail({ currency: "EUR" }));
     render(<PartnerOrderDetailPage orderId="o1" />);
-    expect(await screen.findByText("Szűrő csere")).toBeInTheDocument();
+    expect(await tableRow("Szűrő csere")).toBeInTheDocument();
     expect(screen.queryByText("Teljesítési igazolás")).not.toBeInTheDocument();
     expect(certificates.listForPartnerOrder).not.toHaveBeenCalled();
   });
 
   it("shows the lines with quantity, unit, unit price and the totals per rate", async () => {
     render(<PartnerOrderDetailPage orderId="o1" />);
-    expect(await screen.findByText("Szűrő csere")).toBeInTheDocument();
-    const row = screen.getByText("Extra tisztítás").closest("tr")!;
+    expect(await tableRow("Szűrő csere")).toBeInTheDocument();
+    const row = await tableRow("Extra tisztítás");
     expect(within(row).getByText("alkalom")).toBeInTheDocument();
     expect(within(row).getByText("(választott opció)")).toBeInTheDocument();
     expect(screen.getByText("Bruttó összesen").parentElement).toHaveTextContent(
@@ -598,7 +604,7 @@ describe("egy megrendelés", () => {
 
   it("switches the unit price and the line amount to gross, display only", async () => {
     render(<PartnerOrderDetailPage orderId="o1" />);
-    const first = (await screen.findByText("Szűrő csere")).closest("tr")!;
+    const first = await tableRow("Szűrő csere");
     expect(within(first).getByText("10 000 Ft")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Bruttó" }));
     // the unit price is 10 000 net at 27% = 12 700 gross; the line amount is the server's rounded gross, 25 400
@@ -608,6 +614,54 @@ describe("egy megrendelés", () => {
     expect(screen.getByText("Bruttó összesen").parentElement).toHaveTextContent(
       "31 750 Ft",
     );
+  });
+
+  /*
+    390 PX (card ea6941e3, t-20261205-megrendeles-390): the seven-column table spilled out of a phone, so below sm the lines are a list
+    and the table is hidden; the attach button sat on its own line whenever a step's hint wrapped. The visibility shim gives the
+    test window real media rules at 1024 px. WHAT TURNS IT RED: a list item that loses a column (quantity, unit, unit price, VAT, amount)
+    or ignores the gross switch; the list showing on a wide screen or the table on a phone; a step header that wraps the button again.
+  */
+  it("below sm the lines are a list with every column, the table above it, and the list follows the gross switch", async () => {
+    render(<PartnerOrderDetailPage orderId="o1" />);
+    await tableRow("Szűrő csere");
+    const list = screen.getByTestId("tetelek-mobil");
+    const table = screen.getByTestId("tetelek-tablazat");
+    // the visibility shim's media rules hold at the test window's width (1024): the table shows, the list does not.
+    // happy-dom does not re-evaluate them on a resize (measured: setViewport moved innerWidth to 390, the list stayed
+    // hidden), so the phone side is read from the classes: the table's bare `hidden`, and nothing hiding the list below sm
+    expect(window.innerWidth).toBeGreaterThanOrEqual(640);
+    expect(table).toBeVisible();
+    expect(list).not.toBeVisible();
+    expect(table.className.split(" ")).toContain("hidden");
+    expect(list.className.split(" ")).not.toContain("hidden");
+    // by tag, not by role: at the test width the list is hidden, and a role query skips hidden nodes
+    const [first, second] = Array.from(list.querySelectorAll("li"));
+    expect(first).toHaveTextContent(
+      /1\.\s*Szűrő csere.*2 db × 10 000 Ft \(nettó\) · ÁFA 27\s?%.*20 000 Ft/,
+    );
+    expect(second).toHaveTextContent(
+      /2\.\s*Extra tisztítás\(választott opció\).*1 alkalom × 5000 Ft \(nettó\)/,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Bruttó" }));
+    expect(first).toHaveTextContent(/12 700 Ft \(bruttó\).*25 400 Ft/);
+  });
+
+  it("a step header keeps the attach button beside the text, never wrapped below it", async () => {
+    render(<PartnerOrderDetailPage orderId="o1" />);
+    await tableRow("Szűrő csere");
+    const button = screen.getByRole("button", {
+      name: "Csatolás: Aláírt teljesítésigazolás",
+    });
+    const holder = button.parentElement!;
+    const header = holder.parentElement!;
+    expect(holder.className).toContain("shrink-0");
+    expect(header.className).toContain("flex");
+    expect(header.className).not.toContain("flex-wrap");
+    const text = within(header).getByText("Aláírt teljesítésigazolás", {
+      selector: "h4, h4 *",
+    });
+    expect(text.closest("div")!.className).toContain("min-w-0 flex-1");
   });
 
   it("shows a line's amount as the server rounded it, never its own arithmetic", async () => {
@@ -625,7 +679,7 @@ describe("egy megrendelés", () => {
       }),
     );
     render(<PartnerOrderDetailPage orderId="o1" />);
-    const first = (await screen.findByText("Szűrő csere")).closest("tr")!;
+    const first = await tableRow("Szűrő csere");
     expect(within(first).getByText("20 001 Ft")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Bruttó" }));
     expect(within(first).getByText("25 401 Ft")).toBeInTheDocument();
@@ -637,7 +691,7 @@ describe("egy megrendelés", () => {
     expect(
       await screen.findByText("Az ajánlat elfogadása azóta megváltozott"),
     ).toBeInTheDocument();
-    expect(screen.getByText("Szűrő csere")).toBeInTheDocument();
+    expect(await tableRow("Szűrő csere")).toBeInTheDocument();
   });
 
   // Picasso 3.29: three ways back (a blue link, a breadcrumb-like eyebrow, the menu), blue links in a green system, seven equal Csatolás buttons
@@ -653,7 +707,7 @@ describe("egy megrendelés", () => {
 
   it("the Csatolás buttons are quiet and each names its step", async () => {
     render(<PartnerOrderDetailPage orderId="o1" />);
-    await screen.findByText("Szűrő csere");
+    await tableRow("Szűrő csere");
     const buttons = screen.getAllByRole("button", { name: /^Csatolás: / });
     expect(buttons.length).toBeGreaterThanOrEqual(6);
     for (const button of buttons) {
@@ -670,7 +724,7 @@ describe("egy megrendelés", () => {
   it("attaches a file to the chosen step", async () => {
     api.uploadDocument.mockResolvedValue({});
     render(<PartnerOrderDetailPage orderId="o1" />);
-    await screen.findByText("Szűrő csere");
+    await tableRow("Szűrő csere");
     const input = screen.getByLabelText(
       "Aláírt teljesítésigazolás fájl kiválasztása",
     );
@@ -693,7 +747,7 @@ describe("egy megrendelés", () => {
       new Error("Csak érvényes PDF, JPEG vagy PNG fájl tölthető fel."),
     );
     render(<PartnerOrderDetailPage orderId="o1" />);
-    await screen.findByText("Szűrő csere");
+    await tableRow("Szűrő csere");
     fireEvent.change(screen.getByLabelText("Egyéb fájl kiválasztása"), {
       target: {
         files: [new File(["x"], "x.exe", { type: "application/x-msdownload" })],

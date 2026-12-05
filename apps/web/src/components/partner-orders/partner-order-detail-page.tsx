@@ -337,7 +337,64 @@ export function PartnerOrderDetailPage({ orderId }: { orderId: string }) {
             </div>
           }
         />
-        <div className="overflow-x-auto">
+        {/*
+          A PHONE GETS A LIST, NOT A TABLE (card ea6941e3, t-20261205-megrendeles-390): the seven columns need 720 px, and at 390 px
+          the price columns sat outside the screen. Below `sm` every line is a card with the same data; the table stays from `sm` up.
+        */}
+        <ul
+          className="divide-y divide-pilot-grey-100 text-sm tabular-nums sm:hidden"
+          data-testid="tetelek-mobil"
+        >
+          {order.lines.map((line) => {
+            const description = richTextPlain(line.description);
+            return (
+              <li key={line.quoteItemId} className="space-y-1 px-5 py-3">
+                <p>
+                  <span className="text-pilot-grey-600">{line.position}. </span>
+                  <span className="font-medium">{line.name}</span>
+                  {line.wasOptional ? (
+                    <span className="ml-2 text-xs text-pilot-grey-600">
+                      (választott opció)
+                    </span>
+                  ) : null}
+                </p>
+                {description ? (
+                  <p className="whitespace-pre-line text-xs text-pilot-grey-600">
+                    {description}
+                  </p>
+                ) : null}
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="text-xs text-pilot-grey-600">
+                    {formatQuantity(line.quantity)} {line.unit} ×{" "}
+                    {unitMoney(
+                      shownMode === "GROSS"
+                        ? grossOf(line.unitNetPrice, line.vatRatePercent)
+                        : line.unitNetPrice,
+                    )}{" "}
+                    ({shownMode === "GROSS" ? "bruttó" : "nettó"}) · ÁFA{" "}
+                    {formatPercent(line.vatRatePercent)}
+                  </span>
+                  <span className="shrink-0 font-semibold">
+                    {money(
+                      shownMode === "GROSS"
+                        ? line.rounded.gross
+                        : line.rounded.net,
+                    )}
+                  </span>
+                </div>
+              </li>
+            );
+          })}
+          {order.lines.length === 0 ? (
+            <li className="px-5 py-4 text-center text-pilot-grey-600">
+              Nincs tétel.
+            </li>
+          ) : null}
+        </ul>
+        <div
+          className="hidden overflow-x-auto sm:block"
+          data-testid="tetelek-tablazat"
+        >
           <table className="w-full min-w-[720px] text-sm tabular-nums">
             <thead>
               <tr className="border-b border-pilot-grey-200 text-left text-xs text-pilot-grey-600">
@@ -479,8 +536,9 @@ export function PartnerOrderDetailPage({ orderId }: { orderId: string }) {
               ).length;
             return (
               <section key={step} className="px-5 py-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
+                {/* the attach button stays top right on every step (card ea6941e3): the text shrinks and wraps, the button does not */}
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
                     <h4 className="text-sm font-semibold">
                       {PARTNER_ORDER_STEP[step].label}
                       {count > 0 ? (
@@ -492,7 +550,7 @@ export function PartnerOrderDetailPage({ orderId }: { orderId: string }) {
                     </p>
                   </div>
                   {canManage ? (
-                    <>
+                    <div className="shrink-0">
                       <input
                         ref={(element) => {
                           fileInputs.current[step] = element;
@@ -514,7 +572,7 @@ export function PartnerOrderDetailPage({ orderId }: { orderId: string }) {
                       >
                         {uploading === step ? "Feltöltés…" : "Csatolás"}
                       </PilotButton>
-                    </>
+                    </div>
                   ) : null}
                 </div>
                 {systemDocuments.length > 0 ? (
