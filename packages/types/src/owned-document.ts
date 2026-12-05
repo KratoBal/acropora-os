@@ -19,3 +19,16 @@ export interface OwnedDocumentSummary {
   /** When the document was linked to this owner. */
   createdAt: string;
 }
+
+/**
+ * WHAT A DOCUMENT CAN BE FOR AN AQUARIUM (step 2, the aquarium slice). The ICP result and the aquarium log are why the aquarium
+ * needed documents at all (plan, step 2); a photo and "other" cover the rest. The retention class of each is in the migration
+ * that adds them to `document_retention_class_for` (all HOST_LIFETIME: they live with the aquarium).
+ */
+export const AQUARIUM_DOCUMENT_ROLES = [
+  "ICP_RESULT",
+  "LOG",
+  "PHOTO",
+  "OTHER",
+] as const;
+export type AquariumDocumentRole = (typeof AQUARIUM_DOCUMENT_ROLES)[number];
