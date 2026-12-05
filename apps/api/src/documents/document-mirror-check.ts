@@ -11,7 +11,7 @@
  *   orphan     a link with no original row (a delete that did not reach the copy)
  *   differing  both exist, and the owner, the type, the size, the hash or the storage key disagree
  *
- * plus the documents with no link at all, which no owner can reach. Text fields (file name, caption) are NOT compared: the stage
+ * plus the MIRRORED documents with no link at all (an own document without an owner is a valid state). Text fields (file name, caption) are NOT compared: the stage
  * anonymization rewrites both copies independently, so a difference there is not a mirror fault.
  *
  * Pure: the rows come in, a report goes out. The queries are in the command (`document-mirror-check.cli.ts`).

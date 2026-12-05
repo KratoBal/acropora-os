@@ -345,6 +345,8 @@ describe("A kozos dokumentum-tar tukre", { skip: gate.mode === "skip" }, () => {
         contentType: "application/pdf",
         sizeBytes: 1,
         sha256: "9".repeat(64),
+        // an own document has its bytes in exactly one place (Document_own_has_bytes)
+        content: Uint8Array.from([9]),
         links: {
           create: [
             { ownerType: "ASSET", ownerId: assetId, role: "OTHER" },

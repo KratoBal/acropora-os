@@ -125,28 +125,45 @@ describe("the shared document table list", () => {
   });
 
   /**
-   * THE MIRROR IS SKIPPED BECAUSE ITS ORIGINALS COUNT: if one of the tables it
-   * copies stopped counting (or left the list), skipping the mirror would hide
-   * those bytes from the quota instead of avoiding a double count.
+   * THE SHARED STORE COUNTS ITS OWN ROWS AND ONLY THOSE (t-20261204-dokumodell-tar). Its mirrored rows are left out because their
+   * originals count: if one of the copied tables stopped counting (or left the list), leaving the mirror out would hide those
+   * bytes from the quota instead of avoiding a double count. And if the filter went, every mirrored file would count twice.
    */
-  it("names the mirror table, and every table it copies is counted", () => {
-    const known = models();
-    const mirrors = DOCUMENT_TABLES.filter((t) => t.placement === "mirror");
-    assert.deepEqual(
-      mirrors.map((t) => t.table),
-      ["Document"],
+  it("sums the shared store's own rows only, and every table it copies is counted", async () => {
+    const entry = DOCUMENT_TABLES.find((t) => t.table === "Document");
+    assert.ok(
+      entry && entry.placement === "volume",
+      "Document is not a volume entry",
     );
-    for (const mirror of mirrors) {
-      assert.ok(known.has(mirror.table), `${mirror.table}: not a model`);
-      assert.ok(mirror.mirrors.length > 0, `${mirror.table}: copies nothing`);
-      for (const original of mirror.mirrors) {
-        const entry = DOCUMENT_TABLES.find((t) => t.table === original);
-        assert.ok(
-          entry?.quota.counts,
-          `${mirror.table} copies ${original}, which does not count toward the quota`,
-        );
-      }
+    assert.ok(entry.quota.counts, "Document's own rows must count");
+    assert.deepEqual(entry.mirrors, [
+      "ServiceJobDocument",
+      "WorksheetDocument",
+      "AssetDocument",
+    ]);
+    for (const original of entry.mirrors ?? []) {
+      const copied = DOCUMENT_TABLES.find((t) => t.table === original);
+      assert.ok(
+        copied?.quota.counts,
+        `Document copies ${original}, which does not count toward the quota`,
+      );
     }
+    const asked: unknown[] = [];
+    const db = new Proxy(
+      {},
+      {
+        get: () => ({
+          aggregate: async (args: unknown) => {
+            asked.push(args);
+            return { _sum: { sizeBytes: 0 } };
+          },
+        }),
+      },
+    ) as unknown as DocumentDb;
+    await entry.quota.bytes(db);
+    assert.deepEqual(asked, [
+      { where: { mirrored: false }, _sum: { sizeBytes: true } },
+    ]);
   });
 });
 
