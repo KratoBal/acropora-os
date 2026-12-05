@@ -5884,6 +5884,8 @@ model Document {
 /// WHAT A DOCUMENT BELONGS TO. No foreign key to the owner (the owner can be any table); for the three mirrored owners the
 /// original table's cascade removes the original row and its trigger removes the document, so no link outlives its owner there.
 /// `role` is the original table's `type` verbatim (the partner visibility rule reads it), `kind` on the document is the coarse one.
+/// A MIRRORED document takes no other link: its bytes are deleted with its original row, so the database refuses any link but the
+/// original row's own owner (`DocumentLink_mirror_guard`, migration 20261205080000). Step 2's own documents may have several.
 model DocumentLink {
   documentId String
   ownerType  DocumentOwnerType
