@@ -48,17 +48,16 @@ export function byStatusOf(
 }
 
 /**
- * The JEV supply over the ACTIVE products: each product's latest water-effect row by status, and how many of them give a
- * candidate by the candidate source's own rule (`effectOf`). An inactive product never becomes a candidate, so it is not counted.
+ * The JEV supply: each product's latest water-effect row by status, and how many give a candidate by the candidate source's own
+ * rule (`effectOf`). The rows come already limited to the ACTIVE products (`latestJevEffectRows` with `activeProductsOnly`, in
+ * SQL): an inactive product never becomes a candidate, so it is not counted.
  */
 export function jevSupplyOf(
   rows: readonly JevEffectRow[],
-  activeProductIds: ReadonlySet<string>,
 ): MeasurementRecommendationSummary["jevSupply"] {
   const byStatus: Record<string, number> = {};
   let usable = 0;
   for (const row of rows) {
-    if (!activeProductIds.has(row.productId)) continue;
     byStatus[row.status] = (byStatus[row.status] ?? 0) + 1;
     if (effectOf(row)) usable += 1;
   }

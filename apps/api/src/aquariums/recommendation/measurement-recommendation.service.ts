@@ -378,15 +378,8 @@ export class MeasurementRecommendationService {
           aiDraft: true,
         },
       }),
-      latestJevEffectRows(prisma),
+      latestJevEffectRows(prisma, { activeProductsOnly: true }),
     ]);
-    const active = await prisma.product.findMany({
-      where: {
-        id: { in: jevRows.map((row) => row.productId) },
-        isActive: true,
-      },
-      select: { id: true },
-    });
     return {
       countedAt: now.toISOString(),
       rows: {
@@ -406,7 +399,7 @@ export class MeasurementRecommendationService {
         lastRequestedAt: span._max.aiRequestedAt?.toISOString() ?? null,
       },
       latestDrafts: latest.map(latestDraftOf),
-      jevSupply: jevSupplyOf(jevRows, new Set(active.map((row) => row.id))),
+      jevSupply: jevSupplyOf(jevRows),
     };
   }
 

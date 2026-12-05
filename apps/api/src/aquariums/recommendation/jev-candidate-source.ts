@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import { prisma } from "@acropora/database";
+import { Prisma, prisma } from "@acropora/database";
 import { parseWaterParameterEffects } from "@acropora/jev/product-enrichment";
 import type { MeasurementRecommendationCandidate } from "@acropora/types";
 
@@ -166,15 +166,25 @@ export function isRecommendableOnUnas(product: {
 /**
  * A TERMÉKENKÉNTI LEGUTÓBBI JEV-EREDMÉNY a vízparaméter-hatásra (a sikeres futásokból): közös a belső jelölt-forrásban és a vevői
  * jelölt-forrásban (V3.4 S2), hogy a két út ne térjen el abban, MELYIK eredmény számít.
+ *
+ * `activeProductsOnly`: csak az aktív termékek sorai, az SQL-ben szűrve (az ajánlás-összesítő, barracuda a #3236-on). Egy
+ * `id IN (...)` lista a JEV-sorok számával nőne, és a Prisma paraméter-határa (32767) egyszer elvágná; a JOIN nem nő.
  */
-export function latestJevEffectRows(database: {
-  $queryRaw: typeof prisma.$queryRaw;
-}): Promise<JevEffectRow[]> {
+export function latestJevEffectRows(
+  database: {
+    $queryRaw: typeof prisma.$queryRaw;
+  },
+  options: { activeProductsOnly?: boolean } = {},
+): Promise<JevEffectRow[]> {
+  const activeOnly = options.activeProductsOnly
+    ? Prisma.sql`JOIN "Product" p ON p.id = c."productId" AND p."isActive"`
+    : Prisma.empty;
   return database.$queryRaw<JevEffectRow[]>`
       SELECT DISTINCT ON (c."productId") c."productId", f.status, f.value, f."currentValue", f."sourceRef"
       FROM "ProductEnrichmentFieldResult" f
       JOIN "ProductEnrichmentRunProduct" c ON c.id = f."checkId"
       JOIN "ProductEnrichmentRun" r ON r.id = c."runId"
+      ${activeOnly}
       WHERE f.field = 'waterParameterEffects'
         AND r.status IN ('COMPLETED', 'LIMIT_REACHED')
       ORDER BY c."productId", c."checkedAt" DESC, f.id DESC`;

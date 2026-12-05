@@ -15,6 +15,7 @@ import { AquariumMeasurementsService } from "../aquarium-measurements.service.js
 import { AquariumsRepository } from "../aquariums.repository.js";
 import { AquariumsService } from "../aquariums.service.js";
 import type { MeasurementRecommendationAiRequest } from "./measurement-recommendation.contract.js";
+import { latestJevEffectRows } from "./jev-candidate-source.js";
 import { MeasurementRecommendationService } from "./measurement-recommendation.service.js";
 
 /**
@@ -382,6 +383,70 @@ describe("a vízmérési termékajánlás", { skip: gate.mode === "skip" }, () =
         (error: { status?: number }) => error.status,
       );
     assert.equal(refused, 403, "RECO-SUMMARY-PARTNER-403");
+  });
+
+  /*
+    THE ACTIVE FILTER IN SQL (barracuda on #3236): the summary's JEV supply no longer sends the product ids back as an `IN` list
+    (which grows with the JEV rows and would one day pass Prisma's 32767 parameter limit); the query joins the active products.
+    WHAT TURNS IT RED: an inactive product's row with the option, or an active product's row missing; the option changing the
+    default call that both candidate sources make.
+  */
+  it("the JEV rows keep only the active products when asked, in SQL, and the default call is unchanged", async () => {
+    const inactive = await prisma.product.create({
+      data: { name: `${PREFIX} inaktív`, isActive: false },
+      select: { id: true },
+    });
+    const run = await prisma.productEnrichmentRun.create({
+      data: {
+        requestedById: user.id,
+        productLimit: 2,
+        requestLimit: 2,
+        status: "COMPLETED",
+      },
+      select: { id: true },
+    });
+    try {
+      for (const id of [productId, inactive.id]) {
+        const check = await prisma.productEnrichmentRunProduct.create({
+          data: {
+            runId: run.id,
+            productId: id,
+            checkedAt: new Date(),
+            sourceCount: 1,
+            fieldCount: 1,
+          },
+          select: { id: true },
+        });
+        await prisma.productEnrichmentFieldResult.create({
+          data: {
+            checkId: check.id,
+            field: "waterParameterEffects",
+            tier: "A",
+            status: "VERIFIED",
+            evidence: {},
+            value: "KH:EMEL",
+          },
+        });
+      }
+      const ids = (rows: { productId: string }[]) =>
+        new Set(rows.map((row) => row.productId));
+      const active = ids(
+        await latestJevEffectRows(prisma, { activeProductsOnly: true }),
+      );
+      const every = ids(await latestJevEffectRows(prisma));
+      assert.deepEqual(
+        [
+          active.has(productId),
+          active.has(inactive.id),
+          every.has(productId),
+          every.has(inactive.id),
+        ],
+        [true, false, true, true],
+      );
+    } finally {
+      await prisma.productEnrichmentRun.deleteMany({ where: { id: run.id } });
+      await prisma.product.deleteMany({ where: { id: inactive.id } });
+    }
   });
 
   it("deleting the occasion deletes its recommendation", async () => {
