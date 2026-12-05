@@ -135,6 +135,12 @@ const LEKERDEZESEK: Record<DocumentOwner, () => Promise<SorOsszegzes | null>> =
         "operations-log",
         Prisma.sql`"OperationsLogEntryDocument"`,
       ),
+    /** Csak a saját dokumentumok: a tükör-sor bájtja az eredeti táblán áll, ott számol. */
+    document: () =>
+      tablaOsszegzes(
+        "document",
+        Prisma.sql`(SELECT * FROM "Document" WHERE NOT "mirrored") AS "sajat"`,
+      ),
   };
 
 export async function inlineDokumentumJelentes() {

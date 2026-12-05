@@ -5847,8 +5847,11 @@ model ServiceJobDocument {
 /// database triggers keep the mirror in step on every insert, update and delete (cascades included), until the readers move over.
 /// The original tables stay the read path; nothing reads this one yet.
 ///
-/// NO BYTES HERE: `content` and `thumbnail` stay on the original rows. A mirrored row holds the metadata and the `storageKey`; a
-/// row whose file is still inline in the original table has a null `storageKey`.
+/// A MIRRORED ROW HOLDS NO BYTES: `content` and `thumbnail` stay on the original rows, the copy has the metadata and the
+/// `storageKey` (null when the file is inline in the original table).
+///
+/// THE STORE'S OWN DOCUMENTS (step 2, `mirrored` false) hold their bytes here, inline or on the volume under the `document` owner,
+/// and may belong to several owners; the last link going takes the document and its file (`OwnedDocumentsService.unlink`).
 model Document {
   id             String       @id @default(cuid())
   kind           DocumentKind
@@ -5871,6 +5874,14 @@ model Document {
   retentionHoldAt     DateTime?
   retentionHoldReason String?   @db.VarChar(300)
   retentionHoldById   String?
+  /// THE BYTES OF AN OWN DOCUMENT when the volume is off or not ready (the same fallback as the original tables). Always null on a
+  /// mirrored row.
+  content        Bytes?
+  /// The tile image of an own document (the original tables keep their own).
+  thumbnail      Bytes?
+  /// TRUE WHEN THE ROW COPIES AN ORIGINAL TABLE'S ROW. Set by the database (a BEFORE INSERT trigger looks the id up in the three
+  /// original tables), never by the application: an own document cannot pass for a mirror, nor the other way round.
+  mirrored       Boolean      @default(false)
   createdAt      DateTime     @default(now())
   createdById    String?
 
@@ -5879,6 +5890,7 @@ model Document {
   links           DocumentLink[]
 
   @@index([sha256])
+  @@index([mirrored])
 }
 
 /// WHAT A DOCUMENT BELONGS TO. No foreign key to the owner (the owner can be any table); for the three mirrored owners the
@@ -5908,11 +5920,16 @@ enum DocumentKind {
   OTHER
 }
 
-/// The owners a link can name. Step 2 adds the aquarium, the partner, the order and the supplier, one at a time.
+/// The owners a link can name. SERVICE_JOB, WORKSHEET and ASSET are mirrored (ORDER will be: the partner order's own table, acrobot
+/// 66325); AQUARIUM, PARTNER and SUPPLIER take the store's own documents (step 2).
 enum DocumentOwnerType {
   SERVICE_JOB
   WORKSHEET
   ASSET
+  AQUARIUM
+  ORDER
+  PARTNER
+  SUPPLIER
 }
 
 model AssetEvent {

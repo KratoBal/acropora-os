@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
+import { AQUARIUM_DOCUMENT_ROLES } from "@acropora/types";
+
 import {
   DATED_RETENTION_CLASSES,
   RETENTION_CLASSES,
@@ -34,6 +36,15 @@ const OWNER_ENUMS = {
   WORKSHEET: "WorksheetDocumentType",
   SERVICE_JOB: "ServiceJobDocumentType",
 } as const;
+
+/**
+ * THE STORE'S OWN OWNERS AND THEIR ROLES (step 2, t-20261204-dokumodell-tar). Their roles are not a database enum but a code
+ * constant (the upload DTO validates against it), so the list comes from there. Each slice adds its owner here, in the PR that
+ * adds its lines to the function.
+ */
+const OWNED_ROLES: Record<string, readonly string[]> = {
+  AQUARIUM: AQUARIUM_DOCUMENT_ROLES,
+};
 
 export function enumValues(schema: string, name: string): string[] {
   const match = new RegExp(`enum ${name} \\{([\\s\\S]*?)\\n\\}`).exec(schema);
@@ -135,12 +146,26 @@ describe("the SQL side of the retention class", () => {
     }
   });
 
-  it("the function never gives a line to a pair that is not an original type", () => {
-    const known = new Set(
-      Object.entries(OWNER_ENUMS).flatMap(([owner, name]) =>
+  it("the function has a line for every role of the store's own owners", () => {
+    for (const [owner, roles] of Object.entries(OWNED_ROLES)) {
+      assert.ok(roles.length >= 2, `${owner}: the roles were read`);
+      assert.deepEqual(
+        roles.filter((role) => !lines.has(`${owner}:${role}`)),
+        [],
+        `${owner}, ${fn.name}: a role with no line is kept silently`,
+      );
+    }
+  });
+
+  it("the function never gives a line to a pair that is not an original type or an own owner's role", () => {
+    const known = new Set([
+      ...Object.entries(OWNER_ENUMS).flatMap(([owner, name]) =>
         enumValues(schema, name).map((value) => `${owner}:${value}`),
       ),
-    );
+      ...Object.entries(OWNED_ROLES).flatMap(([owner, roles]) =>
+        roles.map((role) => `${owner}:${role}`),
+      ),
+    ]);
     assert.deepEqual(
       [...lines.keys()].filter((key) => !known.has(key)),
       [],

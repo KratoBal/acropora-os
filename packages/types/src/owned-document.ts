@@ -1,0 +1,34 @@
+/**
+ * THE STORE'S OWN DOCUMENTS (task t-20261204-dokumodell-tar, step 2): documents that belong to an aquarium, a partner or a supplier,
+ * any number of them, kept in the shared `Document` store. The service-job, worksheet and asset documents are NOT
+ * here: those are mirrors of their own tables and keep their own endpoints.
+ */
+// not ORDER: the order's documents are its own table's, mirrored into the store (acrobot 66325)
+export type OwnedDocumentOwnerType = "AQUARIUM" | "PARTNER" | "SUPPLIER";
+
+export interface OwnedDocumentSummary {
+  id: string;
+  /** What the document is for THIS owner (the link's role, e.g. "ICP_RESULT"); the owner's slice fixes the vocabulary. */
+  role: string;
+  fileName: string;
+  contentType: "application/pdf" | "image/jpeg" | "image/png";
+  sizeBytes: number;
+  sha256: string;
+  /** `null` when there is none (never an empty string). */
+  caption: string | null;
+  /** When the document was linked to this owner. */
+  createdAt: string;
+}
+
+/**
+ * WHAT A DOCUMENT CAN BE FOR AN AQUARIUM (step 2, the aquarium slice). The ICP result and the aquarium log are why the aquarium
+ * needed documents at all (plan, step 2); a photo and "other" cover the rest. The retention class of each is in the migration
+ * that adds them to `document_retention_class_for` (all HOST_LIFETIME: they live with the aquarium).
+ */
+export const AQUARIUM_DOCUMENT_ROLES = [
+  "ICP_RESULT",
+  "LOG",
+  "PHOTO",
+  "OTHER",
+] as const;
+export type AquariumDocumentRole = (typeof AQUARIUM_DOCUMENT_ROLES)[number];

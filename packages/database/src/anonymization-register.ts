@@ -954,6 +954,9 @@ export const ANONYMIZATION_REGISTER: Readonly<
     caption: "freeText",
     retentionClass: "business",
     retentionHoldReason: "freeText",
+    // the store's own documents (step 2): real files, a partner's PDF among them, never kept as they are
+    content: "fileContent",
+    thumbnail: "fileContent",
   },
   DocumentLink: {
     ownerId: "identifier",

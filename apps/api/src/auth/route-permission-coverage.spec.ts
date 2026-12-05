@@ -105,6 +105,8 @@ const CONTROLLERS = [
     nelkul.
   */
   "src/aquariums/aquariums.controller.ts",
+  // the aquarium's documents (t-20261204-dokumodell-tar, step 2): view to read, manage to write
+  "src/aquariums/aquarium-documents.controller.ts",
   /*
     A VEZERLOPULT VEZERLOJE, 2026-10-01-tol: a testreszabhato pult elrendezes-
     es widget-vegpontjai. Mind az ot utvonal sajat dekoratorral all; a

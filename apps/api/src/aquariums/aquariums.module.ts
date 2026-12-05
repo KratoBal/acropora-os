@@ -2,6 +2,8 @@ import { Module } from "@nestjs/common";
 
 import { CustomersModule } from "../customers/customers.module.js";
 import { NotificationsModule } from "../notifications/notifications.module.js";
+import { OwnedDocumentsModule } from "../documents/owned-documents.module.js";
+import { AquariumDocumentsController } from "./aquarium-documents.controller.js";
 import { AquariumMaintainersRepository } from "./aquarium-maintainers.repository.js";
 import { AquariumMaintainersService } from "./aquarium-maintainers.service.js";
 import { AquariumMeasurementXlsx } from "./aquarium-measurement-xlsx.js";
@@ -35,8 +37,13 @@ import {
  * repository-t, tehát nincs szükség duplikált providerre.
  */
 @Module({
-  imports: [CustomersModule, NotificationsModule],
-  controllers: [AquariumsController, AquariumReefClubController],
+  // the aquarium's documents are the shared store's (t-20261204-dokumodell-tar, step 2)
+  imports: [CustomersModule, NotificationsModule, OwnedDocumentsModule],
+  controllers: [
+    AquariumsController,
+    AquariumReefClubController,
+    AquariumDocumentsController,
+  ],
   providers: [
     AquariumsRepository,
     AquariumsService,
