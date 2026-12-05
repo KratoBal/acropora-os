@@ -191,20 +191,45 @@ export function describeRetainedDocuments(
  * lifted first; any other reason can be overridden by an administrator with a reason); a HOST deletion names nothing, because it cannot be
  * overridden: a host must not take a document with a claim along as a side effect.
  */
+/**
+ * THE MACHINE-READABLE KIND OF A REFUSAL (t-20261205-dokumodell-torlo, agreed with murena 66400). The sentence is for a person and may
+ * be reworded; a screen decides on the code whether to ask an administrator for a reason:
+ *
+ *   DOCUMENT_RETAINED_OVERRIDABLE   a document-row deletion, no hold: an OWNER or ADMIN may repeat it with a reason
+ *   DOCUMENT_RETAINED_HELD          a document-row deletion of a held document: nobody may, the hold must be lifted first
+ *   DOCUMENT_RETAINED               a host deletion: no override exists
+ */
+export type DocumentRetainedCode =
+  | "DOCUMENT_RETAINED_OVERRIDABLE"
+  | "DOCUMENT_RETAINED_HELD"
+  | "DOCUMENT_RETAINED";
+
 export class DocumentRetainedException extends ConflictException {
+  readonly code: DocumentRetainedCode;
+
   constructor(
     readonly retained: readonly RetainedDocument[],
     subject = "A dokumentum",
     options: { rowDeletion?: boolean } = {},
   ) {
+    const held = retained.some((doc) => doc.held);
     const hint = !options.rowDeletion
       ? ""
-      : retained.some((doc) => doc.held)
+      : held
         ? " A visszatartást előbb fel kell oldani."
         : " Adminisztrátor indok megadásával törölheti.";
-    super(
-      `${subject} megőrzés alatt áll, ezért nem törölhető: ${describeRetainedDocuments(retained)}.${hint}`,
-    );
+    const code: DocumentRetainedCode = !options.rowDeletion
+      ? "DOCUMENT_RETAINED"
+      : held
+        ? "DOCUMENT_RETAINED_HELD"
+        : "DOCUMENT_RETAINED_OVERRIDABLE";
+    // an object body: Nest sends it as it stands, and `message` stays the sentence (the web's `apiErrorOf` reads both fields)
+    super({
+      statusCode: 409,
+      message: `${subject} megőrzés alatt áll, ezért nem törölhető: ${describeRetainedDocuments(retained)}.${hint}`,
+      code,
+    });
+    this.code = code;
   }
 }
 

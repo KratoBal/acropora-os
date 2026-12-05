@@ -718,7 +718,13 @@ describe("egy megrendelés", () => {
       }),
     );
     await waitFor(() =>
-      expect(api.deleteDocument).toHaveBeenCalledWith("token-1", "o1", "d1"),
+      // no reason: an ordinary deletion sends no body (an administrator's reason is the second step, t-20261205-dokumodell-torlo)
+      expect(api.deleteDocument).toHaveBeenCalledWith(
+        "token-1",
+        "o1",
+        "d1",
+        undefined,
+      ),
     );
   });
 });

@@ -83,11 +83,20 @@ export const partnerOrdersApi = {
     );
     return pdfBlob(response, "A dokumentum nem tölthető le.");
   },
-  deleteDocument(token: string, orderId: string, documentId: string) {
+  /** `reason`: an administrator's reason for a document under retention (t-20261205-dokumodell-torlo); it goes in the body. */
+  deleteDocument(
+    token: string,
+    orderId: string,
+    documentId: string,
+    reason?: string,
+  ) {
     return apiRequest<{ deleted: true }>(
       `/partner-orders/${encodeURIComponent(orderId)}/documents/${encodeURIComponent(documentId)}`,
       token,
-      { method: "DELETE" },
+      {
+        method: "DELETE",
+        ...(reason ? { body: JSON.stringify({ reason }) } : {}),
+      },
     );
   },
 };

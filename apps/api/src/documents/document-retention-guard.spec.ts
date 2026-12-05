@@ -148,6 +148,43 @@ describe("a tiltó mondat részlete", () => {
     assert.ok(text.endsWith("és még 2 dokumentum"));
   });
 
+  it("a kivétel törzse a mondat mellett a gépi kódot is viszi: sortörlésnél feloldható vagy visszatartott, gazdatörlésnél egyik sem", () => {
+    const body = (error: DocumentRetainedException) =>
+      error.getResponse() as {
+        statusCode: number;
+        message: string;
+        code: string;
+      };
+    const overridable = new DocumentRetainedException(
+      [doc(1)],
+      "A dokumentum",
+      {
+        rowDeletion: true,
+      },
+    );
+    assert.deepEqual(body(overridable), {
+      statusCode: 409,
+      message: overridable.message,
+      code: "DOCUMENT_RETAINED_OVERRIDABLE",
+    });
+    assert.equal(overridable.code, "DOCUMENT_RETAINED_OVERRIDABLE");
+    assert.equal(
+      body(
+        new DocumentRetainedException(
+          [doc(2), { ...doc(1), held: true }],
+          "A dokumentum",
+          { rowDeletion: true },
+        ),
+      ).code,
+      "DOCUMENT_RETAINED_HELD",
+    );
+    assert.equal(
+      body(new DocumentRetainedException([doc(1)], "Az eszköz dokumentuma"))
+        .code,
+      "DOCUMENT_RETAINED",
+    );
+  });
+
   it("a sortörlés kivétele 409-es, és ugyanazt a mondatot hordozza", () => {
     const error = new DocumentRetainedException([doc(1)]);
     assert.equal(error.getStatus(), 409);
