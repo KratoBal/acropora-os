@@ -197,7 +197,7 @@ describe("A kozos dokumentum-tar tukre", { skip: gate.mode === "skip" }, () => {
         kind: "PHOTO",
         sizeBytes: 3,
         createdById: userId,
-        retentionClass: null,
+        retentionClass: "HOST_LIFETIME",
         links: [{ ownerType: "SERVICE_JOB", ownerId: jobId, role: "PHOTO" }],
       },
       {
@@ -219,7 +219,7 @@ describe("A kozos dokumentum-tar tukre", { skip: gate.mode === "skip" }, () => {
         kind: "INCOMING",
         sizeBytes: 5,
         createdById: null,
-        retentionClass: null,
+        retentionClass: "PERMANENT",
         links: [{ ownerType: "ASSET", ownerId: assetId, role: "INVOICE" }],
       },
     ]);

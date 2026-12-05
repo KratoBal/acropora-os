@@ -953,6 +953,7 @@ export const ANONYMIZATION_REGISTER: Readonly<
     storageKey: "storageReference",
     caption: "freeText",
     retentionClass: "business",
+    retentionHoldReason: "freeText",
   },
   DocumentLink: {
     ownerId: "identifier",
