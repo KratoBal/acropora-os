@@ -2,8 +2,6 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
-import { DOCUMENT_TABLES } from "./document-tables.js";
-
 /**
  * A KERET MINDEN OLYAN TABLAT SZAMOL, AMI A KOTETET FOGLALJA -- ES A LISTA A
  * SEMABOL JON.
@@ -74,7 +72,7 @@ describe("a keret minden kötetet foglaló táblát számol", () => {
         "AssetDocument",
         "CompletionCertificateDocument",
         "ContractDocument",
-        // a kozos dokumentum-tar tukre: kotet-alaku, de a lista "mirror" bejegyzese, NEM szamit
+        // a kozos dokumentum-tar: a SAJAT soraival szamit, a tukor-sorai az eredeti tablan
         "Document",
         "MaintenanceOrderDocument",
         // az Üzenetek csatolmánya (2. fázis): ugyanabból a keretből fogy
@@ -94,14 +92,7 @@ describe("a keret minden kötetet foglaló táblát számol", () => {
 
   it("mindegyik szerepel a keret összegében", () => {
     const osszeg = readFileSync(OSSZEG, "utf8");
-    // A tukor (a lista "mirror" bejegyzese) szandekosan nincs az osszegben: az eredeti soran szamit.
-    const tukrok = new Set(
-      DOCUMENT_TABLES.filter((t) => t.placement === "mirror").map(
-        (t) => t.table,
-      ),
-    );
     const kimaradt = kotetetFoglaloTablak().filter((tabla) => {
-      if (tukrok.has(tabla)) return false;
       // A Prisma kliensen a modell neve kisbetus kezdobetuvel all.
       const hivas = tabla.charAt(0).toLowerCase() + tabla.slice(1);
       // A lista bejegyzesei a kapott `db`-n hivnak (a teszt ezzel adhat helyettesitot).

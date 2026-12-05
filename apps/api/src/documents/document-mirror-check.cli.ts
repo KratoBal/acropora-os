@@ -75,7 +75,10 @@ async function fetchOriginals(): Promise<MirrorRow[]> {
 
 async function fetchMirrored(): Promise<MirrorRow[]> {
   const links = await prisma.documentLink.findMany({
-    where: { ownerType: { in: [...MIRROR_OWNERS] } },
+    where: {
+      ownerType: { in: [...MIRROR_OWNERS] },
+      document: { mirrored: true },
+    },
     select: {
       documentId: true,
       ownerType: true,
@@ -87,7 +90,8 @@ async function fetchMirrored(): Promise<MirrorRow[]> {
     },
   });
   return links.map((link) => ({
-    owner: link.ownerType,
+    // the query asked for the mirrored owner types only
+    owner: link.ownerType as MirrorOwner,
     id: link.documentId,
     ownerId: link.ownerId,
     type: link.role,
@@ -109,7 +113,12 @@ export async function main(
       fetchOriginals(),
       fetchMirrored(),
       prisma.document
-        .findMany({ where: { links: { none: {} } }, select: { id: true } })
+        // the store's OWN documents may stand without an owner (a last unlink keeps a document its class keeps): only a mirror
+        // without its link is a fault
+        .findMany({
+          where: { mirrored: true, links: { none: {} } },
+          select: { id: true },
+        })
         .then((rows) => rows.map((r) => r.id)),
     ]);
   } catch (cause) {

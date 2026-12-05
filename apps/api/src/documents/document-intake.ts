@@ -78,6 +78,11 @@ export interface DocumentIntakeDeps {
   /** A tablabol osszegzett, mar felhasznalt hely. A keret ebbol dol el. */
   usedBytes(): Promise<number>;
   logger?: Logger;
+  /**
+   * Whether the volume is switched on. Left out, the process environment decides (`DOCUMENT_STORE_ROOT`), as before; a caller
+   * that knows better (a test of the volume path, which must not rewrite the global environment) hands it in.
+   */
+  storeEnabled?: boolean;
 }
 
 /**
@@ -134,7 +139,7 @@ export async function prepareDocument(
     thumbnail: await makeThumbnail(input.file.buffer, kind, deps.logger),
   };
 
-  if (!documentStoreEnabled())
+  if (!(deps.storeEnabled ?? documentStoreEnabled()))
     return { placement: "database", common, content: input.file.buffer };
 
   /**

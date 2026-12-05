@@ -37,6 +37,9 @@ export const DOCUMENT_OWNERS = [
   "quote",
   // az üzemeltetési napló fénykép mezőinek képei (task os-uzemeltetesi-naplo, S2b); ownerId: a bejegyzés
   "operations-log",
+  // a közös dokumentum-tár saját dokumentumai (t-20261204-dokumodell-tar, 2. lépés); ownerId és documentId: a dokumentum
+  // azonosítója, mert egy saját dokumentumnak több gazdája is lehet
+  "document",
 ] as const;
 export type DocumentOwner = (typeof DOCUMENT_OWNERS)[number];
 
@@ -83,6 +86,7 @@ const OWNER_DIRECTORIES: Record<DocumentOwner, string> = {
   mortality: "mortality",
   quote: "quotes",
   "operations-log": "operations-log",
+  document: "documents",
 };
 
 export function ownerDirectory(owner: DocumentOwner): string {
