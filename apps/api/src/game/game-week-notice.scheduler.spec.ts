@@ -25,6 +25,7 @@ const missingPrize: GameWeekNoticeQuestion = {
   prizeName: null,
   hasWeeklyDraw: false,
   candidateCount: 0,
+  undecidedCount: 0,
 };
 const drawDue: GameWeekNoticeQuestion = {
   id: "q48",
@@ -34,6 +35,7 @@ const drawDue: GameWeekNoticeQuestion = {
   prizeName: "Phos-Out 4",
   hasWeeklyDraw: false,
   candidateCount: 2,
+  undecidedCount: 0,
 };
 
 function build(options: {
@@ -162,6 +164,22 @@ describe("the weekly notice run", () => {
       role: "GAME_WEEK_NOTICE",
       user: { isActive: true },
     });
+  });
+
+  it("sends a review notice for a closed week with only doubtful answers", async () => {
+    const { s, pushes } = build({
+      facts: [{ ...drawDue, candidateCount: 0, undecidedCount: 2 }],
+    });
+    assert.deepEqual(await s.runOnce(), {
+      outcome: "RAN",
+      due: 1,
+      delivered: 1,
+    });
+    assert.equal(pushes[0]?.kind, "REVIEW_DUE");
+    assert.match(
+      pushes[0]!.body,
+      /^48\. hét: lezárt, 2 kétes válasz átnézésre vár/,
+    );
   });
 
   it("does not send a case the log says was told, and the next run is quiet", async () => {

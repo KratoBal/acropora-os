@@ -10,7 +10,14 @@ import { gameWeekNotices } from "./game-week-notice.js";
 import { GameService } from "./game.service.js";
 
 const gate = integrationDatabaseGate(process.env);
-const WEEKS = ["1999-W20", "1999-W21", "1999-W22", "1999-W23"];
+const WEEKS = [
+  "1999-W20",
+  "1999-W21",
+  "1999-W22",
+  "1999-W23",
+  "1999-W24",
+  "1999-W25",
+];
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const NOW = new Date("1999-06-01T12:00:00Z");
@@ -47,11 +54,12 @@ describe(
         opensAt: Date,
         closesAt: Date,
         prizeName: string | null,
+        type: "TEXT" | "CHOICE" = "TEXT",
       ) => {
         const row = await prisma.gameQuestion.create({
           data: {
             week,
-            type: "TEXT",
+            type,
             prompt: "Próba",
             acceptedAnswers: ["igen"],
             opensAt,
@@ -88,11 +96,29 @@ describe(
         new Date(NOW.getTime() - 20 * DAY),
         "Díj",
       );
+      // W24 (TEXT): closed, only doubtful answers: two wait for a person, one was decided, one is unconfirmed. W25 (CHOICE): a wrong choice is not doubtful.
+      const review = await make(
+        WEEKS[4]!,
+        new Date(NOW.getTime() - 7 * DAY),
+        new Date(NOW.getTime() - 3 * HOUR),
+        "Díj",
+      );
+      const choice = await make(
+        WEEKS[5]!,
+        new Date(NOW.getTime() - 6 * DAY),
+        new Date(NOW.getTime() - 3 * HOUR),
+        "Díj",
+        "CHOICE",
+      );
       let n = 0;
       const entry = (
         questionId: string,
         email: string,
-        over: { confirmedAt?: Date | null; manualCorrect?: boolean | null },
+        over: {
+          confirmedAt?: Date | null;
+          manualCorrect?: boolean | null;
+          autoCorrect?: boolean;
+        },
       ) =>
         prisma.gameEntry.create({
           data: {
@@ -100,7 +126,7 @@ describe(
             email,
             name: "Próba",
             answer: "igen",
-            autoCorrect: true,
+            autoCorrect: over.autoCorrect ?? true,
             confirmTokenHash: `week-notice-it-${++n}-${Date.now()}`,
             confirmedAt: over.confirmedAt ?? null,
             manualCorrect: over.manualCorrect ?? null,
@@ -114,6 +140,28 @@ describe(
         confirmedAt: confirmed,
         manualCorrect: false,
       }); // a person's "wrong": not a candidate
+      await entry(due.id, "wn-f@x.hu", {
+        confirmedAt: confirmed,
+        autoCorrect: false,
+      }); // doubtful, undecided: counted as undecided, not as a candidate
+      await entry(review.id, "wn-g@x.hu", {
+        confirmedAt: confirmed,
+        autoCorrect: false,
+      });
+      await entry(review.id, "wn-h@x.hu", {
+        confirmedAt: confirmed,
+        autoCorrect: false,
+      });
+      await entry(review.id, "wn-i@x.hu", {
+        confirmedAt: confirmed,
+        autoCorrect: false,
+        manualCorrect: false,
+      }); // decided wrong: out
+      await entry(review.id, "wn-j@x.hu", { autoCorrect: false }); // unconfirmed: out
+      await entry(choice.id, "wn-k@x.hu", {
+        confirmedAt: confirmed,
+        autoCorrect: false,
+      }); // a wrong choice is not doubtful
       await entry(drawn.id, "wn-e@x.hu", { confirmedAt: confirmed });
       await prisma.gameDraw.create({
         data: {
@@ -137,17 +185,25 @@ describe(
       );
       // oldest opening first (the query's order); W23 is history and is not read at all
       assert.deepEqual(
-        mine.map((q) => [q.week, q.hasWeeklyDraw, q.candidateCount]),
+        mine.map((q) => [
+          q.week,
+          q.hasWeeklyDraw,
+          q.candidateCount,
+          q.undecidedCount,
+        ]),
         [
-          ["1999-W22", true, 0],
-          ["1999-W21", false, 2],
-          ["1999-W20", false, 0],
+          ["1999-W22", true, 0, 0],
+          ["1999-W21", false, 2, 1],
+          ["1999-W24", false, 0, 2],
+          ["1999-W25", false, 0, 0],
+          ["1999-W20", false, 0, 0],
         ],
       );
       assert.deepEqual(
         gameWeekNotices(mine, NOW).map((x) => [x.week, x.kind]),
         [
           ["1999-W21", "DRAW_DUE"],
+          ["1999-W24", "REVIEW_DUE"],
           ["1999-W20", "PRIZE_MISSING"],
         ],
       );
