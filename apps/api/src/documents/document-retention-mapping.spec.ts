@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 
 import {
   AQUARIUM_DOCUMENT_ROLES,
+  PARTNER_DOCUMENT_ROLES,
   SUPPLIER_DOCUMENT_ROLES,
 } from "@acropora/types";
 
@@ -51,6 +52,7 @@ const OWNER_ENUMS = {
 const OWNED_ROLES: Record<string, readonly string[]> = {
   AQUARIUM: AQUARIUM_DOCUMENT_ROLES,
   SUPPLIER: SUPPLIER_DOCUMENT_ROLES,
+  PARTNER: PARTNER_DOCUMENT_ROLES,
 };
 
 export function enumValues(schema: string, name: string): string[] {
@@ -118,6 +120,7 @@ const DECIDED_DATED: Record<string, string> = {
   "ORDER:SIGNED_COMPLETION": "ACCOUNTING_8Y",
   "ORDER:INVOICE": "ACCOUNTING_8Y",
   "SUPPLIER:CONTRACT": "ACCOUNTING_8Y",
+  "PARTNER:CONTRACT": "ACCOUNTING_8Y",
 };
 
 describe("the SQL side of the retention class", () => {
