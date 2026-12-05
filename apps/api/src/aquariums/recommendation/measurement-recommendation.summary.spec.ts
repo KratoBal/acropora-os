@@ -9,8 +9,7 @@ import {
 
 /*
   THE SUMMARY'S PURE PARTS (t-20261205-ajanlas-osszesito). WHAT TURNS IT RED: a draft's words leaving in the output; a heading
-  found that the parser does not see as a heading (a "Javaslatunk ..." sentence); a missing status not shown as 0; an inactive
-  product counted in the JEV supply; a supply row counted usable against the candidate source's rule.
+  found that the parser does not see as a heading (a "Javaslatunk ..." sentence); a missing status not shown as 0; a supply row counted usable against the candidate source's rule.
 */
 describe("latestDraftOf", () => {
   const row = {
@@ -65,7 +64,7 @@ describe("byStatusOf", () => {
 });
 
 describe("jevSupplyOf", () => {
-  it("counts the active products only, and usable by the candidate source's rule", () => {
+  it("counts the rows by status, and usable by the candidate source's rule (the active filter is the SQL's, see the integration test)", () => {
     const rows = [
       {
         productId: "v",
@@ -95,15 +94,8 @@ describe("jevSupplyOf", () => {
         currentValue: "y",
         sourceRef: null,
       },
-      {
-        productId: "off",
-        status: "VERIFIED",
-        value: "KH:EMEL",
-        currentValue: null,
-        sourceRef: null,
-      },
     ];
-    assert.deepEqual(jevSupplyOf(rows, new Set(["v", "v0", "u", "c"])), {
+    assert.deepEqual(jevSupplyOf(rows), {
       byStatus: { VERIFIED: 2, UNVERIFIED: 1, CONFLICT: 1 },
       usable: 2,
     });
