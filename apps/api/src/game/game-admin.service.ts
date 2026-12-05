@@ -168,6 +168,7 @@ export class GameAdminService {
         opensAt: true,
         closesAt: true,
         prizeName: true,
+        type: true,
         draws: { where: { kind: "WEEKLY" }, select: { id: true }, take: 1 },
       },
     });
@@ -185,9 +186,30 @@ export class GameAdminService {
         candidateCount: closedUndrawn
           ? (await this.candidatesOf("WEEKLY", row.id)).length
           : 0,
+        undecidedCount:
+          closedUndrawn && row.type === "TEXT"
+            ? await this.undecidedOf(row.id)
+            : 0,
       });
     }
     return facts;
+  }
+
+  /**
+   * THE DOUBTFUL ANSWERS OF A TEXT QUESTION that wait for a person: confirmed, not accepted by the automatic check, no decision yet. An erased
+   * entry is no one's any more, as in `candidatesOf`. A decision either way (`manualCorrect` true or false) takes the entry out.
+   */
+  private async undecidedOf(questionId: string): Promise<number> {
+    const rows = await this.database.gameEntry.findMany({
+      where: {
+        questionId,
+        confirmedAt: { not: null },
+        autoCorrect: false,
+        manualCorrect: null,
+      },
+      select: { email: true },
+    });
+    return rows.filter((r) => !r.email.startsWith(GAME_ERASED_PREFIX)).length;
   }
 
   async questions() {

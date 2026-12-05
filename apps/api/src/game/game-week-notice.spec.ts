@@ -29,6 +29,7 @@ const question = (
   prizeName: null,
   hasWeeklyDraw: false,
   candidateCount: 0,
+  undecidedCount: 0,
   ...over,
 });
 
@@ -151,6 +152,78 @@ describe("the draw notice", () => {
     assert.deepEqual(
       list.map((n) => `${n.questionId}:${n.kind}`),
       ["a:DRAW_DUE", "b:PRIZE_MISSING"],
+    );
+  });
+});
+
+describe("the review notice (doubtful answers and no candidate yet)", () => {
+  const closedQuestion = (over: Partial<GameWeekNoticeQuestion> = {}) =>
+    question({
+      week: "2026-W48",
+      prizeName: "Phos-Out 4",
+      opensAt: at(-8 * 24 * HOUR),
+      closesAt: at(-HOUR),
+      ...over,
+    });
+
+  it("is due when only doubtful answers wait, and says how many", () => {
+    const [notice, ...rest] = gameWeekNotices(
+      [closedQuestion({ undecidedCount: 3 })],
+      NOW,
+    );
+    assert.equal(rest.length, 0);
+    assert.equal(notice?.kind, "REVIEW_DUE");
+    assert.equal(
+      notice?.body,
+      "48. hét: lezárt, 3 kétes válasz átnézésre vár. Átnézés, aztán sorsolás: Tartalom / Nyereményjáték.",
+    );
+  });
+
+  it("is not sent when a candidate exists: one draw notice carries the count instead", () => {
+    const list = gameWeekNotices(
+      [closedQuestion({ candidateCount: 2, undecidedCount: 1 })],
+      NOW,
+    );
+    assert.deepEqual(
+      list.map((n) => n.kind),
+      ["DRAW_DUE"],
+    );
+    assert.match(list[0]!.body, /1 kétes válasz átnézésre vár, aztán sorsolás/);
+  });
+
+  it("is not due for a week with nothing doubtful, a drawn week, an open week or history", () => {
+    assert.equal(gameWeekNotices([closedQuestion()], NOW).length, 0);
+    assert.equal(
+      gameWeekNotices(
+        [closedQuestion({ undecidedCount: 2, hasWeeklyDraw: true })],
+        NOW,
+      ).length,
+      0,
+    );
+    assert.equal(
+      gameWeekNotices(
+        [
+          closedQuestion({
+            undecidedCount: 2,
+            closesAt: at(HOUR),
+            prizeName: "Díj",
+          }),
+        ],
+        NOW,
+      ).length,
+      0,
+    );
+    assert.equal(
+      gameWeekNotices(
+        [
+          closedQuestion({
+            undecidedCount: 2,
+            closesAt: at(-GAME_DRAW_WINDOW_MS - 1),
+          }),
+        ],
+        NOW,
+      ).length,
+      0,
     );
   });
 });

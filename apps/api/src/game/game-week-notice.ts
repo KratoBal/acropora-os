@@ -5,12 +5,14 @@
  *   PRIZE_MISSING  the question opens within a day (or is open already) and has no prize. The rules (7.1) say the week's prize appears
  *                  together with the question, so a question that opens without one is a promise broken in public.
  *   DRAW_DUE       the question closed, it has at least one confirmed, right entry, and no weekly draw was run for it.
+ *   REVIEW_DUE     the question closed, no entry is right yet, and doubtful free-text answers wait for a person (the review IS the task; a
+ *                  week with only such answers must not stay silent). When the review makes a candidate, DRAW_DUE follows as its own notice.
  *
  * THE DRAW ITSELF STAYS WITH A PERSON, and this file is why nothing here draws: the rules (7.1, line 318 of `jogi-szovegek.ts`) say the
  * Organiser checks a doubtful free-text answer by hand before the draw, and the first draw of a week is final.
  */
 
-export type GameWeekNoticeKind = "PRIZE_MISSING" | "DRAW_DUE";
+export type GameWeekNoticeKind = "PRIZE_MISSING" | "DRAW_DUE" | "REVIEW_DUE";
 
 /** A question opening within this many ms (or open already) with no prize is reported. */
 export const GAME_PRIZE_LEAD_MS = 24 * 60 * 60_000;
@@ -28,6 +30,11 @@ export interface GameWeekNoticeQuestion {
   hasWeeklyDraw: boolean;
   /** confirmed, right entries (what a draw would pick from); only read for a closed question */
   candidateCount: number;
+  /**
+   * DOUBTFUL ANSWERS WAITING FOR A PERSON: confirmed entries of a TEXT question that the automatic check did not accept and nobody decided on.
+   * Only read for a closed, undrawn TEXT question; 0 otherwise (a wrong choice on a CHOICE question is not doubtful).
+   */
+  undecidedCount: number;
 }
 
 export interface GameWeekNotice {
@@ -67,18 +74,30 @@ export function gameWeekNotices(
       continue;
     }
     const closedFor = now.getTime() - question.closesAt.getTime();
-    if (
-      closedFor <= GAME_DRAW_WINDOW_MS &&
-      !question.hasWeeklyDraw &&
-      question.candidateCount > 0
-    )
+    if (closedFor > GAME_DRAW_WINDOW_MS || question.hasWeeklyDraw) continue;
+    if (question.candidateCount > 0) {
+      // with doubtful answers the review comes first, and the count says how much; without, the usual reminder that doubtful ones are read by hand
+      const body =
+        question.undecidedCount > 0
+          ? `${label}: lezárt, még nincs sorsolva. ${question.undecidedCount} kétes válasz átnézésre vár, aztán sorsolás: ${WHERE}.`
+          : `${label}: lezárt, még nincs sorsolva. Előbb a kétes válaszok átnézése, aztán sorsolás: ${WHERE}.`;
       notices.push({
         kind: "DRAW_DUE",
         questionId: question.id,
         week: question.week,
         title: "Nyereményjáték: sorsolás esedékes",
-        body: `${label}: lezárt, még nincs sorsolva. Előbb a kétes válaszok átnézése, aztán sorsolás: ${WHERE}.`,
+        body,
       });
+    } else if (question.undecidedCount > 0) {
+      // nobody is a candidate yet, and the person's review is exactly the task: say so instead of staying silent
+      notices.push({
+        kind: "REVIEW_DUE",
+        questionId: question.id,
+        week: question.week,
+        title: "Nyereményjáték: kétes válaszok",
+        body: `${label}: lezárt, ${question.undecidedCount} kétes válasz átnézésre vár. Átnézés, aztán sorsolás: ${WHERE}.`,
+      });
+    }
   }
   return notices;
 }

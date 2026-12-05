@@ -232,7 +232,7 @@ export class NotificationLogRepository extends Repository {
    */
   recordGameWeekNotice(outcome: {
     questionId: string;
-    kind: "PRIZE_MISSING" | "DRAW_DUE";
+    kind: "PRIZE_MISSING" | "DRAW_DUE" | "REVIEW_DUE";
     attempts: NotificationAttempt[];
   }) {
     return this.record({
@@ -249,7 +249,7 @@ export class NotificationLogRepository extends Repository {
    */
   async gameWeekNoticeDelivered(
     questionId: string,
-    kind: "PRIZE_MISSING" | "DRAW_DUE",
+    kind: "PRIZE_MISSING" | "DRAW_DUE" | "REVIEW_DUE",
   ): Promise<boolean> {
     const rows = await this.database.domainEvent.findMany({
       where: {

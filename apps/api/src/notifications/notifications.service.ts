@@ -691,7 +691,7 @@ export class NotificationsService {
    */
   deliverGameWeekNotice(notice: {
     questionId: string;
-    kind: "PRIZE_MISSING" | "DRAW_DUE";
+    kind: "PRIZE_MISSING" | "DRAW_DUE" | "REVIEW_DUE";
     userIds: readonly string[];
     title: string;
     body: string;
