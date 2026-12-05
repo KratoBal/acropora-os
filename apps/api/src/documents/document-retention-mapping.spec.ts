@@ -20,8 +20,9 @@ import {
  *   1. `document_retention_class_for` names EVERY value of the three original type enums. A value with no line is not an error at
  *      run time: the mirror writes NULL (keep), so a new invoice type would be kept without anyone having decided it. A line that
  *      says NULL is a decision (the owner has not decided) and passes; a missing line fails here.
- *   2. The function never hands out a DATED class. Only PERMANENT and HOST_LIFETIME are filled before the owner decides; a dated
- *      class in the function would start expiry clocks nobody approved.
+ *   2. The function hands out a DATED class only where the owner decided one (`DECIDED_DATED`): a dated class anywhere else would
+ *      start an expiry clock nobody approved. Since t-20261205-dokumodell-torlo (c2, Balázs 2026-12-05, memories 3007 and 3008) the
+ *      documents that support an invoice are ACCOUNTING_8Y; nothing else is dated.
  *   3. The CHECK vocabulary of `Document.retentionClass` is the code's `RETENTION_CLASSES`, and the CHECK that allows a date is the
  *      code's `DATED_RETENTION_CLASSES`.
  *
@@ -106,6 +107,19 @@ export function checkList(sql: string, constraint: string): string[] {
   return [...inside[1]!.matchAll(/'([A-Z0-9_]+)'/g)].map((m) => m[1]!);
 }
 
+/**
+ * THE PAIRS THE OWNER GAVE A DATED CLASS, AND WHICH (c2, Balázs 2026-12-05: "8 ev es az irat keltetol"). A new dated line in the
+ * function needs a line here too, in the same PR, so the review sees the decision it rests on.
+ */
+const DECIDED_DATED: Record<string, string> = {
+  "WORKSHEET:SIGNED_SHEET": "ACCOUNTING_8Y",
+  "ORDER:SIGNED_ORDER_FORM": "ACCOUNTING_8Y",
+  "ORDER:COMPLETION": "ACCOUNTING_8Y",
+  "ORDER:SIGNED_COMPLETION": "ACCOUNTING_8Y",
+  "ORDER:INVOICE": "ACCOUNTING_8Y",
+  "SUPPLIER:CONTRACT": "ACCOUNTING_8Y",
+};
+
 describe("the SQL side of the retention class", () => {
   const schema = readFileSync(new URL("schema.prisma", prisma), "utf8");
   const migrations: Migration[] = readdirSync(new URL("migrations/", prisma), {
@@ -138,18 +152,25 @@ describe("the SQL side of the retention class", () => {
     }
   });
 
-  it("no line of the function names a class that does not exist, and none a dated class", () => {
+  it("no line of the function names a class that does not exist, and a dated class only where the owner decided it", () => {
     for (const [key, cls] of lines) {
       if (cls === null) continue;
       assert.ok(
         (RETENTION_CLASSES as readonly string[]).includes(cls),
         `${key} gives ${cls}, which is not in the vocabulary`,
       );
-      assert.ok(
-        !(DATED_RETENTION_CLASSES as readonly string[]).includes(cls),
-        `${key} gives the dated class ${cls}: dated classes wait for the owner's decisions`,
-      );
+      if ((DATED_RETENTION_CLASSES as readonly string[]).includes(cls))
+        assert.equal(
+          DECIDED_DATED[key],
+          cls,
+          `${key} gives the dated class ${cls}, which the owner did not decide for it`,
+        );
     }
+  });
+
+  it("every decided dated pair has exactly its class in the function", () => {
+    for (const [key, cls] of Object.entries(DECIDED_DATED))
+      assert.equal(lines.get(key), cls, `${fn.name}: ${key}`);
   });
 
   it("the function has a line for every role of the store's own owners", () => {

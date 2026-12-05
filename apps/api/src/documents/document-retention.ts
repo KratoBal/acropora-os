@@ -9,6 +9,8 @@
  *
  *   1. a HOLD is set          keep. Always first, whatever the class and the date. If the row would otherwise have expired,
  *                             the verdict says so, so that a hold nobody remembers is visible instead of silent.
+ *   1b. a HOST-BOUND link     keep while the host lives (`HOST_BOUND_LINKS`, below): the host's own state is read from the
+ *                             document, so removing it alone would break the host. Whatever the class and the date.
  *   2. no class (null)        keep. A missing class is not an expired one.
  *   3. a class we do not know keep, and name it. The database CHECK refuses one, so this is a row from a newer vocabulary or a
  *                             check that was dropped: the reader must not guess what it meant.
@@ -17,8 +19,21 @@
  *   6. a dated class, date in the future  keep.
  *   7. a dated class, date reached  WOULD REMOVE.
  *
- * Only step 7 names a row for removal, and it needs a dated class AND a date AND no hold. Today nothing fills a dated class or a
- * date (the owner's decisions are open), so a dry run on the real data lists nothing: the test says so in so many words.
+ * Only step 7 names a row for removal, and it needs a dated class AND a date AND no hold AND no host-bound link. Since
+ * t-20261205-dokumodell-torlo (c2) the database fills ACCOUNTING_8Y with a date (the day the document was stored + 8 years) on
+ * the documents that support an invoice; the rest of the dated classes are still filled by nobody.
+ *
+ * === THE HOST-BOUND LINKS (barracuda's question on #3218: does a business rule hold on the document?) ===
+ *
+ * Two kinds of document carry state their host reads, so the cleanup must not take them while the host lives, even expired:
+ *
+ *   WORKSHEET:SIGNED_SHEET  a signed worksheet version with no signed sheet is a gap the sheet backfill fills again
+ *                           (`worksheet-sheet-backfill.cli.ts`), and the regeneration reports it as SIGNED_SHEET_MISSING
+ *   ORDER:*                 the partner order's chain filters count its documents (`partnerOrderMatchesChainFilter`): an old,
+ *                           invoiced order would turn into "no order form" if its signed order form went
+ *
+ * Their class (ACCOUNTING_8Y) still matters: it makes the host deletion and the document-row deletion refuse for eight years
+ * (`document-retention-guard.ts`). When the host goes after that, its documents go with it.
  *
  * === A DOCUMENT IS JUDGED AS A WHOLE, NOT BY ONE LINK ===
  *
@@ -53,8 +68,20 @@ export interface RetentionRow {
   links: readonly { ownerType: string; ownerId: string; role: string }[];
 }
 
+/** The links whose document the cleanup leaves to its host (see "THE HOST-BOUND LINKS" above). */
+export function isHostBoundLink(link: {
+  ownerType: string;
+  role: string;
+}): boolean {
+  return (
+    link.ownerType === "ORDER" ||
+    (link.ownerType === "WORKSHEET" && link.role === "SIGNED_SHEET")
+  );
+}
+
 export type RetentionDecision =
   | "keep-held"
+  | "keep-host-bound"
   | "keep-no-class"
   | "keep-unknown-class"
   | "keep-no-timer"
@@ -96,6 +123,12 @@ export function retentionVerdict(
       "keep-held",
       `hold since ${row.retentionHoldAt.toISOString()}: ${row.retentionHoldReason ?? "(no reason stored)"}`,
       expired,
+    );
+  const bound = row.links.find(isHostBoundLink);
+  if (bound)
+    return verdict(
+      "keep-host-bound",
+      `${bound.ownerType}:${bound.role} lives with its host (the host reads it): kept while the host lives`,
     );
   if (row.retentionClass === null)
     return verdict("keep-no-class", "no class: not decided means keep");
@@ -139,6 +172,7 @@ export interface RetentionReport {
 
 const DECISIONS: readonly RetentionDecision[] = [
   "keep-held",
+  "keep-host-bound",
   "keep-no-class",
   "keep-unknown-class",
   "keep-no-timer",

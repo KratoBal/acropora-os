@@ -175,8 +175,8 @@ describe(
           mirrored: true,
           sha256: hash,
           caption: null,
-          // a dated class (ACCOUNTING_8Y) waits for the owner's decision: a decided NULL, "keep"
-          retentionClass: null,
+          // the order's invoice supports an invoice: ACCOUNTING_8Y since c2 (Balázs 2026-12-05, t-20261205-dokumodell-torlo)
+          retentionClass: "ACCOUNTING_8Y",
           links: [{ ownerType: "ORDER", ownerId: orderId, role: "INVOICE" }],
         },
       ]);
