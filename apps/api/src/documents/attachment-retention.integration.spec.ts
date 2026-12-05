@@ -15,6 +15,8 @@ import {
   applyAttachmentRetention,
   expiredAttachmentCandidates,
 } from "./attachment-retention.js";
+import { sumDocumentBytesInUse } from "./document-bytes-in-use.js";
+import { VOLUME_TABLES } from "./document-tables.js";
 
 /**
  * THE TWO ATTACHMENT KINDS OUTSIDE THE SHARED STORE, ON A REAL DATABASE (task t-20261205-dokumodell-torlo, slice B).
@@ -336,6 +338,37 @@ describe(
       assert.equal(draftRow.expiredAt, null);
       assert.equal(await audits(draft.id), 0);
       assert.equal(await audits(chat.id), 0);
+    });
+
+    /*
+      barracuda on #3225: an expired chat attachment has no file. MI PIROSÍT: it would still count toward the volume quota (the cleanup
+      would free nothing), or the store reconciliation would still expect its file and thumbnail (every run would leave "missing" files).
+    */
+    it("a lejart chat-csatolmany kikerul a keretbol es az egyezteto vart fajljai kozul, a belyegkepevel egyutt", async () => {
+      const chat = await chatAttachment("quota", { uploadedAt: ago(365) });
+      const store = new InMemoryDocumentStore();
+      await store.put(chat.key, Uint8Array.from([1]));
+      const expected = async () =>
+        (await VOLUME_TABLES.message.rows())
+          .map((row) => row.key.documentId)
+          .filter((id) => id.startsWith(chat.id));
+      assert.deepEqual(
+        (await expected()).sort(),
+        [chat.id, thumbnailDocumentId(chat.id)].sort(),
+      );
+      const before = await sumDocumentBytesInUse();
+      const candidates = (await ourCandidates()).filter(
+        (c) => c.id === chat.id,
+      );
+      const result = await applyAttachmentRetention(candidates, {
+        db: prisma,
+        store,
+        volumeEnabled: true,
+        now,
+      });
+      assert.equal(result.expired, 1, result.lines.join("\n"));
+      assert.equal(before - (await sumDocumentBytesInUse()), 3);
+      assert.deepEqual(await expected(), []);
     });
 
     it("a CHECK a piszkozat bajtjait es a lejart-jelet egyutt tartja", async () => {
