@@ -40,7 +40,7 @@ import {
  *                 whether they were forgotten.
  *
  * THE SHARED `Document` STORE IS A VOLUME TABLE WITH TWO KINDS OF ROW
- * (t-20261204-dokumodell-tar). Its MIRRORED rows copy rows of three tables
+ * (t-20261204-dokumodell-tar). Its MIRRORED rows copy rows of four tables
  * listed here (same id, size and storage key): their bytes are counted, and
  * their files reconciled, on the original row, so the entry leaves them out
  * (counting them too would take every file from the quota twice). Its OWN rows
@@ -406,8 +406,13 @@ export const VOLUME_TABLES: Record<DocumentOwner, VolumeTable> = {
     owner: "document",
     table: "Document",
     holds:
-      "the shared document store: its own documents (aquarium, partner, supplier) and the copies of three tables",
-    mirrors: ["ServiceJobDocument", "WorksheetDocument", "AssetDocument"],
+      "the shared document store: its own documents (aquarium, partner, supplier) and the copies of four tables",
+    mirrors: [
+      "ServiceJobDocument",
+      "WorksheetDocument",
+      "AssetDocument",
+      "PartnerOrderDocument",
+    ],
     quota: {
       counts: true,
       // the own rows only: a mirrored row's bytes count on its original table
