@@ -66,6 +66,7 @@ const MESSAGE_SELECT = {
       contentType: true,
       sizeBytes: true,
       thumbnailKey: true,
+      expiredAt: true,
     },
     orderBy: { createdAt: "asc" },
   },
@@ -719,6 +720,8 @@ export class MessagesRepository extends Repository {
         // kifejezetten: a gazdátlan sor (messageId NULL) ne jöjjön, és a törölt üzeneté se
         messageId: { not: null },
         message: { is: { deletedAt: null } },
+        // an expired attachment has no file to share (180 days, t-20261205-dokumodell-torlo); the message itself still names it
+        expiredAt: null,
         ...(input.before
           ? {
               OR: [
@@ -738,6 +741,7 @@ export class MessagesRepository extends Repository {
         contentType: true,
         sizeBytes: true,
         thumbnailKey: true,
+        expiredAt: true,
         createdAt: true,
         message: {
           select: {
@@ -1006,6 +1010,7 @@ export class MessagesRepository extends Repository {
         contentType: true,
         sizeBytes: true,
         thumbnailKey: true,
+        expiredAt: true,
       },
     });
   }
@@ -1036,6 +1041,7 @@ export class MessagesRepository extends Repository {
         contentType: true,
         storageKey: true,
         thumbnailKey: true,
+        expiredAt: true,
         message: { select: { deletedAt: true } },
       },
     });

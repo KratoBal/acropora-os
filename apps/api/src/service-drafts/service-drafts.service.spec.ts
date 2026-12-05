@@ -152,3 +152,46 @@ it("sends one review notification per new mail, not per item or rerun", async ()
     });
   }
 });
+
+/*
+  THE EXPIRED DRAFT ATTACHMENT (t-20261205-dokumodell-torlo): a decided draft's attachment loses its bytes 90 days after the decision,
+  and the row says when. MI PIROSÍT: the download would answer 200 with no bytes, or 404 as if there had never been a file.
+*/
+describe("ServiceDraftsService.attachment, expired", () => {
+  const admin = {
+    id: "u1",
+    role: "OWNER",
+    customerId: null,
+    supplierId: null,
+  } as unknown as AuthenticatedUser;
+  const service = (row: unknown) =>
+    new ServiceDraftsService(
+      { attachment: async () => row } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+
+  it("answers 410 for an expired attachment, and gives the bytes of a live one", async () => {
+    await assert.rejects(
+      service({
+        id: "a1",
+        fileName: "kep.jpg",
+        contentType: "image/jpeg",
+        content: null,
+        expiredAt: new Date("2026-09-01T00:00:00Z"),
+      }).attachment("a1", admin),
+      (error: Error & { getStatus?: () => number }) =>
+        error.getStatus?.() === 410 && /90 nap/.test(error.message),
+    );
+    const live = await service({
+      id: "a1",
+      fileName: "kep.jpg",
+      contentType: "image/jpeg",
+      content: Uint8Array.from([1, 2]),
+      expiredAt: null,
+    }).attachment("a1", admin);
+    assert.deepEqual([...live.content], [1, 2]);
+  });
+});

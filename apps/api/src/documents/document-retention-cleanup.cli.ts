@@ -19,6 +19,12 @@ import {
   cleanupMode,
 } from "./document-retention-cleanup.js";
 import { fetchRetentionRows } from "./document-retention-dry-run.cli.js";
+import {
+  applyAttachmentRetention,
+  describeAttachmentCandidates,
+  expiredAttachmentCandidates,
+  type AttachmentCandidate,
+} from "./attachment-retention.js";
 
 /**
  * THE RETENTION CLEANUP, AGAINST A DATABASE (task t-20261205-dokumodell-torlo). DRY BY DEFAULT: without the switch it prints exactly
@@ -31,6 +37,9 @@ import { fetchRetentionRows } from "./document-retention-dry-run.cli.js";
  * In the running API container (the production image carries no compiler):
  *
  *     docker exec -u node -e DOCUMENT_RETENTION_APPLY=1 <api-container> node dist/documents/document-retention-cleanup.cli.js --apply
+ *
+ * SINCE SLICE B (t-20261205-dokumodell-torlo) it also expires the two attachment kinds outside the store (`attachment-retention.ts`):
+ * a decided draft's attachment after 90 days, an internal chat attachment after 180. Same switch, same exit codes.
  *
  * NO SCHEDULE runs this. The first removal is started by hand, after the dry run's list was read.
  *
@@ -58,6 +67,8 @@ export async function main(
     now?: () => Date;
     store?: DocumentStore;
     db?: typeof prisma;
+    /** The two attachment sources outside the store (slice B); the spec hands in its own. */
+    fetchAttachments?: (now: Date) => Promise<AttachmentCandidate[]>;
   } = {},
 ): Promise<number> {
   const env = deps.env ?? process.env;
@@ -66,19 +77,25 @@ export async function main(
     process.stderr.write(`${mode.reason}\n`);
     return 3;
   }
+  const now = (deps.now ?? (() => new Date()))();
   let rows: RetentionRow[];
+  let attachments: AttachmentCandidate[];
   try {
     rows = await (deps.fetchRows ?? fetchRetentionRows)();
+    attachments = await (
+      deps.fetchAttachments ??
+      ((at: Date) => expiredAttachmentCandidates(prisma, at))
+    )(now);
   } catch (cause) {
     process.stderr.write(`a lekerdezes elhasalt: ${String(cause)}\n`);
     return 2;
   }
-  const now = (deps.now ?? (() => new Date()))();
 
   if (mode.mode === "dry") {
     const report = retentionDryRun(rows, now);
     out(`${describeRetention(report).join("\n")}\n`);
-    if (report.wouldRemove.length === 0) {
+    out(`${describeAttachmentCandidates(attachments).join("\n")}\n`);
+    if (report.wouldRemove.length === 0 && attachments.length === 0) {
       out("semmit nem vinne el. (Szaraz futas: semmi nem torlodott.)\n");
       return 0;
     }
@@ -89,9 +106,10 @@ export async function main(
   }
 
   const volumeEnabled = documentStoreEnabled(env);
+  const store = deps.store ?? createDocumentStore(env);
   const result = await applyRetentionCleanup(rows, {
     db: deps.db ?? prisma,
-    store: deps.store ?? createDocumentStore(env),
+    store,
     volumeEnabled,
     now,
   });
@@ -101,7 +119,20 @@ export async function main(
   out(
     `torolve: ${result.removed}, maradt (zar alatt ujraellenorizve): ${result.kept}, hiba: ${result.failed}, arva fajl: ${result.orphaned}\n`,
   );
-  return result.failed > 0 || result.orphaned > 0 ? 1 : 0;
+  const expiry = await applyAttachmentRetention(attachments, {
+    db: deps.db ?? prisma,
+    store,
+    volumeEnabled,
+    now,
+  });
+  out(`${describeAttachmentCandidates(attachments).join("\n")}\n`);
+  if (expiry.lines.length > 0) out(`${expiry.lines.join("\n")}\n`);
+  out(
+    `csatolmany lejart: ${expiry.expired}, maradt: ${expiry.kept}, hiba: ${expiry.failed}, arva fajl: ${expiry.orphaned}\n`,
+  );
+  return result.failed + result.orphaned + expiry.failed + expiry.orphaned > 0
+    ? 1
+    : 0;
 }
 
 if (

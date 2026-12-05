@@ -1053,7 +1053,18 @@ function Bubble({
       ) : (
         <>
           {message.attachments.map((attachment) =>
-            attachment.hasThumbnail ? (
+            // the retention cleanup took the file after 180 days (t-20261205-dokumodell-torlo): the name stays, the link does not
+            attachment.expired ? (
+              <p
+                key={attachment.id}
+                data-testid="attachment-expired"
+                className="mb-2 flex items-center gap-2 text-xs text-pilot-grey-500"
+              >
+                <span aria-hidden="true">📎</span>
+                {attachment.fileName} · lejárt (a csatolmány 180 nap után
+                törlődik)
+              </p>
+            ) : attachment.hasThumbnail ? (
               <a
                 key={attachment.id}
                 href={attachmentUrl(attachment.id)}

@@ -215,6 +215,7 @@ export class ServiceDraftsRepository {
             fileName: true,
             contentType: true,
             sizeBytes: true,
+            expiredAt: true,
           },
         },
       },
@@ -398,7 +399,7 @@ export class ServiceDraftsRepository {
                   contentType: a.contentType,
                   sizeBytes: a.sizeBytes,
                   sha256: a.sha256,
-                  content: a.content,
+                  content: liveContent(a),
                   uploadedById: actorId,
                 },
               });
@@ -524,7 +525,7 @@ export class ServiceDraftsRepository {
           contentType: a.contentType,
           sizeBytes: a.sizeBytes,
           sha256: a.sha256,
-          content: a.content,
+          content: liveContent(a),
           uploadedById: actorId,
         },
       });
@@ -709,4 +710,20 @@ export class ServiceDraftsRepository {
       data: { notifiedAt: new Date() },
     });
   }
+}
+
+/**
+ * THE BYTES OF A DRAFT ATTACHMENT, FOR THE COPY ONTO THE NEW TICKET. Only a DECIDED draft's attachment can expire (90 days after the
+ * decision, t-20261205-dokumodell-torlo), and only a pending draft is accepted, so an expired one cannot reach this copy. If it ever
+ * did, the acceptance fails here with a sentence, instead of the ticket document's CHECK (bytes or a storage key) failing without one.
+ */
+function liveContent<T extends Uint8Array>(attachment: {
+  fileName: string;
+  content: T | null;
+}): T {
+  if (attachment.content === null)
+    throw new ConflictException(
+      `A piszkozat melléklete („${attachment.fileName}”) lejárt, ezért a piszkozat nem fogadható el.`,
+    );
+  return attachment.content;
 }

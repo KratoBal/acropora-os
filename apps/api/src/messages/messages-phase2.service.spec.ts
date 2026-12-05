@@ -50,6 +50,8 @@ type Att = {
   storageKey: string;
   thumbnailKey: string | null;
   createdAt: Date;
+  /** The retention cleanup's mark (t-20261205-dokumodell-torlo); left out it is the file that is there. */
+  expiredAt?: Date | null;
 };
 
 function fake() {
@@ -433,6 +435,41 @@ describe("download", () => {
     assert.equal(await status(service.attachmentBytes(viewer("c"), "f1")), 404);
     await service.remove(viewer("a"), sent.id);
     assert.equal(await status(service.attachmentBytes(viewer("b"), "f1")), 404);
+  });
+});
+
+/*
+  THE EXPIRED ATTACHMENT (t-20261205-dokumodell-torlo): the retention cleanup took the file after 180 days and marked the row. MI
+  PIROSÍT: the download would answer 404 (as if it never existed) or 200 (bytes that are gone), instead of 410; the message would not
+  say the attachment expired, or would still offer its thumbnail.
+*/
+describe("an expired attachment", () => {
+  it("is named on the message as expired, without a thumbnail, and its download answers 410", async () => {
+    const { service, repo, store } = fake();
+    attach(repo, { id: "f1", thumbnailKey: "messages/c1/f1-thumb" });
+    await store.put(
+      { owner: "message", ownerId: "c1", documentId: "f1" },
+      new Uint8Array([1]),
+    );
+    const sent = await service.send(viewer("a"), "c1", {
+      clientMessageId: "client-001",
+      attachmentIds: ["f1"],
+    });
+    assert.deepEqual(
+      [sent.attachments[0]!.expired, sent.attachments[0]!.hasThumbnail],
+      [false, true],
+    );
+    repo.attachments[0]!.expiredAt = new Date();
+    const again = await service.message(viewer("b"), sent.id);
+    assert.deepEqual(
+      [again.attachments[0]!.expired, again.attachments[0]!.hasThumbnail],
+      [true, false],
+    );
+    assert.equal(await status(service.attachmentBytes(viewer("b"), "f1")), 410);
+    assert.equal(
+      await status(service.attachmentBytes(viewer("b"), "f1", "thumbnail")),
+      410,
+    );
   });
 });
 

@@ -1,6 +1,7 @@
 import {
   ConflictException,
   ForbiddenException,
+  GoneException,
   Injectable,
   Logger,
   NotFoundException,
@@ -142,7 +143,12 @@ export class ServiceDraftsService {
     requireDraftAdmin(user);
     const a = await this.repository.attachment(id);
     if (!a) throw new NotFoundException("A csatolmány nem található.");
-    return a;
+    // the retention cleanup took the bytes of a decided draft's attachment after 90 days (t-20261205-dokumodell-torlo): 410
+    if (a.expiredAt || a.content === null)
+      throw new GoneException(
+        "A csatolmány lejárt: a lezárt piszkozat melléklete 90 nap után törlődik.",
+      );
+    return { ...a, content: a.content };
   }
   async sync() {
     if (this.running)

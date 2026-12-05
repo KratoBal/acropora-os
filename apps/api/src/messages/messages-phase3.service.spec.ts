@@ -74,6 +74,8 @@ type Att = {
   storageKey: string;
   thumbnailKey: string | null;
   createdAt: Date;
+  /** The retention cleanup's mark (t-20261205-dokumodell-torlo). */
+  expiredAt?: Date | null;
 };
 
 const name = (id: string) => ({ displayName: `Teljes ${id}`, nickname: null });
@@ -761,6 +763,39 @@ describe("forwarding", () => {
     });
     assert.equal(second.id, first.id);
     assert.equal(messages.length, 2);
+  });
+
+  /*
+    t-20261205-dokumodell-torlo: an expired attachment has no bytes to copy. MI PIROSÍT: the forward would answer the "not available
+    now" 404 a missing file gets, or would write a message without the attachment.
+  */
+  it("an expired attachment is not forwarded: 410 with the reason, and no message is written", async () => {
+    const { service, repo, add, messages } = fake();
+    add({ conversationId: "c1", senderUserId: "b", text: null, type: "FILE" });
+    repo.attachments.push({
+      id: "att-old",
+      conversationId: "c1",
+      uploadedByUserId: "b",
+      messageId: "m1",
+      kind: "FILE",
+      fileName: "regi.pdf",
+      contentType: "application/pdf",
+      sizeBytes: 10,
+      storageKey: "messages/c1/att-old",
+      thumbnailKey: null,
+      createdAt: new Date("2026-01-01T00:00:00Z"),
+      expiredAt: new Date("2026-07-01T00:00:00Z"),
+    });
+    const before = messages.length;
+    await assert.rejects(
+      service.forward(viewer("a"), "m1", {
+        conversationId: "c2",
+        clientMessageId: "fwd-000009",
+      }),
+      (error: Error & { getStatus?: () => number }) =>
+        error.getStatus?.() === 410 && /lejárt/.test(error.message),
+    );
+    assert.equal(messages.length, before);
   });
 
   it("the attachment is COPIED under the target conversation's own key, with a new id", async () => {

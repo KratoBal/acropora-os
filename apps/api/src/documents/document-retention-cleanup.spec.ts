@@ -226,6 +226,7 @@ describe("A takarito parancs", () => {
     let read = false;
     const code = await main(["--apply"], () => undefined, {
       env: {},
+      fetchAttachments: async () => [],
       fetchRows: async () => {
         read = true;
         return [];
@@ -239,6 +240,7 @@ describe("A takarito parancs", () => {
     let output = "";
     const code = await main([], (text) => (output += text), {
       env: { [APPLY_ENV]: "1" },
+      fetchAttachments: async () => [],
       fetchRows: async () => [expired("d1")],
       now: () => NOW,
       db: {
@@ -259,6 +261,7 @@ describe("A takarito parancs", () => {
 
   it("a lekerdezes hibaja 2", async () => {
     const code = await main([], () => undefined, {
+      fetchAttachments: async () => [],
       fetchRows: async () => {
         throw new Error("nincs adatbazis");
       },
@@ -273,6 +276,7 @@ describe("A takarito parancs", () => {
     let output = "";
     const code = await main(["--apply"], (text) => (output += text), {
       env: { [APPLY_ENV]: "1" },
+      fetchAttachments: async () => [],
       fetchRows: async () => [expired("own")],
       now: () => NOW,
       db: fake.db,
@@ -514,6 +518,7 @@ describe("A takarito eles aga", () => {
     let output = "";
     const code = await main(["--apply"], (text) => (output += text), {
       env: { [APPLY_ENV]: "1" },
+      fetchAttachments: async () => [],
       fetchRows: async () => [expired("bad"), expired("good")],
       now: () => NOW,
       db: fake.db,
@@ -534,6 +539,7 @@ describe("A takarito eles aga", () => {
     let output = "";
     const code = await main(["--apply"], (text) => (output += text), {
       env: { [APPLY_ENV]: "1", DOCUMENT_STORE_ROOT: "/nem-letezo" },
+      fetchAttachments: async () => [],
       fetchRows: async () => [expired("own")],
       now: () => NOW,
       db: fake.db,

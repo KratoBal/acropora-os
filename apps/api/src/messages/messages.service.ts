@@ -4,6 +4,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  GoneException,
   Inject,
   Injectable,
   Logger,
@@ -740,6 +741,8 @@ export class MessagesService {
     if (row.messageId === null && row.uploadedByUserId !== user.id)
       throw attachmentNotFound();
     if (row.message?.deletedAt) throw attachmentNotFound();
+    // the retention cleanup took the file (180 days, t-20261205-dokumodell-torlo): the row stays to say so, and the answer is 410
+    if (row.expiredAt) throw attachmentExpired();
     if (!this.store) throw attachmentNotFound();
     const thumbnail = variant === "thumbnail" && row.thumbnailKey !== null;
     const bytes = await this.store.get({
@@ -1181,6 +1184,11 @@ export class MessagesService {
       );
 
     const attachmentIds: string[] = [];
+    // an expired attachment has no bytes to copy: say so, instead of the "not available now" a missing file would get
+    if (source.attachments.some((attachment) => attachment.expiredAt))
+      throw new GoneException(
+        "Az üzenet csatolmánya lejárt (180 nap után a fájl törlődik), ezért nem továbbítható.",
+      );
     for (const attachment of source.attachments) {
       const bytes = this.store
         ? await this.store.get({
@@ -2001,6 +2009,7 @@ function toAttachment(row: {
   contentType: string;
   sizeBytes: number;
   thumbnailKey: string | null;
+  expiredAt: Date | null;
 }): MessageAttachmentItem {
   return {
     id: row.id,
@@ -2008,8 +2017,17 @@ function toAttachment(row: {
     fileName: row.fileName,
     contentType: row.contentType,
     sizeBytes: row.sizeBytes,
-    hasThumbnail: row.thumbnailKey !== null,
+    // an expired attachment's thumbnail went with its file
+    hasThumbnail: row.thumbnailKey !== null && !row.expiredAt,
+    expired: Boolean(row.expiredAt),
   };
+}
+
+/** The retention cleanup took the file; the row says when (t-20261205-dokumodell-torlo). */
+function attachmentExpired(): GoneException {
+  return new GoneException(
+    "A csatolmány lejárt: a belső beszélgetések csatolmánya 180 nap után törlődik.",
+  );
 }
 
 /** A reakciók összesítve, a négy támogatott jel sorrendjében. */
