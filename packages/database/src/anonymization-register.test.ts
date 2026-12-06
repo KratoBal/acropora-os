@@ -48,12 +48,19 @@ describe("anonymization register against prisma/schema.prisma", () => {
     assert.ok(fieldCount > 1000, `only ${fieldCount} fields found`);
   });
 
-  it("keeps the open company-data decision visible on its kinds", () => {
-    const pending = Object.entries(ANONYMIZATION_KINDS)
-      .filter(([, kind]) => "pendingDecision" in kind)
-      .map(([name]) => name)
-      .sort();
-    assert.deepEqual(pending, ["partyName", "partyTaxNumber"]);
+  it("has no open decision left: company names and tax numbers are anonymized too (decided 2026-12-06)", () => {
+    const pending = Object.entries(ANONYMIZATION_KINDS).filter(
+      ([, kind]) => "pendingDecision" in kind,
+    );
+    assert.deepEqual(pending, []);
+    for (const name of ["partyName", "partyTaxNumber"] as const) {
+      assert.equal(ANONYMIZATION_KINDS[name].action, "pseudonymize", name);
+      assert.equal(
+        ANONYMIZATION_KINDS[name].naturalPersonRows,
+        "pseudonymize",
+        name,
+      );
+    }
   });
 });
 

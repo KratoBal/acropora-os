@@ -187,6 +187,10 @@ describe(
         REAL.personalTaxId,
         REAL.iban,
         REAL.account,
+        // company data is anonymized too (decided 2026-12-06)
+        "Teszt Kft",
+        "12345678-2-42",
+        "Teszt Beszallito Bt.",
       ])
         assert.ok(!text.includes(value), "a real value survived the run");
       assert.equal(

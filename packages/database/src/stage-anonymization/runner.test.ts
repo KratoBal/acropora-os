@@ -326,10 +326,12 @@ describe("a clean run", () => {
     assert.equal(c1.taxNumber, engine.personalTaxId(REAL.personalTaxId));
     assert.equal(c1.notes, `Hívja ${engine.personName(REAL.person)}`);
     assert.equal(c1.loyaltyPoints, 10);
-    // the company keeps its name and tax number (the open decision), its e-mail goes
+    // the company goes too (decided 2026-12-06): a fake name and a fake, format-valid tax number
     const c2 = db.tables.Customer![1]!;
-    assert.equal(c2.displayName, REAL.company);
-    assert.equal(c2.taxNumber, REAL.companyTax);
+    assert.notEqual(c2.displayName, REAL.company);
+    assert.match(String(c2.displayName), / Kft\.$/);
+    assert.notEqual(c2.taxNumber, REAL.companyTax);
+    assert.match(String(c2.taxNumber), /^\d{8}-\d-\d{2}$/);
     assert.equal(c2.email, engine.email("iroda@pelda.hu"));
     assert.equal(db.tables.User![0]!.passwordHash, "stage-only-hash");
     assert.deepEqual(db.tables.Session, []);
@@ -343,10 +345,10 @@ describe("a clean run", () => {
     assert.deepEqual(result.dictionarySizes, {
       email: 3,
       phone: 1,
-      taxNumber: 1,
+      taxNumber: 3,
       iban: 1,
       account: 1,
-      name: 4,
+      name: 6,
     });
   });
 
@@ -413,37 +415,44 @@ describe("a clean run", () => {
     );
   });
 
-  it("requires a company tax number sample only when the kinds table makes company fakes (while the company data is kept, none exist)", async () => {
-    // the table as it stands: a company's tax number is KEPT, so the default list leaves companyTaxNumber out and the run passes
-    assert.equal(ANONYMIZATION_KINDS.partyTaxNumber.action, "keep");
-    const pseudonymizing = {
-      ...ANONYMIZATION_KINDS,
-      partyTaxNumber: {
-        ...ANONYMIZATION_KINDS.partyTaxNumber,
-        action: "pseudonymize" as const,
-      },
-    };
+  it("requires a company tax number sample while the kinds table makes company fakes, and none when it keeps the company data", async () => {
+    // the table as it stands (decided 2026-12-06): a company's tax number is anonymized too, so a run with a company row passes
+    assert.equal(ANONYMIZATION_KINDS.partyTaxNumber.action, "pseudonymize");
     const withCompany = await runAnonymization(
-      options(new MemoryDatabase(NAME, source()), { kinds: pseudonymizing }),
+      options(new MemoryDatabase(NAME, source())),
     );
     assert.equal(
       withCompany.report.sections.find((s) => s.name === "formats")!.passed,
       true,
     );
-    // no company row, so no company fake: the format check now names the kind
+    // no company row, so no company fake: the format check names the kind instead of passing silently
+    const withoutCompanyRows = {
+      ...source(),
+      Customer: source().Customer!.slice(0, 1),
+      Order: source().Order!.slice(0, 1),
+    };
     const noCompany = await runAnonymization(
-      options(
-        new MemoryDatabase(NAME, {
-          ...source(),
-          Customer: source().Customer!.slice(0, 1),
-          Order: source().Order!.slice(0, 1),
-        }),
-        { kinds: pseudonymizing },
-      ),
+      options(new MemoryDatabase(NAME, withoutCompanyRows)),
     );
     assert.deepEqual(
       noCompany.report.sections.find((s) => s.name === "formats")!.problems,
       ["companyTaxNumber: no sample was given, so nothing was checked"],
+    );
+    // a table that keeps the company data makes no company fake, so it needs no sample
+    const keeping = {
+      ...ANONYMIZATION_KINDS,
+      partyName: { ...ANONYMIZATION_KINDS.partyName, action: "keep" as const },
+      partyTaxNumber: {
+        ...ANONYMIZATION_KINDS.partyTaxNumber,
+        action: "keep" as const,
+      },
+    };
+    const kept = await runAnonymization(
+      options(new MemoryDatabase(NAME, withoutCompanyRows), { kinds: keeping }),
+    );
+    assert.equal(
+      kept.report.sections.find((s) => s.name === "formats")!.passed,
+      true,
     );
   });
 
@@ -458,6 +467,43 @@ describe("a clean run", () => {
         !error.message.includes("Hívja"),
     );
     assert.equal(db.tables.Customer![0]!.email, REAL.personEmail);
+  });
+
+  it("follows the register into JSON: a company's name in a payload is replaced when the register anonymizes company data, and kept when it keeps it", async () => {
+    const withPayload = () => ({
+      ...source(),
+      AuditLog: [
+        {
+          id: "a3",
+          action: "login",
+          payload: { customer: { name: REAL.company, type: "COMPANY" } },
+        },
+      ],
+    });
+    const db = new MemoryDatabase(NAME, withPayload());
+    const result = await runAnonymization(options(db));
+    assert.equal(result.swapAllowed, true);
+    const payload = db.tables.AuditLog![0]!.payload as {
+      customer: { name: string };
+    };
+    assert.notEqual(payload.customer.name, REAL.company);
+    const engine = createPseudonymizer(
+      "proba-kulcs-nem-valodi-0123456789-abcdef-xyz",
+    );
+    assert.equal(payload.customer.name, engine.personName(REAL.company));
+    const keeping = {
+      ...ANONYMIZATION_KINDS,
+      partyName: { ...ANONYMIZATION_KINDS.partyName, action: "keep" as const },
+      partyTaxNumber: {
+        ...ANONYMIZATION_KINDS.partyTaxNumber,
+        action: "keep" as const,
+      },
+    };
+    const keptDb = new MemoryDatabase(NAME, withPayload());
+    await runAnonymization(options(keptDb, { kinds: keeping }));
+    assert.deepEqual(keptDb.tables.AuditLog![0]!.payload, {
+      customer: { name: REAL.company, type: "COMPANY" },
+    });
   });
 
   it("writes back only the rows that changed", async () => {
@@ -582,7 +628,8 @@ describe("the gate refuses", () => {
     );
   });
 
-  it("does not take a company's kept name or tax number for a leak (the dictionary holds natural persons only)", async () => {
+  it("hunts a company's real name and tax numbers too once the register anonymizes them, and only a KEPT company stays out of the dictionary", async () => {
+    // anonymized (the table as it stands): the company's real values are in the dictionary and the run finds none of them
     const result = await runAnonymization(
       options(new MemoryDatabase(NAME, source())),
     );
@@ -591,9 +638,26 @@ describe("the gate refuses", () => {
         .passed,
       true,
     );
-    assert.ok(
-      result.dictionarySizes.taxNumber === 1 &&
-        result.dictionarySizes.name === 4,
+    assert.equal(result.dictionarySizes.taxNumber, 3);
+    assert.equal(result.dictionarySizes.name, 6);
+    // kept: the kept values would be false hits, so the dictionary holds natural persons only
+    const keeping = {
+      ...ANONYMIZATION_KINDS,
+      partyName: { ...ANONYMIZATION_KINDS.partyName, action: "keep" as const },
+      partyTaxNumber: {
+        ...ANONYMIZATION_KINDS.partyTaxNumber,
+        action: "keep" as const,
+      },
+    };
+    const kept = await runAnonymization(
+      options(new MemoryDatabase(NAME, source()), { kinds: keeping }),
     );
+    assert.equal(
+      kept.report.sections.find((s) => s.name === "residualPersonalData")!
+        .passed,
+      true,
+    );
+    assert.equal(kept.dictionarySizes.taxNumber, 1);
+    assert.equal(kept.dictionarySizes.name, 4);
   });
 });

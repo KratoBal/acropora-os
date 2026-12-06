@@ -57,14 +57,13 @@ export interface AnonymizationKind {
 }
 
 /**
- * Company names and tax numbers: the plan PROPOSES to keep them, and the
- * owner has not decided yet (plan section 4, point 3). Changing this one line
- * changes both kinds that depend on the decision.
+ * Company names and tax numbers: DECIDED, anonymized too (2026-12-06; the owner approved the anonymization run on the test system
+ * and left this point to the cautious direction, task b7b-teszt-anonimizalas). The plan of 2026-10-12 (section 4, point 3) proposed
+ * to keep them; a test system that holds a customer's company name and tax number is still a customer's data, and a fake company
+ * costs nothing but realism. A company gets a fake `... Kft.` name and a format-valid fake company tax number; a sole trader and a
+ * private person were always pseudonymized. Changing this one line changes both kinds that depend on it.
  */
-const COMPANY_DATA_ACTION: AnonymizationAction = "keep";
-
-const COMPANY_DATA_DECISION =
-  "Plan 2026-10-12 section 4 point 3: may the names and tax numbers of legal persons stay on stage? Sole traders are pseudonymized either way.";
+const COMPANY_DATA_ACTION: AnonymizationAction = "pseudonymize";
 
 export const ANONYMIZATION_KINDS = {
   generatedIdentifier: {
@@ -105,14 +104,12 @@ export const ANONYMIZATION_KINDS = {
   partyName: {
     action: COMPANY_DATA_ACTION,
     naturalPersonRows: "pseudonymize",
-    pendingDecision: COMPANY_DATA_DECISION,
     description:
       "The name of a counterparty that can be a company or a natural person (customer, supplier, invoice partner, bank counterparty).",
   },
   partyTaxNumber: {
     action: COMPANY_DATA_ACTION,
     naturalPersonRows: "pseudonymize",
-    pendingDecision: COMPANY_DATA_DECISION,
     description:
       "The tax number or EU VAT number of a counterparty, or a key derived from it.",
   },
