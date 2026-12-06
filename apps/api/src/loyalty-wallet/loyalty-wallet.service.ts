@@ -21,6 +21,10 @@ import {
   type PassWebService,
 } from "./apple-pass.js";
 import { applePassAuthToken } from "./apple-pass-auth.js";
+import {
+  certificateExpiry,
+  type AppleCertificateExpiry,
+} from "./certificate-expiry.js";
 import { WalletRunsRepository } from "./wallet-runs.js";
 import {
   GoogleAccessTokens,
@@ -211,6 +215,21 @@ export class LoyaltyWalletLinks implements OnApplicationBootstrap {
    */
   appleReady(): boolean {
     return this.ready && this.config.apple !== null;
+  }
+
+  /**
+   * The Apple certificates' expiry dates for the health view (task wallet-tanusitvany-lejarat): null when Apple is not set up. Read from the
+   * PEMs loaded at start, so a renewed file takes effect with the restart, the same as the signing itself.
+   */
+  appleCertificateExpiry(
+    now: Date = new Date(),
+  ): AppleCertificateExpiry | null {
+    const apple = this.config.apple;
+    if (!this.ready || !apple) return null;
+    return {
+      signer: certificateExpiry(apple.signerCertPem, now),
+      wwdr: certificateExpiry(apple.wwdrPem, now),
+    };
   }
 
   private link(
