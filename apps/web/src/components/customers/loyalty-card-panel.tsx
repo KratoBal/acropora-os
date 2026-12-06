@@ -1,5 +1,5 @@
 "use client";
-import { Alert, Button, Card } from "@acropora/ui";
+import { Alert, Button, Card, ConfirmDialog } from "@acropora/ui";
 import type { LoyaltyCardRequestResult } from "@acropora/types";
 import { useState } from "react";
 
@@ -23,6 +23,10 @@ export function LoyaltyCardPanel({
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState<LoyaltyCardRequestResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [revokeOpen, setRevokeOpen] = useState(false);
+  const [revoking, setRevoking] = useState(false);
+  const [revoked, setRevoked] = useState(false);
+  const [revokeError, setRevokeError] = useState<string | null>(null);
   const email = savedEmail?.trim() || null;
 
   const send = async () => {
@@ -40,6 +44,25 @@ export function LoyaltyCardPanel({
       );
     } finally {
       setBusy(false);
+    }
+  };
+
+  const revoke = async () => {
+    if (revoking) return;
+    setRevoking(true);
+    setRevokeError(null);
+    setRevoked(false);
+    try {
+      await customersApi.revokeWalletLinks(token, customerId);
+      setRevoked(true);
+    } catch (cause) {
+      setRevokeError(
+        cause instanceof Error
+          ? cause.message
+          : "A Wallet linkek visszavonása nem sikerült.",
+      );
+    } finally {
+      setRevoking(false);
     }
   };
 
@@ -93,6 +116,52 @@ export function LoyaltyCardPanel({
           description={error}
         />
       ) : null}
+      <div className="mt-6 border-t pt-4">
+        <h3 className="text-sm font-semibold">Wallet letöltő linkek</h3>
+        <p className="mt-1 text-sm text-muted">
+          A kártya-levélben az Apple és a Google Wallet linkje 180 napig él. Ha
+          a levél rossz kézbe kerülhetett, itt zárhatod le a vevő eddig kiadott
+          összes linkjét; a telefonra már felvett kártya marad.
+        </p>
+        <Button
+          type="button"
+          variant="secondary"
+          className="mt-3"
+          disabled={revoking}
+          onClick={() => setRevokeOpen(true)}
+        >
+          Wallet linkek visszavonása
+        </Button>
+        {revoked ? (
+          <Alert
+            className="mt-4"
+            variant="info"
+            title="A Wallet linkek visszavonva"
+            description="A vevő eddig kiadott linkjei már nem működnek. A kártya e-mailből újra kiküldhető: az új levélben élő link van."
+          />
+        ) : null}
+        {revokeError ? (
+          <Alert
+            className="mt-4"
+            variant="danger"
+            title="A visszavonás nem sikerült"
+            description={revokeError}
+          />
+        ) : null}
+      </div>
+      <ConfirmDialog
+        open={revokeOpen}
+        title="Visszavonod a vevő Wallet letöltő linkjeit?"
+        consequence="A vevőnek eddig e-mailben kiküldött minden Apple és Google Wallet link megszűnik: aki megnyitja, azt látja, hogy a link nem érvényes. A telefonra már felvett kártya marad, és frissül tovább."
+        recovery="A visszavonás nem vonható vissza, de a kártya e-mailből újra kiküldhető, az új levélben már élő link van."
+        confirmLabel="Visszavonom"
+        busy={revoking}
+        onConfirm={() => {
+          setRevokeOpen(false);
+          void revoke();
+        }}
+        onCancel={() => setRevokeOpen(false)}
+      />
     </Card>
   );
 }

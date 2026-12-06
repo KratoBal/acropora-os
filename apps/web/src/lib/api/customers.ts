@@ -47,6 +47,17 @@ export const customersApi = {
       },
     );
   },
+  /**
+   * A vevő minden eddig kiadott Wallet letöltő linkjének visszavonása (B56, task b56-wallet-visszavonas): a levélben lévő Apple és
+   * Google linkek ezután "nem érvényes" választ adnak. A telepített kártyát nem érinti. Jog: vevők kezelése.
+   */
+  revokeWalletLinks(token: string, id: string) {
+    return apiRequest<{ revoked: boolean; walletLinkVersion: number }>(
+      `/loyalty-wallet/customers/${encodeURIComponent(id)}/revoke-links`,
+      token,
+      { method: "POST" },
+    );
+  },
   /** A vevő rendelései (kártya 5cb844bf), a legújabb elöl, az adatlapjuk útjával. */
   orders(token: string, id: string, signal?: AbortSignal) {
     return apiRequest<CustomerOrderListResponse>(
