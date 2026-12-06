@@ -72,6 +72,9 @@ interface Entry {
   lastFailure: number;
 }
 
+/** the hint when only the reservation, not a lock, is full */
+const RESERVED_RETRY_SECONDS = 5;
+
 export interface ThrottleDecision {
   readonly allowed: boolean;
   /** whole seconds until the earliest retry; 0 when allowed */
@@ -88,11 +91,28 @@ export function accountKey(email: string): string {
 export class LoginThrottle {
   private readonly accounts = new Map<string, Entry>();
   private readonly addresses = new Map<string, Entry>();
+  /**
+   * ATTEMPTS ADMITTED BUT NOT YET ANSWERED, per account and per address. The
+   * password check (scrypt) sits between the question and the failure count,
+   * so N wrong passwords sent AT ONCE would all be asked before any of them
+   * had counted, and all would reach scrypt (barracuda, #3257). `acquire`
+   * therefore reserves a place, and a place counts like a failure until
+   * `release` hands it back. Bounded by the requests in flight, not by time.
+   */
+  private readonly pendingAccounts = new Map<string, number>();
+  private readonly pendingAddresses = new Map<string, number>();
 
   constructor(
     private readonly options: LoginThrottleOptions = DEFAULT_LOGIN_THROTTLE,
     private readonly now: () => number = Date.now,
   ) {}
+
+  /** how many attempts are in flight now (for the test that nothing leaks) */
+  get pending(): number {
+    let n = 0;
+    for (const v of this.pendingAccounts.values()) n += v;
+    return n;
+  }
 
   /** how many accounts and addresses are remembered now (for the test of the bound) */
   get size(): { accounts: number; addresses: number } {
@@ -109,6 +129,59 @@ export class LoginThrottle {
     return wait > 0
       ? { allowed: false, retryAfterSeconds: Math.ceil(wait / 1000) }
       : { allowed: true, retryAfterSeconds: 0 };
+  }
+
+  /**
+   * Asked BEFORE the password is checked, and it RESERVES a place: the attempt
+   * is admitted only while the failures already counted PLUS the attempts in
+   * flight stay under the limit, for the account and for the address. Every
+   * admitted attempt must end in `release` (a `finally`). Refusing for a full
+   * reservation is not a lock: the in-flight attempts may yet succeed, so the
+   * retry hint is short.
+   */
+  acquire(address: string, account: string): ThrottleDecision {
+    const locked = this.check(address, account);
+    if (!locked.allowed) return locked;
+    const now = this.now();
+    const accountLoad =
+      this.activeFailures(this.accounts.get(account), now) +
+      (this.pendingAccounts.get(account) ?? 0);
+    const addressLoad =
+      this.activeFailures(this.addresses.get(address), now) +
+      (this.pendingAddresses.get(address) ?? 0);
+    if (
+      accountLoad >= this.options.accountFailures ||
+      addressLoad >= this.options.addressFailures
+    )
+      return { allowed: false, retryAfterSeconds: RESERVED_RETRY_SECONDS };
+    this.pendingAccounts.set(
+      account,
+      (this.pendingAccounts.get(account) ?? 0) + 1,
+    );
+    this.pendingAddresses.set(
+      address,
+      (this.pendingAddresses.get(address) ?? 0) + 1,
+    );
+    return { allowed: true, retryAfterSeconds: 0 };
+  }
+
+  /** Hands back the place `acquire` reserved. Call it AFTER `recordFailure` / `recordSuccess`. */
+  release(address: string, account: string): void {
+    this.unreserve(this.pendingAccounts, account);
+    this.unreserve(this.pendingAddresses, address);
+  }
+
+  private unreserve(table: Map<string, number>, key: string): void {
+    const left = (table.get(key) ?? 0) - 1;
+    if (left > 0) table.set(key, left);
+    else table.delete(key);
+  }
+
+  /** Failures that still count: a window that has ended counts for nothing. */
+  private activeFailures(entry: Entry | undefined, now: number): number {
+    return entry && now - entry.windowStart < this.options.windowMs
+      ? entry.failures
+      : 0;
   }
 
   /** A wrong password or unknown account. Returns true if this failure locked the ACCOUNT. */

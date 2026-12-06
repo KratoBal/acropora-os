@@ -215,6 +215,12 @@ jelszó ellenőrzése ELŐTT egy közös fékre kérdez (`auth/login-throttle.ts
 - Csak a SIKERTELEN próbálkozás számít. Fiókonként (a beírt e-mail cím,
   levágva és kisbetűsítve, akkor is, ha ilyen fiók nincs) 15 percen belül 5
   hiba zárol; címenként (az `X-Forwarded-For` első eleme) 30 hiba zárol.
+- A fék a PÁRHUZAMOS kéréseket is fogja: a jelszó ellenőrzése (scrypt) előtt
+  minden kérés FOGLAL egy helyet a fiókon és a címen, és a már számolt hibák
+  plusz a folyamatban lévő próbák együtt nem érhetik el a határt. Egy hullámban
+  tehát legfeljebb 5 (fiókonként) illetve 30 (címenként) próba jut el a
+  jelszó-ellenőrzésig, a többi `429`; a foglalás a válasz után (`finally`)
+  felszabadul.
 - Zárolt fióknál vagy címen a válasz `429`, `Retry-After` fejléccel és
   magyar mondattal, a jelszót ellenőrzés nélkül. A visszautasított kérés nem
   számít bele, tehát a zárolás kopogtatással nem hosszabbítható.

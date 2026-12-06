@@ -150,6 +150,68 @@ describe("LoginThrottle: the account", () => {
   });
 });
 
+describe("LoginThrottle: the reservation (attempts at once)", () => {
+  const a = accountKey("kolléga@acropora.hu");
+
+  it("admits only as many attempts at once as the account limit, however many ask", () => {
+    const t = throttleWith(clock());
+    let admitted = 0;
+    for (let i = 0; i < 20; i += 1)
+      if (t.acquire(`10.0.0.${i}`, a).allowed) admitted += 1;
+    assert.equal(admitted, 5);
+  });
+
+  it("counts a failure that is already recorded together with those in flight", () => {
+    const t = throttleWith(clock());
+    failTimes(t, "1.1.1.1", a, 3);
+    let admitted = 0;
+    for (let i = 0; i < 10; i += 1)
+      if (t.acquire("2.2.2.2", a).allowed) admitted += 1;
+    assert.equal(admitted, 2);
+  });
+
+  it("admits only as many at once as the address limit, across accounts", () => {
+    const t = throttleWith(clock());
+    let admitted = 0;
+    for (let i = 0; i < 60; i += 1)
+      if (t.acquire("2.2.2.2", accountKey(`k${i}@acropora.hu`)).allowed)
+        admitted += 1;
+    assert.equal(admitted, 30);
+  });
+
+  it("gives the place back on release, so a correct login does not use one up", () => {
+    const t = throttleWith(clock());
+    for (let round = 0; round < 50; round += 1) {
+      assert.equal(t.acquire("1.1.1.1", a).allowed, true);
+      t.release("1.1.1.1", a);
+    }
+    assert.equal(t.pending, 0);
+  });
+
+  it("refuses for a full reservation with a short hint, not a lock", () => {
+    const t = throttleWith(clock());
+    for (let i = 0; i < 5; i += 1) t.acquire("1.1.1.1", a);
+    const refused = t.acquire("1.1.1.1", a);
+    assert.equal(refused.allowed, false);
+    assert.ok(refused.retryAfterSeconds <= 10);
+    // nothing was counted: once the five are released without a failure it is open
+    for (let i = 0; i < 5; i += 1) t.release("1.1.1.1", a);
+    assert.equal(t.acquire("1.1.1.1", a).allowed, true);
+  });
+
+  it("locks when the admitted attempts end as failures, and then refuses with the full wait", () => {
+    const t = throttleWith(clock());
+    for (let i = 0; i < 5; i += 1) t.acquire("1.1.1.1", a);
+    for (let i = 0; i < 5; i += 1) {
+      t.recordFailure("1.1.1.1", a);
+      t.release("1.1.1.1", a);
+    }
+    const decision = t.acquire("1.1.1.1", a);
+    assert.equal(decision.allowed, false);
+    assert.equal(decision.retryAfterSeconds, WINDOW / 1000);
+  });
+});
+
 describe("LoginThrottle: the address", () => {
   it("locks one address after thirty failures across many accounts, and only that one", () => {
     const c = clock();
@@ -389,6 +451,56 @@ describe("AuthController: the brake on both password logins", () => {
         error instanceof HttpException && error.getStatus() === 429,
     );
     assert.equal(headers["Retry-After"], "900");
+  });
+
+  it("admits at most five of twenty wrong passwords sent AT ONCE; the rest get 429 before the password check", async () => {
+    // a password check that stays open until the test lets it go
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const state = { calls: 0 };
+    const authService = {
+      loginWithPassword: async () => {
+        state.calls += 1;
+        await gate;
+        throw new UnauthorizedException("rossz");
+      },
+    } as unknown as AuthService;
+    const throttle = new LoginThrottle();
+    const controller = new AuthController(authService, process.env, throttle);
+
+    const wave = Array.from({ length: 20 }, () =>
+      attempt(controller).then(
+        () => "ok",
+        (error: unknown) =>
+          error instanceof HttpException ? error.getStatus() : "other",
+      ),
+    );
+    // the refused ones answer at once; the five admitted ones wait on the gate
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(state.calls, 5, "only five reached the password check");
+    open();
+    const results = await Promise.all(wave);
+    assert.equal(results.filter((r) => r === 429).length, 15);
+    assert.equal(results.filter((r) => r === 401).length, 5);
+    assert.equal(throttle.pending, 0, "every reservation was handed back");
+
+    // and the five failures counted: the account is now locked for the full wait
+    await assert.rejects(
+      attempt(controller),
+      (error: unknown) =>
+        error instanceof HttpException && error.getStatus() === 429,
+    );
+    assert.equal(state.calls, 5);
+  });
+
+  it("hands the reservation back when the password check throws something else", async () => {
+    const { authService } = service(["down"]);
+    const throttle = new LoginThrottle();
+    const controller = new AuthController(authService, process.env, throttle);
+    await assert.rejects(attempt(controller), ServiceUnavailableException);
+    assert.equal(throttle.pending, 0);
   });
 
   it("does not lock a second colleague who types from the same address", async () => {

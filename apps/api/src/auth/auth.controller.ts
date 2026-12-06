@@ -61,7 +61,10 @@ export class AuthController {
   /**
    * THE CREDENTIAL CHECK BEHIND BOTH LOGINS, BEHIND THE BRAKE. Asked first, so
    * a locked account or address is refused before scrypt runs (the refusal is
-   * not counted, or a victim could be kept locked by knocking). Only the
+   * not counted, or a victim could be kept locked by knocking). The brake also
+   * RESERVES a place for the attempt until it is answered, so attempts sent
+   * at once cannot all slip through before the first failure has counted
+   * (`LoginThrottle.acquire`; the `finally` hands the place back). Only the
    * "wrong credentials" answer counts as a failure: a database error is not
    * the caller's guess. A correct login clears the account's count.
    */
@@ -73,7 +76,7 @@ export class AuthController {
   ): Promise<Session> {
     const address = request ? callerAddress(request) : "unknown";
     const account = accountKey(body.email);
-    const decision = this.loginThrottle.check(address, account);
+    const decision = this.loginThrottle.acquire(address, account);
     if (!decision.allowed) {
       response?.setHeader?.("Retry-After", String(decision.retryAfterSeconds));
       throw loginTooManyRequests(decision.retryAfterSeconds);
@@ -90,6 +93,10 @@ export class AuthController {
       if (error instanceof UnauthorizedException)
         this.loginThrottle.recordFailure(address, account);
       throw error;
+    } finally {
+      // after the failure is counted, so no moment exists where neither the
+      // failure nor the reservation holds the place
+      this.loginThrottle.release(address, account);
     }
   }
 
