@@ -129,18 +129,22 @@ The trial starts an API instance on the TEMPORARY database. A real provider is n
 The owner approved anonymizing the real customer data that sits in the TEST (stage) OS database. Everything below is a HOST step
 (root or the Docker user on the stage machine `acropora-ai-stage-01`); the order is the owner's: backup, re-measure what could
 refill the real data, run on a copy (the counts), swap, post-check. **Not run on the host yet.** The names that only the host knows
-are fill-ins in step 0: Coolify gives containers generated names, and nothing here guesses them.
+are measured from the Coolify API (read only, 2026-12-06 22:10, acrobot) or read by one `docker ps` line in step 0: the Postgres
+container is named by its Coolify uuid, the API container is `<uuid>-<timestamp>` and only the host can say the exact name.
 
-**Step 0, once: the fill-ins.** Run the three read-only lines and write the answers into the variables of the next block.
-
-```
-docker ps --format '{{.Names}}' | grep -i postgres          # the stage OS Postgres (NOT the commerce one)
-docker ps --format '{{.Names}}' | grep -i 'api'             # the stage OS API
-docker exec <the API container> node -e 'const u=new URL(process.env.DATABASE_URL);console.log(u.username, u.pathname.slice(1))'   # user and database name, no password
-```
+**Step 0, once: the names.** Measured: the stage OS Postgres is the container `dbpcyjbsbl2gfwtpn1ppw4vc` (Coolify resource
+`acropora-staging-postgres`, user `acropora`, database `acropora_staging`); the stage API is the Coolify application
+`acropora-stage-api` (uuid `vrjxxwffsxytstq8oepgbhii`). The one name only the host knows is the API container; the other two
+lines are read-only checks:
 
 ```
-export PG=<postgres container> API=<api container> PGUSER=<user> STAGEDB=<database> D=$(date +%Y%m%d)
+docker ps --format '{{.Names}}' | grep vrjxxwffsxytstq8oepgbhii      # the stage API container: exactly one line expected
+docker exec dbpcyjbsbl2gfwtpn1ppw4vc psql -U acropora -d acropora_staging -Atc 'select current_database()'      # must print acropora_staging
+ls -la /var/backups /root 2>/dev/null | grep -i 'stage\|staging\|\.dump\|\.sql'      # hand-made dumps of the old data: each one is real data too
+```
+
+```
+export PG=dbpcyjbsbl2gfwtpn1ppw4vc API=<the line the first command printed> PGUSER=acropora STAGEDB=acropora_staging D=$(date +%Y%m%d)
 umask 077 && mkdir -p /var/backups/stage-anon && cd /var/backups/stage-anon      # root-only: the files below hold REAL data
 ```
 
@@ -157,12 +161,16 @@ directory, never copied off the machine; it is deleted when the owner says the s
 sync does not run and the stock-outbox worker is off). Re-check from the stage API container, names only, never values:
 
 ```
+docker exec $API sh -c 'env | grep -E "^(UNAS_[A-Z_]*(SYNC|WORKER)[A-Z_]*_ENABLED|GMAIL_TICKET_INTAKE_ENABLED|TICKET_MAIL_REDIRECT_TO|PUSH_REDIRECT_TO_USER_IDS)="'
 docker exec $API sh -c 'env | sed "s/=.*//" | grep -Ei "UNAS|MAIL|IMAP|GMAIL|SZAMLAZZ|NAV_|FOXPOST|GLS|OUTBOX|WORKER|CRON|SYNC" | sort'
 ```
 
-Every integration named there must be off or without a credential on the stage. Two vectors that are not in the API: the Coolify
-**scheduled backups of the stage Postgres** and any restore from them (they hold the pre-run data), and a manual UNAS or mailbox
-import by a person. Writing down the answer for each, with the date, is the gate for step 3: a refilled stage makes the rest pointless.
+The first line prints the switches as `key=value` (no secret among them). An empty value in the Coolify API is NOT proof of "off" (its
+token shows every value empty), so only this command on the host can say; a sync or worker flag must be `false` or absent. The second
+lists every integration key by name: each must be off or without a credential on the stage. Vectors that are not in the API: Coolify's
+**scheduled backups of the stage Postgres** (measured 2026-12-06 22:10: none, `GET /databases/<uuid>/backups` returns `[]`),
+hand-made dump files on the host (the `ls` in step 0: each one holds the pre-run data), and a manual UNAS or mailbox import by a
+person. Writing down the answer for each, with the date, is the gate for step 3: a refilled stage makes the rest pointless.
 
 **Step 3, restore the copy into a temporary database** (the runner refuses any other name):
 
@@ -191,11 +199,11 @@ Stop any other container that uses the stage database (a worker) the same way fi
 
 **Step 6, the post-check: the real values are gone, and the counts are equal.** Independent of the runner's own scan, it asks the
 old and the new database the same question: for every customer, order and address, is any personal value still the one it was? The
-query is `packages/database/prisma/stage-anonymize-postcheck-values.sql` (hashes only; tested on a local Postgres with a planted leak).
+query is `packages/database/sql/stage-anonymize-postcheck-values.sql` (hashes only; tested on a local Postgres with a planted leak).
 
 ```
-cd <the repository root> && docker exec -i $PG psql -U $PGUSER -d stage_pre_anon_$D -At -F, < packages/database/prisma/stage-anonymize-postcheck-values.sql > /var/backups/stage-anon/pre-hashes-$D.csv
-{ printf '%s\n' 'CREATE TEMP TABLE pre(tbl text, col text, id text, h text);' 'COPY pre FROM STDIN WITH (FORMAT csv);'; cat /var/backups/stage-anon/pre-hashes-$D.csv; printf '%s\n' '\.' 'CREATE TEMP TABLE cur AS'; cat packages/database/prisma/stage-anonymize-postcheck-values.sql; printf '%s\n' 'SELECT pre.tbl, pre.col, count(*) AS compared, count(*) FILTER (WHERE pre.h = cur.h) AS unchanged FROM pre JOIN cur USING (tbl, col, id) GROUP BY 1, 2 ORDER BY 1, 2;'; } | docker exec -i $PG psql -U $PGUSER -d $STAGEDB -v ON_ERROR_STOP=1 -At -F' '
+cd <the repository root> && docker exec -i $PG psql -U $PGUSER -d stage_pre_anon_$D -At -F, < packages/database/sql/stage-anonymize-postcheck-values.sql > /var/backups/stage-anon/pre-hashes-$D.csv
+{ printf '%s\n' 'CREATE TEMP TABLE pre(tbl text, col text, id text, h text);' 'COPY pre FROM STDIN WITH (FORMAT csv);'; cat /var/backups/stage-anon/pre-hashes-$D.csv; printf '%s\n' '\.' 'CREATE TEMP TABLE cur AS'; cat packages/database/sql/stage-anonymize-postcheck-values.sql; printf '%s\n' 'SELECT pre.tbl, pre.col, count(*) AS compared, count(*) FILTER (WHERE pre.h = cur.h) AS unchanged FROM pre JOIN cur USING (tbl, col, id) GROUP BY 1, 2 ORDER BY 1, 2;'; } | docker exec -i $PG psql -U $PGUSER -d $STAGEDB -v ON_ERROR_STOP=1 -At -F' '
 ```
 
 Pass: every line has `unchanged` 0 and `compared` above 0, and `rowCounts` in the report was equal. A line with `unchanged` above 0 is a
