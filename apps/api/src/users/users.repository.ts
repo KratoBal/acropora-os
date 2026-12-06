@@ -11,6 +11,7 @@ import type {
 
 import { listOrderBy } from "../common/list-sort.js";
 import { hashPassword } from "./password.util.js";
+import { retryOnSerializationConflict } from "../common/transaction-retry.util.js";
 import { revokeUserSessions } from "./session-revocation.js";
 import { DEFAULT_SIGNING_CODE } from "../worksheets/worksheet-signing-code.js";
 import { userAuditMetadata } from "./user-audit.js";
@@ -377,66 +378,86 @@ export class UsersRepository extends Repository {
   }
 
   setPassword(id: string, input: SetUserPasswordDto, actorId: string) {
-    return prisma.$transaction(
-      async (tx) => {
-        await tx.user.findUniqueOrThrow({ where: { id } });
-        const passwordHash = await hashPassword(input.password);
-        const user = await tx.user.update({
-          where: { id },
-          data: { passwordHash, passwordUpdatedAt: new Date() },
-        });
-        // the old password's sessions end in the same transaction (B31)
-        const revoked = await revokeUserSessions(tx, id);
-        await this.event(tx, "user.password-changed", id, actorId, {});
-        await tx.auditLog.create({
-          data: {
-            userId: actorId,
-            action: "user.password-changed",
-            entityType: "User",
-            entityId: id,
-            metadata: {
-              changedFields: ["password"],
-              targetUserId: id,
-              revokedSessions: revoked.user,
-              revokedAssistantSessions: revoked.assistant,
-            } satisfies Prisma.JsonObject,
-          },
-        });
-        return toUserDetail(
-          user,
-          await this.szerepekOlvasasa(tx, user.id),
-          await this.kepessegekOlvasasa(tx, user.id),
-        );
-      },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    // a Serializable transaction can lose to a concurrent write of the same
+    // row (the target's sliding session expiry, now that the sessions are
+    // written here too): P2034, so retry the WHOLE transaction (barracuda, #3258)
+    return retryOnSerializationConflict(() =>
+      prisma.$transaction(
+        async (tx) => {
+          await tx.user.findUniqueOrThrow({ where: { id } });
+          const passwordHash = await hashPassword(input.password);
+          const user = await tx.user.update({
+            where: { id },
+            data: { passwordHash, passwordUpdatedAt: new Date() },
+          });
+          // the old password's sessions end in the same transaction (B31)
+          const revoked = await revokeUserSessions(tx, id);
+          await this.event(tx, "user.password-changed", id, actorId, {});
+          await tx.auditLog.create({
+            data: {
+              userId: actorId,
+              action: "user.password-changed",
+              entityType: "User",
+              entityId: id,
+              metadata: {
+                changedFields: ["password"],
+                targetUserId: id,
+                revokedSessions: revoked.user,
+                revokedAssistantSessions: revoked.assistant,
+              } satisfies Prisma.JsonObject,
+            },
+          });
+          return toUserDetail(
+            user,
+            await this.szerepekOlvasasa(tx, user.id),
+            await this.kepessegekOlvasasa(tx, user.id),
+          );
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      ),
     );
   }
 
   setActive(id: string, isActive: boolean, actorId: string) {
-    return prisma.$transaction(
-      async (tx) => {
-        const user = await tx.user.update({
-          where: { id },
-          data: { isActive },
-        });
-        const eventType = isActive ? "user.activated" : "user.deactivated";
-        await this.event(tx, eventType, id, actorId, { email: user.email });
-        await tx.auditLog.create({
-          data: {
-            userId: actorId,
-            action: eventType,
-            entityType: "User",
-            entityId: id,
-            metadata: { email: user.email } satisfies Prisma.JsonObject,
-          },
-        });
-        return toUserDetail(
-          user,
-          await this.szerepekOlvasasa(tx, user.id),
-          await this.kepessegekOlvasasa(tx, user.id),
-        );
-      },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    // a Serializable transaction can lose to a concurrent write of the same
+    // row (the target's sliding session expiry, now that the sessions are
+    // written here too): P2034, so retry the WHOLE transaction (barracuda, #3258)
+    return retryOnSerializationConflict(() =>
+      prisma.$transaction(
+        async (tx) => {
+          const user = await tx.user.update({
+            where: { id },
+            data: { isActive },
+          });
+          // a deactivated account's sessions end now, in the same transaction:
+          // without it, reactivating the account would bring its old sessions
+          // back (the per-request `isActive` check only hides them meanwhile)
+          const revoked = isActive ? null : await revokeUserSessions(tx, id);
+          const eventType = isActive ? "user.activated" : "user.deactivated";
+          await this.event(tx, eventType, id, actorId, { email: user.email });
+          await tx.auditLog.create({
+            data: {
+              userId: actorId,
+              action: eventType,
+              entityType: "User",
+              entityId: id,
+              metadata: {
+                email: user.email,
+                ...(revoked && {
+                  revokedSessions: revoked.user,
+                  revokedAssistantSessions: revoked.assistant,
+                }),
+              } satisfies Prisma.JsonObject,
+            },
+          });
+          return toUserDetail(
+            user,
+            await this.szerepekOlvasasa(tx, user.id),
+            await this.kepessegekOlvasasa(tx, user.id),
+          );
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      ),
     );
   }
 
