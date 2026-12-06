@@ -36,8 +36,9 @@ code touches a database yet: the runner works on an adapter (`RunnerDatabase`), 
    residualPersonalData, formats, invariants, correlations, workingTrial) must each be present exactly once, and a missing or
    repeated one fails the gate in a `gateStructure` section that names it. The format check needs a sample of fake e-mail,
    phone, IBAN and personal tax id on every run (a source that has none of one of them is a run that did not look). A company
-   tax number sample is required only while the kinds table makes company fakes: the company data is KEPT today (the open
-   decision), so no company fake exists and none is required.
+   tax number sample is required only while the kinds table makes company fakes: the company data is ANONYMIZED since
+   2026-12-06 (see the decisions below), so a company fake exists and the sample is required; a table that keeps the company
+   data makes no fake and needs none.
 
 ## What the run needs
 
@@ -130,10 +131,22 @@ The trial starts an API instance on the TEMPORARY database. A real provider is n
   matches. Keyset paging (the adapter reads `WHERE (key) > (last key) ORDER BY key`, so a delete or an update between pages moves
   nothing) rules out both; a different reader must do the same.
 
-- **Open decision (the owner): company names and tax numbers** are kept for now (`COMPANY_DATA_ACTION` in the register: one line
-  changes it, and a company then gets a fake `... Kft.` name). A sole trader and a private person are always pseudonymized.
-- **Open decision (the owner): typo duplicates.** The fakes are deterministic per exact value (folded for case and spacing), so two
-  spellings of one customer stay two fakes. Testing typo duplicates needs a costlier, character-wise scheme.
+- **Decided 2026-12-06 (task b7b-teszt-anonimizalas): company names and tax numbers are anonymized too.** The owner approved
+  anonymizing the real customer data on the test machine (20:36 UTC, "b mehet") and left the two open points to the developer, in
+  the cautious direction. `COMPANY_DATA_ACTION` in the register is `pseudonymize`: a company gets a fake `<family> <given> Kft.`
+  name and a format-valid fake company tax number, the same real value always gets the same fake, and the JSON scrubber and the
+  residual dictionary follow the register (a company's real name and tax numbers are hunted for after the run, like a person's).
+  A sole trader and a private person were always pseudonymized. The register fields this reaches: 16 name fields and 16 tax
+  number fields (customers, suppliers, orders, invoices, NAV and incoming documents, bank counterparties, contracts).
+  **Limit, to watch in the working trial:** a supplier's or partner's fake no longer says who it is, so a flow that matches a
+  document to a supplier by a REAL tax number typed by hand, or that compares a stored tax number with our OWN company's one,
+  stops matching on the stage. Matches between stored values stay consistent (the fake is deterministic per value).
+  Another limit: the JSON scrubber fakes a company's name with a person-like name (no `Kft.`), unlike a column, so the same
+  company can read differently in a column and in a JSON payload.
+- **Decided 2026-12-06: typo duplicates stay as they are, and this is the privacy-safe side.** The fakes are deterministic per
+  exact value (folded for case and spacing), so two spellings of one customer stay two fakes. That never keeps a real value; it
+  only means a duplicate pair a person would merge by eye stays a pair on the stage. A character-wise scheme would cost a
+  weaker guarantee (a fake derived from similar text can resemble the real one), so it is not built.
 - **A name written alone** (a bare surname) is not found or replaced: only full names (two words or more) are in the dictionary.
 - **A phone number written without a prefix** is not replaced by the text scrubber (nothing says it is a phone); the residual scan
   finds it by its national digits and fails the gate.

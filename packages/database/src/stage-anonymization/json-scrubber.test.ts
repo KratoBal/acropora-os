@@ -83,7 +83,7 @@ describe("structured values", () => {
 });
 
 describe("names", () => {
-  it("keeps a name that is not under a person-like key (a product, a warehouse), and a company's name while the decision is open", () => {
+  it("keeps a name that is not under a person-like key (a product, a warehouse), and, with the scrubber's own default, a company's name (the runner passes the register's action)", () => {
     const out = scrub({
       product: { name: "Vízkezelő szer" },
       customer: {
