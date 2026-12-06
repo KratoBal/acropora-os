@@ -4,6 +4,8 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import * as Notifications from "expo-notifications";
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
+import { useEffect } from "react";
+import { Appearance } from "react-native";
 
 import { LockedScreen } from "@/components/LockedScreen";
 import { RestoringScreen } from "@/components/RestoringScreen";
@@ -16,6 +18,7 @@ import { foregroundNotificationFor } from "@/lib/notifications/push-foreground";
 import { MessagesBadgeSync } from "@/components/messages/MessagesBadge";
 import { usePushNavigation } from "@/lib/notifications/usePushNavigation";
 import { queryClient } from "@/lib/query-client";
+import { nativeSchemeFor } from "@/lib/theme/theme-preference";
 import { useAppTheme } from "@/lib/theme/useAppTheme";
 
 /**
@@ -47,8 +50,18 @@ export default function RootLayout() {
    * SÖTÉT ikonokat (világos háttérhez) -- fordítva a `scheme` nevéhez
    * képest, ezért `scheme === "dark" ? "light" : "dark"`.
    */
-  const { scheme } = useAppTheme();
+  const { scheme, preference } = useAppTheme();
   const statusBarStyle = scheme === "dark" ? "light" : "dark";
+
+  /**
+   * AZ ÁLLAPOTSÁV iOS-EN AZ ABLAK NATÍV STÍLUSÁT KÖVETI (SDK 58 ÓTA). Az Info.plist
+   * `UIViewControllerBasedStatusBarAppearance` értéke true, így a `StatusBar style` iOS-en nem hat; ha a rendszer sötét, az app
+   * világos, az állapotsáv fehér a világos háttéren (Balázs telefonos próbája, 2026-12-06 21:38). Az ablak stílusát az app
+   * választásához kötjük; "system" esetén "unspecified", a rendszer állását követi (lásd `nativeSchemeFor`).
+   */
+  useEffect(() => {
+    Appearance.setColorScheme(nativeSchemeFor(preference));
+  }, [preference]);
 
   // Checked before anything else mounts. A missing or unreadable server
   // address used to throw while `config/env.ts` was being imported, which

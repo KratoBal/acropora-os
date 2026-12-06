@@ -28,3 +28,22 @@ export function resolveColorScheme(input: {
   if (effective !== "system") return effective;
   return input.system ?? "dark";
 }
+
+/**
+ * A KÉSZÜLÉK ABLAKÁNAK (NATÍV) STÍLUSA -- az app választásához igazítva (task t-20261206-expo-sdk58, a 21:38-as telefonos próba).
+ *
+ * A MÉRT OK: az Expo SDK 58 az iOS `Info.plist`-be `UIViewControllerBasedStatusBarAppearance = true`-t ír (lokális
+ * `expo prebuild`-del mérve). Ekkor a React Native `StatusBar barStyle` iOS-en NEM hat: az állapotsáv stílusát az ablak natív
+ * stílusa adja. Ha a telefon SÖTÉT rendszerbeállításon van, az app viszont a mentett VILÁGOS választást használja, az állapotsáv
+ * fehér ikonokat kap a világos háttéren.
+ *
+ * A javítás: a natív ablak stílusát is az app választásához kötjük (`Appearance.setColorScheme`). "light" vagy "dark" választás
+ * esetén azt adjuk át, "system" (vagy még be nem töltött választás) esetén "unspecified" (a React Native 0.88 `ColorSchemeOverride` értéke a visszaállításra): a rendszer saját állását követi.
+ */
+export function nativeSchemeFor(
+  preference: ThemePreference | null,
+): ColorScheme | "unspecified" {
+  return preference === "light" || preference === "dark"
+    ? preference
+    : "unspecified";
+}
