@@ -57,6 +57,29 @@ workflow job 2 (the secret): kerelem.mjs kiad  ->  eas-cli@24.8.0 ... production
 
 Until step 6 both paths work side by side, on purpose. To go back at any point: promote the fleet robot to Release Manager again.
 
+## What runs next to the token (and what is done about it)
+
+An approved release run is not only this repository's request module: the REPOSITORY's code runs in it, next to the release token.
+Three places (barracuda, #3262):
+
+1. **The dependencies' install scripts.** `npm ci` runs every dependency's lifecycle script (`postinstall` and the like). The workflow
+   runs `npm ci --prefix apps/mobile --ignore-scripts` instead. In the app's lockfile exactly one package carries an install script
+   (`unrs-resolver`, a lint resolver the bundler does not use). **Measured on a clean checkout of `main` (2026-12-06):** `npm ci --ignore-scripts` installed 857 packages in 12 s, and `expo export` bundled both `--platform ios` (28 s, a 5.6 MB Hermes bundle) and `--platform android` (18 s) from it: the bundling an OTA does works without the install scripts. (A hosted runner's time and memory are not measured.) That step does not see the secret, but it could write into the runner's
+   file system; hence the next point.
+2. **Which eas-cli runs.** `npx` prefers a `node_modules/.bin/eas` found in the repository, so a change that put one there would run its
+   own code next to the token. The workflow installs `eas-cli@24.8.0` separately, OUTSIDE the repository
+   (`npm install --prefix "$RUNNER_TEMP/eas" eas-cli@24.8.0 --ignore-scripts`) and `kerelem.mjs` starts it by its absolute path (`EAS_BIN`).
+   A real run REFUSES to start without `EAS_BIN`, or with one inside the repository, and never falls back to `npx`.
+3. **The project's own configuration, which eas-cli evaluates with the token in its environment:** `app.config.js`, `eas.json`,
+   `metro.config.js` (Metro bundles the OTA), `package.json` and the lockfile. **This part cannot be taken out of the run**: eas-cli
+   loads them in the same process that holds the token. It is covered by review, not by isolation: those files are Code Owners'
+   (`.github/CODEOWNERS`), and the approver sees, in the validation job's summary, the commits that touched `apps/mobile` since the
+   previous request, before approving.
+
+What stays open, said out loud: the app's JavaScript is what an OTA ships to the phones anyway, but stealing the token is more than that
+(a lasting right to release without approval). The approval covers a run of the code as it stands on `main`; the Code Owners rule and the
+summary exist so that the approver has seen what changed in what runs.
+
 ## What it does not close
 
 - **An Android APK link** (`production-apk`, distributed internally): whoever can run a build can produce one; whom the link is given to is

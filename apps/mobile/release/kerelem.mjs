@@ -22,7 +22,8 @@
 // Unknown keys are an ERROR (a `platform`, a `profile`, a `branch` the workflow was never meant to take).
 
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** The eas-cli version, in ONE place (the OTA script on the fleet side pins the same one). */
@@ -74,9 +75,14 @@ export function ellenoriz(obj) {
   };
 }
 
-/** The commands a request runs, as ARGUMENT LISTS (no shell, no string to split). cwd is relative to the repository root. */
-export function parancsok(kerelem) {
-  const eas = ["npx", "--yes", EAS_CLI];
+/** How the dry run and the summary name the eas-cli; a REAL run uses the binary EAS_BIN points to (see `easBin`), never npx. */
+export const EAS_NEV = ["npx", "--yes", EAS_CLI];
+
+/**
+ * The commands a request runs, as ARGUMENT LISTS (no shell, no string to split). cwd is relative to the repository root.
+ * `eas` is the command that starts eas-cli: the dry run and the summary pass the npx form, a real run passes [EAS_BIN].
+ */
+export function parancsok(kerelem, eas = EAS_NEV) {
   switch (kerelem.tipus) {
     case "ota":
       return [
@@ -157,12 +163,38 @@ function alapFuttato({ argv, cwd, env }) {
 }
 
 /**
+ * The eas-cli binary of a REAL run: EAS_BIN, an absolute path to an existing file OUTSIDE the repository. The release job installs
+ * eas-cli there with `--ignore-scripts`; a run never resolves it through npx, because npx prefers a `node_modules/.bin/eas` of the
+ * repository, and a main that carries one would then run its own code next to the token (barracuda, #3262). Returns { bin } or { hiba }.
+ */
+export function easBin(env = process.env, repo = process.cwd()) {
+  const bin = env.EAS_BIN;
+  if (!bin || !isAbsolute(bin))
+    return {
+      hiba: "az EAS_BIN egy abszolút út kell legyen (az eas-cli a repón kívül, --ignore-scripts mellett telepítve)",
+    };
+  const rel = relative(resolve(repo), resolve(bin));
+  if (rel === "" || (!rel.startsWith("..") && !isAbsolute(rel)))
+    return {
+      hiba: "az EAS_BIN nem lehet a repón belül (egy main-nel érkező fájl nem futhat a token mellett)",
+    };
+  if (!existsSync(bin)) return { hiba: `az EAS_BIN nem létezik: ${bin}` };
+  return { bin };
+}
+
+/**
  * Runs a (validated) request. `szaraz` prints and returns 0. A real run needs EXPO_TOKEN in the environment (the job gives it to this
- * step only) and stops at the first failing command, returning its code. The runner is injected so a test never starts eas-cli.
+ * step only) and EAS_BIN (see `easBin`), and stops at the first failing command, returning its code. The runner is injected so a
+ * test never starts eas-cli.
  */
 export function futtat(
   kerelem,
-  { runner = alapFuttato, env = process.env, ir = (s) => console.log(s) } = {},
+  {
+    runner = alapFuttato,
+    env = process.env,
+    ir = (s) => console.log(s),
+    repo = process.cwd(),
+  } = {},
 ) {
   const lista = parancsok(kerelem);
   if (lista.length === 0) {
@@ -180,7 +212,12 @@ export function futtat(
     );
     return { kod: 2, futott: false };
   }
-  for (const p of lista) {
+  const b = easBin(env, repo);
+  if (b.hiba) {
+    ir(`MEGÁLLOK: ${b.hiba}.`);
+    return { kod: 2, futott: false };
+  }
+  for (const p of parancsok(kerelem, [b.bin])) {
     ir(`=== ${p.nev} ===`);
     const kod = runner({ argv: p.argv, cwd: p.cwd, env });
     if (kod !== 0) return { kod, futott: true };

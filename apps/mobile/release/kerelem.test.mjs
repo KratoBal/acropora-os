@@ -9,12 +9,13 @@ import {
   existsSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
   EAS_CLI,
+  easBin,
   ellenoriz,
   futtat,
   osszefoglalo,
@@ -188,31 +189,101 @@ describe("futtat: száraz, token nélkül, hibával, sikerrel", () => {
     assert.match(ki.join("\n"), /futna: npx --yes eas-cli@/);
   });
 
+  // a fake eas-cli OUTSIDE the repository (the release job installs the real one under $RUNNER_TEMP)
+  const kulso = () => {
+    const mappa = mkdtempSync(join(tmpdir(), "eas-bin-"));
+    const bin = join(mappa, "eas");
+    writeFileSync(bin, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    return { mappa, bin };
+  };
+
   it("a tényleges futás token nélkül megáll (2), és nem hív futtatót", () => {
     const { lista, runner } = hivasok();
     const r = futtat(ota(), { runner, env: {}, ir: () => {} });
     assert.deepEqual([r.kod, r.futott, lista.length], [2, false, 0]);
   });
 
-  it("a tényleges futás a futtatót a cwd-vel és a környezettel hívja, a token a környezetből jön", () => {
+  it("a tényleges futás EAS_BIN nélkül is megáll (2): npx-re NEM esik vissza", () => {
     const { lista, runner } = hivasok();
+    const ki = [];
     const r = futtat(ota(), {
       runner,
-      env: { EXPO_TOKEN: "ertek" },
-      ir: () => {},
+      env: { EXPO_TOKEN: "x" },
+      ir: (s) => ki.push(s),
     });
-    assert.deepEqual([r.kod, r.futott, lista.length], [0, true, 1]);
-    assert.equal(lista[0].cwd, "apps/mobile");
-    assert.equal(lista[0].env.EXPO_TOKEN, "ertek");
+    assert.deepEqual([r.kod, r.futott, lista.length], [2, false, 0]);
+    assert.match(ki.join("\n"), /EAS_BIN/);
+  });
+
+  it("a tényleges futás a futtatót a cwd-vel és a környezettel hívja, az eas az EAS_BIN, a token a környezetből jön", () => {
+    const { mappa, bin } = kulso();
+    try {
+      const { lista, runner } = hivasok();
+      const r = futtat(ota(), {
+        runner,
+        env: { EXPO_TOKEN: "ertek", EAS_BIN: bin },
+        ir: () => {},
+      });
+      assert.deepEqual([r.kod, r.futott, lista.length], [0, true, 1]);
+      assert.equal(lista[0].cwd, "apps/mobile");
+      assert.equal(lista[0].env.EXPO_TOKEN, "ertek");
+      assert.equal(
+        lista[0].argv[0],
+        bin,
+        "az eas-cli a megadott binárisból indul",
+      );
+      assert.ok(
+        !lista[0].argv.includes("npx"),
+        "nincs npx a tényleges futásban",
+      );
+      assert.equal(lista[0].argv[1], "update");
+    } finally {
+      rmSync(mappa, { recursive: true, force: true });
+    }
   });
 
   it("a hibakódot továbbadja", () => {
-    const r = futtat(ota(), {
-      runner: () => 7,
-      env: { EXPO_TOKEN: "x" },
-      ir: () => {},
-    });
-    assert.deepEqual([r.kod, r.futott], [7, true]);
+    const { mappa, bin } = kulso();
+    try {
+      const r = futtat(ota(), {
+        runner: () => 7,
+        env: { EXPO_TOKEN: "x", EAS_BIN: bin },
+        ir: () => {},
+      });
+      assert.deepEqual([r.kod, r.futott], [7, true]);
+    } finally {
+      rmSync(mappa, { recursive: true, force: true });
+    }
+  });
+
+  it("az EAS_BIN: abszolút, létező, a repón KÍVÜL", () => {
+    const { mappa, bin } = kulso();
+    try {
+      assert.deepEqual(easBin({ EAS_BIN: bin }, "/repo/nincs-itt"), { bin });
+      assert.match(easBin({}).hiba, /abszolút/);
+      assert.match(easBin({ EAS_BIN: "eas" }).hiba, /abszolút/);
+      assert.match(
+        easBin({ EAS_BIN: "node_modules/.bin/eas" }).hiba,
+        /abszolút/,
+      );
+      // a repón belüli bináris (egy main-nel jött node_modules/.bin/eas) elutasítva
+      assert.match(
+        easBin({ EAS_BIN: join(mappa, "eas") }, mappa).hiba,
+        /repón belül/,
+      );
+      assert.match(
+        easBin({ EAS_BIN: resolve(mappa, "alatta", "eas") }, mappa).hiba,
+        /repón belül/,
+      );
+      assert.match(
+        easBin({ EAS_BIN: join(mappa, "nincs") }, "/repo/nincs-itt").hiba,
+        /nem létezik/,
+      );
+      // a szülő mappa nem „belül”: a repo a bináris testvére
+      assert.deepEqual(easBin({ EAS_BIN: bin }, join(mappa, "repo")), { bin });
+    } finally {
+      rmSync(mappa, { recursive: true, force: true });
+    }
   });
 
   it("a nincs nem hív futtatót, token nélkül sem hiba", () => {
