@@ -4,6 +4,8 @@ import { describe, it } from "node:test";
 import {
   buildTrialEnvironment,
   databaseNameOfUrl,
+  withDatabaseName,
+  withRedisDatabase,
 } from "./trial-environment.js";
 
 /*
@@ -94,5 +96,38 @@ describe("buildTrialEnvironment", () => {
       "stage_anon_tmp_a",
     );
     assert.equal(databaseNameOfUrl("postgresql://u:p@h/"), null);
+  });
+});
+
+describe("the stage container's two substitutions", () => {
+  it("withDatabaseName swaps only the database name, the credentials and the host stay", () => {
+    assert.equal(
+      withDatabaseName(
+        "postgresql://acropora:s3cret@pg-host:5432/acropora_staging?schema=public",
+        "stage_anon_tmp_20261207",
+      ),
+      "postgresql://acropora:s3cret@pg-host:5432/stage_anon_tmp_20261207?schema=public",
+    );
+  });
+
+  it("withRedisDatabase moves the URL to another logical database and keeps the credentials and the host", () => {
+    assert.equal(
+      withRedisDatabase("redis://:pw@redis-host:6379/0", 15),
+      "redis://:pw@redis-host:6379/15",
+    );
+    assert.equal(
+      withRedisDatabase("redis://redis-host:6379", 3),
+      "redis://redis-host:6379/3",
+    );
+  });
+
+  it("withRedisDatabase refuses a database that is not an integer from 0 to 15, without echoing the URL", () => {
+    for (const bad of [-1, 16, 1.5, Number.NaN]) {
+      assert.throws(
+        () => withRedisDatabase("redis://:pw@h:6379", bad),
+        (error: Error) =>
+          error instanceof RangeError && !error.message.includes("pw"),
+      );
+    }
   });
 });
