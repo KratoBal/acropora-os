@@ -11,6 +11,7 @@ import type {
 
 import { listOrderBy } from "../common/list-sort.js";
 import { hashPassword } from "./password.util.js";
+import { revokeUserSessions } from "./session-revocation.js";
 import { DEFAULT_SIGNING_CODE } from "../worksheets/worksheet-signing-code.js";
 import { userAuditMetadata } from "./user-audit.js";
 import { USER_LIST_SORT } from "./user-list-sort.js";
@@ -384,6 +385,8 @@ export class UsersRepository extends Repository {
           where: { id },
           data: { passwordHash, passwordUpdatedAt: new Date() },
         });
+        // the old password's sessions end in the same transaction (B31)
+        const revoked = await revokeUserSessions(tx, id);
         await this.event(tx, "user.password-changed", id, actorId, {});
         await tx.auditLog.create({
           data: {
@@ -394,6 +397,8 @@ export class UsersRepository extends Repository {
             metadata: {
               changedFields: ["password"],
               targetUserId: id,
+              revokedSessions: revoked.user,
+              revokedAssistantSessions: revoked.assistant,
             } satisfies Prisma.JsonObject,
           },
         });
