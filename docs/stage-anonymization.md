@@ -193,7 +193,7 @@ never an argument), the hash made by the application's own scheme, and a 0600 fi
 run only; the file is shredded after it):
 
 ```
-cd /var/backups/stage-anon && read -rs -p 'stage password (at least 10 characters): ' PW; echo
+umask 077 && cd /var/backups/stage-anon && read -rs -p 'stage password (at least 10 characters): ' PW; echo
 HASH=$(docker exec -u nestjs -w /app -e STAGE_ANON_PASSWORD="$PW" $API node node_modules/@acropora/database/dist/stage-anonymization/cli/hash-password.js)
 printf '%s\n' "STAGE_ANON_PSEUDONYM_KEY=$(openssl rand -hex 32)" "STAGE_ANON_SCAN_KEY=$(openssl rand -hex 32)" "STAGE_ANON_PASSWORD_HASH=$HASH" "STAGE_TRIAL_PASSWORD=$PW" "STAGE_ANON_DATABASE_NAME=stage_anon_tmp_$D" 'STAGE_TRIAL_REDIS_DB=15' 'STAGE_TRIAL_API_MAIN=/app/dist/main.js' > run-$D.env; unset PW
 cd /var/backups/stage-anon && docker exec -u nestjs -w /app --env-file run-$D.env $API node node_modules/@acropora/database/dist/stage-anonymization/cli/anonymize.js > report-$D.json; echo "gate exit code: $?"; shred -u run-$D.env
@@ -212,7 +212,7 @@ database copy, the trial and the report are the same; only the process is not in
 the migrations, so it MUST be replaced by `node`:
 
 ```
-cd /var/backups/stage-anon && { docker exec $API sh -c 'echo "DATABASE_URL=$DATABASE_URL"; echo "REDIS_URL=$REDIS_URL"'; cat run-$D.env; } > run2-$D.env
+(umask 077; cd /var/backups/stage-anon && { docker exec $API sh -c 'echo "DATABASE_URL=$DATABASE_URL"; echo "REDIS_URL=$REDIS_URL"'; cat run-$D.env; } > run2-$D.env)
 docker run --rm --user nestjs --workdir /app --network "$(docker inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' $API | cut -d' ' -f1)" --env-file run2-$D.env --entrypoint node "$(docker inspect -f '{{.Config.Image}}' $API)" node_modules/@acropora/database/dist/stage-anonymization/cli/anonymize.js > report-$D.json; echo "gate exit code: $?"; shred -u run2-$D.env run-$D.env
 ```
 
