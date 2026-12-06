@@ -29,6 +29,8 @@ describe(
     const tag = `${Date.now() % 100_000_000}`;
     const ids = new Set<string>();
     const rowIds: string[] = [];
+    // the audit line has a foreign key to a real user: the acting person is one (CI, #3255)
+    let actor = "";
     const mirror = new ContentMirrorService(new ContentMirrorRepository());
     const pairing = new ContentPairingService(new ContentPairingRepository());
     const day = (n: number) =>
@@ -68,8 +70,18 @@ describe(
         where: { contentId, status: "PENDING" },
       });
 
-    before(() => {
+    before(async () => {
       if (gate.mode === "refuse") throw new Error(gate.reason);
+      actor = (
+        await prisma.user.create({
+          data: {
+            email: `${tag}-pairing-actor@example.invalid`,
+            displayName: `${tag} actor`,
+            role: "MANAGER",
+          },
+          select: { id: true },
+        })
+      ).id;
     });
     after(async () => {
       const mirrored = await prisma.contentItem.findMany({
@@ -87,6 +99,7 @@ describe(
         where: { entityType: "ContentItem", entityId: { in: all } },
       });
       await prisma.contentItem.deleteMany({ where: { id: { in: all } } });
+      await prisma.user.deleteMany({ where: { id: actor } });
       nincsMaradek([
         {
           nev: "ContentItem (pairing test)",
@@ -110,7 +123,7 @@ describe(
       const result = await mirror.sync({
         channel: "FACEBOOK_POST",
         items: [post(1, 5)],
-        actorUserId: "nobody",
+        actorUserId: actor,
       });
       assert.equal(result.results[0]?.outcome, "skipped_possible_own");
       const suggestions = await pending(ready);
@@ -121,7 +134,7 @@ describe(
       const outcome = await pairing.confirm({
         contentId: ready,
         suggestionId: suggestions[0]!.id,
-        actorUserId: "nobody",
+        actorUserId: actor,
       });
       assert.deepEqual(outcome, { outcome: "paired" });
       const after = await item(ready);
@@ -138,7 +151,7 @@ describe(
       const again = await mirror.sync({
         channel: "FACEBOOK_POST",
         items: [post(1, 5)],
-        actorUserId: "nobody",
+        actorUserId: actor,
       });
       assert.equal(again.results[0]?.outcome, "skipped_own");
     });
@@ -151,7 +164,7 @@ describe(
       const held = await mirror.sync({
         channel: "FACEBOOK_POST",
         items: [post(30, 26), post(31, 26)],
-        actorUserId: "nobody",
+        actorUserId: actor,
       });
       assert.deepEqual(
         held.results.map((r) => r.outcome),
@@ -165,7 +178,7 @@ describe(
       await pairing.confirm({
         contentId: x,
         suggestionId: forA.id,
-        actorUserId: "nobody",
+        actorUserId: actor,
       });
       assert.equal(
         (await pending(x)).length,
@@ -175,7 +188,7 @@ describe(
       const next = await mirror.sync({
         channel: "FACEBOOK_POST",
         items: [post(30, 26), post(31, 26)],
-        actorUserId: "nobody",
+        actorUserId: actor,
       });
       assert.deepEqual(
         next.results.map((r) => r.outcome),
@@ -199,7 +212,7 @@ describe(
       await mirror.sync({
         channel: "FACEBOOK_POST",
         items: [post(32, 27)],
-        actorUserId: "nobody",
+        actorUserId: actor,
       });
       const [suggestion] = await pending(y);
       await prisma.contentPairingSuggestion.update({
@@ -211,7 +224,7 @@ describe(
           new ContentPairingRepository().pair({
             contentId: y,
             suggestionId: suggestion!.id,
-            actorUserId: "nobody",
+            actorUserId: actor,
             how: "x",
             post: {
               channel: "FACEBOOK_POST",
@@ -236,13 +249,13 @@ describe(
       await mirror.sync({
         channel: "FACEBOOK_POST",
         items: [post(2, 12, { state: "SCHEDULED" })],
-        actorUserId: "nobody",
+        actorUserId: actor,
       });
       const [suggestion] = await pending(scheduled);
       await pairing.confirm({
         contentId: scheduled,
         suggestionId: suggestion!.id,
-        actorUserId: "nobody",
+        actorUserId: actor,
       });
       const after = await item(scheduled);
       assert.equal(after.externalPostId, `9${tag}_2`);
@@ -260,7 +273,7 @@ describe(
       await mirror.sync({
         channel: "FACEBOOK_POST",
         items: [post(3, 15)],
-        actorUserId: "nobody",
+        actorUserId: actor,
       });
       const twin = await prisma.contentItem.findFirst({
         where: { externalPostId: `9${tag}_3`, origin: "MIRROR" },
@@ -298,7 +311,7 @@ describe(
       await pairing.confirm({
         contentId: sent,
         suggestionId,
-        actorUserId: "nobody",
+        actorUserId: actor,
       });
       assert.equal(
         await prisma.contentItem.count({
@@ -315,14 +328,14 @@ describe(
       await mirror.sync({
         channel: "FACEBOOK_POST",
         items: [post(4, 18)],
-        actorUserId: "nobody",
+        actorUserId: actor,
       });
       const [suggestion] = await pending(only);
       assert.deepEqual(
         await pairing.dismiss({
           contentId: only,
           suggestionId: suggestion!.id,
-          actorUserId: "nobody",
+          actorUserId: actor,
         }),
         { dismissed: true },
       );
@@ -331,14 +344,14 @@ describe(
           pairing.dismiss({
             contentId: only,
             suggestionId: suggestion!.id,
-            actorUserId: "nobody",
+            actorUserId: actor,
           }),
         ConflictException,
       );
       const next = await mirror.sync({
         channel: "FACEBOOK_POST",
         items: [post(4, 18)],
-        actorUserId: "nobody",
+        actorUserId: actor,
       });
       assert.equal(next.results[0]?.outcome, "created");
       assert.equal((await pending(only)).length, 0);
@@ -357,14 +370,14 @@ describe(
       const exactPost = post(5, 21);
       const first = await pairing.pairExact({
         contentId: exact,
-        actorUserId: "nobody",
+        actorUserId: actor,
         post: exactPost,
       });
       assert.deepEqual(first, { outcome: "paired" });
       assert.deepEqual(
         await pairing.pairExact({
           contentId: exact,
-          actorUserId: "nobody",
+          actorUserId: actor,
           post: exactPost,
         }),
         { outcome: "already_paired" },
@@ -373,7 +386,7 @@ describe(
         () =>
           pairing.pairExact({
             contentId: exact,
-            actorUserId: "nobody",
+            actorUserId: actor,
             post: post(6, 21),
           }),
         ConflictException,
@@ -384,7 +397,7 @@ describe(
         () =>
           pairing.pairExact({
             contentId: draft,
-            actorUserId: "nobody",
+            actorUserId: actor,
             post: post(7, 21),
           }),
         ConflictException,
@@ -405,7 +418,7 @@ describe(
         () =>
           pairing.pairExact({
             contentId: mirrored.id,
-            actorUserId: "nobody",
+            actorUserId: actor,
             post: post(9, 21),
           }),
         ConflictException,
@@ -416,7 +429,7 @@ describe(
         () =>
           pairing.pairExact({
             contentId: other,
-            actorUserId: "nobody",
+            actorUserId: actor,
             post: exactPost,
           }),
         ConflictException,

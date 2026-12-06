@@ -1,8 +1,8 @@
 "use client";
 
 import { PageHeader } from "@acropora/ui";
-import Link from "next/link";
 
+import { PilotBackLink } from "@/components/pilot/pilot-back-link";
 import { ContentDetailPanel } from "./content-detail-panel";
 
 /**
@@ -12,12 +12,8 @@ import { ContentDetailPanel } from "./content-detail-panel";
 export function ContentItemPage({ contentId }: { contentId: string }) {
   return (
     <div className="space-y-6">
+      <PilotBackLink href="/tartalom">Tartalom</PilotBackLink>
       <PageHeader title="Tartalmi tétel" description="A tétel részletei." />
-      <p className="text-sm">
-        <Link href="/tartalom" className="underline underline-offset-2">
-          Vissza a tartalomhoz
-        </Link>
-      </p>
       <ContentDetailPanel id={contentId} />
     </div>
   );
