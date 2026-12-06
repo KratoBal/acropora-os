@@ -9,7 +9,7 @@
  * Az ideiglenes fájlt a projekt gyökerén belül hozza létre (az EAS is oda teszi), és a végén törli.
  */
 import { spawnSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -68,5 +68,11 @@ try {
     process.exitCode = 1;
   }
 } finally {
-  rmSync(secretRoot, { recursive: true, force: true });
+  // only the folder this script made: a developer's clone may hold real content next to it
+  rmSync(secretDir, { recursive: true, force: true });
+  try {
+    rmdirSync(secretRoot); // removes the parent only when it is empty now
+  } catch {
+    /* not empty, or not there: leave it */
+  }
 }
