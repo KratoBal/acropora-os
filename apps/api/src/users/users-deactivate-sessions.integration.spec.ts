@@ -96,9 +96,11 @@ describe(
         () => auth.resolveToken(mobile.token!),
         UnauthorizedException,
       );
-      assert.equal(
-        await new SessionRepository().findAssistant(assistantToken),
-        null,
+      // `findAssistant` keeps answering for an ended row (it stays for audit);
+      // what ended is the session's ability to authenticate
+      await assert.rejects(
+        () => auth.resolveToken(assistantToken),
+        UnauthorizedException,
       );
       assert.equal(
         (await auth.resolveToken(otherSession.token!)).user.id,
