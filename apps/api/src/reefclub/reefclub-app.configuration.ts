@@ -1,6 +1,7 @@
 import { ValidationPipe, type INestApplication } from "@nestjs/common";
 
 import { applyHttpTimeouts } from "../http-timeouts.js";
+import { applySecurityHeaders } from "../security-headers.js";
 import { reefClubWebUrl } from "./reefclub-mail.js";
 
 /**
@@ -10,6 +11,7 @@ import { reefClubWebUrl } from "./reefclub-mail.js";
  * refused, not stripped (plan 3.1).
  */
 export function configureReefClubApp(app: INestApplication): void {
+  applySecurityHeaders(app);
   app.enableCors({ origin: reefClubWebUrl(), credentials: true });
   app.useGlobalPipes(
     new ValidationPipe({

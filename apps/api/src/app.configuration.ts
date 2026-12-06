@@ -1,6 +1,7 @@
 import { ValidationPipe, type INestApplication } from "@nestjs/common";
 
 import { applyHttpTimeouts } from "./http-timeouts.js";
+import { applySecurityHeaders } from "./security-headers.js";
 
 /**
  * Everything the running API is configured with, in one callable place.
@@ -12,6 +13,8 @@ import { applyHttpTimeouts } from "./http-timeouts.js";
  * on the default. That shape has cost this codebase two defects already.
  */
 export function configureApp(app: INestApplication): void {
+  // B22: before everything else, so every answer (also an error or a CORS refusal) carries the headers
+  applySecurityHeaders(app);
   app.enableCors({ origin: process.env.WEB_URL ?? "http://localhost:3000" });
   app.useGlobalPipes(
     new ValidationPipe({
