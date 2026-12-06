@@ -12,6 +12,8 @@ export interface PolicyOptions {
   imgSrc?: string[];
   frameSrc?: string[];
   connectSrc?: string[];
+  scriptSrc?: string[];
+  styleSrc?: string[];
 }
 
 export const HSTS: string;
