@@ -162,7 +162,7 @@ const SZANDEKOS_KIVETEL = new Set<string>([
    */
   "RELEASE_EVIDENCE_RESULT_DETAIL_JSON",
   /**
-   * NEM A FUTO ALKALMAZAS OLVASSA, hanem a `packages/database/prisma/stage-anonymize.ts` parancs, amit a stage
+   * NEM A FUTO ALKALMAZAS OLVASSA, hanem a `packages/database/src/stage-anonymization/cli/anonymize.ts` parancs (a `prisma/stage-anonymize.ts` vekony csomagolo), amit a stage
    * uzemeltetoje a HOSTON futtat, egy ideiglenes adatbazison (docs/stage-anonymization.md). A ket kulcs es a
    * jelszo-lenyomat egyetlen futasra keszul, es SEMMILYEN sablonba nem valo: egy .env.example vagy
    * .env.production.example fajlban egy kulcs helye tartosnak latszana, es ez a parancs azert vesz mindent
@@ -181,6 +181,11 @@ const SZANDEKOS_KIVETEL = new Set<string>([
   // csak ezt a kis keszletet kapja, ezert az atadas neven nevezi oket.
   "STAGE_TRIAL_PASSWORD",
   "STAGE_TRIAL_API_MAIN",
+  // A stage-anonimizalo parancs ket valtozoja a stage API KONTENERBEN futtatva (src/stage-anonymization/cli/anonymize.ts, task
+  // b7b-teszt-anonimizalas): az adatbazis nevenek cserejet (a kontener sajat DATABASE_URL-je a stage adatbazisat nevezi, a futas az
+  // ideiglenesen fut) es a munkaproba Redis-pingjenek logikai adatbazisat adja at. Host-parancs, egyetlen futasra: sablonba nem valo.
+  "STAGE_ANON_DATABASE_NAME",
+  "STAGE_TRIAL_REDIS_DB",
   "PATH",
   "HOME",
 ]);
