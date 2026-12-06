@@ -118,6 +118,8 @@ function details(entry: ContentCalendarEntry, queriedAt: string): string[] {
       return [
         CHANNEL_LABELS[entry.channel],
         CONTENT_STATE_LABELS[entry.state] ?? entry.state,
+        // a mirrored item is the outside original's picture: nothing to do on it here (B alak, S0)
+        ...(entry.origin === "MIRROR" ? ["tükrözött, csak olvasható"] : []),
       ];
     case "LIVESTOCK_ARRIVAL":
       return entry.quantity ? [`${entry.quantity} db`] : [];

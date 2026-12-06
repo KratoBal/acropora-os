@@ -19,6 +19,7 @@ import {
   budapestDayKey,
   startOfBudapestDay,
 } from "../../dashboard/budapest-day.js";
+import { assertNotMirrored } from "../content-origin.js";
 import { ContentResultsRepository } from "./content-results.repository.js";
 import { sumWeeks, summarize } from "./content-results.view.js";
 
@@ -87,6 +88,8 @@ export class ContentResultsService {
     if (isMachineRole(actor.role)) throw new ForbiddenException(MACHINE);
     const item = await this.repository.item(contentId);
     if (!item) throw new NotFoundException(NOT_FOUND);
+    // a mirrored item is read only (content-origin.ts): the weekly numbers are not typed onto it
+    assertNotMirrored(item.origin);
     if (!item.sentAt) throw new BadRequestException(NOT_SENT);
     if (!isRealDay(weekStart) || monday(weekStart) !== weekStart)
       throw new BadRequestException(NOT_MONDAY);

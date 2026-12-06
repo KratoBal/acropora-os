@@ -7,7 +7,7 @@ import {
 } from "@nestjs/common";
 
 import type { Prisma } from "@acropora/database";
-import type { ContentChannel } from "@acropora/types";
+import type { ContentChannel, ContentOrigin } from "@acropora/types";
 
 import { ArticleStepError } from "./article.repository.js";
 import { TeachingSourceStepError } from "./teaching-source.repository.js";
@@ -36,6 +36,7 @@ import {
   type ContentState,
 } from "./content-state.js";
 import { scheduleStanding, scheduleTargetFor } from "./content-schedule.js";
+import { assertNotMirrored, isMirrored } from "./content-origin.js";
 
 /**
  * A TARTALOM-SOR SZOLGÁLTATÁSA.
@@ -68,12 +69,19 @@ export class ContentService {
    * A SORRENDET NEM ÍRJA ÁT: a lista rendezése a lekérdezésé marad, ez csak
    * hozzátesz egy mezőt.
    */
-  private withMoves<T extends { state: ContentState; channel: ContentChannel }>(
-    items: T[],
-  ) {
+  private withMoves<
+    T extends {
+      state: ContentState;
+      channel: ContentChannel;
+      origin: ContentOrigin;
+    },
+  >(items: T[]) {
     return items.map((item) => ({
       ...item,
-      moves: moveOptions(item.state, item.channel),
+      // A TÜKRÖZÖTT TÉTELEN NINCS LÉPÉS: a forrása a külső felület, nálunk csak látszik (content-origin.ts)
+      moves: isMirrored(item.origin)
+        ? []
+        : moveOptions(item.state, item.channel),
     }));
   }
 
@@ -85,6 +93,8 @@ export class ContentService {
     const filter = waitingFor(role);
     return this.withMoves(
       await this.repository.list({
+        // a mirrored item never waits for anyone (content-origin.ts)
+        origin: "OWN",
         state: { in: filter.states },
         ...(filter.ownOnly
           ? {
@@ -122,6 +132,7 @@ export class ContentService {
     const shards = waitingOnMe(viewer);
     const items = await this.repository.list({
       OR: shards.map((shard) => ({
+        origin: "OWN" as const,
         state: { in: shard.states },
         ...(shard.scope === "own-author" ? { authorId: viewer.userId } : {}),
         ...(shard.scope === "own-reviewer"
@@ -144,6 +155,7 @@ export class ContentService {
   async waitingForImage() {
     return this.withMoves(
       await this.repository.list({
+        origin: "OWN",
         imageRequired: true,
         imageAttachedAt: null,
         state: { in: STATES_THAT_CAN_WAIT_FOR_IMAGE },
@@ -227,7 +239,9 @@ export class ContentService {
    * annal, ami tegnap keletkezett. A tobbi lista ugyanezt az elvet koveti.
    */
   async ideas() {
-    return this.withMoves(await this.repository.list({ state: "IDEA" }));
+    return this.withMoves(
+      await this.repository.list({ state: "IDEA", origin: "OWN" }),
+    );
   }
 
   async calendar(from: Date, to: Date) {
@@ -250,8 +264,11 @@ export class ContentService {
     // dátumot mutat: amikorra ütemezve van, és amikor a MI határidőnk lejár
     // rajta. Egy „ütemezve" felirat a lejárat nélkül eseménytelennek látszana,
     // holott ez az egyetlen állapotunk, amiben a semmittevésnek határideje van.
+    // A tükrözött ütemezett poszt NEM a mi gyújtózsinórunk alatt áll: a külső felületen valaki más ütemezte, a határidő nem a miénk
     const schedule =
-      item.state === "SCHEDULED" && item.scheduleAnchoredAt
+      item.state === "SCHEDULED" &&
+      item.scheduleAnchoredAt &&
+      !isMirrored(item.origin)
         ? scheduleStanding(
             { scheduleAnchoredAt: item.scheduleAnchoredAt },
             new Date(),
@@ -299,7 +316,9 @@ export class ContentService {
       history,
       blockers,
       schedule,
-      moves: moveOptions(item.state, item.channel),
+      moves: isMirrored(item.origin)
+        ? []
+        : moveOptions(item.state, item.channel),
       claims,
     };
   }
@@ -342,8 +361,11 @@ export class ContentService {
     actorCanApprove: boolean;
     actorUserId: string;
   }) {
-    // the channel decides one move (a published article's correction), so it is read first
-    const channel = await this.repository.channelOf(input.id);
+    // the channel decides one move (a published article's correction), so it is read first; the origin with it (one read)
+    const head = await this.repository.headOf(input.id);
+    // a mirrored item is read only: refused here, with the reason, before any rule about the move (content-origin.ts)
+    assertNotMirrored(head?.origin);
+    const channel = head?.channel ?? null;
     const planned = planTransition(input.from, input.to, channel ?? undefined);
 
     if (planned.kind === "refused") {
@@ -644,6 +666,7 @@ export class ContentService {
     */
     if (!item || item.authorId !== input.authorId)
       throw new NotFoundException("A tartalom nem található.");
+    assertNotMirrored(item.origin);
 
     if (!AGENT_REVISABLE_STATES.includes(item.state))
       throw new ConflictException(
@@ -704,6 +727,7 @@ export class ContentService {
       throw new BadRequestException("Az üres hozzászólás nem menthető.");
     await this.repository.detail(input.contentId).then((item) => {
       if (!item) throw new NotFoundException("A tartalom nem található.");
+      assertNotMirrored(item.origin);
     });
     return this.repository.addComment({ ...input, body: input.body.trim() });
   }

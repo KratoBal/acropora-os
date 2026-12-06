@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { Prisma, prisma } from "@acropora/database";
+import type { ContentOrigin } from "@acropora/types";
 import {
   CONTENT_RESULT_FIELDS,
   type ContentResultValues,
@@ -44,12 +45,15 @@ const weekView = (row: WeekRow): ContentResultWeek => ({
  */
 @Injectable()
 export class ContentResultsRepository {
-  item(
-    id: string,
-  ): Promise<{ id: string; sentAt: Date | null; state: string } | null> {
+  item(id: string): Promise<{
+    id: string;
+    sentAt: Date | null;
+    state: string;
+    origin: ContentOrigin;
+  } | null> {
     return prisma.contentItem.findUnique({
       where: { id },
-      select: { id: true, sentAt: true, state: true },
+      select: { id: true, sentAt: true, state: true, origin: true },
     });
   }
 

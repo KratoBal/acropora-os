@@ -20,6 +20,7 @@ const contentListSelect = {
   title: true,
   channel: true,
   state: true,
+  origin: true,
   imageRequired: true,
   imageAttachedAt: true,
   authorId: true,
@@ -63,7 +64,9 @@ export class ContentRepository {
 
   /** How many items wait for an approver, all channels: the count the approvers' home page shows. */
   countAwaitingApproval() {
-    return prisma.contentItem.count({ where: { state: "AWAITING_APPROVAL" } });
+    return prisma.contentItem.count({
+      where: { state: "AWAITING_APPROVAL", origin: "OWN" },
+    });
   }
 
   /**
@@ -73,7 +76,7 @@ export class ContentRepository {
    */
   async awaitingApprovalSince(): Promise<Date[]> {
     const rows = await prisma.contentItem.findMany({
-      where: { state: "AWAITING_APPROVAL" },
+      where: { state: "AWAITING_APPROVAL", origin: "OWN" },
       select: {
         updatedAt: true,
         stateEvents: {
@@ -90,6 +93,14 @@ export class ContentRepository {
   /** The manufacturer claims the item stands on (T5.3), with their output rule. */
   claimsOf(id: string, tx?: Prisma.TransactionClient) {
     return claimsOfContent(id, tx);
+  }
+
+  /** The item's channel AND origin in one read (a move needs both), or `null` when there is no such item. */
+  async headOf(id: string) {
+    return prisma.contentItem.findUnique({
+      where: { id },
+      select: { channel: true, origin: true },
+    });
   }
 
   /** The item's channel, or `null` when there is no such item. */
@@ -200,7 +211,8 @@ export class ContentRepository {
       await lockContentItems(tx, [input.id]);
       if (input.gate) await input.gate(tx);
       const result = await tx.contentItem.updateMany({
-        where: { id: input.id, state: input.from },
+        // `origin: "OWN"`: a mirrored item is read only, whatever path got here (content-origin.ts)
+        where: { id: input.id, state: input.from, origin: "OWN" },
         data: {
           state: input.to,
           ...(input.discardReason === undefined
@@ -290,7 +302,12 @@ export class ContentRepository {
   }): Promise<boolean> {
     return prisma.$transaction(async (tx) => {
       const result = await tx.contentItem.updateMany({
-        where: { id: input.id, state: { in: [...input.allowedStates] } },
+        // `origin: "OWN"`: a mirrored item is read only, whatever path got here (content-origin.ts)
+        where: {
+          id: input.id,
+          state: { in: [...input.allowedStates] },
+          origin: "OWN",
+        },
         data: input.data,
       });
 

@@ -9,6 +9,7 @@ import {
   type ContentCalendarSaleEntry,
   type ContentCalendarSaleSource,
   type ContentChannel,
+  type ContentOrigin,
   type ContentState,
   type LivestockArrivalCalendarState,
 } from "@acropora/types";
@@ -30,6 +31,7 @@ export interface ContentRow {
   title: string;
   channel: ContentChannel;
   state: ContentState;
+  origin: ContentOrigin;
   plannedFor: Date;
   scheduledFor: Date | null;
 }
@@ -90,6 +92,7 @@ export function contentEntry(row: ContentRow): ContentCalendarContentEntry {
     contentId: row.id,
     channel: row.channel,
     state: row.state,
+    origin: row.origin,
     scheduledFor: row.scheduledFor ? row.scheduledFor.toISOString() : null,
   };
 }

@@ -7,7 +7,9 @@ const api = vi.hoisted(() => ({ detail: vi.fn() }));
 
 vi.mock("@/lib/api/content", () => ({ contentApi: api }));
 // the results section has its own test (content-results-panel.component.test.tsx)
-vi.mock("./content-results-panel", () => ({ ContentResultsPanel: () => null }));
+vi.mock("./content-results-panel", () => ({
+  ContentResultsPanel: () => <div data-testid="results-panel" />,
+}));
 vi.mock("@/components/auth/auth-provider", () => ({
   useAuth: () => ({
     session: {
@@ -256,5 +258,34 @@ describe("the manufacturer claims the item stands on (T5.3)", () => {
     render(<ContentDetailPanel id="c1" />);
     await screen.findByText("A szöveg");
     expect(screen.queryByText(/Gyártói állítások/)).toBeNull();
+  });
+});
+
+/**
+ * A TÜKRÖZÖTT TÉTEL RÉSZLETE (B alak, S0). MI PIROSIT: ha a tükrözött tételen az eredmény-panel (kézzel vitt heti számok) megjelenik, a
+ * szerver úgyis elutasítaná az írást; ha a tükrözöttségről nincs szó a panelen; ha a saját tétel panelje is eltűnik.
+ */
+describe("a mirrored item's detail", () => {
+  it("says it is read only and offers no weekly numbers to type", async () => {
+    api.detail.mockResolvedValue(
+      detail({ origin: "MIRROR", state: "SENT", channel: "FACEBOOK_POST" }),
+    );
+    render(<ContentDetailPanel id="c1" />);
+
+    await waitFor(() =>
+      expect(screen.getByText(/Tükrözött tétel/)).toBeTruthy(),
+    );
+    expect(screen.queryByTestId("results-panel")).toBeNull();
+    expect(screen.getByText(/Az első bekezdés/)).toBeTruthy();
+  });
+
+  it("an OWN item keeps its results panel and says nothing about a mirror", async () => {
+    render(<ContentDetailPanel id="c1" />);
+
+    await waitFor(() =>
+      expect(screen.getByText(/Az első bekezdés/)).toBeTruthy(),
+    );
+    expect(screen.getByTestId("results-panel")).toBeTruthy();
+    expect(screen.queryByText(/Tükrözött tétel/)).toBeNull();
   });
 });

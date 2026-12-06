@@ -35,6 +35,7 @@ export class CalendarFeedRepository {
         title: true,
         channel: true,
         state: true,
+        origin: true,
         plannedFor: true,
         scheduledFor: true,
       },

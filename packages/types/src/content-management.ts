@@ -28,6 +28,12 @@ export type ContentChannel =
   /** A video script (card 77f91576, R4): its body is an article body; it is never published or sent. */
   | "VIDEO_SCRIPT";
 
+/**
+ * A TARTALOM EREDETE (Tartalom menüpont, B alak, S0). `OWN`: mi gyártjuk. `MIRROR`: a Drive-on vagy a Facebookon már meglévő anyag
+ * tükre: csak olvasható, a szerver nem ad rá lépést és nem fogad módosítást.
+ */
+export type ContentOrigin = "OWN" | "MIRROR";
+
 /** Melyik szerep szemével kérdezzük, hogy „mi vár rám". */
 export type ContentViewerRole = "author" | "reviewer" | "approver" | "sender";
 
@@ -79,6 +85,11 @@ export interface ContentListItem {
   title: string;
   channel: ContentChannel;
   state: ContentState;
+  /**
+   * Saját vagy tükrözött tétel. Opcionális: a régebbi szerver nem küldi, és a hiánya `OWN`-t jelent. Tükrözött tételen a felület
+   * nem mutat lépést, hozzászólás-mezőt és szerkesztést (a szerver úgyis elutasítaná), csak a forrás linkjét.
+   */
+  origin?: ContentOrigin;
   imageRequired: boolean;
   imageAttachedAt: string | null;
   authorId: string | null;

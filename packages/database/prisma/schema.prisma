@@ -8832,6 +8832,15 @@ enum ContentChannel {
   VIDEO_SCRIPT
 }
 
+/// A TARTALOM EREDETE (Tartalom menüpont, B alak, S0; task tartalom-b-s0). `OWN`: mi gyártjuk, a mai út (vázlat, lektor, jóváhagyás).
+/// `MIRROR`: a Drive-on vagy a Facebookon MÁR MEGLÉVŐ anyag tükre; a forrása a külső felület, nálunk csak látszik: nem szerkeszthető, nem
+/// léptethető, nem hagyható jóvá, nem ütemezhető, nem kap hozzászólást, és a vázlat-gyújtózsinór és az emlékeztetők nem érintik. Ebben a
+/// körben tükrözött tétel még nem keletkezik (a behúzás S1 a Drive-nak, S2 a Facebooknak).
+enum ContentOrigin {
+  OWN
+  MIRROR
+}
+
 /// Egy tartalom-tétel: poszt, hirdetésszöveg vagy cikk, a keletkezésétől a
 /// kiküldéséig.
 ///
@@ -8876,6 +8885,9 @@ model ContentItem {
   body    String?
   channel ContentChannel
   state   ContentState   @default(IDEA)
+
+  /// Saját vagy tükrözött tétel: lásd `ContentOrigin`. A régi sorok mind `OWN`.
+  origin  ContentOrigin  @default(OWN)
 
   /// A KÉP MINT FELTÉTEL, NEM ÁLLAPOT. A kettő független: egy vázlatnak is
   /// lehet kész képe, és egy jóváhagyott szöveg is várhat fotóra.

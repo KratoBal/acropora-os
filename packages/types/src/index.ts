@@ -717,6 +717,7 @@ export type {
   ContentListItem,
   ContentListResponse,
   ContentMoveOption,
+  ContentOrigin,
   ContentState,
   ContentStateEvent,
   ContentViewerRole,

@@ -439,14 +439,27 @@ function ContentRow({
           <Badge variant="danger">Ellenőrizetlen</Badge>
         ) : null}
         {/*
+          A TÜKRÖZÖTT TÉTEL CSAK LÁTSZIK (B alak, S0): a forrása a Drive vagy a Facebook, nálunk nincs rajta teendő. Ezért nem kap
+          kor-címkét és kép-jelzőt sem: a "hete áll" egy tükrözött poszton nem elhanyagoltságot jelent, csak azt, hogy kiment.
+        */}
+        {item.origin === "MIRROR" ? (
+          <Badge variant="neutral">Tükrözött, csak olvasható</Badge>
+        ) : null}
+        {/*
           A KOR-CÍMKE MINDEN SORON. A szekció létezése kiemeli a csoportot, az
           egymáshoz képesti sürgősséget viszont csak ez mutatja meg: e nélkül a
           hét hete álló és a két napja készült tétel egyformán néz ki.
         */}
-        <Badge variant={age.stale ? "warning" : "neutral"}>{age.text}</Badge>
-        <Badge variant={image.waiting ? "warning" : "neutral"}>
-          {image.text}
-        </Badge>
+        {item.origin === "MIRROR" ? null : (
+          <>
+            <Badge variant={age.stale ? "warning" : "neutral"}>
+              {age.text}
+            </Badge>
+            <Badge variant={image.waiting ? "warning" : "neutral"}>
+              {image.text}
+            </Badge>
+          </>
+        )}
         {/*
           A TERVEZETT DÁTUM CSAK AKKOR JELENIK MEG, HA VAN. Egy „nincs dátum"
           felirat minden ötletnél ott állna, és a szemet elvonná arról a
