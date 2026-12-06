@@ -109,10 +109,7 @@ describe("users.repository setPassword", () => {
  */
 describe("users.repository setActive", () => {
   const source = readFileSync(
-    new URL(
-      "./users.repository.ts",
-      import.meta.url.replace("/test-dist/", "/"),
-    ),
+    join(apiRoot(), "src/users/users.repository.ts"),
     "utf8",
   )
     .replace(/\/\*[\s\S]*?\*\//g, "")
