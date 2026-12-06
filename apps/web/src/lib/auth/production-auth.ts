@@ -63,6 +63,17 @@ export class ProductionAuthAdapter implements AuthAdapter {
       if (response.status === 401) {
         throw new Error("Hibás e-mail cím vagy jelszó.");
       }
+      if (response.status === 429) {
+        // the brake on failed attempts (B31): the server's own sentence names the wait
+        const body = (await response.json().catch(() => null)) as {
+          message?: unknown;
+        } | null;
+        throw new Error(
+          typeof body?.message === "string" && body.message
+            ? body.message
+            : "Túl sok sikertelen bejelentkezési kísérlet. Próbáld újra később.",
+        );
+      }
       throw new Error("A bejelentkezés sikertelen.");
     }
 
