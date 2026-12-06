@@ -123,7 +123,7 @@ export default function ServiceDraftsScreen() {
             <View style={styles.card}>
               <Text style={styles.hint}>Nincs várakozó piszkozat.</Text>
             </View>
-          ) : null
+          ) : undefined
         }
         renderItem={({ item }) => (
           <DraftCard

@@ -439,7 +439,7 @@ export default function AssetListScreen() {
                 <Text style={styles.buttonTextMuted}>Következő</Text>
               </Pressable>
             </View>
-          ) : null
+          ) : undefined
         }
         renderItem={({ item: sor }) =>
           sor.fajta === "varakozo" ? (
