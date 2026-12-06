@@ -1,9 +1,21 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 import type { Prisma } from "@acropora/database";
 
 import { revokeUserSessions } from "./session-revocation.js";
+
+/**
+ * The api package's root, from wherever the runner stands: the compiled specs
+ * live under `test-dist/` with no `src/` in the path, so the source is found
+ * from the working directory (the package itself, or the repository root).
+ */
+function apiRoot(): string {
+  return existsSync(join(process.cwd(), "src/users"))
+    ? process.cwd()
+    : join(process.cwd(), "apps/api");
+}
 
 type Call = { op: "deleteMany" | "updateMany"; args: Record<string, unknown> };
 
@@ -67,10 +79,7 @@ describe("revokeUserSessions", () => {
  */
 describe("users.repository setPassword", () => {
   const source = readFileSync(
-    new URL(
-      "./users.repository.ts",
-      import.meta.url.replace("/test-dist/", "/"),
-    ),
+    join(apiRoot(), "src/users/users.repository.ts"),
     "utf8",
   )
     .replace(/\/\*[\s\S]*?\*\//g, "")

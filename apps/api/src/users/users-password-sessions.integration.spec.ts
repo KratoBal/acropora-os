@@ -83,7 +83,7 @@ describe(
       // sanity: all of them work before the change
       await auth.resolveToken(web.token!);
       await auth.resolveToken(mobile.token!);
-      assert.ok(await new SessionRepository().findAssistant(assistantToken));
+      await auth.resolveToken(assistantToken);
 
       await new UsersRepository().setPassword(
         ids.target,
@@ -99,9 +99,18 @@ describe(
         () => auth.resolveToken(mobile.token!),
         UnauthorizedException,
       );
-      assert.equal(
-        await new SessionRepository().findAssistant(assistantToken),
-        null,
+      // `findAssistant` keeps answering for an ended row (the row stays for
+      // audit); what ends is the session's ability to authenticate
+      await assert.rejects(
+        () => auth.resolveToken(assistantToken),
+        UnauthorizedException,
+      );
+      const kept = await prisma.session.findFirstOrThrow({
+        where: { userId: ids.target, kind: "ASSISTANT_READONLY" },
+      });
+      assert.ok(
+        kept.expiresAt.getTime() <= Date.now(),
+        "the row is kept, expired",
       );
       // another account is not touched
       assert.equal(
