@@ -214,6 +214,16 @@ szerkesztésekor. Egy `User`-nek addig nincs jelszava (`passwordHash: null`),
 amíg valaki ezt explicit be nem állítja — jelszó nélküli felhasználóval a
 production login mindig a fent leírt generikus `401`-et adja.
 
+A jelszó beállítása (`POST /users/:id/password`) ugyanabban a tranzakcióban
+MEGSZÜNTETI a fiók összes élő munkamenetét: a webes sütis és a mobil bearer
+munkamenetet is (egy `Session` táblában élnek), az írásvédett assistant
+munkameneteket pedig a lejáratuk "most"-ra állításával (a soruk az auditért
+megmarad). Az auditnapló sora megadja, hányat zárt le (`revokedSessions`,
+`revokedAssistantSessions`). Ez a beállító admin saját munkamenetére is áll, ha
+a saját jelszavát állítja: utána újra be kell lépnie. Egy belépés, amely a RÉGI
+jelszó ellenőrzésén már átment, és csak most állítja ki a munkamenetét, még
+beleférhet egy munkamenettel (egy jelszó-ellenőrzés hossznyi ablak).
+
 ## Gépi hitelesítés (service token)
 
 A felhasználói session mellett létezik egy **második, tőle teljesen független**
