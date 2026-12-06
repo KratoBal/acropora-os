@@ -136,4 +136,16 @@ describe("ReefClub-folyamat (adatbázis nélkül)", () => {
     const response = await fetch(`${base}/auth/me`);
     assert.equal(response.status, 404);
   });
+
+  it("a válaszok hordozzák a biztonsági fejléceket, és nincs x-powered-by (B22)", async () => {
+    // a 401 egy valódi, védett útvonal válasza: a fejléc a hibás válaszon is ott van
+    const response = await fetch(`${base}/rc/v1/me`);
+    assert.equal(response.status, 401);
+    assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+    assert.match(
+      response.headers.get("strict-transport-security") ?? "",
+      /^max-age=31536000; includeSubDomains$/,
+    );
+    assert.equal(response.headers.get("x-powered-by"), null);
+  });
 });

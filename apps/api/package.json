@@ -113,6 +113,7 @@
     "class-validator": "^0.15.1",
     "docxtemplater": "3.71.0",
     "exceljs": "4.4.0",
+    "helmet": "8.3.0",
     "multer": "2.5.0",
     "nodemailer": "10.6.3",
     "pdf-lib": "1.17.1",

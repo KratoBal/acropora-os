@@ -1,3 +1,4 @@
+import { nextSecurityHeaders } from "@acropora/config/security-headers.mjs";
 import type { NextConfig } from "next";
 
 /**
@@ -7,6 +8,11 @@ import type { NextConfig } from "next";
  */
 const nextConfig: NextConfig = {
   output: "standalone",
+  // B22: no `X-Powered-By: Next.js`; the security headers come from one shared list (packages/config/security-headers.mjs).
+  poweredByHeader: false,
+  async headers() {
+    return nextSecurityHeaders();
+  },
 };
 
 export default nextConfig;

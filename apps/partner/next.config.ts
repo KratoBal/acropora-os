@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+
+import { nextSecurityHeaders } from "@acropora/config/security-headers.mjs";
 import type { NextConfig } from "next";
 
 const apiUrl = (() => {
@@ -27,6 +29,11 @@ const apiUrl = (() => {
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  // B22: no `X-Powered-By: Next.js`; the security headers come from one shared list (packages/config/security-headers.mjs).
+  poweredByHeader: false,
+  async headers() {
+    return nextSecurityHeaders();
+  },
   transpilePackages: ["@acropora/types"],
   async rewrites() {
     return [{ source: "/api/:path*", destination: `${apiUrl}/:path*` }];

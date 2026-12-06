@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { nextSecurityHeaders } from "@acropora/config/security-headers.mjs";
 import type { NextConfig } from "next";
 
 import { API_PREFIX } from "./src/lib/api/api-prefix";
@@ -25,6 +26,8 @@ const apiUrl = resolveApiUrl({ env: process.env, readRootEnvFile });
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  // B22: no `X-Powered-By: Next.js`; the security headers come from one shared list (packages/config/security-headers.mjs).
+  poweredByHeader: false,
   // Same build-time API destination as the rewrite, for the unbuffered assistant route.
   env: { ACROPORA_API_PROXY_URL: apiUrl },
 
@@ -40,6 +43,15 @@ const nextConfig: NextConfig = {
     proxyTimeout: proxyTimeoutMs(),
   },
   transpilePackages: ["@acropora/ui", "@acropora/types"],
+
+  /**
+   * B22 + B56. The quote page a customer opens from the mailed link (`/ajanlat/<token>`) also carries
+   * `X-Robots-Tag: noindex, nofollow`: its `<meta robots>` is not enough for a crawler that reads the headers first.
+   * The API answers of the same links (`/api/public/quotes/<token>`) set the header themselves.
+   */
+  async headers() {
+    return nextSecurityHeaders({ noindexSources: ["/ajanlat/:token*"] });
+  },
 
   async rewrites() {
     return [

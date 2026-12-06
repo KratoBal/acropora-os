@@ -65,6 +65,13 @@ describe("Nest AppModule bootstrap", () => {
         server.keepAliveTimeout > 60_000,
         "the server would close idle sockets before the proxy stops reusing them",
       );
+
+      // B22: the same reasoning for the security headers: `configureApp` has to CALL `applySecurityHeaders` on this application
+      // (`security-headers.spec.ts` proves what the function sends; only this proves the entry point reaches it)
+      const express = app.getHttpAdapter().getInstance() as {
+        get: (setting: string) => unknown;
+      };
+      assert.equal(express.get("x-powered-by"), false);
     } finally {
       await app.close();
     }

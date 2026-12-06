@@ -4,12 +4,15 @@
   "private": true,
   "files": [
     "*.json",
-    "validate-json.mjs"
+    "validate-json.mjs",
+    "security-headers.mjs",
+    "security-headers.d.mts"
   ],
   "scripts": {
     "build": "node validate-json.mjs",
     "typecheck": "node validate-json.mjs",
-    "clean": "rm -rf dist"
+    "clean": "rm -rf dist",
+    "test": "node --test security-headers.test.mjs"
   },
   "devDependencies": {
     "typescript": "^6.0.3"

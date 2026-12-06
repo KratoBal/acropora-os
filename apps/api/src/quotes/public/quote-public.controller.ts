@@ -22,6 +22,12 @@ import {
 import { QuotePublicService } from "./quote-public.service.js";
 
 /**
+ * B56: the link is a customer's private address, never for a search engine. The page of the link carries it as a meta tag and, from
+ * the web's headers, as `X-Robots-Tag` too; the answers of these endpoints say it themselves (an error answer included).
+ */
+const NOINDEX = "noindex, nofollow";
+
+/**
  * THE PUBLIC ACCEPTANCE LINK'S ENDPOINTS (#1582 P4b), without a login. Each
  * is rate-limited per caller and in total; the accept more tightly, since it
  * writes.
@@ -38,6 +44,7 @@ export class QuotePublicController {
   @Public()
   @Get(":token")
   @Header("Cache-Control", "private, no-store")
+  @Header("X-Robots-Tag", NOINDEX)
   view(@Param("token") token: string, @Req() request: CallerRequest) {
     QuotePublicController.reads.check(callerAddress(request));
     return this.service.view(token);
@@ -46,6 +53,7 @@ export class QuotePublicController {
   @Public()
   @Get(":token/pdf")
   @Header("Cache-Control", "private, no-store")
+  @Header("X-Robots-Tag", NOINDEX)
   async pdf(@Param("token") token: string, @Req() request: CallerRequest) {
     QuotePublicController.reads.check(callerAddress(request));
     const { bytes, fileName } = await this.service.pdf(token);
@@ -61,6 +69,7 @@ export class QuotePublicController {
   @Post(":token/total")
   @HttpCode(200)
   @Header("Cache-Control", "private, no-store")
+  @Header("X-Robots-Tag", NOINDEX)
   total(
     @Param("token") token: string,
     @Body() input: PublicQuoteTotalBodyDto,
@@ -73,6 +82,7 @@ export class QuotePublicController {
   @Public()
   @Post(":token/accept")
   @HttpCode(200)
+  @Header("X-Robots-Tag", NOINDEX)
   accept(
     @Param("token") token: string,
     @Body() input: PublicQuoteAcceptDto,
