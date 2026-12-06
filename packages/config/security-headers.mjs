@@ -29,16 +29,20 @@ export const FRAME_ANCESTORS = "frame-ancestors 'self'";
 /**
  * The full policy, report only. `img-src` and `frame-src` allow any https origin: the apps show product and customer
  * pictures from several hosts, and the live preview frames the storefront; narrowing them is what the report is for.
+ * `scriptSrc` and `styleSrc` ADD sources to the two `'self' 'unsafe-inline'` lists (an app that loads a provider's script
+ * names the provider here, so the report does not count it as a violation).
  */
 export function reportOnlyPolicy({
   imgSrc = ["'self'", "data:", "blob:", "https:"],
   frameSrc = ["'self'", "blob:", "data:", "https:"],
   connectSrc = ["'self'"],
+  scriptSrc = [],
+  styleSrc = [],
 } = {}) {
   return [
     "default-src 'self'",
-    "script-src 'self' 'unsafe-inline'",
-    "style-src 'self' 'unsafe-inline'",
+    `script-src ${["'self'", "'unsafe-inline'", ...scriptSrc].join(" ")}`,
+    `style-src ${["'self'", "'unsafe-inline'", ...styleSrc].join(" ")}`,
     `img-src ${imgSrc.join(" ")}`,
     "font-src 'self' data:",
     `connect-src ${connectSrc.join(" ")}`,

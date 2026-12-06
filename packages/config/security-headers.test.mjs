@@ -64,6 +64,24 @@ describe("securityHeaderList", () => {
   });
 });
 
+describe("reportOnlyPolicy sources", () => {
+  it("adds script and style sources after 'self' 'unsafe-inline', and nothing by default", () => {
+    const policy = reportOnlyPolicy({
+      scriptSrc: ["https://p.example/s.js"],
+      styleSrc: ["https://p.example/s.css"],
+    });
+    assert.match(
+      policy,
+      /script-src 'self' 'unsafe-inline' https:\/\/p\.example\/s\.js(;|$)/,
+    );
+    assert.match(
+      policy,
+      /style-src 'self' 'unsafe-inline' https:\/\/p\.example\/s\.css(;|$)/,
+    );
+    assert.match(reportOnlyPolicy(), /script-src 'self' 'unsafe-inline'; /);
+  });
+});
+
 describe("reportOnlyPolicy", () => {
   it("takes the sources of one app without touching the guards", () => {
     const policy = reportOnlyPolicy({
