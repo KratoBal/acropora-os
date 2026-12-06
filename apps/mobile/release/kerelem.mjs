@@ -1,0 +1,263 @@
+// The production release REQUEST (Security Baseline B49, task b49-kiadasi-ut-elokeszites).
+//
+// A production release (an OTA update, an iOS build that goes to TestFlight, an Android build) is no longer started by whoever holds an
+// Expo token. It is started by ONE file, `kerelem.json`, reaching `main`; the workflow `.github/workflows/mobile-release.yml` reacts to
+// that push, waits in the GitHub Environment `mobile-production` for the OWNER's approval, and only then runs what this file says,
+// with the release robot's token, which exists nowhere else (docs/MOBILE-RELEASE.md).
+//
+// This module is what both the dev scripts (they WRITE a request) and the workflow (it validates and RUNS one) share, so the shape
+// has one definition:
+//
+//   { "verzio": 1, "tipus": "nincs" | "ota" | "build-ios" | "build-android", "uzenet": "<text>", "szaraz": true | false, "azonosito": "<id>" }
+//
+//   - there is NO `csatorna` field: the channel is always production (a field could be set to anything);
+//   - `uzenet` is the OTA message (the thing that tells, two weeks later, WHAT was sent out), a closed character set: letters, digits,
+//     space and . , : ; ! ? ( ) _ / # + % -  (no quote, no backtick, no `$`, no backslash, no angle bracket, no line break), at most 200
+//     characters, not starting with a dash. It is handed to eas-cli as ONE argument (never through a shell), so this is a second line
+//     of defence, not the only one;
+//   - `azonosito` changes with every request (a push that does not change the file does not start the workflow);
+//   - `szaraz: true` only prints what would run; nothing is released;
+//   - `tipus: "nincs"` is the resting state: nothing to do.
+//
+// Unknown keys are an ERROR (a `platform`, a `profile`, a `branch` the workflow was never meant to take).
+
+import { spawnSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+/** The eas-cli version, in ONE place (the OTA script on the fleet side pins the same one). */
+export const EAS_CLI = "eas-cli@24.8.0";
+export const TIPUSOK = ["nincs", "ota", "build-ios", "build-android"];
+const MEZOK = ["verzio", "tipus", "uzenet", "azonosito", "szaraz"];
+const UZENET = /^[\p{L}\p{N} .,:;!?()_/#+%-]{1,200}$/u;
+const AZONOSITO = /^[a-z0-9][a-z0-9-]{0,39}$/;
+
+/** @returns {{ ok: boolean, hibak: string[], kerelem: object | null }} */
+export function ellenoriz(obj) {
+  const hibak = [];
+  if (obj === null || typeof obj !== "object" || Array.isArray(obj)) {
+    return {
+      ok: false,
+      hibak: ["a kérelem egy JSON objektum legyen"],
+      kerelem: null,
+    };
+  }
+  for (const kulcs of Object.keys(obj)) {
+    if (!MEZOK.includes(kulcs))
+      hibak.push(
+        `ismeretlen mező: ${kulcs} (csatorna, platform, profil és ág nem mező: a csatorna mindig production)`,
+      );
+  }
+  if (obj.verzio !== 1) hibak.push("verzio: 1 kell");
+  if (!TIPUSOK.includes(obj.tipus)) hibak.push(`tipus: ${TIPUSOK.join(" | ")}`);
+  if (typeof obj.azonosito !== "string" || !AZONOSITO.test(obj.azonosito))
+    hibak.push("azonosito: kisbetű, szám és kötőjel, legfeljebb 40 karakter");
+  if (typeof obj.szaraz !== "boolean") hibak.push("szaraz: true vagy false");
+  if (typeof obj.uzenet !== "string") {
+    hibak.push("uzenet: szöveg kell (üres is lehet, ha nem ota)");
+  } else if (obj.uzenet !== "") {
+    if (!UZENET.test(obj.uzenet))
+      hibak.push(
+        "uzenet: csak betű, szám, szóköz és . , : ; ! ? ( ) _ / # + % - lehet, legfeljebb 200 karakter",
+      );
+    else if (obj.uzenet.startsWith("-") || obj.uzenet !== obj.uzenet.trim())
+      hibak.push(
+        "uzenet: nem kezdődhet kötőjellel, és nincs szóköz az elején vagy a végén",
+      );
+  } else if (obj.tipus === "ota") {
+    hibak.push("uzenet: az ota kiadáshoz üzenet kell");
+  }
+  return {
+    ok: hibak.length === 0,
+    hibak,
+    kerelem: hibak.length === 0 ? obj : null,
+  };
+}
+
+/** The commands a request runs, as ARGUMENT LISTS (no shell, no string to split). cwd is relative to the repository root. */
+export function parancsok(kerelem) {
+  const eas = ["npx", "--yes", EAS_CLI];
+  switch (kerelem.tipus) {
+    case "ota":
+      return [
+        {
+          nev: "OTA frissítés a production csatornára",
+          cwd: "apps/mobile",
+          argv: [
+            ...eas,
+            "update",
+            "--branch",
+            "production",
+            "--environment",
+            "production",
+            "--platform",
+            "all",
+            `--message=${kerelem.uzenet}`,
+            "--non-interactive",
+          ],
+        },
+      ];
+    case "build-ios":
+      return [
+        {
+          nev: "iOS build, TestFlight beküldéssel",
+          cwd: "apps/mobile",
+          argv: [
+            ...eas,
+            "build",
+            "--platform",
+            "ios",
+            "--profile",
+            "production",
+            "--non-interactive",
+            "--no-wait",
+            "--auto-submit",
+          ],
+        },
+      ];
+    case "build-android":
+      return [
+        {
+          nev: "Android build (közvetlenül telepíthető APK)",
+          cwd: "apps/mobile",
+          argv: [
+            ...eas,
+            "build",
+            "--platform",
+            "android",
+            "--profile",
+            "production-apk",
+            "--non-interactive",
+            "--no-wait",
+          ],
+        },
+      ];
+    default:
+      return [];
+  }
+}
+
+/** Text lines for a reader (and for the job summary the approver sees before approving). */
+export function osszefoglalo(kerelem) {
+  const sorok = [
+    `tipus: ${kerelem.tipus}`,
+    `uzenet: ${kerelem.uzenet || "-"}`,
+    `szaraz: ${kerelem.szaraz}`,
+    `azonosito: ${kerelem.azonosito}`,
+  ];
+  for (const p of parancsok(kerelem))
+    sorok.push(`futna: ${p.argv.join(" ")}   (cwd ${p.cwd})`);
+  if (parancsok(kerelem).length === 0) sorok.push("futna: semmi");
+  return sorok;
+}
+
+function alapFuttato({ argv, cwd, env }) {
+  const r = spawnSync(argv[0], argv.slice(1), { cwd, env, stdio: "inherit" });
+  return r.status ?? 1;
+}
+
+/**
+ * Runs a (validated) request. `szaraz` prints and returns 0. A real run needs EXPO_TOKEN in the environment (the job gives it to this
+ * step only) and stops at the first failing command, returning its code. The runner is injected so a test never starts eas-cli.
+ */
+export function futtat(
+  kerelem,
+  { runner = alapFuttato, env = process.env, ir = (s) => console.log(s) } = {},
+) {
+  const lista = parancsok(kerelem);
+  if (lista.length === 0) {
+    ir("Nincs mit kiadni (tipus: nincs).");
+    return { kod: 0, futott: false };
+  }
+  if (kerelem.szaraz) {
+    for (const sor of osszefoglalo(kerelem)) ir(sor);
+    ir("SZÁRAZ FUTÁS: semmi nem ment ki.");
+    return { kod: 0, futott: false };
+  }
+  if (!env.EXPO_TOKEN) {
+    ir(
+      "MEGÁLLOK: nincs EXPO_TOKEN a környezetben (a kiadó robot tokenje a mobile-production Environment titka).",
+    );
+    return { kod: 2, futott: false };
+  }
+  for (const p of lista) {
+    ir(`=== ${p.nev} ===`);
+    const kod = runner({ argv: p.argv, cwd: p.cwd, env });
+    if (kod !== 0) return { kod, futott: true };
+  }
+  return { kod: 0, futott: true };
+}
+
+/** A fresh request id: r-<UTC time to the second>, so two requests never share it. */
+export function ujAzonosito(most = new Date()) {
+  return `r-${most.toISOString().replace(/[-:T]/g, "").slice(0, 14)}`;
+}
+
+function beolvas(fajl) {
+  let szoveg;
+  try {
+    szoveg = readFileSync(fajl, "utf8");
+  } catch {
+    return {
+      ok: false,
+      hibak: [`a kérelem fájl nem olvasható: ${fajl}`],
+      kerelem: null,
+    };
+  }
+  try {
+    return ellenoriz(JSON.parse(szoveg));
+  } catch {
+    return {
+      ok: false,
+      hibak: ["a kérelem fájl nem érvényes JSON"],
+      kerelem: null,
+    };
+  }
+}
+
+function kapcsolo(argv, nev) {
+  const i = argv.indexOf(nev);
+  return i >= 0 ? argv[i + 1] : undefined;
+}
+
+// CLI: `ellenoriz <fajl>`, `kiad <fajl>`, `ir --tipus T [--uzenet U] [--szaraz] [--azonosito A] <fajl>`
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const [parancs, ...tobb] = process.argv.slice(2);
+  const fajl = tobb[tobb.length - 1];
+  if (parancs === "ellenoriz" || parancs === "kiad") {
+    const r = beolvas(fajl);
+    if (!r.ok) {
+      for (const h of r.hibak) console.error(`HIBA: ${h}`);
+      process.exit(1);
+    }
+    if (parancs === "ellenoriz") {
+      for (const sor of osszefoglalo(r.kerelem)) console.log(sor);
+      process.exit(0);
+    }
+    process.exit(futtat(r.kerelem).kod);
+  } else if (parancs === "ir") {
+    const uj = {
+      verzio: 1,
+      tipus: kapcsolo(tobb, "--tipus"),
+      uzenet: kapcsolo(tobb, "--uzenet") ?? "",
+      azonosito: kapcsolo(tobb, "--azonosito") ?? ujAzonosito(),
+      szaraz: tobb.includes("--szaraz"),
+    };
+    const r = ellenoriz(uj);
+    if (!r.ok) {
+      for (const h of r.hibak) console.error(`HIBA: ${h}`);
+      process.exit(1);
+    }
+    writeFileSync(fajl, `${JSON.stringify(r.kerelem, null, 2)}\n`);
+    for (const sor of osszefoglalo(r.kerelem)) console.log(sor);
+    console.log(
+      `Megírva: ${fajl}. Ez MÉG NEM kiadás: a fájlnak PR-ral a main-re kell kerülnie, utána a mobile-production Environment jóváhagyása adja ki.`,
+    );
+    process.exit(0);
+  } else {
+    console.error(
+      "használat: kerelem.mjs ellenoriz <fajl> | kiad <fajl> | ir --tipus <tipus> [--uzenet <szoveg>] [--szaraz] [--azonosito <id>] <fajl>",
+    );
+    process.exit(2);
+  }
+}

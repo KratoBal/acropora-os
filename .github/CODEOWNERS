@@ -1,0 +1,7 @@
+# Mobile release path (Security Baseline B49): whatever can reach the release robot's secret is reviewed by the OWNER.
+# The request file itself (apps/mobile/release/kerelem.json) is NOT listed: its approval is the GitHub Environment
+# `mobile-production` (required reviewer), not a second code review.
+/.github/CODEOWNERS                         @KratoBal
+/.github/workflows/mobile-release.yml       @KratoBal
+/apps/mobile/release/kerelem.mjs            @KratoBal
+/apps/mobile/release/kerelem.test.mjs       @KratoBal
