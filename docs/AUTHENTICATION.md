@@ -206,6 +206,40 @@ session-, sem CSRF-sütit — a CSRF double-submit védelem kizárólag a
 cookie-alapú auth-útvonalra vonatkozik, a Bearer-útvonalra sosem (lásd
 `AuthGuard`).
 
+### Belépési zárolás (B31 előfeltétel)
+
+A két jelszavas belépés (`POST /auth/login/password` és
+`POST /auth/mobile/login/password`, a partner portál is az elsőt hívja) a
+jelszó ellenőrzése ELŐTT egy közös fékre kérdez (`auth/login-throttle.ts`):
+
+- Csak a SIKERTELEN próbálkozás számít. Fiókonként (a beírt e-mail cím,
+  levágva és kisbetűsítve, akkor is, ha ilyen fiók nincs) 15 percen belül 5
+  hiba zárol; címenként (az `X-Forwarded-For` első eleme) 30 hiba zárol.
+- A fék a PÁRHUZAMOS kéréseket is fogja: a jelszó ellenőrzése (scrypt) előtt
+  minden kérés FOGLAL egy helyet a fiókon és a címen, és a már számolt hibák
+  plusz a folyamatban lévő próbák együtt nem érhetik el a határt. Egy hullámban
+  tehát legfeljebb 5 (fiókonként) illetve 30 (címenként) próba jut el a
+  jelszó-ellenőrzésig, a többi `429`; a foglalás a válasz után (`finally`)
+  felszabadul.
+- Zárolt fióknál vagy címen a válasz `429`, `Retry-After` fejléccel és
+  magyar mondattal, a jelszót ellenőrzés nélkül. A visszautasított kérés nem
+  számít bele, tehát a zárolás kopogtatással nem hosszabbítható.
+- A zárolás nő: egymás utáni zárolásnál az első 15, majd 30, 60, 120, végül
+  legfeljebb 240 perc. Egy teljes csendes ablak (a zárolás vége után) vagy
+  egy helyes belépés a sorozatot nullázza. A helyes belépés a FIÓK számlálóját
+  törli, a címét nem.
+- Az állapot a folyamat memóriájában él: újraindításkor elfelejtődik, és
+  csak egy `api` replikán jó (ezt a `DEPLOYMENT.md` amúgy is előírja). A
+  hamisított `X-Forwarded-For` a címenkénti korlátot kijátssza; a fiókonkénti
+  az, ami egy fiók jelszavának találgatása ellen áll. Egy jelszó szétszórása
+  sok fiókon, hamisított címekről, egyikükön sem akad fenn.
+- Szándékos kárt okozni lehet: valaki a másik fiókját ideiglenesen zárolhatja.
+  Ez minden fiókzárolás ára; a zárolás időleges.
+
+Jelszó-VISSZAÁLLÍTÁS továbbra sincs: a jelszót csak egy admin állítja be
+(lásd lent), önkiszolgáló út és jelszócsere végpont nincs. Zárolt vagy
+elfelejtett jelszóval egy admin segít. Ez külön szelet.
+
 ### Jelszó beállítása egy felhasználónak
 
 A `passwordHash` mezőt a felhasználó-kezelés (`users/users.repository.ts`)

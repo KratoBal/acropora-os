@@ -127,6 +127,32 @@ describe("ProductionAuthAdapter", () => {
     ).rejects.toThrow("Hibás e-mail cím vagy jelszó.");
   });
 
+  it("shows the server's own sentence when the login is locked (429)", async () => {
+    const message =
+      "Túl sok sikertelen bejelentkezési kísérlet. Próbáld újra 15 perc múlva.";
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 429,
+      json: async () => ({ statusCode: 429, message }),
+    });
+    await expect(
+      new ProductionAuthAdapter().login(owner.email, "whatever"),
+    ).rejects.toThrow(message);
+  });
+
+  it("falls back to a fixed sentence when a 429 carries no readable body", async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 429,
+      json: async () => {
+        throw new Error("not json");
+      },
+    });
+    await expect(
+      new ProductionAuthAdapter().login(owner.email, "whatever"),
+    ).rejects.toThrow("Túl sok sikertelen bejelentkezési kísérlet.");
+  });
+
   it("gives a generic message for any other login failure", async () => {
     globalThis.fetch = vi.fn().mockResolvedValue({ ok: false, status: 500 });
     await expect(
