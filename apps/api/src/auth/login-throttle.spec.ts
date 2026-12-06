@@ -2,13 +2,15 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   HttpException,
+  Module,
   ServiceUnavailableException,
   UnauthorizedException,
 } from "@nestjs/common";
+import { NestFactory } from "@nestjs/core";
 import type { AuthenticatedUser, Session } from "@acropora/types";
 
 import { AuthController } from "./auth.controller.js";
-import type { AuthService } from "./auth.service.js";
+import { AuthService } from "./auth.service.js";
 import type { CookieOptions, CookieResponse } from "./cookie.util.js";
 import {
   accountKey,
@@ -517,5 +519,33 @@ describe("AuthController: the brake on both password logins", () => {
       attempt(controller, "masik@acropora.hu"),
       UnauthorizedException,
     );
+  });
+});
+
+/**
+ * THE CONTAINER, NOT ONLY THE CLASS. Every test above builds the controller by
+ * hand with `new`, which skips what Nest does at start-up: resolve each
+ * constructor parameter by its type. A parameter that is a class with no
+ * provider and no `@Optional()` makes the whole API refuse to boot ("Nest
+ * can't resolve dependencies of the AuthController"), which the CI saw as
+ * every integration suite that starts the app going red (#3257, 2c08444fd).
+ * This builds the real controller through the container with only the
+ * service it needs.
+ */
+describe("AuthController in Nest's container", () => {
+  it("is resolved with the login brake defaulted, no provider needed", async () => {
+    @Module({
+      controllers: [AuthController],
+      providers: [{ provide: AuthService, useValue: {} }],
+    })
+    class BootModule {}
+    const context = await NestFactory.createApplicationContext(BootModule, {
+      logger: false,
+    });
+    try {
+      assert.ok(context.get(AuthController));
+    } finally {
+      await context.close();
+    }
   });
 });
