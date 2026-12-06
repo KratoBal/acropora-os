@@ -177,10 +177,12 @@ export async function runAnonymization(
   const engine =
     options.engine ?? createPseudonymizer(options.pseudonymizationKey);
 
-  // 1. MEASURE THE SOURCE and build the residual dictionary from NATURAL PERSONS' values (a company's kept values would be false hits)
+  // 1. MEASURE THE SOURCE and build the residual dictionary from NATURAL PERSONS' values (a company's KEPT values would be false hits, so they join only when the register anonymizes them)
   const sourceCounts: Record<string, number> = {};
   const dictionary = createResidualDictionary(options.scanKey);
   const realNames = new Set<string>();
+  // Company names and tax numbers are real data to find again when the register anonymizes them (it keeps them otherwise)
+  const companiesFaked = kinds.partyName?.action === "pseudonymize";
   for (const model of models)
     sourceCounts[model] = await database.countRows(model);
   for await (const { model, row } of tables(database, models)) {
@@ -193,10 +195,10 @@ export async function runAnonymization(
       else if (kind === "personName") {
         dictionary.add("name", value);
         realNames.add(value);
-      } else if (kind === "partyName" && natural) {
+      } else if (kind === "partyName" && (natural || companiesFaked)) {
         dictionary.add("name", value);
         realNames.add(value);
-      } else if (kind === "partyTaxNumber" && natural)
+      } else if (kind === "partyTaxNumber" && (natural || companiesFaked))
         dictionary.add("taxNumber", value);
       else if (kind === "bankAccount") {
         // the field holds an IBAN or a domestic account number; each kind ignores a value of the other shape
@@ -211,7 +213,12 @@ export async function runAnonymization(
 
   // 2. TRANSFORM every row in the temporary database
   const text = createTextScrubber(engine, [...realNames]);
-  const json = createJsonScrubber(engine, text, options.jsonOptions);
+  // The JSON scrubber follows the register for company names unless the caller pins it explicitly
+  const json = createJsonScrubber(engine, text, {
+    companyNames:
+      kinds.partyName?.action === "pseudonymize" ? "pseudonymize" : "keep",
+    ...options.jsonOptions,
+  });
   const transformer = createRowTransformer({
     decisions,
     requiredFields: options.requiredFields,
@@ -299,7 +306,7 @@ export async function runAnonymization(
     ),
     residualSection(residual, totalRows),
     // fakeEmail, phone, iban and personalTaxId samples are always required (the caller cannot drop them); the company tax number
-    // only while the kinds table makes company fakes (it keeps them today, the open company-data decision: no fake, no sample)
+    // only while the kinds table makes company fakes (company fakes are made when the kinds table says pseudonymize, as decided 2026-12-06; a kinds table that keeps them makes no fake and needs no sample)
     checkFormats(
       samples,
       kinds.partyTaxNumber?.action === "pseudonymize"

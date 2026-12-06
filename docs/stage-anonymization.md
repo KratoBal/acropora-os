@@ -36,8 +36,9 @@ code touches a database yet: the runner works on an adapter (`RunnerDatabase`), 
    residualPersonalData, formats, invariants, correlations, workingTrial) must each be present exactly once, and a missing or
    repeated one fails the gate in a `gateStructure` section that names it. The format check needs a sample of fake e-mail,
    phone, IBAN and personal tax id on every run (a source that has none of one of them is a run that did not look). A company
-   tax number sample is required only while the kinds table makes company fakes: the company data is KEPT today (the open
-   decision), so no company fake exists and none is required.
+   tax number sample is required only while the kinds table makes company fakes: the company data is ANONYMIZED since
+   2026-12-06 (see the decisions below), so a company fake exists and the sample is required; a table that keeps the company
+   data makes no fake and needs none.
 
 ## What the run needs
 
@@ -123,6 +124,96 @@ The trial starts an API instance on the TEMPORARY database. A real provider is n
 - **The measurement is checked against the code:** a test fails if a rule names a variable the code never reads (a typo would
   protect nothing).
 
+## Running it on the stage test machine (task b7b-teszt-anonimizalas, owner's approval 2026-12-06 20:36 UTC)
+
+The owner approved anonymizing the real customer data that sits in the TEST (stage) OS database. Everything below is a HOST step
+(root or the Docker user on the stage machine `acropora-ai-stage-01`); the order is the owner's: backup, re-measure what could
+refill the real data, run on a copy (the counts), swap, post-check. **Not run on the host yet.** The names that only the host knows
+are measured from the Coolify API (read only, 2026-12-06 22:10, acrobot) or read by one `docker ps` line in step 0: the Postgres
+container is named by its Coolify uuid, the API container is `<uuid>-<timestamp>` and only the host can say the exact name.
+
+**Step 0, once: the names.** Measured: the stage OS Postgres is the container `dbpcyjbsbl2gfwtpn1ppw4vc` (Coolify resource
+`acropora-staging-postgres`, user `acropora`, database `acropora_staging`); the stage API is the Coolify application
+`acropora-stage-api` (uuid `vrjxxwffsxytstq8oepgbhii`). The one name only the host knows is the API container; the other two
+lines are read-only checks:
+
+```
+docker ps --format '{{.Names}}' | grep vrjxxwffsxytstq8oepgbhii      # the stage API container: exactly one line expected
+docker exec dbpcyjbsbl2gfwtpn1ppw4vc psql -U acropora -d acropora_staging -Atc 'select current_database()'      # must print acropora_staging
+ls -la /var/backups /root 2>/dev/null | grep -i 'stage\|staging\|\.dump\|\.sql'      # hand-made dumps of the old data: each one is real data too
+```
+
+```
+export PG=dbpcyjbsbl2gfwtpn1ppw4vc API=<the line the first command printed> PGUSER=acropora STAGEDB=acropora_staging D=$(date +%Y%m%d)
+umask 077 && mkdir -p /var/backups/stage-anon && cd /var/backups/stage-anon      # root-only: the files below hold REAL data
+```
+
+**Step 1, backup of the stage database BEFORE anything else** (the rollback, and the "before" side of the post-check):
+
+```
+cd /var/backups/stage-anon && docker exec $PG pg_dump -U $PGUSER -d $STAGEDB -Fc > stage-pre-anon-$D.dump && docker exec -i $PG pg_restore --list < stage-pre-anon-$D.dump | grep -c '^'
+```
+
+The count must be more than 0 (a dump that does not list is not a backup). This file is a COPY OF THE REAL DATA: mode 0600, in a 0700
+directory, never copied off the machine; it is deleted when the owner says the stage is good (default: seven days).
+
+**Step 2, re-measure that nothing refills the real data** (the owner's order; B33 measured on 2026-12-06 that the scheduled UNAS
+sync does not run and the stock-outbox worker is off). Re-check from the stage API container, names only, never values:
+
+```
+docker exec $API sh -c 'env | grep -E "^(UNAS_[A-Z_]*(SYNC|WORKER)[A-Z_]*_ENABLED|GMAIL_TICKET_INTAKE_ENABLED|TICKET_MAIL_REDIRECT_TO|PUSH_REDIRECT_TO_USER_IDS)="'
+docker exec $API sh -c 'env | sed "s/=.*//" | grep -Ei "UNAS|MAIL|IMAP|GMAIL|SZAMLAZZ|NAV_|FOXPOST|GLS|OUTBOX|WORKER|CRON|SYNC" | sort'
+```
+
+The first line prints the switches as `key=value` (no secret among them). An empty value in the Coolify API is NOT proof of "off" (its
+token shows every value empty), so only this command on the host can say; a sync or worker flag must be `false` or absent. The second
+lists every integration key by name: each must be off or without a credential on the stage. Vectors that are not in the API: Coolify's
+**scheduled backups of the stage Postgres** (measured 2026-12-06 22:10: none, `GET /databases/<uuid>/backups` returns `[]`),
+hand-made dump files on the host (the `ls` in step 0: each one holds the pre-run data), and a manual UNAS or mailbox import by a
+person. Writing down the answer for each, with the date, is the gate for step 3: a refilled stage makes the rest pointless.
+
+**Step 3, restore the copy into a temporary database** (the runner refuses any other name):
+
+```
+cd /var/backups/stage-anon && docker exec $PG createdb -U $PGUSER stage_anon_tmp_$D && docker exec -i $PG pg_restore -U $PGUSER -d stage_anon_tmp_$D --no-owner < stage-pre-anon-$D.dump
+```
+
+**Step 4, the run on the copy: this IS the dry run, with the counts.** It changes only the temporary database; nothing is swapped.
+Make the keys and the stage-only password hash as in "What the run needs", then (from a checkout of main with `pnpm install`):
+
+```
+cd <the repository root> && DATABASE_URL=<the URL of stage_anon_tmp_$D> STAGE_ANON_PSEUDONYM_KEY=$(openssl rand -hex 32) STAGE_ANON_SCAN_KEY=$(openssl rand -hex 32) STAGE_ANON_PASSWORD_HASH=<the hash> STAGE_TRIAL_PASSWORD=<the stage password> pnpm --filter @acropora/database stage:anonymize > /var/backups/stage-anon/report-$D.json; echo "gate exit code: $?"
+```
+
+Read the report before anything else: the exit code must be 0 (the gate passed), every section passed, `rowCounts` equal. The report
+holds counts and column names only. A non-zero exit code: stop here, drop the temporary database, tell the developer; nothing was touched.
+
+**Step 5, the swap, only after step 4 passed** (a short stage downtime):
+
+```
+docker stop $API && docker exec $PG psql -U $PGUSER -d postgres -v ON_ERROR_STOP=1 -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname IN ('$STAGEDB','stage_anon_tmp_$D') AND pid <> pg_backend_pid()" -c "ALTER DATABASE \"$STAGEDB\" RENAME TO stage_pre_anon_$D" -c "ALTER DATABASE stage_anon_tmp_$D RENAME TO \"$STAGEDB\"" && docker start $API
+```
+
+Stop any other container that uses the stage database (a worker) the same way first, and start it after. Wait for the API's
+`/api/health`; then the working trial's checks have already passed on a copy (step 4), so nothing is rolled back after this point.
+
+**Step 6, the post-check: the real values are gone, and the counts are equal.** Independent of the runner's own scan, it asks the
+old and the new database the same question: for every customer, order and address, is any personal value still the one it was? The
+query is `packages/database/sql/stage-anonymize-postcheck-values.sql` (hashes only; tested on a local Postgres with a planted leak).
+
+```
+cd <the repository root> && docker exec -i $PG psql -U $PGUSER -d stage_pre_anon_$D -At -F, < packages/database/sql/stage-anonymize-postcheck-values.sql > /var/backups/stage-anon/pre-hashes-$D.csv
+{ printf '%s\n' 'CREATE TEMP TABLE pre(tbl text, col text, id text, h text);' 'COPY pre FROM STDIN WITH (FORMAT csv);'; cat /var/backups/stage-anon/pre-hashes-$D.csv; printf '%s\n' '\.' 'CREATE TEMP TABLE cur AS'; cat packages/database/sql/stage-anonymize-postcheck-values.sql; printf '%s\n' 'SELECT pre.tbl, pre.col, count(*) AS compared, count(*) FILTER (WHERE pre.h = cur.h) AS unchanged FROM pre JOIN cur USING (tbl, col, id) GROUP BY 1, 2 ORDER BY 1, 2;'; } | docker exec -i $PG psql -U $PGUSER -d $STAGEDB -v ON_ERROR_STOP=1 -At -F' '
+```
+
+Pass: every line has `unchanged` 0 and `compared` above 0, and `rowCounts` in the report was equal. A line with `unchanged` above 0 is a
+leak: restore the old database (`stage_pre_anon_$D`) by the reverse rename and report. The hash file is as sensitive as the real data
+(delete it with the dump). Then drop the pre-run copy of the DATABASE, not the dump:
+
+```
+docker exec $PG dropdb -U $PGUSER stage_pre_anon_$D && rm /var/backups/stage-anon/pre-hashes-$D.csv
+```
+
 ## Decisions and limits, said plainly
 
 - **The visited-row count has one blind spot** (barracuda, #2328): `transformCoverage` compares the number of rows the transform
@@ -130,10 +221,22 @@ The trial starts an API instance on the TEMPORARY database. A real provider is n
   matches. Keyset paging (the adapter reads `WHERE (key) > (last key) ORDER BY key`, so a delete or an update between pages moves
   nothing) rules out both; a different reader must do the same.
 
-- **Open decision (the owner): company names and tax numbers** are kept for now (`COMPANY_DATA_ACTION` in the register: one line
-  changes it, and a company then gets a fake `... Kft.` name). A sole trader and a private person are always pseudonymized.
-- **Open decision (the owner): typo duplicates.** The fakes are deterministic per exact value (folded for case and spacing), so two
-  spellings of one customer stay two fakes. Testing typo duplicates needs a costlier, character-wise scheme.
+- **Decided 2026-12-06 (task b7b-teszt-anonimizalas): company names and tax numbers are anonymized too.** The owner approved
+  anonymizing the real customer data on the test machine (20:36 UTC, "b mehet") and left the two open points to the developer, in
+  the cautious direction. `COMPANY_DATA_ACTION` in the register is `pseudonymize`: a company gets a fake `<family> <given> Kft.`
+  name and a format-valid fake company tax number, the same real value always gets the same fake, and the JSON scrubber and the
+  residual dictionary follow the register (a company's real name and tax numbers are hunted for after the run, like a person's).
+  A sole trader and a private person were always pseudonymized. The register fields this reaches: 16 name fields and 16 tax
+  number fields (customers, suppliers, orders, invoices, NAV and incoming documents, bank counterparties, contracts).
+  **Limit, to watch in the working trial:** a supplier's or partner's fake no longer says who it is, so a flow that matches a
+  document to a supplier by a REAL tax number typed by hand, or that compares a stored tax number with our OWN company's one,
+  stops matching on the stage. Matches between stored values stay consistent (the fake is deterministic per value).
+  Another limit: the JSON scrubber fakes a company's name with a person-like name (no `Kft.`), unlike a column, so the same
+  company can read differently in a column and in a JSON payload.
+- **Decided 2026-12-06: typo duplicates stay as they are, and this is the privacy-safe side.** The fakes are deterministic per
+  exact value (folded for case and spacing), so two spellings of one customer stay two fakes. That never keeps a real value; it
+  only means a duplicate pair a person would merge by eye stays a pair on the stage. A character-wise scheme would cost a
+  weaker guarantee (a fake derived from similar text can resemble the real one), so it is not built.
 - **A name written alone** (a bare surname) is not found or replaced: only full names (two words or more) are in the dictionary.
 - **A phone number written without a prefix** is not replaced by the text scrubber (nothing says it is a phone); the residual scan
   finds it by its national digits and fails the gate.

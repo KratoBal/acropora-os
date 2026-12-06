@@ -279,12 +279,14 @@ describe("a company's row, and the cases in between", () => {
     loyaltyPoints: 0,
   };
 
-  it("keeps the company's name and tax numbers while the decision is open, and still replaces its e-mail and free text", () => {
+  it("anonymizes the company's name and tax numbers too (decided 2026-12-06), and replaces its e-mail and free text", () => {
     const out = row(make().transformRow("Customer", company));
-    assert.equal(out.displayName, "Példa Kft.");
-    assert.equal(out.companyName, "Példa Kft.");
-    assert.equal(out.taxNumber, "12345678-2-42");
-    assert.equal(out.euTaxNumber, "HU12345678");
+    assert.notEqual(out.displayName, "Példa Kft.");
+    assert.match(String(out.displayName), / Kft\.$/);
+    assert.match(String(out.companyName), / Kft\.$/);
+    assert.notEqual(out.taxNumber, "12345678-2-42");
+    assert.match(String(out.taxNumber), /^\d{8}-\d-\d{2}$/);
+    assert.notEqual(out.euTaxNumber, "HU12345678");
     assert.equal(out.email, engine.email("iroda@pelda.hu"));
     assert.equal(out.notes, `Kapcsolat: ${engine.personName("Teszt Elek")}`);
   });
@@ -321,7 +323,8 @@ describe("a company's row, and the cases in between", () => {
         euTaxNumber: null,
       }),
     );
-    assert.equal(marked.displayName, "Példa Kft.");
+    assert.notEqual(marked.displayName, "Példa Kft.");
+    assert.match(String(marked.displayName), / Kft\.$/);
   });
 
   it("classifies by the evidence in the documented order", () => {
@@ -339,17 +342,24 @@ describe("a company's row, and the cases in between", () => {
     assert.equal(classifyRow(null, [], []), true);
   });
 
-  it("pseudonymizes a company too when the register's action says so", () => {
+  it("keeps a company's name and tax numbers when the register's action says keep", () => {
     const kinds = {
       ...ANONYMIZATION_KINDS,
       partyName: {
         ...ANONYMIZATION_KINDS.partyName,
-        action: "pseudonymize" as const,
+        action: "keep" as const,
+      },
+      partyTaxNumber: {
+        ...ANONYMIZATION_KINDS.partyTaxNumber,
+        action: "keep" as const,
       },
     };
     const out = row(make({ kinds }).transformRow("Customer", company));
-    assert.notEqual(out.displayName, "Példa Kft.");
-    assert.match(String(out.displayName), / Kft\.$/);
+    assert.equal(out.displayName, "Példa Kft.");
+    assert.equal(out.companyName, "Példa Kft.");
+    assert.equal(out.taxNumber, "12345678-2-42");
+    assert.equal(out.euTaxNumber, "HU12345678");
+    assert.equal(out.email, engine.email("iroda@pelda.hu"));
   });
 });
 
