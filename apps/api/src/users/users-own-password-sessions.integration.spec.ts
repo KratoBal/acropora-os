@@ -127,9 +127,11 @@ describe(
           UnauthorizedException,
         );
       }
-      assert.equal(
-        await new SessionRepository().findAssistant(assistantToken),
-        null,
+      // `findAssistant` keeps answering for an ended row (it stays for audit);
+      // what ended is the session's ability to authenticate
+      await assert.rejects(
+        () => service.resolveToken(assistantToken),
+        UnauthorizedException,
       );
       // another account is untouched
       assert.equal(
