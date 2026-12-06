@@ -13,7 +13,11 @@ import { describe, it } from "node:test";
  *   - an unreadable audit (not JSON, an error object, no severity counts) read as clean
  *     instead of exit 2 in both modes;
  *   - the pnpm or the npm format losing the package, the title or the fix column;
- *   - the summary not reaching $GITHUB_STEP_SUMMARY.
+ *   - the summary not reaching $GITHUB_STEP_SUMMARY;
+ *   - an accepted exception (Baseline 2.6) still failing strict mode, or one that does not match
+ *     (another version, another advisory) letting a finding pass; an npm finding that only
+ *     inherits from accepted ones failing; a stale exception not named; an unusable exceptions
+ *     file read as "no exceptions" instead of exit 2.
  * The fixtures are trimmed copies of real entries from the 2026-10-15 audits of main
  * (2adaa57f), not invented shapes.
  */
@@ -287,6 +291,246 @@ describe("dependency-audit (B32)", () => {
       /NEM MÉRHETŐ .*disagree/,
       "AUDIT-CONSISTENT reason",
     );
+  });
+
+  const KIVETEL = (tetelek: unknown) =>
+    fajl(`kivetel-${Math.random().toString(36).slice(2)}.json`, tetelek);
+  const UNDICI_KIVETEL = {
+    id: "B32-E9",
+    advisory: "GHSA-4cwx-7wf7-3272",
+    package: "undici",
+    reason: "teszt",
+    remeasure: "teszt",
+  };
+  const PNPM_VERZIOVAL = fajl("pnpm-ver.json", {
+    advisories: {
+      "1130718": {
+        id: 1130718,
+        module_name: "undici",
+        severity: "high",
+        title: "undici vulnerable to cross-user information disclosure",
+        patched_versions: ">=7.29.0",
+        github_advisory_id: "GHSA-4cwx-7wf7-3272",
+        findings: [{ version: "7.28.0", paths: ["apps__api>undici"] }],
+      },
+    },
+    metadata: {
+      vulnerabilities: { info: 0, low: 0, moderate: 0, high: 1, critical: 0 },
+    },
+  });
+  const NPM_OROKOLT = fajl("npm-orokolt.json", {
+    auditReportVersion: 2,
+    vulnerabilities: {
+      "shell-quote": {
+        name: "shell-quote",
+        severity: "critical",
+        via: [
+          {
+            name: "shell-quote",
+            title: "shell-quote: `quote()` command injection",
+            url: "https://github.com/advisories/GHSA-pqg4-j6r4-53mv",
+            severity: "critical",
+          },
+        ],
+        fixAvailable: true,
+      },
+      "@expo/cli": {
+        name: "@expo/cli",
+        severity: "high",
+        via: ["shell-quote"],
+        fixAvailable: true,
+      },
+    },
+    metadata: {
+      vulnerabilities: {
+        info: 0,
+        low: 0,
+        moderate: 0,
+        high: 1,
+        critical: 1,
+        total: 2,
+      },
+    },
+  });
+
+  it("AUDIT-EXCEPTION: an accepted finding passes strict mode and is listed apart; without the list it fails", () => {
+    const kivetel = KIVETEL([UNDICI_KIVETEL]);
+    const vele = futtat([
+      "--tool",
+      "pnpm",
+      "--strict",
+      "--input",
+      PNPM_VERZIOVAL,
+      "--exceptions",
+      kivetel,
+    ]);
+    assert.equal(vele.kod, 0, "AUDIT-EXCEPTION accepted passes");
+    assert.match(
+      vele.kimenet,
+      /Elfogadott kivétel \(nem buktat\): 1/,
+      "AUDIT-EXCEPTION listed",
+    );
+    assert.match(
+      vele.kimenet,
+      /\| undici \| high \| .* \| B32-E9 \|/,
+      "AUDIT-EXCEPTION id shown",
+    );
+    assert.equal(
+      futtat(["--tool", "pnpm", "--strict", "--input", PNPM_VERZIOVAL]).kod,
+      1,
+      "AUDIT-EXCEPTION without the list",
+    );
+  });
+
+  it("AUDIT-EXCEPTION-MISMATCH: another version or another advisory is not accepted", () => {
+    const masVerzio = KIVETEL([{ ...UNDICI_KIVETEL, versions: ["7.27.0"] }]);
+    assert.equal(
+      futtat([
+        "--tool",
+        "pnpm",
+        "--strict",
+        "--input",
+        PNPM_VERZIOVAL,
+        "--exceptions",
+        masVerzio,
+      ]).kod,
+      1,
+      "AUDIT-EXCEPTION-MISMATCH version",
+    );
+    const masAdvisory = KIVETEL([
+      { ...UNDICI_KIVETEL, advisory: "GHSA-r53p-7pc4-xj5r" },
+    ]);
+    assert.equal(
+      futtat([
+        "--tool",
+        "pnpm",
+        "--strict",
+        "--input",
+        PNPM_VERZIOVAL,
+        "--exceptions",
+        masAdvisory,
+      ]).kod,
+      1,
+      "AUDIT-EXCEPTION-MISMATCH advisory",
+    );
+    const sajatVerzio = KIVETEL([{ ...UNDICI_KIVETEL, versions: ["7.28.0"] }]);
+    assert.equal(
+      futtat([
+        "--tool",
+        "pnpm",
+        "--strict",
+        "--input",
+        PNPM_VERZIOVAL,
+        "--exceptions",
+        sajatVerzio,
+      ]).kod,
+      0,
+      "AUDIT-EXCEPTION-MISMATCH own version",
+    );
+  });
+
+  it("AUDIT-EXCEPTION-NPM: a finding that only inherits is accepted when its source is, not otherwise", () => {
+    const kivetel = KIVETEL([
+      {
+        id: "B32-E8",
+        advisory: "GHSA-pqg4-j6r4-53mv",
+        package: "shell-quote",
+        reason: "teszt",
+        remeasure: "teszt",
+      },
+    ]);
+    assert.equal(
+      futtat([
+        "--tool",
+        "npm",
+        "--strict",
+        "--input",
+        NPM_OROKOLT,
+        "--exceptions",
+        kivetel,
+      ]).kod,
+      0,
+      "AUDIT-EXCEPTION-NPM inherited accepted",
+    );
+    assert.equal(
+      futtat(["--tool", "npm", "--strict", "--input", NPM_OROKOLT]).kod,
+      1,
+      "AUDIT-EXCEPTION-NPM without",
+    );
+    // the real fixture: @expo/config inherits from a package the audit does not list, so it stays
+    assert.equal(
+      futtat([
+        "--tool",
+        "npm",
+        "--strict",
+        "--input",
+        NPM,
+        "--exceptions",
+        kivetel,
+      ]).kod,
+      1,
+      "AUDIT-EXCEPTION-NPM unknown source",
+    );
+  });
+
+  it("AUDIT-EXCEPTION-STALE: an exception no finding matches is named, and does not fail", () => {
+    const r = futtat([
+      "--tool",
+      "pnpm",
+      "--strict",
+      "--input",
+      PNPM_ALACSONY,
+      "--exceptions",
+      KIVETEL([UNDICI_KIVETEL]),
+    ]);
+    assert.equal(r.kod, 0, "AUDIT-EXCEPTION-STALE exit");
+    assert.match(
+      r.kimenet,
+      /Elavult kivétel .*B32-E9 undici GHSA-4cwx-7wf7-3272/,
+      "AUDIT-EXCEPTION-STALE named",
+    );
+  });
+
+  it("AUDIT-EXCEPTION-UNUSABLE: a broken exceptions file is exit 2 in both modes, never 'no exceptions'", () => {
+    for (const [nev, tartalom] of [
+      ["nem JSON", "{"],
+      ["nem lista", { id: "x" }],
+      [
+        "hianyzo mezo",
+        [
+          {
+            id: "B32-E9",
+            advisory: "GHSA-4cwx-7wf7-3272",
+            package: "undici",
+            reason: "teszt",
+          },
+        ],
+      ],
+      ["nem GHSA", [{ ...UNDICI_KIVETEL, advisory: "CVE-2026-1" }]],
+    ] as const) {
+      const f = KIVETEL(tartalom);
+      for (const mod of [[], ["--strict"]]) {
+        const r = futtat([
+          "--tool",
+          "pnpm",
+          ...mod,
+          "--input",
+          PNPM,
+          "--exceptions",
+          f,
+        ]);
+        assert.equal(
+          r.kod,
+          2,
+          `AUDIT-EXCEPTION-UNUSABLE ${nev} ${mod.join("")}`,
+        );
+        assert.match(
+          r.kimenet,
+          /NEM MÉRHETŐ/,
+          `AUDIT-EXCEPTION-UNUSABLE ${nev} reason`,
+        );
+      }
+    }
   });
 
   it("AUDIT-SUMMARY: the summary is appended to GITHUB_STEP_SUMMARY", () => {
