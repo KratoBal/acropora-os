@@ -20,8 +20,21 @@ module.exports = {
   ignorePaths: [
     "google-services.json",
     "**/google-services.json",
+    // ON EAS THE SECRET FILE LIVES OUTSIDE THE PROJECT (measured in the log of build 44fd0e18, 2026-12-06): the fingerprint names it
+    // `../../../eas-environment-secrets/<hash>/<hash>` (three levels above the project root, no file extension), so the first version of
+    // this list (`eas-environment-secrets/**`, written for a path under the root) did NOT match it and the EAS value stayed different. The
+    // path is relative to the project root and the depth depends on the build machine's layout: the pattern is given for one to four
+    // levels up, and as `**/` for the case it ever sits inside.
+    "**/eas-environment-secrets/**",
     "eas-environment-secrets/**",
+    "../eas-environment-secrets/**",
+    "../../eas-environment-secrets/**",
+    "../../../eas-environment-secrets/**",
+    "../../../../eas-environment-secrets/**",
+    // the generated native directories: `android` is the directory ITSELF on EAS (`bareNativeDir`, hash null), so the bare name is listed too
+    "android",
     "android/**",
+    "ios",
     "ios/**",
   ],
 };
