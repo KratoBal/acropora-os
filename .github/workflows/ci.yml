@@ -424,12 +424,15 @@ jobs:
 
   # Security Baseline B32: the lockfiles' known vulnerabilities, including what never reaches
   # an image (the mobile app, build and dev dependencies; the images themselves are scanned in
-  # docker-build-scan). REPORT MODE: the job lists, it does not block, so today's findings show
-  # first; `--strict` on a step makes it fail at --level (default high). An audit it cannot
-  # read is exit 2 in both modes, never a clean result. No new service and no token: the
-  # registry the install already uses answers the audit.
+  # docker-build-scan). The workspace step is STRICT (2026-12-06): a high or critical finding
+  # fails the job unless it is an accepted exception of Baseline 2.6, listed in
+  # scripts/dependency-audit-exceptions.json (an exception no finding matches is named as
+  # stale). The mobile step stays REPORT until its findings are fixed or accepted: on
+  # 2026-12-06 (main 3e648e8d) it has 2 critical and 13 high; adding `--strict` there is the
+  # switch. An audit it cannot read is exit 2 in both modes, never a clean result. No new
+  # service and no token: the registry the install already uses answers the audit.
   dependency-audit:
-    name: Dependency audit (report)
+    name: Dependency audit
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -448,7 +451,7 @@ jobs:
           node-version: 22
 
       - name: Workspace (pnpm lockfile)
-        run: node scripts/dependency-audit.mjs --tool pnpm --label workspace
+        run: node scripts/dependency-audit.mjs --tool pnpm --label workspace --strict --exceptions scripts/dependency-audit-exceptions.json
 
       - name: Mobile app (npm lockfile)
         if: always()
