@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { describe, it } from "node:test";
 
 import { signWalletLink, verifyWalletLink } from "./wallet-link.js";
@@ -19,8 +20,50 @@ describe("wallet link", () => {
   it("round-trips the claims", () => {
     assert.deepEqual(
       verifyWalletLink(SECRET, signWalletLink(SECRET, claims), NOW),
-      claims,
+      { ...claims, version: 0 },
     );
+  });
+
+  it("version 0 is the OLD token, byte for byte (the links already issued, and an older instance mid-deploy, read the same)", () => {
+    const body = Buffer.from(
+      JSON.stringify([claims.customerId, claims.platform, claims.expires]),
+    ).toString("base64url");
+    const mac = createHmac("sha256", SECRET).update(body).digest("base64url");
+    const old = `${body}.${mac}`;
+    assert.equal(signWalletLink(SECRET, claims), old);
+    assert.equal(signWalletLink(SECRET, { ...claims, version: 0 }), old);
+    assert.equal(verifyWalletLink(SECRET, old, NOW)?.version, 0);
+  });
+
+  it("a version from 1 up is a fourth element under the signature, and round-trips", () => {
+    const token = signWalletLink(SECRET, { ...claims, version: 3 });
+    assert.equal(verifyWalletLink(SECRET, token, NOW)?.version, 3);
+    assert.notEqual(token, signWalletLink(SECRET, claims));
+    // átírt verzió a régi aláírással: elutasítva
+    const [body, mac] = token.split(".") as [string, string];
+    const parts = JSON.parse(Buffer.from(body, "base64url").toString());
+    parts[3] = 4;
+    const edited = `${Buffer.from(JSON.stringify(parts)).toString("base64url")}.${mac}`;
+    assert.equal(verifyWalletLink(SECRET, edited, NOW), null);
+  });
+
+  it("a fourth element that is not an integer from 1 up is not a valid token, even correctly signed", () => {
+    for (const bad of [0, -1, 1.5, "2", null, true]) {
+      const body = Buffer.from(
+        JSON.stringify([
+          claims.customerId,
+          claims.platform,
+          claims.expires,
+          bad,
+        ]),
+      ).toString("base64url");
+      const mac = createHmac("sha256", SECRET).update(body).digest("base64url");
+      assert.equal(
+        verifyWalletLink(SECRET, `${body}.${mac}`, NOW),
+        null,
+        String(bad),
+      );
+    }
   });
 
   it("refuses a changed body: another customer, another platform, a longer expiry", () => {

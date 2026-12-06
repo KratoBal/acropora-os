@@ -3206,6 +3206,10 @@ model Customer {
   externalAccounts  CustomerExternalAccount[]
   loyaltyCardRequests LoyaltyCardRequest[]
   appleWalletRegistrations AppleWalletRegistration[]
+  /// A WALLET-LETÖLTŐ LINKEK VEVŐNKÉNTI VISSZAVONÁSA (B56, task b56-wallet-visszavonas): a levélbe kerülő link állapotmentes aláírt érték, ezért
+  /// a verzió BEKERÜL az aláírt tartalomba (a 0. verzió a régi, három elemes alak), és a feloldás összeveti ezzel az oszloppal. A növelés
+  /// (admin: `POST /loyalty-wallet/customers/:id/revoke-links`) minden eddig kiadott linket 404-gyel zár le; a telepített pass-okat nem érinti.
+  walletLinkVersion Int @default(0)
   mergeLogsAsKept   CustomerMergeLog[] @relation("CustomerMergeKept")
   mergeLogsAsMerged CustomerMergeLog[] @relation("CustomerMergeMerged")
 
