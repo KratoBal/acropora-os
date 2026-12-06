@@ -307,6 +307,39 @@ describe("a repóban álló kérelem fájl, és az írás", () => {
     }
   });
 
+  it("a `mezo` egyetlen ellenőrzött mezőt ír ki (a tipus és a szaraz), másikat nem, érvénytelen fájlra nem", () => {
+    const mappa = mkdtempSync(join(tmpdir(), "kerelem-"));
+    try {
+      const fajl = join(mappa, "k.json");
+      writeFileSync(fajl, JSON.stringify({ ...ota(), szaraz: true }));
+      assert.equal(
+        spawnSync("node", [MODUL, "mezo", "tipus", fajl], {
+          encoding: "utf8",
+        }).stdout.trim(),
+        "ota",
+      );
+      assert.equal(
+        spawnSync("node", [MODUL, "mezo", "szaraz", fajl], {
+          encoding: "utf8",
+        }).stdout.trim(),
+        "true",
+      );
+      assert.equal(
+        spawnSync("node", [MODUL, "mezo", "uzenet", fajl], { encoding: "utf8" })
+          .status,
+        2,
+      );
+      writeFileSync(fajl, JSON.stringify({ ...ota(), csatorna: "preview" }));
+      assert.equal(
+        spawnSync("node", [MODUL, "mezo", "tipus", fajl], { encoding: "utf8" })
+          .status,
+        1,
+      );
+    } finally {
+      rmSync(mappa, { recursive: true, force: true });
+    }
+  });
+
   it("az azonosító időből jön, két különböző pillanat két különböző azonosító", () => {
     assert.notEqual(
       ujAzonosito(new Date("2026-12-06T20:00:00Z")),

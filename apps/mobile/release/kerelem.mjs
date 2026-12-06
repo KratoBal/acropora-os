@@ -220,7 +220,7 @@ function kapcsolo(argv, nev) {
   return i >= 0 ? argv[i + 1] : undefined;
 }
 
-// CLI: `ellenoriz <fajl>`, `kiad <fajl>`, `ir --tipus T [--uzenet U] [--szaraz] [--azonosito A] <fajl>`
+// CLI: `ellenoriz <fajl>`, `kiad <fajl>`, `mezo <tipus|szaraz> <fajl>`, `ir --tipus T [--uzenet U] [--szaraz] [--azonosito A] <fajl>`
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const [parancs, ...tobb] = process.argv.slice(2);
   const fajl = tobb[tobb.length - 1];
@@ -235,6 +235,16 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
       process.exit(0);
     }
     process.exit(futtat(r.kerelem).kod);
+  } else if (parancs === "mezo") {
+    // `mezo <tipus|szaraz> <fajt>`: ONE validated field, for the workflow's job outputs (it decides whether an approval is asked for)
+    const r = beolvas(fajl);
+    const nev = tobb[0];
+    if (!r.ok || (nev !== "tipus" && nev !== "szaraz")) {
+      for (const h of r.hibak) console.error(`HIBA: ${h}`);
+      process.exit(r.ok ? 2 : 1);
+    }
+    console.log(String(r.kerelem[nev]));
+    process.exit(0);
   } else if (parancs === "ir") {
     const uj = {
       verzio: 1,
@@ -256,7 +266,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     process.exit(0);
   } else {
     console.error(
-      "használat: kerelem.mjs ellenoriz <fajl> | kiad <fajl> | ir --tipus <tipus> [--uzenet <szoveg>] [--szaraz] [--azonosito <id>] <fajl>",
+      "használat: kerelem.mjs ellenoriz <fajl> | kiad <fajl> | mezo <tipus|szaraz> <fajl> | ir --tipus <tipus> [--uzenet <szoveg>] [--szaraz] [--azonosito <id>] <fajl>",
     );
     process.exit(2);
   }
