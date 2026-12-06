@@ -1,0 +1,18 @@
+[
+  {
+    "id": "B32-E3",
+    "advisory": "GHSA-c6wh-w8c3-cv3g",
+    "package": "glob",
+    "versions": ["7.2.3"],
+    "reason": "exceljs chain; the fix exists only in glob 14 (a major jump), accepted in Security Baseline 2.6 (2026-12-06)",
+    "remeasure": "at the next exceljs bump"
+  },
+  {
+    "id": "B32-E3",
+    "advisory": "GHSA-w5hq-g745-h8pq",
+    "package": "uuid",
+    "versions": ["8.3.2"],
+    "reason": "exceljs chain; the fix needs a uuid major, accepted in Security Baseline 2.6 (2026-12-06)",
+    "remeasure": "at the next exceljs bump"
+  }
+]
