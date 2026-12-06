@@ -16,6 +16,10 @@ import type { Prisma } from "@acropora/database";
  * identifiable for audit (`SessionRepository.findActive` never deletes them),
  * so they are ended by setting their expiry to now, not by deleting.
  *
+ * `keepTokenHash` spares ONE user session: the one a self-service password
+ * change was sent from (the hash of its token, as `Session.tokenHash`). The
+ * assistant sessions are never spared.
+ *
  * It runs in the caller's transaction, so the new hash and the end of the old
  * sessions commit together or not at all.
  *
@@ -33,9 +37,15 @@ export async function revokeUserSessions(
   tx: Pick<Prisma.TransactionClient, "session">,
   userId: string,
   now: Date = new Date(),
+  keepTokenHash?: string,
 ): Promise<RevokedSessions> {
   const user = await tx.session.deleteMany({
-    where: { userId, kind: "USER" },
+    where: {
+      userId,
+      kind: "USER",
+      // the session that asked for the change stays (a self-service change)
+      ...(keepTokenHash && { NOT: { tokenHash: keepTokenHash } }),
+    },
   });
   const assistant = await tx.session.updateMany({
     where: { userId, kind: "ASSISTANT_READONLY", expiresAt: { gt: now } },

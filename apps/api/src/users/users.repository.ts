@@ -130,13 +130,23 @@ export class UsersRepository extends Repository {
     return user?.passwordHash ?? null;
   }
 
-  async changeOwnPassword(id: string, password: string) {
+  /**
+   * `keepTokenHash` is the session the change was sent from; every OTHER
+   * session of the account ends in the same transaction. Without it (no token
+   * known) every session ends, the safe direction.
+   */
+  async changeOwnPassword(
+    id: string,
+    password: string,
+    keepTokenHash?: string,
+  ) {
     const passwordHash = await hashPassword(password);
     await this.changeOwnCredential(
       id,
       { passwordHash },
       "user.password-changed",
       ["password"],
+      { keepTokenHash },
     );
   }
 
@@ -155,9 +165,18 @@ export class UsersRepository extends Repository {
     data: Prisma.UserUpdateInput,
     action: string,
     changedFields: string[],
+    revokeOtherSessions?: { keepTokenHash?: string },
   ) {
     await prisma.$transaction(async (tx) => {
       await tx.user.update({ where: { id }, data });
+      const revoked = revokeOtherSessions
+        ? await revokeUserSessions(
+            tx,
+            id,
+            new Date(),
+            revokeOtherSessions.keepTokenHash,
+          )
+        : null;
       await this.event(tx, action, id, id, {});
       await tx.auditLog.create({
         data: {
@@ -168,6 +187,11 @@ export class UsersRepository extends Repository {
           metadata: {
             changedFields,
             selfService: true,
+            ...(revoked && {
+              revokedSessions: revoked.user,
+              revokedAssistantSessions: revoked.assistant,
+              keptCurrentSession: Boolean(revokeOtherSessions?.keepTokenHash),
+            }),
           } satisfies Prisma.JsonObject,
         },
       });

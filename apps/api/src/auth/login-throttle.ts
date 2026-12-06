@@ -261,6 +261,15 @@ export class LoginThrottle {
   }
 }
 
+/**
+ * ONE brake for every place that checks a password: the two logins and the
+ * self-service changes (`/account/password`, `/account/signing-code`), which
+ * ask for the CURRENT password and so were an unlimited guessing oracle for
+ * anyone holding a stolen session. One instance, so a guess made on any of
+ * them counts against the same account and the same address.
+ */
+export const sharedLoginThrottle = new LoginThrottle();
+
 /** The 429 the login answers with. `retryAfterSeconds` is also sent as `Retry-After` by the controller. */
 export function loginTooManyRequests(retryAfterSeconds: number): HttpException {
   const minutes = Math.max(1, Math.ceil(retryAfterSeconds / 60));
@@ -273,4 +282,23 @@ export function loginTooManyRequests(retryAfterSeconds: number): HttpException {
     },
     HttpStatus.TOO_MANY_REQUESTS,
   );
+}
+
+/**
+ * Puts `Retry-After` on the response when `error` is the login brake's 429, so a
+ * route that asks for a password can answer it the way the logins do. Anything
+ * else is left alone.
+ */
+export function applyRetryAfter(
+  error: unknown,
+  response: { setHeader?: (name: string, value: string) => void } | undefined,
+): void {
+  if (!(error instanceof HttpException) || error.getStatus() !== 429) return;
+  const body = error.getResponse();
+  const seconds =
+    typeof body === "object" && body !== null
+      ? (body as { retryAfterSeconds?: unknown }).retryAfterSeconds
+      : undefined;
+  if (typeof seconds === "number")
+    response?.setHeader?.("Retry-After", String(seconds));
 }

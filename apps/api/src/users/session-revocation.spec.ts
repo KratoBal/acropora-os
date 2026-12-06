@@ -44,6 +44,26 @@ describe("revokeUserSessions", () => {
     assert.deepEqual(del?.args, { where: { userId: "user-7", kind: "USER" } });
   });
 
+  it("spares exactly the session whose token hash is given, and never an assistant session", async () => {
+    const { tx, calls } = fakeTx();
+    await revokeUserSessions(
+      tx,
+      "user-7",
+      new Date("2026-12-06T12:00:00Z"),
+      "hash-of-the-requesters-token",
+    );
+    const del = calls.find((c) => c.op === "deleteMany");
+    assert.deepEqual(del?.args, {
+      where: {
+        userId: "user-7",
+        kind: "USER",
+        NOT: { tokenHash: "hash-of-the-requesters-token" },
+      },
+    });
+    const upd = calls.find((c) => c.op === "updateMany");
+    assert.equal(JSON.stringify(upd?.args).includes("hash-of"), false);
+  });
+
   it("ends the live assistant sessions by setting their expiry to now, not by deleting", async () => {
     const { tx, calls } = fakeTx();
     const now = new Date("2026-12-06T12:00:00Z");
