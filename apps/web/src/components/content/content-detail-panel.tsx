@@ -18,6 +18,7 @@ import type {
 } from "@/lib/api/manufacturer-claims";
 
 import { describeContentEvent, describeContentSent } from "./content-history";
+import { ContentPairingBox } from "./content-pairing-box";
 import { ContentResultsPanel } from "./content-results-panel";
 
 /**
@@ -47,6 +48,8 @@ export function ContentDetailPanel({ id }: { id: string }) {
   const [detail, setDetail] = useState<ContentDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  // egy döntés (párosítás) után újratöltjük a részletet: a javaslat eltűnik, az állapot változhatott
+  const [reloads, setReloads] = useState(0);
 
   const token = session?.token ?? "";
 
@@ -68,7 +71,7 @@ export function ContentDetailPanel({ id }: { id: string }) {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [id, token]);
+  }, [id, token, reloads]);
 
   if (loading) return <Skeleton className="h-24" />;
 
@@ -90,6 +93,12 @@ export function ContentDetailPanel({ id }: { id: string }) {
 
   return (
     <div className="w-full space-y-3 rounded-lg border border-dusk-200 bg-dusk-50 p-3">
+      <ContentPairingBox
+        contentId={detail.id}
+        suggestions={detail.pairingSuggestions ?? []}
+        onDone={() => setReloads((count) => count + 1)}
+      />
+
       <section>
         <h4 className="text-xs font-semibold uppercase text-dusk-500">
           A szöveg

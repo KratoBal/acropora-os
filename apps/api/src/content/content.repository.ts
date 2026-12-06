@@ -122,6 +122,11 @@ export class ContentRepository {
         comments: { orderBy: { createdAt: "asc" } },
         // A NAPLÓ RÉGITŐL AZ ÚJIG; az azonos időbélyegű sorokat az azonosító rendezi, hogy a sorrend ne ingadozzon.
         stateEvents: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
+        // a tükör által visszatartott Facebook-posztok javaslatai, amik erre a tételre várnak (S2b): csak a függők
+        pairingSuggestions: {
+          where: { status: "PENDING" },
+          orderBy: [{ postAt: "asc" }, { id: "asc" }],
+        },
       },
     });
   }

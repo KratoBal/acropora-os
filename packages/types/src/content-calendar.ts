@@ -248,6 +248,8 @@ export interface ContentCalendarContentEntry extends EntryBase {
   state: ContentState;
   /** Own or mirrored (B alak, S0): a mirrored item is the Drive or Facebook original's picture, read only. Missing (an older server): OWN. */
   origin?: ContentOrigin;
+  /** Függő Facebook-poszt javaslat van a tételen (B alak, S2b): a döntés a tétel oldalán vár. Hiányában (régebbi szerver) nincs. */
+  pairingPending?: boolean;
   /** The planned day is the intent; the schedule date is the far end of the posting window, not a publish date. */
   scheduledFor: string | null;
 }

@@ -37,6 +37,7 @@ import {
 } from "./content-state.js";
 import { scheduleStanding, scheduleTargetFor } from "./content-schedule.js";
 import { assertNotMirrored, isMirrored } from "./content-origin.js";
+import { POSSIBLE_OWN_STATES } from "./content-mirror.js";
 
 /**
  * A TARTALOM-SOR SZOLGÁLTATÁSA.
@@ -277,7 +278,7 @@ export class ContentService {
 
     // A NAPLÓ „KI" OSZLOPA NÉV, NEM AZONOSÍTÓ: egy lekérdezés az összes szereplőre. Az azonosító akkor is megmarad, ha a
     // felhasználó már nincs meg, hogy a sor ne maradjon üres.
-    const { stateEvents, ...rest } = item;
+    const { stateEvents, pairingSuggestions, ...rest } = item;
     const names = await this.repository.userNames([
       ...new Set(
         stateEvents.flatMap((event) =>
@@ -311,8 +312,25 @@ export class ContentService {
       output: claim.output,
     }));
 
+    // A JAVASLAT CSAK A SAJÁT TÉTELEN, és csak az, amit a döntő lát: nem a belső mezők (ki döntött, mikor)
+    // és csak olyan tételen, amihez még köthető poszt: azonosító nélküli, és a három állapot egyikében (egy párosított vagy elvetett tételen a javaslat elavult)
+    const pairable =
+      !isMirrored(item.origin) &&
+      item.externalPostId === null &&
+      (POSSIBLE_OWN_STATES as readonly string[]).includes(item.state);
+    const pairings = !pairable
+      ? []
+      : (pairingSuggestions ?? []).map((suggestion) => ({
+          id: suggestion.id,
+          externalUrl: suggestion.externalUrl,
+          title: suggestion.postTitle,
+          state: suggestion.postState as "SENT" | "SCHEDULED",
+          at: suggestion.postAt.toISOString(),
+        }));
+
     return {
       ...rest,
+      pairingSuggestions: pairings,
       history,
       blockers,
       schedule,

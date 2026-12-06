@@ -86,3 +86,32 @@ export class ContentMirrorReconcileDto {
   @Matches(/^[A-Za-z0-9_.:-]{3,100}$/, { each: true })
   seenIds!: string[];
 }
+
+/**
+ * EGY PONTOS PÁR (S2b): egy eszköz, ami a tartalom azonosítóját és a Facebook-poszt azonosítóját is pontosan ismeri (például az, ami a posztot
+ * ütemezte), megerősítés nélkül jelzi a párt. A tartalom azonosítója `cuid`.
+ */
+export class ContentMirrorPairDto {
+  @IsString()
+  @Matches(/^c[a-z0-9]{20,40}$/)
+  contentId!: string;
+
+  @IsIn(MIRROR_CHANNELS)
+  channel!: MirrorChannel;
+
+  @IsString()
+  @Matches(/^[A-Za-z0-9_.:-]{3,100}$/)
+  externalPostId!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  @Matches(/^https:\/\//)
+  externalUrl?: string | null;
+
+  @IsIn(MIRROR_INPUT_STATES)
+  state!: MirrorInputState;
+
+  @IsISO8601({ strict: true })
+  at!: string;
+}

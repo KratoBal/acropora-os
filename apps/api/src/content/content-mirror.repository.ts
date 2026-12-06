@@ -5,7 +5,7 @@ import type {
   ExistingMirrorRow,
   MirrorChannel,
   MirrorFields,
-  OwnCandidate,
+  IdentifiedOwnCandidate,
 } from "./content-mirror.js";
 import {
   MIRROR_VANISHED_REASON,
@@ -54,7 +54,7 @@ export class ContentMirrorRepository {
     channel: MirrorChannel,
     from: Date,
     to: Date,
-  ): Promise<OwnCandidate[]> {
+  ): Promise<IdentifiedOwnCandidate[]> {
     return prisma.contentItem.findMany({
       where: {
         channel,
@@ -67,7 +67,50 @@ export class ContentMirrorRepository {
           { plannedFor: { gte: from, lte: to } },
         ],
       },
-      select: { sentAt: true, scheduledFor: true, plannedFor: true },
+      select: { id: true, sentAt: true, scheduledFor: true, plannedFor: true },
+    });
+  }
+
+  /** A megadott posztok meglévő javaslatai (S2b): melyik saját tételhez, milyen állapotban. */
+  suggestionsFor(
+    channel: MirrorChannel,
+    externalPostIds: readonly string[],
+  ): Promise<
+    {
+      contentId: string;
+      externalPostId: string;
+      status: "PENDING" | "DISMISSED";
+    }[]
+  > {
+    if (externalPostIds.length === 0) return Promise.resolve([]);
+    return prisma.contentPairingSuggestion.findMany({
+      where: { channel, externalPostId: { in: [...externalPostIds] } },
+      select: { contentId: true, externalPostId: true, status: true },
+    });
+  }
+
+  /**
+   * A VISSZATARTOTT POSZT JAVASLATA a saját tételhez: új sor, vagy a MÉG FÜGGŐ sor adatainak frissítése. Az ELUTASÍTOTT sort soha nem éleszti
+   * újra (az `updateMany` csak a függőt írja, a létrehozás az egyedi kulcson kihagyja a meglévőt): amit egy ember elutasított, az elutasított marad.
+   */
+  async suggest(input: {
+    contentId: string;
+    channel: MirrorChannel;
+    externalPostId: string;
+    externalUrl: string | null;
+    postTitle: string;
+    postState: "SENT" | "SCHEDULED";
+    postAt: Date;
+  }): Promise<void> {
+    const { contentId, channel, externalPostId, ...fields } = input;
+    const updated = await prisma.contentPairingSuggestion.updateMany({
+      where: { contentId, externalPostId, channel, status: "PENDING" },
+      data: fields,
+    });
+    if (updated.count > 0) return;
+    await prisma.contentPairingSuggestion.createMany({
+      data: [{ contentId, channel, externalPostId, ...fields }],
+      skipDuplicates: true,
     });
   }
 

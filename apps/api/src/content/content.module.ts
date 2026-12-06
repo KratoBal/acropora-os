@@ -15,6 +15,9 @@ import { ContentClaimsController } from "./content-claims.controller.js";
 import { ContentController } from "./content.controller.js";
 import { ContentRepository } from "./content.repository.js";
 import { ContentMirrorGuard } from "./content-mirror.guard.js";
+import { ContentPairingController } from "./content-pairing.controller.js";
+import { ContentPairingRepository } from "./content-pairing.repository.js";
+import { ContentPairingService } from "./content-pairing.service.js";
 import { ContentMirrorRepository } from "./content-mirror.repository.js";
 import { ContentMirrorService } from "./content-mirror.service.js";
 import { ContentService } from "./content.service.js";
@@ -62,6 +65,7 @@ import { ProductDataService } from "./product-data/product-data.service.js";
   controllers: [
     ContentController,
     ContentAgentController,
+    ContentPairingController,
     ContentAgentClaimsController,
     ContentClaimsController,
     ArticleImagePublicController,
@@ -96,6 +100,8 @@ import { ProductDataService } from "./product-data/product-data.service.js";
     ContentRepository,
     ContentService,
     ContentMirrorGuard,
+    ContentPairingRepository,
+    ContentPairingService,
     ContentMirrorRepository,
     ContentMirrorService,
     // Stateless over Prisma, no dependencies: the agent entry's own instance (T5.3).

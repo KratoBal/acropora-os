@@ -5,6 +5,7 @@ import type { AuthenticatedUser } from "@acropora/types";
 
 import { ContentAgentController } from "./content-agent.controller.js";
 import type { ContentMirrorService } from "./content-mirror.service.js";
+import type { ContentPairingService } from "./content-pairing.service.js";
 import type { ContentService } from "./content.service.js";
 import type { ContentCreateDto } from "./dto/content.dto.js";
 
@@ -49,6 +50,7 @@ function controllerWith() {
   const controller = new ContentAgentController(
     service,
     {} as unknown as ContentMirrorService,
+    {} as unknown as ContentPairingService,
   );
   return { controller, calls };
 }

@@ -120,6 +120,10 @@ function details(entry: ContentCalendarEntry, queriedAt: string): string[] {
         CONTENT_STATE_LABELS[entry.state] ?? entry.state,
         // a mirrored item is the outside original's picture: nothing to do on it here (B alak, S0)
         ...(entry.origin === "MIRROR" ? ["tükrözött, csak olvasható"] : []),
+        // a tükör egy Facebook-posztot visszatartott, mert ennek a tételnek a posztja lehet: a döntés a tétel oldalán vár (S2b)
+        ...(entry.pairingPending
+          ? ["Facebook-poszt egyezés: döntésre vár"]
+          : []),
       ];
     case "LIVESTOCK_ARRIVAL":
       return entry.quantity ? [`${entry.quantity} db`] : [];
