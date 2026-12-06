@@ -35,6 +35,7 @@ export class ContentPairingService {
       throw new ConflictException("Erről a javaslatról már döntöttek.");
     const outcome = await this.repository.pair({
       contentId: input.contentId,
+      suggestionId: input.suggestionId,
       actorUserId: input.actorUserId,
       how: "megerősítette egy felhasználó",
       post: {

@@ -63,6 +63,7 @@ describe("confirming a suggestion", () => {
     assert.deepEqual(result, { outcome: "paired" });
     assert.deepEqual(calls.pair[0], {
       contentId: "c1",
+      suggestionId: "s1",
       actorUserId: "luca",
       how: "megerősítette egy felhasználó",
       post: {

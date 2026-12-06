@@ -73,6 +73,11 @@ export class ContentPairingRepository {
   async pair(input: {
     contentId: string;
     post: PairedPost;
+    /**
+     * A megerősített javaslat azonosítója: ha meg van adva, a függő állapotát a TRANZAKCIÓN BELÜL, a tétel zárja alatt olvassuk újra (egy egyidejű
+     * elutasítás és megerősítés közül így az nyer, amelyik a zárat előbb kapta, nem mindig a megerősítés; barracuda a #3255-ön).
+     */
+    suggestionId?: string;
     actorUserId: string;
     /** A napló és az audit sorába: "megerősítette" vagy "pontos azonosítóval". */
     how: string;
@@ -92,6 +97,20 @@ export class ContentPairingRepository {
           },
         });
         if (!item) throw new NotFoundException("A tartalom nem található.");
+        if (input.suggestionId !== undefined) {
+          const still = await tx.contentPairingSuggestion.findFirst({
+            where: {
+              id: input.suggestionId,
+              contentId: input.contentId,
+              status: "PENDING",
+            },
+            select: { id: true },
+          });
+          if (!still)
+            throw new ConflictException(
+              "Erről a javaslatról már döntöttek, vagy nem található.",
+            );
+        }
         if (item.origin !== "OWN")
           throw new ConflictException(
             "Ehhez a tételhez nem lehet posztot kötni: ez a Facebookról tükrözött tétel.",
@@ -174,10 +193,17 @@ export class ContentPairingRepository {
               note: `A Facebook-poszt szerint kiment (${input.how}).`,
             },
           });
+        // A POSZT minden javaslata törlődik (a poszt párosítva van), ÉS A TÉTEL minden függő javaslata is: a tételnek mostantól azonosítója van, tehát
+        // egy másik poszt javaslata rajta elavult (megerősítésre 409-et adna). Az elutasított javaslatok megmaradnak: azok döntések, nem függők.
         await tx.contentPairingSuggestion.deleteMany({
           where: {
-            channel: input.post.channel,
-            externalPostId: input.post.externalPostId,
+            OR: [
+              {
+                channel: input.post.channel,
+                externalPostId: input.post.externalPostId,
+              },
+              { contentId: input.contentId, status: "PENDING" },
+            ],
           },
         });
         await tx.auditLog.create({

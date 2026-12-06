@@ -12,6 +12,7 @@ import type {
   PurchaseLineRow,
   SaleRow,
 } from "./calendar-feed.view.js";
+import { POSSIBLE_OWN_STATES } from "../content-mirror.js";
 import type { CalendarRange } from "./calendar-range.js";
 
 /** The orders whose goods are still expected: the same two states the product-data reader counts (T5.4 arrivals). */
@@ -40,7 +41,18 @@ export class CalendarFeedRepository {
         scheduledFor: true,
         // van-e függő Facebook-poszt javaslat a tételen (S2b): a naptár jelzi, hogy ott döntés vár
         _count: {
-          select: { pairingSuggestions: { where: { status: "PENDING" } } },
+          select: {
+            pairingSuggestions: {
+              // csak olyan tételen számít, amihez még köthető poszt (azonosító nélküli, a három állapot egyike)
+              where: {
+                status: "PENDING",
+                content: {
+                  externalPostId: null,
+                  state: { in: [...POSSIBLE_OWN_STATES] },
+                },
+              },
+            },
+          },
         },
       },
     });

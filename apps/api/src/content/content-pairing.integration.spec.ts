@@ -143,6 +143,89 @@ describe(
       assert.equal(again.results[0]?.outcome, "skipped_own");
     });
 
+    it("two posts on one day and one own item: confirming A leaves NO pending suggestion on the item (B's is removed with it), and B is created as a mirror on the next sync (barracuda, #3255)", async () => {
+      const x = await own("két poszt egy tétel", {
+        state: "SENT",
+        sentAt: day(26),
+      });
+      const held = await mirror.sync({
+        channel: "FACEBOOK_POST",
+        items: [post(30, 26), post(31, 26)],
+        actorUserId: "nobody",
+      });
+      assert.deepEqual(
+        held.results.map((r) => r.outcome),
+        ["skipped_possible_own", "skipped_possible_own"],
+      );
+      const suggestions = await pending(x);
+      assert.equal(suggestions.length, 2);
+      const forA = suggestions.find(
+        (row) => row.externalPostId === `9${tag}_30`,
+      )!;
+      await pairing.confirm({
+        contentId: x,
+        suggestionId: forA.id,
+        actorUserId: "nobody",
+      });
+      assert.equal(
+        (await pending(x)).length,
+        0,
+        "no stale suggestion is left on the paired item",
+      );
+      const next = await mirror.sync({
+        channel: "FACEBOOK_POST",
+        items: [post(30, 26), post(31, 26)],
+        actorUserId: "nobody",
+      });
+      assert.deepEqual(
+        next.results.map((r) => r.outcome),
+        ["skipped_own", "created"],
+      );
+      assert.equal(
+        (
+          await prisma.contentItem.findFirstOrThrow({
+            where: { externalPostId: `9${tag}_31` },
+          })
+        ).origin,
+        "MIRROR",
+      );
+    });
+
+    it("confirming a suggestion that was dismissed in the meantime is refused inside the transaction", async () => {
+      const y = await own("közben elutasítva", {
+        state: "SENT",
+        sentAt: day(27),
+      });
+      await mirror.sync({
+        channel: "FACEBOOK_POST",
+        items: [post(32, 27)],
+        actorUserId: "nobody",
+      });
+      const [suggestion] = await pending(y);
+      await prisma.contentPairingSuggestion.update({
+        where: { id: suggestion!.id },
+        data: { status: "DISMISSED" },
+      });
+      await assert.rejects(
+        () =>
+          new ContentPairingRepository().pair({
+            contentId: y,
+            suggestionId: suggestion!.id,
+            actorUserId: "nobody",
+            how: "x",
+            post: {
+              channel: "FACEBOOK_POST",
+              externalPostId: `9${tag}_32`,
+              externalUrl: null,
+              state: "SENT",
+              at: day(27),
+            },
+          }),
+        ConflictException,
+      );
+      assert.equal((await item(y)).externalPostId, null);
+    });
+
     it("a SCHEDULED post pairs without changing the item's state and without touching our draft fuse", async () => {
       const anchored = new Date("2032-03-01T08:00:00.000Z");
       const scheduled = await own("ütemezett", {
