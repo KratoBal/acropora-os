@@ -8,6 +8,7 @@ import {
   Put,
   Req,
   Res,
+  UnauthorizedException,
 } from "@nestjs/common";
 import { visibleNavigationFor } from "@acropora/types";
 import type {
@@ -32,6 +33,15 @@ import {
 } from "./cookie.util.js";
 import { CurrentUser } from "./decorators/current-user.decorator.js";
 import { Public } from "./decorators/public.decorator.js";
+import { callerAddress } from "../common/ip-rate-limit.js";
+import {
+  accountKey,
+  LoginThrottle,
+  loginTooManyRequests,
+} from "./login-throttle.js";
+
+type LoginRequest = Parameters<typeof callerAddress>[0];
+type HeaderResponse = { setHeader?: (name: string, value: string) => void };
 
 @Controller("auth")
 export class AuthController {
@@ -41,7 +51,54 @@ export class AuthController {
     @Optional()
     @Inject(NAVIGATION_ENV)
     private readonly environment: NodeJS.ProcessEnv = process.env,
+    /**
+     * The password login's brake (B31). One per process, like the limiters of
+     * the public controllers; a test hands in its own with a fake clock.
+     */
+    private readonly loginThrottle: LoginThrottle = new LoginThrottle(),
   ) {}
+
+  /**
+   * THE CREDENTIAL CHECK BEHIND BOTH LOGINS, BEHIND THE BRAKE. Asked first, so
+   * a locked account or address is refused before scrypt runs (the refusal is
+   * not counted, or a victim could be kept locked by knocking). The brake also
+   * RESERVES a place for the attempt until it is answered, so attempts sent
+   * at once cannot all slip through before the first failure has counted
+   * (`LoginThrottle.acquire`; the `finally` hands the place back). Only the
+   * "wrong credentials" answer counts as a failure: a database error is not
+   * the caller's guess. A correct login clears the account's count.
+   */
+  private async throttledLogin(
+    body: ProductionLoginDto,
+    request: LoginRequest | undefined,
+    response: HeaderResponse | undefined,
+    client?: "mobile",
+  ): Promise<Session> {
+    const address = request ? callerAddress(request) : "unknown";
+    const account = accountKey(body.email);
+    const decision = this.loginThrottle.acquire(address, account);
+    if (!decision.allowed) {
+      response?.setHeader?.("Retry-After", String(decision.retryAfterSeconds));
+      throw loginTooManyRequests(decision.retryAfterSeconds);
+    }
+    try {
+      const session = await this.authService.loginWithPassword(
+        body.email,
+        body.password,
+        client,
+      );
+      this.loginThrottle.recordSuccess(account);
+      return session;
+    } catch (error) {
+      if (error instanceof UnauthorizedException)
+        this.loginThrottle.recordFailure(address, account);
+      throw error;
+    } finally {
+      // after the failure is counted, so no moment exists where neither the
+      // failure nor the reservation holds the place
+      this.loginThrottle.release(address, account);
+    }
+  }
 
   /**
    * A MUNKAMENET ES A MENU EGY VALASZBAN.
@@ -118,12 +175,10 @@ export class AuthController {
   @Post("login/password")
   async loginWithPassword(
     @Body() body: ProductionLoginDto,
-    @Res({ passthrough: true }) response: CookieResponse,
+    @Res({ passthrough: true }) response: CookieResponse & HeaderResponse,
+    @Req() request?: LoginRequest,
   ): Promise<{ user: AuthenticatedUser }> {
-    const session = await this.authService.loginWithPassword(
-      body.email,
-      body.password,
-    );
+    const session = await this.throttledLogin(body, request, response);
     this.setSessionCookies(response, session);
     return { user: session.user };
   }
@@ -155,6 +210,8 @@ export class AuthController {
   @Post("mobile/login/password")
   async loginMobileWithPassword(
     @Body() body: ProductionLoginDto,
+    @Req() request?: LoginRequest,
+    @Res({ passthrough: true }) response?: HeaderResponse,
   ): Promise<{ token: string; expiresAt: string; user: CurrentUserResponse }> {
     /**
      * A MOBIL 30 NAPOS, CSUSZO MUNKAMENETET KAP, A WEB VALTOZATLANUL 8 ORAT
@@ -166,9 +223,10 @@ export class AuthController {
      * lehetove, hogy `resolveToken` MINDEN kesobbi keresnel felismerje,
      * melyik hossz csuszik, uj oszlop nelkul.
      */
-    const session = await this.authService.loginWithPassword(
-      body.email,
-      body.password,
+    const session = await this.throttledLogin(
+      body,
+      request,
+      response,
       "mobile",
     );
     return {
