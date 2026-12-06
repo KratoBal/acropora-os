@@ -29,6 +29,7 @@ const input = (over: Partial<WalletHealthInput> = {}): WalletHealthInput => ({
     googleReady: true,
   },
   facts: empty(),
+  appleCertificates: null,
   oldCards: {
     from: "2026-12-03T08:26:00.000Z",
     before: "2026-12-03T15:45:18.000Z",
@@ -43,6 +44,19 @@ const input = (over: Partial<WalletHealthInput> = {}): WalletHealthInput => ({
 });
 
 describe("summarizeWallet", () => {
+  it("carries the Apple certificates' expiry through as given (dates and counts only), and null when Apple is not set up", () => {
+    const certificates = {
+      signer: { notAfter: "2027-11-30T09:00:00.000Z", daysLeft: 359 },
+      wwdr: { notAfter: "2030-02-20T00:00:00.000Z", daysLeft: 1172 },
+    };
+    assert.deepEqual(
+      summarizeWallet(input({ appleCertificates: certificates })).apple
+        .certificates,
+      certificates,
+    );
+    assert.equal(summarizeWallet(input()).apple.certificates, null);
+  });
+
   it("an empty history is an answer, not an error: nulls, zeros, class state `unknown`", () => {
     const h = summarizeWallet(input());
     assert.equal(h.google.classState, "unknown");

@@ -82,6 +82,7 @@ const make = (
           appleReady: () => true,
           googleReady: () => true,
           walletEnabled: () => true,
+          appleCertificateExpiry: () => null,
         }
       : over.wallet) as never,
     over.env ?? { LOYALTY_CARD: "on" },
@@ -135,12 +136,44 @@ describe("GET /health/wallet", () => {
     );
   });
 
+  it("answers the Apple certificates' expiry the wallet service measured at the request's own time, and null with no wallet service", async () => {
+    const certificates = {
+      signer: { notAfter: "2027-11-30T09:00:00.000Z", daysLeft: 359 },
+      wwdr: { notAfter: "2030-02-20T00:00:00.000Z", daysLeft: 1172 },
+    };
+    const asked: Date[] = [];
+    const { controller } = make({
+      wallet: {
+        appleReady: () => true,
+        googleReady: () => false,
+        walletEnabled: () => true,
+        appleCertificateExpiry: (now: Date) => {
+          asked.push(now);
+          return certificates;
+        },
+      },
+    });
+    const h = await controller.status({});
+    assert.deepEqual(h.apple.certificates, certificates);
+    assert.equal(asked.length, 1);
+    assert.equal(
+      asked[0]?.toISOString(),
+      h.generatedAt,
+      "the day count is measured at the answer's own time",
+    );
+    assert.equal(
+      (await make({ wallet: null }).controller.status({})).apple.certificates,
+      null,
+    );
+  });
+
   it("answers the whole view when the Wallet is off, with the switches saying so (not an error)", async () => {
     const { controller } = make({
       wallet: {
         appleReady: () => false,
         googleReady: () => false,
         walletEnabled: () => false,
+        appleCertificateExpiry: () => null,
       },
       env: {},
     });

@@ -1,3 +1,4 @@
+import type { AppleCertificateExpiry } from "./certificate-expiry.js";
 import type { WalletRunFacts } from "./wallet-runs.js";
 
 /**
@@ -24,6 +25,11 @@ export interface WalletHealth {
   };
   apple: {
     configured: boolean;
+    /**
+     * When the Pass Type ID certificate (it signs the passes AND is the push's TLS certificate) and the WWDR intermediate expire: date and
+     * whole days left (task wallet-tanusitvany-lejarat). Null when Apple is not set up. Dates only, never the certificate itself.
+     */
+    certificates: AppleCertificateExpiry | null;
     registrations: { total: number; devices: number; createdLast24h: number };
     push: {
       last: { at: string; outcome: string; code: string | null } | null;
@@ -67,6 +73,8 @@ export interface WalletHealthInput {
   now: Date;
   switches: WalletHealth["switches"];
   facts: WalletRunFacts;
+  /** The Apple certificates' expiry (`LoyaltyWalletLinks.appleCertificateExpiry`); null when Apple is not set up. */
+  appleCertificates: AppleCertificateExpiry | null;
   oldCards: WalletHealth["oldCards"];
   refreshMail: Omit<WalletHealth["refreshMail"], "oldestOpenAt"> & {
     oldestOpenAt: Date | null;
@@ -119,6 +127,7 @@ export function summarizeWallet(input: WalletHealthInput): WalletHealth {
     },
     apple: {
       configured: input.switches.appleReady,
+      certificates: input.appleCertificates,
       registrations: facts.registrations,
       push: {
         last: run(facts.last.APPLE_PUSH),

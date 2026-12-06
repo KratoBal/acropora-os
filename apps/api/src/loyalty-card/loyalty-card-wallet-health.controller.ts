@@ -44,7 +44,7 @@ export class LoyaltyCardWalletHealthController {
     @Inject(LoyaltyWalletLinks)
     private readonly wallet: Pick<
       LoyaltyWalletLinks,
-      "appleReady" | "googleReady" | "walletEnabled"
+      "appleReady" | "googleReady" | "walletEnabled" | "appleCertificateExpiry"
     > | null = null,
     @Optional()
     @Inject(LOYALTY_CARD_ENV)
@@ -77,6 +77,7 @@ export class LoyaltyCardWalletHealthController {
         googleReady: this.wallet?.googleReady() ?? false,
       },
       facts,
+      appleCertificates: this.wallet?.appleCertificateExpiry(now) ?? null,
       oldCards: {
         from: oldCards.from,
         before: oldCards.before,
