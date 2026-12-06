@@ -94,6 +94,8 @@ describe("a gépi tartalom-bejárat őrzője", () => {
     assert.equal(await orzoVel().canActivate(context), true);
     // EZ A HARMADIK ALLITAS: a szerzo az AGENS sajat fiokja lesz, nem egy kozos.
     assert.equal((request.user as { id: string }).id, "u_murena");
+    // A TOKEN REKORDJÁNAK AZONOSÍTÓJA is a kérésre kerül: a tükör második kapuja (`ContentMirrorGuard`, task tartalom-b-s2) ezt olvassa
+    assert.equal(request.contentAgentTokenId, "st_1");
   });
 
   it("elutasítja azt a tokent, amihez NINCS felhasználó", async () => {

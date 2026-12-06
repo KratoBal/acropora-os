@@ -26,6 +26,8 @@ export class CalendarSlotsRepository {
     if (slots.length === 0) return new Set();
     const rows = await prisma.contentItem.findMany({
       where: {
+        // `origin: "OWN"`: a mirrored item is never a slot of ours, and must not make a slot look taken (barracuda, #3253)
+        origin: "OWN",
         calendarEventKey: { in: [...new Set(slots.map((s) => s.eventKey))] },
         templateRuleId: { in: [...new Set(slots.map((s) => s.ruleId))] },
       },
