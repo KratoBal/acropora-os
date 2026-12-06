@@ -30,7 +30,9 @@ describe("awaiting approval", () => {
       delegate.count = original;
     });
     assert.equal(await new ContentRepository().countAwaitingApproval(), 7);
-    assert.deepEqual(asked, [{ where: { state: "AWAITING_APPROVAL" } }]);
+    assert.deepEqual(asked, [
+      { where: { state: "AWAITING_APPROVAL", origin: "OWN" } },
+    ]);
   });
 
   it("the service counts the items and the ones that have waited 48 hours or more", async () => {
@@ -77,7 +79,7 @@ describe("awaiting approval", () => {
         stateEvents: { where: unknown; orderBy: unknown; take: number };
       };
     };
-    assert.deepEqual(args.where, { state: "AWAITING_APPROVAL" });
+    assert.deepEqual(args.where, { state: "AWAITING_APPROVAL", origin: "OWN" });
     assert.deepEqual(args.select.stateEvents.where, {
       toState: "AWAITING_APPROVAL",
     });

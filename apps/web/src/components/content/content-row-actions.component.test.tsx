@@ -630,3 +630,69 @@ describe("ContentRowActions -- the article editor link", () => {
     ).toBeNull();
   });
 });
+
+/**
+ * A TÜKRÖZÖTT TÉTEL CSAK OLVASHATÓ (B alak, S0). MI PIROSIT: ha a tükrözött soron lépés-gomb, hozzászólás, cikk- vagy forrás-szerkesztés
+ * látszik (a szerver úgyis elutasítaná, de a gomb azt tanítaná, hogy néha nem működik); ha a forrás linkje nem látszik; ha az olvasás
+ * (az "Elolvasom") is eltűnik, pedig az nem ír semmit.
+ */
+describe("a mirrored item", () => {
+  it("shows the source link and the reading, and no step, comment or editor, even when moves are sent", () => {
+    render(
+      <ContentRowActions
+        item={item({
+          origin: "MIRROR",
+          channel: "ARTICLE",
+          state: "SENT",
+          externalUrl: "https://www.facebook.com/acropora/posts/1",
+          moves: [approvingStep, ordinaryStep],
+        })}
+        onDone={() => {}}
+      />,
+    );
+
+    const link = screen.getByRole("link", { name: "Megnyitás a forráson" });
+    expect(link.getAttribute("href")).toBe(
+      "https://www.facebook.com/acropora/posts/1",
+    );
+    expect(link.getAttribute("rel")).toContain("noopener");
+    expect(screen.getByRole("button", { name: "Elolvasom" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Hozzászólás" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "kiküldésre kész" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "lektorálásra vár" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("link", { name: "Cikk szerkesztése" }),
+    ).toBeNull();
+  });
+
+  it("an OWN item of the same shape keeps everything (the origin is what turns it off, and a missing origin is OWN)", () => {
+    render(
+      <ContentRowActions
+        item={item({
+          channel: "ARTICLE",
+          externalUrl: "https://www.facebook.com/acropora/posts/1",
+          moves: [approvingStep, ordinaryStep],
+        })}
+        onDone={() => {}}
+      />,
+    );
+
+    expect(
+      screen.queryByRole("link", { name: "Megnyitás a forráson" }),
+    ).toBeNull();
+    expect(screen.getByRole("button", { name: "Hozzászólás" })).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "kiküldésre kész" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "lektorálásra vár" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: "Cikk szerkesztése" }),
+    ).toBeTruthy();
+  });
+});

@@ -255,6 +255,26 @@ describe("ContentCalendarPage", () => {
     ).toBeTruthy();
   });
 
+  // B alak, S0: a mirrored content item is the outside original's picture, and the entry says so
+  it("a mirrored content item says it is read only in its details, and an own one does not", async () => {
+    api.feed.mockResolvedValue(
+      feed([
+        { ...CONTENT, origin: "MIRROR", state: "SENT" } as ContentCalendarEntry,
+      ]),
+    );
+    const { unmount } = render(<ContentCalendarPage />);
+    await screen.findAllByText("Új halak a héten");
+    expect(
+      screen.getAllByText(/tükrözött, csak olvasható/).length,
+    ).toBeGreaterThan(0);
+    unmount();
+
+    api.feed.mockResolvedValue(feed([CONTENT]));
+    render(<ContentCalendarPage />);
+    await screen.findAllByText("Új halak a héten");
+    expect(screen.queryByText(/tükrözött, csak olvasható/)).toBeNull();
+  });
+
   it("a sale that runs through the whole week stands once, in the band above the days, and in no day", async () => {
     api.feed.mockResolvedValue(feed([SALE, CONTENT]));
     render(<ContentCalendarPage />);

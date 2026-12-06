@@ -221,11 +221,18 @@ export function ContentDetailPanel({ id }: { id: string }) {
         </section>
       ) : null}
 
-      <ContentResultsPanel
-        contentId={detail.id}
-        channel={detail.channel}
-        sentAt={detail.sentAt}
-      />
+      {detail.origin === "MIRROR" ? (
+        <p className="text-sm text-dusk-500">
+          Tükrözött tétel: a forrása a külső felület (Drive vagy Facebook), itt
+          csak olvasható.
+        </p>
+      ) : (
+        <ContentResultsPanel
+          contentId={detail.id}
+          channel={detail.channel}
+          sentAt={detail.sentAt}
+        />
+      )}
     </div>
   );
 }

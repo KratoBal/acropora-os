@@ -9,6 +9,7 @@ import {
   claimViewsWhere,
   type ManufacturerClaimView,
 } from "../products/manufacturer-claims/manufacturer-claims.service.js";
+import { assertNotMirrored } from "./content-origin.js";
 import { lockContentItems } from "./content-row-lock.js";
 import type { ContentState } from "./content-state.js";
 
@@ -58,9 +59,11 @@ export function claimApprovalRefusal(
 async function linkableItem(contentId: string) {
   const item = await prisma.contentItem.findUnique({
     where: { id: contentId },
-    select: { state: true },
+    select: { state: true, origin: true },
   });
   if (!item) throw new NotFoundException("A tartalom nem található.");
+  // a mirrored item is read only (content-origin.ts): no claim is linked to it or taken off it
+  assertNotMirrored(item.origin);
   if (!CLAIM_LINKABLE_STATES.includes(item.state))
     throw new ConflictException(
       "Gyártói állítást csak jóváhagyás előtt lehet a tételhez kötni vagy levenni róla: a jóváhagyott tétel azt viszi ki, amit jóváhagytak.",

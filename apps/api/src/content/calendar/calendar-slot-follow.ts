@@ -130,7 +130,7 @@ export async function followCalendarEvent(input: {
   for (const step of followPlan(slots, input.event, input.eventTitle)) {
     const from = stateOf.get(step.id)!;
     const changed = await prisma.$transaction(async (tx) => {
-      const where = { id: step.id, state: from };
+      const where = { id: step.id, state: from, origin: "OWN" as const };
       const data = {
         ...(step.plannedOn
           ? { plannedFor: plannedInstant(step.plannedOn) }

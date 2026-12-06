@@ -87,9 +87,14 @@ export function ContentRowActions({
   // fordító ígérete: ami a dróton érkezik, azt egy régebbi szerver is
   // küldhette. Ilyenkor egyszerűen nincs lépés -- nem hasal el.
   const moves = item.moves ?? [];
-  const offered = moves.filter(
-    (move) => canManage && (!move.requiresApproval || canApprove),
-  );
+  // A TÜKRÖZÖTT TÉTEL CSAK OLVASHATÓ (B alak, S0): a szerver nem ad rá lépést és nem fogad módosítást, a felület sem kínál. A hiányzó
+  // `origin` (régebbi szerver) `OWN`.
+  const mirrored = item.origin === "MIRROR";
+  const offered = mirrored
+    ? []
+    : moves.filter(
+        (move) => canManage && (!move.requiresApproval || canApprove),
+      );
 
   async function run(move: ContentMoveOption, note?: string) {
     setPending(true);
@@ -155,6 +160,16 @@ export function ContentRowActions({
   return (
     <div className="flex w-full flex-col gap-2 sm:w-auto sm:items-end">
       <div className="flex flex-wrap items-center gap-2">
+        {mirrored && item.externalUrl ? (
+          <a
+            href={item.externalUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={`${QUIET_CONTROL} text-sm`}
+          >
+            Megnyitás a forráson
+          </a>
+        ) : null}
         {offered.map((move) => (
           <MoveButton
             key={move.to}
@@ -195,7 +210,7 @@ export function ContentRowActions({
           sor alatti szakasz egy blogcikk szövegének és előnézetének szűk. A
           lépések (jóváhagyás, közzététel) továbbra is itt, a soron vannak.
         */}
-        {hasArticleBody(item.channel) ? (
+        {!mirrored && hasArticleBody(item.channel) ? (
           <Link
             href={`/tartalom/${encodeURIComponent(item.id)}/cikk`}
             className={`${QUIET_CONTROL} text-sm`}
@@ -205,7 +220,7 @@ export function ContentRowActions({
               : "Cikk szerkesztése"}
           </Link>
         ) : null}
-        {item.channel === "TEACHING_SOURCE" ? (
+        {!mirrored && item.channel === "TEACHING_SOURCE" ? (
           <Link
             href={`/tartalom/${encodeURIComponent(item.id)}/forras`}
             className={`${QUIET_CONTROL} text-sm`}
@@ -214,15 +229,17 @@ export function ContentRowActions({
           </Link>
         ) : null}
 
-        <Button
-          variant="ghost"
-          size="sm"
-          className={QUIET_CONTROL}
-          disabled={pending}
-          onClick={() => setCommenting((open) => !open)}
-        >
-          Hozzászólás
-        </Button>
+        {mirrored ? null : (
+          <Button
+            variant="ghost"
+            size="sm"
+            className={QUIET_CONTROL}
+            disabled={pending}
+            onClick={() => setCommenting((open) => !open)}
+          >
+            Hozzászólás
+          </Button>
+        )}
       </div>
 
       {asking ? (

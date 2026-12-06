@@ -52,6 +52,10 @@ function serviceWith(
     claimsOf: (async () => []) as ContentRepository["claimsOf"],
     ...overrides,
   } as unknown as ContentRepository;
+  // THE HEAD (channel and origin in one read) is the move's seam; the specs vary the channel through `channelOf`, and every item here is OWN
+  (repository as unknown as Record<string, unknown>).headOf = async (
+    id: string,
+  ) => ({ channel: await repository.channelOf(id), origin: "OWN" });
   return { service: new ContentService(repository), calls };
 }
 
@@ -759,7 +763,8 @@ describe("an idea, and where it can be found", () => {
 
     await service.ideas();
 
-    assert.deepEqual(seen[0], { state: "IDEA" });
+    // the ideas are the OWN ones: a mirrored item is nobody's idea (content-origin.ts)
+    assert.deepEqual(seen[0], { state: "IDEA", origin: "OWN" });
   });
 });
 

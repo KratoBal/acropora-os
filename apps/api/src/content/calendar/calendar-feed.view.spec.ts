@@ -121,6 +121,7 @@ describe("content and livestock entries", () => {
       title: "Új halak",
       channel: "FACEBOOK_POST",
       state: "DRAFTING",
+      origin: "OWN",
       plannedFor: new Date("2026-11-19T23:30:00Z"),
       scheduledFor: new Date("2026-12-18T10:00:00Z"),
     });
@@ -128,6 +129,24 @@ describe("content and livestock entries", () => {
     assert.equal(entry.endsOn, "2026-11-20");
     assert.equal(entry.scheduledFor, "2026-12-18T10:00:00.000Z");
     assert.equal(entry.key, "content:c1");
+    assert.equal(entry.origin, "OWN");
+  });
+
+  it("a mirrored content item says so on its entry (B alak, S0), and nothing else about it changes", () => {
+    const row = {
+      id: "m1",
+      title: "Régi poszt",
+      channel: "FACEBOOK_POST" as const,
+      state: "SENT" as const,
+      plannedFor: new Date("2026-11-19T10:00:00Z"),
+      scheduledFor: null,
+    };
+    const mirrored = contentEntry({ ...row, origin: "MIRROR" });
+    assert.equal(mirrored.origin, "MIRROR");
+    assert.deepEqual(
+      { ...mirrored, origin: undefined },
+      { ...contentEntry({ ...row, origin: "OWN" }), origin: undefined },
+    );
   });
 
   it("an arrival keeps its status, quantity and pre-registration", () => {
@@ -183,6 +202,7 @@ describe("orderEntries", () => {
       title: "A",
       channel: "FACEBOOK_POST",
       state: "IDEA",
+      origin: "OWN",
       plannedFor: new Date("2026-11-20T10:00:00Z"),
       scheduledFor: null,
     });

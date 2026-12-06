@@ -43,7 +43,7 @@ export async function stepBackContentOnClaimDrop(
     const content = { id, state };
     if (content.state === "READY_TO_SEND") {
       const { count } = await tx.contentItem.updateMany({
-        where: { id: content.id, state: "READY_TO_SEND" },
+        where: { id: content.id, state: "READY_TO_SEND", origin: "OWN" },
         data: { state: "AWAITING_APPROVAL" },
       });
       if (count !== 1) continue;

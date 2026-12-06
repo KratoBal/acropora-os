@@ -14,7 +14,11 @@
  * A failed read of any source is an error (503), never an empty feed: an empty
  * calendar reads as "nothing happens" (spec 8B).
  */
-import type { ContentChannel, ContentState } from "./content-management.js";
+import type {
+  ContentChannel,
+  ContentOrigin,
+  ContentState,
+} from "./content-management.js";
 
 export const CONTENT_CALENDAR_UNKNOWN = "ismeretlen" as const;
 /** The widest range one read may ask for: a quarter, so a month view with its edges always fits. */
@@ -242,6 +246,8 @@ export interface ContentCalendarContentEntry extends EntryBase {
   contentId: string;
   channel: ContentChannel;
   state: ContentState;
+  /** Own or mirrored (B alak, S0): a mirrored item is the Drive or Facebook original's picture, read only. Missing (an older server): OWN. */
+  origin?: ContentOrigin;
   /** The planned day is the intent; the schedule date is the far end of the posting window, not a publish date. */
   scheduledFor: string | null;
 }
