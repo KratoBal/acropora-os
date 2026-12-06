@@ -205,6 +205,19 @@ stage Redis that nothing else uses. The working trial starts a second API proces
 minutes, and needs room for a throwaway copy of the temporary database: check the free disk first (`df -h /var/lib/docker`; the copy
 is the size of the database).
 
+**Measure the memory BEFORE the run, one line:** `docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' $API`. The working trial is
+a second Nest process inside the same container, and an out-of-memory kill at the container's limit takes the stage API down with it.
+If the usage is close to the limit, run the SAME command in a separate, temporary container from the same image instead (the
+database copy, the trial and the report are the same; only the process is not inside the stage container). The image's entrypoint runs
+the migrations, so it MUST be replaced by `node`:
+
+```
+cd /var/backups/stage-anon && { docker exec $API sh -c 'echo "DATABASE_URL=$DATABASE_URL"; echo "REDIS_URL=$REDIS_URL"'; cat run-$D.env; } > run2-$D.env
+docker run --rm --user nestjs --workdir /app --network "$(docker inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' $API | cut -d' ' -f1)" --env-file run2-$D.env --entrypoint node "$(docker inspect -f '{{.Config.Image}}' $API)" node_modules/@acropora/database/dist/stage-anonymization/cli/anonymize.js > report-$D.json; echo "gate exit code: $?"; shred -u run2-$D.env run-$D.env
+```
+
+(Make `run-$D.env` first, as above; the exec line of the stage container is replaced by this one, not run after it.)
+
 Read the report before anything else: the exit code must be 0 (the gate passed), every section passed, `rowCounts` equal. The report
 holds counts and column names only. A non-zero exit code: stop here, drop the temporary database, tell the developer; nothing was touched.
 
