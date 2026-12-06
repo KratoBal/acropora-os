@@ -14,7 +14,10 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  BUILD_ID_JELOLO,
   EAS_CLI,
+  ascKornyezet,
+  buildAzonosito,
   easBin,
   ellenoriz,
   futtat,
@@ -452,5 +455,186 @@ describe("a forrás: nincs shell, nincs token-fájl, nincs eval", () => {
     // a readFileSync csak a kérelem fájlt olvassa
     const olvasasok = forras.match(/readFileSync\(([^)]*)\)/g) ?? [];
     assert.deepEqual(olvasasok, ['readFileSync(fajl, "utf8")']);
+  });
+});
+
+describe("az iOS kiadás App Store Connect kulccsal: a saját build, külön beküldés", () => {
+  const ios = () => ({ ...ota(), tipus: "build-ios", uzenet: "" });
+  const BUILD = "0b6f3b8e-1c2d-4e5f-8a9b-0123456789ab";
+  const KID = "ABCDE12345";
+  const ISS = "69a6de70-1111-47e3-e053-5b8c7c11a4d1";
+
+  // fake files OUTSIDE the repository: the eas-cli binary and the .p8 key the job writes to $RUNNER_TEMP
+  const kulso = () => {
+    const mappa = mkdtempSync(join(tmpdir(), "asc-"));
+    const bin = join(mappa, "eas");
+    writeFileSync(bin, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const p8 = join(mappa, "AuthKey.p8");
+    writeFileSync(p8, "nem-valodi-kulcs");
+    return { mappa, bin, p8 };
+  };
+  const env = (k, extra = {}) => ({
+    EXPO_TOKEN: "t",
+    EAS_BIN: k.bin,
+    EXPO_ASC_API_KEY_PATH: k.p8,
+    EXPO_ASC_KEY_ID: KID,
+    EXPO_ASC_ISSUER_ID: ISS,
+    ...extra,
+  });
+
+  it("kulccsal két parancs: a build megvárva és --json, a beküldés a build azonosítójával, soha nem --latest", () => {
+    const [build, submit] = parancsok(ios(), ["eas"], true);
+    assert.ok(build.argv.includes("--json") && build.fogd === "build-id");
+    assert.ok(
+      !build.argv.includes("--no-wait") &&
+        !build.argv.includes("--auto-submit"),
+    );
+    assert.deepEqual(submit.argv.slice(1, 3), ["submit", "--platform"]);
+    assert.equal(submit.argv[submit.argv.indexOf("--id") + 1], BUILD_ID_JELOLO);
+    assert.ok(!submit.argv.includes("--latest"));
+    assert.ok(submit.argv.includes("--wait"));
+  });
+
+  it("kulcs nélkül a régi egy parancs marad: --auto-submit az EAS-ben tárolt hitelesítővel", () => {
+    const lista = parancsok(ios(), ["eas"], false);
+    assert.equal(lista.length, 1);
+    assert.ok(lista[0].argv.includes("--auto-submit"));
+  });
+
+  it("az ascKornyezet: nincs, teljes, és minden félig adott vagy hibás alak hiba", () => {
+    const k = kulso();
+    try {
+      assert.equal(ascKornyezet({}).allapot, "nincs");
+      assert.equal(ascKornyezet(env(k)).allapot, "teljes");
+      const rossz = [
+        { EXPO_ASC_API_KEY_PATH: undefined },
+        { EXPO_ASC_KEY_ID: undefined },
+        { EXPO_ASC_ISSUER_ID: undefined },
+        { EXPO_ASC_API_KEY_PATH: "relativ/AuthKey.p8" },
+        { EXPO_ASC_API_KEY_PATH: join(k.mappa, "nincs.p8") },
+        { EXPO_ASC_KEY_ID: "kisbetu" },
+        { EXPO_ASC_ISSUER_ID: "nem-uuid" },
+      ];
+      for (const csere of rossz)
+        assert.equal(
+          ascKornyezet(env(k, csere)).allapot,
+          "hiba",
+          JSON.stringify(csere),
+        );
+      // a key file INSIDE the repository is refused (what arrives with main must not be the key's home)
+      assert.equal(
+        ascKornyezet(env(k), k.mappa).allapot,
+        "hiba",
+        "a repón belüli kulcsfájl hiba",
+      );
+    } finally {
+      rmSync(k.mappa, { recursive: true, force: true });
+    }
+  });
+
+  it("a buildAzonosito: tömbből és objektumból olvas, mást nem fogad el", () => {
+    assert.equal(buildAzonosito(JSON.stringify([{ id: BUILD }])), BUILD);
+    assert.equal(buildAzonosito(JSON.stringify({ id: BUILD })), BUILD);
+    for (const rossz of [
+      "",
+      "nem json",
+      "[]",
+      '[{"id":"nem-uuid"}]',
+      '[{"azon":"x"}]',
+    ])
+      assert.equal(buildAzonosito(rossz), null, rossz);
+  });
+
+  it("a tényleges futás kulccsal: a build kimenetének azonosítója kerül a beküldésbe, a jelölő eltűnik, a kulcs a környezetben megy", () => {
+    const k = kulso();
+    try {
+      const lista = [];
+      const runner = (h) => {
+        lista.push(JSON.parse(JSON.stringify(h)));
+        return h.fogd
+          ? { kod: 0, kimenet: JSON.stringify([{ id: BUILD }]) }
+          : 0;
+      };
+      const r = futtat(ios(), { runner, env: env(k), ir: () => {} });
+      assert.deepEqual([r.kod, r.futott, lista.length], [0, true, 2]);
+      assert.equal(lista[1].argv[lista[1].argv.indexOf("--id") + 1], BUILD);
+      assert.ok(!lista[1].argv.includes(BUILD_ID_JELOLO));
+      assert.equal(lista[1].env.EXPO_ASC_API_KEY_PATH, k.p8);
+      assert.ok(
+        !lista.some((h) => h.argv.some((a) => a.includes("nem-valodi-kulcs"))),
+        "a kulcs tartalma soha nem argumentum",
+      );
+    } finally {
+      rmSync(k.mappa, { recursive: true, force: true });
+    }
+  });
+
+  it("ha a build kimenetéből nincs azonosító, a beküldés NEM indul (3)", () => {
+    const k = kulso();
+    try {
+      const lista = [];
+      const runner = (h) => (
+        lista.push(h),
+        h.fogd ? { kod: 0, kimenet: "nem json" } : 0
+      );
+      const r = futtat(ios(), { runner, env: env(k), ir: () => {} });
+      assert.deepEqual([r.kod, lista.length], [3, 1]);
+    } finally {
+      rmSync(k.mappa, { recursive: true, force: true });
+    }
+  });
+
+  it("a bukott build után sem indul beküldés, és a hibakód megy tovább", () => {
+    const k = kulso();
+    try {
+      const lista = [];
+      const runner = (h) => (lista.push(h), { kod: 9, kimenet: "" });
+      const r = futtat(ios(), { runner, env: env(k), ir: () => {} });
+      assert.deepEqual([r.kod, lista.length], [9, 1]);
+    } finally {
+      rmSync(k.mappa, { recursive: true, force: true });
+    }
+  });
+
+  it("félig megadott kulcsnál a futás megáll (2), és semmit nem indít", () => {
+    const k = kulso();
+    try {
+      const lista = [];
+      const r = futtat(ios(), {
+        runner: (h) => (lista.push(h), 0),
+        env: env(k, { EXPO_ASC_ISSUER_ID: undefined }),
+        ir: () => {},
+      });
+      assert.deepEqual([r.kod, r.futott, lista.length], [2, false, 0]);
+    } finally {
+      rmSync(k.mappa, { recursive: true, force: true });
+    }
+  });
+
+  it("kulcs nélkül a futás a régi úton megy: egy parancs, --auto-submit, nincs fogás", () => {
+    const k = kulso();
+    try {
+      const lista = [];
+      const r = futtat(ios(), {
+        runner: (h) => (lista.push(h), 0),
+        env: { EXPO_TOKEN: "t", EAS_BIN: k.bin },
+        ir: () => {},
+      });
+      assert.deepEqual([r.kod, lista.length], [0, 1]);
+      assert.ok(lista[0].argv.includes("--auto-submit"));
+      assert.ok(!lista[0].fogd);
+    } finally {
+      rmSync(k.mappa, { recursive: true, force: true });
+    }
+  });
+
+  it("az összefoglaló mindkét utat kiírja a jóváhagyónak", () => {
+    const sorok = osszefoglalo(ios()).join("\n");
+    assert.match(sorok, /--auto-submit/);
+    assert.match(
+      sorok,
+      /submit --platform ios --profile production --id \{\{build-id\}\}/,
+    );
+    assert.match(sorok, /az előző sor HELYETT/);
   });
 });

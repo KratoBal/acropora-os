@@ -23,7 +23,7 @@
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { isAbsolute, relative, resolve } from "node:path";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** The eas-cli version, in ONE place (the OTA script on the fleet side pins the same one). */
@@ -75,14 +75,81 @@ export function ellenoriz(obj) {
   };
 }
 
+/** In the submit command's argument list until the build's id is known (it is replaced by the id the build printed). */
+export const BUILD_ID_JELOLO = "{{build-id}}";
+
+/** The id of the build `eas build --json` printed: the first `id` that looks like an EAS build id, or null. */
+export function buildAzonosito(kimenet) {
+  let adat;
+  try {
+    adat = JSON.parse(String(kimenet).trim());
+  } catch {
+    return null;
+  }
+  const lista = Array.isArray(adat) ? adat : [adat];
+  for (const b of lista) {
+    if (
+      b &&
+      typeof b.id === "string" &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
+        b.id,
+      )
+    )
+      return b.id;
+  }
+  return null;
+}
+
+/**
+ * The App Store Connect API key in the environment (the owner moves it from EAS into the release Environment, plan step 6): the three
+ * variables eas-cli reads, `EXPO_ASC_API_KEY_PATH` (an absolute path to the .p8 file, which the job wrote OUTSIDE the repository),
+ * `EXPO_ASC_KEY_ID` and `EXPO_ASC_ISSUER_ID`. `nincs`: none of them (the EAS-stored credentials path). `teljes`: all three, well formed.
+ * `hiba`: some but not all, or a malformed value: a release must not guess which path was meant.
+ */
+export function ascKornyezet(env = process.env, repo = process.cwd()) {
+  const ut = env.EXPO_ASC_API_KEY_PATH ?? "";
+  const kid = env.EXPO_ASC_KEY_ID ?? "";
+  const iss = env.EXPO_ASC_ISSUER_ID ?? "";
+  if (!ut && !kid && !iss) return { allapot: "nincs" };
+  if (!ut || !kid || !iss)
+    return {
+      allapot: "hiba",
+      hiba: "az App Store Connect kulcs félig van megadva (az EXPO_ASC_API_KEY_PATH, az EXPO_ASC_KEY_ID és az EXPO_ASC_ISSUER_ID együtt kell)",
+    };
+  if (!isAbsolute(ut) || !existsSync(ut))
+    return {
+      allapot: "hiba",
+      hiba: "az EXPO_ASC_API_KEY_PATH abszolút, létező fájl kell legyen",
+    };
+  if (resolve(ut).startsWith(resolve(repo) + sep))
+    return {
+      allapot: "hiba",
+      hiba: "az EXPO_ASC_API_KEY_PATH nem lehet a repón belül",
+    };
+  if (!/^[A-Z0-9]{10}$/.test(kid))
+    return {
+      allapot: "hiba",
+      hiba: "az EXPO_ASC_KEY_ID alakja nem 10 nagybetű vagy számjegy",
+    };
+  if (
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(iss)
+  )
+    return { allapot: "hiba", hiba: "az EXPO_ASC_ISSUER_ID alakja nem UUID" };
+  return { allapot: "teljes" };
+}
+
 /** How the dry run and the summary name the eas-cli; a REAL run uses the binary EAS_BIN points to (see `easBin`), never npx. */
 export const EAS_NEV = ["npx", "--yes", EAS_CLI];
 
 /**
  * The commands a request runs, as ARGUMENT LISTS (no shell, no string to split). cwd is relative to the repository root.
  * `eas` is the command that starts eas-cli: the dry run and the summary pass the npx form, a real run passes [EAS_BIN].
+ * `kulcs` (build-ios only): the App Store Connect API key is in the environment (see `ascKornyezet`). Then the build is waited for and its
+ * id is captured, and the submission is a separate `eas submit --id <that build>` with the key from the environment: the build that goes
+ * to TestFlight is the one THIS request made, never "the latest". Without the key: the build with `--auto-submit`, through the
+ * credentials stored on EAS (the path until the owner moves the key).
  */
-export function parancsok(kerelem, eas = EAS_NEV) {
+export function parancsok(kerelem, eas = EAS_NEV, kulcs = false) {
   switch (kerelem.tipus) {
     case "ota":
       return [
@@ -104,6 +171,40 @@ export function parancsok(kerelem, eas = EAS_NEV) {
         },
       ];
     case "build-ios":
+      if (kulcs)
+        return [
+          {
+            nev: "iOS build (megvárja, a build azonosítóját megjegyzi)",
+            cwd: "apps/mobile",
+            fogd: "build-id",
+            argv: [
+              ...eas,
+              "build",
+              "--platform",
+              "ios",
+              "--profile",
+              "production",
+              "--non-interactive",
+              "--json",
+            ],
+          },
+          {
+            nev: "TestFlight beküldés ugyanennek a buildnek, az Environment App Store Connect kulcsával",
+            cwd: "apps/mobile",
+            argv: [
+              ...eas,
+              "submit",
+              "--platform",
+              "ios",
+              "--profile",
+              "production",
+              "--id",
+              BUILD_ID_JELOLO,
+              "--non-interactive",
+              "--wait",
+            ],
+          },
+        ];
       return [
         {
           nev: "iOS build, TestFlight beküldéssel",
@@ -153,11 +254,33 @@ export function osszefoglalo(kerelem) {
   ];
   for (const p of parancsok(kerelem))
     sorok.push(`futna: ${p.argv.join(" ")}   (cwd ${p.cwd})`);
+  if (kerelem.tipus === "build-ios") {
+    // the approver sees both: which one runs depends on the Environment (the App Store Connect key moved there or not)
+    sorok.push(
+      "ha az App Store Connect kulcs az Environmentben van (EXPO_ASC_API_KEY_PATH, EXPO_ASC_KEY_ID, EXPO_ASC_ISSUER_ID), az előző sor HELYETT:",
+    );
+    for (const p of parancsok(kerelem, EAS_NEV, true))
+      sorok.push(`futna: ${p.argv.join(" ")}   (cwd ${p.cwd})`);
+  }
   if (parancsok(kerelem).length === 0) sorok.push("futna: semmi");
   return sorok;
 }
 
-function alapFuttato({ argv, cwd, env }) {
+/**
+ * Runs one command. A command with `fogd` has its stdout captured (and echoed to the log, which holds no secret: it is eas-cli's
+ * build JSON) and returned as `{ kod, kimenet }`; the others inherit the streams and return the exit code.
+ */
+function alapFuttato({ argv, cwd, env, fogd }) {
+  if (fogd) {
+    const r = spawnSync(argv[0], argv.slice(1), {
+      cwd,
+      env,
+      stdio: ["inherit", "pipe", "inherit"],
+      encoding: "utf8",
+    });
+    process.stdout.write(r.stdout ?? "");
+    return { kod: r.status ?? 1, kimenet: r.stdout ?? "" };
+  }
   const r = spawnSync(argv[0], argv.slice(1), { cwd, env, stdio: "inherit" });
   return r.status ?? 1;
 }
@@ -217,10 +340,41 @@ export function futtat(
     ir(`MEGÁLLOK: ${b.hiba}.`);
     return { kod: 2, futott: false };
   }
-  for (const p of parancsok(kerelem, [b.bin])) {
+  const asc =
+    kerelem.tipus === "build-ios"
+      ? ascKornyezet(env, repo)
+      : { allapot: "nincs" };
+  if (asc.allapot === "hiba") {
+    ir(`MEGÁLLOK: ${asc.hiba}.`);
+    return { kod: 2, futott: false };
+  }
+  let buildId = null;
+  for (const p of parancsok(kerelem, [b.bin], asc.allapot === "teljes")) {
     ir(`=== ${p.nev} ===`);
-    const kod = runner({ argv: p.argv, cwd: p.cwd, env });
+    if (p.argv.includes(BUILD_ID_JELOLO)) {
+      if (!buildId) {
+        ir(
+          "MEGÁLLOK: a beküldéshez nincs build azonosító (az előző lépés nem adott).",
+        );
+        return { kod: 3, futott: true };
+      }
+      p.argv = p.argv.map((a) => (a === BUILD_ID_JELOLO ? buildId : a));
+    }
+    const vissza = runner({ argv: p.argv, cwd: p.cwd, env, fogd: p.fogd });
+    const kod = typeof vissza === "number" ? vissza : vissza.kod;
     if (kod !== 0) return { kod, futott: true };
+    if (p.fogd === "build-id") {
+      buildId = buildAzonosito(
+        typeof vissza === "number" ? "" : vissza.kimenet,
+      );
+      if (!buildId) {
+        ir(
+          "MEGÁLLOK: az eas build kimenetéből nem olvasható ki a build azonosítója.",
+        );
+        return { kod: 3, futott: true };
+      }
+      ir(`A build azonosítója: ${buildId}`);
+    }
   }
   return { kod: 0, futott: true };
 }
