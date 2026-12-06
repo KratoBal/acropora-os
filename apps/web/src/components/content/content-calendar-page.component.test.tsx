@@ -275,6 +275,29 @@ describe("ContentCalendarPage", () => {
     expect(screen.queryByText(/tükrözött, csak olvasható/)).toBeNull();
   });
 
+  // B alak, S2b: a pending Facebook-post suggestion makes the entry say that a decision waits on the item
+  it("an entry whose item has a pending Facebook-post suggestion says a decision waits, and one without does not", async () => {
+    api.feed.mockResolvedValue(
+      feed([
+        {
+          ...CONTENT,
+          state: "SENT",
+          pairingPending: true,
+        } as ContentCalendarEntry,
+      ]),
+    );
+    const { unmount } = render(<ContentCalendarPage />);
+    await screen.findAllByText("Új halak a héten");
+    expect(
+      screen.getAllByText(/Facebook-poszt egyezés: döntésre vár/).length,
+    ).toBeGreaterThan(0);
+    unmount();
+    api.feed.mockResolvedValue(feed([CONTENT]));
+    render(<ContentCalendarPage />);
+    await screen.findAllByText("Új halak a héten");
+    expect(screen.queryByText(/Facebook-poszt egyezés/)).toBeNull();
+  });
+
   it("a sale that runs through the whole week stands once, in the band above the days, and in no day", async () => {
     api.feed.mockResolvedValue(feed([SALE, CONTENT]));
     render(<ContentCalendarPage />);

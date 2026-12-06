@@ -1,9 +1,9 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ContentDetailPanel } from "./content-detail-panel";
 
-const api = vi.hoisted(() => ({ detail: vi.fn() }));
+const api = vi.hoisted(() => ({ detail: vi.fn(), pairingConfirm: vi.fn() }));
 
 vi.mock("@/lib/api/content", () => ({ contentApi: api }));
 // the results section has its own test (content-results-panel.component.test.tsx)
@@ -287,5 +287,54 @@ describe("a mirrored item's detail", () => {
     );
     expect(screen.getByTestId("results-panel")).toBeTruthy();
     expect(screen.queryByText(/Tükrözött tétel/)).toBeNull();
+  });
+});
+
+/**
+ * A PÁROSÍTÁSI JAVASLAT A TÉTEL RÉSZLETÉN (B alak, S2b). MI PIROSIT: ha a függő javaslat nem látszik a részleten (a döntés nem találna rá a nő); ha egy
+ * döntés után a részlet nem tölt újra (a javaslat ott maradna, és a "kiküldött" állapot nem frissülne).
+ */
+describe("the pairing suggestion on the detail", () => {
+  const withSuggestion = detail({
+    pairingSuggestions: [
+      {
+        id: "s1",
+        externalUrl: "https://www.facebook.com/p/1",
+        title: "Régi poszt",
+        state: "SENT",
+        at: "2026-12-01T10:00:00.000Z",
+      },
+    ],
+  });
+
+  it("shows the question when a suggestion waits, and nothing about it otherwise", async () => {
+    api.detail.mockResolvedValue(withSuggestion);
+    const { unmount } = render(<ContentDetailPanel id="c1" />);
+    await waitFor(() =>
+      expect(screen.getByText("Ez a ti Facebook-posztotok?")).toBeTruthy(),
+    );
+    unmount();
+    api.detail.mockResolvedValue(detail());
+    render(<ContentDetailPanel id="c1" />);
+    await waitFor(() =>
+      expect(screen.getByText(/Az első bekezdés/)).toBeTruthy(),
+    );
+    expect(screen.queryByText("Ez a ti Facebook-posztotok?")).toBeNull();
+  });
+
+  it("reads the detail again after the decision, and the question is gone with the suggestion", async () => {
+    api.pairingConfirm.mockReset().mockResolvedValue({ outcome: "paired" });
+    api.detail
+      .mockResolvedValueOnce(withSuggestion)
+      .mockResolvedValue(detail());
+    render(<ContentDetailPanel id="c1" />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Igen, ez a mi posztunk" }),
+    );
+    await waitFor(() => expect(api.detail).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(screen.queryByText("Ez a ti Facebook-posztotok?")).toBeNull(),
+    );
+    expect(api.pairingConfirm).toHaveBeenCalledWith("token-1", "c1", "s1");
   });
 });

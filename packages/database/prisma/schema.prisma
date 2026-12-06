@@ -8934,6 +8934,8 @@ model ContentItem {
   claimLinks ContentItemClaim[]
   /// A kiment tétel heti, kézzel felvitt eredménye (T5.5 S8): lásd `ContentResultWeek`.
   resultWeeks ContentResultWeek[]
+  /// A tükör által visszatartott Facebook-posztok, amik ennek a (saját) tételnek az ikrei lehetnek (S2b): lásd `ContentPairingSuggestion`.
+  pairingSuggestions ContentPairingSuggestion[]
 
   /// A TARTALOMNAPTÁR HELYE (T5.5 S5): a naptár-esemény kulcsa (a feed `key`-e: `livestock:<id>`, `event:<id>`,
   /// `sale:...`, `purchase:<rendelés>:<nap>`), és a sablon-sor, ami ezt a helyet nyitotta. Mindkettő üres a kézzel
@@ -8951,6 +8953,39 @@ model ContentItem {
   @@unique([channel, externalPostId])
   @@index([state, plannedFor])
   @@index([channel, state])
+}
+
+enum ContentPairingStatus {
+  PENDING
+  DISMISSED
+}
+
+/// EGY VISSZATARTOTT FACEBOOK-POSZT JAVASLATA EGY SAJÁT TÉTELHEZ (Tartalom menüpont, B alak, S2b; task tartalom-b-s2b). A tükör nem hoz létre ikret
+/// egy saját tételről: ha egy azonosító nélküli saját tétel ugyanarra a budapesti napra esik, mint a Facebook-poszt, a posztot visszatartja, és ide
+/// jegyzi, hogy EMBER döntsön (a tétel oldalán egy gombbal: ez a mi posztunk). A megerősítés a saját tételre írja a külső azonosítót; az "ez másik poszt"
+/// `DISMISSED`, és ha egy poszt minden jelöltje elutasított, a tükör létrehozza a posztot tükrözött tételként. Tételenként és poszton egyszer.
+model ContentPairingSuggestion {
+  id             String               @id @default(cuid())
+  contentId      String
+  content        ContentItem          @relation(fields: [contentId], references: [id], onDelete: Cascade)
+  channel        ContentChannel
+  externalPostId String
+  externalUrl    String?
+  /// A poszt szövegének első sora (legfeljebb 100 karakter): ennyit lát a döntő.
+  postTitle      String
+  /// SENT vagy SCHEDULED: a poszt állapota a külső felületen.
+  postState      ContentState
+  /// A kiküldés vagy az ütemezett idő.
+  postAt         DateTime
+  status         ContentPairingStatus @default(PENDING)
+  decidedById    String?
+  decidedAt      DateTime?
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+
+  @@unique([contentId, externalPostId])
+  @@index([channel, externalPostId])
+  @@index([contentId, status])
 }
 
 /// A SENT ITEM'S NUMBERS FOR ONE WEEK (T5.5 S8, spec 4.), entered by hand until the channels' own statistics are

@@ -61,6 +61,26 @@ export const POSSIBLE_OWN_STATES = [
   "READY_TO_SEND",
 ] as const satisfies readonly ContentState[];
 
+/** A jelölt az azonosítójával: a visszatartott poszt javaslatai ezekhez a tételekhez íródnak (S2b). */
+export interface IdentifiedOwnCandidate extends OwnCandidate {
+  id: string;
+}
+
+/** Mely saját tételek lehetnek ez a poszt (az iker-szabály jelöltjei közül az azonos budapesti napúak azonosítói). */
+export function matchingOwn(
+  at: Date,
+  candidates: readonly IdentifiedOwnCandidate[],
+): string[] {
+  const day = budapestDayKey(at);
+  return candidates
+    .filter((candidate) =>
+      [candidate.sentAt, candidate.scheduledFor, candidate.plannedFor].some(
+        (date) => date !== null && budapestDayKey(date) === day,
+      ),
+    )
+    .map((candidate) => candidate.id);
+}
+
 /**
  * VAN-E SAJÁT TÉTEL, AMI EZ A POSZT LEHET (iker-szabály): a poszt budapesti napja egyezik a tétel bármelyik dátumának budapesti napjával. TISZTA
  * függvény, hogy a szabály azelőtt mérhető legyen, hogy a lekérdezés megépülne. A budapesti nap a tartalomnaptáré (`budapestDayKey`), nem az UTC-é.

@@ -122,6 +122,7 @@ describe("content and livestock entries", () => {
       channel: "FACEBOOK_POST",
       state: "DRAFTING",
       origin: "OWN",
+      pairingPending: false,
       plannedFor: new Date("2026-11-19T23:30:00Z"),
       scheduledFor: new Date("2026-12-18T10:00:00Z"),
     });
@@ -130,11 +131,27 @@ describe("content and livestock entries", () => {
     assert.equal(entry.scheduledFor, "2026-12-18T10:00:00.000Z");
     assert.equal(entry.key, "content:c1");
     assert.equal(entry.origin, "OWN");
+    assert.equal(entry.pairingPending, false);
+  });
+
+  it("a pending Facebook-post suggestion on the item shows on its entry (S2b)", () => {
+    const entry = contentEntry({
+      id: "c9",
+      title: "Kiküldött poszt",
+      channel: "FACEBOOK_POST",
+      state: "SENT",
+      origin: "OWN",
+      pairingPending: true,
+      plannedFor: new Date("2026-11-19T10:00:00Z"),
+      scheduledFor: null,
+    });
+    assert.equal(entry.pairingPending, true);
   });
 
   it("a mirrored content item says so on its entry (B alak, S0), and nothing else about it changes", () => {
     const row = {
       id: "m1",
+      pairingPending: false,
       title: "Régi poszt",
       channel: "FACEBOOK_POST" as const,
       state: "SENT" as const,
@@ -203,6 +220,7 @@ describe("orderEntries", () => {
       channel: "FACEBOOK_POST",
       state: "IDEA",
       origin: "OWN",
+      pairingPending: false,
       plannedFor: new Date("2026-11-20T10:00:00Z"),
       scheduledFor: null,
     });

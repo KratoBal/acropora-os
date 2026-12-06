@@ -1405,6 +1405,13 @@ export const ANONYMIZATION_REGISTER: Readonly<
     discardReason: "freeText",
     calendarEventKey: "identifier",
   },
+  // A tükör által visszatartott Facebook-poszt javaslata (S2b): a poszt azonosítója és linkje, szövegének első sora, és aki döntött.
+  ContentPairingSuggestion: {
+    externalPostId: "identifier",
+    externalUrl: "business",
+    postTitle: "freeText",
+    decidedById: "identifier",
+  },
   ContentResultWeek: {
     enteredById: "identifier",
   },

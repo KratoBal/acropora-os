@@ -38,10 +38,22 @@ export class CalendarFeedRepository {
         origin: true,
         plannedFor: true,
         scheduledFor: true,
+        // van-e függő Facebook-poszt javaslat a tételen (S2b): a naptár jelzi, hogy ott döntés vár
+        _count: {
+          select: { pairingSuggestions: { where: { status: "PENDING" } } },
+        },
       },
     });
-    return rows.flatMap((row) =>
-      row.plannedFor ? [{ ...row, plannedFor: row.plannedFor }] : [],
+    return rows.flatMap(({ _count, ...row }) =>
+      row.plannedFor
+        ? [
+            {
+              ...row,
+              plannedFor: row.plannedFor,
+              pairingPending: _count.pairingSuggestions > 0,
+            },
+          ]
+        : [],
     );
   }
 

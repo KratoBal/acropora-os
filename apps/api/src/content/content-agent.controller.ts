@@ -18,8 +18,10 @@ import { ContentService } from "./content.service.js";
 import { ContentAgentReviseDto, ContentCreateDto } from "./dto/content.dto.js";
 import {
   ContentMirrorDto,
+  ContentMirrorPairDto,
   ContentMirrorReconcileDto,
 } from "./dto/content-mirror.dto.js";
+import { ContentPairingService } from "./content-pairing.service.js";
 
 /**
  * A GÉPI ÁGENSEK BEJÁRATA. Külön vezérlő, külön őrző, ugyanaz a szolgáltatás.
@@ -57,6 +59,7 @@ export class ContentAgentController {
   constructor(
     private readonly service: ContentService,
     private readonly mirror: ContentMirrorService,
+    private readonly pairing: ContentPairingService,
   ) {}
 
   /**
@@ -97,6 +100,29 @@ export class ContentAgentController {
         state: item.state,
         at: new Date(item.at),
       })),
+    });
+  }
+
+  /**
+   * PONTOS PÁR megerősítés nélkül (S2b): egy eszköz, ami a tartalom-azonosítót és a poszt azonosítóját is pontosan ismeri. Ugyanaz a tükör-kapu
+   * mögött, mint a többi tükör-útvonal. A javaslat megerősítése az EMBER útja (`ContentPairingController`), nem ez.
+   */
+  @UseGuards(ContentMirrorGuard)
+  @Post("mirror/pair")
+  pairExact(
+    @Body() input: ContentMirrorPairDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.pairing.pairExact({
+      contentId: input.contentId,
+      actorUserId: user.id,
+      post: {
+        channel: input.channel,
+        externalPostId: input.externalPostId,
+        externalUrl: input.externalUrl ?? null,
+        state: input.state,
+        at: new Date(input.at),
+      },
     });
   }
 

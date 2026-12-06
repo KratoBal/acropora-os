@@ -13,8 +13,10 @@ import { ContentMirrorGuard } from "./content-mirror.guard.js";
 import {
   MIRROR_VANISHED_REASON,
   hasPossibleOwn,
+  matchingOwn,
   planMirror,
   type OwnCandidate,
+  type IdentifiedOwnCandidate,
   vanishedScheduled,
   type ExistingMirrorRow,
   type MirrorPostInput,
@@ -172,6 +174,36 @@ describe("hasPossibleOwn (the twin rule)", () => {
   });
 });
 
+describe("matchingOwn (which own items a held-back post may be)", () => {
+  it("returns the ids of the candidates that share the post's Budapest day, and none for another day", () => {
+    const candidates = [
+      {
+        id: "a",
+        sentAt: new Date("2026-12-01T12:00:00Z"),
+        scheduledFor: null,
+        plannedFor: null,
+      },
+      {
+        id: "b",
+        sentAt: null,
+        scheduledFor: null,
+        plannedFor: new Date("2026-12-01T08:00:00Z"),
+      },
+      {
+        id: "c",
+        sentAt: new Date("2026-12-02T12:00:00Z"),
+        scheduledFor: null,
+        plannedFor: null,
+      },
+    ];
+    assert.deepEqual(matchingOwn(AT, candidates), ["a", "b"]);
+    assert.deepEqual(
+      matchingOwn(new Date("2026-12-09T10:00:00Z"), candidates),
+      [],
+    );
+  });
+});
+
 describe("vanishedScheduled", () => {
   const scheduledMirrors = [
     { id: "a", externalPostId: "1_1" },
@@ -215,13 +247,24 @@ function fakeRepository(
     failOn: new Set<string>(),
     raceOn: new Set<string>(),
     /** The OWN items without an external id that the twin rule looks at (a test sets them). */
-    ownCandidates: [] as OwnCandidate[],
+    ownCandidates: [] as IdentifiedOwnCandidate[],
     ownQueries: 0,
+    /** The decided suggestions the repository answers (a test sets them). */
+    suggestionRows: [] as {
+      contentId: string;
+      externalPostId: string;
+      status: "PENDING" | "DISMISSED";
+    }[],
+    suggested: [] as string[],
   };
   const repository = {
     possibleOwn: async () => {
       calls.ownQueries += 1;
       return calls.ownCandidates;
+    },
+    suggestionsFor: async () => calls.suggestionRows,
+    suggest: async (input: { contentId: string; externalPostId: string }) => {
+      calls.suggested.push(`${input.contentId}|${input.externalPostId}`);
     },
     existing: async (_c: string, ids: readonly string[]) =>
       new Map(
@@ -330,6 +373,7 @@ describe("ContentMirrorService.sync", () => {
     const { service, calls, store } = fakeRepository();
     calls.ownCandidates = [
       {
+        id: "own1",
         sentAt: new Date("2026-12-01T12:00:00Z"),
         scheduledFor: null,
         plannedFor: null,
@@ -355,11 +399,67 @@ describe("ContentMirrorService.sync", () => {
     assert.equal(store.has("111_222"), false, "no twin row was made");
   });
 
+  it("a held-back post is recorded as a suggestion on EACH matching own item, so that a person can decide (S2b)", async () => {
+    const { service, calls } = fakeRepository();
+    calls.ownCandidates = [
+      { id: "own1", sentAt: AT, scheduledFor: null, plannedFor: null },
+      { id: "own2", sentAt: null, scheduledFor: null, plannedFor: AT },
+      {
+        id: "far",
+        sentAt: new Date("2026-12-04T10:00:00Z"),
+        scheduledFor: null,
+        plannedFor: null,
+      },
+    ];
+    const result = await service.sync({
+      channel: "FACEBOOK_POST",
+      items: [post()],
+      actorUserId: "u",
+    });
+    assert.equal(result.results[0]?.outcome, "skipped_possible_own");
+    assert.deepEqual(calls.suggested.sort(), ["own1|111_222", "own2|111_222"]);
+  });
+
+  it("a candidate a person already dismissed for this post is not asked again, and when EVERY candidate is dismissed the post is foreign and gets mirrored", async () => {
+    const { service, calls } = fakeRepository();
+    calls.ownCandidates = [
+      { id: "own1", sentAt: AT, scheduledFor: null, plannedFor: null },
+      { id: "own2", sentAt: null, scheduledFor: null, plannedFor: AT },
+    ];
+    calls.suggestionRows = [
+      { contentId: "own1", externalPostId: "111_222", status: "DISMISSED" },
+    ];
+    const partial = await service.sync({
+      channel: "FACEBOOK_POST",
+      items: [post()],
+      actorUserId: "u",
+    });
+    assert.equal(partial.results[0]?.outcome, "skipped_possible_own");
+    assert.deepEqual(
+      calls.suggested,
+      ["own2|111_222"],
+      "only the undecided candidate gets a suggestion",
+    );
+
+    calls.suggested.length = 0;
+    calls.suggestionRows = [
+      { contentId: "own1", externalPostId: "111_222", status: "DISMISSED" },
+      { contentId: "own2", externalPostId: "111_222", status: "DISMISSED" },
+    ];
+    const all = await service.sync({
+      channel: "FACEBOOK_POST",
+      items: [post()],
+      actorUserId: "u",
+    });
+    assert.equal(all.results[0]?.outcome, "created");
+    assert.deepEqual(calls.suggested, []);
+  });
+
   it("the twin rule only guards the CREATION: an existing mirror of the same day is still updated (while a new post of that day is held back)", async () => {
     const mirror = { ...row({ title: "régi" }), externalPostId: "111_222" };
     const { service, calls } = fakeRepository([mirror]);
     calls.ownCandidates = [
-      { sentAt: AT, scheduledFor: null, plannedFor: null },
+      { id: "own1", sentAt: AT, scheduledFor: null, plannedFor: null },
     ];
     const result = await service.sync({
       channel: "FACEBOOK_POST",

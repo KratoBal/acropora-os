@@ -277,7 +277,7 @@ export class ContentService {
 
     // A NAPLÓ „KI" OSZLOPA NÉV, NEM AZONOSÍTÓ: egy lekérdezés az összes szereplőre. Az azonosító akkor is megmarad, ha a
     // felhasználó már nincs meg, hogy a sor ne maradjon üres.
-    const { stateEvents, ...rest } = item;
+    const { stateEvents, pairingSuggestions, ...rest } = item;
     const names = await this.repository.userNames([
       ...new Set(
         stateEvents.flatMap((event) =>
@@ -311,8 +311,20 @@ export class ContentService {
       output: claim.output,
     }));
 
+    // A JAVASLAT CSAK A SAJÁT TÉTELEN, és csak az, amit a döntő lát: nem a belső mezők (ki döntött, mikor)
+    const pairings = isMirrored(item.origin)
+      ? []
+      : (pairingSuggestions ?? []).map((suggestion) => ({
+          id: suggestion.id,
+          externalUrl: suggestion.externalUrl,
+          title: suggestion.postTitle,
+          state: suggestion.postState as "SENT" | "SCHEDULED",
+          at: suggestion.postAt.toISOString(),
+        }));
+
     return {
       ...rest,
+      pairingSuggestions: pairings,
       history,
       blockers,
       schedule,

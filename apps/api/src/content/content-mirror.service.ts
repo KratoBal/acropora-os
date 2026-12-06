@@ -1,10 +1,10 @@
 import { Injectable } from "@nestjs/common";
 
 import {
-  hasPossibleOwn,
+  matchingOwn,
   planMirror,
   type ExistingMirrorRow,
-  type OwnCandidate,
+  type IdentifiedOwnCandidate,
   vanishedScheduled,
   type MirrorChannel,
   type MirrorPostInput,
@@ -54,7 +54,7 @@ export class ContentMirrorService {
     const toCreate = input.items.filter(
       (item) => !existing.has(item.externalPostId),
     );
-    const own: OwnCandidate[] =
+    const own: IdentifiedOwnCandidate[] =
       toCreate.length === 0
         ? []
         : await this.repository.possibleOwn(
@@ -62,6 +62,7 @@ export class ContentMirrorService {
             new Date(Math.min(...toCreate.map((i) => i.at.getTime())) - DAY_MS),
             new Date(Math.max(...toCreate.map((i) => i.at.getTime())) + DAY_MS),
           );
+    const held = await this.heldPosts(input.channel, toCreate, own);
     const results: MirrorItemResult[] = [];
     for (const item of input.items) {
       let outcome: MirrorOutcome;
@@ -71,7 +72,7 @@ export class ContentMirrorService {
           item,
           existing.get(item.externalPostId) ?? null,
           input.actorUserId,
-          own,
+          held.get(item.externalPostId) ?? null,
         );
       } catch {
         outcome = "failed";
@@ -90,17 +91,64 @@ export class ContentMirrorService {
     return { results, counts };
   }
 
+  /**
+   * MELY LÉTREHOZANDÓ POSZTOT KELL VISSZATARTANI (iker-szabály + S2b): az azonos napú, azonosító nélküli saját tételek közül azok, amiket
+   * EMBER MÉG NEM UTASÍTOTT EL erre a posztra. Ha egy poszt MINDEN jelöltjét elutasították ("ez másik poszt"), a poszt idegen, és a tükör
+   * létrehozza (nincs a visszatartott térképben). Egy lekérdezés a csomag posztjainak javaslataira.
+   */
+  private async heldPosts(
+    channel: MirrorChannel,
+    toCreate: readonly MirrorPostInput[],
+    own: readonly IdentifiedOwnCandidate[],
+  ): Promise<Map<string, string[]>> {
+    const matches = new Map(
+      toCreate.flatMap((item) => {
+        const ids = matchingOwn(item.at, own);
+        return ids.length > 0 ? [[item.externalPostId, ids] as const] : [];
+      }),
+    );
+    const held = new Map<string, string[]>();
+    if (matches.size === 0) return held;
+    const decided = await this.repository.suggestionsFor(channel, [
+      ...matches.keys(),
+    ]);
+    for (const [postId, ids] of matches) {
+      const dismissed = new Set(
+        decided
+          .filter(
+            (row) =>
+              row.externalPostId === postId && row.status === "DISMISSED",
+          )
+          .map((row) => row.contentId),
+      );
+      const live = ids.filter((id) => !dismissed.has(id));
+      if (live.length > 0) held.set(postId, live);
+    }
+    return held;
+  }
+
   private async one(
     channel: MirrorChannel,
     item: MirrorPostInput,
     existing: ExistingMirrorRow | null,
     actorUserId: string,
-    own: readonly OwnCandidate[],
+    heldFor: readonly string[] | null,
   ): Promise<MirrorOutcome> {
     const plan = planMirror(existing, item);
-    // iker-szabály: létrehozás ELŐTT, és csak a létrehozásra (egy meglévő tükör frissítése nem iker)
-    if (plan.kind === "create" && hasPossibleOwn(item.at, own))
+    // iker-szabály: létrehozás ELŐTT, és csak a létrehozásra (egy meglévő tükör frissítése nem iker). A javaslat a döntésre vár (S2b).
+    if (plan.kind === "create" && heldFor) {
+      for (const contentId of heldFor)
+        await this.repository.suggest({
+          contentId,
+          channel,
+          externalPostId: item.externalPostId,
+          externalUrl: item.externalUrl,
+          postTitle: item.title.slice(0, 100),
+          postState: item.state,
+          postAt: item.at,
+        });
       return "skipped_possible_own";
+    }
     switch (plan.kind) {
       case "skip-own":
         return "skipped_own";

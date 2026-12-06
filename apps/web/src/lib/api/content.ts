@@ -179,6 +179,24 @@ export const contentApi = {
     });
   },
 
+  /** "Igen, ez a mi posztunk" (B alak, S2b): a visszatartott Facebook-poszt javaslatát a tételhez köti. */
+  pairingConfirm(token: string, id: string, suggestionId: string) {
+    return apiRequest<{ outcome: "paired" | "already_paired" }>(
+      `/content/${encodeURIComponent(id)}/pairings/${encodeURIComponent(suggestionId)}/confirm`,
+      token,
+      { method: "POST" },
+    );
+  },
+
+  /** "Nem, ez másik poszt": a javaslat elutasított lesz. */
+  pairingDismiss(token: string, id: string, suggestionId: string) {
+    return apiRequest<{ dismissed: true }>(
+      `/content/${encodeURIComponent(id)}/pairings/${encodeURIComponent(suggestionId)}/dismiss`,
+      token,
+      { method: "POST" },
+    );
+  },
+
   comment(token: string, id: string, body: string) {
     return apiRequest<{ id: string }>(
       `/content/${encodeURIComponent(id)}/comments`,

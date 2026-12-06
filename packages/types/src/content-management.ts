@@ -162,8 +162,22 @@ export interface ContentStateEvent {
  * délután került a tétel alá hozzászólásként, épp azért, hogy „ott álljon, ahol
  * a válasz is lesz" -- és a szerző nem látta sehol.
  */
+/**
+ * EGY VISSZATARTOTT FACEBOOK-POST JAVASLATA (B alak, S2b): a tükör nem hozott létre ikret egy saját tételről, és megkérdezi az embert, hogy ez a poszt a
+ * tételé-e. Csak a döntéshez kell adat: a poszt szövegének első sora, a linkje, az állapota és az ideje.
+ */
+export interface ContentPairingSuggestion {
+  id: string;
+  externalUrl: string | null;
+  title: string;
+  state: "SENT" | "SCHEDULED";
+  at: string;
+}
+
 export interface ContentDetail extends ContentListItem {
   body: string | null;
+  /** A függő párosítási javaslatok (S2b); a régebbi szerver nem küldi. */
+  pairingSuggestions?: ContentPairingSuggestion[];
   comments: ContentComment[];
   /** Az állapotváltások naplója, régitől az újig (T5.1). A bevezetés előtti tételeknél hiányos lehet. */
   history: ContentStateEvent[];

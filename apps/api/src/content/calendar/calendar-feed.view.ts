@@ -32,6 +32,8 @@ export interface ContentRow {
   channel: ContentChannel;
   state: ContentState;
   origin: ContentOrigin;
+  /** Függő Facebook-poszt javaslat van a tételen (S2b). */
+  pairingPending: boolean;
   plannedFor: Date;
   scheduledFor: Date | null;
 }
@@ -93,6 +95,7 @@ export function contentEntry(row: ContentRow): ContentCalendarContentEntry {
     channel: row.channel,
     state: row.state,
     origin: row.origin,
+    pairingPending: row.pairingPending,
     scheduledFor: row.scheduledFor ? row.scheduledFor.toISOString() : null,
   };
 }
