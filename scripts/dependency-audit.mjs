@@ -19,7 +19,10 @@
 //   --exceptions <f>  accepted findings (Security Baseline 2.6, B32-E*): a JSON list of
 //                     { id, advisory (GHSA-...), package, versions?, reason, remeasure }. A finding
 //                     it matches (package, advisory and, when given, version) is listed apart and
-//                     never fails the step. An npm finding that only inherits ("because of its
+//                     never fails the step. EVERY version of the finding must be one the exception
+//                     names, and a finding with no known version never matches an exception that
+//                     names versions (barracuda, #3245). npm's audit gives no version, so it is read
+//                     from the lockfile in --dir (the finding's `nodes`). An npm finding that only inherits ("because of its
 //                     dependency") is accepted when every dependency it names is. An exception no
 //                     finding matches any more is listed as stale (to delete), not a failure. A
 //                     file that cannot be read or has an incomplete entry is exit 2, like an audit.
@@ -32,7 +35,8 @@
 //                                     [--exceptions <exceptions.json>]
 //                                     [--input <audit.json>]   (parse a saved audit; tests)
 import { spawnSync } from "node:child_process";
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 
 export const NPM_VERSION = "10.9.8";
 const LEVELS = ["info", "low", "moderate", "high", "critical"];
@@ -89,8 +93,23 @@ function runAudit(tool, dir) {
   return r.stdout;
 }
 
+/**
+ * The installed version of each lockfile path (`node_modules/<name>`), from the npm lockfile in `dir`. npm's audit names the
+ * paths (`nodes`), not the versions; without a lockfile there are none, and a versioned exception then matches nothing.
+ */
+export function lockVersions(dir) {
+  const lock = join(dir, "package-lock.json");
+  if (!existsSync(lock)) return {};
+  const packages = JSON.parse(readFileSync(lock, "utf8")).packages ?? {};
+  return Object.fromEntries(
+    Object.entries(packages)
+      .filter(([, v]) => typeof v?.version === "string")
+      .map(([path, v]) => [path, v.version]),
+  );
+}
+
 /** Counts by severity and the findings, from either tool's JSON; throws if it cannot be read. */
-export function summarize(tool, text) {
+export function summarize(tool, text, versionsOf = {}) {
   let data;
   try {
     data = JSON.parse(text);
@@ -149,7 +168,9 @@ export function summarize(tool, text) {
               /GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}/.exec(x.url ?? "")?.[0],
           )
           .filter(Boolean),
-        versions: [],
+        versions: [
+          ...new Set((v.nodes ?? []).map((n) => versionsOf[n]).filter(Boolean)),
+        ],
         inherits: (v.via ?? []).filter((x) => typeof x === "string"),
       });
     }
@@ -217,20 +238,33 @@ export function loadExceptions(text) {
  */
 export function applyExceptions(items, exceptions) {
   const byItem = new Map();
+  // per entry, not per id: two entries may share an id (one decision, two advisories), and each must be checked
   const used = new Set();
+  const partial = new Map();
   items.forEach((item, idx) => {
-    const hit = exceptions.find(
+    const same = exceptions.filter(
+      (e) => e.package === item.name && item.advisories.includes(e.advisory),
+    );
+    const hit = same.find(
       (e) =>
-        e.package === item.name &&
-        item.advisories.includes(e.advisory) &&
-        (!e.versions ||
-          !item.versions.length ||
-          item.versions.some((v) => e.versions.includes(v))),
+        !e.versions ||
+        (item.versions.length > 0 &&
+          item.versions.every((v) => e.versions.includes(v))),
     );
     if (hit) {
       byItem.set(idx, hit.id);
-      used.add(hit.id);
+      used.add(hit);
+      return;
     }
+    // the package and advisory match, but the finding also has a version the exception does not name: not accepted, and
+    // not stale either (the audit still reports what the exception was for)
+    for (const e of same)
+      partial.set(e, [
+        ...(partial.get(e) ?? []),
+        ...(item.versions.length
+          ? item.versions.filter((v) => !e.versions.includes(v))
+          : ["ismeretlen verzió"]),
+      ]);
   });
   for (let changed = true; changed;) {
     changed = false;
@@ -249,7 +283,11 @@ export function applyExceptions(items, exceptions) {
       }
     });
   }
-  return { accepted: byItem, stale: exceptions.filter((e) => !used.has(e.id)) };
+  return {
+    accepted: byItem,
+    partial: [...partial].filter(([e]) => !used.has(e)),
+    stale: exceptions.filter((e) => !used.has(e) && !partial.has(e)),
+  };
 }
 
 export function report(
@@ -258,7 +296,7 @@ export function report(
   exceptions = [],
 ) {
   const at = LEVELS.indexOf(level);
-  const { accepted, stale } = applyExceptions(items, exceptions);
+  const { accepted, partial, stale } = applyExceptions(items, exceptions);
   const atLevel = items
     .map((item, idx) => ({ ...item, accepted: accepted.get(idx) }))
     .filter((i) => LEVELS.indexOf(i.severity) >= at);
@@ -306,6 +344,11 @@ export function report(
         `| ${cell(i.name)} | ${i.severity} | ${cell(i.title)} | ${cell(i.accepted)} |`,
       );
   }
+  if (partial.length)
+    lines.push(
+      "",
+      `Részleges kivétel (a lelet olyan verziót is tartalmaz, amit a kivétel nem nevez meg; az nem elfogadott): ${partial.map(([e, v]) => `${e.id} ${e.package} ${e.advisory}, nem fedett: ${[...new Set(v)].join(", ")}`).join("; ")}`,
+    );
   if (stale.length)
     lines.push(
       "",
@@ -328,7 +371,11 @@ function main() {
     const text = args.input
       ? readFileSync(args.input, "utf8")
       : runAudit(args.tool, args.dir);
-    summary = summarize(args.tool, text);
+    summary = summarize(
+      args.tool,
+      text,
+      args.tool === "npm" ? lockVersions(args.dir) : {},
+    );
     checkConsistent(args.level, summary);
     exceptions = args.exceptions
       ? loadExceptions(readFileSync(args.exceptions, "utf8"))

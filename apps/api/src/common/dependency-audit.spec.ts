@@ -429,6 +429,230 @@ describe("dependency-audit (B32)", () => {
     );
   });
 
+  it("AUDIT-EXCEPTION-VERSIONS: every version of the finding must be accepted, and a versionless finding never matches a versioned exception", () => {
+    // barracuda #3245: one pnpm advisory lists every affected version; an exception for one of them must not pass the other
+    const ketVerzio = fajl("pnpm-two-versions.json", {
+      advisories: {
+        "1130718": {
+          id: 1130718,
+          module_name: "undici",
+          severity: "high",
+          title: "undici vulnerable to cross-user information disclosure",
+          patched_versions: ">=7.29.0",
+          github_advisory_id: "GHSA-4cwx-7wf7-3272",
+          findings: [
+            { version: "7.28.0", paths: ["apps__api>undici"] },
+            { version: "7.16.0", paths: ["apps__web>undici"] },
+          ],
+        },
+      },
+      metadata: {
+        vulnerabilities: { info: 0, low: 0, moderate: 0, high: 1, critical: 0 },
+      },
+    });
+    assert.equal(
+      futtat([
+        "--tool",
+        "pnpm",
+        "--strict",
+        "--input",
+        ketVerzio,
+        "--exceptions",
+        KIVETEL([{ ...UNDICI_KIVETEL, versions: ["7.28.0"] }]),
+      ]).kod,
+      1,
+      "AUDIT-EXCEPTION-VERSIONS one of two",
+    );
+    assert.equal(
+      futtat([
+        "--tool",
+        "pnpm",
+        "--strict",
+        "--input",
+        ketVerzio,
+        "--exceptions",
+        KIVETEL([{ ...UNDICI_KIVETEL, versions: ["7.28.0", "7.16.0"] }]),
+      ]).kod,
+      0,
+      "AUDIT-EXCEPTION-VERSIONS both",
+    );
+    // the existing PNPM fixture has no findings, so its item has no version
+    assert.equal(
+      futtat([
+        "--tool",
+        "pnpm",
+        "--strict",
+        "--input",
+        PNPM,
+        "--exceptions",
+        KIVETEL([{ ...UNDICI_KIVETEL, versions: ["7.28.0"] }]),
+      ]).kod,
+      1,
+      "AUDIT-EXCEPTION-VERSIONS versionless",
+    );
+  });
+
+  it("AUDIT-EXCEPTION-PARTIAL: an exception that covers only some versions is named as partial, not as stale", () => {
+    const r = futtat([
+      "--tool",
+      "pnpm",
+      "--input",
+      fajl("pnpm-partial.json", {
+        advisories: {
+          "1": {
+            module_name: "glob",
+            severity: "moderate",
+            title: "Glob: Absolute ignore pattern bypassed",
+            patched_versions: ">=14.0.6",
+            github_advisory_id: "GHSA-c6wh-w8c3-cv3g",
+            findings: [
+              { version: "13.0.6", paths: ["apps__api>glob"] },
+              { version: "7.2.3", paths: ["apps__api>exceljs>glob"] },
+            ],
+          },
+        },
+        metadata: {
+          vulnerabilities: {
+            info: 0,
+            low: 0,
+            moderate: 1,
+            high: 0,
+            critical: 0,
+          },
+        },
+      }),
+      "--level",
+      "moderate",
+      "--exceptions",
+      KIVETEL([
+        {
+          id: "B32-E3",
+          advisory: "GHSA-c6wh-w8c3-cv3g",
+          package: "glob",
+          versions: ["7.2.3"],
+          reason: "teszt",
+          remeasure: "teszt",
+        },
+      ]),
+    ]);
+    assert.match(
+      r.kimenet,
+      /Részleges kivétel .*B32-E3 glob GHSA-c6wh-w8c3-cv3g, nem fedett: 13\.0\.6/,
+      "AUDIT-EXCEPTION-PARTIAL named",
+    );
+    assert.doesNotMatch(
+      r.kimenet,
+      /Elavult kivétel/,
+      "AUDIT-EXCEPTION-PARTIAL not stale",
+    );
+  });
+
+  it("AUDIT-EXCEPTION-SAME-ID: two entries with one id are checked one by one; the unmatched one is stale", () => {
+    const r = futtat([
+      "--tool",
+      "pnpm",
+      "--strict",
+      "--input",
+      PNPM_VERZIOVAL,
+      "--exceptions",
+      KIVETEL([
+        UNDICI_KIVETEL,
+        {
+          ...UNDICI_KIVETEL,
+          advisory: "GHSA-ggr8-5vv4-36mx",
+          package: "deepmerge-ts",
+        },
+      ]),
+    ]);
+    assert.equal(r.kod, 0, "AUDIT-EXCEPTION-SAME-ID exit");
+    assert.match(
+      r.kimenet,
+      /Elavult kivétel .*B32-E9 deepmerge-ts GHSA-ggr8-5vv4-36mx/,
+      "AUDIT-EXCEPTION-SAME-ID stale named",
+    );
+  });
+
+  it("AUDIT-EXCEPTION-NPM-VERSION: an npm finding's version comes from the lockfile's nodes, and is matched", () => {
+    const projekt = mkdtempSync(join(tmpdir(), "dependency-audit-npm-"));
+    writeFileSync(
+      join(projekt, "package-lock.json"),
+      JSON.stringify({
+        lockfileVersion: 3,
+        packages: { "node_modules/shell-quote": { version: "1.8.4" } },
+      }),
+    );
+    const audit = fajl("npm-nodes.json", {
+      auditReportVersion: 2,
+      vulnerabilities: {
+        "shell-quote": {
+          name: "shell-quote",
+          severity: "critical",
+          via: [
+            {
+              name: "shell-quote",
+              title: "shell-quote: `quote()` command injection",
+              url: "https://github.com/advisories/GHSA-pqg4-j6r4-53mv",
+              severity: "critical",
+            },
+          ],
+          nodes: ["node_modules/shell-quote"],
+          fixAvailable: true,
+        },
+      },
+      metadata: {
+        vulnerabilities: {
+          info: 0,
+          low: 0,
+          moderate: 0,
+          high: 0,
+          critical: 1,
+          total: 1,
+        },
+      },
+    });
+    const kivetel = (versions: string[]) =>
+      KIVETEL([
+        {
+          id: "B32-E8",
+          advisory: "GHSA-pqg4-j6r4-53mv",
+          package: "shell-quote",
+          versions,
+          reason: "teszt",
+          remeasure: "teszt",
+        },
+      ]);
+    assert.equal(
+      futtat([
+        "--tool",
+        "npm",
+        "--dir",
+        projekt,
+        "--strict",
+        "--input",
+        audit,
+        "--exceptions",
+        kivetel(["1.8.4"]),
+      ]).kod,
+      0,
+      "AUDIT-EXCEPTION-NPM-VERSION own version",
+    );
+    assert.equal(
+      futtat([
+        "--tool",
+        "npm",
+        "--dir",
+        projekt,
+        "--strict",
+        "--input",
+        audit,
+        "--exceptions",
+        kivetel(["1.8.3"]),
+      ]).kod,
+      1,
+      "AUDIT-EXCEPTION-NPM-VERSION other version",
+    );
+  });
+
   it("AUDIT-EXCEPTION-NPM: a finding that only inherits is accepted when its source is, not otherwise", () => {
     const kivetel = KIVETEL([
       {
