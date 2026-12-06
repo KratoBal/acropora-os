@@ -38,6 +38,7 @@ import {
   accountKey,
   LoginThrottle,
   loginTooManyRequests,
+  sharedLoginThrottle,
 } from "./login-throttle.js";
 
 type LoginRequest = Parameters<typeof callerAddress>[0];
@@ -55,7 +56,7 @@ export class AuthController {
      * The password login's brake (B31). One per process, like the limiters of
      * the public controllers; a test hands in its own with a fake clock.
      */
-    private readonly loginThrottle: LoginThrottle = new LoginThrottle(),
+    private readonly loginThrottle: LoginThrottle = sharedLoginThrottle,
   ) {}
 
   /**
