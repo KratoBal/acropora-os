@@ -36,6 +36,7 @@ import {
 import {
   LoyaltyWalletRepository,
   type WalletCustomerRow,
+  type WalletLinkCustomerRow,
 } from "./loyalty-wallet.repository.js";
 import {
   signWalletLink,
@@ -215,11 +216,13 @@ export class LoyaltyWalletLinks implements OnApplicationBootstrap {
   private link(
     platform: WalletPlatform,
     customerId: string,
+    version: number,
     now: Date,
   ): string {
     const token = signWalletLink(this.config.linkSecret, {
       customerId,
       platform,
+      version,
       expires:
         Math.floor(now.getTime() / 1000) + this.config.linkTtlDays * 86_400,
     });
@@ -236,9 +239,11 @@ export class LoyaltyWalletLinks implements OnApplicationBootstrap {
     const links: WalletLinks = {
       apple:
         this.config.apple && isLatin1(customer.customerNumber)
-          ? this.link("apple", customer.id, now)
+          ? this.link("apple", customer.id, customer.walletLinkVersion, now)
           : null,
-      google: this.config.google ? this.link("google", customer.id, now) : null,
+      google: this.config.google
+        ? this.link("google", customer.id, customer.walletLinkVersion, now)
+        : null,
     };
     return links.apple || links.google ? links : null;
   }
@@ -262,11 +267,23 @@ export class LoyaltyWalletLinks implements OnApplicationBootstrap {
     token: string,
     platform: WalletPlatform,
     now: Date,
-  ): Promise<WalletCustomerRow | null> {
+  ): Promise<WalletLinkCustomerRow | null> {
     if (!this.ready) return null;
     const claims = verifyWalletLink(this.config.linkSecret, token, now);
     if (!claims || claims.platform !== platform) return null;
-    return this.repository.customer(claims.customerId);
+    const customer = await this.repository.customer(claims.customerId);
+    // B56: a link csak a vevő MOSTANI verziójával él; egy visszavonás után a régi verziójú link ugyanaz a 404, mint a hamis vagy lejárt
+    if (!customer || customer.walletLinkVersion !== claims.version) return null;
+    return customer;
+  }
+
+  /**
+   * A VEVŐ MINDEN KIADOTT WALLET-LETÖLTŐ LINKJÉNEK VISSZAVONÁSA (B56): a link-verzió egyet nő, a régi verziójú linkek 404-et adnak,
+   * az utána kiadottak élnek. A telepített pass-okat NEM érinti: az Apple pass a saját frissítő tokenjét (`applePassAuthToken`), a
+   * Google a mentett objektumát használja, egyik sem a levélbeli linket. Az új verziót adja, vagy null-t (nincs ilyen vevő).
+   */
+  revokeLinks(customerId: string, userId: string): Promise<number | null> {
+    return this.repository.bumpLinkVersion(customerId, userId);
   }
 
   /** The pass's update address and token (card ec749b25): the same for the first download and every update, so the token never changes. */

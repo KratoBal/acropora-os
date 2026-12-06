@@ -18,9 +18,10 @@ import { LoyaltyWalletController } from "./loyalty-wallet.controller.js";
 import type { LoyaltyWalletConfig } from "./loyalty-wallet.config.js";
 import type {
   LoyaltyWalletRepository,
-  WalletCustomerRow,
+  WalletLinkCustomerRow,
 } from "./loyalty-wallet.repository.js";
 import { LoyaltyWalletLinks } from "./loyalty-wallet.service.js";
+import { signWalletLink } from "./wallet-link.js";
 import {
   createTestPki,
   opensslAvailable,
@@ -40,18 +41,35 @@ const { privateKey } = generateKeyPairSync("rsa", {
   publicKeyEncoding: { type: "spki", format: "pem" },
 });
 
-const customers = new Map<string, WalletCustomerRow>([
+const customers = new Map<string, WalletLinkCustomerRow>([
   [
     "cus-1",
-    { id: "cus-1", customerNumber: "VEVO-0001", displayName: "Teszt Vevő" },
+    {
+      id: "cus-1",
+      customerNumber: "VEVO-0001",
+      displayName: "Teszt Vevő",
+      walletLinkVersion: 0,
+    },
   ],
   [
     "cus-latin",
-    { id: "cus-latin", customerNumber: "VEVŐ-2", displayName: "Nem latin" },
+    {
+      id: "cus-latin",
+      customerNumber: "VEVŐ-2",
+      displayName: "Nem latin",
+      walletLinkVersion: 0,
+    },
   ],
 ]);
 const repository = {
   customer: async (id: string) => customers.get(id) ?? null,
+  /** a hamis tár: ugyanaz a lépés, mint az igazi (egy vevő, a verzió egyet nő), a napló nélkül */
+  bumpLinkVersion: async (id: string) => {
+    const customer = customers.get(id);
+    if (!customer) return null;
+    customer.walletLinkVersion += 1;
+    return customer.walletLinkVersion;
+  },
 } as unknown as LoyaltyWalletRepository;
 
 function configWith(
@@ -216,6 +234,7 @@ describe("the Google endpoint", () => {
         id: "cus-1",
         customerNumber: "VEVO-0001",
         displayName: "Teszt Vevő",
+        walletLinkVersion: 0,
       });
     }
   });
@@ -523,5 +542,133 @@ describe("LoyaltyWalletLinks: the card's Wallet images (55864e4c)", () => {
       await new LoyaltyWalletLinks(repository, configWith()).heroImage(),
       null,
     );
+  });
+});
+
+/**
+ * A WALLET-LINKEK VEVŐNKÉNTI VISSZAVONÁSA (B56, task b56-wallet-visszavonas). MI PIROSÍT: ha a visszavonás után a RÉGI link még
+ * megnyílik; ha a visszavonás előtt kiadott, a mai alakú (0. verziós, három elemes) link már a visszavonás nélkül sem nyílik; ha a
+ * visszavonás után KIADOTT új link sem él; ha egy vevő visszavonása a másik vevő linkjét is lezárja; ha egy kiadott linkben a verzió
+ * hamisítva nagyobb (vagy a vevő verziója alatti) értékre változik és mégis átmegy; ha az ismeretlen vevő visszavonása hibátlannak látszik.
+ */
+describe("LoyaltyWalletLinks: the per customer revocation", () => {
+  const wallet = service(configWith());
+  const controller = new LoyaltyWalletController(wallet);
+  const request = {
+    headers: {},
+    socket: { remoteAddress: "10.9.9.10" },
+  } as unknown as Parameters<LoyaltyWalletController["google"]>[1];
+  const opens = async (token: string): Promise<boolean> => {
+    try {
+      await controller.google(token, request);
+      return true;
+    } catch (error) {
+      if (error instanceof NotFoundException) return false;
+      throw error;
+    }
+  };
+
+  before(() => {
+    customers.set("cus-rev", {
+      id: "cus-rev",
+      customerNumber: "VEVO-0777",
+      displayName: "Visszavonandó Vevő",
+      walletLinkVersion: 0,
+    });
+    customers.set("cus-other", {
+      id: "cus-other",
+      customerNumber: "VEVO-0778",
+      displayName: "Másik Vevő",
+      walletLinkVersion: 0,
+    });
+  });
+
+  it("a link issued before the revocation, and a legacy three-element link, open while the version is 0", async () => {
+    const issued = tokenOf(
+      (await wallet.forCustomer("cus-rev", new Date()))!.google!,
+    );
+    // a mai alakú, a verzió-mező előtti kiadás: a régi kód is pontosan ezt a tartalmat írta (három elem)
+    const legacy = signWalletLink(SECRET, {
+      customerId: "cus-rev",
+      platform: "google",
+      expires: Math.floor(Date.now() / 1000) + 3600,
+    });
+    assert.equal(
+      JSON.parse(Buffer.from(legacy.split(".")[0]!, "base64url").toString())
+        .length,
+      3,
+    );
+    assert.equal(await opens(issued), true);
+    assert.equal(await opens(legacy), true);
+  });
+
+  it("after the revocation the old link and the legacy link are the 404, a link issued afterwards opens, another customer is untouched", async () => {
+    const before0 = tokenOf(
+      (await wallet.forCustomer("cus-rev", new Date()))!.google!,
+    );
+    const legacy = signWalletLink(SECRET, {
+      customerId: "cus-rev",
+      platform: "google",
+      expires: Math.floor(Date.now() / 1000) + 3600,
+    });
+    const otherLink = tokenOf(
+      (await wallet.forCustomer("cus-other", new Date()))!.google!,
+    );
+
+    assert.equal(await wallet.revokeLinks("cus-rev", "user-1"), 1);
+
+    assert.equal(
+      await opens(before0),
+      false,
+      "the link issued before is still open",
+    );
+    assert.equal(
+      await opens(legacy),
+      false,
+      "the legacy (version 0) link is still open",
+    );
+    const after = tokenOf(
+      (await wallet.forCustomer("cus-rev", new Date()))!.google!,
+    );
+    assert.equal(
+      await opens(after),
+      true,
+      "a link issued after the revocation does not open",
+    );
+    assert.equal(
+      await opens(otherLink),
+      true,
+      "another customer's link was closed",
+    );
+
+    // a második visszavonás újra lezárja az előzőt, és a számláló egyesével lép
+    assert.equal(await wallet.revokeLinks("cus-rev", "user-1"), 2);
+    assert.equal(await opens(after), false);
+  });
+
+  it("a link whose version was edited to match is refused (the version is under the signature), and a future version is refused", async () => {
+    const token = tokenOf(
+      (await wallet.forCustomer("cus-rev", new Date()))!.google!,
+    );
+    const [body, mac] = token.split(".") as [string, string];
+    const parts = JSON.parse(
+      Buffer.from(body, "base64url").toString(),
+    ) as unknown[];
+    // a vevő verziója mostani (2): a link verzióját átírni az aláírás miatt nem lehet
+    parts[3] = 99;
+    const edited = `${Buffer.from(JSON.stringify(parts)).toString("base64url")}.${mac}`;
+    assert.equal(await opens(edited), false);
+    // egy jövőbeli verzióval ALÁÍRT link (a vevő verziója alatt van) sem él
+    const future = signWalletLink(SECRET, {
+      customerId: "cus-rev",
+      platform: "google",
+      expires: Math.floor(Date.now() / 1000) + 3600,
+      version: 50,
+    });
+    assert.equal(await opens(future), false);
+  });
+
+  it("revoking an unknown customer answers null, not a version", async () => {
+    assert.equal(await wallet.revokeLinks("nincs-ilyen", "user-1"), null);
   });
 });

@@ -25,7 +25,7 @@ import { AppleWebService } from "./apple-web-service.js";
 import type { LoyaltyWalletConfig } from "./loyalty-wallet.config.js";
 import type {
   LoyaltyWalletRepository,
-  WalletCustomerRow,
+  WalletLinkCustomerRow,
 } from "./loyalty-wallet.repository.js";
 import { LoyaltyWalletLinks } from "./loyalty-wallet.service.js";
 
@@ -41,14 +41,24 @@ const PASS_TYPE = "pass.hu.example.torzskartya";
 const DEVICE = "a".repeat(32);
 const NOW = new Date("2026-12-03T12:00:00Z");
 
-const people = new Map<string, WalletCustomerRow>([
+const people = new Map<string, WalletLinkCustomerRow>([
   [
     "VEVO-0001",
-    { id: "cus-1", customerNumber: "VEVO-0001", displayName: "Első Vevő" },
+    {
+      id: "cus-1",
+      customerNumber: "VEVO-0001",
+      displayName: "Első Vevő",
+      walletLinkVersion: 0,
+    },
   ],
   [
     "VEVO-0002",
-    { id: "cus-2", customerNumber: "VEVO-0002", displayName: "Második Vevő" },
+    {
+      id: "cus-2",
+      customerNumber: "VEVO-0002",
+      displayName: "Második Vevő",
+      walletLinkVersion: 0,
+    },
   ],
 ]);
 const repository = {

@@ -1,5 +1,13 @@
-import { Controller, HttpCode, Post } from "@nestjs/common";
-import { PERMISSIONS } from "@acropora/types";
+import {
+  Controller,
+  HttpCode,
+  NotFoundException,
+  Param,
+  Post,
+} from "@nestjs/common";
+import { PERMISSIONS, type AuthenticatedUser } from "@acropora/types";
+
+import { CurrentUser } from "../auth/decorators/current-user.decorator.js";
 
 import { RequirePermissions } from "../auth/decorators/require-permissions.decorator.js";
 import { LoyaltyWalletLinks } from "./loyalty-wallet.service.js";
@@ -19,5 +27,23 @@ export class LoyaltyWalletAdminController {
   @RequirePermissions(PERMISSIONS.SETTINGS_MANAGE)
   refreshGoogleClass() {
     return this.wallet.refreshGoogleClass();
+  }
+
+  /**
+   * A VEVŐ WALLET-LETÖLTŐ LINKJEINEK VISSZAVONÁSA (B56, task b56-wallet-visszavonas; acrobot 67121): a vevő link-verziója egyet nő, minden
+   * eddig kiadott link (a levélben lévők is) 404-et ad, az ezután kiadottak élnek. A telepített Apple és Google pass-okat nem érinti. Az
+   * új link kiadása NEM növel (`forCustomer` olvasó hívás maradt): egy újraküldés nem öli meg a még meg nem nyitott korábbi levelet.
+   * A vevők kezelői hívhatják; a művelet naplóba kerül.
+   */
+  @Post("customers/:customerId/revoke-links")
+  @HttpCode(200)
+  @RequirePermissions(PERMISSIONS.CUSTOMERS_MANAGE)
+  async revokeLinks(
+    @Param("customerId") customerId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const version = await this.wallet.revokeLinks(customerId, user.id);
+    if (version === null) throw new NotFoundException("Nincs ilyen vevő.");
+    return { revoked: true, walletLinkVersion: version };
   }
 }
