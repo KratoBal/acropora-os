@@ -231,7 +231,7 @@ function sourceFiles(directory: string): string[] {
 const API_SRC = fileURLToPath(new URL("../../src/", import.meta.url));
 
 describe("the write guards, by source", () => {
-  it("every contentItem.updateMany carries origin OWN in its where (within the call)", () => {
+  it("every contentItem.updateMany carries origin OWN in its where (MIRROR only in the mirror writer)", () => {
     const offenders: string[] = [];
     let seen = 0;
     for (const file of sourceFiles(API_SRC)) {
@@ -244,7 +244,11 @@ describe("the write guards, by source", () => {
           .replace(/\/\/.*$/gm, "");
         // a shorthand `{ where, data }` takes a `where` built just before the call: the second scan below measures that one
         if (/updateMany\(\{\s*where,/.test(call)) continue;
-        if (!/origin:\s*"OWN"/.test(call)) offenders.push(file);
+        // OWN everywhere; MIRROR only in the mirror's own writer (the one place that writes a mirrored row, scoped to mirrored rows)
+        const own = /origin:\s*"OWN"/.test(call);
+        const mirror = /origin:\s*"MIRROR"/.test(call);
+        if (!own && !(mirror && file.endsWith("content-mirror.repository.ts")))
+          offenders.push(file);
       }
       // the shared `where` of the calendar follow is built before the call
       for (const match of text.matchAll(/const where = \{ id: step\.id/g)) {
@@ -273,6 +277,11 @@ describe("the write guards, by source", () => {
         /async saveWeek[\s\S]{0,700}assertNotMirrored\(item\.origin\)/,
       ],
       ["content/content.service.ts", /assertNotMirrored\(head\?\.origin\)/],
+      [
+        // a mirrored item is never a slot of ours (barracuda on #3253)
+        "content/calendar/calendar-slots.repository.ts",
+        /async existing[\s\S]{0,900}origin:\s*"OWN"/,
+      ],
       [
         "content/content.service.ts",
         /assertNotMirrored\(item\.origin\);\s*\n\s*if \(!AGENT_REVISABLE_STATES/,

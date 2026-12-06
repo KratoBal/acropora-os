@@ -12,8 +12,14 @@ import type { AuthenticatedUser } from "@acropora/types";
 import { CurrentUser } from "../auth/decorators/current-user.decorator.js";
 import { Public } from "../auth/decorators/public.decorator.js";
 import { ContentAgentGuard } from "./content-agent.guard.js";
+import { ContentMirrorGuard } from "./content-mirror.guard.js";
+import { ContentMirrorService } from "./content-mirror.service.js";
 import { ContentService } from "./content.service.js";
 import { ContentAgentReviseDto, ContentCreateDto } from "./dto/content.dto.js";
+import {
+  ContentMirrorDto,
+  ContentMirrorReconcileDto,
+} from "./dto/content-mirror.dto.js";
 
 /**
  * A GÉPI ÁGENSEK BEJÁRATA. Külön vezérlő, külön őrző, ugyanaz a szolgáltatás.
@@ -48,7 +54,10 @@ import { ContentAgentReviseDto, ContentCreateDto } from "./dto/content.dto.js";
 @UseGuards(ContentAgentGuard)
 @Controller("content/agent")
 export class ContentAgentController {
-  constructor(private readonly service: ContentService) {}
+  constructor(
+    private readonly service: ContentService,
+    private readonly mirror: ContentMirrorService,
+  ) {}
 
   /**
    * A HÍVÓ SAJÁT BEADÁSAI (card c5a8e6d6): a gépi bejárat eddig egyirányú volt, beírni lehetett, a választ nem. CSAK olvas, ugyanaz
@@ -63,6 +72,47 @@ export class ContentAgentController {
   @Get(":id")
   read(@Param("id") id: string, @CurrentUser() user: AuthenticatedUser) {
     return this.service.agentItem(id, user.id);
+  }
+
+  /**
+   * A TÜKÖR BEHÚZÁSA (task tartalom-b-s2): a külső felületen MÁR meglévő posztok létrehozása vagy frissítése tükrözött sorként, idempotensen.
+   * Saját, másodikként a `ContentMirrorGuard` mögött (a token a tükör-engedélylistán is rajta kell legyen), és a `@Post("mirror")` a gyökér
+   * `@Post()`-tól külön útvonal: egy vázlat-beadó token ide nem jut el.
+   */
+  @UseGuards(ContentMirrorGuard)
+  @Post("mirror")
+  syncMirror(
+    @Body() input: ContentMirrorDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.mirror.sync({
+      channel: input.channel,
+      actorUserId: user.id,
+      items: input.items.map((item) => ({
+        channel: input.channel,
+        externalPostId: item.externalPostId,
+        externalUrl: item.externalUrl ?? null,
+        title: item.title,
+        body: item.body ?? null,
+        state: item.state,
+        at: new Date(item.at),
+      })),
+    });
+  }
+
+  /** Az eltűnt ütemezett tükrözött posztok elvetése, CSAK teljes olvasás után (`complete`). */
+  @UseGuards(ContentMirrorGuard)
+  @Post("mirror/reconcile")
+  reconcileMirror(
+    @Body() input: ContentMirrorReconcileDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.mirror.reconcileScheduled({
+      channel: input.channel,
+      complete: input.complete,
+      seenIds: input.seenIds,
+      actorUserId: user.id,
+    });
   }
 
   @Post()

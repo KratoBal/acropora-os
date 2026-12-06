@@ -8947,6 +8947,8 @@ model ContentItem {
   updatedAt DateTime         @updatedAt
 
   @@unique([calendarEventKey, templateRuleId])
+  /// A tükör kulcsa (task tartalom-b-s2): egy külső poszt egyszer. A `NULL` külső azonosító (minden saját sor) nem ütközik.
+  @@unique([channel, externalPostId])
   @@index([state, plannedFor])
   @@index([channel, state])
 }

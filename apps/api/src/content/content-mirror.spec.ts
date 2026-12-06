@@ -1,0 +1,584 @@
+import "reflect-metadata";
+
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import { UnauthorizedException, type ExecutionContext } from "@nestjs/common";
+import { plainToInstance } from "class-transformer";
+import { validate } from "class-validator";
+
+import { ContentAgentController } from "./content-agent.controller.js";
+import { contentMirrorTokenIds } from "./content-agent.config.js";
+import { ContentMirrorGuard } from "./content-mirror.guard.js";
+import {
+  MIRROR_VANISHED_REASON,
+  hasPossibleOwn,
+  planMirror,
+  type OwnCandidate,
+  vanishedScheduled,
+  type ExistingMirrorRow,
+  type MirrorPostInput,
+} from "./content-mirror.js";
+import type { ContentMirrorRepository } from "./content-mirror.repository.js";
+import { ContentMirrorService } from "./content-mirror.service.js";
+import {
+  ContentMirrorDto,
+  ContentMirrorReconcileDto,
+} from "./dto/content-mirror.dto.js";
+
+/*
+  A FACEBOOK-TÜKÖR (Tartalom menüpont, B alak, S2; task tartalom-b-s2). WHAT TURNS RED: a second identical run that writes again (the
+  idempotence is the point); an OWN item overwritten or duplicated by its mirror; a SENT post stepping back to SCHEDULED from an older
+  read; a vanished scheduled post discarded on an INCOMPLETE read (a broken paging looks exactly like a deleted post), or a post that is in
+  the read discarded; one item's failure stopping the others or being swallowed; the mirror endpoints reachable with a token that is only
+  on the draft entry's list, or with an empty mirror list; a loose id or an http link or a hundred-and-one items accepted by the validation.
+*/
+
+const AT = new Date("2026-12-01T10:00:00.000Z");
+const post = (over: Partial<MirrorPostInput> = {}): MirrorPostInput => ({
+  channel: "FACEBOOK_POST",
+  externalPostId: "111_222",
+  externalUrl: "https://www.facebook.com/111/posts/222",
+  title: "Új halak",
+  body: "Megérkeztek az új halak.",
+  state: "SENT",
+  at: AT,
+  ...over,
+});
+const row = (over: Partial<ExistingMirrorRow> = {}): ExistingMirrorRow => ({
+  id: "c1",
+  origin: "MIRROR",
+  state: "SENT",
+  title: "Új halak",
+  body: "Megérkeztek az új halak.",
+  externalUrl: "https://www.facebook.com/111/posts/222",
+  plannedFor: AT,
+  scheduledFor: null,
+  sentAt: AT,
+  ...over,
+});
+
+describe("planMirror", () => {
+  it("creates when there is no row, with the dates by state", () => {
+    const sent = planMirror(null, post());
+    assert.equal(sent.kind, "create");
+    if (sent.kind === "create") {
+      assert.deepEqual(
+        [sent.fields.plannedFor, sent.fields.scheduledFor, sent.fields.sentAt],
+        [AT, null, AT],
+      );
+    }
+    const scheduled = planMirror(null, post({ state: "SCHEDULED" }));
+    if (scheduled.kind === "create")
+      assert.deepEqual(
+        [
+          scheduled.fields.plannedFor,
+          scheduled.fields.scheduledFor,
+          scheduled.fields.sentAt,
+        ],
+        [AT, AT, null],
+      );
+  });
+
+  it("an identical read is unchanged, and an OWN row is skipped whatever the read says", () => {
+    assert.deepEqual(planMirror(row(), post()), { kind: "unchanged" });
+    assert.deepEqual(
+      planMirror(row({ origin: "OWN", title: "másik" }), post()),
+      { kind: "skip-own" },
+    );
+  });
+
+  it("a changed text, link or time is an update of exactly those fields", () => {
+    const plan = planMirror(row(), post({ title: "Új", externalUrl: null }));
+    assert.equal(plan.kind, "update");
+    if (plan.kind === "update") {
+      assert.deepEqual(Object.keys(plan.data).sort(), ["externalUrl", "title"]);
+      assert.equal(plan.stateChange, null);
+    }
+  });
+
+  it("scheduled turns sent with its dates, and the state change is named for the log", () => {
+    const later = new Date("2026-12-03T09:00:00.000Z");
+    const plan = planMirror(
+      row({ state: "SCHEDULED", scheduledFor: AT, sentAt: null }),
+      post({ state: "SENT", at: later }),
+    );
+    assert.equal(plan.kind, "update");
+    if (plan.kind === "update") {
+      assert.deepEqual(plan.stateChange, { from: "SCHEDULED", to: "SENT" });
+      assert.equal(plan.data.scheduledFor, null);
+      assert.deepEqual(plan.data.sentAt, later);
+    }
+  });
+
+  it("a sent post does not step back to scheduled from an older read", () => {
+    const plan = planMirror(
+      row(),
+      post({ state: "SCHEDULED", at: new Date("2026-12-20T00:00:00Z") }),
+    );
+    assert.deepEqual(plan, { kind: "unchanged" });
+  });
+
+  it("a discarded (vanished) post that shows up again is mirrored as it now is", () => {
+    const plan = planMirror(
+      row({ state: "DISCARDED", sentAt: null, scheduledFor: AT }),
+      post({ state: "SENT" }),
+    );
+    assert.equal(plan.kind, "update");
+    if (plan.kind === "update")
+      assert.deepEqual(plan.stateChange, { from: "DISCARDED", to: "SENT" });
+  });
+});
+
+describe("hasPossibleOwn (the twin rule)", () => {
+  const own = (over: Partial<OwnCandidate>): OwnCandidate => ({
+    sentAt: null,
+    scheduledFor: null,
+    plannedFor: null,
+    ...over,
+  });
+  it("is true when any of the three dates of an own item falls on the post's Budapest day", () => {
+    for (const field of ["sentAt", "scheduledFor", "plannedFor"] as const)
+      assert.equal(
+        hasPossibleOwn(AT, [
+          own({ [field]: new Date("2026-12-01T16:00:00Z") }),
+        ]),
+        true,
+        field,
+      );
+  });
+  it("counts the day in Budapest, not in UTC: 23:30 UTC on the 1st is the 2nd in Budapest", () => {
+    const lateEvening = new Date("2026-12-01T23:30:00.000Z");
+    assert.equal(
+      hasPossibleOwn(lateEvening, [
+        own({ sentAt: new Date("2026-12-02T08:00:00Z") }),
+      ]),
+      true,
+    );
+    assert.equal(
+      hasPossibleOwn(lateEvening, [
+        own({ sentAt: new Date("2026-12-01T10:00:00Z") }),
+      ]),
+      false,
+    );
+  });
+  it("is false for another day, and for no candidate at all", () => {
+    assert.equal(
+      hasPossibleOwn(AT, [own({ sentAt: new Date("2026-12-02T10:00:00Z") })]),
+      false,
+    );
+    assert.equal(hasPossibleOwn(AT, [own({})]), false);
+    assert.equal(hasPossibleOwn(AT, []), false);
+  });
+});
+
+describe("vanishedScheduled", () => {
+  const scheduledMirrors = [
+    { id: "a", externalPostId: "1_1" },
+    { id: "b", externalPostId: "1_2" },
+  ];
+  it("on an INCOMPLETE read nothing is ever discarded", () => {
+    assert.deepEqual(
+      vanishedScheduled({
+        complete: false,
+        seenIds: new Set(),
+        scheduledMirrors,
+      }),
+      [],
+    );
+  });
+  it("on a complete read only the ones not seen are", () => {
+    assert.deepEqual(
+      vanishedScheduled({
+        complete: true,
+        seenIds: new Set(["1_1"]),
+        scheduledMirrors,
+      }),
+      ["b"],
+    );
+  });
+});
+
+/** A fake store that behaves like the repository: the same rows, the same unique key. */
+function fakeRepository(
+  seed: (ExistingMirrorRow & { externalPostId: string })[] = [],
+) {
+  const store = new Map<
+    string,
+    ExistingMirrorRow & { externalPostId: string }
+  >();
+  for (const r of seed) store.set(r.externalPostId, r);
+  const calls = {
+    creates: 0,
+    updates: 0,
+    discarded: [] as string[],
+    failOn: new Set<string>(),
+    raceOn: new Set<string>(),
+    /** The OWN items without an external id that the twin rule looks at (a test sets them). */
+    ownCandidates: [] as OwnCandidate[],
+    ownQueries: 0,
+  };
+  const repository = {
+    possibleOwn: async () => {
+      calls.ownQueries += 1;
+      return calls.ownCandidates;
+    },
+    existing: async (_c: string, ids: readonly string[]) =>
+      new Map(
+        ids.flatMap((id) =>
+          store.has(id) ? [[id, store.get(id)!] as const] : [],
+        ),
+      ),
+    create: async (input: {
+      externalPostId: string;
+      fields: Record<string, unknown>;
+    }) => {
+      if (calls.failOn.has(input.externalPostId)) throw new Error("db down");
+      if (calls.raceOn.has(input.externalPostId)) {
+        // the other run created it first
+        store.set(
+          input.externalPostId,
+          row({
+            id: "raced",
+            externalPostId: input.externalPostId,
+          } as never) as never,
+        );
+        calls.raceOn.delete(input.externalPostId);
+        return null;
+      }
+      calls.creates += 1;
+      store.set(input.externalPostId, {
+        id: `c${calls.creates}`,
+        origin: "MIRROR",
+        externalPostId: input.externalPostId,
+        ...input.fields,
+      } as never);
+      return `c${calls.creates}`;
+    },
+    update: async (input: { id: string; data: Record<string, unknown> }) => {
+      calls.updates += 1;
+      for (const [k, v] of store)
+        if (v.id === input.id) store.set(k, { ...v, ...input.data } as never);
+      return true;
+    },
+    scheduledMirrors: async () =>
+      [...store.values()]
+        .filter((r) => r.origin === "MIRROR" && r.state === "SCHEDULED")
+        .map((r) => ({ id: r.id, externalPostId: r.externalPostId })),
+    discardVanished: async (input: { ids: readonly string[] }) => {
+      calls.discarded.push(...input.ids);
+      return input.ids.length;
+    },
+  } as unknown as ContentMirrorRepository;
+  return { service: new ContentMirrorService(repository), calls, store };
+}
+
+describe("ContentMirrorService.sync", () => {
+  it("is idempotent: the same list a second time changes nothing and writes nothing", async () => {
+    const { service, calls } = fakeRepository();
+    const items = [
+      post(),
+      post({ externalPostId: "111_333", title: "Másik", state: "SCHEDULED" }),
+    ];
+    const first = await service.sync({
+      channel: "FACEBOOK_POST",
+      items,
+      actorUserId: "u",
+    });
+    assert.deepEqual(first.counts, {
+      created: 2,
+      updated: 0,
+      unchanged: 0,
+      skipped_own: 0,
+      skipped_possible_own: 0,
+      failed: 0,
+    });
+    const second = await service.sync({
+      channel: "FACEBOOK_POST",
+      items,
+      actorUserId: "u",
+    });
+    assert.deepEqual(second.counts, {
+      created: 0,
+      updated: 0,
+      unchanged: 2,
+      skipped_own: 0,
+      skipped_possible_own: 0,
+      failed: 0,
+    });
+    assert.equal(calls.creates, 2);
+    assert.equal(calls.updates, 0);
+  });
+
+  it("an OWN item with the same external id is skipped and said so, never rewritten", async () => {
+    const own = {
+      ...row({ origin: "OWN", title: "A mi posztunk" }),
+      externalPostId: "111_222",
+    };
+    const { service, calls, store } = fakeRepository([own]);
+    const result = await service.sync({
+      channel: "FACEBOOK_POST",
+      items: [post({ title: "Más" })],
+      actorUserId: "u",
+    });
+    assert.equal(result.results[0]?.outcome, "skipped_own");
+    assert.equal(calls.updates + calls.creates, 0);
+    assert.equal(store.get("111_222")?.title, "A mi posztunk");
+  });
+
+  it("a post that falls on the day of an own item without an external id is NOT created as a twin: skipped_possible_own, nothing written, the count returned (barracuda, #3254)", async () => {
+    const { service, calls, store } = fakeRepository();
+    calls.ownCandidates = [
+      {
+        sentAt: new Date("2026-12-01T12:00:00Z"),
+        scheduledFor: null,
+        plannedFor: null,
+      },
+    ];
+    const result = await service.sync({
+      channel: "FACEBOOK_POST",
+      items: [
+        post(),
+        post({
+          externalPostId: "111_333",
+          at: new Date("2026-12-05T10:00:00Z"),
+        }),
+      ],
+      actorUserId: "u",
+    });
+    assert.deepEqual(
+      result.results.map((r) => r.outcome),
+      ["skipped_possible_own", "created"],
+    );
+    assert.equal(result.counts.skipped_possible_own, 1);
+    assert.equal(calls.creates, 1);
+    assert.equal(store.has("111_222"), false, "no twin row was made");
+  });
+
+  it("the twin rule only guards the CREATION: an existing mirror of the same day is still updated (while a new post of that day is held back)", async () => {
+    const mirror = { ...row({ title: "régi" }), externalPostId: "111_222" };
+    const { service, calls } = fakeRepository([mirror]);
+    calls.ownCandidates = [
+      { sentAt: AT, scheduledFor: null, plannedFor: null },
+    ];
+    const result = await service.sync({
+      channel: "FACEBOOK_POST",
+      items: [post({ title: "új" }), post({ externalPostId: "111_999" })],
+      actorUserId: "u",
+    });
+    assert.deepEqual(
+      result.results.map((r) => r.outcome),
+      ["updated", "skipped_possible_own"],
+    );
+    assert.equal(calls.ownQueries, 1);
+  });
+
+  it("nothing to create: the own items are not even asked for", async () => {
+    const mirror = { ...row(), externalPostId: "111_222" };
+    const { service, calls } = fakeRepository([mirror]);
+    await service.sync({
+      channel: "FACEBOOK_POST",
+      items: [post()],
+      actorUserId: "u",
+    });
+    assert.equal(calls.ownQueries, 0);
+  });
+
+  it("one item's failure is reported as failed and does not stop the next", async () => {
+    const { service, calls } = fakeRepository();
+    calls.failOn.add("111_222");
+    const result = await service.sync({
+      channel: "FACEBOOK_POST",
+      items: [post(), post({ externalPostId: "111_333" })],
+      actorUserId: "u",
+    });
+    assert.deepEqual(
+      result.results.map((r) => r.outcome),
+      ["failed", "created"],
+    );
+    assert.equal(result.counts.failed, 1);
+  });
+
+  it("two runs at once: the loser of the unique key reads again and treats it as an update or as unchanged", async () => {
+    const { service, calls } = fakeRepository();
+    calls.raceOn.add("111_222");
+    const result = await service.sync({
+      channel: "FACEBOOK_POST",
+      items: [post({ title: "Új cím" })],
+      actorUserId: "u",
+    });
+    assert.equal(result.results[0]?.outcome, "updated");
+  });
+});
+
+describe("ContentMirrorService.reconcileScheduled", () => {
+  const scheduled = (id: string, external: string) => ({
+    ...row({ id, state: "SCHEDULED", scheduledFor: AT, sentAt: null }),
+    externalPostId: external,
+  });
+  it("an incomplete read discards nothing and says it was not complete", async () => {
+    const { service, calls } = fakeRepository([scheduled("a", "1_1")]);
+    const out = await service.reconcileScheduled({
+      channel: "FACEBOOK_POST",
+      complete: false,
+      seenIds: [],
+      actorUserId: "u",
+    });
+    assert.deepEqual(out, { complete: false, discarded: 0 });
+    assert.deepEqual(calls.discarded, []);
+  });
+  it("a complete read discards exactly the scheduled mirrors it did not see, with the reason fixed in the repository", async () => {
+    const { service, calls } = fakeRepository([
+      scheduled("a", "1_1"),
+      scheduled("b", "1_2"),
+    ]);
+    const out = await service.reconcileScheduled({
+      channel: "FACEBOOK_POST",
+      complete: true,
+      seenIds: ["1_1"],
+      actorUserId: "u",
+    });
+    assert.deepEqual(out, { complete: true, discarded: 1 });
+    assert.deepEqual(calls.discarded, ["b"]);
+    assert.match(MIRROR_VANISHED_REASON, /eltűnt/);
+  });
+});
+
+describe("the mirror gate", () => {
+  const context = (tokenId?: string) =>
+    ({
+      switchToHttp: () => ({
+        getRequest: () => ({ contentAgentTokenId: tokenId }),
+      }),
+    }) as unknown as ExecutionContext;
+  const guard = (env: NodeJS.ProcessEnv) => new ContentMirrorGuard(env);
+
+  it("an empty or missing mirror list refuses everything, and so does a token that is not on it", () => {
+    assert.throws(
+      () => guard({}).canActivate(context("t1")),
+      UnauthorizedException,
+    );
+    assert.throws(
+      () =>
+        guard({ ACROPORA_CONTENT_MIRROR_TOKEN_IDS: " , " }).canActivate(
+          context("t1"),
+        ),
+      UnauthorizedException,
+    );
+    assert.throws(
+      () =>
+        guard({ ACROPORA_CONTENT_MIRROR_TOKEN_IDS: "t2" }).canActivate(
+          context("t1"),
+        ),
+      UnauthorizedException,
+    );
+    assert.throws(
+      () =>
+        guard({ ACROPORA_CONTENT_MIRROR_TOKEN_IDS: "t1" }).canActivate(
+          context(undefined),
+        ),
+      UnauthorizedException,
+    );
+  });
+
+  it("a token on the list passes (the list is comma separated and trimmed)", () => {
+    assert.equal(
+      guard({ ACROPORA_CONTENT_MIRROR_TOKEN_IDS: "t0, t1 ,t2" }).canActivate(
+        context("t1"),
+      ),
+      true,
+    );
+    assert.deepEqual(
+      contentMirrorTokenIds({ ACROPORA_CONTENT_MIRROR_TOKEN_IDS: "a, b,," }),
+      ["a", "b"],
+    );
+  });
+
+  it("only the two mirror routes sit behind the mirror guard, and the draft entry does not", () => {
+    const guards = (name: keyof ContentAgentController) =>
+      (Reflect.getMetadata(
+        "__guards__",
+        ContentAgentController.prototype[name] as object,
+      ) ?? []) as unknown[];
+    assert.ok(guards("syncMirror").includes(ContentMirrorGuard));
+    assert.ok(guards("reconcileMirror").includes(ContentMirrorGuard));
+    assert.ok(!guards("create").includes(ContentMirrorGuard));
+    assert.ok(!guards("revise").includes(ContentMirrorGuard));
+  });
+});
+
+describe("the validation of what the exporter sends", () => {
+  const item = {
+    externalPostId: "111_222",
+    title: "T",
+    state: "SENT",
+    at: "2026-12-01T10:00:00.000Z",
+  };
+  const check = async (body: unknown) =>
+    (
+      await validate(plainToInstance(ContentMirrorDto, body), {
+        whitelist: true,
+        forbidNonWhitelisted: true,
+      })
+    ).length;
+
+  it("accepts a good batch, with the optional text and https link", async () => {
+    assert.equal(
+      await check({
+        channel: "FACEBOOK_POST",
+        items: [
+          {
+            ...item,
+            body: "szöveg",
+            externalUrl: "https://www.facebook.com/x/posts/1",
+          },
+        ],
+      }),
+      0,
+    );
+  });
+
+  it("refuses a loose id, an http link, an unknown state or channel, an empty batch and 101 items", async () => {
+    const bad = [
+      { channel: "FACEBOOK_POST", items: [{ ...item, externalPostId: "a b" }] },
+      {
+        channel: "FACEBOOK_POST",
+        items: [{ ...item, externalUrl: "http://x.example" }],
+      },
+      { channel: "FACEBOOK_POST", items: [{ ...item, state: "DRAFTING" }] },
+      { channel: "ARTICLE", items: [item] },
+      { channel: "FACEBOOK_POST", items: [] },
+      {
+        channel: "FACEBOOK_POST",
+        items: Array.from({ length: 101 }, () => item),
+      },
+      { channel: "FACEBOOK_POST", items: [{ ...item, at: "tegnap" }] },
+    ];
+    for (const body of bad)
+      assert.ok((await check(body)) > 0, JSON.stringify(body).slice(0, 80));
+  });
+
+  it("the reconcile body needs the complete flag as a boolean, and bounded clean ids", async () => {
+    const ok = plainToInstance(ContentMirrorReconcileDto, {
+      channel: "FACEBOOK_POST",
+      complete: true,
+      seenIds: ["1_1"],
+    });
+    assert.equal((await validate(ok)).length, 0);
+    for (const body of [
+      { channel: "FACEBOOK_POST", seenIds: [] },
+      { channel: "FACEBOOK_POST", complete: "yes", seenIds: [] },
+      { channel: "FACEBOOK_POST", complete: true, seenIds: ["a b"] },
+      {
+        channel: "FACEBOOK_POST",
+        complete: true,
+        seenIds: Array.from({ length: 1001 }, () => "1_1"),
+      },
+    ])
+      assert.ok(
+        (await validate(plainToInstance(ContentMirrorReconcileDto, body)))
+          .length > 0,
+        JSON.stringify(body).slice(0, 80),
+      );
+  });
+});

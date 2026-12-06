@@ -14,6 +14,9 @@ import { ContentAgentGuard } from "./content-agent.guard.js";
 import { ContentClaimsController } from "./content-claims.controller.js";
 import { ContentController } from "./content.controller.js";
 import { ContentRepository } from "./content.repository.js";
+import { ContentMirrorGuard } from "./content-mirror.guard.js";
+import { ContentMirrorRepository } from "./content-mirror.repository.js";
+import { ContentMirrorService } from "./content-mirror.service.js";
 import { ContentService } from "./content.service.js";
 import { TeachingOutputEditRepository } from "./teaching-output-edit.repository.js";
 import { TeachingOutputEditService } from "./teaching-output-edit.service.js";
@@ -92,6 +95,9 @@ import { ProductDataService } from "./product-data/product-data.service.js";
     ContentAgentGuard,
     ContentRepository,
     ContentService,
+    ContentMirrorGuard,
+    ContentMirrorRepository,
+    ContentMirrorService,
     // Stateless over Prisma, no dependencies: the agent entry's own instance (T5.3).
     ManufacturerClaimsService,
     ProductDataRepository,

@@ -50,3 +50,21 @@ export const contentAgentTokenIds = (
     .split(",")
     .map((value) => value.trim())
     .filter((value) => value.length > 0);
+
+/**
+ * A TÜKÖR-BEHÚZÓ TOKENEK (task tartalom-b-s2): MÁSODIK engedélylista, a gépi bejárat sajátja mellett. A tükör azt állítja, hogy valami MÁR
+ * KI VAN TÉVE a Facebookon: ezt nem írhatja bármelyik ágens-token (egy vázlatot beadni más jogkör, mint egy "megjelent" tételt a naptárba
+ * tenni). A házirend ugyanaz, mint fent: egy másik használati esetnek saját mechanizmusa van, nem a meglévő szélesítése.
+ *
+ * ÜRES VAGY HIÁNYZÓ ÉRTÉK MINDENT ELUTASÍT (a fenti indokkal): a tükör-végpont beállítás nélkül nem működik, és ez a helyes alapállapot.
+ * A beállítás a flotta exportáló tokenjének azonosítója (nem a token, nem titok).
+ */
+export const CONTENT_MIRROR_TOKEN_IDS_ENV = "ACROPORA_CONTENT_MIRROR_TOKEN_IDS";
+
+export const contentMirrorTokenIds = (
+  environment: NodeJS.ProcessEnv,
+): string[] =>
+  (environment[CONTENT_MIRROR_TOKEN_IDS_ENV] ?? "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0);

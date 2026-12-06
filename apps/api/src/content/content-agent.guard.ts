@@ -19,6 +19,8 @@ import {
 export interface ContentAgentRequest {
   headers: { authorization?: string };
   user?: AuthenticatedUser;
+  /** A belépett token rekordjának azonosítója: a tükör második kapuja (`ContentMirrorGuard`) ezt olvassa. */
+  contentAgentTokenId?: string;
 }
 
 /**
@@ -110,6 +112,7 @@ export class ContentAgentGuard implements CanActivate {
     // mukodjon, mint az emberi uton -- es hogy a letrehozott tetel SZERZOJE az
     // AGENS sajat fiokja legyen, ne egy kozos.
     request.user = user;
+    request.contentAgentTokenId = token.id;
     return true;
   }
 }
