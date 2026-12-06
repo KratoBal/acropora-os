@@ -42,7 +42,14 @@ function setup() {
   const frame = screen.getByTitle(
     "A teszt kirakat kezdőlapjának élő előnézete",
   ) as HTMLIFrameElement;
-  const win = frame.contentWindow as Window;
+  // happy-dom 21 does not load an iframe page by default (its SSRF fix: `enableIframePageLoading` is off), so the frame has no window of its
+  // own. The component reads `frame.contentWindow` at message time; the test gives the frame a stand-in window, and loading nothing from the network
+  // is what we want in a unit test anyway.
+  const win = { postMessage: () => {} } as unknown as Window;
+  Object.defineProperty(frame, "contentWindow", {
+    configurable: true,
+    value: win,
+  });
   const post = vi.spyOn(win, "postMessage").mockImplementation(() => {});
   const from = (data: unknown, origin = ORIGIN, source: unknown = win) =>
     act(() => {
