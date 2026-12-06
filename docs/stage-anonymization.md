@@ -179,11 +179,31 @@ cd /var/backups/stage-anon && docker exec $PG createdb -U $PGUSER stage_anon_tmp
 ```
 
 **Step 4, the run on the copy: this IS the dry run, with the counts.** It changes only the temporary database; nothing is swapped.
-Make the keys and the stage-only password hash as in "What the run needs", then (from a checkout of main with `pnpm install`):
+It runs INSIDE the stage API container: the image carries the compiled command (`node_modules/@acropora/database/dist/stage-anonymization/cli/`),
+the built API (`/app/dist/main.js`, which the working trial starts on the copy), the stage's own Redis URL and the network of the
+Postgres, so no checkout, no pnpm and no tsx are needed on the host. The image must be built from a main that already carries the
+compiled command (the first command checks that).
 
 ```
-cd <the repository root> && DATABASE_URL=<the URL of stage_anon_tmp_$D> STAGE_ANON_PSEUDONYM_KEY=$(openssl rand -hex 32) STAGE_ANON_SCAN_KEY=$(openssl rand -hex 32) STAGE_ANON_PASSWORD_HASH=<the hash> STAGE_TRIAL_PASSWORD=<the stage password> pnpm --filter @acropora/database stage:anonymize > /var/backups/stage-anon/report-$D.json; echo "gate exit code: $?"
+docker exec $API ls /app/node_modules/@acropora/database/dist/stage-anonymization/cli/
 ```
+
+It must list `anonymize.js`, `hash-password.js` and `trial.js`. Then the stage-only password (the one the owner hands out; typed,
+never an argument), the hash made by the application's own scheme, and a 0600 file for this run's variables (the keys are for this
+run only; the file is shredded after it):
+
+```
+cd /var/backups/stage-anon && read -rs -p 'stage password (at least 10 characters): ' PW; echo
+HASH=$(docker exec -u nestjs -w /app -e STAGE_ANON_PASSWORD="$PW" $API node node_modules/@acropora/database/dist/stage-anonymization/cli/hash-password.js)
+printf '%s\n' "STAGE_ANON_PSEUDONYM_KEY=$(openssl rand -hex 32)" "STAGE_ANON_SCAN_KEY=$(openssl rand -hex 32)" "STAGE_ANON_PASSWORD_HASH=$HASH" "STAGE_TRIAL_PASSWORD=$PW" "STAGE_ANON_DATABASE_NAME=stage_anon_tmp_$D" 'STAGE_TRIAL_REDIS_DB=15' 'STAGE_TRIAL_API_MAIN=/app/dist/main.js' > run-$D.env; unset PW
+cd /var/backups/stage-anon && docker exec -u nestjs -w /app --env-file run-$D.env $API node node_modules/@acropora/database/dist/stage-anonymization/cli/anonymize.js > report-$D.json; echo "gate exit code: $?"; shred -u run-$D.env
+```
+
+`STAGE_ANON_DATABASE_NAME` swaps the database name of the container's own `DATABASE_URL` for the temporary one (the runner still refuses
+any name that is not `stage_anon_tmp_...`), and `STAGE_TRIAL_REDIS_DB=15` puts the trial's Redis health check on a logical database of the
+stage Redis that nothing else uses. The working trial starts a second API process inside the container on a free port, for a few
+minutes, and needs room for a throwaway copy of the temporary database: check the free disk first (`df -h /var/lib/docker`; the copy
+is the size of the database).
 
 Read the report before anything else: the exit code must be 0 (the gate passed), every section passed, `rowCounts` equal. The report
 holds counts and column names only. A non-zero exit code: stop here, drop the temporary database, tell the developer; nothing was touched.

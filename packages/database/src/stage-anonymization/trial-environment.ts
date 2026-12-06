@@ -77,3 +77,16 @@ export function withDatabaseName(url: string, name: string): string {
   next.pathname = `/${name}`;
   return next.toString();
 }
+
+/**
+ * The same Redis URL on another logical database (task b7b-teszt-anonimizalas). The trial's instance only pings Redis, but when the
+ * command runs inside the stage API container, `REDIS_URL` is the STAGE's own Redis: a separate logical database keeps the trial
+ * away from the stage's keys. The credentials and the host stay; only the path changes.
+ */
+export function withRedisDatabase(url: string, database: number): string {
+  if (!Number.isInteger(database) || database < 0 || database > 15)
+    throw new RangeError("the Redis database must be an integer from 0 to 15");
+  const next = new URL(url);
+  next.pathname = `/${database}`;
+  return next.toString();
+}
