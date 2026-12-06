@@ -236,9 +236,27 @@ jelszó ellenőrzése ELŐTT egy közös fékre kérdez (`auth/login-throttle.ts
 - Szándékos kárt okozni lehet: valaki a másik fiókját ideiglenesen zárolhatja.
   Ez minden fiókzárolás ára; a zárolás időleges.
 
-Jelszó-VISSZAÁLLÍTÁS továbbra sincs: a jelszót csak egy admin állítja be
-(lásd lent), önkiszolgáló út és jelszócsere végpont nincs. Zárolt vagy
-elfelejtett jelszóval egy admin segít. Ez külön szelet.
+Jelszó-VISSZAÁLLÍTÁS (elfelejtett jelszó, levélben) továbbra sincs: elfelejtett
+vagy zárolt jelszóval egy admin segít (lásd lent). Ez külön szelet. A SAJÁT
+jelszó cseréje viszont létezik: `POST /account/password` (és a jelenlegi jelszót
+kérő `POST /account/signing-code`), lásd a következő szakaszt. (Ennek a
+bekezdésnek egy korábbi változata azt állította, hogy jelszócsere végpont nincs:
+ez hibás volt, a keresés kimenetét csonkoltam.)
+
+A két önkiszolgáló út (`/account/password`, `/account/signing-code`) a
+JELENLEGI jelszót kéri, ezért ugyanazon a fékén megy, mint a két belépés
+(`auth/login-throttle.ts`, egy megosztott példány): a rossz jelenlegi jelszó a
+fiók és a cím számlálójára fut, a foglalás miatt a párhuzamos próbák is
+számítanak, és zárolt fiók vagy cím `429`-et kap `Retry-After` fejléccel. A
+számláló a belépésekkel KÖZÖS: egy találgatás bárhol is történik, ugyanazt a
+fiókot terheli.
+
+A jelszó sikeres cseréje (`/account/password`) a fiók MINDEN MÁS munkamenetét
+megszünteti ugyanabban a tranzakcióban (web, mobil, assistant, ugyanaz a segéd,
+mint az admin általi beállításnál), a kérést küldő munkamenet megmarad. Az
+auditsor megadja a lezárt munkamenetek számát és hogy a küldő munkamenete
+megmaradt-e (`keptCurrentSession`). A `signing-code` cseréje munkamenetet nem
+zár le.
 
 ### Jelszó beállítása egy felhasználónak
 
