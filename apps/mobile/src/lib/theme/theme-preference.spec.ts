@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { resolveColorScheme } from "./theme-preference";
+import {
+  nativeSchemeFor,
+  resolveColorScheme,
+  statusBarStyleFor,
+} from "./theme-preference";
 
 describe("resolveColorScheme", () => {
   it("explicit light/dark választás felülír mindent", () => {
@@ -47,5 +51,36 @@ describe("resolveColorScheme", () => {
       resolveColorScheme({ preference: "system", system: null }),
       "dark",
     );
+  });
+});
+
+describe("statusBarStyleFor: az ikonok a háttérrel ellentétesek", () => {
+  it("sötét sémán világos ikonok, világoson sötétek", () => {
+    assert.equal(statusBarStyleFor("dark"), "light");
+    assert.equal(statusBarStyleFor("light"), "dark");
+  });
+
+  it("a mentett világos választás sötét rendszeren is sötét ikonokat ad (a kezdőlap ÉS a push-olt képernyők ugyanezt kapják)", () => {
+    const scheme = resolveColorScheme({ preference: "light", system: "dark" });
+    assert.equal(statusBarStyleFor(scheme), "dark");
+  });
+});
+
+describe("nativeSchemeFor: az ablak natív stílusa az app választását követi", () => {
+  it("explicit light/dark választásnál azt adja át (a világos app sötét rendszeren is világos állapotsávot kap)", () => {
+    assert.equal(nativeSchemeFor("light"), "light");
+    assert.equal(nativeSchemeFor("dark"), "dark");
+  });
+
+  it("'system' vagy még be nem töltött választásnál unspecified: a rendszer saját állását követi", () => {
+    assert.equal(nativeSchemeFor("system"), "unspecified");
+    assert.equal(nativeSchemeFor(null), "unspecified");
+  });
+
+  it("a hatályos séma és a natív stílus nem mondhat ellent a választásnak: ha az app világos, a natív sem sötét", () => {
+    for (const system of ["light", "dark", null] as const) {
+      const scheme = resolveColorScheme({ preference: "light", system });
+      assert.equal(scheme, nativeSchemeFor("light"));
+    }
   });
 });

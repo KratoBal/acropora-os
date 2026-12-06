@@ -15,6 +15,7 @@ import {
   Pressable,
   RefreshControl,
   ScrollView,
+  type ScrollViewInstance,
   StyleSheet,
   Switch,
   Text,
@@ -102,7 +103,7 @@ export default function MaterialRequestDetailScreen() {
         a lap a végére görget: a mező az utolsó elem. Androidon az ablak
         átméreteződik, de a ScrollView magától nem görget a fókuszhoz.
   */
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const commentFocused = useRef(false);
   useEffect(() => {
     const shown = Keyboard.addListener("keyboardDidShow", () => {
