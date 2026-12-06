@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Injectable,
+  Optional,
   UnauthorizedException,
 } from "@nestjs/common";
 
@@ -34,6 +35,7 @@ export class AccountSettingsService {
   constructor(
     private readonly repository: UsersRepository,
     /** the same brake the logins use, so a guess counts wherever it is made */
+    @Optional()
     private readonly throttle: LoginThrottle = sharedLoginThrottle,
   ) {}
 

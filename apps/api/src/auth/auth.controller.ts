@@ -56,6 +56,7 @@ export class AuthController {
      * The password login's brake (B31). One per process, like the limiters of
      * the public controllers; a test hands in its own with a fake clock.
      */
+    @Optional()
     private readonly loginThrottle: LoginThrottle = sharedLoginThrottle,
   ) {}
 
