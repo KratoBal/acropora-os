@@ -100,3 +100,43 @@ describe("users.repository setPassword", () => {
     assert.match(body, /revokedAssistantSessions: revoked\.assistant/);
   });
 });
+
+/**
+ * THE SAME WIRING FOR THE DEACTIVATION (B31): a deactivated account's sessions
+ * end in the transaction that flips the flag, and ONLY on deactivation (a
+ * reactivation has nothing alive to end). Both writes retry a lost
+ * serialization race as a whole transaction (P2034, barracuda on #3258).
+ */
+describe("users.repository setActive", () => {
+  const source = readFileSync(
+    join(apiRoot(), "src/users/users.repository.ts"),
+    "utf8",
+  )
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/^\s*\/\/.*$/gm, "");
+  const start = source.indexOf("setActive(id: string");
+  const body = source.slice(start, source.indexOf("private event(", start));
+
+  it("ends the sessions through the transaction client, and only when deactivating", () => {
+    assert.ok(start > 0 && body.length > 100, "setActive was found");
+    assert.match(
+      body,
+      /const revoked = isActive \? null : await revokeUserSessions\(tx, id\)/,
+    );
+  });
+
+  it("puts the numbers of ended sessions into the audit row of a deactivation", () => {
+    assert.match(body, /revokedSessions: revoked\.user/);
+    assert.match(body, /revokedAssistantSessions: revoked\.assistant/);
+  });
+
+  it("retries a lost serialization race for the password change and for the deactivation", () => {
+    assert.match(body, /retryOnSerializationConflict\(/);
+    const passwordStart = source.indexOf("setPassword(id: string");
+    const passwordBody = source.slice(
+      passwordStart,
+      source.indexOf("setActive(", passwordStart),
+    );
+    assert.match(passwordBody, /retryOnSerializationConflict\(/);
+  });
+});

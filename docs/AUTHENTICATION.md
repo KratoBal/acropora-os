@@ -258,6 +258,12 @@ a saját jelszavát állítja: utána újra be kell lépnie. Egy belépés, amel
 jelszó ellenőrzésén már átment, és csak most állítja ki a munkamenetét, még
 beleférhet egy munkamenettel (egy jelszó-ellenőrzés hossznyi ablak).
 
+A fiók DEAKTIVÁLÁSA (`POST /users/:id/deactivate`) ugyanígy, ugyanabban a
+tranzakcióban megszünteti a fiók összes munkamenetét (ugyanaz a segéd, ugyanaz
+a számlálás az auditsorban). Enélkül a `resolveById` kérésenkénti `isActive`
+ellenőrzése csak elrejtette őket, és a visszakapcsolás feltámasztotta volna a
+régieket lejáratig. A visszakapcsolás maga nem töröl semmit, nincs mit.
+
 ## Gépi hitelesítés (service token)
 
 A felhasználói session mellett létezik egy **második, tőle teljesen független**
