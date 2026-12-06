@@ -1,5 +1,6 @@
 import type { ContentChannel } from "@acropora/types";
 
+import { budapestDayKey } from "../dashboard/budapest-day.js";
 import type { ContentState } from "./content-state.js";
 
 /**
@@ -8,10 +9,18 @@ import type { ContentState } from "./content-state.js";
  *
  * A TÜKÖR A KÜLSŐ FELÜLET KÉPE, NEM A MIÉNK: amit a Facebook mond, az az igazság, mi csak követjük. Ezért egy tükrözött sor mezőit a behúzó
  * átírja, ha a forrásban mást lát, DE három dolgot soha:
- *   1. SAJÁT (`OWN`) tételhez nem nyúl, akkor sem, ha az `externalPostId` egyezik: egy általunk gyártott poszt, amit valaki kiküldött, a mi
- *      útunkon jelzi vissza magát (a `reconcileSent`), nem a tükrön át. A tükör ilyenkor kihagyja és megmondja.
+ *   1. SAJÁT (`OWN`) tételhez nem nyúl, ha az `externalPostId` egyezik: a tükör ilyenkor kihagyja és megmondja. FIGYELEM, ez ma ritka eset:
+ *      OWN sorra `externalPostId`-t semmi nem ír (a `reconcileSent`-nek a mainen nincs hívója, és az a pár, amit a hívó ad, nem szöveg vagy
+ *      dátum alapján keresett). Az azonosító nélküli saját posztokat a 3. pont (iker-szabály) fogja meg, amíg a párosítás meg nem épül.
  *   2. A SENT nem lép vissza SCHEDULED-be: egy kiküldött poszt egy régebbi olvasásból nem lesz megint ütemezett.
- *   3. Törölni nem töröl: ami a forrásból eltűnt, az `ütemezett` esetben elvetett lesz (KIMONDOTT okkal, és csak TELJES olvasás után), a
+ *   3. IKERT NEM HOZ LÉTRE A SAJÁT POSZTJAINKRÓL (barracuda, #3254): egy általunk gyártott, kézzel kitett poszt OWN sor, és `externalPostId`-t ma
+ *      semmi nem ír rá (a `reconcileSent`-nek nincs hívója), tehát a Facebookról beolvasott párja NEM tűnik "saját sornak": az azonosító szerinti
+ *      kihagyás (1.) nem fogja meg. Ezért a LÉTREHOZÁS előtt megnézzük, van-e ugyanazon a csatornán azonosító nélküli OWN tétel (SENT, SCHEDULED
+ *      vagy READY_TO_SEND), aminek a kiküldése, ütemezése vagy tervezett napja UGYANARRA a budapesti napra esik: ha igen, a kimenet
+ *      `skipped_possible_own`, NEM írunk semmit, és a darabszámot visszaadjuk. Nem találgatunk párt (szöveg vagy idő alapján nem párosítunk): a
+ *      párosítás külön szelet, és utána ugyanaz a poszt tisztán `skipped_own` lesz. AMIT EZ DRÁGÁN FIZET: egy valóban idegen poszt, ami egy saját
+ *      nappal esik egybe, kimarad a tükörből, amíg a párosítás meg nem épül; a kimenet ezt megmondja, nem hallgatja el.
+ *   4. Törölni nem töröl: ami a forrásból eltűnt, az `ütemezett` esetben elvetett lesz (KIMONDOTT okkal, és csak TELJES olvasás után), a
  *      kiküldött marad (egy tört lapozás hiányt mutat, nem törlést).
  */
 
@@ -36,6 +45,36 @@ export interface MirrorPostInput {
   body: string | null;
   state: MirrorInputState;
   at: Date;
+}
+
+/** Egy azonosító nélküli SAJÁT tétel három dátuma: az iker-szabály ezeket nézi. */
+export interface OwnCandidate {
+  sentAt: Date | null;
+  scheduledFor: Date | null;
+  plannedFor: Date | null;
+}
+
+/** Az iker-szabály állapotai: amiben egy saját poszt a Facebookon lehet vagy már ott van. */
+export const POSSIBLE_OWN_STATES = [
+  "SENT",
+  "SCHEDULED",
+  "READY_TO_SEND",
+] as const satisfies readonly ContentState[];
+
+/**
+ * VAN-E SAJÁT TÉTEL, AMI EZ A POSZT LEHET (iker-szabály): a poszt budapesti napja egyezik a tétel bármelyik dátumának budapesti napjával. TISZTA
+ * függvény, hogy a szabály azelőtt mérhető legyen, hogy a lekérdezés megépülne. A budapesti nap a tartalomnaptáré (`budapestDayKey`), nem az UTC-é.
+ */
+export function hasPossibleOwn(
+  at: Date,
+  candidates: readonly OwnCandidate[],
+): boolean {
+  const day = budapestDayKey(at);
+  return candidates.some((candidate) =>
+    [candidate.sentAt, candidate.scheduledFor, candidate.plannedFor].some(
+      (date) => date !== null && budapestDayKey(date) === day,
+    ),
+  );
 }
 
 /** A meglévő sor, amennyit a döntéshez tudni kell. */

@@ -1,16 +1,26 @@
 import { Injectable } from "@nestjs/common";
 
 import {
+  hasPossibleOwn,
   planMirror,
   type ExistingMirrorRow,
+  type OwnCandidate,
   vanishedScheduled,
   type MirrorChannel,
   type MirrorPostInput,
 } from "./content-mirror.js";
 import { ContentMirrorRepository } from "./content-mirror.repository.js";
 
+const DAY_MS = 86_400_000;
+
 export type MirrorOutcome =
-  "created" | "updated" | "unchanged" | "skipped_own" | "failed";
+  | "created"
+  | "updated"
+  | "unchanged"
+  | "skipped_own"
+  /** Egy azonosító nélküli saját tétel ugyanarra a napra esik: nem írtunk, ikret nem hoztunk létre (a párosítás külön szelet). */
+  | "skipped_possible_own"
+  | "failed";
 
 export interface MirrorItemResult {
   externalPostId: string;
@@ -40,6 +50,18 @@ export class ContentMirrorService {
   }): Promise<MirrorSyncResult> {
     const ids = input.items.map((item) => item.externalPostId);
     const existing = await this.repository.existing(input.channel, ids);
+    // az iker-szabály jelöltjei, EGY lekérdezéssel a csomag napjaira (csak ha van létrehozandó tétel)
+    const toCreate = input.items.filter(
+      (item) => !existing.has(item.externalPostId),
+    );
+    const own: OwnCandidate[] =
+      toCreate.length === 0
+        ? []
+        : await this.repository.possibleOwn(
+            input.channel,
+            new Date(Math.min(...toCreate.map((i) => i.at.getTime())) - DAY_MS),
+            new Date(Math.max(...toCreate.map((i) => i.at.getTime())) + DAY_MS),
+          );
     const results: MirrorItemResult[] = [];
     for (const item of input.items) {
       let outcome: MirrorOutcome;
@@ -49,6 +71,7 @@ export class ContentMirrorService {
           item,
           existing.get(item.externalPostId) ?? null,
           input.actorUserId,
+          own,
         );
       } catch {
         outcome = "failed";
@@ -60,6 +83,7 @@ export class ContentMirrorService {
       updated: 0,
       unchanged: 0,
       skipped_own: 0,
+      skipped_possible_own: 0,
       failed: 0,
     };
     for (const result of results) counts[result.outcome] += 1;
@@ -71,8 +95,12 @@ export class ContentMirrorService {
     item: MirrorPostInput,
     existing: ExistingMirrorRow | null,
     actorUserId: string,
+    own: readonly OwnCandidate[],
   ): Promise<MirrorOutcome> {
     const plan = planMirror(existing, item);
+    // iker-szabály: létrehozás ELŐTT, és csak a létrehozásra (egy meglévő tükör frissítése nem iker)
+    if (plan.kind === "create" && hasPossibleOwn(item.at, own))
+      return "skipped_possible_own";
     switch (plan.kind) {
       case "skip-own":
         return "skipped_own";

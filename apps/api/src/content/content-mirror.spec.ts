@@ -12,7 +12,9 @@ import { contentMirrorTokenIds } from "./content-agent.config.js";
 import { ContentMirrorGuard } from "./content-mirror.guard.js";
 import {
   MIRROR_VANISHED_REASON,
+  hasPossibleOwn,
   planMirror,
+  type OwnCandidate,
   vanishedScheduled,
   type ExistingMirrorRow,
   type MirrorPostInput,
@@ -128,6 +130,48 @@ describe("planMirror", () => {
   });
 });
 
+describe("hasPossibleOwn (the twin rule)", () => {
+  const own = (over: Partial<OwnCandidate>): OwnCandidate => ({
+    sentAt: null,
+    scheduledFor: null,
+    plannedFor: null,
+    ...over,
+  });
+  it("is true when any of the three dates of an own item falls on the post's Budapest day", () => {
+    for (const field of ["sentAt", "scheduledFor", "plannedFor"] as const)
+      assert.equal(
+        hasPossibleOwn(AT, [
+          own({ [field]: new Date("2026-12-01T16:00:00Z") }),
+        ]),
+        true,
+        field,
+      );
+  });
+  it("counts the day in Budapest, not in UTC: 23:30 UTC on the 1st is the 2nd in Budapest", () => {
+    const lateEvening = new Date("2026-12-01T23:30:00.000Z");
+    assert.equal(
+      hasPossibleOwn(lateEvening, [
+        own({ sentAt: new Date("2026-12-02T08:00:00Z") }),
+      ]),
+      true,
+    );
+    assert.equal(
+      hasPossibleOwn(lateEvening, [
+        own({ sentAt: new Date("2026-12-01T10:00:00Z") }),
+      ]),
+      false,
+    );
+  });
+  it("is false for another day, and for no candidate at all", () => {
+    assert.equal(
+      hasPossibleOwn(AT, [own({ sentAt: new Date("2026-12-02T10:00:00Z") })]),
+      false,
+    );
+    assert.equal(hasPossibleOwn(AT, [own({})]), false);
+    assert.equal(hasPossibleOwn(AT, []), false);
+  });
+});
+
 describe("vanishedScheduled", () => {
   const scheduledMirrors = [
     { id: "a", externalPostId: "1_1" },
@@ -170,8 +214,15 @@ function fakeRepository(
     discarded: [] as string[],
     failOn: new Set<string>(),
     raceOn: new Set<string>(),
+    /** The OWN items without an external id that the twin rule looks at (a test sets them). */
+    ownCandidates: [] as OwnCandidate[],
+    ownQueries: 0,
   };
   const repository = {
+    possibleOwn: async () => {
+      calls.ownQueries += 1;
+      return calls.ownCandidates;
+    },
     existing: async (_c: string, ids: readonly string[]) =>
       new Map(
         ids.flatMap((id) =>
@@ -239,6 +290,7 @@ describe("ContentMirrorService.sync", () => {
       updated: 0,
       unchanged: 0,
       skipped_own: 0,
+      skipped_possible_own: 0,
       failed: 0,
     });
     const second = await service.sync({
@@ -251,6 +303,7 @@ describe("ContentMirrorService.sync", () => {
       updated: 0,
       unchanged: 2,
       skipped_own: 0,
+      skipped_possible_own: 0,
       failed: 0,
     });
     assert.equal(calls.creates, 2);
@@ -271,6 +324,64 @@ describe("ContentMirrorService.sync", () => {
     assert.equal(result.results[0]?.outcome, "skipped_own");
     assert.equal(calls.updates + calls.creates, 0);
     assert.equal(store.get("111_222")?.title, "A mi posztunk");
+  });
+
+  it("a post that falls on the day of an own item without an external id is NOT created as a twin: skipped_possible_own, nothing written, the count returned (barracuda, #3254)", async () => {
+    const { service, calls, store } = fakeRepository();
+    calls.ownCandidates = [
+      {
+        sentAt: new Date("2026-12-01T12:00:00Z"),
+        scheduledFor: null,
+        plannedFor: null,
+      },
+    ];
+    const result = await service.sync({
+      channel: "FACEBOOK_POST",
+      items: [
+        post(),
+        post({
+          externalPostId: "111_333",
+          at: new Date("2026-12-05T10:00:00Z"),
+        }),
+      ],
+      actorUserId: "u",
+    });
+    assert.deepEqual(
+      result.results.map((r) => r.outcome),
+      ["skipped_possible_own", "created"],
+    );
+    assert.equal(result.counts.skipped_possible_own, 1);
+    assert.equal(calls.creates, 1);
+    assert.equal(store.has("111_222"), false, "no twin row was made");
+  });
+
+  it("the twin rule only guards the CREATION: an existing mirror of the same day is still updated (while a new post of that day is held back)", async () => {
+    const mirror = { ...row({ title: "régi" }), externalPostId: "111_222" };
+    const { service, calls } = fakeRepository([mirror]);
+    calls.ownCandidates = [
+      { sentAt: AT, scheduledFor: null, plannedFor: null },
+    ];
+    const result = await service.sync({
+      channel: "FACEBOOK_POST",
+      items: [post({ title: "új" }), post({ externalPostId: "111_999" })],
+      actorUserId: "u",
+    });
+    assert.deepEqual(
+      result.results.map((r) => r.outcome),
+      ["updated", "skipped_possible_own"],
+    );
+    assert.equal(calls.ownQueries, 1);
+  });
+
+  it("nothing to create: the own items are not even asked for", async () => {
+    const mirror = { ...row(), externalPostId: "111_222" };
+    const { service, calls } = fakeRepository([mirror]);
+    await service.sync({
+      channel: "FACEBOOK_POST",
+      items: [post()],
+      actorUserId: "u",
+    });
+    assert.equal(calls.ownQueries, 0);
   });
 
   it("one item's failure is reported as failed and does not stop the next", async () => {

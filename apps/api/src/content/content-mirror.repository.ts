@@ -5,8 +5,12 @@ import type {
   ExistingMirrorRow,
   MirrorChannel,
   MirrorFields,
+  OwnCandidate,
 } from "./content-mirror.js";
-import { MIRROR_VANISHED_REASON } from "./content-mirror.js";
+import {
+  MIRROR_VANISHED_REASON,
+  POSSIBLE_OWN_STATES,
+} from "./content-mirror.js";
 import type { ContentState } from "./content-state.js";
 
 const rowSelect = {
@@ -39,6 +43,32 @@ export class ContentMirrorRepository {
       select: rowSelect,
     });
     return new Map(rows.map((row) => [row.externalPostId!, row]));
+  }
+
+  /**
+   * AZ AZONOSÍTÓ NÉLKÜLI SAJÁT TÉTELEK, amik egy poszt ikrei lehetnek (iker-szabály, `content-mirror.ts`): ugyanazon a csatornán, SENT, SCHEDULED
+   * vagy READY_TO_SEND, `externalPostId` nélkül, és valamelyik dátumuk a megadott ablakban. Az ablak a posztok napjainál egy nappal tágabb (a
+   * budapesti nap határa az UTC-ében eshet), a pontos napi egyezést a tiszta függvény dönti el. Csak olvas.
+   */
+  possibleOwn(
+    channel: MirrorChannel,
+    from: Date,
+    to: Date,
+  ): Promise<OwnCandidate[]> {
+    return prisma.contentItem.findMany({
+      where: {
+        channel,
+        origin: "OWN",
+        externalPostId: null,
+        state: { in: [...POSSIBLE_OWN_STATES] },
+        OR: [
+          { sentAt: { gte: from, lte: to } },
+          { scheduledFor: { gte: from, lte: to } },
+          { plannedFor: { gte: from, lte: to } },
+        ],
+      },
+      select: { sentAt: true, scheduledFor: true, plannedFor: true },
+    });
   }
 
   /** Új tükrözött sor és a napló első sora egy tranzakcióban. Egyedi-index ütközésnél (két egyszerre futó behúzás) `null`: a hívó újraolvassa. */

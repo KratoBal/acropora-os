@@ -89,6 +89,7 @@ describe(
         updated: 0,
         unchanged: 0,
         skipped_own: 0,
+        skipped_possible_own: 0,
         failed: 0,
       });
       const sent = await rowOf(1);
@@ -115,6 +116,7 @@ describe(
         updated: 0,
         unchanged: 2,
         skipped_own: 0,
+        skipped_possible_own: 0,
         failed: 0,
       });
       assert.equal(
@@ -138,6 +140,7 @@ describe(
         updated: 2,
         unchanged: 0,
         skipped_own: 0,
+        skipped_possible_own: 0,
         failed: 0,
       });
       assert.equal((await rowOf(1))?.title, `${tag} új cím`);
@@ -226,6 +229,80 @@ describe(
         select: { id: true },
       });
       await prisma.contentItem.delete({ where: { id: own.id } });
+    });
+
+    it("the twin rule on the database: an own SENT item without an external id on the post's Budapest day blocks the mirror (nothing written), another day or a draft does not", async () => {
+      const ownSent = await prisma.contentItem.create({
+        data: {
+          title: `${tag} saját kiküldött`,
+          channel: "FACEBOOK_POST",
+          state: "SENT",
+          sentAt: new Date("2031-08-10T16:00:00.000Z"),
+        },
+        select: { id: true },
+      });
+      const ownDraft = await prisma.contentItem.create({
+        data: {
+          title: `${tag} saját vázlat`,
+          channel: "FACEBOOK_POST",
+          state: "DRAFTING",
+          plannedFor: new Date("2031-08-12T10:00:00.000Z"),
+        },
+        select: { id: true },
+      });
+      const ownOtherDay = await prisma.contentItem.create({
+        data: {
+          title: `${tag} másik nap`,
+          channel: "FACEBOOK_POST",
+          state: "SENT",
+          sentAt: new Date("2031-08-14T10:00:00.000Z"),
+        },
+        select: { id: true },
+      });
+      try {
+        const result = await service.sync({
+          channel: "FACEBOOK_POST",
+          items: [
+            post(20, { at: new Date("2031-08-10T09:00:00.000Z") }),
+            post(21, { at: new Date("2031-08-12T09:00:00.000Z") }),
+            post(22, { at: new Date("2031-08-13T09:00:00.000Z") }),
+          ],
+          actorUserId: "nobody",
+        });
+        assert.deepEqual(
+          result.results.map((r) => r.outcome),
+          ["skipped_possible_own", "created", "created"],
+        );
+        assert.equal(await rowOf(20), null, "no twin of the own sent post");
+        assert.equal(
+          (await rowOf(21))?.origin,
+          "MIRROR",
+          "a draft is not a posted twin candidate",
+        );
+        assert.equal(
+          (await rowOf(22))?.origin,
+          "MIRROR",
+          "another day is not a twin candidate",
+        );
+        // and a second run: the same answer (the skipped one stays skipped, the created ones are unchanged)
+        const again = await service.sync({
+          channel: "FACEBOOK_POST",
+          items: [
+            post(20, { at: new Date("2031-08-10T09:00:00.000Z") }),
+            post(21, { at: new Date("2031-08-12T09:00:00.000Z") }),
+            post(22, { at: new Date("2031-08-13T09:00:00.000Z") }),
+          ],
+          actorUserId: "nobody",
+        });
+        assert.deepEqual(
+          again.results.map((r) => r.outcome),
+          ["skipped_possible_own", "unchanged", "unchanged"],
+        );
+      } finally {
+        await prisma.contentItem.deleteMany({
+          where: { id: { in: [ownSent.id, ownDraft.id, ownOtherDay.id] } },
+        });
+      }
     });
 
     it("an incomplete read discards nothing, a complete one discards exactly the scheduled mirrors it did not see, with the reason and the log", async () => {
