@@ -47,3 +47,17 @@ export function nativeSchemeFor(
     ? preference
     : "unspecified";
 }
+
+/**
+ * AZ ÁLLAPOTSÁV IKONJAINAK STÍLUSA A HATÁLYOS SÉMÁBÓL (task t-20261206-expo-sdk58, a 21:56-os telefonos próba: a kezdőlapon
+ * a javítás hatott, de egy képernyőre lépve az óra eltűnt).
+ *
+ * A MÉRT OK: iOS-en, `UIViewControllerBasedStatusBarAppearance = true` mellett a `react-native-screens` natív stack
+ * minden képernyője saját view controller, és ha a képernyő stílusa nincs kifejezetten megadva ("auto"), a stílust az
+ * `UITraitCollection.currentTraitCollection` AKTUÁLIS, GLOBÁLIS értékéből veszi (`RNSScreenWindowTraits.mm`), nem az ablak
+ * felülírásából. A kifejezett "light"/"dark" ettől független. A "light" stílus VILÁGOS ikonokat jelent (sötét háttérhez),
+ * a "dark" SÖTÉT ikonokat (világos háttérhez), tehát fordítva a séma nevéhez képest.
+ */
+export function statusBarStyleFor(scheme: ColorScheme): "light" | "dark" {
+  return scheme === "dark" ? "light" : "dark";
+}

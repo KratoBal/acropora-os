@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { nativeSchemeFor, resolveColorScheme } from "./theme-preference";
+import {
+  nativeSchemeFor,
+  resolveColorScheme,
+  statusBarStyleFor,
+} from "./theme-preference";
 
 describe("resolveColorScheme", () => {
   it("explicit light/dark választás felülír mindent", () => {
@@ -47,6 +51,18 @@ describe("resolveColorScheme", () => {
       resolveColorScheme({ preference: "system", system: null }),
       "dark",
     );
+  });
+});
+
+describe("statusBarStyleFor: az ikonok a háttérrel ellentétesek", () => {
+  it("sötét sémán világos ikonok, világoson sötétek", () => {
+    assert.equal(statusBarStyleFor("dark"), "light");
+    assert.equal(statusBarStyleFor("light"), "dark");
+  });
+
+  it("a mentett világos választás sötét rendszeren is sötét ikonokat ad (a kezdőlap ÉS a push-olt képernyők ugyanezt kapják)", () => {
+    const scheme = resolveColorScheme({ preference: "light", system: "dark" });
+    assert.equal(statusBarStyleFor(scheme), "dark");
   });
 });
 

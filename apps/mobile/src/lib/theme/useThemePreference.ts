@@ -9,7 +9,9 @@ import { themePreferenceStore } from "./theme-preference-store";
  * amíg tölt, a képernyő ne mutasson egy pillanatra téves sémát.
  */
 export function useThemePreference() {
-  const [preference, setPreference] = useState<ThemePreference | null>(null);
+  const [preference, setPreference] = useState<ThemePreference | null>(() =>
+    themePreferenceStore.getSync(),
+  );
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {

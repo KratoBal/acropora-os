@@ -18,7 +18,10 @@ import { foregroundNotificationFor } from "@/lib/notifications/push-foreground";
 import { MessagesBadgeSync } from "@/components/messages/MessagesBadge";
 import { usePushNavigation } from "@/lib/notifications/usePushNavigation";
 import { queryClient } from "@/lib/query-client";
-import { nativeSchemeFor } from "@/lib/theme/theme-preference";
+import {
+  nativeSchemeFor,
+  statusBarStyleFor,
+} from "@/lib/theme/theme-preference";
 import { useAppTheme } from "@/lib/theme/useAppTheme";
 
 /**
@@ -51,7 +54,7 @@ export default function RootLayout() {
    * képest, ezért `scheme === "dark" ? "light" : "dark"`.
    */
   const { scheme, preference } = useAppTheme();
-  const statusBarStyle = scheme === "dark" ? "light" : "dark";
+  const statusBarStyle = statusBarStyleFor(scheme);
 
   /**
    * AZ ÁLLAPOTSÁV iOS-EN AZ ABLAK NATÍV STÍLUSÁT KÖVETI (SDK 58 ÓTA). Az Info.plist
@@ -114,7 +117,7 @@ function RootNavigator() {
     unlock,
     signOut,
   } = useAuth();
-  const { tokens } = useAppTheme();
+  const { tokens, scheme } = useAppTheme();
 
   /**
    * A KOPPINTAS AZ ERTESITESEN MEGNYITJA A MUNKALAPOT.
@@ -157,6 +160,8 @@ function RootNavigator() {
   return (
     <Stack
       screenOptions={{
+        // EXPLICIT, MINDEN KÉPERNYŐRE: a push-olt képernyő saját view controller, az "auto" a globális trait-ből dönt (lásd `statusBarStyleFor`)
+        statusBarStyle: statusBarStyleFor(scheme),
         contentStyle: { backgroundColor: tokens.background },
         headerStyle: { backgroundColor: tokens.surface },
         headerTintColor: tokens.textPrimary,
