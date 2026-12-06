@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import type { AuthenticatedUser } from "@acropora/types";
 
 import { ContentAgentController } from "./content-agent.controller.js";
+import type { ContentMirrorService } from "./content-mirror.service.js";
 import type { ContentService } from "./content.service.js";
 import type { ContentCreateDto } from "./dto/content.dto.js";
 
@@ -44,7 +45,12 @@ function controllerWith() {
       return { id };
     },
   } as unknown as ContentService;
-  return { controller: new ContentAgentController(service), calls };
+  // the mirror's services are not this spec's subject (content-mirror.spec.ts measures them): empty stand-ins
+  const controller = new ContentAgentController(
+    service,
+    {} as unknown as ContentMirrorService,
+  );
+  return { controller, calls };
 }
 
 const AGENT: AuthenticatedUser = {
