@@ -6,6 +6,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -57,6 +58,12 @@ export class MediatarSearchQueryDto {
   @IsString()
   @MaxLength(100)
   country?: string;
+
+  /** `<KIND>:<KEY>` (`TAXON:ACROPORA`): stands alone, the service refuses it next to another filter. */
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Z]+:[A-Z0-9_]{1,80}$/)
+  tag?: string;
 
   @IsOptional()
   @Type(() => Number)

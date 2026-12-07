@@ -92,3 +92,12 @@ optional note and who linked it. Nothing of the picture is stored; the details (
 **An id Immich does not have answers 400, not 404** (measured on the stage, 2026-12-07, `GET /assets/{id}` and its `/thumbnail`: "Not found or no
 asset.read access"). The client turns a 400 on these two calls into `not_found` (the id is checked as a UUID before it is sent, so it cannot be a
 malformed id); without it a deleted picture showed as `unavailable` instead of `missing`, and a link to an unknown picture answered 502.
+
+### The tag search on the server
+
+`GET /mediatar/search?tag=<KIND>:<KEY>` (for example `TAXON:ACROPORA`; capitals, validated by the query DTO and again by the service). The ids of one page and the
+**exact** total come from the OS's own tag table (`MediaTagService.assetIdsByTag`; a taxon finds everything under it, a rejected AI tag does not count, a human one does);
+each picture's details come from the library, one `GET /assets/{id}` per id, **five at a time** (`mapLimited`). The tag stands alone: any library filter next to it
+(`text`, `fileName`, `description`, `type`, `takenAfter`, `takenBefore`, `city`, `country`, `albumIds`) is 400; `page` and `size` go with it. A picture the library no longer
+has is left out of the page (the count stays the tag table's); any other failure of the library fails the search (502 or 503), so a half-filled page is never passed off as
+the whole. `totalIsExact` is always true here (the set is ours), so the screen says "N találat", not "több mint N".

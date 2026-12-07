@@ -20,12 +20,15 @@ import { MediaLinkRepository } from "./media-link.repository.js";
 import { MediatarController } from "./mediatar.controller.js";
 import { MediatarSearchQueryDto } from "./mediatar.dto.js";
 import { MediatarService, httpFor } from "./mediatar.service.js";
+import type { MediaTagService } from "./tags/media-tag.service.js";
 import { ImmichClient } from "./immich.client.js";
 
+// these specs never search by tag (that is media-tag-search.spec.ts): a tag service that is not there must not be asked
+const noTags = {} as MediaTagService;
 const ID = "00000000-0000-4000-8000-000000000001";
 const controller = (client: ImmichClient = new ImmichStubClient()) =>
   new MediatarController(
-    new MediatarService(client),
+    new MediatarService(client, noTags),
     new MediaLinkService(new MediaLinkRepository(), client),
   );
 
@@ -127,14 +130,15 @@ describe("httpFor: the library's failures as the OS's HTTP answers, each with it
         search: () => Promise.reject(error),
       }) as ImmichClient;
     await assert.rejects(
-      new MediatarService(failing(new ImmichApiError("unauthorized"))).search(
-        {},
-      ),
+      new MediatarService(
+        failing(new ImmichApiError("unauthorized")),
+        noTags,
+      ).search({}),
       BadGatewayException,
     );
     const other = new TypeError("not ours");
     await assert.rejects(
-      new MediatarService(failing(other)).search({}),
+      new MediatarService(failing(other), noTags).search({}),
       (e: Error) => e === other,
     );
   });

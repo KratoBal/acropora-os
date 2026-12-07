@@ -12,6 +12,7 @@ import {
   MediaLinkRepository,
   type MediaLinkRow,
 } from "./media-link.repository.js";
+import { mapLimited } from "./map-limited.js";
 import { httpFor } from "./mediatar.service.js";
 
 /**
@@ -114,29 +115,6 @@ export class MediaLinkService {
   }
 }
 
-/** At most this many asks of the library at once: a list of a hundred links must not become a hundred parallel requests to the NAS. */
-const LIBRARY_CONCURRENCY = 5;
-
-/** `map` with at most `limit` calls running at once; the results keep the order of the items, and the first failure rejects the whole. */
-export async function mapLimited<T, R>(
-  items: readonly T[],
-  limit: number,
-  work: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const results = new Array<R>(items.length);
-  let next = 0;
-  const runner = async (): Promise<void> => {
-    while (next < items.length) {
-      const index = next++;
-      results[index] = await work(items[index]!);
-    }
-  };
-  await Promise.all(
-    Array.from({ length: Math.min(limit, items.length) }, runner),
-  );
-  return results;
-}
-
 function toView(
   row: MediaLinkRow,
   subjectLabel: string | null,
@@ -156,3 +134,9 @@ function toView(
     assetState,
   };
 }
+
+/** At most this many asks of the library at once: a list of a hundred links must not become a hundred parallel requests to the NAS. */
+const LIBRARY_CONCURRENCY = 5;
+
+// the spec of the helper lives with the link list that first needed it; the helper itself is shared (the tag search asks the library the same way)
+export { mapLimited };
