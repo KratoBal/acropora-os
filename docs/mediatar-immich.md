@@ -105,3 +105,12 @@ no environment variable. With the vocabulary:
 - the filter bar has a "Címke" select (kinds as groups, Hungarian labels). Choosing a tag writes `tag=<KIND>:<KEY>` (for example `TAXON:ACROPORA`) to the address and
   **clears the other filters**: the tag filter stands alone, because the library's search cannot filter an id set, so the other filters could not be applied under paging.
   Its payoff is an exact count.
+
+### The tag search on the server
+
+`GET /mediatar/search?tag=<KIND>:<KEY>` (for example `TAXON:ACROPORA`; capitals, validated by the query DTO and again by the service). The ids of one page and the
+**exact** total come from the OS's own tag table (`MediaTagService.assetIdsByTag`; a taxon finds everything under it, a rejected AI tag does not count, a human one does);
+each picture's details come from the library, one `GET /assets/{id}` per id, **five at a time** (`mapLimited`). The tag stands alone: any library filter next to it
+(`text`, `fileName`, `description`, `type`, `takenAfter`, `takenBefore`, `city`, `country`, `albumIds`) is 400; `page` and `size` go with it. A picture the library no longer
+has is left out of the page (the count stays the tag table's); any other failure of the library fails the search (502 or 503), so a half-filled page is never passed off as
+the whole. `totalIsExact` is always true here (the set is ours), so the screen says "N találat", not "több mint N".
