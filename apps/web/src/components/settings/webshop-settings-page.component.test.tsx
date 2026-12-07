@@ -83,6 +83,8 @@ describe("Webshop beállítások", () => {
     expect(links.map((link) => link.href)).toEqual([
       "/admin/integrations/unas/connection",
       "/admin/integrations/unas",
+      // the read-only run list of the relation rebuild (task os-kapcsolat-ujraepites-futasok): no menu entry, the endpoint asks products.view
+      "/admin/integrations/unas/kapcsolat-ujraepites",
       "/admin/integrations/medusa/connection",
       // the stored price stops list (task t-20261117-arstop-web): no menu entry, the endpoint asks inventory.view
       "/admin/integrations/medusa/price-stops",

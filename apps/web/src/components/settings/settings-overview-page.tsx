@@ -343,6 +343,14 @@ export const WEBSHOP_SETTINGS_AREAS: SettingsArea[] = [
         href: "/admin/integrations/unas",
         entryId: "unas-sync",
       },
+      {
+        // a read-only run list (task os-kapcsolat-ujraepites-futasok): no menu entry, the endpoint asks products.view
+        label: "Kapcsolat-újraépítés",
+        description:
+          "A hasonló és kiegészítő termékek kapcsolatainak napi újraépítése: futások, változás, hibák.",
+        href: "/admin/integrations/unas/kapcsolat-ujraepites",
+        permission: PERMISSIONS.PRODUCTS_VIEW,
+      },
     ],
   },
   {
