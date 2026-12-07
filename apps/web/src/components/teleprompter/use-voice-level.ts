@@ -40,8 +40,15 @@ export function useVoiceLevel(options: VoiceGateOptions) {
     context: AudioContext;
     frame: number;
   } | null>(null);
+  /**
+   * THE START IS ASYNCHRONOUS, AND A STOP MAY COME WHILE IT WAITS (barracuda 68672): a second tap during iOS's permission prompt, leaving
+   * the page, two quick taps. Every start and every stop moves the generation on; a start that finds a newer generation after an await
+   * closes what it opened (the stream's tracks, the context) and gives up, so the microphone is never left on behind a stopped bar.
+   */
+  const generation = useRef(0);
 
   const stop = useCallback(() => {
+    generation.current++;
     const current = running.current;
     running.current = null;
     if (current) {
@@ -56,6 +63,7 @@ export function useVoiceLevel(options: VoiceGateOptions) {
   /** Call from the tap. */
   const start = useCallback(async () => {
     stop();
+    const mine = ++generation.current;
     setError(null);
     const AudioContextClass =
       typeof window === "undefined"
@@ -72,10 +80,16 @@ export function useVoiceLevel(options: VoiceGateOptions) {
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: false, noiseSuppression: false },
+        // no processing: an automatic gain would lift the room's noise toward the threshold and press the voice down (barracuda 68672)
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        },
       });
     } catch (cause) {
       void context.close().catch(() => undefined);
+      if (generation.current !== mine) return;
       const thrown = cause instanceof Error ? cause : null;
       const code = thrown?.name || "getUserMedia-failed";
       setError({ code, message: thrown?.message || null });
@@ -88,8 +102,14 @@ export function useVoiceLevel(options: VoiceGateOptions) {
       );
       return;
     }
+    const abandon = () => {
+      stream.getTracks().forEach((track) => track.stop());
+      void context.close().catch(() => undefined);
+    };
+    if (generation.current !== mine) return abandon();
     if (context.state === "suspended")
       await context.resume().catch(() => undefined);
+    if (generation.current !== mine) return abandon();
     const analyser = context.createAnalyser();
     analyser.fftSize = 2048;
     context.createMediaStreamSource(stream).connect(analyser);

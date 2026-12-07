@@ -402,6 +402,11 @@ const statusLine = () =>
   document.querySelector("[aria-live]")?.textContent ?? "";
 
 describe("Súgó: the level mode", () => {
+  // the counters start at 0 in every test: a previous test's unmount (it stops its microphone) runs after its afterEach
+  beforeEach(() => {
+    mic.amplitude = 0;
+    mic.stops = 0;
+  });
   afterEach(() => {
     Reflect.deleteProperty(navigator, "mediaDevices");
     delete (window as unknown as Record<string, unknown>).AudioContext;
@@ -450,6 +455,39 @@ describe("Súgó: the level mode", () => {
     );
     fireEvent.click(screen.getByText("Kézi mód"));
     expect(screen.getByText("Lassabban")).toBeTruthy();
+  });
+
+  it("a stop or a leave while the permission prompt waits closes the microphone it then gets (barracuda 68672)", async () => {
+    let grant: (stream: unknown) => void = () => {};
+    const stream = { getTracks: () => [{ stop: () => mic.stops++ }] };
+    installMicrophone(() => new Promise((resolve) => (grant = resolve)));
+    startLevelMode();
+    fireEvent.click(screen.getByText("Indítás"));
+    // a second tap while iOS asks: the bar says stopped
+    fireEvent.click(screen.getByText("Megállítás"));
+    await act(async () => grant(stream));
+    expect(mic.stops).toBe(1);
+    expect(statusLine()).toContain("Áll.");
+    // and leaving the page while it waits
+    fireEvent.click(screen.getByText("Indítás"));
+    fireEvent.click(screen.getByText("Vissza"));
+    await act(async () => grant(stream));
+    expect(mic.stops).toBe(2);
+  });
+
+  it("two quick taps open one microphone, and a stop closes it", async () => {
+    const grants: ((stream: unknown) => void)[] = [];
+    const stream = { getTracks: () => [{ stop: () => mic.stops++ }] };
+    installMicrophone(() => new Promise((resolve) => grants.push(resolve)));
+    startLevelMode();
+    fireEvent.click(screen.getByText("Indítás"));
+    fireEvent.click(screen.getByText("Megállítás"));
+    fireEvent.click(screen.getByText("Indítás"));
+    await act(async () => grants.forEach((g) => g(stream)));
+    // the first start was overtaken: its stream is closed at once; the second runs
+    expect(mic.stops).toBe(1);
+    fireEvent.click(screen.getByText("Megállítás"));
+    expect(mic.stops).toBe(2);
   });
 
   it("a browser without getUserMedia says so", async () => {
