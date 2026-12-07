@@ -8,7 +8,11 @@ import {
 import type { Session } from "@acropora/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { SPEECH_STATE_TEXT, TeleprompterPage } from "./teleprompter-page";
+import {
+  LEVEL_STATE_TEXT,
+  SPEECH_STATE_TEXT,
+  TeleprompterPage,
+} from "./teleprompter-page";
 
 // The page's imports reach the Inter font loader, which only runs inside Next.
 vi.mock("next/font/local", () => ({
@@ -156,7 +160,7 @@ describe("Súgó", () => {
     expect(latest().aborted).toBe(1);
   });
 
-  it("a refused microphone says so and leaves the page in manual mode", () => {
+  it("a refused recogniser says so, and offers the level mode and the manual one without switching (acrobot 68660)", () => {
     (window as unknown as Record<string, unknown>).webkitSpeechRecognition =
       FakeRecognition;
     startPrompter();
@@ -165,7 +169,12 @@ describe("Súgó", () => {
     const alert = screen.getByRole("alert").textContent ?? "";
     expect(alert.startsWith(SPEECH_STATE_TEXT.denied)).toBe(true);
     expect(alert).toContain("Hibakód: not-allowed (indításkor).");
-    expect(screen.getByText("Gyorsabban")).toBeTruthy();
+    // it does not switch by itself: still the voice mode, stopped, with the two offers
+    expect(screen.queryByText("Gyorsabban")).toBeNull();
+    expect(screen.getByText("Indítás")).toBeTruthy();
+    fireEvent.click(screen.getByText("Hangszint-mód"));
+    expect(screen.getByText("Küszöb +")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   /*
@@ -253,9 +262,9 @@ describe("Súgó", () => {
       act(() => vi.advanceTimersByTime(1500));
       expect(FakeRecognition.instances.length).toBe(before);
       expect(screen.getByRole("alert").textContent).toContain(
-        "A hangfelismerés leállt. A kézi görgetés működik.",
+        SPEECH_STATE_TEXT.error,
       );
-      expect(screen.getByText("Gyorsabban")).toBeTruthy();
+      expect(screen.getByText("Hangszint-mód")).toBeTruthy();
     } finally {
       vi.useRealTimers();
     }
@@ -311,12 +320,13 @@ describe("Súgó", () => {
     }
   });
 
-  it("without a recogniser it says so, and manual mode remains", () => {
+  it("without a recogniser it says so, and the manual mode is one tap away", () => {
     startPrompter();
     fireEvent.click(screen.getByText("Indítás"));
     expect(screen.getByRole("alert").textContent).toBe(
       SPEECH_STATE_TEXT.unsupported,
     );
+    fireEvent.click(screen.getByText("Kézi mód"));
     expect(screen.getByText("Lassabban")).toBeTruthy();
   });
 
@@ -344,5 +354,149 @@ describe("Súgó", () => {
     expect(
       JSON.parse(localStorage.getItem("acropora.sugo.v1") ?? "{}").text,
     ).toBe(SCRIPT);
+  });
+});
+
+/*
+  THE LEVEL MODE (acrobot 68660): the fallback that needs no speech recognition. A fake microphone: its level is `mic.amplitude`
+  (0.1 is -20 dBFS, over the -42 default threshold; 0 is silence).
+*/
+const mic = { amplitude: 0, stops: 0 };
+class FakeAudioContext {
+  state = "running";
+  createAnalyser() {
+    return {
+      fftSize: 2048,
+      getFloatTimeDomainData(samples: Float32Array) {
+        samples.fill(mic.amplitude);
+      },
+    };
+  }
+  createMediaStreamSource() {
+    return { connect() {} };
+  }
+  resume() {
+    return Promise.resolve();
+  }
+  close() {
+    return Promise.resolve();
+  }
+}
+function installMicrophone(getUserMedia: () => Promise<unknown>) {
+  Object.defineProperty(navigator, "mediaDevices", {
+    configurable: true,
+    value: { getUserMedia },
+  });
+  (window as unknown as Record<string, unknown>).AudioContext =
+    FakeAudioContext;
+}
+function startLevelMode() {
+  render(<TeleprompterPage />);
+  fireEvent.change(screen.getByLabelText("Szöveg"), {
+    target: { value: SCRIPT },
+  });
+  fireEvent.click(screen.getByLabelText(/^Hangszint/));
+  fireEvent.click(screen.getByText("Súgó indítása"));
+}
+const statusLine = () =>
+  document.querySelector("[aria-live]")?.textContent ?? "";
+
+describe("Súgó: the level mode", () => {
+  // the counters start at 0 in every test: a previous test's unmount (it stops its microphone) runs after its afterEach
+  beforeEach(() => {
+    mic.amplitude = 0;
+    mic.stops = 0;
+  });
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, "mediaDevices");
+    delete (window as unknown as Record<string, unknown>).AudioContext;
+    mic.amplitude = 0;
+    mic.stops = 0;
+  });
+
+  it("moves while it hears speech and stops in a silence; the microphone is released on stop", async () => {
+    const stream = { getTracks: () => [{ stop: () => mic.stops++ }] };
+    const getUserMedia = vi.fn(() => Promise.resolve(stream));
+    installMicrophone(getUserMedia);
+    startLevelMode();
+    // a shorter silence for the test: 800 -> 400 ms
+    fireEvent.click(screen.getByText("Csend −"));
+    fireEvent.click(screen.getByText("Csend −"));
+    fireEvent.click(screen.getByText("Indítás"));
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(statusLine()).toContain("Csend: áll."));
+    mic.amplitude = 0.1;
+    await waitFor(() => expect(statusLine()).toContain("Beszéd: halad."), {
+      timeout: 2000,
+    });
+    expect(statusLine()).toContain("küszöb: -42 dB, csend: 400 ms");
+    mic.amplitude = 0;
+    await waitFor(() => expect(statusLine()).toContain("Csend: áll."), {
+      timeout: 2000,
+    });
+    fireEvent.click(screen.getByText("Megállítás"));
+    expect(mic.stops).toBe(1);
+  });
+
+  it("a refused microphone is the microphone's refusal, with its code: not the recogniser's, not Dictation", async () => {
+    installMicrophone(() =>
+      Promise.reject(
+        Object.assign(new Error("denied by the user"), {
+          name: "NotAllowedError",
+        }),
+      ),
+    );
+    startLevelMode();
+    fireEvent.click(screen.getByText("Indítás"));
+    await waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toBe(
+        `${LEVEL_STATE_TEXT.denied} Hibakód: NotAllowedError, üzenet: „denied by the user”.`,
+      ),
+    );
+    fireEvent.click(screen.getByText("Kézi mód"));
+    expect(screen.getByText("Lassabban")).toBeTruthy();
+  });
+
+  it("a stop or a leave while the permission prompt waits closes the microphone it then gets (barracuda 68672)", async () => {
+    let grant: (stream: unknown) => void = () => {};
+    const stream = { getTracks: () => [{ stop: () => mic.stops++ }] };
+    installMicrophone(() => new Promise((resolve) => (grant = resolve)));
+    startLevelMode();
+    fireEvent.click(screen.getByText("Indítás"));
+    // a second tap while iOS asks: the bar says stopped
+    fireEvent.click(screen.getByText("Megállítás"));
+    await act(async () => grant(stream));
+    expect(mic.stops).toBe(1);
+    expect(statusLine()).toContain("Áll.");
+    // and leaving the page while it waits
+    fireEvent.click(screen.getByText("Indítás"));
+    fireEvent.click(screen.getByText("Vissza"));
+    await act(async () => grant(stream));
+    expect(mic.stops).toBe(2);
+  });
+
+  it("two quick taps open one microphone, and a stop closes it", async () => {
+    const grants: ((stream: unknown) => void)[] = [];
+    const stream = { getTracks: () => [{ stop: () => mic.stops++ }] };
+    installMicrophone(() => new Promise((resolve) => grants.push(resolve)));
+    startLevelMode();
+    fireEvent.click(screen.getByText("Indítás"));
+    fireEvent.click(screen.getByText("Megállítás"));
+    fireEvent.click(screen.getByText("Indítás"));
+    await act(async () => grants.forEach((g) => g(stream)));
+    // the first start was overtaken: its stream is closed at once; the second runs
+    expect(mic.stops).toBe(1);
+    fireEvent.click(screen.getByText("Megállítás"));
+    expect(mic.stops).toBe(2);
+  });
+
+  it("a browser without getUserMedia says so", async () => {
+    startLevelMode();
+    fireEvent.click(screen.getByText("Indítás"));
+    await waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toBe(
+        LEVEL_STATE_TEXT.unsupported,
+      ),
+    );
   });
 });

@@ -273,3 +273,69 @@ export function prompterPreviousLineStart(
       return (script.lines[i] as PrompterLine).firstWord;
   return 0;
 }
+
+/**
+ * THE VOICE GATE: THE FALLBACK FOLLOWING THAT DOES NOT NEED SPEECH RECOGNITION (acrobot 68660: on Balázs's iPhone Safari refused the
+ * recogniser). It knows only THAT someone speaks, from the microphone's level, not what: the text moves at a set speed while the gate is
+ * open and stops when it closes. Pure: the page feeds it a level (dBFS) and the time, and keeps the state.
+ *
+ * It must not flicker in the gaps between words, nor open on a cough: it opens when the level stays at or above the threshold for
+ * `attackMs`, and closes only when it stays below the threshold minus `hysteresisDb` for `releaseMs`. Between the two thresholds it
+ * keeps what it was.
+ */
+export interface VoiceGateOptions {
+  /** dBFS: speech at a phone's microphone is roughly -35 to -20, a quiet room -60 to -50. */
+  thresholdDb: number;
+  /** How long the silence must last before the text stops (ms). */
+  releaseMs: number;
+  /** How long the level must stay up before the text starts (ms); default 150. */
+  attackMs?: number;
+  /** The closing threshold is this much lower than the opening one (dB); default 6. */
+  hysteresisDb?: number;
+}
+
+export interface VoiceGateState {
+  speaking: boolean;
+  /** Since when the level has been at or above the threshold while closed; null when it is not. */
+  aboveSince: number | null;
+  /** Since when the level has been below the closing threshold while open; null when it is not. */
+  belowSince: number | null;
+}
+
+export const VOICE_GATE_CLOSED: VoiceGateState = {
+  speaking: false,
+  aboveSince: null,
+  belowSince: null,
+};
+
+export function voiceGateStep(
+  state: VoiceGateState,
+  levelDb: number,
+  now: number,
+  options: VoiceGateOptions,
+): VoiceGateState {
+  const attack = options.attackMs ?? 150;
+  const closing = options.thresholdDb - (options.hysteresisDb ?? 6);
+  if (!state.speaking) {
+    if (levelDb < options.thresholdDb) return VOICE_GATE_CLOSED;
+    const aboveSince = state.aboveSince ?? now;
+    return now - aboveSince >= attack
+      ? { speaking: true, aboveSince: null, belowSince: null }
+      : { speaking: false, aboveSince, belowSince: null };
+  }
+  if (levelDb >= closing)
+    return { speaking: true, aboveSince: null, belowSince: null };
+  const belowSince = state.belowSince ?? now;
+  return now - belowSince >= options.releaseMs
+    ? VOICE_GATE_CLOSED
+    : { speaking: true, aboveSince: null, belowSince };
+}
+
+/** The level of one block of samples (-1..1) in dBFS, the RMS; silence is -100, not -Infinity. */
+export function samplesToDb(samples: ArrayLike<number>): number {
+  if (samples.length === 0) return -100;
+  let sum = 0;
+  for (let i = 0; i < samples.length; i++) sum += (samples[i] as number) ** 2;
+  const rms = Math.sqrt(sum / samples.length);
+  return rms > 0 ? Math.max(-100, 20 * Math.log10(rms)) : -100;
+}

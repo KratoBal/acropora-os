@@ -9,6 +9,9 @@ import {
   prompterNextLineStart,
   prompterPreviousLineStart,
   prompterWordsMatch,
+  samplesToDb,
+  VOICE_GATE_CLOSED,
+  voiceGateStep,
 } from "./teleprompter.js";
 
 /**
@@ -198,5 +201,95 @@ describe("line steps (the pedal)", () => {
     );
     assert.equal(prompterPreviousLineStart(script, 3), 0);
     assert.equal(prompterNextLineStart(script, 11), script.words.length);
+  });
+});
+
+describe("voiceGateStep (the level fallback, acrobot 68660)", () => {
+  const options = { thresholdDb: -40, releaseMs: 800 } as const;
+  const run = (steps: [number, number][]) =>
+    steps.reduce(
+      (state, [level, at]) => voiceGateStep(state, level, at, options),
+      VOICE_GATE_CLOSED,
+    );
+
+  it("a short blip (a cough, a click) does not open it; a sustained level does, after the attack", () => {
+    assert.equal(
+      run([
+        [-30, 0],
+        [-30, 100],
+        [-60, 120],
+      ]).speaking,
+      false,
+    );
+    assert.equal(
+      run([
+        [-30, 0],
+        [-30, 100],
+        [-30, 160],
+      ]).speaking,
+      true,
+    );
+  });
+
+  it("the gaps between words do not close it; a silence longer than the delay does", () => {
+    const open = run([
+      [-30, 0],
+      [-30, 200],
+    ]);
+    const gap = [
+      [-70, 300],
+      [-70, 900],
+      [-30, 1000],
+    ] as [number, number][];
+    assert.equal(
+      gap.reduce((s, [l, t]) => voiceGateStep(s, l, t, options), open).speaking,
+      true,
+    );
+    const silence = [
+      [-70, 300],
+      [-70, 1099],
+    ] as [number, number][];
+    assert.equal(
+      silence.reduce((s, [l, t]) => voiceGateStep(s, l, t, options), open)
+        .speaking,
+      true,
+    );
+    assert.equal(
+      voiceGateStep(
+        silence.reduce((s, [l, t]) => voiceGateStep(s, l, t, options), open),
+        -70,
+        1100,
+        options,
+      ).speaking,
+      false,
+    );
+  });
+
+  it("between the two thresholds it keeps what it was (hysteresis): no flicker around the threshold", () => {
+    const open = run([
+      [-30, 0],
+      [-30, 200],
+    ]);
+    // -44 is under the opening threshold (-40) but over the closing one (-46): stays open however long
+    assert.equal(
+      voiceGateStep(voiceGateStep(open, -44, 300, options), -44, 5000, options)
+        .speaking,
+      true,
+    );
+    // and a closed gate does not open at -44
+    assert.equal(
+      run([
+        [-44, 0],
+        [-44, 5000],
+      ]).speaking,
+      false,
+    );
+  });
+
+  it("measures a block's level in dBFS; silence is -100", () => {
+    assert.equal(samplesToDb([0, 0, 0]), -100);
+    assert.equal(samplesToDb([]), -100);
+    assert.equal(Math.round(samplesToDb([1, -1, 1, -1])), 0);
+    assert.equal(Math.round(samplesToDb([0.1, -0.1, 0.1, -0.1])), -20);
   });
 });
