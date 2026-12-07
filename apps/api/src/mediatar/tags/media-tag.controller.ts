@@ -93,6 +93,13 @@ export class MediaTagController {
     return this.tags.usageToday();
   }
 
+  /** The scheduled rounds, newest first (30): what each looked at, sent and spent, and why it stopped. */
+  @Get("tagging/batches")
+  @RequirePermissions(PERMISSIONS.MEDIATAR_VIEW)
+  batches() {
+    return this.tags.latestBatches();
+  }
+
   /** A tagging run on chosen pictures (one picture a request, under the daily ceiling): a paid model call per picture. */
   @Post("tagging/runs")
   @RequirePermissions(PERMISSIONS.MEDIATAR_VIEW, PERMISSIONS.MEDIATAR_TAG)

@@ -35,7 +35,30 @@ export interface MediaTaggingRunRow {
   applied: boolean;
   createdById: string | null;
   updatedAt?: Date;
+  /** Read back only: how many times this call failed. */
+  failures?: number;
 }
+
+export interface MediaTaggingBatchRow {
+  day: string;
+  startedAt: Date;
+  finishedAt: Date | null;
+  considered: number;
+  alreadyDone: number;
+  sent: number;
+  done: number;
+  refused: number;
+  failed: number;
+  skipped: number;
+  inputTokens: number;
+  outputTokens: number;
+  stopReason: string | null;
+}
+
+/** After this many failed calls a picture is not sent by the scheduled run any more (a person can still start one). */
+export const MAX_FAILURES_PER_PICTURE = 3;
+/** A failed picture waits this long before the scheduled run sends it again. */
+export const FAILURE_BACKOFF_MS = 24 * 60 * 60_000;
 
 const TAG_SELECT = {
   id: true,
@@ -192,8 +215,12 @@ export class MediaTagRepository {
           detail,
         },
       },
-      create: run,
-      update: rest,
+      // a failed call counts on its row: the scheduled run reads the count (MAX_FAILURES_PER_PICTURE)
+      create: { ...run, failures: run.status === "FAILED" ? 1 : 0 },
+      update: {
+        ...rest,
+        ...(run.status === "FAILED" ? { failures: { increment: 1 } } : {}),
+      },
     });
   }
 
@@ -239,6 +266,78 @@ export class MediaTagRepository {
     return row ?? { calls: 0, inputTokens: 0, outputTokens: 0 };
   }
 
+  /**
+   * Which of these pictures are already done for the scheduled run: tagged or refused by the AI (any model, size or detail), or
+   * touched by a person (a tag added or an AI tag turned down). A FAILED call (the network, the AI service) is retried, but not
+   * within a day of the last failure, and not after the third.
+   */
+  async processedAmong(
+    assetIds: string[],
+    now: Date = new Date(),
+  ): Promise<Set<string>> {
+    if (assetIds.length === 0) return new Set();
+    const [runs, tags] = await Promise.all([
+      prisma.mediaTaggingRun.findMany({
+        where: {
+          assetId: { in: assetIds },
+          OR: [
+            { status: { in: ["DONE", "REFUSED"] } },
+            // a picture that keeps failing is parked, and one that failed lately waits a day: neither takes the day's budget
+            // every hour (barracuda on #3280)
+            { status: "FAILED", failures: { gte: MAX_FAILURES_PER_PICTURE } },
+            {
+              status: "FAILED",
+              updatedAt: { gt: new Date(now.getTime() - FAILURE_BACKOFF_MS) },
+            },
+          ],
+        },
+        select: { assetId: true },
+        distinct: ["assetId"],
+      }),
+      prisma.mediaAssetTag.findMany({
+        where: { assetId: { in: assetIds } },
+        select: { assetId: true },
+        distinct: ["assetId"],
+      }),
+    ]);
+    return new Set([...runs, ...tags].map((r) => r.assetId));
+  }
+
+  /** The pictures the scheduled rounds of one day already sent: the daily picture budget is counted against this. */
+  async batchSentOn(day: string): Promise<number> {
+    const sum = await prisma.mediaTaggingBatch.aggregate({
+      where: { day },
+      _sum: { sent: true },
+    });
+    return sum._sum.sent ?? 0;
+  }
+
+  async saveBatch(batch: MediaTaggingBatchRow): Promise<void> {
+    await prisma.mediaTaggingBatch.create({ data: batch });
+  }
+
+  latestBatches(take = 30): Promise<MediaTaggingBatchRow[]> {
+    return prisma.mediaTaggingBatch.findMany({
+      orderBy: { startedAt: "desc" },
+      take,
+      select: {
+        day: true,
+        startedAt: true,
+        finishedAt: true,
+        considered: true,
+        alreadyDone: true,
+        sent: true,
+        done: true,
+        refused: true,
+        failed: true,
+        skipped: true,
+        inputTokens: true,
+        outputTokens: true,
+        stopReason: true,
+      },
+    });
+  }
+
   runsOf(assetId: string): Promise<MediaTaggingRunRow[]> {
     return prisma.mediaTaggingRun.findMany({
       where: { assetId },
@@ -259,6 +358,7 @@ export class MediaTagRepository {
         applied: true,
         createdById: true,
         updatedAt: true,
+        failures: true,
       },
     });
   }

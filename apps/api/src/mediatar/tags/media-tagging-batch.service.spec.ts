@@ -1,0 +1,336 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import {
+  HttpException,
+  HttpStatus,
+  ServiceUnavailableException,
+} from "@nestjs/common";
+import type {
+  MediaLibraryAsset,
+  MediaLibrarySearchQuery,
+  MediaTaggingRunInput,
+  MediaTaggingRunItem,
+  MediaTaggingRunResult,
+} from "@acropora/types";
+
+import { ImmichApiError } from "../immich-api.error.js";
+import { ImmichClient } from "../immich.client.js";
+import {
+  MediaTagRepository,
+  type MediaTaggingBatchRow,
+} from "./media-tag.repository.js";
+import { MediaTagService } from "./media-tag.service.js";
+import {
+  MAX_CALLS_PER_ROUND,
+  MAX_SCAN_PAGES,
+  MediaTaggingBatchService,
+  batchLine,
+} from "./media-tagging-batch.service.js";
+import { mediaTaggingSchedule } from "./media-tagging.config.js";
+import { MediaTaggingScheduler } from "./media-tagging.scheduler.js";
+
+/*
+  THE SCHEDULED TAGGING (mediatar-ai-cimkezes, plan point 5). What turns this red: the run on without the switch being exactly `true`,
+  or a malformed daily budget clamped instead of keeping it off; a picture already tagged, refused or touched by a person sent again; a
+  round sending more than the day's budget, the round's call limit, or past the paid call ceiling; a skipped picture counted as sent;
+  a round's counts or its reason not written; the scheduler running two rounds at once or dying on a failed one.
+*/
+const id = (n: number) =>
+  `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const asset = (n: number) => ({ id: id(n) }) as MediaLibraryAsset;
+
+describe("mediaTaggingSchedule", () => {
+  it("on only for exactly true; the budget 1 to 200, empty is 50, anything else keeps it off and says why", () => {
+    assert.deepEqual(mediaTaggingSchedule({}), { mode: "off", reason: null });
+    for (const v of ["TRUE", "1", "yes", " true"])
+      assert.equal(
+        mediaTaggingSchedule({ MEDIA_TAGGING_ENABLED: v }).mode,
+        "off",
+        v,
+      );
+    assert.deepEqual(mediaTaggingSchedule({ MEDIA_TAGGING_ENABLED: "true" }), {
+      mode: "on",
+      dailyImages: 50,
+    });
+    assert.deepEqual(
+      mediaTaggingSchedule({
+        MEDIA_TAGGING_ENABLED: "true",
+        MEDIA_TAGGING_DAILY_IMAGES: "12",
+      }),
+      { mode: "on", dailyImages: 12 },
+    );
+    for (const v of ["0", "201", "5000", "5x", "-3", "2.5"]) {
+      const s = mediaTaggingSchedule({
+        MEDIA_TAGGING_ENABLED: "true",
+        MEDIA_TAGGING_DAILY_IMAGES: v,
+      });
+      assert.equal(s.mode, "off", v);
+      assert.match(String((s as { reason: string }).reason), /1 to 200/);
+    }
+  });
+});
+
+class FakeRepository extends MediaTagRepository {
+  processed = new Set<string>();
+  sentToday = 0;
+  saved: MediaTaggingBatchRow[] = [];
+  override processedAmong(ids: string[]) {
+    return Promise.resolve(new Set(ids.filter((i) => this.processed.has(i))));
+  }
+  override batchSentOn() {
+    return Promise.resolve(this.sentToday);
+  }
+  override saveBatch(batch: MediaTaggingBatchRow) {
+    this.saved.push({ ...batch });
+    return Promise.resolve();
+  }
+}
+
+/** Only the search: a plain object, not a subclass, so a new abstract method of ImmichClient (another PR) does not break this file. */
+class FakeLibrary {
+  searches: MediaLibrarySearchQuery[] = [];
+  constructor(
+    private readonly total: number,
+    private readonly endless = false,
+  ) {}
+  search(query: MediaLibrarySearchQuery) {
+    this.searches.push(query);
+    const page = query.page ?? 1;
+    const size = query.size ?? 50;
+    const start = (page - 1) * size;
+    const items = Array.from(
+      { length: Math.max(0, Math.min(size, this.total - start)) },
+      (_, i) => asset(start + i + 1),
+    );
+    const last = !this.endless && start + size >= this.total;
+    return Promise.resolve({
+      items,
+      total: start + items.length,
+      totalIsExact: last,
+      page,
+      nextPage: last ? null : page + 1,
+    });
+  }
+}
+
+class FakeTags {
+  calls: { input: MediaTaggingRunInput; userId: string | null }[] = [];
+  outcome: (assetId: string) => MediaTaggingRunItem | Error = (assetId) => ({
+    assetId,
+    status: "DONE",
+    errorCode: null,
+    tags: 3,
+    inputTokens: 1696,
+    outputTokens: 70,
+    ms: 1500,
+  });
+  run(
+    input: MediaTaggingRunInput,
+    userId: string | null,
+  ): Promise<MediaTaggingRunResult> {
+    this.calls.push({ input, userId });
+    const item = this.outcome(input.assetIds[0]!);
+    if (item instanceof Error) return Promise.reject(item);
+    return Promise.resolve({
+      model: "gpt-5.1",
+      promptVersion: "media-tags/v1",
+      imageSize: input.imageSize,
+      detail: input.detail,
+      items: [item],
+    });
+  }
+}
+
+const setup = (total: number, endless = false) => {
+  const repository = new FakeRepository();
+  const library = new FakeLibrary(total, endless);
+  const tags = new FakeTags();
+  const service = new MediaTaggingBatchService(
+    tags as unknown as MediaTagService,
+    repository,
+    library as unknown as ImmichClient,
+  );
+  return { repository, library, tags, service };
+};
+
+describe("MediaTaggingBatchService.runRound", () => {
+  it("NOT-AGAIN: only the pictures not done yet are sent, as preview + low, by no person; the round's row has the counts", async () => {
+    const { repository, tags, service } = setup(6);
+    repository.processed = new Set([id(1), id(3), id(4)]);
+    const batch = await service.runRound(50, new Date("2026-12-07T12:00:00Z"));
+    assert.deepEqual(
+      tags.calls.map((c) => c.input.assetIds[0]),
+      [id(2), id(5), id(6)],
+    );
+    assert.ok(
+      tags.calls.every(
+        (c) =>
+          c.input.imageSize === "preview" &&
+          c.input.detail === "low" &&
+          c.userId === null,
+      ),
+    );
+    assert.deepEqual(
+      [
+        batch.day,
+        batch.considered,
+        batch.alreadyDone,
+        batch.sent,
+        batch.done,
+        batch.inputTokens,
+        batch.outputTokens,
+        batch.stopReason,
+      ],
+      ["2026-12-07", 6, 3, 3, 3, 3 * 1696, 3 * 70, "LIBRARY_END"],
+    );
+    assert.ok(batch.finishedAt instanceof Date);
+    assert.deepEqual(repository.saved.length, 1);
+    assert.match(
+      batchLine(batch),
+      /^MEDIATAR-CIMKEZES day=2026-12-07 considered=6 alreadyDone=3 sent=3 done=3 .* stop=LIBRARY_END$/,
+    );
+  });
+
+  it("BUDGET: the day's pictures less what earlier rounds sent; at or over the budget no search and no call", async () => {
+    const a = setup(30);
+    a.repository.sentToday = 7;
+    const batch = await a.service.runRound(10);
+    assert.deepEqual(
+      [a.tags.calls.length, batch.sent, batch.stopReason],
+      [3, 3, "BUDGET"],
+    );
+    const b = setup(30);
+    b.repository.sentToday = 10;
+    const none = await b.service.runRound(10);
+    assert.deepEqual(
+      [b.tags.calls.length, b.library.searches.length, none.stopReason],
+      [0, 0, "BUDGET"],
+    );
+    assert.equal(b.repository.saved.length, 1);
+  });
+
+  it("a round makes at most its call limit, whatever the day's budget", async () => {
+    const { tags, service } = setup(100);
+    const batch = await service.runRound(200);
+    assert.deepEqual(
+      [tags.calls.length, batch.stopReason],
+      [MAX_CALLS_PER_ROUND, "BUDGET"],
+    );
+  });
+
+  it("the paid call ceiling (429) and a missing AI service end the round with their reason; refused, failed and skipped are counted apart", async () => {
+    const ceiling = setup(10);
+    ceiling.tags.outcome = (assetId) =>
+      assetId === id(3)
+        ? new HttpException(
+            { code: "daily_limit" },
+            HttpStatus.TOO_MANY_REQUESTS,
+          )
+        : {
+            assetId,
+            status: assetId === id(1) ? "REFUSED" : "SKIPPED",
+            errorCode: "X",
+            tags: 0,
+            inputTokens: assetId === id(1) ? 800 : null,
+            outputTokens: null,
+            ms: null,
+          };
+    const stopped = await ceiling.service.runRound(50);
+    assert.deepEqual(
+      [
+        stopped.sent,
+        stopped.refused,
+        stopped.skipped,
+        stopped.inputTokens,
+        stopped.stopReason,
+      ],
+      [1, 1, 1, 800, "CEILING"],
+    );
+    const off = setup(10);
+    off.tags.outcome = () =>
+      new ServiceUnavailableException({ code: "not_configured" });
+    assert.equal((await off.service.runRound(50)).stopReason, "NOT_CONFIGURED");
+  });
+
+  it("nothing new is said as such; a library it cannot read ends the round with Immich's code; it looks back at most its page limit", async () => {
+    const empty = setup(4);
+    empty.repository.processed = new Set([id(1), id(2), id(3), id(4)]);
+    const nothing = await empty.service.runRound(50);
+    assert.deepEqual(
+      [nothing.sent, nothing.alreadyDone, nothing.stopReason],
+      [0, 4, "NOTHING_NEW"],
+    );
+
+    const down = setup(4);
+    down.library.search = (() =>
+      Promise.reject(
+        new ImmichApiError("unreachable"),
+      )) as FakeLibrary["search"];
+    assert.equal(
+      (await down.service.runRound(50)).stopReason,
+      "IMMICH_UNREACHABLE",
+    );
+
+    const endless = setup(100, true);
+    endless.repository.processed = new Set(
+      Array.from({ length: 100 }, (_, i) => id(i + 1)),
+    );
+    const far = await endless.service.runRound(50);
+    assert.deepEqual(
+      [endless.library.searches.length, far.stopReason],
+      [MAX_SCAN_PAGES, "SCAN_LIMIT"],
+    );
+  });
+
+  it("an unexpected failure still writes the round's row, with ERROR, and is thrown on", async () => {
+    const { repository, tags, service } = setup(5);
+    tags.outcome = () => new Error("boom");
+    await assert.rejects(service.runRound(50), /boom/);
+    assert.deepEqual(
+      repository.saved.map((b) => b.stopReason),
+      ["ERROR"],
+    );
+  });
+});
+
+describe("MediaTaggingScheduler.tick", () => {
+  it("answers the round's line; a second tick while one runs does nothing; a failed round is null, not a throw", async () => {
+    let release: () => void = () => {};
+    const slow = {
+      runRound: () =>
+        new Promise<MediaTaggingBatchRow>((resolve) => {
+          release = () =>
+            resolve({
+              day: "2026-12-07",
+              startedAt: new Date(),
+              finishedAt: new Date(),
+              considered: 1,
+              alreadyDone: 0,
+              sent: 1,
+              done: 1,
+              refused: 0,
+              failed: 0,
+              skipped: 0,
+              inputTokens: 1696,
+              outputTokens: 70,
+              stopReason: "LIBRARY_END",
+            });
+        }),
+    };
+    const scheduler = new MediaTaggingScheduler(
+      slow as unknown as MediaTaggingBatchService,
+    );
+    const first = scheduler.tick(50);
+    assert.equal(await scheduler.tick(50), null);
+    release();
+    assert.match(
+      String(await first),
+      /^MEDIATAR-CIMKEZES day=2026-12-07 .* stop=LIBRARY_END$/,
+    );
+    const failing = new MediaTaggingScheduler({
+      runRound: () => Promise.reject(new Error("boom")),
+    } as unknown as MediaTaggingBatchService);
+    assert.equal(await failing.tick(50), null);
+  });
+});

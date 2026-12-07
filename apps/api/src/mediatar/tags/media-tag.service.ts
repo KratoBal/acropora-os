@@ -178,6 +178,10 @@ export class MediaTagService {
     return this.tags.runsOf(assetId);
   }
 
+  latestBatches() {
+    return this.tags.latestBatches();
+  }
+
   /** Today's paid calls and tokens against the ceiling. */
   async usageToday(now: Date = new Date()) {
     const day = budapestDay(now);
@@ -195,7 +199,8 @@ export class MediaTagService {
    */
   async run(
     input: MediaTaggingRunInput & { apply?: boolean; force?: boolean },
-    userId: string,
+    /** null: the scheduled run (no person started it). */
+    userId: string | null,
   ): Promise<MediaTaggingRunResult> {
     if (this.tagger === null)
       throw new ServiceUnavailableException({
@@ -240,7 +245,7 @@ export class MediaTagService {
     input: MediaTaggingRunInput,
     apply: boolean,
     force: boolean,
-    userId: string,
+    userId: string | null,
   ): Promise<{
     item: MediaTaggingRunItem;
     model: string | null;
