@@ -1118,6 +1118,7 @@ export {
   MEDIA_LINK_SUBJECT_TYPES,
 } from "./integrations/media-library.js";
 export type {
+  MediaLibraryAlbum,
   MediaLibraryAsset,
   MediaLibraryAssetType,
   MediaLibraryErrorCode,

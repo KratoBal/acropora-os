@@ -18,7 +18,7 @@ export class MediaShareController {
   @Get()
   @RequirePermissions(PERMISSIONS.MEDIATAR_VIEW, PERMISSIONS.MEDIATAR_SHARE)
   list(@Query() query: MediaShareListQueryDto) {
-    return this.shares.list(query.assetId);
+    return this.shares.list({ assetId: query.assetId, kind: query.kind });
   }
 
   @Post()

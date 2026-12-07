@@ -8,6 +8,7 @@ import {
 } from "@nestjs/common";
 import {
   MEDIA_TAG_KINDS,
+  type MediaLibraryAlbum,
   type MediaLibraryAsset,
   type MediaLibrarySearchQuery,
   type MediaLibrarySearchResult,
@@ -129,6 +130,11 @@ export class MediatarService {
       page,
       nextPage: page * size < total ? page + 1 : null,
     };
+  }
+
+  /** The library's albums, for the album picker (the share screen). */
+  albums(): Promise<MediaLibraryAlbum[]> {
+    return this.mapped(() => this.client.albums());
   }
 
   thumbnail(

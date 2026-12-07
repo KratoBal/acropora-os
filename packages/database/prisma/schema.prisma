@@ -14429,6 +14429,9 @@ model MediaShareLink {
   /// The secret part of the address: whoever holds the address sees the pictures, so this is treated like a token.
   immichKey     String
   assetIds      String[]
+  /// An ALBUM link names the album instead of pictures: its id and its name when the link was made (the library's album can be renamed).
+  albumId       String?
+  albumName     String?
   expiresAt     DateTime
   allowDownload Boolean           @default(false)
   hasPassword   Boolean           @default(false)
@@ -14442,6 +14445,7 @@ model MediaShareLink {
   events        MediaShareEvent[]
 
   @@index([createdAt])
+  @@index([albumId])
 }
 
 /// THE LOG of the share links, append-only: one row for every making and every revoking (who, when, which pictures, the expiry). The rows
@@ -14455,6 +14459,8 @@ model MediaShareEvent {
   actor     User?               @relation("MediaShareEventActor", fields: [actorId], references: [id], onDelete: SetNull)
   at        DateTime            @default(now())
   assetIds  String[]
+  albumId   String?
+  albumName String?
   expiresAt DateTime?
 
   @@index([linkId, at])

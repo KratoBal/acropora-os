@@ -160,6 +160,12 @@ class FakeImmich extends ImmichClient {
   override asset() {
     return Promise.reject(new Error("not used"));
   }
+  override albums() {
+    return Promise.reject(new Error("not used"));
+  }
+  override album() {
+    return Promise.reject(new Error("not used"));
+  }
   override createSharedLink() {
     return Promise.reject(new Error("not used"));
   }

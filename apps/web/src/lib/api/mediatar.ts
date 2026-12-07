@@ -4,6 +4,7 @@ import type {
   MediaLibraryThumbnailSize,
   MediaLinkCreateInput,
   MediaLinkSubjectType,
+  MediaLibraryAlbum,
   MediaLinkView,
   MediaShareCreateInput,
   MediaShareLinkView,
@@ -65,6 +66,20 @@ export const mediatarApi = {
       `/mediatar/links/${encodeURIComponent(linkId)}`,
       token,
       { method: "DELETE" },
+    );
+  },
+  /** A fotótár albumai az album-választóhoz (a legutóbb változott elöl). */
+  albums(token: string, signal?: AbortSignal) {
+    return apiRequest<MediaLibraryAlbum[]>("/mediatar/albums", token, {
+      signal,
+    });
+  },
+  /** A mi ALBUM-linkjeink (a kép linkjei nem): a címük a titok, ezért csak a mediatar.share jogú kapja. */
+  albumShares(token: string, signal?: AbortSignal) {
+    return apiRequest<MediaShareLinkView[]>(
+      "/mediatar/shares?kind=ALBUM",
+      token,
+      { signal },
     );
   },
   /** A mi megosztási linkjeink (egy képé, vagy mind): a címük a titok, ezért csak a mediatar.share jogú kapja. */

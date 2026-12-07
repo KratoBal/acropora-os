@@ -11,6 +11,7 @@ import { ImmichHttpClient } from "./immich-http.client.js";
 import { ImmichStubClient } from "./immich-stub.client.js";
 import { ImmichApiError } from "./immich-api.error.js";
 import type {
+  MediaLibraryAlbum,
   MediaLibraryAsset,
   MediaLibrarySearchQuery,
   MediaLibrarySearchResult,
@@ -42,6 +43,12 @@ class UnconfiguredImmichClient extends ImmichClient {
     _id: string,
     _size: MediaLibraryThumbnailSize,
   ): Promise<MediaLibraryImage> {
+    return Promise.reject(this.reason);
+  }
+  albums(): Promise<MediaLibraryAlbum[]> {
+    return Promise.reject(this.reason);
+  }
+  album(_id: string): Promise<MediaLibraryAlbum> {
     return Promise.reject(this.reason);
   }
   createSharedLink(

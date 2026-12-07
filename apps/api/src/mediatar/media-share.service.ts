@@ -19,6 +19,7 @@ import { mapLimited } from "./map-limited.js";
 import {
   MediaShareRepository,
   type MediaShareRow,
+  type ShareListFilter,
 } from "./media-share.repository.js";
 import { httpFor } from "./mediatar.service.js";
 
@@ -59,8 +60,12 @@ export class MediaShareService {
     userId: string,
   ): Promise<MediaShareLinkView> {
     const baseUrl = this.requireBaseUrl();
-    const assetIds = [...new Set(input.assetIds)];
-    if (assetIds.length === 0 || assetIds.length > MEDIA_SHARE_MAX_ASSETS)
+    const hasPictures = (input.assetIds?.length ?? 0) > 0;
+    // EXACTLY ONE of the pictures and the album
+    if (hasPictures === (input.albumId !== undefined))
+      throw invalid("a link names pictures or an album, exactly one of them");
+    const assetIds = [...new Set(input.assetIds ?? [])];
+    if (hasPictures && assetIds.length > MEDIA_SHARE_MAX_ASSETS)
       throw invalid(`1 to ${MEDIA_SHARE_MAX_ASSETS} pictures a link`);
     const days = input.expiresInDays ?? MEDIA_SHARE_DEFAULT_DAYS;
     if (!Number.isInteger(days) || days < 1 || days > MEDIA_SHARE_MAX_DAYS)
@@ -68,14 +73,20 @@ export class MediaShareService {
     const password = input.password ? input.password : undefined;
     const description = input.description?.trim() || undefined;
 
-    // every picture must be in the library now: one that is not is 404 and nothing is made
-    await this.inLibrary(() =>
-      mapLimited(assetIds, LIBRARY_CONCURRENCY, (id) => this.client.asset(id)),
-    );
+    // the pictures (or the album) must be in the library now: one that is not is 404 and nothing is made
+    const album = hasPictures
+      ? null
+      : await this.inLibrary(() => this.client.album(input.albumId!));
+    if (hasPictures)
+      await this.inLibrary(() =>
+        mapLimited(assetIds, LIBRARY_CONCURRENCY, (id) =>
+          this.client.asset(id),
+        ),
+      );
     const expiresAt = new Date(this.now() + days * DAY_MS);
     const link = await this.inLibrary(() =>
       this.client.createSharedLink({
-        assetIds,
+        ...(album ? { albumId: album.id } : { assetIds }),
         expiresAt: expiresAt.toISOString(),
         allowDownload: input.allowDownload === true,
         password,
@@ -86,7 +97,9 @@ export class MediaShareService {
       const row = await this.shares.create({
         immichLinkId: link.id,
         immichKey: link.key,
-        assetIds,
+        assetIds: album ? [] : assetIds,
+        albumId: album?.id ?? null,
+        albumName: album?.name ?? null,
         expiresAt,
         allowDownload: input.allowDownload === true,
         hasPassword: password !== undefined,
@@ -101,9 +114,9 @@ export class MediaShareService {
     }
   }
 
-  async list(assetId?: string): Promise<MediaShareLinkView[]> {
+  async list(filter: ShareListFilter = {}): Promise<MediaShareLinkView[]> {
     const baseUrl = this.requireBaseUrl();
-    return (await this.shares.list(assetId)).map((row) =>
+    return (await this.shares.list(filter)).map((row) =>
       this.view(row, baseUrl),
     );
   }
@@ -158,6 +171,8 @@ export class MediaShareService {
       id: row.id,
       url: `${baseUrl}/share/${row.immichKey}`,
       assetIds: row.assetIds,
+      albumId: row.albumId,
+      albumName: row.albumName,
       expiresAt: row.expiresAt.toISOString(),
       allowDownload: row.allowDownload,
       hasPassword: row.hasPassword,

@@ -47,6 +47,13 @@ export class MediatarController {
     return this.service.status();
   }
 
+  /** The library's albums, for the album picker: who may look at the library may see its albums. */
+  @Get("albums")
+  @RequirePermissions(PERMISSIONS.MEDIATAR_VIEW)
+  albums() {
+    return this.service.albums();
+  }
+
   @Get("search")
   @RequirePermissions(PERMISSIONS.MEDIATAR_VIEW)
   search(@Query() query: MediatarSearchQueryDto) {

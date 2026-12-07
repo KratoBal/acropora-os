@@ -8,6 +8,7 @@ import {
   type MediaLibrarySharedLink,
 } from "./immich.client.js";
 import type {
+  MediaLibraryAlbum,
   MediaLibraryAsset,
   MediaLibrarySearchQuery,
   MediaLibrarySearchResult,
@@ -57,6 +58,33 @@ export function stubAssets(): MediaLibraryAsset[] {
       isOffline: false,
     } satisfies MediaLibraryAsset;
   });
+}
+
+/** Three invented albums (the id of the first is a fixed one a test can name); no real album, name or place. */
+export function stubAlbums(): MediaLibraryAlbum[] {
+  return [
+    {
+      id: "00000000-0000-4000-9000-000000000001",
+      name: "Bemutató: korallok",
+      description: "Kitalált minta-album",
+      assetCount: 12,
+      updatedAt: "2026-12-01T10:00:00.000Z",
+    },
+    {
+      id: "00000000-0000-4000-9000-000000000002",
+      name: "Bemutató: eszközök",
+      description: null,
+      assetCount: 7,
+      updatedAt: "2026-11-15T10:00:00.000Z",
+    },
+    {
+      id: "00000000-0000-4000-9000-000000000003",
+      name: "Bemutató: üzlet",
+      description: null,
+      assetCount: 0,
+      updatedAt: null,
+    },
+  ];
 }
 
 export class ImmichStubClient extends ImmichClient {
@@ -153,14 +181,39 @@ export class ImmichStubClient extends ImmichClient {
     });
   }
 
+  albums(): Promise<MediaLibraryAlbum[]> {
+    return Promise.resolve(stubAlbums());
+  }
+
+  album(id: string): Promise<MediaLibraryAlbum> {
+    const found = stubAlbums().find((a) => a.id === id);
+    return found
+      ? Promise.resolve(found)
+      : Promise.reject(
+          new ImmichApiError("not_found", "the album is not in the library"),
+        );
+  }
+
   /** The links this double made (by library id): what `deleteSharedLink` removes. Nothing here reaches a library. */
   readonly sharedLinks = new Map<string, MediaLibraryShareRequest>();
 
   createSharedLink(
     request: MediaLibraryShareRequest,
   ): Promise<MediaLibrarySharedLink> {
+    if (request.albumId !== undefined) {
+      if (!stubAlbums().some((a) => a.id === request.albumId))
+        return Promise.reject(
+          new ImmichApiError("invalid_query", "an album is not in the library"),
+        );
+      const id = randomUUID();
+      this.sharedLinks.set(id, request);
+      return Promise.resolve({
+        id,
+        key: randomBytes(16).toString("base64url"),
+      });
+    }
     const known = new Set(stubAssets().map((a) => a.id));
-    const missing = request.assetIds.find((id) => !known.has(id));
+    const missing = (request.assetIds ?? []).find((id) => !known.has(id));
     if (missing !== undefined)
       return Promise.reject(
         new ImmichApiError("invalid_query", "a picture is not in the library"),

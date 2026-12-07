@@ -7,6 +7,8 @@ export interface MediaShareRow {
   immichLinkId: string;
   immichKey: string;
   assetIds: string[];
+  albumId: string | null;
+  albumName: string | null;
   expiresAt: Date;
   allowDownload: boolean;
   hasPassword: boolean;
@@ -24,6 +26,12 @@ const INCLUDE = {
 
 const LIST_LIMIT = 100;
 
+/** Which links a list wants: the ones that name a picture, and/or the picture links or the album links only. */
+export interface ShareListFilter {
+  assetId?: string;
+  kind?: "ASSETS" | "ALBUM";
+}
+
 /**
  * THE DATABASE SIDE OF THE SHARE LINKS. Every making and every revoking writes its log row in the SAME transaction as the link row: a link
  * without its log line, or a log line for a link that was not recorded, cannot exist. The log rows are only ever added.
@@ -34,6 +42,8 @@ export class MediaShareRepository {
     immichLinkId: string;
     immichKey: string;
     assetIds: string[];
+    albumId: string | null;
+    albumName: string | null;
     expiresAt: Date;
     allowDownload: boolean;
     hasPassword: boolean;
@@ -51,6 +61,8 @@ export class MediaShareRepository {
           kind: "CREATED",
           actorId: input.createdById,
           assetIds: input.assetIds,
+          albumId: input.albumId,
+          albumName: input.albumName,
           expiresAt: input.expiresAt,
         },
       });
@@ -67,10 +79,17 @@ export class MediaShareRepository {
     return row ? toRow(row) : null;
   }
 
-  /** The links OS made, newest first; with `assetId` only those that name that picture. */
-  async list(assetId?: string): Promise<MediaShareRow[]> {
+  /**
+   * The links OS made, newest first; with `assetId` only those that name that picture, with `kind` only the picture links (`ASSETS`) or
+   * only the album links (`ALBUM`).
+   */
+  async list(filter: ShareListFilter = {}): Promise<MediaShareRow[]> {
+    const where: Prisma.MediaShareLinkWhereInput = {};
+    if (filter.assetId) where.assetIds = { has: filter.assetId };
+    if (filter.kind === "ALBUM") where.albumId = { not: null };
+    if (filter.kind === "ASSETS") where.albumId = null;
     const rows = await prisma.mediaShareLink.findMany({
-      where: assetId ? { assetIds: { has: assetId } } : {},
+      where,
       orderBy: { createdAt: "desc" },
       take: LIST_LIMIT,
       include: INCLUDE,
@@ -101,6 +120,8 @@ export class MediaShareRepository {
           actorId,
           at,
           assetIds: link.assetIds,
+          albumId: link.albumId,
+          albumName: link.albumName,
           expiresAt: link.expiresAt,
         },
       });
@@ -117,6 +138,8 @@ function toRow(
     immichLinkId: row.immichLinkId,
     immichKey: row.immichKey,
     assetIds: row.assetIds,
+    albumId: row.albumId,
+    albumName: row.albumName,
     expiresAt: row.expiresAt,
     allowDownload: row.allowDownload,
     hasPassword: row.hasPassword,

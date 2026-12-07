@@ -28,6 +28,8 @@ describe(
       immichLinkId: `${tag}-link-${n}`,
       immichKey: `key${tag}${n}abcdefgh`,
       assetIds,
+      albumId: null as string | null,
+      albumName: null as string | null,
       expiresAt: new Date("2032-03-01T10:00:00.000Z"),
       allowDownload: false,
       hasPassword: n % 2 === 0,
@@ -123,16 +125,59 @@ describe(
     it("lists by picture (only the links that name it) and all, newest first", async () => {
       const second = await repo.create(link(2, [`${tag}-b`]));
       ids.push(second.id);
-      const ofB = await repo.list(`${tag}-b`);
+      const ofB = await repo.list({ assetId: `${tag}-b` });
       assert.deepEqual(
         ofB.map((r) => r.immichLinkId).filter((l) => l.startsWith(tag)),
         [`${tag}-link-2`, `${tag}-link-1`],
       );
-      const ofA = await repo.list(`${tag}-a`);
+      const ofA = await repo.list({ assetId: `${tag}-a` });
       assert.deepEqual(
         ofA.map((r) => r.immichLinkId),
         [`${tag}-link-1`],
       );
+    });
+
+    it("an album link keeps the album and its name (in the log row too), has no pictures, and the kind filter tells the two apart", async () => {
+      const row = await repo.create({
+        ...link(4, []),
+        albumId: `${tag}-album`,
+        albumName: `${tag} Bemutató album`,
+      });
+      ids.push(row.id);
+      assert.deepEqual(
+        [row.albumId, row.albumName, row.assetIds],
+        [`${tag}-album`, `${tag} Bemutató album`, []],
+      );
+      const event = await prisma.mediaShareEvent.findFirstOrThrow({
+        where: { linkId: row.id },
+      });
+      assert.deepEqual(
+        [event.albumId, event.albumName, event.assetIds],
+        [`${tag}-album`, `${tag} Bemutató album`, []],
+      );
+      const albums = (await repo.list({ kind: "ALBUM" })).map(
+        (r) => r.immichLinkId,
+      );
+      assert.ok(albums.includes(`${tag}-link-4`));
+      assert.ok(
+        !albums.includes(`${tag}-link-1`),
+        "a picture link is not an album link",
+      );
+      const pictures = (await repo.list({ kind: "ASSETS" })).map(
+        (r) => r.immichLinkId,
+      );
+      assert.ok(pictures.includes(`${tag}-link-1`));
+      assert.ok(!pictures.includes(`${tag}-link-4`));
+      // an album link is not the link of a picture
+      assert.deepEqual(
+        (await repo.list({ assetId: `${tag}-a` })).map((r) => r.immichLinkId),
+        [`${tag}-link-1`],
+      );
+      await repo.markRevoked(row.id, revoker);
+      const revoked = await prisma.mediaShareEvent.findFirstOrThrow({
+        where: { linkId: row.id, kind: "REVOKED" },
+      });
+      assert.equal(revoked.albumName, `${tag} Bemutató album`);
     });
 
     it("a revoke marks the link and writes ONE REVOKED log row; a second revoke, and two at once, write no more", async () => {

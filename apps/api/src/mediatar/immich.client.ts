@@ -1,4 +1,5 @@
 import type {
+  MediaLibraryAlbum,
   MediaLibraryAsset,
   MediaLibrarySearchQuery,
   MediaLibrarySearchResult,
@@ -12,9 +13,13 @@ export interface MediaLibraryImage {
   contentType: string;
 }
 
-/** What the OS asks the library to make: a link to individual pictures. The library never shows the pictures' own metadata through it. */
+/**
+ * What the OS asks the library to make: a link to individual pictures (`assetIds`) OR to a whole album (`albumId`), never both. The library
+ * never shows the pictures' own metadata through it.
+ */
 export interface MediaLibraryShareRequest {
-  assetIds: string[];
+  assetIds?: string[];
+  albumId?: string;
   /** ISO 8601; required by the OS, so a link that never expires is not made. */
   expiresAt: string;
   allowDownload: boolean;
@@ -50,7 +55,11 @@ export abstract class ImmichClient {
     id: string,
     size: MediaLibraryThumbnailSize,
   ): Promise<MediaLibraryImage>;
-  /** Makes a link to pictures (right `sharedLink.create`). Never shows the pictures' metadata, never allows upload. */
+  /** The library's albums (right `album.read`), newest change first. */
+  abstract albums(): Promise<MediaLibraryAlbum[]>;
+  /** One album (right `album.read`); `not_found` when the library has no such album. */
+  abstract album(id: string): Promise<MediaLibraryAlbum>;
+  /** Makes a link to pictures or to an album (right `sharedLink.create`). Never shows the pictures' metadata, never allows upload. */
   abstract createSharedLink(
     request: MediaLibraryShareRequest,
   ): Promise<MediaLibrarySharedLink>;
