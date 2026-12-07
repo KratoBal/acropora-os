@@ -1,10 +1,11 @@
 import { ImmichApiError } from "./immich-api.error.js";
-import { ImmichClient } from "./immich.client.js";
+import { ImmichClient, type MediaLibraryImage } from "./immich.client.js";
 import type {
   MediaLibraryAsset,
   MediaLibrarySearchQuery,
   MediaLibrarySearchResult,
   MediaLibraryStatus,
+  MediaLibraryThumbnailSize,
 } from "@acropora/types";
 
 const CITIES = ["Budapest", "Szeged", "Debrecen"] as const;
@@ -102,6 +103,33 @@ export class ImmichStubClient extends ImmichClient {
       total: all.length,
       page,
       nextPage: start + size < all.length ? page + 1 : null,
+    });
+  }
+
+  /**
+   * A drawn placeholder (an SVG with a colour from the asset's position and a "DEMO" caption): nothing of a real picture, nothing the
+   * caller sent. A video's placeholder says VIDEO. An id that is not one of the invented assets is `not_found`, like a deleted asset.
+   */
+  thumbnail(
+    id: string,
+    size: MediaLibraryThumbnailSize,
+  ): Promise<MediaLibraryImage> {
+    const index = stubAssets().findIndex((a) => a.id === id);
+    if (index < 0)
+      return Promise.reject(
+        new ImmichApiError("not_found", "the asset is not in the library"),
+      );
+    const asset = stubAssets()[index]!;
+    const [w, h] = size === "preview" ? [1024, 768] : [250, 188];
+    const hue = (index * 47) % 360;
+    const svg =
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">` +
+      `<rect width="100%" height="100%" fill="hsl(${hue} 55% 42%)"/>` +
+      `<text x="50%" y="50%" fill="white" font-family="sans-serif" font-size="${Math.round(h / 7)}" text-anchor="middle">` +
+      `DEMO ${asset.type === "VIDEO" ? "VIDEO" : "FOTO"} ${index + 1}</text></svg>`;
+    return Promise.resolve({
+      bytes: Buffer.from(svg, "utf8"),
+      contentType: "image/svg+xml",
     });
   }
 }

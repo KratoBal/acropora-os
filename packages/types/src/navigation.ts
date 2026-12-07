@@ -623,6 +623,12 @@ export const NAVIGATION_ENTRIES: readonly NavigationEntry[] = [
     visibility: permission(PERMISSIONS.KNOWLEDGE_VIEW),
   },
   {
+    /** A MEDIATÁR (os-mediatar-menu, 2. szelet): a fotó- és videótár keresése és megnyitása; a fájlok az Immichben maradnak. */
+    id: "mediatar",
+    surfaces: ["web"],
+    visibility: permission(PERMISSIONS.MEDIATAR_VIEW),
+  },
+  {
     id: "brands",
     surfaces: ["web"],
     visibility: permission(PERMISSIONS.PRODUCTS_VIEW),

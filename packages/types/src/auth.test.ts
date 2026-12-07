@@ -402,6 +402,8 @@ describe("a MANAGER jogkör-készlete rögzítve van", () => {
         // a kutatási tudástár olvasása (S4): a vezető látja, a szakmai döntés
         // (knowledge.manage) és az indítás (knowledge.research.run) nem az övé
         "knowledge.view",
+        // a Mediatár (os-mediatar-menu): a fotótár keresése; a vezető a szerepköréből látja, mást egyenként lehet
+        "mediatar.view",
         // az Üzenetek modul: minden belső emberi szerepkör (acrobot 26174)
         "messages.use",
         // az Elhullási napló (kártya 115c9740, acrobot 27141): a MANAGER mindkettőt

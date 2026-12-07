@@ -4,9 +4,10 @@ import { ImmichApiError } from "./immich-api.error.js";
  * THE SETTINGS OF THE MEDIA LIBRARY CONNECTION, from the environment.
  *
  *   IMMICH_API_MODE   `stub` (the default, and what any other value means) or `live`. Only `live` reaches a real Immich.
- *   IMMICH_BASE_URL   the address of Immich, for example `http://immich.internal:2283` (with or without the `/api` path).
- *   IMMICH_API_KEY    the API key of the account the OS reads with (kept in the Vault as IMMICH_OS_API_KEY, IMMICH_STAGE_OS_API_KEY on the stage). Rights it needs, from
- *                     Immich's own permission list: asset.read, asset.view, asset.download, album.read, sharedLink.read, sharedLink.create.
+ *   IMMICH_BASE_URL   the address of Immich, for example `http://immich.internal:2283` (with or without the `/api` path). The key travels in a header,
+ *                     so the address is a private network (the tailnet) or `https`, never plain http across the open internet.
+ *   IMMICH_API_KEY    the API key of the account the OS reads with (kept in the Vault as IMMICH_OS_API_KEY, IMMICH_STAGE_OS_API_KEY on the stage). Rights it needs (the seven of the owner's list), from
+ *                     Immich's own permission list: asset.read, asset.view, asset.download, album.read, sharedLink.read, sharedLink.create, sharedLink.delete.
  *   IMMICH_TIMEOUT_MS how long one call may take, 1000 to 60000, default 10000.
  *   IMMICH_SMART_SEARCH `on` when the Immich server has its machine-learning service (the natural-language search); anything else is off.
  *                     The stage test instance runs without it, so off is the default: a text is then searched in the file name.
@@ -63,12 +64,12 @@ export function immichApiUrl(raw: string | undefined): string {
   return `${url.origin}${apiPath}`;
 }
 
-/** The key goes into a header: no space, control character or line break may pass. The key is never put in an error message. */
+/** The key goes into a header: only visible ASCII passes (no space, control character, line break or accented letter: `fetch` would throw a TypeError at the header, which would read as an unreachable library, not a bad setting). The key is never put in an error message. */
 export function immichApiKey(raw: string | undefined): string {
   const key = raw?.trim() ?? "";
   if (!key)
     throw new ImmichApiError("not_configured", "IMMICH_API_KEY is not set");
-  if (/[\s\u0000-\u001f\u007f]/.test(key))
+  if (/[^\x21-\x7e]/.test(key))
     throw new ImmichApiError(
       "not_configured",
       "IMMICH_API_KEY holds a character that cannot be in a header",

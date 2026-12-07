@@ -96,4 +96,19 @@ describe("the test double answers like the real client does", () => {
         JSON.stringify(q),
       );
   });
+
+  it("draws a thumbnail and a preview as an SVG with nothing of a real picture, and an unknown id is not_found", async () => {
+    const first = stubAssets().find((a) => a.type === "IMAGE")!;
+    const t = await stub.thumbnail(first.id, "thumbnail");
+    const p = await stub.thumbnail(first.id, "preview");
+    assert.equal(t.contentType, "image/svg+xml");
+    assert.match(t.bytes.toString("utf8"), /^<svg [^>]*width="250"/);
+    assert.match(p.bytes.toString("utf8"), /width="1024"/);
+    assert.match(t.bytes.toString("utf8"), /DEMO FOTO \d+/);
+    assert.ok(!/<script|onload|href=/i.test(t.bytes.toString("utf8")));
+    await assert.rejects(
+      stub.thumbnail("00000000-0000-4000-8000-0000000fffff", "thumbnail"),
+      (e: Error) => e instanceof ImmichApiError && e.code === "not_found",
+    );
+  });
 });

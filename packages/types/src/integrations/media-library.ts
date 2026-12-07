@@ -18,17 +18,23 @@ export type MediaLibraryAssetType = (typeof MEDIA_LIBRARY_ASSET_TYPES)[number];
  * Why the media library cannot answer right now. Each one is a different fix, so they stay apart: `not_configured` is a deployment
  * setting, `unauthorized` is the API key (revoked or refused) and `forbidden` a right the key lacks, `unreachable` and `timeout` are the
  * network or Immich being down, `upstream_error` is Immich answering with an error status, `bad_response` is an answer that does not fit
- * the shape the OS depends on (a version mismatch worth reporting), and `invalid_query` is a search the OS refused to send.
+ * the shape the OS depends on (a version mismatch worth reporting), `invalid_query` is a search the OS refused to send, and `not_found` is an asset the library no longer has (deleted in Immich).
  */
 export type MediaLibraryErrorCode =
   | "not_configured"
   | "invalid_query"
+  | "not_found"
   | "unauthorized"
   | "forbidden"
   | "upstream_error"
   | "unreachable"
   | "timeout"
   | "bad_response";
+
+/** The sizes of a thumbnail the OS asks for (Immich's `AssetMediaSize` without the two large ones). */
+export const MEDIA_LIBRARY_THUMBNAIL_SIZES = ["thumbnail", "preview"] as const;
+export type MediaLibraryThumbnailSize =
+  (typeof MEDIA_LIBRARY_THUMBNAIL_SIZES)[number];
 
 export interface MediaLibraryStatus {
   /** True only when the server answered AND the API key was accepted (a one-item search proves the key; the ping alone does not). */

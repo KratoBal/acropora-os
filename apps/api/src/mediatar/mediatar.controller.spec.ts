@@ -1,0 +1,158 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import {
+  BadGatewayException,
+  BadRequestException,
+  NotFoundException,
+  ServiceUnavailableException,
+  StreamableFile,
+} from "@nestjs/common";
+import { plainToInstance } from "class-transformer";
+import { validate } from "class-validator";
+import { PERMISSIONS } from "@acropora/types";
+
+import { REQUIRED_PERMISSIONS_KEY } from "../auth/decorators/require-permissions.decorator.js";
+import { ImmichApiError } from "./immich-api.error.js";
+import { ImmichStubClient } from "./immich-stub.client.js";
+import { MediatarController } from "./mediatar.controller.js";
+import { MediatarSearchQueryDto } from "./mediatar.dto.js";
+import { MediatarService, httpFor } from "./mediatar.service.js";
+import { ImmichClient } from "./immich.client.js";
+
+const ID = "00000000-0000-4000-8000-000000000001";
+const controller = (client: ImmichClient = new ImmichStubClient()) =>
+  new MediatarController(new MediatarService(client));
+
+describe("MediatarController: every route needs mediatar.view", () => {
+  it("status, search and the thumbnail carry the permission, and nothing else is exposed", () => {
+    const proto = MediatarController.prototype as unknown as Record<
+      string,
+      unknown
+    >;
+    const routes = Object.getOwnPropertyNames(proto).filter(
+      (n) => n !== "constructor",
+    );
+    assert.deepEqual(routes.sort(), ["search", "status", "thumbnail"]);
+    for (const name of routes)
+      assert.deepEqual(
+        Reflect.getMetadata(REQUIRED_PERMISSIONS_KEY, proto[name] as object),
+        [PERMISSIONS.MEDIATAR_VIEW],
+        name,
+      );
+  });
+});
+
+describe("MediatarController: the answers", () => {
+  it("status and search come from the client (the stub here), a search is filtered and paged", async () => {
+    const c = controller();
+    assert.equal((await c.status()).mode, "stub");
+    const r = await c.search({
+      type: "VIDEO",
+      size: 5,
+    } as MediatarSearchQueryDto);
+    assert.ok(
+      r.items.length > 0 &&
+        r.items.length <= 5 &&
+        r.items.every((a) => a.type === "VIDEO"),
+    );
+  });
+
+  it("the thumbnail is the picture itself with its type and length; the size defaults to thumbnail and only thumbnail or preview are accepted", async () => {
+    const c = controller();
+    const file = await c.thumbnail(ID);
+    assert.ok(file instanceof StreamableFile);
+    assert.equal(file.getHeaders().type, "image/svg+xml");
+    assert.ok((file.getHeaders().length ?? 0) > 0);
+    await c.thumbnail(ID, "preview");
+    for (const bad of ["original", "fullsize", "", "THUMBNAIL", "../x"])
+      await assert.rejects(
+        c.thumbnail(ID, bad),
+        (e: Error) => e instanceof BadRequestException,
+        bad,
+      );
+  });
+
+  it("an asset the library does not have is 404", async () => {
+    await assert.rejects(
+      controller().thumbnail("00000000-0000-4000-8000-0000000fffff"),
+      (e: Error) => e instanceof NotFoundException,
+    );
+  });
+});
+
+describe("httpFor: the library's failures as the OS's HTTP answers, each with its code and never the library's text", () => {
+  it("maps each code", () => {
+    const cases: Array<
+      [
+        ConstructorParameters<typeof ImmichApiError>[0],
+        new (...a: never[]) => Error,
+      ]
+    > = [
+      ["invalid_query", BadRequestException],
+      ["not_found", NotFoundException],
+      ["not_configured", ServiceUnavailableException],
+      ["unauthorized", BadGatewayException],
+      ["forbidden", BadGatewayException],
+      ["upstream_error", BadGatewayException],
+      ["unreachable", BadGatewayException],
+      ["timeout", BadGatewayException],
+      ["bad_response", BadGatewayException],
+    ];
+    for (const [code, type] of cases) {
+      const e = httpFor(new ImmichApiError(code, "detail"));
+      assert.ok(e instanceof type, code);
+      assert.equal((e.getResponse() as { code: string }).code, code);
+    }
+  });
+
+  it("the service turns a client failure into that answer, and passes any other error through", async () => {
+    const failing = (error: Error) =>
+      Object.assign(new ImmichStubClient(), {
+        search: () => Promise.reject(error),
+      }) as ImmichClient;
+    await assert.rejects(
+      new MediatarService(failing(new ImmichApiError("unauthorized"))).search(
+        {},
+      ),
+      BadGatewayException,
+    );
+    const other = new TypeError("not ours");
+    await assert.rejects(
+      new MediatarService(failing(other)).search({}),
+      (e: Error) => e === other,
+    );
+  });
+});
+
+describe("MediatarSearchQueryDto: the query is bounded before it reaches the library", () => {
+  const check = async (q: Record<string, unknown>) =>
+    (await validate(plainToInstance(MediatarSearchQueryDto, q))).map(
+      (e) => e.property,
+    );
+
+  it("accepts a normal query, with page and size as the numbers a query string carries", async () => {
+    assert.deepEqual(
+      await check({
+        text: "acropora",
+        type: "IMAGE",
+        takenAfter: "2026-01-01",
+        takenBefore: "2026-12-31T23:59:59Z",
+        city: "Szeged",
+        page: "2",
+        size: "50",
+      }),
+      [],
+    );
+    assert.deepEqual(await check({}), []);
+  });
+
+  it("refuses an unknown type, a text over 200 characters, a bad date, a page of 0 and a size over 200", async () => {
+    assert.deepEqual(await check({ type: "GIF" }), ["type"]);
+    assert.deepEqual(await check({ text: "x".repeat(201) }), ["text"]);
+    assert.deepEqual(await check({ takenAfter: "last week" }), ["takenAfter"]);
+    assert.deepEqual(await check({ page: "0" }), ["page"]);
+    assert.deepEqual(await check({ size: "201" }), ["size"]);
+    assert.deepEqual(await check({ size: "abc" }), ["size"]);
+  });
+});

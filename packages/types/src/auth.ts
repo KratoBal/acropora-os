@@ -369,6 +369,10 @@ export const PERMISSIONS = {
   /// MANAGER nem kapja (lásd lent), és a `knowledge.manage` sem hozza magával: aki
   /// szerkeszt, a saját szerkesztését e jog nélkül nem hagyhatja jóvá.
   KNOWLEDGE_APPROVE: "knowledge.approve",
+  /// THE MEDIATAR (task os-mediatar-menu, slice 2): searching and opening the shop's photo and video library (Immich, on the NAS).
+  /// One shared library key serves every account, so who may look is decided HERE and not by Immich: OWNER, ADMIN and MANAGER by
+  /// their role, anyone else one by one. It does not link a picture to an OS record (that is the record's own manage right, slice 3).
+  MEDIATAR_VIEW: "mediatar.view",
   /// THE ATTENDANCE SHEET (task os-jelenleti-iv, S1): an employee's weekly schedule and the day marks (sick, leave, day off,
   /// other times), past months included. KEPT APART FROM `users.manage`: who keeps the sheets is an HR job, not account
   /// administration, and the two may well be different people; a sick day is health data, so the circle is narrow: OWNER

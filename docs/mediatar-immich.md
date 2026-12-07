@@ -29,6 +29,12 @@ block: `city`, `country`, `description`, `fileSizeInByte`).
 Only the asset's Immich id (a UUID) is a key. `MediaLibraryAsset` (`packages/types/src/integrations/media-library.ts`, shared with the web app) carries what a screen needs and drops the rest: the path on the NAS,
 the owner record and the face data are not passed on.
 
+## The key travels in a header
+
+Over plain `http` the key and every picture are readable on the path. The stage Immich is on the private network (`10.20.0.3`); a connection to the NAS goes over the tailnet or `https`, never plain http across the open internet.
+
+The key's seven rights: `asset.read`, `asset.view`, `asset.download`, `album.read`, `sharedLink.read`, `sharedLink.create`, `sharedLink.delete`.
+
 ## Settings
 
 `IMMICH_API_MODE` (`stub`, the default, or `live`), `IMMICH_BASE_URL`, `IMMICH_API_KEY` (kept in the Vault as `IMMICH_OS_API_KEY`, `IMMICH_STAGE_OS_API_KEY` on the stage), `IMMICH_TIMEOUT_MS`, `IMMICH_SMART_SEARCH` (`on` only when the server has its machine-learning service, otherwise a text is searched in the file name); see both env templates. The stub answers
