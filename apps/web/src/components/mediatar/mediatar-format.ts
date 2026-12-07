@@ -1,4 +1,8 @@
-import type { MediaLibraryAssetType, MediaLinkView } from "@acropora/types";
+import type {
+  MediaLibraryAlbum,
+  MediaLibraryAssetType,
+  MediaLinkView,
+} from "@acropora/types";
 
 /** A Mediatár szűrői és szövegei: tiszta függvények, hogy a képernyő döntései mérhetők legyenek. */
 
@@ -12,6 +16,26 @@ export const MEDIA_TYPE_CHOICES: readonly {
   { value: "IMAGE", label: "Csak fotók" },
   { value: "VIDEO", label: "Csak videók" },
 ];
+
+/**
+ * AZ ALBUM-VÁLASZTÓ "SAJÁT KÉPEK" ÉRTÉKE: a keresés album nélkül megy, vagyis a könyvtár-fiók SAJÁT képei között. Az éles üzleti fiók
+ * nem tulajdonos (csak megosztott albumot lát), ott ez üres; a stage-en a fiók saját képei vannak. Egy album azonosítója UUID, ez
+ * sosem az, tehát nem ütközhet.
+ */
+export const OWN_PICTURES = "own";
+
+/**
+ * Melyik albumon keres a képernyő: a választott (a címből), vagy ha nincs, az ELSŐ album, ha a könyvtárnak van; album nélkül a saját
+ * képek. Az első album az alapértelmezés, mert a megosztott albumot csak az `albumIds` teszi láthatóvá (album nélkül a keresés a
+ * fiók saját képeire szűkül, és egy nem tulajdonos fiókon üres): egy üres keresés így sem marad üres.
+ */
+export function effectiveAlbum(
+  chosen: string,
+  albums: readonly Pick<MediaLibraryAlbum, "id">[],
+): string {
+  if (chosen) return chosen;
+  return albums[0]?.id ?? OWN_PICTURES;
+}
 
 export interface MediaFilters {
   text: string;
@@ -45,7 +69,8 @@ export function mediaSearchParams(
   if (/^\d{4}-\d{2}-\d{2}$/.test(filters.takenBefore))
     query.set("takenBefore", `${filters.takenBefore}T23:59:59.999Z`);
   if (filters.city.trim()) query.set("city", filters.city.trim());
-  if (filters.album.trim()) query.set("albumId", filters.album.trim());
+  if (filters.album.trim() && filters.album.trim() !== OWN_PICTURES)
+    query.set("albumId", filters.album.trim());
   return query;
 }
 

@@ -5,6 +5,8 @@ import {
   formatDuration,
   formatFileSize,
   formatTaken,
+  OWN_PICTURES,
+  effectiveAlbum,
   hasMediaFilters,
   linkTarget,
   mediaErrorMessage,
@@ -197,5 +199,21 @@ describe("linkTarget: hová mutat egy kapcsolat", () => {
         text,
         gone: true,
       });
+  });
+});
+
+describe("effectiveAlbum: where a search looks when nothing is chosen", () => {
+  const albums = [{ id: "a1" }, { id: "a2" }];
+  it("the chosen album wins, else the first album of the library, else the own pictures", () => {
+    expect(effectiveAlbum("a2", albums)).toBe("a2");
+    expect(effectiveAlbum("", albums)).toBe("a1");
+    expect(effectiveAlbum("", [])).toBe(OWN_PICTURES);
+    expect(effectiveAlbum(OWN_PICTURES, albums)).toBe(OWN_PICTURES);
+  });
+
+  it("the own pictures go to the server as no album at all, never as albumId=own", () => {
+    expect(
+      mediaSearchParams({ ...NONE, album: OWN_PICTURES }, 1).has("albumId"),
+    ).toBe(false);
   });
 });
