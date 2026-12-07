@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import {
   hasPermission,
   PERMISSIONS,
@@ -98,8 +104,9 @@ describe("UnasRelationRebuildPage", () => {
     expect(
       await screen.findByText("Tervet készített", { selector: "span" }),
     ).toBeInTheDocument();
-    expect(screen.getByText(/100 → 102/)).toBeInTheDocument();
-    expect(screen.getByText("(+2)")).toBeInTheDocument();
+    const table = within(screen.getByRole("table"));
+    expect(table.getByText(/100 → 102/)).toBeInTheDocument();
+    expect(table.getByText("(+2)")).toBeInTheDocument();
     expect(screen.getByText("9 mp")).toBeInTheDocument();
     expect(
       screen.getByText(/2 olvashatatlan, 3 azonosító nélkül/),
@@ -144,21 +151,44 @@ describe("UnasRelationRebuildPage", () => {
     ]);
   });
 
-  it("the drift counts the planned runs only (a writing run is not drift), and an unfinished run has no duration", async () => {
+  it("three plans in a row: the movement between plans is +3 and the gap from the database +9, not a daily +6 average; an unfinished run has no duration", async () => {
     api.listRuns.mockResolvedValue(
       answer([
-        run({ id: "w", applied: true, rowsBefore: 100, rowsPlanned: 900 }),
-        run({ id: "p1", rowsBefore: 100, rowsPlanned: 104 }),
-        run({ id: "p2", rowsBefore: 104, rowsPlanned: 108, completedAt: null }),
+        run({ id: "p3", rowsBefore: 100, rowsPlanned: 109, completedAt: null }),
+        run({ id: "p2", rowsBefore: 100, rowsPlanned: 106 }),
+        run({ id: "p1", rowsBefore: 100, rowsPlanned: 103 }),
       ]),
     );
     render(<UnasRelationRebuildPage />);
-    expect(await screen.findByText("+4 sor")).toBeInTheDocument();
+    expect(await screen.findByText("+9 sor")).toBeInTheDocument(); // the gap: what the big-change limit stands on
     expect(
-      screen.getByText("2 terv-futásból, a legnagyobb 4"),
+      screen.getByText(
+        "100 → 109 sor; a nagy változás határa erre a számra áll",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("+3 sor")).toBeInTheDocument(); // the movement from plan to plan
+    expect(
+      screen.getByText(/2 terv-párból, a legnagyobb 3/),
     ).toBeInTheDocument();
     expect(durationSeconds(run({ completedAt: null }))).toBeNull();
     expect(durationSeconds(run())).toBe(9);
+  });
+
+  it("a write between two plans drops that pair, and with no pair the movement says so instead of showing a number", async () => {
+    api.listRuns.mockResolvedValue(
+      answer([
+        run({ id: "after", rowsBefore: 110, rowsPlanned: 113 }),
+        run({ id: "write", applied: true, rowsBefore: 100, rowsPlanned: 110 }),
+        run({ id: "before", rowsBefore: 100, rowsPlanned: 104 }),
+      ]),
+    );
+    render(<UnasRelationRebuildPage />);
+    expect(await screen.findByText("+3 sor")).toBeInTheDocument(); // the gap of the latest plan (110 -> 113)
+    expect(
+      screen.getByText(
+        "Nincs két egymás utáni terv, amelyek között nem történt írás",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("an empty list says WHY, differently for each reason: too early, not switched on, invalid configuration", async () => {

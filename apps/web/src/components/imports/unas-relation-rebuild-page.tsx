@@ -195,7 +195,7 @@ export function UnasRelationRebuildPage() {
 
       {data && runs ? (
         <>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3 xl:grid-cols-5">
             <StatCard
               label="Ütemező"
               value={schedulerText(data.scheduler)}
@@ -212,12 +212,24 @@ export function UnasRelationRebuildPage() {
               changeLabel=""
             />
             <StatCard
-              label="Napi változás a tervekből"
-              value={drift ? `${signed(drift.average)} sor` : "—"}
+              label="Eltérés az adatbázistól a legutóbbi terv szerint"
+              value={drift ? `${signed(drift.gap.change)} sor` : "—"}
               change={
                 drift
-                  ? `${drift.plans} terv-futásból, a legnagyobb ${drift.largest}`
+                  ? `${drift.gap.rowsBefore} → ${drift.gap.rowsPlanned} sor; a nagy változás határa erre a számra áll`
                   : "Nincs terv-futás"
+              }
+              changeLabel=""
+            />
+            <StatCard
+              label="Változás két egymás utáni terv között"
+              value={
+                drift?.movement ? `${signed(drift.movement.average)} sor` : "—"
+              }
+              change={
+                drift?.movement
+                  ? `${drift.movement.pairs} terv-párból, a legnagyobb ${drift.movement.largest}; naponta egy futásnál ez a napi mozgás`
+                  : "Nincs két egymás utáni terv, amelyek között nem történt írás"
               }
               changeLabel=""
             />

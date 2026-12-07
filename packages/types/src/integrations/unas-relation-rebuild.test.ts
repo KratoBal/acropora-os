@@ -54,27 +54,68 @@ describe("unasRelationRebuildRunState", () => {
 });
 
 describe("unasRelationRebuildDrift", () => {
-  it("counts the planned runs only: not a writing run, not a stopped one, not a failed one", () => {
+  // the runs are newest first, as the API sends them
+  it("three plans in a row: the movement between plans is +3 a step, the gap from the database is +9 (not a daily +6 average)", () => {
     const drift = unasRelationRebuildDrift([
-      run({ rowsBefore: 100, rowsPlanned: 104 }), // +4
-      run({ rowsBefore: 104, rowsPlanned: 99 }), // -5
-      run({ applied: true, rowsBefore: 99, rowsPlanned: 500 }), // a write: not drift
-      run({ stopped: true, rowsBefore: 99, rowsPlanned: 900 }), // held back: not a plan
-      run({ errorCode: "BOOM", rowsBefore: 0, rowsPlanned: 0 }), // failed: no plan
+      run({ rowsBefore: 100, rowsPlanned: 109 }),
+      run({ rowsBefore: 100, rowsPlanned: 106 }),
+      run({ rowsBefore: 100, rowsPlanned: 103 }),
     ]);
-    assert.deepEqual(drift, { plans: 2, average: 0, largest: 5 }); // (4 - 5) / 2 = -0.5 rounds to 0 ... and the biggest either way is 5
+    assert.deepEqual(drift, {
+      gap: { rowsBefore: 100, rowsPlanned: 109, change: 9 },
+      movement: { pairs: 2, average: 3, largest: 3 },
+    });
   });
 
-  it("rounds the average to a whole row and is null with no plan", () => {
+  it("a write between two plans changes rowsBefore: that pair is not counted (the movement across a write is not a movement)", () => {
+    const drift = unasRelationRebuildDrift([
+      run({ rowsBefore: 110, rowsPlanned: 113 }), // plan after the write
+      run({ applied: true, rowsBefore: 100, rowsPlanned: 110 }), // the write
+      run({ rowsBefore: 100, rowsPlanned: 104 }), // plan before it
+      run({ rowsBefore: 100, rowsPlanned: 101 }),
+    ]);
+    assert.deepEqual(drift, {
+      gap: { rowsBefore: 110, rowsPlanned: 113, change: 3 },
+      movement: { pairs: 1, average: 3, largest: 3 }, // only 104 - 101: the pair across the write is dropped
+    });
+  });
+
+  it("a stopped run writes nothing: it does not break a pair, and it is no plan; a failed run is no plan either", () => {
+    const drift = unasRelationRebuildDrift([
+      run({ rowsBefore: 100, rowsPlanned: 106 }),
+      run({ stopped: true, rowsBefore: 100, rowsPlanned: 900 }),
+      run({ errorCode: "BOOM", rowsBefore: 0, rowsPlanned: 0 }),
+      run({ rowsBefore: 100, rowsPlanned: 103 }),
+    ]);
+    assert.deepEqual(drift, {
+      gap: { rowsBefore: 100, rowsPlanned: 106, change: 6 },
+      movement: { pairs: 1, average: 3, largest: 3 },
+    });
+  });
+
+  it("the average is a whole row and never a negative zero, the largest counts either way; one plan has a gap but no movement; no plan is null", () => {
+    // newest first: 98 -> 103 is -5, 103 -> 102 is +1: the average is -2, the largest 5
     assert.deepEqual(
       unasRelationRebuildDrift([
+        run({ rowsPlanned: 98 }),
         run({ rowsPlanned: 103 }),
-        run({ rowsPlanned: 106 }),
-      ]),
-      { plans: 2, average: 5, largest: 6 },
+        run({ rowsPlanned: 102 }),
+      ])?.movement,
+      { pairs: 2, average: -2, largest: 5 },
     );
+    assert.deepEqual(unasRelationRebuildDrift([run({ rowsPlanned: 104 })]), {
+      gap: { rowsBefore: 100, rowsPlanned: 104, change: 4 },
+      movement: null,
+    });
     assert.equal(unasRelationRebuildDrift([]), null);
     assert.equal(unasRelationRebuildDrift([run({ applied: true })]), null);
+    // -3 and +2: the average is -0.5, and Math.round(-0.5) is a NEGATIVE zero: it must come out as a plain 0
+    const zero = unasRelationRebuildDrift([
+      run({ rowsPlanned: 97 }),
+      run({ rowsPlanned: 100 }),
+      run({ rowsPlanned: 98 }),
+    ]);
+    assert.ok(Object.is(zero!.movement!.average, 0));
   });
 });
 

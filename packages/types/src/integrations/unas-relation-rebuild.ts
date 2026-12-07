@@ -64,25 +64,51 @@ export function unasRelationRebuildRunState(
 }
 
 /**
- * THE DAILY DRIFT, FROM THE PLANNED RUNS ONLY. After a WRITING run the next one starts from its own result, so its change does not measure the
- * drift; a failed run has no plan. `average` is rounded to a whole row; `largest` is the biggest change either way. Null when there is no plan.
+ * TWO NUMBERS FROM THE PLANNED RUNS, AND THEY ARE NOT THE SAME NUMBER (barracuda on #3305).
+ *
+ * A plan WRITES NOTHING, so with several plans in a row every `rowsBefore` is the same database state, and `rowsPlanned - rowsBefore` of the
+ * latest plan is everything that has piled up since the last WRITE: after ten days of plans it is the sum of ten days, not one day's change.
+ *  - `gap`: the latest plan's `rowsPlanned - rowsBefore`: how far the UNAS side is from the database as of the latest plan. THE BIG-CHANGE LIMIT
+ *    STANDS ON THIS NUMBER (a run stops when its change is above the limit).
+ *  - `movement`: the change from one plan to the next, `rowsPlanned` of the newer minus `rowsPlanned` of the older: the UNAS side's movement between
+ *    two runs (a day, with one run a day). Only between two plans (runs ARE newest first) whose `rowsBefore` is the same: that is what proves nothing
+ *    was written between them. A write between them changes `rowsBefore`, so the pair is dropped; a stopped run (it writes nothing) does not break one.
+ * `average` is rounded to a whole row (and never a negative zero); `largest` is the biggest movement either way. Null when there is no plan; `movement`
+ * is null when there is no such pair.
  */
 export function unasRelationRebuildDrift(
   runs: readonly Pick<
     UnasRelationRebuildRun,
     "errorCode" | "stopped" | "applied" | "rowsBefore" | "rowsPlanned"
   >[],
-): { plans: number; average: number; largest: number } | null {
-  const changes = runs
-    .filter((run) => unasRelationRebuildRunState(run) === "PLANNED")
-    .map((run) => run.rowsPlanned - run.rowsBefore);
-  if (changes.length === 0) return null;
+): {
+  gap: { rowsBefore: number; rowsPlanned: number; change: number };
+  movement: { pairs: number; average: number; largest: number } | null;
+} | null {
+  const plans = runs.filter(
+    (run) => unasRelationRebuildRunState(run) === "PLANNED",
+  );
+  const latest = plans[0];
+  if (!latest) return null;
+  const changes: number[] = [];
+  for (let i = 0; i + 1 < plans.length; i++)
+    if (plans[i]!.rowsBefore === plans[i + 1]!.rowsBefore)
+      changes.push(plans[i]!.rowsPlanned - plans[i + 1]!.rowsPlanned);
   return {
-    plans: changes.length,
-    // `+ 0` turns a negative zero (Math.round of -0.5) into 0
-    average:
-      Math.round(changes.reduce((a, b) => a + b, 0) / changes.length) + 0,
-    largest: Math.max(...changes.map(Math.abs)),
+    gap: {
+      rowsBefore: latest.rowsBefore,
+      rowsPlanned: latest.rowsPlanned,
+      change: latest.rowsPlanned - latest.rowsBefore,
+    },
+    movement: changes.length
+      ? {
+          pairs: changes.length,
+          // `+ 0` turns a negative zero (Math.round of -0.5) into 0
+          average:
+            Math.round(changes.reduce((a, b) => a + b, 0) / changes.length) + 0,
+          largest: Math.max(...changes.map(Math.abs)),
+        }
+      : null,
   };
 }
 
