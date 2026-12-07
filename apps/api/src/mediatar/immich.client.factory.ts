@@ -6,6 +6,7 @@ import { ImmichHttpClient } from "./immich-http.client.js";
 import { ImmichStubClient } from "./immich-stub.client.js";
 import { ImmichApiError } from "./immich-api.error.js";
 import type {
+  MediaLibraryAsset,
   MediaLibrarySearchQuery,
   MediaLibrarySearchResult,
   MediaLibraryStatus,
@@ -27,6 +28,9 @@ class UnconfiguredImmichClient extends ImmichClient {
     });
   }
   search(_query: MediaLibrarySearchQuery): Promise<MediaLibrarySearchResult> {
+    return Promise.reject(this.reason);
+  }
+  asset(_id: string): Promise<MediaLibraryAsset> {
     return Promise.reject(this.reason);
   }
   thumbnail(

@@ -105,3 +105,33 @@ export interface MediaLibrarySearchResult {
   /** The next page number, or null when this was the last. */
   nextPage: number | null;
 }
+
+/** What a library picture can be attached to. Only the product for now; a service job photo is a second kind later. */
+export const MEDIA_LINK_SUBJECT_TYPES = ["PRODUCT"] as const;
+export type MediaLinkSubjectType = (typeof MEDIA_LINK_SUBJECT_TYPES)[number];
+
+/**
+ * One picture attached to one OS record. Only the library's asset id is stored; `asset` is what the library says about it NOW, and null
+ * when it cannot say (the picture was deleted there, or the library is not reachable): the link is still shown, so nothing vanishes
+ * silently. `assetState` says which of the two.
+ */
+export interface MediaLinkView {
+  id: string;
+  assetId: string;
+  subjectType: MediaLinkSubjectType;
+  subjectId: string;
+  /** The record's name today (the product name), for a list that shows links of many records. Null when the record is gone. */
+  subjectLabel: string | null;
+  note: string | null;
+  createdAt: string;
+  createdByName: string | null;
+  asset: MediaLibraryAsset | null;
+  assetState: "ok" | "missing" | "unavailable";
+}
+
+export interface MediaLinkCreateInput {
+  assetId: string;
+  subjectType: MediaLinkSubjectType;
+  subjectId: string;
+  note?: string;
+}

@@ -10,14 +10,15 @@ The request and response shapes were read from Immich's own OpenAPI document, **
 `GET /server/version` and the health check reports it, and the shapes it depends on are validated on every answer (an answer that does not
 fit is `RESPONSE_INVALID`, never a half-read result).
 
-| What the OS does           | Immich call                                                                                                                        | The key's right                  |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
-| health                     | `GET /api/server/ping` (`{ "res": "pong" }`), `GET /api/server/version` (`major`, `minor`, `patch`)                                | none (both are open in the spec) |
-| search by text             | `POST /api/search/smart` (`query`, `page`, `size`, `type`, `takenAfter`, `takenBefore`, `city`, `country`, `albumIds`, `withExif`) | `asset.read`                     |
-| search by metadata         | `POST /api/search/metadata` (the same filters plus `originalFileName`, `order`)                                                    | `asset.read`                     |
-| a thumbnail (next slice)   | `GET /api/assets/{id}/thumbnail?size=thumbnail\|preview`                                                                           | `asset.view`                     |
-| the original (next slice)  | `GET /api/assets/{id}/original`                                                                                                    | `asset.download`                 |
-| a share link (later slice) | `POST /api/shared-links` (`type: INDIVIDUAL`, `assetIds`, `expiresAt`, `allowDownload`)                                            | `sharedLink.create`              |
+| What the OS does              | Immich call                                                                                                                        | The key's right                  |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
+| health                        | `GET /api/server/ping` (`{ "res": "pong" }`), `GET /api/server/version` (`major`, `minor`, `patch`)                                | none (both are open in the spec) |
+| search by text                | `POST /api/search/smart` (`query`, `page`, `size`, `type`, `takenAfter`, `takenBefore`, `city`, `country`, `albumIds`, `withExif`) | `asset.read`                     |
+| search by metadata            | `POST /api/search/metadata` (the same filters plus `originalFileName`, `order`)                                                    | `asset.read`                     |
+| one asset's details (slice 3) | `GET /api/assets/{id}`                                                                                                             | `asset.read`                     |
+| a thumbnail (next slice)      | `GET /api/assets/{id}/thumbnail?size=thumbnail\|preview`                                                                           | `asset.view`                     |
+| the original (next slice)     | `GET /api/assets/{id}/original`                                                                                                    | `asset.download`                 |
+| a share link (later slice)    | `POST /api/shared-links` (`type: INDIVIDUAL`, `assetIds`, `expiresAt`, `allowDownload`)                                            | `sharedLink.create`              |
 
 The key travels in the `x-api-key` header (the `api_key` security scheme). Both searches answer `{ assets: { items, total, count, nextPage } }`
 (`nextPage` is a text holding the page number, or null); the items are `AssetResponseDto` (`id`, `originalFileName`, `type` of `IMAGE`, `VIDEO`,
@@ -69,3 +70,21 @@ are on the owner's list).
 ## Credit
 
 nautilus wrote a first server-side client before the split (a metadata search, shared types in `packages/types`); this slice adopts its shared types, the key-proving health check and the `IMMICH_API_KEY` name, and adds the smart search switch, the test double, the strict answer checks and the factory.
+
+## Links to OS records (slice 3)
+
+A picture is attached to an OS record by a `MediaLink` row: the library's asset id, the record kind (`PRODUCT` today) and the record's id, an
+optional note and who linked it. Nothing of the picture is stored; the details (file name, date, type) are asked from the library per list.
+
+- **A link is made only to a picture the library has right now and a record the OS has.** The library is asked first (`GET /assets/{id}`): a
+  picture it does not have is 404, one it cannot confirm (down, refused key) is 502, and in neither case is a row written.
+- **The same picture on the same record twice is one link** (unique key on asset, kind, record): the second call returns the first and says
+  `created: false`.
+- **A link whose picture later disappears from the library stays visible** as `missing`; a library that cannot answer makes it `unavailable`.
+  Nothing is hidden or deleted behind the user's back.
+- **Rights:** reading needs `mediatar.view`; making or removing a link needs `mediatar.view` and `products.manage`.
+- **Another kind of record** (a service job photo) is a new `MediaLinkSubjectType` value, a new case in `MediaLinkService.subjectLabel` and a
+  new migration for the enum; the table does not change.
+- Routes: `GET /mediatar/links?subjectType&subjectId`, `GET /mediatar/assets/:id/links`, `POST /mediatar/links`, `DELETE /mediatar/links/:id`.
+- Screens: the open-picture dialog of the Mediatar shows where the picture is attached and, with the right, attaches it to a product by name;
+  the product page has a "Képek a Mediatárból" card.

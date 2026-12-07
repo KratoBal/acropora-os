@@ -38,8 +38,14 @@ const api = vi.hoisted(() => ({
   status: vi.fn(),
   search: vi.fn(),
   thumbnail: vi.fn(),
+  assetLinks: vi.fn(),
+  createLink: vi.fn(),
+  removeLink: vi.fn(),
 }));
 vi.mock("@/lib/api/mediatar", () => ({ mediatarApi: api }));
+vi.mock("@/lib/api/products", () => ({
+  productApi: { list: vi.fn().mockResolvedValue({ items: [] }) },
+}));
 
 const auth = vi.hoisted(() => ({ role: "MANAGER" as UserRole }));
 vi.mock("@/components/auth/auth-provider", () => ({
@@ -136,6 +142,7 @@ beforeEach(() => {
     ]),
   );
   api.thumbnail.mockResolvedValue(new Blob(["x"], { type: "image/jpeg" }));
+  api.assetLinks.mockResolvedValue([]);
   URL.createObjectURL = vi.fn(() => "blob:thumb");
   URL.revokeObjectURL = vi.fn();
 });
@@ -339,6 +346,57 @@ describe("MediatarPage: typing and opening", () => {
         true,
       ),
     );
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("a page past the end says so and offers the first page, instead of saying the library is empty", async () => {
+    navigation.search = new URLSearchParams("page=9");
+    api.search.mockResolvedValue(result([], 0, { page: 9 }));
+    render(<MediatarPage />);
+    expect(
+      await screen.findByText("Ezen az oldalon nincs találat"),
+    ).toBeTruthy();
+    expect(screen.queryByText("A fotótár üres")).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Vissza az első oldalra" }),
+    );
+    expect(navigation.replace).toHaveBeenCalledWith("/mediatar", {
+      scroll: false,
+    });
+  });
+
+  it("Escape over the detaching question closes only the question, the open picture stays", async () => {
+    api.assetLinks.mockResolvedValue([
+      {
+        id: "l1",
+        assetId: asset(1).id,
+        subjectType: "PRODUCT",
+        subjectId: "p1",
+        subjectLabel: "Acropora tenuis",
+        note: null,
+        createdAt: "2026-12-07T09:00:00.000Z",
+        createdByName: null,
+        asset: null,
+        assetState: "ok",
+      },
+    ]);
+    render(<MediatarPage />);
+    fireEvent.click(await screen.findByLabelText("Acropora_1.jpg, megnyitás"));
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Leválasztás: Acropora tenuis",
+      }),
+    );
+    await screen.findByRole("dialog", {
+      name: "Leválasztod a képet a termékről?",
+    });
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: /Leválasztod/ })).toBeNull(),
+    );
+    expect(screen.getByRole("dialog", { name: "Acropora_1.jpg" })).toBeTruthy();
+    // and a second Escape closes the picture
     fireEvent.keyDown(document, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });

@@ -71,6 +71,10 @@ vi.mock("@/components/auth/auth-provider", () => ({
 }));
 vi.mock("@/lib/api/products", () => ({ productApi: api }));
 vi.mock("@/lib/api/price-lists", () => ({ priceListsApi: priceLists }));
+// the Mediatar pictures card (os-mediatar-menu, slice 3) asks for the product's links: an empty, instant answer
+vi.mock("@/lib/api/mediatar", () => ({
+  mediatarApi: { links: vi.fn().mockResolvedValue([]) },
+}));
 /*
   A TERMÉKLAP KEZDŐLAP-KÁRTYÁJA a mountkor lekéri a kiemelt termékeket (`homepageContentApi.featured`); mockolatlanul a hívás a happy-dom alapcímére
   (127.0.0.1:3000) ment, ECONNREFUSED-del bukott (41 hívás egy futásban, mérve 2026-12-01, task d3d8c2c9). Üres lista, azonnali válasz: a kártya mérése nem e
@@ -383,6 +387,8 @@ describe("ProductDetailPage mirror ownership", () => {
       // the JEV card stands beside the description (2026-10-02, discovery Q1)
       "JEV adatellenőrzés",
       "Képek",
+      // the Mediatar pictures (os-mediatar-menu, slice 3) in a row of their own
+      "Képek a Mediatárból",
     ]);
   });
 

@@ -610,3 +610,66 @@ function fakeBinary(
   }) as unknown as typeof fetch;
   return { impl, calls };
 }
+
+describe("ImmichHttpClient.asset", () => {
+  it("asks GET /assets/{id} with the key and maps the answer like a search item", async () => {
+    const f = fake([{ json: asset() }]);
+    const a = await new ImmichHttpClient(CONFIG, f.impl).asset(ID);
+    assert.equal(
+      f.calls[0]!.url,
+      `http://immich.internal:2283/api/assets/${ID}`,
+    );
+    assert.equal(f.calls[0]!.method, "GET");
+    assert.equal(f.calls[0]!.headers["x-api-key"], KEY);
+    assert.equal(a.id, ID);
+    assert.equal(a.fileName, "Acropora_001.jpg");
+    assert.equal(a.city, "Budapest");
+    assert.ok(!JSON.stringify(a).includes("secret/path"));
+  });
+
+  it("a 404 is not_found, a refused key is unauthorized, an id that is not a UUID is invalid_query and never sent", async () => {
+    await assert.rejects(
+      new ImmichHttpClient(
+        CONFIG,
+        fake([{ status: 404, json: {} }]).impl,
+      ).asset(ID),
+      (e: ImmichApiError) => e.code === "not_found",
+    );
+    await assert.rejects(
+      new ImmichHttpClient(
+        CONFIG,
+        fake([{ status: 401, json: {} }]).impl,
+      ).asset(ID),
+      (e: ImmichApiError) => e.code === "unauthorized",
+    );
+    const f = fake([{ json: asset() }]);
+    await assert.rejects(
+      new ImmichHttpClient(CONFIG, f.impl).asset("../server/about"),
+      (e: ImmichApiError) => e.code === "invalid_query",
+    );
+    assert.equal(f.calls.length, 0);
+  });
+
+  it("an answer for another asset, a body that is not JSON, or a record that does not fit is bad_response", async () => {
+    const other = "11111111-1c2d-4e5f-8a9b-0123456789ab";
+    for (const response of [
+      { json: asset({ id: other }) },
+      { text: "<html>" },
+      { json: { id: ID } },
+    ])
+      await assert.rejects(
+        new ImmichHttpClient(CONFIG, fake([response]).impl).asset(ID),
+        (e: ImmichApiError) => e.code === "bad_response",
+      );
+  });
+
+  it("the key never reaches the error text", async () => {
+    await assert.rejects(
+      new ImmichHttpClient(
+        CONFIG,
+        fake([{ status: 500, json: {} }]).impl,
+      ).asset(ID),
+      (e: Error) => !e.message.includes(KEY),
+    );
+  });
+});

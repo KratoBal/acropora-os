@@ -1,4 +1,5 @@
 import type {
+  MediaLibraryAsset,
   MediaLibrarySearchQuery,
   MediaLibrarySearchResult,
   MediaLibraryStatus,
@@ -25,6 +26,8 @@ export abstract class ImmichClient {
   abstract search(
     query: MediaLibrarySearchQuery,
   ): Promise<MediaLibrarySearchResult>;
+  /** One asset's details (right `asset.read`). Throws `ImmichApiError` (`not_found` when the library no longer has it). */
+  abstract asset(id: string): Promise<MediaLibraryAsset>;
   /** A thumbnail or a preview of one asset. Throws `ImmichApiError` (`not_found` when the library no longer has it). */
   abstract thumbnail(
     id: string,
