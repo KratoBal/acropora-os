@@ -65,6 +65,16 @@ const TAG_FILTER = /^([A-Z]+):([A-Z0-9_]{1,80})$/;
  */
 const ALBUM_IDS_CAP = 5000;
 
+/**
+ * HOW LONG A TAG SEARCH REMEMBERS AN ALBUM'S PICTURE IDS. Every page of a tag search inside an album asks for the whole album's ids again
+ * (one library call a 200 pictures, up to 25), so paging through the results made each step as slow as the first. A minute is short
+ * enough that a picture added to or taken out of the album shows within it (a picture taken out is skipped anyway when its details are asked),
+ * and long enough to cover the paging of one person looking at one album.
+ */
+export const ALBUM_IDS_TTL_MS = 60_000;
+/** At most this many albums are remembered at once (each holds up to ALBUM_IDS_CAP ids): the oldest goes first. */
+export const ALBUM_IDS_CACHE_ALBUMS = 20;
+
 /** The filters of the library's own search that a tag search takes none of (the page and the size it does; the album it does too). */
 const LIBRARY_FILTERS = [
   "text",
@@ -79,6 +89,10 @@ const LIBRARY_FILTERS = [
 
 @Injectable()
 export class MediatarService {
+  /** The album ids a tag search read lately (see ALBUM_IDS_TTL_MS), by album, oldest first. */
+  private readonly albumIds = new Map<string, { at: number; ids: string[] }>();
+  private readonly albumIdsReading = new Map<string, Promise<string[]>>();
+
   constructor(
     private readonly client: ImmichClient,
     private readonly tags: MediaTagService,
@@ -164,6 +178,27 @@ export class MediatarService {
 
   /** The ids of every picture in an album (the library's search, 200 a page), for a tag search inside it. */
   private async albumPictureIds(albumId: string): Promise<string[]> {
+    const remembered = this.albumIds.get(albumId);
+    if (remembered && Date.now() - remembered.at < ALBUM_IDS_TTL_MS)
+      return remembered.ids;
+    // two searches for the same album at the same moment share one read of the library
+    const running = this.albumIdsReading.get(albumId);
+    if (running) return running;
+    const reading = this.readAlbumPictureIds(albumId)
+      .then((ids) => {
+        // only a SUCCESS is remembered: an album that is gone, too large or unreadable is asked again next time
+        this.albumIds.delete(albumId);
+        this.albumIds.set(albumId, { at: Date.now(), ids });
+        while (this.albumIds.size > ALBUM_IDS_CACHE_ALBUMS)
+          this.albumIds.delete(this.albumIds.keys().next().value!);
+        return ids;
+      })
+      .finally(() => this.albumIdsReading.delete(albumId));
+    this.albumIdsReading.set(albumId, reading);
+    return reading;
+  }
+
+  private async readAlbumPictureIds(albumId: string): Promise<string[]> {
     const ids: string[] = [];
     let page = 1;
     for (;;) {
