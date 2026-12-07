@@ -45,6 +45,8 @@ const api = vi.hoisted(() => ({
   tagVocabulary: vi.fn(),
   assetTags: vi.fn(),
   shares: vi.fn(),
+  albums: vi.fn(),
+  albumShares: vi.fn(),
 }));
 vi.mock("@/lib/api/mediatar", () => ({ mediatarApi: api }));
 vi.mock("@/lib/api/products", () => ({
@@ -166,6 +168,8 @@ beforeEach(() => {
   api.tagVocabulary.mockRejectedValue(new ApiError("x", 404));
   api.assetTags.mockResolvedValue([]);
   api.shares.mockResolvedValue([]);
+  api.albums.mockResolvedValue([]);
+  api.albumShares.mockResolvedValue([]);
   URL.createObjectURL = vi.fn(() => "blob:thumb");
   URL.revokeObjectURL = vi.fn();
 });
@@ -456,6 +460,27 @@ describe("MediatarPage: typing and opening", () => {
       asset(1).id,
       expect.anything(),
     );
+  });
+
+  it("the album share button is for OWNER and ADMIN only, and opens the album dialog, which asks for the albums and our album links", async () => {
+    auth.role = "MANAGER";
+    const manager = render(<MediatarPage />);
+    await screen.findByText("Acropora_1.jpg");
+    expect(
+      screen.queryByRole("button", { name: "Album megosztása" }),
+    ).toBeNull();
+    manager.unmount();
+    auth.role = "ADMIN";
+    render(<MediatarPage />);
+    await screen.findByText("Acropora_1.jpg");
+    fireEvent.click(screen.getByRole("button", { name: "Album megosztása" }));
+    expect(
+      await screen.findByRole("dialog", { name: "Album megosztása linkkel" }),
+    ).toBeTruthy();
+    expect(api.albums).toHaveBeenCalledWith("token-1", expect.anything());
+    expect(api.albumShares).toHaveBeenCalledWith("token-1", expect.anything());
+    fireEvent.click(screen.getByRole("button", { name: "Bezárás" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("Escape over the detaching question closes only the question, the open picture stays", async () => {

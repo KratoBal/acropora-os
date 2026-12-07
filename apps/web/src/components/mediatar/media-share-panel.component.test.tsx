@@ -25,6 +25,8 @@ const link = (over: Partial<MediaShareLinkView> = {}): MediaShareLinkView => ({
   id: "s1",
   url: "https://fotok.example.hu/share/abcDEF123_-xyz",
   assetIds: [ASSET],
+  albumId: null,
+  albumName: null,
   expiresAt: "2026-12-14T10:00:00.000Z",
   allowDownload: false,
   hasPassword: false,

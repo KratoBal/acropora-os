@@ -28,6 +28,7 @@ import { mediatarApi } from "@/lib/api/mediatar";
 import { MediaAssetLinks } from "./media-asset-links";
 import { MediaImage } from "./media-image";
 import { parseTagFilter, tagFilterGroups } from "./media-tags-format";
+import { MediaAlbumShareDialog } from "./media-album-share-dialog";
 import { MediaSharePanel } from "./media-share-panel";
 import { MediaTagsPanel } from "./media-tags-panel";
 import {
@@ -111,6 +112,8 @@ export function MediatarPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<MediaLibraryAsset | null>(null);
+  // az album megosztása (a mediatar.share jogúnak): a képtől független, az album-választóval
+  const [sharingAlbum, setSharingAlbum] = useState(false);
   // A címkék kapcsolója: a szerver szótár-végpontjának léte. Amíg nincs (404) vagy nem válaszol, a képernyő semmit nem mutat belőlük.
   const [vocabulary, setVocabulary] = useState<MediaTagVocabulary | null>(null);
 
@@ -192,6 +195,16 @@ export function MediatarPage() {
       <PilotPageHeader
         title="Mediatár"
         description="A bolt fotó- és videótára. A fájlok az Immichben maradnak, itt keresheted és nyithatod meg őket."
+        actions={
+          canShare ? (
+            <PilotButton
+              variant="secondary"
+              onClick={() => setSharingAlbum(true)}
+            >
+              Album megosztása
+            </PilotButton>
+          ) : null
+        }
       />
 
       {status?.mode === "stub" ? (
@@ -423,6 +436,13 @@ export function MediatarPage() {
             ) : null}
           </section>
         )
+      ) : null}
+
+      {sharingAlbum ? (
+        <MediaAlbumShareDialog
+          token={token}
+          onClose={() => setSharingAlbum(false)}
+        />
       ) : null}
 
       {selected ? (
