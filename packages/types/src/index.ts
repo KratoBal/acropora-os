@@ -1114,6 +1114,17 @@ export type {
   MediaShareState,
 } from "./integrations/media-share.js";
 export {
+  MEDIA_SHARE_EVENT_KINDS,
+  MEDIA_SHARE_LOG_MAX_PAGE_SIZE,
+} from "./integrations/media-share-log.js";
+export type {
+  MediaShareEventKind,
+  MediaShareLogActor,
+  MediaShareLogEntry,
+  MediaShareLogPage,
+  MediaShareLogQuery,
+} from "./integrations/media-share-log.js";
+export {
   MEDIA_LIBRARY_ASSET_TYPES,
   MEDIA_LIBRARY_THUMBNAIL_SIZES,
   MEDIA_LINK_SUBJECT_TYPES,

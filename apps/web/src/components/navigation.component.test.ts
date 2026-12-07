@@ -234,6 +234,7 @@ describe("navigation", () => {
           "Oktatóanyagok",
           "Nyereményjáték",
           "Mediatár",
+          "Megosztások naplója",
           "Tudásbázis",
           "AI teszt",
         ],
@@ -490,6 +491,7 @@ describe("navigation", () => {
     ["/tartalom/oktatoanyagok", "teaching-sources", "Oktatóanyagok"],
     ["/tartalom/nyeremenyjatek", "game", "Nyereményjáték"],
     ["/mediatar", "mediatar", "Mediatár"],
+    ["/mediatar/megosztasok", "mediatar-share-log", "Megosztások naplója"],
     ["/ai-teszt", "ai-test", "AI teszt"],
     ["/tudasbazis", "knowledge-base", "Tudásbázis"],
     ["/beallitasok", "settings-general", "Általános"],
@@ -899,6 +901,8 @@ describe("navigation", () => {
     "/ai-teszt": "ai-test.view",
     // a Mediatár (os-mediatar-menu): a fotótár keresése, a vezető a szerepéből látja
     "/mediatar": "mediatar.view",
+    // a megosztások naplója (mediatar-megosztas-naplo): a megosztás joga, OWNER és ADMIN
+    "/mediatar/megosztasok": "mediatar.share",
     // a kutatási tudástár (S4): a bevezetés után felvett sor, a menü joga az olvasásé
     "/tudasbazis": "knowledge.view",
     "/admin/brands": "products.view",

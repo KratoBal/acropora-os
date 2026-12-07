@@ -584,6 +584,13 @@ const mainNavigationGroups: AppNavigationGroup[] = [
         entryId: "mediatar",
       },
       {
+        // a megosztások naplója (mediatar-megosztas-naplo): ki, mikor, mit osztott meg linkkel
+        href: "/mediatar/megosztasok",
+        label: "Megosztások naplója",
+        icon: "clipboard",
+        entryId: "mediatar-share-log",
+      },
+      {
         // belső szerkesztői modul a teszten (S4): a többi belső próbafelület mellett
         href: KNOWLEDGE_BASE_PATH,
         label: "Tudásbázis",
