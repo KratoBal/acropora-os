@@ -96,13 +96,12 @@ const SPEECH_ERROR_ADVICE: Record<string, string> = {
   "not-allowed":
     "A böngésző nem engedte a mikrofont. Nézd meg a webhely mikrofon-engedélyét (Safariban: a címsor aA menüje, Webhely beállításai).",
   "service-not-allowed":
-    "A beszédfelismerő szolgáltatás nem engedélyezett. iPhone-on és iPaden kapcsold be a Diktálást: Beállítások, Általános, Billentyűzet.",
+    "A beszédfelismerő szolgáltatás nem engedélyezett. iPhone-on és iPaden kapcsold be a Diktálást (Beállítások, Általános, Billentyűzet), és nézd meg, hogy a Képernyőidő nem tiltja-e a Sirit és a Diktálást (Tartalmi és adatvédelmi korlátozások, Engedélyezett appok).",
   "audio-capture":
     "A mikrofon nem érhető el (például egy másik alkalmazás használja).",
   network: "A felismeréshez internetkapcsolat kell. Újrapróbálom.",
   "language-not-supported":
     "A magyar nyelvű felismerés ezen az eszközön nem érhető el.",
-  "no-speech": "Nem hallok beszédet. Tovább figyelek.",
   "bad-grammar": "A felismerő nem fogadta el a beállítást.",
 };
 

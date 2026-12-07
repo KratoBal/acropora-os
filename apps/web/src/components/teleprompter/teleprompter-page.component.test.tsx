@@ -209,6 +209,58 @@ describe("Súgó", () => {
     );
   });
 
+  it("the speaker's pause (no-speech) does not flash on the bar: it is in the picture while recording (barracuda 68650)", () => {
+    (window as unknown as Record<string, unknown>).webkitSpeechRecognition =
+      FakeRecognition;
+    startPrompter();
+    fireEvent.click(screen.getByText("Indítás"));
+    act(() => latest().onerror?.({ error: "no-speech" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("Megállítás")).toBeTruthy();
+  });
+
+  it("names Screen Time too for service-not-allowed", () => {
+    (window as unknown as Record<string, unknown>).webkitSpeechRecognition =
+      FakeRecognition;
+    startPrompter();
+    fireEvent.click(screen.getByText("Indítás"));
+    act(() => latest().onerror?.({ error: "service-not-allowed" }));
+    expect(screen.getByRole("alert").textContent).toContain(
+      "a Képernyőidő nem tiltja-e a Sirit és a Diktálást",
+    );
+  });
+
+  it("stops after ten failed sessions in a row, and a heard word resets the count", () => {
+    vi.useFakeTimers();
+    try {
+      (window as unknown as Record<string, unknown>).webkitSpeechRecognition =
+        FakeRecognition;
+      startPrompter();
+      fireEvent.click(screen.getByText("Indítás"));
+      const failOnce = () => {
+        act(() => latest().onerror?.({ error: "network" }));
+        act(() => latest().onend?.());
+        act(() => vi.advanceTimersByTime(1500));
+      };
+      for (let i = 0; i < 9; i++) failOnce();
+      // nine failures, then a heard word: the count starts again
+      latest().say("a medencében mindig keletkezik");
+      for (let i = 0; i < 9; i++) failOnce();
+      expect(screen.getByText("Megállítás")).toBeTruthy();
+      const before = FakeRecognition.instances.length;
+      act(() => latest().onerror?.({ error: "network" }));
+      act(() => latest().onend?.());
+      act(() => vi.advanceTimersByTime(1500));
+      expect(FakeRecognition.instances.length).toBe(before);
+      expect(screen.getByRole("alert").textContent).toContain(
+        "A hangfelismerés leállt. A kézi görgetés működik.",
+      );
+      expect(screen.getByText("Gyorsabban")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows an unknown code as it is", () => {
     (window as unknown as Record<string, unknown>).webkitSpeechRecognition =
       FakeRecognition;
