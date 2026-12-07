@@ -67,9 +67,16 @@ const ALBUM_IDS_CAP = 5000;
 
 /**
  * HOW LONG A TAG SEARCH REMEMBERS AN ALBUM'S PICTURE IDS. Every page of a tag search inside an album asks for the whole album's ids again
- * (one library call a 200 pictures, up to 25), so paging through the results made each step as slow as the first. A minute is short
- * enough that a picture added to or taken out of the album shows within it (a picture taken out is skipped anyway when its details are asked),
- * and long enough to cover the paging of one person looking at one album.
+ * (one library call a 200 pictures, up to 25), so paging through the results made each step as slow as the first. A minute is short enough
+ * that a change shows soon, and long enough to cover the paging of one person looking at one album.
+ *
+ * WHAT IT COSTS, SAID RIGHT (barracuda on #3297): a picture put into the album, or TAKEN OUT of it, shows in the tag search for up to a
+ * minute (a picture taken out of an album stays in the library, so asking its details still works). A picture DELETED from the library
+ * drops out at once: its details answer not_found and it is left out of the page.
+ *
+ * ONE MEMORY FOR EVERYONE, AND WHY THAT IS RIGHT TODAY: the OS reads the library with ONE key, so an album's id list is the same for every
+ * user. If a user or a key of their own ever reads the library, the user (or the key) must become part of the memory's key, or one
+ * user's list would go to another.
  */
 export const ALBUM_IDS_TTL_MS = 60_000;
 /** At most this many albums are remembered at once (each holds up to ALBUM_IDS_CAP ids): the oldest goes first. */
@@ -188,7 +195,11 @@ export class MediatarService {
       .then((ids) => {
         // only a SUCCESS is remembered: an album that is gone, too large or unreadable is asked again next time
         this.albumIds.delete(albumId);
-        this.albumIds.set(albumId, { at: Date.now(), ids });
+        // frozen: the ids are handed out as they are (to the tag table), and a push by a future caller would throw instead of changing the memory
+        this.albumIds.set(albumId, {
+          at: Date.now(),
+          ids: Object.freeze(ids) as string[],
+        });
         while (this.albumIds.size > ALBUM_IDS_CACHE_ALBUMS)
           this.albumIds.delete(this.albumIds.keys().next().value!);
         return ids;
