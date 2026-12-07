@@ -191,12 +191,14 @@ Names the revision of which is not certain stay as the shop writes them (Premnas
 characters, a parent that is on the list, no circle, a level of SPECIES, GENUS or GROUP; the guard on its answer keeps only keys from the list we sent. The tests of `media-tags.test.ts` pin all of it,
 so a list the service would refuse does not pass CI.
 
-**What it costs per picture (an ESTIMATE, the real number comes from the first runs on the test album).** The service puts the lists into the prompt as JSON text before the picture. Version 1's
-lists were about 3.6 thousand characters and one picture measured 1696 input tokens, which gives about 3.2 characters a token for this JSON. Version 2's taxa are 29 thousand characters (groups 3.4,
-genera 7.7, species 17.8 thousand), so about **9 to 10 thousand tokens of lists a picture, six times the old call**. The lists are the same for every picture and come before it, so a provider that caches a
-repeated prefix charges the repeats less; whether ours does is read off the run rows' tokens. If the real numbers are too high, the narrowing that costs least is two calls: the first with the groups
-and genera only (139 entries, 11 thousand characters, about 3.5 thousand tokens), the second with only the species of the group it found (3 to 22 species of a hobby group, 0.3 to 2.5 thousand characters). That is a
-change of the AI service and of the runner (two calls per picture), so it is not built before the numbers say so.
+**What it costs per picture (MEASURED on the test OS, 2026-12-07, after #3300 was deployed).** The service puts the lists into the prompt as JSON text before the picture. Five pictures of the shared test album,
+`apply: false`, low detail, in both sizes (preview and thumbnail), one call each, model gpt-5.1: **10510 input tokens on every picture in both sizes** (at low detail the picture's size does not count, the lists
+set the number), 59 to 74 output tokens, 0.9 to 2.0 seconds. Version 1's call was about 1700 input tokens, so **version 2 is 6.2 times the input: 8.8 thousand tokens more a picture, 10.5 million input tokens
+for a thousand pictures instead of 1.7 million.** The estimate made before the measurement (3.2 characters a token for the JSON, 9 to 10 thousand tokens of lists) came within one percent. What the run row does
+NOT say is how much of the input the provider served from a cached prefix (the lists are the same for every picture and come first): the row stores the whole input count, so the price is read off the provider's
+bill (cached input), not from here. The narrowing that costs least, if the bill says it is too much, is two calls: the first with the groups and genera only (139 entries, 11 thousand characters, about 3.5 thousand
+tokens), the second with only the species of the group it found (3 to 22 species of a hobby group, 0.3 to 2.5 thousand characters): about 6 thousand tokens a picture, 40 percent less, for twice the calls and the
+delay, new failure paths, and a change of the AI service and of the runner. It is not built.
 
 **Re-tagging a picture that has version 1's tags.** A picture with a DONE run is skipped (`ALREADY_TAGGED`) unless the run says `force: true`, and the scheduled round never asks again (it leaves the processed
 pictures alone), so a re-run is a deliberate manual one. A forced run's answer is written by the same rules as any: a person's tags are never touched, a tag a person turned down stays turned down, a key
