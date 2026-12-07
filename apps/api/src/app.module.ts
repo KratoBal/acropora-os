@@ -54,6 +54,7 @@ import { NavOnlineInvoiceModule } from "./integrations/nav/nav-online-invoice.mo
 import { PostalCodeModule } from "./integrations/postal-code/postal-code.module.js";
 import { SzamlazzModule } from "./integrations/szamlazz/szamlazz.module.js";
 import { ViesVatModule } from "./integrations/vies/vies-vat.module.js";
+import { MediatarModule } from "./mediatar/mediatar.module.js";
 import { FoxpostSettlementModule } from "./integrations/foxpost/foxpost-settlement.module.js";
 import { GlsSettlementModule } from "./integrations/gls/gls-settlement.module.js";
 import { PaidMarksModule } from "./billing/paid-marks/paid-marks.module.js";
@@ -159,6 +160,7 @@ import { DocumentRetentionSummaryModule } from "./documents/document-retention-s
     SzamlazzModule,
     PostalCodeModule,
     ViesVatModule,
+    MediatarModule,
     FoxpostSettlementModule,
     GlsSettlementModule,
     PaidMarksModule,

@@ -1,0 +1,88 @@
+import { ImmichApiError } from "./immich-api.error.js";
+
+/**
+ * THE SETTINGS OF THE MEDIA LIBRARY CONNECTION, from the environment.
+ *
+ *   IMMICH_API_MODE   `stub` (the default, and what any other value means) or `live`. Only `live` reaches a real Immich.
+ *   IMMICH_BASE_URL   the address of Immich, for example `http://immich.internal:2283` (with or without the `/api` path).
+ *   IMMICH_OS_API_KEY the API key of the account the OS reads with (the Vault name the owner's list gives it). Rights it needs, from
+ *                     Immich's own permission list: asset.read, asset.view, asset.download, album.read, sharedLink.read, sharedLink.create.
+ *   IMMICH_TIMEOUT_MS how long one call may take, 1000 to 60000, default 10000.
+ *
+ * A set `live` mode with a missing or malformed address or key fails with NOT_CONFIGURED at the first call; it never falls back to the
+ * stub (the same rule as the carriers' `*_API_MODE`): a screen that quietly showed demo pictures under the real name would be worse
+ * than one that says the connection is not set up.
+ */
+export type ImmichMode = "stub" | "live";
+
+export function immichMode(setting: string | undefined): ImmichMode {
+  return setting?.trim() === "live" ? "live" : "stub";
+}
+
+export interface ImmichHttpConfig {
+  /** Always ends in `/api`, with no trailing slash. */
+  apiUrl: string;
+  apiKey: string;
+  timeoutMs: number;
+}
+
+const DEFAULT_TIMEOUT_MS = 10_000;
+const MIN_TIMEOUT_MS = 1_000;
+const MAX_TIMEOUT_MS = 60_000;
+
+/** `http://host:2283` or `http://host:2283/api` to `http://host:2283/api`; anything that is not a plain http(s) address is refused. */
+export function immichApiUrl(raw: string | undefined): string {
+  const text = raw?.trim() ?? "";
+  if (!text)
+    throw new ImmichApiError("NOT_CONFIGURED", "IMMICH_BASE_URL is not set");
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    throw new ImmichApiError(
+      "NOT_CONFIGURED",
+      "IMMICH_BASE_URL is not an address",
+    );
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:")
+    throw new ImmichApiError(
+      "NOT_CONFIGURED",
+      "IMMICH_BASE_URL must be http or https",
+    );
+  if (url.username || url.password || url.search || url.hash)
+    throw new ImmichApiError(
+      "NOT_CONFIGURED",
+      "IMMICH_BASE_URL must be a plain address (no credentials, query or fragment)",
+    );
+  const path = url.pathname.replace(/\/+$/, "");
+  const apiPath = path.endsWith("/api") ? path : `${path}/api`;
+  return `${url.origin}${apiPath}`;
+}
+
+/** The key goes into a header: no space, control character or line break may pass. The key is never put in an error message. */
+export function immichApiKey(raw: string | undefined): string {
+  const key = raw?.trim() ?? "";
+  if (!key)
+    throw new ImmichApiError("NOT_CONFIGURED", "IMMICH_OS_API_KEY is not set");
+  if (/[\s\u0000-\u001f\u007f]/.test(key))
+    throw new ImmichApiError(
+      "NOT_CONFIGURED",
+      "IMMICH_OS_API_KEY holds a character that cannot be in a header",
+    );
+  return key;
+}
+
+export function immichTimeoutMs(raw: string | undefined): number {
+  const n = Number(raw);
+  if (!raw?.trim() || !Number.isInteger(n)) return DEFAULT_TIMEOUT_MS;
+  return Math.min(MAX_TIMEOUT_MS, Math.max(MIN_TIMEOUT_MS, n));
+}
+
+export function immichHttpConfig(env: NodeJS.ProcessEnv): ImmichHttpConfig {
+  // literal reads, so the env-template coverage spec sees the names
+  return {
+    apiUrl: immichApiUrl(env.IMMICH_BASE_URL),
+    apiKey: immichApiKey(env.IMMICH_OS_API_KEY),
+    timeoutMs: immichTimeoutMs(env.IMMICH_TIMEOUT_MS),
+  };
+}

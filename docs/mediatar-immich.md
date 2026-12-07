@@ -1,0 +1,41 @@
+# Mediatar: the OS and the media library (Immich)
+
+The Mediatar is the OS's door to the shop's photos and videos. **The files stay in Immich, on the NAS; the OS does not copy them.** It asks Immich
+through its API to search, open and share. Task `os-mediatar-menu`; slice 1 is the server-side client (`apps/api/src/mediatar/`).
+
+## Where the facts come from
+
+The request and response shapes were read from Immich's own OpenAPI document, **release v3.4.2 (2026-11-18)**, not guessed
+(`open-api/immich-openapi-specs.json` in the `immich-app/immich` repository). The server in use may be another version: the client reads
+`GET /server/version` and the health check reports it, and the shapes it depends on are validated on every answer (an answer that does not
+fit is `RESPONSE_INVALID`, never a half-read result).
+
+| What the OS does           | Immich call                                                                                                                        | The key's right                  |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
+| health                     | `GET /api/server/ping` (`{ "res": "pong" }`), `GET /api/server/version` (`major`, `minor`, `patch`)                                | none (both are open in the spec) |
+| search by text             | `POST /api/search/smart` (`query`, `page`, `size`, `type`, `takenAfter`, `takenBefore`, `city`, `country`, `albumIds`, `withExif`) | `asset.read`                     |
+| search by metadata         | `POST /api/search/metadata` (the same filters plus `originalFileName`, `order`)                                                    | `asset.read`                     |
+| a thumbnail (next slice)   | `GET /api/assets/{id}/thumbnail?size=thumbnail\|preview`                                                                           | `asset.view`                     |
+| the original (next slice)  | `GET /api/assets/{id}/original`                                                                                                    | `asset.download`                 |
+| a share link (later slice) | `POST /api/shared-links` (`type: INDIVIDUAL`, `assetIds`, `expiresAt`, `allowDownload`)                                            | `sharedLink.create`              |
+
+The key travels in the `x-api-key` header (the `api_key` security scheme). Both searches answer `{ assets: { items, total, count, nextPage } }`
+(`nextPage` is a text holding the page number, or null); the items are `AssetResponseDto` (`id`, `originalFileName`, `type` of `IMAGE`, `VIDEO`,
+`AUDIO`, `OTHER`, `localDateTime`, `width`, `height`, `duration` in milliseconds, `isFavorite`, `isOffline`, and with `withExif` the `exifInfo`
+block: `city`, `country`, `description`, `fileSizeInByte`).
+
+## What the OS keeps of an asset
+
+Only the asset's Immich id (a UUID) is a key. `MediaAsset` (`immich.types.ts`) carries what a screen needs and drops the rest: the path on the NAS,
+the owner record and the face data are not passed on.
+
+## Settings
+
+`IMMICH_API_MODE` (`stub`, the default, or `live`), `IMMICH_BASE_URL`, `IMMICH_OS_API_KEY`, `IMMICH_TIMEOUT_MS`; see both env templates. The stub answers
+from sixty invented assets and contacts nothing. A `live` mode with a missing or malformed address or key fails with `NOT_CONFIGURED` and does not fall back
+to the stub.
+
+## Not in slice 1
+
+The menu and the search screen (slice 2), links to OS records and share links (slice 3), and any connection to the production NAS Immich (its port and keys
+are on the owner's list).
