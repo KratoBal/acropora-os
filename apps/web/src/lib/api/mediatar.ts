@@ -102,9 +102,9 @@ export const mediatarApi = {
       { signal },
     );
   },
-  /** Kézi címke. Ha már van ugyanilyen kézi címke, azt adja vissza. */
+  /** Kézi címke. Ha már van ugyanilyen kézi címke, azt adja vissza (created: false). A válasz {tag, created}. */
   addTag(token: string, assetId: string, input: MediaTagAddInput) {
-    return apiRequest<MediaTagView>(
+    return apiRequest<{ tag: MediaTagView; created: boolean }>(
       `/mediatar/assets/${encodeURIComponent(assetId)}/tags`,
       token,
       { method: "POST", body: JSON.stringify(input) },
