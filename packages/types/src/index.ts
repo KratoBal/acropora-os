@@ -2843,3 +2843,9 @@ export type {
   PartnerTodoItem,
   PartnerTodoKind,
 } from "./partner-overview.js";
+export type {
+  MediaTaggingBatchSummary,
+  MediaTaggingProgress,
+  MediaTaggingUsageToday,
+} from "./media-tagging-status.js";
+export { mediaTaggingStopReasonText } from "./media-tagging-status.js";

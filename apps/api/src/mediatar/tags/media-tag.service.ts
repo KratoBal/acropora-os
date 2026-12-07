@@ -17,6 +17,7 @@ import {
   type MediaTagKind,
   type MediaTagVocabulary,
   type MediaTagView,
+  type MediaTaggingProgress,
   type MediaTaggingRunInput,
   type MediaTaggingRunItem,
   type MediaTaggingRunResult,
@@ -192,6 +193,37 @@ export class MediaTagService {
 
   latestBatches() {
     return this.tags.latestBatches();
+  }
+
+  /**
+   * HOW FAR THE ALBUM IS (task mediatar-cimkezes-allapot): the album's picture count from the library, the pictures the AI finished
+   * with, and the difference as an estimate (`MediaTaggingProgress`). A library that cannot answer gives its code and no count.
+   */
+  async progress(): Promise<MediaTaggingProgress> {
+    const processed = await this.tags.processedCount();
+    const albumId = this.taggingAlbumId();
+    if (albumId === null) return { albumSet: false, processed };
+    try {
+      const album = await this.client.album(albumId);
+      return {
+        albumSet: true,
+        albumName: album.name,
+        albumAssetCount: album.assetCount,
+        processed,
+        remaining: Math.max(0, album.assetCount - processed),
+        libraryError: null,
+      };
+    } catch (error) {
+      if (!(error instanceof ImmichApiError)) throw error;
+      return {
+        albumSet: true,
+        albumName: null,
+        albumAssetCount: null,
+        processed,
+        remaining: null,
+        libraryError: error.code,
+      };
+    }
   }
 
   /** Today's paid calls and tokens against the ceiling. */

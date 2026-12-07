@@ -161,6 +161,7 @@ const SURFACES: Surface[] = [
         { name: "runsOf", call: (u) => c.runsOf(ID, u) },
         { name: "usage", call: (u) => c.usage(u) },
         { name: "batches", call: (u) => c.batches(u) },
+        { name: "progress", call: (u) => c.progress(u) },
         { name: "run", call: (u) => c.run({} as MediaTaggingRunDto, u) },
       ];
     },

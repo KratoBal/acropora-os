@@ -25,6 +25,7 @@ import { useAuth } from "@/components/auth/auth-provider";
 import { PilotThemeRoot } from "@/components/pilot/pilot-ui";
 import { ApiError } from "@/lib/api/client";
 import { mediatarApi } from "@/lib/api/mediatar";
+import { MediaTaggingStatus } from "./media-tagging-status";
 import { MediaAssetLinks } from "./media-asset-links";
 import { MediaImage } from "./media-image";
 import { parseTagFilter, tagFilterGroups } from "./media-tags-format";
@@ -235,6 +236,9 @@ export function MediatarPage() {
           description={mediaErrorMessage(status.errorCode)}
         />
       ) : null}
+
+      {/* the AI tagging's state (mediatar-cimkezes-allapot): closed, its summary line shows today's calls and what is left */}
+      <MediaTaggingStatus token={token} />
 
       <section className="rounded-2xl border border-pilot-grey-200 bg-white p-5">
         <div className="flex flex-wrap items-center gap-3">

@@ -119,6 +119,14 @@ export class MediaTagController {
     return this.tags.latestBatches();
   }
 
+  /** How far the tagging album is: its picture count, the pictures done, the estimated remainder (task mediatar-cimkezes-allapot). */
+  @Get("tagging/progress")
+  @RequirePermissions(PERMISSIONS.MEDIATAR_VIEW)
+  progress(@CurrentUser() user: AuthenticatedUser) {
+    requireInternalWriter(user, LIBRARY);
+    return this.tags.progress();
+  }
+
   /** A tagging run on chosen pictures (one picture a request, under the daily ceiling): a paid model call per picture. */
   @Post("tagging/runs")
   @RequirePermissions(PERMISSIONS.MEDIATAR_VIEW, PERMISSIONS.MEDIATAR_TAG)
