@@ -88,3 +88,16 @@ optional note and who linked it. Nothing of the picture is stored; the details (
 - Routes: `GET /mediatar/links?subjectType&subjectId`, `GET /mediatar/assets/:id/links`, `POST /mediatar/links`, `DELETE /mediatar/links/:id`.
 - Screens: the open-picture dialog of the Mediatar shows where the picture is attached and, with the right, attaches it to a product by name;
   the product page has a "Képek a Mediatárból" card.
+
+## Tags on the screen (os-mediatar-menu, tag screen)
+
+The tags themselves (tables, the AI runner, the routes) are the back end of task `mediatar-ai-cimkezes`; the contract is `packages/types/src/integrations/media-tags.ts`.
+The screen is built to that contract and **shows nothing of it until the server has `GET /mediatar/tag-vocabulary`**: a 404 (or any failure) of that call is the switch,
+no environment variable. With the vocabulary:
+
+- the open-picture dialog has a "Címkék" panel: the tags with their Hungarian names (the latin name as the hint), the source (`AI` with its confidence, or `kézi`), the
+  rejected AI tags struck through and restorable. With `mediatar.tag`: reject (reversible, no question), restore, add a tag from the closed list, delete a HUMAN tag (asks first,
+  because it is a DELETE call);
+- the filter bar has a "Címke" select (kinds as groups, Hungarian labels). Choosing a tag writes `tag=<KIND>:<KEY>` (for example `TAXON:ACROPORA`) to the address and
+  **clears the other filters**: the tag filter stands alone, because the library's search cannot filter an id set, so the other filters could not be applied under paging.
+  Its payoff is an exact count.

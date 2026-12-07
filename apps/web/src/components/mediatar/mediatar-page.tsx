@@ -17,6 +17,7 @@ import {
   type MediaLibraryAsset,
   type MediaLibrarySearchResult,
   type MediaLibraryStatus,
+  type MediaTagVocabulary,
 } from "@acropora/types";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -26,6 +27,8 @@ import { ApiError } from "@/lib/api/client";
 import { mediatarApi } from "@/lib/api/mediatar";
 import { MediaAssetLinks } from "./media-asset-links";
 import { MediaImage } from "./media-image";
+import { parseTagFilter, tagFilterGroups } from "./media-tags-format";
+import { MediaTagsPanel } from "./media-tags-panel";
 import {
   urlChoice,
   urlPage,
@@ -60,6 +63,10 @@ export function MediatarPage() {
   const canView = Boolean(
     session && hasPermission(session.user, PERMISSIONS.MEDIATAR_VIEW),
   );
+  // a címkézés (hozzáadás, elutasítás, törlés) a saját jogát kéri; az olvasás a mediatar.view
+  const canTag = Boolean(
+    session && hasPermission(session.user, PERMISSIONS.MEDIATAR_TAG),
+  );
   // a kapcsoláshoz a termék kezelésének joga is kell (az API is ezt kéri)
   const canManageProducts = Boolean(
     session && hasPermission(session.user, PERMISSIONS.PRODUCTS_MANAGE),
@@ -73,6 +80,7 @@ export function MediatarPage() {
       takenAfter: params.get("from") ?? "",
       takenBefore: params.get("to") ?? "",
       city: params.get("city") ?? "",
+      tag: params.get("tag") ?? "",
     }),
     [params],
   );
@@ -98,6 +106,8 @@ export function MediatarPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<MediaLibraryAsset | null>(null);
+  // A címkék kapcsolója: a szerver szótár-végpontjának léte. Amíg nincs (404) vagy nem válaszol, a képernyő semmit nem mutat belőlük.
+  const [vocabulary, setVocabulary] = useState<MediaTagVocabulary | null>(null);
 
   useEffect(() => {
     if (!canView) return;
@@ -106,6 +116,16 @@ export function MediatarPage() {
       .status(token, controller.signal)
       .then(setStatus)
       .catch(() => setStatus(null));
+    return () => controller.abort();
+  }, [canView, token]);
+
+  useEffect(() => {
+    if (!canView) return;
+    const controller = new AbortController();
+    mediatarApi
+      .tagVocabulary(token, controller.signal)
+      .then(setVocabulary)
+      .catch(() => setVocabulary(null));
     return () => controller.abort();
   }, [canView, token]);
 
@@ -136,6 +156,7 @@ export function MediatarPage() {
   }, [load]);
 
   const filtered = hasMediaFilters(applied);
+  const tagActive = parseTagFilter(applied.tag) !== null;
   const clearFilters = () => {
     setText("");
     setCity("");
@@ -145,6 +166,7 @@ export function MediatarPage() {
       from: null,
       to: null,
       city: null,
+      tag: null,
       page: null,
     });
   };
@@ -183,62 +205,110 @@ export function MediatarPage() {
 
       <section className="rounded-2xl border border-pilot-grey-200 bg-white p-5">
         <div className="flex flex-wrap items-center gap-3">
-          <div className="min-w-[240px] flex-[2_1_320px]">
-            <PilotInput
-              aria-label={
-                status?.smartSearch
-                  ? "Keresés a képek tartalmában"
-                  : "Keresés a fájlnévben"
-              }
-              value={text}
-              onChange={setText}
-              leadingIcon={<Icon name="search" size={17} />}
-              placeholder={
-                status?.smartSearch
-                  ? "Keresés a képek tartalmában…"
-                  : "Keresés a fájlnévben…"
-              }
-              className="h-10"
-            />
-          </div>
-          <PilotSelect
-            chevron
-            aria-label="Fajta"
-            value={applied.type}
-            onChange={(value) => update({ type: value || null, page: null })}
-            className="min-w-[160px] flex-[1_1_170px] [&_select]:h-10"
-          >
-            {MEDIA_TYPE_CHOICES.map((choice) => (
-              <option key={choice.value} value={choice.value}>
-                {choice.label}
-              </option>
-            ))}
-          </PilotSelect>
-          <div className="min-w-[150px] flex-[1_1_160px]">
-            <PilotDateField
-              aria-label="Ettől a naptól"
-              value={applied.takenAfter}
-              onChange={(value) => update({ from: value || null, page: null })}
-              placeholder="Ettől: ÉÉÉÉ. HH. NN."
-            />
-          </div>
-          <div className="min-w-[150px] flex-[1_1_160px]">
-            <PilotDateField
-              aria-label="Eddig a napig"
-              value={applied.takenBefore}
-              onChange={(value) => update({ to: value || null, page: null })}
-              placeholder="Eddig: ÉÉÉÉ. HH. NN."
-            />
-          </div>
-          <div className="min-w-[140px] flex-[1_1_150px]">
-            <PilotInput
-              aria-label="Város"
-              value={city}
-              onChange={setCity}
-              placeholder="Város"
-              className="h-10"
-            />
-          </div>
+          {tagActive ? (
+            <p className="min-w-[240px] flex-[2_1_320px] text-sm text-pilot-grey-600">
+              A címke-szűrő egyedül áll: a szöveg, a fajta, a dátum és a város
+              szűrője ilyenkor nem működik.
+            </p>
+          ) : (
+            <>
+              <div className="min-w-[240px] flex-[2_1_320px]">
+                <PilotInput
+                  aria-label={
+                    status?.smartSearch
+                      ? "Keresés a képek tartalmában"
+                      : "Keresés a fájlnévben"
+                  }
+                  value={text}
+                  onChange={setText}
+                  leadingIcon={<Icon name="search" size={17} />}
+                  placeholder={
+                    status?.smartSearch
+                      ? "Keresés a képek tartalmában…"
+                      : "Keresés a fájlnévben…"
+                  }
+                  className="h-10"
+                />
+              </div>
+              <PilotSelect
+                chevron
+                aria-label="Fajta"
+                value={applied.type}
+                onChange={(value) =>
+                  update({ type: value || null, page: null })
+                }
+                className="min-w-[160px] flex-[1_1_170px] [&_select]:h-10"
+              >
+                {MEDIA_TYPE_CHOICES.map((choice) => (
+                  <option key={choice.value} value={choice.value}>
+                    {choice.label}
+                  </option>
+                ))}
+              </PilotSelect>
+              <div className="min-w-[150px] flex-[1_1_160px]">
+                <PilotDateField
+                  aria-label="Ettől a naptól"
+                  value={applied.takenAfter}
+                  onChange={(value) =>
+                    update({ from: value || null, page: null })
+                  }
+                  placeholder="Ettől: ÉÉÉÉ. HH. NN."
+                />
+              </div>
+              <div className="min-w-[150px] flex-[1_1_160px]">
+                <PilotDateField
+                  aria-label="Eddig a napig"
+                  value={applied.takenBefore}
+                  onChange={(value) =>
+                    update({ to: value || null, page: null })
+                  }
+                  placeholder="Eddig: ÉÉÉÉ. HH. NN."
+                />
+              </div>
+              <div className="min-w-[140px] flex-[1_1_150px]">
+                <PilotInput
+                  aria-label="Város"
+                  value={city}
+                  onChange={setCity}
+                  placeholder="Város"
+                  className="h-10"
+                />
+              </div>
+            </>
+          )}
+          {vocabulary ? (
+            <PilotSelect
+              chevron
+              aria-label="Címke"
+              value={tagActive ? applied.tag : ""}
+              onChange={(value) => {
+                // egy címke kiválasztása a többi szűrőt törli: a kettő nem kombinálható
+                setText("");
+                setCity("");
+                update({
+                  tag: value || null,
+                  q: null,
+                  type: null,
+                  from: null,
+                  to: null,
+                  city: null,
+                  page: null,
+                });
+              }}
+              className="min-w-[170px] flex-[1_1_190px] [&_select]:h-10"
+            >
+              <option value="">Címke: bármelyik</option>
+              {tagFilterGroups(vocabulary).map((group) => (
+                <optgroup key={group.kind} label={group.label}>
+                  {group.options.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </PilotSelect>
+          ) : null}
           {filtered ? (
             <button
               type="button"
@@ -355,6 +425,8 @@ export function MediatarPage() {
           token={token}
           asset={selected}
           canManage={canManageProducts}
+          vocabulary={vocabulary}
+          canTag={canTag}
           onClose={() => setSelected(null)}
         />
       ) : null}
@@ -367,11 +439,15 @@ function MediaDetail({
   token,
   asset,
   canManage,
+  vocabulary,
+  canTag,
   onClose,
 }: {
   token: string;
   asset: MediaLibraryAsset;
   canManage: boolean;
+  vocabulary: MediaTagVocabulary | null;
+  canTag: boolean;
   onClose: () => void;
 }) {
   const closeRef = useRef<HTMLButtonElement | null>(null);
@@ -455,6 +531,14 @@ function MediaDetail({
                 </div>
               ))}
           </dl>
+          {vocabulary ? (
+            <MediaTagsPanel
+              token={token}
+              assetId={asset.id}
+              vocabulary={vocabulary}
+              canTag={canTag}
+            />
+          ) : null}
           <MediaAssetLinks
             token={token}
             assetId={asset.id}

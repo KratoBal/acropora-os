@@ -17,6 +17,7 @@ const NONE: MediaFilters = {
   takenAfter: "",
   takenBefore: "",
   city: "",
+  tag: "",
 };
 
 describe("mediaSearchParams: only what was filled in goes into the request", () => {
@@ -34,6 +35,7 @@ describe("mediaSearchParams: only what was filled in goes into the request", () 
         takenAfter: "2026-06-01",
         takenBefore: "2026-06-30",
         city: " Szeged ",
+        tag: "",
       },
       3,
     );

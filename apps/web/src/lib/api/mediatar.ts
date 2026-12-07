@@ -5,6 +5,9 @@ import type {
   MediaLinkCreateInput,
   MediaLinkSubjectType,
   MediaLinkView,
+  MediaTagAddInput,
+  MediaTagView,
+  MediaTagVocabulary,
 } from "@acropora/types";
 
 import { API_PREFIX } from "./api-prefix";
@@ -58,6 +61,51 @@ export const mediatarApi = {
   removeLink(token: string, linkId: string) {
     return apiRequest<{ ok: true }>(
       `/mediatar/links/${encodeURIComponent(linkId)}`,
+      token,
+      { method: "DELETE" },
+    );
+  },
+  /** A zárt címke-szótárak, magyar címkékkel. Ha a szerveren még nincs (404), a képernyő nem mutat címkét. */
+  tagVocabulary(token: string, signal?: AbortSignal) {
+    return apiRequest<MediaTagVocabulary>("/mediatar/tag-vocabulary", token, {
+      signal,
+    });
+  },
+  /** Egy kép címkéi, az elutasítottak is (rejected: true). */
+  assetTags(token: string, assetId: string, signal?: AbortSignal) {
+    return apiRequest<MediaTagView[]>(
+      `/mediatar/assets/${encodeURIComponent(assetId)}/tags`,
+      token,
+      { signal },
+    );
+  },
+  /** Kézi címke. Ha már van ugyanilyen kézi címke, azt adja vissza. */
+  addTag(token: string, assetId: string, input: MediaTagAddInput) {
+    return apiRequest<MediaTagView>(
+      `/mediatar/assets/${encodeURIComponent(assetId)}/tags`,
+      token,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
+  /** Egy AI-címke elutasítása (visszaállítható, a sor megmarad). */
+  rejectTag(token: string, assetId: string, tagId: string) {
+    return apiRequest<MediaTagView>(
+      `/mediatar/assets/${encodeURIComponent(assetId)}/tags/${encodeURIComponent(tagId)}/reject`,
+      token,
+      { method: "POST" },
+    );
+  },
+  restoreTag(token: string, assetId: string, tagId: string) {
+    return apiRequest<MediaTagView>(
+      `/mediatar/assets/${encodeURIComponent(assetId)}/tags/${encodeURIComponent(tagId)}/restore`,
+      token,
+      { method: "POST" },
+    );
+  },
+  /** Csak kézi címke törlése (AI-címkére a szerver 400-at ad: azt elutasítani kell). */
+  removeTag(token: string, assetId: string, tagId: string) {
+    return apiRequest<{ ok: true }>(
+      `/mediatar/assets/${encodeURIComponent(assetId)}/tags/${encodeURIComponent(tagId)}`,
       token,
       { method: "DELETE" },
     );

@@ -11,6 +11,7 @@ import type {
   MediaLibraryAsset,
   MediaLibrarySearchResult,
   MediaLibraryStatus,
+  MediaTagVocabulary,
   Session,
   UserRole,
 } from "@acropora/types";
@@ -41,6 +42,8 @@ const api = vi.hoisted(() => ({
   assetLinks: vi.fn(),
   createLink: vi.fn(),
   removeLink: vi.fn(),
+  tagVocabulary: vi.fn(),
+  assetTags: vi.fn(),
 }));
 vi.mock("@/lib/api/mediatar", () => ({ mediatarApi: api }));
 vi.mock("@/lib/api/products", () => ({
@@ -100,6 +103,21 @@ const result = (
   ...over,
 });
 
+const TAG_VOCABULARY: MediaTagVocabulary = {
+  version: "media-vocabulary/v1",
+  taxon: {
+    selection: "multi",
+    entries: [{ key: "ACROPORA", labelHu: "Acropora", level: "GENUS" }],
+  },
+  equipment: {
+    selection: "multi",
+    entries: [{ key: "VILAGITAS", labelHu: "Világítás" }],
+  },
+  scene: { selection: "single", entries: [] },
+  quality: { selection: "single", entries: [] },
+  person: { selection: "single", entries: [] },
+};
+
 const STATUS: MediaLibraryStatus = {
   ok: true,
   version: "3.4.2",
@@ -143,6 +161,9 @@ beforeEach(() => {
   );
   api.thumbnail.mockResolvedValue(new Blob(["x"], { type: "image/jpeg" }));
   api.assetLinks.mockResolvedValue([]);
+  // the tags are off until the server has the vocabulary route: 404 by default
+  api.tagVocabulary.mockRejectedValue(new ApiError("x", 404));
+  api.assetTags.mockResolvedValue([]);
   URL.createObjectURL = vi.fn(() => "blob:thumb");
   URL.revokeObjectURL = vi.fn();
 });
@@ -364,6 +385,52 @@ describe("MediatarPage: typing and opening", () => {
     expect(navigation.replace).toHaveBeenCalledWith("/mediatar", {
       scroll: false,
     });
+  });
+
+  it("without the vocabulary route (404) the screen shows nothing of the tags: no filter, no panel in the open picture", async () => {
+    render(<MediatarPage />);
+    fireEvent.click(await screen.findByLabelText("Acropora_1.jpg, megnyitás"));
+    await screen.findByRole("dialog", { name: "Acropora_1.jpg" });
+    expect(api.tagVocabulary).toHaveBeenCalled();
+    expect(screen.queryByLabelText("Címke")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Címkék" })).toBeNull();
+    expect(api.assetTags).not.toHaveBeenCalled();
+  });
+
+  it("with the vocabulary the filter lists the tags by kind, and choosing one clears the other filters and writes the tag to the address", async () => {
+    api.tagVocabulary.mockResolvedValue(TAG_VOCABULARY);
+    navigation.search = new URLSearchParams("q=koral&city=Szeged");
+    render(<MediatarPage />);
+    const select = (await screen.findByLabelText("Címke")) as HTMLSelectElement;
+    expect(
+      [...select.querySelectorAll("optgroup")].map((g) => g.label),
+    ).toEqual(["Faj vagy csoport", "Eszköz"]);
+    fireEvent.change(select, { target: { value: "TAXON:ACROPORA" } });
+    expect(navigation.replace).toHaveBeenCalledWith(
+      "/mediatar?tag=TAXON%3AACROPORA",
+      { scroll: false },
+    );
+  });
+
+  it("a tag in the address is the only filter of the request, the other filters are not shown, and the open picture has the tags panel", async () => {
+    api.tagVocabulary.mockResolvedValue(TAG_VOCABULARY);
+    navigation.search = new URLSearchParams("tag=TAXON:ACROPORA&q=koral");
+    render(<MediatarPage />);
+    await screen.findByText("Acropora_1.jpg");
+    expect(Object.fromEntries(api.search.mock.calls[0]![1])).toEqual({
+      page: "1",
+      size: "48",
+      tag: "TAXON:ACROPORA",
+    });
+    expect(screen.getByText(/A címke-szűrő egyedül áll/)).toBeTruthy();
+    expect(screen.queryByLabelText("Város")).toBeNull();
+    fireEvent.click(screen.getByLabelText("Acropora_1.jpg, megnyitás"));
+    expect(await screen.findByRole("region", { name: "Címkék" })).toBeTruthy();
+    expect(api.assetTags).toHaveBeenCalledWith(
+      "token-1",
+      asset(1).id,
+      expect.anything(),
+    );
   });
 
   it("Escape over the detaching question closes only the question, the open picture stays", async () => {

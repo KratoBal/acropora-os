@@ -19,6 +19,8 @@ export interface MediaFilters {
   takenAfter: string;
   takenBefore: string;
   city: string;
+  /** A címke-szűrő (`taxon:acropora`): egyedül áll, a többi szűrő mellette nem működik (a szerver a saját címke-halmazából ad találatot). */
+  tag: string;
 }
 
 /** A keresés kérése. A szűrők üres értéke kimarad (nem üres szöveggel megy), a nap-határok a nap elejére és végére esnek. */
@@ -29,6 +31,11 @@ export function mediaSearchParams(
   const query = new URLSearchParams();
   query.set("page", String(page));
   query.set("size", String(MEDIA_PAGE_SIZE));
+  // a címke-szűrő egyedül áll: a többi szűrő ilyenkor nem megy a kérésbe, hogy a találat és az oldalszám ne hazudjon
+  if (filters.tag.trim()) {
+    query.set("tag", filters.tag.trim());
+    return query;
+  }
   if (filters.text.trim()) query.set("text", filters.text.trim());
   if (filters.type) query.set("type", filters.type);
   if (/^\d{4}-\d{2}-\d{2}$/.test(filters.takenAfter))
@@ -45,7 +52,8 @@ export function hasMediaFilters(filters: MediaFilters): boolean {
     filters.type ||
     filters.takenAfter ||
     filters.takenBefore ||
-    filters.city.trim(),
+    filters.city.trim() ||
+    filters.tag.trim(),
   );
 }
 
