@@ -93,6 +93,19 @@ optional note and who linked it. Nothing of the picture is stored; the details (
 asset.read access"). The client turns a 400 on these two calls into `not_found` (the id is checked as a UUID before it is sent, so it cannot be a
 malformed id); without it a deleted picture showed as `unavailable` instead of `missing`, and a link to an unknown picture answered 502.
 
+## Tags on the screen (os-mediatar-menu, tag screen)
+
+The tags themselves (tables, the AI runner, the routes) are the back end of task `mediatar-ai-cimkezes`; the contract is `packages/types/src/integrations/media-tags.ts`.
+The screen is built to that contract and **shows nothing of it until the server has `GET /mediatar/tag-vocabulary`**: a 404 (or any failure) of that call is the switch,
+no environment variable. With the vocabulary:
+
+- the open-picture dialog has a "Címkék" panel: the tags with their Hungarian names (the latin name as the hint), the source (`AI` with its confidence, or `kézi`), the
+  rejected AI tags struck through and restorable. With `mediatar.tag`: reject (reversible, no question), restore, add a tag from the closed list, delete a HUMAN tag (asks first,
+  because it is a DELETE call);
+- the filter bar has a "Címke" select (kinds as groups, Hungarian labels). Choosing a tag writes `tag=<KIND>:<KEY>` (for example `TAXON:ACROPORA`) to the address and
+  **clears the other filters**: the tag filter stands alone, because the library's search cannot filter an id set, so the other filters could not be applied under paging.
+  Its payoff is an exact count.
+
 ### The tag search on the server
 
 `GET /mediatar/search?tag=<KIND>:<KEY>` (for example `TAXON:ACROPORA`; capitals, validated by the query DTO and again by the service). The ids of one page and the
