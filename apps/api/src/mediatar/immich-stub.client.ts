@@ -87,6 +87,20 @@ export function stubAlbums(): MediaLibraryAlbum[] {
   ];
 }
 
+/**
+ * Which invented pictures an invented album holds, by their position in `stubAssets()`: the first album the first twelve, the second the
+ * next seven, the third none. The counts are the albums' `assetCount`, so the picker's number and a search inside the album agree.
+ */
+export function stubAlbumAssetIds(albumId: string): string[] {
+  const albums = stubAlbums();
+  const index = albums.findIndex((a) => a.id === albumId);
+  if (index < 0) return [];
+  const start = albums.slice(0, index).reduce((n, a) => n + a.assetCount, 0);
+  return stubAssets()
+    .slice(start, start + albums[index]!.assetCount)
+    .map((a) => a.id);
+}
+
 export class ImmichStubClient extends ImmichClient {
   status(): Promise<MediaLibraryStatus> {
     return Promise.resolve({
@@ -114,6 +128,10 @@ export class ImmichStubClient extends ImmichClient {
       : undefined;
     if (Number.isNaN(after) || Number.isNaN(before))
       throw new ImmichApiError("invalid_query", "a date is not a date");
+    // like the real search: several albums narrow it to the pictures in ALL of them; an album it does not know holds nothing
+    const inAlbums = (query.albumIds ?? []).map(
+      (id) => new Set(stubAlbumAssetIds(id)),
+    );
     // newest first, as the real metadata search answers
     const all = stubAssets()
       .filter((a) => {
@@ -125,6 +143,7 @@ export class ImmichStubClient extends ImmichClient {
               .includes(words)) &&
           (!name || a.fileName.toLowerCase().includes(name)) &&
           (!desc || (a.description ?? "").toLowerCase().includes(desc)) &&
+          inAlbums.every((members) => members.has(a.id)) &&
           (!query.type || a.type === query.type) &&
           (!query.city || a.city === query.city) &&
           (!query.country || a.country === query.country) &&

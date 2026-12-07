@@ -18,6 +18,7 @@ const NONE: MediaFilters = {
   takenAfter: "",
   takenBefore: "",
   city: "",
+  album: "",
   tag: "",
 };
 
@@ -36,6 +37,7 @@ describe("mediaSearchParams: only what was filled in goes into the request", () 
         takenAfter: "2026-06-01",
         takenBefore: "2026-06-30",
         city: " Szeged ",
+        album: "",
         tag: "",
       },
       3,
@@ -56,6 +58,25 @@ describe("mediaSearchParams: only what was filled in goes into the request", () 
     ).toBe(false);
   });
 
+  it("an album goes in as albumId next to the other filters, but a tag stands alone and leaves it out", () => {
+    const album = "00000000-0000-4000-9000-000000000001";
+    expect(
+      Object.fromEntries(
+        mediaSearchParams({ ...NONE, album: ` ${album} `, city: "Szeged" }, 1),
+      ),
+    ).toEqual({
+      page: "1",
+      size: String(MEDIA_PAGE_SIZE),
+      city: "Szeged",
+      albumId: album,
+    });
+    expect(
+      mediaSearchParams({ ...NONE, album, tag: "TAXON:ACROPORA" }, 1).has(
+        "albumId",
+      ),
+    ).toBe(false);
+  });
+
   it("hasMediaFilters sees every filter, and blanks do not count", () => {
     expect(hasMediaFilters(NONE)).toBe(false);
     expect(hasMediaFilters({ ...NONE, text: "  " })).toBe(false);
@@ -65,6 +86,7 @@ describe("mediaSearchParams: only what was filled in goes into the request", () 
       { takenAfter: "2026-01-01" },
       { takenBefore: "2026-01-01" },
       { city: "Pécs" },
+      { album: "00000000-0000-4000-9000-000000000001" },
     ])
       expect(
         hasMediaFilters({ ...NONE, ...patch }),

@@ -41,8 +41,17 @@ export function httpFor(error: ImmichApiError): HttpException {
   }
 }
 
-/** What the search route takes: the library's own filters, or a tag (`<KIND>:<KEY>`, for example `TAXON:ACROPORA`) that stands alone. */
-export type MediatarSearchRequest = MediaLibrarySearchQuery & { tag?: string };
+/**
+ * What the search route takes: the library's own filters (an album is one of them, as `albumId`), or a tag (`<KIND>:<KEY>`, for example
+ * `TAXON:ACROPORA`) that stands alone.
+ */
+export type MediatarSearchRequest = Omit<
+  MediaLibrarySearchQuery,
+  "albumIds"
+> & {
+  tag?: string;
+  albumId?: string;
+};
 
 /** At most this many asks of the library at once when a tag's pictures are looked up one by one. */
 const LIBRARY_CONCURRENCY = 5;
@@ -59,7 +68,7 @@ const LIBRARY_FILTERS = [
   "takenBefore",
   "city",
   "country",
-  "albumIds",
+  "albumId",
 ] as const;
 
 @Injectable()
@@ -76,7 +85,12 @@ export class MediatarService {
 
   search(query: MediatarSearchRequest): Promise<MediaLibrarySearchResult> {
     if (query.tag !== undefined) return this.searchByTag(query, query.tag);
-    return this.mapped(() => this.client.search(query));
+    const { albumId, tag: _tag, ...filters } = query;
+    return this.mapped(() =>
+      this.client.search(
+        albumId === undefined ? filters : { ...filters, albumIds: [albumId] },
+      ),
+    );
   }
 
   /**
