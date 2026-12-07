@@ -1,0 +1,82 @@
+import { Type } from "class-transformer";
+import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Matches,
+  Max,
+  Min,
+} from "class-validator";
+
+import {
+  MEDIA_LIBRARY_THUMBNAIL_SIZES,
+  MEDIA_TAG_KINDS,
+  type MediaLibraryThumbnailSize,
+  type MediaTagKind,
+} from "@acropora/types";
+
+import { MAX_RUN_ASSETS } from "./media-tag.service.js";
+
+/** `POST /mediatar/assets/:id/tags`: a key of the kind's list (the service checks the list itself). */
+export class MediaTagAddDto {
+  @IsIn(MEDIA_TAG_KINDS)
+  kind!: MediaTagKind;
+
+  @IsString()
+  @Matches(/^[A-Z][A-Z0-9_]{0,63}$/)
+  key!: string;
+}
+
+/** `POST /mediatar/tagging/runs`: chosen pictures, the size sent and the provider's detail. */
+export class MediaTaggingRunDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(MAX_RUN_ASSETS)
+  @IsUUID("all", { each: true })
+  assetIds!: string[];
+
+  @IsIn(MEDIA_LIBRARY_THUMBNAIL_SIZES)
+  imageSize!: MediaLibraryThumbnailSize;
+
+  @IsIn(["low", "high"])
+  detail!: "low" | "high";
+
+  /** False: the answer is only recorded on the run row (two sizes of one picture compared), no tag is written. */
+  @IsOptional()
+  @IsBoolean()
+  apply?: boolean;
+
+  /** True: a picture already tagged in this size and detail is tagged again. */
+  @IsOptional()
+  @IsBoolean()
+  force?: boolean;
+}
+
+/** The tag filter of the search, for the search's own query (murena's side reads it). */
+export class MediaTagFilterDto {
+  @IsIn(MEDIA_TAG_KINDS)
+  kind!: MediaTagKind;
+
+  @IsString()
+  @Matches(/^[A-Z][A-Z0-9_]{0,63}$/)
+  key!: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  size?: number;
+}
