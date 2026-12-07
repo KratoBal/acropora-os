@@ -512,6 +512,28 @@ describe("ImmichHttpClient.thumbnail", () => {
       );
   });
 
+  it("an answer that DECLARES more than 10 MB is refused before its body is read", async () => {
+    let bodyRead = false;
+    const impl = (async () =>
+      ({
+        ok: true,
+        status: 200,
+        headers: new Headers({
+          "content-type": "image/jpeg",
+          "content-length": String(10 * 1024 * 1024 + 1),
+        }),
+        arrayBuffer: async () => {
+          bodyRead = true;
+          return new ArrayBuffer(8);
+        },
+      }) as unknown as Response) as unknown as typeof fetch;
+    await assert.rejects(
+      new ImmichHttpClient(CONFIG, impl).thumbnail(ID, "thumbnail"),
+      (e: Error) => e instanceof ImmichApiError && e.code === "bad_response",
+    );
+    assert.equal(bodyRead, false);
+  });
+
   it("an id that is not a UUID or a size other than thumbnail and preview never reaches the network", async () => {
     const f = image();
     const c = new ImmichHttpClient(CONFIG, f.impl);

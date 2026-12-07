@@ -388,6 +388,8 @@ function MediaImage({
     if (!near) return;
     const controller = new AbortController();
     let made: string | null = null;
+    // another picture (or size) starts blank: the address of the previous one was revoked by the cleanup, so showing it would be a broken image
+    setUrl(null);
     setFailed(false);
     mediatarApi
       .thumbnail(token, assetId, size, controller.signal)

@@ -240,6 +240,13 @@ export class ImmichHttpClient extends ImmichClient {
       response.headers.get("content-type")?.split(";")[0]?.trim() ?? "";
     if (!/^image\/(jpeg|webp|png)$/.test(contentType))
       throw new ImmichApiError("bad_response", "the thumbnail is not an image");
+    // the declared length is checked BEFORE the body is read: an answer that says it is over the limit is never pulled into memory
+    const declared = Number(response.headers.get("content-length"));
+    if (Number.isFinite(declared) && declared > MAX_THUMBNAIL_BYTES)
+      throw new ImmichApiError(
+        "bad_response",
+        "the thumbnail has an unexpected size",
+      );
     const bytes = Buffer.from(await response.arrayBuffer());
     if (bytes.length === 0 || bytes.length > MAX_THUMBNAIL_BYTES)
       throw new ImmichApiError(

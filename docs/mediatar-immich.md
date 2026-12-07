@@ -29,11 +29,19 @@ block: `city`, `country`, `description`, `fileSizeInByte`).
 Only the asset's Immich id (a UUID) is a key. `MediaLibraryAsset` (`packages/types/src/integrations/media-library.ts`, shared with the web app) carries what a screen needs and drops the rest: the path on the NAS,
 the owner record and the face data are not passed on.
 
+## Whose library the OS reads (decision, acrobot 2026-12-07 08:4x)
+
+On the NAS Immich the OS key belongs to a **separate, business Immich account** (for example `acropora-os`), **not** to anyone's personal account. The OS reads with one key, and whatever that account's library sees is seen by every user with `mediatar.view` (OWNER, ADMIN, MANAGER by their role): a personal library behind the key would be a library shown to all of them. Business albums reach the business account through sharing or Immich's partner sharing. `sharedLink.delete` deletes EVERY shared link of the key's account, which is another reason the account is separate. The owner's NAS steps are in nautilus's `immich-reggeli-lista.md`, point 2.
+
 ## The key travels in a header
 
 Over plain `http` the key and every picture are readable on the path. The stage Immich is on the private network (`10.20.0.3`); a connection to the NAS goes over the tailnet or `https`, never plain http across the open internet.
 
 The key's seven rights: `asset.read`, `asset.view`, `asset.download`, `album.read`, `sharedLink.read`, `sharedLink.create`, `sharedLink.delete`.
+
+## Pictures and the right to look
+
+A thumbnail is answered with `Cache-Control: private, max-age=3600`: after someone's `mediatar.view` is taken away, their browser still shows the pictures it already loaded for up to an hour (new ones are refused at once). For an internal tool that is accepted, and said here.
 
 ## Settings
 
