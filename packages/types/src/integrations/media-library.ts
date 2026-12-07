@@ -1,0 +1,92 @@
+/**
+ * THE MEDIA LIBRARY (Mediatár) AS THE OS SHOWS IT (task os-mediatar-menu).
+ *
+ * The files live in Immich, on the NAS; the OS searches, opens and links them and never copies one. These shapes are the OS's own: the
+ * browser does not see Immich's response format, so a change on the Immich side stays in the API client (`apps/api/src/mediatar/`).
+ * The fields were read from Immich's OpenAPI document, release v3.4.2 (docs/mediatar-immich.md).
+ */
+
+export const MEDIA_LIBRARY_ASSET_TYPES = [
+  "IMAGE",
+  "VIDEO",
+  "AUDIO",
+  "OTHER",
+] as const;
+export type MediaLibraryAssetType = (typeof MEDIA_LIBRARY_ASSET_TYPES)[number];
+
+/**
+ * Why the media library cannot answer right now. Each one is a different fix, so they stay apart: `not_configured` is a deployment
+ * setting, `unauthorized` is the API key (revoked or refused) and `forbidden` a right the key lacks, `unreachable` and `timeout` are the
+ * network or Immich being down, `upstream_error` is Immich answering with an error status, `bad_response` is an answer that does not fit
+ * the shape the OS depends on (a version mismatch worth reporting), and `invalid_query` is a search the OS refused to send.
+ */
+export type MediaLibraryErrorCode =
+  | "not_configured"
+  | "invalid_query"
+  | "unauthorized"
+  | "forbidden"
+  | "upstream_error"
+  | "unreachable"
+  | "timeout"
+  | "bad_response";
+
+export interface MediaLibraryStatus {
+  /** True only when the server answered AND the API key was accepted (a one-item search proves the key; the ping alone does not). */
+  ok: boolean;
+  /** `major.minor.patch` of the Immich server, when it said so. */
+  version: string | null;
+  errorCode: MediaLibraryErrorCode | null;
+  /** Which client answered: the real one, or the test double (a screen can say "demo data"). */
+  mode: "live" | "stub";
+}
+
+export interface MediaLibraryAsset {
+  /** The Immich asset id (a UUID): the only thing a link in the OS stores. */
+  id: string;
+  type: MediaLibraryAssetType;
+  fileName: string;
+  mimeType: string | null;
+  /** When it was taken (camera local time, no time zone), as Immich derives it from the file. */
+  takenAt: string;
+  width: number | null;
+  height: number | null;
+  /** Videos only, in milliseconds (Immich's unit). */
+  durationMs: number | null;
+  fileSizeBytes: number | null;
+  city: string | null;
+  country: string | null;
+  description: string | null;
+  isFavorite: boolean;
+  /** Immich lists the file but cannot find it on disk (the NAS share is not mounted, the file was moved). */
+  isOffline: boolean;
+}
+
+/**
+ * What a search can ask. `text` is a natural-language search (Immich's smart search) when the server has it on; when smart search is off
+ * (a server without its machine-learning service) the text is searched in the file name. `fileName` and `description` are substring
+ * searches of their own fields.
+ */
+export interface MediaLibrarySearchQuery {
+  text?: string;
+  fileName?: string;
+  description?: string;
+  type?: MediaLibraryAssetType;
+  takenAfter?: string;
+  takenBefore?: string;
+  city?: string;
+  country?: string;
+  albumIds?: string[];
+  /** 1-based. */
+  page?: number;
+  /** 1 to 200; the default is 50. */
+  size?: number;
+}
+
+export interface MediaLibrarySearchResult {
+  items: MediaLibraryAsset[];
+  /** The number of matches Immich reports for the whole search, not for this page. */
+  total: number;
+  page: number;
+  /** The next page number, or null when this was the last. */
+  nextPage: number | null;
+}

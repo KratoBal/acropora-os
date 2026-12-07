@@ -1,0 +1,99 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import { ImmichApiError } from "./immich-api.error.js";
+import { ImmichStubClient, stubAssets } from "./immich-stub.client.js";
+
+const stub = new ImmichStubClient();
+
+describe("the test double answers like the real client does", () => {
+  it("says it is the stub, reachable, with a version that cannot be mistaken for a real one", async () => {
+    assert.deepEqual(await stub.status(), {
+      ok: true,
+      version: "0.0.0-stub",
+      errorCode: null,
+      mode: "stub",
+    });
+  });
+
+  it("holds sixty invented assets with distinct UUID ids and no real name or place", () => {
+    const all = stubAssets();
+    assert.equal(all.length, 60);
+    assert.equal(new Set(all.map((a) => a.id)).size, 60);
+    assert.ok(
+      all.every((a) =>
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/.test(
+          a.id,
+        ),
+      ),
+    );
+    assert.ok(all.every((a) => a.description?.startsWith("Demo:")));
+  });
+
+  it("pages newest first, with the total of the whole search and the next page number", async () => {
+    const first = await stub.search({ size: 25 });
+    assert.deepEqual(
+      [first.items.length, first.total, first.page, first.nextPage],
+      [25, 60, 1, 2],
+    );
+    const last = await stub.search({ size: 25, page: 3 });
+    assert.deepEqual([last.items.length, last.nextPage], [10, null]);
+    const dates = first.items.map((a) => a.takenAt);
+    assert.deepEqual([...dates].sort().reverse(), dates);
+    const seen = new Set<string>();
+    for (const p of [1, 2, 3])
+      for (const a of (await stub.search({ size: 25, page: p })).items)
+        seen.add(a.id);
+    assert.equal(seen.size, 60);
+  });
+
+  it("filters by type, city, country, text, file name and date range together", async () => {
+    const videos = await stub.search({ type: "VIDEO", size: 200 });
+    assert.ok(
+      videos.items.length > 0 && videos.items.every((a) => a.type === "VIDEO"),
+    );
+    const szeged = await stub.search({ city: "Szeged", size: 200 });
+    assert.ok(
+      szeged.items.length > 0 && szeged.items.every((a) => a.city === "Szeged"),
+    );
+    const zoa = await stub.search({ text: "zoanthus", size: 200 });
+    assert.ok(
+      zoa.items.length > 0 &&
+        zoa.items.every((a) => /zoanthus/i.test(a.fileName + a.description)),
+    );
+    const byName = await stub.search({ fileName: "euphyllia_00", size: 200 });
+    assert.ok(
+      byName.items.every((a) =>
+        a.fileName.toLowerCase().includes("euphyllia_00"),
+      ),
+    );
+    const june = await stub.search({
+      takenAfter: "2026-06-01",
+      takenBefore: "2026-06-30T23:59:59",
+      size: 200,
+    });
+    assert.ok(
+      june.items.length > 0 &&
+        june.items.every((a) => a.takenAt.startsWith("2026-06")),
+    );
+    const none = await stub.search({ text: "no such thing" });
+    assert.deepEqual(
+      [none.items.length, none.total, none.nextPage],
+      [0, 0, null],
+    );
+  });
+
+  it("refuses a bad page, size or date the way the real client does (INVALID_QUERY)", () => {
+    for (const q of [
+      { page: 0 },
+      { size: 0 },
+      { size: 201 },
+      { takenAfter: "soon" },
+    ])
+      assert.throws(
+        () => stub.search(q),
+        (e: Error) => e instanceof ImmichApiError && e.code === "invalid_query",
+        JSON.stringify(q),
+      );
+  });
+});
