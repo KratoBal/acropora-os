@@ -191,11 +191,23 @@ export class ImmichHttpClient extends ImmichClient {
         await this.call("POST", "/search/metadata", { page: 1, size: 1 }, true),
         1,
       );
-      return { ok: true, version, errorCode: null, mode: "live" };
+      return {
+        ok: true,
+        version,
+        errorCode: null,
+        mode: "live",
+        smartSearch: this.config.smartSearch,
+      };
     } catch (error) {
       const errorCode: MediaLibraryErrorCode =
         error instanceof ImmichApiError ? error.code : "unreachable";
-      return { ok: false, version, errorCode, mode: "live" };
+      return {
+        ok: false,
+        version,
+        errorCode,
+        mode: "live",
+        smartSearch: this.config.smartSearch,
+      };
     }
   }
 

@@ -383,6 +383,7 @@ describe("ImmichHttpClient.status: ok only when the server answered AND the key 
       version: "3.4.2",
       errorCode: null,
       mode: "live",
+      smartSearch: true,
     });
     assert.deepEqual(
       f.calls.map((c) => `${c.method} ${c.url}`),
@@ -426,8 +427,8 @@ describe("ImmichHttpClient.status: ok only when the server answered AND the key 
         fake(responses).impl,
       ).status();
       assert.deepEqual(
-        [s.ok, s.errorCode, s.version, s.mode],
-        [false, code, version, "live"],
+        [s.ok, s.errorCode, s.version, s.mode, s.smartSearch],
+        [false, code, version, "live", true],
       );
     }
   });

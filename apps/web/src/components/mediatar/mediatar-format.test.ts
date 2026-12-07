@@ -1,0 +1,114 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  MEDIA_PAGE_SIZE,
+  formatDuration,
+  formatFileSize,
+  formatTaken,
+  hasMediaFilters,
+  mediaErrorMessage,
+  mediaSearchParams,
+  type MediaFilters,
+} from "./mediatar-format";
+
+const NONE: MediaFilters = {
+  text: "",
+  type: "",
+  takenAfter: "",
+  takenBefore: "",
+  city: "",
+};
+
+describe("mediaSearchParams: only what was filled in goes into the request", () => {
+  it("an empty search is the page and the size, nothing else", () => {
+    expect(mediaSearchParams(NONE, 1).toString()).toBe(
+      `page=1&size=${MEDIA_PAGE_SIZE}`,
+    );
+  });
+
+  it("the filters are trimmed, the day limits cover the whole day, an unfinished date is dropped", () => {
+    const q = mediaSearchParams(
+      {
+        text: "  koral ",
+        type: "VIDEO",
+        takenAfter: "2026-06-01",
+        takenBefore: "2026-06-30",
+        city: " Szeged ",
+      },
+      3,
+    );
+    expect(Object.fromEntries(q)).toEqual({
+      page: "3",
+      size: String(MEDIA_PAGE_SIZE),
+      text: "koral",
+      type: "VIDEO",
+      takenAfter: "2026-06-01T00:00:00.000Z",
+      takenBefore: "2026-06-30T23:59:59.999Z",
+      city: "Szeged",
+    });
+    expect(
+      mediaSearchParams({ ...NONE, takenAfter: "2026-06" }, 1).has(
+        "takenAfter",
+      ),
+    ).toBe(false);
+  });
+
+  it("hasMediaFilters sees every filter, and blanks do not count", () => {
+    expect(hasMediaFilters(NONE)).toBe(false);
+    expect(hasMediaFilters({ ...NONE, text: "  " })).toBe(false);
+    for (const patch of [
+      { text: "x" },
+      { type: "IMAGE" as const },
+      { takenAfter: "2026-01-01" },
+      { takenBefore: "2026-01-01" },
+      { city: "Pécs" },
+    ])
+      expect(
+        hasMediaFilters({ ...NONE, ...patch }),
+        JSON.stringify(patch),
+      ).toBe(true);
+  });
+});
+
+describe("mediaErrorMessage: every code its own sentence, never the server's text", () => {
+  it("names the fix for each code", () => {
+    const codes = [
+      "not_configured",
+      "unauthorized",
+      "forbidden",
+      "unreachable",
+      "timeout",
+      "upstream_error",
+      "bad_response",
+      "invalid_query",
+      "not_found",
+    ];
+    const sentences = codes.map(mediaErrorMessage);
+    // unreachable and timeout share one: the same fix (try again)
+    expect(new Set(sentences).size).toBe(codes.length - 1);
+    for (const s of sentences) expect(s).toMatch(/[áéíóöőúüű]/);
+    expect(mediaErrorMessage(undefined)).toBe("A fotótár nem érhető el.");
+    expect(mediaErrorMessage("something-new")).toBe("A fotótár nem érhető el.");
+  });
+});
+
+describe("the display formats", () => {
+  it("formatTaken reads the local time from the text, no time zone shift", () => {
+    expect(formatTaken("2026-06-12T10:15:00.000Z")).toBe("2026. 06. 12. 10:15");
+    expect(formatTaken("2026-06-12 10:15:00")).toBe("2026. 06. 12. 10:15");
+    expect(formatTaken("nem dátum")).toBe("nem dátum");
+  });
+
+  it("formatFileSize: KB under a megabyte (at least 1), then MB with one decimal; empty for a missing size", () => {
+    expect(formatFileSize(null)).toBe("");
+    expect(formatFileSize(10)).toBe("1 KB");
+    expect(formatFileSize(512 * 1024)).toBe("512 KB");
+    expect(formatFileSize(4_100_000)).toMatch(/^3,9 MB$/);
+  });
+
+  it("formatDuration: minutes and two-digit seconds; empty for a picture", () => {
+    expect(formatDuration(null)).toBe("");
+    expect(formatDuration(12_000)).toBe("0:12");
+    expect(formatDuration(75_400)).toBe("1:15");
+  });
+});

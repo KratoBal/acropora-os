@@ -23,6 +23,7 @@ class UnconfiguredImmichClient extends ImmichClient {
       version: null,
       errorCode: this.reason.code,
       mode: "live",
+      smartSearch: false,
     });
   }
   search(_query: MediaLibrarySearchQuery): Promise<MediaLibrarySearchResult> {

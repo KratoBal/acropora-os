@@ -577,6 +577,13 @@ const mainNavigationGroups: AppNavigationGroup[] = [
         entryId: "game",
       },
       {
+        // a fotó- és videótár keresése (os-mediatar-menu); a fájlok az Immichben maradnak
+        href: "/mediatar",
+        label: "Mediatár",
+        icon: "box",
+        entryId: "mediatar",
+      },
+      {
         // belső szerkesztői modul a teszten (S4): a többi belső próbafelület mellett
         href: KNOWLEDGE_BASE_PATH,
         label: "Tudásbázis",

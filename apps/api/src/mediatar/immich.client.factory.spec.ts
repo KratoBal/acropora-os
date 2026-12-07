@@ -67,6 +67,7 @@ describe("immichClientFor: the stub unless live is asked for, and live never fal
         version: null,
         errorCode: "not_configured",
         mode: "live",
+        smartSearch: false,
       });
     }
   });

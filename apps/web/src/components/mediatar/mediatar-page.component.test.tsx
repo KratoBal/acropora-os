@@ -1,0 +1,342 @@
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import type {
+  MediaLibraryAsset,
+  MediaLibrarySearchResult,
+  MediaLibraryStatus,
+  Session,
+  UserRole,
+} from "@acropora/types";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { ApiError } from "@/lib/api/client";
+import { MediatarPage } from "./mediatar-page";
+
+/** A Mediatár képernyője (os-mediatar-menu, 2. szelet). */
+vi.mock("next/font/local", () => ({
+  default: () => ({ className: "pilot-inter-stub" }),
+}));
+const navigation = vi.hoisted(() => ({
+  push: vi.fn(),
+  replace: vi.fn(),
+  search: new URLSearchParams(),
+}));
+vi.mock("next/navigation", () => ({
+  useRouter: () => navigation,
+  usePathname: () => "/mediatar",
+  useSearchParams: () => navigation.search,
+}));
+
+const api = vi.hoisted(() => ({
+  status: vi.fn(),
+  search: vi.fn(),
+  thumbnail: vi.fn(),
+}));
+vi.mock("@/lib/api/mediatar", () => ({ mediatarApi: api }));
+
+const auth = vi.hoisted(() => ({ role: "MANAGER" as UserRole }));
+vi.mock("@/components/auth/auth-provider", () => ({
+  useAuth: () => ({
+    session: {
+      id: "s",
+      token: "token-1",
+      expiresAt: "2099-01-01T00:00:00.000Z",
+      user: {
+        id: "u",
+        email: "u@acropora.local",
+        displayName: "U",
+        role: auth.role,
+        customerId: null,
+        supplierId: null,
+      },
+    } satisfies Session,
+  }),
+}));
+
+const asset = (
+  n: number,
+  over: Partial<MediaLibraryAsset> = {},
+): MediaLibraryAsset => ({
+  id: `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
+  type: "IMAGE",
+  fileName: `Acropora_${n}.jpg`,
+  mimeType: "image/jpeg",
+  takenAt: "2026-06-12T10:15:00.000Z",
+  width: 4032,
+  height: 3024,
+  durationMs: null,
+  fileSizeBytes: 4_100_000,
+  city: "Szeged",
+  country: "Magyarország",
+  description: "Demo: Acropora",
+  isFavorite: false,
+  isOffline: false,
+  ...over,
+});
+
+const result = (
+  items: MediaLibraryAsset[],
+  total = items.length,
+): MediaLibrarySearchResult => ({
+  items,
+  total,
+  page: 1,
+  nextPage: null,
+});
+
+const STATUS: MediaLibraryStatus = {
+  ok: true,
+  version: "3.4.2",
+  errorCode: null,
+  mode: "live",
+  smartSearch: false,
+};
+
+/** A controllable IntersectionObserver: `visible()` reports every observed element as on screen (the page asks for thumbnails only then). */
+const observers = vi.hoisted(() => ({
+  callbacks: [] as Array<() => void>,
+  auto: true,
+}));
+class FakeObserver {
+  constructor(private readonly callback: IntersectionObserverCallback) {
+    const fire = () =>
+      this.callback(
+        [{ isIntersecting: true } as IntersectionObserverEntry],
+        this as unknown as IntersectionObserver,
+      );
+    if (observers.auto) queueMicrotask(fire);
+    else observers.callbacks.push(fire);
+  }
+  observe() {}
+  disconnect() {}
+  unobserve() {}
+}
+
+beforeEach(() => {
+  observers.auto = true;
+  observers.callbacks = [];
+  vi.stubGlobal("IntersectionObserver", FakeObserver);
+  navigation.search = new URLSearchParams();
+  auth.role = "MANAGER";
+  api.status.mockResolvedValue(STATUS);
+  api.search.mockResolvedValue(
+    result([
+      asset(1),
+      asset(2, { type: "VIDEO", durationMs: 12_000, fileName: "Clip_2.mp4" }),
+    ]),
+  );
+  api.thumbnail.mockResolvedValue(new Blob(["x"], { type: "image/jpeg" }));
+  URL.createObjectURL = vi.fn(() => "blob:thumb");
+  URL.revokeObjectURL = vi.fn();
+});
+afterEach(async () => {
+  // unmount first and let the pending microtasks settle, so a late thumbnail request of this test cannot count in the next one
+  cleanup();
+  await Promise.resolve();
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+  vi.useRealTimers();
+});
+
+describe("MediatarPage: the results", () => {
+  it("lists the assets with their name and date, asks the API for each thumbnail, and shows the total", async () => {
+    render(<MediatarPage />);
+    expect(await screen.findByText("Acropora_1.jpg")).toBeTruthy();
+    expect(screen.getByText("Clip_2.mp4")).toBeTruthy();
+    expect(screen.getAllByText("2026. 06. 12. 10:15").length).toBe(2);
+    expect(screen.getByText("▶ 0:12")).toBeTruthy();
+    expect(screen.getByText("2 találat")).toBeTruthy();
+    await waitFor(() => expect(api.thumbnail).toHaveBeenCalledTimes(2));
+    expect(api.thumbnail.mock.calls.map((c) => c[2])).toEqual([
+      "thumbnail",
+      "thumbnail",
+    ]);
+    expect(api.thumbnail.mock.calls[0]![0]).toBe("token-1");
+    // the first request: page 1 with the page size, no filters
+    expect(api.search.mock.calls[0]![1].toString()).toBe("page=1&size=48");
+  });
+
+  it("says so when the library is empty, and offers clearing only when filters are on", async () => {
+    api.search.mockResolvedValue(result([]));
+    const { unmount } = render(<MediatarPage />);
+    expect(await screen.findByText("A fotótár üres")).toBeTruthy();
+    expect(screen.queryByText("Szűrők törlése")).toBeNull();
+    unmount();
+    navigation.search = new URLSearchParams("type=VIDEO");
+    render(<MediatarPage />);
+    expect(await screen.findByText("Nincs találat")).toBeTruthy();
+    fireEvent.click(screen.getAllByText("Szűrők törlése")[0]!);
+    expect(navigation.replace).toHaveBeenCalledWith("/mediatar", {
+      scroll: false,
+    });
+  });
+
+  it("the filters in the URL become the search request", async () => {
+    navigation.search = new URLSearchParams(
+      "q=koral&type=VIDEO&from=2026-06-01&to=2026-06-30&city=Szeged&page=2",
+    );
+    render(<MediatarPage />);
+    await screen.findByText("Acropora_1.jpg");
+    expect(Object.fromEntries(api.search.mock.calls[0]![1])).toEqual({
+      page: "2",
+      size: "48",
+      text: "koral",
+      type: "VIDEO",
+      takenAfter: "2026-06-01T00:00:00.000Z",
+      takenBefore: "2026-06-30T23:59:59.999Z",
+      city: "Szeged",
+    });
+  });
+});
+
+describe("MediatarPage: thumbnails load only near the screen", () => {
+  it("asks for none while the images are far away, and for each when it comes near", async () => {
+    observers.auto = false;
+    render(<MediatarPage />);
+    await screen.findByText("Acropora_1.jpg");
+    expect(api.thumbnail).not.toHaveBeenCalled();
+    await act(async () => {
+      observers.callbacks.forEach((fire) => fire());
+    });
+    await waitFor(() => expect(api.thumbnail).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe("MediatarPage: what it says when the library is not what it should be", () => {
+  it("the stub is announced as demo data", async () => {
+    api.status.mockResolvedValue({
+      ...STATUS,
+      mode: "stub",
+      version: "0.0.0-stub",
+    });
+    render(<MediatarPage />);
+    expect(await screen.findByText("Bemutató adatok")).toBeTruthy();
+  });
+
+  it("a live library that does not answer is a danger alert with the sentence of its code", async () => {
+    api.status.mockResolvedValue({
+      ...STATUS,
+      ok: false,
+      version: null,
+      errorCode: "unauthorized",
+    });
+    render(<MediatarPage />);
+    expect(await screen.findByText("A fotótár nem válaszol")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "A fotótár elutasította az OS kulcsát. Szólj a rendszergazdának.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("a failed search shows the sentence of the server's code, never the server's own text, with a retry", async () => {
+    api.search.mockRejectedValueOnce(
+      new ApiError("ImmichApiError: secret detail", 502, "unreachable"),
+    );
+    render(<MediatarPage />);
+    expect(
+      await screen.findByText(
+        "A fotótár most nem érhető el. Próbáld újra egy perc múlva.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText(/secret detail/)).toBeNull();
+    fireEvent.click(screen.getByText("Újrapróbálás"));
+    expect(await screen.findByText("Acropora_1.jpg")).toBeTruthy();
+  });
+
+  it("the search box says what it searches: the file name, or the content when smart search is on", async () => {
+    const { unmount } = render(<MediatarPage />);
+    expect(await screen.findByLabelText("Keresés a fájlnévben")).toBeTruthy();
+    unmount();
+    api.status.mockResolvedValue({ ...STATUS, smartSearch: true });
+    render(<MediatarPage />);
+    expect(
+      await screen.findByLabelText("Keresés a képek tartalmában"),
+    ).toBeTruthy();
+  });
+});
+
+describe("MediatarPage: the right to look", () => {
+  it("without mediatar.view nothing is requested", async () => {
+    auth.role = "SALES";
+    render(<MediatarPage />);
+    expect(
+      await screen.findByText("Nincs jogosultságod a Mediatárhoz"),
+    ).toBeTruthy();
+    expect(api.status).not.toHaveBeenCalled();
+    expect(api.search).not.toHaveBeenCalled();
+  });
+});
+
+describe("MediatarPage: typing and opening", () => {
+  it("typing in the search box writes the URL after a pause, and back to page 1", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(<MediatarPage />);
+    await screen.findByText("Acropora_1.jpg");
+    fireEvent.change(screen.getByLabelText("Keresés a fájlnévben"), {
+      target: { value: "bohóchal" },
+    });
+    expect(navigation.replace).not.toHaveBeenCalled();
+    await act(async () => {
+      vi.advanceTimersByTime(350);
+    });
+    expect(navigation.replace).toHaveBeenCalledWith(
+      "/mediatar?q=boh%C3%B3chal",
+      { scroll: false },
+    );
+  });
+
+  it("choosing the type writes the URL at once", async () => {
+    render(<MediatarPage />);
+    await screen.findByText("Acropora_1.jpg");
+    fireEvent.change(screen.getByLabelText("Fajta"), {
+      target: { value: "VIDEO" },
+    });
+    expect(navigation.replace).toHaveBeenCalledWith("/mediatar?type=VIDEO", {
+      scroll: false,
+    });
+  });
+
+  it("opening an asset shows a preview and its details; Escape closes it", async () => {
+    render(<MediatarPage />);
+    fireEvent.click(await screen.findByLabelText("Acropora_1.jpg, megnyitás"));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Acropora_1.jpg",
+    });
+    expect(within(dialog).getByText("4032 × 3024")).toBeTruthy();
+    expect(within(dialog).getByText("Szeged, Magyarország")).toBeTruthy();
+    expect(within(dialog).getByText("Demo: Acropora")).toBeTruthy();
+    await waitFor(() =>
+      expect(api.thumbnail.mock.calls.some((c) => c[2] === "preview")).toBe(
+        true,
+      ),
+    );
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("an offline asset says the file cannot be reached in Immich", async () => {
+    api.search.mockResolvedValue(result([asset(3, { isOffline: true })]));
+    render(<MediatarPage />);
+    fireEvent.click(await screen.findByLabelText("Acropora_3.jpg, megnyitás"));
+    expect(
+      await screen.findByText("A fájl most nem érhető el az Immichben"),
+    ).toBeTruthy();
+  });
+
+  it("a thumbnail that cannot be loaded says so instead of staying blank", async () => {
+    api.thumbnail.mockRejectedValue(new ApiError("x", 404, "not_found"));
+    render(<MediatarPage />);
+    await screen.findByText("Acropora_1.jpg");
+    expect((await screen.findAllByText("A kép nem tölthető be")).length).toBe(
+      2,
+    );
+  });
+});

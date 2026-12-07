@@ -44,6 +44,8 @@ export interface MediaLibraryStatus {
   errorCode: MediaLibraryErrorCode | null;
   /** Which client answered: the real one, or the test double (a screen can say "demo data"). */
   mode: "live" | "stub";
+  /** Does a text search mean the meaning of the picture (smart search on), or the file name (off)? The screen names its search box by it. */
+  smartSearch: boolean;
 }
 
 export interface MediaLibraryAsset {

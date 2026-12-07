@@ -59,6 +59,7 @@ export class ImmichStubClient extends ImmichClient {
       version: "0.0.0-stub",
       errorCode: null,
       mode: "stub",
+      smartSearch: false,
     });
   }
 

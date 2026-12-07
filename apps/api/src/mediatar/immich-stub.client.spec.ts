@@ -13,6 +13,7 @@ describe("the test double answers like the real client does", () => {
       version: "0.0.0-stub",
       errorCode: null,
       mode: "stub",
+      smartSearch: false,
     });
   });
 
