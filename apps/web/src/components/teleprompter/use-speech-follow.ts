@@ -59,6 +59,11 @@ const FINAL = new Set([
   "language-not-supported",
   "bad-grammar",
 ]);
+/**
+ * After this many failed sessions in a row (a network error or an unknown code, each tried again 1.5 s later) it stops: an iPad offline
+ * for good would otherwise try 40 times a minute with the error on the bar the whole time (barracuda 68650). A heard word resets it.
+ */
+export const MAX_FAILED_RESTARTS = 10;
 
 export function useSpeechFollow(onHeard: (text: string) => void) {
   const [state, setState] = useState<SpeechFollowState>("idle");
@@ -68,6 +73,7 @@ export function useSpeechFollow(onHeard: (text: string) => void) {
   const recognition = useRef<RecognitionLike | null>(null);
   const wanted = useRef(false);
   const failedSinceStart = useRef(false);
+  const failedInARow = useRef(0);
   const heardHandler = useRef(onHeard);
   heardHandler.current = onHeard;
 
@@ -81,6 +87,8 @@ export function useSpeechFollow(onHeard: (text: string) => void) {
       return;
     }
     const rec = new Recognition();
+    // a session is judged by its own errors: a quiet one after a failed one is not a failure
+    failedSinceStart.current = false;
     rec.lang = "hu-HU";
     rec.continuous = true;
     rec.interimResults = true;
@@ -94,12 +102,15 @@ export function useSpeechFollow(onHeard: (text: string) => void) {
       const text = parts.join(" ").trim();
       if (!text) return;
       failedSinceStart.current = false;
+      failedInARow.current = 0;
       setLastError(null);
       setLastHeard(text);
       heardHandler.current(text);
     };
     rec.onerror = (event) => {
-      if (event.error === "aborted") return;
+      // "aborted" is our own stop; "no-speech" is the speaker's pause: neither goes on the bar, which is in the picture while recording
+      // (barracuda 68650), and neither counts as a failure
+      if (event.error === "aborted" || event.error === "no-speech") return;
       setLastError({
         code: event.error,
         message: event.message ? event.message : null,
@@ -115,13 +126,21 @@ export function useSpeechFollow(onHeard: (text: string) => void) {
         setState("error");
         return;
       }
-      // "no-speech" is silence, not a failure; anything else ("network", an unknown code) is tried again after a pause
-      failedSinceStart.current = event.error !== "no-speech";
+      // anything else ("network", an unknown code) is tried again after a pause, up to MAX_FAILED_RESTARTS in a row
+      failedSinceStart.current = true;
     };
     rec.onend = () => {
       if (recognition.current !== rec) return;
       if (!wanted.current) {
         setState((s) => (s === "listening" ? "idle" : s));
+        return;
+      }
+      if (
+        failedSinceStart.current &&
+        ++failedInARow.current >= MAX_FAILED_RESTARTS
+      ) {
+        wanted.current = false;
+        setState("error");
         return;
       }
       setRestarts((n) => n + 1);
@@ -152,6 +171,7 @@ export function useSpeechFollow(onHeard: (text: string) => void) {
   const start = useCallback(() => {
     wanted.current = true;
     failedSinceStart.current = false;
+    failedInARow.current = 0;
     setLastError(null);
     launch(true);
   }, [launch]);
