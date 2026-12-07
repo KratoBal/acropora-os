@@ -140,24 +140,32 @@ export function toMediaLibraryAsset(raw: unknown): MediaLibraryAsset {
   };
 }
 
-/** Immich's `SearchResponseDto`: `{ assets: { items, total, count, nextPage } }`. `nextPage` is a text (a page number) or null. */
+/**
+ * Immich's `SearchResponseDto`: `{ assets: { items, total, count, nextPage } }`. `nextPage` is a text (a page number) or null.
+ *
+ * `assets.total` is NOT the size of the whole search: it is the number of items of the page asked for (measured on the stage with 12
+ * pictures and size 5: 5, 5, 2). So it is ignored, and the count is what the pages show: the full pages before this one plus this
+ * page's items, exact only on the last page.
+ */
 export function toSearchResult(
   body: unknown,
   page: number,
+  size: number,
 ): MediaLibrarySearchResult {
   const assets = isObject(body) && isObject(body.assets) ? body.assets : null;
   if (!assets || !Array.isArray(assets.items))
     throw new ImmichApiError("bad_response", "the answer has no assets.items");
-  const total = whole(assets.total);
-  if (total === null)
-    throw new ImmichApiError("bad_response", "the answer has no assets.total");
   const next =
     typeof assets.nextPage === "string" ? Number(assets.nextPage) : NaN;
+  const nextPage = Number.isInteger(next) && next > page ? next : null;
+  const items = assets.items.map(toMediaLibraryAsset);
   return {
-    items: assets.items.map(toMediaLibraryAsset),
-    total,
+    items,
+    // an empty page past the end knows nothing about how many there were before it
+    total: items.length === 0 ? 0 : (page - 1) * size + items.length,
+    totalIsExact: nextPage === null,
     page,
-    nextPage: Number.isInteger(next) && next > page ? next : null,
+    nextPage,
   };
 }
 
@@ -190,6 +198,7 @@ export class ImmichHttpClient extends ImmichClient {
       toSearchResult(
         await this.call("POST", "/search/metadata", { page: 1, size: 1 }, true),
         1,
+        1,
       );
       return {
         ok: true,
@@ -215,7 +224,11 @@ export class ImmichHttpClient extends ImmichClient {
     query: MediaLibrarySearchQuery,
   ): Promise<MediaLibrarySearchResult> {
     const { path, body, page } = searchRequest(query, this.config.smartSearch);
-    return toSearchResult(await this.call("POST", path, body, true), page);
+    return toSearchResult(
+      await this.call("POST", path, body, true),
+      page,
+      Number(body.size),
+    );
   }
 
   /**

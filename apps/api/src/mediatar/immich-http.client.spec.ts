@@ -274,7 +274,34 @@ describe("ImmichHttpClient.search", () => {
       query: "acropora",
     });
     assert.equal(result.items.length, 1);
-    assert.deepEqual([result.total, result.page, result.nextPage], [120, 1, 2]);
+    // assets.total says 120 here, but it is the count of THIS page in the real Immich: the answer's count is what the pages show
+    assert.deepEqual(
+      [result.total, result.totalIsExact, result.page, result.nextPage],
+      [1, false, 1, 2],
+    );
+  });
+
+  it("the count is the full pages before this one plus this page, exact only on the last page, whatever assets.total says", async () => {
+    // the stage, 12 pictures, size 5: Immich's assets.total was 5, 5, 2
+    const five = [1, 2, 3, 4, 5].map(() => asset());
+    const cases: Array<[number, unknown[], unknown, number, boolean]> = [
+      [1, five, "2", 5, false],
+      [2, five, "3", 10, false],
+      [3, [asset(), asset()], null, 12, true],
+      [9, [], null, 0, true],
+    ];
+    for (const [pageNo, items, nextPage, total, exact] of cases) {
+      const f = fake([page(items, { nextPage, total: 999 })]);
+      const r = await new ImmichHttpClient(CONFIG, f.impl).search({
+        page: pageNo,
+        size: 5,
+      });
+      assert.deepEqual(
+        [r.total, r.totalIsExact],
+        [total, exact],
+        String(pageNo),
+      );
+    }
   });
 
   it("the last page has nextPage null (Immich sends null or an empty text)", async () => {
@@ -285,11 +312,11 @@ describe("ImmichHttpClient.search", () => {
     }
   });
 
-  it("an answer without assets.items or assets.total is RESPONSE_INVALID", async () => {
+  it("an answer without assets.items is RESPONSE_INVALID", async () => {
     for (const json of [
       {},
       { assets: {} },
-      { assets: { items: [] } },
+      { assets: { total: 1 } },
       { assets: { items: "x", total: 1 } },
       null,
       "x",

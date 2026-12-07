@@ -90,11 +90,14 @@ const asset = (
 const result = (
   items: MediaLibraryAsset[],
   total = items.length,
+  over: Partial<MediaLibrarySearchResult> = {},
 ): MediaLibrarySearchResult => ({
   items,
   total,
+  totalIsExact: true,
   page: 1,
   nextPage: null,
+  ...over,
 });
 
 const STATUS: MediaLibraryStatus = {
@@ -183,6 +186,24 @@ describe("MediatarPage: the results", () => {
     expect(navigation.replace).toHaveBeenCalledWith("/mediatar", {
       scroll: false,
     });
+  });
+
+  it('says "több mint" while there is a next page (the library does not give the whole count), and the exact count on the last page', async () => {
+    api.search.mockResolvedValue(
+      result([asset(1), asset(2)], 48, {
+        totalIsExact: false,
+        nextPage: 2,
+      }),
+    );
+    const first = render(<MediatarPage />);
+    expect(await screen.findByText("több mint 48 találat")).toBeTruthy();
+    // the pager offers the next page
+    expect(screen.getByRole("button", { name: /Következő/ })).toBeTruthy();
+    first.unmount();
+    api.search.mockResolvedValue(result([asset(1), asset(2)], 50, { page: 2 }));
+    render(<MediatarPage />);
+    expect(await screen.findByText("50 találat")).toBeTruthy();
+    expect(screen.queryByText(/több mint/)).toBeNull();
   });
 
   it("the filters in the URL become the search request", async () => {

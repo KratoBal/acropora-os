@@ -25,6 +25,10 @@ The key travels in the `x-api-key` header (the `api_key` security scheme). Both 
 `AUDIO`, `OTHER`, `localDateTime`, `width`, `height`, `duration` in milliseconds, `isFavorite`, `isOffline`, and with `withExif` the `exifInfo`
 block: `city`, `country`, `description`, `fileSizeInByte`).
 
+**`assets.total` is the count of the page asked for, not of the whole search** (measured on the stage, 2026-12-07: 12 pictures, size 5, pages 1 to 3
+answered 5, 5 and 2). The OS therefore ignores it: `MediaLibrarySearchResult.total` is what the pages show so far (the full pages before this one
+plus this page's items), and `totalIsExact` is true only on the last page (no `nextPage`). The screen says "több mint N találat" until then.
+
 ## What the OS keeps of an asset
 
 Only the asset's Immich id (a UUID) is a key. `MediaLibraryAsset` (`packages/types/src/integrations/media-library.ts`, shared with the web app) carries what a screen needs and drops the rest: the path on the NAS,
