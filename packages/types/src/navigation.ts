@@ -629,6 +629,12 @@ export const NAVIGATION_ENTRIES: readonly NavigationEntry[] = [
     visibility: permission(PERMISSIONS.MEDIATAR_VIEW),
   },
   {
+    /** A megosztások naplója (mediatar-megosztas-naplo): ki, mikor, mit osztott meg linkkel; a megosztás jogán (OWNER, ADMIN). */
+    id: "mediatar-share-log",
+    surfaces: ["web"],
+    visibility: permission(PERMISSIONS.MEDIATAR_SHARE),
+  },
+  {
     id: "brands",
     surfaces: ["web"],
     visibility: permission(PERMISSIONS.PRODUCTS_VIEW),

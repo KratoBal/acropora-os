@@ -1,6 +1,12 @@
 "use client";
 
-import { Alert, Icon, PilotButton, PilotInput } from "@acropora/ui";
+import {
+  Alert,
+  Icon,
+  PilotButton,
+  PilotInput,
+  PilotSelect,
+} from "@acropora/ui";
 import type {
   MediaLibraryAsset,
   MediaLibrarySearchResult,
@@ -10,11 +16,17 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError } from "@/lib/api/client";
 import { mediatarApi } from "@/lib/api/mediatar";
 import { MediaImage } from "./media-image";
-import { mediaErrorMessage, mediaSearchParams } from "./mediatar-format";
+import {
+  OWN_PICTURES,
+  effectiveAlbum,
+  mediaErrorMessage,
+  mediaSearchParams,
+} from "./mediatar-format";
+import { useMediaAlbums } from "./use-media-albums";
 
 /**
  * EGY KÉP VÁLASZTÁSA A KÖNYVTÁRBÓL (os-mediatar-szerviz-foto): egy kis ablak, amelyből a hibajegy vagy a munkalap egy képet választ.
- * Keresés a fájlnévben (a Mediatár keresője, szűrők nélkül), a találatok bélyegképei, egy kattintás választ. A választás NEM kapcsol:
+ * Keresés a fájlnévben (a Mediatár keresője) egy albumon belül (az első album az alapértelmezett, lásd effectiveAlbum), a találatok bélyegképei, egy kattintás választ. A választás NEM kapcsol:
  * a hívó dönt (`onPick`), az ablak csak megmutatja a könyvtárat. A már kapcsolt képek (`taken`) jelölve vannak, és nem választhatók, hogy
  * ugyanaz a kép kétszer ne kerüljön a rekordra. Az ablak csak a mediatar.view jogúnak nyílik (a gomb a hívó dolga).
  */
@@ -37,6 +49,9 @@ export function MediaPickerDialog({
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const [text, setText] = useState("");
   const [applied, setApplied] = useState("");
+  const { albums, ready: albumsReady } = useMediaAlbums(token, true);
+  const [chosenAlbum, setChosenAlbum] = useState("");
+  const album = effectiveAlbum(chosenAlbum, albums);
   const [items, setItems] = useState<MediaLibraryAsset[]>([]);
   const [next, setNext] = useState<number | null>(null);
   const [page, setPage] = useState(1);
@@ -62,6 +77,8 @@ export function MediaPickerDialog({
   }, [text]);
 
   useEffect(() => {
+    // az alapértelmezett album ismerete nélkül nem indul keresés (egy album nélküli kérés egy nem tulajdonos fiókon üres)
+    if (!albumsReady) return;
     const controller = new AbortController();
     setLoading(true);
     setError(null);
@@ -72,6 +89,7 @@ export function MediaPickerDialog({
         takenAfter: "",
         takenBefore: "",
         city: "",
+        album,
         tag: "",
       },
       page,
@@ -97,7 +115,7 @@ export function MediaPickerDialog({
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [applied, page, token]);
+  }, [album, albumsReady, applied, page, token]);
 
   return (
     <div
@@ -125,6 +143,25 @@ export function MediaPickerDialog({
             <Icon name="x" size={18} />
           </button>
         </div>
+        {albums.length ? (
+          <PilotSelect
+            chevron
+            aria-label="Album"
+            value={album}
+            onChange={(value) => {
+              setChosenAlbum(value);
+              setPage(1);
+            }}
+            className="[&_select]:h-10"
+          >
+            {albums.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name} ({item.assetCount})
+              </option>
+            ))}
+            <option value={OWN_PICTURES}>Saját képek (albumon kívül)</option>
+          </PilotSelect>
+        ) : null}
         <PilotInput
           aria-label="Keresés a fájlnévben"
           value={text}

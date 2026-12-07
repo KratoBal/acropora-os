@@ -65,6 +65,11 @@ export class MediatarSearchQueryDto {
   @MaxLength(100)
   country?: string;
 
+  /** One album of the library: the search is narrowed to the pictures in it (the library's `albumIds`). Combines with the other filters, not with a tag. */
+  @IsOptional()
+  @IsUUID()
+  albumId?: string;
+
   /** `<KIND>:<KEY>` (`TAXON:ACROPORA`): stands alone, the service refuses it next to another filter. */
   @IsOptional()
   @IsString()

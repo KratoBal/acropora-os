@@ -5,6 +5,8 @@ import {
   formatDuration,
   formatFileSize,
   formatTaken,
+  OWN_PICTURES,
+  effectiveAlbum,
   hasMediaFilters,
   linkTarget,
   mediaErrorMessage,
@@ -18,6 +20,7 @@ const NONE: MediaFilters = {
   takenAfter: "",
   takenBefore: "",
   city: "",
+  album: "",
   tag: "",
 };
 
@@ -36,6 +39,7 @@ describe("mediaSearchParams: only what was filled in goes into the request", () 
         takenAfter: "2026-06-01",
         takenBefore: "2026-06-30",
         city: " Szeged ",
+        album: "",
         tag: "",
       },
       3,
@@ -56,6 +60,25 @@ describe("mediaSearchParams: only what was filled in goes into the request", () 
     ).toBe(false);
   });
 
+  it("an album goes in as albumId next to the other filters, but a tag stands alone and leaves it out", () => {
+    const album = "00000000-0000-4000-9000-000000000001";
+    expect(
+      Object.fromEntries(
+        mediaSearchParams({ ...NONE, album: ` ${album} `, city: "Szeged" }, 1),
+      ),
+    ).toEqual({
+      page: "1",
+      size: String(MEDIA_PAGE_SIZE),
+      city: "Szeged",
+      albumId: album,
+    });
+    expect(
+      mediaSearchParams({ ...NONE, album, tag: "TAXON:ACROPORA" }, 1).has(
+        "albumId",
+      ),
+    ).toBe(false);
+  });
+
   it("hasMediaFilters sees every filter, and blanks do not count", () => {
     expect(hasMediaFilters(NONE)).toBe(false);
     expect(hasMediaFilters({ ...NONE, text: "  " })).toBe(false);
@@ -65,6 +88,7 @@ describe("mediaSearchParams: only what was filled in goes into the request", () 
       { takenAfter: "2026-01-01" },
       { takenBefore: "2026-01-01" },
       { city: "Pécs" },
+      { album: "00000000-0000-4000-9000-000000000001" },
     ])
       expect(
         hasMediaFilters({ ...NONE, ...patch }),
@@ -151,6 +175,19 @@ describe("linkTarget: hová mutat egy kapcsolat", () => {
       text: "Munkalap: MK-1",
       gone: false,
     });
+    // an id with a slash or a question mark stays ONE path segment
+    for (const [kind, base] of [
+      ["PRODUCT", "/products/"],
+      ["SERVICE_JOB", "/szerviz/hibajegyek/"],
+      ["WORKSHEET", "/szerviz/munkalapok/"],
+    ] as const)
+      expect(
+        linkTarget({
+          subjectType: kind,
+          subjectId: "a/b?c#d",
+          subjectLabel: "x",
+        }).href,
+      ).toBe(`${base}a%2Fb%3Fc%23d`);
     for (const [kind, text] of [
       ["PRODUCT", "Törölt termék"],
       ["SERVICE_JOB", "Törölt hibajegy"],
@@ -162,5 +199,21 @@ describe("linkTarget: hová mutat egy kapcsolat", () => {
         text,
         gone: true,
       });
+  });
+});
+
+describe("effectiveAlbum: where a search looks when nothing is chosen", () => {
+  const albums = [{ id: "a1" }, { id: "a2" }];
+  it("the chosen album wins, else the first album of the library, else the own pictures", () => {
+    expect(effectiveAlbum("a2", albums)).toBe("a2");
+    expect(effectiveAlbum("", albums)).toBe("a1");
+    expect(effectiveAlbum("", [])).toBe(OWN_PICTURES);
+    expect(effectiveAlbum(OWN_PICTURES, albums)).toBe(OWN_PICTURES);
+  });
+
+  it("the own pictures go to the server as no album at all, never as albumId=own", () => {
+    expect(
+      mediaSearchParams({ ...NONE, album: OWN_PICTURES }, 1).has("albumId"),
+    ).toBe(false);
   });
 });

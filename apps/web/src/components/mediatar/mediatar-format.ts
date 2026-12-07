@@ -1,4 +1,8 @@
-import type { MediaLibraryAssetType, MediaLinkView } from "@acropora/types";
+import type {
+  MediaLibraryAlbum,
+  MediaLibraryAssetType,
+  MediaLinkView,
+} from "@acropora/types";
 
 /** A Mediatár szűrői és szövegei: tiszta függvények, hogy a képernyő döntései mérhetők legyenek. */
 
@@ -13,12 +17,34 @@ export const MEDIA_TYPE_CHOICES: readonly {
   { value: "VIDEO", label: "Csak videók" },
 ];
 
+/**
+ * AZ ALBUM-VÁLASZTÓ "SAJÁT KÉPEK" ÉRTÉKE: a keresés album nélkül megy, vagyis a könyvtár-fiók SAJÁT képei között. Az éles üzleti fiók
+ * nem tulajdonos (csak megosztott albumot lát), ott ez üres; a stage-en a fiók saját képei vannak. Egy album azonosítója UUID, ez
+ * sosem az, tehát nem ütközhet.
+ */
+export const OWN_PICTURES = "own";
+
+/**
+ * Melyik albumon keres a képernyő: a választott (a címből), vagy ha nincs, az ELSŐ album, ha a könyvtárnak van; album nélkül a saját
+ * képek. Az első album az alapértelmezés, mert a megosztott albumot csak az `albumIds` teszi láthatóvá (album nélkül a keresés a
+ * fiók saját képeire szűkül, és egy nem tulajdonos fiókon üres): egy üres keresés így sem marad üres.
+ */
+export function effectiveAlbum(
+  chosen: string,
+  albums: readonly Pick<MediaLibraryAlbum, "id">[],
+): string {
+  if (chosen) return chosen;
+  return albums[0]?.id ?? OWN_PICTURES;
+}
+
 export interface MediaFilters {
   text: string;
   type: "" | MediaLibraryAssetType;
   takenAfter: string;
   takenBefore: string;
   city: string;
+  /** Az album azonosítója (a könyvtár saját UUID-ja): a keresés az album képeire szűkül, a többi szűrő mellett is működik; a címkével nem. */
+  album: string;
   /** A címke-szűrő (`taxon:acropora`): egyedül áll, a többi szűrő mellette nem működik (a szerver a saját címke-halmazából ad találatot). */
   tag: string;
 }
@@ -43,6 +69,8 @@ export function mediaSearchParams(
   if (/^\d{4}-\d{2}-\d{2}$/.test(filters.takenBefore))
     query.set("takenBefore", `${filters.takenBefore}T23:59:59.999Z`);
   if (filters.city.trim()) query.set("city", filters.city.trim());
+  if (filters.album.trim() && filters.album.trim() !== OWN_PICTURES)
+    query.set("albumId", filters.album.trim());
   return query;
 }
 
@@ -53,6 +81,7 @@ export function hasMediaFilters(filters: MediaFilters): boolean {
     filters.takenAfter ||
     filters.takenBefore ||
     filters.city.trim() ||
+    filters.album.trim() ||
     filters.tag.trim(),
   );
 }
@@ -107,7 +136,7 @@ export function formatDuration(ms: number | null): string {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }
 
-/** Hová mutat egy kapcsolat, és mi áll a sorában: a termék, a hibajegy (a karbantartási lapot az útvonal maga irányítja át) és a munkalap. */
+/** Hová mutat egy kapcsolat (az azonosító kódolva az útvonalban: egy `/` vagy `?` benne nem írja át az útvonalat), és mi áll a sorában: a termék, a hibajegy (a karbantartási lapot az útvonal maga irányítja át) és a munkalap. */
 export function linkTarget(
   link: Pick<MediaLinkView, "subjectType" | "subjectId" | "subjectLabel">,
 ): {
@@ -118,13 +147,13 @@ export function linkTarget(
   switch (link.subjectType) {
     case "PRODUCT":
       return {
-        href: `/products/${link.subjectId}`,
+        href: `/products/${encodeURIComponent(link.subjectId)}`,
         text: link.subjectLabel ?? "Törölt termék",
         gone: link.subjectLabel === null,
       };
     case "SERVICE_JOB":
       return {
-        href: `/szerviz/hibajegyek/${link.subjectId}`,
+        href: `/szerviz/hibajegyek/${encodeURIComponent(link.subjectId)}`,
         text: link.subjectLabel
           ? `Hibajegy: ${link.subjectLabel}`
           : "Törölt hibajegy",
@@ -132,7 +161,7 @@ export function linkTarget(
       };
     case "WORKSHEET":
       return {
-        href: `/szerviz/munkalapok/${link.subjectId}`,
+        href: `/szerviz/munkalapok/${encodeURIComponent(link.subjectId)}`,
         text: link.subjectLabel
           ? `Munkalap: ${link.subjectLabel}`
           : "Törölt munkalap",

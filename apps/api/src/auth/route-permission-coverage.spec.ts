@@ -29,6 +29,8 @@ import { describe, it } from "node:test";
  */
 
 const CONTROLLERS = [
+  // The share links' log, read (mediatar-megosztas-naplo): mediatar.view and mediatar.share.
+  "src/mediatar/media-share-log.controller.ts",
   // The Mediatar's tags (mediatar-ai-cimkezes): reading behind mediatar.view, writing and the paid run behind mediatar.tag too.
   "src/mediatar/tags/media-tag.controller.ts",
   // The Mediatar's share links (os-mediatar-menu): every route behind mediatar.view AND mediatar.share (OWNER and ADMIN): the address is the secret.

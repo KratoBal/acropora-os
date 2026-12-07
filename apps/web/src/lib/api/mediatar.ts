@@ -8,6 +8,8 @@ import type {
   MediaLinkView,
   MediaShareCreateInput,
   MediaShareLinkView,
+  MediaShareLogActor,
+  MediaShareLogPage,
   MediaTagAddInput,
   MediaTagView,
   MediaTagVocabulary,
@@ -166,6 +168,26 @@ export const mediatarApi = {
       `/mediatar/assets/${encodeURIComponent(assetId)}/tags/${encodeURIComponent(tagId)}`,
       token,
       { method: "DELETE" },
+    );
+  },
+  /** A megosztások naplója (mediatar-megosztas-naplo): szűrve és lapozva, a link címe nélkül. */
+  shareLog(token: string, query: URLSearchParams, signal?: AbortSignal) {
+    return apiRequest<MediaShareLogPage>(
+      `/mediatar/share-log?${query}`,
+      token,
+      {
+        signal,
+      },
+    );
+  },
+  /** Akik a naplóban létrehozóként vagy visszavonóként szerepelnek: a szűrő választéka. */
+  shareLogActors(token: string, signal?: AbortSignal) {
+    return apiRequest<MediaShareLogActor[]>(
+      "/mediatar/share-log/actors",
+      token,
+      {
+        signal,
+      },
     );
   },
   async thumbnail(

@@ -166,7 +166,7 @@ describe("the tag filter stands alone and has a fixed shape", () => {
       { takenBefore: "2026-12-31" },
       { city: "Szeged" },
       { country: "HU" },
-      { albumIds: ["x"] },
+      { albumId: "00000000-0000-4000-9000-000000000001" },
     ])
       await assert.rejects(
         s.search({ tag: "TAXON:ACROPORA", ...other }),

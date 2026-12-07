@@ -31,6 +31,7 @@ import { parseTagFilter, tagFilterGroups } from "./media-tags-format";
 import { MediaAlbumShareDialog } from "./media-album-share-dialog";
 import { MediaSharePanel } from "./media-share-panel";
 import { MediaTagsPanel } from "./media-tags-panel";
+import { useMediaAlbums } from "./use-media-albums";
 import {
   urlChoice,
   urlPage,
@@ -38,6 +39,8 @@ import {
 } from "@/lib/navigation/use-url-query";
 import {
   MEDIA_TYPE_CHOICES,
+  OWN_PICTURES,
+  effectiveAlbum,
   formatDuration,
   formatFileSize,
   formatTaken,
@@ -86,6 +89,7 @@ export function MediatarPage() {
       takenAfter: params.get("from") ?? "",
       takenBefore: params.get("to") ?? "",
       city: params.get("city") ?? "",
+      album: params.get("album") ?? "",
       tag: params.get("tag") ?? "",
     }),
     [params],
@@ -137,13 +141,20 @@ export function MediatarPage() {
     return () => controller.abort();
   }, [canView, token]);
 
+  // Az albumok a szűrő választójához és az alapértelmezett albumhoz: a keresés megvárja őket, ha a címben nincs album (lásd effectiveAlbum).
+  const { albums, ready: albumsReady } = useMediaAlbums(token, canView);
+
+  const tagActive = parseTagFilter(applied.tag) !== null;
+  // a címke egyedül áll: album nélkül megy; egyébként a választott album, vagy az alapértelmezett
+  const album = tagActive ? "" : effectiveAlbum(applied.album, albums);
+  const searchReady = tagActive || applied.album !== "" || albumsReady;
   const query = useMemo(
-    () => mediaSearchParams(applied, page),
-    [applied, page],
+    () => mediaSearchParams({ ...applied, album }, page),
+    [applied, album, page],
   );
   const load = useCallback(
     async (signal?: AbortSignal) => {
-      if (!canView) return;
+      if (!canView || !searchReady) return;
       setLoading(true);
       setError(null);
       try {
@@ -155,7 +166,7 @@ export function MediatarPage() {
         if (!signal?.aborted) setLoading(false);
       }
     },
-    [canView, query, token],
+    [canView, query, searchReady, token],
   );
   useEffect(() => {
     const controller = new AbortController();
@@ -164,7 +175,6 @@ export function MediatarPage() {
   }, [load]);
 
   const filtered = hasMediaFilters(applied);
-  const tagActive = parseTagFilter(applied.tag) !== null;
   const clearFilters = () => {
     setText("");
     setCity("");
@@ -174,6 +184,7 @@ export function MediatarPage() {
       from: null,
       to: null,
       city: null,
+      album: null,
       tag: null,
       page: null,
     });
@@ -225,8 +236,8 @@ export function MediatarPage() {
         <div className="flex flex-wrap items-center gap-3">
           {tagActive ? (
             <p className="min-w-[240px] flex-[2_1_320px] text-sm text-pilot-grey-600">
-              A címke-szűrő egyedül áll: a szöveg, a fajta, a dátum és a város
-              szűrője ilyenkor nem működik.
+              A címke-szűrő egyedül áll: a szöveg, a fajta, a dátum, a város és
+              az album szűrője ilyenkor nem működik.
             </p>
           ) : (
             <>
@@ -292,6 +303,30 @@ export function MediatarPage() {
                   className="h-10"
                 />
               </div>
+              {albums.length ? (
+                <PilotSelect
+                  chevron
+                  aria-label="Album"
+                  value={album}
+                  onChange={(value) =>
+                    update({ album: value || null, page: null })
+                  }
+                  className="min-w-[170px] flex-[1_1_190px] [&_select]:h-10"
+                >
+                  {albums.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name} ({item.assetCount})
+                    </option>
+                  ))}
+                  <option value={OWN_PICTURES}>
+                    Saját képek (albumon kívül)
+                  </option>
+                  {album !== OWN_PICTURES &&
+                  !albums.some((item) => item.id === album) ? (
+                    <option value={album}>Album (már nem található)</option>
+                  ) : null}
+                </PilotSelect>
+              ) : null}
             </>
           )}
           {vocabulary ? (
@@ -310,6 +345,7 @@ export function MediatarPage() {
                   from: null,
                   to: null,
                   city: null,
+                  album: null,
                   page: null,
                 });
               }}
@@ -417,10 +453,18 @@ export function MediatarPage() {
             <p className="text-base font-semibold text-pilot-grey-700">
               {data.page > 1
                 ? "Ezen az oldalon nincs találat"
-                : filtered
+                : filtered || (album && album !== OWN_PICTURES)
                   ? "Nincs találat"
-                  : "A fotótár üres"}
+                  : albums.length
+                    ? "A saját képek között nincs találat"
+                    : "A fotótár üres"}
             </p>
+            {data.page === 1 && album === OWN_PICTURES && albums.length ? (
+              <p className="text-sm text-pilot-grey-500">
+                A könyvtár képei albumokban vannak: válassz egy albumot a
+                szűrősávban.
+              </p>
+            ) : null}
             {data.page > 1 ? (
               // a page past the end (a page number left in the address): the earlier pages have results, so say that and offer the first
               <PilotButton
