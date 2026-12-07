@@ -373,6 +373,10 @@ export const PERMISSIONS = {
   /// One shared library key serves every account, so who may look is decided HERE and not by Immich: OWNER, ADMIN and MANAGER by
   /// their role, anyone else one by one. It does not link a picture to an OS record (that is the record's own manage right, slice 3).
   MEDIATAR_VIEW: "mediatar.view",
+  /// TAGGING THE MEDIATAR'S PICTURES (task mediatar-ai-cimkezes): adding a tag from the closed lists, turning down or restoring an AI
+  /// tag, starting a tagging run on chosen pictures (a paid model call per picture). Reading the tags is `mediatar.view`. Given to
+  /// those who manage products (OWNER, ADMIN, MANAGER by their role; acrobot's decision 68096), anyone else one by one.
+  MEDIATAR_TAG: "mediatar.tag",
   /// THE ATTENDANCE SHEET (task os-jelenleti-iv, S1): an employee's weekly schedule and the day marks (sick, leave, day off,
   /// other times), past months included. KEPT APART FROM `users.manage`: who keeps the sheets is an HR job, not account
   /// administration, and the two may well be different people; a sick day is health data, so the circle is narrow: OWNER

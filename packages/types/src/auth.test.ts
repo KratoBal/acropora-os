@@ -403,6 +403,8 @@ describe("a MANAGER jogkör-készlete rögzítve van", () => {
         // (knowledge.manage) és az indítás (knowledge.research.run) nem az övé
         "knowledge.view",
         // a Mediatár (os-mediatar-menu): a fotótár keresése; a vezető a szerepköréből látja, mást egyenként lehet
+        // a Mediatár címkézése (mediatar-ai-cimkezes): akinek products.manage jár, annak ez is
+        "mediatar.tag",
         "mediatar.view",
         // az Üzenetek modul: minden belső emberi szerepkör (acrobot 26174)
         "messages.use",
