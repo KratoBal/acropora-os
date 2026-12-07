@@ -270,25 +270,45 @@ const ALBUMS = [
 ];
 
 describe("MediatarPage: the album filter", () => {
-  it("lists the albums with their counts, and choosing one writes the address at once, back to page 1", async () => {
+  it("lists the albums with their counts and the own pictures, and choosing one writes the address at once, back to page 1", async () => {
     api.albums.mockResolvedValue(ALBUMS);
     navigation.search = new URLSearchParams("page=3");
     render(<MediatarPage />);
     const select = (await screen.findByLabelText("Album")) as HTMLSelectElement;
     await waitFor(() => expect(select.options.length).toBe(3));
     expect([...select.options].map((o) => o.textContent)).toEqual([
-      "Album: bármelyik",
       "Bemutató: korallok (12)",
       "Bemutató: eszközök (7)",
+      "Saját képek (albumon kívül)",
     ]);
-    fireEvent.change(select, { target: { value: ALBUM_A } });
+    fireEvent.change(select, { target: { value: ALBUMS[1]!.id } });
     expect(navigation.replace).toHaveBeenCalledWith(
-      `/mediatar?album=${ALBUM_A}`,
+      `/mediatar?album=${ALBUMS[1]!.id}`,
       { scroll: false },
     );
   });
 
-  it("an album in the address goes to the search as albumId, next to the other filters, and counts as a filter (clearing is offered)", async () => {
+  it("with no album in the address the FIRST album is searched and shown as chosen, and the search waits for the albums (no empty own-pictures request first)", async () => {
+    let resolve!: (value: typeof ALBUMS) => void;
+    api.albums.mockReturnValue(new Promise((r) => (resolve = r)));
+    render(<MediatarPage />);
+    await Promise.resolve();
+    expect(api.search).not.toHaveBeenCalled();
+    resolve(ALBUMS);
+    await screen.findByText("Acropora_1.jpg");
+    expect(api.search).toHaveBeenCalledTimes(1);
+    expect(Object.fromEntries(api.search.mock.calls[0]![1])).toEqual({
+      page: "1",
+      size: "48",
+      albumId: ALBUM_A,
+    });
+    const select = screen.getByLabelText("Album") as HTMLSelectElement;
+    expect(select.value).toBe(ALBUM_A);
+    // the default is not a filter of the user's: nothing to clear
+    expect(screen.queryByRole("button", { name: /Szűrők törlése/ })).toBeNull();
+  });
+
+  it("an album in the address is used at once (no waiting for the list), next to the other filters, and counts as a filter (clearing is offered)", async () => {
     api.albums.mockResolvedValue(ALBUMS);
     navigation.search = new URLSearchParams(`album=${ALBUM_A}&city=Szeged`);
     render(<MediatarPage />);
@@ -307,7 +327,23 @@ describe("MediatarPage: the album filter", () => {
     });
   });
 
-  it("an album that is not in the list (deleted) stays visible as chosen instead of silently showing the first option", async () => {
+  it("the own pictures are searched without an album, and an empty answer there says the pictures are in albums", async () => {
+    api.albums.mockResolvedValue(ALBUMS);
+    api.search.mockResolvedValue(result([]));
+    navigation.search = new URLSearchParams("album=own");
+    render(<MediatarPage />);
+    expect(
+      await screen.findByText(
+        "A könyvtár képei albumokban vannak: válassz egy albumot a szűrősávban.",
+      ),
+    ).toBeTruthy();
+    expect(Object.fromEntries(api.search.mock.calls[0]![1])).toEqual({
+      page: "1",
+      size: "48",
+    });
+  });
+
+  it("an album that is not in the list (deleted) stays visible as chosen instead of silently showing another option", async () => {
     api.albums.mockResolvedValue(ALBUMS);
     navigation.search = new URLSearchParams(
       "album=00000000-0000-4000-9000-0000000fffff",
@@ -321,11 +357,29 @@ describe("MediatarPage: the album filter", () => {
     );
   });
 
-  it("without the albums (the library does not answer) there is no album filter, and the search still runs", async () => {
+  it("without albums (none, or the library does not answer) there is no album select and the search runs on the own pictures", async () => {
     api.albums.mockRejectedValue(new ApiError("x", 502));
     render(<MediatarPage />);
     await screen.findByText("Acropora_1.jpg");
     expect(api.albums).toHaveBeenCalled();
+    expect(screen.queryByLabelText("Album")).toBeNull();
+    expect(Object.fromEntries(api.search.mock.calls[0]![1])).toEqual({
+      page: "1",
+      size: "48",
+    });
+  });
+
+  it("a tag in the address searches by the tag alone: no album, not even the default", async () => {
+    api.albums.mockResolvedValue(ALBUMS);
+    api.tagVocabulary.mockResolvedValue(TAG_VOCABULARY);
+    navigation.search = new URLSearchParams("tag=TAXON:ACROPORA");
+    render(<MediatarPage />);
+    await screen.findByText("Acropora_1.jpg");
+    expect(Object.fromEntries(api.search.mock.calls[0]![1])).toEqual({
+      page: "1",
+      size: "48",
+      tag: "TAXON:ACROPORA",
+    });
     expect(screen.queryByLabelText("Album")).toBeNull();
   });
 
