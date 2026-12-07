@@ -341,6 +341,27 @@ export class ImmichHttpClient extends ImmichClient {
       .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
   }
 
+  /**
+   * The albums one asset is in: `GET /albums?assetId=` (right `album.read`; measured on the stage Immich 3.4.2, 2026-12-07: the album
+   * for a picture in it, an empty list for one outside it and for an id the library does not have). Only the ids are kept.
+   */
+  async albumsOfAsset(assetId: string): Promise<string[]> {
+    if (!UUID.test(assetId))
+      throw new ImmichApiError("invalid_query", "the asset id is not a UUID");
+    const raw = await this.call(
+      "GET",
+      `/albums?assetId=${assetId}`,
+      undefined,
+      true,
+    );
+    if (!Array.isArray(raw))
+      throw new ImmichApiError(
+        "bad_response",
+        "the albums answer is not a list",
+      );
+    return raw.map((album) => toMediaLibraryAlbum(album).id);
+  }
+
   /** One album: `GET /albums/{id}` (right `album.read`). An id the library does not have answers 400 or 404: `not_found`. */
   async album(id: string): Promise<MediaLibraryAlbum> {
     if (!UUID.test(id))

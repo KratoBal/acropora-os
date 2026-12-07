@@ -20,6 +20,10 @@ import { MediaTagController } from "./tags/media-tag.controller.js";
 import { MediaTagRepository } from "./tags/media-tag.repository.js";
 import { MediaTagService } from "./tags/media-tag.service.js";
 import { MEDIA_TAGGER, mediaTaggerFromEnv } from "./tags/media-tagger.js";
+import {
+  MEDIA_TAGGING_ALBUM,
+  mediaTaggingAlbum,
+} from "./tags/media-tagging.config.js";
 import { MediaTaggingBatchService } from "./tags/media-tagging-batch.service.js";
 import { MediaTaggingScheduler } from "./tags/media-tagging.scheduler.js";
 
@@ -62,6 +66,11 @@ import { MediaTaggingScheduler } from "./tags/media-tagging.scheduler.js";
     {
       provide: MEDIA_TAGGER,
       useFactory: () => mediaTaggerFromEnv(process.env),
+    },
+    // the one album whose pictures may be tagged (os-mediatar-cimkezes-arc-szuro): null without MEDIA_TAGGING_ALBUM_ID, and then nothing is sent
+    {
+      provide: MEDIA_TAGGING_ALBUM,
+      useFactory: () => mediaTaggingAlbum(process.env).albumId,
     },
   ],
   exports: [ImmichClient, MediatarService, MediaLinkService, MediaTagService],

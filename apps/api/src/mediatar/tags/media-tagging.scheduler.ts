@@ -9,7 +9,10 @@ import {
   MediaTaggingBatchService,
   batchLine,
 } from "./media-tagging-batch.service.js";
-import { mediaTaggingSchedule } from "./media-tagging.config.js";
+import {
+  mediaTaggingAlbum,
+  mediaTaggingSchedule,
+} from "./media-tagging.config.js";
 
 /** The first round after the start (the modules and the database connection first). */
 export const MEDIA_TAGGING_START_DELAY_MS = 5 * 60_000;
@@ -20,7 +23,8 @@ export const MEDIA_TAGGING_TICK_MS = 60 * 60_000;
  * THE SCHEDULE OF THE MEDIATAR TAGGING (mediatar-ai-cimkezes, plan point 5), after the repo's own pattern
  * (`webshop-transfer-pairing.scheduler.ts`): a start delay, an unref'd interval, a guard against overlapping rounds, and a round's
  * failure never leaves the scheduler. OFF unless `MEDIA_TAGGING_ENABLED` is exactly `true` (`media-tagging.config.ts`), read once at
- * the start; a malformed daily budget keeps it off and says why.
+ * the start; a malformed daily budget keeps it off and says why. Switched on but with no tagging album (`MEDIA_TAGGING_ALBUM_ID`), it
+ * starts no round and says so once: a round could send nothing anyway (the round stops as NO_ALBUM, the second line of the gate).
  */
 @Injectable()
 export class MediaTaggingScheduler implements OnModuleInit, OnModuleDestroy {
@@ -38,7 +42,14 @@ export class MediaTaggingScheduler implements OnModuleInit, OnModuleDestroy {
         this.logger.warn(`Mediatár címkézés: KI (${schedule.reason})`);
       return;
     }
-    this.logger.log(`Mediatár címkézés: BE, napi ${schedule.dailyImages} kép`);
+    const album = mediaTaggingAlbum();
+    if (album.albumId === null) {
+      this.logger.warn(`Mediatár címkézés: BE, de nem fut (${album.reason})`);
+      return;
+    }
+    this.logger.log(
+      `Mediatár címkézés: BE, napi ${schedule.dailyImages} kép, csak a címkézési albumból`,
+    );
     this.starter = setTimeout(() => {
       void this.tick(schedule.dailyImages);
       this.timer = setInterval(

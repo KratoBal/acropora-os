@@ -41,6 +41,11 @@ import type {
 const A = "00000000-0000-4000-8000-00000000000a";
 const B = "00000000-0000-4000-8000-00000000000b";
 const GONE = "00000000-0000-4000-8000-0000000fffff";
+/** A picture in another album only, with a thumbnail: everything but the album would let it go. */
+const OUTSIDE = "00000000-0000-4000-8000-0000000000c1";
+/** The tagging album, and another album the test pictures are also in. */
+const ALBUM = "00000000-0000-4000-9000-0000000000a1";
+const OTHER_ALBUM = "00000000-0000-4000-9000-0000000000a2";
 
 class FakeTags extends MediaTagRepository {
   rows: MediaTagRow[] = [];
@@ -149,6 +154,10 @@ class FakeImmich extends ImmichClient {
   images = new Map<string, MediaLibraryImage>([
     [A, { bytes: Buffer.from([0xff, 0xd8, 0xff]), contentType: "image/jpeg" }],
     [B, { bytes: Buffer.from("<svg/>"), contentType: "image/svg+xml" }],
+    [
+      OUTSIDE,
+      { bytes: Buffer.from([0xff, 0xd8, 0xff]), contentType: "image/jpeg" },
+    ],
   ]);
   asked: string[] = [];
   override status() {
@@ -165,6 +174,19 @@ class FakeImmich extends ImmichClient {
   }
   override album() {
     return Promise.reject(new Error("not used"));
+  }
+  /**
+   * The tagging album gate: A, B and GONE are in ALBUM (and in another one), OUTSIDE only in the other; anything else in none, as Immich
+   * answers for an id it does not have. `albumError` makes the library fail to answer.
+   */
+  albumError: ImmichApiError | null = null;
+  albumsAsked: string[] = [];
+  override albumsOfAsset(id: string) {
+    this.albumsAsked.push(id);
+    if (this.albumError) return Promise.reject(this.albumError);
+    if ([A, B, GONE].includes(id)) return Promise.resolve([OTHER_ALBUM, ALBUM]);
+    if (id === OUTSIDE) return Promise.resolve([OTHER_ALBUM]);
+    return Promise.resolve([]);
   }
   override createSharedLink() {
     return Promise.reject(new Error("not used"));
@@ -202,14 +224,17 @@ class FakeTagger implements MediaTagger {
   }
 }
 
-const setup = (tagger: MediaTagger | null = new FakeTagger()) => {
+const setup = (
+  tagger: MediaTagger | null = new FakeTagger(),
+  albumId: string | null = ALBUM,
+) => {
   const tags = new FakeTags();
   const immich = new FakeImmich();
   return {
     tags,
     immich,
     tagger,
-    service: new MediaTagService(tags, immich, tagger),
+    service: new MediaTagService(tags, immich, tagger, albumId),
   };
 };
 
@@ -444,6 +469,50 @@ describe("MediaTagService.run", () => {
       ],
     );
     assert.equal((tagger as FakeTagger).calls.length, 1);
+  });
+
+  it("THE ALBUM GATE (os-mediatar-cimkezes-arc-szuro): a picture outside the tagging album is SKIPPED as NOT_IN_TAGGING_ALBUM, even forced; no thumbnail is fetched, no call is made, nothing is written", async () => {
+    const { service, tagger, tags, immich } = setup();
+    for (const force of [false, true]) {
+      const { items } = await service.run(
+        { ...RUN, assetIds: [OUTSIDE], force },
+        "u1",
+      );
+      assert.deepEqual(
+        items.map((i) => [i.status, i.errorCode]),
+        [["SKIPPED", "NOT_IN_TAGGING_ALBUM"]],
+      );
+    }
+    assert.equal((tagger as FakeTagger).calls.length, 0);
+    assert.deepEqual(immich.asked, []);
+    assert.deepEqual([tags.runs.length, tags.applied.length], [0, 0]);
+    // and the same picture goes once it is in the album: the gate is the album, nothing else
+    const { items } = await service.run({ ...RUN, assetIds: [A] }, "u1");
+    assert.equal(items[0]!.status, "DONE");
+  });
+
+  it("fail-closed: a library that cannot say which albums a picture is in sends nothing; that picture is SKIPPED with the library's code", async () => {
+    const { service, tagger, immich } = setup();
+    immich.albumError = new ImmichApiError("unreachable", "down");
+    const { items } = await service.run({ ...RUN, assetIds: [A] }, "u1");
+    assert.deepEqual(
+      items.map((i) => [i.status, i.errorCode]),
+      [["SKIPPED", "IMMICH_UNREACHABLE"]],
+    );
+    assert.equal((tagger as FakeTagger).calls.length, 0);
+    assert.deepEqual(immich.asked, []);
+  });
+
+  it("no tagging album set: a run is refused as 503 no_tagging_album before any picture is looked at", async () => {
+    const { service, tagger, immich } = setup(new FakeTagger(), null);
+    await assert.rejects(
+      service.run(RUN, "u1"),
+      (e: Error) =>
+        e instanceof ServiceUnavailableException &&
+        (e.getResponse() as { code: string }).code === "no_tagging_album",
+    );
+    assert.equal((tagger as FakeTagger).calls.length, 0);
+    assert.deepEqual([immich.asked, immich.albumsAsked], [[], []]);
   });
 
   it("a refusal and an unavailable AI are their pictures' rows, with what is known of the cost", async () => {
