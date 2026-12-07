@@ -11,6 +11,9 @@ import type {
   MediaShareLogActor,
   MediaShareLogPage,
   MediaTagAddInput,
+  MediaTaggingBatchSummary,
+  MediaTaggingProgress,
+  MediaTaggingUsageToday,
   MediaTagView,
   MediaTagVocabulary,
 } from "@acropora/types";
@@ -123,6 +126,32 @@ export const mediatarApi = {
       `/mediatar/shares/${encodeURIComponent(shareId)}/revoke`,
       token,
       { method: "POST" },
+    );
+  },
+  /** A mai (budapesti nap) fizetős címkéző hívások és tokenek, a napi kerettel (task mediatar-cimkezes-allapot). */
+  taggingUsage(token: string, signal?: AbortSignal) {
+    return apiRequest<MediaTaggingUsageToday>(
+      "/mediatar/tagging/usage",
+      token,
+      {
+        signal,
+      },
+    );
+  },
+  /** Az ütemezett címkéző körök, a legújabb elöl (30). */
+  taggingBatches(token: string, signal?: AbortSignal) {
+    return apiRequest<MediaTaggingBatchSummary[]>(
+      "/mediatar/tagging/batches",
+      token,
+      { signal },
+    );
+  },
+  /** Hol tart az album: a képei száma, a feldolgozottak, a becsült maradék. */
+  taggingProgress(token: string, signal?: AbortSignal) {
+    return apiRequest<MediaTaggingProgress>(
+      "/mediatar/tagging/progress",
+      token,
+      { signal },
     );
   },
   /** A zárt címke-szótárak, magyar címkékkel. Ha a szerveren még nincs (404), a képernyő nem mutat címkét. */

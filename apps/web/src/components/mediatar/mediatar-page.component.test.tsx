@@ -47,6 +47,9 @@ const api = vi.hoisted(() => ({
   shares: vi.fn(),
   albums: vi.fn(),
   albumShares: vi.fn(),
+  taggingUsage: vi.fn(),
+  taggingBatches: vi.fn(),
+  taggingProgress: vi.fn(),
 }));
 vi.mock("@/lib/api/mediatar", () => ({ mediatarApi: api }));
 vi.mock("@/lib/api/products", () => ({
@@ -156,6 +159,16 @@ beforeEach(() => {
   navigation.search = new URLSearchParams();
   auth.role = "MANAGER";
   api.status.mockResolvedValue(STATUS);
+  // the tagging panel (mediatar-cimkezes-allapot) loads with the page; its own tests are in media-tagging-status.component.test.tsx
+  api.taggingUsage.mockResolvedValue({
+    day: "2026-12-07",
+    calls: 0,
+    limit: 200,
+    inputTokens: 0,
+    outputTokens: 0,
+  });
+  api.taggingBatches.mockResolvedValue([]);
+  api.taggingProgress.mockResolvedValue({ albumSet: false, processed: 0 });
   api.search.mockResolvedValue(
     result([
       asset(1),

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { readFileSync } from "node:fs";
+import { mediaTaggingStopReasonText } from "@acropora/types";
 
 import {
   HttpException,
@@ -426,5 +428,43 @@ describe("MediaTaggingScheduler.tick", () => {
       runRound: () => Promise.reject(new Error("boom")),
     } as unknown as MediaTaggingBatchService);
     assert.equal(await failing.tick(50), null);
+  });
+});
+
+describe("every stop reason a round writes has a Hungarian sentence on the Mediatár panel (task mediatar-cimkezes-allapot)", () => {
+  it("reads the reasons from this service's source: returned, assigned, or chosen in the ternary", () => {
+    // from apps/api, as the other source-reading specs: in CI the spec runs compiled (test-dist), where no .ts lies next to it
+    const source = readFileSync(
+      "src/mediatar/tags/media-tagging-batch.service.ts",
+      "utf8",
+    );
+    const reasons = new Set<string>();
+    // the else of a ternary ends the statement (`: "LIBRARY_END";`); an object property (`type: "IMAGE",`) does not
+    for (const pattern of [
+      /return\s+"([A-Z][A-Z_]+)"/g,
+      /stopReason\s*=\s*"([A-Z][A-Z_]+)"/g,
+      /\?\s*"([A-Z][A-Z_]+)"/g,
+      /:\s*"([A-Z][A-Z_]+)";/g,
+    ])
+      for (const match of source.matchAll(pattern))
+        reasons.add(match[1] as string);
+    // the positive control: the eight reasons of 2026-12-07 must be found, or the reading itself is broken
+    for (const known of [
+      "BUDGET",
+      "CEILING",
+      "NOTHING_NEW",
+      "LIBRARY_END",
+      "SCAN_LIMIT",
+      "NOT_CONFIGURED",
+      "NO_ALBUM",
+      "ERROR",
+    ])
+      assert.ok(reasons.has(known), `the source reading missed ${known}`);
+    for (const reason of reasons)
+      assert.doesNotMatch(
+        mediaTaggingStopReasonText(reason),
+        /^Ismeretlen/,
+        reason,
+      );
   });
 });

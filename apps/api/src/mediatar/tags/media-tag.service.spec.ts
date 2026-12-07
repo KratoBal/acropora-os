@@ -148,6 +148,13 @@ class FakeTags extends MediaTagRepository {
       this.usage.get(day) ?? { calls: 0, inputTokens: 0, outputTokens: 0 },
     );
   }
+  /** As the real one: distinct pictures with a DONE or REFUSED run. */
+  override processedCount() {
+    const done = this.runs.filter(
+      (r) => r.status === "DONE" || r.status === "REFUSED",
+    );
+    return Promise.resolve(new Set(done.map((r) => r.assetId)).size);
+  }
 }
 
 class FakeImmich extends ImmichClient {
@@ -172,8 +179,21 @@ class FakeImmich extends ImmichClient {
   override albums() {
     return Promise.reject(new Error("not used"));
   }
-  override album() {
-    return Promise.reject(new Error("not used"));
+  /** The tagging album's size for the progress: a value, a library error, or (null) not asked for in that test. */
+  albumAnswer: { name: string; assetCount: number } | ImmichApiError | null =
+    null;
+  albumAsked: string[] = [];
+  override album(id: string) {
+    this.albumAsked.push(id);
+    const answer = this.albumAnswer;
+    if (answer === null) return Promise.reject(new Error("not used"));
+    if (answer instanceof ImmichApiError) return Promise.reject(answer);
+    return Promise.resolve({
+      id,
+      description: null,
+      updatedAt: null,
+      ...answer,
+    });
   }
   /**
    * The tagging album gate: A, B and GONE are in ALBUM (and in another one), OUTSIDE only in the other; anything else in none, as Immich
@@ -657,5 +677,62 @@ describe("the tag DTOs", () => {
         detail: "auto",
       })) > 0,
     );
+  });
+});
+
+describe("MediaTagService.progress (task mediatar-cimkezes-allapot)", () => {
+  const run = (assetId: string, status: string) =>
+    ({
+      assetId,
+      status,
+      imageSize: "preview",
+      detail: "low",
+    }) as unknown as MediaTaggingRunRow;
+
+  it("the album's size minus the distinct pictures the AI finished with (DONE or REFUSED, any size); a FAILED one is not done", async () => {
+    const { service, tags, immich } = setup();
+    tags.runs.push(
+      run(A, "DONE"),
+      run(A, "REFUSED"),
+      run(B, "REFUSED"),
+      run(GONE, "FAILED"),
+    );
+    immich.albumAnswer = { name: "Címkézésre", assetCount: 120 };
+    assert.deepEqual(await service.progress(), {
+      albumSet: true,
+      albumName: "Címkézésre",
+      albumAssetCount: 120,
+      processed: 2,
+      remaining: 118,
+      libraryError: null,
+    });
+    assert.deepEqual(immich.albumAsked, [ALBUM]);
+  });
+
+  it("never a negative remainder (pictures taken out of the album after their run)", async () => {
+    const { service, tags, immich } = setup();
+    tags.runs.push(run(A, "DONE"), run(B, "DONE"));
+    immich.albumAnswer = { name: "x", assetCount: 1 };
+    const progress = await service.progress();
+    assert.equal(progress.albumSet && progress.remaining, 0);
+  });
+
+  it("a library that cannot answer gives its code and no count; no album set asks the library nothing", async () => {
+    const failing = setup();
+    failing.immich.albumAnswer = new ImmichApiError("unreachable", "down");
+    assert.deepEqual(await failing.service.progress(), {
+      albumSet: true,
+      albumName: null,
+      albumAssetCount: null,
+      processed: 0,
+      remaining: null,
+      libraryError: "unreachable",
+    });
+    const none = setup(new FakeTagger(), null);
+    assert.deepEqual(await none.service.progress(), {
+      albumSet: false,
+      processed: 0,
+    });
+    assert.deepEqual(none.immich.albumAsked, []);
   });
 });

@@ -309,6 +309,19 @@ export class MediaTagRepository {
   }
 
   /** The pictures the scheduled rounds of one day already sent: the daily picture budget is counted against this. */
+  /**
+   * How many pictures the AI has finished with: a DONE or REFUSED run, of any size or detail (the progress's "processed"). Every run row
+   * passed the album gate when it was made, so these are the album's pictures (or were, when they were sent).
+   */
+  async processedCount(): Promise<number> {
+    const rows = await prisma.mediaTaggingRun.findMany({
+      where: { status: { in: ["DONE", "REFUSED"] } },
+      distinct: ["assetId"],
+      select: { assetId: true },
+    });
+    return rows.length;
+  }
+
   async batchSentOn(day: string): Promise<number> {
     const sum = await prisma.mediaTaggingBatch.aggregate({
       where: { day },
