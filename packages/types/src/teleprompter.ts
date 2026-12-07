@@ -151,8 +151,9 @@ export interface FollowOptions {
   /** How far ahead (default 40 words): a skipped line or two. */
   ahead?: number;
   /**
-   * How many words must match in order (default 2). A single heard word of 9+ letters is enough on its own: a shorter one ("kalcium")
-   * is usually the episode's own subject and recurs everywhere, so it cannot place the speaker.
+   * How many words must match in order (default 2). A single heard word of 9+ letters is enough on its own, but only where it is the
+   * only match in the window: a shorter one ("kalcium") is usually the episode's own subject and recurs everywhere, and a long subject
+   * word ("magnéziumot") recurs too.
    */
   minMatches?: number;
 }
@@ -190,11 +191,13 @@ export function followSpeech(
   const anchor = heard[heard.length - 1] as string;
 
   let best: { end: number; score: number } | null = null;
+  let anchorHits = 0;
   const from = Math.max(0, position - back);
   const to = Math.min(words.length - 1, position + ahead);
   for (let end = from; end <= to; end++) {
     if (!prompterWordsMatch(anchor, (words[end] as PrompterWord).norm))
       continue;
+    anchorHits++;
     const score = alignedMatches(heard, words, end);
     const better =
       !best ||
@@ -204,8 +207,11 @@ export function followSpeech(
     if (better) best = { end, score };
   }
   if (!best) return none;
+  // a lone long word moves only where it is the window's ONLY match (barracuda 68597): the episodes' own subjects ("magnéziumot",
+  // "kalciumszint") are long and recur within a few lines, and a tie would go to the nearest, backwards too
   const enough =
-    best.score >= minMatches || (heard.length === 1 && anchor.length >= 9);
+    best.score >= minMatches ||
+    (heard.length === 1 && anchor.length >= 9 && anchorHits === 1);
   return enough ? { position: best.end + 1, matched: best.score } : none;
 }
 

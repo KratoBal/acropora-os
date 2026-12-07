@@ -146,6 +146,25 @@ describe("followSpeech", () => {
     assert.equal(result.position, wordAt("meszvazukat") + 1);
   });
 
+  it("a lone long word that recurs in the window does not move (barracuda 68597)", () => {
+    const recurring = parsePrompterScript(`=== 1 ===
+A magnéziumot nem építi be.
+Mégis a magnéziumot figyeljük.`);
+    const hits = recurring.words.flatMap((w, i) =>
+      w.norm === "magneziumot" ? [i] : [],
+    );
+    assert.deepEqual(hits, [1, 7]);
+    // the speaker between the two (position 4): both are 3 words away, the old rule took the first, a jump back
+    assert.deepEqual(followSpeech(recurring, 4, "magnéziumot"), {
+      position: 4,
+      matched: 0,
+    });
+    // with a word before it, the place is clear, as before
+    assert.equal(followSpeech(recurring, 4, "mégis a magnéziumot").position, 8);
+    // a long word that occurs once in the window still moves on its own
+    assert.equal(followSpeech(recurring, 0, "figyeljük").position, 9);
+  });
+
   it("stays inside the window: a sentence far ahead is not jumped to", () => {
     const result = followSpeech(script, 0, "magasabb kalciumszint", {
       ahead: 10,
