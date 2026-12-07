@@ -82,7 +82,9 @@ export class MediaLinkService {
     subjectType: MediaLinkSubjectType,
     subjectId: string,
   ): Promise<string | null> {
-    // one kind today; a new kind is a new case here, and the compiler points at it
+    // One kind today; a new kind is a new case here, and the compiler points at it. A new kind also needs its OWN right on the write
+    // routes (`removeLink` checks `products.manage` only, correct while the product is the only kind): a user who may manage products
+    // must not be able to detach a service photo.
     switch (subjectType) {
       case "PRODUCT":
         return this.links.productName(subjectId);
@@ -93,25 +95,46 @@ export class MediaLinkService {
     const names = await this.links.productNames(
       rows.filter((r) => r.subjectType === "PRODUCT").map((r) => r.subjectId),
     );
-    return Promise.all(
-      rows.map(async (row) => {
-        const label =
-          row.subjectType === "PRODUCT"
-            ? (names.get(row.subjectId) ?? null)
-            : null;
-        try {
-          const asset = await this.client.asset(row.assetId);
-          return toView(row, label, asset, "ok");
-        } catch (error) {
-          // gone from the library is one answer, any other failure of the library (down, refused key, not set up) is another: a link is
-          // never hidden for either. An error that is not the library's (a bug) is not turned into a state: it surfaces.
-          if (!(error instanceof ImmichApiError)) throw error;
-          const gone = error.code === "not_found";
-          return toView(row, label, null, gone ? "missing" : "unavailable");
-        }
-      }),
-    );
+    return mapLimited(rows, LIBRARY_CONCURRENCY, async (row) => {
+      const label =
+        row.subjectType === "PRODUCT"
+          ? (names.get(row.subjectId) ?? null)
+          : null;
+      try {
+        const asset = await this.client.asset(row.assetId);
+        return toView(row, label, asset, "ok");
+      } catch (error) {
+        // gone from the library is one answer, any other failure of the library (down, refused key, not set up) is another: a link is
+        // never hidden for either. An error that is not the library's (a bug) is not turned into a state: it surfaces.
+        if (!(error instanceof ImmichApiError)) throw error;
+        const gone = error.code === "not_found";
+        return toView(row, label, null, gone ? "missing" : "unavailable");
+      }
+    });
   }
+}
+
+/** At most this many asks of the library at once: a list of a hundred links must not become a hundred parallel requests to the NAS. */
+const LIBRARY_CONCURRENCY = 5;
+
+/** `map` with at most `limit` calls running at once; the results keep the order of the items, and the first failure rejects the whole. */
+export async function mapLimited<T, R>(
+  items: readonly T[],
+  limit: number,
+  work: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const runner = async (): Promise<void> => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await work(items[index]!);
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, runner),
+  );
+  return results;
 }
 
 function toView(

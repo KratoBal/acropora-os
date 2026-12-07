@@ -12,7 +12,7 @@ import {
   MediaLinkRepository,
   type MediaLinkRow,
 } from "./media-link.repository.js";
-import { MediaLinkService } from "./media-link.service.js";
+import { MediaLinkService, mapLimited } from "./media-link.service.js";
 import { MediaLinkCreateDto, MediaLinkListQueryDto } from "./mediatar.dto.js";
 
 const ASSET = stubAssets()[0]!.id;
@@ -205,6 +205,57 @@ describe("MediaLinkService: the lists", () => {
     await assert.rejects(
       new MediaLinkService(repo, broken).forSubject("PRODUCT", "p1"),
       (e: Error) => e === bug,
+    );
+  });
+});
+
+describe("MediaLinkService: the library is asked a few links at a time", () => {
+  it("a list of twelve links never has more than five asks of the library running at once, and keeps the order", async () => {
+    const { repo } = make();
+    for (let n = 1; n <= 12; n++)
+      repo.rows.push({
+        id: `l${n}`,
+        assetId: ASSET,
+        subjectType: "PRODUCT",
+        subjectId: "p1",
+        note: null,
+        createdAt: new Date(),
+        createdByName: null,
+      });
+    let running = 0;
+    let peak = 0;
+    const slow = Object.assign(new ImmichStubClient(), {
+      asset: async (id: string) => {
+        running++;
+        peak = Math.max(peak, running);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        running--;
+        return stubAssets().find((a) => a.id === id)!;
+      },
+    }) as ImmichClient;
+    const list = await new MediaLinkService(repo, slow).forSubject(
+      "PRODUCT",
+      "p1",
+    );
+    assert.equal(list.length, 12);
+    assert.deepEqual(
+      list.map((v) => v.id),
+      repo.rows.map((r) => r.id),
+    );
+    assert.ok(peak > 1 && peak <= 5, `peak ${peak}`);
+  });
+
+  it("mapLimited keeps the order whatever the finishing order, and rejects with the first failure", async () => {
+    const out = await mapLimited([30, 1, 15, 2], 2, async (ms) => {
+      await new Promise((resolve) => setTimeout(resolve, ms));
+      return ms;
+    });
+    assert.deepEqual(out, [30, 1, 15, 2]);
+    await assert.rejects(
+      mapLimited([1, 2, 3], 2, (n) =>
+        n === 2 ? Promise.reject(new Error("two")) : Promise.resolve(n),
+      ),
+      /two/,
     );
   });
 });
