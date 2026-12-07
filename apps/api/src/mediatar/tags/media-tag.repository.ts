@@ -37,6 +37,22 @@ export interface MediaTaggingRunRow {
   updatedAt?: Date;
 }
 
+export interface MediaTaggingBatchRow {
+  day: string;
+  startedAt: Date;
+  finishedAt: Date | null;
+  considered: number;
+  alreadyDone: number;
+  sent: number;
+  done: number;
+  refused: number;
+  failed: number;
+  skipped: number;
+  inputTokens: number;
+  outputTokens: number;
+  stopReason: string | null;
+}
+
 const TAG_SELECT = {
   id: true,
   assetId: true,
@@ -237,6 +253,65 @@ export class MediaTagRepository {
       select: { calls: true, inputTokens: true, outputTokens: true },
     });
     return row ?? { calls: 0, inputTokens: 0, outputTokens: 0 };
+  }
+
+  /**
+   * Which of these pictures are already done for the scheduled run: tagged or refused by the AI (any model, size or detail), or
+   * touched by a person (a tag added or an AI tag turned down). A FAILED call (the network, the AI service) is not done: it is retried.
+   */
+  async processedAmong(assetIds: string[]): Promise<Set<string>> {
+    if (assetIds.length === 0) return new Set();
+    const [runs, tags] = await Promise.all([
+      prisma.mediaTaggingRun.findMany({
+        where: {
+          assetId: { in: assetIds },
+          status: { in: ["DONE", "REFUSED"] },
+        },
+        select: { assetId: true },
+        distinct: ["assetId"],
+      }),
+      prisma.mediaAssetTag.findMany({
+        where: { assetId: { in: assetIds } },
+        select: { assetId: true },
+        distinct: ["assetId"],
+      }),
+    ]);
+    return new Set([...runs, ...tags].map((r) => r.assetId));
+  }
+
+  /** The pictures the scheduled rounds of one day already sent: the daily picture budget is counted against this. */
+  async batchSentOn(day: string): Promise<number> {
+    const sum = await prisma.mediaTaggingBatch.aggregate({
+      where: { day },
+      _sum: { sent: true },
+    });
+    return sum._sum.sent ?? 0;
+  }
+
+  async saveBatch(batch: MediaTaggingBatchRow): Promise<void> {
+    await prisma.mediaTaggingBatch.create({ data: batch });
+  }
+
+  latestBatches(take = 30): Promise<MediaTaggingBatchRow[]> {
+    return prisma.mediaTaggingBatch.findMany({
+      orderBy: { startedAt: "desc" },
+      take,
+      select: {
+        day: true,
+        startedAt: true,
+        finishedAt: true,
+        considered: true,
+        alreadyDone: true,
+        sent: true,
+        done: true,
+        refused: true,
+        failed: true,
+        skipped: true,
+        inputTokens: true,
+        outputTokens: true,
+        stopReason: true,
+      },
+    });
   }
 
   runsOf(assetId: string): Promise<MediaTaggingRunRow[]> {

@@ -1424,6 +1424,11 @@ export const ANONYMIZATION_REGISTER: Readonly<
     createdById: "identifier",
     rejectedById: "identifier",
   },
+  // One scheduled tagging round: its day and why it ended; counts only.
+  MediaTaggingBatch: {
+    day: "business",
+    stopReason: "business",
+  },
   // The paid tagging calls of one day: the day is the row's key.
   MediaTaggingDailyUsage: {
     day: "business",

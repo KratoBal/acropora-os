@@ -25,6 +25,7 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
   const C = asset("0c");
   const ASSETS = [A, B, C];
   const DAYS: string[] = [];
+  const BATCH_DAYS: string[] = [];
 
   before(() => {
     if (gate.mode === "refuse") throw new Error(gate.reason);
@@ -36,6 +37,9 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
     });
     await prisma.mediaTaggingRun.deleteMany({
       where: { assetId: { in: ASSETS } },
+    });
+    await prisma.mediaTaggingBatch.deleteMany({
+      where: { day: { in: BATCH_DAYS } },
     });
     await prisma.mediaTaggingDailyUsage.deleteMany({
       where: { day: { in: DAYS } },
@@ -277,6 +281,59 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
     );
     assert.deepEqual([answers.filter(Boolean).length, answers.length], [3, 8]);
     assert.equal((await repo.usageOf(day)).calls, 3);
+  });
+
+  it("the scheduled run's 'done': tagged or refused by the AI, or touched by a person; a failed call is not done; the day's sent pictures add up", async () => {
+    const D = asset("0d");
+    const E = asset("0e");
+    ASSETS.push(D, E);
+    // B has AI tags and a DONE run is not needed: any tag row counts; C has a turned-down AI tag; D only a FAILED run; E nothing
+    await repo.saveRun({
+      assetId: D,
+      model: "unknown",
+      promptVersion: "unknown",
+      imageSize: "preview",
+      detail: "low",
+      status: "FAILED",
+      errorCode: "timeout",
+      inputTokens: null,
+      outputTokens: null,
+      ms: 47000,
+      answerKeys: [],
+      applied: false,
+      createdById: null,
+    });
+    const done = await repo.processedAmong([A, B, C, D, E]);
+    assert.deepEqual([...done].sort(), [A, B, C].sort());
+    assert.deepEqual([...(await repo.processedAmong([]))], []);
+
+    const day = `2097-${tag.slice(0, 2)}-${tag.slice(2, 4)}`;
+    BATCH_DAYS.push(day);
+    const row = {
+      day,
+      startedAt: new Date(),
+      finishedAt: new Date(),
+      considered: 5,
+      alreadyDone: 3,
+      sent: 2,
+      done: 2,
+      refused: 0,
+      failed: 0,
+      skipped: 0,
+      inputTokens: 3392,
+      outputTokens: 140,
+      stopReason: "LIBRARY_END",
+    };
+    await repo.saveBatch(row);
+    await repo.saveBatch({ ...row, sent: 3 });
+    assert.equal(await repo.batchSentOn(day), 5);
+    assert.equal(await repo.batchSentOn("2097-99-99"), 0);
+    const latest = await repo.latestBatches(200);
+    assert.ok(
+      latest.some(
+        (b) => b.day === day && b.sent === 3 && b.stopReason === "LIBRARY_END",
+      ),
+    );
   });
 
   it("removing: only a person's tag", async () => {

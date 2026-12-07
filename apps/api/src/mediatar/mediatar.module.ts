@@ -10,6 +10,8 @@ import { MediaTagController } from "./tags/media-tag.controller.js";
 import { MediaTagRepository } from "./tags/media-tag.repository.js";
 import { MediaTagService } from "./tags/media-tag.service.js";
 import { MEDIA_TAGGER, mediaTaggerFromEnv } from "./tags/media-tagger.js";
+import { MediaTaggingBatchService } from "./tags/media-tagging-batch.service.js";
+import { MediaTaggingScheduler } from "./tags/media-tagging.scheduler.js";
 
 /**
  * THE MEDIATAR (task os-mediatar-menu): the OS's door to the media library (Immich, on the NAS). Slice 1 is the client behind the
@@ -26,6 +28,9 @@ import { MEDIA_TAGGER, mediaTaggerFromEnv } from "./tags/media-tagger.js";
     // the tags (mediatar-ai-cimkezes): the tagger is null without the AI service's url and token, and a run then answers 503
     MediaTagRepository,
     MediaTagService,
+    // the scheduled tagging (plan point 5): OFF unless MEDIA_TAGGING_ENABLED is exactly true
+    MediaTaggingBatchService,
+    MediaTaggingScheduler,
     {
       provide: MEDIA_TAGGER,
       useFactory: () => mediaTaggerFromEnv(process.env),

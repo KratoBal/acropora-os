@@ -14372,6 +14372,32 @@ model MediaTaggingRun {
   @@index([assetId])
 }
 
+/// One scheduled tagging round (mediatar-ai-cimkezes, plan point 5): what it looked at, sent and spent, in one row the dashboard or
+/// the log reads. The daily picture budget is counted from these rows (`day`, `sent`).
+model MediaTaggingBatch {
+  id           String   @id @default(cuid())
+  /// YYYY-MM-DD, Europe/Budapest.
+  day          String
+  startedAt    DateTime @default(now())
+  finishedAt   DateTime?
+  /// Pictures the round looked at in the library, and how many of those were already done (tagged, refused or touched by a person).
+  considered   Int      @default(0)
+  alreadyDone  Int      @default(0)
+  /// Paid calls made, and their outcomes.
+  sent         Int      @default(0)
+  done         Int      @default(0)
+  refused      Int      @default(0)
+  failed       Int      @default(0)
+  /// Pictures skipped without a call (Immich does not have it, a kind the AI does not read).
+  skipped      Int      @default(0)
+  inputTokens  Int      @default(0)
+  outputTokens Int      @default(0)
+  /// Why the round ended: BUDGET (the day's pictures), CEILING (the paid call ceiling), NOTHING_NEW, SCAN_LIMIT, NOT_CONFIGURED, ERROR.
+  stopReason   String?
+
+  @@index([day])
+}
+
 /// The paid tagging calls of one Budapest day, all users together: the daily ceiling is checked against `calls` before every call.
 model MediaTaggingDailyUsage {
   /// YYYY-MM-DD, Europe/Budapest.

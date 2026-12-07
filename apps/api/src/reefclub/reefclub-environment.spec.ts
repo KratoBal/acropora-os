@@ -107,6 +107,9 @@ const NOT_SECRET_INTERNAL_NAMES = new Set([
   "LOYALTY_CARD_MAIL_FROM",
   "LOYALTY_CARD_MAIL_FROM_NAME",
   "MAINTENANCE_INVOICE_ISSUE_ENABLED",
+  // the Mediatar's scheduled tagging (mediatar-ai-cimkezes): an on switch and a daily picture count, neither a secret
+  "MEDIA_TAGGING_DAILY_IMAGES",
+  "MEDIA_TAGGING_ENABLED",
   "MISSING_INVOICES_DRIVE_FOLDER_URL",
   // the payment intermediaries of the missing-invoices matching (acrobot 58103): a list of name patterns, not a secret
   "MISSING_INVOICES_PAYMENT_INTERMEDIARIES",
