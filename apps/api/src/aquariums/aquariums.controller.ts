@@ -14,6 +14,7 @@ import { PERMISSIONS, type AuthenticatedUser } from "@acropora/types";
 import { CurrentUser } from "../auth/decorators/current-user.decorator.js";
 import { RequirePermissions } from "../auth/decorators/require-permissions.decorator.js";
 import { AquariumMaintainersService } from "./aquarium-maintainers.service.js";
+import { AquariumMeasurementAggregateService } from "./aquarium-measurement-aggregate.service.js";
 import { AquariumMeasurementsService } from "./aquarium-measurements.service.js";
 import { AquariumsService } from "./aquariums.service.js";
 import {
@@ -21,6 +22,7 @@ import {
   UpdateMeasurementRecommendationDto,
 } from "./dto/measurement-recommendation.dto.js";
 import { MeasurementRecommendationService } from "./recommendation/measurement-recommendation.service.js";
+import { AquariumMeasurementAggregateQueryDto } from "./dto/aquarium-measurement-aggregate.dto.js";
 import {
   AquariumListQueryDto,
   AquariumSelectableCustomerQueryDto,
@@ -44,6 +46,7 @@ export class AquariumsController {
     private readonly measurements: AquariumMeasurementsService,
     private readonly maintainers: AquariumMaintainersService,
     private readonly recommendations: MeasurementRecommendationService,
+    private readonly aggregates: AquariumMeasurementAggregateService,
   ) {}
 
   @Get()
@@ -90,6 +93,16 @@ export class AquariumsController {
   @RequirePermissions(PERMISSIONS.AQUARIUMS_VIEW)
   measurementRecommendationSummary(@CurrentUser() user: AuthenticatedUser) {
     return this.recommendations.summary(user);
+  }
+
+  /**
+   * A VÍZMÉRÉSEK ÖSSZESÍTÉSE EGY PARAMÉTERRE (task os-vizmeres-osszesites): CSAK ÖSSZESÍTETT SZÁM, nyers sor soha, és CSAK az admin kapja (a
+   * `settings.manage` jog az OWNER-é és az ADMIN-é; új jog nem készült). A FIX SZAKASZ A `:id` FÖLÖTT ÁLL, különben a Nest akvárium-azonosítónak olvasná.
+   */
+  @Get("measurement-aggregate")
+  @RequirePermissions(PERMISSIONS.SETTINGS_MANAGE)
+  measurementAggregate(@Query() query: AquariumMeasurementAggregateQueryDto) {
+    return this.aggregates.aggregate(query);
   }
 
   @Get(":id")

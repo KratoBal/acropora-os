@@ -8,6 +8,8 @@ import { AquariumMaintainersRepository } from "./aquarium-maintainers.repository
 import { AquariumMaintainersService } from "./aquarium-maintainers.service.js";
 import { AquariumMeasurementXlsx } from "./aquarium-measurement-xlsx.js";
 import { AquariumMeasurementsRepository } from "./aquarium-measurements.repository.js";
+import { AquariumMeasurementAggregateRepository } from "./aquarium-measurement-aggregate.repository.js";
+import { AquariumMeasurementAggregateService } from "./aquarium-measurement-aggregate.service.js";
 import { AquariumMeasurementsService } from "./aquarium-measurements.service.js";
 import { AquariumReefClubController } from "./aquarium-reefclub.controller.js";
 import { AquariumReefClubService } from "./aquarium-reefclub.service.js";
@@ -49,6 +51,8 @@ import {
     AquariumsService,
     AquariumMeasurementsRepository,
     AquariumMeasurementsService,
+    AquariumMeasurementAggregateRepository,
+    AquariumMeasurementAggregateService,
     AquariumReefClubService,
     ReefClubRunOutReminderService,
     {

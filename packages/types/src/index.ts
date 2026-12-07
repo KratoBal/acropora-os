@@ -791,6 +791,22 @@ export type {
   WaterType,
 } from "./aquarium-management.js";
 export {
+  AQUARIUM_AGGREGATE_MIN_AQUARIUMS,
+  AQUARIUM_AGGREGATE_MIN_CELL,
+  AQUARIUM_AGGREGATE_SOURCES,
+  AQUARIUM_AGGREGATE_WATER_TYPES,
+  AQUARIUM_AGGREGATE_WINDOW_MONTHS,
+} from "./aquarium-measurement-aggregate.js";
+export type {
+  AquariumAggregateBin,
+  AquariumAggregateCount,
+  AquariumAggregateSource,
+  AquariumAggregateWaterType,
+  AquariumMeasurementAggregate,
+  AquariumMeasurementAggregateReady,
+  AquariumMeasurementAggregateUnavailable,
+} from "./aquarium-measurement-aggregate.js";
+export {
   AQUARIUM_LIST_SORT_FIELDS,
   AQUARIUM_MEASUREMENT_PARAMETER_COLOR,
   AQUARIUM_MEASUREMENT_PARAMETERS,
