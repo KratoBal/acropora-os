@@ -262,6 +262,9 @@ export function PilotAquariumListPage() {
   const canManage = Boolean(
     session && hasPermission(session.user, PERMISSIONS.AQUARIUMS_MANAGE),
   );
+  const canAggregate = Boolean(
+    session && hasPermission(session.user, PERMISSIONS.SETTINGS_MANAGE),
+  );
   const token = session?.token ?? "";
   const { sort, onSort } = useUrlSort(AQUARIUM_SORT_COLUMNS);
   const query = useMemo(() => aquariumListQuery(params), [params]);
@@ -332,13 +335,25 @@ export function PilotAquariumListPage() {
           data ? `${data.pagination.totalItems} bejegyzés összesen` : " "
         }
         actions={
-          canManage ? (
-            <Link href="/akvariumok/uj">
-              <PilotButton variant="primary">
-                <Icon name="plus" size={14} />
-                Új akvárium
-              </PilotButton>
-            </Link>
+          canManage || canAggregate ? (
+            <div className="flex flex-wrap gap-2">
+              {/* the aggregate is the admin's (settings.manage), like its route (#3293) */}
+              {canAggregate ? (
+                <Link href="/akvariumok/osszesites">
+                  <PilotButton variant="secondary">
+                    Vízmérések összesítése
+                  </PilotButton>
+                </Link>
+              ) : null}
+              {canManage ? (
+                <Link href="/akvariumok/uj">
+                  <PilotButton variant="primary">
+                    <Icon name="plus" size={14} />
+                    Új akvárium
+                  </PilotButton>
+                </Link>
+              ) : null}
+            </div>
           ) : undefined
         }
       />
