@@ -283,7 +283,7 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
     assert.equal((await repo.usageOf(day)).calls, 3);
   });
 
-  it("the scheduled run's 'done': tagged or refused by the AI, or touched by a person; a failed call is not done; the day's sent pictures add up", async () => {
+  it("the scheduled run's 'done': tagged or refused by the AI, or touched by a person; a failed call waits a day and stops at three; the day's sent pictures add up", async () => {
     const D = asset("0d");
     const E = asset("0e");
     ASSETS.push(D, E);
@@ -303,8 +303,29 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
       applied: false,
       createdById: null,
     });
-    const done = await repo.processedAmong([A, B, C, D, E]);
-    assert.deepEqual([...done].sort(), [A, B, C].sort());
+    // a failure of just now waits a day; a day later it is retried; the third failure parks the picture for good
+    const now = new Date();
+    const dayLater = new Date(now.getTime() + 25 * 60 * 60_000);
+    assert.deepEqual(
+      [...(await repo.processedAmong([A, B, C, D, E], now))].sort(),
+      [A, B, C, D].sort(),
+    );
+    assert.deepEqual(
+      [...(await repo.processedAmong([A, B, C, D, E], dayLater))].sort(),
+      [A, B, C].sort(),
+    );
+    const failed = (await repo.runsOf(D))[0]!;
+    for (let i = 0; i < 2; i++)
+      await repo.saveRun({
+        ...failed,
+        failures: undefined,
+        updatedAt: undefined,
+      });
+    assert.equal((await repo.runsOf(D))[0]!.failures, 3);
+    assert.deepEqual(
+      [...(await repo.processedAmong([A, B, C, D, E], dayLater))].sort(),
+      [A, B, C, D].sort(),
+    );
     assert.deepEqual([...(await repo.processedAmong([]))], []);
 
     const day = `2097-${tag.slice(0, 2)}-${tag.slice(2, 4)}`;
