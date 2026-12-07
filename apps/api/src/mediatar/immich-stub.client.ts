@@ -204,6 +204,14 @@ export class ImmichStubClient extends ImmichClient {
     return Promise.resolve(stubAlbums());
   }
 
+  albumsOfAsset(assetId: string): Promise<string[]> {
+    return Promise.resolve(
+      stubAlbums()
+        .filter((a) => stubAlbumAssetIds(a.id).includes(assetId))
+        .map((a) => a.id),
+    );
+  }
+
   album(id: string): Promise<MediaLibraryAlbum> {
     const found = stubAlbums().find((a) => a.id === id);
     return found

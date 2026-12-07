@@ -35,6 +35,7 @@ import {
   type MediaTagger,
   type MediaTaggerInput,
 } from "./media-tagger.js";
+import { MEDIA_TAGGING_ALBUM } from "./media-tagging.config.js";
 
 /**
  * ONE picture a run request (barracuda on #3274): a call waits for the AI service up to `AI_CHAT_TIMEOUT_MS` (47 s), and the web's
@@ -89,7 +90,16 @@ export class MediaTagService {
     @Optional()
     @Inject(MEDIA_TAGGER)
     private readonly tagger: MediaTagger | null,
+    /** The one album whose pictures may be sent (`MEDIA_TAGGING_ALBUM_ID`); missing means none, and then nothing is sent. */
+    @Optional()
+    @Inject(MEDIA_TAGGING_ALBUM)
+    private readonly albumId?: string | null,
   ) {}
+
+  /** The album the tagging takes its pictures from, or null: the scheduled round searches only in it. */
+  taggingAlbumId(): string | null {
+    return this.albumId ?? null;
+  }
 
   vocabulary(): MediaTagVocabulary {
     return mediaTagVocabulary();
@@ -208,6 +218,13 @@ export class MediaTagService {
           "the tagging is not switched on, or the AI service is not configured",
         code: "not_configured",
       });
+    const albumId = this.taggingAlbumId();
+    if (albumId === null)
+      throw new ServiceUnavailableException({
+        message:
+          "no tagging album is set (MEDIA_TAGGING_ALBUM_ID): no picture is sent",
+        code: "no_tagging_album",
+      });
     const ids = [...new Set(input.assetIds)];
     if (ids.length === 0 || ids.length > MAX_RUN_ASSETS)
       throw new BadRequestException({
@@ -221,6 +238,7 @@ export class MediaTagService {
     for (const assetId of ids) {
       const item = await this.runOne(
         this.tagger,
+        albumId,
         assetId,
         input,
         apply,
@@ -242,6 +260,7 @@ export class MediaTagService {
 
   private async runOne(
     tagger: MediaTagger,
+    albumId: string,
     assetId: string,
     input: MediaTaggingRunInput,
     apply: boolean,
@@ -265,6 +284,17 @@ export class MediaTagService {
       model: null,
       promptVersion: null,
     });
+    // THE ALBUM GATE FIRST, and `force` does not pass it: a picture outside the album is never sent, and a library that cannot say
+    // which albums the picture is in sends nothing either (fail-closed). Nothing is written for it, so a later run asks again.
+    let albums: string[];
+    try {
+      albums = await this.client.albumsOfAsset(assetId);
+    } catch (error) {
+      if (error instanceof ImmichApiError)
+        return skipped(`IMMICH_${error.code.toUpperCase()}`);
+      throw error;
+    }
+    if (!albums.includes(albumId)) return skipped("NOT_IN_TAGGING_ALBUM");
     if (
       !force &&
       (await this.tags.hasDoneRun(assetId, input.imageSize, input.detail))

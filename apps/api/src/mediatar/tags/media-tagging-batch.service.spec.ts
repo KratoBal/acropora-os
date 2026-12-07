@@ -27,7 +27,10 @@ import {
   MediaTaggingBatchService,
   batchLine,
 } from "./media-tagging-batch.service.js";
-import { mediaTaggingSchedule } from "./media-tagging.config.js";
+import {
+  mediaTaggingAlbum,
+  mediaTaggingSchedule,
+} from "./media-tagging.config.js";
 import { MediaTaggingScheduler } from "./media-tagging.scheduler.js";
 
 /*
@@ -39,6 +42,8 @@ import { MediaTaggingScheduler } from "./media-tagging.scheduler.js";
 const id = (n: number) =>
   `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const asset = (n: number) => ({ id: id(n) }) as MediaLibraryAsset;
+/** The tagging album (os-mediatar-cimkezes-arc-szuro). */
+const ALBUM = "00000000-0000-4000-9000-0000000000a1";
 
 describe("mediaTaggingSchedule", () => {
   it("on only for exactly true; the budget 1 to 200, empty is 50, anything else keeps it off and says why", () => {
@@ -115,6 +120,10 @@ class FakeLibrary {
 }
 
 class FakeTags {
+  albumId: string | null = ALBUM;
+  taggingAlbumId() {
+    return this.albumId;
+  }
   calls: { input: MediaTaggingRunInput; userId: string | null }[] = [];
   outcome: (assetId: string) => MediaTaggingRunItem | Error = (assetId) => ({
     assetId,
@@ -291,6 +300,91 @@ describe("MediaTaggingBatchService.runRound", () => {
       repository.saved.map((b) => b.stopReason),
       ["ERROR"],
     );
+  });
+});
+
+describe("the tagging album (os-mediatar-cimkezes-arc-szuro)", () => {
+  it("mediaTaggingAlbum: never a default; empty or not a UUID is no album, with the reason; a UUID is kept, lower case", () => {
+    assert.deepEqual(mediaTaggingAlbum({}), {
+      albumId: null,
+      reason: "MEDIA_TAGGING_ALBUM_ID is not set: no picture is sent",
+    });
+    for (const v of [
+      "  ",
+      "Mediatar proba",
+      "6c51e5eb-b06d-42c2-802c",
+      `${ALBUM}x`,
+    ])
+      assert.equal(
+        mediaTaggingAlbum({ MEDIA_TAGGING_ALBUM_ID: v }).albumId,
+        null,
+        v,
+      );
+    assert.deepEqual(
+      mediaTaggingAlbum({ MEDIA_TAGGING_ALBUM_ID: ` ${ALBUM.toUpperCase()} ` }),
+      { albumId: ALBUM },
+    );
+  });
+
+  it("the round searches ONLY the tagging album: every search it makes carries the album", async () => {
+    const { library, service } = setup(250);
+    await service.runRound(200);
+    assert.ok(library.searches.length >= 1);
+    assert.ok(
+      library.searches.every(
+        (q) => JSON.stringify(q.albumIds) === JSON.stringify([ALBUM]),
+      ),
+      JSON.stringify(library.searches),
+    );
+  });
+
+  it("no album: the round stops as NO_ALBUM, with no search and no call; its row is written", async () => {
+    const { repository, library, tags, service } = setup(5);
+    tags.albumId = null;
+    const batch = await service.runRound(50);
+    assert.deepEqual(
+      [
+        batch.stopReason,
+        library.searches.length,
+        tags.calls.length,
+        batch.sent,
+      ],
+      ["NO_ALBUM", 0, 0, 0],
+    );
+    assert.deepEqual(
+      repository.saved.map((b) => b.stopReason),
+      ["NO_ALBUM"],
+    );
+  });
+
+  it("the scheduler, switched on but with no album, starts no round", () => {
+    const saved = {
+      MEDIA_TAGGING_ENABLED: process.env.MEDIA_TAGGING_ENABLED,
+      MEDIA_TAGGING_ALBUM_ID: process.env.MEDIA_TAGGING_ALBUM_ID,
+    };
+    process.env.MEDIA_TAGGING_ENABLED = "true";
+    try {
+      for (const [album, starts] of [
+        [undefined, false],
+        [ALBUM, true],
+      ] as const) {
+        if (album === undefined) delete process.env.MEDIA_TAGGING_ALBUM_ID;
+        else process.env.MEDIA_TAGGING_ALBUM_ID = album;
+        const scheduler = new MediaTaggingScheduler({
+          runRound: () => Promise.reject(new Error("not in this test")),
+        } as unknown as MediaTaggingBatchService);
+        scheduler.onModuleInit();
+        const started =
+          (scheduler as unknown as { starter: NodeJS.Timeout | null })
+            .starter !== null;
+        scheduler.onModuleDestroy();
+        assert.equal(started, starts, String(album));
+      }
+    } finally {
+      for (const [k, v] of Object.entries(saved))
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+    }
   });
 });
 

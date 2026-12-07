@@ -51,6 +51,9 @@ class UnconfiguredImmichClient extends ImmichClient {
   album(_id: string): Promise<MediaLibraryAlbum> {
     return Promise.reject(this.reason);
   }
+  albumsOfAsset(_assetId: string): Promise<string[]> {
+    return Promise.reject(this.reason);
+  }
   createSharedLink(
     _request: MediaLibraryShareRequest,
   ): Promise<MediaLibrarySharedLink> {

@@ -937,6 +937,38 @@ describe("ImmichHttpClient: albums and album links", () => {
     assert.equal(g.calls.length, 0);
   });
 
+  it("albumsOfAsset: GET /albums?assetId= with the key, only the album ids kept; a body that is not a list is bad_response, a non-UUID is never sent (os-mediatar-cimkezes-arc-szuro)", async () => {
+    const OTHER = "33333333-1c2d-4e5f-8a9b-0123456789ab";
+    const f = fake([{ json: [album(), album({ id: OTHER })] }]);
+    assert.deepEqual(
+      await new ImmichHttpClient(CONFIG, f.impl).albumsOfAsset(ID),
+      [ALBUM, OTHER],
+    );
+    assert.equal(
+      f.calls[0]!.url,
+      `http://immich.internal:2283/api/albums?assetId=${ID}`,
+    );
+    assert.equal(f.calls[0]!.method, "GET");
+    assert.equal(f.calls[0]!.headers["x-api-key"], KEY);
+    assert.deepEqual(
+      await new ImmichHttpClient(
+        CONFIG,
+        fake([{ json: [] }]).impl,
+      ).albumsOfAsset(ID),
+      [],
+    );
+    await assert.rejects(
+      new ImmichHttpClient(CONFIG, fake([{ json: {} }]).impl).albumsOfAsset(ID),
+      (e: ImmichApiError) => e.code === "bad_response",
+    );
+    const g = fake([{ json: [] }]);
+    await assert.rejects(
+      new ImmichHttpClient(CONFIG, g.impl).albumsOfAsset("x&assetId=y"),
+      (e: ImmichApiError) => e.code === "invalid_query",
+    );
+    assert.equal(g.calls.length, 0);
+  });
+
   it("an album link posts type ALBUM with the album id and NO picture list, with the same fixed rules (no upload, no metadata), and a request naming both or neither is refused before it is sent", async () => {
     const LINK = "5b2f6c1e-1c2d-4e5f-8a9b-0123456789ab";
     const f = fake([

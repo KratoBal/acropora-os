@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import { ImmichApiError } from "./immich-api.error.js";
 import {
   ImmichStubClient,
+  stubAlbumAssetIds,
   stubAlbums,
   stubAssets,
 } from "./immich-stub.client.js";
@@ -187,6 +188,23 @@ describe("the test double answers like the real client does", () => {
         allowDownload: false,
       }),
       (e: Error) => e instanceof ImmichApiError && e.code === "invalid_query",
+    );
+  });
+});
+
+describe("ImmichStubClient.albumsOfAsset (os-mediatar-cimkezes-arc-szuro)", () => {
+  it("names the album its member list says, for every member; an id in no album, or not in the library, is in none", async () => {
+    for (const album of stubAlbums())
+      for (const assetId of stubAlbumAssetIds(album.id))
+        assert.deepEqual(await stub.albumsOfAsset(assetId), [album.id]);
+    const inNone = stubAssets().find(
+      (a) =>
+        !stubAlbums().some((al) => stubAlbumAssetIds(al.id).includes(a.id)),
+    );
+    if (inNone) assert.deepEqual(await stub.albumsOfAsset(inNone.id), []);
+    assert.deepEqual(
+      await stub.albumsOfAsset("00000000-0000-4000-8000-0000000fffff"),
+      [],
     );
   });
 });
