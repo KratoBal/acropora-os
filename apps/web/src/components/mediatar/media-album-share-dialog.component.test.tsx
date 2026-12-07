@@ -114,19 +114,39 @@ describe("MediaAlbumShareDialog: az album-választó", () => {
   });
 });
 
+const ACK = /Tudom, hogy amit a lejáratig az albumba tesznek/;
+
+/** Az első albumot választja, és megvárja az űrlapot. */
+async function chooseAlbum() {
+  const select = await screen.findByLabelText("Album");
+  await waitFor(() =>
+    expect((select as HTMLSelectElement).options.length).toBe(3),
+  );
+  fireEvent.change(select, { target: { value: ALBUMS[0]!.id } });
+  await screen.findByRole("button", { name: "Link készítése" });
+}
+
 describe("MediaAlbumShareDialog: a link készítése", () => {
-  it("az album kiválasztása után a kérés az albumId-t viszi (képek nélkül), 7 nappal és tiltott letöltéssel, és a kész link címe látszik", async () => {
+  it("az alapérték 3 nap, és a gomb nem él a tudomásulvétel jelölőnégyzete nélkül; kipipálva a kérés az albumId-t és a tudomásulvételt viszi (képek nélkül), tiltott letöltéssel, és a kész link címe látszik", async () => {
     renderDialog();
-    const select = await screen.findByLabelText("Album");
-    await waitFor(() =>
-      expect((select as HTMLSelectElement).options.length).toBe(3),
-    );
-    fireEvent.change(select, { target: { value: ALBUMS[0]!.id } });
-    fireEvent.click(screen.getByRole("button", { name: "Link készítése" }));
+    await chooseAlbum();
+    expect(
+      (screen.getByLabelText("Meddig él a link") as HTMLSelectElement).value,
+    ).toBe("3");
+    const button = screen.getByRole("button", {
+      name: "Link készítése",
+    }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    fireEvent.click(button);
+    expect(api.createShare).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByLabelText(ACK));
+    expect(button.disabled).toBe(false);
+    fireEvent.click(button);
     await waitFor(() =>
       expect(api.createShare).toHaveBeenCalledWith("t", {
         albumId: ALBUMS[0]!.id,
-        expiresInDays: 7,
+        acknowledgeLiveAlbum: true,
+        expiresInDays: 3,
         allowDownload: false,
       }),
     );
@@ -138,13 +158,39 @@ describe("MediaAlbumShareDialog: a link készítése", () => {
     await waitFor(() => expect(api.albumShares).toHaveBeenCalledTimes(2));
   });
 
+  it("egy másik album választása új űrlapot ad: a jelölőnégyzet újra üres (a tudomásulvétel albumonként kell)", async () => {
+    api.albums.mockResolvedValue([
+      ...ALBUMS,
+      {
+        ...ALBUMS[0]!,
+        id: "00000000-0000-4000-9000-000000000009",
+        name: "Eszközök",
+      },
+    ]);
+    renderDialog();
+    const select = (await screen.findByLabelText("Album")) as HTMLSelectElement;
+    await waitFor(() => expect(select.options.length).toBe(4));
+    fireEvent.change(select, { target: { value: ALBUMS[0]!.id } });
+    fireEvent.click(await screen.findByLabelText(ACK));
+    expect((screen.getByLabelText(ACK) as HTMLInputElement).checked).toBe(true);
+    fireEvent.change(select, {
+      target: { value: "00000000-0000-4000-9000-000000000009" },
+    });
+    expect((screen.getByLabelText(ACK) as HTMLInputElement).checked).toBe(
+      false,
+    );
+    expect(
+      (
+        screen.getByRole("button", {
+          name: "Link készítése",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+  });
+
   it("a választott lejárat, jelszó, letöltés és megjegyzés ugyanúgy mennek a kérésbe, mint a kép linkjénél", async () => {
     renderDialog();
-    const select = await screen.findByLabelText("Album");
-    await waitFor(() =>
-      expect((select as HTMLSelectElement).options.length).toBe(3),
-    );
-    fireEvent.change(select, { target: { value: ALBUMS[0]!.id } });
+    await chooseAlbum();
     fireEvent.change(screen.getByLabelText("Meddig él a link"), {
       target: { value: "30" },
     });
@@ -157,11 +203,15 @@ describe("MediaAlbumShareDialog: a link készítése", () => {
         target: { value: "Hírlevél" },
       },
     );
-    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(
+      screen.getByLabelText("A fogadó le is töltheti az eredeti fájlt"),
+    );
+    fireEvent.click(screen.getByLabelText(ACK));
     fireEvent.click(screen.getByRole("button", { name: "Link készítése" }));
     await waitFor(() =>
       expect(api.createShare).toHaveBeenCalledWith("t", {
         albumId: ALBUMS[0]!.id,
+        acknowledgeLiveAlbum: true,
         expiresInDays: 30,
         allowDownload: true,
         password: "titok-szo",
@@ -173,16 +223,26 @@ describe("MediaAlbumShareDialog: a link készítése", () => {
   it("a hiba mondatban jelenik meg (az album közben eltűnt a fotótárból), és nem lesz kész-link", async () => {
     api.createShare.mockRejectedValue(new ApiError("raw", 404, "not_found"));
     renderDialog();
-    const select = await screen.findByLabelText("Album");
-    await waitFor(() =>
-      expect((select as HTMLSelectElement).options.length).toBe(3),
-    );
-    fireEvent.change(select, { target: { value: ALBUMS[0]!.id } });
+    await chooseAlbum();
+    fireEvent.click(screen.getByLabelText(ACK));
     fireEvent.click(screen.getByRole("button", { name: "Link készítése" }));
     expect(
       await screen.findByText("Ez a kép vagy link már nincs meg."),
     ).toBeTruthy();
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("a szerver tudomásulvétel-hibája (a felület mellett kérő hívó) mondatként jelenik meg", async () => {
+    api.createShare.mockRejectedValue(
+      new ApiError("raw", 400, "acknowledgement_required"),
+    );
+    renderDialog();
+    await chooseAlbum();
+    fireEvent.click(screen.getByLabelText(ACK));
+    fireEvent.click(screen.getByRole("button", { name: "Link készítése" }));
+    expect(
+      await screen.findByText(/a tudomásulvételt ki kell pipálni/),
+    ).toBeTruthy();
   });
 });
 

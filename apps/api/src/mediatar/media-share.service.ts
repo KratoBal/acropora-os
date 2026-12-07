@@ -6,6 +6,7 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 import {
+  MEDIA_SHARE_DEFAULT_ALBUM_DAYS,
   MEDIA_SHARE_DEFAULT_DAYS,
   MEDIA_SHARE_MAX_ASSETS,
   MEDIA_SHARE_MAX_DAYS,
@@ -64,10 +65,20 @@ export class MediaShareService {
     // EXACTLY ONE of the pictures and the album
     if (hasPictures === (input.albumId !== undefined))
       throw invalid("a link names pictures or an album, exactly one of them");
+    // an album link shows the album as it is while it lives: the sender must say they know it, here and not only on the screen (a caller
+    // without the screen must not make one without it)
+    if (!hasPictures && input.acknowledgeLiveAlbum !== true)
+      throw new BadRequestException({
+        message:
+          "an album link shows what is put into the album until it expires: acknowledgeLiveAlbum must be true",
+        code: "acknowledgement_required",
+      });
     const assetIds = [...new Set(input.assetIds ?? [])];
     if (hasPictures && assetIds.length > MEDIA_SHARE_MAX_ASSETS)
       throw invalid(`1 to ${MEDIA_SHARE_MAX_ASSETS} pictures a link`);
-    const days = input.expiresInDays ?? MEDIA_SHARE_DEFAULT_DAYS;
+    const days =
+      input.expiresInDays ??
+      (hasPictures ? MEDIA_SHARE_DEFAULT_DAYS : MEDIA_SHARE_DEFAULT_ALBUM_DAYS);
     if (!Number.isInteger(days) || days < 1 || days > MEDIA_SHARE_MAX_DAYS)
       throw invalid(`the expiry is 1 to ${MEDIA_SHARE_MAX_DAYS} days`);
     const password = input.password ? input.password : undefined;
@@ -100,6 +111,7 @@ export class MediaShareService {
         assetIds: album ? [] : assetIds,
         albumId: album?.id ?? null,
         albumName: album?.name ?? null,
+        liveAlbumAcknowledged: album !== null,
         expiresAt,
         allowDownload: input.allowDownload === true,
         hasPassword: password !== undefined,

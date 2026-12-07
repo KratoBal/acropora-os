@@ -134,7 +134,11 @@ A share link gives anyone who holds its address the pictures it names, so the ru
 
 `POST /mediatar/shares` takes **exactly one** of `assetIds` and `albumId` (both, or neither, is 400). An album link is `type: ALBUM` with the album id; the **same rules** hold (expiry 1 to 30 days, 7 by default; password optional and never stored; downloads off; no metadata; no upload; log rows in the same transaction; revoke only our own). The link row and its log rows record **the album's id and its name when the link was made** (`albumId`, `albumName`; the library's album can be renamed), and no pictures.
 
-**What an album link shows is the album as it is, while the link lives:** a picture added to the album later is seen by whoever holds the address too. The screen says so under the album choice, because the sender would not expect it. (A picture link names its pictures once.)
+**What an album link shows is the album as it is, while the link lives:** a picture added to the album later is seen by whoever holds the address too (a phone's automatic upload, a colleague the album is shared with: a picture nobody looked at can become public). A picture link names its pictures once. Therefore (acrobot 68231, barracuda 68228):
+
+- **The sender must acknowledge it, on the server too:** `acknowledgeLiveAlbum: true` is REQUIRED with `albumId`; absent, `false` or anything but `true` is 400 `acknowledgement_required`, before the library is asked about anything, so a caller without the screen cannot make an album link without it. The link row and its CREATED log row record it (`liveAlbumAcknowledged`). A picture link needs none and is never recorded as acknowledged.
+- **The screen has a checkbox** before the "Link készítése" button ("Tudom, hogy amit a lejáratig az albumba tesznek, az is látszik annak, aki a címet ismeri."); the button does not work until it is ticked, and choosing another album gives a fresh form (the checkbox empty again).
+- **The default expiry of an album link is 3 days** (a picture link: 7); the range is the same, 1 to 30.
 
 - `GET /mediatar/albums` (right `mediatar.view`): the library's albums (`GET /albums`, `album.read`), newest change first, for the picker. An empty album is listed but not selectable.
 - `GET /mediatar/shares?kind=ALBUM` (or `ASSETS`): only the album links, or only the picture links. An album link is not the link of a picture in it (`?assetId=` finds picture links only).

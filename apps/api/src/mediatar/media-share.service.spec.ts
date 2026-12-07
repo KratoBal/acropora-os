@@ -48,6 +48,7 @@ class FakeShares extends MediaShareRepository {
       assetIds: input.assetIds,
       albumId: input.albumId,
       albumName: input.albumName,
+      liveAlbumAcknowledged: input.liveAlbumAcknowledged,
       expiresAt: input.expiresAt,
       allowDownload: input.allowDownload,
       hasPassword: input.hasPassword,
@@ -314,53 +315,109 @@ describe("MediaShareService.list", () => {
 
 describe("MediaShareService: album links", () => {
   const ALBUM = stubAlbums()[0]!;
+  const ACK = { acknowledgeLiveAlbum: true };
 
-  it("makes a link to a whole album the library has, with the same rules (7 days, downloads off), and records the album and its name instead of pictures", async () => {
+  it("makes a link to a whole album the library has, with the same rules (downloads off) and the SHORTER default of 3 days, and records the album, its name and the acknowledgement instead of pictures", async () => {
     const { service, repo, client } = make();
-    const view = await service.create({ albumId: ALBUM.id }, "u1");
+    const view = await service.create({ albumId: ALBUM.id, ...ACK }, "u1");
     const request = [...client.sharedLinks.values()][0]!;
     assert.equal(request.albumId, ALBUM.id);
     assert.equal(request.assetIds, undefined);
-    assert.equal(request.expiresAt, new Date(T0 + 7 * DAY).toISOString());
+    assert.equal(request.expiresAt, new Date(T0 + 3 * DAY).toISOString());
     assert.equal(request.allowDownload, false);
     assert.deepEqual(
       [view.albumId, view.albumName, view.assetIds],
       [ALBUM.id, ALBUM.name, []],
     );
     assert.equal(view.state, "ACTIVE");
+    assert.equal(repo.rows[0]!.liveAlbumAcknowledged, true);
     assert.deepEqual(repo.events, [
       { linkId: "s1", kind: "CREATED", actorId: "u1", assetIds: [] },
     ]);
   });
 
-  it("the expiry bounds, the password and the download switch are the same for an album", async () => {
+  it("an album link without the acknowledgement is 400 acknowledgement_required (absent, false, or anything but true), and nothing is made or asked of the library", async () => {
+    const { service, repo, client } = make();
+    let asked = 0;
+    client.album = () => {
+      asked++;
+      return Promise.reject(new Error("must not be asked"));
+    };
+    for (const ack of [
+      undefined,
+      false,
+      "true" as unknown as boolean,
+      1 as unknown as boolean,
+    ])
+      await assert.rejects(
+        service.create({ albumId: ALBUM.id, acknowledgeLiveAlbum: ack }, "u1"),
+        (e: BadRequestException) =>
+          e instanceof BadRequestException &&
+          (e.getResponse() as { code: string }).code ===
+            "acknowledgement_required",
+        String(ack),
+      );
+    assert.equal(
+      asked + client.sharedLinks.size + repo.rows.length + repo.events.length,
+      0,
+    );
+  });
+
+  it("a picture link needs no acknowledgement, keeps its 7-day default, and is never recorded as acknowledged, even if the field is sent", async () => {
+    const { service, repo } = make();
+    const view = await service.create({ assetIds: [A] }, "u1");
+    assert.equal(view.expiresAt, new Date(T0 + 7 * DAY).toISOString());
+    const sent = await service.create(
+      { assetIds: [A], acknowledgeLiveAlbum: true },
+      "u1",
+    );
+    assert.equal(sent.expiresAt, new Date(T0 + 7 * DAY).toISOString());
+    assert.deepEqual(
+      repo.rows.map((r) => r.liveAlbumAcknowledged),
+      [false, false],
+    );
+  });
+
+  it("the expiry range is the same for an album: 1 to 30 days, whatever the default is", async () => {
     const { service, client } = make();
     for (const days of [0, 31])
       await assert.rejects(
-        service.create({ albumId: ALBUM.id, expiresInDays: days }, "u1"),
+        service.create(
+          { albumId: ALBUM.id, ...ACK, expiresInDays: days },
+          "u1",
+        ),
         BadRequestException,
         String(days),
       );
     assert.equal(client.sharedLinks.size, 0);
-    const view = await service.create(
+    const thirty = await service.create(
       {
         albumId: ALBUM.id,
+        ...ACK,
         expiresInDays: 30,
         password: "titok-szo",
         allowDownload: true,
       },
       "u1",
     );
-    assert.equal(view.expiresAt, new Date(T0 + 30 * DAY).toISOString());
-    assert.equal(view.hasPassword, true);
-    assert.equal(view.allowDownload, true);
-    assert.ok(!JSON.stringify(view).includes("titok-szo"));
+    assert.equal(thirty.expiresAt, new Date(T0 + 30 * DAY).toISOString());
+    assert.equal(thirty.hasPassword, true);
+    assert.equal(thirty.allowDownload, true);
+    assert.ok(!JSON.stringify(thirty).includes("titok-szo"));
+    const one = await service.create(
+      { albumId: ALBUM.id, ...ACK, expiresInDays: 1 },
+      "u1",
+    );
+    assert.equal(one.expiresAt, new Date(T0 + DAY).toISOString());
   });
 
   it("an album the library does not have is 404 and nothing is made", async () => {
     const { service, repo, client } = make();
     await assert.rejects(
-      service.create({ albumId: "00000000-0000-4000-9000-0000000fffff" }, "u1"),
+      service.create(
+        { albumId: "00000000-0000-4000-9000-0000000fffff", ...ACK },
+        "u1",
+      ),
       NotFoundException,
     );
     assert.equal(client.sharedLinks.size + repo.rows.length, 0);
@@ -369,7 +426,7 @@ describe("MediaShareService: album links", () => {
   it("pictures and an album together, or neither, are 400: a link names exactly one", async () => {
     const { service, client } = make();
     await assert.rejects(
-      service.create({ assetIds: [A], albumId: ALBUM.id }, "u1"),
+      service.create({ assetIds: [A], albumId: ALBUM.id, ...ACK }, "u1"),
       BadRequestException,
     );
     await assert.rejects(service.create({}, "u1"), BadRequestException);
@@ -382,7 +439,7 @@ describe("MediaShareService: album links", () => {
 
   it("the lists tell the two kinds apart, an album link is not a link of a picture in it, and revoking works the same", async () => {
     const { service, client } = make();
-    const album = await service.create({ albumId: ALBUM.id }, "u1");
+    const album = await service.create({ albumId: ALBUM.id, ...ACK }, "u1");
     await service.create({ assetIds: [A] }, "u1");
     assert.equal((await service.list()).length, 2);
     assert.deepEqual(
@@ -398,11 +455,5 @@ describe("MediaShareService: album links", () => {
       1,
       "only the album's link left the library",
     );
-  });
-
-  it("the library gets an ALBUM link request, not a list of pictures: the HTTP body is checked in the client spec", async () => {
-    const { service, client } = make();
-    await service.create({ albumId: ALBUM.id }, "u1");
-    assert.equal(client.sharedLinks.size, 1);
   });
 });

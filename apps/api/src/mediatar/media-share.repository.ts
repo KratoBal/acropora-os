@@ -9,6 +9,7 @@ export interface MediaShareRow {
   assetIds: string[];
   albumId: string | null;
   albumName: string | null;
+  liveAlbumAcknowledged: boolean;
   expiresAt: Date;
   allowDownload: boolean;
   hasPassword: boolean;
@@ -44,6 +45,8 @@ export class MediaShareRepository {
     assetIds: string[];
     albumId: string | null;
     albumName: string | null;
+    /** True when the sender acknowledged that an album link shows the album as it is while the link lives (required for an album link). */
+    liveAlbumAcknowledged: boolean;
     expiresAt: Date;
     allowDownload: boolean;
     hasPassword: boolean;
@@ -63,6 +66,7 @@ export class MediaShareRepository {
           assetIds: input.assetIds,
           albumId: input.albumId,
           albumName: input.albumName,
+          liveAlbumAcknowledged: input.liveAlbumAcknowledged,
           expiresAt: input.expiresAt,
         },
       });
@@ -140,6 +144,7 @@ function toRow(
     assetIds: row.assetIds,
     albumId: row.albumId,
     albumName: row.albumName,
+    liveAlbumAcknowledged: row.liveAlbumAcknowledged,
     expiresAt: row.expiresAt,
     allowDownload: row.allowDownload,
     hasPassword: row.hasPassword,

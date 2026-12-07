@@ -5,6 +5,8 @@
  * row of the log (who, when, which pictures, the expiry). The OS revokes only the links IT made: the library key's other links are not seen.
  */
 export const MEDIA_SHARE_DEFAULT_DAYS = 7;
+/** An ALBUM link keeps showing what is put into the album until it expires, so its default is shorter (acrobot 68231); the 1 to 30 range is the same. */
+export const MEDIA_SHARE_DEFAULT_ALBUM_DAYS = 3;
 export const MEDIA_SHARE_MAX_DAYS = 30;
 export const MEDIA_SHARE_MAX_ASSETS = 50;
 
@@ -20,7 +22,12 @@ export type MediaShareState = (typeof MEDIA_SHARE_STATES)[number];
 export interface MediaShareCreateInput {
   assetIds?: string[];
   albumId?: string;
-  /** 1 to 30; the default is 7. */
+  /**
+   * REQUIRED (true) with `albumId`, refused (400) without: an album link shows the album as it is while the link lives, so a picture put in
+   * later is seen by whoever holds the address. The sender must say they know it (acrobot 68231, barracuda 68228); the log row records it.
+   */
+  acknowledgeLiveAlbum?: boolean;
+  /** 1 to 30; the default is 7 for pictures and 3 for an album. */
   expiresInDays?: number;
   /** Optional. Passed to the library and never stored; the row only remembers that there is one. */
   password?: string;

@@ -131,6 +131,11 @@ export class MediaShareCreateDto {
   @IsUUID()
   albumId?: string;
 
+  /** Required (true) with `albumId`, checked again by the service: an album link shows the album as it is while the link lives. */
+  @IsOptional()
+  @IsBoolean()
+  acknowledgeLiveAlbum?: boolean;
+
   @IsOptional()
   @Type(() => Number)
   @IsInt()

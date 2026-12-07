@@ -53,6 +53,14 @@ describe("MediaShareCreateDto: the form is bounded before it reaches the service
   it("an album id instead of pictures is valid; a bad album id is not; the kind of a list is ASSETS or ALBUM", async () => {
     assert.deepEqual(await props({ albumId: ID }), []);
     assert.deepEqual(await props({ albumId: "x" }), ["albumId"]);
+    assert.deepEqual(
+      await props({ albumId: ID, acknowledgeLiveAlbum: true }),
+      [],
+    );
+    assert.deepEqual(
+      await props({ albumId: ID, acknowledgeLiveAlbum: "yes" }),
+      ["acknowledgeLiveAlbum"],
+    );
     const q = async (v: Record<string, unknown>) =>
       (await validate(plainToInstance(MediaShareListQueryDto, v))).map(
         (e) => e.property,

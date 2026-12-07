@@ -1,7 +1,11 @@
 "use client";
 
 import { Alert, ConfirmDialog, Icon, PilotSelect } from "@acropora/ui";
-import type { MediaLibraryAlbum, MediaShareLinkView } from "@acropora/types";
+import {
+  MEDIA_SHARE_DEFAULT_ALBUM_DAYS,
+  type MediaLibraryAlbum,
+  type MediaShareLinkView,
+} from "@acropora/types";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError } from "@/lib/api/client";
@@ -15,6 +19,10 @@ import {
   shareErrorOf,
   shareFieldsOf,
 } from "./media-share-parts";
+
+/** A jelölőnégyzet szövege: a küldőnek ezt ki kell pipálnia, a szerver is kéri (acrobot 68231, barracuda 68228). */
+const ALBUM_ACKNOWLEDGEMENT =
+  "Tudom, hogy amit a lejáratig az albumba tesznek, az is látszik annak, aki a címet ismeri.";
 
 /**
  * EGY EGÉSZ ALBUM MEGOSZTÁSA LINKKEL (os-mediatar-menu; acrobot 68222): ugyanazok a szabályok, mint a kép linkjénél (lejárat alapból 7 nap,
@@ -168,12 +176,17 @@ export function MediaAlbumShareDialog({
         {chosen ? (
           <>
             <ShareForm
+              // a fresh form (and a cleared acknowledgement) for every album chosen
+              key={chosen.id}
               busy={busy}
+              defaultDays={MEDIA_SHARE_DEFAULT_ALBUM_DAYS}
+              acknowledge={ALBUM_ACKNOWLEDGEMENT}
               onCreate={(values) =>
                 act(async () => {
                   setMade(
                     await mediatarApi.createShare(token, {
                       albumId: chosen.id,
+                      acknowledgeLiveAlbum: values.acknowledged,
                       ...shareFieldsOf(values),
                     }),
                   );

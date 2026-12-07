@@ -30,6 +30,7 @@ describe(
       assetIds,
       albumId: null as string | null,
       albumName: null as string | null,
+      liveAlbumAcknowledged: false,
       expiresAt: new Date("2032-03-01T10:00:00.000Z"),
       allowDownload: false,
       hasPassword: n % 2 === 0,
@@ -142,6 +143,7 @@ describe(
         ...link(4, []),
         albumId: `${tag}-album`,
         albumName: `${tag} Bemutató album`,
+        liveAlbumAcknowledged: true,
       });
       ids.push(row.id);
       assert.deepEqual(
@@ -154,6 +156,17 @@ describe(
       assert.deepEqual(
         [event.albumId, event.albumName, event.assetIds],
         [`${tag}-album`, `${tag} Bemutató album`, []],
+      );
+      // the acknowledgement is in the link row and in its CREATED log row (and a picture link has none)
+      assert.equal(row.liveAlbumAcknowledged, true);
+      assert.equal(event.liveAlbumAcknowledged, true);
+      assert.equal(
+        (
+          await prisma.mediaShareEvent.findFirstOrThrow({
+            where: { link: { immichLinkId: `${tag}-link-1` }, kind: "CREATED" },
+          })
+        ).liveAlbumAcknowledged,
+        false,
       );
       const albums = (await repo.list({ kind: "ALBUM" })).map(
         (r) => r.immichLinkId,
