@@ -202,10 +202,11 @@ export class MediaTagRepository {
    * the same moment are ordered by the row lock, so the ceiling is never passed.
    */
   async reserveCall(day: string, limit: number): Promise<boolean> {
-    await prisma.mediaTaggingDailyUsage.upsert({
-      where: { day },
-      create: { day },
-      update: {},
+    // the day's row, made once: two first calls of a day at the same moment both get past this (ON CONFLICT DO NOTHING), where an
+    // upsert could leave one with a unique-key error (barracuda on #3276)
+    await prisma.mediaTaggingDailyUsage.createMany({
+      data: [{ day }],
+      skipDuplicates: true,
     });
     const done = await prisma.mediaTaggingDailyUsage.updateMany({
       where: { day, calls: { lt: limit } },
