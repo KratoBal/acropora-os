@@ -38,6 +38,7 @@ import {
   aggregateSetting,
   DEFAULT_AGGREGATE_PARAMETER,
   shownTarget,
+  withEmptyBins,
 } from "./measurement-aggregate-settings";
 
 /**
@@ -213,14 +214,14 @@ function AggregateResult({
   const band = shownTarget(result);
   const data = useMemo(
     () =>
-      result.bins.map((bin) => ({
+      withEmptyBins(result.bins, result.binWidth).map((bin) => ({
         label: binLabel(bin, decimals),
         // a masked cell ("<5") has no height: it is drawn as an empty column with its label, never as an invented number
         count: bin.akvarium === "<5" ? 0 : bin.akvarium,
         text: bin.akvarium === "<5" ? "<5" : formatNumber(bin.akvarium, 0),
         inBand: band !== null && band.onBinEdges && binInBand(bin, band),
       })),
-    [result.bins, decimals, band],
+    [result.bins, result.binWidth, decimals, band],
   );
 
   return (

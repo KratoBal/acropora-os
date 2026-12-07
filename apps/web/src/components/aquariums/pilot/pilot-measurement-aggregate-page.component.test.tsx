@@ -12,6 +12,7 @@ import {
   aggregateQuery,
   aggregateSetting,
   shownTarget,
+  withEmptyBins,
 } from "./measurement-aggregate-settings";
 
 // The page's imports reach the Inter font loader, which only runs inside Next.
@@ -204,5 +205,51 @@ describe("the settings the view sends", () => {
     ).toBeNull();
     expect(shownTarget(ready({ parameter: "FOSZFAT" }))).toBeNull();
     expect(shownTarget(ready({ waterType: "EDESVIZI" }))).toBeNull();
+  });
+});
+
+describe("the gaps between the bins (barracuda 68544)", () => {
+  it("fills every missing step between the lowest and the highest closed bin with 0, and keeps the open ends and the masked cells", () => {
+    const bins = withEmptyBins(
+      [
+        { from: null, to: 330, akvarium: "<5" },
+        { from: 330, to: 340, akvarium: 5 },
+        { from: 360, to: 370, akvarium: "<5" },
+        { from: 380, to: 390, akvarium: 7 },
+        { from: 470, to: null, akvarium: 6 },
+      ],
+      10,
+    );
+    expect(bins.map((bin) => [bin.from, bin.to, bin.akvarium])).toEqual([
+      [null, 330, "<5"],
+      [330, 340, 5],
+      [340, 350, 0],
+      [350, 360, 0],
+      [360, 370, "<5"],
+      [370, 380, 0],
+      [380, 390, 7],
+      [470, null, 6],
+    ]);
+  });
+
+  it("computes decimal edges from whole steps, so they do not drift", () => {
+    const bins = withEmptyBins(
+      [
+        { from: 0.08, to: 0.1, akvarium: 5 },
+        { from: 0.14, to: 0.16, akvarium: 6 },
+      ],
+      0.02,
+    );
+    expect(bins.map((bin) => bin.from)).toEqual([0.08, 0.1, 0.12, 0.14]);
+    expect(bins.map((bin) => bin.to)).toEqual([0.1, 0.12, 0.14, 0.16]);
+  });
+
+  it("the page draws the filled gap as a row with 0", async () => {
+    api.measurementAggregate.mockResolvedValue(ready());
+    render(<PilotMeasurementAggregatePage />);
+    await screen.findByText("Darabszámok sávonként");
+    // the fixture has 360-370, 380-390 and 440-450: 370-380 and 390-440 are filled in
+    expect(screen.getByText("370–380")).toBeTruthy();
+    expect(screen.getByText("430–440")).toBeTruthy();
   });
 });

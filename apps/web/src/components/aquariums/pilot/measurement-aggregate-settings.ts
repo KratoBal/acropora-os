@@ -1,5 +1,6 @@
 import { customerRangeFor } from "@acropora/aquarium-calc";
 import type {
+  AquariumAggregateBin,
   AquariumAggregateSource,
   AquariumMeasurementAggregateReady,
 } from "@acropora/types";
@@ -93,6 +94,11 @@ export function aggregateQuery(
  * register (`customerRangeFor`, `@acropora/aquarium-calc`) does not open phosphate (Balázs 2026-11-11, "foszfát NEM", and a second, named
  * lock). So the view asks the register, not a list of its own: a band that is not approved, or that differs from the approved one, shows
  * nothing at all (no line, no shares), whatever the answer carries.
+ *
+ * WHEN PHOSPHATE IS OPENED IN THE REGISTER, MOVE THE ROUTE'S BAND WITH IT (barracuda 68544): the route compares with
+ * `AQUARIUM_MEASUREMENT_TARGET_RANGE.FOSZFAT` (0-0.1), not with the register. If the register opens phosphate with another band (Balázs
+ * named 0.03-0.15 for the videos on 2026-12-07; the register stays closed), the two differ and this view still shows nothing: safe, but
+ * surprising. Opening it means setting both to the same band.
  */
 export function shownTarget(
   result: AquariumMeasurementAggregateReady,
@@ -103,4 +109,33 @@ export function shownTarget(
   if (approved.min !== result.target.min || approved.max !== result.target.max)
     return null;
   return result.target;
+}
+
+/**
+ * THE GAPS BETWEEN THE BINS, AS ZERO COLUMNS (barracuda 68544): the route leaves an empty bin out, and a chart that draws only the bins
+ * that came would put two distant peaks side by side and give the distribution a false shape. Between the lowest and the highest closed
+ * bin every missing step is added with 0 aquariums; the open ends (`from` or `to` null) stay where they are, and a masked "<5" cell is
+ * left as it is. The edges are computed from whole steps of the bin width, so 0.1 + 0.02 does not drift.
+ */
+export function withEmptyBins(
+  bins: readonly AquariumAggregateBin[],
+  binWidth: number,
+): AquariumAggregateBin[] {
+  const closed = bins.filter((bin) => bin.from !== null && bin.to !== null);
+  if (closed.length === 0) return [...bins];
+  const step = (value: number) => Math.round(value / binWidth);
+  const edge = (k: number) => Number((k * binWidth).toPrecision(12));
+  const byStep = new Map(closed.map((bin) => [step(bin.from as number), bin]));
+  const first = Math.min(...byStep.keys());
+  const last = Math.max(...byStep.keys());
+  const filled: AquariumAggregateBin[] = [];
+  for (let k = first; k <= last; k++)
+    filled.push(
+      byStep.get(k) ?? { from: edge(k), to: edge(k + 1), akvarium: 0 },
+    );
+  return [
+    ...bins.filter((bin) => bin.from === null),
+    ...filled,
+    ...bins.filter((bin) => bin.to === null),
+  ];
 }
