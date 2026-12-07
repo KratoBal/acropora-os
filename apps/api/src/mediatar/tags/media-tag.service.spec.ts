@@ -362,7 +362,10 @@ describe("MediaTagService: a person's tags and the turned-down AI tags", () => {
     await service.assetIdsByTag("EQUIPMENT", "KITALALT", 1, 50);
     assert.deepEqual(tags.asked[0]!.keys.sort(), [
       "ACROPORA",
+      "ACROPORA_ABROLHOSENSIS",
+      "ACROPORA_AUSTERA",
       "ACROPORA_DIGITIFERA",
+      "ACROPORA_DIVARICATA",
       "ACROPORA_MILLEPORA",
       "ACROPORA_MURICATA",
       "ACROPORA_TENUIS",
