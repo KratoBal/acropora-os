@@ -21,7 +21,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { PilotBackLink } from "@/components/pilot/pilot-back-link";
 import { PilotThemeRoot } from "@/components/pilot/pilot-ui";
-import { useSpeechFollow, type SpeechFollowState } from "./use-speech-follow";
+import {
+  useSpeechFollow,
+  type SpeechFollowError,
+  type SpeechFollowState,
+} from "./use-speech-follow";
 import { useWakeLock } from "./use-wake-lock";
 
 /**
@@ -77,10 +81,38 @@ export const SPEECH_STATE_TEXT: Record<SpeechFollowState, string> = {
   listening: "Hallgatom.",
   unsupported:
     "Ez a böngésző nem ismeri a hangfelismerést. A kézi görgetés működik.",
-  denied:
-    "Nincs engedély a mikrofonhoz. A kézi görgetés működik; az engedélyt a böngésző beállításaiban lehet megadni.",
-  error: "A hangfelismerés nem indult el. A kézi görgetés működik.",
+  denied: "A böngésző nem engedte a hangfelismerést. A kézi görgetés működik.",
+  "restart-blocked":
+    "A böngésző nem engedte a hangfelismerés újraindítását. Nyomd meg újra az Indítást.",
+  error: "A hangfelismerés leállt. A kézi görgetés működik.",
 };
+
+/**
+ * WHAT TO DO, PER ERROR CODE OF THE RECOGNISER, AND THE CODE ITSELF, ALWAYS (acrobot 68631 and 68636, after Balázs's first try on an
+ * iPhone: "no permission" on screen while Safari's microphone setting said "Allow"). The advice is a guess from the code; the raw code
+ * and the browser's message are what tell what really happened, so they are never left out.
+ */
+const SPEECH_ERROR_ADVICE: Record<string, string> = {
+  "not-allowed":
+    "A böngésző nem engedte a mikrofont. Nézd meg a webhely mikrofon-engedélyét (Safariban: a címsor aA menüje, Webhely beállításai).",
+  "service-not-allowed":
+    "A beszédfelismerő szolgáltatás nem engedélyezett. iPhone-on és iPaden kapcsold be a Diktálást: Beállítások, Általános, Billentyűzet.",
+  "audio-capture":
+    "A mikrofon nem érhető el (például egy másik alkalmazás használja).",
+  network: "A felismeréshez internetkapcsolat kell. Újrapróbálom.",
+  "language-not-supported":
+    "A magyar nyelvű felismerés ezen az eszközön nem érhető el.",
+  "no-speech": "Nem hallok beszédet. Tovább figyelek.",
+  "bad-grammar": "A felismerő nem fogadta el a beállítást.",
+};
+
+export function speechErrorText(error: SpeechFollowError): string {
+  const advice =
+    SPEECH_ERROR_ADVICE[error.code] ?? "Ismeretlen hiba a hangfelismerésben.";
+  const message = error.message ? `, üzenet: „${error.message}”` : "";
+  const when = error.onRestart ? "automatikus újraindításkor" : "indításkor";
+  return `${advice} Hibakód: ${error.code}${message} (${when}).`;
+}
 
 export function TeleprompterPage() {
   const { session } = useAuth();
@@ -355,17 +387,18 @@ function Prompter({
     return () => window.removeEventListener("keydown", onKey);
   }, [toggle, step, speech, onClose]);
 
-  // a recogniser that is missing or refused leaves the page in manual mode, stopped
+  // a recogniser that is missing or refused leaves the page in manual mode, stopped; a refused automatic restart only stops it: a tap
+  // on Indítás starts it again from a gesture
   useEffect(() => {
+    if (!voice) return;
     if (
-      voice &&
-      (speech.state === "unsupported" ||
-        speech.state === "denied" ||
-        speech.state === "error")
+      speech.state === "unsupported" ||
+      speech.state === "denied" ||
+      speech.state === "error"
     ) {
       setRunning(false);
       onSettings((s) => ({ ...s, mode: "manual" }));
-    }
+    } else if (speech.state === "restart-blocked") setRunning(false);
   }, [voice, speech.state, onSettings]);
 
   const status = voice
@@ -402,12 +435,20 @@ function Prompter({
           ))}
         </div>
       </div>
-      {speech.state !== "idle" && speech.state !== "listening" ? (
+      {(speech.state !== "idle" && speech.state !== "listening") ||
+      speech.lastError ? (
         <div
           role="alert"
           className="bg-amber-900/90 px-4 py-2 text-sm text-amber-50"
         >
-          {SPEECH_STATE_TEXT[speech.state]}
+          {[
+            speech.state !== "idle" && speech.state !== "listening"
+              ? SPEECH_STATE_TEXT[speech.state]
+              : "",
+            speech.lastError ? speechErrorText(speech.lastError) : "",
+          ]
+            .filter(Boolean)
+            .join(" ")}
         </div>
       ) : null}
       <div className="flex flex-wrap items-center gap-2 border-t border-white/10 bg-black/90 px-3 py-2 text-sm">

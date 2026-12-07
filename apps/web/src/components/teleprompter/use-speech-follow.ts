@@ -9,9 +9,22 @@ import { useCallback, useEffect, useRef, useState } from "react";
  * button's handler. Safari also ends a long session by itself: `onend` restarts it while the speaker has not stopped (a short pause after
  * an error, so a recogniser that keeps failing does not spin). A refused microphone ("not-allowed", "service-not-allowed") stops for good
  * and says so; the page then stays in manual mode.
+ *
+ * THE ERROR IS KEPT AS THE BROWSER GAVE IT (Balázs's first try on an iPhone, 2026-12-07 22:03: "no permission" on screen while Safari's
+ * microphone setting said "Allow"). `lastError` carries the code, the browser's message and whether it came from an AUTOMATIC restart:
+ * a restart runs from a timer, not from a tap, and Safari may refuse a recogniser started without a gesture. A refusal there is not a
+ * missing permission: the state is "restart-blocked", and a tap on Indítás starts it again.
  */
 export type SpeechFollowState =
-  "idle" | "listening" | "unsupported" | "denied" | "error";
+  "idle" | "listening" | "unsupported" | "denied" | "restart-blocked" | "error";
+
+export interface SpeechFollowError {
+  /** `event.error` as the browser sent it, or the name of what `start()` threw. */
+  code: string;
+  message: string | null;
+  /** The recogniser was started by the automatic restart, not by a tap or a key. */
+  onRestart: boolean;
+}
 
 interface RecognitionResultList {
   length: number;
@@ -23,7 +36,7 @@ interface RecognitionLike {
   interimResults: boolean;
   maxAlternatives: number;
   onresult: ((event: { results: RecognitionResultList }) => void) | null;
-  onerror: ((event: { error: string }) => void) | null;
+  onerror: ((event: { error: string; message?: string }) => void) | null;
   onend: (() => void) | null;
   start(): void;
   abort(): void;
@@ -40,11 +53,18 @@ function recognitionConstructor(): RecognitionConstructor | null {
 }
 
 const DENIED = new Set(["not-allowed", "service-not-allowed"]);
+/** Codes that do not get better by trying again: stop, and say so. */
+const FINAL = new Set([
+  "audio-capture",
+  "language-not-supported",
+  "bad-grammar",
+]);
 
 export function useSpeechFollow(onHeard: (text: string) => void) {
   const [state, setState] = useState<SpeechFollowState>("idle");
   const [restarts, setRestarts] = useState(0);
   const [lastHeard, setLastHeard] = useState("");
+  const [lastError, setLastError] = useState<SpeechFollowError | null>(null);
   const recognition = useRef<RecognitionLike | null>(null);
   const wanted = useRef(false);
   const failedSinceStart = useRef(false);
@@ -53,7 +73,7 @@ export function useSpeechFollow(onHeard: (text: string) => void) {
 
   const supported = useCallback(() => recognitionConstructor() !== null, []);
 
-  const launch = useCallback(() => {
+  const launch = useCallback((fromGesture: boolean) => {
     const Recognition = recognitionConstructor();
     if (!Recognition) {
       setState("unsupported");
@@ -74,15 +94,28 @@ export function useSpeechFollow(onHeard: (text: string) => void) {
       const text = parts.join(" ").trim();
       if (!text) return;
       failedSinceStart.current = false;
+      setLastError(null);
       setLastHeard(text);
       heardHandler.current(text);
     };
     rec.onerror = (event) => {
+      if (event.error === "aborted") return;
+      setLastError({
+        code: event.error,
+        message: event.message ? event.message : null,
+        onRestart: !fromGesture,
+      });
       if (DENIED.has(event.error)) {
         wanted.current = false;
-        setState("denied");
+        setState(fromGesture ? "denied" : "restart-blocked");
         return;
       }
+      if (FINAL.has(event.error)) {
+        wanted.current = false;
+        setState("error");
+        return;
+      }
+      // "no-speech" is silence, not a failure; anything else ("network", an unknown code) is tried again after a pause
       failedSinceStart.current = event.error !== "no-speech";
     };
     rec.onend = () => {
@@ -94,7 +127,7 @@ export function useSpeechFollow(onHeard: (text: string) => void) {
       setRestarts((n) => n + 1);
       window.setTimeout(
         () => {
-          if (wanted.current && recognition.current === rec) launch();
+          if (wanted.current && recognition.current === rec) launch(false);
         },
         failedSinceStart.current ? 1500 : 150,
       );
@@ -103,9 +136,15 @@ export function useSpeechFollow(onHeard: (text: string) => void) {
     try {
       rec.start();
       setState("listening");
-    } catch {
+    } catch (error) {
       wanted.current = false;
-      setState("error");
+      const thrown = error instanceof Error ? error : null;
+      setLastError({
+        code: thrown?.name || "start-failed",
+        message: thrown?.message || null,
+        onRestart: !fromGesture,
+      });
+      setState(fromGesture ? "error" : "restart-blocked");
     }
   }, []);
 
@@ -113,7 +152,8 @@ export function useSpeechFollow(onHeard: (text: string) => void) {
   const start = useCallback(() => {
     wanted.current = true;
     failedSinceStart.current = false;
-    launch();
+    setLastError(null);
+    launch(true);
   }, [launch]);
 
   const stop = useCallback(() => {
@@ -134,5 +174,5 @@ export function useSpeechFollow(onHeard: (text: string) => void) {
 
   useEffect(() => stop, [stop]);
 
-  return { state, restarts, lastHeard, supported, start, stop };
+  return { state, restarts, lastHeard, lastError, supported, start, stop };
 }

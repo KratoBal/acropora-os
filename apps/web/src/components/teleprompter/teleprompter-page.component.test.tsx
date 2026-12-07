@@ -49,7 +49,7 @@ class FakeRecognition {
   interimResults = false;
   maxAlternatives = 0;
   onresult: ((event: { results: unknown }) => void) | null = null;
-  onerror: ((event: { error: string }) => void) | null = null;
+  onerror: ((event: { error: string; message?: string }) => void) | null = null;
   onend: (() => void) | null = null;
   started = 0;
   aborted = 0;
@@ -162,10 +162,101 @@ describe("Súgó", () => {
     startPrompter();
     fireEvent.click(screen.getByText("Indítás"));
     act(() => latest().onerror?.({ error: "not-allowed" }));
-    expect(screen.getByRole("alert").textContent).toBe(
-      SPEECH_STATE_TEXT.denied,
-    );
+    const alert = screen.getByRole("alert").textContent ?? "";
+    expect(alert.startsWith(SPEECH_STATE_TEXT.denied)).toBe(true);
+    expect(alert).toContain("Hibakód: not-allowed (indításkor).");
     expect(screen.getByText("Gyorsabban")).toBeTruthy();
+  });
+
+  /*
+    BALÁZS'S FIRST TRY (iPhone, 2026-12-07 22:03): "no permission" on screen while Safari's microphone said "Allow". The raw code and
+    message are always on the bar now, and a refusal of the AUTOMATIC restart (a timer, not a tap) is not a missing permission.
+  */
+  it("a refusal of the automatic restart is not a missing permission: it asks for a tap and stays on voice", async () => {
+    (window as unknown as Record<string, unknown>).webkitSpeechRecognition =
+      FakeRecognition;
+    startPrompter();
+    fireEvent.click(screen.getByText("Indítás"));
+    act(() => latest().onend?.());
+    await waitFor(() => expect(FakeRecognition.instances.length).toBe(2));
+    act(() => latest().onerror?.({ error: "not-allowed", message: "x" }));
+    const alert = screen.getByRole("alert").textContent ?? "";
+    expect(alert).toContain(SPEECH_STATE_TEXT["restart-blocked"]);
+    expect(alert).toContain(
+      "Hibakód: not-allowed, üzenet: „x” (automatikus újraindításkor).",
+    );
+    expect(screen.queryByText("Gyorsabban")).toBeNull();
+    fireEvent.click(screen.getByText("Indítás"));
+    expect(FakeRecognition.instances.length).toBe(3);
+    expect(latest().started).toBe(1);
+  });
+
+  it("names the Dictation setting for service-not-allowed, with the browser's code and message", () => {
+    (window as unknown as Record<string, unknown>).webkitSpeechRecognition =
+      FakeRecognition;
+    startPrompter();
+    fireEvent.click(screen.getByText("Indítás"));
+    act(() =>
+      latest().onerror?.({
+        error: "service-not-allowed",
+        message: "Dictation off",
+      }),
+    );
+    const alert = screen.getByRole("alert").textContent ?? "";
+    expect(alert).toContain("Beállítások, Általános, Billentyűzet");
+    expect(alert).toContain(
+      "Hibakód: service-not-allowed, üzenet: „Dictation off” (indításkor).",
+    );
+  });
+
+  it("shows an unknown code as it is", () => {
+    (window as unknown as Record<string, unknown>).webkitSpeechRecognition =
+      FakeRecognition;
+    startPrompter();
+    fireEvent.click(screen.getByText("Indítás"));
+    act(() => latest().onerror?.({ error: "something-new" }));
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Ismeretlen hiba a hangfelismerésben. Hibakód: something-new (indításkor).",
+    );
+  });
+
+  it("a network error keeps listening, says so with its code, and tries again", async () => {
+    (window as unknown as Record<string, unknown>).webkitSpeechRecognition =
+      FakeRecognition;
+    startPrompter();
+    fireEvent.click(screen.getByText("Indítás"));
+    act(() => latest().onerror?.({ error: "network" }));
+    expect(screen.getByRole("alert").textContent).toContain(
+      "A felismeréshez internetkapcsolat kell. Újrapróbálom. Hibakód: network",
+    );
+    expect(screen.getByText("Megállítás")).toBeTruthy();
+    act(() => latest().onend?.());
+    await waitFor(() => expect(FakeRecognition.instances.length).toBe(2), {
+      timeout: 2500,
+    });
+  });
+
+  it("start() throwing on the restart is reported by its name, as a refused restart", async () => {
+    (window as unknown as Record<string, unknown>).webkitSpeechRecognition =
+      FakeRecognition;
+    startPrompter();
+    fireEvent.click(screen.getByText("Indítás"));
+    const original = FakeRecognition.prototype.start;
+    FakeRecognition.prototype.start = function () {
+      throw Object.assign(new Error("not allowed without a gesture"), {
+        name: "NotAllowedError",
+      });
+    };
+    try {
+      act(() => latest().onend?.());
+      await waitFor(() =>
+        expect(screen.getByRole("alert").textContent).toContain(
+          "Hibakód: NotAllowedError, üzenet: „not allowed without a gesture” (automatikus újraindításkor).",
+        ),
+      );
+    } finally {
+      FakeRecognition.prototype.start = original;
+    }
   });
 
   it("without a recogniser it says so, and manual mode remains", () => {
