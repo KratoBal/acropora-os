@@ -716,14 +716,14 @@ describe("MediaTagService.progress (task mediatar-cimkezes-allapot)", () => {
 
   it("a library that cannot answer gives its code and no count; no album set asks the library nothing", async () => {
     const failing = setup();
-    failing.immich.albumAnswer = new ImmichApiError("unavailable", "down");
+    failing.immich.albumAnswer = new ImmichApiError("unreachable", "down");
     assert.deepEqual(await failing.service.progress(), {
       albumSet: true,
       albumName: null,
       albumAssetCount: null,
       processed: 0,
       remaining: null,
-      libraryError: "unavailable",
+      libraryError: "unreachable",
     });
     const none = setup(new FakeTagger(), null);
     assert.deepEqual(await none.service.progress(), {

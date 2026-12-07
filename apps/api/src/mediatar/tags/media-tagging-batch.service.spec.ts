@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { mediaTaggingStopReasonText } from "@acropora/types";
 
 import {
@@ -434,10 +433,9 @@ describe("MediaTaggingScheduler.tick", () => {
 
 describe("every stop reason a round writes has a Hungarian sentence on the Mediatár panel (task mediatar-cimkezes-allapot)", () => {
   it("reads the reasons from this service's source: returned, assigned, or chosen in the ternary", () => {
+    // from apps/api, as the other source-reading specs: in CI the spec runs compiled (test-dist), where no .ts lies next to it
     const source = readFileSync(
-      fileURLToPath(
-        new URL("./media-tagging-batch.service.ts", import.meta.url),
-      ),
+      "src/mediatar/tags/media-tagging-batch.service.ts",
       "utf8",
     );
     const reasons = new Set<string>();
