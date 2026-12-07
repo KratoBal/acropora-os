@@ -111,7 +111,7 @@ export function formatDuration(ms: number | null): string {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }
 
-/** Hová mutat egy kapcsolat, és mi áll a sorában: a termék, a hibajegy (a karbantartási lapot az útvonal maga irányítja át) és a munkalap. */
+/** Hová mutat egy kapcsolat (az azonosító kódolva az útvonalban: egy `/` vagy `?` benne nem írja át az útvonalat), és mi áll a sorában: a termék, a hibajegy (a karbantartási lapot az útvonal maga irányítja át) és a munkalap. */
 export function linkTarget(
   link: Pick<MediaLinkView, "subjectType" | "subjectId" | "subjectLabel">,
 ): {
@@ -122,13 +122,13 @@ export function linkTarget(
   switch (link.subjectType) {
     case "PRODUCT":
       return {
-        href: `/products/${link.subjectId}`,
+        href: `/products/${encodeURIComponent(link.subjectId)}`,
         text: link.subjectLabel ?? "Törölt termék",
         gone: link.subjectLabel === null,
       };
     case "SERVICE_JOB":
       return {
-        href: `/szerviz/hibajegyek/${link.subjectId}`,
+        href: `/szerviz/hibajegyek/${encodeURIComponent(link.subjectId)}`,
         text: link.subjectLabel
           ? `Hibajegy: ${link.subjectLabel}`
           : "Törölt hibajegy",
@@ -136,7 +136,7 @@ export function linkTarget(
       };
     case "WORKSHEET":
       return {
-        href: `/szerviz/munkalapok/${link.subjectId}`,
+        href: `/szerviz/munkalapok/${encodeURIComponent(link.subjectId)}`,
         text: link.subjectLabel
           ? `Munkalap: ${link.subjectLabel}`
           : "Törölt munkalap",

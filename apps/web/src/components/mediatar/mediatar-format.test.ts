@@ -173,6 +173,19 @@ describe("linkTarget: hová mutat egy kapcsolat", () => {
       text: "Munkalap: MK-1",
       gone: false,
     });
+    // an id with a slash or a question mark stays ONE path segment
+    for (const [kind, base] of [
+      ["PRODUCT", "/products/"],
+      ["SERVICE_JOB", "/szerviz/hibajegyek/"],
+      ["WORKSHEET", "/szerviz/munkalapok/"],
+    ] as const)
+      expect(
+        linkTarget({
+          subjectType: kind,
+          subjectId: "a/b?c#d",
+          subjectLabel: "x",
+        }).href,
+      ).toBe(`${base}a%2Fb%3Fc%23d`);
     for (const [kind, text] of [
       ["PRODUCT", "Törölt termék"],
       ["SERVICE_JOB", "Törölt hibajegy"],
