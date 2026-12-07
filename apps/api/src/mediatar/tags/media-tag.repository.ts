@@ -188,6 +188,47 @@ export class MediaTagRepository {
     });
   }
 
+  /**
+   * Counts one paid call against the day's ceiling, or says no. The row is made first, then one conditional increment: two runs at
+   * the same moment are ordered by the row lock, so the ceiling is never passed.
+   */
+  async reserveCall(day: string, limit: number): Promise<boolean> {
+    await prisma.mediaTaggingDailyUsage.upsert({
+      where: { day },
+      create: { day },
+      update: {},
+    });
+    const done = await prisma.mediaTaggingDailyUsage.updateMany({
+      where: { day, calls: { lt: limit } },
+      data: { calls: { increment: 1 } },
+    });
+    return done.count === 1;
+  }
+
+  async addUsage(
+    day: string,
+    inputTokens: number,
+    outputTokens: number,
+  ): Promise<void> {
+    await prisma.mediaTaggingDailyUsage.update({
+      where: { day },
+      data: {
+        inputTokens: { increment: inputTokens },
+        outputTokens: { increment: outputTokens },
+      },
+    });
+  }
+
+  async usageOf(
+    day: string,
+  ): Promise<{ calls: number; inputTokens: number; outputTokens: number }> {
+    const row = await prisma.mediaTaggingDailyUsage.findUnique({
+      where: { day },
+      select: { calls: true, inputTokens: true, outputTokens: true },
+    });
+    return row ?? { calls: 0, inputTokens: 0, outputTokens: 0 };
+  }
+
   runsOf(assetId: string): Promise<MediaTaggingRunRow[]> {
     return prisma.mediaTaggingRun.findMany({
       where: { assetId },

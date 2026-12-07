@@ -473,7 +473,7 @@ export interface MediaTaggingRunResult {
 }
 
 export interface MediaTaggingRunInput {
-  /** The Immich asset ids to tag, at most 20 a run. */
+  /** The Immich asset ids to tag: one a request (the web proxy's 50 s), under a daily ceiling of paid calls. */
   assetIds: string[];
   imageSize: "thumbnail" | "preview";
   detail: "low" | "high";

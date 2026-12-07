@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 
 import {
   BadRequestException,
+  HttpException,
   NotFoundException,
   ServiceUnavailableException,
 } from "@nestjs/common";
@@ -18,7 +19,11 @@ import {
   type MediaTagRow,
   type MediaTaggingRunRow,
 } from "./media-tag.repository.js";
-import { MediaTagService } from "./media-tag.service.js";
+import {
+  MEDIA_TAGGING_DAILY_CALL_LIMIT,
+  MediaTagService,
+  budapestDay,
+} from "./media-tag.service.js";
 import type {
   MediaTagger,
   MediaTaggerAnswer,
@@ -29,7 +34,7 @@ import type {
 /*
   THE MEDIATAR'S TAG RULES (mediatar-ai-cimkezes). What turns this red: a key off the list becoming a tag; a taxon's level not the list's;
   a person's tag turned down or an AI tag deleted; a tag id of another picture changed through this one; a taxon search missing a
-  species; a run without the AI service not saying so, or with more than five pictures; a picture tagged twice in the same size without
+  species; a run without the AI service not saying so, or with more than one picture a request; a call past the daily ceiling; a picture tagged twice in the same size without
   `force`; a picture Immich does not have, or a kind the AI service does not read, sent to the model anyway; a run's tokens, time or
   keys not written; `apply: false` writing tags; one picture's failure stopping the others.
 */
@@ -111,6 +116,32 @@ class FakeTags extends MediaTagRepository {
   override applyAiTags(assetId: string, tags: TaggerTag[]) {
     this.applied.push({ assetId, tags });
     return Promise.resolve();
+  }
+  usage = new Map<
+    string,
+    { calls: number; inputTokens: number; outputTokens: number }
+  >();
+  override reserveCall(day: string, limit: number) {
+    const row = this.usage.get(day) ?? {
+      calls: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+    };
+    this.usage.set(day, row);
+    if (row.calls >= limit) return Promise.resolve(false);
+    row.calls++;
+    return Promise.resolve(true);
+  }
+  override addUsage(day: string, inputTokens: number, outputTokens: number) {
+    const row = this.usage.get(day)!;
+    row.inputTokens += inputTokens;
+    row.outputTokens += outputTokens;
+    return Promise.resolve();
+  }
+  override usageOf(day: string) {
+    return Promise.resolve(
+      this.usage.get(day) ?? { calls: 0, inputTokens: 0, outputTokens: 0 },
+    );
   }
 }
 
@@ -293,13 +324,13 @@ describe("MediaTagService.run", () => {
     detail: "low" as const,
   };
 
-  it("without the AI service it says so (503), and more than five pictures is a 400", async () => {
+  it("without the AI service it says so (503), and more than one picture a request is a 400", async () => {
     await assert.rejects(
       setup(null).service.run(RUN, "u1"),
       ServiceUnavailableException,
     );
     const ids = Array.from(
-      { length: 6 },
+      { length: 2 },
       (_, i) => `00000000-0000-4000-8000-00000000000${i}`,
     );
     await assert.rejects(
@@ -383,9 +414,15 @@ describe("MediaTagService.run", () => {
     );
   });
 
-  it("a picture Immich does not have and one the AI does not read are SKIPPED without a call; the others go on", async () => {
+  it("a picture Immich does not have and one the AI does not read are SKIPPED without a call, and cost nothing of the ceiling", async () => {
     const { service, tagger } = setup();
-    const result = await service.run({ ...RUN, assetIds: [GONE, B, A] }, "u1");
+    const result = {
+      items: [
+        ...(await service.run({ ...RUN, assetIds: [GONE] }, "u1")).items,
+        ...(await service.run({ ...RUN, assetIds: [B] }, "u1")).items,
+        ...(await service.run({ ...RUN, assetIds: [A] }, "u1")).items,
+      ],
+    };
     assert.deepEqual(
       result.items.map((i) => [i.status, i.errorCode]),
       [
@@ -433,6 +470,55 @@ describe("MediaTagService.run", () => {
       ],
     );
     assert.deepEqual(tags.applied, []);
+  });
+});
+
+describe("MediaTagService: the daily ceiling", () => {
+  const RUN = {
+    assetIds: [A],
+    imageSize: "preview" as const,
+    detail: "low" as const,
+  };
+
+  it("CEILING: a call is counted before it is made; at the ceiling the next is a 429 daily_limit and no call goes out", async () => {
+    const { service, tags, tagger } = setup();
+    const day = budapestDay(new Date());
+    tags.usage.set(day, {
+      calls: MEDIA_TAGGING_DAILY_CALL_LIMIT - 1,
+      inputTokens: 0,
+      outputTokens: 0,
+    });
+    await service.run(RUN, "u1");
+    assert.deepEqual(tags.usage.get(day), {
+      calls: MEDIA_TAGGING_DAILY_CALL_LIMIT,
+      inputTokens: 812,
+      outputTokens: 95,
+    });
+    await assert.rejects(
+      service.run({ ...RUN, force: true }, "u1"),
+      (error: unknown) => {
+        assert.ok(error instanceof HttpException);
+        assert.equal(error.getStatus(), 429);
+        assert.equal(
+          (error.getResponse() as { code: string }).code,
+          "daily_limit",
+        );
+        return true;
+      },
+    );
+    assert.equal((tagger as FakeTagger).calls.length, 1);
+    assert.deepEqual(await service.usageToday(), {
+      calls: MEDIA_TAGGING_DAILY_CALL_LIMIT,
+      inputTokens: 812,
+      outputTokens: 95,
+      day,
+      limit: MEDIA_TAGGING_DAILY_CALL_LIMIT,
+    });
+  });
+
+  it("the day is Budapest's: 23:30 UTC on a winter day is already the next day there", () => {
+    assert.equal(budapestDay(new Date("2026-12-07T22:59:00Z")), "2026-12-07");
+    assert.equal(budapestDay(new Date("2026-12-07T23:30:00Z")), "2026-12-08");
   });
 });
 

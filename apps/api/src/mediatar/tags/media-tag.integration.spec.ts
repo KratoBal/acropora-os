@@ -24,6 +24,7 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
   const B = asset("0b");
   const C = asset("0c");
   const ASSETS = [A, B, C];
+  const DAYS: string[] = [];
 
   before(() => {
     if (gate.mode === "refuse") throw new Error(gate.reason);
@@ -35,6 +36,9 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
     });
     await prisma.mediaTaggingRun.deleteMany({
       where: { assetId: { in: ASSETS } },
+    });
+    await prisma.mediaTaggingDailyUsage.deleteMany({
+      where: { day: { in: DAYS } },
     });
     nincsMaradek([
       {
@@ -233,6 +237,26 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
     );
     assert.equal(await repo.hasDoneRun(A, "preview", "low"), true);
     assert.equal(await repo.hasDoneRun(A, "preview", "high"), false);
+  });
+
+  it("the daily ceiling: calls up to the limit are counted, the next is refused, the tokens add up", async () => {
+    const day = `2099-${tag.slice(0, 2)}-${tag.slice(2, 4)}`;
+    DAYS.push(day);
+    const answers = [];
+    for (let i = 0; i < 4; i++) answers.push(await repo.reserveCall(day, 3));
+    await repo.addUsage(day, 800, 90);
+    await repo.addUsage(day, 300, 80);
+    assert.deepEqual(answers, [true, true, true, false]);
+    assert.deepEqual(await repo.usageOf(day), {
+      calls: 3,
+      inputTokens: 1100,
+      outputTokens: 170,
+    });
+    assert.deepEqual(await repo.usageOf("2099-99-99"), {
+      calls: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+    });
   });
 
   it("removing: only a person's tag", async () => {

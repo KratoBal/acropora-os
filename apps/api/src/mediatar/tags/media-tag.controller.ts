@@ -86,7 +86,14 @@ export class MediaTagController {
     return this.tags.runsOf(id);
   }
 
-  /** A tagging run on chosen pictures (at most five a request): a paid model call per picture. */
+  /** Today's paid tagging calls and tokens against the daily ceiling. */
+  @Get("tagging/usage")
+  @RequirePermissions(PERMISSIONS.MEDIATAR_VIEW)
+  usage() {
+    return this.tags.usageToday();
+  }
+
+  /** A tagging run on chosen pictures (one picture a request, under the daily ceiling): a paid model call per picture. */
   @Post("tagging/runs")
   @RequirePermissions(PERMISSIONS.MEDIATAR_VIEW, PERMISSIONS.MEDIATAR_TAG)
   run(
