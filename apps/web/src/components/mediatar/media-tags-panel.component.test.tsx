@@ -61,7 +61,11 @@ const tag = (over: Partial<MediaTagView> = {}): MediaTagView => ({
 
 beforeEach(() => {
   api.assetTags.mockResolvedValue([]);
-  api.addTag.mockResolvedValue(tag({ id: "n1", source: "HUMAN" }));
+  // the real answer of POST /mediatar/assets/:id/tags (measured on the stage): the tag and whether this call made it
+  api.addTag.mockResolvedValue({
+    tag: tag({ id: "n1", source: "HUMAN" }),
+    created: true,
+  });
   api.rejectTag.mockResolvedValue(tag({ rejected: true }));
   api.restoreTag.mockResolvedValue(tag());
   api.removeTag.mockResolvedValue({ ok: true });
