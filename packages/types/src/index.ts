@@ -1097,6 +1097,18 @@ export type {
   UnasProductSyncRunStatus,
   UnasProductSyncSummary,
 } from "./integrations/unas-product-sync.js";
+export {
+  unasRelationRebuildDrift,
+  unasRelationRebuildEmptyReason,
+  unasRelationRebuildRunState,
+} from "./integrations/unas-relation-rebuild.js";
+export type {
+  UnasRelationRebuildEmptyReason,
+  UnasRelationRebuildRun,
+  UnasRelationRebuildRunState,
+  UnasRelationRebuildRunsResponse,
+  UnasRelationRebuildSchedulerStatus,
+} from "./integrations/unas-relation-rebuild.js";
 export type {
   UnasConnectionVerificationStatus,
   UnasConnectionView,

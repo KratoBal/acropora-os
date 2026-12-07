@@ -19,6 +19,9 @@ import { UnasKapcsolatUjraepitesScheduler } from "./unas-kapcsolat-ujraepites.sc
 import { UnasProductSyncScheduler } from "./unas-product-sync.scheduler.js";
 import { UnasProductSyncService } from "./unas-product-sync.service.js";
 import { UnasProductSyncController } from "./unas-product-sync.controller.js";
+import { UnasRelationRebuildRunsController } from "./unas-relation-rebuild-runs.controller.js";
+import { UnasRelationRebuildRunsRepository } from "./unas-relation-rebuild-runs.repository.js";
+import { UnasRelationRebuildRunsService } from "./unas-relation-rebuild-runs.service.js";
 import { BrandResolutionEngine } from "./brand-resolution/brand-resolution.engine.js";
 import { UnasConnectionController } from "./unas-connection.controller.js";
 import { UnasConnectionRepository } from "./unas-connection.repository.js";
@@ -33,6 +36,7 @@ import { UnasWebshopSellableReconciler } from "./unas-webshop-sellable-reconcile
   controllers: [
     UnasImportController,
     UnasProductSyncController,
+    UnasRelationRebuildRunsController,
     UnasConnectionController,
   ],
   providers: [
@@ -51,6 +55,8 @@ import { UnasWebshopSellableReconciler } from "./unas-webshop-sellable-reconcile
     UnasKapcsolatUjraepitesScheduler,
     UnasProductSyncScheduler,
     UnasProductSyncService,
+    UnasRelationRebuildRunsRepository,
+    UnasRelationRebuildRunsService,
     UnasWebshopSellableReconciler,
     UnasImportValidator,
     UnasDiffEngine,
