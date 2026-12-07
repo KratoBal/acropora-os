@@ -83,6 +83,7 @@ export interface MediaLibrarySearchQuery {
   takenBefore?: string;
   city?: string;
   country?: string;
+  /** Restricts the search to albums (and lifts the restriction to the account's own pictures). With several, only the pictures in ALL of them match. */
   albumIds?: string[];
   /** 1-based. */
   page?: number;

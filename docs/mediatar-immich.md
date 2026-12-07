@@ -29,6 +29,14 @@ block: `city`, `country`, `description`, `fileSizeInByte`).
 Only the asset's Immich id (a UUID) is a key. `MediaLibraryAsset` (`packages/types/src/integrations/media-library.ts`, shared with the web app) carries what a screen needs and drops the rest: the path on the NAS,
 the owner record and the face data are not passed on.
 
+## What one search covers (read from Immich's v3.4.2 source by nautilus: `search.service.ts` 89-97 and 356-367, `utils/database.ts` 312-320)
+
+- A metadata search **without `albumIds`** looks only at the account's OWN pictures and the ones it gets by partner sharing (its timeline). Pictures in albums that were merely shared with the account are **not** returned.
+- **With `albumIds`** the restriction to the account is lifted and access comes from `album.read`, so it works for a shared album too.
+- With **several** `albumIds` only the pictures in **all** of the given albums come back (a count of distinct albums must equal the number given). Searching several shared albums therefore means one call per album, or an album picker in the OS.
+
+So the business material should be the business account's OWN (the company devices upload with that account), and a shared album only a supplement: then one search covers the whole business library. An album picker or a per-album search is a later slice of the menu. Smart search follows the same rule.
+
 ## Whose library the OS reads (decision, acrobot 2026-12-07 08:4x)
 
 On the NAS Immich the OS key belongs to a **separate, business Immich account** (for example `acropora-os`), **not** to anyone's personal account. The OS reads with one key, and whatever that account's library sees is seen by every user with `mediatar.view` (OWNER, ADMIN, MANAGER by their role): a personal library behind the key would be a library shown to all of them. Business albums reach the business account through sharing or Immich's partner sharing. `sharedLink.delete` deletes EVERY shared link of the key's account, which is another reason the account is separate. The owner's NAS steps are in nautilus's `immich-reggeli-lista.md`, point 2.
