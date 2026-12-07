@@ -1168,10 +1168,13 @@ export {
   MEDIA_TAG_KINDS,
   MEDIA_TAG_SOURCES,
   MEDIA_TAG_VOCABULARY_VERSION,
+  MEDIA_TAXA,
   MEDIA_TAXA_V1,
+  MEDIA_TAXA_V2,
   MEDIA_TAXON_LEVELS,
   isMediaTagKey,
   mediaTagVocabulary,
+  mediaTaxonAncestors,
   mediaTaxonWithDescendants,
 } from "./integrations/media-tags.js";
 export type {

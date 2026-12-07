@@ -24,6 +24,10 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
   const B = asset("0b");
   const C = asset("0c");
   const ASSETS = [A, B, C];
+  // the re-tagging test's pictures: kept out of ASSETS, which the searches of the other tests filter by
+  const F = asset("0f");
+  const G = asset("10");
+  const RETAG = [F, G];
   const DAYS: string[] = [];
   const BATCH_DAYS: string[] = [];
 
@@ -33,10 +37,10 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
 
   after(async () => {
     await prisma.mediaAssetTag.deleteMany({
-      where: { assetId: { in: ASSETS } },
+      where: { assetId: { in: [...ASSETS, ...RETAG] } },
     });
     await prisma.mediaTaggingRun.deleteMany({
-      where: { assetId: { in: ASSETS } },
+      where: { assetId: { in: [...ASSETS, ...RETAG] } },
     });
     await prisma.mediaTaggingBatch.deleteMany({
       where: { day: { in: BATCH_DAYS } },
@@ -48,13 +52,13 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
       {
         nev: "MediaAssetTag (a teszt képei)",
         darab: await prisma.mediaAssetTag.count({
-          where: { assetId: { in: ASSETS } },
+          where: { assetId: { in: [...ASSETS, ...RETAG] } },
         }),
       },
       {
         nev: "MediaTaggingRun (a teszt képei)",
         darab: await prisma.mediaTaggingRun.count({
-          where: { assetId: { in: ASSETS } },
+          where: { assetId: { in: [...ASSETS, ...RETAG] } },
         }),
       },
     ]);
@@ -109,6 +113,96 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
       "AI:TAXON:ACROPORA",
       "AI:TAXON:FISH:rejected",
       "HUMAN:TAXON:ACROPORA",
+    ]);
+  });
+
+  it("a rerun with the species list: the species gives the AI's earlier genus and group way; a person's tag on the genus, an unrelated AI tag and a turned-down species leave it alone", async () => {
+    // F: tagged at genus level by the first run, a person added the genus too, and an unrelated fish was seen
+    await repo.addHuman({
+      assetId: F,
+      kind: "TAXON",
+      key: "ACROPORA",
+      level: "GENUS",
+      createdById: "u1",
+    });
+    await repo.applyAiTags(
+      F,
+      [
+        {
+          kind: "TAXON",
+          key: "ACROPORA",
+          level: "GENUS",
+          confidence: "MEDIUM",
+        },
+        {
+          kind: "TAXON",
+          key: "SURGEONFISH",
+          level: "GROUP",
+          confidence: "LOW",
+        },
+      ],
+      "gpt-5.1",
+      "media-tags/v1",
+    );
+    await repo.applyAiTags(
+      F,
+      [
+        {
+          kind: "TAXON",
+          key: "ACROPORA_AUSTERA",
+          level: "SPECIES",
+          confidence: "HIGH",
+        },
+      ],
+      "gpt-5.1",
+      "media-tags/v2",
+    );
+    assert.deepEqual(await keysOf(F), [
+      "AI:TAXON:ACROPORA_AUSTERA",
+      "AI:TAXON:SURGEONFISH",
+      "HUMAN:TAXON:ACROPORA",
+    ]);
+
+    // G: the species was turned down by a person, the AI says it again: the genus is NOT taken for it, and the species stays turned down
+    await repo.applyAiTags(
+      G,
+      [
+        {
+          kind: "TAXON",
+          key: "ACROPORA",
+          level: "GENUS",
+          confidence: "MEDIUM",
+        },
+        {
+          kind: "TAXON",
+          key: "ACROPORA_AUSTERA",
+          level: "SPECIES",
+          confidence: "LOW",
+        },
+      ],
+      "gpt-5.1",
+      "media-tags/v1",
+    );
+    const species = (await repo.listByAsset(G)).find(
+      (r) => r.key === "ACROPORA_AUSTERA",
+    )!;
+    await repo.setRejected(species.id, { at: new Date(), byId: "u1" });
+    await repo.applyAiTags(
+      G,
+      [
+        {
+          kind: "TAXON",
+          key: "ACROPORA_AUSTERA",
+          level: "SPECIES",
+          confidence: "HIGH",
+        },
+      ],
+      "gpt-5.1",
+      "media-tags/v2",
+    );
+    assert.deepEqual(await keysOf(G), [
+      "AI:TAXON:ACROPORA",
+      "AI:TAXON:ACROPORA_AUSTERA:rejected",
     ]);
   });
 

@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 import { prisma, Prisma } from "@acropora/database";
 import {
   MEDIA_QUALITY_V1,
+  mediaTaxonAncestors,
   type MediaTagKind,
   type MediaTagView,
   type MediaTaxonLevel,
@@ -370,7 +371,9 @@ export class MediaTagRepository {
   /**
    * Writes an answer's tags. A key the picture already has from the AI stays as it is (a turned-down one stays turned down). For a
    * single-choice kind (scene, person, one quality axis) the AI's earlier value that nobody turned down gives way to the new one; a
-   * person's tags are never touched.
+   * person's tags are never touched. A DEEPER taxon gives the AI's earlier tag on its genus or group way (a rerun with the species list
+   * names the species where the first run could say only the genus: a picture never carries both for the same animal), unless the
+   * person turned the deeper one down: then nothing is taken for it.
    */
   async applyAiTags(
     assetId: string,
@@ -378,6 +381,26 @@ export class MediaTagRepository {
     model: string,
     promptVersion: string,
   ): Promise<void> {
+    const turnedDown = new Set(
+      (
+        await prisma.mediaAssetTag.findMany({
+          where: {
+            assetId,
+            kind: "TAXON",
+            source: "AI",
+            rejectedAt: { not: null },
+          },
+          select: { key: true },
+        })
+      ).map((r) => r.key),
+    );
+    const above = [
+      ...new Set(
+        tags
+          .filter((t) => t.kind === "TAXON" && !turnedDown.has(t.key))
+          .flatMap((t) => mediaTaxonAncestors(t.key)),
+      ),
+    ];
     const replaced = tags.flatMap((t): Prisma.MediaAssetTagWhereInput[] => {
       if (t.kind === "SCENE" || t.kind === "PERSON")
         return [{ kind: t.kind, key: { not: t.key } }];
@@ -389,6 +412,7 @@ export class MediaTagRepository {
       }
       return [];
     });
+    if (above.length) replaced.push({ kind: "TAXON", key: { in: above } });
     await prisma.$transaction([
       ...(replaced.length
         ? [
