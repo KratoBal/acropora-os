@@ -187,6 +187,16 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
     );
     assert.deepEqual([...p1.ids, ...p2.ids], both.ids.slice(0, 2));
     assert.equal(both.total, p1.total);
+    // the total is its own count, and it is the number of distinct pictures: the whole set in one page agrees with it
+    const all = await repo.assetIdsWithTag(
+      "QUALITY",
+      ["SHARP", "BLOWN_OUT"],
+      1,
+      200,
+    );
+    assert.equal(all.total, all.ids.length);
+    assert.equal(new Set(all.ids).size, all.ids.length);
+    assert.ok(all.ids.includes(B));
   });
 
   it("a run row per picture, model, prompt version, size and detail: a rerun updates it, another size adds one", async () => {

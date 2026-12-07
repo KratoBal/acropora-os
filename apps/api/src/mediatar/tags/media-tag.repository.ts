@@ -131,7 +131,8 @@ export class MediaTagRepository {
 
   /**
    * The pictures that carry one of the keys: a person's tag, or an AI tag nobody turned down. Newest tag first, the asset id breaking
-   * a tie, so the pages are stable. The whole set is grouped here: the library's tags are counted in thousands, not millions.
+   * a tie, so the pages are stable. The page is read with skip/take and the total with its own COUNT(DISTINCT): a large group (all
+   * the fish) is never read whole for one page (barracuda on #3275).
    */
   async assetIdsWithTag(
     kind: MediaTagKind,
@@ -140,20 +141,28 @@ export class MediaTagRepository {
     size: number,
   ): Promise<{ ids: string[]; total: number }> {
     if (keys.length === 0) return { ids: [], total: 0 };
-    const groups = await prisma.mediaAssetTag.groupBy({
-      by: ["assetId"],
-      where: {
-        kind,
-        key: { in: keys },
-        OR: [{ source: "HUMAN" }, { rejectedAt: null }],
-      },
-      _max: { createdAt: true },
-      orderBy: [{ _max: { createdAt: "desc" } }, { assetId: "asc" }],
-    });
-    const start = (page - 1) * size;
+    const where = {
+      kind,
+      key: { in: keys },
+      OR: [{ source: "HUMAN" as const }, { rejectedAt: null }],
+    };
+    const [groups, counted] = await Promise.all([
+      prisma.mediaAssetTag.groupBy({
+        by: ["assetId"],
+        where,
+        _max: { createdAt: true },
+        orderBy: [{ _max: { createdAt: "desc" } }, { assetId: "asc" }],
+        skip: (page - 1) * size,
+        take: size,
+      }),
+      prisma.$queryRaw<{ total: bigint }[]>(Prisma.sql`
+        SELECT COUNT(DISTINCT "assetId") AS total FROM "MediaAssetTag"
+        WHERE "kind" = ${kind}::"MediaTagKind" AND "key" = ANY(${keys}::text[])
+          AND ("source" = 'HUMAN' OR "rejectedAt" IS NULL)`),
+    ]);
     return {
-      ids: groups.slice(start, start + size).map((g) => g.assetId),
-      total: groups.length,
+      ids: groups.map((g) => g.assetId),
+      total: Number(counted[0]?.total ?? 0),
     };
   }
 
