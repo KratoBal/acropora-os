@@ -1,0 +1,98 @@
+import type { MediaLibraryAssetType } from "@acropora/types";
+
+/** A Mediatár szűrői és szövegei: tiszta függvények, hogy a képernyő döntései mérhetők legyenek. */
+
+export const MEDIA_PAGE_SIZE = 48;
+
+export const MEDIA_TYPE_CHOICES: readonly {
+  value: "" | MediaLibraryAssetType;
+  label: string;
+}[] = [
+  { value: "", label: "Fotó és videó" },
+  { value: "IMAGE", label: "Csak fotók" },
+  { value: "VIDEO", label: "Csak videók" },
+];
+
+export interface MediaFilters {
+  text: string;
+  type: "" | MediaLibraryAssetType;
+  takenAfter: string;
+  takenBefore: string;
+  city: string;
+}
+
+/** A keresés kérése. A szűrők üres értéke kimarad (nem üres szöveggel megy), a nap-határok a nap elejére és végére esnek. */
+export function mediaSearchParams(
+  filters: MediaFilters,
+  page: number,
+): URLSearchParams {
+  const query = new URLSearchParams();
+  query.set("page", String(page));
+  query.set("size", String(MEDIA_PAGE_SIZE));
+  if (filters.text.trim()) query.set("text", filters.text.trim());
+  if (filters.type) query.set("type", filters.type);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(filters.takenAfter))
+    query.set("takenAfter", `${filters.takenAfter}T00:00:00.000Z`);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(filters.takenBefore))
+    query.set("takenBefore", `${filters.takenBefore}T23:59:59.999Z`);
+  if (filters.city.trim()) query.set("city", filters.city.trim());
+  return query;
+}
+
+export function hasMediaFilters(filters: MediaFilters): boolean {
+  return Boolean(
+    filters.text.trim() ||
+    filters.type ||
+    filters.takenAfter ||
+    filters.takenBefore ||
+    filters.city.trim(),
+  );
+}
+
+/**
+ * A fotótár hibakódja ember-olvasható mondatban. Mindegyik MÁS teendőt ad (egy beállítás, a kulcs, a hálózat), ezért nem
+ * olvad egybe; a szerver saját szövege nem jelenik meg (angol, és a technikai részleteket a naplóba valók).
+ */
+export function mediaErrorMessage(code: string | null | undefined): string {
+  switch (code) {
+    case "not_configured":
+      return "A fotótár kapcsolata még nincs beállítva ezen a környezeten.";
+    case "unauthorized":
+      return "A fotótár elutasította az OS kulcsát. Szólj a rendszergazdának.";
+    case "forbidden":
+      return "Az OS kulcsának hiányzik egy joga a fotótárban. Szólj a rendszergazdának.";
+    case "unreachable":
+    case "timeout":
+      return "A fotótár most nem érhető el. Próbáld újra egy perc múlva.";
+    case "upstream_error":
+      return "A fotótár hibával válaszolt. Próbáld újra egy perc múlva.";
+    case "bad_response":
+      return "A fotótár válasza nem a várt alakú (verzióeltérés lehet). Jelezd a fejlesztőknek.";
+    case "invalid_query":
+      return "A keresés feltételei nem érvényesek.";
+    case "not_found":
+      return "Ez a kép már nincs a fotótárban.";
+    default:
+      return "A fotótár nem érhető el.";
+  }
+}
+
+/** „2026. 06. 12. 10:15”: az Immich helyi időpontja (időzóna nélkül), szövegből, hogy az eszköz zónája ne tolja el. */
+export function formatTaken(takenAt: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/.exec(takenAt);
+  return m ? `${m[1]}. ${m[2]}. ${m[3]}. ${m[4]}:${m[5]}` : takenAt;
+}
+
+export function formatFileSize(bytes: number | null): string {
+  if (bytes === null || bytes < 0) return "";
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  const mb = bytes / (1024 * 1024);
+  return `${mb.toLocaleString("hu-HU", { maximumFractionDigits: 1 })} MB`;
+}
+
+/** „0:12”: egy videó hossza a milliszekundumból. */
+export function formatDuration(ms: number | null): string {
+  if (ms === null || ms < 0) return "";
+  const total = Math.round(ms / 1000);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}

@@ -1,7 +1,7 @@
 import { Logger } from "@nestjs/common";
 
 import { immichHttpConfig, immichMode } from "./immich.config.js";
-import { ImmichClient } from "./immich.client.js";
+import { ImmichClient, type MediaLibraryImage } from "./immich.client.js";
 import { ImmichHttpClient } from "./immich-http.client.js";
 import { ImmichStubClient } from "./immich-stub.client.js";
 import { ImmichApiError } from "./immich-api.error.js";
@@ -9,6 +9,7 @@ import type {
   MediaLibrarySearchQuery,
   MediaLibrarySearchResult,
   MediaLibraryStatus,
+  MediaLibraryThumbnailSize,
 } from "@acropora/types";
 
 /** A `live` mode whose address or key is missing or malformed: every call answers not_configured, and the health check says so. */
@@ -22,9 +23,16 @@ class UnconfiguredImmichClient extends ImmichClient {
       version: null,
       errorCode: this.reason.code,
       mode: "live",
+      smartSearch: false,
     });
   }
   search(_query: MediaLibrarySearchQuery): Promise<MediaLibrarySearchResult> {
+    return Promise.reject(this.reason);
+  }
+  thumbnail(
+    _id: string,
+    _size: MediaLibraryThumbnailSize,
+  ): Promise<MediaLibraryImage> {
     return Promise.reject(this.reason);
   }
 }

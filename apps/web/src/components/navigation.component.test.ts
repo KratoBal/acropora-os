@@ -233,6 +233,7 @@ describe("navigation", () => {
           "Tartalom",
           "Oktatóanyagok",
           "Nyereményjáték",
+          "Mediatár",
           "Tudásbázis",
           "AI teszt",
         ],
@@ -488,6 +489,7 @@ describe("navigation", () => {
     ["/tartalom", "content", "Tartalom"],
     ["/tartalom/oktatoanyagok", "teaching-sources", "Oktatóanyagok"],
     ["/tartalom/nyeremenyjatek", "game", "Nyereményjáték"],
+    ["/mediatar", "mediatar", "Mediatár"],
     ["/ai-teszt", "ai-test", "AI teszt"],
     ["/tudasbazis", "knowledge-base", "Tudásbázis"],
     ["/beallitasok", "settings-general", "Általános"],
@@ -895,6 +897,8 @@ describe("navigation", () => {
     // az élő állat érkezések (kártya f4e4832b): a készletet vezetők, ugyanaz a jog, ami a végponté
     "/elo-allat-erkezesek": "inventory.view",
     "/ai-teszt": "ai-test.view",
+    // a Mediatár (os-mediatar-menu): a fotótár keresése, a vezető a szerepéből látja
+    "/mediatar": "mediatar.view",
     // a kutatási tudástár (S4): a bevezetés után felvett sor, a menü joga az olvasásé
     "/tudasbazis": "knowledge.view",
     "/admin/brands": "products.view",

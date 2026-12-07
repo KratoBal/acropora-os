@@ -244,6 +244,12 @@ export const PERMISSION_AREAS: readonly PermissionArea[] = [
     extras: [],
   },
   {
+    key: "mediatar",
+    label: "Mediatár",
+    view: P.MEDIATAR_VIEW,
+    extras: [],
+  },
+  {
     key: "knowledge-research",
     label: "Kutatási tudástár",
     view: P.KNOWLEDGE_VIEW,

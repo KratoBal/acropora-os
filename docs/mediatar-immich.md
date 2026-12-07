@@ -29,6 +29,28 @@ block: `city`, `country`, `description`, `fileSizeInByte`).
 Only the asset's Immich id (a UUID) is a key. `MediaLibraryAsset` (`packages/types/src/integrations/media-library.ts`, shared with the web app) carries what a screen needs and drops the rest: the path on the NAS,
 the owner record and the face data are not passed on.
 
+## What one search covers (read from Immich's v3.4.2 source by nautilus: `search.service.ts` 89-97 and 356-367, `utils/database.ts` 312-320)
+
+- A metadata search **without `albumIds`** looks only at the account's OWN pictures and the ones it gets by partner sharing (its timeline). Pictures in albums that were merely shared with the account are **not** returned.
+- **With `albumIds`** the restriction to the account is lifted and access comes from `album.read`, so it works for a shared album too.
+- With **several** `albumIds` only the pictures in **all** of the given albums come back (a count of distinct albums must equal the number given). Searching several shared albums therefore means one call per album, or an album picker in the OS.
+
+So the business material should be the business account's OWN (the company devices upload with that account), and a shared album only a supplement: then one search covers the whole business library. An album picker or a per-album search is a later slice of the menu. Smart search follows the same rule.
+
+## Whose library the OS reads (decision, acrobot 2026-12-07 08:4x)
+
+On the NAS Immich the OS key belongs to a **separate, business Immich account** (for example `acropora-os`), **not** to anyone's personal account. The OS reads with one key, and whatever that account's library sees is seen by every user with `mediatar.view` (OWNER, ADMIN, MANAGER by their role): a personal library behind the key would be a library shown to all of them. Business albums reach the business account through sharing or Immich's partner sharing. `sharedLink.delete` deletes EVERY shared link of the key's account, which is another reason the account is separate. The owner's NAS steps are in nautilus's `immich-reggeli-lista.md`, point 2.
+
+## The key travels in a header
+
+Over plain `http` the key and every picture are readable on the path. The stage Immich is on the private network (`10.20.0.3`); a connection to the NAS goes over the tailnet or `https`, never plain http across the open internet.
+
+The key's seven rights: `asset.read`, `asset.view`, `asset.download`, `album.read`, `sharedLink.read`, `sharedLink.create`, `sharedLink.delete`.
+
+## Pictures and the right to look
+
+A thumbnail is answered with `Cache-Control: private, max-age=3600`: after someone's `mediatar.view` is taken away, their browser still shows the pictures it already loaded for up to an hour (new ones are refused at once). For an internal tool that is accepted, and said here.
+
 ## Settings
 
 `IMMICH_API_MODE` (`stub`, the default, or `live`), `IMMICH_BASE_URL`, `IMMICH_API_KEY` (kept in the Vault as `IMMICH_OS_API_KEY`, `IMMICH_STAGE_OS_API_KEY` on the stage), `IMMICH_TIMEOUT_MS`, `IMMICH_SMART_SEARCH` (`on` only when the server has its machine-learning service, otherwise a text is searched in the file name); see both env templates. The stub answers

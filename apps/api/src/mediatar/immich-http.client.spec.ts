@@ -383,6 +383,7 @@ describe("ImmichHttpClient.status: ok only when the server answered AND the key 
       version: "3.4.2",
       errorCode: null,
       mode: "live",
+      smartSearch: true,
     });
     assert.deepEqual(
       f.calls.map((c) => `${c.method} ${c.url}`),
@@ -426,8 +427,8 @@ describe("ImmichHttpClient.status: ok only when the server answered AND the key 
         fake(responses).impl,
       ).status();
       assert.deepEqual(
-        [s.ok, s.errorCode, s.version, s.mode],
-        [false, code, version, "live"],
+        [s.ok, s.errorCode, s.version, s.mode, s.smartSearch],
+        [false, code, version, "live", true],
       );
     }
   });
@@ -450,3 +451,135 @@ describe("ImmichHttpClient.search with smart search off", () => {
     });
   });
 });
+
+describe("ImmichHttpClient.thumbnail", () => {
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+  const image = (over: Record<string, unknown> = {}) =>
+    fakeBinary({ status: 200, type: "image/jpeg", bytes: png, ...over });
+
+  it("asks for the size with the key and an image accept header, and returns the bytes and the type", async () => {
+    const f = image();
+    const r = await new ImmichHttpClient(CONFIG, f.impl).thumbnail(
+      ID,
+      "preview",
+    );
+    assert.equal(
+      f.calls[0]!.url,
+      `http://immich.internal:2283/api/assets/${ID}/thumbnail?size=preview`,
+    );
+    assert.equal(f.calls[0]!.method, "GET");
+    assert.equal(f.calls[0]!.headers["x-api-key"], KEY);
+    assert.equal(f.calls[0]!.headers.accept, "image/*");
+    assert.equal(r.contentType, "image/jpeg");
+    assert.deepEqual([...r.bytes], [...png]);
+  });
+
+  it("a 404 is not_found (the asset was deleted), 401 and 403 are the key, other statuses upstream_error", async () => {
+    for (const [status, code] of [
+      [404, "not_found"],
+      [401, "unauthorized"],
+      [403, "forbidden"],
+      [500, "upstream_error"],
+    ] as const)
+      await assert.rejects(
+        new ImmichHttpClient(CONFIG, image({ status }).impl).thumbnail(
+          ID,
+          "thumbnail",
+        ),
+        (e: Error) =>
+          e instanceof ImmichApiError &&
+          e.code === code &&
+          !e.message.includes(KEY),
+        String(status),
+      );
+  });
+
+  it("an answer that is not a plain image, is empty or is over 10 MB is bad_response", async () => {
+    for (const over of [
+      { type: "text/html" },
+      { type: "image/svg+xml" },
+      { type: "" },
+      { bytes: Buffer.alloc(0) },
+      { bytes: Buffer.alloc(10 * 1024 * 1024 + 1) },
+    ])
+      await assert.rejects(
+        new ImmichHttpClient(CONFIG, image(over).impl).thumbnail(
+          ID,
+          "thumbnail",
+        ),
+        (e: Error) => e instanceof ImmichApiError && e.code === "bad_response",
+        JSON.stringify(Object.keys(over)),
+      );
+  });
+
+  it("an answer that DECLARES more than 10 MB is refused before its body is read", async () => {
+    let bodyRead = false;
+    const impl = (async () =>
+      ({
+        ok: true,
+        status: 200,
+        headers: new Headers({
+          "content-type": "image/jpeg",
+          "content-length": String(10 * 1024 * 1024 + 1),
+        }),
+        arrayBuffer: async () => {
+          bodyRead = true;
+          return new ArrayBuffer(8);
+        },
+      }) as unknown as Response) as unknown as typeof fetch;
+    await assert.rejects(
+      new ImmichHttpClient(CONFIG, impl).thumbnail(ID, "thumbnail"),
+      (e: Error) => e instanceof ImmichApiError && e.code === "bad_response",
+    );
+    assert.equal(bodyRead, false);
+  });
+
+  it("an id that is not a UUID or a size other than thumbnail and preview never reaches the network", async () => {
+    const f = image();
+    const c = new ImmichHttpClient(CONFIG, f.impl);
+    await assert.rejects(
+      c.thumbnail("../../server/ping", "thumbnail"),
+      (e: Error) => e instanceof ImmichApiError && e.code === "invalid_query",
+    );
+    await assert.rejects(
+      c.thumbnail(ID, "original" as never),
+      (e: Error) => e instanceof ImmichApiError && e.code === "invalid_query",
+    );
+    assert.equal(f.calls.length, 0);
+  });
+
+  it("a network failure is unreachable", async () => {
+    const f = fakeBinary(new TypeError("fetch failed"));
+    await assert.rejects(
+      new ImmichHttpClient(CONFIG, f.impl).thumbnail(ID, "thumbnail"),
+      (e: Error) => e instanceof ImmichApiError && e.code === "unreachable",
+    );
+  });
+});
+
+/** A fake fetch for a binary answer. */
+function fakeBinary(
+  r: { status: number; type: string; bytes: Buffer } | Error,
+) {
+  const calls: Call[] = [];
+  const impl = (async (url: string, init: RequestInit) => {
+    calls.push({
+      url,
+      method: String(init.method),
+      headers: init.headers as Record<string, string>,
+      body: undefined,
+    });
+    if (r instanceof Error) throw r;
+    return {
+      ok: r.status >= 200 && r.status < 300,
+      status: r.status,
+      headers: new Headers(r.type ? { "content-type": r.type } : {}),
+      arrayBuffer: async () =>
+        r.bytes.buffer.slice(
+          r.bytes.byteOffset,
+          r.bytes.byteOffset + r.bytes.byteLength,
+        ),
+    } as unknown as Response;
+  }) as unknown as typeof fetch;
+  return { impl, calls };
+}

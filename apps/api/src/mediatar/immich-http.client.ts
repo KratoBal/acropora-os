@@ -1,7 +1,7 @@
 import { Logger } from "@nestjs/common";
 
 import { ImmichApiError } from "./immich-api.error.js";
-import { ImmichClient } from "./immich.client.js";
+import { ImmichClient, type MediaLibraryImage } from "./immich.client.js";
 import type { ImmichHttpConfig } from "./immich.config.js";
 import {
   MEDIA_LIBRARY_ASSET_TYPES,
@@ -11,10 +11,12 @@ import {
   type MediaLibrarySearchQuery,
   type MediaLibrarySearchResult,
   type MediaLibraryStatus,
+  type MediaLibraryThumbnailSize,
 } from "@acropora/types";
 
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 200;
+const MAX_THUMBNAIL_BYTES = 10 * 1024 * 1024;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type Json = Record<string, unknown>;
@@ -189,11 +191,23 @@ export class ImmichHttpClient extends ImmichClient {
         await this.call("POST", "/search/metadata", { page: 1, size: 1 }, true),
         1,
       );
-      return { ok: true, version, errorCode: null, mode: "live" };
+      return {
+        ok: true,
+        version,
+        errorCode: null,
+        mode: "live",
+        smartSearch: this.config.smartSearch,
+      };
     } catch (error) {
       const errorCode: MediaLibraryErrorCode =
         error instanceof ImmichApiError ? error.code : "unreachable";
-      return { ok: false, version, errorCode, mode: "live" };
+      return {
+        ok: false,
+        version,
+        errorCode,
+        mode: "live",
+        smartSearch: this.config.smartSearch,
+      };
     }
   }
 
@@ -204,18 +218,76 @@ export class ImmichHttpClient extends ImmichClient {
     return toSearchResult(await this.call("POST", path, body, true), page);
   }
 
+  /**
+   * One thumbnail: `GET /assets/{id}/thumbnail?size=` (right `asset.view`). The answer is binary, so it is checked before it is passed on:
+   * an image type, and no more than 10 MB (a preview is a few hundred KB; anything larger is not what was asked for). A 404 is the asset
+   * missing from the library (`not_found`), not a broken connection.
+   */
+  async thumbnail(
+    id: string,
+    size: MediaLibraryThumbnailSize,
+  ): Promise<MediaLibraryImage> {
+    if (!UUID.test(id))
+      throw new ImmichApiError("invalid_query", "the asset id is not a UUID");
+    if (size !== "thumbnail" && size !== "preview")
+      throw new ImmichApiError("invalid_query", "size is thumbnail or preview");
+    const path = `/assets/${id}/thumbnail?size=${size}`;
+    const response = await this.send("GET", path, undefined, true);
+    if (response.status === 404)
+      throw new ImmichApiError("not_found", "the asset is not in the library");
+    this.failIfNotOk(response, "GET", path);
+    const contentType =
+      response.headers.get("content-type")?.split(";")[0]?.trim() ?? "";
+    if (!/^image\/(jpeg|webp|png)$/.test(contentType))
+      throw new ImmichApiError("bad_response", "the thumbnail is not an image");
+    // the declared length is checked BEFORE the body is read: an answer that says it is over the limit is never pulled into memory
+    const declared = Number(response.headers.get("content-length"));
+    if (Number.isFinite(declared) && declared > MAX_THUMBNAIL_BYTES)
+      throw new ImmichApiError(
+        "bad_response",
+        "the thumbnail has an unexpected size",
+      );
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes.length === 0 || bytes.length > MAX_THUMBNAIL_BYTES)
+      throw new ImmichApiError(
+        "bad_response",
+        "the thumbnail has an unexpected size",
+      );
+    return { bytes, contentType };
+  }
+
   private async call(
     method: "GET" | "POST",
     path: string,
     body: Json | undefined,
     withKey: boolean,
   ): Promise<unknown> {
-    const headers: Record<string, string> = { accept: "application/json" };
+    const response = await this.send(method, path, body, withKey);
+    this.failIfNotOk(response, method, path);
+    try {
+      return await response.json();
+    } catch {
+      throw new ImmichApiError(
+        "bad_response",
+        `${method} ${path}: the body is not JSON`,
+      );
+    }
+  }
+
+  /** The transport: one request, the key in the header when asked, one time limit. A failure of the connection is `unreachable` or `timeout`. */
+  private async send(
+    method: "GET" | "POST",
+    path: string,
+    body: Json | undefined,
+    withKey: boolean,
+  ): Promise<Response> {
+    const headers: Record<string, string> = {
+      accept: path.includes("/thumbnail") ? "image/*" : "application/json",
+    };
     if (body) headers["content-type"] = "application/json";
     if (withKey) headers["x-api-key"] = this.config.apiKey;
-    let response: Response;
     try {
-      response = await this.fetchImpl(`${this.config.apiUrl}${path}`, {
+      return await this.fetchImpl(`${this.config.apiUrl}${path}`, {
         method,
         headers,
         body: body ? JSON.stringify(body) : undefined,
@@ -234,28 +306,21 @@ export class ImmichHttpClient extends ImmichClient {
         `${method} ${path}`,
       );
     }
-    if (!response.ok) {
-      const code =
-        response.status === 401
-          ? "unauthorized"
-          : response.status === 403
-            ? "forbidden"
-            : response.status >= 500
-              ? "upstream_error"
-              : "upstream_error";
-      this.logger.warn(`Immich ${method} ${path}: HTTP ${response.status}`);
-      throw new ImmichApiError(
-        code,
-        `${method} ${path} answered ${response.status}`,
-      );
-    }
-    try {
-      return await response.json();
-    } catch {
-      throw new ImmichApiError(
-        "bad_response",
-        `${method} ${path}: the body is not JSON`,
-      );
-    }
+  }
+
+  /** An error status as a coded error, with the status and never the body or the request. */
+  private failIfNotOk(response: Response, method: string, path: string): void {
+    if (response.ok) return;
+    const code: MediaLibraryErrorCode =
+      response.status === 401
+        ? "unauthorized"
+        : response.status === 403
+          ? "forbidden"
+          : "upstream_error";
+    this.logger.warn(`Immich ${method} ${path}: HTTP ${response.status}`);
+    throw new ImmichApiError(
+      code,
+      `${method} ${path} answered ${response.status}`,
+    );
   }
 }
