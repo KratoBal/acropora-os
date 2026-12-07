@@ -172,3 +172,7 @@ A share link gives anyone who holds its address the pictures it names, so the ru
 ## The tagging switch covers the manual run too
 
 `MEDIA_TAGGING_ENABLED=true` is needed for ANY picture to go to the AI service: the scheduled round and `POST /mediatar/tagging/runs`. `mediaTaggerFromEnv` returns no tagger without it, and a run then answers 503 `not_configured`. Before this, only the scheduled round read the switch, and the manual run depended on the AI url and token alone, which production has for the chat: a user with `mediatar.tag` could have sent pictures to the provider before the owner decided about pictures with people. The stage has the switch on, so nothing changes there.
+
+## The album filter of the search
+
+`GET /mediatar/search?albumId=<uuid>` narrows the search to one album of the library (the library's `albumIds`). It combines with the text, type, date and city filters, and, like them, it cannot go with a tag (a tag search stands alone: 400). A malformed id is a 400 before the library is asked; an album the library does not have gives an empty page. The screen's "Album" select lists the library's albums with their picture counts (`GET /mediatar/albums`, the one the share dialog uses) and writes `?album=<id>` to the address; if the albums cannot be loaded the select is not shown and the search still works. The stub's three invented albums hold the first twelve, the next seven and no pictures of its 60, so a search inside an album agrees with its count.

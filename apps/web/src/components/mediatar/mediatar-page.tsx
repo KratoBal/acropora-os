@@ -14,6 +14,7 @@ import {
 import {
   hasPermission,
   PERMISSIONS,
+  type MediaLibraryAlbum,
   type MediaLibraryAsset,
   type MediaLibrarySearchResult,
   type MediaLibraryStatus,
@@ -86,6 +87,7 @@ export function MediatarPage() {
       takenAfter: params.get("from") ?? "",
       takenBefore: params.get("to") ?? "",
       city: params.get("city") ?? "",
+      album: params.get("album") ?? "",
       tag: params.get("tag") ?? "",
     }),
     [params],
@@ -137,6 +139,18 @@ export function MediatarPage() {
     return () => controller.abort();
   }, [canView, token]);
 
+  // Az albumok a szűrő választójához: amíg nem válaszol a könyvtár, a választó nem jelenik meg (a keresés enélkül is működik).
+  const [albums, setAlbums] = useState<MediaLibraryAlbum[] | null>(null);
+  useEffect(() => {
+    if (!canView) return;
+    const controller = new AbortController();
+    mediatarApi
+      .albums(token, controller.signal)
+      .then(setAlbums)
+      .catch(() => setAlbums(null));
+    return () => controller.abort();
+  }, [canView, token]);
+
   const query = useMemo(
     () => mediaSearchParams(applied, page),
     [applied, page],
@@ -174,6 +188,7 @@ export function MediatarPage() {
       from: null,
       to: null,
       city: null,
+      album: null,
       tag: null,
       page: null,
     });
@@ -225,8 +240,8 @@ export function MediatarPage() {
         <div className="flex flex-wrap items-center gap-3">
           {tagActive ? (
             <p className="min-w-[240px] flex-[2_1_320px] text-sm text-pilot-grey-600">
-              A címke-szűrő egyedül áll: a szöveg, a fajta, a dátum és a város
-              szűrője ilyenkor nem működik.
+              A címke-szűrő egyedül áll: a szöveg, a fajta, a dátum, a város és
+              az album szűrője ilyenkor nem működik.
             </p>
           ) : (
             <>
@@ -292,6 +307,30 @@ export function MediatarPage() {
                   className="h-10"
                 />
               </div>
+              {albums ? (
+                <PilotSelect
+                  chevron
+                  aria-label="Album"
+                  value={applied.album}
+                  onChange={(value) =>
+                    update({ album: value || null, page: null })
+                  }
+                  className="min-w-[170px] flex-[1_1_190px] [&_select]:h-10"
+                >
+                  <option value="">Album: bármelyik</option>
+                  {albums.map((album) => (
+                    <option key={album.id} value={album.id}>
+                      {album.name} ({album.assetCount})
+                    </option>
+                  ))}
+                  {applied.album &&
+                  !albums.some((album) => album.id === applied.album) ? (
+                    <option value={applied.album}>
+                      Album (már nem található)
+                    </option>
+                  ) : null}
+                </PilotSelect>
+              ) : null}
             </>
           )}
           {vocabulary ? (
@@ -310,6 +349,7 @@ export function MediatarPage() {
                   from: null,
                   to: null,
                   city: null,
+                  album: null,
                   page: null,
                 });
               }}

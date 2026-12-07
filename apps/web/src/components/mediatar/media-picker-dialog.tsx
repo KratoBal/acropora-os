@@ -72,6 +72,7 @@ export function MediaPickerDialog({
         takenAfter: "",
         takenBefore: "",
         city: "",
+        album: "",
         tag: "",
       },
       page,

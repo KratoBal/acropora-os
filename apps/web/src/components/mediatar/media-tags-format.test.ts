@@ -56,6 +56,7 @@ const baseFilters = {
   takenAfter: "",
   takenBefore: "",
   city: "",
+  album: "",
   tag: "",
 };
 

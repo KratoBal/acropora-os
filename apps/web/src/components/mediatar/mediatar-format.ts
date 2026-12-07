@@ -19,6 +19,8 @@ export interface MediaFilters {
   takenAfter: string;
   takenBefore: string;
   city: string;
+  /** Az album azonosítója (a könyvtár saját UUID-ja): a keresés az album képeire szűkül, a többi szűrő mellett is működik; a címkével nem. */
+  album: string;
   /** A címke-szűrő (`taxon:acropora`): egyedül áll, a többi szűrő mellette nem működik (a szerver a saját címke-halmazából ad találatot). */
   tag: string;
 }
@@ -43,6 +45,7 @@ export function mediaSearchParams(
   if (/^\d{4}-\d{2}-\d{2}$/.test(filters.takenBefore))
     query.set("takenBefore", `${filters.takenBefore}T23:59:59.999Z`);
   if (filters.city.trim()) query.set("city", filters.city.trim());
+  if (filters.album.trim()) query.set("albumId", filters.album.trim());
   return query;
 }
 
@@ -53,6 +56,7 @@ export function hasMediaFilters(filters: MediaFilters): boolean {
     filters.takenAfter ||
     filters.takenBefore ||
     filters.city.trim() ||
+    filters.album.trim() ||
     filters.tag.trim(),
   );
 }
