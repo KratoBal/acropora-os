@@ -72,6 +72,8 @@ export function mediaErrorMessage(code: string | null | undefined): string {
       return "A keresés feltételei nem érvényesek.";
     case "not_found":
       return "Ez a kép már nincs a fotótárban.";
+    case "subject_not_found":
+      return "Ez a termék már nincs az OS-ben.";
     default:
       return "A fotótár nem érhető el.";
   }

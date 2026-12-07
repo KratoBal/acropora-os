@@ -38,8 +38,14 @@ const api = vi.hoisted(() => ({
   status: vi.fn(),
   search: vi.fn(),
   thumbnail: vi.fn(),
+  assetLinks: vi.fn(),
+  createLink: vi.fn(),
+  removeLink: vi.fn(),
 }));
 vi.mock("@/lib/api/mediatar", () => ({ mediatarApi: api }));
+vi.mock("@/lib/api/products", () => ({
+  productApi: { list: vi.fn().mockResolvedValue({ items: [] }) },
+}));
 
 const auth = vi.hoisted(() => ({ role: "MANAGER" as UserRole }));
 vi.mock("@/components/auth/auth-provider", () => ({
@@ -133,6 +139,7 @@ beforeEach(() => {
     ]),
   );
   api.thumbnail.mockResolvedValue(new Blob(["x"], { type: "image/jpeg" }));
+  api.assetLinks.mockResolvedValue([]);
   URL.createObjectURL = vi.fn(() => "blob:thumb");
   URL.revokeObjectURL = vi.fn();
 });

@@ -970,6 +970,7 @@ model User {
   productEnrichmentRuns  ProductEnrichmentRun[]
   /// A termékismeret-tények, amiket ő fogadott el (#1431).
   acceptedKnowledgeFacts ProductKnowledgeFact[]        @relation("ProductKnowledgeFactAcceptedBy")
+  mediaLinksCreated      MediaLink[]                   @relation("MediaLinkCreatedBy")
   verifiedBarcodes       ProductBarcode[]              @relation("ProductBarcodeVerifiedBy")
   uploadedPriceLists     SupplierPriceList[]           @relation("SupplierPriceListUploadedBy")
   decidedPriceMatches    SupplierPriceMatch[]          @relation("SupplierPriceMatchDecidedBy")
@@ -14256,4 +14257,28 @@ model PosLoyaltyRedemption {
   salesOrder SalesOrder? @relation(fields: [salesOrderId], references: [id], onDelete: Restrict)
 
   @@index([state, updatedAt])
+}
+
+/// WHAT A MEDIA LIBRARY ITEM IS ATTACHED TO (Mediatar, slice 3). Only the Immich asset id is kept here: the file itself stays on the NAS
+/// and the OS copies nothing. `subjectId` is a plain id, not a relation, because the subject can be another table later (a service job
+/// photo is a second `subjectType`); the API checks that the subject exists when the link is made.
+enum MediaLinkSubjectType {
+  PRODUCT
+}
+
+model MediaLink {
+  id          String               @id @default(cuid())
+  /// The Immich asset id (a UUID in the library's own world).
+  assetId     String
+  subjectType MediaLinkSubjectType
+  subjectId   String
+  /// Why this picture belongs here, in the linker's words (optional).
+  note        String?
+  createdById String?
+  createdBy   User?                @relation("MediaLinkCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime             @default(now())
+
+  @@unique([assetId, subjectType, subjectId])
+  @@index([subjectType, subjectId])
+  @@index([assetId])
 }

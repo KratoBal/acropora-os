@@ -1409,6 +1409,12 @@ export const ANONYMIZATION_REGISTER: Readonly<
     postTitle: "freeText",
     decidedById: "identifier",
   },
+  // A media library picture attached to an OS record (Mediatar S3): the library's asset id, the record's id, and the linker's note (the linker is a relation).
+  MediaLink: {
+    assetId: "identifier",
+    subjectId: "identifier",
+    note: "freeText",
+  },
   ContentResultWeek: {
     enteredById: "identifier",
   },

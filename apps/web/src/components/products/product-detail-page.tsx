@@ -33,6 +33,7 @@ import {
 } from "@/components/pilot/pilot-ui";
 import { ProductAuthorityCard } from "@/components/products/product-authority-card";
 import { ProductHomepageCard } from "@/components/products/product-homepage-card";
+import { ProductMediaCard } from "@/components/products/product-media-card";
 import { ProductImage } from "@/components/products/product-image-source";
 import { ProductDoseEffectsCard } from "@/components/products/product-dose-effects-card";
 import { ProductManufacturerClaimsCard } from "@/components/products/product-manufacturer-claims-card";
@@ -662,6 +663,10 @@ export function ProductDetailPage({ productId }: { productId: string }) {
   );
   const canManage = Boolean(
     session && hasPermission(session.user, PERMISSIONS.PRODUCTS_MANAGE),
+  );
+  // The Mediatar pictures card (os-mediatar-menu, slice 3) is shown to whoever may open the Mediatar.
+  const canViewMedia = Boolean(
+    session && hasPermission(session.user, PERMISSIONS.MEDIATAR_VIEW),
   );
   // The manufacturer claims (T5.3) serve content writing, so their rights are the content ones.
   const canViewClaims = Boolean(
@@ -1401,6 +1406,21 @@ export function ProductDetailPage({ productId }: { productId: string }) {
             side: <JevProductCard productId={product.id} token={token} />,
           },
           { id: "images", main: images },
+          // the Mediatar pictures (os-mediatar-menu, slice 3) in a row of their own, with no card beside it
+          ...(canViewMedia
+            ? [
+                {
+                  id: "mediatar",
+                  main: (
+                    <ProductMediaCard
+                      token={token}
+                      productId={product.id}
+                      canManage={canManage}
+                    />
+                  ),
+                },
+              ]
+            : []),
         ]}
       />
     </PilotThemeRoot>

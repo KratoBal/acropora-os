@@ -5,14 +5,18 @@ import {
   IsInt,
   IsOptional,
   IsString,
+  IsUUID,
   Max,
   MaxLength,
   Min,
+  MinLength,
 } from "class-validator";
 
 import {
   MEDIA_LIBRARY_ASSET_TYPES,
+  MEDIA_LINK_SUBJECT_TYPES,
   type MediaLibraryAssetType,
+  type MediaLinkSubjectType,
 } from "@acropora/types";
 
 /** The query of `GET /mediatar/search`: the filters of `MediaLibrarySearchQuery`, bounded, so nothing unchecked reaches the library. */
@@ -66,4 +70,34 @@ export class MediatarSearchQueryDto {
   @Min(1)
   @Max(200)
   size?: number;
+}
+
+/** The query of `GET /mediatar/links`: the records whose links are wanted. */
+export class MediaLinkListQueryDto {
+  @IsIn(MEDIA_LINK_SUBJECT_TYPES)
+  subjectType!: MediaLinkSubjectType;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(100)
+  subjectId!: string;
+}
+
+/** The body of `POST /mediatar/links`. The asset id is the library's own UUID. */
+export class MediaLinkCreateDto {
+  @IsUUID()
+  assetId!: string;
+
+  @IsIn(MEDIA_LINK_SUBJECT_TYPES)
+  subjectType!: MediaLinkSubjectType;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(100)
+  subjectId!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
 }

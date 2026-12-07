@@ -112,4 +112,13 @@ describe("the test double answers like the real client does", () => {
       (e: Error) => e instanceof ImmichApiError && e.code === "not_found",
     );
   });
+
+  it("gives one asset's details, and an unknown id is not_found like a deleted asset", async () => {
+    const first = stubAssets()[0]!;
+    assert.deepEqual(await stub.asset(first.id), first);
+    await assert.rejects(
+      stub.asset("00000000-0000-4000-8000-0000000fffff"),
+      (e: Error) => e instanceof ImmichApiError && e.code === "not_found",
+    );
+  });
 });

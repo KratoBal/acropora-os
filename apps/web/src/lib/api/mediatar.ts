@@ -2,6 +2,9 @@ import type {
   MediaLibrarySearchResult,
   MediaLibraryStatus,
   MediaLibraryThumbnailSize,
+  MediaLinkCreateInput,
+  MediaLinkSubjectType,
+  MediaLinkView,
 } from "@acropora/types";
 
 import { API_PREFIX } from "./api-prefix";
@@ -23,6 +26,40 @@ export const mediatarApi = {
       `/mediatar/search?${query}`,
       token,
       { signal },
+    );
+  },
+  /** A rekord képei (a termék kapcsolt képei), legújabb elöl. */
+  links(
+    token: string,
+    subjectType: MediaLinkSubjectType,
+    subjectId: string,
+    signal?: AbortSignal,
+  ) {
+    const query = new URLSearchParams({ subjectType, subjectId });
+    return apiRequest<MediaLinkView[]>(`/mediatar/links?${query}`, token, {
+      signal,
+    });
+  },
+  /** Egy kép kapcsolatai: hova van már kapcsolva. */
+  assetLinks(token: string, assetId: string, signal?: AbortSignal) {
+    return apiRequest<MediaLinkView[]>(
+      `/mediatar/assets/${encodeURIComponent(assetId)}/links`,
+      token,
+      { signal },
+    );
+  },
+  createLink(token: string, input: MediaLinkCreateInput) {
+    return apiRequest<{ link: MediaLinkView; created: boolean }>(
+      "/mediatar/links",
+      token,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
+  removeLink(token: string, linkId: string) {
+    return apiRequest<{ ok: true }>(
+      `/mediatar/links/${encodeURIComponent(linkId)}`,
+      token,
+      { method: "DELETE" },
     );
   },
   async thumbnail(

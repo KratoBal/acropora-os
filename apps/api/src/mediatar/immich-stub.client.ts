@@ -107,6 +107,15 @@ export class ImmichStubClient extends ImmichClient {
     });
   }
 
+  asset(id: string): Promise<MediaLibraryAsset> {
+    const found = stubAssets().find((a) => a.id === id);
+    return found
+      ? Promise.resolve(found)
+      : Promise.reject(
+          new ImmichApiError("not_found", "the asset is not in the library"),
+        );
+  }
+
   /**
    * A drawn placeholder (an SVG with a colour from the asset's position and a "DEMO" caption): nothing of a real picture, nothing the
    * caller sent. A video's placeholder says VIDEO. An id that is not one of the invented assets is `not_found`, like a deleted asset.

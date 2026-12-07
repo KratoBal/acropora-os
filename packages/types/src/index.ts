@@ -1104,6 +1104,7 @@ export type {
 export {
   MEDIA_LIBRARY_ASSET_TYPES,
   MEDIA_LIBRARY_THUMBNAIL_SIZES,
+  MEDIA_LINK_SUBJECT_TYPES,
 } from "./integrations/media-library.js";
 export type {
   MediaLibraryAsset,
@@ -1113,6 +1114,9 @@ export type {
   MediaLibrarySearchResult,
   MediaLibraryStatus,
   MediaLibraryThumbnailSize,
+  MediaLinkCreateInput,
+  MediaLinkSubjectType,
+  MediaLinkView,
 } from "./integrations/media-library.js";
 export type {
   MedusaPriceStopKindView,

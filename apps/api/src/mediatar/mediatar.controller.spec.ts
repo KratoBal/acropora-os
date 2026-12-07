@@ -15,6 +15,8 @@ import { PERMISSIONS } from "@acropora/types";
 import { REQUIRED_PERMISSIONS_KEY } from "../auth/decorators/require-permissions.decorator.js";
 import { ImmichApiError } from "./immich-api.error.js";
 import { ImmichStubClient } from "./immich-stub.client.js";
+import { MediaLinkService } from "./media-link.service.js";
+import { MediaLinkRepository } from "./media-link.repository.js";
 import { MediatarController } from "./mediatar.controller.js";
 import { MediatarSearchQueryDto } from "./mediatar.dto.js";
 import { MediatarService, httpFor } from "./mediatar.service.js";
@@ -22,10 +24,13 @@ import { ImmichClient } from "./immich.client.js";
 
 const ID = "00000000-0000-4000-8000-000000000001";
 const controller = (client: ImmichClient = new ImmichStubClient()) =>
-  new MediatarController(new MediatarService(client));
+  new MediatarController(
+    new MediatarService(client),
+    new MediaLinkService(new MediaLinkRepository(), client),
+  );
 
 describe("MediatarController: every route needs mediatar.view", () => {
-  it("status, search and the thumbnail carry the permission, and nothing else is exposed", () => {
+  it("every route carries the permission (making or removing a link also the right to manage the record), and nothing else is exposed", () => {
     const proto = MediatarController.prototype as unknown as Record<
       string,
       unknown
@@ -33,11 +38,21 @@ describe("MediatarController: every route needs mediatar.view", () => {
     const routes = Object.getOwnPropertyNames(proto).filter(
       (n) => n !== "constructor",
     );
-    assert.deepEqual(routes.sort(), ["search", "status", "thumbnail"]);
+    assert.deepEqual(routes.sort(), [
+      "createLink",
+      "linksOf",
+      "linksOfAsset",
+      "removeLink",
+      "search",
+      "status",
+      "thumbnail",
+    ]);
     for (const name of routes)
       assert.deepEqual(
         Reflect.getMetadata(REQUIRED_PERMISSIONS_KEY, proto[name] as object),
-        [PERMISSIONS.MEDIATAR_VIEW],
+        name === "createLink" || name === "removeLink"
+          ? [PERMISSIONS.MEDIATAR_VIEW, PERMISSIONS.PRODUCTS_MANAGE]
+          : [PERMISSIONS.MEDIATAR_VIEW],
         name,
       );
   });

@@ -219,6 +219,33 @@ export class ImmichHttpClient extends ImmichClient {
   }
 
   /**
+   * One asset: `GET /assets/{id}` (right `asset.read`). A 404 is the asset missing from the library (`not_found`). The answer is read
+   * through the same mapper as the search items, so a record that does not fit is `bad_response`.
+   */
+  async asset(id: string): Promise<MediaLibraryAsset> {
+    if (!UUID.test(id))
+      throw new ImmichApiError("invalid_query", "the asset id is not a UUID");
+    const path = `/assets/${id}`;
+    const response = await this.send("GET", path, undefined, true);
+    if (response.status === 404)
+      throw new ImmichApiError("not_found", "the asset is not in the library");
+    this.failIfNotOk(response, "GET", path);
+    let raw: unknown;
+    try {
+      raw = await response.json();
+    } catch {
+      throw new ImmichApiError(
+        "bad_response",
+        `GET ${path}: the body is not JSON`,
+      );
+    }
+    const asset = toMediaLibraryAsset(raw);
+    if (asset.id !== id)
+      throw new ImmichApiError("bad_response", "the asset is another asset");
+    return asset;
+  }
+
+  /**
    * One thumbnail: `GET /assets/{id}/thumbnail?size=` (right `asset.view`). The answer is binary, so it is checked before it is passed on:
    * an image type, and no more than 10 MB (a preview is a few hundred KB; anything larger is not what was asked for). A 404 is the asset
    * missing from the library (`not_found`), not a broken connection.
