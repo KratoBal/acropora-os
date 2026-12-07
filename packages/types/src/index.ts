@@ -1177,6 +1177,7 @@ export {
   mediaTaxonAncestors,
   mediaTaxonWithDescendants,
 } from "./integrations/media-tags.js";
+export { MEDIA_TAXA_V2_ADDITIONS } from "./integrations/media-taxa-v2.js";
 export type {
   MediaQualityEntry,
   MediaTagAddInput,
