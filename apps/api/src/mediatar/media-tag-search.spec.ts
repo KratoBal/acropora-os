@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { BadGatewayException, BadRequestException } from "@nestjs/common";
+import {
+  BadGatewayException,
+  BadRequestException,
+  NotFoundException,
+} from "@nestjs/common";
 import { plainToInstance } from "class-transformer";
 import { validate } from "class-validator";
 import type { MediaTagKind } from "@acropora/types";
@@ -232,17 +236,23 @@ describe("a tag inside an album (os-mediatar-cimke-album): the album's ids go to
     assert.equal("within" in calls[0]!, false);
   });
 
-  it("an album with no pictures, or one the library does not know, is an empty exact page and the tag table is not asked", async () => {
+  it("an album with no pictures is an empty exact page, one the library does not have is a 404 album_not_found, and the tag table is asked for neither", async () => {
     const { tags, calls } = fakeTags([A[0]!.id]);
     const s = new MediatarService(new ImmichStubClient(), tags);
-    for (const albumId of [EMPTY!.id, "00000000-0000-4000-9000-0000000fffff"]) {
-      const r = await s.search({ tag: "TAXON:ACROPORA", albumId });
-      assert.deepEqual(
-        [r.items.length, r.total, r.totalIsExact, r.nextPage],
-        [0, 0, true, null],
-        albumId,
-      );
-    }
+    const r = await s.search({ tag: "TAXON:ACROPORA", albumId: EMPTY!.id });
+    assert.deepEqual(
+      [r.items.length, r.total, r.totalIsExact, r.nextPage],
+      [0, 0, true, null],
+    );
+    await assert.rejects(
+      s.search({
+        tag: "TAXON:ACROPORA",
+        albumId: "00000000-0000-4000-9000-0000000fffff",
+      }),
+      (e: Error) =>
+        e instanceof NotFoundException &&
+        (e.getResponse() as { code: string }).code === "album_not_found",
+    );
     assert.equal(calls.length, 0);
   });
 

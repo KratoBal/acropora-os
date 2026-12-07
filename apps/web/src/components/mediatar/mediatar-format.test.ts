@@ -123,6 +123,7 @@ describe("mediaErrorMessage: every code its own sentence, never the server's tex
       "bad_response",
       "invalid_query",
       "not_found",
+      "album_not_found",
     ];
     const sentences = codes.map(mediaErrorMessage);
     // unreachable and timeout share one: the same fix (try again)

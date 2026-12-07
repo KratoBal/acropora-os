@@ -77,6 +77,32 @@ const lists = (
   "GET /aquariums/a1/doses": () => reply(200, { items: doses }),
 });
 
+/**
+ * A TERMÉK-VÁLASZTÓ OPCIÓI A JAVASLATOK LISTÁJÁBÓL JÖNNEK, ÉS A LISTA A ŰRLAP KIRAJZOLÁSA UTÁN TÖLTŐDIK. A "Termék" mező ezért azonnal ott
+ * van, a "p-kh" opció viszont csak a válasz megérkezésekor: `findByLabelText("Termék")` és rögtön `selectOptions` egy gyors gépen átment, egy
+ * lassún (a CI-n) `Value "p-kh" not found in options` hibával elbukott, és minden PR CI-jét billegtette. Az opciót kell megvárni, nem a mezőt.
+ */
+async function pickProduct(
+  user: ReturnType<typeof userEvent.setup>,
+  id: string,
+  name: string,
+) {
+  await screen.findByRole("option", { name });
+  await user.selectOptions(screen.getByLabelText("Termék"), id);
+}
+
+/** A javaslatok válasza KÉSVE jön (a lassú CI-t utánozza): az opciók csak ezután vannak ott. */
+const slowLists = (
+  items: ReefClubRecommendationItem[] = [],
+  delayMs = 150,
+) => ({
+  ...lists(items),
+  "GET /aquariums/a1/recommendations": async () => {
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+    return reply(200, { items });
+  },
+});
+
 describe("a javaslat kérése", () => {
   it("betöltéskor csak olvas: POST nem megy el (egy POST foglalja a napi keretet)", async () => {
     const { calls } = view(lists());
@@ -339,7 +365,7 @@ describe("a beadott adag rögzítése", () => {
   it("listán szereplő termékhez a mennyiség kell, és a nulla nem adag", async () => {
     const user = userEvent.setup();
     view(lists([recommendation()]));
-    await user.selectOptions(await screen.findByLabelText("Termék"), "p-kh");
+    await pickProduct(user, "p-kh", "Minta KH+");
     expect(
       screen.getByText("Listán szereplő termékhez add meg a mennyiséget."),
     ).toBeInTheDocument();
@@ -357,6 +383,18 @@ describe("a beadott adag rögzítése", () => {
     ).toBeEnabled();
   });
 
+  it("a lassan érkező javaslat-lista opcióját a teszt megvárja (a billegő p-kh hiba oka: a mező van, az opció még nincs)", async () => {
+    const user = userEvent.setup();
+    view(slowLists([recommendation()]));
+    // the select is there at once, the option is not: this is the state a slow machine hits
+    expect(await screen.findByLabelText("Termék")).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "Minta KH+" })).toBeNull();
+    await pickProduct(user, "p-kh", "Minta KH+");
+    expect(
+      screen.getByText("Listán szereplő termékhez add meg a mennyiséget."),
+    ).toBeInTheDocument();
+  });
+
   it("listás terméknél a mértékegység a termék javaslatáé és nem állítható (barracuda, #1760)", async () => {
     const user = userEvent.setup();
     const { calls } = view({
@@ -372,7 +410,7 @@ describe("a beadott adag rögzítése", () => {
     const unit = await screen.findByLabelText("Mértékegység");
     expect(unit).toHaveValue("ML");
     expect(unit).toBeEnabled();
-    await user.selectOptions(screen.getByLabelText("Termék"), "p-g");
+    await pickProduct(user, "p-g", "Minta por");
     expect(screen.getByLabelText("Mértékegység")).toHaveValue("G");
     expect(screen.getByLabelText("Mértékegység")).toBeDisabled();
     await user.type(screen.getByLabelText("Mennyiség"), "3");
@@ -403,7 +441,7 @@ describe("a beadott adag rögzítése", () => {
           ],
         }),
     });
-    await user.selectOptions(await screen.findByLabelText("Termék"), "p-kh");
+    await pickProduct(user, "p-kh", "Minta KH+");
     await user.type(screen.getByLabelText("Mennyiség"), "12,5");
     await user.click(screen.getByRole("button", { name: "Adag rögzítése" }));
     expect(

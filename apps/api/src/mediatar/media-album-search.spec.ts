@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { NotFoundException } from "@nestjs/common";
 import { plainToInstance } from "class-transformer";
 import { validate } from "class-validator";
 import type { MediaLibrarySearchQuery } from "@acropora/types";
@@ -55,16 +56,17 @@ describe("a search narrowed to an album", () => {
     assert.equal(r.totalIsExact, true);
   });
 
-  it("pages inside the album, and an empty or unknown album is an empty page", async () => {
+  it("pages inside the album, an empty album is an empty page, and an album the library does not have is a 404 album_not_found (as the live library answers), not an empty page", async () => {
     const page1 = await search({ albumId: FIRST!.id, size: 5 });
     const page3 = await search({ albumId: FIRST!.id, size: 5, page: 3 });
     assert.deepEqual([page1.items.length, page1.nextPage], [5, 2]);
     assert.deepEqual([page3.items.length, page3.nextPage], [2, null]);
     assert.equal((await search({ albumId: EMPTY!.id })).items.length, 0);
-    assert.equal(
-      (await search({ albumId: "00000000-0000-4000-9000-0000000fffff" })).items
-        .length,
-      0,
+    await assert.rejects(
+      search({ albumId: "00000000-0000-4000-9000-0000000fffff" }),
+      (e: NotFoundException) =>
+        e instanceof NotFoundException &&
+        (e.getResponse() as { code: string }).code === "album_not_found",
     );
   });
 
