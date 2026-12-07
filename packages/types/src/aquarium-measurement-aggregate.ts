@@ -17,7 +17,8 @@ export const AQUARIUM_AGGREGATE_WINDOW_MONTHS = 12;
 
 /**
  * A MÉRÉS FORRÁSA (barracuda 68413, 13a). `MANUAL`: a vevő saját kezű mérése a ReefClub appból (`source = REEFCLUB_MANUAL`); `SHOP`:
- * minden más, vagyis a bolt vagy a helyszíni karbantartás rögzítette (a ReefClub is így osztja két részre a mérést). `ALL`: mindkettő.
+ * minden más, vagyis MUNKATÁRS rögzítette (a bolti pultnál, a helyszíni karbantartó, vagy bárki más; a `source` az űrlapon szabad szöveg, tehát a
+ * bolti és a karbantartói mérést NEM választja szét megbízhatóan). `ALL`: mindkettő.
  */
 export const AQUARIUM_AGGREGATE_SOURCES = ["ALL", "SHOP", "MANUAL"] as const;
 export type AquariumAggregateSource =
