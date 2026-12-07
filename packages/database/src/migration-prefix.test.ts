@@ -10,6 +10,12 @@ import { describe, it } from "node:test";
  *
  * A KÉT DOLOG, AMIT EZ A TESZT MÉR: minden migráció neve 14 számjegyű előtaggal kezdődik, és az előtag egyedi. A három MÁR LÉTEZŐ ütközést
  * (alább) rögzíti, mert azok alkalmazva vannak, átnevezni nem lehet; EGY ÚJ ütközés piros. A rögzített lista csak szűkülhet.
+ *
+ * A HATÁRA (barracuda, ugyanaz a review): az egyediség NEM a sorrendet méri. Egy később beolvadó PR, amely EGYEDI, de a main utolsó migrációjánál
+ * KORÁBBI előtagot választ, ugyanúgy egy már alkalmazott elé sorolódik, és ezt ez a teszt nem fogja meg: egy ága a mainnél régebbi
+ * előtaggal, a mainnel még nem találkozva zöld. Ezt csak a beolvasztás előtti pillanat méri: az ág a mainre rebase-elve, az új migráció
+ * előtagja a main utolsójánál NAGYOBB (a review kérdése: `ls prisma/migrations | tail`). A CI az `pnpm test` lépésben, a turbo `test` feladatán
+ * keresztül futtatja ezt a csomagot (a `tsconfig.test.json` az src alatti `*.test.ts` fájlokat fordítja).
  */
 const MIGRATIONS = readdirSync(
   new URL("../prisma/migrations/", import.meta.url),
