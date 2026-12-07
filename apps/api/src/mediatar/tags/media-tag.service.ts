@@ -204,7 +204,8 @@ export class MediaTagService {
   ): Promise<MediaTaggingRunResult> {
     if (this.tagger === null)
       throw new ServiceUnavailableException({
-        message: "the AI service is not configured",
+        message:
+          "the tagging is not switched on, or the AI service is not configured",
         code: "not_configured",
       });
     const ids = [...new Set(input.assetIds)];

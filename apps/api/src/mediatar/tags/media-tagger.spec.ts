@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import {
   HttpMediaTagger,
   MEDIA_TAGS_PATH,
+  mediaTaggerFromEnv,
   taggerAnswerOf,
   taggerVocabulary,
 } from "./media-tagger.js";
@@ -206,6 +207,44 @@ describe("HttpMediaTagger", () => {
         kind: "UNAVAILABLE",
         reason: "unreachable",
       },
+    );
+  });
+});
+
+describe("mediaTaggerFromEnv", () => {
+  const AI = {
+    ACROPORA_AI_BASE_URL: "https://ai.example",
+    ACROPORA_AI_ACCESS_TOKEN: "titok-token",
+  };
+
+  it("builds no tagger without the switch, even with the AI url and token set (production has them for the chat)", () => {
+    assert.equal(mediaTaggerFromEnv({ ...AI }), null);
+  });
+
+  it("builds no tagger for a switch that is not exactly true", () => {
+    for (const value of ["", "1", "TRUE", "yes", "false", " true"])
+      assert.equal(
+        mediaTaggerFromEnv({ ...AI, MEDIA_TAGGING_ENABLED: value }),
+        null,
+        `MEDIA_TAGGING_ENABLED=${JSON.stringify(value)}`,
+      );
+  });
+
+  it("builds no tagger with the switch but without the AI url or token", () => {
+    assert.equal(mediaTaggerFromEnv({ MEDIA_TAGGING_ENABLED: "true" }), null);
+    assert.equal(
+      mediaTaggerFromEnv({
+        MEDIA_TAGGING_ENABLED: "true",
+        ACROPORA_AI_BASE_URL: "https://ai.example",
+      }),
+      null,
+    );
+  });
+
+  it("builds the tagger with the switch and the AI url and token", () => {
+    assert.ok(
+      mediaTaggerFromEnv({ ...AI, MEDIA_TAGGING_ENABLED: "true" }) instanceof
+        HttpMediaTagger,
     );
   });
 });
