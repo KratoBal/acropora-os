@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { ImmichApiError } from "./immich-api.error.js";
-import { ImmichStubClient, stubAssets } from "./immich-stub.client.js";
+import {
+  ImmichStubClient,
+  stubAlbums,
+  stubAssets,
+} from "./immich-stub.client.js";
 
 const stub = new ImmichStubClient();
 
@@ -154,6 +158,31 @@ describe("the test double answers like the real client does", () => {
     await assert.rejects(
       stub.createSharedLink({
         assetIds: ["00000000-0000-4000-8000-0000000fffff"],
+        expiresAt: "2026-12-14T10:00:00.000Z",
+        allowDownload: false,
+      }),
+      (e: Error) => e instanceof ImmichApiError && e.code === "invalid_query",
+    );
+  });
+
+  it("lists three invented albums, reads one by id (not_found for an unknown one), and makes an album link only for an album it has", async () => {
+    const albums = await stub.albums();
+    assert.equal(albums.length, 3);
+    assert.ok(albums.every((a) => a.name.startsWith("Bemutató")));
+    assert.deepEqual(await stub.album(albums[0]!.id), stubAlbums()[0]);
+    await assert.rejects(
+      stub.album("00000000-0000-4000-9000-0000000fffff"),
+      (e: Error) => e instanceof ImmichApiError && e.code === "not_found",
+    );
+    const link = await stub.createSharedLink({
+      albumId: albums[0]!.id,
+      expiresAt: "2026-12-14T10:00:00.000Z",
+      allowDownload: false,
+    });
+    assert.match(link.key, /^[A-Za-z0-9_-]{8,}$/);
+    await assert.rejects(
+      stub.createSharedLink({
+        albumId: "00000000-0000-4000-9000-0000000fffff",
         expiresAt: "2026-12-14T10:00:00.000Z",
         allowDownload: false,
       }),

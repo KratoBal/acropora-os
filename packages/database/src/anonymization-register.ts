@@ -1445,11 +1445,15 @@ export const ANONYMIZATION_REGISTER: Readonly<
     immichLinkId: "identifier",
     immichKey: "secret",
     assetIds: "identifier",
+    albumId: "identifier",
+    albumName: "freeText",
     description: "freeText",
   },
   // The log of the share links: the pictures it names.
   MediaShareEvent: {
     assetIds: "identifier",
+    albumId: "identifier",
+    albumName: "freeText",
   },
   ContentResultWeek: {
     enteredById: "identifier",

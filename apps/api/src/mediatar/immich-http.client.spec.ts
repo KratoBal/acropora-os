@@ -7,6 +7,7 @@ import { ImmichApiError } from "./immich-api.error.js";
 import {
   ImmichHttpClient,
   searchRequest,
+  toMediaLibraryAlbum,
   toMediaLibraryAsset,
 } from "./immich-http.client.js";
 
@@ -833,5 +834,144 @@ describe("ImmichHttpClient.deleteSharedLink: one link by its id", () => {
       (e: ImmichApiError) => e.code === "invalid_query",
     );
     assert.equal(f.calls.length, 0);
+  });
+});
+
+describe("ImmichHttpClient: albums and album links", () => {
+  const ALBUM = "7a1c0b0e-1c2d-4e5f-8a9b-0123456789ab";
+  const album = (over: Record<string, unknown> = {}) => ({
+    id: ALBUM,
+    albumName: "Korallok",
+    albumThumbnailAssetId: null,
+    albumUsers: [],
+    assetCount: 12,
+    createdAt: "2026-11-01T10:00:00.000Z",
+    description: "",
+    hasSharedLink: false,
+    isActivityEnabled: false,
+    shared: false,
+    updatedAt: "2026-12-01T10:00:00.000Z",
+    ...over,
+  });
+
+  it("maps an album to what the picker needs (id, name, count, description, update), and a record without an id or a name is bad_response", () => {
+    assert.deepEqual(toMediaLibraryAlbum(album({ description: "Szép" })), {
+      id: ALBUM,
+      name: "Korallok",
+      description: "Szép",
+      assetCount: 12,
+      updatedAt: "2026-12-01T10:00:00.000Z",
+    });
+    assert.equal(toMediaLibraryAlbum(album()).description, null);
+    for (const bad of [
+      null,
+      "x",
+      {},
+      album({ id: "nem-uuid" }),
+      album({ albumName: "" }),
+    ])
+      assert.throws(() => toMediaLibraryAlbum(bad), ImmichApiError);
+  });
+
+  it("lists GET /albums with the key, the newest change first; a body that is not a list is bad_response", async () => {
+    const f = fake([
+      {
+        json: [
+          album({
+            id: "11111111-1c2d-4e5f-8a9b-0123456789ab",
+            albumName: "Régi",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          }),
+          album(),
+        ],
+      },
+    ]);
+    const r = await new ImmichHttpClient(CONFIG, f.impl).albums();
+    assert.deepEqual(
+      r.map((a) => a.name),
+      ["Korallok", "Régi"],
+    );
+    assert.equal(f.calls[0]!.url, "http://immich.internal:2283/api/albums");
+    assert.equal(f.calls[0]!.method, "GET");
+    assert.equal(f.calls[0]!.headers["x-api-key"], KEY);
+    await assert.rejects(
+      new ImmichHttpClient(
+        CONFIG,
+        fake([{ json: { albums: [] } }]).impl,
+      ).albums(),
+      (e: ImmichApiError) => e.code === "bad_response",
+    );
+  });
+
+  it("reads one album by id; an id the library does not have (400 or 404) is not_found, an answer for another album is bad_response, a non-UUID is never sent", async () => {
+    const f = fake([{ json: album() }]);
+    assert.equal(
+      (await new ImmichHttpClient(CONFIG, f.impl).album(ALBUM)).name,
+      "Korallok",
+    );
+    assert.equal(
+      f.calls[0]!.url,
+      `http://immich.internal:2283/api/albums/${ALBUM}`,
+    );
+    for (const status of [400, 404])
+      await assert.rejects(
+        new ImmichHttpClient(CONFIG, fake([{ status, json: {} }]).impl).album(
+          ALBUM,
+        ),
+        (e: ImmichApiError) => e.code === "not_found",
+        String(status),
+      );
+    await assert.rejects(
+      new ImmichHttpClient(
+        CONFIG,
+        fake([{ json: album({ id: "22222222-1c2d-4e5f-8a9b-0123456789ab" }) }])
+          .impl,
+      ).album(ALBUM),
+      (e: ImmichApiError) => e.code === "bad_response",
+    );
+    const g = fake([{ json: album() }]);
+    await assert.rejects(
+      new ImmichHttpClient(CONFIG, g.impl).album("../albums"),
+      (e: ImmichApiError) => e.code === "invalid_query",
+    );
+    assert.equal(g.calls.length, 0);
+  });
+
+  it("an album link posts type ALBUM with the album id and NO picture list, with the same fixed rules (no upload, no metadata), and a request naming both or neither is refused before it is sent", async () => {
+    const LINK = "5b2f6c1e-1c2d-4e5f-8a9b-0123456789ab";
+    const f = fake([
+      { status: 201, json: { id: LINK, key: "abcDEF123_-xyzABC987654" } },
+    ]);
+    await new ImmichHttpClient(CONFIG, f.impl).createSharedLink({
+      albumId: ALBUM,
+      expiresAt: "2026-12-14T10:00:00.000Z",
+      allowDownload: false,
+    });
+    assert.deepEqual(f.calls[0]!.body, {
+      type: "ALBUM",
+      albumId: ALBUM,
+      expiresAt: "2026-12-14T10:00:00.000Z",
+      allowDownload: false,
+      allowUpload: false,
+      showMetadata: false,
+    });
+    const g = fake([
+      { status: 201, json: { id: LINK, key: "abcDEF123_-xyzABC987654" } },
+    ]);
+    for (const request of [
+      { albumId: ALBUM, assetIds: [ID] },
+      {},
+      { assetIds: [] },
+    ])
+      await assert.rejects(
+        new ImmichHttpClient(CONFIG, g.impl).createSharedLink({
+          ...request,
+          expiresAt: "2026-12-14T10:00:00.000Z",
+          allowDownload: false,
+        }),
+        (e: ImmichApiError) => e.code === "invalid_query",
+        JSON.stringify(request),
+      );
+    assert.equal(g.calls.length, 0);
   });
 });

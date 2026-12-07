@@ -10,6 +10,7 @@ import {
 import type { ImmichHttpConfig } from "./immich.config.js";
 import {
   MEDIA_LIBRARY_ASSET_TYPES,
+  type MediaLibraryAlbum,
   type MediaLibraryAsset,
   type MediaLibraryAssetType,
   type MediaLibraryErrorCode,
@@ -174,6 +175,23 @@ export function toSearchResult(
   };
 }
 
+/** One album of `GET /albums` or `GET /albums/{id}` (Immich's `AlbumResponseDto`) as a `MediaLibraryAlbum`: the id and the name are required. */
+export function toMediaLibraryAlbum(raw: unknown): MediaLibraryAlbum {
+  if (!isObject(raw))
+    throw new ImmichApiError("bad_response", "an album is not an object");
+  const id = text(raw.id);
+  const name = text(raw.albumName);
+  if (!id || !UUID.test(id) || !name)
+    throw new ImmichApiError("bad_response", "an album lacks an id or a name");
+  return {
+    id,
+    name,
+    description: text(raw.description),
+    assetCount: whole(raw.assetCount) ?? 0,
+    updatedAt: text(raw.updatedAt),
+  };
+}
+
 /**
  * WHAT IMMICH SAYS FOR AN ID IT DOES NOT HAVE. Measured on the stage (2026-12-07): `GET /assets/{id}` and `.../thumbnail` answer 400
  * ("Not found or no asset.read access"), not 404. The id is checked as a UUID before it is sent, so a 400 on these two calls cannot be a
@@ -310,6 +328,43 @@ export class ImmichHttpClient extends ImmichClient {
     return { bytes, contentType };
   }
 
+  /** The library's albums: `GET /albums` (right `album.read`), the key account's own and those shared with it. */
+  async albums(): Promise<MediaLibraryAlbum[]> {
+    const raw = await this.call("GET", "/albums", undefined, true);
+    if (!Array.isArray(raw))
+      throw new ImmichApiError(
+        "bad_response",
+        "the albums answer is not a list",
+      );
+    return raw
+      .map(toMediaLibraryAlbum)
+      .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
+  }
+
+  /** One album: `GET /albums/{id}` (right `album.read`). An id the library does not have answers 400 or 404: `not_found`. */
+  async album(id: string): Promise<MediaLibraryAlbum> {
+    if (!UUID.test(id))
+      throw new ImmichApiError("invalid_query", "the album id is not a UUID");
+    const path = `/albums/${id}`;
+    const response = await this.send("GET", path, undefined, true);
+    if (isUnknownAsset(response.status))
+      throw new ImmichApiError("not_found", "the album is not in the library");
+    this.failIfNotOk(response, "GET", path);
+    let raw: unknown;
+    try {
+      raw = await response.json();
+    } catch {
+      throw new ImmichApiError(
+        "bad_response",
+        `GET ${path}: the body is not JSON`,
+      );
+    }
+    const album = toMediaLibraryAlbum(raw);
+    if (album.id !== id)
+      throw new ImmichApiError("bad_response", "the album is another album");
+    return album;
+  }
+
   /**
    * One share link: `POST /shared-links` (right `sharedLink.create`), `type: INDIVIDUAL`. What is sent is fixed by the OS's rules, not by the
    * caller: the pictures' metadata is NEVER shown (`showMetadata: false`: the EXIF holds the place), nothing may be uploaded, the expiry is
@@ -319,9 +374,15 @@ export class ImmichHttpClient extends ImmichClient {
   async createSharedLink(
     request: MediaLibraryShareRequest,
   ): Promise<MediaLibrarySharedLink> {
+    if (!request.albumId === !request.assetIds?.length)
+      throw new ImmichApiError(
+        "invalid_query",
+        "a link names pictures or an album, exactly one of them",
+      );
     const body: Json = {
-      type: "INDIVIDUAL",
-      assetIds: request.assetIds,
+      ...(request.albumId
+        ? { type: "ALBUM", albumId: request.albumId }
+        : { type: "INDIVIDUAL", assetIds: request.assetIds }),
       expiresAt: request.expiresAt,
       allowDownload: request.allowDownload,
       allowUpload: false,

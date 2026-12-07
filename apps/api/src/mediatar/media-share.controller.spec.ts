@@ -50,6 +50,18 @@ describe("MediaShareCreateDto: the form is bounded before it reaches the service
     );
   });
 
+  it("an album id instead of pictures is valid; a bad album id is not; the kind of a list is ASSETS or ALBUM", async () => {
+    assert.deepEqual(await props({ albumId: ID }), []);
+    assert.deepEqual(await props({ albumId: "x" }), ["albumId"]);
+    const q = async (v: Record<string, unknown>) =>
+      (await validate(plainToInstance(MediaShareListQueryDto, v))).map(
+        (e) => e.property,
+      );
+    assert.deepEqual(await q({ kind: "ALBUM" }), []);
+    assert.deepEqual(await q({ kind: "ASSETS", assetId: ID }), []);
+    assert.deepEqual(await q({ kind: "OTHER" }), ["kind"]);
+  });
+
   it("refuses no pictures, 51 pictures, a picture id that is not a UUID, an expiry of 0 or 31 or a fraction, a short or long password, a text download switch and a long description", async () => {
     assert.deepEqual(await props({ assetIds: [] }), ["assetIds"]);
     assert.deepEqual(
@@ -57,7 +69,8 @@ describe("MediaShareCreateDto: the form is bounded before it reaches the service
       ["assetIds"],
     );
     assert.deepEqual(await props({ assetIds: ["x"] }), ["assetIds"]);
-    assert.deepEqual(await props({}), ["assetIds"]);
+    // neither pictures nor an album passes the DTO (both are optional there): the service refuses it, with its own test
+    assert.deepEqual(await props({}), []);
     for (const days of [0, 31, 7.5])
       assert.deepEqual(
         await props({ assetIds: [ID], expiresInDays: days }),

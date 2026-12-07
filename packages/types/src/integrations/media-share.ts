@@ -12,9 +12,14 @@ export const MEDIA_SHARE_MAX_ASSETS = 50;
 export const MEDIA_SHARE_STATES = ["ACTIVE", "EXPIRED", "REVOKED"] as const;
 export type MediaShareState = (typeof MEDIA_SHARE_STATES)[number];
 
-/** `POST /mediatar/shares`. Every picture is checked in the library first; a picture it does not have is 404 and nothing is made. */
+/**
+ * `POST /mediatar/shares`: EXACTLY ONE of `assetIds` (1 to 50 pictures) and `albumId` (a whole album). Every picture, or the album, is
+ * checked in the library first; one it does not have is 404 and nothing is made. An ALBUM link shows the album as it is while the link
+ * lives: a picture added to the album later is seen by whoever holds the address too.
+ */
 export interface MediaShareCreateInput {
-  assetIds: string[];
+  assetIds?: string[];
+  albumId?: string;
   /** 1 to 30; the default is 7. */
   expiresInDays?: number;
   /** Optional. Passed to the library and never stored; the row only remembers that there is one. */
@@ -31,7 +36,11 @@ export interface MediaShareCreateInput {
 export interface MediaShareLinkView {
   id: string;
   url: string;
+  /** The pictures a picture link names; empty for an album link. */
   assetIds: string[];
+  /** The album an album link names, and its name when the link was made; null for a picture link. */
+  albumId: string | null;
+  albumName: string | null;
   expiresAt: string;
   allowDownload: boolean;
   hasPassword: boolean;

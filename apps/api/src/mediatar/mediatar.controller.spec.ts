@@ -42,6 +42,7 @@ describe("MediatarController: every route needs mediatar.view", () => {
       (n) => n !== "constructor",
     );
     assert.deepEqual(routes.sort(), [
+      "albums",
       "createLink",
       "linksOf",
       "linksOfAsset",

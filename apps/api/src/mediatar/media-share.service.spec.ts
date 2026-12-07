@@ -9,7 +9,11 @@ import {
 } from "@nestjs/common";
 
 import { ImmichApiError } from "./immich-api.error.js";
-import { ImmichStubClient, stubAssets } from "./immich-stub.client.js";
+import {
+  ImmichStubClient,
+  stubAlbums,
+  stubAssets,
+} from "./immich-stub.client.js";
 import type { ImmichClient } from "./immich.client.js";
 import {
   MediaShareRepository,
@@ -42,6 +46,8 @@ class FakeShares extends MediaShareRepository {
       immichLinkId: input.immichLinkId,
       immichKey: input.immichKey,
       assetIds: input.assetIds,
+      albumId: input.albumId,
+      albumName: input.albumName,
       expiresAt: input.expiresAt,
       allowDownload: input.allowDownload,
       hasPassword: input.hasPassword,
@@ -63,9 +69,14 @@ class FakeShares extends MediaShareRepository {
   override find(id: string) {
     return Promise.resolve(this.rows.find((r) => r.id === id) ?? null);
   }
-  override list(assetId?: string) {
+  override list(filter: { assetId?: string; kind?: "ASSETS" | "ALBUM" } = {}) {
     return Promise.resolve(
-      this.rows.filter((r) => !assetId || r.assetIds.includes(assetId)),
+      this.rows.filter(
+        (r) =>
+          (!filter.assetId || r.assetIds.includes(filter.assetId)) &&
+          (filter.kind !== "ALBUM" || r.albumId !== null) &&
+          (filter.kind !== "ASSETS" || r.albumId === null),
+      ),
     );
   }
   override markRevoked(id: string, actorId: string) {
@@ -290,7 +301,7 @@ describe("MediaShareService.list", () => {
     const revoked = await service.create(input(), "u1");
     await service.revoke(revoked.id, "u2");
     assert.equal((await service.list()).length, 3);
-    assert.equal((await service.list(A)).length, 2);
+    assert.equal((await service.list({ assetId: A })).length, 2);
     service.clock = T0 + 2 * DAY;
     const states = Object.fromEntries(
       (await service.list()).map((v) => [v.id, v.state]),
@@ -298,5 +309,100 @@ describe("MediaShareService.list", () => {
     assert.equal(states[a.id], "EXPIRED");
     assert.equal(states[revoked.id], "REVOKED");
     assert.ok(Object.values(states).includes("ACTIVE"));
+  });
+});
+
+describe("MediaShareService: album links", () => {
+  const ALBUM = stubAlbums()[0]!;
+
+  it("makes a link to a whole album the library has, with the same rules (7 days, downloads off), and records the album and its name instead of pictures", async () => {
+    const { service, repo, client } = make();
+    const view = await service.create({ albumId: ALBUM.id }, "u1");
+    const request = [...client.sharedLinks.values()][0]!;
+    assert.equal(request.albumId, ALBUM.id);
+    assert.equal(request.assetIds, undefined);
+    assert.equal(request.expiresAt, new Date(T0 + 7 * DAY).toISOString());
+    assert.equal(request.allowDownload, false);
+    assert.deepEqual(
+      [view.albumId, view.albumName, view.assetIds],
+      [ALBUM.id, ALBUM.name, []],
+    );
+    assert.equal(view.state, "ACTIVE");
+    assert.deepEqual(repo.events, [
+      { linkId: "s1", kind: "CREATED", actorId: "u1", assetIds: [] },
+    ]);
+  });
+
+  it("the expiry bounds, the password and the download switch are the same for an album", async () => {
+    const { service, client } = make();
+    for (const days of [0, 31])
+      await assert.rejects(
+        service.create({ albumId: ALBUM.id, expiresInDays: days }, "u1"),
+        BadRequestException,
+        String(days),
+      );
+    assert.equal(client.sharedLinks.size, 0);
+    const view = await service.create(
+      {
+        albumId: ALBUM.id,
+        expiresInDays: 30,
+        password: "titok-szo",
+        allowDownload: true,
+      },
+      "u1",
+    );
+    assert.equal(view.expiresAt, new Date(T0 + 30 * DAY).toISOString());
+    assert.equal(view.hasPassword, true);
+    assert.equal(view.allowDownload, true);
+    assert.ok(!JSON.stringify(view).includes("titok-szo"));
+  });
+
+  it("an album the library does not have is 404 and nothing is made", async () => {
+    const { service, repo, client } = make();
+    await assert.rejects(
+      service.create({ albumId: "00000000-0000-4000-9000-0000000fffff" }, "u1"),
+      NotFoundException,
+    );
+    assert.equal(client.sharedLinks.size + repo.rows.length, 0);
+  });
+
+  it("pictures and an album together, or neither, are 400: a link names exactly one", async () => {
+    const { service, client } = make();
+    await assert.rejects(
+      service.create({ assetIds: [A], albumId: ALBUM.id }, "u1"),
+      BadRequestException,
+    );
+    await assert.rejects(service.create({}, "u1"), BadRequestException);
+    await assert.rejects(
+      service.create({ assetIds: [] }, "u1"),
+      BadRequestException,
+    );
+    assert.equal(client.sharedLinks.size, 0);
+  });
+
+  it("the lists tell the two kinds apart, an album link is not a link of a picture in it, and revoking works the same", async () => {
+    const { service, client } = make();
+    const album = await service.create({ albumId: ALBUM.id }, "u1");
+    await service.create({ assetIds: [A] }, "u1");
+    assert.equal((await service.list()).length, 2);
+    assert.deepEqual(
+      (await service.list({ kind: "ALBUM" })).map((v) => v.id),
+      [album.id],
+    );
+    assert.equal((await service.list({ kind: "ASSETS" })).length, 1);
+    assert.equal((await service.list({ assetId: A })).length, 1);
+    const revoked = await service.revoke(album.id, "u2");
+    assert.equal(revoked.state, "REVOKED");
+    assert.equal(
+      client.sharedLinks.size,
+      1,
+      "only the album's link left the library",
+    );
+  });
+
+  it("the library gets an ALBUM link request, not a list of pictures: the HTTP body is checked in the client spec", async () => {
+    const { service, client } = make();
+    await service.create({ albumId: ALBUM.id }, "u1");
+    assert.equal(client.sharedLinks.size, 1);
   });
 });

@@ -115,13 +115,21 @@ export class MediaLinkCreateDto {
   note?: string;
 }
 
-/** The body of `POST /mediatar/shares`: bounded here, and the service checks the same limits again. */
+/**
+ * The body of `POST /mediatar/shares`: bounded here, and the service checks the same limits again. EXACTLY ONE of `assetIds` and `albumId`
+ * (the service refuses both and neither).
+ */
 export class MediaShareCreateDto {
+  @IsOptional()
   @IsArray()
   @ArrayMinSize(1)
   @ArrayMaxSize(MEDIA_SHARE_MAX_ASSETS)
   @IsUUID(undefined, { each: true })
-  assetIds!: string[];
+  assetIds?: string[];
+
+  @IsOptional()
+  @IsUUID()
+  albumId?: string;
 
   @IsOptional()
   @Type(() => Number)
@@ -151,4 +159,9 @@ export class MediaShareListQueryDto {
   @IsOptional()
   @IsUUID()
   assetId?: string;
+
+  /** Only the picture links (`ASSETS`) or only the album links (`ALBUM`). */
+  @IsOptional()
+  @IsIn(["ASSETS", "ALBUM"])
+  kind?: "ASSETS" | "ALBUM";
 }

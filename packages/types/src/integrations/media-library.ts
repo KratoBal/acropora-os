@@ -91,6 +91,15 @@ export interface MediaLibrarySearchQuery {
   size?: number;
 }
 
+/** One album of the library, as the share screen lists it. The pictures of an album are not part of this: only what the album picker needs. */
+export interface MediaLibraryAlbum {
+  id: string;
+  name: string;
+  description: string | null;
+  assetCount: number;
+  updatedAt: string | null;
+}
+
 export interface MediaLibrarySearchResult {
   items: MediaLibraryAsset[];
   /**
