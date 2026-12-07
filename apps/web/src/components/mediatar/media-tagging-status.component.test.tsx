@@ -55,19 +55,17 @@ const PROGRESS: MediaTaggingProgress = {
 
 beforeEach(() => {
   api.taggingUsage.mockReset().mockResolvedValue(USAGE);
-  api.taggingBatches
-    .mockReset()
-    .mockResolvedValue([
-      batch({}),
-      batch({
-        startedAt: "2026-12-07T12:00:00.000Z",
-        sent: 0,
-        done: 0,
-        refused: 0,
-        failed: 0,
-        stopReason: "IMMICH_UNAVAILABLE",
-      }),
-    ]);
+  api.taggingBatches.mockReset().mockResolvedValue([
+    batch({}),
+    batch({
+      startedAt: "2026-12-07T12:00:00.000Z",
+      sent: 0,
+      done: 0,
+      refused: 0,
+      failed: 0,
+      stopReason: "IMMICH_UNAVAILABLE",
+    }),
+  ]);
   api.taggingProgress.mockReset().mockResolvedValue(PROGRESS);
 });
 
