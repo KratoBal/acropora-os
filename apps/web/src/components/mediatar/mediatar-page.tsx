@@ -327,9 +327,21 @@ export function MediatarPage() {
           <section className="flex flex-col items-center gap-3 rounded-2xl border border-pilot-grey-200 bg-white px-5 py-16 text-center">
             <Icon name="search" size={24} className="text-pilot-grey-400" />
             <p className="text-base font-semibold text-pilot-grey-700">
-              {filtered ? "Nincs találat" : "A fotótár üres"}
+              {data.page > 1
+                ? "Ezen az oldalon nincs találat"
+                : filtered
+                  ? "Nincs találat"
+                  : "A fotótár üres"}
             </p>
-            {filtered ? (
+            {data.page > 1 ? (
+              // a page past the end (a page number left in the address): the earlier pages have results, so say that and offer the first
+              <PilotButton
+                variant="secondary"
+                onClick={() => update({ page: null })}
+              >
+                Vissza az első oldalra
+              </PilotButton>
+            ) : filtered ? (
               <PilotButton variant="secondary" onClick={clearFilters}>
                 Szűrők törlése
               </PilotButton>

@@ -350,6 +350,22 @@ describe("MediatarPage: typing and opening", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
+  it("a page past the end says so and offers the first page, instead of saying the library is empty", async () => {
+    navigation.search = new URLSearchParams("page=9");
+    api.search.mockResolvedValue(result([], 0, { page: 9 }));
+    render(<MediatarPage />);
+    expect(
+      await screen.findByText("Ezen az oldalon nincs találat"),
+    ).toBeTruthy();
+    expect(screen.queryByText("A fotótár üres")).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Vissza az első oldalra" }),
+    );
+    expect(navigation.replace).toHaveBeenCalledWith("/mediatar", {
+      scroll: false,
+    });
+  });
+
   it("Escape over the detaching question closes only the question, the open picture stays", async () => {
     api.assetLinks.mockResolvedValue([
       {
