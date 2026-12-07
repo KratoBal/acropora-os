@@ -8,6 +8,8 @@ import {
   type UserRole,
 } from "@acropora/types";
 
+import { MediaShareLogController } from "./media-share-log.controller.js";
+import type { MediaShareLogService } from "./media-share-log.service.js";
 import { MediaShareController } from "./media-share.controller.js";
 import type { MediaShareService } from "./media-share.service.js";
 import type { MediaLinkService } from "./media-link.service.js";
@@ -128,6 +130,18 @@ const SURFACES: Surface[] = [
         { name: "list", call: (u) => c.list({}, u) },
         { name: "create", call: (u) => c.create({ assetIds: [ID] }, u) },
         { name: "revoke", call: (u) => c.revoke("s1", u) },
+      ];
+    },
+  },
+  {
+    controller: "MediaShareLogController",
+    proto: MediaShareLogController.prototype,
+    byKind: [],
+    routes: (s) => {
+      const c = new MediaShareLogController(s as MediaShareLogService);
+      return [
+        { name: "page", call: (u) => c.page({}, u) },
+        { name: "actors", call: (u) => c.actors(u) },
       ];
     },
   },
