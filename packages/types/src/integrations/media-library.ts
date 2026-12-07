@@ -115,8 +115,16 @@ export interface MediaLibrarySearchResult {
   nextPage: number | null;
 }
 
-/** What a library picture can be attached to. Only the product for now; a service job photo is a second kind later. */
-export const MEDIA_LINK_SUBJECT_TYPES = ["PRODUCT"] as const;
+/**
+ * What a library picture can be attached to: a product, a service ticket (a hibajegy, and the maintenance sheet: the same record) or a
+ * worksheet (a munkalap). The right to link, to unlink and to read depends on the KIND (`media-link-access.ts` on the server); the service
+ * kinds are for the company's own staff only, never for a partner account.
+ */
+export const MEDIA_LINK_SUBJECT_TYPES = [
+  "PRODUCT",
+  "SERVICE_JOB",
+  "WORKSHEET",
+] as const;
 export type MediaLinkSubjectType = (typeof MEDIA_LINK_SUBJECT_TYPES)[number];
 
 /**

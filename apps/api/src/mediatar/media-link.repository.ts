@@ -21,6 +21,51 @@ const LINK_LIMIT = 100;
  */
 @Injectable()
 export class MediaLinkRepository {
+  /** One link by its id (the picture through a link starts here), or null. */
+  async findById(id: string): Promise<MediaLinkRow | null> {
+    const row = await prisma.mediaLink.findUnique({
+      where: { id },
+      include: { createdBy: { select: { displayName: true } } },
+    });
+    return row ? toRow(row) : null;
+  }
+
+  /** The service ticket's number (a hibajegy or a maintenance sheet), or null when there is no such record. */
+  async serviceJobNumber(id: string): Promise<string | null> {
+    const row = await prisma.serviceJob.findUnique({
+      where: { id },
+      select: { jobNumber: true },
+    });
+    return row?.jobNumber ?? null;
+  }
+
+  async serviceJobNumbers(ids: string[]): Promise<Map<string, string>> {
+    if (ids.length === 0) return new Map();
+    const rows = await prisma.serviceJob.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, jobNumber: true },
+    });
+    return new Map(rows.map((r) => [r.id, r.jobNumber]));
+  }
+
+  /** The worksheet's number, or null when there is no such worksheet. A worksheet not numbered yet is still a worksheet (the label says so). */
+  async worksheetLabel(id: string): Promise<string | null> {
+    const row = await prisma.worksheet.findUnique({
+      where: { id },
+      select: { number: true },
+    });
+    return row ? worksheetText(row.number) : null;
+  }
+
+  async worksheetLabels(ids: string[]): Promise<Map<string, string>> {
+    if (ids.length === 0) return new Map();
+    const rows = await prisma.worksheet.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, number: true },
+    });
+    return new Map(rows.map((r) => [r.id, worksheetText(r.number)]));
+  }
+
   /** The product's name, or null when there is no such product. */
   async productName(id: string): Promise<string | null> {
     const row = await prisma.product.findUnique({
@@ -104,6 +149,11 @@ export class MediaLinkRepository {
     });
     return found.map(toRow);
   }
+}
+
+/** The label of a worksheet: its number, or a plain word while it has none. */
+function worksheetText(number: string | null): string {
+  return number ?? "Munkalap (szám nélkül)";
 }
 
 function toRow(

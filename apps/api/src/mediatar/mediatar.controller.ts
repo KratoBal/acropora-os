@@ -19,7 +19,10 @@ import {
 } from "@acropora/types";
 
 import { CurrentUser } from "../auth/decorators/current-user.decorator.js";
-import { RequirePermissions } from "../auth/decorators/require-permissions.decorator.js";
+import {
+  RequireAnyPermission,
+  RequirePermissions,
+} from "../auth/decorators/require-permissions.decorator.js";
 import { MediaLinkService } from "./media-link.service.js";
 import {
   MediaLinkCreateDto,
@@ -89,35 +92,76 @@ export class MediatarController {
     });
   }
 
-  /** The links of one record (the product's pictures), newest first. */
+  /** The links of one record (a product, a service ticket, a worksheet), newest first. The service service decides by the KIND of the record. */
   @Get("links")
-  @RequirePermissions(PERMISSIONS.MEDIATAR_VIEW)
-  linksOf(@Query() query: MediaLinkListQueryDto) {
-    return this.links.forSubject(query.subjectType, query.subjectId);
+  @RequireAnyPermission(PERMISSIONS.MEDIATAR_VIEW, PERMISSIONS.SERVICE_VIEW)
+  linksOf(
+    @Query() query: MediaLinkListQueryDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.links.forSubject(user, query.subjectType, query.subjectId);
   }
 
-  /** The links of one picture: where it is already attached. */
+  /** The links of one picture: where it is already attached (only the kinds the caller may read). */
   @Get("assets/:id/links")
   @RequirePermissions(PERMISSIONS.MEDIATAR_VIEW)
-  linksOfAsset(@Param("id", new ParseUUIDPipe()) id: string) {
-    return this.links.forAsset(id);
+  linksOfAsset(
+    @Param("id", new ParseUUIDPipe()) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.links.forAsset(user, id);
   }
 
-  /** Attaches a picture to a record. Doing it twice is one link: `created` says whether this call made it. */
+  /**
+   * THE PICTURE THROUGH A LINK: the thumbnail of a linked picture for whoever may read the links of that record's kind, with or without
+   * `mediatar.view` (a service person sees the pictures of THEIR ticket, the library does not open). The same 404 for a link that is not
+   * there and one the caller may not read. Only `?size=thumbnail` without `mediatar.view`.
+   */
+  @Get("links/:id/thumbnail")
+  @RequireAnyPermission(PERMISSIONS.MEDIATAR_VIEW, PERMISSIONS.SERVICE_VIEW)
+  @Header("Cache-Control", "private, max-age=3600")
+  @Header("X-Content-Type-Options", "nosniff")
+  @Header(
+    "Content-Security-Policy",
+    "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+  )
+  async linkThumbnail(
+    @Param("id") id: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Query("size") size?: string,
+  ) {
+    const wanted = (size ?? "thumbnail") as MediaLibraryThumbnailSize;
+    if (!MEDIA_LIBRARY_THUMBNAIL_SIZES.includes(wanted))
+      throw new BadRequestException({
+        message: "size is thumbnail or preview",
+        code: "invalid_query",
+      });
+    const image = await this.links.thumbnail(user, id, wanted);
+    return new StreamableFile(image.bytes, {
+      type: image.contentType,
+      length: image.bytes.length,
+    });
+  }
+
+  /** Attaches a picture to a record. Doing it twice is one link: `created` says whether this call made it. The right is the record kind's. */
   @Post("links")
-  @RequirePermissions(PERMISSIONS.MEDIATAR_VIEW, PERMISSIONS.PRODUCTS_MANAGE)
+  @RequirePermissions(PERMISSIONS.MEDIATAR_VIEW)
   async createLink(
     @Body() input: MediaLinkCreateDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    const { view, created } = await this.links.create(input, user.id);
+    const { view, created } = await this.links.create(user, input);
     return { link: view, created };
   }
 
+  /** Detaches a link; the right is the one of the link's KIND (a product manager cannot detach a service photo, and the other way round). */
   @Delete("links/:id")
-  @RequirePermissions(PERMISSIONS.MEDIATAR_VIEW, PERMISSIONS.PRODUCTS_MANAGE)
-  async removeLink(@Param("id") id: string) {
-    await this.links.remove(id);
+  @RequireAnyPermission(PERMISSIONS.MEDIATAR_VIEW, PERMISSIONS.SERVICE_MANAGE)
+  async removeLink(
+    @Param("id") id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    await this.links.remove(user, id);
     return { ok: true };
   }
 }

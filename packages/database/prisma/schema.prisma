@@ -14267,6 +14267,8 @@ model PosLoyaltyRedemption {
 /// photo is a second `subjectType`); the API checks that the subject exists when the link is made.
 enum MediaLinkSubjectType {
   PRODUCT
+  SERVICE_JOB
+  WORKSHEET
 }
 
 model MediaLink {
