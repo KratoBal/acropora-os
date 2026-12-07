@@ -1813,6 +1813,11 @@ export const ANONYMIZATION_REGISTER: Readonly<
   UserFavorite: {
     href: "business",
   },
+  // A user's own teleprompter texts (the episodes' scripts): human-written, so free text; the title too.
+  TeleprompterScript: {
+    title: "freeText",
+    body: "freeText",
+  },
   ProductEnrichmentRun: {
     errorCode: "business",
   },

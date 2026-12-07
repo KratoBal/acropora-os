@@ -103,6 +103,8 @@ const OWN_QUESTION: Record<string, string> = {
     "Sajat, ketagú kerdes, a szervertol lekert tervvel.",
   "src/components/customers/pilot/pilot-customer-documents-page.tsx":
     "Csak bekoti az OwnedDocumentsCard-ot, ami a torles elott ConfirmDialog-ot kerdez; a lap sajat torlo gombot nem rajzol.",
+  "src/components/teleprompter/use-script-library.ts":
+    "Hook, gombot nem rajzol: egyetlen hivoja a teleprompter-page.tsx, ami a torlest a ConfirmDialog onConfirm-jabol inditja.",
 };
 
 /** A torlo kliens-metodusok neve, a lib/api fajlokbol kiolvasva. */

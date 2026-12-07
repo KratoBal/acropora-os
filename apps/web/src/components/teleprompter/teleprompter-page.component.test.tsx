@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import type { Session } from "@acropora/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -21,6 +22,16 @@ vi.mock("next/font/local", () => ({
 const auth = vi.hoisted(() => ({ session: null as Session | null }));
 vi.mock("@/components/auth/auth-provider", () => ({
   useAuth: () => ({ session: auth.session }),
+}));
+const scriptsApi = vi.hoisted(() => ({
+  list: vi.fn(),
+  get: vi.fn(),
+  create: vi.fn(),
+  update: vi.fn(),
+  remove: vi.fn(),
+}));
+vi.mock("@/lib/api/teleprompter-scripts", () => ({
+  teleprompterScriptsApi: scriptsApi,
 }));
 
 const sessionOf = (role: Session["user"]["role"]): Session => ({
@@ -90,6 +101,8 @@ beforeEach(() => {
   auth.session = sessionOf("OWNER");
   localStorage.clear();
   FakeRecognition.instances = [];
+  for (const fn of Object.values(scriptsApi)) fn.mockReset();
+  scriptsApi.list.mockResolvedValue({ items: [] });
 });
 afterEach(() => {
   delete (window as unknown as Record<string, unknown>).webkitSpeechRecognition;
@@ -343,7 +356,7 @@ describe("Súgó", () => {
     await waitFor(() => expect(release).toHaveBeenCalled());
   });
 
-  it("mirrors the text for the glass by default, and keeps the text in the browser", () => {
+  it("mirrors the text for the glass by default; this browser keeps the settings, not the text (it is on the server)", () => {
     startPrompter();
     const text = screen
       .getByTestId("sugo")
@@ -351,9 +364,9 @@ describe("Súgó", () => {
     expect(text.style.transform).toBe("scaleX(-1)");
     fireEvent.click(screen.getByText("Tükrözés ki"));
     expect(text.style.transform).toBe("");
-    expect(
-      JSON.parse(localStorage.getItem("acropora.sugo.v1") ?? "{}").text,
-    ).toBe(SCRIPT);
+    const stored = JSON.parse(localStorage.getItem("acropora.sugo.v1") ?? "{}");
+    expect(stored.settings.mirrored).toBe(false);
+    expect(stored.text).toBeUndefined();
   });
 });
 
@@ -498,5 +511,127 @@ describe("Súgó: the level mode", () => {
         LEVEL_STATE_TEXT.unsupported,
       ),
     );
+  });
+});
+
+/*
+  THE TEXTS ON THE SERVER (acrobot 68682): what is typed on the computer is there on the iPad and the iPhone. What turns these red: the
+  list not shown, a text not opened into the editor, a save that does not create the first time and update after, a delete without the
+  shared confirm dialog, the old browser text uploaded without being asked, or kept after the decision.
+*/
+const DETAIL = {
+  id: "s1",
+  title: "Kalcium v4",
+  body: SCRIPT,
+  createdAt: "2026-12-07T21:00:00.000Z",
+  updatedAt: "2026-12-07T21:30:00.000Z",
+};
+
+describe("Súgó: the texts on the server", () => {
+  it("lists the saved texts and opens one into the editor", async () => {
+    scriptsApi.list.mockResolvedValue({
+      items: [{ id: "s1", title: "Kalcium v4", updatedAt: DETAIL.updatedAt }],
+    });
+    scriptsApi.get.mockResolvedValue(DETAIL);
+    render(<TeleprompterPage />);
+    await screen.findByText("Kalcium v4");
+    fireEvent.click(screen.getByText("Megnyitás"));
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText("Szöveg") as HTMLTextAreaElement).value,
+      ).toBe(SCRIPT),
+    );
+    expect((screen.getByLabelText("Cím") as HTMLInputElement).value).toBe(
+      "Kalcium v4",
+    );
+    expect(screen.getByText("Mentve")).toBeTruthy();
+  });
+
+  it("the first save creates (a missing title from the first heading), the next updates", async () => {
+    scriptsApi.create.mockResolvedValue({ ...DETAIL, title: "1. MI A KH?" });
+    scriptsApi.update.mockResolvedValue({
+      ...DETAIL,
+      title: "1. MI A KH?",
+      body: `${SCRIPT}\nÚj sor.`,
+    });
+    render(<TeleprompterPage />);
+    fireEvent.change(screen.getByLabelText("Szöveg"), {
+      target: { value: SCRIPT },
+    });
+    expect(screen.getByText("Még nincs mentve")).toBeTruthy();
+    fireEvent.click(screen.getByText("Mentés"));
+    await waitFor(() =>
+      expect(scriptsApi.create).toHaveBeenCalledWith("token-1", {
+        title: "1. MI A KH?",
+        body: SCRIPT,
+      }),
+    );
+    await screen.findByText("Mentve");
+    fireEvent.change(screen.getByLabelText("Szöveg"), {
+      target: { value: `${SCRIPT}\nÚj sor.` },
+    });
+    expect(screen.getByText("Nem mentett változás")).toBeTruthy();
+    fireEvent.click(screen.getByText("Mentés"));
+    await waitFor(() =>
+      expect(scriptsApi.update).toHaveBeenCalledWith("token-1", "s1", {
+        title: "1. MI A KH?",
+        body: `${SCRIPT}\nÚj sor.`,
+      }),
+    );
+  });
+
+  it("deletes only after the shared confirm dialog", async () => {
+    scriptsApi.list.mockResolvedValue({
+      items: [{ id: "s1", title: "Kalcium v4", updatedAt: DETAIL.updatedAt }],
+    });
+    scriptsApi.remove.mockResolvedValue(undefined);
+    render(<TeleprompterPage />);
+    await screen.findByText("Kalcium v4");
+    fireEvent.click(screen.getByText("Törlés"));
+    expect(scriptsApi.remove).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("Törlöd ezt a súgó-szöveget: Kalcium v4?"),
+    ).toBeTruthy();
+    const dialog = screen.getByRole("dialog");
+    fireEvent.click(within(dialog).getByText("Törlés"));
+    await waitFor(() =>
+      expect(scriptsApi.remove).toHaveBeenCalledWith("token-1", "s1"),
+    );
+  });
+
+  it("the old browser text is offered, never uploaded by itself; Nem kell drops it", async () => {
+    localStorage.setItem("acropora.sugo.v1", JSON.stringify({ text: SCRIPT }));
+    render(<TeleprompterPage />);
+    await screen.findByText(
+      /Ebben a böngészőben van egy korábban beírt szöveg/,
+    );
+    expect(scriptsApi.create).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Nem kell"));
+    await waitFor(() =>
+      expect(
+        screen.queryByText(/Ebben a böngészőben van egy korábban beírt szöveg/),
+      ).toBeNull(),
+    );
+    const stored = JSON.parse(localStorage.getItem("acropora.sugo.v1") ?? "{}");
+    expect([stored.importDecided, stored.text]).toEqual([true, undefined]);
+    expect(scriptsApi.create).not.toHaveBeenCalled();
+  });
+
+  it("Feltöltés uploads the old text once, under a title that says where it came from", async () => {
+    localStorage.setItem("acropora.sugo.v1", JSON.stringify({ text: SCRIPT }));
+    scriptsApi.create.mockResolvedValue({
+      ...DETAIL,
+      title: "Korábbi szöveg (ebből a böngészőből)",
+    });
+    render(<TeleprompterPage />);
+    fireEvent.click(await screen.findByText("Feltöltés"));
+    await waitFor(() =>
+      expect(scriptsApi.create).toHaveBeenCalledWith("token-1", {
+        title: "Korábbi szöveg (ebből a böngészőből)",
+        body: SCRIPT,
+      }),
+    );
+    await waitFor(() => expect(screen.queryByText("Feltöltés")).toBeNull());
+    expect(scriptsApi.create).toHaveBeenCalledTimes(1);
   });
 });
