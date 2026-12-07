@@ -1,4 +1,4 @@
-import type { MediaLibraryAssetType } from "@acropora/types";
+import type { MediaLibraryAssetType, MediaLinkView } from "@acropora/types";
 
 /** A Mediatár szűrői és szövegei: tiszta függvények, hogy a képernyő döntései mérhetők legyenek. */
 
@@ -105,4 +105,38 @@ export function formatDuration(ms: number | null): string {
   if (ms === null || ms < 0) return "";
   const total = Math.round(ms / 1000);
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
+/** Hová mutat egy kapcsolat, és mi áll a sorában: a termék, a hibajegy (a karbantartási lapot az útvonal maga irányítja át) és a munkalap. */
+export function linkTarget(
+  link: Pick<MediaLinkView, "subjectType" | "subjectId" | "subjectLabel">,
+): {
+  href: string;
+  text: string;
+  gone: boolean;
+} {
+  switch (link.subjectType) {
+    case "PRODUCT":
+      return {
+        href: `/products/${link.subjectId}`,
+        text: link.subjectLabel ?? "Törölt termék",
+        gone: link.subjectLabel === null,
+      };
+    case "SERVICE_JOB":
+      return {
+        href: `/szerviz/hibajegyek/${link.subjectId}`,
+        text: link.subjectLabel
+          ? `Hibajegy: ${link.subjectLabel}`
+          : "Törölt hibajegy",
+        gone: link.subjectLabel === null,
+      };
+    case "WORKSHEET":
+      return {
+        href: `/szerviz/munkalapok/${link.subjectId}`,
+        text: link.subjectLabel
+          ? `Munkalap: ${link.subjectLabel}`
+          : "Törölt munkalap",
+        gone: link.subjectLabel === null,
+      };
+  }
 }

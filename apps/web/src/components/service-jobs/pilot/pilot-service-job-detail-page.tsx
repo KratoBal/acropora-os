@@ -30,6 +30,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
+import { ServiceRecordMedia } from "@/components/mediatar/service-record-media-card";
 import { useListHref } from "@/components/navigation-history";
 import { ContextConversationButton } from "@/components/messages/context-conversation-button";
 import { serviceJobsApi } from "@/lib/api/service-jobs";
@@ -1178,6 +1179,9 @@ export function PilotServiceJobDetailPage({
               ) : null}
             </div>
           </PilotCard>
+
+          {/* A Mediatárból kapcsolt képek (os-mediatar-szerviz-foto): csak belső felhasználónak; a kártya maga oldja fel a jogokat. */}
+          <ServiceRecordMedia subjectType="SERVICE_JOB" subjectId={jobId} />
 
           <PilotCard className={maintenance ? "order-first" : ""}>
             <PilotCardHeader

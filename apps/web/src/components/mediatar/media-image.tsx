@@ -13,6 +13,7 @@ import { mediatarApi } from "@/lib/api/mediatar";
 export function MediaImage({
   token,
   assetId,
+  linkId,
   size,
   alt,
   className,
@@ -20,6 +21,8 @@ export function MediaImage({
 }: {
   token: string;
   assetId: string;
+  /** A kapcsolt kép a KAPCSOLATON át kéri a bélyegképét (a szerviz-kapcsolat: a mediatar.view nélküli szervizes is látja); csak `thumbnail` méretben. */
+  linkId?: string;
   size: MediaLibraryThumbnailSize;
   alt: string;
   className?: string;
@@ -52,8 +55,10 @@ export function MediaImage({
     // another picture (or size) starts blank: the address of the previous one was revoked by the cleanup, so showing it would be a broken image
     setUrl(null);
     setFailed(false);
-    mediatarApi
-      .thumbnail(token, assetId, size, controller.signal)
+    (linkId
+      ? mediatarApi.linkThumbnail(token, linkId, controller.signal)
+      : mediatarApi.thumbnail(token, assetId, size, controller.signal)
+    )
       .then((blob) => {
         if (controller.signal.aborted) return;
         made = URL.createObjectURL(blob);
@@ -67,7 +72,7 @@ export function MediaImage({
       controller.abort();
       if (made) URL.revokeObjectURL(made);
     };
-  }, [assetId, near, size, token]);
+  }, [assetId, linkId, near, size, token]);
 
   return (
     <div ref={box} className="relative bg-pilot-grey-100">

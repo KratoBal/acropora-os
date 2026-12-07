@@ -28,6 +28,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
+import { ServiceRecordMedia } from "@/components/mediatar/service-record-media-card";
 import { useReturnTo } from "@/components/navigation-history";
 import { ServiceOfflineNotice } from "@/components/service/service-offline-notice";
 import { ContextConversationButton } from "@/components/messages/context-conversation-button";
@@ -1129,6 +1130,9 @@ export function PilotWorksheetDetailPage({
           ) : null}
         </div>
       </div>
+
+      {/* A Mediatárból kapcsolt képek (os-mediatar-szerviz-foto): csak belső felhasználónak; a kártya maga oldja fel a jogokat. */}
+      <ServiceRecordMedia subjectType="WORKSHEET" subjectId={worksheetId} />
 
       {/* THE VERSIONS TABLE IS FULL WIDTH, below the two columns (picasso 3.1/2, acrobot 2026-11-25): in the left column it had 600 px at 1280 and 344 px at 1024, so its Aláírás column was cut off. */}
       <PilotCard>
