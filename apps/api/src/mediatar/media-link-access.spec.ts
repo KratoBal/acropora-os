@@ -91,10 +91,10 @@ describe("media-link-access: the right depends on the kind of the record", () =>
     });
   });
 
-  it("a PARTNER account is refused on the service kinds whatever rights it carries (service.view, service.manage, even mediatar.view); its product kind follows its rights", () => {
+  it("a PARTNER account is refused on every kind whatever rights it carries (service.view, service.manage, even mediatar.view): the product kind too, since its pictures are library pictures (os-mediatar-belsos-kapu)", () => {
     for (const partner of [customerPartner, supplierPartner])
       assert.deepEqual(matrix(partner), {
-        PRODUCT: "read - -",
+        PRODUCT: "- - -",
         SERVICE_JOB: "- - -",
         WORKSHEET: "- - -",
       });
