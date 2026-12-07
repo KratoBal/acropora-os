@@ -1102,6 +1102,7 @@ export type {
   MedusaIntegrationStateKind,
 } from "./integrations/medusa-connection.js";
 export {
+  MEDIA_SHARE_DEFAULT_ALBUM_DAYS,
   MEDIA_SHARE_DEFAULT_DAYS,
   MEDIA_SHARE_MAX_ASSETS,
   MEDIA_SHARE_MAX_DAYS,

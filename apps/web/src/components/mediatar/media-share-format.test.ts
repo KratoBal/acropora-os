@@ -51,14 +51,16 @@ describe("a hibamondatok", () => {
   it("mindegyik más teendőt ad, és a szerver szövege nem jelenik meg", () => {
     const messages = [
       shareErrorMessage(503, "not_configured"),
+      shareErrorMessage(400, "acknowledgement_required"),
       shareErrorMessage(403, undefined),
       shareErrorMessage(404, "not_found"),
       shareErrorMessage(400, "invalid_query"),
       shareErrorMessage(502, "upstream_error"),
       shareErrorMessage(500, undefined),
     ];
-    expect(new Set(messages).size).toBe(6);
+    expect(new Set(messages).size).toBe(7);
     expect(messages[0]).toMatch(/nyilvános/);
-    expect(messages[3]).toMatch(/30 nap/);
+    expect(messages[4]).toMatch(/30 nap/);
+    expect(messages[1]).toMatch(/tudomásulvételt/);
   });
 });

@@ -46,6 +46,8 @@ export function shareErrorMessage(
 ): string {
   if (code === "not_configured")
     return "A megosztási cím (a fotótár nyilvános https címe) még nincs beállítva ezen a környezeten, ezért link nem készíthető.";
+  if (code === "acknowledgement_required")
+    return "Az album linkjéhez a tudomásulvételt ki kell pipálni: az album linkje azt is mutatja, ami később kerül az albumba.";
   if (status === 403) return "A képek megosztásához nincs jogod.";
   if (status === 404 && code === "not_found")
     return "Ez a kép vagy link már nincs meg.";

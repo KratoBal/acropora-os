@@ -14432,6 +14432,8 @@ model MediaShareLink {
   /// An ALBUM link names the album instead of pictures: its id and its name when the link was made (the library's album can be renamed).
   albumId       String?
   albumName     String?
+  /// An album link was made with the sender's acknowledgement that it shows the album as it is while the link lives (required for an album link).
+  liveAlbumAcknowledged Boolean   @default(false)
   expiresAt     DateTime
   allowDownload Boolean           @default(false)
   hasPassword   Boolean           @default(false)
@@ -14461,6 +14463,8 @@ model MediaShareEvent {
   assetIds  String[]
   albumId   String?
   albumName String?
+  /// On a CREATED row of an album link: the sender acknowledged that the link shows the album as it is while it lives.
+  liveAlbumAcknowledged Boolean @default(false)
   expiresAt DateTime?
 
   @@index([linkId, at])

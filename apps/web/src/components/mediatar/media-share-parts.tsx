@@ -27,6 +27,8 @@ export interface ShareFormValues {
   password: string;
   allowDownload: boolean;
   description: string;
+  /** The acknowledgement checkbox (only when the form asks for one). */
+  acknowledged: boolean;
 }
 
 /** Az űrlap értékei a kérés közös mezőibe: az üres jelszó és megjegyzés nem megy a kérésbe, a megjegyzés vágott. */
@@ -51,11 +53,18 @@ export function shareErrorOf(cause: unknown): string {
 export function ShareForm({
   busy,
   onCreate,
+  defaultDays = MEDIA_SHARE_DEFAULT_DAYS,
+  acknowledge,
 }: {
   busy: boolean;
   onCreate: (values: ShareFormValues) => Promise<void>;
+  /** The expiry the form starts with (7 for pictures, 3 for an album). */
+  defaultDays?: number;
+  /** A sentence the sender must tick before the link is made (the album link). */
+  acknowledge?: string;
 }) {
-  const [days, setDays] = useState(MEDIA_SHARE_DEFAULT_DAYS);
+  const [days, setDays] = useState(defaultDays);
+  const [acknowledged, setAcknowledged] = useState(false);
   const [password, setPassword] = useState("");
   const [allowDownload, setAllowDownload] = useState(false);
   const [description, setDescription] = useState("");
@@ -102,11 +111,30 @@ export function ShareForm({
         />
         A fogadó le is töltheti az eredeti fájlt
       </label>
+      {acknowledge !== undefined ? (
+        <label className="flex cursor-pointer items-start gap-2 text-sm text-pilot-grey-900">
+          <input
+            type="checkbox"
+            className="mt-1"
+            checked={acknowledged}
+            onChange={(event) => setAcknowledged(event.target.checked)}
+          />
+          {acknowledge}
+        </label>
+      ) : null}
       <PilotButton
         variant="secondary"
-        disabled={busy || tooShort}
+        disabled={
+          busy || tooShort || (acknowledge !== undefined && !acknowledged)
+        }
         onClick={() =>
-          void onCreate({ days, password, allowDownload, description }).then(
+          void onCreate({
+            days,
+            password,
+            allowDownload,
+            description,
+            acknowledged,
+          }).then(
             () => {
               setPassword("");
               setDescription("");
