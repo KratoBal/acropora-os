@@ -4,8 +4,12 @@
  */
 export const TELEPROMPTER_SCRIPT_LIMITS = {
   titleMax: 200,
-  /** A long episode's teleprompter.txt is about 15 000 characters; this leaves room without letting a stray paste fill the table. */
-  bodyMax: 200_000,
+  /**
+   * A long episode's teleprompter.txt is about 15 000 characters. The ceiling is the API's JSON parser, not the table: Nest's default
+   * limit is 100 kB, and the widest character in a Hungarian script („, –) is three bytes, so 30 000 of them (90 kB) plus a full title
+   * still fit (barracuda 68695; the body-limit spec posts exactly that through the real parser).
+   */
+  bodyMax: 30_000,
   /** How many texts one user may keep. */
   maxPerUser: 200,
 } as const;

@@ -13274,7 +13274,7 @@ model TeleprompterScript {
   id        String   @id @default(cuid())
   userId    String
   title     String   @db.VarChar(200)
-  /// A teleprompter.txt formátum: "=== FEJEZET ===" fejlécek, "[SZÜNET]" jelek; legfeljebb 200 000 karakter (a DTO méri).
+  /// A teleprompter.txt formátum: "=== FEJEZET ===" fejlécek, "[SZÜNET]" jelek; legfeljebb 30 000 karakter (a DTO méri; a határ a 100 kB-os JSON-parser miatt).
   body      String
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
