@@ -1,0 +1,265 @@
+import { Injectable } from "@nestjs/common";
+import { prisma, Prisma } from "@acropora/database";
+import {
+  MEDIA_QUALITY_V1,
+  type MediaTagKind,
+  type MediaTagView,
+  type MediaTaxonLevel,
+} from "@acropora/types";
+
+import type { TaggerTag } from "./media-tagger.js";
+
+export interface MediaTagRow {
+  id: string;
+  assetId: string;
+  kind: MediaTagKind;
+  key: string;
+  level: MediaTaxonLevel | null;
+  confidence: MediaTagView["confidence"];
+  source: MediaTagView["source"];
+  rejectedAt: Date | null;
+}
+
+export interface MediaTaggingRunRow {
+  assetId: string;
+  model: string;
+  promptVersion: string;
+  imageSize: string;
+  detail: string;
+  status: "DONE" | "REFUSED" | "FAILED";
+  errorCode: string | null;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  ms: number | null;
+  answerKeys: string[];
+  applied: boolean;
+  createdById: string | null;
+  updatedAt?: Date;
+}
+
+const TAG_SELECT = {
+  id: true,
+  assetId: true,
+  kind: true,
+  key: true,
+  level: true,
+  confidence: true,
+  source: true,
+  rejectedAt: true,
+} as const;
+
+/** The quality key's axis: one AI value per axis. */
+const AXIS_OF = new Map(MEDIA_QUALITY_V1.map((q) => [q.key, q.axis]));
+
+/**
+ * THE DATABASE SIDE OF THE TAGS (mediatar-ai-cimkezes). The only place that touches `MediaAssetTag` and `MediaTaggingRun`, so the
+ * service can be tested against a fake. A row holds the library's asset id and a list key, nothing of the picture.
+ */
+@Injectable()
+export class MediaTagRepository {
+  listByAsset(assetId: string): Promise<MediaTagRow[]> {
+    return prisma.mediaAssetTag.findMany({
+      where: { assetId },
+      orderBy: [{ kind: "asc" }, { key: "asc" }, { source: "asc" }],
+      select: TAG_SELECT,
+    });
+  }
+
+  findById(id: string): Promise<MediaTagRow | null> {
+    return prisma.mediaAssetTag.findUnique({
+      where: { id },
+      select: TAG_SELECT,
+    });
+  }
+
+  /** A person's tag; the same key twice is one row, and `created` says whether this call made it. */
+  async addHuman(input: {
+    assetId: string;
+    kind: MediaTagKind;
+    key: string;
+    level: MediaTaxonLevel | null;
+    createdById: string;
+  }): Promise<{ row: MediaTagRow; created: boolean }> {
+    try {
+      const row = await prisma.mediaAssetTag.create({
+        data: { ...input, source: "HUMAN" },
+        select: TAG_SELECT,
+      });
+      return { row, created: true };
+    } catch (error) {
+      if (!(
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === "P2002"
+      ))
+        throw error;
+      const row = await prisma.mediaAssetTag.findUniqueOrThrow({
+        where: {
+          assetId_kind_key_source: {
+            assetId: input.assetId,
+            kind: input.kind,
+            key: input.key,
+            source: "HUMAN",
+          },
+        },
+        select: TAG_SELECT,
+      });
+      return { row, created: false };
+    }
+  }
+
+  setRejected(
+    id: string,
+    rejected: { at: Date; byId: string } | null,
+  ): Promise<MediaTagRow> {
+    return prisma.mediaAssetTag.update({
+      where: { id },
+      data: {
+        rejectedAt: rejected?.at ?? null,
+        rejectedById: rejected?.byId ?? null,
+      },
+      select: TAG_SELECT,
+    });
+  }
+
+  /** Removes a person's tag; false when there was none. Never an AI tag: those are turned down, not deleted. */
+  async removeHuman(id: string): Promise<boolean> {
+    const done = await prisma.mediaAssetTag.deleteMany({
+      where: { id, source: "HUMAN" },
+    });
+    return done.count > 0;
+  }
+
+  /**
+   * The pictures that carry one of the keys: a person's tag, or an AI tag nobody turned down. Newest tag first, the asset id breaking
+   * a tie, so the pages are stable. The whole set is grouped here: the library's tags are counted in thousands, not millions.
+   */
+  async assetIdsWithTag(
+    kind: MediaTagKind,
+    keys: string[],
+    page: number,
+    size: number,
+  ): Promise<{ ids: string[]; total: number }> {
+    if (keys.length === 0) return { ids: [], total: 0 };
+    const groups = await prisma.mediaAssetTag.groupBy({
+      by: ["assetId"],
+      where: {
+        kind,
+        key: { in: keys },
+        OR: [{ source: "HUMAN" }, { rejectedAt: null }],
+      },
+      _max: { createdAt: true },
+      orderBy: [{ _max: { createdAt: "desc" } }, { assetId: "asc" }],
+    });
+    const start = (page - 1) * size;
+    return {
+      ids: groups.slice(start, start + size).map((g) => g.assetId),
+      total: groups.length,
+    };
+  }
+
+  /** Has this picture already been tagged in this size and detail (by any model): a run without `force` skips it. */
+  async hasDoneRun(
+    assetId: string,
+    imageSize: string,
+    detail: string,
+  ): Promise<boolean> {
+    const found = await prisma.mediaTaggingRun.findFirst({
+      where: { assetId, imageSize, detail, status: "DONE" },
+      select: { id: true },
+    });
+    return found !== null;
+  }
+
+  /** One row per picture, model, prompt version, size and detail: a rerun updates it. */
+  async saveRun(run: MediaTaggingRunRow): Promise<void> {
+    const { assetId, model, promptVersion, imageSize, detail, ...rest } = run;
+    await prisma.mediaTaggingRun.upsert({
+      where: {
+        assetId_model_promptVersion_imageSize_detail: {
+          assetId,
+          model,
+          promptVersion,
+          imageSize,
+          detail,
+        },
+      },
+      create: run,
+      update: rest,
+    });
+  }
+
+  runsOf(assetId: string): Promise<MediaTaggingRunRow[]> {
+    return prisma.mediaTaggingRun.findMany({
+      where: { assetId },
+      orderBy: { updatedAt: "desc" },
+      take: 50,
+      select: {
+        assetId: true,
+        model: true,
+        promptVersion: true,
+        imageSize: true,
+        detail: true,
+        status: true,
+        errorCode: true,
+        inputTokens: true,
+        outputTokens: true,
+        ms: true,
+        answerKeys: true,
+        applied: true,
+        createdById: true,
+        updatedAt: true,
+      },
+    });
+  }
+
+  /**
+   * Writes an answer's tags. A key the picture already has from the AI stays as it is (a turned-down one stays turned down). For a
+   * single-choice kind (scene, person, one quality axis) the AI's earlier value that nobody turned down gives way to the new one; a
+   * person's tags are never touched.
+   */
+  async applyAiTags(
+    assetId: string,
+    tags: TaggerTag[],
+    model: string,
+    promptVersion: string,
+  ): Promise<void> {
+    const replaced = tags.flatMap((t): Prisma.MediaAssetTagWhereInput[] => {
+      if (t.kind === "SCENE" || t.kind === "PERSON")
+        return [{ kind: t.kind, key: { not: t.key } }];
+      if (t.kind === "QUALITY") {
+        const sameAxis = MEDIA_QUALITY_V1.filter(
+          (q) => q.axis === AXIS_OF.get(t.key) && q.key !== t.key,
+        ).map((q) => q.key);
+        return [{ kind: "QUALITY", key: { in: sameAxis } }];
+      }
+      return [];
+    });
+    await prisma.$transaction([
+      ...(replaced.length
+        ? [
+            prisma.mediaAssetTag.deleteMany({
+              where: {
+                assetId,
+                source: "AI",
+                rejectedAt: null,
+                OR: replaced,
+              },
+            }),
+          ]
+        : []),
+      prisma.mediaAssetTag.createMany({
+        data: tags.map((t) => ({
+          assetId,
+          kind: t.kind,
+          key: t.key,
+          level: t.level,
+          confidence: t.confidence,
+          source: "AI" as const,
+          model,
+          promptVersion,
+        })),
+        skipDuplicates: true,
+      }),
+    ]);
+  }
+}

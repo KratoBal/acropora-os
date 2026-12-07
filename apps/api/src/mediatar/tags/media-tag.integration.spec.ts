@@ -1,0 +1,249 @@
+import assert from "node:assert/strict";
+import { after, before, describe, it } from "node:test";
+
+import { prisma } from "@acropora/database";
+
+import { integrationDatabaseGate } from "../../common/integration-database.js";
+import { nincsMaradek } from "../../common/takaritas-leltar.js";
+import { MediaTagRepository } from "./media-tag.repository.js";
+
+/*
+  THE MEDIATAR'S TAGS, ON THE DATABASE (mediatar-ai-cimkezes). What turns this red: a person's tag twice becoming two rows (or the second
+  call failing); a rerun bringing back an AI tag a person turned down; a rerun touching a person's tag; a second scene, person mark or
+  value on one quality axis standing beside the first instead of replacing it (while a turned-down one stays); a search counting a
+  turned-down AI tag, or missing a person's tag of the same key; the search's order not stable; a rerun of a run adding a row instead of
+  updating it.
+*/
+const gate = integrationDatabaseGate(process.env);
+
+describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
+  const tag = `${Date.now() % 100_000_000}`.padStart(8, "0");
+  const repo = new MediaTagRepository();
+  const asset = (n: string) => `0000${tag}-0000-4000-8000-0000000000${n}`;
+  const A = asset("0a");
+  const B = asset("0b");
+  const C = asset("0c");
+  const ASSETS = [A, B, C];
+
+  before(() => {
+    if (gate.mode === "refuse") throw new Error(gate.reason);
+  });
+
+  after(async () => {
+    await prisma.mediaAssetTag.deleteMany({
+      where: { assetId: { in: ASSETS } },
+    });
+    await prisma.mediaTaggingRun.deleteMany({
+      where: { assetId: { in: ASSETS } },
+    });
+    nincsMaradek([
+      {
+        nev: "MediaAssetTag (a teszt képei)",
+        darab: await prisma.mediaAssetTag.count({
+          where: { assetId: { in: ASSETS } },
+        }),
+      },
+      {
+        nev: "MediaTaggingRun (a teszt képei)",
+        darab: await prisma.mediaTaggingRun.count({
+          where: { assetId: { in: ASSETS } },
+        }),
+      },
+    ]);
+  });
+
+  const keysOf = async (assetId: string) =>
+    (await repo.listByAsset(assetId))
+      .map(
+        (r) =>
+          `${r.source}:${r.kind}:${r.key}${r.rejectedAt ? ":rejected" : ""}`,
+      )
+      .sort();
+
+  it("a person's tag twice is one row; an AI rerun keeps a turned-down tag turned down and never touches a person's tag", async () => {
+    const first = await repo.addHuman({
+      assetId: A,
+      kind: "TAXON",
+      key: "ACROPORA",
+      level: "GENUS",
+      createdById: "u1",
+    });
+    const second = await repo.addHuman({
+      assetId: A,
+      kind: "TAXON",
+      key: "ACROPORA",
+      level: "GENUS",
+      createdById: "u2",
+    });
+    assert.deepEqual(
+      [first.created, second.created, second.row.id],
+      [true, false, first.row.id],
+    );
+
+    await repo.applyAiTags(
+      A,
+      [
+        { kind: "TAXON", key: "ACROPORA", level: "GENUS", confidence: "HIGH" },
+        { kind: "TAXON", key: "FISH", level: "GROUP", confidence: "LOW" },
+      ],
+      "gpt-5.1",
+      "media-tags/v1",
+    );
+    const fish = (await repo.listByAsset(A)).find((r) => r.key === "FISH")!;
+    await repo.setRejected(fish.id, { at: new Date(), byId: "u1" });
+    await repo.applyAiTags(
+      A,
+      [{ kind: "TAXON", key: "FISH", level: "GROUP", confidence: "HIGH" }],
+      "gpt-5.1",
+      "media-tags/v2",
+    );
+    assert.deepEqual(await keysOf(A), [
+      "AI:TAXON:ACROPORA",
+      "AI:TAXON:FISH:rejected",
+      "HUMAN:TAXON:ACROPORA",
+    ]);
+  });
+
+  it("a single-choice kind: the new scene, person mark and quality value replace the AI's earlier one; a turned-down one and the other axis stay", async () => {
+    await repo.applyAiTags(
+      B,
+      [
+        { kind: "SCENE", key: "CLOSE_UP", level: null, confidence: "HIGH" },
+        { kind: "PERSON", key: "NONE", level: null, confidence: null },
+        { kind: "QUALITY", key: "SHARP", level: null, confidence: null },
+        { kind: "QUALITY", key: "DARK", level: null, confidence: null },
+      ],
+      "gpt-5.1",
+      "media-tags/v1",
+    );
+    const dark = (await repo.listByAsset(B)).find((r) => r.key === "DARK")!;
+    await repo.setRejected(dark.id, { at: new Date(), byId: "u1" });
+    await repo.applyAiTags(
+      B,
+      [
+        { kind: "SCENE", key: "SHOP", level: null, confidence: "MEDIUM" },
+        { kind: "PERSON", key: "PRESENT", level: null, confidence: null },
+        { kind: "QUALITY", key: "BLOWN_OUT", level: null, confidence: null },
+      ],
+      "gpt-5.1",
+      "media-tags/v2",
+    );
+    assert.deepEqual(await keysOf(B), [
+      "AI:PERSON:PRESENT",
+      "AI:QUALITY:BLOWN_OUT",
+      "AI:QUALITY:DARK:rejected",
+      "AI:QUALITY:SHARP",
+      "AI:SCENE:SHOP",
+    ]);
+  });
+
+  it("the search: a person's tag counts even where the AI's of the same key was turned down; a turned-down AI tag alone does not; pages are stable", async () => {
+    // A: AI ACROPORA (standing) + HUMAN ACROPORA; C: AI ACROPORA turned down, nothing else
+    await repo.applyAiTags(
+      C,
+      [{ kind: "TAXON", key: "ACROPORA", level: "GENUS", confidence: "LOW" }],
+      "gpt-5.1",
+      "media-tags/v1",
+    );
+    const cTag = (await repo.listByAsset(C))[0]!;
+    await repo.setRejected(cTag.id, { at: new Date(), byId: "u1" });
+    const found = await repo.assetIdsWithTag(
+      "TAXON",
+      ["ACROPORA", "ACROPORA_TENUIS"],
+      1,
+      50,
+    );
+    const ours = found.ids.filter((id) => ASSETS.includes(id));
+    assert.deepEqual(ours, [A]);
+    // FISH on A is turned down: A is not a FISH picture
+    assert.deepEqual(
+      (await repo.assetIdsWithTag("TAXON", ["FISH"], 1, 200)).ids.filter((id) =>
+        ASSETS.includes(id),
+      ),
+      [],
+    );
+    // a page and the next one never repeat an id, and their union is the first two-row page
+    const both = await repo.assetIdsWithTag(
+      "QUALITY",
+      ["SHARP", "BLOWN_OUT"],
+      1,
+      2,
+    );
+    const p1 = await repo.assetIdsWithTag(
+      "QUALITY",
+      ["SHARP", "BLOWN_OUT"],
+      1,
+      1,
+    );
+    const p2 = await repo.assetIdsWithTag(
+      "QUALITY",
+      ["SHARP", "BLOWN_OUT"],
+      2,
+      1,
+    );
+    assert.deepEqual([...p1.ids, ...p2.ids], both.ids.slice(0, 2));
+    assert.equal(both.total, p1.total);
+  });
+
+  it("a run row per picture, model, prompt version, size and detail: a rerun updates it, another size adds one", async () => {
+    const run = {
+      assetId: A,
+      model: "gpt-5.1",
+      promptVersion: "media-tags/v1",
+      imageSize: "preview",
+      detail: "low",
+      status: "FAILED" as const,
+      errorCode: "timeout",
+      inputTokens: null,
+      outputTokens: null,
+      ms: 47000,
+      answerKeys: [],
+      applied: false,
+      createdById: "u1",
+    };
+    await repo.saveRun(run);
+    assert.equal(await repo.hasDoneRun(A, "preview", "low"), false);
+    await repo.saveRun({
+      ...run,
+      status: "DONE",
+      errorCode: null,
+      inputTokens: 812,
+      outputTokens: 95,
+      ms: 4100,
+      answerKeys: ["TAXON:ACROPORA"],
+      applied: true,
+    });
+    await repo.saveRun({
+      ...run,
+      imageSize: "thumbnail",
+      status: "DONE",
+      errorCode: null,
+      inputTokens: 300,
+      outputTokens: 90,
+    });
+    const runs = await repo.runsOf(A);
+    assert.deepEqual(
+      runs
+        .map((r) => [r.imageSize, r.status, r.inputTokens, r.answerKeys.length])
+        .sort(),
+      [
+        ["preview", "DONE", 812, 1],
+        ["thumbnail", "DONE", 300, 0],
+      ],
+    );
+    assert.equal(await repo.hasDoneRun(A, "preview", "low"), true);
+    assert.equal(await repo.hasDoneRun(A, "preview", "high"), false);
+  });
+
+  it("removing: only a person's tag", async () => {
+    const ai = (await repo.listByAsset(A)).find(
+      (r) => r.source === "AI" && r.key === "ACROPORA",
+    )!;
+    const human = (await repo.listByAsset(A)).find(
+      (r) => r.source === "HUMAN",
+    )!;
+    assert.equal(await repo.removeHuman(ai.id), false);
+    assert.equal(await repo.removeHuman(human.id), true);
+    assert.equal(await repo.removeHuman(human.id), false);
+  });
+});
