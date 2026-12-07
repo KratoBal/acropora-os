@@ -8,6 +8,7 @@ import type {
   AquariumDetail,
   AquariumListResponse,
   AquariumMaintainer,
+  AquariumMeasurementAggregate,
   AquariumMeasurementListResponse,
   CreateAquariumEquipmentInput,
   CreateAquariumInput,
@@ -81,6 +82,21 @@ export const aquariumsApi = {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ sendEmail }),
       },
+    );
+  },
+  /**
+   * GET /aquariums/measurement-aggregate (settings.manage): one water parameter across the customers' aquariums, aggregates only (#3293).
+   * Fewer than 30 aquariums: `available: false`, nothing else.
+   */
+  measurementAggregate(
+    token: string,
+    query: URLSearchParams,
+    signal?: AbortSignal,
+  ) {
+    return apiRequest<AquariumMeasurementAggregate>(
+      `/aquariums/measurement-aggregate?${query}`,
+      token,
+      { signal },
     );
   },
   list(token: string, query: URLSearchParams, signal?: AbortSignal) {
