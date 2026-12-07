@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 
 import { prisma } from "@acropora/database";
+import { mediaTaxonWithDescendants } from "@acropora/types";
 
 import { integrationDatabaseGate } from "../../common/integration-database.js";
 import { nincsMaradek } from "../../common/takaritas-leltar.js";
@@ -27,7 +28,8 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
   // the re-tagging test's pictures: kept out of ASSETS, which the searches of the other tests filter by
   const F = asset("0f");
   const G = asset("10");
-  const RETAG = [F, G];
+  const H = asset("11");
+  const RETAG = [F, G, H];
   const DAYS: string[] = [];
   const BATCH_DAYS: string[] = [];
 
@@ -204,6 +206,57 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
       "AI:TAXON:ACROPORA",
       "AI:TAXON:ACROPORA_AUSTERA:rejected",
     ]);
+  });
+
+  it("a person said it is not an Acropora: a rerun that names a species of it writes no species, and the search for the genus does not find the picture again", async () => {
+    await repo.applyAiTags(
+      H,
+      [
+        {
+          kind: "TAXON",
+          key: "ACROPORA",
+          level: "GENUS",
+          confidence: "MEDIUM",
+        },
+      ],
+      "gpt-5.1",
+      "media-tags/v1",
+    );
+    const genus = (await repo.listByAsset(H)).find(
+      (r) => r.key === "ACROPORA",
+    )!;
+    await repo.setRejected(genus.id, { at: new Date(), byId: "u1" });
+    await repo.applyAiTags(
+      H,
+      [
+        {
+          kind: "TAXON",
+          key: "ACROPORA_AUSTERA",
+          level: "SPECIES",
+          confidence: "HIGH",
+        },
+        // another branch is not shut by it
+        {
+          kind: "TAXON",
+          key: "SURGEONFISH",
+          level: "GROUP",
+          confidence: "LOW",
+        },
+      ],
+      "gpt-5.1",
+      "media-tags/v2",
+    );
+    assert.deepEqual(await keysOf(H), [
+      "AI:TAXON:ACROPORA:rejected",
+      "AI:TAXON:SURGEONFISH",
+    ]);
+    const found = await repo.assetIdsWithTag(
+      "TAXON",
+      mediaTaxonWithDescendants("ACROPORA"),
+      1,
+      200,
+    );
+    assert.ok(!found.ids.includes(H));
   });
 
   it("a single-choice kind: the new scene, person mark and quality value replace the AI's earlier one; a turned-down one and the other axis stay", async () => {

@@ -373,11 +373,11 @@ export class MediaTagRepository {
    * single-choice kind (scene, person, one quality axis) the AI's earlier value that nobody turned down gives way to the new one; a
    * person's tags are never touched. A DEEPER taxon gives the AI's earlier tag on its genus or group way (a rerun with the species list
    * names the species where the first run could say only the genus: a picture never carries both for the same animal), unless the
-   * person turned the deeper one down: then nothing is taken for it.
+   * person turned the deeper one down: then nothing is taken for it. And a taxon UNDER one a person turned down is not written at all.
    */
   async applyAiTags(
     assetId: string,
-    tags: TaggerTag[],
+    answered: TaggerTag[],
     model: string,
     promptVersion: string,
   ): Promise<void> {
@@ -393,6 +393,13 @@ export class MediaTagRepository {
           select: { key: true },
         })
       ).map((r) => r.key),
+    );
+    // A taxon under one a person turned down is not written: "this is not an Acropora" stays true when a rerun names a species of it (the
+    // search counts a genus's species, so the picture would be found again under the genus). A turned-down group shuts its whole branch.
+    const tags = answered.filter(
+      (t) =>
+        t.kind !== "TAXON" ||
+        !mediaTaxonAncestors(t.key).some((a) => turnedDown.has(a)),
     );
     const above = [
       ...new Set(

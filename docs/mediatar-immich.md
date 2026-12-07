@@ -201,7 +201,9 @@ change of the AI service and of the runner (two calls per picture), so it is not
 **Re-tagging a picture that has version 1's tags.** A picture with a DONE run is skipped (`ALREADY_TAGGED`) unless the run says `force: true`, and the scheduled round never asks again (it leaves the processed
 pictures alone), so a re-run is a deliberate manual one. A forced run's answer is written by the same rules as any: a person's tags are never touched, a tag a person turned down stays turned down, a key
 the picture already has from the AI stays. New in this version: **a deeper taxon in the answer gives the AI's earlier tag on its genus or group way** (the first run said ACROPORA, the species run says
-ACROPORA_AUSTERA: the picture ends with the species only, never both for the same animal), unless the person turned the deeper taxon down. An earlier AI tag that is not above the new one stays.
+ACROPORA_AUSTERA: the picture ends with the species only, never both for the same animal), unless the person turned the deeper taxon down. An earlier AI tag that is not above the new one stays. **A taxon under one a person turned down is not written at all** (barracuda, #3300): a person who said "ez nem Acropora" keeps that
+true when a re-run names ACROPORA_AUSTERA, because the search for a genus counts its species and the picture would be found again; a turned-down group shuts its whole branch, and another branch of the
+same answer is written. A re-run's answer is the WHOLE answer: if the first run said the genus for a different animal and the re-run names only a species, the genus tag is gone with it.
 
 **To start it on the test album** (one picture a request, a paid call each, under the daily ceiling, `MEDIA_TAGGING_ENABLED=true` and `MEDIA_TAGGING_ALBUM_ID` set): `POST /mediatar/tagging/runs` with
 `{"assetIds": ["<picture id>"], "imageSize": "preview", "detail": "low", "force": true}` (and `"apply": false` first, to see the answer on the run row without writing a tag). The picture must be in the tagging album
