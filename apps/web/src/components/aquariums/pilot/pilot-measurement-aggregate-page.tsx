@@ -218,6 +218,7 @@ function AggregateResult({
         label: binLabel(bin, decimals),
         // a masked cell ("<5") has no height: it is drawn as an empty column with its label, never as an invented number
         count: bin.akvarium === "<5" ? 0 : bin.akvarium,
+        masked: bin.akvarium === "<5",
         text: bin.akvarium === "<5" ? "<5" : formatNumber(bin.akvarium, 0),
         inBand: band !== null && band.onBinEdges && binInBand(bin, band),
       })),
@@ -292,11 +293,11 @@ function AggregateResult({
                   axisLine={false}
                   width={32}
                 />
-                {/* a masked cell gets a stub (its height is not a number) so its "<5" label is drawn above it */}
+                {/* a masked cell gets a stub (its height is not a number) so its "<5" label is drawn above it; a filled-in empty bin gets none, it is a real 0 */}
                 <Bar
                   dataKey="count"
                   radius={[3, 3, 0, 0]}
-                  minPointSize={3}
+                  minPointSize={(_, index) => (data[index]?.masked ? 3 : 0)}
                   isAnimationActive={false}
                 >
                   {data.map((row) => (
