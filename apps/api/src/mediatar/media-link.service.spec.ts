@@ -556,6 +556,11 @@ describe("MediaLinkService.thumbnail: the picture through a link", () => {
       await body(() => service.thumbnail(PARTNER, ticket.id, "thumbnail")),
       unknown,
     );
+    // the same partner on a PRODUCT link: its picture is a library picture, internal only (os-mediatar-belsos-kapu)
+    assert.deepEqual(
+      await body(() => service.thumbnail(PARTNER, product.id, "thumbnail")),
+      unknown,
+    );
     // the technician has service.view but no mediatar.view: the PRODUCT link is the library's
     assert.deepEqual(
       await body(() => service.thumbnail(TECH, product.id, "thumbnail")),

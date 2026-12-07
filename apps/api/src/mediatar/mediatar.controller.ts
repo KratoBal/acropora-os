@@ -23,6 +23,8 @@ import {
   RequireAnyPermission,
   RequirePermissions,
 } from "../auth/decorators/require-permissions.decorator.js";
+import { requireInternalWriter } from "../worksheets/worksheet-internal-write.js";
+import { LIBRARY } from "./media-link-access.js";
 import { MediaLinkService } from "./media-link.service.js";
 import {
   MediaLinkCreateDto,
@@ -36,6 +38,11 @@ import { MediatarService } from "./mediatar.service.js";
  * links of pictures to OS records. Every route needs `mediatar.view`; making or removing a link also needs the right to manage the record
  * (`products.manage` for a product): the library is one shared key, so who may look is decided here, not by Immich. The files are never
  * copied: the thumbnail is fetched from Immich per request and passed through.
+ *
+ * THE LIBRARY IS FOR THE COMPANY'S OWN STAFF (task os-mediatar-belsos-kapu, barracuda 68309 point 1): every route that opens the library
+ * on `mediatar.view` also refuses a partner account (`requireInternalWriter`), so a partner given `mediatar.view` by hand still sees
+ * nothing of it. The link routes that let the service right in decide by the record's kind instead (`media-link-access.ts`), and there
+ * every kind is internal-only too.
  */
 @Controller("mediatar")
 export class MediatarController {
@@ -46,20 +53,26 @@ export class MediatarController {
 
   @Get("status")
   @RequirePermissions(PERMISSIONS.MEDIATAR_VIEW)
-  status() {
+  status(@CurrentUser() user: AuthenticatedUser) {
+    requireInternalWriter(user, LIBRARY);
     return this.service.status();
   }
 
   /** The library's albums, for the album picker: who may look at the library may see its albums. */
   @Get("albums")
   @RequirePermissions(PERMISSIONS.MEDIATAR_VIEW)
-  albums() {
+  albums(@CurrentUser() user: AuthenticatedUser) {
+    requireInternalWriter(user, LIBRARY);
     return this.service.albums();
   }
 
   @Get("search")
   @RequirePermissions(PERMISSIONS.MEDIATAR_VIEW)
-  search(@Query() query: MediatarSearchQueryDto) {
+  search(
+    @Query() query: MediatarSearchQueryDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    requireInternalWriter(user, LIBRARY);
     return this.service.search(query);
   }
 
@@ -77,8 +90,10 @@ export class MediatarController {
   )
   async thumbnail(
     @Param("id", new ParseUUIDPipe()) id: string,
+    @CurrentUser() user: AuthenticatedUser,
     @Query("size") size?: string,
   ) {
+    requireInternalWriter(user, LIBRARY);
     const wanted = (size ?? "thumbnail") as MediaLibraryThumbnailSize;
     if (!MEDIA_LIBRARY_THUMBNAIL_SIZES.includes(wanted))
       throw new BadRequestException({
@@ -109,6 +124,7 @@ export class MediatarController {
     @Param("id", new ParseUUIDPipe()) id: string,
     @CurrentUser() user: AuthenticatedUser,
   ) {
+    requireInternalWriter(user, LIBRARY);
     return this.links.forAsset(user, id);
   }
 
@@ -150,6 +166,7 @@ export class MediatarController {
     @Body() input: MediaLinkCreateDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
+    requireInternalWriter(user, LIBRARY);
     const { view, created } = await this.links.create(user, input);
     return { link: view, created };
   }

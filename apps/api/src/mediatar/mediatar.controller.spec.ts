@@ -29,6 +29,16 @@ import { ImmichClient } from "./immich.client.js";
 // these specs never search by tag (that is media-tag-search.spec.ts): a tag service that is not there must not be asked
 const noTags = {} as MediaTagService;
 const ID = "00000000-0000-4000-8000-000000000001";
+/** An internal colleague: the partner gate is pinned in mediatar-internal-gate.spec.ts. */
+const STAFF = {
+  id: "u1",
+  email: "u@example.invalid",
+  displayName: "U",
+  role: "MANAGER",
+  customerId: null,
+  supplierId: null,
+  permissions: [PERMISSIONS.MEDIATAR_VIEW],
+} as unknown as AuthenticatedUser;
 const controller = (client: ImmichClient = new ImmichStubClient()) =>
   new MediatarController(
     new MediatarService(client, noTags),
@@ -86,11 +96,14 @@ describe("MediatarController: every route needs mediatar.view", () => {
 describe("MediatarController: the answers", () => {
   it("status and search come from the client (the stub here), a search is filtered and paged", async () => {
     const c = controller();
-    assert.equal((await c.status()).mode, "stub");
-    const r = await c.search({
-      type: "VIDEO",
-      size: 5,
-    } as MediatarSearchQueryDto);
+    assert.equal((await c.status(STAFF)).mode, "stub");
+    const r = await c.search(
+      {
+        type: "VIDEO",
+        size: 5,
+      } as MediatarSearchQueryDto,
+      STAFF,
+    );
     assert.ok(
       r.items.length > 0 &&
         r.items.length <= 5 &&
@@ -100,14 +113,14 @@ describe("MediatarController: the answers", () => {
 
   it("the thumbnail is the picture itself with its type and length; the size defaults to thumbnail and only thumbnail or preview are accepted", async () => {
     const c = controller();
-    const file = await c.thumbnail(ID);
+    const file = await c.thumbnail(ID, STAFF);
     assert.ok(file instanceof StreamableFile);
     assert.equal(file.getHeaders().type, "image/svg+xml");
     assert.ok((file.getHeaders().length ?? 0) > 0);
-    await c.thumbnail(ID, "preview");
+    await c.thumbnail(ID, STAFF, "preview");
     for (const bad of ["original", "fullsize", "", "THUMBNAIL", "../x"])
       await assert.rejects(
-        c.thumbnail(ID, bad),
+        c.thumbnail(ID, STAFF, bad),
         (e: Error) => e instanceof BadRequestException,
         bad,
       );
@@ -115,7 +128,7 @@ describe("MediatarController: the answers", () => {
 
   it("an asset the library does not have is 404", async () => {
     await assert.rejects(
-      controller().thumbnail("00000000-0000-4000-8000-0000000fffff"),
+      controller().thumbnail("00000000-0000-4000-8000-0000000fffff", STAFF),
       (e: Error) => e instanceof NotFoundException,
     );
   });
