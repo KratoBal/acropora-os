@@ -93,8 +93,14 @@ export interface MediaLibrarySearchQuery {
 
 export interface MediaLibrarySearchResult {
   items: MediaLibraryAsset[];
-  /** The number of matches Immich reports for the whole search, not for this page. */
+  /**
+   * How many matches are KNOWN through this page: the pages before it, full, plus this page's items. It is the whole count only when
+   * `totalIsExact` is true (this was the last page). Immich's own `assets.total` is the count of THIS page, not of the whole search
+   * (measured on the stage, 2026-12-07: size 5 gave 5, 5, 2 for 12 pictures), so it is not used.
+   */
   total: number;
+  /** True when `total` is the whole count of the search: there is no next page. */
+  totalIsExact: boolean;
   page: number;
   /** The next page number, or null when this was the last. */
   nextPage: number | null;

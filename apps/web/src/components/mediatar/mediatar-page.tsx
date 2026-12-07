@@ -31,7 +31,6 @@ import {
   useUrlQuery,
 } from "@/lib/navigation/use-url-query";
 import {
-  MEDIA_PAGE_SIZE,
   MEDIA_TYPE_CHOICES,
   formatDuration,
   formatFileSize,
@@ -144,9 +143,9 @@ export function MediatarPage() {
       page: null,
     });
   };
-  const totalPages = data
-    ? Math.max(1, Math.ceil(data.total / MEDIA_PAGE_SIZE))
-    : 1;
+  // the library does not say how many pictures a search has in all, only whether there is a next page: the pager shows the pages known
+  // so far (the next one included), and the count says "több mint" until the last page
+  const totalPages = data ? Math.max(1, data.nextPage ?? data.page) : 1;
 
   if (!canView)
     return (
@@ -306,6 +305,7 @@ export function MediatarPage() {
             </ul>
             <div className="flex flex-col gap-3 rounded-2xl border border-pilot-grey-200 bg-white px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
               <p className="text-xs text-pilot-grey-500">
+                {data.totalIsExact ? "" : "több mint "}
                 {data.total.toLocaleString("hu-HU")} találat
               </p>
               <Pagination

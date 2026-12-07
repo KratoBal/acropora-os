@@ -99,9 +99,12 @@ export class ImmichStubClient extends ImmichClient {
       })
       .sort((a, b) => b.takenAt.localeCompare(a.takenAt));
     const start = (page - 1) * size;
+    const items = all.slice(start, start + size);
     return Promise.resolve({
-      items: all.slice(start, start + size),
-      total: all.length,
+      items,
+      // like the real client: what the pages show so far, exact only on the last page; an empty page past the end knows nothing
+      total: items.length === 0 ? 0 : start + items.length,
+      totalIsExact: start + size >= all.length,
       page,
       nextPage: start + size < all.length ? page + 1 : null,
     });
