@@ -176,7 +176,9 @@ describe("aggregateMeasurements: the numbers", () => {
       assert.equal((to as number) - (from as number), 20);
     }
     // sorted by position
-    const flat = edges.map(([from]) => (from === null ? -Infinity : from));
+    const flat: number[] = r.bins.map((b) =>
+      b.from === null ? -Infinity : b.from,
+    );
     assert.deepEqual(
       flat,
       [...flat].sort((a, b) => a - b),
