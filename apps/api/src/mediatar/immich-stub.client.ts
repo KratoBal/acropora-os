@@ -1,5 +1,12 @@
 import { ImmichApiError } from "./immich-api.error.js";
-import { ImmichClient, type MediaLibraryImage } from "./immich.client.js";
+import { randomBytes, randomUUID } from "node:crypto";
+
+import {
+  ImmichClient,
+  type MediaLibraryImage,
+  type MediaLibraryShareRequest,
+  type MediaLibrarySharedLink,
+} from "./immich.client.js";
 import type {
   MediaLibraryAsset,
   MediaLibrarySearchQuery,
@@ -144,5 +151,30 @@ export class ImmichStubClient extends ImmichClient {
       bytes: Buffer.from(svg, "utf8"),
       contentType: "image/svg+xml",
     });
+  }
+
+  /** The links this double made (by library id): what `deleteSharedLink` removes. Nothing here reaches a library. */
+  readonly sharedLinks = new Map<string, MediaLibraryShareRequest>();
+
+  createSharedLink(
+    request: MediaLibraryShareRequest,
+  ): Promise<MediaLibrarySharedLink> {
+    const known = new Set(stubAssets().map((a) => a.id));
+    const missing = request.assetIds.find((id) => !known.has(id));
+    if (missing !== undefined)
+      return Promise.reject(
+        new ImmichApiError("invalid_query", "a picture is not in the library"),
+      );
+    const id = randomUUID();
+    this.sharedLinks.set(id, request);
+    return Promise.resolve({ id, key: randomBytes(16).toString("base64url") });
+  }
+
+  deleteSharedLink(id: string): Promise<void> {
+    return this.sharedLinks.delete(id)
+      ? Promise.resolve()
+      : Promise.reject(
+          new ImmichApiError("not_found", "the link is not in the library"),
+        );
   }
 }

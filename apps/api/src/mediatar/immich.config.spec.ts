@@ -7,6 +7,7 @@ import {
   immichApiUrl,
   immichHttpConfig,
   immichMode,
+  immichShareBaseUrl,
   immichTimeoutMs,
 } from "./immich.config.js";
 
@@ -183,5 +184,38 @@ describe("immichHttpConfig", () => {
       ),
       "not_configured",
     );
+  });
+});
+
+describe("immichShareBaseUrl: the PUBLIC address receivers open, https only, or null (then no link is made)", () => {
+  it("takes a plain https address, drops a trailing slash, keeps a path", () => {
+    assert.equal(
+      immichShareBaseUrl("https://fotok.example.hu"),
+      "https://fotok.example.hu",
+    );
+    assert.equal(
+      immichShareBaseUrl("  https://fotok.example.hu/  "),
+      "https://fotok.example.hu",
+    );
+    assert.equal(
+      immichShareBaseUrl("https://example.hu/fotok/"),
+      "https://example.hu/fotok",
+    );
+  });
+
+  it("unset, blank, plain http (a link goes to outsiders), credentials, a query, a fragment or not an address are all null", () => {
+    for (const bad of [
+      undefined,
+      "",
+      "   ",
+      "http://fotok.example.hu",
+      "ftp://x.hu",
+      "https://user:pw@fotok.example.hu",
+      "https://fotok.example.hu/?a=1",
+      "https://fotok.example.hu/#x",
+      "fotok.example.hu",
+      "nem cim",
+    ])
+      assert.equal(immichShareBaseUrl(bad), null, String(bad));
   });
 });

@@ -696,3 +696,142 @@ describe("ImmichHttpClient.asset", () => {
     );
   });
 });
+
+describe("ImmichHttpClient.createSharedLink: the rules are the OS's, not the caller's", () => {
+  const LINK = "5b2f6c1e-1c2d-4e5f-8a9b-0123456789ab";
+  const KEYVAL = "abcDEF123_-xyzABC987654";
+  const request = {
+    assetIds: [ID],
+    expiresAt: "2026-12-14T10:00:00.000Z",
+    allowDownload: false,
+  };
+
+  it("posts an INDIVIDUAL link with the expiry, no upload, and NEVER the pictures' metadata, with the key in the header; the answer's id and key come back", async () => {
+    const f = fake([{ status: 201, json: { id: LINK, key: KEYVAL } }]);
+    const r = await new ImmichHttpClient(CONFIG, f.impl).createSharedLink(
+      request,
+    );
+    assert.deepEqual(r, { id: LINK, key: KEYVAL });
+    assert.equal(
+      f.calls[0]!.url,
+      "http://immich.internal:2283/api/shared-links",
+    );
+    assert.equal(f.calls[0]!.method, "POST");
+    assert.equal(f.calls[0]!.headers["x-api-key"], KEY);
+    assert.deepEqual(f.calls[0]!.body, {
+      type: "INDIVIDUAL",
+      assetIds: [ID],
+      expiresAt: "2026-12-14T10:00:00.000Z",
+      allowDownload: false,
+      allowUpload: false,
+      showMetadata: false,
+    });
+  });
+
+  it("the password and the description are sent only when there are some; downloads follow the request", async () => {
+    const f = fake([{ status: 201, json: { id: LINK, key: KEYVAL } }]);
+    await new ImmichHttpClient(CONFIG, f.impl).createSharedLink({
+      ...request,
+      allowDownload: true,
+      password: "titok-szo",
+      description: "Lehabzó",
+    });
+    const body = f.calls[0]!.body as Record<string, unknown>;
+    assert.equal(body.password, "titok-szo");
+    assert.equal(body.description, "Lehabzó");
+    assert.equal(body.allowDownload, true);
+    assert.equal(body.showMetadata, false);
+    assert.equal(body.allowUpload, false);
+    const f2 = fake([{ status: 201, json: { id: LINK, key: KEYVAL } }]);
+    await new ImmichHttpClient(CONFIG, f2.impl).createSharedLink(request);
+    assert.ok(!("password" in (f2.calls[0]!.body as object)));
+    assert.ok(!("description" in (f2.calls[0]!.body as object)));
+  });
+
+  it("an answer without a valid id or a base64url key is bad_response, never a half-made address", async () => {
+    for (const json of [
+      {},
+      { id: LINK },
+      { key: KEYVAL },
+      { id: "nem-uuid", key: KEYVAL },
+      { id: LINK, key: "rövid" },
+      { id: LINK, key: "has space and / slash" },
+      null,
+      "x",
+    ])
+      await assert.rejects(
+        new ImmichHttpClient(
+          CONFIG,
+          fake([{ status: 201, json }]).impl,
+        ).createSharedLink(request),
+        (e: ImmichApiError) => e.code === "bad_response",
+        JSON.stringify(json),
+      );
+  });
+
+  it("a refused key and a missing right are the key's code, never the library's text, and the secrets stay out of the error", async () => {
+    for (const [status, code] of [
+      [401, "unauthorized"],
+      [403, "forbidden"],
+      [500, "upstream_error"],
+    ] as const)
+      await assert.rejects(
+        new ImmichHttpClient(
+          CONFIG,
+          fake([{ status, json: {} }]).impl,
+        ).createSharedLink({
+          ...request,
+          password: "titok-szo",
+        }),
+        (e: Error) =>
+          e instanceof ImmichApiError &&
+          e.code === code &&
+          !e.message.includes(KEY) &&
+          !e.message.includes("titok-szo"),
+        String(status),
+      );
+  });
+});
+
+describe("ImmichHttpClient.deleteSharedLink: one link by its id", () => {
+  const LINK = "5b2f6c1e-1c2d-4e5f-8a9b-0123456789ab";
+
+  it("sends DELETE /shared-links/{id} with the key and answers nothing on success", async () => {
+    const f = fake([{ status: 204, json: null }]);
+    assert.equal(
+      await new ImmichHttpClient(CONFIG, f.impl).deleteSharedLink(LINK),
+      undefined,
+    );
+    assert.equal(
+      f.calls[0]!.url,
+      `http://immich.internal:2283/api/shared-links/${LINK}`,
+    );
+    assert.equal(f.calls[0]!.method, "DELETE");
+    assert.equal(f.calls[0]!.headers["x-api-key"], KEY);
+  });
+
+  it("an id the library does not have (400 or 404) is not_found, a refused key is unauthorized, and an id that is not a UUID is never sent", async () => {
+    for (const status of [400, 404])
+      await assert.rejects(
+        new ImmichHttpClient(
+          CONFIG,
+          fake([{ status, json: {} }]).impl,
+        ).deleteSharedLink(LINK),
+        (e: ImmichApiError) => e.code === "not_found",
+        String(status),
+      );
+    await assert.rejects(
+      new ImmichHttpClient(
+        CONFIG,
+        fake([{ status: 401, json: {} }]).impl,
+      ).deleteSharedLink(LINK),
+      (e: ImmichApiError) => e.code === "unauthorized",
+    );
+    const f = fake([{ status: 204, json: null }]);
+    await assert.rejects(
+      new ImmichHttpClient(CONFIG, f.impl).deleteSharedLink("../shared-links"),
+      (e: ImmichApiError) => e.code === "invalid_query",
+    );
+    assert.equal(f.calls.length, 0);
+  });
+});
