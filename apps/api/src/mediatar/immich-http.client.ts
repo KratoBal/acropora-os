@@ -169,6 +169,15 @@ export function toSearchResult(
   };
 }
 
+/**
+ * WHAT IMMICH SAYS FOR AN ID IT DOES NOT HAVE. Measured on the stage (2026-12-07): `GET /assets/{id}` and `.../thumbnail` answer 400
+ * ("Not found or no asset.read access"), not 404. The id is checked as a UUID before it is sent, so a 400 on these two calls cannot be a
+ * malformed id: it is an asset the library does not have (or the key may not see). 404 stays accepted for another Immich version.
+ */
+function isUnknownAsset(status: number): boolean {
+  return status === 404 || status === 400;
+}
+
 /** Immich over HTTP, with the API key in the `x-api-key` header (the `api_key` security scheme of its OpenAPI document). */
 export class ImmichHttpClient extends ImmichClient {
   private readonly logger = new Logger(ImmichHttpClient.name);
@@ -240,7 +249,7 @@ export class ImmichHttpClient extends ImmichClient {
       throw new ImmichApiError("invalid_query", "the asset id is not a UUID");
     const path = `/assets/${id}`;
     const response = await this.send("GET", path, undefined, true);
-    if (response.status === 404)
+    if (isUnknownAsset(response.status))
       throw new ImmichApiError("not_found", "the asset is not in the library");
     this.failIfNotOk(response, "GET", path);
     let raw: unknown;
@@ -273,7 +282,7 @@ export class ImmichHttpClient extends ImmichClient {
       throw new ImmichApiError("invalid_query", "size is thumbnail or preview");
     const path = `/assets/${id}/thumbnail?size=${size}`;
     const response = await this.send("GET", path, undefined, true);
-    if (response.status === 404)
+    if (isUnknownAsset(response.status))
       throw new ImmichApiError("not_found", "the asset is not in the library");
     this.failIfNotOk(response, "GET", path);
     const contentType =

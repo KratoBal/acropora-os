@@ -89,6 +89,10 @@ optional note and who linked it. Nothing of the picture is stored; the details (
 - Screens: the open-picture dialog of the Mediatar shows where the picture is attached and, with the right, attaches it to a product by name;
   the product page has a "Képek a Mediatárból" card.
 
+**An id Immich does not have answers 400, not 404** (measured on the stage, 2026-12-07, `GET /assets/{id}` and its `/thumbnail`: "Not found or no
+asset.read access"). The client turns a 400 on these two calls into `not_found` (the id is checked as a UUID before it is sent, so it cannot be a
+malformed id); without it a deleted picture showed as `unavailable` instead of `missing`, and a link to an unknown picture answered 502.
+
 ## Tags on the screen (os-mediatar-menu, tag screen)
 
 The tags themselves (tables, the AI runner, the routes) are the back end of task `mediatar-ai-cimkezes`; the contract is `packages/types/src/integrations/media-tags.ts`.

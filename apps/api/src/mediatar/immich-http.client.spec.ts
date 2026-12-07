@@ -504,6 +504,8 @@ describe("ImmichHttpClient.thumbnail", () => {
   it("a 404 is not_found (the asset was deleted), 401 and 403 are the key, other statuses upstream_error", async () => {
     for (const [status, code] of [
       [404, "not_found"],
+      // the real Immich answer for an id it does not have (measured on the stage, 2026-12-07)
+      [400, "not_found"],
       [401, "unauthorized"],
       [403, "forbidden"],
       [500, "upstream_error"],
@@ -625,6 +627,27 @@ describe("ImmichHttpClient.asset", () => {
     assert.equal(a.fileName, "Acropora_001.jpg");
     assert.equal(a.city, "Budapest");
     assert.ok(!JSON.stringify(a).includes("secret/path"));
+  });
+
+  it("an id Immich does not have is not_found: its real answer is 400 (measured on the stage), 404 is accepted too", async () => {
+    for (const status of [400, 404])
+      await assert.rejects(
+        new ImmichHttpClient(
+          CONFIG,
+          fake([
+            {
+              status,
+              json: {
+                message: "Not found or no asset.read access",
+                error: "Bad Request",
+                statusCode: status,
+              },
+            },
+          ]).impl,
+        ).asset(ID),
+        (e: ImmichApiError) => e.code === "not_found",
+        String(status),
+      );
   });
 
   it("a 404 is not_found, a refused key is unauthorized, an id that is not a UUID is invalid_query and never sent", async () => {
