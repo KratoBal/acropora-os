@@ -34,7 +34,10 @@ export interface MediaTaggingBatchSummary {
 /**
  * `GET /mediatar/tagging/progress`: how far the album is. `remaining` is an ESTIMATE: the album's picture count (from the library) minus
  * the pictures the AI finished with (a DONE or REFUSED run). A picture a person already tagged is skipped by the rounds too, and a
- * picture taken out of the album after its run still counts as processed, so the true number can differ either way.
+ * picture taken out of the album after its run still counts as processed, so the true number can differ either way. Two more
+ * (barracuda 68618): a picture parked after its third failed call never becomes DONE or REFUSED, so the remainder does not reach 0 while
+ * there is one; and `processed` does not look at the album, so if `MEDIA_TAGGING_ALBUM_ID` is ever moved to another album, the old
+ * album's processed pictures are subtracted from the new one's count.
  */
 export type MediaTaggingProgress =
   | { albumSet: false; processed: number }
@@ -65,6 +68,9 @@ export function mediaTaggingStopReasonText(reason: string | null): string {
   if (reason === null) return "Még fut, vagy nem zárult le.";
   const known = STOP_REASON_TEXT[reason];
   if (known) return known;
+  // the library answered, the album is gone (a deleted album, or a key that may not read it: #3294); not "did not answer"
+  if (reason === "IMMICH_ALBUM_NOT_FOUND")
+    return "A címkézendő album nem található a fotótárban.";
   if (reason.startsWith("IMMICH_"))
     return `A fotótár nem válaszolt (${reason.slice("IMMICH_".length).toLowerCase()}).`;
   return `Ismeretlen ok: ${reason}.`;

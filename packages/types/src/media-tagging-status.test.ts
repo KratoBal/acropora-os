@@ -33,6 +33,11 @@ describe("mediaTaggingStopReasonText", () => {
       mediaTaggingStopReasonText(null),
       "Még fut, vagy nem zárult le.",
     );
+    // the library answered: the album is not there (barracuda 68618)
+    assert.equal(
+      mediaTaggingStopReasonText("IMMICH_ALBUM_NOT_FOUND"),
+      "A címkézendő album nem található a fotótárban.",
+    );
     assert.equal(
       mediaTaggingStopReasonText("SOMETHING"),
       "Ismeretlen ok: SOMETHING.",
