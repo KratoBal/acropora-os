@@ -27,6 +27,7 @@ const api = vi.hoisted(() => ({
   linkThumbnail: vi.fn(),
   thumbnail: vi.fn(),
   search: vi.fn(),
+  albums: vi.fn(),
   createLink: vi.fn(),
   removeLink: vi.fn(),
 }));
@@ -124,6 +125,7 @@ beforeEach(() => {
   api.linkThumbnail.mockResolvedValue(new Blob(["x"], { type: "image/webp" }));
   api.thumbnail.mockResolvedValue(new Blob(["x"], { type: "image/webp" }));
   api.search.mockResolvedValue(result([asset(1), asset(2)]));
+  api.albums.mockResolvedValue([]);
   api.createLink.mockResolvedValue({ link: link(2), created: true });
   api.removeLink.mockResolvedValue({ ok: true });
   URL.createObjectURL = vi.fn(() => "blob:thumb");
