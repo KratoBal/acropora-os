@@ -173,6 +173,42 @@ A share link gives anyone who holds its address the pictures it names, so the ru
 
 `MEDIA_TAGGING_ENABLED=true` is needed for ANY picture to go to the AI service: the scheduled round and `POST /mediatar/tagging/runs`. `mediaTaggerFromEnv` returns no tagger without it, and a run then answers 503 `not_configured`. Before this, only the scheduled round read the switch, and the manual run depended on the AI url and token alone, which production has for the chat: a user with `mediatar.tag` could have sent pictures to the provider before the owner decided about pictures with people. The stage has the switch on, so nothing changes there.
 
+## The taxon list, version 2: the shop's own species (task mediatar-fajlista-v2)
+
+`MEDIA_TAG_VOCABULARY_VERSION` is `media-vocabulary/v2`. The list (`MEDIA_TAXA`, in `packages/types/src/integrations/media-tags.ts` and `media-taxa-v2.ts`) is the 29 entries of version 1 first,
+**key for key, level for level, parent for parent as written** (a test freezes them: the tags already recorded stay valid), then 286 new entries: 25 groups, 94 genera and 167 species, 315 in all.
+The chain is species -> genus -> group, and the model is told to give the DEEPEST level it is sure of (its instructions in acropora-ai-agent already say so), so a picture it can only place
+as a genus still gets the genus. A search for a group or a genus finds the species under it (`mediaTaxonWithDescendants`).
+
+**Where the species come from:** the shop's own live-animal products (the Halak, Korallok and Gerinctelenek branches), read-only from the test OS's copy of the UNAS import (207 products, 2026-12-07);
+the Latin name is the start of the product title. The Latin name is the English label (what the model is told: nothing is invented); the Hungarian label is the shop's own common name from the title
+when it has a clean one, else the Latin name. A word that is not a species in a title ("frag", "spec", "mix") is never a species. Where the shop's title has a typo or an outdated name the VALID name
+is on the list (barracuda's fact-check, message 68572): Anampses caeruleopunctatus, Calcinus laevimanus, Acropora austera, Tubastraea faulkneri, Mithraculus sculptus, Hymenocera picta, Micromussa lordhowensis.
+Names the revision of which is not certain stay as the shop writes them (Premnas biaculeatus, Periclimenes brevicarpalis, Mirolabrichthys dispar and evansi); they wait for a taxonomy database
+(WoRMS, Eschmeyer) and, once decided, a new version: **a key is never changed or removed in a version.**
+
+**What the AI service accepts** (acropora-ai-agent `apps/api/src/media-tags.ts`): at most 400 taxa (315 now, room for 85), a key in UPPER_SNAKE of at most 64 characters, a name of at most 120 printable
+characters, a parent that is on the list, no circle, a level of SPECIES, GENUS or GROUP; the guard on its answer keeps only keys from the list we sent. The tests of `media-tags.test.ts` pin all of it,
+so a list the service would refuse does not pass CI.
+
+**What it costs per picture (an ESTIMATE, the real number comes from the first runs on the test album).** The service puts the lists into the prompt as JSON text before the picture. Version 1's
+lists were about 3.6 thousand characters and one picture measured 1696 input tokens, which gives about 3.2 characters a token for this JSON. Version 2's taxa are 29 thousand characters (groups 3.4,
+genera 7.7, species 17.8 thousand), so about **9 to 10 thousand tokens of lists a picture, six times the old call**. The lists are the same for every picture and come before it, so a provider that caches a
+repeated prefix charges the repeats less; whether ours does is read off the run rows' tokens. If the real numbers are too high, the narrowing that costs least is two calls: the first with the groups
+and genera only (139 entries, 11 thousand characters, about 3.5 thousand tokens), the second with only the species of the group it found (3 to 22 species of a hobby group, 0.3 to 2.5 thousand characters). That is a
+change of the AI service and of the runner (two calls per picture), so it is not built before the numbers say so.
+
+**Re-tagging a picture that has version 1's tags.** A picture with a DONE run is skipped (`ALREADY_TAGGED`) unless the run says `force: true`, and the scheduled round never asks again (it leaves the processed
+pictures alone), so a re-run is a deliberate manual one. A forced run's answer is written by the same rules as any: a person's tags are never touched, a tag a person turned down stays turned down, a key
+the picture already has from the AI stays. New in this version: **a deeper taxon in the answer gives the AI's earlier tag on its genus or group way** (the first run said ACROPORA, the species run says
+ACROPORA_AUSTERA: the picture ends with the species only, never both for the same animal), unless the person turned the deeper taxon down. An earlier AI tag that is not above the new one stays. **A taxon under one a person turned down is not written at all** (barracuda, #3300): a person who said "ez nem Acropora" keeps that
+true when a re-run names ACROPORA_AUSTERA, because the search for a genus counts its species and the picture would be found again; a turned-down group shuts its whole branch, and another branch of the
+same answer is written. A re-run's answer is the WHOLE answer: if the first run said the genus for a different animal and the re-run names only a species, the genus tag is gone with it.
+
+**To start it on the test album** (one picture a request, a paid call each, under the daily ceiling, `MEDIA_TAGGING_ENABLED=true` and `MEDIA_TAGGING_ALBUM_ID` set): `POST /mediatar/tagging/runs` with
+`{"assetIds": ["<picture id>"], "imageSize": "preview", "detail": "low", "force": true}` (and `"apply": false` first, to see the answer on the run row without writing a tag). The picture must be in the tagging album
+(`NOT_IN_TAGGING_ALBUM` otherwise: `force` does not pass that gate). The run row has the input tokens, which is the measurement of the cost above.
+
 ## The album filter of the search
 
 `GET /mediatar/search?albumId=<uuid>` narrows the search to one album of the library (the library's `albumIds`). It combines with the text, type, date and city filters, and, like them, it also goes with a tag (see the next section but one: the tag then counts inside the album). A malformed id is a 400 before the library is asked; an album the library does not have is a 404 `album_not_found` (see below). The screen's "Album" select lists the library's albums with their picture counts (`GET /mediatar/albums`, the one the share dialog uses) and writes `?album=<id>` to the address; if the albums cannot be loaded the select is not shown and the search still works. The stub's three invented albums hold the first twelve, the next seven and no pictures of its 60, so a search inside an album agrees with its count.

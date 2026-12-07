@@ -1,7 +1,7 @@
 import {
   MEDIA_EQUIPMENT_V1,
   MEDIA_SCENES_V1,
-  MEDIA_TAXA_V1,
+  MEDIA_TAXA,
   isMediaTagKey,
   type MediaTagConfidence,
   type MediaTagKind,
@@ -74,7 +74,7 @@ export interface MediaTagger {
 /** The lists as the AI service takes them: the English label is what the model reads, the Latin name beside it for a taxon. */
 export function taggerVocabulary() {
   return {
-    taxa: MEDIA_TAXA_V1.map((t) => ({
+    taxa: MEDIA_TAXA.map((t) => ({
       key: t.key,
       level: t.level,
       parentKey: t.parentKey,
@@ -97,7 +97,7 @@ const QUALITY_KEYS: Record<string, Record<string, string>> = {
   exposure: { GOOD: "EXPOSURE_GOOD", DARK: "DARK", BLOWN_OUT: "BLOWN_OUT" },
   colorCast: { NONE: "NO_COLOR_CAST", PRESENT: "COLOR_CAST" },
 };
-const LEVEL_OF = new Map(MEDIA_TAXA_V1.map((t) => [t.key, t.level]));
+const LEVEL_OF = new Map(MEDIA_TAXA.map((t) => [t.key, t.level]));
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);

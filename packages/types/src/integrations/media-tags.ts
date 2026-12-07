@@ -8,6 +8,8 @@
  * (fish, soft coral, anemone, invertebrate, alga). Which further species join is a person's decision, not the model's.
  */
 
+import { MEDIA_TAXA_V2_ADDITIONS } from "./media-taxa-v2.js";
+
 export const MEDIA_TAG_KINDS = [
   "TAXON",
   "EQUIPMENT",
@@ -26,7 +28,7 @@ export type MediaTagConfidence = (typeof MEDIA_TAG_CONFIDENCES)[number];
 export const MEDIA_TAXON_LEVELS = ["SPECIES", "GENUS", "GROUP"] as const;
 export type MediaTaxonLevel = (typeof MEDIA_TAXON_LEVELS)[number];
 
-export const MEDIA_TAG_VOCABULARY_VERSION = "media-vocabulary/v1";
+export const MEDIA_TAG_VOCABULARY_VERSION = "media-vocabulary/v2";
 
 export interface MediaTaxonEntry {
   key: string;
@@ -224,6 +226,18 @@ export const MEDIA_TAXA_V1: readonly MediaTaxonEntry[] = [
   taxon("ALGA", "GROUP", null, "alga", null, "macroalga or algae"),
 ];
 
+/**
+ * The taxa, version 2: version 1 unchanged and in front (the tags already written stay valid), then the shop's species, genera and groups
+ * (`media-taxa-v2.ts`). A key is never changed or removed: a change is a version 3.
+ */
+export const MEDIA_TAXA_V2: readonly MediaTaxonEntry[] = [
+  ...MEDIA_TAXA_V1,
+  ...MEDIA_TAXA_V2_ADDITIONS,
+];
+
+/** The taxon list in use: the tagger is told it, a person picks from it, a search walks it. */
+export const MEDIA_TAXA: readonly MediaTaxonEntry[] = MEDIA_TAXA_V2;
+
 /** The kinds of the aquarium equipment record (`AquariumEquipmentKind`, `aquariums/dto/aquarium.dto.ts`), key for key. */
 export const MEDIA_EQUIPMENT_V1: readonly MediaTagEntry[] = [
   { key: "VILAGITAS", labelHu: "világítás", labelEn: "aquarium lighting" },
@@ -379,7 +393,7 @@ export function mediaTagVocabulary(): MediaTagVocabulary {
     version: MEDIA_TAG_VOCABULARY_VERSION,
     taxon: {
       selection: MEDIA_TAG_SELECTION.TAXON,
-      entries: MEDIA_TAXA_V1.map(
+      entries: MEDIA_TAXA.map(
         ({ key, parentKey, level, labelHu, labelLatin }) => ({
           key,
           labelHu,
@@ -413,7 +427,7 @@ export function mediaTagVocabulary(): MediaTagVocabulary {
 }
 
 const KEYS_OF: Record<MediaTagKind, ReadonlySet<string>> = {
-  TAXON: new Set(MEDIA_TAXA_V1.map((t) => t.key)),
+  TAXON: new Set(MEDIA_TAXA.map((t) => t.key)),
   EQUIPMENT: new Set(MEDIA_EQUIPMENT_V1.map((t) => t.key)),
   SCENE: new Set(MEDIA_SCENES_V1.map((t) => t.key)),
   QUALITY: new Set(MEDIA_QUALITY_V1.map((t) => t.key)),
@@ -429,9 +443,21 @@ export function isMediaTagKey(kind: MediaTagKind, key: string): boolean {
 export function mediaTaxonWithDescendants(key: string): string[] {
   const found = [key];
   for (let i = 0; i < found.length; i++)
-    for (const t of MEDIA_TAXA_V1)
-      if (t.parentKey === found[i]) found.push(t.key);
+    for (const t of MEDIA_TAXA) if (t.parentKey === found[i]) found.push(t.key);
   return isMediaTagKey("TAXON", key) ? found : [];
+}
+
+/** Everything ABOVE a taxon: its genus and its groups up to the root (not the taxon itself). A key not on the list has none. */
+export function mediaTaxonAncestors(key: string): string[] {
+  const byKey = new Map(MEDIA_TAXA.map((t) => [t.key, t]));
+  const found: string[] = [];
+  for (
+    let at = byKey.get(key)?.parentKey ?? null;
+    at !== null && found.length < MEDIA_TAXA.length;
+    at = byKey.get(at)?.parentKey ?? null
+  )
+    found.push(at);
+  return found;
 }
 
 /** One tag of one picture, as the screen shows it. `rejected` only on an AI tag a person turned down (the row stays). */

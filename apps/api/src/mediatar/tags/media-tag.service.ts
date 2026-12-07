@@ -9,7 +9,7 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 import {
-  MEDIA_TAXA_V1,
+  MEDIA_TAXA,
   isMediaTagKey,
   mediaTagVocabulary,
   mediaTaxonWithDescendants,
@@ -62,7 +62,7 @@ export function budapestDay(at: Date): string {
   }).format(at);
 }
 
-const LEVEL_OF = new Map(MEDIA_TAXA_V1.map((t) => [t.key, t.level]));
+const LEVEL_OF = new Map(MEDIA_TAXA.map((t) => [t.key, t.level]));
 
 function toView(row: MediaTagRow): MediaTagView {
   return {
