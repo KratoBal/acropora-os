@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
 
 import {
   BadGatewayException,
@@ -19,7 +19,11 @@ import {
 } from "./immich-stub.client.js";
 import type { ImmichClient } from "./immich.client.js";
 import { MediatarSearchQueryDto } from "./mediatar.dto.js";
-import { MediatarService } from "./mediatar.service.js";
+import {
+  ALBUM_IDS_CACHE_ALBUMS,
+  ALBUM_IDS_TTL_MS,
+  MediatarService,
+} from "./mediatar.service.js";
 import type { MediaTagService } from "./tags/media-tag.service.js";
 
 /** THE TAG SEARCH of the Mediatar (os-mediatar-menu; the function is nautilus's `MediaTagService.assetIdsByTag`): the tag table gives the ids, the library the pictures. */
@@ -319,6 +323,103 @@ describe("a tag inside an album (os-mediatar-cimke-album): the album's ids go to
         (e.getResponse() as { code: string }).code === "album_too_large",
     );
     assert.equal(calls.length, 0);
+  });
+});
+
+describe("a tag inside an album remembers the album's picture ids for a minute (barracuda on #3291)", () => {
+  const [FIRST, SECOND] = stubAlbums();
+  /** The stub with the library's searches counted: how many times the album's ids were really read. */
+  const counting = () => {
+    const searches: string[] = [];
+    const client = new (class extends ImmichStubClient {
+      search(query: Parameters<ImmichStubClient["search"]>[0]) {
+        searches.push((query.albumIds ?? []).join(","));
+        return super.search(query);
+      }
+    })();
+    return { client, searches };
+  };
+  const tagIn = (s: MediatarService, albumId: string) =>
+    s.search({ tag: "TAXON:ACROPORA", albumId });
+
+  it("the second search of an album within a minute does not read the library again, another album does, and a minute later it does", async () => {
+    mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+    try {
+      const { client, searches } = counting();
+      const s = new MediatarService(client, fakeTags([A[0]!.id]).tags);
+      await tagIn(s, FIRST!.id);
+      await tagIn(s, FIRST!.id);
+      await tagIn(s, FIRST!.id);
+      assert.equal(searches.length, 1);
+      await tagIn(s, SECOND!.id);
+      assert.equal(searches.length, 2);
+      mock.timers.tick(ALBUM_IDS_TTL_MS - 1);
+      await tagIn(s, FIRST!.id);
+      assert.equal(searches.length, 2);
+      mock.timers.tick(2);
+      await tagIn(s, FIRST!.id);
+      assert.equal(searches.length, 3);
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  it("the remembered ids are the same ones the tag table gets (the cache hands out what was read)", async () => {
+    const { client } = counting();
+    const { tags, calls } = fakeTags([A[0]!.id]);
+    const s = new MediatarService(client, tags);
+    await tagIn(s, FIRST!.id);
+    await tagIn(s, FIRST!.id);
+    assert.deepEqual(calls[1]!.within, calls[0]!.within);
+    assert.deepEqual(
+      [...calls[1]!.within!].sort(),
+      [...stubAlbumAssetIds(FIRST!.id)].sort(),
+    );
+  });
+
+  it("only a success is remembered: an album that is gone is asked again, and two searches at the same moment share one read", async () => {
+    const { client, searches } = counting();
+    const s = new MediatarService(client, fakeTags([A[0]!.id]).tags);
+    const gone = "00000000-0000-4000-9000-0000000fffff";
+    for (let i = 0; i < 2; i++)
+      await assert.rejects(
+        tagIn(s, gone),
+        (e: Error) => e instanceof NotFoundException,
+      );
+    assert.equal(searches.length, 2);
+    searches.length = 0;
+    await Promise.all([
+      tagIn(s, FIRST!.id),
+      tagIn(s, FIRST!.id),
+      tagIn(s, FIRST!.id),
+    ]);
+    assert.equal(searches.length, 1);
+  });
+
+  it("at most ALBUM_IDS_CACHE_ALBUMS albums are remembered, the oldest goes first", async () => {
+    const searches: string[] = [];
+    const client = new (class extends ImmichStubClient {
+      search(query: Parameters<ImmichStubClient["search"]>[0]) {
+        searches.push((query.albumIds ?? []).join(","));
+        return Promise.resolve({
+          items: [{ ...A[0]!, id: "only-one" }],
+          total: 1,
+          totalIsExact: true,
+          page: 1,
+          nextPage: null,
+        });
+      }
+    })();
+    const s = new MediatarService(client, fakeTags([]).tags);
+    const album = (n: number) =>
+      `00000000-0000-4000-9000-${String(n).padStart(12, "0")}`;
+    for (let n = 1; n <= ALBUM_IDS_CACHE_ALBUMS + 1; n++)
+      await tagIn(s, album(n));
+    assert.equal(searches.length, ALBUM_IDS_CACHE_ALBUMS + 1);
+    await tagIn(s, album(ALBUM_IDS_CACHE_ALBUMS + 1)); // the newest is remembered
+    assert.equal(searches.length, ALBUM_IDS_CACHE_ALBUMS + 1);
+    await tagIn(s, album(1)); // the oldest was let go: read again
+    assert.equal(searches.length, ALBUM_IDS_CACHE_ALBUMS + 2);
   });
 });
 

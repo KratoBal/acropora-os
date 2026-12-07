@@ -2844,6 +2844,24 @@ export type {
   PartnerTodoKind,
 } from "./partner-overview.js";
 export type {
+  FollowOptions,
+  FollowResult,
+  PrompterLine,
+  PrompterLineKind,
+  PrompterScript,
+  PrompterWord,
+} from "./teleprompter.js";
+export {
+  followSpeech,
+  normalizePrompterWord,
+  parsePrompterScript,
+  prompterLineOf,
+  prompterNextLineStart,
+  prompterPreviousLineStart,
+  prompterWords,
+  prompterWordsMatch,
+} from "./teleprompter.js";
+export type {
   MediaTaggingBatchSummary,
   MediaTaggingProgress,
   MediaTaggingUsageToday,

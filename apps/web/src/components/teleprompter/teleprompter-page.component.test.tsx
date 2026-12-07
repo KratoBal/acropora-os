@@ -1,0 +1,205 @@
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import type { Session } from "@acropora/types";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { SPEECH_STATE_TEXT, TeleprompterPage } from "./teleprompter-page";
+
+// The page's imports reach the Inter font loader, which only runs inside Next.
+vi.mock("next/font/local", () => ({
+  default: () => ({ className: "pilot-inter-stub" }),
+}));
+const auth = vi.hoisted(() => ({ session: null as Session | null }));
+vi.mock("@/components/auth/auth-provider", () => ({
+  useAuth: () => ({ session: auth.session }),
+}));
+
+const sessionOf = (role: Session["user"]["role"]): Session => ({
+  id: "session-1",
+  token: "token-1",
+  expiresAt: "2099-01-01T00:00:00.000Z",
+  user: {
+    id: "user-1",
+    email: "balazs@acropora.local",
+    displayName: "Balázs",
+    role,
+    customerId: null,
+    supplierId: null,
+  },
+});
+
+const SCRIPT = `KH - TELEPROMPTER
+=== 1. MI A KH? ===
+A KH azt mutatja, mennyi savat tud a víz elkapni.
+A medencében mindig keletkezik egy kevés sav.
+[SZÜNET]
+=== 2. MENNYI A JÓ? ===
+A tengervízben körülbelül hat-hét fok.`;
+
+/** A stand-in for the browser's recogniser: every instance is kept, so a test can speak into the latest one. */
+class FakeRecognition {
+  static instances: FakeRecognition[] = [];
+  lang = "";
+  continuous = false;
+  interimResults = false;
+  maxAlternatives = 0;
+  onresult: ((event: { results: unknown }) => void) | null = null;
+  onerror: ((event: { error: string }) => void) | null = null;
+  onend: (() => void) | null = null;
+  started = 0;
+  aborted = 0;
+  constructor() {
+    FakeRecognition.instances.push(this);
+  }
+  start() {
+    this.started++;
+  }
+  abort() {
+    this.aborted++;
+  }
+  say(transcript: string) {
+    const results = [{ 0: { transcript }, isFinal: false }];
+    act(() =>
+      this.onresult?.({ results: Object.assign(results, { length: 1 }) }),
+    );
+  }
+}
+const latest = () =>
+  FakeRecognition.instances[FakeRecognition.instances.length - 1]!;
+const currentLine = () =>
+  document.querySelector("[data-current='true']")?.textContent;
+
+function startPrompter() {
+  render(<TeleprompterPage />);
+  fireEvent.change(screen.getByLabelText("Szöveg"), {
+    target: { value: SCRIPT },
+  });
+  fireEvent.click(screen.getByText("Súgó indítása"));
+}
+
+beforeEach(() => {
+  auth.session = sessionOf("OWNER");
+  localStorage.clear();
+  FakeRecognition.instances = [];
+});
+afterEach(() => {
+  delete (window as unknown as Record<string, unknown>).webkitSpeechRecognition;
+  delete (navigator as unknown as Record<string, unknown>).wakeLock;
+});
+
+/*
+  WHAT TURNS THIS RED: the page open without mediatar.view; the recogniser started with another language or without continuous and
+  interim results; a heard sentence not moving the highlighted line; the recogniser not restarted after Safari ends it; a refused
+  microphone not leaving the page in manual mode with a sentence; the pedal keys not stepping lines; the screen lock not asked for.
+*/
+describe("Súgó", () => {
+  it("is closed without mediatar.view", () => {
+    auth.session = sessionOf("PARTNER_SERVICE");
+    render(<TeleprompterPage />);
+    expect(screen.getByText("Nincs hozzáférésed a súgóhoz")).toBeTruthy();
+  });
+
+  it("reads the text's chapters, lines and words, and starts only with text", () => {
+    render(<TeleprompterPage />);
+    expect(
+      (screen.getByText("Súgó indítása") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    fireEvent.change(screen.getByLabelText("Szöveg"), {
+      target: { value: SCRIPT },
+    });
+    expect(screen.getByText("2 fejezet, 3 sor, 23 szó")).toBeTruthy();
+  });
+
+  it("steps lines with the pedal's keys, over the pause", () => {
+    startPrompter();
+    expect(currentLine()).toBe(
+      "A KH azt mutatja, mennyi savat tud a víz elkapni.",
+    );
+    fireEvent.keyDown(window, { key: "ArrowDown" });
+    expect(currentLine()).toBe("A medencében mindig keletkezik egy kevés sav.");
+    fireEvent.keyDown(window, { key: "PageDown" });
+    expect(currentLine()).toBe("A tengervízben körülbelül hat-hét fok.");
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    expect(currentLine()).toBe("A medencében mindig keletkezik egy kevés sav.");
+  });
+
+  it("starts the Hungarian recogniser on the press, and follows what it hears", () => {
+    (window as unknown as Record<string, unknown>).webkitSpeechRecognition =
+      FakeRecognition;
+    startPrompter();
+    fireEvent.click(screen.getByText("Indítás"));
+    const rec = latest();
+    expect([rec.lang, rec.continuous, rec.interimResults, rec.started]).toEqual(
+      ["hu-HU", true, true, 1],
+    );
+    rec.say("a medencében mindig keletkezik");
+    expect(currentLine()).toBe("A medencében mindig keletkezik egy kevés sav.");
+    rec.say("a tengervízben körülbelül hat hét");
+    expect(currentLine()).toBe("A tengervízben körülbelül hat-hét fok.");
+  });
+
+  it("restarts the recogniser when the browser ends it, and not after a stop", async () => {
+    (window as unknown as Record<string, unknown>).webkitSpeechRecognition =
+      FakeRecognition;
+    startPrompter();
+    fireEvent.click(screen.getByText("Indítás"));
+    act(() => latest().onend?.());
+    await waitFor(() => expect(FakeRecognition.instances.length).toBe(2));
+    expect(latest().started).toBe(1);
+    expect(screen.getByText(/újraindítva 1×/)).toBeTruthy();
+    fireEvent.click(screen.getByText("Megállítás"));
+    expect(latest().aborted).toBe(1);
+  });
+
+  it("a refused microphone says so and leaves the page in manual mode", () => {
+    (window as unknown as Record<string, unknown>).webkitSpeechRecognition =
+      FakeRecognition;
+    startPrompter();
+    fireEvent.click(screen.getByText("Indítás"));
+    act(() => latest().onerror?.({ error: "not-allowed" }));
+    expect(screen.getByRole("alert").textContent).toBe(
+      SPEECH_STATE_TEXT.denied,
+    );
+    expect(screen.getByText("Gyorsabban")).toBeTruthy();
+  });
+
+  it("without a recogniser it says so, and manual mode remains", () => {
+    startPrompter();
+    fireEvent.click(screen.getByText("Indítás"));
+    expect(screen.getByRole("alert").textContent).toBe(
+      SPEECH_STATE_TEXT.unsupported,
+    );
+    expect(screen.getByText("Lassabban")).toBeTruthy();
+  });
+
+  it("asks for the screen lock while running", async () => {
+    const release = vi.fn(() => Promise.resolve());
+    const request = vi.fn(() => Promise.resolve({ release }));
+    (navigator as unknown as Record<string, unknown>).wakeLock = { request };
+    (window as unknown as Record<string, unknown>).webkitSpeechRecognition =
+      FakeRecognition;
+    startPrompter();
+    fireEvent.click(screen.getByText("Indítás"));
+    await waitFor(() => expect(request).toHaveBeenCalledWith("screen"));
+    fireEvent.click(screen.getByText("Megállítás"));
+    await waitFor(() => expect(release).toHaveBeenCalled());
+  });
+
+  it("mirrors the text for the glass by default, and keeps the text in the browser", () => {
+    startPrompter();
+    const text = screen
+      .getByTestId("sugo")
+      .querySelector("[style]") as HTMLElement;
+    expect(text.style.transform).toBe("scaleX(-1)");
+    fireEvent.click(screen.getByText("Tükrözés ki"));
+    expect(text.style.transform).toBe("");
+    expect(
+      JSON.parse(localStorage.getItem("acropora.sugo.v1") ?? "{}").text,
+    ).toBe(SCRIPT);
+  });
+});
