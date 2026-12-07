@@ -65,7 +65,7 @@ export class MediatarSearchQueryDto {
   @MaxLength(100)
   country?: string;
 
-  /** One album of the library: the search is narrowed to the pictures in it (the library's `albumIds`). Combines with the other filters, not with a tag. */
+  /** One album of the library: the search is narrowed to the pictures in it (the library's `albumIds`). Combines with the other filters, and with a tag (the tag then counts within the album). */
   @IsOptional()
   @IsUUID()
   albumId?: string;

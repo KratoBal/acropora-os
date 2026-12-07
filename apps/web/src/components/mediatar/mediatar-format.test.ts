@@ -60,7 +60,7 @@ describe("mediaSearchParams: only what was filled in goes into the request", () 
     ).toBe(false);
   });
 
-  it("an album goes in as albumId next to the other filters, but a tag stands alone and leaves it out", () => {
+  it("an album goes in as albumId next to the other filters, and next to a tag, which leaves the other filters out", () => {
     const album = "00000000-0000-4000-9000-000000000001";
     expect(
       Object.fromEntries(
@@ -73,9 +73,23 @@ describe("mediaSearchParams: only what was filled in goes into the request", () 
       albumId: album,
     });
     expect(
-      mediaSearchParams({ ...NONE, album, tag: "TAXON:ACROPORA" }, 1).has(
-        "albumId",
+      Object.fromEntries(
+        mediaSearchParams(
+          { ...NONE, album, tag: "TAXON:ACROPORA", city: "Szeged", text: "x" },
+          1,
+        ),
       ),
+    ).toEqual({
+      page: "1",
+      size: String(MEDIA_PAGE_SIZE),
+      tag: "TAXON:ACROPORA",
+      albumId: album,
+    });
+    expect(
+      mediaSearchParams(
+        { ...NONE, album: OWN_PICTURES, tag: "TAXON:ACROPORA" },
+        1,
+      ).has("albumId"),
     ).toBe(false);
   });
 

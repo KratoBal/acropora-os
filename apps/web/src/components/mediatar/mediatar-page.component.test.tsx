@@ -369,10 +369,10 @@ describe("MediatarPage: the album filter", () => {
     });
   });
 
-  it("a tag in the address searches by the tag alone: no album, not even the default", async () => {
+  it("a tag in the address with no album searches the whole library by the tag: no default album, and the album select offers 'bármelyik'", async () => {
     api.albums.mockResolvedValue(ALBUMS);
     api.tagVocabulary.mockResolvedValue(TAG_VOCABULARY);
-    navigation.search = new URLSearchParams("tag=TAXON:ACROPORA");
+    navigation.search = new URLSearchParams("tag=TAXON:ACROPORA&q=koral");
     render(<MediatarPage />);
     await screen.findByText("Acropora_1.jpg");
     expect(Object.fromEntries(api.search.mock.calls[0]![1])).toEqual({
@@ -380,20 +380,66 @@ describe("MediatarPage: the album filter", () => {
       size: "48",
       tag: "TAXON:ACROPORA",
     });
-    expect(screen.queryByLabelText("Album")).toBeNull();
+    const select = (await screen.findByLabelText("Album")) as HTMLSelectElement;
+    await waitFor(() => expect(select.options.length).toBe(3));
+    expect([...select.options].map((o) => o.textContent)).toEqual([
+      "Album: bármelyik",
+      "Bemutató: korallok (12)",
+      "Bemutató: eszközök (7)",
+    ]);
+    expect(select.value).toBe("");
   });
 
-  it("choosing a tag drops the album with the other filters", async () => {
+  it("a tag and an album in the address go to the search together, and the text, city and type are left out", async () => {
     api.albums.mockResolvedValue(ALBUMS);
     api.tagVocabulary.mockResolvedValue(TAG_VOCABULARY);
-    navigation.search = new URLSearchParams(`album=${ALBUM_A}`);
+    navigation.search = new URLSearchParams(
+      `tag=TAXON:ACROPORA&album=${ALBUM_A}&city=Szeged&type=VIDEO`,
+    );
     render(<MediatarPage />);
-    const tag = (await screen.findByLabelText("Címke")) as HTMLSelectElement;
-    fireEvent.change(tag, { target: { value: "TAXON:ACROPORA" } });
+    await screen.findByText("Acropora_1.jpg");
+    expect(Object.fromEntries(api.search.mock.calls[0]![1])).toEqual({
+      page: "1",
+      size: "48",
+      tag: "TAXON:ACROPORA",
+      albumId: ALBUM_A,
+    });
+    // an album chosen is the same select; changing it writes the address and stays inside the tag
+    const select = (await screen.findByLabelText("Album")) as HTMLSelectElement;
+    await waitFor(() => expect(select.value).toBe(ALBUM_A));
+    fireEvent.change(select, { target: { value: "" } });
     expect(navigation.replace).toHaveBeenCalledWith(
-      "/mediatar?tag=TAXON%3AACROPORA",
+      "/mediatar?tag=TAXON%3AACROPORA&city=Szeged&type=VIDEO",
       { scroll: false },
     );
+  });
+
+  it("choosing a tag keeps the album the screen showed (the chosen one or the default), drops text, type, date and city, and the own pictures mean no album", async () => {
+    api.albums.mockResolvedValue(ALBUMS);
+    api.tagVocabulary.mockResolvedValue(TAG_VOCABULARY);
+    const pick = async (search: string) => {
+      navigation.search = new URLSearchParams(search);
+      navigation.replace.mockClear();
+      const view = render(<MediatarPage />);
+      const tag = (await screen.findByLabelText("Címke")) as HTMLSelectElement;
+      await waitFor(() =>
+        expect(
+          (screen.getByLabelText("Album") as HTMLSelectElement).options.length,
+        ).toBe(3),
+      );
+      fireEvent.change(tag, { target: { value: "TAXON:ACROPORA" } });
+      const written = navigation.replace.mock.calls.at(-1)![0] as string;
+      view.unmount();
+      return written;
+    };
+    expect(await pick(`album=${ALBUMS[1]!.id}&city=Szeged&q=koral`)).toBe(
+      `/mediatar?album=${ALBUMS[1]!.id}&tag=TAXON%3AACROPORA`,
+    );
+    // nothing in the address: the screen showed the default (first) album, so the tag searches inside it
+    expect(await pick("")).toBe(
+      `/mediatar?tag=TAXON%3AACROPORA&album=${ALBUM_A}`,
+    );
+    expect(await pick("album=own")).toBe("/mediatar?tag=TAXON%3AACROPORA");
   });
 });
 
@@ -564,7 +610,7 @@ describe("MediatarPage: typing and opening", () => {
     );
   });
 
-  it("a tag in the address is the only filter of the request, the other filters are not shown, and the open picture has the tags panel", async () => {
+  it("a tag in the address takes none of the text, type, date or city filters (they are not shown), and the open picture has the tags panel", async () => {
     api.tagVocabulary.mockResolvedValue(TAG_VOCABULARY);
     navigation.search = new URLSearchParams("tag=TAXON:ACROPORA&q=koral");
     render(<MediatarPage />);
@@ -574,7 +620,9 @@ describe("MediatarPage: typing and opening", () => {
       size: "48",
       tag: "TAXON:ACROPORA",
     });
-    expect(screen.getByText(/A címke-szűrő egyedül áll/)).toBeTruthy();
+    expect(
+      screen.getByText(/A címke-szűrő a szöveggel, a fajtával/),
+    ).toBeTruthy();
     expect(screen.queryByLabelText("Város")).toBeNull();
     fireEvent.click(screen.getByLabelText("Acropora_1.jpg, megnyitás"));
     expect(await screen.findByRole("region", { name: "Címkék" })).toBeTruthy();

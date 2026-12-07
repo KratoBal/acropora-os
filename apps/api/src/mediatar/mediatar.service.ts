@@ -58,7 +58,13 @@ const LIBRARY_CONCURRENCY = 5;
 
 const TAG_FILTER = /^([A-Z]+):([A-Z0-9_]{1,80})$/;
 
-/** The filters of the library's own search; a tag search takes none of them (the page and the size it does). */
+/**
+ * The most pictures an album may have for a tag to be combined with it: the album's ids are read from the library (200 a call) and
+ * handed to the tag table. Past this the search says so instead of reading on.
+ */
+const ALBUM_IDS_CAP = 5000;
+
+/** The filters of the library's own search that a tag search takes none of (the page and the size it does; the album it does too). */
 const LIBRARY_FILTERS = [
   "text",
   "fileName",
@@ -68,7 +74,6 @@ const LIBRARY_FILTERS = [
   "takenBefore",
   "city",
   "country",
-  "albumId",
 ] as const;
 
 @Injectable()
@@ -96,7 +101,8 @@ export class MediatarService {
   /**
    * THE TAG SEARCH. The pictures come from the OS's own tag table (`MediaTagService.assetIdsByTag`: the ids of one page and the exact total,
    * a taxon with everything under it); what each picture looks like comes from the library, one `GET /assets/{id}` per id, five at a
-   * time. The tag stands ALONE: the library's search cannot filter an id set, so the other filters could not be applied under paging.
+   * time. The tag takes no text, type, date or city filter: the library's search cannot filter an id set, so they could not be applied under
+   * paging. An ALBUM it does take: the album's picture ids are read from the library and the tag table counts and pages within them.
    * A picture the library no longer has is left out of the page (the count stays the tag table's); any other failure of the library is
    * the search's failure, so a half-filled page is never passed off as the whole.
    */
@@ -112,16 +118,25 @@ export class MediatarService {
       });
     if (LIBRARY_FILTERS.some((name) => query[name] !== undefined))
       throw new BadRequestException({
-        message: "the tag filter stands alone: no other filter with it",
+        message:
+          "the tag filter takes no filter but an album: no text, type, date or city with it",
         code: "invalid_query",
       });
     const page = query.page ?? 1;
     const size = query.size ?? 50;
+    const within =
+      query.albumId === undefined
+        ? undefined
+        : await this.albumPictureIds(query.albumId);
+    // an album with no pictures has no tagged ones: the tag table is not asked
+    if (within?.length === 0)
+      return { items: [], total: 0, totalIsExact: true, page, nextPage: null };
     const { ids, total } = await this.tags.assetIdsByTag(
       match[1] as MediaTagKind,
       match[2]!,
       page,
       size,
+      within,
     );
     const found = await this.mapped(() =>
       mapLimited(ids, LIBRARY_CONCURRENCY, async (id) => {
@@ -144,6 +159,25 @@ export class MediatarService {
       page,
       nextPage: page * size < total ? page + 1 : null,
     };
+  }
+
+  /** The ids of every picture in an album (the library's search, 200 a page), for a tag search inside it. */
+  private async albumPictureIds(albumId: string): Promise<string[]> {
+    const ids: string[] = [];
+    let page = 1;
+    for (;;) {
+      const result = await this.mapped(() =>
+        this.client.search({ albumIds: [albumId], page, size: 200 }),
+      );
+      ids.push(...result.items.map((asset) => asset.id));
+      if (result.nextPage === null || result.items.length === 0) return ids;
+      if (ids.length >= ALBUM_IDS_CAP)
+        throw new BadRequestException({
+          message: `the album has ${ALBUM_IDS_CAP} pictures or more: a tag cannot be combined with it`,
+          code: "album_too_large",
+        });
+      page = result.nextPage;
+    }
   }
 
   /** The library's albums, for the album picker (the share screen). */
