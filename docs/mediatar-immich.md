@@ -114,3 +114,18 @@ each picture's details come from the library, one `GET /assets/{id}` per id, **f
 (`text`, `fileName`, `description`, `type`, `takenAfter`, `takenBefore`, `city`, `country`, `albumIds`) is 400; `page` and `size` go with it. A picture the library no longer
 has is left out of the page (the count stays the tag table's); any other failure of the library fails the search (502 or 503), so a half-filled page is never passed off as
 the whole. `totalIsExact` is always true here (the set is ours), so the screen says "N találat", not "több mint N".
+
+## Share links (os-mediatar-menu, share links; the rules are acrobot's, 68170)
+
+A share link gives anyone who holds its address the pictures it names, so the rules are the OS's, enforced on the server whatever the form sends:
+
+- **Expiry required:** `expiresInDays`, 7 by default, 1 to 30 (the library gets the date). A link that never expires is not made.
+- **Password optional**, passed to the library and **never stored** (the row only remembers `hasPassword`). **Downloads are off** unless asked for. **The pictures' metadata is never shown** (`showMetadata: false`: the EXIF holds the place) and nothing can be uploaded: the client fixes both, the caller cannot change them.
+- **Pictures only for now** (1 to 50 a link, each checked in the library first: one it does not have is 404 and nothing is made). Album links are a later step (they need an album picker).
+- **The log:** every making and every revoking is a `MediaShareEvent` row (who, when, which pictures, the expiry), written in the **same transaction** as the link row, append-only. A revoked link keeps its `MediaShareLink` row (`revokedAt`, `revokedBy`): it is the log. Two revokes at once write one log row.
+- **The OS revokes only links it made** (a row in `MediaShareLink`), by the library's own link id (`DELETE /shared-links/{id}`). It never lists or deletes the key's other links, which matters because `sharedLink.delete` can delete every link of the key's account. A link the library no longer has is revoked here too; any other library failure leaves the row alone (the link may still be alive).
+- **If the row cannot be written after the library made the link**, the library's link is removed again (best effort), so a link nobody recorded does not stay alive.
+- **Right:** `mediatar.share` (OWNER and ADMIN by their role, NOT the MANAGER), on every route, **the list included** (the address is the secret). Routes: `GET /mediatar/shares?assetId=`, `POST /mediatar/shares`, `POST /mediatar/shares/:id/revoke` (a POST: the row stays).
+- **The address receivers open** is `IMMICH_SHARE_BASE_URL` + `/share/` + the library's key. It is the library's PUBLIC address (https only), not the private one the OS calls (`IMMICH_BASE_URL`). Unset (or not an https address): the share routes answer 503 `not_configured` and nothing is made. In the stub mode the address is a made-up one (`https://stub.invalid`) that opens nothing.
+- **Key rights:** `sharedLink.create`, `sharedLink.read` and `sharedLink.delete` (already in the seven). The OS uses `create` and `delete`; it never calls `GET /shared-links`.
+- **Screen:** the open-picture dialog has a "Megosztás linkkel" panel for who has the right: the expiry choice (1, 3, 7, 14, 30 days), a password, a note, the download switch, the made address (copyable), the picture's links with their state (Aktív, Lejárt, Visszavonva) and the maker, and "Visszavonás" (asks first).

@@ -5,6 +5,8 @@ import type {
   MediaLinkCreateInput,
   MediaLinkSubjectType,
   MediaLinkView,
+  MediaShareCreateInput,
+  MediaShareLinkView,
   MediaTagAddInput,
   MediaTagView,
   MediaTagVocabulary,
@@ -63,6 +65,27 @@ export const mediatarApi = {
       `/mediatar/links/${encodeURIComponent(linkId)}`,
       token,
       { method: "DELETE" },
+    );
+  },
+  /** A mi megosztási linkjeink (egy képé, vagy mind): a címük a titok, ezért csak a mediatar.share jogú kapja. */
+  shares(token: string, assetId?: string, signal?: AbortSignal) {
+    const query = assetId ? `?assetId=${encodeURIComponent(assetId)}` : "";
+    return apiRequest<MediaShareLinkView[]>(`/mediatar/shares${query}`, token, {
+      signal,
+    });
+  },
+  createShare(token: string, input: MediaShareCreateInput) {
+    return apiRequest<MediaShareLinkView>("/mediatar/shares", token, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+  /** Visszavonás: a sor megmarad (a napló), csak az állapota változik. */
+  revokeShare(token: string, shareId: string) {
+    return apiRequest<MediaShareLinkView>(
+      `/mediatar/shares/${encodeURIComponent(shareId)}/revoke`,
+      token,
+      { method: "POST" },
     );
   },
   /** A zárt címke-szótárak, magyar címkékkel. Ha a szerveren még nincs (404), a képernyő nem mutat címkét. */

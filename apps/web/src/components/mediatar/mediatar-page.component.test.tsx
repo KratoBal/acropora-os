@@ -44,6 +44,7 @@ const api = vi.hoisted(() => ({
   removeLink: vi.fn(),
   tagVocabulary: vi.fn(),
   assetTags: vi.fn(),
+  shares: vi.fn(),
 }));
 vi.mock("@/lib/api/mediatar", () => ({ mediatarApi: api }));
 vi.mock("@/lib/api/products", () => ({
@@ -164,6 +165,7 @@ beforeEach(() => {
   // the tags are off until the server has the vocabulary route: 404 by default
   api.tagVocabulary.mockRejectedValue(new ApiError("x", 404));
   api.assetTags.mockResolvedValue([]);
+  api.shares.mockResolvedValue([]);
   URL.createObjectURL = vi.fn(() => "blob:thumb");
   URL.revokeObjectURL = vi.fn();
 });
@@ -427,6 +429,29 @@ describe("MediatarPage: typing and opening", () => {
     fireEvent.click(screen.getByLabelText("Acropora_1.jpg, megnyitás"));
     expect(await screen.findByRole("region", { name: "Címkék" })).toBeTruthy();
     expect(api.assetTags).toHaveBeenCalledWith(
+      "token-1",
+      asset(1).id,
+      expect.anything(),
+    );
+  });
+
+  it("the share panel is for OWNER and ADMIN only: a MANAGER, who may tag and link, does not see it, and the list of links is not even asked for", async () => {
+    auth.role = "MANAGER";
+    const manager = render(<MediatarPage />);
+    fireEvent.click(await screen.findByLabelText("Acropora_1.jpg, megnyitás"));
+    await screen.findByRole("dialog", { name: "Acropora_1.jpg" });
+    expect(
+      screen.queryByRole("region", { name: "Megosztás linkkel" }),
+    ).toBeNull();
+    expect(api.shares).not.toHaveBeenCalled();
+    manager.unmount();
+    auth.role = "ADMIN";
+    render(<MediatarPage />);
+    fireEvent.click(await screen.findByLabelText("Acropora_1.jpg, megnyitás"));
+    expect(
+      await screen.findByRole("region", { name: "Megosztás linkkel" }),
+    ).toBeTruthy();
+    expect(api.shares).toHaveBeenCalledWith(
       "token-1",
       asset(1).id,
       expect.anything(),
