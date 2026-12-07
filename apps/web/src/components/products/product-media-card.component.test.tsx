@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import type { MediaLinkView } from "@acropora/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -126,6 +127,21 @@ describe("ProductMediaCard", () => {
     fireEvent.click(
       await screen.findByRole("button", {
         name: "Leválasztás: Acropora_001.jpg",
+      }),
+    );
+    // the question comes first: nothing is removed until it is answered
+    const question = await screen.findByRole("dialog", {
+      name: "Leválasztod a képet a termékről?",
+    });
+    expect(api.removeLink).not.toHaveBeenCalled();
+    fireEvent.click(within(question).getByRole("button", { name: "Mégsem" }));
+    expect(api.removeLink).not.toHaveBeenCalled();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Leválasztás: Acropora_001.jpg" }),
+    );
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Leválasztás",
       }),
     );
     await waitFor(() => expect(api.removeLink).toHaveBeenCalledWith("t", "l1"));

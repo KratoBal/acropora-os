@@ -366,7 +366,12 @@ function MediaDetail({
   useEffect(() => {
     closeRef.current?.focus();
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      // a question opened over this dialog (detaching a link) answers Escape itself: only the topmost dialog closes
+      if (
+        event.key === "Escape" &&
+        document.querySelectorAll('[role="dialog"]').length <= 1
+      )
+        onClose();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);

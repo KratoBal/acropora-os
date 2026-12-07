@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import type { MediaLinkView } from "@acropora/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -136,7 +137,7 @@ describe("MediaAssetLinks: attaching and detaching", () => {
     expect(products.list).not.toHaveBeenCalled();
   });
 
-  it("detaches a link by its id and reads the list again", async () => {
+  it("asks before detaching: Cancel changes nothing, Confirm removes the link by its id and reads the list again", async () => {
     api.assetLinks.mockResolvedValue([link()]);
     renderLinks();
     fireEvent.click(
@@ -144,8 +145,24 @@ describe("MediaAssetLinks: attaching and detaching", () => {
         name: "Leválasztás: Acropora tenuis",
       }),
     );
+    const question = await screen.findByRole("dialog", {
+      name: "Leválasztod a képet a termékről?",
+    });
+    expect(within(question).getByText(/Acropora tenuis/)).toBeTruthy();
+    fireEvent.click(within(question).getByRole("button", { name: "Mégsem" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(api.removeLink).not.toHaveBeenCalled();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Leválasztás: Acropora tenuis" }),
+    );
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Leválasztás",
+      }),
+    );
     await waitFor(() => expect(api.removeLink).toHaveBeenCalledWith("t", "l1"));
     await waitFor(() => expect(api.assetLinks).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("a refused attach shows the reason and does not claim success", async () => {

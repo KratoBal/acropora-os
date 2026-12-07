@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, PilotButton } from "@acropora/ui";
+import { Alert, ConfirmDialog, PilotButton } from "@acropora/ui";
 import type { MediaLinkView } from "@acropora/types";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
@@ -32,6 +32,8 @@ export function ProductMediaCard({
   const [links, setLinks] = useState<MediaLinkView[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // the picture whose detaching waits for the answer of the question
+  const [asking, setAsking] = useState<MediaLinkView | null>(null);
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -63,6 +65,7 @@ export function ProductMediaCard({
     setError(null);
     try {
       await mediatarApi.removeLink(token, link.id);
+      setAsking(null);
       await load();
     } catch (cause) {
       setError(
@@ -132,7 +135,7 @@ export function ProductMediaCard({
               <PilotButton
                 variant="secondary"
                 disabled={busy}
-                onClick={() => void remove(link)}
+                onClick={() => setAsking(link)}
                 aria-label={`Leválasztás: ${link.asset?.fileName ?? link.assetId}`}
               >
                 Leválasztás
@@ -141,6 +144,16 @@ export function ProductMediaCard({
           </li>
         ))}
       </ul>
+      <ConfirmDialog
+        open={asking !== null}
+        title="Leválasztod a képet a termékről?"
+        consequence="A kép nem látszik többé ezen a terméken. A fájl az Immichben marad, nem törlődik."
+        recovery="Visszaállítható: a Mediatárban a kép újra hozzákapcsolható a termékhez."
+        confirmLabel="Leválasztás"
+        busy={busy}
+        onConfirm={() => asking && void remove(asking)}
+        onCancel={() => setAsking(null)}
+      />
     </section>
   );
 }

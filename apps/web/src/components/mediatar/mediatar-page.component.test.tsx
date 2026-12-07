@@ -350,6 +350,41 @@ describe("MediatarPage: typing and opening", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
+  it("Escape over the detaching question closes only the question, the open picture stays", async () => {
+    api.assetLinks.mockResolvedValue([
+      {
+        id: "l1",
+        assetId: asset(1).id,
+        subjectType: "PRODUCT",
+        subjectId: "p1",
+        subjectLabel: "Acropora tenuis",
+        note: null,
+        createdAt: "2026-12-07T09:00:00.000Z",
+        createdByName: null,
+        asset: null,
+        assetState: "ok",
+      },
+    ]);
+    render(<MediatarPage />);
+    fireEvent.click(await screen.findByLabelText("Acropora_1.jpg, megnyitás"));
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Leválasztás: Acropora tenuis",
+      }),
+    );
+    await screen.findByRole("dialog", {
+      name: "Leválasztod a képet a termékről?",
+    });
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: /Leválasztod/ })).toBeNull(),
+    );
+    expect(screen.getByRole("dialog", { name: "Acropora_1.jpg" })).toBeTruthy();
+    // and a second Escape closes the picture
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
   it("an offline asset says the file cannot be reached in Immich", async () => {
     api.search.mockResolvedValue(result([asset(3, { isOffline: true })]));
     render(<MediatarPage />);
