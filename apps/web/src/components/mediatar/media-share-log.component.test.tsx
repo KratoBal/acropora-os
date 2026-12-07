@@ -183,6 +183,15 @@ describe("the log's format", () => {
     expect(budapestDayEndIso("2026-12-31")).toBe("2026-12-31T23:00:00.000Z");
   });
 
+  it("the two switch days (barracuda on #3285): the day is 23 hours in spring and 25 in autumn, its start and end each on its own side", () => {
+    // spring forward, 2026-03-29 01:00 UTC: the day starts in winter time and ends in summer time
+    expect(budapestDayStartIso("2026-03-29")).toBe("2026-03-28T23:00:00.000Z");
+    expect(budapestDayEndIso("2026-03-29")).toBe("2026-03-29T22:00:00.000Z");
+    // fall back, 2026-10-25 01:00 UTC: the day starts in summer time and ends in winter time
+    expect(budapestDayStartIso("2026-10-25")).toBe("2026-10-24T22:00:00.000Z");
+    expect(budapestDayEndIso("2026-10-25")).toBe("2026-10-25T23:00:00.000Z");
+  });
+
   it("the subject: one picture, several, an album", () => {
     expect(shareLogSubject(entry({ assetIds: ["a"] }))).toBe("1 kép");
     expect(shareLogSubject(entry())).toBe("3 kép");

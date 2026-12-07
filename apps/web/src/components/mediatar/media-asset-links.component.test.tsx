@@ -71,6 +71,45 @@ describe("MediaAssetLinks: where the picture is attached", () => {
     expect(await screen.findByText("Törölt termék")).toBeTruthy();
   });
 
+  it("a service ticket and a worksheet show as such, with a link to their own page; a deleted one says what it was; the detach button stays on the product link only (a service photo is detached from its record's page)", async () => {
+    api.assetLinks.mockResolvedValue([
+      link(),
+      link({
+        id: "l2",
+        subjectType: "SERVICE_JOB",
+        subjectId: "job-9",
+        subjectLabel: "SZ-2026-0009",
+      }),
+      link({
+        id: "l3",
+        subjectType: "WORKSHEET",
+        subjectId: "ws-4",
+        subjectLabel: "MK-2026-0004",
+      }),
+      link({
+        id: "l4",
+        subjectType: "WORKSHEET",
+        subjectId: "ws-5",
+        subjectLabel: null,
+      }),
+    ]);
+    renderLinks();
+    expect(
+      (
+        await screen.findByRole("link", { name: "Hibajegy: SZ-2026-0009" })
+      ).getAttribute("href"),
+    ).toBe("/szerviz/hibajegyek/job-9");
+    expect(
+      screen
+        .getByRole("link", { name: "Munkalap: MK-2026-0004" })
+        .getAttribute("href"),
+    ).toBe("/szerviz/munkalapok/ws-4");
+    expect(screen.getByRole("link", { name: "Törölt munkalap" })).toBeTruthy();
+    expect(
+      screen.getAllByRole("button", { name: /^Leválasztás/ }),
+    ).toHaveLength(1);
+  });
+
   it("a failed load shows the Hungarian message for the code, not the raw error", async () => {
     api.assetLinks.mockRejectedValue(new ApiError("x", 502, "unreachable"));
     renderLinks();

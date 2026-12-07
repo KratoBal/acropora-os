@@ -10,9 +10,12 @@ import {
 } from "@nestjs/common";
 import { plainToInstance } from "class-transformer";
 import { validate } from "class-validator";
-import { PERMISSIONS } from "@acropora/types";
+import { PERMISSIONS, type AuthenticatedUser } from "@acropora/types";
 
-import { REQUIRED_PERMISSIONS_KEY } from "../auth/decorators/require-permissions.decorator.js";
+import {
+  REQUIRED_ANY_PERMISSIONS_KEY,
+  REQUIRED_PERMISSIONS_KEY,
+} from "../auth/decorators/require-permissions.decorator.js";
 import { ImmichApiError } from "./immich-api.error.js";
 import { ImmichStubClient } from "./immich-stub.client.js";
 import { MediaLinkService } from "./media-link.service.js";
@@ -33,7 +36,7 @@ const controller = (client: ImmichClient = new ImmichStubClient()) =>
   );
 
 describe("MediatarController: every route needs mediatar.view", () => {
-  it("every route carries the permission (making or removing a link also the right to manage the record), and nothing else is exposed", () => {
+  it("every route carries its gate, and nothing else is exposed: the library routes need mediatar.view; the routes that serve links by the record's kind let EITHER the library right or the service right in (the service then decides by the kind: media-link-access.ts)", () => {
     const proto = MediatarController.prototype as unknown as Record<
       string,
       unknown
@@ -44,6 +47,7 @@ describe("MediatarController: every route needs mediatar.view", () => {
     assert.deepEqual(routes.sort(), [
       "albums",
       "createLink",
+      "linkThumbnail",
       "linksOf",
       "linksOfAsset",
       "removeLink",
@@ -51,14 +55,31 @@ describe("MediatarController: every route needs mediatar.view", () => {
       "status",
       "thumbnail",
     ]);
-    for (const name of routes)
-      assert.deepEqual(
-        Reflect.getMetadata(REQUIRED_PERMISSIONS_KEY, proto[name] as object),
-        name === "createLink" || name === "removeLink"
-          ? [PERMISSIONS.MEDIATAR_VIEW, PERMISSIONS.PRODUCTS_MANAGE]
-          : [PERMISSIONS.MEDIATAR_VIEW],
-        name,
-      );
+    const anyOf: Record<string, string[]> = {
+      linksOf: [PERMISSIONS.MEDIATAR_VIEW, PERMISSIONS.SERVICE_VIEW],
+      linkThumbnail: [PERMISSIONS.MEDIATAR_VIEW, PERMISSIONS.SERVICE_VIEW],
+      removeLink: [PERMISSIONS.MEDIATAR_VIEW, PERMISSIONS.SERVICE_MANAGE],
+    };
+    for (const name of routes) {
+      const target = proto[name] as object;
+      if (anyOf[name]) {
+        assert.deepEqual(
+          Reflect.getMetadata(REQUIRED_ANY_PERMISSIONS_KEY, target),
+          anyOf[name],
+          name,
+        );
+        assert.equal(
+          Reflect.getMetadata(REQUIRED_PERMISSIONS_KEY, target),
+          undefined,
+          `${name}: an any-of route has no all-of gate besides`,
+        );
+      } else
+        assert.deepEqual(
+          Reflect.getMetadata(REQUIRED_PERMISSIONS_KEY, target),
+          [PERMISSIONS.MEDIATAR_VIEW],
+          name,
+        );
+    }
   });
 });
 
@@ -97,6 +118,27 @@ describe("MediatarController: the answers", () => {
       controller().thumbnail("00000000-0000-4000-8000-0000000fffff"),
       (e: Error) => e instanceof NotFoundException,
     );
+  });
+});
+
+describe("MediatarController: the picture through a link", () => {
+  const ANY = {
+    id: "u1",
+    email: "u@example.invalid",
+    displayName: "U",
+    role: "MANAGER",
+    customerId: null,
+    supplierId: null,
+    permissions: [PERMISSIONS.MEDIATAR_VIEW],
+  } as unknown as AuthenticatedUser;
+
+  it("a size other than thumbnail or preview is 400 before the link is even looked up (the answers for a link are the service's: media-link.service.spec.ts)", async () => {
+    for (const bad of ["original", "fullsize", "", "THUMBNAIL", "../x"])
+      await assert.rejects(
+        controller().linkThumbnail("any-link", ANY, bad),
+        (e: Error) => e instanceof BadRequestException,
+        bad,
+      );
   });
 });
 

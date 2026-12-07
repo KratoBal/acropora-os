@@ -53,7 +53,7 @@ import { MediaTaggingScheduler } from "./tags/media-tagging.scheduler.js";
     MediaShareService,
     MediaShareLogRepository,
     MediaShareLogService,
-    // the tags (mediatar-ai-cimkezes): the tagger is null without the AI service's url and token, and a run then answers 503
+    // the tags (mediatar-ai-cimkezes): the tagger is null without MEDIA_TAGGING_ENABLED=true AND the AI service's url and token, and a run then answers 503
     MediaTagRepository,
     MediaTagService,
     // the scheduled tagging (plan point 5): OFF unless MEDIA_TAGGING_ENABLED is exactly true

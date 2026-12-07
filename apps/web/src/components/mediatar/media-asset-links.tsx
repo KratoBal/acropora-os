@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError } from "@/lib/api/client";
 import { mediatarApi } from "@/lib/api/mediatar";
 import { productApi } from "@/lib/api/products";
-import { mediaErrorMessage } from "./mediatar-format";
+import { linkTarget, mediaErrorMessage } from "./mediatar-format";
 
 const messageOf = (cause: unknown): string =>
   cause instanceof ApiError
@@ -119,12 +119,13 @@ export function MediaAssetLinks({
             className="flex items-center justify-between gap-2 text-sm"
           >
             <Link
-              href={`/products/${link.subjectId}`}
+              href={linkTarget(link).href}
               className="min-w-0 truncate text-pilot-blue-700 hover:underline"
             >
-              {link.subjectLabel ?? "Törölt termék"}
+              {linkTarget(link).text}
             </Link>
-            {canManage ? (
+            {/* a szerviz-kapcsolatot a hibajegy és a munkalap oldaláról lehet leválasztani (a jog a rekord fajtájáé), innen csak a termékét */}
+            {canManage && link.subjectType === "PRODUCT" ? (
               <PilotButton
                 variant="secondary"
                 disabled={busy}

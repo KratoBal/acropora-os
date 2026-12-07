@@ -13,6 +13,7 @@ import {
   aiChatConfig,
 } from "../../integrations/ai-chat/ai-chat.config.js";
 import { unavailableReason } from "../../knowledge-base/extraction/claim-extractor.js";
+import { MEDIA_TAGGING_ENABLED_ENV } from "./media-tagging.config.js";
 
 /**
  * THE AI SERVICE'S PICTURE TAGGER OVER HTTP (acropora-ai-agent `POST /v1/media-tags`, #154; task mediatar-ai-cimkezes). The OS sends one
@@ -210,10 +211,17 @@ export class HttpMediaTagger implements MediaTagger {
   }
 }
 
-/** The tagger from the environment, or `null`: no AI base url and token, no call. */
+/**
+ * The tagger from the environment, or `null`: no call without BOTH the switch and the AI base url and token.
+ *
+ * The switch is exactly `MEDIA_TAGGING_ENABLED=true`, the same one the scheduled run reads. It gates the manual run too, because the AI
+ * url and token are set on production for the chat, and every picture a run sends goes to the AI provider; people in pictures are not
+ * to be sent before the owner decides. A run without the switch answers 503 `not_configured`, as without the url.
+ */
 export function mediaTaggerFromEnv(
   environment: NodeJS.ProcessEnv,
 ): MediaTagger | null {
+  if (environment[MEDIA_TAGGING_ENABLED_ENV] !== "true") return null;
   const config = aiChatConfig(environment);
   return config ? new HttpMediaTagger(config.baseUrl, config.token) : null;
 }

@@ -28,6 +28,21 @@ import { PilotServiceJobDetailPage } from "./pilot-service-job-detail-page";
  * ezt pedig a `PilotDelegatedColleaguesCard`) -- lásd ugyanezt a mockot
  * a `pilot-theme-root.component.test.tsx`-ben.
  */
+// the Mediatar images card (os-mediatar-szerviz-foto) asks the Mediatar API: its own spec covers it, the page tests leave it out
+vi.mock("@/components/mediatar/service-record-media-card", () => ({
+  ServiceRecordMedia: ({
+    subjectType,
+    subjectId,
+  }: {
+    subjectType: string;
+    subjectId: string;
+  }) => (
+    <div
+      data-testid="service-record-media"
+      data-subject={`${subjectType}:${subjectId}`}
+    />
+  ),
+}));
 vi.mock("next/font/local", () => ({
   default: () => ({ className: "pilot-inter-stub" }),
 }));
@@ -327,6 +342,26 @@ describe("PilotServiceJobDetailPage -- MAINTENANCE panelek", () => {
     sheets.attachable.mockReset().mockResolvedValue({ items: [] });
     sheets.assignableUsers.mockReset().mockResolvedValue({ items: [] });
     sheets.departments.mockReset().mockResolvedValue({ items: [] });
+  });
+
+  it("carries the Mediatar images card for THIS ticket (os-mediatar-szerviz-foto), on the ticket and on the maintenance sheet", async () => {
+    api.detail.mockResolvedValue(detail());
+    const ticket = render(<PilotServiceJobDetailPage jobId="job-1" />);
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("service-record-media").getAttribute("data-subject"),
+      ).toBe("SERVICE_JOB:job-1"),
+    );
+    ticket.unmount();
+    api.detail.mockResolvedValue(
+      detail({ kind: "MAINTENANCE", source: CONTRACT_SOURCE }),
+    );
+    render(<PilotServiceJobDetailPage jobId="job-1" />);
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("service-record-media").getAttribute("data-subject"),
+      ).toBe("SERVICE_JOB:job-1"),
+    );
   });
 
   it("MAINTENANCE jegyen megjeleníti mindkét karbantartás-panelt", async () => {

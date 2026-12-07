@@ -70,6 +70,26 @@ export const mediatarApi = {
       { method: "DELETE" },
     );
   },
+  /**
+   * Egy KAPCSOLT kép bélyegképe a kapcsolaton át: a szerviz-kapcsolat képét a mediatar.view nélküli szervizes is látja (a könyvtár nem
+   * nyílik meg neki). Csak a kis kép; a nagy előnézet a könyvtáré.
+   */
+  async linkThumbnail(
+    token: string,
+    linkId: string,
+    signal?: AbortSignal,
+  ): Promise<Blob> {
+    const response = await fetch(
+      `${API_PREFIX}/mediatar/links/${encodeURIComponent(linkId)}/thumbnail?size=thumbnail`,
+      {
+        credentials: "same-origin",
+        headers: apiAuthHeaders(token),
+        signal,
+      },
+    );
+    if (!response.ok) throw await apiErrorOf(response);
+    return response.blob();
+  },
   /** A fotótár albumai az album-választóhoz (a legutóbb változott elöl). */
   albums(token: string, signal?: AbortSignal) {
     return apiRequest<MediaLibraryAlbum[]>("/mediatar/albums", token, {

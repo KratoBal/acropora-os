@@ -14,6 +14,21 @@ import { PilotWorksheetDetailPage } from "./pilot-worksheet-detail-page";
  * The embedded widgets are stubbed: each has its own spec, and this one is
  * about the page around them.
  */
+// the Mediatar images card (os-mediatar-szerviz-foto) asks the Mediatar API: its own spec covers it, the page tests leave it out
+vi.mock("@/components/mediatar/service-record-media-card", () => ({
+  ServiceRecordMedia: ({
+    subjectType,
+    subjectId,
+  }: {
+    subjectType: string;
+    subjectId: string;
+  }) => (
+    <div
+      data-testid="service-record-media"
+      data-subject={`${subjectType}:${subjectId}`}
+    />
+  ),
+}));
 vi.mock("next/font/local", () => ({
   default: () => ({ className: "pilot-inter-stub" }),
 }));
@@ -190,6 +205,15 @@ beforeEach(() => {
 });
 
 describe("PilotWorksheetDetailPage -- redesign", () => {
+  it("carries the Mediatar images card for THIS worksheet (os-mediatar-szerviz-foto)", async () => {
+    api.detail.mockResolvedValue(sheet());
+    render(<PilotWorksheetDetailPage worksheetId="ws-1" />);
+    await screen.findByText("Hiba feltárása");
+    expect(
+      screen.getByTestId("service-record-media").getAttribute("data-subject"),
+    ).toBe("WORKSHEET:ws-1");
+  });
+
   it("shows no price anywhere on the sheet", async () => {
     api.detail.mockResolvedValue(sheet());
     const { container } = render(
