@@ -2854,6 +2854,8 @@ export type {
   PrompterLineKind,
   PrompterScript,
   PrompterWord,
+  VoiceGateOptions,
+  VoiceGateState,
 } from "./teleprompter.js";
 export {
   followSpeech,
@@ -2864,6 +2866,9 @@ export {
   prompterPreviousLineStart,
   prompterWords,
   prompterWordsMatch,
+  samplesToDb,
+  VOICE_GATE_CLOSED,
+  voiceGateStep,
 } from "./teleprompter.js";
 export type {
   MediaTaggingBatchSummary,

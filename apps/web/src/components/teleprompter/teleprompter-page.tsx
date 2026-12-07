@@ -26,6 +26,7 @@ import {
   type SpeechFollowError,
   type SpeechFollowState,
 } from "./use-speech-follow";
+import { useVoiceLevel, type VoiceLevelState } from "./use-voice-level";
 import { useWakeLock } from "./use-wake-lock";
 
 /**
@@ -47,9 +48,13 @@ const ANCHOR = 0.32; // the highlighted line's place: a third of the height, nea
 interface Settings {
   fontSize: number;
   mirrored: boolean;
-  mode: "voice" | "manual";
+  /** voice: the recogniser follows the words; level: the text moves while the microphone hears speech (acrobot 68660); manual. */
+  mode: "voice" | "level" | "manual";
   speed: number;
   stopAtPause: boolean;
+  /** The level mode's gate: the opening threshold (dBFS) and how long a silence stops the text (ms). */
+  levelThresholdDb: number;
+  silenceMs: number;
 }
 const DEFAULT_SETTINGS: Settings = {
   fontSize: 56,
@@ -57,6 +62,8 @@ const DEFAULT_SETTINGS: Settings = {
   mode: "voice",
   speed: 40,
   stopAtPause: true,
+  levelThresholdDb: -42,
+  silenceMs: 800,
 };
 
 function loadStored(): { text: string; settings: Settings } {
@@ -80,11 +87,12 @@ export const SPEECH_STATE_TEXT: Record<SpeechFollowState, string> = {
   idle: "A hangkövetés áll.",
   listening: "Hallgatom.",
   unsupported:
-    "Ez a böngésző nem ismeri a hangfelismerést. A kézi görgetés működik.",
-  denied: "A böngésző nem engedte a hangfelismerést. A kézi görgetés működik.",
+    "Ez a böngésző nem ismeri a hangfelismerést. A hangszint-mód vagy a kézi mód működik.",
+  denied:
+    "A böngésző nem engedte a hangfelismerést. A hangszint-mód vagy a kézi mód működik.",
   "restart-blocked":
-    "A böngésző nem engedte a hangfelismerés újraindítását. Nyomd meg újra az Indítást.",
-  error: "A hangfelismerés leállt. A kézi görgetés működik.",
+    "A böngésző nem engedte a hangfelismerés újraindítását. Nyomd meg újra az Indítást, vagy válts hangszint-módra.",
+  error: "A hangfelismerés leállt. A hangszint-mód vagy a kézi mód működik.",
 };
 
 /**
@@ -104,6 +112,35 @@ const SPEECH_ERROR_ADVICE: Record<string, string> = {
     "A magyar nyelvű felismerés ezen az eszközön nem érhető el.",
   "bad-grammar": "A felismerő nem fogadta el a beállítást.",
 };
+
+/** The recogniser's states that end the following; the bar then offers the level mode and the manual one. */
+const SPEECH_FAILED = new Set<SpeechFollowState>([
+  "unsupported",
+  "denied",
+  "restart-blocked",
+  "error",
+]);
+
+/**
+ * THE LEVEL MODE'S OWN STATES. Its refusal is the MICROPHONE's (getUserMedia), not the recogniser's and not Dictation's: the bar says
+ * which, so the two are not mixed up again.
+ */
+export const LEVEL_STATE_TEXT: Record<VoiceLevelState, string> = {
+  idle: "A hangszint-figyelés áll.",
+  listening: "Figyelem a hangszintet.",
+  unsupported:
+    "Ez a böngésző nem adja oda a mikrofont a lapnak. A kézi görgetés működik.",
+  denied:
+    "A mikrofon nincs engedélyezve ennek a lapnak (ez a mikrofon-engedély, nem a Diktálás). A kézi görgetés működik.",
+  "no-microphone": "Nincs elérhető mikrofon az eszközön.",
+  error: "A mikrofon nem indult el.",
+};
+const LEVEL_FAILED = new Set<VoiceLevelState>([
+  "unsupported",
+  "denied",
+  "no-microphone",
+  "error",
+]);
 
 export function speechErrorText(error: SpeechFollowError): string {
   const advice =
@@ -215,7 +252,16 @@ export function TeleprompterPage() {
                 checked={settings.mode === "voice"}
                 onChange={() => setSettings((s) => ({ ...s, mode: "voice" }))}
               />
-              Hangra (a mikrofon hallgatja, hol tartasz)
+              Szövegkövetés (a beszédfelismerő hallgatja, hol tartasz)
+            </label>
+            <label className="flex items-center gap-2 text-sm text-pilot-grey-700">
+              <input
+                type="radio"
+                name="sugo-mod"
+                checked={settings.mode === "level"}
+                onChange={() => setSettings((s) => ({ ...s, mode: "level" }))}
+              />
+              Hangszint (amíg beszélsz, halad; csendben megáll)
             </label>
             <label className="flex items-center gap-2 text-sm text-pilot-grey-700">
               <input
@@ -291,6 +337,7 @@ function Prompter({
   const lineRefs = useRef<(HTMLParagraphElement | null)[]>([]);
   const passedPause = useRef<number>(-1);
   const voice = settings.mode === "voice";
+  const level = settings.mode === "level";
 
   const onHeard = useCallback(
     (heard: string) =>
@@ -298,6 +345,10 @@ function Prompter({
     [script],
   );
   const speech = useSpeechFollow(onHeard);
+  const voiceLevel = useVoiceLevel({
+    thresholdDb: settings.levelThresholdDb,
+    releaseMs: settings.silenceMs,
+  });
   const wake = useWakeLock(running);
   const currentLine = prompterLineOf(script, position);
 
@@ -313,9 +364,10 @@ function Prompter({
     });
   }, [voice, currentLine]);
 
-  // manual mode: the text moves at the set speed; the line at the anchor becomes the position; a pause can stop it
+  // manual mode, and the level mode while it hears speech: the text moves at the set speed; the line at the anchor becomes the
+  // position; a pause can stop it
   useEffect(() => {
-    if (voice || !running) return;
+    if (voice || !running || (level && !voiceLevel.speaking)) return;
     let frame = 0;
     let last = performance.now();
     const tick = (now: number) => {
@@ -343,7 +395,15 @@ function Prompter({
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [voice, running, settings.speed, settings.stopAtPause, script]);
+  }, [
+    voice,
+    level,
+    voiceLevel.speaking,
+    running,
+    settings.speed,
+    settings.stopAtPause,
+    script,
+  ]);
 
   // the microphone starts here, in the click or the key press: Safari asks for it only on a user gesture
   const toggle = useCallback(() => {
@@ -351,8 +411,29 @@ function Prompter({
       if (running) speech.stop();
       else speech.start();
     }
+    if (level) {
+      if (running) voiceLevel.stop();
+      else void voiceLevel.start();
+    }
     setRunning(!running);
-  }, [voice, running, speech]);
+  }, [voice, level, running, speech, voiceLevel]);
+
+  const leave = useCallback(() => {
+    speech.stop();
+    voiceLevel.stop();
+    onClose();
+  }, [speech, voiceLevel, onClose]);
+
+  // a mode change from the bar's offer: whatever ran stops, the new mode starts with the next tap
+  const switchMode = useCallback(
+    (mode: Settings["mode"]) => {
+      speech.stop();
+      voiceLevel.stop();
+      setRunning(false);
+      onSettings((s) => ({ ...s, mode }));
+    },
+    [speech, voiceLevel, onSettings],
+  );
 
   const step = useCallback(
     (direction: 1 | -1) => {
@@ -376,35 +457,57 @@ function Prompter({
       else if (["ArrowDown", "ArrowRight", "PageDown"].includes(event.key))
         step(1);
       else if (["ArrowUp", "ArrowLeft", "PageUp"].includes(event.key)) step(-1);
-      else if (event.key === "Escape") {
-        speech.stop();
-        onClose();
-      } else return;
+      else if (event.key === "Escape") leave();
+      else return;
       event.preventDefault();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [toggle, step, speech, onClose]);
+  }, [toggle, step, leave]);
 
-  // a recogniser that is missing or refused leaves the page in manual mode, stopped; a refused automatic restart only stops it: a tap
-  // on Indítás starts it again from a gesture
+  // a recogniser that is missing or refused, or a refused restart, stops it; the bar OFFERS the level mode and the manual one, it does
+  // not switch by itself (acrobot 68660)
+  const speechFailed = voice && SPEECH_FAILED.has(speech.state);
   useEffect(() => {
-    if (!voice) return;
-    if (
-      speech.state === "unsupported" ||
-      speech.state === "denied" ||
-      speech.state === "error"
-    ) {
-      setRunning(false);
-      onSettings((s) => ({ ...s, mode: "manual" }));
-    } else if (speech.state === "restart-blocked") setRunning(false);
-  }, [voice, speech.state, onSettings]);
+    if (speechFailed) setRunning(false);
+  }, [speechFailed]);
+  // the microphone itself refused (or missing): the level mode stops and says so, in its own words
+  const levelFailed = level && LEVEL_FAILED.has(voiceLevel.state);
+  useEffect(() => {
+    if (levelFailed) setRunning(false);
+  }, [levelFailed]);
 
   const status = voice
     ? `${SPEECH_STATE_TEXT[speech.state]}${speech.restarts > 0 ? ` (újraindítva ${speech.restarts}×)` : ""}`
-    : running
-      ? "Kézi görgetés."
-      : "Áll. Szóköz: indítás.";
+    : level
+      ? `${running ? (voiceLevel.speaking ? "Beszéd: halad." : "Csend: áll.") : "Áll. Szóköz: indítás."} Szint: ${voiceLevel.levelDb} dB, küszöb: ${settings.levelThresholdDb} dB, csend: ${settings.silenceMs} ms.`
+      : running
+        ? "Kézi görgetés."
+        : "Áll. Szóköz: indítás.";
+  const speechBar =
+    voice &&
+    ((speech.state !== "idle" && speech.state !== "listening") ||
+      speech.lastError)
+      ? [
+          speech.state !== "idle" && speech.state !== "listening"
+            ? SPEECH_STATE_TEXT[speech.state]
+            : "",
+          speech.lastError ? speechErrorText(speech.lastError) : "",
+        ]
+          .filter(Boolean)
+          .join(" ")
+      : "";
+  const levelBar =
+    level && voiceLevel.state !== "idle" && voiceLevel.state !== "listening"
+      ? [
+          LEVEL_STATE_TEXT[voiceLevel.state],
+          voiceLevel.error
+            ? `Hibakód: ${voiceLevel.error.code}${voiceLevel.error.message ? `, üzenet: „${voiceLevel.error.message}”` : ""}.`
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" ")
+      : "";
 
   return (
     <div
@@ -434,20 +537,27 @@ function Prompter({
           ))}
         </div>
       </div>
-      {(speech.state !== "idle" && speech.state !== "listening") ||
-      speech.lastError ? (
-        <div
-          role="alert"
-          className="bg-amber-900/90 px-4 py-2 text-sm text-amber-50"
-        >
-          {[
-            speech.state !== "idle" && speech.state !== "listening"
-              ? SPEECH_STATE_TEXT[speech.state]
-              : "",
-            speech.lastError ? speechErrorText(speech.lastError) : "",
-          ]
-            .filter(Boolean)
-            .join(" ")}
+      {speechBar || levelBar ? (
+        <div className="flex flex-wrap items-center gap-2 bg-amber-900/90 px-4 py-2 text-sm text-amber-50">
+          <span role="alert">{speechBar || levelBar}</span>
+          {speechFailed ? (
+            <>
+              <ControlButton
+                label="Hangszint-mód"
+                onClick={() => switchMode("level")}
+              />
+              <ControlButton
+                label="Kézi mód"
+                onClick={() => switchMode("manual")}
+              />
+            </>
+          ) : null}
+          {levelFailed ? (
+            <ControlButton
+              label="Kézi mód"
+              onClick={() => switchMode("manual")}
+            />
+          ) : null}
         </div>
       ) : null}
       <div className="flex flex-wrap items-center gap-2 border-t border-white/10 bg-black/90 px-3 py-2 text-sm">
@@ -475,6 +585,46 @@ function Prompter({
             }))
           }
         />
+        {level ? (
+          <>
+            <ControlButton
+              label="Küszöb −"
+              onClick={() =>
+                onSettings((s) => ({
+                  ...s,
+                  levelThresholdDb: Math.max(-70, s.levelThresholdDb - 3),
+                }))
+              }
+            />
+            <ControlButton
+              label="Küszöb +"
+              onClick={() =>
+                onSettings((s) => ({
+                  ...s,
+                  levelThresholdDb: Math.min(-15, s.levelThresholdDb + 3),
+                }))
+              }
+            />
+            <ControlButton
+              label="Csend −"
+              onClick={() =>
+                onSettings((s) => ({
+                  ...s,
+                  silenceMs: Math.max(300, s.silenceMs - 200),
+                }))
+              }
+            />
+            <ControlButton
+              label="Csend +"
+              onClick={() =>
+                onSettings((s) => ({
+                  ...s,
+                  silenceMs: Math.min(3000, s.silenceMs + 200),
+                }))
+              }
+            />
+          </>
+        ) : null}
         {!voice ? (
           <>
             <ControlButton
@@ -498,13 +648,7 @@ function Prompter({
           label={settings.mirrored ? "Tükrözés ki" : "Tükrözés be"}
           onClick={() => onSettings((s) => ({ ...s, mirrored: !s.mirrored }))}
         />
-        <ControlButton
-          label="Vissza"
-          onClick={() => {
-            speech.stop();
-            onClose();
-          }}
-        />
+        <ControlButton label="Vissza" onClick={leave} />
         <span className="ml-auto text-xs text-white/60" aria-live="polite">
           {status}
           {running && wake.available && !wake.held
