@@ -31,14 +31,28 @@ describe("the test double answers like the real client does", () => {
     assert.ok(all.every((a) => a.description?.startsWith("Demo:")));
   });
 
-  it("pages newest first, with the total of the whole search and the next page number", async () => {
+  it("pages newest first, with the count known so far (exact only on the last page) and the next page number", async () => {
     const first = await stub.search({ size: 25 });
     assert.deepEqual(
-      [first.items.length, first.total, first.page, first.nextPage],
-      [25, 60, 1, 2],
+      [
+        first.items.length,
+        first.total,
+        first.totalIsExact,
+        first.page,
+        first.nextPage,
+      ],
+      [25, 25, false, 1, 2],
     );
     const last = await stub.search({ size: 25, page: 3 });
-    assert.deepEqual([last.items.length, last.nextPage], [10, null]);
+    assert.deepEqual(
+      [last.items.length, last.total, last.totalIsExact, last.nextPage],
+      [10, 60, true, null],
+    );
+    const past = await stub.search({ size: 25, page: 9 });
+    assert.deepEqual(
+      [past.items.length, past.total, past.totalIsExact],
+      [0, 0, true],
+    );
     const dates = first.items.map((a) => a.takenAt);
     assert.deepEqual([...dates].sort().reverse(), dates);
     const seen = new Set<string>();
@@ -79,8 +93,8 @@ describe("the test double answers like the real client does", () => {
     );
     const none = await stub.search({ text: "no such thing" });
     assert.deepEqual(
-      [none.items.length, none.total, none.nextPage],
-      [0, 0, null],
+      [none.items.length, none.total, none.totalIsExact, none.nextPage],
+      [0, 0, true, null],
     );
   });
 
