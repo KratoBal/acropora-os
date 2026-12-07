@@ -103,15 +103,15 @@ no environment variable. With the vocabulary:
   rejected AI tags struck through and restorable. With `mediatar.tag`: reject (reversible, no question), restore, add a tag from the closed list, delete a HUMAN tag (asks first,
   because it is a DELETE call);
 - the filter bar has a "Címke" select (kinds as groups, Hungarian labels). Choosing a tag writes `tag=<KIND>:<KEY>` (for example `TAXON:ACROPORA`) to the address and
-  **clears the other filters**: the tag filter stands alone, because the library's search cannot filter an id set, so the other filters could not be applied under paging.
-  Its payoff is an exact count.
+  **clears the text, type, date and city filters** (the library's search cannot filter an id set, so they could not be applied under paging) and **keeps the album** the
+  screen showed: the tag then searches inside that album (the "Album" select, with "Album: bármelyik" for the whole library). Its payoff is an exact count.
 
 ### The tag search on the server
 
 `GET /mediatar/search?tag=<KIND>:<KEY>` (for example `TAXON:ACROPORA`; capitals, validated by the query DTO and again by the service). The ids of one page and the
 **exact** total come from the OS's own tag table (`MediaTagService.assetIdsByTag`; a taxon finds everything under it, a rejected AI tag does not count, a human one does);
-each picture's details come from the library, one `GET /assets/{id}` per id, **five at a time** (`mapLimited`). The tag stands alone: any library filter next to it
-(`text`, `fileName`, `description`, `type`, `takenAfter`, `takenBefore`, `city`, `country`, `albumIds`) is 400; `page` and `size` go with it. A picture the library no longer
+each picture's details come from the library, one `GET /assets/{id}` per id, **five at a time** (`mapLimited`). The tag takes no library filter but an album: `text`, `fileName`,
+`description`, `type`, `takenAfter`, `takenBefore`, `city` or `country` next to it is 400; `page` and `size` go with it, and so does `albumId` (below). A picture the library no longer
 has is left out of the page (the count stays the tag table's); any other failure of the library fails the search (502 or 503), so a half-filled page is never passed off as
 the whole. `totalIsExact` is always true here (the set is ours), so the screen says "N találat", not "több mint N".
 
@@ -175,8 +175,12 @@ A share link gives anyone who holds its address the pictures it names, so the ru
 
 ## The album filter of the search
 
-`GET /mediatar/search?albumId=<uuid>` narrows the search to one album of the library (the library's `albumIds`). It combines with the text, type, date and city filters, and, like them, it cannot go with a tag (a tag search stands alone: 400). A malformed id is a 400 before the library is asked; an album the library does not have gives an empty page. The screen's "Album" select lists the library's albums with their picture counts (`GET /mediatar/albums`, the one the share dialog uses) and writes `?album=<id>` to the address; if the albums cannot be loaded the select is not shown and the search still works. The stub's three invented albums hold the first twelve, the next seven and no pictures of its 60, so a search inside an album agrees with its count.
+`GET /mediatar/search?albumId=<uuid>` narrows the search to one album of the library (the library's `albumIds`). It combines with the text, type, date and city filters, and, like them, it also goes with a tag (see the next section but one: the tag then counts inside the album). A malformed id is a 400 before the library is asked; an album the library does not have gives an empty page. The screen's "Album" select lists the library's albums with their picture counts (`GET /mediatar/albums`, the one the share dialog uses) and writes `?album=<id>` to the address; if the albums cannot be loaded the select is not shown and the search still works. The stub's three invented albums hold the first twelve, the next seven and no pictures of its 60, so a search inside an album agrees with its count.
 
 ### What a search covers when no album is chosen (the live fix)
 
-A search without an album covers the library account's OWN pictures only (see above). The live business account owns nothing and sees one shared album, so a search without an album came back empty there (measured by acrobot on the live OS, 2026-12-07: `/mediatar/albums` listed "Mediatár próba" with 93 pictures, every search 0). The stage account owns its pictures, which is why the stage showed them. So the Mediatár screen and the service picture picker now wait for `GET /mediatar/albums` and, when the address has no album, search the FIRST album of the library; the select also offers "Saját képek (albumon kívül)" (`album=own`, no `albumId` sent) for an account that owns pictures. With no albums at all, or when the list cannot be loaded, the search runs on the own pictures as before. A tag search stands alone and takes no album. An empty answer on the own pictures says the library's pictures are in albums.
+A search without an album covers the library account's OWN pictures only (see above). The live business account owns nothing and sees one shared album, so a search without an album came back empty there (measured by acrobot on the live OS, 2026-12-07: `/mediatar/albums` listed "Mediatár próba" with 93 pictures, every search 0). The stage account owns its pictures, which is why the stage showed them. So the Mediatár screen and the service picture picker now wait for `GET /mediatar/albums` and, when the address has no album, search the FIRST album of the library; the select also offers "Saját képek (albumon kívül)" (`album=own`, no `albumId` sent) for an account that owns pictures. With no albums at all, or when the list cannot be loaded, the search runs on the own pictures as before. A tag search takes an album only when one is chosen (no default album: without one the tag searches the whole library). An empty answer on the own pictures says the library's pictures are in albums.
+
+### A tag inside an album
+
+`GET /mediatar/search?tag=<KIND>:<KEY>&albumId=<uuid>`: the tag counts and pages INSIDE the album. The library cannot filter an id set, and the tag table (the OS's own) knows nothing of albums, so the server reads the album's picture ids from the library (its search with `albumIds`, 200 a call) and hands them to the tag table as `within` (`MediaTagService.assetIdsByTag(..., within)`, `assetId IN (...)` for the page and `= ANY(...)` for the exact count). An album with no pictures, or one the library does not have, is an empty exact page without a tag-table query. An album of 5000 pictures or more is a 400 `album_too_large` (the ids are not read on without end). The cost is the album's ids read once per search: one library call for an album of up to 200 pictures.

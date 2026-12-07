@@ -145,8 +145,12 @@ export function MediatarPage() {
   const { albums, ready: albumsReady } = useMediaAlbums(token, canView);
 
   const tagActive = parseTagFilter(applied.tag) !== null;
-  // a címke egyedül áll: album nélkül megy; egyébként a választott album, vagy az alapértelmezett
-  const album = tagActive ? "" : effectiveAlbum(applied.album, albums);
+  // a címkével az album csak akkor megy, ha ki van választva (a "bármelyik" az egész könyvtár); címke nélkül a választott album, vagy az alapértelmezett
+  const album = tagActive
+    ? applied.album === OWN_PICTURES
+      ? ""
+      : applied.album
+    : effectiveAlbum(applied.album, albums);
   const searchReady = tagActive || applied.album !== "" || albumsReady;
   const query = useMemo(
     () => mediaSearchParams({ ...applied, album }, page),
@@ -236,8 +240,8 @@ export function MediatarPage() {
         <div className="flex flex-wrap items-center gap-3">
           {tagActive ? (
             <p className="min-w-[240px] flex-[2_1_320px] text-sm text-pilot-grey-600">
-              A címke-szűrő egyedül áll: a szöveg, a fajta, a dátum, a város és
-              az album szűrője ilyenkor nem működik.
+              A címke-szűrő a szöveggel, a fajtával, a dátummal és a várossal
+              nem kombinálható; az albummal igen.
             </p>
           ) : (
             <>
@@ -303,39 +307,42 @@ export function MediatarPage() {
                   className="h-10"
                 />
               </div>
-              {albums.length ? (
-                <PilotSelect
-                  chevron
-                  aria-label="Album"
-                  value={album}
-                  onChange={(value) =>
-                    update({ album: value || null, page: null })
-                  }
-                  className="min-w-[170px] flex-[1_1_190px] [&_select]:h-10"
-                >
-                  {albums.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name} ({item.assetCount})
-                    </option>
-                  ))}
-                  <option value={OWN_PICTURES}>
-                    Saját képek (albumon kívül)
-                  </option>
-                  {album !== OWN_PICTURES &&
-                  !albums.some((item) => item.id === album) ? (
-                    <option value={album}>Album (már nem található)</option>
-                  ) : null}
-                </PilotSelect>
-              ) : null}
             </>
           )}
+          {albums.length ? (
+            <PilotSelect
+              chevron
+              aria-label="Album"
+              value={album}
+              onChange={(value) => update({ album: value || null, page: null })}
+              className="min-w-[170px] flex-[1_1_190px] [&_select]:h-10"
+            >
+              {tagActive ? <option value="">Album: bármelyik</option> : null}
+              {albums.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name} ({item.assetCount})
+                </option>
+              ))}
+              {tagActive ? null : (
+                <option value={OWN_PICTURES}>
+                  Saját képek (albumon kívül)
+                </option>
+              )}
+              {album &&
+              album !== OWN_PICTURES &&
+              !albums.some((item) => item.id === album) ? (
+                <option value={album}>Album (már nem található)</option>
+              ) : null}
+            </PilotSelect>
+          ) : null}
           {vocabulary ? (
             <PilotSelect
               chevron
               aria-label="Címke"
               value={tagActive ? applied.tag : ""}
               onChange={(value) => {
-                // egy címke kiválasztása a többi szűrőt törli: a kettő nem kombinálható
+                // egy címke kiválasztása a szöveget, fajtát, dátumot és várost törli (azokkal nem kombinálható); az albumot megtartja: a címke
+                // azon belül keres, amit a képernyő épp mutatott (a saját képek nem album, azzal az egész könyvtár)
                 setText("");
                 setCity("");
                 update({
@@ -345,7 +352,9 @@ export function MediatarPage() {
                   from: null,
                   to: null,
                   city: null,
-                  album: null,
+                  ...(value
+                    ? { album: album && album !== OWN_PICTURES ? album : null }
+                    : {}),
                   page: null,
                 });
               }}

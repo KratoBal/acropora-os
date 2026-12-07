@@ -164,6 +164,8 @@ export class MediaTagService {
     key: string,
     page: number,
     size: number,
+    /** Only these pictures (an album's): see the repository. */
+    within?: readonly string[],
   ): Promise<{ ids: string[]; total: number }> {
     const keys =
       kind === "TAXON"
@@ -171,7 +173,7 @@ export class MediaTagService {
         : isMediaTagKey(kind, key)
           ? [key]
           : [];
-    return this.tags.assetIdsWithTag(kind, keys, page, size);
+    return this.tags.assetIdsWithTag(kind, keys, page, size, within);
   }
 
   runsOf(assetId: string): Promise<MediaTaggingRunRow[]> {

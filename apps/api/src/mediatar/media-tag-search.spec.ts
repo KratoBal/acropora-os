@@ -7,7 +7,12 @@ import { validate } from "class-validator";
 import type { MediaTagKind } from "@acropora/types";
 
 import { ImmichApiError } from "./immich-api.error.js";
-import { ImmichStubClient, stubAssets } from "./immich-stub.client.js";
+import {
+  ImmichStubClient,
+  stubAlbumAssetIds,
+  stubAlbums,
+  stubAssets,
+} from "./immich-stub.client.js";
 import type { ImmichClient } from "./immich.client.js";
 import { MediatarSearchQueryDto } from "./mediatar.dto.js";
 import { MediatarService } from "./mediatar.service.js";
@@ -21,6 +26,7 @@ interface Call {
   key: string;
   page: number;
   size: number;
+  within?: readonly string[];
 }
 /** The tag table as a fake: a fixed id list and the exact total, recording what it was asked. */
 function fakeTags(ids: string[], total = ids.length) {
@@ -31,8 +37,9 @@ function fakeTags(ids: string[], total = ids.length) {
       key: string,
       page: number,
       size: number,
+      within?: readonly string[],
     ) => {
-      calls.push({ kind, key, page, size });
+      calls.push({ kind, key, page, size, ...(within ? { within } : {}) });
       return Promise.resolve({ ids, total });
     },
   } as unknown as MediaTagService;
@@ -154,7 +161,7 @@ describe("the tag filter stands alone and has a fixed shape", () => {
   const service = () =>
     new MediatarService(new ImmichStubClient(), fakeTags([A[0]!.id]).tags);
 
-  it("another filter next to the tag is 400, whichever it is, and the tag table is not asked", async () => {
+  it("another filter next to the tag is 400, whichever it is (the album alone is allowed, see below), and the tag table is not asked", async () => {
     const { tags, calls } = fakeTags([A[0]!.id]);
     const s = new MediatarService(new ImmichStubClient(), tags);
     for (const other of [
@@ -166,7 +173,6 @@ describe("the tag filter stands alone and has a fixed shape", () => {
       { takenBefore: "2026-12-31" },
       { city: "Szeged" },
       { country: "HU" },
-      { albumId: "00000000-0000-4000-9000-000000000001" },
     ])
       await assert.rejects(
         s.search({ tag: "TAXON:ACROPORA", ...other }),
@@ -194,6 +200,115 @@ describe("the tag filter stands alone and has a fixed shape", () => {
 
   it("the page and the size do go with the tag", async () => {
     await service().search({ tag: "TAXON:ACROPORA", page: 2, size: 10 });
+  });
+});
+
+describe("a tag inside an album (os-mediatar-cimke-album): the album's ids go to the tag table, which counts and pages within them", () => {
+  const [FIRST, , EMPTY] = stubAlbums();
+  const inFirst = stubAlbumAssetIds(FIRST!.id);
+
+  it("hands the album's picture ids to the tag table and returns its pictures with its exact count within the album", async () => {
+    const { tags, calls } = fakeTags([inFirst[3]!, inFirst[1]!], 2);
+    const r = await new MediatarService(new ImmichStubClient(), tags).search({
+      tag: "TAXON:ACROPORA",
+      albumId: FIRST!.id,
+      page: 1,
+      size: 48,
+    });
+    assert.equal(calls.length, 1);
+    assert.deepEqual([...calls[0]!.within!].sort(), [...inFirst].sort());
+    assert.deepEqual(
+      r.items.map((a) => a.id),
+      [inFirst[3]!, inFirst[1]!],
+    );
+    assert.deepEqual([r.total, r.totalIsExact, r.nextPage], [2, true, null]);
+  });
+
+  it("without an album the tag table gets no id list at all (the whole library, as before)", async () => {
+    const { tags, calls } = fakeTags([A[0]!.id]);
+    await new MediatarService(new ImmichStubClient(), tags).search({
+      tag: "TAXON:ACROPORA",
+    });
+    assert.equal("within" in calls[0]!, false);
+  });
+
+  it("an album with no pictures, or one the library does not know, is an empty exact page and the tag table is not asked", async () => {
+    const { tags, calls } = fakeTags([A[0]!.id]);
+    const s = new MediatarService(new ImmichStubClient(), tags);
+    for (const albumId of [EMPTY!.id, "00000000-0000-4000-9000-0000000fffff"]) {
+      const r = await s.search({ tag: "TAXON:ACROPORA", albumId });
+      assert.deepEqual(
+        [r.items.length, r.total, r.totalIsExact, r.nextPage],
+        [0, 0, true, null],
+        albumId,
+      );
+    }
+    assert.equal(calls.length, 0);
+  });
+
+  it("an album of several library pages is read in full (200 a call), and the other filters still stand outside the tag", async () => {
+    const ids = Array.from({ length: 450 }, (_, i) => `id-${i}`);
+    const asked: number[] = [];
+    const client = new (class extends ImmichStubClient {
+      search(query: { page?: number; size?: number }) {
+        asked.push(query.page ?? 1);
+        const page = query.page ?? 1;
+        const items = ids
+          .slice((page - 1) * 200, page * 200)
+          .map((id) => ({ ...A[0]!, id }));
+        return Promise.resolve({
+          items,
+          total: items.length,
+          totalIsExact: false,
+          page,
+          nextPage: page * 200 < ids.length ? page + 1 : null,
+        });
+      }
+    })();
+    const { tags, calls } = fakeTags([]);
+    await new MediatarService(client, tags).search({
+      tag: "TAXON:ACROPORA",
+      albumId: FIRST!.id,
+    });
+    assert.deepEqual(asked, [1, 2, 3]);
+    assert.deepEqual(calls[0]!.within, ids);
+    await assert.rejects(
+      new MediatarService(client, tags).search({
+        tag: "TAXON:ACROPORA",
+        albumId: FIRST!.id,
+        text: "koral",
+      }),
+      (e: Error) => e instanceof BadRequestException,
+    );
+  });
+
+  it("an album of 5000 pictures or more is refused (400 album_too_large) instead of being read on without end", async () => {
+    const client = new (class extends ImmichStubClient {
+      search(query: { page?: number }) {
+        const page = query.page ?? 1;
+        return Promise.resolve({
+          items: Array.from({ length: 200 }, (_, i) => ({
+            ...A[0]!,
+            id: `p${page}-${i}`,
+          })),
+          total: 200,
+          totalIsExact: false,
+          page,
+          nextPage: page + 1,
+        });
+      }
+    })();
+    const { tags, calls } = fakeTags([]);
+    await assert.rejects(
+      new MediatarService(client, tags).search({
+        tag: "TAXON:ACROPORA",
+        albumId: FIRST!.id,
+      }),
+      (e: BadRequestException) =>
+        e instanceof BadRequestException &&
+        (e.getResponse() as { code: string }).code === "album_too_large",
+    );
+    assert.equal(calls.length, 0);
   });
 });
 

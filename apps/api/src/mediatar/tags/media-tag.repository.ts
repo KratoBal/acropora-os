@@ -162,11 +162,14 @@ export class MediaTagRepository {
     keys: string[],
     page: number,
     size: number,
+    /** Only these pictures count (an album's, for the search that combines a tag with an album): the page AND the total are over them. */
+    within?: readonly string[],
   ): Promise<{ ids: string[]; total: number }> {
-    if (keys.length === 0) return { ids: [], total: 0 };
+    if (keys.length === 0 || within?.length === 0) return { ids: [], total: 0 };
     const where = {
       kind,
       key: { in: keys },
+      ...(within ? { assetId: { in: [...within] } } : {}),
       OR: [{ source: "HUMAN" as const }, { rejectedAt: null }],
     };
     const [groups, counted] = await Promise.all([
@@ -181,6 +184,7 @@ export class MediaTagRepository {
       prisma.$queryRaw<{ total: bigint }[]>(Prisma.sql`
         SELECT COUNT(DISTINCT "assetId") AS total FROM "MediaAssetTag"
         WHERE "kind" = ${kind}::"MediaTagKind" AND "key" = ANY(${keys}::text[])
+          ${within ? Prisma.sql`AND "assetId" = ANY(${[...within]}::text[])` : Prisma.empty}
           AND ("source" = 'HUMAN' OR "rejectedAt" IS NULL)`),
     ]);
     return {

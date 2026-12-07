@@ -43,9 +43,9 @@ export interface MediaFilters {
   takenAfter: string;
   takenBefore: string;
   city: string;
-  /** Az album azonosítója (a könyvtár saját UUID-ja): a keresés az album képeire szűkül, a többi szűrő mellett is működik; a címkével nem. */
+  /** Az album azonosítója (a könyvtár saját UUID-ja): a keresés az album képeire szűkül, a többi szűrő mellett és a címkével együtt is működik. */
   album: string;
-  /** A címke-szűrő (`taxon:acropora`): egyedül áll, a többi szűrő mellette nem működik (a szerver a saját címke-halmazából ad találatot). */
+  /** A címke-szűrő (`taxon:acropora`): a szöveg, a fajta, a dátum és a város mellett nem működik (a szerver a saját címke-halmazából ad találatot), az albummal igen. */
   tag: string;
 }
 
@@ -57,9 +57,12 @@ export function mediaSearchParams(
   const query = new URLSearchParams();
   query.set("page", String(page));
   query.set("size", String(MEDIA_PAGE_SIZE));
-  // a címke-szűrő egyedül áll: a többi szűrő ilyenkor nem megy a kérésbe, hogy a találat és az oldalszám ne hazudjon
+  // a címke a szöveggel, fajtával, dátummal és várossal nem kombinálható: azok ilyenkor nem mennek a kérésbe, hogy a találat és az
+  // oldalszám ne hazudjon. Az albummal igen: a címke ilyenkor az album képein belül számol
   if (filters.tag.trim()) {
     query.set("tag", filters.tag.trim());
+    if (filters.album.trim() && filters.album.trim() !== OWN_PICTURES)
+      query.set("albumId", filters.album.trim());
     return query;
   }
   if (filters.text.trim()) query.set("text", filters.text.trim());

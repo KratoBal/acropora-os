@@ -203,6 +203,47 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
     assert.ok(all.ids.includes(B));
   });
 
+  it("the search within a set of pictures (an album's): the page and the exact total are over that set only", async () => {
+    const quality = ["SHARP", "BLOWN_OUT"];
+    const all = await repo.assetIdsWithTag("QUALITY", quality, 1, 200);
+    assert.ok(all.ids.includes(B));
+    // only B: B is found, and the count is B alone
+    const onlyB = await repo.assetIdsWithTag("QUALITY", quality, 1, 200, [B]);
+    assert.deepEqual([onlyB.ids, onlyB.total], [[B], 1]);
+    // everything but B: B is not in the page and not in the count
+    const rest = all.ids.filter((id) => id !== B);
+    const withoutB = await repo.assetIdsWithTag(
+      "QUALITY",
+      quality,
+      1,
+      200,
+      rest,
+    );
+    assert.deepEqual([...withoutB.ids].sort(), [...rest].sort());
+    assert.equal(withoutB.total, rest.length);
+    // the whole set as the set is the search without a set; an empty or a foreign set finds nothing
+    const whole = await repo.assetIdsWithTag(
+      "QUALITY",
+      quality,
+      1,
+      200,
+      all.ids,
+    );
+    assert.deepEqual([whole.ids, whole.total], [all.ids, all.total]);
+    assert.deepEqual(
+      await repo.assetIdsWithTag("QUALITY", quality, 1, 200, []),
+      { ids: [], total: 0 },
+    );
+    assert.deepEqual(
+      await repo.assetIdsWithTag("QUALITY", quality, 1, 200, ["no-such-asset"]),
+      { ids: [], total: 0 },
+    );
+    // a page inside the set is one row, and the total stays the set's
+    const page = await repo.assetIdsWithTag("QUALITY", quality, 1, 1, all.ids);
+    assert.equal(page.ids.length, 1);
+    assert.equal(page.total, all.total);
+  });
+
   it("a run row per picture, model, prompt version, size and detail: a rerun updates it, another size adds one", async () => {
     const run = {
       assetId: A,
