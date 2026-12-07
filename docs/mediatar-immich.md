@@ -144,3 +144,20 @@ A share link gives anyone who holds its address the pictures it names, so the ru
 - `GET /mediatar/shares?kind=ALBUM` (or `ASSETS`): only the album links, or only the picture links. An album link is not the link of a picture in it (`?assetId=` finds picture links only).
 - An album the library does not have is 404 (the library answers 400 or 404 for an unknown album id, as for an unknown asset) and nothing is made.
 - **Screen:** an "Album megosztása" button in the page header for who has `mediatar.share`; it opens a dialog with the album picker, the same form as the picture's, the made address, and the list of our album links with revoke (asks first).
+
+## Links to service records: a ticket and a worksheet (task os-mediatar-szerviz-foto; acrobot 68282, 68285)
+
+`MediaLinkSubjectType` has two more kinds: `SERVICE_JOB` (a hibajegy and the maintenance sheet: the same `ServiceJob` record, labelled by its number) and `WORKSHEET` (a munkalap, labelled by its number). The record's id is still a plain id; the service checks that the record exists when the link is made (404 `subject_not_found`).
+
+**The right depends on the KIND of the record** (`media-link-access.ts`, one place for all the routes):
+
+| kind                       | read (list, picture through a link) | create                                | remove                                |
+| -------------------------- | ----------------------------------- | ------------------------------------- | ------------------------------------- |
+| `PRODUCT`                  | `mediatar.view`                     | `mediatar.view` and `products.manage` | `mediatar.view` and `products.manage` |
+| `SERVICE_JOB`, `WORKSHEET` | `service.view`                      | `service.manage` and `mediatar.view`  | `service.manage`                      |
+
+- **The service kinds are for the company's own staff only.** A partner account (a customer or a supplier) is refused whatever rights it carries: the `PARTNER_SERVICE` role carries `service.view` and `service.manage` and sees its own sites' tickets, and a picture of the library is the company's own material. Making a picture visible to a partner is a separate, spoken decision (a marker on the link): it is not built.
+- **A product manager cannot detach a service photo, and the other way round.** The routes only let a request in (`mediatar.view` or the service right); the service decides by the kind of the row.
+- **A service person without `mediatar.view` sees the pictures of THEIR record through the link:** `GET /mediatar/links/:id/thumbnail` (the small picture only; `?size=preview` is the library's and needs `mediatar.view`). The library does not open for them.
+- **A refusal never says whether a link exists:** a link that is not there, a service link asked by a partner, a product link asked by someone without `mediatar.view`, and a detach the caller may not do all answer the **same** 404 (`there is no such link`).
+- `GET /mediatar/assets/:id/links` (the library's own list for a picture) shows only the kinds the caller may read: a library viewer does not learn which tickets a picture is on.
