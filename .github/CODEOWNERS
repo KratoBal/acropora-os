@@ -1,0 +1,18 @@
+# Mobile release path (Security Baseline B49): whatever can reach the release robot's secret is reviewed by the OWNER.
+# The request file itself (apps/mobile/release/kerelem.json) is NOT listed: its approval is the GitHub Environment
+# `mobile-production` (required reviewer), not a second code review.
+#
+# In an approved release run the REPOSITORY's code runs next to the token: eas-cli evaluates app.config.js and reads eas.json,
+# Metro evaluates metro.config.js, and the dependencies come from package.json and the lockfile. Those files shape the run, so they
+# are listed too (barracuda, #3262). The cost, said out loud: every change to the mobile dependencies needs the owner's review.
+/.github/CODEOWNERS                         @KratoBal
+/.github/workflows/mobile-release.yml       @KratoBal
+/apps/mobile/release/kerelem.mjs            @KratoBal
+/apps/mobile/release/kerelem.test.mjs       @KratoBal
+/apps/mobile/app.config.*                   @KratoBal
+/apps/mobile/eas.json                       @KratoBal
+/apps/mobile/metro.config.js                @KratoBal
+/apps/mobile/package.json                   @KratoBal
+/apps/mobile/package-lock.json              @KratoBal
+/apps/mobile/.npmrc                         @KratoBal
+/.npmrc                                     @KratoBal
