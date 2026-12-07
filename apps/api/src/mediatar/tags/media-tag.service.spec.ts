@@ -1,0 +1,491 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import {
+  BadRequestException,
+  NotFoundException,
+  ServiceUnavailableException,
+} from "@nestjs/common";
+import { plainToInstance } from "class-transformer";
+import { validate } from "class-validator";
+import type { MediaTagKind } from "@acropora/types";
+
+import { ImmichApiError } from "../immich-api.error.js";
+import { ImmichClient, type MediaLibraryImage } from "../immich.client.js";
+import { MediaTagAddDto, MediaTaggingRunDto } from "./media-tag.dto.js";
+import {
+  MediaTagRepository,
+  type MediaTagRow,
+  type MediaTaggingRunRow,
+} from "./media-tag.repository.js";
+import { MediaTagService } from "./media-tag.service.js";
+import type {
+  MediaTagger,
+  MediaTaggerAnswer,
+  MediaTaggerInput,
+  TaggerTag,
+} from "./media-tagger.js";
+
+/*
+  THE MEDIATAR'S TAG RULES (mediatar-ai-cimkezes). What turns this red: a key off the list becoming a tag; a taxon's level not the list's;
+  a person's tag turned down or an AI tag deleted; a tag id of another picture changed through this one; a taxon search missing a
+  species; a run without the AI service not saying so, or with more than five pictures; a picture tagged twice in the same size without
+  `force`; a picture Immich does not have, or a kind the AI service does not read, sent to the model anyway; a run's tokens, time or
+  keys not written; `apply: false` writing tags; one picture's failure stopping the others.
+*/
+const A = "00000000-0000-4000-8000-00000000000a";
+const B = "00000000-0000-4000-8000-00000000000b";
+const GONE = "00000000-0000-4000-8000-0000000fffff";
+
+class FakeTags extends MediaTagRepository {
+  rows: MediaTagRow[] = [];
+  runs: MediaTaggingRunRow[] = [];
+  applied: { assetId: string; tags: TaggerTag[] }[] = [];
+  asked: { kind: MediaTagKind; keys: string[] }[] = [];
+  override listByAsset(assetId: string) {
+    return Promise.resolve(this.rows.filter((r) => r.assetId === assetId));
+  }
+  override findById(id: string) {
+    return Promise.resolve(this.rows.find((r) => r.id === id) ?? null);
+  }
+  override addHuman(input: {
+    assetId: string;
+    kind: MediaTagKind;
+    key: string;
+    level: MediaTagRow["level"];
+    createdById: string;
+  }) {
+    const same = this.rows.find(
+      (r) =>
+        r.assetId === input.assetId &&
+        r.kind === input.kind &&
+        r.key === input.key &&
+        r.source === "HUMAN",
+    );
+    if (same) return Promise.resolve({ row: same, created: false });
+    const row: MediaTagRow = {
+      id: `t${this.rows.length + 1}`,
+      assetId: input.assetId,
+      kind: input.kind,
+      key: input.key,
+      level: input.level,
+      confidence: null,
+      source: "HUMAN",
+      rejectedAt: null,
+    };
+    this.rows.push(row);
+    return Promise.resolve({ row, created: true });
+  }
+  override setRejected(
+    id: string,
+    rejected: { at: Date; byId: string } | null,
+  ) {
+    const row = this.rows.find((r) => r.id === id)!;
+    row.rejectedAt = rejected?.at ?? null;
+    return Promise.resolve(row);
+  }
+  override removeHuman(id: string) {
+    const before = this.rows.length;
+    this.rows = this.rows.filter((r) => !(r.id === id && r.source === "HUMAN"));
+    return Promise.resolve(this.rows.length < before);
+  }
+  override assetIdsWithTag(kind: MediaTagKind, keys: string[]) {
+    this.asked.push({ kind, keys });
+    return Promise.resolve({ ids: [], total: 0 });
+  }
+  override hasDoneRun(assetId: string, imageSize: string, detail: string) {
+    return Promise.resolve(
+      this.runs.some(
+        (r) =>
+          r.assetId === assetId &&
+          r.imageSize === imageSize &&
+          r.detail === detail &&
+          r.status === "DONE",
+      ),
+    );
+  }
+  override saveRun(run: MediaTaggingRunRow) {
+    this.runs.push(run);
+    return Promise.resolve();
+  }
+  override applyAiTags(assetId: string, tags: TaggerTag[]) {
+    this.applied.push({ assetId, tags });
+    return Promise.resolve();
+  }
+}
+
+class FakeImmich extends ImmichClient {
+  images = new Map<string, MediaLibraryImage>([
+    [A, { bytes: Buffer.from([0xff, 0xd8, 0xff]), contentType: "image/jpeg" }],
+    [B, { bytes: Buffer.from("<svg/>"), contentType: "image/svg+xml" }],
+  ]);
+  asked: string[] = [];
+  override status() {
+    return Promise.reject(new Error("not used"));
+  }
+  override search() {
+    return Promise.reject(new Error("not used"));
+  }
+  override asset() {
+    return Promise.reject(new Error("not used"));
+  }
+  override thumbnail(id: string, size: "thumbnail" | "preview") {
+    this.asked.push(`${id}:${size}`);
+    const image = this.images.get(id);
+    return image
+      ? Promise.resolve(image)
+      : Promise.reject(new ImmichApiError("not_found", "gone"));
+  }
+}
+
+const TAGS: TaggerTag[] = [
+  { kind: "TAXON", key: "ACROPORA", level: "GENUS", confidence: "HIGH" },
+  { kind: "SCENE", key: "CLOSE_UP", level: null, confidence: "MEDIUM" },
+];
+
+class FakeTagger implements MediaTagger {
+  calls: MediaTaggerInput[] = [];
+  answer: MediaTaggerAnswer = {
+    kind: "ANSWER",
+    tags: TAGS,
+    dropped: 1,
+    model: "gpt-5.1",
+    promptVersion: "media-tags/v1",
+    usage: { inputTokens: 812, outputTokens: 95 },
+  };
+  tag(input: MediaTaggerInput) {
+    this.calls.push(input);
+    return Promise.resolve(this.answer);
+  }
+}
+
+const setup = (tagger: MediaTagger | null = new FakeTagger()) => {
+  const tags = new FakeTags();
+  const immich = new FakeImmich();
+  return {
+    tags,
+    immich,
+    tagger,
+    service: new MediaTagService(tags, immich, tagger),
+  };
+};
+
+describe("MediaTagService: a person's tags and the turned-down AI tags", () => {
+  it("adds a person's tag from the list, with the taxon's level from the list; twice is one; a key off the list is a 400", async () => {
+    const { service } = setup();
+    const first = await service.add(
+      A,
+      { kind: "TAXON", key: "ACROPORA_TENUIS" },
+      "u1",
+    );
+    assert.deepEqual(first, {
+      tag: {
+        id: "t1",
+        kind: "TAXON",
+        key: "ACROPORA_TENUIS",
+        level: "SPECIES",
+        confidence: null,
+        source: "HUMAN",
+        rejected: false,
+      },
+      created: true,
+    });
+    assert.equal(
+      (await service.add(A, { kind: "TAXON", key: "ACROPORA_TENUIS" }, "u1"))
+        .created,
+      false,
+    );
+    assert.equal(
+      (await service.add(A, { kind: "EQUIPMENT", key: "LEHABZO" }, "u1")).tag
+        .level,
+      null,
+    );
+    await assert.rejects(
+      service.add(A, { kind: "TAXON", key: "ACROPORA_KITALALT" }, "u1"),
+      BadRequestException,
+    );
+    await assert.rejects(
+      service.add(A, { kind: "EQUIPMENT", key: "ACROPORA" }, "u1"),
+      BadRequestException,
+    );
+  });
+
+  it("an AI tag is turned down and restored, never deleted; a person's tag is deleted, never turned down", async () => {
+    const { service, tags } = setup();
+    tags.rows.push({
+      id: "ai1",
+      assetId: A,
+      kind: "TAXON",
+      key: "ACROPORA",
+      level: "GENUS",
+      confidence: "HIGH",
+      source: "AI",
+      rejectedAt: null,
+    });
+    const { tag } = await service.add(A, { kind: "SCENE", key: "SHOP" }, "u1");
+    assert.equal(
+      (await service.setRejected(A, "ai1", true, "u1")).rejected,
+      true,
+    );
+    assert.equal(
+      (await service.forAsset(A)).find((t) => t.id === "ai1")?.rejected,
+      true,
+    );
+    assert.equal(
+      (await service.setRejected(A, "ai1", false, "u1")).rejected,
+      false,
+    );
+    await assert.rejects(
+      service.setRejected(A, tag.id, true, "u1"),
+      BadRequestException,
+    );
+    await assert.rejects(service.remove(A, "ai1"), BadRequestException);
+    await service.remove(A, tag.id);
+    assert.deepEqual(
+      (await service.forAsset(A)).map((t) => t.id),
+      ["ai1"],
+    );
+  });
+
+  it("a tag id of another picture is a 404 here, and changes nothing there", async () => {
+    const { service, tags } = setup();
+    tags.rows.push({
+      id: "ai1",
+      assetId: A,
+      kind: "TAXON",
+      key: "ACROPORA",
+      level: "GENUS",
+      confidence: "HIGH",
+      source: "AI",
+      rejectedAt: null,
+    });
+    await assert.rejects(
+      service.setRejected(B, "ai1", true, "u1"),
+      NotFoundException,
+    );
+    await assert.rejects(service.remove(B, "ai1"), NotFoundException);
+    assert.equal(tags.rows[0]!.rejectedAt, null);
+  });
+
+  it("the search's side: a genus asks for its species too, another kind for its own key, a key off the list for nothing", async () => {
+    const { service, tags } = setup();
+    await service.assetIdsByTag("TAXON", "ACROPORA", 1, 50);
+    await service.assetIdsByTag("EQUIPMENT", "LEHABZO", 1, 50);
+    await service.assetIdsByTag("EQUIPMENT", "KITALALT", 1, 50);
+    assert.deepEqual(tags.asked[0]!.keys.sort(), [
+      "ACROPORA",
+      "ACROPORA_DIGITIFERA",
+      "ACROPORA_MILLEPORA",
+      "ACROPORA_MURICATA",
+      "ACROPORA_TENUIS",
+    ]);
+    assert.deepEqual(
+      tags.asked.slice(1).map((a) => a.keys),
+      [["LEHABZO"], []],
+    );
+  });
+});
+
+describe("MediaTagService.run", () => {
+  const RUN = {
+    assetIds: [A],
+    imageSize: "preview" as const,
+    detail: "low" as const,
+  };
+
+  it("without the AI service it says so (503), and more than five pictures is a 400", async () => {
+    await assert.rejects(
+      setup(null).service.run(RUN, "u1"),
+      ServiceUnavailableException,
+    );
+    const ids = Array.from(
+      { length: 6 },
+      (_, i) => `00000000-0000-4000-8000-00000000000${i}`,
+    );
+    await assert.rejects(
+      setup().service.run({ ...RUN, assetIds: ids }, "u1"),
+      BadRequestException,
+    );
+  });
+
+  it("DONE: the picture in the asked size goes to the tagger, the tags are applied, the run row has tokens, time and keys", async () => {
+    const { service, tags, immich, tagger } = setup();
+    const result = await service.run(RUN, "u1");
+    assert.deepEqual(immich.asked, [`${A}:preview`]);
+    assert.deepEqual(
+      (tagger as FakeTagger).calls.map((c) => [c.contentType, c.detail]),
+      [["image/jpeg", "low"]],
+    );
+    assert.deepEqual(tags.applied, [{ assetId: A, tags: TAGS }]);
+    assert.equal(tags.runs.length, 1);
+    const run = tags.runs[0]!;
+    assert.deepEqual(
+      [
+        run.status,
+        run.model,
+        run.promptVersion,
+        run.imageSize,
+        run.detail,
+        run.inputTokens,
+        run.outputTokens,
+        run.applied,
+        run.errorCode,
+        run.answerKeys,
+        run.createdById,
+      ],
+      [
+        "DONE",
+        "gpt-5.1",
+        "media-tags/v1",
+        "preview",
+        "low",
+        812,
+        95,
+        true,
+        "DROPPED_1",
+        ["TAXON:ACROPORA", "SCENE:CLOSE_UP"],
+        "u1",
+      ],
+    );
+    assert.ok(typeof run.ms === "number" && run.ms >= 0);
+    assert.deepEqual(
+      [
+        result.model,
+        result.items[0]!.status,
+        result.items[0]!.tags,
+        result.items[0]!.inputTokens,
+      ],
+      ["gpt-5.1", "DONE", 2, 812],
+    );
+  });
+
+  it("the same size and detail again is SKIPPED without a call; force calls again; another size is its own run", async () => {
+    const { service, tagger } = setup();
+    await service.run(RUN, "u1");
+    const again = await service.run(RUN, "u1");
+    assert.deepEqual(
+      [again.items[0]!.status, again.items[0]!.errorCode],
+      ["SKIPPED", "ALREADY_TAGGED"],
+    );
+    assert.equal((tagger as FakeTagger).calls.length, 1);
+    await service.run({ ...RUN, force: true }, "u1");
+    await service.run({ ...RUN, imageSize: "thumbnail" }, "u1");
+    assert.equal((tagger as FakeTagger).calls.length, 3);
+  });
+
+  it("apply: false records the answer on the run row and writes no tag", async () => {
+    const { service, tags } = setup();
+    await service.run({ ...RUN, apply: false }, "u1");
+    assert.deepEqual(tags.applied, []);
+    assert.deepEqual(
+      [tags.runs[0]!.applied, tags.runs[0]!.answerKeys.length],
+      [false, 2],
+    );
+  });
+
+  it("a picture Immich does not have and one the AI does not read are SKIPPED without a call; the others go on", async () => {
+    const { service, tagger } = setup();
+    const result = await service.run({ ...RUN, assetIds: [GONE, B, A] }, "u1");
+    assert.deepEqual(
+      result.items.map((i) => [i.status, i.errorCode]),
+      [
+        ["SKIPPED", "IMMICH_NOT_FOUND"],
+        ["SKIPPED", "UNSUPPORTED_IMAGE"],
+        ["DONE", null],
+      ],
+    );
+    assert.equal((tagger as FakeTagger).calls.length, 1);
+  });
+
+  it("a refusal and an unavailable AI are their pictures' rows, with what is known of the cost", async () => {
+    const tagger = new FakeTagger();
+    const { service, tags } = setup(tagger);
+    tagger.answer = {
+      kind: "REFUSED",
+      refusal: "NOT_JSON",
+      model: "gpt-5.1",
+      promptVersion: "media-tags/v1",
+      usage: { inputTokens: 800, outputTokens: 4 },
+    };
+    const refused = await service.run(RUN, "u1");
+    tagger.answer = {
+      kind: "UNAVAILABLE",
+      reason: "HTTP 502 provider 400 invalid_request_error",
+    };
+    const failed = await service.run({ ...RUN, imageSize: "thumbnail" }, "u1");
+    assert.deepEqual(
+      [
+        refused.items[0]!.status,
+        refused.items[0]!.errorCode,
+        refused.items[0]!.inputTokens,
+      ],
+      ["REFUSED", "NOT_JSON", 800],
+    );
+    assert.deepEqual(
+      [failed.items[0]!.status, failed.items[0]!.errorCode],
+      ["FAILED", "HTTP 502 provider 400 invalid_request_error"],
+    );
+    assert.deepEqual(
+      tags.runs.map((r) => [r.status, r.model, r.applied]),
+      [
+        ["REFUSED", "gpt-5.1", false],
+        ["FAILED", "unknown", false],
+      ],
+    );
+    assert.deepEqual(tags.applied, []);
+  });
+});
+
+describe("the tag DTOs", () => {
+  const errors = async (cls: new () => object, body: object) =>
+    (await validate(plainToInstance(cls, body))).length;
+
+  it("a key is UPPER_SNAKE and the kind one of five; a run is one to five UUIDs, a known size and detail", async () => {
+    assert.equal(
+      await errors(MediaTagAddDto, { kind: "TAXON", key: "ACROPORA" }),
+      0,
+    );
+    assert.ok(
+      (await errors(MediaTagAddDto, { kind: "TAXON", key: "acropora" })) > 0,
+    );
+    assert.ok(
+      (await errors(MediaTagAddDto, { kind: "PRODUCT", key: "X" })) > 0,
+    );
+    assert.equal(
+      await errors(MediaTaggingRunDto, {
+        assetIds: [A],
+        imageSize: "preview",
+        detail: "low",
+      }),
+      0,
+    );
+    assert.ok(
+      (await errors(MediaTaggingRunDto, {
+        assetIds: [],
+        imageSize: "preview",
+        detail: "low",
+      })) > 0,
+    );
+    assert.ok(
+      (await errors(MediaTaggingRunDto, {
+        assetIds: ["nem-uuid"],
+        imageSize: "preview",
+        detail: "low",
+      })) > 0,
+    );
+    assert.ok(
+      (await errors(MediaTaggingRunDto, {
+        assetIds: [A],
+        imageSize: "fullsize",
+        detail: "low",
+      })) > 0,
+    );
+    assert.ok(
+      (await errors(MediaTaggingRunDto, {
+        assetIds: Array(6).fill(A),
+        imageSize: "preview",
+        detail: "auto",
+      })) > 0,
+    );
+  });
+});

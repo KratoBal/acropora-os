@@ -1415,6 +1415,26 @@ export const ANONYMIZATION_REGISTER: Readonly<
     subjectId: "identifier",
     note: "freeText",
   },
+  // A library picture's tag (mediatar-ai-cimkezes): keys of the closed lists and the model's name, never free text.
+  MediaAssetTag: {
+    assetId: "identifier",
+    key: "business",
+    model: "business",
+    promptVersion: "business",
+    createdById: "identifier",
+    rejectedById: "identifier",
+  },
+  // One tagging call: its cost and time, measured, and the keys the answer held.
+  MediaTaggingRun: {
+    assetId: "identifier",
+    model: "business",
+    promptVersion: "business",
+    imageSize: "business",
+    detail: "business",
+    errorCode: "business",
+    answerKeys: "business",
+    createdById: "identifier",
+  },
   ContentResultWeek: {
     enteredById: "identifier",
   },

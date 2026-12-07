@@ -14282,3 +14282,92 @@ model MediaLink {
   @@index([subjectType, subjectId])
   @@index([assetId])
 }
+
+/// THE MEDIATAR'S TAGS (task mediatar-ai-cimkezes): keys from the closed lists of `@acropora/types` (media-tags.ts), never free text.
+enum MediaTagKind {
+  TAXON
+  EQUIPMENT
+  SCENE
+  QUALITY
+  PERSON
+}
+
+enum MediaTagSource {
+  AI
+  HUMAN
+}
+
+enum MediaTagConfidence {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum MediaTaxonLevel {
+  SPECIES
+  GENUS
+  GROUP
+}
+
+enum MediaTaggingRunStatus {
+  DONE
+  REFUSED
+  FAILED
+}
+
+/// One tag of one library picture. An AI tag a person turned down keeps its row (`rejectedAt`), so a rerun does not bring it back; a
+/// person's tag (HUMAN) is a row of its own and always counts. Nothing is written to Immich.
+model MediaAssetTag {
+  id            String              @id @default(cuid())
+  /// The Immich asset id.
+  assetId       String
+  kind          MediaTagKind
+  /// A key of the kind's list (UPPER_SNAKE).
+  key           String
+  /// The taxon's level, from the list; null for the other kinds.
+  level         MediaTaxonLevel?
+  /// The model's confidence; null on a person's tag.
+  confidence    MediaTagConfidence?
+  source        MediaTagSource
+  /// The model and the prompt version that gave an AI tag.
+  model         String?
+  promptVersion String?
+  /// Who added a HUMAN tag (no relation: the row outlives the account).
+  createdById   String?
+  createdAt     DateTime            @default(now())
+  rejectedAt    DateTime?
+  rejectedById  String?
+
+  @@unique([assetId, kind, key, source])
+  @@index([kind, key])
+  @@index([assetId])
+}
+
+/// One tagging call for one picture: what it cost (tokens) and how long it took, measured. A rerun with the same model, prompt
+/// version, picture size and detail updates its row instead of adding one.
+model MediaTaggingRun {
+  id            String                @id @default(cuid())
+  assetId       String
+  model         String
+  promptVersion String
+  /// The Immich size sent: thumbnail or preview.
+  imageSize     String
+  /// The provider's image detail: low or high.
+  detail        String
+  status        MediaTaggingRunStatus
+  /// Why a call refused or failed, as a code.
+  errorCode     String?
+  inputTokens   Int?
+  outputTokens  Int?
+  ms            Int?
+  /// The tags the answer held, as KIND:KEY (whether or not they were applied): two sizes of one picture can be compared.
+  answerKeys    String[]
+  /// Were the answer's tags written to MediaAssetTag.
+  applied       Boolean               @default(false)
+  createdById   String?
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
+
+  @@unique([assetId, model, promptVersion, imageSize, detail])
+  @@index([assetId])
+}
