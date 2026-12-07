@@ -45,8 +45,9 @@ export const MAX_RUN_ASSETS = 1;
 
 /**
  * THE DAILY CEILING OF PAID TAGGING CALLS, all users together (barracuda on #3274, before the live library): a call is counted when it
- * is about to be made, so a failed call counts too, and the 201st of a Budapest day is refused with 429 `daily_limit` before the picture
- * is even fetched. Raising it is a code change with a review, on purpose.
+ * is about to be made, so a failed call counts too, and the 201st of a Budapest day is refused with 429 `daily_limit` right before the
+ * AI call: after the picture is fetched and checked, so a picture skipped as already tagged, missing or of an unread kind costs nothing
+ * of the ceiling. Raising it is a code change with a review, on purpose.
  */
 export const MEDIA_TAGGING_DAILY_CALL_LIMIT = 200;
 

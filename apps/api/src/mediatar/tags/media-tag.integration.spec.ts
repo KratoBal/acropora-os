@@ -269,6 +269,16 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
     });
   });
 
+  it("the first calls of a new day at the same moment: none fails, and the ceiling still holds", async () => {
+    const day = `2098-${tag.slice(0, 2)}-${tag.slice(2, 4)}`;
+    DAYS.push(day);
+    const answers = await Promise.all(
+      Array.from({ length: 8 }, () => repo.reserveCall(day, 3)),
+    );
+    assert.deepEqual([answers.filter(Boolean).length, answers.length], [3, 8]);
+    assert.equal((await repo.usageOf(day)).calls, 3);
+  });
+
   it("removing: only a person's tag", async () => {
     const ai = (await repo.listByAsset(A)).find(
       (r) => r.source === "AI" && r.key === "ACROPORA",
