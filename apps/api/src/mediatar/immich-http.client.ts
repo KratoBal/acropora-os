@@ -4,13 +4,14 @@ import { ImmichApiError } from "./immich-api.error.js";
 import { ImmichClient } from "./immich.client.js";
 import type { ImmichHttpConfig } from "./immich.config.js";
 import {
-  MEDIA_TYPES,
-  type MediaAsset,
-  type MediaSearchQuery,
-  type MediaSearchResult,
-  type MediaServerStatus,
-  type MediaType,
-} from "./immich.types.js";
+  MEDIA_LIBRARY_ASSET_TYPES,
+  type MediaLibraryAsset,
+  type MediaLibraryAssetType,
+  type MediaLibraryErrorCode,
+  type MediaLibrarySearchQuery,
+  type MediaLibrarySearchResult,
+  type MediaLibraryStatus,
+} from "@acropora/types";
 
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 200;
@@ -35,7 +36,7 @@ function isoOrThrow(
   if (value === undefined) return undefined;
   const ms = Date.parse(value);
   if (Number.isNaN(ms))
-    throw new ImmichApiError("INVALID_QUERY", `${name} is not a date`);
+    throw new ImmichApiError("invalid_query", `${name} is not a date`);
   return new Date(ms).toISOString();
 }
 
@@ -44,25 +45,31 @@ function isoOrThrow(
  * text), read from the v3.4.2 OpenAPI document. `withExif` is on so the answer carries the city, the country, the description and the
  * file size. A smart search has no sort order of its own (relevance); the metadata search is newest first.
  */
-export function searchRequest(query: MediaSearchQuery): {
+export function searchRequest(
+  query: MediaLibrarySearchQuery,
+  smartSearch: boolean,
+): {
   path: "/search/smart" | "/search/metadata";
   body: Json;
   page: number;
 } {
   const page = query.page ?? 1;
   if (!Number.isInteger(page) || page < 1)
-    throw new ImmichApiError("INVALID_QUERY", "page must be 1 or more");
+    throw new ImmichApiError("invalid_query", "page must be 1 or more");
   const size = query.size ?? DEFAULT_PAGE_SIZE;
   if (!Number.isInteger(size) || size < 1 || size > MAX_PAGE_SIZE)
     throw new ImmichApiError(
-      "INVALID_QUERY",
+      "invalid_query",
       `size must be 1 to ${MAX_PAGE_SIZE}`,
     );
-  if (query.type !== undefined && !MEDIA_TYPES.includes(query.type))
-    throw new ImmichApiError("INVALID_QUERY", "type is not a media type");
+  if (
+    query.type !== undefined &&
+    !MEDIA_LIBRARY_ASSET_TYPES.includes(query.type)
+  )
+    throw new ImmichApiError("invalid_query", "type is not a media type");
   for (const id of query.albumIds ?? [])
     if (!UUID.test(id))
-      throw new ImmichApiError("INVALID_QUERY", "albumIds must be UUIDs");
+      throw new ImmichApiError("invalid_query", "albumIds must be UUIDs");
   const common: Json = { page, size, withExif: true };
   const set = (key: string, value: unknown) => {
     if (value !== undefined) common[key] = value;
@@ -73,40 +80,52 @@ export function searchRequest(query: MediaSearchQuery): {
   set("city", query.city?.trim() || undefined);
   set("country", query.country?.trim() || undefined);
   if (query.albumIds?.length) common.albumIds = query.albumIds;
-  const words = query.text?.trim();
-  if (words)
+  const words = query.text?.trim() || undefined;
+  const fileName = query.fileName?.trim() || undefined;
+  const description = query.description?.trim() || undefined;
+  if (words && smartSearch) {
+    // SmartSearchDto has no originalFileName and no description: say so instead of sending a filter Immich would drop
+    if (fileName || description)
+      throw new ImmichApiError(
+        "invalid_query",
+        "a smart text search cannot be combined with fileName or description",
+      );
     return { path: "/search/smart", body: { ...common, query: words }, page };
-  set("originalFileName", query.fileName?.trim() || undefined);
+  }
+  // no smart search (off on this server, or no text): the metadata search; a text then means the file name
+  set("originalFileName", fileName ?? words);
+  set("description", description);
   common.order = "desc";
   return { path: "/search/metadata", body: common, page };
 }
 
-/** One element of `assets.items` (Immich's `AssetResponseDto`) as a `MediaAsset`. A missing id, name, type or time is an invalid answer. */
-export function toMediaAsset(raw: unknown): MediaAsset {
+/** One element of `assets.items` (Immich's `AssetResponseDto`) as a `MediaLibraryAsset`. A missing id, name, type or time is an invalid answer. */
+export function toMediaLibraryAsset(raw: unknown): MediaLibraryAsset {
   if (!isObject(raw))
-    throw new ImmichApiError("RESPONSE_INVALID", "an asset is not an object");
+    throw new ImmichApiError("bad_response", "an asset is not an object");
   const id = text(raw.id);
   const fileName = text(raw.originalFileName);
   const type = raw.type;
-  const takenLocal = text(raw.localDateTime);
+  const takenAt = text(raw.localDateTime);
   if (
     !id ||
     !UUID.test(id) ||
     !fileName ||
-    !takenLocal ||
+    !takenAt ||
     typeof type !== "string" ||
-    !MEDIA_TYPES.includes(type as MediaType)
+    !MEDIA_LIBRARY_ASSET_TYPES.includes(type as MediaLibraryAssetType)
   )
     throw new ImmichApiError(
-      "RESPONSE_INVALID",
+      "bad_response",
       "an asset lacks id, name, type or time",
     );
   const exif = isObject(raw.exifInfo) ? raw.exifInfo : {};
   return {
     id,
-    type: type as MediaType,
+    type: type as MediaLibraryAssetType,
     fileName,
-    takenLocal,
+    takenAt,
+    mimeType: text(raw.originalMimeType),
     width: whole(raw.width),
     height: whole(raw.height),
     durationMs: whole(raw.duration),
@@ -120,23 +139,20 @@ export function toMediaAsset(raw: unknown): MediaAsset {
 }
 
 /** Immich's `SearchResponseDto`: `{ assets: { items, total, count, nextPage } }`. `nextPage` is a text (a page number) or null. */
-export function toSearchResult(body: unknown, page: number): MediaSearchResult {
+export function toSearchResult(
+  body: unknown,
+  page: number,
+): MediaLibrarySearchResult {
   const assets = isObject(body) && isObject(body.assets) ? body.assets : null;
   if (!assets || !Array.isArray(assets.items))
-    throw new ImmichApiError(
-      "RESPONSE_INVALID",
-      "the answer has no assets.items",
-    );
+    throw new ImmichApiError("bad_response", "the answer has no assets.items");
   const total = whole(assets.total);
   if (total === null)
-    throw new ImmichApiError(
-      "RESPONSE_INVALID",
-      "the answer has no assets.total",
-    );
+    throw new ImmichApiError("bad_response", "the answer has no assets.total");
   const next =
     typeof assets.nextPage === "string" ? Number(assets.nextPage) : NaN;
   return {
-    items: assets.items.map(toMediaAsset),
+    items: assets.items.map(toMediaLibraryAsset),
     total,
     page,
     nextPage: Number.isInteger(next) && next > page ? next : null,
@@ -154,39 +170,37 @@ export class ImmichHttpClient extends ImmichClient {
     super();
   }
 
-  async status(): Promise<MediaServerStatus> {
+  async status(): Promise<MediaLibraryStatus> {
+    let version: string | null = null;
     try {
-      // both calls need no key (`security: none` in the spec): a reachable Immich with a wrong key still reads as reachable here;
-      // the key is proved by the first search
-      const ping = await this.call("GET", "/server/ping", undefined, false);
-      if (!isObject(ping) || ping.res !== "pong")
-        throw new ImmichApiError(
-          "RESPONSE_INVALID",
-          "ping did not answer pong",
-        );
+      // the version is open in Immich's spec (no key); the one-item search then proves the KEY with the right every real search uses
+      // (asset.read): a ping alone would read as healthy with a revoked key
       const v = await this.call("GET", "/server/version", undefined, false);
       const major = isObject(v) ? whole(v.major) : null;
       const minor = isObject(v) ? whole(v.minor) : null;
       const patch = isObject(v) ? whole(v.patch) : null;
       if (major === null || minor === null || patch === null)
         throw new ImmichApiError(
-          "RESPONSE_INVALID",
+          "bad_response",
           "the version is not major, minor and patch",
         );
-      return {
-        reachable: true,
-        version: `${major}.${minor}.${patch}`,
-        mode: "live",
-      };
+      version = `${major}.${minor}.${patch}`;
+      toSearchResult(
+        await this.call("POST", "/search/metadata", { page: 1, size: 1 }, true),
+        1,
+      );
+      return { ok: true, version, errorCode: null, mode: "live" };
     } catch (error) {
-      const code =
-        error instanceof ImmichApiError ? error.code : "NETWORK_FAILED";
-      return { reachable: false, mode: "live", error: code };
+      const errorCode: MediaLibraryErrorCode =
+        error instanceof ImmichApiError ? error.code : "unreachable";
+      return { ok: false, version, errorCode, mode: "live" };
     }
   }
 
-  async search(query: MediaSearchQuery): Promise<MediaSearchResult> {
-    const { path, body, page } = searchRequest(query);
+  async search(
+    query: MediaLibrarySearchQuery,
+  ): Promise<MediaLibrarySearchResult> {
+    const { path, body, page } = searchRequest(query, this.config.smartSearch);
     return toSearchResult(await this.call("POST", path, body, true), page);
   }
 
@@ -216,19 +230,19 @@ export class ImmichHttpClient extends ImmichClient {
         `Immich ${method} ${path}: ${timedOut ? "timeout" : "network failure"}`,
       );
       throw new ImmichApiError(
-        timedOut ? "TIMEOUT" : "NETWORK_FAILED",
+        timedOut ? "timeout" : "unreachable",
         `${method} ${path}`,
       );
     }
     if (!response.ok) {
       const code =
         response.status === 401
-          ? "UNAUTHORIZED"
+          ? "unauthorized"
           : response.status === 403
-            ? "FORBIDDEN"
+            ? "forbidden"
             : response.status >= 500
-              ? "HTTP_5XX"
-              : "HTTP_4XX";
+              ? "upstream_error"
+              : "upstream_error";
       this.logger.warn(`Immich ${method} ${path}: HTTP ${response.status}`);
       throw new ImmichApiError(
         code,
@@ -239,7 +253,7 @@ export class ImmichHttpClient extends ImmichClient {
       return await response.json();
     } catch {
       throw new ImmichApiError(
-        "RESPONSE_INVALID",
+        "bad_response",
         `${method} ${path}: the body is not JSON`,
       );
     }

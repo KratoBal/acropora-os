@@ -7,7 +7,7 @@ import { ImmichApiError } from "./immich-api.error.js";
 import {
   ImmichHttpClient,
   searchRequest,
-  toMediaAsset,
+  toMediaLibraryAsset,
 } from "./immich-http.client.js";
 
 const KEY = "sup3r-secret-key-value";
@@ -15,7 +15,9 @@ const CONFIG = {
   apiUrl: "http://immich.internal:2283/api",
   apiKey: KEY,
   timeoutMs: 5000,
+  smartSearch: true,
 };
+const NO_SMART = { ...CONFIG, smartSearch: false };
 const ID = "0b6f3b8e-1c2d-4e5f-8a9b-0123456789ab";
 
 /** An asset shaped like Immich's AssetResponseDto (v3.4.2): the required fields, and the exif block `withExif` brings. */
@@ -35,6 +37,7 @@ const asset = (over: Record<string, unknown> = {}) => ({
   isTrashed: false,
   localDateTime: "2026-11-01T11:00:00.000Z",
   originalFileName: "Acropora_001.jpg",
+  originalMimeType: "image/jpeg",
   originalPath: "/usr/src/app/upload/secret/path.jpg",
   ownerId: ID,
   thumbhash: "abc",
@@ -102,7 +105,7 @@ const page = (items: unknown[], over: Record<string, unknown> = {}) => ({
 
 describe("searchRequest: the exact property names of Immich's SmartSearchDto and MetadataSearchDto", () => {
   it("a text search is a smart search with query, page, size and withExif", () => {
-    const r = searchRequest({ text: "  acropora  ", page: 2, size: 20 });
+    const r = searchRequest({ text: "  acropora  ", page: 2, size: 20 }, true);
     assert.equal(r.path, "/search/smart");
     assert.deepEqual(r.body, {
       page: 2,
@@ -113,15 +116,19 @@ describe("searchRequest: the exact property names of Immich's SmartSearchDto and
   });
 
   it("without a text it is a metadata search, newest first, with the file name and the filters under Immich's names", () => {
-    const r = searchRequest({
-      fileName: " IMG_1 ",
-      type: "VIDEO",
-      takenAfter: "2026-01-01T00:00:00Z",
-      takenBefore: "2026-02-01",
-      city: " Szeged ",
-      country: "Magyarorszag",
-      albumIds: [ID],
-    });
+    const r = searchRequest(
+      {
+        fileName: " IMG_1 ",
+        description: " frag ",
+        type: "VIDEO",
+        takenAfter: "2026-01-01T00:00:00Z",
+        takenBefore: "2026-02-01",
+        city: " Szeged ",
+        country: "Magyarorszag",
+        albumIds: [ID],
+      },
+      true,
+    );
     assert.equal(r.path, "/search/metadata");
     assert.deepEqual(r.body, {
       page: 1,
@@ -134,12 +141,36 @@ describe("searchRequest: the exact property names of Immich's SmartSearchDto and
       country: "Magyarorszag",
       albumIds: [ID],
       originalFileName: "IMG_1",
+      description: "frag",
       order: "desc",
     });
   });
 
+  it("with smart search OFF (a server without machine learning) a text is searched in the file name, never sent to the smart search", () => {
+    const r = searchRequest({ text: " Acropora " }, false);
+    assert.equal(r.path, "/search/metadata");
+    assert.equal(r.body.originalFileName, "Acropora");
+    assert.ok(!("query" in r.body));
+    // an explicit file name wins over the text
+    assert.equal(
+      searchRequest({ text: "x", fileName: "y" }, false).body.originalFileName,
+      "y",
+    );
+  });
+
+  it("a smart text search cannot carry a file name or a description filter (SmartSearchDto has neither): INVALID_QUERY, not a dropped filter", () => {
+    for (const q of [
+      { text: "coral", fileName: "a" },
+      { text: "coral", description: "b" },
+    ])
+      assert.throws(
+        () => searchRequest(q, true),
+        (e: Error) => e instanceof ImmichApiError && e.code === "invalid_query",
+      );
+  });
+
   it("an empty text is not a smart search; empty filters are dropped, not sent as empty strings", () => {
-    const r = searchRequest({ text: "   ", city: "  ", fileName: "" });
+    const r = searchRequest({ text: "   ", city: "  ", fileName: "" }, true);
     assert.equal(r.path, "/search/metadata");
     assert.ok(
       !("city" in r.body) &&
@@ -161,22 +192,23 @@ describe("searchRequest: the exact property names of Immich's SmartSearchDto and
     ];
     for (const q of bad) {
       assert.throws(
-        () => searchRequest(q),
-        (e: Error) => e instanceof ImmichApiError && e.code === "INVALID_QUERY",
+        () => searchRequest(q, true),
+        (e: Error) => e instanceof ImmichApiError && e.code === "invalid_query",
         JSON.stringify(q),
       );
     }
   });
 });
 
-describe("toMediaAsset: only what the Mediatar keeps", () => {
+describe("toMediaLibraryAsset: only what the Mediatar keeps", () => {
   it("maps the fields, with the exif block, and does not carry the NAS path or the owner", () => {
-    const a = toMediaAsset(asset({ type: "VIDEO", duration: 12500 }));
+    const a = toMediaLibraryAsset(asset({ type: "VIDEO", duration: 12500 }));
     assert.deepEqual(a, {
       id: ID,
       type: "VIDEO",
       fileName: "Acropora_001.jpg",
-      takenLocal: "2026-11-01T11:00:00.000Z",
+      mimeType: "image/jpeg",
+      takenAt: "2026-11-01T11:00:00.000Z",
       width: 4032,
       height: 3024,
       durationMs: 12500,
@@ -191,7 +223,7 @@ describe("toMediaAsset: only what the Mediatar keeps", () => {
   });
 
   it("a missing exif block gives nulls, not a failure", () => {
-    const a = toMediaAsset(
+    const a = toMediaLibraryAsset(
       asset({ exifInfo: undefined, width: null, height: null }),
     );
     assert.deepEqual(
@@ -210,13 +242,12 @@ describe("toMediaAsset: only what the Mediatar keeps", () => {
       { localDateTime: undefined },
     ])
       assert.throws(
-        () => toMediaAsset(asset(over)),
-        (e: Error) =>
-          e instanceof ImmichApiError && e.code === "RESPONSE_INVALID",
+        () => toMediaLibraryAsset(asset(over)),
+        (e: Error) => e instanceof ImmichApiError && e.code === "bad_response",
         JSON.stringify(over),
       );
-    assert.throws(() => toMediaAsset(null), ImmichApiError);
-    assert.throws(() => toMediaAsset([]), ImmichApiError);
+    assert.throws(() => toMediaLibraryAsset(null), ImmichApiError);
+    assert.throws(() => toMediaLibraryAsset([]), ImmichApiError);
   });
 });
 
@@ -266,28 +297,27 @@ describe("ImmichHttpClient.search", () => {
       const f = fake([{ json }]);
       await assert.rejects(
         new ImmichHttpClient(CONFIG, f.impl).search({}),
-        (e: Error) =>
-          e instanceof ImmichApiError && e.code === "RESPONSE_INVALID",
+        (e: Error) => e instanceof ImmichApiError && e.code === "bad_response",
       );
     }
   });
 
   it("maps HTTP and transport failures to codes, and none of the messages carries the key", async () => {
     const cases: Array<[Parameters<typeof fake>[0][number], string]> = [
-      [{ status: 401, json: {} }, "UNAUTHORIZED"],
-      [{ status: 403, json: {} }, "FORBIDDEN"],
-      [{ status: 400, json: {} }, "HTTP_4XX"],
-      [{ status: 404, json: {} }, "HTTP_4XX"],
-      [{ status: 500, json: {} }, "HTTP_5XX"],
-      [{ status: 503, json: {} }, "HTTP_5XX"],
-      [new TypeError("fetch failed"), "NETWORK_FAILED"],
+      [{ status: 401, json: {} }, "unauthorized"],
+      [{ status: 403, json: {} }, "forbidden"],
+      [{ status: 400, json: {} }, "upstream_error"],
+      [{ status: 404, json: {} }, "upstream_error"],
+      [{ status: 500, json: {} }, "upstream_error"],
+      [{ status: 503, json: {} }, "upstream_error"],
+      [new TypeError("fetch failed"), "unreachable"],
       [
         Object.assign(new Error("The operation was aborted due to timeout"), {
           name: "TimeoutError",
         }),
-        "TIMEOUT",
+        "timeout",
       ],
-      [{ text: "<html>" }, "RESPONSE_INVALID"],
+      [{ text: "<html>" }, "bad_response"],
     ];
     for (const [response, expected] of cases) {
       const f = fake([response]);
@@ -334,50 +364,89 @@ describe("ImmichHttpClient.search", () => {
     const f = fake([page([])]);
     await assert.rejects(
       new ImmichHttpClient(CONFIG, f.impl).search({ size: 999 }),
-      (e: Error) => e instanceof ImmichApiError && e.code === "INVALID_QUERY",
+      (e: Error) => e instanceof ImmichApiError && e.code === "invalid_query",
     );
     assert.equal(f.calls.length, 0);
   });
 });
 
-describe("ImmichHttpClient.status: an unreachable library is an answer", () => {
-  it("pings and reads the version WITHOUT the key (both calls are open in Immich's spec), and reports major.minor.patch", async () => {
-    const f = fake([
-      { json: { res: "pong" } },
-      {
-        json: { major: 3, minor: 4, patch: 2, prerelease: 0, featureLevel: 3 },
-      },
-    ]);
+describe("ImmichHttpClient.status: ok only when the server answered AND the key was accepted", () => {
+  const VERSION = {
+    json: { major: 3, minor: 4, patch: 2, prerelease: 0, featureLevel: 3 },
+  };
+
+  it("reads the version WITHOUT the key, then proves the key with a one-item search, and reports major.minor.patch", async () => {
+    const f = fake([VERSION, page([asset()])]);
     const s = await new ImmichHttpClient(CONFIG, f.impl).status();
-    assert.deepEqual(s, { reachable: true, version: "3.4.2", mode: "live" });
+    assert.deepEqual(s, {
+      ok: true,
+      version: "3.4.2",
+      errorCode: null,
+      mode: "live",
+    });
     assert.deepEqual(
-      f.calls.map((c) => c.url),
+      f.calls.map((c) => `${c.method} ${c.url}`),
       [
-        "http://immich.internal:2283/api/server/ping",
-        "http://immich.internal:2283/api/server/version",
+        "GET http://immich.internal:2283/api/server/version",
+        "POST http://immich.internal:2283/api/search/metadata",
       ],
     );
     assert.ok(
-      f.calls.every((c) => c.method === "GET" && !("x-api-key" in c.headers)),
+      !("x-api-key" in f.calls[0]!.headers),
+      "the version call is open: no key",
     );
+    assert.equal(f.calls[1]!.headers["x-api-key"], KEY);
+    assert.deepEqual(f.calls[1]!.body, { page: 1, size: 1 });
   });
 
-  it("a network failure, a server error, a wrong answer: reachable false with the code, no throw", async () => {
-    const cases: Array<[Parameters<typeof fake>[0], string]> = [
-      [[new TypeError("fetch failed")], "NETWORK_FAILED"],
-      [[{ status: 502, json: {} }], "HTTP_5XX"],
-      [[{ json: { res: "ping" } }], "RESPONSE_INVALID"],
-      [[{ json: { res: "pong" } }, { json: { major: 3 } }], "RESPONSE_INVALID"],
+  it("a revoked or refused key is NOT ok even though the server is up (the ping alone would have read as healthy)", async () => {
+    for (const [status, code] of [
+      [401, "unauthorized"],
+      [403, "forbidden"],
+    ] as const) {
+      const s = await new ImmichHttpClient(
+        CONFIG,
+        fake([VERSION, { status, json: {} }]).impl,
+      ).status();
+      assert.deepEqual([s.ok, s.version, s.errorCode], [false, "3.4.2", code]);
+    }
+  });
+
+  it("a network failure, a server error, a wrong answer: ok false with the code, no throw", async () => {
+    const cases: Array<[Parameters<typeof fake>[0], string, string | null]> = [
+      [[new TypeError("fetch failed")], "unreachable", null],
+      [[{ status: 502, json: {} }], "upstream_error", null],
+      [[{ json: { major: 3 } }], "bad_response", null],
+      [[VERSION, { json: { nothing: true } }], "bad_response", "3.4.2"],
+      [[VERSION, new TypeError("fetch failed")], "unreachable", "3.4.2"],
     ];
-    for (const [responses, expected] of cases) {
+    for (const [responses, code, version] of cases) {
       const s = await new ImmichHttpClient(
         CONFIG,
         fake(responses).impl,
       ).status();
       assert.deepEqual(
-        [s.reachable, s.error, s.mode],
-        [false, expected, "live"],
+        [s.ok, s.errorCode, s.version, s.mode],
+        [false, code, version, "live"],
       );
     }
+  });
+});
+
+describe("ImmichHttpClient.search with smart search off", () => {
+  it("a text goes to the metadata search as the file name (nothing is sent to /search/smart)", async () => {
+    const f = fake([page([asset()])]);
+    await new ImmichHttpClient(NO_SMART, f.impl).search({ text: "acropora" });
+    assert.equal(
+      f.calls[0]!.url,
+      "http://immich.internal:2283/api/search/metadata",
+    );
+    assert.deepEqual(f.calls[0]!.body, {
+      page: 1,
+      size: 50,
+      withExif: true,
+      originalFileName: "acropora",
+      order: "desc",
+    });
   });
 });

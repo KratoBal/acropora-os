@@ -26,12 +26,12 @@ block: `city`, `country`, `description`, `fileSizeInByte`).
 
 ## What the OS keeps of an asset
 
-Only the asset's Immich id (a UUID) is a key. `MediaAsset` (`immich.types.ts`) carries what a screen needs and drops the rest: the path on the NAS,
+Only the asset's Immich id (a UUID) is a key. `MediaLibraryAsset` (`packages/types/src/integrations/media-library.ts`, shared with the web app) carries what a screen needs and drops the rest: the path on the NAS,
 the owner record and the face data are not passed on.
 
 ## Settings
 
-`IMMICH_API_MODE` (`stub`, the default, or `live`), `IMMICH_BASE_URL`, `IMMICH_OS_API_KEY`, `IMMICH_TIMEOUT_MS`; see both env templates. The stub answers
+`IMMICH_API_MODE` (`stub`, the default, or `live`), `IMMICH_BASE_URL`, `IMMICH_API_KEY` (kept in the Vault as `IMMICH_OS_API_KEY`, `IMMICH_STAGE_OS_API_KEY` on the stage), `IMMICH_TIMEOUT_MS`, `IMMICH_SMART_SEARCH` (`on` only when the server has its machine-learning service, otherwise a text is searched in the file name); see both env templates. The stub answers
 from sixty invented assets and contacts nothing. A `live` mode with a missing or malformed address or key fails with `NOT_CONFIGURED` and does not fall back
 to the stub.
 
@@ -39,3 +39,7 @@ to the stub.
 
 The menu and the search screen (slice 2), links to OS records and share links (slice 3), and any connection to the production NAS Immich (its port and keys
 are on the owner's list).
+
+## Credit
+
+nautilus wrote a first server-side client before the split (a metadata search, shared types in `packages/types`); this slice adopts its shared types, the key-proving health check and the `IMMICH_API_KEY` name, and adds the smart search switch, the test double, the strict answer checks and the factory.

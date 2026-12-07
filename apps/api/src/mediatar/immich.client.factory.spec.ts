@@ -27,7 +27,7 @@ describe("immichClientFor: the stub unless live is asked for, and live never fal
       env({
         IMMICH_API_MODE: "live",
         IMMICH_BASE_URL: "http://immich.internal:2283",
-        IMMICH_OS_API_KEY: "k",
+        IMMICH_API_KEY: "k",
       }),
       fetch,
       quiet,
@@ -39,16 +39,16 @@ describe("immichClientFor: the stub unless live is asked for, and live never fal
     const bad = [
       { IMMICH_API_MODE: "live" },
       { IMMICH_API_MODE: "live", IMMICH_BASE_URL: "http://h" },
-      { IMMICH_API_MODE: "live", IMMICH_OS_API_KEY: "k" },
+      { IMMICH_API_MODE: "live", IMMICH_API_KEY: "k" },
       {
         IMMICH_API_MODE: "live",
         IMMICH_BASE_URL: "ftp://h",
-        IMMICH_OS_API_KEY: "k",
+        IMMICH_API_KEY: "k",
       },
       {
         IMMICH_API_MODE: "live",
         IMMICH_BASE_URL: "http://h",
-        IMMICH_OS_API_KEY: "has space",
+        IMMICH_API_KEY: "has space",
       },
     ];
     for (const setting of bad) {
@@ -60,12 +60,13 @@ describe("immichClientFor: the stub unless live is asked for, and live never fal
       await assert.rejects(
         c.search({}),
         (e: Error) =>
-          e instanceof ImmichApiError && e.code === "NOT_CONFIGURED",
+          e instanceof ImmichApiError && e.code === "not_configured",
       );
       assert.deepEqual(await c.status(), {
-        reachable: false,
+        ok: false,
+        version: null,
+        errorCode: "not_configured",
         mode: "live",
-        error: "NOT_CONFIGURED",
       });
     }
   });
@@ -80,7 +81,7 @@ describe("immichClientFor: the stub unless live is asked for, and live never fal
       env({
         IMMICH_API_MODE: "live",
         IMMICH_BASE_URL: "http://h",
-        IMMICH_OS_API_KEY: "bad key value",
+        IMMICH_API_KEY: "bad key value",
       }),
       fetch,
       logger,

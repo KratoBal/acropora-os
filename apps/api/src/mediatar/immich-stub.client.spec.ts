@@ -9,8 +9,9 @@ const stub = new ImmichStubClient();
 describe("the test double answers like the real client does", () => {
   it("says it is the stub, reachable, with a version that cannot be mistaken for a real one", async () => {
     assert.deepEqual(await stub.status(), {
-      reachable: true,
+      ok: true,
       version: "0.0.0-stub",
+      errorCode: null,
       mode: "stub",
     });
   });
@@ -37,7 +38,7 @@ describe("the test double answers like the real client does", () => {
     );
     const last = await stub.search({ size: 25, page: 3 });
     assert.deepEqual([last.items.length, last.nextPage], [10, null]);
-    const dates = first.items.map((a) => a.takenLocal);
+    const dates = first.items.map((a) => a.takenAt);
     assert.deepEqual([...dates].sort().reverse(), dates);
     const seen = new Set<string>();
     for (const p of [1, 2, 3])
@@ -73,7 +74,7 @@ describe("the test double answers like the real client does", () => {
     });
     assert.ok(
       june.items.length > 0 &&
-        june.items.every((a) => a.takenLocal.startsWith("2026-06")),
+        june.items.every((a) => a.takenAt.startsWith("2026-06")),
     );
     const none = await stub.search({ text: "no such thing" });
     assert.deepEqual(
@@ -91,7 +92,7 @@ describe("the test double answers like the real client does", () => {
     ])
       assert.throws(
         () => stub.search(q),
-        (e: Error) => e instanceof ImmichApiError && e.code === "INVALID_QUERY",
+        (e: Error) => e instanceof ImmichApiError && e.code === "invalid_query",
         JSON.stringify(q),
       );
   });

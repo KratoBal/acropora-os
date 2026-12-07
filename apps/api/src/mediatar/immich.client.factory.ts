@@ -6,31 +6,32 @@ import { ImmichHttpClient } from "./immich-http.client.js";
 import { ImmichStubClient } from "./immich-stub.client.js";
 import { ImmichApiError } from "./immich-api.error.js";
 import type {
-  MediaSearchQuery,
-  MediaSearchResult,
-  MediaServerStatus,
-} from "./immich.types.js";
+  MediaLibrarySearchQuery,
+  MediaLibrarySearchResult,
+  MediaLibraryStatus,
+} from "@acropora/types";
 
-/** A `live` mode whose address or key is missing or malformed: every call answers NOT_CONFIGURED, and the health check says so. */
+/** A `live` mode whose address or key is missing or malformed: every call answers not_configured, and the health check says so. */
 class UnconfiguredImmichClient extends ImmichClient {
   constructor(private readonly reason: ImmichApiError) {
     super();
   }
-  status(): Promise<MediaServerStatus> {
+  status(): Promise<MediaLibraryStatus> {
     return Promise.resolve({
-      reachable: false,
+      ok: false,
+      version: null,
+      errorCode: this.reason.code,
       mode: "live",
-      error: this.reason.code,
     });
   }
-  search(_query: MediaSearchQuery): Promise<MediaSearchResult> {
+  search(_query: MediaLibrarySearchQuery): Promise<MediaLibrarySearchResult> {
     return Promise.reject(this.reason);
   }
 }
 
 /**
  * The client the mode asks for: the stub unless `IMMICH_API_MODE=live`. A live mode with a bad setting does NOT fall back to the stub
- * (the carriers' rule): the client it returns refuses every call with NOT_CONFIGURED, and the reason is logged once.
+ * (the carriers' rule): the client it returns refuses every call with not_configured, and the reason is logged once.
  */
 export function immichClientFor(
   environment: NodeJS.ProcessEnv = process.env,

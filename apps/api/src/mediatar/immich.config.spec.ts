@@ -76,7 +76,7 @@ describe("immichApiUrl: always the /api address, and nothing that is not a plain
     ])
       assert.equal(
         code(() => immichApiUrl(bad)),
-        "NOT_CONFIGURED",
+        "not_configured",
         String(bad),
       );
   });
@@ -106,7 +106,7 @@ describe("immichApiKey: a header value, and never echoed", () => {
     ])
       assert.equal(
         code(() => immichApiKey(bad)),
-        "NOT_CONFIGURED",
+        "not_configured",
         JSON.stringify(bad),
       );
   });
@@ -138,15 +138,36 @@ describe("immichHttpConfig", () => {
     assert.deepEqual(
       immichHttpConfig({
         IMMICH_BASE_URL: "http://immich.internal:2283",
-        IMMICH_OS_API_KEY: "k3y",
+        IMMICH_API_KEY: "k3y",
         IMMICH_TIMEOUT_MS: "5000",
       } as NodeJS.ProcessEnv),
       {
         apiUrl: "http://immich.internal:2283/api",
         apiKey: "k3y",
         timeoutMs: 5000,
+        smartSearch: false,
       },
     );
+  });
+
+  it("smart search is on only for the exact value on; anything else is off (the stage instance runs without machine learning)", () => {
+    const base = { IMMICH_BASE_URL: "http://h", IMMICH_API_KEY: "k" };
+    assert.equal(
+      immichHttpConfig({
+        ...base,
+        IMMICH_SMART_SEARCH: "on",
+      } as NodeJS.ProcessEnv).smartSearch,
+      true,
+    );
+    for (const v of [undefined, "", "off", "true", "1", "ON"])
+      assert.equal(
+        immichHttpConfig({
+          ...base,
+          IMMICH_SMART_SEARCH: v,
+        } as NodeJS.ProcessEnv).smartSearch,
+        false,
+        String(v),
+      );
   });
 
   it("a missing key or address is NOT_CONFIGURED, not a default", () => {
@@ -154,13 +175,13 @@ describe("immichHttpConfig", () => {
       code(() =>
         immichHttpConfig({ IMMICH_BASE_URL: "http://h" } as NodeJS.ProcessEnv),
       ),
-      "NOT_CONFIGURED",
+      "not_configured",
     );
     assert.equal(
       code(() =>
-        immichHttpConfig({ IMMICH_OS_API_KEY: "k" } as NodeJS.ProcessEnv),
+        immichHttpConfig({ IMMICH_API_KEY: "k" } as NodeJS.ProcessEnv),
       ),
-      "NOT_CONFIGURED",
+      "not_configured",
     );
   });
 });

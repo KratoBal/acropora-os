@@ -1,15 +1,15 @@
 import { BadGatewayException } from "@nestjs/common";
 
-import type { ImmichApiErrorCode } from "./immich.types.js";
+import type { MediaLibraryErrorCode } from "@acropora/types";
 
 /**
- * An Immich call that did not work, as one error with a CODE (the same shape as `ViesApiError`). The detail never carries the API key
- * or a header: it is the status code, or a short reason of ours. A reader of the log can tell "the key was refused" (UNAUTHORIZED)
- * from "the key lacks a permission" (FORBIDDEN, which Immich answers with 403) from "Immich is down" (NETWORK_FAILED, TIMEOUT, HTTP_5XX).
+ * An Immich call that did not work, as one error with a CODE (the same shape as `ViesApiError`; the codes are the shared `MediaLibraryErrorCode`). The detail never carries the API key
+ * or a header: it is the status code, or a short reason of ours. A reader of the log can tell "the key was refused" (unauthorized)
+ * from "the key lacks a permission" (forbidden, which Immich answers with 403) from "Immich is down" (unreachable, timeout, upstream_error).
  */
 export class ImmichApiError extends BadGatewayException {
   constructor(
-    readonly code: ImmichApiErrorCode,
+    readonly code: MediaLibraryErrorCode,
     readonly detail?: string,
   ) {
     super(detail ? `${code}: ${detail}` : code);

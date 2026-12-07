@@ -1101,6 +1101,15 @@ export type {
   MedusaCredentialSource,
   MedusaIntegrationStateKind,
 } from "./integrations/medusa-connection.js";
+export { MEDIA_LIBRARY_ASSET_TYPES } from "./integrations/media-library.js";
+export type {
+  MediaLibraryAsset,
+  MediaLibraryAssetType,
+  MediaLibraryErrorCode,
+  MediaLibrarySearchQuery,
+  MediaLibrarySearchResult,
+  MediaLibraryStatus,
+} from "./integrations/media-library.js";
 export type {
   MedusaPriceStopKindView,
   MedusaPriceStopsView,
