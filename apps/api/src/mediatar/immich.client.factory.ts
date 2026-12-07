@@ -1,7 +1,12 @@
 import { Logger } from "@nestjs/common";
 
 import { immichHttpConfig, immichMode } from "./immich.config.js";
-import { ImmichClient, type MediaLibraryImage } from "./immich.client.js";
+import {
+  ImmichClient,
+  type MediaLibraryImage,
+  type MediaLibraryShareRequest,
+  type MediaLibrarySharedLink,
+} from "./immich.client.js";
 import { ImmichHttpClient } from "./immich-http.client.js";
 import { ImmichStubClient } from "./immich-stub.client.js";
 import { ImmichApiError } from "./immich-api.error.js";
@@ -37,6 +42,14 @@ class UnconfiguredImmichClient extends ImmichClient {
     _id: string,
     _size: MediaLibraryThumbnailSize,
   ): Promise<MediaLibraryImage> {
+    return Promise.reject(this.reason);
+  }
+  createSharedLink(
+    _request: MediaLibraryShareRequest,
+  ): Promise<MediaLibrarySharedLink> {
+    return Promise.reject(this.reason);
+  }
+  deleteSharedLink(_id: string): Promise<void> {
     return Promise.reject(this.reason);
   }
 }

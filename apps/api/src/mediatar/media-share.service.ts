@@ -1,0 +1,179 @@
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  NotFoundException,
+  ServiceUnavailableException,
+} from "@nestjs/common";
+import {
+  MEDIA_SHARE_DEFAULT_DAYS,
+  MEDIA_SHARE_MAX_ASSETS,
+  MEDIA_SHARE_MAX_DAYS,
+  type MediaShareCreateInput,
+  type MediaShareLinkView,
+} from "@acropora/types";
+
+import { ImmichApiError } from "./immich-api.error.js";
+import { ImmichClient } from "./immich.client.js";
+import { mapLimited } from "./map-limited.js";
+import {
+  MediaShareRepository,
+  type MediaShareRow,
+} from "./media-share.repository.js";
+import { httpFor } from "./mediatar.service.js";
+
+/** The public address of the library's share pages (`IMMICH_SHARE_BASE_URL`), or null when it is not set. */
+export const MEDIA_SHARE_BASE_URL = Symbol("MEDIA_SHARE_BASE_URL");
+
+const LIBRARY_CONCURRENCY = 5;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * THE SHARE LINKS (task os-mediatar-menu; the rules are acrobot's, 68170). The OS makes a link only when it can say WHO, UNTIL WHEN and
+ * WHICH pictures, and only for pictures the library has right now:
+ *
+ *   - the expiry is required: `expiresInDays`, 7 by default, 1 to 30; the library gets the date, so a link never outlives the OS's rule;
+ *   - the password is optional and never stored (the row only remembers that there is one); downloads are off unless asked for;
+ *   - the pictures' metadata is never shown (the client fixes it), nothing can be uploaded;
+ *   - the making and the revoking each write a log row, in the same transaction as the link row;
+ *   - the OS revokes only links that have a row here: it never lists or deletes the library key's other links.
+ *
+ * The order matters: the library is asked about the pictures BEFORE a link is made, and if the row cannot be written after the library made
+ * the link, the library's link is removed again (best effort) so a link nobody recorded does not stay alive.
+ */
+@Injectable()
+export class MediaShareService {
+  constructor(
+    private readonly shares: MediaShareRepository,
+    private readonly client: ImmichClient,
+    @Inject(MEDIA_SHARE_BASE_URL) private readonly baseUrl: string | null,
+  ) {}
+
+  /** The clock: a method so a test can move it. */
+  protected now(): number {
+    return Date.now();
+  }
+
+  async create(
+    input: MediaShareCreateInput,
+    userId: string,
+  ): Promise<MediaShareLinkView> {
+    const baseUrl = this.requireBaseUrl();
+    const assetIds = [...new Set(input.assetIds)];
+    if (assetIds.length === 0 || assetIds.length > MEDIA_SHARE_MAX_ASSETS)
+      throw invalid(`1 to ${MEDIA_SHARE_MAX_ASSETS} pictures a link`);
+    const days = input.expiresInDays ?? MEDIA_SHARE_DEFAULT_DAYS;
+    if (!Number.isInteger(days) || days < 1 || days > MEDIA_SHARE_MAX_DAYS)
+      throw invalid(`the expiry is 1 to ${MEDIA_SHARE_MAX_DAYS} days`);
+    const password = input.password ? input.password : undefined;
+    const description = input.description?.trim() || undefined;
+
+    // every picture must be in the library now: one that is not is 404 and nothing is made
+    await this.inLibrary(() =>
+      mapLimited(assetIds, LIBRARY_CONCURRENCY, (id) => this.client.asset(id)),
+    );
+    const expiresAt = new Date(this.now() + days * DAY_MS);
+    const link = await this.inLibrary(() =>
+      this.client.createSharedLink({
+        assetIds,
+        expiresAt: expiresAt.toISOString(),
+        allowDownload: input.allowDownload === true,
+        password,
+        description,
+      }),
+    );
+    try {
+      const row = await this.shares.create({
+        immichLinkId: link.id,
+        immichKey: link.key,
+        assetIds,
+        expiresAt,
+        allowDownload: input.allowDownload === true,
+        hasPassword: password !== undefined,
+        description: description ?? null,
+        createdById: userId,
+      });
+      return this.view(row, baseUrl);
+    } catch (error) {
+      // a link nobody recorded must not stay alive in the library
+      await this.client.deleteSharedLink(link.id).catch(() => undefined);
+      throw error;
+    }
+  }
+
+  async list(assetId?: string): Promise<MediaShareLinkView[]> {
+    const baseUrl = this.requireBaseUrl();
+    return (await this.shares.list(assetId)).map((row) =>
+      this.view(row, baseUrl),
+    );
+  }
+
+  /**
+   * Revokes one of OUR links. A link already revoked is returned as it is (no second log line). A link the library no longer has is
+   * revoked here too (it is gone either way); any other failure of the library leaves the row alone, because the link may still be alive.
+   */
+  async revoke(id: string, userId: string): Promise<MediaShareLinkView> {
+    const baseUrl = this.requireBaseUrl();
+    const row = await this.shares.find(id);
+    if (!row)
+      throw new NotFoundException({
+        message: "there is no such link",
+        code: "not_found",
+      });
+    if (row.revokedAt) return this.view(row, baseUrl);
+    try {
+      await this.client.deleteSharedLink(row.immichLinkId);
+    } catch (error) {
+      if (!(error instanceof ImmichApiError && error.code === "not_found")) {
+        if (error instanceof ImmichApiError) throw httpFor(error);
+        throw error;
+      }
+    }
+    const done = await this.shares.markRevoked(id, userId);
+    return this.view(done ?? row, baseUrl);
+  }
+
+  private requireBaseUrl(): string {
+    if (this.baseUrl === null)
+      throw new ServiceUnavailableException({
+        message:
+          "the public address of the share pages is not set (IMMICH_SHARE_BASE_URL, https)",
+        code: "not_configured",
+      });
+    return this.baseUrl;
+  }
+
+  private async inLibrary<T>(call: () => Promise<T>): Promise<T> {
+    try {
+      return await call();
+    } catch (error) {
+      if (error instanceof ImmichApiError) throw httpFor(error);
+      throw error;
+    }
+  }
+
+  private view(row: MediaShareRow, baseUrl: string): MediaShareLinkView {
+    const revoked = row.revokedAt !== null;
+    return {
+      id: row.id,
+      url: `${baseUrl}/share/${row.immichKey}`,
+      assetIds: row.assetIds,
+      expiresAt: row.expiresAt.toISOString(),
+      allowDownload: row.allowDownload,
+      hasPassword: row.hasPassword,
+      description: row.description,
+      state: revoked
+        ? "REVOKED"
+        : row.expiresAt.getTime() <= this.now()
+          ? "EXPIRED"
+          : "ACTIVE",
+      createdAt: row.createdAt.toISOString(),
+      createdByName: row.createdByName,
+      revokedAt: row.revokedAt?.toISOString() ?? null,
+      revokedByName: row.revokedByName,
+    };
+  }
+}
+
+const invalid = (message: string) =>
+  new BadRequestException({ message, code: "invalid_query" });

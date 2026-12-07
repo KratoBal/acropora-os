@@ -1,7 +1,12 @@
 import { Logger } from "@nestjs/common";
 
 import { ImmichApiError } from "./immich-api.error.js";
-import { ImmichClient, type MediaLibraryImage } from "./immich.client.js";
+import {
+  ImmichClient,
+  type MediaLibraryImage,
+  type MediaLibraryShareRequest,
+  type MediaLibrarySharedLink,
+} from "./immich.client.js";
 import type { ImmichHttpConfig } from "./immich.config.js";
 import {
   MEDIA_LIBRARY_ASSET_TYPES,
@@ -305,8 +310,49 @@ export class ImmichHttpClient extends ImmichClient {
     return { bytes, contentType };
   }
 
+  /**
+   * One share link: `POST /shared-links` (right `sharedLink.create`), `type: INDIVIDUAL`. What is sent is fixed by the OS's rules, not by the
+   * caller: the pictures' metadata is NEVER shown (`showMetadata: false`: the EXIF holds the place), nothing may be uploaded, the expiry is
+   * always given. The answer's id and key are checked before they are used: the key makes the address, so a shape that is not what the
+   * library documents (a base64url key) is `bad_response`, never a half-made address.
+   */
+  async createSharedLink(
+    request: MediaLibraryShareRequest,
+  ): Promise<MediaLibrarySharedLink> {
+    const body: Json = {
+      type: "INDIVIDUAL",
+      assetIds: request.assetIds,
+      expiresAt: request.expiresAt,
+      allowDownload: request.allowDownload,
+      allowUpload: false,
+      showMetadata: false,
+    };
+    if (request.password) body.password = request.password;
+    if (request.description) body.description = request.description;
+    const raw = await this.call("POST", "/shared-links", body, true);
+    const id = isObject(raw) ? text(raw.id) : null;
+    const key = isObject(raw) ? text(raw.key) : null;
+    if (!id || !UUID.test(id) || !key || !/^[A-Za-z0-9_-]{8,200}$/.test(key))
+      throw new ImmichApiError(
+        "bad_response",
+        "the share link answer lacks an id or a key",
+      );
+    return { id, key };
+  }
+
+  /** One link by its id: `DELETE /shared-links/{id}` (right `sharedLink.delete`). An id the library does not have answers 400 or 404: `not_found`. */
+  async deleteSharedLink(id: string): Promise<void> {
+    if (!UUID.test(id))
+      throw new ImmichApiError("invalid_query", "the link id is not a UUID");
+    const path = `/shared-links/${id}`;
+    const response = await this.send("DELETE", path, undefined, true);
+    if (isUnknownAsset(response.status))
+      throw new ImmichApiError("not_found", "the link is not in the library");
+    this.failIfNotOk(response, "DELETE", path);
+  }
+
   private async call(
-    method: "GET" | "POST",
+    method: "GET" | "POST" | "DELETE",
     path: string,
     body: Json | undefined,
     withKey: boolean,
@@ -325,7 +371,7 @@ export class ImmichHttpClient extends ImmichClient {
 
   /** The transport: one request, the key in the header when asked, one time limit. A failure of the connection is `unreachable` or `timeout`. */
   private async send(
-    method: "GET" | "POST",
+    method: "GET" | "POST" | "DELETE",
     path: string,
     body: Json | undefined,
     withKey: boolean,

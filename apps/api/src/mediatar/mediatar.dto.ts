@@ -1,5 +1,9 @@
 import { Type } from "class-transformer";
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
+  IsBoolean,
   IsIn,
   IsISO8601,
   IsInt,
@@ -16,6 +20,8 @@ import {
 import {
   MEDIA_LIBRARY_ASSET_TYPES,
   MEDIA_LINK_SUBJECT_TYPES,
+  MEDIA_SHARE_MAX_ASSETS,
+  MEDIA_SHARE_MAX_DAYS,
   type MediaLibraryAssetType,
   type MediaLinkSubjectType,
 } from "@acropora/types";
@@ -107,4 +113,42 @@ export class MediaLinkCreateDto {
   @IsString()
   @MaxLength(500)
   note?: string;
+}
+
+/** The body of `POST /mediatar/shares`: bounded here, and the service checks the same limits again. */
+export class MediaShareCreateDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(MEDIA_SHARE_MAX_ASSETS)
+  @IsUUID(undefined, { each: true })
+  assetIds!: string[];
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(MEDIA_SHARE_MAX_DAYS)
+  expiresInDays?: number;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(4)
+  @MaxLength(100)
+  password?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  allowDownload?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  description?: string;
+}
+
+/** The query of `GET /mediatar/shares`: the links that name one picture, or all of ours. */
+export class MediaShareListQueryDto {
+  @IsOptional()
+  @IsUUID()
+  assetId?: string;
 }

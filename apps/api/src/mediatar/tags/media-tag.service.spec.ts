@@ -160,6 +160,12 @@ class FakeImmich extends ImmichClient {
   override asset() {
     return Promise.reject(new Error("not used"));
   }
+  override createSharedLink() {
+    return Promise.reject(new Error("not used"));
+  }
+  override deleteSharedLink() {
+    return Promise.reject(new Error("not used"));
+  }
   override thumbnail(id: string, size: "thumbnail" | "preview") {
     this.asked.push(`${id}:${size}`);
     const image = this.images.get(id);

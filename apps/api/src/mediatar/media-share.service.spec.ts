@@ -1,0 +1,302 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import {
+  BadGatewayException,
+  BadRequestException,
+  NotFoundException,
+  ServiceUnavailableException,
+} from "@nestjs/common";
+
+import { ImmichApiError } from "./immich-api.error.js";
+import { ImmichStubClient, stubAssets } from "./immich-stub.client.js";
+import type { ImmichClient } from "./immich.client.js";
+import {
+  MediaShareRepository,
+  type MediaShareRow,
+} from "./media-share.repository.js";
+import { MediaShareService } from "./media-share.service.js";
+
+/** THE SHARE LINKS (os-mediatar-menu; acrobot 68170): the rules the OS keeps whatever the form sends. */
+const A = stubAssets()[0]!.id;
+const B = stubAssets()[1]!.id;
+const GONE = "00000000-0000-4000-8000-0000000fffff";
+const T0 = Date.parse("2026-12-07T10:00:00.000Z");
+const DAY = 24 * 60 * 60 * 1000;
+const BASE = "https://fotok.example.hu";
+
+/** The two tables as lists in memory, with the log rows written together with the link row (the real repository does it in one transaction). */
+class FakeShares extends MediaShareRepository {
+  rows: MediaShareRow[] = [];
+  events: Array<{
+    linkId: string;
+    kind: "CREATED" | "REVOKED";
+    actorId: string;
+    assetIds: string[];
+  }> = [];
+  failCreate = false;
+  override create(input: Parameters<MediaShareRepository["create"]>[0]) {
+    if (this.failCreate) return Promise.reject(new Error("database down"));
+    const row: MediaShareRow = {
+      id: `s${this.rows.length + 1}`,
+      immichLinkId: input.immichLinkId,
+      immichKey: input.immichKey,
+      assetIds: input.assetIds,
+      expiresAt: input.expiresAt,
+      allowDownload: input.allowDownload,
+      hasPassword: input.hasPassword,
+      description: input.description,
+      createdAt: new Date(T0),
+      createdByName: "Teszt Elek",
+      revokedAt: null,
+      revokedByName: null,
+    };
+    this.rows.push(row);
+    this.events.push({
+      linkId: row.id,
+      kind: "CREATED",
+      actorId: input.createdById,
+      assetIds: input.assetIds,
+    });
+    return Promise.resolve(row);
+  }
+  override find(id: string) {
+    return Promise.resolve(this.rows.find((r) => r.id === id) ?? null);
+  }
+  override list(assetId?: string) {
+    return Promise.resolve(
+      this.rows.filter((r) => !assetId || r.assetIds.includes(assetId)),
+    );
+  }
+  override markRevoked(id: string, actorId: string) {
+    const row = this.rows.find((r) => r.id === id)!;
+    if (!row.revokedAt) {
+      row.revokedAt = new Date(T0 + DAY);
+      row.revokedByName = "Revoker";
+      this.events.push({
+        linkId: id,
+        kind: "REVOKED",
+        actorId,
+        assetIds: row.assetIds,
+      });
+    }
+    return Promise.resolve(row);
+  }
+}
+
+class TestService extends MediaShareService {
+  clock = T0;
+  protected override now() {
+    return this.clock;
+  }
+}
+
+const make = (opts: { base?: string | null; client?: ImmichClient } = {}) => {
+  const repo = new FakeShares();
+  const client = (opts.client ?? new ImmichStubClient()) as ImmichStubClient;
+  const base = opts.base === undefined ? BASE : opts.base;
+  return { repo, client, service: new TestService(repo, client, base) };
+};
+const input = (over: Record<string, unknown> = {}) => ({
+  assetIds: [A],
+  ...over,
+});
+
+describe("MediaShareService.create: the rules the OS keeps", () => {
+  it("makes a link for pictures the library has: 7 days by default, downloads off, the address from the public base and the library's key, and a CREATED log row", async () => {
+    const { service, repo, client } = make();
+    const view = await service.create(input({ assetIds: [A, B, A] }), "u1");
+    assert.equal(client.sharedLinks.size, 1);
+    const request = [...client.sharedLinks.values()][0]!;
+    assert.deepEqual(request.assetIds, [A, B]); // duplicates dropped
+    assert.equal(request.expiresAt, new Date(T0 + 7 * DAY).toISOString());
+    assert.equal(request.allowDownload, false);
+    assert.equal(view.expiresAt, new Date(T0 + 7 * DAY).toISOString());
+    assert.equal(view.state, "ACTIVE");
+    assert.match(view.url, new RegExp(`^${BASE}/share/[A-Za-z0-9_-]{8,}$`));
+    assert.equal(view.allowDownload, false);
+    assert.deepEqual(repo.events, [
+      { linkId: "s1", kind: "CREATED", actorId: "u1", assetIds: [A, B] },
+    ]);
+  });
+
+  it("the expiry is 1 to 30 days, whole days: 0, 31 and 7.5 are refused and nothing is made", async () => {
+    const { service, repo, client } = make();
+    for (const days of [0, 31, 7.5, -1, Number.NaN])
+      await assert.rejects(
+        service.create(input({ expiresInDays: days }), "u1"),
+        (e: Error) => e instanceof BadRequestException,
+        String(days),
+      );
+    assert.equal(client.sharedLinks.size + repo.rows.length, 0);
+    const thirty = await service.create(input({ expiresInDays: 30 }), "u1");
+    assert.equal(thirty.expiresAt, new Date(T0 + 30 * DAY).toISOString());
+    const one = await service.create(input({ expiresInDays: 1 }), "u1");
+    assert.equal(one.expiresAt, new Date(T0 + DAY).toISOString());
+  });
+
+  it("1 to 50 pictures a link", async () => {
+    const { service } = make();
+    await assert.rejects(
+      service.create({ assetIds: [] }, "u1"),
+      BadRequestException,
+    );
+    const many = stubAssets()
+      .slice(0, 51)
+      .map((a) => a.id);
+    await assert.rejects(
+      service.create({ assetIds: many }, "u1"),
+      BadRequestException,
+    );
+    await service.create({ assetIds: many.slice(0, 50) }, "u1");
+  });
+
+  it("the password goes to the library and is never kept: the row only says there is one", async () => {
+    const { service, repo, client } = make();
+    const view = await service.create(input({ password: "titok-szo" }), "u1");
+    assert.equal([...client.sharedLinks.values()][0]!.password, "titok-szo");
+    assert.equal(view.hasPassword, true);
+    assert.ok(!JSON.stringify(repo.rows).includes("titok-szo"));
+    assert.ok(!JSON.stringify(view).includes("titok-szo"));
+    const open = await service.create(input(), "u1");
+    assert.equal(open.hasPassword, false);
+  });
+
+  it("downloads are on only when asked for with true, and the description is trimmed (a blank one is none)", async () => {
+    const { service } = make();
+    const on = await service.create(
+      input({ allowDownload: true, description: "  Lehabzó fotók  " }),
+      "u1",
+    );
+    assert.equal(on.allowDownload, true);
+    assert.equal(on.description, "Lehabzó fotók");
+    const off = await service.create(
+      input({ allowDownload: false, description: "   " }),
+      "u1",
+    );
+    assert.equal(off.allowDownload, false);
+    assert.equal(off.description, null);
+  });
+
+  it("a picture the library does not have is 404 and nothing is made, in the library or here", async () => {
+    const { service, repo, client } = make();
+    await assert.rejects(
+      service.create(input({ assetIds: [A, GONE] }), "u1"),
+      (e: Error) => e instanceof NotFoundException,
+    );
+    assert.equal(
+      client.sharedLinks.size + repo.rows.length + repo.events.length,
+      0,
+    );
+  });
+
+  it("a library that cannot answer is 502, and nothing is recorded", async () => {
+    const down = Object.assign(new ImmichStubClient(), {
+      createSharedLink: () => Promise.reject(new ImmichApiError("unreachable")),
+    }) as ImmichClient;
+    const { service, repo } = make({ client: down });
+    await assert.rejects(service.create(input(), "u1"), BadGatewayException);
+    assert.equal(repo.rows.length, 0);
+  });
+
+  it("without the public address nothing is asked of the library: 503 not_configured", async () => {
+    const { service, client } = make({ base: null });
+    await assert.rejects(
+      service.create(input(), "u1"),
+      (e: Error) =>
+        e instanceof ServiceUnavailableException &&
+        (e.getResponse() as { code: string }).code === "not_configured",
+    );
+    await assert.rejects(service.list(), ServiceUnavailableException);
+    await assert.rejects(
+      service.revoke("s1", "u1"),
+      ServiceUnavailableException,
+    );
+    assert.equal(client.sharedLinks.size, 0);
+  });
+
+  it("if the row cannot be written after the library made the link, the library's link is removed again", async () => {
+    const { service, repo, client } = make();
+    repo.failCreate = true;
+    await assert.rejects(service.create(input(), "u1"), /database down/);
+    assert.equal(
+      client.sharedLinks.size,
+      0,
+      "a link nobody recorded must not stay alive",
+    );
+  });
+});
+
+describe("MediaShareService: revoking only our own links, once", () => {
+  it("revokes by the library id of the link in OUR table, writes one REVOKED log row, and shows the state", async () => {
+    const { service, repo, client } = make();
+    const made = await service.create(input(), "u1");
+    const view = await service.revoke(made.id, "u2");
+    assert.equal(client.sharedLinks.size, 0);
+    assert.equal(view.state, "REVOKED");
+    assert.equal(view.revokedByName, "Revoker");
+    assert.deepEqual(
+      repo.events.map((e) => e.kind),
+      ["CREATED", "REVOKED"],
+    );
+  });
+
+  it("revoking twice is one revoking: the second call asks the library nothing and writes no second log row", async () => {
+    const { service, repo, client } = make();
+    const made = await service.create(input(), "u1");
+    await service.revoke(made.id, "u2");
+    let deleted = 0;
+    client.deleteSharedLink = () => {
+      deleted++;
+      return Promise.resolve();
+    };
+    const again = await service.revoke(made.id, "u2");
+    assert.equal(again.state, "REVOKED");
+    assert.equal(deleted, 0);
+    assert.equal(repo.events.filter((e) => e.kind === "REVOKED").length, 1);
+  });
+
+  it("a link that is not in our table is 404, and the library is not asked (the key's other links are not ours)", async () => {
+    const { service, client } = make();
+    let deleted = 0;
+    client.deleteSharedLink = () => {
+      deleted++;
+      return Promise.resolve();
+    };
+    await assert.rejects(service.revoke("nincs", "u1"), NotFoundException);
+    assert.equal(deleted, 0);
+  });
+
+  it("a link the library no longer has is revoked here too; any other library failure leaves it unrevoked (it may still be alive)", async () => {
+    const { service, repo, client } = make();
+    const gone = await service.create(input(), "u1");
+    client.sharedLinks.clear(); // removed in the library by someone else
+    assert.equal((await service.revoke(gone.id, "u2")).state, "REVOKED");
+
+    const alive = await service.create(input(), "u1");
+    client.deleteSharedLink = () =>
+      Promise.reject(new ImmichApiError("unreachable"));
+    await assert.rejects(service.revoke(alive.id, "u2"), BadGatewayException);
+    assert.equal(repo.rows.find((r) => r.id === alive.id)!.revokedAt, null);
+    assert.equal(repo.events.filter((e) => e.kind === "REVOKED").length, 1);
+  });
+});
+
+describe("MediaShareService.list", () => {
+  it("shows the links of one picture or all, with the state: active, expired once the expiry passes, revoked", async () => {
+    const { service } = make();
+    const a = await service.create(input({ expiresInDays: 1 }), "u1");
+    await service.create({ assetIds: [B] }, "u1");
+    const revoked = await service.create(input(), "u1");
+    await service.revoke(revoked.id, "u2");
+    assert.equal((await service.list()).length, 3);
+    assert.equal((await service.list(A)).length, 2);
+    service.clock = T0 + 2 * DAY;
+    const states = Object.fromEntries(
+      (await service.list()).map((v) => [v.id, v.state]),
+    );
+    assert.equal(states[a.id], "EXPIRED");
+    assert.equal(states[revoked.id], "REVOKED");
+    assert.ok(Object.values(states).includes("ACTIVE"));
+  });
+});

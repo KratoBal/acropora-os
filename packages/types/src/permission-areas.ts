@@ -247,7 +247,10 @@ export const PERMISSION_AREAS: readonly PermissionArea[] = [
     key: "mediatar",
     label: "Mediatár",
     view: P.MEDIATAR_VIEW,
-    extras: [{ permission: P.MEDIATAR_TAG, label: "Képek címkézése" }],
+    extras: [
+      { permission: P.MEDIATAR_TAG, label: "Képek címkézése" },
+      { permission: P.MEDIATAR_SHARE, label: "Képek megosztása linkkel" },
+    ],
   },
   {
     key: "knowledge-research",

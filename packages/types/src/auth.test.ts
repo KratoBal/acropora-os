@@ -573,3 +573,20 @@ describe("a személy jogai és a szerep sablonja", () => {
     );
   });
 });
+
+describe("a Mediatár megosztási linkje (os-mediatar-menu, acrobot 68170)", () => {
+  it("a mediatar.share jogot az OWNER és az ADMIN kapja a szerepköréből, a MANAGER nem, és másnak sem jár magától", () => {
+    assert.ok(ROLE_PERMISSIONS.OWNER.includes(PERMISSIONS.MEDIATAR_SHARE));
+    assert.ok(ROLE_PERMISSIONS.ADMIN.includes(PERMISSIONS.MEDIATAR_SHARE));
+    for (const role of Object.keys(ROLE_PERMISSIONS) as Array<
+      keyof typeof ROLE_PERMISSIONS
+    >)
+      if (role !== "OWNER" && role !== "ADMIN")
+        assert.ok(
+          !ROLE_PERMISSIONS[role].includes(PERMISSIONS.MEDIATAR_SHARE),
+          role,
+        );
+    // a címkézés és a nézés viszont a vezetőé is: a megosztás szűkebb kör
+    assert.ok(ROLE_PERMISSIONS.MANAGER.includes(PERMISSIONS.MEDIATAR_TAG));
+  });
+});

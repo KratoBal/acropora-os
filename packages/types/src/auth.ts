@@ -377,6 +377,10 @@ export const PERMISSIONS = {
   /// tag, starting a tagging run on chosen pictures (a paid model call per picture). Reading the tags is `mediatar.view`. Given to
   /// those who manage products (OWNER, ADMIN, MANAGER by their role; acrobot's decision 68096), anyone else one by one.
   MEDIATAR_TAG: "mediatar.tag",
+  /// SHARING THE MEDIATAR'S PICTURES WITH PEOPLE OUTSIDE (task os-mediatar-menu, share links): making a share link (expiry required, 30 days
+  /// at most) and revoking one of ours. A link gives anyone who holds it the pictures, so the circle is narrow: OWNER and ADMIN, NOT the
+  /// MANAGER (acrobot's decision 68170); anyone else one by one. Reading the list of links is this right too (the address is the secret).
+  MEDIATAR_SHARE: "mediatar.share",
   /// THE ATTENDANCE SHEET (task os-jelenleti-iv, S1): an employee's weekly schedule and the day marks (sick, leave, day off,
   /// other times), past months included. KEPT APART FROM `users.manage`: who keeps the sheets is an HR job, not account
   /// administration, and the two may well be different people; a sick day is health data, so the circle is narrow: OWNER
@@ -454,7 +458,9 @@ const BASE_ROLE_PERMISSIONS: Readonly<Record<UserRole, readonly Permission[]>> =
         // szabalya 2026-09-01 14:28-rol: egyelore semmi nem mehet ki nelkule vagy
         // Luca nelkul. Egy MANAGER, aki tartalmat IR, sajat magat hagyna jova --
         // es akkor a kapu nem kapu, hanem egy pipa a sajat munkajan.
-        permission !== PERMISSIONS.CONTENT_APPROVE,
+        permission !== PERMISSIONS.CONTENT_APPROVE &&
+        // A MEGOSZTÁSI LINK KÜLSŐ EMBERNEK ADJA A KÉPEKET (os-mediatar-menu): OWNER és ADMIN, a MANAGER nem (acrobot 68170).
+        permission !== PERMISSIONS.MEDIATAR_SHARE,
     ),
     SALES: [
       PERMISSIONS.RENTALS_VIEW,

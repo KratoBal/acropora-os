@@ -12,6 +12,23 @@ export interface MediaLibraryImage {
   contentType: string;
 }
 
+/** What the OS asks the library to make: a link to individual pictures. The library never shows the pictures' own metadata through it. */
+export interface MediaLibraryShareRequest {
+  assetIds: string[];
+  /** ISO 8601; required by the OS, so a link that never expires is not made. */
+  expiresAt: string;
+  allowDownload: boolean;
+  /** Passed to the library and never kept by the OS. */
+  password?: string;
+  description?: string;
+}
+
+/** What the library answers: its own id of the link, and the secret key that makes the address (`<public address>/share/<key>`). */
+export interface MediaLibrarySharedLink {
+  id: string;
+  key: string;
+}
+
 /**
  * THE SEAM BETWEEN THE OS AND THE MEDIA LIBRARY. Two implementations: the real one over HTTP (`immich-http.client.ts`) and a test double
  * (`immich-stub.client.ts`) that answers from a small fixed list. The OS code asks for `ImmichClient` and does not know which it got;
@@ -33,4 +50,10 @@ export abstract class ImmichClient {
     id: string,
     size: MediaLibraryThumbnailSize,
   ): Promise<MediaLibraryImage>;
+  /** Makes a link to pictures (right `sharedLink.create`). Never shows the pictures' metadata, never allows upload. */
+  abstract createSharedLink(
+    request: MediaLibraryShareRequest,
+  ): Promise<MediaLibrarySharedLink>;
+  /** Removes ONE link by its library id (right `sharedLink.delete`). `not_found` when the library no longer has it. */
+  abstract deleteSharedLink(id: string): Promise<void>;
 }
