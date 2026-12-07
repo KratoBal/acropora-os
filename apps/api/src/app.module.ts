@@ -43,6 +43,7 @@ import { AiChatModule } from "./integrations/ai-chat/ai-chat.module.js";
 import { AiUserContextModule } from "./integrations/ai/ai-user-context.module.js";
 import { AiProductSearchModule } from "./integrations/ai-product-search/ai-product-search.module.js";
 import { FavoritesModule } from "./favorites/favorites.module.js";
+import { TeleprompterScriptsModule } from "./teleprompter-scripts/teleprompter-scripts.module.js";
 import { NavigationCountersModule } from "./navigation/navigation-counters.module.js";
 import { AiChatSettingsModule } from "./integrations/ai-chat-settings/ai-chat-settings.module.js";
 import { CustomerCandidatesModule } from "./customer-candidates/customer-candidates.module.js";
@@ -149,6 +150,7 @@ import { DocumentRetentionSummaryModule } from "./documents/document-retention-s
     AiProductSearchModule,
     NavigationCountersModule,
     FavoritesModule,
+    TeleprompterScriptsModule,
     AiChatSettingsModule,
     AiContactRequestsModule,
     CustomerCandidatesModule,

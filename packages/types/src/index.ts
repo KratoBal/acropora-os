@@ -2888,3 +2888,10 @@ export type {
   MediaTaggingUsageToday,
 } from "./media-tagging-status.js";
 export { mediaTaggingStopReasonText } from "./media-tagging-status.js";
+export { TELEPROMPTER_SCRIPT_LIMITS } from "./teleprompter-scripts.js";
+export type {
+  TeleprompterScriptDetail,
+  TeleprompterScriptInput,
+  TeleprompterScriptListResponse,
+  TeleprompterScriptSummary,
+} from "./teleprompter-scripts.js";

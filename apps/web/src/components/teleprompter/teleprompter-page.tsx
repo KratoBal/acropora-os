@@ -1,10 +1,12 @@
 "use client";
 import {
   Alert,
+  ConfirmDialog,
   PAGE_GUTTER_X,
   PageHeader,
   PilotButton,
   PilotFileInput,
+  PilotInput,
   Textarea,
 } from "@acropora/ui";
 import {
@@ -27,6 +29,7 @@ import {
   type SpeechFollowState,
 } from "./use-speech-follow";
 import { useVoiceLevel, type VoiceLevelState } from "./use-voice-level";
+import { useScriptLibrary } from "./use-script-library";
 import { useWakeLock } from "./use-wake-lock";
 
 /**
@@ -66,22 +69,55 @@ const DEFAULT_SETTINGS: Settings = {
   silenceMs: 800,
 };
 
-function loadStored(): { text: string; settings: Settings } {
+/**
+ * WHAT THIS BROWSER KEEPS (acrobot 68682): the display settings, per device; and, until the user decides, the text that the first
+ * version kept here. That old text is OFFERED for upload once, never uploaded by itself; after the decision it is dropped from here.
+ */
+interface Stored {
+  settings: Settings;
+  legacyText: string;
+  importDecided: boolean;
+}
+function loadStored(): Stored {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { text: "", settings: DEFAULT_SETTINGS };
+    if (!raw)
+      return {
+        settings: DEFAULT_SETTINGS,
+        legacyText: "",
+        importDecided: false,
+      };
     const parsed = JSON.parse(raw) as {
       text?: string;
       settings?: Partial<Settings>;
+      importDecided?: boolean;
     };
     return {
-      text: typeof parsed.text === "string" ? parsed.text : "",
       settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
+      legacyText: typeof parsed.text === "string" ? parsed.text : "",
+      importDecided: parsed.importDecided === true,
     };
   } catch {
-    return { text: "", settings: DEFAULT_SETTINGS };
+    return { settings: DEFAULT_SETTINGS, legacyText: "", importDecided: false };
   }
 }
+
+/** A title for a text saved without one: its first heading or line, cut to the limit. */
+export function defaultScriptTitle(text: string): string {
+  const script = parsePrompterScript(text);
+  const first =
+    script.lines.find((l) => l.kind === "heading" || l.kind === "text")?.text ??
+    "";
+  return (first.trim() || "Névtelen súgó-szöveg").slice(0, 200);
+}
+
+const dateFormatter = new Intl.DateTimeFormat("hu-HU", {
+  timeZone: "Europe/Budapest",
+  month: "short",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+});
 
 export const SPEECH_STATE_TEXT: Record<SpeechFollowState, string> = {
   idle: "A hangkövetés áll.",
@@ -155,25 +191,91 @@ export function TeleprompterPage() {
   const canUse = Boolean(
     session && hasPermission(session.user, PERMISSIONS.MEDIATAR_VIEW),
   );
+  const token = session?.token ?? "";
   const [text, setText] = useState("");
+  const [title, setTitle] = useState("");
+  /** The open text's id on the server; null: not saved yet. */
+  const [currentId, setCurrentId] = useState<string | null>(null);
+  const [saved, setSaved] = useState<{ title: string; body: string } | null>(
+    null,
+  );
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [prompting, setPrompting] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [legacyText, setLegacyText] = useState("");
+  const [importDecided, setImportDecided] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<{
+    id: string;
+    title: string;
+  } | null>(null);
+  const library = useScriptLibrary(token, canUse);
 
   useEffect(() => {
     const stored = loadStored();
-    setText(stored.text);
     setSettings(stored.settings);
+    setLegacyText(stored.legacyText);
+    setImportDecided(stored.importDecided);
     setLoaded(true);
   }, []);
   useEffect(() => {
     if (!loaded) return;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ text, settings }));
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          settings,
+          importDecided,
+          ...(importDecided || !legacyText ? {} : { text: legacyText }),
+        }),
+      );
     } catch {
-      // a private window: the text simply is not kept
+      // a private window: the settings simply are not kept
     }
-  }, [loaded, text, settings]);
+  }, [loaded, settings, importDecided, legacyText]);
+
+  const dirty = text !== (saved?.body ?? "") || title !== (saved?.title ?? "");
+  const offerImport = loaded && !importDecided && legacyText.trim() !== "";
+
+  const openScript = async (id: string) => {
+    setBusy(true);
+    const found = await library.open(id);
+    setBusy(false);
+    if (!found) return;
+    setCurrentId(found.id);
+    setTitle(found.title);
+    setText(found.body);
+    setSaved({ title: found.title, body: found.body });
+  };
+  const saveScript = async (body = text, name = title, id = currentId) => {
+    setBusy(true);
+    const result = await library.save(id, {
+      title: name.trim() || defaultScriptTitle(body),
+      body,
+    });
+    setBusy(false);
+    if (!result) return;
+    setCurrentId(result.id);
+    setTitle(result.title);
+    setText(result.body);
+    setSaved({ title: result.title, body: result.body });
+  };
+  const newScript = () => {
+    setCurrentId(null);
+    setTitle("");
+    setText("");
+    setSaved(null);
+  };
+  const decideImport = async (upload: boolean) => {
+    if (upload)
+      await saveScript(
+        legacyText,
+        "Korábbi szöveg (ebből a böngészőből)",
+        null,
+      );
+    setImportDecided(true);
+    setLegacyText("");
+  };
 
   const script = useMemo(() => parsePrompterScript(text), [text]);
 
@@ -207,11 +309,103 @@ export function TeleprompterPage() {
           <PilotBackLink href="/mediatar">Mediatár</PilotBackLink>
           <PageHeader
             title="Súgó"
-            description="A felvételhez: a szöveg nagy betűvel, tükrözve az üveghez, és a hangodat követve görget. A szöveg csak ebben a böngészőben marad."
+            description="A felvételhez: a szöveg nagy betűvel, tükrözve az üveghez, és a hangodat követve görget. A szövegeid a fiókodhoz mentve a szerveren vannak, így a gépen, az iPaden és az iPhone-on is ugyanazok; a megjelenítés beállításai eszközönként maradnak."
           />
         </div>
 
+        {offerImport ? (
+          <section className="flex flex-col gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-5">
+            <p className="text-sm text-pilot-grey-900">
+              Ebben a böngészőben van egy korábban beírt szöveg (
+              {parsePrompterScript(legacyText).words.length} szó). Feltöltöd a
+              fiókodhoz, hogy a többi eszközödön is meglegyen?
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <PilotButton
+                variant="primary"
+                disabled={busy}
+                onClick={() => void decideImport(true)}
+              >
+                Feltöltés
+              </PilotButton>
+              <PilotButton
+                variant="secondary"
+                disabled={busy}
+                onClick={() => void decideImport(false)}
+              >
+                Nem kell
+              </PilotButton>
+            </div>
+          </section>
+        ) : null}
+
+        {library.error ? (
+          <Alert variant="danger" title="Hiba" description={library.error} />
+        ) : null}
+
         <section className="flex flex-col gap-3 rounded-2xl border border-pilot-grey-200 bg-white p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-medium text-pilot-grey-900">
+              Mentett szövegeid
+            </h2>
+            <PilotButton variant="secondary" onClick={newScript}>
+              Új szöveg
+            </PilotButton>
+          </div>
+          {library.items.length === 0 ? (
+            <p className="text-sm text-pilot-grey-500">
+              {library.loading ? "Betöltés…" : "Még nincs mentett szöveged."}
+            </p>
+          ) : (
+            <ul className="divide-y divide-pilot-grey-100">
+              {library.items.map((item) => (
+                <li
+                  key={item.id}
+                  className="flex flex-wrap items-center gap-2 py-2"
+                >
+                  <span
+                    className={`min-w-0 flex-1 truncate text-sm ${item.id === currentId ? "font-semibold text-pilot-grey-900" : "text-pilot-grey-700"}`}
+                  >
+                    {item.title}
+                  </span>
+                  <span className="text-xs text-pilot-grey-500">
+                    {dateFormatter.format(new Date(item.updatedAt))}
+                  </span>
+                  <PilotButton
+                    variant="secondary"
+                    disabled={busy}
+                    onClick={() => void openScript(item.id)}
+                  >
+                    Megnyitás
+                  </PilotButton>
+                  <PilotButton
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() =>
+                      setPendingDelete({ id: item.id, title: item.title })
+                    }
+                  >
+                    Törlés
+                  </PilotButton>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section className="flex flex-col gap-3 rounded-2xl border border-pilot-grey-200 bg-white p-5">
+          <label
+            className="text-sm font-medium text-pilot-grey-900"
+            htmlFor="sugo-cim"
+          >
+            Cím
+          </label>
+          <PilotInput
+            id="sugo-cim"
+            value={title}
+            onChange={setTitle}
+            placeholder="Például: Kalcium, 4. változat"
+          />
           <label
             className="text-sm font-medium text-pilot-grey-900"
             htmlFor="sugo-szoveg"
@@ -236,6 +430,20 @@ export function TeleprompterPage() {
             />
             <span className="text-xs text-pilot-grey-500">
               {chapters} fejezet, {textLines} sor, {script.words.length} szó
+            </span>
+            <PilotButton
+              variant="primary"
+              disabled={busy || text.trim() === "" || !dirty}
+              onClick={() => void saveScript()}
+            >
+              Mentés
+            </PilotButton>
+            <span className="text-xs text-pilot-grey-500">
+              {dirty
+                ? currentId
+                  ? "Nem mentett változás"
+                  : "Még nincs mentve"
+                : "Mentve"}
             </span>
           </div>
         </section>
@@ -316,6 +524,29 @@ export function TeleprompterPage() {
           </PilotButton>
         </div>
       </div>
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title={`Törlöd ezt a súgó-szöveget: ${pendingDelete?.title ?? ""}?`}
+        consequence="A szöveg a fiókodból törlődik, a többi eszközödön sem lesz meg."
+        recovery="Nem állítható vissza. Ha van róla fájlod, újra betöltheted és mentheted."
+        confirmLabel="Törlés"
+        busy={busy}
+        onConfirm={() => {
+          const target = pendingDelete;
+          if (!target) return;
+          void (async () => {
+            setBusy(true);
+            const removed = await library.remove(target.id);
+            setBusy(false);
+            setPendingDelete(null);
+            if (removed && target.id === currentId) {
+              setCurrentId(null);
+              setSaved(null);
+            }
+          })();
+        }}
+        onCancel={() => setPendingDelete(null)}
+      />
     </PilotThemeRoot>
   );
 }
