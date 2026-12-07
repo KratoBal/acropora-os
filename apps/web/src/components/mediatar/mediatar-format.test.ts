@@ -6,6 +6,7 @@ import {
   formatFileSize,
   formatTaken,
   hasMediaFilters,
+  linkTarget,
   mediaErrorMessage,
   mediaSearchParams,
   type MediaFilters,
@@ -112,5 +113,54 @@ describe("the display formats", () => {
     expect(formatDuration(null)).toBe("");
     expect(formatDuration(12_000)).toBe("0:12");
     expect(formatDuration(75_400)).toBe("1:15");
+  });
+});
+
+describe("linkTarget: hová mutat egy kapcsolat", () => {
+  it("a termék, a hibajegy és a munkalap a saját oldalára, a törölt rekord a maga nevén", () => {
+    expect(
+      linkTarget({
+        subjectType: "PRODUCT",
+        subjectId: "p1",
+        subjectLabel: "Acropora",
+      }),
+    ).toEqual({
+      href: "/products/p1",
+      text: "Acropora",
+      gone: false,
+    });
+    expect(
+      linkTarget({
+        subjectType: "SERVICE_JOB",
+        subjectId: "j1",
+        subjectLabel: "SZ-1",
+      }),
+    ).toEqual({
+      href: "/szerviz/hibajegyek/j1",
+      text: "Hibajegy: SZ-1",
+      gone: false,
+    });
+    expect(
+      linkTarget({
+        subjectType: "WORKSHEET",
+        subjectId: "w1",
+        subjectLabel: "MK-1",
+      }),
+    ).toEqual({
+      href: "/szerviz/munkalapok/w1",
+      text: "Munkalap: MK-1",
+      gone: false,
+    });
+    for (const [kind, text] of [
+      ["PRODUCT", "Törölt termék"],
+      ["SERVICE_JOB", "Törölt hibajegy"],
+      ["WORKSHEET", "Törölt munkalap"],
+    ] as const)
+      expect(
+        linkTarget({ subjectType: kind, subjectId: "x", subjectLabel: null }),
+      ).toMatchObject({
+        text,
+        gone: true,
+      });
   });
 });

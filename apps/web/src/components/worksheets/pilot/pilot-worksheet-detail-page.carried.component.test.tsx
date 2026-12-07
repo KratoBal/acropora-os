@@ -30,6 +30,10 @@ import { PilotWorksheetDetailPage as WorksheetDetailPage } from "./pilot-workshe
  * importálja `pilot-font.ts`-ből, mert a widgetek kerete `PilotCard`-ra
  * váltott) -- lásd ugyanezt a mockot a `pilot-theme-root.component.test.tsx`-ben.
  */
+// the Mediatar images card (os-mediatar-szerviz-foto) asks the Mediatar API: its own spec covers it, the page tests leave it out
+vi.mock("@/components/mediatar/service-record-media-card", () => ({
+  ServiceRecordMedia: () => null,
+}));
 vi.mock("next/font/local", () => ({
   default: () => ({ className: "pilot-inter-stub" }),
 }));
