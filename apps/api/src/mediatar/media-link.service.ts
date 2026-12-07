@@ -47,7 +47,10 @@ export class MediaLinkService {
     subjectId: string,
   ): Promise<MediaLinkView[]> {
     this.require(user, subjectType, "read");
-    return this.views(await this.links.listBySubject(subjectType, subjectId));
+    return this.views(
+      user,
+      await this.links.listBySubject(subjectType, subjectId),
+    );
   }
 
   /** The links of one picture, only of the kinds the caller may read (a library viewer does not learn which tickets a picture is on). */
@@ -57,6 +60,7 @@ export class MediaLinkService {
   ): Promise<MediaLinkView[]> {
     const rows = await this.links.listByAsset(assetId);
     return this.views(
+      user,
       rows.filter((row) => mayUseLinks(user, row.subjectType, "read")),
     );
   }
@@ -155,7 +159,11 @@ export class MediaLinkService {
     }
   }
 
-  private async views(rows: MediaLinkRow[]): Promise<MediaLinkView[]> {
+  private async views(
+    user: AuthenticatedUser,
+    rows: MediaLinkRow[],
+  ): Promise<MediaLinkView[]> {
+    const library = hasPermission(user, PERMISSIONS.MEDIATAR_VIEW);
     const idsOf = (kind: MediaLinkSubjectType) =>
       rows.filter((r) => r.subjectType === kind).map((r) => r.subjectId);
     const [products, jobs, sheets] = await Promise.all([
@@ -174,7 +182,7 @@ export class MediaLinkService {
       const label = labelOf(row);
       try {
         const asset = await this.client.asset(row.assetId);
-        return toView(row, label, asset, "ok");
+        return toView(row, label, library ? asset : throughALink(asset), "ok");
       } catch (error) {
         // gone from the library is one answer, any other failure of the library (down, refused key, not set up) is another: a link is
         // never hidden for either. An error that is not the library's (a bug) is not turned into a state: it surfaces.
@@ -184,6 +192,30 @@ export class MediaLinkService {
       }
     });
   }
+}
+
+/**
+ * WHAT A PERSON WITHOUT `mediatar.view` GETS OF A PICTURE (barracuda on #3283): the principle is "only the small picture", so the library's
+ * own data stay in the library: the file name, the kind and the time (what a card needs) are kept; the place (city, country), the
+ * description, the size and the dimensions are not sent. A library viewer gets everything, as before.
+ */
+function throughALink(asset: MediaLibraryAsset): MediaLibraryAsset {
+  return {
+    id: asset.id,
+    type: asset.type,
+    fileName: asset.fileName,
+    mimeType: asset.mimeType,
+    takenAt: asset.takenAt,
+    width: null,
+    height: null,
+    durationMs: null,
+    fileSizeBytes: null,
+    city: null,
+    country: null,
+    description: null,
+    isFavorite: false,
+    isOffline: false,
+  };
 }
 
 /** The one answer for a link that is not there and for one the caller may not touch. */

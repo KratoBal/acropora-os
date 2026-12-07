@@ -447,6 +447,28 @@ describe("MediaLinkService: the service kinds (a ticket and a worksheet)", () =>
       );
   });
 
+  it("a person without the library right gets only what a card needs of the picture (name, kind, time): the place, the description, the size and the dimensions stay in the library; a library viewer gets everything (barracuda on #3283)", async () => {
+    const { service } = make();
+    await service.create(U, job());
+    const [seen] = await service.forSubject(TECH, "SERVICE_JOB", "j1");
+    const asset = seen!.asset!;
+    assert.equal(asset.id, ASSET);
+    assert.ok(asset.fileName.length > 0 && asset.takenAt.length > 0);
+    assert.deepEqual(
+      [
+        asset.city,
+        asset.country,
+        asset.description,
+        asset.fileSizeBytes,
+        asset.width,
+        asset.height,
+      ],
+      [null, null, null, null, null, null],
+    );
+    const [full] = await service.forSubject(U, "SERVICE_JOB", "j1");
+    assert.ok(full!.asset!.description !== null && full!.asset!.city !== null);
+  });
+
   it("the picture's own list in the library shows only the kinds the caller may read: a library viewer sees the product link and learns nothing of the ticket", async () => {
     const { service } = make();
     await service.create(U, input());
