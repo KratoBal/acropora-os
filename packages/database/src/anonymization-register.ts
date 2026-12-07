@@ -1444,6 +1444,18 @@ export const ANONYMIZATION_REGISTER: Readonly<
     answerKeys: "business",
     createdById: "identifier",
   },
+  // A share link the OS made for library pictures (os-mediatar-menu): the library's link id and the pictures' ids are identifiers; the secret
+  // part of the address gives whoever holds it the pictures, so it is a secret; the description is the maker's own words.
+  MediaShareLink: {
+    immichLinkId: "identifier",
+    immichKey: "secret",
+    assetIds: "identifier",
+    description: "freeText",
+  },
+  // The log of the share links: the pictures it names.
+  MediaShareEvent: {
+    assetIds: "identifier",
+  },
   ContentResultWeek: {
     enteredById: "identifier",
   },

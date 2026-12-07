@@ -135,4 +135,29 @@ describe("the test double answers like the real client does", () => {
       (e: Error) => e instanceof ImmichApiError && e.code === "not_found",
     );
   });
+
+  it("makes and removes share links like the real client: a key that makes an address, a picture it does not have is refused, an unknown link is not_found", async () => {
+    const link = await stub.createSharedLink({
+      assetIds: [stubAssets()[0]!.id],
+      expiresAt: "2026-12-14T10:00:00.000Z",
+      allowDownload: false,
+    });
+    assert.match(link.id, /^[0-9a-f-]{36}$/);
+    assert.match(link.key, /^[A-Za-z0-9_-]{8,}$/);
+    assert.equal(stub.sharedLinks.size, 1);
+    await stub.deleteSharedLink(link.id);
+    assert.equal(stub.sharedLinks.size, 0);
+    await assert.rejects(
+      stub.deleteSharedLink(link.id),
+      (e: Error) => e instanceof ImmichApiError && e.code === "not_found",
+    );
+    await assert.rejects(
+      stub.createSharedLink({
+        assetIds: ["00000000-0000-4000-8000-0000000fffff"],
+        expiresAt: "2026-12-14T10:00:00.000Z",
+        allowDownload: false,
+      }),
+      (e: Error) => e instanceof ImmichApiError && e.code === "invalid_query",
+    );
+  });
 });

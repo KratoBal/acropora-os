@@ -4,6 +4,13 @@ import { ImmichClient } from "./immich.client.js";
 import { immichClientFor } from "./immich.client.factory.js";
 import { MediaLinkRepository } from "./media-link.repository.js";
 import { MediaLinkService } from "./media-link.service.js";
+import { MediaShareController } from "./media-share.controller.js";
+import { MediaShareRepository } from "./media-share.repository.js";
+import {
+  MEDIA_SHARE_BASE_URL,
+  MediaShareService,
+} from "./media-share.service.js";
+import { immichMode, immichShareBaseUrl } from "./immich.config.js";
 import { MediatarController } from "./mediatar.controller.js";
 import { MediatarService } from "./mediatar.service.js";
 import { MediaTagController } from "./tags/media-tag.controller.js";
@@ -19,12 +26,22 @@ import { MediaTaggingScheduler } from "./tags/media-tagging.scheduler.js";
  * product first); the share links join it in a later slice. Nothing here copies a file.
  */
 @Module({
-  controllers: [MediatarController, MediaTagController],
+  controllers: [MediatarController, MediaTagController, MediaShareController],
   providers: [
     { provide: ImmichClient, useFactory: () => immichClientFor() },
     MediatarService,
     MediaLinkRepository,
     MediaLinkService,
+    // the share links (os-mediatar-menu): the public address receivers open; in the stub mode a made-up one that opens nothing
+    MediaShareRepository,
+    {
+      provide: MEDIA_SHARE_BASE_URL,
+      useFactory: () =>
+        immichMode(process.env.IMMICH_API_MODE) === "stub"
+          ? "https://stub.invalid"
+          : immichShareBaseUrl(process.env.IMMICH_SHARE_BASE_URL),
+    },
+    MediaShareService,
     // the tags (mediatar-ai-cimkezes): the tagger is null without the AI service's url and token, and a run then answers 503
     MediaTagRepository,
     MediaTagService,

@@ -28,6 +28,7 @@ import { mediatarApi } from "@/lib/api/mediatar";
 import { MediaAssetLinks } from "./media-asset-links";
 import { MediaImage } from "./media-image";
 import { parseTagFilter, tagFilterGroups } from "./media-tags-format";
+import { MediaSharePanel } from "./media-share-panel";
 import { MediaTagsPanel } from "./media-tags-panel";
 import {
   urlChoice,
@@ -64,6 +65,10 @@ export function MediatarPage() {
     session && hasPermission(session.user, PERMISSIONS.MEDIATAR_VIEW),
   );
   // a címkézés (hozzáadás, elutasítás, törlés) a saját jogát kéri; az olvasás a mediatar.view
+  // a megosztás a saját, szűk jogát kéri (OWNER és ADMIN): a link címe a titok, amely kinyitja a képet
+  const canShare = Boolean(
+    session && hasPermission(session.user, PERMISSIONS.MEDIATAR_SHARE),
+  );
   const canTag = Boolean(
     session && hasPermission(session.user, PERMISSIONS.MEDIATAR_TAG),
   );
@@ -427,6 +432,7 @@ export function MediatarPage() {
           canManage={canManageProducts}
           vocabulary={vocabulary}
           canTag={canTag}
+          canShare={canShare}
           onClose={() => setSelected(null)}
         />
       ) : null}
@@ -441,6 +447,7 @@ function MediaDetail({
   canManage,
   vocabulary,
   canTag,
+  canShare,
   onClose,
 }: {
   token: string;
@@ -448,6 +455,7 @@ function MediaDetail({
   canManage: boolean;
   vocabulary: MediaTagVocabulary | null;
   canTag: boolean;
+  canShare: boolean;
   onClose: () => void;
 }) {
   const closeRef = useRef<HTMLButtonElement | null>(null);
@@ -538,6 +546,9 @@ function MediaDetail({
               vocabulary={vocabulary}
               canTag={canTag}
             />
+          ) : null}
+          {canShare ? (
+            <MediaSharePanel token={token} assetId={asset.id} />
           ) : null}
           <MediaAssetLinks
             token={token}

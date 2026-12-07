@@ -90,6 +90,7 @@ const NOT_SECRET_INTERNAL_NAMES = new Set([
   // network, a time limit and the smart search switch: none is a secret. The KEY (IMMICH_API_KEY) is refused by the name's shape.
   "IMMICH_API_MODE",
   "IMMICH_BASE_URL",
+  "IMMICH_SHARE_BASE_URL",
   "IMMICH_SMART_SEARCH",
   "IMMICH_TIMEOUT_MS",
   "INCOMING_FOREIGN_READ_ENABLED",

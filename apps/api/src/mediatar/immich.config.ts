@@ -92,3 +92,23 @@ export function immichHttpConfig(env: NodeJS.ProcessEnv): ImmichHttpConfig {
     smartSearch: env.IMMICH_SMART_SEARCH?.trim() === "on",
   };
 }
+
+/**
+ * THE ADDRESS RECEIVERS OPEN (`IMMICH_SHARE_BASE_URL`, for example `https://fotok.acropora.hu`): the PUBLIC address of the library's share pages. It is not
+ * the address the OS calls (`IMMICH_BASE_URL` is a private network address, unreachable for the people a link goes to), so a share link
+ * is only made when this is set. It must be `https` (a link goes to outsiders), plain (no credentials, query or fragment); a trailing slash
+ * is dropped. Unset or not such an address is null: the share routes then answer 503 not_configured, and nothing is made in the library.
+ */
+export function immichShareBaseUrl(raw: string | undefined): string | null {
+  const text = raw?.trim() ?? "";
+  if (!text) return null;
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:") return null;
+  if (url.username || url.password || url.search || url.hash) return null;
+  return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
+}
