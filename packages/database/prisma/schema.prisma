@@ -971,6 +971,9 @@ model User {
   /// A termékismeret-tények, amiket ő fogadott el (#1431).
   acceptedKnowledgeFacts ProductKnowledgeFact[]        @relation("ProductKnowledgeFactAcceptedBy")
   mediaLinksCreated      MediaLink[]                   @relation("MediaLinkCreatedBy")
+  mediaShareLinksCreated MediaShareLink[]              @relation("MediaShareLinkCreatedBy")
+  mediaShareLinksRevoked MediaShareLink[]              @relation("MediaShareLinkRevokedBy")
+  mediaShareEvents       MediaShareEvent[]             @relation("MediaShareEventActor")
   verifiedBarcodes       ProductBarcode[]              @relation("ProductBarcodeVerifiedBy")
   uploadedPriceLists     SupplierPriceList[]           @relation("SupplierPriceListUploadedBy")
   decidedPriceMatches    SupplierPriceMatch[]          @relation("SupplierPriceMatchDecidedBy")
@@ -14380,4 +14383,52 @@ model MediaTaggingDailyUsage {
   inputTokens  Int      @default(0)
   outputTokens Int      @default(0)
   updatedAt    DateTime @updatedAt
+}
+
+enum MediaShareEventKind {
+  CREATED
+  REVOKED
+}
+
+/// A SHARE LINK THE OS MADE for pictures of the media library (task os-mediatar-menu, share links). The pictures stay in Immich; the row holds
+/// the library's own link id, the secret key of the address, and what was agreed at making: the pictures, the expiry (required, at most
+/// 30 days), the download switch, whether a password was set (the password itself is never stored). The OS revokes only links that have a row
+/// here: the library key's other links are not its to see or delete. A revoked link keeps its row (`revokedAt`): it is the log.
+model MediaShareLink {
+  id            String            @id @default(cuid())
+  /// The library's own id of the link (what `DELETE /shared-links/{id}` takes).
+  immichLinkId  String            @unique
+  /// The secret part of the address: whoever holds the address sees the pictures, so this is treated like a token.
+  immichKey     String
+  assetIds      String[]
+  expiresAt     DateTime
+  allowDownload Boolean           @default(false)
+  hasPassword   Boolean           @default(false)
+  description   String?
+  createdById   String?
+  createdBy     User?             @relation("MediaShareLinkCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt     DateTime          @default(now())
+  revokedAt     DateTime?
+  revokedById   String?
+  revokedBy     User?             @relation("MediaShareLinkRevokedBy", fields: [revokedById], references: [id], onDelete: SetNull)
+  events        MediaShareEvent[]
+
+  @@index([createdAt])
+}
+
+/// THE LOG of the share links, append-only: one row for every making and every revoking (who, when, which pictures, the expiry). The rows
+/// copy the pictures and the expiry, so the log reads on its own even if the link row is looked at later. Nothing here is ever updated.
+model MediaShareEvent {
+  id        String              @id @default(cuid())
+  linkId    String
+  link      MediaShareLink      @relation(fields: [linkId], references: [id], onDelete: Restrict)
+  kind      MediaShareEventKind
+  actorId   String?
+  actor     User?               @relation("MediaShareEventActor", fields: [actorId], references: [id], onDelete: SetNull)
+  at        DateTime            @default(now())
+  assetIds  String[]
+  expiresAt DateTime?
+
+  @@index([linkId, at])
+  @@index([at])
 }

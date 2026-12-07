@@ -1102,6 +1102,17 @@ export type {
   MedusaIntegrationStateKind,
 } from "./integrations/medusa-connection.js";
 export {
+  MEDIA_SHARE_DEFAULT_DAYS,
+  MEDIA_SHARE_MAX_ASSETS,
+  MEDIA_SHARE_MAX_DAYS,
+  MEDIA_SHARE_STATES,
+} from "./integrations/media-share.js";
+export type {
+  MediaShareCreateInput,
+  MediaShareLinkView,
+  MediaShareState,
+} from "./integrations/media-share.js";
+export {
   MEDIA_LIBRARY_ASSET_TYPES,
   MEDIA_LIBRARY_THUMBNAIL_SIZES,
   MEDIA_LINK_SUBJECT_TYPES,
