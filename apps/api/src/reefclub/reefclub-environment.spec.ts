@@ -108,7 +108,9 @@ const NOT_SECRET_INTERNAL_NAMES = new Set([
   "LOYALTY_CARD_MAIL_FROM",
   "LOYALTY_CARD_MAIL_FROM_NAME",
   "MAINTENANCE_INVOICE_ISSUE_ENABLED",
-  // the Mediatar's scheduled tagging (mediatar-ai-cimkezes): an on switch and a daily picture count, neither a secret
+  // the Mediatar's scheduled tagging (mediatar-ai-cimkezes): an on switch, a daily picture count and the one album it may take
+  // pictures from (an Immich album id), none a secret
+  "MEDIA_TAGGING_ALBUM_ID",
   "MEDIA_TAGGING_DAILY_IMAGES",
   "MEDIA_TAGGING_ENABLED",
   "MISSING_INVOICES_DRIVE_FOLDER_URL",

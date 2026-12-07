@@ -59,6 +59,11 @@ export abstract class ImmichClient {
   abstract albums(): Promise<MediaLibraryAlbum[]>;
   /** One album (right `album.read`); `not_found` when the library has no such album. */
   abstract album(id: string): Promise<MediaLibraryAlbum>;
+  /**
+   * The ids of the albums one asset is in (right `album.read`): the tagging's album gate. An asset the library does not have is in no
+   * album (an empty list, as Immich answers). Throws `ImmichApiError` when the library cannot answer: the caller then sends nothing.
+   */
+  abstract albumsOfAsset(assetId: string): Promise<string[]>;
   /** Makes a link to pictures or to an album (right `sharedLink.create`). Never shows the pictures' metadata, never allows upload. */
   abstract createSharedLink(
     request: MediaLibraryShareRequest,

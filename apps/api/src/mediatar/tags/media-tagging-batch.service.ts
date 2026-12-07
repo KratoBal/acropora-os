@@ -27,8 +27,8 @@ export const batchLine = (b: MediaTaggingBatchRow) =>
   `MEDIATAR-CIMKEZES day=${b.day} considered=${b.considered} alreadyDone=${b.alreadyDone} sent=${b.sent} done=${b.done} refused=${b.refused} failed=${b.failed} skipped=${b.skipped} inputTokens=${b.inputTokens} outputTokens=${b.outputTokens} stop=${b.stopReason}`;
 
 /**
- * ONE SCHEDULED TAGGING ROUND (mediatar-ai-cimkezes, plan point 5). It walks the library newest first and sends only the pictures that
- * are not done yet: a picture the AI tagged or refused (any model or size), or one a person touched (a tag added or an AI tag turned
+ * ONE SCHEDULED TAGGING ROUND (mediatar-ai-cimkezes, plan point 5). It walks the tagging album (`MEDIA_TAGGING_ALBUM_ID`, and only it:
+ * without one it stops at once as NO_ALBUM, sending nothing) newest first and sends only the pictures that are not done yet: a picture the AI tagged or refused (any model or size), or one a person touched (a tag added or an AI tag turned
  * down), is never sent again; a failed call is retried in a later round. It stops at the day's picture budget, the round's call limit,
  * the paid call ceiling of all tagging, or the end of what it may look at, and writes one row (and one log line) with the counts.
  */
@@ -64,9 +64,14 @@ export class MediaTaggingBatchService {
       MAX_CALLS_PER_ROUND,
       dailyImages - (await this.repository.batchSentOn(day)),
     );
+    const albumId = this.tags.taggingAlbumId();
     try {
       batch.stopReason =
-        allowed <= 0 ? "BUDGET" : await this.walk(batch, allowed);
+        albumId === null
+          ? "NO_ALBUM"
+          : allowed <= 0
+            ? "BUDGET"
+            : await this.walk(batch, allowed, albumId);
     } catch (error) {
       batch.stopReason = "ERROR";
       batch.finishedAt = new Date();
@@ -82,12 +87,14 @@ export class MediaTaggingBatchService {
   private async walk(
     batch: MediaTaggingBatchRow,
     allowed: number,
+    albumId: string,
   ): Promise<string> {
     for (let page = 1; page <= MAX_SCAN_PAGES; page++) {
       let result;
       try {
         result = await this.client.search({
           type: "IMAGE",
+          albumIds: [albumId],
           page,
           size: SCAN_PAGE_SIZE,
         });
