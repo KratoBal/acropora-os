@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 
 import {
   Alert,
@@ -211,14 +212,20 @@ export function MediatarPage() {
         title="Mediatár"
         description="A bolt fotó- és videótára. A fájlok az Immichben maradnak, itt keresheted és nyithatod meg őket."
         actions={
-          canShare ? (
-            <PilotButton
-              variant="secondary"
-              onClick={() => setSharingAlbum(true)}
-            >
-              Album megosztása
-            </PilotButton>
-          ) : null
+          <div className="flex flex-wrap gap-2">
+            {/* the recordings' teleprompter (os-sugo-hangkovetes): the same right as this page */}
+            <Link href="/sugo">
+              <PilotButton variant="secondary">Súgó</PilotButton>
+            </Link>
+            {canShare ? (
+              <PilotButton
+                variant="secondary"
+                onClick={() => setSharingAlbum(true)}
+              >
+                Album megosztása
+              </PilotButton>
+            ) : null}
+          </div>
         }
       />
 
