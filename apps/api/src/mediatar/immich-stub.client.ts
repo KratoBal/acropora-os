@@ -128,7 +128,14 @@ export class ImmichStubClient extends ImmichClient {
       : undefined;
     if (Number.isNaN(after) || Number.isNaN(before))
       throw new ImmichApiError("invalid_query", "a date is not a date");
-    // like the real search: several albums narrow it to the pictures in ALL of them; an album it does not know holds nothing
+    // like the real search: several albums narrow it to the pictures in ALL of them; an album it does not know is refused as the library does
+    // (album_not_found), not an empty page
+    const known = new Set(stubAlbums().map((a) => a.id));
+    if ((query.albumIds ?? []).some((id) => !known.has(id)))
+      throw new ImmichApiError(
+        "album_not_found",
+        "the album is not in the library",
+      );
     const inAlbums = (query.albumIds ?? []).map(
       (id) => new Set(stubAlbumAssetIds(id)),
     );

@@ -330,6 +330,45 @@ describe("ImmichHttpClient.search", () => {
     }
   });
 
+  it("a 400 on a search INSIDE an album is album_not_found (the library does not have it or the key may not read it); a 400 elsewhere stays upstream_error, and the library status is kept", async () => {
+    // measured on the live OS 2026-12-07: an unknown album answers 400, which read as "the library answered with an error, try again" (502)
+    const inAlbum = new ImmichHttpClient(
+      CONFIG,
+      fake([{ status: 400, json: {} }]).impl,
+    );
+    await assert.rejects(
+      inAlbum.search({ albumIds: [ID] }),
+      (e: Error) =>
+        e instanceof ImmichApiError &&
+        e.code === "album_not_found" &&
+        e.httpStatus === 400,
+    );
+    const plain = new ImmichHttpClient(
+      CONFIG,
+      fake([{ status: 400, json: {} }]).impl,
+    );
+    await assert.rejects(
+      plain.search({}),
+      (e: Error) =>
+        e instanceof ImmichApiError &&
+        e.code === "upstream_error" &&
+        e.httpStatus === 400,
+    );
+    // another failure inside an album is still the library's, not "no such album"
+    for (const [status, code] of [
+      [500, "upstream_error"],
+      [403, "forbidden"],
+      [401, "unauthorized"],
+    ] as const)
+      await assert.rejects(
+        new ImmichHttpClient(CONFIG, fake([{ status, json: {} }]).impl).search({
+          albumIds: [ID],
+        }),
+        (e: Error) => e instanceof ImmichApiError && e.code === code,
+        `${status}`,
+      );
+  });
+
   it("maps HTTP and transport failures to codes, and none of the messages carries the key", async () => {
     const cases: Array<[Parameters<typeof fake>[0][number], string]> = [
       [{ status: 401, json: {} }, "unauthorized"],

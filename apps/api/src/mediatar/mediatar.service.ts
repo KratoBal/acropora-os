@@ -33,6 +33,7 @@ export function httpFor(error: ImmichApiError): HttpException {
     case "invalid_query":
       return new BadRequestException(body);
     case "not_found":
+    case "album_not_found":
       return new NotFoundException(body);
     case "not_configured":
       return new ServiceUnavailableException(body);

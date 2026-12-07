@@ -11,6 +11,8 @@ export class ImmichApiError extends BadGatewayException {
   constructor(
     readonly code: MediaLibraryErrorCode,
     readonly detail?: string,
+    /** The HTTP status of the library's answer, when the error is one (never the body). */
+    readonly httpStatus?: number,
   ) {
     super(detail ? `${code}: ${detail}` : code);
     this.name = "ImmichApiError";
