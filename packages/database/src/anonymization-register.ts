@@ -1424,6 +1424,10 @@ export const ANONYMIZATION_REGISTER: Readonly<
     createdById: "identifier",
     rejectedById: "identifier",
   },
+  // The paid tagging calls of one day: the day is the row's key.
+  MediaTaggingDailyUsage: {
+    day: "business",
+  },
   // One tagging call: its cost and time, measured, and the keys the answer held.
   MediaTaggingRun: {
     assetId: "identifier",

@@ -1,5 +1,7 @@
 import {
   BadRequestException,
+  HttpException,
+  HttpStatus,
   Inject,
   Injectable,
   NotFoundException,
@@ -34,8 +36,29 @@ import {
   type MediaTaggerInput,
 } from "./media-tagger.js";
 
-/** At most this many pictures in one run request: each is a paid model call of up to the AI wait. */
-export const MAX_RUN_ASSETS = 5;
+/**
+ * ONE picture a run request (barracuda on #3274): a call waits for the AI service up to `AI_CHAT_TIMEOUT_MS` (47 s), and the web's
+ * rewrite proxy cuts at 50 s (`apps/web/src/lib/proxy-timeout.ts`). With five a request, the person would see an error while the run
+ * went on and was paid for in the background; with one, the answer always arrives before the proxy gives up.
+ */
+export const MAX_RUN_ASSETS = 1;
+
+/**
+ * THE DAILY CEILING OF PAID TAGGING CALLS, all users together (barracuda on #3274, before the live library): a call is counted when it
+ * is about to be made, so a failed call counts too, and the 201st of a Budapest day is refused with 429 `daily_limit` before the picture
+ * is even fetched. Raising it is a code change with a review, on purpose.
+ */
+export const MEDIA_TAGGING_DAILY_CALL_LIMIT = 200;
+
+/** The Budapest calendar day of a moment, as YYYY-MM-DD: the ceiling turns over at local midnight. */
+export function budapestDay(at: Date): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Budapest",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(at);
+}
 
 const LEVEL_OF = new Map(MEDIA_TAXA_V1.map((t) => [t.key, t.level]));
 
@@ -154,6 +177,16 @@ export class MediaTagService {
     return this.tags.runsOf(assetId);
   }
 
+  /** Today's paid calls and tokens against the ceiling. */
+  async usageToday(now: Date = new Date()) {
+    const day = budapestDay(now);
+    return {
+      ...(await this.tags.usageOf(day)),
+      day,
+      limit: MEDIA_TAGGING_DAILY_CALL_LIMIT,
+    };
+  }
+
   /**
    * A TAGGING RUN on chosen pictures, one after the other. Each picture's Immich thumbnail or preview goes to the AI service; its
    * answer's tags are written (`apply`, the default) or only recorded on the run row (to compare two sizes of one picture). A failure
@@ -242,6 +275,15 @@ export class MediaTagService {
     if (!(TAGGABLE_IMAGE_TYPES as readonly string[]).includes(contentType))
       return skipped("UNSUPPORTED_IMAGE");
 
+    const day = budapestDay(new Date());
+    if (!(await this.tags.reserveCall(day, MEDIA_TAGGING_DAILY_CALL_LIMIT)))
+      throw new HttpException(
+        {
+          message: `the daily ceiling of ${MEDIA_TAGGING_DAILY_CALL_LIMIT} tagging calls is reached`,
+          code: "daily_limit",
+        },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
     const started = Date.now();
     const answer = await tagger.tag({
       contentType: contentType as MediaTaggerInput["contentType"],
@@ -288,6 +330,11 @@ export class MediaTagService {
       inputTokens: answer.usage?.inputTokens ?? null,
       outputTokens: answer.usage?.outputTokens ?? null,
     };
+    await this.tags.addUsage(
+      day,
+      usage.inputTokens ?? 0,
+      usage.outputTokens ?? 0,
+    );
     if (answer.kind === "REFUSED") {
       await this.tags.saveRun({
         ...base,

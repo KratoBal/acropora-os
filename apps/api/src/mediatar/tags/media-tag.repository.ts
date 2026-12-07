@@ -131,7 +131,8 @@ export class MediaTagRepository {
 
   /**
    * The pictures that carry one of the keys: a person's tag, or an AI tag nobody turned down. Newest tag first, the asset id breaking
-   * a tie, so the pages are stable. The whole set is grouped here: the library's tags are counted in thousands, not millions.
+   * a tie, so the pages are stable. The page is read with skip/take and the total with its own COUNT(DISTINCT): a large group (all
+   * the fish) is never read whole for one page (barracuda on #3275).
    */
   async assetIdsWithTag(
     kind: MediaTagKind,
@@ -140,20 +141,28 @@ export class MediaTagRepository {
     size: number,
   ): Promise<{ ids: string[]; total: number }> {
     if (keys.length === 0) return { ids: [], total: 0 };
-    const groups = await prisma.mediaAssetTag.groupBy({
-      by: ["assetId"],
-      where: {
-        kind,
-        key: { in: keys },
-        OR: [{ source: "HUMAN" }, { rejectedAt: null }],
-      },
-      _max: { createdAt: true },
-      orderBy: [{ _max: { createdAt: "desc" } }, { assetId: "asc" }],
-    });
-    const start = (page - 1) * size;
+    const where = {
+      kind,
+      key: { in: keys },
+      OR: [{ source: "HUMAN" as const }, { rejectedAt: null }],
+    };
+    const [groups, counted] = await Promise.all([
+      prisma.mediaAssetTag.groupBy({
+        by: ["assetId"],
+        where,
+        _max: { createdAt: true },
+        orderBy: [{ _max: { createdAt: "desc" } }, { assetId: "asc" }],
+        skip: (page - 1) * size,
+        take: size,
+      }),
+      prisma.$queryRaw<{ total: bigint }[]>(Prisma.sql`
+        SELECT COUNT(DISTINCT "assetId") AS total FROM "MediaAssetTag"
+        WHERE "kind" = ${kind}::"MediaTagKind" AND "key" = ANY(${keys}::text[])
+          AND ("source" = 'HUMAN' OR "rejectedAt" IS NULL)`),
+    ]);
     return {
-      ids: groups.slice(start, start + size).map((g) => g.assetId),
-      total: groups.length,
+      ids: groups.map((g) => g.assetId),
+      total: Number(counted[0]?.total ?? 0),
     };
   }
 
@@ -186,6 +195,47 @@ export class MediaTagRepository {
       create: run,
       update: rest,
     });
+  }
+
+  /**
+   * Counts one paid call against the day's ceiling, or says no. The row is made first, then one conditional increment: two runs at
+   * the same moment are ordered by the row lock, so the ceiling is never passed.
+   */
+  async reserveCall(day: string, limit: number): Promise<boolean> {
+    await prisma.mediaTaggingDailyUsage.upsert({
+      where: { day },
+      create: { day },
+      update: {},
+    });
+    const done = await prisma.mediaTaggingDailyUsage.updateMany({
+      where: { day, calls: { lt: limit } },
+      data: { calls: { increment: 1 } },
+    });
+    return done.count === 1;
+  }
+
+  async addUsage(
+    day: string,
+    inputTokens: number,
+    outputTokens: number,
+  ): Promise<void> {
+    await prisma.mediaTaggingDailyUsage.update({
+      where: { day },
+      data: {
+        inputTokens: { increment: inputTokens },
+        outputTokens: { increment: outputTokens },
+      },
+    });
+  }
+
+  async usageOf(
+    day: string,
+  ): Promise<{ calls: number; inputTokens: number; outputTokens: number }> {
+    const row = await prisma.mediaTaggingDailyUsage.findUnique({
+      where: { day },
+      select: { calls: true, inputTokens: true, outputTokens: true },
+    });
+    return row ?? { calls: 0, inputTokens: 0, outputTokens: 0 };
   }
 
   runsOf(assetId: string): Promise<MediaTaggingRunRow[]> {

@@ -14371,3 +14371,13 @@ model MediaTaggingRun {
   @@unique([assetId, model, promptVersion, imageSize, detail])
   @@index([assetId])
 }
+
+/// The paid tagging calls of one Budapest day, all users together: the daily ceiling is checked against `calls` before every call.
+model MediaTaggingDailyUsage {
+  /// YYYY-MM-DD, Europe/Budapest.
+  day          String   @id
+  calls        Int      @default(0)
+  inputTokens  Int      @default(0)
+  outputTokens Int      @default(0)
+  updatedAt    DateTime @updatedAt
+}
