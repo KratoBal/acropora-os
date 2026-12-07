@@ -24,6 +24,8 @@ export type MediaLibraryErrorCode =
   | "not_configured"
   | "invalid_query"
   | "not_found"
+  /** The library has no such ALBUM (or the key may not read it): a search inside it, an album bookmarked in an address that was deleted. */
+  | "album_not_found"
   | "unauthorized"
   | "forbidden"
   | "upstream_error"

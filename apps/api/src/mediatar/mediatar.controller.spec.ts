@@ -165,6 +165,7 @@ describe("httpFor: the library's failures as the OS's HTTP answers, each with it
     > = [
       ["invalid_query", BadRequestException],
       ["not_found", NotFoundException],
+      ["album_not_found", NotFoundException],
       ["not_configured", ServiceUnavailableException],
       ["unauthorized", BadGatewayException],
       ["forbidden", BadGatewayException],

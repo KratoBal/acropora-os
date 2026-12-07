@@ -483,6 +483,20 @@ describe("MediatarPage: what it says when the library is not what it should be",
     ).toBeTruthy();
   });
 
+  it("an album that is gone (a deleted album in the address) says so, not 'try again': the sentence of album_not_found", async () => {
+    api.search.mockRejectedValueOnce(
+      new ApiError("the album is not in the library", 404, "album_not_found"),
+    );
+    navigation.search = new URLSearchParams(
+      "album=00000000-0000-4000-9000-0000000fffff",
+    );
+    render(<MediatarPage />);
+    expect(
+      await screen.findByText("Ez az album már nincs a fotótárban."),
+    ).toBeTruthy();
+    expect(screen.queryByText(/Próbáld újra/)).toBeNull();
+  });
+
   it("a failed search shows the sentence of the server's code, never the server's own text, with a retry", async () => {
     api.search.mockRejectedValueOnce(
       new ApiError("ImmichApiError: secret detail", 502, "unreachable"),

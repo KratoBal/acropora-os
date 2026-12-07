@@ -256,11 +256,26 @@ export class ImmichHttpClient extends ImmichClient {
     query: MediaLibrarySearchQuery,
   ): Promise<MediaLibrarySearchResult> {
     const { path, body, page } = searchRequest(query, this.config.smartSearch);
-    return toSearchResult(
-      await this.call("POST", path, body, true),
-      page,
-      Number(body.size),
-    );
+    let answer: unknown;
+    try {
+      answer = await this.call("POST", path, body, true);
+    } catch (error) {
+      // Immich answers 400 ("Not found or no album.read access", measured on the live OS 2026-12-07) for an album it does not have or the key
+      // may not read. The album ids are checked as UUIDs before they are sent, so with an album in the query a 400 is that, not a malformed
+      // request: say so (404 for the caller) instead of "the library answered with an error, try again" (502).
+      if (
+        error instanceof ImmichApiError &&
+        error.httpStatus === 400 &&
+        (query.albumIds?.length ?? 0) > 0
+      )
+        throw new ImmichApiError(
+          "album_not_found",
+          "the album is not in the library",
+          400,
+        );
+      throw error;
+    }
+    return toSearchResult(answer, page, Number(body.size));
   }
 
   /**
@@ -498,6 +513,7 @@ export class ImmichHttpClient extends ImmichClient {
     throw new ImmichApiError(
       code,
       `${method} ${path} answered ${response.status}`,
+      response.status,
     );
   }
 }
