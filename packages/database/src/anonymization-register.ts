@@ -1425,6 +1425,11 @@ export const ANONYMIZATION_REGISTER: Readonly<
   MediaAssetMissing: {
     assetId: "identifier",
   },
+  // A picture erased on a person's request (os-mediatar-eltunt-kepek PR 3): its id and the request's short reference (closed pattern).
+  MediaAssetErased: {
+    assetId: "identifier",
+    reference: "identifier",
+  },
   // Where a library picture was last seen (os-mediatar-eltunt-kepek PR 2): two library ids and a moment, no album name.
   MediaAssetAlbumSeen: {
     assetId: "identifier",

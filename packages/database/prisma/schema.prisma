@@ -14381,6 +14381,19 @@ model MediaAssetMissing {
   @@index([lastSeenAt])
 }
 
+/// A PICTURE ERASED ON A PERSON'S REQUEST (task os-mediatar-eltunt-kepek, PR 3, barracuda 69045): from the moment of the request the OS
+/// never shows, sends, links, tags or reads it again, even while the picture itself still waits in Immich for its deletion by a person.
+/// Every library call of the OS goes through `ErasedFilteringImmichClient`, and the tag table's searches leave these ids out. The row is
+/// kept for good: it is the proof that the request was kept.
+model MediaAssetErased {
+  /// The Immich asset id.
+  assetId   String   @id
+  /// The request's short reference (a ticket or letter id, closed pattern, never a name).
+  reference String
+  /// When the request was taken.
+  erasedAt  DateTime
+}
+
 /// WHERE A LIBRARY PICTURE WAS LAST SEEN (task os-mediatar-eltunt-kepek, PR 2, barracuda 69002): every album the OS's key could read,
 /// and when its picture list last named this picture. Refreshed on every dry run of the missing-picture cleanup, so a moved picture's
 /// old album does not stay its control. Only the album's id, never its name (free text). Nothing here is written to Immich.
