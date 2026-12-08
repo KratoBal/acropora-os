@@ -93,6 +93,8 @@ const NOT_SECRET_INTERNAL_NAMES = new Set([
   "IMMICH_SHARE_BASE_URL",
   "IMMICH_SMART_SEARCH",
   "IMMICH_TIMEOUT_MS",
+  // the upload's target album (56d7a410): an album id, not a secret; its key (IMMICH_UPLOAD_API_KEY) is refused by the name's shape
+  "IMMICH_UPLOAD_ALBUM_ID",
   "INCOMING_FOREIGN_READ_ENABLED",
   "INCOMING_FOREIGN_READ_INTERVAL_MINUTES",
   "INCOMING_FOREIGN_READ_SINCE",

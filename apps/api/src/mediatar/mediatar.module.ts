@@ -26,6 +26,14 @@ import {
 } from "./tags/media-tagging.config.js";
 import { MediaTaggingBatchService } from "./tags/media-tagging-batch.service.js";
 import { MediaTaggingScheduler } from "./tags/media-tagging.scheduler.js";
+import { MediaUploadController } from "./upload/media-upload.controller.js";
+import { MediaUploadGate } from "./upload/media-upload.gate.js";
+import { MediaUploadRepository } from "./upload/media-upload.repository.js";
+import {
+  MEDIA_UPLOADER,
+  MediaUploadService,
+} from "./upload/media-upload.service.js";
+import { mediaUploaderFromEnv } from "./upload/media-uploader.provider.js";
 
 /**
  * THE MEDIATAR (task os-mediatar-menu): the OS's door to the media library (Immich, on the NAS). Slice 1 is the client behind the
@@ -39,6 +47,8 @@ import { MediaTaggingScheduler } from "./tags/media-tagging.scheduler.js";
     MediaShareController,
     // the share links' log, read (mediatar-megosztas-naplo)
     MediaShareLogController,
+    // the upload into the library's target album (56d7a410): its own key and album, off without them
+    MediaUploadController,
   ],
   providers: [
     { provide: ImmichClient, useFactory: () => immichClientFor() },
@@ -72,6 +82,11 @@ import { MediaTaggingScheduler } from "./tags/media-tagging.scheduler.js";
       provide: MEDIA_TAGGING_ALBUM,
       useFactory: () => mediaTaggingAlbum(process.env).albumId,
     },
+    // the upload (56d7a410): null without IMMICH_UPLOAD_API_KEY and IMMICH_UPLOAD_ALBUM_ID, and never into the tagging album
+    { provide: MEDIA_UPLOADER, useFactory: () => mediaUploaderFromEnv() },
+    MediaUploadRepository,
+    MediaUploadService,
+    MediaUploadGate,
   ],
   exports: [ImmichClient, MediatarService, MediaLinkService, MediaTagService],
 })

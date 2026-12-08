@@ -226,3 +226,29 @@ A search without an album covers the library account's OWN pictures only (see ab
 ### An album the library does not have: 404 album_not_found
 
 Measured on the live OS (acrobot, 2026-12-07, the made-up album id of the live check's calibration): Immich answers **400** to a search with `albumIds` of an album it does not have or the key may not read ("Not found or no album.read access"). The OS client used to map every error but 401 and 403 to `upstream_error`, so the caller got 502 and the screen said "the library answered with an error, try again", which is wrong for a deleted album bookmarked in an address (`?album=<id>`). Now a 400 on a search that has an album in it is `album_not_found`: **404** from the API (`{ code: "album_not_found" }`), and the screen says "Ez az album már nincs a fotótárban." A 400 anywhere else, and any other status inside an album (500, 403, 401), keep their codes. **The mapping rests on one assumption, and a library update is where to look first if it breaks:** the client checks the album ids (UUIDs), the dates, the type and the paging itself before it sends a search, so a 400 on a search that has an album in it is taken to be the album. If a future Immich rejects some other combination of filters with a 400, that would also read as "the album is gone". `ImmichApiError` keeps the library's status as `httpStatus` (never the body). The stub refuses an album it does not know the same way, so the two clients agree. The tag search inside an album (`tag` with `albumId`) reads the album's ids through the same search, so an album that is gone is the same 404 there. (`GET /albums/{id}`, used by the share dialog, already answered `not_found` for 400 and 404 and is unchanged.)
+
+## Uploading from the OS (card 56d7a410; barracuda 68789)
+
+`POST /mediatar/upload` (multipart, field `file`, one picture a request) puts a picture into ONE target album of the library.
+`GET /mediatar/upload` says whether it is on. Both need `mediatar.view`, and a partner account is refused (the library's own gate).
+
+- **Its own user and key.** `IMMICH_UPLOAD_API_KEY` is the key of a separate Immich user with exactly `asset.upload` and
+  `albumAsset.create`, an EDITOR of the album `IMMICH_UPLOAD_ALBUM_ID` and of no other.
+  - Measured on the stage Immich 3.4.2 (2026-12-08, `agents/nautilus/immich-stage/feltolto-kulcs-hatar-2026-12-08.json`): such a key uploads and puts its own upload into that album.
+  - It cannot remove from an album, rename one, delete, read any picture (its own either), list or read albums, search, create an album or a share link, or put anything into an album it only views or is not shared with. 18 of 18 refused.
+  - Both settings empty, or the stub mode: no upload, and the screen shows no button.
+- **Never the tagging album.** An upload album equal to `MEDIA_TAGGING_ALBUM_ID` turns the upload off at the start, with an error in the log, and every call checks it again. Uploading never starts the AI tagging.
+- **Checked and cleaned before it leaves** (`apps/api/src/mediatar/upload/media-upload-image.ts`):
+  - **Kind:** read from the bytes. JPEG, PNG, HEIC/HEIF and WebP pass; SVG, PDF (whatever its name), AVIF and RAW do not. A new kind is one row of the kind table.
+  - **Size:** at most 50 MB a file.
+  - **Pixels:** at most 100 megapixels, read from the header, nothing decoded.
+  - **Metadata:** cleaned IN PLACE, losslessly (`tiff-metadata-scrub.ts`).
+    - Taken out: the GPS directory; Artist, Copyright, XPAuthor, CameraOwnerName; the body, lens and camera serial numbers; the MakerNote.
+    - Blanked: the XMP and IPTC blocks.
+    - Kept: the orientation and everything else.
+    - A file whose metadata cannot be followed is refused rather than sent half-cleaned.
+  - **Name:** the library gets a generated one (`acropora-<time>-<random>.<ext>`), never the user's.
+- **Memory and disk.** multer writes the file to a temporary file (this route's own limits: one file, 50 MB, one short field). A refused request is stopped by the guard before a byte is written. At most two pictures are cleaned and sent at once, the file is streamed to the library from the disk, and the temporary file is deleted whatever happens.
+- **Answers.** A duplicate (the same bytes again) is `status: "duplicate"` with the picture the library has: "already up there", not an error. The album step reads each picture's own `success`: Immich answers 200 even when it refused the picture.
+- **Log.** One `AuditLog` row per picture that reached the library (`MEDIATAR_UPLOAD`, entity `ImmichAsset` and its id), so a deletion request can be answered from who uploaded what.
+- **Rate.** 300 pictures an hour per person, 600 for everybody (per API process).
