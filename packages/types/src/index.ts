@@ -1208,6 +1208,21 @@ export type {
   MediaDownloadLogResponse,
   MediaDownloadVariant,
 } from "./integrations/media-download.js";
+export {
+  MEDIA_COLLECTION_DESCRIPTION_MAX,
+  MEDIA_COLLECTION_MEMBER_MODES,
+  MEDIA_COLLECTION_NAME_MAX,
+  mediaTagExpressionMatches,
+  mediaTagExpressionProblem,
+} from "./integrations/media-collection.js";
+export type {
+  MediaAssetCollectionState,
+  MediaAssetCollectionView,
+  MediaCollectionCreateInput,
+  MediaCollectionMemberMode,
+  MediaCollectionUpdateInput,
+  MediaCollectionView,
+} from "./integrations/media-collection.js";
 export { MEDIA_TAXA_V2_ADDITIONS } from "./integrations/media-taxa-v2.js";
 export {
   MEDIA_TAG_EXPRESSION_MAX_TERMS,
