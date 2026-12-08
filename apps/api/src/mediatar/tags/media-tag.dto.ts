@@ -17,8 +17,10 @@ import {
 import {
   MEDIA_LIBRARY_THUMBNAIL_SIZES,
   MEDIA_TAG_KINDS,
+  MEDIA_TAGGING_PROMPT_VARIANTS,
   type MediaLibraryThumbnailSize,
   type MediaTagKind,
+  type MediaTaggingPromptVariant,
 } from "@acropora/types";
 
 import { MAX_RUN_ASSETS } from "./media-tag.service.js";
@@ -46,6 +48,11 @@ export class MediaTaggingRunDto {
 
   @IsIn(["low", "high"])
   detail!: "low" | "high";
+
+  /** The AI service's instruction text: `v1` (the default, as every live picture was tagged) or the experimental `v2` (card ce7a1796). */
+  @IsOptional()
+  @IsIn(MEDIA_TAGGING_PROMPT_VARIANTS)
+  promptVariant?: MediaTaggingPromptVariant;
 
   /** False: the answer is only recorded on the run row (two sizes of one picture compared), no tag is written. */
   @IsOptional()

@@ -503,4 +503,13 @@ export interface MediaTaggingRunInput {
   assetIds: string[];
   imageSize: "thumbnail" | "preview";
   detail: "low" | "high";
+  /**
+   * Which instruction text the AI service tags with (card ce7a1796): `v1` is the one every live picture was tagged with and the default,
+   * `v2` the experiment (the deepest level it can name with at least MEDIUM confidence). The answer's prompt version says which one ran.
+   */
+  promptVariant?: MediaTaggingPromptVariant;
 }
+
+export const MEDIA_TAGGING_PROMPT_VARIANTS = ["v1", "v2"] as const;
+export type MediaTaggingPromptVariant =
+  (typeof MEDIA_TAGGING_PROMPT_VARIANTS)[number];

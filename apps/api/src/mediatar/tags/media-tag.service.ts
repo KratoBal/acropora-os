@@ -360,6 +360,7 @@ export class MediaTagService {
       contentType: contentType as MediaTaggerInput["contentType"],
       bytes: image.bytes,
       detail: input.detail,
+      ...(input.promptVariant ? { promptVariant: input.promptVariant } : {}),
     });
     const ms = Date.now() - started;
     const base = {

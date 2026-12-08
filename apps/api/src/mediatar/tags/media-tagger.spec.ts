@@ -170,6 +170,31 @@ describe("HttpMediaTagger", () => {
     assert.equal(body.vocabulary.taxa.length, taggerVocabulary().taxa.length);
   });
 
+  // card ce7a1796: the instruction variant is the run's to ask for, and only then does the field leave: a run without one sends the body as before
+  it("sends promptVariant only when the run asks for one", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const tagger = new HttpMediaTagger("https://ai.example", "t", (async (
+      _url: string,
+      init: RequestInit,
+    ) => {
+      bodies.push(JSON.parse(String(init.body)));
+      return new Response(JSON.stringify(ANSWER), { status: 200 });
+    }) as unknown as typeof fetch);
+    const base = {
+      contentType: "image/jpeg" as const,
+      bytes: BYTES,
+      detail: "low" as const,
+    };
+    await tagger.tag(base);
+    await tagger.tag({ ...base, promptVariant: "v1" });
+    await tagger.tag({ ...base, promptVariant: "v2" });
+    assert.ok(!("promptVariant" in bodies[0]!));
+    assert.deepEqual(
+      [bodies[1]!.promptVariant, bodies[2]!.promptVariant],
+      ["v1", "v2"],
+    );
+  });
+
   it("a non-2xx answer and a network failure are UNAVAILABLE with a reason, never tags", async () => {
     const failing = new HttpMediaTagger(
       "https://ai.example",
