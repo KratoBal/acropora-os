@@ -1,7 +1,11 @@
 import {
+  MEDIA_TAG_EXPRESSION_MAX_TERMS,
   MEDIA_TAG_KINDS,
+  formatMediaTagTerms,
+  parseMediaTagTerms,
   type MediaTagConfidence,
   type MediaTagKind,
+  type MediaTagTerm,
   type MediaTagView,
   type MediaTagVocabulary,
 } from "@acropora/types";
@@ -122,4 +126,32 @@ export function tagErrorMessage(status: number | null | undefined): string {
     return "Ez a címke nem érvényes, vagy erre a címkére ez a művelet nem alkalmazható.";
   if (status === 404) return "Ez a kép vagy címke már nincs meg.";
   return "A címke módosítása nem sikerült. Próbáld újra.";
+}
+
+/**
+ * A TÖBB CÍMKÉS SZŰRŐ (kártya 5fe0bd74): a cím `tags` paramétere vesszős listaként, a közös `parseMediaTagTerms`-szel olvasva (a
+ * szerver ugyanazt olvassa). Egy hibás vagy üres lista nem szűrő. A régi, egycímkés cím (`tag=`) ugyanígy olvasható.
+ */
+export function parseTagList(value: string | null | undefined): MediaTagTerm[] {
+  return value ? (parseMediaTagTerms(value) ?? []) : [];
+}
+
+/** A lista egy címkével bővítve (ha még nincs benne, és belefér a tízbe). */
+export function withTag(value: string, term: MediaTagTerm): string {
+  const terms = parseTagList(value);
+  if (
+    terms.some((t) => t.kind === term.kind && t.key === term.key) ||
+    terms.length >= MEDIA_TAG_EXPRESSION_MAX_TERMS
+  )
+    return formatMediaTagTerms(terms);
+  return formatMediaTagTerms([...terms, term]);
+}
+
+/** A lista egy címke nélkül. */
+export function withoutTag(value: string, term: MediaTagTerm): string {
+  return formatMediaTagTerms(
+    parseTagList(value).filter(
+      (t) => !(t.kind === term.kind && t.key === term.key),
+    ),
+  );
 }

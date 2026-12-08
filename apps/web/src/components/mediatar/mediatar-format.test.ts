@@ -21,7 +21,7 @@ const NONE: MediaFilters = {
   takenBefore: "",
   city: "",
   album: "",
-  tag: "",
+  tags: "",
 };
 
 describe("mediaSearchParams: only what was filled in goes into the request", () => {
@@ -40,7 +40,7 @@ describe("mediaSearchParams: only what was filled in goes into the request", () 
         takenBefore: "2026-06-30",
         city: " Szeged ",
         album: "",
-        tag: "",
+        tags: "",
       },
       3,
     );
@@ -75,19 +75,19 @@ describe("mediaSearchParams: only what was filled in goes into the request", () 
     expect(
       Object.fromEntries(
         mediaSearchParams(
-          { ...NONE, album, tag: "TAXON:ACROPORA", city: "Szeged", text: "x" },
+          { ...NONE, album, tags: "TAXON:ACROPORA", city: "Szeged", text: "x" },
           1,
         ),
       ),
     ).toEqual({
       page: "1",
       size: String(MEDIA_PAGE_SIZE),
-      tag: "TAXON:ACROPORA",
+      tags: "TAXON:ACROPORA",
       albumId: album,
     });
     expect(
       mediaSearchParams(
-        { ...NONE, album: OWN_PICTURES, tag: "TAXON:ACROPORA" },
+        { ...NONE, album: OWN_PICTURES, tags: "TAXON:ACROPORA" },
         1,
       ).has("albumId"),
     ).toBe(false);
