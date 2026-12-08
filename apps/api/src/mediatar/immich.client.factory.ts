@@ -4,6 +4,7 @@ import { immichHttpConfig, immichMode } from "./immich.config.js";
 import {
   ImmichClient,
   type MediaLibraryImage,
+  type MediaLibraryOriginal,
   type MediaLibraryShareRequest,
   type MediaLibrarySharedLink,
 } from "./immich.client.js";
@@ -43,6 +44,9 @@ class UnconfiguredImmichClient extends ImmichClient {
     _id: string,
     _size: MediaLibraryThumbnailSize,
   ): Promise<MediaLibraryImage> {
+    return Promise.reject(this.reason);
+  }
+  original(_id: string): Promise<MediaLibraryOriginal> {
     return Promise.reject(this.reason);
   }
   albums(): Promise<MediaLibraryAlbum[]> {

@@ -1461,6 +1461,11 @@ export const ANONYMIZATION_REGISTER: Readonly<
     albumName: "freeText",
     description: "freeText",
   },
+  // The log of the downloads (os-mediatar-letoltes): the picture's id and the size label (the copy, the byte count and the actor are an enum, a number and a key).
+  MediaDownloadEvent: {
+    assetId: "identifier",
+    size: "business",
+  },
   // The log of the share links: the pictures it names.
   MediaShareEvent: {
     assetIds: "identifier",

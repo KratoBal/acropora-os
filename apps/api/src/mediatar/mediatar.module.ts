@@ -4,6 +4,9 @@ import { ImmichClient } from "./immich.client.js";
 import { immichClientFor } from "./immich.client.factory.js";
 import { MediaLinkRepository } from "./media-link.repository.js";
 import { MediaLinkService } from "./media-link.service.js";
+import { MediaDownloadController } from "./media-download.controller.js";
+import { MediaDownloadRepository } from "./media-download.repository.js";
+import { MediaDownloadService } from "./media-download.service.js";
 import { MediaShareController } from "./media-share.controller.js";
 import { MediaShareLogController } from "./media-share-log.controller.js";
 import { MediaShareLogRepository } from "./media-share-log.repository.js";
@@ -45,6 +48,8 @@ import { mediaUploaderFromEnv } from "./upload/media-uploader.provider.js";
     MediatarController,
     MediaTagController,
     MediaShareController,
+    // the download at original size (39bb3232): the cleaned copy, the original for the narrow right, and the log
+    MediaDownloadController,
     // the share links' log, read (mediatar-megosztas-naplo)
     MediaShareLogController,
     // the upload into the library's target album (56d7a410): its own key and album, off without them
@@ -56,6 +61,8 @@ import { mediaUploaderFromEnv } from "./upload/media-uploader.provider.js";
     MediaLinkRepository,
     MediaLinkService,
     // the share links (os-mediatar-menu): the public address receivers open; in the stub mode a made-up one that opens nothing
+    MediaDownloadRepository,
+    MediaDownloadService,
     MediaShareRepository,
     {
       provide: MEDIA_SHARE_BASE_URL,

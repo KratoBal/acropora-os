@@ -200,12 +200,14 @@ bill (cached input), not from here. The narrowing that costs least, if the bill 
 tokens), the second with only the species of the group it found (3 to 22 species of a hobby group, 0.3 to 2.5 thousand characters): about 6 thousand tokens a picture, 40 percent less, for twice the calls and the
 delay, new failure paths, and a change of the AI service and of the runner. It is not built.
 
-**Re-tagging a picture that has version 1's tags.** A picture with a DONE run is skipped (`ALREADY_TAGGED`) unless the run says `force: true`, and the scheduled round never asks again (it leaves the processed
-pictures alone), so a re-run is a deliberate manual one. A forced run's answer is written by the same rules as any: a person's tags are never touched, a tag a person turned down stays turned down, a key
-the picture already has from the AI stays. New in this version: **a deeper taxon in the answer gives the AI's earlier tag on its genus or group way** (the first run said ACROPORA, the species run says
-ACROPORA_AUSTERA: the picture ends with the species only, never both for the same animal), unless the person turned the deeper taxon down. An earlier AI tag that is not above the new one stays. **A taxon under one a person turned down is not written at all** (barracuda, #3300): a person who said "ez nem Acropora" keeps that
-true when a re-run names ACROPORA_AUSTERA, because the search for a genus counts its species and the picture would be found again; a turned-down group shuts its whole branch, and another branch of the
-same answer is written. A re-run's answer is the WHOLE answer: if the first run said the genus for a different animal and the re-run names only a species, the genus tag is gone with it.
+**Re-tagging a picture that has earlier tags (rule of 2026-12-08, card f29e1f81).** A picture with a DONE run is skipped (`ALREADY_TAGGED`) unless the run says `force: true`, and the scheduled round never asks
+again (it leaves the processed pictures alone), so a re-run is a deliberate manual one. **A re-run's answer REPLACES what the AI said before: every AI tag of the picture that nobody turned down is deleted and the
+answer's tags are written, in one transaction.** A tag the new answer does not say is gone (a wrong species from an earlier run does not sit beside the right one; a species run that names only the species takes the
+genus and the group of the first run with it), and a key the new answer says again carries the NEW confidence. An answer with no taxon in it clears the taxa. **A person's tags are never touched**, **a tag a person turned down
+stays turned down** (its row stays, so the same key is not written again), and **a taxon under one a person turned down is not written at all** (barracuda, #3300): a person who said "ez nem Acropora" keeps that
+true when a re-run names ACROPORA_AUSTERA, because the search for a genus counts its species and the picture would be found again; a turned-down group shuts its whole branch, and another branch of the same answer is
+written. (Before this rule a key the picture already had from the AI stayed as it was, with the FIRST answer's confidence, and an AI tag the new answer did not say stayed too: a live Amphiprion ocellaris kept a
+PREMNAS_BIACULEATUS tag at MEDIUM beside the right species.)
 
 **To start it on the test album** (one picture a request, a paid call each, under the daily ceiling, `MEDIA_TAGGING_ENABLED=true` and `MEDIA_TAGGING_ALBUM_ID` set): `POST /mediatar/tagging/runs` with
 `{"assetIds": ["<picture id>"], "imageSize": "preview", "detail": "low", "force": true}` (and `"apply": false` first, to see the answer on the run row without writing a tag). The picture must be in the tagging album
@@ -252,6 +254,23 @@ Measured on the live OS (acrobot, 2026-12-07, the made-up album id of the live c
 - **Answers.** A duplicate (the same bytes again) is `status: "duplicate"` with the picture the library has: "already up there", not an error. The album step reads each picture's own `success`: Immich answers 200 even when it refused the picture.
 - **Log.** One `AuditLog` row per picture that reached the library (`MEDIATAR_UPLOAD`, entity `ImmichAsset` and its id), so a deletion request can be answered from who uploaded what.
 - **Rate.** 300 pictures an hour per person, 600 for everybody (per API process).
+
+## Download at original size (card 39bb3232, task os-mediatar-letoltes)
+
+**Why the OS serves it, and in two copies.** The original file of a picture comes from a phone with its WHOLE metadata: the place (GPS), the device and often its serial number, the exact time, an author and free text.
+The pictures in the library are from a personal account, and a link or a download travels outside the company (barracuda's survey 2026-12-08, section 4). A share link never lets the receiver download
+(`allowDownload` is always false: #3310); the download below is the OS's own, behind a login.
+
+- `GET /mediatar/assets/:id/download`: **the cleaned copy**, `mediatar.view`. The OS pulls the original from the library (the key's `asset.download` right) and cleans a COPY of it with the upload's cleaner (`prepareUploadImage`, one cleaner for both):
+  the GPS, the author and copyright, the serial numbers, the MakerNote, the free text and the XMP and IPTC blocks go (as for an upload), and **for the download also the device's make and model, the software and the lens**
+  (`DEVICE_TIFF_TAGS`, passed as `withoutDevice: true`; the upload keeps them because they tie no picture to one camera, a copy that LEAVES the company does not carry them). The orientation and the date taken stay, nothing is re-encoded.
+  A picture the cleaner cannot read with certainty, or of a kind it does not know (a video, a PDF, RAW), is refused **422** (`cannot_clean_*`, with a Hungarian sentence) and never handed out half-cleaned; only the original, for the narrow right, can be taken then.
+- `GET /mediatar/assets/:id/download-original`: **the original with its metadata**, `mediatar.view` AND `mediatar.share` (OWNER and ADMIN), a route of its own so the narrow right is a decorator and not an `if`.
+- `GET /mediatar/downloads`: **the log**, the same narrow right: which picture, which copy (`CLEANED` or `ORIGINAL`), how big, who and when, newest first, paged (`?assetId=` for one picture). The table `MediaDownloadEvent` is append-only; a download that failed (the library did not answer,
+  the picture could not be cleaned) leaves no row, because nothing was handed out.
+
+Every answer is `Cache-Control: no-store`, `nosniff`, with the policy header of a file that must run nothing, and a `Content-Disposition: attachment` (an ASCII name and the real one in RFC 5987 form; the name comes from the library, stripped of path characters, quotes and control characters).
+The cleaned copy is named `<name>-tisztitott.<ext>`. A picture over 50 MB (the upload's own limit) is refused by the library client before its body is read. A partner account is refused whatever rights it carries (the library is the company's own material).
 
 ## Several tags, the order, and the place switch (card 5fe0bd74)
 

@@ -32,6 +32,7 @@ import { MediaAssetLinks } from "./media-asset-links";
 import { MediaImage } from "./media-image";
 import { parseTagFilter, tagFilterGroups } from "./media-tags-format";
 import { MediaAlbumShareDialog } from "./media-album-share-dialog";
+import { MediaDownloadPanel } from "./media-download-panel";
 import { MediaSharePanel } from "./media-share-panel";
 import { MediaTagsPanel } from "./media-tags-panel";
 import { useMediaAlbums } from "./use-media-albums";
@@ -661,6 +662,13 @@ function MediaDetail({
                 </div>
               ))}
           </dl>
+          <MediaDownloadPanel
+            token={token}
+            assetId={asset.id}
+            assetType={asset.type}
+            canShare={canShare}
+            checkFace={vocabulary !== null}
+          />
           {vocabulary ? (
             <MediaTagsPanel
               token={token}

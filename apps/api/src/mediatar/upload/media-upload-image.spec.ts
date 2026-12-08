@@ -466,3 +466,72 @@ describe("prepareUploadImage: what is refused", () => {
     assert.doesNotThrow(() => prepareUploadImage(pngClaiming(10_000, 10_000)));
   });
 });
+
+/*
+  A COPY THAT LEAVES THE COMPANY (the download, card 39bb3232): `withoutDevice` takes the device's make and model, the software and the lens out
+  too, and nothing else more. The upload keeps them (the tests above: "the make stays"). Every format goes through the same option.
+*/
+describe("prepareUploadImage: withoutDevice (the download's copy)", () => {
+  const withoutDevice = { withoutDevice: true };
+  const limits = { maxBytes: 50 * 1024 * 1024, maxPixels: 100_000_000 };
+
+  it("JPEG: the make and the model go with the standing list, the orientation and the date taken stay; the default call keeps the make", async () => {
+    const kept = await fixture("jpeg");
+    prepareUploadImage(kept);
+    assert.ok(
+      has(kept, "Canon") && has(kept, "EOS R6"),
+      "the upload keeps them",
+    );
+
+    const bytes = await fixture("jpeg");
+    const prepared = prepareUploadImage(bytes, limits, withoutDevice);
+    for (const name of [
+      "GPS",
+      "Artist",
+      "BodySerialNumber",
+      "XMP",
+      "Make",
+      "Model",
+    ])
+      assert.ok(prepared.removed.includes(name), `${name} reported`);
+    assert.equal(has(bytes, "Canon"), false);
+    assert.equal(has(bytes, "EOS R6"), false);
+    assert.equal(has(bytes, ARTIST), false);
+    const tags = tiffTags(bytes, exifStartInJpeg(bytes));
+    assert.equal(tags.ifd0.includes(0x010f), false, "no Make");
+    assert.equal(tags.ifd0.includes(0x0110), false, "no Model");
+    assert.ok(tags.exif.includes(0x9003), "the date taken stays");
+    assert.equal(tags.orientation, 6, "the orientation stays");
+  });
+
+  it("PNG and WebP: the same, in their own EXIF chunks", async () => {
+    for (const format of ["png", "webp"] as const) {
+      const bytes = await fixture(format);
+      assert.ok(has(bytes, "Canon"), `${format}: the fixture carries the make`);
+      const prepared = prepareUploadImage(bytes, limits, withoutDevice);
+      assert.ok(prepared.removed.includes("Make"), `${format}: Make reported`);
+      assert.equal(has(bytes, "Canon"), false, `${format}: no make`);
+      assert.equal(has(bytes, "EOS R6"), false, `${format}: no model`);
+      assert.equal(has(bytes, ARTIST), false, `${format}: no artist`);
+    }
+  });
+
+  it("HEIC: the same, in the EXIF item, and nothing moves", async () => {
+    const bytes = heic(await tiffBlock());
+    assert.ok(has(bytes, "Canon"));
+    const length = bytes.length;
+    const prepared = prepareUploadImage(bytes, limits, withoutDevice);
+    assert.ok(
+      prepared.removed.includes("Make") && prepared.removed.includes("Model"),
+    );
+    assert.equal(bytes.length, length, "nothing moved");
+    assert.equal(has(bytes, "Canon"), false);
+    assert.equal(has(bytes, "EOS R6"), false);
+    assert.equal(
+      tiffTags(bytes, Buffer.from(bytes).lastIndexOf("Exif\0\0") + 6)
+        .orientation,
+      6,
+      "the orientation stays",
+    );
+  });
+});

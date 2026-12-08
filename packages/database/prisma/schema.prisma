@@ -975,6 +975,7 @@ model User {
   mediaShareLinksCreated MediaShareLink[]              @relation("MediaShareLinkCreatedBy")
   mediaShareLinksRevoked MediaShareLink[]              @relation("MediaShareLinkRevokedBy")
   mediaShareEvents       MediaShareEvent[]             @relation("MediaShareEventActor")
+  mediaDownloadEvents    MediaDownloadEvent[]          @relation("MediaDownloadActor")
   verifiedBarcodes       ProductBarcode[]              @relation("ProductBarcodeVerifiedBy")
   uploadedPriceLists     SupplierPriceList[]           @relation("SupplierPriceListUploadedBy")
   decidedPriceMatches    SupplierPriceMatch[]          @relation("SupplierPriceMatchDecidedBy")
@@ -14454,6 +14455,32 @@ model MediaTaggingDailyUsage {
 enum MediaShareEventKind {
   CREATED
   REVOKED
+}
+
+/// Which copy of a picture the OS handed out at its original size: the CLEANED one (GPS, device, author and free text taken out, the orientation kept)
+/// or the ORIGINAL with its metadata (the narrow right, `mediatar.share`).
+enum MediaDownloadVariant {
+  CLEANED
+  ORIGINAL
+}
+
+/// THE LOG of the downloads (card 39bb3232, task os-mediatar-letoltes), append-only: one row for every picture handed out at its original size: which
+/// picture, which copy, how big, who and when. Nothing here is ever updated. A download that failed (the library did not answer, the picture could not be
+/// cleaned with certainty) leaves no row: nothing was handed out.
+model MediaDownloadEvent {
+  id      String               @id @default(cuid())
+  /// The Immich asset id.
+  assetId String
+  variant MediaDownloadVariant
+  /// Which size was handed out: `original` today; the column is there so a later size is one more value, not one more table.
+  size    String               @default("original")
+  bytes   Int
+  actorId String?
+  actor   User?                @relation("MediaDownloadActor", fields: [actorId], references: [id], onDelete: SetNull)
+  at      DateTime             @default(now())
+
+  @@index([assetId, at])
+  @@index([at])
 }
 
 /// A SHARE LINK THE OS MADE for pictures of the media library (task os-mediatar-menu, share links). The pictures stay in Immich; the row holds

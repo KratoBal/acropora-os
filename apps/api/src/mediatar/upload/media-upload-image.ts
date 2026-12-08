@@ -3,9 +3,13 @@ import { crc32 } from "node:zlib";
 import { MEDIA_UPLOAD_LIMITS, type MediaUploadKind } from "@acropora/types";
 
 import {
+  DEVICE_TIFF_TAGS,
   MetadataUnreadable,
   scrubTiffMetadata,
 } from "./tiff-metadata-scrub.js";
+
+/** The tags a cleaning may take out besides the standing list (see `DEVICE_TIFF_TAGS`). */
+type ExtraTags = ReadonlyMap<number, string> | undefined;
 
 /**
  * A PICTURE BOUND FOR THE LIBRARY, CHECKED AND CLEANED BY ITS BYTES (card 56d7a410, barracuda 68789). Before a file leaves for the NAS:
@@ -54,7 +58,10 @@ interface KindRow {
   extension: string;
   matches: (bytes: Uint8Array) => boolean;
   /** Reads the size from the header and cleans the metadata in place. Throws `MetadataUnreadable` on a structure it cannot follow. */
-  prepare: (bytes: Uint8Array) => {
+  prepare: (
+    bytes: Uint8Array,
+    extra?: ExtraTags,
+  ) => {
     width: number;
     height: number;
     removed: string[];
@@ -91,7 +98,12 @@ const XMP_PREFIXES = [
 ];
 
 /** One JPEG from its SOI: its segments are cleaned, and the position after its EOI is returned (with the frame size it declared). */
-function cleanOneJpeg(bytes: Uint8Array, start: number, removed: string[]) {
+function cleanOneJpeg(
+  bytes: Uint8Array,
+  start: number,
+  removed: string[],
+  extra?: ExtraTags,
+) {
   if (bytes[start] !== 0xff || bytes[start + 1] !== 0xd8)
     throw new MetadataUnreadable("a JPEG does not start with SOI");
   let pos = start + 2;
@@ -116,7 +128,7 @@ function cleanOneJpeg(bytes: Uint8Array, start: number, removed: string[]) {
       throw new MetadataUnreadable("a JPEG segment is outside the file");
     const data = pos + 4;
     if (marker === 0xe1 && startsWith(bytes, data, "Exif\0\0")) {
-      merge(removed, scrubTiffMetadata(bytes, data + 6, segmentEnd));
+      merge(removed, scrubTiffMetadata(bytes, data + 6, segmentEnd, extra));
     } else if (
       (marker === 0xe1 &&
         XMP_PREFIXES.some((p) => startsWith(bytes, data, p))) ||
@@ -156,9 +168,9 @@ function cleanOneJpeg(bytes: Uint8Array, start: number, removed: string[]) {
 }
 
 /** The main picture, then every picture appended after it (the multi-picture previews and gain maps phones and cameras add). */
-function prepareJpeg(bytes: Uint8Array) {
+function prepareJpeg(bytes: Uint8Array, extra?: ExtraTags) {
   const removed: string[] = [];
-  const first = cleanOneJpeg(bytes, 0, removed);
+  const first = cleanOneJpeg(bytes, 0, removed, extra);
   if (!first.size)
     throw new MetadataUnreadable("the JPEG declares no frame size");
   let from = first.end;
@@ -170,7 +182,7 @@ function prepareJpeg(bytes: Uint8Array) {
         break;
       }
     if (next < 0) break;
-    from = cleanOneJpeg(bytes, next, removed).end;
+    from = cleanOneJpeg(bytes, next, removed, extra).end;
   }
   return { ...first.size, removed };
 }
@@ -182,7 +194,7 @@ const PNG_TEXT = new Set(["tEXt", "zTXt", "iTXt"]);
 /** A private, ancillary, safe-to-copy chunk type a reader skips: what a text chunk becomes once blanked. */
 const PNG_BLANK_TYPE = "rmXd";
 
-function preparePng(bytes: Uint8Array) {
+function preparePng(bytes: Uint8Array, extra?: ExtraTags) {
   const removed: string[] = [];
   let pos = 8;
   let size: { width: number; height: number } | null = null;
@@ -197,7 +209,7 @@ function preparePng(bytes: Uint8Array) {
     if (type === "IHDR" && length >= 8)
       size = { width: be32(bytes, data), height: be32(bytes, data + 4) };
     if (type === "eXIf") {
-      merge(removed, scrubTiffMetadata(bytes, data, end));
+      merge(removed, scrubTiffMetadata(bytes, data, end, extra));
       changed = true;
     } else if (PNG_TEXT.has(type)) {
       const keyword = ascii(bytes, data, Math.min(length, 17));
@@ -225,7 +237,7 @@ function preparePng(bytes: Uint8Array) {
 
 // ---------------------------------------------------------------- WebP
 
-function prepareWebp(bytes: Uint8Array) {
+function prepareWebp(bytes: Uint8Array, extra?: ExtraTags) {
   const removed: string[] = [];
   let size: { width: number; height: number } | null = null;
   let vp8x = -1;
@@ -265,7 +277,7 @@ function prepareWebp(bytes: Uint8Array) {
       };
     } else if (type === "EXIF") {
       const tiff = startsWith(bytes, data, "Exif\0\0") ? data + 6 : data;
-      merge(removed, scrubTiffMetadata(bytes, tiff, end));
+      merge(removed, scrubTiffMetadata(bytes, tiff, end, extra));
     } else if (type === "XMP ") {
       // an unknown chunk a reader skips, its contents zeroed; the header's XMP flag goes too
       bytes.set([0x58, 0x58, 0x58, 0x58], pos);
@@ -344,7 +356,7 @@ function sized(bytes: Uint8Array, at: number, size: number): number {
   throw new MetadataUnreadable("a HEIF offset has an unknown size");
 }
 
-function prepareHeic(bytes: Uint8Array) {
+function prepareHeic(bytes: Uint8Array, extra?: ExtraTags) {
   const removed: string[] = [];
   const meta = boxes(bytes, 0, bytes.length).find((b) => b.type === "meta");
   if (!meta) throw new MetadataUnreadable("the HEIF has no meta box");
@@ -450,7 +462,10 @@ function prepareHeic(bytes: Uint8Array) {
       throw new MetadataUnreadable("the HEIF EXIF item has no location");
     // the item starts with the offset of the TIFF header within it (usually past an "Exif\0\0")
     const tiff = place.offset + 4 + be32(bytes, place.offset);
-    merge(removed, scrubTiffMetadata(bytes, tiff, place.offset + place.length));
+    merge(
+      removed,
+      scrubTiffMetadata(bytes, tiff, place.offset + place.length, extra),
+    );
   }
   for (const id of xmpItems) {
     const place = located.get(id);
@@ -531,7 +546,12 @@ export function uploadKindOf(bytes: Uint8Array): MediaUploadKind | null {
 export function prepareUploadImage(
   bytes: Uint8Array,
   limits: { maxBytes: number; maxPixels: number } = MEDIA_UPLOAD_LIMITS,
+  options: {
+    /** Also take out the device's make and model, the software and the lens (a copy that leaves the company: the download). The upload keeps them. */
+    withoutDevice?: boolean;
+  } = {},
 ): PreparedUpload {
+  const extra: ExtraTags = options.withoutDevice ? DEVICE_TIFF_TAGS : undefined;
   if (bytes.length === 0)
     throw new MediaUploadRejected("empty", "A fájl üres.");
   if (bytes.length > limits.maxBytes)
@@ -547,7 +567,7 @@ export function prepareUploadImage(
     );
   let prepared: { width: number; height: number; removed: string[] };
   try {
-    prepared = row.prepare(bytes);
+    prepared = row.prepare(bytes, extra);
   } catch (error) {
     if (error instanceof MetadataUnreadable)
       throw new MediaUploadRejected(

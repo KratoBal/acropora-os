@@ -7,6 +7,7 @@ import {
   stubAlbumAssetIds,
   stubAlbums,
   stubAssets,
+  stubOriginalJpeg,
 } from "./immich-stub.client.js";
 
 const stub = new ImmichStubClient();
@@ -202,5 +203,23 @@ describe("ImmichStubClient.albumsOfAsset (os-mediatar-cimkezes-arc-szuro)", () =
       await stub.albumsOfAsset("00000000-0000-4000-8000-0000000fffff"),
       [],
     );
+  });
+});
+
+describe("ImmichStubClient.original (card 39bb3232)", () => {
+  it("the invented original of a photo is a JPEG that carries a GPS position, a device and an author (so the cleaning has something to take out); a video and an unknown id are not_found", async () => {
+    const photo = stubAssets().find((a) => a.type === "IMAGE")!;
+    const video = stubAssets().find((a) => a.type === "VIDEO")!;
+    const original = await stub.original(photo.id);
+    assert.equal(original.contentType, "image/jpeg");
+    assert.deepEqual([...original.bytes.subarray(0, 2)], [0xff, 0xd8]);
+    for (const text of ["StubCam", "Stub Author"])
+      assert.ok(original.bytes.includes(text), text);
+    assert.ok(original.bytes.equals(stubOriginalJpeg()));
+    for (const id of [video.id, "00000000-0000-4000-8000-0000000fffff"])
+      await assert.rejects(
+        stub.original(id),
+        (e: Error) => e instanceof ImmichApiError && e.code === "not_found",
+      );
   });
 });

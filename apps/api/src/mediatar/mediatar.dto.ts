@@ -197,3 +197,23 @@ export class MediaShareListQueryDto {
   @IsIn(["ASSETS", "ALBUM"])
   kind?: "ASSETS" | "ALBUM";
 }
+
+/** The query of `GET /mediatar/downloads` (the download log): one picture's rows or all, paged, newest first. */
+export class MediaDownloadLogQueryDto {
+  @IsOptional()
+  @IsUUID()
+  assetId?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  size?: number;
+}

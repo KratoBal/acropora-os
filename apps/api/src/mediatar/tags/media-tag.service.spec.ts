@@ -176,6 +176,9 @@ class FakeImmich extends ImmichClient {
   override asset() {
     return Promise.reject(new Error("not used"));
   }
+  override original() {
+    return Promise.reject(new Error("not used"));
+  }
   override albums() {
     return Promise.reject(new Error("not used"));
   }
@@ -424,6 +427,30 @@ describe("MediaTagService.run", () => {
       [out.items[0]!.droppedKeys, refused.tags.runs[0]!.droppedKeys],
       [[], []],
     );
+  });
+
+  it("taxa: the run item carries THIS call's taxon tags with their confidence, applied or not; a refused call has none (card ce7a1796)", async () => {
+    const dry = setup();
+    const out = await dry.service.run({ ...RUN, apply: false }, "u1");
+    assert.deepEqual(
+      out.items[0]!.taxa,
+      TAGS.filter((t) => t.kind === "TAXON").map((t) => ({
+        key: t.key,
+        level: t.level,
+        confidence: t.confidence,
+      })),
+    );
+    assert.ok(out.items[0]!.taxa.length > 0);
+    assert.deepEqual(dry.tags.applied, []); // a dry run applied nothing, and the item still has the answer's taxa
+    const refused = setup();
+    (refused.tagger as FakeTagger).answer = {
+      kind: "REFUSED",
+      refusal: "NOT_JSON",
+      model: "gpt-5.1",
+      promptVersion: "media-tags/v1",
+      usage: null,
+    };
+    assert.deepEqual((await refused.service.run(RUN, "u1")).items[0]!.taxa, []);
   });
 
   it("the run's promptVariant reaches the tagger, and a run without one sends none (card ce7a1796)", async () => {

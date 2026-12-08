@@ -591,6 +591,13 @@ const mainNavigationGroups: AppNavigationGroup[] = [
         entryId: "mediatar-share-log",
       },
       {
+        // a letöltések naplója (39bb3232): ki, melyik képet, mikor, melyik másolatban vitte el
+        href: "/mediatar/letoltesek",
+        label: "Letöltések naplója",
+        icon: "clipboard",
+        entryId: "mediatar-download-log",
+      },
+      {
         // belső szerkesztői modul a teszten (S4): a többi belső próbafelület mellett
         href: KNOWLEDGE_BASE_PATH,
         label: "Tudásbázis",

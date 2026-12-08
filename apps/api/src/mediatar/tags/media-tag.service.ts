@@ -363,6 +363,7 @@ export class MediaTagService {
         errorCode,
         tags: 0,
         droppedKeys: [],
+        taxa: [],
         inputTokens: null,
         outputTokens: null,
         ms: null,
@@ -444,6 +445,7 @@ export class MediaTagService {
           errorCode,
           tags: 0,
           droppedKeys: [],
+          taxa: [],
           inputTokens: null,
           outputTokens: null,
           ms,
@@ -480,6 +482,7 @@ export class MediaTagService {
           errorCode: answer.refusal,
           tags: 0,
           droppedKeys: [],
+          taxa: [],
           ...usage,
           ms,
         },
@@ -512,6 +515,13 @@ export class MediaTagService {
         errorCode: null,
         tags: answer.tags.length,
         droppedKeys: answer.droppedKeys,
+        taxa: answer.tags
+          .filter((t) => t.kind === "TAXON")
+          .map((t) => ({
+            key: t.key,
+            level: t.level,
+            confidence: t.confidence,
+          })),
         ...usage,
         ms,
       },

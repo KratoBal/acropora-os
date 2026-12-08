@@ -235,6 +235,7 @@ describe("navigation", () => {
           "Nyereményjáték",
           "Mediatár",
           "Megosztások naplója",
+          "Letöltések naplója",
           "Tudásbázis",
           "AI teszt",
         ],
@@ -492,6 +493,7 @@ describe("navigation", () => {
     ["/tartalom/nyeremenyjatek", "game", "Nyereményjáték"],
     ["/mediatar", "mediatar", "Mediatár"],
     ["/mediatar/megosztasok", "mediatar-share-log", "Megosztások naplója"],
+    ["/mediatar/letoltesek", "mediatar-download-log", "Letöltések naplója"],
     ["/ai-teszt", "ai-test", "AI teszt"],
     ["/tudasbazis", "knowledge-base", "Tudásbázis"],
     ["/beallitasok", "settings-general", "Általános"],
@@ -903,6 +905,8 @@ describe("navigation", () => {
     "/mediatar": "mediatar.view",
     // a megosztások naplója (mediatar-megosztas-naplo): a megosztás joga, OWNER és ADMIN
     "/mediatar/megosztasok": "mediatar.share",
+    // a letöltések naplója (39bb3232): az eredeti letöltésének joga, OWNER és ADMIN
+    "/mediatar/letoltesek": "mediatar.share",
     // a kutatási tudástár (S4): a bevezetés után felvett sor, a menü joga az olvasásé
     "/tudasbazis": "knowledge.view",
     "/admin/brands": "products.view",
