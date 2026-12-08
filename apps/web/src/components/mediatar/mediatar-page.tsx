@@ -49,6 +49,7 @@ import {
   formatFileSize,
   formatTaken,
   hasMediaFilters,
+  isFreshUpload,
   mediaErrorMessage,
   mediaSearchParams,
   type MediaFilters,
@@ -472,6 +473,7 @@ export function MediatarPage() {
                       assetId={asset.id}
                       size="thumbnail"
                       alt=""
+                      fresh={isFreshUpload(asset.fileName)}
                       className="aspect-[4/3] w-full object-cover"
                       badge={
                         asset.type === "VIDEO"
@@ -627,6 +629,7 @@ function MediaDetail({
             assetId={asset.id}
             size="preview"
             alt={asset.description ?? asset.fileName}
+            fresh={isFreshUpload(asset.fileName)}
             className="max-h-[70vh] w-full rounded-lg object-contain"
           />
         </div>
