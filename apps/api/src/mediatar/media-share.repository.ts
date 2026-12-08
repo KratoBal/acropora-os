@@ -110,6 +110,31 @@ export class MediaShareRepository {
   }
 
   /**
+   * How many LIVE links (not revoked, not expired) made from each collection name this picture (card 93949ded): what the collection
+   * section of an open picture says when the picture was taken out of a collection that was shared. A count by collection id, no address.
+   */
+  async liveCollectionLinkCounts(
+    assetId: string,
+    at: Date = new Date(),
+  ): Promise<Map<string, number>> {
+    const groups = await prisma.mediaShareLink.groupBy({
+      by: ["collectionId"],
+      where: {
+        assetIds: { has: assetId },
+        collectionId: { not: null },
+        revokedAt: null,
+        expiresAt: { gt: at },
+      },
+      _count: { _all: true },
+    });
+    return new Map(
+      groups.flatMap((group) =>
+        group.collectionId ? [[group.collectionId, group._count._all]] : [],
+      ),
+    );
+  }
+
+  /**
    * Marks the link revoked and writes the log line, once: a link that is already revoked is returned as it is, with no second line (the
    * `updateMany` condition `revokedAt: null` is the guard, so two revokes at once make one log line).
    */

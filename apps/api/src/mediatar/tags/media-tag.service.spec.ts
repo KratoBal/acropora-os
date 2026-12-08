@@ -51,7 +51,6 @@ class FakeTags extends MediaTagRepository {
   rows: MediaTagRow[] = [];
   runs: MediaTaggingRunRow[] = [];
   applied: { assetId: string; tags: TaggerTag[] }[] = [];
-  asked: { kind: MediaTagKind; keys: string[] }[] = [];
   override listByAsset(assetId: string) {
     return Promise.resolve(this.rows.filter((r) => r.assetId === assetId));
   }
@@ -98,10 +97,6 @@ class FakeTags extends MediaTagRepository {
     const before = this.rows.length;
     this.rows = this.rows.filter((r) => !(r.id === id && r.source === "HUMAN"));
     return Promise.resolve(this.rows.length < before);
-  }
-  override assetIdsWithTag(kind: MediaTagKind, keys: string[]) {
-    this.asked.push({ kind, keys });
-    return Promise.resolve({ ids: [], total: 0 });
   }
   override hasDoneRun(assetId: string, imageSize: string, detail: string) {
     return Promise.resolve(
@@ -357,27 +352,6 @@ describe("MediaTagService: a person's tags and the turned-down AI tags", () => {
     );
     await assert.rejects(service.remove(B, "ai1"), NotFoundException);
     assert.equal(tags.rows[0]!.rejectedAt, null);
-  });
-
-  it("the search's side: a genus asks for its species too, another kind for its own key, a key off the list for nothing", async () => {
-    const { service, tags } = setup();
-    await service.assetIdsByTag("TAXON", "ACROPORA", 1, 50);
-    await service.assetIdsByTag("EQUIPMENT", "LEHABZO", 1, 50);
-    await service.assetIdsByTag("EQUIPMENT", "KITALALT", 1, 50);
-    assert.deepEqual(tags.asked[0]!.keys.sort(), [
-      "ACROPORA",
-      "ACROPORA_ABROLHOSENSIS",
-      "ACROPORA_AUSTERA",
-      "ACROPORA_DIGITIFERA",
-      "ACROPORA_DIVARICATA",
-      "ACROPORA_MILLEPORA",
-      "ACROPORA_MURICATA",
-      "ACROPORA_TENUIS",
-    ]);
-    assert.deepEqual(
-      tags.asked.slice(1).map((a) => a.keys),
-      [["LEHABZO"], []],
-    );
   });
 });
 

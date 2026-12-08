@@ -239,7 +239,7 @@ export class MediatarService {
   }
 
   /**
-   * THE TAG SEARCH. The pictures come from the OS's own tag table (`MediaTagService.assetIdsByTag`: the ids of one page and the exact total,
+   * THE TAG SEARCH. The pictures come from the OS's own tag table (`MediaTagService.assetIdsMatching`: the ids of one page and the exact total,
    * a taxon with everything under it); what each picture looks like comes from the library, one `GET /assets/{id}` per id, five at a
    * time. The tag takes no text, type, date or city filter: the library's search cannot filter an id set, so they could not be applied under
    * paging. An ALBUM it does take: the album's picture ids are read from the library and the tag table counts and pages within them.

@@ -8,6 +8,7 @@ import {
   collectionErrorMessage,
   collectionNameOf,
   isCollectionMember,
+  liveLinksWarning,
   memberActions,
   ruleText,
 } from "./media-collections-format";
@@ -92,5 +93,20 @@ describe("the name and the errors", () => {
     expect(collectionErrorMessage(404)).toMatch(/már nincs meg/);
     expect(collectionErrorMessage(500)).toMatch(/nem sikerült/);
     expect(codes.every((text) => !/[a-z]+_[a-z]+/.test(text))).toBe(true);
+  });
+});
+
+describe("liveLinksWarning", () => {
+  it("speaks only where the picture is NOT in the collection and a live link still shows it, with the number", () => {
+    expect(liveLinksWarning("OUT_BY_HAND", 1)).toMatch(
+      /még 1 élő linken látszik/,
+    );
+    expect(liveLinksWarning("NOT_IN", 3)).toMatch(/még 3 élő linken látszik/);
+    for (const state of ["IN_BY_RULE", "IN_BY_HAND"] as const)
+      expect(liveLinksWarning(state, 2)).toBeNull();
+    for (const state of ["OUT_BY_HAND", "NOT_IN"] as const) {
+      expect(liveLinksWarning(state, 0)).toBeNull();
+      expect(liveLinksWarning(state, -1)).toBeNull();
+    }
   });
 });
