@@ -57,6 +57,12 @@ export type MediaTaggerAnswer =
       tags: TaggerTag[];
       /** How many of the answer's parts were dropped (the AI service's count plus this side's). */
       dropped: number;
+      /**
+       * WHICH keys were dropped and why, as PART:REFUSAL:KEY (card ce7a1796): the AI service's own entries (checked here again: a closed part, a
+       * closed refusal, a key-shaped text or NOT_KEY_SHAPED, at most 20) and this side's (`OS_NOT_ON_LIST`). Kept on the run row only; a dropped
+       * key is never applied as a tag.
+       */
+      droppedKeys: string[];
       model: string;
       promptVersion: string;
       usage: TaggerUsage | null;
@@ -115,6 +121,48 @@ function usageOf(value: unknown): TaggerUsage | null {
   };
 }
 
+/** At most this many dropped keys are kept on a run row (the AI service sends at most as many). */
+export const MAX_DROPPED_KEYS = 20;
+export const NOT_KEY_SHAPED = "NOT_KEY_SHAPED";
+const DROP_PARTS = new Set(["taxa", "equipment", "scene"]);
+const DROP_REFUSALS = new Set([
+  "NOT_ON_LIST",
+  "BAD_CONFIDENCE",
+  "DUPLICATE",
+  "TOO_MANY",
+  "PARENT_OF_GIVEN",
+]);
+const DROPPED_KEY = /^[A-Z][A-Z0-9_]{0,63}$/;
+/** The part names of a dropped entry, the AI service's for its three and this side's own for the kinds it checks itself. */
+const PART_OF_KIND: Record<MediaTagKind, string> = {
+  TAXON: "taxa",
+  EQUIPMENT: "equipment",
+  SCENE: "scene",
+  QUALITY: "quality",
+  PERSON: "person",
+};
+
+/** The AI service's `droppedKeys` as run-row strings; an entry of any other form is left out, never copied. */
+function droppedKeysOf(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  for (const entry of value) {
+    if (out.length === MAX_DROPPED_KEYS) break;
+    if (!isRecord(entry)) continue;
+    const { part, refusal, key } = entry;
+    if (
+      typeof part === "string" &&
+      DROP_PARTS.has(part) &&
+      typeof refusal === "string" &&
+      DROP_REFUSALS.has(refusal) &&
+      typeof key === "string" &&
+      (key === NOT_KEY_SHAPED || DROPPED_KEY.test(key))
+    )
+      out.push(`${part}:${refusal}:${key}`);
+  }
+  return out;
+}
+
 /** The answer's body as the AI service sends it; anything else is UNAVAILABLE. Every key is checked against the OS's lists. */
 export function taggerAnswerOf(body: unknown): MediaTaggerAnswer {
   if (!isRecord(body)) return { kind: "UNAVAILABLE", reason: "no JSON body" };
@@ -138,10 +186,16 @@ export function taggerAnswerOf(body: unknown): MediaTaggerAnswer {
   if (!isRecord(body.tags)) return { kind: "UNAVAILABLE", reason: "no tags" };
   const given = body.tags;
   let dropped = Array.isArray(body.dropped) ? body.dropped.length : 0;
+  const droppedKeys = droppedKeysOf(body.droppedKeys);
   const tags: TaggerTag[] = [];
   const add = (kind: MediaTagKind, key: unknown, confidence: unknown): void => {
     if (typeof key !== "string" || !isMediaTagKey(kind, key)) {
       dropped++;
+      // this side's own drop: a key the AI service let through that the OS's lists do not hold (it should not happen, and then it is worth seeing)
+      if (droppedKeys.length < MAX_DROPPED_KEYS)
+        droppedKeys.push(
+          `${PART_OF_KIND[kind]}:OS_NOT_ON_LIST:${typeof key === "string" && DROPPED_KEY.test(key) ? key : NOT_KEY_SHAPED}`,
+        );
       return;
     }
     if (tags.some((t) => t.kind === kind && t.key === key)) return;
@@ -172,7 +226,15 @@ export function taggerAnswerOf(body: unknown): MediaTaggerAnswer {
       add("QUALITY", typeof value === "string" ? keys[value] : null, null);
     }
   if (typeof given.person === "string") add("PERSON", given.person, null);
-  return { kind: "ANSWER", tags, dropped, model, promptVersion, usage };
+  return {
+    kind: "ANSWER",
+    tags,
+    dropped,
+    droppedKeys,
+    model,
+    promptVersion,
+    usage,
+  };
 }
 
 export class HttpMediaTagger implements MediaTagger {

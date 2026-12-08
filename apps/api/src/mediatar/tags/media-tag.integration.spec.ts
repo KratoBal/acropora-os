@@ -427,7 +427,36 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
       inputTokens: 300,
       outputTokens: 90,
     });
-    const runs = await repo.runsOf(A);
+    // the dropped keys (card ce7a1796): a run saved with some reads them back (its own row: the v2 prompt version, so the rows asserted below stay
+    // as they were); one saved without reads an empty list (the column's default)
+    await repo.saveRun({
+      ...run,
+      promptVersion: "media-tags/v2",
+      status: "DONE",
+      errorCode: "DROPPED_2",
+      inputTokens: 900,
+      answerKeys: ["TAXON:ZEBRASOMA"],
+      droppedKeys: [
+        "taxa:NOT_ON_LIST:ZEBRASOMA_KITALALT",
+        "taxa:NOT_ON_LIST:NOT_KEY_SHAPED",
+      ],
+      applied: false,
+    });
+    const all = await repo.runsOf(A);
+    assert.deepEqual(
+      all.find((r) => r.promptVersion === "media-tags/v2")?.droppedKeys,
+      [
+        "taxa:NOT_ON_LIST:ZEBRASOMA_KITALALT",
+        "taxa:NOT_ON_LIST:NOT_KEY_SHAPED",
+      ],
+    );
+    assert.deepEqual(
+      all
+        .filter((r) => r.promptVersion === "media-tags/v1")
+        .map((r) => r.droppedKeys ?? []),
+      [[], []],
+    );
+    const runs = all.filter((r) => r.promptVersion === "media-tags/v1");
     assert.deepEqual(
       runs
         .map((r) => [r.imageSize, r.status, r.inputTokens, r.answerKeys.length])

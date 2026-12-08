@@ -311,6 +311,7 @@ export class MediaTagService {
         status: "SKIPPED" as const,
         errorCode,
         tags: 0,
+        droppedKeys: [],
         inputTokens: null,
         outputTokens: null,
         ms: null,
@@ -382,6 +383,7 @@ export class MediaTagService {
         inputTokens: null,
         outputTokens: null,
         answerKeys: [],
+        droppedKeys: [],
         applied: false,
       });
       return {
@@ -390,6 +392,7 @@ export class MediaTagService {
           status: "FAILED",
           errorCode,
           tags: 0,
+          droppedKeys: [],
           inputTokens: null,
           outputTokens: null,
           ms,
@@ -416,6 +419,7 @@ export class MediaTagService {
         status: "REFUSED",
         errorCode: answer.refusal,
         answerKeys: [],
+        droppedKeys: [],
         applied: false,
       });
       return {
@@ -424,6 +428,7 @@ export class MediaTagService {
           status: "REFUSED",
           errorCode: answer.refusal,
           tags: 0,
+          droppedKeys: [],
           ...usage,
           ms,
         },
@@ -446,6 +451,7 @@ export class MediaTagService {
       status: "DONE",
       errorCode: answer.dropped > 0 ? `DROPPED_${answer.dropped}` : null,
       answerKeys: answer.tags.map((t) => `${t.kind}:${t.key}`),
+      droppedKeys: answer.droppedKeys,
       applied: apply,
     });
     return {
@@ -454,6 +460,7 @@ export class MediaTagService {
         status: "DONE",
         errorCode: null,
         tags: answer.tags.length,
+        droppedKeys: answer.droppedKeys,
         ...usage,
         ms,
       },

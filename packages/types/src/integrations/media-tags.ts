@@ -485,6 +485,11 @@ export interface MediaTaggingRunItem {
   /** Why a call refused or failed, as a code (never the model's text). */
   errorCode: string | null;
   tags: number;
+  /**
+   * What the answer DROPPED and why, as PART:REFUSAL:KEY in a closed form (a key-shaped text or NOT_KEY_SHAPED, never free text), at most 20
+   * (card ce7a1796). Empty for a call that was refused, failed or skipped. Never applied as a tag.
+   */
+  droppedKeys: string[];
   inputTokens: number | null;
   outputTokens: number | null;
   ms: number | null;

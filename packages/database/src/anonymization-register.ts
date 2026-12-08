@@ -1442,6 +1442,7 @@ export const ANONYMIZATION_REGISTER: Readonly<
     detail: "business",
     errorCode: "business",
     answerKeys: "business",
+    droppedKeys: "business",
     createdById: "identifier",
   },
   // A share link the OS made for library pictures (os-mediatar-menu): the library's link id and the pictures' ids are identifiers; the secret
