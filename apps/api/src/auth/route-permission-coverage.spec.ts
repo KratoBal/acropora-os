@@ -37,6 +37,8 @@ const CONTROLLERS = [
   "src/mediatar/media-share.controller.ts",
   // The Mediatar's upload (56d7a410): the status behind mediatar.view, the upload behind mediatar.view AND mediatar.upload.
   "src/mediatar/upload/media-upload.controller.ts",
+  // The missing-picture cleanup's dry run (os-mediatar-eltunt-kepek PR 2): mediatar.view and mediatar.tag.
+  "src/mediatar/missing/media-missing.controller.ts",
   // The retention dry run, read back (t-20261205-dokumodell-torlo): read only, settings.manage.
   "src/documents/document-retention-summary.controller.ts",
   // The agents' keys (card c5a8e6d6, 2026-11-10): secret-making, behind users.manage.

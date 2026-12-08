@@ -17,6 +17,8 @@ import type { MediaShareService } from "./media-share.service.js";
 import type { MediaLinkService } from "./media-link.service.js";
 import { MediatarController } from "./mediatar.controller.js";
 import type { MediatarService } from "./mediatar.service.js";
+import { MediaMissingController } from "./missing/media-missing.controller.js";
+import type { MediaMissingCleanupService } from "./missing/media-missing-cleanup.service.js";
 import { MediaTagController } from "./tags/media-tag.controller.js";
 import type {
   MediaTagAddDto,
@@ -198,6 +200,15 @@ const SURFACES: Surface[] = [
         { name: "progress", call: (u) => c.progress(u) },
         { name: "run", call: (u) => c.run({} as MediaTaggingRunDto, u) },
       ];
+    },
+  },
+  {
+    controller: "MediaMissingController",
+    proto: MediaMissingController.prototype,
+    byKind: [],
+    routes: (s) => {
+      const c = new MediaMissingController(s as MediaMissingCleanupService);
+      return [{ name: "dryRun", call: (u) => c.dryRun(u) }];
     },
   },
 ];
