@@ -25,6 +25,8 @@ describe("MediaProjectController: the right of every route", () => {
       create: view,
       get: view,
       update: view,
+      assets: view,
+      ofAsset: view,
     };
     const routes = Object.getOwnPropertyNames(proto).filter(
       (n) => n !== "constructor",

@@ -5,6 +5,7 @@ import { prisma } from "@acropora/database";
 
 import { integrationDatabaseGate } from "../common/integration-database.js";
 import { nincsMaradek } from "../common/takaritas-leltar.js";
+import { ImmichStubClient } from "./immich-stub.client.js";
 import { mediaProjectsRoot } from "./media-project.config.js";
 import { MediaProjectRepository } from "./media-project.repository.js";
 import { MediaProjectService } from "./media-project.service.js";
@@ -27,6 +28,7 @@ describe(
     const service = new MediaProjectService(
       repo,
       mediaProjectsRoot("smb://nas.belso/projektek"),
+      new ImmichStubClient(),
     );
     const userIds: string[] = [];
 
@@ -184,6 +186,40 @@ describe(
         userIds[0]!,
       );
       assert.equal(cleared.youtubeVideoId, null);
+    });
+
+    it("the published render's id is kept and cleared on the row; the stub library's pictures are uploads, never a project's render", async () => {
+      const { project } = await service.create(
+        { title: `${tag} Render`, month: MONTH },
+        userIds[0]!,
+      );
+      const RENDER_ID = "00000000-0000-4000-8000-00000000d0e1";
+      const marked = await repo.update(
+        project.id,
+        { publishedRenderAssetId: RENDER_ID },
+        userIds[0]!,
+      );
+      assert.equal(marked?.publishedRenderAssetId, RENDER_ID);
+      assert.equal(
+        (await service.get(project.id)).publishedRenderAssetId,
+        RENDER_ID,
+      );
+      const cleared = await repo.update(
+        project.id,
+        { publishedRenderAssetId: null },
+        userIds[0]!,
+      );
+      assert.equal(cleared?.publishedRenderAssetId, null);
+      const stubAsset = (await new ImmichStubClient().search({ size: 1 }))
+        .items[0]!;
+      await assert.rejects(
+        service.update(
+          project.id,
+          { publishedRender: stubAsset.id },
+          userIds[0]!,
+        ),
+        { status: 400 },
+      );
     });
 
     it("an unknown id is 404 on reading and on changing", async () => {

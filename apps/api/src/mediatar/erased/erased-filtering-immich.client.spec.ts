@@ -49,6 +49,15 @@ function build(erased: string[] = [ERASED]) {
         async (...args: unknown[]) => {
           asked.push(`${String(name)} ${JSON.stringify(args[0] ?? "")}`);
           if (name === "search") return page;
+          if (name === "searchByPath")
+            return {
+              ...page,
+              items: page.items.map((asset) => ({
+                asset,
+                originalPath: `/p/${asset.id}`,
+                libraryId: null,
+              })),
+            };
           if (name === "albumsOfAsset") return ["album-1"];
           return { ok: true };
         },
@@ -120,6 +129,22 @@ describe("the erased-picture gate in front of the library", () => {
       expiresAt: "2027-01-01T00:00:00.000Z",
     });
     assert.equal(asked.length, 2);
+  });
+
+  it("the video projects' path search leaves an erased picture out, and its count with it; an erased picture's source is not_found unasked", async () => {
+    const { client, asked } = build();
+    const result = await client.searchByPath("/2026/x/08_render/", 1, 2);
+    assert.deepEqual(
+      result.items.map((item) => item.asset.id),
+      [KEPT],
+    );
+    assert.equal(result.total, 9);
+    await assert.rejects(client.assetSource(ERASED), notFound);
+    await client.assetSource(KEPT);
+    assert.deepEqual(
+      asked.map((a) => a.split(" ")[0]),
+      ["searchByPath", "assetSource"],
+    );
   });
 
   it("the rest goes through as it is", async () => {

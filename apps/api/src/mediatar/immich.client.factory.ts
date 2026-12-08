@@ -3,8 +3,10 @@ import { Logger } from "@nestjs/common";
 import { immichHttpConfig, immichMode } from "./immich.config.js";
 import {
   ImmichClient,
+  type MediaLibraryAssetSource,
   type MediaLibraryImage,
   type MediaLibraryOriginal,
+  type MediaLibraryPathPage,
   type MediaLibraryShareRequest,
   type MediaLibrarySharedLink,
 } from "./immich.client.js";
@@ -56,6 +58,16 @@ class UnconfiguredImmichClient extends ImmichClient {
     return Promise.reject(this.reason);
   }
   albumsOfAsset(_assetId: string): Promise<string[]> {
+    return Promise.reject(this.reason);
+  }
+  searchByPath(
+    _pathPart: string,
+    _page: number,
+    _size: number,
+  ): Promise<MediaLibraryPathPage> {
+    return Promise.reject(this.reason);
+  }
+  assetSource(_id: string): Promise<MediaLibraryAssetSource> {
     return Promise.reject(this.reason);
   }
   createSharedLink(

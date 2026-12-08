@@ -10,6 +10,7 @@ export interface MediaProjectRow {
   cutDoneAt: Date | null;
   cutDoneByName: string | null;
   youtubeVideoId: string | null;
+  publishedRenderAssetId: string | null;
   createdByName: string | null;
   createdAt: Date;
   updatedAt: Date;
@@ -22,6 +23,7 @@ const SELECT = {
   status: true,
   cutDoneAt: true,
   youtubeVideoId: true,
+  publishedRenderAssetId: true,
   createdAt: true,
   updatedAt: true,
   cutDoneBy: { select: { displayName: true } },
@@ -35,6 +37,7 @@ type Selected = {
   status: MediaProjectStatus;
   cutDoneAt: Date | null;
   youtubeVideoId: string | null;
+  publishedRenderAssetId: string | null;
   createdAt: Date;
   updatedAt: Date;
   cutDoneBy: { displayName: string } | null;
@@ -49,6 +52,7 @@ const rowOf = (r: Selected): MediaProjectRow => ({
   cutDoneAt: r.cutDoneAt,
   cutDoneByName: r.cutDoneBy?.displayName ?? null,
   youtubeVideoId: r.youtubeVideoId,
+  publishedRenderAssetId: r.publishedRenderAssetId,
   createdByName: r.createdBy?.displayName ?? null,
   createdAt: r.createdAt,
   updatedAt: r.updatedAt,
@@ -116,6 +120,7 @@ export class MediaProjectRepository {
       status?: MediaProjectStatus;
       cutDone?: boolean;
       youtubeVideoId?: string | null;
+      publishedRenderAssetId?: string | null;
     },
     userId: string,
   ): Promise<MediaProjectRow | null> {
@@ -136,6 +141,9 @@ export class MediaProjectRepository {
               ...(input.youtubeVideoId === undefined
                 ? {}
                 : { youtubeVideoId: input.youtubeVideoId }),
+              ...(input.publishedRenderAssetId === undefined
+                ? {}
+                : { publishedRenderAssetId: input.publishedRenderAssetId }),
               ...(input.cutDone === false
                 ? { cutDoneAt: null, cutDoneById: null }
                 : {}),

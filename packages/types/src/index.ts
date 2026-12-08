@@ -1226,11 +1226,13 @@ export type {
 } from "./integrations/media-collection.js";
 export {
   MEDIA_PROJECT_FOLDERS,
+  MEDIA_PROJECT_LIBRARY_FOLDERS,
   MEDIA_PROJECT_SLUG_MAX,
   MEDIA_PROJECT_STATUSES,
   MEDIA_PROJECT_TITLE_MAX,
   isMediaProjectMonth,
   mediaProjectCode,
+  mediaProjectOfPath,
   mediaProjectRelativePath,
   mediaProjectSlug,
   mediaProjectTitle,
@@ -1238,9 +1240,12 @@ export {
   youtubeVideoId,
 } from "./integrations/media-project.js";
 export type {
+  MediaAssetProjectView,
+  MediaProjectAssetPage,
   MediaProjectCreateInput,
   MediaProjectCreateResult,
   MediaProjectFolder,
+  MediaProjectLibraryFolder,
   MediaProjectList,
   MediaProjectStatus,
   MediaProjectUpdateInput,

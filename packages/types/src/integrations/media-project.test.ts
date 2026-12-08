@@ -6,6 +6,7 @@ import {
   MEDIA_PROJECT_SLUG_MAX,
   isMediaProjectMonth,
   mediaProjectCode,
+  mediaProjectOfPath,
   mediaProjectRelativePath,
   mediaProjectSlug,
   mediaProjectTitle,
@@ -126,5 +127,48 @@ describe("youtubeVideoId", () => {
       "https://www.youtube.com/",
     ])
       assert.equal(youtubeVideoId(input), null, input);
+  });
+});
+
+/**
+ * WHICH PROJECT FOLDER A LIBRARY FILE LIES IN (slice 3). WHAT TURNS IT RED: a near name taken (other case, a code with an accent or a
+ * space, a year that is not the code's, a folder off the template, `08xrender` as the library's LIKE would take it); the file's own
+ * name read as a folder; a subfolder of a project folder not counted in it.
+ */
+describe("mediaProjectOfPath", () => {
+  it("the first YYYY/code/folder run, under any mount point, subfolders included", () => {
+    for (const [path, folder] of [
+      [
+        "/mnt/nas/projektek/2026/2026-12-kalcium-alapok/08_render/k.mp4",
+        "08_render",
+      ],
+      ["/data/2026/2026-12-kalcium-alapok/03_kepek/sub/dir/k.jpg", "03_kepek"],
+      ["2026/2026-12-kalcium-alapok/09_kozzetetel/borito.png", "09_kozzetetel"],
+      ["/x/2026/2026-12-kalcium-alapok/10_licenc/a.pdf", "10_licenc"],
+    ] as const)
+      assert.deepEqual(
+        mediaProjectOfPath(path),
+        { code: "2026-12-kalcium-alapok", folder },
+        path,
+      );
+  });
+
+  it("a near name is none", () => {
+    for (const path of [
+      "/mnt/2026/2026-12-kalcium-alapok/08xrender/k.mp4",
+      "/mnt/2026/2026-12-kalcium-alapok/08_RENDER/k.mp4",
+      "/mnt/2026/2026-12-KALCIUM-alapok/08_render/k.mp4",
+      "/mnt/2026/2026-12-kálcium/08_render/k.mp4",
+      "/mnt/2025/2026-12-kalcium-alapok/08_render/k.mp4",
+      "/mnt/2026/2026-13-kalcium/08_render/k.mp4",
+      "/mnt/2026/2026-12-kalcium--alapok/08_render/k.mp4",
+      "/mnt/2026/2026-12-/08_render/k.mp4",
+      "/mnt/2026/2026-12-kalcium-alapok/08_render",
+      "/mnt/2026/2026-12-kalcium-alapok/k.mp4",
+      `/mnt/2026/2026-12-${"x".repeat(41)}/08_render/k.mp4`,
+      "upload/library/admin/2026/2026-12-08/IMG_1.jpg",
+      "",
+    ])
+      assert.equal(mediaProjectOfPath(path), null, path);
   });
 });

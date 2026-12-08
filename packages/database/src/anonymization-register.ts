@@ -1506,6 +1506,7 @@ export const ANONYMIZATION_REGISTER: Readonly<
     code: "freeText",
     title: "freeText",
     youtubeVideoId: "identifier",
+    publishedRenderAssetId: "identifier",
   },
   // The log of the share links: the pictures it names.
   MediaShareEvent: {

@@ -14515,21 +14515,23 @@ model MediaCollectionMember {
 /// (`MEDIA_PROJECT_FOLDERS`). The OS gives the code, and the code is the folder's name; the OS writes nothing to the NAS (the folder is
 /// made by hand), and the path is the projects root (`MEDIATAR_PROJECTS_ROOT`) plus `YYYY/code`, read at answer time, so a new NAS is a setting.
 model MediaProject {
-  id             String             @id @default(cuid())
+  id                     String             @id @default(cuid())
   /// `YYYY-MM-short-name`, lower case, no accents (`mediaProjectCode`); never changes, the folder may already be made.
-  code           String             @unique
-  title          String
-  status         MediaProjectStatus @default(PLANNING)
+  code                   String             @unique
+  title                  String
+  status                 MediaProjectStatus @default(PLANNING)
   /// Luca's cut is done, set by hand: when and by whom.
-  cutDoneAt      DateTime?
-  cutDoneById    String?
-  cutDoneBy      User?              @relation("MediaProjectCutDoneBy", fields: [cutDoneById], references: [id], onDelete: SetNull)
+  cutDoneAt              DateTime?
+  cutDoneById            String?
+  cutDoneBy              User?              @relation("MediaProjectCutDoneBy", fields: [cutDoneById], references: [id], onDelete: SetNull)
   /// The published video's YouTube id (11 characters), not the address.
-  youtubeVideoId String?
-  createdById    String?
-  createdBy      User?              @relation("MediaProjectCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
-  createdAt      DateTime           @default(now())
-  updatedAt      DateTime           @updatedAt
+  youtubeVideoId         String?
+  /// The render marked as the published one (mediatar-projektek-s3): an Immich asset id, checked to lie in the project's 08_render.
+  publishedRenderAssetId String?
+  createdById            String?
+  createdBy              User?              @relation("MediaProjectCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt              DateTime           @default(now())
+  updatedAt              DateTime           @updatedAt
 
   @@index([createdAt])
 }
