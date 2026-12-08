@@ -19,6 +19,8 @@ import type { MediaShareService } from "./media-share.service.js";
 import type { MediaLinkService } from "./media-link.service.js";
 import { MediatarController } from "./mediatar.controller.js";
 import type { MediatarService } from "./mediatar.service.js";
+import { MediaErasureController } from "./erased/media-erasure.controller.js";
+import type { MediaErasureService } from "./erased/media-erasure.service.js";
 import { MediaMissingController } from "./missing/media-missing.controller.js";
 import type { MediaMissingCleanupService } from "./missing/media-missing-cleanup.service.js";
 import { MediaTagController } from "./tags/media-tag.controller.js";
@@ -226,6 +228,20 @@ const SURFACES: Surface[] = [
         {
           name: "clean",
           call: (u) => c.clean({ planHash: "0".repeat(64) }, u),
+        },
+      ];
+    },
+  },
+  {
+    controller: "MediaErasureController",
+    proto: MediaErasureController.prototype,
+    byKind: [],
+    routes: (s) => {
+      const c = new MediaErasureController(s as MediaErasureService);
+      return [
+        {
+          name: "request",
+          call: (u) => c.request({ assetIds: [ID], reference: "T-1" }, u),
         },
       ];
     },

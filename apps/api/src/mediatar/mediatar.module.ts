@@ -2,6 +2,9 @@ import { Module } from "@nestjs/common";
 
 import { ErasedFilteringImmichClient } from "./erased/erased-filtering-immich.client.js";
 import { MediaErasedRegistry } from "./erased/media-erased.registry.js";
+import { MediaErasureController } from "./erased/media-erasure.controller.js";
+import { MediaErasureRepository } from "./erased/media-erasure.repository.js";
+import { MediaErasureService } from "./erased/media-erasure.service.js";
 import { ImmichClient } from "./immich.client.js";
 import { immichClientFor } from "./immich.client.factory.js";
 import { MediaCollectionController } from "./media-collection.controller.js";
@@ -70,10 +73,14 @@ import { mediaUploaderFromEnv } from "./upload/media-uploader.provider.js";
     MediaUploadController,
     // the missing-picture cleanup's dry run (os-mediatar-eltunt-kepek PR 2): a list, nothing deleted
     MediaMissingController,
+    // the erasure request (os-mediatar-eltunt-kepek PR 3b): erased at once, links revoked, the Immich step on a task
+    MediaErasureController,
   ],
   providers: [
     // every library call goes through the erased-picture gate (os-mediatar-eltunt-kepek PR 3a; held by erased-gate.spec.ts)
     MediaErasedRegistry,
+    MediaErasureRepository,
+    MediaErasureService,
     {
       provide: ImmichClient,
       useFactory: (erased: MediaErasedRegistry) =>

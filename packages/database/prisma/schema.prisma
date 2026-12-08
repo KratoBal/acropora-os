@@ -8319,6 +8319,9 @@ enum TaskSource {
   QUOTE
   /// V1.2: a customer's shipment-problem report from the webshop (`sourceRef` = report:<report id>)
   WEBSHOP_COMPLAINT
+  /// A Mediatar erasure request (os-mediatar-eltunt-kepek PR 3b): the person's step in Immich (`sourceRef` = erasure:<request id>), and
+  /// a share link revoked for it, told to its maker (`sourceRef` = erasure-link:<link id>).
+  MEDIATAR_ERASURE
 }
 
 /// Személyes feladat- és kérdéslista. Nem projektmenedzsment: egyetlen
@@ -14392,6 +14395,29 @@ model MediaAssetErased {
   reference String
   /// When the request was taken.
   erasedAt  DateTime
+}
+
+/// AN ERASURE REQUEST (task os-mediatar-eltunt-kepek, PR 3b; barracuda 69045, acrobot 69046 and 69051): pictures erased from the OS at
+/// once on a person's request (`MediaAssetErased` for each), and the step that is still a person's: deleting them in Immich (force, past
+/// the trash). The step waits on the requester's task list with a 72-hour deadline; it is marked done only when the library no longer
+/// shows any of the pictures. The share links that showed a picture were revoked at the request (the OS's key cannot take a picture
+/// out of an album or a link), and their makers told.
+model MediaErasureRequest {
+  id              String    @id @default(cuid())
+  /// The request's short reference (closed pattern: a ticket or letter id, never a name).
+  reference       String
+  /// The Immich asset ids erased.
+  assetIds        String[]
+  requestedById   String
+  requestedAt     DateTime
+  /// The OS share links revoked for it, and the ones the library would not revoke (they wait on the same task).
+  linksRevoked    String[]  @default([])
+  linksFailed     String[]  @default([])
+  /// When a person said the pictures were deleted in Immich, and the library showed none of them.
+  immichDoneAt    DateTime?
+  immichDoneById  String?
+
+  @@index([requestedAt])
 }
 
 /// WHERE A LIBRARY PICTURE WAS LAST SEEN (task os-mediatar-eltunt-kepek, PR 2, barracuda 69002): every album the OS's key could read,

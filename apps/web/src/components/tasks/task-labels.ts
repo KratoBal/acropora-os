@@ -10,6 +10,7 @@ export const TASK_SOURCE_LABELS: Record<TaskSource, string> = {
   AGENT: "Flotta",
   QUOTE: "Árajánlat",
   WEBSHOP_COMPLAINT: "Webshop bejelentés",
+  MEDIATAR_ERASURE: "Mediatár törlés",
 };
 
 const budapestDay = new Intl.DateTimeFormat("en-CA", {
