@@ -200,6 +200,108 @@ describe(
       assert.deepEqual((await ids(set, "oldest")).ids, [A, B, C, D]);
     });
 
+    // card 5fe0bd74, mediatar-teny-frissites: a fact is "last read" at its updatedAt; the ordered search reads the OLD ones again
+    it("the stale facts: older than the age asked, oldest first, at most the limit; a touched fact is fresh again; a picture with no facts is not stale (it is missing); the facts of some pictures are read back", async () => {
+      const set = any(["TAXON", ["MONTIPORA"]], ["SCENE", ["AKVARIUM"]]); // A, B, C, D
+      const DAY = 24 * 60 * 60 * 1000;
+      await repo.saveFacts([
+        {
+          assetId: A,
+          fileName: "IMG_10.JPG",
+          takenAt: new Date("2026-03-01T10:00:00Z"),
+        },
+        {
+          assetId: B,
+          fileName: "img_9.jpg",
+          takenAt: new Date("2026-01-01T10:00:00Z"),
+        },
+        {
+          assetId: C,
+          fileName: "Akvarium.jpg",
+          takenAt: new Date("2026-02-01T10:00:00Z"),
+        },
+        { assetId: D, fileName: null, takenAt: null },
+      ]);
+      const ago = (days: number) => new Date(Date.now() - days * DAY);
+      // updatedAt is written by hand here: the age is the point of the test
+      for (const [assetId, days] of [
+        [A, 40],
+        [B, 10],
+        [C, 60],
+        [D, 0],
+      ] as const)
+        await prisma.mediaAssetFact.update({
+          where: { assetId },
+          data: { updatedAt: ago(days) },
+        });
+      const stale = (limit: number, days: number) =>
+        repo.assetIdsWithStaleFacts(set, limit, days * DAY, { within: ASSETS });
+      assert.deepEqual(
+        await stale(10, 30),
+        [C, A],
+        "older than 30 days, the oldest first",
+      );
+      assert.deepEqual(await stale(1, 30), [C], "the limit");
+      assert.deepEqual(
+        await stale(10, 5),
+        [C, A, B],
+        "a younger age asked finds more",
+      );
+      assert.deepEqual(
+        await stale(10, 90),
+        [],
+        "nothing is older than 90 days",
+      );
+      // a picture of the set with no facts at all is not in this list: it is assetIdsWithoutFacts's
+      assert.deepEqual(
+        await repo.assetIdsWithoutFacts(set, 10, { within: ASSETS }),
+        [],
+      );
+      // touched: fresh again
+      await repo.touchFacts([C]);
+      assert.deepEqual(await stale(10, 30), [A]);
+      // a reading written back is fresh too, and overwrites the name
+      await repo.saveFacts([
+        {
+          assetId: A,
+          fileName: "IMG_10_NEW.JPG",
+          takenAt: new Date("2026-03-01T10:00:00Z"),
+        },
+      ]);
+      assert.deepEqual(await stale(10, 30), []);
+      // the facts read back: the ones that exist, by id
+      const held = await repo.factsOf([A, B, E]);
+      assert.deepEqual([...held.keys()].sort(), [A, B].sort());
+      assert.equal(held.get(A)?.fileName, "IMG_10_NEW.JPG");
+      assert.equal(
+        held.get(B)?.takenAt?.toISOString(),
+        "2026-01-01T10:00:00.000Z",
+      );
+      assert.equal((await repo.factsOf([])).size, 0);
+      await repo.touchFacts([]);
+    });
+
+    it("the scope's Set: a hand-made list longer than the album, duplicates and outsiders in it, gives the same set as the plain list", async () => {
+      const set = any(["SCENE", ["AKVARIUM"]]); // A, B, C
+      const OUTSIDE = asset("1e");
+      const plain = await repo.assetIdsMatching(set, 1, 50, {
+        within: ASSETS,
+        alsoInclude: [D],
+      });
+      const noisy = await repo.assetIdsMatching(set, 1, 50, {
+        within: ASSETS,
+        alsoInclude: [
+          D,
+          D,
+          OUTSIDE,
+          D,
+          ...Array.from({ length: 300 }, (_, i) => `nincs-${i}`),
+        ],
+      });
+      assert.deepEqual(noisy, plain);
+      assert.deepEqual([...plain.ids].sort(), [A, B, C, D].sort());
+    });
+
     it("a collection's hand-made lists (b4058c7e): put in joins the set, taken out leaves it, the total is the set's", async () => {
       const OUTSIDE = asset("1f"); // no tag at all: only put in by hand
       const scene = any(["SCENE", ["AKVARIUM"]]); // A, B, C

@@ -211,6 +211,31 @@ export class MediaTagService {
     );
   }
 
+  /** The set's pictures whose facts are older than `olderThanMs`, oldest first, at most `limit` (the refresh of the ordered search). */
+  assetIdsWithStaleFacts(
+    expression: MediaTagExpression,
+    limit: number,
+    olderThanMs: number,
+    scope: TagExpressionScope = {},
+  ): Promise<string[]> {
+    return this.tags.assetIdsWithStaleFacts(
+      expressionKeys(expression),
+      limit,
+      olderThanMs,
+      scope,
+    );
+  }
+
+  factsOf(
+    assetIds: readonly string[],
+  ): Promise<Map<string, MediaAssetFactRow>> {
+    return this.tags.factsOf(assetIds);
+  }
+
+  touchFacts(assetIds: readonly string[]): Promise<void> {
+    return this.tags.touchFacts(assetIds);
+  }
+
   saveFacts(facts: readonly MediaAssetFactRow[]): Promise<void> {
     return this.tags.saveFacts(facts);
   }

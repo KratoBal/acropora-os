@@ -221,6 +221,50 @@ export class MediaTagRepository {
     return rows.map((row) => row.assetId);
   }
 
+  /**
+   * The pictures of an expression whose facts are OLDER than `olderThanMs` (the last time the library was read for them, `updatedAt`), oldest
+   * first, at most `limit` (card 5fe0bd74, mediatar-teny-frissites): the ordered search reads them again, so a renamed or re-dated picture, or one the
+   * library lost, does not keep its old name or date for ever. A picture with no facts at all is `assetIdsWithoutFacts`'s, not this one's.
+   */
+  async assetIdsWithStaleFacts(
+    expression: TagExpressionKeys,
+    limit: number,
+    olderThanMs: number,
+    scope: TagExpressionScope = {},
+  ): Promise<string[]> {
+    const matched = memberSql(expression, scope);
+    if (!matched) return [];
+    const rows = await prisma.$queryRaw<{ assetId: string }[]>(Prisma.sql`
+      WITH m AS (${matched})
+      SELECT m."assetId" FROM m JOIN "MediaAssetFact" f ON f."assetId" = m."assetId"
+      -- the column is a UTC timestamp without a zone (Prisma writes it), so now() is taken in UTC too
+      WHERE f."updatedAt" < (now() AT TIME ZONE 'UTC') - ${olderThanMs}::double precision * interval '1 millisecond'
+      ORDER BY f."updatedAt" ASC, m."assetId" ASC
+      LIMIT ${limit}`);
+    return rows.map((row) => row.assetId);
+  }
+
+  /** The facts the OS holds of these pictures, by asset id (a picture with none is not in the map). */
+  async factsOf(
+    assetIds: readonly string[],
+  ): Promise<Map<string, MediaAssetFactRow>> {
+    if (assetIds.length === 0) return new Map();
+    const rows = await prisma.mediaAssetFact.findMany({
+      where: { assetId: { in: [...assetIds] } },
+      select: { assetId: true, fileName: true, takenAt: true },
+    });
+    return new Map(rows.map((row) => [row.assetId, row]));
+  }
+
+  /** The library was read for these pictures and showed what the OS already holds: the facts are fresh again (`updatedAt` is the last reading). */
+  async touchFacts(assetIds: readonly string[]): Promise<void> {
+    if (assetIds.length === 0) return;
+    await prisma.mediaAssetFact.updateMany({
+      where: { assetId: { in: [...assetIds] } },
+      data: { updatedAt: new Date() },
+    });
+  }
+
   /** What the library said of these pictures (a picture it did not have: no name, no date). A later reading overwrites an earlier one. */
   async saveFacts(facts: readonly MediaAssetFactRow[]): Promise<void> {
     if (facts.length === 0) return;
@@ -571,8 +615,10 @@ function memberSql(
   const { within } = scope;
   if (within?.length === 0) return null;
   const tagged = matchedSql(expression, within);
+  // a Set, not `within.includes` per id: an album is up to 5000 pictures and a collection's hand list can be long
+  const inside = within ? new Set(within) : null;
   const include = [...new Set(scope.alsoInclude ?? [])].filter(
-    (id) => !within || within.includes(id),
+    (id) => !inside || inside.has(id),
   );
   if (!tagged && include.length === 0) return null;
   const parts = [

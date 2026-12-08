@@ -69,7 +69,18 @@ function fakeLibrary(pictures: MediaLibraryAsset[], gone: string[] = []) {
   return { client, searches, asked };
 }
 
-function fakeTags(ids: string[], missing: string[] = []) {
+function fakeTags(
+  ids: string[],
+  missing: string[] = [],
+  facts: {
+    stale?: string[];
+    held?: Map<
+      string,
+      { assetId: string; fileName: string | null; takenAt: Date | null }
+    >;
+    factsOfFails?: boolean;
+  } = {},
+) {
   const matching: {
     expression: MediaTagExpression;
     page: number;
@@ -78,6 +89,8 @@ function fakeTags(ids: string[], missing: string[] = []) {
   }[] = [];
   const saved: unknown[] = [];
   const recorded: string[] = [];
+  const staleAsked: { limit: number; olderThanMs: number }[] = [];
+  const touched: string[] = [];
   const tags = {
     assetIdsMatching: async (
       expression: MediaTagExpression,
@@ -91,6 +104,21 @@ function fakeTags(ids: string[], missing: string[] = []) {
       return { ids, total: ids.length };
     },
     assetIdsWithoutFacts: async () => missing,
+    assetIdsWithStaleFacts: async (
+      _expression: unknown,
+      limit: number,
+      olderThanMs: number,
+    ) => {
+      staleAsked.push({ limit, olderThanMs });
+      return facts.stale ?? [];
+    },
+    factsOf: async () => {
+      if (facts.factsOfFails) throw new Error("database down");
+      return facts.held ?? new Map();
+    },
+    touchFacts: async (assetIds: readonly string[]) => {
+      touched.push(...assetIds);
+    },
     saveFacts: async (facts: unknown[]) => {
       saved.push(...facts);
     },
@@ -99,7 +127,7 @@ function fakeTags(ids: string[], missing: string[] = []) {
     },
     clearMissing: async () => {},
   } as unknown as MediaTagService;
-  return { tags, matching, saved, recorded };
+  return { tags, matching, saved, recorded, staleAsked, touched };
 }
 
 const refused = (code: string) => (error: unknown) =>
@@ -246,6 +274,12 @@ describe("the order", () => {
         takenAt: new Date("2026-02-01T10:00:00.000"),
       },
       { assetId: id(3), fileName: null, takenAt: null },
+      // the shown page's other picture (its facts were not in this fill): kept from what the page just read
+      {
+        assetId: id(2),
+        fileName: "A.jpg",
+        takenAt: new Date("2026-03-01T10:00:00.000"),
+      },
     ]);
     assert.deepEqual(
       recorded,
@@ -260,18 +294,158 @@ describe("the order", () => {
     );
   });
 
-  it("a tag search without an order reads no facts", async () => {
+  it("the facts older than 30 days are read again, at most 50 of them, besides the missing ones: a renamed picture gets its new name, one the library lost gets nothing and is written as missing", async () => {
+    const library = fakeLibrary(
+      [asset(1, "Uj.jpg"), asset(2, "A.jpg")],
+      [id(3)],
+    );
+    const { tags, saved, recorded, staleAsked } = fakeTags(
+      [id(2), id(1)],
+      [id(2)],
+      { stale: [id(1), id(3)] },
+    );
+    await new MediatarService(library.client, tags).search({
+      tags: "SCENE:AKVARIUM",
+      sort: "name",
+    });
+    assert.deepEqual(staleAsked, [
+      { limit: 50, olderThanMs: 30 * 24 * 60 * 60 * 1000 },
+    ]);
+    assert.deepEqual(
+      saved.map((f) => (f as { assetId: string }).assetId).sort(),
+      [id(1), id(2), id(3)].sort(),
+    );
+    assert.equal(
+      (
+        saved.find((f) => (f as { assetId: string }).assetId === id(1)) as {
+          fileName: string;
+        }
+      ).fileName,
+      "Uj.jpg",
+    );
+    assert.deepEqual(
+      saved.find((f) => (f as { assetId: string }).assetId === id(3)),
+      { assetId: id(3), fileName: null, takenAt: null },
+    );
+    assert.deepEqual(recorded, [id(3)]);
+  });
+
+  it("two ordered searches that need the same picture at the same moment ask the library ONCE for it (single-flight): the facts of each picture are read once, not twice", async () => {
+    const library = fakeLibrary([asset(1, "B.jpg"), asset(2, "A.jpg")]);
+    // every read is held until both searches have asked
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const slow = library.client.asset.bind(library.client);
+    (library.client as { asset: typeof slow }).asset = async (
+      assetId: string,
+    ) => {
+      await held;
+      return slow(assetId);
+    };
+    const { tags, saved } = fakeTags([id(2), id(1)], [id(1), id(2)]);
+    const service = new MediatarService(library.client, tags);
+    const first = service.search({ tags: "SCENE:AKVARIUM", sort: "name" });
+    const second = service.search({ tags: "SCENE:AKVARIUM", sort: "name" });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    release();
+    await Promise.all([first, second]);
+    // two pictures: one fact read each. The pictures of the two pages are read after (the page lookup: 2 pictures x 2 searches)
+    const forFacts = library.asked.length - 2 * 2;
+    assert.equal(forFacts, 2, "one fact read per picture, not one per search");
+    // and the facts were written once: the fill of the call that started the read
+    assert.deepEqual(
+      saved.map((f) => (f as { assetId: string }).assetId).sort(),
+      [id(1), id(2)].sort(),
+    );
+  });
+
+  it("a failed read is the search's failure for every search that waited on it, and the next search asks the library again", async () => {
     const library = fakeLibrary([asset(1)]);
-    const { tags, saved } = fakeTags([id(1)], [id(1)]);
+    let calls = 0;
+    (library.client as { asset: (id: string) => Promise<unknown> }).asset =
+      async () => {
+        calls += 1;
+        throw new ImmichApiError("unreachable", "down");
+      };
+    const { tags } = fakeTags([id(1)], [id(1)]);
+    const service = new MediatarService(library.client, tags);
+    await assert.rejects(
+      service.search({ tags: "SCENE:AKVARIUM", sort: "name" }),
+    );
+    const afterFirst = calls;
+    await assert.rejects(
+      service.search({ tags: "SCENE:AKVARIUM", sort: "name" }),
+    );
+    assert.ok(calls > afterFirst, "the failed read is not remembered");
+  });
+
+  it("a page that is shown writes its pictures' facts from what the library just said: unknown ones saved, a changed name corrected, an unchanged one only touched; a failure there is not the search's", async () => {
+    const library = fakeLibrary([
+      asset(1, "Nincs.jpg"),
+      asset(2, "Uj-nev.jpg"),
+      asset(3, "Valtozatlan.jpg"),
+    ]);
+    const held = new Map([
+      [
+        id(2),
+        {
+          assetId: id(2),
+          fileName: "Regi-nev.jpg",
+          takenAt: new Date(asset(2).takenAt),
+        },
+      ],
+      [
+        id(3),
+        {
+          assetId: id(3),
+          fileName: "Valtozatlan.jpg",
+          takenAt: new Date(asset(3).takenAt),
+        },
+      ],
+    ]);
+    const { tags, saved, touched } = fakeTags([id(1), id(2), id(3)], [], {
+      held,
+    });
     await new MediatarService(library.client, tags).search({
       tags: "SCENE:AKVARIUM",
     });
-    assert.deepEqual(saved, []);
+    assert.deepEqual(
+      saved.map((f) => [
+        (f as { assetId: string }).assetId,
+        (f as { fileName: string }).fileName,
+      ]),
+      [
+        [id(1), "Nincs.jpg"],
+        [id(2), "Uj-nev.jpg"],
+      ],
+    );
+    assert.deepEqual(touched, [id(3)]);
+    // the database cannot be read: the page is still answered
+    const broken = fakeTags([id(1)], [], { factsOfFails: true });
+    const result = await new MediatarService(
+      library.client,
+      broken.tags,
+    ).search({ tags: "SCENE:AKVARIUM" });
+    assert.equal(result.items.length, 1);
+  });
+
+  it("a tag search without an order reads no facts", async () => {
+    const library = fakeLibrary([asset(1)]);
+    const { tags, saved, staleAsked } = fakeTags([id(1)], [id(1)]);
+    await new MediatarService(library.client, tags).search({
+      tags: "SCENE:AKVARIUM",
+    });
+    // no fact reading for the order: the library is asked for the page's picture only, and what the page saw is kept (no second read for it)
     assert.deepEqual(
       library.asked,
       [id(1)],
       "only the page's picture, not a fact reading",
     );
+    assert.deepEqual(
+      saved.map((f) => (f as { assetId: string }).assetId),
+      [id(1)],
+    );
+    assert.deepEqual(staleAsked, [], "no refresh without an order");
   });
 });
 
