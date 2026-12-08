@@ -77,7 +77,16 @@ export class MediaUploadService {
   /** Before multer reads a byte: is the upload on, and is this person within the limit. */
   admit(userId: string): void {
     this.target();
-    this.limiter.check(userId);
+    // every attempt counts, a file refused later too: it slows trying file after file (barracuda 68813), and the message says so
+    if (!this.limiter.hit(userId))
+      throw new HttpException(
+        {
+          message:
+            "Elérted az óránként 300 kép feltöltési korlátját (az elutasított próbálkozások is beleszámítanak). Próbáld újra később.",
+          code: "rate_limited",
+        },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
   }
 
   async upload(

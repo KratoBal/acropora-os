@@ -15,6 +15,7 @@ import { APP_GUARD, NestFactory } from "@nestjs/core";
 import { PERMISSIONS, type AuthenticatedUser } from "@acropora/types";
 
 import { REQUIRED_PERMISSIONS_KEY } from "../../auth/decorators/require-permissions.decorator.js";
+import { PermissionGuard } from "../../auth/guards/permission.guard.js";
 import { MEDIA_TAGGING_ALBUM } from "../tags/media-tagging.config.js";
 import {
   ImmichUploader,
@@ -50,6 +51,14 @@ class CountingUploader extends ImmichUploader {
 
 const people: Record<string, Partial<AuthenticatedUser>> = {
   staff: { id: "u-staff", role: "MANAGER", customerId: null, supplierId: null },
+  // looks at the library, may not upload (mediatar.upload taken from them)
+  viewer: {
+    id: "u-viewer",
+    role: "MANAGER",
+    customerId: null,
+    supplierId: null,
+    permissions: [PERMISSIONS.MEDIATAR_VIEW],
+  },
   partner: {
     id: "u-partner",
     role: "PARTNER_SERVICE",
@@ -64,7 +73,7 @@ class TestUser implements CanActivate {
       .switchToHttp()
       .getRequest<{ headers: Record<string, string>; user?: unknown }>();
     request.user = {
-      permissions: [PERMISSIONS.MEDIATAR_VIEW],
+      permissions: [PERMISSIONS.MEDIATAR_VIEW, PERMISSIONS.MEDIATAR_UPLOAD],
       ...people[request.headers["x-test-user"] ?? "staff"],
     };
     return true;
@@ -76,6 +85,8 @@ async function start(uploader: ImmichUploader | null) {
     controllers: [MediaUploadController],
     providers: [
       { provide: APP_GUARD, useClass: TestUser },
+      // the real permission guard, after the person is known, as in the application
+      { provide: APP_GUARD, useClass: PermissionGuard },
       { provide: MEDIA_UPLOADER, useValue: uploader },
       { provide: MEDIA_TAGGING_ALBUM, useValue: null },
       {
@@ -166,6 +177,25 @@ describe("POST /mediatar/upload, a real application", () => {
     assert.deepEqual(await leftovers(), before);
   });
 
+  it("a person with mediatar.view but without mediatar.upload is refused (403) before the file is written, and may read the status", async () => {
+    const before = await leftovers();
+    const sentBefore = uploader.sent.length;
+    const form = new FormData();
+    form.set("file", await jpeg(), "a.jpg");
+    const response = await fetch(url, {
+      method: "POST",
+      body: form,
+      headers: { "x-test-user": "viewer" },
+    });
+    assert.equal(response.status, 403);
+    assert.equal(uploader.sent.length, sentBefore);
+    assert.deepEqual(await leftovers(), before);
+    assert.equal(
+      (await fetch(url, { headers: { "x-test-user": "viewer" } })).status,
+      200,
+    );
+  });
+
   it("the status says on", async () => {
     const response = await fetch(url);
     assert.equal(response.status, 200);
@@ -197,15 +227,16 @@ describe("POST /mediatar/upload, the upload off", () => {
 });
 
 describe("MediaUploadController rights", () => {
-  it("both routes need exactly mediatar.view", () => {
-    for (const name of ["status", "upload"] as const)
-      assert.deepEqual(
-        Reflect.getMetadata(
-          REQUIRED_PERMISSIONS_KEY,
-          MediaUploadController.prototype[name],
-        ),
-        [PERMISSIONS.MEDIATAR_VIEW],
-        name,
+  it("the status needs mediatar.view; the upload needs mediatar.view AND mediatar.upload", () => {
+    const rights = (name: "status" | "upload") =>
+      Reflect.getMetadata(
+        REQUIRED_PERMISSIONS_KEY,
+        MediaUploadController.prototype[name],
       );
+    assert.deepEqual(rights("status"), [PERMISSIONS.MEDIATAR_VIEW]);
+    assert.deepEqual(rights("upload"), [
+      PERMISSIONS.MEDIATAR_VIEW,
+      PERMISSIONS.MEDIATAR_UPLOAD,
+    ]);
   });
 });

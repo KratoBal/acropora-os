@@ -381,6 +381,10 @@ export const PERMISSIONS = {
   /// at most) and revoking one of ours. A link gives anyone who holds it the pictures, so the circle is narrow: OWNER and ADMIN, NOT the
   /// MANAGER (acrobot's decision 68170); anyone else one by one. Reading the list of links is this right too (the address is the secret).
   MEDIATAR_SHARE: "mediatar.share",
+  /// UPLOADING PICTURES INTO THE MEDIATAR (card 56d7a410): from the OS into the library's one upload album, after the location, author
+  /// and serial fields are taken out. Kept apart from `mediatar.view` (barracuda 68813), so looking never brings uploading with it:
+  /// OWNER, ADMIN and MANAGER by their role (acrobot 68818), anyone else one by one, and it can be taken from a person on their own.
+  MEDIATAR_UPLOAD: "mediatar.upload",
   /// THE ATTENDANCE SHEET (task os-jelenleti-iv, S1): an employee's weekly schedule and the day marks (sick, leave, day off,
   /// other times), past months included. KEPT APART FROM `users.manage`: who keeps the sheets is an HR job, not account
   /// administration, and the two may well be different people; a sick day is health data, so the circle is narrow: OWNER

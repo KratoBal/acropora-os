@@ -8,6 +8,8 @@
  *   BodySerialNumber,    the serial numbers: they tie every picture to one camera and one lens.
  *   LensSerialNumber, CameraSerialNumber
  *   MakerNote            the maker's own block; Canon and others keep the serial number and the owner's name in it.
+ *   ImageDescription,    free text a person or an app wrote, which can hold a name or a place (barracuda 68813);
+ *   UserComment, XPComment, HostComputer (the Mac or PC that edited it), OwnerName (written by some Android phones).
  *
  * Everything else stays, the ORIENTATION above all (tag 0x0112): the picture must not come up sideways in the library. Nothing is
  * re-encoded: the pixels are the camera's.
@@ -38,6 +40,11 @@ export const REMOVED_TIFF_TAGS: ReadonlyMap<number, string> = new Map([
   [0xa435, "LensSerialNumber"],
   [0xc62f, "CameraSerialNumber"],
   [0x927c, "MakerNote"],
+  [0x010e, "ImageDescription"],
+  [0x9286, "UserComment"],
+  [0x9c9c, "XPComment"],
+  [0x013c, "HostComputer"],
+  [0xfde8, "OwnerName"],
 ]);
 
 /** Bytes per value of each TIFF field type. */

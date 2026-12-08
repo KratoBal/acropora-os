@@ -1171,6 +1171,7 @@ export type {
   MediaLinkView,
 } from "./integrations/media-library.js";
 export {
+  MEDIA_UPLOAD_ACCEPT,
   MEDIA_UPLOAD_KINDS,
   MEDIA_UPLOAD_LIMITS,
 } from "./integrations/media-upload.js";

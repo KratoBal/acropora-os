@@ -250,6 +250,7 @@ export const PERMISSION_AREAS: readonly PermissionArea[] = [
     extras: [
       { permission: P.MEDIATAR_TAG, label: "Képek címkézése" },
       { permission: P.MEDIATAR_SHARE, label: "Képek megosztása linkkel" },
+      { permission: P.MEDIATAR_UPLOAD, label: "Képek feltöltése a NAS-ra" },
     ],
   },
   {
