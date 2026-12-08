@@ -427,7 +427,30 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
       inputTokens: 300,
       outputTokens: 90,
     });
-    const runs = await repo.runsOf(A);
+    // the dropped keys (card ce7a1796): a run saved with some reads them back; one saved without reads an empty list (the column's default)
+    await repo.saveRun({
+      ...run,
+      detail: "high",
+      status: "DONE",
+      errorCode: "DROPPED_2",
+      inputTokens: 900,
+      answerKeys: ["TAXON:ZEBRASOMA"],
+      droppedKeys: [
+        "taxa:NOT_ON_LIST:ZEBRASOMA_KITALALT",
+        "taxa:NOT_ON_LIST:NOT_KEY_SHAPED",
+      ],
+      applied: false,
+    });
+    const high = (await repo.runsOf(A)).find((r) => r.detail === "high");
+    assert.deepEqual(high?.droppedKeys, [
+      "taxa:NOT_ON_LIST:ZEBRASOMA_KITALALT",
+      "taxa:NOT_ON_LIST:NOT_KEY_SHAPED",
+    ]);
+    assert.deepEqual(
+      (await repo.runsOf(A)).find((r) => r.detail === "low")?.droppedKeys ?? [],
+      [],
+    );
+    const runs = (await repo.runsOf(A)).filter((r) => r.detail === "low");
     assert.deepEqual(
       runs
         .map((r) => [r.imageSize, r.status, r.inputTokens, r.answerKeys.length])

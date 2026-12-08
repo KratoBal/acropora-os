@@ -14385,6 +14385,8 @@ model MediaTaggingRun {
   ms            Int?
   /// The tags the answer held, as KIND:KEY (whether or not they were applied): two sizes of one picture can be compared.
   answerKeys    String[]
+  /// The keys the answer DROPPED and why, as PART:REFUSAL:KEY in a closed form (a key-shaped text or NOT_KEY_SHAPED, never free text), at most 20 (card ce7a1796).
+  droppedKeys   String[]              @default([])
   /// Were the answer's tags written to MediaAssetTag.
   applied       Boolean               @default(false)
   /// How many times this call FAILED (the network, the AI service): the scheduled run stops retrying a picture at 3 (barracuda on #3280).

@@ -234,6 +234,7 @@ class FakeTagger implements MediaTagger {
     kind: "ANSWER",
     tags: TAGS,
     dropped: 1,
+    droppedKeys: ["taxa:NOT_ON_LIST:ZEBRASOMA_KITALALT"],
     model: "gpt-5.1",
     promptVersion: "media-tags/v1",
     usage: { inputTokens: 812, outputTokens: 95 },
@@ -396,6 +397,32 @@ describe("MediaTagService.run", () => {
     await assert.rejects(
       setup().service.run({ ...RUN, assetIds: ids }, "u1"),
       BadRequestException,
+    );
+  });
+
+  it("droppedKeys: the run row and the run item carry what the answer dropped, and nothing of it is applied as a tag; a refused or failed call has none", async () => {
+    const { service, tags } = setup();
+    const result = await service.run(RUN, "u1");
+    assert.deepEqual(result.items[0]!.droppedKeys, [
+      "taxa:NOT_ON_LIST:ZEBRASOMA_KITALALT",
+    ]);
+    assert.deepEqual(tags.runs[0]!.droppedKeys, [
+      "taxa:NOT_ON_LIST:ZEBRASOMA_KITALALT",
+    ]);
+    assert.deepEqual(tags.applied, [{ assetId: A, tags: TAGS }]);
+    assert.ok(!JSON.stringify(tags.applied).includes("KITALALT"));
+    const refused = setup();
+    (refused.tagger as FakeTagger).answer = {
+      kind: "REFUSED",
+      refusal: "NOT_JSON",
+      model: "gpt-5.1",
+      promptVersion: "media-tags/v1",
+      usage: null,
+    };
+    const out = await refused.service.run(RUN, "u1");
+    assert.deepEqual(
+      [out.items[0]!.droppedKeys, refused.tags.runs[0]!.droppedKeys],
+      [[], []],
     );
   });
 

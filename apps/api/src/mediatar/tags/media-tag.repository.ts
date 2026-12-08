@@ -33,6 +33,8 @@ export interface MediaTaggingRunRow {
   outputTokens: number | null;
   ms: number | null;
   answerKeys: string[];
+  /** PART:REFUSAL:KEY of what the answer dropped, closed form, at most 20 (card ce7a1796). */
+  droppedKeys?: string[];
   applied: boolean;
   createdById: string | null;
   updatedAt?: Date;
@@ -373,6 +375,7 @@ export class MediaTagRepository {
         outputTokens: true,
         ms: true,
         answerKeys: true,
+        droppedKeys: true,
         applied: true,
         createdById: true,
         updatedAt: true,
