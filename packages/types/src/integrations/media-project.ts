@@ -1,3 +1,5 @@
+import type { MediaLibrarySearchResult } from "./media-library.js";
+
 /**
  * THE VIDEO PROJECTS (task mediatar-projektek-s1; the folder template: exchange/tartalom/mediatar-projekt-egy-oldal-2026-12-08.md, Balázs
  * 2026-12-08: "the 11 folders and the names are good").
@@ -24,6 +26,18 @@ export const MEDIA_PROJECT_FOLDERS = [
   "10_licenc",
 ] as const;
 export type MediaProjectFolder = (typeof MEDIA_PROJECT_FOLDERS)[number];
+
+/**
+ * The folders the library (Immich) sees, read only, through its external library on the NAS (the template: only the renders, the
+ * pictures and the cover go into Immich; the raw footage, the sound and the work files stay on the NAS alone).
+ */
+export const MEDIA_PROJECT_LIBRARY_FOLDERS = [
+  "03_kepek",
+  "08_render",
+  "09_kozzetetel",
+] as const satisfies readonly MediaProjectFolder[];
+export type MediaProjectLibraryFolder =
+  (typeof MEDIA_PROJECT_LIBRARY_FOLDERS)[number];
 
 /** Planning, shooting, editing, done, published: set by hand, any to any. */
 export const MEDIA_PROJECT_STATUSES = [
@@ -97,6 +111,36 @@ export function mediaProjectRelativePath(code: string): string {
   return `${code.slice(0, 4)}/${code}`;
 }
 
+const CODE = /^(\d{4})-(0[1-9]|1[0-2])-[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/**
+ * Which project folder a file lies in, from its full path as the library reports it (Immich's `originalPath`, the path INSIDE the
+ * library's container, whatever the NAS share is mounted as): the first `YYYY/YYYY-MM-short-name/<one of the eleven>/` run of
+ * segments, matched exactly (lower case, the year the code's own). Null when there is none. Files in subfolders of a project folder
+ * belong to it too.
+ */
+export function mediaProjectOfPath(
+  path: string,
+): { code: string; folder: MediaProjectFolder } | null {
+  const segments = path.split("/");
+  // the file's own name is not a folder
+  for (let i = 0; i + 3 < segments.length; i++) {
+    const year = segments[i]!;
+    const code = segments[i + 1]!;
+    const folder = segments[i + 2]!;
+    const match = CODE.exec(code);
+    if (
+      match &&
+      match[1] === year &&
+      code.length - 8 <= MEDIA_PROJECT_SLUG_MAX &&
+      isMediaProjectMonth(code.slice(0, 7)) &&
+      (MEDIA_PROJECT_FOLDERS as readonly string[]).includes(folder)
+    )
+      return { code, folder: folder as MediaProjectFolder };
+  }
+  return null;
+}
+
 const YOUTUBE_ID = /^[A-Za-z0-9_-]{11}$/;
 const YOUTUBE_HOSTS = new Set([
   "youtube.com",
@@ -150,6 +194,8 @@ export interface MediaProjectView {
   cutDone: { at: string; byName: string | null } | null;
   youtubeVideoId: string | null;
   youtubeUrl: string | null;
+  /** The render marked as the published one (an Immich asset id in the project's `08_render`), not told by the file name; null while none is. */
+  publishedRenderAssetId: string | null;
   createdByName: string | null;
   createdAt: string;
   updatedAt: string;
@@ -183,4 +229,28 @@ export interface MediaProjectUpdateInput {
   status?: MediaProjectStatus;
   cutDone?: boolean;
   youtube?: string | null;
+  /** An asset id in the project's `08_render` (checked in the library), or null to clear the mark. */
+  publishedRender?: string | null;
+}
+
+/**
+ * One page of a project folder's pictures and videos from the library (`GET /mediatar/projects/:id/assets?folder=`). The library is
+ * asked by the path, and every item is then checked to lie in exactly this project's folder: `skipped` is how many of the library's page
+ * did not (a near name, an upload outside the external library); the count is the library's, so it is exact only on the last page.
+ */
+export interface MediaProjectAssetPage extends MediaLibrarySearchResult {
+  folder: MediaProjectLibraryFolder;
+  skipped: number;
+}
+
+/** Which project a library picture or video belongs to, by the folder it lies in; `project` is null when that folder has no project in the OS. */
+export interface MediaAssetProjectView {
+  code: string;
+  folder: MediaProjectFolder;
+  project: {
+    id: string;
+    code: string;
+    title: string;
+    status: MediaProjectStatus;
+  } | null;
 }

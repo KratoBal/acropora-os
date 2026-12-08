@@ -90,6 +90,12 @@ class FakeLibrary extends ImmichClient {
   override deleteSharedLink() {
     return Promise.reject(new Error("not used"));
   }
+  override searchByPath() {
+    return Promise.reject(new Error("not used"));
+  }
+  override assetSource() {
+    return Promise.reject(new Error("not used"));
+  }
 }
 
 class FakeRepository extends MediaDownloadRepository {

@@ -48,6 +48,26 @@ export interface MediaLibrarySharedLink {
  *
  * Slices 1 and 2: the health check, the search and the thumbnail. The share link joins this interface in a later slice.
  */
+/**
+ * A library asset with WHERE ITS FILE LIES (task mediatar-projektek-s3): Immich's `originalPath` (the path inside the library's own
+ * container) and the external library it was read from (`libraryId`; null for a picture uploaded into the library, which is never a
+ * NAS project file). Only the video projects read this: a project folder is told by the path, nothing else.
+ */
+export interface MediaLibraryAssetSource {
+  asset: MediaLibraryAsset;
+  originalPath: string;
+  libraryId: string | null;
+}
+
+/** One page of a path search: the library's own paging, as the search's (`total` exact only on the last page). */
+export interface MediaLibraryPathPage {
+  items: MediaLibraryAssetSource[];
+  total: number;
+  totalIsExact: boolean;
+  page: number;
+  nextPage: number | null;
+}
+
 export abstract class ImmichClient {
   /** Is the library there, the key accepted, and which version. Never throws: an unreachable server is an answer, not an error. */
   abstract status(): Promise<MediaLibraryStatus>;
@@ -82,4 +102,15 @@ export abstract class ImmichClient {
   ): Promise<MediaLibrarySharedLink>;
   /** Removes ONE link by its library id (right `sharedLink.delete`). `not_found` when the library no longer has it. */
   abstract deleteSharedLink(id: string): Promise<void>;
+  /**
+   * The assets whose file path CONTAINS `pathPart` (right `asset.read`), newest first. The library's match is loose (case and accents
+   * ignored, `_` and `%` are wildcards there), so the caller checks every path it gets back; this only narrows what is fetched.
+   */
+  abstract searchByPath(
+    pathPart: string,
+    page: number,
+    size: number,
+  ): Promise<MediaLibraryPathPage>;
+  /** One asset with its path and library (right `asset.read`); `not_found` when the library no longer has it. */
+  abstract assetSource(id: string): Promise<MediaLibraryAssetSource>;
 }

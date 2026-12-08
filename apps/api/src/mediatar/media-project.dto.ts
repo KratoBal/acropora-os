@@ -1,15 +1,22 @@
+import { Type } from "class-transformer";
 import {
   IsBoolean,
   IsIn,
+  IsInt,
   IsOptional,
   IsString,
+  IsUUID,
+  Max,
   MaxLength,
+  Min,
   ValidateIf,
 } from "class-validator";
 
 import {
+  MEDIA_PROJECT_LIBRARY_FOLDERS,
   MEDIA_PROJECT_STATUSES,
   MEDIA_PROJECT_TITLE_MAX,
+  type MediaProjectLibraryFolder,
   type MediaProjectStatus,
 } from "@acropora/types";
 
@@ -45,4 +52,29 @@ export class MediaProjectUpdateDto {
   @IsString()
   @MaxLength(300)
   youtube?: string | null;
+
+  /** An Immich asset id in the project's 08_render; null clears the mark. */
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsUUID()
+  publishedRender?: string | null;
+}
+
+/** `GET /mediatar/projects/:id/assets`: one of the folders the library sees, and the page. */
+export class MediaProjectAssetsQueryDto {
+  @IsIn(MEDIA_PROJECT_LIBRARY_FOLDERS)
+  folder!: MediaProjectLibraryFolder;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  size?: number;
 }

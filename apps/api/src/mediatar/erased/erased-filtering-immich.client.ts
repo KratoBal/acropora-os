@@ -10,8 +10,10 @@ import type {
 import { ImmichApiError } from "../immich-api.error.js";
 import {
   ImmichClient,
+  type MediaLibraryAssetSource,
   type MediaLibraryImage,
   type MediaLibraryOriginal,
+  type MediaLibraryPathPage,
   type MediaLibraryShareRequest,
   type MediaLibrarySharedLink,
 } from "../immich.client.js";
@@ -95,6 +97,28 @@ export class ErasedFilteringImmichClient extends ImmichClient {
 
   deleteSharedLink(id: string): Promise<void> {
     return this.inner.deleteSharedLink(id);
+  }
+
+  /** The video projects' path search (mediatar-projektek-s3): an erased picture is left out, and the count with it, as in the search. */
+  async searchByPath(
+    pathPart: string,
+    page: number,
+    size: number,
+  ): Promise<MediaLibraryPathPage> {
+    const result = await this.inner.searchByPath(pathPart, page, size);
+    const erased = await this.erased.ids();
+    const items = result.items.filter((item) => !erased.has(item.asset.id));
+    if (items.length === result.items.length) return result;
+    return {
+      ...result,
+      items,
+      total: result.total - (result.items.length - items.length),
+    };
+  }
+
+  async assetSource(id: string): Promise<MediaLibraryAssetSource> {
+    await this.refuse(id);
+    return this.inner.assetSource(id);
   }
 
   /**
