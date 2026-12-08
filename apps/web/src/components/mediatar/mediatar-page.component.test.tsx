@@ -53,6 +53,7 @@ const api = vi.hoisted(() => ({
   uploadStatus: vi.fn(),
   upload: vi.fn(),
   collections: vi.fn(),
+  assetProject: vi.fn(),
   collectionAssets: vi.fn(),
   assetCollections: vi.fn(),
   createCollection: vi.fn(),
@@ -209,6 +210,8 @@ beforeEach(() => {
   // the collections (b4058c7e): none unless a test brings some; their own tests are in media-collections.component.test.tsx
   api.collections.mockResolvedValue([]);
   api.assetCollections.mockResolvedValue([]);
+  // the open picture's project line (mediatar-projektek-s3): none by default; its own tests are in media-asset-project.component.test.tsx
+  api.assetProject.mockResolvedValue(null);
   URL.createObjectURL = vi.fn(() => "blob:thumb");
   URL.revokeObjectURL = vi.fn();
 });

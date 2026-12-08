@@ -37,6 +37,9 @@ const api = vi.hoisted(() => ({
   project: vi.fn(),
   createProject: vi.fn(),
   updateProject: vi.fn(),
+  projectAssets: vi.fn(),
+  assetProject: vi.fn(),
+  tagVocabulary: vi.fn(),
 }));
 vi.mock("@/lib/api/mediatar", () => ({ mediatarApi: api }));
 const auth = vi.hoisted(() => ({
@@ -92,6 +95,22 @@ beforeEach(() => {
   auth.permissions = undefined;
   api.projects.mockResolvedValue(list([project()]));
   api.project.mockResolvedValue(project());
+  // the picture sections of the project page (mediatar-projektek-s3): empty folders and no vocabulary by default
+  api.projectAssets.mockImplementation(
+    async (_token: string, _id: string, query: { folder: string }) => ({
+      items: [],
+      total: 0,
+      totalIsExact: true,
+      page: 1,
+      nextPage: null,
+      folder: query.folder,
+      skipped: 0,
+    }),
+  );
+  // the tags are off until the server has the vocabulary route: 404, as in the library screen's tests
+  api.tagVocabulary.mockImplementation(() =>
+    Promise.reject(new ApiError("x", 404)),
+  );
   Object.defineProperty(navigator, "clipboard", {
     value: { writeText: vi.fn().mockResolvedValue(undefined) },
     configurable: true,

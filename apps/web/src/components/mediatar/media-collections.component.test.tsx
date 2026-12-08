@@ -50,6 +50,7 @@ const api = vi.hoisted(() => ({
   taggingProgress: vi.fn(),
   uploadStatus: vi.fn(),
   collections: vi.fn(),
+  assetProject: vi.fn(),
   collectionAssets: vi.fn(),
   assetCollections: vi.fn(),
   createCollection: vi.fn(),
@@ -199,6 +200,7 @@ beforeEach(() => {
   api.collections.mockResolvedValue([COLLECTION, OTHER]);
   api.collectionAssets.mockResolvedValue(page([asset(7), asset(8)]));
   api.assetCollections.mockResolvedValue([]);
+  api.assetProject.mockResolvedValue(null);
   URL.createObjectURL = vi.fn(() => "blob:thumb");
   URL.revokeObjectURL = vi.fn();
 });
