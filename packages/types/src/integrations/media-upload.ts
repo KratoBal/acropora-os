@@ -9,6 +9,10 @@
 export const MEDIA_UPLOAD_KINDS = ["jpeg", "png", "heic", "webp"] as const;
 export type MediaUploadKind = (typeof MEDIA_UPLOAD_KINDS)[number];
 
+/** The file picker's `accept`: the same kinds, by type and (for HEIC, which some browsers report without a type) by extension. */
+export const MEDIA_UPLOAD_ACCEPT =
+  "image/jpeg,image/png,image/heic,image/heif,image/webp,.heic,.heif";
+
 export const MEDIA_UPLOAD_LIMITS = {
   /** One file, in bytes (50 MB). */
   maxBytes: 50 * 1024 * 1024,

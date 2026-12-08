@@ -32,8 +32,8 @@ import { MediaUploadService } from "./media-upload.service.js";
 export const MEDIA_UPLOAD_TEMP_DIR = join(tmpdir(), "acropora-mediatar-upload");
 
 /**
- * UPLOADING FROM THE OS INTO THE LIBRARY'S TARGET ALBUM (card 56d7a410). Who: the company's own staff with the Mediatár right
- * (`mediatar.view`, and a partner account is refused as on every library route). One picture a request; the multipart limits are this
+ * UPLOADING FROM THE OS INTO THE LIBRARY'S TARGET ALBUM (card 56d7a410). Who: the company's own staff with the Mediatár rights
+ * (`mediatar.view` and `mediatar.upload`, its own right since acrobot 68818; a partner account is refused as on every library route). One picture a request; the multipart limits are this
  * route's own: one file of at most 50 MB, one short field, nothing else.
  */
 @Controller("mediatar/upload")
@@ -49,7 +49,7 @@ export class MediaUploadController {
   }
 
   @Post()
-  @RequirePermissions(PERMISSIONS.MEDIATAR_VIEW)
+  @RequirePermissions(PERMISSIONS.MEDIATAR_VIEW, PERMISSIONS.MEDIATAR_UPLOAD)
   @UseGuards(MediaUploadGate)
   @UseInterceptors(
     FileInterceptor("file", {

@@ -35,6 +35,8 @@ const CONTROLLERS = [
   "src/mediatar/tags/media-tag.controller.ts",
   // The Mediatar's share links (os-mediatar-menu): every route behind mediatar.view AND mediatar.share (OWNER and ADMIN): the address is the secret.
   "src/mediatar/media-share.controller.ts",
+  // The Mediatar's upload (56d7a410): the status behind mediatar.view, the upload behind mediatar.view AND mediatar.upload.
+  "src/mediatar/upload/media-upload.controller.ts",
   // The retention dry run, read back (t-20261205-dokumodell-torlo): read only, settings.manage.
   "src/documents/document-retention-summary.controller.ts",
   // The agents' keys (card c5a8e6d6, 2026-11-10): secret-making, behind users.manage.

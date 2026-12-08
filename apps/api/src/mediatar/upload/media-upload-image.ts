@@ -14,7 +14,7 @@ import {
  *   HEIC/HEIF and WebP pass; everything else (SVG, PDF, a PDF named .jpg, RAW for now) is refused.
  * - THE PIXEL COUNT COMES FROM THE HEADER, never from decoding: a small file can unpack to a huge canvas, and nothing here decodes.
  * - THE METADATA IS CLEANED IN PLACE, losslessly: the GPS, author, owner and serial-number fields go (`tiff-metadata-scrub.ts`), the XMP
- *   and IPTC blocks (which carry the same, in their own words) are blanked, the orientation stays. A file whose metadata cannot be read
+ *   and IPTC blocks (which carry the same, in their own words) and the JPEG comment are blanked, the orientation stays. A file whose metadata cannot be read
  *   with certainty is refused, never sent half-cleaned.
  *
  * A NEW KIND IS ONE ROW in `KINDS` (and its name in `MEDIA_UPLOAD_KINDS`): how to recognise it, and how to read its size and clean it.
@@ -126,6 +126,12 @@ function cleanOneJpeg(bytes: Uint8Array, start: number, removed: string[]) {
       bytes[pos + 1] = 0xfe;
       bytes.fill(0, data, segmentEnd);
       merge(removed, [marker === 0xed ? "IPTC" : "XMP"]);
+    } else if (marker === 0xfe) {
+      // a comment segment: free text an editor or a camera may write a name into (barracuda 68813); zeroed, its length kept
+      if (bytes.subarray(data, segmentEnd).some((byte) => byte !== 0)) {
+        bytes.fill(0, data, segmentEnd);
+        merge(removed, ["Comment"]);
+      }
     } else if (
       JPEG_SOF.has(marker) &&
       size === null &&

@@ -158,6 +158,47 @@ describe("prepareUploadImage: JPEG", () => {
   });
 });
 
+describe("prepareUploadImage: free text (barracuda 68813)", () => {
+  it("takes out ImageDescription, UserComment and a JPEG comment segment", async () => {
+    const sharp = await sharpOf();
+    const written = await sharp({
+      create: { width: 16, height: 12, channels: 3, background: "#000" },
+    })
+      .jpeg()
+      .withExifMerge({
+        IFD0: { ImageDescription: "Kovacs a Balatonnal" },
+        IFD2: { UserComment: "irta Kovacs" },
+      })
+      .toBuffer();
+    // a comment segment right after SOI, as an editor writes one
+    const comment = Buffer.from("Szerkesztette: Kovacs");
+    const segment = Buffer.concat([
+      Buffer.from([0xff, 0xfe, 0, comment.length + 2]),
+      comment,
+    ]);
+    const bytes = new Uint8Array(
+      Buffer.concat([written.subarray(0, 2), segment, written.subarray(2)]),
+    );
+    assert.ok(
+      has(bytes, "Balatonnal") &&
+        has(bytes, "irta Kovacs") &&
+        has(bytes, "Szerkesztette"),
+      "the fixture carries them",
+    );
+    const prepared = prepareUploadImage(bytes);
+    for (const name of ["ImageDescription", "UserComment", "Comment"])
+      assert.ok(prepared.removed.includes(name), `${name} reported`);
+    assert.equal(has(bytes, "Balatonnal"), false);
+    assert.equal(has(bytes, "irta Kovacs"), false);
+    assert.equal(has(bytes, "Szerkesztette"), false);
+    assert.equal(
+      (await sharp(Buffer.from(bytes)).metadata()).width,
+      16,
+      "still a picture",
+    );
+  });
+});
+
 describe("prepareUploadImage: PNG and WebP", () => {
   it("PNG: the eXIf chunk is cleaned and its checksum is right again; the picture still decodes", async () => {
     const sharp = await sharpOf();

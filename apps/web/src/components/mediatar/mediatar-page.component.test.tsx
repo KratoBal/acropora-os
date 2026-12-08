@@ -50,13 +50,19 @@ const api = vi.hoisted(() => ({
   taggingUsage: vi.fn(),
   taggingBatches: vi.fn(),
   taggingProgress: vi.fn(),
+  uploadStatus: vi.fn(),
+  upload: vi.fn(),
 }));
 vi.mock("@/lib/api/mediatar", () => ({ mediatarApi: api }));
 vi.mock("@/lib/api/products", () => ({
   productApi: { list: vi.fn().mockResolvedValue({ items: [] }) },
 }));
 
-const auth = vi.hoisted(() => ({ role: "MANAGER" as UserRole }));
+const auth = vi.hoisted(() => ({
+  role: "MANAGER" as UserRole,
+  // a person's own list instead of the role's (a right taken from them one by one)
+  permissions: undefined as string[] | undefined,
+}));
 vi.mock("@/components/auth/auth-provider", () => ({
   useAuth: () => ({
     session: {
@@ -70,8 +76,9 @@ vi.mock("@/components/auth/auth-provider", () => ({
         role: auth.role,
         customerId: null,
         supplierId: null,
+        ...(auth.permissions ? { permissions: auth.permissions } : {}),
       },
-    } satisfies Session,
+    } as Session,
   }),
 }));
 
@@ -158,7 +165,15 @@ beforeEach(() => {
   vi.stubGlobal("IntersectionObserver", FakeObserver);
   navigation.search = new URLSearchParams();
   auth.role = "MANAGER";
+  auth.permissions = undefined;
   api.status.mockResolvedValue(STATUS);
+  // the upload (56d7a410) is off unless a test turns it on; its panel has its own tests in media-upload-panel.component.test.tsx
+  api.uploadStatus.mockResolvedValue({
+    enabled: false,
+    kinds: ["jpeg", "png", "heic", "webp"],
+    maxBytes: 52_428_800,
+    maxPixels: 100_000_000,
+  });
   // the tagging panel (mediatar-cimkezes-allapot) loads with the page; its own tests are in media-tagging-status.component.test.tsx
   api.taggingUsage.mockResolvedValue({
     day: "2026-12-07",
@@ -755,5 +770,55 @@ describe("MediatarPage: typing and opening", () => {
     expect((await screen.findAllByText("A kép nem tölthető be")).length).toBe(
       2,
     );
+  });
+});
+
+describe("MediatarPage: the upload (56d7a410)", () => {
+  const on = {
+    enabled: true,
+    kinds: ["jpeg", "png", "heic", "webp"],
+    maxBytes: 52_428_800,
+    maxPixels: 100_000_000,
+  };
+
+  it("with the right and the upload set up: the button opens the panel, and closing only hides it", async () => {
+    api.uploadStatus.mockResolvedValue(on);
+    render(<MediatarPage />);
+    const button = await screen.findByRole("button", {
+      name: "Képek feltöltése",
+    });
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(button);
+    expect(
+      screen.getByRole("region", { name: "Képek feltöltése" }),
+    ).toBeTruthy();
+    fireEvent.click(button);
+    // hidden, still mounted: the uploads it runs go on
+    expect(
+      screen.queryByRole("region", { name: "Képek feltöltése" }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("region", { name: "Képek feltöltése", hidden: true }),
+    ).toBeTruthy();
+  });
+
+  it("the upload not set up on the server: no button", async () => {
+    render(<MediatarPage />);
+    await waitFor(() => expect(api.uploadStatus).toHaveBeenCalled());
+    await screen.findByText("Acropora_1.jpg");
+    expect(
+      screen.queryByRole("button", { name: "Képek feltöltése" }),
+    ).toBeNull();
+  });
+
+  it("without mediatar.upload: no button, and the status is not even asked", async () => {
+    auth.permissions = ["mediatar.view"];
+    api.uploadStatus.mockResolvedValue(on);
+    render(<MediatarPage />);
+    await screen.findByText("Acropora_1.jpg");
+    expect(api.uploadStatus).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("button", { name: "Képek feltöltése" }),
+    ).toBeNull();
   });
 });

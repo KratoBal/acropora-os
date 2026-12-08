@@ -16,6 +16,8 @@ import type {
   MediaTaggingUsageToday,
   MediaTagView,
   MediaTagVocabulary,
+  MediaUploadResult,
+  MediaUploadStatus,
 } from "@acropora/types";
 
 import { API_PREFIX } from "./api-prefix";
@@ -29,6 +31,23 @@ import { apiAuthHeaders, apiErrorOf, apiRequest } from "./client";
 export const mediatarApi = {
   status(token: string, signal?: AbortSignal) {
     return apiRequest<MediaLibraryStatus>("/mediatar/status", token, {
+      signal,
+    });
+  },
+  /** Is the upload into the library on here (its own key and album are set). */
+  uploadStatus(token: string, signal?: AbortSignal) {
+    return apiRequest<MediaUploadStatus>("/mediatar/upload", token, {
+      signal,
+    });
+  },
+  /** One picture into the library's upload album; the server checks and cleans it first. */
+  upload(token: string, file: File, signal?: AbortSignal) {
+    const form = new FormData();
+    form.append("lastModified", String(file.lastModified));
+    form.append("file", file);
+    return apiRequest<MediaUploadResult>("/mediatar/upload", token, {
+      method: "POST",
+      body: form,
       signal,
     });
   },
