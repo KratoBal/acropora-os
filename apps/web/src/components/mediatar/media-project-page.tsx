@@ -13,8 +13,10 @@ import {
   hasPermission,
   PERMISSIONS,
   youtubeVideoId,
+  type MediaLibraryAsset,
   type MediaProjectStatus,
   type MediaProjectUpdateInput,
+  type MediaTagVocabulary,
   type MediaProjectView,
 } from "@acropora/types";
 import { useCallback, useEffect, useState } from "react";
@@ -24,6 +26,8 @@ import { PilotBackLink } from "@/components/pilot/pilot-back-link";
 import { PilotThemeRoot } from "@/components/pilot/pilot-ui";
 import { ApiError } from "@/lib/api/client";
 import { mediatarApi } from "@/lib/api/mediatar";
+import { MediaDetail } from "./media-detail";
+import { MediaProjectAssets } from "./media-project-assets";
 import { MEDIATAR_PROJECTS_PATH } from "./media-projects-page";
 import {
   PROJECT_STATUS_LABELS,
@@ -67,6 +71,18 @@ export function MediaProjectPage({ projectId }: { projectId: string }) {
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
   const [youtube, setYoutube] = useState("");
+  // a nagy nézethez: a megnyitott kép és a címke-szótár (a Mediatár lapjával azonos darabok); a szótár nélkül a címke-szakaszok nem látszanak
+  const [opened, setOpened] = useState<MediaLibraryAsset | null>(null);
+  const [vocabulary, setVocabulary] = useState<MediaTagVocabulary | null>(null);
+  const canTag = Boolean(
+    session && hasPermission(session.user, PERMISSIONS.MEDIATAR_TAG),
+  );
+  const canShare = Boolean(
+    session && hasPermission(session.user, PERMISSIONS.MEDIATAR_SHARE),
+  );
+  const canManageProducts = Boolean(
+    session && hasPermission(session.user, PERMISSIONS.PRODUCTS_MANAGE),
+  );
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -96,6 +112,16 @@ export function MediaProjectPage({ projectId }: { projectId: string }) {
     return () => controller.abort();
   }, [load]);
 
+  useEffect(() => {
+    if (!canView) return;
+    const controller = new AbortController();
+    mediatarApi
+      .tagVocabulary(token, controller.signal)
+      .then(setVocabulary)
+      .catch(() => setVocabulary(null));
+    return () => controller.abort();
+  }, [canView, token]);
+
   const patch = async (input: MediaProjectUpdateInput) => {
     setBusy(true);
     setError(null);
@@ -107,7 +133,10 @@ export function MediaProjectPage({ projectId }: { projectId: string }) {
     } catch (cause) {
       setError(
         cause instanceof ApiError
-          ? projectErrorMessage(cause.status, cause.code)
+          ? // a 404 a jelölésnél a KÉP hiánya (az erased vagy elveszett kép), nem a projekté
+            cause.status === 404 && input.publishedRender !== undefined
+            ? "Ez a fájl már nincs meg a könyvtárban."
+            : projectErrorMessage(cause.status, cause.code)
           : projectErrorMessage(null),
       );
     } finally {
@@ -317,6 +346,34 @@ export function MediaProjectPage({ projectId }: { projectId: string }) {
         </ul>
       </section>
 
+      <MediaProjectAssets
+        token={token}
+        projectId={projectId}
+        folder="08_render"
+        title="Renderek"
+        description="A 08_render mappa kész renderei a könyvtárból. A közzétett renderet kézzel jelölöd (nem a fájlnév alapján)."
+        publishedAssetId={project.publishedRenderAssetId}
+        busy={busy}
+        onOpen={setOpened}
+        onMarkPublished={(assetId) => void patch({ publishedRender: assetId })}
+      />
+      <MediaProjectAssets
+        token={token}
+        projectId={projectId}
+        folder="03_kepek"
+        title="Képek"
+        description="A 03_kepek mappa fotói és állóképei a könyvtárból."
+        onOpen={setOpened}
+      />
+      <MediaProjectAssets
+        token={token}
+        projectId={projectId}
+        folder="09_kozzetetel"
+        title="Közzététel (borító)"
+        description="A 09_kozzetetel mappából a borító és a képek; a többi fájl (leírás, fejezetek, felirat) csak a NAS-on van."
+        onOpen={setOpened}
+      />
+
       <section
         aria-label="A mappa létrehozása"
         className="space-y-3 rounded-2xl border border-pilot-grey-200 bg-white p-5"
@@ -355,6 +412,18 @@ export function MediaProjectPage({ projectId }: { projectId: string }) {
           ))}
         </ul>
       </section>
+      {opened ? (
+        <MediaDetail
+          token={token}
+          asset={opened}
+          canManage={canManageProducts}
+          vocabulary={vocabulary}
+          canTag={canTag}
+          canShare={canShare}
+          onCollectionsChanged={() => undefined}
+          onClose={() => setOpened(null)}
+        />
+      ) : null}
     </PilotThemeRoot>
   );
 }

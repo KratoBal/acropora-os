@@ -1,5 +1,7 @@
 import type {
   MediaAssetCollectionView,
+  MediaAssetProjectView,
+  MediaProjectAssetPage,
   MediaProjectCreateInput,
   MediaProjectCreateResult,
   MediaProjectList,
@@ -360,6 +362,27 @@ export const mediatarApi = {
       `/mediatar/projects/${encodeURIComponent(projectId)}`,
       token,
       { method: "PATCH", body: JSON.stringify(input) },
+    );
+  },
+  /** Egy projekt egyik könyvtári mappájának képei (03_kepek, 08_render, 09_kozzetetel), a legújabb elöl; a `skipped` a kihagyott találatok száma. */
+  projectAssets(
+    token: string,
+    projectId: string,
+    query: URLSearchParams,
+    signal?: AbortSignal,
+  ) {
+    return apiRequest<MediaProjectAssetPage>(
+      `/mediatar/projects/${encodeURIComponent(projectId)}/assets?${query}`,
+      token,
+      { signal },
+    );
+  },
+  /** Melyik projekthez tartozik egy könyvtári kép a mappája szerint; üres válasz (null), ha egyikhez sem. */
+  assetProject(token: string, assetId: string, signal?: AbortSignal) {
+    return apiRequest<MediaAssetProjectView | null>(
+      `/mediatar/assets/${encodeURIComponent(assetId)}/project`,
+      token,
+      { signal },
     );
   },
   /** A gyűjtemények (b4058c7e) név szerint, a pontos darabszámmal. */

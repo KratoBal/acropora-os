@@ -69,6 +69,8 @@ export function projectErrorMessage(
   if (code === "invalid_youtube")
     return "Ez nem YouTube-azonosító és nem YouTube-link (youtube.com/watch?v=, youtu.be, shorts, live vagy embed).";
   if (code === "invalid_project") return "Nincs mit menteni.";
+  if (code === "not_a_render_of_project")
+    return "Ez a fájl nem ennek a projektnek a 08_render mappájában van, ezért nem jelölhető közzétett rendernek.";
   if (status === 403) return "Ehhez a művelethez nincs jogod.";
   if (status === 404) return "Ez a projekt már nincs meg.";
   return "A mentés nem sikerült. Próbáld újra.";
