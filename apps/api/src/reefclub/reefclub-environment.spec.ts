@@ -118,6 +118,8 @@ const NOT_SECRET_INTERNAL_NAMES = new Set([
   // the erasure answer's two sentences (os-mediatar-eltunt-kepek PR 3c): text for a person, not secrets
   "MEDIATAR_ERASURE_AI_NOTE",
   "MEDIATAR_ERASURE_BACKUP_NOTE",
+  // the video projects' NAS root (mediatar-projektek-s1): an smb:// address with no credentials (refused there), shown to staff, not a secret
+  "MEDIATAR_PROJECTS_ROOT",
   "MISSING_INVOICES_DRIVE_FOLDER_URL",
   // the payment intermediaries of the missing-invoices matching (acrobot 58103): a list of name patterns, not a secret
   "MISSING_INVOICES_PAYMENT_INTERMEDIARIES",

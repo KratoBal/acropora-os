@@ -1501,6 +1501,12 @@ export const ANONYMIZATION_REGISTER: Readonly<
   MediaCollectionMember: {
     assetId: "identifier",
   },
+  // A video project: its code is made from the title, so both are the title's class.
+  MediaProject: {
+    code: "freeText",
+    title: "freeText",
+    youtubeVideoId: "identifier",
+  },
   // The log of the share links: the pictures it names.
   MediaShareEvent: {
     assetIds: "identifier",

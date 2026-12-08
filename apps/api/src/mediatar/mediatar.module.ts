@@ -17,6 +17,13 @@ import { MediaCollectionShareService } from "./media-collection-share.service.js
 import { MediaCollectionRepository } from "./media-collection.repository.js";
 import { MediaCollectionService } from "./media-collection.service.js";
 import { MediaLinkRepository } from "./media-link.repository.js";
+import {
+  MEDIA_PROJECTS_ROOT,
+  mediaProjectsRoot,
+} from "./media-project.config.js";
+import { MediaProjectController } from "./media-project.controller.js";
+import { MediaProjectRepository } from "./media-project.repository.js";
+import { MediaProjectService } from "./media-project.service.js";
 import { MediaLinkService } from "./media-link.service.js";
 import { MediaDownloadController } from "./media-download.controller.js";
 import { MediaDownloadRepository } from "./media-download.repository.js";
@@ -73,6 +80,8 @@ import { mediaUploaderFromEnv } from "./upload/media-uploader.provider.js";
     MediaDownloadController,
     // the share links' log, read (mediatar-megosztas-naplo)
     MediaShareLogController,
+    // the video projects (mediatar-projektek-s1): one NAS folder per video, its path shown; nothing written to the NAS
+    MediaProjectController,
     // the upload into the library's target album (56d7a410): its own key and album, off without them
     MediaUploadController,
     // the missing-picture cleanup's dry run (os-mediatar-eltunt-kepek PR 2): a list, nothing deleted
@@ -121,6 +130,13 @@ import { mediaUploaderFromEnv } from "./upload/media-uploader.provider.js";
     MediaCollectionRepository,
     MediaCollectionService,
     MediaCollectionShareService,
+    // the video projects (mediatar-projektek-s1): the root is null without MEDIATAR_PROJECTS_ROOT, and the path is then answered without the NAS part
+    MediaProjectRepository,
+    MediaProjectService,
+    {
+      provide: MEDIA_PROJECTS_ROOT,
+      useFactory: () => mediaProjectsRoot(process.env.MEDIATAR_PROJECTS_ROOT),
+    },
     // the scheduled tagging (plan point 5): OFF unless MEDIA_TAGGING_ENABLED is exactly true
     MediaTaggingBatchService,
     MediaTaggingScheduler,

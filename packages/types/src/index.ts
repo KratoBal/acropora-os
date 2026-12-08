@@ -1224,6 +1224,28 @@ export type {
   MediaCollectionUpdateInput,
   MediaCollectionView,
 } from "./integrations/media-collection.js";
+export {
+  MEDIA_PROJECT_FOLDERS,
+  MEDIA_PROJECT_SLUG_MAX,
+  MEDIA_PROJECT_STATUSES,
+  MEDIA_PROJECT_TITLE_MAX,
+  isMediaProjectMonth,
+  mediaProjectCode,
+  mediaProjectRelativePath,
+  mediaProjectSlug,
+  mediaProjectTitle,
+  mediaProjectTitleProblem,
+  youtubeVideoId,
+} from "./integrations/media-project.js";
+export type {
+  MediaProjectCreateInput,
+  MediaProjectCreateResult,
+  MediaProjectFolder,
+  MediaProjectList,
+  MediaProjectStatus,
+  MediaProjectUpdateInput,
+  MediaProjectView,
+} from "./integrations/media-project.js";
 export { MEDIA_TAXA_V2_ADDITIONS } from "./integrations/media-taxa-v2.js";
 export {
   MEDIA_TAG_EXPRESSION_MAX_TERMS,
