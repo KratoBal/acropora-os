@@ -8,7 +8,7 @@ import {
 } from "@nestjs/common";
 import { plainToInstance } from "class-transformer";
 import { validate } from "class-validator";
-import type { MediaTagKind } from "@acropora/types";
+import type { MediaTagExpression, MediaTagKind } from "@acropora/types";
 
 import { ImmichApiError } from "./immich-api.error.js";
 import {
@@ -26,7 +26,7 @@ import {
 } from "./mediatar.service.js";
 import type { MediaTagService } from "./tags/media-tag.service.js";
 
-/** THE TAG SEARCH of the Mediatar (os-mediatar-menu; the function is nautilus's `MediaTagService.assetIdsByTag`): the tag table gives the ids, the library the pictures. */
+/** THE TAG SEARCH of the Mediatar (os-mediatar-menu; since 5fe0bd74 through `MediaTagService.assetIdsMatching`, one tag a one-term expression): the tag table gives the ids, the library the pictures. */
 const A = stubAssets();
 
 interface Call {
@@ -40,14 +40,23 @@ interface Call {
 function fakeTags(ids: string[], total = ids.length) {
   const calls: Call[] = [];
   const tags = {
-    assetIdsByTag: (
-      kind: MediaTagKind,
-      key: string,
-      page: number,
-      size: number,
-      within?: readonly string[],
+    // one tag is a one-term expression (card 5fe0bd74): recorded as the kind and the key it was before
+    assetIdsMatching: (
+      expression: MediaTagExpression,
+      {
+        page,
+        size,
+        within,
+      }: { page: number; size: number; within?: readonly string[] },
     ) => {
-      calls.push({ kind, key, page, size, ...(within ? { within } : {}) });
+      const [term] = expression.terms;
+      calls.push({
+        kind: term!.kind,
+        key: term!.key,
+        page,
+        size,
+        ...(within ? { within } : {}),
+      });
       return Promise.resolve({ ids, total });
     },
   } as unknown as MediaTagService;

@@ -1,8 +1,11 @@
 import { Injectable } from "@nestjs/common";
 import { prisma, Prisma } from "@acropora/database";
 import {
+  mediaFileNameSortKey,
   mediaTaxonAncestors,
+  type MediaLibrarySort,
   type MediaTagKind,
+  type MediaTagMatch,
   type MediaTagView,
   type MediaTaxonLevel,
 } from "@acropora/types";
@@ -192,6 +195,88 @@ export class MediaTagRepository {
       ids: groups.map((g) => g.assetId),
       total: Number(counted[0]?.total ?? 0),
     };
+  }
+
+  /**
+   * THE PICTURES OF A TAG EXPRESSION (card 5fe0bd74), a page of ids and the exact total. A term is a kind and the keys it finds (a taxon
+   * with everything under it: the service expands it). `any`: a picture with a tag of any term. `all`: a picture with a tag of EVERY
+   * term, measured term by term (`bool_or` per term), so one tag that falls under two terms (a genus and its species asked together)
+   * counts for both. Only a person's tag or an AI tag nobody turned down counts, as in the one-tag search.
+   *
+   * THE SCOPE (`TagExpressionScope`): `within` narrows everything to these pictures (an album's); a collection (card b4058c7e, murena
+   * 68907) adds its pictures put in by hand (`alsoInclude`) and takes out the ones taken out by hand (`except`). The set is
+   * (the expression's pictures OR alsoInclude) MINUS except, and the total is that set's.
+   *
+   * The order: by the date taken (newest or oldest first) or the file name from `MediaAssetFact`, a picture whose facts are not known
+   * yet last; without one, the latest tagging first, as before, and a picture only put in by hand (no tagging) last. The asset id
+   * breaks every tie, so the pages are stable.
+   */
+  async assetIdsMatching(
+    expression: TagExpressionKeys,
+    page: number,
+    size: number,
+    scope: TagExpressionScope = {},
+    sort?: MediaLibrarySort,
+  ): Promise<{ ids: string[]; total: number }> {
+    const matched = memberSql(expression, scope);
+    if (!matched) return { ids: [], total: 0 };
+    const order =
+      sort === "newest"
+        ? Prisma.sql`f."takenAt" DESC NULLS LAST`
+        : sort === "oldest"
+          ? Prisma.sql`f."takenAt" ASC NULLS LAST`
+          : sort === "name"
+            ? // code point order ("C"), the same the library path compares the key in, whatever the database's collation
+              Prisma.sql`f."fileNameKey" COLLATE "C" ASC NULLS LAST`
+            : Prisma.sql`m."latest" DESC NULLS LAST`;
+    const [rows, counted] = await Promise.all([
+      prisma.$queryRaw<{ assetId: string }[]>(Prisma.sql`
+        WITH m AS (${matched})
+        SELECT m."assetId" FROM m LEFT JOIN "MediaAssetFact" f ON f."assetId" = m."assetId"
+        ORDER BY ${order}, m."assetId" ASC
+        LIMIT ${size} OFFSET ${(page - 1) * size}`),
+      prisma.$queryRaw<{ total: bigint }[]>(Prisma.sql`
+        WITH m AS (${matched}) SELECT COUNT(*) AS total FROM m`),
+    ]);
+    return {
+      ids: rows.map((row) => row.assetId),
+      total: Number(counted[0]?.total ?? 0),
+    };
+  }
+
+  /** The pictures of an expression whose facts the OS does not know yet, at most `limit`: the search reads them from the library first. */
+  async assetIdsWithoutFacts(
+    expression: TagExpressionKeys,
+    limit: number,
+    scope: TagExpressionScope = {},
+  ): Promise<string[]> {
+    const matched = memberSql(expression, scope);
+    if (!matched) return [];
+    const rows = await prisma.$queryRaw<{ assetId: string }[]>(Prisma.sql`
+      WITH m AS (${matched})
+      SELECT m."assetId" FROM m LEFT JOIN "MediaAssetFact" f ON f."assetId" = m."assetId"
+      WHERE f."assetId" IS NULL
+      ORDER BY m."assetId" ASC
+      LIMIT ${limit}`);
+    return rows.map((row) => row.assetId);
+  }
+
+  /** What the library said of these pictures (a picture it did not have: no name, no date). A later reading overwrites an earlier one. */
+  async saveFacts(facts: readonly MediaAssetFactRow[]): Promise<void> {
+    if (facts.length === 0) return;
+    await prisma.$transaction(
+      facts.map((fact) =>
+        prisma.mediaAssetFact.upsert({
+          where: { assetId: fact.assetId },
+          create: { ...fact, fileNameKey: nameKey(fact.fileName) },
+          update: {
+            fileName: fact.fileName,
+            fileNameKey: nameKey(fact.fileName),
+            takenAt: fact.takenAt,
+          },
+        }),
+      ),
+    );
   }
 
   /** Has this picture already been tagged in this size and detail (by any model): a run without `force` skips it. */
@@ -436,4 +521,90 @@ export class MediaTagRepository {
       }),
     ]);
   }
+}
+
+/** A tag expression with every term's keys already found (the service expands a taxon): what the repository evaluates. */
+export interface TagExpressionKeys {
+  match: MediaTagMatch;
+  terms: { kind: MediaTagKind; keys: string[] }[];
+}
+
+const nameKey = (fileName: string | null) =>
+  fileName === null ? null : mediaFileNameSortKey(fileName);
+
+/** Which pictures an expression's search is about, beside the tags: see `assetIdsMatching`. */
+export interface TagExpressionScope {
+  within?: readonly string[];
+  alsoInclude?: readonly string[];
+  except?: readonly string[];
+}
+
+/**
+ * The set of a search as SQL, one row a picture with its latest tagging (null for a picture only put in by hand): the expression's
+ * pictures and `alsoInclude`, both within `within`, without `except`. Null when the set is empty for sure.
+ */
+function memberSql(
+  expression: TagExpressionKeys,
+  scope: TagExpressionScope,
+): Prisma.Sql | null {
+  const { within } = scope;
+  if (within?.length === 0) return null;
+  const tagged = matchedSql(expression, within);
+  const include = [...new Set(scope.alsoInclude ?? [])].filter(
+    (id) => !within || within.includes(id),
+  );
+  if (!tagged && include.length === 0) return null;
+  const parts = [
+    ...(tagged ? [tagged] : []),
+    ...(include.length > 0
+      ? [
+          Prisma.sql`SELECT unnest(${include}::text[]) AS "assetId", NULL::timestamp(3) AS "latest"`,
+        ]
+      : []),
+  ];
+  const except = [...new Set(scope.except ?? [])];
+  return Prisma.sql`
+    SELECT u."assetId", MAX(u."latest") AS "latest"
+    FROM (${Prisma.join(parts, " UNION ALL ")}) u
+    ${except.length > 0 ? Prisma.sql`WHERE u."assetId" <> ALL(${except}::text[])` : Prisma.empty}
+    GROUP BY u."assetId"`;
+}
+
+export interface MediaAssetFactRow {
+  assetId: string;
+  fileName: string | null;
+  takenAt: Date | null;
+}
+
+/**
+ * The expression's pictures as SQL (one row a picture, with its latest tagging), or null when it can find nothing: under `all` a term
+ * with no keys; under `any` every term without keys. An empty album finds nothing too.
+ */
+function matchedSql(
+  expression: TagExpressionKeys,
+  within?: readonly string[],
+): Prisma.Sql | null {
+  if (within?.length === 0) return null;
+  const all = expression.match === "all";
+  if (all && expression.terms.some((term) => term.keys.length === 0))
+    return null;
+  const terms = expression.terms.filter((term) => term.keys.length > 0);
+  if (terms.length === 0) return null;
+  const termSql = (term: { kind: MediaTagKind; keys: string[] }) =>
+    Prisma.sql`(t."kind" = ${term.kind}::"MediaTagKind" AND t."key" = ANY(${term.keys}::text[]))`;
+  return Prisma.sql`
+    SELECT t."assetId", MAX(t."createdAt") AS "latest"
+    FROM "MediaAssetTag" t
+    WHERE (t."source" = 'HUMAN' OR t."rejectedAt" IS NULL)
+      AND (${Prisma.join(terms.map(termSql), " OR ")})
+      ${within ? Prisma.sql`AND t."assetId" = ANY(${[...within]}::text[])` : Prisma.empty}
+    GROUP BY t."assetId"
+    ${
+      all && terms.length > 1
+        ? Prisma.sql`HAVING ${Prisma.join(
+            terms.map((term) => Prisma.sql`bool_or(${termSql(term)})`),
+            " AND ",
+          )}`
+        : Prisma.empty
+    }`;
 }

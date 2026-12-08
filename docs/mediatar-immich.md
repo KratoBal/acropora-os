@@ -271,3 +271,15 @@ The pictures in the library are from a personal account, and a link or a downloa
 
 Every answer is `Cache-Control: no-store`, `nosniff`, with the policy header of a file that must run nothing, and a `Content-Disposition: attachment` (an ASCII name and the real one in RFC 5987 form; the name comes from the library, stripped of path characters, quotes and control characters).
 The cleaned copy is named `<name>-tisztitott.<ext>`. A picture over 50 MB (the upload's own limit) is refused by the library client before its body is read. A partner account is refused whatever rights it carries (the library is the company's own material).
+
+## Several tags, the order, and the place switch (card 5fe0bd74)
+
+- **Several tags together:** `GET /mediatar/search?tags=TAXON:ACROPORA,SCENE:AKVARIUM&match=all|any`, at most ten terms; `tag=` is still one term.
+  - The expression lives in `packages/types` (`media-tag-expression.ts`: parse, format, each term's keys), not in a controller: the collections (b4058c7e) will keep one each.
+  - A taxon term finds everything under it (the v2 list), inside an album too.
+  - `all` is measured term by term (`bool_or` per term in the HAVING), so one tag under two terms (a genus and its species asked together) counts for both.
+- **The order:** `sort=newest|oldest|name`; without it, the library's own order.
+  - **The library's search:** the date order is Immich's own (`order` of the metadata search). A smart text search keeps its relevance order, and an asked order is refused (400), not dropped.
+  - **The file name:** Immich cannot order by name, so the whole filtered result is read (200 a call, at most 2000, else 400 `too_many_to_sort`), ordered by `mediaFileNameSortKey` (case and accents off, numbers by value: IMG_9 before IMG_10), paged by the OS, and remembered for a minute.
+  - **A tag search:** ordered in the database by `MediaAssetFact` (the picture's file name, its order key and the date taken), the asset id breaking ties. The search fills the facts itself: before an ordered tag search, up to 300 of the set's pictures without facts are read from the library (5 at a time). A picture the library does not have is kept with no name and no date. A picture without facts comes last. The name key is compared in code point order (`COLLATE "C"`), the same order the library path uses.
+- **The place switch:** `MediatarService.search(query, { place })`. With `place: false` the SERVER leaves out the city, the country and the description; the internal route passes `true`. A public reader of the library must get `false`, not a screen that hides them.

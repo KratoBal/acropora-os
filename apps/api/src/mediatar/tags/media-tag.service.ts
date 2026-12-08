@@ -11,9 +11,12 @@ import {
 import {
   MEDIA_TAXA,
   isMediaTagKey,
+  mediaTagTermKeys,
   mediaTagVocabulary,
   mediaTaxonWithDescendants,
+  type MediaLibrarySort,
   type MediaTagAddInput,
+  type MediaTagExpression,
   type MediaTagKind,
   type MediaTagVocabulary,
   type MediaTagView,
@@ -27,9 +30,22 @@ import { ImmichApiError } from "../immich-api.error.js";
 import { ImmichClient } from "../immich.client.js";
 import {
   MediaTagRepository,
+  type MediaAssetFactRow,
   type MediaTagRow,
   type MediaTaggingRunRow,
+  type TagExpressionKeys,
+  type TagExpressionScope,
 } from "./media-tag.repository.js";
+
+/**
+ * A page of an expression's pictures (card 5fe0bd74), and for a collection (b4058c7e) its pictures put in and taken out by hand: the
+ * set is (the expression's pictures OR alsoInclude) MINUS except, within an album when `within` is given.
+ */
+export interface MediaTagMatchOptions extends TagExpressionScope {
+  page: number;
+  size: number;
+  sort?: MediaLibrarySort;
+}
 import {
   MEDIA_TAGGER,
   TAGGABLE_IMAGE_TYPES,
@@ -185,6 +201,41 @@ export class MediaTagService {
           ? [key]
           : [];
     return this.tags.assetIdsWithTag(kind, keys, page, size, within);
+  }
+
+  /**
+   * THE SEARCH OF A TAG EXPRESSION (card 5fe0bd74): ALL or ANY of several tags, each term found the way one tag is (a taxon with
+   * everything under it), a page of ids and the exact total, in the asked order. See the repository for how ALL is measured.
+   */
+  assetIdsMatching(
+    expression: MediaTagExpression,
+    options: MediaTagMatchOptions,
+  ): Promise<{ ids: string[]; total: number }> {
+    const { page, size, sort, ...scope } = options;
+    return this.tags.assetIdsMatching(
+      expressionKeys(expression),
+      page,
+      size,
+      scope,
+      sort,
+    );
+  }
+
+  /** The set's pictures whose date and name the OS does not know yet (see `MediaAssetFact`), at most `limit`. */
+  assetIdsWithoutFacts(
+    expression: MediaTagExpression,
+    limit: number,
+    scope: TagExpressionScope = {},
+  ): Promise<string[]> {
+    return this.tags.assetIdsWithoutFacts(
+      expressionKeys(expression),
+      limit,
+      scope,
+    );
+  }
+
+  saveFacts(facts: readonly MediaAssetFactRow[]): Promise<void> {
+    return this.tags.saveFacts(facts);
   }
 
   runsOf(assetId: string): Promise<MediaTaggingRunRow[]> {
@@ -489,4 +540,14 @@ export class MediaTagService {
       });
     return row;
   }
+}
+
+function expressionKeys(expression: MediaTagExpression): TagExpressionKeys {
+  return {
+    match: expression.match,
+    terms: expression.terms.map((term) => ({
+      kind: term.kind,
+      keys: mediaTagTermKeys(term),
+    })),
+  };
 }

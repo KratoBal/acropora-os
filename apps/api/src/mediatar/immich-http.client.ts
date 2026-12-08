@@ -102,12 +102,24 @@ export function searchRequest(
         "invalid_query",
         "a smart text search cannot be combined with fileName or description",
       );
+    // a smart search comes in its own order (relevance): an asked order would be dropped, so it is refused instead (card 5fe0bd74)
+    if (query.order !== undefined)
+      throw new ImmichApiError(
+        "invalid_query",
+        "a smart text search comes in its own order: no date order with it",
+      );
     return { path: "/search/smart", body: { ...common, query: words }, page };
   }
   // no smart search (off on this server, or no text): the metadata search; a text then means the file name
   set("originalFileName", fileName ?? words);
   set("description", description);
-  common.order = "desc";
+  if (
+    query.order !== undefined &&
+    query.order !== "asc" &&
+    query.order !== "desc"
+  )
+    throw new ImmichApiError("invalid_query", "order is asc or desc");
+  common.order = query.order ?? "desc";
   return { path: "/search/metadata", body: common, page };
 }
 

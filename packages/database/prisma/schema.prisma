@@ -14339,6 +14339,22 @@ enum MediaTaggingRunStatus {
   FAILED
 }
 
+/// What the OS knows of one library picture, for ordering a tag search by the date taken or the file name (card 5fe0bd74): the tag
+/// table has the ids, the library has the rest. Filled by the search itself, from the pictures it reads of the library anyway; a row
+/// with no name and no date is a picture the library did not have when it was asked. Nothing here is written to Immich.
+model MediaAssetFact {
+  /// The Immich asset id.
+  assetId   String    @id
+  fileName    String?
+  /// The name's order key (`mediaFileNameSortKey`: lower case, no accents, numbers padded), so IMG_9 comes before IMG_10 here too.
+  fileNameKey String?
+  /// The library's local date-time of the picture (its `localDateTime`).
+  takenAt   DateTime?
+  updatedAt DateTime  @updatedAt
+
+  @@index([takenAt])
+}
+
 /// One tag of one library picture. An AI tag a person turned down keeps its row (`rejectedAt`), so a rerun does not bring it back; a
 /// person's tag (HUMAN) is a row of its own and always counts. Nothing is written to Immich.
 model MediaAssetTag {

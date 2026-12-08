@@ -1415,6 +1415,12 @@ export const ANONYMIZATION_REGISTER: Readonly<
     subjectId: "identifier",
     note: "freeText",
   },
+  // What the OS knows of a library picture (5fe0bd74): the file name can be anything a phone or a person called it.
+  MediaAssetFact: {
+    assetId: "identifier",
+    fileName: "freeText",
+    fileNameKey: "freeText",
+  },
   // A library picture's tag (mediatar-ai-cimkezes): keys of the closed lists and the model's name, never free text.
   MediaAssetTag: {
     assetId: "identifier",

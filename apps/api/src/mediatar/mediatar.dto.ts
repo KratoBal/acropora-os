@@ -19,11 +19,15 @@ import {
 
 import {
   MEDIA_LIBRARY_ASSET_TYPES,
+  MEDIA_LIBRARY_SORTS,
   MEDIA_LINK_SUBJECT_TYPES,
+  MEDIA_TAG_MATCHES,
   MEDIA_SHARE_MAX_ASSETS,
   MEDIA_SHARE_MAX_DAYS,
   type MediaLibraryAssetType,
+  type MediaLibrarySort,
   type MediaLinkSubjectType,
+  type MediaTagMatch,
 } from "@acropora/types";
 
 /** The query of `GET /mediatar/search`: the filters of `MediaLibrarySearchQuery`, bounded, so nothing unchecked reaches the library. */
@@ -75,6 +79,23 @@ export class MediatarSearchQueryDto {
   @IsString()
   @Matches(/^[A-Z]+:[A-Z0-9_]{1,80}$/)
   tag?: string;
+
+  /** Several tags (card 5fe0bd74): `<KIND>:<KEY>` separated by commas, at most 10; the service reads and checks the list. Not with `tag`. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(900)
+  @Matches(/^[A-Z]+:[A-Z0-9_]{1,80}(,[A-Z]+:[A-Z0-9_]{1,80})*$/)
+  tags?: string;
+
+  /** `all` (the default): a picture with every tag; `any`: with at least one. */
+  @IsOptional()
+  @IsIn(MEDIA_TAG_MATCHES)
+  match?: MediaTagMatch;
+
+  /** `newest`, `oldest` or `name`; without it, the library's own order. */
+  @IsOptional()
+  @IsIn(MEDIA_LIBRARY_SORTS)
+  sort?: MediaLibrarySort;
 
   @IsOptional()
   @Type(() => Number)

@@ -201,6 +201,31 @@ describe("searchRequest: the exact property names of Immich's SmartSearchDto and
   });
 });
 
+describe("searchRequest: the date order (card 5fe0bd74)", () => {
+  it("the metadata search takes asc or desc, newest first by default; anything else is invalid_query", () => {
+    assert.equal(searchRequest({}, false).body.order, "desc");
+    assert.equal(searchRequest({ order: "asc" }, false).body.order, "asc");
+    assert.equal(searchRequest({ order: "desc" }, true).body.order, "desc");
+    assert.throws(
+      () => searchRequest({ order: "up" as "asc" }, false),
+      (error) =>
+        error instanceof ImmichApiError && error.code === "invalid_query",
+    );
+  });
+
+  it("a smart text search keeps its own order: an asked one is refused, not dropped", () => {
+    assert.throws(
+      () => searchRequest({ text: "acropora", order: "asc" }, true),
+      (error) =>
+        error instanceof ImmichApiError && error.code === "invalid_query",
+    );
+    assert.equal(
+      searchRequest({ text: "acropora" }, true).path,
+      "/search/smart",
+    );
+  });
+});
+
 describe("toMediaLibraryAsset: only what the Mediatar keeps", () => {
   it("maps the fields, with the exif block, and does not carry the NAS path or the owner", () => {
     const a = toMediaLibraryAsset(asset({ type: "VIDEO", duration: 12500 }));

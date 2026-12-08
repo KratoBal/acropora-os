@@ -91,7 +91,16 @@ export interface MediaLibrarySearchQuery {
   page?: number;
   /** 1 to 200; the default is 50. */
   size?: number;
+  /** The date order of the library's metadata search: newest first (the default) or oldest first. A smart search has its own order. */
+  order?: "asc" | "desc";
 }
+
+/**
+ * THE ORDER OF A MEDIATÁR SEARCH (card 5fe0bd74): the date taken, newest or oldest first, or the file name (A to Z). Without one, the
+ * library's own order (newest first; a smart search by relevance; a tag search by the latest tagging).
+ */
+export const MEDIA_LIBRARY_SORTS = ["newest", "oldest", "name"] as const;
+export type MediaLibrarySort = (typeof MEDIA_LIBRARY_SORTS)[number];
 
 /** One album of the library, as the share screen lists it. The pictures of an album are not part of this: only what the album picker needs. */
 export interface MediaLibraryAlbum {
