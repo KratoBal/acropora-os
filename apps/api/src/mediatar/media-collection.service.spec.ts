@@ -161,6 +161,16 @@ describe("what is saved is checked first", () => {
       expression: EXPR,
       createdById: "u1",
     });
+    // a pasted name in the decomposed form is saved in the composed one
+    const pasted = build();
+    await pasted.service.create(
+      { name: "A\u0301rvi\u0301z", expression: EXPR },
+      "u1",
+    );
+    assert.equal(
+      (pasted.calls.find(([n]) => n === "create")![1] as { name: string }).name,
+      "Árvíz",
+    );
     for (const name of ["", "   ", "x".repeat(81)])
       await rejects(
         build().service.create({ name, expression: EXPR }, "u1"),
