@@ -62,12 +62,16 @@ describe("MediaAssetProject", () => {
         ),
     ]) {
       settle();
+      // a sibling stays on the screen: a component that crashed would detach its root and leave an equally empty container
       const { container, unmount } = render(
-        <MediaAssetProject token="t" assetId="a1" />,
+        <>
+          <span>testvér</span>
+          <MediaAssetProject token="t" assetId="a1" />
+        </>,
       );
       await waitFor(() => expect(api.assetProject).toHaveBeenCalled());
       await new Promise((resolve) => setTimeout(resolve, 30));
-      expect(container.textContent).toBe("");
+      expect(container.textContent).toBe("testvér");
       unmount();
       api.assetProject.mockClear();
     }
