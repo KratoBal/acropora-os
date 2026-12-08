@@ -1430,6 +1430,7 @@ export const ANONYMIZATION_REGISTER: Readonly<
     reference: "identifier",
     assetIds: "identifier",
     requestedById: "identifier",
+    linksPending: "identifier",
     linksRevoked: "identifier",
     linksFailed: "identifier",
     immichDoneById: "identifier",

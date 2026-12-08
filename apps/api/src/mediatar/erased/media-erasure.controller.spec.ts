@@ -13,13 +13,28 @@ import { MediaErasureController } from "./media-erasure.controller.js";
   cleanup. What turns this red: the route without `mediatar.share`; a new route on this controller with no line here.
 */
 describe("MediaErasureController: the right of every route", () => {
-  it("the request needs mediatar.view, mediatar.tag and mediatar.share", () => {
+  it("every route needs mediatar.view, mediatar.tag and mediatar.share", () => {
     const proto = MediaErasureController.prototype as unknown as Record<
       string,
       unknown
     >;
     const expected: Record<string, string[]> = {
       request: [
+        PERMISSIONS.MEDIATAR_VIEW,
+        PERMISSIONS.MEDIATAR_TAG,
+        PERMISSIONS.MEDIATAR_SHARE,
+      ],
+      list: [
+        PERMISSIONS.MEDIATAR_VIEW,
+        PERMISSIONS.MEDIATAR_TAG,
+        PERMISSIONS.MEDIATAR_SHARE,
+      ],
+      get: [
+        PERMISSIONS.MEDIATAR_VIEW,
+        PERMISSIONS.MEDIATAR_TAG,
+        PERMISSIONS.MEDIATAR_SHARE,
+      ],
+      immichDone: [
         PERMISSIONS.MEDIATAR_VIEW,
         PERMISSIONS.MEDIATAR_TAG,
         PERMISSIONS.MEDIATAR_SHARE,

@@ -115,6 +115,9 @@ const NOT_SECRET_INTERNAL_NAMES = new Set([
   "MEDIA_TAGGING_ALBUM_ID",
   "MEDIA_TAGGING_DAILY_IMAGES",
   "MEDIA_TAGGING_ENABLED",
+  // the erasure answer's two sentences (os-mediatar-eltunt-kepek PR 3c): text for a person, not secrets
+  "MEDIATAR_ERASURE_AI_NOTE",
+  "MEDIATAR_ERASURE_BACKUP_NOTE",
   "MISSING_INVOICES_DRIVE_FOLDER_URL",
   // the payment intermediaries of the missing-invoices matching (acrobot 58103): a list of name patterns, not a secret
   "MISSING_INVOICES_PAYMENT_INTERMEDIARIES",

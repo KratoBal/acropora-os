@@ -243,6 +243,9 @@ const SURFACES: Surface[] = [
           name: "request",
           call: (u) => c.request({ assetIds: [ID], reference: "T-1" }, u),
         },
+        { name: "list", call: (u) => c.list(u) },
+        { name: "get", call: (u) => c.get("r1", u) },
+        { name: "immichDone", call: (u) => c.immichDone("r1", u) },
       ];
     },
   },

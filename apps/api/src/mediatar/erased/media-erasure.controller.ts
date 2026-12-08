@@ -1,4 +1,4 @@
-import { Body, Controller, Post } from "@nestjs/common";
+import { Body, Controller, Get, Param, Post } from "@nestjs/common";
 import { PERMISSIONS, type AuthenticatedUser } from "@acropora/types";
 
 import { CurrentUser } from "../../auth/decorators/current-user.decorator.js";
@@ -29,5 +29,41 @@ export class MediaErasureController {
   ) {
     requireInternalWriter(user, LIBRARY);
     return this.erasure.request(dto, user.id);
+  }
+
+  /** The requests, newest first: which still wait for the person's step in Immich, and which are past their 72 hours. */
+  @Get()
+  @RequirePermissions(
+    PERMISSIONS.MEDIATAR_VIEW,
+    PERMISSIONS.MEDIATAR_TAG,
+    PERMISSIONS.MEDIATAR_SHARE,
+  )
+  list(@CurrentUser() user: AuthenticatedUser) {
+    requireInternalWriter(user, LIBRARY);
+    return this.erasure.list();
+  }
+
+  /** One request, with the answer to the person (its two sentences from the settings, and whether it is complete). */
+  @Get(":id")
+  @RequirePermissions(
+    PERMISSIONS.MEDIATAR_VIEW,
+    PERMISSIONS.MEDIATAR_TAG,
+    PERMISSIONS.MEDIATAR_SHARE,
+  )
+  get(@Param("id") id: string, @CurrentUser() user: AuthenticatedUser) {
+    requireInternalWriter(user, LIBRARY);
+    return this.erasure.get(id);
+  }
+
+  /** The person's step in Immich done: marked only when the library shows none of the pictures and no link is left (409 otherwise). */
+  @Post(":id/immich-done")
+  @RequirePermissions(
+    PERMISSIONS.MEDIATAR_VIEW,
+    PERMISSIONS.MEDIATAR_TAG,
+    PERMISSIONS.MEDIATAR_SHARE,
+  )
+  immichDone(@Param("id") id: string, @CurrentUser() user: AuthenticatedUser) {
+    requireInternalWriter(user, LIBRARY);
+    return this.erasure.immichDone(id, user.id);
   }
 }

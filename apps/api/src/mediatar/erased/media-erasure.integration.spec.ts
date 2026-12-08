@@ -8,6 +8,7 @@ import { nincsMaradek } from "../../common/takaritas-leltar.js";
 import {
   ERASURE_TASK_SOURCE,
   MEDIA_ERASURE_AUDIT_ACTION,
+  MEDIA_ERASURE_DONE_AUDIT_ACTION,
   MediaErasureRepository,
 } from "./media-erasure.repository.js";
 
@@ -161,6 +162,18 @@ describe(
           }
         ).deleteMany({ where });
       if (requestId) {
+        await prisma.task.deleteMany({
+          where: {
+            source: ERASURE_TASK_SOURCE,
+            sourceRef: `erasure:${requestId}`,
+          },
+        });
+        await prisma.auditLog.deleteMany({
+          where: {
+            action: MEDIA_ERASURE_DONE_AUDIT_ACTION,
+            entityId: requestId,
+          },
+        });
         await prisma.auditLog.deleteMany({
           where: { action: MEDIA_ERASURE_AUDIT_ACTION, entityId: requestId },
         });
@@ -241,6 +254,14 @@ describe(
           shareLinksScrubbed: undefined,
           shareEventsScrubbed: undefined,
         },
+      );
+      const pending = await prisma.mediaErasureRequest.findUniqueOrThrow({
+        where: { id: requestId },
+      });
+      assert.deepEqual(
+        [...pending.linksPending].sort(),
+        [links.list!, links.album!].sort(),
+        "the links to revoke are on the request in the same transaction",
       );
       const request = await prisma.mediaErasureRequest.findUniqueOrThrow({
         where: { id: requestId },
@@ -347,8 +368,8 @@ describe(
         where: { id: requestId },
       });
       assert.deepEqual(
-        [request.linksRevoked, request.linksFailed],
-        [[links.list], [links.album]],
+        [request.linksRevoked, request.linksFailed, request.linksPending],
+        [[links.list], [links.album], []],
       );
       const task = {
         title: "t",
@@ -368,6 +389,63 @@ describe(
         where: { source: ERASURE_TASK_SOURCE, sourceRef: `erasure:${run}` },
       });
       assert.equal(made.dueAt?.getTime(), task.dueAt.getTime());
+    });
+
+    it("the done check's database side: the live links, the mark that closes the requester's task once, with an audit row; the list", async () => {
+      // the album link was not really revoked here: it is live, and it showed P1's album; the list link no longer names P1
+      assert.deepEqual(await repo.liveLinks([P1, P2], [links.album!]), [
+        links.album,
+      ]);
+      await repo.createTasks([
+        {
+          title: "t",
+          description: "d",
+          sourceRef: `erasure:${requestId}`,
+          assigneeId: users[0]!,
+          createdById: users[0]!,
+        },
+      ]);
+      const at = new Date();
+      assert.equal(await repo.markDone(requestId, users[1]!, at), true);
+      assert.equal(
+        await repo.markDone(requestId, users[1]!, at),
+        false,
+        "once",
+      );
+      const request = await prisma.mediaErasureRequest.findUniqueOrThrow({
+        where: { id: requestId },
+      });
+      assert.deepEqual(
+        [request.immichDoneAt?.getTime(), request.immichDoneById],
+        [at.getTime(), users[1]],
+      );
+      const task = await prisma.task.findFirstOrThrow({
+        where: {
+          source: ERASURE_TASK_SOURCE,
+          sourceRef: `erasure:${requestId}`,
+        },
+      });
+      assert.deepEqual(
+        [task.status, task.closedAt?.getTime(), task.closedById],
+        ["DONE", at.getTime(), users[1]],
+      );
+      assert.equal(
+        await prisma.auditLog.count({
+          where: {
+            action: MEDIA_ERASURE_DONE_AUDIT_ACTION,
+            entityId: requestId,
+          },
+        }),
+        1,
+      );
+      const listed = await repo.list(500);
+      assert.ok(listed.some((r) => r.id === requestId));
+      const times = listed.map((r) => r.requestedAt.getTime());
+      assert.deepEqual(
+        times,
+        [...times].sort((a, b) => b - a),
+        "newest first",
+      );
     });
   },
 );
