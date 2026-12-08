@@ -1,4 +1,9 @@
 import type {
+  MediaAssetCollectionView,
+  MediaCollectionCreateInput,
+  MediaCollectionMemberMode,
+  MediaCollectionUpdateInput,
+  MediaCollectionView,
   MediaDownloadLogResponse,
   MediaLibrarySearchResult,
   MediaLibraryStatus,
@@ -318,6 +323,78 @@ export const mediatarApi = {
       `/mediatar/downloads?${query.toString()}`,
       token,
       { signal },
+    );
+  },
+  /** A gyűjtemények (b4058c7e) név szerint, a pontos darabszámmal. */
+  collections(token: string, signal?: AbortSignal) {
+    return apiRequest<MediaCollectionView[]>("/mediatar/collections", token, {
+      signal,
+    });
+  },
+  createCollection(token: string, input: MediaCollectionCreateInput) {
+    return apiRequest<MediaCollectionView>("/mediatar/collections", token, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+  updateCollection(
+    token: string,
+    collectionId: string,
+    input: MediaCollectionUpdateInput,
+  ) {
+    return apiRequest<MediaCollectionView>(
+      `/mediatar/collections/${encodeURIComponent(collectionId)}`,
+      token,
+      { method: "PATCH", body: JSON.stringify(input) },
+    );
+  },
+  removeCollection(token: string, collectionId: string) {
+    return apiRequest<{ ok: true }>(
+      `/mediatar/collections/${encodeURIComponent(collectionId)}`,
+      token,
+      { method: "DELETE" },
+    );
+  },
+  /** Egy gyűjtemény képei: ugyanaz az alak, mint a keresésé (oldal, találatszám). */
+  collectionAssets(
+    token: string,
+    collectionId: string,
+    query: URLSearchParams,
+    signal?: AbortSignal,
+  ) {
+    return apiRequest<MediaLibrarySearchResult>(
+      `/mediatar/collections/${encodeURIComponent(collectionId)}/assets?${query}`,
+      token,
+      { signal },
+    );
+  },
+  /** Hol áll EGY kép az összes gyűjteményhez képest (szabály, kézzel betett, kézzel kivett). */
+  assetCollections(token: string, assetId: string, signal?: AbortSignal) {
+    return apiRequest<MediaAssetCollectionView[]>(
+      `/mediatar/assets/${encodeURIComponent(assetId)}/collections`,
+      token,
+      { signal },
+    );
+  },
+  /** Kézzel betenni vagy kivenni; a válasz a kép új állapota az összes gyűjteményhez képest. */
+  setCollectionMember(
+    token: string,
+    collectionId: string,
+    assetId: string,
+    mode: MediaCollectionMemberMode,
+  ) {
+    return apiRequest<MediaAssetCollectionView[]>(
+      `/mediatar/collections/${encodeURIComponent(collectionId)}/assets/${encodeURIComponent(assetId)}`,
+      token,
+      { method: "PUT", body: JSON.stringify({ mode }) },
+    );
+  },
+  /** Vissza a szabályhoz: a kézi sor törlődik. */
+  clearCollectionMember(token: string, collectionId: string, assetId: string) {
+    return apiRequest<MediaAssetCollectionView[]>(
+      `/mediatar/collections/${encodeURIComponent(collectionId)}/assets/${encodeURIComponent(assetId)}`,
+      token,
+      { method: "DELETE" },
     );
   },
   async thumbnail(

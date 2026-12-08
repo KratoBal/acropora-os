@@ -15,6 +15,7 @@ import {
 import {
   hasPermission,
   PERMISSIONS,
+  type MediaCollectionView,
   type MediaLibraryAsset,
   type MediaLibrarySearchResult,
   type MediaLibraryStatus,
@@ -26,6 +27,12 @@ import { useAuth } from "@/components/auth/auth-provider";
 import { PilotThemeRoot } from "@/components/pilot/pilot-ui";
 import { ApiError } from "@/lib/api/client";
 import { mediatarApi } from "@/lib/api/mediatar";
+import { MediaCollectionEditor } from "./media-collection-editor";
+import { MediaCollectionPanel } from "./media-collection-panel";
+import { MediaCollectionsBar } from "./media-collections-bar";
+import { collectionErrorMessage, ruleText } from "./media-collections-format";
+import { useMediaCollections } from "./use-media-collections";
+import { MEDIA_PAGE_SIZE } from "./mediatar-format";
 import { MediaTaggingStatus } from "./media-tagging-status";
 import { MediaUploadPanel } from "./media-upload-panel";
 import { MediaAssetLinks } from "./media-asset-links";
@@ -103,6 +110,8 @@ export function MediatarPage() {
     [params],
   );
   const page = urlPage(params);
+  // a gyűjtemény (b4058c7e) az URL-ben él: ha van, a lista az ő képeit mutatja, a szűrők nem látszanak
+  const collectionId = params.get("collection") ?? "";
 
   // a két szövegmező késleltetve írja az URL-t; a váltók és a dátumok azonnal
   const [text, setText] = useState(applied.text);
@@ -126,6 +135,10 @@ export function MediatarPage() {
   const [selected, setSelected] = useState<MediaLibraryAsset | null>(null);
   // az album megosztása (a mediatar.share jogúnak): a képtől független, az album-választóval
   const [sharingAlbum, setSharingAlbum] = useState(false);
+  // a gyűjtemény szerkesztője: új (`"new"`), egy meglévő, vagy zárva
+  const [editing, setEditing] = useState<MediaCollectionView | "new" | null>(
+    null,
+  );
   const [uploadEnabled, setUploadEnabled] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
   // once opened, the panel stays mounted: hiding it must not stop the pictures still going up
@@ -166,6 +179,14 @@ export function MediatarPage() {
   // Az albumok a szűrő választójához és az alapértelmezett albumhoz: a keresés megvárja őket, ha a címben nincs album (lásd effectiveAlbum).
   const { albums, ready: albumsReady } = useMediaAlbums(token, canView);
 
+  const {
+    collections,
+    ready: collectionsReady,
+    reload: reloadCollections,
+  } = useMediaCollections(token, canView);
+  const selectedCollection =
+    collections.find((item) => item.id === collectionId) ?? null;
+
   const tagActive = parseTagFilter(applied.tag) !== null;
   // a címkével az album csak akkor megy, ha ki van választva (a "bármelyik" az egész könyvtár); címke nélkül a választott album, vagy az alapértelmezett
   const album = tagActive
@@ -173,7 +194,8 @@ export function MediatarPage() {
       ? ""
       : applied.album
     : effectiveAlbum(applied.album, albums);
-  const searchReady = tagActive || applied.album !== "" || albumsReady;
+  const searchReady =
+    collectionId !== "" || tagActive || applied.album !== "" || albumsReady;
   const query = useMemo(
     () => mediaSearchParams({ ...applied, album }, page),
     [applied, album, page],
@@ -184,15 +206,31 @@ export function MediatarPage() {
       setLoading(true);
       setError(null);
       try {
-        setData(await mediatarApi.search(token, query, signal));
+        setData(
+          collectionId
+            ? await mediatarApi.collectionAssets(
+                token,
+                collectionId,
+                new URLSearchParams({
+                  page: String(page),
+                  size: String(MEDIA_PAGE_SIZE),
+                }),
+                signal,
+              )
+            : await mediatarApi.search(token, query, signal),
+        );
       } catch (cause) {
         if (!(cause instanceof DOMException && cause.name === "AbortError"))
-          setError(mediaErrorMessage(errorCode(cause)));
+          setError(
+            collectionId && cause instanceof ApiError
+              ? collectionErrorMessage(cause.status, cause.code)
+              : mediaErrorMessage(errorCode(cause)),
+          );
       } finally {
         if (!signal?.aborted) setLoading(false);
       }
     },
-    [canView, query, searchReady, token],
+    [canView, collectionId, page, query, searchReady, token],
   );
   useEffect(() => {
     const controller = new AbortController();
@@ -286,153 +324,209 @@ export function MediatarPage() {
       {/* the AI tagging's state (mediatar-cimkezes-allapot): closed, its summary line shows today's calls and what is left */}
       <MediaTaggingStatus token={token} />
 
-      <section className="rounded-2xl border border-pilot-grey-200 bg-white p-5">
-        <div className="flex flex-wrap items-center gap-3">
-          {tagActive ? (
-            <p className="min-w-[240px] flex-[2_1_320px] text-sm text-pilot-grey-600">
-              A címke-szűrő a szöveggel, a fajtával, a dátummal és a várossal
-              nem kombinálható; az albummal igen.
+      {/* the collections (b4058c7e): virtual folders made of tags, with a hand override */}
+      <MediaCollectionsBar
+        collections={collections}
+        selectedId={collectionId}
+        canCreate={canTag && vocabulary !== null}
+        onSelect={(id) => update({ collection: id || null, page: null })}
+        onCreate={() => setEditing("new")}
+      />
+
+      {collectionId ? (
+        <section
+          aria-label="A gyűjtemény"
+          className="space-y-1 rounded-2xl border border-pilot-grey-200 bg-white p-5"
+        >
+          {selectedCollection ? (
+            <>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <h2 className="text-base font-semibold text-pilot-grey-900">
+                  {selectedCollection.name}
+                </h2>
+                {canTag && vocabulary ? (
+                  <PilotButton
+                    variant="secondary"
+                    onClick={() => setEditing(selectedCollection)}
+                  >
+                    Szerkesztés
+                  </PilotButton>
+                ) : null}
+              </div>
+              {selectedCollection.description ? (
+                <p className="text-sm text-pilot-grey-700">
+                  {selectedCollection.description}
+                </p>
+              ) : null}
+              <p className="text-sm text-pilot-grey-600">
+                Szabály: {ruleText(selectedCollection.expression, vocabulary)}
+                {selectedCollection.included || selectedCollection.excluded
+                  ? `. Kézzel betett: ${selectedCollection.included}, kézzel kivett: ${selectedCollection.excluded}.`
+                  : "."}
+              </p>
+            </>
+          ) : collectionsReady ? (
+            <p className="text-sm text-pilot-grey-600">
+              Ez a gyűjtemény már nincs meg. Válassz másikat, vagy menj vissza
+              az összes képhez.
             </p>
           ) : (
-            <>
-              <div className="min-w-[240px] flex-[2_1_320px]">
-                <PilotInput
-                  aria-label={
-                    status?.smartSearch
-                      ? "Keresés a képek tartalmában"
-                      : "Keresés a fájlnévben"
-                  }
-                  value={text}
-                  onChange={setText}
-                  leadingIcon={<Icon name="search" size={17} />}
-                  placeholder={
-                    status?.smartSearch
-                      ? "Keresés a képek tartalmában…"
-                      : "Keresés a fájlnévben…"
-                  }
-                  className="h-10"
-                />
-              </div>
-              <PilotSelect
-                chevron
-                aria-label="Fajta"
-                value={applied.type}
-                onChange={(value) =>
-                  update({ type: value || null, page: null })
-                }
-                className="min-w-[160px] flex-[1_1_170px] [&_select]:h-10"
-              >
-                {MEDIA_TYPE_CHOICES.map((choice) => (
-                  <option key={choice.value} value={choice.value}>
-                    {choice.label}
-                  </option>
-                ))}
-              </PilotSelect>
-              <div className="min-w-[150px] flex-[1_1_160px]">
-                <PilotDateField
-                  aria-label="Ettől a naptól"
-                  value={applied.takenAfter}
-                  onChange={(value) =>
-                    update({ from: value || null, page: null })
-                  }
-                  placeholder="Ettől: ÉÉÉÉ. HH. NN."
-                />
-              </div>
-              <div className="min-w-[150px] flex-[1_1_160px]">
-                <PilotDateField
-                  aria-label="Eddig a napig"
-                  value={applied.takenBefore}
-                  onChange={(value) =>
-                    update({ to: value || null, page: null })
-                  }
-                  placeholder="Eddig: ÉÉÉÉ. HH. NN."
-                />
-              </div>
-              <div className="min-w-[140px] flex-[1_1_150px]">
-                <PilotInput
-                  aria-label="Város"
-                  value={city}
-                  onChange={setCity}
-                  placeholder="Város"
-                  className="h-10"
-                />
-              </div>
-            </>
+            <Skeleton className="h-10" />
           )}
-          {albums.length ? (
-            <PilotSelect
-              chevron
-              aria-label="Album"
-              value={album}
-              onChange={(value) => update({ album: value || null, page: null })}
-              className="min-w-[170px] flex-[1_1_190px] [&_select]:h-10"
-            >
-              {tagActive ? <option value="">Album: bármelyik</option> : null}
-              {albums.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name} ({item.assetCount})
-                </option>
-              ))}
-              {tagActive ? null : (
-                <option value={OWN_PICTURES}>
-                  Saját képek (albumon kívül)
-                </option>
-              )}
-              {album &&
-              album !== OWN_PICTURES &&
-              !albums.some((item) => item.id === album) ? (
-                <option value={album}>Album (már nem található)</option>
-              ) : null}
-            </PilotSelect>
-          ) : null}
-          {vocabulary ? (
-            <PilotSelect
-              chevron
-              aria-label="Címke"
-              value={tagActive ? applied.tag : ""}
-              onChange={(value) => {
-                // egy címke kiválasztása a szöveget, fajtát, dátumot és várost törli (azokkal nem kombinálható); az albumot megtartja: a címke
-                // azon belül keres, amit a képernyő épp mutatott (a saját képek nem album, azzal az egész könyvtár)
-                setText("");
-                setCity("");
-                update({
-                  tag: value || null,
-                  q: null,
-                  type: null,
-                  from: null,
-                  to: null,
-                  city: null,
-                  ...(value
-                    ? { album: album && album !== OWN_PICTURES ? album : null }
-                    : {}),
-                  page: null,
-                });
-              }}
-              className="min-w-[170px] flex-[1_1_190px] [&_select]:h-10"
-            >
-              <option value="">Címke: bármelyik</option>
-              {tagFilterGroups(vocabulary).map((group) => (
-                <optgroup key={group.kind} label={group.label}>
-                  {group.options.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
+        </section>
+      ) : (
+        <section className="rounded-2xl border border-pilot-grey-200 bg-white p-5">
+          <div className="flex flex-wrap items-center gap-3">
+            {tagActive ? (
+              <p className="min-w-[240px] flex-[2_1_320px] text-sm text-pilot-grey-600">
+                A címke-szűrő a szöveggel, a fajtával, a dátummal és a várossal
+                nem kombinálható; az albummal igen.
+              </p>
+            ) : (
+              <>
+                <div className="min-w-[240px] flex-[2_1_320px]">
+                  <PilotInput
+                    aria-label={
+                      status?.smartSearch
+                        ? "Keresés a képek tartalmában"
+                        : "Keresés a fájlnévben"
+                    }
+                    value={text}
+                    onChange={setText}
+                    leadingIcon={<Icon name="search" size={17} />}
+                    placeholder={
+                      status?.smartSearch
+                        ? "Keresés a képek tartalmában…"
+                        : "Keresés a fájlnévben…"
+                    }
+                    className="h-10"
+                  />
+                </div>
+                <PilotSelect
+                  chevron
+                  aria-label="Fajta"
+                  value={applied.type}
+                  onChange={(value) =>
+                    update({ type: value || null, page: null })
+                  }
+                  className="min-w-[160px] flex-[1_1_170px] [&_select]:h-10"
+                >
+                  {MEDIA_TYPE_CHOICES.map((choice) => (
+                    <option key={choice.value} value={choice.value}>
+                      {choice.label}
                     </option>
                   ))}
-                </optgroup>
-              ))}
-            </PilotSelect>
-          ) : null}
-          {filtered ? (
-            <button
-              type="button"
-              onClick={clearFilters}
-              className="ml-auto cursor-pointer whitespace-nowrap text-xs text-pilot-accent-warm-text hover:underline"
-            >
-              Szűrők törlése
-            </button>
-          ) : null}
-        </div>
-      </section>
+                </PilotSelect>
+                <div className="min-w-[150px] flex-[1_1_160px]">
+                  <PilotDateField
+                    aria-label="Ettől a naptól"
+                    value={applied.takenAfter}
+                    onChange={(value) =>
+                      update({ from: value || null, page: null })
+                    }
+                    placeholder="Ettől: ÉÉÉÉ. HH. NN."
+                  />
+                </div>
+                <div className="min-w-[150px] flex-[1_1_160px]">
+                  <PilotDateField
+                    aria-label="Eddig a napig"
+                    value={applied.takenBefore}
+                    onChange={(value) =>
+                      update({ to: value || null, page: null })
+                    }
+                    placeholder="Eddig: ÉÉÉÉ. HH. NN."
+                  />
+                </div>
+                <div className="min-w-[140px] flex-[1_1_150px]">
+                  <PilotInput
+                    aria-label="Város"
+                    value={city}
+                    onChange={setCity}
+                    placeholder="Város"
+                    className="h-10"
+                  />
+                </div>
+              </>
+            )}
+            {albums.length ? (
+              <PilotSelect
+                chevron
+                aria-label="Album"
+                value={album}
+                onChange={(value) =>
+                  update({ album: value || null, page: null })
+                }
+                className="min-w-[170px] flex-[1_1_190px] [&_select]:h-10"
+              >
+                {tagActive ? <option value="">Album: bármelyik</option> : null}
+                {albums.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name} ({item.assetCount})
+                  </option>
+                ))}
+                {tagActive ? null : (
+                  <option value={OWN_PICTURES}>
+                    Saját képek (albumon kívül)
+                  </option>
+                )}
+                {album &&
+                album !== OWN_PICTURES &&
+                !albums.some((item) => item.id === album) ? (
+                  <option value={album}>Album (már nem található)</option>
+                ) : null}
+              </PilotSelect>
+            ) : null}
+            {vocabulary ? (
+              <PilotSelect
+                chevron
+                aria-label="Címke"
+                value={tagActive ? applied.tag : ""}
+                onChange={(value) => {
+                  // egy címke kiválasztása a szöveget, fajtát, dátumot és várost törli (azokkal nem kombinálható); az albumot megtartja: a címke
+                  // azon belül keres, amit a képernyő épp mutatott (a saját képek nem album, azzal az egész könyvtár)
+                  setText("");
+                  setCity("");
+                  update({
+                    tag: value || null,
+                    q: null,
+                    type: null,
+                    from: null,
+                    to: null,
+                    city: null,
+                    ...(value
+                      ? {
+                          album: album && album !== OWN_PICTURES ? album : null,
+                        }
+                      : {}),
+                    page: null,
+                  });
+                }}
+                className="min-w-[170px] flex-[1_1_190px] [&_select]:h-10"
+              >
+                <option value="">Címke: bármelyik</option>
+                {tagFilterGroups(vocabulary).map((group) => (
+                  <optgroup key={group.kind} label={group.label}>
+                    {group.options.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </PilotSelect>
+            ) : null}
+            {filtered ? (
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="ml-auto cursor-pointer whitespace-nowrap text-xs text-pilot-accent-warm-text hover:underline"
+              >
+                Szűrők törlése
+              </button>
+            ) : null}
+          </div>
+        </section>
+      )}
 
       {error ? (
         <Alert
@@ -494,7 +588,8 @@ export function MediatarPage() {
             <div className="flex flex-col gap-3 rounded-2xl border border-pilot-grey-200 bg-white px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
               <p className="text-xs text-pilot-grey-500">
                 {data.totalIsExact ? "" : "több mint "}
-                {data.total.toLocaleString("hu-HU")} találat
+                {data.total.toLocaleString("hu-HU")}{" "}
+                {collectionId ? "kép" : "találat"}
               </p>
               <Pagination
                 position="bottom"
@@ -512,13 +607,18 @@ export function MediatarPage() {
             <p className="text-base font-semibold text-pilot-grey-700">
               {data.page > 1
                 ? "Ezen az oldalon nincs találat"
-                : filtered || (album && album !== OWN_PICTURES)
-                  ? "Nincs találat"
-                  : albums.length
-                    ? "A saját képek között nincs találat"
-                    : "A fotótár üres"}
+                : collectionId
+                  ? "Ebben a gyűjteményben nincs kép"
+                  : filtered || (album && album !== OWN_PICTURES)
+                    ? "Nincs találat"
+                    : albums.length
+                      ? "A saját képek között nincs találat"
+                      : "A fotótár üres"}
             </p>
-            {data.page === 1 && album === OWN_PICTURES && albums.length ? (
+            {data.page === 1 &&
+            !collectionId &&
+            album === OWN_PICTURES &&
+            albums.length ? (
               <p className="text-sm text-pilot-grey-500">
                 A könyvtár képei albumokban vannak: válassz egy albumot a
                 szűrősávban.
@@ -532,7 +632,7 @@ export function MediatarPage() {
               >
                 Vissza az első oldalra
               </PilotButton>
-            ) : filtered ? (
+            ) : filtered && !collectionId ? (
               <PilotButton variant="secondary" onClick={clearFilters}>
                 Szűrők törlése
               </PilotButton>
@@ -556,7 +656,31 @@ export function MediatarPage() {
           vocabulary={vocabulary}
           canTag={canTag}
           canShare={canShare}
+          onCollectionsChanged={() => {
+            reloadCollections();
+            // a kézi jelölés a nyitott gyűjtemény listáját is mozdítja
+            if (collectionId) void load();
+          }}
           onClose={() => setSelected(null)}
+        />
+      ) : null}
+
+      {editing && vocabulary ? (
+        <MediaCollectionEditor
+          token={token}
+          vocabulary={vocabulary}
+          collection={editing === "new" ? null : editing}
+          onClose={() => setEditing(null)}
+          onSaved={(saved) => {
+            setEditing(null);
+            reloadCollections();
+            update({ collection: saved.id, page: null });
+          }}
+          onRemoved={(id) => {
+            setEditing(null);
+            reloadCollections();
+            if (id === collectionId) update({ collection: null, page: null });
+          }}
         />
       ) : null}
     </PilotThemeRoot>
@@ -571,6 +695,7 @@ function MediaDetail({
   vocabulary,
   canTag,
   canShare,
+  onCollectionsChanged,
   onClose,
 }: {
   token: string;
@@ -579,6 +704,7 @@ function MediaDetail({
   vocabulary: MediaTagVocabulary | null;
   canTag: boolean;
   canShare: boolean;
+  onCollectionsChanged: () => void;
   onClose: () => void;
 }) {
   const closeRef = useRef<HTMLButtonElement | null>(null);
@@ -675,6 +801,14 @@ function MediaDetail({
               assetId={asset.id}
               vocabulary={vocabulary}
               canTag={canTag}
+            />
+          ) : null}
+          {vocabulary ? (
+            <MediaCollectionPanel
+              token={token}
+              assetId={asset.id}
+              canTag={canTag}
+              onChanged={onCollectionsChanged}
             />
           ) : null}
           {canShare ? (
