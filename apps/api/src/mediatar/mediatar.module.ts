@@ -3,6 +3,10 @@ import { Module } from "@nestjs/common";
 import { ErasedFilteringImmichClient } from "./erased/erased-filtering-immich.client.js";
 import { MediaErasedRegistry } from "./erased/media-erased.registry.js";
 import { MediaErasureController } from "./erased/media-erasure.controller.js";
+import {
+  MEDIA_ERASURE_NOTES,
+  erasureNotesFromEnv,
+} from "./erased/media-erasure.notes.js";
 import { MediaErasureRepository } from "./erased/media-erasure.repository.js";
 import { MediaErasureService } from "./erased/media-erasure.service.js";
 import { ImmichClient } from "./immich.client.js";
@@ -81,6 +85,11 @@ import { mediaUploaderFromEnv } from "./upload/media-uploader.provider.js";
     MediaErasedRegistry,
     MediaErasureRepository,
     MediaErasureService,
+    // the erasure answer's two sentences, from the settings (os-mediatar-eltunt-kepek PR 3c)
+    {
+      provide: MEDIA_ERASURE_NOTES,
+      useFactory: () => erasureNotesFromEnv(process.env),
+    },
     {
       provide: ImmichClient,
       useFactory: (erased: MediaErasedRegistry) =>

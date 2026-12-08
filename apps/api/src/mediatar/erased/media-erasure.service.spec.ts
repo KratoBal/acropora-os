@@ -84,7 +84,10 @@ function build(opts: { albumsDown?: boolean; refuse?: string[] } = {}) {
     },
   } as unknown as MediaErasureRepository;
   return {
-    service: new MediaErasureService(client, erased, shares, repo),
+    service: new MediaErasureService(client, erased, shares, repo, {
+      backup: null,
+      ai: "ai",
+    }),
     steps,
     tasks,
     recorded: () => recorded,

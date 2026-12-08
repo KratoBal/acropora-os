@@ -1,14 +1,25 @@
-import { Injectable } from "@nestjs/common";
+import {
+  ConflictException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from "@nestjs/common";
 
 import { ImmichApiError } from "../immich-api.error.js";
 import { ImmichClient } from "../immich.client.js";
 import { mapLimited } from "../map-limited.js";
 import { MediaShareService } from "../media-share.service.js";
 import { httpFor } from "../mediatar.service.js";
+import { ErasedFilteringImmichClient } from "./erased-filtering-immich.client.js";
 import { MediaErasedRegistry } from "./media-erased.registry.js";
+import {
+  MEDIA_ERASURE_NOTES,
+  type ErasureNotes,
+} from "./media-erasure.notes.js";
 import {
   MediaErasureRepository,
   type ErasureCounts,
+  type ErasureRequestRow,
   type ErasureTask,
 } from "./media-erasure.repository.js";
 
@@ -16,6 +27,32 @@ import {
 export const ERASURE_IMMICH_STEP_MS = 72 * 60 * 60_000;
 /** At most this many asks of the library at once. */
 const LIBRARY_CONCURRENCY = 5;
+
+/** At most this many requests the list shows. */
+const LIST_LIMIT = 100;
+
+/** A request as it stands (the list, one request, the done mark). */
+export interface MediaErasureRecord {
+  id: string;
+  reference: string;
+  assetIds: string[];
+  requestedAt: string;
+  immichStepDueAt: string;
+  /** waiting_in_immich until a person deleted the pictures in Immich and the library showed none of them. */
+  state: "waiting_in_immich" | "done";
+  /** Waiting past the 72 hours. */
+  overdue: boolean;
+  immichDoneAt: string | null;
+  linksPending: string[];
+  linksRevoked: string[];
+  linksFailed: string[];
+  /** The answer to the person: the two sentences from the settings; `complete` only when both are set. */
+  answer: {
+    backupNote: string | null;
+    aiNote: string | null;
+    complete: boolean;
+  };
+}
 
 /** What the request answers. */
 export interface MediaErasureRequestView {
@@ -50,6 +87,7 @@ export class MediaErasureService {
     private readonly erased: MediaErasedRegistry,
     private readonly shares: MediaShareService,
     private readonly erasures: MediaErasureRepository,
+    @Inject(MEDIA_ERASURE_NOTES) private readonly notes: ErasureNotes,
   ) {}
 
   async request(
@@ -131,6 +169,95 @@ export class MediaErasureService {
       linksRevoked: revoked,
       linksFailed: failed,
       immichStepDueAt: due.toISOString(),
+    };
+  }
+
+  /** The requests, newest first. */
+  async list(now: Date = new Date()): Promise<MediaErasureRecord[]> {
+    return (await this.erasures.list(LIST_LIMIT)).map((row) =>
+      this.record(row, now),
+    );
+  }
+
+  async get(id: string, now: Date = new Date()): Promise<MediaErasureRecord> {
+    return this.record(await this.row(id), now);
+  }
+
+  /**
+   * THE IMMICH STEP DONE (PR 3c; barracuda 69045 and on #3333). A person says the pictures were deleted in Immich; it is marked only when
+   * the library itself shows none of them any more (asked past the gate, `stillInLibrary`: a 200 is surely not done), no OS link that
+   * named one is live (a link the library refused to revoke included), and no link is left pending (the process did not stop between
+   * the request's transaction and its revocations). Otherwise 409, naming what is left. Marking closes the requester's task, with an
+   * audit row. A request already marked answers as it is.
+   */
+  async immichDone(
+    id: string,
+    userId: string,
+    now: Date = new Date(),
+  ): Promise<MediaErasureRecord> {
+    const row = await this.row(id);
+    if (row.immichDoneAt) return this.record(row, now);
+    if (row.linksPending.length > 0)
+      throw new ConflictException({
+        message:
+          "the request still has share links to revoke: the process stopped before them",
+        code: "links_pending",
+        linksPending: row.linksPending,
+      });
+    if (!(this.client instanceof ErasedFilteringImmichClient))
+      throw new Error("the erasure check needs the library gate");
+    const gate = this.client;
+    const shown = await this.library(() =>
+      mapLimited(row.assetIds, LIBRARY_CONCURRENCY, (assetId) =>
+        gate.stillInLibrary(assetId),
+      ),
+    );
+    const stillInLibrary = row.assetIds.filter((_, i) => shown[i]);
+    const liveLinks = await this.erasures.liveLinks(
+      row.assetIds,
+      row.linksFailed,
+    );
+    if (stillInLibrary.length > 0 || liveLinks.length > 0)
+      throw new ConflictException({
+        message:
+          "not done: the library still shows a picture, or a share link that showed one is live",
+        code: "not_done",
+        stillInLibrary,
+        liveLinks,
+      });
+    await this.erasures.markDone(id, userId, now);
+    return this.record(await this.row(id), now);
+  }
+
+  private async row(id: string): Promise<ErasureRequestRow> {
+    const row = await this.erasures.find(id);
+    if (!row)
+      throw new NotFoundException({
+        message: "there is no such erasure request",
+        code: "not_found",
+      });
+    return row;
+  }
+
+  private record(row: ErasureRequestRow, now: Date): MediaErasureRecord {
+    const due = new Date(row.requestedAt.getTime() + ERASURE_IMMICH_STEP_MS);
+    return {
+      id: row.id,
+      reference: row.reference,
+      assetIds: row.assetIds,
+      requestedAt: row.requestedAt.toISOString(),
+      immichStepDueAt: due.toISOString(),
+      state: row.immichDoneAt ? "done" : "waiting_in_immich",
+      overdue: row.immichDoneAt === null && now.getTime() > due.getTime(),
+      immichDoneAt: row.immichDoneAt?.toISOString() ?? null,
+      linksPending: row.linksPending,
+      linksRevoked: row.linksRevoked,
+      linksFailed: row.linksFailed,
+      answer: {
+        backupNote: this.notes.backup,
+        aiNote: this.notes.ai,
+        complete: this.notes.backup !== null && this.notes.ai !== null,
+      },
     };
   }
 

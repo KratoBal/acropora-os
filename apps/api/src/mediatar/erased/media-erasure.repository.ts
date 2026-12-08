@@ -3,6 +3,23 @@ import { prisma } from "@acropora/database";
 
 /** The audit action of one erasure request: its id as the entity, the reference, the pictures and the counts in the metadata. */
 export const MEDIA_ERASURE_AUDIT_ACTION = "MEDIATAR_ERASURE_REQUEST";
+/** The audit action of an erasure request's Immich step marked done (the library showed none of its pictures). */
+export const MEDIA_ERASURE_DONE_AUDIT_ACTION = "MEDIATAR_ERASURE_DONE";
+
+/** One erasure request, as it is read back. */
+export interface ErasureRequestRow {
+  id: string;
+  reference: string;
+  assetIds: string[];
+  requestedById: string;
+  requestedAt: Date;
+  linksPending: string[];
+  linksRevoked: string[];
+  linksFailed: string[];
+  immichDoneAt: Date | null;
+  immichDoneById: string | null;
+}
+
 /** The task source of an erasure request's tasks (the person's step in Immich, a revoked link told to its maker). */
 export const ERASURE_TASK_SOURCE = "MEDIATAR_ERASURE";
 
@@ -137,17 +154,22 @@ export class MediaErasureRepository {
           metadata: { reference: input.reference, assetIds: ids, ...counts },
         },
       });
+      const live = shared.filter((link) => link.revokedAt === null);
+      // the links still to revoke, on the request in the same transaction: if the process stops before they are revoked, they show
+      // here, and the done check refuses (barracuda on #3333)
+      await tx.mediaErasureRequest.update({
+        where: { id: request.id },
+        data: { linksPending: live.map((link) => link.id) },
+      });
       return {
         requestId: request.id,
         counts,
-        linksToRevoke: shared
-          .filter((link) => link.revokedAt === null)
-          .map(({ id, createdById }) => ({ id, createdById })),
+        linksToRevoke: live.map(({ id, createdById }) => ({ id, createdById })),
       };
     });
   }
 
-  /** Which links the library revoked for the request, and which it would not (they wait on the requester's task). */
+  /** Which links the library revoked for the request, and which it would not (they wait on the requester's task); none is pending then. */
   async recordLinks(
     requestId: string,
     revoked: readonly string[],
@@ -155,7 +177,99 @@ export class MediaErasureRepository {
   ): Promise<void> {
     await prisma.mediaErasureRequest.update({
       where: { id: requestId },
-      data: { linksRevoked: [...revoked], linksFailed: [...failed] },
+      data: {
+        linksRevoked: [...revoked],
+        linksFailed: [...failed],
+        linksPending: [],
+      },
+    });
+  }
+
+  find(id: string): Promise<ErasureRequestRow | null> {
+    return prisma.mediaErasureRequest.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        reference: true,
+        assetIds: true,
+        requestedById: true,
+        requestedAt: true,
+        linksPending: true,
+        linksRevoked: true,
+        linksFailed: true,
+        immichDoneAt: true,
+        immichDoneById: true,
+      },
+    });
+  }
+
+  /** The requests, newest first, at most `limit`. */
+  list(limit: number): Promise<ErasureRequestRow[]> {
+    return prisma.mediaErasureRequest.findMany({
+      orderBy: [{ requestedAt: "desc" }, { id: "asc" }],
+      take: limit,
+      select: {
+        id: true,
+        reference: true,
+        assetIds: true,
+        requestedById: true,
+        requestedAt: true,
+        linksPending: true,
+        linksRevoked: true,
+        linksFailed: true,
+        immichDoneAt: true,
+        immichDoneById: true,
+      },
+    });
+  }
+
+  /** The OS share links still live that name one of these pictures, or are one of `linkIds` (the ones the library refused to revoke). */
+  async liveLinks(
+    assetIds: readonly string[],
+    linkIds: readonly string[],
+  ): Promise<string[]> {
+    const rows = await prisma.mediaShareLink.findMany({
+      where: {
+        revokedAt: null,
+        OR: [
+          { assetIds: { hasSome: [...assetIds] } },
+          { id: { in: [...linkIds] } },
+        ],
+      },
+      orderBy: { id: "asc" },
+      select: { id: true },
+    });
+    return rows.map((row) => row.id);
+  }
+
+  /**
+   * THE IMMICH STEP DONE (PR 3c), after the library was asked: the request marked, the requester's task closed, one audit row, in one
+   * transaction. A request already marked is left as it is (false).
+   */
+  async markDone(id: string, userId: string, at: Date): Promise<boolean> {
+    return prisma.$transaction(async (tx) => {
+      const marked = await tx.mediaErasureRequest.updateMany({
+        where: { id, immichDoneAt: null },
+        data: { immichDoneAt: at, immichDoneById: userId },
+      });
+      if (marked.count === 0) return false;
+      await tx.task.updateMany({
+        where: {
+          source: ERASURE_TASK_SOURCE,
+          sourceRef: `erasure:${id}`,
+          status: "OPEN",
+        },
+        data: { status: "DONE", closedAt: at, closedById: userId },
+      });
+      await tx.auditLog.create({
+        data: {
+          userId,
+          action: MEDIA_ERASURE_DONE_AUDIT_ACTION,
+          entityType: "MediaErasureRequest",
+          entityId: id,
+        },
+      });
+      return true;
     });
   }
 
