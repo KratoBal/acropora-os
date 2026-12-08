@@ -6,6 +6,8 @@ import { mediaTaxonWithDescendants } from "@acropora/types";
 
 import { integrationDatabaseGate } from "../../common/integration-database.js";
 import { nincsMaradek } from "../../common/takaritas-leltar.js";
+import type { MediaTagKind } from "@acropora/types";
+
 import { MediaTagRepository } from "./media-tag.repository.js";
 
 /*
@@ -20,6 +22,20 @@ const gate = integrationDatabaseGate(process.env);
 describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
   const tag = `${Date.now() % 100_000_000}`.padStart(8, "0");
   const repo = new MediaTagRepository();
+  // one kind's keys, the way the search asks it now: a one-term ANY expression on assetIdsMatching (the old one-tag query is gone)
+  const withTag = (
+    kind: MediaTagKind,
+    keys: string[],
+    page: number,
+    size: number,
+    within?: readonly string[],
+  ) =>
+    repo.assetIdsMatching(
+      { match: "any", terms: [{ kind, keys }] },
+      page,
+      size,
+      within ? { within } : {},
+    );
   const asset = (n: string) => `0000${tag}-0000-4000-8000-0000000000${n}`;
   const A = asset("0a");
   const B = asset("0b");
@@ -255,7 +271,7 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
       "AI:TAXON:ACROPORA:rejected",
       "AI:TAXON:SURGEONFISH",
     ]);
-    const found = await repo.assetIdsWithTag(
+    const found = await withTag(
       "TAXON",
       mediaTaxonWithDescendants("ACROPORA"),
       1,
@@ -306,7 +322,7 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
     );
     const cTag = (await repo.listByAsset(C))[0]!;
     await repo.setRejected(cTag.id, { at: new Date(), byId: "u1" });
-    const found = await repo.assetIdsWithTag(
+    const found = await withTag(
       "TAXON",
       ["ACROPORA", "ACROPORA_TENUIS"],
       1,
@@ -316,39 +332,19 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
     assert.deepEqual(ours, [A]);
     // FISH on A is turned down: A is not a FISH picture
     assert.deepEqual(
-      (await repo.assetIdsWithTag("TAXON", ["FISH"], 1, 200)).ids.filter((id) =>
+      (await withTag("TAXON", ["FISH"], 1, 200)).ids.filter((id) =>
         ASSETS.includes(id),
       ),
       [],
     );
     // a page and the next one never repeat an id, and their union is the first two-row page
-    const both = await repo.assetIdsWithTag(
-      "QUALITY",
-      ["SHARP", "BLOWN_OUT"],
-      1,
-      2,
-    );
-    const p1 = await repo.assetIdsWithTag(
-      "QUALITY",
-      ["SHARP", "BLOWN_OUT"],
-      1,
-      1,
-    );
-    const p2 = await repo.assetIdsWithTag(
-      "QUALITY",
-      ["SHARP", "BLOWN_OUT"],
-      2,
-      1,
-    );
+    const both = await withTag("QUALITY", ["SHARP", "BLOWN_OUT"], 1, 2);
+    const p1 = await withTag("QUALITY", ["SHARP", "BLOWN_OUT"], 1, 1);
+    const p2 = await withTag("QUALITY", ["SHARP", "BLOWN_OUT"], 2, 1);
     assert.deepEqual([...p1.ids, ...p2.ids], both.ids.slice(0, 2));
     assert.equal(both.total, p1.total);
     // the total is its own count, and it is the number of distinct pictures: the whole set in one page agrees with it
-    const all = await repo.assetIdsWithTag(
-      "QUALITY",
-      ["SHARP", "BLOWN_OUT"],
-      1,
-      200,
-    );
+    const all = await withTag("QUALITY", ["SHARP", "BLOWN_OUT"], 1, 200);
     assert.equal(all.total, all.ids.length);
     assert.equal(new Set(all.ids).size, all.ids.length);
     assert.ok(all.ids.includes(B));
@@ -356,41 +352,29 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
 
   it("the search within a set of pictures (an album's): the page and the exact total are over that set only", async () => {
     const quality = ["SHARP", "BLOWN_OUT"];
-    const all = await repo.assetIdsWithTag("QUALITY", quality, 1, 200);
+    const all = await withTag("QUALITY", quality, 1, 200);
     assert.ok(all.ids.includes(B));
     // only B: B is found, and the count is B alone
-    const onlyB = await repo.assetIdsWithTag("QUALITY", quality, 1, 200, [B]);
+    const onlyB = await withTag("QUALITY", quality, 1, 200, [B]);
     assert.deepEqual([onlyB.ids, onlyB.total], [[B], 1]);
     // everything but B: B is not in the page and not in the count
     const rest = all.ids.filter((id) => id !== B);
-    const withoutB = await repo.assetIdsWithTag(
-      "QUALITY",
-      quality,
-      1,
-      200,
-      rest,
-    );
+    const withoutB = await withTag("QUALITY", quality, 1, 200, rest);
     assert.deepEqual([...withoutB.ids].sort(), [...rest].sort());
     assert.equal(withoutB.total, rest.length);
     // the whole set as the set is the search without a set; an empty or a foreign set finds nothing
-    const whole = await repo.assetIdsWithTag(
-      "QUALITY",
-      quality,
-      1,
-      200,
-      all.ids,
-    );
+    const whole = await withTag("QUALITY", quality, 1, 200, all.ids);
     assert.deepEqual([whole.ids, whole.total], [all.ids, all.total]);
+    assert.deepEqual(await withTag("QUALITY", quality, 1, 200, []), {
+      ids: [],
+      total: 0,
+    });
     assert.deepEqual(
-      await repo.assetIdsWithTag("QUALITY", quality, 1, 200, []),
-      { ids: [], total: 0 },
-    );
-    assert.deepEqual(
-      await repo.assetIdsWithTag("QUALITY", quality, 1, 200, ["no-such-asset"]),
+      await withTag("QUALITY", quality, 1, 200, ["no-such-asset"]),
       { ids: [], total: 0 },
     );
     // a page inside the set is one row, and the total stays the set's
-    const page = await repo.assetIdsWithTag("QUALITY", quality, 1, 1, all.ids);
+    const page = await withTag("QUALITY", quality, 1, 1, all.ids);
     assert.equal(page.ids.length, 1);
     assert.equal(page.total, all.total);
   });

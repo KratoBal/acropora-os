@@ -158,47 +158,6 @@ export class MediaTagRepository {
   }
 
   /**
-   * The pictures that carry one of the keys: a person's tag, or an AI tag nobody turned down. Newest tag first, the asset id breaking
-   * a tie, so the pages are stable. The page is read with skip/take and the total with its own COUNT(DISTINCT): a large group (all
-   * the fish) is never read whole for one page (barracuda on #3275).
-   */
-  async assetIdsWithTag(
-    kind: MediaTagKind,
-    keys: string[],
-    page: number,
-    size: number,
-    /** Only these pictures count (an album's, for the search that combines a tag with an album): the page AND the total are over them. */
-    within?: readonly string[],
-  ): Promise<{ ids: string[]; total: number }> {
-    if (keys.length === 0 || within?.length === 0) return { ids: [], total: 0 };
-    const where = {
-      kind,
-      key: { in: keys },
-      ...(within ? { assetId: { in: [...within] } } : {}),
-      OR: [{ source: "HUMAN" as const }, { rejectedAt: null }],
-    };
-    const [groups, counted] = await Promise.all([
-      prisma.mediaAssetTag.groupBy({
-        by: ["assetId"],
-        where,
-        _max: { createdAt: true },
-        orderBy: [{ _max: { createdAt: "desc" } }, { assetId: "asc" }],
-        skip: (page - 1) * size,
-        take: size,
-      }),
-      prisma.$queryRaw<{ total: bigint }[]>(Prisma.sql`
-        SELECT COUNT(DISTINCT "assetId") AS total FROM "MediaAssetTag"
-        WHERE "kind" = ${kind}::"MediaTagKind" AND "key" = ANY(${keys}::text[])
-          ${within ? Prisma.sql`AND "assetId" = ANY(${[...within]}::text[])` : Prisma.empty}
-          AND ("source" = 'HUMAN' OR "rejectedAt" IS NULL)`),
-    ]);
-    return {
-      ids: groups.map((g) => g.assetId),
-      total: Number(counted[0]?.total ?? 0),
-    };
-  }
-
-  /**
    * THE PICTURES OF A TAG EXPRESSION (card 5fe0bd74), a page of ids and the exact total. A term is a kind and the keys it finds (a taxon
    * with everything under it: the service expands it). `any`: a picture with a tag of any term. `all`: a picture with a tag of EVERY
    * term, measured term by term (`bool_or` per term), so one tag that falls under two terms (a genus and its species asked together)
