@@ -209,6 +209,13 @@ true when a re-run names ACROPORA_AUSTERA, because the search for a genus counts
 written. (Before this rule a key the picture already had from the AI stayed as it was, with the FIRST answer's confidence, and an AI tag the new answer did not say stayed too: a live Amphiprion ocellaris kept a
 PREMNAS_BIACULEATUS tag at MEDIUM beside the right species.)
 
+**No group or genus beside a taxon under it (card f29e1f81).** The answer's taxa pass `withoutParentTaxa` before they are written: a taxon that is ABOVE another taxon of the picture (through any number of levels of the chain, so a
+missing middle level does not hide it) is left out, whether the other one is in the same answer or is a taxon a PERSON put on the picture. FISH beside CENTROPYGE_LORICULA and the genus ZEBRASOMA beside ZEBRASOMA_XANTHURUM,
+measured on the stage test album on 2026-12-08, were doubles left by runs from before the replace rule (the old code kept the earlier run's tags; none of the 170 recorded dry-run answers, as the service returned them, holds a genus with its own species in ONE
+answer, and the AI service's guard drops a parent of a given taxon, `PARENT_OF_GIVEN`, as the run rows show). The AI service's guard is not taken on trust: the OS applies the same rule to what it writes, and it also sees what a
+person put there, which the service cannot. A person's group does not hold back the AI's species under it (both stay), and a person's tag is never touched. Not done: a person who ADDS a species over an AI group tag leaves
+that AI group standing (deleting an AI tag is not a person's act here, and rejecting it would say "no"); and tags already written by older runs stay until the picture is re-run.
+
 **To start it on the test album** (one picture a request, a paid call each, under the daily ceiling, `MEDIA_TAGGING_ENABLED=true` and `MEDIA_TAGGING_ALBUM_ID` set): `POST /mediatar/tagging/runs` with
 `{"assetIds": ["<picture id>"], "imageSize": "preview", "detail": "low", "force": true}` (and `"apply": false` first, to see the answer on the run row without writing a tag). The picture must be in the tagging album
 (`NOT_IN_TAGGING_ALBUM` otherwise: `force` does not pass that gate). The run row has the input tokens, which is the measurement of the cost above.

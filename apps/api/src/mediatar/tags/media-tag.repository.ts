@@ -11,6 +11,7 @@ import {
 } from "@acropora/types";
 
 import type { TaggerTag } from "./media-tagger.js";
+import { withoutParentTaxa } from "./taxon-chain.js";
 
 export interface MediaTagRow {
   id: string;
@@ -477,7 +478,9 @@ export class MediaTagRepository {
    * picture had a wrong species from an earlier run, and a re-run that names the right one must not leave it beside it), and a key the new answer says
    * again takes the NEW confidence (the old rule, `skipDuplicates` over a key already there, kept the first answer's). A person's tags are never
    * touched; a tag a person turned down stays turned down (its row stays, so the same key is not written again). And a taxon UNDER one a person turned
-   * down is not written at all: "this is not an Acropora" stays true when a re-run names a species of it.
+   * down is not written at all: "this is not an Acropora" stays true when a re-run names a species of it. And NO TAXON IS WRITTEN BESIDE ONE UNDER IT
+   * (`withoutParentTaxa`): an answer that says a species and its genus keeps the species, and an answer's group or genus above a taxon a person put
+   * on the picture is not written.
    */
   async applyAiTags(
     assetId: string,
@@ -500,11 +503,20 @@ export class MediaTagRepository {
     );
     // A taxon under one a person turned down is not written: "this is not an Acropora" stays true when a rerun names a species of it (the
     // search counts a genus's species, so the picture would be found again under the genus). A turned-down group shuts its whole branch.
-    const tags = answered.filter(
+    const allowed = answered.filter(
       (t) =>
         t.kind !== "TAXON" ||
         !mediaTaxonAncestors(t.key).some((a) => turnedDown.has(a)),
     );
+    // No group or genus beside a taxon under it (card f29e1f81): not within the answer, and not above a taxon a PERSON put on the picture
+    // (a person's tag is never touched, so the AI's upper one is the one left out)
+    const personsTaxa = (
+      await prisma.mediaAssetTag.findMany({
+        where: { assetId, kind: "TAXON", source: "HUMAN" },
+        select: { key: true },
+      })
+    ).map((r) => r.key);
+    const tags = withoutParentTaxa(allowed, personsTaxa);
     await prisma.$transaction([
       prisma.mediaAssetTag.deleteMany({
         where: { assetId, source: "AI", rejectedAt: null },
