@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import { Injectable } from "@nestjs/common";
+import { ConflictException, Injectable } from "@nestjs/common";
 
 import { ImmichApiError } from "../immich-api.error.js";
 import { ImmichClient } from "../immich.client.js";
@@ -8,6 +8,7 @@ import { httpFor } from "../mediatar.service.js";
 import { MediaTagService } from "../tags/media-tag.service.js";
 import {
   MediaMissingRepository,
+  type CleanupCounts,
   type MissingDetail,
 } from "./media-missing.repository.js";
 
@@ -34,9 +35,11 @@ const LIBRARY_CONCURRENCY = 5;
  * - `album_not_visible`: its last album is not readable now: the album's matter (a share taken back), nothing of its pictures is cleaned.
  * - `album_unreadable`: the album is listed, but no other picture of it could be read in this run: no control, no cleanup.
  * - `album_matter`: more than CLEANUP_MAX_ALBUM_SHARE of its album's pictures are candidates at once.
+ * - `cleaned`: a reviewed cleanup already ran on it (it is still asked again, and restored when it returns).
  */
 export type MissingState =
   | "candidate"
+  | "cleaned"
   | "waiting"
   | "album_unknown"
   | "album_not_visible"
@@ -62,7 +65,7 @@ export interface MissingCleanupPlan {
   counts: Record<MissingState, number>;
   /** What a cleanup of the candidates would do, table by table (PR 2b): delete the rebuildable rows, orphan a person's work. */
   wouldDelete: { facts: number; aiTags: number; runs: number };
-  wouldOrphan: { humanTags: number; links: number };
+  wouldOrphan: { humanTags: number; rejectedAiTags: number; links: number };
   rows: MissingPlanRow[];
   planHash: string;
 }
@@ -81,7 +84,7 @@ export interface MissingCleanupPlan {
  * of an album's pictures among them, goes to a person.
  *
  * What the dry run writes: the album memory, and the not_found answers of its re-asks (`MediaAssetMissing`), as the search does. It never
- * deletes and never touches a tag, a fact, a run or a link.
+ * deletes and never touches a tag, a fact, a run or a link. Only `apply` does, and only for the list named by its hash.
  */
 @Injectable()
 export class MediaMissingCleanupService {
@@ -91,7 +94,72 @@ export class MediaMissingCleanupService {
     private readonly missing: MediaMissingRepository,
   ) {}
 
-  async dryRun(now: Date = new Date()): Promise<MissingCleanupPlan> {
+  /** The dry run in flight, if any: a second one asked meanwhile gets its answer instead of reading every album again (barracuda on #3327). */
+  private running: Promise<MissingCleanupPlan> | null = null;
+  /** Whether a cleanup is being applied: a second one at the same moment is refused. */
+  private applying = false;
+
+  /** THE DRY LIST (see the class). Only one runs at a time in this process; a call meanwhile shares it. */
+  dryRun(now: Date = new Date()): Promise<MissingCleanupPlan> {
+    if (this.running) return this.running;
+    this.running = this.plan(now).finally(() => {
+      this.running = null;
+    });
+    return this.running;
+  }
+
+  /**
+   * THE CLEANUP (PR 2b): only for the list a person read, named by its hash. A fresh dry run is made first; when its hash is not the one
+   * given (the list changed since it was read), when it is blocked, or while another cleanup runs, nothing is written (409, with the
+   * fresh hash when it changed). Then the candidates' rebuildable rows are deleted and a person's work orphaned, in one transaction with
+   * one audit row (`MediaMissingRepository.clean`).
+   */
+  async apply(
+    planHash: string,
+    userId: string,
+    now: Date = new Date(),
+  ): Promise<{ planHash: string; assets: number } & CleanupCounts> {
+    if (this.applying)
+      throw new ConflictException({
+        message: "a cleanup is running",
+        code: "cleanup_running",
+      });
+    this.applying = true;
+    try {
+      const plan = await this.dryRun(now);
+      if (plan.blocked)
+        throw new ConflictException({
+          message: `more than ${CLEANUP_MAX_CANDIDATES} candidates: a person looks first`,
+          code: "plan_blocked",
+        });
+      if (plan.planHash !== planHash)
+        throw new ConflictException({
+          message: "the list changed since it was read: read the new one",
+          code: "plan_changed",
+          planHash: plan.planHash,
+        });
+      const ids = plan.rows
+        .filter((row) => row.state === "candidate")
+        .map((row) => row.assetId);
+      if (ids.length === 0)
+        return {
+          planHash,
+          assets: 0,
+          facts: 0,
+          aiTags: 0,
+          runs: 0,
+          humanTags: 0,
+          rejectedAiTags: 0,
+          links: 0,
+        };
+      const counts = await this.missing.clean(ids, now, { userId, planHash });
+      return { planHash, assets: ids.length, ...counts };
+    } finally {
+      this.applying = false;
+    }
+  }
+
+  private async plan(now: Date): Promise<MissingCleanupPlan> {
     // 1. the album memory: every album the key sees, every picture its list names
     const albums = await this.library(() => this.client.albums());
     const albumPictures = new Map<string, string[]>();
@@ -122,7 +190,11 @@ export class MediaMissingCleanupService {
     for (const row of rows) {
       const albumId = lastAlbum.get(row.assetId) ?? null;
       const span = row.lastSeenAt.getTime() - row.firstSeenAt.getTime();
-      if (row.seenCount < CLEANUP_MIN_SIGHTINGS || span < CLEANUP_MIN_SPAN_MS)
+      if (row.cleanedAt !== null) states.set(row.assetId, "cleaned");
+      else if (
+        row.seenCount < CLEANUP_MIN_SIGHTINGS ||
+        span < CLEANUP_MIN_SPAN_MS
+      )
         states.set(row.assetId, "waiting");
       else if (albumId === null) states.set(row.assetId, "album_unknown");
       else if (!albumPictures.has(albumId))
@@ -260,6 +332,7 @@ export function planOf(
     album_not_visible: 0,
     album_unreadable: 0,
     album_matter: 0,
+    cleaned: 0,
   };
   for (const row of rows) counts[row.state]++;
   const candidates = rows
@@ -271,9 +344,15 @@ export function planOf(
     assetId: row.assetId,
     fact: row.fact,
     aiTags: row.aiTags,
-    humanTags: row.humanTags,
+    // sorted here too, so the hash never hangs on the order the database answered in (barracuda on #3327)
+    humanTags: [...row.humanTags].sort(),
+    rejectedAiTags: [...row.rejectedAiTags].sort(),
     runs: row.runs,
-    links: row.links,
+    links: [...row.links].sort((a, b) =>
+      `${a.subjectType}:${a.subjectId}` < `${b.subjectType}:${b.subjectId}`
+        ? -1
+        : 1,
+    ),
   }));
   return {
     ...run,
@@ -286,6 +365,7 @@ export function planOf(
     },
     wouldOrphan: {
       humanTags: sum((row) => row.humanTags.length),
+      rejectedAiTags: sum((row) => row.rejectedAiTags.length),
       links: sum((row) => row.links.length),
     },
     rows,

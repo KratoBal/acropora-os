@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { BadGatewayException } from "@nestjs/common";
+import { BadGatewayException, ConflictException } from "@nestjs/common";
 import type {
   MediaLibraryAlbum,
   MediaLibrarySearchQuery,
@@ -50,6 +50,7 @@ const row = (n: number, over: Partial<MissingRow> = {}): MissingRow => ({
   firstSeenAt: new Date(NOW.getTime() - 96 * HOUR),
   lastSeenAt: new Date(NOW.getTime() - HOUR),
   seenCount: 3,
+  cleanedAt: null,
   ...over,
 });
 
@@ -67,8 +68,14 @@ function build(world: World) {
   const calls: string[] = [];
   const asked: string[] = [];
   const seen: [string, string[]][] = [];
+  const cleaned: { ids: string[]; userId: string; planHash: string }[] = [];
+  let albumReads = 0;
   const client = {
-    albums: async () => world.albums.map((a) => a.album),
+    albums: async () => {
+      albumReads++;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return world.albums.map((a) => a.album);
+    },
     search: async (query: MediaLibrarySearchQuery) => {
       const a = world.albums.find((x) => x.album.id === query.albumIds![0])!;
       const page = query.page ?? 1;
@@ -120,10 +127,27 @@ function build(world: World) {
           fact: true,
           aiTags: 2,
           humanTags: [],
+          rejectedAiTags: [],
           runs: 1,
           links: [],
           ...world.details?.[assetId],
         })),
+      clean: async (
+        ids: readonly string[],
+        _at: Date,
+        audit: { userId: string; planHash: string },
+      ) => {
+        calls.push("clean");
+        cleaned.push({ ids: [...ids], ...audit });
+        return {
+          facts: 1,
+          aiTags: 2,
+          runs: 1,
+          humanTags: 0,
+          rejectedAiTags: 0,
+          links: 0,
+        };
+      },
     },
     {
       get(target, name) {
@@ -134,7 +158,7 @@ function build(world: World) {
     },
   ) as unknown as MediaMissingRepository;
   const service = new MediaMissingCleanupService(client, tags, repo);
-  return { service, calls, asked, seen };
+  return { service, calls, asked, seen, cleaned, albumReads: () => albumReads };
 }
 
 const stateOf = (
@@ -160,7 +184,10 @@ describe("the missing-picture cleanup's dry run", () => {
       ],
     );
     assert.deepEqual([plan.albumsRead, plan.picturesSeenInAlbums], [2, 452]);
-    assert.ok(!calls.some((c) => c.startsWith("UNEXPECTED")), calls.join("; "));
+    assert.ok(
+      !calls.some((c) => c.startsWith("UNEXPECTED") || c === "clean"),
+      calls.join("; "),
+    );
   });
 
   it("asks the stale missing pictures again: one back is cleared, one still gone gets a sighting", async () => {
@@ -260,7 +287,7 @@ describe("the missing-picture cleanup's dry run", () => {
   });
 
   it("the totals count the candidates only, and the hash follows what a candidate holds", async () => {
-    const world = (aiTags: number): World => ({
+    const world = (aiTags: number, rejected = ["SCENE:AKVARIUM"]): World => ({
       albums: [album("A", [10, 11, 12, 13])],
       readable: new Set([id(10)]),
       missing: [row(1), row(2, { seenCount: 1 })],
@@ -269,13 +296,23 @@ describe("the missing-picture cleanup's dry run", () => {
         [id(1)]: {
           aiTags,
           humanTags: ["TAXON:ACROPORA"],
+          rejectedAiTags: rejected,
           links: [{ subjectType: "SERVICE_JOB", subjectId: "j1" }],
         },
       },
     });
     const plan = await build(world(2)).service.dryRun(NOW);
     assert.deepEqual(plan.wouldDelete, { facts: 1, aiTags: 2, runs: 1 });
-    assert.deepEqual(plan.wouldOrphan, { humanTags: 1, links: 1 });
+    assert.deepEqual(plan.wouldOrphan, {
+      humanTags: 1,
+      rejectedAiTags: 1,
+      links: 1,
+    });
+    assert.notEqual(
+      plan.planHash,
+      (await build(world(2, [])).service.dryRun(NOW)).planHash,
+      "a turned-down AI tag is in the hash",
+    );
     assert.equal(
       plan.planHash,
       (await build(world(2)).service.dryRun(NOW)).planHash,
@@ -301,5 +338,175 @@ describe("the missing-picture cleanup's dry run", () => {
       service.dryRun(NOW),
       (e: Error) => e instanceof BadGatewayException,
     );
+  });
+});
+
+describe("the dry run, after a cleanup (PR 2b)", () => {
+  it("a cleaned picture is listed as cleaned, never again a candidate, and stays out of the hash", async () => {
+    const world = (cleanedAt: Date | null): World => ({
+      albums: [album("A", [10, 11, 12, 13])],
+      readable: new Set([id(10)]),
+      missing: [row(1, { cleanedAt })],
+      lastAlbum: { [id(1)]: "A" },
+    });
+    const done = await build(world(NOW)).service.dryRun(NOW);
+    assert.equal(stateOf(done, 1), "cleaned");
+    assert.equal(done.counts.candidate, 0);
+    const open = await build(world(null)).service.dryRun(NOW);
+    assert.equal(
+      stateOf(open, 1),
+      "candidate",
+      "the same picture not cleaned is a candidate",
+    );
+    const empty = await build({ ...world(null), missing: [] }).service.dryRun(
+      NOW,
+    );
+    assert.equal(
+      done.planHash,
+      empty.planHash,
+      "a cleaned picture is not in the hash",
+    );
+  });
+
+  it("the hash does not hang on the order the database gave a picture's tags and links in", async () => {
+    const world = (flip: boolean): World => ({
+      albums: [album("A", [10, 11, 12, 13])],
+      readable: new Set([id(10)]),
+      missing: [row(1)],
+      lastAlbum: { [id(1)]: "A" },
+      details: {
+        [id(1)]: {
+          humanTags: flip
+            ? ["TAXON:ACROPORA", "SCENE:AKVARIUM"]
+            : ["SCENE:AKVARIUM", "TAXON:ACROPORA"],
+          links: flip
+            ? [
+                { subjectType: "WORKSHEET", subjectId: "w" },
+                { subjectType: "PRODUCT", subjectId: "p" },
+              ]
+            : [
+                { subjectType: "PRODUCT", subjectId: "p" },
+                { subjectType: "WORKSHEET", subjectId: "w" },
+              ],
+        },
+      },
+    });
+    assert.equal(
+      (await build(world(true)).service.dryRun(NOW)).planHash,
+      (await build(world(false)).service.dryRun(NOW)).planHash,
+    );
+  });
+
+  it("two dry runs at the same moment read the albums once (single flight); one after the other read twice", async () => {
+    const b = build({
+      albums: [album("A", [10])],
+      readable: new Set(),
+      missing: [],
+      lastAlbum: {},
+    });
+    const [x, y] = await Promise.all([
+      b.service.dryRun(NOW),
+      b.service.dryRun(NOW),
+    ]);
+    assert.equal(b.albumReads(), 1);
+    assert.equal(x, y);
+    await b.service.dryRun(NOW);
+    assert.equal(b.albumReads(), 2);
+  });
+});
+
+describe("the cleanup of a reviewed list (PR 2b)", () => {
+  const candidates = (): World => ({
+    albums: [album("A", [10, 11, 12, 13, 14])],
+    readable: new Set([id(10)]),
+    missing: [row(2), row(1), row(3, { seenCount: 1 })],
+    lastAlbum: { [id(1)]: "A", [id(2)]: "A", [id(3)]: "A" },
+  });
+  const code = (e: Error) =>
+    JSON.stringify((e as ConflictException).getResponse());
+
+  it("with the hash of the list read: the candidates (only them) are cleaned once, with the person and the hash for the audit row", async () => {
+    const reviewed = (await build(candidates()).service.dryRun(NOW)).planHash;
+    const b = build(candidates());
+    const done = await b.service.apply(reviewed, "u1", NOW);
+    assert.deepEqual(b.cleaned, [
+      { ids: [id(2), id(1)], userId: "u1", planHash: reviewed },
+    ]);
+    assert.deepEqual(done, {
+      planHash: reviewed,
+      assets: 2,
+      facts: 1,
+      aiTags: 2,
+      runs: 1,
+      humanTags: 0,
+      rejectedAiTags: 0,
+      links: 0,
+    });
+  });
+
+  it("with another hash (the list changed since it was read): 409 plan_changed with the fresh hash, and nothing is cleaned", async () => {
+    const b = build(candidates());
+    const fresh = (await build(candidates()).service.dryRun(NOW)).planHash;
+    await assert.rejects(
+      b.service.apply("f".repeat(64), "u1", NOW),
+      (e: Error) => {
+        assert.ok(e instanceof ConflictException);
+        assert.deepEqual(e.getResponse(), {
+          message: "the list changed since it was read: read the new one",
+          code: "plan_changed",
+          planHash: fresh,
+        });
+        return true;
+      },
+    );
+    assert.deepEqual(b.cleaned, []);
+  });
+
+  it("a blocked list is not cleaned even with its own hash (409 plan_blocked)", async () => {
+    const many = Array.from(
+      { length: CLEANUP_MAX_CANDIDATES + 1 },
+      (_, i) => 100 + i,
+    );
+    const albumIds = Array.from({ length: 200 }, (_, i) => 1000 + i);
+    const world = (): World => ({
+      albums: [album("A", albumIds)],
+      readable: new Set(albumIds.map(id)),
+      missing: many.map((n) => row(n)),
+      lastAlbum: Object.fromEntries(many.map((n) => [id(n), "A"])),
+    });
+    const hash = (await build(world()).service.dryRun(NOW)).planHash;
+    const b = build(world());
+    await assert.rejects(
+      b.service.apply(hash, "u1", NOW),
+      (e: Error) =>
+        e instanceof ConflictException && code(e).includes("plan_blocked"),
+    );
+    assert.deepEqual(b.cleaned, []);
+  });
+
+  it("an empty list with its hash cleans nothing and writes no audit row", async () => {
+    const world = (): World => ({
+      albums: [],
+      readable: new Set(),
+      missing: [],
+      lastAlbum: {},
+    });
+    const hash = (await build(world()).service.dryRun(NOW)).planHash;
+    const b = build(world());
+    assert.equal((await b.service.apply(hash, "u1", NOW)).assets, 0);
+    assert.deepEqual(b.cleaned, []);
+  });
+
+  it("a second cleanup while one runs is refused (409 cleanup_running), and the first goes through", async () => {
+    const reviewed = (await build(candidates()).service.dryRun(NOW)).planHash;
+    const b = build(candidates());
+    const first = b.service.apply(reviewed, "u1", NOW);
+    await assert.rejects(
+      b.service.apply(reviewed, "u2", NOW),
+      (e: Error) =>
+        e instanceof ConflictException && code(e).includes("cleanup_running"),
+    );
+    assert.equal((await first).assets, 2);
+    assert.equal(b.cleaned.length, 1);
   });
 });

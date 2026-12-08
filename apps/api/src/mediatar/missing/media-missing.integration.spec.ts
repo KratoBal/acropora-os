@@ -5,12 +5,18 @@ import { prisma } from "@acropora/database";
 
 import { integrationDatabaseGate } from "../../common/integration-database.js";
 import { nincsMaradek } from "../../common/takaritas-leltar.js";
-import { MediaMissingRepository } from "./media-missing.repository.js";
+import { MediaTagRepository } from "../tags/media-tag.repository.js";
+import {
+  MEDIA_MISSING_CLEANUP_AUDIT_ACTION,
+  MediaMissingRepository,
+} from "./media-missing.repository.js";
 
 /*
   THE MISSING-PICTURE CLEANUP'S DATABASE SIDE (task os-mediatar-eltunt-kepek, PR 2). What turns this red: the album memory not written,
   or a second dry run not moving its moment (a moved picture's old album would stay its control); the last album not the latest one; the
-  re-ask list not the stale ones in order; a table's count wrong in the details, or a person's tag counted as the AI's.
+  re-ask list not the stale ones in order; a table's count wrong in the details, or a person's tag counted as the AI's; the cleanup (PR 2b)
+  deleting a person's tag, an AI tag a person turned down, or a link, leaving an AI tag, a fact or a run, touching a picture not named, not marking the missing row, or
+  writing no audit row; a picture seen again not restoring what the cleanup orphaned, or a rerun after it writing back a turned-down key.
 
   Every row is this test's own (ids with the run's prefix), so other rows of a shared database do not count.
 */
@@ -31,9 +37,22 @@ describe(
     const A2 = album("02");
     const ASSETS = [P1, P2, P3];
     const HOUR = 60 * 60_000;
+    const PLAN = `${run}`.padStart(64, "a");
+    let userId = "";
 
     before(async () => {
       if (gate.mode === "refuse") throw new Error(gate.reason);
+      // the audit row's person is a real user (AuditLog.userId is a foreign key)
+      userId = (
+        await prisma.user.create({
+          data: {
+            email: `${run}-takaritas@example.invalid`,
+            displayName: `${run} takaritas`,
+            role: "ADMIN",
+          },
+          select: { id: true },
+        })
+      ).id;
     });
 
     after(async () => {
@@ -44,7 +63,26 @@ describe(
       await prisma.mediaAssetFact.deleteMany({ where });
       await prisma.mediaTaggingRun.deleteMany({ where });
       await prisma.mediaLink.deleteMany({ where });
+      await prisma.auditLog.deleteMany({
+        where: { action: MEDIA_MISSING_CLEANUP_AUDIT_ACTION, entityId: PLAN },
+      });
+      if (userId) await prisma.user.deleteMany({ where: { id: userId } });
       nincsMaradek([
+        {
+          nev: "User (a teszt felhasználója)",
+          darab: userId
+            ? await prisma.user.count({ where: { id: userId } })
+            : 0,
+        },
+        {
+          nev: "AuditLog (a teszt takarítása)",
+          darab: await prisma.auditLog.count({
+            where: {
+              action: MEDIA_MISSING_CLEANUP_AUDIT_ACTION,
+              entityId: PLAN,
+            },
+          }),
+        },
         {
           nev: "MediaAssetAlbumSeen (a teszt képei)",
           darab: await prisma.mediaAssetAlbumSeen.count({ where }),
@@ -139,14 +177,15 @@ describe(
       await prisma.mediaAssetTag.createMany({
         data: [
           { assetId: P1, kind: "TAXON", key: "ACROPORA", source: "HUMAN" },
-          { assetId: P1, kind: "TAXON", key: "ACROPORA", source: "AI" },
+          // the AI said ACROPORA and a person turned it down: a person's decision (barracuda on #3329)
           {
             assetId: P1,
-            kind: "SCENE",
-            key: "AKVARIUM",
+            kind: "TAXON",
+            key: "ACROPORA",
             source: "AI",
             rejectedAt: new Date(),
           },
+          { assetId: P1, kind: "SCENE", key: "AKVARIUM", source: "AI" },
           { assetId: P2, kind: "SCENE", key: "AKVARIUM", source: "HUMAN" },
         ],
       });
@@ -172,8 +211,9 @@ describe(
       assert.deepEqual(d1, {
         assetId: P1,
         fact: true,
-        aiTags: 2,
+        aiTags: 1,
         humanTags: ["TAXON:ACROPORA"],
+        rejectedAiTags: ["TAXON:ACROPORA"],
         runs: 2,
         links: [{ subjectType: "SERVICE_JOB", subjectId: `job-${run}` }],
       });
@@ -182,6 +222,7 @@ describe(
         fact: false,
         aiTags: 0,
         humanTags: ["SCENE:AKVARIUM"],
+        rejectedAiTags: [],
         runs: 0,
         links: [],
       });
@@ -190,9 +231,119 @@ describe(
         fact: false,
         aiTags: 0,
         humanTags: [],
+        rejectedAiTags: [],
         runs: 0,
         links: [],
       });
+    });
+
+    it("the cleanup: the rebuildable rows of the named picture go, a person's tag and the link are orphaned, one audit row; another picture is untouched", async () => {
+      const at = new Date();
+      const counts = await repo.clean([P1], at, { userId, planHash: PLAN });
+      assert.deepEqual(counts, {
+        facts: 1,
+        aiTags: 1,
+        runs: 2,
+        humanTags: 1,
+        rejectedAiTags: 1,
+        links: 1,
+      });
+      const where = { assetId: P1 };
+      assert.equal(await prisma.mediaAssetFact.count({ where }), 0);
+      assert.equal(await prisma.mediaTaggingRun.count({ where }), 0);
+      const tags = await prisma.mediaAssetTag.findMany({
+        where: { assetId: { in: [P1, P2] } },
+        orderBy: [{ assetId: "asc" }, { source: "asc" }, { key: "asc" }],
+      });
+      // the AI's AKVARIUM is gone; the person's tag and the AI tag a person turned down are kept and orphaned; P2 untouched
+      const order = (a: unknown[], b: unknown[]) =>
+        `${a[0]}${a[1]}${a[2]}` < `${b[0]}${b[1]}${b[2]}` ? -1 : 1;
+      assert.deepEqual(
+        tags
+          .map((t) => [
+            t.assetId,
+            t.source,
+            t.key,
+            t.rejectedAt !== null,
+            t.orphanedAt?.getTime() ?? null,
+          ])
+          .sort(order),
+        [
+          [P1, "HUMAN", "ACROPORA", false, at.getTime()],
+          [P1, "AI", "ACROPORA", true, at.getTime()],
+          [P2, "HUMAN", "AKVARIUM", false, null],
+        ].sort(order),
+      );
+      assert.equal(
+        (
+          await prisma.mediaLink.findFirstOrThrow({ where })
+        ).orphanedAt?.getTime(),
+        at.getTime(),
+      );
+      assert.equal(
+        (
+          await prisma.mediaAssetMissing.findUniqueOrThrow({ where })
+        ).cleanedAt?.getTime(),
+        at.getTime(),
+      );
+      assert.equal(
+        (
+          await prisma.mediaAssetMissing.findUniqueOrThrow({
+            where: { assetId: P2 },
+          })
+        ).cleanedAt,
+        null,
+      );
+      const audit = await prisma.auditLog.findMany({
+        where: { action: MEDIA_MISSING_CLEANUP_AUDIT_ACTION, entityId: PLAN },
+      });
+      assert.equal(audit.length, 1);
+      assert.equal(audit[0]!.userId, userId);
+      assert.deepEqual(audit[0]!.metadata, { assetIds: [P1], ...counts });
+    });
+
+    it("the picture seen again: its missing row goes, what the cleanup orphaned is restored, and the turned-down AI tag still stops a rerun", async () => {
+      const tagRepo = new MediaTagRepository();
+      await tagRepo.clearMissing([P1]);
+      const where = { assetId: P1 };
+      assert.equal(await prisma.mediaAssetMissing.count({ where }), 0);
+      assert.equal(
+        await prisma.mediaAssetTag.count({
+          where: { ...where, orphanedAt: { not: null } },
+        }),
+        0,
+      );
+      // a rerun names the turned-down genus and a species under it: neither is written (the person's "not an Acropora" held)
+      await tagRepo.applyAiTags(
+        P1,
+        [
+          {
+            kind: "TAXON",
+            key: "ACROPORA",
+            level: "GENUS",
+            confidence: "HIGH",
+          },
+          {
+            kind: "TAXON",
+            key: "ACROPORA_TENUIS",
+            level: "SPECIES",
+            confidence: "HIGH",
+          },
+        ],
+        "m",
+        "v3",
+      );
+      const ai = await prisma.mediaAssetTag.findMany({
+        where: { ...where, source: "AI" },
+      });
+      assert.deepEqual(
+        ai.map((t) => [t.key, t.rejectedAt !== null]),
+        [["ACROPORA", true]],
+      );
+      assert.equal(
+        (await prisma.mediaLink.findFirstOrThrow({ where })).orphanedAt,
+        null,
+      );
     });
   },
 );
