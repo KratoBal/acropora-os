@@ -142,6 +142,8 @@ export class MediaErasureService {
               ]
             : []),
           "Ha kész, jelöld a kérést elvégzettnek: a rendszer visszaméri, hogy a képek tényleg eltűntek-e.",
+          // barracuda on #3335: our key cannot tell a deleted picture from one only taken out of the shared album
+          "Az „elvégezve” jelölés azt állítja, hogy a képeket az Immichben véglegesen (force) törölted, és ezt a jelölő vállalja: a rendszer csak azt tudja visszamérni, hogy az OS kulcsa már nem éri el őket, a törölt és a csak albumból kivett képet nem tudja megkülönböztetni.",
         ].join("\n\n"),
         sourceRef: `erasure:${requestId}`,
         assigneeId: userId,
