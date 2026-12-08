@@ -73,6 +73,8 @@ export class MediaShareLogService {
       assetIds: row.assetIds,
       albumId: row.albumId,
       albumName: row.albumName,
+      collectionId: row.collectionId,
+      collectionName: row.collectionName,
       liveAlbumAcknowledged: row.liveAlbumAcknowledged,
       expiresAt: row.expiresAt?.toISOString() ?? null,
       link: {

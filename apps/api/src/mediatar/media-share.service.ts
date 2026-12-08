@@ -56,9 +56,34 @@ export class MediaShareService {
     return Date.now();
   }
 
-  async create(
+  create(
     input: MediaShareCreateInput,
     userId: string,
+  ): Promise<MediaShareLinkView> {
+    return this.make(input, userId, null);
+  }
+
+  /**
+   * A LINK MADE FROM A COLLECTION (card 93949ded): the same link as a picture link, with the same rules and the same code, for the
+   * collection's pictures AT THIS MOMENT. A snapshot: the link does not follow the collection. The link and its log row name the collection
+   * (copied). A picture the library has lost since is left out, not a failure of the whole link; none left is 400 `collection_empty`.
+   */
+  createFromCollection(
+    source: { id: string; name: string },
+    assetIds: string[],
+    input: Omit<
+      MediaShareCreateInput,
+      "assetIds" | "albumId" | "acknowledgeLiveAlbum"
+    >,
+    userId: string,
+  ): Promise<MediaShareLinkView> {
+    return this.make({ ...input, assetIds }, userId, source);
+  }
+
+  private async make(
+    input: MediaShareCreateInput,
+    userId: string,
+    source: { id: string; name: string } | null,
   ): Promise<MediaShareLinkView> {
     const baseUrl = this.requireBaseUrl();
     // A LINK NEVER LETS THE RECEIVER DOWNLOAD (barracuda's survey 2026-12-08, acrobot 68802, card ebb63729). The library hands a shared
@@ -85,7 +110,7 @@ export class MediaShareService {
           "an album link shows what is put into the album until it expires: acknowledgeLiveAlbum must be true",
         code: "acknowledgement_required",
       });
-    const assetIds = [...new Set(input.assetIds ?? [])];
+    let assetIds = [...new Set(input.assetIds ?? [])];
     if (hasPictures && assetIds.length > MEDIA_SHARE_MAX_ASSETS)
       throw invalid(`1 to ${MEDIA_SHARE_MAX_ASSETS} pictures a link`);
     const days =
@@ -100,12 +125,31 @@ export class MediaShareService {
     const album = hasPictures
       ? null
       : await this.inLibrary(() => this.client.album(input.albumId!));
-    if (hasPictures)
-      await this.inLibrary(() =>
-        mapLimited(assetIds, LIBRARY_CONCURRENCY, (id) =>
-          this.client.asset(id),
-        ),
+    if (hasPictures) {
+      const present = await this.inLibrary(() =>
+        mapLimited(assetIds, LIBRARY_CONCURRENCY, async (id) => {
+          try {
+            await this.client.asset(id);
+            return id;
+          } catch (error) {
+            // only a collection's link tolerates a lost picture: a picture link that names one is 404 and nothing is made
+            if (
+              source &&
+              error instanceof ImmichApiError &&
+              error.code === "not_found"
+            )
+              return null;
+            throw error;
+          }
+        }),
       );
+      assetIds = present.filter((id): id is string => id !== null);
+      if (assetIds.length === 0)
+        throw new BadRequestException({
+          message: "the collection has no picture the library still has",
+          code: "collection_empty",
+        });
+    }
     const expiresAt = new Date(this.now() + days * DAY_MS);
     const link = await this.inLibrary(() =>
       this.client.createSharedLink({
@@ -122,6 +166,8 @@ export class MediaShareService {
         assetIds: album ? [] : assetIds,
         albumId: album?.id ?? null,
         albumName: album?.name ?? null,
+        collectionId: source?.id ?? null,
+        collectionName: source?.name ?? null,
         liveAlbumAcknowledged: album !== null,
         expiresAt,
         allowDownload: false,
@@ -196,6 +242,8 @@ export class MediaShareService {
       assetIds: row.assetIds,
       albumId: row.albumId,
       albumName: row.albumName,
+      collectionId: row.collectionId,
+      collectionName: row.collectionName,
       expiresAt: row.expiresAt.toISOString(),
       allowDownload: row.allowDownload,
       hasPassword: row.hasPassword,

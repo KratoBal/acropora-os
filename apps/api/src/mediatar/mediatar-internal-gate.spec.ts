@@ -9,6 +9,8 @@ import {
 } from "@acropora/types";
 
 import { MediaCollectionController } from "./media-collection.controller.js";
+import { MediaCollectionShareController } from "./media-collection-share.controller.js";
+import type { MediaCollectionShareService } from "./media-collection-share.service.js";
 import type { MediaCollectionService } from "./media-collection.service.js";
 import { MediaShareLogController } from "./media-share-log.controller.js";
 import type { MediaShareLogService } from "./media-share-log.service.js";
@@ -177,6 +179,17 @@ const SURFACES: Surface[] = [
         },
         { name: "clearMember", call: (u) => c.clearMember("c1", ID, u) },
       ];
+    },
+  },
+  {
+    controller: "MediaCollectionShareController",
+    proto: MediaCollectionShareController.prototype,
+    byKind: [],
+    routes: (s) => {
+      const c = new MediaCollectionShareController(
+        s as MediaCollectionShareService,
+      );
+      return [{ name: "share", call: (u) => c.share("c1", {}, u) }];
     },
   },
   {

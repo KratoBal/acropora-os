@@ -37,6 +37,23 @@ export interface MediaShareCreateInput {
 }
 
 /**
+ * `POST /mediatar/collections/:id/shares` (card 93949ded): a link made from a COLLECTION. It is a SNAPSHOT: the link names the pictures the
+ * collection has at that moment (the same kind of link as a picture link, with the same rules), and does NOT follow the collection later. A
+ * picture put into the collection afterwards is not on the link; a picture taken out afterwards stays on it until the link expires or is
+ * revoked. A collection over `MEDIA_SHARE_MAX_ASSETS` pictures is refused (400 `collection_too_large`), an empty one too (`collection_empty`);
+ * a picture the library has lost is left out (the link's `assetIds` says how many went). Nothing else is new: expiry, password and the
+ * refusal of a downloadable link are the picture link's.
+ */
+export interface MediaCollectionShareInput {
+  /** 1 to 30; the default is 7, as for pictures. */
+  expiresInDays?: number;
+  password?: string;
+  /** Only `false` is accepted, as for every link. */
+  allowDownload?: boolean;
+  description?: string;
+}
+
+/**
  * One link as the screen shows it. `url` is the address the receiver opens: it holds the secret key, so only who has `mediatar.share`
  * ever receives it.
  */
@@ -48,6 +65,9 @@ export interface MediaShareLinkView {
   /** The album an album link names, and its name when the link was made; null for a picture link. */
   albumId: string | null;
   albumName: string | null;
+  /** The collection a picture link was made from (a snapshot of its pictures, in `assetIds`) and its name then; null for any other link. */
+  collectionId: string | null;
+  collectionName: string | null;
   expiresAt: string;
   allowDownload: boolean;
   hasPassword: boolean;

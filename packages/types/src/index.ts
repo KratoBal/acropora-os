@@ -1137,6 +1137,7 @@ export {
   MEDIA_SHARE_STATES,
 } from "./integrations/media-share.js";
 export type {
+  MediaCollectionShareInput,
   MediaShareCreateInput,
   MediaShareLinkView,
   MediaShareState,
