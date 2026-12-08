@@ -132,13 +132,20 @@ export const SPEECH_STATE_TEXT: Record<SpeechFollowState, string> = {
 };
 
 /**
+ * WHERE THE MICROPHONE IS ALLOWED ON AN IPHONE OR IPAD (acrobot 68742, after the measurement of the live page on 2026-12-08: both
+ * refusal texts said "no permission" without saying where to give it). Two places: Safari's own microphone access in the Settings
+ * app, and the site's permission in the address bar. iOS 18 moved Safari under Apps in Settings, so both paths are named.
+ */
+const IOS_MICROPHONE_HELP =
+  "iPhone-on és iPaden: Beállítások, Safari, Mikrofon (iOS 18-tól: Beállítások, Appok, Safari, Mikrofon), ott a mikrofon ne legyen tiltva; és a lapnak külön: a címsor aA menüje, Webhely beállításai, Mikrofon. Utána töltsd újra a lapot.";
+
+/**
  * WHAT TO DO, PER ERROR CODE OF THE RECOGNISER, AND THE CODE ITSELF, ALWAYS (acrobot 68631 and 68636, after Balázs's first try on an
  * iPhone: "no permission" on screen while Safari's microphone setting said "Allow"). The advice is a guess from the code; the raw code
  * and the browser's message are what tell what really happened, so they are never left out.
  */
 const SPEECH_ERROR_ADVICE: Record<string, string> = {
-  "not-allowed":
-    "A böngésző nem engedte a mikrofont. Nézd meg a webhely mikrofon-engedélyét (Safariban: a címsor aA menüje, Webhely beállításai).",
+  "not-allowed": `A böngésző nem engedte a mikrofont. ${IOS_MICROPHONE_HELP}`,
   "service-not-allowed":
     "A beszédfelismerő szolgáltatás nem engedélyezett. iPhone-on és iPaden kapcsold be a Diktálást (Beállítások, Általános, Billentyűzet), és nézd meg, hogy a Képernyőidő nem tiltja-e a Sirit és a Diktálást (Tartalmi és adatvédelmi korlátozások, Engedélyezett appok).",
   "audio-capture":
@@ -166,8 +173,7 @@ export const LEVEL_STATE_TEXT: Record<VoiceLevelState, string> = {
   listening: "Figyelem a hangszintet.",
   unsupported:
     "Ez a böngésző nem adja oda a mikrofont a lapnak. A kézi görgetés működik.",
-  denied:
-    "A mikrofon nincs engedélyezve ennek a lapnak (ez a mikrofon-engedély, nem a Diktálás). A kézi görgetés működik.",
+  denied: `A mikrofon nincs engedélyezve ennek a lapnak (ez a mikrofon-engedély, nem a Diktálás). ${IOS_MICROPHONE_HELP} A kézi görgetés működik.`,
   "no-microphone": "Nincs elérhető mikrofon az eszközön.",
   error: "A mikrofon nem indult el.",
 };
@@ -503,7 +509,7 @@ export function TeleprompterPage() {
                   }))
                 }
               />
-              Kézi módban megáll a szünetnél
+              Kézi és hangszint módban megáll a szünetnél
             </label>
           </div>
           <p className="text-xs text-pilot-grey-500 sm:col-span-2">

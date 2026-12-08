@@ -182,6 +182,9 @@ describe("Súgó", () => {
     const alert = screen.getByRole("alert").textContent ?? "";
     expect(alert.startsWith(SPEECH_STATE_TEXT.denied)).toBe(true);
     expect(alert).toContain("Hibakód: not-allowed (indításkor).");
+    // where to allow it on an iPhone: Safari's microphone in Settings, and the site's permission (acrobot 68742)
+    expect(alert).toContain("Beállítások, Safari, Mikrofon");
+    expect(alert).toContain("Webhely beállításai, Mikrofon");
     // it does not switch by itself: still the voice mode, stopped, with the two offers
     expect(screen.queryByText("Gyorsabban")).toBeNull();
     expect(screen.getByText("Indítás")).toBeTruthy();
@@ -465,6 +468,9 @@ describe("Súgó: the level mode", () => {
       expect(screen.getByRole("alert").textContent).toBe(
         `${LEVEL_STATE_TEXT.denied} Hibakód: NotAllowedError, üzenet: „denied by the user”.`,
       ),
+    );
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Beállítások, Safari, Mikrofon",
     );
     fireEvent.click(screen.getByText("Kézi mód"));
     expect(screen.getByText("Lassabban")).toBeTruthy();
