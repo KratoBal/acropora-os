@@ -584,6 +584,13 @@ const mainNavigationGroups: AppNavigationGroup[] = [
         entryId: "mediatar",
       },
       {
+        // a videós projektek (mediatar-projektek-s2): egy videó egy NAS-mappa, mindig ugyanazzal a 11 almappával
+        href: "/mediatar/projektek",
+        label: "Projektek",
+        icon: "briefcase",
+        entryId: "mediatar-projects",
+      },
+      {
         // a megosztások naplója (mediatar-megosztas-naplo): ki, mikor, mit osztott meg linkkel
         href: "/mediatar/megosztasok",
         label: "Megosztások naplója",
