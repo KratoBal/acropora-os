@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import type { TaggerTag } from "./media-tagger.js";
-import { withoutParentTaxa, withoutUnsureSpecies } from "./taxon-chain.js";
+import { withoutParentTaxa, unsureSpeciesAsGenus } from "./taxon-chain.js";
 
 /*
   NO TAXON BESIDE ONE UNDER IT (card f29e1f81). What turns this red: the measured cases coming back (FISH beside CENTROPYGE_LORICULA, the genus
@@ -124,9 +124,11 @@ describe("withoutParentTaxa: the taxa a person put on the picture", () => {
 });
 
 /*
-  A SPECIES IS WRITTEN ONLY ON HIGH (card ce7a1796). What turns this red: a MEDIUM, LOW or missing-confidence species passing; a HIGH species lost; a
-  genus, a group or a tag of another kind held back by its own confidence (only the SPECIES level is held back); the order of the rest changed; the
-  held-back species taking its genus with it (the genus is beside nothing once the species is out, so #3336's guard must keep it).
+  A SPECIES IS WRITTEN ONLY ON HIGH, AND AN UNSURE ONE GIVES ITS GENUS (card ce7a1796, barracuda's review of #3346). The real answer has no genus beside
+  a species (the instruction and the AI service's PARENT_OF_GIVEN guard), so a species alone, below HIGH, must become its genus or the picture is left
+  without a taxon. What turns this red: a MEDIUM, LOW or missing-confidence species passing; a HIGH species lost or changed; an unsure species
+  dropped without its genus; the genus given the wrong level or confidence; the genus doubled (one the answer holds, or two species of one genus);
+  a genus, a group or a tag of another kind changed; the order of the rest changed; the genus beside a sure species surviving withoutParentTaxa.
 */
 const species = (
   key: string,
@@ -143,58 +145,93 @@ const upper = (
   confidence: TaggerTag["confidence"],
 ): TaggerTag => ({ kind: "TAXON", key, level, confidence });
 
-describe("withoutUnsureSpecies", () => {
-  it("the measured case: the HIGH species stays, the MEDIUM and LOW ones and one without a confidence are held back", () => {
+describe("unsureSpeciesAsGenus", () => {
+  it("the real answer shape: a lone unsure species (no genus beside it) becomes its genus, with the species' confidence and the GENUS level", () => {
     assert.deepEqual(
-      keys(
-        withoutUnsureSpecies([
-          species("ZEBRASOMA_XANTHURUM", "HIGH"),
-          species("ZEBRASOMA_DESJARDINII", "MEDIUM"),
-          species("CENTROPYGE_LORICULA", "LOW"),
-          species("ACROPORA_AUSTERA", null),
-        ]),
-      ),
-      ["TAXON:ZEBRASOMA_XANTHURUM"],
+      unsureSpeciesAsGenus([species("ZEBRASOMA_DESJARDINII", "MEDIUM")]),
+      [upper("ZEBRASOMA", "GENUS", "MEDIUM")],
+    );
+    assert.deepEqual(
+      unsureSpeciesAsGenus([species("CENTROPYGE_LORICULA", "LOW")]),
+      [upper("CENTROPYGE", "GENUS", "LOW")],
+    );
+    assert.deepEqual(
+      unsureSpeciesAsGenus([species("ACROPORA_AUSTERA", null)]),
+      [upper("ACROPORA", "GENUS", null)],
     );
   });
 
-  it("known good: a genus and a group of any confidence, and the other kinds of tag, stay in the answer's order", () => {
+  it("a HIGH species is written as it is", () => {
+    const answered = [species("ZEBRASOMA_DESJARDINII", "HIGH")];
+    assert.deepEqual(unsureSpeciesAsGenus(answered), answered);
+  });
+
+  it("the genus sits where the species was, and the rest keeps its order", () => {
+    assert.deepEqual(
+      keys(
+        unsureSpeciesAsGenus([
+          upper("ANTHIAS", "GROUP", "LOW"),
+          species("ZEBRASOMA_DESJARDINII", "MEDIUM"),
+          scene,
+          species("CENTROPYGE_LORICULA", "HIGH"),
+        ]),
+      ),
+      [
+        "TAXON:ANTHIAS",
+        "TAXON:ZEBRASOMA",
+        "SCENE:CLOSE_UP",
+        "TAXON:CENTROPYGE_LORICULA",
+      ],
+    );
+  });
+
+  it("the genus is not doubled: one the answer already holds stays as the answer said it, and two unsure species of one genus give it once", () => {
+    assert.deepEqual(
+      unsureSpeciesAsGenus([
+        upper("ZEBRASOMA", "GENUS", "HIGH"),
+        species("ZEBRASOMA_DESJARDINII", "MEDIUM"),
+      ]),
+      [upper("ZEBRASOMA", "GENUS", "HIGH")],
+    );
+    assert.deepEqual(
+      unsureSpeciesAsGenus([
+        species("ZEBRASOMA_DESJARDINII", "MEDIUM"),
+        species("ZEBRASOMA_XANTHURUM", "LOW"),
+      ]),
+      [upper("ZEBRASOMA", "GENUS", "MEDIUM")],
+    );
+  });
+
+  it("known good: a genus and a group of any confidence, and the other kinds of tag, are returned as they are; an empty answer too", () => {
     const answered = [
       upper("ZEBRASOMA", "GENUS", "LOW"),
-      species("ZEBRASOMA_XANTHURUM", "HIGH"),
       upper("ANTHIAS", "GROUP", "MEDIUM"),
       { ...scene, confidence: "LOW" as const },
     ];
-    assert.deepEqual(withoutUnsureSpecies(answered), answered);
+    assert.deepEqual(unsureSpeciesAsGenus(answered), answered);
+    assert.deepEqual(unsureSpeciesAsGenus([]), []);
   });
 
-  it("an empty answer is returned as it is", () => {
-    assert.deepEqual(withoutUnsureSpecies([]), []);
-  });
-
-  it("a SCENE tag whose level looks like a species is not a taxon and is never held back", () => {
+  it("a species with no known genus (a key not on the list) is dropped; a SCENE tag with a species level is not a taxon and stays", () => {
+    assert.deepEqual(unsureSpeciesAsGenus([species("NO_SUCH_KEY", "LOW")]), []);
     const odd: TaggerTag = {
       kind: "SCENE",
       key: "CLOSE_UP",
       level: "SPECIES",
       confidence: "LOW",
     };
-    assert.deepEqual(withoutUnsureSpecies([odd]), [odd]);
+    assert.deepEqual(unsureSpeciesAsGenus([odd]), [odd]);
   });
 
-  it("with withoutParentTaxa after it, an unsure species leaves its genus on the picture; a sure species still takes the genus out (#3336)", () => {
+  it("with withoutParentTaxa after it: an unsure species leaves its genus on the picture; a sure species still takes the genus out (#3336)", () => {
     const run = (tags: TaggerTag[]) =>
-      keys(withoutParentTaxa(withoutUnsureSpecies(tags)));
+      keys(withoutParentTaxa(unsureSpeciesAsGenus(tags)));
+    assert.deepEqual(run([species("ZEBRASOMA_DESJARDINII", "MEDIUM")]), [
+      "TAXON:ZEBRASOMA",
+    ]);
     assert.deepEqual(
       run([
-        upper("ZEBRASOMA", "GENUS", "MEDIUM"),
-        species("ZEBRASOMA_XANTHURUM", "MEDIUM"),
-      ]),
-      ["TAXON:ZEBRASOMA"],
-    );
-    assert.deepEqual(
-      run([
-        upper("ZEBRASOMA", "GENUS", "MEDIUM"),
+        species("ZEBRASOMA_DESJARDINII", "MEDIUM"),
         species("ZEBRASOMA_XANTHURUM", "HIGH"),
       ]),
       ["TAXON:ZEBRASOMA_XANTHURUM"],

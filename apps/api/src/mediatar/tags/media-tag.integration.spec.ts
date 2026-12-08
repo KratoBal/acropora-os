@@ -773,17 +773,12 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
     );
   });
 
-  // card ce7a1796 (acrobot 2026-12-09, measured on 25 pictures x 3 runs): a species below HIGH is a suggestion, not a tag
-  it("a species below HIGH is not written: the answer's HIGH species is, its MEDIUM and LOW ones are not, a genus and a group of any confidence are, and a re-run that is only unsure clears the earlier sure species", async () => {
+  // card ce7a1796 (acrobot 2026-12-09, measured on 25 pictures x 3 runs) and barracuda's review of #3346: a species below HIGH is a suggestion, and the
+  // picture gets its genus; the real answer has no genus beside a species (the AI service's guard takes it out), so the answers here have none
+  it("a species below HIGH is not written, the picture gets its genus instead (the real answer has no genus beside the species); a HIGH species is written; a re-run that is only unsure replaces the earlier species by the genus", async () => {
     await repo.applyAiTags(
       N,
       [
-        {
-          kind: "TAXON",
-          key: "ZEBRASOMA_XANTHURUM",
-          level: "SPECIES",
-          confidence: "HIGH",
-        },
         {
           kind: "TAXON",
           key: "ZEBRASOMA_DESJARDINII",
@@ -794,7 +789,7 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
           kind: "TAXON",
           key: "CENTROPYGE_LORICULA",
           level: "SPECIES",
-          confidence: "LOW",
+          confidence: "HIGH",
         },
         { kind: "TAXON", key: "ANTHIAS", level: "GROUP", confidence: "LOW" },
         { kind: "SCENE", key: "CLOSE_UP", level: null, confidence: "LOW" },
@@ -805,29 +800,31 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
     assert.deepEqual(await keysOf(N), [
       "AI:SCENE:CLOSE_UP",
       "AI:TAXON:ANTHIAS",
-      "AI:TAXON:ZEBRASOMA_XANTHURUM",
+      "AI:TAXON:CENTROPYGE_LORICULA",
+      "AI:TAXON:ZEBRASOMA",
     ]);
-    // the unsure species does not take the genus with it (#3336's guard is about a genus BESIDE a written species)
+    const rows = await repo.listByAsset(N);
+    assert.deepEqual(
+      rows
+        .filter((r) => r.key === "ZEBRASOMA")
+        .map((r) => [r.level, r.confidence]),
+      [["GENUS", "MEDIUM"]],
+    );
+    // the earlier sure species is gone with the re-run, and the unsure one gives its genus
     await repo.applyAiTags(
       N,
       [
         {
           kind: "TAXON",
-          key: "ZEBRASOMA",
-          level: "GENUS",
-          confidence: "MEDIUM",
-        },
-        {
-          kind: "TAXON",
-          key: "ZEBRASOMA_XANTHURUM",
+          key: "CENTROPYGE_LORICULA",
           level: "SPECIES",
-          confidence: "MEDIUM",
+          confidence: "LOW",
         },
       ],
       "gpt-5.1",
       "media-tags/v1",
     );
-    assert.deepEqual(await keysOf(N), ["AI:TAXON:ZEBRASOMA"]);
+    assert.deepEqual(await keysOf(N), ["AI:TAXON:CENTROPYGE"]);
   });
 
   it("a person's species keeps the AI's group above it out: the group is not written, the person's tag is untouched, and a person's group does not hold back the AI's species", async () => {
