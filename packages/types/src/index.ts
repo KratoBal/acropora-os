@@ -1154,6 +1154,7 @@ export type {
 } from "./integrations/media-share-log.js";
 export {
   MEDIA_LIBRARY_ASSET_TYPES,
+  MEDIA_LIBRARY_SORTS,
   MEDIA_LIBRARY_THUMBNAIL_SIZES,
   MEDIA_LINK_SUBJECT_TYPES,
 } from "./integrations/media-library.js";
@@ -1164,6 +1165,7 @@ export type {
   MediaLibraryErrorCode,
   MediaLibrarySearchQuery,
   MediaLibrarySearchResult,
+  MediaLibrarySort,
   MediaLibraryStatus,
   MediaLibraryThumbnailSize,
   MediaLinkCreateInput,
@@ -1201,6 +1203,19 @@ export {
   mediaTaxonWithDescendants,
 } from "./integrations/media-tags.js";
 export { MEDIA_TAXA_V2_ADDITIONS } from "./integrations/media-taxa-v2.js";
+export {
+  MEDIA_TAG_EXPRESSION_MAX_TERMS,
+  MEDIA_TAG_MATCHES,
+  formatMediaTagTerms,
+  mediaFileNameSortKey,
+  mediaTagTermKeys,
+  parseMediaTagTerms,
+} from "./integrations/media-tag-expression.js";
+export type {
+  MediaTagExpression,
+  MediaTagMatch,
+  MediaTagTerm,
+} from "./integrations/media-tag-expression.js";
 export type {
   MediaQualityEntry,
   MediaTagAddInput,

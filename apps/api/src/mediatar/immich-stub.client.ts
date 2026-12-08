@@ -158,7 +158,11 @@ export class ImmichStubClient extends ImmichClient {
           (before === undefined || taken <= before)
         );
       })
-      .sort((a, b) => b.takenAt.localeCompare(a.takenAt));
+      .sort((a, b) =>
+        query.order === "asc"
+          ? a.takenAt.localeCompare(b.takenAt)
+          : b.takenAt.localeCompare(a.takenAt),
+      );
     const start = (page - 1) * size;
     const items = all.slice(start, start + size);
     return Promise.resolve({

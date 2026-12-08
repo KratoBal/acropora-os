@@ -7,14 +7,17 @@ import {
   type HttpException,
 } from "@nestjs/common";
 import {
-  MEDIA_TAG_KINDS,
+  mediaFileNameSortKey,
+  parseMediaTagTerms,
   type MediaLibraryAlbum,
   type MediaLibraryAsset,
   type MediaLibrarySearchQuery,
   type MediaLibrarySearchResult,
+  type MediaLibrarySort,
   type MediaLibraryStatus,
   type MediaLibraryThumbnailSize,
-  type MediaTagKind,
+  type MediaTagExpression,
+  type MediaTagMatch,
 } from "@acropora/types";
 
 import { ImmichApiError } from "./immich-api.error.js";
@@ -43,21 +46,60 @@ export function httpFor(error: ImmichApiError): HttpException {
 }
 
 /**
- * What the search route takes: the library's own filters (an album is one of them, as `albumId`), or a tag (`<KIND>:<KEY>`, for example
- * `TAXON:ACROPORA`) that stands alone.
+ * What the search route takes: the library's own filters (an album is one of them, as `albumId`), or tags that stand alone: one
+ * (`tag=TAXON:ACROPORA`) or several (`tags=TAXON:ACROPORA,SCENE:AKVARIUM` with `match=all` or `any`, card 5fe0bd74). And the order.
  */
 export type MediatarSearchRequest = Omit<
   MediaLibrarySearchQuery,
-  "albumIds"
+  "albumIds" | "order"
 > & {
   tag?: string;
+  tags?: string;
+  match?: MediaTagMatch;
   albumId?: string;
+  sort?: MediaLibrarySort;
 };
+
+/**
+ * HOW MUCH OF A PICTURE'S PLACE THE ANSWER CARRIES (card 5fe0bd74, the public base principle): the city, the country and the
+ * description come with every search for the company's own staff; for any other reader the route turns `place` off and the SERVER
+ * leaves them out, so they never reach a screen that would only have to hide them.
+ */
+export interface MediatarSearchOptions {
+  place: boolean;
+}
+
+/** A search answer without the pictures' place (city, country) and description. */
+export function withoutPlace(
+  result: MediaLibrarySearchResult,
+): MediaLibrarySearchResult {
+  return {
+    ...result,
+    items: result.items.map((asset) => ({
+      ...asset,
+      city: null,
+      country: null,
+      description: null,
+    })),
+  };
+}
+
+/**
+ * THE MOST PICTURES A FILE-NAME ORDER IS MADE OF: the library's search cannot order by name, so the whole result is read (200 a call)
+ * and ordered here. Past this the search says to narrow it (an album, a date, a type) instead of reading on.
+ */
+export const NAME_SORT_CAP = 2000;
+/** How long a name-ordered result is remembered, so paging through it does not read it again; and how many are remembered at once. */
+const NAME_SORT_TTL_MS = 60_000;
+const NAME_SORT_CACHE = 10;
+/**
+ * How many pictures of a tag search, whose date and name the OS does not know yet, are read from the library before an ordered page:
+ * one search fills this many (five at a time), the next ones the rest. Until then such a picture comes last.
+ */
+const FACT_FILL_CAP = 300;
 
 /** At most this many asks of the library at once when a tag's pictures are looked up one by one. */
 const LIBRARY_CONCURRENCY = 5;
-
-const TAG_FILTER = /^([A-Z]+):([A-Z0-9_]{1,80})$/;
 
 /**
  * The most pictures an album may have for a tag to be combined with it: the album's ids are read from the library (200 a call) and
@@ -98,6 +140,11 @@ const LIBRARY_FILTERS = [
 export class MediatarService {
   /** The album ids a tag search read lately (see ALBUM_IDS_TTL_MS), by album, oldest first. */
   private readonly albumIds = new Map<string, { at: number; ids: string[] }>();
+  /** The name-ordered results read lately (see NAME_SORT_TTL_MS), by their filters, oldest first. */
+  private readonly nameSorted = new Map<
+    string,
+    { at: number; items: MediaLibraryAsset[] }
+  >();
   private readonly albumIdsReading = new Map<string, Promise<string[]>>();
 
   constructor(
@@ -110,14 +157,77 @@ export class MediatarService {
     return this.client.status();
   }
 
-  search(query: MediatarSearchRequest): Promise<MediaLibrarySearchResult> {
-    if (query.tag !== undefined) return this.searchByTag(query, query.tag);
-    const { albumId, tag: _tag, ...filters } = query;
-    return this.mapped(() =>
-      this.client.search(
-        albumId === undefined ? filters : { ...filters, albumIds: [albumId] },
-      ),
-    );
+  async search(
+    query: MediatarSearchRequest,
+    options: MediatarSearchOptions = { place: true },
+  ): Promise<MediaLibrarySearchResult> {
+    const expression = tagExpressionOf(query);
+    const result = expression
+      ? await this.searchByTags(query, expression)
+      : query.sort === "name"
+        ? await this.searchByName(query)
+        : await this.mapped(() => this.client.search(libraryQuery(query)));
+    return options.place ? result : withoutPlace(result);
+  }
+
+  /**
+   * THE FILE-NAME ORDER of the library's own search: the whole filtered result read (up to NAME_SORT_CAP), ordered as a person reads
+   * names (Hungarian collation, numbers by value: IMG_9 before IMG_10), paged here, and remembered for a minute for the next pages.
+   */
+  private async searchByName(
+    query: MediatarSearchRequest,
+  ): Promise<MediaLibrarySearchResult> {
+    const page = query.page ?? 1;
+    const size = query.size ?? 50;
+    const { page: _page, size: _size, ...filters } = libraryQuery(query);
+    const key = JSON.stringify(filters);
+    let remembered = this.nameSorted.get(key);
+    if (!remembered || Date.now() - remembered.at >= NAME_SORT_TTL_MS) {
+      const items: MediaLibraryAsset[] = [];
+      for (let next: number | null = 1; next !== null;) {
+        const current: number = next;
+        const result = await this.mapped(() =>
+          this.client.search({ ...filters, page: current, size: 200 }),
+        );
+        items.push(...result.items);
+        if (items.length > NAME_SORT_CAP)
+          throw new BadRequestException({
+            message: `több mint ${NAME_SORT_CAP} kép: fájlnév szerint szűkítés után rendezhető (album, dátum vagy típus)`,
+            code: "too_many_to_sort",
+          });
+        next = result.items.length === 0 ? null : result.nextPage;
+      }
+      // the same key the tag search orders by in the database, so the two orders never disagree
+      const keyed = items.map((asset) => ({
+        asset,
+        key: mediaFileNameSortKey(asset.fileName),
+      }));
+      keyed.sort((a, b) =>
+        a.key < b.key
+          ? -1
+          : a.key > b.key
+            ? 1
+            : a.asset.id < b.asset.id
+              ? -1
+              : a.asset.id > b.asset.id
+                ? 1
+                : 0,
+      );
+      items.splice(0, items.length, ...keyed.map(({ asset }) => asset));
+      remembered = { at: Date.now(), items };
+      this.nameSorted.delete(key);
+      this.nameSorted.set(key, remembered);
+      while (this.nameSorted.size > NAME_SORT_CACHE)
+        this.nameSorted.delete(this.nameSorted.keys().next().value!);
+    }
+    const all = remembered.items;
+    return {
+      items: all.slice((page - 1) * size, page * size),
+      total: all.length,
+      totalIsExact: true,
+      page,
+      nextPage: page * size < all.length ? page + 1 : null,
+    };
   }
 
   /**
@@ -128,16 +238,10 @@ export class MediatarService {
    * A picture the library no longer has is left out of the page (the count stays the tag table's); any other failure of the library is
    * the search's failure, so a half-filled page is never passed off as the whole.
    */
-  private async searchByTag(
+  private async searchByTags(
     query: MediatarSearchRequest,
-    tag: string,
+    expression: MediaTagExpression,
   ): Promise<MediaLibrarySearchResult> {
-    const match = TAG_FILTER.exec(tag);
-    if (!match || !(MEDIA_TAG_KINDS as readonly string[]).includes(match[1]!))
-      throw new BadRequestException({
-        message: "the tag is <KIND>:<KEY>, for example TAXON:ACROPORA",
-        code: "invalid_query",
-      });
     if (LIBRARY_FILTERS.some((name) => query[name] !== undefined))
       throw new BadRequestException({
         message:
@@ -153,12 +257,13 @@ export class MediatarService {
     // an album with no pictures has no tagged ones: the tag table is not asked
     if (within?.length === 0)
       return { items: [], total: 0, totalIsExact: true, page, nextPage: null };
-    const { ids, total } = await this.tags.assetIdsByTag(
-      match[1] as MediaTagKind,
-      match[2]!,
+    if (query.sort !== undefined) await this.fillFacts(expression, within);
+    const { ids, total } = await this.tags.assetIdsMatching(
+      expression,
       page,
       size,
       within,
+      query.sort,
     );
     const found = await this.mapped(() =>
       mapLimited(ids, LIBRARY_CONCURRENCY, async (id) => {
@@ -181,6 +286,41 @@ export class MediatarService {
       page,
       nextPage: page * size < total ? page + 1 : null,
     };
+  }
+
+  /**
+   * Before an ordered tag search: the expression's pictures whose date and name the OS does not know yet are read from the library
+   * (at most FACT_FILL_CAP, five at a time) and kept. A picture the library does not have is kept with no name and no date, so it is
+   * not asked again and comes last.
+   */
+  private async fillFacts(
+    expression: MediaTagExpression,
+    within?: readonly string[],
+  ): Promise<void> {
+    const missing = await this.tags.assetIdsWithoutFacts(
+      expression,
+      FACT_FILL_CAP,
+      within,
+    );
+    if (missing.length === 0) return;
+    const facts = await this.mapped(() =>
+      mapLimited(missing, LIBRARY_CONCURRENCY, async (assetId) => {
+        try {
+          const asset = await this.client.asset(assetId);
+          const taken = Date.parse(asset.takenAt);
+          return {
+            assetId,
+            fileName: asset.fileName,
+            takenAt: Number.isNaN(taken) ? null : new Date(taken),
+          };
+        } catch (error) {
+          if (error instanceof ImmichApiError && error.code === "not_found")
+            return { assetId, fileName: null, takenAt: null };
+          throw error;
+        }
+      }),
+    );
+    await this.tags.saveFacts(facts);
   }
 
   /** The ids of every picture in an album (the library's search, 200 a page), for a tag search inside it. */
@@ -247,4 +387,53 @@ export class MediatarService {
       throw error;
     }
   }
+}
+
+/** The library's own search query of a request: the album as `albumIds`, the date order as the library's `order`. */
+function libraryQuery(query: MediatarSearchRequest): MediaLibrarySearchQuery {
+  const {
+    albumId,
+    tag: _tag,
+    tags: _tags,
+    match: _match,
+    sort,
+    ...filters
+  } = query;
+  return {
+    ...filters,
+    ...(albumId === undefined ? {} : { albumIds: [albumId] }),
+    ...(sort === "oldest"
+      ? { order: "asc" as const }
+      : sort === "newest"
+        ? { order: "desc" as const }
+        : {}),
+  };
+}
+
+/** The tag expression of a request (one `tag`, or `tags` with `match`), or null without tags. A malformed one is a 400 that says why. */
+function tagExpressionOf(
+  query: MediatarSearchRequest,
+): MediaTagExpression | null {
+  if (query.tag !== undefined && query.tags !== undefined)
+    throw new BadRequestException({
+      message: "either tag or tags, not both",
+      code: "invalid_query",
+    });
+  const text = query.tags ?? query.tag;
+  if (text === undefined) {
+    if (query.match !== undefined)
+      throw new BadRequestException({
+        message: "match goes with tags",
+        code: "invalid_query",
+      });
+    return null;
+  }
+  const terms = parseMediaTagTerms(text);
+  if (!terms)
+    throw new BadRequestException({
+      message:
+        "the tags are <KIND>:<KEY> separated by commas, at most 10, for example TAXON:ACROPORA,SCENE:AKVARIUM",
+      code: "invalid_query",
+    });
+  return { match: query.match ?? "all", terms };
 }

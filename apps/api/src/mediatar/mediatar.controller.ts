@@ -73,7 +73,8 @@ export class MediatarController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     requireInternalWriter(user, LIBRARY);
-    return this.service.search(query);
+    // the company's own staff see where a picture was taken; the place is the server's switch, not the screen's (5fe0bd74)
+    return this.service.search(query, { place: true });
   }
 
   /**
