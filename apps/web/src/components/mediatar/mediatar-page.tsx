@@ -27,6 +27,7 @@ import { PilotThemeRoot } from "@/components/pilot/pilot-ui";
 import { ApiError } from "@/lib/api/client";
 import { mediatarApi } from "@/lib/api/mediatar";
 import { MediaTaggingStatus } from "./media-tagging-status";
+import { MediaUploadPanel } from "./media-upload-panel";
 import { MediaAssetLinks } from "./media-asset-links";
 import { MediaImage } from "./media-image";
 import { parseTagFilter, tagFilterGroups } from "./media-tags-format";
@@ -78,6 +79,10 @@ export function MediatarPage() {
   const canTag = Boolean(
     session && hasPermission(session.user, PERMISSIONS.MEDIATAR_TAG),
   );
+  // a feltöltés a saját jogát kéri (56d7a410), és csak ott látszik, ahol a szerveren be van állítva a feltöltési kulcs és album
+  const canUpload = Boolean(
+    session && hasPermission(session.user, PERMISSIONS.MEDIATAR_UPLOAD),
+  );
   // a kapcsoláshoz a termék kezelésének joga is kell (az API is ezt kéri)
   const canManageProducts = Boolean(
     session && hasPermission(session.user, PERMISSIONS.PRODUCTS_MANAGE),
@@ -120,6 +125,10 @@ export function MediatarPage() {
   const [selected, setSelected] = useState<MediaLibraryAsset | null>(null);
   // az album megosztása (a mediatar.share jogúnak): a képtől független, az album-választóval
   const [sharingAlbum, setSharingAlbum] = useState(false);
+  const [uploadEnabled, setUploadEnabled] = useState(false);
+  const [uploadOpen, setUploadOpen] = useState(false);
+  // once opened, the panel stays mounted: hiding it must not stop the pictures still going up
+  const [uploadMounted, setUploadMounted] = useState(false);
   // A címkék kapcsolója: a szerver szótár-végpontjának léte. Amíg nincs (404) vagy nem válaszol, a képernyő semmit nem mutat belőlük.
   const [vocabulary, setVocabulary] = useState<MediaTagVocabulary | null>(null);
 
@@ -132,6 +141,16 @@ export function MediatarPage() {
       .catch(() => setStatus(null));
     return () => controller.abort();
   }, [canView, token]);
+
+  useEffect(() => {
+    if (!canView || !canUpload) return;
+    const controller = new AbortController();
+    mediatarApi
+      .uploadStatus(token, controller.signal)
+      .then((upload) => setUploadEnabled(upload.enabled))
+      .catch(() => setUploadEnabled(false));
+    return () => controller.abort();
+  }, [canView, canUpload, token]);
 
   useEffect(() => {
     if (!canView) return;
@@ -226,6 +245,18 @@ export function MediatarPage() {
                 Album megosztása
               </PilotButton>
             ) : null}
+            {canUpload && uploadEnabled ? (
+              <PilotButton
+                variant={uploadOpen ? "primary" : "secondary"}
+                aria-expanded={uploadOpen}
+                onClick={() => {
+                  setUploadMounted(true);
+                  setUploadOpen((open) => !open);
+                }}
+              >
+                Képek feltöltése
+              </PilotButton>
+            ) : null}
           </div>
         }
       />
@@ -242,6 +273,13 @@ export function MediatarPage() {
           title="A fotótár nem válaszol"
           description={mediaErrorMessage(status.errorCode)}
         />
+      ) : null}
+
+      {/* the upload into the library's upload album (56d7a410): hidden, not unmounted, when closed, so the uploads go on */}
+      {canUpload && uploadEnabled && uploadMounted ? (
+        <div hidden={!uploadOpen}>
+          <MediaUploadPanel token={token} />
+        </div>
       ) : null}
 
       {/* the AI tagging's state (mediatar-cimkezes-allapot): closed, its summary line shows today's calls and what is left */}

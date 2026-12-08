@@ -405,6 +405,8 @@ describe("a MANAGER jogkör-készlete rögzítve van", () => {
         // a Mediatár (os-mediatar-menu): a fotótár keresése; a vezető a szerepköréből látja, mást egyenként lehet
         // a Mediatár címkézése (mediatar-ai-cimkezes): akinek products.manage jár, annak ez is
         "mediatar.tag",
+        // a Mediatár feltöltése (56d7a410): a vezető is a szerepköréből (acrobot 68818), egyenként elvehető
+        "mediatar.upload",
         "mediatar.view",
         // az Üzenetek modul: minden belső emberi szerepkör (acrobot 26174)
         "messages.use",
@@ -588,5 +590,18 @@ describe("a Mediatár megosztási linkje (os-mediatar-menu, acrobot 68170)", () 
         );
     // a címkézés és a nézés viszont a vezetőé is: a megosztás szűkebb kör
     assert.ok(ROLE_PERMISSIONS.MANAGER.includes(PERMISSIONS.MEDIATAR_TAG));
+  });
+});
+
+describe("a Mediatár feltöltése (56d7a410, acrobot 68818)", () => {
+  it("a mediatar.upload jogot az OWNER, az ADMIN és a MANAGER kapja a szerepköréből, más nem", () => {
+    for (const role of Object.keys(ROLE_PERMISSIONS) as Array<
+      keyof typeof ROLE_PERMISSIONS
+    >)
+      assert.equal(
+        ROLE_PERMISSIONS[role].includes(PERMISSIONS.MEDIATAR_UPLOAD),
+        role === "OWNER" || role === "ADMIN" || role === "MANAGER",
+        role,
+      );
   });
 });
