@@ -14410,6 +14410,9 @@ model MediaErasureRequest {
   assetIds        String[]
   requestedById   String
   requestedAt     DateTime
+  /// The live OS share links the request must revoke, written in its transaction and emptied as each is revoked or refused: a list
+  /// left here means the process stopped between the two (barracuda on #3333), and the done check refuses until it is empty.
+  linksPending    String[]  @default([])
   /// The OS share links revoked for it, and the ones the library would not revoke (they wait on the same task).
   linksRevoked    String[]  @default([])
   linksFailed     String[]  @default([])

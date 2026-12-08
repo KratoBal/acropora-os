@@ -97,6 +97,22 @@ export class ErasedFilteringImmichClient extends ImmichClient {
     return this.inner.deleteSharedLink(id);
   }
 
+  /**
+   * THE ONE WAY PAST THE GATE, and only to CHECK an erasure (PR 3c): does the library itself still show this picture, erased or not. A
+   * picture it shows answers true, one it does not have false; any other failure of the library is thrown. Nothing of the picture is
+   * returned, so nothing of it can leak through here.
+   */
+  async stillInLibrary(id: string): Promise<boolean> {
+    try {
+      await this.inner.asset(id);
+      return true;
+    } catch (error) {
+      if (error instanceof ImmichApiError && error.code === "not_found")
+        return false;
+      throw error;
+    }
+  }
+
   /** An erased picture answers as one the library does not have: the callers already handle that answer. */
   private async refuse(id: string): Promise<void> {
     if (await this.erased.has(id))
