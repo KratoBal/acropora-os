@@ -99,6 +99,8 @@ const CONFIRM_COMPONENT = /ConfirmDialog/;
 const OWN_QUESTION: Record<string, string> = {
   "src/components/use-favorites.ts":
     "Visszaallithato jeloles: ujabb nyomas visszahozza, a kerdes hasznalhatatlanna tenne a gombot.",
+  "src/components/mediatar/media-collection-panel.tsx":
+    "A kezi betet/kivetel jelolesenek visszavetele (vissza a szabalyhoz): egy ujabb nyomas visszahozza (Betennem/Kiveszem), a kep es a cimkei nem valtoznak; a kerdes a gombot hasznalhatatlanna tenne. A GYUJTEMENY torlese a szerkesztoben ConfirmDialog-ot kerdez.",
   "src/components/suppliers/pilot/pilot-partner-delete-button.tsx":
     "Sajat, ketagú kerdes, a szervertol lekert tervvel.",
   "src/components/customers/pilot/pilot-customer-documents-page.tsx":

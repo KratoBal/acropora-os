@@ -52,6 +52,14 @@ const api = vi.hoisted(() => ({
   taggingProgress: vi.fn(),
   uploadStatus: vi.fn(),
   upload: vi.fn(),
+  collections: vi.fn(),
+  collectionAssets: vi.fn(),
+  assetCollections: vi.fn(),
+  createCollection: vi.fn(),
+  updateCollection: vi.fn(),
+  removeCollection: vi.fn(),
+  setCollectionMember: vi.fn(),
+  clearCollectionMember: vi.fn(),
 }));
 vi.mock("@/lib/api/mediatar", () => ({ mediatarApi: api }));
 vi.mock("@/lib/api/products", () => ({
@@ -198,6 +206,9 @@ beforeEach(() => {
   api.shares.mockResolvedValue([]);
   api.albums.mockResolvedValue([]);
   api.albumShares.mockResolvedValue([]);
+  // the collections (b4058c7e): none unless a test brings some; their own tests are in media-collections.component.test.tsx
+  api.collections.mockResolvedValue([]);
+  api.assetCollections.mockResolvedValue([]);
   URL.createObjectURL = vi.fn(() => "blob:thumb");
   URL.revokeObjectURL = vi.fn();
 });
