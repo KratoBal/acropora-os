@@ -98,6 +98,13 @@ const NAME_SORT_CACHE = 10;
  */
 const FACT_FILL_CAP = 300;
 
+/**
+ * HOW LONG A PICTURE THE LIBRARY ANSWERED not_found FOR IS LEFT OUT OF THE TAG SEARCH (task os-mediatar-eltunt-kepek): its count and
+ * its pages leave it out alike, so they agree. After this it is asked again: one not_found is not proof of a deletion (Immich gives
+ * the same answer to a key that cannot read the picture), and a picture that comes back must not stay hidden for good.
+ */
+export const MISSING_RETRY_MS = 24 * 60 * 60_000;
+
 /** At most this many asks of the library at once when a tag's pictures are looked up one by one. */
 const LIBRARY_CONCURRENCY = 5;
 
@@ -235,8 +242,9 @@ export class MediatarService {
    * a taxon with everything under it); what each picture looks like comes from the library, one `GET /assets/{id}` per id, five at a
    * time. The tag takes no text, type, date or city filter: the library's search cannot filter an id set, so they could not be applied under
    * paging. An ALBUM it does take: the album's picture ids are read from the library and the tag table counts and pages within them.
-   * A picture the library no longer has is left out of the page (the count stays the tag table's); any other failure of the library is
-   * the search's failure, so a half-filled page is never passed off as the whole.
+   * A picture the library no longer has is written as missing and left out of the count and the page alike (`MISSING_RETRY_MS`): when
+   * a page comes out short for one, the page is read once more without it. Any other failure of the library is the search's failure,
+   * so a half-filled page is never passed off as the whole.
    */
   private async searchByTags(
     query: MediatarSearchRequest,
@@ -258,14 +266,50 @@ export class MediatarService {
     if (within?.length === 0)
       return { items: [], total: 0, totalIsExact: true, page, nextPage: null };
     if (query.sort !== undefined) await this.fillFacts(expression, within);
-    const { ids, total } = await this.tags.assetIdsMatching(expression, {
+    const options = {
       page,
       size,
       within,
       sort: query.sort,
-    });
+      skipMissingFor: MISSING_RETRY_MS,
+    };
+    const looked = new Map<string, MediaLibraryAsset | null>();
+    let { ids, total } = await this.tags.assetIdsMatching(expression, options);
+    let gone = await this.lookUp(ids, looked);
+    if (gone.length > 0) {
+      // the page came out short: with the pictures just found missing left out, the count and the page are read once more
+      await this.tags.recordMissing(gone);
+      ({ ids, total } = await this.tags.assetIdsMatching(expression, options));
+      gone = await this.lookUp(ids, looked);
+      // one more missing on the second reading is not read again for: it is taken off the count, and the next search leaves it out
+      if (gone.length > 0) await this.tags.recordMissing(gone);
+      total -= gone.length;
+    }
+    const items = ids
+      .map((id) => looked.get(id) ?? null)
+      .filter((asset): asset is MediaLibraryAsset => asset !== null);
+    await this.tags.clearMissing(items.map((asset) => asset.id));
+    return {
+      items,
+      total,
+      // the tag table knows the whole set, and the pictures the library does not have are left out of it, so the count is exact
+      totalIsExact: true,
+      page,
+      nextPage: page * size < total ? page + 1 : null,
+    };
+  }
+
+  /**
+   * Each id not looked up yet is read of the library (five at a time) into `looked`; a picture the library does not have is null
+   * there. Answers the ids of `ids` the library does not have. Any other failure of the library is the search's failure.
+   */
+  private async lookUp(
+    ids: readonly string[],
+    looked: Map<string, MediaLibraryAsset | null>,
+  ): Promise<string[]> {
+    const fresh = ids.filter((id) => !looked.has(id));
     const found = await this.mapped(() =>
-      mapLimited(ids, LIBRARY_CONCURRENCY, async (id) => {
+      mapLimited(fresh, LIBRARY_CONCURRENCY, async (id) => {
         try {
           return await this.client.asset(id);
         } catch (error) {
@@ -275,16 +319,8 @@ export class MediatarService {
         }
       }),
     );
-    return {
-      items: found.filter(
-        (asset): asset is MediaLibraryAsset => asset !== null,
-      ),
-      total,
-      // the tag table knows the whole set, so the count is exact on every page
-      totalIsExact: true,
-      page,
-      nextPage: page * size < total ? page + 1 : null,
-    };
+    fresh.forEach((id, i) => looked.set(id, found[i] ?? null));
+    return ids.filter((id) => looked.get(id) === null);
   }
 
   /**
@@ -302,6 +338,7 @@ export class MediatarService {
       { within },
     );
     if (missing.length === 0) return;
+    const gone: string[] = [];
     const facts = await this.mapped(() =>
       mapLimited(missing, LIBRARY_CONCURRENCY, async (assetId) => {
         try {
@@ -313,13 +350,16 @@ export class MediatarService {
             takenAt: Number.isNaN(taken) ? null : new Date(taken),
           };
         } catch (error) {
-          if (error instanceof ImmichApiError && error.code === "not_found")
+          if (error instanceof ImmichApiError && error.code === "not_found") {
+            gone.push(assetId);
             return { assetId, fileName: null, takenAt: null };
+          }
           throw error;
         }
       }),
     );
     await this.tags.saveFacts(facts);
+    await this.tags.recordMissing(gone);
   }
 
   /** The ids of every picture in an album (the library's search, 200 a page), for a tag search inside it. */
@@ -371,11 +411,19 @@ export class MediatarService {
     return this.mapped(() => this.client.albums());
   }
 
-  thumbnail(
+  /** A picture the library answers not_found for is written as missing (see `MediaAssetMissing`), and the answer stays a 404. */
+  async thumbnail(
     id: string,
     size: MediaLibraryThumbnailSize,
   ): Promise<MediaLibraryImage> {
-    return this.mapped(() => this.client.thumbnail(id, size));
+    try {
+      return await this.client.thumbnail(id, size);
+    } catch (error) {
+      if (error instanceof ImmichApiError && error.code === "not_found")
+        await this.tags.recordMissing([id]);
+      if (error instanceof ImmichApiError) throw httpFor(error);
+      throw error;
+    }
   }
 
   private async mapped<T>(call: () => Promise<T>): Promise<T> {

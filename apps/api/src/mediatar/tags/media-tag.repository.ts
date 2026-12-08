@@ -279,6 +279,35 @@ export class MediaTagRepository {
     );
   }
 
+  /**
+   * THE LIBRARY ANSWERED not_found FOR THESE PICTURES (see `MediaAssetMissing`): a new row starts at one sighting, a known one gets
+   * the latest moment and one more. The moment is written here, in UTC like every Prisma date, so the search's window compares like
+   * with like.
+   */
+  async recordMissing(assetIds: readonly string[]): Promise<void> {
+    const ids = [...new Set(assetIds)];
+    if (ids.length === 0) return;
+    const at = new Date();
+    await prisma.$transaction(
+      ids.map((assetId) =>
+        prisma.mediaAssetMissing.upsert({
+          where: { assetId },
+          create: { assetId, firstSeenAt: at, lastSeenAt: at, seenCount: 1 },
+          update: { lastSeenAt: at, seenCount: { increment: 1 } },
+        }),
+      ),
+    );
+  }
+
+  /** The library showed these pictures: whatever was written of them as missing goes. */
+  async clearMissing(assetIds: readonly string[]): Promise<void> {
+    const ids = [...new Set(assetIds)];
+    if (ids.length === 0) return;
+    await prisma.mediaAssetMissing.deleteMany({
+      where: { assetId: { in: ids } },
+    });
+  }
+
   /** Has this picture already been tagged in this size and detail (by any model): a run without `force` skips it. */
   async hasDoneRun(
     assetId: string,
@@ -537,6 +566,11 @@ export interface TagExpressionScope {
   within?: readonly string[];
   alsoInclude?: readonly string[];
   except?: readonly string[];
+  /**
+   * Leave out the pictures the library answered not_found for within this many milliseconds (`MediaAssetMissing.lastSeenAt`), from
+   * the count and the page alike. Without it no picture is left out for that.
+   */
+  skipMissingFor?: number;
 }
 
 /**
@@ -563,10 +597,24 @@ function memberSql(
       : []),
   ];
   const except = [...new Set(scope.except ?? [])];
+  const conditions = [
+    ...(except.length > 0
+      ? [Prisma.sql`u."assetId" <> ALL(${except}::text[])`]
+      : []),
+    ...(scope.skipMissingFor !== undefined
+      ? [
+          // the column is a UTC timestamp without a zone (Prisma writes it), so now() is taken in UTC too, whatever the session's zone
+          Prisma.sql`NOT EXISTS (
+            SELECT 1 FROM "MediaAssetMissing" x
+            WHERE x."assetId" = u."assetId"
+              AND x."lastSeenAt" >= (now() AT TIME ZONE 'UTC') - ${scope.skipMissingFor}::double precision * interval '1 millisecond')`,
+        ]
+      : []),
+  ];
   return Prisma.sql`
     SELECT u."assetId", MAX(u."latest") AS "latest"
     FROM (${Prisma.join(parts, " UNION ALL ")}) u
-    ${except.length > 0 ? Prisma.sql`WHERE u."assetId" <> ALL(${except}::text[])` : Prisma.empty}
+    ${conditions.length > 0 ? Prisma.sql`WHERE ${Prisma.join(conditions, " AND ")}` : Prisma.empty}
     GROUP BY u."assetId"`;
 }
 

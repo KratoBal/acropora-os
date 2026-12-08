@@ -22,6 +22,7 @@ import { MediatarSearchQueryDto } from "./mediatar.dto.js";
 import {
   ALBUM_IDS_CACHE_ALBUMS,
   ALBUM_IDS_TTL_MS,
+  MISSING_RETRY_MS,
   MediatarService,
 } from "./mediatar.service.js";
 import type { MediaTagService } from "./tags/media-tag.service.js";
@@ -36,9 +37,16 @@ interface Call {
   size: number;
   within?: readonly string[];
 }
-/** The tag table as a fake: a fixed id list and the exact total, recording what it was asked. */
+/**
+ * The tag table as a fake: a fixed id list and the exact total, recording what it was asked. The pictures written as missing are
+ * left out of the list and the total when the search asks for it (`skipMissingFor`), as the database does.
+ */
 function fakeTags(ids: string[], total = ids.length) {
   const calls: Call[] = [];
+  const missing = new Set<string>();
+  const recorded: string[][] = [];
+  const cleared: string[][] = [];
+  const skips: (number | undefined)[] = [];
   const tags = {
     // one tag is a one-term expression (card 5fe0bd74): recorded as the kind and the key it was before
     assetIdsMatching: (
@@ -47,7 +55,13 @@ function fakeTags(ids: string[], total = ids.length) {
         page,
         size,
         within,
-      }: { page: number; size: number; within?: readonly string[] },
+        skipMissingFor,
+      }: {
+        page: number;
+        size: number;
+        within?: readonly string[];
+        skipMissingFor?: number;
+      },
     ) => {
       const [term] = expression.terms;
       calls.push({
@@ -57,10 +71,81 @@ function fakeTags(ids: string[], total = ids.length) {
         size,
         ...(within ? { within } : {}),
       });
-      return Promise.resolve({ ids, total });
+      skips.push(skipMissingFor);
+      const kept =
+        skipMissingFor === undefined
+          ? ids
+          : ids.filter((id) => !missing.has(id));
+      return Promise.resolve({
+        ids: kept,
+        total: total - (ids.length - kept.length),
+      });
+    },
+    recordMissing: (assetIds: readonly string[]) => {
+      recorded.push([...assetIds]);
+      assetIds.forEach((id) => missing.add(id));
+      return Promise.resolve();
+    },
+    clearMissing: (assetIds: readonly string[]) => {
+      cleared.push([...assetIds]);
+      assetIds.forEach((id) => missing.delete(id));
+      return Promise.resolve();
     },
   } as unknown as MediaTagService;
-  return { tags, calls };
+  return { tags, calls, missing, recorded, cleared, skips };
+}
+
+/**
+ * The tag table as a fake that pages a whole id list (and leaves out the missing ones when asked), for the page that comes out
+ * short: what the second reading brings is the next id of the list, as on the database.
+ */
+function pagedTags(all: string[]) {
+  const missing = new Set<string>();
+  const recorded: string[][] = [];
+  let readings = 0;
+  const tags = {
+    assetIdsMatching: (
+      _expression: MediaTagExpression,
+      {
+        page,
+        size,
+        skipMissingFor,
+      }: { page: number; size: number; skipMissingFor?: number },
+    ) => {
+      readings++;
+      const kept =
+        skipMissingFor === undefined
+          ? all
+          : all.filter((id) => !missing.has(id));
+      return Promise.resolve({
+        ids: kept.slice((page - 1) * size, page * size),
+        total: kept.length,
+      });
+    },
+    recordMissing: (assetIds: readonly string[]) => {
+      recorded.push([...assetIds]);
+      assetIds.forEach((id) => missing.add(id));
+      return Promise.resolve();
+    },
+    clearMissing: (assetIds: readonly string[]) => {
+      assetIds.forEach((id) => missing.delete(id));
+      return Promise.resolve();
+    },
+  } as unknown as MediaTagService;
+  return { tags, missing, recorded, readings: () => readings };
+}
+
+/** The stub library, counting which pictures it was asked for. */
+function countingLibrary() {
+  const asked: string[] = [];
+  const stub = new ImmichStubClient();
+  const client = Object.assign(stub, {
+    asset: (id: string) => {
+      asked.push(id);
+      return ImmichStubClient.prototype.asset.call(stub, id);
+    },
+  }) as ImmichClient;
+  return { client, asked };
 }
 const GONE = "00000000-0000-4000-8000-0000000fffff";
 
@@ -114,8 +199,8 @@ describe("the tag search: the tag table gives the ids, the library the pictures"
     });
   });
 
-  it("a picture the library no longer has is left out of the page, the count stays the tag table's", async () => {
-    const { tags } = fakeTags([A[0]!.id, GONE, A[1]!.id], 3);
+  it("a picture the library no longer has is written as missing and left out of the page and the count alike", async () => {
+    const { tags, recorded, skips } = fakeTags([A[0]!.id, GONE, A[1]!.id], 3);
     const r = await new MediatarService(new ImmichStubClient(), tags).search({
       tag: "SCENE:CLOSE_UP",
     });
@@ -123,7 +208,13 @@ describe("the tag search: the tag table gives the ids, the library the pictures"
       r.items.map((a) => a.id),
       [A[0]!.id, A[1]!.id],
     );
-    assert.equal(r.total, 3);
+    assert.equal(r.total, 2, "the count is what the pages hold");
+    assert.deepEqual(recorded, [[GONE]]);
+    assert.deepEqual(
+      skips,
+      [MISSING_RETRY_MS, MISSING_RETRY_MS],
+      "every reading leaves out the pictures seen missing within the day",
+    );
   });
 
   it("any other failure of the library is the search's failure (502), never a half-filled page", async () => {
@@ -443,5 +534,95 @@ describe("MediatarSearchQueryDto: the tag parameter", () => {
     assert.deepEqual(await props({ tag: "PERSON:NONE", page: "2" }), []);
     for (const bad of ["taxon:acropora", "TAXON", "TAXON:a b", "X".repeat(120)])
       assert.deepEqual(await props({ tag: bad }), ["tag"], bad);
+  });
+});
+
+describe("the pictures the library does not have (os-mediatar-eltunt-kepek): the count and the pages agree", () => {
+  const GONE_2 = "00000000-0000-4000-8000-0000000ffffe";
+
+  it("a page that comes out short is read once more without the missing picture: full page, exact count, the next page right", async () => {
+    const { tags, recorded, readings } = pagedTags([
+      A[0]!.id,
+      GONE,
+      A[1]!.id,
+      A[2]!.id,
+    ]);
+    const library = countingLibrary();
+    const r = await new MediatarService(library.client, tags).search({
+      tag: "TAXON:CORAL",
+      size: 2,
+    });
+    assert.deepEqual(
+      r.items.map((a) => a.id),
+      [A[0]!.id, A[1]!.id],
+    );
+    assert.deepEqual([r.total, r.nextPage], [3, 2]);
+    assert.equal(readings(), 2);
+    assert.deepEqual(recorded, [[GONE]]);
+    assert.deepEqual(
+      library.asked,
+      [A[0]!.id, GONE, A[1]!.id],
+      "a picture already looked up is not asked again",
+    );
+    const second = await new MediatarService(library.client, tags).search({
+      tag: "TAXON:CORAL",
+      page: 2,
+      size: 2,
+    });
+    assert.deepEqual(
+      second.items.map((a) => a.id),
+      [A[2]!.id],
+    );
+    assert.equal(second.nextPage, null);
+  });
+
+  it("the page is read again ONCE: one more missing picture on the second reading is taken off the count and written", async () => {
+    const { tags, recorded, readings } = pagedTags([
+      GONE,
+      GONE_2,
+      A[0]!.id,
+      A[1]!.id,
+    ]);
+    const r = await new MediatarService(new ImmichStubClient(), tags).search({
+      tag: "TAXON:CORAL",
+      size: 1,
+    });
+    assert.equal(readings(), 2, "not a third time");
+    assert.deepEqual(r.items, []);
+    assert.equal(r.total, 2, "four, less the two found missing");
+    assert.deepEqual(recorded, [[GONE], [GONE_2]]);
+  });
+
+  it("a search with every picture there reads once and writes nothing missing; exactly the pictures shown are cleared (one seen again)", async () => {
+    const { tags, recorded, cleared, calls } = fakeTags(
+      [A[0]!.id, A[1]!.id],
+      2,
+    );
+    await new MediatarService(new ImmichStubClient(), tags).search({
+      tag: "TAXON:CORAL",
+    });
+    assert.equal(calls.length, 1);
+    assert.deepEqual(recorded, []);
+    assert.deepEqual(cleared, [[A[0]!.id, A[1]!.id]]);
+  });
+
+  it("the thumbnail of a picture the library does not have writes it as missing and stays 404; another failure writes nothing", async () => {
+    const { tags, recorded } = fakeTags([]);
+    await assert.rejects(
+      new MediatarService(new ImmichStubClient(), tags).thumbnail(
+        GONE,
+        "thumbnail",
+      ),
+      (e: Error) => e instanceof NotFoundException,
+    );
+    assert.deepEqual(recorded, [[GONE]]);
+    const down = Object.assign(new ImmichStubClient(), {
+      thumbnail: () => Promise.reject(new ImmichApiError("unreachable")),
+    }) as ImmichClient;
+    await assert.rejects(
+      new MediatarService(down, tags).thumbnail(A[0]!.id, "thumbnail"),
+      (e: Error) => e instanceof BadGatewayException,
+    );
+    assert.deepEqual(recorded, [[GONE]]);
   });
 });
