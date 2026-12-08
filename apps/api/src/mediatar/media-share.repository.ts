@@ -9,6 +9,9 @@ export interface MediaShareRow {
   assetIds: string[];
   albumId: string | null;
   albumName: string | null;
+  /** The collection a picture link was made from (a snapshot), and its name then. */
+  collectionId: string | null;
+  collectionName: string | null;
   liveAlbumAcknowledged: boolean;
   expiresAt: Date;
   allowDownload: boolean;
@@ -45,6 +48,9 @@ export class MediaShareRepository {
     assetIds: string[];
     albumId: string | null;
     albumName: string | null;
+    /** Set when the link was made from a collection: its id and its name now (the name is copied). */
+    collectionId?: string | null;
+    collectionName?: string | null;
     /** True when the sender acknowledged that an album link shows the album as it is while the link lives (required for an album link). */
     liveAlbumAcknowledged: boolean;
     expiresAt: Date;
@@ -66,6 +72,8 @@ export class MediaShareRepository {
           assetIds: input.assetIds,
           albumId: input.albumId,
           albumName: input.albumName,
+          collectionId: input.collectionId ?? null,
+          collectionName: input.collectionName ?? null,
           liveAlbumAcknowledged: input.liveAlbumAcknowledged,
           expiresAt: input.expiresAt,
         },
@@ -126,6 +134,8 @@ export class MediaShareRepository {
           assetIds: link.assetIds,
           albumId: link.albumId,
           albumName: link.albumName,
+          collectionId: link.collectionId,
+          collectionName: link.collectionName,
           expiresAt: link.expiresAt,
         },
       });
@@ -144,6 +154,8 @@ function toRow(
     assetIds: row.assetIds,
     albumId: row.albumId,
     albumName: row.albumName,
+    collectionId: row.collectionId,
+    collectionName: row.collectionName,
     liveAlbumAcknowledged: row.liveAlbumAcknowledged,
     expiresAt: row.expiresAt,
     allowDownload: row.allowDownload,

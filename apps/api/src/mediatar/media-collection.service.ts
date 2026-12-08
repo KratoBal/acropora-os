@@ -133,6 +133,23 @@ export class MediaCollectionService {
     );
   }
 
+  /**
+   * The collection's members as ids, at most `limit` of them, and how many there are in all (the same engine and the same hand lists as the
+   * page): what a share link is made from (card 93949ded). `total` is the whole count, so a caller can refuse a collection that is too large.
+   */
+  async memberIds(
+    id: string,
+    limit: number,
+  ): Promise<{ id: string; name: string; ids: string[]; total: number }> {
+    const row = await this.row(id);
+    const hand = await this.collections.hand(id);
+    const { ids, total } = await this.tags.assetIdsMatching(
+      storedExpression(row),
+      { page: 1, size: limit, alsoInclude: hand.include, except: hand.exclude },
+    );
+    return { id: row.id, name: row.name, ids, total };
+  }
+
   /** Where ONE picture stands against EVERY collection: for the open picture. A collection the picture is nowhere near is not listed unless a hand put it there. */
   async ofAsset(assetId: string): Promise<MediaAssetCollectionView[]> {
     const [rows, handRows, tags] = await Promise.all([

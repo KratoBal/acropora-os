@@ -37,6 +37,7 @@ class FakeShares extends MediaShareRepository {
     kind: "CREATED" | "REVOKED";
     actorId: string;
     assetIds: string[];
+    collectionName?: string | null;
   }> = [];
   failCreate = false;
   override create(input: Parameters<MediaShareRepository["create"]>[0]) {
@@ -48,6 +49,8 @@ class FakeShares extends MediaShareRepository {
       assetIds: input.assetIds,
       albumId: input.albumId,
       albumName: input.albumName,
+      collectionId: input.collectionId ?? null,
+      collectionName: input.collectionName ?? null,
       liveAlbumAcknowledged: input.liveAlbumAcknowledged,
       expiresAt: input.expiresAt,
       allowDownload: input.allowDownload,
@@ -64,6 +67,7 @@ class FakeShares extends MediaShareRepository {
       kind: "CREATED",
       actorId: input.createdById,
       assetIds: input.assetIds,
+      ...(input.collectionName ? { collectionName: input.collectionName } : {}),
     });
     return Promise.resolve(row);
   }
@@ -476,5 +480,99 @@ describe("MediaShareService: album links", () => {
       1,
       "only the album's link left the library",
     );
+  });
+});
+
+describe("MediaShareService.createFromCollection: a link made from a collection (card 93949ded)", () => {
+  const SOURCE = { id: "c1", name: "Doktorhalak" };
+
+  it("makes the same picture link, with the same rules, and names the collection on the row, the view and the log (a snapshot: the ids are the ones given)", async () => {
+    const { service, repo, client } = make();
+    const view = await service.createFromCollection(
+      SOURCE,
+      [A, B],
+      { expiresInDays: 3, password: "titok-szo" },
+      "u1",
+    );
+    const request = [...client.sharedLinks.values()][0]!;
+    assert.deepEqual(request.assetIds, [A, B]);
+    assert.equal(request.expiresAt, new Date(T0 + 3 * DAY).toISOString());
+    assert.ok(!("allowDownload" in request));
+    assert.deepEqual(
+      [view.collectionId, view.collectionName, view.albumId, view.assetIds],
+      ["c1", "Doktorhalak", null, [A, B]],
+    );
+    assert.equal(view.hasPassword, true);
+    assert.deepEqual(repo.events, [
+      {
+        linkId: "s1",
+        kind: "CREATED",
+        actorId: "u1",
+        assetIds: [A, B],
+        collectionName: "Doktorhalak",
+      },
+    ]);
+    // a plain picture link names no collection
+    const plain = await service.create(input(), "u1");
+    assert.deepEqual([plain.collectionId, plain.collectionName], [null, null]);
+  });
+
+  it("the default expiry is the picture link's 7 days, the range is 1 to 30, and a downloadable link is refused before anything is asked of the library", async () => {
+    const { service, repo, client } = make();
+    const view = await service.createFromCollection(SOURCE, [A], {}, "u1");
+    assert.equal(view.expiresAt, new Date(T0 + 7 * DAY).toISOString());
+    for (const bad of [{ expiresInDays: 0 }, { expiresInDays: 31 }])
+      await assert.rejects(
+        service.createFromCollection(SOURCE, [A], bad, "u1"),
+        BadRequestException,
+      );
+    await assert.rejects(
+      service.createFromCollection(SOURCE, [A], { allowDownload: true }, "u1"),
+      (e: BadRequestException) =>
+        (e.getResponse() as { code?: string }).code === "download_not_allowed",
+    );
+    assert.equal(client.sharedLinks.size, 1);
+    assert.equal(repo.rows.length, 1);
+  });
+
+  it("a picture the library lost is left out of the link and the view says how many went; every picture lost is 400 collection_empty and nothing is made", async () => {
+    const { service, repo, client } = make();
+    const view = await service.createFromCollection(
+      SOURCE,
+      [A, GONE, B],
+      {},
+      "u1",
+    );
+    assert.deepEqual(view.assetIds, [A, B]);
+    assert.deepEqual([...client.sharedLinks.values()][0]!.assetIds, [A, B]);
+    await assert.rejects(
+      service.createFromCollection(SOURCE, [GONE], {}, "u1"),
+      (e: BadRequestException) =>
+        (e.getResponse() as { code?: string }).code === "collection_empty",
+    );
+    assert.equal(client.sharedLinks.size, 1);
+    assert.equal(repo.rows.length, 1);
+  });
+
+  it("only a collection's link tolerates a lost picture: a picture link that names one is still 404", async () => {
+    const { service, repo } = make();
+    await assert.rejects(
+      service.create({ assetIds: [A, GONE] }, "u1"),
+      NotFoundException,
+    );
+    assert.equal(repo.rows.length, 0);
+  });
+
+  it("a library that cannot answer is still 502 for a collection's link (only not_found is tolerated), and nothing is recorded", async () => {
+    const { service, repo } = make({
+      client: {
+        asset: () => Promise.reject(new ImmichApiError("unreachable", "x")),
+      } as unknown as ImmichClient,
+    });
+    await assert.rejects(
+      service.createFromCollection(SOURCE, [A], {}, "u1"),
+      BadGatewayException,
+    );
+    assert.equal(repo.rows.length, 0);
   });
 });

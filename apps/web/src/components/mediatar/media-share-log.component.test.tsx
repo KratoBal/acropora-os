@@ -62,6 +62,8 @@ const entry = (over: Partial<MediaShareLogEntry> = {}): MediaShareLogEntry => ({
   assetIds: ["a1", "a2", "a3"],
   albumId: null,
   albumName: null,
+  collectionId: null,
+  collectionName: null,
   liveAlbumAcknowledged: false,
   expiresAt: "2026-12-14T10:00:00.000Z",
   link: {
