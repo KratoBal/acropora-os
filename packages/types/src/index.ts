@@ -1200,6 +1200,12 @@ export {
   mediaTaxonAncestors,
   mediaTaxonWithDescendants,
 } from "./integrations/media-tags.js";
+export { MEDIA_DOWNLOAD_VARIANTS } from "./integrations/media-download.js";
+export type {
+  MediaDownloadLogEntry,
+  MediaDownloadLogResponse,
+  MediaDownloadVariant,
+} from "./integrations/media-download.js";
 export { MEDIA_TAXA_V2_ADDITIONS } from "./integrations/media-taxa-v2.js";
 export type {
   MediaQualityEntry,

@@ -47,6 +47,19 @@ export const REMOVED_TIFF_TAGS: ReadonlyMap<number, string> = new Map([
   [0xfde8, "OwnerName"],
 ]);
 
+/**
+ * What a copy that LEAVES the company also loses (the download, card 39bb3232; acrobot's list: "készülék"): the device's make and model, the software
+ * that wrote the file and the lens make and model. The upload keeps these (they are no serial number and tie no picture to one camera); a copy handed
+ * to a person outside the library does not carry them.
+ */
+export const DEVICE_TIFF_TAGS: ReadonlyMap<number, string> = new Map([
+  [0x010f, "Make"],
+  [0x0110, "Model"],
+  [0x0131, "Software"],
+  [0xa433, "LensMake"],
+  [0xa434, "LensModel"],
+]);
+
 /** Bytes per value of each TIFF field type. */
 const TYPE_SIZE: Readonly<Record<number, number>> = {
   1: 1,
@@ -75,6 +88,8 @@ export function scrubTiffMetadata(
   bytes: Uint8Array,
   start: number,
   end: number,
+  /** Tags to take out besides `REMOVED_TIFF_TAGS` (the download passes `DEVICE_TIFF_TAGS`). */
+  extra?: ReadonlyMap<number, string>,
 ): string[] {
   if (start < 0 || end > bytes.length || end - start < 8)
     throw new MetadataUnreadable("the EXIF block is too short");
@@ -155,7 +170,7 @@ export function scrubTiffMetadata(
         note("GPS");
         continue;
       }
-      const name = REMOVED_TIFF_TAGS.get(tag);
+      const name = REMOVED_TIFF_TAGS.get(tag) ?? extra?.get(tag);
       if (name) {
         const apart = outOfLine(entry, u16(entry + 2), u32(entry + 4));
         if (apart === undefined)
