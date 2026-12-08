@@ -48,6 +48,10 @@ export function shareErrorMessage(
     return "A megosztási cím (a fotótár nyilvános https címe) még nincs beállítva ezen a környezeten, ezért link nem készíthető.";
   if (code === "acknowledgement_required")
     return "Az album linkjéhez a tudomásulvételt ki kell pipálni: az album linkje azt is mutatja, ami később kerül az albumba.";
+  if (code === "collection_too_large")
+    return "A gyűjteményben több kép van, mint amennyit egy link mutathat (legfeljebb 50). Szűkítsd a gyűjteményt, és próbáld újra.";
+  if (code === "collection_empty")
+    return "A gyűjteményben nincs megosztható kép.";
   if (status === 403) return "A képek megosztásához nincs jogod.";
   if (status === 404 && code === "not_found")
     return "Ez a kép vagy link már nincs meg.";

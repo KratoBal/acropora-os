@@ -29,6 +29,7 @@ import { PilotThemeRoot } from "@/components/pilot/pilot-ui";
 import { ApiError } from "@/lib/api/client";
 import { mediatarApi } from "@/lib/api/mediatar";
 import { MediaCollectionEditor } from "./media-collection-editor";
+import { MediaCollectionShareDialog } from "./media-collection-share-dialog";
 import { MediaCollectionPanel } from "./media-collection-panel";
 import { MediaCollectionsBar } from "./media-collections-bar";
 import { collectionErrorMessage, ruleText } from "./media-collections-format";
@@ -147,6 +148,9 @@ export function MediatarPage() {
   const [editing, setEditing] = useState<MediaCollectionView | "new" | null>(
     null,
   );
+  // a gyűjtemény megosztása linkkel (93949ded; a mediatar.share jogúnak)
+  const [sharingCollection, setSharingCollection] =
+    useState<MediaCollectionView | null>(null);
   const [uploadEnabled, setUploadEnabled] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
   // once opened, the panel stays mounted: hiding it must not stop the pictures still going up
@@ -409,6 +413,14 @@ export function MediatarPage() {
                       </option>
                     ))}
                   </PilotSelect>
+                  {canShare ? (
+                    <PilotButton
+                      variant="secondary"
+                      onClick={() => setSharingCollection(selectedCollection)}
+                    >
+                      Megosztás linkkel
+                    </PilotButton>
+                  ) : null}
                   {canTag && vocabulary ? (
                     <PilotButton
                       variant="secondary"
@@ -747,6 +759,14 @@ export function MediatarPage() {
           onClose={() => setSelected(null)}
           onPrevious={goPrevious}
           onNext={goNext}
+        />
+      ) : null}
+
+      {sharingCollection ? (
+        <MediaCollectionShareDialog
+          token={token}
+          collection={sharingCollection}
+          onClose={() => setSharingCollection(null)}
         />
       ) : null}
 

@@ -1,6 +1,7 @@
 import type {
   MediaAssetCollectionView,
   MediaCollectionCreateInput,
+  MediaCollectionShareInput,
   MediaCollectionMemberMode,
   MediaCollectionUpdateInput,
   MediaCollectionView,
@@ -353,6 +354,18 @@ export const mediatarApi = {
       `/mediatar/collections/${encodeURIComponent(collectionId)}`,
       token,
       { method: "DELETE" },
+    );
+  },
+  /** Megosztási link egy gyűjteményből (93949ded): a gyűjtemény MOSTANI képeinek pillanatképe; a mediatar.share jog kell hozzá. */
+  createCollectionShare(
+    token: string,
+    collectionId: string,
+    input: MediaCollectionShareInput,
+  ) {
+    return apiRequest<MediaShareLinkView>(
+      `/mediatar/collections/${encodeURIComponent(collectionId)}/shares`,
+      token,
+      { method: "POST", body: JSON.stringify(input) },
     );
   },
   /** Egy gyűjtemény képei: ugyanaz az alak, mint a keresésé (oldal, találatszám). */

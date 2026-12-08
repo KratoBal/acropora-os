@@ -221,6 +221,12 @@ export function ShareLinkItems({
               Album: {link.albumName}
             </p>
           ) : null}
+          {link.collectionName ? (
+            <p className="text-xs font-medium text-pilot-grey-700">
+              Gyűjtemény: {link.collectionName}, {link.assetIds.length} kép
+              (pillanatkép)
+            </p>
+          ) : null}
           <p className="text-xs text-pilot-grey-600">
             Készítette: {link.createdByName ?? "ismeretlen"},{" "}
             {formatShareTime(link.createdAt)}
