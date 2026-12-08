@@ -211,7 +211,7 @@ PREMNAS_BIACULEATUS tag at MEDIUM beside the right species.)
 
 **No group or genus beside a taxon under it (card f29e1f81).** The answer's taxa pass `withoutParentTaxa` before they are written: a taxon that is ABOVE another taxon of the picture (through any number of levels of the chain, so a
 missing middle level does not hide it) is left out, whether the other one is in the same answer or is a taxon a PERSON put on the picture. FISH beside CENTROPYGE_LORICULA and the genus ZEBRASOMA beside ZEBRASOMA_XANTHURUM,
-measured on the stage test album on 2026-12-08, were doubles left by runs from before the replace rule (the old code kept the earlier run's tags; none of the dry runs ever returned a genus with its own species in ONE
+measured on the stage test album on 2026-12-08, were doubles left by runs from before the replace rule (the old code kept the earlier run's tags; none of the 170 recorded dry-run answers, as the service returned them, holds a genus with its own species in ONE
 answer, and the AI service's guard drops a parent of a given taxon, `PARENT_OF_GIVEN`, as the run rows show). The AI service's guard is not taken on trust: the OS applies the same rule to what it writes, and it also sees what a
 person put there, which the service cannot. A person's group does not hold back the AI's species under it (both stay), and a person's tag is never touched. Not done: a person who ADDS a species over an AI group tag leaves
 that AI group standing (deleting an AI tag is not a person's act here, and rejecting it would say "no"); and tags already written by older runs stay until the picture is re-run.
