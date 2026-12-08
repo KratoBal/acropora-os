@@ -28,7 +28,11 @@ import {
   MediaCollectionRepository,
   type MediaCollectionRow,
 } from "./media-collection.repository.js";
-import { httpFor, MediatarService } from "./mediatar.service.js";
+import {
+  httpFor,
+  MediatarService,
+  MISSING_RETRY_MS,
+} from "./mediatar.service.js";
 import { MediaTagService } from "./tags/media-tag.service.js";
 
 /**
@@ -202,11 +206,13 @@ export class MediaCollectionService {
   private async view(row: MediaCollectionRow): Promise<MediaCollectionView> {
     const expression = storedExpression(row);
     const hand = await this.collections.hand(row.id);
+    // the pictures the library no longer has are left out as the opened collection's page leaves them out, so the two counts agree
     const { total } = await this.tags.assetIdsMatching(expression, {
       page: 1,
       size: 1,
       alsoInclude: hand.include,
       except: hand.exclude,
+      skipMissingFor: MISSING_RETRY_MS,
     });
     return {
       id: row.id,

@@ -238,6 +238,16 @@ export class MediaTagService {
     return this.tags.saveFacts(facts);
   }
 
+  /** The library answered not_found for these pictures (see `MediaAssetMissing`). */
+  recordMissing(assetIds: readonly string[]): Promise<void> {
+    return this.tags.recordMissing(assetIds);
+  }
+
+  /** The library showed these pictures again. */
+  clearMissing(assetIds: readonly string[]): Promise<void> {
+    return this.tags.clearMissing(assetIds);
+  }
+
   runsOf(assetId: string): Promise<MediaTaggingRunRow[]> {
     return this.tags.runsOf(assetId);
   }

@@ -20,7 +20,7 @@ import type {
   MediaCollectionRow,
 } from "./media-collection.repository.js";
 import { MediaCollectionService, stateOf } from "./media-collection.service.js";
-import type { MediatarService } from "./mediatar.service.js";
+import { MISSING_RETRY_MS, type MediatarService } from "./mediatar.service.js";
 import type { MediaTagService } from "./tags/media-tag.service.js";
 
 /*
@@ -261,7 +261,7 @@ describe("what is saved is checked first", () => {
 });
 
 describe("who is in it comes from the one engine, with the hand lists", () => {
-  it("the count is the engine's total for the rule, handed the hand-in and the hand-out", async () => {
+  it("the count is the engine's total for the rule, handed the hand-in and the hand-out, without the pictures the library no longer has", async () => {
     const { service, calls } = build({
       hand: { include: ["a"], exclude: ["b", "c"] },
     });
@@ -272,7 +272,13 @@ describe("who is in it comes from the one engine, with the hand lists", () => {
     );
     assert.deepEqual(calls.find(([n]) => n === "assetIdsMatching")![1], {
       expression: EXPR,
-      options: { page: 1, size: 1, alsoInclude: ["a"], except: ["b", "c"] },
+      options: {
+        page: 1,
+        size: 1,
+        alsoInclude: ["a"],
+        except: ["b", "c"],
+        skipMissingFor: MISSING_RETRY_MS,
+      },
     });
   });
 

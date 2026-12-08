@@ -77,6 +77,7 @@ function fakeTags(ids: string[], missing: string[] = []) {
     sort?: MediaLibrarySort;
   }[] = [];
   const saved: unknown[] = [];
+  const recorded: string[] = [];
   const tags = {
     assetIdsMatching: async (
       expression: MediaTagExpression,
@@ -93,8 +94,12 @@ function fakeTags(ids: string[], missing: string[] = []) {
     saveFacts: async (facts: unknown[]) => {
       saved.push(...facts);
     },
+    recordMissing: async (assetIds: readonly string[]) => {
+      recorded.push(...assetIds);
+    },
+    clearMissing: async () => {},
   } as unknown as MediaTagService;
-  return { tags, matching, saved };
+  return { tags, matching, saved, recorded };
 }
 
 const refused = (code: string) => (error: unknown) =>
@@ -226,7 +231,10 @@ describe("the order", () => {
       [asset(1, "B.jpg"), asset(2, "A.jpg")],
       [id(3)],
     );
-    const { tags, matching, saved } = fakeTags([id(2), id(1)], [id(1), id(3)]);
+    const { tags, matching, saved, recorded } = fakeTags(
+      [id(2), id(1)],
+      [id(1), id(3)],
+    );
     const result = await new MediatarService(library.client, tags).search({
       tags: "SCENE:AKVARIUM",
       sort: "name",
@@ -239,6 +247,11 @@ describe("the order", () => {
       },
       { assetId: id(3), fileName: null, takenAt: null },
     ]);
+    assert.deepEqual(
+      recorded,
+      [id(3)],
+      "the gone one is written as missing too",
+    );
     assert.equal(matching[0]!.sort, "name");
     assert.deepEqual(
       result.items.map((a) => a.fileName),

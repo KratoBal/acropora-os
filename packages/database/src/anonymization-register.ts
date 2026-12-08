@@ -1421,6 +1421,10 @@ export const ANONYMIZATION_REGISTER: Readonly<
     fileName: "freeText",
     fileNameKey: "freeText",
   },
+  // A library picture the library answered not_found for (os-mediatar-eltunt-kepek): its id, dates and a count, nothing of the picture.
+  MediaAssetMissing: {
+    assetId: "identifier",
+  },
   // A library picture's tag (mediatar-ai-cimkezes): keys of the closed lists and the model's name, never free text.
   MediaAssetTag: {
     assetId: "identifier",
