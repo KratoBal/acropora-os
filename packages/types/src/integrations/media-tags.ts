@@ -479,6 +479,13 @@ export interface MediaTagAddInput {
 }
 
 /** What one tagging run did, picture by picture: the cost (tokens) and the time are measured, never estimated. */
+/** One taxon of a call's answer: the OS's key, its level on the list and the model's confidence. */
+export interface MediaTaggingRunTaxon {
+  key: string;
+  level: MediaTaxonLevel | null;
+  confidence: MediaTagConfidence | null;
+}
+
 export interface MediaTaggingRunItem {
   assetId: string;
   status: "DONE" | "REFUSED" | "FAILED" | "SKIPPED";
@@ -490,6 +497,12 @@ export interface MediaTaggingRunItem {
    * (card ce7a1796). Empty for a call that was refused, failed or skipped. Never applied as a tag.
    */
   droppedKeys: string[];
+  /**
+   * The taxon tags this call's answer held, each with the model's confidence (card ce7a1796): the answer of THIS call, whether or not it was applied.
+   * Not stored: the applied tags keep the confidence of the FIRST answer that named a key (a later answer does not update it), so a repeated call
+   * cannot be read from the tags. Empty for a call that was refused, failed or skipped.
+   */
+  taxa: MediaTaggingRunTaxon[];
   inputTokens: number | null;
   outputTokens: number | null;
   ms: number | null;
