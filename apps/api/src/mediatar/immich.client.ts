@@ -29,6 +29,12 @@ export interface MediaLibraryShareRequest {
   description?: string;
 }
 
+/** The original file of an asset: the bytes as stored and the content type the library says. */
+export interface MediaLibraryOriginal {
+  bytes: Buffer;
+  contentType: string;
+}
+
 /** What the library answers: its own id of the link, and the secret key that makes the address (`<public address>/share/<key>`). */
 export interface MediaLibrarySharedLink {
   id: string;
@@ -56,6 +62,11 @@ export abstract class ImmichClient {
     id: string,
     size: MediaLibraryThumbnailSize,
   ): Promise<MediaLibraryImage>;
+  /**
+   * The ORIGINAL file of one asset, with all its metadata (right `asset.download`). Only the OS's own download uses it, and only after it has cleaned
+   * the copy or checked the narrow right. Throws `ImmichApiError` (`not_found` when the library no longer has it; `bad_response` over the size limit).
+   */
+  abstract original(id: string): Promise<MediaLibraryOriginal>;
   /** The library's albums (right `album.read`), newest change first. */
   abstract albums(): Promise<MediaLibraryAlbum[]>;
   /** One album (right `album.read`); `not_found` when the library has no such album. */

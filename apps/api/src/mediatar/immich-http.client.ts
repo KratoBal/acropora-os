@@ -4,12 +4,14 @@ import { ImmichApiError } from "./immich-api.error.js";
 import {
   ImmichClient,
   type MediaLibraryImage,
+  type MediaLibraryOriginal,
   type MediaLibraryShareRequest,
   type MediaLibrarySharedLink,
 } from "./immich.client.js";
 import type { ImmichHttpConfig } from "./immich.config.js";
 import {
   MEDIA_LIBRARY_ASSET_TYPES,
+  MEDIA_UPLOAD_LIMITS,
   type MediaLibraryAlbum,
   type MediaLibraryAsset,
   type MediaLibraryAssetType,
@@ -23,6 +25,8 @@ import {
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 200;
 const MAX_THUMBNAIL_BYTES = 10 * 1024 * 1024;
+/** One original file the OS will pull into memory to clean or hand out: the upload's own limit (50 MB). A larger one is refused, not streamed. */
+const MAX_ORIGINAL_BYTES = MEDIA_UPLOAD_LIMITS.maxBytes;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type Json = Record<string, unknown>;
@@ -343,6 +347,38 @@ export class ImmichHttpClient extends ImmichClient {
     return { bytes, contentType };
   }
 
+  /**
+   * The ORIGINAL file: `GET /assets/{id}/original` (right `asset.download`), with all its metadata. The declared length is checked BEFORE the body is read
+   * and the bytes after (an answer over the limit is never pulled into memory); a 404 is the asset missing from the library (`not_found`).
+   */
+  async original(id: string): Promise<MediaLibraryOriginal> {
+    if (!UUID.test(id))
+      throw new ImmichApiError("invalid_query", "the asset id is not a UUID");
+    const path = `/assets/${id}/original`;
+    const response = await this.send("GET", path, undefined, true);
+    if (isUnknownAsset(response.status))
+      throw new ImmichApiError("not_found", "the asset is not in the library");
+    this.failIfNotOk(response, "GET", path);
+    const declared = Number(response.headers.get("content-length"));
+    if (Number.isFinite(declared) && declared > MAX_ORIGINAL_BYTES)
+      throw new ImmichApiError(
+        "bad_response",
+        "the original is over the size the OS hands out",
+      );
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes.length === 0 || bytes.length > MAX_ORIGINAL_BYTES)
+      throw new ImmichApiError(
+        "bad_response",
+        "the original has an unexpected size",
+      );
+    return {
+      bytes,
+      contentType:
+        response.headers.get("content-type")?.split(";")[0]?.trim() ||
+        "application/octet-stream",
+    };
+  }
+
   /** The library's albums: `GET /albums` (right `album.read`), the key account's own and those shared with it. */
   async albums(): Promise<MediaLibraryAlbum[]> {
     const raw = await this.call("GET", "/albums", undefined, true);
@@ -475,7 +511,11 @@ export class ImmichHttpClient extends ImmichClient {
     withKey: boolean,
   ): Promise<Response> {
     const headers: Record<string, string> = {
-      accept: path.includes("/thumbnail") ? "image/*" : "application/json",
+      accept: path.includes("/thumbnail")
+        ? "image/*"
+        : path.endsWith("/original")
+          ? "*/*"
+          : "application/json",
     };
     if (body) headers["content-type"] = "application/json";
     if (withKey) headers["x-api-key"] = this.config.apiKey;

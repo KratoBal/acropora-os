@@ -626,6 +626,104 @@ describe("ImmichHttpClient.thumbnail", () => {
   });
 });
 
+describe("ImmichHttpClient.original (card 39bb3232)", () => {
+  const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe1, 1, 2, 3, 4]);
+
+  it("asks GET /assets/<id>/original with the key and any content type, and returns the bytes and the type as the library says them", async () => {
+    const f = fakeBinary({
+      status: 200,
+      type: "image/jpeg; charset=x",
+      bytes: JPEG,
+    });
+    const r = await new ImmichHttpClient(CONFIG, f.impl).original(ID);
+    assert.equal(
+      f.calls[0]!.url,
+      `http://immich.internal:2283/api/assets/${ID}/original`,
+    );
+    assert.equal(f.calls[0]!.method, "GET");
+    assert.equal(f.calls[0]!.headers["x-api-key"], KEY);
+    assert.equal(f.calls[0]!.headers.accept, "*/*");
+    assert.ok(r.bytes.equals(JPEG));
+    assert.equal(r.contentType, "image/jpeg");
+    // no content type: the library did not say, the OS does not guess
+    const none = fakeBinary({ status: 200, type: "", bytes: JPEG });
+    assert.equal(
+      (await new ImmichHttpClient(CONFIG, none.impl).original(ID)).contentType,
+      "application/octet-stream",
+    );
+  });
+
+  it("a picture the library does not have is not_found (404 and 400), another error status is its own code, and nothing leaks the key", async () => {
+    for (const [status, code] of [
+      [404, "not_found"],
+      [400, "not_found"],
+      [401, "unauthorized"],
+      [403, "forbidden"],
+      [500, "upstream_error"],
+    ] as const) {
+      const f = fakeBinary({
+        status,
+        type: "application/json",
+        bytes: Buffer.from("{}"),
+      });
+      await assert.rejects(
+        new ImmichHttpClient(CONFIG, f.impl).original(ID),
+        (e: Error) =>
+          e instanceof ImmichApiError &&
+          e.code === code &&
+          !e.message.includes(KEY),
+        `${status}`,
+      );
+    }
+  });
+
+  it("an answer that DECLARES more than 50 MB is refused before its body is read, an empty body and a body over 50 MB are bad_response, a network failure is unreachable", async () => {
+    let bodyRead = false;
+    const declared = (async () =>
+      ({
+        ok: true,
+        status: 200,
+        headers: new Headers({
+          "content-length": String(50 * 1024 * 1024 + 1),
+        }),
+        arrayBuffer: async () => {
+          bodyRead = true;
+          return new ArrayBuffer(8);
+        },
+      }) as unknown as Response) as unknown as typeof fetch;
+    await assert.rejects(
+      new ImmichHttpClient(CONFIG, declared).original(ID),
+      (e: Error) => e instanceof ImmichApiError && e.code === "bad_response",
+    );
+    assert.equal(bodyRead, false);
+    for (const bytes of [Buffer.alloc(0), Buffer.alloc(50 * 1024 * 1024 + 1)])
+      await assert.rejects(
+        new ImmichHttpClient(
+          CONFIG,
+          fakeBinary({ status: 200, type: "image/jpeg", bytes }).impl,
+        ).original(ID),
+        (e: Error) => e instanceof ImmichApiError && e.code === "bad_response",
+        String(bytes.length),
+      );
+    await assert.rejects(
+      new ImmichHttpClient(
+        CONFIG,
+        fakeBinary(new TypeError("fetch failed")).impl,
+      ).original(ID),
+      (e: Error) => e instanceof ImmichApiError && e.code === "unreachable",
+    );
+  });
+
+  it("an id that is not a UUID never reaches the network", async () => {
+    const f = fakeBinary({ status: 200, type: "image/jpeg", bytes: JPEG });
+    await assert.rejects(
+      new ImmichHttpClient(CONFIG, f.impl).original("../../server/ping"),
+      (e: Error) => e instanceof ImmichApiError && e.code === "invalid_query",
+    );
+    assert.equal(f.calls.length, 0);
+  });
+});
+
 /** A fake fetch for a binary answer. */
 function fakeBinary(
   r: { status: number; type: string; bytes: Buffer } | Error,

@@ -254,3 +254,20 @@ Measured on the live OS (acrobot, 2026-12-07, the made-up album id of the live c
 - **Answers.** A duplicate (the same bytes again) is `status: "duplicate"` with the picture the library has: "already up there", not an error. The album step reads each picture's own `success`: Immich answers 200 even when it refused the picture.
 - **Log.** One `AuditLog` row per picture that reached the library (`MEDIATAR_UPLOAD`, entity `ImmichAsset` and its id), so a deletion request can be answered from who uploaded what.
 - **Rate.** 300 pictures an hour per person, 600 for everybody (per API process).
+
+## Download at original size (card 39bb3232, task os-mediatar-letoltes)
+
+**Why the OS serves it, and in two copies.** The original file of a picture comes from a phone with its WHOLE metadata: the place (GPS), the device and often its serial number, the exact time, an author and free text.
+The pictures in the library are from a personal account, and a link or a download travels outside the company (barracuda's survey 2026-12-08, section 4). A share link never lets the receiver download
+(`allowDownload` is always false: #3310); the download below is the OS's own, behind a login.
+
+- `GET /mediatar/assets/:id/download`: **the cleaned copy**, `mediatar.view`. The OS pulls the original from the library (the key's `asset.download` right) and cleans a COPY of it with the upload's cleaner (`prepareUploadImage`, one cleaner for both):
+  the GPS, the author and copyright, the serial numbers, the MakerNote, the free text and the XMP and IPTC blocks go (as for an upload), and **for the download also the device's make and model, the software and the lens**
+  (`DEVICE_TIFF_TAGS`, passed as `withoutDevice: true`; the upload keeps them because they tie no picture to one camera, a copy that LEAVES the company does not carry them). The orientation and the date taken stay, nothing is re-encoded.
+  A picture the cleaner cannot read with certainty, or of a kind it does not know (a video, a PDF, RAW), is refused **422** (`cannot_clean_*`, with a Hungarian sentence) and never handed out half-cleaned; only the original, for the narrow right, can be taken then.
+- `GET /mediatar/assets/:id/download-original`: **the original with its metadata**, `mediatar.view` AND `mediatar.share` (OWNER and ADMIN), a route of its own so the narrow right is a decorator and not an `if`.
+- `GET /mediatar/downloads`: **the log**, the same narrow right: which picture, which copy (`CLEANED` or `ORIGINAL`), how big, who and when, newest first, paged (`?assetId=` for one picture). The table `MediaDownloadEvent` is append-only; a download that failed (the library did not answer,
+  the picture could not be cleaned) leaves no row, because nothing was handed out.
+
+Every answer is `Cache-Control: no-store`, `nosniff`, with the policy header of a file that must run nothing, and a `Content-Disposition: attachment` (an ASCII name and the real one in RFC 5987 form; the name comes from the library, stripped of path characters, quotes and control characters).
+The cleaned copy is named `<name>-tisztitott.<ext>`. A picture over 50 MB (the upload's own limit) is refused by the library client before its body is read. A partner account is refused whatever rights it carries (the library is the company's own material).

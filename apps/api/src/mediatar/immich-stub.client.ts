@@ -4,6 +4,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import {
   ImmichClient,
   type MediaLibraryImage,
+  type MediaLibraryOriginal,
   type MediaLibraryShareRequest,
   type MediaLibrarySharedLink,
 } from "./immich.client.js";
@@ -25,6 +26,86 @@ const SUBJECTS = [
   "Nano akvarium",
   "Szivattyu",
 ] as const;
+
+/**
+ * The invented ORIGINAL of every stub asset (card 39bb3232): the smallest JPEG the OS's cleaner reads (the start, an EXIF block, a frame header
+ * of 64 by 48 pixels, the end), with a GPS position, a device and an author in its EXIF. It is not a picture a browser draws; it is there so the
+ * download shows what the cleaning takes out, and so a test of the stub path has something to clean. The coordinates are a Budapest street crossing
+ * used as a placeholder, not a place of the shop.
+ */
+export function stubOriginalJpeg(): Buffer {
+  const ascii = (text: string) => Buffer.from(`${text}\0`, "latin1");
+  const u16 = (v: number) => {
+    const b = Buffer.alloc(2);
+    b.writeUInt16LE(v);
+    return b;
+  };
+  const u32 = (v: number) => {
+    const b = Buffer.alloc(4);
+    b.writeUInt32LE(v);
+    return b;
+  };
+  const rational = (n: number, d: number) => Buffer.concat([u32(n), u32(d)]);
+  const entry = (tag: number, type: number, count: number, value: Buffer) =>
+    Buffer.concat([u16(tag), u16(type), u32(count), value]);
+  const inline = (b: Buffer) => Buffer.concat([b, Buffer.alloc(4 - b.length)]);
+  // layout: header 8, IFD0 (3 entries: make, author, GPS pointer), the strings, the GPS IFD (4 entries), the rationals
+  const make = ascii("StubCam");
+  const author = ascii("Stub Author");
+  const ifd0Size = 2 + 3 * 12 + 4;
+  const makeAt = 8 + ifd0Size;
+  const authorAt = makeAt + make.length;
+  const gpsAt = authorAt + author.length;
+  const gpsSize = 2 + 4 * 12 + 4;
+  const ratAt = gpsAt + gpsSize;
+  const lat = Buffer.concat([
+    rational(47, 1),
+    rational(29, 1),
+    rational(52, 1),
+  ]);
+  const lon = Buffer.concat([rational(19, 1), rational(2, 1), rational(25, 1)]);
+  const tiff = Buffer.concat([
+    Buffer.from("II*\0", "latin1"),
+    u32(8),
+    u16(3),
+    entry(0x010f, 2, make.length, u32(makeAt)),
+    entry(0x013b, 2, author.length, u32(authorAt)),
+    entry(0x8825, 4, 1, u32(gpsAt)),
+    u32(0),
+    make,
+    author,
+    u16(4),
+    entry(1, 2, 2, inline(Buffer.from("N\0", "latin1"))),
+    entry(2, 5, 3, u32(ratAt)),
+    entry(3, 2, 2, inline(Buffer.from("E\0", "latin1"))),
+    entry(4, 5, 3, u32(ratAt + lat.length)),
+    u32(0),
+    lat,
+    lon,
+  ]);
+  const be16 = (v: number) => {
+    const b = Buffer.alloc(2);
+    b.writeUInt16BE(v);
+    return b;
+  };
+  const app1 = Buffer.concat([Buffer.from("Exif\0\0", "latin1"), tiff]);
+  const sof0 = Buffer.concat([
+    Buffer.from([0xff, 0xc0]),
+    be16(17),
+    Buffer.from([8]),
+    be16(48),
+    be16(64),
+    Buffer.from([3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]),
+  ]);
+  return Buffer.concat([
+    Buffer.from([0xff, 0xd8]),
+    Buffer.from([0xff, 0xe1]),
+    be16(app1.length + 2),
+    app1,
+    sof0,
+    Buffer.from([0xff, 0xd9]),
+  ]);
+}
 
 function pad(n: number, len = 12): string {
   return String(n).padStart(len, "0");
@@ -204,6 +285,19 @@ export class ImmichStubClient extends ImmichClient {
     return Promise.resolve({
       bytes: Buffer.from(svg, "utf8"),
       contentType: "image/svg+xml",
+    });
+  }
+
+  /** The invented original of an invented photo (`stubOriginalJpeg`); anything else (a video) or an id that is not one of the invented assets is `not_found`. */
+  original(id: string): Promise<MediaLibraryOriginal> {
+    const asset = stubAssets().find((a) => a.id === id);
+    if (!asset || asset.type !== "IMAGE")
+      return Promise.reject(
+        new ImmichApiError("not_found", "the asset is not in the library"),
+      );
+    return Promise.resolve({
+      bytes: stubOriginalJpeg(),
+      contentType: "image/jpeg",
     });
   }
 
