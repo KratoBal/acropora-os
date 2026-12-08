@@ -79,6 +79,7 @@ const project = (over: Partial<MediaProjectView> = {}): MediaProjectView => ({
   youtubeVideoId: null,
   youtubeUrl: null,
   publishedRenderAssetId: null,
+  archivedAt: null,
   createdByName: "Anna",
   createdAt: "2026-12-08T10:00:00.000Z",
   updatedAt: "2026-12-08T10:00:00.000Z",
@@ -154,7 +155,55 @@ describe("the project list", () => {
     const second = within(cards[1]!);
     expect(second.getByText("Luca vágása még nincs kész")).toBeTruthy();
     expect(second.queryByRole("link", { name: "YouTube-videó" })).toBeNull();
-    expect(api.projects).toHaveBeenCalledWith("token-1", expect.anything());
+    // the active ones are what the list asks for first
+    expect(api.projects).toHaveBeenCalledWith(
+      "token-1",
+      false,
+      expect.anything(),
+    );
+  });
+
+  it("the archived projects are a view of their own: it asks for them, shows each with its day of archiving, and the empty one says there is none; back to the active ones asks again", async () => {
+    api.projects.mockImplementation(
+      async (_token: string, archived: boolean) =>
+        archived
+          ? list([
+              project({
+                id: "old",
+                title: "Régi videó",
+                archivedAt: "2026-12-05T10:00:00.000Z",
+              }),
+            ])
+          : list([project()]),
+    );
+    render(<MediaProjectsPage />);
+    await screen.findByRole("link", { name: "Kalcium alapok" });
+    expect(screen.queryByText(/Archiválva:/)).toBeNull();
+    const active = screen.getByRole("button", { name: "Aktív" });
+    expect(active.getAttribute("aria-pressed")).toBe("true");
+
+    fireEvent.click(screen.getByRole("button", { name: "Archivált" }));
+    await screen.findByRole("link", { name: "Régi videó" });
+    expect(api.projects).toHaveBeenLastCalledWith(
+      "token-1",
+      true,
+      expect.anything(),
+    );
+    expect(screen.getByText("Archiválva: 2026. 12. 05.")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Kalcium alapok" })).toBeNull();
+    expect(
+      screen
+        .getByRole("button", { name: "Archivált" })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+
+    api.projects.mockImplementation(async (_token: string, archived: boolean) =>
+      list(archived ? [] : [project()]),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Aktív" }));
+    await screen.findByRole("link", { name: "Kalcium alapok" });
+    fireEvent.click(screen.getByRole("button", { name: "Archivált" }));
+    await screen.findByText("Nincs archivált projekt");
   });
 
   it("says when the NAS root is not set (and not when it is)", async () => {
@@ -298,6 +347,30 @@ describe("the new project dialog", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Megnyitás" }));
     expect(navigation.push).toHaveBeenCalledWith("/mediatar/projektek/p1");
   });
+
+  it("the same title and month as an ARCHIVED project says that the one there is archived, and opens it", async () => {
+    api.createProject.mockResolvedValueOnce({
+      created: false,
+      project: project({
+        id: "old",
+        title: "Régi videó",
+        archivedAt: "2026-12-05T10:00:00.000Z",
+      }),
+    });
+    const dialog = await open();
+    fireEvent.change(within(dialog).getByLabelText("Hónap"), {
+      target: { value: "2026-12" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("A videó címe"), {
+      target: { value: "Régi videó" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Létrehozás" }));
+    await within(dialog).findByText(
+      /A meglévő archivált: megnyitva visszaállíthatod\./,
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Megnyitás" }));
+    expect(navigation.push).toHaveBeenCalledWith("/mediatar/projektek/old");
+  });
 });
 
 describe("the project page", () => {
@@ -394,6 +467,50 @@ describe("the project page", () => {
         (screen.getByLabelText("Állapot") as HTMLSelectElement).value,
       ).toBe("EDITING"),
     );
+  });
+
+  it("an active project can be archived (sends archived: true, shows the notice and the way back); an archived one can be put back (sends false)", async () => {
+    api.updateProject.mockResolvedValueOnce(
+      project({ archivedAt: "2026-12-08T21:00:00.000Z" }),
+    );
+    render(<MediaProjectPage projectId="p1" />);
+    await screen.findByRole("heading", { name: "Kalcium alapok" });
+    expect(screen.queryByText(/A projekt archivált/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Archiválás" }));
+    await waitFor(() =>
+      expect(api.updateProject).toHaveBeenCalledWith("token-1", "p1", {
+        archived: true,
+      }),
+    );
+    await screen.findByText("A projekt archivált (2026. 12. 08.)");
+    expect(
+      screen.getByText(
+        /Nincs törölve: a kódja és a mappája neve foglalt marad/,
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Archiválás" })).toBeNull();
+
+    api.updateProject.mockResolvedValueOnce(project());
+    fireEvent.click(screen.getByRole("button", { name: "Visszaállítás" }));
+    await waitFor(() =>
+      expect(api.updateProject).toHaveBeenLastCalledWith("token-1", "p1", {
+        archived: false,
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText(/A projekt archivált/)).toBeNull(),
+    );
+    expect(screen.getByRole("button", { name: "Archiválás" })).toBeTruthy();
+  });
+
+  it("an archived project opens as one: the notice and the Visszaállítás button are there from the start", async () => {
+    api.project.mockResolvedValue(
+      project({ archivedAt: "2026-12-05T10:00:00.000Z" }),
+    );
+    render(<MediaProjectPage projectId="p1" />);
+    await screen.findByText("A projekt archivált (2026. 12. 05.)");
+    expect(screen.getByRole("button", { name: "Visszaállítás" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Archiválás" })).toBeNull();
   });
 
   it("Luca's cut is a hand mark: unchecked shows no date, checking sends true, the answer's date and person show, unchecking sends false", async () => {

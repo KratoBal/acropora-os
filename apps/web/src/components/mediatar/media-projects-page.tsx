@@ -53,13 +53,15 @@ export function MediaProjectsPage() {
   const [data, setData] = useState<MediaProjectList | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  // az archivált projekteket külön nézet mutatja: a lista alapból az aktívakat adja (mediatar-projekt-archivalas)
+  const [archived, setArchived] = useState(false);
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
       if (!canView) return;
       setError(null);
       try {
-        setData(await mediatarApi.projects(token, signal));
+        setData(await mediatarApi.projects(token, archived, signal));
       } catch (cause) {
         if (cause instanceof DOMException && cause.name === "AbortError")
           return;
@@ -70,7 +72,7 @@ export function MediaProjectsPage() {
         );
       }
     },
-    [canView, token],
+    [archived, canView, token],
   );
   useEffect(() => {
     const controller = new AbortController();
@@ -98,6 +100,35 @@ export function MediaProjectsPage() {
           </PilotButton>
         }
       />
+
+      <div
+        role="group"
+        aria-label="Melyik projektek"
+        className="flex flex-wrap gap-2"
+      >
+        {[
+          { value: false, label: "Aktív" },
+          { value: true, label: "Archivált" },
+        ].map((choice) => (
+          <button
+            key={choice.label}
+            type="button"
+            aria-pressed={archived === choice.value}
+            onClick={() => {
+              if (archived === choice.value) return;
+              setData(null);
+              setArchived(choice.value);
+            }}
+            className={`rounded-full border px-4 py-1.5 text-sm ${
+              archived === choice.value
+                ? "border-pilot-grey-900 bg-pilot-grey-900 text-white"
+                : "border-pilot-grey-200 bg-white text-pilot-grey-700 hover:border-pilot-grey-400"
+            }`}
+          >
+            {choice.label}
+          </button>
+        ))}
+      </div>
 
       {data && !data.rootConfigured ? (
         <Alert
@@ -128,11 +159,12 @@ export function MediaProjectsPage() {
         <section className="flex flex-col items-center gap-3 rounded-2xl border border-pilot-grey-200 bg-white px-5 py-16 text-center">
           <Icon name="briefcase" size={24} className="text-pilot-grey-400" />
           <p className="text-base font-semibold text-pilot-grey-700">
-            Még nincs videóprojekt
+            {archived ? "Nincs archivált projekt" : "Még nincs videóprojekt"}
           </p>
           <p className="text-sm text-pilot-grey-500">
-            Az „Új videóprojekt” gombbal indíthatod az elsőt: a cím és a hónap
-            adja a mappa nevét.
+            {archived
+              ? "Egy projekt a lapján archiválható; az archivált projekt és a mappa neve megmarad, és onnan visszaállítható."
+              : "Az „Új videóprojekt” gombbal indíthatod az elsőt: a cím és a hónap adja a mappa nevét."}
           </p>
         </section>
       ) : null}
@@ -180,6 +212,9 @@ function ProjectCard({ project }: { project: MediaProjectView }) {
         {project.code} · {monthLabel(project.month)}
       </p>
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-pilot-grey-700">
+        {project.archivedAt ? (
+          <span>Archiválva: {formatDay(project.archivedAt)}</span>
+        ) : null}
         {project.cutDone ? (
           <span>Luca vágása kész ({formatDay(project.cutDone.at)})</span>
         ) : (

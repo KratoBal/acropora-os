@@ -333,11 +333,16 @@ export const mediatarApi = {
       { signal },
     );
   },
-  /** A videós projektek (mediatar-projektek-s2), a legújabb elöl; a `rootConfigured` hamis, amíg a NAS gyökere nincs beállítva. */
-  projects(token: string, signal?: AbortSignal) {
-    return apiRequest<MediaProjectList>("/mediatar/projects", token, {
-      signal,
-    });
+  /**
+   * A videós projektek (mediatar-projektek-s2), a legújabb elöl; a `rootConfigured` hamis, amíg a NAS gyökere nincs beállítva. Az aktívak, vagy
+   * (`archived`) csak az archiváltak (mediatar-projekt-archivalas).
+   */
+  projects(token: string, archived = false, signal?: AbortSignal) {
+    return apiRequest<MediaProjectList>(
+      `/mediatar/projects?archived=${archived ? "true" : "false"}`,
+      token,
+      { signal },
+    );
   },
   project(token: string, projectId: string, signal?: AbortSignal) {
     return apiRequest<MediaProjectView>(

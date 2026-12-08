@@ -11,6 +11,7 @@ export interface MediaProjectRow {
   cutDoneByName: string | null;
   youtubeVideoId: string | null;
   publishedRenderAssetId: string | null;
+  archivedAt: Date | null;
   createdByName: string | null;
   createdAt: Date;
   updatedAt: Date;
@@ -24,6 +25,7 @@ const SELECT = {
   cutDoneAt: true,
   youtubeVideoId: true,
   publishedRenderAssetId: true,
+  archivedAt: true,
   createdAt: true,
   updatedAt: true,
   cutDoneBy: { select: { displayName: true } },
@@ -38,6 +40,7 @@ type Selected = {
   cutDoneAt: Date | null;
   youtubeVideoId: string | null;
   publishedRenderAssetId: string | null;
+  archivedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
   cutDoneBy: { displayName: string } | null;
@@ -53,6 +56,7 @@ const rowOf = (r: Selected): MediaProjectRow => ({
   cutDoneByName: r.cutDoneBy?.displayName ?? null,
   youtubeVideoId: r.youtubeVideoId,
   publishedRenderAssetId: r.publishedRenderAssetId,
+  archivedAt: r.archivedAt,
   createdByName: r.createdBy?.displayName ?? null,
   createdAt: r.createdAt,
   updatedAt: r.updatedAt,
@@ -61,9 +65,10 @@ const rowOf = (r: Selected): MediaProjectRow => ({
 /** THE VIDEO PROJECTS (task mediatar-projektek-s1). Only the OS's own rows: nothing here touches the NAS or the library. */
 @Injectable()
 export class MediaProjectRepository {
-  /** Every project, the newest first. */
-  async list(): Promise<MediaProjectRow[]> {
+  /** The active projects, the newest first; with `archived` only the archived ones. */
+  async list(archived = false): Promise<MediaProjectRow[]> {
     const rows = await prisma.mediaProject.findMany({
+      where: { archivedAt: archived ? { not: null } : null },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       select: SELECT,
     });
@@ -111,7 +116,8 @@ export class MediaProjectRepository {
 
   /**
    * The fields given, nothing else; the code is never among them. `cutDone: true` sets the time and the person only where it is not set
-   * yet (the first one stays), `false` clears both. Null: there is no such project.
+   * yet (the first one stays), `false` clears both. `archived` works the same way on the time of archiving (the first time stays, `false`
+   * clears it). Null: there is no such project.
    */
   async update(
     id: string,
@@ -121,6 +127,7 @@ export class MediaProjectRepository {
       cutDone?: boolean;
       youtubeVideoId?: string | null;
       publishedRenderAssetId?: string | null;
+      archived?: boolean;
     },
     userId: string,
   ): Promise<MediaProjectRow | null> {
@@ -131,6 +138,12 @@ export class MediaProjectRepository {
           await tx.mediaProject.updateMany({
             where: { id, cutDoneAt: null },
             data: { cutDoneAt: new Date(), cutDoneById: userId },
+          });
+        // the same for the archiving: only a project that is not archived yet gets the time, so the first time stays
+        if (input.archived === true)
+          await tx.mediaProject.updateMany({
+            where: { id, archivedAt: null },
+            data: { archivedAt: new Date() },
           });
         return rowOf(
           await tx.mediaProject.update({
@@ -147,6 +160,7 @@ export class MediaProjectRepository {
               ...(input.cutDone === false
                 ? { cutDoneAt: null, cutDoneById: null }
                 : {}),
+              ...(input.archived === false ? { archivedAt: null } : {}),
             },
             select: SELECT,
           }),

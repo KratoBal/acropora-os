@@ -222,6 +222,40 @@ describe(
       );
     });
 
+    it("archiving keeps the row and the code: hidden from the active list, listed as archived, the first time stays, and putting it back clears it", async () => {
+      const made = await service.create(
+        { title: `${tag} Archiv`, month: MONTH },
+        userIds[0]!,
+      );
+      const id = made.project.id;
+      assert.equal(made.project.archivedAt, null);
+      const first = await service.update(id, { archived: true }, userIds[0]!);
+      assert.ok(first.archivedAt);
+      // a second archiving changes nothing: the first time stays
+      const again = await service.update(id, { archived: true }, userIds[0]!);
+      assert.equal(again.archivedAt, first.archivedAt);
+      const active = (await service.list()).projects.map((p) => p.id);
+      const archived = (await service.list(true)).projects.map((p) => p.id);
+      assert.equal(active.includes(id), false);
+      assert.equal(archived.includes(id), true);
+      // it is still read by its id, its state is whatever it was, and its code stays taken: the same title and month is this project
+      const read = await service.get(id);
+      assert.equal(read.status, "PLANNING");
+      const remade = await service.create(
+        { title: `${tag} Archiv`, month: MONTH },
+        userIds[0]!,
+      );
+      assert.equal(remade.created, false);
+      assert.equal(remade.project.id, id);
+      assert.equal(remade.project.archivedAt, first.archivedAt);
+      const back = await service.update(id, { archived: false }, userIds[0]!);
+      assert.equal(back.archivedAt, null);
+      assert.equal(
+        (await service.list()).projects.some((p) => p.id === id),
+        true,
+      );
+    });
+
     it("an unknown id is 404 on reading and on changing", async () => {
       await assert.rejects(service.get("nincs-ilyen"), { status: 404 });
       await assert.rejects(

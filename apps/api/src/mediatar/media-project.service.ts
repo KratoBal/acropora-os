@@ -60,8 +60,9 @@ export class MediaProjectService {
     private readonly library: ImmichClient,
   ) {}
 
-  async list(): Promise<MediaProjectList> {
-    const rows = await this.projects.list();
+  /** The active projects; `archived` asks for the archived ones only (an archived project is kept, not deleted, so its code stays taken). */
+  async list(archived = false): Promise<MediaProjectList> {
+    const rows = await this.projects.list(archived);
     return {
       rootConfigured: this.root !== null,
       projects: rows.map((row) => this.view(row)),
@@ -170,11 +171,12 @@ export class MediaProjectService {
       input.status === undefined &&
       input.cutDone === undefined &&
       input.youtube === undefined &&
-      input.publishedRender === undefined
+      input.publishedRender === undefined &&
+      input.archived === undefined
     )
       throw new BadRequestException({
         message:
-          "nothing to change: a title, a state, the cut's mark, the YouTube video or the published render",
+          "nothing to change: a title, a state, the cut's mark, the YouTube video, the published render or the archiving",
         code: "invalid_project",
       });
     const changes = {
@@ -185,6 +187,7 @@ export class MediaProjectService {
         ? {}
         : { status: checkedStatus(input.status) }),
       ...(input.cutDone === undefined ? {} : { cutDone: input.cutDone }),
+      ...(input.archived === undefined ? {} : { archived: input.archived }),
       ...(input.youtube === undefined
         ? {}
         : { youtubeVideoId: checkedYoutube(input.youtube) }),
@@ -250,6 +253,7 @@ export class MediaProjectService {
         ? `https://www.youtube.com/watch?v=${row.youtubeVideoId}`
         : null,
       publishedRenderAssetId: row.publishedRenderAssetId,
+      archivedAt: row.archivedAt ? row.archivedAt.toISOString() : null,
       createdByName: row.createdByName,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
