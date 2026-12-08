@@ -767,8 +767,9 @@ describe("MediatarPage: typing and opening", () => {
     api.thumbnail.mockRejectedValue(new ApiError("x", 404, "not_found"));
     render(<MediatarPage />);
     await screen.findByText("Acropora_1.jpg");
-    expect((await screen.findAllByText("A kép nem tölthető be")).length).toBe(
-      2,
+    // both tiles: findAllBy* resolves at the FIRST match, and the second tile's failed load may still be on its way (a CI flake, #3313)
+    await waitFor(() =>
+      expect(screen.getAllByText("A kép nem tölthető be")).toHaveLength(2),
     );
   });
 });
