@@ -614,6 +614,8 @@ function memberSql(
   ];
   const except = [...new Set(scope.except ?? [])];
   const conditions = [
+    // a picture erased on a person's request never comes back through a tag (os-mediatar-eltunt-kepek PR 3a), whatever the scope
+    Prisma.sql`NOT EXISTS (SELECT 1 FROM "MediaAssetErased" e WHERE e."assetId" = u."assetId")`,
     ...(except.length > 0
       ? [Prisma.sql`u."assetId" <> ALL(${except}::text[])`]
       : []),
@@ -630,7 +632,7 @@ function memberSql(
   return Prisma.sql`
     SELECT u."assetId", MAX(u."latest") AS "latest"
     FROM (${Prisma.join(parts, " UNION ALL ")}) u
-    ${conditions.length > 0 ? Prisma.sql`WHERE ${Prisma.join(conditions, " AND ")}` : Prisma.empty}
+    WHERE ${Prisma.join(conditions, " AND ")}
     GROUP BY u."assetId"`;
 }
 
