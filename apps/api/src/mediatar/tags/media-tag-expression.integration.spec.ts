@@ -100,7 +100,7 @@ describe(
         expression,
         1,
         50,
-        ASSETS,
+        { within: ASSETS },
         sort,
       );
       return { ids: found.ids, total: found.total };
@@ -145,7 +145,7 @@ describe(
         any(["SCENE", ["AKVARIUM"]]),
         1,
         50,
-        [A, C],
+        { within: [A, C] },
       );
       assert.deepEqual([...found.ids].sort(), [A, C].sort());
       assert.equal(found.total, 2);
@@ -154,7 +154,9 @@ describe(
     it("the facts: missing ones are listed, saved, overwritten; the order by date and name puts a picture without facts last", async () => {
       const set = any(["TAXON", ["MONTIPORA"]], ["SCENE", ["AKVARIUM"]]); // A, B, C, D
       assert.deepEqual(
-        [...(await repo.assetIdsWithoutFacts(set, 10, ASSETS))].sort(),
+        [
+          ...(await repo.assetIdsWithoutFacts(set, 10, { within: ASSETS })),
+        ].sort(),
         [A, B, C, D].sort(),
       );
       await repo.saveFacts([
@@ -174,7 +176,10 @@ describe(
           takenAt: new Date("2026-02-01T10:00:00Z"),
         },
       ]);
-      assert.deepEqual(await repo.assetIdsWithoutFacts(set, 10, ASSETS), [D]);
+      assert.deepEqual(
+        await repo.assetIdsWithoutFacts(set, 10, { within: ASSETS }),
+        [D],
+      );
       assert.deepEqual((await ids(set, "newest")).ids, [A, C, B, D]);
       assert.deepEqual((await ids(set, "oldest")).ids, [B, C, A, D]);
       // the shared key: case and accents off, numbers by value, so Akvarium, img_9, IMG_10
@@ -188,8 +193,33 @@ describe(
         },
         { assetId: D, fileName: null, takenAt: null },
       ]);
-      assert.deepEqual(await repo.assetIdsWithoutFacts(set, 10, ASSETS), []);
+      assert.deepEqual(
+        await repo.assetIdsWithoutFacts(set, 10, { within: ASSETS }),
+        [],
+      );
       assert.deepEqual((await ids(set, "oldest")).ids, [A, B, C, D]);
+    });
+
+    it("a collection's hand-made lists (b4058c7e): put in joins the set, taken out leaves it, the total is the set's", async () => {
+      const OUTSIDE = asset("1f"); // no tag at all: only put in by hand
+      const scene = any(["SCENE", ["AKVARIUM"]]); // A, B, C
+      const found = await repo.assetIdsMatching(scene, 1, 50, {
+        within: [...ASSETS, OUTSIDE],
+        alsoInclude: [OUTSIDE, D],
+        except: [B],
+      });
+      assert.deepEqual([...found.ids].sort(), [A, C, D, OUTSIDE].sort());
+      assert.equal(found.total, 4);
+      // without its own tagging, a picture put in by hand comes last in the default order
+      assert.equal(found.ids.at(-1), OUTSIDE);
+      // taken out wins over put in; an expression that finds nothing still gives the pictures put in
+      const nothing = all(["SCENE", []]);
+      const handOnly = await repo.assetIdsMatching(nothing, 1, 50, {
+        alsoInclude: [OUTSIDE, A],
+        except: [A],
+      });
+      assert.deepEqual(handOnly.ids, [OUTSIDE]);
+      assert.equal(handOnly.total, 1);
     });
 
     it("paging is stable and the pages together are the set", async () => {
@@ -197,9 +227,27 @@ describe(
         ["TAXON", acropora.concat(["MONTIPORA"])],
         ["SCENE", ["AKVARIUM"]],
       );
-      const first = await repo.assetIdsMatching(set, 1, 2, ASSETS, "name");
-      const second = await repo.assetIdsMatching(set, 2, 2, ASSETS, "name");
-      const third = await repo.assetIdsMatching(set, 3, 2, ASSETS, "name");
+      const first = await repo.assetIdsMatching(
+        set,
+        1,
+        2,
+        { within: ASSETS },
+        "name",
+      );
+      const second = await repo.assetIdsMatching(
+        set,
+        2,
+        2,
+        { within: ASSETS },
+        "name",
+      );
+      const third = await repo.assetIdsMatching(
+        set,
+        3,
+        2,
+        { within: ASSETS },
+        "name",
+      );
       assert.equal(first.total, 5);
       assert.deepEqual(
         [...first.ids, ...second.ids, ...third.ids].sort(),

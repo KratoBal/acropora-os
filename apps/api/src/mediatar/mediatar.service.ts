@@ -258,13 +258,12 @@ export class MediatarService {
     if (within?.length === 0)
       return { items: [], total: 0, totalIsExact: true, page, nextPage: null };
     if (query.sort !== undefined) await this.fillFacts(expression, within);
-    const { ids, total } = await this.tags.assetIdsMatching(
-      expression,
+    const { ids, total } = await this.tags.assetIdsMatching(expression, {
       page,
       size,
       within,
-      query.sort,
-    );
+      sort: query.sort,
+    });
     const found = await this.mapped(() =>
       mapLimited(ids, LIBRARY_CONCURRENCY, async (id) => {
         try {
@@ -300,7 +299,7 @@ export class MediatarService {
     const missing = await this.tags.assetIdsWithoutFacts(
       expression,
       FACT_FILL_CAP,
-      within,
+      { within },
     );
     if (missing.length === 0) return;
     const facts = await this.mapped(() =>

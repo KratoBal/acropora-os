@@ -43,9 +43,11 @@ function fakeTags(ids: string[], total = ids.length) {
     // one tag is a one-term expression (card 5fe0bd74): recorded as the kind and the key it was before
     assetIdsMatching: (
       expression: MediaTagExpression,
-      page: number,
-      size: number,
-      within?: readonly string[],
+      {
+        page,
+        size,
+        within,
+      }: { page: number; size: number; within?: readonly string[] },
     ) => {
       const [term] = expression.terms;
       calls.push({

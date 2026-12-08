@@ -205,17 +205,22 @@ export class MediaTagRepository {
    * term, measured term by term (`bool_or` per term), so one tag that falls under two terms (a genus and its species asked together)
    * counts for both. Only a person's tag or an AI tag nobody turned down counts, as in the one-tag search.
    *
+   * THE SCOPE (`TagExpressionScope`): `within` narrows everything to these pictures (an album's); a collection (card b4058c7e, murena
+   * 68907) adds its pictures put in by hand (`alsoInclude`) and takes out the ones taken out by hand (`except`). The set is
+   * (the expression's pictures OR alsoInclude) MINUS except, and the total is that set's.
+   *
    * The order: by the date taken (newest or oldest first) or the file name from `MediaAssetFact`, a picture whose facts are not known
-   * yet last; without one, the latest tagging first, as before. The asset id breaks every tie, so the pages are stable.
+   * yet last; without one, the latest tagging first, as before, and a picture only put in by hand (no tagging) last. The asset id
+   * breaks every tie, so the pages are stable.
    */
   async assetIdsMatching(
     expression: TagExpressionKeys,
     page: number,
     size: number,
-    within?: readonly string[],
+    scope: TagExpressionScope = {},
     sort?: MediaLibrarySort,
   ): Promise<{ ids: string[]; total: number }> {
-    const matched = matchedSql(expression, within);
+    const matched = memberSql(expression, scope);
     if (!matched) return { ids: [], total: 0 };
     const order =
       sort === "newest"
@@ -225,7 +230,7 @@ export class MediaTagRepository {
           : sort === "name"
             ? // code point order ("C"), the same the library path compares the key in, whatever the database's collation
               Prisma.sql`f."fileNameKey" COLLATE "C" ASC NULLS LAST`
-            : Prisma.sql`m."latest" DESC`;
+            : Prisma.sql`m."latest" DESC NULLS LAST`;
     const [rows, counted] = await Promise.all([
       prisma.$queryRaw<{ assetId: string }[]>(Prisma.sql`
         WITH m AS (${matched})
@@ -245,9 +250,9 @@ export class MediaTagRepository {
   async assetIdsWithoutFacts(
     expression: TagExpressionKeys,
     limit: number,
-    within?: readonly string[],
+    scope: TagExpressionScope = {},
   ): Promise<string[]> {
-    const matched = matchedSql(expression, within);
+    const matched = memberSql(expression, scope);
     if (!matched) return [];
     const rows = await prisma.$queryRaw<{ assetId: string }[]>(Prisma.sql`
       WITH m AS (${matched})
@@ -554,6 +559,44 @@ export interface TagExpressionKeys {
 
 const nameKey = (fileName: string | null) =>
   fileName === null ? null : mediaFileNameSortKey(fileName);
+
+/** Which pictures an expression's search is about, beside the tags: see `assetIdsMatching`. */
+export interface TagExpressionScope {
+  within?: readonly string[];
+  alsoInclude?: readonly string[];
+  except?: readonly string[];
+}
+
+/**
+ * The set of a search as SQL, one row a picture with its latest tagging (null for a picture only put in by hand): the expression's
+ * pictures and `alsoInclude`, both within `within`, without `except`. Null when the set is empty for sure.
+ */
+function memberSql(
+  expression: TagExpressionKeys,
+  scope: TagExpressionScope,
+): Prisma.Sql | null {
+  const { within } = scope;
+  if (within?.length === 0) return null;
+  const tagged = matchedSql(expression, within);
+  const include = [...new Set(scope.alsoInclude ?? [])].filter(
+    (id) => !within || within.includes(id),
+  );
+  if (!tagged && include.length === 0) return null;
+  const parts = [
+    ...(tagged ? [tagged] : []),
+    ...(include.length > 0
+      ? [
+          Prisma.sql`SELECT unnest(${include}::text[]) AS "assetId", NULL::timestamp(3) AS "latest"`,
+        ]
+      : []),
+  ];
+  const except = [...new Set(scope.except ?? [])];
+  return Prisma.sql`
+    SELECT u."assetId", MAX(u."latest") AS "latest"
+    FROM (${Prisma.join(parts, " UNION ALL ")}) u
+    ${except.length > 0 ? Prisma.sql`WHERE u."assetId" <> ALL(${except}::text[])` : Prisma.empty}
+    GROUP BY u."assetId"`;
+}
 
 export interface MediaAssetFactRow {
   assetId: string;

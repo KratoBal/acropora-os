@@ -80,10 +80,11 @@ function fakeTags(ids: string[], missing: string[] = []) {
   const tags = {
     assetIdsMatching: async (
       expression: MediaTagExpression,
-      page: number,
-      size: number,
-      _within?: string[],
-      sort?: MediaLibrarySort,
+      {
+        page,
+        size,
+        sort,
+      }: { page: number; size: number; sort?: MediaLibrarySort },
     ) => {
       matching.push({ expression, page, size, ...(sort ? { sort } : {}) });
       return { ids, total: ids.length };
