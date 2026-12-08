@@ -27,13 +27,7 @@ import type { MediaTagService } from "./tags/media-tag.service.js";
 import { ImmichClient } from "./immich.client.js";
 
 // these specs never search by tag (that is media-tag-search.spec.ts): a tag service that is not there must not be asked
-/** No tag table: only the thumbnail's not_found writes to it (the picture as missing). */
-const missingWritten: string[] = [];
-const noTags = {
-  recordMissing: async (assetIds: readonly string[]) => {
-    missingWritten.push(...assetIds);
-  },
-} as unknown as MediaTagService;
+const noTags = {} as MediaTagService;
 const ID = "00000000-0000-4000-8000-000000000001";
 /** An internal colleague: the partner gate is pinned in mediatar-internal-gate.spec.ts. */
 const STAFF = {
@@ -132,12 +126,11 @@ describe("MediatarController: the answers", () => {
       );
   });
 
-  it("an asset the library does not have is 404, and it is written as missing", async () => {
+  it("an asset the library does not have is 404", async () => {
     await assert.rejects(
       controller().thumbnail("00000000-0000-4000-8000-0000000fffff", STAFF),
       (e: Error) => e instanceof NotFoundException,
     );
-    assert.ok(missingWritten.includes("00000000-0000-4000-8000-0000000fffff"));
   });
 });
 

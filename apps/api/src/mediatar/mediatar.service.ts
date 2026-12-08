@@ -411,19 +411,16 @@ export class MediatarService {
     return this.mapped(() => this.client.albums());
   }
 
-  /** A picture the library answers not_found for is written as missing (see `MediaAssetMissing`), and the answer stays a 404. */
-  async thumbnail(
+  /**
+   * A thumbnail's not_found is NOT written as missing (barracuda on #3325): a fresh upload's thumbnail and preview answer not_found for
+   * about a second before Immich makes them (#3320), so "no preview yet" would hide an existing picture from its own tag for a day.
+   * Only the picture's details answering not_found (the search, the facts) write it.
+   */
+  thumbnail(
     id: string,
     size: MediaLibraryThumbnailSize,
   ): Promise<MediaLibraryImage> {
-    try {
-      return await this.client.thumbnail(id, size);
-    } catch (error) {
-      if (error instanceof ImmichApiError && error.code === "not_found")
-        await this.tags.recordMissing([id]);
-      if (error instanceof ImmichApiError) throw httpFor(error);
-      throw error;
-    }
+    return this.mapped(() => this.client.thumbnail(id, size));
   }
 
   private async mapped<T>(call: () => Promise<T>): Promise<T> {

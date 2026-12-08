@@ -14356,8 +14356,8 @@ model MediaAssetFact {
 }
 
 /// A picture the tag table names and the library answered not_found for (task os-mediatar-eltunt-kepek). Written by the search (a
-/// page, the facts it fills) and the thumbnail route when the library says not_found; deleted when the library shows the picture
-/// again. The tag search leaves out a picture seen missing within the last 24 h, so its count and its pages agree; after that the
+/// page, the facts it fills) when the picture's details answer not_found (never by a thumbnail: a fresh upload has none for a
+/// second); deleted when the library shows the picture again. The tag search leaves out a picture seen missing within the last 24 h, so its count and its pages agree; after that the
 /// picture is asked again, because one not_found is not proof of a deletion (Immich gives the same answer to a key that cannot read
 /// the picture). Nothing here deletes anything: the counts and the dates are what a later, reviewed cleanup decides on.
 model MediaAssetMissing {

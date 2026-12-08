@@ -606,23 +606,24 @@ describe("the pictures the library does not have (os-mediatar-eltunt-kepek): the
     assert.deepEqual(cleared, [[A[0]!.id, A[1]!.id]]);
   });
 
-  it("the thumbnail of a picture the library does not have writes it as missing and stays 404; another failure writes nothing", async () => {
-    const { tags, recorded } = fakeTags([]);
-    await assert.rejects(
-      new MediatarService(new ImmichStubClient(), tags).thumbnail(
-        GONE,
-        "thumbnail",
-      ),
-      (e: Error) => e instanceof NotFoundException,
-    );
-    assert.deepEqual(recorded, [[GONE]]);
-    const down = Object.assign(new ImmichStubClient(), {
-      thumbnail: () => Promise.reject(new ImmichApiError("unreachable")),
+  it("a picture whose thumbnail is not there yet (a fresh upload) but whose details are is NOT written as missing: its tag finds it", async () => {
+    const { tags, recorded } = fakeTags([A[0]!.id], 1);
+    const fresh = Object.assign(new ImmichStubClient(), {
+      thumbnail: () =>
+        Promise.reject(new ImmichApiError("not_found", "no preview yet")),
     }) as ImmichClient;
+    const service = new MediatarService(fresh, tags);
     await assert.rejects(
-      new MediatarService(down, tags).thumbnail(A[0]!.id, "thumbnail"),
-      (e: Error) => e instanceof BadGatewayException,
+      service.thumbnail(A[0]!.id, "thumbnail"),
+      (e: Error) => e instanceof NotFoundException,
+      "the answer stays a 404",
     );
-    assert.deepEqual(recorded, [[GONE]]);
+    assert.deepEqual(recorded, [], "no preview is not no picture");
+    const r = await service.search({ tag: "TAXON:CORAL" });
+    assert.deepEqual(
+      r.items.map((a) => a.id),
+      [A[0]!.id],
+    );
+    assert.equal(r.total, 1);
   });
 });
