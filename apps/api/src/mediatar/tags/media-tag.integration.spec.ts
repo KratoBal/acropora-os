@@ -32,7 +32,11 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
   // the replace-rule tests' own pictures (card f29e1f81): the earlier tests above read F, G and H
   const I = asset("12");
   const J = asset("13");
-  const RETAG = [F, G, H, I, J];
+  // the no-parent-beside-a-species tests' pictures (card f29e1f81)
+  const K = asset("14");
+  const L = asset("15");
+  const M = asset("16");
+  const RETAG = [F, G, H, I, J, K, L, M];
   const DAYS: string[] = [];
   const BATCH_DAYS: string[] = [];
 
@@ -659,6 +663,182 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
       "AI:TAXON:ACROPORA:rejected",
       "AI:TAXON:SURGEONFISH",
       "HUMAN:TAXON:FISH",
+    ]);
+  });
+
+  // card f29e1f81 (the two cases measured on the stage test album): FISH stood beside CENTROPYGE_LORICULA and the genus ZEBRASOMA beside
+  // ZEBRASOMA_XANTHURUM. The runs that left them were before the replace rule (the old code kept the earlier run's tags), so a re-run now clears them, and the
+  // OS also refuses to WRITE a group or genus beside a taxon under it, whatever the tagger's answer holds.
+  it("the measured cases: an answer that holds a group and its species, or a genus and its species, writes only the species; a known-good answer (a species, an unrelated taxon, a sibling species) is written whole", async () => {
+    await repo.applyAiTags(
+      K,
+      [
+        { kind: "TAXON", key: "FISH", level: "GROUP", confidence: "HIGH" },
+        {
+          kind: "TAXON",
+          key: "CENTROPYGE_LORICULA",
+          level: "SPECIES",
+          confidence: "HIGH",
+        },
+        { kind: "SCENE", key: "CLOSE_UP", level: null, confidence: "HIGH" },
+      ],
+      "gpt-5.1",
+      "media-tags/v2",
+    );
+    assert.deepEqual(await keysOf(K), [
+      "AI:SCENE:CLOSE_UP",
+      "AI:TAXON:CENTROPYGE_LORICULA",
+    ]);
+    await repo.applyAiTags(
+      K,
+      [
+        {
+          kind: "TAXON",
+          key: "ZEBRASOMA",
+          level: "GENUS",
+          confidence: "MEDIUM",
+        },
+        {
+          kind: "TAXON",
+          key: "ZEBRASOMA_XANTHURUM",
+          level: "SPECIES",
+          confidence: "HIGH",
+        },
+      ],
+      "gpt-5.1",
+      "media-tags/v2",
+    );
+    assert.deepEqual(await keysOf(K), ["AI:TAXON:ZEBRASOMA_XANTHURUM"]);
+    // known good
+    await repo.applyAiTags(
+      L,
+      [
+        {
+          kind: "TAXON",
+          key: "ZEBRASOMA_XANTHURUM",
+          level: "SPECIES",
+          confidence: "HIGH",
+        },
+        { kind: "TAXON", key: "ANTHIAS", level: "GROUP", confidence: "LOW" },
+        {
+          kind: "TAXON",
+          key: "ZEBRASOMA_DESJARDINII",
+          level: "SPECIES",
+          confidence: "LOW",
+        },
+      ],
+      "gpt-5.1",
+      "media-tags/v2",
+    );
+    assert.deepEqual(await keysOf(L), [
+      "AI:TAXON:ANTHIAS",
+      "AI:TAXON:ZEBRASOMA_DESJARDINII",
+      "AI:TAXON:ZEBRASOMA_XANTHURUM",
+    ]);
+  });
+
+  it("a re-run clears the double an old run left (FISH beside the species): the new answer replaces it, and the answer's own confidence is kept", async () => {
+    // the state the stage picture had: two AI rows written by two earlier runs
+    await prisma.mediaAssetTag.createMany({
+      data: [
+        {
+          assetId: M,
+          kind: "TAXON",
+          key: "CENTROPYGE_LORICULA",
+          level: "SPECIES",
+          confidence: "HIGH",
+          source: "AI",
+          model: "gpt-5.1",
+          promptVersion: "media-tags/v2",
+        },
+        {
+          assetId: M,
+          kind: "TAXON",
+          key: "FISH",
+          level: "GROUP",
+          confidence: "HIGH",
+          source: "AI",
+          model: "gpt-5.1",
+          promptVersion: "media-tags/v2",
+        },
+      ],
+    });
+    assert.deepEqual(await keysOf(M), [
+      "AI:TAXON:CENTROPYGE_LORICULA",
+      "AI:TAXON:FISH",
+    ]);
+    await repo.applyAiTags(
+      M,
+      [
+        {
+          kind: "TAXON",
+          key: "CENTROPYGE_LORICULA",
+          level: "SPECIES",
+          confidence: "MEDIUM",
+        },
+      ],
+      "gpt-5.1",
+      "media-tags/v2",
+    );
+    const rows = await repo.listByAsset(M);
+    assert.deepEqual(
+      rows.map((r) => [r.key, r.confidence]),
+      [["CENTROPYGE_LORICULA", "MEDIUM"]],
+    );
+  });
+
+  it("a person's species keeps the AI's group above it out: the group is not written, the person's tag is untouched, and a person's group does not hold back the AI's species", async () => {
+    await repo.addHuman({
+      assetId: M,
+      kind: "TAXON",
+      key: "ZEBRASOMA_XANTHURUM",
+      level: "SPECIES",
+      createdById: "u1",
+    });
+    await repo.applyAiTags(
+      M,
+      [
+        { kind: "TAXON", key: "FISH", level: "GROUP", confidence: "HIGH" },
+        {
+          kind: "TAXON",
+          key: "SURGEONFISH",
+          level: "GROUP",
+          confidence: "MEDIUM",
+        },
+        { kind: "TAXON", key: "ANTHIAS", level: "GROUP", confidence: "LOW" },
+      ],
+      "gpt-5.1",
+      "media-tags/v2",
+    );
+    assert.deepEqual(await keysOf(M), [
+      "AI:TAXON:ANTHIAS",
+      "HUMAN:TAXON:ZEBRASOMA_XANTHURUM",
+    ]);
+    // the other way: a person's GROUP, the AI names a species under it: both stay
+    await repo.addHuman({
+      assetId: M,
+      kind: "TAXON",
+      key: "ANTHIAS",
+      level: "GROUP",
+      createdById: "u1",
+    });
+    await repo.applyAiTags(
+      M,
+      [
+        {
+          kind: "TAXON",
+          key: "ZEBRASOMA_DESJARDINII",
+          level: "SPECIES",
+          confidence: "HIGH",
+        },
+      ],
+      "gpt-5.1",
+      "media-tags/v2",
+    );
+    assert.deepEqual(await keysOf(M), [
+      "AI:TAXON:ZEBRASOMA_DESJARDINII",
+      "HUMAN:TAXON:ANTHIAS",
+      "HUMAN:TAXON:ZEBRASOMA_XANTHURUM",
     ]);
   });
 
