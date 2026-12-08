@@ -19,13 +19,12 @@ import {
 /**
  * A MEGOSZTÁS KÖZÖS DARABJAI (os-mediatar-menu): az űrlap, a kész link és a linkek listája. A kép megosztása (`MediaSharePanel`) és az album
  * megosztása (`MediaAlbumShareDialog`) ugyanazokat a szabályokat mutatja ugyanúgy, ezért egy helyen állnak: lejárat (alapból 7 nap, legfeljebb
- * 30), nem kötelező jelszó, letöltés alapból tiltva.
+ * 30), nem kötelező jelszó. A fogadó nem tölthet le eredeti fájlt (a link soha nem engedi: abban ott a hely és a készülék).
  */
 
 export interface ShareFormValues {
   days: number;
   password: string;
-  allowDownload: boolean;
   description: string;
   /** The acknowledgement checkbox (only when the form asks for one). */
   acknowledged: boolean;
@@ -35,7 +34,6 @@ export interface ShareFormValues {
 export function shareFieldsOf(values: ShareFormValues) {
   return {
     expiresInDays: values.days,
-    allowDownload: values.allowDownload,
     ...(values.password ? { password: values.password } : {}),
     ...(values.description.trim()
       ? { description: values.description.trim() }
@@ -66,7 +64,6 @@ export function ShareForm({
   const [days, setDays] = useState(defaultDays);
   const [acknowledged, setAcknowledged] = useState(false);
   const [password, setPassword] = useState("");
-  const [allowDownload, setAllowDownload] = useState(false);
   const [description, setDescription] = useState("");
   const tooShort = password !== "" && password.length < 4;
 
@@ -103,14 +100,6 @@ export function ShareForm({
         placeholder="Megjegyzés (nem kötelező)"
         className="h-10"
       />
-      <label className="flex cursor-pointer items-center gap-2 text-sm text-pilot-grey-700">
-        <input
-          type="checkbox"
-          checked={allowDownload}
-          onChange={(event) => setAllowDownload(event.target.checked)}
-        />
-        A fogadó le is töltheti az eredeti fájlt
-      </label>
       {acknowledge !== undefined ? (
         <label className="flex cursor-pointer items-start gap-2 text-sm text-pilot-grey-900">
           <input
@@ -131,7 +120,6 @@ export function ShareForm({
           void onCreate({
             days,
             password,
-            allowDownload,
             description,
             acknowledged,
           }).then(

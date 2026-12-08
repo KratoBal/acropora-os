@@ -403,8 +403,9 @@ export class ImmichHttpClient extends ImmichClient {
 
   /**
    * One share link: `POST /shared-links` (right `sharedLink.create`), `type: INDIVIDUAL`. What is sent is fixed by the OS's rules, not by the
-   * caller: the pictures' metadata is NEVER shown (`showMetadata: false`: the EXIF holds the place), nothing may be uploaded, the expiry is
-   * always given. The answer's id and key are checked before they are used: the key makes the address, so a shape that is not what the
+   * caller: the pictures' metadata is NEVER shown (`showMetadata: false`: the EXIF holds the place), nothing may be uploaded and NOTHING MAY BE
+   * DOWNLOADED (`allowDownload: false`: the library hands the ORIGINAL file out, EXIF and place included, which `showMetadata` does not take out),
+   * the expiry is always given. The answer's id and key are checked before they are used: the key makes the address, so a shape that is not what the
    * library documents (a base64url key) is `bad_response`, never a half-made address.
    */
   async createSharedLink(
@@ -420,7 +421,7 @@ export class ImmichHttpClient extends ImmichClient {
         ? { type: "ALBUM", albumId: request.albumId }
         : { type: "INDIVIDUAL", assetIds: request.assetIds }),
       expiresAt: request.expiresAt,
-      allowDownload: request.allowDownload,
+      allowDownload: false,
       allowUpload: false,
       showMetadata: false,
     };

@@ -154,6 +154,7 @@ export class MediaShareCreateDto {
   @MaxLength(100)
   password?: string;
 
+  /** Only `false` is accepted: `true` is 400 `download_not_allowed` (the service). Kept so a caller that sends `false` still works. */
   @IsOptional()
   @IsBoolean()
   allowDownload?: boolean;

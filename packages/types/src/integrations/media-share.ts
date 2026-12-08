@@ -31,7 +31,7 @@ export interface MediaShareCreateInput {
   expiresInDays?: number;
   /** Optional. Passed to the library and never stored; the row only remembers that there is one. */
   password?: string;
-  /** Off unless true. */
+  /** Only `false` is accepted: a link never lets the receiver download the original, `true` is refused (400 `download_not_allowed`). */
   allowDownload?: boolean;
   description?: string;
 }

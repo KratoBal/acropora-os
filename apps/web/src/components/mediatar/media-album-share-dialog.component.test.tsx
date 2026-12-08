@@ -147,10 +147,13 @@ describe("MediaAlbumShareDialog: a link készítése", () => {
         albumId: ALBUMS[0]!.id,
         acknowledgeLiveAlbum: true,
         expiresInDays: 3,
-        allowDownload: false,
       }),
     );
     expect(api.createShare.mock.calls[0]![1]).not.toHaveProperty("assetIds");
+    expect(api.createShare.mock.calls[0]![1]).not.toHaveProperty(
+      "allowDownload",
+    );
+    expect(screen.queryByLabelText(/le is töltheti/)).toBeNull();
     const status = await screen.findByRole("status");
     expect(
       (within(status).getByLabelText("A link címe") as HTMLInputElement).value,
@@ -203,9 +206,6 @@ describe("MediaAlbumShareDialog: a link készítése", () => {
         target: { value: "Hírlevél" },
       },
     );
-    fireEvent.click(
-      screen.getByLabelText("A fogadó le is töltheti az eredeti fájlt"),
-    );
     fireEvent.click(screen.getByLabelText(ACK));
     fireEvent.click(screen.getByRole("button", { name: "Link készítése" }));
     await waitFor(() =>
@@ -213,7 +213,6 @@ describe("MediaAlbumShareDialog: a link készítése", () => {
         albumId: ALBUMS[0]!.id,
         acknowledgeLiveAlbum: true,
         expiresInDays: 30,
-        allowDownload: true,
         password: "titok-szo",
         description: "Hírlevél",
       }),

@@ -61,6 +61,18 @@ export class MediaShareService {
     userId: string,
   ): Promise<MediaShareLinkView> {
     const baseUrl = this.requireBaseUrl();
+    // A LINK NEVER LETS THE RECEIVER DOWNLOAD (barracuda's survey 2026-12-08, acrobot 68802, card ebb63729). The library hands a shared
+    // link's download out as the ORIGINAL file, with its whole EXIF (the place, the phone, often its serial number), and `showMetadata: false`
+    // only hides that on the web page. The pictures are from a private account, and a link travels outside the company. A caller that asks
+    // for it is REFUSED (400), not silently overridden: a sender who ticked "may download" and gets a link that cannot would hand it over
+    // believing otherwise. The library call below carries no such field at all (`immich-http.client.ts` fixes it to false).
+    // The real original download (metadata stripped, logged, a separate right) is its own item of the roadmap, not this.
+    if (input.allowDownload === true)
+      throw new BadRequestException({
+        message:
+          "a share link cannot let the receiver download the original file (it carries the place and the device of the picture)",
+        code: "download_not_allowed",
+      });
     const hasPictures = (input.assetIds?.length ?? 0) > 0;
     // EXACTLY ONE of the pictures and the album
     if (hasPictures === (input.albumId !== undefined))
@@ -99,7 +111,6 @@ export class MediaShareService {
       this.client.createSharedLink({
         ...(album ? { albumId: album.id } : { assetIds }),
         expiresAt: expiresAt.toISOString(),
-        allowDownload: input.allowDownload === true,
         password,
         description,
       }),
@@ -113,7 +124,7 @@ export class MediaShareService {
         albumName: album?.name ?? null,
         liveAlbumAcknowledged: album !== null,
         expiresAt,
-        allowDownload: input.allowDownload === true,
+        allowDownload: false,
         hasPassword: password !== undefined,
         description: description ?? null,
         createdById: userId,

@@ -43,7 +43,7 @@ describe("MediaShareCreateDto: the form is bounded before it reaches the service
         assetIds: [ID],
         expiresInDays: 30,
         password: "abcd",
-        allowDownload: true,
+        allowDownload: false,
         description: "x",
       }),
       [],

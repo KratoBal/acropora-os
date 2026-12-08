@@ -115,14 +115,14 @@ const input = (over: Record<string, unknown> = {}) => ({
 });
 
 describe("MediaShareService.create: the rules the OS keeps", () => {
-  it("makes a link for pictures the library has: 7 days by default, downloads off, the address from the public base and the library's key, and a CREATED log row", async () => {
+  it("makes a link for pictures the library has: 7 days by default, the library call carries no download field, the address from the public base and the library's key, and a CREATED log row", async () => {
     const { service, repo, client } = make();
     const view = await service.create(input({ assetIds: [A, B, A] }), "u1");
     assert.equal(client.sharedLinks.size, 1);
     const request = [...client.sharedLinks.values()][0]!;
     assert.deepEqual(request.assetIds, [A, B]); // duplicates dropped
     assert.equal(request.expiresAt, new Date(T0 + 7 * DAY).toISOString());
-    assert.equal(request.allowDownload, false);
+    assert.ok(!("allowDownload" in request));
     assert.equal(view.expiresAt, new Date(T0 + 7 * DAY).toISOString());
     assert.equal(view.state, "ACTIVE");
     assert.match(view.url, new RegExp(`^${BASE}/share/[A-Za-z0-9_-]{8,}$`));
@@ -174,20 +174,42 @@ describe("MediaShareService.create: the rules the OS keeps", () => {
     assert.equal(open.hasPassword, false);
   });
 
-  it("downloads are on only when asked for with true, and the description is trimmed (a blank one is none)", async () => {
+  it("the description is trimmed (a blank one is none), and a link is never made downloadable: false is as before, absent too", async () => {
     const { service } = make();
-    const on = await service.create(
-      input({ allowDownload: true, description: "  Lehabzó fotók  " }),
+    const a = await service.create(
+      input({ allowDownload: false, description: "  Lehabzó fotók  " }),
       "u1",
     );
-    assert.equal(on.allowDownload, true);
-    assert.equal(on.description, "Lehabzó fotók");
-    const off = await service.create(
-      input({ allowDownload: false, description: "   " }),
-      "u1",
-    );
-    assert.equal(off.allowDownload, false);
-    assert.equal(off.description, null);
+    assert.equal(a.allowDownload, false);
+    assert.equal(a.description, "Lehabzó fotók");
+    const b = await service.create(input({ description: "   " }), "u1");
+    assert.equal(b.allowDownload, false);
+    assert.equal(b.description, null);
+  });
+
+  // card ebb63729 (barracuda's survey 2026-12-08, acrobot 68802): a link's download is the ORIGINAL file with its EXIF (the place, the device).
+  // Asking for it is a 400, never a silent override: nothing reaches the library, nothing is stored, nothing is logged as made.
+  it("a request for a downloadable link is refused (400 download_not_allowed) before anything is asked of the library, stored or logged; for pictures and for an album", async () => {
+    const { service, repo, client } = make();
+    for (const body of [
+      input({ allowDownload: true }),
+      {
+        albumId: stubAlbums()[0]!.id,
+        acknowledgeLiveAlbum: true,
+        allowDownload: true,
+      },
+    ]) {
+      await assert.rejects(
+        service.create(body, "u1"),
+        (e: BadRequestException) =>
+          e instanceof BadRequestException &&
+          (e.getResponse() as { code?: string }).code ===
+            "download_not_allowed",
+      );
+    }
+    assert.equal(client.sharedLinks.size, 0);
+    assert.equal(repo.rows.length, 0);
+    assert.deepEqual(repo.events, []);
   });
 
   it("a picture the library does not have is 404 and nothing is made, in the library or here", async () => {
@@ -317,14 +339,14 @@ describe("MediaShareService: album links", () => {
   const ALBUM = stubAlbums()[0]!;
   const ACK = { acknowledgeLiveAlbum: true };
 
-  it("makes a link to a whole album the library has, with the same rules (downloads off) and the SHORTER default of 3 days, and records the album, its name and the acknowledgement instead of pictures", async () => {
+  it("makes a link to a whole album the library has, with the same rules (no download field) and the SHORTER default of 3 days, and records the album, its name and the acknowledgement instead of pictures", async () => {
     const { service, repo, client } = make();
     const view = await service.create({ albumId: ALBUM.id, ...ACK }, "u1");
     const request = [...client.sharedLinks.values()][0]!;
     assert.equal(request.albumId, ALBUM.id);
     assert.equal(request.assetIds, undefined);
     assert.equal(request.expiresAt, new Date(T0 + 3 * DAY).toISOString());
-    assert.equal(request.allowDownload, false);
+    assert.ok(!("allowDownload" in request));
     assert.deepEqual(
       [view.albumId, view.albumName, view.assetIds],
       [ALBUM.id, ALBUM.name, []],
@@ -396,13 +418,12 @@ describe("MediaShareService: album links", () => {
         ...ACK,
         expiresInDays: 30,
         password: "titok-szo",
-        allowDownload: true,
       },
       "u1",
     );
     assert.equal(thirty.expiresAt, new Date(T0 + 30 * DAY).toISOString());
     assert.equal(thirty.hasPassword, true);
-    assert.equal(thirty.allowDownload, true);
+    assert.equal(thirty.allowDownload, false);
     assert.ok(!JSON.stringify(thirty).includes("titok-szo"));
     const one = await service.create(
       { albumId: ALBUM.id, ...ACK, expiresInDays: 1 },

@@ -145,7 +145,6 @@ describe("the test double answers like the real client does", () => {
     const link = await stub.createSharedLink({
       assetIds: [stubAssets()[0]!.id],
       expiresAt: "2026-12-14T10:00:00.000Z",
-      allowDownload: false,
     });
     assert.match(link.id, /^[0-9a-f-]{36}$/);
     assert.match(link.key, /^[A-Za-z0-9_-]{8,}$/);
@@ -160,7 +159,6 @@ describe("the test double answers like the real client does", () => {
       stub.createSharedLink({
         assetIds: ["00000000-0000-4000-8000-0000000fffff"],
         expiresAt: "2026-12-14T10:00:00.000Z",
-        allowDownload: false,
       }),
       (e: Error) => e instanceof ImmichApiError && e.code === "invalid_query",
     );
@@ -178,14 +176,12 @@ describe("the test double answers like the real client does", () => {
     const link = await stub.createSharedLink({
       albumId: albums[0]!.id,
       expiresAt: "2026-12-14T10:00:00.000Z",
-      allowDownload: false,
     });
     assert.match(link.key, /^[A-Za-z0-9_-]{8,}$/);
     await assert.rejects(
       stub.createSharedLink({
         albumId: "00000000-0000-4000-9000-0000000fffff",
         expiresAt: "2026-12-14T10:00:00.000Z",
-        allowDownload: false,
       }),
       (e: Error) => e instanceof ImmichApiError && e.code === "invalid_query",
     );

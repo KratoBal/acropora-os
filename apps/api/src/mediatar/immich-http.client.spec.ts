@@ -743,7 +743,6 @@ describe("ImmichHttpClient.createSharedLink: the rules are the OS's, not the cal
   const request = {
     assetIds: [ID],
     expiresAt: "2026-12-14T10:00:00.000Z",
-    allowDownload: false,
   };
 
   it("posts an INDIVIDUAL link with the expiry, no upload, and NEVER the pictures' metadata, with the key in the header; the answer's id and key come back", async () => {
@@ -768,18 +767,35 @@ describe("ImmichHttpClient.createSharedLink: the rules are the OS's, not the cal
     });
   });
 
-  it("the password and the description are sent only when there are some; downloads follow the request", async () => {
+  // THE DOWNLOAD IS NOT THE CALLER'S TO SET (card ebb63729, barracuda's survey 2026-12-08): the library hands a link's download out as the
+  // ORIGINAL file with its EXIF, and `showMetadata: false` does not take that out. A request that carries the field anyway (a caller
+  // that predates this rule, a cast) still goes out with `false`, whatever the value.
+  it("the library call says allowDownload: false even when the request object carries true (the field is not read)", async () => {
+    for (const value of [true, "true", 1, undefined]) {
+      const f = fake([{ status: 201, json: { id: LINK, key: KEYVAL } }]);
+      await new ImmichHttpClient(CONFIG, f.impl).createSharedLink({
+        ...request,
+        allowDownload: value,
+      } as never);
+      assert.equal(
+        (f.calls[0]!.body as Record<string, unknown>).allowDownload,
+        false,
+        `requested ${String(value)}`,
+      );
+    }
+  });
+
+  it("the password and the description are sent only when there are some, and downloads are off", async () => {
     const f = fake([{ status: 201, json: { id: LINK, key: KEYVAL } }]);
     await new ImmichHttpClient(CONFIG, f.impl).createSharedLink({
       ...request,
-      allowDownload: true,
       password: "titok-szo",
       description: "Lehabzó",
     });
     const body = f.calls[0]!.body as Record<string, unknown>;
     assert.equal(body.password, "titok-szo");
     assert.equal(body.description, "Lehabzó");
-    assert.equal(body.allowDownload, true);
+    assert.equal(body.allowDownload, false);
     assert.equal(body.showMetadata, false);
     assert.equal(body.allowUpload, false);
     const f2 = fake([{ status: 201, json: { id: LINK, key: KEYVAL } }]);
@@ -1016,7 +1032,6 @@ describe("ImmichHttpClient: albums and album links", () => {
     await new ImmichHttpClient(CONFIG, f.impl).createSharedLink({
       albumId: ALBUM,
       expiresAt: "2026-12-14T10:00:00.000Z",
-      allowDownload: false,
     });
     assert.deepEqual(f.calls[0]!.body, {
       type: "ALBUM",
@@ -1038,7 +1053,6 @@ describe("ImmichHttpClient: albums and album links", () => {
         new ImmichHttpClient(CONFIG, g.impl).createSharedLink({
           ...request,
           expiresAt: "2026-12-14T10:00:00.000Z",
-          allowDownload: false,
         }),
         (e: ImmichApiError) => e.code === "invalid_query",
         JSON.stringify(request),
