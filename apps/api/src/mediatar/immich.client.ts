@@ -22,7 +22,8 @@ export interface MediaLibraryShareRequest {
   albumId?: string;
   /** ISO 8601; required by the OS, so a link that never expires is not made. */
   expiresAt: string;
-  allowDownload: boolean;
+  // NO `allowDownload`: a link never lets the receiver download the original (it holds the place and the device); the field is not the
+  // caller's to set, `immich-http.client.ts` sends `false` for every link.
   /** Passed to the library and never kept by the OS. */
   password?: string;
   description?: string;

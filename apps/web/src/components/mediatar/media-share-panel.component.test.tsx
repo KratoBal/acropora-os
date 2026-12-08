@@ -57,22 +57,24 @@ afterEach(() => {
 const renderPanel = () => render(<MediaSharePanel token="t" assetId={ASSET} />);
 
 describe("MediaSharePanel: a link készítése", () => {
-  it("az alapérték 7 nap, jelszó nincs, letöltés tiltva: a kérés pontosan ezt viszi, és a kész link címe látszik, másolható", async () => {
+  it("az alapérték 7 nap, jelszó nincs, nincs letöltés-kapcsoló: a kérés pontosan ezt viszi, és a kész link címe látszik, másolható", async () => {
     renderPanel();
     await screen.findByText("Ezt a képet még nem osztotta meg senki linkkel.");
     expect(
       (screen.getByLabelText("Meddig él a link") as HTMLSelectElement).value,
     ).toBe("7");
-    expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(
-      false,
-    );
+    // THERE IS NO DOWNLOAD SWITCH (card ebb63729): a link never lets the receiver take the original, and the request never carries the field
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByText(/le is töltheti/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Link készítése" }));
     await waitFor(() =>
       expect(api.createShare).toHaveBeenCalledWith("t", {
         assetIds: [ASSET],
         expiresInDays: 7,
-        allowDownload: false,
       }),
+    );
+    expect(api.createShare.mock.calls[0]![1]).not.toHaveProperty(
+      "allowDownload",
     );
     const status = await screen.findByRole("status");
     expect(
@@ -107,13 +109,11 @@ describe("MediaSharePanel: a link készítése", () => {
         target: { value: "  Lehabzó fotók  " },
       },
     );
-    fireEvent.click(screen.getByRole("checkbox"));
     fireEvent.click(screen.getByRole("button", { name: "Link készítése" }));
     await waitFor(() =>
       expect(api.createShare).toHaveBeenCalledWith("t", {
         assetIds: [ASSET],
         expiresInDays: 30,
-        allowDownload: true,
         password: "titok-szo",
         description: "Lehabzó fotók",
       }),
