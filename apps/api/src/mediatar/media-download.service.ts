@@ -109,13 +109,17 @@ export class MediaDownloadService {
   async log(
     filter: { assetId?: string; page?: number; size?: number } = {},
   ): Promise<MediaDownloadLogResponse> {
+    const page = filter.page ?? 1;
+    const size = Math.min(filter.size ?? 50, 200);
     const { rows, total } = await this.downloads.list({
       assetId: filter.assetId,
-      page: filter.page ?? 1,
-      size: Math.min(filter.size ?? 50, 200),
+      page,
+      size,
     });
     return {
-      rows: rows.map((r) => ({ ...r, at: r.at.toISOString() })),
+      items: rows.map((r) => ({ ...r, at: r.at.toISOString() })),
+      page,
+      size,
       total,
     };
   }

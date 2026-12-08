@@ -27,7 +27,10 @@ export interface MediaDownloadLogEntry {
   actorName: string | null;
 }
 
+/** `GET /mediatar/downloads`: a page of the log, newest first, in the shape of the share log's page. */
 export interface MediaDownloadLogResponse {
-  rows: MediaDownloadLogEntry[];
+  items: MediaDownloadLogEntry[];
+  page: number;
+  size: number;
   total: number;
 }

@@ -270,9 +270,9 @@ describe("MediaDownloadService: the library fails, and the log", () => {
     await service.download(ASSET.id, "CLEANED", USER);
     await service.download(ASSET.id, "ORIGINAL", USER);
     const log = await service.log({ assetId: ASSET.id });
-    assert.equal(log.total, 2);
+    assert.deepEqual([log.total, log.page, log.size], [2, 1, 50]);
     assert.deepEqual(
-      log.rows.map((r) => [r.variant, r.size, r.actorName, r.at]),
+      log.items.map((r) => [r.variant, r.size, r.actorName, r.at]),
       [
         ["CLEANED", "original", "Teszt Elek", "2026-12-08T12:00:00.000Z"],
         ["ORIGINAL", "original", "Teszt Elek", "2026-12-08T12:01:00.000Z"],
