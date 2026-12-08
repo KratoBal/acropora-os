@@ -1,0 +1,360 @@
+"use client";
+
+import {
+  Alert,
+  PilotButton,
+  PilotInput,
+  PilotPageHeader,
+  PilotSelect,
+  Skeleton,
+} from "@acropora/ui";
+import {
+  MEDIA_PROJECT_STATUSES,
+  hasPermission,
+  PERMISSIONS,
+  youtubeVideoId,
+  type MediaProjectStatus,
+  type MediaProjectUpdateInput,
+  type MediaProjectView,
+} from "@acropora/types";
+import { useCallback, useEffect, useState } from "react";
+
+import { useAuth } from "@/components/auth/auth-provider";
+import { PilotBackLink } from "@/components/pilot/pilot-back-link";
+import { PilotThemeRoot } from "@/components/pilot/pilot-ui";
+import { ApiError } from "@/lib/api/client";
+import { mediatarApi } from "@/lib/api/mediatar";
+import { MEDIATAR_PROJECTS_PATH } from "./media-projects-page";
+import {
+  PROJECT_STATUS_LABELS,
+  folderSteps,
+  monthLabel,
+  projectErrorMessage,
+} from "./media-projects-format";
+
+/** A vágólapra másolás: ahol nem elérhető (nem biztonságos oldal, tiltott jog), az érték a mezőben kijelölhető marad. */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const formatDay = (iso: string): string =>
+  new Date(iso).toLocaleDateString("hu-HU", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+
+/**
+ * EGY VIDEÓPROJEKT LAPJA (mediatar-projektek-s2): a cím és az állapot (kézzel választható), a NAS-út másolható alakban, a mappa kézi létrehozásának
+ * lépései és a 11 almappa neve (egy gombbal másolható lista), a kézi „Luca vágása kész” jelölés és a YouTube-videó. AZ OS NEM ÍR A NAS-RA: amíg ez így
+ * van, a mappát kézzel kell létrehozni, és ez a lap azt mondja meg, hogyan. A kép-kötés a következő szelet.
+ */
+export function MediaProjectPage({ projectId }: { projectId: string }) {
+  const { session } = useAuth();
+  const token = session?.token ?? "";
+  const canView = Boolean(
+    session && hasPermission(session.user, PERMISSIONS.MEDIATAR_VIEW),
+  );
+  const [project, setProject] = useState<MediaProjectView | null>(null);
+  const [rootConfigured, setRootConfigured] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState<string | null>(null);
+  const [youtube, setYoutube] = useState("");
+
+  const load = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!canView) return;
+      setLoadFailed(null);
+      try {
+        const loaded = await mediatarApi.project(token, projectId, signal);
+        setProject(loaded);
+        setYoutube(loaded.youtubeUrl ?? "");
+        // a gyökér állapota a lista válaszából jön, de az út maga is elárulja: null, ha nincs beállítva
+        setRootConfigured(loaded.nasUrl !== null);
+      } catch (cause) {
+        if (cause instanceof DOMException && cause.name === "AbortError")
+          return;
+        setLoadFailed(
+          cause instanceof ApiError
+            ? projectErrorMessage(cause.status, cause.code)
+            : projectErrorMessage(null),
+        );
+      }
+    },
+    [canView, projectId, token],
+  );
+  useEffect(() => {
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => controller.abort();
+  }, [load]);
+
+  const patch = async (input: MediaProjectUpdateInput) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const saved = await mediatarApi.updateProject(token, projectId, input);
+      setProject(saved);
+      setYoutube(saved.youtubeUrl ?? "");
+      setRootConfigured(saved.nasUrl !== null);
+    } catch (cause) {
+      setError(
+        cause instanceof ApiError
+          ? projectErrorMessage(cause.status, cause.code)
+          : projectErrorMessage(null),
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const copy = async (key: string, text: string) =>
+    setCopied((await copyText(text)) ? key : null);
+
+  if (!canView)
+    return (
+      <PilotThemeRoot theme="light" className="space-y-6">
+        <PilotPageHeader title="Projekt" />
+        <Alert variant="danger" title="Nincs jogosultságod a Mediatárhoz" />
+      </PilotThemeRoot>
+    );
+
+  if (loadFailed)
+    return (
+      <PilotThemeRoot theme="light" className="space-y-6">
+        <PilotBackLink href={MEDIATAR_PROJECTS_PATH}>Projektek</PilotBackLink>
+        <PilotPageHeader title="Projekt" />
+        <Alert
+          variant="danger"
+          title={loadFailed}
+          action={
+            <PilotButton variant="secondary" onClick={() => void load()}>
+              Újrapróbálás
+            </PilotButton>
+          }
+        />
+      </PilotThemeRoot>
+    );
+
+  if (!project)
+    return (
+      <PilotThemeRoot theme="light" className="space-y-6">
+        <PilotPageHeader title="Projekt" />
+        <div aria-label="A projekt betöltése" className="space-y-3">
+          <Skeleton className="h-24" />
+          <Skeleton className="h-40" />
+        </div>
+      </PilotThemeRoot>
+    );
+
+  const typedYoutubeId = youtube.trim() === "" ? null : youtubeVideoId(youtube);
+  const youtubeChanged = youtube.trim() !== (project.youtubeUrl ?? "");
+  const paths: { key: string; label: string; value: string | null }[] = [
+    {
+      key: "relative",
+      label: "Út a tárhoz képest",
+      value: project.relativePath,
+    },
+    {
+      key: "nas",
+      label: "NAS-cím (Finder: Kapcsolódás szerverhez)",
+      value: project.nasUrl,
+    },
+    {
+      key: "finder",
+      label: "A mappa a Finderben (kapcsolódás után)",
+      value: project.finderPath,
+    },
+  ];
+
+  return (
+    <PilotThemeRoot theme="light" className="space-y-6">
+      <PilotBackLink href={MEDIATAR_PROJECTS_PATH}>Projektek</PilotBackLink>
+      <PilotPageHeader
+        title={project.title}
+        description={`${project.code} · ${monthLabel(project.month)}`}
+      />
+      {error ? <Alert variant="danger" title={error} /> : null}
+
+      <section
+        aria-label="A projekt állapota"
+        className="space-y-3 rounded-2xl border border-pilot-grey-200 bg-white p-5"
+      >
+        <div className="flex flex-wrap items-center gap-3">
+          <PilotSelect
+            chevron
+            aria-label="Állapot"
+            value={project.status}
+            disabled={busy}
+            onChange={(value) =>
+              void patch({ status: value as MediaProjectStatus })
+            }
+            className="min-w-[180px] [&_select]:h-10"
+          >
+            {MEDIA_PROJECT_STATUSES.map((status) => (
+              <option key={status} value={status}>
+                {PROJECT_STATUS_LABELS[status]}
+              </option>
+            ))}
+          </PilotSelect>
+          <label className="flex cursor-pointer items-center gap-2 text-sm text-pilot-grey-900">
+            <input
+              type="checkbox"
+              checked={project.cutDone !== null}
+              disabled={busy}
+              onChange={(event) =>
+                void patch({ cutDone: event.target.checked })
+              }
+            />
+            Luca vágása kész
+          </label>
+          {project.cutDone ? (
+            <span className="text-xs text-pilot-grey-500">
+              {formatDay(project.cutDone.at)}
+              {project.cutDone.byName
+                ? `, jelölte: ${project.cutDone.byName}`
+                : ""}
+            </span>
+          ) : null}
+        </div>
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="min-w-[240px] flex-1">
+              <PilotInput
+                aria-label="YouTube-videó (link vagy azonosító)"
+                value={youtube}
+                onChange={setYoutube}
+                placeholder="YouTube-link vagy 11 karakteres azonosító"
+                className="h-10"
+              />
+            </div>
+            <PilotButton
+              variant="secondary"
+              disabled={
+                busy ||
+                !youtubeChanged ||
+                (youtube.trim() !== "" && typedYoutubeId === null)
+              }
+              onClick={() =>
+                void patch({
+                  youtube: youtube.trim() === "" ? null : youtube.trim(),
+                })
+              }
+            >
+              {youtube.trim() === "" && project.youtubeVideoId
+                ? "YouTube-link törlése"
+                : "YouTube mentése"}
+            </PilotButton>
+            {project.youtubeUrl ? (
+              <a
+                href={project.youtubeUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-sm text-pilot-accent-warm-text hover:underline"
+              >
+                Megnyitás a YouTube-on
+              </a>
+            ) : null}
+          </div>
+          {youtube.trim() !== "" && typedYoutubeId === null ? (
+            <p className="text-xs text-red-700">
+              Ez nem YouTube-azonosító és nem YouTube-link
+              (youtube.com/watch?v=, youtu.be, shorts, live vagy embed).
+            </p>
+          ) : null}
+          {typedYoutubeId && youtubeChanged ? (
+            <p className="text-xs text-pilot-grey-500">
+              Az azonosító: {typedYoutubeId}
+            </p>
+          ) : null}
+        </div>
+      </section>
+
+      <section
+        aria-label="A mappa a NAS-on"
+        className="space-y-3 rounded-2xl border border-pilot-grey-200 bg-white p-5"
+      >
+        <h2 className="text-base font-semibold text-pilot-grey-900">
+          A mappa a NAS-on
+        </h2>
+        {!rootConfigured ? (
+          <Alert
+            title="A NAS gyökere még nincs beállítva ezen a környezeten"
+            description="Addig csak a tárhoz képesti út látszik; a teljes NAS-címet és a Finder-utat a beállítás után mutatja az oldal."
+          />
+        ) : null}
+        <ul className="space-y-2">
+          {paths
+            .filter((path) => path.value !== null)
+            .map((path) => (
+              <li key={path.key} className="space-y-1">
+                <div className="text-xs text-pilot-grey-500">{path.label}</div>
+                <div className="flex items-center gap-2">
+                  <input
+                    readOnly
+                    aria-label={path.label}
+                    value={path.value ?? ""}
+                    onFocus={(event) => event.currentTarget.select()}
+                    className="min-w-0 flex-1 rounded-md border border-pilot-grey-200 bg-pilot-grey-50 px-2 py-1 font-mono text-xs"
+                  />
+                  <PilotButton
+                    variant="secondary"
+                    aria-label={`Másolás: ${path.label}`}
+                    onClick={() => void copy(path.key, path.value ?? "")}
+                  >
+                    {copied === path.key ? "Átmásolva" : "Másolás"}
+                  </PilotButton>
+                </div>
+              </li>
+            ))}
+        </ul>
+      </section>
+
+      <section
+        aria-label="A mappa létrehozása"
+        className="space-y-3 rounded-2xl border border-pilot-grey-200 bg-white p-5"
+      >
+        <h2 className="text-base font-semibold text-pilot-grey-900">
+          A mappa létrehozása
+        </h2>
+        <p className="text-sm text-pilot-grey-700">
+          Az OS nem ír a NAS-ra, ezért a mappát kézzel kell létrehozni, mindig
+          ugyanezekkel a nevekkel:
+        </p>
+        <ol className="list-decimal space-y-1 pl-5 text-sm text-pilot-grey-800">
+          {folderSteps(project).map((step) => (
+            <li key={step}>{step}</li>
+          ))}
+        </ol>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-xs font-medium text-pilot-grey-500">
+            A {project.folders.length} almappa
+          </h3>
+          <PilotButton
+            variant="secondary"
+            onClick={() => void copy("folders", project.folders.join("\n"))}
+          >
+            {copied === "folders" ? "Átmásolva" : "A mappák neveinek másolása"}
+          </PilotButton>
+        </div>
+        <ul
+          aria-label="Az almappák"
+          className="grid grid-cols-1 gap-1 font-mono text-sm text-pilot-grey-900 sm:grid-cols-2"
+        >
+          {project.folders.map((folder) => (
+            <li key={folder} className="rounded-md bg-pilot-grey-50 px-2 py-1">
+              {folder}
+            </li>
+          ))}
+        </ul>
+      </section>
+    </PilotThemeRoot>
+  );
+}

@@ -234,6 +234,7 @@ describe("navigation", () => {
           "Oktatóanyagok",
           "Nyereményjáték",
           "Mediatár",
+          "Projektek",
           "Megosztások naplója",
           "Letöltések naplója",
           "Tudásbázis",
@@ -492,6 +493,7 @@ describe("navigation", () => {
     ["/tartalom/oktatoanyagok", "teaching-sources", "Oktatóanyagok"],
     ["/tartalom/nyeremenyjatek", "game", "Nyereményjáték"],
     ["/mediatar", "mediatar", "Mediatár"],
+    ["/mediatar/projektek", "mediatar-projects", "Projektek"],
     ["/mediatar/megosztasok", "mediatar-share-log", "Megosztások naplója"],
     ["/mediatar/letoltesek", "mediatar-download-log", "Letöltések naplója"],
     ["/ai-teszt", "ai-test", "AI teszt"],
@@ -903,6 +905,8 @@ describe("navigation", () => {
     "/ai-teszt": "ai-test.view",
     // a Mediatár (os-mediatar-menu): a fotótár keresése, a vezető a szerepéből látja
     "/mediatar": "mediatar.view",
+    // a videós projektek (mediatar-projektek-s2): a Médiatár joga, ugyanaz, mint a végpontoké
+    "/mediatar/projektek": "mediatar.view",
     // a megosztások naplója (mediatar-megosztas-naplo): a megosztás joga, OWNER és ADMIN
     "/mediatar/megosztasok": "mediatar.share",
     // a letöltések naplója (39bb3232): az eredeti letöltésének joga, OWNER és ADMIN

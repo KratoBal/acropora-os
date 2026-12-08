@@ -1,5 +1,10 @@
 import type {
   MediaAssetCollectionView,
+  MediaProjectCreateInput,
+  MediaProjectCreateResult,
+  MediaProjectList,
+  MediaProjectUpdateInput,
+  MediaProjectView,
   MediaCollectionCreateInput,
   MediaCollectionShareInput,
   MediaCollectionMemberMode,
@@ -324,6 +329,37 @@ export const mediatarApi = {
       `/mediatar/downloads?${query.toString()}`,
       token,
       { signal },
+    );
+  },
+  /** A videós projektek (mediatar-projektek-s2), a legújabb elöl; a `rootConfigured` hamis, amíg a NAS gyökere nincs beállítva. */
+  projects(token: string, signal?: AbortSignal) {
+    return apiRequest<MediaProjectList>("/mediatar/projects", token, {
+      signal,
+    });
+  },
+  project(token: string, projectId: string, signal?: AbortSignal) {
+    return apiRequest<MediaProjectView>(
+      `/mediatar/projects/${encodeURIComponent(projectId)}`,
+      token,
+      { signal },
+    );
+  },
+  /** 201 és `created: true` az új projektre; 200 és `created: false` a már meglévőre (ugyanaz a cím és hónap). */
+  createProject(token: string, input: MediaProjectCreateInput) {
+    return apiRequest<MediaProjectCreateResult>("/mediatar/projects", token, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+  updateProject(
+    token: string,
+    projectId: string,
+    input: MediaProjectUpdateInput,
+  ) {
+    return apiRequest<MediaProjectView>(
+      `/mediatar/projects/${encodeURIComponent(projectId)}`,
+      token,
+      { method: "PATCH", body: JSON.stringify(input) },
     );
   },
   /** A gyűjtemények (b4058c7e) név szerint, a pontos darabszámmal. */
