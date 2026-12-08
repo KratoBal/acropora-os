@@ -12,6 +12,8 @@ import { MediaCollectionController } from "./media-collection.controller.js";
 import { MediaCollectionShareController } from "./media-collection-share.controller.js";
 import type { MediaCollectionShareService } from "./media-collection-share.service.js";
 import type { MediaCollectionService } from "./media-collection.service.js";
+import { MediaProjectController } from "./media-project.controller.js";
+import type { MediaProjectService } from "./media-project.service.js";
 import { MediaShareLogController } from "./media-share-log.controller.js";
 import type { MediaShareLogService } from "./media-share-log.service.js";
 import { MediaShareController } from "./media-share.controller.js";
@@ -150,6 +152,23 @@ const SURFACES: Surface[] = [
       return [
         { name: "page", call: (u) => c.page({}, u) },
         { name: "actors", call: (u) => c.actors(u) },
+      ];
+    },
+  },
+  {
+    controller: "MediaProjectController",
+    proto: MediaProjectController.prototype,
+    byKind: [],
+    routes: (s) => {
+      const c = new MediaProjectController(s as MediaProjectService);
+      return [
+        { name: "list", call: (u) => c.list(u) },
+        {
+          name: "create",
+          call: (u) => c.create({ title: "t", month: "2026-12" }, u),
+        },
+        { name: "get", call: (u) => c.get("p1", u) },
+        { name: "update", call: (u) => c.update("p1", { cutDone: true }, u) },
       ];
     },
   },

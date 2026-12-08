@@ -29,6 +29,8 @@ import { describe, it } from "node:test";
  */
 
 const CONTROLLERS = [
+  // The Mediatar's video projects (mediatar-projektek-s1): every route behind mediatar.view, the list, one project, making and changing one.
+  "src/mediatar/media-project.controller.ts",
   // The share links' log, read (mediatar-megosztas-naplo): mediatar.view and mediatar.share.
   "src/mediatar/media-share-log.controller.ts",
   // The Mediatar's tags (mediatar-ai-cimkezes): reading behind mediatar.view, writing and the paid run behind mediatar.tag too.
