@@ -5,6 +5,7 @@ import {
   isMediaTagKey,
   type MediaTagConfidence,
   type MediaTagKind,
+  type MediaTaggingPromptVariant,
   type MediaTaxonLevel,
 } from "@acropora/types";
 
@@ -33,6 +34,8 @@ export interface MediaTaggerInput {
   contentType: (typeof TAGGABLE_IMAGE_TYPES)[number];
   bytes: Buffer;
   detail: "low" | "high";
+  /** Absent is the AI service's default (`v1`); the field is only sent when a run asks for one. */
+  promptVariant?: MediaTaggingPromptVariant;
 }
 
 /** One tag the answer holds, already on the OS's list. Quality and person carry no confidence. */
@@ -194,6 +197,9 @@ export class HttpMediaTagger implements MediaTagger {
             data: input.bytes.toString("base64"),
           },
           detail: input.detail,
+          ...(input.promptVariant
+            ? { promptVariant: input.promptVariant }
+            : {}),
           vocabulary: taggerVocabulary(),
         }),
         signal: AbortSignal.timeout(AI_CHAT_TIMEOUT_MS),

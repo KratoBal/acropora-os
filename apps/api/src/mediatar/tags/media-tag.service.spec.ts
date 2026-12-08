@@ -399,6 +399,20 @@ describe("MediaTagService.run", () => {
     );
   });
 
+  it("the run's promptVariant reaches the tagger, and a run without one sends none (card ce7a1796)", async () => {
+    const plain = setup();
+    await plain.service.run(RUN, "u1");
+    const v2 = setup();
+    await v2.service.run({ ...RUN, promptVariant: "v2" }, "u1");
+    assert.deepEqual(
+      [
+        (plain.tagger as FakeTagger).calls.map((c) => c.promptVariant),
+        (v2.tagger as FakeTagger).calls.map((c) => c.promptVariant),
+      ],
+      [[undefined], ["v2"]],
+    );
+  });
+
   it("DONE: the picture in the asked size goes to the tagger, the tags are applied, the run row has tokens, time and keys", async () => {
     const { service, tags, immich, tagger } = setup();
     const result = await service.run(RUN, "u1");
@@ -677,6 +691,26 @@ describe("the tag DTOs", () => {
         detail: "auto",
       })) > 0,
     );
+    // the instruction variant (card ce7a1796): v1 and v2 or none; anything else is refused
+    const withVariant = (promptVariant: unknown) =>
+      errors(MediaTaggingRunDto, {
+        assetIds: [A],
+        imageSize: "preview",
+        detail: "low",
+        promptVariant,
+      });
+    assert.deepEqual(
+      [
+        await withVariant("v1"),
+        await withVariant("v2"),
+        await withVariant(undefined),
+      ],
+      [0, 0, 0],
+    );
+    for (const bad of ["v3", "V2", "", 2, ["v2"]])
+      assert.ok((await withVariant(bad)) > 0, JSON.stringify(bad));
+    // null is absence for @IsOptional: the run then sends no variant, which is the default
+    assert.equal(await withVariant(null), 0);
   });
 });
 
