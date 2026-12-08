@@ -162,7 +162,7 @@ const SURFACES: Surface[] = [
     routes: (s) => {
       const c = new MediaProjectController(s as MediaProjectService);
       return [
-        { name: "list", call: (u) => c.list(u) },
+        { name: "list", call: (u) => c.list({}, u) },
         {
           name: "create",
           call: (u) => c.create({ title: "t", month: "2026-12" }, u),

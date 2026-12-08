@@ -14528,6 +14528,10 @@ model MediaProject {
   youtubeVideoId         String?
   /// The render marked as the published one (mediatar-projektek-s3): an Immich asset id, checked to lie in the project's 08_render.
   publishedRenderAssetId String?
+  /// Archived instead of deleted (task mediatar-projekt-archivalas): the row, and with it the code, stays, because the code is the NAS folder's
+  /// name and a deleted, then remade project would point at the same folder. Apart from `status` (the video's stage), so an archived published
+  /// video keeps being published, and putting it back changes nothing else. Null while the project is active.
+  archivedAt             DateTime?
   createdById            String?
   createdBy              User?              @relation("MediaProjectCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
   createdAt              DateTime           @default(now())

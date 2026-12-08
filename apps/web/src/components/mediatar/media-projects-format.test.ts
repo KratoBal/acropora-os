@@ -26,6 +26,7 @@ const project = (over: Partial<MediaProjectView> = {}): MediaProjectView => ({
   youtubeVideoId: null,
   youtubeUrl: null,
   publishedRenderAssetId: null,
+  archivedAt: null,
   createdByName: "Anna",
   createdAt: "2026-12-08T10:00:00.000Z",
   updatedAt: "2026-12-08T10:00:00.000Z",

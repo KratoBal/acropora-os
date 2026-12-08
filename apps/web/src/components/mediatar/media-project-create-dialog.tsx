@@ -154,7 +154,11 @@ export function MediaProjectCreateDialog({
         {existing ? (
           <Alert
             title={`Ilyen cím és hónap már van: ${existing.title}`}
-            description="A mappa neve ugyanaz lenne, ezért nem készült második projekt."
+            description={
+              existing.archivedAt
+                ? "A mappa neve ugyanaz lenne, ezért nem készült második projekt. A meglévő archivált: megnyitva visszaállíthatod."
+                : "A mappa neve ugyanaz lenne, ezért nem készült második projekt."
+            }
             action={
               <PilotButton variant="secondary" onClick={() => onOpen(existing)}>
                 Megnyitás

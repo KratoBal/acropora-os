@@ -17,6 +17,7 @@ import { requireInternalWriter } from "../worksheets/worksheet-internal-write.js
 import {
   MediaProjectAssetsQueryDto,
   MediaProjectCreateDto,
+  MediaProjectListQueryDto,
   MediaProjectUpdateDto,
 } from "./media-project.dto.js";
 import { MediaProjectService } from "./media-project.service.js";
@@ -34,9 +35,12 @@ export class MediaProjectController {
 
   @Get("projects")
   @RequirePermissions(PERMISSIONS.MEDIATAR_VIEW)
-  list(@CurrentUser() user: AuthenticatedUser) {
+  list(
+    @Query() query: MediaProjectListQueryDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
     requireInternalWriter(user, LIBRARY);
-    return this.service.list();
+    return this.service.list(query.archived === "true");
   }
 
   /** 201 and `created: true` when made; a second save with the same code makes nothing: 200, `created: false` and the project that is there. */

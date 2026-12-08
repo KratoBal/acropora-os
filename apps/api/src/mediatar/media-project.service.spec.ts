@@ -32,6 +32,7 @@ const row = (over: Partial<MediaProjectRow> = {}): MediaProjectRow => ({
   cutDoneByName: null,
   youtubeVideoId: null,
   publishedRenderAssetId: null,
+  archivedAt: null,
   createdByName: "Balázs",
   createdAt: AT,
   updatedAt: AT,
@@ -46,8 +47,8 @@ function fakeRepo(options: {
   const calls: Array<[string, ...unknown[]]> = [];
   const byCode = [...(options.byCode ?? [null])];
   const repo = {
-    list: async () => {
-      calls.push(["list"]);
+    list: async (archived = false) => {
+      calls.push(["list", archived]);
       return [row()];
     },
     find: async (id: string) => {
@@ -266,6 +267,59 @@ describe("MediaProjectService", () => {
       NO_LIBRARY,
     ).list();
     assert.equal(withRoot.rootConfigured, true);
+  });
+
+  it("the active projects by default, the archived ones only when asked", async () => {
+    const { calls, repo } = fakeRepo({});
+    const service = new MediaProjectService(repo, ROOT, NO_LIBRARY);
+    await service.list();
+    await service.list(true);
+    assert.deepEqual(
+      calls.filter((c) => c[0] === "list"),
+      [
+        ["list", false],
+        ["list", true],
+      ],
+    );
+  });
+
+  it("archiving and putting back are changes of their own, sent as the repository takes them, and nothing else is sent with them", async () => {
+    const { calls, repo } = fakeRepo({});
+    const service = new MediaProjectService(repo, ROOT, NO_LIBRARY);
+    await service.update("p1", { archived: true }, "u1");
+    await service.update("p1", { archived: false }, "u1");
+    const updates = calls.filter((c) => c[0] === "update");
+    assert.deepEqual(updates[0]!.slice(1), ["p1", { archived: true }, "u1"]);
+    assert.deepEqual(updates[1]!.slice(1), ["p1", { archived: false }, "u1"]);
+  });
+
+  it("an archived project answers its time of archiving; an active one answers null", async () => {
+    const service = (r: MediaProjectRow) =>
+      new MediaProjectService(
+        fakeRepo({ update: r }).repo,
+        ROOT,
+        NO_LIBRARY,
+      ).update("p1", { archived: true }, "u1");
+    assert.equal(
+      (await service(row({ archivedAt: AT }))).archivedAt,
+      AT.toISOString(),
+    );
+    assert.equal((await service(row())).archivedAt, null);
+  });
+
+  it("the same title and month as an archived project make no second one: the archived one is the answer", async () => {
+    const archived = row({ archivedAt: AT });
+    const { calls, repo } = fakeRepo({ byCode: [archived] });
+    const result = await new MediaProjectService(repo, ROOT, NO_LIBRARY).create(
+      { title: "Kalcium alapok", month: "2026-12" },
+      "u1",
+    );
+    assert.equal(result.created, false);
+    assert.equal(result.project.archivedAt, AT.toISOString());
+    assert.equal(
+      calls.some((c) => c[0] === "create"),
+      false,
+    );
   });
 
   it("the cut's mark and the YouTube address in the answer", async () => {

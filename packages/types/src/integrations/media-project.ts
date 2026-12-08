@@ -196,6 +196,11 @@ export interface MediaProjectView {
   youtubeUrl: string | null;
   /** The render marked as the published one (an Immich asset id in the project's `08_render`), not told by the file name; null while none is. */
   publishedRenderAssetId: string | null;
+  /**
+   * When the project was archived; null while it is active. An archived project is not deleted (the code is the NAS folder's name, so a
+   * project made again with the same title and month is the archived one, `created: false`), and its `status` is whatever it was.
+   */
+  archivedAt: string | null;
   createdByName: string | null;
   createdAt: string;
   updatedAt: string;
@@ -204,7 +209,7 @@ export interface MediaProjectView {
 export interface MediaProjectList {
   /** False while `MEDIATAR_PROJECTS_ROOT` is not set: every project's `nasUrl` and `finderPath` is null. */
   rootConfigured: boolean;
-  /** The newest first. */
+  /** The newest first; the active ones, or only the archived ones when the list was asked for them (`?archived=true`). */
   projects: MediaProjectView[];
 }
 
@@ -222,7 +227,7 @@ export interface MediaProjectCreateResult {
 
 /**
  * Any of these; the code never changes (the folder may already be made by hand). `cutDone: true` keeps the first time it was set;
- * `youtube` takes the id or a link, null clears it.
+ * `youtube` takes the id or a link, null clears it. `archived: true` archives (the first time stays), `false` puts the project back.
  */
 export interface MediaProjectUpdateInput {
   title?: string;
@@ -231,6 +236,7 @@ export interface MediaProjectUpdateInput {
   youtube?: string | null;
   /** An asset id in the project's `08_render` (checked in the library), or null to clear the mark. */
   publishedRender?: string | null;
+  archived?: boolean;
 }
 
 /**

@@ -209,7 +209,24 @@ export function MediaProjectPage({ projectId }: { projectId: string }) {
       <PilotPageHeader
         title={project.title}
         description={`${project.code} · ${monthLabel(project.month)}`}
+        actions={
+          <PilotButton
+            variant="secondary"
+            disabled={busy}
+            onClick={() =>
+              void patch({ archived: project.archivedAt === null })
+            }
+          >
+            {project.archivedAt ? "Visszaállítás" : "Archiválás"}
+          </PilotButton>
+        }
       />
+      {project.archivedAt ? (
+        <Alert
+          title={`A projekt archivált (${formatDay(project.archivedAt)})`}
+          description="Nincs törölve: a kódja és a mappája neve foglalt marad, és a Visszaállítással újra az aktív projektek között lesz."
+        />
+      ) : null}
       {error ? <Alert variant="danger" title={error} /> : null}
 
       <section

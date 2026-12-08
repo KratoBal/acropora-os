@@ -31,7 +31,14 @@ export class MediaProjectCreateDto {
   month!: string;
 }
 
-/** `PATCH /mediatar/projects/:id`: any of the four; the code is not among them. */
+/** `GET /mediatar/projects`: the active projects, or only the archived ones with `archived=true`. */
+export class MediaProjectListQueryDto {
+  @IsOptional()
+  @IsIn(["true", "false"])
+  archived?: "true" | "false";
+}
+
+/** `PATCH /mediatar/projects/:id`: any of the five; the code is not among them. */
 export class MediaProjectUpdateDto {
   @IsOptional()
   @IsString()
@@ -58,6 +65,11 @@ export class MediaProjectUpdateDto {
   @ValidateIf((_, value) => value !== null)
   @IsUUID()
   publishedRender?: string | null;
+
+  /** True archives the project, false puts it back; the project is never deleted. */
+  @IsOptional()
+  @IsBoolean()
+  archived?: boolean;
 }
 
 /** `GET /mediatar/projects/:id/assets`: one of the folders the library sees, and the page. */
