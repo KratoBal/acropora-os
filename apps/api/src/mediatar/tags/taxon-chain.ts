@@ -23,3 +23,22 @@ export function withoutParentTaxa(
   const above = new Set(taxa.flatMap((key) => mediaTaxonAncestors(key)));
   return answered.filter((tag) => tag.kind !== "TAXON" || !above.has(tag.key));
 }
+
+/**
+ * A SPECIES IS WRITTEN ONLY WHEN THE MODEL IS SURE (card ce7a1796, acrobot's decision 2026-12-09). The answered tags without a species-level
+ * taxon whose confidence is not HIGH: the model's MEDIUM and LOW species stay a suggestion (the run item still carries them with their
+ * confidence), not a tag. Measured on 25 pictures x 3 runs (stage, v1 instruction): with this rule 13 species were applied and none of them
+ * wrong, while the 5 wrong species of the same runs were all below HIGH. A missing confidence counts as not sure. Only the SPECIES level is
+ * held back: a genus, a group and the other kinds of tag are returned as they are, in their order, so a held-back species leaves its genus
+ * (if the answer said it) on the picture. Run it BEFORE `withoutParentTaxa`: a genus beside a species that is not written is not beside it.
+ */
+export function withoutUnsureSpecies(
+  answered: readonly TaggerTag[],
+): TaggerTag[] {
+  return answered.filter(
+    (tag) =>
+      tag.kind !== "TAXON" ||
+      tag.level !== "SPECIES" ||
+      tag.confidence === "HIGH",
+  );
+}

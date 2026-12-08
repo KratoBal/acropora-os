@@ -11,7 +11,7 @@ import {
 } from "@acropora/types";
 
 import type { TaggerTag } from "./media-tagger.js";
-import { withoutParentTaxa } from "./taxon-chain.js";
+import { withoutParentTaxa, withoutUnsureSpecies } from "./taxon-chain.js";
 
 export interface MediaTagRow {
   id: string;
@@ -524,7 +524,7 @@ export class MediaTagRepository {
    * touched; a tag a person turned down stays turned down (its row stays, so the same key is not written again). And a taxon UNDER one a person turned
    * down is not written at all: "this is not an Acropora" stays true when a re-run names a species of it. And NO TAXON IS WRITTEN BESIDE ONE UNDER IT
    * (`withoutParentTaxa`): an answer that says a species and its genus keeps the species, and an answer's group or genus above a taxon a person put
-   * on the picture is not written.
+   * on the picture is not written. And A SPECIES BELOW HIGH IS NOT WRITTEN (`withoutUnsureSpecies`, card ce7a1796): only the sure species is a tag.
    */
   async applyAiTags(
     assetId: string,
@@ -547,7 +547,8 @@ export class MediaTagRepository {
     );
     // A taxon under one a person turned down is not written: "this is not an Acropora" stays true when a rerun names a species of it (the
     // search counts a genus's species, so the picture would be found again under the genus). A turned-down group shuts its whole branch.
-    const allowed = answered.filter(
+    // A species the model is not sure of (below HIGH) is not written either (card ce7a1796): it stays a suggestion in the run item.
+    const allowed = withoutUnsureSpecies(answered).filter(
       (t) =>
         t.kind !== "TAXON" ||
         !mediaTaxonAncestors(t.key).some((a) => turnedDown.has(a)),

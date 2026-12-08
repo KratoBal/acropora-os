@@ -52,7 +52,9 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
   const K = asset("14");
   const L = asset("15");
   const M = asset("16");
-  const RETAG = [F, G, H, I, J, K, L, M];
+  // the species-only-on-HIGH test's picture (card ce7a1796)
+  const N = asset("17");
+  const RETAG = [F, G, H, I, J, K, L, M, N];
   const DAYS: string[] = [];
   const BATCH_DAYS: string[] = [];
 
@@ -203,7 +205,7 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
           kind: "TAXON",
           key: "ACROPORA_AUSTERA",
           level: "SPECIES",
-          confidence: "LOW",
+          confidence: "HIGH",
         },
       ],
       "gpt-5.1",
@@ -708,7 +710,7 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
           kind: "TAXON",
           key: "ZEBRASOMA_DESJARDINII",
           level: "SPECIES",
-          confidence: "LOW",
+          confidence: "HIGH",
         },
       ],
       "gpt-5.1",
@@ -730,7 +732,7 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
           kind: "TAXON",
           key: "CENTROPYGE_LORICULA",
           level: "SPECIES",
-          confidence: "HIGH",
+          confidence: "MEDIUM",
           source: "AI",
           model: "gpt-5.1",
           promptVersion: "media-tags/v2",
@@ -758,7 +760,7 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
           kind: "TAXON",
           key: "CENTROPYGE_LORICULA",
           level: "SPECIES",
-          confidence: "MEDIUM",
+          confidence: "HIGH",
         },
       ],
       "gpt-5.1",
@@ -767,8 +769,65 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
     const rows = await repo.listByAsset(M);
     assert.deepEqual(
       rows.map((r) => [r.key, r.confidence]),
-      [["CENTROPYGE_LORICULA", "MEDIUM"]],
+      [["CENTROPYGE_LORICULA", "HIGH"]],
     );
+  });
+
+  // card ce7a1796 (acrobot 2026-12-09, measured on 25 pictures x 3 runs): a species below HIGH is a suggestion, not a tag
+  it("a species below HIGH is not written: the answer's HIGH species is, its MEDIUM and LOW ones are not, a genus and a group of any confidence are, and a re-run that is only unsure clears the earlier sure species", async () => {
+    await repo.applyAiTags(
+      N,
+      [
+        {
+          kind: "TAXON",
+          key: "ZEBRASOMA_XANTHURUM",
+          level: "SPECIES",
+          confidence: "HIGH",
+        },
+        {
+          kind: "TAXON",
+          key: "ZEBRASOMA_DESJARDINII",
+          level: "SPECIES",
+          confidence: "MEDIUM",
+        },
+        {
+          kind: "TAXON",
+          key: "CENTROPYGE_LORICULA",
+          level: "SPECIES",
+          confidence: "LOW",
+        },
+        { kind: "TAXON", key: "ANTHIAS", level: "GROUP", confidence: "LOW" },
+        { kind: "SCENE", key: "CLOSE_UP", level: null, confidence: "LOW" },
+      ],
+      "gpt-5.1",
+      "media-tags/v1",
+    );
+    assert.deepEqual(await keysOf(N), [
+      "AI:SCENE:CLOSE_UP",
+      "AI:TAXON:ANTHIAS",
+      "AI:TAXON:ZEBRASOMA_XANTHURUM",
+    ]);
+    // the unsure species does not take the genus with it (#3336's guard is about a genus BESIDE a written species)
+    await repo.applyAiTags(
+      N,
+      [
+        {
+          kind: "TAXON",
+          key: "ZEBRASOMA",
+          level: "GENUS",
+          confidence: "MEDIUM",
+        },
+        {
+          kind: "TAXON",
+          key: "ZEBRASOMA_XANTHURUM",
+          level: "SPECIES",
+          confidence: "MEDIUM",
+        },
+      ],
+      "gpt-5.1",
+      "media-tags/v1",
+    );
+    assert.deepEqual(await keysOf(N), ["AI:TAXON:ZEBRASOMA"]);
   });
 
   it("a person's species keeps the AI's group above it out: the group is not written, the person's tag is untouched, and a person's group does not hold back the AI's species", async () => {
