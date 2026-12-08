@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { MediaTagVocabulary, MediaTagView } from "@acropora/types";
 
 import { mediaSearchParams, hasMediaFilters } from "./mediatar-format";
+import { parseTagList } from "./media-tags-format";
 import {
   kindOf,
   parseTagFilter,
@@ -57,7 +58,7 @@ const baseFilters = {
   takenBefore: "",
   city: "",
   album: "",
-  tag: "",
+  tags: "",
 };
 
 describe("a fajta és a szótár tulajdonsága egymás nagy- és kisbetűs alakja", () => {
@@ -155,20 +156,20 @@ describe("a keresés címke-szűrője", () => {
         text: "koral",
         city: "Szeged",
         type: "VIDEO",
-        tag: "TAXON:ACROPORA",
+        tags: "TAXON:ACROPORA",
       },
       2,
     );
     expect(Object.fromEntries(query)).toEqual({
       page: "2",
       size: "48",
-      tag: "TAXON:ACROPORA",
+      tags: "TAXON:ACROPORA",
     });
   });
 
   it("a címke is szűrőnek számít (a szűrők törlése gomb miatt)", () => {
     expect(hasMediaFilters(baseFilters)).toBe(false);
-    expect(hasMediaFilters({ ...baseFilters, tag: "TAXON:ACROPORA" })).toBe(
+    expect(hasMediaFilters({ ...baseFilters, tags: "TAXON:ACROPORA" })).toBe(
       true,
     );
   });
@@ -179,5 +180,57 @@ describe("a címke-művelet hibája mondatban", () => {
     const messages = [403, 400, 404, 500, null].map((s) => tagErrorMessage(s));
     expect(new Set(messages).size).toBe(4);
     expect(messages.every((m) => /[a-záéíóöőúüű]/.test(m))).toBe(true);
+  });
+});
+
+describe("több címke együtt (5fe0bd74)", () => {
+  it("a cím listája a közös olvasóval: a régi egycímkés cím ugyanígy olvasható, a hibás lista nem szűrő, tíznél több sem", () => {
+    expect(parseTagList("TAXON:ACROPORA,SCENE:AKVARIUM")).toEqual([
+      { kind: "TAXON", key: "ACROPORA" },
+      { kind: "SCENE", key: "AKVARIUM" },
+    ]);
+    expect(parseTagList("TAXON:ACROPORA")).toEqual([
+      { kind: "TAXON", key: "ACROPORA" },
+    ]);
+    expect(parseTagList("hibás")).toEqual([]);
+    expect(parseTagList(null)).toEqual([]);
+    const eleven = Array.from({ length: 11 }, (_, i) => `SCENE:K${i}`).join(
+      ",",
+    );
+    expect(parseTagList(eleven)).toEqual([]);
+  });
+
+  it("a kérésbe a tags megy; a match=any csak két címkétől, a mind (alapértelmezés) nem; a rendezés mindkét úton", () => {
+    const two = mediaSearchParams(
+      {
+        ...baseFilters,
+        tags: "TAXON:ACROPORA,SCENE:AKVARIUM",
+        match: "any",
+        sort: "name",
+      },
+      1,
+    );
+    expect(Object.fromEntries(two)).toEqual({
+      page: "1",
+      size: "48",
+      tags: "TAXON:ACROPORA,SCENE:AKVARIUM",
+      match: "any",
+      sort: "name",
+    });
+    expect(
+      mediaSearchParams(
+        { ...baseFilters, tags: "TAXON:ACROPORA", match: "any" },
+        1,
+      ).has("match"),
+    ).toBe(false);
+    expect(
+      mediaSearchParams(
+        { ...baseFilters, tags: "TAXON:ACROPORA,SCENE:AKVARIUM", match: "all" },
+        1,
+      ).has("match"),
+    ).toBe(false);
+    expect(
+      mediaSearchParams({ ...baseFilters, sort: "oldest" }, 1).get("sort"),
+    ).toBe("oldest");
   });
 });

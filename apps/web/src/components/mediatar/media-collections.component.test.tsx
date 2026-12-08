@@ -248,7 +248,9 @@ describe("the collections bar", () => {
 
 describe("a collection in the address", () => {
   it("shows its pictures from the collection route, not from the search, with the rule, the hand counts and no filter bar", async () => {
-    navigation.search = new URLSearchParams("collection=c-doktor&page=2");
+    navigation.search = new URLSearchParams(
+      "collection=c-doktor&page=2&sort=newest",
+    );
     render(<MediatarPage />);
     await screen.findByText("Doktorhal_7.jpg");
     expect(api.search).not.toHaveBeenCalled();
@@ -256,7 +258,7 @@ describe("a collection in the address", () => {
     expect([token, id, Object.fromEntries(query)]).toEqual([
       "token-1",
       "c-doktor",
-      { page: "2", size: "48" },
+      { page: "2", size: "48", sort: "newest" },
     ]);
     const header = screen.getByRole("region", { name: "A gyűjtemény" });
     expect(within(header).getByText("Doktorhalak")).toBeTruthy();

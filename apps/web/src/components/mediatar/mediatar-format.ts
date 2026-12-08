@@ -1,7 +1,9 @@
 import type {
   MediaLibraryAlbum,
   MediaLibraryAssetType,
+  MediaLibrarySort,
   MediaLinkView,
+  MediaTagMatch,
 } from "@acropora/types";
 
 /** A Mediatár szűrői és szövegei: tiszta függvények, hogy a képernyő döntései mérhetők legyenek. */
@@ -45,9 +47,27 @@ export interface MediaFilters {
   city: string;
   /** Az album azonosítója (a könyvtár saját UUID-ja): a keresés az album képeire szűkül, a többi szűrő mellett és a címkével együtt is működik. */
   album: string;
-  /** A címke-szűrő (`taxon:acropora`): a szöveg, a fajta, a dátum és a város mellett nem működik (a szerver a saját címke-halmazából ad találatot), az albummal igen. */
-  tag: string;
+  /**
+   * A címke-szűrő, egy vagy több címke vesszővel (`TAXON:ACROPORA,SCENE:AKVARIUM`, kártya 5fe0bd74): a szöveg, a fajta, a dátum és a
+   * város mellett nem működik (a szerver a saját címke-halmazából ad találatot), az albummal igen.
+   */
+  tags: string;
+  /** Több címkénél: mind rajta legyen (`all`, az alapértelmezés), vagy bármelyik (`any`). */
+  match?: MediaTagMatch;
+  /** A sorrend; üresen a könyvtár saját sorrendje. */
+  sort?: "" | MediaLibrarySort;
 }
+
+/** A rendezés választója: az első a könyvtár saját sorrendje (újak elöl; címkénél a legutóbb címkézett elöl). */
+export const MEDIA_SORT_CHOICES: readonly {
+  value: "" | MediaLibrarySort;
+  label: string;
+}[] = [
+  { value: "", label: "Alapértelmezett sorrend" },
+  { value: "newest", label: "Legújabb elöl" },
+  { value: "oldest", label: "Legrégebbi elöl" },
+  { value: "name", label: "Fájlnév szerint (A–Z)" },
+];
 
 /** A keresés kérése. A szűrők üres értéke kimarad (nem üres szöveggel megy), a nap-határok a nap elejére és végére esnek. */
 export function mediaSearchParams(
@@ -59,8 +79,12 @@ export function mediaSearchParams(
   query.set("size", String(MEDIA_PAGE_SIZE));
   // a címke a szöveggel, fajtával, dátummal és várossal nem kombinálható: azok ilyenkor nem mennek a kérésbe, hogy a találat és az
   // oldalszám ne hazudjon. Az albummal igen: a címke ilyenkor az album képein belül számol
-  if (filters.tag.trim()) {
-    query.set("tag", filters.tag.trim());
+  if (filters.sort) query.set("sort", filters.sort);
+  const tags = filters.tags.trim();
+  if (tags) {
+    query.set("tags", tags);
+    if (filters.match === "any" && tags.includes(","))
+      query.set("match", "any");
     if (filters.album.trim() && filters.album.trim() !== OWN_PICTURES)
       query.set("albumId", filters.album.trim());
     return query;
@@ -85,7 +109,7 @@ export function hasMediaFilters(filters: MediaFilters): boolean {
     filters.takenBefore ||
     filters.city.trim() ||
     filters.album.trim() ||
-    filters.tag.trim(),
+    filters.tags.trim(),
   );
 }
 

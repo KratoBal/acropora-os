@@ -13,6 +13,7 @@ import {
   Skeleton,
 } from "@acropora/ui";
 import {
+  formatMediaTagTerms,
   hasPermission,
   PERMISSIONS,
   type MediaCollectionView,
@@ -32,12 +33,12 @@ import { MediaCollectionPanel } from "./media-collection-panel";
 import { MediaCollectionsBar } from "./media-collections-bar";
 import { collectionErrorMessage, ruleText } from "./media-collections-format";
 import { useMediaCollections } from "./use-media-collections";
-import { MEDIA_PAGE_SIZE } from "./mediatar-format";
 import { MediaTaggingStatus } from "./media-tagging-status";
 import { MediaUploadPanel } from "./media-upload-panel";
 import { MediaAssetLinks } from "./media-asset-links";
 import { MediaImage } from "./media-image";
-import { parseTagFilter, tagFilterGroups } from "./media-tags-format";
+import { MediaTagExpressionEditor } from "./media-tag-expression-editor";
+import { parseTagList } from "./media-tags-format";
 import { MediaAlbumShareDialog } from "./media-album-share-dialog";
 import { MediaDownloadPanel } from "./media-download-panel";
 import { MediaSharePanel } from "./media-share-panel";
@@ -49,6 +50,8 @@ import {
   useUrlQuery,
 } from "@/lib/navigation/use-url-query";
 import {
+  MEDIA_PAGE_SIZE,
+  MEDIA_SORT_CHOICES,
   MEDIA_TYPE_CHOICES,
   OWN_PICTURES,
   effectiveAlbum,
@@ -65,6 +68,7 @@ import {
 export const MEDIATAR_PATH = "/mediatar";
 
 const TYPE_VALUES = MEDIA_TYPE_CHOICES.map((choice) => choice.value);
+const SORT_VALUES = MEDIA_SORT_CHOICES.map((choice) => choice.value);
 
 const errorCode = (cause: unknown): string | undefined =>
   cause instanceof ApiError ? cause.code : undefined;
@@ -106,7 +110,10 @@ export function MediatarPage() {
       takenBefore: params.get("to") ?? "",
       city: params.get("city") ?? "",
       album: params.get("album") ?? "",
-      tag: params.get("tag") ?? "",
+      // a régi, egycímkés cím (`tag=`) is olvasható: az egy címkéből álló lista
+      tags: params.get("tags") ?? params.get("tag") ?? "",
+      match: params.get("match") === "any" ? "any" : "all",
+      sort: urlChoice(params, "sort", SORT_VALUES, ""),
     }),
     [params],
   );
@@ -188,7 +195,8 @@ export function MediatarPage() {
   const selectedCollection =
     collections.find((item) => item.id === collectionId) ?? null;
 
-  const tagActive = parseTagFilter(applied.tag) !== null;
+  const tagTerms = parseTagList(applied.tags);
+  const tagActive = tagTerms.length > 0;
   // a címkével az album csak akkor megy, ha ki van választva (a "bármelyik" az egész könyvtár); címke nélkül a választott album, vagy az alapértelmezett
   const album = tagActive
     ? applied.album === OWN_PICTURES
@@ -215,6 +223,7 @@ export function MediatarPage() {
                 new URLSearchParams({
                   page: String(page),
                   size: String(MEDIA_PAGE_SIZE),
+                  ...(applied.sort ? { sort: applied.sort } : {}),
                 }),
                 signal,
               )
@@ -231,13 +240,50 @@ export function MediatarPage() {
         if (!signal?.aborted) setLoading(false);
       }
     },
-    [canView, collectionId, page, query, searchReady, token],
+    [applied.sort, canView, collectionId, page, query, searchReady, token],
   );
   useEffect(() => {
     const controller = new AbortController();
     void load(controller.signal);
     return () => controller.abort();
   }, [load]);
+
+  // LAPOZÁS A NAGY ELŐNÉZETBŐL (5fe0bd74): a szűrt találatok sorrendjében; a lap szélén a szomszéd lap töltődik be, és onnan
+  // az első (előre) vagy az utolsó (vissza) kép nyílik meg
+  const [pendingPick, setPendingPick] = useState<{
+    page: number;
+    which: "first" | "last";
+  } | null>(null);
+  useEffect(() => {
+    if (!pendingPick || loading || !data || data.page !== pendingPick.page)
+      return;
+    const pick =
+      pendingPick.which === "first" ? data.items[0] : data.items.at(-1);
+    setPendingPick(null);
+    if (pick) setSelected(pick);
+  }, [pendingPick, loading, data]);
+  const items = data?.items ?? [];
+  const selectedIndex = selected
+    ? items.findIndex((item) => item.id === selected.id)
+    : -1;
+  const goPrevious =
+    selectedIndex > 0
+      ? () => setSelected(items[selectedIndex - 1]!)
+      : selectedIndex === 0 && page > 1
+        ? () => {
+            setPendingPick({ page: page - 1, which: "last" });
+            update({ page: String(page - 1) });
+          }
+        : undefined;
+  const goNext =
+    selectedIndex >= 0 && selectedIndex < items.length - 1
+      ? () => setSelected(items[selectedIndex + 1]!)
+      : selectedIndex === items.length - 1 && data?.nextPage
+        ? () => {
+            setPendingPick({ page: data.nextPage!, which: "first" });
+            update({ page: String(data.nextPage) });
+          }
+        : undefined;
 
   const filtered = hasMediaFilters(applied);
   const clearFilters = () => {
@@ -250,7 +296,9 @@ export function MediatarPage() {
       to: null,
       city: null,
       album: null,
+      tags: null,
       tag: null,
+      match: null,
       page: null,
     });
   };
@@ -345,14 +393,31 @@ export function MediatarPage() {
                 <h2 className="text-base font-semibold text-pilot-grey-900">
                   {selectedCollection.name}
                 </h2>
-                {canTag && vocabulary ? (
-                  <PilotButton
-                    variant="secondary"
-                    onClick={() => setEditing(selectedCollection)}
+                <div className="flex flex-wrap items-center gap-2">
+                  <PilotSelect
+                    chevron
+                    aria-label="Rendezés"
+                    value={applied.sort ?? ""}
+                    onChange={(value) =>
+                      update({ sort: value || null, page: null })
+                    }
+                    className="min-w-[170px] [&_select]:h-10"
                   >
-                    Szerkesztés
-                  </PilotButton>
-                ) : null}
+                    {MEDIA_SORT_CHOICES.map((choice) => (
+                      <option key={choice.value} value={choice.value}>
+                        {choice.label}
+                      </option>
+                    ))}
+                  </PilotSelect>
+                  {canTag && vocabulary ? (
+                    <PilotButton
+                      variant="secondary"
+                      onClick={() => setEditing(selectedCollection)}
+                    >
+                      Szerkesztés
+                    </PilotButton>
+                  ) : null}
+                </div>
               </div>
               {selectedCollection.description ? (
                 <p className="text-sm text-pilot-grey-700">
@@ -478,44 +543,60 @@ export function MediatarPage() {
               </PilotSelect>
             ) : null}
             {vocabulary ? (
+              <div className="min-w-[240px] flex-[1_1_260px]">
+                {/* the one tag chooser of the search and the collections (murena's, 68944): its value is the shared MediaTagExpression */}
+                <MediaTagExpressionEditor
+                  vocabulary={vocabulary}
+                  value={{ match: applied.match ?? "all", terms: tagTerms }}
+                  onChange={(next) => {
+                    const added = next.terms.length > tagTerms.length;
+                    const tags = formatMediaTagTerms(next.terms);
+                    if (added) {
+                      // adding a tag clears the text, type, date and city (they do not combine with it); the album stays: the tag searches
+                      // inside what the screen showed (the own pictures are no album: then the whole library)
+                      setText("");
+                      setCity("");
+                    }
+                    update({
+                      tags: tags || null,
+                      tag: null,
+                      // a match without tags is refused by the server (400): the last tag taken off takes the match with it
+                      match: tags && next.match === "any" ? "any" : null,
+                      ...(added
+                        ? {
+                            q: null,
+                            type: null,
+                            from: null,
+                            to: null,
+                            city: null,
+                            album:
+                              album && album !== OWN_PICTURES ? album : null,
+                          }
+                        : {}),
+                      page: null,
+                    });
+                  }}
+                />
+              </div>
+            ) : null}
+            {/* a smart szöveges keresés a saját (jelentés szerinti) sorrendjében jön: ott a szerver nem fogad rendezést (5fe0bd74) */}
+            {status?.smartSearch && !tagActive && applied.text.trim() ? null : (
               <PilotSelect
                 chevron
-                aria-label="Címke"
-                value={tagActive ? applied.tag : ""}
-                onChange={(value) => {
-                  // egy címke kiválasztása a szöveget, fajtát, dátumot és várost törli (azokkal nem kombinálható); az albumot megtartja: a címke
-                  // azon belül keres, amit a képernyő épp mutatott (a saját képek nem album, azzal az egész könyvtár)
-                  setText("");
-                  setCity("");
-                  update({
-                    tag: value || null,
-                    q: null,
-                    type: null,
-                    from: null,
-                    to: null,
-                    city: null,
-                    ...(value
-                      ? {
-                          album: album && album !== OWN_PICTURES ? album : null,
-                        }
-                      : {}),
-                    page: null,
-                  });
-                }}
+                aria-label="Rendezés"
+                value={applied.sort ?? ""}
+                onChange={(value) =>
+                  update({ sort: value || null, page: null })
+                }
                 className="min-w-[170px] flex-[1_1_190px] [&_select]:h-10"
               >
-                <option value="">Címke: bármelyik</option>
-                {tagFilterGroups(vocabulary).map((group) => (
-                  <optgroup key={group.kind} label={group.label}>
-                    {group.options.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </optgroup>
+                {MEDIA_SORT_CHOICES.map((choice) => (
+                  <option key={choice.value} value={choice.value}>
+                    {choice.label}
+                  </option>
                 ))}
               </PilotSelect>
-            ) : null}
+            )}
             {filtered ? (
               <button
                 type="button"
@@ -664,6 +745,8 @@ export function MediatarPage() {
             if (collectionId) void load();
           }}
           onClose={() => setSelected(null)}
+          onPrevious={goPrevious}
+          onNext={goNext}
         />
       ) : null}
 
@@ -699,6 +782,8 @@ function MediaDetail({
   canShare,
   onCollectionsChanged,
   onClose,
+  onPrevious,
+  onNext,
 }: {
   token: string;
   asset: MediaLibraryAsset;
@@ -708,21 +793,34 @@ function MediaDetail({
   canShare: boolean;
   onCollectionsChanged: () => void;
   onClose: () => void;
+  /** Az előző és a következő kép a szűrt találatok sorrendjében; hiányzik, ha nincs ilyen. */
+  onPrevious?: () => void;
+  onNext?: () => void;
 }) {
   const closeRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     closeRef.current?.focus();
+  }, []);
+  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      // a question opened over this dialog (detaching a link) answers Escape itself: only the topmost dialog closes
-      if (
-        event.key === "Escape" &&
-        document.querySelectorAll('[role="dialog"]').length <= 1
-      )
-        onClose();
+      // a question opened over this dialog (detaching a link) answers its own keys: only the topmost dialog acts
+      if (document.querySelectorAll('[role="dialog"]').length > 1) return;
+      if (event.key === "Escape") onClose();
+      // the arrows page the pictures, except while typing (a tag field, a note)
+      // the target can be the document itself (no element was focused), which has no closest()
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest("input, textarea, select, [contenteditable]")) return;
+      if (event.key === "ArrowLeft" && onPrevious) {
+        event.preventDefault();
+        onPrevious();
+      } else if (event.key === "ArrowRight" && onNext) {
+        event.preventDefault();
+        onNext();
+      }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, onPrevious, onNext]);
 
   const rows: [string, string][] = [
     ["Fájlnév", asset.fileName],
@@ -764,6 +862,26 @@ function MediaDetail({
             <h2 className="text-base font-semibold text-pilot-grey-900">
               {asset.type === "VIDEO" ? "Videó" : "Fotó"}
             </h2>
+            <div className="ml-auto flex gap-1">
+              <button
+                type="button"
+                onClick={onPrevious}
+                disabled={!onPrevious}
+                aria-label="Előző kép"
+                className="cursor-pointer rounded-md p-1 text-pilot-grey-600 hover:bg-pilot-grey-100 disabled:cursor-default disabled:opacity-40"
+              >
+                <Icon name="chevron-left" size={18} />
+              </button>
+              <button
+                type="button"
+                onClick={onNext}
+                disabled={!onNext}
+                aria-label="Következő kép"
+                className="cursor-pointer rounded-md p-1 text-pilot-grey-600 hover:bg-pilot-grey-100 disabled:cursor-default disabled:opacity-40"
+              >
+                <Icon name="chevron-left" size={18} className="rotate-180" />
+              </button>
+            </div>
             <button
               ref={closeRef}
               type="button"

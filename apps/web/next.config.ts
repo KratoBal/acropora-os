@@ -6,6 +6,7 @@ import type { NextConfig } from "next";
 
 import { API_PREFIX } from "./src/lib/api/api-prefix";
 import { resolveApiUrl } from "./src/lib/api/resolve-api-url";
+import { PROXY_BODY_LIMIT_BYTES } from "./src/lib/proxy-body-limit";
 import { proxyTimeoutMs } from "./src/lib/proxy-timeout";
 
 /**
@@ -41,6 +42,8 @@ const nextConfig: NextConfig = {
    */
   experimental: {
     proxyTimeout: proxyTimeoutMs(),
+    // Next's default of 10 MiB cuts a larger upload short and the API waits for the rest: see src/lib/proxy-body-limit.ts.
+    proxyClientMaxBodySize: PROXY_BODY_LIMIT_BYTES,
   },
   transpilePackages: ["@acropora/ui", "@acropora/types"],
 
