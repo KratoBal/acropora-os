@@ -127,6 +127,22 @@ export function formatTaken(takenAt: string): string {
   return m ? `${m[1]}. ${m[2]}. ${m[3]}. ${m[4]}:${m[5]}` : takenAt;
 }
 
+/**
+ * FRISS FELTÖLTÉS-E A KÉP (56d7a410): az OS-ből feltöltött kép neve generált (`acropora-ÉÉÉÉHHNN-ÓÓPPMM-xxxxxx.jpg`, UTC), és az
+ * Immich a bélyegképét a feltöltés után néhány másodperccel készíti el (a stage-en mérve 0,7-1,2 s, egy nagy fotónál több). Ha a
+ * név ilyen, és az időpontja tíz percen belüli, a csempe nem hibát mutat a 404-re, hanem vár és újrakér. A névből, nem a
+ * munkamenetből, hogy egy újratöltés vagy egy másik eszköz is ugyanígy lássa.
+ */
+export function isFreshUpload(fileName: string, now = Date.now()): boolean {
+  const m =
+    /^acropora-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})-[0-9a-f]{6}\.[a-z]+$/.exec(
+      fileName,
+    );
+  if (!m) return false;
+  const at = Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!, +m[4]!, +m[5]!, +m[6]!);
+  return at <= now + 60_000 && now - at <= 10 * 60_000;
+}
+
 export function formatFileSize(bytes: number | null): string {
   if (bytes === null || bytes < 0) return "";
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
