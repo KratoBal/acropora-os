@@ -9,6 +9,7 @@ import { mediatarApi } from "@/lib/api/mediatar";
 import {
   COLLECTION_STATE_LABELS,
   collectionErrorMessage,
+  liveLinksWarning,
   memberActions,
   type CollectionMemberAction,
 } from "./media-collections-format";
@@ -105,6 +106,14 @@ export function MediaCollectionPanel({
               <div className="text-xs text-pilot-grey-500">
                 {COLLECTION_STATE_LABELS[view.state]}
               </div>
+              {liveLinksWarning(view.state, view.liveLinks) ? (
+                <p
+                  role="note"
+                  className="mt-1 text-xs font-medium text-amber-800"
+                >
+                  {liveLinksWarning(view.state, view.liveLinks)}
+                </p>
+              ) : null}
             </div>
             {canTag ? (
               <div className="flex flex-wrap gap-1">

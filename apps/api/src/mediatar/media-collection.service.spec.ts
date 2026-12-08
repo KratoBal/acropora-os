@@ -20,6 +20,7 @@ import type {
   MediaCollectionRow,
 } from "./media-collection.repository.js";
 import { MediaCollectionService, stateOf } from "./media-collection.service.js";
+import type { MediaShareRepository } from "./media-share.repository.js";
 import { MISSING_RETRY_MS, type MediatarService } from "./mediatar.service.js";
 import type { MediaTagService } from "./tags/media-tag.service.js";
 
@@ -73,6 +74,8 @@ function build(
     updateReturns?: boolean | "name_taken";
     nameOwner?: string | null;
     libraryHas?: boolean;
+    /** Live share links by collection id, for the picture asked about. */
+    liveLinks?: Record<string, number>;
   } = {},
 ) {
   const rows = opts.rows ?? [row()];
@@ -125,6 +128,12 @@ function build(
       };
     },
   } as unknown as MediatarService;
+  const shareRepo = {
+    liveCollectionLinkCounts: async (assetId: string) => {
+      calls.push(["liveCollectionLinkCounts", assetId]);
+      return new Map(Object.entries(opts.liveLinks ?? {}));
+    },
+  } as unknown as MediaShareRepository;
   const client = {
     asset: async (id: string) => {
       calls.push(["asset", id]);
@@ -134,7 +143,13 @@ function build(
   } as unknown as ImmichClient;
   return {
     calls,
-    service: new MediaCollectionService(repo, tagService, mediatar, client),
+    service: new MediaCollectionService(
+      repo,
+      tagService,
+      mediatar,
+      client,
+      shareRepo,
+    ),
   };
 }
 const rejects = (
@@ -393,13 +408,40 @@ describe("where one picture stands", () => {
   });
 });
 
+describe("the live links of a picture", () => {
+  it("each collection's view carries how many live links made from it name the picture (zero where none), asked once for the picture", async () => {
+    const two = [row(), row({ id: "c2", name: "Korallok" })];
+    const { service, calls } = build({ rows: two, liveLinks: { c1: 2 } });
+    const views = await service.ofAsset(ASSET);
+    assert.deepEqual(
+      views.map((v) => [v.collectionId, v.liveLinks]),
+      [
+        ["c1", 2],
+        ["c2", 0],
+      ],
+    );
+    assert.deepEqual(
+      calls.filter(([n]) => n === "liveCollectionLinkCounts"),
+      [["liveCollectionLinkCounts", ASSET]],
+    );
+    // the moves answer the same shape, so the screen's warning follows a hand move at once
+    const moved = await build({ liveLinks: { c1: 1 } }).service.setMember(
+      "c1",
+      ASSET,
+      "EXCLUDE",
+      "u1",
+    );
+    assert.equal(moved[0]!.liveLinks, 1);
+  });
+});
+
 describe("the hand lists", () => {
   it("putting in checks the collection and the picture in the library first; a picture the library does not have is 404 and no row is made", async () => {
     const ok = build();
     const states = await ok.service.setMember("c1", ASSET, "INCLUDE", "u1");
     assert.deepEqual(
       ok.calls.map(([n]) => n),
-      ["asset", "setMember"],
+      ["asset", "setMember", "liveCollectionLinkCounts"],
     );
     assert.deepEqual(ok.calls[1]![1], ["c1", ASSET, "INCLUDE", "u1"]);
     assert.equal(states.length, 1);
@@ -424,7 +466,7 @@ describe("the hand lists", () => {
     const states = await service.clearMember("c1", ASSET);
     assert.deepEqual(
       calls.map(([n]) => n),
-      ["clearMember"],
+      ["clearMember", "liveCollectionLinkCounts"],
     );
     assert.equal(states[0]!.collectionId, "c1");
   });
