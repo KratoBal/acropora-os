@@ -6,7 +6,12 @@ import { useEffect, useState } from "react";
 import { ApiError } from "@/lib/api/client";
 import { mediatarApi } from "@/lib/api/mediatar";
 
-/** Egy letöltött fájl mentése a böngészőben: egy ideiglenes blob-cím, amit a mentés után azonnal felszabadítunk. */
+/**
+ * Egy letöltött fájl mentése a böngészőben: egy ideiglenes blob-cím. A böngésző a letöltést a `click()` UTÁN, aszinkron indítja: egy azonnal visszavont
+ * cím Safariban (iOS és iPadOS-en különösen) csendben megszakíthatja a letöltést vagy üres fájlt ad (barracuda, #3319). A cím ezért néhány másodperc
+ * múlva szabadul fel, nem a kattintás után rögtön; így is felszabadul, csak nem a letöltés előtt.
+ */
+export const BLOB_URL_LIFETIME_MS = 60_000;
 export function saveBlob(blob: Blob, fileName: string): void {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -16,7 +21,7 @@ export function saveBlob(blob: Blob, fileName: string): void {
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), BLOB_URL_LIFETIME_MS);
 }
 
 /**

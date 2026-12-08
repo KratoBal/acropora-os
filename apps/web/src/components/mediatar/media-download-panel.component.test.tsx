@@ -10,7 +10,11 @@ import type { MediaTagView } from "@acropora/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/lib/api/client";
-import { MediaDownloadPanel } from "./media-download-panel";
+import {
+  BLOB_URL_LIFETIME_MS,
+  MediaDownloadPanel,
+  saveBlob,
+} from "./media-download-panel";
 
 /** Egy kép letöltése eredeti méretben (39bb3232; barracuda felmérése, 4. szakasz): a tisztított másolat mindenkinek, az eredeti csak a szűk jognak. */
 const api = vi.hoisted(() => ({
@@ -95,7 +99,8 @@ describe("MediaDownloadPanel: a tisztított másolat", () => {
     expect(clicked).toEqual([
       { href: "blob:letoltes", download: "Császár-tisztitott.jpg" },
     ]);
-    expect(revoked).toHaveBeenCalledWith("blob:letoltes");
+    // the address is NOT released at the click (the timing is its own test, below)
+    expect(revoked).not.toHaveBeenCalled();
     // minden letöltés naplóba kerül: a felület ki is mondja, és megmondja, mi marad ki a másolatból
     expect(screen.getByText(/Minden letöltés naplóba kerül/)).toBeTruthy();
     expect(
@@ -243,5 +248,31 @@ describe("MediaDownloadPanel: a felismerhető arc (barracuda)", () => {
     expect(
       screen.getByRole("button", { name: "Letöltés (tisztított)" }),
     ).toBeTruthy();
+  });
+});
+
+describe("saveBlob: the blob address outlives the click (barracuda, #3319)", () => {
+  it("is NOT revoked at the click or a moment after (a browser starts the download later: an address revoked at once can cut it short on Safari, iOS and iPadOS above all), and is revoked once, after the lifetime", () => {
+    vi.useFakeTimers();
+    try {
+      saveBlob(new Blob(["x"]), "a.jpg");
+      expect(clicked).toEqual([{ href: "blob:letoltes", download: "a.jpg" }]);
+      expect(revoked).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(5_000);
+      expect(revoked).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(BLOB_URL_LIFETIME_MS - 5_001);
+      expect(revoked).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(revoked).toHaveBeenCalledTimes(1);
+      expect(revoked).toHaveBeenCalledWith("blob:letoltes");
+      vi.advanceTimersByTime(BLOB_URL_LIFETIME_MS * 2);
+      expect(revoked).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("the lifetime is seconds, not milliseconds: at least five", () => {
+    expect(BLOB_URL_LIFETIME_MS).toBeGreaterThanOrEqual(5_000);
   });
 });
