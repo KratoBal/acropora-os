@@ -1425,6 +1425,15 @@ export const ANONYMIZATION_REGISTER: Readonly<
   MediaAssetMissing: {
     assetId: "identifier",
   },
+  // An erasure request (os-mediatar-eltunt-kepek PR 3b): its short reference (closed pattern), the pictures, the links, the people.
+  MediaErasureRequest: {
+    reference: "identifier",
+    assetIds: "identifier",
+    requestedById: "identifier",
+    linksRevoked: "identifier",
+    linksFailed: "identifier",
+    immichDoneById: "identifier",
+  },
   // A picture erased on a person's request (os-mediatar-eltunt-kepek PR 3): its id and the request's short reference (closed pattern).
   MediaAssetErased: {
     assetId: "identifier",

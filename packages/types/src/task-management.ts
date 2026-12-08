@@ -1,7 +1,8 @@
 export type TaskStatus = "OPEN" | "DONE";
 
-/** QUOTE: an offer's follow-up (#1582 P8). WEBSHOP_COMPLAINT: a customer's shipment-problem report (V1.2). */
-export type TaskSource = "MANUAL" | "AGENT" | "QUOTE" | "WEBSHOP_COMPLAINT";
+/** QUOTE: an offer's follow-up (#1582 P8). WEBSHOP_COMPLAINT: a customer's shipment-problem report (V1.2). MEDIATAR_ERASURE: a Mediatár erasure request's step in Immich, or a share link it revoked (os-mediatar-eltunt-kepek PR 3b). */
+export type TaskSource =
+  "MANUAL" | "AGENT" | "QUOTE" | "WEBSHOP_COMPLAINT" | "MEDIATAR_ERASURE";
 
 export type TaskStatusFilter = TaskStatus | "ALL";
 

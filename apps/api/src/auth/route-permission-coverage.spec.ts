@@ -39,6 +39,8 @@ const CONTROLLERS = [
   "src/mediatar/upload/media-upload.controller.ts",
   // The missing-picture cleanup (os-mediatar-eltunt-kepek PR 2): the dry run and the cleanup by its hash, mediatar.view, mediatar.tag and mediatar.share.
   "src/mediatar/missing/media-missing.controller.ts",
+  // The erasure request (os-mediatar-eltunt-kepek PR 3b): mediatar.view, mediatar.tag and mediatar.share.
+  "src/mediatar/erased/media-erasure.controller.ts",
   // The retention dry run, read back (t-20261205-dokumodell-torlo): read only, settings.manage.
   "src/documents/document-retention-summary.controller.ts",
   // The agents' keys (card c5a8e6d6, 2026-11-10): secret-making, behind users.manage.
