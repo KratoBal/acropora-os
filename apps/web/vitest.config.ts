@@ -29,6 +29,8 @@ export default defineConfig({
       "src/lib/api/**/*.test.ts",
       "src/lib/auth/production-auth.test.ts",
       "src/lib/proxy-body-limit.test.ts",
+      // the /api proxy's body check (task web-proxy-413)
+      "src/proxy.test.ts",
       "src/lib/proxy-timeout.test.ts",
       "src/lib/release-info.test.ts",
       "src/app/**/*.test.ts",
