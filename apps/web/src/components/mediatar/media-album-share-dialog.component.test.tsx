@@ -43,6 +43,8 @@ const link = (over: Partial<MediaShareLinkView> = {}): MediaShareLinkView => ({
   assetIds: [],
   albumId: ALBUMS[0]!.id,
   albumName: "Korallok",
+  collectionId: null,
+  collectionName: null,
   expiresAt: "2026-12-14T10:00:00.000Z",
   allowDownload: false,
   hasPassword: false,

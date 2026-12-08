@@ -48,6 +48,9 @@ export interface MediaShareLogEntry {
   albumId: string | null;
   /** The album's name when the row was written (the library's album can be renamed later). */
   albumName: string | null;
+  /** The collection a picture link was made from, as it was named then (a snapshot: the pictures are in `assetIds`); null for any other link. */
+  collectionId: string | null;
+  collectionName: string | null;
   /** On a CREATED row of an album link: the sender acknowledged that the link shows the album as it is while it lives. */
   liveAlbumAcknowledged: boolean;
   expiresAt: string | null;

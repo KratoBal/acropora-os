@@ -13,6 +13,8 @@ export interface MediaShareLogRow {
   assetIds: string[];
   albumId: string | null;
   albumName: string | null;
+  collectionId: string | null;
+  collectionName: string | null;
   liveAlbumAcknowledged: boolean;
   expiresAt: Date | null;
   link: {
@@ -71,6 +73,8 @@ export class MediaShareLogRepository {
           assetIds: true,
           albumId: true,
           albumName: true,
+          collectionId: true,
+          collectionName: true,
           liveAlbumAcknowledged: true,
           expiresAt: true,
           linkId: true,
@@ -100,6 +104,8 @@ export class MediaShareLogRepository {
         assetIds: r.assetIds,
         albumId: r.albumId,
         albumName: r.albumName,
+        collectionId: r.collectionId,
+        collectionName: r.collectionName,
         liveAlbumAcknowledged: r.liveAlbumAcknowledged,
         expiresAt: r.expiresAt,
         link: {

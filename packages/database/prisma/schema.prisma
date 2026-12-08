@@ -14443,6 +14443,8 @@ model MediaCollection {
   createdAt   DateTime                @default(now())
   updatedAt   DateTime                @updatedAt
   members     MediaCollectionMember[]
+  /// The share links made from it (a snapshot each); the link stays when the collection goes.
+  shareLinks  MediaShareLink[]            @relation("MediaShareLinkCollection")
 }
 
 enum MediaCollectionMemberMode {
@@ -14579,6 +14581,10 @@ model MediaShareLink {
   /// An ALBUM link names the album instead of pictures: its id and its name when the link was made (the library's album can be renamed).
   albumId       String?
   albumName     String?
+  /// A link made from a COLLECTION (card 93949ded): a SNAPSHOT of the collection's pictures at that moment (they are in `assetIds`). The name is copied, the collection can be renamed or deleted.
+  collectionId   String?
+  collectionName String?
+  collection     MediaCollection? @relation("MediaShareLinkCollection", fields: [collectionId], references: [id], onDelete: SetNull)
   /// An album link was made with the sender's acknowledgement that it shows the album as it is while the link lives (required for an album link).
   liveAlbumAcknowledged Boolean   @default(false)
   expiresAt     DateTime
@@ -14595,6 +14601,7 @@ model MediaShareLink {
 
   @@index([createdAt])
   @@index([albumId])
+  @@index([collectionId])
 }
 
 /// THE LOG of the share links, append-only: one row for every making and every revoking (who, when, which pictures, the expiry). The rows
@@ -14610,6 +14617,9 @@ model MediaShareEvent {
   assetIds  String[]
   albumId   String?
   albumName String?
+  /// The collection a link was made from, as it was named then (a copy, no relation: the log reads on its own).
+  collectionId   String?
+  collectionName String?
   /// On a CREATED row of an album link: the sender acknowledged that the link shows the album as it is while it lives.
   liveAlbumAcknowledged Boolean @default(false)
   expiresAt DateTime?

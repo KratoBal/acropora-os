@@ -38,6 +38,8 @@ const row = (
   assetIds: ["00000000-0000-4000-8000-000000000001"],
   albumId: null,
   albumName: null,
+  collectionId: null,
+  collectionName: null,
   liveAlbumAcknowledged: false,
   expiresAt: new Date("2026-12-14T10:00:00Z"),
   ...over,

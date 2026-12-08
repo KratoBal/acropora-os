@@ -1468,6 +1468,7 @@ export const ANONYMIZATION_REGISTER: Readonly<
     assetIds: "identifier",
     albumId: "identifier",
     albumName: "freeText",
+    collectionName: "freeText",
     description: "freeText",
   },
   // The log of the downloads (os-mediatar-letoltes): the picture's id and the size label (the copy, the byte count and the actor are an enum, a number and a key).
@@ -1490,6 +1491,8 @@ export const ANONYMIZATION_REGISTER: Readonly<
     assetIds: "identifier",
     albumId: "identifier",
     albumName: "freeText",
+    collectionId: "identifier",
+    collectionName: "freeText",
   },
   ContentResultWeek: {
     enteredById: "identifier",
