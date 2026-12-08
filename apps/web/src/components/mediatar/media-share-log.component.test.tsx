@@ -197,6 +197,16 @@ describe("the log's format", () => {
   it("the subject: one picture, several, an album", () => {
     expect(shareLogSubject(entry({ assetIds: ["a"] }))).toBe("1 kép");
     expect(shareLogSubject(entry())).toBe("3 kép");
+    // egy gyűjteményből készült link: a gyűjtemény neve, ahogy akkor hívták, és a kiment képek száma
+    expect(
+      shareLogSubject(
+        entry({ collectionId: "c1", collectionName: "Doktorhalak" }),
+      ),
+    ).toBe("Gyűjtemény: Doktorhalak, 3 kép");
+    // a gyűjtemény törölve: az azonosító elment, a név marad a naplóban
+    expect(
+      shareLogSubject(entry({ collectionId: null, collectionName: "Régi" })),
+    ).toBe("Gyűjtemény: Régi, 3 kép");
     expect(shareLogSubject(entry({ linkKind: "ALBUM", albumName: "X" }))).toBe(
       "Album: X",
     );

@@ -288,6 +288,36 @@ describe("a collection in the address", () => {
   });
 });
 
+describe("sharing a collection", () => {
+  it("'Megosztás linkkel' is in the collection's header only with the share right (OWNER, ADMIN), and opens the share dialog for that collection", async () => {
+    navigation.search = new URLSearchParams("collection=c-doktor");
+    api.shares.mockResolvedValue([]);
+    auth.role = "ADMIN";
+    const view = render(<MediatarPage />);
+    const header = await screen.findByRole("region", { name: "A gyűjtemény" });
+    fireEvent.click(
+      await within(header).findByRole("button", { name: "Megosztás linkkel" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Gyűjtemény megosztása linkkel",
+    });
+    expect(within(dialog).getByText(/Doktorhalak/)).toBeTruthy();
+    // the share list is asked, and only to filter this collection's links
+    expect(api.shares).toHaveBeenCalled();
+    view.unmount();
+    // a person without the share right (the tag right alone) sees no button
+    auth.role = "MANAGER";
+    auth.permissions = ["mediatar.view", "mediatar.tag"];
+    render(<MediatarPage />);
+    const header2 = await screen.findByRole("region", { name: "A gyűjtemény" });
+    // the header is loaded when its edit button is there; only then is a missing share button a fact
+    await within(header2).findByRole("button", { name: "Szerkesztés" });
+    expect(
+      within(header2).queryByRole("button", { name: "Megosztás linkkel" }),
+    ).toBeNull();
+  });
+});
+
 describe("making and editing a collection", () => {
   it("makes one from a name, a description and the tags of the rule, then opens it", async () => {
     api.createCollection.mockResolvedValue({ ...COLLECTION, id: "c-uj" });

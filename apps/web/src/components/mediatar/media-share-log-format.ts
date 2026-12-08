@@ -12,7 +12,11 @@ export function shareLogSubject(entry: MediaShareLogEntry): string {
   if (entry.linkKind === "ALBUM")
     return `Album: ${entry.albumName ?? "(név nélkül)"}`;
   const n = entry.assetIds.length;
-  return n === 1 ? "1 kép" : `${n} kép`;
+  const pictures = n === 1 ? "1 kép" : `${n} kép`;
+  // a gyűjteményből készült link pillanatkép: a gyűjtemény neve, ahogy akkor hívták, és a kiment képek száma
+  return entry.collectionName
+    ? `Gyűjtemény: ${entry.collectionName}, ${pictures}`
+    : pictures;
 }
 
 /**
