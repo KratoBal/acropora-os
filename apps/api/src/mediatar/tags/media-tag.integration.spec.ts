@@ -29,7 +29,10 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
   const F = asset("0f");
   const G = asset("10");
   const H = asset("11");
-  const RETAG = [F, G, H];
+  // the replace-rule tests' own pictures (card f29e1f81): the earlier tests above read F, G and H
+  const I = asset("12");
+  const J = asset("13");
+  const RETAG = [F, G, H, I, J];
   const DAYS: string[] = [];
   const BATCH_DAYS: string[] = [];
 
@@ -74,7 +77,7 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
       )
       .sort();
 
-  it("a person's tag twice is one row; an AI rerun keeps a turned-down tag turned down and never touches a person's tag", async () => {
+  it("a person's tag twice is one row; an AI rerun keeps a turned-down tag turned down, never touches a person's tag, and does not keep what its answer no longer says", async () => {
     const first = await repo.addHuman({
       assetId: A,
       kind: "TAXON",
@@ -111,14 +114,15 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
       "gpt-5.1",
       "media-tags/v2",
     );
+    // the second answer said only FISH (turned down): the AI's earlier ACROPORA is gone with the answer that did not repeat it (card f29e1f81);
+    // the person's ACROPORA and the turned-down FISH stay
     assert.deepEqual(await keysOf(A), [
-      "AI:TAXON:ACROPORA",
       "AI:TAXON:FISH:rejected",
       "HUMAN:TAXON:ACROPORA",
     ]);
   });
 
-  it("a rerun with the species list: the species gives the AI's earlier genus and group way; a person's tag on the genus, an unrelated AI tag and a turned-down species leave it alone", async () => {
+  it("a rerun with the species list: the answer replaces the AI's earlier tags (the genus, the group and an unrelated one go); a person's tag on the genus stays, and a turned-down species stays turned down", async () => {
     // F: tagged at genus level by the first run, a person added the genus too, and an unrelated fish was seen
     await repo.addHuman({
       assetId: F,
@@ -161,11 +165,11 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
     );
     assert.deepEqual(await keysOf(F), [
       "AI:TAXON:ACROPORA_AUSTERA",
-      "AI:TAXON:SURGEONFISH",
       "HUMAN:TAXON:ACROPORA",
     ]);
 
-    // G: the species was turned down by a person, the AI says it again: the genus is NOT taken for it, and the species stays turned down
+    // G: the species was turned down by a person, the AI says it again: the species stays turned down, and the genus of the first run, which the new
+    // answer does not say, is gone with it (the answer replaces the AI's earlier tags)
     await repo.applyAiTags(
       G,
       [
@@ -202,10 +206,7 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
       "gpt-5.1",
       "media-tags/v2",
     );
-    assert.deepEqual(await keysOf(G), [
-      "AI:TAXON:ACROPORA",
-      "AI:TAXON:ACROPORA_AUSTERA:rejected",
-    ]);
+    assert.deepEqual(await keysOf(G), ["AI:TAXON:ACROPORA_AUSTERA:rejected"]);
   });
 
   it("a person said it is not an Acropora: a rerun that names a species of it writes no species, and the search for the genus does not find the picture again", async () => {
@@ -259,7 +260,7 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
     assert.ok(!found.ids.includes(H));
   });
 
-  it("a single-choice kind: the new scene, person mark and quality value replace the AI's earlier one; a turned-down one and the other axis stay", async () => {
+  it("a single-choice kind: the new scene, person mark and quality value replace the AI's earlier ones, and an axis the new answer does not say is gone; a turned-down one stays", async () => {
     await repo.applyAiTags(
       B,
       [
@@ -287,7 +288,6 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
       "AI:PERSON:PRESENT",
       "AI:QUALITY:BLOWN_OUT",
       "AI:QUALITY:DARK:rejected",
-      "AI:QUALITY:SHARP",
       "AI:SCENE:SHOP",
     ]);
   });
@@ -574,7 +574,102 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
     );
   });
 
+  // card f29e1f81 (acrobot 2026-12-08): the live album had a wrong species from an earlier run (an Amphiprion ocellaris tagged PREMNAS_BIACULEATUS at MEDIUM);
+  // a re-run that names the right one must replace it, not sit beside it, and a key said again must carry the NEW confidence
+  it("a re-run's answer replaces the AI's earlier taxa: the wrong species of the first run is gone, a key said again takes the new confidence, an empty answer clears the taxa", async () => {
+    await repo.applyAiTags(
+      I,
+      [
+        { kind: "TAXON", key: "ACROPORA", level: "GENUS", confidence: "LOW" },
+        {
+          kind: "TAXON",
+          key: "SURGEONFISH",
+          level: "GROUP",
+          confidence: "MEDIUM",
+        },
+        { kind: "SCENE", key: "CLOSE_UP", level: null, confidence: "HIGH" },
+      ],
+      "gpt-5.1",
+      "media-tags/v1",
+    );
+    await repo.applyAiTags(
+      I,
+      [
+        { kind: "TAXON", key: "ACROPORA", level: "GENUS", confidence: "HIGH" },
+        { kind: "SCENE", key: "CLOSE_UP", level: null, confidence: "MEDIUM" },
+      ],
+      "gpt-5.1",
+      "media-tags/v2",
+    );
+    const rows = await repo.listByAsset(I);
+    assert.deepEqual(await keysOf(I), [
+      "AI:SCENE:CLOSE_UP",
+      "AI:TAXON:ACROPORA",
+    ]);
+    assert.deepEqual(rows.map((r) => [r.key, r.confidence]).sort(), [
+      ["ACROPORA", "HIGH"],
+      ["CLOSE_UP", "MEDIUM"],
+    ]);
+    // an answer with no taxon (nothing living in the picture) clears the taxa and leaves the rest of its own answer
+    await repo.applyAiTags(
+      I,
+      [{ kind: "SCENE", key: "SHOP", level: null, confidence: "LOW" }],
+      "gpt-5.1",
+      "media-tags/v2",
+    );
+    assert.deepEqual(await keysOf(I), ["AI:SCENE:SHOP"]);
+  });
+
+  it("a person's tag and a turned-down AI tag survive any number of re-runs, and a person's tag on a key the AI says again is its own row", async () => {
+    await repo.addHuman({
+      assetId: J,
+      kind: "TAXON",
+      key: "FISH",
+      level: "GROUP",
+      createdById: "u1",
+    });
+    await repo.applyAiTags(
+      J,
+      [
+        { kind: "TAXON", key: "FISH", level: "GROUP", confidence: "MEDIUM" },
+        { kind: "TAXON", key: "ACROPORA", level: "GENUS", confidence: "LOW" },
+      ],
+      "gpt-5.1",
+      "media-tags/v1",
+    );
+    const acropora = (await repo.listByAsset(J)).find(
+      (r) => r.source === "AI" && r.key === "ACROPORA",
+    )!;
+    await repo.setRejected(acropora.id, { at: new Date(), byId: "u1" });
+    for (const version of ["media-tags/v1", "media-tags/v2", "media-tags/v2"])
+      await repo.applyAiTags(
+        J,
+        [
+          {
+            kind: "TAXON",
+            key: "SURGEONFISH",
+            level: "GROUP",
+            confidence: "HIGH",
+          },
+        ],
+        "gpt-5.1",
+        version,
+      );
+    assert.deepEqual(await keysOf(J), [
+      "AI:TAXON:ACROPORA:rejected",
+      "AI:TAXON:SURGEONFISH",
+      "HUMAN:TAXON:FISH",
+    ]);
+  });
+
   it("removing: only a person's tag", async () => {
+    // its own AI tag: the earlier tests' AI tags on A are replaced by their later answers
+    await repo.applyAiTags(
+      A,
+      [{ kind: "TAXON", key: "ACROPORA", level: "GENUS", confidence: "LOW" }],
+      "gpt-5.1",
+      "media-tags/v1",
+    );
     const ai = (await repo.listByAsset(A)).find(
       (r) => r.source === "AI" && r.key === "ACROPORA",
     )!;

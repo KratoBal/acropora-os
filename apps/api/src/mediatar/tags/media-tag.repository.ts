@@ -1,7 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { prisma, Prisma } from "@acropora/database";
 import {
-  MEDIA_QUALITY_V1,
   mediaTaxonAncestors,
   type MediaTagKind,
   type MediaTagView,
@@ -75,7 +74,6 @@ const TAG_SELECT = {
 } as const;
 
 /** The quality key's axis: one AI value per axis. */
-const AXIS_OF = new Map(MEDIA_QUALITY_V1.map((q) => [q.key, q.axis]));
 
 /**
  * THE DATABASE SIDE OF THE TAGS (mediatar-ai-cimkezes). The only place that touches `MediaAssetTag` and `MediaTaggingRun`, so the
@@ -385,11 +383,12 @@ export class MediaTagRepository {
   }
 
   /**
-   * Writes an answer's tags. A key the picture already has from the AI stays as it is (a turned-down one stays turned down). For a
-   * single-choice kind (scene, person, one quality axis) the AI's earlier value that nobody turned down gives way to the new one; a
-   * person's tags are never touched. A DEEPER taxon gives the AI's earlier tag on its genus or group way (a rerun with the species list
-   * names the species where the first run could say only the genus: a picture never carries both for the same animal), unless the
-   * person turned the deeper one down: then nothing is taken for it. And a taxon UNDER one a person turned down is not written at all.
+   * Writes an answer's tags, and THE ANSWER REPLACES WHAT THE AI SAID BEFORE (card f29e1f81, acrobot's decision 2026-12-08). Every AI tag of the picture
+   * that nobody turned down is deleted, then the answer's tags are written, in one transaction: a tag the new answer does not say is gone (a live
+   * picture had a wrong species from an earlier run, and a re-run that names the right one must not leave it beside it), and a key the new answer says
+   * again takes the NEW confidence (the old rule, `skipDuplicates` over a key already there, kept the first answer's). A person's tags are never
+   * touched; a tag a person turned down stays turned down (its row stays, so the same key is not written again). And a taxon UNDER one a person turned
+   * down is not written at all: "this is not an Acropora" stays true when a re-run names a species of it.
    */
   async applyAiTags(
     assetId: string,
@@ -417,38 +416,10 @@ export class MediaTagRepository {
         t.kind !== "TAXON" ||
         !mediaTaxonAncestors(t.key).some((a) => turnedDown.has(a)),
     );
-    const above = [
-      ...new Set(
-        tags
-          .filter((t) => t.kind === "TAXON" && !turnedDown.has(t.key))
-          .flatMap((t) => mediaTaxonAncestors(t.key)),
-      ),
-    ];
-    const replaced = tags.flatMap((t): Prisma.MediaAssetTagWhereInput[] => {
-      if (t.kind === "SCENE" || t.kind === "PERSON")
-        return [{ kind: t.kind, key: { not: t.key } }];
-      if (t.kind === "QUALITY") {
-        const sameAxis = MEDIA_QUALITY_V1.filter(
-          (q) => q.axis === AXIS_OF.get(t.key) && q.key !== t.key,
-        ).map((q) => q.key);
-        return [{ kind: "QUALITY", key: { in: sameAxis } }];
-      }
-      return [];
-    });
-    if (above.length) replaced.push({ kind: "TAXON", key: { in: above } });
     await prisma.$transaction([
-      ...(replaced.length
-        ? [
-            prisma.mediaAssetTag.deleteMany({
-              where: {
-                assetId,
-                source: "AI",
-                rejectedAt: null,
-                OR: replaced,
-              },
-            }),
-          ]
-        : []),
+      prisma.mediaAssetTag.deleteMany({
+        where: { assetId, source: "AI", rejectedAt: null },
+      }),
       prisma.mediaAssetTag.createMany({
         data: tags.map((t) => ({
           assetId,
@@ -460,6 +431,7 @@ export class MediaTagRepository {
           model,
           promptVersion,
         })),
+        // a turned-down AI row of the same key is still there (the delete leaves it): the key is not written again
         skipDuplicates: true,
       }),
     ]);
