@@ -13,11 +13,9 @@ import {
   isMediaTagKey,
   mediaTagTermKeys,
   mediaTagVocabulary,
-  mediaTaxonWithDescendants,
   type MediaLibrarySort,
   type MediaTagAddInput,
   type MediaTagExpression,
-  type MediaTagKind,
   type MediaTagVocabulary,
   type MediaTagView,
   type MediaTaggingProgress,
@@ -180,27 +178,6 @@ export class MediaTagService {
         message: "there is no such tag",
         code: "not_found",
       });
-  }
-
-  /**
-   * THE SEARCH'S SIDE (murena's `MediatarService.search` calls it): the pictures with a tag, a page of ids and the exact total. A taxon
-   * finds everything under it (a genus its species). A key not on the list finds nothing.
-   */
-  assetIdsByTag(
-    kind: MediaTagKind,
-    key: string,
-    page: number,
-    size: number,
-    /** Only these pictures (an album's): see the repository. */
-    within?: readonly string[],
-  ): Promise<{ ids: string[]; total: number }> {
-    const keys =
-      kind === "TAXON"
-        ? mediaTaxonWithDescendants(key)
-        : isMediaTagKey(kind, key)
-          ? [key]
-          : [];
-    return this.tags.assetIdsWithTag(kind, keys, page, size, within);
   }
 
   /**
