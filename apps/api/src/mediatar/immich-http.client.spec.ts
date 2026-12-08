@@ -1183,3 +1183,95 @@ describe("ImmichHttpClient: albums and album links", () => {
     assert.equal(g.calls.length, 0);
   });
 });
+
+describe("the path search and an asset's source (mediatar-projektek-s3)", () => {
+  const LIB = "5c3e1d2a-7b6f-4e8d-9a0b-1c2d3e4f5a6b";
+  const IN =
+    "/mnt/nas/projektek/2026/2026-12-kalcium-alapok/08_render/k_v003.mp4";
+
+  it("posts the flat originalPath to the metadata search, newest first, and keeps each item's path and library", async () => {
+    const f = fake([
+      page([asset({ originalPath: IN, libraryId: LIB })], { nextPage: "2" }),
+    ]);
+    const result = await new ImmichHttpClient(CONFIG, f.impl).searchByPath(
+      "/2026/2026-12-kalcium-alapok/08_render/",
+      1,
+      1,
+    );
+    assert.equal(
+      f.calls[0]!.url,
+      "http://immich.internal:2283/api/search/metadata",
+    );
+    assert.deepEqual(f.calls[0]!.body, {
+      page: 1,
+      size: 1,
+      withExif: true,
+      originalPath: "/2026/2026-12-kalcium-alapok/08_render/",
+      order: "desc",
+    });
+    assert.equal(result.items.length, 1);
+    assert.deepEqual(
+      [result.items[0]!.originalPath, result.items[0]!.libraryId],
+      [IN, LIB],
+    );
+    assert.equal(result.items[0]!.asset.id, ID);
+    assert.deepEqual(
+      [result.total, result.totalIsExact, result.nextPage],
+      [1, false, 2],
+    );
+  });
+
+  it("an upload (no libraryId) has a null library; a library that is not a UUID, or no path, is bad_response", async () => {
+    const f = fake([page([asset()])]);
+    const r = await new ImmichHttpClient(CONFIG, f.impl).searchByPath(
+      "/x/",
+      1,
+      5,
+    );
+    assert.equal(r.items[0]!.libraryId, null);
+    for (const over of [{ libraryId: "nem-uuid" }, { originalPath: "" }])
+      await assert.rejects(
+        new ImmichHttpClient(
+          CONFIG,
+          fake([page([asset(over)])]).impl,
+        ).searchByPath("/x/", 1, 5),
+        (e: unknown) =>
+          e instanceof ImmichApiError && e.code === "bad_response",
+        JSON.stringify(over),
+      );
+  });
+
+  it("an empty path part or a bad page never reaches the network", async () => {
+    for (const [part, pg, size] of [
+      ["  ", 1, 5],
+      ["/x/", 0, 5],
+      ["/x/", 1, 999],
+    ] as const) {
+      const f = fake([page([])]);
+      await assert.rejects(
+        new ImmichHttpClient(CONFIG, f.impl).searchByPath(part, pg, size),
+        (e: unknown) =>
+          e instanceof ImmichApiError && e.code === "invalid_query",
+      );
+      assert.equal(f.calls.length, 0);
+    }
+  });
+
+  it("an asset's source is GET /assets/{id} with its path and library; another asset's answer is bad_response", async () => {
+    const f = fake([{ json: asset({ originalPath: IN, libraryId: LIB }) }]);
+    const source = await new ImmichHttpClient(CONFIG, f.impl).assetSource(ID);
+    assert.equal(
+      f.calls[0]!.url,
+      `http://immich.internal:2283/api/assets/${ID}`,
+    );
+    assert.deepEqual([source.originalPath, source.libraryId], [IN, LIB]);
+    const other = "1b6f3b8e-1c2d-4e5f-8a9b-0123456789ab";
+    await assert.rejects(
+      new ImmichHttpClient(
+        CONFIG,
+        fake([{ json: asset({ id: other }) }]).impl,
+      ).assetSource(ID),
+      (e: unknown) => e instanceof ImmichApiError && e.code === "bad_response",
+    );
+  });
+});

@@ -169,6 +169,11 @@ const SURFACES: Surface[] = [
         },
         { name: "get", call: (u) => c.get("p1", u) },
         { name: "update", call: (u) => c.update("p1", { cutDone: true }, u) },
+        {
+          name: "assets",
+          call: (u) => c.assets("p1", { folder: "08_render" }, u),
+        },
+        { name: "ofAsset", call: (u) => c.ofAsset(ID, u) },
       ];
     },
   },

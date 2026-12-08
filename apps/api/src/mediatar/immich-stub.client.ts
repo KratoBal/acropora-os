@@ -3,8 +3,10 @@ import { randomBytes, randomUUID } from "node:crypto";
 
 import {
   ImmichClient,
+  type MediaLibraryAssetSource,
   type MediaLibraryImage,
   type MediaLibraryOriginal,
+  type MediaLibraryPathPage,
   type MediaLibraryShareRequest,
   type MediaLibrarySharedLink,
 } from "./immich.client.js";
@@ -361,5 +363,29 @@ export class ImmichStubClient extends ImmichClient {
       : Promise.reject(
           new ImmichApiError("not_found", "the link is not in the library"),
         );
+  }
+  /** The invented assets lie in no NAS folder: a path search finds nothing, so a stub project page is empty, not made up. */
+  searchByPath(
+    _pathPart: string,
+    page: number,
+    _size: number,
+  ): Promise<MediaLibraryPathPage> {
+    return Promise.resolve({
+      items: [],
+      total: 0,
+      totalIsExact: true,
+      page,
+      nextPage: null,
+    });
+  }
+
+  /** An invented asset's path is an upload's (no library), so it belongs to no project. */
+  async assetSource(id: string): Promise<MediaLibraryAssetSource> {
+    const asset = await this.asset(id);
+    return {
+      asset,
+      originalPath: `upload/stub/${asset.fileName}`,
+      libraryId: null,
+    };
   }
 }

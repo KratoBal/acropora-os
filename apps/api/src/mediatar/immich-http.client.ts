@@ -3,8 +3,10 @@ import { Logger } from "@nestjs/common";
 import { ImmichApiError } from "./immich-api.error.js";
 import {
   ImmichClient,
+  type MediaLibraryAssetSource,
   type MediaLibraryImage,
   type MediaLibraryOriginal,
+  type MediaLibraryPathPage,
   type MediaLibraryShareRequest,
   type MediaLibrarySharedLink,
 } from "./immich.client.js";
@@ -191,6 +193,31 @@ export function toSearchResult(
   };
 }
 
+/**
+ * An `AssetResponseDto` with where its file lies: the asset as the search maps it, plus `originalPath` (required by the spec, so a
+ * record without one is `bad_response`) and `libraryId` (a UUID or null; anything else is `bad_response` too).
+ */
+export function toMediaLibraryAssetSource(
+  raw: unknown,
+): MediaLibraryAssetSource {
+  const asset = toMediaLibraryAsset(raw);
+  const body = raw as Json;
+  const originalPath = text(body.originalPath);
+  if (!originalPath)
+    throw new ImmichApiError("bad_response", "an asset lacks its path");
+  const library = body.libraryId;
+  if (
+    library !== null &&
+    library !== undefined &&
+    !(typeof library === "string" && UUID.test(library))
+  )
+    throw new ImmichApiError(
+      "bad_response",
+      "an asset's library is not a UUID",
+    );
+  return { asset, originalPath, libraryId: library ?? null };
+}
+
 /** One album of `GET /albums` or `GET /albums/{id}` (Immich's `AlbumResponseDto`) as a `MediaLibraryAlbum`: the id and the name are required. */
 export function toMediaLibraryAlbum(raw: unknown): MediaLibraryAlbum {
   if (!isObject(raw))
@@ -295,10 +322,66 @@ export class ImmichHttpClient extends ImmichClient {
   }
 
   /**
+   * THE PATH SEARCH (task mediatar-projektek-s3): `POST /search/metadata` with `originalPath`, the v3.4.2 field (deprecated in v3.2.0 for
+   * the `filter` tree, still served; the rest of this client uses the same flat form). Immich matches it as
+   * `f_unaccent(originalPath) ILIKE '%' || f_unaccent(x) || '%'` (server/src/utils/database.ts 512-513 at v3.4.2): a substring, case and
+   * accents ignored, `_` and `%` wildcards. The caller checks every path that comes back. The paging is the search's (`toSearchResult`).
+   */
+  async searchByPath(
+    pathPart: string,
+    page: number,
+    size: number,
+  ): Promise<MediaLibraryPathPage> {
+    if (!pathPart.trim())
+      throw new ImmichApiError("invalid_query", "the path part is empty");
+    if (!Number.isInteger(page) || page < 1)
+      throw new ImmichApiError("invalid_query", "page must be 1 or more");
+    if (!Number.isInteger(size) || size < 1 || size > MAX_PAGE_SIZE)
+      throw new ImmichApiError(
+        "invalid_query",
+        `size must be 1 to ${MAX_PAGE_SIZE}`,
+      );
+    const answer = await this.call(
+      "POST",
+      "/search/metadata",
+      { page, size, withExif: true, originalPath: pathPart, order: "desc" },
+      true,
+    );
+    const { total, totalIsExact, nextPage } = toSearchResult(
+      answer,
+      page,
+      size,
+    );
+    const assets = (answer as { assets: { items: unknown[] } }).assets;
+    return {
+      items: assets.items.map(toMediaLibraryAssetSource),
+      total,
+      totalIsExact,
+      page,
+      nextPage,
+    };
+  }
+
+  async assetSource(id: string): Promise<MediaLibraryAssetSource> {
+    const source = toMediaLibraryAssetSource(await this.assetRecord(id));
+    if (source.asset.id !== id)
+      throw new ImmichApiError("bad_response", "the asset is another asset");
+    return source;
+  }
+
+  /**
    * One asset: `GET /assets/{id}` (right `asset.read`). A 404 is the asset missing from the library (`not_found`). The answer is read
    * through the same mapper as the search items, so a record that does not fit is `bad_response`.
    */
   async asset(id: string): Promise<MediaLibraryAsset> {
+    const asset = toMediaLibraryAsset(await this.assetRecord(id));
+    if (asset.id !== id)
+      throw new ImmichApiError("bad_response", "the asset is another asset");
+    return asset;
+  }
+
+  /** `GET /assets/{id}` as it came, after the id, the unknown-asset answer and the status are checked. */
+  private async assetRecord(id: string): Promise<unknown> {
     if (!UUID.test(id))
       throw new ImmichApiError("invalid_query", "the asset id is not a UUID");
     const path = `/assets/${id}`;
@@ -315,10 +398,7 @@ export class ImmichHttpClient extends ImmichClient {
         `GET ${path}: the body is not JSON`,
       );
     }
-    const asset = toMediaLibraryAsset(raw);
-    if (asset.id !== id)
-      throw new ImmichApiError("bad_response", "the asset is another asset");
-    return asset;
+    return raw;
   }
 
   /**

@@ -7,14 +7,19 @@ import {
 } from "@nestjs/common";
 import {
   MEDIA_PROJECT_FOLDERS,
+  MEDIA_PROJECT_LIBRARY_FOLDERS,
   MEDIA_PROJECT_STATUSES,
   isMediaProjectMonth,
   mediaProjectCode,
+  mediaProjectOfPath,
   mediaProjectRelativePath,
   mediaProjectTitle,
   mediaProjectTitleProblem,
   youtubeVideoId,
+  type MediaAssetProjectView,
+  type MediaProjectAssetPage,
   type MediaProjectCreateInput,
+  type MediaProjectLibraryFolder,
   type MediaProjectCreateResult,
   type MediaProjectList,
   type MediaProjectStatus,
@@ -22,6 +27,8 @@ import {
   type MediaProjectView,
 } from "@acropora/types";
 
+import { ImmichApiError } from "./immich-api.error.js";
+import { ImmichClient, type MediaLibraryAssetSource } from "./immich.client.js";
 import {
   MEDIA_PROJECTS_ROOT,
   type MediaProjectsRoot,
@@ -30,6 +37,7 @@ import {
   MediaProjectRepository,
   type MediaProjectRow,
 } from "./media-project.repository.js";
+import { httpFor } from "./mediatar.service.js";
 
 /**
  * THE VIDEO PROJECTS (task mediatar-projektek-s1): the register of one folder per video. The OS gives the code from the title and the
@@ -37,6 +45,11 @@ import {
  * subfolder names. It writes NOTHING to the NAS: the folder is made by hand from what this answers (a later slice, on its own decision).
  *
  * The second save with the same code makes nothing: it answers the project that is there (`created: false`).
+ *
+ * SLICE 3: the project's renders and pictures come from the library (Immich's external library over the NAS folders, read only), told
+ * by the file's path and nothing else: a file belongs to a project when it lies in `YYYY/code/<folder>/` exactly
+ * (`mediaProjectOfPath`) AND the library read it from an external library (an upload is never a NAS project file). The library is asked
+ * by the path to narrow the fetch; its match is loose, so every path is checked here again.
  */
 @Injectable()
 export class MediaProjectService {
@@ -44,6 +57,7 @@ export class MediaProjectService {
     private readonly projects: MediaProjectRepository,
     @Inject(MEDIA_PROJECTS_ROOT)
     private readonly root: MediaProjectsRoot | null,
+    private readonly library: ImmichClient,
   ) {}
 
   async list(): Promise<MediaProjectList> {
@@ -95,6 +109,57 @@ export class MediaProjectService {
     return { created: false, project: this.view(theirs) };
   }
 
+  /** One page of a project folder's files in the library, newest first; only the files that lie exactly in this folder. */
+  async assets(
+    id: string,
+    folder: MediaProjectLibraryFolder,
+    page = 1,
+    size = 50,
+  ): Promise<MediaProjectAssetPage> {
+    if (!(MEDIA_PROJECT_LIBRARY_FOLDERS as readonly string[]).includes(folder))
+      throw new BadRequestException({
+        message: `the library sees ${MEDIA_PROJECT_LIBRARY_FOLDERS.join(", ")}`,
+        code: "invalid_folder",
+      });
+    const row = await this.projects.find(id);
+    if (!row) throw notFound();
+    const result = await this.ask(() =>
+      this.library.searchByPath(
+        `/${mediaProjectRelativePath(row.code)}/${folder}/`,
+        page,
+        size,
+      ),
+    );
+    const items = result.items
+      .filter((item) => lies(item, row.code, folder))
+      .map((item) => item.asset);
+    return {
+      folder,
+      items,
+      skipped: result.items.length - items.length,
+      total: result.total,
+      totalIsExact: result.totalIsExact,
+      page: result.page,
+      nextPage: result.nextPage,
+    };
+  }
+
+  /** Which project a library file belongs to, by its folder; null when it lies in no project folder (or was uploaded, not read from the NAS). */
+  async projectOfAsset(assetId: string): Promise<MediaAssetProjectView | null> {
+    const source = await this.ask(() => this.library.assetSource(assetId));
+    if (source.libraryId === null) return null;
+    const place = mediaProjectOfPath(source.originalPath);
+    if (!place) return null;
+    const row = await this.projects.findByCode(place.code);
+    return {
+      code: place.code,
+      folder: place.folder,
+      project: row
+        ? { id: row.id, code: row.code, title: row.title, status: row.status }
+        : null,
+    };
+  }
+
   async update(
     id: string,
     input: MediaProjectUpdateInput,
@@ -104,11 +169,12 @@ export class MediaProjectService {
       input.title === undefined &&
       input.status === undefined &&
       input.cutDone === undefined &&
-      input.youtube === undefined
+      input.youtube === undefined &&
+      input.publishedRender === undefined
     )
       throw new BadRequestException({
         message:
-          "nothing to change: a title, a state, the cut's mark or the YouTube video",
+          "nothing to change: a title, a state, the cut's mark, the YouTube video or the published render",
         code: "invalid_project",
       });
     const changes = {
@@ -122,10 +188,46 @@ export class MediaProjectService {
       ...(input.youtube === undefined
         ? {}
         : { youtubeVideoId: checkedYoutube(input.youtube) }),
+      ...(input.publishedRender === undefined
+        ? {}
+        : {
+            publishedRenderAssetId: await this.checkedRender(
+              id,
+              input.publishedRender,
+            ),
+          }),
     };
     const row = await this.projects.update(id, changes, userId);
     if (!row) throw notFound();
     return this.view(row);
+  }
+
+  /** Null clears the mark; an asset must lie in THIS project's `08_render` in the library (an erased one is not there: 404). */
+  private async checkedRender(
+    id: string,
+    assetId: string | null,
+  ): Promise<string | null> {
+    if (assetId === null) return null;
+    const row = await this.projects.find(id);
+    if (!row) throw notFound();
+    const source = await this.ask(() => this.library.assetSource(assetId));
+    if (!lies(source, row.code, "08_render"))
+      throw new BadRequestException({
+        message:
+          "the picture or video is not in this project's 08_render folder",
+        code: "not_a_render_of_project",
+      });
+    return assetId;
+  }
+
+  /** A library call; the library's own errors answered as the Mediatár's routes answer them. */
+  private async ask<T>(call: () => Promise<T>): Promise<T> {
+    try {
+      return await call();
+    } catch (error) {
+      if (error instanceof ImmichApiError) throw httpFor(error);
+      throw error;
+    }
   }
 
   private view(row: MediaProjectRow): MediaProjectView {
@@ -147,11 +249,23 @@ export class MediaProjectService {
       youtubeUrl: row.youtubeVideoId
         ? `https://www.youtube.com/watch?v=${row.youtubeVideoId}`
         : null,
+      publishedRenderAssetId: row.publishedRenderAssetId,
       createdByName: row.createdByName,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
     };
   }
+}
+
+/** The file lies in exactly this project folder, and the library read it from the NAS (an external library), not from an upload. */
+function lies(
+  source: MediaLibraryAssetSource,
+  code: string,
+  folder: string,
+): boolean {
+  if (source.libraryId === null) return false;
+  const place = mediaProjectOfPath(source.originalPath);
+  return place !== null && place.code === code && place.folder === folder;
 }
 
 /** The types' own check (the screen's dialog runs the same one), then the cleaned title. */
