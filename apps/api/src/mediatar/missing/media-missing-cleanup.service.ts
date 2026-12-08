@@ -65,7 +65,7 @@ export interface MissingCleanupPlan {
   counts: Record<MissingState, number>;
   /** What a cleanup of the candidates would do, table by table (PR 2b): delete the rebuildable rows, orphan a person's work. */
   wouldDelete: { facts: number; aiTags: number; runs: number };
-  wouldOrphan: { humanTags: number; links: number };
+  wouldOrphan: { humanTags: number; rejectedAiTags: number; links: number };
   rows: MissingPlanRow[];
   planHash: string;
 }
@@ -149,6 +149,7 @@ export class MediaMissingCleanupService {
           aiTags: 0,
           runs: 0,
           humanTags: 0,
+          rejectedAiTags: 0,
           links: 0,
         };
       const counts = await this.missing.clean(ids, now, { userId, planHash });
@@ -345,6 +346,7 @@ export function planOf(
     aiTags: row.aiTags,
     // sorted here too, so the hash never hangs on the order the database answered in (barracuda on #3327)
     humanTags: [...row.humanTags].sort(),
+    rejectedAiTags: [...row.rejectedAiTags].sort(),
     runs: row.runs,
     links: [...row.links].sort((a, b) =>
       `${a.subjectType}:${a.subjectId}` < `${b.subjectType}:${b.subjectId}`
@@ -363,6 +365,7 @@ export function planOf(
     },
     wouldOrphan: {
       humanTags: sum((row) => row.humanTags.length),
+      rejectedAiTags: sum((row) => row.rejectedAiTags.length),
       links: sum((row) => row.links.length),
     },
     rows,

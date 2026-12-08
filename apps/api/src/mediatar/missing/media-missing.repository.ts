@@ -16,6 +16,7 @@ export interface CleanupCounts {
   aiTags: number;
   runs: number;
   humanTags: number;
+  rejectedAiTags: number;
   links: number;
 }
 
@@ -26,8 +27,11 @@ export const MEDIA_MISSING_CLEANUP_AUDIT_ACTION = "MEDIATAR_MISSING_CLEANUP";
 export interface MissingDetail {
   assetId: string;
   fact: boolean;
+  /** The AI's tags nobody turned down: they come back with a new run. */
   aiTags: number;
   humanTags: string[];
+  /** The AI's tags a person turned down (kind:key): a person's decision, kept like a person's tag (barracuda on #3329). */
+  rejectedAiTags: string[];
   runs: number;
   links: { subjectType: string; subjectId: string }[];
 }
@@ -112,8 +116,8 @@ export class MediaMissingRepository {
   }
 
   /**
-   * THE CLEANUP OF REVIEWED CANDIDATES (PR 2b), in one transaction: what comes back on its own is deleted (the facts, the AI's tags, the
-   * tagging runs); a person's tags and the links are only marked orphaned (`orphanedAt`), to be restored when the picture returns; the
+   * THE CLEANUP OF REVIEWED CANDIDATES (PR 2b), in one transaction: what comes back on its own is deleted (the facts, the AI's tags nobody
+   * turned down, the tagging runs); a person's tags, the AI's tags a person turned down, and the links are only marked orphaned (`orphanedAt`), to be restored when the picture returns; the
    * missing row stays, marked cleaned, so the picture keeps being asked. One audit row names the plan, the pictures and the counts.
    */
   async clean(
@@ -127,14 +131,24 @@ export class MediaMissingRepository {
       const facts = await tx.mediaAssetFact.deleteMany({
         where: { assetId: { in: ids } },
       });
+      // only the AI's tags nobody turned down: a turned-down one is a person's "this is not it", and it keeps a rerun from saying it again
       const aiTags = await tx.mediaAssetTag.deleteMany({
-        where: { assetId: { in: ids }, source: "AI" },
+        where: { assetId: { in: ids }, source: "AI", rejectedAt: null },
       });
       const runs = await tx.mediaTaggingRun.deleteMany({
         where: { assetId: { in: ids } },
       });
       const humanTags = await tx.mediaAssetTag.updateMany({
         where: { assetId: { in: ids }, source: "HUMAN", orphanedAt: null },
+        data: { orphanedAt: at },
+      });
+      const rejectedAiTags = await tx.mediaAssetTag.updateMany({
+        where: {
+          assetId: { in: ids },
+          source: "AI",
+          rejectedAt: { not: null },
+          orphanedAt: null,
+        },
         data: { orphanedAt: at },
       });
       const links = await tx.mediaLink.updateMany({
@@ -150,6 +164,7 @@ export class MediaMissingRepository {
         aiTags: aiTags.count,
         runs: runs.count,
         humanTags: humanTags.count,
+        rejectedAiTags: rejectedAiTags.count,
         links: links.count,
       };
       await tx.auditLog.create({
@@ -177,7 +192,13 @@ export class MediaMissingRepository {
       prisma.mediaAssetTag.findMany({
         where: { assetId: { in: ids } },
         orderBy: [{ kind: "asc" }, { key: "asc" }],
-        select: { assetId: true, kind: true, key: true, source: true },
+        select: {
+          assetId: true,
+          kind: true,
+          key: true,
+          source: true,
+          rejectedAt: true,
+        },
       }),
       prisma.mediaTaggingRun.findMany({
         where: { assetId: { in: ids } },
@@ -192,10 +213,18 @@ export class MediaMissingRepository {
     return ids.map((assetId) => ({
       assetId,
       fact: facts.some((f) => f.assetId === assetId),
-      aiTags: tags.filter((t) => t.assetId === assetId && t.source === "AI")
-        .length,
+      aiTags: tags.filter(
+        (t) =>
+          t.assetId === assetId && t.source === "AI" && t.rejectedAt === null,
+      ).length,
       humanTags: tags
         .filter((t) => t.assetId === assetId && t.source === "HUMAN")
+        .map((t) => `${t.kind}:${t.key}`),
+      rejectedAiTags: tags
+        .filter(
+          (t) =>
+            t.assetId === assetId && t.source === "AI" && t.rejectedAt !== null,
+        )
         .map((t) => `${t.kind}:${t.key}`),
       runs: runs.filter((r) => r.assetId === assetId).length,
       links: links

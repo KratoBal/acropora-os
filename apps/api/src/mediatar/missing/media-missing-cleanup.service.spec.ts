@@ -127,6 +127,7 @@ function build(world: World) {
           fact: true,
           aiTags: 2,
           humanTags: [],
+          rejectedAiTags: [],
           runs: 1,
           links: [],
           ...world.details?.[assetId],
@@ -138,7 +139,14 @@ function build(world: World) {
       ) => {
         calls.push("clean");
         cleaned.push({ ids: [...ids], ...audit });
-        return { facts: 1, aiTags: 2, runs: 1, humanTags: 0, links: 0 };
+        return {
+          facts: 1,
+          aiTags: 2,
+          runs: 1,
+          humanTags: 0,
+          rejectedAiTags: 0,
+          links: 0,
+        };
       },
     },
     {
@@ -279,7 +287,7 @@ describe("the missing-picture cleanup's dry run", () => {
   });
 
   it("the totals count the candidates only, and the hash follows what a candidate holds", async () => {
-    const world = (aiTags: number): World => ({
+    const world = (aiTags: number, rejected = ["SCENE:AKVARIUM"]): World => ({
       albums: [album("A", [10, 11, 12, 13])],
       readable: new Set([id(10)]),
       missing: [row(1), row(2, { seenCount: 1 })],
@@ -288,13 +296,23 @@ describe("the missing-picture cleanup's dry run", () => {
         [id(1)]: {
           aiTags,
           humanTags: ["TAXON:ACROPORA"],
+          rejectedAiTags: rejected,
           links: [{ subjectType: "SERVICE_JOB", subjectId: "j1" }],
         },
       },
     });
     const plan = await build(world(2)).service.dryRun(NOW);
     assert.deepEqual(plan.wouldDelete, { facts: 1, aiTags: 2, runs: 1 });
-    assert.deepEqual(plan.wouldOrphan, { humanTags: 1, links: 1 });
+    assert.deepEqual(plan.wouldOrphan, {
+      humanTags: 1,
+      rejectedAiTags: 1,
+      links: 1,
+    });
+    assert.notEqual(
+      plan.planHash,
+      (await build(world(2, [])).service.dryRun(NOW)).planHash,
+      "a turned-down AI tag is in the hash",
+    );
     assert.equal(
       plan.planHash,
       (await build(world(2)).service.dryRun(NOW)).planHash,
@@ -421,6 +439,7 @@ describe("the cleanup of a reviewed list (PR 2b)", () => {
       aiTags: 2,
       runs: 1,
       humanTags: 0,
+      rejectedAiTags: 0,
       links: 0,
     });
   });
