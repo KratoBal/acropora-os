@@ -425,6 +425,7 @@ const view = (
   name: "Doktorhalak",
   state: "NOT_IN",
   matchesRule: false,
+  liveLinks: 0,
   ...over,
 });
 
@@ -553,6 +554,83 @@ describe("the picture's collections section", () => {
     await screen.findByText("Ez a gyűjtemény vagy kép már nincs meg.");
     expect(screen.getByText("nincs benne")).toBeTruthy();
     expect(changed).not.toHaveBeenCalled();
+  });
+});
+
+describe("the picture taken out of a shared collection", () => {
+  const warn = /Ez a kép még (\d+) élő linken látszik/;
+
+  it("says how many live links still show a picture that is no longer in the collection, to whoever may see the section (the tag right is not needed to read it), and not where the picture is in", async () => {
+    api.assetCollections.mockResolvedValue([
+      view({ state: "OUT_BY_HAND", matchesRule: true, liveLinks: 2 }),
+      view({
+        collectionId: "c-bohoc",
+        name: "Bohóchalak",
+        state: "IN_BY_RULE",
+        matchesRule: true,
+        liveLinks: 3,
+      }),
+      view({
+        collectionId: "c-masik",
+        name: "Korallok",
+        state: "NOT_IN",
+        liveLinks: 1,
+      }),
+      view({
+        collectionId: "c-harmadik",
+        name: "Üres",
+        state: "OUT_BY_HAND",
+        liveLinks: 0,
+      }),
+    ]);
+    render(
+      <MediaCollectionPanel
+        token="token-1"
+        assetId={ASSET_ID}
+        canTag={false}
+        onChanged={() => {}}
+      />,
+    );
+    await screen.findByText("Doktorhalak");
+    const notes = screen.getAllByRole("note");
+    // out by hand with two live links, and not in with one; nothing for the member and nothing for the one with no link
+    expect(notes.map((n) => n.textContent!.match(warn)?.[1])).toEqual([
+      "2",
+      "1",
+    ]);
+    expect(notes[0]!.textContent).toMatch(/vond vissza a linket/);
+  });
+
+  it("a hand move shows the warning at once, from the answer's own count, and puts it away when the picture goes back in", async () => {
+    api.assetCollections.mockResolvedValue([
+      view({ state: "IN_BY_RULE", matchesRule: true, liveLinks: 1 }),
+    ]);
+    api.setCollectionMember.mockResolvedValue([
+      view({ state: "OUT_BY_HAND", matchesRule: true, liveLinks: 1 }),
+    ]);
+    api.clearCollectionMember.mockResolvedValue([
+      view({ state: "IN_BY_RULE", matchesRule: true, liveLinks: 1 }),
+    ]);
+    render(
+      <MediaCollectionPanel
+        token="token-1"
+        assetId={ASSET_ID}
+        canTag
+        onChanged={() => {}}
+      />,
+    );
+    await screen.findByText("benne van (a szabály szerint)");
+    expect(screen.queryByRole("note")).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Kiveszem: Doktorhalak" }),
+    );
+    await screen.findByRole("note");
+    expect(screen.getByRole("note").textContent).toMatch(warn);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Visszateszem: Doktorhalak" }),
+    );
+    await screen.findByText("benne van (a szabály szerint)");
+    expect(screen.queryByRole("note")).toBeNull();
   });
 });
 

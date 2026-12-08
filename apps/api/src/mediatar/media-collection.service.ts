@@ -33,6 +33,7 @@ import {
   MediatarService,
   MISSING_RETRY_MS,
 } from "./mediatar.service.js";
+import { MediaShareRepository } from "./media-share.repository.js";
 import { MediaTagService } from "./tags/media-tag.service.js";
 
 /**
@@ -50,6 +51,7 @@ export class MediaCollectionService {
     private readonly tags: MediaTagService,
     private readonly mediatar: MediatarService,
     private readonly client: ImmichClient,
+    private readonly shares: MediaShareRepository,
   ) {}
 
   /** Every collection by name, each with its exact picture count. */
@@ -152,10 +154,11 @@ export class MediaCollectionService {
 
   /** Where ONE picture stands against EVERY collection: for the open picture. A collection the picture is nowhere near is not listed unless a hand put it there. */
   async ofAsset(assetId: string): Promise<MediaAssetCollectionView[]> {
-    const [rows, handRows, tags] = await Promise.all([
+    const [rows, handRows, tags, liveLinks] = await Promise.all([
       this.collections.list(),
       this.collections.handRowsOfAsset(assetId),
       this.tags.forAsset(assetId),
+      this.shares.liveCollectionLinkCounts(assetId),
     ]);
     // the tags that count: a person's, and an AI tag nobody turned down (the search's own rule)
     const counted = tags.filter((tag) => !tag.rejected);
@@ -170,6 +173,7 @@ export class MediaCollectionService {
         name: row.name,
         state: stateOf(matchesRule, modeIn.get(row.id)),
         matchesRule,
+        liveLinks: liveLinks.get(row.id) ?? 0,
       };
     });
   }

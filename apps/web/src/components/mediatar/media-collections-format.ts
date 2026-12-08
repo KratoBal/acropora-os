@@ -75,6 +75,18 @@ export function memberActions(
   }
 }
 
+/**
+ * A FIGYELMEZTETÉS A KIVETT KÉPRŐL (barracuda, #3330): egy gyűjtemény linkje pillanatkép, tehát a kézzel kivett kép (gyakran épp azért veszik ki,
+ * hogy ne látsszon) a lejáratig látszik rajta. A szöveg csak ott kell, ahol a kép már NINCS a gyűjteményben, és még van élő link, ami mutatja.
+ */
+export function liveLinksWarning(
+  state: MediaAssetCollectionState,
+  liveLinks: number,
+): string | null {
+  if (liveLinks <= 0 || isCollectionMember(state)) return null;
+  return `Ez a kép még ${liveLinks} élő linken látszik, amit ebből a gyűjteményből készítettek. Ha nem kell látszania, vond vissza a linket: a gyűjtemény fejlécében, a Megosztás linkkel ablakban.`;
+}
+
 /** A név, ahogy a szerver is nézi: a végek levágva, a szóközök egyre fogva; 1-80 karakter. */
 export const COLLECTION_NAME_MAX = 80;
 export const COLLECTION_DESCRIPTION_MAX = 300;

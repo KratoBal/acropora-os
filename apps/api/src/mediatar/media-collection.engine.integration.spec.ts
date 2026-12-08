@@ -14,6 +14,7 @@ import { nincsMaradek } from "../common/takaritas-leltar.js";
 import type { ImmichClient } from "./immich.client.js";
 import { MediaCollectionRepository } from "./media-collection.repository.js";
 import { MediaCollectionService } from "./media-collection.service.js";
+import { MediaShareRepository } from "./media-share.repository.js";
 import type { MediatarService } from "./mediatar.service.js";
 import { MediaTagRepository } from "./tags/media-tag.repository.js";
 import { MediaTagService } from "./tags/media-tag.service.js";
@@ -50,6 +51,7 @@ describe(
       tags,
       {} as MediatarService,
       { asset: async () => ({}) } as unknown as ImmichClient,
+      new MediaShareRepository(),
     );
     const term = (kind: MediaTagTerm["kind"], key: string): MediaTagTerm => ({
       kind,

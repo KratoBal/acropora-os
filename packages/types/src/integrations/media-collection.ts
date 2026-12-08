@@ -128,4 +128,10 @@ export interface MediaAssetCollectionView {
   state: MediaAssetCollectionState;
   /** Does the picture match the collection's expression, whatever the hand lists say: the screen offers "back to the rule" only where it makes a difference. */
   matchesRule: boolean;
+  /**
+   * How many LIVE share links made from this collection (not revoked, not expired) name this picture. A link is a snapshot, so a picture taken out
+   * of the collection afterwards (often so that it is NOT seen) stays on these links until they end: the screen says so where the picture is no
+   * longer in the collection. A count only, never an address.
+   */
+  liveLinks: number;
 }
