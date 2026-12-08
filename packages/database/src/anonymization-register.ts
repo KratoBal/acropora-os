@@ -1425,6 +1425,11 @@ export const ANONYMIZATION_REGISTER: Readonly<
   MediaAssetMissing: {
     assetId: "identifier",
   },
+  // Where a library picture was last seen (os-mediatar-eltunt-kepek PR 2): two library ids and a moment, no album name.
+  MediaAssetAlbumSeen: {
+    assetId: "identifier",
+    albumId: "identifier",
+  },
   // A library picture's tag (mediatar-ai-cimkezes): keys of the closed lists and the model's name, never free text.
   MediaAssetTag: {
     assetId: "identifier",

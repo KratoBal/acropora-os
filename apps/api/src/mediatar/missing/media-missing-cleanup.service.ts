@@ -1,0 +1,294 @@
+import { createHash } from "node:crypto";
+
+import { Injectable } from "@nestjs/common";
+
+import { ImmichApiError } from "../immich-api.error.js";
+import { ImmichClient } from "../immich.client.js";
+import { httpFor } from "../mediatar.service.js";
+import { MediaTagService } from "../tags/media-tag.service.js";
+import {
+  MediaMissingRepository,
+  type MissingDetail,
+} from "./media-missing.repository.js";
+
+/** A picture is a cleanup candidate only after this many not_found answers... */
+export const CLEANUP_MIN_SIGHTINGS = 3;
+/** ...spread over at least this long (first to latest), so one bad day is never enough. */
+export const CLEANUP_MIN_SPAN_MS = 72 * 60 * 60_000;
+/** More candidates than this in one run is not a few deleted pictures but something wider: the run is blocked, a person looks. */
+export const CLEANUP_MAX_CANDIDATES = 50;
+/** When more than this share of an album's pictures are candidates in one run, it is the album's matter (a share taken back), not the pictures'. */
+export const CLEANUP_MAX_ALBUM_SHARE = 0.5;
+/** A missing picture last asked earlier than this is asked again by the dry run (at most REPROBE_LIMIT a run). */
+const REPROBE_AFTER_MS = 12 * 60 * 60_000;
+const REPROBE_LIMIT = 200;
+/** The most missing pictures one dry run looks at. */
+const MISSING_LIMIT = 1000;
+/** At most this many asks of the library at once. */
+const LIBRARY_CONCURRENCY = 5;
+
+/**
+ * Where a missing picture stands. Only `candidate` may be cleaned (PR 2b, after a person read this list); every other state says why not.
+ * - `waiting`: fewer than CLEANUP_MIN_SIGHTINGS answers, or over less than CLEANUP_MIN_SPAN_MS.
+ * - `album_unknown`: no dry run ever saw it in an album (it went missing before the first one): only an explicit request cleans it.
+ * - `album_not_visible`: its last album is not readable now: the album's matter (a share taken back), nothing of its pictures is cleaned.
+ * - `album_unreadable`: the album is listed, but no other picture of it could be read in this run: no control, no cleanup.
+ * - `album_matter`: more than CLEANUP_MAX_ALBUM_SHARE of its album's pictures are candidates at once.
+ */
+export type MissingState =
+  | "candidate"
+  | "waiting"
+  | "album_unknown"
+  | "album_not_visible"
+  | "album_unreadable"
+  | "album_matter";
+
+export interface MissingPlanRow extends MissingDetail {
+  state: MissingState;
+  albumId: string | null;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  seenCount: number;
+}
+
+/** THE DRY LIST of the missing-picture cleanup: nothing in it is deleted; `planHash` names exactly the candidates and what they hold. */
+export interface MissingCleanupPlan {
+  ranAt: string;
+  albumsRead: number;
+  picturesSeenInAlbums: number;
+  reprobed: { asked: number; seenAgain: number; stillMissing: number };
+  /** True when the candidates are more than CLEANUP_MAX_CANDIDATES: no cleanup may run on this list. */
+  blocked: boolean;
+  counts: Record<MissingState, number>;
+  /** What a cleanup of the candidates would do, table by table (PR 2b): delete the rebuildable rows, orphan a person's work. */
+  wouldDelete: { facts: number; aiTags: number; runs: number };
+  wouldOrphan: { humanTags: number; links: number };
+  rows: MissingPlanRow[];
+  planHash: string;
+}
+
+/**
+ * THE MISSING-PICTURE CLEANUP'S DRY RUN (task os-mediatar-eltunt-kepek, PR 2; barracuda 68980 and 69002, acrobot 68982 and 69000).
+ *
+ * WHAT ONE not_found CANNOT PROVE (measured on stage 2026-12-08): with the OS's API key a picture deleted in Immich and one only taken
+ * out of the shared album give the same answer, and the sync stream that would tell them apart refuses API keys. So nothing here claims
+ * a picture was DELETED, only that the OS cannot reach it any more, and the cleanup it plans touches only what comes back on its own
+ * (facts, AI tags, tagging runs); a person's tags and links are only marked orphaned, to be restored when the picture returns.
+ *
+ * THE CONTROL (barracuda's B): every dry run first reads every album the key sees and writes where each picture was seen (album id and
+ * moment, no name). A missing picture is a candidate only if its last album is still readable now and ANOTHER picture of it reads in this
+ * run; an album taken away as a whole is thus never mistaken for its pictures. And a run with too many candidates, or with more than half
+ * of an album's pictures among them, goes to a person.
+ *
+ * What the dry run writes: the album memory, and the not_found answers of its re-asks (`MediaAssetMissing`), as the search does. It never
+ * deletes and never touches a tag, a fact, a run or a link.
+ */
+@Injectable()
+export class MediaMissingCleanupService {
+  constructor(
+    private readonly client: ImmichClient,
+    private readonly tags: MediaTagService,
+    private readonly missing: MediaMissingRepository,
+  ) {}
+
+  async dryRun(now: Date = new Date()): Promise<MissingCleanupPlan> {
+    // 1. the album memory: every album the key sees, every picture its list names
+    const albums = await this.library(() => this.client.albums());
+    const albumPictures = new Map<string, string[]>();
+    for (const album of albums) {
+      const ids = await this.albumPictureIds(album.id);
+      albumPictures.set(album.id, ids);
+      await this.missing.recordAlbumSeen(album.id, ids, now);
+    }
+
+    // 2. the missing pictures not asked lately are asked again: a picture back is cleared, one still gone gets one more sighting
+    const stale = await this.missing.missingToReprobe(
+      new Date(now.getTime() - REPROBE_AFTER_MS),
+      REPROBE_LIMIT,
+    );
+    const answers = await this.readable(stale.map((row) => row.assetId));
+    const back = stale.filter((row) => answers.get(row.assetId) === true);
+    const gone = stale.filter((row) => answers.get(row.assetId) === false);
+    await this.tags.clearMissing(back.map((row) => row.assetId));
+    await this.tags.recordMissing(gone.map((row) => row.assetId));
+
+    // 3. each missing picture's state
+    const rows = await this.missing.missing(MISSING_LIMIT);
+    const lastAlbum = await this.missing.lastAlbums(
+      rows.map((row) => row.assetId),
+    );
+    const controlOf = new Map<string, boolean>();
+    const states = new Map<string, MissingState>();
+    for (const row of rows) {
+      const albumId = lastAlbum.get(row.assetId) ?? null;
+      const span = row.lastSeenAt.getTime() - row.firstSeenAt.getTime();
+      if (row.seenCount < CLEANUP_MIN_SIGHTINGS || span < CLEANUP_MIN_SPAN_MS)
+        states.set(row.assetId, "waiting");
+      else if (albumId === null) states.set(row.assetId, "album_unknown");
+      else if (!albumPictures.has(albumId))
+        states.set(row.assetId, "album_not_visible");
+      else {
+        if (!controlOf.has(albumId))
+          controlOf.set(
+            albumId,
+            await this.anotherReadable(
+              albumPictures.get(albumId)!,
+              row.assetId,
+            ),
+          );
+        states.set(
+          row.assetId,
+          controlOf.get(albumId) ? "candidate" : "album_unreadable",
+        );
+      }
+    }
+
+    // 4. more than half of an album at once is the album's matter
+    const perAlbum = new Map<string, string[]>();
+    for (const row of rows)
+      if (states.get(row.assetId) === "candidate") {
+        const albumId = lastAlbum.get(row.assetId)!;
+        perAlbum.set(albumId, [...(perAlbum.get(albumId) ?? []), row.assetId]);
+      }
+    for (const [albumId, ids] of perAlbum) {
+      const whole = albumPictures.get(albumId)!.length + ids.length;
+      if (ids.length / whole > CLEANUP_MAX_ALBUM_SHARE)
+        for (const id of ids) states.set(id, "album_matter");
+    }
+
+    // 5. the list, with what each picture holds
+    const details = await this.missing.details(rows.map((row) => row.assetId));
+    const planRows = rows.map((row, i): MissingPlanRow => ({
+      ...details[i]!,
+      state: states.get(row.assetId)!,
+      albumId: lastAlbum.get(row.assetId) ?? null,
+      firstSeenAt: row.firstSeenAt.toISOString(),
+      lastSeenAt: row.lastSeenAt.toISOString(),
+      seenCount: row.seenCount,
+    }));
+    return planOf(planRows, {
+      ranAt: now.toISOString(),
+      albumsRead: albums.length,
+      picturesSeenInAlbums: new Set([...albumPictures.values()].flat()).size,
+      reprobed: {
+        asked: stale.length,
+        seenAgain: back.length,
+        stillMissing: gone.length,
+      },
+    });
+  }
+
+  /** Every picture id of an album (the library's search, 200 a page). */
+  private async albumPictureIds(albumId: string): Promise<string[]> {
+    const ids: string[] = [];
+    for (let page: number | null = 1; page !== null;) {
+      const current: number = page;
+      const result = await this.library(() =>
+        this.client.search({ albumIds: [albumId], page: current, size: 200 }),
+      );
+      ids.push(...result.items.map((asset) => asset.id));
+      page = result.items.length === 0 ? null : result.nextPage;
+    }
+    return ids;
+  }
+
+  /** Can ANOTHER picture of the album be read now: the first of its list other than the missing one, asked once. */
+  private async anotherReadable(
+    albumIds: readonly string[],
+    missingId: string,
+  ): Promise<boolean> {
+    const other = albumIds.find((id) => id !== missingId);
+    if (other === undefined) return false;
+    return (await this.readable([other])).get(other) === true;
+  }
+
+  /** Whether each picture reads (true) or the library answers not_found (false); any other failure of the library fails the run. */
+  private async readable(
+    ids: readonly string[],
+  ): Promise<Map<string, boolean>> {
+    const answers = new Map<string, boolean>();
+    for (let i = 0; i < ids.length; i += LIBRARY_CONCURRENCY) {
+      const batch = ids.slice(i, i + LIBRARY_CONCURRENCY);
+      const results = await Promise.all(
+        batch.map(async (id) => {
+          try {
+            await this.library(() => this.client.asset(id), true);
+            return true;
+          } catch (error) {
+            if (error instanceof NotFoundOfLibrary) return false;
+            throw error;
+          }
+        }),
+      );
+      batch.forEach((id, j) => answers.set(id, results[j]!));
+    }
+    return answers;
+  }
+
+  /** A library call; its failure is the OS's HTTP answer, except a not_found when it is an answer (`notFoundIsAnswer`). */
+  private async library<T>(
+    call: () => Promise<T>,
+    notFoundIsAnswer = false,
+  ): Promise<T> {
+    try {
+      return await call();
+    } catch (error) {
+      if (error instanceof ImmichApiError) {
+        if (notFoundIsAnswer && error.code === "not_found")
+          throw new NotFoundOfLibrary();
+        throw httpFor(error);
+      }
+      throw error;
+    }
+  }
+}
+
+class NotFoundOfLibrary extends Error {}
+
+/** The plan of a list of rows: the counts, the totals of the candidates, the block, and the hash of what a cleanup would act on. */
+export function planOf(
+  rows: MissingPlanRow[],
+  run: Pick<
+    MissingCleanupPlan,
+    "ranAt" | "albumsRead" | "picturesSeenInAlbums" | "reprobed"
+  >,
+): MissingCleanupPlan {
+  const counts: Record<MissingState, number> = {
+    candidate: 0,
+    waiting: 0,
+    album_unknown: 0,
+    album_not_visible: 0,
+    album_unreadable: 0,
+    album_matter: 0,
+  };
+  for (const row of rows) counts[row.state]++;
+  const candidates = rows
+    .filter((row) => row.state === "candidate")
+    .sort((a, b) => (a.assetId < b.assetId ? -1 : 1));
+  const sum = (pick: (row: MissingPlanRow) => number) =>
+    candidates.reduce((total, row) => total + pick(row), 0);
+  const hashed = candidates.map((row) => ({
+    assetId: row.assetId,
+    fact: row.fact,
+    aiTags: row.aiTags,
+    humanTags: row.humanTags,
+    runs: row.runs,
+    links: row.links,
+  }));
+  return {
+    ...run,
+    blocked: candidates.length > CLEANUP_MAX_CANDIDATES,
+    counts,
+    wouldDelete: {
+      facts: sum((row) => (row.fact ? 1 : 0)),
+      aiTags: sum((row) => row.aiTags),
+      runs: sum((row) => row.runs),
+    },
+    wouldOrphan: {
+      humanTags: sum((row) => row.humanTags.length),
+      links: sum((row) => row.links.length),
+    },
+    rows,
+    planHash: createHash("sha256").update(JSON.stringify(hashed)).digest("hex"),
+  };
+}

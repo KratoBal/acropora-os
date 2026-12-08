@@ -22,6 +22,9 @@ import {
 import { immichMode, immichShareBaseUrl } from "./immich.config.js";
 import { MediatarController } from "./mediatar.controller.js";
 import { MediatarService } from "./mediatar.service.js";
+import { MediaMissingCleanupService } from "./missing/media-missing-cleanup.service.js";
+import { MediaMissingController } from "./missing/media-missing.controller.js";
+import { MediaMissingRepository } from "./missing/media-missing.repository.js";
 import { MediaTagController } from "./tags/media-tag.controller.js";
 import { MediaTagRepository } from "./tags/media-tag.repository.js";
 import { MediaTagService } from "./tags/media-tag.service.js";
@@ -59,6 +62,8 @@ import { mediaUploaderFromEnv } from "./upload/media-uploader.provider.js";
     MediaShareLogController,
     // the upload into the library's target album (56d7a410): its own key and album, off without them
     MediaUploadController,
+    // the missing-picture cleanup's dry run (os-mediatar-eltunt-kepek PR 2): a list, nothing deleted
+    MediaMissingController,
   ],
   providers: [
     { provide: ImmichClient, useFactory: () => immichClientFor() },
@@ -82,6 +87,8 @@ import { mediaUploaderFromEnv } from "./upload/media-uploader.provider.js";
     // the tags (mediatar-ai-cimkezes): the tagger is null without MEDIA_TAGGING_ENABLED=true AND the AI service's url and token, and a run then answers 503
     MediaTagRepository,
     MediaTagService,
+    MediaMissingRepository,
+    MediaMissingCleanupService,
     MediaCollectionRepository,
     MediaCollectionService,
     // the scheduled tagging (plan point 5): OFF unless MEDIA_TAGGING_ENABLED is exactly true
