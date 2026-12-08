@@ -2,6 +2,9 @@ import { Module } from "@nestjs/common";
 
 import { ImmichClient } from "./immich.client.js";
 import { immichClientFor } from "./immich.client.factory.js";
+import { MediaCollectionController } from "./media-collection.controller.js";
+import { MediaCollectionRepository } from "./media-collection.repository.js";
+import { MediaCollectionService } from "./media-collection.service.js";
 import { MediaLinkRepository } from "./media-link.repository.js";
 import { MediaLinkService } from "./media-link.service.js";
 import { MediaDownloadController } from "./media-download.controller.js";
@@ -47,6 +50,8 @@ import { mediaUploaderFromEnv } from "./upload/media-uploader.provider.js";
   controllers: [
     MediatarController,
     MediaTagController,
+    // the collections: tags as virtual folders with a hand override (b4058c7e)
+    MediaCollectionController,
     MediaShareController,
     // the download at original size (39bb3232): the cleaned copy, the original for the narrow right, and the log
     MediaDownloadController,
@@ -77,6 +82,8 @@ import { mediaUploaderFromEnv } from "./upload/media-uploader.provider.js";
     // the tags (mediatar-ai-cimkezes): the tagger is null without MEDIA_TAGGING_ENABLED=true AND the AI service's url and token, and a run then answers 503
     MediaTagRepository,
     MediaTagService,
+    MediaCollectionRepository,
+    MediaCollectionService,
     // the scheduled tagging (plan point 5): OFF unless MEDIA_TAGGING_ENABLED is exactly true
     MediaTaggingBatchService,
     MediaTaggingScheduler,

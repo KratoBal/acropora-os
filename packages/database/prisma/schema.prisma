@@ -976,6 +976,8 @@ model User {
   mediaShareLinksRevoked MediaShareLink[]              @relation("MediaShareLinkRevokedBy")
   mediaShareEvents       MediaShareEvent[]             @relation("MediaShareEventActor")
   mediaDownloadEvents    MediaDownloadEvent[]          @relation("MediaDownloadActor")
+  mediaCollectionsCreated MediaCollection[]            @relation("MediaCollectionCreatedBy")
+  mediaCollectionMembersAdded MediaCollectionMember[]  @relation("MediaCollectionMemberAddedBy")
   verifiedBarcodes       ProductBarcode[]              @relation("ProductBarcodeVerifiedBy")
   uploadedPriceLists     SupplierPriceList[]           @relation("SupplierPriceListUploadedBy")
   decidedPriceMatches    SupplierPriceMatch[]          @relation("SupplierPriceMatchDecidedBy")
@@ -14380,6 +14382,44 @@ model MediaAssetTag {
 
   @@unique([assetId, kind, key, source])
   @@index([kind, key])
+  @@index([assetId])
+}
+
+/// A MEDIATÁR COLLECTION (card b4058c7e, task os-mediatar-gyujtemenyek): a virtual folder. A saved TAG EXPRESSION (`MediaTagExpression`, the filter of the tag search, one engine)
+/// plus the hand lists in `MediaCollectionMember`: a picture is in when it matches the expression or was put in by hand, and not in when it was taken out by hand.
+/// Not an access boundary. The pictures stay in Immich; nothing here is written there.
+model MediaCollection {
+  id          String                  @id @default(cuid())
+  name        String
+  /// The name in lower case, trimmed, runs of spaces made one: two collections cannot differ only by case.
+  nameKey     String                  @unique
+  description String?
+  /// The saved expression, `{match: "all" | "any", terms: [{kind, key}]}`; checked (`mediaTagExpressionProblem`) on the way in and again on the way out.
+  expression  Json
+  createdById String?
+  createdBy   User?                   @relation("MediaCollectionCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime                @default(now())
+  updatedAt   DateTime                @updatedAt
+  members     MediaCollectionMember[]
+}
+
+enum MediaCollectionMemberMode {
+  INCLUDE
+  EXCLUDE
+}
+
+/// One picture put into (INCLUDE) or taken out of (EXCLUDE) a collection by hand, whatever its tags say. At most one row for a picture in a collection.
+model MediaCollectionMember {
+  collectionId String
+  collection   MediaCollection           @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  /// The Immich asset id.
+  assetId      String
+  mode         MediaCollectionMemberMode
+  addedById    String?
+  addedBy      User?                     @relation("MediaCollectionMemberAddedBy", fields: [addedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime                  @default(now())
+
+  @@id([collectionId, assetId])
   @@index([assetId])
 }
 
