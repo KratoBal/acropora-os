@@ -1,7 +1,5 @@
 import {
-  MEDIA_TAG_EXPRESSION_MAX_TERMS,
   MEDIA_TAG_KINDS,
-  formatMediaTagTerms,
   parseMediaTagTerms,
   type MediaTagConfidence,
   type MediaTagKind,
@@ -134,24 +132,4 @@ export function tagErrorMessage(status: number | null | undefined): string {
  */
 export function parseTagList(value: string | null | undefined): MediaTagTerm[] {
   return value ? (parseMediaTagTerms(value) ?? []) : [];
-}
-
-/** A lista egy címkével bővítve (ha még nincs benne, és belefér a tízbe). */
-export function withTag(value: string, term: MediaTagTerm): string {
-  const terms = parseTagList(value);
-  if (
-    terms.some((t) => t.kind === term.kind && t.key === term.key) ||
-    terms.length >= MEDIA_TAG_EXPRESSION_MAX_TERMS
-  )
-    return formatMediaTagTerms(terms);
-  return formatMediaTagTerms([...terms, term]);
-}
-
-/** A lista egy címke nélkül. */
-export function withoutTag(value: string, term: MediaTagTerm): string {
-  return formatMediaTagTerms(
-    parseTagList(value).filter(
-      (t) => !(t.kind === term.kind && t.key === term.key),
-    ),
-  );
 }

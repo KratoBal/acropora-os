@@ -13,6 +13,7 @@ import {
   Skeleton,
 } from "@acropora/ui";
 import {
+  formatMediaTagTerms,
   hasPermission,
   PERMISSIONS,
   type MediaLibraryAsset,
@@ -30,13 +31,8 @@ import { MediaTaggingStatus } from "./media-tagging-status";
 import { MediaUploadPanel } from "./media-upload-panel";
 import { MediaAssetLinks } from "./media-asset-links";
 import { MediaImage } from "./media-image";
-import {
-  parseTagList,
-  tagFilterGroups,
-  tagLabel,
-  withoutTag,
-  withTag,
-} from "./media-tags-format";
+import { MediaTagExpressionEditor } from "./media-tag-expression-editor";
+import { parseTagList } from "./media-tags-format";
 import { MediaAlbumShareDialog } from "./media-album-share-dialog";
 import { MediaDownloadPanel } from "./media-download-panel";
 import { MediaSharePanel } from "./media-share-panel";
@@ -437,46 +433,40 @@ export function MediatarPage() {
             </PilotSelect>
           ) : null}
           {vocabulary ? (
-            <PilotSelect
-              chevron
-              aria-label="Címke"
-              value=""
-              onChange={(value) => {
-                const [term] = parseTagList(value);
-                if (!term) return;
-                // egy címke hozzáadása a szöveget, fajtát, dátumot és várost törli (azokkal nem kombinálható); az albumot megtartja: a címke
-                // azon belül keres, amit a képernyő épp mutatott (a saját képek nem album, azzal az egész könyvtár)
-                setText("");
-                setCity("");
-                update({
-                  tags: withTag(applied.tags, term),
-                  tag: null,
-                  q: null,
-                  type: null,
-                  from: null,
-                  to: null,
-                  city: null,
-                  ...(value
-                    ? { album: album && album !== OWN_PICTURES ? album : null }
-                    : {}),
-                  page: null,
-                });
-              }}
-              className="min-w-[170px] flex-[1_1_190px] [&_select]:h-10"
-            >
-              <option value="">
-                {tagActive ? "Még egy címke…" : "Címke hozzáadása…"}
-              </option>
-              {tagFilterGroups(vocabulary).map((group) => (
-                <optgroup key={group.kind} label={group.label}>
-                  {group.options.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </PilotSelect>
+            <div className="min-w-[240px] flex-[1_1_260px]">
+              {/* the one tag chooser of the search and the collections (murena's, 68944): its value is the shared MediaTagExpression */}
+              <MediaTagExpressionEditor
+                vocabulary={vocabulary}
+                value={{ match: applied.match ?? "all", terms: tagTerms }}
+                onChange={(next) => {
+                  const added = next.terms.length > tagTerms.length;
+                  const tags = formatMediaTagTerms(next.terms);
+                  if (added) {
+                    // adding a tag clears the text, type, date and city (they do not combine with it); the album stays: the tag searches
+                    // inside what the screen showed (the own pictures are no album: then the whole library)
+                    setText("");
+                    setCity("");
+                  }
+                  update({
+                    tags: tags || null,
+                    tag: null,
+                    // a match without tags is refused by the server (400): the last tag taken off takes the match with it
+                    match: tags && next.match === "any" ? "any" : null,
+                    ...(added
+                      ? {
+                          q: null,
+                          type: null,
+                          from: null,
+                          to: null,
+                          city: null,
+                          album: album && album !== OWN_PICTURES ? album : null,
+                        }
+                      : {}),
+                    page: null,
+                  });
+                }}
+              />
+            </div>
           ) : null}
           {/* a smart szöveges keresés a saját (jelentés szerinti) sorrendjében jön: ott a szerver nem fogad rendezést (5fe0bd74) */}
           {status?.smartSearch && !tagActive && applied.text.trim() ? null : (
@@ -504,54 +494,6 @@ export function MediatarPage() {
             </button>
           ) : null}
         </div>
-        {tagActive && vocabulary ? (
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <ul
-              aria-label="Kiválasztott címkék"
-              className="flex flex-wrap gap-2"
-            >
-              {tagTerms.map((term) => {
-                const label = tagLabel(vocabulary, term.kind, term.key);
-                return (
-                  <li
-                    key={`${term.kind}:${term.key}`}
-                    className="flex items-center gap-1 rounded-full bg-pilot-aqua-50 py-1 pl-3 pr-1 text-sm text-pilot-grey-900 ring-1 ring-pilot-aqua-200"
-                  >
-                    {label}
-                    <button
-                      type="button"
-                      aria-label={`Címke levétele: ${label}`}
-                      onClick={() =>
-                        update({
-                          tags: withoutTag(applied.tags, term) || null,
-                          tag: null,
-                          page: null,
-                        })
-                      }
-                      className="cursor-pointer rounded-full p-1 text-pilot-grey-600 hover:bg-pilot-aqua-100"
-                    >
-                      <Icon name="x" size={14} />
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-            {tagTerms.length > 1 ? (
-              <PilotSelect
-                chevron
-                aria-label="Címkék egyezése"
-                value={applied.match ?? "all"}
-                onChange={(value) =>
-                  update({ match: value === "any" ? "any" : null, page: null })
-                }
-                className="min-w-[200px] [&_select]:h-9"
-              >
-                <option value="all">Mind rajta legyen (ÉS)</option>
-                <option value="any">Bármelyik rajta legyen (VAGY)</option>
-              </PilotSelect>
-            ) : null}
-          </div>
-        ) : null}
       </section>
 
       {error ? (

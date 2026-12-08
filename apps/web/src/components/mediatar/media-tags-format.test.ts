@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { MediaTagVocabulary, MediaTagView } from "@acropora/types";
 
 import { mediaSearchParams, hasMediaFilters } from "./mediatar-format";
-import { parseTagList, withoutTag, withTag } from "./media-tags-format";
+import { parseTagList } from "./media-tags-format";
 import {
   kindOf,
   parseTagFilter,
@@ -184,22 +184,20 @@ describe("a címke-művelet hibája mondatban", () => {
 });
 
 describe("több címke együtt (5fe0bd74)", () => {
-  it("a lista bővül és szűkül; egy címke egyszer szerepel, legfeljebb tíz; a régi egycímkés cím ugyanígy olvasható", () => {
-    let tags = withTag("", { kind: "TAXON", key: "ACROPORA" });
-    tags = withTag(tags, { kind: "SCENE", key: "AKVARIUM" });
-    tags = withTag(tags, { kind: "TAXON", key: "ACROPORA" });
-    expect(tags).toBe("TAXON:ACROPORA,SCENE:AKVARIUM");
-    expect(withoutTag(tags, { kind: "TAXON", key: "ACROPORA" })).toBe(
-      "SCENE:AKVARIUM",
-    );
+  it("a cím listája a közös olvasóval: a régi egycímkés cím ugyanígy olvasható, a hibás lista nem szűrő, tíznél több sem", () => {
+    expect(parseTagList("TAXON:ACROPORA,SCENE:AKVARIUM")).toEqual([
+      { kind: "TAXON", key: "ACROPORA" },
+      { kind: "SCENE", key: "AKVARIUM" },
+    ]);
     expect(parseTagList("TAXON:ACROPORA")).toEqual([
       { kind: "TAXON", key: "ACROPORA" },
     ]);
     expect(parseTagList("hibás")).toEqual([]);
-    let ten = "";
-    for (let i = 0; i < 11; i++)
-      ten = withTag(ten, { kind: "SCENE", key: `K${i}` });
-    expect(parseTagList(ten)).toHaveLength(10);
+    expect(parseTagList(null)).toEqual([]);
+    const eleven = Array.from({ length: 11 }, (_, i) => `SCENE:K${i}`).join(
+      ",",
+    );
+    expect(parseTagList(eleven)).toEqual([]);
   });
 
   it("a kérésbe a tags megy; a match=any csak két címkétől, a mind (alapértelmezés) nem; a rendezés mindkét úton", () => {

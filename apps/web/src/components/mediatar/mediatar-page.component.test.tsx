@@ -449,7 +449,9 @@ describe("MediatarPage: the album filter", () => {
       navigation.search = new URLSearchParams(search);
       navigation.replace.mockClear();
       const view = render(<MediatarPage />);
-      const tag = (await screen.findByLabelText("Címke")) as HTMLSelectElement;
+      const tag = (await screen.findByLabelText(
+        "Címke hozzáadása",
+      )) as HTMLSelectElement;
       await waitFor(() =>
         expect(
           (screen.getByLabelText("Album") as HTMLSelectElement).options.length,
@@ -632,7 +634,7 @@ describe("MediatarPage: typing and opening", () => {
     fireEvent.click(await screen.findByLabelText("Acropora_1.jpg, megnyitás"));
     await screen.findByRole("dialog", { name: "Acropora_1.jpg" });
     expect(api.tagVocabulary).toHaveBeenCalled();
-    expect(screen.queryByLabelText("Címke")).toBeNull();
+    expect(screen.queryByLabelText("Címke hozzáadása")).toBeNull();
     expect(screen.queryByRole("region", { name: "Címkék" })).toBeNull();
     expect(api.assetTags).not.toHaveBeenCalled();
   });
@@ -641,7 +643,9 @@ describe("MediatarPage: typing and opening", () => {
     api.tagVocabulary.mockResolvedValue(TAG_VOCABULARY);
     navigation.search = new URLSearchParams("q=koral&city=Szeged");
     render(<MediatarPage />);
-    const select = (await screen.findByLabelText("Címke")) as HTMLSelectElement;
+    const select = (await screen.findByLabelText(
+      "Címke hozzáadása",
+    )) as HTMLSelectElement;
     expect(
       [...select.querySelectorAll("optgroup")].map((g) => g.label),
     ).toEqual(["Faj vagy csoport", "Eszköz"]);
@@ -841,12 +845,12 @@ describe("MediatarPage: several tags, the order and paging in the open picture (
       match: "any",
     });
     const chips = await screen.findByRole("list", {
-      name: "Kiválasztott címkék",
+      name: "A kiválasztott címkék",
     });
     expect(
       within(chips)
         .getAllByRole("listitem")
-        .map((li) => li.textContent),
+        .map((li) => li.querySelector("span")?.textContent),
     ).toEqual(["Acropora", "Világítás"]);
     expect(
       (screen.getByLabelText("Címkék egyezése") as HTMLSelectElement).value,
@@ -857,13 +861,24 @@ describe("MediatarPage: several tags, the order and paging in the open picture (
     expect(lastWritten()).toContain("tags=EQUIPMENT%3AVILAGITAS");
   });
 
+  it("the last tag taken off takes the match with it (the server refuses a match without tags)", async () => {
+    api.tagVocabulary.mockResolvedValue(TAG_VOCABULARY);
+    navigation.search = new URLSearchParams("tags=TAXON:ACROPORA&match=any");
+    render(<MediatarPage />);
+    await screen.findByText("Acropora_1.jpg");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Címke levétele: Acropora" }),
+    );
+    expect(lastWritten()).toBe("/mediatar");
+  });
+
   it("a second tag is added to the first, and the match is chosen with two", async () => {
     api.tagVocabulary.mockResolvedValue(TAG_VOCABULARY);
     navigation.search = new URLSearchParams("tags=TAXON:ACROPORA");
     render(<MediatarPage />);
     await screen.findByText("Acropora_1.jpg");
     expect(screen.queryByLabelText("Címkék egyezése")).toBeNull();
-    fireEvent.change(screen.getByLabelText("Címke"), {
+    fireEvent.change(screen.getByLabelText("Még egy címke"), {
       target: { value: "EQUIPMENT:VILAGITAS" },
     });
     expect(lastWritten()).toBe(
