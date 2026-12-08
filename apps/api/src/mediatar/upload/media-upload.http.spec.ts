@@ -1,0 +1,211 @@
+import "reflect-metadata";
+
+import assert from "node:assert/strict";
+import { readdir } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
+import { after, before, describe, it } from "node:test";
+
+import {
+  type CanActivate,
+  type ExecutionContext,
+  type INestApplication,
+  Module,
+} from "@nestjs/common";
+import { APP_GUARD, NestFactory } from "@nestjs/core";
+import { PERMISSIONS, type AuthenticatedUser } from "@acropora/types";
+
+import { REQUIRED_PERMISSIONS_KEY } from "../../auth/decorators/require-permissions.decorator.js";
+import { MEDIA_TAGGING_ALBUM } from "../tags/media-tagging.config.js";
+import {
+  ImmichUploader,
+  type ImmichUploadFile,
+} from "./immich-upload.client.js";
+import {
+  MEDIA_UPLOAD_TEMP_DIR,
+  MediaUploadController,
+} from "./media-upload.controller.js";
+import { MediaUploadGate } from "./media-upload.gate.js";
+import { MediaUploadRepository } from "./media-upload.repository.js";
+import { MEDIA_UPLOADER, MediaUploadService } from "./media-upload.service.js";
+
+/**
+ * THE ROUTE, THROUGH A REAL NEST APPLICATION AND A REAL MULTIPART PARSER (card 56d7a410, barracuda 68789): one file a request, at most
+ * 50 MB, and a request refused at the gate (a partner, the upload off) writes nothing to the disk. The person comes from a test guard
+ * standing where the auth guard stands; the library is a fake that counts what reached it.
+ */
+const ASSET = "be76a17b-2fad-4f4f-be7e-838b04b7f560";
+const ALBUM = "1a2b3c4d-0000-4000-8000-00000000000a";
+
+class CountingUploader extends ImmichUploader {
+  readonly albumId = ALBUM;
+  sent: ImmichUploadFile[] = [];
+  async upload(file: ImmichUploadFile) {
+    this.sent.push(file);
+    return { id: ASSET, duplicate: false };
+  }
+  async addToAlbum() {
+    return "added" as const;
+  }
+}
+
+const people: Record<string, Partial<AuthenticatedUser>> = {
+  staff: { id: "u-staff", role: "MANAGER", customerId: null, supplierId: null },
+  partner: {
+    id: "u-partner",
+    role: "PARTNER_SERVICE",
+    customerId: "c1",
+    supplierId: null,
+  },
+};
+
+class TestUser implements CanActivate {
+  canActivate(context: ExecutionContext) {
+    const request = context
+      .switchToHttp()
+      .getRequest<{ headers: Record<string, string>; user?: unknown }>();
+    request.user = {
+      permissions: [PERMISSIONS.MEDIATAR_VIEW],
+      ...people[request.headers["x-test-user"] ?? "staff"],
+    };
+    return true;
+  }
+}
+
+async function start(uploader: ImmichUploader | null) {
+  @Module({
+    controllers: [MediaUploadController],
+    providers: [
+      { provide: APP_GUARD, useClass: TestUser },
+      { provide: MEDIA_UPLOADER, useValue: uploader },
+      { provide: MEDIA_TAGGING_ALBUM, useValue: null },
+      {
+        provide: MediaUploadRepository,
+        useValue: { record: async () => undefined },
+      },
+      MediaUploadService,
+      MediaUploadGate,
+    ],
+  })
+  class TestModule {}
+  const app = await NestFactory.create(TestModule, { logger: false });
+  await app.listen(0, "127.0.0.1");
+  const { port } = app.getHttpServer().address() as AddressInfo;
+  return { app, url: `http://127.0.0.1:${port}/mediatar/upload` };
+}
+
+async function jpeg(): Promise<Blob> {
+  const { default: sharp } = await import("sharp");
+  const bytes = await sharp({
+    create: { width: 8, height: 8, channels: 3, background: "#000" },
+  })
+    .jpeg()
+    .toBuffer();
+  return new Blob([new Uint8Array(bytes)], { type: "image/jpeg" });
+}
+
+const leftovers = async () =>
+  readdir(MEDIA_UPLOAD_TEMP_DIR).catch(() => [] as string[]);
+
+describe("POST /mediatar/upload, a real application", () => {
+  let app: INestApplication;
+  let url: string;
+  const uploader = new CountingUploader();
+  before(async () => ({ app, url } = await start(uploader)));
+  after(async () => app.close());
+
+  it("one picture: 201, and its temporary file is gone", async () => {
+    const before = await leftovers();
+    const form = new FormData();
+    form.set("file", await jpeg(), "IMG_0001.JPG");
+    const response = await fetch(url, { method: "POST", body: form });
+    assert.equal(response.status, 201);
+    const body = (await response.json()) as {
+      assetId: string;
+      fileName: string;
+    };
+    assert.equal(body.assetId, ASSET);
+    assert.notEqual(body.fileName, "IMG_0001.JPG");
+    assert.deepEqual(await leftovers(), before);
+  });
+
+  it("two files in one request are refused, and neither reaches the library", async () => {
+    const sentBefore = uploader.sent.length;
+    const form = new FormData();
+    form.append("file", await jpeg(), "a.jpg");
+    form.append("file", await jpeg(), "b.jpg");
+    const response = await fetch(url, { method: "POST", body: form });
+    assert.equal(response.status, 400);
+    assert.equal(uploader.sent.length, sentBefore);
+  });
+
+  it("a file over 50 MB is refused by the parser (413), and nothing is left on the disk", async () => {
+    const before = await leftovers();
+    const form = new FormData();
+    form.set(
+      "file",
+      new Blob([new Uint8Array(50 * 1024 * 1024 + 1)], { type: "image/jpeg" }),
+      "big.jpg",
+    );
+    const response = await fetch(url, { method: "POST", body: form });
+    assert.equal(response.status, 413);
+    assert.deepEqual(await leftovers(), before);
+  });
+
+  it("a partner account is refused at the gate, before the file is written", async () => {
+    const before = await leftovers();
+    const sentBefore = uploader.sent.length;
+    const form = new FormData();
+    form.set("file", await jpeg(), "a.jpg");
+    const response = await fetch(url, {
+      method: "POST",
+      body: form,
+      headers: { "x-test-user": "partner" },
+    });
+    assert.equal(response.status, 403);
+    assert.equal(uploader.sent.length, sentBefore);
+    assert.deepEqual(await leftovers(), before);
+  });
+
+  it("the status says on", async () => {
+    const response = await fetch(url);
+    assert.equal(response.status, 200);
+    assert.equal(
+      ((await response.json()) as { enabled: boolean }).enabled,
+      true,
+    );
+  });
+});
+
+describe("POST /mediatar/upload, the upload off", () => {
+  it("503 before a byte is written, and the status says off", async () => {
+    const { app, url } = await start(null);
+    try {
+      const before = await leftovers();
+      const form = new FormData();
+      form.set("file", await jpeg(), "a.jpg");
+      const response = await fetch(url, { method: "POST", body: form });
+      assert.equal(response.status, 503);
+      assert.deepEqual(await leftovers(), before);
+      assert.equal(
+        ((await (await fetch(url)).json()) as { enabled: boolean }).enabled,
+        false,
+      );
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+describe("MediaUploadController rights", () => {
+  it("both routes need exactly mediatar.view", () => {
+    for (const name of ["status", "upload"] as const)
+      assert.deepEqual(
+        Reflect.getMetadata(
+          REQUIRED_PERMISSIONS_KEY,
+          MediaUploadController.prototype[name],
+        ),
+        [PERMISSIONS.MEDIATAR_VIEW],
+        name,
+      );
+  });
+});
