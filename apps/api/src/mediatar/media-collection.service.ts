@@ -24,6 +24,7 @@ import {
 import { ImmichApiError } from "./immich-api.error.js";
 import { ImmichClient } from "./immich.client.js";
 import {
+  cleanName,
   MediaCollectionRepository,
   type MediaCollectionRow,
 } from "./media-collection.repository.js";
@@ -233,8 +234,7 @@ export function stateOf(
 }
 
 function checkedName(value: unknown): string {
-  const name =
-    typeof value === "string" ? value.trim().replace(/\s+/g, " ") : "";
+  const name = typeof value === "string" ? cleanName(value) : "";
   if (name.length < 1 || name.length > MEDIA_COLLECTION_NAME_MAX)
     throw new BadRequestException({
       message: `the name is 1 to ${MEDIA_COLLECTION_NAME_MAX} characters`,

@@ -6,6 +6,7 @@ import { prisma } from "@acropora/database";
 import { integrationDatabaseGate } from "../common/integration-database.js";
 import { nincsMaradek } from "../common/takaritas-leltar.js";
 import {
+  cleanName,
   MediaCollectionRepository,
   nameKeyOf,
 } from "./media-collection.repository.js";
@@ -78,6 +79,9 @@ describe(
       assert.equal(nameKeyOf("  Doktor   Halak "), "doktor halak");
       assert.equal(nameKeyOf("ÁRVÍZTŰRŐ"), "árvíztűrő");
       assert.equal(nameKeyOf("Őzike"), "őzike");
+      // a letter typed whole and the same letter as a base plus a combining accent are ONE key (a pasted name must not make a second collection)
+      assert.equal(nameKeyOf("A\u0301rvi\u0301z"), nameKeyOf("Árvíz"));
+      assert.equal(cleanName("  A\u0301rvi\u0301z  "), "Árvíz");
     });
 
     it("a collection is made once per name: case, spaces and the name's own capitals do not make another; the one that lost the race gets null, never a second row", async () => {

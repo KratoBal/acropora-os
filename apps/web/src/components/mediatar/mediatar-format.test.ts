@@ -12,6 +12,7 @@ import {
   mediaErrorMessage,
   mediaSearchParams,
   type MediaFilters,
+  isFreshUpload,
 } from "./mediatar-format";
 
 const NONE: MediaFilters = {
@@ -229,6 +230,28 @@ describe("effectiveAlbum: where a search looks when nothing is chosen", () => {
   it("the own pictures go to the server as no album at all, never as albumId=own", () => {
     expect(
       mediaSearchParams({ ...NONE, album: OWN_PICTURES }, 1).has("albumId"),
+    ).toBe(false);
+  });
+});
+
+describe("isFreshUpload (56d7a410)", () => {
+  const now = Date.UTC(2026, 11, 8, 12, 40, 0);
+  it("the OS's own generated name within ten minutes is fresh; older, from the future, or any other name is not", () => {
+    expect(isFreshUpload("acropora-20261208-123443-f25a2a.jpg", now)).toBe(
+      true,
+    );
+    expect(isFreshUpload("acropora-20261208-123001-f25a2a.heic", now)).toBe(
+      true,
+    );
+    expect(isFreshUpload("acropora-20261208-122959-f25a2a.jpg", now)).toBe(
+      false,
+    );
+    expect(isFreshUpload("acropora-20261208-124200-f25a2a.jpg", now)).toBe(
+      false,
+    );
+    expect(isFreshUpload("IMG_1234.JPG", now)).toBe(false);
+    expect(
+      isFreshUpload("acropora-20261208-123443-f25a2a-masolat.jpg", now),
     ).toBe(false);
   });
 });

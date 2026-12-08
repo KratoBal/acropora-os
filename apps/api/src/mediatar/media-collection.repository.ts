@@ -30,7 +30,11 @@ const SELECT = {
 
 /** The name as the uniqueness sees it: trimmed, runs of spaces made one, lower case (Hungarian rules). */
 export const nameKeyOf = (name: string): string =>
-  name.trim().replace(/\s+/g, " ").toLocaleLowerCase("hu-HU");
+  cleanName(name).toLocaleLowerCase("hu-HU");
+
+/** The name as it is stored: composed form (an "Á" typed or pasted as A plus an accent is the same letter), trimmed, runs of spaces made one. */
+export const cleanName = (name: string): string =>
+  name.normalize("NFC").trim().replace(/\s+/g, " ");
 
 /** THE COLLECTIONS AND THEIR HAND LISTS (card b4058c7e). Nothing here evaluates an expression: that is the tag search's, one engine. */
 @Injectable()
@@ -113,7 +117,7 @@ export class MediaCollectionRepository {
       return (
         await prisma.mediaCollection.create({
           data: {
-            name: input.name.trim().replace(/\s+/g, " "),
+            name: cleanName(input.name),
             nameKey: nameKeyOf(input.name),
             description: input.description,
             expression: input.expression as unknown as Prisma.InputJsonValue,
@@ -143,7 +147,7 @@ export class MediaCollectionRepository {
         data: {
           ...(input.name !== undefined
             ? {
-                name: input.name.trim().replace(/\s+/g, " "),
+                name: cleanName(input.name),
                 nameKey: nameKeyOf(input.name),
               }
             : {}),
