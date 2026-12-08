@@ -28,6 +28,7 @@ export default defineConfig({
       "src/components/**/*.test.{ts,tsx}",
       "src/lib/api/**/*.test.ts",
       "src/lib/auth/production-auth.test.ts",
+      "src/lib/proxy-body-limit.test.ts",
       "src/lib/proxy-timeout.test.ts",
       "src/lib/release-info.test.ts",
       "src/app/**/*.test.ts",
