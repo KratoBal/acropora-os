@@ -1470,6 +1470,16 @@ export const ANONYMIZATION_REGISTER: Readonly<
     assetId: "identifier",
     size: "business",
   },
+  // The Mediatár collections (os-mediatar-gyujtemenyek): a person's name and words for a folder, the saved tag expression (closed lists only), the picture ids of the hand lists.
+  MediaCollection: {
+    name: "freeText",
+    nameKey: "freeText",
+    description: "freeText",
+    expression: "business",
+  },
+  MediaCollectionMember: {
+    assetId: "identifier",
+  },
   // The log of the share links: the pictures it names.
   MediaShareEvent: {
     assetIds: "identifier",

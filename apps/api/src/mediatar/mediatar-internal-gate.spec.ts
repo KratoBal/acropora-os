@@ -8,6 +8,8 @@ import {
   type UserRole,
 } from "@acropora/types";
 
+import { MediaCollectionController } from "./media-collection.controller.js";
+import type { MediaCollectionService } from "./media-collection.service.js";
 import { MediaShareLogController } from "./media-share-log.controller.js";
 import type { MediaShareLogService } from "./media-share-log.service.js";
 import { MediaShareController } from "./media-share.controller.js";
@@ -142,6 +144,38 @@ const SURFACES: Surface[] = [
       return [
         { name: "page", call: (u) => c.page({}, u) },
         { name: "actors", call: (u) => c.actors(u) },
+      ];
+    },
+  },
+  {
+    controller: "MediaCollectionController",
+    proto: MediaCollectionController.prototype,
+    byKind: [],
+    routes: (s) => {
+      const c = new MediaCollectionController(s as MediaCollectionService);
+      return [
+        { name: "list", call: (u) => c.list(u) },
+        {
+          name: "create",
+          call: (u) =>
+            c.create(
+              {
+                name: "n",
+                expression: { match: "any", terms: [] },
+              },
+              u,
+            ),
+        },
+        { name: "get", call: (u) => c.get("c1", u) },
+        { name: "update", call: (u) => c.update("c1", { name: "n" }, u) },
+        { name: "remove", call: (u) => c.remove("c1", u) },
+        { name: "assets", call: (u) => c.assets("c1", {}, u) },
+        { name: "ofAsset", call: (u) => c.ofAsset(ID, u) },
+        {
+          name: "setMember",
+          call: (u) => c.setMember("c1", ID, { mode: "INCLUDE" }, u),
+        },
+        { name: "clearMember", call: (u) => c.clearMember("c1", ID, u) },
       ];
     },
   },

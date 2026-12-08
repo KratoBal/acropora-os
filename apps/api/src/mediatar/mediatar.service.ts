@@ -22,6 +22,7 @@ import {
 
 import { ImmichApiError } from "./immich-api.error.js";
 import { mapLimited } from "./map-limited.js";
+import type { TagExpressionScope } from "./tags/media-tag.repository.js";
 import { MediaTagService } from "./tags/media-tag.service.js";
 import { ImmichClient, type MediaLibraryImage } from "./immich.client.js";
 
@@ -256,21 +257,61 @@ export class MediatarService {
           "the tag filter takes no filter but an album: no text, type, date or city with it",
         code: "invalid_query",
       });
-    const page = query.page ?? 1;
-    const size = query.size ?? 50;
+    return this.pageOfExpression(expression, query);
+  }
+
+  /**
+   * ONE PAGE OF A TAG EXPRESSION'S PICTURES, from the tag table and then the library (see `searchByTags`). A collection (card b4058c7e) is
+   * this with its two hand lists: `alsoInclude` (put in by hand) and `except` (taken out by hand), handed to the same engine, so a
+   * collection and a search of the same tags can never disagree. `place` is the route's switch, as for `search`.
+   */
+  async pageOfExpression(
+    expression: MediaTagExpression,
+    request: {
+      page?: number;
+      size?: number;
+      sort?: MediaLibrarySort;
+      albumId?: string;
+      alsoInclude?: readonly string[];
+      except?: readonly string[];
+    },
+    options: MediatarSearchOptions = { place: true },
+  ): Promise<MediaLibrarySearchResult> {
+    const result = await this.readExpressionPage(expression, request);
+    return options.place ? result : withoutPlace(result);
+  }
+
+  private async readExpressionPage(
+    expression: MediaTagExpression,
+    request: {
+      page?: number;
+      size?: number;
+      sort?: MediaLibrarySort;
+      albumId?: string;
+      alsoInclude?: readonly string[];
+      except?: readonly string[];
+    },
+  ): Promise<MediaLibrarySearchResult> {
+    const page = request.page ?? 1;
+    const size = request.size ?? 50;
     const within =
-      query.albumId === undefined
+      request.albumId === undefined
         ? undefined
-        : await this.albumPictureIds(query.albumId);
+        : await this.albumPictureIds(request.albumId);
     // an album with no pictures has no tagged ones: the tag table is not asked
     if (within?.length === 0)
       return { items: [], total: 0, totalIsExact: true, page, nextPage: null };
-    if (query.sort !== undefined) await this.fillFacts(expression, within);
+    const scope = {
+      within,
+      alsoInclude: request.alsoInclude,
+      except: request.except,
+    };
+    if (request.sort !== undefined) await this.fillFacts(expression, scope);
     const options = {
       page,
       size,
-      within,
-      sort: query.sort,
+      sort: request.sort,
+      ...scope,
       skipMissingFor: MISSING_RETRY_MS,
     };
     const looked = new Map<string, MediaLibraryAsset | null>();
@@ -330,12 +371,12 @@ export class MediatarService {
    */
   private async fillFacts(
     expression: MediaTagExpression,
-    within?: readonly string[],
+    scope: TagExpressionScope,
   ): Promise<void> {
     const missing = await this.tags.assetIdsWithoutFacts(
       expression,
       FACT_FILL_CAP,
-      { within },
+      scope,
     );
     if (missing.length === 0) return;
     const gone: string[] = [];
