@@ -58,6 +58,10 @@ const providerSources = {
 };
 
 const nextConfig: NextConfig = {
+  // `next dev` (16.4) writes a managed block into this app's AGENTS.md whenever it detects an AI agent, and puts it back when removed
+  // (next/dist/server/lib/start-server.js: syncAgentRulesForDev); it slipped into a PR as a stray file (barracuda 69184). Off: and an
+  // AGENTS.md holding only that block is deleted on the next start.
+  agentRules: false,
   output: "standalone",
   poweredByHeader: false,
   async headers() {
