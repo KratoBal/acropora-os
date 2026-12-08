@@ -635,6 +635,12 @@ export const NAVIGATION_ENTRIES: readonly NavigationEntry[] = [
     visibility: permission(PERMISSIONS.MEDIATAR_SHARE),
   },
   {
+    /** A letöltések naplója (39bb3232): ki, melyik képet, mikor, melyik másolatban vitte el; az eredeti letöltésének jogán (OWNER, ADMIN). */
+    id: "mediatar-download-log",
+    surfaces: ["web"],
+    visibility: permission(PERMISSIONS.MEDIATAR_SHARE),
+  },
+  {
     id: "brands",
     surfaces: ["web"],
     visibility: permission(PERMISSIONS.PRODUCTS_VIEW),
