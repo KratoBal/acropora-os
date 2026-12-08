@@ -5,12 +5,18 @@ import { prisma } from "@acropora/database";
 
 import { integrationDatabaseGate } from "../../common/integration-database.js";
 import { nincsMaradek } from "../../common/takaritas-leltar.js";
-import { MediaMissingRepository } from "./media-missing.repository.js";
+import { MediaTagRepository } from "../tags/media-tag.repository.js";
+import {
+  MEDIA_MISSING_CLEANUP_AUDIT_ACTION,
+  MediaMissingRepository,
+} from "./media-missing.repository.js";
 
 /*
   THE MISSING-PICTURE CLEANUP'S DATABASE SIDE (task os-mediatar-eltunt-kepek, PR 2). What turns this red: the album memory not written,
   or a second dry run not moving its moment (a moved picture's old album would stay its control); the last album not the latest one; the
-  re-ask list not the stale ones in order; a table's count wrong in the details, or a person's tag counted as the AI's.
+  re-ask list not the stale ones in order; a table's count wrong in the details, or a person's tag counted as the AI's; the cleanup (PR 2b)
+  deleting a person's tag or a link, leaving an AI tag, a fact or a run, touching a picture not named, not marking the missing row, or
+  writing no audit row; a picture seen again not restoring what the cleanup orphaned.
 
   Every row is this test's own (ids with the run's prefix), so other rows of a shared database do not count.
 */
@@ -31,9 +37,22 @@ describe(
     const A2 = album("02");
     const ASSETS = [P1, P2, P3];
     const HOUR = 60 * 60_000;
+    const PLAN = `${run}`.padStart(64, "a");
+    let userId = "";
 
     before(async () => {
       if (gate.mode === "refuse") throw new Error(gate.reason);
+      // the audit row's person is a real user (AuditLog.userId is a foreign key)
+      userId = (
+        await prisma.user.create({
+          data: {
+            email: `${run}-takaritas@example.invalid`,
+            displayName: `${run} takaritas`,
+            role: "ADMIN",
+          },
+          select: { id: true },
+        })
+      ).id;
     });
 
     after(async () => {
@@ -44,7 +63,26 @@ describe(
       await prisma.mediaAssetFact.deleteMany({ where });
       await prisma.mediaTaggingRun.deleteMany({ where });
       await prisma.mediaLink.deleteMany({ where });
+      await prisma.auditLog.deleteMany({
+        where: { action: MEDIA_MISSING_CLEANUP_AUDIT_ACTION, entityId: PLAN },
+      });
+      if (userId) await prisma.user.deleteMany({ where: { id: userId } });
       nincsMaradek([
+        {
+          nev: "User (a teszt felhasználója)",
+          darab: userId
+            ? await prisma.user.count({ where: { id: userId } })
+            : 0,
+        },
+        {
+          nev: "AuditLog (a teszt takarítása)",
+          darab: await prisma.auditLog.count({
+            where: {
+              action: MEDIA_MISSING_CLEANUP_AUDIT_ACTION,
+              entityId: PLAN,
+            },
+          }),
+        },
         {
           nev: "MediaAssetAlbumSeen (a teszt képei)",
           darab: await prisma.mediaAssetAlbumSeen.count({ where }),
@@ -193,6 +231,72 @@ describe(
         runs: 0,
         links: [],
       });
+    });
+
+    it("the cleanup: the rebuildable rows of the named picture go, a person's tag and the link are orphaned, one audit row; another picture is untouched", async () => {
+      const at = new Date();
+      const counts = await repo.clean([P1], at, { userId, planHash: PLAN });
+      assert.deepEqual(counts, {
+        facts: 1,
+        aiTags: 2,
+        runs: 2,
+        humanTags: 1,
+        links: 1,
+      });
+      const where = { assetId: P1 };
+      assert.equal(await prisma.mediaAssetFact.count({ where }), 0);
+      assert.equal(await prisma.mediaTaggingRun.count({ where }), 0);
+      const tags = await prisma.mediaAssetTag.findMany({
+        where: { assetId: { in: [P1, P2] } },
+        orderBy: { assetId: "asc" },
+      });
+      assert.deepEqual(
+        tags.map((t) => [t.assetId, t.source, t.orphanedAt?.getTime() ?? null]),
+        [
+          [P1, "HUMAN", at.getTime()],
+          [P2, "HUMAN", null],
+        ],
+      );
+      assert.equal(
+        (
+          await prisma.mediaLink.findFirstOrThrow({ where })
+        ).orphanedAt?.getTime(),
+        at.getTime(),
+      );
+      assert.equal(
+        (
+          await prisma.mediaAssetMissing.findUniqueOrThrow({ where })
+        ).cleanedAt?.getTime(),
+        at.getTime(),
+      );
+      assert.equal(
+        (
+          await prisma.mediaAssetMissing.findUniqueOrThrow({
+            where: { assetId: P2 },
+          })
+        ).cleanedAt,
+        null,
+      );
+      const audit = await prisma.auditLog.findMany({
+        where: { action: MEDIA_MISSING_CLEANUP_AUDIT_ACTION, entityId: PLAN },
+      });
+      assert.equal(audit.length, 1);
+      assert.equal(audit[0]!.userId, userId);
+      assert.deepEqual(audit[0]!.metadata, { assetIds: [P1], ...counts });
+    });
+
+    it("the picture seen again: its missing row goes and what the cleanup orphaned is restored", async () => {
+      await new MediaTagRepository().clearMissing([P1]);
+      const where = { assetId: P1 };
+      assert.equal(await prisma.mediaAssetMissing.count({ where }), 0);
+      assert.equal(
+        (await prisma.mediaAssetTag.findFirstOrThrow({ where })).orphanedAt,
+        null,
+      );
+      assert.equal(
+        (await prisma.mediaLink.findFirstOrThrow({ where })).orphanedAt,
+        null,
+      );
     });
   },
 );

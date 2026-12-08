@@ -208,7 +208,13 @@ const SURFACES: Surface[] = [
     byKind: [],
     routes: (s) => {
       const c = new MediaMissingController(s as MediaMissingCleanupService);
-      return [{ name: "dryRun", call: (u) => c.dryRun(u) }];
+      return [
+        { name: "dryRun", call: (u) => c.dryRun(u) },
+        {
+          name: "clean",
+          call: (u) => c.clean({ planHash: "0".repeat(64) }, u),
+        },
+      ];
     },
   },
 ];

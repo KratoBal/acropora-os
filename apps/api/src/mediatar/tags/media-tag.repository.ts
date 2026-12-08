@@ -299,13 +299,29 @@ export class MediaTagRepository {
     );
   }
 
-  /** The library showed these pictures: whatever was written of them as missing goes. */
+  /**
+   * The library showed these pictures: whatever was written of them as missing goes, and what a cleanup orphaned of them (a person's
+   * tags, the links) is restored. A person's tag stays in the tag search while orphaned, so the search keeps asking for the picture and
+   * finds it when it is back; the dry run asks the cleaned ones again too.
+   */
   async clearMissing(assetIds: readonly string[]): Promise<void> {
     const ids = [...new Set(assetIds)];
     if (ids.length === 0) return;
-    await prisma.mediaAssetMissing.deleteMany({
+    const { count } = await prisma.mediaAssetMissing.deleteMany({
       where: { assetId: { in: ids } },
     });
+    // a picture a cleanup orphaned had a missing row (the cleanup keeps it), so without one there is nothing to restore
+    if (count === 0) return;
+    await prisma.$transaction([
+      prisma.mediaAssetTag.updateMany({
+        where: { assetId: { in: ids }, orphanedAt: { not: null } },
+        data: { orphanedAt: null },
+      }),
+      prisma.mediaLink.updateMany({
+        where: { assetId: { in: ids }, orphanedAt: { not: null } },
+        data: { orphanedAt: null },
+      }),
+    ]);
   }
 
   /** Has this picture already been tagged in this size and detail (by any model): a run without `force` skips it. */

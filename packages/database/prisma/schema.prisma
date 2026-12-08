@@ -14303,6 +14303,9 @@ model MediaLink {
   createdById String?
   createdBy   User?                @relation("MediaLinkCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
   createdAt   DateTime             @default(now())
+  /// The picture can no longer be reached and the missing-picture cleanup kept the link instead of deleting it (os-mediatar-eltunt-kepek
+  /// PR 2b); cleared when the library shows the picture again. The record's page still shows the link, as a missing picture.
+  orphanedAt  DateTime?
 
   @@unique([assetId, subjectType, subjectId])
   @@index([subjectType, subjectId])
@@ -14371,6 +14374,9 @@ model MediaAssetMissing {
   lastSeenAt  DateTime @default(now())
   /// How many not_found answers since the first.
   seenCount   Int      @default(1)
+  /// When a reviewed cleanup (PR 2b) deleted its rebuildable rows and orphaned a person's work; null while nothing was cleaned. The row
+  /// stays, so the picture keeps being asked again and a return restores the orphaned rows.
+  cleanedAt   DateTime?
 
   @@index([lastSeenAt])
 }
@@ -14412,6 +14418,9 @@ model MediaAssetTag {
   createdAt     DateTime            @default(now())
   rejectedAt    DateTime?
   rejectedById  String?
+  /// A person's tag of a picture the OS can no longer reach, kept by the missing-picture cleanup instead of deleted (os-mediatar-eltunt-kepek
+  /// PR 2b); cleared when the library shows the picture again. Only an explicit deletion request removes it for good.
+  orphanedAt    DateTime?
 
   @@unique([assetId, kind, key, source])
   @@index([kind, key])

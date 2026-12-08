@@ -7,7 +7,20 @@ export interface MissingRow {
   firstSeenAt: Date;
   lastSeenAt: Date;
   seenCount: number;
+  cleanedAt: Date | null;
 }
+
+/** What one cleanup did, table by table. */
+export interface CleanupCounts {
+  facts: number;
+  aiTags: number;
+  runs: number;
+  humanTags: number;
+  links: number;
+}
+
+/** The audit action of one cleanup: one row a cleanup, its plan hash as the entity, the pictures and the counts in the metadata. */
+export const MEDIA_MISSING_CLEANUP_AUDIT_ACTION = "MEDIATAR_MISSING_CLEANUP";
 
 /** What the OS keeps of one picture, table by table: what a cleanup would delete, orphan or keep. */
 export interface MissingDetail {
@@ -64,6 +77,7 @@ export class MediaMissingRepository {
         firstSeenAt: true,
         lastSeenAt: true,
         seenCount: true,
+        cleanedAt: true,
       },
     });
   }
@@ -78,6 +92,7 @@ export class MediaMissingRepository {
         firstSeenAt: true,
         lastSeenAt: true,
         seenCount: true,
+        cleanedAt: true,
       },
     });
   }
@@ -94,6 +109,60 @@ export class MediaMissingRepository {
     for (const row of rows)
       if (!last.has(row.assetId)) last.set(row.assetId, row.albumId);
     return last;
+  }
+
+  /**
+   * THE CLEANUP OF REVIEWED CANDIDATES (PR 2b), in one transaction: what comes back on its own is deleted (the facts, the AI's tags, the
+   * tagging runs); a person's tags and the links are only marked orphaned (`orphanedAt`), to be restored when the picture returns; the
+   * missing row stays, marked cleaned, so the picture keeps being asked. One audit row names the plan, the pictures and the counts.
+   */
+  async clean(
+    assetIds: readonly string[],
+    at: Date,
+    audit: { userId: string; planHash: string },
+  ): Promise<CleanupCounts> {
+    const ids = [...new Set(assetIds)].sort();
+    // one transaction with the audit row: a cleanup is never done without its record, nor recorded without being done
+    return prisma.$transaction(async (tx) => {
+      const facts = await tx.mediaAssetFact.deleteMany({
+        where: { assetId: { in: ids } },
+      });
+      const aiTags = await tx.mediaAssetTag.deleteMany({
+        where: { assetId: { in: ids }, source: "AI" },
+      });
+      const runs = await tx.mediaTaggingRun.deleteMany({
+        where: { assetId: { in: ids } },
+      });
+      const humanTags = await tx.mediaAssetTag.updateMany({
+        where: { assetId: { in: ids }, source: "HUMAN", orphanedAt: null },
+        data: { orphanedAt: at },
+      });
+      const links = await tx.mediaLink.updateMany({
+        where: { assetId: { in: ids }, orphanedAt: null },
+        data: { orphanedAt: at },
+      });
+      await tx.mediaAssetMissing.updateMany({
+        where: { assetId: { in: ids }, cleanedAt: null },
+        data: { cleanedAt: at },
+      });
+      const counts: CleanupCounts = {
+        facts: facts.count,
+        aiTags: aiTags.count,
+        runs: runs.count,
+        humanTags: humanTags.count,
+        links: links.count,
+      };
+      await tx.auditLog.create({
+        data: {
+          userId: audit.userId,
+          action: MEDIA_MISSING_CLEANUP_AUDIT_ACTION,
+          entityType: "MediaAssetMissing",
+          entityId: audit.planHash,
+          metadata: { assetIds: ids, ...counts },
+        },
+      });
+      return counts;
+    });
   }
 
   /** What the OS keeps of these pictures, table by table, in the order asked. */
