@@ -1,4 +1,5 @@
 import type {
+  MediaDownloadLogResponse,
   MediaLibrarySearchResult,
   MediaLibraryStatus,
   MediaLibraryThumbnailSize,
@@ -22,6 +23,32 @@ import type {
 
 import { API_PREFIX } from "./api-prefix";
 import { apiAuthHeaders, apiErrorOf, apiRequest } from "./client";
+
+/**
+ * A letöltött fájl neve a `Content-Disposition` fejlécből: a `filename*` (RFC 5987, UTF-8) a pontos, az ASCII `filename` a tartalék; ha egyik sincs,
+ * vagy a kódolás hibás, `kep`. Sosem ad vissza útvonalat: a szerver is megtisztítja, de a mentés neve itt sem lehet `../`.
+ */
+export function downloadFileNameOf(header: string | null): string {
+  const pick = (raw: string | undefined): string | null => {
+    if (!raw) return null;
+    const cleaned = raw
+      // eslint-disable-next-line no-control-regex
+      .replace(/[\u0000-\u001f\u007f"\\/:*?<>|]+/g, "_")
+      .replace(/^\.+/, "")
+      .trim();
+    return cleaned || null;
+  };
+  const extended = /filename\*=UTF-8''([^;]+)/i.exec(header ?? "")?.[1];
+  if (extended) {
+    try {
+      const name = pick(decodeURIComponent(extended));
+      if (name) return name;
+    } catch {
+      // a broken encoding: fall back to the ASCII name
+    }
+  }
+  return pick(/filename="([^"]*)"/i.exec(header ?? "")?.[1]) ?? "kep";
+}
 
 /**
  * A MEDIATÁR (os-mediatar-menu, 2. szelet). A címek kiírva állnak, nem helperrel összerakva: a repó útvonal-mérője
@@ -236,6 +263,61 @@ export const mediatarApi = {
       {
         signal,
       },
+    );
+  },
+  /**
+   * A kép letöltése eredeti méretben (39bb3232): a TISZTÍTOTT másolat (a helyadat, a készülék, a szerző és a szabad szöveg kikerül belőle, a
+   * mediatar.view jog) vagy az eredeti metaadattal (a szűk jog: mediatar.view és mediatar.share). A bájtokat a hitelesítéssel
+   * töltjük be, és a hívó menti el; egy elutasítás (pl. a kép nem tisztítható biztosan) a szerver magyar mondatával jön.
+   */
+  async download(
+    token: string,
+    assetId: string,
+    variant: "CLEANED" | "ORIGINAL",
+    signal?: AbortSignal,
+  ): Promise<{ blob: Blob; fileName: string }> {
+    return variant === "ORIGINAL"
+      ? mediatarApi.downloadOriginal(token, assetId, signal)
+      : mediatarApi.downloadCleaned(token, assetId, signal);
+  },
+  /** A tisztított másolat (mediatar.view). Egy útvonal, egy kiírt cím: az útvonal-mérő (`mobile-api-routes.spec.ts`) csak így olvassa ki. */
+  async downloadCleaned(
+    token: string,
+    assetId: string,
+    signal?: AbortSignal,
+  ): Promise<{ blob: Blob; fileName: string }> {
+    const response = await fetch(
+      `${API_PREFIX}/mediatar/assets/${encodeURIComponent(assetId)}/download`,
+      { credentials: "same-origin", headers: apiAuthHeaders(token), signal },
+    );
+    if (!response.ok) throw await apiErrorOf(response);
+    return {
+      blob: await response.blob(),
+      fileName: downloadFileNameOf(response.headers.get("content-disposition")),
+    };
+  },
+  /** Az eredeti metaadattal (mediatar.view és mediatar.share): külön útvonal, külön kiírt cím. */
+  async downloadOriginal(
+    token: string,
+    assetId: string,
+    signal?: AbortSignal,
+  ): Promise<{ blob: Blob; fileName: string }> {
+    const response = await fetch(
+      `${API_PREFIX}/mediatar/assets/${encodeURIComponent(assetId)}/download-original`,
+      { credentials: "same-origin", headers: apiAuthHeaders(token), signal },
+    );
+    if (!response.ok) throw await apiErrorOf(response);
+    return {
+      blob: await response.blob(),
+      fileName: downloadFileNameOf(response.headers.get("content-disposition")),
+    };
+  },
+  /** A letöltések naplója (a szűk jog), legújabb elöl. */
+  downloadLog(token: string, query: URLSearchParams, signal?: AbortSignal) {
+    return apiRequest<MediaDownloadLogResponse>(
+      `/mediatar/downloads?${query.toString()}`,
+      token,
+      { signal },
     );
   },
   async thumbnail(
