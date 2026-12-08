@@ -90,7 +90,7 @@ export function MediaPickerDialog({
         takenBefore: "",
         city: "",
         album,
-        tag: "",
+        tags: "",
       },
       page,
     );

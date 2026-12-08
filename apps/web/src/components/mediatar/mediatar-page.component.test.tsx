@@ -406,7 +406,7 @@ describe("MediatarPage: the album filter", () => {
     expect(Object.fromEntries(api.search.mock.calls[0]![1])).toEqual({
       page: "1",
       size: "48",
-      tag: "TAXON:ACROPORA",
+      tags: "TAXON:ACROPORA",
     });
     const select = (await screen.findByLabelText("Album")) as HTMLSelectElement;
     await waitFor(() => expect(select.options.length).toBe(3));
@@ -429,7 +429,7 @@ describe("MediatarPage: the album filter", () => {
     expect(Object.fromEntries(api.search.mock.calls[0]![1])).toEqual({
       page: "1",
       size: "48",
-      tag: "TAXON:ACROPORA",
+      tags: "TAXON:ACROPORA",
       albumId: ALBUM_A,
     });
     // an album chosen is the same select; changing it writes the address and stays inside the tag
@@ -449,7 +449,9 @@ describe("MediatarPage: the album filter", () => {
       navigation.search = new URLSearchParams(search);
       navigation.replace.mockClear();
       const view = render(<MediatarPage />);
-      const tag = (await screen.findByLabelText("Címke")) as HTMLSelectElement;
+      const tag = (await screen.findByLabelText(
+        "Címke hozzáadása",
+      )) as HTMLSelectElement;
       await waitFor(() =>
         expect(
           (screen.getByLabelText("Album") as HTMLSelectElement).options.length,
@@ -461,13 +463,13 @@ describe("MediatarPage: the album filter", () => {
       return written;
     };
     expect(await pick(`album=${ALBUMS[1]!.id}&city=Szeged&q=koral`)).toBe(
-      `/mediatar?album=${ALBUMS[1]!.id}&tag=TAXON%3AACROPORA`,
+      `/mediatar?album=${ALBUMS[1]!.id}&tags=TAXON%3AACROPORA`,
     );
     // nothing in the address: the screen showed the default (first) album, so the tag searches inside it
     expect(await pick("")).toBe(
-      `/mediatar?tag=TAXON%3AACROPORA&album=${ALBUM_A}`,
+      `/mediatar?tags=TAXON%3AACROPORA&album=${ALBUM_A}`,
     );
-    expect(await pick("album=own")).toBe("/mediatar?tag=TAXON%3AACROPORA");
+    expect(await pick("album=own")).toBe("/mediatar?tags=TAXON%3AACROPORA");
   });
 });
 
@@ -632,7 +634,7 @@ describe("MediatarPage: typing and opening", () => {
     fireEvent.click(await screen.findByLabelText("Acropora_1.jpg, megnyitás"));
     await screen.findByRole("dialog", { name: "Acropora_1.jpg" });
     expect(api.tagVocabulary).toHaveBeenCalled();
-    expect(screen.queryByLabelText("Címke")).toBeNull();
+    expect(screen.queryByLabelText("Címke hozzáadása")).toBeNull();
     expect(screen.queryByRole("region", { name: "Címkék" })).toBeNull();
     expect(api.assetTags).not.toHaveBeenCalled();
   });
@@ -641,13 +643,15 @@ describe("MediatarPage: typing and opening", () => {
     api.tagVocabulary.mockResolvedValue(TAG_VOCABULARY);
     navigation.search = new URLSearchParams("q=koral&city=Szeged");
     render(<MediatarPage />);
-    const select = (await screen.findByLabelText("Címke")) as HTMLSelectElement;
+    const select = (await screen.findByLabelText(
+      "Címke hozzáadása",
+    )) as HTMLSelectElement;
     expect(
       [...select.querySelectorAll("optgroup")].map((g) => g.label),
     ).toEqual(["Faj vagy csoport", "Eszköz"]);
     fireEvent.change(select, { target: { value: "TAXON:ACROPORA" } });
     expect(navigation.replace).toHaveBeenCalledWith(
-      "/mediatar?tag=TAXON%3AACROPORA",
+      "/mediatar?tags=TAXON%3AACROPORA",
       { scroll: false },
     );
   });
@@ -660,7 +664,7 @@ describe("MediatarPage: typing and opening", () => {
     expect(Object.fromEntries(api.search.mock.calls[0]![1])).toEqual({
       page: "1",
       size: "48",
-      tag: "TAXON:ACROPORA",
+      tags: "TAXON:ACROPORA",
     });
     expect(
       screen.getByText(/A címke-szűrő a szöveggel, a fajtával/),
@@ -821,5 +825,110 @@ describe("MediatarPage: the upload (56d7a410)", () => {
     expect(
       screen.queryByRole("button", { name: "Képek feltöltése" }),
     ).toBeNull();
+  });
+});
+
+describe("MediatarPage: several tags, the order and paging in the open picture (5fe0bd74)", () => {
+  const lastWritten = () => navigation.replace.mock.calls.at(-1)![0] as string;
+
+  it("tags with match=any from the address: the request carries both, the chips show the names, and one is taken off", async () => {
+    api.tagVocabulary.mockResolvedValue(TAG_VOCABULARY);
+    navigation.search = new URLSearchParams(
+      "tags=TAXON:ACROPORA,EQUIPMENT:VILAGITAS&match=any",
+    );
+    render(<MediatarPage />);
+    await screen.findByText("Acropora_1.jpg");
+    expect(Object.fromEntries(api.search.mock.calls[0]![1])).toEqual({
+      page: "1",
+      size: "48",
+      tags: "TAXON:ACROPORA,EQUIPMENT:VILAGITAS",
+      match: "any",
+    });
+    const chips = await screen.findByRole("list", {
+      name: "A kiválasztott címkék",
+    });
+    expect(
+      within(chips)
+        .getAllByRole("listitem")
+        .map((li) => li.querySelector("span")?.textContent),
+    ).toEqual(["Acropora", "Világítás"]);
+    expect(
+      (screen.getByLabelText("Címkék egyezése") as HTMLSelectElement).value,
+    ).toBe("any");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Címke levétele: Acropora" }),
+    );
+    expect(lastWritten()).toContain("tags=EQUIPMENT%3AVILAGITAS");
+  });
+
+  it("the last tag taken off takes the match with it (the server refuses a match without tags)", async () => {
+    api.tagVocabulary.mockResolvedValue(TAG_VOCABULARY);
+    navigation.search = new URLSearchParams("tags=TAXON:ACROPORA&match=any");
+    render(<MediatarPage />);
+    await screen.findByText("Acropora_1.jpg");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Címke levétele: Acropora" }),
+    );
+    expect(lastWritten()).toBe("/mediatar");
+  });
+
+  it("a second tag is added to the first, and the match is chosen with two", async () => {
+    api.tagVocabulary.mockResolvedValue(TAG_VOCABULARY);
+    navigation.search = new URLSearchParams("tags=TAXON:ACROPORA");
+    render(<MediatarPage />);
+    await screen.findByText("Acropora_1.jpg");
+    expect(screen.queryByLabelText("Címkék egyezése")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Még egy címke"), {
+      target: { value: "EQUIPMENT:VILAGITAS" },
+    });
+    expect(lastWritten()).toBe(
+      "/mediatar?tags=TAXON%3AACROPORA%2CEQUIPMENT%3AVILAGITAS",
+    );
+  });
+
+  it("the order goes to the address and to the request", async () => {
+    navigation.search = new URLSearchParams("sort=name");
+    render(<MediatarPage />);
+    await screen.findByText("Acropora_1.jpg");
+    expect(api.search.mock.calls[0]![1].get("sort")).toBe("name");
+    const select = screen.getByLabelText("Rendezés") as HTMLSelectElement;
+    expect(select.value).toBe("name");
+    fireEvent.change(select, { target: { value: "oldest" } });
+    expect(lastWritten()).toBe("/mediatar?sort=oldest");
+  });
+
+  it("the open picture pages through the results with the buttons and the arrows, and crosses to the next page", async () => {
+    api.search.mockImplementation(
+      async (_token: string, query: URLSearchParams) =>
+        query.get("page") === "2"
+          ? result([asset(3), asset(4)], 4, { page: 2, nextPage: null })
+          : result([asset(1), asset(2)], 2, {
+              page: 1,
+              nextPage: 2,
+              totalIsExact: false,
+            }),
+    );
+    navigation.replace.mockImplementation((url: string) => {
+      navigation.search = new URLSearchParams(url.split("?")[1] ?? "");
+    });
+    const view = render(<MediatarPage />);
+    fireEvent.click(await screen.findByLabelText("Acropora_1.jpg, megnyitás"));
+    await screen.findByRole("dialog", { name: "Acropora_1.jpg" });
+    expect(
+      (screen.getByRole("button", { name: "Előző kép" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Következő kép" }));
+    await screen.findByRole("dialog", { name: "Acropora_2.jpg" });
+    fireEvent.keyDown(document, { key: "ArrowLeft" });
+    await screen.findByRole("dialog", { name: "Acropora_1.jpg" });
+    fireEvent.keyDown(document, { key: "ArrowRight" });
+    await screen.findByRole("dialog", { name: "Acropora_2.jpg" });
+    // the last picture of the page: the next one is the first of the next page
+    fireEvent.click(screen.getByRole("button", { name: "Következő kép" }));
+    expect(lastWritten()).toContain("page=2");
+    view.rerender(<MediatarPage />);
+    await screen.findByRole("dialog", { name: "Acropora_3.jpg" });
+    navigation.replace.mockReset();
   });
 });
