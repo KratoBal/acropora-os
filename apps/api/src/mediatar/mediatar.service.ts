@@ -22,7 +22,10 @@ import {
 
 import { ImmichApiError } from "./immich-api.error.js";
 import { mapLimited } from "./map-limited.js";
-import type { TagExpressionScope } from "./tags/media-tag.repository.js";
+import type {
+  MediaAssetFactRow,
+  TagExpressionScope,
+} from "./tags/media-tag.repository.js";
 import { MediaTagService } from "./tags/media-tag.service.js";
 import { ImmichClient, type MediaLibraryImage } from "./immich.client.js";
 
@@ -98,6 +101,15 @@ const NAME_SORT_CACHE = 10;
  * one search fills this many (five at a time), the next ones the rest. Until then such a picture comes last.
  */
 const FACT_FILL_CAP = 300;
+/**
+ * HOW OLD A FACT MAY GET (card 5fe0bd74, mediatar-teny-frissites): a picture's name and date were read from the library once and kept, so a picture
+ * renamed or re-dated there, or one the library lost, kept its old name for ever in the ordered search. An ordered search reads again, at most
+ * FACT_REFRESH_CAP of them (the oldest first), the facts older than this. Nothing runs on a timer and nothing reads the library in bulk: a refresh
+ * is the search's own, bounded, and a page that is shown refreshes the facts of its pictures for free (`keepFacts`).
+ */
+const FACT_STALE_DAYS = 30;
+const FACT_STALE_MS = FACT_STALE_DAYS * 24 * 60 * 60 * 1000;
+const FACT_REFRESH_CAP = 50;
 
 /**
  * HOW LONG A PICTURE THE LIBRARY ANSWERED not_found FOR IS LEFT OUT OF THE TAG SEARCH (task os-mediatar-eltunt-kepek): its count and
@@ -154,6 +166,11 @@ export class MediatarService {
     { at: number; items: MediaLibraryAsset[] }
   >();
   private readonly albumIdsReading = new Map<string, Promise<string[]>>();
+  /**
+   * SINGLE-FLIGHT FOR THE FACTS: the library read of ONE picture that is on its way. A second ordered search that needs the same picture waits for
+   * that read instead of asking the library again (two searches of one album at the same moment asked for the same 300 pictures twice).
+   */
+  private readonly factReads = new Map<string, Promise<FactRead>>();
 
   constructor(
     private readonly client: ImmichClient,
@@ -306,7 +323,11 @@ export class MediatarService {
       alsoInclude: request.alsoInclude,
       except: request.except,
     };
-    if (request.sort !== undefined) await this.fillFacts(expression, scope);
+    // the pictures whose facts this request just read from the library: the shown page does not write them a second time
+    const filled =
+      request.sort !== undefined
+        ? await this.fillFacts(expression, scope)
+        : new Set<string>();
     const options = {
       page,
       size,
@@ -330,6 +351,7 @@ export class MediatarService {
       .map((id) => looked.get(id) ?? null)
       .filter((asset): asset is MediaLibraryAsset => asset !== null);
     await this.tags.clearMissing(items.map((asset) => asset.id));
+    await this.keepFacts(items.filter((asset) => !filled.has(asset.id)));
     return {
       items,
       total,
@@ -365,42 +387,87 @@ export class MediatarService {
   }
 
   /**
-   * Before an ordered tag search: the expression's pictures whose date and name the OS does not know yet are read from the library
-   * (at most FACT_FILL_CAP, five at a time) and kept. A picture the library does not have is kept with no name and no date, so it is
-   * not asked again and comes last.
+   * Before an ordered tag search: the set's pictures whose date and name the OS does not know yet (at most FACT_FILL_CAP), and then those whose
+   * facts are older than FACT_STALE_DAYS (at most FACT_REFRESH_CAP, the oldest first), are read from the library (five at a time) and kept. A picture the
+   * library does not have is kept with no name and no date (so it is not asked again for the next FACT_STALE_DAYS, and comes last) and written as
+   * missing. A read that is already on its way for the same picture is waited for, not repeated (`factReads`).
    */
   private async fillFacts(
     expression: MediaTagExpression,
     scope: TagExpressionScope,
-  ): Promise<void> {
+  ): Promise<Set<string>> {
     const missing = await this.tags.assetIdsWithoutFacts(
       expression,
       FACT_FILL_CAP,
       scope,
     );
-    if (missing.length === 0) return;
-    const gone: string[] = [];
-    const facts = await this.mapped(() =>
-      mapLimited(missing, LIBRARY_CONCURRENCY, async (assetId) => {
-        try {
-          const asset = await this.client.asset(assetId);
-          const taken = Date.parse(asset.takenAt);
-          return {
-            assetId,
-            fileName: asset.fileName,
-            takenAt: Number.isNaN(taken) ? null : new Date(taken),
-          };
-        } catch (error) {
-          if (error instanceof ImmichApiError && error.code === "not_found") {
-            gone.push(assetId);
-            return { assetId, fileName: null, takenAt: null };
-          }
-          throw error;
+    const stale = await this.tags.assetIdsWithStaleFacts(
+      expression,
+      FACT_REFRESH_CAP,
+      FACT_STALE_MS,
+      scope,
+    );
+    const wanted = [...new Set([...missing, ...stale])];
+    if (wanted.length === 0) return new Set();
+    const started = new Set<string>();
+    const reads = await this.mapped(() =>
+      mapLimited(wanted, LIBRARY_CONCURRENCY, (assetId) => {
+        let read = this.factReads.get(assetId);
+        if (!read) {
+          read = this.readFact(assetId);
+          this.factReads.set(assetId, read);
+          started.add(assetId);
+          const forget = () => this.factReads.delete(assetId);
+          read.then(forget, forget);
         }
+        return read;
       }),
     );
-    await this.tags.saveFacts(facts);
-    await this.tags.recordMissing(gone);
+    // each read is written by the call that STARTED it (a waiting call has the same answer and writes nothing twice)
+    const own = reads.filter((read) => started.has(read.fact.assetId));
+    await this.tags.saveFacts(own.map((read) => read.fact));
+    await this.tags.recordMissing(
+      own.filter((read) => read.gone).map((read) => read.fact.assetId),
+    );
+    // every picture of this fill has its facts now, from this call's read or from the one it waited for
+    return new Set(wanted);
+  }
+
+  private async readFact(assetId: string): Promise<FactRead> {
+    try {
+      return { fact: factOf(await this.client.asset(assetId)), gone: false };
+    } catch (error) {
+      if (error instanceof ImmichApiError && error.code === "not_found")
+        return {
+          fact: { assetId, fileName: null, takenAt: null },
+          gone: true,
+        };
+      throw error;
+    }
+  }
+
+  /**
+   * THE FACTS OF A PAGE THAT IS SHOWN (card 5fe0bd74): the library was just read for these pictures (the page needed their details), so the facts
+   * are written from that for nothing: a picture with no facts gets them, one whose name or date changed is corrected, and one that is unchanged is
+   * touched (its facts are fresh again). Best effort: a failure here is not the search's failure, the page is already right.
+   */
+  private async keepFacts(assets: readonly MediaLibraryAsset[]): Promise<void> {
+    if (assets.length === 0) return;
+    try {
+      const known = await this.tags.factsOf(assets.map((asset) => asset.id));
+      const changed: MediaAssetFactRow[] = [];
+      const same: string[] = [];
+      for (const asset of assets) {
+        const fact = factOf(asset);
+        const held = known.get(asset.id);
+        if (held && sameFact(held, fact)) same.push(asset.id);
+        else changed.push(fact);
+      }
+      await this.tags.saveFacts(changed);
+      await this.tags.touchFacts(same);
+    } catch {
+      // the page is right without it; the next ordered search refreshes what is old
+    }
   }
 
   /** The ids of every picture in an album (the library's search, 200 a page), for a tag search inside it. */
@@ -473,6 +540,26 @@ export class MediatarService {
     }
   }
 }
+
+/** One library read for a picture's facts: the facts, and whether the library answered not_found (a picture it does not have has none). */
+interface FactRead {
+  fact: MediaAssetFactRow;
+  gone: boolean;
+}
+
+/** What the OS keeps of a picture the library showed: its name and the moment it was taken (null when the library's date does not read). */
+function factOf(asset: MediaLibraryAsset): MediaAssetFactRow {
+  const taken = Date.parse(asset.takenAt);
+  return {
+    assetId: asset.id,
+    fileName: asset.fileName,
+    takenAt: Number.isNaN(taken) ? null : new Date(taken),
+  };
+}
+
+const sameFact = (a: MediaAssetFactRow, b: MediaAssetFactRow): boolean =>
+  a.fileName === b.fileName &&
+  (a.takenAt?.getTime() ?? null) === (b.takenAt?.getTime() ?? null);
 
 /** The library's own search query of a request: the album as `albumIds`, the date order as the library's `order`. */
 function libraryQuery(query: MediatarSearchRequest): MediaLibrarySearchQuery {
