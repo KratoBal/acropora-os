@@ -200,12 +200,14 @@ bill (cached input), not from here. The narrowing that costs least, if the bill 
 tokens), the second with only the species of the group it found (3 to 22 species of a hobby group, 0.3 to 2.5 thousand characters): about 6 thousand tokens a picture, 40 percent less, for twice the calls and the
 delay, new failure paths, and a change of the AI service and of the runner. It is not built.
 
-**Re-tagging a picture that has version 1's tags.** A picture with a DONE run is skipped (`ALREADY_TAGGED`) unless the run says `force: true`, and the scheduled round never asks again (it leaves the processed
-pictures alone), so a re-run is a deliberate manual one. A forced run's answer is written by the same rules as any: a person's tags are never touched, a tag a person turned down stays turned down, a key
-the picture already has from the AI stays. New in this version: **a deeper taxon in the answer gives the AI's earlier tag on its genus or group way** (the first run said ACROPORA, the species run says
-ACROPORA_AUSTERA: the picture ends with the species only, never both for the same animal), unless the person turned the deeper taxon down. An earlier AI tag that is not above the new one stays. **A taxon under one a person turned down is not written at all** (barracuda, #3300): a person who said "ez nem Acropora" keeps that
-true when a re-run names ACROPORA_AUSTERA, because the search for a genus counts its species and the picture would be found again; a turned-down group shuts its whole branch, and another branch of the
-same answer is written. A re-run's answer is the WHOLE answer: if the first run said the genus for a different animal and the re-run names only a species, the genus tag is gone with it.
+**Re-tagging a picture that has earlier tags (rule of 2026-12-08, card f29e1f81).** A picture with a DONE run is skipped (`ALREADY_TAGGED`) unless the run says `force: true`, and the scheduled round never asks
+again (it leaves the processed pictures alone), so a re-run is a deliberate manual one. **A re-run's answer REPLACES what the AI said before: every AI tag of the picture that nobody turned down is deleted and the
+answer's tags are written, in one transaction.** A tag the new answer does not say is gone (a wrong species from an earlier run does not sit beside the right one; a species run that names only the species takes the
+genus and the group of the first run with it), and a key the new answer says again carries the NEW confidence. An answer with no taxon in it clears the taxa. **A person's tags are never touched**, **a tag a person turned down
+stays turned down** (its row stays, so the same key is not written again), and **a taxon under one a person turned down is not written at all** (barracuda, #3300): a person who said "ez nem Acropora" keeps that
+true when a re-run names ACROPORA_AUSTERA, because the search for a genus counts its species and the picture would be found again; a turned-down group shuts its whole branch, and another branch of the same answer is
+written. (Before this rule a key the picture already had from the AI stayed as it was, with the FIRST answer's confidence, and an AI tag the new answer did not say stayed too: a live Amphiprion ocellaris kept a
+PREMNAS_BIACULEATUS tag at MEDIUM beside the right species.)
 
 **To start it on the test album** (one picture a request, a paid call each, under the daily ceiling, `MEDIA_TAGGING_ENABLED=true` and `MEDIA_TAGGING_ALBUM_ID` set): `POST /mediatar/tagging/runs` with
 `{"assetIds": ["<picture id>"], "imageSize": "preview", "detail": "low", "force": true}` (and `"apply": false` first, to see the answer on the run row without writing a tag). The picture must be in the tagging album

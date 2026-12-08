@@ -1217,6 +1217,7 @@ export type {
   MediaTaggingRunInput,
   MediaTaggingRunItem,
   MediaTaggingRunResult,
+  MediaTaggingRunTaxon,
   MediaTagSource,
   MediaTagView,
   MediaTagVocabulary,
