@@ -14375,6 +14375,21 @@ model MediaAssetMissing {
   @@index([lastSeenAt])
 }
 
+/// WHERE A LIBRARY PICTURE WAS LAST SEEN (task os-mediatar-eltunt-kepek, PR 2, barracuda 69002): every album the OS's key could read,
+/// and when its picture list last named this picture. Refreshed on every dry run of the missing-picture cleanup, so a moved picture's
+/// old album does not stay its control. Only the album's id, never its name (free text). Nothing here is written to Immich.
+model MediaAssetAlbumSeen {
+  /// The Immich asset id.
+  assetId String
+  /// The Immich album id.
+  albumId String
+  /// The latest dry run whose read of the album's picture list named this picture.
+  seenAt  DateTime
+
+  @@id([assetId, albumId])
+  @@index([albumId])
+}
+
 /// One tag of one library picture. An AI tag a person turned down keeps its row (`rejectedAt`), so a rerun does not bring it back; a
 /// person's tag (HUMAN) is a row of its own and always counts. Nothing is written to Immich.
 model MediaAssetTag {
