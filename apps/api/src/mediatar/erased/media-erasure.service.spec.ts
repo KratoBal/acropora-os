@@ -150,6 +150,11 @@ describe("an erasure request", () => {
     assert.equal(mine.dueAt!.getTime(), NOW.getTime() + ERASURE_IMMICH_STEP_MS);
     assert.match(mine.title, /T-17/);
     assert.ok(mine.description.includes(`${P1}, ${P2}`));
+    assert.match(
+      mine.description,
+      /véglegesen \(force\) törölted, és ezt a jelölő vállalja/,
+      "the done mark is the marker's word: the check cannot prove the force deletion",
+    );
     assert.ok(
       !mine.description.includes("vond vissza kézzel"),
       "no failed link, no such line",
