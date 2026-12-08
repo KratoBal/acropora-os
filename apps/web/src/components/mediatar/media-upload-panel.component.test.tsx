@@ -112,6 +112,17 @@ describe("MediaUploadPanel", () => {
     );
   });
 
+  it("each row says the file's size in KB under a megabyte, in MB above (not '0 MB' for a small one)", async () => {
+    pendingUploads();
+    render(<MediaUploadPanel token="t" />);
+    choose([
+      picture("small.jpg", 40 * 1024),
+      picture("big.jpg", 3 * 1024 * 1024),
+    ]);
+    expect(row("small.jpg").textContent).toContain("(40 KB)");
+    expect(row("big.jpg").textContent).toContain("(3 MB)");
+  });
+
   it("a file over 50 MB is not sent at all", async () => {
     const calls = pendingUploads();
     render(<MediaUploadPanel token="t" />);

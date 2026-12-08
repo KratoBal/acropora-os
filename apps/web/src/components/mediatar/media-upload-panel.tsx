@@ -7,6 +7,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { ApiError } from "@/lib/api/client";
 import { mediatarApi } from "@/lib/api/mediatar";
+import { formatFileSize } from "./mediatar-format";
 
 /** How many pictures go up at once: the server processes two at a time too. */
 const AT_ONCE = 2;
@@ -207,7 +208,7 @@ export function MediaUploadPanel({ token }: { token: string }) {
                 <span className="min-w-0 break-all text-pilot-grey-900">
                   {item.file.name}{" "}
                   <span className="text-pilot-grey-500">
-                    ({megabytes(item.file.size)})
+                    ({formatFileSize(item.file.size)})
                   </span>
                 </span>
                 <span
