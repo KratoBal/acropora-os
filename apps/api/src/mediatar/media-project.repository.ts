@@ -62,9 +62,30 @@ const rowOf = (r: Selected): MediaProjectRow => ({
   updatedAt: r.updatedAt,
 });
 
+/** The audit action of a folder the OS made on the NAS (card ac6f3a34, barracuda 69542): a write to another system, so it is traced. */
+export const MEDIA_NAS_FOLDER_AUDIT_ACTION = "MEDIATAR_NAS_FOLDER";
+
 /** THE VIDEO PROJECTS (task mediatar-projektek-s1). Only the OS's own rows: nothing here touches the NAS or the library. */
 @Injectable()
 export class MediaProjectRepository {
+  /** Who made which folders of a project on the NAS (the paths relative to the projects root). Written only when something was made. */
+  async recordNasFolder(
+    userId: string,
+    projectId: string,
+    code: string,
+    made: readonly string[],
+  ): Promise<void> {
+    await prisma.auditLog.create({
+      data: {
+        userId,
+        action: MEDIA_NAS_FOLDER_AUDIT_ACTION,
+        entityType: "MediaProject",
+        entityId: projectId,
+        metadata: { code, made: [...made] },
+      },
+    });
+  }
+
   /** The active projects, the newest first; with `archived` only the archived ones. */
   async list(archived = false): Promise<MediaProjectRow[]> {
     const rows = await prisma.mediaProject.findMany({
