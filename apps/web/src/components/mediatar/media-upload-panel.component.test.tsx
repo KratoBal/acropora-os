@@ -75,6 +75,30 @@ describe("MediaUploadPanel", () => {
     ).toContain("image/heic");
   });
 
+  it("each picture up names the name it got in the library, and onFinished gets the pictures up once per batch (Balázs 2026-12-09)", async () => {
+    const calls = pendingUploads();
+    const onFinished = vi.fn();
+    render(<MediaUploadPanel token="t" onFinished={onFinished} />);
+    choose([picture("a.jpg"), picture("b.jpg")]);
+    await waitFor(() => expect(calls.length).toBe(2));
+    calls[0]!.resolve(result("created"));
+    await within(row("a.jpg")).findByText(
+      "A fotótárban: acropora-20261208-101530-3f9a1c.jpg",
+    );
+    // one still going: the batch is not over
+    expect(onFinished).not.toHaveBeenCalled();
+    calls[1]!.reject(new TypeError("network"));
+    await screen.findByText(/Kész\./);
+    expect(onFinished).toHaveBeenCalledTimes(1);
+    expect(onFinished).toHaveBeenCalledWith([result("created")]);
+    // a second batch reports only its own picture
+    choose([picture("c.jpg")]);
+    await waitFor(() => expect(calls.length).toBe(3));
+    calls[2]!.resolve(result("duplicate"));
+    await waitFor(() => expect(onFinished).toHaveBeenCalledTimes(2));
+    expect(onFinished).toHaveBeenLastCalledWith([result("duplicate")]);
+  });
+
   it("sends two at a time; the third waits for a free turn", async () => {
     const calls = pendingUploads();
     render(<MediaUploadPanel token="t" />);
