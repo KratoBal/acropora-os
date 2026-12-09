@@ -19,6 +19,11 @@ describe("MediaErasureController: the right of every route", () => {
       unknown
     >;
     const expected: Record<string, string[]> = {
+      preview: [
+        PERMISSIONS.MEDIATAR_VIEW,
+        PERMISSIONS.MEDIATAR_TAG,
+        PERMISSIONS.MEDIATAR_SHARE,
+      ],
       request: [
         PERMISSIONS.MEDIATAR_VIEW,
         PERMISSIONS.MEDIATAR_TAG,

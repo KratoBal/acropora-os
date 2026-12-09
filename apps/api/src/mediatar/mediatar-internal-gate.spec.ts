@@ -263,9 +263,14 @@ const SURFACES: Surface[] = [
     routes: (s) => {
       const c = new MediaErasureController(s as MediaErasureService);
       return [
+        { name: "preview", call: (u) => c.preview({ assetIds: [ID] }, u) },
         {
           name: "request",
-          call: (u) => c.request({ assetIds: [ID], reference: "T-1" }, u),
+          call: (u) =>
+            c.request(
+              { assetIds: [ID], reference: "T-1", confirmHash: "a".repeat(64) },
+              u,
+            ),
         },
         { name: "list", call: (u) => c.list(u) },
         { name: "get", call: (u) => c.get("r1", u) },

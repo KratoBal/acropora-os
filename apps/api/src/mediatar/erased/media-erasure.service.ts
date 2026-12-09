@@ -1,8 +1,12 @@
+import { createHash } from "node:crypto";
+
+import type { MediaLibraryAsset } from "@acropora/types";
 import {
   ConflictException,
   Inject,
   Injectable,
   NotFoundException,
+  UnprocessableEntityException,
 } from "@nestjs/common";
 
 import { ImmichApiError } from "../immich-api.error.js";
@@ -54,6 +58,29 @@ export interface MediaErasureRecord {
   };
 }
 
+/** One picture as the preview shows it: enough to recognise it (its thumbnail comes from the thumbnail route by this id). */
+export interface MediaErasurePreviewAsset {
+  id: string;
+  fileName: string;
+  type: MediaLibraryAsset["type"];
+  takenAt: string;
+}
+
+/** What the preview answers: the pictures, sorted by id, and the hash the request must carry back. */
+export interface MediaErasurePreview {
+  assets: MediaErasurePreviewAsset[];
+  confirmHash: string;
+}
+
+/** The hash of what the preview showed: the ids with their names and dates, in id order. */
+export function erasureConfirmHash(
+  assets: readonly MediaErasurePreviewAsset[],
+): string {
+  return createHash("sha256")
+    .update(JSON.stringify(assets.map((a) => [a.id, a.fileName, a.takenAt])))
+    .digest("hex");
+}
+
 /** What the request answers. */
 export interface MediaErasureRequestView {
   id: string;
@@ -90,12 +117,62 @@ export class MediaErasureService {
     @Inject(MEDIA_ERASURE_NOTES) private readonly notes: ErasureNotes,
   ) {}
 
+  /**
+   * THE PREVIEW (card e3c2977b, barracuda 69298): every id is read through the library gate, as the person who erases sees the library.
+   * An id the library does not show (a typo, a picture outside the shared albums, one already erased) refuses the whole preview with 422
+   * `unknown_assets` and names the ids: the request is never made for a picture nobody could look at. Nothing is written.
+   */
+  async preview(input: {
+    assetIds: readonly string[];
+  }): Promise<MediaErasurePreview> {
+    const assetIds = [...new Set(input.assetIds)].sort();
+    const read = await this.library(() =>
+      mapLimited(assetIds, LIBRARY_CONCURRENCY, async (id) => {
+        try {
+          return await this.client.asset(id);
+        } catch (error) {
+          // the library answers not_found both for a missing picture and one the key cannot read: either way it cannot be shown
+          if (error instanceof ImmichApiError && error.code === "not_found")
+            return null;
+          throw error;
+        }
+      }),
+    );
+    const unknownAssetIds = assetIds.filter((_, i) => read[i] === null);
+    if (unknownAssetIds.length > 0)
+      throw new UnprocessableEntityException({
+        message:
+          "the library does not show these pictures: a typed id, a picture outside the shared albums, or one already erased",
+        code: "unknown_assets",
+        unknownAssetIds,
+      });
+    const assets = assetIds.map((id, i) => ({
+      id,
+      fileName: read[i]!.fileName,
+      type: read[i]!.type,
+      takenAt: read[i]!.takenAt,
+    }));
+    return { assets, confirmHash: erasureConfirmHash(assets) };
+  }
+
   async request(
-    input: { assetIds: readonly string[]; reference: string },
+    input: {
+      assetIds: readonly string[];
+      reference: string;
+      confirmHash: string;
+    },
     userId: string,
     now: Date = new Date(),
   ): Promise<MediaErasureRequestView> {
-    const assetIds = [...new Set(input.assetIds)].sort();
+    // the preview again, right before anything is written: the pictures must still be shown, and as they were shown
+    const shown = await this.preview({ assetIds: input.assetIds });
+    if (shown.confirmHash !== input.confirmHash)
+      throw new ConflictException({
+        message:
+          "the pictures are not the ones the preview showed: ask the preview again and confirm what it shows",
+        code: "preview_changed",
+      });
+    const assetIds = shown.assets.map((asset) => asset.id);
     const albumIds = [
       ...new Set(
         (

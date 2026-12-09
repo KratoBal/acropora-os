@@ -5,7 +5,10 @@ import { CurrentUser } from "../../auth/decorators/current-user.decorator.js";
 import { RequirePermissions } from "../../auth/decorators/require-permissions.decorator.js";
 import { requireInternalWriter } from "../../worksheets/worksheet-internal-write.js";
 import { LIBRARY } from "../media-link-access.js";
-import { MediaErasureRequestDto } from "./media-erasure.dto.js";
+import {
+  MediaErasurePreviewDto,
+  MediaErasureRequestDto,
+} from "./media-erasure.dto.js";
 import { MediaErasureService } from "./media-erasure.service.js";
 
 /**
@@ -16,6 +19,21 @@ import { MediaErasureService } from "./media-erasure.service.js";
 @Controller("mediatar/erasure-requests")
 export class MediaErasureController {
   constructor(private readonly erasure: MediaErasureService) {}
+
+  /** The pictures of an erasure before it (card e3c2977b): what to show, and the hash the request carries back. Writes nothing. */
+  @Post("preview")
+  @RequirePermissions(
+    PERMISSIONS.MEDIATAR_VIEW,
+    PERMISSIONS.MEDIATAR_TAG,
+    PERMISSIONS.MEDIATAR_SHARE,
+  )
+  preview(
+    @Body() dto: MediaErasurePreviewDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    requireInternalWriter(user, LIBRARY);
+    return this.erasure.preview(dto);
+  }
 
   @Post()
   @RequirePermissions(
