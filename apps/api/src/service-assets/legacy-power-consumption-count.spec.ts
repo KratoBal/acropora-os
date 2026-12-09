@@ -27,7 +27,6 @@ const base = {
   now: NOW,
   truncated: false,
   allActionRowsInWindow: 500,
-  assetFamilyRowsInWindow: 120,
   newestAuditRowAt: NOW,
 };
 
@@ -79,11 +78,13 @@ describe("summarizeLegacyPowerConsumption", () => {
     assert.equal(valid.drops.inWindow, 0);
     assert.equal(valid.drops.first, null);
     assert.match(valid.reading, /ERVENYES/);
+    // the zero is valid for the TABLE and the read, and the reading SAYS it does not show the dropping code is live (the asset.* family held nothing but the drops themselves: a circle)
+    assert.match(valid.reading, /ELESSEGET ez NEM mutatja/);
+    assert.equal("assetFamilyRowsInWindow" in valid.control, false);
     const empty = summarizeLegacyPowerConsumption({
       ...base,
       rows: [],
       allActionRowsInWindow: 0,
-      assetFamilyRowsInWindow: 0,
       newestAuditRowAt: null,
     });
     assert.match(empty.reading, /NEM bizonyit/);

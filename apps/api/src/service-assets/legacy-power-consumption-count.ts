@@ -6,7 +6,10 @@
  * earlier "0 rows" (2026-11-16, 11-20) were an empty view's zero, not the table's: a count with no control is a zero of the question. This reads the TABLE, through the app.
  *
  * WHAT IT GIVES: the drops in the window (rows, first, last, by week and branch and client, distinct asset-and-branch pairs, distinct users) AND THE CONTROL beside
- * them: how many audit rows of ANY action, and of the `asset.` family, the same window holds. A zero drop count means something only where the control is not zero.
+ * them: how many audit rows of ANY action the same window holds, and the newest audit row. A zero drop count means something only where the control is not zero: the TABLE and the
+ * READ are alive. It does NOT show that the DROPPING CODE is live: the first version also counted the `asset.*` family as a control, and the stage showed that family holds NOTHING but
+ * the drop rows themselves (2026-12-09: 1 row in 365 days, the drop of the positive control), so it was a circle. The dropping code's life is shown by the code version (#1816 is in the
+ * release) and by the stage's positive control (a save with the old key makes the count grow by one).
  * Pure functions, so the summary is tested without a database; the controller reads the rows.
  */
 export const LEGACY_POWER_CONSUMPTION_DROPPED =
@@ -42,10 +45,9 @@ export interface LegacyPowerConsumptionCount {
       count: number;
     }>;
   };
-  /** The control: what the same window holds besides the drops. A drop count of zero proves something only where `assetFamilyRowsInWindow` is above zero. */
+  /** The control: what the same window holds besides the drops. A drop count of zero proves something about the table and the read only where `allActionRowsInWindow` is above zero. */
   control: {
     allActionRowsInWindow: number;
-    assetFamilyRowsInWindow: number;
     newestAuditRowAt: string | null;
   };
   reading: string;
@@ -69,7 +71,6 @@ export function summarizeLegacyPowerConsumption(input: {
   now: Date;
   truncated: boolean;
   allActionRowsInWindow: number;
-  assetFamilyRowsInWindow: number;
   newestAuditRowAt: Date | null;
 }): LegacyPowerConsumptionCount {
   const since = new Date(input.now.getTime() - input.windowDays * 86_400_000);
@@ -96,13 +97,13 @@ export function summarizeLegacyPowerConsumption(input: {
     entry.count += 1;
     weeks.set(key, entry);
   }
-  const controlOk = input.assetFamilyRowsInWindow > 0;
+  const controlOk = input.allActionRowsInWindow > 0;
   const reading =
     rows.length > 0
       ? `${rows.length} eldobas az elmult ${input.windowDays} napban: a regi kulcsot MEG kuldi valaki (lasd byWeek: az agat es a klienset); a kivezetes (400) ezeket elutasitana.`
       : controlOk
-        ? `0 eldobas az elmult ${input.windowDays} napban, es a kontroll el (${input.assetFamilyRowsInWindow} asset.* naplosor ugyanebben az ablakban): a nulla ERVENYES.`
-        : `0 eldobas, DE a kontroll ures (nincs asset.* naplosor az ablakban): a nulla NEM bizonyit semmit.`;
+        ? `0 eldobas az elmult ${input.windowDays} napban, es a TABLA ES AZ OLVASAS el (${input.allActionRowsInWindow} audit-sor ugyanebben az ablakban): a nulla a tablara ERVENYES. A dobo kod ELESSEGET ez NEM mutatja (az AuditLog-ban a dobason kivul nincs asset.* sor, egy asset-kontroll korbeforgas lenne): azt a kodverzio es a stage pozitiv kontrollja adja.`
+        : `0 eldobas, DE a kontroll ures (nincs audit-sor az ablakban): a nulla NEM bizonyit semmit.`;
   return {
     action: LEGACY_POWER_CONSUMPTION_DROPPED,
     windowDays: input.windowDays,
@@ -123,7 +124,6 @@ export function summarizeLegacyPowerConsumption(input: {
     },
     control: {
       allActionRowsInWindow: input.allActionRowsInWindow,
-      assetFamilyRowsInWindow: input.assetFamilyRowsInWindow,
       newestAuditRowAt: input.newestAuditRowAt
         ? input.newestAuditRowAt.toISOString()
         : null,
