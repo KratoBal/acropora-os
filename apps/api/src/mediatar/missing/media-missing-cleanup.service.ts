@@ -75,6 +75,7 @@ export interface MissingCleanupPlan {
   counts: Record<MissingState, number>;
   /** What a cleanup of the candidates would do, table by table (PR 2b): delete the rebuildable rows, orphan a person's work. */
   wouldDelete: { facts: number; aiTags: number; runs: number };
+  kept: { measurementRuns: number };
   wouldOrphan: { humanTags: number; rejectedAiTags: number; links: number };
   rows: MissingPlanRow[];
   planHash: string;
@@ -363,7 +364,10 @@ export class MediaMissingCleanupService {
 
 class NotFoundOfLibrary extends Error {}
 
-/** Only rows that come back on their own (facts, AI tags nobody turned down, tagging runs): no person's tag, turned-down AI tag or link. */
+/**
+ * Only rows that come back on their own: no person's tag, turned-down AI tag or link. A measurement run (a person's `apply: false`
+ * comparison) does not stop it, because the cleanup never deletes one (on either path; nautilus 69671, barracuda 69673, acrobot 69674).
+ */
 function onlyRebuildable(detail: MissingDetail | undefined): boolean {
   return (
     detail !== undefined &&
@@ -404,6 +408,7 @@ export function planOf(
     humanTags: [...row.humanTags].sort(),
     rejectedAiTags: [...row.rejectedAiTags].sort(),
     runs: row.runs,
+    measurementRuns: row.measurementRuns,
     links: [...row.links].sort((a, b) =>
       `${a.subjectType}:${a.subjectId}` < `${b.subjectType}:${b.subjectId}`
         ? -1
@@ -417,8 +422,11 @@ export function planOf(
     wouldDelete: {
       facts: sum((row) => (row.fact ? 1 : 0)),
       aiTags: sum((row) => row.aiTags),
-      runs: sum((row) => row.runs),
+      // a measurement run stays (acrobot 69674): only the others would go
+      runs: sum((row) => row.runs - row.measurementRuns),
     },
+    /** The measurement runs (a person's apply:false comparisons) of the candidates: shown, never deleted. */
+    kept: { measurementRuns: sum((row) => row.measurementRuns) },
     wouldOrphan: {
       humanTags: sum((row) => row.humanTags.length),
       rejectedAiTags: sum((row) => row.rejectedAiTags.length),
