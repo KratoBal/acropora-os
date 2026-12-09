@@ -219,12 +219,35 @@ describe("linkTarget: hová mutat egy kapcsolat", () => {
 });
 
 describe("effectiveAlbum: where a search looks when nothing is chosen", () => {
-  const albums = [{ id: "a1" }, { id: "a2" }];
+  const albums = [
+    { id: "a1", assetCount: 3 },
+    { id: "a2", assetCount: 5 },
+  ];
   it("the chosen album wins, else the first album of the library, else the own pictures", () => {
     expect(effectiveAlbum("a2", albums)).toBe("a2");
     expect(effectiveAlbum("", albums)).toBe("a1");
     expect(effectiveAlbum("", [])).toBe(OWN_PICTURES);
     expect(effectiveAlbum(OWN_PICTURES, albums)).toBe(OWN_PICTURES);
+  });
+
+  it("an empty album is skipped: the first album with pictures is the default", () => {
+    // the live order on 2026-12-09: the OS upload album (0 pictures), then the library album (93)
+    const live = [
+      { id: "upload", assetCount: 0 },
+      { id: "library", assetCount: 93 },
+    ];
+    expect(effectiveAlbum("", live)).toBe("library");
+    // a chosen empty album is still the user's choice
+    expect(effectiveAlbum("upload", live)).toBe("upload");
+  });
+
+  it("when every album is empty, the first one stays the default", () => {
+    expect(
+      effectiveAlbum("", [
+        { id: "e1", assetCount: 0 },
+        { id: "e2", assetCount: 0 },
+      ]),
+    ).toBe("e1");
   });
 
   it("the own pictures go to the server as no album at all, never as albumId=own", () => {

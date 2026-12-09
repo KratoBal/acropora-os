@@ -350,6 +350,28 @@ describe("MediatarPage: the album filter", () => {
     expect(screen.queryByRole("button", { name: /Szűrők törlése/ })).toBeNull();
   });
 
+  it("with no album in the address an EMPTY first album is skipped: the first album with pictures is searched and shown as chosen", async () => {
+    // the live order on 2026-12-09: the OS upload album came first with 0 pictures, and the screen opened on an empty grid
+    const upload = {
+      id: "00000000-0000-4000-9000-000000000009",
+      name: "OS feltöltés",
+      description: null,
+      assetCount: 0,
+      updatedAt: null,
+    };
+    api.albums.mockResolvedValue([upload, ...ALBUMS]);
+    render(<MediatarPage />);
+    await screen.findByText("Acropora_1.jpg");
+    expect(api.search).toHaveBeenCalledTimes(1);
+    expect(Object.fromEntries(api.search.mock.calls[0]![1])).toEqual({
+      page: "1",
+      size: "48",
+      albumId: ALBUM_A,
+    });
+    const select = screen.getByLabelText("Album") as HTMLSelectElement;
+    expect(select.value).toBe(ALBUM_A);
+  });
+
   it("an album in the address is used at once (no waiting for the list), next to the other filters, and counts as a filter (clearing is offered)", async () => {
     api.albums.mockResolvedValue(ALBUMS);
     navigation.search = new URLSearchParams(`album=${ALBUM_A}&city=Szeged`);
