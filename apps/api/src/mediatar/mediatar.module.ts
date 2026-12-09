@@ -65,6 +65,7 @@ import {
   MediaUploadService,
 } from "./upload/media-upload.service.js";
 import { mediaUploaderFromEnv } from "./upload/media-uploader.provider.js";
+import { FfmpegVideoPreparer } from "./video-upload/ffmpeg-video-preparer.js";
 import {
   MediaVideoUploadAudit,
   PrismaMediaVideoUploadAudit,
@@ -183,7 +184,10 @@ import { MediaVideoUploadSweeper } from "./video-upload/media-video-upload.sweep
     { provide: MediaVideoUploadAudit, useClass: PrismaMediaVideoUploadAudit },
     {
       provide: MEDIA_VIDEO_UPLOAD_PARTS,
-      useFactory: () => mediaVideoUploadPartsFromEnv(null),
+      useFactory: () =>
+        mediaVideoUploadPartsFromEnv(
+          FfmpegVideoPreparer.available() ? new FfmpegVideoPreparer() : null,
+        ),
     },
     MediaVideoUploadService,
     MediaVideoUploadSweeper,
