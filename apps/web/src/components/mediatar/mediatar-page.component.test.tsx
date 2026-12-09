@@ -183,6 +183,7 @@ beforeEach(() => {
     kinds: ["jpeg", "png", "heic", "webp"],
     maxBytes: 52_428_800,
     maxPixels: 100_000_000,
+    albumId: null,
   });
   // the video panel (task os-mediatar-video-feltoltes) shows itself only when its own status says on; its tests are in media-video-upload-panel.component.test.tsx
   api.videoStatus.mockResolvedValue({ enabled: false, current: null });
@@ -823,6 +824,7 @@ describe("MediatarPage: the upload (56d7a410)", () => {
     kinds: ["jpeg", "png", "heic", "webp"],
     maxBytes: 52_428_800,
     maxPixels: 100_000_000,
+    albumId: null,
   };
 
   it("with the right and the upload set up: the button opens the panel, and closing only hides it", async () => {
@@ -844,6 +846,96 @@ describe("MediatarPage: the upload (56d7a410)", () => {
     expect(
       screen.getByRole("region", { name: "Képek feltöltése", hidden: true }),
     ).toBeTruthy();
+  });
+
+  // Balázs 2026-12-09: "Kész. Feltöltve 1", and the picture was nowhere: the screen stayed on the first album with pictures, another one
+  const UPLOAD_ALBUM = "00000000-0000-4000-9000-000000000009";
+  const uploadAlbum = {
+    id: UPLOAD_ALBUM,
+    name: "OS feltöltés",
+    description: null,
+    assetCount: 0,
+    updatedAt: null,
+  };
+  const uploaded = {
+    assetId: "be76a17b-2fad-4f4f-be7e-838b04b7f560",
+    status: "created",
+    album: "added",
+    kind: "png",
+    fileName: "acropora-20261209-140137-4b963d.png",
+    removed: [],
+  };
+  const choosePicture = () =>
+    fireEvent.change(screen.getByLabelText("Képek kiválasztása"), {
+      target: {
+        files: [
+          new File([new Uint8Array(10)], "Képernyőfotó.png", {
+            type: "image/png",
+          }),
+        ],
+      },
+    });
+
+  it("after a finished upload with the panel open: the page opens the upload album with the filters off, and asks the albums and the list again", async () => {
+    api.uploadStatus.mockResolvedValue({ ...on, albumId: UPLOAD_ALBUM });
+    api.albums.mockResolvedValue([uploadAlbum, ...ALBUMS]);
+    api.upload.mockResolvedValue(uploaded);
+    navigation.search = new URLSearchParams("q=korall&city=Szeged&page=2");
+    render(<MediatarPage />);
+    await screen.findByText("Acropora_1.jpg");
+    const searches = api.search.mock.calls.length;
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Képek feltöltése" }),
+    );
+    choosePicture();
+    await waitFor(() =>
+      expect(navigation.replace).toHaveBeenCalledWith(
+        `/mediatar?album=${UPLOAD_ALBUM}`,
+        { scroll: false },
+      ),
+    );
+    await waitFor(() => expect(api.albums).toHaveBeenCalledTimes(2));
+    // the address is a mock here and does not change: the list is asked again by the page itself
+    await waitFor(() =>
+      expect(api.search.mock.calls.length).toBeGreaterThan(searches),
+    );
+    expect(
+      screen.getByText("A fotótárban: acropora-20261209-140137-4b963d.png"),
+    ).toBeTruthy();
+  });
+
+  it("an upload that finishes while the panel is closed does not move the page, but the albums and the list are asked again", async () => {
+    api.uploadStatus.mockResolvedValue({ ...on, albumId: UPLOAD_ALBUM });
+    api.albums.mockResolvedValue([uploadAlbum, ...ALBUMS]);
+    let finish!: (value: typeof uploaded) => void;
+    api.upload.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    render(<MediatarPage />);
+    await screen.findByText("Acropora_1.jpg");
+    const button = await screen.findByRole("button", {
+      name: "Képek feltöltése",
+    });
+    fireEvent.click(button);
+    choosePicture();
+    await waitFor(() => expect(api.upload).toHaveBeenCalled());
+    fireEvent.click(button);
+    finish(uploaded);
+    await waitFor(() => expect(api.albums).toHaveBeenCalledTimes(2));
+    expect(navigation.replace).not.toHaveBeenCalled();
+  });
+
+  it("a batch with no picture up (every one refused) changes nothing", async () => {
+    api.uploadStatus.mockResolvedValue({ ...on, albumId: UPLOAD_ALBUM });
+    api.albums.mockResolvedValue([uploadAlbum, ...ALBUMS]);
+    api.upload.mockRejectedValue(new TypeError("network"));
+    render(<MediatarPage />);
+    await screen.findByText("Acropora_1.jpg");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Képek feltöltése" }),
+    );
+    choosePicture();
+    await screen.findByText(/Kész\./);
+    expect(navigation.replace).not.toHaveBeenCalled();
+    expect(api.albums).toHaveBeenCalledTimes(1);
   });
 
   it("the upload not set up on the server: no button", async () => {
