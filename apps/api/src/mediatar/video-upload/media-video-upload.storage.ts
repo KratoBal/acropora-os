@@ -1,5 +1,12 @@
 import { randomBytes } from "node:crypto";
-import { createReadStream, createWriteStream, type Dirent } from "node:fs";
+import {
+  createReadStream,
+  createWriteStream,
+  mkdirSync,
+  unlinkSync,
+  writeFileSync,
+  type Dirent,
+} from "node:fs";
 import {
   mkdir,
   readdir,
@@ -12,6 +19,26 @@ import {
 import { join } from "node:path";
 import { Transform, type Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+
+/**
+ * CAN THIS PROCESS WRITE THERE (checked once, at the start, when the upload is configured on): the folder is made if it is not there, one small file is written
+ * and removed. Returns null when it can, or the sentence that names the folder, the process's user and the usual cause. The reason it exists: a NAMED volume
+ * that is new is owned by root unless the image has the folder with the application's owner, and the API runs as uid 1001, so the first chunk would die
+ * on `EACCES` in the middle of a person's upload (the same thing the document store's volume did on 2026-09-04, see `.env.production.example`).
+ */
+export function videoTempDirProblem(dir: string): string | null {
+  const probe = join(dir, `.write-probe-${randomBytes(4).toString("hex")}`);
+  try {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(probe, "x");
+    unlinkSync(probe);
+    return null;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code ?? "unknown";
+    const user = process.getuid?.() ?? "?";
+    return `the temp folder ${dir} is not writable for this process (${code}, uid ${user}): a volume that is new is owned by root unless the image has the folder with the application's owner (chown nestjs:nodejs), or the volume is not mounted there`;
+  }
+}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
