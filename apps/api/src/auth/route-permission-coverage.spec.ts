@@ -39,6 +39,8 @@ const CONTROLLERS = [
   "src/mediatar/media-share.controller.ts",
   // The Mediatar's upload (56d7a410): the status behind mediatar.view, the upload behind mediatar.view AND mediatar.upload.
   "src/mediatar/upload/media-upload.controller.ts",
+  // The chunked video upload (3c51d89f): every route behind mediatar.view AND mediatar.upload.
+  "src/mediatar/video-upload/media-video-upload.controller.ts",
   // The missing-picture cleanup (os-mediatar-eltunt-kepek PR 2): the dry run and the cleanup by its hash, mediatar.view, mediatar.tag and mediatar.share.
   "src/mediatar/missing/media-missing.controller.ts",
   // The erasure request (os-mediatar-eltunt-kepek PR 3b): mediatar.view, mediatar.tag and mediatar.share.

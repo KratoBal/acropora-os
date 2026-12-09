@@ -272,6 +272,16 @@ Measured on the live OS (acrobot, 2026-12-07, the made-up album id of the live c
 
 **The container setting.** With `ffmpeg.acceptedContainers` [mov, ogg, webm] an h264 `.mov` is not transcoded and its original `.mov` is not playable here. On the stage `.mov` was taken out (acrobot, 2026-12-09: [ogg, webm]), so every `.mov` is transcoded to mp4 (measured: a 10 s h264 `.mov` played as `video/quicktime` at once and as `video/mp4` after 3 s). The live NAS setting is changed by hand at release.
 
+### Uploading a video, in chunks (card 3c51d89f; plan `exchange-out/mediatar-video-feltoltes-terv.md` v2)
+
+`/mediatar/upload/video` takes a video of at most 4 GiB (mp4 or mov) in 8 MiB chunks through the API and sends it to the library as ONE file. The picture route cannot: it stops at 50 MiB, and the web `/api` proxy keeps a request body in memory (64 MiB). **OFF in this change whatever the settings say:** it needs `MEDIATAR_VIDEO_UPLOAD_ENABLED=true`, `MEDIATAR_VIDEO_TEMP_DIR` (an absolute path: a named volume, never the container's own layer) AND a metadata cleaner, which the next change installs; without a cleaner a video would reach the NAS with its GPS and device.
+
+- **Routes** (`mediatar.view` and `mediatar.upload`, internal staff): `GET` (status and this person's running upload), `POST` (start: size and kind), `GET :id` (state and the chunks held), `PUT :id/chunks/:n` (a raw `application/octet-stream` body; idempotent), `POST :id/complete` (a 202 at once; the work runs in the background), `DELETE :id` (abort).
+- **An upload is a row** (`MediaVideoUpload`, UPLOADING, PROCESSING, DONE, FAILED, ABORTED), owned by one person; another person's id is a 404. The database holds the rules: ONE active upload per person (a partial unique index), two in all and 20 GiB a day per person under an advisory lock in the transaction that inserts the row. The daily bytes count the reservation, so an aborted or failed upload has used it.
+- **A chunk** is counted as it streams (`Content-Length` is not believed), written to a temporary file and renamed. A chunk of a PROCESSING upload is a 409.
+- **`complete` is one conditional update** (UPLOADING, or a FAILED upload with a restartable code, to PROCESSING): a second call changes nothing, so two make one library call. The job puts the chunks together, checks the `ftyp` box, runs the cleaner, sends the file with `node:http` (measured: `fetch` gathers the whole body in memory, 512 MiB took 576-591 MB of RSS, `node:http` with `pipe` 93 MB), puts it into the album, records who in the audit log and removes the folder. A heartbeat shows it is alive; a PROCESSING row whose heartbeat stopped is failed as `restart` by the sweeper, which also removes abandoned, finished and orphan folders (never a PROCESSING one).
+- **The disk:** the reservation is three times the video's size (the chunks, the put-together file and the cleaned copy), taken off the free bytes of the volume together with every running upload's. With more than one API instance the temp folder must be ONE shared volume.
+
 ## Download at original size (card 39bb3232, task os-mediatar-letoltes)
 
 **Why the OS serves it, and in two copies.** The original file of a picture comes from a phone with its WHOLE metadata: the place (GPS), the device and often its serial number, the exact time, an author and free text.

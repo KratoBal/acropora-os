@@ -44,3 +44,64 @@ export interface MediaUploadResult {
   /** The metadata fields taken out before sending (for example `GPS`, `Artist`, `BodySerialNumber`). */
   removed: string[];
 }
+
+/**
+ * VIDEOS INTO THE MEDIA LIBRARY (card 3c51d89f, task os-mediatar-video-feltoltes; Balázs 2026-12-08: "plusz videók is"). A video is too big for
+ * the picture route (50 MiB; the web `/api` proxy keeps a request body in memory up to 64 MiB), so it goes in CHUNKS through the API (the plan:
+ * `exchange-out/mediatar-video-feltoltes-terv.md`, v2), is put together and cleaned on the API's disk, and goes to the library as ONE file.
+ * A video kind is its own list: the picture list above is not widened (the playback of the finished asset is another task).
+ */
+export const MEDIA_UPLOAD_VIDEO_KINDS = ["mp4", "mov"] as const;
+export type MediaUploadVideoKind = (typeof MEDIA_UPLOAD_VIDEO_KINDS)[number];
+
+/** The file picker's `accept` for a video: the same kinds, by type and by extension (a browser often reports a `.mov` as `video/quicktime`). */
+export const MEDIA_UPLOAD_VIDEO_ACCEPT = "video/mp4,video/quicktime,.mp4,.mov";
+
+export const MEDIA_VIDEO_UPLOAD_LIMITS = {
+  /** One video, in bytes (4 GiB; acrobot 2026-12-09). */
+  maxBytes: 4 * 1024 * 1024 * 1024,
+  /** One chunk, in bytes (8 MiB): far under the web proxy's 64 MiB in-memory copy of a request body. */
+  chunkBytes: 8 * 1024 * 1024,
+  /** What one person may reserve in one Budapest day, in bytes (20 GiB). A reservation counts when it is made: an aborted or failed one has used it. */
+  dailyBytes: 20 * 1024 * 1024 * 1024,
+  /** Uploads one person may have running (UPLOADING or PROCESSING), and all together. */
+  perUser: 1,
+  total: 2,
+  /** An UPLOADING upload with no chunk for this long is abandoned (its folder is deleted). */
+  abandonAfterMs: 24 * 60 * 60 * 1000,
+} as const;
+
+/** UPLOADING: chunks are accepted. PROCESSING: put together, cleaned and on its way to the library. DONE, FAILED, ABORTED: finished (a FAILED one may be restarted while its chunks are kept). */
+export const MEDIA_VIDEO_UPLOAD_STATES = [
+  "UPLOADING",
+  "PROCESSING",
+  "DONE",
+  "FAILED",
+  "ABORTED",
+] as const;
+export type MediaVideoUploadState = (typeof MEDIA_VIDEO_UPLOAD_STATES)[number];
+
+/** What a person sees of one video upload: its state, and which chunks the server has (the client resumes from this). */
+export interface MediaVideoUploadView {
+  id: string;
+  state: MediaVideoUploadState;
+  sizeBytes: number;
+  chunkBytes: number;
+  chunkCount: number;
+  /** The chunk numbers (0-based) the server holds. */
+  receivedChunks: number[];
+  /** Set when DONE: the library's id of the video. */
+  assetId: string | null;
+  /** Set when FAILED or ABORTED: a short code (`restart`, `cleaner_failed`, `library_unreachable`, ...). */
+  failureCode: string | null;
+}
+
+/** `GET /mediatar/upload/video`: is the video upload on here, and the running upload of this person (the screen resumes it). */
+export interface MediaVideoUploadStatus {
+  enabled: boolean;
+  kinds: MediaUploadVideoKind[];
+  maxBytes: number;
+  chunkBytes: number;
+  dailyBytes: number;
+  current: MediaVideoUploadView | null;
+}

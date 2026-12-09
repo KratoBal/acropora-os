@@ -65,6 +65,21 @@ import {
   MediaUploadService,
 } from "./upload/media-upload.service.js";
 import { mediaUploaderFromEnv } from "./upload/media-uploader.provider.js";
+import {
+  MediaVideoUploadAudit,
+  PrismaMediaVideoUploadAudit,
+} from "./video-upload/media-video-upload.audit.js";
+import { MediaVideoUploadController } from "./video-upload/media-video-upload.controller.js";
+import { mediaVideoUploadPartsFromEnv } from "./video-upload/media-video-upload.provider.js";
+import {
+  MEDIA_VIDEO_UPLOAD_PARTS,
+  MediaVideoUploadService,
+} from "./video-upload/media-video-upload.service.js";
+import {
+  MediaVideoUploadStore,
+  PrismaMediaVideoUploadStore,
+} from "./video-upload/media-video-upload.store.js";
+import { MediaVideoUploadSweeper } from "./video-upload/media-video-upload.sweeper.js";
 
 /**
  * THE MEDIATAR (task os-mediatar-menu): the OS's door to the media library (Immich, on the NAS). Slice 1 is the client behind the
@@ -88,6 +103,8 @@ import { mediaUploaderFromEnv } from "./upload/media-uploader.provider.js";
     MediaProjectController,
     // the upload into the library's target album (56d7a410): its own key and album, off without them
     MediaUploadController,
+    // the chunked video upload (3c51d89f): its own routes under /mediatar/upload/video, OFF without the cleaner
+    MediaVideoUploadController,
     // the missing-picture cleanup's dry run (os-mediatar-eltunt-kepek PR 2): a list, nothing deleted
     MediaMissingController,
     // the erasure request (os-mediatar-eltunt-kepek PR 3b): erased at once, links revoked, the Immich step on a task
@@ -161,6 +178,15 @@ import { mediaUploaderFromEnv } from "./upload/media-uploader.provider.js";
     MediaUploadRepository,
     MediaUploadService,
     MediaUploadGate,
+    // the chunked video upload (3c51d89f): the rows in the database, the chunks on the disk, the audit; null parts = OFF (no cleaner in this change)
+    { provide: MediaVideoUploadStore, useClass: PrismaMediaVideoUploadStore },
+    { provide: MediaVideoUploadAudit, useClass: PrismaMediaVideoUploadAudit },
+    {
+      provide: MEDIA_VIDEO_UPLOAD_PARTS,
+      useFactory: () => mediaVideoUploadPartsFromEnv(null),
+    },
+    MediaVideoUploadService,
+    MediaVideoUploadSweeper,
   ],
   exports: [ImmichClient, MediatarService, MediaLinkService, MediaTagService],
 })
