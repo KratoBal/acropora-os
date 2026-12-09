@@ -539,8 +539,11 @@ export class MediatarService {
   /**
    * A VIDEO TO PLAY (task os-mediatar-video-lejatszas). The library answers its transcoded copy when it has one and the ORIGINAL file when it
    * has none (Immich v3.4.2 `playbackVideo`), and its type is the file's extension's: a transcoded copy is always `.mp4`. So only a type a
-   * browser plays goes on (`video/mp4`, `video/webm`); anything else (a camera's ProRes `.mov`, a BRAW, a file Immich has not transcoded
-   * yet) is never streamed: the library's answer is stopped and the screen gets 409 `video_not_transcoded`, a line, not an error page.
+   * browser plays goes on (`video/mp4`, `video/webm`); anything else (a camera's ProRes `.mov`, a BRAW, a `.mov` not transcoded yet) is
+   * never streamed: the library's answer is stopped and the screen gets 409 `video_not_transcoded`, a line, not an error page.
+   * WHAT THIS DOES NOT DO (barracuda on #3358): it filters by TYPE, not by "is a transcoded copy". An original a browser plays (an h264
+   * `.mp4` Immich never transcodes, a `.webm`, any `.mp4` before its transcoding ends) goes on UNCHANGED, with its metadata (GPS, device).
+   * That is why the route logs every playback start in the download log (`MediaDownloadService.notePlayback`), as a download is logged.
    */
   async video(
     id: string,

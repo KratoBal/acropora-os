@@ -25,10 +25,13 @@ import { ImmichStubClient } from "./immich-stub.client.js";
 import { MediaLinkService } from "./media-link.service.js";
 import { MediaLinkRepository } from "./media-link.repository.js";
 import type { MediaPreviewVolume } from "./media-preview-volume.js";
+import type { MediaDownloadService } from "./media-download.service.js";
 import {
   MediatarController,
+  isPlaybackStart,
   sendVideo,
   singleByteRange,
+  videoSizeOf,
 } from "./mediatar.controller.js";
 import { MediatarSearchQueryDto } from "./mediatar.dto.js";
 import { MediatarService, httpFor } from "./mediatar.service.js";
@@ -55,11 +58,22 @@ const previews = {
     return noted.length;
   },
 } as unknown as MediaPreviewVolume;
+/** The download log's side of a playback (task os-mediatar-video-lejatszas): what the route asked it to note, or a log that fails. */
+const playbacks: { assetId: string; userId: string; bytes: number }[] = [];
+let playbackLogFails = false;
+const downloads = {
+  notePlayback: (assetId: string, userId: string, bytes: number) => {
+    if (playbackLogFails) return Promise.reject(new Error("log down"));
+    playbacks.push({ assetId, userId, bytes });
+    return Promise.resolve(true);
+  },
+} as unknown as MediaDownloadService;
 const controller = (client: ImmichClient = new ImmichStubClient()) =>
   new MediatarController(
     new MediatarService(client, noTags),
     new MediaLinkService(new MediaLinkRepository(), client),
     previews,
+    downloads,
   );
 
 describe("MediatarController: every route needs mediatar.view", () => {
@@ -436,5 +450,87 @@ describe("MediatarController: a video to play", () => {
         resolve();
       }),
     );
+  });
+});
+
+/*
+  THE PLAYBACK IS LOGGED (barracuda on #3358, acrobot's decision). What turns this red: a browser-playable ORIGINAL (an h264 .mp4 Immich
+  never transcodes) refused or changed instead of passed as it is; a playback start not logged, or a seek logged; a log that fails leaving
+  the video running (it must stop it, as a download that cannot be logged is not handed out).
+*/
+describe("MediatarController: a video's playback start is a row of the download log", () => {
+  it("a browser-playable ORIGINAL (video/mp4, never transcoded) goes out unchanged, and its start is logged with the whole size", async () => {
+    playbacks.length = 0;
+    const lib = videoLibrary("video/mp4");
+    const out = sink();
+    await controller(lib.client).video(ID, STAFF, undefined, out.response);
+    await out.done;
+    assert.equal(
+      (out.response as unknown as { statusCode: number }).statusCode,
+      200,
+    );
+    assert.equal(out.body(), "abcd", "the bytes as the library sent them");
+    assert.deepEqual(playbacks, [{ assetId: ID, userId: "u1", bytes: 4 }]);
+  });
+
+  it("the player's first range (bytes=0-) and the screen's two-byte check are starts; seeking elsewhere is not", async () => {
+    playbacks.length = 0;
+    for (const range of [
+      "bytes=0-",
+      "bytes=0-1",
+      "bytes=5000-",
+      "bytes=-500",
+    ]) {
+      const lib = videoLibrary("video/mp4");
+      const out = sink();
+      await controller(lib.client).video(ID, STAFF, range, out.response);
+      await out.done;
+    }
+    assert.equal(playbacks.length, 2);
+    assert.deepEqual(
+      playbacks.map((p) => p.bytes),
+      [1000, 1000],
+      "the total of Content-Range",
+    );
+    assert.deepEqual(
+      [
+        isPlaybackStart(null),
+        isPlaybackStart("bytes=0-"),
+        isPlaybackStart("bytes=0-1"),
+        isPlaybackStart("bytes=10-"),
+      ],
+      [true, true, true, false],
+    );
+    assert.deepEqual(
+      [
+        videoSizeOf({
+          status: 206,
+          contentRange: "bytes 0-1/1000",
+          contentLength: 2,
+        }),
+        videoSizeOf({ status: 200, contentRange: null, contentLength: 4 }),
+        videoSizeOf({ status: 200, contentRange: null, contentLength: null }),
+      ],
+      [1000, 4, 0],
+    );
+  });
+
+  it("a log that cannot be written stops the video: nothing is written and the library's answer is stopped", async () => {
+    playbackLogFails = true;
+    try {
+      const lib = videoLibrary("video/mp4");
+      const out = sink();
+      await assert.rejects(
+        controller(lib.client).video(ID, STAFF, undefined, out.response),
+        /log down/,
+      );
+      assert.equal(lib.cancelled(), 1);
+      assert.equal(
+        (out.response as unknown as { statusCode: number }).statusCode,
+        0,
+      );
+    } finally {
+      playbackLogFails = false;
+    }
   });
 });

@@ -22,6 +22,7 @@ import { MediaShareController } from "./media-share.controller.js";
 import type { MediaShareService } from "./media-share.service.js";
 import type { MediaLinkService } from "./media-link.service.js";
 import type { MediaPreviewVolume } from "./media-preview-volume.js";
+import type { MediaDownloadService } from "./media-download.service.js";
 import { MediatarController } from "./mediatar.controller.js";
 import type { MediatarService } from "./mediatar.service.js";
 import { MediaErasureController } from "./erased/media-erasure.controller.js";
@@ -139,6 +140,7 @@ const SURFACES: Surface[] = [
         s as MediatarService,
         s as MediaLinkService,
         s as MediaPreviewVolume,
+        s as MediaDownloadService,
       );
       return [
         { name: "status", call: (u) => c.status(u) },
@@ -147,7 +149,8 @@ const SURFACES: Surface[] = [
         { name: "thumbnail", call: (u) => c.thumbnail(ID, u) },
         {
           name: "video",
-          call: (u) => c.video(ID, u, undefined, videoSink()),
+          // a seek (not a start), so the route asks the service once, as every other route: the playback log is pinned in mediatar.controller.spec.ts
+          call: (u) => c.video(ID, u, "bytes=10-", videoSink()),
         },
         { name: "linksOfAsset", call: (u) => c.linksOfAsset(ID, u) },
         {

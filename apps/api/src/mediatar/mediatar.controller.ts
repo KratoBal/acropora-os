@@ -37,6 +37,7 @@ import {
 } from "./mediatar.dto.js";
 import { MediaPreviewVolume } from "./media-preview-volume.js";
 import type { MediaLibraryVideoStream } from "./immich.client.js";
+import { MediaDownloadService } from "./media-download.service.js";
 import { MediatarService } from "./mediatar.service.js";
 
 /**
@@ -56,6 +57,7 @@ export class MediatarController {
     private readonly service: MediatarService,
     private readonly links: MediaLinkService,
     private readonly previews: MediaPreviewVolume,
+    private readonly downloads: MediaDownloadService,
   ) {}
 
   @Get("status")
@@ -120,8 +122,10 @@ export class MediatarController {
   /**
    * A VIDEO TO PLAY (task os-mediatar-video-lejatszas): the library's transcoded copy, streamed, with the browser's `Range` passed on, so
    * the player (Safari on an iPhone too) seeks with 206 answers. The right is the picture preview's (`mediatar.view`, internal only). Only
-   * a type a browser plays goes out (`MediatarService.video`): an original (ProRes, BRAW) never; a video with no such copy yet is a 409
-   * `video_not_transcoded`. When the viewer leaves, the library's answer is stopped.
+   * a type a browser plays goes out (`MediatarService.video`): a ProRes or BRAW original never, a video with no such copy yet is a 409
+   * `video_not_transcoded`; but an original a browser plays (an h264 `.mp4`) goes out unchanged, with its metadata, so every playback START
+   * is a row of the download log (`PLAYBACK`, once per person and video in an hour; barracuda on #3358, acrobot's decision). When the
+   * viewer leaves, the library's answer is stopped.
    */
   @Get("assets/:id/video")
   @RequirePermissions(PERMISSIONS.MEDIATAR_VIEW)
@@ -134,7 +138,17 @@ export class MediatarController {
   ): Promise<void> {
     requireInternalWriter(user, LIBRARY);
     // the library's errors (404, 409, 502) are thrown here, before a byte is written, and the exception filter answers them as JSON
-    const stream = await this.service.video(id, singleByteRange(range));
+    const asked = singleByteRange(range);
+    const stream = await this.service.video(id, asked);
+    // the start of a playback is a row of the download log (barracuda on #3358, acrobot's decision): the bytes may be the original with
+    // its metadata. Seeking (a range from elsewhere) writes none; a log that cannot be written stops the video (fail closed, as a download)
+    if (isPlaybackStart(asked))
+      try {
+        await this.downloads.notePlayback(id, user.id, videoSizeOf(stream));
+      } catch (error) {
+        stream.cancel();
+        throw error;
+      }
     sendVideo(response, stream);
   }
 
@@ -254,4 +268,21 @@ export function sendVideo(
   });
   body.on("error", () => response.destroy());
   body.pipe(response);
+}
+
+/** A playback's start: no range, or one from the first byte (the player's first request, and the screen's two-byte check). */
+export function isPlaybackStart(range: string | null): boolean {
+  return range === null || range.startsWith("bytes=0-");
+}
+
+/** The video's whole size: the total of `Content-Range` (`bytes 0-1/1000`), else the length of a whole answer, else 0. */
+export function videoSizeOf(
+  stream: Pick<
+    MediaLibraryVideoStream,
+    "contentRange" | "contentLength" | "status"
+  >,
+): number {
+  const total = /\/(\d+)$/.exec(stream.contentRange ?? "")?.[1];
+  if (total) return Number(total);
+  return stream.status === 200 ? (stream.contentLength ?? 0) : 0;
 }
