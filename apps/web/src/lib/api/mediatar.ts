@@ -31,6 +31,8 @@ import type {
   MediaTagView,
   MediaTagVocabulary,
   MediaUploadResult,
+  MediaVideoUploadStatus,
+  MediaVideoUploadView,
   MediaUploadStatus,
 } from "@acropora/types";
 
@@ -90,6 +92,66 @@ export const mediatarApi = {
       body: form,
       signal,
     });
+  },
+  /** Is the VIDEO upload on here, and the running upload of this person (the screen resumes it). */
+  videoStatus(token: string, signal?: AbortSignal) {
+    return apiRequest<MediaVideoUploadStatus>("/mediatar/upload/video", token, {
+      signal,
+    });
+  },
+  /** A video upload is reserved (its size and kind); the chunks come next. */
+  videoInit(
+    token: string,
+    input: { sizeBytes: number; extension: string; lastModified?: string },
+    signal?: AbortSignal,
+  ) {
+    return apiRequest<MediaVideoUploadView>("/mediatar/upload/video", token, {
+      method: "POST",
+      body: JSON.stringify(input),
+      signal,
+    });
+  },
+  /** The state and the chunk numbers the server holds: where a resume starts. */
+  videoGet(token: string, id: string, signal?: AbortSignal) {
+    return apiRequest<MediaVideoUploadView>(
+      `/mediatar/upload/video/${encodeURIComponent(id)}`,
+      token,
+      { signal },
+    );
+  },
+  /** ONE chunk, raw bytes (not JSON, not a form): the same chunk twice is harmless. */
+  videoPutChunk(
+    token: string,
+    id: string,
+    n: number,
+    chunk: Blob,
+    signal?: AbortSignal,
+  ) {
+    return apiRequest<void>(
+      `/mediatar/upload/video/${encodeURIComponent(id)}/chunks/${n}`,
+      token,
+      {
+        method: "PUT",
+        body: chunk,
+        headers: { "Content-Type": "application/octet-stream" },
+        signal,
+      },
+    );
+  },
+  /** All chunks are up: the server puts them together, cleans and sends them on (the answer is 202, poll `videoGet`). */
+  videoComplete(token: string, id: string, signal?: AbortSignal) {
+    return apiRequest<MediaVideoUploadView>(
+      `/mediatar/upload/video/${encodeURIComponent(id)}/complete`,
+      token,
+      { method: "POST", signal },
+    );
+  },
+  videoAbort(token: string, id: string, signal?: AbortSignal) {
+    return apiRequest<MediaVideoUploadView>(
+      `/mediatar/upload/video/${encodeURIComponent(id)}`,
+      token,
+      { method: "DELETE", signal },
+    );
   },
   search(token: string, query: URLSearchParams, signal?: AbortSignal) {
     return apiRequest<MediaLibrarySearchResult>(

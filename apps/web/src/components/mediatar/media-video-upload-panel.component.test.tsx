@@ -1,0 +1,239 @@
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import type {
+  MediaVideoUploadStatus,
+  MediaVideoUploadView,
+} from "@acropora/types";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { ApiError } from "@/lib/api/client";
+import { MediaVideoUploadPanel } from "./media-video-upload-panel";
+
+/**
+ * THE VIDEO PANEL (task os-mediatar-video-feltoltes, PR 3). WHAT TURNS THIS RED: the panel showing itself where the server says the video upload is off;
+ * a wrong type or a too-big file reaching the server; the chunks not all going up before `complete`; a second look at the page not offering the resume (and
+ * resuming with a file of another size); a failure shown without its reason or without the restart where the chunks are kept; the abort not reaching the server;
+ * leaving the page not stopping what goes up.
+ */
+const api = vi.hoisted(() => ({
+  videoStatus: vi.fn(),
+  videoInit: vi.fn(),
+  videoGet: vi.fn(),
+  videoPutChunk: vi.fn(),
+  videoComplete: vi.fn(),
+  videoAbort: vi.fn(),
+}));
+vi.mock("@/lib/api/mediatar", () => ({ mediatarApi: api }));
+
+const ID = "6b0d6b0e-0000-4000-8000-000000000001";
+const view = (
+  over: Partial<MediaVideoUploadView> = {},
+): MediaVideoUploadView => ({
+  id: ID,
+  state: "UPLOADING",
+  sizeBytes: 20,
+  chunkBytes: 8,
+  chunkCount: 3,
+  receivedChunks: [],
+  assetId: null,
+  failureCode: null,
+  ...over,
+});
+const status = (
+  over: Partial<MediaVideoUploadStatus> = {},
+): MediaVideoUploadStatus => ({
+  enabled: true,
+  kinds: ["mp4", "mov"],
+  maxBytes: 4 * 1024 ** 3,
+  chunkBytes: 8,
+  dailyBytes: 20 * 1024 ** 3,
+  current: null,
+  ...over,
+});
+const clip = (name = "klip.mp4", size = 20, type = "video/mp4") =>
+  new File([new Uint8Array(size)], name, { type });
+const choose = (file: File) =>
+  fireEvent.change(screen.getByLabelText("Videó kiválasztása"), {
+    target: { files: [file] },
+  });
+
+beforeEach(() => {
+  for (const fn of Object.values(api)) fn.mockReset();
+  api.videoStatus.mockResolvedValue(status());
+  api.videoInit.mockResolvedValue(view());
+  api.videoPutChunk.mockResolvedValue(undefined);
+  api.videoComplete.mockResolvedValue(view({ state: "PROCESSING" }));
+  api.videoGet.mockResolvedValue(view({ state: "DONE", assetId: "a1" }));
+  api.videoAbort.mockResolvedValue(view({ state: "ABORTED" }));
+});
+afterEach(() => cleanup());
+
+describe("MediaVideoUploadPanel", () => {
+  it("shows nothing where the server says the video upload is off, or cannot be asked", async () => {
+    api.videoStatus.mockResolvedValue(status({ enabled: false }));
+    const off = render(<MediaVideoUploadPanel token="t" />);
+    await waitFor(() => expect(api.videoStatus).toHaveBeenCalled());
+    expect(off.container.textContent).toBe("");
+    off.unmount();
+    api.videoStatus.mockRejectedValue(new ApiError("x", 500));
+    const broken = render(<MediaVideoUploadPanel token="t" />);
+    await waitFor(() => expect(api.videoStatus).toHaveBeenCalledTimes(2));
+    expect(broken.container.textContent).toBe("");
+  });
+
+  it("says the cleaned version goes to the NAS, one video at a time, and the file picker takes mp4 and mov", async () => {
+    render(<MediaVideoUploadPanel token="t" />);
+    const panel = await screen.findByRole("region", {
+      name: "Videók feltöltése",
+    });
+    expect(panel.textContent).toContain(
+      "a NAS-ra ez a tisztított változat kerül",
+    );
+    expect(panel.textContent).toContain("Egyszerre egy videót");
+    expect(
+      screen.getByLabelText("Videó kiválasztása").getAttribute("accept"),
+    ).toBe("video/mp4,video/quicktime,.mp4,.mov");
+  });
+
+  it("sends every chunk, then completes, then shows DONE", async () => {
+    render(<MediaVideoUploadPanel token="t" />);
+    await screen.findByLabelText("Videó kiválasztása");
+    choose(clip());
+    await screen.findByText(/Kész: a videó a NAS-on van/);
+    expect(api.videoInit).toHaveBeenCalledWith(
+      "t",
+      expect.objectContaining({ sizeBytes: 20, extension: "mp4" }),
+      expect.anything(),
+    );
+    expect(api.videoPutChunk.mock.calls.map((c) => c[2])).toEqual([0, 1, 2]);
+    const putOrder = api.videoPutChunk.mock.invocationCallOrder.at(-1)!;
+    expect(api.videoComplete.mock.invocationCallOrder[0]).toBeGreaterThan(
+      putOrder,
+    );
+  });
+
+  it("a wrong type and a too-big file never reach the server", async () => {
+    render(<MediaVideoUploadPanel token="t" />);
+    await screen.findByLabelText("Videó kiválasztása");
+    choose(clip("kep.jpg", 20, "image/jpeg"));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Csak mp4 vagy mov videó tölthető fel.",
+    );
+    const huge = clip("nagy.mp4");
+    Object.defineProperty(huge, "size", { value: 5 * 1024 ** 3 });
+    choose(huge);
+    await waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toMatch(
+        /Nagyobb, mint 4 GB/,
+      ),
+    );
+    expect(api.videoInit).not.toHaveBeenCalled();
+  });
+
+  it("a second look at the page offers the RESUME of an upload that is running, and continues it with the same file: only the missing chunks go", async () => {
+    api.videoStatus.mockResolvedValue(
+      status({ current: view({ receivedChunks: [0, 1] }) }),
+    );
+    render(<MediaVideoUploadPanel token="t" />);
+    await screen.findByText(/Válaszd ki újra ugyanazt a videót/);
+    expect(screen.getByRole("status").textContent).toMatch(
+      /Félbemaradt: 16 KB|Félbemaradt: 1 KB/,
+    );
+    api.videoGet.mockResolvedValue(view({ state: "DONE", assetId: "a1" }));
+    api.videoGet.mockResolvedValueOnce(view({ receivedChunks: [0, 1] }));
+    choose(clip());
+    await screen.findByText(/Kész: a videó a NAS-on van/);
+    expect(api.videoInit).not.toHaveBeenCalled();
+    expect(api.videoPutChunk.mock.calls.map((c) => c[2])).toEqual([2]);
+  });
+
+  it("a different file than the running upload's is not sent into it: the person is told, and can abort", async () => {
+    api.videoStatus.mockResolvedValue(
+      status({ current: view({ receivedChunks: [0] }) }),
+    );
+    render(<MediaVideoUploadPanel token="t" />);
+    await screen.findByText(/Válaszd ki újra ugyanazt a videót/);
+    choose(clip("masik.mp4", 30));
+    await screen.findByText(
+      /Egy másik, .* méretű videód feltöltése van folyamatban/,
+    );
+    expect(api.videoPutChunk).not.toHaveBeenCalled();
+    expect(api.videoInit).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Megszakítás" }));
+    // the abort asks first, and says what is lost; "no" sends nothing
+    await screen.findByText("Megszakítod a videó feltöltését?");
+    fireEvent.click(screen.getByRole("button", { name: "Mégsem" }));
+    expect(api.videoAbort).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Megszakítás" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Feltöltés megszakítása" }),
+    );
+    await waitFor(() =>
+      expect(api.videoAbort).toHaveBeenCalledWith("t", ID, undefined),
+    );
+  });
+
+  it("a failure shows its reason; where the chunks are kept it offers the restart, and the restart goes on from the server", async () => {
+    api.videoGet.mockResolvedValueOnce(
+      view({ state: "FAILED", failureCode: "library_unreachable" }),
+    );
+    render(<MediaVideoUploadPanel token="t" />);
+    await screen.findByLabelText("Videó kiválasztása");
+    choose(clip());
+    await screen.findByText(/A NAS most nem érhető el/);
+    expect(screen.getByText(/az újraindítás onnan folytatja/)).toBeTruthy();
+    api.videoComplete.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Újraindítás" }));
+    await screen.findByText(/Kész: a videó a NAS-on van/);
+    expect(api.videoComplete).toHaveBeenCalledTimes(1);
+  });
+
+  it("a failure that cannot be restarted (the cleaner) offers no restart", async () => {
+    api.videoGet.mockResolvedValueOnce(
+      view({ state: "FAILED", failureCode: "cleaner_failed" }),
+    );
+    render(<MediaVideoUploadPanel token="t" />);
+    await screen.findByLabelText("Videó kiválasztása");
+    choose(clip());
+    await screen.findByText(/nem sikerült kivenni a helyadatot/);
+    expect(screen.queryByRole("button", { name: "Újraindítás" })).toBeNull();
+  });
+
+  it("the server's own refusal (a second upload, the daily quota) is shown in its words, and nothing goes up", async () => {
+    api.videoInit.mockRejectedValue(
+      new ApiError(
+        "Elérted a napi videó-keretedet (a megszakított feltöltések is számítanak).",
+        429,
+        "daily_quota",
+      ),
+    );
+    render(<MediaVideoUploadPanel token="t" />);
+    await screen.findByLabelText("Videó kiválasztása");
+    choose(clip());
+    expect((await screen.findByRole("alert")).textContent).toMatch(
+      /napi videó-keretedet/,
+    );
+    expect(api.videoPutChunk).not.toHaveBeenCalled();
+  });
+
+  it("leaving the page stops what is still going up", async () => {
+    let signal: AbortSignal | undefined;
+    api.videoPutChunk.mockImplementation(
+      (_t: string, _id: string, _n: number, _c: Blob, s?: AbortSignal) => {
+        signal = s;
+        return new Promise(() => undefined);
+      },
+    );
+    const { unmount } = render(<MediaVideoUploadPanel token="t" />);
+    await screen.findByLabelText("Videó kiválasztása");
+    choose(clip());
+    await waitFor(() => expect(signal).toBeDefined());
+    unmount();
+    expect(signal?.aborted).toBe(true);
+  });
+});

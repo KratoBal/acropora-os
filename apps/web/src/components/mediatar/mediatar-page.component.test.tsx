@@ -52,6 +52,7 @@ const api = vi.hoisted(() => ({
   taggingProgress: vi.fn(),
   uploadStatus: vi.fn(),
   upload: vi.fn(),
+  videoStatus: vi.fn(),
   collections: vi.fn(),
   assetProject: vi.fn(),
   collectionAssets: vi.fn(),
@@ -183,6 +184,8 @@ beforeEach(() => {
     maxBytes: 52_428_800,
     maxPixels: 100_000_000,
   });
+  // the video panel (task os-mediatar-video-feltoltes) shows itself only when its own status says on; its tests are in media-video-upload-panel.component.test.tsx
+  api.videoStatus.mockResolvedValue({ enabled: false, current: null });
   // the tagging panel (mediatar-cimkezes-allapot) loads with the page; its own tests are in media-tagging-status.component.test.tsx
   api.taggingUsage.mockResolvedValue({
     day: "2026-12-07",
