@@ -132,6 +132,11 @@ class FakeTags extends MediaTagRepository {
     row.calls++;
     return Promise.resolve(true);
   }
+  override releaseCall(day: string) {
+    const row = this.usage.get(day);
+    if (row && row.calls > 0) row.calls--;
+    return Promise.resolve();
+  }
   override addUsage(day: string, inputTokens: number, outputTokens: number) {
     const row = this.usage.get(day)!;
     row.inputTokens += inputTokens;
@@ -631,6 +636,32 @@ describe("MediaTagService: the daily ceiling", () => {
     imageSize: "preview" as const,
     detail: "low" as const,
   };
+
+  it("RATE-LIMITED (card 9fdd6c73): the AI service's per-minute 429 gives the day's call back, writes no run row (the picture's failures do not grow) and is a 429 ai_rate_limited to the caller", async () => {
+    const tagger = new FakeTagger();
+    const { service, tags } = setup(tagger);
+    const day = budapestDay(new Date());
+    tags.usage.set(day, { calls: 5, inputTokens: 0, outputTokens: 0 });
+    tagger.answer = { kind: "RATE_LIMITED", retryAfterSeconds: 60 };
+    await assert.rejects(service.run(RUN, "u1"), (error: unknown) => {
+      assert.ok(error instanceof HttpException);
+      assert.equal(error.getStatus(), 429);
+      assert.deepEqual(
+        (error.getResponse() as { code: string; retryAfterSeconds: number })
+          .code,
+        "ai_rate_limited",
+      );
+      assert.equal(
+        (error.getResponse() as { retryAfterSeconds: number })
+          .retryAfterSeconds,
+        60,
+      );
+      return true;
+    });
+    assert.equal(tagger.calls.length, 1, "the service was asked once");
+    assert.deepEqual(tags.runs, [], "no run row: no FAILED, no failures");
+    assert.equal(tags.usage.get(day)!.calls, 5, "the call was given back");
+  });
 
   it("CEILING: a call is counted before it is made; at the ceiling the next is a 429 daily_limit and no call goes out", async () => {
     const { service, tags, tagger } = setup();

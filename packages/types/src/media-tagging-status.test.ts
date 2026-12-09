@@ -10,6 +10,7 @@ describe("mediaTaggingStopReasonText", () => {
     for (const reason of [
       "BUDGET",
       "CEILING",
+      "RATE_LIMITED",
       "NOTHING_NEW",
       "LIBRARY_END",
       "SCAN_LIMIT",

@@ -428,6 +428,20 @@ export class MediaTagService {
       ...(input.promptVariant ? { promptVariant: input.promptVariant } : {}),
     });
     const ms = Date.now() - started;
+    if (answer.kind === "RATE_LIMITED") {
+      // the AI service's per-minute limit (card 9fdd6c73): no model was asked, so the day's call is given back, and no run row is
+      // written, so the picture's failures do not grow (three park it from the scheduled rounds). The caller is told to wait.
+      await this.tags.releaseCall(day);
+      throw new HttpException(
+        {
+          message:
+            "the AI service's per-minute limit is reached: try again in a minute",
+          code: "ai_rate_limited",
+          retryAfterSeconds: answer.retryAfterSeconds,
+        },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
     const base = {
       assetId,
       imageSize: input.imageSize,

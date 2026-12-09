@@ -252,6 +252,36 @@ describe("HttpMediaTagger", () => {
     );
   });
 
+  it("the AI service's own 429 is RATE_LIMITED with its Retry-After, not UNAVAILABLE (card 9fdd6c73)", async () => {
+    const limited = (headers: Record<string, string>) =>
+      new HttpMediaTagger(
+        "https://ai.example",
+        "t",
+        (async () =>
+          new Response(JSON.stringify({ error: "rate limit exceeded" }), {
+            status: 429,
+            headers,
+          })) as unknown as typeof fetch,
+      ).tag({
+        contentType: "image/jpeg",
+        bytes: BYTES,
+        detail: "low",
+      });
+    assert.deepEqual(await limited({ "Retry-After": "60" }), {
+      kind: "RATE_LIMITED",
+      retryAfterSeconds: 60,
+    });
+    // a missing or unreadable Retry-After is no number, not a guess
+    for (const headers of [{}, { "Retry-After": "soon" }] as Record<
+      string,
+      string
+    >[])
+      assert.deepEqual(await limited(headers), {
+        kind: "RATE_LIMITED",
+        retryAfterSeconds: null,
+      });
+  });
+
   it("a non-2xx answer and a network failure are UNAVAILABLE with a reason, never tags", async () => {
     const failing = new HttpMediaTagger(
       "https://ai.example",
