@@ -6,6 +6,7 @@ import { mediaTaggingStopReasonText } from "@acropora/types";
 import {
   HttpException,
   HttpStatus,
+  Logger,
   ServiceUnavailableException,
 } from "@nestjs/common";
 import type {
@@ -25,6 +26,8 @@ import {
 import { MediaTagService } from "./media-tag.service.js";
 import {
   MAX_CALLS_PER_ROUND,
+  NOT_READY_AGE_MS,
+  NOT_READY_RETRY_MS,
   MAX_SCAN_PAGES,
   MediaTaggingBatchService,
   batchLine,
@@ -524,5 +527,80 @@ describe("every stop reason a round writes has a Hungarian sentence on the Media
         /^Ismeretlen/,
         reason,
       );
+  });
+});
+
+describe("a preview that is not made yet ages (task os-mediatar-elonezet-oregedes; barracuda 69699, acrobot 69711)", () => {
+  it("asked every round for a day; after that only every NOT_READY_RETRY_MS, named once in the log; forgotten once it is made", async () => {
+    assert.equal(NOT_READY_AGE_MS, 24 * 60 * 60_000);
+    assert.equal(NOT_READY_RETRY_MS, 6 * 60 * 60_000);
+    const { tags, service } = setup(3);
+    let ready = false;
+    tags.outcome = (assetId) => ({
+      assetId,
+      status: assetId === id(2) && !ready ? "SKIPPED" : "DONE",
+      errorCode: assetId === id(2) && !ready ? "PREVIEW_NOT_READY" : null,
+      tags: 0,
+      droppedKeys: [],
+      taxa: [],
+      inputTokens: null,
+      outputTokens: null,
+      ms: null,
+    });
+    const warned: string[] = [];
+    const original = Logger.prototype.warn;
+    Logger.prototype.warn = function (message: unknown) {
+      warned.push(String(message));
+    };
+    const start = new Date("2026-12-09T12:00:00Z").getTime();
+    const HOUR = 60 * 60_000;
+    const askedAt = async (hours: number) => {
+      const before = tags.calls.filter(
+        (c) => c.input.assetIds[0] === id(2),
+      ).length;
+      await service.runRound(200, new Date(start + hours * HOUR));
+      return (
+        tags.calls.filter((c) => c.input.assetIds[0] === id(2)).length > before
+      );
+    };
+    try {
+      const pattern: [number, boolean][] = [
+        [0, true], // the first time
+        [23, true], // under a day: every round
+        [25, false], // a day passed, asked 2 hours ago
+        [29, true], // 6 hours after the last ask: asked, and named
+        [30, false],
+        [35, true],
+      ];
+      for (const [hours, asked] of pattern)
+        assert.equal(await askedAt(hours), asked, `${hours} h`);
+      assert.equal(warned.length, 1, warned.join(" | "));
+      assert.match(
+        warned[0]!,
+        new RegExp(`the preview of ${id(2)} has not been made for 29 hours`),
+      );
+      // the other pictures are asked every round meanwhile
+      assert.equal(
+        tags.calls.filter((c) => c.input.assetIds[0] === id(1)).length,
+        pattern.length,
+      );
+      // made at last: the next round asks it, and it is forgotten (asked again at once after, no waiting)
+      ready = true;
+      assert.equal(await askedAt(41), true);
+      ready = false;
+      assert.equal(
+        await askedAt(42),
+        true,
+        "forgotten: a new not-ready starts a new day",
+      );
+      // a remembered one would be a day old and asked an hour ago: left alone; a forgotten one is under a day: asked
+      assert.equal(
+        await askedAt(43),
+        true,
+        "a new day: asked every round again",
+      );
+    } finally {
+      Logger.prototype.warn = original;
+    }
   });
 });
