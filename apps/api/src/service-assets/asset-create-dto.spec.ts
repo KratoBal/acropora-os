@@ -186,9 +186,8 @@ describe("az eszköz-felvitel öt idegen kulcsa (hely, alegység, akvárium, sz�
  *
  * A VALOS PIPE-ALAKKAL MERUNK (`whitelist` + `forbidNonWhitelisted`, mint az
  * `app.configuration.ts`-ben), mert a regi `powerConsumption` mezo sorsa pont
- * ezen mulik: ha a DTO-bol kikerul, egy regi mobil-build (vagy az offline
- * sorban rekedt mentes) 400-at kap, es a sor soha nem urul ki. A mezo a DTO-ban
- * marad (`@deprecated`, 2026-12-31 utan torolheto), a tarolo eldobja.
+ * ezen mulik: a DTO-bol kikerult (2026-12-31 utan, kanban b9191d3a), ezert egy regi mobil-build (vagy az offline
+ * sorban rekedt mentes) 400-at kap: a mero szam (0 sor az eles AuditLog-ban) ezt megalapozta.
  */
 function pipeUzenetek<T extends object>(
   osztaly: new () => T,
@@ -260,14 +259,37 @@ describe("az eszköz áramfelvétele és bekötése", () => {
     );
   });
 
-  /** A kivezetett mezo: a regi kliens kuldese nem lehet 400 (a tarolo eldobja: lasd az integracios specet). */
-  it("a kivezetett `powerConsumption` még átmegy a pipe-on, mindkét osztályon", () => {
-    assert.deepEqual(
-      pipeUzenetek(CreateAssetDto, { ...ALAP, powerConsumption: "0,75" }),
-      [],
+  /**
+   * A KIVEZETETT KULCS 2026-12-31 UTAN 400 (kanban b9191d3a): a `powerConsumption` kikerult a DTO-bol, a globalis `forbidNonWhitelisted` elutasitja. Eddig elfogadtuk es eldobtuk
+   * (OS #1816 szamolta, az eles meres 0 sor volt), hogy a regi mobil-build vagy egy offline sorban rekedt mentes ne kapjon 400-at. A kovetkezmeny, amit a mero szam megalapozott:
+   * egy ilyen kerest MA 400 fogad.
+   */
+  it("a kivezetett `powerConsumption` MÁR 400, mindkét osztályon (a DTO nem ismeri)", () => {
+    const create = pipeUzenetek(CreateAssetDto, {
+      ...ALAP,
+      powerConsumption: "0,75",
+    });
+    assert.ok(
+      create.some((m) =>
+        m.includes("property powerConsumption should not exist"),
+      ),
+      create.join("; "),
     );
+    const update = pipeUzenetek(UpdateAssetDto, {
+      ...UPDATE_ALAP,
+      powerConsumption: null,
+    });
+    assert.ok(
+      update.some((m) =>
+        m.includes("property powerConsumption should not exist"),
+      ),
+      update.join("; "),
+    );
+  });
+
+  it("a `powerConsumptionRaw` (az eredeti szöveg) VISZONT marad: a kulcs-kivezetés nem érinti", () => {
     assert.deepEqual(
-      pipeUzenetek(UpdateAssetDto, { ...UPDATE_ALAP, powerConsumption: null }),
+      pipeUzenetek(CreateAssetDto, { ...ALAP, powerConsumptionRaw: "6,15 kW" }),
       [],
     );
   });
