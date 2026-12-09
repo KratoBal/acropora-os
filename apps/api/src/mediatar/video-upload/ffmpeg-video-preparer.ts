@@ -41,9 +41,24 @@ export interface FfmpegPreparerOptions {
 }
 
 const PROBE_TIMEOUT_MS = 120_000;
-const CLEAN_RATE_BYTES_PER_S = 20 * 1024 * 1024;
-const CLEAN_TIMEOUT_BASE_MS = 120_000;
-const CLEAN_TIMEOUT_CAP_MS = 30 * 60_000;
+/**
+ * THE COPY'S TIME LIMIT: 8 MiB/s over the size, plus two minutes, capped at half an hour. Measured on the live server (2026-12-09): a 2202 MiB video went through the WHOLE
+ * pipeline (put together, cleaned, sent to the library) in 127.4 s, 17.3 MiB/s, and the clean copy is only a part of that. The first limit (20 MiB/s) had a reserve of 1.4x
+ * over that whole-pipeline rate at 4 GiB; at 8 MiB/s the limit is at least 2x the time the whole pipeline took (4 GiB: about 10.5 minutes). The CPU-time limit follows it (the
+ * launcher adds a margin), so a runaway decoder is stopped later than before, still within minutes.
+ */
+export const CLEAN_RATE_BYTES_PER_S = 8 * 1024 * 1024;
+export const CLEAN_TIMEOUT_BASE_MS = 120_000;
+export const CLEAN_TIMEOUT_CAP_MS = 30 * 60_000;
+
+/** The copy's time limit for a video of this size. */
+export function defaultCleanTimeoutMs(sizeBytes: number): number {
+  return Math.min(
+    CLEAN_TIMEOUT_CAP_MS,
+    CLEAN_TIMEOUT_BASE_MS +
+      Math.ceil(sizeBytes / CLEAN_RATE_BYTES_PER_S) * 1000,
+  );
+}
 const PROBE_OUTPUT_LIMIT_BYTES = 2 * 1024 * 1024;
 /** More streams than a phone or a camera makes is not a phone's or a camera's file. */
 const STREAM_LIMIT = 32;
@@ -210,14 +225,7 @@ export class FfmpegVideoPreparer extends VideoPreparer {
     this.ffprobe = options.ffprobe ?? "ffprobe";
     this.probeTimeoutMs = options.probeTimeoutMs ?? PROBE_TIMEOUT_MS;
     this.memoryLimitKb = options.memoryLimitKb ?? MEMORY_LIMIT_KB;
-    this.cleanTimeoutMs =
-      options.cleanTimeoutMs ??
-      ((size) =>
-        Math.min(
-          CLEAN_TIMEOUT_CAP_MS,
-          CLEAN_TIMEOUT_BASE_MS +
-            Math.ceil(size / CLEAN_RATE_BYTES_PER_S) * 1000,
-        ));
+    this.cleanTimeoutMs = options.cleanTimeoutMs ?? defaultCleanTimeoutMs;
   }
 
   /** Both programs are there and run (the start asks this: no programs, no video upload). */
