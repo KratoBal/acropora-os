@@ -232,6 +232,12 @@ export class MediaVideoUploadService {
         code: "kind_not_allowed",
       });
     const now = this.now();
+    // the person's OLDER kept FAILED uploads go before the reservation: the panel shows (and, on a new upload, discards) only the newest, and an older one's chunks would hold
+    // the disk next to the new upload until the sweeper's 24 hours (barracuda on #3383). The newest stays: it is what the person may still restart.
+    const [, ...older] = await this.store.listKeptFailedOf(userId);
+    for (const stale of older)
+      if (await this.store.abort(userId, stale.id, now))
+        await parts.storage.remove(stale.id);
     try {
       const row = await this.store.reserve({
         userId,

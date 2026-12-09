@@ -327,9 +327,16 @@ describe(
         failureCode: "cleaner_failed",
       });
       assert.equal((await store.findKeptFailedOf(users[0]!))?.id, b.id);
+      // the list is the person's kept FAILED rows, the newest first (the service discards all but the first when a new upload starts)
+      assert.deepEqual(
+        (await store.listKeptFailedOf(users[0]!)).map((r) => r.id),
+        [b.id, a.id],
+      );
+      assert.deepEqual(await store.listKeptFailedOf(users[1]!), []);
       // released by the sweeper: gone from it
       await store.release([a.id, b.id]);
       assert.equal(await store.findKeptFailedOf(users[0]!), null);
+      assert.deepEqual(await store.listKeptFailedOf(users[0]!), []);
       await store.abort(users[0]!, a.id, NOW);
       await store.abort(users[0]!, b.id, NOW);
     });
