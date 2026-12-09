@@ -17,7 +17,8 @@ import {
   rows not written; any of a picture's rows left (facts, tags of every kind, runs, links to records, album memory, missing rows), or
   another picture's touched; a share link that showed the picture keeping its description, album name or collection name, or the
   picture in its list; its log lines keeping the names (the ids stay); an unrelated link touched; a revoked link offered for revoking
-  again; no audit row; a task made twice for the same reference.
+  again; no audit row; a task made twice for the same reference. The preview's side: a table left out of a picture's traces, or another
+  picture's rows counted for it.
 
   Every row is this test's own (ids with the run's prefix), so other rows of a shared database do not count.
 */
@@ -219,6 +220,34 @@ describe(
           darab: await prisma.user.count({ where: { id: { in: users } } }),
         },
       ]);
+    });
+
+    it("the preview's database side (card e3c2977b): what the OS keeps of a picture, table by table, and the album memory; an id it never saw has nothing", async () => {
+      const NONE = asset("0e");
+      const traces = await repo.tracesOf([X, NONE]);
+      assert.deepEqual(traces.get(X), {
+        fileName: `${X}.jpg`,
+        facts: 1,
+        tags: 3,
+        runs: 1,
+        links: 1,
+        albumSightings: 1,
+        missing: 1,
+        // the list link and the unrelated one both name X
+        shareLinks: 2,
+      });
+      assert.deepEqual(traces.get(NONE), {
+        fileName: null,
+        facts: 0,
+        tags: 0,
+        runs: 0,
+        links: 0,
+        albumSightings: 0,
+        missing: 0,
+        shareLinks: 0,
+      });
+      assert.deepEqual(await repo.albumsSeenOf([X, NONE]), [A1]);
+      assert.deepEqual(await repo.albumsSeenOf([]), []);
     });
 
     it("the transaction: the request and the erased rows; every row of the two pictures gone, the third untouched; one audit row", async () => {
