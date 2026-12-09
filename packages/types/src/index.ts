@@ -1154,6 +1154,7 @@ export type {
   MediaShareLogQuery,
 } from "./integrations/media-share-log.js";
 export {
+  MEDIA_ERASURE_REFERENCE_PATTERN,
   MEDIA_LIBRARY_ASSET_TYPES,
   MEDIA_LIBRARY_SORTS,
   MEDIA_LIBRARY_THUMBNAIL_SIZES,

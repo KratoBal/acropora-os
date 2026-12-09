@@ -223,13 +223,14 @@ export function MediaErasurePage() {
           aria-label="Hivatkozás"
           value={reference}
           onChange={setReference}
-          placeholder="A kérés ügy- vagy levélazonosítója, például LEVEL-2026/12.08 (nem név)"
+          placeholder="A kérés ügy- vagy dátumazonosítója, például JEGY-4512 vagy 2026-12-08 (nem név)"
           className="h-10"
         />
         {reference && !referenceOk ? (
           <p className="text-xs text-pilot-red-700">
-            Csak betű, szám és . _ / - lehet benne, szóköz és ékezet nélkül,
-            legfeljebb 40 karakter: ügyazonosító, nem név.
+            Nagybetűs előtag és kötőjel (nem kötelező), utána számok, köztük . /
+            - lehet, legfeljebb 40 karakter, például JEGY-4512 vagy 2026-12-08:
+            ügyazonosító, nem név.
           </p>
         ) : null}
         <div className="flex flex-wrap gap-2">

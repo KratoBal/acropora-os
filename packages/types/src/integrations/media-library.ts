@@ -100,6 +100,16 @@ export interface MediaLibrarySearchQuery {
  * library's own order (newest first; a smart search by relevance; a tag search by the latest tagging).
  */
 export const MEDIA_LIBRARY_SORTS = ["newest", "oldest", "name"] as const;
+
+/**
+ * THE REFERENCE OF AN ERASURE REQUEST (card 20c3dbe9, barracuda P3 69353): a ticket or a date id, never a name, because it goes into the
+ * audit row and the requester's task title. An optional upper-case prefix of at most 8 letters and a dash, then a part that starts with a
+ * digit and holds only digits and `. / -`; 40 characters in all: `JEGY-4512`, `LEVEL-2026/12.08`, `2026-12-08`, `T-17`. The earlier
+ * pattern (any of `A-Za-z0-9._/-`) let a name through without accents (`Kovacs.Janos`). This one makes a name unlikely, not impossible:
+ * an all-caps word of up to 8 letters before a number still fits. The server's DTO and the web screen both use this one constant.
+ */
+export const MEDIA_ERASURE_REFERENCE_PATTERN =
+  /^(?=.{1,40}$)(?:[A-Z]{1,8}-)?[0-9][0-9./-]*$/;
 export type MediaLibrarySort = (typeof MEDIA_LIBRARY_SORTS)[number];
 
 /** One album of the library, as the share screen lists it. The pictures of an album are not part of this: only what the album picker needs. */
