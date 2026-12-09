@@ -32,4 +32,39 @@ export class MediaUploadRepository {
       },
     });
   }
+
+  /**
+   * A PICTURE THAT REACHED THE LIBRARY BUT NOT THE ALBUM (barracuda's P3, card 312cc583): the second call failed, so the picture sits in the
+   * uploader's own library without an album, where the OS does not look (it reads through the album). The same audit action, so the pair (person,
+   * picture) a deletion request is answered from is kept for it too, with `album: "failed"` and the reason. A later upload of the same bytes by the
+   * same person comes back as `duplicate`, is put into the album and records a normal row: an orphan is a `failed` row with no later normal row
+   * for the same picture.
+   */
+  async recordOrphan(
+    userId: string,
+    picture: Pick<
+      MediaUploadResult,
+      "assetId" | "status" | "kind" | "fileName" | "removed"
+    >,
+    bytes: number,
+    reason: string,
+  ): Promise<void> {
+    await prisma.auditLog.create({
+      data: {
+        userId,
+        action: MEDIA_UPLOAD_AUDIT_ACTION,
+        entityType: "ImmichAsset",
+        entityId: picture.assetId,
+        metadata: {
+          status: picture.status,
+          album: "failed",
+          reason,
+          kind: picture.kind,
+          fileName: picture.fileName,
+          bytes,
+          removed: picture.removed,
+        },
+      },
+    });
+  }
 }

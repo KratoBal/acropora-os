@@ -19,6 +19,7 @@ import type { MediaShareLogService } from "./media-share-log.service.js";
 import { MediaShareController } from "./media-share.controller.js";
 import type { MediaShareService } from "./media-share.service.js";
 import type { MediaLinkService } from "./media-link.service.js";
+import type { MediaPreviewVolume } from "./media-preview-volume.js";
 import { MediatarController } from "./mediatar.controller.js";
 import type { MediatarService } from "./mediatar.service.js";
 import { MediaErasureController } from "./erased/media-erasure.controller.js";
@@ -112,6 +113,7 @@ const SURFACES: Surface[] = [
       const c = new MediatarController(
         s as MediatarService,
         s as MediaLinkService,
+        s as MediaPreviewVolume,
       );
       return [
         { name: "status", call: (u) => c.status(u) },

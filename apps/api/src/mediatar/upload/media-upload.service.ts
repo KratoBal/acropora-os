@@ -19,6 +19,7 @@ import {
 
 import { IpRateLimiter } from "../../common/ip-rate-limit.js";
 import { MEDIA_TAGGING_ALBUM } from "../tags/media-tagging.config.js";
+import { ImmichApiError } from "../immich-api.error.js";
 import { ImmichUploader } from "./immich-upload.client.js";
 import {
   MediaUploadRejected,
@@ -30,6 +31,19 @@ import { MediaUploadRepository } from "./media-upload.repository.js";
 export const MEDIA_UPLOADER = Symbol("MEDIA_UPLOADER");
 
 /** How many pictures are cleaned and sent at once, across all users: each holds up to one file (50 MB) in memory. */
+/** The pause before the album call is tried once more (a call that may pass: the library did not answer, or answered 5xx or unreadably). */
+export const ALBUM_RETRY_PAUSE_MS = 300;
+
+/** Whether an error of the library's may pass on a second try: it did not answer or answered badly; a refusal (key, permission, missing) will not. */
+export function isTransient(error: ImmichApiError): boolean {
+  return (
+    error.code === "unreachable" ||
+    error.code === "timeout" ||
+    error.code === "upstream_error" ||
+    error.code === "bad_response"
+  );
+}
+
 const AT_ONCE = 2;
 /** How many may wait for their turn; past it a new one is refused, and the browser tries it again later. */
 const MAX_WAITING = 20;
@@ -158,10 +172,40 @@ export class MediaUploadService {
       contentType: prepared.contentType,
       takenAt: takenAt(file.lastModified),
     });
-    const album = await uploader.addToAlbum(sent.id);
+    const status = sent.duplicate ? "duplicate" : "created";
+    let album: MediaUploadResult["album"];
+    try {
+      album = await this.putInAlbum(uploader, sent.id);
+    } catch (error) {
+      // the picture IS in the library now (the uploader's own, without an album): keep who sent it, and say so in the log, before the error goes on
+      const reason =
+        error instanceof ImmichApiError ? error.code : "unknown_error";
+      this.logger.error(
+        `the picture ${sent.id} reached the library but not the album (${reason}): it stays in the uploader's own library until the same file is sent again`,
+      );
+      await this.repository
+        .recordOrphan(
+          userId,
+          {
+            assetId: sent.id,
+            status,
+            kind: prepared.kind,
+            fileName,
+            removed: prepared.removed,
+          },
+          file.size,
+          reason,
+        )
+        .catch(() => {
+          this.logger.error(
+            `the audit row of the albumless picture ${sent.id} could not be written`,
+          );
+        });
+      throw error;
+    }
     const result: MediaUploadResult = {
       assetId: sent.id,
-      status: sent.duplicate ? "duplicate" : "created",
+      status,
       album,
       kind: prepared.kind,
       fileName,
@@ -169,6 +213,30 @@ export class MediaUploadService {
     };
     await this.repository.record(userId, result, file.size);
     return result;
+  }
+
+  /**
+   * The second call of the upload. A failure that may pass (the library did not answer, or answered 5xx / unreadably) is tried once more after a
+   * short pause: putting a picture into an album twice is safe, the library says `duplicate`, read as `already`. A refusal (no permission, a missing
+   * album) is final at once, a second try would be refused the same way.
+   */
+  private async putInAlbum(
+    uploader: ImmichUploader,
+    assetId: string,
+  ): Promise<MediaUploadResult["album"]> {
+    try {
+      return await uploader.addToAlbum(assetId);
+    } catch (error) {
+      if (!(error instanceof ImmichApiError) || !isTransient(error))
+        throw error;
+      this.logger.warn(
+        `the album call for ${assetId} failed (${error.code}): once more`,
+      );
+      await new Promise<void>((resolve) =>
+        setTimeout(resolve, ALBUM_RETRY_PAUSE_MS),
+      );
+      return uploader.addToAlbum(assetId);
+    }
   }
 
   private async turn(): Promise<void> {

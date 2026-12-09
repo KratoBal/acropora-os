@@ -20,6 +20,7 @@ import { ImmichApiError } from "./immich-api.error.js";
 import { ImmichStubClient } from "./immich-stub.client.js";
 import { MediaLinkService } from "./media-link.service.js";
 import { MediaLinkRepository } from "./media-link.repository.js";
+import type { MediaPreviewVolume } from "./media-preview-volume.js";
 import { MediatarController } from "./mediatar.controller.js";
 import { MediatarSearchQueryDto } from "./mediatar.dto.js";
 import { MediatarService, httpFor } from "./mediatar.service.js";
@@ -39,10 +40,18 @@ const STAFF = {
   supplierId: null,
   permissions: [PERMISSIONS.MEDIATAR_VIEW],
 } as unknown as AuthenticatedUser;
+const noted: string[] = [];
+const previews = {
+  note: (userId: string) => {
+    noted.push(userId);
+    return noted.length;
+  },
+} as unknown as MediaPreviewVolume;
 const controller = (client: ImmichClient = new ImmichStubClient()) =>
   new MediatarController(
     new MediatarService(client, noTags),
     new MediaLinkService(new MediaLinkRepository(), client),
+    previews,
   );
 
 describe("MediatarController: every route needs mediatar.view", () => {
@@ -144,6 +153,25 @@ describe("MediatarController: the picture through a link", () => {
     supplierId: null,
     permissions: [PERMISSIONS.MEDIATAR_VIEW],
   } as unknown as AuthenticatedUser;
+
+  it("only a PREVIEW is counted towards the person's volume (barracuda's P3, card 312cc583): a thumbnail, a refused size and a picture the library does not have are not", async () => {
+    noted.length = 0;
+    const c = controller();
+    await c.thumbnail(ID, STAFF);
+    await c.thumbnail(ID, STAFF, "thumbnail");
+    assert.deepEqual(noted, []);
+    await assert.rejects(c.thumbnail(ID, STAFF, "original"));
+    await assert.rejects(
+      controller().thumbnail(
+        "00000000-0000-4000-8000-0000000fffff",
+        STAFF,
+        "preview",
+      ),
+    );
+    assert.deepEqual(noted, [], "a refused or missing picture served nothing");
+    await c.thumbnail(ID, STAFF, "preview");
+    assert.deepEqual(noted, [STAFF.id]);
+  });
 
   it("a size other than thumbnail or preview is 400 before the link is even looked up (the answers for a link are the service's: media-link.service.spec.ts)", async () => {
     for (const bad of ["original", "fullsize", "", "THUMBNAIL", "../x"])

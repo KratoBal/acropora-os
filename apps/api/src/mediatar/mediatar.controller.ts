@@ -31,6 +31,7 @@ import {
   MediaLinkListQueryDto,
   MediatarSearchQueryDto,
 } from "./mediatar.dto.js";
+import { MediaPreviewVolume } from "./media-preview-volume.js";
 import { MediatarService } from "./mediatar.service.js";
 
 /**
@@ -49,6 +50,7 @@ export class MediatarController {
   constructor(
     private readonly service: MediatarService,
     private readonly links: MediaLinkService,
+    private readonly previews: MediaPreviewVolume,
   ) {}
 
   @Get("status")
@@ -102,6 +104,8 @@ export class MediatarController {
         code: "invalid_query",
       });
     const image = await this.service.thumbnail(id, wanted);
+    // the preview is not a log line of its own (the grid and the open picture are built on it): its volume per person is counted instead
+    if (wanted === "preview") this.previews.note(user.id);
     return new StreamableFile(image.bytes, {
       type: image.contentType,
       length: image.bytes.length,
