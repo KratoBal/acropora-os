@@ -3,13 +3,31 @@ import type { MediaLibraryAssetType } from "@acropora/types";
 import { API_PREFIX } from "./api-prefix";
 import { apiAuthHeaders, apiErrorOf, apiRequest } from "./client";
 
-/** One picture as the erasure preview shows it (card e3c2977b): enough to recognise it; its thumbnail comes by this id. */
-export interface MediaErasurePreviewAsset {
-  id: string;
-  fileName: string;
-  type: MediaLibraryAssetType;
-  takenAt: string;
+/** What the OS still keeps of a picture the library no longer shows (barracuda on #3349). */
+export interface MediaErasureTraces {
+  fileName: string | null;
+  facts: number;
+  tags: number;
+  runs: number;
+  links: number;
+  albumSightings: number;
+  missing: number;
+  shareLinks: number;
 }
+
+/**
+ * One picture as the erasure preview shows it (card e3c2977b). Shown: enough to recognise it, its thumbnail comes by this id. Not shown:
+ * the library no longer shows it, but the OS keeps traces of it, and those are erased too.
+ */
+export type MediaErasurePreviewAsset =
+  | {
+      id: string;
+      shown: true;
+      fileName: string;
+      type: MediaLibraryAssetType;
+      takenAt: string;
+    }
+  | { id: string; shown: false; traces: MediaErasureTraces };
 
 export interface MediaErasurePreview {
   assets: MediaErasurePreviewAsset[];

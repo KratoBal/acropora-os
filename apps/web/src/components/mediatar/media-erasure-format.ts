@@ -1,4 +1,7 @@
-import type { MediaErasureRecord } from "@/lib/api/mediatar-erasure";
+import type {
+  MediaErasureRecord,
+  MediaErasureTraces,
+} from "@/lib/api/mediatar-erasure";
 
 /** Egy kérés legfeljebb ennyi képet töröl (a szerver is ennyit enged). */
 export const ERASURE_MAX_ASSETS = 50;
@@ -57,4 +60,18 @@ export function erasureErrorMessage(code: string | null | undefined): string {
     default:
       return "A művelet most nem sikerült. Próbáld újra.";
   }
+}
+
+/**
+ * Amit az OS még őriz egy képről, amelyet a fotótár már nem mutat: ezt is törli a kérés. A sorrend a vevő szemével fontos dolgoké
+ * (címke, kapcsolat egy rekordhoz, megosztó link), a többi egy szóban.
+ */
+export function erasureTracesLabel(traces: MediaErasureTraces): string {
+  const parts: string[] = [];
+  if (traces.tags > 0) parts.push(`${traces.tags} címke`);
+  if (traces.links > 0) parts.push(`${traces.links} kapcsolat rekordhoz`);
+  if (traces.shareLinks > 0) parts.push(`${traces.shareLinks} megosztó link`);
+  if (traces.facts + traces.runs + traces.albumSightings + traces.missing > 0)
+    parts.push("adatok");
+  return `Az OS-ben: ${parts.join(", ")}`;
 }

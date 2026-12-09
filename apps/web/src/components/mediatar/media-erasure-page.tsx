@@ -27,6 +27,7 @@ import {
   ERASURE_REFERENCE_PATTERN,
   erasureErrorMessage,
   erasureStateLabel,
+  erasureTracesLabel,
   parseErasureIds,
 } from "./media-erasure-format";
 import { MediaImage } from "./media-image";
@@ -251,7 +252,7 @@ export function MediaErasurePage() {
         {unknownIds.length > 0 ? (
           <Alert
             variant="danger"
-            title={`A fotótár ezeket nem mutatja (elírt azonosító, a megosztott albumokon kívüli vagy már törölt kép): ${unknownIds.join(", ")}`}
+            title={`Ezeket sem a fotótár, sem az OS nem ismeri (elírt vagy már törölt azonosító): ${unknownIds.join(", ")}`}
           />
         ) : null}
         {preview ? (
@@ -264,23 +265,38 @@ export function MediaErasurePage() {
               className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6"
               aria-label="A törlendő képek"
             >
-              {preview.assets.map((asset) => (
-                <li key={asset.id} className="space-y-1 text-xs">
-                  <MediaImage
-                    token={token}
-                    assetId={asset.id}
-                    size="thumbnail"
-                    alt={asset.fileName}
-                    className="aspect-square w-full rounded-lg object-cover"
-                  />
-                  <p className="truncate font-medium text-pilot-grey-900">
-                    {asset.fileName}
-                  </p>
-                  <p className="text-pilot-grey-600">
-                    {formatTaken(asset.takenAt)}
-                  </p>
-                </li>
-              ))}
+              {preview.assets.map((asset) =>
+                asset.shown ? (
+                  <li key={asset.id} className="space-y-1 text-xs">
+                    <MediaImage
+                      token={token}
+                      assetId={asset.id}
+                      size="thumbnail"
+                      alt={asset.fileName}
+                      className="aspect-square w-full rounded-lg object-cover"
+                    />
+                    <p className="truncate font-medium text-pilot-grey-900">
+                      {asset.fileName}
+                    </p>
+                    <p className="text-pilot-grey-600">
+                      {formatTaken(asset.takenAt)}
+                    </p>
+                  </li>
+                ) : (
+                  <li key={asset.id} className="space-y-1 text-xs">
+                    {/* the library no longer shows it: no thumbnail, what the OS keeps of it instead (barracuda on #3349) */}
+                    <div className="flex aspect-square w-full items-center justify-center rounded-lg border border-dashed border-pilot-grey-300 p-2 text-center text-pilot-grey-600">
+                      A fotótár már nem mutatja
+                    </div>
+                    <p className="truncate font-medium text-pilot-grey-900">
+                      {asset.traces.fileName ?? asset.id}
+                    </p>
+                    <p className="text-pilot-grey-600">
+                      {erasureTracesLabel(asset.traces)}
+                    </p>
+                  </li>
+                ),
+              )}
             </ul>
           </div>
         ) : null}

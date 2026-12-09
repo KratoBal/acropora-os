@@ -5,6 +5,7 @@ import {
   ERASURE_REFERENCE_PATTERN,
   erasureErrorMessage,
   erasureStateLabel,
+  erasureTracesLabel,
   parseErasureIds,
 } from "./media-erasure-format";
 
@@ -74,5 +75,34 @@ describe("the reference, the state and the sentences", () => {
     const sentences = codes.map(erasureErrorMessage);
     expect(new Set(sentences).size).toBe(codes.length);
     expect(sentences).not.toContain(erasureErrorMessage("something_else"));
+  });
+});
+
+describe("erasureTracesLabel: what the OS keeps of a picture the library no longer shows", () => {
+  const none = {
+    fileName: null,
+    facts: 0,
+    tags: 0,
+    runs: 0,
+    links: 0,
+    albumSightings: 0,
+    missing: 0,
+    shareLinks: 0,
+  };
+  it("names the tags, the record links and the share links, the rest as data", () => {
+    expect(
+      erasureTracesLabel({
+        ...none,
+        tags: 2,
+        links: 1,
+        shareLinks: 3,
+        facts: 1,
+      }),
+    ).toBe(
+      "Az OS-ben: 2 címke, 1 kapcsolat rekordhoz, 3 megosztó link, adatok",
+    );
+    expect(erasureTracesLabel({ ...none, missing: 1 })).toBe(
+      "Az OS-ben: adatok",
+    );
   });
 });

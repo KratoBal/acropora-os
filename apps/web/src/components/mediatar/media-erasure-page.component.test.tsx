@@ -61,12 +61,14 @@ const PREVIEW = {
   assets: [
     {
       id: A1,
+      shown: true,
       fileName: "IMG_0001.JPG",
       type: "IMAGE",
       takenAt: "2026-11-01T10:00:00.000Z",
     },
     {
       id: A2,
+      shown: true,
       fileName: "IMG_0002.JPG",
       type: "IMAGE",
       takenAt: "2026-11-02T11:30:00.000Z",
@@ -163,17 +165,66 @@ describe("MediaErasurePage: nothing goes without the preview and the question", 
     ).toBeTruthy();
   });
 
-  it("an id the library does not show is named, and nothing can be sent", async () => {
+  it("an id neither the library nor the OS knows is named, and nothing can be sent", async () => {
     api.preview.mockResolvedValue({ kind: "unknown", unknownAssetIds: [A2] });
     render(<MediaErasurePage />);
     fill(`${A1}\n${A2}`);
     fireEvent.click(screen.getByRole("button", { name: "Előnézet" }));
     expect(
       await screen.findByText(
-        new RegExp(`A fotótár ezeket nem mutatja.*${A2}`),
+        new RegExp(`sem a fotótár, sem az OS nem ismeri.*${A2}`),
       ),
     ).toBeTruthy();
     expect(sendButton().disabled).toBe(true);
+  });
+
+  it("a picture the library no longer shows but the OS keeps traces of is shown as such, with its traces, and can be sent (barracuda on #3349)", async () => {
+    api.preview.mockResolvedValue({
+      kind: "ok",
+      preview: {
+        assets: [
+          PREVIEW.assets[0],
+          {
+            id: A2,
+            shown: false,
+            traces: {
+              fileName: "vevo-akvarium.jpg",
+              facts: 1,
+              tags: 2,
+              runs: 0,
+              links: 1,
+              albumSightings: 1,
+              missing: 1,
+              shareLinks: 0,
+            },
+          },
+        ],
+        confirmHash: HASH,
+      },
+    });
+    render(<MediaErasurePage />);
+    fill(`${A1}\n${A2}`);
+    fireEvent.click(screen.getByRole("button", { name: "Előnézet" }));
+    expect(await screen.findByText("A fotótár már nem mutatja")).toBeTruthy();
+    expect(screen.getByText("vevo-akvarium.jpg")).toBeTruthy();
+    expect(
+      screen.getByText("Az OS-ben: 2 címke, 1 kapcsolat rekordhoz, adatok"),
+    ).toBeTruthy();
+    // only the shown picture asks for a thumbnail
+    expect(
+      [...document.querySelectorAll("img[data-asset]")].map((img) =>
+        img.getAttribute("data-asset"),
+      ),
+    ).toEqual([A1]);
+    fireEvent.click(sendButton());
+    fireEvent.click(screen.getByRole("button", { name: "Végleges törlés" }));
+    await waitFor(() =>
+      expect(api.request).toHaveBeenCalledWith("token-1", {
+        assetIds: [A1, A2],
+        reference: "T-17",
+        confirmHash: HASH,
+      }),
+    );
   });
 
   it("changing the list after a preview drops it: the old preview cannot be sent for new ids", async () => {
