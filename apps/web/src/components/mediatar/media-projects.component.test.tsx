@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/lib/api/client";
 import { MediaProjectPage } from "./media-project-page";
+import { projectFolderZip } from "./media-project-zip";
 import { MediaProjectsPage } from "./media-projects-page";
 
 /** A videós projektek képernyői (mediatar-projektek-s2): a lista, az új projekt ablaka és a projektlap. */
@@ -430,6 +431,46 @@ describe("the project page", () => {
       within(steps).getByText(/írd be: smb:\/\/nas\.belso\/projektek/),
     ).toBeTruthy();
     expect(within(steps).getByText(/Az OS nem ír a NAS-ra/)).toBeTruthy();
+  });
+
+  it("the folder's template downloads as <code>.zip, the same bytes as the zip module's (card 763fc725), and nothing goes to the server", async () => {
+    const blobs: Blob[] = [];
+    const createObjectURL = vi.fn((blob: Blob) => {
+      blobs.push(blob);
+      return "blob:mappa";
+    });
+    const revokeObjectURL = vi.fn();
+    Object.assign(URL, { createObjectURL, revokeObjectURL });
+    const downloads: string[] = [];
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        downloads.push(this.download);
+      });
+    try {
+      render(<MediaProjectPage projectId="p1" />);
+      await screen.findByRole("heading", { name: "Kalcium alapok" });
+      const steps = screen.getByRole("region", { name: "A mappa létrehozása" });
+      fireEvent.click(
+        within(steps).getByRole("button", { name: "Mappa letöltése (zip)" }),
+      );
+      expect(downloads).toEqual(["2026-12-kalcium-alapok.zip"]);
+      expect(blobs[0]!.type).toBe("application/zip");
+      const sent = new Uint8Array(await blobs[0]!.arrayBuffer());
+      const expected = projectFolderZip("2026-12-kalcium-alapok").bytes;
+      // the DOS time can differ by a second between the two builds: compare the length and the names' bytes
+      expect(sent.length).toBe(expected.length);
+      expect(new TextDecoder().decode(sent)).toContain(
+        "2026-12-kalcium-alapok/10_licenc/.keep",
+      );
+      expect(revokeObjectURL).toHaveBeenCalledWith("blob:mappa");
+      expect(api.updateProject).not.toHaveBeenCalled();
+      expect(
+        within(steps).getByText(/csomagold ki a\(z\) 2026 mappába/),
+      ).toBeTruthy();
+    } finally {
+      click.mockRestore();
+    }
   });
 
   it("without a NAS root it says so and shows only the path relative to the store", async () => {

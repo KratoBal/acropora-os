@@ -28,6 +28,7 @@ import { ApiError } from "@/lib/api/client";
 import { mediatarApi } from "@/lib/api/mediatar";
 import { MediaDetail } from "./media-detail";
 import { MediaProjectAssets } from "./media-project-assets";
+import { projectFolderZip } from "./media-project-zip";
 import { MEDIATAR_PROJECTS_PATH } from "./media-projects-page";
 import {
   PROJECT_STATUS_LABELS,
@@ -407,6 +408,20 @@ export function MediaProjectPage({ projectId }: { projectId: string }) {
             <li key={step}>{step}</li>
           ))}
         </ol>
+        {/* the same folders as a zip (card 763fc725): unpacked in the year's folder, it is the project's folder with its eleven */}
+        <div className="flex flex-wrap items-center gap-3">
+          <PilotButton
+            variant="secondary"
+            onClick={() => downloadFolderZip(project.code)}
+          >
+            Mappa letöltése (zip)
+          </PilotButton>
+          <p className="text-xs text-pilot-grey-600">
+            Vagy egyben: a zipet csomagold ki a(z){" "}
+            {project.relativePath.split("/")[0]} mappába, és kész a(z){" "}
+            {project.code} mappa a {project.folders.length} almappával.
+          </p>
+        </div>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-xs font-medium text-pilot-grey-500">
             A {project.folders.length} almappa
@@ -443,4 +458,17 @@ export function MediaProjectPage({ projectId }: { projectId: string }) {
       ) : null}
     </PilotThemeRoot>
   );
+}
+
+/** The project folder's template as a zip, saved by the browser (nothing goes to the server or the NAS). */
+function downloadFolderZip(code: string): void {
+  const { fileName, bytes } = projectFolderZip(code);
+  const url = URL.createObjectURL(
+    new Blob([bytes as BlobPart], { type: "application/zip" }),
+  );
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  link.click();
+  URL.revokeObjectURL(url);
 }
