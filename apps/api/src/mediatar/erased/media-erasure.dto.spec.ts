@@ -27,7 +27,7 @@ describe("an erasure request's shape", () => {
     assert.deepEqual(
       await errors({
         assetIds: [ID],
-        reference: "LEVEL-2026/12.08_a",
+        reference: "LEVEL-2026/12.08",
         confirmHash: HASH,
       }),
       [],
@@ -38,6 +38,9 @@ describe("an erasure request's shape", () => {
     for (const reference of [
       "Kovács Béla",
       "Kovacs Bela",
+      // a name without accents and spaces passed the earlier pattern (card 20c3dbe9)
+      "Kovacs.Janos",
+      "kovacs-janos",
       "kovács",
       "x".repeat(41),
       "",

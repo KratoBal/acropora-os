@@ -1,3 +1,4 @@
+import { MEDIA_ERASURE_REFERENCE_PATTERN } from "@acropora/types";
 import type {
   MediaErasureRecord,
   MediaErasureTraces,
@@ -6,8 +7,8 @@ import type {
 /** Egy kérés legfeljebb ennyi képet töröl (a szerver is ennyit enged). */
 export const ERASURE_MAX_ASSETS = 50;
 
-/** A hivatkozás zárt alakja: egy ügy- vagy levélazonosító, sosem név (a szerverével azonos minta). */
-export const ERASURE_REFERENCE_PATTERN = /^[A-Za-z0-9._/-]{1,40}$/;
+/** A hivatkozás alakja: ügy- vagy dátumazonosító, sosem név. A szerverével azonos konstans (kártya 20c3dbe9). */
+export const ERASURE_REFERENCE_PATTERN = MEDIA_ERASURE_REFERENCE_PATTERN;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 

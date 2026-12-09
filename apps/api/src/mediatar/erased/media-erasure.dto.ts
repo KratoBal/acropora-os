@@ -1,3 +1,4 @@
+import { MEDIA_ERASURE_REFERENCE_PATTERN } from "@acropora/types";
 import {
   ArrayMaxSize,
   ArrayMinSize,
@@ -24,14 +25,15 @@ export class MediaErasurePreviewDto {
 
 /**
  * AN ERASURE REQUEST (os-mediatar-eltunt-kepek PR 3b): the library ids of the pictures, and a short reference to the person's request.
- * The reference is a closed pattern (a ticket or letter id), so a name cannot slip in (barracuda 69045). The `confirmHash` is the one the
- * preview answered for these pictures (card e3c2977b): the request goes only for pictures that were shown as they are now.
+ * The reference is a ticket or date id (`MEDIA_ERASURE_REFERENCE_PATTERN`, card 20c3dbe9): a name is unlikely to fit, not impossible.
+ * The `confirmHash` is the one the preview answered for these pictures (card e3c2977b): the request goes only for pictures that were
+ * shown as they are now.
  */
 export class MediaErasureRequestDto extends MediaErasurePreviewDto {
   @IsString()
-  @Matches(/^[A-Za-z0-9._/-]{1,40}$/, {
+  @Matches(MEDIA_ERASURE_REFERENCE_PATTERN, {
     message:
-      "reference is a short id of the request (letters, digits, . _ / -, at most 40), never a name",
+      "reference is a ticket or date id (an optional upper-case prefix and a dash, then digits with . / -; at most 40), never a name",
   })
   reference!: string;
 

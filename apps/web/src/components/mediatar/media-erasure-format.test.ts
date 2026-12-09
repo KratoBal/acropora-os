@@ -42,11 +42,14 @@ describe("parseErasureIds: the typed ids", () => {
 });
 
 describe("the reference, the state and the sentences", () => {
-  it("the reference is the server's closed pattern: a ticket id passes, a name does not", () => {
-    expect(ERASURE_REFERENCE_PATTERN.test("LEVEL-2026/12.08_a")).toBe(true);
+  it("the reference is the server's own pattern (card 20c3dbe9): a ticket or date id passes, a name does not", () => {
+    for (const id of ["LEVEL-2026/12.08", "JEGY-4512", "2026-12-08"])
+      expect(ERASURE_REFERENCE_PATTERN.test(id)).toBe(true);
     for (const name of [
       "Kovács Béla",
       "Kovacs Bela",
+      "Kovacs.Janos",
+      "kovacs-janos",
       "kovács",
       "x".repeat(41),
       "",
