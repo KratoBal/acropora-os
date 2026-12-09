@@ -27,6 +27,10 @@ import { MediaProjectService } from "./media-project.service.js";
 import { MediaLinkService } from "./media-link.service.js";
 import { MediaDownloadController } from "./media-download.controller.js";
 import { MediaDownloadRepository } from "./media-download.repository.js";
+import {
+  MediaPreviewVolume,
+  MediaPreviewVolumeRepository,
+} from "./media-preview-volume.js";
 import { MediaDownloadService } from "./media-download.service.js";
 import { MediaShareController } from "./media-share.controller.js";
 import { MediaShareLogController } from "./media-share-log.controller.js";
@@ -110,6 +114,9 @@ import { mediaUploaderFromEnv } from "./upload/media-uploader.provider.js";
     MediaLinkService,
     // the share links (os-mediatar-menu): the public address receivers open; in the stub mode a made-up one that opens nothing
     MediaDownloadRepository,
+    // the volume of preview-size pictures per person, one audit row at each level (card 312cc583, barracuda's P3)
+    MediaPreviewVolumeRepository,
+    MediaPreviewVolume,
     MediaDownloadService,
     MediaShareRepository,
     {

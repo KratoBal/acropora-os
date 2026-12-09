@@ -19,6 +19,7 @@ import {
 } from "./immich-upload.client.js";
 import type { MediaUploadRepository } from "./media-upload.repository.js";
 import {
+  isTransient,
   generatedName,
   MediaUploadService,
   takenAt,
@@ -46,16 +47,36 @@ class FakeUploader extends ImmichUploader {
     this.sent.push({ file, bytes: await readFile(file.path) });
     return { id: ASSET, duplicate: this.duplicate };
   }
+  albumCalls = 0;
+  /** Answers for the next album calls, in order; when it is empty the `album` field answers. */
+  albumQueue: (ImmichAlbumAddAnswer | Error)[] = [];
   async addToAlbum() {
-    if (this.album instanceof Error) throw this.album;
-    return this.album;
+    this.albumCalls += 1;
+    const next = this.albumQueue.length ? this.albumQueue.shift()! : this.album;
+    if (next instanceof Error) throw next;
+    return next;
   }
 }
 
-function fakeRepository() {
+function fakeRepository(orphanWriteFails = false) {
   const rows: { userId: string; result: MediaUploadResult; bytes: number }[] =
     [];
+  const orphans: {
+    userId: string;
+    picture: { assetId: string; status: string; fileName: string };
+    bytes: number;
+    reason: string;
+  }[] = [];
   const repository = {
+    recordOrphan: async (
+      userId: string,
+      picture: { assetId: string; status: string; fileName: string },
+      bytes: number,
+      reason: string,
+    ) => {
+      if (orphanWriteFails) throw new Error("the audit table is down");
+      orphans.push({ userId, picture, bytes, reason });
+    },
     record: async (
       userId: string,
       result: MediaUploadResult,
@@ -64,7 +85,7 @@ function fakeRepository() {
       rows.push({ userId, result, bytes });
     },
   } as unknown as MediaUploadRepository;
-  return { repository, rows };
+  return { repository, rows, orphans };
 }
 
 async function jpegWithGps(): Promise<Buffer> {
@@ -159,17 +180,87 @@ describe("MediaUploadService.upload", () => {
     assert.ok(await gone(file.path));
   });
 
-  it("the album refusing the picture fails the upload, records nothing, and deletes the file", async () => {
+  it("the album refusing the picture fails the upload, is NOT tried again, records no normal row but ONE orphan row (the picture is in the library), and deletes the file", async () => {
     const uploader = new FakeUploader();
     uploader.album = new ImmichApiError("forbidden", "no_permission");
-    const { repository, rows } = fakeRepository();
+    const { repository, rows, orphans } = fakeRepository();
     const file = await temp(await jpegWithGps());
     await assert.rejects(
       new MediaUploadService(uploader, null, repository).upload("u1", file),
       ImmichApiError,
     );
     assert.equal(rows.length, 0);
+    assert.equal(uploader.albumCalls, 1, "a refusal is final: no second try");
+    assert.equal(orphans.length, 1);
+    assert.equal(orphans[0]!.userId, "u1");
+    assert.equal(orphans[0]!.picture.assetId, ASSET);
+    assert.equal(orphans[0]!.picture.status, "created");
+    assert.equal(orphans[0]!.reason, "forbidden");
+    assert.equal(orphans[0]!.bytes, file.size);
     assert.ok(await gone(file.path));
+  });
+
+  // barracuda's P3 (card 312cc583): the second call failing left the picture in the uploader's own library, albumless, and with no audit row at all
+  it("an album call that may pass (the library did not answer) is tried once more: the second answer decides, and a picture that gets in is a normal row, no orphan", async () => {
+    const uploader = new FakeUploader();
+    uploader.albumQueue = [new ImmichApiError("timeout", "PUT"), "added"];
+    const { repository, rows, orphans } = fakeRepository();
+    const file = await temp(await jpegWithGps());
+    const result = await new MediaUploadService(
+      uploader,
+      null,
+      repository,
+    ).upload("u1", file);
+    assert.equal(uploader.albumCalls, 2);
+    assert.equal(result.album, "added");
+    assert.equal(rows.length, 1);
+    assert.equal(orphans.length, 0);
+  });
+
+  it("an album call that fails twice (the library stays down) is an orphan row with the reason, the error goes on, and the file is deleted", async () => {
+    const uploader = new FakeUploader();
+    uploader.album = new ImmichApiError("upstream_error", "PUT 503", 503);
+    const { repository, rows, orphans } = fakeRepository();
+    const file = await temp(await jpegWithGps());
+    await assert.rejects(
+      new MediaUploadService(uploader, null, repository).upload("u1", file),
+      (e: Error) => e instanceof ImmichApiError && e.code === "upstream_error",
+    );
+    assert.equal(uploader.albumCalls, 2, "tried once more, not more than once");
+    assert.equal(rows.length, 0);
+    assert.deepEqual(
+      orphans.map((o) => [o.picture.assetId, o.reason]),
+      [[ASSET, "upstream_error"]],
+    );
+    assert.ok(await gone(file.path));
+  });
+
+  it("a duplicate of an albumless picture that gets into the album now is a normal row (the same bytes sent again heal the orphan)", async () => {
+    const uploader = new FakeUploader();
+    uploader.duplicate = true;
+    uploader.album = "added";
+    const { repository, rows, orphans } = fakeRepository();
+    const file = await temp(await jpegWithGps());
+    const result = await new MediaUploadService(
+      uploader,
+      null,
+      repository,
+    ).upload("u1", file);
+    assert.equal(result.status, "duplicate");
+    assert.equal(result.album, "added");
+    assert.equal(rows.length, 1);
+    assert.equal(orphans.length, 0);
+  });
+
+  it("the audit row of an orphan failing to write does not hide the album error: the caller still gets the album's error", async () => {
+    const uploader = new FakeUploader();
+    uploader.album = new ImmichApiError("forbidden", "no_permission");
+    const { repository } = fakeRepository(true);
+    const file = await temp(await jpegWithGps());
+    await assert.rejects(
+      new MediaUploadService(uploader, null, repository).upload("u1", file),
+      (e: Error) => e instanceof ImmichApiError && e.code === "forbidden",
+    );
   });
 
   it("REFUSES at the call when the upload album is the tagging album, whatever the start said (barracuda 68789)", async () => {
@@ -256,5 +347,19 @@ describe("generatedName and takenAt", () => {
       "not in the future",
     );
     assert.equal(takenAt("315532800000", now), now, "not before 1990");
+  });
+});
+
+describe("isTransient", () => {
+  it("the library not answering or answering badly may pass; a refusal, an unknown key and a missing album will not", () => {
+    for (const code of [
+      "unreachable",
+      "timeout",
+      "upstream_error",
+      "bad_response",
+    ] as const)
+      assert.equal(isTransient(new ImmichApiError(code)), true, code);
+    for (const code of ["unauthorized", "forbidden", "not_found"] as const)
+      assert.equal(isTransient(new ImmichApiError(code)), false, code);
   });
 });
