@@ -205,6 +205,9 @@ describe("SftpProjectFolderWriter over a real SFTP server", () => {
   let port = 0;
   const passwordsSeen: string[] = [];
   const mkdirs: string[] = [];
+  // the connections logged in at once (barracuda 69542: one SSH connection to the NAS at a time)
+  let active = 0;
+  let mostAtOnce = 0;
 
   const attrsOf = (path: string, follow: boolean) => {
     const found = follow ? statSync(path) : lstatSync(path);
@@ -256,6 +259,11 @@ describe("SftpProjectFolderWriter over a real SFTP server", () => {
             });
           });
         });
+        client.on("ready", () => {
+          active += 1;
+          mostAtOnce = Math.max(mostAtOnce, active);
+        });
+        client.on("close", () => (active = Math.max(0, active - 1)));
         client.on("error", () => {});
       },
     );
@@ -337,6 +345,32 @@ describe("SftpProjectFolderWriter over a real SFTP server", () => {
     } finally {
       rmSync(outside, { recursive: true, force: true });
     }
+  });
+
+  it("calls at once go one after the other: the NAS never sees two logged-in connections from the API", async () => {
+    const one = writer();
+    mostAtOnce = 0;
+    const answers = await Promise.all([
+      one.look(CODE),
+      one.look(CODE),
+      one.make(CODE),
+    ]);
+    assert.ok(answers.every((a) => a.state === "complete"));
+    assert.equal(mostAtOnce, 1);
+  });
+
+  it("a failed call does not hold up the next one", async () => {
+    const one = writer({ root: "/nincs-ilyen" });
+    const [first, second] = await Promise.allSettled([
+      one.make(CODE),
+      one.look(CODE),
+    ]);
+    assert.equal(first.status, "rejected");
+    assert.equal(second.status, "rejected");
+    assert.equal(
+      (second as PromiseRejectedResult).reason.reason,
+      "root_missing",
+    );
   });
 
   it("another host key: host_key, and the password is never sent", async () => {
