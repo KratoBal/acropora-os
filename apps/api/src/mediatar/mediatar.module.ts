@@ -21,6 +21,8 @@ import {
   MEDIA_PROJECTS_ROOT,
   mediaProjectsRoot,
 } from "./media-project.config.js";
+import { MEDIA_PROJECT_NAS } from "./media-project-nas.config.js";
+import { mediaProjectNasWriter } from "./media-project-nas.provider.js";
 import { MediaProjectController } from "./media-project.controller.js";
 import { MediaProjectRepository } from "./media-project.repository.js";
 import { MediaProjectService } from "./media-project.service.js";
@@ -161,6 +163,8 @@ import { MediaVideoUploadSweeper } from "./video-upload/media-video-upload.sweep
       provide: MEDIA_PROJECTS_ROOT,
       useFactory: () => mediaProjectsRoot(process.env.MEDIATAR_PROJECTS_ROOT),
     },
+    // the project folder writer (card ac6f3a34): null unless MEDIATAR_NAS_FOLDERS_ENABLED is exactly true AND every setting is right
+    { provide: MEDIA_PROJECT_NAS, useFactory: () => mediaProjectNasWriter() },
     // the scheduled tagging (plan point 5): OFF unless MEDIA_TAGGING_ENABLED is exactly true
     MediaTaggingBatchService,
     MediaTaggingScheduler,

@@ -41,6 +41,8 @@ const api = vi.hoisted(() => ({
   projectAssets: vi.fn(),
   assetProject: vi.fn(),
   tagVocabulary: vi.fn(),
+  projectNasFolder: vi.fn(),
+  makeProjectNasFolder: vi.fn(),
 }));
 vi.mock("@/lib/api/mediatar", () => ({ mediatarApi: api }));
 const auth = vi.hoisted(() => ({
@@ -97,6 +99,13 @@ beforeEach(() => {
   auth.permissions = undefined;
   api.projects.mockResolvedValue(list([project()]));
   api.project.mockResolvedValue(project());
+  // the NAS folder (ac6f3a34): off unless a test says otherwise, as on a server without the writer
+  api.projectNasFolder.mockResolvedValue({
+    state: "off",
+    missing: [],
+    made: [],
+    reason: null,
+  });
   // the picture sections of the project page (mediatar-projektek-s3): empty folders and no vocabulary by default
   api.projectAssets.mockImplementation(
     async (_token: string, _id: string, query: { folder: string }) => ({
@@ -659,5 +668,130 @@ describe("the project page", () => {
     render(<MediaProjectPage projectId="p1" />);
     await screen.findByText("Nincs jogosultságod a Mediatárhoz");
     expect(api.project).not.toHaveBeenCalled();
+  });
+});
+
+describe("the project page: the folder on the NAS (ac6f3a34)", () => {
+  const PROJECT_DIR = "2026/2026-12-kalcium-alapok";
+  const section = () =>
+    screen.getByRole("region", { name: "A mappa létrehozása" });
+
+  it("the writer off: no NAS line, the page says the OS does not write to the NAS, and nothing is made", async () => {
+    render(<MediaProjectPage projectId="p1" />);
+    await screen.findByRole("heading", { name: "Kalcium alapok" });
+    await waitFor(() =>
+      expect(api.projectNasFolder).toHaveBeenCalledWith(
+        "token-1",
+        "p1",
+        expect.anything(),
+      ),
+    );
+    expect(section().textContent).toContain("Az OS nem ír a NAS-ra");
+    expect(
+      within(section()).queryByRole("button", { name: "Létrehozás a NAS-on" }),
+    ).toBeNull();
+    expect(api.makeProjectNasFolder).not.toHaveBeenCalled();
+  });
+
+  it("a failed look reads as off (the hand-made way stays), not as an error", async () => {
+    api.projectNasFolder.mockRejectedValue(new ApiError("x", 500));
+    render(<MediaProjectPage projectId="p1" />);
+    await screen.findByRole("heading", { name: "Kalcium alapok" });
+    await waitFor(() => expect(api.projectNasFolder).toHaveBeenCalled());
+    expect(section().textContent).toContain("Az OS nem ír a NAS-ra");
+    expect(within(section()).queryByRole("alert")).toBeNull();
+  });
+
+  it("complete: says the folder is there, offers nothing to make, and the zip stays", async () => {
+    api.projectNasFolder.mockResolvedValue({
+      state: "complete",
+      missing: [],
+      made: [],
+      reason: null,
+    });
+    render(<MediaProjectPage projectId="p1" />);
+    await screen.findByRole("heading", { name: "Kalcium alapok" });
+    expect(
+      await within(section()).findByText("A mappa megvan a NAS-on"),
+    ).toBeTruthy();
+    expect(section().textContent).not.toContain("Az OS nem ír a NAS-ra");
+    expect(
+      within(section()).queryByRole("button", { name: "Létrehozás a NAS-on" }),
+    ).toBeNull();
+    expect(
+      within(section()).getByRole("button", { name: "Mappa letöltése (zip)" }),
+    ).toBeTruthy();
+  });
+
+  it("partial: names what is missing, and the button makes it and shows what the OS made", async () => {
+    api.projectNasFolder.mockResolvedValue({
+      state: "partial",
+      missing: [`${PROJECT_DIR}/05_zene`],
+      made: [],
+      reason: null,
+    });
+    api.makeProjectNasFolder.mockResolvedValue({
+      state: "complete",
+      missing: [],
+      made: [`${PROJECT_DIR}/05_zene`],
+      reason: null,
+    });
+    render(<MediaProjectPage projectId="p1" />);
+    await screen.findByRole("heading", { name: "Kalcium alapok" });
+    expect(
+      await within(section()).findByText("A NAS-on 1 almappa hiányzik."),
+    ).toBeTruthy();
+    fireEvent.click(
+      within(section()).getByRole("button", { name: "Létrehozás a NAS-on" }),
+    );
+    expect(
+      await within(section()).findByText("Az OS most hozta létre: 1 mappa."),
+    ).toBeTruthy();
+    expect(api.makeProjectNasFolder).toHaveBeenCalledWith("token-1", "p1");
+  });
+
+  it("failed: an alert with the reason, the hand-made way, a retry, and the zip", async () => {
+    api.projectNasFolder.mockResolvedValue({
+      state: "failed",
+      missing: [],
+      made: [],
+      reason: "host_key",
+    });
+    render(<MediaProjectPage projectId="p1" />);
+    await screen.findByRole("heading", { name: "Kalcium alapok" });
+    const alert = await within(section()).findByRole("alert");
+    expect(alert.textContent).toContain(
+      "A mappát az OS most nem tudta létrehozni a NAS-on",
+    );
+    expect(alert.textContent).toContain("más azonosító kulccsal válaszolt");
+    expect(alert.textContent).toContain("Hozd létre kézzel");
+    expect(
+      within(alert).getByRole("button", { name: "Újrapróbálás" }),
+    ).toBeTruthy();
+    expect(
+      within(section()).getByRole("button", { name: "Mappa letöltése (zip)" }),
+    ).toBeTruthy();
+  });
+
+  it("an archived project with its folder missing: says so, and offers no button", async () => {
+    api.project.mockResolvedValue(
+      project({ archivedAt: "2026-12-09T10:00:00.000Z" }),
+    );
+    api.projectNasFolder.mockResolvedValue({
+      state: "missing",
+      missing: [PROJECT_DIR],
+      made: [],
+      reason: null,
+    });
+    render(<MediaProjectPage projectId="p1" />);
+    await screen.findByRole("heading", { name: "Kalcium alapok" });
+    expect(
+      await within(section()).findByText(
+        /Archivált projekt mappáját az OS nem hozza létre/,
+      ),
+    ).toBeTruthy();
+    expect(
+      within(section()).queryByRole("button", { name: "Létrehozás a NAS-on" }),
+    ).toBeNull();
   });
 });

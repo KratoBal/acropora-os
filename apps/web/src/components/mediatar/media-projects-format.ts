@@ -1,6 +1,8 @@
 import {
   MEDIA_PROJECT_TITLE_MAX,
   mediaProjectTitleProblem,
+  type MediaProjectNasFailure,
+  type MediaProjectNasFolder,
   type MediaProjectStatus,
   type MediaProjectView,
 } from "@acropora/types";
@@ -98,4 +100,24 @@ export function folderSteps(project: MediaProjectView): string[] {
     `Hozd létre benne a(z) ${project.code} mappát: pontosan ez a név, kisbetűvel.`,
     `A ${project.code} mappában hozd létre a ${project.folders.length} almappát (az alábbi lista soronként egy név).`,
   ];
+}
+
+/** Miért nem készült el a mappa a NAS-on, egy mondatban (a szerver okából, ac6f3a34). */
+export const NAS_FAILURE_TEXT: Record<MediaProjectNasFailure, string> = {
+  unreachable: "A NAS nem válaszolt (hálózat, vagy a gép nem elérhető).",
+  login: "A NAS nem engedte be az OS NAS-felhasználóját.",
+  host_key:
+    "A NAS más azonosító kulccsal válaszolt, mint ami be van állítva, ezért az OS biztonsági okból nem lépett be.",
+  root_missing: "A projektek megosztás nem található a NAS-on.",
+  not_a_folder:
+    "Egy mappa helyén fájl vagy hivatkozás áll a NAS-on: az OS ezt nem írja felül.",
+  write_failed: "A NAS nem engedte létrehozni a mappát.",
+};
+
+/** Hány mappa hiányzik, magyarul (a projekt mappája maga is egy). */
+export function nasMissingText(folder: MediaProjectNasFolder): string {
+  const count = folder.missing.length;
+  return folder.state === "missing"
+    ? `A projekt mappája még nincs meg a NAS-on (${count} mappa hiányzik vele együtt).`
+    : `A NAS-on ${count} almappa hiányzik.`;
 }

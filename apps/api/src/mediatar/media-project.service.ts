@@ -3,6 +3,7 @@ import {
   Inject,
   Injectable,
   InternalServerErrorException,
+  Logger,
   NotFoundException,
 } from "@nestjs/common";
 import {
@@ -22,6 +23,7 @@ import {
   type MediaProjectLibraryFolder,
   type MediaProjectCreateResult,
   type MediaProjectList,
+  type MediaProjectNasFolder,
   type MediaProjectStatus,
   type MediaProjectUpdateInput,
   type MediaProjectView,
@@ -33,6 +35,11 @@ import {
   MEDIA_PROJECTS_ROOT,
   type MediaProjectsRoot,
 } from "./media-project.config.js";
+import { MEDIA_PROJECT_NAS } from "./media-project-nas.config.js";
+import {
+  MediaProjectFolderWriter,
+  MediaProjectNasError,
+} from "./media-project-nas.writer.js";
 import {
   MediaProjectRepository,
   type MediaProjectRow,
@@ -50,14 +57,23 @@ import { httpFor } from "./mediatar.service.js";
  * by the file's path and nothing else: a file belongs to a project when it lies in `YYYY/code/<folder>/` exactly
  * (`mediaProjectOfPath`) AND the library read it from an external library (an upload is never a NAS project file). The library is asked
  * by the path to narrow the fetch; its match is loose, so every path is checked here again.
+ *
+ * THE FOLDER ON THE NAS (card ac6f3a34): with the writer switched on (`MEDIATAR_NAS_FOLDERS_ENABLED`), making a project also makes its
+ * folder and the eleven subfolders over SFTP, and a second save of the same project fills in what is missing. The folder is never a
+ * condition of the project: when the NAS cannot be reached or refuses, the project is made all the same, and the answer says why the
+ * folder was not (the screen then shows the hand-made way and the zip).
  */
 @Injectable()
 export class MediaProjectService {
+  private readonly logger = new Logger("MediaProjectService");
+
   constructor(
     private readonly projects: MediaProjectRepository,
     @Inject(MEDIA_PROJECTS_ROOT)
     private readonly root: MediaProjectsRoot | null,
     private readonly library: ImmichClient,
+    @Inject(MEDIA_PROJECT_NAS)
+    private readonly nas: MediaProjectFolderWriter | null = null,
   ) {}
 
   /** The active projects; `archived` asks for the archived ones only (an archived project is kept, not deleted, so its code stays taken). */
@@ -93,13 +109,13 @@ export class MediaProjectService {
         code: "project_code",
       });
     const there = await this.projects.findByCode(code);
-    if (there) return { created: false, project: this.view(there) };
+    if (there) return this.answer(false, there);
     const made = await this.projects.create({
       code,
       title,
       createdById: userId,
     });
-    if (made) return { created: true, project: this.view(made) };
+    if (made) return this.answer(true, made);
     // made by someone else between the check and the write: theirs is the answer
     const theirs = await this.projects.findByCode(code);
     if (!theirs)
@@ -107,7 +123,73 @@ export class MediaProjectService {
         message: "the project's code was taken, and no project has it",
         code: "project_conflict",
       });
-    return { created: false, project: this.view(theirs) };
+    return this.answer(false, theirs);
+  }
+
+  /** The project's folder on the NAS as it is now; nothing written. `off` while the writer is off. */
+  async nasFolder(id: string): Promise<MediaProjectNasFolder> {
+    const row = await this.projects.find(id);
+    if (!row) throw notFound();
+    return this.folder(row, false);
+  }
+
+  /** Makes what is missing of the project's folder on the NAS (a folder there is left as it is); an archived project's is not touched. */
+  async makeNasFolder(id: string): Promise<MediaProjectNasFolder> {
+    const row = await this.projects.find(id);
+    if (!row) throw notFound();
+    if (row.archivedAt)
+      throw new BadRequestException({
+        message: "an archived project's folder is not made",
+        code: "project_archived",
+      });
+    return this.folder(row, true);
+  }
+
+  /** The create answer: an active project's folder is made (or filled in) on the way; an archived one's is only looked at. */
+  private async answer(
+    created: boolean,
+    row: MediaProjectRow,
+  ): Promise<MediaProjectCreateResult> {
+    return {
+      created,
+      project: this.view(row),
+      nasFolder: await this.folder(row, row.archivedAt === null),
+    };
+  }
+
+  /** Never throws for the NAS: a failure is the answer's `failed` with its reason (and a log line with the code, never a setting). */
+  private async folder(
+    row: MediaProjectRow,
+    write: boolean,
+  ): Promise<MediaProjectNasFolder> {
+    if (!this.nas) return { state: "off", missing: [], made: [], reason: null };
+    try {
+      const result = write
+        ? await this.nas.make(row.code)
+        : await this.nas.look(row.code);
+      if (result.made.length > 0)
+        this.logger.log(
+          `the folder of project ${row.code} on the NAS: made ${result.made.length}, now ${result.state}`,
+        );
+      return result;
+    } catch (error) {
+      // the project is saved already: an error of the folder is never the save's (the answer says the folder failed)
+      if (!(error instanceof MediaProjectNasError)) {
+        this.logger.error(
+          `the folder of project ${row.code} on the NAS: an unexpected ${error instanceof Error ? error.name : "error"}`,
+        );
+        return {
+          state: "failed",
+          missing: [],
+          made: [],
+          reason: "write_failed",
+        };
+      }
+      this.logger.warn(
+        `the folder of project ${row.code} on the NAS: ${error.reason}${error.at ? ` at ${error.at}` : ""}`,
+      );
+      return { state: "failed", missing: [], made: [], reason: error.reason };
+    }
   }
 
   /** One page of a project folder's files in the library, newest first; only the files that lie exactly in this folder. */

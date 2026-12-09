@@ -10,6 +10,10 @@ import type {
   MediaLibraryPathPage,
 } from "./immich.client.js";
 import { mediaProjectsRoot } from "./media-project.config.js";
+import {
+  MediaProjectFolderWriter,
+  MediaProjectNasError,
+} from "./media-project-nas.writer.js";
 import type {
   MediaProjectRepository,
   MediaProjectRow,
@@ -497,5 +501,132 @@ describe("MediaProjectService: the library's files", () => {
     await service.update("p1", { publishedRender: null }, "u1");
     assert.equal(asked.length, before);
     assert.deepEqual(calls.at(-1)![2], { publishedRenderAssetId: null });
+  });
+});
+
+describe("MediaProjectService: the folder on the NAS (card ac6f3a34)", () => {
+  const COMPLETE = {
+    state: "complete" as const,
+    missing: [],
+    made: ["2026", "2026/2026-12-kalcium-alapok"],
+    reason: null,
+  };
+  /** A writer that answers `result`, or throws it; every call is written down. */
+  function fakeNas(result: unknown) {
+    const calls: string[] = [];
+    const answer = async (kind: string, code: string) => {
+      calls.push(`${kind} ${code}`);
+      if (result instanceof Error) throw result;
+      return result as typeof COMPLETE;
+    };
+    const nas = {
+      look: (code: string) => answer("look", code),
+      make: (code: string) => answer("make", code),
+    } as unknown as MediaProjectFolderWriter;
+    return { calls, nas };
+  }
+
+  it("without the writer: the project is made, and the folder is off", async () => {
+    const { repo } = fakeRepo({});
+    const result = await new MediaProjectService(repo, ROOT, NO_LIBRARY).create(
+      { title: "Kalcium alapok", month: "2026-12" },
+      "u1",
+    );
+    assert.equal(result.created, true);
+    assert.deepEqual(result.nasFolder, {
+      state: "off",
+      missing: [],
+      made: [],
+      reason: null,
+    });
+  });
+
+  it("with the writer: a new project's folder is made, and the answer is the writer's", async () => {
+    const { repo } = fakeRepo({});
+    const { calls, nas } = fakeNas(COMPLETE);
+    const result = await new MediaProjectService(
+      repo,
+      ROOT,
+      NO_LIBRARY,
+      nas,
+    ).create({ title: "Kalcium alapok", month: "2026-12" }, "u1");
+    assert.equal(result.created, true);
+    assert.deepEqual(calls, ["make 2026-12-kalcium-alapok"]);
+    assert.deepEqual(result.nasFolder, COMPLETE);
+  });
+
+  it("the same project saved again fills its folder in; an archived one's is only looked at", async () => {
+    const active = fakeNas(COMPLETE);
+    await new MediaProjectService(
+      fakeRepo({ byCode: [row({ id: "p9" })] }).repo,
+      ROOT,
+      NO_LIBRARY,
+      active.nas,
+    ).create({ title: "Kalcium alapok", month: "2026-12" }, "u1");
+    assert.deepEqual(active.calls, ["make 2026-12-kalcium-alapok"]);
+    const archived = fakeNas(COMPLETE);
+    await new MediaProjectService(
+      fakeRepo({ byCode: [row({ archivedAt: AT })] }).repo,
+      ROOT,
+      NO_LIBRARY,
+      archived.nas,
+    ).create({ title: "Kalcium alapok", month: "2026-12" }, "u1");
+    assert.deepEqual(archived.calls, ["look 2026-12-kalcium-alapok"]);
+  });
+
+  it("the NAS failing never fails the project: it is made, and the answer says the folder failed and why", async () => {
+    for (const [thrown, reason] of [
+      [new MediaProjectNasError("unreachable"), "unreachable"],
+      [new MediaProjectNasError("not_a_folder", "2026"), "not_a_folder"],
+      [new TypeError("something else"), "write_failed"],
+    ] as const) {
+      const { repo, calls } = fakeRepo({});
+      const result = await new MediaProjectService(
+        repo,
+        ROOT,
+        NO_LIBRARY,
+        fakeNas(thrown).nas,
+      ).create({ title: "Kalcium alapok", month: "2026-12" }, "u1");
+      assert.equal(result.created, true, reason);
+      assert.ok(
+        calls.some((c) => c[0] === "create"),
+        reason,
+      );
+      assert.deepEqual(
+        result.nasFolder,
+        { state: "failed", missing: [], made: [], reason },
+        reason,
+      );
+    }
+  });
+
+  it("the look and the make by the project's id: the look writes nothing, an archived project's folder is not made, an unknown id is 404", async () => {
+    const { calls, nas } = fakeNas(COMPLETE);
+    const service = new MediaProjectService(
+      fakeRepo({}).repo,
+      ROOT,
+      NO_LIBRARY,
+      nas,
+    );
+    await service.nasFolder("p1");
+    await service.makeNasFolder("p1");
+    assert.deepEqual(calls, [
+      "look 2026-12-kalcium-alapok",
+      "make 2026-12-kalcium-alapok",
+    ]);
+    await assert.rejects(service.nasFolder("nincs"), { status: 404 });
+    const archivedRepo = fakeRepo({}).repo;
+    archivedRepo.find = async () => row({ archivedAt: AT });
+    const archived = fakeNas(COMPLETE);
+    await assert.rejects(
+      new MediaProjectService(
+        archivedRepo,
+        ROOT,
+        NO_LIBRARY,
+        archived.nas,
+      ).makeNasFolder("p1"),
+      { status: 400 },
+    );
+    assert.deepEqual(archived.calls, []);
   });
 });

@@ -1236,6 +1236,8 @@ export type {
 export {
   MEDIA_PROJECT_FOLDERS,
   MEDIA_PROJECT_LIBRARY_FOLDERS,
+  MEDIA_PROJECT_NAS_FAILURES,
+  MEDIA_PROJECT_NAS_STATES,
   MEDIA_PROJECT_SLUG_MAX,
   MEDIA_PROJECT_STATUSES,
   MEDIA_PROJECT_TITLE_MAX,
@@ -1257,6 +1259,9 @@ export type {
   MediaProjectFolder,
   MediaProjectLibraryFolder,
   MediaProjectList,
+  MediaProjectNasFailure,
+  MediaProjectNasFolder,
+  MediaProjectNasState,
   MediaProjectStatus,
   MediaProjectUpdateInput,
   MediaProjectView,
