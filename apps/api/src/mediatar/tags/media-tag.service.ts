@@ -303,6 +303,10 @@ export class MediaTagService {
    * A TAGGING RUN on chosen pictures, one after the other. Each picture's Immich thumbnail or preview goes to the AI service; its
    * answer's tags are written (`apply`, the default) or only recorded on the run row (to compare two sizes of one picture). A failure
    * is that picture's row, never the whole run's.
+   *
+   * A VIDEO in the tagging album goes the same way, on purpose (task os-mediatar-video-cimkezes, slice 1): its Immich thumbnail is ONE
+   * frame from its first seconds, and that frame is what is tagged. Not silently any more: the scheduled round takes videos as such
+   * (`TAGGED_ASSET_TYPES`), and the screen says beside a video's AI tags that they come from one frame of its start.
    */
   async run(
     input: MediaTaggingRunInput & { apply?: boolean; force?: boolean },

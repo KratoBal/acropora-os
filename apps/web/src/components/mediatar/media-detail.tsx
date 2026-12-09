@@ -178,6 +178,7 @@ export function MediaDetail({
             <MediaTagsPanel
               token={token}
               assetId={asset.id}
+              assetType={asset.type}
               vocabulary={vocabulary}
               canTag={canTag}
             />

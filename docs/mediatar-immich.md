@@ -173,6 +173,14 @@ A share link gives anyone who holds its address the pictures it names, so the ru
 
 `MEDIA_TAGGING_ENABLED=true` is needed for ANY picture to go to the AI service: the scheduled round and `POST /mediatar/tagging/runs`. `mediaTaggerFromEnv` returns no tagger without it, and a run then answers 503 `not_configured`. Before this, only the scheduled round read the switch, and the manual run depended on the AI url and token alone, which production has for the chat: a user with `mediatar.tag` could have sent pictures to the provider before the owner decided about pictures with people. The stage has the switch on, so nothing changes there.
 
+## Videos are tagged by one frame of their start (task os-mediatar-video-cimkezes, slice 1; acrobot 69583, barracuda 69584)
+
+The scheduled round takes the tagging album's **pictures and videos** (`TAGGED_ASSET_TYPES` in `media-tagging-batch.service.ts`; audio and other kinds are not sent). A video goes like a picture: its Immich `preview` (JPEG) to the AI service, one call from the same daily budget. That preview is **one frame from the video's first seconds**: Immich v3.4.2 (`server/src/utils/media.ts`, `ThumbnailConfig`) samples at 12 fps, picks with `thumbnail=12`, and stops at a scene change or the 20th frame. The manual run (`POST /mediatar/tagging/runs`) did the same for a video before, silently; now it is the intended way, and the screen says it: beside a video's AI tags, "A videó AI-címkéi egyetlen képkocka alapján készültek, a videó elejéről". The people rule is the album's, as for a picture: the person who puts the video in the tagging album sees the same preview that is sent.
+
+Measured 2026-12-09: the live Immich runs smart search (CLIP), face recognition, duplicate detection and OCR; the stage Immich runs none of them. The live tagging is on since 2026-12-07 (album 6c51e5eb, 93 pictures tagged by the V2 round, acrobot 69583).
+
+**Slice 2, only if the one-frame tags are weak** (the plan: `agents/nautilus/tervek/mediatar-video-cimkezes-terv.md`): three frames (10, 50 and 90 per cent) cut by our own sandboxed ffmpeg from the browser-playable copy, read through the erased-filtering `ImmichClient.videoPlayback` (never the user route, which writes a PLAYBACK row); the byte limit counted on the stream; a face filter from the live Immich, and the album text saying the WHOLE video has no person (the frames go to the AI service, the person saw only the preview); one frame alone gives a tag only in the high band, or two frames must agree; each frame's place kept on its run row.
+
 ## The taxon list, version 2: the shop's own species (task mediatar-fajlista-v2)
 
 `MEDIA_TAG_VOCABULARY_VERSION` is `media-vocabulary/v2`. The list (`MEDIA_TAXA`, in `packages/types/src/integrations/media-tags.ts` and `media-taxa-v2.ts`) is the 29 entries of version 1 first,
