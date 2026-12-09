@@ -49,6 +49,8 @@ const CONTROLLERS = [
   "src/documents/document-retention-summary.controller.ts",
   // The agents' keys (card c5a8e6d6, 2026-11-10): secret-making, behind users.manage.
   "src/tasks/service-token-admin.controller.ts",
+  // The retired powerConsumption key's drop count, read back (kanban b9191d3a): read only, settings.manage. Removed with the key.
+  "src/service-assets/legacy-power-consumption-count.controller.ts",
   "src/service-assets/service-assets.controller.ts",
   "src/operations-log/operations-log-entries.controller.ts",
   "src/operations-log/operations-report.controller.ts",
