@@ -34,7 +34,19 @@ import { VideoPrepareError } from "./media-video-upload.preparer.js";
   (the iPhone's timed-metadata track, mebx, cannot be made here): it is run by hand, see the PR.
 */
 const available = FfmpegVideoPreparer.available();
-const skip = available ? false : "ffmpeg or ffprobe is not installed here";
+const required = process.env.REQUIRE_FFMPEG === "true";
+const skip =
+  available || required ? false : "ffmpeg or ffprobe is not installed here";
+
+// Where the programs are REQUIRED (CI installs them), their absence is a RED test, never a skip: a green that did not run is not a measurement.
+if (required && !available)
+  describe("FfmpegVideoPreparer (required here)", () => {
+    it("ffmpeg and ffprobe are installed", () => {
+      assert.fail(
+        "REQUIRE_FFMPEG is true, but ffmpeg or ffprobe does not start",
+      );
+    });
+  });
 
 function ffmpeg(args: string[]): void {
   const result = spawnSync(
@@ -46,339 +58,348 @@ function ffmpeg(args: string[]): void {
     throw new Error(`ffmpeg failed: ${result.stderr.toString()}`);
 }
 
-describe("FfmpegVideoPreparer", { skip }, () => {
-  let dir: string;
-  let hits = 0;
-  let server: http.Server;
-  let port = 0;
-  const f = (name: string) => join(dir, name);
-  const work = (name: string) => join(dir, `work-${name}`);
-  const preparer = new FfmpegVideoPreparer();
-  // "Lavc" is not in the list on purpose: the synthetic clip's own encoder writes it INSIDE the coded video (an encoder note in the stream), which a stream copy does not touch and a phone's clip does not have.
-  // "Lavc" is not in the list on purpose: the synthetic clip's own encoder writes it INSIDE the coded video (an encoder note in the stream), which a stream
-  // copy does not touch and a phone's clip does not have.
-  const SENSITIVE = [
-    "47.4979",
-    "019.0402",
-    "iPhone",
-    "Apple",
-    "ISO6709",
-    "Lavf",
-  ];
-  const tags = [
-    "-movflags",
-    "use_metadata_tags",
-    "-metadata",
-    "location=+47.4979+019.0402/",
-    "-metadata",
-    "location-eng=+47.4979+019.0402/",
-    "-metadata",
-    "make=Apple",
-    "-metadata",
-    "model=iPhone 15 Pro",
-    "-metadata",
-    "software=17.1",
-    "-metadata",
-    "com.apple.quicktime.location.ISO6709=+47.4979+019.0402+120.0/",
-    "-metadata",
-    "com.apple.quicktime.make=Apple",
-    "-metadata:s:v:0",
-    "location=+47.4979+019.0402/",
-  ];
-  const probeJson = (path: string): ProbeResult => {
-    const out = spawnSync(
-      "ffprobe",
-      [
-        "-v",
-        "error",
-        "-print_format",
-        "json",
-        "-show_format",
-        "-show_streams",
-        path,
-      ],
-      { stdio: "pipe" },
-    );
-    return JSON.parse(out.stdout.toString()) as ProbeResult;
-  };
-  const bytesHave = async (path: string, needle: string) =>
-    (await readFile(path)).includes(Buffer.from(needle, "latin1"));
-
-  before(async () => {
-    dir = await mkdtemp(join(tmpdir(), "ffmpeg-preparer-spec-"));
-    ffmpeg([
-      "-f",
-      "lavfi",
-      "-i",
-      "testsrc=duration=2:size=320x240:rate=25",
-      "-f",
-      "lavfi",
-      "-i",
-      "sine=duration=2",
-      "-c:v",
-      "libx264",
-      "-pix_fmt",
-      "yuv420p",
-      "-c:a",
-      "aac",
-      "-shortest",
-      ...tags,
-      f("dirty.mp4"),
-    ]);
-    ffmpeg([
-      "-i",
-      f("dirty.mp4"),
-      "-c",
-      "copy",
-      "-f",
-      "mov",
-      ...tags,
-      f("dirty.mov"),
-    ]);
-    ffmpeg([
-      "-f",
-      "lavfi",
-      "-i",
-      "color=c=red:s=64x64:d=1",
-      "-frames:v",
-      "1",
-      f("cover.jpg"),
-    ]);
-    ffmpeg([
-      "-i",
-      f("dirty.mp4"),
-      "-i",
-      f("cover.jpg"),
-      "-map",
-      "0",
-      "-map",
-      "1",
-      "-c",
-      "copy",
-      "-disposition:v:1",
-      "attached_pic",
-      "-metadata:s:v:1",
+describe(
+  "FfmpegVideoPreparer",
+  { skip: skip || (required && !available) },
+  () => {
+    let dir: string;
+    let hits = 0;
+    let server: http.Server;
+    let port = 0;
+    const f = (name: string) => join(dir, name);
+    const work = (name: string) => join(dir, `work-${name}`);
+    const preparer = new FfmpegVideoPreparer();
+    // "Lavc" is not in the list on purpose: the synthetic clip's own encoder writes it INSIDE the coded video (an encoder note in the stream), which a stream copy does not touch and a phone's clip does not have.
+    // "Lavc" is not in the list on purpose: the synthetic clip's own encoder writes it INSIDE the coded video (an encoder note in the stream), which a stream
+    // copy does not touch and a phone's clip does not have.
+    const SENSITIVE = [
+      "47.4979",
+      "019.0402",
+      "iPhone",
+      "Apple",
+      "ISO6709",
+      "Lavf",
+    ];
+    const tags = [
+      "-movflags",
+      "use_metadata_tags",
+      "-metadata",
       "location=+47.4979+019.0402/",
-      f("withcover.mp4"),
-    ]);
-    await writeFile(
-      f("loc.srt"),
-      "1\n00:00:00,000 --> 00:00:01,000\n+47.4979+019.0402\n",
-    );
-    ffmpeg([
-      "-i",
-      f("dirty.mp4"),
-      "-i",
-      f("loc.srt"),
-      "-map",
-      "0",
-      "-map",
-      "1",
-      "-c",
-      "copy",
-      "-c:s",
-      "mov_text",
-      f("withdata.mp4"),
-    ]);
-    ffmpeg(["-i", f("dirty.mp4"), "-vn", "-c", "copy", f("audio-only.mp4")]);
-    const clip = await readFile(f("dirty.mp4"));
-    await writeFile(f("truncated.mp4"), clip.subarray(0, 2000));
-    await writeFile(
-      f("random.bin"),
-      Buffer.from(Array.from({ length: 5000 }, (_, i) => (i * 131 + 7) % 256)),
-    );
-    await writeFile(
-      f("text.mp4"),
-      "this is a text file, not a video\n".repeat(50),
-    );
-    server = http.createServer((_req, res) => {
-      hits += 1;
-      res.writeHead(200);
-      res.end("x");
-    });
-    await new Promise<void>((resolve) =>
-      server.listen(0, "127.0.0.1", resolve),
-    );
-    port = (server.address() as AddressInfo).port;
-    await writeFile(
-      f("playlist.m3u8"),
-      `#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nhttp://127.0.0.1:${port}/segment.ts\n#EXT-X-ENDLIST\n`,
-    );
-  });
-  after(async () => {
-    server.closeAllConnections();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    await rm(dir, { recursive: true, force: true });
-  });
-
-  const prepare = (
-    name: string,
-    extension: "mp4" | "mov" = "mp4",
-    p = preparer,
-  ) =>
-    p.prepare({
-      inputPath: f(name),
-      workDir: work(name),
-      extension,
-      sizeBytes: 1000,
-    });
-  const code = (error: unknown) =>
-    error instanceof VideoPrepareError ? error.code : String(error);
-
-  it("the samples carry what an iPhone writes (positive control: the cleaner has something to take out)", async () => {
-    for (const needle of SENSITIVE.slice(0, 5))
-      assert.ok(await bytesHave(f("dirty.mp4"), needle), needle);
-    assert.ok(leftovers(probeJson(f("dirty.mp4"))).length >= 5);
-  });
-
-  it("an mp4: the clean copy has no location, make, model, software or encoder tag, none of them in its bytes either, and the same video and audio", async () => {
-    const out = await prepare("dirty.mp4");
-    assert.equal(out.extension, "mp4");
-    assert.equal(out.sizeBytes, (await stat(out.path)).size);
-    const probe = probeJson(out.path);
-    assert.deepEqual(leftovers(probe), []);
-    assert.deepEqual(
-      probe.streams?.map((s) => s.codec_type),
-      ["video", "audio"],
-    );
-    for (const needle of SENSITIVE)
-      assert.equal(await bytesHave(out.path, needle), false, needle);
-    // every tag it still has is a structural one
-    const keys = new Set([
-      ...Object.keys(probe.format?.tags ?? {}),
-      ...(probe.streams ?? []).flatMap((s) => Object.keys(s.tags ?? {})),
-    ]);
-    for (const key of keys) assert.ok(CLEAN_TAG_ALLOWLIST.has(key), key);
-  });
-
-  it("a QuickTime mov goes out as a mov, cleaned the same way", async () => {
-    const out = await prepare("dirty.mov", "mov");
-    assert.match(out.path, /clean\.mov$/);
-    assert.deepEqual(leftovers(probeJson(out.path)), []);
-    assert.equal(probeJson(out.path).format?.tags?.major_brand, "qt  ");
-    for (const needle of SENSITIVE)
-      assert.equal(await bytesHave(out.path, needle), false, needle);
-  });
-
-  it("a cover picture (with its own location) and a text or data track do not come along: only the video and the audio stream", async () => {
-    const cover = await prepare("withcover.mp4");
-    assert.deepEqual(
-      probeJson(cover.path).streams?.map((s) => s.codec_type),
-      ["video", "audio"],
-    );
-    const data = await prepare("withdata.mp4");
-    assert.deepEqual(
-      probeJson(data.path).streams?.map((s) => s.codec_type),
-      ["video", "audio"],
-    );
-    assert.equal(await bytesHave(data.path, "47.4979"), false);
-  });
-
-  it("what is not a video is `not_a_video`: random bytes, a text file, an audio-only mp4, a truncated mp4", async () => {
-    for (const name of [
-      "random.bin",
-      "text.mp4",
-      "audio-only.mp4",
-      "truncated.mp4",
-    ])
-      await assert.rejects(
-        prepare(name),
-        (e: unknown) => code(e) === "not_a_video",
-        name,
+      "-metadata",
+      "location-eng=+47.4979+019.0402/",
+      "-metadata",
+      "make=Apple",
+      "-metadata",
+      "model=iPhone 15 Pro",
+      "-metadata",
+      "software=17.1",
+      "-metadata",
+      "com.apple.quicktime.location.ISO6709=+47.4979+019.0402+120.0/",
+      "-metadata",
+      "com.apple.quicktime.make=Apple",
+      "-metadata:s:v:0",
+      "location=+47.4979+019.0402/",
+    ];
+    const probeJson = (path: string): ProbeResult => {
+      const out = spawnSync(
+        "ffprobe",
+        [
+          "-v",
+          "error",
+          "-print_format",
+          "json",
+          "-show_format",
+          "-show_streams",
+          path,
+        ],
+        { stdio: "pipe" },
       );
-  });
+      return JSON.parse(out.stdout.toString()) as ProbeResult;
+    };
+    const bytesHave = async (path: string, needle: string) =>
+      (await readFile(path)).includes(Buffer.from(needle, "latin1"));
 
-  // HONEST LIMIT (calibrated 2026-12-09): with the `-protocol_whitelist file` option cut out, this test STILL passes on this ffmpeg, because its HLS reader
-  // already refuses an address from a local playlist by default. So this test measures the RESULT (nothing connects, not a video), not the option; the option
-  // stays as a second lock for readers and versions that do not refuse by default.
-  it("a playlist in the upload does not make the program open an address: nothing connects, and it is not a video", async () => {
-    hits = 0;
-    await assert.rejects(prepare("playlist.m3u8"), (e: unknown) =>
-      ["not_a_video", "cleaner_failed"].includes(code(e)),
-    );
-    assert.equal(hits, 0);
-  });
-
-  it("a cleaner that copies the metadata is CAUGHT by the check of its result (the upload fails, no clean file is left)", async () => {
-    const script = f("leaky-ffmpeg.sh");
-    await writeFile(
-      script,
-      '#!/bin/sh\nin=""; prev=""; for a in "$@"; do [ "$prev" = "-i" ] && in=$a; prev=$a; out=$a; done\nexec ffmpeg -v error -y -nostdin -i "$in" -map 0 -map_metadata 0 -c copy -f mp4 "$out"\n',
-    );
-    await chmod(script, 0o755);
-    const leaky = new FfmpegVideoPreparer({ ffmpeg: script });
-    await assert.rejects(
-      prepare("dirty.mp4", "mp4", leaky),
-      (e: unknown) =>
-        code(e) === "cleaner_failed" &&
-        /location|make|model|software/.test((e as Error).message),
-    );
-    assert.ok(!(await readdir(work("dirty.mp4"))).includes("clean.mp4"));
-  });
-
-  it("a probe or a copy that runs past its time is stopped (cleaner_failed), fast", async () => {
-    const script = f("slow.sh");
-    await writeFile(script, "#!/bin/sh\nexec sleep 30\n");
-    await chmod(script, 0o755);
-    const t0 = Date.now();
-    await assert.rejects(
-      prepare(
-        "dirty.mp4",
-        "mp4",
-        new FfmpegVideoPreparer({ ffprobe: script, probeTimeoutMs: 300 }),
-      ),
-      (e: unknown) => code(e) === "cleaner_failed",
-    );
-    await assert.rejects(
-      prepare(
-        "dirty.mp4",
-        "mp4",
-        new FfmpegVideoPreparer({ ffmpeg: script, cleanTimeoutMs: () => 300 }),
-      ),
-      (e: unknown) => code(e) === "cleaner_failed",
-    );
-    assert.ok(Date.now() - t0 < 10_000);
-  });
-
-  it("a process that does not fit its memory limit stops (cleaner_failed, not a verdict that the file is not a video)", async () => {
-    await assert.rejects(
-      prepare(
-        "dirty.mp4",
-        "mp4",
-        new FfmpegVideoPreparer({ memoryLimitKb: 30_000 }),
-      ),
-      (e: unknown) => code(e) === "cleaner_failed",
-    );
-    // and the default limit is roomy enough for the real thing
-    await prepare("dirty.mp4");
-  });
-
-  it("a path with quotes, spaces and a command substitution reaches the programs as ONE argument: it works and nothing is run", async () => {
-    const marker = join(process.cwd(), "PWNED");
-    const odd = f("a b';touch PWNED;'$(touch PWNED).mp4");
-    await writeFile(odd, await readFile(f("dirty.mp4")));
-    const out = await preparer.prepare({
-      inputPath: odd,
-      workDir: work("odd"),
-      extension: "mp4",
-      sizeBytes: 1000,
+    before(async () => {
+      dir = await mkdtemp(join(tmpdir(), "ffmpeg-preparer-spec-"));
+      ffmpeg([
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc=duration=2:size=320x240:rate=25",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=duration=2",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-shortest",
+        ...tags,
+        f("dirty.mp4"),
+      ]);
+      ffmpeg([
+        "-i",
+        f("dirty.mp4"),
+        "-c",
+        "copy",
+        "-f",
+        "mov",
+        ...tags,
+        f("dirty.mov"),
+      ]);
+      ffmpeg([
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=red:s=64x64:d=1",
+        "-frames:v",
+        "1",
+        f("cover.jpg"),
+      ]);
+      ffmpeg([
+        "-i",
+        f("dirty.mp4"),
+        "-i",
+        f("cover.jpg"),
+        "-map",
+        "0",
+        "-map",
+        "1",
+        "-c",
+        "copy",
+        "-disposition:v:1",
+        "attached_pic",
+        "-metadata:s:v:1",
+        "location=+47.4979+019.0402/",
+        f("withcover.mp4"),
+      ]);
+      await writeFile(
+        f("loc.srt"),
+        "1\n00:00:00,000 --> 00:00:01,000\n+47.4979+019.0402\n",
+      );
+      ffmpeg([
+        "-i",
+        f("dirty.mp4"),
+        "-i",
+        f("loc.srt"),
+        "-map",
+        "0",
+        "-map",
+        "1",
+        "-c",
+        "copy",
+        "-c:s",
+        "mov_text",
+        f("withdata.mp4"),
+      ]);
+      ffmpeg(["-i", f("dirty.mp4"), "-vn", "-c", "copy", f("audio-only.mp4")]);
+      const clip = await readFile(f("dirty.mp4"));
+      await writeFile(f("truncated.mp4"), clip.subarray(0, 2000));
+      await writeFile(
+        f("random.bin"),
+        Buffer.from(
+          Array.from({ length: 5000 }, (_, i) => (i * 131 + 7) % 256),
+        ),
+      );
+      await writeFile(
+        f("text.mp4"),
+        "this is a text file, not a video\n".repeat(50),
+      );
+      server = http.createServer((_req, res) => {
+        hits += 1;
+        res.writeHead(200);
+        res.end("x");
+      });
+      await new Promise<void>((resolve) =>
+        server.listen(0, "127.0.0.1", resolve),
+      );
+      port = (server.address() as AddressInfo).port;
+      await writeFile(
+        f("playlist.m3u8"),
+        `#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nhttp://127.0.0.1:${port}/segment.ts\n#EXT-X-ENDLIST\n`,
+      );
     });
-    assert.deepEqual(leftovers(probeJson(out.path)), []);
-    await assert.rejects(stat(marker));
-  });
+    after(async () => {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await rm(dir, { recursive: true, force: true });
+    });
 
-  it("is `available` only when both programs run", () => {
-    assert.equal(FfmpegVideoPreparer.available(), true);
-    assert.equal(
-      FfmpegVideoPreparer.available({ ffmpeg: "/no/such/ffmpeg" }),
-      false,
-    );
-    assert.equal(
-      FfmpegVideoPreparer.available({ ffprobe: "/no/such/ffprobe" }),
-      false,
-    );
-  });
-});
+    const prepare = (
+      name: string,
+      extension: "mp4" | "mov" = "mp4",
+      p = preparer,
+    ) =>
+      p.prepare({
+        inputPath: f(name),
+        workDir: work(name),
+        extension,
+        sizeBytes: 1000,
+      });
+    const code = (error: unknown) =>
+      error instanceof VideoPrepareError ? error.code : String(error);
+
+    it("the samples carry what an iPhone writes (positive control: the cleaner has something to take out)", async () => {
+      for (const needle of SENSITIVE.slice(0, 5))
+        assert.ok(await bytesHave(f("dirty.mp4"), needle), needle);
+      assert.ok(leftovers(probeJson(f("dirty.mp4"))).length >= 5);
+    });
+
+    it("an mp4: the clean copy has no location, make, model, software or encoder tag, none of them in its bytes either, and the same video and audio", async () => {
+      const out = await prepare("dirty.mp4");
+      assert.equal(out.extension, "mp4");
+      assert.equal(out.sizeBytes, (await stat(out.path)).size);
+      const probe = probeJson(out.path);
+      assert.deepEqual(leftovers(probe), []);
+      assert.deepEqual(
+        probe.streams?.map((s) => s.codec_type),
+        ["video", "audio"],
+      );
+      for (const needle of SENSITIVE)
+        assert.equal(await bytesHave(out.path, needle), false, needle);
+      // every tag it still has is a structural one
+      const keys = new Set([
+        ...Object.keys(probe.format?.tags ?? {}),
+        ...(probe.streams ?? []).flatMap((s) => Object.keys(s.tags ?? {})),
+      ]);
+      for (const key of keys) assert.ok(CLEAN_TAG_ALLOWLIST.has(key), key);
+    });
+
+    it("a QuickTime mov goes out as a mov, cleaned the same way", async () => {
+      const out = await prepare("dirty.mov", "mov");
+      assert.match(out.path, /clean\.mov$/);
+      assert.deepEqual(leftovers(probeJson(out.path)), []);
+      assert.equal(probeJson(out.path).format?.tags?.major_brand, "qt  ");
+      for (const needle of SENSITIVE)
+        assert.equal(await bytesHave(out.path, needle), false, needle);
+    });
+
+    it("a cover picture (with its own location) and a text or data track do not come along: only the video and the audio stream", async () => {
+      const cover = await prepare("withcover.mp4");
+      assert.deepEqual(
+        probeJson(cover.path).streams?.map((s) => s.codec_type),
+        ["video", "audio"],
+      );
+      const data = await prepare("withdata.mp4");
+      assert.deepEqual(
+        probeJson(data.path).streams?.map((s) => s.codec_type),
+        ["video", "audio"],
+      );
+      assert.equal(await bytesHave(data.path, "47.4979"), false);
+    });
+
+    it("what is not a video is `not_a_video`: random bytes, a text file, an audio-only mp4, a truncated mp4", async () => {
+      for (const name of [
+        "random.bin",
+        "text.mp4",
+        "audio-only.mp4",
+        "truncated.mp4",
+      ])
+        await assert.rejects(
+          prepare(name),
+          (e: unknown) => code(e) === "not_a_video",
+          name,
+        );
+    });
+
+    // HONEST LIMIT (calibrated 2026-12-09): with the `-protocol_whitelist file` option cut out, this test STILL passes on this ffmpeg, because its HLS reader
+    // already refuses an address from a local playlist by default. So this test measures the RESULT (nothing connects, not a video), not the option; the option
+    // stays as a second lock for readers and versions that do not refuse by default.
+    it("a playlist in the upload does not make the program open an address: nothing connects, and it is not a video", async () => {
+      hits = 0;
+      await assert.rejects(prepare("playlist.m3u8"), (e: unknown) =>
+        ["not_a_video", "cleaner_failed"].includes(code(e)),
+      );
+      assert.equal(hits, 0);
+    });
+
+    it("a cleaner that copies the metadata is CAUGHT by the check of its result (the upload fails, no clean file is left)", async () => {
+      const script = f("leaky-ffmpeg.sh");
+      await writeFile(
+        script,
+        '#!/bin/sh\nin=""; prev=""; for a in "$@"; do [ "$prev" = "-i" ] && in=$a; prev=$a; out=$a; done\nexec ffmpeg -v error -y -nostdin -i "$in" -map 0 -map_metadata 0 -c copy -f mp4 "$out"\n',
+      );
+      await chmod(script, 0o755);
+      const leaky = new FfmpegVideoPreparer({ ffmpeg: script });
+      await assert.rejects(
+        prepare("dirty.mp4", "mp4", leaky),
+        (e: unknown) =>
+          code(e) === "cleaner_failed" &&
+          /location|make|model|software/.test((e as Error).message),
+      );
+      assert.ok(!(await readdir(work("dirty.mp4"))).includes("clean.mp4"));
+    });
+
+    it("a probe or a copy that runs past its time is stopped (cleaner_failed), fast", async () => {
+      const script = f("slow.sh");
+      await writeFile(script, "#!/bin/sh\nexec sleep 30\n");
+      await chmod(script, 0o755);
+      const t0 = Date.now();
+      await assert.rejects(
+        prepare(
+          "dirty.mp4",
+          "mp4",
+          new FfmpegVideoPreparer({ ffprobe: script, probeTimeoutMs: 300 }),
+        ),
+        (e: unknown) => code(e) === "cleaner_failed",
+      );
+      await assert.rejects(
+        prepare(
+          "dirty.mp4",
+          "mp4",
+          new FfmpegVideoPreparer({
+            ffmpeg: script,
+            cleanTimeoutMs: () => 300,
+          }),
+        ),
+        (e: unknown) => code(e) === "cleaner_failed",
+      );
+      assert.ok(Date.now() - t0 < 10_000);
+    });
+
+    it("a process that does not fit its memory limit stops (cleaner_failed, not a verdict that the file is not a video)", async () => {
+      await assert.rejects(
+        prepare(
+          "dirty.mp4",
+          "mp4",
+          new FfmpegVideoPreparer({ memoryLimitKb: 30_000 }),
+        ),
+        (e: unknown) => code(e) === "cleaner_failed",
+      );
+      // and the default limit is roomy enough for the real thing
+      await prepare("dirty.mp4");
+    });
+
+    it("a path with quotes, spaces and a command substitution reaches the programs as ONE argument: it works and nothing is run", async () => {
+      const marker = join(process.cwd(), "PWNED");
+      const odd = f("a b';touch PWNED;'$(touch PWNED).mp4");
+      await writeFile(odd, await readFile(f("dirty.mp4")));
+      const out = await preparer.prepare({
+        inputPath: odd,
+        workDir: work("odd"),
+        extension: "mp4",
+        sizeBytes: 1000,
+      });
+      assert.deepEqual(leftovers(probeJson(out.path)), []);
+      await assert.rejects(stat(marker));
+    });
+
+    it("is `available` only when both programs run", () => {
+      assert.equal(FfmpegVideoPreparer.available(), true);
+      assert.equal(
+        FfmpegVideoPreparer.available({ ffmpeg: "/no/such/ffmpeg" }),
+        false,
+      );
+      assert.equal(
+        FfmpegVideoPreparer.available({ ffprobe: "/no/such/ffprobe" }),
+        false,
+      );
+    });
+  },
+);
 
 describe("judgeProbe and leftovers (the decisions, without the programs)", () => {
   const video = { codec_type: "video", width: 1920, height: 1080 };
