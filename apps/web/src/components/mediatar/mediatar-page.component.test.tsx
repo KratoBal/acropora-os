@@ -532,7 +532,11 @@ describe("MediatarPage: thumbnails load only near the screen", () => {
     // nothing, and the thumbnails are never asked for (0 calls: CI on main 2026-12-08 and on #3370, task
     // os-mediatar-lap-teszt-verseny). So wait for both pictures, not for a count: the help panel watches the page too.
     const list = screen.getByRole("list", { name: "Találatok" });
-    await waitFor(() => expect(observers.targets.filter((target) => list.contains(target))).toHaveLength(2));
+    await waitFor(() =>
+      expect(
+        observers.targets.filter((target) => list.contains(target)),
+      ).toHaveLength(2),
+    );
     expect(api.thumbnail).not.toHaveBeenCalled();
     await act(async () => {
       observers.callbacks.forEach((fire) => fire());
