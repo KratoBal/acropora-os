@@ -47,14 +47,28 @@ const megabytes = (bytes: number) =>
  * fent van”, nem hiba. Amit a szerver elutasít (típus, méret, pixelszám, olvashatatlan adat), annak a sora a szerver szavával mondja
  * meg, miért. A NAS-ra a metaadat-tisztított változat kerül (barracuda 68813): ezt a panel egy mondatban kimondja, eredeti
  * megőrzését nem ígéri.
+ *
+ * VISSZAJELZÉS (Balázs 2026-12-09: a „Kész” után nem találta a képet): a sor kiírja, milyen néven került a kép a fotótárba (a név
+ * generált, nem a fájl saját neve, ezért arra keresni nem lehet), és amikor egy sor feltöltés végigért, az `onFinished` megkapja a
+ * fent lévő képeket (az újakat és a már fent voltakat), egyszer: a lap ebből frissít és a feltöltési albumra vált.
  */
-export function MediaUploadPanel({ token }: { token: string }) {
+export function MediaUploadPanel({
+  token,
+  onFinished,
+}: {
+  token: string;
+  onFinished?: (uploaded: MediaUploadResult[]) => void;
+}) {
   const [items, setItems] = useState<Item[]>([]);
   const [dragging, setDragging] = useState(false);
   const nextId = useRef(1);
   const controllers = useRef(new Map<number, AbortController>());
   // an item starts once, whatever re-renders the page does in between
   const started = useRef(new Set<number>());
+  // what onFinished already got: a later batch reports only its own pictures
+  const reported = useRef(new Set<number>());
+  const finishedHandler = useRef(onFinished);
+  finishedHandler.current = onFinished;
 
   // leaving the page stops what is still going up
   useEffect(() => {
@@ -139,6 +153,16 @@ export function MediaUploadPanel({ token }: { token: string }) {
   const left = count("waiting") + count("uploading");
   const finished = items.length > 0 && left === 0;
 
+  useEffect(() => {
+    if (!finished) return;
+    const fresh = items.filter(
+      (item) => item.result && !reported.current.has(item.id),
+    );
+    if (fresh.length === 0) return;
+    for (const item of fresh) reported.current.add(item.id);
+    finishedHandler.current?.(fresh.map((item) => item.result!));
+  }, [finished, items]);
+
   return (
     <section
       aria-label="Képek feltöltése"
@@ -216,6 +240,11 @@ export function MediaUploadPanel({ token }: { token: string }) {
                 >
                   {STATE_TEXT[item.state]}
                   {item.message ? `: ${item.message}` : ""}
+                  {item.result ? (
+                    <span className="block break-all text-xs text-pilot-grey-500">
+                      A fotótárban: {item.result.fileName}
+                    </span>
+                  ) : null}
                 </span>
               </li>
             ))}
