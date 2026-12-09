@@ -73,6 +73,8 @@ function video(bytes: number): Buffer {
 
 class FakeStore extends MediaVideoUploadStore {
   rows = new Map<string, VideoUploadRow>();
+  /** A test's look at the moment a row is finished, before the change is made. */
+  onFinish?: (to: "DONE" | "FAILED") => Promise<void>;
   private active() {
     return [...this.rows.values()].filter(
       (r) => r.state === "UPLOADING" || r.state === "PROCESSING",
@@ -183,6 +185,7 @@ class FakeStore extends MediaVideoUploadStore {
     now: Date,
     detail: { assetId?: string; failureCode?: string },
   ) {
+    await this.onFinish?.(to);
     const row = this.rows.get(id);
     if (!row || row.state !== "PROCESSING") return false;
     Object.assign(row, {
@@ -357,7 +360,10 @@ describe("MediaVideoUploadService", () => {
     id: string,
     wanted: MediaVideoUploadState,
   ) {
-    for (let i = 0; i < 300; i += 1) {
+    // a DEADLINE, not a count of looks: on the CI's loaded runner (the whole API suite, minutes long) 300 looks of 10 ms were three seconds, and the album
+    // test, which waits through a real retry pause and a restart, ran out of them (#3362, 2026-12-09)
+    const deadline = Date.now() + 30_000;
+    while (Date.now() < deadline) {
       const view = await service.get(user, id);
       if (view.state === wanted) return view;
       await new Promise((resolve) => setTimeout(resolve, 10));
@@ -763,6 +769,29 @@ describe("MediaVideoUploadService", () => {
       assert.equal(audit.rows.at(-1)!.detail.album, "added");
     });
 
+    it("a FAILED row is visible only AFTER the put-together copies are gone (a restart is accepted the moment it says FAILED, and its own copies must not be deleted under it)", async () => {
+      library.albumErrors = [new ImmichApiError("forbidden", "no_permission")];
+      const seen: boolean[] = [];
+      const view = await init(ALICE, 1000);
+      store.onFinish = async (to) => {
+        if (to !== "FAILED") return;
+        for (const name of ["assembled", "work"])
+          seen.push(
+            await stat(join(root, view.id, name)).then(
+              () => true,
+              () => false,
+            ),
+          );
+      };
+      await send(ALICE, view.id, 0, video(1000));
+      await service.complete(ALICE, view.id);
+      await until(ALICE, view.id, "FAILED");
+      // the two checks ran, and neither copy existed: the order is cleanup, then FAILED
+      assert.deepEqual(seen, [false, false]);
+      // and the chunks stayed, for the restart
+      assert.deepEqual((await service.get(ALICE, view.id)).receivedChunks, [0]);
+    });
+
     it("the person's own file name is nowhere: not in the row, not in the audit, not in what the library got", async () => {
       const view = await init(ALICE, 1000);
       await send(ALICE, view.id, 0, video(1000));
@@ -787,7 +816,10 @@ describe("MediaVideoUploadService", () => {
       await send(ALICE, second.id, 0, video(1000));
       library.gate = new Promise(() => undefined);
       await service.complete(ALICE, second.id);
-      for (let i = 0; i < 200 && preparer.calls === 0; i += 1)
+      for (
+        const deadline = Date.now() + 30_000;
+        Date.now() < deadline && preparer.calls === 0;
+      )
         await new Promise((resolve) => setTimeout(resolve, 10));
       await assert.rejects(
         service.abort(ALICE, second.id),
