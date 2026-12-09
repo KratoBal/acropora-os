@@ -1,3 +1,25 @@
+// @ts-check
+const { SourceSkips } = require("@expo/fingerprint");
+
+/**
+ * AZ OTA-RUNTIME NEM FÜGGHET A package.json `scripts` MEZŐJÉTŐL (kártya 2be4f497, #2525; újraalapozva az SDK 58 utáni mainre).
+ *
+ * MÉRVE 2026-11-13: az @expo/fingerprint alapból a package.json `scripts` mezőjét is beleszámolja (forrás: `packageJson:scripts`). A #2393
+ * (2026-11-10) csak a `test` szkriptet írta át, mégis új runtime-ot adott, és az azóta kiadott OTA-k egyike sem találta a telepített buildet.
+ * MÉRVE 2026-12-09 a mostani mainen (SDK 58, @expo/fingerprint 0.22.0): a `test` szkript egy szavának átírása az android értéket
+ * 5e708b4a-ról e265b425-re, az iOS-t 00c7e4d2-ről 0a9966cc-re viszi; a `sourceSkips` ezt megszünteti.
+ *
+ * A DEFAULT_SOURCE_SKIPS-t NEM írjuk felül, hanem megtartjuk: a konfigurációban megadott `sourceSkips` az alapértelmezést CSERÉLI
+ * (Options.js), nem bővíti, ezért a `PackageJsonAndroidAndIosScriptsIfNotContainRun` is itt áll.
+ *
+ * A KOCKÁZAT, AMIT EZ ELVESZ (barracuda, #2525): a `PackageJsonScriptsAll` MINDEN szkriptet kivesz, a natívra hatókat is. Ma nincs a mobil
+ * package.json-ban `postinstall` vagy `eas-build-*` horog (a mainen lemérve). Ha valaha olyan szkript kerül bele, ami a natív kódot
+ * változtatja (postinstall-javítás, `eas-build-post-install`), az ujjlenyomat NEM látja, és egy OTA rossz binárisra mehet: akkor ezt a
+ * kihagyást szűkíteni kell.
+ *
+ * FIGYELEM, EZ A NATÍV BUILDEKRE IS HAT: a kihagyás megváltoztatja az ujjlenyomatot, tehát az első nativ build, ami már ezt a fájlt
+ * tartalmazza, új runtime-ot kap. Ezért csak a KÖVETKEZŐ nativ builddel együtt mehet ki, nem egy OTA-val.
+ */
 /**
  * AZ ANDROID RUNTIMEVERSION NEM FÜGGHET A BUILD-GÉP SAJÁTOSSÁGAITÓL (task t-20261206-android-runtime-fingerprint).
  *
@@ -16,7 +38,11 @@
  * forrásokból generált. Kizárólag ANDROID-ra hat: az iOS runtimeVersion az ignorePaths-tól nem függ (mérve: a mai main
  * értékével azonos marad, lásd release/check-runtime-version.mjs és a PR leírása).
  */
+/** @type {import("@expo/fingerprint").Config} */
 module.exports = {
+  sourceSkips:
+    SourceSkips.PackageJsonAndroidAndIosScriptsIfNotContainRun |
+    SourceSkips.PackageJsonScriptsAll,
   ignorePaths: [
     "google-services.json",
     "**/google-services.json",
