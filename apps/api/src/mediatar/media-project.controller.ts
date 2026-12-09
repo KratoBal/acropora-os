@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -73,6 +74,26 @@ export class MediaProjectController {
   ) {
     requireInternalWriter(user, LIBRARY);
     return this.service.update(id, input, user.id);
+  }
+
+  /** The project's folder on the NAS as it is now (card ac6f3a34): nothing written; `off` while the OS does not write to the NAS. */
+  @Get("projects/:id/nas-folder")
+  @RequirePermissions(PERMISSIONS.MEDIATAR_VIEW)
+  nasFolder(@Param("id") id: string, @CurrentUser() user: AuthenticatedUser) {
+    requireInternalWriter(user, LIBRARY);
+    return this.service.nasFolder(id);
+  }
+
+  /** Makes what is missing of the project's folder on the NAS; a folder there is left as it is (the same right as making a project). */
+  @Post("projects/:id/nas-folder")
+  @HttpCode(200)
+  @RequirePermissions(PERMISSIONS.MEDIATAR_VIEW)
+  makeNasFolder(
+    @Param("id") id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    requireInternalWriter(user, LIBRARY);
+    return this.service.makeNasFolder(id);
   }
 
   /** One page of a project folder's files in the library (03_kepek, 08_render or 09_kozzetetel), newest first. */

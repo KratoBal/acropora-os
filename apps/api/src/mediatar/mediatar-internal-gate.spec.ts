@@ -208,6 +208,8 @@ const SURFACES: Surface[] = [
           call: (u) => c.assets("p1", { folder: "08_render" }, u),
         },
         { name: "ofAsset", call: (u) => c.ofAsset(ID, u) },
+        { name: "nasFolder", call: (u) => c.nasFolder("p1", u) },
+        { name: "makeNasFolder", call: (u) => c.makeNasFolder("p1", u) },
       ];
     },
   },

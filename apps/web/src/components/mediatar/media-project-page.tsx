@@ -14,6 +14,7 @@ import {
   PERMISSIONS,
   youtubeVideoId,
   type MediaLibraryAsset,
+  type MediaProjectNasFolder,
   type MediaProjectStatus,
   type MediaProjectUpdateInput,
   type MediaTagVocabulary,
@@ -31,8 +32,10 @@ import { MediaProjectAssets } from "./media-project-assets";
 import { projectFolderZip } from "./media-project-zip";
 import { MEDIATAR_PROJECTS_PATH } from "./media-projects-page";
 import {
+  NAS_FAILURE_TEXT,
   PROJECT_STATUS_LABELS,
   folderSteps,
+  nasMissingText,
   monthLabel,
   projectErrorMessage,
 } from "./media-projects-format";
@@ -58,6 +61,9 @@ const formatDay = (iso: string): string =>
  * EGY VIDEÓPROJEKT LAPJA (mediatar-projektek-s2): a cím és az állapot (kézzel választható), a NAS-út másolható alakban, a mappa kézi létrehozásának
  * lépései és a 11 almappa neve (egy gombbal másolható lista), a kézi „Luca vágása kész” jelölés és a YouTube-videó. AZ OS NEM ÍR A NAS-RA: amíg ez így
  * van, a mappát kézzel kell létrehozni, és ez a lap azt mondja meg, hogyan. A kép-kötés a következő szelet.
+ *
+ * A NAS-MAPPA (ac6f3a34): ha a szerveren be van kapcsolva a mappa-létrehozás, a lap lekéri, hogyan áll a mappa a NAS-on (semmit nem ír), és ha
+ * hiányzik belőle, egy gombbal létrehozza. Ha a NAS nem érhető el vagy elutasít, kimondja, miért, és a kézi lépések meg a zip maradnak.
  */
 export function MediaProjectPage({ projectId }: { projectId: string }) {
   const { session } = useAuth();
@@ -67,6 +73,9 @@ export function MediaProjectPage({ projectId }: { projectId: string }) {
   );
   const [project, setProject] = useState<MediaProjectView | null>(null);
   const [rootConfigured, setRootConfigured] = useState(true);
+  // a mappa a NAS-on: null, amíg a válasz nem jött meg (vagy a kérés elbukott: akkor a lap úgy beszél, mint kikapcsolt írásnál)
+  const [nas, setNas] = useState<MediaProjectNasFolder | null>(null);
+  const [nasBusy, setNasBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loadFailed, setLoadFailed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -122,6 +131,31 @@ export function MediaProjectPage({ projectId }: { projectId: string }) {
       .catch(() => setVocabulary(null));
     return () => controller.abort();
   }, [canView, token]);
+
+  useEffect(() => {
+    if (!canView) return;
+    const controller = new AbortController();
+    mediatarApi
+      .projectNasFolder(token, projectId, controller.signal)
+      .then(setNas)
+      .catch(() => setNas(null));
+    return () => controller.abort();
+  }, [canView, projectId, token]);
+
+  const makeNasFolder = async () => {
+    setNasBusy(true);
+    try {
+      setNas(await mediatarApi.makeProjectNasFolder(token, projectId));
+    } catch (cause) {
+      setError(
+        cause instanceof ApiError
+          ? projectErrorMessage(cause.status, cause.code)
+          : projectErrorMessage(null),
+      );
+    } finally {
+      setNasBusy(false);
+    }
+  };
 
   const patch = async (input: MediaProjectUpdateInput) => {
     setBusy(true);
@@ -399,9 +433,18 @@ export function MediaProjectPage({ projectId }: { projectId: string }) {
         <h2 className="text-base font-semibold text-pilot-grey-900">
           A mappa létrehozása
         </h2>
+        {nas && nas.state !== "off" ? (
+          <NasFolderState
+            folder={nas}
+            archived={project.archivedAt !== null}
+            busy={nasBusy}
+            onMake={() => void makeNasFolder()}
+          />
+        ) : null}
         <p className="text-sm text-pilot-grey-700">
-          Az OS nem ír a NAS-ra, ezért a mappát kézzel kell létrehozni, mindig
-          ugyanezekkel a nevekkel:
+          {nas && nas.state !== "off"
+            ? "Kézzel, mindig ugyanezekkel a nevekkel:"
+            : "Az OS nem ír a NAS-ra, ezért a mappát kézzel kell létrehozni, mindig ugyanezekkel a nevekkel:"}
         </p>
         <ol className="list-decimal space-y-1 pl-5 text-sm text-pilot-grey-800">
           {folderSteps(project).map((step) => (
@@ -461,6 +504,56 @@ export function MediaProjectPage({ projectId }: { projectId: string }) {
 }
 
 /** The project folder's template as a zip, saved by the browser (nothing goes to the server or the NAS). */
+/** A mappa állapota a NAS-on: kész, hiányos (gombbal pótolható), vagy nem sikerült (az ok, és újrapróbálás). */
+function NasFolderState({
+  folder,
+  archived,
+  busy,
+  onMake,
+}: {
+  folder: MediaProjectNasFolder;
+  archived: boolean;
+  busy: boolean;
+  onMake: () => void;
+}) {
+  if (folder.state === "complete")
+    return (
+      <Alert
+        title="A mappa megvan a NAS-on"
+        description={
+          folder.made.length > 0
+            ? `Az OS most hozta létre: ${folder.made.length} mappa.`
+            : "A projekt mappája és mind a 11 almappa megvan."
+        }
+      />
+    );
+  const action = archived ? undefined : (
+    <PilotButton variant="secondary" disabled={busy} onClick={onMake}>
+      {folder.state === "failed" ? "Újrapróbálás" : "Létrehozás a NAS-on"}
+    </PilotButton>
+  );
+  if (folder.state === "failed")
+    return (
+      <Alert
+        variant="danger"
+        title="A mappát az OS most nem tudta létrehozni a NAS-on"
+        description={`${folder.reason ? NAS_FAILURE_TEXT[folder.reason] : NAS_FAILURE_TEXT.write_failed} Hozd létre kézzel az alábbi lépésekkel, vagy a zippel.`}
+        action={action}
+      />
+    );
+  return (
+    <Alert
+      title={nasMissingText(folder)}
+      description={
+        archived
+          ? "Archivált projekt mappáját az OS nem hozza létre: előbb állítsd vissza, vagy hozd létre kézzel."
+          : "Az OS létrehozza, ami hiányzik; ami megvan, azt nem érinti."
+      }
+      action={action}
+    />
+  );
+}
+
 function downloadFolderZip(code: string): void {
   const { fileName, bytes } = projectFolderZip(code);
   const url = URL.createObjectURL(

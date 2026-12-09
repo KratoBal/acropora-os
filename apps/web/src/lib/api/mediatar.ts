@@ -5,6 +5,7 @@ import type {
   MediaProjectCreateInput,
   MediaProjectCreateResult,
   MediaProjectList,
+  MediaProjectNasFolder,
   MediaProjectUpdateInput,
   MediaProjectView,
   MediaCollectionCreateInput,
@@ -457,6 +458,22 @@ export const mediatarApi = {
       `/mediatar/projects/${encodeURIComponent(projectId)}`,
       token,
       { method: "PATCH", body: JSON.stringify(input) },
+    );
+  },
+  /** A projekt mappája a NAS-on, ahogy most áll (ac6f3a34): semmit nem ír; `off`, amíg az OS nem ír a NAS-ra. */
+  projectNasFolder(token: string, projectId: string, signal?: AbortSignal) {
+    return apiRequest<MediaProjectNasFolder>(
+      `/mediatar/projects/${encodeURIComponent(projectId)}/nas-folder`,
+      token,
+      { signal },
+    );
+  },
+  /** Létrehozza a projekt mappájából, ami a NAS-on hiányzik; ami megvan, azt nem érinti. */
+  makeProjectNasFolder(token: string, projectId: string) {
+    return apiRequest<MediaProjectNasFolder>(
+      `/mediatar/projects/${encodeURIComponent(projectId)}/nas-folder`,
+      token,
+      { method: "POST" },
     );
   },
   /** Egy projekt egyik könyvtári mappájának képei (03_kepek, 08_render, 09_kozzetetel), a legújabb elöl; a `skipped` a kihagyott találatok száma. */
