@@ -26,6 +26,8 @@
  * Hertleinről.
  */
 
+import { cleanNameText } from "./name-text.js";
+
 export const CANDIDATE_GENERATOR_VERSION = "stage-a-v3";
 export const CANDIDATE_LIMIT = 30;
 export const CANDIDATE_MIN_SHARED = 1;
@@ -68,7 +70,8 @@ export interface CandidateResult {
  * "ß" két betű lesz ("Größe" -> "grosse").
  */
 export function foldCandidateText(text: string): string {
-  return text
+  // the invisible characters and the whitespace runs out first (card 2c24953c): `500<ZWSP>ml` and `Aqua<ZWSP>forest` read as they look
+  return cleanNameText(text)
     .normalize("NFKD")
     .replace(/\p{Mn}/gu, "")
     .toLowerCase()
