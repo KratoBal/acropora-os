@@ -405,7 +405,9 @@ export class ImmichHttpClient extends ImmichClient {
   /**
    * One thumbnail: `GET /assets/{id}/thumbnail?size=` (right `asset.view`). The answer is binary, so it is checked before it is passed on:
    * an image type, and no more than 10 MB (a preview is a few hundred KB; anything larger is not what was asked for). A 404 is the asset
-   * missing from the library (`not_found`), not a broken connection.
+   * missing from the library (`not_found`), not a broken connection. The error carries the library's status: Immich answers a picture it
+   * has but whose thumbnail file is not made yet with 404 ("Asset media not found"; a fresh video on the live NAS for a few seconds,
+   * acrobot 69676), and one this key may not see with 400, and the tagging tells the two apart.
    */
   async thumbnail(
     id: string,
@@ -418,7 +420,11 @@ export class ImmichHttpClient extends ImmichClient {
     const path = `/assets/${id}/thumbnail?size=${size}`;
     const response = await this.send("GET", path, undefined, true);
     if (isUnknownAsset(response.status))
-      throw new ImmichApiError("not_found", "the asset is not in the library");
+      throw new ImmichApiError(
+        "not_found",
+        "the asset is not in the library",
+        response.status,
+      );
     this.failIfNotOk(response, "GET", path);
     const contentType =
       response.headers.get("content-type")?.split(";")[0]?.trim() ?? "";
