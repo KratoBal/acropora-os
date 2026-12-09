@@ -390,9 +390,12 @@ export class MediaVideoUploadService {
     code: string,
     parts: VideoUploadParts,
   ): Promise<void> {
-    await this.store.finish(id, "FAILED", this.now(), { failureCode: code });
-    // the chunks stay (a restartable failure is restarted from them); the put-together and cleaned copies go
+    // the put-together and cleaned copies go FIRST, and only then does the row say FAILED: a restart is accepted the moment it says so, and a restarted run
+    // puts its own copies in the same folder, which this cleanup would otherwise delete under it (measured 2026-12-09: the album test hung once in a while,
+    // `ENOENT ... assembled -> work/clean`). The chunks stay (a restartable failure is restarted from them). A process that dies between the two leaves the
+    // row PROCESSING, and the sweeper fails it by its stale heartbeat.
     await parts.storage.removeWork(id).catch(() => undefined);
+    await this.store.finish(id, "FAILED", this.now(), { failureCode: code });
   }
 
   /** The background job: put together, check, clean, send, album, audit. Its heartbeat tells the sweeper it is alive. */

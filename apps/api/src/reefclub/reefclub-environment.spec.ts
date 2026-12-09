@@ -121,6 +121,10 @@ const NOT_SECRET_INTERNAL_NAMES = new Set([
   // the chunked video upload (3c51d89f): an on switch and the temp folder's absolute path, neither a secret
   "MEDIATAR_VIDEO_TEMP_DIR",
   "MEDIATAR_VIDEO_UPLOAD_ENABLED",
+  // the video cleaner starts ffmpeg with an environment of only PATH and LANG (the program finds ffmpeg and ffprobe by it); the spec of the cleaner reads
+  // REQUIRE_FFMPEG (the CI sets it, so a missing program is a red test, not a skip). Neither is a secret.
+  "PATH",
+  "REQUIRE_FFMPEG",
   // the video projects' NAS root (mediatar-projektek-s1): an smb:// address with no credentials (refused there), shown to staff, not a secret
   "MEDIATAR_PROJECTS_ROOT",
   "MISSING_INVOICES_DRIVE_FOLDER_URL",
