@@ -28,6 +28,11 @@ export interface MediaUploadStatus {
   kinds: MediaUploadKind[];
   maxBytes: number;
   maxPixels: number;
+  /**
+   * The album the pictures go into (`null` when the upload is off). The screen opens it after an upload: the default view is the first
+   * album with pictures, and right after a first upload that may be another album, where the new picture is not (Balázs 2026-12-09).
+   */
+  albumId: string | null;
 }
 
 /**
