@@ -100,3 +100,40 @@ describe("generateCandidates (stage-a-v3)", () => {
     assert.deepEqual(result.candidates.slice(0, 3), ["v00", "v01", "v02"]);
   });
 });
+
+/**
+ * AZ ÖSSZEVETÉS NEM LÁT KÜLÖNBSÉGET LÁTHATATLAN KARAKTERTŐL (kártya 2c24953c): a négy mért név (nulla szélességű szóköz a kötőjel után) és a valódi
+ * sorokon előforduló alak (a szám és a mértékegység, vagy egy szó KÖZÖTT). MI PIROSÍT: ha a név a ZWSP-vel más szavakat adna, mint nélküle.
+ */
+describe("a láthatatlan karakter nem változtatja a szavakat", () => {
+  const ZWSP = "\u200b";
+  const NAMES = [
+    "PlanktonPlus Phyto-Mix 1000 ml",
+    "PlanktonPlus Phyto-Red - Cyanobakteria ellen 1000 ml",
+    "PlanktonPlus Phyto-Spezialdünger 165 ml",
+    "Tropic Marin Elimi-Aiptas 50 ml",
+  ];
+
+  it("a négy mért név: a szavak ugyanazok a ZWSP-vel, mint nélküle", () => {
+    for (const name of NAMES) {
+      const withZwsp = name.replace("-", `-${ZWSP}`);
+      assert.notEqual(withZwsp, name);
+      assert.deepEqual(
+        [...candidateTokens(withZwsp)].sort(),
+        [...candidateTokens(name)].sort(),
+        name,
+      );
+      assert.equal(foldCandidateText(withZwsp), foldCandidateText(name), name);
+    }
+  });
+
+  it("egy szó KÖZÉ vagy egy szám és a mértékegysége KÖZÉ tett ZWSP nem vág ketté semmit", () => {
+    assert.ok(
+      candidateTokens(`Aqua${ZWSP}forest Spirulina 500 ml`).has("aquaforest"),
+    );
+    assert.deepEqual(
+      [...candidateTokens(`Aquaforest Spirulina 500${ZWSP}ml`)].sort(),
+      [...candidateTokens("Aquaforest Spirulina 500ml")].sort(),
+    );
+  });
+});

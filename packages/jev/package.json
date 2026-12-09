@@ -8,6 +8,10 @@
       "types": "./src/index.ts",
       "default": "./dist/index.js"
     },
+    "./name-text": {
+      "types": "./src/name-text.ts",
+      "default": "./dist/name-text.js"
+    },
     "./product-enrichment": {
       "types": "./src/product-enrichment/index.ts",
       "default": "./dist/product-enrichment/index.js"

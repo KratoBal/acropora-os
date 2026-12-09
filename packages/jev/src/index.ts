@@ -37,6 +37,7 @@ export {
   type FetchLike,
   type JevChoiceResult,
 } from "./jev-client.js";
+export { cleanNameText } from "./name-text.js";
 export {
   CANDIDATE_GENERATOR_VERSION,
   CANDIDATE_LIMIT,

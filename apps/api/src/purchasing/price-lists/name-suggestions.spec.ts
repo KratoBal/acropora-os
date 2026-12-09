@@ -147,3 +147,40 @@ describe("suggestByName", () => {
       assert.ok(found[i - 1]!.score >= found[i]!.score);
   });
 });
+
+/**
+ * A LÁTHATATLAN KARAKTER NEM VÁLTOZTAT A NÉVEN (kártya 2c24953c): a négy mért név (nulla szélességű szóköz a kötőjel után), és az alak, ami a beszállítói
+ * soron bárhol előfordulhat. MI PIROSÍT: ha a ZWSP a szám és a mértékegysége közt elvenné a kiszerelést, egy szót kettévágna, vagy a javaslat más lenne.
+ */
+describe("a láthatatlan karakter nem változtat a néven", () => {
+  const ZWSP = "\u200b";
+
+  it("a négy mért név szavai és kiszerelése ugyanaz a ZWSP-vel", () => {
+    for (const name of [
+      "PlanktonPlus Phyto-Mix 1000 ml",
+      "PlanktonPlus Phyto-Red - Cyanobakteria ellen 1000 ml",
+      "PlanktonPlus Phyto-Spezialdünger 165 ml",
+      "Tropic Marin Elimi-Aiptas 50 ml",
+    ]) {
+      const withZwsp = name.replace("-", `-${ZWSP}`);
+      assert.deepEqual(wordsOf(withZwsp), wordsOf(name), name);
+      assert.deepEqual(sizesOf(withZwsp), sizesOf(name), name);
+    }
+  });
+
+  it("a szám és a mértékegysége KÖZÉ, vagy egy szó KÖZÉ tett ZWSP nem veszi el a kiszerelést és nem vág kettő szót", () => {
+    assert.deepEqual(sizesOf(`Exbrand Mix 500${ZWSP}ml`), ["500ml"]);
+    assert.deepEqual(sizesOf(`Exbrand Mix 2${ZWSP}kg`), ["2000g"]);
+    assert.deepEqual(
+      wordsOf(`Aqua${ZWSP}forest Spirulina`),
+      wordsOf("Aquaforest Spirulina"),
+    );
+  });
+
+  it("a ZWSP-s soronév ugyanazt a javaslatot adja, mint a tiszta", () => {
+    const clean = ask("Exbrand Component A 2000ml", "Exbrand");
+    const dirty = ask(`Exbrand Component${ZWSP} A 2000${ZWSP}ml`, "Exbrand");
+    assert.ok(clean.length > 0, "the control: the clean name has a suggestion");
+    assert.deepEqual(dirty, clean);
+  });
+});

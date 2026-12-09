@@ -18,6 +18,8 @@
  *   and only ONE product may remain: a code that names two is no answer.
  */
 
+import { cleanNameText } from "@acropora/jev/name-text";
+
 export interface CodeCandidate {
   readonly variantId: string;
   readonly sku: string;
@@ -45,7 +47,8 @@ const QUANTITY =
 /** The pack sizes a text names, as millilitres or grams: "1 litre" -> "1000ml". */
 export function packSizes(text: string): Set<string> {
   const sizes = new Set<string>();
-  for (const [, amount, unit] of text.matchAll(QUANTITY)) {
+  // the invisible characters out first (card 2c24953c): `500<ZWSP>ml` is 500 ml
+  for (const [, amount, unit] of cleanNameText(text).matchAll(QUANTITY)) {
     const value = Number(amount!.replace(",", "."));
     if (!Number.isFinite(value)) continue;
     const lower = unit!.toLowerCase();
@@ -70,7 +73,7 @@ export function acceptCodeMatch<T extends CodeCandidate>(
 ): T | null {
   const lineSizes = packSizes(description);
   const kept = candidates.filter((candidate) => {
-    if (NOT_A_TARGET.test(candidate.name)) return false;
+    if (NOT_A_TARGET.test(cleanNameText(candidate.name))) return false;
     if (lineSizes.size === 0) return true;
     const own = packSizes(candidate.name);
     // no size on the product: nothing to contradict

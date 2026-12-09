@@ -20,6 +20,8 @@
  * Nothing here knows the database: the caller passes the candidates in.
  */
 
+import { cleanNameText } from "@acropora/jev/name-text";
+
 export interface NameCandidate {
   variantId: string;
   /** The product (and variant) name as we write it. */
@@ -73,7 +75,8 @@ const STOP_WORDS = new Set([
 ]);
 
 function plain(text: string): string {
-  return text
+  // the invisible characters out first (card 2c24953c): `500<ZWSP>ml` is a size, `Aqua<ZWSP>forest` one word
+  return cleanNameText(text)
     .normalize("NFD")
     .replace(/\p{M}/gu, "")
     .toLowerCase()

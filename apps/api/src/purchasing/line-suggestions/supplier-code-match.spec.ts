@@ -80,3 +80,48 @@ describe("acceptCodeMatch", () => {
     );
   });
 });
+
+/** A LÁTHATATLAN KARAKTER NEM VÁLTOZTAT A SORON (kártya 2c24953c). MI PIROSÍT: ha a ZWSP a szám és a mértékegysége közt elvenné a kiszerelést, vagy a "kiárus" szóban elrejtené a kiárusítást. */
+describe("a láthatatlan karakter a kódos egyezésben", () => {
+  const ZWSP = "\u200b";
+
+  it("a szám és a mértékegysége közti ZWSP nem veszi el a kiszerelést", () => {
+    assert.deepEqual(
+      [...packSizes(`Red Sea NO3:PO4-X 1000${ZWSP}ml`)],
+      ["1000ml"],
+    );
+    assert.deepEqual(
+      [...packSizes(`Red Sea NO3:PO4-X 1${ZWSP} litre`)],
+      ["1000ml"],
+    );
+  });
+
+  it("a kiszerelés-ellentmondás ZWSP-vel is elutasít, és a kiárusítás szavát a ZWSP nem rejti el", () => {
+    // the line says 1000 ml (with a ZWSP), the only product is a 500 ml one: no answer, as without the ZWSP
+    assert.equal(
+      acceptCodeMatch(`NO3:PO4-X 1000${ZWSP}ml`, [
+        variant("v1", "X1", "NO3:PO4-X 500 ml"),
+      ]),
+      null,
+    );
+    assert.equal(
+      acceptCodeMatch("NO3:PO4-X 1000 ml", [
+        variant("v1", "X1", "NO3:PO4-X 500 ml"),
+      ]),
+      null,
+    );
+    // a clearance product is never a target, however it is spelled
+    assert.equal(
+      acceptCodeMatch("NO3:PO4-X", [
+        variant("v1", "X1", `NO3:PO4-X ki${ZWSP}árus`),
+      ]),
+      null,
+    );
+    // the control: the same product, clean and not clearance, is the answer
+    assert.equal(
+      acceptCodeMatch("NO3:PO4-X", [variant("v1", "X1", "NO3:PO4-X 1000 ml")])
+        ?.variantId,
+      "v1",
+    );
+  });
+});
