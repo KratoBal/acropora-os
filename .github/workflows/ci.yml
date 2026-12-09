@@ -169,7 +169,19 @@ jobs:
       - name: Seed development reference data
         run: pnpm prisma:seed
 
+      # The video cleaner's spec runs the REAL ffmpeg and ffprobe (the image has them since #3361). The runner has neither, and a spec that skips itself
+      # would leave the cleaner unproven in the one place that is checked on every change: so install them, and say they are REQUIRED, so a missing
+      # program FAILS the spec instead of skipping it (task os-mediatar-video-feltoltes).
+      # The runner's (Ubuntu) ffmpeg is NOT the same version as the image's (Alpine): CI measures the cleaner's BEHAVIOUR on a nearby version, the image
+      # only proves that the programs RUN (the #3361 smoke step).
+      - name: Install ffmpeg for the video cleaner spec
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+
       - name: Unit and workspace tests
+        env:
+          REQUIRE_FFMPEG: "true"
         run: pnpm test
 
   verify-db:
