@@ -407,6 +407,14 @@ export class MediaTagService {
     try {
       image = await this.client.thumbnail(assetId, input.imageSize);
     } catch (error) {
+      // the picture is in the tagging album (just checked), and the library answers its thumbnail with 404: the file is not made yet
+      // (a fresh video on the live NAS, for seconds: acrobot 69676). No run row is written, so the next round sends it again.
+      if (
+        error instanceof ImmichApiError &&
+        error.code === "not_found" &&
+        error.httpStatus === 404
+      )
+        return skipped("PREVIEW_NOT_READY");
       if (error instanceof ImmichApiError)
         return skipped(`IMMICH_${error.code.toUpperCase()}`);
       throw error;

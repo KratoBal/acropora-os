@@ -226,12 +226,16 @@ class FakeImmich extends ImmichClient {
   override assetSource() {
     return Promise.reject(new Error("not used"));
   }
+  /** The library's status for a missing thumbnail, by picture: 404 is "not made yet" (acrobot 69676), 400 "not for this key". */
+  thumbnailStatus = new Map<string, number>();
   override thumbnail(id: string, size: "thumbnail" | "preview") {
     this.asked.push(`${id}:${size}`);
     const image = this.images.get(id);
     return image
       ? Promise.resolve(image)
-      : Promise.reject(new ImmichApiError("not_found", "gone"));
+      : Promise.reject(
+          new ImmichApiError("not_found", "gone", this.thumbnailStatus.get(id)),
+        );
   }
 }
 
@@ -548,6 +552,28 @@ describe("MediaTagService.run", () => {
       ],
     );
     assert.equal((tagger as FakeTagger).calls.length, 1);
+  });
+
+  it("PREVIEW_NOT_READY (acrobot 69676): a picture of the tagging album whose thumbnail the library answers with 404 is skipped as not ready, with no run row and no call; a 400 stays IMMICH_NOT_FOUND", async () => {
+    const { service, tagger, tags, immich } = setup();
+    (immich as FakeImmich).thumbnailStatus.set(GONE, 404);
+    const notReady = await service.run({ ...RUN, assetIds: [GONE] }, "u1");
+    assert.deepEqual(
+      notReady.items.map((i) => [i.status, i.errorCode]),
+      [["SKIPPED", "PREVIEW_NOT_READY"]],
+    );
+    (immich as FakeImmich).thumbnailStatus.set(GONE, 400);
+    const denied = await service.run({ ...RUN, assetIds: [GONE] }, "u1");
+    assert.deepEqual(
+      denied.items.map((i) => [i.status, i.errorCode]),
+      [["SKIPPED", "IMMICH_NOT_FOUND"]],
+    );
+    assert.equal((tagger as FakeTagger).calls.length, 0);
+    assert.equal(
+      tags.runs.length,
+      0,
+      "no run row: the next round sends it again",
+    );
   });
 
   it("THE ALBUM GATE (os-mediatar-cimkezes-arc-szuro): a picture outside the tagging album is SKIPPED as NOT_IN_TAGGING_ALBUM, even forced; no thumbnail is fetched, no call is made, nothing is written", async () => {
