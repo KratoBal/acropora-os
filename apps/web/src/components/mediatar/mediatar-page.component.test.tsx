@@ -157,6 +157,8 @@ const STATUS: MediaLibraryStatus = {
 /** A controllable IntersectionObserver: `visible()` reports every observed element as on screen (the page asks for thumbnails only then). */
 const observers = vi.hoisted(() => ({
   callbacks: [] as Array<() => void>,
+  /** every element an observer was asked to watch: a test waits on these before it fires (the page has other observers too) */
+  targets: [] as Element[],
   auto: true,
 }));
 class FakeObserver {
@@ -169,7 +171,9 @@ class FakeObserver {
     if (observers.auto) queueMicrotask(fire);
     else observers.callbacks.push(fire);
   }
-  observe() {}
+  observe(target: Element) {
+    observers.targets.push(target);
+  }
   disconnect() {}
   unobserve() {}
 }
@@ -177,6 +181,7 @@ class FakeObserver {
 beforeEach(() => {
   observers.auto = true;
   observers.callbacks = [];
+  observers.targets = [];
   vi.stubGlobal("IntersectionObserver", FakeObserver);
   navigation.search = new URLSearchParams();
   auth.role = "MANAGER";
@@ -523,6 +528,11 @@ describe("MediatarPage: thumbnails load only near the screen", () => {
     observers.auto = false;
     render(<MediatarPage />);
     await screen.findByText("Acropora_1.jpg");
+    // each picture's observer starts watching in an effect that can run after the names show; firing before that fires
+    // nothing, and the thumbnails are never asked for (0 calls: CI on main 2026-12-08 and on #3370, task
+    // os-mediatar-lap-teszt-verseny). So wait for both pictures, not for a count: the help panel watches the page too.
+    const list = screen.getByRole("list", { name: "Találatok" });
+    await waitFor(() => expect(observers.targets.filter((target) => list.contains(target))).toHaveLength(2));
     expect(api.thumbnail).not.toHaveBeenCalled();
     await act(async () => {
       observers.callbacks.forEach((fire) => fire());
