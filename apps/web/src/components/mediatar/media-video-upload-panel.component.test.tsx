@@ -344,6 +344,26 @@ describe("MediaVideoUploadPanel", () => {
       expect(api.videoInit).toHaveBeenCalledTimes(1);
     });
 
+    it("discarding a failed upload asks its OWN question (Elveted a sikertelen feltöltést?), and a running upload's abort still asks the abort question", async () => {
+      api.videoStatus.mockResolvedValue(
+        status({ failed: kept("cleaner_failed") }),
+      );
+      render(<MediaVideoUploadPanel token="t" />);
+      await screen.findByText(/nem sikerült kivenni a helyadatot/);
+      fireEvent.click(screen.getByRole("button", { name: "Elvetés" }));
+      await screen.findByText("Elveted a sikertelen feltöltést?");
+      expect(screen.queryByText("Megszakítod a videó feltöltését?")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Mégsem" }));
+      expect(api.videoAbort).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Elvetés" }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Feltöltés elvetése" }),
+      );
+      await waitFor(() =>
+        expect(api.videoAbort).toHaveBeenCalledWith("t", ID, undefined),
+      );
+    });
+
     it("nothing kept: the panel is as before (no failure line)", async () => {
       render(<MediaVideoUploadPanel token="t" />);
       await screen.findByLabelText("Videó kiválasztása");
