@@ -279,6 +279,34 @@ export const mediatarApi = {
     );
   },
   /**
+   * A VIDEÓ LEJÁTSZÁSI CÍME (task os-mediatar-video-lejatszas): a `<video>` elem ezt kéri, a böngésző saját Range-kéréseivel (tekerés,
+   * iPhone Safari is). A kérést élesben a munkamenet sütije hitelesíti (egy `<video src>` nem tud fejlécet küldeni).
+   */
+  videoUrl(assetId: string): string {
+    return `${API_PREFIX}/mediatar/assets/${encodeURIComponent(assetId)}/video`;
+  },
+  /**
+   * Lejátszható-e a videó most: két bájtot kér a lejátszási címről, és a törzset rögtön eldobja. `ready` (206/200), `not_transcoded` (409:
+   * a fotótárnak még nincs böngészőben lejátszható változata), minden más `failed`.
+   */
+  async videoAvailability(
+    token: string,
+    assetId: string,
+    signal?: AbortSignal,
+  ): Promise<"ready" | "not_transcoded" | "failed"> {
+    const response = await fetch(
+      `${API_PREFIX}/mediatar/assets/${encodeURIComponent(assetId)}/video`,
+      {
+        credentials: "same-origin",
+        headers: { ...apiAuthHeaders(token), Range: "bytes=0-1" },
+        signal,
+      },
+    );
+    await response.body?.cancel().catch(() => undefined);
+    if (response.ok) return "ready";
+    return response.status === 409 ? "not_transcoded" : "failed";
+  },
+  /**
    * A kép letöltése eredeti méretben (39bb3232): a TISZTÍTOTT másolat (a helyadat, a készülék, a szerző és a szabad szöveg kikerül belőle, a
    * mediatar.view jog) vagy az eredeti metaadattal (a szűk jog: mediatar.view és mediatar.share). A bájtokat a hitelesítéssel
    * töltjük be, és a hívó menti el; egy elutasítás (pl. a kép nem tisztítható biztosan) a szerver magyar mondatával jön.

@@ -49,12 +49,35 @@ export function safeFileName(raw: string | null | undefined): string {
  * picture it cannot read with certainty is refused, never handed out half-cleaned) or ORIGINAL (as stored, with its metadata; the controller
  * holds that to the narrow right). Every picture handed out is a row of the log; a refusal or a library failure leaves none.
  */
+/** One playback start per person and video in this window is a row of the log (task os-mediatar-video-lejatszas; acrobot: a short window). */
+export const PLAYBACK_LOG_WINDOW_MS = 60 * 60_000;
+
 @Injectable()
 export class MediaDownloadService {
   constructor(
     private readonly client: ImmichClient,
     private readonly downloads: MediaDownloadRepository,
   ) {}
+
+  /**
+   * A VIDEO'S PLAYBACK STARTED (task os-mediatar-video-lejatszas, barracuda on #3358): the bytes may be the ORIGINAL with its metadata (an
+   * h264 `.mp4` Immich does not transcode), so the start is logged as a download is: who, which video, how big, when. Once per person
+   * and video in `PLAYBACK_LOG_WINDOW_MS`; the player's seeking (a range that does not start at 0) is not a start.
+   */
+  async notePlayback(
+    assetId: string,
+    userId: string,
+    bytes: number,
+    at: Date = new Date(),
+  ): Promise<boolean> {
+    return this.downloads.recordPlayback({
+      assetId,
+      actorId: userId,
+      bytes,
+      at,
+      windowMs: PLAYBACK_LOG_WINDOW_MS,
+    });
+  }
 
   async download(
     assetId: string,

@@ -179,6 +179,9 @@ class FakeImmich extends ImmichClient {
   override original() {
     return Promise.reject(new Error("not used"));
   }
+  override videoPlayback() {
+    return Promise.reject(new Error("not used"));
+  }
   override albums() {
     return Promise.reject(new Error("not used"));
   }

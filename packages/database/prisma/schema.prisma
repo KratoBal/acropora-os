@@ -14627,6 +14627,8 @@ enum MediaShareEventKind {
 enum MediaDownloadVariant {
   CLEANED
   ORIGINAL
+  /// A video played in the OS (task os-mediatar-video-lejatszas): the start of a playback, once per person and video in a short window.
+  PLAYBACK
 }
 
 /// THE LOG of the downloads (card 39bb3232, task os-mediatar-letoltes), append-only: one row for every picture handed out at its original size: which

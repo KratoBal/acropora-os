@@ -9,6 +9,7 @@ import {
   type MediaLibraryPathPage,
   type MediaLibraryShareRequest,
   type MediaLibrarySharedLink,
+  type MediaLibraryVideoStream,
 } from "./immich.client.js";
 import { ImmichHttpClient } from "./immich-http.client.js";
 import { ImmichStubClient } from "./immich-stub.client.js";
@@ -49,6 +50,12 @@ class UnconfiguredImmichClient extends ImmichClient {
     return Promise.reject(this.reason);
   }
   original(_id: string): Promise<MediaLibraryOriginal> {
+    return Promise.reject(this.reason);
+  }
+  videoPlayback(
+    _id: string,
+    _range: string | null,
+  ): Promise<MediaLibraryVideoStream> {
     return Promise.reject(this.reason);
   }
   albums(): Promise<MediaLibraryAlbum[]> {

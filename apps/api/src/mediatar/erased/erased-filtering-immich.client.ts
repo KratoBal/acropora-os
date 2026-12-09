@@ -16,6 +16,7 @@ import {
   type MediaLibraryPathPage,
   type MediaLibraryShareRequest,
   type MediaLibrarySharedLink,
+  type MediaLibraryVideoStream,
 } from "../immich.client.js";
 import { MediaErasedRegistry } from "./media-erased.registry.js";
 
@@ -73,6 +74,14 @@ export class ErasedFilteringImmichClient extends ImmichClient {
   async original(id: string): Promise<MediaLibraryOriginal> {
     await this.refuse(id);
     return this.inner.original(id);
+  }
+
+  async videoPlayback(
+    id: string,
+    range: string | null,
+  ): Promise<MediaLibraryVideoStream> {
+    await this.refuse(id);
+    return this.inner.videoPlayback(id, range);
   }
 
   albums(): Promise<MediaLibraryAlbum[]> {

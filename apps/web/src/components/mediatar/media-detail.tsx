@@ -11,6 +11,7 @@ import { MediaDownloadPanel } from "./media-download-panel";
 import { MediaImage } from "./media-image";
 import { MediaSharePanel } from "./media-share-panel";
 import { MediaTagsPanel } from "./media-tags-panel";
+import { MediaVideo } from "./media-video";
 import {
   formatDuration,
   formatFileSize,
@@ -94,14 +95,24 @@ export function MediaDetail({
         className="flex max-h-full w-full max-w-5xl flex-col gap-4 overflow-auto rounded-2xl bg-white p-4 md:flex-row"
       >
         <div className="min-w-0 flex-[2_1_0%]">
-          <MediaImage
-            token={token}
-            assetId={asset.id}
-            size="preview"
-            alt={asset.description ?? asset.fileName}
-            fresh={isFreshUpload(asset.fileName)}
-            className="max-h-[70vh] w-full rounded-lg object-contain"
-          />
+          {asset.type === "VIDEO" ? (
+            // a video plays here (task os-mediatar-video-lejatszas); without a playable copy its preview picture stays, with a line
+            <MediaVideo
+              token={token}
+              assetId={asset.id}
+              alt={asset.description ?? asset.fileName}
+              className="max-h-[70vh] w-full rounded-lg bg-black object-contain"
+            />
+          ) : (
+            <MediaImage
+              token={token}
+              assetId={asset.id}
+              size="preview"
+              alt={asset.description ?? asset.fileName}
+              fresh={isFreshUpload(asset.fileName)}
+              className="max-h-[70vh] w-full rounded-lg object-contain"
+            />
+          )}
         </div>
         <div className="min-w-[240px] flex-[1_1_0%] space-y-3">
           <div className="flex items-start justify-between gap-3">
