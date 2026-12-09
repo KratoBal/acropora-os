@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { PassThrough } from "node:stream";
+import type { ServerResponse } from "node:http";
+
 import {
   BadGatewayException,
   BadRequestException,
+  ConflictException,
   NotFoundException,
   ServiceUnavailableException,
   StreamableFile,
@@ -21,11 +25,15 @@ import { ImmichStubClient } from "./immich-stub.client.js";
 import { MediaLinkService } from "./media-link.service.js";
 import { MediaLinkRepository } from "./media-link.repository.js";
 import type { MediaPreviewVolume } from "./media-preview-volume.js";
-import { MediatarController } from "./mediatar.controller.js";
+import {
+  MediatarController,
+  sendVideo,
+  singleByteRange,
+} from "./mediatar.controller.js";
 import { MediatarSearchQueryDto } from "./mediatar.dto.js";
 import { MediatarService, httpFor } from "./mediatar.service.js";
 import type { MediaTagService } from "./tags/media-tag.service.js";
-import { ImmichClient } from "./immich.client.js";
+import { ImmichClient, type MediaLibraryVideoStream } from "./immich.client.js";
 
 // these specs never search by tag (that is media-tag-search.spec.ts): a tag service that is not there must not be asked
 const noTags = {} as MediaTagService;
@@ -73,6 +81,7 @@ describe("MediatarController: every route needs mediatar.view", () => {
       "search",
       "status",
       "thumbnail",
+      "video",
     ]);
     const anyOf: Record<string, string[]> = {
       linksOf: [PERMISSIONS.MEDIATAR_VIEW, PERMISSIONS.SERVICE_VIEW],
@@ -258,5 +267,174 @@ describe("MediatarSearchQueryDto: the query is bounded before it reaches the lib
     assert.deepEqual(await check({ page: "0" }), ["page"]);
     assert.deepEqual(await check({ size: "201" }), ["size"]);
     assert.deepEqual(await check({ size: "abc" }), ["size"]);
+  });
+});
+
+/** A response the route writes into: the status, the headers and the bytes it piped, and a close the test can send. */
+function sink() {
+  const out = new PassThrough();
+  const headers: Record<string, string> = {};
+  const chunks: Buffer[] = [];
+  out.on("data", (c: Buffer) => chunks.push(c));
+  const response = Object.assign(out, {
+    statusCode: 0,
+    setHeader: (name: string, value: string) => {
+      headers[name.toLowerCase()] = value;
+    },
+  });
+  const done = new Promise<void>((resolve) => out.on("end", () => resolve()));
+  return {
+    response: response as unknown as ServerResponse,
+    headers,
+    body: () => Buffer.concat(chunks).toString(),
+    done,
+    raw: out,
+  };
+}
+
+/** A library that answers one video, as the live one does: the given type, the range echoed back. */
+function videoLibrary(contentType: string) {
+  const asked: (string | null)[] = [];
+  let cancelled = 0;
+  const client = new ImmichStubClient();
+  client.videoPlayback = (
+    _id: string,
+    range: string | null,
+  ): Promise<MediaLibraryVideoStream> => {
+    asked.push(range);
+    return Promise.resolve({
+      status: range ? 206 : 200,
+      contentType,
+      contentLength: 4,
+      contentRange: range ? "bytes 0-3/1000" : null,
+      body: new Response("abcd").body!,
+      cancel: () => {
+        cancelled++;
+      },
+    });
+  };
+  return { client, asked, cancelled: () => cancelled };
+}
+
+/*
+  THE VIDEO ROUTE (task os-mediatar-video-lejatszas). What turns this red: a type a browser does not play (an original ProRes .mov, a BRAW,
+  a file not transcoded yet) passed on instead of a 409 video_not_transcoded with the library's answer stopped; the browser's range not
+  passed, or more than one range or another unit passed; a 206 written as 200, or the range, type or length lost; the library's answer
+  left running when the viewer leaves.
+*/
+describe("MediatarController: a video to play", () => {
+  it("passes on ONE byte range only; anything else asks for the whole video", () => {
+    for (const ok of ["bytes=0-", "bytes=100-199", "bytes=-500", " bytes=0-1 "])
+      assert.equal(singleByteRange(ok), ok.trim(), ok);
+    for (const bad of [
+      undefined,
+      "",
+      "bytes=0-1,5-9",
+      "items=0-1",
+      "bytes=a-b",
+      "bytes=-",
+    ])
+      assert.equal(singleByteRange(bad), null, String(bad));
+  });
+
+  it("a range: 206 with the library's range, type and length, the bytes streamed, and the browser's range passed to the library", async () => {
+    const lib = videoLibrary("video/mp4");
+    const out = sink();
+    await controller(lib.client).video(ID, STAFF, "bytes=0-3", out.response);
+    await out.done;
+    assert.deepEqual(lib.asked, ["bytes=0-3"]);
+    assert.equal(
+      (out.response as unknown as { statusCode: number }).statusCode,
+      206,
+    );
+    assert.deepEqual(
+      [
+        out.headers["content-type"],
+        out.headers["content-length"],
+        out.headers["content-range"],
+        out.headers["accept-ranges"],
+      ],
+      ["video/mp4", "4", "bytes 0-3/1000", "bytes"],
+    );
+    assert.equal(out.headers["x-content-type-options"], "nosniff");
+    assert.match(out.headers["content-security-policy"] ?? "", /sandbox/);
+    assert.equal(out.body(), "abcd");
+  });
+
+  it("a type a browser does not play (an original .mov, a BRAW, octet-stream) is a 409 video_not_transcoded, nothing is written and the library's answer is stopped", async () => {
+    for (const type of [
+      "video/quicktime",
+      "application/octet-stream",
+      "video/x-braw",
+      "",
+    ]) {
+      const lib = videoLibrary(type);
+      const out = sink();
+      await assert.rejects(
+        controller(lib.client).video(ID, STAFF, undefined, out.response),
+        (e: Error) => {
+          assert.ok(e instanceof ConflictException, type);
+          assert.equal(
+            ((e as ConflictException).getResponse() as { code: string }).code,
+            "video_not_transcoded",
+          );
+          return true;
+        },
+      );
+      assert.equal(lib.cancelled(), 1, `${type}: stopped`);
+      assert.equal(
+        (out.response as unknown as { statusCode: number }).statusCode,
+        0,
+        `${type}: nothing written`,
+      );
+    }
+  });
+
+  it("the demo library's videos have no playable copy (a 409, the screen's line); a photo is a 404", async () => {
+    const stub = new ImmichStubClient();
+    const page = await stub.search({ type: "VIDEO", size: 1 });
+    const photo = await stub.search({ type: "IMAGE", size: 1 });
+    await assert.rejects(
+      controller(stub).video(
+        page.items[0]!.id,
+        STAFF,
+        undefined,
+        sink().response,
+      ),
+      ConflictException,
+    );
+    await assert.rejects(
+      controller(stub).video(
+        photo.items[0]!.id,
+        STAFF,
+        undefined,
+        sink().response,
+      ),
+      NotFoundException,
+    );
+  });
+
+  it("the viewer leaving stops the library's answer", () => {
+    const lib = videoLibrary("video/mp4");
+    let cancelled = 0;
+    const out = sink();
+    sendVideo(out.response, {
+      status: 200,
+      contentType: "video/mp4",
+      contentLength: null,
+      contentRange: null,
+      body: new ReadableStream<Uint8Array>({ start() {} }),
+      cancel: () => {
+        cancelled++;
+      },
+    });
+    out.raw.destroy();
+    return new Promise<void>((resolve) =>
+      setImmediate(() => {
+        assert.equal(cancelled, 1);
+        assert.equal(lib.cancelled(), 0);
+        resolve();
+      }),
+    );
   });
 });

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import type { ServerResponse } from "node:http";
+import { PassThrough } from "node:stream";
 
 import { ForbiddenException } from "@nestjs/common";
 import {
@@ -70,6 +72,28 @@ const STAFF = (["OWNER", "ADMIN", "MANAGER"] as const).map((role) =>
 );
 
 /** A service that records which method was asked, and answers with something every handler can return. */
+/** A playable video answer for the route's own writing (task os-mediatar-video-lejatszas). */
+function videoAnswer() {
+  return {
+    status: 200,
+    contentType: "video/mp4",
+    contentLength: 1,
+    contentRange: null,
+    body: new Response("x").body,
+    cancel: () => undefined,
+  };
+}
+
+/** A response the video route can write into. */
+function videoSink(): ServerResponse {
+  const out = new PassThrough();
+  out.resume();
+  return Object.assign(out, {
+    statusCode: 0,
+    setHeader: () => undefined,
+  }) as unknown as ServerResponse;
+}
+
 function recorder() {
   const asked: string[] = [];
   const answer = {
@@ -85,7 +109,8 @@ function recorder() {
         (_t, name) =>
         (..._args: unknown[]) => {
           asked.push(String(name));
-          return Promise.resolve(answer);
+          // the video route streams its answer: a fresh playable one for each call
+          return Promise.resolve(name === "video" ? videoAnswer() : answer);
         },
     },
   );
@@ -120,6 +145,10 @@ const SURFACES: Surface[] = [
         { name: "albums", call: (u) => c.albums(u) },
         { name: "search", call: (u) => c.search({}, u) },
         { name: "thumbnail", call: (u) => c.thumbnail(ID, u) },
+        {
+          name: "video",
+          call: (u) => c.video(ID, u, undefined, videoSink()),
+        },
         { name: "linksOfAsset", call: (u) => c.linksOfAsset(ID, u) },
         {
           name: "createLink",

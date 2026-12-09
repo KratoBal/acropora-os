@@ -9,6 +9,7 @@ import {
   type MediaLibraryPathPage,
   type MediaLibraryShareRequest,
   type MediaLibrarySharedLink,
+  type MediaLibraryVideoStream,
 } from "./immich.client.js";
 import type {
   MediaLibraryAlbum,
@@ -304,6 +305,42 @@ export class ImmichStubClient extends ImmichClient {
     return Promise.resolve({
       bytes: stubOriginalJpeg(),
       contentType: "image/jpeg",
+    });
+  }
+
+  /**
+   * The invented videos have no picture to play: the stub answers what the live library answers for a video it has no transcoded copy of
+   * (its original, here not a playable type), so the screen shows its "no playable copy yet" line on the demo data. A photo, or an id
+   * that is not one of the invented assets, is `not_found`, as the library answers for an asset that is not a video.
+   */
+  videoPlayback(
+    id: string,
+    _range: string | null,
+  ): Promise<MediaLibraryVideoStream> {
+    const asset = stubAssets().find((a) => a.id === id);
+    if (!asset || asset.type !== "VIDEO")
+      return Promise.reject(
+        new ImmichApiError(
+          "not_found",
+          "the asset is not a video in the library",
+        ),
+      );
+    const bytes = new TextEncoder().encode("DEMO VIDEO");
+    let cancelled = false;
+    return Promise.resolve({
+      status: 200,
+      contentType: "application/octet-stream",
+      contentLength: bytes.length,
+      contentRange: null,
+      body: new ReadableStream<Uint8Array>({
+        start(controller) {
+          if (!cancelled) controller.enqueue(bytes);
+          controller.close();
+        },
+      }),
+      cancel: () => {
+        cancelled = true;
+      },
     });
   }
 

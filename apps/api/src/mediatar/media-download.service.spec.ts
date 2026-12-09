@@ -75,6 +75,9 @@ class FakeLibrary extends ImmichClient {
       ? Promise.reject(this.original$)
       : Promise.resolve(this.original$);
   }
+  override videoPlayback() {
+    return Promise.reject(new Error("not used"));
+  }
   override albums() {
     return Promise.reject(new Error("not used"));
   }
