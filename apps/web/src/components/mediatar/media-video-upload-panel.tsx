@@ -411,10 +411,21 @@ export function MediaVideoUploadPanel({
 
       <ConfirmDialog
         open={asking}
-        title="Megszakítod a videó feltöltését?"
-        consequence="A már feltöltött darabok törlődnek a szerverről, a feltöltés nem folytatható. A lefoglalt méret a mai videó-keretedből nem tér vissza."
+        // a failed upload is DISCARDED, a running one is ABORTED: the question says which (nautilus on #3383)
+        title={
+          phase === "failed"
+            ? "Elveted a sikertelen feltöltést?"
+            : "Megszakítod a videó feltöltését?"
+        }
+        consequence={
+          phase === "failed"
+            ? "A szerveren megtartott, már feltöltött darabok törlődnek, a feltöltés nem indítható újra. A lefoglalt méret a mai videó-keretedből nem tér vissza."
+            : "A már feltöltött darabok törlődnek a szerverről, a feltöltés nem folytatható. A lefoglalt méret a mai videó-keretedből nem tér vissza."
+        }
         recovery="Nem visszaállítható: a videót újra ki kell választani, és a feltöltés elölről indul."
-        confirmLabel="Feltöltés megszakítása"
+        confirmLabel={
+          phase === "failed" ? "Feltöltés elvetése" : "Feltöltés megszakítása"
+        }
         onConfirm={abort}
         onCancel={() => setAsking(false)}
       />
