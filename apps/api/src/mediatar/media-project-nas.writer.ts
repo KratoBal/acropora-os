@@ -135,6 +135,9 @@ const CONNECT_TIMEOUT_MS = 10_000;
 const CALL_TIMEOUT_MS = 30_000;
 
 export class SftpProjectFolderWriter extends MediaProjectFolderWriter {
+  /** The calls in a row: one SSH connection to the NAS at a time (barracuda 69542: a burst of logins can look like an attack to it). */
+  private queue: Promise<unknown> = Promise.resolve();
+
   constructor(private readonly settings: MediaProjectNasSettings) {
     super();
   }
@@ -151,8 +154,18 @@ export class SftpProjectFolderWriter extends MediaProjectFolderWriter {
     );
   }
 
-  /** One connection for one call: opened, used, closed. The password goes to ssh2 alone, and only after the host key matched. */
+  /** Waits for the call before it (whatever its outcome), then opens its own connection. */
   private session<T>(work: (remote: RemoteFolders) => Promise<T>): Promise<T> {
+    const turn = this.queue.then(
+      () => this.connect(work),
+      () => this.connect(work),
+    );
+    this.queue = turn.catch(() => undefined);
+    return turn;
+  }
+
+  /** One connection for one call: opened, used, closed. The password goes to ssh2 alone, and only after the host key matched. */
+  private connect<T>(work: (remote: RemoteFolders) => Promise<T>): Promise<T> {
     const settings = this.settings;
     return new Promise<T>((resolve, reject) => {
       const client = new ssh2.Client();
