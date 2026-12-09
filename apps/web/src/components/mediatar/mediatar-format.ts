@@ -27,16 +27,20 @@ export const MEDIA_TYPE_CHOICES: readonly {
 export const OWN_PICTURES = "own";
 
 /**
- * Melyik albumon keres a képernyő: a választott (a címből), vagy ha nincs, az ELSŐ album, ha a könyvtárnak van; album nélkül a saját
- * képek. Az első album az alapértelmezés, mert a megosztott albumot csak az `albumIds` teszi láthatóvá (album nélkül a keresés a
- * fiók saját képeire szűkül, és egy nem tulajdonos fiókon üres): egy üres keresés így sem marad üres.
+ * Melyik albumon keres a képernyő: a választott (a címből), vagy ha nincs, az ELSŐ NEM ÜRES album, ha a könyvtárnak van; album nélkül
+ * a saját képek. Album az alapértelmezés, mert a megosztott albumot csak az `albumIds` teszi láthatóvá (album nélkül a keresés a
+ * fiók saját képeire szűkül, és egy nem tulajdonos fiókon üres). Az üreset át kell lépni: élesben az első album az OS feltöltő albuma
+ * volt, nulla képpel, és a Mediatár üres rácson nyílt (2026-12-09). Ha minden album üres, az első marad, a találat úgyis üres.
  */
 export function effectiveAlbum(
   chosen: string,
-  albums: readonly Pick<MediaLibraryAlbum, "id">[],
+  albums: readonly Pick<MediaLibraryAlbum, "id" | "assetCount">[],
 ): string {
   if (chosen) return chosen;
-  return albums[0]?.id ?? OWN_PICTURES;
+  return (
+    (albums.find((album) => album.assetCount > 0) ?? albums[0])?.id ??
+    OWN_PICTURES
+  );
 }
 
 export interface MediaFilters {
