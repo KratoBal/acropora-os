@@ -118,4 +118,10 @@ export interface MediaVideoUploadStatus {
   chunkBytes: number;
   dailyBytes: number;
   current: MediaVideoUploadView | null;
+  /**
+   * THE LAST FAILED UPLOAD WHOSE CHUNKS ARE STILL KEPT (until the sweeper's 24 hours): a page opened again shows why it failed, offers the restart where the failure allows it (the
+   * chunks are on the server: no new upload of gigabytes) and the discard that frees its disk. Before this a FAILED upload was invisible after a reload (the stage measurement,
+   * 2026-12-09): the person could only start over, while the old chunks held their disk. Null when there is none.
+   */
+  failed: MediaVideoUploadView | null;
 }

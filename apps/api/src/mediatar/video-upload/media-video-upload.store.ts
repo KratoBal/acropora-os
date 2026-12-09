@@ -62,6 +62,8 @@ export abstract class MediaVideoUploadStore {
     id: string,
   ): Promise<VideoUploadRow | null>;
   abstract findActiveOf(userId: string): Promise<VideoUploadRow | null>;
+  /** The person's newest FAILED upload whose reservation is not released yet (its chunks are still kept), or null. */
+  abstract findKeptFailedOf(userId: string): Promise<VideoUploadRow | null>;
   abstract touch(id: string, now: Date): Promise<void>;
   /**
    * UPLOADING (or a FAILED with a restartable code) -> PROCESSING. True when this call won. A FAILED upload that starts again BECOMES active, so it goes
@@ -208,6 +210,14 @@ export class PrismaMediaVideoUploadStore extends MediaVideoUploadStore {
   async findActiveOf(userId: string): Promise<VideoUploadRow | null> {
     const row = await prisma.mediaVideoUpload.findFirst({
       where: { userId, state: { in: ACTIVE } },
+    });
+    return row ? asRow(row) : null;
+  }
+
+  async findKeptFailedOf(userId: string): Promise<VideoUploadRow | null> {
+    const row = await prisma.mediaVideoUpload.findFirst({
+      where: { userId, state: "FAILED", reservedBytes: { gt: 0n } },
+      orderBy: { finishedAt: "desc" },
     });
     return row ? asRow(row) : null;
   }

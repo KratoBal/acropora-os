@@ -17,6 +17,8 @@ import { after, before, describe, it } from "node:test";
 
 import {
   CLEAN_TAG_ALLOWLIST,
+  CLEAN_TIMEOUT_CAP_MS,
+  defaultCleanTimeoutMs,
   FfmpegVideoPreparer,
   judgeProbe,
   leftovers,
@@ -470,5 +472,33 @@ describe("judgeProbe and leftovers (the decisions, without the programs)", () =>
         left.some((l) => l.includes(needle)),
         needle,
       );
+  });
+});
+
+describe("defaultCleanTimeoutMs (the copy's time limit)", () => {
+  // THE LIVE MEASUREMENT (2026-12-09): 2202 MiB went through the whole pipeline in 127.4 s = 17.3 MiB/s; the copy is only a part of it. The limit must be at least twice that time.
+  const WHOLE_PIPELINE_BYTES_PER_S = 17.3 * 1024 * 1024;
+  it("is at least twice the time the whole live pipeline took, at every size the upload takes (a 100 MB clip up to 4 GiB)", () => {
+    for (const size of [
+      100e6,
+      500e6,
+      2202 * 1024 * 1024,
+      3 * 1024 ** 3,
+      4 * 1024 ** 3,
+    ]) {
+      const wholeMs = (size / WHOLE_PIPELINE_BYTES_PER_S) * 1000;
+      assert.ok(
+        defaultCleanTimeoutMs(size) >= 2 * wholeMs,
+        `${size}: ${defaultCleanTimeoutMs(size)} < ${2 * wholeMs}`,
+      );
+    }
+  });
+  it("grows with the size, never exceeds the cap, and has a base for a small file", () => {
+    assert.ok(defaultCleanTimeoutMs(1) >= 120_000);
+    assert.ok(
+      defaultCleanTimeoutMs(2 * 1024 ** 3) > defaultCleanTimeoutMs(1024 ** 3),
+    );
+    assert.equal(defaultCleanTimeoutMs(4000 * 1024 ** 3), CLEAN_TIMEOUT_CAP_MS);
+    assert.ok(defaultCleanTimeoutMs(4 * 1024 ** 3) < CLEAN_TIMEOUT_CAP_MS);
   });
 });

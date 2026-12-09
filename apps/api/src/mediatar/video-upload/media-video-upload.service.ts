@@ -196,12 +196,16 @@ export class MediaVideoUploadService {
       chunkBytes: MEDIA_VIDEO_UPLOAD_LIMITS.chunkBytes,
       dailyBytes: MEDIA_VIDEO_UPLOAD_LIMITS.dailyBytes,
     };
-    if (!this.parts) return { enabled: false, ...base, current: null };
+    if (!this.parts)
+      return { enabled: false, ...base, current: null, failed: null };
     const active = await this.store.findActiveOf(userId);
+    // a FAILED upload whose chunks are kept is shown only when nothing is running (a new upload was started: the failed one is no longer what the person is looking at)
+    const kept = active ? null : await this.store.findKeptFailedOf(userId);
     return {
       enabled: true,
       ...base,
       current: active ? await this.view(active) : null,
+      failed: kept ? await this.view(kept) : null,
     };
   }
 

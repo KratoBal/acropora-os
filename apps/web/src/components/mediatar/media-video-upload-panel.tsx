@@ -12,6 +12,7 @@ import { mediatarApi } from "@/lib/api/mediatar";
 import { formatFileSize } from "./mediatar-format";
 import {
   VideoUploadBlocked,
+  isSameFile,
   pollUntilFinished,
   uploadVideo,
   videoFailure,
@@ -100,7 +101,15 @@ export function MediaVideoUploadPanel({
       .then((status) => {
         setServer(status);
         const current = status.current;
-        if (!status.enabled || !current) return;
+        if (!status.enabled) return;
+        if (!current) {
+          // a failed upload whose chunks the server still keeps (a page opened again): its reason, the restart where the failure allows it, the discard
+          if (status.failed) {
+            setView(status.failed);
+            setPhase("failed");
+          }
+          return;
+        }
         setView(current);
         setBytesHeld(
           current.receivedChunks.reduce(
@@ -146,6 +155,20 @@ export function MediaVideoUploadPanel({
       );
       return;
     }
+    // a failed upload is shown (its chunks are kept on the server): the SAME file chosen again goes on from those chunks where the failure allows it (no new upload
+    // of gigabytes); another file replaces it, and the old one is discarded first so its chunks do not hold the disk next to the new upload
+    const failedView =
+      phase === "failed" && view?.state === "FAILED" ? view : null;
+    if (
+      failedView &&
+      videoFailure(failedView.failureCode).restartable &&
+      isSameFile(failedView, file, kind)
+    ) {
+      setMessage(null);
+      setFileName(file.name);
+      restart();
+      return;
+    }
     const own = new AbortController();
     controller.current?.abort();
     controller.current = own;
@@ -153,8 +176,11 @@ export function MediaVideoUploadPanel({
     setPhase("sending");
     setBytesHeld(0);
     // a fresh look at the server: the status from the page's opening may be old
-    calls
-      .status(own.signal)
+    (failedView
+      ? calls.abort(failedView.id, own.signal).catch(() => undefined)
+      : Promise.resolve()
+    )
+      .then(() => calls.status(own.signal))
       .then((status) =>
         uploadVideo({
           calls,
@@ -311,6 +337,11 @@ export function MediaVideoUploadPanel({
         <div className="space-y-2 text-sm" role="status">
           {fileName ? (
             <p className="break-all text-pilot-grey-900">{fileName}</p>
+          ) : phase === "failed" ? (
+            <p className="text-pilot-grey-700">
+              Egy korábbi, sikertelen feltöltésed ({formatFileSize(total)},{" "}
+              {view.extension}).
+            </p>
           ) : null}
           {phase === "sending" || phase === "interrupted" ? (
             <>

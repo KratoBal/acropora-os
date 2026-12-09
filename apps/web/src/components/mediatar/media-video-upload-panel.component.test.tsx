@@ -55,6 +55,7 @@ const status = (
   chunkBytes: 8,
   dailyBytes: 20 * 1024 ** 3,
   current: null,
+  failed: null,
   ...over,
 });
 const clip = (name = "klip.mp4", size = 20, type = "video/mp4") =>
@@ -275,6 +276,81 @@ describe("MediaVideoUploadPanel", () => {
     choose(clip());
     await screen.findByText(/nem sikerült kivenni a helyadatot/);
     expect(screen.queryByRole("button", { name: "Újraindítás" })).toBeNull();
+  });
+
+  describe("a failed upload the server still keeps, seen after a reload", () => {
+    const kept = (code: string) =>
+      view({
+        state: "FAILED",
+        failureCode: code,
+        receivedChunks: [0, 1, 2],
+      });
+
+    it("shows why it failed and offers the restart where the failure allows it, and the discard; the restart goes on from the kept chunks", async () => {
+      api.videoStatus.mockResolvedValue(
+        status({ failed: kept("library_unreachable") }),
+      );
+      render(<MediaVideoUploadPanel token="t" />);
+      await screen.findByText(/A NAS most nem érhető el/);
+      expect(
+        screen.getByText(/Egy korábbi, sikertelen feltöltésed/),
+      ).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Elvetés" })).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Újraindítás" }));
+      await screen.findByText(/Kész: a videó a NAS-on van/);
+      expect(api.videoComplete).toHaveBeenCalledTimes(1);
+      expect(api.videoInit).not.toHaveBeenCalled();
+      expect(api.videoPutChunk).not.toHaveBeenCalled();
+    });
+
+    it("the SAME file chosen again restarts from the kept chunks (no new upload of gigabytes); another file replaces it and the old one is discarded first", async () => {
+      api.videoStatus.mockResolvedValue(
+        status({ failed: kept("library_unreachable") }),
+      );
+      render(<MediaVideoUploadPanel token="t" />);
+      await screen.findByText(/A NAS most nem érhető el/);
+      choose(clip());
+      await screen.findByText(/Kész: a videó a NAS-on van/);
+      expect(api.videoComplete).toHaveBeenCalledTimes(1);
+      expect(api.videoInit).not.toHaveBeenCalled();
+      expect(api.videoAbort).not.toHaveBeenCalled();
+      cleanup();
+      for (const fn of Object.values(api)) fn.mockClear();
+      api.videoStatus.mockResolvedValue(
+        status({ failed: kept("library_unreachable") }),
+      );
+      render(<MediaVideoUploadPanel token="t" />);
+      await screen.findByText(/A NAS most nem érhető el/);
+      choose(clip("masik.mp4", 30));
+      await screen.findByText(/Kész: a videó a NAS-on van/);
+      expect(api.videoAbort).toHaveBeenCalledWith("t", ID, expect.anything());
+      expect(api.videoAbort.mock.invocationCallOrder[0]).toBeLessThan(
+        api.videoInit.mock.invocationCallOrder[0]!,
+      );
+      expect(api.videoInit).toHaveBeenCalledTimes(1);
+    });
+
+    it("a failure that cannot be restarted (the cleaner) offers only the discard, and even the same file starts a NEW upload after discarding the old one", async () => {
+      api.videoStatus.mockResolvedValue(
+        status({ failed: kept("cleaner_failed") }),
+      );
+      render(<MediaVideoUploadPanel token="t" />);
+      await screen.findByText(/nem sikerült kivenni a helyadatot/);
+      expect(screen.queryByRole("button", { name: "Újraindítás" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Elvetés" })).toBeTruthy();
+      choose(clip());
+      await screen.findByText(/Kész: a videó a NAS-on van/);
+      expect(api.videoAbort).toHaveBeenCalledTimes(1);
+      expect(api.videoInit).toHaveBeenCalledTimes(1);
+    });
+
+    it("nothing kept: the panel is as before (no failure line)", async () => {
+      render(<MediaVideoUploadPanel token="t" />);
+      await screen.findByLabelText("Videó kiválasztása");
+      expect(
+        screen.queryByText(/Egy korábbi, sikertelen feltöltésed/),
+      ).toBeNull();
+    });
   });
 
   it("the server's own refusal (a second upload, the daily quota) is shown in its words, and nothing goes up", async () => {

@@ -137,6 +137,18 @@ class FakeStore extends MediaVideoUploadStore {
     const row = this.active().find((r) => r.userId === userId);
     return row ? { ...row } : null;
   }
+  async findKeptFailedOf(userId: string) {
+    const kept = [...this.rows.values()]
+      .filter(
+        (r) =>
+          r.userId === userId && r.state === "FAILED" && r.reservedBytes > 0,
+      )
+      .sort(
+        (a, b) =>
+          (b.finishedAt?.getTime() ?? 0) - (a.finishedAt?.getTime() ?? 0),
+      )[0];
+    return kept ? { ...kept } : null;
+  }
   async touch(id: string, now: Date) {
     const row = this.rows.get(id);
     if (row?.state === "UPLOADING") row.lastActivityAt = now;
@@ -942,6 +954,32 @@ describe("MediaVideoUploadService", () => {
       const view = await init();
       assert.equal((await service.status(ALICE)).current?.id, view.id);
       assert.equal((await service.status(BOB)).current, null);
+    });
+
+    it("a FAILED upload whose chunks are kept is in the status (the reason, the kept chunks, the restart), only while nothing runs, only for its owner, and not once the sweeper released it", async () => {
+      library.uploadError = new ImmichApiError("unreachable", "POST /assets");
+      const view = await init(ALICE, 1000);
+      await send(ALICE, view.id, 0, video(1000));
+      await service.complete(ALICE, view.id);
+      await until(ALICE, view.id, "FAILED");
+      const status = await service.status(ALICE);
+      assert.equal(status.current, null);
+      assert.equal(status.failed?.id, view.id);
+      assert.equal(status.failed?.state, "FAILED");
+      assert.equal(status.failed?.failureCode, "library_unreachable");
+      assert.deepEqual(status.failed?.receivedChunks, [0]);
+      assert.equal((await service.status(BOB)).failed, null);
+      // a new upload is running: the failed one is not what the person looks at
+      library.uploadError = null;
+      const next = await init(ALICE, 1000);
+      const running = await service.status(ALICE);
+      assert.equal(running.current?.id, next.id);
+      assert.equal(running.failed, null);
+      // the discard frees it; and a released one is gone from the status
+      await service.abort(ALICE, next.id);
+      assert.equal((await service.status(ALICE)).failed?.id, view.id);
+      await service.abort(ALICE, view.id);
+      assert.equal((await service.status(ALICE)).failed, null);
     });
   });
 });

@@ -304,6 +304,36 @@ describe(
       await store.abort(users[0]!, a.id, NOW);
     });
 
+    it("findKeptFailedOf: the person's newest FAILED row whose reservation is not released; not another person's, not an active or a released one", async () => {
+      const a = await reserve(users[0]!, { reservedBytes: 3000 });
+      await store.startProcessing(users[0]!, a.id, NOW, {
+        perUser: 1,
+        total: 1000,
+      });
+      // an active upload: nothing kept yet
+      assert.equal(await store.findKeptFailedOf(users[0]!), null);
+      await store.finish(a.id, "FAILED", NOW, {
+        failureCode: "library_unreachable",
+      });
+      assert.equal((await store.findKeptFailedOf(users[0]!))?.id, a.id);
+      assert.equal(await store.findKeptFailedOf(users[1]!), null);
+      // the newest of two: a second FAILED one a minute later wins
+      const b = await reserve(users[0]!, { reservedBytes: 3000 });
+      await store.startProcessing(users[0]!, b.id, NOW, {
+        perUser: 1,
+        total: 1000,
+      });
+      await store.finish(b.id, "FAILED", new Date(NOW.getTime() + 60_000), {
+        failureCode: "cleaner_failed",
+      });
+      assert.equal((await store.findKeptFailedOf(users[0]!))?.id, b.id);
+      // released by the sweeper: gone from it
+      await store.release([a.id, b.id]);
+      assert.equal(await store.findKeptFailedOf(users[0]!), null);
+      await store.abort(users[0]!, a.id, NOW);
+      await store.abort(users[0]!, b.id, NOW);
+    });
+
     it("the sweeper's rules: an old UPLOADING row is abandoned, a young one is not; a stale heartbeat fails PROCESSING, a fresh one does not", async () => {
       const old = await reserve(users[0]!);
       const young = await reserve(users[1]!);
