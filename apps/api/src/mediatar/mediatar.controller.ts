@@ -270,7 +270,10 @@ export function sendVideo(
   body.pipe(response);
 }
 
-/** A playback's start: no range, or one from the first byte (the player's first request, and the screen's two-byte check). */
+/**
+ * A playback's start: no range, or one from the first byte (the player's first request, and the screen's two-byte check). A signal, not a
+ * control: a client asking `bytes=1-` on purpose is not a start (barracuda on #3358; docs/mediatar-immich.md, Video playback).
+ */
 export function isPlaybackStart(range: string | null): boolean {
   return range === null || range.startsWith("bytes=0-");
 }
