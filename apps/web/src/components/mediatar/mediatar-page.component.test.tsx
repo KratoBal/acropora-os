@@ -53,6 +53,11 @@ const api = vi.hoisted(() => ({
   uploadStatus: vi.fn(),
   upload: vi.fn(),
   videoStatus: vi.fn(),
+  videoInit: vi.fn(),
+  videoGet: vi.fn(),
+  videoPutChunk: vi.fn(),
+  videoComplete: vi.fn(),
+  videoAbort: vi.fn(),
   collections: vi.fn(),
   assetProject: vi.fn(),
   collectionAssets: vi.fn(),
@@ -831,7 +836,7 @@ describe("MediatarPage: the upload (56d7a410)", () => {
     api.uploadStatus.mockResolvedValue(on);
     render(<MediatarPage />);
     const button = await screen.findByRole("button", {
-      name: "Képek feltöltése",
+      name: "Feltöltés",
     });
     expect(button.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(button);
@@ -884,9 +889,7 @@ describe("MediatarPage: the upload (56d7a410)", () => {
     render(<MediatarPage />);
     await screen.findByText("Acropora_1.jpg");
     const searches = api.search.mock.calls.length;
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Képek feltöltése" }),
-    );
+    fireEvent.click(await screen.findByRole("button", { name: "Feltöltés" }));
     choosePicture();
     await waitFor(() =>
       expect(navigation.replace).toHaveBeenCalledWith(
@@ -912,7 +915,7 @@ describe("MediatarPage: the upload (56d7a410)", () => {
     render(<MediatarPage />);
     await screen.findByText("Acropora_1.jpg");
     const button = await screen.findByRole("button", {
-      name: "Képek feltöltése",
+      name: "Feltöltés",
     });
     fireEvent.click(button);
     choosePicture();
@@ -923,15 +926,67 @@ describe("MediatarPage: the upload (56d7a410)", () => {
     expect(navigation.replace).not.toHaveBeenCalled();
   });
 
+  it("after a finished VIDEO upload with the panel open: the same: the upload album with the filters off, and the albums and the list asked again", async () => {
+    api.uploadStatus.mockResolvedValue({ ...on, albumId: UPLOAD_ALBUM });
+    api.albums.mockResolvedValue([uploadAlbum, ...ALBUMS]);
+    const view = {
+      id: "6b0d6b0e-0000-4000-8000-000000000001",
+      state: "UPLOADING",
+      sizeBytes: 10,
+      chunkBytes: 8,
+      chunkCount: 2,
+      receivedChunks: [] as number[],
+      assetId: null,
+      failureCode: null,
+      extension: "mp4",
+      lastModified: 1_700_000_000_000,
+    };
+    api.videoStatus.mockResolvedValue({
+      enabled: true,
+      kinds: ["mp4", "mov"],
+      maxBytes: 4 * 1024 ** 3,
+      chunkBytes: 8,
+      dailyBytes: 1,
+      current: null,
+    });
+    api.videoInit.mockResolvedValue(view);
+    api.videoPutChunk.mockResolvedValue(undefined);
+    api.videoComplete.mockResolvedValue({ ...view, state: "PROCESSING" });
+    api.videoGet.mockResolvedValue({ ...view, state: "DONE", assetId: "a1" });
+    navigation.search = new URLSearchParams("q=korall&city=Szeged&page=2");
+    render(<MediatarPage />);
+    await screen.findByText("Acropora_1.jpg");
+    const searches = api.search.mock.calls.length;
+    fireEvent.click(await screen.findByRole("button", { name: "Feltöltés" }));
+    fireEvent.change(await screen.findByLabelText("Videó kiválasztása"), {
+      target: {
+        files: [
+          new File([new Uint8Array(10)], "klip.mp4", {
+            type: "video/mp4",
+            lastModified: 1_700_000_000_000,
+          }),
+        ],
+      },
+    });
+    await waitFor(() =>
+      expect(navigation.replace).toHaveBeenCalledWith(
+        `/mediatar?album=${UPLOAD_ALBUM}`,
+        { scroll: false },
+      ),
+    );
+    await waitFor(() => expect(api.albums).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(api.search.mock.calls.length).toBeGreaterThan(searches),
+    );
+  });
+
   it("a batch with no picture up (every one refused) changes nothing", async () => {
     api.uploadStatus.mockResolvedValue({ ...on, albumId: UPLOAD_ALBUM });
     api.albums.mockResolvedValue([uploadAlbum, ...ALBUMS]);
     api.upload.mockRejectedValue(new TypeError("network"));
     render(<MediatarPage />);
     await screen.findByText("Acropora_1.jpg");
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Képek feltöltése" }),
-    );
+    fireEvent.click(await screen.findByRole("button", { name: "Feltöltés" }));
     choosePicture();
     await screen.findByText(/Kész\./);
     expect(navigation.replace).not.toHaveBeenCalled();
@@ -942,9 +997,7 @@ describe("MediatarPage: the upload (56d7a410)", () => {
     render(<MediatarPage />);
     await waitFor(() => expect(api.uploadStatus).toHaveBeenCalled());
     await screen.findByText("Acropora_1.jpg");
-    expect(
-      screen.queryByRole("button", { name: "Képek feltöltése" }),
-    ).toBeNull();
+    expect(screen.queryByRole("button", { name: "Feltöltés" })).toBeNull();
   });
 
   it("without mediatar.upload: no button, and the status is not even asked", async () => {
@@ -953,9 +1006,7 @@ describe("MediatarPage: the upload (56d7a410)", () => {
     render(<MediatarPage />);
     await screen.findByText("Acropora_1.jpg");
     expect(api.uploadStatus).not.toHaveBeenCalled();
-    expect(
-      screen.queryByRole("button", { name: "Képek feltöltése" }),
-    ).toBeNull();
+    expect(screen.queryByRole("button", { name: "Feltöltés" })).toBeNull();
   });
 });
 

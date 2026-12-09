@@ -122,6 +122,57 @@ describe("MediaVideoUploadPanel", () => {
     );
   });
 
+  it("tells the page ONCE when an upload is DONE (so it refreshes its list), on every path that sees the end, and never for a failure", async () => {
+    const finished = vi.fn();
+    render(<MediaVideoUploadPanel token="t" onFinished={finished} />);
+    await screen.findByLabelText("Videó kiválasztása");
+    choose(clip());
+    await screen.findByText(/Kész: a videó a NAS-on van/);
+    expect(finished).toHaveBeenCalledTimes(1);
+    cleanup();
+    // a page opened while the server is still processing: the end is seen by the poll, and reported once
+    finished.mockClear();
+    api.videoStatus.mockResolvedValue(
+      status({ current: view({ state: "PROCESSING" }) }),
+    );
+    render(<MediaVideoUploadPanel token="t" onFinished={finished} />);
+    await screen.findByText(/Kész: a videó a NAS-on van/);
+    expect(finished).toHaveBeenCalledTimes(1);
+    cleanup();
+    // a failure is not an end the page needs to show
+    finished.mockClear();
+    api.videoStatus.mockResolvedValue(status());
+    api.videoGet.mockResolvedValue(
+      view({ state: "FAILED", failureCode: "cleaner_failed" }),
+    );
+    render(<MediaVideoUploadPanel token="t" onFinished={finished} />);
+    await screen.findByLabelText("Videó kiválasztása");
+    choose(clip());
+    await screen.findByText(/nem sikerült kivenni a helyadatot/);
+    expect(finished).not.toHaveBeenCalled();
+  });
+
+  it("two looks at the same finishing upload (the page's own after a reopening, and one a chosen file started while it was processing) report its end ONCE", async () => {
+    const finished = vi.fn();
+    const processing = view({ state: "PROCESSING" });
+    const done = view({ state: "DONE", assetId: "a1" });
+    api.videoStatus.mockResolvedValue(status({ current: processing }));
+    const looks: Array<(v: MediaVideoUploadView) => void> = [];
+    api.videoGet.mockImplementation(
+      () => new Promise<MediaVideoUploadView>((resolve) => looks.push(resolve)),
+    );
+    render(<MediaVideoUploadPanel token="t" onFinished={finished} />);
+    await waitFor(() => expect(looks.length).toBe(1));
+    choose(clip());
+    await screen.findByText(/Egy videód még feldolgozás alatt van/);
+    await waitFor(() => expect(looks.length).toBe(2));
+    looks[0]!(done);
+    looks[1]!(done);
+    await screen.findByText(/Kész: a videó a NAS-on van/);
+    await waitFor(() => expect(api.videoGet).toHaveBeenCalledTimes(2));
+    expect(finished).toHaveBeenCalledTimes(1);
+  });
+
   it("a wrong type and a too-big file never reach the server", async () => {
     render(<MediaVideoUploadPanel token="t" />);
     await screen.findByLabelText("Videó kiválasztása");
