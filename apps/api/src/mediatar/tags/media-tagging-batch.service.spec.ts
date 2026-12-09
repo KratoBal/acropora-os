@@ -268,6 +268,32 @@ describe("MediaTaggingBatchService.runRound", () => {
     assert.equal((await off.service.runRound(50)).stopReason, "NOT_CONFIGURED");
   });
 
+  it("RATE_LIMITED (card 9fdd6c73): the AI service's per-minute 429 ends the round with its own reason, not CEILING; the picture is not counted as sent or failed", async () => {
+    const limited = setup(10);
+    limited.tags.outcome = (assetId) =>
+      assetId === id(2)
+        ? new HttpException(
+            { code: "ai_rate_limited", retryAfterSeconds: 60 },
+            HttpStatus.TOO_MANY_REQUESTS,
+          )
+        : {
+            assetId,
+            status: "DONE",
+            errorCode: null,
+            tags: 3,
+            droppedKeys: [],
+            taxa: [],
+            inputTokens: 10,
+            outputTokens: 1,
+            ms: 1,
+          };
+    const stopped = await limited.service.runRound(50);
+    assert.deepEqual(
+      [stopped.sent, stopped.done, stopped.failed, stopped.stopReason],
+      [1, 1, 0, "RATE_LIMITED"],
+    );
+  });
+
   it("nothing new is said as such; a library it cannot read ends the round with Immich's code; it looks back at most its page limit", async () => {
     const empty = setup(4);
     empty.repository.processed = new Set([id(1), id(2), id(3), id(4)]);

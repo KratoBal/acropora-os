@@ -381,6 +381,17 @@ export class MediaTagRepository {
     return done.count === 1;
   }
 
+  /**
+   * Gives back a call `reserveCall` counted that never reached a model (the AI service's per-minute limit, card 9fdd6c73): the day's
+   * ceiling counts paid calls, and that one was not paid. Never below zero.
+   */
+  async releaseCall(day: string): Promise<void> {
+    await prisma.mediaTaggingDailyUsage.updateMany({
+      where: { day, calls: { gt: 0 } },
+      data: { calls: { decrement: 1 } },
+    });
+  }
+
   async addUsage(
     day: string,
     inputTokens: number,

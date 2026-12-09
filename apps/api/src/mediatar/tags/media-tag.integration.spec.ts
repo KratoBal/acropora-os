@@ -480,6 +480,24 @@ describe("Media tags, on the database", { skip: gate.mode === "skip" }, () => {
     });
   });
 
+  it("a call given back (the AI service's per-minute 429, card 9fdd6c73) frees its place under the ceiling, and never goes below zero", async () => {
+    const day = `2097-${tag.slice(0, 2)}-${tag.slice(2, 4)}`;
+    DAYS.push(day);
+    assert.deepEqual(
+      [await repo.reserveCall(day, 2), await repo.reserveCall(day, 2)],
+      [true, true],
+    );
+    assert.equal(await repo.reserveCall(day, 2), false, "at the ceiling");
+    await repo.releaseCall(day);
+    assert.equal((await repo.usageOf(day)).calls, 1);
+    assert.equal(await repo.reserveCall(day, 2), true, "the place is free");
+    for (let i = 0; i < 3; i++) await repo.releaseCall(day);
+    assert.equal((await repo.usageOf(day)).calls, 0, "never below zero");
+    // a day without a row: nothing to give back, and no row is made
+    await repo.releaseCall("2097-99-99");
+    assert.equal((await repo.usageOf("2097-99-99")).calls, 0);
+  });
+
   it("the first calls of a new day at the same moment: none fails, and the ceiling still holds", async () => {
     const day = `2098-${tag.slice(0, 2)}-${tag.slice(2, 4)}`;
     DAYS.push(day);

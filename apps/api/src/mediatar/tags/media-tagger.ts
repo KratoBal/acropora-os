@@ -74,7 +74,12 @@ export type MediaTaggerAnswer =
       promptVersion: string;
       usage: TaggerUsage | null;
     }
-  | { kind: "UNAVAILABLE"; reason: string };
+  | { kind: "UNAVAILABLE"; reason: string }
+  /**
+   * The AI service's own per-minute limit (429, card 9fdd6c73): no model was asked and nothing is wrong with the picture. The caller
+   * neither counts it against the picture nor spends the day's call on it; it waits `retryAfterSeconds` (the service's Retry-After).
+   */
+  | { kind: "RATE_LIMITED"; retryAfterSeconds: number | null };
 
 export interface MediaTagger {
   tag(input: MediaTaggerInput): Promise<MediaTaggerAnswer>;
@@ -271,6 +276,18 @@ export class HttpMediaTagger implements MediaTagger {
         kind: "UNAVAILABLE",
         reason:
           (error as Error)?.name === "TimeoutError" ? "timeout" : "unreachable",
+      };
+    }
+    if (response.status === 429) {
+      // the header in seconds; a missing one is no number (Number(null) would say 0, as if it could go again at once)
+      const header = response.headers.get("retry-after");
+      const after = header === null ? NaN : Number(header.trim());
+      return {
+        kind: "RATE_LIMITED",
+        retryAfterSeconds:
+          header !== null && Number.isInteger(after) && after >= 0
+            ? after
+            : null,
       };
     }
     if (!response.ok)

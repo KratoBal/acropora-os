@@ -126,8 +126,11 @@ export class MediaTaggingBatchService {
           if (
             error instanceof HttpException &&
             error.getStatus() === HttpStatus.TOO_MANY_REQUESTS
-          )
-            return "CEILING";
+          ) {
+            // the AI service's per-minute limit is not the day's ceiling: the picture was not sent, and the next round goes on
+            const code = (error.getResponse() as { code?: unknown }).code;
+            return code === "ai_rate_limited" ? "RATE_LIMITED" : "CEILING";
+          }
           if (error instanceof ServiceUnavailableException)
             return "NOT_CONFIGURED";
           throw error;

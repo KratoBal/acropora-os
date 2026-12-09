@@ -54,6 +54,8 @@ export type MediaTaggingProgress =
 const STOP_REASON_TEXT: Record<string, string> = {
   BUDGET: "Elérte a kör vagy a nap képkeretét.",
   CEILING: "Elérte a fizetős hívások napi plafonját.",
+  RATE_LIMITED:
+    "Az AI szolgáltatás percenkénti korlátjába ütközött; a kép nem ment el, a következő kör folytatja.",
   NOTHING_NEW: "Az album végéig nem talált új képet: mind fel volt dolgozva.",
   LIBRARY_END: "Az album végére ért.",
   SCAN_LIMIT: "Elérte a vizsgálati határt (1000 kép) a keret kimerítése előtt.",
