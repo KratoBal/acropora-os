@@ -5,12 +5,16 @@ import {
   Delete,
   Get,
   Header,
+  Headers,
   Param,
   ParseUUIDPipe,
   Post,
   Query,
+  Res,
   StreamableFile,
 } from "@nestjs/common";
+import type { ServerResponse } from "node:http";
+import { Readable } from "node:stream";
 import {
   MEDIA_LIBRARY_THUMBNAIL_SIZES,
   PERMISSIONS,
@@ -32,6 +36,8 @@ import {
   MediatarSearchQueryDto,
 } from "./mediatar.dto.js";
 import { MediaPreviewVolume } from "./media-preview-volume.js";
+import type { MediaLibraryVideoStream } from "./immich.client.js";
+import { MediaDownloadService } from "./media-download.service.js";
 import { MediatarService } from "./mediatar.service.js";
 
 /**
@@ -51,6 +57,7 @@ export class MediatarController {
     private readonly service: MediatarService,
     private readonly links: MediaLinkService,
     private readonly previews: MediaPreviewVolume,
+    private readonly downloads: MediaDownloadService,
   ) {}
 
   @Get("status")
@@ -110,6 +117,39 @@ export class MediatarController {
       type: image.contentType,
       length: image.bytes.length,
     });
+  }
+
+  /**
+   * A VIDEO TO PLAY (task os-mediatar-video-lejatszas): the library's transcoded copy, streamed, with the browser's `Range` passed on, so
+   * the player (Safari on an iPhone too) seeks with 206 answers. The right is the picture preview's (`mediatar.view`, internal only). Only
+   * a type a browser plays goes out (`MediatarService.video`): a ProRes or BRAW original never, a video with no such copy yet is a 409
+   * `video_not_transcoded`; but an original a browser plays (an h264 `.mp4`) goes out unchanged, with its metadata, so every playback START
+   * is a row of the download log (`PLAYBACK`, once per person and video in an hour; barracuda on #3358, acrobot's decision). When the
+   * viewer leaves, the library's answer is stopped.
+   */
+  @Get("assets/:id/video")
+  @RequirePermissions(PERMISSIONS.MEDIATAR_VIEW)
+  async video(
+    @Param("id", new ParseUUIDPipe()) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Headers("range") range: string | undefined,
+    // NOT passthrough: Nest's reply sets the method's status (200) over a 206 (platform-express `reply`), so this route writes itself
+    @Res() response: ServerResponse,
+  ): Promise<void> {
+    requireInternalWriter(user, LIBRARY);
+    // the library's errors (404, 409, 502) are thrown here, before a byte is written, and the exception filter answers them as JSON
+    const asked = singleByteRange(range);
+    const stream = await this.service.video(id, asked);
+    // the start of a playback is a row of the download log (barracuda on #3358, acrobot's decision): the bytes may be the original with
+    // its metadata. Seeking (a range from elsewhere) writes none; a log that cannot be written stops the video (fail closed, as a download)
+    if (isPlaybackStart(asked))
+      try {
+        await this.downloads.notePlayback(id, user.id, videoSizeOf(stream));
+      } catch (error) {
+        stream.cancel();
+        throw error;
+      }
+    sendVideo(response, stream);
   }
 
   /** The links of one record (a product, a service ticket, a worksheet), newest first. The service service decides by the KIND of the record. */
@@ -186,4 +226,63 @@ export class MediatarController {
     await this.links.remove(user, id);
     return { ok: true };
   }
+}
+
+/**
+ * The browser's `Range`, only as ONE byte range (`bytes=0-`, `bytes=100-199`, `bytes=-500`): that is what a video player sends. Anything
+ * else (several ranges, another unit, a malformed one) is dropped, and the whole video is asked for.
+ */
+export function singleByteRange(header: string | undefined): string | null {
+  const value = header?.trim() ?? "";
+  return /^bytes=(\d+-\d*|-\d+)$/.test(value) ? value : null;
+}
+
+/**
+ * Writes a video answer: the status (206 for a range), the type and length the library declared, `Accept-Ranges` and `Content-Range`,
+ * the same private cache, `nosniff` and sandbox policy as a picture, then the stream. When the viewer leaves (the player seeks and drops
+ * the old request, or the page is closed), the library's answer is stopped; a library stream that breaks ends the response.
+ */
+export function sendVideo(
+  response: ServerResponse,
+  stream: MediaLibraryVideoStream,
+): void {
+  response.statusCode = stream.status;
+  response.setHeader("Content-Type", stream.contentType);
+  if (stream.contentLength !== null)
+    response.setHeader("Content-Length", String(stream.contentLength));
+  response.setHeader("Accept-Ranges", "bytes");
+  if (stream.contentRange)
+    response.setHeader("Content-Range", stream.contentRange);
+  response.setHeader("Cache-Control", "private, max-age=3600");
+  response.setHeader("X-Content-Type-Options", "nosniff");
+  response.setHeader(
+    "Content-Security-Policy",
+    "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+  );
+  const body = Readable.fromWeb(
+    stream.body as Parameters<typeof Readable.fromWeb>[0],
+  );
+  response.on("close", () => {
+    stream.cancel();
+    body.destroy();
+  });
+  body.on("error", () => response.destroy());
+  body.pipe(response);
+}
+
+/** A playback's start: no range, or one from the first byte (the player's first request, and the screen's two-byte check). */
+export function isPlaybackStart(range: string | null): boolean {
+  return range === null || range.startsWith("bytes=0-");
+}
+
+/** The video's whole size: the total of `Content-Range` (`bytes 0-1/1000`), else the length of a whole answer, else 0. */
+export function videoSizeOf(
+  stream: Pick<
+    MediaLibraryVideoStream,
+    "contentRange" | "contentLength" | "status"
+  >,
+): number {
+  const total = /\/(\d+)$/.exec(stream.contentRange ?? "")?.[1];
+  if (total) return Number(total);
+  return stream.status === 200 ? (stream.contentLength ?? 0) : 0;
 }

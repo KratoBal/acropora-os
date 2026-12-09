@@ -33,6 +33,41 @@ export class MediaDownloadRepository {
     });
   }
 
+  /**
+   * The start of a video's playback (task os-mediatar-video-lejatszas): one row, unless the same person started the same video within
+   * `windowMs` (a reload or a second start is not a new handing out). Answers whether it wrote. Two starts at the same moment can both
+   * write: the log then says twice, which is never less than the truth.
+   */
+  async recordPlayback(entry: {
+    assetId: string;
+    actorId: string;
+    bytes: number;
+    at: Date;
+    windowMs: number;
+  }): Promise<boolean> {
+    const recent = await prisma.mediaDownloadEvent.findFirst({
+      where: {
+        assetId: entry.assetId,
+        actorId: entry.actorId,
+        variant: "PLAYBACK",
+        at: { gte: new Date(entry.at.getTime() - entry.windowMs) },
+      },
+      select: { id: true },
+    });
+    if (recent) return false;
+    await prisma.mediaDownloadEvent.create({
+      data: {
+        assetId: entry.assetId,
+        variant: "PLAYBACK",
+        size: "playback",
+        bytes: entry.bytes,
+        actorId: entry.actorId,
+        at: entry.at,
+      },
+    });
+    return true;
+  }
+
   /** Newest first; one picture's rows when `assetId` is given. */
   async list(filter: {
     assetId?: string;

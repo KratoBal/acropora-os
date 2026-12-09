@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import type { ServerResponse } from "node:http";
+import { PassThrough } from "node:stream";
 
 import { ForbiddenException } from "@nestjs/common";
 import {
@@ -20,6 +22,7 @@ import { MediaShareController } from "./media-share.controller.js";
 import type { MediaShareService } from "./media-share.service.js";
 import type { MediaLinkService } from "./media-link.service.js";
 import type { MediaPreviewVolume } from "./media-preview-volume.js";
+import type { MediaDownloadService } from "./media-download.service.js";
 import { MediatarController } from "./mediatar.controller.js";
 import type { MediatarService } from "./mediatar.service.js";
 import { MediaErasureController } from "./erased/media-erasure.controller.js";
@@ -70,6 +73,28 @@ const STAFF = (["OWNER", "ADMIN", "MANAGER"] as const).map((role) =>
 );
 
 /** A service that records which method was asked, and answers with something every handler can return. */
+/** A playable video answer for the route's own writing (task os-mediatar-video-lejatszas). */
+function videoAnswer() {
+  return {
+    status: 200,
+    contentType: "video/mp4",
+    contentLength: 1,
+    contentRange: null,
+    body: new Response("x").body,
+    cancel: () => undefined,
+  };
+}
+
+/** A response the video route can write into. */
+function videoSink(): ServerResponse {
+  const out = new PassThrough();
+  out.resume();
+  return Object.assign(out, {
+    statusCode: 0,
+    setHeader: () => undefined,
+  }) as unknown as ServerResponse;
+}
+
 function recorder() {
   const asked: string[] = [];
   const answer = {
@@ -85,7 +110,8 @@ function recorder() {
         (_t, name) =>
         (..._args: unknown[]) => {
           asked.push(String(name));
-          return Promise.resolve(answer);
+          // the video route streams its answer: a fresh playable one for each call
+          return Promise.resolve(name === "video" ? videoAnswer() : answer);
         },
     },
   );
@@ -114,12 +140,18 @@ const SURFACES: Surface[] = [
         s as MediatarService,
         s as MediaLinkService,
         s as MediaPreviewVolume,
+        s as MediaDownloadService,
       );
       return [
         { name: "status", call: (u) => c.status(u) },
         { name: "albums", call: (u) => c.albums(u) },
         { name: "search", call: (u) => c.search({}, u) },
         { name: "thumbnail", call: (u) => c.thumbnail(ID, u) },
+        {
+          name: "video",
+          // a seek (not a start), so the route asks the service once, as every other route: the playback log is pinned in mediatar.controller.spec.ts
+          call: (u) => c.video(ID, u, "bytes=10-", videoSink()),
+        },
         { name: "linksOfAsset", call: (u) => c.linksOfAsset(ID, u) },
         {
           name: "createLink",

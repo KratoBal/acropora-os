@@ -264,6 +264,14 @@ Measured on the live OS (acrobot, 2026-12-07, the made-up album id of the live c
 - **Log.** One `AuditLog` row per picture that reached the library (`MEDIATAR_UPLOAD`, entity `ImmichAsset` and its id), so a deletion request can be answered from who uploaded what.
 - **Rate.** 300 pictures an hour per person, 600 for everybody (per API process).
 
+## Video playback (card d3bf65d2, task os-mediatar-video-lejatszas)
+
+`GET /mediatar/assets/:id/video` (`mediatar.view`, internal only, the picture preview's right) streams Immich's `GET /assets/{id}/video/playback`, with the browser's single `bytes=` range passed on, so the player seeks with 206 answers (Safari on an iPhone too). The big preview asks first with a two-byte range and then plays it in a `<video>`; the request is authenticated by the session cookie.
+
+**What leaves, honestly.** Immich v3.4.2 plays its transcoded copy, or the ORIGINAL file when it made none (`playbackVideo`: `encodedVideoPath || originalPath`), typed by the file's extension. The route passes only `video/mp4` and `video/webm`: a ProRes or BRAW original, or a `.mov` not transcoded yet, is a 409 `video_not_transcoded` (the screen keeps the preview picture with a sentence). But a browser-playable original (an h264 `.mp4` Immich never transcodes, a `.webm`, any `.mp4` before its transcoding ends) goes out unchanged, with its metadata (GPS, device): the type cannot tell it from a transcoded copy (barracuda on #3358). So **every playback start is a row of the download log**, variant `PLAYBACK`, once per person and video in an hour (`PLAYBACK_LOG_WINDOW_MS`); seeking writes none; a log that cannot be written stops the video. Videos uploaded through the OS are cleaned of their metadata by the upload (task os-mediatar-video-feltoltes); those of the external library and of the Immich app are not.
+
+**The container setting.** With `ffmpeg.acceptedContainers` [mov, ogg, webm] an h264 `.mov` is not transcoded and its original `.mov` is not playable here. On the stage `.mov` was taken out (acrobot, 2026-12-09: [ogg, webm]), so every `.mov` is transcoded to mp4 (measured: a 10 s h264 `.mov` played as `video/quicktime` at once and as `video/mp4` after 3 s). The live NAS setting is changed by hand at release.
+
 ### Uploading a video, in chunks (card 3c51d89f; plan `exchange-out/mediatar-video-feltoltes-terv.md` v2)
 
 `/mediatar/upload/video` takes a video of at most 4 GiB (mp4 or mov) in 8 MiB chunks through the API and sends it to the library as ONE file. The picture route cannot: it stops at 50 MiB, and the web `/api` proxy keeps a request body in memory (64 MiB). **OFF in this change whatever the settings say:** it needs `MEDIATAR_VIDEO_UPLOAD_ENABLED=true`, `MEDIATAR_VIDEO_TEMP_DIR` (an absolute path: a named volume, never the container's own layer) AND a metadata cleaner, which the next change installs; without a cleaner a video would reach the NAS with its GPS and device.

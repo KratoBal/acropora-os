@@ -651,6 +651,103 @@ describe("ImmichHttpClient.thumbnail", () => {
   });
 });
 
+describe("ImmichHttpClient.videoPlayback (task os-mediatar-video-lejatszas)", () => {
+  /** A real Response, so the headers and the streamed body are the platform's own; the signal is kept to see what the client did with it. */
+  const live = (
+    status: number,
+    headers: Record<string, string>,
+    body: string | null,
+  ) => {
+    const calls: {
+      url: string;
+      headers: Record<string, string>;
+      signal: AbortSignal;
+    }[] = [];
+    const impl = (async (url: string, init: RequestInit) => {
+      calls.push({
+        url,
+        headers: init.headers as Record<string, string>,
+        signal: init.signal as AbortSignal,
+      });
+      return new Response(body, { status, headers });
+    }) as unknown as typeof fetch;
+    return { calls, impl };
+  };
+
+  it("asks GET /assets/<id>/video/playback with the key and the browser's range, and hands on the status, type, length, range and the body as a stream", async () => {
+    const f = live(
+      206,
+      {
+        "content-type": "video/mp4",
+        "content-length": "4",
+        "content-range": "bytes 0-3/1000",
+      },
+      "abcd",
+    );
+    const r = await new ImmichHttpClient(CONFIG, f.impl).videoPlayback(
+      ID,
+      "bytes=0-3",
+    );
+    assert.equal(
+      f.calls[0]!.url,
+      `http://immich.internal:2283/api/assets/${ID}/video/playback`,
+    );
+    assert.equal(f.calls[0]!.headers["x-api-key"], KEY);
+    assert.equal(f.calls[0]!.headers.range, "bytes=0-3");
+    assert.deepEqual(
+      [r.status, r.contentType, r.contentLength, r.contentRange],
+      [206, "video/mp4", 4, "bytes 0-3/1000"],
+    );
+    assert.equal(await new Response(r.body).text(), "abcd");
+    // no range: none is sent
+    const whole = live(200, { "content-type": "video/mp4" }, "x");
+    const w = await new ImmichHttpClient(CONFIG, whole.impl).videoPlayback(
+      ID,
+      null,
+    );
+    assert.equal("range" in whole.calls[0]!.headers, false);
+    assert.deepEqual([w.status, w.contentLength], [200, null]);
+  });
+
+  it("the timer covers only the wait for the headers: a body read after the timeout still arrives, and cancel stops the library's answer", async () => {
+    const f = live(200, { "content-type": "video/mp4" }, "long video");
+    const r = await new ImmichHttpClient(
+      { ...CONFIG, timeoutMs: 5 },
+      f.impl,
+    ).videoPlayback(ID, null);
+    await new Promise((done) => setTimeout(done, 30));
+    assert.equal(
+      f.calls[0]!.signal.aborted,
+      false,
+      "not aborted by the header timer",
+    );
+    assert.equal(await new Response(r.body).text(), "long video");
+    r.cancel();
+    assert.equal(f.calls[0]!.signal.aborted, true);
+  });
+
+  it("a picture or an asset the library does not have is not_found (404, 400); a range outside the video is invalid_query; another error keeps its code; the answer is stopped each time", async () => {
+    for (const [status, code] of [
+      [404, "not_found"],
+      [400, "not_found"],
+      [416, "invalid_query"],
+      [403, "forbidden"],
+      [500, "upstream_error"],
+    ] as const) {
+      const f = live(status, { "content-type": "application/json" }, "{}");
+      await assert.rejects(
+        new ImmichHttpClient(CONFIG, f.impl).videoPlayback(ID, "bytes=0-"),
+        (e: Error) =>
+          e instanceof ImmichApiError &&
+          e.code === code &&
+          !e.message.includes(KEY),
+        `${status}`,
+      );
+      assert.equal(f.calls[0]!.signal.aborted, true, `${status}: stopped`);
+    }
+  });
+});
+
 describe("ImmichHttpClient.original (card 39bb3232)", () => {
   const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe1, 1, 2, 3, 4]);
 

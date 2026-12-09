@@ -9,6 +9,7 @@ import {
   type MediaLibraryPathPage,
   type MediaLibraryShareRequest,
   type MediaLibrarySharedLink,
+  type MediaLibraryVideoStream,
 } from "./immich.client.js";
 import type { ImmichHttpConfig } from "./immich.config.js";
 import {
@@ -437,6 +438,84 @@ export class ImmichHttpClient extends ImmichClient {
         "the thumbnail has an unexpected size",
       );
     return { bytes, contentType };
+  }
+
+  /**
+   * A VIDEO'S PLAYBACK: `GET /assets/{id}/video/playback` (right `asset.view`), with the browser's `Range` passed on, so the answer is a
+   * 206 the player can seek in. The body is NOT read here: it is handed on as a stream. Its own timer covers only the wait for the headers
+   * (`send`'s timeout would cut a long video in the middle); after that the stream runs until it ends or `cancel` is called.
+   */
+  async videoPlayback(
+    id: string,
+    range: string | null,
+  ): Promise<MediaLibraryVideoStream> {
+    if (!UUID.test(id))
+      throw new ImmichApiError("invalid_query", "the asset id is not a UUID");
+    const path = `/assets/${id}/video/playback`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.config.timeoutMs);
+    let response: Response;
+    try {
+      response = await this.fetchImpl(`${this.config.apiUrl}${path}`, {
+        method: "GET",
+        headers: {
+          accept: "video/*",
+          "x-api-key": this.config.apiKey,
+          ...(range ? { range } : {}),
+        },
+        signal: controller.signal,
+      });
+    } catch (error) {
+      const timedOut =
+        error instanceof Error &&
+        (error.name === "TimeoutError" || error.name === "AbortError");
+      this.logger.warn(
+        `Immich GET ${path}: ${timedOut ? "timeout" : "network failure"}`,
+      );
+      throw new ImmichApiError(
+        timedOut ? "timeout" : "unreachable",
+        `GET ${path}: ${timedOut ? "timeout" : "network failure"}`,
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+    const stop = () => controller.abort();
+    // a picture (not a video) and an asset the library does not have: Immich answers 404 ("not a video") or 400
+    if (isUnknownAsset(response.status)) {
+      stop();
+      throw new ImmichApiError(
+        "not_found",
+        "the asset is not a video in the library",
+      );
+    }
+    if (response.status === 416) {
+      stop();
+      throw new ImmichApiError(
+        "invalid_query",
+        "the range is outside the video",
+      );
+    }
+    if (!response.ok) stop();
+    this.failIfNotOk(response, "GET", path);
+    if (!response.body) {
+      stop();
+      throw new ImmichApiError("bad_response", "the video answer has no body");
+    }
+    const length = Number(response.headers.get("content-length"));
+    return {
+      status: response.status === 206 ? 206 : 200,
+      contentType:
+        response.headers.get("content-type")?.split(";")[0]?.trim() ?? "",
+      contentLength:
+        response.headers.get("content-length") !== null &&
+        Number.isInteger(length) &&
+        length >= 0
+          ? length
+          : null,
+      contentRange: response.headers.get("content-range"),
+      body: response.body,
+      cancel: stop,
+    };
   }
 
   /**

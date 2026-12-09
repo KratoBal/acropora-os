@@ -1,6 +1,7 @@
 import {
   BadGatewayException,
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
   ServiceUnavailableException,
@@ -27,7 +28,11 @@ import type {
   TagExpressionScope,
 } from "./tags/media-tag.repository.js";
 import { MediaTagService } from "./tags/media-tag.service.js";
-import { ImmichClient, type MediaLibraryImage } from "./immich.client.js";
+import {
+  ImmichClient,
+  type MediaLibraryImage,
+  type MediaLibraryVideoStream,
+} from "./immich.client.js";
 
 /**
  * An `ImmichApiError` as the HTTP answer the OS gives: a bad search is 400, a missing asset 404, a library that is not set up 503, and
@@ -531,6 +536,33 @@ export class MediatarService {
     return this.mapped(() => this.client.thumbnail(id, size));
   }
 
+  /**
+   * A VIDEO TO PLAY (task os-mediatar-video-lejatszas). The library answers its transcoded copy when it has one and the ORIGINAL file when it
+   * has none (Immich v3.4.2 `playbackVideo`), and its type is the file's extension's: a transcoded copy is always `.mp4`. So only a type a
+   * browser plays goes on (`video/mp4`, `video/webm`); anything else (a camera's ProRes `.mov`, a BRAW, a `.mov` not transcoded yet) is
+   * never streamed: the library's answer is stopped and the screen gets 409 `video_not_transcoded`, a line, not an error page.
+   * WHAT THIS DOES NOT DO (barracuda on #3358): it filters by TYPE, not by "is a transcoded copy". An original a browser plays (an h264
+   * `.mp4` Immich never transcodes, a `.webm`, any `.mp4` before its transcoding ends) goes on UNCHANGED, with its metadata (GPS, device).
+   * That is why the route logs every playback start in the download log (`MediaDownloadService.notePlayback`), as a download is logged.
+   */
+  async video(
+    id: string,
+    range: string | null,
+  ): Promise<MediaLibraryVideoStream> {
+    const stream = await this.mapped(() =>
+      this.client.videoPlayback(id, range),
+    );
+    if (!PLAYABLE_VIDEO_TYPES.includes(stream.contentType)) {
+      stream.cancel();
+      throw new ConflictException({
+        message:
+          "the video has no copy a browser plays yet: the library has not transcoded it, or it cannot",
+        code: "video_not_transcoded",
+      });
+    }
+    return stream;
+  }
+
   private async mapped<T>(call: () => Promise<T>): Promise<T> {
     try {
       return await call();
@@ -540,6 +572,12 @@ export class MediatarService {
     }
   }
 }
+
+/** The video types the screen plays, and the only ones the playback route passes on (a transcoded copy of Immich is `video/mp4`). */
+export const PLAYABLE_VIDEO_TYPES: readonly string[] = [
+  "video/mp4",
+  "video/webm",
+];
 
 /** One library read for a picture's facts: the facts, and whether the library answered not_found (a picture it does not have has none). */
 interface FactRead {
