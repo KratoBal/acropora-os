@@ -1,4 +1,4 @@
-import { MEDIA_PROJECT_FOLDERS } from "@acropora/types";
+import { MEDIA_PROJECT_FOLDERS, isMediaProjectCode } from "@acropora/types";
 
 /**
  * A PROJEKTMAPPA SABLONJA ZIP-KÉNT (kártya 763fc725). Az OS nem ír a NAS-ra, ezért a projekt mappáját kézzel kell létrehozni; a zip ezt
@@ -9,11 +9,10 @@ import { MEDIA_PROJECT_FOLDERS } from "@acropora/types";
  */
 export const PROJECT_FOLDER_KEEP = ".keep";
 
-const PROJECT_CODE = /^\d{4}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*$/;
-
 /** A zip bejegyzései sorrendben: a gyökér, majd minden almappa és benne a `.keep`. Csak projektkódra (nincs `/`, nincs `..`). */
 export function projectFolderZipEntries(code: string): string[] {
-  if (!PROJECT_CODE.test(code)) throw new Error(`not a project code: ${code}`);
+  // the types' one rule of a code (barracuda on #3355): a copy of it here would drift
+  if (!isMediaProjectCode(code)) throw new Error(`not a project code: ${code}`);
   return [
     `${code}/`,
     ...MEDIA_PROJECT_FOLDERS.flatMap((folder) => [

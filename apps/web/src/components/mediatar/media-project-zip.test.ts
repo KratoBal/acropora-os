@@ -108,7 +108,14 @@ describe("the project folder's zip (card 763fc725)", () => {
   });
 
   it("only a project code can be the root: a path, a dot-dot or an empty code is refused before anything is written", () => {
-    for (const bad of ["", "../2026-12-x", "2026/2026-12-x", "2026-12-X", "x"])
+    for (const bad of [
+      "",
+      "../2026-12-x",
+      "2026/2026-12-x",
+      "2026-12-X",
+      "x",
+      "2026-13-x",
+    ])
       expect(() => projectFolderZipEntries(bad)).toThrow();
   });
 

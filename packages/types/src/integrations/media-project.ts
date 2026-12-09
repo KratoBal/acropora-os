@@ -114,6 +114,19 @@ export function mediaProjectRelativePath(code: string): string {
 const CODE = /^(\d{4})-(0[1-9]|1[0-2])-[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /**
+ * Whether a text is a project's code, its folder's name (`YYYY-MM-short-name`): a month `isMediaProjectMonth` takes, a short name of
+ * lower-case letters and digits in hyphen-joined runs, at most `MEDIA_PROJECT_SLUG_MAX` characters. The one rule for every place that
+ * needs it (the path reader below, the web's folder zip; barracuda on #3355): a code has no `/`, no `..` and no capital.
+ */
+export function isMediaProjectCode(value: string): boolean {
+  return (
+    CODE.test(value) &&
+    value.length - 8 <= MEDIA_PROJECT_SLUG_MAX &&
+    isMediaProjectMonth(value.slice(0, 7))
+  );
+}
+
+/**
  * Which project folder a file lies in, from its full path as the library reports it (Immich's `originalPath`, the path INSIDE the
  * library's container, whatever the NAS share is mounted as): the first `YYYY/YYYY-MM-short-name/<one of the eleven>/` run of
  * segments, matched exactly (lower case, the year the code's own). Null when there is none. Files in subfolders of a project folder
@@ -128,12 +141,9 @@ export function mediaProjectOfPath(
     const year = segments[i]!;
     const code = segments[i + 1]!;
     const folder = segments[i + 2]!;
-    const match = CODE.exec(code);
     if (
-      match &&
-      match[1] === year &&
-      code.length - 8 <= MEDIA_PROJECT_SLUG_MAX &&
-      isMediaProjectMonth(code.slice(0, 7)) &&
+      isMediaProjectCode(code) &&
+      code.slice(0, 4) === year &&
       (MEDIA_PROJECT_FOLDERS as readonly string[]).includes(folder)
     )
       return { code, folder: folder as MediaProjectFolder };

@@ -1231,6 +1231,7 @@ export {
   MEDIA_PROJECT_SLUG_MAX,
   MEDIA_PROJECT_STATUSES,
   MEDIA_PROJECT_TITLE_MAX,
+  isMediaProjectCode,
   isMediaProjectMonth,
   mediaProjectCode,
   mediaProjectOfPath,
