@@ -359,6 +359,18 @@ RUN echo "OS patch epoch: ${OS_PATCH_EPOCH}" \
   && addgroup -g 1001 -S nodejs \
   && adduser -S -u 1001 -G nodejs nestjs
 
+# THE FOLDERS A VOLUME IS MOUNTED ON, with the application's owner (task os-mediatar-video-feltoltes, 2026-12-09). The API runs as nestjs (1001) and writes
+# files under /data: the video upload's temp folder (MEDIATAR_VIDEO_TEMP_DIR=/data/mediatar-video-tmp) and the document store (DOCUMENT_STORE_ROOT=/data/document-store).
+# A NEW NAMED volume mounted on a folder the image does not have is owned by root, and the first write dies on EACCES (the document store did on 2026-09-04
+# and was fixed by a chown on the host, which the image never recorded). Docker gives a new named volume the owner of the image's folder at the first mount,
+# so the folders are here with nestjs. This does NOT change a volume that already exists (it keeps its owner), and does not apply to a bind mount of a host
+# folder: for those the owner is the host's to set. The API also checks at its start that the video temp folder is writable (VIDEO upload OFF, loudly, if not).
+RUN mkdir -p /data/mediatar-video-tmp /data/document-store \
+  && chown nestjs:nodejs /data/mediatar-video-tmp /data/document-store
+# the build fails here, not at the first write on a server: both folders are the application's
+RUN test "$(stat -c %U:%G /data/mediatar-video-tmp)" = "nestjs:nodejs" \
+  && test "$(stat -c %U:%G /data/document-store)" = "nestjs:nodejs"
+
 # The video cleaner's two programs must run in THIS image, and a stream copy needs the mp4 and mov (de)muxers: a build fails here, not at the first upload.
 RUN ffmpeg -hide_banner -version > /dev/null \
   && ffprobe -hide_banner -version > /dev/null \
