@@ -32,7 +32,14 @@ const gigabytes = (bytes: number) =>
  * egyezik). A teljes feltöltés után a szerver összerakja, kitisztítja (helyadat, készülék, szerző) és a NAS-ra küldi: ez a háttérben fut, a lap addig nem kell
  * nyitva legyen. Egyszerre egy videó. Ha a funkció nincs bekapcsolva, a panel nem jelenik meg.
  */
-export function MediaVideoUploadPanel({ token }: { token: string }) {
+export function MediaVideoUploadPanel({
+  token,
+  onFinished,
+}: {
+  token: string;
+  /** Called once when an upload reaches DONE: the page refreshes its list and goes to the upload album. */
+  onFinished?: () => void;
+}) {
   const calls = useMemo<VideoCalls>(
     () => ({
       status: (signal) => mediatarApi.videoStatus(token, signal),
@@ -54,16 +61,26 @@ export function MediaVideoUploadPanel({ token }: { token: string }) {
   const [dragging, setDragging] = useState(false);
   const [asking, setAsking] = useState(false);
   const controller = useRef<AbortController | null>(null);
+  // an upload reports its end once, whichever path (the upload, the poll after a reopening, the restart) saw it
+  const reported = useRef(new Set<string>());
+  const finishedHandler = useRef(onFinished);
+  finishedHandler.current = onFinished;
+  const ended = (last: MediaVideoUploadView) => {
+    setView(last);
+    if (last.state === "DONE") {
+      setPhase("done");
+      if (!reported.current.has(last.id)) {
+        reported.current.add(last.id);
+        finishedHandler.current?.();
+      }
+    } else if (last.state === "FAILED") setPhase("failed");
+    else setPhase("idle");
+  };
 
   const follow = (id: string, signal: AbortSignal) => {
     setPhase("processing");
     pollUntilFinished({ calls, id, signal, onView: setView })
-      .then((last) => {
-        setView(last);
-        if (last.state === "DONE") setPhase("done");
-        else if (last.state === "FAILED") setPhase("failed");
-        else setPhase("idle");
-      })
+      .then(ended)
       .catch((cause: unknown) => {
         if (signal.aborted) return;
         setMessage(
@@ -153,16 +170,7 @@ export function MediaVideoUploadPanel({ token }: { token: string }) {
           },
         }),
       )
-      .then((last) => {
-        setView(last);
-        setPhase(
-          last.state === "DONE"
-            ? "done"
-            : last.state === "FAILED"
-              ? "failed"
-              : "idle",
-        );
-      })
+      .then(ended)
       .catch((cause: unknown) => {
         if (own.signal.aborted) return;
         if (cause instanceof VideoUploadBlocked) {
@@ -327,8 +335,8 @@ export function MediaVideoUploadPanel({ token }: { token: string }) {
           ) : null}
           {phase === "done" ? (
             <p className="text-emerald-700">
-              Kész: a videó a NAS-on van. A Mediatár listájában a NAS
-              feldolgozása után jelenik meg.
+              Kész: a videó a NAS-on van, lent a feltöltési albumban látod. Az
+              előnézete a NAS feldolgozása után készül el.
             </p>
           ) : null}
           {failure ? (
