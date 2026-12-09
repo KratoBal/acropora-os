@@ -34,6 +34,7 @@ const api = vi.hoisted(() => ({
   projectAssets: vi.fn(),
   assetProject: vi.fn(),
   tagVocabulary: vi.fn(),
+  projectNasFolder: vi.fn(),
   thumbnail: vi.fn(),
   assetLinks: vi.fn(),
   assetTags: vi.fn(),
@@ -137,6 +138,13 @@ const section = (name: string) => screen.getByRole("region", { name });
 beforeEach(() => {
   auth.role = "MANAGER";
   api.project.mockResolvedValue(project());
+  // the NAS folder (ac6f3a34) is off here; its own tests are in media-projects.component.test.tsx
+  api.projectNasFolder.mockResolvedValue({
+    state: "off",
+    missing: [],
+    made: [],
+    reason: null,
+  });
   folders({});
   api.assetProject.mockResolvedValue(null);
   api.tagVocabulary.mockImplementation(() =>

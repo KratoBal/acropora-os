@@ -229,10 +229,58 @@ export interface MediaProjectCreateInput {
   month: string;
 }
 
-/** `created: false`: a project with this code was there already, and this is it (nothing was made). */
+/**
+ * THE PROJECT FOLDER ON THE NAS, MADE BY THE OS (card ac6f3a34, Balázs 2026-12-09): with the switch on, the API makes the folder
+ * (`YYYY/code`) and its eleven subfolders over SFTP when a project is made, and fills in a missing one when asked again. It only MAKES:
+ * it never deletes, renames or writes into a file, and a folder already there is left as it is.
+ *
+ * `state`: `complete` all eleven are there; `partial` the project folder is there and some subfolders are not; `missing` the project
+ * folder is not there; `failed` the NAS could not be read or written (`reason` says why); `off` the OS does not write to the NAS here
+ * (the folder is made by hand, or from the zip).
+ */
+export const MEDIA_PROJECT_NAS_STATES = [
+  "complete",
+  "partial",
+  "missing",
+  "failed",
+  "off",
+] as const;
+export type MediaProjectNasState = (typeof MEDIA_PROJECT_NAS_STATES)[number];
+
+/**
+ * Why the NAS folder could not be read or made: `unreachable` (no answer, or the connection broke), `login` (the NAS refused the user),
+ * `host_key` (the NAS answered with another key than the one set: nothing was sent), `root_missing` (the projects share is not there),
+ * `not_a_folder` (a file or a link stands where a folder should: nothing is written over it), `write_failed` (the NAS refused to read or
+ * make a folder).
+ */
+export const MEDIA_PROJECT_NAS_FAILURES = [
+  "unreachable",
+  "login",
+  "host_key",
+  "root_missing",
+  "not_a_folder",
+  "write_failed",
+] as const;
+export type MediaProjectNasFailure =
+  (typeof MEDIA_PROJECT_NAS_FAILURES)[number];
+
+export interface MediaProjectNasFolder {
+  state: MediaProjectNasState;
+  /** What is missing (after a make: what is still missing), relative to the projects root: `2026/2026-12-x`, `2026/2026-12-x/02_proxy`. */
+  missing: string[];
+  /** What this call made, the same way (empty on a look). */
+  made: string[];
+  reason: MediaProjectNasFailure | null;
+}
+
+/**
+ * `created: false`: a project with this code was there already, and this is it (nothing was made). `nasFolder`: what happened to the
+ * folder on the NAS (made, filled in, or why not); `off` while the OS does not write to the NAS.
+ */
 export interface MediaProjectCreateResult {
   created: boolean;
   project: MediaProjectView;
+  nasFolder: MediaProjectNasFolder;
 }
 
 /**
