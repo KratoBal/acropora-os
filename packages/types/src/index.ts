@@ -1178,11 +1178,19 @@ export {
   MEDIA_UPLOAD_ACCEPT,
   MEDIA_UPLOAD_KINDS,
   MEDIA_UPLOAD_LIMITS,
+  MEDIA_UPLOAD_VIDEO_ACCEPT,
+  MEDIA_UPLOAD_VIDEO_KINDS,
+  MEDIA_VIDEO_UPLOAD_LIMITS,
+  MEDIA_VIDEO_UPLOAD_STATES,
 } from "./integrations/media-upload.js";
 export type {
   MediaUploadKind,
   MediaUploadResult,
   MediaUploadStatus,
+  MediaUploadVideoKind,
+  MediaVideoUploadState,
+  MediaVideoUploadStatus,
+  MediaVideoUploadView,
 } from "./integrations/media-upload.js";
 export {
   MEDIA_EQUIPMENT_V1,

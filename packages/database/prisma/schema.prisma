@@ -14708,3 +14708,51 @@ model MediaShareEvent {
   @@index([linkId, at])
   @@index([at])
 }
+
+/// The states of a chunked video upload into the media library (card 3c51d89f, task os-mediatar-video-feltoltes).
+enum MediaVideoUploadState {
+  UPLOADING
+  PROCESSING
+  DONE
+  FAILED
+  ABORTED
+}
+
+/// ONE VIDEO UPLOAD, from its first chunk to the library (plan: exchange-out/mediatar-video-feltoltes-terv.md, v2/2). The id is a
+/// server-side UUID; every route reads the row by (id, userId), a row of another person is a 404. The rules the database holds, not a
+/// check-then-insert in the code: at most ONE active (UPLOADING or PROCESSING) upload per person, a PARTIAL UNIQUE INDEX in the migration
+/// (Prisma cannot express it: `MediaVideoUpload_one_active_per_user`), and the "two in all" and the daily bytes under an advisory lock
+/// in the same transaction as the insert. `reservedBytes` is the disk the upload may take (the chunks and the put-together file),
+/// `sizeBytes` is what the daily quota counts: a reservation counts when it is made, so an aborted or failed one has used it.
+model MediaVideoUpload {
+  id                  String                @id @default(uuid())
+  /// The person who uploads; no relation, so a removed account never blocks the sweeper.
+  userId              String
+  /// Declared at the start; the put-together file must be exactly this long.
+  sizeBytes           BigInt
+  chunkBytes          Int
+  chunkCount          Int
+  /// The kind the person announced (`mp4`, `mov`); the library name is generated, the person's file name is never stored.
+  extension           String
+  /// The browser's last-modified time of the file (the take date when the library has no better); null when not given or not sane.
+  lastModified        DateTime?
+  state               MediaVideoUploadState @default(UPLOADING)
+  reservedBytes       BigInt
+  /// The Budapest day of the reservation (YYYY-MM-DD): the daily quota's key.
+  reservedOn          String
+  /// The library's id of the video, when DONE.
+  assetId             String?
+  /// A short code when FAILED or ABORTED: `restart` (the process that held it stopped), `cleaner_missing`, `library_unreachable`, ...
+  failureCode         String?
+  createdAt           DateTime              @default(now())
+  /// The last chunk or request of the person: an UPLOADING upload silent for a day is abandoned.
+  lastActivityAt      DateTime              @default(now())
+  /// Set when PROCESSING starts, and the background job's heartbeat (a PROCESSING row whose heartbeat stopped is failed, not a row of a process that merely started later).
+  processingStartedAt DateTime?
+  heartbeatAt         DateTime?
+  finishedAt          DateTime?
+
+  @@index([userId, reservedOn])
+  @@index([state, lastActivityAt])
+  @@index([state, heartbeatAt])
+}
