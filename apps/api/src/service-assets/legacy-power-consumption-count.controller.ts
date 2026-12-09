@@ -1,27 +1,31 @@
 import { Controller, ForbiddenException, Get, Query } from "@nestjs/common";
-import { prisma } from "@acropora/database";
 import { PERMISSIONS, type AuthenticatedUser } from "@acropora/types";
 
 import { CurrentUser } from "../auth/decorators/current-user.decorator.js";
 import { RequirePermissions } from "../auth/decorators/require-permissions.decorator.js";
 import {
-  COUNT_ROWS_LIMIT,
   COUNT_WINDOW_DAYS_DEFAULT,
   COUNT_WINDOW_DAYS_MAX,
-  LEGACY_POWER_CONSUMPTION_DROPPED,
   summarizeLegacyPowerConsumption,
   type LegacyPowerConsumptionCount,
 } from "./legacy-power-consumption-count.js";
+import { LegacyPowerConsumptionCountSource } from "./legacy-power-consumption-count.source.js";
 
 /**
- * THE RETIRED `powerConsumption` KEY'S DROP COUNT, READ BACK (kanban b9191d3a; acrobot 69641). READ ONLY: one `SELECT`-shaped read of `AuditLog` for ONE fixed action,
+ * THE RETIRED `powerConsumption` KEY'S DROP COUNT, READ BACK (kanban b9191d3a; acrobot 69641). READ ONLY: one read of `AuditLog` for ONE fixed action,
  * and the control beside it (see `legacy-power-consumption-count.ts` for why). There is no write here, no other action can be asked for (the action is fixed in the code,
  * not a parameter), and the answer carries counts, weeks, the branch and the client's `User-Agent` (cut to 160 characters when it was written), never a value the client sent.
  * `SETTINGS_MANAGE` (OWNER and ADMIN), and only an internal account. REMOVE this controller with the key's removal (the count has nothing left to count).
+ *
+ * THE PATH IS NOT UNDER `service/assets/`: the asset controller has `@Get(":id")` and is registered first, so `GET service/assets/<anything>` reached it, and the
+ * first version of this route answered "Az eszköz nem található" (404) on the stage (2026-12-09). A path of its own (`audit-counts/...`) cannot be shadowed; the
+ * routing spec boots both controllers in the module's order and asks for it.
  */
-@Controller("service/assets/legacy-power-consumption-count")
+@Controller("audit-counts")
 export class LegacyPowerConsumptionCountController {
-  @Get()
+  constructor(private readonly source: LegacyPowerConsumptionCountSource) {}
+
+  @Get("legacy-power-consumption")
   @RequirePermissions(PERMISSIONS.SETTINGS_MANAGE)
   async count(
     @CurrentUser() user: AuthenticatedUser,
@@ -38,42 +42,12 @@ export class LegacyPowerConsumptionCountController {
         : COUNT_WINDOW_DAYS_DEFAULT;
     const now = new Date();
     const since = new Date(now.getTime() - windowDays * 86_400_000);
-    const [rows, allActionRowsInWindow, assetFamilyRowsInWindow, newest] =
-      await Promise.all([
-        prisma.auditLog.findMany({
-          where: {
-            action: LEGACY_POWER_CONSUMPTION_DROPPED,
-            createdAt: { gte: since },
-          },
-          select: {
-            createdAt: true,
-            entityId: true,
-            userId: true,
-            metadata: true,
-          },
-          orderBy: { createdAt: "asc" },
-          take: COUNT_ROWS_LIMIT + 1,
-        }),
-        prisma.auditLog.count({ where: { createdAt: { gte: since } } }),
-        prisma.auditLog.count({
-          where: {
-            createdAt: { gte: since },
-            action: { startsWith: "asset." },
-          },
-        }),
-        prisma.auditLog.findFirst({
-          orderBy: { createdAt: "desc" },
-          select: { createdAt: true },
-        }),
-      ]);
+    const read = await this.source.read(since);
     return summarizeLegacyPowerConsumption({
-      rows: rows.slice(0, COUNT_ROWS_LIMIT),
+      ...read,
+      rows: read.rows,
       windowDays,
       now,
-      truncated: rows.length > COUNT_ROWS_LIMIT,
-      allActionRowsInWindow,
-      assetFamilyRowsInWindow,
-      newestAuditRowAt: newest?.createdAt ?? null,
     });
   }
 }
