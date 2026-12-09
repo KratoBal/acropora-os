@@ -26,7 +26,6 @@ const fakeRead = (since: Date): LegacyPowerConsumptionCountRead => {
     rows: [],
     truncated: false,
     allActionRowsInWindow: 10,
-    assetFamilyRowsInWindow: 4,
     newestAuditRowAt: new Date(),
   };
 };
@@ -83,12 +82,12 @@ describe("the drop count's route", () => {
     const body = (await response.json()) as {
       action: string;
       windowDays: number;
-      control: { assetFamilyRowsInWindow: number };
+      control: { allActionRowsInWindow: number };
       reading: string;
     };
     assert.equal(body.action, "asset.legacy-power-consumption-dropped");
     assert.equal(body.windowDays, 7);
-    assert.equal(body.control.assetFamilyRowsInWindow, 4);
+    assert.equal(body.control.allActionRowsInWindow, 10);
     assert.match(body.reading, /ERVENYES/);
     assert.equal(seenSince.length, 1);
     const days = (Date.now() - seenSince[0]!.getTime()) / 86_400_000;
