@@ -237,6 +237,7 @@ describe("navigation", () => {
           "Projektek",
           "Megosztások naplója",
           "Letöltések naplója",
+          "Törlési kérések",
           "Tudásbázis",
           "AI teszt",
         ],
@@ -496,6 +497,11 @@ describe("navigation", () => {
     ["/mediatar/projektek", "mediatar-projects", "Projektek"],
     ["/mediatar/megosztasok", "mediatar-share-log", "Megosztások naplója"],
     ["/mediatar/letoltesek", "mediatar-download-log", "Letöltések naplója"],
+    [
+      "/mediatar/torlesi-keresek",
+      "mediatar-erasure-requests",
+      "Törlési kérések",
+    ],
     ["/ai-teszt", "ai-test", "AI teszt"],
     ["/tudasbazis", "knowledge-base", "Tudásbázis"],
     ["/beallitasok", "settings-general", "Általános"],
@@ -911,6 +917,8 @@ describe("navigation", () => {
     "/mediatar/megosztasok": "mediatar.share",
     // a letöltések naplója (39bb3232): az eredeti letöltésének joga, OWNER és ADMIN
     "/mediatar/letoltesek": "mediatar.share",
+    // a törlési kérések (e3c2977b): a megosztás joga, mint a szerver útvonalán (OWNER, ADMIN)
+    "/mediatar/torlesi-keresek": "mediatar.share",
     // a kutatási tudástár (S4): a bevezetés után felvett sor, a menü joga az olvasásé
     "/tudasbazis": "knowledge.view",
     "/admin/brands": "products.view",

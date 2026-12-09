@@ -647,6 +647,12 @@ export const NAVIGATION_ENTRIES: readonly NavigationEntry[] = [
     visibility: permission(PERMISSIONS.MEDIATAR_SHARE),
   },
   {
+    /** A törlési kérések (kártya e3c2977b): egy személy kérésére képek törlése az OS-ből, előnézettel; a megosztás jogán (OWNER, ADMIN), mint a szerver útvonala. */
+    id: "mediatar-erasure-requests",
+    surfaces: ["web"],
+    visibility: permission(PERMISSIONS.MEDIATAR_SHARE),
+  },
+  {
     id: "brands",
     surfaces: ["web"],
     visibility: permission(PERMISSIONS.PRODUCTS_VIEW),
