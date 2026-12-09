@@ -14641,7 +14641,9 @@ model MediaDownloadEvent {
   variant MediaDownloadVariant
   /// Which size was handed out: `original` today; the column is there so a later size is one more value, not one more table.
   size    String               @default("original")
-  bytes   Int
+  /// BIGINT, not INT: a video's playback start logs the video's whole size, and an original over 2 GiB (the video upload takes up to 4 GiB) did not fit a 32-bit column:
+  /// the row could not be written and the playback, which stops when its log cannot be written, answered 500 (stage measurement 2026-12-09, task os-mediatar-video-feltoltes).
+  bytes   BigInt
   actorId String?
   actor   User?                @relation("MediaDownloadActor", fields: [actorId], references: [id], onDelete: SetNull)
   at      DateTime             @default(now())
