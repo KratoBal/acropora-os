@@ -46,6 +46,21 @@ const ALBUM_SEEN_CHUNK = 1000;
 @Injectable()
 export class MediaMissingRepository {
   /**
+   * Every picture the OS holds a row of (a tag, a tagging run, a fact, a link) that is not among the missing ones yet, unordered (task
+   * os-mediatar-arva-cimkek, acrobot 69651): the dry run asks the ones no album showed, so a picture that went before any album was ever
+   * read gets its first sighting. One read; a few thousand ids at most (a fact is written only for a picture a search touched).
+   */
+  async withRowsNotMissing(): Promise<string[]> {
+    const rows = await prisma.$queryRaw<{ assetId: string }[]>`
+      SELECT "assetId" FROM "MediaAssetTag"
+      UNION SELECT "assetId" FROM "MediaTaggingRun"
+      UNION SELECT "assetId" FROM "MediaAssetFact"
+      UNION SELECT "assetId" FROM "MediaLink"
+      EXCEPT SELECT "assetId" FROM "MediaAssetMissing"`;
+    return rows.map((row) => row.assetId);
+  }
+
+  /**
    * The pictures an album's list named in this dry run: a new pair is added, a known one gets this moment. Written through the Prisma
    * client, so the moment is stored in UTC like every Prisma date.
    */
