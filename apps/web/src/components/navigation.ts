@@ -605,6 +605,13 @@ const mainNavigationGroups: AppNavigationGroup[] = [
         entryId: "mediatar-download-log",
       },
       {
+        // a törlési kérések (e3c2977b): egy személy kérésére képek törlése az OS-ből, előnézettel és megerősítéssel
+        href: "/mediatar/torlesi-keresek",
+        label: "Törlési kérések",
+        icon: "clipboard",
+        entryId: "mediatar-erasure-requests",
+      },
+      {
         // belső szerkesztői modul a teszten (S4): a többi belső próbafelület mellett
         href: KNOWLEDGE_BASE_PATH,
         label: "Tudásbázis",
