@@ -13,6 +13,7 @@ import type { MediaTagService } from "../tags/media-tag.service.js";
 import {
   CLEANUP_MAX_CANDIDATES,
   CLEANUP_MIN_SPAN_MS,
+  UNSEEN_PROBE_LIMIT,
   MediaMissingCleanupService,
   type MissingState,
 } from "./media-missing-cleanup.service.js";
@@ -62,6 +63,8 @@ interface World {
   stale?: MissingRow[];
   details?: Record<string, Partial<MissingDetail>>;
   down?: boolean;
+  /** The pictures the OS holds rows of and that are not missing yet (task os-mediatar-arva-cimkek). */
+  withRows?: string[];
 }
 
 function build(world: World) {
@@ -114,6 +117,7 @@ function build(world: World) {
         seen.push([albumId, [...ids]]);
       },
       missingToReprobe: async () => world.stale ?? [],
+      withRowsNotMissing: async () => world.withRows ?? [],
       missing: async () => world.missing,
       lastAlbums: async (ids: readonly string[]) =>
         new Map(
@@ -232,6 +236,8 @@ describe("the missing-picture cleanup's dry run", () => {
         [id(5)]: "C",
         [id(6)]: "A",
       },
+      // never seen in an album AND a person's tag on it: it stays (without the tag it is a candidate, see below)
+      details: { [id(3)]: { humanTags: ["TAXON:ACROPORA"] } },
     });
     const plan = await service.dryRun(NOW);
     assert.deepEqual(
@@ -508,5 +514,143 @@ describe("the cleanup of a reviewed list (PR 2b)", () => {
     );
     assert.equal((await first).assets, 2);
     assert.equal(b.cleaned.length, 1);
+  });
+});
+
+describe("a picture no dry run ever saw in an album (task os-mediatar-arva-cimkek, acrobot 69648/69651)", () => {
+  /** The asking order made fixed for the test (the service shuffles). */
+  const fixed = (b: ReturnType<typeof build>) => {
+    (b.service as unknown as { shuffle: (ids: string[]) => string[] }).shuffle =
+      (ids) => ids;
+    return b;
+  };
+
+  it("with only rebuildable rows it is a candidate after the same sightings; a person's tag, a turned-down AI tag or a link keeps it album_unknown", async () => {
+    const { service } = build({
+      albums: [album("A", [10])],
+      readable: new Set([id(10)]),
+      missing: [row(1), row(2), row(3), row(4), row(5, { seenCount: 2 })],
+      lastAlbum: {},
+      details: {
+        [id(2)]: { humanTags: ["TAXON:ACROPORA"] },
+        [id(3)]: { rejectedAiTags: ["TAXON:FISH"] },
+        [id(4)]: {
+          links: [{ subjectType: "SERVICE_TICKET", subjectId: "t1" }],
+        },
+      },
+    });
+    const plan = await service.dryRun(NOW);
+    assert.deepEqual(
+      [1, 2, 3, 4, 5].map((n) => stateOf(plan, n)),
+      [
+        "candidate",
+        "album_unknown",
+        "album_unknown",
+        "album_unknown",
+        "waiting",
+      ],
+    );
+  });
+
+  it("a candidate with no album is not counted in any album's share, and the album rule still holds for the others", async () => {
+    const { service } = build({
+      albums: [album("A", [10]), album("B", [20, 21, 22])],
+      readable: new Set([id(10), id(20)]),
+      missing: [row(1), row(2), row(3), row(9)],
+      lastAlbum: { [id(1)]: "A", [id(2)]: "A", [id(3)]: "B" },
+    });
+    const plan = await service.dryRun(NOW);
+    assert.deepEqual(
+      [1, 2, 3, 9].map((n) => stateOf(plan, n)),
+      ["album_matter", "album_matter", "candidate", "candidate"],
+    );
+  });
+
+  it("the reviewed cleanup takes it like any candidate", async () => {
+    const world = (): World => ({
+      albums: [album("A", [10])],
+      readable: new Set([id(10)]),
+      missing: [row(7)],
+      lastAlbum: {},
+    });
+    const reviewed = (await build(world()).service.dryRun(NOW)).planHash;
+    const b = build(world());
+    await b.service.apply(reviewed, "u1", NOW);
+    assert.deepEqual(b.cleaned, [
+      { ids: [id(7)], userId: "u1", planHash: reviewed },
+    ]);
+  });
+
+  it("DISCOVERY: the pictures with OS rows no album showed are asked; the gone ones get a first sighting, an album's or a readable one does not", async () => {
+    const b = fixed(
+      build({
+        albums: [album("A", [10, 11])],
+        readable: new Set([id(10), id(11), id(50)]),
+        missing: [],
+        lastAlbum: {},
+        withRows: [id(10), id(50), id(51), id(52)],
+      }),
+    );
+    const plan = await b.service.dryRun(NOW);
+    assert.ok(
+      !b.asked.includes(id(10)),
+      "a picture an album showed is not asked",
+    );
+    assert.ok([id(50), id(51), id(52)].every((x) => b.asked.includes(x)));
+    assert.ok(
+      b.calls.includes(`recordMissing ${id(51)},${id(52)}`),
+      b.calls.join(" | "),
+    );
+    assert.deepEqual(plan.unseen, { found: 3, asked: 3, missing: 2 });
+  });
+
+  it("at most UNSEEN_PROBE_LIMIT are asked in one run", async () => {
+    const many = Array.from({ length: UNSEEN_PROBE_LIMIT + 50 }, (_, i) =>
+      id(1000 + i),
+    );
+    const b = fixed(
+      build({
+        albums: [album("A", [10])],
+        readable: new Set([id(10)]),
+        missing: [],
+        lastAlbum: {},
+        withRows: many,
+      }),
+    );
+    const plan = await b.service.dryRun(NOW);
+    assert.deepEqual(plan.unseen, {
+      found: UNSEEN_PROBE_LIMIT + 50,
+      asked: UNSEEN_PROBE_LIMIT,
+      missing: UNSEEN_PROBE_LIMIT,
+    });
+    assert.equal(
+      b.asked.filter((x) => many.includes(x)).length,
+      UNSEEN_PROBE_LIMIT,
+    );
+  });
+
+  it("the library failing while the unseen pictures are asked fails the run: no picture gets a false sighting", async () => {
+    const b = fixed(
+      build({
+        albums: [album("A", [10])],
+        readable: new Set([id(10)]),
+        missing: [],
+        lastAlbum: {},
+        withRows: [id(60)],
+      }),
+    );
+    // the albums read fine, then the library goes down for the asking
+    const client = (
+      b.service as unknown as {
+        client: { asset: (x: string) => Promise<unknown> };
+      }
+    ).client;
+    const original = client.asset;
+    client.asset = async () => {
+      throw new ImmichApiError("unreachable", "down");
+    };
+    await assert.rejects(b.service.dryRun(NOW));
+    assert.ok(!b.calls.some((c) => c.startsWith(`recordMissing ${id(60)}`)));
+    client.asset = original;
   });
 });

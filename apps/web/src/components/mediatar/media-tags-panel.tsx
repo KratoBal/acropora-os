@@ -1,7 +1,11 @@
 "use client";
 
 import { Alert, ConfirmDialog, PilotButton, PilotSelect } from "@acropora/ui";
-import type { MediaTagView, MediaTagVocabulary } from "@acropora/types";
+import type {
+  MediaLibraryAssetType,
+  MediaTagView,
+  MediaTagVocabulary,
+} from "@acropora/types";
 import { useCallback, useEffect, useState } from "react";
 
 import { ApiError } from "@/lib/api/client";
@@ -27,11 +31,14 @@ import {
 export function MediaTagsPanel({
   token,
   assetId,
+  assetType,
   vocabulary,
   canTag,
 }: {
   token: string;
   assetId: string;
+  /** A video's AI tags come from ONE frame of its start (the library's preview; task os-mediatar-video-cimkezes): the panel says so. */
+  assetType?: MediaLibraryAssetType;
   vocabulary: MediaTagVocabulary;
   canTag: boolean;
 }) {
@@ -101,7 +108,15 @@ export function MediaTagsPanel({
       ) : null}
       {tags && active.length === 0 ? (
         <p className="text-sm text-pilot-grey-500">
-          Ennek a képnek még nincs címkéje.
+          {assetType === "VIDEO"
+            ? "Ennek a videónak még nincs címkéje."
+            : "Ennek a képnek még nincs címkéje."}
+        </p>
+      ) : null}
+      {assetType === "VIDEO" && active.some((tag) => tag.source === "AI") ? (
+        <p className="text-xs text-pilot-grey-600">
+          A videó AI-címkéi egyetlen képkocka alapján készültek, a videó
+          elejéről: ami később látszik benne, azt nem ismerik.
         </p>
       ) : null}
       <ul className="flex flex-wrap gap-2">

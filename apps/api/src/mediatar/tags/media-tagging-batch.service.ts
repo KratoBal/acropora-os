@@ -13,6 +13,13 @@ import {
 } from "./media-tag.repository.js";
 import { MediaTagService, budapestDay } from "./media-tag.service.js";
 
+/**
+ * The kinds a round takes (task os-mediatar-video-cimkezes, slice 1; acrobot 69583): a picture, and a VIDEO by its Immich preview, which
+ * is ONE frame from the video's first seconds (Immich v3.4.2 `ThumbnailConfig`: `thumbnail=12` over the first frames). The screen says
+ * so beside a video's AI tags. A video is one call from the same daily budget as a picture. Anything else (audio, other) is not sent.
+ */
+export const TAGGED_ASSET_TYPES: readonly string[] = ["IMAGE", "VIDEO"];
+
 /** The size and detail of a scheduled call: measured on the stage (2026-12-07), preview + low costs what thumbnail + low does. */
 export const BATCH_IMAGE_SIZE = "preview" as const;
 export const BATCH_DETAIL = "low" as const;
@@ -92,8 +99,8 @@ export class MediaTaggingBatchService {
     for (let page = 1; page <= MAX_SCAN_PAGES; page++) {
       let result;
       try {
+        // no type: the library's search takes one type at a time, and a round takes two (filtered below)
         result = await this.client.search({
-          type: "IMAGE",
           albumIds: [albumId],
           page,
           size: SCAN_PAGE_SIZE,
@@ -103,7 +110,9 @@ export class MediaTaggingBatchService {
           return `IMMICH_${error.code.toUpperCase()}`;
         throw error;
       }
-      const ids = result.items.map((a) => a.id);
+      const ids = result.items
+        .filter((a) => TAGGED_ASSET_TYPES.includes(a.type))
+        .map((a) => a.id);
       batch.considered += ids.length;
       const processed = await this.repository.processedAmong(ids);
       batch.alreadyDone += ids.filter((id) => processed.has(id)).length;
