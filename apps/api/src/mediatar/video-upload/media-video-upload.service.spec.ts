@@ -383,6 +383,23 @@ describe("MediaVideoUploadService", () => {
       assert.ok((await stat(join(root, view.id))).isDirectory());
     });
 
+    it("the view carries the file's fingerprint for a resume: the kind and the modification time as the init kept them (an impossible time is kept as the day of the init, so the screen will not match it)", async () => {
+      const view = await init(ALICE, 1000, "mov");
+      assert.equal(view.extension, "mov");
+      assert.equal(view.lastModified, NOW.getTime() - 86_400_000);
+      assert.equal(
+        (await service.get(ALICE, view.id)).lastModified,
+        NOW.getTime() - 86_400_000,
+      );
+      await service.abort(ALICE, view.id);
+      const future = await service.init(ALICE, {
+        sizeBytes: 1000,
+        extension: "mp4",
+        lastModified: String(NOW.getTime() + 86_400_000),
+      });
+      assert.equal(future.lastModified, NOW.getTime());
+    });
+
     it("refuses a size over the limit, a kind that is not mp4 or mov, and no size at all", async () => {
       await assert.rejects(
         init(ALICE, MEDIA_VIDEO_UPLOAD_LIMITS.maxBytes + 1),

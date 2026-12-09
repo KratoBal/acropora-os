@@ -109,6 +109,19 @@ export class VideoUploadBlocked extends Error {
   }
 }
 
+/** Is this file the one the running upload was started with: the size, the modification time and the kind all match. */
+export function isSameFile(
+  view: Pick<MediaVideoUploadView, "sizeBytes" | "lastModified" | "extension">,
+  file: Pick<File, "size" | "lastModified">,
+  kind: MediaUploadVideoKind,
+): boolean {
+  return (
+    view.sizeBytes === file.size &&
+    view.lastModified === file.lastModified &&
+    view.extension === kind
+  );
+}
+
 export async function startOrResume(
   calls: VideoCalls,
   file: Pick<File, "size" | "lastModified">,
@@ -120,7 +133,9 @@ export async function startOrResume(
   if (current?.state === "PROCESSING")
     throw new VideoUploadBlocked("processing", current);
   if (current?.state === "UPLOADING") {
-    if (current.sizeBytes !== file.size)
+    // the SAME file, by three things the server kept at the start (barracuda on #3363): the size alone would let two files of one size be joined into one
+    // video (half of one, half of the other) that the library's upload key could not delete
+    if (!isSameFile(current, file, kind))
       throw new VideoUploadBlocked("other_running", current);
     // the chunk list from this moment, not from a page that was opened an hour ago
     return calls.get(current.id, signal);

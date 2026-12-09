@@ -42,6 +42,8 @@ const view = (
   receivedChunks: [],
   assetId: null,
   failureCode: null,
+  extension: "mp4",
+  lastModified: 1_700_000_000_000,
   ...over,
 });
 const status = (
@@ -56,7 +58,10 @@ const status = (
   ...over,
 });
 const clip = (name = "klip.mp4", size = 20, type = "video/mp4") =>
-  new File([new Uint8Array(size)], name, { type });
+  new File([new Uint8Array(size)], name, {
+    type,
+    lastModified: 1_700_000_000_000,
+  });
 const choose = (file: File) =>
   fireEvent.change(screen.getByLabelText("Videó kiválasztása"), {
     target: { files: [file] },
@@ -160,7 +165,7 @@ describe("MediaVideoUploadPanel", () => {
     await screen.findByText(/Válaszd ki újra ugyanazt a videót/);
     choose(clip("masik.mp4", 30));
     await screen.findByText(
-      /Egy másik, .* méretű videód feltöltése van folyamatban/,
+      /Ez nem ugyanaz a fájl, mint a félbemaradt feltöltésé/,
     );
     expect(api.videoPutChunk).not.toHaveBeenCalled();
     expect(api.videoInit).not.toHaveBeenCalled();
@@ -176,6 +181,23 @@ describe("MediaVideoUploadPanel", () => {
     await waitFor(() =>
       expect(api.videoAbort).toHaveBeenCalledWith("t", ID, undefined),
     );
+  });
+
+  it("a file of the SAME size but another modification time is not sent into the running upload (the joined video would be half of each)", async () => {
+    api.videoStatus.mockResolvedValue(
+      status({ current: view({ receivedChunks: [0] }) }),
+    );
+    render(<MediaVideoUploadPanel token="t" />);
+    await screen.findByText(/Válaszd ki újra ugyanazt a videót/);
+    choose(
+      new File([new Uint8Array(20)], "masik.mp4", {
+        type: "video/mp4",
+        lastModified: 1_700_000_999_999,
+      }),
+    );
+    await screen.findByText(/Ez nem ugyanaz a fájl/);
+    expect(api.videoPutChunk).not.toHaveBeenCalled();
+    expect(api.videoGet).not.toHaveBeenCalled();
   });
 
   it("a failure shows its reason; where the chunks are kept it offers the restart, and the restart goes on from the server", async () => {

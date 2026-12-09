@@ -175,7 +175,7 @@ export function MediaVideoUploadPanel({ token }: { token: string }) {
           } else {
             setPhase("interrupted");
             setMessage(
-              `Egy másik, ${formatFileSize(cause.view.sizeBytes)} méretű videód feltöltése van folyamatban. Válaszd ki újra azt a fájlt a folytatáshoz, vagy szakítsd meg.`,
+              `Ez nem ugyanaz a fájl, mint a félbemaradt feltöltésé (${formatFileSize(cause.view.sizeBytes)}, ${cause.view.extension}). Válaszd ki újra azt a fájlt a folytatáshoz, vagy szakítsd meg.`,
             );
           }
           return;

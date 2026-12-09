@@ -94,6 +94,15 @@ export interface MediaVideoUploadView {
   assetId: string | null;
   /** Set when FAILED or ABORTED: a short code (`restart`, `cleaner_failed`, `library_unreachable`, ...). */
   failureCode: string | null;
+  /**
+   * THE FILE'S FINGERPRINT for a resume (barracuda on #3363): the kind and the file's own modification time (epoch ms) as the init stored them. A resume sends
+   * the REST of the chunks, so it must be the same file, and the size alone does not say it (two files of one size would be joined into a video that is half
+   * one and half the other, and the library's upload key cannot delete it). The screen resumes only when the size, this time and the kind all match. The time
+   * is null (or not the file's) where the init could not keep it (a future date, one before 1990 is stored as the day of the init): then the screen does not
+   * resume, which is the safe side.
+   */
+  extension: MediaUploadVideoKind;
+  lastModified: number | null;
 }
 
 /** `GET /mediatar/upload/video`: is the video upload on here, and the running upload of this person (the screen resumes it). */

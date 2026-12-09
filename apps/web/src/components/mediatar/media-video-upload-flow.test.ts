@@ -38,6 +38,8 @@ function view(
     receivedChunks: [],
     assetId: null,
     failureCode: null,
+    extension: "mp4",
+    lastModified: 1_700_000_000_000,
     ...over,
   };
 }
@@ -298,6 +300,21 @@ describe("startOrResume", () => {
     );
     expect(server.calls).toEqual(["get"]);
     expect(got.receivedChunks).toEqual([0]);
+  });
+
+  it("the SAME size but another modification time or another kind is ANOTHER file: not resumed into (two files of one size would be joined into one video)", async () => {
+    for (const other of [
+      { lastModified: 1_700_000_000_001 },
+      { lastModified: null },
+      { extension: "mov" as const },
+    ]) {
+      const server = new FakeServer(20, [0]);
+      const running = { ...server.current(), ...other };
+      await expect(
+        startOrResume(server.calls_(), file(20), "mp4", statusOf(running)),
+      ).rejects.toMatchObject({ reason: "other_running" });
+      expect(server.calls).toEqual([]);
+    }
   });
 
   it("a running upload of ANOTHER size blocks the start (it is not resumed into, and no second one is reserved)", async () => {
