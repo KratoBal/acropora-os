@@ -23,6 +23,7 @@ import {
   type MediaProjectLibraryFolder,
   type MediaProjectCreateResult,
   type MediaProjectList,
+  type MediaProjectNasFailure,
   type MediaProjectNasFolder,
   type MediaProjectStatus,
   type MediaProjectUpdateInput,
@@ -62,10 +63,32 @@ import { httpFor } from "./mediatar.service.js";
  * folder and the eleven subfolders over SFTP, and a second save of the same project fills in what is missing. The folder is never a
  * condition of the project: when the NAS cannot be reached or refuses, the project is made all the same, and the answer says why the
  * folder was not (the screen then shows the hand-made way and the zip).
+ *
+ * THE NAS IS SPARED (barracuda 69542, acrobot 69545): every look is an SSH login, and a NAS bans an address after failed logins. So a
+ * project's look is kept for `NAS_LOOK_FRESH_MS` (a make's answer too: it is the newest truth), looks of one project at once share one
+ * call, and after a refused login or a wrong host key no call goes to the NAS for `NAS_REFUSED_PAUSE_MS` (the same answer comes back):
+ * neither heals by trying again, and every try is another failed login. Something made is an audit row (`MEDIATAR_NAS_FOLDER`).
  */
+const NAS_LOOK_FRESH_MS = 30_000;
+const NAS_REFUSED_PAUSE_MS = 10 * 60_000;
+
 @Injectable()
 export class MediaProjectService {
   private readonly logger = new Logger("MediaProjectService");
+  /** The clock of the NAS answers' freshness and the pause (a test sets its own). */
+  protected now: () => number = () => Date.now();
+  private readonly nasRecent = new Map<
+    string,
+    { until: number; result: MediaProjectNasFolder }
+  >();
+  private readonly nasLooking = new Map<
+    string,
+    Promise<MediaProjectNasFolder>
+  >();
+  private nasRefused: {
+    until: number;
+    reason: MediaProjectNasFailure;
+  } | null = null;
 
   constructor(
     private readonly projects: MediaProjectRepository,
@@ -109,13 +132,13 @@ export class MediaProjectService {
         code: "project_code",
       });
     const there = await this.projects.findByCode(code);
-    if (there) return this.answer(false, there);
+    if (there) return this.answer(false, there, userId);
     const made = await this.projects.create({
       code,
       title,
       createdById: userId,
     });
-    if (made) return this.answer(true, made);
+    if (made) return this.answer(true, made, userId);
     // made by someone else between the check and the write: theirs is the answer
     const theirs = await this.projects.findByCode(code);
     if (!theirs)
@@ -123,7 +146,7 @@ export class MediaProjectService {
         message: "the project's code was taken, and no project has it",
         code: "project_conflict",
       });
-    return this.answer(false, theirs);
+    return this.answer(false, theirs, userId);
   }
 
   /** The project's folder on the NAS as it is now; nothing written. `off` while the writer is off. */
@@ -134,7 +157,10 @@ export class MediaProjectService {
   }
 
   /** Makes what is missing of the project's folder on the NAS (a folder there is left as it is); an archived project's is not touched. */
-  async makeNasFolder(id: string): Promise<MediaProjectNasFolder> {
+  async makeNasFolder(
+    id: string,
+    userId: string,
+  ): Promise<MediaProjectNasFolder> {
     const row = await this.projects.find(id);
     if (!row) throw notFound();
     if (row.archivedAt)
@@ -142,31 +168,84 @@ export class MediaProjectService {
         message: "an archived project's folder is not made",
         code: "project_archived",
       });
-    return this.folder(row, true);
+    return this.folder(row, true, userId);
   }
 
   /** The create answer: an active project's folder is made (or filled in) on the way; an archived one's is only looked at. */
   private async answer(
     created: boolean,
     row: MediaProjectRow,
+    userId: string,
   ): Promise<MediaProjectCreateResult> {
     return {
       created,
       project: this.view(row),
-      nasFolder: await this.folder(row, row.archivedAt === null),
+      nasFolder: await this.folder(row, row.archivedAt === null, userId),
     };
   }
 
-  /** Never throws for the NAS: a failure is the answer's `failed` with its reason (and a log line with the code, never a setting). */
+  /**
+   * The folder on the NAS: off without the writer; during a pause the refusal comes back without a call; a look is the recent answer
+   * or the one already on its way; a make always goes to the NAS, and what it made is an audit row.
+   */
   private async folder(
     row: MediaProjectRow,
     write: boolean,
+    userId?: string,
   ): Promise<MediaProjectNasFolder> {
     if (!this.nas) return { state: "off", missing: [], made: [], reason: null };
+    const now = this.now();
+    if (this.nasRefused && this.nasRefused.until > now)
+      return failed(this.nasRefused.reason);
+    if (!write) {
+      const recent = this.nasRecent.get(row.code);
+      if (recent && recent.until > now) return recent.result;
+      const running = this.nasLooking.get(row.code);
+      if (running) return running;
+      const look = this.reach(row, false).finally(() =>
+        this.nasLooking.delete(row.code),
+      );
+      this.nasLooking.set(row.code, look);
+      return look;
+    }
+    const result = await this.reach(row, true);
+    if (result.made.length > 0 && userId)
+      await this.projects
+        .recordNasFolder(userId, row.id, row.code, result.made)
+        .catch(() =>
+          this.logger.error(
+            `the audit row of the folders made for project ${row.code} could not be written`,
+          ),
+        );
+    return result;
+  }
+
+  /** One call to the NAS; its answer is kept for a while, and a refused login or host key pauses every call. */
+  private async reach(
+    row: MediaProjectRow,
+    write: boolean,
+  ): Promise<MediaProjectNasFolder> {
+    const result = await this.callNas(row, write);
+    const now = this.now();
+    this.nasRecent.set(row.code, { until: now + NAS_LOOK_FRESH_MS, result });
+    if (result.reason === "login" || result.reason === "host_key")
+      this.nasRefused = {
+        until: now + NAS_REFUSED_PAUSE_MS,
+        reason: result.reason,
+      };
+    return result;
+  }
+
+  /** Never throws for the NAS: a failure is the answer's `failed` with its reason (and a log line with the code, never a setting). */
+  private async callNas(
+    row: MediaProjectRow,
+    write: boolean,
+  ): Promise<MediaProjectNasFolder> {
+    const nas = this.nas!;
     try {
       const result = write
-        ? await this.nas.make(row.code)
-        : await this.nas.look(row.code);
+        ? await nas.make(row.code)
+        : await nas.look(row.code);
       if (result.made.length > 0)
         this.logger.log(
           `the folder of project ${row.code} on the NAS: made ${result.made.length}, now ${result.state}`,
@@ -178,17 +257,12 @@ export class MediaProjectService {
         this.logger.error(
           `the folder of project ${row.code} on the NAS: an unexpected ${error instanceof Error ? error.name : "error"}`,
         );
-        return {
-          state: "failed",
-          missing: [],
-          made: [],
-          reason: "write_failed",
-        };
+        return failed("write_failed");
       }
       this.logger.warn(
         `the folder of project ${row.code} on the NAS: ${error.reason}${error.at ? ` at ${error.at}` : ""}`,
       );
-      return { state: "failed", missing: [], made: [], reason: error.reason };
+      return failed(error.reason);
     }
   }
 
@@ -382,6 +456,13 @@ function checkedYoutube(value: unknown): string | null {
     });
   return id;
 }
+
+const failed = (reason: MediaProjectNasFailure): MediaProjectNasFolder => ({
+  state: "failed",
+  missing: [],
+  made: [],
+  reason,
+});
 
 const notFound = () =>
   new NotFoundException({

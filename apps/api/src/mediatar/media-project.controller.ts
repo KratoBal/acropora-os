@@ -93,7 +93,7 @@ export class MediaProjectController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     requireInternalWriter(user, LIBRARY);
-    return this.service.makeNasFolder(id);
+    return this.service.makeNasFolder(id, user.id);
   }
 
   /** One page of a project folder's files in the library (03_kepek, 08_render or 09_kozzetetel), newest first. */
