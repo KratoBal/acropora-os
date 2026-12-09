@@ -22,6 +22,8 @@ const PAGE_SIZE = 50;
 export const DOWNLOAD_VARIANT_LABELS: Record<MediaDownloadVariant, string> = {
   CLEANED: "Tisztított másolat",
   ORIGINAL: "Eredeti, metaadattal",
+  // a video played in the OS (os-mediatar-video-lejatszas): the bytes may be the original with its metadata
+  PLAYBACK: "Videó lejátszása",
 };
 
 /**

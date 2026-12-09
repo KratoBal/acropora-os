@@ -35,6 +35,21 @@ export interface MediaLibraryOriginal {
   contentType: string;
 }
 
+/**
+ * A video's playback answer, as the library streams it (task os-mediatar-video-lejatszas): the status (206 for a range), the type and
+ * length the library declared, and the body as a stream (a video is never read into memory). `cancel` stops the library's answer, for a
+ * viewer who left. Immich answers its transcoded copy when it has one, and the ORIGINAL file when it has none (`playbackVideo` in v3.4.2:
+ * `encodedVideoPath || originalPath`), so the caller must check the type before it passes anything on.
+ */
+export interface MediaLibraryVideoStream {
+  status: 200 | 206;
+  contentType: string;
+  contentLength: number | null;
+  contentRange: string | null;
+  body: ReadableStream<Uint8Array>;
+  cancel(): void;
+}
+
 /** What the library answers: its own id of the link, and the secret key that makes the address (`<public address>/share/<key>`). */
 export interface MediaLibrarySharedLink {
   id: string;
@@ -87,6 +102,14 @@ export abstract class ImmichClient {
    * the copy or checked the narrow right. Throws `ImmichApiError` (`not_found` when the library no longer has it; `bad_response` over the size limit).
    */
   abstract original(id: string): Promise<MediaLibraryOriginal>;
+  /**
+   * A video's playback (right `asset.view`), whole or one byte range (`range` is one `bytes=<from>-<to>` range, as the browser sends it,
+   * or null). Throws `ImmichApiError` (`not_found` for a picture, or an asset the library does not have).
+   */
+  abstract videoPlayback(
+    id: string,
+    range: string | null,
+  ): Promise<MediaLibraryVideoStream>;
   /** The library's albums (right `album.read`), newest change first. */
   abstract albums(): Promise<MediaLibraryAlbum[]>;
   /** One album (right `album.read`); `not_found` when the library has no such album. */

@@ -344,15 +344,39 @@ FROM node:${NODE_VERSION}-alpine AS runner
 #
 # A reszletes indoklas (miert nem verzio-rogzites) az apps/web/Dockerfile-ban
 # all, ugyanennel a lepesnel.
+# ffmpeg (az ffprobe-bal egy csomagban): a Mediatar video-feltoltese ezzel kod nelkul masolja at a videot ugy, hogy a hely, az eszkoz es a szerzo
+# kiesik belole, es ezzel ellenorzi, hogy a feltoltott fajl tenyleg video (task os-mediatar-video-feltoltes, a terv v2/6-v2/7). A DISZTRO csomagbol
+# jon (apk), nem letoltott statikus binarisbol; verziot itt sem rogzitunk, ugyanazert, amiert fentebb nem (a tartalmat az image-vizsgalo itelje meg:
+# egy javithato HIGH talalat itt is a celzott frissitest kerje, mint a busybox). A bemenet MEGBIZHATATLAN fajl: a hivo `-nostdin`, `-protocol_whitelist file`
+# es idokorlat nelkul nem futtatja (a kod a kovetkezo valtozasban jon). A lenti smoke-lepes csak azt allitja, hogy a ket program fut.
 # busybox, busybox-binsh, ssl_client: AZ ALAPKEP csomagjai. A CI vizsgaloja 2026-12-02-en egy javithato HIGH talalatot jelentett
 # rajuk (CVE-2026-140044, telepitve 1.37.0-r31, javitva 1.37.0-r32), es ettol az api, a web es a partner kepe elbukott, kodvaltozas
 # nelkul. Ugyanaz a celzott frissites, mint a libcrypto3/libssl3-nal (indoklas: apps/web/Dockerfile).
 ARG OS_PATCH_EPOCH=local
 RUN echo "OS patch epoch: ${OS_PATCH_EPOCH}" \
   && apk add --no-cache --upgrade busybox busybox-binsh ssl_client \
-  && apk add --no-cache libc6-compat openssl tini \
+  && apk add --no-cache libc6-compat openssl tini ffmpeg \
   && addgroup -g 1001 -S nodejs \
   && adduser -S -u 1001 -G nodejs nestjs
+
+# THE FOLDERS A VOLUME IS MOUNTED ON, with the application's owner (task os-mediatar-video-feltoltes, 2026-12-09). The API runs as nestjs (1001) and writes
+# files under /data: the video upload's temp folder (MEDIATAR_VIDEO_TEMP_DIR=/data/mediatar-video-tmp) and the document store (DOCUMENT_STORE_ROOT=/data/document-store).
+# A NEW NAMED volume mounted on a folder the image does not have is owned by root, and the first write dies on EACCES (the document store did on 2026-09-04
+# and was fixed by a chown on the host, which the image never recorded). Docker gives a new named volume the owner of the image's folder at the first mount,
+# so the folders are here with nestjs. This does NOT change a volume that already exists (it keeps its owner), and does not apply to a bind mount of a host
+# folder: for those the owner is the host's to set. The API also checks at its start that the video temp folder is writable (VIDEO upload OFF, loudly, if not).
+RUN mkdir -p /data/mediatar-video-tmp /data/document-store \
+  && chown nestjs:nodejs /data/mediatar-video-tmp /data/document-store
+# the build fails here, not at the first write on a server: both folders are the application's
+RUN test "$(stat -c %U:%G /data/mediatar-video-tmp)" = "nestjs:nodejs" \
+  && test "$(stat -c %U:%G /data/document-store)" = "nestjs:nodejs"
+
+# The video cleaner's two programs must run in THIS image, and a stream copy needs the mp4 and mov (de)muxers: a build fails here, not at the first upload.
+RUN ffmpeg -hide_banner -version > /dev/null \
+  && ffprobe -hide_banner -version > /dev/null \
+  && ffmpeg -hide_banner -demuxers 2> /dev/null | grep -q "mov,mp4,m4a,3gp,3g2,mj2" \
+  && ffmpeg -hide_banner -muxers 2> /dev/null | grep -q " mp4 " \
+  && ffmpeg -hide_banner -muxers 2> /dev/null | grep -q " mov "
 
 # Every stock Node.js image (this one included) ships npm and corepack
 # pre-installed, each vendoring their own bundled copies of packages like

@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import {
   MEDIA_PROJECT_FOLDERS,
   MEDIA_PROJECT_SLUG_MAX,
+  isMediaProjectCode,
   isMediaProjectMonth,
   mediaProjectCode,
   mediaProjectOfPath,
@@ -95,6 +96,28 @@ describe("the video project's code", () => {
       "09_kozzetetel",
       "10_licenc",
     ]);
+  });
+});
+
+describe("isMediaProjectCode: the one rule of a project's code (barracuda on #3355)", () => {
+  it("a code the OS gives passes; a path, a dot-dot, a capital, a month that is not, or a too long name does not", () => {
+    assert.ok(isMediaProjectCode("2026-12-kalcium-alapok"));
+    assert.ok(isMediaProjectCode(mediaProjectCode("Hal", "2026-01")!));
+    assert.ok(
+      isMediaProjectCode(`2026-12-${"a".repeat(MEDIA_PROJECT_SLUG_MAX)}`),
+    );
+    for (const bad of [
+      "",
+      "../2026-12-x",
+      "2026/2026-12-x",
+      "2026-12-X",
+      "2026-13-x",
+      "1999-12-x",
+      "2026-12-",
+      "2026-12--x",
+      `2026-12-${"a".repeat(MEDIA_PROJECT_SLUG_MAX + 1)}`,
+    ])
+      assert.ok(!isMediaProjectCode(bad), bad);
   });
 });
 

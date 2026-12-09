@@ -5,6 +5,7 @@ import type {
   MediaProjectCreateInput,
   MediaProjectCreateResult,
   MediaProjectList,
+  MediaProjectNasFolder,
   MediaProjectUpdateInput,
   MediaProjectView,
   MediaCollectionCreateInput,
@@ -31,6 +32,8 @@ import type {
   MediaTagView,
   MediaTagVocabulary,
   MediaUploadResult,
+  MediaVideoUploadStatus,
+  MediaVideoUploadView,
   MediaUploadStatus,
 } from "@acropora/types";
 
@@ -90,6 +93,66 @@ export const mediatarApi = {
       body: form,
       signal,
     });
+  },
+  /** Is the VIDEO upload on here, and the running upload of this person (the screen resumes it). */
+  videoStatus(token: string, signal?: AbortSignal) {
+    return apiRequest<MediaVideoUploadStatus>("/mediatar/upload/video", token, {
+      signal,
+    });
+  },
+  /** A video upload is reserved (its size and kind); the chunks come next. */
+  videoInit(
+    token: string,
+    input: { sizeBytes: number; extension: string; lastModified?: string },
+    signal?: AbortSignal,
+  ) {
+    return apiRequest<MediaVideoUploadView>("/mediatar/upload/video", token, {
+      method: "POST",
+      body: JSON.stringify(input),
+      signal,
+    });
+  },
+  /** The state and the chunk numbers the server holds: where a resume starts. */
+  videoGet(token: string, id: string, signal?: AbortSignal) {
+    return apiRequest<MediaVideoUploadView>(
+      `/mediatar/upload/video/${encodeURIComponent(id)}`,
+      token,
+      { signal },
+    );
+  },
+  /** ONE chunk, raw bytes (not JSON, not a form): the same chunk twice is harmless. */
+  videoPutChunk(
+    token: string,
+    id: string,
+    n: number,
+    chunk: Blob,
+    signal?: AbortSignal,
+  ) {
+    return apiRequest<void>(
+      `/mediatar/upload/video/${encodeURIComponent(id)}/chunks/${n}`,
+      token,
+      {
+        method: "PUT",
+        body: chunk,
+        headers: { "Content-Type": "application/octet-stream" },
+        signal,
+      },
+    );
+  },
+  /** All chunks are up: the server puts them together, cleans and sends them on (the answer is 202, poll `videoGet`). */
+  videoComplete(token: string, id: string, signal?: AbortSignal) {
+    return apiRequest<MediaVideoUploadView>(
+      `/mediatar/upload/video/${encodeURIComponent(id)}/complete`,
+      token,
+      { method: "POST", signal },
+    );
+  },
+  videoAbort(token: string, id: string, signal?: AbortSignal) {
+    return apiRequest<MediaVideoUploadView>(
+      `/mediatar/upload/video/${encodeURIComponent(id)}`,
+      token,
+      { method: "DELETE", signal },
+    );
   },
   search(token: string, query: URLSearchParams, signal?: AbortSignal) {
     return apiRequest<MediaLibrarySearchResult>(
@@ -279,6 +342,34 @@ export const mediatarApi = {
     );
   },
   /**
+   * A VIDEÓ LEJÁTSZÁSI CÍME (task os-mediatar-video-lejatszas): a `<video>` elem ezt kéri, a böngésző saját Range-kéréseivel (tekerés,
+   * iPhone Safari is). A kérést élesben a munkamenet sütije hitelesíti (egy `<video src>` nem tud fejlécet küldeni).
+   */
+  videoUrl(assetId: string): string {
+    return `${API_PREFIX}/mediatar/assets/${encodeURIComponent(assetId)}/video`;
+  },
+  /**
+   * Lejátszható-e a videó most: két bájtot kér a lejátszási címről, és a törzset rögtön eldobja. `ready` (206/200), `not_transcoded` (409:
+   * a fotótárnak még nincs böngészőben lejátszható változata), minden más `failed`.
+   */
+  async videoAvailability(
+    token: string,
+    assetId: string,
+    signal?: AbortSignal,
+  ): Promise<"ready" | "not_transcoded" | "failed"> {
+    const response = await fetch(
+      `${API_PREFIX}/mediatar/assets/${encodeURIComponent(assetId)}/video`,
+      {
+        credentials: "same-origin",
+        headers: { ...apiAuthHeaders(token), Range: "bytes=0-1" },
+        signal,
+      },
+    );
+    await response.body?.cancel().catch(() => undefined);
+    if (response.ok) return "ready";
+    return response.status === 409 ? "not_transcoded" : "failed";
+  },
+  /**
    * A kép letöltése eredeti méretben (39bb3232): a TISZTÍTOTT másolat (a helyadat, a készülék, a szerző és a szabad szöveg kikerül belőle, a
    * mediatar.view jog) vagy az eredeti metaadattal (a szűk jog: mediatar.view és mediatar.share). A bájtokat a hitelesítéssel
    * töltjük be, és a hívó menti el; egy elutasítás (pl. a kép nem tisztítható biztosan) a szerver magyar mondatával jön.
@@ -367,6 +458,22 @@ export const mediatarApi = {
       `/mediatar/projects/${encodeURIComponent(projectId)}`,
       token,
       { method: "PATCH", body: JSON.stringify(input) },
+    );
+  },
+  /** A projekt mappája a NAS-on, ahogy most áll (ac6f3a34): semmit nem ír; `off`, amíg az OS nem ír a NAS-ra. */
+  projectNasFolder(token: string, projectId: string, signal?: AbortSignal) {
+    return apiRequest<MediaProjectNasFolder>(
+      `/mediatar/projects/${encodeURIComponent(projectId)}/nas-folder`,
+      token,
+      { signal },
+    );
+  },
+  /** Létrehozza a projekt mappájából, ami a NAS-on hiányzik; ami megvan, azt nem érinti. */
+  makeProjectNasFolder(token: string, projectId: string) {
+    return apiRequest<MediaProjectNasFolder>(
+      `/mediatar/projects/${encodeURIComponent(projectId)}/nas-folder`,
+      token,
+      { method: "POST" },
     );
   },
   /** Egy projekt egyik könyvtári mappájának képei (03_kepek, 08_render, 09_kozzetetel), a legújabb elöl; a `skipped` a kihagyott találatok száma. */

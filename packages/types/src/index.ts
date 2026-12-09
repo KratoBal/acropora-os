@@ -1178,11 +1178,19 @@ export {
   MEDIA_UPLOAD_ACCEPT,
   MEDIA_UPLOAD_KINDS,
   MEDIA_UPLOAD_LIMITS,
+  MEDIA_UPLOAD_VIDEO_ACCEPT,
+  MEDIA_UPLOAD_VIDEO_KINDS,
+  MEDIA_VIDEO_UPLOAD_LIMITS,
+  MEDIA_VIDEO_UPLOAD_STATES,
 } from "./integrations/media-upload.js";
 export type {
   MediaUploadKind,
   MediaUploadResult,
   MediaUploadStatus,
+  MediaUploadVideoKind,
+  MediaVideoUploadState,
+  MediaVideoUploadStatus,
+  MediaVideoUploadView,
 } from "./integrations/media-upload.js";
 export {
   MEDIA_EQUIPMENT_V1,
@@ -1228,9 +1236,12 @@ export type {
 export {
   MEDIA_PROJECT_FOLDERS,
   MEDIA_PROJECT_LIBRARY_FOLDERS,
+  MEDIA_PROJECT_NAS_FAILURES,
+  MEDIA_PROJECT_NAS_STATES,
   MEDIA_PROJECT_SLUG_MAX,
   MEDIA_PROJECT_STATUSES,
   MEDIA_PROJECT_TITLE_MAX,
+  isMediaProjectCode,
   isMediaProjectMonth,
   mediaProjectCode,
   mediaProjectOfPath,
@@ -1248,6 +1259,9 @@ export type {
   MediaProjectFolder,
   MediaProjectLibraryFolder,
   MediaProjectList,
+  MediaProjectNasFailure,
+  MediaProjectNasFolder,
+  MediaProjectNasState,
   MediaProjectStatus,
   MediaProjectUpdateInput,
   MediaProjectView,

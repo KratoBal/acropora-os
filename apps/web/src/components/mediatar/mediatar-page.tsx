@@ -21,6 +21,7 @@ import {
   type MediaLibrarySearchResult,
   type MediaLibraryStatus,
   type MediaTagVocabulary,
+  type MediaUploadResult,
 } from "@acropora/types";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -35,6 +36,7 @@ import { collectionErrorMessage, ruleText } from "./media-collections-format";
 import { useMediaCollections } from "./use-media-collections";
 import { MediaTaggingStatus } from "./media-tagging-status";
 import { MediaUploadPanel } from "./media-upload-panel";
+import { MediaVideoUploadPanel } from "./media-video-upload-panel";
 import { MediaDetail } from "./media-detail";
 import { MediaImage } from "./media-image";
 import { MediaTagExpressionEditor } from "./media-tag-expression-editor";
@@ -147,6 +149,8 @@ export function MediatarPage() {
   const [sharingCollection, setSharingCollection] =
     useState<MediaCollectionView | null>(null);
   const [uploadEnabled, setUploadEnabled] = useState(false);
+  // the album the pictures go into: after an upload the page opens it (Balázs 2026-12-09)
+  const [uploadAlbumId, setUploadAlbumId] = useState<string | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
   // once opened, the panel stays mounted: hiding it must not stop the pictures still going up
   const [uploadMounted, setUploadMounted] = useState(false);
@@ -168,7 +172,10 @@ export function MediatarPage() {
     const controller = new AbortController();
     mediatarApi
       .uploadStatus(token, controller.signal)
-      .then((upload) => setUploadEnabled(upload.enabled))
+      .then((upload) => {
+        setUploadEnabled(upload.enabled);
+        setUploadAlbumId(upload.albumId ?? null);
+      })
       .catch(() => setUploadEnabled(false));
     return () => controller.abort();
   }, [canView, canUpload, token]);
@@ -184,7 +191,11 @@ export function MediatarPage() {
   }, [canView, token]);
 
   // Az albumok a szűrő választójához és az alapértelmezett albumhoz: a keresés megvárja őket, ha a címben nincs album (lásd effectiveAlbum).
-  const { albums, ready: albumsReady } = useMediaAlbums(token, canView);
+  const {
+    albums,
+    ready: albumsReady,
+    reload: reloadAlbums,
+  } = useMediaAlbums(token, canView);
 
   const {
     collections,
@@ -241,11 +252,42 @@ export function MediatarPage() {
     },
     [applied.sort, canView, collectionId, page, query, searchReady, token],
   );
+  // a feltöltés után akkor is újra kell kérni a listát, ha a cím nem változik (a feltöltési album már nyitva volt)
+  const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     void load(controller.signal);
     return () => controller.abort();
-  }, [load]);
+  }, [load, refresh]);
+
+  // FELTÖLTÉS UTÁN (Balázs 2026-12-09: a „Kész” után nem találta a képet): az alapnézet az első nem üres album, és egy első feltöltés
+  // előtt az egy másik album volt, amiben az új kép nincs benne. Ha a panel nyitva van, a lap a feltöltési albumra vált, a szűrőket
+  // leveszi (egy szövegre vagy dátumra szűrt nézetben az új kép megint nem látszana); az albumlista és a találatok frissülnek.
+  const showUploaded = (uploaded: MediaUploadResult[]) => {
+    if (uploaded.length === 0) return;
+    showUploadAlbum();
+  };
+  // the same after a finished VIDEO upload (task os-mediatar-video-feltoltes): the library has it, the page goes to the upload album and shows it
+  const showUploadAlbum = () => {
+    reloadAlbums();
+    setRefresh((value) => value + 1);
+    if (!uploadOpen || !uploadAlbumId) return;
+    setText("");
+    setCity("");
+    update({
+      q: null,
+      type: null,
+      from: null,
+      to: null,
+      city: null,
+      tags: null,
+      tag: null,
+      match: null,
+      collection: null,
+      album: uploadAlbumId,
+      page: null,
+    });
+  };
 
   // LAPOZÁS A NAGY ELŐNÉZETBŐL (5fe0bd74): a szűrt találatok sorrendjében; a lap szélén a szomszéd lap töltődik be, és onnan
   // az első (előre) vagy az utolsó (vissza) kép nyílik meg
@@ -341,7 +383,7 @@ export function MediatarPage() {
                   setUploadOpen((open) => !open);
                 }}
               >
-                Képek feltöltése
+                Feltöltés
               </PilotButton>
             ) : null}
           </div>
@@ -364,8 +406,10 @@ export function MediatarPage() {
 
       {/* the upload into the library's upload album (56d7a410): hidden, not unmounted, when closed, so the uploads go on */}
       {canUpload && uploadEnabled && uploadMounted ? (
-        <div hidden={!uploadOpen}>
-          <MediaUploadPanel token={token} />
+        <div hidden={!uploadOpen} className="space-y-4">
+          <MediaUploadPanel token={token} onFinished={showUploaded} />
+          {/* the video route (task os-mediatar-video-feltoltes): the panel shows itself only when the server says it is on */}
+          <MediaVideoUploadPanel token={token} onFinished={showUploadAlbum} />
         </div>
       ) : null}
 

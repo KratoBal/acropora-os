@@ -23,6 +23,7 @@ import {
 import {
   MediaDownloadService,
   safeFileName,
+  PLAYBACK_LOG_WINDOW_MS,
 } from "./media-download.service.js";
 
 /*
@@ -75,6 +76,9 @@ class FakeLibrary extends ImmichClient {
       ? Promise.reject(this.original$)
       : Promise.resolve(this.original$);
   }
+  override videoPlayback() {
+    return Promise.reject(new Error("not used"));
+  }
   override albums() {
     return Promise.reject(new Error("not used"));
   }
@@ -108,6 +112,17 @@ class FakeRepository extends MediaDownloadRepository {
   override record(entry: (typeof this.rows)[number]) {
     this.rows.push(entry);
     return Promise.resolve();
+  }
+  playbacks: Array<{
+    assetId: string;
+    actorId: string;
+    bytes: number;
+    at: Date;
+    windowMs: number;
+  }> = [];
+  override recordPlayback(entry: (typeof this.playbacks)[number]) {
+    this.playbacks.push(entry);
+    return Promise.resolve(true);
   }
   override list(filter: { assetId?: string; page: number; size: number }) {
     const rows: MediaDownloadRow[] = this.rows
@@ -344,5 +359,23 @@ describe("MediaDownloadController: the rights", () => {
       PERMISSIONS.MEDIATAR_VIEW,
       PERMISSIONS.MEDIATAR_SHARE,
     ]);
+  });
+});
+
+describe("MediaDownloadService: a video's playback start (task os-mediatar-video-lejatszas)", () => {
+  it("is logged as the person's PLAYBACK of the video with its size, in the hour window", async () => {
+    const { service, repo } = setup();
+    const at = new Date(Date.UTC(2026, 11, 9, 12, 0));
+    assert.equal(await service.notePlayback("v1", "u1", 1234, at), true);
+    assert.deepEqual(repo.playbacks, [
+      {
+        assetId: "v1",
+        actorId: "u1",
+        bytes: 1234,
+        at,
+        windowMs: PLAYBACK_LOG_WINDOW_MS,
+      },
+    ]);
+    assert.equal(PLAYBACK_LOG_WINDOW_MS, 60 * 60_000);
   });
 });

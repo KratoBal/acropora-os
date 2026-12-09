@@ -280,12 +280,18 @@ describe("MediaUploadService.upload", () => {
       true,
       "the status is the start's; the refusal is the call's",
     );
+    assert.equal(
+      service.status().albumId,
+      ALBUM.toUpperCase(),
+      "the screen opens the album the pictures go into",
+    );
   });
 
   it("without an uploader: the status says off, and the gate refuses before a byte is read", () => {
     const { repository } = fakeRepository();
     const service = new MediaUploadService(null, null, repository);
     assert.equal(service.status().enabled, false);
+    assert.equal(service.status().albumId, null);
     assert.throws(() => service.admit("u1"), ServiceUnavailableException);
   });
 

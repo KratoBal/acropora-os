@@ -242,3 +242,44 @@ describe("MediaTagsPanel: a hibák", () => {
     ).toBeTruthy();
   });
 });
+
+describe("MediaTagsPanel: egy videó címkéi (task os-mediatar-video-cimkezes)", () => {
+  const NOTE = /egyetlen képkocka alapján készültek, a videó elejéről/;
+  const renderFor = (assetType?: "IMAGE" | "VIDEO") =>
+    render(
+      <MediaTagsPanel
+        token="t"
+        assetId={ASSET}
+        assetType={assetType}
+        vocabulary={vocabulary}
+        canTag
+      />,
+    );
+
+  it("egy videó AI-címkéje mellett kimondja, hogy egy képkocka alapján, a videó elejéről készült", async () => {
+    api.assetTags.mockResolvedValue([tag()]);
+    renderFor("VIDEO");
+    expect(await screen.findByText(NOTE)).toBeTruthy();
+  });
+
+  it("képnél, vagy ha a videónak csak kézi címkéje van, nem mondja", async () => {
+    api.assetTags.mockResolvedValue([tag()]);
+    renderFor("IMAGE");
+    await screen.findByText(/AI/);
+    expect(screen.queryByText(NOTE)).toBeNull();
+    cleanup();
+    api.assetTags.mockResolvedValue([
+      tag({ source: "HUMAN", confidence: null }),
+    ]);
+    renderFor("VIDEO");
+    await screen.findByText("kézi");
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+
+  it("egy címke nélküli videóra videót mond, nem képet", async () => {
+    renderFor("VIDEO");
+    expect(
+      await screen.findByText("Ennek a videónak még nincs címkéje."),
+    ).toBeTruthy();
+  });
+});

@@ -23,6 +23,12 @@ export const CLEANUP_MAX_ALBUM_SHARE = 0.5;
 /** A missing picture last asked earlier than this is asked again by the dry run (at most REPROBE_LIMIT a run). */
 const REPROBE_AFTER_MS = 12 * 60 * 60_000;
 const REPROBE_LIMIT = 200;
+/**
+ * At most this many pictures with OS rows that no album showed are asked in one dry run (acrobot 69651): the ones not readable get
+ * their first sighting. They are taken in a random order, so a picture readable outside every album (an own picture) never keeps the
+ * others out for good.
+ */
+export const UNSEEN_PROBE_LIMIT = 200;
 /** The most missing pictures one dry run looks at. */
 const MISSING_LIMIT = 1000;
 /** At most this many asks of the library at once. */
@@ -31,7 +37,9 @@ const LIBRARY_CONCURRENCY = 5;
 /**
  * Where a missing picture stands. Only `candidate` may be cleaned (PR 2b, after a person read this list); every other state says why not.
  * - `waiting`: fewer than CLEANUP_MIN_SIGHTINGS answers, or over less than CLEANUP_MIN_SPAN_MS.
- * - `album_unknown`: no dry run ever saw it in an album (it went missing before the first one): only an explicit request cleans it.
+ * - `album_unknown`: no dry run ever saw it in an album (it went missing before the first one) AND a person's work hangs on it (a tag,
+ *   a turned-down AI tag, a link): it stays. Without a person's work it is a `candidate` after the same sightings (task
+ *   os-mediatar-arva-cimkek, acrobot 69648): only rebuildable rows go, so nothing is lost if it ever comes back.
  * - `album_not_visible`: its last album is not readable now: the album's matter (a share taken back), nothing of its pictures is cleaned.
  * - `album_unreadable`: the album is listed, but no other picture of it could be read in this run: no control, no cleanup.
  * - `album_matter`: more than CLEANUP_MAX_ALBUM_SHARE of its album's pictures are candidates at once.
@@ -60,11 +68,14 @@ export interface MissingCleanupPlan {
   albumsRead: number;
   picturesSeenInAlbums: number;
   reprobed: { asked: number; seenAgain: number; stillMissing: number };
+  /** Pictures with OS rows no album showed and not missing yet: how many, how many asked (at most UNSEEN_PROBE_LIMIT), how many gone. */
+  unseen: { found: number; asked: number; missing: number };
   /** True when the candidates are more than CLEANUP_MAX_CANDIDATES: no cleanup may run on this list. */
   blocked: boolean;
   counts: Record<MissingState, number>;
   /** What a cleanup of the candidates would do, table by table (PR 2b): delete the rebuildable rows, orphan a person's work. */
   wouldDelete: { facts: number; aiTags: number; runs: number };
+  kept: { measurementRuns: number };
   wouldOrphan: { humanTags: number; rejectedAiTags: number; links: number };
   rows: MissingPlanRow[];
   planHash: string;
@@ -98,6 +109,15 @@ export class MediaMissingCleanupService {
   private running: Promise<MissingCleanupPlan> | null = null;
   /** Whether a cleanup is being applied: a second one at the same moment is refused. */
   private applying = false;
+  /** The order the unseen pictures are asked in: random, so the cap does not ask the same ones every run (a test sets its own). */
+  protected shuffle: (ids: string[]) => string[] = (ids) => {
+    const out = [...ids];
+    for (let i = out.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [out[i], out[j]] = [out[j]!, out[i]!];
+    }
+    return out;
+  };
 
   /** THE DRY LIST (see the class). Only one runs at a time in this process; a call meanwhile shares it. */
   dryRun(now: Date = new Date()): Promise<MissingCleanupPlan> {
@@ -180,11 +200,27 @@ export class MediaMissingCleanupService {
     await this.tags.clearMissing(back.map((row) => row.assetId));
     await this.tags.recordMissing(gone.map((row) => row.assetId));
 
+    // 2b. the pictures with OS rows no album showed in this run and not missing yet (task os-mediatar-arva-cimkek): a picture deleted
+    // before any dry run read its album is otherwise never sighted. At most UNSEEN_PROBE_LIMIT are asked; the gone ones get a first
+    // sighting, and the same three sightings over 72 hours as any other stand before a cleanup.
+    const seenNow = new Set([...albumPictures.values()].flat());
+    const unseen = (await this.missing.withRowsNotMissing()).filter(
+      (id) => !seenNow.has(id),
+    );
+    const unseenAsked = this.shuffle(unseen).slice(0, UNSEEN_PROBE_LIMIT);
+    const unseenAnswers = await this.readable(unseenAsked);
+    const unseenGone = unseenAsked.filter(
+      (id) => unseenAnswers.get(id) === false,
+    );
+    await this.tags.recordMissing(unseenGone);
+
     // 3. each missing picture's state
     const rows = await this.missing.missing(MISSING_LIMIT);
     const lastAlbum = await this.missing.lastAlbums(
       rows.map((row) => row.assetId),
     );
+    const details = await this.missing.details(rows.map((row) => row.assetId));
+    const detailOf = new Map(details.map((detail) => [detail.assetId, detail]));
     const controlOf = new Map<string, boolean>();
     const states = new Map<string, MissingState>();
     for (const row of rows) {
@@ -196,7 +232,13 @@ export class MediaMissingCleanupService {
         span < CLEANUP_MIN_SPAN_MS
       )
         states.set(row.assetId, "waiting");
-      else if (albumId === null) states.set(row.assetId, "album_unknown");
+      else if (albumId === null)
+        states.set(
+          row.assetId,
+          onlyRebuildable(detailOf.get(row.assetId))
+            ? "candidate"
+            : "album_unknown",
+        );
       else if (!albumPictures.has(albumId))
         states.set(row.assetId, "album_not_visible");
       else {
@@ -217,11 +259,12 @@ export class MediaMissingCleanupService {
 
     // 4. more than half of an album at once is the album's matter
     const perAlbum = new Map<string, string[]>();
-    for (const row of rows)
-      if (states.get(row.assetId) === "candidate") {
-        const albumId = lastAlbum.get(row.assetId)!;
+    for (const row of rows) {
+      const albumId = lastAlbum.get(row.assetId);
+      // a candidate never seen in an album has no album to be the matter of
+      if (states.get(row.assetId) === "candidate" && albumId)
         perAlbum.set(albumId, [...(perAlbum.get(albumId) ?? []), row.assetId]);
-      }
+    }
     for (const [albumId, ids] of perAlbum) {
       const whole = albumPictures.get(albumId)!.length + ids.length;
       if (ids.length / whole > CLEANUP_MAX_ALBUM_SHARE)
@@ -229,7 +272,6 @@ export class MediaMissingCleanupService {
     }
 
     // 5. the list, with what each picture holds
-    const details = await this.missing.details(rows.map((row) => row.assetId));
     const planRows = rows.map((row, i): MissingPlanRow => ({
       ...details[i]!,
       state: states.get(row.assetId)!,
@@ -246,6 +288,11 @@ export class MediaMissingCleanupService {
         asked: stale.length,
         seenAgain: back.length,
         stillMissing: gone.length,
+      },
+      unseen: {
+        found: unseen.length,
+        asked: unseenAsked.length,
+        missing: unseenGone.length,
       },
     });
   }
@@ -317,12 +364,25 @@ export class MediaMissingCleanupService {
 
 class NotFoundOfLibrary extends Error {}
 
+/**
+ * Only rows that come back on their own: no person's tag, turned-down AI tag or link. A measurement run (a person's `apply: false`
+ * comparison) does not stop it, because the cleanup never deletes one (on either path; nautilus 69671, barracuda 69673, acrobot 69674).
+ */
+function onlyRebuildable(detail: MissingDetail | undefined): boolean {
+  return (
+    detail !== undefined &&
+    detail.humanTags.length === 0 &&
+    detail.rejectedAiTags.length === 0 &&
+    detail.links.length === 0
+  );
+}
+
 /** The plan of a list of rows: the counts, the totals of the candidates, the block, and the hash of what a cleanup would act on. */
 export function planOf(
   rows: MissingPlanRow[],
   run: Pick<
     MissingCleanupPlan,
-    "ranAt" | "albumsRead" | "picturesSeenInAlbums" | "reprobed"
+    "ranAt" | "albumsRead" | "picturesSeenInAlbums" | "reprobed" | "unseen"
   >,
 ): MissingCleanupPlan {
   const counts: Record<MissingState, number> = {
@@ -348,6 +408,7 @@ export function planOf(
     humanTags: [...row.humanTags].sort(),
     rejectedAiTags: [...row.rejectedAiTags].sort(),
     runs: row.runs,
+    measurementRuns: row.measurementRuns,
     links: [...row.links].sort((a, b) =>
       `${a.subjectType}:${a.subjectId}` < `${b.subjectType}:${b.subjectId}`
         ? -1
@@ -361,8 +422,11 @@ export function planOf(
     wouldDelete: {
       facts: sum((row) => (row.fact ? 1 : 0)),
       aiTags: sum((row) => row.aiTags),
-      runs: sum((row) => row.runs),
+      // a measurement run stays (acrobot 69674): only the others would go
+      runs: sum((row) => row.runs - row.measurementRuns),
     },
+    /** The measurement runs (a person's apply:false comparisons) of the candidates: shown, never deleted. */
+    kept: { measurementRuns: sum((row) => row.measurementRuns) },
     wouldOrphan: {
       humanTags: sum((row) => row.humanTags.length),
       rejectedAiTags: sum((row) => row.rejectedAiTags.length),

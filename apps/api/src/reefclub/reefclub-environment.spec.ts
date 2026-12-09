@@ -118,8 +118,22 @@ const NOT_SECRET_INTERNAL_NAMES = new Set([
   // the erasure answer's two sentences (os-mediatar-eltunt-kepek PR 3c): text for a person, not secrets
   "MEDIATAR_ERASURE_AI_NOTE",
   "MEDIATAR_ERASURE_BACKUP_NOTE",
+  // the chunked video upload (3c51d89f): an on switch and the temp folder's absolute path, neither a secret
+  "MEDIATAR_VIDEO_TEMP_DIR",
+  "MEDIATAR_VIDEO_UPLOAD_ENABLED",
+  // the video cleaner starts ffmpeg with an environment of only PATH and LANG (the program finds ffmpeg and ffprobe by it); the spec of the cleaner reads
+  // REQUIRE_FFMPEG (the CI sets it, so a missing program is a red test, not a skip). Neither is a secret.
+  "PATH",
+  "REQUIRE_FFMPEG",
   // the video projects' NAS root (mediatar-projektek-s1): an smb:// address with no credentials (refused there), shown to staff, not a secret
   "MEDIATAR_PROJECTS_ROOT",
+  // the project folder writer (card ac6f3a34): a switch, the NAS's address, port and user, and the share's path; none a secret (the
+  // password and the host key fingerprint are refused by the rule as secret-shaped names)
+  "MEDIATAR_NAS_FOLDERS_ENABLED",
+  "MEDIATAR_NAS_SFTP_HOST",
+  "MEDIATAR_NAS_SFTP_PORT",
+  "MEDIATAR_NAS_SFTP_ROOT",
+  "MEDIATAR_NAS_SFTP_USER",
   "MISSING_INVOICES_DRIVE_FOLDER_URL",
   // the payment intermediaries of the missing-invoices matching (acrobot 58103): a list of name patterns, not a secret
   "MISSING_INVOICES_PAYMENT_INTERMEDIARIES",

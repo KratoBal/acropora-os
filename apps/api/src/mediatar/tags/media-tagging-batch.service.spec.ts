@@ -43,7 +43,10 @@ import { MediaTaggingScheduler } from "./media-tagging.scheduler.js";
 */
 const id = (n: number) =>
   `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const asset = (n: number) => ({ id: id(n) }) as MediaLibraryAsset;
+/** A picture, unless the test says the number is a video or something else (task os-mediatar-video-cimkezes). */
+const kinds = new Map<number, string>();
+const asset = (n: number) =>
+  ({ id: id(n), type: kinds.get(n) ?? "IMAGE" }) as MediaLibraryAsset;
 /** The tagging album (os-mediatar-cimkezes-arc-szuro). */
 const ALBUM = "00000000-0000-4000-9000-0000000000a1";
 
@@ -168,6 +171,31 @@ const setup = (total: number, endless = false) => {
 };
 
 describe("MediaTaggingBatchService.runRound", () => {
+  it("VIDEO (task os-mediatar-video-cimkezes, slice 1): the round asks the album for every type and sends pictures AND videos, nothing else", async () => {
+    kinds.set(2, "VIDEO");
+    kinds.set(3, "AUDIO");
+    kinds.set(4, "OTHER");
+    try {
+      const { library, tags, service } = setup(5);
+      const batch = await service.runRound(
+        50,
+        new Date("2026-12-09T12:00:00Z"),
+      );
+      assert.equal(library.searches[0]!.type, undefined);
+      assert.deepEqual(library.searches[0]!.albumIds, [ALBUM]);
+      assert.deepEqual(
+        tags.calls.map((c) => c.input.assetIds[0]),
+        [id(1), id(2), id(5)],
+      );
+      // a video is a call like a picture: one from the same budget, the same preview size
+      assert.equal(batch.sent, 3);
+      assert.equal(batch.considered, 3);
+      assert.ok(tags.calls.every((c) => c.input.imageSize === "preview"));
+    } finally {
+      kinds.clear();
+    }
+  });
+
   it("NOT-AGAIN: only the pictures not done yet are sent, as preview + low, by no person; the round's row has the counts", async () => {
     const { repository, tags, service } = setup(6);
     repository.processed = new Set([id(1), id(3), id(4)]);

@@ -85,6 +85,7 @@ export class MediaUploadService {
       kinds: [...MEDIA_UPLOAD_KINDS],
       maxBytes: MEDIA_UPLOAD_LIMITS.maxBytes,
       maxPixels: MEDIA_UPLOAD_LIMITS.maxPixels,
+      albumId: this.uploader?.albumId ?? null,
     };
   }
 

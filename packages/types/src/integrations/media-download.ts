@@ -8,8 +8,16 @@
  *  - ORIGINAL, with its metadata, for the narrow right (`mediatar.view` AND `mediatar.share`: OWNER and ADMIN).
  * Every picture handed out is a row of the log: who, which picture, which copy, how big, when. A share link never lets the receiver download
  * (`allowDownload` is always false: #3310).
+ *  - PLAYBACK (task os-mediatar-video-lejatszas, barracuda on #3358, acrobot's decision): a video played in the OS. Immich plays its
+ *    transcoded copy, or the ORIGINAL when it made none (an h264 `.mp4` it does not transcode), with its metadata, and the OS cannot tell
+ *    which: so every start of a playback is a row, once per person and video in a short window (seeking writes none). `bytes` is the
+ *    video's whole size as the library declared it (0 when it did not).
  */
-export const MEDIA_DOWNLOAD_VARIANTS = ["CLEANED", "ORIGINAL"] as const;
+export const MEDIA_DOWNLOAD_VARIANTS = [
+  "CLEANED",
+  "ORIGINAL",
+  "PLAYBACK",
+] as const;
 export type MediaDownloadVariant = (typeof MEDIA_DOWNLOAD_VARIANTS)[number];
 
 /** One row of the download log, as the screen reads it. */

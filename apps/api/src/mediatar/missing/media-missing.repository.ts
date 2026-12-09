@@ -33,6 +33,12 @@ export interface MissingDetail {
   /** The AI's tags a person turned down (kind:key): a person's decision, kept like a person's tag (barracuda on #3329). */
   rejectedAiTags: string[];
   runs: number;
+  /**
+   * Of the runs, the ones a person ran as a comparison (`apply: false`: answered, recorded, not written as tags; a DONE run is
+   * `applied: false` only then). Measurement data, not rebuildable: the stage's species measurement album holds 60 such runs
+   * (nautilus 69671). The cleanup never deletes them (acrobot 69674): the plan shows them, and `runs` less these is what would go.
+   */
+  measurementRuns: number;
   links: { subjectType: string; subjectId: string }[];
 }
 
@@ -45,6 +51,21 @@ const ALBUM_SEEN_CHUNK = 1000;
  */
 @Injectable()
 export class MediaMissingRepository {
+  /**
+   * Every picture the OS holds a row of (a tag, a tagging run, a fact, a link) that is not among the missing ones yet, unordered (task
+   * os-mediatar-arva-cimkek, acrobot 69651): the dry run asks the ones no album showed, so a picture that went before any album was ever
+   * read gets its first sighting. One read; a few thousand ids at most (a fact is written only for a picture a search touched).
+   */
+  async withRowsNotMissing(): Promise<string[]> {
+    const rows = await prisma.$queryRaw<{ assetId: string }[]>`
+      SELECT "assetId" FROM "MediaAssetTag"
+      UNION SELECT "assetId" FROM "MediaTaggingRun"
+      UNION SELECT "assetId" FROM "MediaAssetFact"
+      UNION SELECT "assetId" FROM "MediaLink"
+      EXCEPT SELECT "assetId" FROM "MediaAssetMissing"`;
+    return rows.map((row) => row.assetId);
+  }
+
   /**
    * The pictures an album's list named in this dry run: a new pair is added, a known one gets this moment. Written through the Prisma
    * client, so the moment is stored in UTC like every Prisma date.
@@ -135,8 +156,12 @@ export class MediaMissingRepository {
       const aiTags = await tx.mediaAssetTag.deleteMany({
         where: { assetId: { in: ids }, source: "AI", rejectedAt: null },
       });
+      // a measurement run (DONE, applied: false: a person's comparison, paid for and not rebuildable) stays, on either path
       const runs = await tx.mediaTaggingRun.deleteMany({
-        where: { assetId: { in: ids } },
+        where: {
+          assetId: { in: ids },
+          NOT: { status: "DONE", applied: false },
+        },
       });
       const humanTags = await tx.mediaAssetTag.updateMany({
         where: { assetId: { in: ids }, source: "HUMAN", orphanedAt: null },
@@ -202,7 +227,7 @@ export class MediaMissingRepository {
       }),
       prisma.mediaTaggingRun.findMany({
         where: { assetId: { in: ids } },
-        select: { assetId: true },
+        select: { assetId: true, status: true, applied: true },
       }),
       prisma.mediaLink.findMany({
         where: { assetId: { in: ids } },
@@ -227,6 +252,9 @@ export class MediaMissingRepository {
         )
         .map((t) => `${t.kind}:${t.key}`),
       runs: runs.filter((r) => r.assetId === assetId).length,
+      measurementRuns: runs.filter(
+        (r) => r.assetId === assetId && r.status === "DONE" && !r.applied,
+      ).length,
       links: links
         .filter((l) => l.assetId === assetId)
         .map(({ subjectType, subjectId }) => ({ subjectType, subjectId })),

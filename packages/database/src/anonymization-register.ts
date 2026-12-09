@@ -1508,6 +1508,14 @@ export const ANONYMIZATION_REGISTER: Readonly<
     youtubeVideoId: "identifier",
     publishedRenderAssetId: "identifier",
   },
+  // A chunked video upload (os-mediatar-video-feltoltes): the person is an id, the library's id of the video an identifier; the person's file name is never stored.
+  MediaVideoUpload: {
+    userId: "identifier",
+    assetId: "identifier",
+    extension: "business",
+    reservedOn: "business",
+    failureCode: "business",
+  },
   // The log of the share links: the pictures it names.
   MediaShareEvent: {
     assetIds: "identifier",

@@ -114,6 +114,19 @@ export function mediaProjectRelativePath(code: string): string {
 const CODE = /^(\d{4})-(0[1-9]|1[0-2])-[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /**
+ * Whether a text is a project's code, its folder's name (`YYYY-MM-short-name`): a month `isMediaProjectMonth` takes, a short name of
+ * lower-case letters and digits in hyphen-joined runs, at most `MEDIA_PROJECT_SLUG_MAX` characters. The one rule for every place that
+ * needs it (the path reader below, the web's folder zip; barracuda on #3355): a code has no `/`, no `..` and no capital.
+ */
+export function isMediaProjectCode(value: string): boolean {
+  return (
+    CODE.test(value) &&
+    value.length - 8 <= MEDIA_PROJECT_SLUG_MAX &&
+    isMediaProjectMonth(value.slice(0, 7))
+  );
+}
+
+/**
  * Which project folder a file lies in, from its full path as the library reports it (Immich's `originalPath`, the path INSIDE the
  * library's container, whatever the NAS share is mounted as): the first `YYYY/YYYY-MM-short-name/<one of the eleven>/` run of
  * segments, matched exactly (lower case, the year the code's own). Null when there is none. Files in subfolders of a project folder
@@ -128,12 +141,9 @@ export function mediaProjectOfPath(
     const year = segments[i]!;
     const code = segments[i + 1]!;
     const folder = segments[i + 2]!;
-    const match = CODE.exec(code);
     if (
-      match &&
-      match[1] === year &&
-      code.length - 8 <= MEDIA_PROJECT_SLUG_MAX &&
-      isMediaProjectMonth(code.slice(0, 7)) &&
+      isMediaProjectCode(code) &&
+      code.slice(0, 4) === year &&
       (MEDIA_PROJECT_FOLDERS as readonly string[]).includes(folder)
     )
       return { code, folder: folder as MediaProjectFolder };
@@ -219,10 +229,58 @@ export interface MediaProjectCreateInput {
   month: string;
 }
 
-/** `created: false`: a project with this code was there already, and this is it (nothing was made). */
+/**
+ * THE PROJECT FOLDER ON THE NAS, MADE BY THE OS (card ac6f3a34, Balázs 2026-12-09): with the switch on, the API makes the folder
+ * (`YYYY/code`) and its eleven subfolders over SFTP when a project is made, and fills in a missing one when asked again. It only MAKES:
+ * it never deletes, renames or writes into a file, and a folder already there is left as it is.
+ *
+ * `state`: `complete` all eleven are there; `partial` the project folder is there and some subfolders are not; `missing` the project
+ * folder is not there; `failed` the NAS could not be read or written (`reason` says why); `off` the OS does not write to the NAS here
+ * (the folder is made by hand, or from the zip).
+ */
+export const MEDIA_PROJECT_NAS_STATES = [
+  "complete",
+  "partial",
+  "missing",
+  "failed",
+  "off",
+] as const;
+export type MediaProjectNasState = (typeof MEDIA_PROJECT_NAS_STATES)[number];
+
+/**
+ * Why the NAS folder could not be read or made: `unreachable` (no answer, or the connection broke), `login` (the NAS refused the user),
+ * `host_key` (the NAS answered with another key than the one set: nothing was sent), `root_missing` (the projects share is not there),
+ * `not_a_folder` (a file or a link stands where a folder should: nothing is written over it), `write_failed` (the NAS refused to read or
+ * make a folder).
+ */
+export const MEDIA_PROJECT_NAS_FAILURES = [
+  "unreachable",
+  "login",
+  "host_key",
+  "root_missing",
+  "not_a_folder",
+  "write_failed",
+] as const;
+export type MediaProjectNasFailure =
+  (typeof MEDIA_PROJECT_NAS_FAILURES)[number];
+
+export interface MediaProjectNasFolder {
+  state: MediaProjectNasState;
+  /** What is missing (after a make: what is still missing), relative to the projects root: `2026/2026-12-x`, `2026/2026-12-x/02_proxy`. */
+  missing: string[];
+  /** What this call made, the same way (empty on a look). */
+  made: string[];
+  reason: MediaProjectNasFailure | null;
+}
+
+/**
+ * `created: false`: a project with this code was there already, and this is it (nothing was made). `nasFolder`: what happened to the
+ * folder on the NAS (made, filled in, or why not); `off` while the OS does not write to the NAS.
+ */
 export interface MediaProjectCreateResult {
   created: boolean;
   project: MediaProjectView;
+  nasFolder: MediaProjectNasFolder;
 }
 
 /**

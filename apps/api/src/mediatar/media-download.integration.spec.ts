@@ -22,6 +22,7 @@ describe(
     const repo = new MediaDownloadRepository();
     const PIC_A = `0000${tag}-0000-4000-8000-0000000000d1`;
     const PIC_B = `0000${tag}-0000-4000-8000-0000000000d2`;
+    const PIC_C = `0000${tag}-0000-4000-8000-0000000000d3`;
     const userIds: string[] = [];
 
     before(async () => {
@@ -43,14 +44,14 @@ describe(
 
     after(async () => {
       await prisma.mediaDownloadEvent.deleteMany({
-        where: { assetId: { in: [PIC_A, PIC_B] } },
+        where: { assetId: { in: [PIC_A, PIC_B, PIC_C] } },
       });
       await prisma.user.deleteMany({ where: { id: { in: userIds } } });
       nincsMaradek([
         {
           nev: "MediaDownloadEvent (a teszt kepei)",
           darab: await prisma.mediaDownloadEvent.count({
-            where: { assetId: { in: [PIC_A, PIC_B] } },
+            where: { assetId: { in: [PIC_A, PIC_B, PIC_C] } },
           }),
         },
         {
@@ -116,6 +117,35 @@ describe(
         [2, 2, "ORIGINAL", "CLEANED"],
       );
       assert.notEqual(first.rows[0]!.id, second.rows[0]!.id);
+    });
+
+    it("a playback start is a PLAYBACK row once per person and video in the window: a second start inside it writes none, another person or after the window writes (task os-mediatar-video-lejatszas)", async () => {
+      const at = new Date(Date.UTC(2026, 11, 9, 12, 0));
+      const hour = 60 * 60_000;
+      const start = (actorId: string, when: Date) =>
+        repo.recordPlayback({
+          assetId: PIC_C,
+          actorId,
+          bytes: 1000,
+          at: when,
+          windowMs: hour,
+        });
+      assert.deepEqual(
+        [
+          await start(userIds[0]!, at),
+          await start(userIds[0]!, new Date(at.getTime() + 10 * 60_000)),
+          await start(userIds[1]!, new Date(at.getTime() + 10 * 60_000)),
+          await start(userIds[0]!, new Date(at.getTime() + hour + 60_000)),
+        ],
+        [true, false, true, true],
+      );
+      const rows = (await repo.list({ assetId: PIC_C, page: 1, size: 200 }))
+        .rows;
+      assert.deepEqual(rows.map((r) => [r.variant, r.size, r.bytes]).sort(), [
+        ["PLAYBACK", "playback", 1000],
+        ["PLAYBACK", "playback", 1000],
+        ["PLAYBACK", "playback", 1000],
+      ]);
     });
 
     it("a row outlives its actor's account: the name goes, the row and the actor id's nullness stay", async () => {

@@ -35,7 +35,13 @@ describe(
     const P3 = asset("03");
     const A1 = album("01");
     const A2 = album("02");
-    const ASSETS = [P1, P2, P3];
+    // the unseen pictures' query (task os-mediatar-arva-cimkek): a run only, a fact only, a link only, a tag on a missing one, nothing
+    const U1 = asset("11");
+    const U2 = asset("12");
+    const U3 = asset("13");
+    const U4 = asset("14");
+    const U5 = asset("15");
+    const ASSETS = [P1, P2, P3, U1, U2, U3, U4, U5];
     const HOUR = 60 * 60_000;
     const PLAN = `${run}`.padStart(64, "a");
     let userId = "";
@@ -190,6 +196,7 @@ describe(
         ],
       });
       await prisma.mediaTaggingRun.createMany({
+        // v1 wrote its tags; v2 was a person's comparison (apply: false): a measurement run, kept by the cleanup (nautilus 69671)
         data: [1, 2].map((n) => ({
           assetId: P1,
           model: "m",
@@ -198,6 +205,7 @@ describe(
           detail: "low",
           status: "DONE" as const,
           answerKeys: [],
+          applied: n === 1,
         })),
       });
       await prisma.mediaLink.create({
@@ -215,6 +223,7 @@ describe(
         humanTags: ["TAXON:ACROPORA"],
         rejectedAiTags: ["TAXON:ACROPORA"],
         runs: 2,
+        measurementRuns: 1,
         links: [{ subjectType: "SERVICE_JOB", subjectId: `job-${run}` }],
       });
       assert.deepEqual(d2, {
@@ -224,6 +233,7 @@ describe(
         humanTags: ["SCENE:AKVARIUM"],
         rejectedAiTags: [],
         runs: 0,
+        measurementRuns: 0,
         links: [],
       });
       assert.deepEqual(d3, {
@@ -233,6 +243,7 @@ describe(
         humanTags: [],
         rejectedAiTags: [],
         runs: 0,
+        measurementRuns: 0,
         links: [],
       });
     });
@@ -243,14 +254,23 @@ describe(
       assert.deepEqual(counts, {
         facts: 1,
         aiTags: 1,
-        runs: 2,
+        runs: 1,
         humanTags: 1,
         rejectedAiTags: 1,
         links: 1,
       });
       const where = { assetId: P1 };
       assert.equal(await prisma.mediaAssetFact.count({ where }), 0);
-      assert.equal(await prisma.mediaTaggingRun.count({ where }), 0);
+      // the run that wrote tags is gone; the measurement run (DONE, applied: false) stays (acrobot 69674)
+      assert.deepEqual(
+        (
+          await prisma.mediaTaggingRun.findMany({
+            where,
+            select: { promptVersion: true, applied: true },
+          })
+        ).map((r) => [r.promptVersion, r.applied]),
+        [["v2", false]],
+      );
       const tags = await prisma.mediaAssetTag.findMany({
         where: { assetId: { in: [P1, P2] } },
         orderBy: [{ assetId: "asc" }, { source: "asc" }, { key: "asc" }],
@@ -344,6 +364,46 @@ describe(
         (await prisma.mediaLink.findFirstOrThrow({ where })).orphanedAt,
         null,
       );
+    });
+
+    it("the pictures with OS rows not missing yet: a run, a fact or a link brings one in; a missing one and one without rows do not (task os-mediatar-arva-cimkek)", async () => {
+      await prisma.mediaTaggingRun.create({
+        data: {
+          assetId: U1,
+          model: "m",
+          promptVersion: "v1",
+          imageSize: "s",
+          detail: "low",
+          status: "DONE",
+          answerKeys: [],
+        },
+      });
+      await prisma.mediaAssetFact.create({
+        data: { assetId: U2, fileName: "u2.jpg", takenAt: null },
+      });
+      await prisma.mediaLink.create({
+        data: {
+          assetId: U3,
+          subjectType: "SERVICE_JOB",
+          subjectId: `job-${run}-u3`,
+        },
+      });
+      await prisma.mediaAssetTag.create({
+        data: { assetId: U4, kind: "SCENE", key: "AKVARIUM", source: "AI" },
+      });
+      await prisma.mediaAssetMissing.create({
+        data: {
+          assetId: U4,
+          firstSeenAt: new Date(),
+          lastSeenAt: new Date(),
+          seenCount: 1,
+        },
+      });
+      const ours = new Set([U1, U2, U3, U4, U5]);
+      const found = (await repo.withRowsNotMissing())
+        .filter((x) => ours.has(x))
+        .sort();
+      assert.deepEqual(found, [U1, U2, U3].sort());
     });
   },
 );
