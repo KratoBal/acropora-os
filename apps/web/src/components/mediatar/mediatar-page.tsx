@@ -36,6 +36,7 @@ import { collectionErrorMessage, ruleText } from "./media-collections-format";
 import { useMediaCollections } from "./use-media-collections";
 import { MediaTaggingStatus } from "./media-tagging-status";
 import { MediaUploadPanel } from "./media-upload-panel";
+import { MediaVideoUploadPanel } from "./media-video-upload-panel";
 import { MediaDetail } from "./media-detail";
 import { MediaImage } from "./media-image";
 import { MediaTagExpressionEditor } from "./media-tag-expression-editor";
@@ -401,8 +402,10 @@ export function MediatarPage() {
 
       {/* the upload into the library's upload album (56d7a410): hidden, not unmounted, when closed, so the uploads go on */}
       {canUpload && uploadEnabled && uploadMounted ? (
-        <div hidden={!uploadOpen}>
+        <div hidden={!uploadOpen} className="space-y-4">
           <MediaUploadPanel token={token} onFinished={showUploaded} />
+          {/* the video route (task os-mediatar-video-feltoltes): the panel shows itself only when the server says it is on */}
+          <MediaVideoUploadPanel token={token} />
         </div>
       ) : null}
 

@@ -184,6 +184,8 @@ export class MediaVideoUploadService {
       receivedChunks: await parts.storage.listChunks(row.id),
       assetId: row.assetId,
       failureCode: row.failureCode,
+      extension: row.extension as MediaUploadVideoKind,
+      lastModified: row.lastModified?.getTime() ?? null,
     };
   }
 
