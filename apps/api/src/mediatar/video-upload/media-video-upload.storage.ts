@@ -69,6 +69,8 @@ export class VideoUploadStorage {
     n: number,
     source: Readable,
     expected: number,
+    /** Asked once the whole chunk is on the disk and BEFORE it is renamed into place: it throws to refuse (the upload moved on while the chunk was coming). */
+    beforeCommit?: () => Promise<void>,
   ): Promise<void> {
     await this.ensure(id);
     const target = this.chunkPath(id, n);
@@ -84,6 +86,7 @@ export class VideoUploadStorage {
     try {
       await pipeline(source, counter, createWriteStream(temp, { flags: "wx" }));
       if (seen !== expected) throw new ChunkTooShortError(seen);
+      if (beforeCommit) await beforeCommit();
       await rename(temp, target);
     } catch (error) {
       await unlink(temp).catch(() => undefined);

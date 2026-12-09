@@ -25,6 +25,7 @@ describe(
   () => {
     const tag = `v${Date.now() % 100_000_000}`;
     const store = new PrismaMediaVideoUploadStore();
+    const LIM = { perUser: 1, total: 1000 };
     const NOW = new Date("2026-12-09T10:00:00Z");
     const users = [1, 2, 3, 4].map((n) => `${tag}-user-${n}`);
 
@@ -129,21 +130,37 @@ describe(
     });
 
     it("the daily bytes count every reservation of the day, an aborted one too, per person and per day", async () => {
+      // a day of its own: the earlier tests reserved on 2026-12-09
+      const day = "2026-12-20";
       const limits = { perUser: 1, total: 1000, dailyBytes: 2500 };
-      const a = await reserve(users[0]!, { sizeBytes: 1200, limits });
+      const a = await reserve(users[0]!, {
+        sizeBytes: 1200,
+        limits,
+        reservedOn: day,
+      });
       await store.abort(users[0]!, a.id, NOW);
-      const b = await reserve(users[0]!, { sizeBytes: 1200, limits });
+      const b = await reserve(users[0]!, {
+        sizeBytes: 1200,
+        limits,
+        reservedOn: day,
+      });
       await store.abort(users[0]!, b.id, NOW);
       assert.equal(
-        await refusal(reserve(users[0]!, { sizeBytes: 200, limits })),
+        await refusal(
+          reserve(users[0]!, { sizeBytes: 200, limits, reservedOn: day }),
+        ),
         "DAILY_QUOTA",
       );
-      const other = await reserve(users[1]!, { sizeBytes: 1200, limits });
+      const other = await reserve(users[1]!, {
+        sizeBytes: 1200,
+        limits,
+        reservedOn: day,
+      });
       await store.abort(users[1]!, other.id, NOW);
       const nextDay = await reserve(users[0]!, {
         sizeBytes: 1200,
         limits,
-        reservedOn: "2026-12-10",
+        reservedOn: "2026-12-21",
       });
       await store.abort(users[0]!, nextDay.id, NOW);
     });
@@ -167,15 +184,18 @@ describe(
       assert.equal((await store.findOwned(users[0]!, row.id))?.id, row.id);
       assert.equal(await store.findOwned(users[1]!, row.id), null);
       assert.equal(await store.abort(users[1]!, row.id, NOW), false);
-      assert.equal(await store.startProcessing(users[1]!, row.id, NOW), false);
+      assert.equal(
+        await store.startProcessing(users[1]!, row.id, NOW, LIM),
+        false,
+      );
       await store.abort(users[0]!, row.id, NOW);
     });
 
     it("startProcessing is ONE conditional update: two at once, one winner; finish only from PROCESSING", async () => {
       const row = await reserve(users[0]!);
       const results = await Promise.all([
-        store.startProcessing(users[0]!, row.id, NOW),
-        store.startProcessing(users[0]!, row.id, NOW),
+        store.startProcessing(users[0]!, row.id, NOW, LIM),
+        store.startProcessing(users[0]!, row.id, NOW, LIM),
       ]);
       assert.deepEqual(results.filter(Boolean).length, 1);
       assert.equal(
@@ -193,7 +213,10 @@ describe(
         "a finished upload is not finished again",
       );
       // a restartable failure may be started again, and the failure code is cleared
-      assert.equal(await store.startProcessing(users[0]!, row.id, NOW), true);
+      assert.equal(
+        await store.startProcessing(users[0]!, row.id, NOW, LIM),
+        true,
+      );
       assert.equal(
         (await store.findOwned(users[0]!, row.id))?.failureCode,
         null,
@@ -205,11 +228,80 @@ describe(
         true,
       );
       assert.equal(
-        await store.startProcessing(users[0]!, row.id, NOW),
+        await store.startProcessing(users[0]!, row.id, NOW, LIM),
         false,
         "a final failure is not restarted",
       );
       assert.equal(await store.abort(users[0]!, row.id, NOW), true);
+    });
+
+    it("a FAILED upload restarts under the same locked checks as a new one: with another active upload of the person it is ALREADY_RUNNING (not the index's P2002), with the places taken BUSY", async () => {
+      const a = await reserve(users[0]!);
+      await store.startProcessing(users[0]!, a.id, NOW, {
+        perUser: 1,
+        total: 1000,
+      });
+      assert.equal(
+        await store.finish(a.id, "FAILED", NOW, { failureCode: "restart" }),
+        true,
+      );
+      const b = await reserve(users[0]!);
+      assert.equal(
+        await refusal(
+          store.startProcessing(users[0]!, a.id, NOW, {
+            perUser: 1,
+            total: 1000,
+          }),
+        ),
+        "ALREADY_RUNNING",
+      );
+      assert.equal((await store.findOwned(users[0]!, a.id))?.state, "FAILED");
+      await store.abort(users[0]!, b.id, NOW);
+      const others = await activeOthers();
+      assert.equal(
+        await refusal(
+          store.startProcessing(users[0]!, a.id, NOW, {
+            perUser: 1,
+            total: others,
+          }),
+        ),
+        "BUSY",
+      );
+      assert.equal(
+        await store.startProcessing(users[0]!, a.id, NOW, {
+          perUser: 1,
+          total: others + 1,
+        }),
+        true,
+      );
+      await store.finish(a.id, "FAILED", NOW, { failureCode: "not_a_video" });
+      await store.abort(users[0]!, a.id, NOW);
+    });
+
+    it("a FAILED upload holds its disk until the sweeper releases it: a new reservation that would fit only without it is NO_SPACE, and fits after the release", async () => {
+      const a = await reserve(users[0]!, { reservedBytes: 3000 });
+      await store.startProcessing(users[0]!, a.id, NOW, {
+        perUser: 1,
+        total: 1000,
+      });
+      await store.finish(a.id, "FAILED", NOW, { failureCode: "restart" });
+      // what the other rows (not this person's) hold on the disk right now: the room is that plus 5000, so ONE more reservation of 3000 fits, two do not
+      const others = await prisma.mediaVideoUpload.aggregate({
+        where: {
+          state: { in: ["UPLOADING", "PROCESSING", "FAILED"] },
+          userId: { notIn: [users[0]!] },
+        },
+        _sum: { reservedBytes: true },
+      });
+      const tight = {
+        reservedBytes: 3000,
+        freeBytes: 5000 + Number(others._sum.reservedBytes ?? 0n),
+      };
+      assert.equal(await refusal(reserve(users[1]!, tight)), "NO_SPACE");
+      await store.release([a.id]);
+      const b = await reserve(users[1]!, tight);
+      await store.abort(users[1]!, b.id, NOW);
+      await store.abort(users[0]!, a.id, NOW);
     });
 
     it("the sweeper's rules: an old UPLOADING row is abandoned, a young one is not; a stale heartbeat fails PROCESSING, a fresh one does not", async () => {
@@ -233,7 +325,7 @@ describe(
         (await store.findOwned(users[1]!, young.id))?.state,
         "UPLOADING",
       );
-      await store.startProcessing(users[1]!, young.id, NOW);
+      await store.startProcessing(users[1]!, young.id, NOW, LIM);
       const beforeStale = new Date(NOW.getTime() - 90_000);
       assert.ok(
         !(await store.failStaleProcessing(beforeStale, NOW)).includes(young.id),

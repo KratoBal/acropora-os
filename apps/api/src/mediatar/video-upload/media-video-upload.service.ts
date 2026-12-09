@@ -98,6 +98,40 @@ export function budapestDayOf(at: Date): string {
   }).format(at);
 }
 
+/** A reservation or a restart that was refused, as the answer the person gets. */
+export function refusalError(error: VideoReserveRefused): HttpException {
+  const refusal: Record<
+    VideoReserveRefused["refusal"],
+    [HttpStatus, string, string]
+  > = {
+    ALREADY_RUNNING: [
+      HttpStatus.CONFLICT,
+      "already_running",
+      "Már fut egy videó-feltöltésed: fejezd be, vagy szakítsd meg.",
+    ],
+    BUSY: [
+      HttpStatus.TOO_MANY_REQUESTS,
+      "busy",
+      "Most két videó töltődik fel: próbáld újra, ha az egyik kész.",
+    ],
+    DAILY_QUOTA: [
+      HttpStatus.TOO_MANY_REQUESTS,
+      "daily_quota",
+      "Elérted a napi videó-keretedet (a megszakított feltöltések is számítanak).",
+    ],
+    NO_SPACE: [
+      HttpStatus.SERVICE_UNAVAILABLE,
+      "no_space",
+      "Most nincs elég hely a videó fogadására: próbáld újra később.",
+    ],
+  };
+  const [status, code, message] = refusal[error.refusal];
+  return new HttpException({ message, code }, status);
+}
+
+/** The second look found the upload no longer UPLOADING. */
+class ChunkRefusedError extends Error {}
+
 export interface VideoUploadInit {
   sizeBytes: number;
   extension: string;
@@ -214,33 +248,7 @@ export class MediaVideoUploadService {
       return this.view(row);
     } catch (error) {
       if (!(error instanceof VideoReserveRefused)) throw error;
-      const refusal: Record<
-        VideoReserveRefused["refusal"],
-        [HttpStatus, string, string]
-      > = {
-        ALREADY_RUNNING: [
-          HttpStatus.CONFLICT,
-          "already_running",
-          "Már fut egy videó-feltöltésed: fejezd be, vagy szakítsd meg.",
-        ],
-        BUSY: [
-          HttpStatus.TOO_MANY_REQUESTS,
-          "busy",
-          "Most két videó töltődik fel: próbáld újra, ha az egyik kész.",
-        ],
-        DAILY_QUOTA: [
-          HttpStatus.TOO_MANY_REQUESTS,
-          "daily_quota",
-          "Elérted a napi videó-keretedet (a megszakított feltöltések is számítanak).",
-        ],
-        NO_SPACE: [
-          HttpStatus.SERVICE_UNAVAILABLE,
-          "no_space",
-          "Most nincs elég hely a videó fogadására: próbáld újra később.",
-        ],
-      };
-      const [status, code, message] = refusal[error.refusal];
-      throw new HttpException({ message, code }, status);
+      throw refusalError(error);
     }
   }
 
@@ -289,8 +297,24 @@ export class MediaVideoUploadService {
         code: "not_uploading",
       });
     try {
-      await parts.storage.writeChunk(id, n, body, this.expectedLength(row, n));
+      await parts.storage.writeChunk(
+        id,
+        n,
+        body,
+        this.expectedLength(row, n),
+        async () => {
+          // the upload may have moved on (complete) while this chunk was coming: a second look just before it is put in place
+          const fresh = await this.store.findOwned(userId, id);
+          if (!fresh || fresh.state !== "UPLOADING")
+            throw new ChunkRefusedError();
+        },
+      );
     } catch (error) {
+      if (error instanceof ChunkRefusedError)
+        throw new ConflictException({
+          message: "A feltöltés közben már feldolgozásba került.",
+          code: "not_uploading",
+        });
       if (error instanceof ChunkTooLargeError)
         throw new PayloadTooLargeException({
           message: "A darab hosszabb a vártnál.",
@@ -324,7 +348,17 @@ export class MediaVideoUploadService {
           code: "chunks_missing",
           missing: missing.slice(0, 50),
         });
-      if (await this.store.startProcessing(userId, id, this.now()))
+      let started = false;
+      try {
+        started = await this.store.startProcessing(userId, id, this.now(), {
+          perUser: MEDIA_VIDEO_UPLOAD_LIMITS.perUser,
+          total: MEDIA_VIDEO_UPLOAD_LIMITS.total,
+        });
+      } catch (error) {
+        if (error instanceof VideoReserveRefused) throw refusalError(error);
+        throw error;
+      }
+      if (started)
         void this.process(userId, id).catch((error: unknown) =>
           this.logger.error(
             `the video upload ${id} stopped unexpectedly: ${String(error)}`,
@@ -477,6 +511,8 @@ export class MediaVideoUploadService {
       new Date(now.getTime() - VIDEO_KEEP_AFTER_FINISH_MS),
     );
     for (const id of finished) await storage.remove(id);
+    // the chunks of a FAILED upload held its disk reservation: now they are gone
+    await this.store.release(finished);
     // a folder with NO row at all is an orphan; a PROCESSING one is never touched
     const folders = await storage.listFolders();
     const states = await this.store.statesOf(folders.map((f) => f.id));

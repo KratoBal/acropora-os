@@ -63,12 +63,19 @@ export abstract class MediaVideoUploadStore {
   ): Promise<VideoUploadRow | null>;
   abstract findActiveOf(userId: string): Promise<VideoUploadRow | null>;
   abstract touch(id: string, now: Date): Promise<void>;
-  /** UPLOADING (or a FAILED with a restartable code) -> PROCESSING. True when this call won. */
+  /**
+   * UPLOADING (or a FAILED with a restartable code) -> PROCESSING. True when this call won. A FAILED upload that starts again BECOMES active, so it goes
+   * through the same locked check as a new one (`perUser`, `total`) and throws `VideoReserveRefused` when the person already has another active
+   * upload or the places are taken: the partial unique index is only the backstop, and its error is a refusal, never a 500.
+   */
   abstract startProcessing(
     userId: string,
     id: string,
     now: Date,
+    limits: { perUser: number; total: number },
   ): Promise<boolean>;
+  /** The folders of these finished uploads are gone: their disk reservation is released (a FAILED upload holds its chunks until then). */
+  abstract release(ids: string[]): Promise<void>;
   abstract heartbeat(id: string, now: Date): Promise<void>;
   /** PROCESSING -> DONE or FAILED. True when the row was PROCESSING. */
   abstract finish(
@@ -136,10 +143,12 @@ export class PrismaMediaVideoUploadStore extends MediaVideoUploadStore {
       return await prisma.$transaction(
         async (tx) => {
           await tx.$executeRaw`SELECT pg_advisory_xact_lock(${RESERVE_LOCK_KEY})`;
-          const active = await tx.mediaVideoUpload.findMany({
-            where: { state: { in: ACTIVE } },
-            select: { userId: true, reservedBytes: true },
+          // the rows whose folder may still be on the disk: the active ones, and a FAILED one until its chunks are cleaned up
+          const holding = await tx.mediaVideoUpload.findMany({
+            where: { state: { in: [...ACTIVE, "FAILED"] } },
+            select: { userId: true, state: true, reservedBytes: true },
           });
+          const active = holding.filter((row) => row.state !== "FAILED");
           if (
             active.filter((a) => a.userId === input.userId).length >=
             input.limits.perUser
@@ -154,7 +163,7 @@ export class PrismaMediaVideoUploadStore extends MediaVideoUploadStore {
           const used = Number(today._sum.sizeBytes ?? 0n);
           if (used + input.sizeBytes > input.limits.dailyBytes)
             throw new VideoReserveRefused("DAILY_QUOTA");
-          const held = active.reduce(
+          const held = holding.reduce(
             (sum, a) => sum + Number(a.reservedBytes),
             0,
           );
@@ -214,26 +223,60 @@ export class PrismaMediaVideoUploadStore extends MediaVideoUploadStore {
     userId: string,
     id: string,
     now: Date,
+    limits: { perUser: number; total: number },
   ): Promise<boolean> {
-    const result = await prisma.mediaVideoUpload.updateMany({
-      where: {
-        id,
-        userId,
-        OR: [
-          { state: "UPLOADING" },
-          { state: "FAILED", failureCode: { in: VIDEO_RESTARTABLE_CODES } },
-        ],
-      },
-      data: {
-        state: "PROCESSING",
-        processingStartedAt: now,
-        heartbeatAt: now,
-        lastActivityAt: now,
-        failureCode: null,
-        finishedAt: null,
-      },
+    try {
+      return await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(${RESERVE_LOCK_KEY})`;
+        const row = await tx.mediaVideoUpload.findFirst({
+          where: { id, userId },
+        });
+        if (!row) return false;
+        if (row.state === "FAILED") {
+          if (!VIDEO_RESTARTABLE_CODES.includes(row.failureCode ?? ""))
+            return false;
+          // a restart makes the row active: the same checks as a new upload
+          const active = await tx.mediaVideoUpload.findMany({
+            where: { state: { in: ACTIVE } },
+            select: { userId: true },
+          });
+          if (
+            active.filter((a) => a.userId === userId).length >= limits.perUser
+          )
+            throw new VideoReserveRefused("ALREADY_RUNNING");
+          if (active.length >= limits.total)
+            throw new VideoReserveRefused("BUSY");
+        } else if (row.state !== "UPLOADING") return false;
+        const result = await tx.mediaVideoUpload.updateMany({
+          where: { id, userId, state: row.state },
+          data: {
+            state: "PROCESSING",
+            processingStartedAt: now,
+            heartbeatAt: now,
+            lastActivityAt: now,
+            failureCode: null,
+            finishedAt: null,
+          },
+        });
+        return result.count === 1;
+      });
+    } catch (error) {
+      // the partial unique index is the backstop of the per-person rule: its error is a refusal, never a 500
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === "P2002"
+      )
+        throw new VideoReserveRefused("ALREADY_RUNNING");
+      throw error;
+    }
+  }
+
+  async release(ids: string[]): Promise<void> {
+    if (ids.length === 0) return;
+    await prisma.mediaVideoUpload.updateMany({
+      where: { id: { in: ids }, state: { in: ["DONE", "FAILED", "ABORTED"] } },
+      data: { reservedBytes: 0n },
     });
-    return result.count === 1;
   }
 
   async heartbeat(id: string, now: Date): Promise<void> {

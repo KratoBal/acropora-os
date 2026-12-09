@@ -94,7 +94,15 @@ class FakeStore extends MediaVideoUploadStore {
       .reduce((sum, r) => sum + r.sizeBytes, 0);
     if (used + input.sizeBytes > input.limits.dailyBytes)
       throw new VideoReserveRefused("DAILY_QUOTA");
-    const held = active.reduce((sum, r) => sum + r.reservedBytes, 0);
+    // the disk: the active uploads and a FAILED one (its chunks stay until the sweeper cleans them up)
+    const held = [...this.rows.values()]
+      .filter(
+        (r) =>
+          r.state === "UPLOADING" ||
+          r.state === "PROCESSING" ||
+          r.state === "FAILED",
+      )
+      .reduce((sum, r) => sum + r.reservedBytes, 0);
     if (held + input.reservedBytes > input.freeBytes)
       throw new VideoReserveRefused("NO_SPACE");
     const row: VideoUploadRow = {
@@ -131,14 +139,23 @@ class FakeStore extends MediaVideoUploadStore {
     const row = this.rows.get(id);
     if (row?.state === "UPLOADING") row.lastActivityAt = now;
   }
-  async startProcessing(userId: string, id: string, now: Date) {
+  async startProcessing(
+    userId: string,
+    id: string,
+    now: Date,
+    limits: { perUser: number; total: number },
+  ) {
     const row = this.rows.get(id);
     if (!row || row.userId !== userId) return false;
-    const ok =
-      row.state === "UPLOADING" ||
-      (row.state === "FAILED" &&
-        VIDEO_RESTARTABLE_CODES.includes(row.failureCode ?? ""));
-    if (!ok) return false;
+    if (row.state === "FAILED") {
+      if (!VIDEO_RESTARTABLE_CODES.includes(row.failureCode ?? ""))
+        return false;
+      // a restart makes the row active: the checks of a new upload
+      const active = this.active();
+      if (active.filter((a) => a.userId === userId).length >= limits.perUser)
+        throw new VideoReserveRefused("ALREADY_RUNNING");
+      if (active.length >= limits.total) throw new VideoReserveRefused("BUSY");
+    } else if (row.state !== "UPLOADING") return false;
     Object.assign(row, {
       state: "PROCESSING",
       processingStartedAt: now,
@@ -148,6 +165,13 @@ class FakeStore extends MediaVideoUploadStore {
       finishedAt: null,
     });
     return true;
+  }
+  async release(ids: string[]) {
+    for (const id of ids) {
+      const row = this.rows.get(id);
+      if (row && ["DONE", "FAILED", "ABORTED"].includes(row.state))
+        row.reservedBytes = 0;
+    }
   }
   async heartbeat(id: string, now: Date) {
     const row = this.rows.get(id);
@@ -462,6 +486,23 @@ describe("MediaVideoUploadService", () => {
       assert.deepEqual(await readdir(join(root, view.id)), []);
     });
 
+    it("a chunk that is still coming when the upload moves on to PROCESSING is refused before it is put in place (409), and no file is left", async () => {
+      const view = await init(ALICE, 1000);
+      const racing = new Readable({
+        read() {
+          // the person's complete (from another request) lands while this chunk's bytes are on the way
+          store.rows.get(view.id)!.state = "PROCESSING";
+          this.push(video(1000));
+          this.push(null);
+        },
+      });
+      await assert.rejects(
+        service.putChunk(ALICE, view.id, 0, racing),
+        refused(409, "not_uploading"),
+      );
+      assert.deepEqual(await readdir(join(root, view.id)), []);
+    });
+
     it("the chunk number must be inside the upload: 400 for -1 and for the count", async () => {
       const view = await init(ALICE, 1000);
       await assert.rejects(
@@ -616,6 +657,56 @@ describe("MediaVideoUploadService", () => {
         "PROCESSING",
       );
       assert.equal((await until(ALICE, view.id, "DONE")).assetId, "asset-1");
+    });
+
+    // barracuda's two conditions on #3359 (13:47): a restart BECOMES an active upload
+    it("a FAILED upload may restart only where a new upload may start: with another active upload of the same person it is a 409 already_running (not a 500), the row stays FAILED, and it restarts once the other is gone", async () => {
+      library.uploadError = new ImmichApiError("unreachable", "POST /assets");
+      const a = await init(ALICE, 1000);
+      await send(ALICE, a.id, 0, video(1000));
+      await service.complete(ALICE, a.id);
+      assert.equal(
+        (await until(ALICE, a.id, "FAILED")).failureCode,
+        "library_unreachable",
+      );
+      library.uploadError = null;
+      const b = await init(ALICE, 1000);
+      await assert.rejects(
+        service.complete(ALICE, a.id),
+        refused(409, "already_running"),
+      );
+      assert.equal(store.rows.get(a.id)!.state, "FAILED");
+      await service.abort(ALICE, b.id);
+      assert.equal((await service.complete(ALICE, a.id)).state, "PROCESSING");
+      await until(ALICE, a.id, "DONE");
+    });
+
+    it("a restart does not take a third place either: with two other uploads active it is a 429 busy", async () => {
+      library.uploadError = new ImmichApiError("unreachable", "POST /assets");
+      const a = await init(ALICE, 1000);
+      await send(ALICE, a.id, 0, video(1000));
+      await service.complete(ALICE, a.id);
+      await until(ALICE, a.id, "FAILED");
+      await init(BOB);
+      await init("u-carol");
+      await assert.rejects(service.complete(ALICE, a.id), refused(429, "busy"));
+      assert.equal(store.rows.get(a.id)!.state, "FAILED");
+    });
+
+    it("a FAILED upload's chunks still hold their disk: a new upload that would fit only without them is refused (no_space), and fits once the sweeper has cleaned them up", async () => {
+      library.uploadError = new ImmichApiError("unreachable", "POST /assets");
+      const a = await init(ALICE, 1000);
+      await send(ALICE, a.id, 0, video(1000));
+      await service.complete(ALICE, a.id);
+      await until(ALICE, a.id, "FAILED");
+      // room for ONE reservation only: the FAILED one holds it
+      storage.free = 1000 * VIDEO_DISK_FACTOR * 1.5;
+      await assert.rejects(init(BOB, 1000), refused(503, "no_space"));
+      // the sweeper cleans the finished upload's folder after the keep time and releases its reservation
+      clock = new Date(clock.getTime() + VIDEO_KEEP_AFTER_FINISH_MS + 1000);
+      await service.sweep();
+      assert.equal(store.rows.get(a.id)!.reservedBytes, 0);
+      await init(BOB, 1000);
     });
 
     it("a library that refuses is final (library_refused), a timeout restartable (library_timeout)", async () => {

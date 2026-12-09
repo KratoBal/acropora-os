@@ -87,7 +87,7 @@ describe("MediaVideoUploadController", () => {
       user("MANAGER", { customerId: "c1" }),
     ]) {
       const { asked, controller } = recorder();
-      const calls = [
+      const calls: Array<() => unknown> = [
         () => controller.status(partner),
         () => controller.init({ sizeBytes: 1000, extension: "mp4" }, partner),
         () => controller.get(ID, partner),

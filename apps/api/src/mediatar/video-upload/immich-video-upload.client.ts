@@ -25,6 +25,9 @@ export interface ImmichVideoAnswer {
   duplicate: boolean;
 }
 
+/** What the library answers to an upload, before it is checked. */
+type LibraryAnswer = { id?: unknown; status?: unknown };
+
 /** The library's answer is read up to this many bytes; a longer one is not a library answer. */
 const ANSWER_LIMIT_BYTES = 64 * 1024;
 /** The generated name: lower-case letters, digits, dash and dot, nothing a header or a multipart line could be broken with. */
@@ -128,11 +131,11 @@ export class ImmichVideoUploader {
               );
               return;
             }
-            let body: { id?: unknown; status?: unknown } | null = null;
+            let body: LibraryAnswer | null = null;
             try {
               body = JSON.parse(
                 Buffer.concat(parts).toString("utf8"),
-              ) as typeof body;
+              ) as LibraryAnswer | null;
             } catch {
               body = null;
             }
