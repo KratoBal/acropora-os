@@ -265,6 +265,10 @@ export function MediatarPage() {
   // leveszi (egy szövegre vagy dátumra szűrt nézetben az új kép megint nem látszana); az albumlista és a találatok frissülnek.
   const showUploaded = (uploaded: MediaUploadResult[]) => {
     if (uploaded.length === 0) return;
+    showUploadAlbum();
+  };
+  // the same after a finished VIDEO upload (task os-mediatar-video-feltoltes): the library has it, the page goes to the upload album and shows it
+  const showUploadAlbum = () => {
     reloadAlbums();
     setRefresh((value) => value + 1);
     if (!uploadOpen || !uploadAlbumId) return;
@@ -379,7 +383,7 @@ export function MediatarPage() {
                   setUploadOpen((open) => !open);
                 }}
               >
-                Képek feltöltése
+                Feltöltés
               </PilotButton>
             ) : null}
           </div>
@@ -405,7 +409,7 @@ export function MediatarPage() {
         <div hidden={!uploadOpen} className="space-y-4">
           <MediaUploadPanel token={token} onFinished={showUploaded} />
           {/* the video route (task os-mediatar-video-feltoltes): the panel shows itself only when the server says it is on */}
-          <MediaVideoUploadPanel token={token} />
+          <MediaVideoUploadPanel token={token} onFinished={showUploadAlbum} />
         </div>
       ) : null}
 
