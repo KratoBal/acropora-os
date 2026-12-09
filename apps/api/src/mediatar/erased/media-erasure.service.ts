@@ -22,7 +22,9 @@ import {
 } from "./media-erasure.notes.js";
 import {
   MediaErasureRepository,
+  hasTraces,
   type ErasureCounts,
+  type ErasureTraces,
   type ErasureRequestRow,
   type ErasureTask,
 } from "./media-erasure.repository.js";
@@ -58,13 +60,20 @@ export interface MediaErasureRecord {
   };
 }
 
-/** One picture as the preview shows it: enough to recognise it (its thumbnail comes from the thumbnail route by this id). */
-export interface MediaErasurePreviewAsset {
-  id: string;
-  fileName: string;
-  type: MediaLibraryAsset["type"];
-  takenAt: string;
-}
+/**
+ * One picture as the preview shows it. `shown`: the library shows it, enough to recognise it (its thumbnail comes from the thumbnail route
+ * by this id). Not shown: the library does not show it any more (deleted in Immich, or taken out of the shared albums), but the OS still
+ * keeps traces of it (barracuda on #3349): the typical case of a person's request, and it must stay erasable.
+ */
+export type MediaErasurePreviewAsset =
+  | {
+      id: string;
+      shown: true;
+      fileName: string;
+      type: MediaLibraryAsset["type"];
+      takenAt: string;
+    }
+  | { id: string; shown: false; traces: ErasureTraces };
 
 /** What the preview answers: the pictures, sorted by id, and the hash the request must carry back. */
 export interface MediaErasurePreview {
@@ -72,12 +81,21 @@ export interface MediaErasurePreview {
   confirmHash: string;
 }
 
-/** The hash of what the preview showed: the ids with their names and dates, in id order. */
+/**
+ * The hash of what the preview showed, in id order: a shown picture with its name and date, one the library does not show marked as such,
+ * so the request goes for exactly the pictures the screen showed, in the state it showed them.
+ */
 export function erasureConfirmHash(
   assets: readonly MediaErasurePreviewAsset[],
 ): string {
   return createHash("sha256")
-    .update(JSON.stringify(assets.map((a) => [a.id, a.fileName, a.takenAt])))
+    .update(
+      JSON.stringify(
+        assets.map((a) =>
+          a.shown ? [a.id, a.fileName, a.takenAt] : [a.id, "not_shown"],
+        ),
+      ),
+    )
     .digest("hex");
 }
 
@@ -118,9 +136,10 @@ export class MediaErasureService {
   ) {}
 
   /**
-   * THE PREVIEW (card e3c2977b, barracuda 69298): every id is read through the library gate, as the person who erases sees the library.
-   * An id the library does not show (a typo, a picture outside the shared albums, one already erased) refuses the whole preview with 422
-   * `unknown_assets` and names the ids: the request is never made for a picture nobody could look at. Nothing is written.
+   * THE PREVIEW (card e3c2977b, barracuda 69298 and on #3349): every id is read through the library gate, as the person who erases sees the
+   * library. An id the library does not show is looked up in the OS: with traces (a file name, a tag, a link to a record, ...) it is listed
+   * as not shown, with them, because that is the picture a person's request is about; with none it is no picture the OS knows (a typo, one
+   * already erased), and the whole preview is refused with 422 `unknown_assets`, naming those ids. Nothing is written.
    */
   async preview(input: {
     assetIds: readonly string[];
@@ -138,20 +157,34 @@ export class MediaErasureService {
         }
       }),
     );
-    const unknownAssetIds = assetIds.filter((_, i) => read[i] === null);
+    const notShown = assetIds.filter((_, i) => read[i] === null);
+    const traces =
+      notShown.length > 0
+        ? await this.erasures.tracesOf(notShown)
+        : new Map<string, ErasureTraces>();
+    const unknownAssetIds = notShown.filter((id) => {
+      const found = traces.get(id);
+      return !found || !hasTraces(found);
+    });
     if (unknownAssetIds.length > 0)
       throw new UnprocessableEntityException({
         message:
-          "the library does not show these pictures: a typed id, a picture outside the shared albums, or one already erased",
+          "neither the library nor the OS knows these pictures: a typed id, or one already erased",
         code: "unknown_assets",
         unknownAssetIds,
       });
-    const assets = assetIds.map((id, i) => ({
-      id,
-      fileName: read[i]!.fileName,
-      type: read[i]!.type,
-      takenAt: read[i]!.takenAt,
-    }));
+    const assets = assetIds.map((id, i): MediaErasurePreviewAsset => {
+      const asset = read[i];
+      return asset
+        ? {
+            id,
+            shown: true,
+            fileName: asset.fileName,
+            type: asset.type,
+            takenAt: asset.takenAt,
+          }
+        : { id, shown: false, traces: traces.get(id)! };
+    });
     return { assets, confirmHash: erasureConfirmHash(assets) };
   }
 
@@ -164,7 +197,7 @@ export class MediaErasureService {
     userId: string,
     now: Date = new Date(),
   ): Promise<MediaErasureRequestView> {
-    // the preview again, right before anything is written: the pictures must still be shown, and as they were shown
+    // the preview again, right before anything is written: the same pictures, in the state the preview showed them
     const shown = await this.preview({ assetIds: input.assetIds });
     if (shown.confirmHash !== input.confirmHash)
       throw new ConflictException({
@@ -173,16 +206,24 @@ export class MediaErasureService {
         code: "preview_changed",
       });
     const assetIds = shown.assets.map((asset) => asset.id);
+    const inLibrary = shown.assets
+      .filter((asset) => asset.shown)
+      .map((asset) => asset.id);
+    const notInLibrary = shown.assets
+      .filter((asset) => !asset.shown)
+      .map((asset) => asset.id);
+    // the library says the albums of a picture it shows; of one it does not show it cannot, so the OS's album memory says them
     const albumIds = [
-      ...new Set(
-        (
+      ...new Set([
+        ...(
           await this.library(() =>
-            mapLimited(assetIds, LIBRARY_CONCURRENCY, (id) =>
+            mapLimited(inLibrary, LIBRARY_CONCURRENCY, (id) =>
               this.client.albumsOfAsset(id),
             ),
           )
         ).flat(),
-      ),
+        ...(await this.erasures.albumsSeenOf(notInLibrary)),
+      ]),
     ];
     const { requestId, counts, linksToRevoke } = await this.erasures.erase({
       reference: input.reference,

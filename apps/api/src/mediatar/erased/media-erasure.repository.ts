@@ -35,6 +35,38 @@ export interface ErasureCounts {
   shareEventsScrubbed: number;
 }
 
+/**
+ * What the OS still keeps of a picture, table by table (card e3c2977b, barracuda on #3349): the same tables the erasure empties. A picture
+ * the library no longer shows can still be here (a file name, a person's tag, a link to a service record): exactly what a person's
+ * request asks to be gone, so the preview shows it and the request erases it. An id with none of these is not a picture the OS knows.
+ */
+export interface ErasureTraces {
+  /** The last file name the OS saw, from the facts (null without a fact row or a name). */
+  fileName: string | null;
+  facts: number;
+  tags: number;
+  runs: number;
+  links: number;
+  albumSightings: number;
+  missing: number;
+  /** OS share links (live or revoked) whose picture list names it. */
+  shareLinks: number;
+}
+
+/** Whether the OS keeps anything of the picture. */
+export function hasTraces(traces: ErasureTraces): boolean {
+  return (
+    traces.facts +
+      traces.tags +
+      traces.runs +
+      traces.links +
+      traces.albumSightings +
+      traces.missing +
+      traces.shareLinks >
+    0
+  );
+}
+
 /** An OS share link that showed an erased picture and is still live: the request revokes it. */
 export interface LinkToRevoke {
   id: string;
@@ -60,6 +92,64 @@ export interface ErasureTask {
  */
 @Injectable()
 export class MediaErasureRepository {
+  /** What the OS keeps of each picture (card e3c2977b): read only, one query per table for all ids. */
+  async tracesOf(
+    assetIds: readonly string[],
+  ): Promise<Map<string, ErasureTraces>> {
+    const ids = [...new Set(assetIds)];
+    const where = { assetId: { in: ids } };
+    const [facts, tags, runs, links, sightings, missing, shares] =
+      await Promise.all([
+        prisma.mediaAssetFact.findMany({
+          where,
+          select: { assetId: true, fileName: true },
+        }),
+        prisma.mediaAssetTag.findMany({ where, select: { assetId: true } }),
+        prisma.mediaTaggingRun.findMany({ where, select: { assetId: true } }),
+        prisma.mediaLink.findMany({ where, select: { assetId: true } }),
+        prisma.mediaAssetAlbumSeen.findMany({
+          where,
+          select: { assetId: true },
+        }),
+        prisma.mediaAssetMissing.findMany({ where, select: { assetId: true } }),
+        prisma.mediaShareLink.findMany({
+          where: { assetIds: { hasSome: ids } },
+          select: { assetIds: true },
+        }),
+      ]);
+    const count = (rows: readonly { assetId: string }[], id: string) =>
+      rows.filter((row) => row.assetId === id).length;
+    return new Map(
+      ids.map((id) => [
+        id,
+        {
+          fileName: facts.find((row) => row.assetId === id)?.fileName ?? null,
+          facts: count(facts, id),
+          tags: count(tags, id),
+          runs: count(runs, id),
+          links: count(links, id),
+          albumSightings: count(sightings, id),
+          missing: count(missing, id),
+          shareLinks: shares.filter((link) => link.assetIds.includes(id))
+            .length,
+        },
+      ]),
+    );
+  }
+
+  /**
+   * The albums the OS last saw these pictures in (its album memory): for a picture the library no longer shows, the library cannot say
+   * its albums, and the album links that showed it are found from here.
+   */
+  async albumsSeenOf(assetIds: readonly string[]): Promise<string[]> {
+    if (assetIds.length === 0) return [];
+    const rows = await prisma.mediaAssetAlbumSeen.findMany({
+      where: { assetId: { in: [...assetIds] } },
+      select: { albumId: true },
+    });
+    return [...new Set(rows.map((row) => row.albumId))];
+  }
+
   async erase(input: {
     reference: string;
     assetIds: readonly string[];

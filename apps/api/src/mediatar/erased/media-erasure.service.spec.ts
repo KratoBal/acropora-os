@@ -13,6 +13,7 @@ import type { MediaShareService } from "../media-share.service.js";
 import type { MediaErasedRegistry } from "./media-erased.registry.js";
 import type {
   ErasureTask,
+  ErasureTraces,
   MediaErasureRepository,
 } from "./media-erasure.repository.js";
 import {
@@ -26,15 +27,37 @@ import {
   the gate answers none), or a library failure there not stopping the request before anything is written; the gate's memory not
   forgotten; a live link not revoked, or a link the library refused not named on the requester's task; a revoked link's maker not told
   (or told about a link that was not revoked); the requester's task without the ids, the reference or its 72-hour deadline.
-  THE PREVIEW (card e3c2977b, barracuda 69298): an id the library does not show (a typo, an erased picture) passing the preview or the
-  request; the request going without the preview's hash, or with one for other pictures (a name or a date changed since); anything read
-  from or written to the library before the ids are checked.
+  THE PREVIEW (card e3c2977b, barracuda 69298 and on #3349): an id neither the library nor the OS knows (a typo, an erased picture)
+  passing the preview or the request; a picture the library no longer shows but the OS keeps traces of refused (the typical person's
+  request), or its albums asked from the library instead of the OS memory; the request going without the preview's hash, or with one for
+  other pictures (a name, a date or the shown state changed since); anything read from or written to the library before the ids are checked.
 */
 const NOW = new Date("2026-12-10T12:00:00.000Z");
 const P1 = "00000000-0000-4000-8000-0000000000b1";
 const P2 = "00000000-0000-4000-8000-0000000000b2";
 /** A well-formed id the library does not show (a typo of P1). */
 const TYPO = "00000000-0000-4000-8000-0000000000b9";
+/** A picture the library no longer shows (deleted in Immich, or out of the shared album), whose traces the OS still keeps. */
+const GONE = "00000000-0000-4000-8000-0000000000b7";
+const NO_TRACES: ErasureTraces = {
+  fileName: null,
+  facts: 0,
+  tags: 0,
+  runs: 0,
+  links: 0,
+  albumSightings: 0,
+  missing: 0,
+  shareLinks: 0,
+};
+/** GONE's traces: its file name, a person's tag, a link to a service record, and the album it was last seen in. */
+const GONE_TRACES: ErasureTraces = {
+  ...NO_TRACES,
+  fileName: "vevo-akvarium.jpg",
+  facts: 1,
+  tags: 1,
+  links: 1,
+  albumSightings: 1,
+};
 
 function build(
   opts: {
@@ -43,6 +66,8 @@ function build(
     detailsDown?: boolean;
     /** The library's pictures; changeable between the preview and the request. */
     library?: Map<string, { fileName: string; takenAt: string }>;
+    /** What the OS keeps of a picture (none when not listed); changeable between the preview and the request. */
+    traces?: Map<string, ErasureTraces>;
   } = {},
 ) {
   const steps: string[] = [];
@@ -78,7 +103,16 @@ function build(
       return {};
     },
   } as unknown as MediaShareService;
+  const traces = opts.traces ?? new Map([[GONE, GONE_TRACES]]);
   const repo = {
+    tracesOf: async (ids: readonly string[]) => {
+      steps.push(`traces ${ids.join(",")}`);
+      return new Map(ids.map((id) => [id, traces.get(id) ?? NO_TRACES]));
+    },
+    albumsSeenOf: async (ids: readonly string[]) => {
+      steps.push(`seen ${ids.join(",")}`);
+      return ids.includes(GONE) ? ["A9"] : [];
+    },
     erase: async (input: {
       assetIds: string[];
       albumIds: string[];
@@ -123,6 +157,7 @@ function build(
     tasks,
     recorded: () => recorded,
     library,
+    traces,
   };
 }
 
@@ -148,6 +183,7 @@ describe("an erasure request", () => {
       `asset ${P2}`,
       `albums ${P1}`,
       `albums ${P2}`,
+      "seen ",
       `erase ${P1},${P2} albums A1,A2 T-17`,
       "forget",
       "revoke L1 u1",
@@ -223,12 +259,14 @@ describe("the preview of an erasure (card e3c2977b, barracuda 69298)", () => {
     assert.deepEqual(preview.assets, [
       {
         id: P1,
+        shown: true,
         fileName: "IMG_0001.JPG",
         type: "IMAGE",
         takenAt: "2026-11-01T10:00:00.000Z",
       },
       {
         id: P2,
+        shown: true,
         fileName: "IMG_0002.JPG",
         type: "IMAGE",
         takenAt: "2026-11-02T10:00:00.000Z",
@@ -239,7 +277,7 @@ describe("the preview of an erasure (card e3c2977b, barracuda 69298)", () => {
     assert.deepEqual(steps, [`asset ${P1}`, `asset ${P2}`], "only reads");
   });
 
-  it("an id the library does not show refuses the preview with 422 unknown_assets and names it", async () => {
+  it("an id neither the library nor the OS knows (a typo) refuses the preview with 422 unknown_assets and names it", async () => {
     const { service } = build();
     await assert.rejects(
       service.preview({ assetIds: [P1, TYPO] }),
@@ -281,7 +319,7 @@ describe("the preview of an erasure (card e3c2977b, barracuda 69298)", () => {
     );
     assert.deepEqual(
       steps,
-      [`asset ${P1}`, `asset ${TYPO}`],
+      [`asset ${P1}`, `asset ${TYPO}`, `traces ${TYPO}`],
       "only the check ran",
     );
   });
@@ -326,5 +364,56 @@ describe("the preview of an erasure (card e3c2977b, barracuda 69298)", () => {
       (e: Error) => e instanceof UnprocessableEntityException,
     );
     assert.ok(!steps.some((s) => s.startsWith("erase")), steps.join("; "));
+  });
+
+  it("a picture the library no longer shows but the OS keeps traces of is listed as not shown, with them (barracuda on #3349)", async () => {
+    const { service } = build();
+    const preview = await service.preview({ assetIds: [GONE, P1] });
+    // in id order: P1 (…b1) before GONE (…b7)
+    assert.equal(preview.assets[0]!.shown, true);
+    assert.deepEqual(preview.assets[1], {
+      id: GONE,
+      shown: false,
+      traces: GONE_TRACES,
+    });
+    assert.equal(preview.confirmHash, erasureConfirmHash(preview.assets));
+  });
+
+  it("the request erases it with the preview's hash: its albums from the OS memory, the library not asked for them", async () => {
+    const { service, steps } = build();
+    const input = await confirmed(service, [GONE, P1]);
+    steps.length = 0;
+    await service.request(input, "u1", NOW);
+    assert.deepEqual(steps.slice(0, 6), [
+      `asset ${P1}`,
+      `asset ${GONE}`,
+      `traces ${GONE}`,
+      `albums ${P1}`,
+      `seen ${GONE}`,
+      `erase ${P1},${GONE} albums A1,A2,A9 T-17`,
+    ]);
+  });
+
+  it("a picture that left the library since the preview, or whose traces are gone, is not the one confirmed", async () => {
+    // shown at the preview, not shown (but with traces) at the request: 409, the screen showed another state
+    const left = build();
+    const input = await confirmed(left.service, [P1, P2]);
+    left.library.delete(P2);
+    left.traces.set(P2, GONE_TRACES);
+    await assert.rejects(
+      left.service.request(input, "u1", NOW),
+      (e: Error) => e instanceof ConflictException,
+    );
+    // not shown at the preview, its traces erased since: 422, nothing to erase twice
+    const erased = build();
+    const gone = await confirmed(erased.service, [GONE]);
+    erased.traces.delete(GONE);
+    await assert.rejects(
+      erased.service.request(gone, "u1", NOW),
+      (e: Error) => e instanceof UnprocessableEntityException,
+    );
+    assert.ok(
+      ![...left.steps, ...erased.steps].some((s) => s.startsWith("erase")),
+    );
   });
 });
