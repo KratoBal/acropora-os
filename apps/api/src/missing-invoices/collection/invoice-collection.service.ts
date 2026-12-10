@@ -228,16 +228,21 @@ export class InvoiceCollectionService {
     private readonly environment: NodeJS.ProcessEnv = process.env,
     /**
      * A LEVÉL-BESOROLÓ (levél-válogatás terv, 3. szelet, nautilus #1356). A
-     * kapcsolója a sajátja (`JEV_LETTER_CLASS`, alapból KI): kikapcsolva `null`
-     * jön, és a fájl UNMATCHED marad.
+     * kapcsolója a sajátja (`JEV_LETTER_CLASS`, alapból KI): kikapcsolva a
+     * `classify` `null`-t ad, és a fájl UNMATCHED marad.
+     *
+     * Both tokens are named explicitly (task os-gyujto-di-szabalyok): under `strict` the `X | null` type emits an `Object` token, Nest
+     * has no provider for it, and @Optional() made both dependencies a silent null in live until 2026-12-10.
      */
     @Optional()
+    @Inject(LetterClassJevService)
     private readonly classifier: LetterClassJevService | null = null,
     /**
      * AZ ISMERT SZÁLLÍTÓ SZABÁLYAI (`supplier-rule.ts`). A kapcsolója a sajátja (`INVOICE_SUPPLIER_RULES=live`, alapból KI):
      * kikapcsolva a kötetlen PDF emberre vár, mint eddig.
      */
     @Optional()
+    @Inject(SupplierRulesRepository)
     private readonly supplierRules: SupplierRulesRepository | null = null,
   ) {}
 
