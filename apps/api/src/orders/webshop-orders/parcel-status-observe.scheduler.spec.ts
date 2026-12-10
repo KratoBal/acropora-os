@@ -147,6 +147,90 @@ describe("ParcelStatusObserveScheduler.runOnce", () => {
   });
 });
 
+describe("ParcelStatusObserveScheduler.observeStatus (the health endpoint's data)", () => {
+  const scheduler = (observe: ParcelStatusCodesService["observe"]) =>
+    new ParcelStatusObserveScheduler({ observe } as never);
+
+  it("before any run both parts are null", () => {
+    assert.deepEqual(scheduler(async () => OBSERVATION).observeStatus("gls"), {
+      lastObserve: null,
+      lastAttempt: null,
+    });
+  });
+
+  it("a successful run leaves the codes as data: the counts, the (code, description, parcels) list and the failures by error code, per carrier", async () => {
+    const s = scheduler(async () => OBSERVATION);
+    await s.runOnce("gls");
+    const gls = s.observeStatus("gls");
+    assert.deepEqual(
+      [
+        gls.lastObserve?.mode,
+        gls.lastObserve?.asked,
+        gls.lastObserve?.answered,
+        gls.lastObserve?.empty,
+        gls.lastObserve?.failed,
+        gls.lastObserve?.observed,
+        gls.lastAttempt?.outcome,
+        gls.lastAttempt?.errorCode,
+      ],
+      [
+        "live",
+        50,
+        41,
+        6,
+        [{ error: "HTTP_500", parcels: 3 }],
+        [
+          { code: "05", description: "Kézbesítve", parcels: 30 },
+          { code: "02", description: "", parcels: 11 },
+        ],
+        "ok",
+        null,
+      ],
+    );
+    assert.deepEqual(s.observeStatus("foxpost"), {
+      lastObserve: null,
+      lastAttempt: null,
+    });
+  });
+
+  it("a later failure is recorded as a CODE and does NOT wipe the last good report", async () => {
+    let fail = false;
+    const s = scheduler(async () => {
+      if (fail)
+        throw new Error("connect ECONNREFUSED 10.0.0.1 password=hunter2");
+      return OBSERVATION;
+    });
+    await s.runOnce("gls");
+    fail = true;
+    await s.runOnce("gls");
+    const status = s.observeStatus("gls");
+    assert.equal(status.lastObserve?.observed.length, 2);
+    assert.deepEqual(
+      [status.lastAttempt?.outcome, status.lastAttempt?.errorCode],
+      ["error", "OBSERVE_FAILED"],
+    );
+    assert.ok(!JSON.stringify(status).includes("hunter2"));
+  });
+
+  it("nothing but codes, counts and times leaves: no parcel number, name, address or message", async () => {
+    const s = scheduler(async () => OBSERVATION);
+    await s.runOnce("gls");
+    const keys = (value: unknown): string[] =>
+      value && typeof value === "object"
+        ? Object.entries(value).flatMap(([k, v]) => [k, ...keys(v)])
+        : [];
+    const all = keys(s.observeStatus("gls"));
+    for (const forbidden of [
+      "parcelNumber",
+      "name",
+      "address",
+      "message",
+      "orderId",
+    ])
+      assert.ok(!all.includes(forbidden), forbidden);
+  });
+});
+
 describe("ParcelStatusObserveScheduler on the schedule", () => {
   const tick = () => new Promise((resolve) => setTimeout(resolve, 30));
 

@@ -9,6 +9,7 @@ import {
 import {
   describeObservation,
   OBSERVE_MAX_LIMIT,
+  type ParcelStatusCodeObservation,
 } from "./parcel-status-codes.js";
 import { ParcelStatusCodesService } from "./parcel-status-codes.service.js";
 import { boundedMinutes } from "./webshop-parcel-status.scheduler.js";
@@ -42,6 +43,33 @@ const LABEL: Record<ParcelSyncCarrier, string> = {
   gls: "GLS",
   foxpost: "Foxpost",
 };
+
+/**
+ * WHAT THE OBSERVER LAST SAW, READABLE FROM OUTSIDE (acrobot 70245, card 17fe0cfd). The report used to be only the log text, and the live log
+ * reaches the fleet through the quarantine reader, which summarises and dropped the (code, description) pairs four times out of four. This is
+ * the same report as data, for `GET /health/parcel-status-sync` (`carriers.<carrier>.lastObserve`): the LAST SUCCESSFUL observation (what was
+ * asked, how many answered, the (code, short description, parcels) list, failures by error CODE) and, apart, the last attempt's outcome, so a
+ * later refusal (BUSY, a failure) does not wipe the codes. In memory only: a restart forgets it, and the observer runs again after the
+ * interval. Nothing else leaves: no parcel number, name, address, message or secret (the observation carries none, by `observedFromTally`).
+ */
+export interface ParcelObserveStatus {
+  /** the last SUCCESSFUL observation; null until one has completed since the start */
+  lastObserve: {
+    at: string;
+    mode: ParcelStatusCodeObservation["mode"];
+    asked: number;
+    answered: number;
+    empty: number;
+    failed: ParcelStatusCodeObservation["failed"];
+    observed: ParcelStatusCodeObservation["observed"];
+  } | null;
+  /** the last attempt, successful or not; `errorCode` is a short code (STUB_MODE, BUSY, ...), never a message */
+  lastAttempt: {
+    at: string;
+    outcome: "ok" | "error";
+    errorCode: string | null;
+  } | null;
+}
 
 export interface ParcelStatusObserveConfig {
   enabled: boolean;
@@ -99,8 +127,24 @@ export class ParcelStatusObserveScheduler
   private readonly logger = new Logger(ParcelStatusObserveScheduler.name);
   private readonly timers = new Map<ParcelSyncCarrier, NodeJS.Timeout>();
   private stopped = false;
+  private readonly lastOk = new Map<
+    ParcelSyncCarrier,
+    NonNullable<ParcelObserveStatus["lastObserve"]>
+  >();
+  private readonly lastTry = new Map<
+    ParcelSyncCarrier,
+    NonNullable<ParcelObserveStatus["lastAttempt"]>
+  >();
 
   constructor(private readonly codes: ParcelStatusCodesService) {}
+
+  /** What the observer last saw for the carrier, for the health endpoint (memory only). */
+  observeStatus(carrier: ParcelSyncCarrier): ParcelObserveStatus {
+    return {
+      lastObserve: this.lastOk.get(carrier) ?? null,
+      lastAttempt: this.lastTry.get(carrier) ?? null,
+    };
+  }
 
   onModuleInit(): void {
     for (const carrier of ["gls", "foxpost"] as const) {
@@ -148,13 +192,32 @@ export class ParcelStatusObserveScheduler
     carrier: ParcelSyncCarrier,
   ): Promise<{ text: string; busy: boolean }> {
     try {
-      const text = describeObservation(
-        await this.codes.observe(carrier, OBSERVE_MAX_LIMIT, process.env),
+      const observation = await this.codes.observe(
+        carrier,
+        OBSERVE_MAX_LIMIT,
+        process.env,
       );
+      const text = describeObservation(observation);
       this.logger.log(text);
+      const at = new Date().toISOString();
+      this.lastOk.set(carrier, {
+        at,
+        mode: observation.mode,
+        asked: observation.asked,
+        answered: observation.answered,
+        empty: observation.empty,
+        failed: observation.failed,
+        observed: observation.observed,
+      });
+      this.lastTry.set(carrier, { at, outcome: "ok", errorCode: null });
       return { text, busy: false };
     } catch (error) {
       const code = failureCode(error);
+      this.lastTry.set(carrier, {
+        at: new Date().toISOString(),
+        outcome: "error",
+        errorCode: code,
+      });
       const text = `${LABEL[carrier]} status observe skipped: ${code}`;
       this.logger.warn(text);
       return { text, busy: code === "BUSY" };
