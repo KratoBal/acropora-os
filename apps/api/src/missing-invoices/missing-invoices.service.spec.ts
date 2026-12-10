@@ -310,6 +310,50 @@ describe("MissingInvoicesService.documentPairings", () => {
   });
 });
 
+/*
+  RÉSZLETFIZETÉS (barracuda on #3387, task os-kezi-parositas-elteres). MI PIROSÍT: két részlet, ami együtt kiadja a számlát, nem
+  „fizetett” (mert a kézi pár eltérése most terhelésenként látszik, és a fizetettség terhelésenként ÉS-elt volt); vagy két részlet,
+  ami NEM adja ki, mégis „fizetett”; vagy az egyetlen, kevesebb terhelés (az 1 979-es Díjnet a 27 329-es számlára) „fizetett” marad.
+*/
+describe("MissingInvoicesService.documentPairings, payments in instalments", () => {
+  it("two payments that add up pay the invoice; two that do not, or one short one, do not", async () => {
+    const whole = nav("2026-09-21", 27329, "Fővárosi Csatornázási Művek Zrt.");
+    const short = nav("2026-09-22", 27329, "Fővárosi Csatornázási Művek Zrt.");
+    const single = nav("2026-09-23", 27329, "Fővárosi Csatornázási Művek Zrt.");
+    const a = debit("2026-10-01", 13000, "Fővárosi Csatornázási Művek Zrt.");
+    const b = debit("2026-10-02", 14329, "Fővárosi Csatornázási Művek Zrt.");
+    const c = debit("2026-10-03", 13000, "Fővárosi Csatornázási Művek Zrt.");
+    const e = debit("2026-10-04", 13000, "Fővárosi Csatornázási Művek Zrt.");
+    const f = debit("2026-10-08", 1979, "SIMPLEP*dijnet", {
+      bankAccountId: CARD.id,
+    });
+    const { missing } = service({
+      debits: [a, b, c, e, f],
+      documents: [whole, short, single],
+      coverage: [`${MAIN.id}:2026-10`, `${CARD.id}:2026-10`],
+      manual: new Map([
+        [a.id, [whole.id]],
+        [b.id, [whole.id]],
+        [c.id, [short.id]],
+        [e.id, [short.id]],
+        [f.id, [single.id]],
+      ]),
+    });
+    const pairings = await missing.documentPairings();
+    assert.deepEqual(
+      [whole, short, single].map((d) => [
+        pairings.get(d.id)?.debits.length,
+        pairings.get(d.id)?.paidInFull,
+      ]),
+      [
+        [2, true],
+        [2, false],
+        [1, false],
+      ],
+    );
+  });
+});
+
 describe("MissingInvoicesService.documentPairings, a manually paired unreadable upload", () => {
   /**
    * 7ff26bc9: a Tesla 4042V0000011711 feltöltött másolatát kézzel párosították;

@@ -567,6 +567,38 @@ function invoiceDifference(
     : { amount: gap, currency };
 }
 
+/**
+ * DO SEVERAL PAYMENTS TOGETHER PAY ONE INVOICE (barracuda on #3387, task os-kezi-parositas-elteres)? An invoice paid in two instalments, each
+ * paired (by hand or by a rule) with the same invoice, is paid in full when the instalments ADD UP to its gross: each instalment alone shows
+ * its own difference on its row, but the invoice's "paid" state is the sum's. The same tolerance and currency rule as `invoiceDifference`
+ * (a foreign-currency payment by its original amount); `false` when a gross is missing or a payment's currency does not compare.
+ */
+export function paymentsCoverDocument(
+  document: Pick<CandidateDocument, "gross" | "currency">,
+  payments: readonly {
+    amount: Prisma.Decimal;
+    currency: string;
+    original: { amount: Prisma.Decimal; currency: string } | null;
+  }[],
+): boolean {
+  if (document.gross === null || payments.length === 0) return false;
+  let paid = new Prisma.Decimal(0);
+  for (const payment of payments) {
+    const amount =
+      payment.currency === document.currency
+        ? payment.amount
+        : payment.original?.currency === document.currency
+          ? payment.original.amount
+          : null;
+    if (!amount) return false;
+    paid = paid.plus(amount.abs());
+  }
+  return paid
+    .minus(document.gross)
+    .abs()
+    .lte(document.currency === "HUF" ? 5 : 0.05);
+}
+
 function stateOf(documents: CandidateDocument[]): ItemState {
   if (documents.some((d) => d.kind === "PROFORMA")) return "PROFORMA_ONLY";
   // ugyanannak a számlának a cégre szóló eredetije mellett egy másik
