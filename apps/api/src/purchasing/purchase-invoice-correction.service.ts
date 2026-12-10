@@ -69,6 +69,10 @@ export class PurchaseInvoiceCorrectionService {
       });
       if (!invoice)
         throw new NotFoundException("A beszerzési számla nem található.");
+      if (invoice.status === "DRAFT")
+        throw new ConflictException(
+          "A piszkozat tételei a bevételezés lezárása után javíthatók.",
+        );
       if (invoice.status !== "POSTED")
         throw new ConflictException("Visszavont számla nem javítható.");
       assertFresh(invoice.updatedAt, expectedUpdatedAt, "A számla");

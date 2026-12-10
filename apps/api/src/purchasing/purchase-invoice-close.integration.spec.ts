@@ -1,0 +1,420 @@
+import "reflect-metadata";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { after, before, describe, it } from "node:test";
+import { Prisma, prisma } from "@acropora/database";
+
+import { integrationDatabaseGate } from "../common/integration-database.js";
+import { loadPurchaseSubjects } from "../billing/purchase-incoming.js";
+import { InvoiceCollectionRepository } from "../missing-invoices/collection/invoice-collection.repository.js";
+import { PurchaseInvoiceCancelService } from "./purchase-invoice-cancel.service.js";
+import { PurchaseInvoiceCloseService } from "./purchase-invoice-close.service.js";
+import { PurchaseInvoiceCorrectionService } from "./purchase-invoice-correction.service.js";
+import {
+  PurchaseInvoiceRepository,
+  type CreatePurchaseInvoiceLine,
+} from "./purchase-invoice.repository.js";
+
+const gate = integrationDatabaseGate(process.env);
+const D = (value: string | number) => new Prisma.Decimal(value);
+
+/**
+ * THE DRAFT INVOICE AND "BEVÉTELEZÉS LEZÁRÁSA" ON A REAL DATABASE (2026-12-10, Balázs and Luca): a draft has its lines but moves NOTHING (no stock, no movement, no product
+ * price, no UNAS push); the close posts the receipt once, with the same recipe as the recording.
+ */
+describe(
+  "a draft purchase invoice and the closing of its receiving",
+  { skip: gate.mode === "skip" },
+  () => {
+    const suffix = randomUUID().slice(0, 8);
+    const repository = new PurchaseInvoiceRepository();
+    const closing = new PurchaseInvoiceCloseService(repository);
+    const cancels = new PurchaseInvoiceCancelService();
+    const corrections = new PurchaseInvoiceCorrectionService();
+    let userId: string, supplierId: string, warehouseId: string;
+    const productIds: string[] = [];
+    // eight digits, as a Hungarian tax number's base: the collector keys the supplier by it
+    const taxBase = String(
+      10_000_000 + (Number.parseInt(suffix, 16) % 89_999_999),
+    ).slice(0, 8);
+
+    async function variant(
+      label: string,
+      catalogAuthority: "UNAS" | "ACROPORA",
+    ) {
+      const product = await prisma.product.create({
+        data: { name: `DRAFT-${suffix} ${label}`, catalogAuthority },
+      });
+      productIds.push(product.id);
+      return prisma.productVariant.create({
+        data: { productId: product.id, sku: `DRAFT-${suffix}-${label}` },
+      });
+    }
+
+    async function record(
+      label: string,
+      draft: boolean,
+      lines: Array<{
+        variantId?: string;
+        sku?: string;
+        quantity: number;
+        syncToUnas?: boolean;
+      }>,
+      number = `DRAFT-${label}-${suffix}`,
+    ) {
+      return repository.create({
+        documentNumber: `DRAFT-${label}-${suffix}-${randomUUID().slice(0, 4)}`,
+        supplierInvoiceNumber: number,
+        source: "HU_MANUAL",
+        supplierId,
+        warehouseId,
+        currency: "HUF",
+        exchangeRate: null,
+        invoiceDate: new Date("2026-12-10T00:00:00Z"),
+        dueDate: null,
+        isPaid: false,
+        paidAt: null,
+        vatRate: D(27),
+        note: null,
+        draft,
+        actorUserId: userId,
+        lines: lines.map((line, index): CreatePurchaseInvoiceLine => ({
+          variantId: line.variantId ?? null,
+          sku: line.sku ?? null,
+          createLocalProduct: null,
+          sourceDescription: line.variantId ? null : `Nem kötött ${index + 1}`,
+          orderedQuantity: D(line.quantity),
+          actualQuantity: D(line.quantity),
+          unit: "db",
+          unitNet: D(1000),
+          discountPercent: null,
+          syncStatus: line.variantId
+            ? line.syncToUnas
+              ? "PENDING"
+              : "NOT_APPLICABLE"
+            : "NOT_LINKED",
+          syncError: null,
+          syncToUnas: line.syncToUnas ?? false,
+        })),
+      });
+    }
+
+    const stockOf = async (variantId: string) =>
+      (
+        await prisma.stockItem.findFirst({
+          where: { variantId, warehouseId, locationId: null, lotId: null },
+        })
+      )?.onHand.toString() ?? "none";
+    const movementsOf = (invoiceId: string) =>
+      prisma.stockMovement.findMany({ where: { referenceId: invoiceId } });
+    const fresh = async (id: string) =>
+      (
+        await prisma.purchaseInvoice.findUniqueOrThrow({ where: { id } })
+      ).updatedAt.toISOString();
+
+    before(async () => {
+      if (gate.mode === "refuse") throw new Error(gate.reason);
+      userId = (
+        await prisma.user.create({
+          data: {
+            email: `draft-${suffix}@example.test`,
+            displayName: "Draft test",
+            role: "ADMIN",
+          },
+        })
+      ).id;
+      supplierId = (
+        await prisma.supplier.create({
+          data: {
+            code: `DRAFT-${suffix}`,
+            name: "Piszkozat beszállító",
+            taxNumber: `${taxBase}-2-42`,
+          },
+        })
+      ).id;
+      warehouseId = (
+        await prisma.warehouse.create({
+          data: { code: `DRAFT-${suffix}`, name: "Piszkozat raktár" },
+        })
+      ).id;
+    });
+
+    it("a draft moves nothing: no stock, no movement, no product price, no UNAS row", async () => {
+      const v = await variant("nothing", "UNAS");
+      const draft = await record("nothing", true, [
+        { variantId: v.id, sku: v.sku, quantity: 7, syncToUnas: true },
+      ]);
+      assert.equal(draft.status, "DRAFT");
+      assert.equal(await stockOf(v.id), "none", "NO-STOCK");
+      assert.equal((await movementsOf(draft.id)).length, 0, "NO-MOVEMENT");
+      assert.equal(
+        await prisma.productExtension.count({ where: { variantId: v.id } }),
+        0,
+        "NO-PRICE",
+      );
+      assert.equal(
+        await prisma.unasStockSyncOutbox.count({ where: { variantId: v.id } }),
+        0,
+        "NO-UNAS-ROW",
+      );
+    });
+
+    it("the close posts the receipt once: stock, one movement, price, UNAS row, status POSTED", async () => {
+      const a = await variant("close-a", "UNAS");
+      const b = await variant("close-b", "ACROPORA");
+      // the shop's baseline: without a stock row a UNAS product's first push is dead-lettered, the recording's own rule
+      await prisma.stockItem.create({
+        data: { variantId: a.id, warehouseId, onHand: D(0) },
+      });
+      const draft = await record("close", true, [
+        { variantId: a.id, sku: a.sku, quantity: 5, syncToUnas: true },
+        { variantId: b.id, sku: b.sku, quantity: 3 },
+        { quantity: 9 },
+      ]);
+      const closed = await closing.closeReceiving(
+        draft.id,
+        await fresh(draft.id),
+        userId,
+      );
+      assert.equal(closed.status, "POSTED");
+      assert.deepEqual(
+        [await stockOf(a.id), await stockOf(b.id)],
+        ["5", "3"],
+        "STOCK-ARRIVED",
+      );
+      const movements = await movementsOf(draft.id);
+      assert.deepEqual(
+        movements.map((m) => [m.type, m.status]),
+        [["PURCHASE_RECEIPT", "POSTED"]],
+        "ONE-MOVEMENT",
+      );
+      assert.equal(
+        (
+          await prisma.productExtension.findUniqueOrThrow({
+            where: { variantId: a.id },
+          })
+        ).lastPurchaseNetPrice?.toString(),
+        "1000",
+        "PRICE",
+      );
+      const outbox = await prisma.unasStockSyncOutbox.findMany({
+        where: { variantId: a.id },
+      });
+      assert.deepEqual(
+        outbox.map((r) => [r.targetOnHand.toString(), r.status]),
+        [["5", "PENDING"]],
+        "UNAS-ROW",
+      );
+      const lines = await prisma.purchaseInvoiceLine.findMany({
+        where: { purchaseInvoiceId: draft.id },
+      });
+      assert.deepEqual(
+        lines.map((l) => l.syncStatus).sort(),
+        ["NOT_APPLICABLE", "NOT_LINKED", "PENDING"],
+        "UNLINKED-STAYS-UNLINKED",
+      );
+    });
+
+    it("closing twice, or on a stale view, is refused and moves nothing more", async () => {
+      const v = await variant("twice", "ACROPORA");
+      const draft = await record("twice", true, [
+        { variantId: v.id, sku: v.sku, quantity: 4 },
+      ]);
+      await assert.rejects(
+        closing.closeReceiving(draft.id, new Date(0).toISOString(), userId),
+        /megváltozott/,
+        "STALE",
+      );
+      assert.equal(await stockOf(v.id), "none");
+      await closing.closeReceiving(draft.id, await fresh(draft.id), userId);
+      await assert.rejects(
+        closing.closeReceiving(draft.id, await fresh(draft.id), userId),
+        /már le van zárva/,
+        "SECOND-CLOSE",
+      );
+      assert.equal(await stockOf(v.id), "4", "ONCE");
+      assert.equal((await movementsOf(draft.id)).length, 1);
+    });
+
+    it("an already posted invoice cannot be 'closed' again, and a missing one is not found", async () => {
+      const v = await variant("posted", "ACROPORA");
+      const posted = await record("posted", false, [
+        { variantId: v.id, sku: v.sku, quantity: 2 },
+      ]);
+      await assert.rejects(
+        closing.closeReceiving(posted.id, await fresh(posted.id), userId),
+        /már le van zárva/,
+      );
+      await assert.rejects(
+        closing.closeReceiving("nincs-ilyen", new Date().toISOString(), userId),
+        /nem található/,
+      );
+      assert.equal(await stockOf(v.id), "2");
+    });
+
+    it("a draft can be cancelled: nothing to take back, and its number is free again", async () => {
+      const v = await variant("cancel", "ACROPORA");
+      const number = `DRAFT-cancel-${suffix}`;
+      const draft = await record(
+        "cancel",
+        true,
+        [{ variantId: v.id, sku: v.sku, quantity: 6 }],
+        number,
+      );
+      await cancels.cancel(draft.id, "Mégsem kell", userId);
+      assert.equal(
+        (
+          await prisma.purchaseInvoice.findUniqueOrThrow({
+            where: { id: draft.id },
+          })
+        ).status,
+        "CANCELLED",
+      );
+      assert.equal(await stockOf(v.id), "none", "STILL-NOTHING");
+      assert.equal(
+        (await movementsOf(draft.id)).length,
+        0,
+        "NO-REVERSAL-MOVEMENT",
+      );
+    });
+
+    it("a draft's lines are corrected after the close, not before: the refusal says so and moves nothing", async () => {
+      const v = await variant("corr", "ACROPORA");
+      const draft = await record("corr", true, [{ quantity: 3 }]);
+      const lineId = (
+        await prisma.purchaseInvoiceLine.findFirstOrThrow({
+          where: { purchaseInvoiceId: draft.id },
+        })
+      ).id;
+      await assert.rejects(
+        corrections.correct(
+          draft.id,
+          {
+            expectedUpdatedAt: await fresh(draft.id),
+            lines: [{ lineId, variantId: v.id }],
+          },
+          userId,
+        ),
+        /lezárása után javíthatók/,
+        "DRAFT-CORRECTION-REFUSED",
+      );
+      assert.equal(await stockOf(v.id), "none");
+      await closing.closeReceiving(draft.id, await fresh(draft.id), userId);
+      await corrections.correct(
+        draft.id,
+        {
+          expectedUpdatedAt: await fresh(draft.id),
+          lines: [{ lineId, variantId: v.id }],
+        },
+        userId,
+      );
+      assert.equal(await stockOf(v.id), "3", "LINKED-AFTER-CLOSE");
+    });
+
+    it("a draft is a real received invoice to the money and the documents: the incoming list and the collector's known numbers have it, a cancelled one is out", async () => {
+      const v = await variant("finance", "ACROPORA");
+      const draft = await record("fin-draft", true, [
+        { variantId: v.id, sku: v.sku, quantity: 1 },
+      ]);
+      const posted = await record("fin-posted", false, [
+        { variantId: v.id, sku: v.sku, quantity: 1 },
+      ]);
+      const gone = await record("fin-gone", true, [
+        { variantId: v.id, sku: v.sku, quantity: 1 },
+      ]);
+      await cancels.cancel(gone.id, "Mégsem kell", userId);
+      const listed = new Set(
+        (await loadPurchaseSubjects(prisma)).map(
+          (row) => row.purchaseInvoiceId,
+        ),
+      );
+      assert.deepEqual(
+        [listed.has(draft.id), listed.has(posted.id), listed.has(gone.id)],
+        [true, true, false],
+        "INCOMING-LIST",
+      );
+      const collector = new InvoiceCollectionRepository();
+      const known = new Set(await collector.navNumbers(taxBase));
+      assert.deepEqual(
+        [draft, posted, gone].map((row) =>
+          known.has(row.supplierInvoiceNumber),
+        ),
+        [true, true, false],
+        "COLLECTOR-KNOWN-NUMBERS",
+      );
+      const all = (await collector.knownNumbers()).map((row) => row.number);
+      assert.ok(all.includes(draft.supplierInvoiceNumber), "KNOWN-NUMBERS-ALL");
+    });
+
+    it("the same number cannot be recorded while a draft holds it", async () => {
+      const v = await variant("dup", "ACROPORA");
+      const number = `DRAFT-dup-${suffix}`;
+      await record(
+        "dup",
+        true,
+        [{ variantId: v.id, sku: v.sku, quantity: 1 }],
+        number,
+      );
+      await assert.rejects(
+        record(
+          "dup2",
+          false,
+          [{ variantId: v.id, sku: v.sku, quantity: 1 }],
+          number,
+        ),
+        /már rögzítve van/,
+      );
+    });
+
+    after(async () => {
+      if (gate.mode !== "run") return;
+      const invoiceIds = (
+        await prisma.purchaseInvoice.findMany({
+          where: { supplierId },
+          select: { id: true },
+        })
+      ).map((row) => row.id);
+      const variantIds = (
+        await prisma.productVariant.findMany({
+          where: { productId: { in: productIds } },
+          select: { id: true },
+        })
+      ).map((row) => row.id);
+      const movementIds = (
+        await prisma.stockMovement.findMany({
+          where: { referenceId: { in: invoiceIds } },
+          select: { id: true },
+        })
+      ).map((row) => row.id);
+      await prisma.unasStockSyncOutbox.deleteMany({
+        where: { variantId: { in: variantIds } },
+      });
+      await prisma.stockMovementLine.deleteMany({
+        where: { movementId: { in: movementIds } },
+      });
+      await prisma.stockMovement.deleteMany({
+        where: { id: { in: movementIds } },
+      });
+      await prisma.productExtension.deleteMany({
+        where: { variantId: { in: variantIds } },
+      });
+      await prisma.domainEvent.deleteMany({
+        where: { aggregateId: { in: invoiceIds } },
+      });
+      await prisma.purchaseInvoiceLine.deleteMany({
+        where: { purchaseInvoiceId: { in: invoiceIds } },
+      });
+      await prisma.purchaseInvoice.deleteMany({ where: { supplierId } });
+      await prisma.stockItem.deleteMany({ where: { warehouseId } });
+      await prisma.productVariant.deleteMany({
+        where: { id: { in: variantIds } },
+      });
+      await prisma.product.deleteMany({ where: { id: { in: productIds } } });
+      await prisma.auditLog.deleteMany({ where: { userId } });
+      await prisma.warehouse.deleteMany({ where: { id: warehouseId } });
+      await prisma.supplier.deleteMany({ where: { id: supplierId } });
+      await prisma.user.deleteMany({ where: { id: userId } });
+      await prisma.$disconnect();
+    });
+  },
+);

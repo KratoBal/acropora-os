@@ -47,7 +47,8 @@ export class PurchaseInvoiceCancelService {
     await this.database.$transaction(async (tx) => {
       // the status change first: a second, concurrent cancel stops here
       const claimed = await tx.purchaseInvoice.updateMany({
-        where: { id, status: "POSTED" },
+        // a draft (nothing received yet) can be cancelled too: it has no receipt, so there is no stock to take back
+        where: { id, status: { in: ["POSTED", "DRAFT"] } },
         data: {
           status: "CANCELLED",
           cancelledAt: new Date(),

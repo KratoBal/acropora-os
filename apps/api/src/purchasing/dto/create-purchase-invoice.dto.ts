@@ -89,6 +89,8 @@ export class CreatePurchaseInvoiceDto {
   // Ha a számla egy várható beérkezés (info@ postafiókból jött számla)
   // bevételezése - lásd ExpectedArrivalService.
   @IsString() @IsOptional() expectedArrivalId?: string;
+  /** Piszkozat: a számla megvan, a készlet a „Bevételezés lezárása” gombig nem mozdul. */
+  @IsBoolean() @IsOptional() draft?: boolean;
   @IsArray()
   @ArrayMinSize(1)
   @ValidateNested({ each: true })

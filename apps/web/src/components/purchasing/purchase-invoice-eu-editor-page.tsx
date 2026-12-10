@@ -251,6 +251,8 @@ export function PurchaseInvoiceEuEditorPage() {
   const [supplierInvoiceNumberError, setSupplierInvoiceNumberError] =
     useState(false);
   const supplierInvoiceNumberFieldRef = useRef<HTMLDivElement>(null);
+  // which of the two save buttons submitted: the draft button sets it, the main one clears it (2026-12-10)
+  const saveAsDraft = useRef(false);
   const inlineSearchRef = useRef<HTMLDivElement>(null);
   const [currency, setCurrency] = useState(navInvoiceId ? "HUF" : "EUR");
   const [exchangeRate, setExchangeRate] = useState<number | "">("");
@@ -1156,6 +1158,7 @@ export function PurchaseInvoiceEuEditorPage() {
         note: note.trim() || undefined,
         navIncomingInvoiceId: navInvoiceId,
         expectedArrivalId: arrivalId,
+        ...(saveAsDraft.current ? { draft: true } : {}),
         lines: lines.map((line) => ({
           variantId: line.variantId ?? undefined,
           createLocalProduct: line.createLocalProduct
@@ -1430,12 +1433,20 @@ export function PurchaseInvoiceEuEditorPage() {
       {lastResult ? (
         <Alert
           variant="info"
-          title={`Számla rögzítve: ${lastResult.detail.documentNumber}`}
-          description={`Készlet helyileg lekönyvelve ${lastResult.successCount} tételnél. Létrejött ${lastResult.localProductCreatedCount} helyi termék és ${lastResult.projectReservationCount} projektfoglalás; ${lastResult.unasQueuedCount} UNAS-termék szabad készletének szinkronja került sorba.${
-            lastResult.supplierCodesLearned > 0
-              ? ` ${lastResult.supplierCodesLearned} szállítói cikkszám a termékéhez kötve ennél a szállítónál.`
-              : ""
-          }`}
+          title={
+            lastResult.detail.status === "DRAFT"
+              ? `Piszkozat mentve: ${lastResult.detail.documentNumber}`
+              : `Számla rögzítve: ${lastResult.detail.documentNumber}`
+          }
+          description={
+            lastResult.detail.status === "DRAFT"
+              ? "A számla és a tételei megvannak, de a készlet nem mozdult: a Bevételezés lezárása gombbal vételezhető be a számla oldalán."
+              : `Készlet helyileg lekönyvelve ${lastResult.successCount} tételnél. Létrejött ${lastResult.localProductCreatedCount} helyi termék és ${lastResult.projectReservationCount} projektfoglalás; ${lastResult.unasQueuedCount} UNAS-termék szabad készletének szinkronja került sorba.${
+                  lastResult.supplierCodesLearned > 0
+                    ? ` ${lastResult.supplierCodesLearned} szállítói cikkszám a termékéhez kötve ennél a szállítónál.`
+                    : ""
+                }`
+          }
           action={
             <PilotButton
               variant="secondary"
@@ -2524,12 +2535,36 @@ export function PurchaseInvoiceEuEditorPage() {
             </p>
             <p className="mt-1 text-xs text-pilot-grey-500">
               Mentéskor készletre vétel és projektfoglalás; az UNAS
-              készletszinkron háttérfolyamatból megy.
+              készletszinkron háttérfolyamatból megy. Piszkozatként mentve a
+              készlet nem mozdul a Bevételezés lezárásáig (projektfoglalás
+              nélkül).
             </p>
           </div>
-          <PilotButton type="submit" size="regular" disabled={submitting}>
-            {submitting ? "Mentés…" : "Számla rögzítése és készlet frissítése"}
-          </PilotButton>
+          <div className="flex flex-wrap items-center gap-2">
+            <PilotButton
+              type="submit"
+              size="regular"
+              variant="secondary"
+              disabled={submitting}
+              onClick={() => {
+                saveAsDraft.current = true;
+              }}
+            >
+              Mentés piszkozatként
+            </PilotButton>
+            <PilotButton
+              type="submit"
+              size="regular"
+              disabled={submitting}
+              onClick={() => {
+                saveAsDraft.current = false;
+              }}
+            >
+              {submitting
+                ? "Mentés…"
+                : "Számla rögzítése és készlet frissítése"}
+            </PilotButton>
+          </div>
         </section>
       </form>
     </PilotThemeRoot>

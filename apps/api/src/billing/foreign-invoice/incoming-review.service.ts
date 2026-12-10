@@ -1245,7 +1245,8 @@ export class IncomingReviewService {
       const [purchase] = await tx.$queryRaw<{ status: string }[]>`
         SELECT status::text AS status FROM "PurchaseInvoice"
         WHERE id = ${subject.purchaseInvoiceId} FOR SHARE`;
-      if (purchase?.status !== "POSTED")
+      // a DRAFT is a recorded invoice (only its stock waits): it can be approved; a cancelled one cannot
+      if (purchase?.status !== "POSTED" && purchase?.status !== "DRAFT")
         throw new ConflictException(
           "Ez a beszerzési számla közben sztornózva lett, bejövő számlaként nem hagyható jóvá.",
         );

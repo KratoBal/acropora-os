@@ -35,6 +35,8 @@ import { PurchaseInvoiceEditService } from "./purchase-invoice-edit.service.js";
 import { PurchaseInvoiceCancelService } from "./purchase-invoice-cancel.service.js";
 import { PurchaseInvoiceCorrectionService } from "./purchase-invoice-correction.service.js";
 import { CorrectPurchaseInvoiceLinesDto } from "./dto/correct-purchase-invoice-lines.dto.js";
+import { CloseReceivingDto } from "./dto/close-purchase-invoice-receiving.dto.js";
+import { PurchaseInvoiceCloseService } from "./purchase-invoice-close.service.js";
 import { CancelPurchaseInvoiceDto } from "./dto/cancel-purchase-invoice.dto.js";
 import { ProjectReservationService } from "./project-reservation.service.js";
 import { CloseProjectDto } from "./dto/close-project.dto.js";
@@ -59,6 +61,7 @@ export class PurchasingController {
     private readonly edits: PurchaseInvoiceEditService,
     private readonly cancels: PurchaseInvoiceCancelService,
     private readonly corrections: PurchaseInvoiceCorrectionService,
+    private readonly closing: PurchaseInvoiceCloseService,
     private readonly reservations: ProjectReservationService,
   ) {}
 
@@ -264,6 +267,19 @@ export class PurchasingController {
   ) {
     await this.corrections.correct(id, input, user.id);
     return this.service.getDetail(id);
+  }
+
+  /**
+   * „Bevételezés lezárása” (2026-12-10): a piszkozat számla készlethatása ezen a ponton jön létre, egyszer (lásd PurchaseInvoiceRepository.closeReceiving).
+   */
+  @Post("invoices/:id/close-receiving")
+  @RequirePermissions(PERMISSIONS.PURCHASING_MANAGE)
+  closeReceiving(
+    @Param("id") id: string,
+    @Body() input: CloseReceivingDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.closing.closeReceiving(id, input.expectedUpdatedAt, user.id);
   }
 
   @Post("invoices")
