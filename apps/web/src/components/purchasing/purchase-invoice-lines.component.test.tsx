@@ -113,6 +113,26 @@ describe("purchaseLineColumns", () => {
     expect(screen.getByText("Ismeretlen áru")).toBeTruthy();
   });
 
+  it("a line with no product says it moved no stock instead of showing a warehouse quantity", () => {
+    renderLines([
+      withLine({
+        variantId: undefined,
+        sku: undefined,
+        sourceDescription: "Ismeretlen áru",
+      }),
+    ]);
+    expect(
+      screen.getByText("Nincs készlethatás: nincs termékhez kötve"),
+    ).toBeTruthy();
+    expect(screen.queryByText(/Raktári:/)).toBeNull();
+  });
+
+  it("a linked line still shows its warehouse quantity", () => {
+    renderLines([line]);
+    expect(screen.getByText("Raktári: 4 db")).toBeTruthy();
+    expect(screen.queryByText(/Nincs készlethatás/)).toBeNull();
+  });
+
   it("lets a long product name wrap inside its column", () => {
     renderLines([withLine({ productName: "Hosszú".repeat(30) })]);
     expect(
