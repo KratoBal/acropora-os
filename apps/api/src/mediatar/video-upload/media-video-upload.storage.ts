@@ -78,7 +78,7 @@ export function readMountinfo(): string | null {
 /**
  * IS THE TEMP FOLDER ON A MOUNTED VOLUME (`mountinfo` is the text of `/proc/self/mountinfo`, or null when it cannot be read). `mounted`: the folder is at or
  * under a mount point of a disk file system; `layer`: it is not (the root mount, memory and the container's overlay do not count); `unknown`: no mountinfo,
- * or a text with no mount line in it: no claim either way. WHY: the folder is made in the image (`mkdir -p /data/mediatar-video-tmp`), so the write check
+ * or a text with no mount line in it: no claim either way. The mount with the LONGEST mount point that covers the folder decides. WHY: the folder is made in the image (`mkdir -p /data/mediatar-video-tmp`), so the write check
  * above passes with NO volume behind it, and then every redeploy takes the kept chunks of an interrupted upload with the container: the row stays UPLOADING
  * while the folder is empty (measured on the stage 2026-12-10: 19 of 50 chunks, a deploy, 0 chunks). Only the loss of a half upload, never a finished
  * video; the person sends the file again. The root mount never matches: `//` is no prefix of an absolute path.
@@ -90,6 +90,9 @@ export function videoTempDirMount(
   if (mountinfo === null) return "unknown";
   const target = resolve(dir);
   let sawMountInfo = false;
+  // the mount that COVERS the folder is the one with the longest mount point (the later line on a tie: a mount over a mount): a tmpfs over the folder
+  // inside a volume on its parent makes it memory, whatever the parent is
+  let covering: { point: string; fileSystem: string } | null = null;
   for (const line of mountinfo.split("\n")) {
     const parts = line.split(" - ");
     if (parts.length < 2) continue;
@@ -99,10 +102,15 @@ export function videoTempDirMount(
     if (mountPoint === undefined || fileSystem === undefined) continue;
     sawMountInfo = true;
     const point = unescapeMountPoint(mountPoint);
-    if (NOT_PERSISTENT_FS.has(fileSystem)) continue;
-    if (target === point || target.startsWith(`${point}/`)) return "mounted";
+    // the root mount never matches: `//` is no prefix of an absolute path
+    if (target !== point && !target.startsWith(`${point}/`)) continue;
+    if (covering === null || point.length >= covering.point.length)
+      covering = { point, fileSystem };
   }
-  return sawMountInfo ? "layer" : "unknown";
+  if (!sawMountInfo) return "unknown";
+  return covering !== null && !NOT_PERSISTENT_FS.has(covering.fileSystem)
+    ? "mounted"
+    : "layer";
 }
 
 /** The sentence for the start log when the folder is on the layer, else null (a mounted folder and an unknown one are both quiet). */
