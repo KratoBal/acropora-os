@@ -446,12 +446,16 @@ it("lists every audited side-effect GET explicitly, including indirect dashboard
   assert.deepEqual(
     ASSISTANT_SIDE_EFFECT_GETS.map((route) => route.endpoint).sort(),
     [
+      "billing/due-invoices",
       "billing/incoming-documents",
       "billing/incoming-documents/:id",
+      "billing/incoming-documents/:id/review",
       "dashboard/widgets",
       "integrations/nav/invoices/:id",
       "missing-invoices/items/:id",
+      "missing-invoices/items/:id/candidate-diagnosis",
       "missing-invoices/items/:id/jev-suggestion",
+      "missing-invoices/suggestions",
       "missing-invoices/months",
       "missing-invoices/months/:month",
       "missing-invoices/months/:month/accountant-package.pdf",
@@ -461,11 +465,17 @@ it("lists every audited side-effect GET explicitly, including indirect dashboard
   );
 });
 
-import { PATH_METADATA } from "@nestjs/common/constants.js";
-import { type ExecutionContext, ForbiddenException } from "@nestjs/common";
+import { METHOD_METADATA, PATH_METADATA } from "@nestjs/common/constants.js";
+import {
+  type ExecutionContext,
+  ForbiddenException,
+  RequestMethod,
+} from "@nestjs/common";
 import { MissingInvoicesController } from "../missing-invoices/missing-invoices.controller.js";
 import { IncomingBillingDocumentsController } from "../billing/incoming-billing-documents.controller.js";
 import { DashboardController } from "../dashboard/dashboard.controller.js";
+import { DueInvoicesController } from "../billing/due-invoices.controller.js";
+import { InvoiceCollectionSuggestionsController } from "../missing-invoices/collection/invoice-collection-suggestions.controller.js";
 
 it("every denylisted GET resolves to an actual handler and is blocked before execution", () => {
   const controllers = [
@@ -473,25 +483,32 @@ it("every denylisted GET resolves to an actual handler and is blocked before exe
     IncomingBillingDocumentsController,
     NavIncomingInvoiceController,
     DashboardController,
+    DueInvoicesController,
+    InvoiceCollectionSuggestionsController,
   ];
   for (const route of ASSISTANT_SIDE_EFFECT_GETS) {
-    const controller = controllers.find(
-      (c) =>
-        route.endpoint.startsWith(
-          `${Reflect.getMetadata(PATH_METADATA, c)}/`,
-        ) || route.endpoint === Reflect.getMetadata(PATH_METADATA, c),
-    );
-    assert.ok(controller, route.endpoint);
-    const prefix = Reflect.getMetadata(PATH_METADATA, controller);
-    const method = Object.getOwnPropertyNames(controller.prototype)
-      .filter((name) => name !== "constructor")
-      .find((name) => {
-        const handler =
-          controller.prototype[name as keyof typeof controller.prototype];
-        const routePath = Reflect.getMetadata(PATH_METADATA, handler);
-        return [prefix, routePath].filter(Boolean).join("/") === route.endpoint;
-      });
-    assert.ok(method, route.endpoint);
+    // the controller that has a handler at exactly this path: a shared prefix ("billing", "missing-invoices/...") does not decide
+    const found = controllers.flatMap((controller) => {
+      const prefix = Reflect.getMetadata(PATH_METADATA, controller);
+      return Object.getOwnPropertyNames(controller.prototype)
+        .filter((name) => name !== "constructor")
+        .filter((name) => {
+          const handler =
+            controller.prototype[name as keyof typeof controller.prototype];
+          const routePath = Reflect.getMetadata(PATH_METADATA, handler);
+          // the GET only: a PUT or POST may share the path (incoming-documents/:id/review)
+          return (
+            routePath !== undefined &&
+            Reflect.getMetadata(METHOD_METADATA, handler) ===
+              RequestMethod.GET &&
+            [prefix, routePath].filter((p) => p && p !== "/").join("/") ===
+              route.endpoint
+          );
+        })
+        .map((method) => ({ controller, method }));
+    });
+    assert.equal(found.length, 1, route.endpoint);
+    const { controller, method } = found[0]!;
     const request: AuthenticatedRequest = {
       headers: {},
       method: "GET",

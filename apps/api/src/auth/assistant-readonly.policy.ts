@@ -1,4 +1,8 @@
-/** Audited at main@1f94b836. Conditional writes still require denial. */
+/**
+ * Audited at main@1f94b836. Conditional writes still require denial.
+ * Re-audited 2026-12-10 (task os-asszisztens-javaslat-get): four GETs reach the same compute chain and were missing; the suggestions
+ * list does since #3396 (its debit pair was dead before).
+ */
 export const ASSISTANT_SIDE_EFFECT_GETS = [
   {
     endpoint: "missing-invoices/months",
@@ -25,6 +29,14 @@ export const ASSISTANT_SIDE_EFFECT_GETS = [
     reason: "compute → checkPayees → setPayee",
   },
   {
+    endpoint: "missing-invoices/items/:id/candidate-diagnosis",
+    reason: "compute → checkPayees → setPayee",
+  },
+  {
+    endpoint: "missing-invoices/suggestions",
+    reason: "openDebitsForSuggestions → compute → setPayee",
+  },
+  {
     endpoint: "missing-invoices/items/:id/jev-suggestion",
     reason: "compute + JEV DecisionRun writes",
   },
@@ -35,6 +47,14 @@ export const ASSISTANT_SIDE_EFFECT_GETS = [
   {
     endpoint: "billing/incoming-documents/:id",
     reason: "documentPairings → compute → setPayee",
+  },
+  {
+    endpoint: "billing/incoming-documents/:id/review",
+    reason: "review → documentPairings → compute → setPayee",
+  },
+  {
+    endpoint: "billing/due-invoices",
+    reason: "loadDueInvoices → dueInvoicesBankData → compute → setPayee",
   },
   {
     endpoint: "integrations/nav/invoices/:id",
