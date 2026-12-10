@@ -17,6 +17,8 @@ import {
   ChunkTooLargeError,
   ChunkTooShortError,
   VideoUploadStorage,
+  videoTempDirMount,
+  videoTempDirUnmountedWarning,
 } from "./media-video-upload.storage.js";
 
 /*
@@ -139,5 +141,107 @@ describe("VideoUploadStorage", () => {
   it("measures the free bytes of the volume under the root and creates the root", async () => {
     const fresh = new VideoUploadStorage(join(root, "deep", "tmp"));
     assert.ok((await fresh.freeBytes()) > 0);
+  });
+});
+
+/*
+  IS THE TEMP FOLDER ON A MOUNTED VOLUME (the start's warning, 2026-12-10). The stage had NO volume for the folder and a deploy took 19 kept chunks to 0 while the
+  write check passed (the image has the folder). What turns this red: a mounted volume reported as missing (a false alarm every start); a missing one reported
+  as fine (the loss stays silent); a mount that only SHARES the folder's name prefix counted as a mount of it; memory (tmpfs) counted as a volume; the root
+  mount counted; a mountinfo that cannot be read turned into a claim.
+*/
+describe("videoTempDirUnmountedWarning", () => {
+  const dir = "/data/mediatar-video-tmp";
+  const layer =
+    "1000 900 0:50 / / rw,relatime - overlay overlay rw,lowerdir=/x";
+  const proc = "1001 1000 0:52 / /proc rw,nosuid - proc proc rw";
+  const hostsFile =
+    "1003 1000 8:1 /var/lib/docker/containers/c/hosts /etc/hosts rw,relatime - ext4 /dev/sda1 rw";
+  const volumeAt = (mountPoint: string, fs = "ext4") =>
+    `1004 1000 8:1 /var/lib/docker/volumes/v/_data ${mountPoint} rw,relatime - ${fs} /dev/sda1 rw`;
+  const info = (...lines: string[]) => lines.join("\n") + "\n";
+
+  it("a volume mounted AT the folder: no warning (the positive control: the volume case is quiet)", () => {
+    assert.equal(
+      videoTempDirUnmountedWarning(dir, info(layer, proc, volumeAt(dir))),
+      null,
+    );
+  });
+
+  it("a volume mounted on a PARENT of the folder covers it", () => {
+    assert.equal(
+      videoTempDirUnmountedWarning(dir, info(layer, proc, volumeAt("/data"))),
+      null,
+    );
+  });
+
+  it("only the document store is mounted: the warning names the folder and the cause", () => {
+    const warning = videoTempDirUnmountedWarning(
+      dir,
+      info(layer, proc, hostsFile, volumeAt("/data/document-store")),
+    );
+    assert.ok(warning);
+    assert.match(
+      warning,
+      /\/data\/mediatar-video-tmp is NOT on a mounted volume/,
+    );
+    assert.match(warning, /redeploy/);
+  });
+
+  it("a mount that shares only the name's prefix is not a mount of the folder", () => {
+    assert.ok(
+      videoTempDirUnmountedWarning(
+        dir,
+        info(layer, volumeAt("/data/mediatar-video-tmp-old")),
+      ),
+    );
+    assert.ok(
+      videoTempDirUnmountedWarning(
+        dir,
+        info(layer, volumeAt("/data/mediatar")),
+      ),
+    );
+  });
+
+  it("memory and the container's own layer are not a volume", () => {
+    assert.ok(
+      videoTempDirUnmountedWarning(dir, info(layer, volumeAt(dir, "tmpfs"))),
+    );
+    assert.ok(
+      videoTempDirUnmountedWarning(dir, info(layer, volumeAt(dir, "overlay"))),
+    );
+    assert.ok(videoTempDirUnmountedWarning(dir, info(layer, proc)));
+  });
+
+  it("the ROOT mount of a disk file system is not a volume either (a container whose layer sits on a plain disk, or a host)", () => {
+    assert.ok(
+      videoTempDirUnmountedWarning(
+        dir,
+        info("1 0 8:1 / / rw,relatime - ext4 /dev/sda1 rw", proc),
+      ),
+    );
+  });
+
+  it("a mount point written with an octal escape is read back (a space is \\040)", () => {
+    assert.equal(
+      videoTempDirUnmountedWarning(
+        "/data/my videos/tmp",
+        info(layer, volumeAt("/data/my\\040videos")),
+      ),
+      null,
+    );
+  });
+
+  it("the three answers: mounted, layer, unknown", () => {
+    assert.equal(videoTempDirMount(dir, info(layer, volumeAt(dir))), "mounted");
+    assert.equal(videoTempDirMount(dir, info(layer, proc)), "layer");
+    assert.equal(videoTempDirMount(dir, null), "unknown");
+    assert.equal(videoTempDirMount(dir, "not a mountinfo\n"), "unknown");
+  });
+
+  it("nothing to read says nothing: no mountinfo, an empty one, a text that is not mountinfo", () => {
+    assert.equal(videoTempDirUnmountedWarning(dir, null), null);
+    assert.equal(videoTempDirUnmountedWarning(dir, ""), null);
+    assert.equal(videoTempDirUnmountedWarning(dir, "not a mountinfo\n"), null);
   });
 });

@@ -3,6 +3,7 @@ import {
   createReadStream,
   createWriteStream,
   mkdirSync,
+  readFileSync,
   unlinkSync,
   writeFileSync,
   type Dirent,
@@ -16,7 +17,7 @@ import {
   statfs,
   unlink,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { Transform, type Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
@@ -38,6 +39,80 @@ export function videoTempDirProblem(dir: string): string | null {
     const user = process.getuid?.() ?? "?";
     return `the temp folder ${dir} is not writable for this process (${code}, uid ${user}): a volume that is new is owned by root unless the image has the folder with the application's owner (chown nestjs:nodejs), or the volume is not mounted there`;
   }
+}
+
+/** The file systems a folder on them does NOT survive a redeploy: memory, the container's own overlay, and the virtual ones. */
+const NOT_PERSISTENT_FS = new Set([
+  "tmpfs",
+  "ramfs",
+  "overlay",
+  "aufs",
+  "proc",
+  "sysfs",
+  "devtmpfs",
+  "devpts",
+  "cgroup",
+  "cgroup2",
+  "mqueue",
+]);
+
+/** A mount point as `/proc/self/mountinfo` writes it: a space, a tab, a newline and a backslash are octal escapes (`\040`). */
+function unescapeMountPoint(raw: string): string {
+  return raw.replace(/\\([0-7]{3})/g, (_, octal: string) =>
+    String.fromCharCode(parseInt(octal, 8)),
+  );
+}
+
+/** What `/proc/self/mountinfo` says about a folder: on a mounted volume, only on the container's own layer, or nothing can be said. */
+export type VideoTempDirMount = "mounted" | "layer" | "unknown";
+
+/** The text of `/proc/self/mountinfo`, or null where it does not exist (not Linux) or cannot be read. */
+export function readMountinfo(): string | null {
+  try {
+    return readFileSync("/proc/self/mountinfo", "utf8");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * IS THE TEMP FOLDER ON A MOUNTED VOLUME (`mountinfo` is the text of `/proc/self/mountinfo`, or null when it cannot be read). `mounted`: the folder is at or
+ * under a mount point of a disk file system; `layer`: it is not (the root mount, memory and the container's overlay do not count); `unknown`: no mountinfo,
+ * or a text with no mount line in it: no claim either way. WHY: the folder is made in the image (`mkdir -p /data/mediatar-video-tmp`), so the write check
+ * above passes with NO volume behind it, and then every redeploy takes the kept chunks of an interrupted upload with the container: the row stays UPLOADING
+ * while the folder is empty (measured on the stage 2026-12-10: 19 of 50 chunks, a deploy, 0 chunks). Only the loss of a half upload, never a finished
+ * video; the person sends the file again. The root mount never matches: `//` is no prefix of an absolute path.
+ */
+export function videoTempDirMount(
+  dir: string,
+  mountinfo: string | null,
+): VideoTempDirMount {
+  if (mountinfo === null) return "unknown";
+  const target = resolve(dir);
+  let sawMountInfo = false;
+  for (const line of mountinfo.split("\n")) {
+    const parts = line.split(" - ");
+    if (parts.length < 2) continue;
+    const before = parts[0]!.split(" ");
+    const mountPoint = before[4];
+    const fileSystem = parts[1]!.split(" ")[0];
+    if (mountPoint === undefined || fileSystem === undefined) continue;
+    sawMountInfo = true;
+    const point = unescapeMountPoint(mountPoint);
+    if (NOT_PERSISTENT_FS.has(fileSystem)) continue;
+    if (target === point || target.startsWith(`${point}/`)) return "mounted";
+  }
+  return sawMountInfo ? "layer" : "unknown";
+}
+
+/** The sentence for the start log when the folder is on the layer, else null (a mounted folder and an unknown one are both quiet). */
+export function videoTempDirUnmountedWarning(
+  dir: string,
+  mountinfo: string | null,
+): string | null {
+  if (videoTempDirMount(dir, mountinfo) !== "layer") return null;
+  const target = resolve(dir);
+  return `the temp folder ${target} is NOT on a mounted volume: it lives on the container's own layer, so every redeploy deletes the kept chunks of interrupted uploads (the row stays UPLOADING with no chunks; the person must send the file again). Mount a named volume at ${target} (see docs/COOLIFY.md, Persistent volumes)`;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
