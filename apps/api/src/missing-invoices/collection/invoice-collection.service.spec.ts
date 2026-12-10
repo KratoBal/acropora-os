@@ -25,6 +25,7 @@ import type { SupplierRulesRepository } from "./supplier-rules.repository.js";
 import {
   INVOICE_COLLECTION_HEARTBEAT_MS,
   InvoiceCollectionService,
+  sameContentVerdict,
   type GoogleClientFactory,
 } from "./invoice-collection.service.js";
 import { STALE_RUN_AFTER_MS } from "./invoice-collection.repository.js";
@@ -76,6 +77,8 @@ function setup(input: {
   unassigned?: Buffer[];
   /** a promote közben döntöttek róla: null a visszatérése */
   promoteDecided?: boolean;
+  /** the Expected arrivals watcher's MAILBOX copies of the same bytes (status, kind): no review state */
+  mailboxCopies?: { buffer: Buffer; status: string; kind: string | null }[];
   failingUser?: string;
   failingCode?: string;
   failingDetail?: string;
@@ -149,12 +152,41 @@ function setup(input: {
     },
     touchRun: async (id: string) => void touched.push(id),
     verdictOf: async () => input.before ?? null,
-    documentByContent: async (sha: string) =>
-      knownShas.has(sha)
-        ? { id: "doc-known", reviewState: null }
-        : unassignedShas.has(sha)
-          ? { id: "doc-unassigned", reviewState: "UNASSIGNED" }
-          : null,
+    documentsByContent: async (sha: string) => [
+      ...(input.mailboxCopies ?? [])
+        .filter(
+          (c) => createHash("sha256").update(c.buffer).digest("hex") === sha,
+        )
+        .map((c, i) => ({
+          id: `doc-mailbox-${i}`,
+          reviewState: null,
+          status: c.status,
+          kind: c.kind,
+          origin: "MAILBOX",
+        })),
+      ...(knownShas.has(sha)
+        ? [
+            {
+              id: "doc-known",
+              reviewState: null,
+              status: "READ",
+              kind: "INVOICE",
+              origin: "COLLECTED_MAIL",
+            },
+          ]
+        : []),
+      ...(unassignedShas.has(sha)
+        ? [
+            {
+              id: "doc-unassigned",
+              reviewState: "UNASSIGNED",
+              status: "READ",
+              kind: "INVOICE",
+              origin: "COLLECTED_MAIL",
+            },
+          ]
+        : []),
+    ],
     refreshUnassignedReading: async (
       id: string,
       textReading: object,
@@ -1686,6 +1718,57 @@ describe("InvoiceCollectionService keeps what nothing ties (UNASSIGNED)", () => 
     );
   });
 
+  /*
+    THE SAME BYTES AS A SILENT MAILBOX COPY (task os-hianyzo-szamla-tartalom-duplikatum; Aquarioom CM9480, December 2026). WHAT
+    TURNS THIS RED: the collector drops its own copy as DUPLICATE because the Expected arrivals watcher kept the same PDF as a MAILBOX
+    document it could not read (FAILED) or read without a kind (no candidate: the invoice was lost and no screen showed it); or it
+    promotes the watcher's copy instead of storing its own; or a mailbox copy that counts (READ with a kind, superseded, a duplicate)
+    stops keeping the file out.
+  */
+  describe("the same bytes as a mailbox copy", () => {
+    for (const [status, kind] of [
+      ["FAILED", null],
+      ["READ", null],
+    ] as const)
+      it(`a silent MAILBOX copy (${status}, kind ${kind}) does not keep the collector's own copy out: it is stored, not promoted`, async () => {
+        const buffer = await untiedInvoice();
+        const { collection, stored, promoted, recorded } = setup({
+          environment: env(["GMAIL_FOXPOST"]),
+          messages: { "m-1": [{ fileName: "RE67456.pdf", buffer }] },
+          mailboxCopies: [{ buffer, status, kind }],
+        });
+        const counts = await collection.run("MANUAL");
+        // the fresh-store shape of the test above: one new document, its row written by the store, no duplicate
+        assert.deepEqual(
+          stored.map((d) => [d.fileName, d.unassigned]),
+          [["RE67456.pdf", true]],
+        );
+        assert.deepEqual(promoted, []);
+        assert.deepEqual(recorded, []);
+        assert.deepEqual(
+          [counts.duplicateCount, counts.unmatchedCount],
+          [0, 1],
+        );
+      });
+
+    for (const [status, kind] of [
+      ["READ", "PROFORMA"],
+      ["SUPERSEDED", "INVOICE"],
+      ["DUPLICATE", null],
+    ] as const)
+      it(`a MAILBOX copy that counts (${status}, kind ${kind}) still keeps it out as SAME_CONTENT`, async () => {
+        const buffer = await untiedInvoice();
+        const { collection, stored, reasons } = setup({
+          environment: env(["GMAIL_FOXPOST"]),
+          messages: { "m-1": [{ fileName: "RE67456.pdf", buffer }] },
+          mailboxCopies: [{ buffer, status, kind }],
+        });
+        await collection.run("MANUAL");
+        assert.deepEqual(stored, []);
+        assert.deepEqual(reasons, ["m-1/RE67456.pdf:DUPLICATE:SAME_CONTENT"]);
+      });
+  });
+
   describe("a read again copy that is stored but not tied", () => {
     it("stays as it is when it still ties to nothing: no second document, no promotion", async () => {
       const buffer = await untiedInvoice();
@@ -2110,5 +2193,82 @@ describe("InvoiceCollectionService accepts by a known supplier's rule", () => {
         label,
       );
     }
+  });
+});
+
+/*
+  sameContentVerdict, ALONE (task os-hianyzo-szamla-tartalom-duplikatum). WHAT TURNS THIS RED: a silent MAILBOX copy (FAILED, or READ
+  without a kind) keeps the file out again; a copy that counts stops keeping it out (a candidate, any human review state but
+  UNASSIGNED, a superseded or duplicate mailbox copy); an UNASSIGNED copy is no longer offered for promotion; or only the oldest copy
+  is weighed (a silent copy first and a candidate after it).
+*/
+describe("sameContentVerdict", () => {
+  const copy = (
+    over: Partial<Parameters<typeof sameContentVerdict>[0][number]>,
+  ) => ({
+    id: "c",
+    reviewState: null,
+    status: "READ",
+    kind: "INVOICE",
+    origin: "MAILBOX",
+    ...over,
+  });
+  it("no copy: not a duplicate, nothing to promote", () => {
+    assert.deepEqual(sameContentVerdict([]), {
+      duplicate: false,
+      unassigned: null,
+    });
+  });
+  it("a silent MAILBOX copy (FAILED, or READ without a kind) is no duplicate", () => {
+    for (const silent of [
+      copy({ status: "FAILED", kind: null }),
+      copy({ status: "FAILED" }),
+      copy({ kind: null }),
+      copy({ status: "LATE_CORRECTION", kind: null }),
+    ])
+      assert.deepEqual(
+        sameContentVerdict([silent]),
+        { duplicate: false, unassigned: null },
+        JSON.stringify(silent),
+      );
+  });
+  it("a copy that counts is a duplicate: a candidate by its read branch or its origin, a human review state, a superseded or duplicate mailbox copy", () => {
+    for (const counts of [
+      copy({}),
+      copy({ kind: "PROFORMA" }),
+      copy({ origin: "COLLECTED_MAIL", status: "FAILED", kind: null }),
+      copy({ reviewState: "SUGGESTED", status: "FAILED", kind: null }),
+      copy({ status: "SUPERSEDED", kind: null }),
+      copy({ status: "DUPLICATE", kind: null }),
+    ])
+      assert.equal(
+        sameContentVerdict([counts]).duplicate,
+        true,
+        JSON.stringify(counts),
+      );
+  });
+  it("every copy is weighed, not only the oldest: a silent one first and a candidate after it is a duplicate", () => {
+    assert.equal(
+      sameContentVerdict([
+        copy({ id: "old", status: "FAILED", kind: null }),
+        copy({ id: "new", origin: "COLLECTED_MAIL" }),
+      ]).duplicate,
+      true,
+    );
+  });
+  it("an UNASSIGNED copy is offered for promotion, also next to a silent mailbox copy", () => {
+    const unassigned = copy({
+      id: "u",
+      reviewState: "UNASSIGNED",
+      origin: "COLLECTED_MAIL",
+    });
+    assert.deepEqual(sameContentVerdict([unassigned]), {
+      duplicate: false,
+      unassigned,
+    });
+    assert.deepEqual(
+      sameContentVerdict([copy({ status: "FAILED", kind: null }), unassigned]),
+      { duplicate: false, unassigned },
+    );
   });
 });

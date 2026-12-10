@@ -112,6 +112,15 @@ const ruleRefusalData = (refusal: RuleRefusalRecord | null | undefined) => ({
 /** A dokumentum állapota, amíg a gyűjtő egy ember döntésére hagyja (`IncomingSupplierDocument.reviewState`). */
 export const UNASSIGNED = "UNASSIGNED";
 
+/** A stored copy of a collected file's bytes, as the duplicate check weighs it. */
+export interface ContentCopy {
+  id: string;
+  reviewState: string | null;
+  status: string;
+  kind: string | null;
+  origin: string;
+}
+
 /**
  * A SZÁMLA-BEGYŰJTÉS ADATBÁZIS-OLDALA.
  *
@@ -613,13 +622,21 @@ export class InvoiceCollectionRepository {
    * egy DUPLICATE (tárolt, döntött) vagy egy még nem párosodott (`UNASSIGNED`)
    * fájlt lát újra.
    */
-  async documentByContent(
-    sha256: string,
-  ): Promise<{ id: string; reviewState: string | null } | null> {
-    return this.database.incomingSupplierDocument.findFirst({
+  /**
+   * EVERY stored copy of the same bytes, the oldest first, with what decides whether it is a candidate (`queryExclusion` in
+   * missing-invoices.repository.ts): the collector's duplicate check weighs each (`sameContentVerdict`), not only the first.
+   */
+  async documentsByContent(sha256: string): Promise<ContentCopy[]> {
+    return this.database.incomingSupplierDocument.findMany({
       where: { sha256 },
       orderBy: { createdAt: "asc" },
-      select: { id: true, reviewState: true },
+      select: {
+        id: true,
+        reviewState: true,
+        status: true,
+        kind: true,
+        origin: true,
+      },
     });
   }
 
