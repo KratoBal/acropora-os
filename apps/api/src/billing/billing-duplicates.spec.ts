@@ -82,6 +82,30 @@ describe("one invoice, one row: the duplicate rules", () => {
     );
   });
 
+  // task os-bejovo-szallitonev-kulcs: GQKL3PZT-0002 came in twice as „Figma, Inc.” and „Figma Inc.” (2026-12-10, measured: the only such pair
+  // among the 319 live rows). WHAT TURNS THIS RED: punctuation or spacing makes two suppliers again; or a word that differs is dropped.
+  it("incoming, by name: punctuation, case and spacing are no other supplier; a different word is", () => {
+    const row = (id: string, supplierName: string) => ({
+      id,
+      documentNumber: "GQKL3PZT-0002",
+      supplierTaxNumber: null,
+      supplierName,
+    });
+    assert.deepEqual(
+      incomingDuplicates([
+        row("a", "Figma, Inc."),
+        row("b", "Figma Inc."),
+        row("c", "  FIGMA  inc "),
+      ]).map((g) => g.rows.map((r) => r.id)),
+      [["a", "b", "c"]],
+    );
+    assert.equal(
+      incomingDuplicates([row("a", "Figma Inc."), row("b", "Figma Labs Inc.")])
+        .length,
+      0,
+    );
+  });
+
   it("incoming calculation: a NAV row and its Számlázz.hu copy are one candidate, in either order", () => {
     const candidate = (
       id: string,
