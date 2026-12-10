@@ -13,6 +13,7 @@ import {
 } from "../common/inventory-movement-writer.js";
 import { withdrawPurchaseRow } from "../billing/purchase-incoming.js";
 import { receiptKey, rekeyReceipt } from "./purchase-invoice-edit.service.js";
+import { CORRECTION_REFERENCE_TYPE } from "./purchase-invoice-correction.service.js";
 import { releaseReservations } from "./project-reservation.service.js";
 
 /**
@@ -102,6 +103,35 @@ export class PurchaseInvoiceCancelService {
           unit: line.unit,
         });
       }
+      // the corrections made after the recording (a line linked later, a quantity corrected) count too: more arrived as a receipt, less as a take-out; the sign is the type's,
+      // a movement line stores the size only. What the cancel takes back is the NET of all of them.
+      const corrections = await tx.stockMovement.findMany({
+        where: {
+          referenceType: CORRECTION_REFERENCE_TYPE,
+          referenceId: id,
+          status: "POSTED",
+        },
+        select: {
+          id: true,
+          type: true,
+          lines: { select: { variantId: true, quantity: true, unit: true } },
+        },
+      });
+      for (const movement of corrections)
+        for (const line of movement.lines) {
+          const seen = received.get(line.variantId);
+          const signed =
+            movement.type === "RETURN_OUT"
+              ? line.quantity.negated()
+              : line.quantity;
+          received.set(line.variantId, {
+            quantity: (seen?.quantity ?? new Prisma.Decimal(0)).plus(signed),
+            unit: seen?.unit ?? line.unit,
+          });
+        }
+      // a product whose net is nothing (a line linked and its quantity taken out again) has nothing to take back
+      for (const [variantId, value] of [...received.entries()])
+        if (!value.quantity.greaterThan(0)) received.delete(variantId);
       const variantIds = [...received.keys()].sort();
       const variants = new Map(
         (
@@ -208,6 +238,14 @@ export class PurchaseInvoiceCancelService {
           where: { id: receipt.id },
           data: { status: "REVERSED" },
         });
+      }
+      // the corrections' own movements are taken back with the rest
+      if (corrections.length > 0)
+        await tx.stockMovement.updateMany({
+          where: { id: { in: corrections.map((movement) => movement.id) } },
+          data: { status: "REVERSED" },
+        });
+      if (variantIds.length > 0) {
         await postInventoryMovement(
           tx as unknown as InventoryMovementDatabase,
           {
