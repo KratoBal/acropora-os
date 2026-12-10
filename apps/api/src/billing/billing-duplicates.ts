@@ -11,7 +11,6 @@ import { invoiceNumberKey } from "./external-billing-one-row.js";
  * (`external-billing-merge.cli.ts`) both stand on it.
  */
 
-/** The first eight digits of a Hungarian tax number: the taxpayer itself. */
 /**
  * THE SUPPLIER'S NAME AS A KEY PART, when it has no tax number (task os-bejovo-szallitonev-kulcs): lower-case, and every run of characters
  * other than letters and digits one space. "Figma, Inc." and "Figma Inc." were two keys, so the same invoice GQKL3PZT-0002 came in twice
@@ -24,6 +23,7 @@ export const supplierNameKey = (name: string): string =>
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 
+/** The first eight digits of a Hungarian tax number: the taxpayer itself. */
 export const taxBase = (value: string | null | undefined): string =>
   (value ?? "").replace(/\D/g, "").slice(0, 8);
 
