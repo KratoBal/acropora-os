@@ -57,6 +57,7 @@ import {
   type MatchOutcome,
 } from "./missing-invoice-matching.js";
 import {
+  foldText,
   parsePaymentIntermediaries,
   type PaymentIntermediary,
 } from "./payment-intermediaries.js";
@@ -328,7 +329,8 @@ export class MissingInvoicesService {
   ): Promise<MissingInvoiceMonthDetail> {
     const computed = await this.compute();
     const computedMonth = computed.items.filter((item) => item.month === month);
-    const q = query.q?.trim().toLowerCase();
+    // accent-blind both ways (task os-hianyzo-kereses-ekezet): q=Bodis did not find „Bódis Nikolett” (2026-12-10), nor q=munkaber a „munkabér”
+    const q = query.q ? foldText(query.q.trim()).toLowerCase() : undefined;
     const tab = query.tab ?? "MISSING";
     // A „PDF HIÁNYZIK” ÁLLAPOT ÉS A „PDF NÉLKÜL” SZŰRŐ EGY FORRÁSBÓL JÖN (Balázs, 2026-12-01; acrobot 64088): a csomag döntéséből (packageCheck), a
     // lapozás ELŐTT. A sárga sáv és az állapot ezért nem térhet el egymástól.
@@ -353,6 +355,7 @@ export class MissingInvoicesService {
             item.amount,
             item.original?.amount ?? "",
           ]
+            .map((part) => foldText(part))
             .join(" ")
             .toLowerCase()
             .includes(q)),
