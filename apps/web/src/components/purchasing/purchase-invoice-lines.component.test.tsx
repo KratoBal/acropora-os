@@ -45,10 +45,14 @@ function withLine(overrides: Record<string, unknown>): Line {
   return { ...line, ...overrides } as unknown as Line;
 }
 
-function renderLines(lines: Line[], currency = "HUF") {
+function renderLines(
+  lines: Line[],
+  currency = "HUF",
+  status?: PurchaseInvoiceDetail["status"],
+) {
   return render(
     <PilotDataTable
-      columns={purchaseLineColumns(currency)}
+      columns={purchaseLineColumns(currency, status)}
       rows={lines}
       rowKey={(row) => row.id}
       rowTestId="purchase-line-row"
@@ -125,6 +129,32 @@ describe("purchaseLineColumns", () => {
       screen.getByText("Nincs készlethatás: nincs termékhez kötve"),
     ).toBeTruthy();
     expect(screen.queryByText(/Raktári:/)).toBeNull();
+  });
+
+  it("on a DRAFT invoice a linked line says the quantity arrives at the close, not that it is in the warehouse", () => {
+    renderLines([line], "HUF", "DRAFT");
+    expect(screen.getByText("Lezáráskor: 4 db")).toBeTruthy();
+    expect(screen.queryByText(/Raktári:/)).toBeNull();
+  });
+
+  it("on a posted invoice the linked line keeps Raktári, and the unlinked one still says no stock effect", () => {
+    renderLines(
+      [
+        line,
+        withLine({
+          id: "line-2",
+          variantId: undefined,
+          sourceDescription: "Kézi",
+        }),
+      ],
+      "HUF",
+      "POSTED",
+    );
+    expect(screen.getByText("Raktári: 4 db")).toBeTruthy();
+    expect(
+      screen.getByText("Nincs készlethatás: nincs termékhez kötve"),
+    ).toBeTruthy();
+    expect(screen.queryByText(/Lezáráskor/)).toBeNull();
   });
 
   it("a linked line still shows its warehouse quantity", () => {
