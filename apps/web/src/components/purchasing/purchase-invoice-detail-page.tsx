@@ -31,6 +31,7 @@ import { currencyLabel } from "@/lib/format/currency";
 
 import { PurchaseInvoiceScans } from "./purchase-invoice-scans";
 import { PurchaseInvoiceLineCorrectionForm } from "./purchase-invoice-line-correction-form";
+import { PurchaseInvoiceDraftBanner } from "./purchase-invoice-draft-banner";
 import { PurchaseInvoiceEditForm } from "./purchase-invoice-edit-form";
 import { PurchaseInvoiceCancelForm } from "./purchase-invoice-cancel-form";
 
@@ -244,26 +245,30 @@ export function PurchaseInvoiceDetailPage({
           <div className="flex flex-wrap gap-2">
             {detail && canManage && detail.status !== "CANCELLED" ? (
               <>
-                <PilotButton
-                  variant="secondary"
-                  onClick={() => {
-                    setCancelling(false);
-                    setCorrecting(false);
-                    setEditing(true);
-                  }}
-                >
-                  Adatok javítása
-                </PilotButton>
-                <PilotButton
-                  variant="secondary"
-                  onClick={() => {
-                    setCancelling(false);
-                    setEditing(false);
-                    setCorrecting(true);
-                  }}
-                >
-                  Tételek javítása
-                </PilotButton>
+                {detail.status === "POSTED" ? (
+                  <PilotButton
+                    variant="secondary"
+                    onClick={() => {
+                      setCancelling(false);
+                      setCorrecting(false);
+                      setEditing(true);
+                    }}
+                  >
+                    Adatok javítása
+                  </PilotButton>
+                ) : null}
+                {detail.status === "POSTED" ? (
+                  <PilotButton
+                    variant="secondary"
+                    onClick={() => {
+                      setCancelling(false);
+                      setEditing(false);
+                      setCorrecting(true);
+                    }}
+                  >
+                    Tételek javítása
+                  </PilotButton>
+                ) : null}
                 <PilotButton
                   variant="secondary"
                   onClick={() => {
@@ -299,6 +304,15 @@ export function PurchaseInvoiceDetailPage({
             setCancelling(false);
           }}
           onClose={() => setCancelling(false)}
+        />
+      ) : null}
+
+      {detail?.status === "DRAFT" ? (
+        <PurchaseInvoiceDraftBanner
+          token={token}
+          detail={detail}
+          canManage={canManage}
+          onClosed={setDetail}
         />
       ) : null}
 

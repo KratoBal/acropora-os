@@ -986,6 +986,7 @@ export type {
   ExpectedArrivalSource,
   PurchaseInvoiceLineCorrection,
   CorrectPurchaseInvoiceLinesInput,
+  ClosePurchaseInvoiceReceivingInput,
 } from "./purchasing.js";
 export {
   EXPECTED_ARRIVAL_LIST_PAGE_SIZE,

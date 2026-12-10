@@ -241,7 +241,14 @@ export interface CreatePurchaseInvoiceInput {
    * mentés ugyanabban a tranzakcióban RECEIVED-re állítja, és lekerül a listáról.
    */
   expectedArrivalId?: string;
+  /** Piszkozat: a számla megvan, de a készlet, az ár és a UNAS-küldés csak a „Bevételezés lezárása” után mozdul. Projektfoglalás piszkozaton nincs. */
+  draft?: boolean;
   lines: CreatePurchaseInvoiceLineInput[];
+}
+
+/** A piszkozat számla bevételezésének lezárása: a látott állapotra ír (409 STALE_WRITE, ha közben változott). */
+export interface ClosePurchaseInvoiceReceivingInput {
+  expectedUpdatedAt: string;
 }
 
 export interface ExchangeRateLookupResult {

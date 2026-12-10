@@ -268,6 +268,18 @@ időpontja (a szuperszedeált SUCCEEDED sorokat kiszűrve). `GET
 utolsó futása, worker fut-e stb. egy nézetben) a következő
 checkpointban készül el.
 
+## Beszállítói számla piszkozat és „Bevételezés lezárása” (2026-12-10)
+
+A beszerzési számla piszkozatként is menthető (`draft: true`, az `PurchaseInvoiceStatus.DRAFT` érték eddig nem volt használva). A piszkozat megvan a
+tételeivel, DE NEM MOZDÍT SEMMIT: nincs készletmozgás, nincs a termékre írt utolsó ár és beszállító, nincs UNAS-kimenő sor, nincs projektfoglalás (az
+utóbbit a szerver piszkozaton elutasítja). A NAV bejövő számla és a várható beérkezés a mentéskor lefoglalódik, mint a rögzítésnél.
+
+A „Bevételezés lezárása” (`POST /purchasing/invoices/:id/close-receiving`, `PurchaseInvoiceCloseService`) egyszer, a számla sorzárja alatt, a látott
+`updatedAt`-ra (409 `STALE_WRITE`) feladja a készletmozgást ugyanazzal a recepttel és kulccsal, mint a rögzítés (`PurchaseInvoiceRepository.postReceipt`,
+egy közös hely), majd `POSTED`-re állítja a számlát. A nem kötött tételek a lezárás után sem mozdítanak készletet. A második lezárás már nem piszkozatot
+talál, és megáll. A piszkozat sztornózható (nincs mit visszavenni); a többi olvasó (könyvelői csomag, hiányzó számlák, ajánlat-költség) eleve csak a
+`POSTED` számlát látja.
+
 ## UNAS webshoprendelések: delta-alapú készletkönyvelés és sztornó
 
 Fájl: `apps/api/src/orders/unas-order-sync/unas-order-sync.repository.ts`.
