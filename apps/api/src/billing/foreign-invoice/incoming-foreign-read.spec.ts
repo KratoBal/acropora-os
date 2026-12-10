@@ -12,6 +12,7 @@ import {
 import type {
   IncomingReviewService,
   AutoApproveReport,
+  SupersededReport,
   PendingReport,
 } from "./incoming-review.service.js";
 
@@ -179,11 +180,19 @@ describe("the scheduler run", () => {
       failed: 0,
       rows: [],
     }),
+    retireSuperseded: () => Promise<SupersededReport> = async () => ({
+      considered: 0,
+      superseded: 0,
+      retired: 0,
+      keptManual: 0,
+      rows: [],
+    }),
   ) => {
     const lines: string[] = [];
     const run = new IncomingForeignReadScheduler({
       readPending,
       autoApprovePending,
+      retireSuperseded,
     } as unknown as IncomingReviewService);
     const logger = {
       log: (m: string) => lines.push(`log ${m}`),
@@ -226,6 +235,29 @@ describe("the scheduler run", () => {
     assert.deepEqual(lines, [
       "log Foreign invoice reading: 1 new",
       "log Incoming auto-approval: 3 approved, 0 failed, 2 left to review",
+    ]);
+  });
+
+  it("then the readings a regular row superseded are retired; the log carries counts only (task os-arva-olvasat-lezaras)", async () => {
+    let applied: boolean | null = null;
+    const { run, lines } = scheduler(
+      async () => report({}),
+      undefined,
+      async (options?: { apply: boolean }) => {
+        applied = options?.apply ?? null;
+        return {
+          considered: 5,
+          superseded: 3,
+          retired: 2,
+          keptManual: 1,
+          rows: [],
+        };
+      },
+    );
+    assert.equal(await run.runOnce(), "APPLIED");
+    assert.equal(applied, true);
+    assert.deepEqual(lines, [
+      "log Incoming readings superseded by a regular row: 2 retired, 1 kept (edited by hand)",
     ]);
   });
 
