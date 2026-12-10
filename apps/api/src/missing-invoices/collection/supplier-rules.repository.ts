@@ -37,6 +37,8 @@ export interface AutoAcceptedRow {
   acceptedAt: Date;
   ruleId: string;
   textReading: Prisma.JsonValue;
+  /** no user on the acceptance: the collector itself */
+  automatic: boolean;
 }
 
 export const AUTO_ACCEPT_ACTION = "invoice-collection.supplier-rule-accepted";
@@ -262,6 +264,7 @@ export class SupplierRulesRepository {
         sender: true,
         receivedAt: true,
         reviewedAt: true,
+        reviewedByUserId: true,
         acceptedByRuleId: true,
         textReading: true,
       },
@@ -274,6 +277,7 @@ export class SupplierRulesRepository {
       acceptedAt: row.reviewedAt!,
       ruleId: row.acceptedByRuleId!,
       textReading: row.textReading,
+      automatic: row.reviewedByUserId === null,
     }));
   }
 

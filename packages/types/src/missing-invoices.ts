@@ -886,6 +886,8 @@ export interface AutoAcceptedView {
   invoiceNumber: string | null;
   gross: string | null;
   currency: string | null;
+  /** true: the collector accepted it by itself (no user); false: a person confirmed it in a rule's batch (task os-gyujto-di-szabalyok). */
+  automatic: boolean;
 }
 
 /** A visszavonás eredménye: UNDONE, vagy IN_USE (közben párosult/csatolták: előbb azt kell visszavonni). */
