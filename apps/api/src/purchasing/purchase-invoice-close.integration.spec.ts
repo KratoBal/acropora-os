@@ -7,6 +7,7 @@ import { Prisma, prisma } from "@acropora/database";
 import { integrationDatabaseGate } from "../common/integration-database.js";
 import { PurchaseInvoiceCancelService } from "./purchase-invoice-cancel.service.js";
 import { PurchaseInvoiceCloseService } from "./purchase-invoice-close.service.js";
+import { PurchaseInvoiceCorrectionService } from "./purchase-invoice-correction.service.js";
 import {
   PurchaseInvoiceRepository,
   type CreatePurchaseInvoiceLine,
@@ -27,6 +28,7 @@ describe(
     const repository = new PurchaseInvoiceRepository();
     const closing = new PurchaseInvoiceCloseService(repository);
     const cancels = new PurchaseInvoiceCancelService();
+    const corrections = new PurchaseInvoiceCorrectionService();
     let userId: string, supplierId: string, warehouseId: string;
     const productIds: string[] = [];
 
@@ -264,6 +266,39 @@ describe(
         0,
         "NO-REVERSAL-MOVEMENT",
       );
+    });
+
+    it("a draft's lines are corrected after the close, not before: the refusal says so and moves nothing", async () => {
+      const v = await variant("corr", "ACROPORA");
+      const draft = await record("corr", true, [{ quantity: 3 }]);
+      const lineId = (
+        await prisma.purchaseInvoiceLine.findFirstOrThrow({
+          where: { purchaseInvoiceId: draft.id },
+        })
+      ).id;
+      await assert.rejects(
+        corrections.correct(
+          draft.id,
+          {
+            expectedUpdatedAt: await fresh(draft.id),
+            lines: [{ lineId, variantId: v.id }],
+          },
+          userId,
+        ),
+        /lezárása után javíthatók/,
+        "DRAFT-CORRECTION-REFUSED",
+      );
+      assert.equal(await stockOf(v.id), "none");
+      await closing.closeReceiving(draft.id, await fresh(draft.id), userId);
+      await corrections.correct(
+        draft.id,
+        {
+          expectedUpdatedAt: await fresh(draft.id),
+          lines: [{ lineId, variantId: v.id }],
+        },
+        userId,
+      );
+      assert.equal(await stockOf(v.id), "3", "LINKED-AFTER-CLOSE");
     });
 
     it("the same number cannot be recorded while a draft holds it", async () => {
