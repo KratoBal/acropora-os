@@ -25,6 +25,9 @@ const OBSERVATION: ParcelStatusCodeObservation = {
     { code: "05", description: "Kézbesítve", parcels: 30 },
     { code: "02", description: "", parcels: 11 },
   ],
+  deliveredCodes: ["05"],
+  deliveredParcels: 30,
+  afterDelivered: [{ code: "23", parcels: 2 }],
 };
 
 const ENV_KEYS = [
@@ -170,6 +173,9 @@ describe("ParcelStatusObserveScheduler.observeStatus (the health endpoint's data
         gls.lastObserve?.empty,
         gls.lastObserve?.failed,
         gls.lastObserve?.observed,
+        gls.lastObserve?.deliveredCodes,
+        gls.lastObserve?.deliveredParcels,
+        gls.lastObserve?.afterDelivered,
         gls.lastAttempt?.outcome,
         gls.lastAttempt?.errorCode,
       ],
@@ -183,6 +189,9 @@ describe("ParcelStatusObserveScheduler.observeStatus (the health endpoint's data
           { code: "05", description: "Kézbesítve", parcels: 30 },
           { code: "02", description: "", parcels: 11 },
         ],
+        ["05"],
+        30,
+        [{ code: "23", parcels: 2 }],
         "ok",
         null,
       ],

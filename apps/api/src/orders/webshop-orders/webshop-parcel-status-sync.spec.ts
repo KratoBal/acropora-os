@@ -4,7 +4,10 @@ import { describe, it } from "node:test";
 import type { TrackingEvent } from "../../integrations/carriers/carrier.types.js";
 import {
   deliveredCodes,
+  deliveredNow,
+  harmlessAfterDeliveredCodes,
   OBSERVED_DESCRIPTION_MAX,
+  orderedEvents,
   describeSyncReport,
   syncParcelStatuses,
   type ParcelStatusSyncDeps,
@@ -587,5 +590,135 @@ describe("the schedule", () => {
     assert.equal(calls, 1);
     release();
     await first;
+  });
+});
+
+/*
+  THE LATEST EVENT DECIDES (task os-gls-zaras-legutobbi-esemeny; nautilus 70259, acrobot 70260). RED when: a delivered code followed by
+  a return or a failed event still closes (the 2026-12-10 rule, events.some); the events are judged in the carrier's order although every
+  one has a time; a harmless code after the delivery blocks the closing; a harmless code standing ALONE (no delivery before it) closes;
+  an empty delivered list closes anything.
+*/
+describe("the latest event decides the closing", () => {
+  const at = (status: string, iso: string): TrackingEvent => ({
+    status,
+    statusText: status,
+    at: new Date(iso),
+  });
+  const delivered = new Set(["05"]);
+  const closable = { status: "out_for_delivery", next: ["closed"] };
+
+  it("a return after the delivery does not close the order", async () => {
+    const deps = fake(
+      {
+        returned: [
+          at("01", "2026-12-01T08:00:00Z"),
+          at("05", "2026-12-02T08:00:00Z"),
+          at("23", "2026-12-03T08:00:00Z"),
+        ],
+        kept: [
+          at("01", "2026-12-01T08:00:00Z"),
+          at("05", "2026-12-02T08:00:00Z"),
+        ],
+      },
+      { returned: closable, kept: closable },
+    );
+    const report = await syncParcelStatuses(
+      deps,
+      { GLS_DELIVERED_STATUS_CODES: "05" },
+      NOW,
+    );
+    assert.deepEqual(deps.transitions, [["kept", "closed"]]);
+    assert.equal(report.waiting, 1);
+  });
+
+  it("the time orders the events, not the carrier's list: a delivery listed first but latest in time closes", () => {
+    const events = [
+      at("05", "2026-12-03T08:00:00Z"),
+      at("23", "2026-12-02T08:00:00Z"),
+    ];
+    assert.equal(deliveredNow(events, delivered), true);
+    assert.deepEqual(
+      orderedEvents(events).map((e) => e.status),
+      ["23", "05"],
+    );
+  });
+
+  it("without a time on every event the carrier's own order stands, and equal times keep it", () => {
+    assert.equal(deliveredNow([event("05"), event("23")], delivered), false);
+    assert.equal(deliveredNow([event("23"), event("05")], delivered), true);
+    const same = "2026-12-02T08:00:00Z";
+    assert.deepEqual(
+      orderedEvents([at("05", same), at("99", same)]).map((e) => e.status),
+      ["05", "99"],
+    );
+  });
+
+  it("a harmless code after the delivery is skipped; alone it never closes", () => {
+    const harmless = new Set(["92"]);
+    const after = [
+      at("05", "2026-12-02T08:00:00Z"),
+      at("92", "2026-12-02T09:00:00Z"),
+    ];
+    assert.equal(deliveredNow(after, delivered, harmless), true);
+    assert.equal(deliveredNow(after, delivered), false);
+    assert.equal(
+      deliveredNow([at("92", "2026-12-02T09:00:00Z")], delivered, harmless),
+      false,
+    );
+    assert.equal(
+      deliveredNow(
+        [...after, at("23", "2026-12-03T08:00:00Z")],
+        delivered,
+        harmless,
+      ),
+      false,
+    );
+  });
+
+  it("the harmless list reaches the sync from the environment, per carrier", async () => {
+    const parcels = {
+      o1: [at("05", "2026-12-02T08:00:00Z"), at("92", "2026-12-02T09:00:00Z")],
+    };
+    const without = fake(parcels, { o1: closable });
+    await syncParcelStatuses(
+      without,
+      { GLS_DELIVERED_STATUS_CODES: "05" },
+      NOW,
+    );
+    assert.deepEqual(without.transitions, []);
+    const withList = fake(parcels, { o1: closable });
+    await syncParcelStatuses(
+      withList,
+      {
+        GLS_DELIVERED_STATUS_CODES: "05",
+        GLS_HARMLESS_AFTER_DELIVERED_CODES: " 92 ,",
+      },
+      NOW,
+    );
+    assert.deepEqual(withList.transitions, [["o1", "closed"]]);
+    assert.deepEqual(
+      [
+        ...harmlessAfterDeliveredCodes(
+          { FOXPOST_HARMLESS_AFTER_DELIVERED_CODES: "X" },
+          "foxpost",
+        ),
+      ],
+      ["X"],
+    );
+    assert.deepEqual(
+      [
+        ...harmlessAfterDeliveredCodes(
+          { FOXPOST_HARMLESS_AFTER_DELIVERED_CODES: "X" },
+          "gls",
+        ),
+      ],
+      [],
+    );
+  });
+
+  it("with no delivered code nothing is delivered, whatever the events", () => {
+    assert.equal(deliveredNow([event("05")], new Set()), false);
+    assert.equal(deliveredNow([], delivered), false);
   });
 });

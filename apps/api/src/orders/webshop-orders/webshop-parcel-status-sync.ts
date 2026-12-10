@@ -5,7 +5,7 @@ import type { TrackingEvent } from "../../integrations/carriers/carrier.types.js
  * átvéve" = fulfilled, polling four times a day is fine unless a webhook is better).
  *
  * WHAT IT DOES. For the webshop orders whose GLS parcel exists, it asks the carrier for the parcel's events;
- * when one of them is a DELIVERED status, it moves the order to `closed` through the shop's own business
+ * when the LATEST of them is a DELIVERED status (`deliveredNow`), it moves the order to `closed` through the shop's own business
  * status rule (`POST /admin/order-business-status/:id`): only when the shop itself offers `closed` as the next
  * step of the order's current state (`next_statuses`). It never forces a transition and never invents one.
  *
@@ -94,6 +94,70 @@ export const deliveredCodes = (
       .map((code) => code.trim())
       .filter((code) => code !== ""),
   );
+
+/**
+ * CODES THAT MAY FOLLOW A DELIVERY WITHOUT UNDOING IT (task os-gls-zaras-legutobbi-esemeny, card 17fe0cfd; acrobot 70260): for example a
+ * carrier's internal confirmation after the delivered scan. Configuration (`GLS_HARMLESS_AFTER_DELIVERED_CODES`, a comma separated list),
+ * EMPTY BY DEFAULT: the code observer counts which codes follow a delivery (`afterDelivered`), and a person fills this from that data.
+ */
+export const HARMLESS_AFTER_DELIVERED_ENV: Record<ParcelSyncCarrier, string> = {
+  gls: "GLS_HARMLESS_AFTER_DELIVERED_CODES",
+  foxpost: "FOXPOST_HARMLESS_AFTER_DELIVERED_CODES",
+};
+
+/** The harmless-after-delivery codes the environment names for the carrier: trimmed, empty entries dropped. */
+export const harmlessAfterDeliveredCodes = (
+  env: NodeJS.ProcessEnv,
+  carrier: ParcelSyncCarrier = "gls",
+): ReadonlySet<string> =>
+  new Set(
+    (
+      (carrier === "foxpost"
+        ? env.FOXPOST_HARMLESS_AFTER_DELIVERED_CODES
+        : env.GLS_HARMLESS_AFTER_DELIVERED_CODES) ?? ""
+    )
+      .split(",")
+      .map((code) => code.trim())
+      .filter((code) => code !== ""),
+  );
+
+/**
+ * A parcel's events in the order they happened: by their time when EVERY event has one (stable, so equal times keep the carrier's order),
+ * else in the carrier's own order. The client does not sort (the MyGLS answer's order is not documented), so this is the one place that
+ * decides what "the latest event" means.
+ */
+export function orderedEvents(
+  events: readonly TrackingEvent[],
+): TrackingEvent[] {
+  if (events.some((event) => event.at === null)) return [...events];
+  return events
+    .map((event, index) => ({ event, index }))
+    .sort(
+      (a, b) =>
+        a.event.at!.getTime() - b.event.at!.getTime() || a.index - b.index,
+    )
+    .map(({ event }) => event);
+}
+
+/**
+ * IS THE PARCEL DELIVERED NOW (task os-gls-zaras-legutobbi-esemeny; nautilus 70259 on card 17fe0cfd): the LATEST event that is not a
+ * harmless after-delivery code is a delivered code. Until 2026-12-10 the sync closed on ANY delivered event, so a return or a failed attempt
+ * after a delivery (a parcel handed back to the sender) would still have closed the order. With no delivered code configured, never.
+ */
+export function deliveredNow(
+  events: readonly TrackingEvent[],
+  delivered: ReadonlySet<string>,
+  harmless: ReadonlySet<string> = new Set(),
+): boolean {
+  if (delivered.size === 0) return false;
+  const ordered = orderedEvents(events);
+  for (let i = ordered.length - 1; i >= 0; i--) {
+    const status = ordered[i]!.status;
+    if (harmless.has(status) && !delivered.has(status)) continue;
+    return delivered.has(status);
+  }
+  return false;
+}
 
 export interface BusinessStatusView {
   status: string;
@@ -201,6 +265,7 @@ export async function syncParcelStatuses(
   carrier: ParcelSyncCarrier = "gls",
 ): Promise<ParcelStatusSyncReport> {
   const codes = deliveredCodes(env, carrier);
+  const harmless = harmlessAfterDeliveredCodes(env, carrier);
   const notifyCustomer = notifyOnClose(env);
   const since = new Date(
     now.getTime() - SYNC_WINDOW_DAYS * 24 * 60 * 60 * 1000,
@@ -228,8 +293,7 @@ export async function syncParcelStatuses(
     try {
       const events = await deps.tracking(orderId);
       tallyParcelEvents(seen, events);
-      const delivered =
-        codes.size > 0 && events.some((event) => codes.has(event.status));
+      const delivered = deliveredNow(events, codes, harmless);
       if (!delivered) {
         report.waiting += 1;
         continue;
