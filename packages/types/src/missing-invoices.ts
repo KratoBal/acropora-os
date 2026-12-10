@@ -899,6 +899,28 @@ export type AutoAcceptUndoResult = "UNDONE" | "IN_USE";
 export type InvoiceCollectionSuggestionDecision = "ACCEPT" | "REJECT";
 
 /**
+ * A BANKI ADAT ELŐTT ÉRKEZETT JAVASLATOK (task os-javaslat-tomeges-elvetes, acrobot 70057): az első banki terhelés hónapjának első napja
+ * (`YYYY-MM-DD`, vagy `null`, ha nincs banki adat), és hány döntésre váró (`UNASSIGNED`) javaslat érkezett előtte. Azokhoz terhelés soha nem
+ * párosodhat: Balázs a 2026-08-ig tartó hónapokat lezártnak mondta (2026-10-01).
+ */
+export interface InvoiceCollectionBeforeBankData {
+  before: string | null;
+  count: number;
+}
+
+/** Az elvetés dátuma: az ennél korábban érkezett javaslatok mennek a „Nem számla” kupacba. */
+export interface InvoiceCollectionRejectBeforeInput {
+  before: string;
+}
+
+export interface InvoiceCollectionRejectBeforeResult {
+  /** ennyi került a kupacba (egyenként visszaállítható) */
+  rejected: number;
+  /** ennyiről közben már döntöttek: kimaradt */
+  skipped: number;
+}
+
+/**
  * A GYŰJTŐ ÍTÉLETEI (acrobot 35522, J55388): amit a levélgyűjtő egy fájlra
  * döntött. A tartalom nem szerepel benne, és a nem tárolt fájloké (UNMATCHED,
  * NOT_INVOICE, ...) nincs is meg az adatbázisban: csak az ítélet marad.

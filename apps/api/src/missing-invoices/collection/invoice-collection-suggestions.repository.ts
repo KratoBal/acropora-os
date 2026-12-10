@@ -280,6 +280,38 @@ export class InvoiceCollectionSuggestionsRepository {
     });
   }
 
+  /** Az első banki terhelés napja (a duplikátumnak jelölt sor nem számít, mint a Hiányzó számláknál), vagy `null`, ha nincs. */
+  async firstDebitDate(): Promise<Date | null> {
+    const first = await this.database.bankTransaction.findFirst({
+      where: { direction: "DEBIT", duplicateMarkedAt: null },
+      orderBy: [{ bookingDate: "asc" }],
+      select: { bookingDate: true },
+    });
+    return first?.bookingDate ?? null;
+  }
+
+  /** A banki adat előtti javaslatok együttes elvetésének naplósora (a soronkénti elvetés a saját naplósorát írja). */
+  async recordRejectedBefore(
+    userId: string,
+    before: string,
+    documentIds: readonly string[],
+  ): Promise<void> {
+    await this.database.auditLog.create({
+      data: {
+        userId,
+        action: "invoice-collection.suggestions-rejected-before",
+        entityType: "IncomingSupplierDocument",
+        // many documents: their ids are in the metadata, each has its own row from the reject
+        entityId: null,
+        metadata: {
+          before,
+          count: documentIds.length,
+          documentIds: [...documentIds],
+        },
+      },
+    });
+  }
+
   /**
    * ELVETÉS: a dokumentum NEM TÖRLŐDIK, hanem a „Nem számla” kupacba kerül (`NOT_INVOICE`, oka `REJECTED`), a PDF-jével együtt, és onnan
    * visszaállítható (`restore`) döntésre váró javaslattá (Balázs döntése 2026-12-05 08:47:57 UTC, Eldöntendő szál, msg 1578694409007010005;
