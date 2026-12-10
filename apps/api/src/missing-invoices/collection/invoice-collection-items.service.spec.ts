@@ -14,8 +14,10 @@ import {
   COLLECTION_RUNS_DEFAULT_LIMIT,
   COLLECTION_RUNS_MAX_LIMIT,
   InvoiceCollectionItemsService,
+  parseCursor,
   parseLimit,
   parseRunsLimit,
+  parseSearch,
 } from "./invoice-collection-items.service.js";
 
 function row(
@@ -38,10 +40,12 @@ function row(
 function setup(
   rows: CollectionItemRow[],
   counts: Array<{ verdict: string; count: number }> = [],
+  numberDocuments: string[] = [],
 ) {
-  const calls: { list: unknown[]; counts: unknown[] } = {
+  const calls: { list: unknown[]; counts: unknown[]; numbers: string[] } = {
     list: [],
     counts: [],
+    numbers: [],
   };
   const repository = {
     list: async (filter: unknown, take: number) => {
@@ -51,6 +55,10 @@ function setup(
     counts: async (source?: string) => {
       calls.counts.push(source);
       return counts;
+    },
+    numberDocumentIds: async (text: string) => {
+      calls.numbers.push(text);
+      return numberDocuments;
     },
   } as unknown as InvoiceCollectionItemsRepository;
   return { service: new InvoiceCollectionItemsService(repository), calls };
@@ -354,5 +362,61 @@ describe("InvoiceCollectionItemsService.runs", () => {
     assert.equal(parseRunsLimit(String(COLLECTION_RUNS_MAX_LIMIT)), 50);
     for (const bad of ["0", "51", "1.5", "abc"])
       assert.throws(() => parseRunsLimit(bad), BadRequestException, bad);
+  });
+});
+
+/*
+  LAPOZÁS ÉS KERESÉS (task os-begyujtes-sorok-lapozas, acrobot 69944: a 10-02 előtti sorok a 500-as ablak mögött voltak). MI PIROSÍT:
+  a csonka lista nem adja meg a következő oldal kurzorát, vagy az utolsó oldal is ad egyet; a kurzor nem a lap UTOLSÓ során áll; a
+  before nem jut el a repositoryig, vagy egy hibás before csendben az első oldalt adja; a keresés nem kéri le a számra illő
+  dokumentumokat, vagy egy egybetűs keresés átmegy; a szűrő nélküli hívás szűrője megváltozik.
+*/
+describe("InvoiceCollectionItemsService paging and search", () => {
+  it("a truncated page gives the next page's cursor, the last row of THIS page; the last page gives null", async () => {
+    const rows = [row(1), row(2), row(3)];
+    const cut = await setup(rows).service.list({ limit: "2" });
+    assert.equal(cut.truncated, true);
+    assert.equal(cut.nextBefore, `${rows[1]!.createdAt.toISOString()}_item-2`);
+    const all = await setup(rows).service.list({ limit: "3" });
+    assert.deepEqual([all.truncated, all.nextBefore], [false, null]);
+  });
+
+  it("before goes to the repository as a cursor; a malformed one is refused, not read as the first page", async () => {
+    const { service, calls } = setup([row(1)]);
+    await service.list({ before: "2026-10-02T11:25:10.995Z_cmabc123" });
+    assert.deepEqual(calls.list, [
+      {
+        filter: {
+          verdict: undefined,
+          source: undefined,
+          before: {
+            createdAt: new Date("2026-10-02T11:25:10.995Z"),
+            id: "cmabc123",
+          },
+        },
+        take: COLLECTION_ITEMS_DEFAULT_LIMIT + 1,
+      },
+    ]);
+    for (const bad of [
+      "2026-10-02",
+      "cmabc123",
+      "2026-13-40T99:00:00Z_x",
+      "2026-10-02T11:25:10Z_a b",
+    ])
+      assert.match(await rejects(service.list({ before: bad })), /before/);
+    assert.equal(parseCursor(undefined), undefined);
+  });
+
+  it("q asks for the stored documents with that number and searches with them; under 2 characters it is refused", async () => {
+    const { service, calls } = setup([row(1)], [], ["doc-9480"]);
+    await service.list({ q: " CM9480 " });
+    assert.deepEqual(calls.numbers, ["CM9480"]);
+    assert.deepEqual((calls.list[0] as { filter: unknown }).filter, {
+      verdict: undefined,
+      source: undefined,
+      q: { text: "CM9480", documentIds: ["doc-9480"] },
+    });
+    assert.match(await rejects(service.list({ q: "C" })), /2 és 64/);
+    assert.equal(parseSearch("   "), undefined);
   });
 });
