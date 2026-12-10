@@ -120,7 +120,10 @@ export class InvoiceCollectionSuggestionsService {
     @Optional()
     @Inject(INVOICE_COLLECTION_ENV)
     private readonly environment: NodeJS.ProcessEnv = process.env,
+    // the token said explicitly (task os-javaslat-terhelespar-di): a Pick<> type emits an `Object` token, which Nest cannot resolve, and
+    // with @Optional() the debit pair was silently never computed in live (2026-12-02 .. 12-10)
     @Optional()
+    @Inject(MissingInvoicesService)
     private readonly missing?: Pick<
       MissingInvoicesService,
       "openDebitsForSuggestions"
