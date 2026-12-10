@@ -64,6 +64,7 @@ export interface ParcelObserveStatus {
     observed: ParcelStatusCodeObservation["observed"];
     deliveredCodes: ParcelStatusCodeObservation["deliveredCodes"];
     deliveredParcels: number;
+    noTimeParcels: number;
     afterDelivered: ParcelStatusCodeObservation["afterDelivered"];
   } | null;
   /** the last attempt, successful or not; `errorCode` is a short code (STUB_MODE, BUSY, ...), never a message */
@@ -213,6 +214,7 @@ export class ParcelStatusObserveScheduler
         observed: observation.observed,
         deliveredCodes: observation.deliveredCodes,
         deliveredParcels: observation.deliveredParcels,
+        noTimeParcels: observation.noTimeParcels,
         afterDelivered: observation.afterDelivered,
       });
       this.lastTry.set(carrier, { at, outcome: "ok", errorCode: null });

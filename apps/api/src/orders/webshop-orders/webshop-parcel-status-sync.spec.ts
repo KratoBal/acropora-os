@@ -26,10 +26,12 @@ import {
   scheduler on without the exact switch value; an interval outside its bounds accepted.
 */
 const NOW = new Date("2026-11-04T10:00:00Z");
+// each event a minute after the previous one, so a list reads in time order (a closing needs a time on every event, #3413)
+let clock = Date.parse("2026-11-01T08:00:00Z");
 const event = (status: string, statusText = status): TrackingEvent => ({
   status,
   statusText,
-  at: null,
+  at: new Date((clock += 60_000)),
 });
 
 function fake(
@@ -639,17 +641,55 @@ describe("the latest event decides the closing", () => {
     ];
     assert.equal(deliveredNow(events, delivered), true);
     assert.deepEqual(
-      orderedEvents(events).map((e) => e.status),
+      orderedEvents(events)!.map((e) => e.status),
       ["23", "05"],
     );
   });
 
-  it("without a time on every event the carrier's own order stands, and equal times keep it", () => {
-    assert.equal(deliveredNow([event("05"), event("23")], delivered), false);
-    assert.equal(deliveredNow([event("23"), event("05")], delivered), true);
+  it("FAILS CLOSED without a usable time on every event: missing or unparsable, whatever the list order", async () => {
+    const noTime = (status: string): TrackingEvent => ({
+      status,
+      statusText: status,
+      at: null,
+    });
+    const invalid = (status: string): TrackingEvent => ({
+      status,
+      statusText: status,
+      at: new Date("not a date"),
+    });
+    // a delivery then a return, with no times: neither list order may close it
+    assert.equal(deliveredNow([noTime("05"), noTime("23")], delivered), false);
+    assert.equal(deliveredNow([noTime("23"), noTime("05")], delivered), false);
+    // one unparsable time among good ones is enough to stop it
+    assert.equal(
+      deliveredNow(
+        [
+          at("01", "2026-12-01T08:00:00Z"),
+          invalid("23"),
+          at("05", "2026-12-02T08:00:00Z"),
+        ],
+        delivered,
+      ),
+      false,
+    );
+    assert.equal(
+      orderedEvents([at("05", "2026-12-02T08:00:00Z"), invalid("23")]),
+      null,
+    );
+    const deps = fake({ o1: [noTime("01"), noTime("05")] }, { o1: closable });
+    const report = await syncParcelStatuses(
+      deps,
+      { GLS_DELIVERED_STATUS_CODES: "05" },
+      NOW,
+    );
+    assert.deepEqual(deps.transitions, []);
+    assert.equal(report.waiting, 1);
+  });
+
+  it("equal times keep the carrier's order", () => {
     const same = "2026-12-02T08:00:00Z";
     assert.deepEqual(
-      orderedEvents([at("05", same), at("99", same)]).map((e) => e.status),
+      orderedEvents([at("05", same), at("99", same)])!.map((e) => e.status),
       ["05", "99"],
     );
   });
@@ -718,7 +758,10 @@ describe("the latest event decides the closing", () => {
   });
 
   it("with no delivered code nothing is delivered, whatever the events", () => {
-    assert.equal(deliveredNow([event("05")], new Set()), false);
+    assert.equal(
+      deliveredNow([at("05", "2026-12-02T08:00:00Z")], new Set()),
+      false,
+    );
     assert.equal(deliveredNow([], delivered), false);
   });
 });

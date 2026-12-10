@@ -67,6 +67,7 @@ describe("observeParcelStatusCodes", () => {
       ],
       deliveredCodes: [],
       deliveredParcels: 0,
+      noTimeParcels: 4,
       afterDelivered: [],
     });
     const shown = JSON.stringify(result);
@@ -107,6 +108,11 @@ describe("the codes after a delivery", () => {
       ],
       R3: [at("01", "2026-12-01T08:00:00Z"), at("05", "2026-12-02T08:00:00Z")],
       R4: [at("01", "2026-12-01T08:00:00Z"), at("23", "2026-12-02T08:00:00Z")],
+      // a delivery and a return, one time unparsable: counted apart, its codes not read as "after"
+      R5: [
+        at("05", "2026-12-02T08:00:00Z"),
+        { status: "46", statusText: "46", at: new Date("not a date") },
+      ],
     };
     const result = await observeParcelStatusCodes(
       "gls",
@@ -117,6 +123,7 @@ describe("the codes after a delivery", () => {
     );
     assert.deepEqual(result.deliveredCodes, ["05"]);
     assert.equal(result.deliveredParcels, 3);
+    assert.equal(result.noTimeParcels, 1);
     assert.deepEqual(result.afterDelivered, [
       { code: "23", parcels: 2 },
       { code: "55", parcels: 1 },

@@ -27,6 +27,7 @@ const OBSERVATION: ParcelStatusCodeObservation = {
   ],
   deliveredCodes: ["05"],
   deliveredParcels: 30,
+  noTimeParcels: 4,
   afterDelivered: [{ code: "23", parcels: 2 }],
 };
 
@@ -175,6 +176,7 @@ describe("ParcelStatusObserveScheduler.observeStatus (the health endpoint's data
         gls.lastObserve?.observed,
         gls.lastObserve?.deliveredCodes,
         gls.lastObserve?.deliveredParcels,
+        gls.lastObserve?.noTimeParcels,
         gls.lastObserve?.afterDelivered,
         gls.lastAttempt?.outcome,
         gls.lastAttempt?.errorCode,
@@ -191,6 +193,7 @@ describe("ParcelStatusObserveScheduler.observeStatus (the health endpoint's data
         ],
         ["05"],
         30,
+        4,
         [{ code: "23", parcels: 2 }],
         "ok",
         null,

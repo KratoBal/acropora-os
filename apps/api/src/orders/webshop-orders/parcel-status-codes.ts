@@ -59,6 +59,11 @@ export interface ParcelStatusCodeObservation {
    * data for the harmless-after-delivery list (`GLS_HARMLESS_AFTER_DELIVERED_CODES`) and for the return codes the latest-event rule excludes.
    */
   afterDelivered: { code: string; parcels: number }[];
+  /**
+   * answered parcels with an event that has no usable time (missing or unparsable): their order is unknown, so the sync never closes
+   * them and they are left out of `deliveredParcels` and `afterDelivered`
+   */
+  noTimeParcels: number;
 }
 
 /**
@@ -105,6 +110,7 @@ export async function observeParcelStatusCodes(
   let answered = 0;
   let empty = 0;
   let deliveredParcels = 0;
+  let noTimeParcels = 0;
   const after = new Map<string, number>();
   // one after another: a few dozen read calls, and no burst at the carrier
   for (const parcelNumber of distinct) {
@@ -117,6 +123,10 @@ export async function observeParcelStatusCodes(
       answered += 1;
       tallyParcelEvents(seen, events);
       const ordered = orderedEvents(events);
+      if (!ordered) {
+        noTimeParcels += 1;
+        continue;
+      }
       const first = ordered.findIndex((event) => delivered.has(event.status));
       if (first >= 0) {
         deliveredParcels += 1;
@@ -142,6 +152,7 @@ export async function observeParcelStatusCodes(
     observed: observedFromTally(seen),
     deliveredCodes: [...delivered],
     deliveredParcels,
+    noTimeParcels,
     afterDelivered: [...after]
       .map(([code, parcels]) => ({ code, parcels }))
       .sort((a, b) => b.parcels - a.parcels || a.code.localeCompare(b.code)),

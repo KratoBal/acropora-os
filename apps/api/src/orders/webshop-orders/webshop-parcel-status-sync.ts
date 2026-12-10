@@ -121,21 +121,29 @@ export const harmlessAfterDeliveredCodes = (
       .filter((code) => code !== ""),
   );
 
+/** An event's time when it has a usable one: a missing time and an unparsable one (`new Date("x")`, Invalid Date) are both "no time". */
+const eventTime = (event: TrackingEvent): number | null => {
+  const time = event.at?.getTime();
+  return time === undefined || Number.isNaN(time) ? null : time;
+};
+
 /**
- * A parcel's events in the order they happened: by their time when EVERY event has one (stable, so equal times keep the carrier's order),
- * else in the carrier's own order. The client does not sort (the MyGLS answer's order is not documented), so this is the one place that
- * decides what "the latest event" means.
+ * A parcel's events in the order they happened, by their time (stable, so equal times keep the carrier's order), or NULL when any
+ * event has no usable time (barracuda, #3413 review). The carrier's list order is NOT a fallback: which way the MyGLS and Foxpost
+ * answers run (oldest or newest first) is not measured, and guessing it wrong brings back the very bug this fixes (an old delivery
+ * read as the latest event of a returned parcel).
  */
 export function orderedEvents(
   events: readonly TrackingEvent[],
-): TrackingEvent[] {
-  if (events.some((event) => event.at === null)) return [...events];
-  return events
-    .map((event, index) => ({ event, index }))
-    .sort(
-      (a, b) =>
-        a.event.at!.getTime() - b.event.at!.getTime() || a.index - b.index,
-    )
+): TrackingEvent[] | null {
+  const timed = events.map((event, index) => ({
+    event,
+    index,
+    time: eventTime(event),
+  }));
+  if (timed.some((t) => t.time === null)) return null;
+  return timed
+    .sort((a, b) => a.time! - b.time! || a.index - b.index)
     .map(({ event }) => event);
 }
 
@@ -143,6 +151,8 @@ export function orderedEvents(
  * IS THE PARCEL DELIVERED NOW (task os-gls-zaras-legutobbi-esemeny; nautilus 70259 on card 17fe0cfd): the LATEST event that is not a
  * harmless after-delivery code is a delivered code. Until 2026-12-10 the sync closed on ANY delivered event, so a return or a failed attempt
  * after a delivery (a parcel handed back to the sender) would still have closed the order. With no delivered code configured, never.
+ * FAILS CLOSED: when any event has no usable time the order of the events is unknown, so the parcel is not closed (a closing can mail
+ * the customer, `PARCEL_STATUS_SYNC_NOTIFY_CUSTOMER`); the code observer counts such parcels (`noTimeParcels`).
  */
 export function deliveredNow(
   events: readonly TrackingEvent[],
@@ -151,6 +161,7 @@ export function deliveredNow(
 ): boolean {
   if (delivered.size === 0) return false;
   const ordered = orderedEvents(events);
+  if (!ordered) return false;
   for (let i = ordered.length - 1; i >= 0; i--) {
     const status = ordered[i]!.status;
     if (harmless.has(status) && !delivered.has(status)) continue;
