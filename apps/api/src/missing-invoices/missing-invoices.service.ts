@@ -50,6 +50,7 @@ import {
   inWindow,
   matchMonth,
   mergeManualUploads,
+  paymentsCoverDocument,
   samePartner,
   shownNumber,
   type CandidateDocument,
@@ -738,15 +739,36 @@ export class MissingInvoicesService {
         .filter(({ debit }) => isCardTransaction(debit))
         .map(({ debit }) => debit.id),
     );
+    // per document, its payments that pay ONLY it, in a found state: an instalment plan is judged by their sum below
+    const instalments = new Map<
+      DocumentPairing,
+      {
+        payments: Parameters<typeof paymentsCoverDocument>[1][number][];
+        clean: boolean;
+      }
+    >();
     for (const item of computed.items) {
       const outcome = computed.outcomes.get(item.id);
-      const inFull =
-        (outcome?.state === "FOUND" || outcome?.state === "ORIGINAL_MISSING") &&
-        !outcome.amountDifference;
+      const found =
+        outcome?.state === "FOUND" || outcome?.state === "ORIGINAL_MISSING";
+      const inFull = found && !outcome!.amountDifference;
       for (const document of outcome?.documents ?? []) {
         const pairing = entry(document);
         pairing.paidInFull =
           (pairing.debits.length === 0 || pairing.paidInFull) && inFull;
+        const plan = instalments.get(pairing) ?? { payments: [], clean: true };
+        plan.clean = plan.clean && found && outcome!.documents.length === 1;
+        plan.payments.push({
+          amount: new Prisma.Decimal(item.amount),
+          currency: item.currency,
+          original: item.original
+            ? {
+                amount: new Prisma.Decimal(item.original.amount),
+                currency: item.original.currency,
+              }
+            : null,
+        });
+        instalments.set(pairing, plan);
         pairing.paperOriginal = pairing.paperOriginal || item.paperOriginal;
         pairing.debits.push({
           bookingDate: item.bookingDate,
@@ -757,6 +779,15 @@ export class MissingInvoicesService {
         });
       }
     }
+    // AZ ÖSSZEG DÖNT, HA TÖBB TERHELÉS FIZET EGY SZÁMLÁT (barracuda on #3387): két részlet, mindegyik csak ezt a számlát fizeti, Megvan
+    // állapotban: a számla akkor fizetett, ha a részletek összege a bruttója (a tétel saját eltérés-sora terhelésenkénti marad). Egy
+    // terhelésnél, vagy ha egy terhelés több számlát is fizet, a fenti terhelésenkénti szabály áll.
+    for (const [pairing, plan] of instalments)
+      if (plan.payments.length > 1 && plan.clean)
+        pairing.paidInFull = paymentsCoverDocument(
+          pairing.document,
+          plan.payments,
+        );
     // a bejövő számla sora szám ÉS szállító szerint is megtalálja
     // (paperOriginalOfRow); ha egy kulcshoz két párosítás tartozik, a JELÖLT nyer
     // (a csomag is minden jelöltet beír, a két felület nem mondhat mást)
