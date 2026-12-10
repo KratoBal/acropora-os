@@ -8,6 +8,7 @@ import {
   type CarrierClient,
 } from "../../integrations/carriers/carrier.types.js";
 import {
+  observeDeliveredCodes,
   observeParcelStatusCodes,
   type ParcelStatusCodeObservation,
 } from "./parcel-status-codes.js";
@@ -100,6 +101,7 @@ export class ParcelStatusCodesService {
         carrierReadOnly(setting) ? "live-read" : mode,
         numbers,
         (n) => client.tracking({ parcelNumber: n }),
+        observeDeliveredCodes(env, carrier),
       );
     } finally {
       this.running = false;
