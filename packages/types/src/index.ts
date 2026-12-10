@@ -987,6 +987,7 @@ export type {
 } from "./purchasing.js";
 export {
   EXPECTED_ARRIVAL_LIST_PAGE_SIZE,
+  PURCHASE_INVOICE_NEGATIVE_STOCK_CODE,
   PURCHASE_INVOICE_SORT_FIELDS,
 } from "./purchasing.js";
 export type {

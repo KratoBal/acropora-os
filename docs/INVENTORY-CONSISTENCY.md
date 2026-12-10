@@ -91,6 +91,24 @@ egy már megtörtént eseményt rögzítenek). A writer maga sosem tiltja a
 negatív eredményt - a `wentNegative` flaget visszaadja, a hívó dönt, mit
 kezd vele (POS: figyelmeztetés).
 
+**A beszállítói számla sztornója (2026-12-10).** A sztornó a beérkezett
+mennyiséget ellentétes mozgással (ADJUSTMENT) viszi ki, és ha egy termék
+készlete a sztornó után nulla alá menne (a készlet a leltárig nem valós,
+minden termék nulláról indult), a szerver `409`-et ad a
+`NEGATIVE_STOCK_CONFIRMATION_REQUIRED` kóddal és egy mondattal, ami megnevezi
+a terméket, a mostani készletet, a beérkezett mennyiséget és a sztornó utáni
+értéket. A `confirmNegativeStock: true` küldésével a sztornó elvégezhető: a
+tárolt sztornó-ok kiegészül a `[negatív készlet megerősítve: ...]` jegyzettel,
+az audit sor `negativeStockConfirmed` mezője a számokat viseli. A szabály CSAK
+arra az esetre szól, amikor a készletet SENKI MÁS nem foglalja: ha másik
+projekt foglalása is a készleten áll, a sztornó a megerősítéssel sem megy (a
+nulla alá vitel az ő foglalását törné). A kifizetett számla és a felhasznált
+projektfoglalás tiltása változatlan. A UNAS-gazdájú terméknél a sztornó mozgása
+új, ABSZOLÚT célértékű kimenő sort ír (negatívat is: a kijelzés ki van
+kapcsolva, a leltárig ez a szándékolt állapot), és a rögzítés még nyitott
+(PENDING/FAILED) sorát felváltja, tehát egy már visszavont +N nem megy ki
+később a UNAS-ba.
+
 ### Elhullás (2026-10-07)
 
 Az elhullási naplóba rögzített, rendszerbeli élőlény a készletből levonódik

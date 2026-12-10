@@ -115,7 +115,16 @@ export interface PurchaseInvoiceDetail extends PurchaseInvoiceSummary {
 /** Undoing a recorded invoice: why, in the person's words. */
 export interface CancelPurchaseInvoiceInput {
   reason: string;
+  /**
+   * The person has read which products' stock goes below zero and says yes (2026-12-10, Luca's half-recorded invoice: the stock is not real until the stocktake, every product
+   * started from 0). Without it a cancel that would leave a product negative is answered 409 with `PURCHASE_INVOICE_NEGATIVE_STOCK_CODE` and the sentence that names them.
+   */
+  confirmNegativeStock?: boolean;
 }
+
+/** The 409 `code` of a cancel that needs the person's yes because a product's stock would go below zero. */
+export const PURCHASE_INVOICE_NEGATIVE_STOCK_CODE =
+  "NEGATIVE_STOCK_CONFIRMATION_REQUIRED";
 
 /**
  * A lista sora. A `hasPdf` csak itt áll (kártya f7df5354): igaz, ha a számla

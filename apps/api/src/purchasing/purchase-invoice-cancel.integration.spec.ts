@@ -264,6 +264,125 @@ describe(
       );
     });
 
+    it("a cancel that would leave the stock below zero asks for a yes, names the product and the number, and goes ahead with it", async () => {
+      const v = await variant("negative", "ACROPORA");
+      const invoice = await record("negative", [
+        { variantId: v.id, sku: v.sku, quantity: 3 },
+      ]);
+      // two of the three were sold since: 1 on hand, 3 to take back = -2
+      await prisma.stockItem.updateMany({
+        where: { variantId: v.id, warehouseId },
+        data: { onHand: D(1) },
+      });
+      await assert.rejects(
+        cancels.cancel(invoice.id, "Fél számla", userId),
+        (error: unknown) => {
+          const body = (
+            error as { getResponse?: () => Record<string, unknown> }
+          ).getResponse?.();
+          return (
+            body?.code === "NEGATIVE_STOCK_CONFIRMATION_REQUIRED" &&
+            /készlete már kevesebb/.test(String(body?.message)) &&
+            String(body?.message).includes(v.sku) &&
+            /most 1, a sztornó után -2 lenne/.test(String(body?.message))
+          );
+        },
+        "NEGATIVE-NEEDS-YES",
+      );
+      // the refusal moved nothing
+      assert.deepEqual(
+        [(await stock(v.id)).onHand.toString(), await status(invoice.id)],
+        ["1", "POSTED"],
+      );
+      await cancels.cancel(invoice.id, "Fél számla", userId, {
+        confirmNegativeStock: true,
+      });
+      const saved = await prisma.purchaseInvoice.findUniqueOrThrow({
+        where: { id: invoice.id },
+      });
+      assert.deepEqual(
+        [(await stock(v.id)).onHand.toString(), saved.status],
+        ["-2", "CANCELLED"],
+        "NEGATIVE-CONFIRMED",
+      );
+      assert.match(
+        saved.cancelReason ?? "",
+        /^Fél számla \[negatív készlet megerősítve: /,
+      );
+      const audit = await prisma.auditLog.findFirstOrThrow({
+        where: {
+          entityType: "PurchaseInvoice",
+          entityId: invoice.id,
+          action: "purchase_invoice.cancelled",
+        },
+      });
+      const confirmed = (
+        audit.metadata as {
+          negativeStockConfirmed?: Array<{ sku: string; resulting: string }>;
+        }
+      ).negativeStockConfirmed;
+      assert.deepEqual(
+        confirmed?.map((item) => [item.sku, item.resulting]),
+        [[v.sku, "-2"]],
+      );
+    });
+
+    it("a yes does not pass what another project holds: below zero there would break THEIR hold", async () => {
+      const v = await variant("negative-others", "ACROPORA");
+      const invoice = await record("negative-others", [
+        { variantId: v.id, sku: v.sku, quantity: 5, reserve: 2 },
+      ]);
+      // 3 on hand, 5 to take back, and 7 held by another project (9 reserved, 2 ours)
+      await prisma.stockItem.updateMany({
+        where: { variantId: v.id, warehouseId },
+        data: { onHand: D(3), reserved: D(9) },
+      });
+      await assert.rejects(
+        cancels.cancel(invoice.id, "Más projekt fogja", userId, {
+          confirmNegativeStock: true,
+        }),
+        /készlete már kevesebb/,
+        "NEGATIVE-OTHERS-409",
+      );
+      assert.equal(await status(invoice.id), "POSTED");
+    });
+
+    it("a UNAS product at a confirmed negative cancel: the earlier +N push is superseded and the shop gets the new absolute, once", async () => {
+      const v = await variant("negative-unas", "UNAS");
+      await prisma.stockItem.create({
+        data: { variantId: v.id, warehouseId, onHand: D(0) },
+      });
+      const invoice = await record("negative-unas", [
+        { variantId: v.id, sku: v.sku, quantity: 3, syncToUnas: true },
+      ]);
+      // the receipt's push is still open (PENDING); then 2 are sold: 1 on hand
+      await prisma.stockItem.updateMany({
+        where: { variantId: v.id, warehouseId },
+        data: { onHand: D(1) },
+      });
+      await cancels.cancel(invoice.id, "Fél számla", userId, {
+        confirmNegativeStock: true,
+      });
+      const rows = await prisma.unasStockSyncOutbox.findMany({
+        where: { variantId: v.id, warehouseId },
+        orderBy: { createdAt: "asc" },
+      });
+      const open = rows.filter((row) =>
+        ["PENDING", "PROCESSING", "FAILED"].includes(row.status),
+      );
+      assert.deepEqual(
+        open.map((row) => row.targetOnHand.toString()),
+        ["-2"],
+        "ONE-OPEN-PUSH-AT-THE-NEW-ABSOLUTE",
+      );
+      assert.ok(
+        rows.some((row) =>
+          (row.resolutionNote ?? "").startsWith("superseded_by:"),
+        ),
+        "THE-RECEIPT-PUSH-IS-SUPERSEDED",
+      );
+    });
+
     it("stock another project holds stays held: the cancel is refused", async () => {
       const v = await variant("others", "ACROPORA");
       const invoice = await record("others", [
