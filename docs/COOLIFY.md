@@ -281,7 +281,7 @@ volume listed (`/data/mediatar-video-tmp`, next to `/data/document-store` and th
 measured. **The API now checks at its start whether the folder is on a mounted volume** (`/proc/self/mountinfo`) and logs an **error** naming the ACTUAL
 folder when it is not: the upload stays on, and the log says why a redeploy would cost the half uploads. Look for `is NOT on a mounted volume` in the API's
 start log after any change of the storage settings. The value of `MEDIATAR_VIDEO_TEMP_DIR` is not in the image (the Dockerfile only creates the folder) and
-the Coolify variable list shows it empty on both machines, so where the running process gets it is the first thing to find out.
+the Coolify variable list shows it empty on both machines, so where the running process gets it is the first thing to find out. **One request answers it, with no login and no access to this panel:** `GET /health` carries `videoUploadTemp` (`enabled`, `dir`: the folder the variable names, `storage`: `mounted` / `layer` / `unknown`). `layer` means a redeploy deletes the half uploads; `dir: null` means the variable is unset or not an absolute path (the code has NO default folder: the upload is then off).
 
 | Volume                   | Attached to | Mount path                 | Notes                                                                                                                                                            |
 | ------------------------ | ----------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-
 import { Logger } from "@nestjs/common";
 
 import { ImmichHttpUploader } from "../upload/immich-upload.client.js";
@@ -9,6 +7,7 @@ import type { VideoPreparer } from "./media-video-upload.preparer.js";
 import type { VideoUploadParts } from "./media-video-upload.service.js";
 import {
   VideoUploadStorage,
+  readMountinfo,
   videoTempDirProblem,
   videoTempDirUnmountedWarning,
 } from "./media-video-upload.storage.js";
@@ -19,15 +18,6 @@ import {
  * with its GPS). And the temp folder must be writable by this process, or the upload is OFF, loudly. A folder that is not on a mounted volume only logs an error: the
  * upload stays on, but a redeploy would take the kept chunks.
  */
-/** The text of `/proc/self/mountinfo`, or null where it does not exist (not Linux) or cannot be read. */
-function readMountinfo(): string | null {
-  try {
-    return readFileSync("/proc/self/mountinfo", "utf8");
-  } catch {
-    return null;
-  }
-}
-
 export function mediaVideoUploadPartsFromEnv(
   preparer: VideoPreparer | null,
   environment: NodeJS.ProcessEnv = process.env,

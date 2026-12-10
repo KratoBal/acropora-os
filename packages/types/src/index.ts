@@ -479,6 +479,23 @@ export interface DoseProjectionHealth {
   };
 }
 
+/**
+ * WHERE THE VIDEO UPLOAD KEEPS ITS CHUNKS, and whether that place survives a redeploy (2026-12-10): read without a login, from the process's own
+ * environment and `/proc/self/mountinfo`, so a deployment can be measured with one request and no access to the hosting panel. No secret is in it:
+ * a folder path and a word.
+ */
+export interface VideoUploadTempHealth {
+  /** `MEDIATAR_VIDEO_UPLOAD_ENABLED` is exactly "true" (the upload may still be off for another reason: the picture upload, the cleaner, an unwritable folder). */
+  enabled: boolean;
+  /** The folder `MEDIATAR_VIDEO_TEMP_DIR` names (an absolute path), or null when it is unset or not absolute. There is NO default folder in the code. */
+  dir: string | null;
+  /**
+   * `mounted`: the folder is at or under a mount point of a disk file system (a volume), so a redeploy keeps the chunks. `layer`: it is not, so a redeploy
+   * deletes them. `unknown`: no folder, or the mount table could not be read: no claim.
+   */
+  storage: "mounted" | "layer" | "unknown";
+}
+
 export interface HealthResponse {
   /**
    * A FUTO KIADAS AZONOSSAGA.
@@ -515,6 +532,8 @@ export interface HealthResponse {
    * reason to restart the API.
    */
   doseProjection?: DoseProjectionHealth | null;
+  /** Where the video upload keeps its chunks and whether that place survives a redeploy; `null` only if reading it failed. */
+  videoUploadTemp?: VideoUploadTempHealth | null;
 }
 
 export interface NavigationItem {

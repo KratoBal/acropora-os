@@ -17,6 +17,7 @@ import {
   ChunkTooLargeError,
   ChunkTooShortError,
   VideoUploadStorage,
+  videoTempDirMount,
   videoTempDirUnmountedWarning,
 } from "./media-video-upload.storage.js";
 
@@ -229,6 +230,13 @@ describe("videoTempDirUnmountedWarning", () => {
       ),
       null,
     );
+  });
+
+  it("the three answers: mounted, layer, unknown", () => {
+    assert.equal(videoTempDirMount(dir, info(layer, volumeAt(dir))), "mounted");
+    assert.equal(videoTempDirMount(dir, info(layer, proc)), "layer");
+    assert.equal(videoTempDirMount(dir, null), "unknown");
+    assert.equal(videoTempDirMount(dir, "not a mountinfo\n"), "unknown");
   });
 
   it("nothing to read says nothing: no mountinfo, an empty one, a text that is not mountinfo", () => {

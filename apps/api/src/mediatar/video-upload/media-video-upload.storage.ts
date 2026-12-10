@@ -3,6 +3,7 @@ import {
   createReadStream,
   createWriteStream,
   mkdirSync,
+  readFileSync,
   unlinkSync,
   writeFileSync,
   type Dirent,
@@ -62,19 +63,31 @@ function unescapeMountPoint(raw: string): string {
   );
 }
 
+/** What `/proc/self/mountinfo` says about a folder: on a mounted volume, only on the container's own layer, or nothing can be said. */
+export type VideoTempDirMount = "mounted" | "layer" | "unknown";
+
+/** The text of `/proc/self/mountinfo`, or null where it does not exist (not Linux) or cannot be read. */
+export function readMountinfo(): string | null {
+  try {
+    return readFileSync("/proc/self/mountinfo", "utf8");
+  } catch {
+    return null;
+  }
+}
+
 /**
- * IS THE TEMP FOLDER ON A MOUNTED VOLUME (checked once, at the start; `mountinfo` is the text of `/proc/self/mountinfo`, or null when it cannot be read).
- * Returns null when the folder is at or under a mount point of a disk file system, or when nothing can be said (no mountinfo); otherwise the sentence for the
- * start log. WHY: the folder is made in the image (`mkdir -p /data/mediatar-video-tmp`), so the write check above passes with NO volume behind it, and then
- * every redeploy takes the kept chunks of an interrupted upload with the container: the row stays UPLOADING while the folder is empty (measured on the
- * stage 2026-12-10: 19 of 49 chunks, a deploy, 0 chunks). Only the loss of a half upload, never a finished video; the person sends the file again.
- * The root mount (`/`) does not count: that is the container's own layer (see the loop).
+ * IS THE TEMP FOLDER ON A MOUNTED VOLUME (`mountinfo` is the text of `/proc/self/mountinfo`, or null when it cannot be read). `mounted`: the folder is at or
+ * under a mount point of a disk file system; `layer`: it is not (the root mount, memory and the container's overlay do not count); `unknown`: no mountinfo,
+ * or a text with no mount line in it: no claim either way. WHY: the folder is made in the image (`mkdir -p /data/mediatar-video-tmp`), so the write check
+ * above passes with NO volume behind it, and then every redeploy takes the kept chunks of an interrupted upload with the container: the row stays UPLOADING
+ * while the folder is empty (measured on the stage 2026-12-10: 19 of 50 chunks, a deploy, 0 chunks). Only the loss of a half upload, never a finished
+ * video; the person sends the file again. The root mount never matches: `//` is no prefix of an absolute path.
  */
-export function videoTempDirUnmountedWarning(
+export function videoTempDirMount(
   dir: string,
   mountinfo: string | null,
-): string | null {
-  if (mountinfo === null) return null;
+): VideoTempDirMount {
+  if (mountinfo === null) return "unknown";
   const target = resolve(dir);
   let sawMountInfo = false;
   for (const line of mountinfo.split("\n")) {
@@ -87,11 +100,18 @@ export function videoTempDirUnmountedWarning(
     sawMountInfo = true;
     const point = unescapeMountPoint(mountPoint);
     if (NOT_PERSISTENT_FS.has(fileSystem)) continue;
-    // the root mount never matches: `//` is no prefix of an absolute path (that is the container's own layer, or the host's disk)
-    if (target === point || target.startsWith(`${point}/`)) return null;
+    if (target === point || target.startsWith(`${point}/`)) return "mounted";
   }
-  // an empty or unparseable text says nothing: no claim either way
-  if (!sawMountInfo) return null;
+  return sawMountInfo ? "layer" : "unknown";
+}
+
+/** The sentence for the start log when the folder is on the layer, else null (a mounted folder and an unknown one are both quiet). */
+export function videoTempDirUnmountedWarning(
+  dir: string,
+  mountinfo: string | null,
+): string | null {
+  if (videoTempDirMount(dir, mountinfo) !== "layer") return null;
+  const target = resolve(dir);
   return `the temp folder ${target} is NOT on a mounted volume: it lives on the container's own layer, so every redeploy deletes the kept chunks of interrupted uploads (the row stays UPLOADING with no chunks; the person must send the file again). Mount a named volume at ${target} (see docs/COOLIFY.md, Persistent volumes)`;
 }
 
