@@ -271,6 +271,23 @@ not something a volume would fix (see the architecture review, Section 2A/2B).
 > variable plus one volume plus one marker file, and skipping either of the last
 > two is silent data loss rather than an error.
 
+**The video upload's temp folder is a volume too (2026-12-10).** `api` writes the chunks of an upload in progress to `MEDIATAR_VIDEO_TEMP_DIR`
+(`/data/mediatar-video-tmp`, the folder the image creates with the application's owner). Without a named volume mounted THERE, the chunks live on the
+container's own layer and **every redeploy deletes them**: the upload's row stays `UPLOADING` while its folder is empty, and the person must send the file
+again. Nothing fails at the write: the image has the folder, so the start's write check passes with no volume. Measured on 2026-12-10: the stage had NO
+such volume (only the document store's), and a stage deploy took an upload from 19 chunks to 0; the volume was then added on the stage, and a redeploy STILL
+took a test upload from 19 chunks to 0 (twice), so a volume listed in Coolify is not proof that the folder the API writes to is on it. Production has the
+volume listed (`/data/mediatar-video-tmp`, next to `/data/document-store` and the wallet file store); that it is the folder the running API uses was not
+measured. **The API now checks at its start whether the folder is on a mounted volume** (`/proc/self/mountinfo`) and logs an **error** naming the ACTUAL
+folder when it is not: the upload stays on, and the log says why a redeploy would cost the half uploads. Look for `is NOT on a mounted volume` in the API's
+start log after any change of the storage settings. The value of `MEDIATAR_VIDEO_TEMP_DIR` is not in the image (the Dockerfile only creates the folder) and
+the Coolify variable list shows it empty on both machines, so where the running process gets it is the first thing to find out.
+
+| Volume                   | Attached to | Mount path                 | Notes                                                                                                                                                            |
+| ------------------------ | ----------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Video upload temp folder | `api`       | `/data/mediatar-video-tmp` | Only when `MEDIATAR_VIDEO_UPLOAD_ENABLED=true`. One shared volume if the API ever runs in more than one instance; free space for 3x the largest video in flight. |
+| Document store           | `api`       | `/data/document-store`     | Only when `DOCUMENT_STORE_ROOT` is set (above): volume AND marker file.                                                                                          |
+
 Postgres and Redis must **not** be exposed on public ports — the local
 `docker-compose.yml` does this (`5432`/`6379` published to the host) for
 development convenience only; do not replicate that in Coolify's network
