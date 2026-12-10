@@ -30,8 +30,12 @@ import { releaseReservations } from "./project-reservation.service.js";
  *   - the stock of a received product is already below what arrived (part
  *     of it was sold or moved; the cancellation would go negative).
  *
- * The stock goes out as an opposite movement (ADJUSTMENT), never by deleting
- * the receipt: the ledger keeps both. The receipt is marked REVERSED, and its
+ * The stock goes out as an opposite movement, never by deleting the receipt:
+ * the ledger keeps both. Its type is RETURN_OUT, the receipt's mirror, so the
+ * ledger reconciliation reads its sign from the type, as it does for a
+ * correction's take-out (task os-beszerzes-sztorno-mozgastipus; until then it
+ * was an ADJUSTMENT, whose sign the ledger cannot read: `stock-ledger.util.ts`
+ * recognises those old ones by their `PURCHASE_INVOICE_CANCEL:` key). The receipt is marked REVERSED, and its
  * key, `PURCHASE_INVOICE:<supplier>:<number>`, is freed so the same number can
  * be recorded again (the number's uniqueness skips cancelled invoices).
  */
@@ -252,7 +256,7 @@ export class PurchaseInvoiceCancelService {
           {
             idempotencyKey: `PURCHASE_INVOICE_CANCEL:${id}`,
             movementNumber: `BESZSTORNO-${invoice.documentNumber}`,
-            type: "ADJUSTMENT",
+            type: "RETURN_OUT",
             warehouseId: invoice.warehouseId,
             referenceType: "PurchaseInvoice",
             referenceId: id,

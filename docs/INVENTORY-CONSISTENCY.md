@@ -274,6 +274,10 @@ A beszerzési számla piszkozatként is menthető (`draft: true`, az `PurchaseIn
 tételeivel, DE NEM MOZDÍT SEMMIT: nincs készletmozgás, nincs a termékre írt utolsó ár és beszállító, nincs UNAS-kimenő sor, nincs projektfoglalás (az
 utóbbit a szerver piszkozaton elutasítja). A NAV bejövő számla és a várható beérkezés a mentéskor lefoglalódik, mint a rögzítésnél.
 
+A sztornó a beérkezést és a javításokat `REVERSED`-re állítja, és a nettó beérkezett mennyiséget `RETURN_OUT` mozgással veszi vissza
+(`BESZSTORNO-`), így a főkönyv-egyeztetés a sztornó után is bizonyítható (a régi, `ADJUSTMENT`-tel írt sztornókról lásd a reconciliation
+szakasz (a) pontját).
+
 A „Bevételezés lezárása” (`POST /purchasing/invoices/:id/close-receiving`, `PurchaseInvoiceCloseService`) egyszer, a számla sorzárja alatt, a látott
 `updatedAt`-ra (409 `STALE_WRITE`) feladja a készletmozgást ugyanazzal a recepttel és kulccsal, mint a rögzítés (`PurchaseInvoiceRepository.postReceipt`,
 egy közös hely), majd `POSTED`-re állítja a számlát. A nem kötött tételek a lezárás után sem mozdítanak készletet. A második lezárás már nem piszkozatot
@@ -491,6 +495,18 @@ pontosan. Bármely (variantId, warehouseId) pár, amit valaha `ADJUSTMENT`
 mozgás érintett, `INVALID_LEDGER_DATA` - a ledger összege ott sosem
 állítható elméleti készletnek, még akkor sem, ha véletlenül egyezne az
 `onHand`-del.
+
+**Egy kimondott kivétel: a beszállítói számla régi sztornója** (task
+os-beszerzes-sztorno-mozgastipus, murena 60c1aa6b, 2026-12-10). A sztornó
+(`purchase-invoice-cancel.service.ts`) a bevezetésétől (#1620, 2026-10-08)
+`ADJUSTMENT` mozgást írt `PURCHASE_INVOICE_CANCEL:<számla>` kulccsal, mindig a
+beérkezett mennyiség negáltjával. Ennek az előjele tehát a kódból ismert, és a
+`stock-ledger.util.ts` `KNOWN_SIGN_ADJUSTMENT_KEY_PREFIXES` listája a kulcs
+alapján csökkentésnek olvassa (az egyeztetés ezért a mozgás kulcsát is lekéri).
+Adatmigráció nincs: a régi sorok változatlanok. 2026-12-10 óta a sztornó
+`RETURN_OUT`-ot ír, a rögzítés tükrét, aminek az előjele a típusból jön. A
+leltári `ADJUSTMENT` és minden más kulcsú `ADJUSTMENT` továbbra is
+kétértelmű.
 
 **b) Nem-ledgerelt történeti baseline.** A leltár "csak baseline" sora
 (`inventory-count.repository.ts`, `baselineOnlyLines` ág) közvetlenül,

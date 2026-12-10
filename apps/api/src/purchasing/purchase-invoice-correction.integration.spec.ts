@@ -249,7 +249,8 @@ describe(
       assert.deepEqual(
         after.map((m) => [m.type, m.status]).sort(),
         [
-          ["ADJUSTMENT", "POSTED"],
+          // the cancel's take-out is the receipt's mirror (task os-beszerzes-sztorno-mozgastipus)
+          ["RETURN_OUT", "POSTED"],
           ["PURCHASE_RECEIPT", "REVERSED"],
           ["PURCHASE_RECEIPT", "REVERSED"],
           ["RETURN_OUT", "REVERSED"],

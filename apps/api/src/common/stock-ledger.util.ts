@@ -79,6 +79,17 @@ export const SIGN_AMBIGUOUS_MOVEMENT_TYPES: ReadonlySet<string> = new Set([
   "ADJUSTMENT",
 ]);
 
+/// An ADJUSTMENT whose sign IS known from the code that wrote it, by its idempotency key (task os-beszerzes-sztorno-mozgastipus,
+/// murena's finding on card 60c1aa6b). The supplier invoice cancel wrote `ADJUSTMENT` under `PURCHASE_INVOICE_CANCEL:<id>` from its
+/// first version (#1620, 2026-10-08) until it was changed to `RETURN_OUT`: always the negated received quantity, so always a
+/// decrease. Recognised here so the products of the invoices cancelled before the change stay provable without a data migration.
+/// Only a prefix written by one known code path belongs here; a leltár (count) ADJUSTMENT stays ambiguous.
+export const KNOWN_SIGN_ADJUSTMENT_KEY_PREFIXES: Readonly<
+  Record<string, 1 | -1>
+> = Object.freeze({
+  "PURCHASE_INVOICE_CANCEL:": -1,
+});
+
 export interface LedgerMovementLine {
   variantId: string;
   quantity: Prisma.Decimal;
@@ -86,7 +97,23 @@ export interface LedgerMovementLine {
 
 export interface LedgerMovement {
   type: string;
+  /** The movement's idempotency key, when the caller has it: an ADJUSTMENT written by a known code path is provable by it. */
+  idempotencyKey?: string | null;
   lines: readonly LedgerMovementLine[];
+}
+
+/** The sign of a movement when it is provable, else `undefined`: by its type, or for an ADJUSTMENT by a known key prefix. */
+function provableSign(movement: LedgerMovement): 1 | -1 | undefined {
+  if (SIGN_AMBIGUOUS_MOVEMENT_TYPES.has(movement.type)) {
+    const key = movement.idempotencyKey ?? "";
+    const prefix = Object.keys(KNOWN_SIGN_ADJUSTMENT_KEY_PREFIXES).find((p) =>
+      key.startsWith(p),
+    );
+    return prefix === undefined
+      ? undefined
+      : KNOWN_SIGN_ADJUSTMENT_KEY_PREFIXES[prefix];
+  }
+  return LEDGER_PROVABLE_MOVEMENT_SIGN[movement.type];
 }
 
 export interface LedgerClassification {
@@ -118,11 +145,9 @@ export function classifyLedgerMovements(
   const unprovableVariantIds = new Set<string>();
 
   for (const movement of movements) {
-    const sign = LEDGER_PROVABLE_MOVEMENT_SIGN[movement.type];
-    const ambiguous =
-      sign === undefined || SIGN_AMBIGUOUS_MOVEMENT_TYPES.has(movement.type);
+    const sign = provableSign(movement);
     for (const line of movement.lines) {
-      if (ambiguous) {
+      if (sign === undefined) {
         unprovableVariantIds.add(line.variantId);
         continue;
       }

@@ -5,6 +5,11 @@ import { after, before, describe, it } from "node:test";
 import { Prisma, prisma } from "@acropora/database";
 
 import { integrationDatabaseGate } from "../common/integration-database.js";
+import {
+  postInventoryMovement,
+  type InventoryMovementDatabase,
+} from "../common/inventory-movement-writer.js";
+import { StockReconciliationRepository } from "../inventory/stock-reconciliation.repository.js";
 import { PurchaseInvoiceCancelService } from "./purchase-invoice-cancel.service.js";
 import { ProjectReservationService } from "./project-reservation.service.js";
 import {
@@ -165,7 +170,8 @@ describe(
         movements.map((m) => [m.type, m.status]),
         [
           ["PURCHASE_RECEIPT", "REVERSED"],
-          ["ADJUSTMENT", "POSTED"],
+          // the receipt's mirror, so the ledger reads its sign (task os-beszerzes-sztorno-mozgastipus)
+          ["RETURN_OUT", "POSTED"],
         ],
       );
       const saved = await prisma.purchaseInvoice.findUniqueOrThrow({
@@ -173,6 +179,80 @@ describe(
       });
       assert.equal(saved.cancelReason, "Rossz szállítóra rögzítve");
       assert.equal(saved.cancelledById, userId);
+    });
+
+    /*
+      THE LEDGER STAYS PROVABLE AFTER A CANCEL (task os-beszerzes-sztorno-mozgastipus; murena 60c1aa6b, measured on stage 2026-12-10: after a
+      cancel the product was INVALID_LEDGER_DATA). Read through the real reconciliation query, so the movement's key is selected for real.
+      RED WHEN: the cancel writes a sign-ambiguous type; an old cancel's ADJUSTMENT under its key is not recognised (the query or the
+      classifier); any other ADJUSTMENT becomes provable.
+    */
+    it("after a cancel, and after an old cancel written as an ADJUSTMENT, the product's ledger is provable; another ADJUSTMENT is not", async () => {
+      const reconcile = async (variantId: string) =>
+        new StockReconciliationRepository().reconcileByStockItemId(
+          (await stock(variantId)).id,
+        );
+
+      const fresh = await variant("ledger-new", "ACROPORA");
+      const invoice = await record("ledger-new", [
+        { variantId: fresh.id, sku: fresh.sku, quantity: 3 },
+      ]);
+      await cancels.cancel(invoice.id, "Főkönyv-próba", userId);
+      const afterCancel = await reconcile(fresh.id);
+      assert.deepEqual(
+        [
+          afterCancel?.ledgerProvable,
+          afterCancel?.ledgerExpectedOnHand,
+          afterCancel?.status,
+        ],
+        [true, "0", "CONSISTENT"],
+        "NEW-CANCEL-PROVABLE",
+      );
+
+      // the shape a cancel wrote before this change: the receipt, then an ADJUSTMENT taking it back under the cancel's key
+      // keyPrefix + the invoice's id is the key; the movement references the invoice, as an old cancel did (and the cleanup finds it)
+      const oldStyle = async (label: string, keyPrefix: string) => {
+        const v = await variant(label, "ACROPORA");
+        const recorded = await record(label, [
+          { variantId: v.id, sku: v.sku, quantity: 2 },
+        ]);
+        await prisma.$transaction((tx) =>
+          postInventoryMovement(tx as unknown as InventoryMovementDatabase, {
+            idempotencyKey: `${keyPrefix}${recorded.id}`,
+            movementNumber: `BESZSTORNO-${label}-${suffix}`,
+            type: "ADJUSTMENT",
+            warehouseId,
+            referenceType: "PurchaseInvoice",
+            referenceId: recorded.id,
+            performedById: userId,
+            occurredAt: new Date(),
+            note: "régi alakú sztornó",
+            sourceProcess: "PURCHASE_INVOICE",
+            lines: [
+              {
+                variantId: v.id,
+                sku: v.sku,
+                quantityDelta: D(-2),
+                unit: "db",
+                syncToUnas: false,
+              },
+            ],
+          }),
+        );
+        return reconcile(v.id);
+      };
+      const old = await oldStyle("ledger-old", "PURCHASE_INVOICE_CANCEL:");
+      assert.deepEqual(
+        [old?.ledgerProvable, old?.ledgerExpectedOnHand, old?.status],
+        [true, "0", "CONSISTENT"],
+        "OLD-CANCEL-PROVABLE",
+      );
+      const other = await oldStyle("ledger-other", "INVENTORY_COUNT:");
+      assert.deepEqual(
+        [other?.ledgerProvable, other?.status],
+        [false, "INVALID_LEDGER_DATA"],
+        "OTHER-ADJUSTMENT-STAYS-AMBIGUOUS",
+      );
     });
 
     it("the cancelled invoice's number can be recorded again, and its stock arrives", async () => {
