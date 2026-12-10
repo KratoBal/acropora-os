@@ -555,6 +555,20 @@ describe("MissingInvoicesService.month", () => {
     assert.equal((await tab("ALL")).length, 4);
   });
 
+  // task os-hianyzo-kereses-ekezet: q=Bodis did not find „Bódis Nikolett” (2026-12-10). WHAT TURNS THIS RED: the search folds only one side, or not at all
+  it("searches without regard to accents, both ways", async () => {
+    const { missing } = setup();
+    const partners = async (q: string) =>
+      (await missing.month("2026-08", { tab: "ALL", q })).items.map(
+        (i) => i.partner,
+      );
+    assert.deepEqual(await partners("masik"), ["Másik Bt."]);
+    assert.deepEqual(await partners("SZALLITO"), ["Szállító Kft."]);
+    assert.deepEqual(await partners("munkaber"), ["Nagy Anna"]);
+    assert.deepEqual(await partners("Másik"), ["Másik Bt."]);
+    assert.deepEqual(await partners("szállitó"), ["Szállító Kft."]);
+  });
+
   it("searches partner, narrative and amount, and pages on the server", async () => {
     const { missing } = setup();
     assert.deepEqual(
