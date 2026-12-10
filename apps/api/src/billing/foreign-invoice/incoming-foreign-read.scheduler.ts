@@ -107,6 +107,15 @@ export class IncomingForeignReadScheduler
         this.logger.log(
           `Incoming auto-approval: ${approved.approved} approved, ${approved.failed} failed, ${approved.considered - approved.approvable} left to review`,
         );
+      /*
+        A KIVÁLTOTT OLVASAT LEZÁRÁSA (task os-arva-olvasat-lezaras): amelyiknek a sora közben a feedbe került, vagy egy másik
+        példányát jóváhagyták, az a listán már nem látszik, és örökre ellenőrizendő maradna. A naplóba csak számok kerülnek.
+      */
+      const superseded = await this.reviews.retireSuperseded({ apply: true });
+      if (superseded.superseded)
+        this.logger.log(
+          `Incoming readings superseded by a regular row: ${superseded.retired} retired, ${superseded.keptManual} kept (edited by hand)`,
+        );
       return "APPLIED";
     } catch (error) {
       // a hibaüzenet számla-adatot hordozhat, ezért csak a fajtája megy a naplóba
