@@ -84,6 +84,11 @@ export interface PurchaseInvoiceScan {
  */
 export interface UpdatePurchaseInvoiceInput {
   supplierInvoiceNumber?: string;
+  /**
+   * The supplier: only on a DRAFT (nothing received yet, so no stock or cost is tied to it), a supplier of the invoice's own country kind, and not on a draft that a NAV invoice, an expected
+   * arrival or an approved incoming row is already tied to.
+   */
+  supplierId?: string;
   /** YYYY-MM-DD; only on a HUF invoice (a foreign one's rate came from it) */
   invoiceDate?: string;
   dueDate?: string | null;
