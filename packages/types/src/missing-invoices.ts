@@ -671,7 +671,9 @@ export interface InvoiceCollectionSuggestion {
   receivedAt: string | null;
   /**
    * Igaz, ha a `UNASSIGNED` fájl a figyelmeztetési határnál régebben vár
-   * döntésre (acrobot 35565). A Jev javaslata nem lehet régi ebben az értelemben.
+   * döntésre (acrobot 35565). A kor a fájl BEÉRKEZÉSÉTŐL számít (`receivedAt`),
+   * és csak annak hiányában a tárolástól: egy újraolvasás a régi fájlt újra
+   * tárolja. A Jev javaslata nem lehet régi ebben az értelemben.
    */
   stale: boolean;
   /** A Jev bizonyossága, 0..1, két tizedesre kerekítve. */

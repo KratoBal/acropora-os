@@ -72,9 +72,10 @@ export function toSuggestion(
   return {
     documentId: row.id,
     state: row.reviewState === "UNASSIGNED" ? "UNASSIGNED" : "SUGGESTED",
+    // from the day the file ARRIVED, not the day it was stored: a re-read stores an old file again (task os-javaslat-elavult-beerkezes)
     stale:
       row.reviewState === "UNASSIGNED" &&
-      now.getTime() - row.createdAt.getTime() >
+      now.getTime() - (row.receivedAt ?? row.createdAt).getTime() >
         UNASSIGNED_STALE_AFTER_DAYS * DAY_MS,
     fileName: row.fileName,
     sender: row.sender,

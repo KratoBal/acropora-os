@@ -58,6 +58,29 @@ describe("toSuggestion state and staleness", () => {
     assert.equal(toSuggestion(row("d", "UNASSIGNED", 200), NOW).stale, true);
   });
 
+  it("counts the age from the day the file arrived, the storing day only when that is missing (task os-javaslat-elavult-beerkezes)", () => {
+    // a re-read stored an old file again yesterday: it arrived 90 days ago, so it is stale
+    assert.equal(
+      toSuggestion(
+        row("f", "UNASSIGNED", 1, {
+          receivedAt: new Date(NOW.getTime() - 90 * DAY),
+        }),
+        NOW,
+      ).stale,
+      true,
+    );
+    // stored long ago, but it arrived 30 days ago: not stale
+    assert.equal(
+      toSuggestion(
+        row("g", "UNASSIGNED", 200, {
+          receivedAt: new Date(NOW.getTime() - 30 * DAY),
+        }),
+        NOW,
+      ).stale,
+      false,
+    );
+  });
+
   it("never calls a Jev suggestion stale, however old", () => {
     const suggestion = toSuggestion(
       row("e", "SUGGESTED", 200, { suggestionConfidence: "0.9" as never }),
