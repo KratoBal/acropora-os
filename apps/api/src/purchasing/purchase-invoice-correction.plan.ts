@@ -44,11 +44,18 @@ export interface PlannedLineChange {
   syncToUnas: boolean;
 }
 
+/**
+ * `draft`: the invoice has moved no stock yet, so the lines are free to edit (Balázs and Luca, 2026-12-10: until the receiving is closed the lines can be edited and linked): a linked
+ * line's product may be swapped, no change carries a stock difference (`delta` is zero), and there is no hold to respect. The close takes the FINAL lines.
+ */
 export function planLineCorrections(
   lines: readonly CorrectableLine[],
   corrections: readonly PurchaseInvoiceLineCorrection[],
   variants: ReadonlyMap<string, CorrectionVariant>,
+  options: { draft?: boolean } = {},
 ): PlannedLineChange[] {
+  const draft = options.draft === true;
+  const none = new Prisma.Decimal(0);
   const byId = new Map(lines.map((line) => [line.id, line]));
   const seen = new Set<string>();
   const planned: PlannedLineChange[] = [];
@@ -80,12 +87,16 @@ export function planLineCorrections(
         ? line.actualQuantity
         : new Prisma.Decimal(correction.actualQuantity);
 
-    if (correction.variantId !== undefined) {
-      if (line.variantId)
+    // on a draft, naming the product the line already has is no change of product
+    const productChange =
+      correction.variantId !== undefined &&
+      !(draft && correction.variantId === line.variantId);
+    if (productChange) {
+      if (line.variantId && !draft)
         throw new BadRequestException(
           `${nth} már termékhez kötött: a terméke itt nem cserélhető (sztornó és új rögzítés kell).`,
         );
-      const variant = variants.get(correction.variantId);
+      const variant = variants.get(correction.variantId!);
       if (!variant) throw new BadRequestException(`${nth}: ismeretlen termék.`);
       if (
         variant.catalogAuthority !== "UNAS" &&
@@ -100,12 +111,12 @@ export function planLineCorrections(
         );
       planned.push({
         lineId: line.id,
-        variantId: correction.variantId,
+        variantId: correction.variantId!,
         sku: variant.sku,
         link: true,
         quantityBefore: line.actualQuantity.toString(),
         quantityAfter: after.toString(),
-        delta: after,
+        delta: draft ? none : after,
         unit: line.unit.trim() || variant.unit,
         syncToUnas: variant.catalogAuthority === "UNAS",
       });
@@ -115,6 +126,23 @@ export function planLineCorrections(
     // a quantity change only
     const delta = after.minus(line.actualQuantity);
     if (delta.isZero()) continue;
+    if (draft) {
+      const variant = line.variantId ? variants.get(line.variantId) : undefined;
+      if (line.variantId && !variant)
+        throw new BadRequestException(`${nth}: a tétel terméke nem található.`);
+      planned.push({
+        lineId: line.id,
+        variantId: line.variantId,
+        sku: variant?.sku ?? null,
+        link: false,
+        quantityBefore: line.actualQuantity.toString(),
+        quantityAfter: after.toString(),
+        delta: none,
+        unit: line.unit,
+        syncToUnas: variant?.catalogAuthority === "UNAS",
+      });
+      continue;
+    }
     if (!line.variantId) {
       planned.push({
         lineId: line.id,

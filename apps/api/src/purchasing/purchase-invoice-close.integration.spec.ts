@@ -278,37 +278,94 @@ describe(
       );
     });
 
-    it("a draft's lines are corrected after the close, not before: the refusal says so and moves nothing", async () => {
-      const v = await variant("corr", "ACROPORA");
-      const draft = await record("corr", true, [{ quantity: 3 }]);
-      const lineId = (
-        await prisma.purchaseInvoiceLine.findFirstOrThrow({
-          where: { purchaseInvoiceId: draft.id },
-        })
-      ).id;
-      await assert.rejects(
-        corrections.correct(
-          draft.id,
-          {
-            expectedUpdatedAt: await fresh(draft.id),
-            lines: [{ lineId, variantId: v.id }],
-          },
-          userId,
-        ),
-        /lezárása után javíthatók/,
-        "DRAFT-CORRECTION-REFUSED",
-      );
-      assert.equal(await stockOf(v.id), "none");
-      await closing.closeReceiving(draft.id, await fresh(draft.id), userId);
+    it("a draft's lines are edited freely: link, quantity, product swap move NOTHING, and the close receives the FINAL lines", async () => {
+      const first = await variant("edit-1", "ACROPORA");
+      const second = await variant("edit-2", "ACROPORA");
+      const third = await variant("edit-3", "ACROPORA");
+      const draft = await record("edit", true, [
+        { variantId: first.id, sku: first.sku, quantity: 5 },
+        { variantId: second.id, sku: second.sku, quantity: 2 },
+        { quantity: 7 },
+      ]);
+      const rows = await prisma.purchaseInvoiceLine.findMany({
+        where: { purchaseInvoiceId: draft.id },
+      });
+      const lineOf = (variantId: string | null) =>
+        rows.find((r) => r.variantId === variantId)!.id;
+      // 1) quantity of a linked line, 2) a linked line's product swapped, 3) the unlinked line linked with a new quantity
       await corrections.correct(
         draft.id,
         {
           expectedUpdatedAt: await fresh(draft.id),
-          lines: [{ lineId, variantId: v.id }],
+          lines: [
+            { lineId: lineOf(first.id), actualQuantity: 9 },
+            { lineId: lineOf(second.id), variantId: third.id },
+            { lineId: lineOf(null), variantId: second.id, actualQuantity: 4 },
+          ],
         },
         userId,
       );
-      assert.equal(await stockOf(v.id), "3", "LINKED-AFTER-CLOSE");
+      assert.deepEqual(
+        [
+          await stockOf(first.id),
+          await stockOf(second.id),
+          await stockOf(third.id),
+        ],
+        ["none", "none", "none"],
+        "EDIT-MOVES-NOTHING",
+      );
+      assert.equal(
+        (await movementsOf(draft.id)).length,
+        0,
+        "NO-MOVEMENT-ON-EDIT",
+      );
+      assert.equal(
+        await prisma.productExtension.count({
+          where: { variantId: { in: [first.id, second.id, third.id] } },
+        }),
+        0,
+        "NO-PRICE-ON-EDIT",
+      );
+      const edited = await prisma.purchaseInvoiceLine.findMany({
+        where: { purchaseInvoiceId: draft.id },
+      });
+      const byQuantity = edited
+        .map((l) => [l.variantId, l.actualQuantity.toString()])
+        .sort((x, y) => String(x[0]).localeCompare(String(y[0])));
+      assert.deepEqual(
+        byQuantity,
+        [
+          [first.id, "9"],
+          [second.id, "4"],
+          [third.id, "2"],
+        ].sort((x, y) => String(x[0]).localeCompare(String(y[0]))),
+        "LINES-AS-EDITED",
+      );
+      // a stale editor is refused
+      await assert.rejects(
+        corrections.correct(
+          draft.id,
+          {
+            expectedUpdatedAt: new Date(0).toISOString(),
+            lines: [{ lineId: lineOf(first.id), actualQuantity: 1 }],
+          },
+          userId,
+        ),
+        /megváltozott/,
+        "STALE",
+      );
+      // the close receives the FINAL lines
+      await closing.closeReceiving(draft.id, await fresh(draft.id), userId);
+      assert.deepEqual(
+        [
+          await stockOf(first.id),
+          await stockOf(second.id),
+          await stockOf(third.id),
+        ],
+        ["9", "4", "2"],
+        "CLOSE-TAKES-FINAL-LINES",
+      );
+      assert.equal((await movementsOf(draft.id)).length, 1, "ONE-RECEIPT");
     });
 
     it("a draft is a real received invoice to the money and the documents: the incoming list and the collector's known numbers have it, a cancelled one is out", async () => {

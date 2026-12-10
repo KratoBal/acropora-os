@@ -204,6 +204,104 @@ describe("planLineCorrections", () => {
   });
 });
 
+describe("planLineCorrections on a DRAFT (nothing received yet)", () => {
+  const draft = { draft: true };
+  it("a linked line's product may be swapped, and no change carries a stock difference", () => {
+    const [change] = planLineCorrections(
+      [line({ variantId: "v1" })],
+      [{ lineId: "l1", variantId: "v2" }],
+      variants([
+        ["v1", variant()],
+        ["v2", variant({ sku: "V2" })],
+      ]),
+      draft,
+    );
+    assert.equal(change!.variantId, "v2");
+    assert.equal(change!.link, true);
+    assert.equal(change!.delta.toString(), "0");
+    assert.deepEqual(stockDeltasOf([change!]), []);
+  });
+
+  it("a quantity change on a linked line, even a reserved one, is a plain edit with no stock difference", () => {
+    const [change] = planLineCorrections(
+      [line({ variantId: "v1", reservations: 1 })],
+      [{ lineId: "l1", actualQuantity: 3 }],
+      variants(),
+      draft,
+    );
+    assert.equal(change!.quantityAfter, "3");
+    assert.equal(change!.delta.toString(), "0");
+    assert.equal(change!.link, false);
+  });
+
+  it("link plus quantity on an unlinked line: the line gets the product and the new quantity, nothing to receive yet", () => {
+    const [change] = planLineCorrections(
+      [line()],
+      [{ lineId: "l1", variantId: "v1", actualQuantity: 12 }],
+      variants(),
+      draft,
+    );
+    assert.deepEqual(
+      [change!.variantId, change!.quantityAfter, change!.delta.toString()],
+      ["v1", "12", "0"],
+    );
+  });
+
+  it("naming the product the line already has is no change; nothing else changing is refused", () => {
+    assert.throws(
+      () =>
+        planLineCorrections(
+          [line({ variantId: "v1" })],
+          [{ lineId: "l1", variantId: "v1" }],
+          variants(),
+          draft,
+        ),
+      /semmi nem változik/,
+    );
+  });
+
+  it("the rules about the product stay: a package product and an unclear authority are refused on a draft too", () => {
+    assert.throws(
+      () =>
+        planLineCorrections(
+          [line()],
+          [{ lineId: "l1", variantId: "v1" }],
+          variants([["v1", variant({ isPackageProduct: true })]]),
+          draft,
+        ),
+      /csomagtermék/,
+    );
+    assert.throws(
+      () =>
+        planLineCorrections(
+          [line({ variantId: "v0" })],
+          [{ lineId: "l1", variantId: "v1" }],
+          variants([
+            ["v0", variant()],
+            ["v1", variant({ catalogAuthority: null })],
+          ]),
+          draft,
+        ),
+      /besorolása nem egyértelmű/,
+    );
+  });
+
+  it("without the draft option the old rules hold: no swap on a linked line", () => {
+    assert.throws(
+      () =>
+        planLineCorrections(
+          [line({ variantId: "v1" })],
+          [{ lineId: "l1", variantId: "v2" }],
+          variants([
+            ["v1", variant()],
+            ["v2", variant({ sku: "V2" })],
+          ]),
+        ),
+      /már termékhez kötött/,
+    );
+  });
+});
+
 describe("stockDeltasOf", () => {
   it("two lines of one product add up in one movement line; zero and unlinked changes are left out", () => {
     const planned = planLineCorrections(
