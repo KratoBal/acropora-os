@@ -266,7 +266,12 @@ export class InvoiceCollectionService {
     this.dry = [];
     try {
       const counts = emptyCounts();
-      const { failed, paused } = await this.collectAll(sources, counts, true);
+      const { failed, paused } = await this.collectAll(
+        sources,
+        counts,
+        true,
+        true,
+      );
       const changes = this.dry;
       if (failed.length || paused.length)
         changes.push(
@@ -323,8 +328,16 @@ export class InvoiceCollectionService {
       const retryUnmatched =
         options.forceRetry ||
         (await this.repository.unmatchedRetryDue(new Date()));
+      // the same-content drops with no document: only when the rules changed (or a forced re-read), not the daily retry (Gmail quota)
+      const retrySameContent =
+        options.forceRetry || (await this.repository.rulesChanged());
       const { failed: failedSources, paused: pausedSources } =
-        await this.collectAll(sources, counts, retryUnmatched);
+        await this.collectAll(
+          sources,
+          counts,
+          retryUnmatched,
+          retrySameContent,
+        );
       const notes = [...failedSources, ...pausedSources];
       await this.repository.finishRun(
         runId,
@@ -349,6 +362,7 @@ export class InvoiceCollectionService {
     sources: InvoiceCollectionSourceConfig[],
     counts: InvoiceCollectionCounts,
     retryUnmatched: boolean,
+    retrySameContent = false,
   ): Promise<{ failed: string[]; paused: string[] }> {
     // a saját bankszámláink: futásonként egyszer, frissen
     this.ownAccountDigits = null;
@@ -357,7 +371,7 @@ export class InvoiceCollectionService {
     const pausedSources: string[] = [];
     for (const source of sources) {
       try {
-        await this.collect(source, counts, retryUnmatched);
+        await this.collect(source, counts, retryUnmatched, retrySameContent);
       } catch (error) {
         // egy forrás hibája (lejárt kulcs) a többit nem állítja meg
         const code =
@@ -458,6 +472,7 @@ export class InvoiceCollectionService {
     config: InvoiceCollectionSourceConfig,
     counts: InvoiceCollectionCounts,
     retryUnmatched: boolean,
+    retrySameContent = false,
   ): Promise<void> {
     const google = this.google({
       credentials: config.credentials,
@@ -469,6 +484,7 @@ export class InvoiceCollectionService {
         config.source,
         files.map((file) => file.id),
         retryUnmatched,
+        retrySameContent,
       );
       for (const file of files.filter((f) => !seen.has(f.id))) {
         let content: Buffer;
@@ -506,7 +522,12 @@ export class InvoiceCollectionService {
       config.user,
       invoiceCollectionMailQuery(invoiceCollectionDays(this.environment)),
     );
-    const seen = await this.repository.seen(config.source, ids, retryUnmatched);
+    const seen = await this.repository.seen(
+      config.source,
+      ids,
+      retryUnmatched,
+      retrySameContent,
+    );
     for (const id of ids.filter((messageId) => !seen.has(messageId))) {
       const message = await google.gmailPdfMessage(config.user, id);
       for (let i = 0; i < message.skippedTooLarge; i++) {

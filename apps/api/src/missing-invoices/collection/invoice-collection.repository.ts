@@ -156,15 +156,32 @@ export class InvoiceCollectionRepository {
     source: InvoiceCollectionSource,
     externalIds: readonly string[],
     retryUnmatched: boolean,
+    /**
+     * Also read again a file dropped as the SAME CONTENT with no document of its own (task os-begyujtes-ujrafeldolgozas): the duplicate
+     * rule changed in #3386, and a silent mailbox copy no longer drops it. Only when the rules version changed (`rulesChanged`).
+     */
+    retrySameContent = false,
   ): Promise<Set<string>> {
     if (externalIds.length === 0) return new Set();
     const rows = await this.database.invoiceCollectionItem.findMany({
       where: { source, externalId: { in: [...externalIds] } },
-      select: { externalId: true, verdict: true },
+      select: {
+        externalId: true,
+        verdict: true,
+        reason: true,
+        documentId: true,
+      },
     });
     const retry = new Set(
       rows
-        .filter((row) => retryUnmatched && row.verdict === "UNMATCHED")
+        .filter(
+          (row) =>
+            (retryUnmatched && row.verdict === "UNMATCHED") ||
+            (retrySameContent &&
+              row.verdict === "DUPLICATE" &&
+              row.reason === "SAME_CONTENT" &&
+              row.documentId === null),
+        )
         .map((row) => row.externalId),
     );
     return new Set(
@@ -181,6 +198,22 @@ export class InvoiceCollectionRepository {
    * 26752, U26/03861-SZ) vagy javított szabálytól. Ezért: naponta egyszer, és
    * ha az utolsó TELJES futás óta új terhelés, NAV-sor vagy feed-sor jött.
    */
+  /**
+   * Did the rules version change since the last complete run (task os-begyujtes-ujrafeldolgozas)? Then the files a rule may now judge
+   * otherwise are read again once: the unmatched ones (as `unmatchedRetryDue` does) and the same-content drops with no document. No run
+   * yet: false (everything is new then anyway).
+   */
+  async rulesChanged(): Promise<boolean> {
+    const last = await this.database.invoiceCollectionRun.findFirst({
+      where: { status: "APPLIED", errorCode: null },
+      orderBy: { startedAt: "desc" },
+      select: { rulesVersion: true },
+    });
+    return (
+      last !== null && last.rulesVersion !== INVOICE_COLLECTION_RULES_VERSION
+    );
+  }
+
   async unmatchedRetryDue(now: Date): Promise<boolean> {
     const last = await this.database.invoiceCollectionRun.findFirst({
       where: { status: "APPLIED", errorCode: null },

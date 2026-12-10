@@ -97,6 +97,8 @@ function setup(input: {
   debits?: string[];
   cardDebits?: CardDebit[];
   retryDue?: boolean;
+  /** the rules version changed since the last complete run (`rulesChanged`); false by default */
+  rulesChanged?: boolean;
   /** az újraolvasás-döntés addig vár, amíg ez fel nem oldódik (a futás közepe) */
   retryDueGate?: Promise<boolean>;
   /** az újraolvasás-döntés hibát dob: a forrásokon kívüli hiba */
@@ -130,6 +132,7 @@ function setup(input: {
   const finished: (string | null)[] = [];
   const failedFlags: boolean[] = [];
   const seenFlags: boolean[] = [];
+  const sameContentFlags: boolean[] = [];
   const gaps: (number | undefined)[] = [];
   const knownShas = new Set(
     (input.known ?? []).map((b) =>
@@ -142,10 +145,17 @@ function setup(input: {
     ),
   );
   const repository = {
-    seen: async (_source: string, ids: readonly string[], retry: boolean) => {
+    seen: async (
+      _source: string,
+      ids: readonly string[],
+      retry: boolean,
+      retrySameContent = false,
+    ) => {
       seenFlags.push(retry);
+      sameContentFlags.push(retrySameContent);
       return new Set(ids.filter((id) => (input.seen ?? []).includes(id)));
     },
+    rulesChanged: async () => input.rulesChanged ?? false,
     unmatchedRetryDue: async () => {
       if (input.retryDueThrows) throw new Error("adatbázis nem érhető el");
       return input.retryDueGate ?? input.retryDue ?? true;
@@ -313,6 +323,7 @@ function setup(input: {
     finished,
     failedFlags,
     seenFlags,
+    sameContentFlags,
     gaps,
   };
 }
@@ -2270,5 +2281,42 @@ describe("sameContentVerdict", () => {
       sameContentVerdict([copy({ status: "FAILED", kind: null }), unassigned]),
       { duplicate: false, unassigned },
     );
+  });
+});
+
+/*
+  A KIESETT SAME_CONTENT SOROK ÚJRAOLVASÁSA (task os-begyujtes-ujrafeldolgozas, acrobot 69950/69953). MI PIROSÍT: a verzióváltás nem
+  engedi újraolvasni a dokumentum nélküli SAME_CONTENT leveleket (a CM9480 és a CM9437 #3386 után is kiesve marad); vagy a napi
+  UNMATCHED-újraolvasás is újraolvassa őket (minden nap újra letöltené, a Gmail-kvóta); vagy a kényszerített vagy száraz újraértékelés
+  kihagyja őket.
+*/
+describe("InvoiceCollectionService re-reads the same-content drops only when the rules changed", () => {
+  const messages = { "m-1": [] as { fileName: string; buffer: Buffer }[] };
+  it("not by default, and not on the daily unmatched retry alone", async () => {
+    const { collection, sameContentFlags, seenFlags } = setup({
+      environment: env(["GMAIL_FOXPOST"]),
+      messages,
+      retryDue: true,
+    });
+    await collection.run("MANUAL");
+    assert.deepEqual([seenFlags, sameContentFlags], [[true], [false]]);
+  });
+  it("yes when the rules version changed since the last complete run", async () => {
+    const { collection, sameContentFlags } = setup({
+      environment: env(["GMAIL_FOXPOST"]),
+      messages,
+      rulesChanged: true,
+      retryDue: false,
+    });
+    await collection.run("MANUAL");
+    assert.deepEqual(sameContentFlags, [true]);
+  });
+  it("yes on a forced re-read (reevaluate --apply) and on the dry one", async () => {
+    const forced = setup({ environment: env(["GMAIL_FOXPOST"]), messages });
+    await forced.collection.reevaluate(true);
+    assert.deepEqual(forced.sameContentFlags, [true]);
+    const dry = setup({ environment: env(["GMAIL_FOXPOST"]), messages });
+    await dry.collection.reevaluate(false);
+    assert.deepEqual(dry.sameContentFlags, [true]);
   });
 });
