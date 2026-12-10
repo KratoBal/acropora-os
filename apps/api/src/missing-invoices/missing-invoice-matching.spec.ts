@@ -2973,3 +2973,73 @@ describe("a card-bound proforma yields to the real invoice of the same partner a
     );
   });
 });
+
+/*
+  A KÉZI PÁR ÖSSZEGELTÉRÉSE (task os-kezi-parositas-elteres). MI PIROSÍT: egy kézi pár, ahol a terhelés és a számlák összege a tűrésen túl
+  eltér, nem mutat eltérést (a 2026-10-08-i 1 979 Ft-os fizetés a 27 329 Ft-os számlához); vagy egy egyező kézi pár (több számla egy
+  fizetésben) eltérést kap; vagy a devizás terhelés nem az eredeti összeggel vetődik össze; vagy a bruttó nélküli dokumentum eltérést ad.
+*/
+describe("a manual pair says when the amount does not fit", () => {
+  it("1 979 HUF paid against a 27 329 HUF invoice: the difference is on the row, the pair stays", () => {
+    const d = debit({ amount: D(1979), counterpartyName: "SIMPLEP*dijnet" });
+    const invoice = doc({
+      gross: D(27329),
+      supplierName: "Fővárosi Csatornázási Művek Zrt.",
+    });
+    const o = run([d], [invoice], new Map([[d.id, [invoice.id]]])).get(d.id)!;
+    assert.equal(o.matchedBy, "MANUAL");
+    assert.deepEqual(
+      o.documents.map((x) => x.id),
+      [invoice.id],
+    );
+    assert.equal(o.amountDifference?.amount.toString(), "-25350");
+    assert.equal(o.amountDifference?.currency, "HUF");
+  });
+
+  it("one payment for three invoices that add up (the Díjnet card payment of 2026-09-07): no difference", () => {
+    const d = debit({ amount: D(62598) });
+    const docs = [
+      doc({ gross: D(25350) }),
+      doc({ gross: D(26366) }),
+      doc({ gross: D(10882) }),
+    ];
+    const o = run([d], docs, new Map([[d.id, docs.map((x) => x.id)]])).get(
+      d.id,
+    )!;
+    assert.equal(o.amountDifference, undefined);
+  });
+
+  it("a foreign-currency card payment is weighed by its original amount", () => {
+    const d = debit({
+      amount: D(7475),
+      original: { amount: D("20.00"), currency: "EUR" },
+    });
+    const fits = doc({ gross: D("20.00"), currency: "EUR" });
+    const short = doc({ gross: D("52.52"), currency: "EUR" });
+    assert.equal(
+      run([d], [fits], new Map([[d.id, [fits.id]]])).get(d.id)!
+        .amountDifference,
+      undefined,
+    );
+    const e = debit({
+      amount: D(7398),
+      original: { amount: D("20.00"), currency: "EUR" },
+    });
+    assert.equal(
+      run([e], [short], new Map([[e.id, [short.id]]]))
+        .get(e.id)!
+        .amountDifference?.amount.toString(),
+      "-32.52",
+    );
+  });
+
+  it("a document without a gross gives no difference (nothing to add up)", () => {
+    const d = debit({ amount: D(1979) });
+    const blank = doc({ gross: null });
+    assert.equal(
+      run([d], [blank], new Map([[d.id, [blank.id]]])).get(d.id)!
+        .amountDifference,
+      undefined,
+    );
+  });
+});

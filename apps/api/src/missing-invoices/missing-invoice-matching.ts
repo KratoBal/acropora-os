@@ -885,12 +885,19 @@ export function matchMonth(input: MatchMonthInput): Map<string, MatchOutcome> {
     if (!ids?.length) continue;
     const documents = [...new Set(ids.flatMap((id) => byId.get(id) ?? []))];
     documents.forEach((d) => used.add(d.id));
+    // A KÉZI PÁR IS MONDJA MEG, HA AZ ÖSSZEG NEM STIMMEL (task os-kezi-parositas-elteres, acrobot 69899): a 2026-10-08-i 1 979 Ft-os
+    // Díjnet-fizetés kézzel a 27 329 Ft-os 168987SZC26-hoz volt kötve, a tételen mégis „eltérés: -” állt, és a Bejövő számlák lap a
+    // számlát fizetettnek mutatta (`paidInFull`). Ugyanaz az összevetés, mint a szabálynál; a párt nem bontja, csak megmutatja.
+    const difference = documents.length
+      ? invoiceDifference(debit, documents)
+      : null;
     outcomes.set(debit.id, {
       state: stateOf(documents),
       documents,
       matchedBy: "MANUAL",
       reason: "kézzel párosítva",
       candidates: [],
+      ...(difference ? { amountDifference: difference } : {}),
     });
   }
 
