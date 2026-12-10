@@ -28,10 +28,17 @@ import {
 export const OBSERVE_DEFAULT_LIMIT = 20;
 export const OBSERVE_MAX_LIMIT = 50;
 
+/**
+ * THE MODE AS THE OPERATOR SET IT, not the carrier-system class (acrobot 70256): `live-read` (the live system, tracking only: no parcel is
+ * made or cancelled) used to be reported as `live`, which reads as "writes allowed". `carrierMode` still says `live` for the host; this adds
+ * the read-only fact, the same word the start-up line prints.
+ */
+export type ObserveMode = Exclude<CarrierMode, "stub"> | "live-read";
+
 export interface ParcelStatusCodeObservation {
   carrier: ParcelSyncCarrier;
   /** which carrier system answered: a stub never reaches here */
-  mode: Exclude<CarrierMode, "stub">;
+  mode: ObserveMode;
   /** distinct parcel numbers asked */
   asked: number;
   /** parcels the carrier answered with at least one event */
@@ -45,7 +52,7 @@ export interface ParcelStatusCodeObservation {
 
 export async function observeParcelStatusCodes(
   carrier: ParcelSyncCarrier,
-  mode: Exclude<CarrierMode, "stub">,
+  mode: ObserveMode,
   parcelNumbers: readonly string[],
   tracking: (parcelNumber: string) => Promise<TrackingEvent[]>,
 ): Promise<ParcelStatusCodeObservation> {

@@ -97,6 +97,34 @@ describe("ParcelStatusCodesService", () => {
     ]);
   });
 
+  it("reports the setting's own word: live-read (tracking only) is not shown as live (acrobot 70256)", async () => {
+    const readOnly = new ParcelStatusCodesService();
+    readOnly.parcelNumbers = async () => ["1"];
+    readOnly.clientFor = () => client([event("05", "Kézbesítve")]);
+    assert.equal(
+      (await readOnly.observe("gls", 5, { GLS_API_MODE: "live-read" })).mode,
+      "live-read",
+    );
+    assert.equal(
+      (await readOnly.observe("gls", 5, { GLS_API_MODE: "live" })).mode,
+      "live",
+    );
+    assert.equal(
+      (await readOnly.observe("gls", 5, { GLS_API_MODE: "test" })).mode,
+      "test",
+    );
+    // the Foxpost setting is read from its own variable
+    assert.equal(
+      (
+        await readOnly.observe("foxpost", 5, {
+          FOXPOST_API_MODE: "live-read",
+          GLS_API_MODE: "live",
+        })
+      ).mode,
+      "live-read",
+    );
+  });
+
   it("refuses the stub: its codes look like an answer and are not one", async () => {
     const service = new ParcelStatusCodesService();
     let asked = false;

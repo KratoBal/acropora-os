@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import type { TrackingEvent } from "../../integrations/carriers/carrier.types.js";
 import {
   deliveredCodes,
+  OBSERVED_DESCRIPTION_MAX,
   describeSyncReport,
   syncParcelStatuses,
   type ParcelStatusSyncDeps,
@@ -383,6 +384,41 @@ describe("the batch and the observed text", () => {
     assert.equal(two.observed[0]!.parcels, 2);
   });
 
+  it("a long general description shows past the old 40 characters (up to 120), and only where it repeats", async () => {
+    const text =
+      "Csomagod (vissza)kézbesítve lett, a címzett vagy a feladó átvette a csomagot a csomagautomatából.";
+    assert.ok(text.length > 40 && text.length < 120);
+    const three = await syncParcelStatuses(
+      fake({
+        o1: [event("RECEIVE", text)],
+        o2: [event("RECEIVE", text)],
+        o3: [event("RECEIVE", text)],
+      }),
+      {},
+      NOW,
+    );
+    assert.equal(three.observed[0]!.description, text);
+    // one parcel with the same long text: still hidden, however long the cap
+    const one = await syncParcelStatuses(
+      fake({ o1: [event("RECEIVE", text)] }),
+      {},
+      NOW,
+    );
+    assert.equal(one.observed[0]!.description, "");
+    // and the cap itself holds: nothing past 120 characters
+    const long = "x".repeat(300);
+    const cut = await syncParcelStatuses(
+      fake({
+        o1: [event("RECEIVE", long)],
+        o2: [event("RECEIVE", long)],
+        o3: [event("RECEIVE", long)],
+      }),
+      {},
+      NOW,
+    );
+    assert.equal(cut.observed[0]!.description.length, 120);
+  });
+
   it("the same parcel repeating a description does not count three times", async () => {
     const report = await syncParcelStatuses(
       fake({
@@ -404,7 +440,11 @@ describe("the batch and the observed text", () => {
     };
     const report = await syncParcelStatuses(fake(ids), {}, NOW);
     const description = report.observed[0]!.description;
-    assert.ok(description.length > 0 && description.length <= 40, description);
+    // the cap was 40 and is 120 now (acrobot 70256): the text here is longer than 40 and still one clean line
+    assert.ok(
+      description.length > 0 && description.length <= OBSERVED_DESCRIPTION_MAX,
+      description,
+    );
     assert.doesNotMatch(description, /[\u0000-\u001f\u007f]/);
     assert.doesNotMatch(describeSyncReport(report), /^Hamis sor/m);
   });

@@ -52,11 +52,15 @@ export const SYNC_WINDOW_DAYS = 30;
 /** At most this many parcels per run. */
 export const SYNC_BATCH = 200;
 /**
+ * RAISED FROM 40 TO 120 (2026-12-10, acrobot 70256, card 17fe0cfd): the first live observation cut the Foxpost RECEIVE text at "...a címz",
+ * and whether it also covers a parcel handed back to the sender could not be told from the stub. The text still shows only where it
+ * repeats on several parcels (`OBSERVED_DESCRIPTION_MIN_PARCELS`), so a longer cap cannot carry one recipient's name.
+ *
  * The carrier's description is logged SHORT and without control characters: which MyGLS field the text is
  * (the general description of the status, or a free additional field that could carry a recipient's name
  * or a signature) is not verified, so the observe mode keeps only what identifies a status.
  */
-export const OBSERVED_DESCRIPTION_MAX = 40;
+export const OBSERVED_DESCRIPTION_MAX = 120;
 /**
  * A DESCRIPTION IS REPORTED ONLY WHEN IT REPEATS ON THIS MANY DIFFERENT PARCELS (barracuda, #2136 review).
  * A general description ("delivered") repeats on many parcels; a text carrying a recipient's name or an
