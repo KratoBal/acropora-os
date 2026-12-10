@@ -237,6 +237,75 @@ describe("InvoiceCollectionSuggestionsService: the suggestions before the bank d
   });
 });
 
+/*
+  A HATÁR BUDAPESTI NAP, ÉS A DÖNTÉS A LAP MÁSOLAT-KÖRÉT VISZI (task os-javaslat-hatar-es-masolatkor, barracuda 70092). MI PIROSÍT: ha a hónap
+  első napján Budapest szerint éjfél után érkezett fájl a határ előttinek számít (UTC szerint még az előző nap), vagy az előző nap késő estéje
+  nem; ha a tételenkénti elvetés vagy elfogadás a bájtra azonos, szám nélküli másolatot nem viszi (a lista egy sornak mutatja).
+*/
+describe("InvoiceCollectionSuggestionsService: the Budapest day and the list's copies", () => {
+  const USER = { id: "user-1" } as never;
+  it("a file that arrived after midnight in Budapest on the bank data's first day is not before it; one the evening before is", async () => {
+    const rejected: string[] = [];
+    const repository = {
+      list: async () => [
+        // 2026-09-01 00:30 in Budapest (CEST), still 08-31 in UTC
+        row("after-midnight", "UNASSIGNED", 1, {
+          receivedAt: new Date("2026-08-31T22:30:00.000Z"),
+        }),
+        // 2026-08-31 23:30 in Budapest
+        row("evening-before", "UNASSIGNED", 1, {
+          receivedAt: new Date("2026-08-31T21:30:00.000Z"),
+        }),
+      ],
+      firstDebitDate: async () => new Date("2026-09-03T00:00:00.000Z"),
+      reject: async (id: string) => {
+        rejected.push(id);
+        return true;
+      },
+      recordRejectedBefore: async () => {},
+    } as unknown as InvoiceCollectionSuggestionsRepository;
+    const service = new InvoiceCollectionSuggestionsService(repository);
+    assert.deepEqual(await service.beforeBankData(), {
+      before: "2026-09-01",
+      count: 1,
+    });
+    await service.rejectBefore("2026-09-01", USER);
+    assert.deepEqual(rejected, ["evening-before"]);
+  });
+
+  it("a single reject and accept take the copy the list shows: the same bytes, no number read", async () => {
+    const sameBytes = { sha256: "sha-same", textReading: {} } as never;
+    const calls: [string, string, readonly string[]][] = [];
+    const repository = {
+      list: async () => [
+        row("main", "UNASSIGNED", 2, sameBytes),
+        row("copy", "UNASSIGNED", 3, sameBytes),
+      ],
+      receiptsOf: async () => [],
+      notInvoiceCount: async () => 0,
+      reject: async (id: string, _user: string, copyIds: readonly string[]) => {
+        calls.push(["reject", id, copyIds]);
+        return true;
+      },
+      accept: async (id: string, _user: string, copyIds: readonly string[]) => {
+        calls.push(["accept", id, copyIds]);
+        return true;
+      },
+    } as unknown as InvoiceCollectionSuggestionsRepository;
+    const service = new InvoiceCollectionSuggestionsService(repository);
+    const listed = await service.list(NOW);
+    assert.equal(listed.items.length, 1);
+    const main = listed.items[0]!.documentId;
+    const copy = main === "main" ? "copy" : "main";
+    await service.reject(main, USER);
+    await service.accept(main, USER);
+    assert.deepEqual(calls, [
+      ["reject", main, [copy]],
+      ["accept", main, [copy]],
+    ]);
+  });
+});
+
 describe("InvoiceCollectionSuggestionsService.list", () => {
   it("returns the limit and the count of the stale unassigned files, and deletes nothing", async () => {
     const calls: string[] = [];

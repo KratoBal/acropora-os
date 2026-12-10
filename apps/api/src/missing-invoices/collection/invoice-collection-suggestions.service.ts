@@ -117,6 +117,30 @@ export function toSuggestion(
  * javaslat addig nem jelölt a Hiányzó számlák között; elfogadva jelölt lesz,
  * elvetve a dokumentum törlődik.
  */
+/** The Budapest calendar day of an instant, `YYYY-MM-DD` (compared as text with a day). */
+const BUDAPEST_DAY = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Europe/Budapest",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+/** The copies of each main row, as the list groups them: one invoice number one row. */
+function copiesOfRows(rows: readonly SuggestionRow[]): Map<string, string[]> {
+  return groupCopies(
+    rows.map((row) => ({
+      id: row.id,
+      fileName: row.fileName,
+      subject: row.subject,
+      sender: row.sender,
+      sha256: row.sha256,
+      kind: null,
+      receivedAt: row.receivedAt,
+      textReading: row.textReading,
+    })),
+  );
+}
+
 @Injectable()
 export class InvoiceCollectionSuggestionsService {
   constructor(
@@ -134,22 +158,12 @@ export class InvoiceCollectionSuggestionsService {
     >,
   ) {}
 
-  /** Az ugyanazon számlaszámú másolatok azonosítói egy főlaphoz (a döntés mindet viszi: egy számlaszám egy sor). */
+  /**
+   * Az ugyanazon számlaszámú másolatok azonosítói egy főlaphoz (a döntés mindet viszi: egy számlaszám egy sor). Ugyanaz a csoportosítás,
+   * mint a listáé (a tartalom-hash-sel együtt): a döntés azt a másolat-kört viszi, amit a lap mutat (task os-javaslat-hatar-es-masolatkor).
+   */
   private async copyIdsOf(id: string): Promise<string[]> {
-    const rows = await this.repository.list();
-    return (
-      groupCopies(
-        rows.map((row) => ({
-          id: row.id,
-          fileName: row.fileName,
-          subject: row.subject,
-          sender: row.sender,
-          kind: null,
-          receivedAt: row.receivedAt,
-          textReading: row.textReading,
-        })),
-      ).get(id) ?? []
-    );
+    return copiesOfRows(await this.repository.list()).get(id) ?? [];
   }
 
   /**
@@ -161,18 +175,7 @@ export class InvoiceCollectionSuggestionsService {
     now: Date = new Date(),
   ): Promise<InvoiceCollectionSuggestionsResponse> {
     const rows = await this.repository.list();
-    const copiesOf = groupCopies(
-      rows.map((row) => ({
-        id: row.id,
-        fileName: row.fileName,
-        subject: row.subject,
-        sender: row.sender,
-        sha256: row.sha256,
-        kind: null,
-        receivedAt: row.receivedAt,
-        textReading: row.textReading,
-      })),
-    );
+    const copiesOf = copiesOfRows(rows);
     const copyIds = new Set([...copiesOf.values()].flat());
     const byId = new Map(rows.map((row) => [row.id, row]));
     const mains = rows.filter((row) => !copyIds.has(row.id));
@@ -305,26 +308,15 @@ export class InvoiceCollectionSuggestionsService {
     before: string,
   ): Promise<{ id: string; copyIds: string[] }[]> {
     const rows = await this.repository.list();
-    const copiesOf = groupCopies(
-      rows.map((row) => ({
-        id: row.id,
-        fileName: row.fileName,
-        subject: row.subject,
-        sender: row.sender,
-        sha256: row.sha256,
-        kind: null,
-        receivedAt: row.receivedAt,
-        textReading: row.textReading,
-      })),
-    );
+    const copiesOf = copiesOfRows(rows);
     const copyIds = new Set([...copiesOf.values()].flat());
-    const limit = Date.parse(`${before}T00:00:00.000Z`);
+    // the Budapest calendar day of the arrival, as text: the bank data's month is a Budapest month (barracuda 70092)
     return rows
       .filter(
         (row) =>
           !copyIds.has(row.id) &&
           row.reviewState === "UNASSIGNED" &&
-          (row.receivedAt ?? row.createdAt).getTime() < limit,
+          BUDAPEST_DAY.format(row.receivedAt ?? row.createdAt) < before,
       )
       .map((row) => ({ id: row.id, copyIds: copiesOf.get(row.id) ?? [] }));
   }
