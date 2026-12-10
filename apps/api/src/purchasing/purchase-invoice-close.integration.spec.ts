@@ -587,9 +587,11 @@ describe(
 
     after(async () => {
       if (gate.mode !== "run") return;
+      // the header test moves a draft to the OTHER supplier, so the cleanup follows the invoices of all three
+      const ourSuppliers = [supplierId, otherSupplierId, foreignSupplierId];
       const invoiceIds = (
         await prisma.purchaseInvoice.findMany({
-          where: { supplierId },
+          where: { supplierId: { in: ourSuppliers } },
           select: { id: true },
         })
       ).map((row) => row.id);
@@ -626,7 +628,9 @@ describe(
       await prisma.purchaseInvoiceLine.deleteMany({
         where: { purchaseInvoiceId: { in: invoiceIds } },
       });
-      await prisma.purchaseInvoice.deleteMany({ where: { supplierId } });
+      await prisma.purchaseInvoice.deleteMany({
+        where: { supplierId: { in: ourSuppliers } },
+      });
       await prisma.stockItem.deleteMany({ where: { warehouseId } });
       await prisma.productVariant.deleteMany({
         where: { id: { in: variantIds } },
