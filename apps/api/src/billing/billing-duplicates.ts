@@ -12,6 +12,18 @@ import { invoiceNumberKey } from "./external-billing-one-row.js";
  */
 
 /** The first eight digits of a Hungarian tax number: the taxpayer itself. */
+/**
+ * THE SUPPLIER'S NAME AS A KEY PART, when it has no tax number (task os-bejovo-szallitonev-kulcs): lower-case, and every run of characters
+ * other than letters and digits one space. "Figma, Inc." and "Figma Inc." were two keys, so the same invoice GQKL3PZT-0002 came in twice
+ * (2026-12-10) and one of its rows was paired with a wrong payment. Only spelling noise goes: no word is dropped (two suppliers that differ
+ * in a word stay two), unlike the matcher's `normalizeName`, which is a similarity measure, not a key.
+ */
+export const supplierNameKey = (name: string): string =>
+  name
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+
 export const taxBase = (value: string | null | undefined): string =>
   (value ?? "").replace(/\D/g, "").slice(0, 8);
 
@@ -76,7 +88,7 @@ export function incomingKey(
 ): string | null {
   const numberKey = invoiceNumberKey(number);
   if (!numberKey) return null;
-  const who = taxBase(supplierTaxNumber) || supplierName.trim().toLowerCase();
+  const who = taxBase(supplierTaxNumber) || supplierNameKey(supplierName);
   return who ? `${numberKey}|${who}` : null;
 }
 
@@ -130,7 +142,7 @@ export function incomingTypoSuspects<
 >(rows: readonly T[]): DuplicateGroup<T>[] {
   const sameInvoice = (row: T) =>
     [
-      taxBase(row.supplierTaxNumber) || row.supplierName.trim().toLowerCase(),
+      taxBase(row.supplierTaxNumber) || supplierNameKey(row.supplierName),
       row.issueDate.toISOString().slice(0, 10),
       row.currency,
       row.grossAmount.toFixed(2),
