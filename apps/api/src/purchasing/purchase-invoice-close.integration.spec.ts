@@ -341,6 +341,15 @@ describe(
         ].sort((x, y) => String(x[0]).localeCompare(String(y[0]))),
         "LINES-AS-EDITED",
       );
+      // a draft has nothing to send yet: linking a line there must not say "waiting to be sent" (the close sets the status)
+      assert.deepEqual(
+        edited
+          .filter((l) => l.variantId === second.id || l.variantId === third.id)
+          .map((l) => l.syncStatus)
+          .sort(),
+        ["NOT_APPLICABLE", "NOT_LINKED"].sort(),
+        "DRAFT-LINK-KEEPS-SYNC-STATUS",
+      );
       // a stale editor is refused
       await assert.rejects(
         corrections.correct(

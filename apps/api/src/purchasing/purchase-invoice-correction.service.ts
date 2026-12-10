@@ -181,13 +181,20 @@ export class PurchaseInvoiceCorrectionService {
           where: { id: change.lineId },
           data: {
             actualQuantity: new Prisma.Decimal(change.quantityAfter),
+            // a draft has nothing to send until the close (which sets the status), so only the product changes there (barracuda, #3409 review)
             ...(change.link
               ? {
                   variantId: change.variantId,
-                  syncStatus: change.syncToUnas ? "PENDING" : "NOT_APPLICABLE",
-                  syncError: null,
+                  ...(isDraft
+                    ? {}
+                    : {
+                        syncStatus: change.syncToUnas
+                          ? "PENDING"
+                          : "NOT_APPLICABLE",
+                        syncError: null,
+                      }),
                 }
-              : change.variantId && change.syncToUnas
+              : change.variantId && change.syncToUnas && !isDraft
                 ? { syncStatus: "PENDING", syncError: null }
                 : {}),
           },
