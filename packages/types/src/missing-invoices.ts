@@ -1017,4 +1017,6 @@ export interface InvoiceCollectionItemsResponse {
   limit: number;
   /** Igaz, ha több sor van, mint amennyit a `limit` enged. */
   truncated: boolean;
+  /** A következő oldal kezdete (`before=<ez>`), csonka listánál; `null` az utolsó oldalon. */
+  nextBefore?: string | null;
 }
