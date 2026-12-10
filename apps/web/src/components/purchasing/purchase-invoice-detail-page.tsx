@@ -56,6 +56,7 @@ export function purchaseSyncLabel(status: PurchaseLine["syncStatus"]): string {
 */
 export function purchaseLineColumns(
   currency: string,
+  invoiceStatus?: PurchaseInvoiceDetail["status"],
 ): PilotTableColumn<PurchaseLine>[] {
   return [
     {
@@ -107,7 +108,17 @@ export function purchaseLineColumns(
       header: "Projektkészlet",
       width: "190px",
       cell: (line) =>
-        line.projectAllocations.length > 0 ? (
+        // a line with no product moved no stock: saying "Raktári: N" for it hid that nothing arrived (Luca's half-recorded invoice, 2026-12-10)
+        !line.variantId ? (
+          <span className="text-dusk-500">
+            Nincs készlethatás: nincs termékhez kötve
+          </span>
+        ) : invoiceStatus === "DRAFT" ? (
+          // a draft has moved no stock yet: the quantity arrives at "Bevételezés lezárása" (barracuda, #3407 review)
+          <span className="text-dusk-500">
+            Lezáráskor: {line.warehouseQuantity} {line.unit}
+          </span>
+        ) : line.projectAllocations.length > 0 ? (
           <div className="space-y-1 text-sm text-dusk-700">
             {line.projectAllocations.map((allocation) => (
               <div key={allocation.id}>
@@ -448,7 +459,7 @@ export function PurchaseInvoiceDetailPage({
               }
             />
             <PilotDataTable
-              columns={purchaseLineColumns(detail.currency)}
+              columns={purchaseLineColumns(detail.currency, detail.status)}
               rows={detail.lines}
               rowKey={(line) => line.id}
               rowTestId="purchase-line-row"
