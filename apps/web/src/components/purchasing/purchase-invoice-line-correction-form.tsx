@@ -87,6 +87,8 @@ export function PurchaseInvoiceLineCorrectionForm({
     )
     .filter((c): c is PurchaseInvoiceLineCorrection => c !== null);
   const unlinkedCount = detail.lines.filter((l) => !l.variantId).length;
+  // a draft has moved no stock: its lines are edited freely, a linked line's product may be swapped, and the close takes the final lines
+  const draft = detail.status === "DRAFT";
 
   const save = async () => {
     setBusy(true);
@@ -112,15 +114,18 @@ export function PurchaseInvoiceLineCorrectionForm({
 
   return (
     <PilotCard>
-      <PilotCardHeader title="Tételek utólagos kötése és mennyiség" />
+      <PilotCardHeader
+        title={
+          draft
+            ? "Piszkozat tételeinek szerkesztése"
+            : "Tételek utólagos kötése és mennyiség"
+        }
+      />
       <div className="space-y-4 p-5">
         <p className="text-xs text-dusk-500">
-          A termékhez kötött tétel mennyisége és a nem kötött tételek
-          termék-kötése itt javítható. A különbség korrekciós készletmozgásként
-          kerül a készletbe, a termék utolsó beszerzési ára és a UNAS-küldés a
-          rögzítésnek megfelelően áll. A kötött tétel terméke nem cserélhető, a
-          projektfoglalású tétel mennyisége sem: azokhoz sztornó és új rögzítés
-          kell.
+          {draft
+            ? "A piszkozat tételei szabadon szerkeszthetők: a mennyiség javítható, a termék kiválasztható vagy cserélhető. A készlet nem mozdul: a Bevételezés lezárása a végső tételeket veszi be."
+            : "A termékhez kötött tétel mennyisége és a nem kötött tételek termék-kötése itt javítható. A különbség korrekciós készletmozgásként kerül a készletbe, a termék utolsó beszerzési ára és a UNAS-küldés a rögzítésnek megfelelően áll. A kötött tétel terméke nem cserélhető, a projektfoglalású tétel mennyisége sem: azokhoz sztornó és új rögzítés kell."}
           {unlinkedCount > 0
             ? ` Nem kötött tétel: ${unlinkedCount.toLocaleString("hu-HU")} db.`
             : ""}
@@ -150,9 +155,9 @@ export function PurchaseInvoiceLineCorrectionForm({
                       className={FIELD}
                       inputMode="decimal"
                       aria-label={`${index + 1}. tétel beérkezett mennyisége`}
-                      disabled={reserved}
+                      disabled={reserved && !draft}
                       title={
-                        reserved
+                        reserved && !draft
                           ? "Projektfoglalású tétel mennyisége nem javítható."
                           : undefined
                       }
@@ -165,7 +170,7 @@ export function PurchaseInvoiceLineCorrectionForm({
                       }
                     />
                   </label>
-                  {!line.variantId ? (
+                  {!line.variantId || draft ? (
                     <div className="text-xs text-dusk-500">
                       Termék
                       {pick ? (
@@ -222,7 +227,9 @@ export function PurchaseInvoiceLineCorrectionForm({
                               setQuery("");
                             }}
                           >
-                            Termék kiválasztása
+                            {line.variantId
+                              ? "Termék cseréje"
+                              : "Termék kiválasztása"}
                           </PilotButton>
                         </p>
                       )}

@@ -281,7 +281,12 @@ szakasz (a) pontját).
 A „Bevételezés lezárása” (`POST /purchasing/invoices/:id/close-receiving`, `PurchaseInvoiceCloseService`) egyszer, a számla sorzárja alatt, a látott
 `updatedAt`-ra (409 `STALE_WRITE`) feladja a készletmozgást ugyanazzal a recepttel és kulccsal, mint a rögzítés (`PurchaseInvoiceRepository.postReceipt`,
 egy közös hely), majd `POSTED`-re állítja a számlát. A nem kötött tételek a lezárás után sem mozdítanak készletet. A második lezárás már nem piszkozatot
-talál, és megáll. A piszkozat sztornózható (nincs mit visszavenni).
+talál, és megáll. A piszkozat tételei a lezárásig SZABADON szerkeszthetők (Balázs és Luca, 2026-12-10): ugyanaz a `POST /purchasing/invoices/:id/line-corrections`,
+de DRAFT számlán a javító szolgáltatás mozgás nélkül írja a sort (`planLineCorrections` `draft` opcióval): a mennyiség javítható, a nem kötött tétel
+termékhez kötődik, a kötött tétel terméke cserélhető, projektfoglalás nincs, készletmozgás, a termék utolsó ára és UNAS-sor nincs. A lezárás a
+VÉGSŐ sorokat veszi be. A termékre vonatkozó szabályok (csomagtermék, Product Master besorolás) itt is állnak. A POSTED számlán a régi szabály él
+(a kötött tétel terméke nem cserélhető, a foglalt tétel mennyisége nem javítható, a különbség korrekciós mozgás). A piszkozat sztornózható (nincs mit
+visszavenni).
 
 Ki melyik állapotot látja (a `status: "POSTED"` szűrők osztályozva, barracuda #3406 review): a piszkozat valós, beérkezett szállítói számla, csak a
 készlete vár, ezért a DOKUMENTUM- és PÉNZÜGYI oldal POSTED és DRAFT számlát lát: a bejövő számlák listája és a számlaszám szerinti párosítás

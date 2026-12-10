@@ -268,7 +268,7 @@ export function PurchaseInvoiceDetailPage({
                     Adatok javítása
                   </PilotButton>
                 ) : null}
-                {detail.status === "POSTED" ? (
+                {detail.status === "POSTED" || detail.status === "DRAFT" ? (
                   <PilotButton
                     variant="secondary"
                     onClick={() => {

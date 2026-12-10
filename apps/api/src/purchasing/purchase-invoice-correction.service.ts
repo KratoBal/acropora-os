@@ -69,11 +69,9 @@ export class PurchaseInvoiceCorrectionService {
       });
       if (!invoice)
         throw new NotFoundException("A beszerzési számla nem található.");
-      if (invoice.status === "DRAFT")
-        throw new ConflictException(
-          "A piszkozat tételei a bevételezés lezárása után javíthatók.",
-        );
-      if (invoice.status !== "POSTED")
+      // a DRAFT has moved no stock: its lines are edited freely and the close takes the final ones (Balázs and Luca, 2026-12-10)
+      const isDraft = invoice.status === "DRAFT";
+      if (!isDraft && invoice.status !== "POSTED")
         throw new ConflictException("Visszavont számla nem javítható.");
       assertFresh(invoice.updatedAt, expectedUpdatedAt, "A számla");
 
@@ -133,7 +131,9 @@ export class PurchaseInvoiceCorrectionService {
         })),
         input.lines,
         variants,
+        { draft: isDraft },
       );
+      // a draft's changes carry no stock difference, so nothing is posted for it
       const deltas = stockDeltasOf(planned);
 
       // the stock: receipts for the products that gain, take-outs for the ones that lose; both movements are the invoice's, both can be taken back by its cancel
@@ -181,18 +181,26 @@ export class PurchaseInvoiceCorrectionService {
           where: { id: change.lineId },
           data: {
             actualQuantity: new Prisma.Decimal(change.quantityAfter),
+            // a draft has nothing to send until the close (which sets the status), so only the product changes there (barracuda, #3409 review)
             ...(change.link
               ? {
                   variantId: change.variantId,
-                  syncStatus: change.syncToUnas ? "PENDING" : "NOT_APPLICABLE",
-                  syncError: null,
+                  ...(isDraft
+                    ? {}
+                    : {
+                        syncStatus: change.syncToUnas
+                          ? "PENDING"
+                          : "NOT_APPLICABLE",
+                        syncError: null,
+                      }),
                 }
-              : change.variantId && change.syncToUnas
+              : change.variantId && change.syncToUnas && !isDraft
                 ? { syncStatus: "PENDING", syncError: null }
                 : {}),
           },
         });
-        if (change.link && change.variantId) {
+        // the product's last price and supplier follow a RECEIVED line; a draft's lines are received at the close
+        if (!isDraft && change.link && change.variantId) {
           const line = lineById.get(change.lineId)!;
           await tx.productExtension.upsert({
             where: { variantId: change.variantId },
@@ -218,7 +226,9 @@ export class PurchaseInvoiceCorrectionService {
       await tx.auditLog.create({
         data: {
           userId,
-          action: "purchase_invoice.lines_corrected",
+          action: isDraft
+            ? "purchase_invoice.draft_lines_edited"
+            : "purchase_invoice.lines_corrected",
           entityType: "PurchaseInvoice",
           entityId: id,
           metadata: {
