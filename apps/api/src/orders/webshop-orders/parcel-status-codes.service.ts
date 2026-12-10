@@ -4,6 +4,7 @@ import { prisma } from "@acropora/database";
 import { carrierClientFor } from "../../integrations/carriers/carrier-client.factory.js";
 import {
   carrierMode,
+  carrierReadOnly,
   type CarrierClient,
 } from "../../integrations/carriers/carrier.types.js";
 import {
@@ -74,9 +75,9 @@ export class ParcelStatusCodesService {
     env: NodeJS.ProcessEnv = process.env,
   ): Promise<ParcelStatusCodeObservation> {
     // literal reads, as in carrierClientFor
-    const mode = carrierMode(
-      carrier === "foxpost" ? env.FOXPOST_API_MODE : env.GLS_API_MODE,
-    );
+    const setting =
+      carrier === "foxpost" ? env.FOXPOST_API_MODE : env.GLS_API_MODE;
+    const mode = carrierMode(setting);
     if (mode === "stub") {
       throw new ConflictException({
         code: "STUB_MODE",
@@ -93,8 +94,12 @@ export class ParcelStatusCodesService {
     try {
       const client = this.clientFor(carrier, env);
       const numbers = await this.parcelNumbers(carrier, limit);
-      return await observeParcelStatusCodes(carrier, mode, numbers, (n) =>
-        client.tracking({ parcelNumber: n }),
+      return await observeParcelStatusCodes(
+        carrier,
+        // the setting's own word: live-read stays live-read (read-only), it is not shown as live
+        carrierReadOnly(setting) ? "live-read" : mode,
+        numbers,
+        (n) => client.tracking({ parcelNumber: n }),
       );
     } finally {
       this.running = false;
