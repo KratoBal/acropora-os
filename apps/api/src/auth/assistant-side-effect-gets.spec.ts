@@ -57,9 +57,28 @@ export function getsReaching(
   };
   const classes = new Map<string, ClassInfo>();
   const functions = new Map<string, { node: ts.Node; source: ts.SourceFile }>();
-  // the class a declared type names: the first capitalised identifier in it (Pick<X, ...>, X | null, X)
-  const typeClass = (type: ts.TypeNode | undefined, source: ts.SourceFile) =>
-    type?.getText(source).match(/\b([A-Z]\w*)\b/)?.[1] ?? null;
+  // the class a declared type names: for a utility wrapper (Pick<X, ...>, Readonly<X>, ...) its first type argument, else the first
+  // capitalised identifier (X, X | null); barracuda 70098: the first identifier of Pick<X, ...> is "Pick"
+  const WRAPPERS = new Set([
+    "Pick",
+    "Omit",
+    "Readonly",
+    "Partial",
+    "Required",
+    "NonNullable",
+  ]);
+  const typeClass = (
+    type: ts.TypeNode | undefined,
+    source: ts.SourceFile,
+  ): string | null => {
+    if (!type) return null;
+    if (
+      ts.isTypeReferenceNode(type) &&
+      WRAPPERS.has(type.typeName.getText(source))
+    )
+      return typeClass(type.typeArguments?.[0], source);
+    return type.getText(source).match(/\b([A-Z]\w*)\b/)?.[1] ?? null;
+  };
   for (const source of parsed)
     for (const statement of source.statements) {
       if (ts.isClassDeclaration(statement) && statement.name) {
@@ -249,9 +268,14 @@ describe("the assistant's denied GETs against the source", () => {
         quiet() { return this.missing.harmless(); }
       }
       export class OtherService { documentPairings() { return 3; } }
+      export class PickedService {
+        constructor(private readonly ledger: Pick<MissingInvoicesService, "documentPairings">) {}
+        load() { return this.ledger.documentPairings(); }
+      }
       @Controller("x")
       export class XController {
-        constructor(private readonly reviews: ReviewService, private readonly other: OtherService, private readonly missing: MissingInvoicesService) {}
+        constructor(private readonly reviews: ReviewService, private readonly other: OtherService, private readonly missing: MissingInvoicesService, private readonly picked: Readonly<PickedService>) {}
+        @Get("via-pick-typed-field") g() { return this.picked.load(); }
         @Get("via-field") a() { return this.reviews.review(); }
         @Get("via-function") b() { return loadThing({ missing: this.missing }); }
         @Get("direct") c() { return this.missing.documentPairings(); }
@@ -263,6 +287,7 @@ describe("the assistant's denied GETs against the source", () => {
       "x/direct",
       "x/via-field",
       "x/via-function",
+      "x/via-pick-typed-field",
     ]);
   });
 });
