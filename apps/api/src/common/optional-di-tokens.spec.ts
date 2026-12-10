@@ -118,13 +118,10 @@ function declaredTypeNames(texts: readonly string[]): Set<string> {
 }
 
 /**
- * KNOWN AND OPEN: dead today, fixed by their own PR (task os-gyujto-di-szabalyok): the fix turns live behaviour on for the first time, so it is
- * a decision of its own (acrobot 70009). Remove a line when its PR lands; a fixed line left here turns this red.
+ * KNOWN AND OPEN: a dead parameter whose fix is a decision of its own (it would turn live behaviour on for the first time) goes here, with
+ * its task, until its PR lands; a fixed line left here turns this red. Empty since task os-gyujto-di-szabalyok fixed the collector's two.
  */
-const KNOWN_DEAD = [
-  "src/missing-invoices/collection/invoice-collection.service.ts InvoiceCollectionService.classifier",
-  "src/missing-invoices/collection/invoice-collection.service.ts InvoiceCollectionService.supplierRules",
-];
+const KNOWN_DEAD: string[] = [];
 
 describe("@Optional() parameters whose token is Object and that have no real default", () => {
   it("in src: exactly the known, open ones (a new one is red, a fixed one still listed is red)", async () => {
