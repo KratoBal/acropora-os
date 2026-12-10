@@ -5,6 +5,10 @@ import { join } from "node:path";
 import { after, before, describe, it, mock } from "node:test";
 import { Logger } from "@nestjs/common";
 
+import {
+  resetVideoTempDirWritable,
+  videoUploadTempHealth,
+} from "./media-video-upload.health.js";
 import { mediaVideoUploadPartsFromEnv } from "./media-video-upload.provider.js";
 import { VideoPreparer } from "./media-video-upload.preparer.js";
 import { videoTempDirProblem } from "./media-video-upload.storage.js";
@@ -85,6 +89,26 @@ describe("the video upload's temp folder", () => {
       ),
       null,
     );
+  });
+
+  it("the start's write probe reaches /health: true over a writable folder, false over one the process cannot write", () => {
+    resetVideoTempDirWritable();
+    const good = join(root, "start-good");
+    mediaVideoUploadPartsFromEnv(new FakePreparer(), envFor(good));
+    assert.equal(
+      videoUploadTempHealth(envFor(good), () => null)?.writableAtStart,
+      true,
+    );
+    const bad = join(join(root, "a-file"), "under");
+    assert.equal(
+      mediaVideoUploadPartsFromEnv(new FakePreparer(), envFor(bad)),
+      null,
+    );
+    assert.equal(
+      videoUploadTempHealth(envFor(bad), () => null)?.writableAtStart,
+      false,
+    );
+    resetVideoTempDirWritable();
   });
 
   it("no cleaner: OFF even over a good folder", () => {

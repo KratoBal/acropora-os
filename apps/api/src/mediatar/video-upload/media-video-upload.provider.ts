@@ -3,6 +3,7 @@ import { Logger } from "@nestjs/common";
 import { ImmichHttpUploader } from "../upload/immich-upload.client.js";
 import { ImmichVideoUploader } from "./immich-video-upload.client.js";
 import { mediaVideoUploadConfig } from "./media-video-upload.config.js";
+import { recordVideoTempDirWritable } from "./media-video-upload.health.js";
 import type { VideoPreparer } from "./media-video-upload.preparer.js";
 import type { VideoUploadParts } from "./media-video-upload.service.js";
 import {
@@ -38,6 +39,7 @@ export function mediaVideoUploadPartsFromEnv(
   }
   // a folder this process cannot write is a configuration error to be seen at the START, not an EACCES in the middle of a person's upload: OFF, loudly
   const problem = videoTempDirProblem(config.tempDir);
+  recordVideoTempDirWritable(problem);
   if (problem) {
     logger.error(`the video upload is OFF: ${problem}`);
     return null;

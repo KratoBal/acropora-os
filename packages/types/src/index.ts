@@ -494,6 +494,12 @@ export interface VideoUploadTempHealth {
    * deletes them. `unknown`: no folder, or the mount table could not be read: no claim.
    */
   storage: "mounted" | "layer" | "unknown";
+  /**
+   * What the start's write probe found: `true` the process wrote and removed a small file in the folder, `false` it could not (a volume that is readable but
+   * not writable, or owned by root: the upload is then OFF), `null` the probe has not run (the upload is not configured on, or no folder). A moment of the
+   * start, not a live test: `enabled` is only the switch, so a volume the process can read but not write still shows `enabled: true` and tells itself here.
+   */
+  writableAtStart: boolean | null;
 }
 
 export interface HealthResponse {
