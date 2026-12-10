@@ -232,6 +232,39 @@ describe("videoTempDirUnmountedWarning", () => {
     );
   });
 
+  it("the mount with the LONGEST mount point decides: memory over the folder inside a volume is not a volume, and a volume inside memory is", () => {
+    assert.equal(
+      videoTempDirMount(
+        dir,
+        info(layer, volumeAt("/data"), volumeAt(dir, "tmpfs")),
+      ),
+      "layer",
+    );
+    // the order of the lines does not matter, only the length of the mount point
+    assert.equal(
+      videoTempDirMount(
+        dir,
+        info(layer, volumeAt(dir, "tmpfs"), volumeAt("/data")),
+      ),
+      "layer",
+    );
+    assert.equal(
+      videoTempDirMount(
+        dir,
+        info(layer, volumeAt("/data", "tmpfs"), volumeAt(dir)),
+      ),
+      "mounted",
+    );
+    // the same mount point twice: the later line is the one on top
+    assert.equal(
+      videoTempDirMount(
+        dir,
+        info(layer, volumeAt(dir), volumeAt(dir, "tmpfs")),
+      ),
+      "layer",
+    );
+  });
+
   it("the three answers: mounted, layer, unknown", () => {
     assert.equal(videoTempDirMount(dir, info(layer, volumeAt(dir))), "mounted");
     assert.equal(videoTempDirMount(dir, info(layer, proc)), "layer");
