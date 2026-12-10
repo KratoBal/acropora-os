@@ -72,7 +72,11 @@ export interface StockReconciliationDatabase {
       Array<{
         variantId: string;
         quantity: Prisma.Decimal;
-        movement: { type: string; sourceWarehouseId: string | null };
+        movement: {
+          type: string;
+          sourceWarehouseId: string | null;
+          idempotencyKey?: string | null;
+        };
       }>
     >;
   };
@@ -214,7 +218,14 @@ export class StockReconciliationRepository extends Repository {
         select: {
           variantId: true,
           quantity: true,
-          movement: { select: { type: true, sourceWarehouseId: true } },
+          // the key lets a known-sign ADJUSTMENT (a supplier invoice cancel before it wrote RETURN_OUT) stay provable
+          movement: {
+            select: {
+              type: true,
+              sourceWarehouseId: true,
+              idempotencyKey: true,
+            },
+          },
         },
       }),
       this.reconciliationDatabase.productVariant.findMany({
@@ -271,6 +282,7 @@ export class StockReconciliationRepository extends Repository {
       const bucket = movementsByPair.get(key) ?? [];
       bucket.push({
         type: line.movement.type,
+        idempotencyKey: line.movement.idempotencyKey ?? null,
         lines: [{ variantId: line.variantId, quantity: line.quantity }],
       });
       movementsByPair.set(key, bucket);
