@@ -256,7 +256,7 @@ export function PurchaseInvoiceDetailPage({
           <div className="flex flex-wrap gap-2">
             {detail && canManage && detail.status !== "CANCELLED" ? (
               <>
-                {detail.status === "POSTED" ? (
+                {detail.status === "POSTED" || detail.status === "DRAFT" ? (
                   <PilotButton
                     variant="secondary"
                     onClick={() => {

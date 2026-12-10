@@ -285,7 +285,11 @@ talál, és megáll. A piszkozat tételei a lezárásig SZABADON szerkeszthetők
 de DRAFT számlán a javító szolgáltatás mozgás nélkül írja a sort (`planLineCorrections` `draft` opcióval): a mennyiség javítható, a nem kötött tétel
 termékhez kötődik, a kötött tétel terméke cserélhető, projektfoglalás nincs, készletmozgás, a termék utolsó ára és UNAS-sor nincs. A lezárás a
 VÉGSŐ sorokat veszi be. A termékre vonatkozó szabályok (csomagtermék, Product Master besorolás) itt is állnak. A POSTED számlán a régi szabály él
-(a kötött tétel terméke nem cserélhető, a foglalt tétel mennyisége nem javítható, a különbség korrekciós mozgás). A piszkozat sztornózható (nincs mit
+(a kötött tétel terméke nem cserélhető, a foglalt tétel mennyisége nem javítható, a különbség korrekciós mozgás). A piszkozat FEJADATA is javítható ("Adatok javítása", `PurchaseInvoiceEditService`): számlaszám, kelte, határidő, fizetés, megjegyzés, és a
+BESZÁLLÍTÓ (csak piszkozaton, a számla saját fajtájának megfelelő országú beszállító; NAV számlához, várható beérkezéshez vagy jóváhagyott bejövő
+sorhoz kötött piszkozaton nem). Mozgás nincs: a lezárás a lezáráskori szám és beszállító szerinti kulccsal adja fel a bevételezést. A beolvasztott
+számlán a beszállító nem cserélhető (a készlet és a költség hozzá kötött). A beszerzési számlák listáján a piszkozat "Piszkozat" címkét kap, hogy ne
+látsszon rögzítettnek. A piszkozat sztornózható (nincs mit
 visszavenni).
 
 Ki melyik állapotot látja (a `status: "POSTED"` szűrők osztályozva, barracuda #3406 review): a piszkozat valós, beérkezett szállítói számla, csak a

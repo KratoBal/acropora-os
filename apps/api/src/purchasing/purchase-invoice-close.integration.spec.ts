@@ -8,6 +8,7 @@ import { integrationDatabaseGate } from "../common/integration-database.js";
 import { loadPurchaseSubjects } from "../billing/purchase-incoming.js";
 import { InvoiceCollectionRepository } from "../missing-invoices/collection/invoice-collection.repository.js";
 import { PurchaseInvoiceCancelService } from "./purchase-invoice-cancel.service.js";
+import { PurchaseInvoiceEditService } from "./purchase-invoice-edit.service.js";
 import { PurchaseInvoiceCloseService } from "./purchase-invoice-close.service.js";
 import { PurchaseInvoiceCorrectionService } from "./purchase-invoice-correction.service.js";
 import {
@@ -31,6 +32,8 @@ describe(
     const closing = new PurchaseInvoiceCloseService(repository);
     const cancels = new PurchaseInvoiceCancelService();
     const corrections = new PurchaseInvoiceCorrectionService();
+    const edits = new PurchaseInvoiceEditService();
+    let otherSupplierId: string, foreignSupplierId: string;
     let userId: string, supplierId: string, warehouseId: string;
     const productIds: string[] = [];
     // eight digits, as a Hungarian tax number's base: the collector keys the supplier by it
@@ -129,6 +132,24 @@ describe(
             code: `DRAFT-${suffix}`,
             name: "Piszkozat beszállító",
             taxNumber: `${taxBase}-2-42`,
+          },
+        })
+      ).id;
+      otherSupplierId = (
+        await prisma.supplier.create({
+          data: {
+            code: `DRAFT-O-${suffix}`,
+            name: "Másik piszkozat beszállító",
+            country: "HU",
+          },
+        })
+      ).id;
+      foreignSupplierId = (
+        await prisma.supplier.create({
+          data: {
+            code: `DRAFT-F-${suffix}`,
+            name: "Külföldi piszkozat beszállító",
+            country: "DE",
           },
         })
       ).id;
@@ -412,6 +433,138 @@ describe(
       assert.ok(all.includes(draft.supplierInvoiceNumber), "KNOWN-NUMBERS-ALL");
     });
 
+    it("a draft's header is edited without moving stock: number, dates, payment and the SUPPLIER; the close then posts under the new key", async () => {
+      const v = await variant("header", "ACROPORA");
+      const draft = await record("header", true, [
+        { variantId: v.id, sku: v.sku, quantity: 3 },
+      ]);
+      const newNumber = `HEADER-RENAMED-${suffix}`;
+      await edits.update(
+        draft.id,
+        {
+          expectedUpdatedAt: await fresh(draft.id),
+          supplierInvoiceNumber: newNumber,
+          supplierId: otherSupplierId,
+          invoiceDate: "2026-12-01",
+          dueDate: "2026-12-31",
+          isPaid: true,
+          paidAt: "2026-12-05",
+          note: "Piszkozat fejadat javítva",
+        },
+        userId,
+      );
+      const edited = await prisma.purchaseInvoice.findUniqueOrThrow({
+        where: { id: draft.id },
+      });
+      assert.deepEqual(
+        [
+          edited.status,
+          edited.supplierId,
+          edited.supplierInvoiceNumber,
+          edited.invoiceDate.toISOString().slice(0, 10),
+          edited.isPaid,
+        ],
+        ["DRAFT", otherSupplierId, newNumber, "2026-12-01", true],
+        "HEADER-EDITED",
+      );
+      assert.equal(await stockOf(v.id), "none", "NOTHING-MOVED");
+      assert.equal((await movementsOf(draft.id)).length, 0, "NO-MOVEMENT");
+      await closing.closeReceiving(draft.id, await fresh(draft.id), userId);
+      const [receipt] = await movementsOf(draft.id);
+      assert.equal(
+        receipt!.idempotencyKey,
+        `PURCHASE_INVOICE:${otherSupplierId}:${newNumber}`,
+        "CLOSE-USES-THE-NEW-SUPPLIER-AND-NUMBER",
+      );
+      assert.equal(await stockOf(v.id), "3");
+    });
+
+    it("the supplier is NOT swappable on a posted invoice, and a draft's swap is refused for the wrong country, an unknown supplier, or a draft already tied to an expected arrival", async () => {
+      const v = await variant("hdr-refuse", "ACROPORA");
+      const posted = await record("hdr-posted", false, [
+        { variantId: v.id, sku: v.sku, quantity: 1 },
+      ]);
+      await assert.rejects(
+        edits.update(
+          posted.id,
+          {
+            expectedUpdatedAt: await fresh(posted.id),
+            supplierId: otherSupplierId,
+          },
+          userId,
+        ),
+        /csak piszkozaton cserélhető/,
+        "POSTED-SUPPLIER-LOCKED",
+      );
+      const draft = await record("hdr-draft", true, [
+        { variantId: v.id, sku: v.sku, quantity: 1 },
+      ]);
+      await assert.rejects(
+        edits.update(
+          draft.id,
+          {
+            expectedUpdatedAt: await fresh(draft.id),
+            supplierId: foreignSupplierId,
+          },
+          userId,
+        ),
+        /Belföldi beszerzéshez csak magyarországi/,
+        "WRONG-COUNTRY",
+      );
+      await assert.rejects(
+        edits.update(
+          draft.id,
+          {
+            expectedUpdatedAt: await fresh(draft.id),
+            supplierId: "nincs-ilyen",
+          },
+          userId,
+        ),
+        /nem található/,
+        "UNKNOWN-SUPPLIER",
+      );
+      const arrival = await prisma.expectedArrival.create({
+        data: {
+          supplierKey: `DRAFT-${suffix}`,
+          arrivalKey: `DRAFT-${suffix}`,
+          supplierName: "Piszkozat beszállító",
+          purchaseInvoiceId: draft.id,
+        },
+      });
+      await assert.rejects(
+        edits.update(
+          draft.id,
+          {
+            expectedUpdatedAt: await fresh(draft.id),
+            supplierId: otherSupplierId,
+          },
+          userId,
+        ),
+        /nem cserélhető/,
+        "TIED-TO-ARRIVAL",
+      );
+      await prisma.expectedArrival.delete({ where: { id: arrival.id } });
+      assert.equal(
+        (
+          await prisma.purchaseInvoice.findUniqueOrThrow({
+            where: { id: draft.id },
+          })
+        ).supplierId,
+        supplierId,
+        "SUPPLIER-UNCHANGED",
+      );
+      // a stale editor is refused on a draft header too
+      await assert.rejects(
+        edits.update(
+          draft.id,
+          { expectedUpdatedAt: new Date(0).toISOString(), note: "régi nézet" },
+          userId,
+        ),
+        /megváltozott/,
+        "STALE-HEADER",
+      );
+    });
+
     it("the same number cannot be recorded while a draft holds it", async () => {
       const v = await variant("dup", "ACROPORA");
       const number = `DRAFT-dup-${suffix}`;
@@ -467,6 +620,9 @@ describe(
       await prisma.domainEvent.deleteMany({
         where: { aggregateId: { in: invoiceIds } },
       });
+      await prisma.expectedArrival.deleteMany({
+        where: { supplierKey: `DRAFT-${suffix}` },
+      });
       await prisma.purchaseInvoiceLine.deleteMany({
         where: { purchaseInvoiceId: { in: invoiceIds } },
       });
@@ -478,7 +634,9 @@ describe(
       await prisma.product.deleteMany({ where: { id: { in: productIds } } });
       await prisma.auditLog.deleteMany({ where: { userId } });
       await prisma.warehouse.deleteMany({ where: { id: warehouseId } });
-      await prisma.supplier.deleteMany({ where: { id: supplierId } });
+      await prisma.supplier.deleteMany({
+        where: { id: { in: [supplierId, otherSupplierId, foreignSupplierId] } },
+      });
       await prisma.user.deleteMany({ where: { id: userId } });
       await prisma.$disconnect();
     });

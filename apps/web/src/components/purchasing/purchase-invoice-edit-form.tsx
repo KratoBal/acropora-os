@@ -9,11 +9,14 @@ import {
 } from "@acropora/ui";
 import type {
   PurchaseInvoiceDetail,
+  SupplierSummary,
   UpdatePurchaseInvoiceInput,
 } from "@acropora/types";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { purchasingApi } from "@/lib/api/purchasing";
+import { suppliersApi } from "@/lib/api/suppliers";
+import { createDebouncer } from "@/lib/products/list-state";
 
 const FIELD =
   "mt-1 h-9 w-full rounded-md bg-white px-2 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-200 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500";
@@ -50,6 +53,33 @@ export function PurchaseInvoiceEditForm({
       detail.lines.map((l) => [l.id, l.sourceDescription ?? ""]),
     ),
   );
+  // a DRAFT has moved no stock, so its supplier may change too (a supplier of the invoice's own kind)
+  const draft = detail.status === "DRAFT";
+  const [supplier, setSupplier] = useState<SupplierSummary | null>(null);
+  const [changingSupplier, setChangingSupplier] = useState(false);
+  const [supplierSearch, setSupplierSearch] = useState("");
+  const [supplierResults, setSupplierResults] = useState<SupplierSummary[]>([]);
+  useEffect(() => {
+    if (!draft || !changingSupplier || !supplierSearch.trim()) {
+      setSupplierResults([]);
+      return;
+    }
+    const domestic = detail.source !== "EU";
+    const debouncer = createDebouncer((value: string) => {
+      void suppliersApi
+        .search(token, value, domestic ? "DOMESTIC" : "EU")
+        .then((response) =>
+          setSupplierResults(
+            response.items.filter(
+              (s) => (s.country.trim().toUpperCase() === "HU") === domestic,
+            ),
+          ),
+        )
+        .catch(() => setSupplierResults([]));
+    }, 300);
+    debouncer.schedule(supplierSearch);
+    return () => debouncer.cancel();
+  }, [draft, changingSupplier, supplierSearch, detail.source, token]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -61,6 +91,9 @@ export function PurchaseInvoiceEditForm({
       // és nem írja felül az ő módosítását (kártya 0d73f1b8)
       expectedUpdatedAt: detail.updatedAt,
       supplierInvoiceNumber: number.trim(),
+      ...(draft && supplier && supplier.id !== detail.supplierId
+        ? { supplierId: supplier.id }
+        : {}),
       ...(foreign ? {} : { invoiceDate }),
       dueDate: dueDate || null,
       isPaid,
@@ -92,6 +125,48 @@ export function PurchaseInvoiceEditForm({
         </p>
         {error ? (
           <Alert variant="danger" title="Hiba történt" description={error} />
+        ) : null}
+        {draft ? (
+          <div className="text-xs text-dusk-500">
+            Beszállító
+            <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-dusk-900">
+              {supplier?.name ?? detail.supplierName}
+              <PilotButton
+                variant="ghost"
+                onClick={() => setChangingSupplier((open) => !open)}
+              >
+                {changingSupplier ? "Mégse" : "Beszállító cseréje"}
+              </PilotButton>
+            </p>
+            {changingSupplier ? (
+              <>
+                <input
+                  className={FIELD}
+                  aria-label="Új beszállító keresése"
+                  placeholder="Beszállító neve, adószáma…"
+                  value={supplierSearch}
+                  onChange={(e) => setSupplierSearch(e.target.value)}
+                />
+                <ul className="mt-1 max-h-48 overflow-auto text-sm text-dusk-900">
+                  {supplierResults.map((result) => (
+                    <li key={result.id}>
+                      <button
+                        type="button"
+                        className="w-full rounded px-2 py-1 text-left hover:bg-pilot-grey-100"
+                        onClick={() => {
+                          setSupplier(result);
+                          setChangingSupplier(false);
+                          setSupplierSearch("");
+                        }}
+                      >
+                        {result.name}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : null}
+          </div>
         ) : null}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label className="text-xs text-dusk-500">
