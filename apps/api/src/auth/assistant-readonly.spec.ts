@@ -449,6 +449,7 @@ it("lists every audited side-effect GET explicitly, including indirect dashboard
       "billing/due-invoices",
       "billing/incoming-documents",
       "billing/incoming-documents/:id",
+      "billing/incoming-documents/:id/pdf",
       "billing/incoming-documents/:id/review",
       "dashboard/widgets",
       "integrations/nav/invoices/:id",

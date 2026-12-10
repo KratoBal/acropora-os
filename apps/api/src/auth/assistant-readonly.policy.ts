@@ -1,7 +1,8 @@
 /**
  * Audited at main@1f94b836. Conditional writes still require denial.
  * Re-audited 2026-12-10 (task os-asszisztens-javaslat-get): four GETs reach the same compute chain and were missing; the suggestions
- * list does since #3396 (its debit pair was dead before).
+ * list does since #3396 (its debit pair was dead before). Since task os-asszisztens-get-or a source-reading spec
+ * (assistant-side-effect-gets.spec.ts) finds every GET that reaches compute; it found billing/incoming-documents/:id/pdf.
  */
 export const ASSISTANT_SIDE_EFFECT_GETS = [
   {
@@ -47,6 +48,10 @@ export const ASSISTANT_SIDE_EFFECT_GETS = [
   {
     endpoint: "billing/incoming-documents/:id",
     reason: "documentPairings → compute → setPayee",
+  },
+  {
+    endpoint: "billing/incoming-documents/:id/pdf",
+    reason: "mailboxPdf → documentPairings → compute → setPayee",
   },
   {
     endpoint: "billing/incoming-documents/:id/review",
