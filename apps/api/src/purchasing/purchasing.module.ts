@@ -18,6 +18,7 @@ import { PurchaseInvoicePdfLookup } from "./purchase-invoice-pdf.js";
 import { PurchaseInvoiceScanService } from "./purchase-invoice-scan.service.js";
 import { PurchaseInvoiceEditService } from "./purchase-invoice-edit.service.js";
 import { PurchaseInvoiceCancelService } from "./purchase-invoice-cancel.service.js";
+import { PurchaseInvoiceCorrectionService } from "./purchase-invoice-correction.service.js";
 import { ProjectReservationService } from "./project-reservation.service.js";
 import { PurchaseInvoiceRepository } from "./purchase-invoice.repository.js";
 import { PurchaseProductSearchRepository } from "./purchase-product-search.repository.js";
@@ -48,6 +49,7 @@ import { SupplierCodeLearningRepository } from "./supplier-code-learning.reposit
     PurchaseInvoiceScanService,
     PurchaseInvoiceEditService,
     PurchaseInvoiceCancelService,
+    PurchaseInvoiceCorrectionService,
     ProjectReservationService,
     PurchaseProductSearchRepository,
     PurchaseProductSearchService,

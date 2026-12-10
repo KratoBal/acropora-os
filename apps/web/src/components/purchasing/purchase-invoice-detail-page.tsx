@@ -30,6 +30,7 @@ import { purchasingApi } from "@/lib/api/purchasing";
 import { currencyLabel } from "@/lib/format/currency";
 
 import { PurchaseInvoiceScans } from "./purchase-invoice-scans";
+import { PurchaseInvoiceLineCorrectionForm } from "./purchase-invoice-line-correction-form";
 import { PurchaseInvoiceEditForm } from "./purchase-invoice-edit-form";
 import { PurchaseInvoiceCancelForm } from "./purchase-invoice-cancel-form";
 
@@ -196,6 +197,7 @@ export function PurchaseInvoiceDetailPage({
     session && hasPermission(session.user, PERMISSIONS.PURCHASING_MANAGE),
   );
   const [editing, setEditing] = useState(false);
+  const [correcting, setCorrecting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
 
   const [detail, setDetail] = useState<PurchaseInvoiceDetail | null>(null);
@@ -246,6 +248,7 @@ export function PurchaseInvoiceDetailPage({
                   variant="secondary"
                   onClick={() => {
                     setCancelling(false);
+                    setCorrecting(false);
                     setEditing(true);
                   }}
                 >
@@ -254,7 +257,18 @@ export function PurchaseInvoiceDetailPage({
                 <PilotButton
                   variant="secondary"
                   onClick={() => {
+                    setCancelling(false);
                     setEditing(false);
+                    setCorrecting(true);
+                  }}
+                >
+                  Tételek javítása
+                </PilotButton>
+                <PilotButton
+                  variant="secondary"
+                  onClick={() => {
+                    setEditing(false);
+                    setCorrecting(false);
                     setCancelling(true);
                   }}
                 >
@@ -293,6 +307,18 @@ export function PurchaseInvoiceDetailPage({
           variant="info"
           title="Sztornózott számla"
           description={cancelledNote(detail)}
+        />
+      ) : null}
+
+      {detail && correcting ? (
+        <PurchaseInvoiceLineCorrectionForm
+          token={token}
+          detail={detail}
+          onSaved={(next) => {
+            setDetail(next);
+            setCorrecting(false);
+          }}
+          onClose={() => setCorrecting(false)}
         />
       ) : null}
 

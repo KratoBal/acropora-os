@@ -33,6 +33,8 @@ import { PurchaseInvoicePdfLookup } from "./purchase-invoice-pdf.js";
 import { PurchaseInvoiceScanService } from "./purchase-invoice-scan.service.js";
 import { PurchaseInvoiceEditService } from "./purchase-invoice-edit.service.js";
 import { PurchaseInvoiceCancelService } from "./purchase-invoice-cancel.service.js";
+import { PurchaseInvoiceCorrectionService } from "./purchase-invoice-correction.service.js";
+import { CorrectPurchaseInvoiceLinesDto } from "./dto/correct-purchase-invoice-lines.dto.js";
 import { CancelPurchaseInvoiceDto } from "./dto/cancel-purchase-invoice.dto.js";
 import { ProjectReservationService } from "./project-reservation.service.js";
 import { CloseProjectDto } from "./dto/close-project.dto.js";
@@ -56,6 +58,7 @@ export class PurchasingController {
     private readonly scans: PurchaseInvoiceScanService,
     private readonly edits: PurchaseInvoiceEditService,
     private readonly cancels: PurchaseInvoiceCancelService,
+    private readonly corrections: PurchaseInvoiceCorrectionService,
     private readonly reservations: ProjectReservationService,
   ) {}
 
@@ -245,6 +248,21 @@ export class PurchasingController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     await this.cancels.cancel(id, input.reason, user.id);
+    return this.service.getDetail(id);
+  }
+
+  /**
+   * A rögzített számla tételeinek utólagos javítása (2026-12-10, Luca fél számlája): nem kötött tétel utólagos termék-kötése és a beérkezett mennyiség javítása, a
+   * különbség korrekciós készletmozgással, a rögzítés érintetlenül hagyásával (lásd PurchaseInvoiceCorrectionService).
+   */
+  @Post("invoices/:id/line-corrections")
+  @RequirePermissions(PERMISSIONS.PURCHASING_MANAGE)
+  async correctInvoiceLines(
+    @Param("id") id: string,
+    @Body() input: CorrectPurchaseInvoiceLinesDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    await this.corrections.correct(id, input, user.id);
     return this.service.getDetail(id);
   }
 

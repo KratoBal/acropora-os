@@ -1717,3 +1717,28 @@ A már érintett, éles környezetben elakadt rendelés helyreállítási
 lépéseit **külön dokumentum** írja le, szándékosan NEM ebben a
 munkamenetben végrehajtva: lásd
 `docs/RUNBOOK-UNAS-DELETED-ORDER-RECOVERY.md`.
+
+## Beszállítói számla: a tételek utólagos javítása (2026-12-10)
+
+A rögzített (`POSTED`) számla tételei utólag javíthatók, sztornó nélkül
+(`POST /purchasing/invoices/:id/line-corrections`,
+`PurchaseInvoiceCorrectionService`). Két művelet: egy nem kötött tétel
+termékhez kötése (a teljes beérkezett mennyiség most vételeződik be) és egy
+tétel beérkezett mennyiségének javítása (csak a KÜLÖNBSÉG mozog).
+
+- A rögzítés készletmozgása érintetlen marad. A különbség KÜLÖN mozgás,
+  `referenceType = "PurchaseInvoiceCorrection"`: több = `PURCHASE_RECEIPT`,
+  kevesebb = `RETURN_OUT`. A mozgássor csak a nagyságot tárolja, az előjelet a
+  típus adja, ezért nem `ADJUSTMENT` (abból az előjel nem volna visszafejthető).
+- A UNAS felé a `postInventoryMovement` küld, ABSZOLÚT értékkel
+  (`onHand - reserved`), tehát a javított mennyiség sosem megy ki elavultan.
+- Az újonnan kötött tétel ára és beszállítója a termék
+  `lastPurchaseNetPrice` / `preferredSupplierId` mezőjébe kerül, mint a
+  rögzítésnél.
+- A számla sztornója a rögzítés ÉS a javítások NETTÓ összegét veszi vissza egy
+  `BESZSTORNO-` mozgással, és a javítás mozgásait `REVERSED`-re állítja. Olyan
+  számlán is fut, amelynek a rögzítéskor egyetlen tétele sem volt kötött.
+- Nem javítható: kötött tétel terméke (sztornó és új rögzítés kell), projekt-
+  foglalású tétel mennyisége, csomagtermék, Product Master besorolás nélküli
+  termék, visszavont számla. Az írás a számla sorzárja alatt, a látott
+  `updatedAt`-ra megy (409 `STALE_WRITE`), mindent vagy semmit.
