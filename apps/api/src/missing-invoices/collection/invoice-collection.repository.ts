@@ -284,7 +284,7 @@ export class InvoiceCollectionRepository {
       */
       this.database.purchaseInvoice.findMany({
         where: {
-          status: "POSTED",
+          status: { in: ["POSTED", "DRAFT"] },
           supplier: { taxNumber: { startsWith: supplierTaxBase } },
         },
         select: { supplierInvoiceNumber: true },
@@ -320,7 +320,10 @@ export class InvoiceCollectionRepository {
       }),
       // a rögzített beszerzések is (kártya 83f31a95), a beszállító adószámával
       this.database.purchaseInvoice.findMany({
-        where: { status: "POSTED", supplier: { taxNumber: { not: null } } },
+        where: {
+          status: { in: ["POSTED", "DRAFT"] },
+          supplier: { taxNumber: { not: null } },
+        },
         select: {
           supplierInvoiceNumber: true,
           supplier: { select: { taxNumber: true } },
@@ -378,7 +381,7 @@ export class InvoiceCollectionRepository {
       }),
       this.database.purchaseInvoice.findMany({
         where: {
-          status: "POSTED",
+          status: { in: ["POSTED", "DRAFT"] },
           supplierInvoiceNumber: number,
           supplier: { taxNumber: { startsWith: supplierTaxBase } },
         },

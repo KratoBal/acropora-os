@@ -5,6 +5,8 @@ import { after, before, describe, it } from "node:test";
 import { Prisma, prisma } from "@acropora/database";
 
 import { integrationDatabaseGate } from "../common/integration-database.js";
+import { loadPurchaseSubjects } from "../billing/purchase-incoming.js";
+import { InvoiceCollectionRepository } from "../missing-invoices/collection/invoice-collection.repository.js";
 import { PurchaseInvoiceCancelService } from "./purchase-invoice-cancel.service.js";
 import { PurchaseInvoiceCloseService } from "./purchase-invoice-close.service.js";
 import { PurchaseInvoiceCorrectionService } from "./purchase-invoice-correction.service.js";
@@ -31,6 +33,10 @@ describe(
     const corrections = new PurchaseInvoiceCorrectionService();
     let userId: string, supplierId: string, warehouseId: string;
     const productIds: string[] = [];
+    // eight digits, as a Hungarian tax number's base: the collector keys the supplier by it
+    const taxBase = String(
+      10_000_000 + (Number.parseInt(suffix, 16) % 89_999_999),
+    ).slice(0, 8);
 
     async function variant(
       label: string,
@@ -119,7 +125,11 @@ describe(
       ).id;
       supplierId = (
         await prisma.supplier.create({
-          data: { code: `DRAFT-${suffix}`, name: "Piszkozat beszállító" },
+          data: {
+            code: `DRAFT-${suffix}`,
+            name: "Piszkozat beszállító",
+            taxNumber: `${taxBase}-2-42`,
+          },
         })
       ).id;
       warehouseId = (
@@ -299,6 +309,41 @@ describe(
         userId,
       );
       assert.equal(await stockOf(v.id), "3", "LINKED-AFTER-CLOSE");
+    });
+
+    it("a draft is a real received invoice to the money and the documents: the incoming list and the collector's known numbers have it, a cancelled one is out", async () => {
+      const v = await variant("finance", "ACROPORA");
+      const draft = await record("fin-draft", true, [
+        { variantId: v.id, sku: v.sku, quantity: 1 },
+      ]);
+      const posted = await record("fin-posted", false, [
+        { variantId: v.id, sku: v.sku, quantity: 1 },
+      ]);
+      const gone = await record("fin-gone", true, [
+        { variantId: v.id, sku: v.sku, quantity: 1 },
+      ]);
+      await cancels.cancel(gone.id, "Mégsem kell", userId);
+      const listed = new Set(
+        (await loadPurchaseSubjects(prisma)).map(
+          (row) => row.purchaseInvoiceId,
+        ),
+      );
+      assert.deepEqual(
+        [listed.has(draft.id), listed.has(posted.id), listed.has(gone.id)],
+        [true, true, false],
+        "INCOMING-LIST",
+      );
+      const collector = new InvoiceCollectionRepository();
+      const known = new Set(await collector.navNumbers(taxBase));
+      assert.deepEqual(
+        [draft, posted, gone].map((row) =>
+          known.has(row.supplierInvoiceNumber),
+        ),
+        [true, true, false],
+        "COLLECTOR-KNOWN-NUMBERS",
+      );
+      const all = (await collector.knownNumbers()).map((row) => row.number);
+      assert.ok(all.includes(draft.supplierInvoiceNumber), "KNOWN-NUMBERS-ALL");
     });
 
     it("the same number cannot be recorded while a draft holds it", async () => {

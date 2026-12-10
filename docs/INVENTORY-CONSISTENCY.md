@@ -277,8 +277,15 @@ utóbbit a szerver piszkozaton elutasítja). A NAV bejövő számla és a várha
 A „Bevételezés lezárása” (`POST /purchasing/invoices/:id/close-receiving`, `PurchaseInvoiceCloseService`) egyszer, a számla sorzárja alatt, a látott
 `updatedAt`-ra (409 `STALE_WRITE`) feladja a készletmozgást ugyanazzal a recepttel és kulccsal, mint a rögzítés (`PurchaseInvoiceRepository.postReceipt`,
 egy közös hely), majd `POSTED`-re állítja a számlát. A nem kötött tételek a lezárás után sem mozdítanak készletet. A második lezárás már nem piszkozatot
-talál, és megáll. A piszkozat sztornózható (nincs mit visszavenni); a többi olvasó (könyvelői csomag, hiányzó számlák, ajánlat-költség) eleve csak a
-`POSTED` számlát látja.
+talál, és megáll. A piszkozat sztornózható (nincs mit visszavenni).
+
+Ki melyik állapotot látja (a `status: "POSTED"` szűrők osztályozva, barracuda #3406 review): a piszkozat valós, beérkezett szállítói számla, csak a
+készlete vár, ezért a DOKUMENTUM- és PÉNZÜGYI oldal POSTED és DRAFT számlát lát: a bejövő számlák listája és a számlaszám szerinti párosítás
+(`billing/purchase-incoming.ts` `loadPurchaseSubjects`, `postedPurchaseForArrival`), a jóváhagyás őrzője (`incoming-review.service.ts`: csak a
+sztornózott nem hagyható jóvá), a begyűjtő ismert számai és adatai (`invoice-collection.repository.ts` `navNumbers`, `knownNumbers`,
+`knownInvoiceFacts`) és a csatolt szkennelés párosítása (`missing-invoices.repository.ts`). A KÉSZLET- és ÁR-oldal csak POSTED számlát lát, mert a
+piszkozat ott helyesen nem számít: az ajánlat költsége (`quotes/quote-cost-snapshot.ts`, utolsó beszerzési ár), a sztornó, a szerkesztés és a javítás
+(`purchasing/*`: saját állapot-őrzőik). A `StockMovement` `POSTED` állapota más fogalom.
 
 ## UNAS webshoprendelések: delta-alapú készletkönyvelés és sztornó
 
