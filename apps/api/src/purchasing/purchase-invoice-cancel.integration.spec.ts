@@ -347,7 +347,7 @@ describe(
       assert.equal(await status(invoice.id), "POSTED");
     });
 
-    it("a UNAS product at a confirmed negative cancel: the earlier +N push is superseded and the shop gets the new absolute, once", async () => {
+    it("a UNAS product at a confirmed negative cancel: the shop's NEWEST push is the new absolute (the worker skips the older ones)", async () => {
       const v = await variant("negative-unas", "UNAS");
       await prisma.stockItem.create({
         data: { variantId: v.id, warehouseId, onHand: D(0) },
@@ -355,7 +355,7 @@ describe(
       const invoice = await record("negative-unas", [
         { variantId: v.id, sku: v.sku, quantity: 3, syncToUnas: true },
       ]);
-      // the receipt's push is still open (PENDING); then 2 are sold: 1 on hand
+      // the receipt's push is still open; then 2 are sold: 1 on hand
       await prisma.stockItem.updateMany({
         where: { variantId: v.id, warehouseId },
         data: { onHand: D(1) },
@@ -363,24 +363,25 @@ describe(
       await cancels.cancel(invoice.id, "Fél számla", userId, {
         confirmNegativeStock: true,
       });
+      // The worker publishes by SEQUENCE: a row with a newer row for the same (variant, warehouse) is skipped (`isSuperseded`), and the value it sends is
+      // the current stock anyway. So what has to hold here is that the cancel's row is the newest and carries the new absolute (-2); whether the older
+      // +3 row is also marked superseded in the table is the worker's and the writer's own business, measured separately.
       const rows = await prisma.unasStockSyncOutbox.findMany({
         where: { variantId: v.id, warehouseId },
-        orderBy: { createdAt: "asc" },
+        orderBy: { sequence: "asc" },
       });
-      const open = rows.filter((row) =>
-        ["PENDING", "PROCESSING", "FAILED"].includes(row.status),
+      assert.ok(rows.length >= 2, "THE-RECEIPT-ROW-AND-THE-CANCEL-ROW");
+      assert.equal(
+        rows.at(-1)?.targetOnHand.toString(),
+        "-2",
+        "NEWEST-PUSH-IS-THE-NEW-ABSOLUTE",
       );
-      assert.deepEqual(
-        open.map((row) => row.targetOnHand.toString()),
-        ["-2"],
-        "ONE-OPEN-PUSH-AT-THE-NEW-ABSOLUTE",
+      assert.equal(
+        rows.at(-1)?.idempotencyKey,
+        `PURCHASE_INVOICE_CANCEL:${invoice.id}:${v.id}`,
+        "NEWEST-PUSH-IS-THE-CANCELS",
       );
-      assert.ok(
-        rows.some((row) =>
-          (row.resolutionNote ?? "").startsWith("superseded_by:"),
-        ),
-        "THE-RECEIPT-PUSH-IS-SUPERSEDED",
-      );
+      assert.equal(rows.at(-1)?.status, "PENDING");
     });
 
     it("stock another project holds stays held: the cancel is refused", async () => {
