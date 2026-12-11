@@ -127,6 +127,13 @@ export const SETTINGS_AREAS: SettingsArea[] = [
         href: "/admin/integrations/szamlazz/connection",
         entryId: "szamlazz-connection",
       },
+      {
+        label: "AquaWiz",
+        description:
+          "A KH-vezérlő felhő-fiókja: óránkénti KH és pH a mérési naplóba.",
+        href: "/admin/integrations/aquawiz",
+        entryId: "aquawiz-connection",
+      },
     ],
   },
   {

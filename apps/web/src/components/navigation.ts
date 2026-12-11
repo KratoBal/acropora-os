@@ -671,6 +671,14 @@ const mainNavigationGroups: AppNavigationGroup[] = [
         entryId: "szamlazz-connection",
       },
       {
+        // Az AquaWiz KH-vezérlő felhő-fiókja: óránkénti KH és pH a mérési naplóba (kártya af1c6852)
+        subgroup: "Kapcsolatok",
+        href: "/admin/integrations/aquawiz",
+        label: "AquaWiz",
+        icon: "droplet",
+        entryId: "aquawiz-connection",
+      },
+      {
         /**
          * SAJAT MENUPONT, ES EZ BALAZS KERESE VOLT: a mertekegysegek torzsadatkent
          * allnak a Beallitasok alatt, nem egy masik lap belsejeben elrejtve.

@@ -1,5 +1,5 @@
 import { Controller, Get } from "@nestjs/common";
-import { PERMISSIONS } from "@acropora/types";
+import { PERMISSIONS, type AquaWizSyncStatusView } from "@acropora/types";
 
 import { RequirePermissions } from "../../auth/decorators/require-permissions.decorator.js";
 import {
@@ -16,7 +16,7 @@ export class AquaWizSyncController {
   constructor(private readonly sync: AquaWizSyncService) {}
 
   @Get()
-  status() {
+  status(): AquaWizSyncStatusView {
     const switchState = aquawizSyncSwitch(process.env.AQUAWIZ_SYNC_ENABLED);
     const intervalMinutes = aquawizSyncIntervalMinutes();
     return {

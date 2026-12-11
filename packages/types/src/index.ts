@@ -1360,6 +1360,9 @@ export type {
 export type {
   AquaWizConnectionUpdateInput,
   AquaWizConnectionView,
+  AquaWizSyncOutcome,
+  AquaWizSyncRunView,
+  AquaWizSyncStatusView,
 } from "./integrations/aquawiz-connection.js";
 export type {
   SzamlazzConnectionCredentialInput,

@@ -18,3 +18,32 @@ export interface AquaWizConnectionUpdateInput {
   serialNumber?: string;
   aquariumId?: string | null;
 }
+
+/** What one run of the hourly import came to; the reasons there is no row are told apart so a monitor (and the settings page) can say why. */
+export type AquaWizSyncOutcome =
+  | "WRITTEN"
+  | "ALREADY_PRESENT"
+  | "NO_COMPLETE_READING"
+  | "STALE_READING"
+  | "VALUE_IMPLAUSIBLE"
+  | "NOT_CONFIGURED"
+  | "FAILED"
+  | "SKIPPED_RUNNING";
+
+export interface AquaWizSyncRunView {
+  at: string;
+  outcome: AquaWizSyncOutcome;
+  /** A closed code, never a message. */
+  code: string | null;
+  /** The controller's own time of the reading that was written or found. */
+  measuredAt: string | null;
+  consecutiveProblems: number;
+}
+
+/** `GET /integrations/aquawiz/sync`: the import's switch (set on the server, not on the page) and the last real run. */
+export interface AquaWizSyncStatusView {
+  enabled: boolean;
+  intervalMinutes: number;
+  description: string;
+  lastRun: AquaWizSyncRunView | null;
+}
