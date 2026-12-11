@@ -18,14 +18,14 @@ describe("IcpReportsController jogkörei", () => {
       (name) => name !== "constructor",
     );
 
-  it("mindkét végpont icp.view-t kér", () => {
+  it("mindkét végpont icp.view-t ÉS aquariums.view-t kér (mindkettőt, nem bármelyiket)", () => {
     for (const method of ["list", "detail"] as const)
       assert.deepEqual(
         Reflect.getMetadata(
           REQUIRED_PERMISSIONS_KEY,
           IcpReportsController.prototype[method],
         ),
-        [PERMISSIONS.ICP_VIEW],
+        [PERMISSIONS.ICP_VIEW, PERMISSIONS.AQUARIUMS_VIEW],
         method,
       );
   });

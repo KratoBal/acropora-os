@@ -356,6 +356,33 @@ describe("Az ICP menü az adatbázison", { skip: gate.mode === "skip" }, () => {
     );
   });
 
+  it("searching a private ReefClub aquarium's analysis number or sample number finds nothing and counts nothing", async () => {
+    // the private report exists (90002 / S-90002): the search must not be a way around the aquarium's visibility
+    assert.ok(
+      await prisma.icpReport.findFirst({
+        where: { aquariumId: privateId, reportNumber: "90002" },
+      }),
+    );
+    for (const search of ["90002", "S-90002", "s-9000"]) {
+      const result = await service.list(query({ search }), user);
+      assert.equal(
+        result.items.some((i) => i.aquariumId === privateId),
+        false,
+        search,
+      );
+      assert.equal(
+        result.items.some((i) => i.reportNumber === "90002"),
+        false,
+        search,
+      );
+    }
+    const exact = await service.list(query({ search: "90002" }), user);
+    assert.deepEqual([exact.items.length, exact.pagination.totalItems], [0, 0]);
+    // asking for the private aquarium by id is no way in either
+    const byId = await service.list(query({ aquariumId: privateId }), user);
+    assert.deepEqual([byId.items.length, byId.pagination.totalItems], [0, 0]);
+  });
+
   it("the search, the status and the aquarium filters narrow the list, and the paging counts", async () => {
     await read(otherId, report("90004", "S-90004", "2026-10-01"));
     const all = await service.list(query({ search: PREFIX }), user);

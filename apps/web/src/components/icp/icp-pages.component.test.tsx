@@ -212,6 +212,27 @@ describe("az ICP menü oldalai", () => {
     expect(screen.getByText("2 elem a határon kívül")).toBeTruthy();
   });
 
+  it("az icp.view önmagában kevés: az aquariums.view nélkül sem a lista, sem a jelentés nem tölt be", async () => {
+    auth.session = {
+      ...session("OWNER"),
+      user: {
+        ...session("OWNER").user,
+        permissions: ["icp.view"],
+      },
+    };
+    const denied = render(<IcpListPage />);
+    expect(
+      screen.getByText("Nincs hozzáférésed az ICP-jelentésekhez"),
+    ).toBeTruthy();
+    denied.unmount();
+    render(<IcpDetailPage reportId="r1" />);
+    expect(
+      screen.getByText("Nincs hozzáférésed az ICP-jelentésekhez"),
+    ).toBeTruthy();
+    expect(api.list).not.toHaveBeenCalled();
+    expect(api.detail).not.toHaveBeenCalled();
+  });
+
   it("a hiányzó jelentés hibája látszik, nem üres oldal", async () => {
     api.detail.mockRejectedValue(new Error("Az ICP-jelentés nem található."));
     render(<IcpDetailPage reportId="nincs" />);

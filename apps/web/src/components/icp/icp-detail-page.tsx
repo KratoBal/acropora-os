@@ -13,7 +13,7 @@ import {
   type PilotTableColumn,
 } from "@acropora/ui";
 import {
-  hasPermission,
+  hasAllPermissions,
   PERMISSIONS,
   type IcpReportDetail,
   type IcpReportResultRow,
@@ -48,8 +48,13 @@ const POSITION_BADGE = {
 export function IcpDetailPage({ reportId }: { reportId: string }) {
   const { session } = useAuth();
   const token = session?.token ?? "";
+  // a jelentés akvárium- és vevőnevet mutat: mindkét jog kell, mint a végpontokon és a menüponton
   const canView = Boolean(
-    session && hasPermission(session.user, PERMISSIONS.ICP_VIEW),
+    session &&
+    hasAllPermissions(session.user, [
+      PERMISSIONS.ICP_VIEW,
+      PERMISSIONS.AQUARIUMS_VIEW,
+    ]),
   );
   const [report, setReport] = useState<IcpReportDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -83,7 +88,7 @@ export function IcpDetailPage({ reportId }: { reportId: string }) {
       <Alert
         variant="danger"
         title="Nincs hozzáférésed az ICP-jelentésekhez"
-        description="icp.view jogosultság szükséges."
+        description="Az icp.view és az aquariums.view jogosultság is szükséges."
       />
     );
   if (error)
