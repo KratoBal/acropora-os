@@ -21,6 +21,14 @@ export type {
   OwnedDocumentOwnerType,
   OwnedDocumentSummary,
 } from "./owned-document.js";
+export { icpRangePosition } from "./icp-reports.js";
+export type {
+  IcpRangePosition,
+  IcpReportDetail,
+  IcpReportListItem,
+  IcpReportListResponse,
+  IcpReportResultRow,
+} from "./icp-reports.js";
 export {
   ICP_READ_FAILURES,
   ICP_READ_FAILURE_MESSAGES,

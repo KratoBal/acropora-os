@@ -1,0 +1,88 @@
+import type { IcpReadFailure, IcpReadStatus } from "./icp-read.js";
+
+/**
+ * THE ICP MENU'S LIST AND ONE REPORT (task os-icp-faunamarin, card 8c0f2138). The list is made of the READING RECORDS, not only of the
+ * reports: a document that could not be read is a row too, with its reason, so the failure shows where the staff looks and not only on
+ * the aquarium's own page.
+ */
+export interface IcpReportListItem {
+  /** the document the row is about; the key of the row */
+  documentId: string;
+  documentName: string;
+  /** ISO moment of the upload */
+  uploadedAt: string;
+  aquariumId: string;
+  aquariumName: string;
+  customerName: string | null;
+  /** a shared ReefClub aquarium: readable, and every read of it is logged for the colleague */
+  reefClubShared: boolean;
+  status: IcpReadStatus;
+  /** the failure code of an UNREADABLE row, otherwise null */
+  reasonCode: IcpReadFailure | null;
+  /** the report the values went into; null unless READ */
+  reportId: string | null;
+  laboratoryCode: string | null;
+  reportNumber: string | null;
+  sampleNumber: string | null;
+  /** `YYYY-MM-DD` */
+  sampledAt: string | null;
+}
+
+export interface IcpReportListResponse {
+  items: IcpReportListItem[];
+  pagination: {
+    page: number;
+    pageSize: number;
+    totalItems: number;
+    totalPages: number;
+  };
+}
+
+/** Where a value stands against the laboratory's own limits; null where no verdict is given (see `icpRangePosition`). */
+export type IcpRangePosition = "BELOW" | "WITHIN" | "ABOVE";
+
+export interface IcpReportResultRow {
+  sampleKind: "TANK" | "RO_WATER";
+  elementCode: string;
+  /** null = the laboratory found none ("n.d."): never a zero */
+  value: number | null;
+  notDetected: boolean;
+  unit: string;
+  minimum: number | null;
+  target: number | null;
+  maximum: number | null;
+  position: IcpRangePosition | null;
+}
+
+export interface IcpReportDetail {
+  id: string;
+  aquariumId: string;
+  aquariumName: string;
+  customerName: string | null;
+  reefClubShared: boolean;
+  laboratoryCode: string;
+  reportNumber: string;
+  sampleNumber: string | null;
+  /** `YYYY-MM-DD` */
+  sampledAt: string | null;
+  documentId: string | null;
+  documentName: string | null;
+  results: IcpReportResultRow[];
+}
+
+/**
+ * THE MARK AGAINST THE LABORATORY'S LIMITS: below the lower limit, within, above the upper one. A value is judged only where there is
+ * a value (a "not detected" row has none, as in the measurement report: no value, no verdict) and a limit to judge against (the
+ * reverse-osmosis rows carry none). The target is information, not a limit.
+ */
+export function icpRangePosition(row: {
+  value: number | null;
+  minimum: number | null;
+  maximum: number | null;
+}): IcpRangePosition | null {
+  if (row.value === null) return null;
+  if (row.minimum === null && row.maximum === null) return null;
+  if (row.minimum !== null && row.value < row.minimum) return "BELOW";
+  if (row.maximum !== null && row.value > row.maximum) return "ABOVE";
+  return "WITHIN";
+}
