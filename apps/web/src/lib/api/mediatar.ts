@@ -27,6 +27,9 @@ import type {
   MediaShareLogPage,
   MediaTagAddInput,
   MediaTaggingBatchSummary,
+  MediaTaggingAlbumSetInput,
+  MediaTaggingAlbumSetting,
+  MediaTaggingAlbumsResponse,
   MediaTaggingProgress,
   MediaTaggingUsageToday,
   MediaTagView,
@@ -266,6 +269,26 @@ export const mediatarApi = {
       "/mediatar/tagging/batches",
       token,
       { signal },
+    );
+  },
+  /** A képtár albumai a címkézés kapcsolójával (task os-mediatar-cimkezes-albumok): mediatar.tag joggal olvasható. */
+  taggingAlbums(token: string, signal?: AbortSignal) {
+    return apiRequest<MediaTaggingAlbumsResponse>(
+      "/mediatar/tagging/albums",
+      token,
+      { signal },
+    );
+  },
+  /** Egy album címkézésének be- vagy kikapcsolása, indokkal (settings.manage); a szerver naplózza, ki, mikor és miért. */
+  setTaggingAlbum(
+    token: string,
+    albumId: string,
+    input: MediaTaggingAlbumSetInput,
+  ) {
+    return apiRequest<MediaTaggingAlbumSetting>(
+      `/mediatar/tagging/albums/${encodeURIComponent(albumId)}`,
+      token,
+      { method: "PUT", body: JSON.stringify(input) },
     );
   },
   /** Hol tart az album: a képei száma, a feldolgozottak, a becsült maradék. */

@@ -7,7 +7,11 @@ import type {
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/lib/api/client";
-import { MediaTaggingStatus, remainingText } from "./media-tagging-status";
+import {
+  MediaTaggingStatus,
+  remainingText,
+  scheduledText,
+} from "./media-tagging-status";
 
 vi.mock("next/font/local", () => ({
   default: () => ({ className: "pilot-inter-stub" }),
@@ -16,8 +20,27 @@ const api = vi.hoisted(() => ({
   taggingUsage: vi.fn(),
   taggingBatches: vi.fn(),
   taggingProgress: vi.fn(),
+  taggingAlbums: vi.fn(),
 }));
 vi.mock("@/lib/api/mediatar", () => ({ mediatarApi: api }));
+// the album switches inside the panel (os-mediatar-cimkezes-albumok) read the session; their own test is media-tagging-albums
+vi.mock("@/components/auth/auth-provider", () => ({
+  useAuth: () => ({
+    session: {
+      id: "s",
+      token: "token-1",
+      expiresAt: "2099-01-01T00:00:00.000Z",
+      user: {
+        id: "u",
+        email: "u@acropora.local",
+        displayName: "U",
+        role: "MANAGER",
+        customerId: null,
+        supplierId: null,
+      },
+    },
+  }),
+}));
 
 const USAGE: MediaTaggingUsageToday = {
   day: "2026-12-07",
@@ -62,6 +85,9 @@ const PROGRESS: MediaTaggingProgress = {
 };
 
 beforeEach(() => {
+  api.taggingAlbums
+    .mockReset()
+    .mockResolvedValue({ albums: [], libraryError: null });
   api.taggingUsage.mockReset().mockResolvedValue(USAGE);
   api.taggingBatches.mockReset().mockResolvedValue([
     batch({}),
@@ -118,7 +144,7 @@ describe("Címkézés panel", () => {
       }),
     ).toBe("A fotótár nem válaszolt");
     expect(remainingText({ albumSet: false, processed: 0 })).toBe(
-      "Nincs kijelölt album",
+      "Nincs bekapcsolt album",
     );
   });
 
@@ -132,5 +158,16 @@ describe("Címkézés panel", () => {
     fireEvent.click(screen.getByText("Frissítés"));
     expect(await screen.findByText("Még nem volt ütemezett kör.")).toBeTruthy();
     await waitFor(() => expect(api.taggingUsage).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe("the two daily caps in one sentence (os-mediatar-cimkezes-albumok)", () => {
+  it("says the scheduled share as a part of the paid ceiling, or that the schedule is off", () => {
+    expect(scheduledText(100)).toBe(
+      "a napi fizetős keretből; ebből az ütemezett körök legfeljebb 100 képet küldenek naponta",
+    );
+    expect(scheduledText(null)).toBe(
+      "a napi fizetős keretből; az ütemezett címkézés ki van kapcsolva",
+    );
   });
 });
