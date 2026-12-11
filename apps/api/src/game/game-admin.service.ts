@@ -6,6 +6,7 @@ import {
   christmasCandidates,
   drawGameWinner,
   drawGameWinnerInOrder,
+  GAME_GRAND_PRIZE_NAME,
   GAME_QUESTION_TYPES,
   isGameAnswerCorrect,
   type GameQuestionType,
@@ -628,7 +629,10 @@ export class GameAdminService {
       kind,
       questionId,
       week: question?.week ?? null,
-      prizeName: question?.prizeName ?? null,
+      // the Christmas draw has no question: its prize is the rules' grand prize (7.2), shown under the title like a week's prize
+      prizeName:
+        question?.prizeName ??
+        (kind === "CHRISTMAS" ? GAME_GRAND_PRIZE_NAME : null),
       prizeImageId: question?.prizeImageId ?? null,
       candidates,
       tickets,

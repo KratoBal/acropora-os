@@ -2621,6 +2621,7 @@ export {
   christmasCandidates,
   drawGameWinner,
   drawGameWinnerInOrder,
+  GAME_GRAND_PRIZE_NAME,
   GAME_QUESTION_TYPES,
   GAME_WEEK_SCHEDULE,
   gameLocalTime,
