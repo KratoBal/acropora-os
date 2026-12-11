@@ -105,7 +105,12 @@ export function renderMeasurementReportPdf(
   }
   y += 17;
 
-  const table = (title: string, rows: ReportRow[], firstColumn: string) => {
+  const table = (
+    title: string,
+    rows: ReportRow[],
+    firstColumn: string,
+    okWord: string = "rendben",
+  ) => {
     ensure(headingHeight + HEAD_HEIGHT + ROW_HEIGHT);
     y = heading(doc, title, y);
     const drawHead = () => {
@@ -146,14 +151,22 @@ export function renderMeasurementReportPdf(
       cells.forEach((text, i) =>
         write(doc, text, COLUMNS[i]!, y + 9, style, COLUMN_WIDTHS[i]!),
       );
-      drawDeviation(doc, row, COLUMNS[4], y + 9, { ...style, size: 7.2 });
+      drawDeviation(
+        doc,
+        row,
+        COLUMNS[4],
+        y + 9,
+        { ...style, size: 7.2 },
+        okWord,
+      );
       y += ROW_HEIGHT;
       rule(doc, y);
     });
     y += 33;
   };
   table("Mért paraméterek", input.rows, "Paraméter");
-  if (input.icp) table(input.icp.title, input.icp.rows, "Elem");
+  if (input.icp)
+    table(input.icp.title, input.icp.rows, "Elem", ICP_WITHIN_WORD);
 
   if (input.notes) {
     const height = measure(
@@ -416,8 +429,14 @@ function drawHeader(
 }
 
 /**
+ * THE ICP BAND WORDS are "megfelelő", "alacsony", "magas" (Balázs 2026-12-11 17:31:35 UTC, msg 1581000509869924417: Magas, Alacsony,
+ * Megfelelő, the same on the web's ICP pages); the measured parameters above keep "rendben".
+ */
+export const ICP_WITHIN_WORD = "megfelelő";
+
+/**
  * THE DEVIATION CELL: the mark in DejaVu (✓ inside, ↓ low, ↑ high), then the
- * words in Noto ("rendben", "alacsony", "magas", and the trend).
+ * words in Noto (the inside word, "alacsony", "magas", and the trend).
  */
 function drawDeviation(
   doc: PDFKit.PDFDocument,
@@ -425,6 +444,7 @@ function drawDeviation(
   x: number,
   y: number,
   style: Style,
+  okWord: string,
 ) {
   if (!row.status) {
     write(doc, "–", x, y, style, COLUMN_WIDTHS[4]);
@@ -433,7 +453,7 @@ function drawDeviation(
   const mark = row.status === "OK" ? "✓" : row.direction === "LOW" ? "↓" : "↑";
   const word =
     row.status === "OK"
-      ? "rendben"
+      ? okWord
       : row.direction === "LOW"
         ? "alacsony"
         : "magas";
