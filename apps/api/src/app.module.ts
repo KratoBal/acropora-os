@@ -51,6 +51,7 @@ import { AiContactRequestsModule } from "./integrations/ai-contact-requests/ai-c
 import { WebshopMailModule } from "./integrations/webshop-mail/webshop-mail.module.js";
 import { WebshopInvoiceModule } from "./integrations/webshop-invoice/webshop-invoice.module.js";
 import { MedusaModule } from "./integrations/medusa/medusa.module.js";
+import { AquaWizModule } from "./integrations/aquawiz/aquawiz.module.js";
 import { NavOnlineInvoiceModule } from "./integrations/nav/nav-online-invoice.module.js";
 import { PostalCodeModule } from "./integrations/postal-code/postal-code.module.js";
 import { SzamlazzModule } from "./integrations/szamlazz/szamlazz.module.js";
@@ -158,6 +159,7 @@ import { DocumentRetentionSummaryModule } from "./documents/document-retention-s
     WebshopInvoiceModule,
     AiChatModule,
     MedusaModule,
+    AquaWizModule,
     NavOnlineInvoiceModule,
     SzamlazzModule,
     PostalCodeModule,

@@ -1358,6 +1358,10 @@ export type {
   NavConnectionView,
 } from "./integrations/nav-connection.js";
 export type {
+  AquaWizConnectionUpdateInput,
+  AquaWizConnectionView,
+} from "./integrations/aquawiz-connection.js";
+export type {
   SzamlazzConnectionCredentialInput,
   SzamlazzConnectionView,
 } from "./integrations/szamlazz-connection.js";

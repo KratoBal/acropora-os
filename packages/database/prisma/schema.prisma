@@ -1086,6 +1086,7 @@ model User {
   createdPurchaseInvoices             PurchaseInvoice[]
   unasCredentialsUpdated              UnasConnectionSetting[]             @relation("UnasCredentialUpdatedBy")
   navCredentialsUpdated               NavConnectionSetting[]              @relation("NavCredentialUpdatedBy")
+  aquawizCredentialsUpdated           AquaWizConnectionSetting[]          @relation("AquaWizCredentialUpdatedBy")
   szamlazzCredentialsUpdated          SzamlazzConnectionSetting[]         @relation("SzamlazzCredentialUpdatedBy")
   medusaCredentialsUpdated            MedusaConnectionSetting[]           @relation("MedusaCredentialUpdatedBy")
   stockReconciliationRepairs          StockReconciliationRepair[]
@@ -4840,6 +4841,7 @@ model Aquarium {
   ownerAccount            ReefClubAccount?                    @relation(fields: [ownerAccountId], references: [id], onDelete: Cascade)
   department              WorksheetDepartment?                @relation(fields: [departmentId], references: [id], onDelete: Restrict)
   measurements            AquariumMeasurement[]
+  aquawizConnections      AquaWizConnectionSetting[]
   serviceJobs             ServiceJob[]
   assets                  Asset[]
   /// A FELSZERELT BERENDEZÉSEK, SAJÁT TÁBLÁBAN -- NEM az `Asset` (eszköz-
@@ -7476,6 +7478,35 @@ model NavConnectionSetting {
 
   credentialUpdatedBy User? @relation("NavCredentialUpdatedBy", fields: [credentialUpdatedByUserId], references: [id], onDelete: SetNull)
 
+  @@index([credentialUpdatedByUserId])
+}
+
+/// Az AquaWiz KH Controller felhő-fiókjának kapcsolatbeállítása (kártya af1c6852). A NAV-kapcsolat (NavConnectionSetting)
+/// titkosítási mintáját követi (aes-256-gcm borítékban, verziózott mesterkulccsal), de EGY titkot tárol, a jelszót; a felhasználónév,
+/// a gyári sorszám és az akvárium-leképezés sima oszlop. A jelszó SOHA nem jön vissza az API-n: a nézet csak azt mondja meg, hogy be
+/// van-e állítva. Egy sor van (`id = 'aquawiz'`), és a sor a migrációban jön létre, tehát a PATCH mindig létező sort módosít.
+model AquaWizConnectionSetting {
+  id                        String    @id
+  /// A gyártó felhő-fiókjának felhasználóneve (nem titkosított, a beállítási oldal mutatja).
+  username                  String?
+  /// A KH Controller gyári sorszáma (`KH…-…`); a gyártó végpontjának útvonalába kerül.
+  serialNumber              String?
+  /// Az OS akvárium, amelynek mérési naplójába a szinkron ír.
+  aquariumId                String?
+  encryptedCredentials      Bytes?
+  encryptionIv              Bytes?
+  authenticationTag         Bytes?
+  keyVersion                String?
+  credentialRevision        Int       @default(0)
+  credentialUpdatedAt       DateTime?
+  credentialUpdatedByUserId String?
+  createdAt                 DateTime  @default(now())
+  updatedAt                 DateTime  @updatedAt
+
+  aquarium            Aquarium? @relation(fields: [aquariumId], references: [id], onDelete: SetNull)
+  credentialUpdatedBy User?     @relation("AquaWizCredentialUpdatedBy", fields: [credentialUpdatedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([aquariumId])
   @@index([credentialUpdatedByUserId])
 }
 
