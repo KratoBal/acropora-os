@@ -167,7 +167,8 @@ describe("AquaWizClient", () => {
         [302, "HTTP_OTHER"],
       ];
       for (const [status, code] of cases) {
-        const net = network({ status });
+        // an HTML error page, as a gateway sends: the status alone decides, the body is never parsed
+        const net = network({ status, text: "<html>gateway</html>" });
         assert.equal(
           await codeOf(client(net).connect(USERNAME, PASSWORD)),
           code,
@@ -235,10 +236,15 @@ describe("AquaWizClient", () => {
         );
       assert.equal(
         await codeOf(
-          client(network({ status: 200, text: " ".repeat(2_000_001) })).connect(
-            USERNAME,
-            PASSWORD,
-          ),
+          client(
+            network({
+              status: 200,
+              // a VALID sign-in answer padded past the limit: without the limit it would be a session, so only the limit can refuse it
+              text:
+                JSON.stringify({ access_token: "t", tokenExp: 3600 }) +
+                " ".repeat(2_000_000),
+            }),
+          ).connect(USERNAME, PASSWORD),
         ),
         "RESPONSE_INVALID",
       );
