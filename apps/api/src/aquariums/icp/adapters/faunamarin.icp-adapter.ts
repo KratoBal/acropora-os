@@ -28,7 +28,6 @@ import {
  * The page 5 dosing advice is not read (a recommendation is a separate decision).
  */
 const LABORATORY_CODE = "FAUNAMARIN";
-const MAX_TITLE_LOOKBACK = 2;
 
 const SYMBOLS = new Set(
   (
@@ -49,6 +48,13 @@ function item(token: string): string | typeof ND | undefined {
   return undefined;
 }
 
+/**
+ * THE TOKENS OF A ROW'S VALUE PART: a number (as text), `n.d.`, a dash, or the "max." marker of an upper-limit-only range. The limits
+ * are read from the DASHES, never from how many numbers there are (barracuda, review of #3423): a row may or may not carry the
+ * previous measurement, and a count-based reading would then take it for a limit.
+ */
+type Tok = { t: "NUM"; v: string } | { t: "ND" } | { t: "DASH" } | { t: "MAX" };
+
 /** Name keywords of the polyatomic rows: their symbol is split over cells, so the NAME decides. */
 function polyatomicCode(name: string): string | null {
   if (/\bsul(ph|f)ate\b/i.test(name)) return "SO4";
@@ -64,8 +70,8 @@ interface Row {
   code: string;
   /** whether the code came from a polyatomic name (its first cell is the subscript) */
   polyatomic: boolean;
-  /** the numeric items right of the label, in order: numbers as text, `ND`, never words */
-  items: (string | typeof ND)[];
+  /** the tokens right of the label, in order; words are dropped */
+  tokens: Tok[];
 }
 
 /** One table row: the code and the items after the label, or `null` when the line is no row. */
@@ -103,21 +109,33 @@ function rowOf(line: string, kind: SectionKind): Row | null {
     }
   }
   if (!code) return null;
-  const items: (string | typeof ND)[] = [];
+  const tokens: Tok[] = [];
+  const values = () => tokens.filter((t) => t.t === "NUM" || t.t === "ND");
   for (const cell of cells.slice(from)) {
     // a polyatomic ion's subscript ("SO" | "4") is a cell of its own with a single digit, before the value
-    if (polyatomic && items.length === 0 && /^\d$/.test(cell)) continue;
+    if (polyatomic && values().length === 0 && /^\d$/.test(cell)) continue;
     for (const token of cell.split(/\s+/)) {
-      const parsed = item(token);
-      if (parsed !== undefined) items.push(parsed);
+      if (/^[-–]$/.test(token)) tokens.push({ t: "DASH" });
+      else if (/^max\.?$/i.test(token)) tokens.push({ t: "MAX" });
+      else {
+        const parsed = item(token);
+        if (parsed === ND) tokens.push({ t: "ND" });
+        else if (parsed !== undefined) tokens.push({ t: "NUM", v: parsed });
+      }
     }
   }
-  return items.length === 0 ? null : { code, polyatomic, items };
+  return values().length === 0 ? null : { code, polyatomic, tokens };
 }
 
 /**
- * The items of a row into value and limits. By their COUNT (the dashes only separate): 4 = lower, target, upper, previous;
- * 3 = lower, target, upper; 2 = lower, upper; 1 = upper; the first item is always the value.
+ * A ROW'S VALUE PART INTO VALUE AND LIMITS, by the dashes:
+ *
+ *     value  lower  -  [target  -]  [max.]  upper  [previous measurement]
+ *
+ * Before the first dash: the value and the lower limit (a basic row may carry a reference temperature before them: the last two
+ * count). Between two dashes: the target. After the last dash: the upper limit, and then, if there is one more number, the
+ * previous measurement, which is dropped. Without a dash a row has a value and nothing else (the "n.d." that may follow it is no
+ * limit). More numbers than this allows is AMBIGUOUS_ROWS: never a guess, and never a previous measurement taken for a limit.
  */
 function resultOf(
   row: Row,
@@ -125,30 +143,42 @@ function resultOf(
   sampleKind: IcpParsedSampleKind,
   unit: string,
 ): IcpParsedResult {
-  let items = row.items;
-  // a basic row may carry a reference temperature before the value
-  if (basic && items.length > 4) items = items.slice(items.length - 4);
-  const [first, ...rest] = items;
-  const limit = (x: string | typeof ND | undefined) =>
-    x === undefined || x === ND ? null : x;
+  const ambiguous = () => new IcpReadError("AMBIGUOUS_ROWS", row.code);
+  const isValue = (t: Tok): t is Extract<Tok, { t: "NUM" | "ND" }> =>
+    t.t === "NUM" || t.t === "ND";
+  const text = (t: Tok | undefined) => (t && t.t === "NUM" ? t.v : null);
+  const dash = row.tokens.findIndex((t) => t.t === "DASH");
+  let first: Tok | undefined;
   let minimum: string | null = null;
   let target: string | null = null;
   let maximum: string | null = null;
-  if (rest.length >= 3) {
-    minimum = limit(rest[0]);
-    target = limit(rest[1]);
-    maximum = limit(rest[2]);
-  } else if (rest.length === 2) {
-    minimum = limit(rest[0]);
-    maximum = limit(rest[1]);
-  } else if (rest.length === 1) {
-    maximum = limit(rest[0]);
+  if (dash < 0) {
+    const values = row.tokens.filter(isValue);
+    if (values.length > 2) throw ambiguous();
+    first = values[0];
+  } else {
+    let before = row.tokens.slice(0, dash).filter(isValue);
+    if (basic && before.length > 2) before = before.slice(-2);
+    if (before.length === 0 || before.length > 2) throw ambiguous();
+    first = before[0];
+    minimum = text(before[1]);
+    let after = row.tokens.slice(dash + 1);
+    const second = after.findIndex((t) => t.t === "DASH");
+    if (second >= 0) {
+      const middle = after.slice(0, second).filter(isValue);
+      if (middle.length > 1) throw ambiguous();
+      target = text(middle[0]);
+      after = after.slice(second + 1);
+    }
+    const rest = after.filter(isValue);
+    if (rest.length > 2 || after.some((t) => t.t === "DASH")) throw ambiguous();
+    maximum = text(rest[0]);
   }
-  const notDetected = first === ND;
+  const notDetected = first?.t === "ND";
   return {
     sampleKind,
     elementCode: row.code,
-    value: notDetected ? null : (first as string),
+    value: first?.t === "NUM" ? first.v : null,
     notDetected,
     unit,
     minimum,
@@ -181,11 +211,27 @@ function sectionKindOf(title: string): SectionKind {
 }
 
 /** The unit as the titles print it: `mg/Liter`, `μg/Liter` (also `mg/l`, `ug/l`). */
-const UNIT_IN_LINE = /(?:^|[^\w/])(mg|[µμu]g)\/l(?:iter|itre)?(?!\w)/i;
+const UNIT_IN_LINE = /(?:^|[^\w/])(mg|[µμu]g)\/l(?:iter|itre)?(?!\w)/gi;
 
-function unitOf(line: string): string | null {
-  const match = UNIT_IN_LINE.exec(line);
-  return match ? normalizeIcpUnit(`${match[1]}/l`) : null;
+/** Every distinct unit a line names (normalised). */
+function unitsIn(line: string): Set<string> {
+  const found = new Set<string>();
+  for (const match of line.matchAll(UNIT_IN_LINE)) {
+    const unit = normalizeIcpUnit(`${match[1]}/l`);
+    if (unit) found.add(unit);
+  }
+  return found;
+}
+
+/**
+ * THE UNIT OF AN ELEMENT TABLE: from the title line directly above its header and from the header line itself, and from nowhere else
+ * (barracuda, review of #3423: the line two above can be the PREVIOUS table's footnote, and a µg/Liter there must not beat the
+ * title's mg/Liter: a thousandfold error on a trace element, where no plausibility check stands). No unit there, or two different
+ * ones, is `null`: the first row of the table then fails with UNKNOWN_UNIT.
+ */
+function tableUnit(title: string, header: string): string | null {
+  const units = new Set([...unitsIn(title), ...unitsIn(header)]);
+  return units.size === 1 ? [...units][0]! : null;
 }
 
 function dayOf(match: RegExpExecArray): string | null {
@@ -255,13 +301,11 @@ export const faunaMarinIcpAdapter: IcpLabAdapter = {
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i]!;
       if (HEADER(line)) {
-        const titles = lines
-          .slice(Math.max(0, i - MAX_TITLE_LOOKBACK), i)
-          .join(" ");
-        kind = sectionKindOf(lines[i - 1] ?? "");
+        const title = lines[i - 1] ?? "";
+        kind = sectionKindOf(title);
         unit =
           kind === "ELEMENTS" || kind === "OSMOSIS"
-            ? unitOf(`${titles} ${line}`)
+            ? tableUnit(title, line)
             : null;
         continue;
       }
@@ -270,9 +314,11 @@ export const faunaMarinIcpAdapter: IcpLabAdapter = {
       if (!row) {
         // a line of its own can change the unit inside an element table
         if (kind !== "BASIC") {
-          const changed = unitOf(line);
-          if (changed && !/\d/.test(line.replace(UNIT_IN_LINE, "")))
-            unit = changed;
+          const named = unitsIn(line);
+          // a line that names exactly one unit and no number (the osmosis table's "in μg/Liter"); two units on it is a doubt, not a change
+          if (!/\d/.test(line.replace(UNIT_IN_LINE, "")))
+            unit =
+              named.size === 1 ? [...named][0]! : named.size > 1 ? null : unit;
         }
         continue;
       }

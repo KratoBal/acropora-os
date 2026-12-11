@@ -186,6 +186,178 @@ describe("readIcpLines on a Fauna Marin report", () => {
   });
 });
 
+/*
+  A ROW WITH THE PREVIOUS MEASUREMENT (barracuda, review of #3423). The limits come from the dashes and the "max." marker, never from how
+  many numbers a row has: a previous measurement after the upper limit is dropped, never taken for a limit. MI PIROSÍT: ha az előző
+  mérés a felső határ helyére (vagy a cél helyére) kerül; ha az érték eldobódik egy előző méréses alapértéksoron.
+*/
+describe("readIcpLines: limits are read from the dashes", () => {
+  const withRow = (from: string, to: string) => {
+    const lines = replace(from, to);
+    assert.notDeepEqual(
+      lines,
+      [...FAUNAMARIN_ICP_LINES],
+      `no such row: ${from}`,
+    );
+    const outcome = read(lines);
+    assert.equal(outcome.ok, true);
+    return outcome.ok ? outcome.report : (undefined as never);
+  };
+  const row = (r: ReturnType<typeof report>, code: string) =>
+    r.results.find((x) => x.elementCode === code && x.sampleKind === "TANK")!;
+
+  it("a two-limit nutrient with a previous measurement keeps lower and upper", () => {
+    const r = row(
+      withRow(
+        "Nitrate | NO | 3 | 2,4 | 1 | - | 10",
+        "Nitrate | NO | 3 | 2,4 | 1 | - | 10 | 3,1",
+      ),
+      "NO3",
+    );
+    assert.deepEqual(
+      [r.value, r.minimum, r.target, r.maximum],
+      ["2.4", "1", null, "10"],
+    );
+  });
+
+  it("an upper-limit-only trace element with a previous measurement keeps the upper limit", () => {
+    const r = row(
+      withRow(
+        "Cobalt | Co | n.d. | n.d. | - | max. | 1,9",
+        "Cobalt | Co | n.d. | n.d. | - | max. | 1,9 | 0,4",
+      ),
+      "Co",
+    );
+    assert.deepEqual(
+      [r.notDetected, r.minimum, r.target, r.maximum],
+      [true, null, null, "1.9"],
+    );
+  });
+
+  it("a main element with target, upper limit and a previous measurement is read the same as without it", () => {
+    const r = row(
+      withRow(
+        "Sodium | Na | 10874 | 9500 | - 10700 - | 11500 | 10910",
+        "Sodium | Na | 10874 | 9500 | - 10700 - | 11500 | 10910 | 10900x",
+      ),
+      "Na",
+    );
+    assert.deepEqual(
+      [r.value, r.minimum, r.target, r.maximum],
+      ["10874", "9500", "10700", "11500"],
+    );
+  });
+
+  it("a basic row with a previous measurement keeps its value (and a reference temperature is still dropped)", () => {
+    const ph = row(
+      withRow(
+        "pH value | 8,19 | 7,9 | - 8,3 - | 8,4",
+        "pH value | 8,19 | 7,9 | - 8,3 - | 8,4 | 8,1",
+      ),
+      "PH",
+    );
+    assert.deepEqual(
+      [ph.value, ph.minimum, ph.target, ph.maximum],
+      ["8.19", "7.9", "8.3", "8.4"],
+    );
+    const ec = row(
+      withRow(
+        "| mS/cm | 25 | 53,1 | 51,7 | - 53,0 - | 54,5",
+        "| mS/cm | 25 | 53,1 | 51,7 | - 53,0 - | 54,5 | 53,0",
+      ),
+      "CONDUCTIVITY",
+    );
+    assert.deepEqual(
+      [ec.value, ec.minimum, ec.target, ec.maximum],
+      ["53.1", "51.7", "53.0", "54.5"],
+    );
+  });
+
+  it("more numbers than the markers allow is AMBIGUOUS_ROWS, not a guess", () => {
+    assert.equal(
+      failure(
+        replace(
+          "Nitrate | NO | 3 | 2,4 | 1 | - | 10",
+          "Nitrate | NO | 3 | 2,4 | 1 | - | 10 | 3,1 | 5",
+        ),
+      ),
+      "AMBIGUOUS_ROWS",
+    );
+    assert.equal(
+      failure(
+        replace(
+          "Sodium | Na | 10874 | 9500 | - 10700 - | 11500",
+          "Sodium | Na | 10874 | 9500 | - 10700 - 10800 - | 11500",
+        ),
+      ),
+      "AMBIGUOUS_ROWS",
+    );
+    assert.equal(
+      failure(
+        replace(
+          "Sodium | Na | 10874 | 9500",
+          "Sodium | Na | 10874 | 9500 | 9400",
+        ),
+      ),
+      "AMBIGUOUS_ROWS",
+    );
+  });
+});
+
+/*
+  THE UNIT OF A TABLE COMES FROM ITS TITLE LINE AND ITS HEADER ONLY. MI PIROSÍT: ha az előző tábla μg/Liter lábjegyzete (a cím fölötti
+  sor) felülírja a cím mg/Liter-ét (ezerszeres hiba egy nyomelemnél); ha cím nélküli egység a lábjegyzetből jön; ha két különböző egység
+  közül az egyik nyer.
+*/
+describe("readIcpLines: the unit of a table", () => {
+  const TITLE = "Main elements and ion balance | Concentration in mg/Liter";
+  const above = (extra: string, title = TITLE) => {
+    const at = FAUNAMARIN_ICP_LINES.indexOf(TITLE);
+    assert.ok(at > 0);
+    return [
+      ...FAUNAMARIN_ICP_LINES.slice(0, at),
+      extra,
+      title,
+      ...FAUNAMARIN_ICP_LINES.slice(at + 1),
+    ];
+  };
+
+  it("a μg/Liter footnote above an mg/Liter title does not change the unit", () => {
+    const outcome = read(above("Footnote | all trace values in μg/Liter"));
+    assert.equal(outcome.ok, true);
+    assert.equal(
+      outcome.ok
+        ? outcome.report.results.find((r) => r.elementCode === "Mg")!.unit
+        : "",
+      "mg/l",
+    );
+  });
+
+  it("a title without a unit is UNKNOWN_UNIT even when a footnote above it names one", () => {
+    assert.equal(
+      failure(
+        above(
+          "Footnote | all values in μg/Liter",
+          "Main elements and ion balance | Concentration",
+        ),
+      ),
+      "UNKNOWN_UNIT",
+    );
+  });
+
+  it("a title that names two different units is UNKNOWN_UNIT", () => {
+    assert.equal(
+      failure(
+        above(
+          "Footnote",
+          "Main elements | Concentration in mg/Liter or μg/Liter",
+        ),
+      ),
+      "UNKNOWN_UNIT",
+    );
+  });
+});
+
 describe("readIcpLines: a reading is all or nothing", () => {
   it("UNKNOWN_LAB: another laboratory's report", () => {
     assert.equal(failure(replace(/Fauna Marin/g, "Other Lab")), "UNKNOWN_LAB");
