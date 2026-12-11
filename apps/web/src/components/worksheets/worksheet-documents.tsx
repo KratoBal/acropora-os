@@ -4,7 +4,8 @@ import {
   worksheetIssuedSheetLabel,
   type WorksheetDocumentSummary,
 } from "@acropora/types";
-import { useCallback, useEffect, useState } from "react";
+import { uploadAccept } from "@acropora/types";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { worksheetsApi } from "@/lib/api/worksheets";
 import { ServiceDocumentGallery } from "@/components/service/service-document-gallery";
@@ -61,18 +62,26 @@ export function WorksheetDocuments({
   token,
   canView,
   canRegenerate = false,
+  canUpload = false,
 }: {
   worksheetId: string;
   token: string;
   canView: boolean;
   /** A kiadott PDF újragenerálása kezelői jog (a lap kezelője); a partner oldalán nincs ilyen. */
   canRegenerate?: boolean;
+  /**
+   * Fotó vagy fájl csatolása a webről (Luca, 2026-12-11): a lap kezelője (SERVICE_MANAGE). Aláírt lapon is: a szerver (`POST :id/documents`) nem tiltja, és a csatolmány állomány a lapon, nem a lap tartalma. A partner
+   * portálnak nincs ilyen, az alapérték hamis.
+   */
+  canUpload?: boolean;
 }) {
   const [items, setItems] = useState<WorksheetDocumentSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [regenerating, setRegenerating] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -197,7 +206,37 @@ export function WorksheetDocuments({
         </div>
       </PilotCard>
       <PilotCard>
-        <PilotCardHeader title="Csatolmányok" />
+        <PilotCardHeader
+          title="Csatolmányok"
+          action={
+            canUpload ? (
+              <>
+                <input
+                  ref={fileInput}
+                  type="file"
+                  multiple
+                  hidden
+                  data-testid="worksheet-upload-input"
+                  accept={uploadAccept(["jpeg", "png", "pdf"])}
+                  onChange={(event) => {
+                    const chosen = Array.from(event.target.files ?? []);
+                    // the same file can be chosen again after a failure
+                    event.target.value = "";
+                    if (chosen.length > 0) void feltoltes(chosen);
+                  }}
+                />
+                <PilotButton
+                  variant="secondary"
+                  size="regular"
+                  disabled={uploading}
+                  onClick={() => fileInput.current?.click()}
+                >
+                  {uploading ? "Feltöltés…" : "Fotó vagy fájl csatolása"}
+                </PilotButton>
+              </>
+            ) : undefined
+          }
+        />
         <div className="p-5">
           {error ? null : loading ? (
             <p className="text-sm text-dusk-500">A csatolmányok töltődnek…</p>
@@ -221,6 +260,60 @@ export function WorksheetDocuments({
       </PilotCard>
     </>
   );
+
+  /**
+   * FOTO VAGY FAJL CSATOLASA (Luca, 2026-12-11). A fenykepek (`PHOTO`) es a PDF (`OTHER`) KULON keresben mennek, mert egy keresnek egy fajtaja van;
+   * a masodik akkor is elindul, ha az elso elbukott? NEM: az elso hiba megallit, a hiba a SZERVER SZOVEGE (a limit, a tiltott tipus). Ami addig
+   * feltoltodott, az a lista frissitesevel latszik, es a hibauzenet mellett a siker szamat is kimondjuk, hogy a kezelo ne probalja ujra a kesz fajlokat.
+   */
+  async function feltoltes(files: File[]) {
+    if (uploading) return;
+    setUploading(true);
+    setNotice(null);
+    setError(null);
+    const photos = files.filter((file) => file.type.startsWith("image/"));
+    const others = files.filter((file) => !file.type.startsWith("image/"));
+    let uploaded = 0;
+    try {
+      if (photos.length > 0) {
+        uploaded += (
+          await worksheetsApi.uploadDocuments(
+            token,
+            worksheetId,
+            "PHOTO",
+            photos,
+          )
+        ).length;
+      }
+      if (others.length > 0) {
+        uploaded += (
+          await worksheetsApi.uploadDocuments(
+            token,
+            worksheetId,
+            "OTHER",
+            others,
+          )
+        ).length;
+      }
+      setNotice(
+        uploaded === 1 ? "1 fájl csatolva." : `${uploaded} fájl csatolva.`,
+      );
+    } catch (cause) {
+      const message =
+        cause instanceof Error && cause.message
+          ? cause.message
+          : "A feltöltés nem sikerült.";
+      setError(
+        uploaded > 0
+          ? `${message} (${uploaded} fájl már felkerült, azokat ne töltsd fel újra.)`
+          : message,
+      );
+    } finally {
+      setUploading(false);
+      // the list shows what is there now, after a success and after a failure alike
+      await load();
+    }
+  }
 
   /**
    * A KIADOTT PDF UJRAGENERALASA (kartya 47e07a53). A gomb a hivas alatt tiltott (dupla kattintas), siker utan a lista ujratoltodik: a regi peldany a Csatolmanyok kozott jelenik meg.
