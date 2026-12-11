@@ -1,0 +1,222 @@
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import type {
+  IcpReportDetail,
+  IcpReportListResponse,
+  Session,
+} from "@acropora/types";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { IcpDetailPage } from "./icp-detail-page";
+import { IcpListPage } from "./icp-list-page";
+
+vi.mock("next/font/local", () => ({
+  default: () => ({ className: "pilot-inter-stub" }),
+}));
+
+const navigation = vi.hoisted(() => ({
+  params: new URLSearchParams(),
+  replace: vi.fn(),
+  push: vi.fn(),
+}));
+const api = vi.hoisted(() => ({ list: vi.fn(), detail: vi.fn() }));
+const auth = vi.hoisted(() => ({ session: null as Session | null }));
+
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/icp",
+  useRouter: () => navigation,
+  useSearchParams: () => navigation.params,
+}));
+vi.mock("@/components/auth/auth-provider", () => ({
+  useAuth: () => ({ session: auth.session }),
+}));
+vi.mock("@/lib/api/icp-reports", () => ({ icpReportsApi: api }));
+
+function session(role: Session["user"]["role"]): Session {
+  return {
+    id: "s",
+    token: "token-1",
+    expiresAt: "2099-01-01T00:00:00.000Z",
+    user: {
+      id: "u",
+      email: "teszt@example.invalid",
+      displayName: "Teszt Kolléga",
+      role,
+      customerId: null,
+      supplierId: null,
+    },
+  };
+}
+
+/** Invented data only. */
+const list: IcpReportListResponse = {
+  items: [
+    {
+      documentId: "d1",
+      documentName: "icp-ok.pdf",
+      uploadedAt: "2026-12-11T10:00:00.000Z",
+      aquariumId: "a1",
+      aquariumName: "Korallos teszt",
+      customerName: "Minta Vevő",
+      reefClubShared: false,
+      status: "READ",
+      reasonCode: null,
+      reportId: "r1",
+      laboratoryCode: "FAUNAMARIN",
+      reportNumber: "90001",
+      sampleNumber: "S-90001",
+      sampledAt: "2026-11-02",
+    },
+    {
+      documentId: "d2",
+      documentName: "icp-hibas.pdf",
+      uploadedAt: "2026-12-11T10:05:00.000Z",
+      aquariumId: "a2",
+      aquariumName: "Másik teszt",
+      customerName: null,
+      reefClubShared: false,
+      status: "UNREADABLE",
+      reasonCode: "UNKNOWN_LAB",
+      reportId: null,
+      laboratoryCode: null,
+      reportNumber: null,
+      sampleNumber: null,
+      sampledAt: null,
+    },
+  ],
+  pagination: { page: 1, pageSize: 25, totalItems: 2, totalPages: 1 },
+};
+
+const detail: IcpReportDetail = {
+  id: "r1",
+  aquariumId: "a1",
+  aquariumName: "Korallos teszt",
+  customerName: "Minta Vevő",
+  reefClubShared: false,
+  laboratoryCode: "FAUNAMARIN",
+  reportNumber: "90001",
+  sampleNumber: "S-90001",
+  sampledAt: "2026-11-02",
+  documentId: "d1",
+  documentName: "icp-ok.pdf",
+  results: [
+    row("Mg", 1100, "BELOW", { minimum: 1200, target: 1350, maximum: 1450 }),
+    row("Ca", 420, "WITHIN", { minimum: 400, target: 425, maximum: 440 }),
+    row("K", 450, "ABOVE", { minimum: 380, target: 395, maximum: 420 }),
+    row("Co", null, null, { maximum: 1.9, unit: "µg/l" }, true),
+    row("Na", 1.9, null, {}, false, "RO_WATER"),
+  ],
+};
+
+function row(
+  elementCode: string,
+  value: number | null,
+  position: "BELOW" | "WITHIN" | "ABOVE" | null,
+  limits: {
+    minimum?: number;
+    target?: number;
+    maximum?: number;
+    unit?: string;
+  },
+  notDetected = false,
+  sampleKind: "TANK" | "RO_WATER" = "TANK",
+): IcpReportDetail["results"][number] {
+  return {
+    sampleKind,
+    elementCode,
+    value,
+    notDetected,
+    unit: limits.unit ?? "mg/l",
+    minimum: limits.minimum ?? null,
+    target: limits.target ?? null,
+    maximum: limits.maximum ?? null,
+    position,
+  };
+}
+
+describe("az ICP menü oldalai", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    navigation.params = new URLSearchParams();
+    auth.session = session("OWNER");
+    api.list.mockResolvedValue(list);
+    api.detail.mockResolvedValue(detail);
+  });
+
+  it("a lista kiírja az akváriumot, a labort, az elemzésszámot, a mintavétel napját és az állapotot, a hibásat az okával", async () => {
+    render(<IcpListPage />);
+    expect(await screen.findByText("Korallos teszt")).toBeTruthy();
+    expect(screen.getByText("Fauna Marin")).toBeTruthy();
+    expect(screen.getByText("90001")).toBeTruthy();
+    expect(screen.getByText("2026. 11. 02.")).toBeTruthy();
+    // the status words are also the filter's options: look in the rows
+    const okRow = screen.getByText("90001").closest("tr")!;
+    expect(within(okRow).getByText("Kiolvasva")).toBeTruthy();
+    const failedRow = screen.getByText("icp-hibas.pdf").closest("tr")!;
+    expect(within(failedRow).getByText("Nem olvasható ki")).toBeTruthy();
+    expect(within(failedRow).getByText(/Ismeretlen labor/)).toBeTruthy();
+  });
+
+  it("a kiolvasott sor a jelentést nyitja, a hibás az akvárium oldalát", async () => {
+    render(<IcpListPage />);
+    await screen.findByText("Korallos teszt");
+    fireEvent.click(screen.getByText("90001"));
+    expect(navigation.push).toHaveBeenLastCalledWith("/icp/r1");
+    fireEvent.click(screen.getByText("icp-hibas.pdf"));
+    expect(navigation.push).toHaveBeenLastCalledWith("/akvariumok/a2");
+  });
+
+  it("a keresés és az állapot a kérésbe kerül (search, status), a lap és a méret is", async () => {
+    navigation.params = new URLSearchParams("q=9000&status=UNREADABLE");
+    render(<IcpListPage />);
+    await waitFor(() => expect(api.list).toHaveBeenCalled());
+    const query = api.list.mock.calls.at(-1)![1] as URLSearchParams;
+    expect(query.get("search")).toBe("9000");
+    expect(query.get("status")).toBe("UNREADABLE");
+    expect(query.get("page")).toBe("1");
+    expect(query.get("pageSize")).toBe("25");
+  });
+
+  it("jog nélkül nincs hívás és nincs lista, és a betöltési hiba látszik", async () => {
+    auth.session = session("VIEWER");
+    api.list.mockRejectedValue(new Error("Szerverhiba"));
+    const denied = render(<IcpListPage />);
+    // VIEWER has icp.view; the failure shows instead of an empty list
+    expect(await screen.findByText("Szerverhiba")).toBeTruthy();
+    denied.unmount();
+    auth.session = null;
+    api.list.mockClear();
+    render(<IcpListPage />);
+    expect(
+      screen.getByText("Nincs hozzáférésed az ICP-jelentésekhez"),
+    ).toBeTruthy();
+    expect(api.list).not.toHaveBeenCalled();
+  });
+
+  it("a jelentés a medence és az ozmózisvíz táblájában mutatja az elemeket a labor határaival és a jelöléssel", async () => {
+    render(<IcpDetailPage reportId="r1" />);
+    expect(await screen.findByText("ICP-jelentés 90001")).toBeTruthy();
+    expect(screen.getByText("1200 – 1450 (cél: 1350)")).toBeTruthy();
+    expect(screen.getByText("Alatta")).toBeTruthy();
+    expect(screen.getByText("Benne")).toBeTruthy();
+    expect(screen.getByText("Felette")).toBeTruthy();
+    // the not-detected row: no value, no verdict
+    expect(screen.getByText("n.d.")).toBeTruthy();
+    expect(screen.getByText("max. 1,9")).toBeTruthy();
+    expect(screen.getByText("Ozmózisvíz")).toBeTruthy();
+    expect(screen.getByText("2 elem a határon kívül")).toBeTruthy();
+  });
+
+  it("a hiányzó jelentés hibája látszik, nem üres oldal", async () => {
+    api.detail.mockRejectedValue(new Error("Az ICP-jelentés nem található."));
+    render(<IcpDetailPage reportId="nincs" />);
+    expect(
+      await screen.findByText("Az ICP-jelentés nem található."),
+    ).toBeTruthy();
+  });
+});

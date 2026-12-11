@@ -50,11 +50,6 @@ const sections = {
     description: "Kezelt akváriumok, karbantartások és vízparaméterek.",
     icon: "aquarium" as const,
   },
-  icp: {
-    title: "ICP",
-    description: "Belső vállalati folyamatok és teljesítménymutatók.",
-    icon: "briefcase" as const,
-  },
   beallitasok: {
     title: "Beállítások",
     description: "Szervezeti, felhasználói és integrációs beállítások.",

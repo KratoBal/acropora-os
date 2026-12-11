@@ -1,0 +1,66 @@
+import {
+  ICP_READ_FAILURE_MESSAGES,
+  type IcpRangePosition,
+  type IcpReadStatus,
+  type IcpReportListItem,
+} from "@acropora/types";
+
+import { formatDayHu } from "@/lib/format/date";
+
+export const ICP_LIST_PATH = "/icp";
+export const ICP_LIST_PAGE_SIZE = 25;
+
+/** The laboratories by their code in the database (`IcpReport.laboratoryCode`); an unknown code is shown as it is. */
+const LABORATORY_NAMES: Readonly<Record<string, string>> = {
+  FAUNAMARIN: "Fauna Marin",
+};
+export const laboratoryName = (code: string | null) =>
+  code === null ? "" : (LABORATORY_NAMES[code] ?? code);
+
+export const ICP_STATUS_LABELS: Readonly<Record<IcpReadStatus, string>> = {
+  READ: "Kiolvasva",
+  UNREADABLE: "Nem olvasható ki",
+  CONFLICT: "Nem került be",
+  SUPERSEDED: "Újabb váltotta ki",
+};
+
+/** The second line under the status: why, where there is a why. */
+export function icpStatusDetail(item: IcpReportListItem): string | null {
+  if (item.status === "UNREADABLE")
+    return item.reasonCode ? ICP_READ_FAILURE_MESSAGES[item.reasonCode] : null;
+  if (item.status === "CONFLICT")
+    return "Az elemzésszámot másik akvárium jelentése már használja.";
+  if (item.status === "SUPERSEDED")
+    return "Ugyanennek a jelentésnek újabb dokumentuma van.";
+  return null;
+}
+
+export const ICP_POSITION_LABELS: Readonly<Record<IcpRangePosition, string>> = {
+  BELOW: "Alatta",
+  WITHIN: "Benne",
+  ABOVE: "Felette",
+};
+
+/** An ISO day in the list form (`2026. 11. 02.`), a dash where the laboratory gave none. */
+export const icpDay = (day: string | null) => (day ? formatDayHu(day) : "–");
+
+/** A laboratory value with the Hungarian decimal comma, no thousands separator the laboratory itself does not use ("1296", "7,41"). */
+export function icpNumber(value: number | null): string {
+  if (value === null) return "–";
+  return String(value).replace(".", ",");
+}
+
+/** `lower - target - upper` as the laboratory prints it; only the parts there are ("max. 1,9", "min. 1 / max. 10"). */
+export function icpLimits(row: {
+  minimum: number | null;
+  target: number | null;
+  maximum: number | null;
+}): string {
+  const { minimum, target, maximum } = row;
+  if (minimum === null && target === null && maximum === null) return "–";
+  if (minimum !== null && maximum !== null)
+    return `${icpNumber(minimum)} – ${icpNumber(maximum)}${target !== null ? ` (cél: ${icpNumber(target)})` : ""}`;
+  if (maximum !== null) return `max. ${icpNumber(maximum)}`;
+  if (minimum !== null) return `min. ${icpNumber(minimum)}`;
+  return `cél: ${icpNumber(target)}`;
+}
