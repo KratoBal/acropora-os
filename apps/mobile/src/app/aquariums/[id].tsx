@@ -38,6 +38,12 @@ import {
   WATER_BODY_LABEL,
 } from "@/lib/aquariums/aquarium-labels";
 import { aquariumMeasurementParameter } from "@/lib/aquariums/aquarium-measurement-create";
+import {
+  isAquaWizMeasurement,
+  matchesMeasurementSource,
+  MEASUREMENT_SOURCE_FILTERS,
+  type MeasurementSourceFilter,
+} from "@/lib/aquariums/measurement-source";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { getServiceCapabilities } from "@/lib/auth/webshop-authorization";
 import { useIsOnline } from "@/lib/offline/connectivity";
@@ -101,6 +107,9 @@ export default function AquariumDetailScreen() {
     ),
   });
 
+  // the source filter (task os-aquawiz-meresnaplo-szuro): the AquaWiz controller's 24 rows a day would bury the measurements a person made
+  const [sourceFilter, setSourceFilter] =
+    useState<MeasurementSourceFilter>("all");
   const measurements = useQuery({
     queryKey: ["aquarium-measurements", id],
     queryFn: () => listAquariumMeasurements(id),
@@ -117,8 +126,11 @@ export default function AquariumDetailScreen() {
   /** A LEGUTÓBBI ELÖL: a szerver nem ígér sorrendet, a képernyő a
    * `measuredAt` szerint csökkenőbe rendez, hogy a "legutóbbi mérés" fejléc
    * és a lista első sora sose mondhasson mást. */
-  const occasions = [...(measurements.data?.occasions ?? [])].sort((a, b) =>
+  const allOccasions = [...(measurements.data?.occasions ?? [])].sort((a, b) =>
     b.measuredAt.localeCompare(a.measuredAt),
+  );
+  const occasions = allOccasions.filter((o) =>
+    matchesMeasurementSource(o.source, sourceFilter),
   );
   const latestOccasion = occasions[0] ?? null;
   const olderOccasions = occasions.slice(1);
@@ -454,14 +466,48 @@ export default function AquariumDetailScreen() {
         {measurements.isError ? (
           <Text style={styles.error}>A vízértékek nem tölthetők be.</Text>
         ) : null}
+        {allOccasions.length > 0 ? (
+          <View
+            style={[styles.chipRow, { marginBottom: 12 }]}
+            accessibilityRole="radiogroup"
+            accessibilityLabel="Forrás"
+          >
+            {MEASUREMENT_SOURCE_FILTERS.map((opt) => (
+              <Pressable
+                key={opt.value}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: sourceFilter === opt.value }}
+                onPress={() => setSourceFilter(opt.value)}
+                style={[
+                  styles.chip,
+                  sourceFilter === opt.value && styles.chipSelected,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.chipText,
+                    sourceFilter === opt.value && styles.chipTextSelected,
+                  ]}
+                >
+                  {opt.label}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
         {!measurements.isPending && !measurements.isError && !latestOccasion ? (
-          <Text style={styles.empty}>Még nincs felvéve vízmérés.</Text>
+          <Text style={styles.empty}>
+            {allOccasions.length > 0
+              ? "Ebben a szűrésben nincs mérés."
+              : "Még nincs felvéve vízmérés."}
+          </Text>
         ) : null}
 
         {latestOccasion ? (
           <View style={styles.card}>
             <Text style={styles.latestMeasuredAt}>
               Legutóbbi mérés: {latestOccasion.measuredAt}
+              {isAquaWizMeasurement(latestOccasion.source) ? " · AquaWiz" : ""}
             </Text>
             <View style={styles.paramGrid}>
               {latestOccasion.values.map((value) => {
@@ -495,6 +541,7 @@ export default function AquariumDetailScreen() {
                 <View style={styles.equipmentInfo}>
                   <Text style={styles.equipmentLabel}>
                     {occasion.measuredAt}
+                    {isAquaWizMeasurement(occasion.source) ? " · AquaWiz" : ""}
                   </Text>
                   <Text style={styles.equipmentMeta}>
                     {occasion.values
