@@ -24,6 +24,8 @@ import {
   type AquariumMeasurementParameterDefinition,
   type AquariumMeasurementTarget,
   type MeasurementSourceFilter,
+  AQUARIUM_MEASUREMENT_LIST_MAX_LIMIT,
+  type AquariumMeasurementListQuery,
 } from "@acropora/types";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
@@ -167,26 +169,84 @@ export function PilotMeasurementHistoryPage({
   );
   const [emailBusy, setEmailBusy] = useState(false);
 
+  // the aquarium once, and whether it has ANY measurement (the latest values): the empty page is for an aquarium with none, not for an
+  // empty time window or source, where the filter bar has to stay to switch back (task os-meresnaplo-lapozas)
+  const [hasAny, setHasAny] = useState(false);
+  const [truncated, setTruncated] = useState(false);
   useEffect(() => {
     if (!canView) return;
     let active = true;
-    setLoading(true);
     Promise.all([
       aquariumsApi.detail(token, aquariumId),
-      aquariumsApi.listMeasurements(token, aquariumId),
+      aquariumsApi.latestMeasurements(token, aquariumId),
     ])
-      .then(([detail, measurements]) => {
+      .then(([detail, latest]) => {
         if (!active) return;
         setAquarium(detail);
-        setOccasions(measurements.occasions);
+        setHasAny(latest.values.length > 0);
         const waterKey = detail.waterType ?? "TENGERI";
         setSelectedParams(DEFAULT_PARAMS[waterKey]);
-        if (measurements.occasions.length >= 2) {
-          setCompFrom(
-            measurements.occasions[measurements.occasions.length - 1]!.id,
-          );
-          setCompTo(measurements.occasions[0]!.id);
-        }
+      })
+      .catch((cause) =>
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : "A mérési előzmények nem tölthetők be.",
+        ),
+      );
+    return () => {
+      active = false;
+    };
+  }, [aquariumId, token, canView]);
+
+  // the window and the source go to the SERVER (task os-meresnaplo-lapozas): the AquaWiz import writes an occasion every hour, and the
+  // full list grew by about 8700 a year; at most 5000 occasions a window, said on the page when cut
+  const listQuery = useMemo<AquariumMeasurementListQuery>(() => {
+    const query: AquariumMeasurementListQuery = {
+      limit: AQUARIUM_MEASUREMENT_LIST_MAX_LIMIT,
+    };
+    if (sourceFilter !== "all") query.source = sourceFilter;
+    const iso = (text: string) => {
+      const at = new Date(text);
+      return Number.isNaN(at.getTime()) ? undefined : at.toISOString();
+    };
+    if (timeRange === "egyeni") {
+      if (customFrom) query.from = iso(customFrom);
+      if (customTo) query.to = iso(customTo);
+    } else if (timeRange !== "all") {
+      const days = timeRange === "30" ? 30 : timeRange === "90" ? 90 : 365;
+      query.from = new Date(
+        Date.now() - days * 24 * 60 * 60 * 1000,
+      ).toISOString();
+    }
+    return query;
+  }, [sourceFilter, timeRange, customFrom, customTo]);
+
+  useEffect(() => {
+    if (!canView) return;
+    let active = true;
+    aquariumsApi
+      .listMeasurements(token, aquariumId, undefined, listQuery)
+      .then((measurements) => {
+        if (!active) return;
+        const list = measurements.occasions;
+        setOccasions(list);
+        setTruncated(Boolean(measurements.nextBefore));
+        // the comparison keeps its choice while both ends are still in the window; otherwise the window's oldest and newest
+        setCompFrom((current) =>
+          list.some((o) => o.id === current)
+            ? current
+            : list.length >= 2
+              ? list[list.length - 1]!.id
+              : "",
+        );
+        setCompTo((current) =>
+          list.some((o) => o.id === current)
+            ? current
+            : list.length >= 2
+              ? list[0]!.id
+              : "",
+        );
       })
       .catch((cause) =>
         setError(
@@ -201,7 +261,7 @@ export function PilotMeasurementHistoryPage({
     return () => {
       active = false;
     };
-  }, [aquariumId, token, canView]);
+  }, [aquariumId, token, canView, listQuery]);
 
   const parameters = useMemo(
     () => aquariumMeasurementParametersFor(aquarium?.waterType ?? null),
@@ -369,12 +429,19 @@ export function PilotMeasurementHistoryPage({
           <Alert variant="info" title="Kész" description={notice} />
         ) : null}
 
-        {occasions.length === 0 ? (
+        {!hasAny && occasions.length === 0 ? (
           <PilotCard className="p-5">
             <HistoryEmptyState aquariumId={aquariumId} />
           </PilotCard>
         ) : (
           <>
+            {truncated ? (
+              <Alert
+                variant="info"
+                title="Csak a legutóbbi 5000 alkalom látszik"
+                description="A régebbi kézi mérésekhez válaszd a Kézi forrást."
+              />
+            ) : null}
             {/* Szűrősáv */}
             <PilotCard>
               <div className="flex flex-wrap items-start gap-5 px-5 py-4">

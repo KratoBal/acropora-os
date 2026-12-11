@@ -11,6 +11,8 @@ import type {
   AquariumListResponse,
   AquariumMaintainer,
   AquariumMeasurementAggregate,
+  AquariumMeasurementLatestResponse,
+  AquariumMeasurementListQuery,
   AquariumMeasurementListResponse,
   CreateAquariumEquipmentInput,
   CreateAquariumInput,
@@ -153,9 +155,30 @@ export const aquariumsApi = {
       { method: "DELETE" },
     );
   },
-  listMeasurements(token: string, aquariumId: string, signal?: AbortSignal) {
+  /**
+   * THE MEASUREMENT LIST, optionally narrowed on the server (task os-meresnaplo-lapozas): source, a `measuredAt` range and a cursor page
+   * (`limit`, `before`). No query is the full list, as before; `nextBefore` comes back only with a `limit`.
+   */
+  listMeasurements(
+    token: string,
+    aquariumId: string,
+    signal?: AbortSignal,
+    query?: AquariumMeasurementListQuery,
+  ) {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query ?? {}))
+      if (value !== undefined && value !== "") params.set(key, String(value));
+    const search = params.toString();
     return apiRequest<AquariumMeasurementListResponse>(
-      `/aquariums/${encodeURIComponent(aquariumId)}/measurements`,
+      `/aquariums/${encodeURIComponent(aquariumId)}/measurements${search ? `?${search}` : ""}`,
+      token,
+      { signal },
+    );
+  },
+  /** Each parameter's most recent value, whatever its source (the calculators'). */
+  latestMeasurements(token: string, aquariumId: string, signal?: AbortSignal) {
+    return apiRequest<AquariumMeasurementLatestResponse>(
+      `/aquariums/${encodeURIComponent(aquariumId)}/measurements/latest`,
       token,
       { signal },
     );

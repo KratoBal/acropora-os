@@ -47,7 +47,7 @@ describe("a Kalkulátorok oldal kötése (apps/web)", () => {
   it("a belső, jogosultsághoz kötött aquariumsApi-t hívja, nem a portál partnerApi-ját", () => {
     const s = kod();
     expect(s).toMatch(/aquariumsApi\s*\n?\s*\.list\(/);
-    expect(s).toMatch(/aquariumsApi\s*\n?\s*\.listMeasurements\(/);
+    expect(s).toMatch(/aquariumsApi\s*\n?\s*\.latestMeasurements\(/);
     expect(s).not.toMatch(/partnerApi/);
   });
 

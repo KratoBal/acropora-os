@@ -12,6 +12,7 @@ import { PilotMeasurementHistoryPage } from "./pilot-measurement-history-page";
 const aquariums = vi.hoisted(() => ({
   detail: vi.fn(),
   listMeasurements: vi.fn(),
+  latestMeasurements: vi.fn(),
   downloadMeasurementReportPdf: vi.fn(),
   downloadMeasurementsXlsx: vi.fn(),
   sendMeasurementEmail: vi.fn(),
@@ -68,6 +69,11 @@ beforeEach(() => {
     maintainers: [],
   });
   aquariums.listMeasurements.mockResolvedValue({ occasions: [OCCASION] });
+  aquariums.latestMeasurements.mockResolvedValue({
+    values: [
+      { parameterCode: "PH", value: 7.94, measuredAt: OCCASION.measuredAt },
+    ],
+  });
   aquariums.downloadMeasurementReportPdf.mockResolvedValue(undefined);
 });
 
@@ -115,6 +121,56 @@ it("the log filters by source, All by default, and badges the AquaWiz rows", asy
   expect(screen.getByText("vezerlo-sor")).toBeTruthy();
   expect(screen.queryByText("kezi-sor")).toBeNull();
   expect(button("AquaWiz").getAttribute("aria-pressed")).toBe("true");
+});
+
+/**
+ * THE WINDOW AND THE SOURCE GO TO THE SERVER (task os-meresnaplo-lapozas). WHAT TURNS IT RED: a filter change that does not reach the
+ * request (source, the 5000 limit, the window's start), a cut list without its notice, or an empty window hiding the filter bar
+ * (then the user cannot switch back): the empty page is for an aquarium with no measurement at all.
+ */
+it("sends the source, the limit and the window to the server, and says when the list was cut", async () => {
+  render(<PilotMeasurementHistoryPage aquariumId="aq-1" />);
+  const group = await screen.findByRole("group", { name: "Forrás" });
+  await waitFor(() => expect(aquariums.listMeasurements).toHaveBeenCalled());
+  const first = aquariums.listMeasurements.mock.calls[0]!;
+  expect(first[3]).toMatchObject({ limit: 5000 });
+  expect(first[3].source).toBeUndefined();
+  // the default window is 90 days
+  const from = Date.parse(first[3].from);
+  expect(Math.round((Date.now() - from) / 86_400_000)).toBe(90);
+  expect(
+    screen.queryByText("Csak a legutóbbi 5000 alkalom látszik"),
+  ).toBeNull();
+
+  aquariums.listMeasurements.mockResolvedValue({
+    occasions: [OCCASION],
+    nextBefore: "2026-01-01T00:00:00.000Z",
+  });
+  fireEvent.click(within(group).getByRole("button", { name: "Kézi" }));
+  await waitFor(() =>
+    expect(aquariums.listMeasurements.mock.calls.at(-1)![3]).toMatchObject({
+      source: "manual",
+      limit: 5000,
+    }),
+  );
+  expect(
+    await screen.findByText("Csak a legutóbbi 5000 alkalom látszik"),
+  ).toBeTruthy();
+});
+
+it("an empty window keeps the filter bar, the empty page is for no measurement at all", async () => {
+  aquariums.listMeasurements.mockResolvedValue({ occasions: [] });
+  const { unmount } = render(<PilotMeasurementHistoryPage aquariumId="aq-1" />);
+  expect(await screen.findByRole("group", { name: "Forrás" })).toBeTruthy();
+  unmount();
+  aquariums.latestMeasurements.mockResolvedValue({ values: [] });
+  render(<PilotMeasurementHistoryPage aquariumId="aq-1" />);
+  await waitFor(() =>
+    expect(aquariums.latestMeasurements).toHaveBeenCalledTimes(2),
+  );
+  await waitFor(() =>
+    expect(screen.queryByRole("group", { name: "Forrás" })).toBeNull(),
+  );
 });
 
 /** Card 77767969: the measurement report PDF of one occasion, from its row. */
