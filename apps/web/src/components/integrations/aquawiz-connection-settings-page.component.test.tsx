@@ -68,7 +68,10 @@ const syncOff: AquaWizSyncStatusView = {
   enabled: false,
   intervalMinutes: 60,
   description: "AquaWiz sync disabled (AQUAWIZ_SYNC_ENABLED is not set)",
+  startedAt: "2026-12-11T19:00:00.000Z",
   lastRun: null,
+  lastSuccessAt: null,
+  implausibleReadings: 0,
 };
 
 function aquariumList(): AquariumListResponse {
@@ -277,6 +280,7 @@ describe("AquaWizConnectionSettingsPage", () => {
         enabled: true,
         intervalMinutes: 60,
         description: "AquaWiz sync enabled (60 min)",
+        startedAt: "2026-12-11T10:00:00.000Z",
         lastRun: {
           at: "2026-12-11T20:00:00.000Z",
           outcome: "FAILED",
@@ -284,12 +288,28 @@ describe("AquaWizConnectionSettingsPage", () => {
           measuredAt: null,
           consecutiveProblems: 3,
         },
+        lastSuccessAt: "2026-12-11T16:00:00.000Z",
+        implausibleReadings: 7,
       } satisfies AquaWizSyncStatusView);
       render(<AquaWizConnectionSettingsPage />);
 
       expect(await screen.findByText("Bekapcsolva")).toBeInTheDocument();
       expect(screen.getByText("Sikertelen")).toBeInTheDocument();
       expect(screen.getByText("3")).toBeInTheDocument();
+      // the last success is its own field (a failing run does not erase it), and the refused-reading count is shown
+      expect(screen.getByText("Utolsó sikeres futás")).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          new Intl.DateTimeFormat("hu-HU", {
+            dateStyle: "short",
+            timeStyle: "medium",
+          }).format(new Date("2026-12-11T16:00:00.000Z")),
+        ),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText("Hihetetlen értékű mérések az indulás óta"),
+      ).toBeInTheDocument();
+      expect(screen.getByText("7")).toBeInTheDocument();
       const sentence = screen.getByText(
         "Az AquaWiz elutasította a belépést (felhasználónév vagy jelszó).",
       );

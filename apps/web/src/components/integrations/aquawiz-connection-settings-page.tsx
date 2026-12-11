@@ -445,6 +445,22 @@ export function AquaWizConnectionSettingsPage() {
                       {run.consecutiveProblems}
                     </dd>
                   </div>
+                  <div>
+                    <dt className="text-xs font-semibold uppercase text-dusk-500">
+                      Utolsó sikeres futás
+                    </dt>
+                    <dd className="mt-1 text-sm text-dusk-900">
+                      {dateTime(sync.lastSuccessAt)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs font-semibold uppercase text-dusk-500">
+                      Hihetetlen értékű mérések az indulás óta
+                    </dt>
+                    <dd className="mt-1 text-sm text-dusk-900">
+                      {sync.implausibleReadings}
+                    </dd>
+                  </div>
                 </dl>
               ) : (
                 <p className="text-sm text-dusk-500">

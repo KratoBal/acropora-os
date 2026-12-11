@@ -45,5 +45,11 @@ export interface AquaWizSyncStatusView {
   enabled: boolean;
   intervalMinutes: number;
   description: string;
+  /** When the server process started: the counters below count from here (they live in memory). */
+  startedAt: string;
   lastRun: AquaWizSyncRunView | null;
+  /** The time of the last run that wrote a row or found it already there. */
+  lastSuccessAt: string | null;
+  /** Readings refused by the plausibility window since `startedAt`. */
+  implausibleReadings: number;
 }
