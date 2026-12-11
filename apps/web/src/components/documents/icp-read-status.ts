@@ -3,6 +3,8 @@ import {
   type AquariumDocumentSummary,
 } from "@acropora/types";
 
+import { formatDayHu } from "@/lib/format/date";
+
 /**
  * WHAT AN ICP_RESULT DOCUMENT SAYS ABOUT ITS READING (task os-icp-faunamarin, slice 3). The document is always kept; this line is the
  * answer to "did the values come out of it?", so a failed reading is never an empty box. Only a PDF of the ICP role is ever read.
@@ -36,7 +38,7 @@ export function icpReadLine(item: AquariumDocumentSummary): IcpReadLine | null {
         tone: "ok",
         headline: "Az értékek kiolvasva.",
         detail: report
-          ? `Elemzésszám: ${report.reportNumber}${report.sampledAt ? `, mintavétel: ${report.sampledAt}` : ""}`
+          ? `Elemzésszám: ${report.reportNumber}${report.sampledAt ? `, mintavétel: ${formatDayHu(report.sampledAt)}` : ""}`
           : null,
         retry: false,
       };
