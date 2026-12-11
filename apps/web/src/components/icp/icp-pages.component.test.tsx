@@ -202,14 +202,19 @@ describe("az ICP menü oldalai", () => {
     render(<IcpDetailPage reportId="r1" />);
     expect(await screen.findByText("ICP-jelentés 90001")).toBeTruthy();
     expect(screen.getByText("1200 – 1450 (cél: 1350)")).toBeTruthy();
-    expect(screen.getByText("Alatta")).toBeTruthy();
-    expect(screen.getByText("Benne")).toBeTruthy();
-    expect(screen.getByText("Felette")).toBeTruthy();
+    // the band words (Balázs 2026-12-11): Alacsony, Megfelelő, Magas; the old ones are gone
+    expect(screen.getByText("Alacsony")).toBeTruthy();
+    expect(screen.getByText("Megfelelő")).toBeTruthy();
+    expect(screen.getByText("Magas")).toBeTruthy();
+    for (const old of ["Alatta", "Benne", "Felette"])
+      expect(screen.queryByText(old)).toBeNull();
     // the not-detected row: no value, no verdict
     expect(screen.getByText("n.d.")).toBeTruthy();
     expect(screen.getByText("max. 1,9")).toBeTruthy();
     expect(screen.getByText("Ozmózisvíz")).toBeTruthy();
-    expect(screen.getByText("2 elem a határon kívül")).toBeTruthy();
+    expect(
+      screen.getByText("2 elem nem megfelelő: 1 magas, 1 alacsony"),
+    ).toBeTruthy();
   });
 
   it("az icp.view önmagában kevés: az aquariums.view nélkül sem a lista, sem a jelentés nem tölt be", async () => {

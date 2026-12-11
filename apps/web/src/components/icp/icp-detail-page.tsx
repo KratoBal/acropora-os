@@ -105,9 +105,9 @@ export function IcpDetailPage({ reportId }: { reportId: string }) {
 
   const tank = report.results.filter((r) => r.sampleKind === "TANK");
   const osmosis = report.results.filter((r) => r.sampleKind === "RO_WATER");
-  const deviations = tank.filter(
-    (r) => r.position === "BELOW" || r.position === "ABOVE",
-  ).length;
+  const high = tank.filter((r) => r.position === "ABOVE").length;
+  const low = tank.filter((r) => r.position === "BELOW").length;
+  const deviations = high + low;
 
   return (
     <PilotThemeRoot theme="light" className="space-y-6">
@@ -123,8 +123,17 @@ export function IcpDetailPage({ reportId }: { reportId: string }) {
             </PilotBadge>
             <PilotBadge variant={deviations ? "danger" : "success"}>
               {deviations
-                ? `${deviations} elem a határon kívül`
-                : "Minden határral rendelkező elem a határon belül"}
+                ? `${deviations} elem nem megfelelő: ${[
+                    high
+                      ? `${high} ${ICP_POSITION_LABELS.ABOVE.toLowerCase()}`
+                      : null,
+                    low
+                      ? `${low} ${ICP_POSITION_LABELS.BELOW.toLowerCase()}`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(", ")}`
+                : "Minden határral rendelkező elem megfelelő"}
             </PilotBadge>
           </>
         }

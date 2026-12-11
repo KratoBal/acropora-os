@@ -35,10 +35,11 @@ export function icpStatusDetail(item: IcpReportListItem): string | null {
   return null;
 }
 
+/** The band words (Balázs 2026-12-11 17:31:35 UTC, Eldöntendő thread, msg 1581000509869924417): the same three wherever a band is named. */
 export const ICP_POSITION_LABELS: Readonly<Record<IcpRangePosition, string>> = {
-  BELOW: "Alatta",
-  WITHIN: "Benne",
-  ABOVE: "Felette",
+  BELOW: "Alacsony",
+  WITHIN: "Megfelelő",
+  ABOVE: "Magas",
 };
 
 /** An ISO day in the list form (`2026. 11. 02.`), a dash where the laboratory gave none. */
