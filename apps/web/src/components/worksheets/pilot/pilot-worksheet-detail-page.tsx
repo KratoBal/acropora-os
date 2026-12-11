@@ -872,6 +872,7 @@ export function PilotWorksheetDetailPage({
             token={token}
             canView={canView}
             canRegenerate={canManage}
+            canUpload={canManage}
           />
         </div>
 

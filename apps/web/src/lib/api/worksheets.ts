@@ -205,6 +205,26 @@ export const worksheetsApi = {
     );
   },
   /**
+   * FOTO VAGY FAJL FELTOLTESE A LAPRA A WEBRŐL (Luca, 2026-12-11: a webes reszletlapon eddig nem lehetett csatolni, csak a mobilrol). A vegpont a mobilé
+   * (`POST :id/documents`, `FilesInterceptor("file")`): UGYANAZ A MEZONEV MINDEN FAJLHOZ, a tobbes szam a mezo ismetlese. Egy keresben egy FAJTA
+   * (`PHOTO` vagy `OTHER`): a hivo a fenykepeket es a PDF-et kulon kerésben kuldi. Mindig lista jon vissza.
+   */
+  uploadDocuments(
+    token: string,
+    id: string,
+    type: "PHOTO" | "OTHER",
+    files: File[],
+  ) {
+    const body = new FormData();
+    body.append("type", type);
+    for (const file of files) body.append("file", file);
+    return apiRequest<WorksheetDocumentListResponse["items"]>(
+      worksheetPath(id, "/documents"),
+      token,
+      { method: "POST", body },
+    );
+  },
+  /**
    * A LEZART LAP KIADOTT PDF-JE UJRA, A MOSTANI ELRENDEZESSEL (kartya 47e07a53). A regi peldany a lap csatolmanyai kozott marad; a valasz megmondja, tortent-e valtozas.
    */
   regenerateIssuedSheet(token: string, id: string) {

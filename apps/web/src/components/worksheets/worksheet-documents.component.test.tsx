@@ -1,4 +1,5 @@
 import {
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -29,6 +30,7 @@ vi.mock("@/lib/api/worksheets", () => ({
     downloadDocument: vi.fn(),
     downloadDocumentThumbnail: vi.fn(),
     regenerateIssuedSheet: vi.fn(),
+    uploadDocuments: vi.fn(),
   },
 }));
 
@@ -453,5 +455,143 @@ describe("a kiadott PDF újragenerálása", () => {
 
     expect(await screen.findByText(/nincs végleges PDF/)).toBeTruthy();
     expect(api.documents).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("fotó vagy fájl csatolása a webről (Luca, 2026-12-11)", () => {
+  const fajl = (name: string, type: string) => new File(["x"], name, { type });
+  const valaszt = (files: File[]) =>
+    fireEvent.change(screen.getByTestId("worksheet-upload-input"), {
+      target: { files },
+    });
+  const nyit = async (canUpload: boolean) => {
+    api.documents.mockResolvedValue({ items: [] });
+    render(
+      <WorksheetDocuments
+        worksheetId="ws-1"
+        token="t"
+        canView
+        canUpload={canUpload}
+      />,
+    );
+    await answered(api.documents);
+  };
+
+  /*
+    MI PIROSÍT: ha a feltöltő gomb mindenkinek látszik (a partner portál és a csak megtekintő is), vagy ha a kezelőnek nem látszik; ha
+    a bemenet nem fogad több fájlt; ha a bemenet a szerver által elutasított típust (HEIC, WebP) is kínál.
+  */
+  it("a gomb csak annak látszik, akinek canUpload van, és a bemenet több fájlt, csak jpeg, png és pdf típust fogad", async () => {
+    await nyit(false);
+    expect(screen.queryByRole("button", { name: /csatolása/ })).toBeNull();
+    expect(screen.queryByTestId("worksheet-upload-input")).toBeNull();
+    cleanup();
+    await nyit(true);
+    expect(
+      screen.getByRole("button", { name: "Fotó vagy fájl csatolása" }),
+    ).toBeTruthy();
+    const input = screen.getByTestId("worksheet-upload-input");
+    expect(input.getAttribute("multiple")).not.toBeNull();
+    expect(input.getAttribute("accept")).toBe(
+      "image/jpeg,image/png,application/pdf",
+    );
+  });
+
+  /*
+    MI PIROSÍT: ha a fényképek és a PDF egy kérésbe kerülnek (a kérésnek egy fajtája van); ha a fényképek nem PHOTO-ként mennek (a fázis-csoportos
+    galéria rájuk épül); ha a lista nem frissül a feltöltés után; ha a siker nincs kimondva.
+  */
+  it("a fényképek PHOTO-ként, a PDF OTHER-ként megy külön kérésben, utána újratölt és kimondja a számot", async () => {
+    api.uploadDocuments.mockImplementation(async (_t, _id, type, files) =>
+      files.map((file, index) =>
+        doku({ id: `${type}-${index}`, fileName: file.name }),
+      ),
+    );
+    await nyit(true);
+    const photo1 = fajl("a.jpg", "image/jpeg");
+    const photo2 = fajl("b.png", "image/png");
+    const pdf = fajl("c.pdf", "application/pdf");
+    valaszt([photo1, pdf, photo2]);
+    expect(await screen.findByText("3 fájl csatolva.")).toBeTruthy();
+    expect(api.uploadDocuments.mock.calls).toEqual([
+      ["t", "ws-1", "PHOTO", [photo1, photo2]],
+      ["t", "ws-1", "OTHER", [pdf]],
+    ]);
+    // the list is read again after the upload
+    expect(api.documents).toHaveBeenCalledTimes(2);
+  });
+
+  /*
+    MI PIROSÍT: ha a hiba nem a szerver szövege; ha a hiba után a lista nem frissül; ha az első kérés sikere elvész az üzenetből (a kezelő
+    újra feltölti a kész fájlokat); ha a második kérés elindul az első bukása után.
+  */
+  /*
+    MI PIROSÍT (barracuda, #3415): ha a kijelölés egy kérésben megy (12 db 6 MiB = 72 MiB, a proxy 64 MiB fölött mindent eldob); ha a 10 MiB fölötti fájl
+    elindul vagy a neve nem látszik; ha a kihagyás miatt a többi sem megy fel.
+  */
+  it("12 darab 6 MiB-os fotót két kérésben küld, és a 12 MiB-os fájlt a nevével kihagyja", async () => {
+    api.uploadDocuments.mockImplementation(async (_t, _id, _type, files) =>
+      files.map((file, index) => doku({ id: `${file.name}-${index}` })),
+    );
+    await nyit(true);
+    const sized = (name: string, mib: number) => {
+      const f = fajl(name, "image/jpeg");
+      Object.defineProperty(f, "size", { value: mib * 1024 * 1024 });
+      return f;
+    };
+    const photos = Array.from({ length: 12 }, (_, i) => sized(`f${i}.jpg`, 6));
+    valaszt([...photos, sized("tul-nagy.jpg", 12)]);
+    expect(await screen.findByText("12 fájl csatolva.")).toBeTruthy();
+    expect(api.uploadDocuments).toHaveBeenCalledTimes(2);
+    expect(
+      api.uploadDocuments.mock.calls.map((call) => call[3].length),
+    ).toEqual([8, 4]);
+    expect(
+      api.uploadDocuments.mock.calls.some((call) =>
+        call[3].some((file) => file.name === "tul-nagy.jpg"),
+      ),
+    ).toBe(false);
+    expect(screen.getByText(/tul-nagy\.jpg \(12,0 MB\)/)).toBeTruthy();
+  });
+
+  it("a szerver szövegét mutatja, megmondja, mi került fel már, és nem indítja a második kérést az első bukása után", async () => {
+    api.uploadDocuments.mockRejectedValue(
+      new Error("Egyszerre legfeljebb 10 fájl tölthető fel."),
+    );
+    await nyit(true);
+    valaszt([fajl("a.jpg", "image/jpeg"), fajl("c.pdf", "application/pdf")]);
+    expect(
+      await screen.findByText("Egyszerre legfeljebb 10 fájl tölthető fel."),
+    ).toBeTruthy();
+    expect(api.uploadDocuments).toHaveBeenCalledTimes(1);
+    expect(api.documents).toHaveBeenCalledTimes(2);
+  });
+
+  it("ha a fényképek felmentek, a PDF pedig elbukott, a hiba mellett a siker számát is kimondja", async () => {
+    api.uploadDocuments
+      .mockResolvedValueOnce([doku({ id: "p1" })])
+      .mockRejectedValueOnce(new Error("A fájl típusa nem engedélyezett."));
+    await nyit(true);
+    valaszt([fajl("a.jpg", "image/jpeg"), fajl("c.pdf", "application/pdf")]);
+    expect(
+      await screen.findByText(
+        "A fájl típusa nem engedélyezett. (1 fájl már felkerült, azokat ne töltsd fel újra.)",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("feltöltés közben a gomb tiltott, hogy a dupla kattintás ne menjen ki kétszer", async () => {
+    let finish!: (value: ReturnType<typeof doku>[]) => void;
+    api.uploadDocuments.mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    await nyit(true);
+    valaszt([fajl("a.jpg", "image/jpeg")]);
+    const busy = await screen.findByRole("button", { name: "Feltöltés…" });
+    expect((busy as HTMLButtonElement).disabled).toBe(true);
+    finish([doku()]);
+    expect(await screen.findByText("1 fájl csatolva.")).toBeTruthy();
   });
 });
