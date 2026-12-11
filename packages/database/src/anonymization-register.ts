@@ -1093,6 +1093,17 @@ export const ANONYMIZATION_REGISTER: Readonly<
     keyVersion: "business",
     lastVerificationCode: "business",
   },
+  // The AquaWiz account (card af1c6852). The user name and the serial number identify the owner's manufacturer account and device, so
+  // they go with the encrypted password: the stage gets its own account or none, and no sync can log in there with a copied one.
+  AquaWizConnectionSetting: {
+    id: "identifier",
+    username: "secret",
+    serialNumber: "secret",
+    encryptedCredentials: "secret",
+    encryptionIv: "secret",
+    authenticationTag: "secret",
+    keyVersion: "business",
+  },
   SzamlazzConnectionSetting: {
     id: "identifier",
     encryptedAgentKey: "secret",
