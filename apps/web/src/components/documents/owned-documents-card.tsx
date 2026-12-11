@@ -1,7 +1,11 @@
 "use client";
 
 import { Alert, ConfirmDialog } from "@acropora/ui";
-import { uploadAccept, type OwnedDocumentSummary } from "@acropora/types";
+import {
+  uploadAccept,
+  type AquariumDocumentSummary,
+  type OwnedDocumentSummary,
+} from "@acropora/types";
 import { useCallback, useEffect, useState } from "react";
 
 import {
@@ -11,18 +15,22 @@ import {
 } from "@/components/pilot/pilot-ui";
 import { ServiceDocumentGallery } from "@/components/service/service-document-gallery";
 
+import { icpReadLine } from "./icp-read-status";
+
 /**
  * THE DOCUMENTS OF ONE OWNER OF THE SHARED STORE (t-20261204-dokumodell-tar, step 2): an aquarium today, an order, a partner and a
  * supplier in the next slices. The owner page hands in its own API calls (each owner's client writes its addresses out, the route
  * spec reads them there) and its role vocabulary; the list, the upload, the gallery, the caption and the delete are here once.
  */
 export interface OwnedDocumentsApi<Role extends string> {
-  list(signal?: AbortSignal): Promise<{ items: OwnedDocumentSummary[] }>;
+  list(signal?: AbortSignal): Promise<{ items: AquariumDocumentSummary[] }>;
   upload(role: Role, files: File[]): Promise<unknown>;
   download(documentId: string): Promise<Blob>;
   thumbnail(documentId: string): Promise<Blob>;
   setCaption(documentId: string, caption: string | null): Promise<unknown>;
   remove(documentId: string): Promise<unknown>;
+  /** Only the aquarium has it: read an ICP_RESULT document again (the "Újra" button). */
+  rereadIcp?(documentId: string): Promise<unknown>;
 }
 
 export function OwnedDocumentsCard<Role extends string>({
@@ -40,7 +48,8 @@ export function OwnedDocumentsCard<Role extends string>({
   /** In the delete question: "... végleg törlődik az akváriumról." */
   ownerLabel: string;
 }) {
-  const [items, setItems] = useState<OwnedDocumentSummary[]>([]);
+  const [items, setItems] = useState<AquariumDocumentSummary[]>([]);
+  const [rereading, setRereading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [role, setRole] = useState<Role>(roles[0]!.value);
   const [uploading, setUploading] = useState(false);
@@ -110,6 +119,21 @@ export function OwnedDocumentsCard<Role extends string>({
     }
   };
 
+  const reread = async (item: OwnedDocumentSummary) => {
+    if (!api.rereadIcp) return;
+    setRereading(item.id);
+    try {
+      await api.rereadIcp(item.id);
+      await load();
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "A kiolvasás nem sikerült.",
+      );
+    } finally {
+      setRereading(null);
+    }
+  };
+
   const roleLabel = (value: string) =>
     roles.find((r) => r.value === value)?.label ?? null;
 
@@ -134,6 +158,40 @@ export function OwnedDocumentsCard<Role extends string>({
               : undefined
           }
           itemLabel={(item) => roleLabel(item.role)}
+          itemStatus={(item) => {
+            const line = icpReadLine(item);
+            if (!line) return null;
+            return (
+              <div
+                className="mt-1 text-xs"
+                data-testid="icp-read-status"
+                role={line.tone === "warning" ? "alert" : undefined}
+              >
+                <p
+                  className={
+                    line.tone === "warning"
+                      ? "font-medium text-red-700"
+                      : "text-dusk-500"
+                  }
+                >
+                  {line.headline}
+                </p>
+                {line.detail ? (
+                  <p className="text-dusk-500">{line.detail}</p>
+                ) : null}
+                {line.retry && canManage && api.rereadIcp ? (
+                  <button
+                    type="button"
+                    className="mt-1 underline disabled:opacity-50"
+                    disabled={rereading === item.id}
+                    onClick={() => void reread(item)}
+                  >
+                    {rereading === item.id ? "Kiolvasás…" : "Újra"}
+                  </button>
+                ) : null}
+              </div>
+            );
+          }}
           emptyText={emptyText}
         />
         {canManage ? (
