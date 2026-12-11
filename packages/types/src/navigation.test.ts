@@ -11,6 +11,20 @@ import {
 } from "./navigation.js";
 
 describe("a menü közös forrása", () => {
+  it("a mindegyik-jogot kérő tétel (ICP) csak annak látszik, akinek az összes jogát viseli", () => {
+    const entry = navigationEntry("icp");
+    assert.equal(entry?.visibility.kind, "permissions");
+    const view = (permissions: readonly string[]) =>
+      isNavigationEntryVisible("icp", {
+        role: "OWNER",
+        permissions: permissions as never,
+      });
+    assert.equal(view(["icp.view", "aquariums.view"]), true);
+    assert.equal(view(["icp.view"]), false);
+    assert.equal(view(["aquariums.view"]), false);
+    assert.equal(view([]), false);
+  });
+
   it("minden azonosítója egyedi", () => {
     const ids = NAVIGATION_ENTRIES.map((entry) => entry.id);
 

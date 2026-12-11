@@ -426,7 +426,11 @@ describe("AuthController", () => {
           const lathato =
             (rule.kind === "roles"
               ? rule.roles.includes(role)
-              : hasPermission({ role: role }, rule.permission)) &&
+              : rule.kind === "permissions"
+                ? rule.permissions.every((value) =>
+                    hasPermission({ role: role }, value),
+                  )
+                : hasPermission({ role: role }, rule.permission)) &&
             (entry.feature === undefined || switchOn);
 
           assert.equal(

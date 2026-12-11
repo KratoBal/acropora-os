@@ -96,6 +96,27 @@ describe("navigation", () => {
     1564264593444839436; "Akvarisztika" is acrobot's working name). The four
     pages keep their own entries, so their visibility does not change.
   */
+  it("the ICP entry needs the ICP right AND the aquariums right: either alone is not enough", () => {
+    expect(
+      isNavigationEntryVisible("icp", {
+        role: "OWNER",
+        permissions: ["icp.view", "aquariums.view"],
+      }),
+    ).toBe(true);
+    expect(
+      isNavigationEntryVisible("icp", {
+        role: "OWNER",
+        permissions: ["icp.view"],
+      }),
+    ).toBe(false);
+    expect(
+      isNavigationEntryVisible("icp", {
+        role: "OWNER",
+        permissions: ["aquariums.view"],
+      }),
+    ).toBe(false);
+  });
+
   it("puts the aquariums, the calculators, the ICP, the mortality log and the live animal arrivals under Akvarisztika", () => {
     expect(
       group("Akvarisztika").children.map((item) => [item.href, item.entryId]),
