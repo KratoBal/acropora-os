@@ -477,6 +477,18 @@ describe("fotó vagy fájl csatolása a webről (Luca, 2026-12-11)", () => {
     await answered(api.documents);
   };
 
+  /**
+   * A LISTA ÚJRATÖLTÉSE LEFUTOTT, ÉS UTÁNA NÉZZÜK AZ ÜZENETET (mérve a stage-en, 2026-12-11): a feltöltés végi `load()` siker esetén törli a közös
+   * `error` mezőt, és a hiba- és a kihagyás-üzenet eltűnt, mielőtt bárki elolvashatta volna. Az üzenetet közvetlenül a megjelenése után ellenőrző
+   * teszt ezt nem látja: UTÁNA is nézni kell.
+   */
+  const reloaded = async (times: number) => {
+    await waitFor(() => expect(api.documents).toHaveBeenCalledTimes(times));
+    await waitFor(() =>
+      expect(screen.queryByText("A csatolmányok töltődnek…")).toBeNull(),
+    );
+  };
+
   /*
     MI PIROSÍT: ha a feltöltő gomb mindenkinek látszik (a partner portál és a csak megtekintő is), vagy ha a kezelőnek nem látszik; ha
     a bemenet nem fogad több fájlt; ha a bemenet a szerver által elutasított típust (HEIC, WebP) is kínál.
@@ -513,6 +525,8 @@ describe("fotó vagy fájl csatolása a webről (Luca, 2026-12-11)", () => {
     const pdf = fajl("c.pdf", "application/pdf");
     valaszt([photo1, pdf, photo2]);
     expect(await screen.findByText("3 fájl csatolva.")).toBeTruthy();
+    await reloaded(2);
+    expect(screen.getByText("3 fájl csatolva.")).toBeTruthy();
     expect(api.uploadDocuments.mock.calls).toEqual([
       ["t", "ws-1", "PHOTO", [photo1, photo2]],
       ["t", "ws-1", "OTHER", [pdf]],
@@ -542,6 +556,7 @@ describe("fotó vagy fájl csatolása a webről (Luca, 2026-12-11)", () => {
     const photos = Array.from({ length: 12 }, (_, i) => sized(`f${i}.jpg`, 6));
     valaszt([...photos, sized("tul-nagy.jpg", 12)]);
     expect(await screen.findByText("12 fájl csatolva.")).toBeTruthy();
+    await reloaded(2);
     expect(api.uploadDocuments).toHaveBeenCalledTimes(2);
     expect(
       api.uploadDocuments.mock.calls.map((call) => call[3].length),
@@ -551,7 +566,9 @@ describe("fotó vagy fájl csatolása a webről (Luca, 2026-12-11)", () => {
         call[3].some((file) => file.name === "tul-nagy.jpg"),
       ),
     ).toBe(false);
+    // after the reload: the list load must not wipe the note that names the skipped file
     expect(screen.getByText(/tul-nagy\.jpg \(12,0 MB\)/)).toBeTruthy();
+    expect(screen.getByText("12 fájl csatolva.")).toBeTruthy();
   });
 
   it("a szerver szövegét mutatja, megmondja, mi került fel már, és nem indítja a második kérést az első bukása után", async () => {
@@ -563,8 +580,12 @@ describe("fotó vagy fájl csatolása a webről (Luca, 2026-12-11)", () => {
     expect(
       await screen.findByText("Egyszerre legfeljebb 10 fájl tölthető fel."),
     ).toBeTruthy();
+    await reloaded(2);
+    // after the reload the server text is still on the screen
+    expect(
+      screen.getByText("Egyszerre legfeljebb 10 fájl tölthető fel."),
+    ).toBeTruthy();
     expect(api.uploadDocuments).toHaveBeenCalledTimes(1);
-    expect(api.documents).toHaveBeenCalledTimes(2);
   });
 
   it("ha a fényképek felmentek, a PDF pedig elbukott, a hiba mellett a siker számát is kimondja", async () => {
@@ -573,11 +594,11 @@ describe("fotó vagy fájl csatolása a webről (Luca, 2026-12-11)", () => {
       .mockRejectedValueOnce(new Error("A fájl típusa nem engedélyezett."));
     await nyit(true);
     valaszt([fajl("a.jpg", "image/jpeg"), fajl("c.pdf", "application/pdf")]);
-    expect(
-      await screen.findByText(
-        "A fájl típusa nem engedélyezett. (1 fájl már felkerült, azokat ne töltsd fel újra.)",
-      ),
-    ).toBeTruthy();
+    const partial =
+      "A fájl típusa nem engedélyezett. (1 fájl már felkerült, azokat ne töltsd fel újra.)";
+    expect(await screen.findByText(partial)).toBeTruthy();
+    await reloaded(2);
+    expect(screen.getByText(partial)).toBeTruthy();
   });
 
   it("feltöltés közben a gomb tiltott, hogy a dupla kattintás ne menjen ki kétszer", async () => {
