@@ -6,6 +6,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Put,
 } from "@nestjs/common";
 import { PERMISSIONS, type AuthenticatedUser } from "@acropora/types";
 
@@ -13,8 +14,13 @@ import { CurrentUser } from "../../auth/decorators/current-user.decorator.js";
 import { RequirePermissions } from "../../auth/decorators/require-permissions.decorator.js";
 import { requireInternalWriter } from "../../worksheets/worksheet-internal-write.js";
 import { LIBRARY } from "../media-link-access.js";
-import { MediaTagAddDto, MediaTaggingRunDto } from "./media-tag.dto.js";
+import {
+  MediaTagAddDto,
+  MediaTaggingAlbumSetDto,
+  MediaTaggingRunDto,
+} from "./media-tag.dto.js";
 import { MediaTagService } from "./media-tag.service.js";
+import { MediaTaggingAlbums } from "./media-tagging-albums.js";
 
 /**
  * THE MEDIATAR'S TAGS OVER HTTP (mediatar-ai-cimkezes; the contract with the screen: murena 68085, nautilus 68088). Reading needs
@@ -24,7 +30,10 @@ import { MediaTagService } from "./media-tag.service.js";
  */
 @Controller("mediatar")
 export class MediaTagController {
-  constructor(private readonly tags: MediaTagService) {}
+  constructor(
+    private readonly tags: MediaTagService,
+    private readonly albums: MediaTaggingAlbums,
+  ) {}
 
   /** The closed lists with their Hungarian labels: the screen shows tags only while this answers. */
   @Get("tag-vocabulary")
@@ -119,7 +128,30 @@ export class MediaTagController {
     return this.tags.latestBatches();
   }
 
-  /** How far the tagging album is: its picture count, the pictures done, the estimated remainder (task mediatar-cimkezes-allapot). */
+  /**
+   * THE ALBUM SWITCHES (task os-mediatar-cimkezes-albumok; Balázs 2026-12-11, msg 1580890462011531275): every album of the library with
+   * its tagging switch. Reading needs `mediatar.tag`; switching needs `settings.manage` (the owner and the admin, as the other system-wide
+   * switches) and a reason, which goes to the audit row with who and when.
+   */
+  @Get("tagging/albums")
+  @RequirePermissions(PERMISSIONS.MEDIATAR_VIEW, PERMISSIONS.MEDIATAR_TAG)
+  taggingAlbums(@CurrentUser() user: AuthenticatedUser) {
+    requireInternalWriter(user, LIBRARY);
+    return this.albums.list();
+  }
+
+  @Put("tagging/albums/:albumId")
+  @RequirePermissions(PERMISSIONS.MEDIATAR_VIEW, PERMISSIONS.SETTINGS_MANAGE)
+  setTaggingAlbum(
+    @Param("albumId", new ParseUUIDPipe()) albumId: string,
+    @Body() input: MediaTaggingAlbumSetDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    requireInternalWriter(user, LIBRARY);
+    return this.albums.set(albumId, input.enabled, input.reason, user.id);
+  }
+
+  /** How far the tagging albums are: their picture count, the pictures done, the estimated remainder (task mediatar-cimkezes-allapot). */
   @Get("tagging/progress")
   @RequirePermissions(PERMISSIONS.MEDIATAR_VIEW)
   progress(@CurrentUser() user: AuthenticatedUser) {

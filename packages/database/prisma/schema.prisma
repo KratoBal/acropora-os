@@ -14607,6 +14607,21 @@ model MediaTaggingBatch {
   @@index([day])
 }
 
+/// WHICH ALBUMS THE TAGGING MAY TAKE PICTURES FROM (task os-mediatar-cimkezes-albumok; Balázs 2026-12-11 10:14:17 UTC, OS thread, msg
+/// 1580890462011531275: a switch per album, set by him). One row per album a person switched; the album of `MEDIA_TAGGING_ALBUM_ID` counts
+/// as ON while it has no row. Every change writes an audit row (`media.tagging-album.set`) with the person's reason, in the same transaction.
+model MediaTaggingAlbum {
+  /// The Immich album id (a UUID, lower case).
+  albumId     String   @id
+  enabled     Boolean
+  /// The album's name when it was last switched (the library's album can be renamed): for the log and the screen when the library is away.
+  albumName   String?
+  /// Who switched it last (a User id, no relation: the row outlives the user), and why (required, 3 to 500 characters).
+  changedById String?
+  reason      String
+  changedAt   DateTime @default(now())
+}
+
 /// The paid tagging calls of one Budapest day, all users together: the daily ceiling is checked against `calls` before every call.
 model MediaTaggingDailyUsage {
   /// YYYY-MM-DD, Europe/Budapest.

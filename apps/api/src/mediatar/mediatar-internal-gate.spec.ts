@@ -29,6 +29,7 @@ import { MediaErasureController } from "./erased/media-erasure.controller.js";
 import type { MediaErasureService } from "./erased/media-erasure.service.js";
 import { MediaMissingController } from "./missing/media-missing.controller.js";
 import type { MediaMissingCleanupService } from "./missing/media-missing-cleanup.service.js";
+import { MediaTaggingAlbums } from "./tags/media-tagging-albums.js";
 import { MediaTagController } from "./tags/media-tag.controller.js";
 import type {
   MediaTagAddDto,
@@ -261,7 +262,11 @@ const SURFACES: Surface[] = [
     proto: MediaTagController.prototype,
     byKind: [],
     routes: (s) => {
-      const c = new MediaTagController(s as MediaTagService);
+      // the album switches answer from their own service: the same counting stand-in serves both
+      const c = new MediaTagController(
+        s as MediaTagService,
+        s as unknown as MediaTaggingAlbums,
+      );
       return [
         { name: "vocabulary", call: (u) => c.vocabulary(u) },
         { name: "tagsOf", call: (u) => c.tagsOf(ID, u) },
@@ -274,6 +279,12 @@ const SURFACES: Surface[] = [
         { name: "batches", call: (u) => c.batches(u) },
         { name: "progress", call: (u) => c.progress(u) },
         { name: "run", call: (u) => c.run({} as MediaTaggingRunDto, u) },
+        { name: "taggingAlbums", call: (u) => c.taggingAlbums(u) },
+        {
+          name: "setTaggingAlbum",
+          call: (u) =>
+            c.setTaggingAlbum(ID, { enabled: true, reason: "proba" }, u),
+        },
       ];
     },
   },

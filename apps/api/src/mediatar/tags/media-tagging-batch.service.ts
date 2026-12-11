@@ -89,14 +89,14 @@ export class MediaTaggingBatchService {
       MAX_CALLS_PER_ROUND,
       dailyImages - (await this.repository.batchSentOn(day)),
     );
-    const albumId = this.tags.taggingAlbumId();
+    const albumIds = await this.tags.taggingAlbumIds();
     try {
       batch.stopReason =
-        albumId === null
+        albumIds.length === 0
           ? "NO_ALBUM"
           : allowed <= 0
             ? "BUDGET"
-            : await this.walk(batch, allowed, albumId, now);
+            : await this.walkAlbums(batch, allowed, albumIds, now);
     } catch (error) {
       batch.stopReason = "ERROR";
       batch.finishedAt = new Date();
@@ -108,7 +108,40 @@ export class MediaTaggingBatchService {
     return batch;
   }
 
-  /** Fills the batch's counts; answers why it stopped. */
+  /**
+   * EVERY SWITCHED-ON ALBUM GETS ITS SHARE OF THE ROUND (barracuda 70400, acrobot 70402): an album may send at most the rest of the round's
+   * allowance divided by the albums still to come (rounded up), so a big first album cannot take every day's allowance; what an album
+   * leaves unused goes to the ones after it. The day's ceiling, the AI service's per-minute limit and a switched-off tagging stop the
+   * whole round; anything else an album ends with (its end, nothing new, the scan limit, a library error) moves on to the next album.
+   */
+  private async walkAlbums(
+    batch: MediaTaggingBatchRow,
+    allowed: number,
+    albumIds: readonly string[],
+    now: Date,
+  ): Promise<string> {
+    const reasons: string[] = [];
+    for (let i = 0; i < albumIds.length; i++) {
+      const share = Math.ceil((allowed - batch.sent) / (albumIds.length - i));
+      if (share <= 0) break;
+      const reason = await this.walk(
+        batch,
+        batch.sent + share,
+        albumIds[i]!,
+        now,
+      );
+      if (["RATE_LIMITED", "CEILING", "NOT_CONFIGURED"].includes(reason))
+        return reason;
+      reasons.push(reason);
+    }
+    if (batch.sent >= allowed) return "BUDGET";
+    if (reasons.includes("SCAN_LIMIT")) return "SCAN_LIMIT";
+    const libraryError = reasons.find((r) => r.startsWith("IMMICH_"));
+    if (libraryError && batch.sent === 0) return libraryError;
+    return batch.sent === 0 ? "NOTHING_NEW" : "LIBRARY_END";
+  }
+
+  /** One album: fills the batch's counts up to `allowed` (the batch's running total); answers why it stopped. */
   private async walk(
     batch: MediaTaggingBatchRow,
     allowed: number,

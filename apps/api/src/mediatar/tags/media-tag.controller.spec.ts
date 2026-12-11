@@ -31,6 +31,8 @@ describe("MediaTagController: the right of every route", () => {
       restore: [PERMISSIONS.MEDIATAR_VIEW, PERMISSIONS.MEDIATAR_TAG],
       remove: [PERMISSIONS.MEDIATAR_VIEW, PERMISSIONS.MEDIATAR_TAG],
       run: [PERMISSIONS.MEDIATAR_VIEW, PERMISSIONS.MEDIATAR_TAG],
+      taggingAlbums: [PERMISSIONS.MEDIATAR_VIEW, PERMISSIONS.MEDIATAR_TAG],
+      setTaggingAlbum: [PERMISSIONS.MEDIATAR_VIEW, PERMISSIONS.SETTINGS_MANAGE],
     };
     const routes = Object.getOwnPropertyNames(proto).filter(
       (n) => n !== "constructor",
