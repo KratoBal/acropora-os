@@ -708,6 +708,14 @@ describe("AquaWiz sync", () => {
         ),
         undefined,
       );
+      // the target picker is on the account controller: the settings right only, no aquarium view right needed or accepted instead
+      assert.equal(
+        Reflect.getMetadata(
+          REQUIRED_ANY_PERMISSIONS_KEY,
+          AquaWizConnectionController.prototype.targetAquariums,
+        ),
+        undefined,
+      );
       // positive control: the account controller still demands the settings right as a class-level requirement
       assert.deepEqual(
         Reflect.getMetadata(

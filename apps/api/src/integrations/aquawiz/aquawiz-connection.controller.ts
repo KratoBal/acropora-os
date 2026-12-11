@@ -15,6 +15,12 @@ export class AquaWizConnectionController {
     return this.service.get();
   }
 
+  /** The aquariums the import may be pointed at (internal ones only; see the repository). Needs the settings right, not the aquarium view right. */
+  @Get("aquariums")
+  targetAquariums() {
+    return this.service.targetAquariums();
+  }
+
   @Patch()
   update(@Body() input: unknown, @CurrentUser() user: AuthenticatedUser) {
     return this.service.update(input, user.id);
