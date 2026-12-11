@@ -3,6 +3,7 @@ import { after, before, describe, it } from "node:test";
 import { prisma } from "@acropora/database";
 
 import { AquariumMeasurementsRepository } from "../../aquariums/aquarium-measurements.repository.js";
+import { DashboardRepository } from "../../dashboard/dashboard.repository.js";
 import { AquariumMeasurementsService } from "../../aquariums/aquarium-measurements.service.js";
 import { integrationDatabaseGate } from "../../common/integration-database.js";
 import { nincsMaradek } from "../../common/takaritas-leltar.js";
@@ -22,6 +23,8 @@ const runIntegration = gate.mode !== "skip";
 
 const AQUARIUM_NUMBER = `AQW-SYNC-${Date.now() % 1_000_000}`;
 const SERIAL = "KH0009-IT";
+const HOUR = 3_600_000;
+const TEST_ACTOR_PREFIX = "aquawiz-sync-";
 const NOW = new Date(Date.now());
 
 describe("AquaWiz sync integration", { skip: !runIntegration }, () => {
@@ -86,6 +89,9 @@ describe("AquaWiz sync integration", { skip: !runIntegration }, () => {
     await prisma.aquarium.deleteMany({
       where: { aquariumNumber: AQUARIUM_NUMBER },
     });
+    await prisma.user.deleteMany({
+      where: { email: { startsWith: TEST_ACTOR_PREFIX } },
+    });
     nincsMaradek([
       {
         nev: "the suite's measurement rows stayed after the cleanup",
@@ -100,12 +106,76 @@ describe("AquaWiz sync integration", { skip: !runIntegration }, () => {
         }),
       },
       {
+        nev: "the suite's user stayed after the cleanup",
+        darab: await prisma.user.count({
+          where: { email: { startsWith: TEST_ACTOR_PREFIX } },
+        }),
+      },
+      {
         nev: "the suite's aquarium stayed after the cleanup",
         darab: await prisma.aquarium.count({
           where: { aquariumNumber: AQUARIUM_NUMBER },
         }),
       },
     ]);
+  });
+
+  it("the hourly import leaves the dashboard's recent-activity list to the colleagues: a manual measurement saved BEFORE twelve imports is still listed after them, and the imports write `imported` events, never `recorded`", async () => {
+    const actor = await prisma.user.create({
+      data: {
+        email: `${TEST_ACTOR_PREFIX}${Date.now()}@example.invalid`,
+        displayName: `AquaWiz sync actor ${Date.now()}`,
+        role: "ADMIN",
+      },
+    });
+    // a colleague's own save: the repository's default origin, the event the dashboard lists
+    await new AquariumMeasurementsRepository().create(
+      aquariumId,
+      {
+        measuredAt: new Date(NOW.getTime() - 6 * HOUR).toISOString(),
+        values: [{ parameterCode: "PH", value: 7.1 }],
+      },
+      actor.id,
+    );
+    for (let i = 0; i < 12; i += 1)
+      assert.equal(
+        (await buildSync(NOW.getTime() - (400 + i) * 60_000).runOnce(NOW))
+          .outcome,
+        "WRITTEN",
+      );
+
+    const events = await prisma.domainEvent.groupBy({
+      by: ["eventType"],
+      where: { aggregateId: aquariumId },
+      _count: true,
+    });
+    const activity = await new DashboardRepository().activity();
+
+    assert.deepEqual(
+      Object.fromEntries(events.map((e) => [e.eventType, e._count])),
+      {
+        "aquarium-measurement.recorded": 1,
+        "aquarium-measurement.imported": 24,
+      },
+    );
+    assert.ok(
+      activity.items.some(
+        (item) =>
+          item.kind === "MEASUREMENT_RECORDED" &&
+          item.actorName === actor.displayName,
+      ),
+      "the colleague's measurement is still in the recent-activity list after twelve imports",
+    );
+    assert.ok(
+      activity.items.every(
+        (item) =>
+          item.kind !== "MEASUREMENT_RECORDED" || item.actorName !== null,
+      ),
+      "no actor-less (imported) measurement entry in the list",
+    );
+    // the next tests count the rows of this aquarium: leave it empty
+    await prisma.aquariumMeasurement.deleteMany({ where: { aquariumId } });
+    await prisma.domainEvent.deleteMany({ where: { aggregateId: aquariumId } });
   });
 
   it("writes one occasion with a KH row and a pH row, source AQUAWIZ, no colleague as the recorder, and sends no notification", async () => {
