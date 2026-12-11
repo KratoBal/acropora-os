@@ -302,6 +302,42 @@ describe("readInvoiceText", () => {
       "DE152405660",
     );
   });
+
+  // task os-adoszam-orszagkod (acrobot 70349, murena): two letters are a country code only when they are a real VAT prefix
+  it("does not take a letter-and-digits invoice number for a VAT number when it stands before the real one (Aquarioom)", () => {
+    const reading = readInvoiceText([
+      "Facture n° FA00009423",
+      "AQUARIOOM SAS TVA FR67529301244",
+    ]);
+    assert.equal(reading.supplierTaxNumber, "FR67529301244");
+    assert.equal(reading.invoiceNumber, "FA00009423");
+  });
+
+  it("a number with a made-up prefix is no VAT number at all; a real EU or UK prefix still is", () => {
+    for (const number of [
+      "FA00009423",
+      "FX01015386",
+      "HX2026000123",
+      "GS2026000777",
+    ])
+      assert.equal(
+        readInvoiceText(["számla", number]).supplierTaxNumber,
+        null,
+        number,
+      );
+    for (const vat of [
+      "DE152405660",
+      "IT12345678901",
+      "GB123456789",
+      "XI123456789",
+      "EL123456789",
+    ])
+      assert.equal(
+        readInvoiceText(["számla", `VAT ${vat}`]).supplierTaxNumber,
+        vat,
+        vat,
+      );
+  });
 });
 
 describe("cardPaymentMatch: a NAV-less invoice and the card payment(s) it was paid with (acrobot 25666, 25673, 25691)", () => {

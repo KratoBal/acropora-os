@@ -203,10 +203,21 @@ export function customerIds(lines: readonly string[]): Set<string> {
  * az országkód után CSAK számjegy (a francia és a holland saját alakjával): a
  * betűs változat a mintán BIC-kódot (`DRESDEFF510`) és szót (`CONFIRMATION`)
  * fogott.
+ *
+ * AZ ORSZÁGKÓD CSAK VALÓDI LEHET (acrobot 70349, murena mérése, task os-adoszam-orszagkod): a korábbi `[A-Z]{2}` bármely két
+ * betűt elfogadott, így egy betű+jegy alakú számlaszám (Aquarioom `FA00009423`, Foxpost `FX01015386`, helyesbítő `HX...`,
+ * jóváírás `GS...`) EU-s adószámnak látszott, és ha a szövegben az igazi adószám előtt állt, az lett a szállító adószáma. A lista:
+ * az EU tagállamok áfa-előtagjai (a görög `EL`, nem `GR`), plusz `GB` és `XI` (az Egyesült Királyság és Észak-Írország). A
+ * francia (`FR`), holland (`NL`) és osztrák (`ATU`) alaknak saját ága van. AMIT EZ NEM OLD MEG: egy valódi országkóddal kezdődő
+ * számlaszám (előleg `EL2026000555`) továbbra is adószám-alakú; azt az ismert számlaszám őre kezeli (`taxIsKnownNumber`).
  */
 const HU_TAX_NUMBER = /^\d{8}-\d-\d{2}$/;
-const TAX_NUMBER =
-  /(?<![\dA-Za-z])(\d{8}-\d-\d{2}|FR[0-9A-Z]{2}\d{9}|NL\d{9}B\d{2}|ATU\d{8}|[A-Z]{2}\d{8,12})(?![\dA-Za-z])/g;
+const VAT_PREFIXES =
+  "BE|BG|CY|CZ|DE|DK|EE|EL|ES|FI|HR|HU|IE|IT|LT|LU|LV|MT|PL|PT|RO|SE|SI|SK|GB|XI";
+const TAX_NUMBER = new RegExp(
+  `(?<![\\dA-Za-z])(\\d{8}-\\d-\\d{2}|FR[0-9A-Z]{2}\\d{9}|NL\\d{9}B\\d{2}|ATU\\d{8}|(?:${VAT_PREFIXES})\\d{8,12})(?![\\dA-Za-z])`,
+  "g",
+);
 
 /** Egy dátum (`2026.05.05`, `2026/09/22`, `2026-10-01`): a kelte, nem a száma. */
 const DATE_SHAPE = /^(?:19|20)\d{2}[./-]\d{1,2}[./-]\d{1,2}$/;
