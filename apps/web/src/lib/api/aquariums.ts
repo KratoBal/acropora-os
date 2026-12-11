@@ -168,9 +168,12 @@ export const aquariumsApi = {
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(query ?? {}))
       if (value !== undefined && value !== "") params.set(key, String(value));
-    const search = params.toString();
+    // the query string is built OUTSIDE the path template (`measurements${search}`), as the route guard reads these templates as text
+    // (`apps/api/src/mobile/mobile-api-routes.spec.ts`): a `?` inside a `${...}` cut the path in the middle
+    const text = params.toString();
+    const search = text ? `?${text}` : "";
     return apiRequest<AquariumMeasurementListResponse>(
-      `/aquariums/${encodeURIComponent(aquariumId)}/measurements${search ? `?${search}` : ""}`,
+      `/aquariums/${encodeURIComponent(aquariumId)}/measurements${search}`,
       token,
       { signal },
     );
