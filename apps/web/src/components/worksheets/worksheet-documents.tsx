@@ -82,6 +82,14 @@ export function WorksheetDocuments({
   const [regenerating, setRegenerating] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  /**
+   * AZ UJRATOLTES NEM TOROLHETI A FELTOLTES EREDMENYET (merve a stage-en, 2026-12-11): a feltoltes vegi `load()` siker eseten `setError(null)`-t hiv,
+   * es a kozos `error` mezovel a "nem kerult feltoltesre" es a szerver hibaszovege is eltunt, mielott barki elolvashatta volna. A feltoltes
+   * sajat uzenete ezert KULON allapot, amit a lista betoltese nem er el.
+   */
+  const [uploadMessages, setUploadMessages] = useState<
+    { tone: "ok" | "problem"; text: string }[]
+  >([]);
   const fileInput = useRef<HTMLInputElement>(null);
 
   const load = useCallback(
@@ -239,6 +247,15 @@ export function WorksheetDocuments({
           }
         />
         <div className="p-5">
+          {uploadMessages.map((message) => (
+            <p
+              key={message.text}
+              role={message.tone === "problem" ? "alert" : "status"}
+              className={`mb-3 text-sm ${message.tone === "problem" ? "font-medium text-rose-600" : "text-pilot-grey-700"}`}
+            >
+              {message.text}
+            </p>
+          ))}
           {error ? null : loading ? (
             <p className="text-sm text-dusk-500">A csatolmányok töltődnek…</p>
           ) : (
@@ -272,7 +289,7 @@ export function WorksheetDocuments({
     if (uploading) return;
     setUploading(true);
     setNotice(null);
-    setError(null);
+    setUploadMessages([]);
     const photos = planUploadBatches(
       files.filter((file) => file.type.startsWith("image/")),
     );
@@ -298,26 +315,39 @@ export function WorksheetDocuments({
           ).length;
         }
       }
-      if (uploaded > 0)
-        setNotice(
-          uploaded === 1 ? "1 fájl csatolva." : `${uploaded} fájl csatolva.`,
-        );
-      if (skippedText) setError(skippedText);
+      setUploadMessages([
+        ...(uploaded > 0
+          ? [
+              {
+                tone: "ok" as const,
+                text:
+                  uploaded === 1
+                    ? "1 fájl csatolva."
+                    : `${uploaded} fájl csatolva.`,
+              },
+            ]
+          : []),
+        ...(skippedText
+          ? [{ tone: "problem" as const, text: skippedText }]
+          : []),
+      ]);
     } catch (cause) {
       const message =
         cause instanceof Error && cause.message
           ? cause.message
           : "A feltöltés nem sikerült.";
-      setError(
-        [
-          uploaded > 0
-            ? `${message} (${uploaded} fájl már felkerült, azokat ne töltsd fel újra.)`
-            : message,
-          skippedText,
-        ]
-          .filter(Boolean)
-          .join(" "),
-      );
+      setUploadMessages([
+        {
+          tone: "problem",
+          text:
+            uploaded > 0
+              ? `${message} (${uploaded} fájl már felkerült, azokat ne töltsd fel újra.)`
+              : message,
+        },
+        ...(skippedText
+          ? [{ tone: "problem" as const, text: skippedText }]
+          : []),
+      ]);
     } finally {
       setUploading(false);
       // the list shows what is there now, after a success and after a failure alike
