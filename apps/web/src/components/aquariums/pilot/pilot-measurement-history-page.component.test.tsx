@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PilotMeasurementHistoryPage } from "./pilot-measurement-history-page";
@@ -63,6 +69,52 @@ beforeEach(() => {
   });
   aquariums.listMeasurements.mockResolvedValue({ occasions: [OCCASION] });
   aquariums.downloadMeasurementReportPdf.mockResolvedValue(undefined);
+});
+
+/**
+ * THE SOURCE FILTER (task os-aquawiz-meresnaplo-szuro): All / Manual / AquaWiz, All by default, and an AquaWiz badge on the controller's
+ * rows. WHAT TURNS IT RED: a filter that lets the other source's row through, drops its own, or keeps a later page the filter emptied.
+ */
+it("the log filters by source, All by default, and badges the AquaWiz rows", async () => {
+  const day = (n: number) =>
+    new Date(Date.now() - n * 86_400_000).toISOString();
+  aquariums.listMeasurements.mockResolvedValue({
+    occasions: [
+      {
+        id: "occ-a",
+        measuredAt: day(1),
+        source: "AQUAWIZ",
+        notes: "vezerlo-sor",
+        values: [{ parameterCode: "KH", value: 7.4 }],
+      },
+      {
+        id: "occ-m",
+        measuredAt: day(2),
+        notes: "kezi-sor",
+        values: [{ parameterCode: "KH", value: 7.9 }],
+      },
+    ],
+  });
+  render(<PilotMeasurementHistoryPage aquariumId="aq-1" />);
+  const group = await screen.findByRole("group", { name: "Forrás" });
+  const button = (name: string) => within(group).getByRole("button", { name });
+  expect(button("Mind").getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByText("vezerlo-sor")).toBeTruthy();
+  expect(screen.getByText("kezi-sor")).toBeTruthy();
+  const aquawizRow = screen.getByText("vezerlo-sor").closest("tr")!;
+  expect(within(aquawizRow).getByText("AquaWiz")).toBeTruthy();
+  expect(
+    within(screen.getByText("kezi-sor").closest("tr")!).queryByText("AquaWiz"),
+  ).toBeNull();
+
+  fireEvent.click(button("Kézi"));
+  expect(screen.queryByText("vezerlo-sor")).toBeNull();
+  expect(screen.getByText("kezi-sor")).toBeTruthy();
+
+  fireEvent.click(button("AquaWiz"));
+  expect(screen.getByText("vezerlo-sor")).toBeTruthy();
+  expect(screen.queryByText("kezi-sor")).toBeNull();
+  expect(button("AquaWiz").getAttribute("aria-pressed")).toBe("true");
 });
 
 /** Card 77767969: the measurement report PDF of one occasion, from its row. */
