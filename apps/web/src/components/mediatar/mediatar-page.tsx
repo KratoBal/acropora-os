@@ -343,8 +343,9 @@ export function MediatarPage() {
       page: null,
     });
   };
-  // the library does not say how many pictures a search has in all, only whether there is a next page: the pager shows the pages known
-  // so far (the next one included), and the count says "több mint" until the last page
+  // the library does not say how many pictures a search has in all, only whether there is a next page: the pager offers the next page
+  // and says only the page it is on ("1. oldal") until the last page, where the total is exact ("3. / 3 oldal"); it must not call the
+  // pages known so far a total ("1. / 2 oldal" when there are three; Balázs, 2026-12-11, card 4ddd7996). The count says "több mint"
   const totalPages = data ? Math.max(1, data.nextPage ?? data.page) : 1;
 
   if (!canView)
@@ -729,6 +730,7 @@ export function MediatarPage() {
                 position="bottom"
                 page={data.page}
                 totalPages={totalPages}
+                totalKnown={data.totalIsExact}
                 onPageChange={(next) =>
                   update({ page: next > 1 ? String(next) : null })
                 }
