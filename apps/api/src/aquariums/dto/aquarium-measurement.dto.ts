@@ -5,14 +5,22 @@ import {
   IsArray,
   IsDateString,
   IsIn,
+  IsInt,
   IsNumber,
   IsOptional,
   IsString,
   Matches,
+  Max,
+  Min,
   MinLength,
   ValidateNested,
 } from "class-validator";
-import { AQUARIUM_MEASUREMENT_PARAMETERS } from "@acropora/types";
+import {
+  AQUARIUM_MEASUREMENT_LIST_MAX_LIMIT,
+  AQUARIUM_MEASUREMENT_PARAMETERS,
+  MEASUREMENT_SOURCE_FILTERS,
+  type MeasurementSourceFilter,
+} from "@acropora/types";
 
 /**
  * A PARAMÉTER-KÓDOK A KÖZÖS KATALÓGUSBÓL JÖNNEK, NEM MÁSOLVA.
@@ -98,4 +106,26 @@ export class SetAquariumMaintainersDto {
   @IsString({ each: true })
   @MinLength(1, { each: true })
   userIds!: string[];
+}
+
+/**
+ * THE MEASUREMENT LIST'S OPTIONAL QUERY (task os-meresnaplo-lapozas; `AquariumMeasurementListQuery` in @acropora/types). Every key is
+ * optional, and none given is today's full answer. An unknown source, a bad time or a limit outside 1..5000 is a 400 (the global pipe also
+ * refuses an unknown key). The times are ISO 8601; `before` is the previous page's `nextBefore`.
+ */
+export class AquariumMeasurementListQueryDto {
+  @IsOptional()
+  @IsIn(MEASUREMENT_SOURCE_FILTERS.map((f) => f.value))
+  source?: MeasurementSourceFilter;
+
+  @IsOptional() @IsDateString() from?: string;
+  @IsOptional() @IsDateString() to?: string;
+  @IsOptional() @IsDateString() before?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(AQUARIUM_MEASUREMENT_LIST_MAX_LIMIT)
+  limit?: number;
 }

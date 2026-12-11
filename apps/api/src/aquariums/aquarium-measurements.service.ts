@@ -14,7 +14,10 @@ import { AquariumMeasurementMailService } from "../notifications/mail/aquarium-m
 import { NotificationsService } from "../notifications/notifications.service.js";
 import { requireInternalWriter } from "../worksheets/worksheet-internal-write.js";
 import { AquariumMeasurementXlsx } from "./aquarium-measurement-xlsx.js";
-import { AquariumMeasurementsRepository } from "./aquarium-measurements.repository.js";
+import {
+  AquariumMeasurementsRepository,
+  type MeasurementListOptions,
+} from "./aquarium-measurements.repository.js";
 import { AquariumReefClubService } from "./aquarium-reefclub.service.js";
 import { AquariumsService } from "./aquariums.service.js";
 import {
@@ -46,9 +49,13 @@ export class AquariumMeasurementsService {
     private readonly reefclub: AquariumReefClubService,
   ) {}
 
-  async list(aquariumId: string, user: AuthenticatedUser) {
+  async list(
+    aquariumId: string,
+    user: AuthenticatedUser,
+    options: MeasurementListOptions = {},
+  ) {
     await this.requireAquarium(aquariumId, user, "mérések");
-    const list = await this.repository.list(aquariumId);
+    const list = await this.repository.list(aquariumId, options);
     // the APPROVED recommendation only (2b3983e1): a draft never leaves here
     const approved = await this.recommendations.approvedSegments(aquariumId);
     return {
@@ -361,6 +368,15 @@ export class AquariumMeasurementsService {
           occasion.id,
         ) ?? null,
     });
+  }
+
+  /**
+   * EACH PARAMETER'S MOST RECENT VALUE (task os-meresnaplo-lapozas, plan point 2). The SAME guard as the list, with the same purpose, so
+   * a private ReefClub aquarium is the same 404 and a shared one's read is logged the same way (barracuda 70742, binding 3).
+   */
+  async latest(aquariumId: string, user: AuthenticatedUser) {
+    await this.requireAquarium(aquariumId, user, "mérések");
+    return this.repository.latest(aquariumId);
   }
 
   /** A read; a write path asks `aquariums.writable` instead. */
