@@ -2,6 +2,7 @@ import type {
   AquaWizConnectionUpdateInput,
   AquaWizConnectionView,
   AquaWizSyncStatusView,
+  AquaWizTargetAquarium,
 } from "@acropora/types";
 
 import { apiRequest } from "./client";
@@ -31,6 +32,14 @@ export const aquawizConnectionApi = {
       "/integrations/aquawiz/connection/password",
       token,
       { method: "DELETE" },
+    );
+  },
+  /** The aquariums the import may be pointed at: the settings right is enough, and no read of a customer's aquarium is logged. */
+  targetAquariums(token: string, signal?: AbortSignal) {
+    return apiRequest<AquaWizTargetAquarium[]>(
+      "/integrations/aquawiz/connection/aquariums",
+      token,
+      { signal },
     );
   },
   syncStatus(token: string, signal?: AbortSignal) {

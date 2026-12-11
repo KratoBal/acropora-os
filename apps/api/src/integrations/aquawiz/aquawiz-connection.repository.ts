@@ -6,9 +6,13 @@ import {
   AQUAWIZ_CONNECTION_ID,
   AquaWizConnectionError,
   type AquaWizConnectionSettingRecord,
+  type AquaWizTargetAquarium,
   type AquaWizCredentialEnvelope,
   type NormalizedAquaWizUpdate,
 } from "./aquawiz-connection.types.js";
+
+// A sanity ceiling, far above the number of internal aquariums the shop keeps: a picker is not a report.
+const TARGET_AQUARIUM_LIMIT = 1000;
 
 const SERIALIZABLE = {
   isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
@@ -16,6 +20,32 @@ const SERIALIZABLE = {
 
 @Injectable()
 export class AquaWizConnectionRepository {
+  /**
+   * The aquariums the import may be pointed at: the SAME set the save accepts (the WRITE branch of `aquariumVisibilityWhere`, internal
+   * scope: no ReefClub owner), active ones only, id, number and name and nothing else.
+   *
+   * ITS OWN QUERY, NOT THE GENERAL AQUARIUM LIST (barracuda, review of the page): that list logs a "colleague read it" event for every
+   * shared ReefClub aquarium on the page it returns, so a picker built on it would write false read entries into customers' sharing logs
+   * for rows the picker never shows. This query cannot return a ReefClub row, so there is nothing to log.
+   */
+  async targetAquariums(): Promise<AquaWizTargetAquarium[]> {
+    return prisma.aquarium.findMany({
+      where: {
+        AND: [
+          aquariumVisibilityWhere({
+            scope: { kind: "internal" },
+            unitIds: [],
+            mode: "WRITE",
+          }),
+          { isActive: true },
+        ],
+      },
+      select: { id: true, aquariumNumber: true, name: true },
+      orderBy: { aquariumNumber: "asc" },
+      take: TARGET_AQUARIUM_LIMIT,
+    });
+  }
+
   async getSetting(): Promise<AquaWizConnectionSettingRecord | null> {
     return prisma.aquaWizConnectionSetting.findUnique({
       where: { id: AQUAWIZ_CONNECTION_ID },

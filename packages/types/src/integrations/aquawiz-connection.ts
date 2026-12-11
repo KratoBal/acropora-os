@@ -1,3 +1,10 @@
+/** One aquarium the AquaWiz import may write to: an INTERNAL one (no ReefClub owner), nothing of a customer's. */
+export interface AquaWizTargetAquarium {
+  id: string;
+  aquariumNumber: string;
+  name: string;
+}
+
 /** What the AquaWiz settings page may read. The password is never part of it: only whether one is stored. */
 export interface AquaWizConnectionView {
   username: string | null;

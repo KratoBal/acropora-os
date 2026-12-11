@@ -304,6 +304,58 @@ describe(
       );
     });
 
+    it("the target picker lists the internal active aquariums only (a shared ReefClub one, a private one and an inactive one are not in it) and writes no sharing-log entry", async () => {
+      const inactive = await prisma.aquarium.create({
+        data: {
+          aquariumNumber: `${AQUARIUM_NUMBER}-X`,
+          name: "AquaWiz integration inactive aquarium",
+          ownershipType: "OWN",
+          isActive: false,
+        },
+      });
+      // the ReefClub aquarium is SHARED with the shop: the general list would show it AND log a read of it for every viewer
+      await prisma.aquarium.update({
+        where: { id: reefClubAquariumId },
+        data: { sharedWithShopAt: new Date() },
+      });
+      const eventsBefore = await prisma.aquariumShareEvent.count({
+        where: { aquariumId: reefClubAquariumId },
+      });
+
+      const targets = await repository.targetAquariums();
+
+      const ids = targets.map((target) => target.id);
+      assert.ok(
+        ids.includes(aquariumId),
+        "positive control: the internal aquarium is listed",
+      );
+      assert.ok(
+        !ids.includes(reefClubAquariumId),
+        "a shared ReefClub aquarium is not a target",
+      );
+      assert.ok(
+        !ids.includes(inactive.id),
+        "an inactive aquarium is not offered",
+      );
+      assert.deepEqual(Object.keys(targets[0]!).sort(), [
+        "aquariumNumber",
+        "id",
+        "name",
+      ]);
+      assert.equal(
+        await prisma.aquariumShareEvent.count({
+          where: { aquariumId: reefClubAquariumId },
+        }),
+        eventsBefore,
+        "listing the targets must not log a read of a customer's aquarium",
+      );
+      await prisma.aquarium.update({
+        where: { id: reefClubAquariumId },
+        data: { sharedWithShopAt: null },
+      });
+      await prisma.aquarium.delete({ where: { id: inactive.id } });
+    });
+
     it("clears the mapping with null, and an absent aquariumId leaves it alone", async () => {
       await repository.update({
         fields: { serialNumber: "KH0002-ZZ" },

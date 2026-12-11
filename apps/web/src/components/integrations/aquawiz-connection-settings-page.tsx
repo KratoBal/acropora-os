@@ -21,13 +21,12 @@ import {
   type AquaWizConnectionView,
   type AquaWizSyncOutcome,
   type AquaWizSyncStatusView,
-  type AquariumSummary,
+  type AquaWizTargetAquarium,
 } from "@acropora/types";
 import { useCallback, useEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
 import { ApiError } from "@/lib/api/client";
-import { aquariumsApi } from "@/lib/api/aquariums";
 import { aquawizConnectionApi } from "@/lib/api/aquawiz-connection";
 
 /*
@@ -163,7 +162,7 @@ export function AquaWizConnectionSettingsPage() {
   const [form, setForm] = useState<FormState>(formFrom(null));
   const [sync, setSync] = useState<AquaWizSyncStatusView | null>(null);
   const [syncError, setSyncError] = useState(false);
-  const [aquariums, setAquariums] = useState<AquariumSummary[]>([]);
+  const [aquariums, setAquariums] = useState<AquaWizTargetAquarium[]>([]);
   const [aquariumsError, setAquariumsError] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -174,9 +173,6 @@ export function AquaWizConnectionSettingsPage() {
 
   const canManage = Boolean(
     session && hasPermission(session.user, PERMISSIONS.SETTINGS_MANAGE),
-  );
-  const canViewAquariums = Boolean(
-    session && hasPermission(session.user, PERMISSIONS.AQUARIUMS_VIEW),
   );
   const token = session?.token ?? "";
   const changes = changesOf(view, form);
@@ -209,20 +205,17 @@ export function AquaWizConnectionSettingsPage() {
         if (!(cause instanceof DOMException && cause.name === "AbortError"))
           setSyncError(true);
       }
-      if (canViewAquariums) {
-        try {
-          const query = new URLSearchParams({ page: "1", pageSize: "200" });
-          const list = await aquariumsApi.list(token, query, signal);
-          // a ReefClub aquarium shared with the shop is read-only here and never a valid target
-          setAquariums(list.items.filter((item) => !item.reefClubSharedAt));
-          setAquariumsError(false);
-        } catch (cause) {
-          if (!(cause instanceof DOMException && cause.name === "AbortError"))
-            setAquariumsError(true);
-        }
+      // the targets come from the page's OWN narrow route (the settings right is enough): the general aquarium list would log a
+      // "colleague read it" entry in the customers' sharing logs for every shared ReefClub aquarium it returns, shown here or not
+      try {
+        setAquariums(await aquawizConnectionApi.targetAquariums(token, signal));
+        setAquariumsError(false);
+      } catch (cause) {
+        if (!(cause instanceof DOMException && cause.name === "AbortError"))
+          setAquariumsError(true);
       }
     },
-    [canManage, canViewAquariums, token],
+    [canManage, token],
   );
 
   useEffect(() => {
@@ -547,8 +540,8 @@ export function AquaWizConnectionSettingsPage() {
                 label="Akvárium"
                 htmlFor="aquawiz-aquarium"
                 description={
-                  aquariumsError || !canViewAquariums
-                    ? "Az akvárium-lista nem érhető el (aquariums.view jog kell hozzá)."
+                  aquariumsError
+                    ? "Az akvárium-lista most nem olvasható."
                     : "A mérések ennek az akváriumnak a mérési naplójába kerülnek. ReefClub-akvárium nem választható."
                 }
               >

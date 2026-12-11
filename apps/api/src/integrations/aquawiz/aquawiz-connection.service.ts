@@ -8,6 +8,7 @@ import {
   type AquaWizConnectionErrorCode,
   type AquaWizConnectionSettingRecord,
   type AquaWizConnectionView,
+  type AquaWizTargetAquarium,
   type ResolvedAquaWizConnection,
 } from "./aquawiz-connection.types.js";
 import { AquaWizCredentialCryptoService } from "./aquawiz-credential-crypto.service.js";
@@ -98,6 +99,14 @@ export class AquaWizConnectionService {
           now,
         }),
       );
+    } catch (error) {
+      throw safeException(error);
+    }
+  }
+
+  async targetAquariums(): Promise<AquaWizTargetAquarium[]> {
+    try {
+      return await this.repository.targetAquariums();
     } catch (error) {
       throw safeException(error);
     }

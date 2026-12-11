@@ -8,7 +8,7 @@ import {
 import type {
   AquaWizConnectionView,
   AquaWizSyncStatusView,
-  AquariumListResponse,
+  AquaWizTargetAquarium,
   Session,
 } from "@acropora/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -22,6 +22,7 @@ const api = vi.hoisted(() => ({
   update: vi.fn(),
   clearPassword: vi.fn(),
   syncStatus: vi.fn(),
+  targetAquariums: vi.fn(),
 }));
 const aquariums = vi.hoisted(() => ({ list: vi.fn() }));
 const auth = vi.hoisted(() => ({ session: null as Session | null }));
@@ -30,6 +31,7 @@ vi.mock("@/components/auth/auth-provider", () => ({
   useAuth: () => ({ session: auth.session, isLoading: false }),
 }));
 vi.mock("@/lib/api/aquawiz-connection", () => ({ aquawizConnectionApi: api }));
+// the general aquarium list stays mocked only to prove the page never calls it: it logs a read for every shared ReefClub aquarium
 vi.mock("@/lib/api/aquariums", () => ({ aquariumsApi: aquariums }));
 
 const session = (role: "OWNER" | "VIEWER"): Session => ({
@@ -74,30 +76,10 @@ const syncOff: AquaWizSyncStatusView = {
   implausibleReadings: 0,
 };
 
-function aquariumList(): AquariumListResponse {
-  const base = {
-    ownershipType: "OWN" as const,
-    waterBodyType: "AQUARIUM" as const,
-    equipmentCount: 0,
-    isActive: true,
-    createdAt: "2026-01-01T00:00:00.000Z",
-    updatedAt: "2026-01-01T00:00:00.000Z",
-  };
-  return {
-    items: [
-      { ...base, id: "aq-home", aquariumNumber: "AQ-1", name: "Otthoni" },
-      { ...base, id: "aq-shop", aquariumNumber: "AQ-2", name: "Bolti" },
-      {
-        ...base,
-        id: "aq-reefclub",
-        aquariumNumber: "AQ-3",
-        name: "Vevő ReefClub tartálya",
-        reefClubSharedAt: "2026-12-01T00:00:00.000Z",
-      },
-    ],
-    pagination: { page: 1, pageSize: 200, totalItems: 3, totalPages: 1 },
-  } as unknown as AquariumListResponse;
-}
+const targets: AquaWizTargetAquarium[] = [
+  { id: "aq-home", aquariumNumber: "AQ-1", name: "Otthoni" },
+  { id: "aq-shop", aquariumNumber: "AQ-2", name: "Bolti" },
+];
 
 describe("AquaWizConnectionSettingsPage", () => {
   beforeEach(() => {
@@ -105,7 +87,7 @@ describe("AquaWizConnectionSettingsPage", () => {
     auth.session = session("OWNER");
     api.get.mockResolvedValue(configured);
     api.syncStatus.mockResolvedValue(syncOff);
-    aquariums.list.mockResolvedValue(aquariumList());
+    api.targetAquariums.mockResolvedValue(targets);
   });
 
   it("shows the account state: user name, serial number, aquarium by name, and that the password is set without showing it", async () => {
@@ -128,7 +110,7 @@ describe("AquaWizConnectionSettingsPage", () => {
     expect(api.get).toHaveBeenCalledWith("token-OWNER", expect.anything());
   });
 
-  it("offers the internal aquariums only: a ReefClub aquarium shared with the shop is not in the list", async () => {
+  it("takes the targets from the page's own route and never calls the general aquarium list (which logs a read of every shared ReefClub aquarium)", async () => {
     render(<AquaWizConnectionSettingsPage />);
     await screen.findByText("Teljesen beállítva");
 
@@ -136,8 +118,12 @@ describe("AquaWizConnectionSettingsPage", () => {
     await waitFor(() =>
       expect(within(select).getByText("AQ-2 Bolti")).toBeInTheDocument(),
     );
-    expect(within(select).queryByText(/ReefClub/)).not.toBeInTheDocument();
     expect(within(select).getAllByRole("option")).toHaveLength(3);
+    expect(api.targetAquariums).toHaveBeenCalledWith(
+      "token-OWNER",
+      expect.anything(),
+    );
+    expect(aquariums.list).not.toHaveBeenCalled();
   });
 
   it("an unchanged form cannot be saved", async () => {
@@ -331,11 +317,11 @@ describe("AquaWizConnectionSettingsPage", () => {
   });
 
   it("an aquarium list that cannot be read says so and keeps the form and the current choice", async () => {
-    aquariums.list.mockRejectedValue(new ApiError("forbidden", 403));
+    api.targetAquariums.mockRejectedValue(new ApiError("boom", 500));
     render(<AquaWizConnectionSettingsPage />);
 
     expect(
-      await screen.findByText(/Az akvárium-lista nem érhető el/),
+      await screen.findByText(/Az akvárium-lista most nem olvasható/),
     ).toBeInTheDocument();
     expect(screen.getByLabelText("Akvárium")).toHaveValue("aq-home");
   });
