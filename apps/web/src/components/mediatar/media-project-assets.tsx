@@ -46,6 +46,8 @@ export function MediaProjectAssets({
 }) {
   const [items, setItems] = useState<MediaLibraryAsset[] | null>(null);
   const [total, setTotal] = useState(0);
+  // the library counts a path search only up to the page it gave (exact on the last page): the label must not state a total it does not know
+  const [totalExact, setTotalExact] = useState(true);
   const [skipped, setSkipped] = useState(0);
   const [nextPage, setNextPage] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -68,6 +70,7 @@ export function MediaProjectAssets({
           page === 1 ? result.items : [...(previous ?? []), ...result.items],
         );
         setTotal(result.total);
+        setTotalExact(result.totalIsExact);
         setSkipped((previous) =>
           page === 1 ? result.skipped : previous + result.skipped,
         );
@@ -110,7 +113,7 @@ export function MediaProjectAssets({
           {title}
           {items ? (
             <span className="ml-2 text-xs font-normal text-pilot-grey-500">
-              {total.toLocaleString("hu-HU")} fájl
+              {fileCountText(total, totalExact)}
             </span>
           ) : null}
         </h2>
@@ -214,4 +217,14 @@ export function MediaProjectAssets({
       ) : null}
     </section>
   );
+}
+
+/**
+ * A FÁJLSZÁM FELIRATA (task os-mediatar-projekt-fajlszam, kártya 4ddd7996): a könyvtár útvonal-keresése a végösszeget csak az utolsó
+ * oldalon tudja, addig a már látott fájlok számát adja. A felirat ezt nem nevezi végösszegnek („legalább 24 fájl”), ahogy a keresési
+ * oldal lapozója sem (#3414).
+ */
+export function fileCountText(total: number, exact: boolean): string {
+  const count = total.toLocaleString("hu-HU");
+  return exact ? `${count} fájl` : `legalább ${count} fájl`;
 }
