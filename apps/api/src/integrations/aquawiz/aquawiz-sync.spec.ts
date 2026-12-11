@@ -104,6 +104,7 @@ interface Stored {
   aquariumId: string;
   input: CreateAquariumMeasurementDto;
   actor: string | null;
+  origin: string | undefined;
 }
 
 /** The real duplicate rule in miniature: a second create with the same client operation id answers `created: false`. */
@@ -115,6 +116,7 @@ function fakeRepository(options: { failWith?: Error } = {}) {
       aquariumId: string,
       input: CreateAquariumMeasurementDto,
       actor: string | null,
+      origin?: string,
     ) => {
       if (options.failWith) throw options.failWith;
       const existing = stored.find(
@@ -124,7 +126,7 @@ function fakeRepository(options: { failWith?: Error } = {}) {
       );
       if (existing)
         return { occasion: { id: input.measuredAt }, created: false };
-      stored.push({ aquariumId, input, actor });
+      stored.push({ aquariumId, input, actor, origin });
       return { occasion: { id: input.measuredAt }, created: true };
     },
   };
@@ -210,6 +212,11 @@ describe("AquaWiz sync", () => {
     const [row] = repository.stored;
     assert.equal(row!.aquariumId, AQUARIUM_ID);
     assert.equal(row!.actor, null, "no colleague behind an unattended import");
+    assert.equal(
+      row!.origin,
+      "IMPORTED",
+      "the domain event must be the imported one, not the recorded one the dashboard lists",
+    );
     assert.deepEqual(row!.input, {
       clientOperationId: `aquawiz:${SERIAL}:${t}`,
       measuredAt: new Date(t).toISOString(),

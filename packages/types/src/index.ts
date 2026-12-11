@@ -931,6 +931,7 @@ export type {
 export type {
   AcroporaDomainEvent,
   CatalogImportApplied,
+  AquariumMeasurementImported,
   AquariumMeasurementRecorded,
   BrandAliasAdded,
   BrandAliasRemoved,

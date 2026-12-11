@@ -121,7 +121,13 @@ export class AquariumMeasurementsService {
     input: CreateAquariumMeasurementDto,
   ): Promise<{ created: boolean }> {
     this.rejectFutureMeasuredAt(input.measuredAt);
-    const result = await this.repository.create(aquariumId, input, null);
+    // the domain event is `imported`, not `recorded`: the dashboard's activity list is the colleagues' work, and an hourly import must not fill it
+    const result = await this.repository.create(
+      aquariumId,
+      input,
+      null,
+      "IMPORTED",
+    );
     return { created: result.created };
   }
 
