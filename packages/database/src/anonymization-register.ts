@@ -1459,6 +1459,13 @@ export const ANONYMIZATION_REGISTER: Readonly<
     day: "business",
     stopReason: "business",
   },
+  // Which albums the tagging may take pictures from (os-mediatar-cimkezes-albumok): the album's id and its name, who switched it and why.
+  MediaTaggingAlbum: {
+    albumId: "identifier",
+    albumName: "freeText",
+    changedById: "identifier",
+    reason: "freeText",
+  },
   // The paid tagging calls of one day: the day is the row's key.
   MediaTaggingDailyUsage: {
     day: "business",

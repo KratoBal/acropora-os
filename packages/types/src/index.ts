@@ -3007,11 +3007,18 @@ export {
   voiceGateStep,
 } from "./teleprompter.js";
 export type {
+  MediaTaggingAlbumSetInput,
+  MediaTaggingAlbumSetting,
+  MediaTaggingAlbumsResponse,
   MediaTaggingBatchSummary,
   MediaTaggingProgress,
   MediaTaggingUsageToday,
 } from "./media-tagging-status.js";
-export { mediaTaggingStopReasonText } from "./media-tagging-status.js";
+export {
+  MEDIA_TAGGING_ALBUM_REASON_MAX,
+  MEDIA_TAGGING_ALBUM_REASON_MIN,
+  mediaTaggingStopReasonText,
+} from "./media-tagging-status.js";
 export { TELEPROMPTER_SCRIPT_LIMITS } from "./teleprompter-scripts.js";
 export type {
   TeleprompterScriptDetail,

@@ -15,6 +15,11 @@ import { ImmichApiError } from "../immich-api.error.js";
 import { ImmichClient, type MediaLibraryImage } from "../immich.client.js";
 import { MediaTagAddDto, MediaTaggingRunDto } from "./media-tag.dto.js";
 import {
+  MediaTaggingAlbumStore,
+  MediaTaggingAlbums,
+  type MediaTaggingAlbumRow,
+} from "./media-tagging-albums.js";
+import {
   MediaTagRepository,
   type MediaTagRow,
   type MediaTaggingRunRow,
@@ -833,6 +838,7 @@ describe("MediaTagService.progress (task mediatar-cimkezes-allapot)", () => {
       processed: 2,
       remaining: 118,
       libraryError: null,
+      albums: [{ albumId: ALBUM, name: "Címkézésre", assetCount: 120 }],
     });
     assert.deepEqual(immich.albumAsked, [ALBUM]);
   });
@@ -855,6 +861,7 @@ describe("MediaTagService.progress (task mediatar-cimkezes-allapot)", () => {
       processed: 0,
       remaining: null,
       libraryError: "unreachable",
+      albums: [{ albumId: ALBUM, name: null, assetCount: null }],
     });
     const none = setup(new FakeTagger(), null);
     assert.deepEqual(await none.service.progress(), {
@@ -862,5 +869,130 @@ describe("MediaTagService.progress (task mediatar-cimkezes-allapot)", () => {
       processed: 0,
     });
     assert.deepEqual(none.immich.albumAsked, []);
+  });
+});
+
+/*
+  THE GATE ON SEVERAL ALBUMS (task os-mediatar-cimkezes-albumok). RED when: a picture of a switched-on second album is refused; a picture of a
+  switched-off album is sent, or is called "not in a tagging album" instead of "switched off"; an album switched off mid-run still sends
+  its next picture; the default album stops counting as ON once another album is switched.
+*/
+describe("MediaTagService: the gate on the switched-on albums", () => {
+  const RUN = {
+    assetIds: [A],
+    imageSize: "preview" as const,
+    detail: "low" as const,
+  };
+  class MemoryStore extends MediaTaggingAlbumStore {
+    rows: MediaTaggingAlbumRow[] = [];
+    list() {
+      return Promise.resolve(this.rows.map((r) => ({ ...r })));
+    }
+    set(row: Omit<MediaTaggingAlbumRow, "changedAt">) {
+      const saved = { ...row, changedAt: new Date("2026-12-11T11:00:00Z") };
+      this.rows = [
+        ...this.rows.filter((r) => r.albumId !== row.albumId),
+        saved,
+      ];
+      return Promise.resolve(saved);
+    }
+  }
+  const switched = (
+    albumId: string,
+    enabled: boolean,
+  ): MediaTaggingAlbumRow => ({
+    albumId,
+    enabled,
+    albumName: null,
+    changedById: "u1",
+    reason: "proba",
+    changedAt: new Date("2026-12-11T10:00:00Z"),
+  });
+  const build = (rows: MediaTaggingAlbumRow[]) => {
+    const tags = new FakeTags();
+    const immich = new FakeImmich();
+    const tagger = new FakeTagger();
+    const store = new MemoryStore();
+    store.rows = rows;
+    const albums = new MediaTaggingAlbums(store, immich, {
+      defaultAlbumId: ALBUM,
+      uploadAlbumId: OTHER_ALBUM,
+    });
+    return {
+      tags,
+      immich,
+      tagger,
+      store,
+      service: new MediaTagService(tags, immich, tagger, ALBUM, albums),
+    };
+  };
+
+  it("a picture of a switched-on second album goes; the default album stays ON beside it", async () => {
+    const { service } = build([switched(OTHER_ALBUM, true)]);
+    const statuses = [];
+    for (const assetId of [OUTSIDE, A])
+      statuses.push(
+        (await service.run({ ...RUN, assetIds: [assetId] }, "u1")).items[0]!
+          .status,
+      );
+    assert.deepEqual(statuses, ["DONE", "DONE"]);
+  });
+
+  it("a picture only in a switched-off album is SKIPPED as TAGGING_ALBUM_OFF, one in no switched album as NOT_IN_TAGGING_ALBUM", async () => {
+    const { service, tagger } = build([switched(OTHER_ALBUM, false)]);
+    const { items } = await service.run({ ...RUN, assetIds: [OUTSIDE] }, "u1");
+    assert.deepEqual(
+      items.map((i) => [i.status, i.errorCode]),
+      [["SKIPPED", "TAGGING_ALBUM_OFF"]],
+    );
+    const off = build([]);
+    const none = await off.service.run({ ...RUN, assetIds: [OUTSIDE] }, "u1");
+    assert.deepEqual(
+      none.items.map((i) => [i.status, i.errorCode]),
+      [["SKIPPED", "NOT_IN_TAGGING_ALBUM"]],
+    );
+    assert.equal(tagger.calls.length, 0);
+  });
+
+  it("the default album switched off: its pictures stop, and with nothing ON a run is refused", async () => {
+    const { service } = build([switched(ALBUM, false)]);
+    await assert.rejects(
+      service.run({ ...RUN, assetIds: [A] }, "u1"),
+      (e: Error) =>
+        e instanceof ServiceUnavailableException &&
+        (e.getResponse() as { code: string }).code === "no_tagging_album",
+    );
+  });
+
+  it("an album switched off between two pictures stops the next one (the gate reads the switches at every send; the round runs one picture a run)", async () => {
+    const built = build([switched(OTHER_ALBUM, true)]);
+    const first = await built.service.run({ ...RUN, assetIds: [A] }, "u1");
+    built.store.rows = [switched(OTHER_ALBUM, true), switched(ALBUM, false)];
+    // A is in ALBUM (now off) and OTHER_ALBUM (on): it still goes (forced: it was done a moment ago); OUTSIDE is only in OTHER_ALBUM
+    const second = await built.service.run(
+      { ...RUN, assetIds: [A], force: true },
+      "u1",
+    );
+    built.store.rows = [switched(OTHER_ALBUM, false), switched(ALBUM, false)];
+    await assert.rejects(
+      built.service.run({ ...RUN, assetIds: [OUTSIDE] }, "u1"),
+      (e: Error) => e instanceof ServiceUnavailableException,
+    );
+    built.store.rows = [switched(OTHER_ALBUM, false)];
+    const third = await built.service.run(
+      { ...RUN, assetIds: [OUTSIDE] },
+      "u1",
+    );
+    assert.deepEqual(
+      [first, second, third].map((r) => [
+        r.items[0]!.status,
+        r.items[0]!.errorCode,
+      ]),
+      [
+        ["DONE", null],
+        ["DONE", null],
+        ["SKIPPED", "TAGGING_ALBUM_OFF"],
+      ],
+    );
   });
 });

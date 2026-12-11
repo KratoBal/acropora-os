@@ -37,6 +37,8 @@ import {
   mediaTaggingSchedule,
 } from "./media-tagging.config.js";
 import { MediaTaggingScheduler } from "./media-tagging.scheduler.js";
+import { ErasedFilteringImmichClient } from "../erased/erased-filtering-immich.client.js";
+import type { MediaErasedRegistry } from "../erased/media-erased.registry.js";
 
 /*
   THE SCHEDULED TAGGING (mediatar-ai-cimkezes, plan point 5). What turns this red: the run on without the switch being exactly `true`,
@@ -128,9 +130,9 @@ class FakeLibrary {
 }
 
 class FakeTags {
-  albumId: string | null = ALBUM;
-  taggingAlbumId() {
-    return this.albumId;
+  albumIds: string[] = [ALBUM];
+  taggingAlbumIds() {
+    return Promise.resolve(this.albumIds);
   }
   calls: { input: MediaTaggingRunInput; userId: string | null }[] = [];
   outcome: (assetId: string) => MediaTaggingRunItem | Error = (assetId) => ({
@@ -403,7 +405,7 @@ describe("the tagging album (os-mediatar-cimkezes-arc-szuro)", () => {
 
   it("no album: the round stops as NO_ALBUM, with no search and no call; its row is written", async () => {
     const { repository, library, tags, service } = setup(5);
-    tags.albumId = null;
+    tags.albumIds = [];
     const batch = await service.runRound(50);
     assert.deepEqual(
       [
@@ -602,5 +604,112 @@ describe("a preview that is not made yet ages (task os-mediatar-elonezet-oregede
     } finally {
       Logger.prototype.warn = original;
     }
+  });
+});
+
+/*
+  SEVERAL SWITCHED-ON ALBUMS (task os-mediatar-cimkezes-albumok; barracuda 70400, acrobot 70402). RED when: a big first album takes the whole
+  day and the second is never reached; an album's unused share is not passed on; a library error in one album stops the others; an erased
+  picture of any switched-on album goes out; the round still searches an album that is not switched on.
+*/
+describe("several switched-on albums share the round", () => {
+  const SECOND = "00000000-0000-4000-9000-0000000000a2";
+  /** Each album its own pictures: album a1 ids from 1, album a2 ids from 100001; an album id in `failing` answers a library error. */
+  class AlbumLibrary {
+    searches: MediaLibrarySearchQuery[] = [];
+    failing = new Set<string>();
+    constructor(private readonly totals: Record<string, number>) {}
+    search(query: MediaLibrarySearchQuery) {
+      this.searches.push(query);
+      const album = query.albumIds?.[0] ?? "";
+      if (this.failing.has(album))
+        return Promise.reject(new ImmichApiError("unreachable", "down"));
+      const total = this.totals[album] ?? 0;
+      const base = album === SECOND ? 100000 : 0;
+      const page = query.page ?? 1;
+      const size = query.size ?? 50;
+      const start = (page - 1) * size;
+      const items = Array.from(
+        { length: Math.max(0, Math.min(size, total - start)) },
+        (_, i) => asset(base + start + i + 1),
+      );
+      const last = start + size >= total;
+      return Promise.resolve({
+        items,
+        total: start + items.length,
+        totalIsExact: last,
+        page,
+        nextPage: last ? null : page + 1,
+      });
+    }
+  }
+  const build = (
+    totals: Record<string, number>,
+    client?: (inner: ImmichClient) => ImmichClient,
+  ) => {
+    const repository = new FakeRepository();
+    const library = new AlbumLibrary(totals);
+    const tags = new FakeTags();
+    tags.albumIds = [ALBUM, SECOND];
+    const inner = library as unknown as ImmichClient;
+    const service = new MediaTaggingBatchService(
+      tags as unknown as MediaTagService,
+      repository,
+      client ? client(inner) : inner,
+    );
+    return { repository, library, tags, service };
+  };
+  const sentFrom = (tags: FakeTags, base: number) =>
+    tags.calls.filter((c) => {
+      const n = Number(c.input.assetIds[0]!.slice(-12));
+      return base === 0 ? n < 100000 : n > 100000;
+    }).length;
+
+  it("a first album with 300 unprocessed pictures does not starve the second: both are sent from on the first round", async () => {
+    const { tags, service } = build({ [ALBUM]: 300, [SECOND]: 40 });
+    const batch = await service.runRound(200);
+    const first = sentFrom(tags, 0);
+    const second = sentFrom(tags, 100000);
+    assert.equal(batch.sent, MAX_CALLS_PER_ROUND);
+    assert.equal(first, Math.ceil(MAX_CALLS_PER_ROUND / 2));
+    assert.equal(second, MAX_CALLS_PER_ROUND - first);
+    assert.equal(batch.stopReason, "BUDGET");
+  });
+
+  it("an album's unused share goes to the next one", async () => {
+    const { tags, service } = build({ [ALBUM]: 2, [SECOND]: 40 });
+    const batch = await service.runRound(200);
+    assert.equal(sentFrom(tags, 0), 2);
+    assert.equal(sentFrom(tags, 100000), MAX_CALLS_PER_ROUND - 2);
+    assert.equal(batch.sent, MAX_CALLS_PER_ROUND);
+  });
+
+  it("a library error in one album does not stop the next; only switched-on albums are searched", async () => {
+    const { library, tags, service } = build({ [ALBUM]: 5, [SECOND]: 5 });
+    library.failing.add(ALBUM);
+    const batch = await service.runRound(200);
+    assert.equal(sentFrom(tags, 100000), 5);
+    assert.equal(batch.sent, 5);
+    assert.deepEqual(
+      [...new Set(library.searches.map((q) => q.albumIds?.[0]))].sort(),
+      [ALBUM, SECOND].sort(),
+    );
+    assert.equal(batch.stopReason, "LIBRARY_END");
+  });
+
+  it("an erased picture of either switched-on album is never sent (the round reads through the erasure filter)", async () => {
+    const erasedIds = new Set([id(1), id(100002)]);
+    const registry = {
+      ids: () => Promise.resolve(erasedIds),
+      has: (assetId: string) => Promise.resolve(erasedIds.has(assetId)),
+    } as unknown as MediaErasedRegistry;
+    const { tags, service } = build(
+      { [ALBUM]: 3, [SECOND]: 3 },
+      (inner) => new ErasedFilteringImmichClient(inner, registry),
+    );
+    await service.runRound(200);
+    const sent = tags.calls.map((c) => c.input.assetIds[0]);
+    assert.equal(sent.length, 4);
+    for (const erased of erasedIds) assert.ok(!sent.includes(erased), erased);
   });
 });

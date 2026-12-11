@@ -43,13 +43,57 @@ export type MediaTaggingProgress =
   | { albumSet: false; processed: number }
   | {
       albumSet: true;
+      /** The switched-on albums' names, joined (null when the library could not name one). */
       albumName: string | null;
+      /** The switched-on albums' pictures together (null when the library could not count one). */
       albumAssetCount: number | null;
       processed: number;
       remaining: number | null;
-      /** The library's error code when it could not say the album's size; then the count and the remainder are null. */
+      /** The library's error code when it could not say an album's size; then the count and the remainder are null. */
       libraryError: string | null;
+      /** Per switched-on album (task os-mediatar-cimkezes-albumok): its name and picture count, null when the library could not say. */
+      albums: {
+        albumId: string;
+        name: string | null;
+        assetCount: number | null;
+      }[];
     };
+
+/**
+ * ONE ALBUM'S TAGGING SWITCH (task os-mediatar-cimkezes-albumok; Balázs 2026-12-11 10:14:17 UTC, msg 1580890462011531275): the library's
+ * albums, each ON or OFF for the tagging. `source`: `SWITCH` a person set it (the row), `DEFAULT` the album of MEDIA_TAGGING_ALBUM_ID with no
+ * row yet (ON), `NONE` never switched (OFF). `uploadAlbum`: the album the OS uploads into; ON means every uploaded picture goes to the AI
+ * provider, people on it or not, and the screen says so beside it.
+ */
+export interface MediaTaggingAlbumSetting {
+  albumId: string;
+  /** The library's name, else the name recorded at the last switch (null when neither is known). */
+  name: string | null;
+  /** Pictures and videos in the album, from the library (null when it could not answer, or the album is gone). */
+  assetCount: number | null;
+  /** The library still has the album (false: a switched album the library no longer lists). */
+  inLibrary: boolean;
+  enabled: boolean;
+  source: "SWITCH" | "DEFAULT" | "NONE";
+  uploadAlbum: boolean;
+  changedAt: string | null;
+  reason: string | null;
+}
+
+/** `GET /mediatar/tagging/albums`: every album with its switch; the library's error code when it could not list its albums. */
+export interface MediaTaggingAlbumsResponse {
+  albums: MediaTaggingAlbumSetting[];
+  libraryError: string | null;
+}
+
+/** `PUT /mediatar/tagging/albums/:albumId`: the switch and a person's reason for the log (3 to 500 characters). */
+export interface MediaTaggingAlbumSetInput {
+  enabled: boolean;
+  reason: string;
+}
+
+export const MEDIA_TAGGING_ALBUM_REASON_MIN = 3;
+export const MEDIA_TAGGING_ALBUM_REASON_MAX = 500;
 
 const STOP_REASON_TEXT: Record<string, string> = {
   BUDGET: "Elérte a kör vagy a nap képkeretét.",
@@ -61,7 +105,7 @@ const STOP_REASON_TEXT: Record<string, string> = {
   SCAN_LIMIT: "Elérte a vizsgálati határt (1000 kép) a keret kimerítése előtt.",
   NOT_CONFIGURED:
     "A címkézés nincs bekapcsolva, vagy az AI szolgáltatás nincs beállítva.",
-  NO_ALBUM: "Nincs kijelölt címkézendő album: nem küldött képet.",
+  NO_ALBUM: "Nincs bekapcsolt címkézendő album: nem küldött képet.",
   ERROR: "Hiba miatt leállt.",
 };
 

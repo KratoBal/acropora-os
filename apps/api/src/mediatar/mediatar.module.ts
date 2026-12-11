@@ -58,6 +58,13 @@ import {
   mediaTaggingAlbum,
 } from "./tags/media-tagging.config.js";
 import { MediaTaggingBatchService } from "./tags/media-tagging-batch.service.js";
+import {
+  MEDIA_TAGGING_ALBUM_SOURCES,
+  MediaTaggingAlbumStore,
+  MediaTaggingAlbums,
+  PrismaMediaTaggingAlbumStore,
+  mediaTaggingAlbumSourcesFromEnv,
+} from "./tags/media-tagging-albums.js";
 import { MediaTaggingScheduler } from "./tags/media-tagging.scheduler.js";
 import { MediaUploadController } from "./upload/media-upload.controller.js";
 import { MediaUploadGate } from "./upload/media-upload.gate.js";
@@ -178,6 +185,13 @@ import { MediaVideoUploadSweeper } from "./video-upload/media-video-upload.sweep
       provide: MEDIA_TAGGING_ALBUM,
       useFactory: () => mediaTaggingAlbum(process.env).albumId,
     },
+    // the per-album switches (os-mediatar-cimkezes-albumok): the rows, the env's default and upload album, and the rule on top of them
+    { provide: MediaTaggingAlbumStore, useClass: PrismaMediaTaggingAlbumStore },
+    {
+      provide: MEDIA_TAGGING_ALBUM_SOURCES,
+      useFactory: () => mediaTaggingAlbumSourcesFromEnv(process.env),
+    },
+    MediaTaggingAlbums,
     // the upload (56d7a410): null without IMMICH_UPLOAD_API_KEY and IMMICH_UPLOAD_ALBUM_ID, and never into the tagging album
     { provide: MEDIA_UPLOADER, useFactory: () => mediaUploaderFromEnv() },
     MediaUploadRepository,

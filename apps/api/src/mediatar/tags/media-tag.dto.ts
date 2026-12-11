@@ -9,6 +9,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Length,
   Matches,
   Max,
   Min,
@@ -16,6 +17,8 @@ import {
 
 import {
   MEDIA_LIBRARY_THUMBNAIL_SIZES,
+  MEDIA_TAGGING_ALBUM_REASON_MAX,
+  MEDIA_TAGGING_ALBUM_REASON_MIN,
   MEDIA_TAG_KINDS,
   MEDIA_TAGGING_PROMPT_VARIANTS,
   type MediaLibraryThumbnailSize,
@@ -86,4 +89,14 @@ export class MediaTagFilterDto {
   @Min(1)
   @Max(200)
   size?: number;
+}
+
+/** `PUT /mediatar/tagging/albums/:albumId`: the switch and the person's reason for the log (task os-mediatar-cimkezes-albumok). */
+export class MediaTaggingAlbumSetDto {
+  @IsBoolean()
+  enabled!: boolean;
+
+  @IsString()
+  @Length(MEDIA_TAGGING_ALBUM_REASON_MIN, MEDIA_TAGGING_ALBUM_REASON_MAX)
+  reason!: string;
 }

@@ -51,6 +51,7 @@ import {
   type MediaTaggerInput,
 } from "./media-tagger.js";
 import { MEDIA_TAGGING_ALBUM } from "./media-tagging.config.js";
+import { MediaTaggingAlbums } from "./media-tagging-albums.js";
 
 /**
  * ONE picture a run request (barracuda on #3274): a call waits for the AI service up to `AI_CHAT_TIMEOUT_MS` (47 s), and the web's
@@ -105,15 +106,23 @@ export class MediaTagService {
     @Optional()
     @Inject(MEDIA_TAGGER)
     private readonly tagger: MediaTagger | null,
-    /** The one album whose pictures may be sent (`MEDIA_TAGGING_ALBUM_ID`); missing means none, and then nothing is sent. */
+    /** The default album (`MEDIA_TAGGING_ALBUM_ID`): the only one when no switch service is given (the tests' shape). */
     @Optional()
     @Inject(MEDIA_TAGGING_ALBUM)
     private readonly albumId?: string | null,
+    /** The per-album switches (task os-mediatar-cimkezes-albumok); the module always gives it. */
+    @Optional()
+    @Inject(MediaTaggingAlbums)
+    private readonly albums?: MediaTaggingAlbums | null,
   ) {}
 
-  /** The album the tagging takes its pictures from, or null: the scheduled round searches only in it. */
-  taggingAlbumId(): string | null {
-    return this.albumId ?? null;
+  /**
+   * The albums the tagging may take pictures from RIGHT NOW: the switched-on ones (`MediaTaggingAlbums`), else the default album alone.
+   * Asked at every send, so an album switched off stops its queued pictures from the next one on. Empty: nothing is sent.
+   */
+  async taggingAlbumIds(): Promise<string[]> {
+    if (this.albums) return this.albums.enabledAlbumIds();
+    return this.albumId ? [this.albumId.toLowerCase()] : [];
   }
 
   vocabulary(): MediaTagVocabulary {
@@ -264,29 +273,43 @@ export class MediaTagService {
    */
   async progress(): Promise<MediaTaggingProgress> {
     const processed = await this.tags.processedCount();
-    const albumId = this.taggingAlbumId();
-    if (albumId === null) return { albumSet: false, processed };
-    try {
-      const album = await this.client.album(albumId);
-      return {
-        albumSet: true,
-        albumName: album.name,
-        albumAssetCount: album.assetCount,
-        processed,
-        remaining: Math.max(0, album.assetCount - processed),
-        libraryError: null,
-      };
-    } catch (error) {
-      if (!(error instanceof ImmichApiError)) throw error;
-      return {
-        albumSet: true,
-        albumName: null,
-        albumAssetCount: null,
-        processed,
-        remaining: null,
-        libraryError: error.code,
-      };
+    const albumIds = await this.taggingAlbumIds();
+    if (albumIds.length === 0) return { albumSet: false, processed };
+    const albums: {
+      albumId: string;
+      name: string | null;
+      assetCount: number | null;
+    }[] = [];
+    let libraryError: string | null = null;
+    for (const albumId of albumIds) {
+      try {
+        const album = await this.client.album(albumId);
+        albums.push({
+          albumId,
+          name: album.name,
+          assetCount: album.assetCount,
+        });
+      } catch (error) {
+        if (!(error instanceof ImmichApiError)) throw error;
+        libraryError ??= error.code;
+        albums.push({ albumId, name: null, assetCount: null });
+      }
     }
+    const total = albums.every((a) => a.assetCount !== null)
+      ? albums.reduce((sum, a) => sum + (a.assetCount ?? 0), 0)
+      : null;
+    return {
+      albumSet: true,
+      albumName: albums.every((a) => a.name !== null)
+        ? albums.map((a) => a.name).join(", ")
+        : null,
+      albumAssetCount: total,
+      processed,
+      // an estimate: the processed pictures are counted over every album, a picture of an album switched off since included
+      remaining: total === null ? null : Math.max(0, total - processed),
+      libraryError,
+      albums,
+    };
   }
 
   /** Today's paid calls and tokens against the ceiling. */
@@ -319,11 +342,10 @@ export class MediaTagService {
           "the tagging is not switched on, or the AI service is not configured",
         code: "not_configured",
       });
-    const albumId = this.taggingAlbumId();
-    if (albumId === null)
+    if ((await this.taggingAlbumIds()).length === 0)
       throw new ServiceUnavailableException({
         message:
-          "no tagging album is set (MEDIA_TAGGING_ALBUM_ID): no picture is sent",
+          "no tagging album is switched on (the Mediatar settings, or MEDIA_TAGGING_ALBUM_ID): no picture is sent",
         code: "no_tagging_album",
       });
     const ids = [...new Set(input.assetIds)];
@@ -339,7 +361,6 @@ export class MediaTagService {
     for (const assetId of ids) {
       const item = await this.runOne(
         this.tagger,
-        albumId,
         assetId,
         input,
         apply,
@@ -361,7 +382,6 @@ export class MediaTagService {
 
   private async runOne(
     tagger: MediaTagger,
-    albumId: string,
     assetId: string,
     input: MediaTaggingRunInput,
     apply: boolean,
@@ -387,17 +407,30 @@ export class MediaTagService {
       model: null,
       promptVersion: null,
     });
-    // THE ALBUM GATE FIRST, and `force` does not pass it: a picture outside the album is never sent, and a library that cannot say
-    // which albums the picture is in sends nothing either (fail-closed). Nothing is written for it, so a later run asks again.
+    // THE ALBUM GATE FIRST, and `force` does not pass it: a picture in no switched-on album is never sent, and a library that cannot say
+    // which albums the picture is in sends nothing either (fail-closed). Nothing is written for it, so a later run asks again. The
+    // switched-on albums are read HERE, at the send (task os-mediatar-cimkezes-albumok): an album switched off mid-run stops at once.
     let albums: string[];
     try {
-      albums = await this.client.albumsOfAsset(assetId);
+      albums = (await this.client.albumsOfAsset(assetId)).map((a) =>
+        a.toLowerCase(),
+      );
     } catch (error) {
       if (error instanceof ImmichApiError)
         return skipped(`IMMICH_${error.code.toUpperCase()}`);
       throw error;
     }
-    if (!albums.includes(albumId)) return skipped("NOT_IN_TAGGING_ALBUM");
+    const enabled = await this.taggingAlbumIds();
+    if (!albums.some((a) => enabled.includes(a))) {
+      const off = this.albums
+        ? await this.albums.switchedOffAlbumIds()
+        : new Set<string>();
+      return skipped(
+        albums.some((a) => off.has(a))
+          ? "TAGGING_ALBUM_OFF"
+          : "NOT_IN_TAGGING_ALBUM",
+      );
+    }
     if (
       !force &&
       (await this.tags.hasDoneRun(assetId, input.imageSize, input.detail))
