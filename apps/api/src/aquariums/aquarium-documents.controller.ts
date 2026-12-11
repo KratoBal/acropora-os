@@ -5,6 +5,7 @@ import {
   Delete,
   Get,
   Header,
+  NotFoundException,
   Param,
   Patch,
   Post,
@@ -15,7 +16,12 @@ import {
 } from "@nestjs/common";
 import { FilesInterceptor } from "@nestjs/platform-express";
 import { memoryStorage } from "multer";
-import { PERMISSIONS, type AuthenticatedUser } from "@acropora/types";
+import {
+  PERMISSIONS,
+  type AquariumDocumentSummary,
+  type AuthenticatedUser,
+  type OwnedDocumentSummary,
+} from "@acropora/types";
 
 import { CurrentUser } from "../auth/decorators/current-user.decorator.js";
 import { RequirePermissions } from "../auth/decorators/require-permissions.decorator.js";
@@ -26,6 +32,11 @@ import {
   UpdateAquariumDocumentCaptionDto,
   UploadAquariumDocumentDto,
 } from "./aquarium-documents.dto.js";
+import {
+  ICP_READ_REQUEST_BUDGET_MS,
+  ICP_READ_TIMEOUT_MS,
+  IcpReportService,
+} from "./icp/icp-report.service.js";
 import { AquariumsService } from "./aquariums.service.js";
 
 /**
@@ -47,13 +58,33 @@ export class AquariumDocumentsController {
   constructor(
     private readonly aquariums: AquariumsService,
     private readonly documents: OwnedDocumentsService,
+    private readonly icp: IcpReportService,
   ) {}
+
+  /** An ICP_RESULT document also says what became of its reading; the others are as they were. */
+  private async withIcp(
+    aquariumId: string,
+    items: OwnedDocumentSummary[],
+  ): Promise<AquariumDocumentSummary[]> {
+    const icpIds = items
+      .filter((i) => i.role === "ICP_RESULT")
+      .map((i) => i.id);
+    if (icpIds.length === 0) return items;
+    const reads = await this.icp.summaries(aquariumId, icpIds);
+    return items.map((item) =>
+      item.role === "ICP_RESULT"
+        ? { ...item, icpRead: reads.get(item.id) ?? null }
+        : item,
+    );
+  }
 
   @Get(":id/documents")
   @RequirePermissions(PERMISSIONS.AQUARIUMS_VIEW)
   async list(@Param("id") id: string, @CurrentUser() user: AuthenticatedUser) {
     await this.aquariums.detail(id, user, "dokumentumok");
-    return { items: await this.documents.list(owner(id)) };
+    return {
+      items: await this.withIcp(id, await this.documents.list(owner(id))),
+    };
   }
 
   @Post(":id/documents")
@@ -78,18 +109,74 @@ export class AquariumDocumentsController {
       throw new BadRequestException(
         `Egyszerre legfeljebb ${DOCUMENT_UPLOAD_LIMITS.files} fájl tölthető fel.`,
       );
-    const created = [];
-    for (const file of files)
-      created.push(
-        await this.documents.upload(
-          owner(id),
-          input.role,
-          file,
-          user.id,
-          input.caption,
-        ),
+    const created: AquariumDocumentSummary[] = [];
+    const deadline = Date.now() + ICP_READ_REQUEST_BUDGET_MS;
+    for (const file of files) {
+      const document = await this.documents.upload(
+        owner(id),
+        input.role,
+        file,
+        user.id,
+        input.caption,
       );
+      created.push(
+        input.role === "ICP_RESULT" &&
+          document.contentType === "application/pdf"
+          ? {
+              ...document,
+              icpRead: await this.readIcp(
+                id,
+                document.id,
+                file.buffer,
+                Math.min(ICP_READ_TIMEOUT_MS, deadline - Date.now()),
+              ),
+            }
+          : document,
+      );
+    }
     return created;
+  }
+
+  /**
+   * THE READING NEVER FAILS THE UPLOAD: the file is already stored, and whatever goes wrong in the reading is the document's recorded
+   * state (`IcpDocumentRead`), not the caller's error.
+   */
+  private async readIcp(
+    aquariumId: string,
+    documentId: string,
+    bytes: Uint8Array,
+    timeoutMs: number,
+  ) {
+    try {
+      return await this.icp.readDocument(aquariumId, documentId, bytes, {
+        timeoutMs,
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * READ AGAIN (card 8c0f2138): the "Újra" button of an unreadable document, and the one-off reading of a document uploaded before
+   * the reader existed. Idempotent: the same report is replaced, never doubled.
+   */
+  @Post(":id/documents/:documentId/icp-read")
+  @RequirePermissions(PERMISSIONS.AQUARIUMS_MANAGE)
+  async readAgain(
+    @Param("id") id: string,
+    @Param("documentId") documentId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    await this.aquariums.writable(id, user);
+    const document = (await this.documents.list(owner(id))).find(
+      (item) => item.id === documentId,
+    );
+    if (!document || document.role !== "ICP_RESULT")
+      throw new NotFoundException("Az ICP-dokumentum nem található.");
+    if (document.contentType !== "application/pdf")
+      throw new BadRequestException("Csak PDF olvasható ki.");
+    const stored = await this.documents.bytes(owner(id), documentId);
+    return this.icp.readDocument(id, documentId, stored.bytes);
   }
 
   @Get(":id/documents/:documentId")
@@ -131,6 +218,9 @@ export class AquariumDocumentsController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     await this.aquariums.writable(id, user);
-    return this.documents.unlink(owner(id), documentId);
+    // the ICP values and the read record go with the link, in the same transaction (no report is left behind by a deleted document)
+    return this.documents.unlink(owner(id), documentId, (tx) =>
+      this.icp.forget(tx, id, documentId),
+    );
   }
 }

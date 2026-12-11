@@ -414,6 +414,18 @@ describe("readIcpLines: a reading is all or nothing", () => {
     );
   });
 
+  it("PLAUSIBILITY: a conductivity row with the temperature but no lower limit would read the temperature as the value, and is caught", () => {
+    assert.equal(
+      failure(
+        replace(
+          "25 | 53,1 | 51,7 | - 53,0 - | 54,5",
+          "25 | 53,1 | - 53,0 - | 54,5",
+        ),
+      ),
+      "PLAUSIBILITY",
+    );
+  });
+
   it("PLAUSIBILITY: mg/l and µg/l swapped is a thousandfold error and is caught on the main elements", () => {
     assert.equal(
       failure(

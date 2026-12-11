@@ -275,6 +275,11 @@ export class OwnedDocumentsRepository {
     owner: OwnedDocumentOwner,
     documentId: string,
     seam: UnlinkSeam = {},
+    /**
+     * WORK THAT MUST HAPPEN IN THE SAME TRANSACTION as the unlink (the owner's own rows that hang on this link, e.g. an aquarium's ICP
+     * values read from the document): they go with the link, never later, and a failure here rolls the unlink back.
+     */
+    inTransaction?: (tx: Prisma.TransactionClient) => Promise<void>,
   ): Promise<UnlinkResult> {
     return this.database.$transaction(async (tx) => {
       const document = await lockDocument(tx, documentId);
@@ -287,6 +292,7 @@ export class OwnedDocumentsRepository {
         },
       });
       if (removed.count === 0) return { found: false } as const;
+      await inTransaction?.(tx);
       const remaining = await tx.documentLink.count({ where: { documentId } });
       await seam.afterCount?.();
       const goes =

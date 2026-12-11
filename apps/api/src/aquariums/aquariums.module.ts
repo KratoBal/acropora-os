@@ -4,6 +4,8 @@ import { CustomersModule } from "../customers/customers.module.js";
 import { NotificationsModule } from "../notifications/notifications.module.js";
 import { OwnedDocumentsModule } from "../documents/owned-documents.module.js";
 import { AquariumDocumentsController } from "./aquarium-documents.controller.js";
+import { IcpReportRepository } from "./icp/icp-report.repository.js";
+import { IcpReportService } from "./icp/icp-report.service.js";
 import { AquariumMaintainersRepository } from "./aquarium-maintainers.repository.js";
 import { AquariumMaintainersService } from "./aquarium-maintainers.service.js";
 import { AquariumMeasurementXlsx } from "./aquarium-measurement-xlsx.js";
@@ -49,6 +51,8 @@ import {
   providers: [
     AquariumsRepository,
     AquariumsService,
+    IcpReportRepository,
+    IcpReportService,
     AquariumMeasurementsRepository,
     AquariumMeasurementsService,
     AquariumMeasurementAggregateRepository,

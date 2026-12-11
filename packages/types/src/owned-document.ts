@@ -6,6 +6,8 @@
 // not ORDER: the order's documents are its own table's, mirrored into the store (acrobot 66325)
 export type OwnedDocumentOwnerType = "AQUARIUM" | "PARTNER" | "SUPPLIER";
 
+import type { IcpDocumentReadSummary } from "./icp-read.js";
+
 export interface OwnedDocumentSummary {
   id: string;
   /** What the document is for THIS owner (the link's role, e.g. "ICP_RESULT"); the owner's slice fixes the vocabulary. */
@@ -55,3 +57,8 @@ export type SupplierDocumentRole = (typeof SUPPLIER_DOCUMENT_ROLES)[number];
  */
 export const PARTNER_DOCUMENT_ROLES = ["CONTRACT", "OTHER"] as const;
 export type PartnerDocumentRole = (typeof PARTNER_DOCUMENT_ROLES)[number];
+
+/** An aquarium's document: an ICP_RESULT one also says what became of its reading (`null` when it was never read, absent for other roles). */
+export interface AquariumDocumentSummary extends OwnedDocumentSummary {
+  icpRead?: IcpDocumentReadSummary | null;
+}

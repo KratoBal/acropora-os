@@ -10,6 +10,7 @@ import {
   Optional,
   ServiceUnavailableException,
 } from "@nestjs/common";
+import type { Prisma } from "@acropora/database";
 import type { OwnedDocumentSummary } from "@acropora/types";
 
 import {
@@ -188,8 +189,14 @@ export class OwnedDocumentsService {
   async unlink(
     owner: OwnedDocumentOwner,
     documentId: string,
+    inTransaction?: (tx: Prisma.TransactionClient) => Promise<void>,
   ): Promise<{ removed: true; documentDeleted: boolean }> {
-    const result = await this.repository.unlink(owner, documentId);
+    const result = await this.repository.unlink(
+      owner,
+      documentId,
+      {},
+      inTransaction,
+    );
     if (!result.found)
       throw new NotFoundException("A dokumentum nem található.");
     /*
