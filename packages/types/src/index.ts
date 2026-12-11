@@ -15,11 +15,22 @@ export {
 } from "./owned-document.js";
 export type {
   AquariumDocumentRole,
+  AquariumDocumentSummary,
   PartnerDocumentRole,
   SupplierDocumentRole,
   OwnedDocumentOwnerType,
   OwnedDocumentSummary,
 } from "./owned-document.js";
+export {
+  ICP_READ_FAILURES,
+  ICP_READ_FAILURE_MESSAGES,
+  ICP_READ_STATUSES,
+} from "./icp-read.js";
+export type {
+  IcpDocumentReadSummary,
+  IcpReadFailure,
+  IcpReadStatus,
+} from "./icp-read.js";
 export { SEARCH_GROUPS } from "./search.js";
 export type {
   SearchGroup,

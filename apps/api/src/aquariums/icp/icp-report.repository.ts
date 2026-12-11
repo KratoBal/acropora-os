@@ -1,0 +1,214 @@
+import { createHash } from "node:crypto";
+
+import { Injectable } from "@nestjs/common";
+import { Prisma, prisma } from "@acropora/database";
+import type { IcpDocumentReadSummary, IcpReadFailure } from "@acropora/types";
+
+import type { IcpParsedReport } from "./icp-lab-adapter.js";
+
+export type IcpPersistOutcome = "READ" | "CONFLICT";
+
+const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
+
+/**
+ * WHAT A READING LEAVES IN THE DATABASE (task os-icp-faunamarin, slice 2). Everything about one document is ONE transaction: the report,
+ * its results and the document's read record are written together or not at all, and a second reading of the same report never leaves a
+ * second report or doubled results behind.
+ *
+ * THE KEY OF A REPORT IS (laboratory, analysis number). The same report again for the SAME aquarium replaces the results, repoints the
+ * report to the newer document and marks the older document SUPERSEDED; for ANOTHER aquarium nothing is written and the document says
+ * CONFLICT.
+ */
+@Injectable()
+export class IcpReportRepository {
+  async persistRead(input: {
+    aquariumId: string;
+    documentId: string;
+    report: IcpParsedReport;
+    bytes: Uint8Array;
+  }): Promise<IcpPersistOutcome> {
+    // two uploads of the same report at once race on the unique key: the loser retries and sees the winner's report
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await prisma.$transaction((tx) => this.write(tx, input));
+      } catch (error) {
+        if (
+          attempt === 0 &&
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === "P2002"
+        )
+          continue;
+        throw error;
+      }
+    }
+  }
+
+  private async write(
+    tx: Prisma.TransactionClient,
+    input: {
+      aquariumId: string;
+      documentId: string;
+      report: IcpParsedReport;
+      bytes: Uint8Array;
+    },
+  ): Promise<IcpPersistOutcome> {
+    const { aquariumId, documentId, report } = input;
+    const existing = await tx.icpReport.findUnique({
+      where: {
+        laboratoryCode_reportNumber: {
+          laboratoryCode: report.laboratoryCode,
+          reportNumber: report.reportNumber,
+        },
+      },
+      select: { id: true, aquariumId: true, documentId: true },
+    });
+    if (existing && existing.aquariumId !== aquariumId) {
+      await this.upsertRead(tx, aquariumId, documentId, "CONFLICT", null, null);
+      return "CONFLICT";
+    }
+    const data = {
+      aquariumId,
+      sampleNumber: report.sampleNumber,
+      sampledAt: new Date(`${report.sampledAt}T00:00:00.000Z`),
+      sourceFileHash: createHash("sha256").update(input.bytes).digest("hex"),
+      documentId,
+    };
+    const results = report.results.map((r) => ({
+      sampleKind: r.sampleKind,
+      elementCode: r.elementCode,
+      value: r.value,
+      notDetected: r.notDetected,
+      unit: r.unit,
+      minimum: r.minimum,
+      maximum: r.maximum,
+      target: r.target,
+    }));
+    let reportId: string;
+    if (existing) {
+      reportId = existing.id;
+      // the report moves to this document: free the unique documentId on the old holder first (it is the same row, so only the
+      // older document's READ record needs to change)
+      await tx.icpResult.deleteMany({ where: { reportId } });
+      await tx.icpReport.update({ where: { id: reportId }, data });
+      await tx.icpResult.createMany({
+        data: results.map((r) => ({ ...r, reportId })),
+      });
+      if (existing.documentId && existing.documentId !== documentId)
+        await this.upsertRead(
+          tx,
+          aquariumId,
+          existing.documentId,
+          "SUPERSEDED",
+          null,
+          null,
+        );
+    } else {
+      const created = await tx.icpReport.create({
+        data: {
+          ...data,
+          laboratoryCode: report.laboratoryCode,
+          reportNumber: report.reportNumber,
+          results: { create: results },
+        },
+        select: { id: true },
+      });
+      reportId = created.id;
+    }
+    await this.upsertRead(tx, aquariumId, documentId, "READ", null, reportId);
+    return "READ";
+  }
+
+  /**
+   * A FAILED READING KEEPS THE DOCUMENT AND SAYS WHY. It never takes away values an earlier reading of the SAME document produced (a
+   * timeout on a re-read is not a verdict on the report).
+   */
+  async recordFailure(
+    aquariumId: string,
+    documentId: string,
+    code: IcpReadFailure,
+  ): Promise<void> {
+    await prisma.$transaction(async (tx) => {
+      const kept = await tx.icpReport.count({ where: { documentId } });
+      if (kept > 0) return;
+      await this.upsertRead(
+        tx,
+        aquariumId,
+        documentId,
+        "UNREADABLE",
+        code,
+        null,
+      );
+    });
+  }
+
+  /** Inside the unlink transaction: the document is no longer this aquarium's, so neither are its values nor its read record. */
+  async forgetDocument(
+    tx: Prisma.TransactionClient,
+    aquariumId: string,
+    documentId: string,
+  ): Promise<void> {
+    await tx.icpReport.deleteMany({ where: { documentId, aquariumId } });
+    await tx.icpDocumentRead.deleteMany({ where: { documentId, aquariumId } });
+  }
+
+  async summaries(
+    aquariumId: string,
+    documentIds: readonly string[],
+  ): Promise<Map<string, IcpDocumentReadSummary>> {
+    const rows = await prisma.icpDocumentRead.findMany({
+      where: { aquariumId, documentId: { in: [...documentIds] } },
+      select: {
+        documentId: true,
+        status: true,
+        reasonCode: true,
+        report: {
+          select: {
+            laboratoryCode: true,
+            reportNumber: true,
+            sampleNumber: true,
+            sampledAt: true,
+          },
+        },
+      },
+    });
+    return new Map(
+      rows.map((row) => [
+        row.documentId,
+        {
+          status: row.status,
+          reasonCode: row.reasonCode as IcpReadFailure | null,
+          report: row.report
+            ? {
+                laboratoryCode: row.report.laboratoryCode,
+                reportNumber: row.report.reportNumber,
+                sampleNumber: row.report.sampleNumber,
+                sampledAt: day(row.report.sampledAt),
+              }
+            : null,
+        },
+      ]),
+    );
+  }
+
+  private async upsertRead(
+    tx: Prisma.TransactionClient,
+    aquariumId: string,
+    documentId: string,
+    status: "READ" | "UNREADABLE" | "CONFLICT" | "SUPERSEDED",
+    reasonCode: IcpReadFailure | null,
+    reportId: string | null,
+  ): Promise<void> {
+    const data = {
+      aquariumId,
+      status,
+      reasonCode,
+      reportId,
+      readAt: new Date(),
+    };
+    await tx.icpDocumentRead.upsert({
+      where: { documentId },
+      create: { documentId, ...data },
+      update: data,
+    });
+  }
+}

@@ -7,31 +7,12 @@
  * measurement; only the form is shared.
  *
  * A reading is all or nothing: a failure writes nothing (a half-read report would be a wrong report), and the code is what the surface
- * shows next to the kept document (`IcpDocumentRead.reasonCode`).
+ * shows next to the kept document (`IcpDocumentRead.reasonCode`). THE LIST OF CODES lives in `@acropora/types` (`ICP_READ_FAILURES`): the
+ * surface says each one in Hungarian from there.
  */
-export const ICP_READ_FAILURES = [
-  /** the PDF has no text layer (a scan): nothing to read */
-  "NO_TEXT_LAYER",
-  "UNKNOWN_LAB",
-  "NO_SAMPLE_NUMBER",
-  "NO_REPORT_NUMBER",
-  /** a date that is missing, not a date, or against the order sampling <= arrival <= today (a day-month swap is caught here) */
-  "DATE_UNREADABLE",
-  /** fewer rows than a report has, or a main element missing */
-  "TOO_FEW_ROWS",
-  /** a number in a format the laboratory's adapter does not fix (11.391 / 1,453 are ambiguous) */
-  "NUMBER_FORMAT",
-  /** a section without a known unit (mg/l against µg/l is a thousandfold error) */
-  "UNKNOWN_UNIT",
-  /** a main element far outside what sea water can hold: a decimal-mark slip must not reach the report */
-  "PLAUSIBILITY",
-  /** the same element twice in one sample with different values */
-  "AMBIGUOUS_ROWS",
-  /** the reader's own limits (slice 2: the time and page limit of the synchronous read) */
-  "TIMEOUT",
-  "TOO_LARGE",
-] as const;
-export type IcpReadFailure = (typeof ICP_READ_FAILURES)[number];
+import { ICP_READ_FAILURES, type IcpReadFailure } from "@acropora/types";
+
+export { ICP_READ_FAILURES, type IcpReadFailure };
 
 export class IcpReadError extends Error {
   constructor(
@@ -105,6 +86,8 @@ export const ICP_PLAUSIBLE_TANK_RANGES: Readonly<
   K: { unit: "mg/l", min: 100, max: 800 },
   Cl: { unit: "mg/l", min: 10000, max: 30000 },
   SALINITY: { unit: "psu", min: 20, max: 45 },
+  // a basic row with a reference temperature but no lower limit would take the temperature for the value (barracuda, #3423 review)
+  CONDUCTIVITY: { unit: "mS/cm", min: 30, max: 70 },
   PH: { unit: "", min: 6.5, max: 9.5 },
   KH: { unit: "°dKH", min: 2, max: 20 },
 };
