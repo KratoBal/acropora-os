@@ -247,7 +247,13 @@ export class AquariumMeasurementsRepository {
   async create(
     aquariumId: string,
     input: CreateAquariumMeasurementDto,
-    actorUserId: string,
+    // null: no colleague recorded this (an unattended source, `recordFromIntegration`): `measuredById` and the domain event's actor stay empty
+    actorUserId: string | null,
+    /**
+     * RECORDED (default): a colleague saved it, and the dashboard's activity list shows it. IMPORTED: an unattended source wrote it; the
+     * event is `aquarium-measurement.imported`, which no list of human activity reads.
+     */
+    origin: "RECORDED" | "IMPORTED" = "RECORDED",
   ): Promise<AquariumMeasurementCreateResult> {
     if (input.clientOperationId) {
       const existing = await this.byClientOperationId(
@@ -308,7 +314,10 @@ export class AquariumMeasurementsRepository {
           await tx.domainEvent.create({
             data: {
               id: randomUUID(),
-              eventType: "aquarium-measurement.recorded",
+              eventType:
+                origin === "IMPORTED"
+                  ? "aquarium-measurement.imported"
+                  : "aquarium-measurement.recorded",
               aggregateType: "Aquarium",
               aggregateId: aquariumId,
               actorUserId,
@@ -317,6 +326,7 @@ export class AquariumMeasurementsRepository {
                 parameterCode: row.parameterCode,
                 value: row.value.toString(),
                 unit: row.unit,
+                ...(origin === "IMPORTED" ? { source: row.source ?? "" } : {}),
               },
               occurredAt: new Date(),
               schemaVersion: 1,
@@ -326,10 +336,12 @@ export class AquariumMeasurementsRepository {
         return rows;
       });
 
-      const actor = await prisma.user.findUnique({
-        where: { id: actorUserId },
-        select: { displayName: true },
-      });
+      const actor = actorUserId
+        ? await prisma.user.findUnique({
+            where: { id: actorUserId },
+            select: { displayName: true },
+          })
+        : null;
       const occasion = groupIntoOccasions(
         created,
         () => actor?.displayName,

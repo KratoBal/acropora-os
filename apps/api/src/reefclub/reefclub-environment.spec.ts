@@ -53,6 +53,10 @@ const NOT_SECRET_INTERNAL_NAMES = new Set([
   "API_KEEP_ALIVE_TIMEOUT_MS",
   "API_URL",
   "APP_URL",
+  // the AquaWiz hourly import (card af1c6852): a switch (exactly "true" turns it on) and a minute count, not secrets (the password is
+  // stored encrypted in the database; its AQUAWIZ_CREDENTIAL_* key variables are refused by the rule's shape)
+  "AQUAWIZ_SYNC_ENABLED",
+  "AQUAWIZ_SYNC_INTERVAL_MINUTES",
   "AQUARIUM_MEASUREMENT_MAIL_FROM",
   "AQUARIUM_MEASUREMENT_MAIL_FROM_NAME",
   // the article images' public address base (2026-10-26): an origin, not a secret
