@@ -3055,3 +3055,10 @@ export type {
   TeleprompterScriptListResponse,
   TeleprompterScriptSummary,
 } from "./teleprompter-scripts.js";
+export {
+  AQUAWIZ_MEASUREMENT_SOURCE,
+  MEASUREMENT_SOURCE_FILTERS,
+  isAquaWizMeasurement,
+  matchesMeasurementSource,
+} from "./measurement-source.js";
+export type { MeasurementSourceFilter } from "./measurement-source.js";
