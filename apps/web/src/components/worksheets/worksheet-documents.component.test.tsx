@@ -525,6 +525,35 @@ describe("fotó vagy fájl csatolása a webről (Luca, 2026-12-11)", () => {
     MI PIROSÍT: ha a hiba nem a szerver szövege; ha a hiba után a lista nem frissül; ha az első kérés sikere elvész az üzenetből (a kezelő
     újra feltölti a kész fájlokat); ha a második kérés elindul az első bukása után.
   */
+  /*
+    MI PIROSÍT (barracuda, #3415): ha a kijelölés egy kérésben megy (12 db 6 MiB = 72 MiB, a proxy 64 MiB fölött mindent eldob); ha a 10 MiB fölötti fájl
+    elindul vagy a neve nem látszik; ha a kihagyás miatt a többi sem megy fel.
+  */
+  it("12 darab 6 MiB-os fotót két kérésben küld, és a 12 MiB-os fájlt a nevével kihagyja", async () => {
+    api.uploadDocuments.mockImplementation(async (_t, _id, _type, files) =>
+      files.map((file, index) => doku({ id: `${file.name}-${index}` })),
+    );
+    await nyit(true);
+    const sized = (name: string, mib: number) => {
+      const f = fajl(name, "image/jpeg");
+      Object.defineProperty(f, "size", { value: mib * 1024 * 1024 });
+      return f;
+    };
+    const photos = Array.from({ length: 12 }, (_, i) => sized(`f${i}.jpg`, 6));
+    valaszt([...photos, sized("tul-nagy.jpg", 12)]);
+    expect(await screen.findByText("12 fájl csatolva.")).toBeTruthy();
+    expect(api.uploadDocuments).toHaveBeenCalledTimes(2);
+    expect(
+      api.uploadDocuments.mock.calls.map((call) => call[3].length),
+    ).toEqual([8, 4]);
+    expect(
+      api.uploadDocuments.mock.calls.some((call) =>
+        call[3].some((file) => file.name === "tul-nagy.jpg"),
+      ),
+    ).toBe(false);
+    expect(screen.getByText(/tul-nagy\.jpg \(12,0 MB\)/)).toBeTruthy();
+  });
+
   it("a szerver szövegét mutatja, megmondja, mi került fel már, és nem indítja a második kérést az első bukása után", async () => {
     api.uploadDocuments.mockRejectedValue(
       new Error("Egyszerre legfeljebb 10 fájl tölthető fel."),

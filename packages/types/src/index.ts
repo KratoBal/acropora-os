@@ -325,6 +325,7 @@ export {
   UPLOADED_FILE_TYPES,
 } from "./upload-file-type.js";
 export type { UploadedFileKind } from "./upload-file-type.js";
+export { DOCUMENT_UPLOAD_LIMITS } from "./document-upload-limits.js";
 export type {
   WebshopMailRender,
   WebshopRenderSteps,

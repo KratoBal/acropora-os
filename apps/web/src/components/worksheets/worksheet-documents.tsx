@@ -4,12 +4,13 @@ import {
   worksheetIssuedSheetLabel,
   type WorksheetDocumentSummary,
 } from "@acropora/types";
-import { uploadAccept } from "@acropora/types";
+import { DOCUMENT_UPLOAD_LIMITS, uploadAccept } from "@acropora/types";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { worksheetsApi } from "@/lib/api/worksheets";
 import { ServiceDocumentGallery } from "@/components/service/service-document-gallery";
 import { splitWorksheetDocuments } from "./worksheet-issued-sheet";
+import { planUploadBatches, uploadSizeLabel } from "./worksheet-upload-batches";
 import { attachmentPhaseGroups } from "./worksheet-photo-phases";
 import {
   PilotButton,
@@ -262,56 +263,65 @@ export function WorksheetDocuments({
   );
 
   /**
-   * FOTO VAGY FAJL CSATOLASA (Luca, 2026-12-11). A fenykepek (`PHOTO`) es a PDF (`OTHER`) KULON keresben mennek, mert egy keresnek egy fajtaja van;
-   * a masodik akkor is elindul, ha az elso elbukott? NEM: az elso hiba megallit, a hiba a SZERVER SZOVEGE (a limit, a tiltott tipus). Ami addig
-   * feltoltodott, az a lista frissitesevel latszik, es a hibauzenet mellett a siker szamat is kimondjuk, hogy a kezelo ne probalja ujra a kesz fajlokat.
+   * FOTO VAGY FAJL CSATOLASA (Luca, 2026-12-11). A fenykepek (`PHOTO`) es a PDF (`OTHER`) KULON keresben mennek, mert egy keresnek egy fajtaja van.
+   * A kijelolest KOTEGEKRE bontjuk (`planUploadBatches`): egy keres legfeljebb tiz fajl, es a proxy hatara ala marad, kulonben a proxy 413-mal
+   * eldobja az EGESZ keresett, es egy fajl sem megy fel (barracuda, #3415). A tiz megabajtnal nagyobb fajl el sem indul: a nevevel es
+   * meretevel kimondjuk, a tobbi felmegy. Az elso hiba megallitja a sort; a hiba a SZERVER SZOVEGE, mellette a mar felment fajlok szama.
    */
   async function feltoltes(files: File[]) {
     if (uploading) return;
     setUploading(true);
     setNotice(null);
     setError(null);
-    const photos = files.filter((file) => file.type.startsWith("image/"));
-    const others = files.filter((file) => !file.type.startsWith("image/"));
+    const photos = planUploadBatches(
+      files.filter((file) => file.type.startsWith("image/")),
+    );
+    const others = planUploadBatches(
+      files.filter((file) => !file.type.startsWith("image/")),
+    );
+    const skipped = [...photos.tooLarge, ...others.tooLarge];
+    const skippedText =
+      skipped.length > 0
+        ? `Nem került feltöltésre (a fájlonkénti határ ${uploadSizeLabel(DOCUMENT_UPLOAD_LIMITS.fileSizeBytes)}): ${skipped
+            .map((file) => `${file.name} (${uploadSizeLabel(file.size)})`)
+            .join(", ")}.`
+        : null;
     let uploaded = 0;
     try {
-      if (photos.length > 0) {
-        uploaded += (
-          await worksheetsApi.uploadDocuments(
-            token,
-            worksheetId,
-            "PHOTO",
-            photos,
-          )
-        ).length;
+      for (const [type, batches] of [
+        ["PHOTO", photos.batches],
+        ["OTHER", others.batches],
+      ] as const) {
+        for (const batch of batches) {
+          uploaded += (
+            await worksheetsApi.uploadDocuments(token, worksheetId, type, batch)
+          ).length;
+        }
       }
-      if (others.length > 0) {
-        uploaded += (
-          await worksheetsApi.uploadDocuments(
-            token,
-            worksheetId,
-            "OTHER",
-            others,
-          )
-        ).length;
-      }
-      setNotice(
-        uploaded === 1 ? "1 fájl csatolva." : `${uploaded} fájl csatolva.`,
-      );
+      if (uploaded > 0)
+        setNotice(
+          uploaded === 1 ? "1 fájl csatolva." : `${uploaded} fájl csatolva.`,
+        );
+      if (skippedText) setError(skippedText);
     } catch (cause) {
       const message =
         cause instanceof Error && cause.message
           ? cause.message
           : "A feltöltés nem sikerült.";
       setError(
-        uploaded > 0
-          ? `${message} (${uploaded} fájl már felkerült, azokat ne töltsd fel újra.)`
-          : message,
+        [
+          uploaded > 0
+            ? `${message} (${uploaded} fájl már felkerült, azokat ne töltsd fel újra.)`
+            : message,
+          skippedText,
+        ]
+          .filter(Boolean)
+          .join(" "),
       );
     } finally {
       setUploading(false);
       // the list shows what is there now, after a success and after a failure alike
-      await load();
+      if (uploaded > 0 || !skippedText) await load();
     }
   }
 

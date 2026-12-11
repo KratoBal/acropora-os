@@ -32,9 +32,8 @@
  * masolata: ott EGY fajl erkezik, es nem kep, hanem tablazat. Osszevonni oket
  * annyi lenne, mint azt allitani, hogy a ket korlat ugyanarrol szol.
  */
-export const DOCUMENT_UPLOAD_LIMITS = {
-  /** Hany fajl mehet egy keresben. */
-  files: 10,
-  /** Egy fajl felso merete, bajtban. */
-  fileSizeBytes: 10 * 1024 * 1024,
-} as const;
+/**
+ * THE VALUE LIVES IN `@acropora/types` SINCE THE WORKSHEET PAGE'S UPLOAD (2026-12-11): the web splits a selection into requests by these two
+ * numbers, and a web copy would be a second place to keep in step. The API's importers read it from here, unchanged.
+ */
+export { DOCUMENT_UPLOAD_LIMITS } from "@acropora/types";
