@@ -378,12 +378,29 @@ describe("the measurement report PDF (Figma 06, 2:470)", () => {
           maximum: 9,
           trend: null,
         },
+        {
+          elementCode: "Kalcium (Ca)",
+          value: 420,
+          unit: "mg/l",
+          minimum: 400,
+          maximum: 440,
+          trend: null,
+        },
       ]),
     };
     const text = await textOf(marine({ icp }));
     assert.match(text, /MÉRÉSI EREDMÉNYEK ÉS ICP ELEMZÉS/);
     assert.match(text, /ICP EREDMÉNYEK · FAUNA MARIN/);
     assert.match(text, /Stroncium \(Sr\)/);
+    // the ICP band words (Balázs 2026-12-11): "megfelelő" inside, "magas" above; the measured parameters above keep "rendben"
+    const icpPart = text.slice(text.indexOf("ICP EREDMÉNYEK"));
+    assert.match(icpPart, /megfelelő/);
+    assert.match(icpPart, /magas/);
+    assert.doesNotMatch(icpPart, /rendben/);
+    assert.match(
+      text.slice(0, text.indexOf("ICP EREDMÉNYEK")),
+      /rendben · stabil/,
+    );
   });
 
   it("D5: without any target range there is no badge, and without notes no actions", async () => {
