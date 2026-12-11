@@ -124,6 +124,9 @@ export class AquariumMeasurementsRepository {
         sampledAt: true,
         createdAt: true,
         results: {
+          // the aquarium's own water only: the reverse-osmosis sample of the same report shares the element codes and must not
+          // show up next to the tank's values
+          where: { sampleKind: "TANK" },
           orderBy: { elementCode: "asc" },
           select: {
             elementCode: true,

@@ -305,7 +305,7 @@ export class AquariumMeasurementsService {
           rows: icpRows(
             report.results.map((r) => ({
               elementCode: r.elementCode,
-              value: Number(r.value),
+              value: r.value === null ? null : Number(r.value),
               unit: r.unit,
               minimum: r.minimum === null ? null : Number(r.minimum),
               maximum: r.maximum === null ? null : Number(r.maximum),
