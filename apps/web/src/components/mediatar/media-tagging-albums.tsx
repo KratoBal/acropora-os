@@ -31,7 +31,7 @@ const timeFormatter = new Intl.DateTimeFormat("hu-HU", {
 });
 
 export const UPLOAD_ALBUM_WARNING =
-  "A feltöltött képek és videók az AI-szolgáltatóhoz mennek címkézésre, akár van rajtuk ember, akár nincs.";
+  "A feltöltött képek és videók egy külső AI-szolgáltatóhoz mennek címkézésre, akár van rajtuk ember, akár nincs.";
 
 export function MediaTaggingAlbums({ token }: { token: string }) {
   const { session } = useAuth();
