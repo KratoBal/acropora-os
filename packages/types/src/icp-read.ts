@@ -15,6 +15,7 @@ export const ICP_READ_FAILURES = [
   "PLAUSIBILITY",
   "AMBIGUOUS_ROWS",
   "PDF_INVALID",
+  "STORE_UNAVAILABLE",
   "TIMEOUT",
   "TOO_LARGE",
 ] as const;
@@ -48,6 +49,7 @@ export const ICP_READ_FAILURE_MESSAGES: Readonly<
   AMBIGUOUS_ROWS:
     "Egy sor több számot tartalmaz, mint amennyit a jelölők engednek.",
   PDF_INVALID: "A PDF-et nem lehetett megnyitni.",
+  STORE_UNAVAILABLE: "A kiolvasott értékek mentése nem sikerült, próbáld újra.",
   TIMEOUT: "A kiolvasás túllépte az időkorlátot.",
   TOO_LARGE: "A PDF túl sok oldalas a kiolvasáshoz.",
 };

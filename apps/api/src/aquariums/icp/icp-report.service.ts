@@ -14,6 +14,8 @@ import { IcpReportRepository } from "./icp-report.repository.js";
 /** THE LIMITS OF THE SYNCHRONOUS READ (barracuda, plan review 70482, point a): a PDF is an untrusted input and the read runs in the upload's request. */
 export const ICP_READ_MAX_PAGES = 20;
 export const ICP_READ_TIMEOUT_MS = 10_000;
+/** ONE REQUEST, ONE DEADLINE (barracuda, #3425 review): ten files of one upload share it; the rest are TIMEOUT and the Újra button makes up for them. */
+export const ICP_READ_REQUEST_BUDGET_MS = 20_000;
 
 export type IcpLinesReader = (bytes: Uint8Array) => Promise<string[]>;
 
@@ -65,11 +67,14 @@ export class IcpReportService {
     bytes: Uint8Array,
     options: IcpReadOptions,
   ): Promise<IcpReadFailure | null> {
+    const timeoutMs = options.timeoutMs ?? ICP_READ_TIMEOUT_MS;
+    // the request's budget is spent: the reader is not even started
+    if (timeoutMs <= 0) return "TIMEOUT";
     let lines: string[];
     try {
       lines = await withTimeout(
         (options.lines ?? defaultLines)(bytes),
-        options.timeoutMs ?? ICP_READ_TIMEOUT_MS,
+        timeoutMs,
       );
     } catch (error) {
       if (error instanceof IcpReadError) return error.code;
@@ -84,12 +89,20 @@ export class IcpReportService {
       today: budapestDay(options.now ?? new Date()),
     });
     if (!outcome.ok) return outcome.failure;
-    await this.repository.persistRead({
-      aquariumId,
-      documentId,
-      report: outcome.report,
-      bytes,
-    });
+    // a failed SAVE is the document's recorded state too (barracuda): otherwise the surface would say nothing and offer no retry
+    try {
+      await this.repository.persistRead({
+        aquariumId,
+        documentId,
+        report: outcome.report,
+        bytes,
+      });
+    } catch (error) {
+      this.logger.warn(
+        `ICP save of ${documentId}: ${(error as Error).message}`,
+      );
+      return "STORE_UNAVAILABLE";
+    }
     return null;
   }
 

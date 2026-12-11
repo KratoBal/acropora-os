@@ -32,7 +32,11 @@ import {
   UpdateAquariumDocumentCaptionDto,
   UploadAquariumDocumentDto,
 } from "./aquarium-documents.dto.js";
-import { IcpReportService } from "./icp/icp-report.service.js";
+import {
+  ICP_READ_REQUEST_BUDGET_MS,
+  ICP_READ_TIMEOUT_MS,
+  IcpReportService,
+} from "./icp/icp-report.service.js";
 import { AquariumsService } from "./aquariums.service.js";
 
 /**
@@ -106,6 +110,7 @@ export class AquariumDocumentsController {
         `Egyszerre legfeljebb ${DOCUMENT_UPLOAD_LIMITS.files} fájl tölthető fel.`,
       );
     const created: AquariumDocumentSummary[] = [];
+    const deadline = Date.now() + ICP_READ_REQUEST_BUDGET_MS;
     for (const file of files) {
       const document = await this.documents.upload(
         owner(id),
@@ -119,7 +124,12 @@ export class AquariumDocumentsController {
           document.contentType === "application/pdf"
           ? {
               ...document,
-              icpRead: await this.readIcp(id, document.id, file.buffer),
+              icpRead: await this.readIcp(
+                id,
+                document.id,
+                file.buffer,
+                Math.min(ICP_READ_TIMEOUT_MS, deadline - Date.now()),
+              ),
             }
           : document,
       );
@@ -135,9 +145,12 @@ export class AquariumDocumentsController {
     aquariumId: string,
     documentId: string,
     bytes: Uint8Array,
+    timeoutMs: number,
   ) {
     try {
-      return await this.icp.readDocument(aquariumId, documentId, bytes);
+      return await this.icp.readDocument(aquariumId, documentId, bytes, {
+        timeoutMs,
+      });
     } catch {
       return null;
     }

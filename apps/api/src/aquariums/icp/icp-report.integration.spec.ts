@@ -265,6 +265,72 @@ describe(
       );
     });
 
+    it("a spent request budget starts no reader (TIMEOUT), and a failing save is the document's recorded state, not silence", async () => {
+      const spent = await document("spent");
+      let started = false;
+      const none = await service.readDocument(aquariumA, spent, pdf, {
+        now: NOW,
+        timeoutMs: 0,
+        lines: async () => {
+          started = true;
+          return [];
+        },
+      });
+      assert.deepEqual(
+        [none.status, none.reasonCode, started],
+        ["UNREADABLE", "TIMEOUT", false],
+      );
+      const unsaved = await document("unsaved");
+      class FailingSave extends IcpReportRepository {
+        override async persistRead(): Promise<never> {
+          throw new Error("database is gone");
+        }
+      }
+      const failing = new IcpReportService(new FailingSave());
+      const summary = await failing.readDocument(aquariumA, unsaved, pdf, {
+        now: NOW,
+      });
+      assert.deepEqual(
+        [summary.status, summary.reasonCode],
+        ["UNREADABLE", "STORE_UNAVAILABLE"],
+      );
+    });
+
+    it("a SUPERSEDED document whose newer one is gone gets its values back by a re-read", async () => {
+      const holder = (
+        await prisma.icpReport.findFirstOrThrow({
+          where: { reportNumber: "341777" },
+        })
+      ).documentId!;
+      const older = await document("older");
+      const newer = holder;
+      // the report belongs to `newer`; the older document reads the same report again, so it takes the report and `newer` is superseded
+      assert.equal((await read(aquariumA, older)).status, "READ");
+      assert.equal(
+        (
+          await prisma.icpDocumentRead.findUniqueOrThrow({
+            where: { documentId: newer },
+          })
+        ).status,
+        "SUPERSEDED",
+      );
+      // the current document goes (as the unlink would do), and with it the report
+      await prisma.$transaction((tx) => service.forget(tx, aquariumA, older));
+      assert.equal((await counts()).reports, 0);
+      assert.equal(
+        (
+          await prisma.icpDocumentRead.findUniqueOrThrow({
+            where: { documentId: newer },
+          })
+        ).status,
+        "SUPERSEDED",
+      );
+      // the superseded one is read again: the values are back, and it is READ
+      const again = await read(aquariumA, newer);
+      assert.equal(again.status, "READ");
+      assert.equal((await counts()).reports, 1);
+    });
+
     it("the delete takes the values and the read record with it, in the unlink transaction, also when another owner keeps the document", async () => {
       const repository = new OwnedDocumentsRepository();
       const forget =

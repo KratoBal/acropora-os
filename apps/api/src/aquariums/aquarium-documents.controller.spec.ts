@@ -1,7 +1,7 @@
 import "reflect-metadata";
 
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
 
 import { BadRequestException, NotFoundException } from "@nestjs/common";
 import type { AuthenticatedUser } from "@acropora/types";
@@ -26,11 +26,14 @@ interface Behaviour {
   listed?: Record<string, unknown>[];
   /** the ICP reader: a summary, or an error */
   icp?: "ok" | "throws";
+  /** runs inside each ICP read (a test advances a fake clock there) */
+  onRead?: () => void;
 }
 
 function setup(visible: boolean, behaviour: Behaviour = {}) {
   const calls: string[] = [];
   const unlinkCleanups: unknown[] = [];
+  const timeouts: (number | undefined)[] = [];
   const gate = (name: string) => async () => {
     calls.push(name);
     if (!visible) throw new NotFoundException("Az akvárium nem található.");
@@ -65,6 +68,8 @@ function setup(visible: boolean, behaviour: Behaviour = {}) {
   const icp = {
     readDocument: async (...args: unknown[]) => {
       calls.push(`icp.read:${String(args[0])}:${String(args[1])}`);
+      timeouts.push((args[3] as { timeoutMs?: number } | undefined)?.timeoutMs);
+      behaviour.onRead?.();
       if (behaviour.icp === "throws") throw new Error("boom");
       return { status: "READ", reasonCode: null, report: null };
     },
@@ -82,6 +87,7 @@ function setup(visible: boolean, behaviour: Behaviour = {}) {
     controller: new AquariumDocumentsController(aquariums, store, icp),
     calls,
     unlinkCleanups,
+    timeouts,
   };
 }
 
@@ -153,6 +159,25 @@ describe("az ICP-kiolvasas bekotese", () => {
       reasonCode: null,
       report: null,
     });
+  });
+
+  it("a kerelem kozos hatarideje: a fajlok idokorlatja fogy, es a kimerult hataridovel a kiolvaso el sem indul (<= 0)", async () => {
+    mock.timers.enable({ apis: ["Date"], now: 0 });
+    try {
+      const { controller, timeouts } = setup(true, {
+        uploaded: pdf,
+        // every read "takes" 15 seconds of the fake clock
+        onRead: () => mock.timers.tick(15_000),
+      });
+      const three = [1, 2, 3].map((n) => ({
+        ...file,
+        buffer: Buffer.from(String(n)),
+      }));
+      await controller.upload("a1", { role: "ICP_RESULT" }, three, user);
+      assert.deepEqual(timeouts, [10_000, 5_000, -10_000]);
+    } finally {
+      mock.timers.reset();
+    }
   });
 
   it("masik szerepnel es nem PDF-nel nem olvas", async () => {

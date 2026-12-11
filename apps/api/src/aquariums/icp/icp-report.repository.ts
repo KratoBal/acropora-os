@@ -66,7 +66,7 @@ export class IcpReportRepository {
       await this.upsertRead(tx, aquariumId, documentId, "CONFLICT", null, null);
       return "CONFLICT";
     }
-    const data = {
+    const reportData = {
       aquariumId,
       sampleNumber: report.sampleNumber,
       sampledAt: new Date(`${report.sampledAt}T00:00:00.000Z`),
@@ -89,7 +89,7 @@ export class IcpReportRepository {
       // the report moves to this document: free the unique documentId on the old holder first (it is the same row, so only the
       // older document's READ record needs to change)
       await tx.icpResult.deleteMany({ where: { reportId } });
-      await tx.icpReport.update({ where: { id: reportId }, data });
+      await tx.icpReport.update({ where: { id: reportId }, data: reportData });
       await tx.icpResult.createMany({
         data: results.map((r) => ({ ...r, reportId })),
       });
@@ -105,7 +105,7 @@ export class IcpReportRepository {
     } else {
       const created = await tx.icpReport.create({
         data: {
-          ...data,
+          ...reportData,
           laboratoryCode: report.laboratoryCode,
           reportNumber: report.reportNumber,
           results: { create: results },
@@ -198,7 +198,7 @@ export class IcpReportRepository {
     reasonCode: IcpReadFailure | null,
     reportId: string | null,
   ): Promise<void> {
-    const data = {
+    const readData = {
       aquariumId,
       status,
       reasonCode,
@@ -207,8 +207,8 @@ export class IcpReportRepository {
     };
     await tx.icpDocumentRead.upsert({
       where: { documentId },
-      create: { documentId, ...data },
-      update: data,
+      create: { documentId, ...readData },
+      update: readData,
     });
   }
 }
