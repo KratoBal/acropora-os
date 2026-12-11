@@ -150,6 +150,40 @@ describe("the measurement report rows", () => {
     assert.equal(rows[1]!.status, null);
   });
 
+  /*
+    A "NOT DETECTED" RESULT IS NOT A ZERO (barracuda, plan review 70482). MI PIROSÍT: ha a n.d. sor "0 mg/l"-t ír (a `Number(null)` nulla),
+    ha a n.d. sor státuszt kap a tartományhoz mérve (egy nulla az alsó határ alatt "alacsony" lenne), ha beleszámít az eltérések számába.
+  */
+  it("a not-detected ICP result reads n.d., has no status and no deviation", () => {
+    const rows = icpRows([
+      {
+        elementCode: "Pb",
+        value: null,
+        unit: "µg/l",
+        minimum: null,
+        maximum: 0.5,
+        trend: null,
+      },
+      {
+        elementCode: "K",
+        value: null,
+        unit: "mg/l",
+        minimum: 380,
+        maximum: 420,
+        trend: null,
+      },
+    ]);
+    assert.deepEqual(
+      rows.map((r) => [r.measured, r.status, r.direction]),
+      [
+        ["n.d.", null, null],
+        ["n.d.", null, null],
+      ],
+    );
+    assert.equal(rows[1]!.target, "380–420 mg/l");
+    assert.equal(deviationCount(rows), 0);
+  });
+
   it("D3: the latest report in the window, by its sampling day or else its upload day", () => {
     const window = icpWindow("2026-10-15T10:00:00.000Z");
     const sampled = {

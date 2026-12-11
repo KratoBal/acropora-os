@@ -124,7 +124,9 @@ export function measuredRows(
 
 export interface IcpReportRowInput {
   elementCode: string;
-  value: number;
+  /** NULL = the laboratory found none ("n.d."): never a zero, never counted as one (a heavy metal's good news, a nutrient's depletion). */
+  value: number | null;
+  /** `unit` of a "not detected" row still names what was looked for. */
   unit: string;
   minimum: number | null;
   maximum: number | null;
@@ -139,6 +141,17 @@ export function icpRows(results: readonly IcpReportRowInput[]): ReportRow[] {
       ...(r.maximum !== null ? { max: r.maximum } : {}),
     };
     const hasRange = range.min !== undefined || range.max !== undefined;
+    // not detected: no value to judge against the range, so no status, no direction (and so no deviation count)
+    if (r.value === null)
+      return {
+        label: r.elementCode,
+        measured: "n.d.",
+        previous: null,
+        target: hasRange ? formatReportRange(range, r.unit) : null,
+        status: null,
+        direction: null,
+        trend: null,
+      };
     return {
       label: r.elementCode,
       measured: `${formatReportNumber(r.value)} ${r.unit}`.trim(),

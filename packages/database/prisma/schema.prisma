@@ -5907,6 +5907,8 @@ model Document {
 
   @@index([sha256])
   @@index([mirrored])
+  icpReport      IcpReport?
+  icpRead        IcpDocumentRead?
 }
 
 /// WHAT A DOCUMENT BELONGS TO. No foreign key to the owner (the owner can be any table); for the three mirrored owners the
@@ -7303,36 +7305,84 @@ model AquariumMeasurementRecommendation {
   @@index([status, approvedAt])
 }
 
+/// WHICH SAMPLE OF A LAB REPORT A RESULT BELONGS TO: the aquarium's own water, or the reverse-osmosis water the report measures
+/// next to it. The same element code appears in both, so the kind is part of a result's identity.
+enum IcpSampleKind {
+  TANK
+  RO_WATER
+}
+
+/// WHAT BECAME OF AN ICP_RESULT DOCUMENT WHEN IT WAS READ (task os-icp-faunamarin).
+///   READ        its values are in an IcpReport
+///   UNREADABLE  the document is kept, its values are not read: `reasonCode` says why (the list is the reader's, never free text)
+///   CONFLICT    the same lab report already belongs to ANOTHER aquarium; nothing was written
+///   SUPERSEDED  the same report was uploaded again for the same aquarium; the newer document holds the values
+enum IcpReadStatus {
+  READ
+  UNREADABLE
+  CONFLICT
+  SUPERSEDED
+}
+
 model IcpReport {
   id             String      @id @default(cuid())
-  reportNumber   String      @unique
+  /// THE LAB'S ANALYSIS NUMBER (Fauna Marin: 341202), NOT the sample number: a re-analysis of the same sample gets another analysis
+  /// number and is rightly another report. Unique per laboratory (two labs' numbering can collide).
+  reportNumber   String
+  /// The lab's sample number (Fauna Marin: 21600340).
+  sampleNumber   String?
   aquariumId     String?
   laboratoryCode String
   sampledAt      DateTime?
   reportedAt     DateTime?
   sourceFileUrl  String?
   sourceFileHash String?
+  /// THE STORED DOCUMENT THE VALUES WERE READ FROM. The document's deletion takes the report (and its results) with it, so a
+  /// deleted document leaves no values behind. Null on a report that was not read from a document.
+  documentId     String?     @unique
+  document       Document?   @relation(fields: [documentId], references: [id], onDelete: Cascade)
   createdAt      DateTime    @default(now())
   updatedAt      DateTime    @updatedAt
   results        IcpResult[]
+  reads          IcpDocumentRead[]
 
+  @@unique([laboratoryCode, reportNumber])
   @@index([aquariumId, reportedAt])
   @@index([laboratoryCode, reportedAt])
 }
 
 model IcpResult {
-  id          String    @id @default(cuid())
+  id          String        @id @default(cuid())
   reportId    String
+  sampleKind  IcpSampleKind @default(TANK)
   elementCode String
-  value       Decimal   @db.Decimal(19, 8)
+  /// NULL ONLY WHEN NOT DETECTED (`notDetected`): a zero would be a claim (good news for a heavy metal, a depleted nutrient). A
+  /// CHECK (`IcpResult_value_or_not_detected`) allows exactly one of the two.
+  value       Decimal?      @db.Decimal(19, 8)
+  notDetected Boolean       @default(false)
   unit        String
-  minimum     Decimal?  @db.Decimal(19, 8)
-  maximum     Decimal?  @db.Decimal(19, 8)
-  target      Decimal?  @db.Decimal(19, 8)
+  minimum     Decimal?      @db.Decimal(19, 8)
+  maximum     Decimal?      @db.Decimal(19, 8)
+  target      Decimal?      @db.Decimal(19, 8)
   trend       String?
-  report      IcpReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  report      IcpReport     @relation(fields: [reportId], references: [id], onDelete: Cascade)
 
-  @@unique([reportId, elementCode])
+  @@unique([reportId, sampleKind, elementCode])
+}
+
+model IcpDocumentRead {
+  documentId String        @id
+  document   Document      @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  aquariumId String
+  status     IcpReadStatus
+  /// A CODE of the reader's closed list (NO_TEXT_LAYER, UNKNOWN_LAB, ...), null when READ, SUPERSEDED or CONFLICT.
+  reasonCode String?       @db.VarChar(40)
+  readAt     DateTime      @default(now())
+  reportId   String?
+  report     IcpReport?    @relation(fields: [reportId], references: [id], onDelete: SetNull)
+
+  @@index([aquariumId])
+  @@index([reportId])
 }
 
 model ExternalReference {

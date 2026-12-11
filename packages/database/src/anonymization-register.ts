@@ -1042,6 +1042,7 @@ export const ANONYMIZATION_REGISTER: Readonly<
   },
   IcpReport: {
     reportNumber: "identifier",
+    sampleNumber: "identifier",
     aquariumId: "identifier",
     laboratoryCode: "identifier",
     sourceFileUrl: "storageReference",
@@ -1051,6 +1052,10 @@ export const ANONYMIZATION_REGISTER: Readonly<
     elementCode: "business",
     unit: "business",
     trend: "business",
+  },
+  IcpDocumentRead: {
+    aquariumId: "identifier",
+    reasonCode: "business",
   },
   ExternalReference: {
     entityType: "business",
