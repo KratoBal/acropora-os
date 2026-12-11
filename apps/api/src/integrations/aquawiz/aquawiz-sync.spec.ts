@@ -10,7 +10,13 @@ import {
   aquawizSyncSwitch,
   describeAquaWizSyncState,
 } from "./aquawiz-sync.config.js";
+import { AquaWizSyncController } from "./aquawiz-sync.controller.js";
+import { AquaWizConnectionController } from "./aquawiz-connection.controller.js";
 import { AquaWizSyncScheduler } from "./aquawiz-sync.scheduler.js";
+import {
+  REQUIRED_ANY_PERMISSIONS_KEY,
+  REQUIRED_PERMISSIONS_KEY,
+} from "../../auth/decorators/require-permissions.decorator.js";
 import {
   AQUAWIZ_KH_RANGE,
   AQUAWIZ_PH_RANGE,
@@ -289,10 +295,14 @@ describe("AquaWiz sync", () => {
     const firstRun = sync.runOnce(NOW);
     const skipped = await sync.runOnce(NOW);
     assert.equal(skipped.outcome, "SKIPPED_RUNNING");
-    assert.equal(sync.status(), null, "a skipped run is not a real run");
+    assert.equal(
+      sync.status().lastRun,
+      null,
+      "a skipped run is not a real run",
+    );
     release();
     assert.equal((await firstRun).outcome, "WRITTEN");
-    assert.equal(sync.status()!.outcome, "WRITTEN");
+    assert.equal(sync.status().lastRun!.outcome, "WRITTEN");
     assert.equal(repository.stored.length, 1);
   });
 
@@ -570,6 +580,136 @@ describe("AquaWiz sync", () => {
       "aquawiz.net",
     ])
       assert.ok(!text.includes(secret), `the status or log holds "${secret}"`);
+  });
+
+  describe("the status a monitor reads", () => {
+    it("lastSuccessAt moves only on a run that wrote or found a row, and survives later failures", async () => {
+      const t = NOW.getTime() - 30 * 60_000;
+      const repository = fakeRepository();
+      const ok = build({
+        script: [signInAnswer, { status: 200, body: history(good(t)) }],
+        repository,
+      });
+      assert.equal(ok.sync.status().lastSuccessAt, null, "nothing has run yet");
+
+      const written = await ok.sync.runOnce(NOW);
+      assert.equal(ok.sync.status().lastSuccessAt, written.at);
+
+      // a failed run afterwards: the last success stays where it was, the last run is the failure
+      const later = new Date(NOW.getTime() + HOUR);
+      const failing = new AquaWizSyncService(
+        connectionStub() as never,
+        ok.measurements,
+        () =>
+          new AquaWizClient({
+            fetchImpl: network([{ status: 401 }]).fetchImpl,
+            now: () => later.getTime(),
+          }),
+      );
+      const failed = await failing.runOnce(later);
+      assert.equal(failed.outcome, "FAILED");
+      assert.equal(
+        failing.status().lastSuccessAt,
+        null,
+        "this service object has no success of its own",
+      );
+
+      const second = build({
+        script: [
+          signInAnswer,
+          { status: 200, body: history(good(t)) },
+          signInAnswer,
+          { status: 500 },
+        ],
+        repository,
+      });
+      const first = await second.sync.runOnce(NOW);
+      assert.equal(first.outcome, "ALREADY_PRESENT");
+      assert.equal(
+        second.sync.status().lastSuccessAt,
+        first.at,
+        "already-present counts as a success",
+      );
+      await second.sync.runOnce(later);
+      assert.equal(second.sync.status().lastRun!.outcome, "FAILED");
+      assert.equal(second.sync.status().lastSuccessAt, first.at);
+    });
+
+    it("counts the readings the plausibility window refused since the start, and nothing else", async () => {
+      const t = NOW.getTime() - 30 * 60_000;
+      const refused = { at: t, fields: { field22: 7850, field27: 6000 } };
+      const stale = good(NOW.getTime() - 25 * HOUR);
+      const net = network([
+        signInAnswer,
+        { status: 200, body: history(refused) },
+        signInAnswer,
+        { status: 200, body: history(refused) },
+        signInAnswer,
+        { status: 200, body: history(stale) },
+        signInAnswer,
+        { status: 500 },
+        signInAnswer,
+        { status: 200, body: history(good(t)) },
+      ]);
+      const sync = new AquaWizSyncService(
+        connectionStub() as never,
+        new AquariumMeasurementsService(
+          fakeRepository() as never,
+          {} as never,
+          { notifyAquariumMeasurementRecorded: () => {} } as never,
+          {} as never,
+          {} as never,
+          {} as never,
+          {} as never,
+        ),
+        () =>
+          new AquaWizClient({
+            fetchImpl: net.fetchImpl,
+            now: () => NOW.getTime(),
+          }),
+      );
+
+      assert.equal(sync.status().implausibleReadings, 0);
+      await sync.runOnce(NOW);
+      await sync.runOnce(NOW);
+      assert.equal(sync.status().implausibleReadings, 2);
+      await sync.runOnce(NOW); // stale: not implausible
+      await sync.runOnce(NOW); // failed: not implausible
+      await sync.runOnce(NOW); // written
+      assert.equal(sync.status().implausibleReadings, 2);
+      assert.ok(Date.parse(sync.status().startedAt) <= Date.now());
+    });
+
+    it("the status may be read with the settings right OR the aquarium view right, and the account stays settings.manage only", () => {
+      const anyOf = Reflect.getMetadata(
+        REQUIRED_ANY_PERMISSIONS_KEY,
+        AquaWizSyncController.prototype.status,
+      );
+      assert.deepEqual([...anyOf].sort(), [
+        "aquariums.view",
+        "settings.manage",
+      ]);
+      // the sync route carries no all-of requirement that would make the second right pointless
+      assert.equal(
+        Reflect.getMetadata(REQUIRED_PERMISSIONS_KEY, AquaWizSyncController),
+        undefined,
+      );
+      assert.equal(
+        Reflect.getMetadata(
+          REQUIRED_PERMISSIONS_KEY,
+          AquaWizSyncController.prototype.status,
+        ),
+        undefined,
+      );
+      // positive control: the account controller still demands the settings right as a class-level requirement
+      assert.deepEqual(
+        Reflect.getMetadata(
+          REQUIRED_PERMISSIONS_KEY,
+          AquaWizConnectionController,
+        ),
+        ["settings.manage"],
+      );
+    });
   });
 
   describe("settings", () => {

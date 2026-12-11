@@ -28,6 +28,19 @@ export type AquaWizSyncOutcome =
   | "FAILED"
   | "SKIPPED_RUNNING";
 
+/**
+ * What a monitor reads (nautilus, the sync's watcher). All of it lives in MEMORY: a restart forgets it, and `startedAt` says since when
+ * the counters count.
+ */
+export interface AquaWizSyncState {
+  startedAt: string;
+  lastRun: AquaWizSyncRun | null;
+  /** The last run that wrote a row or found it already there: the time of the run, not of the reading. */
+  lastSuccessAt: string | null;
+  /** Readings refused by the plausibility window (VALUE_IMPLAUSIBLE) since `startedAt`. A sudden count here is the unconfirmed field layout or a unit slip. */
+  implausibleReadings: number;
+}
+
 export interface AquaWizSyncRun {
   at: string;
   outcome: AquaWizSyncOutcome;
@@ -90,6 +103,9 @@ export class AquaWizSyncService {
   private running = false;
   private last: AquaWizSyncRun | null = null;
   private problems = 0;
+  private lastSuccessAt: string | null = null;
+  private implausible = 0;
+  private readonly startedAt = new Date().toISOString();
 
   constructor(
     private readonly connection: AquaWizConnectionService,
@@ -98,8 +114,13 @@ export class AquaWizSyncService {
     private readonly createClient: AquaWizClientFactory,
   ) {}
 
-  status(): AquaWizSyncRun | null {
-    return this.last;
+  status(): AquaWizSyncState {
+    return {
+      startedAt: this.startedAt,
+      lastRun: this.last,
+      lastSuccessAt: this.lastSuccessAt,
+      implausibleReadings: this.implausible,
+    };
   }
 
   async runOnce(now: Date = new Date()): Promise<AquaWizSyncRun> {
@@ -222,6 +243,9 @@ export class AquaWizSyncService {
     };
     // a skipped run is not the last real run: it does not overwrite what a monitor reads
     if (outcome !== "SKIPPED_RUNNING") this.last = run;
+    if (outcome === "WRITTEN" || outcome === "ALREADY_PRESENT")
+      this.lastSuccessAt = run.at;
+    if (outcome === "VALUE_IMPLAUSIBLE") this.implausible += 1;
     this.logger.log(
       `AquaWiz sync ${outcome}${code ? ` ${code}` : ""}${measuredAt ? ` (reading ${run.measuredAt})` : ""}`,
     );
