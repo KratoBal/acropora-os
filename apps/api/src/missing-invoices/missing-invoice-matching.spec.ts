@@ -3043,3 +3043,127 @@ describe("a manual pair says when the amount does not fit", () => {
     );
   });
 });
+
+/*
+  A RÉSZBEN FIZETETT SZÁMLA HIÁNYZÓ RÉSZE (4c szabály, acrobot 70407; a 168987SZC26 eset: 27 329 Ft, ebből 1 979 Ft kézzel kötve,
+  a maradék 25 350 Ft külön átutalás, közlemény nélkül). MI PIROSÍT: ha a maradék terhelés nem köt a számlához; ha a rossz
+  összegű (nem a maradék) kötne; ha más partner kötne; ha egy már teljesen fizetett számlához kötne; ha két terhelés vagy két
+  számla közt választana (kétértelmű); ha díjbekérőhöz vagy ablakon kívüli számlához kötne; ha a két fizetés nem EGY párosítás
+  (kettős fizetés jelzés); ha a kézi pár eltérés-sora eltűnne.
+*/
+describe("a payment that completes a partly paid invoice", () => {
+  const SUPPLIER = "Fővárosi Csatornázási Művek Zrt.";
+  const setup = (
+    overrides: {
+      invoice?: Partial<CandidateDocument>;
+      first?: Partial<MatchableDebit>;
+      rest?: Partial<MatchableDebit>[];
+    } = {},
+  ) => {
+    const invoice = doc({
+      date: "2026-09-21",
+      gross: D(27329),
+      supplierName: SUPPLIER,
+      ...overrides.invoice,
+    });
+    const first = debit({
+      bookingDate: "2026-10-08",
+      amount: D(1979),
+      counterpartyName: "SIMPLEP*dijnet",
+      ...overrides.first,
+    });
+    const rest = (overrides.rest ?? [{}]).map((o) =>
+      debit({
+        bookingDate: "2026-09-07",
+        amount: D(25350),
+        counterpartyName: SUPPLIER,
+        narrative: "000268704 053180/2026",
+        ...o,
+      }),
+    );
+    const out = run(
+      [first, ...rest],
+      [invoice],
+      new Map([[first.id, [invoice.id]]]),
+    );
+    return { invoice, first, rest, out };
+  };
+
+  it("pairs the remainder to the invoice as one pairing with the first payment, with no double payment", () => {
+    const { invoice, first, rest, out } = setup();
+    const second = out.get(rest[0]!.id)!;
+    assert.equal(second.state, "FOUND");
+    assert.equal(second.matchedBy, "RULE");
+    assert.deepEqual(
+      second.documents.map((d) => d.id),
+      [invoice.id],
+    );
+    assert.equal(second.pairing, first.id);
+    assert.match(second.reason, /hiányzó része/);
+    // the first (manual) pair keeps its own difference row, and neither is a double payment
+    const manual = out.get(first.id)!;
+    assert.equal(manual.matchedBy, "MANUAL");
+    assert.equal(manual.state, "FOUND");
+    assert.equal(manual.amountDifference?.amount.toString(), "-25350");
+    assert.equal(second.amountDifference?.amount.toString(), "-1979");
+  });
+
+  it("does not pair a payment that is not the remainder", () => {
+    const { rest, out } = setup({ rest: [{ amount: D(25000) }] });
+    assert.deepEqual(out.get(rest[0]!.id)!.documents, []);
+  });
+
+  it("does not pair a payment of another partner", () => {
+    const { rest, out } = setup({
+      rest: [{ counterpartyName: "Egészen Más Zrt." }],
+    });
+    assert.deepEqual(out.get(rest[0]!.id)!.documents, []);
+  });
+
+  it("does not pair when the first payment already covers the invoice", () => {
+    const { rest, out } = setup({ first: { amount: D(27329) } });
+    assert.deepEqual(out.get(rest[0]!.id)!.documents, []);
+  });
+
+  it("does not choose between two payments that both complete the invoice", () => {
+    const { rest, out } = setup({ rest: [{}, { bookingDate: "2026-09-08" }] });
+    for (const r of rest) assert.deepEqual(out.get(r.id)!.documents, []);
+  });
+
+  it("does not choose between two invoices that the payment would complete", () => {
+    const a = doc({
+      date: "2026-09-21",
+      gross: D(27329),
+      supplierName: SUPPLIER,
+    });
+    const b = doc({
+      date: "2026-09-22",
+      gross: D(27329),
+      supplierName: SUPPLIER,
+    });
+    const f1 = debit({ amount: D(1979), counterpartyName: "SIMPLEP*dijnet" });
+    const f2 = debit({ amount: D(1979), counterpartyName: "SIMPLEP*dijnet" });
+    const rest = debit({
+      bookingDate: "2026-09-07",
+      amount: D(25350),
+      counterpartyName: SUPPLIER,
+    });
+    const out = run(
+      [f1, f2, rest],
+      [a, b],
+      new Map([
+        [f1.id, [a.id]],
+        [f2.id, [b.id]],
+      ]),
+    );
+    assert.deepEqual(out.get(rest.id)!.documents, []);
+  });
+
+  // a díjbekérő párosítása már előbb PROFORMA_ONLY (nem Megvan), tehát a `kind` őr itt második vonal: a teszt a kimenetet méri, az őr önmagában nem rontható
+  it("does not complete a proforma or an invoice outside the window", () => {
+    const proforma = setup({ invoice: { kind: "PROFORMA" } });
+    assert.deepEqual(proforma.out.get(proforma.rest[0]!.id)!.documents, []);
+    const old = setup({ invoice: { date: "2025-01-05" } });
+    assert.deepEqual(old.out.get(old.rest[0]!.id)!.documents, []);
+  });
+});

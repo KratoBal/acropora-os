@@ -354,6 +354,61 @@ describe("MissingInvoicesService.documentPairings, payments in instalments", () 
   });
 });
 
+/*
+  A HIÁNYZÓ RÉSZ KIEGÉSZÍTÉSE VÉGIGMÉRVE (4c szabály, acrobot 70407; az 1 979 Ft-os Díjnet kézzel kötve, a 25 350 Ft-os átutalás nem
+  kötött). MI PIROSÍT: ha a maradék terhelés nem köt, vagy a számla a két fizetéssel sem fizetett; ha a két fizetés kettős
+  fizetésnek látszik; ha a rossz összegű (nem a maradék) terhelés is a számlához kötne.
+*/
+describe("MissingInvoicesService.documentPairings, the remainder of a partly paid invoice", () => {
+  const SUPPLIER = "Fővárosi Csatornázási Művek Zrt.";
+  const build = (rest: number) => {
+    const invoice = nav("2026-09-21", 27329, SUPPLIER);
+    const dijnet = debit("2026-10-08", 1979, "SIMPLEP*dijnet", {
+      bankAccountId: CARD.id,
+    });
+    const transfer = debit("2026-09-07", rest, SUPPLIER);
+    const { missing } = service({
+      debits: [dijnet, transfer],
+      documents: [invoice],
+      coverage: [`${MAIN.id}:2026-09`, `${CARD.id}:2026-10`],
+      manual: new Map([[dijnet.id, [invoice.id]]]),
+    });
+    return { missing, invoice, dijnet, transfer };
+  };
+
+  it("pays the invoice with the two payments, and neither is a double payment", async () => {
+    const { missing, invoice, dijnet, transfer } = build(25350);
+    const pairings = await missing.documentPairings();
+    assert.deepEqual(
+      [
+        pairings.get(invoice.id)?.debits.length,
+        pairings.get(invoice.id)?.paidInFull,
+      ],
+      [2, true],
+    );
+    const states = new Map(
+      [
+        ...(await missing.month("2026-09", { tab: "ALL" })).items,
+        ...(await missing.month("2026-10", { tab: "ALL" })).items,
+      ].map((i) => [i.id, i.state]),
+    );
+    assert.equal(states.get(transfer.id), "FOUND");
+    assert.equal(states.get(dijnet.id), "FOUND");
+  });
+
+  it("does not pay the invoice when the other payment is not the remainder", async () => {
+    const { missing, invoice } = build(25000);
+    const pairings = await missing.documentPairings();
+    assert.deepEqual(
+      [
+        pairings.get(invoice.id)?.debits.length,
+        pairings.get(invoice.id)?.paidInFull,
+      ],
+      [1, false],
+    );
+  });
+});
+
 describe("MissingInvoicesService.documentPairings, a manually paired unreadable upload", () => {
   /**
    * 7ff26bc9: a Tesla 4042V0000011711 feltöltött másolatát kézzel párosították;

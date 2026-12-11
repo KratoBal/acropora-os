@@ -1606,6 +1606,89 @@ export function matchMonth(input: MatchMonthInput): Map<string, MatchOutcome> {
       amountDifference: { amount: difference, currency: debit.currency },
     });
   }
+  // 4c. A RÉSZBEN FIZETETT SZÁMLA HIÁNYZÓ RÉSZE (acrobot 70407, a 11-13-i és a 12-11-i FCSM eset: a 168987SZC26 27 329 Ft, ebből 1 979 Ft
+  // dijnet-kártyás fizetés kézzel a számlához kötve, a maradék 25 350 Ft külön átutalás, közlemény nélkül, sosem párosult, mert a
+  // számla a kézi páré már, és egy dokumentum csak egy terheléshez köthető kézzel). A terhelés a számlához köt, ha: a számlát EGY
+  // fizetés fizeti (Megvan, csak ezt a számlát), a számla INVOICE (nem díjbekérő), a partner neve egyezik, a számla az ablakban van,
+  // és a két fizetés összege pontosan a bruttó (ugyanaz a tűrés és deviza-szabály, mint `paymentsCoverDocument`), a maradék
+  // nélkül pedig nem. EGYÉRTELMŰEN: egy számlához pontosan egy ilyen terhelés, egy terheléshez pontosan egy ilyen számla;
+  // különben kézi döntés. A két fizetés EGY párosítás (`pairing`), tehát nem kettős fizetés; a tétel saját eltérése megmarad.
+  {
+    const debitsById = new Map(input.debits.map((d) => [d.id, d]));
+    const payersOf = new Map<
+      string,
+      { debit: MatchableDebit; outcome: MatchOutcome }[]
+    >();
+    for (const [debitId, outcome] of outcomes) {
+      const payer = debitsById.get(debitId);
+      if (
+        !payer ||
+        outcome.documents.length !== 1 ||
+        outcome.pairing !== undefined ||
+        (outcome.state !== "FOUND" && outcome.state !== "ORIGINAL_MISSING")
+      )
+        continue;
+      const id = outcome.documents[0]!.id;
+      payersOf.set(id, [
+        ...(payersOf.get(id) ?? []),
+        { debit: payer, outcome },
+      ]);
+    }
+    const asPayment = (d: MatchableDebit) => ({
+      amount: d.amount,
+      currency: d.currency,
+      original: d.original,
+    });
+    const completions = new Map<string, Map<string, CandidateDocument>>();
+    for (const debit of open) {
+      if (outcomes.has(debit.id) || !debit.counterpartyName) continue;
+      for (const document of input.documents) {
+        const payers = payersOf.get(document.id);
+        if (
+          payers?.length !== 1 ||
+          document.kind !== "INVOICE" ||
+          document.gross === null ||
+          zeroTotal(document) ||
+          !inWindow(debit.bookingDate, document.date) ||
+          !samePartner(document.supplierName, debit.counterpartyName, 0.5)
+        )
+          continue;
+        const before = [asPayment(payers[0]!.debit)];
+        if (
+          paymentsCoverDocument(document, before) ||
+          !paymentsCoverDocument(document, [...before, asPayment(debit)])
+        )
+          continue;
+        const forDebit = completions.get(debit.id) ?? new Map();
+        forDebit.set(document.id, document);
+        completions.set(debit.id, forDebit);
+      }
+    }
+    const takers = new Map<string, string[]>();
+    for (const [debitId, documents] of completions)
+      for (const documentId of documents.keys())
+        takers.set(documentId, [...(takers.get(documentId) ?? []), debitId]);
+    for (const [debitId, documents] of completions) {
+      if (documents.size !== 1) continue;
+      const [document] = [...documents.values()];
+      if (takers.get(document!.id)!.length !== 1) continue;
+      const debit = debitsById.get(debitId)!;
+      const first = payersOf.get(document!.id)![0]!;
+      found(
+        debit,
+        [document!],
+        `a ${shownNumber(document!)} számla hiányzó része: a korábbi ${first.debit.amount.toFixed(0)} ${first.debit.currency} fizetéssel együtt pontosan a bruttó`,
+        first.debit.id,
+      );
+      // a tétel saját eltérés-sora marad (mint a kézi párnál): a számla fizetettsége a részletek összegéből jön
+      const difference = invoiceDifference(debit, [document!]);
+      if (difference)
+        outcomes.set(debit.id, {
+          ...outcomes.get(debit.id)!,
+          amountDifference: difference,
+        });
+    }
+  }
   for (const debit of open) {
     if (outcomes.has(debit.id)) continue;
     const candidates = partnerDocs(debit, CANDIDATE_NAME_THRESHOLD).filter(
