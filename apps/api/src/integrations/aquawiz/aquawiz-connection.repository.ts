@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { Prisma, prisma } from "@acropora/database";
 
+import { aquariumVisibilityWhere } from "../../aquariums/aquarium-visibility.js";
 import {
   AQUAWIZ_CONNECTION_ID,
   AquaWizConnectionError,
@@ -44,8 +45,19 @@ export class AquaWizConnectionRepository {
           "AQUAWIZ_CONNECTION_CONFIGURATION_MISSING",
         );
       if (input.fields.aquariumId) {
-        const aquarium = await transaction.aquarium.findUnique({
-          where: { id: input.fields.aquariumId },
+        // The target is an INTERNAL aquarium the colleague may write to: a private ReefClub aquarium (an owner account) is not one, so the
+        // owner's home readings cannot land in a customer's tank by a wrong choice (barracuda, #3432).
+        const aquarium = await transaction.aquarium.findFirst({
+          where: {
+            AND: [
+              { id: input.fields.aquariumId },
+              aquariumVisibilityWhere({
+                scope: { kind: "internal" },
+                unitIds: [],
+                mode: "WRITE",
+              }),
+            ],
+          },
           select: { id: true },
         });
         if (!aquarium)

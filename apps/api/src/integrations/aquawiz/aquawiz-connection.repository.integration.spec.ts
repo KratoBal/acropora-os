@@ -22,6 +22,7 @@ const runIntegration = gate.mode !== "skip";
 
 const TEST_ACTOR_PREFIX = "aquawiz-connection-";
 const AQUARIUM_NUMBER = `AQW-INT-${Date.now() % 1_000_000}`;
+const REEFCLUB_AQUARIUM_NUMBER = `AQW-RC-${Date.now() % 1_000_000}`;
 const PASSWORD = "integration-password-not-a-real-one";
 const USERNAME = "integration-user@example.invalid";
 
@@ -55,6 +56,7 @@ describe(
     const repository = new AquaWizConnectionRepository();
     let actorId = "";
     let aquariumId = "";
+    let reefClubAquariumId = "";
 
     before(async () => {
       if (gate.mode === "refuse") throw new Error(gate.reason);
@@ -72,6 +74,23 @@ describe(
             aquariumNumber: AQUARIUM_NUMBER,
             name: "AquaWiz integration aquarium",
             ownershipType: "OWN",
+          },
+        })
+      ).id;
+      const account = await prisma.reefClubAccount.create({
+        data: {
+          email: `${TEST_ACTOR_PREFIX}rc-${Date.now()}@example.invalid`,
+          consentVersion: "teszt-1",
+          consentAt: new Date(),
+        },
+      });
+      reefClubAquariumId = (
+        await prisma.aquarium.create({
+          data: {
+            aquariumNumber: REEFCLUB_AQUARIUM_NUMBER,
+            name: "AquaWiz integration private aquarium",
+            ownershipType: "OWN",
+            ownerAccountId: account.id,
           },
         })
       ).id;
@@ -93,7 +112,12 @@ describe(
       });
       await resetSingleton();
       await prisma.aquarium.deleteMany({
-        where: { aquariumNumber: AQUARIUM_NUMBER },
+        where: {
+          aquariumNumber: { in: [AQUARIUM_NUMBER, REEFCLUB_AQUARIUM_NUMBER] },
+        },
+      });
+      await prisma.reefClubAccount.deleteMany({
+        where: { email: { startsWith: TEST_ACTOR_PREFIX } },
       });
       if (actorId) await prisma.user.delete({ where: { id: actorId } });
       for (const name of Object.keys(masterKeyEnvironment))
@@ -116,7 +140,17 @@ describe(
         {
           nev: "the suite's aquarium stayed after the cleanup",
           darab: await prisma.aquarium.count({
-            where: { aquariumNumber: AQUARIUM_NUMBER },
+            where: {
+              aquariumNumber: {
+                in: [AQUARIUM_NUMBER, REEFCLUB_AQUARIUM_NUMBER],
+              },
+            },
+          }),
+        },
+        {
+          nev: "the suite's ReefClub account stayed after the cleanup",
+          darab: await prisma.reefClubAccount.count({
+            where: { email: { startsWith: TEST_ACTOR_PREFIX } },
           }),
         },
       ]);
@@ -214,6 +248,43 @@ describe(
           fields: {
             username: "must-not-land@example.invalid",
             aquariumId: "no-such-aquarium",
+          },
+          credential: null,
+          actorUserId: actorId,
+          now: new Date(),
+        }),
+        /AQUAWIZ_CONNECTION_AQUARIUM_NOT_FOUND/,
+      );
+
+      const after = await repository.getSetting();
+      assert.equal(after!.username, before!.username);
+      assert.equal(after!.aquariumId, before!.aquariumId);
+      assert.equal(
+        await prisma.auditLog.count({
+          where: { entityType: "AquaWizConnectionSetting" },
+        }),
+        auditBefore,
+      );
+    });
+
+    it("a private ReefClub aquarium is refused as the target, and nothing is written", async () => {
+      const before = await repository.getSetting();
+      const auditBefore = await prisma.auditLog.count({
+        where: { entityType: "AquaWizConnectionSetting" },
+      });
+      assert.ok(
+        await prisma.aquarium.findUnique({
+          where: { id: reefClubAquariumId },
+          select: { id: true },
+        }),
+        "positive control: the ReefClub aquarium exists, so the refusal is about its owner and not a missing row",
+      );
+
+      await assert.rejects(
+        repository.update({
+          fields: {
+            username: "must-not-land@example.invalid",
+            aquariumId: reefClubAquariumId,
           },
           credential: null,
           actorUserId: actorId,
