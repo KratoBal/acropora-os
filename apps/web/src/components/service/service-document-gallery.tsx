@@ -1,7 +1,7 @@
 "use client";
 
 import { PilotButton, PilotInput } from "@acropora/ui";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { formatDateTime } from "@/components/worksheets/worksheet-labels";
 import { formatFileSize } from "@/lib/format/file-size";
@@ -92,6 +92,7 @@ export function ServiceDocumentGallery<T extends ServiceDocumentGalleryItem>({
   onDelete,
   onSaveCaption,
   itemLabel,
+  itemStatus,
   emptyText,
 }: {
   items: readonly T[];
@@ -124,6 +125,11 @@ export function ServiceDocumentGallery<T extends ServiceDocumentGalleryItem>({
    * nem kapnak ures cimke-helyet, es nem kell semmit atvezetni rajtuk.
    */
   itemLabel?: (item: T) => string | null;
+  /**
+   * EGY ALLAPOT-SOR A FAJLOS LISTA ELEMEI ALATT (nem a kepcsempek alatt), tetszoleges tartalommal. ELHAGYHATO: a tobbi hivo valtozatlan.
+   * Az ICP-eredmeny PDF, tehat a fajlos listaba kerul: itt mondja meg, kiolvasodtak-e az ertekei.
+   */
+  itemStatus?: (item: T) => ReactNode;
   emptyText: string;
 }) {
   const kepek = items.filter(isGalleryImage);
@@ -496,6 +502,7 @@ export function ServiceDocumentGallery<T extends ServiceDocumentGalleryItem>({
                     {formatFileSize(item.sizeBytes)} ·{" "}
                     {formatDateTime(item.createdAt)}
                   </p>
+                  {itemStatus?.(item) ?? null}
                 </div>
                 <div className="flex gap-2">
                   <PilotButton

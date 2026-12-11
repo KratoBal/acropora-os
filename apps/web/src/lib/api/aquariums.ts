@@ -2,6 +2,8 @@ import {
   DOCUMENT_THUMBNAIL_VARIANT,
   DOCUMENT_VARIANT_PARAM,
   type AquariumDocumentRole,
+  type AquariumDocumentSummary,
+  type IcpDocumentReadSummary,
   type OwnedDocumentSummary,
 } from "@acropora/types";
 import type {
@@ -311,7 +313,7 @@ export const aquariumsApi = {
     cannot resolve a helper call inside a template.
   */
   documents(token: string, aquariumId: string, signal?: AbortSignal) {
-    return apiRequest<{ items: OwnedDocumentSummary[] }>(
+    return apiRequest<{ items: AquariumDocumentSummary[] }>(
       `/aquariums/${encodeURIComponent(aquariumId)}/documents`,
       token,
       { signal },
@@ -371,6 +373,14 @@ export const aquariumsApi = {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ caption }),
       },
+    );
+  },
+  /** Reads an ICP_RESULT document again; idempotent (the same report is replaced, never doubled). */
+  readIcpDocument(token: string, aquariumId: string, documentId: string) {
+    return apiRequest<IcpDocumentReadSummary>(
+      `/aquariums/${encodeURIComponent(aquariumId)}/documents/${encodeURIComponent(documentId)}/icp-read`,
+      token,
+      { method: "POST" },
     );
   },
   deleteDocument(token: string, aquariumId: string, documentId: string) {
