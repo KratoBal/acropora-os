@@ -106,6 +106,26 @@ export class AquariumMeasurementsService {
   }
 
   /**
+   * THE WRITE OF AN UNATTENDED SOURCE (the AquaWiz hourly import, card af1c6852): the same row write as `create`, and NO PUSH.
+   *
+   * Balázs, 2026-12-11 16:35 UTC: the hourly readings go into the log "értesítés nélkül". `create` notifies the maintainers of every
+   * new occasion, so an hourly import through it would send twenty-four notices a day per aquarium. This method is the only door
+   * that skips them, named for what it is, so the quiet path is a visible choice at the call site and not a flag that defaults to
+   * quiet. There is no colleague behind it: the actor is null, and the caller states the `source`.
+   *
+   * No access check either: there is no user. The caller (the sync) takes the aquarium from the stored connection, which only accepts
+   * an internal aquarium an admin may write to.
+   */
+  async recordFromIntegration(
+    aquariumId: string,
+    input: CreateAquariumMeasurementDto,
+  ): Promise<{ created: boolean }> {
+    this.rejectFutureMeasuredAt(input.measuredAt);
+    const result = await this.repository.create(aquariumId, input, null);
+    return { created: result.created };
+  }
+
+  /**
    * BELSŐS LÉPÉS -- Balázs 2026-09-25-i döntése a portálra a listát,
    * adatlapot és ÚJ mérést engedte, törlést nem. Lásd
    * `aquariums.service.ts` `update()` fejlécét, ugyanaz a minta.

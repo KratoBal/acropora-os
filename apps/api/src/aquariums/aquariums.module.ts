@@ -82,6 +82,7 @@ import {
       useClass: JevRecommendationCandidateSource,
     },
   ],
-  exports: [AquariumsService],
+  // the measurement service is exported for the AquaWiz import, which writes through its quiet door (`recordFromIntegration`)
+  exports: [AquariumsService, AquariumMeasurementsService],
 })
 export class AquariumsModule {}

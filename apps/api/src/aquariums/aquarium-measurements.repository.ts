@@ -247,7 +247,8 @@ export class AquariumMeasurementsRepository {
   async create(
     aquariumId: string,
     input: CreateAquariumMeasurementDto,
-    actorUserId: string,
+    // null: no colleague recorded this (an unattended source, `recordFromIntegration`): `measuredById` and the domain event's actor stay empty
+    actorUserId: string | null,
   ): Promise<AquariumMeasurementCreateResult> {
     if (input.clientOperationId) {
       const existing = await this.byClientOperationId(
@@ -326,10 +327,12 @@ export class AquariumMeasurementsRepository {
         return rows;
       });
 
-      const actor = await prisma.user.findUnique({
-        where: { id: actorUserId },
-        select: { displayName: true },
-      });
+      const actor = actorUserId
+        ? await prisma.user.findUnique({
+            where: { id: actorUserId },
+            select: { displayName: true },
+          })
+        : null;
       const occasion = groupIntoOccasions(
         created,
         () => actor?.displayName,
