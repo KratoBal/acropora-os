@@ -25,6 +25,7 @@ const USAGE: MediaTaggingUsageToday = {
   limit: 200,
   inputTokens: 30044,
   outputTokens: 3515,
+  scheduledDaily: 100,
 };
 const batch = (
   over: Partial<MediaTaggingBatchSummary>,
@@ -51,6 +52,13 @@ const PROGRESS: MediaTaggingProgress = {
   processed: 68,
   remaining: 412,
   libraryError: null,
+  albums: [
+    {
+      albumId: "00000000-0000-4000-9000-0000000000a1",
+      name: "Címkézésre",
+      assetCount: 480,
+    },
+  ],
 };
 
 beforeEach(() => {
@@ -106,6 +114,7 @@ describe("Címkézés panel", () => {
         processed: 3,
         remaining: null,
         libraryError: "unavailable",
+        albums: [],
       }),
     ).toBe("A fotótár nem válaszolt");
     expect(remainingText({ albumSet: false, processed: 0 })).toBe(

@@ -724,13 +724,42 @@ describe("MediaTagService: the daily ceiling", () => {
       },
     );
     assert.equal((tagger as FakeTagger).calls.length, 1);
-    assert.deepEqual(await service.usageToday(), {
+    assert.deepEqual(await service.usageToday(new Date(), {}), {
       calls: MEDIA_TAGGING_DAILY_CALL_LIMIT,
       inputTokens: 812,
       outputTokens: 95,
       day,
       limit: MEDIA_TAGGING_DAILY_CALL_LIMIT,
+      scheduledDaily: null,
     });
+  });
+
+  it("the scheduled rounds' share is said beside the ceiling: the env's number when the schedule is on, 50 when empty, null when off", async () => {
+    const { service } = setup();
+    const share = async (env: NodeJS.ProcessEnv) =>
+      (await service.usageToday(new Date(), env)).scheduledDaily;
+    assert.equal(
+      await share({
+        MEDIA_TAGGING_ENABLED: "true",
+        MEDIA_TAGGING_DAILY_IMAGES: "100",
+      }),
+      100,
+    );
+    assert.equal(await share({ MEDIA_TAGGING_ENABLED: "true" }), 50);
+    assert.equal(
+      await share({
+        MEDIA_TAGGING_ENABLED: "false",
+        MEDIA_TAGGING_DAILY_IMAGES: "100",
+      }),
+      null,
+    );
+    assert.equal(
+      await share({
+        MEDIA_TAGGING_ENABLED: "true",
+        MEDIA_TAGGING_DAILY_IMAGES: "5000",
+      }),
+      null,
+    );
   });
 
   it("the day is Budapest's: 23:30 UTC on a winter day is already the next day there", () => {

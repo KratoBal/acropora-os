@@ -8,9 +8,15 @@
 export interface MediaTaggingUsageToday {
   day: string;
   calls: number;
+  /** The paid call ceiling of ALL tagging, a day (the code's 200). */
   limit: number;
   inputTokens: number;
   outputTokens: number;
+  /**
+   * The SCHEDULED rounds' own share of the day (`MEDIA_TAGGING_DAILY_IMAGES`, task os-mediatar-cimkezes-albumok): null when the scheduled
+   * tagging is off. It is part of `limit`, not a second ceiling: the panel writes both, so the two numbers are not read as a contradiction.
+   */
+  scheduledDaily: number | null;
 }
 
 /** One scheduled round of `GET /mediatar/tagging/batches` (newest first, 30). */

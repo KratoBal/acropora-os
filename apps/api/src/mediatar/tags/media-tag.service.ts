@@ -50,7 +50,10 @@ import {
   type MediaTagger,
   type MediaTaggerInput,
 } from "./media-tagger.js";
-import { MEDIA_TAGGING_ALBUM } from "./media-tagging.config.js";
+import {
+  MEDIA_TAGGING_ALBUM,
+  mediaTaggingSchedule,
+} from "./media-tagging.config.js";
 import { MediaTaggingAlbums } from "./media-tagging-albums.js";
 
 /**
@@ -312,13 +315,18 @@ export class MediaTagService {
     };
   }
 
-  /** Today's paid calls and tokens against the ceiling. */
-  async usageToday(now: Date = new Date()) {
+  /** Today's paid calls and tokens against the ceiling, and the scheduled rounds' own share of the day (null: the schedule is off). */
+  async usageToday(
+    now: Date = new Date(),
+    environment: NodeJS.ProcessEnv = process.env,
+  ) {
     const day = budapestDay(now);
+    const schedule = mediaTaggingSchedule(environment);
     return {
       ...(await this.tags.usageOf(day)),
       day,
       limit: MEDIA_TAGGING_DAILY_CALL_LIMIT,
+      scheduledDaily: schedule.mode === "on" ? schedule.dailyImages : null,
     };
   }
 
