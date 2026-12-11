@@ -422,7 +422,7 @@ describe("the tagging album (os-mediatar-cimkezes-arc-szuro)", () => {
     );
   });
 
-  it("the scheduler, switched on but with no album, starts no round", () => {
+  it("the scheduler, switched on, starts with or without the default album: the per-album switches decide which albums (since #3418)", () => {
     const saved = {
       MEDIA_TAGGING_ENABLED: process.env.MEDIA_TAGGING_ENABLED,
       MEDIA_TAGGING_ALBUM_ID: process.env.MEDIA_TAGGING_ALBUM_ID,
@@ -430,7 +430,7 @@ describe("the tagging album (os-mediatar-cimkezes-arc-szuro)", () => {
     process.env.MEDIA_TAGGING_ENABLED = "true";
     try {
       for (const [album, starts] of [
-        [undefined, false],
+        [undefined, true],
         [ALBUM, true],
       ] as const) {
         if (album === undefined) delete process.env.MEDIA_TAGGING_ALBUM_ID;
