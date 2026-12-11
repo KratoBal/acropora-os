@@ -58,7 +58,7 @@ describe("icpReadLine", () => {
       }),
     );
     expect(line?.tone).toBe("ok");
-    expect(line?.detail ?? "").toMatch(/341777.*2026-11-02/);
+    expect(line?.detail ?? "").toMatch(/341777.*2026\. 11\. 02\./);
     expect(line?.retry).toBe(false);
   });
 
