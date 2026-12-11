@@ -460,6 +460,41 @@ export interface AquariumMeasurementOccasion {
 
 export interface AquariumMeasurementListResponse {
   occasions: AquariumMeasurementOccasion[];
+  /**
+   * THE NEXT PAGE'S CURSOR (task os-meresnaplo-lapozas): present only when the request asked for a `limit`; the `before` of the next
+   * page (an occasion's `measuredAt`, millisecond ISO with Z), or null on the last page. Without a `limit` the answer is the full list,
+   * exactly as before, and this key is absent.
+   */
+  nextBefore?: string | null;
+}
+
+/**
+ * THE MEASUREMENT LIST'S OPTIONAL QUERY (task os-meresnaplo-lapozas; plan agents/nautilus/atadas/meresnaplo-lapozas-terv.md, barracuda
+ * 70742). The AquaWiz import writes an occasion every hour (about 8700 a year), so the list can be narrowed on the server: by source, by
+ * a `measuredAt` range, and paged by a cursor on `measuredAt` (the occasion's id), newest first. All optional; none given is today's answer.
+ */
+export interface AquariumMeasurementListQuery {
+  source?: "all" | "manual" | "aquawiz";
+  /** ISO time, inclusive */
+  from?: string;
+  /** ISO time, inclusive */
+  to?: string;
+  /** 1..AQUARIUM_MEASUREMENT_LIST_MAX_LIMIT occasions */
+  limit?: number;
+  /** ISO time, exclusive: the previous page's `nextBefore` */
+  before?: string;
+}
+export const AQUARIUM_MEASUREMENT_LIST_MAX_LIMIT = 5000;
+
+/** `GET /aquariums/:id/measurements/latest`: each parameter's most recent value, whatever its source (the calculators' input). */
+export interface AquariumMeasurementLatestValue {
+  parameterCode: AquariumMeasurementParameterCode;
+  value: number;
+  measuredAt: string;
+  source?: string;
+}
+export interface AquariumMeasurementLatestResponse {
+  values: AquariumMeasurementLatestValue[];
 }
 
 /**

@@ -3,11 +3,14 @@ import { randomUUID } from "node:crypto";
 import { ConflictException, Injectable } from "@nestjs/common";
 import { Prisma, prisma } from "@acropora/database";
 import {
+  AQUAWIZ_MEASUREMENT_SOURCE,
   aquariumMeasurementParameter,
+  type AquariumMeasurementLatestResponse,
   type AquariumMeasurementListResponse,
   type AquariumMeasurementOccasion,
   type AquariumMeasurementParameterCode,
   type AquariumMeasurementValue,
+  type MeasurementSourceFilter,
 } from "@acropora/types";
 
 import { isPrismaUniqueConstraintViolation } from "../common/prisma-error.util.js";
@@ -30,6 +33,26 @@ import type { CreateAquariumMeasurementDto } from "./dto/aquarium-measurement.dt
  * eshet egybe ugyanarra az ezredmásodpercre -- ha valaha mégis, az egy
  * MÁSIK, önmagában is mérendő kérdés, nem ennek a körnek a hatóköre.
  */
+
+export interface MeasurementListOptions {
+  source?: MeasurementSourceFilter;
+  from?: Date;
+  to?: Date;
+  limit?: number;
+  before?: Date;
+}
+
+/** The source filter in SQL: the same rule as `matchesMeasurementSource` ("manual" keeps a null source). */
+function sourceWhere(
+  source: MeasurementSourceFilter | undefined,
+): Prisma.AquariumMeasurementWhereInput {
+  if (source === "aquawiz") return { source: AQUAWIZ_MEASUREMENT_SOURCE };
+  if (source === "manual")
+    return {
+      OR: [{ source: null }, { source: { not: AQUAWIZ_MEASUREMENT_SOURCE } }],
+    };
+  return {};
+}
 
 function toValues(
   rows: readonly { parameterCode: string; value: Prisma.Decimal }[],
@@ -141,9 +164,51 @@ export class AquariumMeasurementsRepository {
     });
   }
 
-  async list(aquariumId: string): Promise<AquariumMeasurementListResponse> {
+  /**
+   * THE LIST, OPTIONALLY NARROWED AND PAGED ON THE SERVER (task os-meresnaplo-lapozas; plan agents/nautilus/atadas/meresnaplo-lapozas-terv.md,
+   * barracuda 70742). With NO option it is today's query and today's answer, so an old mobile build and the partner portal are unchanged.
+   *   - `source`: "manual" is every row that is not the AquaWiz import's (a null source included), "aquawiz" only those;
+   *   - `from` / `to`: the `measuredAt` range, inclusive; `before`: exclusive, the previous page's cursor;
+   *   - `limit`: a page of OCCASIONS, not rows. First the `limit + 1` newest distinct `measuredAt` (the occasion's id; the unique index
+   *     (aquariumId, measuredAt, parameterCode) serves it), then the page's rows by the RANGE between its newest and oldest moment (no
+   *     id list), with the same source filter. `nextBefore` is the page's oldest moment when there is more, null when not.
+   * The internal callers (PDF, xlsx, recommendation) call it with no option and keep the full list.
+   */
+  async list(
+    aquariumId: string,
+    options: MeasurementListOptions = {},
+  ): Promise<AquariumMeasurementListResponse> {
+    const where: Prisma.AquariumMeasurementWhereInput = {
+      aquariumId,
+      ...sourceWhere(options.source),
+      ...(options.from || options.to || options.before
+        ? {
+            measuredAt: {
+              ...(options.from ? { gte: options.from } : {}),
+              ...(options.to ? { lte: options.to } : {}),
+              ...(options.before ? { lt: options.before } : {}),
+            },
+          }
+        : {}),
+    };
+    let rowsWhere = where;
+    let nextBefore: string | null | undefined;
+    if (options.limit !== undefined) {
+      const keys = await prisma.aquariumMeasurement.groupBy({
+        by: ["measuredAt"],
+        where,
+        orderBy: { measuredAt: "desc" },
+        take: options.limit + 1,
+      });
+      const page = keys.slice(0, options.limit);
+      if (page.length === 0) return { occasions: [], nextBefore: null };
+      const newest = page[0]!.measuredAt;
+      const oldest = page[page.length - 1]!.measuredAt;
+      nextBefore = keys.length > options.limit ? oldest.toISOString() : null;
+      rowsWhere = { ...where, measuredAt: { gte: oldest, lte: newest } };
+    }
     const rows = await prisma.aquariumMeasurement.findMany({
-      where: { aquariumId },
+      where: rowsWhere,
       orderBy: [{ measuredAt: "desc" }, { createdAt: "asc" }],
     });
     const measuredByIds = [
@@ -166,15 +231,52 @@ export class AquariumMeasurementsRepository {
     const releasedAt = new Map(
       releases.map((r) => [r.measuredAt.toISOString(), r.releasedAt]),
     );
+    const occasions = groupIntoOccasions(rows, (id) => nameById.get(id)).map(
+      (occasion) => {
+        const released = releasedAt.get(occasion.id);
+        return released
+          ? { ...occasion, releasedAt: released.toISOString() }
+          : occasion;
+      },
+    );
+    // the cursor key only when a page was asked for: without a limit the answer keeps today's shape exactly
+    return nextBefore === undefined ? { occasions } : { occasions, nextBefore };
+  }
+
+  /**
+   * EACH PARAMETER'S MOST RECENT VALUE, whatever its source (the calculators' input; plan, point 2). A paged list may hold nothing but
+   * AquaWiz KH and pH; this answers the calcium and the magnesium too. The newest moment per parameter by `groupBy` (the index
+   * (aquariumId, parameterCode, measuredAt) serves it), then those rows.
+   */
+  async latest(aquariumId: string): Promise<AquariumMeasurementLatestResponse> {
+    const newest = await prisma.aquariumMeasurement.groupBy({
+      by: ["parameterCode"],
+      where: { aquariumId },
+      _max: { measuredAt: true },
+    });
+    const keys = newest.flatMap((g) =>
+      g._max.measuredAt
+        ? [{ parameterCode: g.parameterCode, measuredAt: g._max.measuredAt }]
+        : [],
+    );
+    if (keys.length === 0) return { values: [] };
+    const rows = await prisma.aquariumMeasurement.findMany({
+      where: { aquariumId, OR: keys },
+      select: {
+        parameterCode: true,
+        value: true,
+        measuredAt: true,
+        source: true,
+      },
+      orderBy: { parameterCode: "asc" },
+    });
     return {
-      occasions: groupIntoOccasions(rows, (id) => nameById.get(id)).map(
-        (occasion) => {
-          const released = releasedAt.get(occasion.id);
-          return released
-            ? { ...occasion, releasedAt: released.toISOString() }
-            : occasion;
-        },
-      ),
+      values: rows.map((row) => ({
+        parameterCode: row.parameterCode as AquariumMeasurementParameterCode,
+        value: row.value.toNumber(),
+        measuredAt: row.measuredAt.toISOString(),
+        ...(row.source ? { source: row.source } : {}),
+      })),
     };
   }
 
