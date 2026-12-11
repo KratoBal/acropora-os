@@ -280,13 +280,17 @@ describe("MediatarPage: the results", () => {
     );
     const first = render(<MediatarPage />);
     expect(await screen.findByText("több mint 48 találat")).toBeTruthy();
-    // the pager offers the next page
+    // the pager offers the next page, and does NOT call the pages known so far a total: "1. oldal", never "1. / 2 oldal" (card 4ddd7996)
     expect(screen.getByRole("button", { name: /Következő/ })).toBeTruthy();
+    expect(screen.getAllByText("1. oldal").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/1\. \/ 2 oldal/)).toBeNull();
     first.unmount();
     api.search.mockResolvedValue(result([asset(1), asset(2)], 50, { page: 2 }));
     render(<MediatarPage />);
     expect(await screen.findByText("50 találat")).toBeTruthy();
     expect(screen.queryByText(/több mint/)).toBeNull();
+    // the last page knows the total, so the pager says it: "2. / 2 oldal"
+    expect(screen.getAllByText("2. / 2 oldal").length).toBeGreaterThan(0);
   });
 
   it("the filters in the URL become the search request", async () => {
