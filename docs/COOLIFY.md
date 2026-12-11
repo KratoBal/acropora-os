@@ -64,7 +64,7 @@ only covers where each group of variables goes.
   `http://acropora-api:3001` — not the public domain, and not through
   TLS internally).
 - Mark every credential (`UNAS_API_KEY`, `UNAS_CREDENTIAL_MASTER_KEY_V*`,
-  `NAV_CREDENTIAL_MASTER_KEY_V*`, all `NAV_TECHNICAL_USER_*`,
+  `NAV_CREDENTIAL_MASTER_KEY_V*`, `AQUAWIZ_CREDENTIAL_MASTER_KEY_V*`, all `NAV_TECHNICAL_USER_*`,
   `NAV_SOFTWARE_DEV_TAX_NUMBER`) as a Coolify **secret**, not a plain
   environment variable, so it's masked in the UI and build logs.
 - If `web` ever gains `NEXT_PUBLIC_*` variables, they must be passed as
