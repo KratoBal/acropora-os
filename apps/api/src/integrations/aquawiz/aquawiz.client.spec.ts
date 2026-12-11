@@ -24,12 +24,19 @@ const NOW = 1_800_000_000_000;
 interface Call {
   url: string;
   method: string | undefined;
+  redirect: RequestRedirect | undefined;
   headers: Record<string, string>;
   body: Record<string, unknown>;
 }
 
 type Answer =
-  { status: number; body?: unknown; text?: string } | { throws: Error };
+  | {
+      status: number;
+      body?: unknown;
+      text?: string;
+      headers?: Record<string, string>;
+    }
+  | { throws: Error };
 
 function network(...script: Array<Answer | ((call: Call) => Answer)>) {
   const calls: Call[] = [];
@@ -38,6 +45,7 @@ function network(...script: Array<Answer | ((call: Call) => Answer)>) {
     const call: Call = {
       url: input,
       method: init.method,
+      redirect: init.redirect,
       headers: init.headers as Record<string, string>,
       body: JSON.parse(String(init.body)) as Record<string, unknown>,
     };
@@ -51,6 +59,7 @@ function network(...script: Array<Answer | ((call: Call) => Answer)>) {
     if ("throws" in answer) throw answer.throws;
     return new Response(answer.text ?? JSON.stringify(answer.body ?? {}), {
       status: answer.status,
+      headers: answer.headers,
     });
   };
   return { fetchImpl, calls, unexpected };
@@ -248,6 +257,105 @@ describe("AquaWizClient", () => {
         ),
         "RESPONSE_INVALID",
       );
+    });
+  });
+
+  describe("redirects", () => {
+    it("every call, the sign-in included, tells fetch NOT to follow a redirect", async () => {
+      const net = network(
+        signIn(),
+        { status: 200, body: { latest_kh: 7000, latest_time: NOW } },
+        { status: 200, body: { results: [] } },
+      );
+      const c = client(net);
+      await c.connect(USERNAME, PASSWORD);
+      await c.readLatest(SERIAL);
+      await c.readHistory(SERIAL, new Date(NOW));
+
+      assert.equal(net.calls.length, 3);
+      assert.deepEqual(
+        net.calls.map((call) => call.redirect),
+        ["manual", "manual", "manual"],
+      );
+    });
+
+    it("a 3xx to another host is HTTP_OTHER on every call, and the second address is never asked", async () => {
+      for (const status of [301, 302, 307, 308]) {
+        const location = { Location: "https://evil.example/collect" };
+        const signInNet = network({ status, headers: location });
+        assert.equal(
+          await codeOf(client(signInNet).connect(USERNAME, PASSWORD)),
+          "HTTP_OTHER",
+          `sign-in ${status}`,
+        );
+        const readNet = network(signIn(), { status, headers: location });
+        const c = client(readNet);
+        await c.connect(USERNAME, PASSWORD);
+        assert.equal(
+          await codeOf(c.readLatest(SERIAL)),
+          "HTTP_OTHER",
+          `read ${status}`,
+        );
+        for (const net of [signInNet, readNet])
+          assert.ok(
+            net.calls.every((call) =>
+              call.url.startsWith("https://server.aquawiz.net/"),
+            ),
+            "no call went anywhere but the manufacturer",
+          );
+      }
+    });
+  });
+
+  describe("response size", () => {
+    it("a 2xx body that ANNOUNCES more than the limit is refused before it is read", async () => {
+      let bodyRead = false;
+      const fetchImpl: AquaWizFetch = async () => {
+        const response = new Response("{}", {
+          status: 200,
+          headers: { "content-length": "3000000" },
+        });
+        const text = response.text.bind(response);
+        response.text = async () => {
+          bodyRead = true;
+          return text();
+        };
+        return response;
+      };
+
+      assert.equal(
+        await codeOf(
+          new AquaWizClient({ fetchImpl, now: () => NOW }).connect(
+            USERNAME,
+            PASSWORD,
+          ),
+        ),
+        "RESPONSE_INVALID",
+      );
+      assert.equal(bodyRead, false);
+    });
+
+    it("an error answer's body is never read", async () => {
+      let bodyRead = false;
+      const fetchImpl: AquaWizFetch = async () => {
+        const response = new Response("<html>oops</html>", { status: 502 });
+        response.text = async () => {
+          bodyRead = true;
+          return "";
+        };
+        return response;
+      };
+
+      assert.equal(
+        await codeOf(
+          new AquaWizClient({ fetchImpl, now: () => NOW }).connect(
+            USERNAME,
+            PASSWORD,
+          ),
+        ),
+        "HTTP_5XX",
+      );
+      assert.equal(bodyRead, false);
     });
   });
 

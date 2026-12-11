@@ -19,6 +19,10 @@
  *
  * SECRETS: the password and the token live in private fields of one client object. Errors carry a CODE and nothing else: not the URL,
  * not the request body, not the response text, not the wrapped network error (which can quote the URL).
+ *
+ * REDIRECTS ARE NOT FOLLOWED (`redirect: "manual"` on every call; barracuda, #3433). The closed server list only fixes the FIRST hop:
+ * `fetch` follows a 307 or 308 by default and sends the same POST body, the sign-in body with the password in it, to whatever address the
+ * answer names. A 3xx is therefore an answer like any other non-2xx one: HTTP_OTHER, its body never read.
  */
 
 export const AQUAWIZ_SERVERS = {
@@ -369,11 +373,19 @@ export class AquaWizClient {
         method: "POST",
         headers,
         body: JSON.stringify(body),
+        redirect: "manual",
         signal: AbortSignal.timeout(this.#timeoutMs),
       });
       status = response.status;
+      // A non-2xx answer is judged by its status alone: its body is not even read. And a 2xx body that announces itself as too large is
+      // refused before it is read (the length is checked again after, for an answer that does not announce one).
+      if (status < 200 || status >= 300) return { status, data: {} };
+      const announced = Number(response.headers.get("content-length"));
+      if (Number.isFinite(announced) && announced > MAX_RESPONSE_CHARS)
+        throw new AquaWizClientError("RESPONSE_INVALID");
       text = await response.text();
     } catch (error) {
+      if (error instanceof AquaWizClientError) throw error;
       // The wrapped error is dropped on purpose: a network error can quote the URL, and nothing of the exchange may leave this module.
       const name = (error as { name?: unknown } | null)?.name;
       throw new AquaWizClientError(
@@ -382,8 +394,6 @@ export class AquaWizClient {
           : "NETWORK_FAILED",
       );
     }
-    // A non-2xx answer is judged by its status alone: its body is never parsed, so a body that echoes the request cannot travel.
-    if (status < 200 || status >= 300) return { status, data: {} };
     if (text.length > MAX_RESPONSE_CHARS)
       throw new AquaWizClientError("RESPONSE_INVALID");
     let parsed: unknown;
