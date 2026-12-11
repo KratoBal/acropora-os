@@ -216,7 +216,7 @@ export function WorksheetDocuments({
                   ref={fileInput}
                   type="file"
                   multiple
-                  hidden
+                  className="hidden"
                   data-testid="worksheet-upload-input"
                   accept={uploadAccept(["jpeg", "png", "pdf"])}
                   onChange={(event) => {
