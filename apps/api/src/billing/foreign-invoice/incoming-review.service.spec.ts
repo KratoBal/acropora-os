@@ -18,6 +18,7 @@ import {
 } from "../incoming-billing-documents.js";
 import {
   approvalProblems,
+  AUTO_APPROVAL_SKIPPED_PREFIX,
   DuplicateIncomingError,
   IncomingReviewService,
   mergedSources,
@@ -97,6 +98,8 @@ function harness(input: {
   failSourceFor?: string[];
   /** the lookup of verified readings by supplier fails (the database read throws) */
   failKnownLookup?: boolean;
+  /** NAV rows (the automatic approval's NAV basis); none by default */
+  nav?: Row[];
 }) {
   const feed: Row[] = [...(input.feed ?? [])];
   const readings: Row[] = [...(input.readings ?? [])];
@@ -234,6 +237,9 @@ function harness(input: {
         readings[index] = { ...readings[index], ...args.data };
         return readings[index];
       },
+    },
+    navIncomingInvoice: {
+      findMany: async () => input.nav ?? [],
     },
     auditLog: {
       create: async ({ data }: { data: Row }) => {
@@ -937,6 +943,100 @@ describe("readings superseded by a regular row", () => {
     const report = await h.service.retireSuperseded({ apply: true });
     assert.equal(report.retired, 1);
     assert.ok(h.readings.some((row) => row.documentId === "in-feed"));
+  });
+});
+
+/*
+  WHY THE AUTOMATIC APPROVAL LEFT A ROW TO A PERSON, ON THE REVIEW PAGE (card cf8b96b0, acrobot 70777). The OpenAI case: a 5.00 USD invoice
+  paid by a forint card charge whose original amount the bank gave in EUR (4.57). WHAT TURNS IT RED: the page not saying why (the reviewer
+  guesses); saying it for a row the approval would let through, or for an approved row.
+*/
+describe("the review page names why the automatic approval skipped the row", () => {
+  const openai = (state = "TO_REVIEW"): Row => ({
+    id: "r-openai",
+    documentId: "mail-1",
+    state,
+    supplierName: "OpenAI OpCo, LLC",
+    supplierTaxNumber: null,
+    supplierEuTaxNumber: "EU372041333",
+    documentNumber: "20D3D94E-0004",
+    issueDate: new Date("2026-11-20T00:00:00Z"),
+    fulfillmentDate: null,
+    dueDate: new Date("2026-11-20T00:00:00Z"),
+    currency: "USD",
+    netAmount: new Prisma.Decimal("5.00"),
+    vatAmount: new Prisma.Decimal("0"),
+    grossAmount: new Prisma.Decimal("5.00"),
+    sources: {
+      netAmount: "TEXT",
+      vatAmount: "REVERSE_CHARGE",
+      grossAmount: "TEXT",
+      supplierName: "TEXT",
+    },
+    warnings: [],
+    hasText: true,
+    readAt: new Date("2026-11-30T19:34:46Z"),
+    reviewedByUserId: null,
+    updatedAt: new Date("2026-11-30T19:34:46Z"),
+  });
+  const paid = (original: { amount: string; currency: string }) =>
+    pairing(
+      {
+        number: "20D3D94E-0004",
+        currency: "USD",
+        supplierName: "OpenAI OpCo, LLC",
+      },
+      {
+        debits: [
+          {
+            bookingDate: "2026-11-23",
+            amount: "1729",
+            currency: "HUF",
+            original,
+          },
+        ],
+      },
+    );
+
+  it("a USD invoice paid by a EUR card charge: the page says the bank did not confirm a USD amount", async () => {
+    const h = harness({
+      pairings: [paid({ amount: "4.57", currency: "EUR" })],
+      files: {},
+      readings: [openai()],
+    });
+    const review = await h.service.review("mailbox:mail-1");
+    assert.equal(review.state, "TO_REVIEW");
+    assert.equal(
+      review.warnings.at(-1),
+      `${AUTO_APPROVAL_SKIPPED_PREFIX} a terhelés devizája nem USD, és a bank nem közölt USD összeget`,
+    );
+    assert.deepEqual(h.writes, []);
+  });
+
+  it("the control: a charge whose original is the invoice's 5.00 USD would be approved, so no such line", async () => {
+    const h = harness({
+      pairings: [paid({ amount: "5.00", currency: "USD" })],
+      files: {},
+      readings: [openai()],
+    });
+    const review = await h.service.review("mailbox:mail-1");
+    assert.ok(
+      !review.warnings.some((w) => w.startsWith(AUTO_APPROVAL_SKIPPED_PREFIX)),
+      review.warnings.join(" | "),
+    );
+  });
+
+  it("an approved row says nothing about the automatic approval", async () => {
+    const h = harness({
+      pairings: [paid({ amount: "4.57", currency: "EUR" })],
+      files: {},
+      readings: [openai("VERIFIED")],
+    });
+    const review = await h.service.review("mailbox:mail-1");
+    assert.equal(review.state, "VERIFIED");
+    assert.ok(
+      !review.warnings.some((w) => w.startsWith(AUTO_APPROVAL_SKIPPED_PREFIX)),
+    );
   });
 });
 
