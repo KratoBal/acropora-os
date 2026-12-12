@@ -20,6 +20,13 @@ export type ParcelDestination =
       pointId: string;
       /** MPL only: a Postapont or a parcel locker picks the Packli service (default Postapont). */
       pointKind?: "postapont" | "locker";
+      /**
+       * MPL through the Posta only: the point's type at the Posta (PM post office, PP Postapont, CS parcel locker), its delivery mode;
+       * stored on the order by the shop (commerce #978).
+       */
+      postaPointType?: "PM" | "PP" | "CS";
+      /** MPL through the Posta only: the point's own address (the Posta's delivery address with the pickup site). */
+      pointAddress?: { zip: string; city: string; address: string };
     }
   | { kind: "home"; zip: string; city: string; address: string };
 

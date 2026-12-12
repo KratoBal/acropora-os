@@ -34,6 +34,21 @@ describe("the courier mode line at start-up", () => {
     );
   });
 
+  it("names the Posta connection and its own mode when the switch says posta", () => {
+    assert.equal(
+      carrierModeLine({
+        MPL_CARRIER_SOURCE: "posta",
+        MPL_API_MODE: "test",
+        PACKLI_API_MODE: "live",
+      }),
+      "Futár mód: foxpost=stub, gls=stub, mpl=posta test",
+    );
+    assert.equal(
+      carrierModeLine({ MPL_CARRIER_SOURCE: "posta" }),
+      "Futár mód: foxpost=stub, gls=stub, mpl=posta stub",
+    );
+  });
+
   // the stand-in is not shaped like any provider's key: the image's secret scan flagged an sk_live_ shaped one (#2856 CI)
   it("a value that is not a mode word is not written, only its length", () => {
     const line = carrierModeLine({
