@@ -1,3 +1,5 @@
+import type { SupplierAccountFillPlanResponse } from "@acropora/types";
+
 /**
  * A HIÁNYZÓ SZÁLLÍTÓI BANKSZÁMLASZÁM KITÖLTÉSÉNEK DÖNTÉSE (acrobot 58553, kártya 4900497b; Lejáró számlák). TISZTA FÜGGVÉNY: az adatbázishoz nem nyúl, a betöltő (`...fill.loader.ts`)
  * adja a szállítónkénti bemenetet, a parancs (`...fill.cli.ts`) csak bekötés.
@@ -137,20 +139,64 @@ const last4 = (account: string) => account.slice(-4);
  * A JELÖLT FORRÁSAI ÉS EGYÉRTELMŰSÉGE SZÁLLÍTÓNKÉNT (acrobot 70834): hány bizonyíték jött PDF-ből, kézi párból és szabály-párból, és hány KÜLÖNBÖZŐ számlaszámot adnak együtt. Csak darabszám,
  * számlaszám nem. A „már van számlaszáma” szállítónál nincs mit egyértelműsíteni, ott semmi nem íródik ki.
  */
+function evidenceCounts(supplier: FillSupplierInput) {
+  const rule = supplier.debit.filter((e) => e.via === "RULE_PAIR").length;
+  return {
+    pdf: supplier.pdf.length,
+    manualPair: supplier.debit.length - rule,
+    rulePair: rule,
+    distinctAccounts: new Set([
+      ...supplier.pdf.map((e) => e.account),
+      ...supplier.debit.map((e) => e.account),
+    ]).size,
+  };
+}
+
 function evidenceNote(
   supplier: FillSupplierInput,
   verdict: FillVerdict,
 ): string {
   if (verdict.state === "HAS_ACCOUNT") return "";
-  const pdf = supplier.pdf.length;
-  const rule = supplier.debit.filter((e) => e.via === "RULE_PAIR").length;
-  const manual = supplier.debit.length - rule;
-  if (pdf + rule + manual === 0) return " | források: nincs";
-  const distinct = new Set([
-    ...supplier.pdf.map((e) => e.account),
-    ...supplier.debit.map((e) => e.account),
-  ]).size;
-  return ` | források: PDF ${pdf}, kézi pár ${manual}, szabály-pár ${rule}; ${distinct === 1 ? "egyértelmű (1 számlaszám)" : `NEM egyértelmű (${distinct} különböző számlaszám)`}`;
+  const { pdf, manualPair, rulePair, distinctAccounts } =
+    evidenceCounts(supplier);
+  if (pdf + rulePair + manualPair === 0) return " | források: nincs";
+  return ` | források: PDF ${pdf}, kézi pár ${manualPair}, szabály-pár ${rulePair}; ${distinctAccounts === 1 ? "egyértelmű (1 számlaszám)" : `NEM egyértelmű (${distinctAccounts} különböző számlaszám)`}`;
+}
+
+/**
+ * A SZÁRAZ TERV JSON-BAN (a csak olvasó végponthoz, acrobot 70877): ugyanaz az ítélet és ugyanaz a forrás-számlálás, mint a szöveges riportban. A számlaszámból csak az utolsó négy jegy, a bizonyítékok
+ * azonosítói és a PDF-ek szövege nem kerül ki.
+ */
+export function fillPlanReport(
+  plan: FillPlan,
+): SupplierAccountFillPlanResponse {
+  return {
+    suppliers: plan.rows.length,
+    write: plan.write,
+    hold: plan.hold,
+    hasAccount: plan.hasAccount,
+    conflict: plan.conflict,
+    none: plan.none,
+    rowsFilled: plan.rowsFilled,
+    rows: plan.rows.map(({ supplier, verdict }) => {
+      const kind = supplier.key.split(":")[0];
+      const candidate =
+        verdict.state === "WRITE" || verdict.state === "HOLD" ? verdict : null;
+      return {
+        supplierName: supplier.name,
+        keyKind: kind === "hu" || kind === "eu" ? kind : "name",
+        targetRows: supplier.targetRows,
+        state: verdict.state,
+        holdReason: verdict.state === "HOLD" ? verdict.reason : null,
+        candidateSource: candidate ? candidate.source : null,
+        candidateLast4: candidate ? last4(candidate.account) : null,
+        existingDistinct:
+          verdict.state === "HAS_ACCOUNT" ? verdict.distinct : null,
+        conflictDistinct: verdict.state === "CONFLICT" ? verdict.count : null,
+        evidence: evidenceCounts(supplier),
+      };
+    }),
+  };
 }
 
 /** A riport: a számlaszámból csak a vége, a szállító neve és a kulcs fajtája szerepel. */

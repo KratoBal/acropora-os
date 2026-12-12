@@ -558,11 +558,11 @@ export class MissingInvoicesService {
   }
 
   /**
-   * A SZÁLLÍTÓNAK FIZETETT, SZABÁLLYAL PÁROSÍTOTT TERHELÉSEK (a szállítói bankszámlaszám kitöltés bizonyítéka, kártya 4900497b). Csak olvas, ugyanabból a számításból, mint a lista;
+   * A SZÁLLÍTÓNAK FIZETETT, SZABÁLLYAL PÁROSÍTOTT TERHELÉSEK (a szállítói bankszámlaszám kitöltés bizonyítéka, kártya 4900497b). Csak olvas: az ÍRÁS NÉLKÜLI számításból (`computeReadOnly`), így egy olvasó GET is hívhatja;
    * a válogatás szabályai és az indoklásuk: `paired-supplier-debits.ts`.
    */
   async pairedSupplierDebits(): Promise<PairedSupplierDebit[]> {
-    const computed = await this.compute();
+    const computed = await this.computeReadOnly();
     return pairedSupplierDebits(
       computed.classified.flatMap(({ debit }) => {
         const outcome = computed.outcomes.get(debit.id);
@@ -1718,7 +1718,20 @@ export class MissingInvoicesService {
     return byQuery ? { code: byQuery.code, detail: byQuery.detail } : null;
   }
 
-  private async compute(): Promise<Computed> {
+  private compute(): Promise<Computed> {
+    return this.computeWith(true);
+  }
+
+  /**
+   * A SZÁMÍTÁS ÍRÁS NÉLKÜL (kártya 4900497b, a kitöltési terv végpontja): ugyanaz a számítás, de a postafiókos dokumentumok vevő-ítéletét (`checkPayees` → `setPayee`) NEM számolja ki és nem tárolja.
+   * Egy olvasó (asszisztens) GET ezért elérheti. Az eltérés csak a még nem ellenőrzött (UNKNOWN vevős), nem NAV-forrású dokumentumokat érinti: azok jelöltként maradnak, és egy ilyen dokumentum
+   * elvihet egy párt a NAV-számla elől; a szállítói számlaszám bizonyítéka (`paired-supplier-debits.ts`) ezt csak szűkíti (nem NAV-forrású pár kimarad), kitalált párt nem ad.
+   */
+  private computeReadOnly(): Promise<Computed> {
+    return this.computeWith(false);
+  }
+
+  private async computeWith(checkPayeesToo: boolean): Promise<Computed> {
     const [accountRows, debits, credits, coverage, manual, ownRows] =
       await Promise.all([
         this.repository.accounts(),
@@ -1769,7 +1782,8 @@ export class MissingInvoicesService {
     // minden forrás, aminek a vevője még nincs kiszámolva (payeeCheck NULL):
     // a postafiók lustán, és a cégnév-szabály előtti NOT_COMPANY sorok is,
     // amiket a 20261001000800 migráció visszaállított (acrobot 25640)
-    await this.checkPayees(loaded.filter((d) => d.payee === "UNKNOWN"));
+    if (checkPayeesToo)
+      await this.checkPayees(loaded.filter((d) => d.payee === "UNKNOWN"));
 
     const ownAccounts = new Set(
       accountRows.map((a) => normalizeAccount(a.accountNumber)),
