@@ -101,6 +101,10 @@ const PDF_MAGIC = Buffer.from("%PDF-");
 /** a nettó + ÁFA és a bruttó közti kerekítési tűrés, mint az olvasóban */
 const SUM_TOLERANCE = new Prisma.Decimal("0.02");
 
+/** The review page's warning when the automatic approval left the row to a person; the reason follows it (card cf8b96b0). */
+export const AUTO_APPROVAL_SKIPPED_PREFIX =
+  "Automatikus jóváhagyás nem történt:";
+
 const asDate = (value: string | null) =>
   value === null ? null : new Date(`${value}T00:00:00.000Z`);
 const asDecimal = (value: string | null) =>
@@ -307,7 +311,92 @@ export class IncomingReviewService {
     }
     const { pairing } = await this.pairingOf(documentId, false, pairings);
     const computed = stored ? null : await this.computeReading(pairing);
-    return this.view(pairing, stored, computed);
+    const page = this.view(pairing, stored, computed);
+    /*
+      WHY THE AUTOMATIC APPROVAL LEFT THIS ROW TO A PERSON (card cf8b96b0, acrobot 70777): the scheduled run logged only counts, and this
+      page said "no warning", so the reviewer had to guess (OpenAI: a USD invoice paid by a EUR card charge) and the fleet had to measure.
+      The same decision the run makes, on the same inputs, computed now (so it is never stale), as the page's last warning.
+    */
+    if (stored?.state === "TO_REVIEW") {
+      const decision = this.autoApprovalOf(
+        pairing,
+        stored,
+        await this.navConfirmations(
+          stored.documentNumber ? [stored.documentNumber] : [],
+        ),
+        await this.humanVerifiedSuppliers(),
+      );
+      if (!decision.approve)
+        page.warnings = [
+          ...page.warnings,
+          `${AUTO_APPROVAL_SKIPPED_PREFIX} ${decision.reason}`,
+        ];
+    }
+    return page;
+  }
+
+  /** The automatic approval's decision for one TO_REVIEW reading: the batch run and the review page ask the same function. */
+  private autoApprovalOf(
+    pairing: DocumentPairing,
+    reading: StoredReading,
+    confirmations: NavConfirmation[],
+    humanVerified: VerifiedSupplierRow[],
+  ) {
+    const values = storedValues(reading);
+    const sources = (reading.sources ?? {}) as ForeignReading["sources"];
+    return autoApproval({
+      values,
+      sources,
+      kind: pairing.kind,
+      debits: pairing.debits,
+      nav: confirmations,
+      problems: approvalProblems,
+      nameConflict:
+        sources.supplierName === "TEXT"
+          ? (supplierNameConflict(humanVerified, values)?.name ?? null)
+          : null,
+    });
+  }
+
+  /** The NAV rows that confirm (or contradict) these invoice numbers, the modifications and cancellations included. */
+  private async navConfirmations(
+    numbers: readonly string[],
+  ): Promise<NavConfirmation[]> {
+    if (numbers.length === 0) return [];
+    const nav = await this.database.navIncomingInvoice.findMany({
+      // the modifications and cancellations too: they refer to the number through originalInvoiceNumber
+      where: {
+        OR: [
+          { navInvoiceNumber: { in: [...numbers] } },
+          { originalInvoiceNumber: { in: [...numbers] } },
+        ],
+      },
+      select: {
+        navInvoiceNumber: true,
+        supplierTaxNumber: true,
+        supplierName: true,
+        invoiceIssueDate: true,
+        invoiceDeliveryDate: true,
+        invoiceOperation: true,
+        originalInvoiceNumber: true,
+        currency: true,
+        invoiceNetAmount: true,
+        invoiceVatAmount: true,
+      },
+    });
+    return nav.map((row) => ({
+      navInvoiceNumber: row.navInvoiceNumber,
+      supplierTaxNumber: row.supplierTaxNumber,
+      supplierName: row.supplierName,
+      invoiceIssueDate: row.invoiceIssueDate.toISOString().slice(0, 10),
+      invoiceDeliveryDate:
+        row.invoiceDeliveryDate?.toISOString().slice(0, 10) ?? null,
+      currency: row.currency,
+      netAmount: row.invoiceNetAmount?.toFixed(2) ?? null,
+      vatAmount: row.invoiceVatAmount?.toFixed(2) ?? null,
+      operation: row.invoiceOperation,
+      originalInvoiceNumber: row.originalInvoiceNumber,
+    }));
   }
 
   /** A javított mezők mentése, jóváhagyás nélkül. */
@@ -541,42 +630,7 @@ export class IncomingReviewService {
           .filter((n): n is string => !!n),
       ),
     ];
-    const nav = numbers.length
-      ? await this.database.navIncomingInvoice.findMany({
-          // the modifications and cancellations too: they refer to the number through originalInvoiceNumber
-          where: {
-            OR: [
-              { navInvoiceNumber: { in: numbers } },
-              { originalInvoiceNumber: { in: numbers } },
-            ],
-          },
-          select: {
-            navInvoiceNumber: true,
-            supplierTaxNumber: true,
-            supplierName: true,
-            invoiceIssueDate: true,
-            invoiceDeliveryDate: true,
-            invoiceOperation: true,
-            originalInvoiceNumber: true,
-            currency: true,
-            invoiceNetAmount: true,
-            invoiceVatAmount: true,
-          },
-        })
-      : [];
-    const confirmations: NavConfirmation[] = nav.map((row) => ({
-      navInvoiceNumber: row.navInvoiceNumber,
-      supplierTaxNumber: row.supplierTaxNumber,
-      supplierName: row.supplierName,
-      invoiceIssueDate: row.invoiceIssueDate.toISOString().slice(0, 10),
-      invoiceDeliveryDate:
-        row.invoiceDeliveryDate?.toISOString().slice(0, 10) ?? null,
-      currency: row.currency,
-      netAmount: row.invoiceNetAmount?.toFixed(2) ?? null,
-      vatAmount: row.invoiceVatAmount?.toFixed(2) ?? null,
-      operation: row.invoiceOperation,
-      originalInvoiceNumber: row.originalInvoiceNumber,
-    }));
+    const confirmations = await this.navConfirmations(numbers);
     const report: AutoApproveReport = {
       considered: pending.length,
       approvable: 0,
@@ -588,19 +642,12 @@ export class IncomingReviewService {
     const humanVerified = await this.humanVerifiedSuppliers();
     for (const { pairing, reading } of pending) {
       const values = storedValues(reading);
-      const sources = (reading.sources ?? {}) as ForeignReading["sources"];
-      const decision = autoApproval({
-        values,
-        sources,
-        kind: pairing.kind,
-        debits: pairing.debits,
-        nav: confirmations,
-        problems: approvalProblems,
-        nameConflict:
-          sources.supplierName === "TEXT"
-            ? (supplierNameConflict(humanVerified, values)?.name ?? null)
-            : null,
-      });
+      const decision = this.autoApprovalOf(
+        pairing,
+        reading,
+        confirmations,
+        humanVerified,
+      );
       const base = {
         documentId: pairing.document.id,
         number: values.documentNumber,
