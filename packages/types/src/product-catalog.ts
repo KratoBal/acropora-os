@@ -288,6 +288,25 @@ export interface ProductUpdateInput {
   nemetNev?: string | null;
 }
 
+/**
+ * AZ OS "ÚJ TERMÉK" ŰRLAPJÁNAK BEMENETE (`POST /products`; Balázs, 2026-12-12 12:27 UTC, kártya 94f8e5d0): a termék és az egyetlen változata. Az első körben csak boltban (pénztár) eladott,
+ * készlet nélküli termék megy ezen az úton (`stockTracked: false`, webshopDraft nélkül); a szerver a cikkszámot adja (`ACR-L-`), a webshopot kihagyja, és az eladhatóságot magától soha nem állítja.
+ */
+export interface ProductCreateInput {
+  name: string;
+  productType: "PHYSICAL" | "SERVICE" | "LIVESTOCK";
+  description?: string;
+  brandId?: string;
+  primaryCategoryId?: string;
+  /** a változat saját bruttó eladási ára, EGÉSZ forint szövegként (a szerver ugyanazt a szabályt ellenőrzi, mint az ár-szerkesztőnél) */
+  sellingGrossPrice?: string;
+  /** 27, 18 vagy 5 */
+  vatRate?: number;
+  unit?: string;
+  stockTracked?: boolean;
+  webshopDraft?: boolean;
+}
+
 export interface ProductListResponse {
   items: ProductListItem[];
   pagination: {
