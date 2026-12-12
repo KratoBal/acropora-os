@@ -56,6 +56,7 @@ const configured: AquaWizConnectionView = {
   aquariumId: "aq-home",
   passwordSet: true,
   modifiedAt: "2026-12-11T20:00:00.000Z",
+  credentialKey: "CONFIGURED",
 };
 
 const empty: AquaWizConnectionView = {
@@ -64,6 +65,7 @@ const empty: AquaWizConnectionView = {
   aquariumId: null,
   passwordSet: false,
   modifiedAt: null,
+  credentialKey: "CONFIGURED",
 };
 
 const syncOff: AquaWizSyncStatusView = {
@@ -222,6 +224,51 @@ describe("AquaWizConnectionSettingsPage", () => {
     expect(
       await screen.findByText("A tárolt AquaWiz jelszó törölve."),
     ).toBeInTheDocument();
+  });
+
+  it("without the server's key the page says why up front, names the sync switch, and the save button stays off (card bcd5481e)", async () => {
+    api.get.mockResolvedValue({ ...empty, credentialKey: "NOT_CONFIGURED" });
+    render(<AquaWizConnectionSettingsPage />);
+    const alert = await screen.findByText(
+      "Az AquaWiz beállítás most nem menthető",
+    );
+    const box = alert.closest('[role="alert"]')!;
+    expect(box).toHaveTextContent(
+      "Hiányzik a szerveroldali AquaWiz titkosítási kulcs",
+    );
+    // the sync status loads after the view: the sentence comes with it
+    await waitFor(() =>
+      expect(box).toHaveTextContent("A szinkron sincs bekapcsolva"),
+    );
+
+    fireEvent.change(screen.getByLabelText("AquaWiz jelszó"), {
+      target: { value: "uj-jelszo" },
+    });
+    const save = screen.getByRole("button", { name: "Mentés" });
+    expect(save).toBeDisabled();
+    fireEvent.click(save);
+    expect(api.update).not.toHaveBeenCalled();
+  });
+
+  it("an invalid key is named as invalid; with the sync on, the sync sentence is left out", async () => {
+    api.get.mockResolvedValue({ ...configured, credentialKey: "INVALID" });
+    api.syncStatus.mockResolvedValue({ ...syncOff, enabled: true });
+    render(<AquaWizConnectionSettingsPage />);
+    const box = (
+      await screen.findByText("Az AquaWiz beállítás most nem menthető")
+    ).closest('[role="alert"]')!;
+    // the switch's badge shows the sync status is in, so a missing sentence is not an early read
+    await screen.findByText("Bekapcsolva");
+    expect(box).toHaveTextContent("titkosítási kulcs érvénytelen");
+    expect(box).not.toHaveTextContent("A szinkron sincs bekapcsolva");
+  });
+
+  it("with the key there, no such notice", async () => {
+    render(<AquaWizConnectionSettingsPage />);
+    await screen.findByText("Teljesen beállítva");
+    expect(
+      screen.queryByText("Az AquaWiz beállítás most nem menthető"),
+    ).toBeNull();
   });
 
   it("shows an API error code as a Hungarian sentence", async () => {
