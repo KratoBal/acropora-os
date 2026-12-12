@@ -177,6 +177,8 @@ export function AquaWizConnectionSettingsPage() {
   const token = session?.token ?? "";
   const changes = changesOf(view, form);
   const changed = Object.keys(changes).length > 0;
+  // without the server's key a save fails (card bcd5481e): the page holds the button and says why
+  const keyMissing = Boolean(view && view.credentialKey !== "CONFIGURED");
 
   const change =
     (key: keyof FormState) => (event: React.ChangeEvent<HTMLInputElement>) =>
@@ -234,7 +236,7 @@ export function AquaWizConnectionSettingsPage() {
     );
 
   const handleSave = async () => {
-    if (!changed || saving) return;
+    if (!changed || saving || keyMissing) return;
     setSaving(true);
     setError(null);
     setNotice(null);
@@ -304,6 +306,24 @@ export function AquaWizConnectionSettingsPage() {
         />
       ) : null}
       {notice ? <Alert variant="info" title={notice} /> : null}
+      {keyMissing ? (
+        // the save would fail on the server's missing key (card bcd5481e): the page says so up front and holds the button
+        <Alert
+          variant="danger"
+          title="Az AquaWiz beállítás most nem menthető"
+          description={[
+            view?.credentialKey === "INVALID"
+              ? "A szerveroldali AquaWiz titkosítási kulcs érvénytelen, ezért a jelszó nem tárolható."
+              : "Hiányzik a szerveroldali AquaWiz titkosítási kulcs, ezért a jelszó nem tárolható.",
+            sync && !sync.enabled
+              ? "A szinkron sincs bekapcsolva (szerveroldali kapcsoló)."
+              : null,
+            "A kulcsot a szerver beállításaiban kell megadni; addig a mentés gomb tiltva.",
+          ]
+            .filter((line) => line !== null)
+            .join(" ")}
+        />
+      ) : null}
 
       {loading && !view ? (
         <div aria-label="AquaWiz kapcsolat állapotának betöltése">
@@ -572,7 +592,7 @@ export function AquaWizConnectionSettingsPage() {
             </div>
 
             <div className="flex justify-end">
-              <Button type="submit" disabled={saving || !changed}>
+              <Button type="submit" disabled={saving || !changed || keyMissing}>
                 {saving ? "Mentés…" : "Mentés"}
               </Button>
             </div>

@@ -1365,6 +1365,7 @@ export type {
 export type {
   AquaWizConnectionUpdateInput,
   AquaWizConnectionView,
+  AquaWizCredentialKeyState,
   AquaWizSyncOutcome,
   AquaWizSyncRunView,
   AquaWizSyncStatusView,
