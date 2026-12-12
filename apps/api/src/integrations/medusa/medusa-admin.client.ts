@@ -919,7 +919,8 @@ export interface MedusaOrderDetailRow {
 
 /** A csomag-értesítő törzse (commerce `AdminOrderShippingNotice`, szigorú: más mező 400). */
 export interface MedusaShippingNotice {
-  carrier: "foxpost" | "gls";
+  // MPL since commerce #980 (card 0588e52b): the webshop must be deployed with it first, or the notice answers 400
+  carrier: "foxpost" | "gls" | "mpl";
   tracking_number: string;
   /** A szállító nyilvános követő oldala; a webshop levele gombot tesz rá (commerce #477). */
   tracking_url?: string;
