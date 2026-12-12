@@ -7,7 +7,11 @@ import {
   planFills,
   type FillSupplierInput,
 } from "./supplier-bank-account-fill.js";
-import { writeFills } from "./supplier-bank-account-fill.loader.js";
+import {
+  addRulePairs,
+  writeFills,
+} from "./supplier-bank-account-fill.loader.js";
+import type { FillEvidence } from "./supplier-bank-account-fill.js";
 
 /*
   A KITÖLTÉS DÖNTÉSE (acrobot 58553). MI PIROSÍT: ha egy szállító, akinek már van számlaszáma (bármelyik forrásból), újat kapna; ha két ellentmondó jelölt közül az egyiket írná; ha ugyanaz a
@@ -240,5 +244,87 @@ describe("a szállítói számlaszám kitöltésének döntése", () => {
     assert.match(text, /SZÁRAZ .*semmi nem íródott/);
     assert.equal(text.includes("11773016"), false);
     assert.equal(text.includes("11111018"), false);
+  });
+});
+
+/*
+  A FORRÁS-SOR ÉS A SZABÁLY-PÁR BETÖLTÉSE (acrobot 70834). MI PIROSÍT: ha a riport nem mondaná meg szállítónként a PDF, a kézi pár és a szabály-pár darabszámát; ha két különböző számlaszámot
+  egyértelműnek nevezne; ha a „már van számlaszáma” szállítónál is kiírna forrás-sort; ha a szabály-pár egy olyan szállítóhoz kerülne, akit nem kértünk; ha egy terhelés kétszer számítana
+  (kézi tábla és motor); ha egy ellenőrzést ki nem álló számlaszám (kártyaszám, rövid szám) bizonyíték lenne.
+*/
+describe("a jelölt forrása a száraz tervben", () => {
+  const ev = (
+    account: string,
+    evidenceId: string,
+    via: FillEvidence["via"],
+  ): FillEvidence => ({ account, evidenceId, via });
+
+  it("kiírja a PDF, a kézi pár és a szabály-pár darabszámát, és az egyértelműséget", () => {
+    const plan = planFills([
+      supplier({
+        name: "Egyértelmű Kft.",
+        pdf: [ev(A, "p1", "PDF")],
+        debit: [ev(A, "d1", "MANUAL_PAIR"), ev(A, "d2", "RULE_PAIR")],
+      }),
+      supplier({
+        key: "hu:22222222",
+        name: "Kétféle Kft.",
+        debit: [ev(A, "d3", "RULE_PAIR"), ev(B, "d4", "RULE_PAIR")],
+      }),
+      supplier({ key: "hu:33333333", name: "Üres Kft." }),
+      supplier({ key: "hu:44444444", name: "Van Kft.", existing: [A] }),
+    ]);
+    const text = formatFillPlan(plan, false);
+    assert.match(
+      text,
+      /Egyértelmű Kft\. .*források: PDF 1, kézi pár 1, szabály-pár 1; egyértelmű \(1 számlaszám\)/,
+    );
+    assert.match(
+      text,
+      /Kétféle Kft\. .*források: PDF 0, kézi pár 0, szabály-pár 2; NEM egyértelmű \(2 különböző számlaszám\)/,
+    );
+    assert.match(text, /Üres Kft\. .*NINCS ADAT \| források: nincs/);
+    assert.match(text, /Van Kft\. .*MÁR VAN \(1 különböző\)\n/);
+    assert.equal(text.includes("11773016"), false);
+  });
+});
+
+describe("a szabály-pár betöltése", () => {
+  const pair = (debitId: string, account: string, tax = "12345678-2-13") => ({
+    debitId,
+    counterpartyAccount: account,
+    supplierTaxNumber: tax,
+  });
+  const bases = new Set(["12345678"]);
+
+  it("a kért szállítóhoz kerül, ellenőrzött számlaszámmal, szabály-pár jelöléssel", () => {
+    const into = new Map<string, FillEvidence[]>();
+    addRulePairs(into, [pair("d1", "11773016-11111018")], bases);
+    assert.deepEqual(into.get("12345678"), [
+      { account: A, evidenceId: "d1", via: "RULE_PAIR" },
+    ]);
+  });
+
+  it("nem kért szállítóhoz nem kerül, és a rossz alakú számlaszám kimarad", () => {
+    const into = new Map<string, FillEvidence[]>();
+    addRulePairs(
+      into,
+      [
+        pair("d1", "11773016-11111018", "99999999-2-13"),
+        pair("d2", "1234"),
+        pair("d3", "4300 0000 0000 0000"),
+      ],
+      bases,
+    );
+    assert.equal(into.size, 0);
+  });
+
+  it("a már beolvasott kézi pár terhelése nem számít kétszer", () => {
+    const into = new Map<string, FillEvidence[]>([
+      ["12345678", [{ account: A, evidenceId: "d1", via: "MANUAL_PAIR" }]],
+    ]);
+    addRulePairs(into, [pair("d1", "11773016-11111018")], bases);
+    assert.equal(into.get("12345678")!.length, 1);
+    assert.equal(into.get("12345678")![0]!.via, "MANUAL_PAIR");
   });
 });
