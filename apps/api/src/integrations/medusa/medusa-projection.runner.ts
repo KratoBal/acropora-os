@@ -519,6 +519,9 @@ export type ProjectionDatabase = Pick<
   | "productBarcode"
   /** A natív célú definíciók: tömeg és méretek (SEO P0 PR 8). */
   | "attributeDefinition"
+  /** Az élő állat legutóbbi valódi bevételezése (e4352fe7): a mozgássorok és a számla állapota. */
+  | "stockMovementLine"
+  | "purchaseInvoice"
 >;
 
 /** SEO P0 PR 7d: a handle a WEBSHOP-slugból (alapból ki). */
