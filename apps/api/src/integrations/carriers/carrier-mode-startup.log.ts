@@ -26,7 +26,12 @@ export function carrierModeLine(
         ? `${effective} (beállítva: ${JSON.stringify(setting)})`
         : `${effective} (ismeretlen beállítás, ${setting.length} karakter)`;
   };
-  return `Futár mód: foxpost=${of(environment.FOXPOST_API_MODE)}, gls=${of(environment.GLS_API_MODE)}, mpl=${of(environment.PACKLI_API_MODE)}`;
+  // MPL: which connection and its mode (card 0588e52b; the switch in carrier-client.factory.ts); Packli unless set to posta
+  const mpl =
+    environment.MPL_CARRIER_SOURCE?.trim() === "posta"
+      ? `posta ${of(environment.MPL_API_MODE)}`
+      : of(environment.PACKLI_API_MODE);
+  return `Futár mód: foxpost=${of(environment.FOXPOST_API_MODE)}, gls=${of(environment.GLS_API_MODE)}, mpl=${mpl}`;
 }
 
 @Injectable()
