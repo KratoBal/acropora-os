@@ -1388,8 +1388,13 @@ export class ProductRepository extends Repository {
         where: { productId, isActive: true, vatRate: null },
       }),
       transaction.productImage.count({ where: { productId } }),
+      // csak AKTÍV webshop-kategória számít: a vetítés az inaktívat kihagyná, és a termék kategória nélkül kerülne ki (barracuda 71396)
       transaction.storeCategoryProduct.count({
-        where: { productId, isPrimary: true },
+        where: {
+          productId,
+          isPrimary: true,
+          storeCategory: { isActive: true },
+        },
       }),
       transaction.channelListing.count({
         where: { productId, channel: "WEBSHOP", slug: { not: null } },

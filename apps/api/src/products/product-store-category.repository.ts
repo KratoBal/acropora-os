@@ -31,6 +31,7 @@ interface ProductFacts {
   id: string;
   origin: string | null;
   catalogAuthority: string | null;
+  webshopSellable?: boolean;
 }
 
 interface StoreCategoryReads {
@@ -63,7 +64,10 @@ export const PRODUCT_STORE_CATEGORY_DATABASE = Symbol(
 );
 
 export type ProductStoreCategoryRefusal =
-  StoreCategoryRefusal | "PRODUCT_NOT_FOUND" | "NOT_LOCAL_PRODUCT";
+  | StoreCategoryRefusal
+  | "PRODUCT_NOT_FOUND"
+  | "NOT_LOCAL_PRODUCT"
+  | "SELLABLE_NEEDS_CATEGORY";
 
 export class ProductStoreCategoryRefused extends Error {
   constructor(readonly refusal: ProductStoreCategoryRefusal) {
@@ -162,12 +166,20 @@ export class ProductStoreCategoryRepository extends Repository {
       async (transaction) => {
         const product = await transaction.product.findUnique({
           where: { id: productId },
-          select: { id: true, origin: true, catalogAuthority: true },
+          select: {
+            id: true,
+            origin: true,
+            catalogAuthority: true,
+            webshopSellable: true,
+          },
         });
         if (!product)
           throw new ProductStoreCategoryRefused("PRODUCT_NOT_FOUND");
         if (!isLocal(product))
           throw new ProductStoreCategoryRefused("NOT_LOCAL_PRODUCT");
+        // a vásárolható termék nem veszítheti el a kategóriáját: az előfeltétel a bekapcsolásnál ellenőriz, ez zárja az ellenkező irányt (barracuda 71396, 2. megjegyzés)
+        if (product.webshopSellable && assignments.length === 0)
+          throw new ProductStoreCategoryRefused("SELLABLE_NEEDS_CATEGORY");
         const tree = await transaction.storeCategory.findMany({
           select: TREE_SELECT,
           orderBy: TREE_ORDER,
