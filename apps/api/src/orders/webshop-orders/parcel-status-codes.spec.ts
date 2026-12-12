@@ -292,3 +292,49 @@ describe("ParcelStatusCodesService", () => {
     assert.equal((await service.observe("gls", 1, env)).asked, 1);
   });
 });
+
+/*
+  MPL (card 0588e52b). MI PIROSÍT: az MPL a GLS alapértelmezett "05"-jét vagy a GLS beállítását nézi kézbesítettnek; a megfigyelő az
+  MPL-csomagot a GLS módjával (GLS_API_MODE) követi, vagy stub módban is a szállítót kérdezi.
+*/
+describe("the MPL observer", () => {
+  it("delivered codes: none by default, its own setting, never the GLS ones", () => {
+    assert.deepEqual([...observeDeliveredCodes({}, "mpl")], []);
+    assert.deepEqual(
+      [...observeDeliveredCodes({ GLS_OBSERVE_DELIVERED_CODES: "05" }, "mpl")],
+      [],
+    );
+    assert.deepEqual(
+      [
+        ...observeDeliveredCodes(
+          { MPL_OBSERVE_DELIVERED_CODES: "KEZB" },
+          "mpl",
+        ),
+      ],
+      ["KEZB"],
+    );
+  });
+
+  it("tracks with MPL_API_MODE, and refuses the stub without asking", async () => {
+    const service = new ParcelStatusCodesService();
+    const asked: string[] = [];
+    service.parcelNumbers = async () => ["JJH1"];
+    service.clientFor = () => {
+      asked.push("client");
+      return {
+        carrier: "mpl",
+        tracking: async () => [event("KEZB", "Kézbesítve")],
+      } as unknown as CarrierClient;
+    };
+    const result = await service.observe("mpl", 5, {
+      MPL_API_MODE: "live-read",
+      GLS_API_MODE: "stub",
+    });
+    assert.equal(result.mode, "live-read");
+    await assert.rejects(
+      service.observe("mpl", 5, { MPL_API_MODE: "stub", GLS_API_MODE: "live" }),
+      /stub/,
+    );
+    assert.deepEqual(asked, ["client"]);
+  });
+});

@@ -51,6 +51,7 @@ export class WebshopParcelStatusHealthController {
           ...sync.carriers.foxpost,
           ...this.observer.observeStatus("foxpost"),
         },
+        mpl: { ...sync.carriers.mpl, ...this.observer.observeStatus("mpl") },
       },
     };
   }

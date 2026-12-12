@@ -78,6 +78,8 @@ export const OBSERVE_DELIVERED_CODES_DEFAULT: Record<
 > = {
   gls: "05",
   foxpost: "",
+  // not known yet (card 0588e52b): the first MPL parcels decide
+  mpl: "",
 };
 export const observeDeliveredCodes = (
   env: NodeJS.ProcessEnv,
@@ -87,7 +89,9 @@ export const observeDeliveredCodes = (
     (
       (carrier === "foxpost"
         ? env.FOXPOST_OBSERVE_DELIVERED_CODES
-        : env.GLS_OBSERVE_DELIVERED_CODES
+        : carrier === "mpl"
+          ? env.MPL_OBSERVE_DELIVERED_CODES
+          : env.GLS_OBSERVE_DELIVERED_CODES
       )?.trim() || OBSERVE_DELIVERED_CODES_DEFAULT[carrier]
     )
       .split(",")
@@ -162,6 +166,7 @@ export async function observeParcelStatusCodes(
 const OBSERVE_LABEL: Record<ParcelSyncCarrier, string> = {
   gls: "GLS",
   foxpost: "Foxpost",
+  mpl: "MPL",
 };
 
 /**

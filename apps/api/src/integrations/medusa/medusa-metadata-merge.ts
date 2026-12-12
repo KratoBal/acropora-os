@@ -150,6 +150,15 @@ export const LIVESTOCK_ARRIVAL_KEY = "livestock_arrival";
  */
 export const HUSBANDRY_KEY = "husbandry";
 
+/**
+ * WHEN A LIVE ANIMAL LAST ARRIVED (card e4352fe7): a JSON text, `{"v":1,"arrived_on":"2026-12-10"}`, the day of the product's
+ * latest real receipt, only on a live animal. Built in `medusa-livestock-arrived.ts`. Owned like `unique_piece`: a product with no
+ * receipt (or no longer a live animal) loses the key in the merge.
+ *
+ * PAIR: acropora-commerce, the storefront's "Most érkezett" row (murena, A v2). Two repos, no shared package.
+ */
+export const LIVESTOCK_ARRIVED_KEY = "livestock_arrived";
+
 export const OWNED_METADATA_KEYS = [
   UNIQUE_PIECE_KEY,
   ACROPORA_IMAGES_KEY,
@@ -157,6 +166,7 @@ export const OWNED_METADATA_KEYS = [
   DISCONTINUED_KEY,
   LIVESTOCK_ARRIVAL_KEY,
   HUSBANDRY_KEY,
+  LIVESTOCK_ARRIVED_KEY,
 ] as const;
 
 /**

@@ -51,6 +51,7 @@ import {
   DISCONTINUED_KEY,
   mergeProductMetadata,
   PRIMARY_CATEGORY_KEY,
+  LIVESTOCK_ARRIVED_KEY,
   LIVESTOCK_ARRIVAL_KEY,
   HUSBANDRY_KEY,
   UNIQUE_PIECE_KEY,
@@ -163,6 +164,11 @@ export interface ProjectableProduct {
    * `null`/hianyzik, ha nincs olyan erkezes, amire a vevo elojegyezhet. A hiany veszi le a kulcsot az osszefesuleskor.
    */
   livestockArrival?: string | null;
+  /**
+   * A LEGUTOBBI BEERKEZES (e4352fe7): a kulcs erteke, mar kesz szovegkent (`livestockArrivedMetadata`), vagy `null`/hianyzik, ha
+   * nem elo allat vagy nincs valodi bevetelezese. A hiany veszi le a kulcsot az osszefesuleskor.
+   */
+  livestockArrived?: string | null;
   /**
    * A TARTASI BLOKK (V2.2 S3): a kulcs erteke, mar kesz szovegkent (`husbandryMetadata`), vagy `null`/hianyzik, ha nincs mit
    * mondani (nem elo allat, nem ellenorzott, kikapcsolt kapcsolo). A hiany veszi le a kulcsot az osszefesuleskor.
@@ -855,6 +861,10 @@ export class MedusaProductProjectionService {
         : {}),
       // csak akkor kerul be, ha van mit mondani; a hianya veszi le a kulcsot az osszefesuleskor (V2.2 S3)
       ...(product.husbandry ? { [HUSBANDRY_KEY]: product.husbandry } : {}),
+      // csak akkor kerul be, ha van; a hianya veszi le a kulcsot az osszefesuleskor (e4352fe7)
+      ...(product.livestockArrived
+        ? { [LIVESTOCK_ARRIVED_KEY]: product.livestockArrived }
+        : {}),
       ...(isDiscontinued(publication.reason, product.unasProductUrl)
         ? { [DISCONTINUED_KEY]: "true" }
         : {}),

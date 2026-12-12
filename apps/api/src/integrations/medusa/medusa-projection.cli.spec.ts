@@ -1269,6 +1269,9 @@ describe("runProjectionCli -- a torzs, adatbazis nelkul", () => {
         findMany: async (args: { where?: { medusaNativeField?: unknown } }) =>
           args?.where?.medusaNativeField ? [] : [{ key: "packSize" }],
       },
+      // az elo allat bevetelezese (e4352fe7): itt nincs; a hivas nem kerul a listaba, hogy a sorrend-allitasok maradjanak
+      stockMovementLine: { findMany: async () => [] },
+      purchaseInvoice: { findMany: async () => [] },
       ...overrides,
     } as unknown as ProjectionDatabase;
     return { db, hivasok };

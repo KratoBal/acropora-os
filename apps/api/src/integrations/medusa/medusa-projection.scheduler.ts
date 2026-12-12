@@ -1,4 +1,8 @@
 import {
+  type ArrivalReceiptSource,
+  latestArrivalReceipts,
+} from "./medusa-livestock-arrived.js";
+import {
   Inject,
   Injectable,
   Logger,
@@ -257,6 +261,9 @@ export type ProjectionSchedulerDatabase = Pick<
   | "brand"
   /** A kezdőlap kapcsolója (az admin szerkesztő-oldali kapcsolója, egy sor). */
   | "homepageContent"
+  /** A bevételezés (e4352fe7): a valódi átvételek sorai, és a számla állapota (a sztornózott nem számít). */
+  | "stockMovementLine"
+  | "purchaseInvoice"
 >;
 
 /** A futtato, amit a `runOnce` hiv. Parameter, hogy cserelheto legyen. */
@@ -281,6 +288,8 @@ export const PROJECTION_ROUND_SOURCES = [
   "sale",
   "fact",
   "brand",
+  /** A bevetelezes (e4352fe7): a termek-sort nem erinti, a legutobbi beerkezes napja megis a vetites resze. */
+  "receipt",
   "general",
   "inactive",
   /** A lassu frissitesi forgas (d8b512cb): a sor VEGEN, csak a maradek keretet toltheti. */
@@ -886,6 +895,7 @@ export class MedusaProjectionScheduler
     const akcio = (await this.akcioHatarAzonositok()).filter(nemArva);
     const teny = (await this.tenyValtozasAzonositok()).filter(nemArva);
     const marka = (await this.markaValtozasAzonositok()).filter(nemArva);
+    const bevetelezes = (await this.bevetelezesAzonositok()).filter(nemArva);
     /*
       AZ INAKTIVÁLT TERMÉK A SOR VÉGÉN (ca422e92): a kifutott lap késése kisebb
       kár, mint egy értékesíthető terméké, és az első körök visszamenőleges
@@ -894,7 +904,14 @@ export class MedusaProjectionScheduler
     const altalanos = await this.esedekesAzonositok(limit, arvak);
     const inaktivalt = await this.inaktivaltAzonositok(limit, arvak);
     const frissites = await this.frissitesAzonositok(
-      new Set([...akcio, ...teny, ...marka, ...altalanos, ...inaktivalt]),
+      new Set([
+        ...akcio,
+        ...teny,
+        ...marka,
+        ...bevetelezes,
+        ...altalanos,
+        ...inaktivalt,
+      ]),
       arvak,
     );
     const esedekes = [
@@ -902,6 +919,7 @@ export class MedusaProjectionScheduler
         ...akcio,
         ...teny,
         ...marka,
+        ...bevetelezes,
         ...altalanos,
         ...inaktivalt,
         ...frissites,
@@ -916,7 +934,13 @@ export class MedusaProjectionScheduler
       if (mikor !== undefined) this.frissitesProbalt.set(id, mikor);
     }
     // a forgás annyit lép, ahány inaktivált termék ebben a körben ténylegesen sorra került
-    const elotte = new Set([...akcio, ...teny, ...marka, ...altalanos]);
+    const elotte = new Set([
+      ...akcio,
+      ...teny,
+      ...marka,
+      ...bevetelezes,
+      ...altalanos,
+    ]);
     this.inaktivEltolas += esedekes.filter(
       (id) => inaktivalt.includes(id) && !elotte.has(id),
     ).length;
@@ -924,6 +948,7 @@ export class MedusaProjectionScheduler
       sale: akcio,
       fact: teny,
       brand: marka,
+      receipt: bevetelezes,
       general: altalanos,
       inactive: inaktivalt,
       refresh: frissites,
@@ -1418,6 +1443,39 @@ export class MedusaProjectionScheduler
       if (!eddig || sor.updatedAt > eddig)
         legutobbi.set(sor.productId, sor.updatedAt);
     }
+    const kotesek = await this.db.externalReference.findMany({
+      where: {
+        ...MEDUSA_PRODUCT_REFERENCE,
+        entityId: { in: [...legutobbi.keys()] },
+      },
+      select: { entityId: true, lastSyncedAt: true },
+    });
+    return kotesek
+      .filter(
+        (k) =>
+          k.lastSyncedAt === null ||
+          legutobbi.get(k.entityId)! > k.lastSyncedAt,
+      )
+      .map((k) => k.entityId);
+  }
+
+  /**
+   * A BEVÉTELEZÉS IS ESEDÉKESSÉ TESZI A TERMÉKET (e4352fe7, barracuda 71386). A termék a legutóbbi valódi beérkezése napját viszi
+   * (`livestock_arrived`), a bevételezés viszont csak a változat-szintű beszerzési adatot írja (`ProductExtension`), a `Product` sort
+   * nem: e nélkül a nap csak a termék következő, más okú vetítésével jutna ki. KÜLÖN LEKÉRDEZÉS, a tény-változás mintájára, és
+   * UGYANAZZAL a szabállyal, mint a vetítés (`latestArrivalReceipts`: valódi átvétel, még élő számla, pozitív mennyiség).
+   *
+   * A döntés a kötés `lastSyncedAt`-je: ha a termék legutóbbi bevételezése későbbi, esedékes; egy vetítés után már nem. Kötés
+   * nélküli termék nem kerül be (`NEVER_PROJECTED`). Minden bevételezett termék bekerül, nem csak az élő állat: a fajtát a
+   * vetítés dönti el, és egy fölösleges vetítés csak annyi, hogy a kör a terméket változatlannak látja.
+   */
+  private async bevetelezesAzonositok(): Promise<string[]> {
+    const most = this.now();
+    const legutobbi = await latestArrivalReceipts(
+      this.db as unknown as ArrivalReceiptSource,
+      { since: new Date(most.getTime() - AKCIO_ABLAK_MS) },
+    );
+    if (!legutobbi.size) return [];
     const kotesek = await this.db.externalReference.findMany({
       where: {
         ...MEDUSA_PRODUCT_REFERENCE,
