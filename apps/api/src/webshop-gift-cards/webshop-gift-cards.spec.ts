@@ -1,8 +1,13 @@
+import "reflect-metadata";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { BadRequestException, NotFoundException } from "@nestjs/common";
 
+import { PERMISSIONS } from "@acropora/types";
+
+import { REQUIRED_PERMISSIONS_KEY } from "../auth/decorators/require-permissions.decorator.js";
 import { MedusaAdminHttpError } from "../integrations/medusa/medusa-admin.client.js";
+import { WebshopGiftCardsController } from "./webshop-gift-cards.controller.js";
 import type {
   MedusaGiftCardClient,
   MedusaGiftCardRow,
@@ -77,6 +82,32 @@ function fakeClient(fail?: MedusaAdminHttpError) {
     disable: async (id) => {
       calls.push(`disable:${id}`);
       return row({ status: "disabled" });
+    },
+    designs: async () => {
+      calls.push("designs");
+      return [
+        {
+          slug: "korall",
+          name_hu: "Korall",
+          name_en: "Coral",
+          image_url: null,
+          sort: 0,
+          active: true,
+        },
+        {
+          slug: "regi",
+          name_hu: "Régi",
+          name_en: "Old",
+          image_url: "/images/regi.png",
+          sort: 1,
+          active: false,
+        },
+      ];
+    },
+    putDesigns: async (designs) => {
+      calls.push(`putDesigns:${JSON.stringify(designs)}`);
+      if (fail) throw fail;
+      return designs.map((d, sort) => ({ ...d, sort, active: true }));
     },
   };
   return { client, calls };
@@ -254,5 +285,131 @@ describe("the gift card service", () => {
       }).kind,
       "adjust",
     );
+  });
+});
+
+/*
+  A DIZÁJNOK (fc2b3d19, S3). MI PIROSÍT: kapcsoló nélkül a webshophoz nyúl; a lista nem a lap alakjában jön, vagy az inaktív
+  kimarad; hibás lista a webshopig jut, vagy a hiba nem a mezőre szól; a mentés nem a webshop mezőneveivel megy; a mentés nincs a
+  felhasználó nevén a naplóban, vagy egy elbukott naplósor hibává teszi a már elvégzett mentést.
+*/
+describe("the gift card designs", () => {
+  const input = {
+    designs: [
+      {
+        slug: "zatony",
+        nameHu: " Zátony ",
+        nameEn: "Reef",
+        imageUrl: "https://cdn.example/z.png",
+      },
+      { slug: "korall", nameHu: "Korall", nameEn: "Coral", imageUrl: "" },
+    ],
+  };
+
+  it("off: 404 and the shop is not asked", async () => {
+    const { client, calls } = fakeClient();
+    const svc = service(client, {}, fakeAudit(calls));
+    await assert.rejects(svc.designs(), NotFoundException);
+    await assert.rejects(svc.saveDesigns(input, "user_1"), NotFoundException);
+    assert.deepEqual(calls, []);
+  });
+
+  it("the list in the screen's shape, the inactive one too", async () => {
+    const { client } = fakeClient();
+    assert.deepEqual((await service(client).designs()).designs, [
+      {
+        slug: "korall",
+        nameHu: "Korall",
+        nameEn: "Coral",
+        imageUrl: null,
+        sort: 0,
+        active: true,
+      },
+      {
+        slug: "regi",
+        nameHu: "Régi",
+        nameEn: "Old",
+        imageUrl: "/images/regi.png",
+        sort: 1,
+        active: false,
+      },
+    ]);
+  });
+
+  it("saving: the parsed list in the shop's field names, then the person's audit row with the slugs", async () => {
+    const { client, calls } = fakeClient();
+    const saved = await service(
+      client,
+      undefined,
+      fakeAudit(calls),
+    ).saveDesigns(input, "user_3");
+    assert.deepEqual(calls, [
+      'putDesigns:[{"slug":"zatony","name_hu":"Zátony","name_en":"Reef","image_url":"https://cdn.example/z.png"},{"slug":"korall","name_hu":"Korall","name_en":"Coral","image_url":null}]',
+      'audit.create:{"userId":"user_3","action":"webshop_gift_card.designs","entityType":"WebshopGiftCard","entityId":null,"metadata":{"count":2,"slugs":"zatony,korall"}}',
+    ]);
+    assert.deepEqual(
+      saved.designs.map((d) => [d.slug, d.sort, d.active]),
+      [
+        ["zatony", 0, true],
+        ["korall", 1, true],
+      ],
+    );
+    // the shop already saved: a failed row does not turn that into an error
+    const failing = fakeClient();
+    const ok = await service(
+      failing.client,
+      undefined,
+      fakeAudit(failing.calls, "create"),
+    ).saveDesigns(input, "user_3");
+    assert.equal(ok.designs.length, 2);
+  });
+
+  it("a bad list stops before the shop, by row and field", async () => {
+    const { client, calls } = fakeClient();
+    await assert.rejects(
+      service(client, undefined, fakeAudit(calls)).saveDesigns(
+        {
+          designs: [
+            { slug: "Rossz", nameHu: "x", nameEn: "y", imageUrl: null },
+          ],
+        },
+        "user_3",
+      ),
+      (error: unknown) => {
+        assert.ok(error instanceof BadRequestException);
+        assert.deepEqual(
+          Object.keys(
+            (error.getResponse() as { errors: Record<string, string> }).errors,
+          ),
+          ["designs.0.slug"],
+        );
+        return true;
+      },
+    );
+    assert.deepEqual(calls, []);
+  });
+});
+
+/*
+  A DIZÁJNOK VÉGPONTJAI (S3). MI PIROSÍT: a dizájnok olvasása vagy mentése jog nélkül megy (a lap a beállítások kezelőié); a
+  `designs` út az `:id` UTÁN áll, és a Nest kártya-azonosítónak veszi.
+*/
+describe("the gift card designs' routes", () => {
+  const required = (handler: keyof WebshopGiftCardsController) =>
+    Reflect.getMetadata(
+      REQUIRED_PERMISSIONS_KEY,
+      WebshopGiftCardsController.prototype[handler],
+    ) as string[] | undefined;
+
+  it("both ask for settings.manage", () => {
+    assert.deepEqual(required("designs"), [PERMISSIONS.SETTINGS_MANAGE]);
+    assert.deepEqual(required("saveDesigns"), [PERMISSIONS.SETTINGS_MANAGE]);
+  });
+
+  it("the designs route stands before the card's :id route", () => {
+    const order = Object.getOwnPropertyNames(
+      WebshopGiftCardsController.prototype,
+    );
+    assert.ok(order.indexOf("designs") < order.indexOf("get"), order.join(","));
   });
 });

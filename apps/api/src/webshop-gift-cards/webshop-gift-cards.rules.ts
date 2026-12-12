@@ -1,10 +1,12 @@
 import type {
   WebshopGiftCard,
+  WebshopGiftCardDesign,
   WebshopGiftCardTransaction,
   WebshopGiftCardTransactionKind,
 } from "@acropora/types";
 
 import type {
+  MedusaGiftCardDesignRow,
   MedusaGiftCardRow,
   MedusaGiftCardTransactionRow,
 } from "./webshop-gift-cards.client.js";
@@ -44,5 +46,19 @@ export function toWebshopGiftCardTransaction(
     balanceAfter: Number(row.balance_after),
     reference: row.reference ?? null,
     createdAt: row.created_at ?? "",
+  };
+}
+
+/** A design as the OS shows it (card fc2b3d19, S3). */
+export function toWebshopGiftCardDesign(
+  row: MedusaGiftCardDesignRow,
+): WebshopGiftCardDesign {
+  return {
+    slug: row.slug,
+    nameHu: row.name_hu,
+    nameEn: row.name_en,
+    imageUrl: row.image_url ?? null,
+    sort: Number(row.sort ?? 0),
+    active: row.active === true,
   };
 }
