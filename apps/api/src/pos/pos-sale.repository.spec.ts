@@ -165,7 +165,14 @@ class FakeDb implements PosSaleDatabase {
     create: async () => ({ id: this.warehouseId, name: "Fő raktár" }),
   };
 
-  productVariant = { findMany: async () => [] };
+  variantRows: any[] = [];
+  variantFindManyArgs: any;
+  productVariant = {
+    findMany: async (args: unknown) => {
+      this.variantFindManyArgs = args;
+      return this.variantRows;
+    },
+  };
 
   /// Typed, not `any`: `this` is what reaches the movement writer, so the
   /// compiler has to check it against the same contract the repository
@@ -541,5 +548,73 @@ describe("PosSaleRepository.list", () => {
       db.lastSalesOrderCountArgs.where,
       db.lastSalesOrderFindManyArgs.where,
     );
+  });
+});
+
+/*
+  A KÉSZLET NÉLKÜLI, OS-BEN FELVETT TERMÉK AZ ELADÁS-ELŐKÉSZÍTÉSBEN (kártya 94f8e5d0). MI PIROSÍT: ha a készletkezelt helyi termék is betöltődne; ha a készlet nélküli helyi termék nem töltődne be;
+  ha az ilyen termék készlet-összetevőt vagy UNAS-szinkront kapna (készletmozgás keletkezne); ha egy UNAS-termék `untracked` jelet kapna.
+*/
+describe("PosSaleRepository.currentStock, a local product without stock", () => {
+  const variantRow = (over: {
+    catalogAuthority: "UNAS" | "ACROPORA";
+    stockTracked: boolean;
+  }) => ({
+    id: "v1",
+    sku: "SKU-1",
+    name: null,
+    unit: "l",
+    vatRate: new Prisma.Decimal("27"),
+    unasReportedStock: null,
+    product: {
+      name: "Termék",
+      catalogAuthority: over.catalogAuthority,
+      stockTracked: over.stockTracked,
+      unasSnapshot: null,
+    },
+  });
+
+  it("loads the UNAS variants and only the stock-free active local ones", async () => {
+    const db = new FakeDb();
+    await new PosSaleRepository(db).currentStock(["v1"]);
+    assert.deepEqual(db.variantFindManyArgs.where, {
+      id: { in: ["v1"] },
+      OR: [
+        { product: { catalogAuthority: "UNAS" } },
+        {
+          isActive: true,
+          product: {
+            isActive: true,
+            catalogAuthority: "ACROPORA",
+            stockTracked: false,
+          },
+        },
+      ],
+    });
+  });
+
+  it("gives the stock-free local product no stock components and no UNAS sync, and marks it untracked", async () => {
+    const db = new FakeDb();
+    db.variantRows = [
+      variantRow({ catalogAuthority: "ACROPORA", stockTracked: false }),
+    ];
+    const { variants } = await new PosSaleRepository(db).currentStock(["v1"]);
+    const info = variants.get("v1")!;
+    assert.equal(info.untracked, true);
+    assert.equal(info.syncToUnas, false);
+    assert.deepEqual(info.stockComponents, []);
+    assert.equal(info.vatRate?.toString(), "27");
+  });
+
+  it("a UNAS product is never untracked, whatever its stockTracked says", async () => {
+    const db = new FakeDb();
+    db.variantRows = [
+      variantRow({ catalogAuthority: "UNAS", stockTracked: false }),
+    ];
+    const { variants } = await new PosSaleRepository(db).currentStock(["v1"]);
+    const info = variants.get("v1")!;
+    assert.equal(info.untracked, false);
+    assert.equal(info.stockComponents.length, 1);
+    assert.equal(info.stockComponents[0]?.syncToUnas, true);
   });
 });

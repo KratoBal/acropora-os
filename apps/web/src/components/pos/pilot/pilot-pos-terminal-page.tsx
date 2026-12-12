@@ -77,6 +77,8 @@ interface CartLine {
   currentStock: string;
   isPackageProduct: boolean;
   vatRate: string | null;
+  /** `false`: készlet nélküli, OS-ben felvett termék (kártya 94f8e5d0): nincs készlet-figyelmeztetés. Hiányzó = készletkezelt. */
+  stockTracked?: boolean;
   /**
    * KÉZI TÉTEL (hétfői lista M3): nincs mögötte termék. A `variantId` ilyenkor
    * csak a kosár saját kulcsa (`kezi-…`), a szerver nem látja.
@@ -121,12 +123,13 @@ export function getCartStockWarnings(
     isPackageProduct: boolean;
     unit: string;
     manual?: boolean;
+    stockTracked?: boolean;
   }>,
 ) {
   const byVariant = new Map<string, (typeof lines)[number]>();
   for (const line of lines) {
-    // a kézi tételnek nincs készlete, tehát nincs mit meghaladnia
-    if (line.manual) continue;
+    // a kézi tételnek nincs készlete, tehát nincs mit meghaladnia; a készlet nélküli termék sem (kártya 94f8e5d0)
+    if (line.manual || line.stockTracked === false) continue;
     const previous = byVariant.get(line.variantId);
     byVariant.set(line.variantId, {
       ...line,
@@ -457,6 +460,7 @@ export function PilotPosTerminalPage() {
                 currentStock: product.currentStock,
                 isPackageProduct: product.isPackageProduct,
                 vatRate: product.vatRate,
+                stockTracked: product.stockTracked,
               }
             : line,
         );
@@ -475,6 +479,7 @@ export function PilotPosTerminalPage() {
           currentStock: product.currentStock,
           isPackageProduct: product.isPackageProduct,
           vatRate: product.vatRate,
+          stockTracked: product.stockTracked,
         },
       ];
     });
@@ -1059,9 +1064,11 @@ export function PilotPosTerminalPage() {
                         : "Nincs ár"}
                     </span>
                     <span
-                      className={`mt-1 block text-[13px] tabular-nums ${Number(product.currentStock) <= 0 ? "text-pilot-amber-700" : "text-pilot-grey-600"}`}
+                      className={`mt-1 block text-[13px] tabular-nums ${product.stockTracked !== false && Number(product.currentStock) <= 0 ? "text-pilot-amber-700" : "text-pilot-grey-600"}`}
                     >
-                      Készlet: {product.currentStock} {product.unit}
+                      {product.stockTracked === false
+                        ? "Készlet nélkül"
+                        : `Készlet: ${product.currentStock} ${product.unit}`}
                     </span>
                   </span>
                   <span
