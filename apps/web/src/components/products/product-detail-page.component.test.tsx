@@ -704,6 +704,24 @@ describe("ProductDetailPage mirror ownership", () => {
     ).toBeNull();
   });
 
+  // AZ OS-BEN FELVETT TERMÉK SZÖVEGEI (kártya 94f8e5d0, acrobot 71030). MI PIROSÍT: ha a helyi termék adatlapján átvételkori UNAS-érték vagy "a UNAS-ból töltődik" állna; ha az oldal nem adná át a helyi jelzést; ha a UNAS-termék szövege megváltozna.
+  it("a helyi terméken nincs átvételkori UNAS-érték és UNAS-ból töltődő szállítás, a UNAS-terméken marad", async () => {
+    api.detail.mockResolvedValue(localDetail);
+    const { unmount } = render(<ProductDetailPage productId="product-1" />);
+    expect(
+      await screen.findByText("Helyi Acropora OS-termék"),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/az OS-ben vették fel/)).toBeInTheDocument();
+    expect(screen.queryByText(/Az átvételkori UNAS-értéken áll/)).toBeNull();
+    expect(screen.getByText(/nincs UNAS-adata/)).toBeInTheDocument();
+    expect(screen.queryByText(/A UNAS-ból töltődik/)).toBeNull();
+    unmount();
+    api.detail.mockResolvedValue(detail);
+    render(<ProductDetailPage productId="product-1" />);
+    expect(await screen.findByText("UNAS-termék")).toBeInTheDocument();
+    expect(screen.getByText(/A UNAS-ból töltődik/)).toBeInTheDocument();
+  });
+
   it("a csomagterméket számított készlettel és komponenslistával jelöli", async () => {
     api.detail.mockResolvedValue(packageDetail);
 

@@ -1392,6 +1392,7 @@ export function ProductDetailPage({ productId }: { productId: string }) {
                   token={token}
                   productId={product.id}
                   canManage={canManage}
+                  local={product.origin === "LOCAL"}
                 />
                 {/*
                   A termék-adag lista (ReefClub 7. szelet): kézzel gondozott,
