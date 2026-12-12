@@ -78,7 +78,7 @@ describe("ProductCreatePage", () => {
     );
   });
 
-  it("never sends a SKU, a webshop request or a stock-tracked flag", async () => {
+  it("never sends a SKU, a webshop request or a stock-tracked flag, as long as the webshop box is not ticked", async () => {
     api.create.mockResolvedValue({ id: "product-9" });
     render(createElement(ProductCreatePage));
     fill("Név", "Vízmérés");
@@ -92,6 +92,68 @@ describe("ProductCreatePage", () => {
     expect(input.stockTracked).toBe(false);
     for (const key of ["sku", "webshopDraft", "webshopSellable"])
       expect(key in input).toBe(false);
+  });
+
+  // A WEBSHOPOS TERMÉK (S4, acrobot 71091). MI PIROSÍT: ha a jelölő nélkül is menne webshopDraft; ha a jelölővel nem menne; ha a fizikai webshopos termék nem készletkezelt, vagy a szolgáltatás az; ha a jelölő levétele után a bolti alak nem térne vissza.
+  it("sends a draft webshop product: stock-tracked when physical, stock-free when a service, and the shop-only shape again once unticked", async () => {
+    api.create.mockResolvedValue({ id: "product-9" });
+    const created = async (type: "PHYSICAL" | "SERVICE", webshop: boolean) => {
+      api.create.mockClear();
+      const { unmount } = render(createElement(ProductCreatePage));
+      fill("Név", "Korallszóró");
+      fireEvent.change(screen.getByRole("combobox", { name: "Fajta" }), {
+        target: { value: type },
+      });
+      fill("Bruttó eladási ár (Ft)", "2990");
+      const box = screen.getByRole("checkbox", {
+        name: "Webshopra is felkerül",
+      });
+      if (webshop) fireEvent.click(box);
+      fireEvent.click(
+        screen.getByRole("button", { name: "Termék létrehozása" }),
+      );
+      await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+      const input = api.create.mock.calls[0]![1] as Record<string, unknown>;
+      unmount();
+      return input;
+    };
+    const physical = await created("PHYSICAL", true);
+    expect(physical.webshopDraft).toBe(true);
+    expect(physical.stockTracked).toBe(true);
+    const service = await created("SERVICE", true);
+    expect(service.webshopDraft).toBe(true);
+    expect(service.stockTracked).toBe(false);
+    // a jelölő nélkül a bolti alak marad, fizikai terméknél is
+    const shopOnly = await created("PHYSICAL", false);
+    expect("webshopDraft" in shopOnly).toBe(false);
+    expect(shopOnly.stockTracked).toBe(false);
+  });
+
+  it("says what a webshop product means before it is created: draft, stock follows the kind, the till does not sell stock-tracked yet", () => {
+    render(createElement(ProductCreatePage));
+    fireEvent.change(screen.getByRole("combobox", { name: "Fajta" }), {
+      target: { value: "PHYSICAL" },
+    });
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Webshopra is felkerül" }),
+    );
+    expect(
+      screen.getByText(
+        /készletkezelt\. A készletkezelt helyi terméket a pénztár ma még nem adja el/,
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText(/piszkozatként bekerül/)).toBeTruthy();
+    expect(
+      screen.getByText(/Képet, kategóriát és leírást az adatlapon/),
+    ).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Webshopra is felkerül" }),
+    );
+    expect(screen.queryByText(/piszkozatként bekerül/)).toBeNull();
+    expect(
+      screen.queryByText(/Képet, kategóriát és leírást az adatlapon/),
+    ).toBeNull();
+    expect(screen.getByText(/Bolti termék, amit a pénztár elad/)).toBeTruthy();
   });
 
   it("refuses a missing, zero or fractional price and a too short name before any request", () => {

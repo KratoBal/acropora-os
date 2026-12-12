@@ -33,6 +33,10 @@ import { productApi } from "@/lib/api/products";
  * AZ OS "ÚJ TERMÉK" ŰRLAPJA (Balázs, 2026-12-12 12:27 UTC, Acropora OS szál: "Nem kell rá készlet. Lista most nincs, építsétek meg, mert kelleni fog úgyis a webshopos termékekhez is, ha leválunk az
  * UNAS-ról"; kártya 94f8e5d0). ELSŐ KÖR: CSAK BOLTI termék (vízmérés, ozmózisvíz): készlet NÉLKÜL, a webshopba nem kerül, a pénztár eladja és blokkot ad.
  *
+ * A WEBSHOPOS TERMÉK (S4, acrobot 71091): a "Webshopra is felkerül" jelölővel a termék piszkozatként bekerül a webshop vetítésébe (`webshopDraft`), eladhatóvá magától nem lesz (a Vásárolható jelölés az
+ * adatlapon, előfeltételekkel). A KÉSZLETKEZELÉS a fajtából jön, acrobot döntése szerint: a fizikai webshopos termék készletkezelt, a szolgáltatás készlet nélküli. A készletkezelt helyi terméket a pénztár
+ * ma még nem adja el (S5), ezt a jelölő alatt kimondjuk.
+ *
  * AMIT AZ ŰRLAP NEM KÉR, MERT A SZERVER ADJA: a cikkszám (`ACR-L-`), az eladhatóság, a webshop-kizárás, a keresési dokumentum. A fajta két értéke (Szolgáltatás, Fizikai termék): az élő állat nem
  * ezen az úton megy. Az űrlap a webshopos termékhez is ez az út lesz (a `webshopDraft` és a készletkezelés kapcsolója a bemeneten már megvan), de ma csak a bolti termék épül.
  */
@@ -52,6 +56,7 @@ export function ProductCreatePage() {
   const [price, setPrice] = useState("");
   const [vatRate, setVatRate] = useState(String(POS_MANUAL_VAT_RATES[0]));
   const [unit, setUnit] = useState("db");
+  const [webshop, setWebshop] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const canManage = Boolean(
@@ -84,8 +89,9 @@ export function ProductCreatePage() {
       sellingGrossPrice: priceText,
       vatRate: Number(vatRate),
       unit: unitText,
-      // az első kör: csak bolti termék, készlet nélkül; a webshopot a szerver kihagyja (webshopDraft nélkül)
-      stockTracked: false,
+      // bolti termék: készlet nélkül, a webshopot a szerver kihagyja (webshopDraft nélkül). Webshopos termék: piszkozatként bekerül a vetítésbe; a fizikai termék készletkezelt, a szolgáltatás nem.
+      stockTracked: webshop && productType === "PHYSICAL",
+      ...(webshop ? { webshopDraft: true } : {}),
     };
     setBusy(true);
     setError(null);
@@ -112,7 +118,11 @@ export function ProductCreatePage() {
           <PageHeader
             eyebrow="Termékek"
             title="Új termék"
-            description="Bolti termék, amit a pénztár elad: készlet nélkül, a webshopba nem kerül."
+            description={
+              webshop
+                ? "Webshopos termék: piszkozatként bekerül a webshop vetítésébe, a Vásárolható jelölést az adatlapon kell bekapcsolni."
+                : "Bolti termék, amit a pénztár elad: készlet nélkül, a webshopba nem kerül."
+            }
           />
         </div>
         <div className={`flex flex-1 flex-col gap-4 ${PAGE_GUTTER_X} py-6`}>
@@ -160,6 +170,27 @@ export function ProductCreatePage() {
                   </PilotSelect>
                 </PilotFormField>
               </div>
+              <div className="px-5 pb-5">
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    aria-label="Webshopra is felkerül"
+                    checked={webshop}
+                    onChange={(event) => setWebshop(event.target.checked)}
+                    disabled={busy}
+                  />
+                  Webshopra is felkerül
+                </label>
+                {webshop ? (
+                  <p className="mt-2 text-sm text-pilot-grey-600">
+                    {productType === "PHYSICAL"
+                      ? "A fizikai webshopos termék készletkezelt. A készletkezelt helyi terméket a pénztár ma még nem adja el."
+                      : "A szolgáltatás készlet nélküli."}{" "}
+                    Képet, kategóriát és leírást az adatlapon adhatsz hozzá; a
+                    Vásárolható jelölés csak a teljes terméken kapcsolható be.
+                  </p>
+                ) : null}
+              </div>
             </PilotCard>
             <PilotCard>
               <PilotCardHeader title="Eladás a pénztárban" />
@@ -199,9 +230,12 @@ export function ProductCreatePage() {
                 </PilotFormField>
               </div>
               <p className="px-5 pb-5 text-sm text-pilot-grey-600">
-                A termék készlet nélküli: az eladása nem ír készletmozgást, és
-                nem kerül a leltárba. A webshopba nem kerül, a cikkszámot a
-                rendszer adja.
+                {webshop && productType === "PHYSICAL"
+                  ? "A termék készletkezelt: az eladása készletmozgást ír, és a leltárba kerül."
+                  : "A termék készlet nélküli: az eladása nem ír készletmozgást, és nem kerül a leltárba."}{" "}
+                {webshop
+                  ? "A cikkszámot a rendszer adja."
+                  : "A webshopba nem kerül, a cikkszámot a rendszer adja."}
               </p>
             </PilotCard>
             <div className="flex justify-end gap-3 pb-8">
