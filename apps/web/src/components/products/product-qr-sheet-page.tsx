@@ -7,11 +7,11 @@ import {
   type PosQrSheetItem,
   type PosQrSheetResponse,
 } from "@acropora/types";
-import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
+import { PilotBackLink } from "@/components/pilot/pilot-back-link";
 import { PilotButton, PilotThemeRoot } from "@/components/pilot/pilot-ui";
 import { productApi } from "@/lib/api/products";
 
@@ -113,6 +113,9 @@ export function ProductQrSheetPage() {
       <div className={`${PAGE_GUTTER_X} py-6`}>
         <style>{PRINT_CSS}</style>
         <div className="no-print">
+          <PilotBackLink href="/products?bolti=1">
+            Vissza a bolti termékekhez
+          </PilotBackLink>
           <PageHeader
             eyebrow="Termékek"
             title="QR-lap a bolti termékekhez"
@@ -160,12 +163,6 @@ export function ProductQrSheetPage() {
                 {sheet.items.length} kód,{" "}
                 {Math.ceil(sheet.items.length / QR_PER_PAGE)} oldal
               </span>
-              <Link
-                href="/products?bolti=1"
-                className="text-sm text-pilot-accent-warm-text hover:underline"
-              >
-                Vissza a bolti termékekhez
-              </Link>
             </div>
           ) : null}
         </div>
