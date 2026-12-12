@@ -252,7 +252,7 @@ function createDatabase({
     unpricedVariants: 0,
     variantsWithoutVat: 0,
     images: 1,
-    primaryCategories: 1,
+    primaryWebshopCategories: 1,
     slugRows: 1,
     medusaLinks: 0,
   },
@@ -307,10 +307,17 @@ function createDatabase({
         return { count: authorityUpdateCount };
       },
     },
+    // a vásárolhatóság előfeltétele a WEBSHOP-kategória (S2c): a tényt a webshop-kategória sorai adják, a belső kategória száma ma nem számít
+    storeCategoryProduct: {
+      count: async (args: unknown) => {
+        calls.push({ operation: "storeCategoryCount", args });
+        return webshopFacts.primaryWebshopCategories;
+      },
+    },
     productCategory: {
       count: async (args: unknown) => {
         calls.push({ operation: "categoryCount", args });
-        return webshopFacts.primaryCategories;
+        return 1;
       },
       updateMany: async (args: unknown) => {
         calls.push({ operation: "categoryUpdateMany", args });
@@ -2778,7 +2785,7 @@ describe("ProductRepository webshop switches (S1)", () => {
     unpricedVariants: 0,
     variantsWithoutVat: 0,
     images: 1,
-    primaryCategories: 1,
+    primaryWebshopCategories: 1,
     slugRows: 1,
     medusaLinks: 0,
   };
@@ -2804,7 +2811,7 @@ describe("ProductRepository webshop switches (S1)", () => {
         ...complete,
         unpricedVariants: 1,
         images: 0,
-        primaryCategories: 0,
+        primaryWebshopCategories: 0,
         slugRows: 0,
       },
     });
@@ -2816,9 +2823,13 @@ describe("ProductRepository webshop switches (S1)", () => {
       (error: unknown) =>
         error instanceof WebshopRuleConflict &&
         error.code === "NOT_READY" &&
-        ["ki van zárva", "eladási ár", "képe", "kategóriája", "slugja"].every(
-          (part) => error.detail.includes(part),
-        ),
+        [
+          "ki van zárva",
+          "eladási ár",
+          "képe",
+          "webshop-kategóriája",
+          "slugja",
+        ].every((part) => error.detail.includes(part)),
     );
     assert.deepEqual(writes(bad.calls), []);
   });
