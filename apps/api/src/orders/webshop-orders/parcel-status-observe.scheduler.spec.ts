@@ -402,3 +402,29 @@ describe("ParcelStatusObserveScheduler against the real observer and factory", (
     assert.equal(text, "GLS status observe skipped: STUB_MODE");
   });
 });
+
+/* MPL (card 0588e52b): its own observer switch; the GLS and Foxpost switches do not turn it on. */
+describe("the MPL observer's switch", () => {
+  it("only MPL_STATUS_OBSERVE_ENABLED", () => {
+    assert.equal(
+      parcelStatusObserveConfig(
+        {
+          GLS_STATUS_OBSERVE_ENABLED: "true",
+          FOXPOST_STATUS_OBSERVE_ENABLED: "true",
+        },
+        "mpl",
+      ).enabled,
+      false,
+    );
+    assert.equal(
+      parcelStatusObserveConfig({ MPL_STATUS_OBSERVE_ENABLED: "true" }, "mpl")
+        .enabled,
+      true,
+    );
+    assert.equal(
+      parcelStatusObserveConfig({ MPL_STATUS_OBSERVE_ENABLED: "true" }, "gls")
+        .enabled,
+      false,
+    );
+  });
+});

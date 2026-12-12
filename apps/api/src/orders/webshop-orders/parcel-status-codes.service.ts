@@ -25,6 +25,25 @@ export async function newestSettledParcelNumbers(
 ): Promise<string[]> {
   // more rows than asked, so the duplicates (a parcel on two lines) still leave `limit` distinct numbers
   const take = limit * 3;
+  /*
+    MPL (card 0588e52b): no settlement or invoice list carries its parcels yet, so the OS's own parcels are the source, the newest first;
+    a test parcel (STUB-) is never one.
+  */
+  if (carrier === "mpl") {
+    const rows = await prisma.webshopParcel.findMany({
+      where: { carrier: "mpl", parcelNumber: { not: null } },
+      select: { parcelNumber: true },
+      orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+      take,
+    });
+    return [
+      ...new Set(
+        rows
+          .map((row) => (row.parcelNumber ?? "").trim())
+          .filter((n) => n !== "" && !n.toUpperCase().startsWith("STUB-")),
+      ),
+    ].slice(0, limit);
+  }
   const numbers =
     carrier === "foxpost"
       ? (
@@ -77,7 +96,11 @@ export class ParcelStatusCodesService {
   ): Promise<ParcelStatusCodeObservation> {
     // literal reads, as in carrierClientFor
     const setting =
-      carrier === "foxpost" ? env.FOXPOST_API_MODE : env.GLS_API_MODE;
+      carrier === "foxpost"
+        ? env.FOXPOST_API_MODE
+        : carrier === "mpl"
+          ? env.MPL_API_MODE
+          : env.GLS_API_MODE;
     const mode = carrierMode(setting);
     if (mode === "stub") {
       throw new ConflictException({
