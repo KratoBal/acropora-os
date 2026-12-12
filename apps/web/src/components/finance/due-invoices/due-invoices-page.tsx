@@ -2,6 +2,7 @@
 
 import {
   DUE_INVOICE_ACCOUNT_SOURCE_NOTES,
+  dueInvoiceCreditNotes,
   formatMoney,
   hasPermission,
   PERMISSIONS,
@@ -90,6 +91,19 @@ function buildColumns(options: {
               fizetési mód: {NO_DATA}
             </span>
           ) : null}
+          {/* a szállító jóváírója: a levont szürkén, a hivatkozás nélküli (nincs levonva, utalás előtt ellenőrizendő) jelölve */}
+          {dueInvoiceCreditNotes({ credits: row.credits }).map((note) => (
+            <span key={note} className="block text-xs text-pilot-grey-600">
+              {note}
+            </span>
+          ))}
+          {dueInvoiceCreditNotes({
+            unreferencedCredits: row.unreferencedCredits,
+          }).map((note) => (
+            <span key={note} className="block text-xs text-pilot-amber-700">
+              {note}
+            </span>
+          ))}
           {"evidence" in row ? (
             // a „valószínűleg nem utalandó” szakasz oka: a sor nem esett ki, csak a szállító múltja miatt áll itt
             <span className="block text-xs text-pilot-grey-600">

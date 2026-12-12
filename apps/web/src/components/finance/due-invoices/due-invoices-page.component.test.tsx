@@ -239,6 +239,55 @@ describe("the due invoices page", () => {
     ).toBeNull();
   });
 
+  it("names the subtracted credit under the company, and marks the unreferenced one as not subtracted (card 74aae2d1)", async () => {
+    api.list.mockResolvedValue(
+      response([
+        row({
+          id: "sun",
+          supplierName: "Sun Koi Kft.",
+          credits: [
+            {
+              kindCode: "SS",
+              documentNumber: "E-SA1-2026-452",
+              issueDate: "2026-11-16",
+              amount: "-35000",
+              currency: "HUF",
+            },
+          ],
+        }),
+        row({
+          id: "mvm",
+          supplierName: "MVM Next Zrt.",
+          unreferencedCredits: [
+            {
+              kindCode: "HS",
+              documentNumber: "845115932655",
+              issueDate: "2026-12-08",
+              amount: "-78700",
+              currency: "HUF",
+            },
+          ],
+        }),
+        row({ id: "plain", supplierName: "Sima Kft." }),
+      ]),
+    );
+    render(<DueInvoicesPage />);
+    const sunRow = (await screen.findByText("Sun Koi Kft.")).closest("tr")!;
+    const mvmRow = screen.getByText("MVM Next Zrt.").closest("tr")!;
+    const plainRow = screen.getByText("Sima Kft.").closest("tr")!;
+    expect(
+      within(sunRow).getByText(
+        /^levonva: sztornó E-SA1-2026-452 \(-35\s?000\s?Ft\)$/,
+      ),
+    ).toHaveClass("text-pilot-grey-600");
+    const unreferenced = within(mvmRow).getByText(
+      /^hivatkozás nélküli helyesbítő 845115932655 .*nincs levonva/,
+    );
+    expect(unreferenced).toHaveClass("text-pilot-amber-700");
+    expect(within(mvmRow).queryByText(/^levonva/)).toBeNull();
+    expect(within(plainRow).queryByText(/levonva/)).toBeNull();
+  });
+
   it("writes 'nincs adat' for a missing bank account, due date and payment method, and keeps the row", async () => {
     api.list.mockResolvedValue(
       response(

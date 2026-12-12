@@ -1,6 +1,7 @@
 import { Prisma } from "@acropora/database";
 import type {
   DueInvoiceAccountSource,
+  DueInvoiceCredit,
   DueInvoiceItem,
   DueInvoicesResponse,
   IncomingDocumentListItem,
@@ -48,6 +49,56 @@ const dayGap = (from: string, to: string) =>
 const blank = (value: string | null | undefined) =>
   value === null || value === undefined || value.trim() === "";
 
+/**
+ * THE SUPPLIER'S CREDIT, STORNO AND CORRECTIVE DOCUMENTS (card 74aae2d1, slice 3; murena's review of the due list, 2026-12-11).
+ * Measured on the live data 2026-12-12 (acrobot 70795): four such rows, all with a NEGATIVE gross in HUF; the three stornos (SS) name
+ * the invoice they reverse (`hivszamlaszam`), the one corrective (HS, MVM, -78 700 Ft) names none; no credit note (JS) yet.
+ *   - A document that REFERENCES an invoice on the list (same supplier, same currency) is subtracted from its outstanding, and the
+ *     row names it. A storno whose original is already marked cancelled never meets its row (the row is out), so nothing counts twice;
+ *     one whose original is still listed brings it to zero, and the row drops like any paid one.
+ *   - A document WITHOUT a reference is not subtracted (which invoice it reduces is a person's call): every open row of the same
+ *     supplier and currency names it, so it is seen before paying.
+ * Only a negative gross counts: a positive corrective raises what is owed, and is not a credit.
+ */
+export const CREDIT_KINDS: ReadonlySet<string> = new Set(["JS", "SS", "HS"]);
+
+export interface DueCreditDocument {
+  kindCode: string;
+  documentNumber: string;
+  /** `ÉÉÉÉ-HH-NN` */
+  issueDate: string;
+  grossAmount: string;
+  currency: string;
+  supplierName: string;
+  supplierTaxNumber: string | null;
+  referencedInvoiceNumber: string | null;
+  cancelled: boolean;
+}
+
+/** The same supplier: by the tax number's core (the first eight digits) when both have one, otherwise by the name. */
+const sameSupplier = (
+  a: { supplierName: string; supplierTaxNumber: string | null },
+  b: { supplierName: string; supplierTaxNumber: string | null },
+) => {
+  const core = (tax: string | null) =>
+    (tax ?? "").replace(/\D/g, "").slice(0, 8);
+  if (core(a.supplierTaxNumber) && core(b.supplierTaxNumber))
+    return core(a.supplierTaxNumber) === core(b.supplierTaxNumber);
+  return (
+    a.supplierName.trim().toLowerCase() === b.supplierName.trim().toLowerCase()
+  );
+};
+
+const asCredit = (doc: DueCreditDocument): DueInvoiceCredit => ({
+  kindCode: doc.kindCode.toUpperCase(),
+  documentNumber: doc.documentNumber,
+  issueDate: doc.issueDate,
+  amount: new Prisma.Decimal(doc.grossAmount).toFixed(
+    doc.currency === "HUF" ? 0 : 2,
+  ),
+  currency: doc.currency,
+});
+
 export function buildDueInvoices(input: {
   items: readonly IncomingDocumentListItem[];
   /** a sor azonosítója -> a cég bankszámlaszáma (a lista sora nem hordozza); a sor saját adata, ennek hiányában a pótlás (`supplier-bank-account-resolve.ts`) */
@@ -59,10 +110,18 @@ export function buildDueInvoices(input: {
    * A betöltő egyesíti a kettőt (a kártyás ok elöl, mert a számla saját PDF-je is azt vizsgálja).
    */
   notTransferEvidence?: ReadonlyMap<string, ProbablyNotTransferEvidence>;
+  /** the supplier's credit, storno and corrective documents (`CREDIT_KINDS`); absent: none */
+  credits?: readonly DueCreditDocument[];
   /** `ÉÉÉÉ-HH-NN`, Budapest */
   today: string;
 }): DueInvoicesResponse {
   const { today } = input;
+  const credits = (input.credits ?? []).filter(
+    (doc) =>
+      CREDIT_KINDS.has(doc.kindCode.toUpperCase()) &&
+      !doc.cancelled &&
+      new Prisma.Decimal(doc.grossAmount).lt(0),
+  );
   const rows: DueInvoiceItem[] = [];
   const notTransfer: ProbablyNotTransferItem[] = [];
   for (const item of input.items) {
@@ -72,10 +131,31 @@ export function buildDueInvoices(input: {
     const methodMissing = blank(item.paymentMethod);
     if (!methodMissing && !isTransferMethod(item.paymentMethod)) continue;
     if (item.grossAmount === null) continue;
-    const outstanding = new Prisma.Decimal(item.grossAmount).minus(
-      new Prisma.Decimal(item.paidAmount),
+    const supplier = {
+      supplierName: item.supplierName,
+      supplierTaxNumber: item.supplierTaxNumber,
+    };
+    const referencing = credits.filter(
+      (doc) =>
+        !blank(doc.referencedInvoiceNumber) &&
+        doc.referencedInvoiceNumber!.trim() === item.documentNumber.trim() &&
+        doc.currency === item.currency &&
+        sameSupplier(doc, supplier),
+    );
+    // the referencing documents' (negative) gross comes off the outstanding
+    const outstanding = referencing.reduce(
+      (sum, doc) => sum.plus(new Prisma.Decimal(doc.grossAmount)),
+      new Prisma.Decimal(item.grossAmount).minus(
+        new Prisma.Decimal(item.paidAmount),
+      ),
     );
     if (!outstanding.gt(0)) continue;
+    const unreferenced = credits.filter(
+      (doc) =>
+        blank(doc.referencedInvoiceNumber) &&
+        doc.currency === item.currency &&
+        sameSupplier(doc, supplier),
+    );
     const account = input.bankAccounts.get(item.id) ?? null;
     const dueDate = item.dueDate;
     const overdue = dueDate !== null && dueDate < today;
@@ -100,6 +180,10 @@ export function buildDueInvoices(input: {
         supplierBankAccount: blank(account),
         paymentMethod: methodMissing,
       },
+      ...(referencing.length ? { credits: referencing.map(asCredit) } : {}),
+      ...(unreferenced.length
+        ? { unreferencedCredits: unreferenced.map(asCredit) }
+        : {}),
     };
     const evidence = methodMissing
       ? input.notTransferEvidence?.get(item.id)
