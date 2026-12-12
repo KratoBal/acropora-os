@@ -110,7 +110,7 @@ function packageComponents(
  * not a side effect of adding a label. What is forbidden is the SILENCE, not
  * the value.
  */
-export type ProductListPriceSource = "unas" | "unas_frozen" | "none";
+export type ProductListPriceSource = "unas" | "unas_frozen" | "own" | "none";
 
 export function listPriceSource(product: {
   catalogAuthority: string | null;
@@ -178,9 +178,17 @@ export function toProductListItem(
       ? SHIPPING_FLAG_KEYS.filter((key) => product.shippingProfile![key])
       : null,
     unasListing: unasListing ? channelSummary(unasListing) : null,
-    grossPrice: product.unasSnapshot?.grossPrice?.toString() ?? null,
+    // A TISZTÁN HELYI TERMÉKNEK (nincs UNAS-snapshotja) az ÁRA A VÁLTOZAT SAJÁT ÁRA (acrobot 70994, kártya 94f8e5d0: az OS-ben felvett vízmérésnek az adatlapon
+    // és a listán "Ár: –" állt, pedig a változat ára 1290 volt). Ez NEM írja felül senki számát: a snapshot nélküli terméknél eddig csak null állt. A UNAS-tükrös és az
+    // átvett (befagyott tükrös) terméknél a szám továbbra is a tükör (a fenti megjegyzés döntése: azt a tulajdonos dönti el).
+    grossPrice: product.unasSnapshot
+      ? (product.unasSnapshot.grossPrice?.toString() ?? null)
+      : (primaryVariant?.sellingGrossPrice?.toString() ?? null),
     saleGrossPrice: product.unasSnapshot?.saleGrossPrice?.toString() ?? null,
-    priceSource: listPriceSource(product),
+    priceSource:
+      !product.unasSnapshot && primaryVariant?.sellingGrossPrice
+        ? "own"
+        : listPriceSource(product),
     stockOnHand:
       !product.unasSnapshot?.isPackageProduct && stockItems.length > 0
         ? stockItems
