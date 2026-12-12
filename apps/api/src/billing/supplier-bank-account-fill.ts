@@ -18,11 +18,18 @@
  */
 export type FillSource = "INVOICE_PDF" | "PAIRED_DEBIT";
 
+/**
+ * HONNAN JÖTT A JELÖLT (a száraz terv kiírja szállítónként): a számla PDF-je, KÉZI pár (a `BankTransactionMatch` tábla) vagy SZABÁLY-pár (a párosító motor eredménye). A `debit` listában a
+ * hiányzó érték kézi párnak számít (a korábbi betöltő csak a kézi táblát olvasta).
+ */
+export type FillEvidenceVia = "PDF" | "MANUAL_PAIR" | "RULE_PAIR";
+
 export interface FillEvidence {
   /** normalizált számlaszám */
   readonly account: string;
   /** a PDF-dokumentum vagy a banki terhelés azonosítója */
   readonly evidenceId: string;
+  readonly via?: FillEvidenceVia;
 }
 
 export interface FillSupplierInput {
@@ -126,6 +133,26 @@ export function planFills(suppliers: readonly FillSupplierInput[]): FillPlan {
 
 const last4 = (account: string) => account.slice(-4);
 
+/**
+ * A JELÖLT FORRÁSAI ÉS EGYÉRTELMŰSÉGE SZÁLLÍTÓNKÉNT (acrobot 70834): hány bizonyíték jött PDF-ből, kézi párból és szabály-párból, és hány KÜLÖNBÖZŐ számlaszámot adnak együtt. Csak darabszám,
+ * számlaszám nem. A „már van számlaszáma” szállítónál nincs mit egyértelműsíteni, ott semmi nem íródik ki.
+ */
+function evidenceNote(
+  supplier: FillSupplierInput,
+  verdict: FillVerdict,
+): string {
+  if (verdict.state === "HAS_ACCOUNT") return "";
+  const pdf = supplier.pdf.length;
+  const rule = supplier.debit.filter((e) => e.via === "RULE_PAIR").length;
+  const manual = supplier.debit.length - rule;
+  if (pdf + rule + manual === 0) return " | források: nincs";
+  const distinct = new Set([
+    ...supplier.pdf.map((e) => e.account),
+    ...supplier.debit.map((e) => e.account),
+  ]).size;
+  return ` | források: PDF ${pdf}, kézi pár ${manual}, szabály-pár ${rule}; ${distinct === 1 ? "egyértelmű (1 számlaszám)" : `NEM egyértelmű (${distinct} különböző számlaszám)`}`;
+}
+
 /** A riport: a számlaszámból csak a vége, a szállító neve és a kulcs fajtája szerepel. */
 export function formatFillPlan(plan: FillPlan, applied: boolean): string {
   const out = [
@@ -145,7 +172,7 @@ export function formatFillPlan(plan: FillPlan, applied: boolean): string {
               ? `ELLENTMOND (${verdict.count} jelölt), nem ír`
               : "NINCS ADAT";
     out.push(
-      `${supplier.name} | ${supplier.key.split(":")[0]} | sor=${supplier.targetRows} | ${text}`,
+      `${supplier.name} | ${supplier.key.split(":")[0]} | sor=${supplier.targetRows} | ${text}${evidenceNote(supplier, verdict)}`,
     );
   }
   return `${out.join("\n")}\n`;

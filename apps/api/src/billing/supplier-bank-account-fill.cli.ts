@@ -4,6 +4,9 @@ import { pathToFileURL } from "node:url";
 
 import { prisma } from "@acropora/database";
 
+import { MissingInvoicesRepository } from "../missing-invoices/missing-invoices.repository.js";
+import { MissingInvoicesService } from "../missing-invoices/missing-invoices.service.js";
+import { SupplierInvoiceImportService } from "../purchasing/supplier-invoice-import/supplier-invoice-import.service.js";
 import { pdfTextLines } from "../purchasing/supplier-invoice-import/pdf-text-lines.js";
 import { formatFillPlan } from "./supplier-bank-account-fill.js";
 import {
@@ -45,9 +48,17 @@ async function main(argv: readonly string[]): Promise<number> {
   }
 
   const apply = argv.includes("--apply");
-  const plan = await planSupplierFills(prisma, {
-    lines: (content) => pdfTextLines(content),
-  });
+  // a szabállyal párosított terhelések a Hiányzó számlák párosító motorjából (csak olvas; a kézi pár a betöltőben a saját táblából jön)
+  const missing = new MissingInvoicesService(
+    new MissingInvoicesRepository(),
+    new SupplierInvoiceImportService(),
+  );
+  const rulePaired = await missing.pairedSupplierDebits();
+  const plan = await planSupplierFills(
+    prisma,
+    { lines: (content) => pdfTextLines(content) },
+    rulePaired,
+  );
   out(formatFillPlan(plan, apply));
   if (!apply) return 0;
   const written = await writeFills(prisma, plan);

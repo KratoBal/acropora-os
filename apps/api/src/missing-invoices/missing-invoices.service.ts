@@ -44,6 +44,10 @@ import {
 } from "./bank-transaction.classify.js";
 import { ownInvoiceRefund } from "./own-invoice-refund.js";
 import {
+  pairedSupplierDebits,
+  type PairedSupplierDebit,
+} from "./paired-supplier-debits.js";
+import {
   amountGap,
   CANDIDATE_NAME_THRESHOLD,
   exact,
@@ -551,6 +555,32 @@ export class MissingInvoicesService {
       const count = pendingSuggestionsFor(item, documents).length;
       return count ? { ...item, pendingSuggestionCount: count } : item;
     });
+  }
+
+  /**
+   * A SZÁLLÍTÓNAK FIZETETT, SZABÁLLYAL PÁROSÍTOTT TERHELÉSEK (a szállítói bankszámlaszám kitöltés bizonyítéka, kártya 4900497b). Csak olvas, ugyanabból a számításból, mint a lista;
+   * a válogatás szabályai és az indoklásuk: `paired-supplier-debits.ts`.
+   */
+  async pairedSupplierDebits(): Promise<PairedSupplierDebit[]> {
+    const computed = await this.compute();
+    return pairedSupplierDebits(
+      computed.classified.flatMap(({ debit }) => {
+        const outcome = computed.outcomes.get(debit.id);
+        return outcome
+          ? [
+              {
+                debit: {
+                  id: debit.id,
+                  counterpartyName: debit.counterpartyName,
+                  counterpartyAccount: debit.counterpartyAccount,
+                },
+                card: isCardTransaction(debit),
+                outcome,
+              },
+            ]
+          : [];
+      }),
+    );
   }
 
   /**
