@@ -110,11 +110,11 @@ describe("a free-shipping coupon", () => {
     usageLimit: null,
   });
 
-  it("writes 100 percent off the shipping, per method, and no rule when every mode counts", () => {
+  it("writes 100 percent off the shipping across the methods (no max_quantity needed), and no rule when every mode counts", () => {
     assert.deepEqual(toMedusaPromotion(input([], 7)).application_method, {
       type: "percentage",
       target_type: "shipping_methods",
-      allocation: "each",
+      allocation: "across",
       value: 100,
     });
   });
