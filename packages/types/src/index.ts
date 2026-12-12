@@ -2976,12 +2976,17 @@ export type {
   AiGlossaryVersionInfo,
 } from "./ai-glossary.js";
 export {
+  parseWebshopGiftCardDesignsInput,
   parseWebshopGiftCardIssueInput,
+  WEBSHOP_GIFT_CARD_DESIGN_LIMITS,
   WEBSHOP_GIFT_CARD_LIMITS,
   WEBSHOP_GIFT_CARD_TRANSACTION_LABELS,
 } from "./webshop-gift-cards.js";
 export type {
   WebshopGiftCard,
+  WebshopGiftCardDesign,
+  WebshopGiftCardDesignInput,
+  WebshopGiftCardDesignsParse,
   WebshopGiftCardDetail,
   WebshopGiftCardIssued,
   WebshopGiftCardIssueInput,

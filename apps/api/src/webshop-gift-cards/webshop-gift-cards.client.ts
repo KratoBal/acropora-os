@@ -24,6 +24,16 @@ export type MedusaGiftCardTransactionRow = {
   created_at?: string | null;
 };
 
+/** A gift card design as the web shop's Admin API answers it (commerce #985, card fc2b3d19 S3). */
+export type MedusaGiftCardDesignRow = {
+  slug: string;
+  name_hu: string;
+  name_en: string;
+  image_url: string | null;
+  sort: number;
+  active: boolean;
+};
+
 /** The calls the gift card page needs from the Medusa admin (card 495c0007). */
 export interface MedusaGiftCardClient {
   list(): Promise<{ gift_cards: MedusaGiftCardRow[]; truncated: boolean }>;
@@ -38,6 +48,17 @@ export interface MedusaGiftCardClient {
     note: string | null;
   }): Promise<{ gift_card: MedusaGiftCardRow; code: string }>;
   disable(id: string): Promise<MedusaGiftCardRow>;
+  /** Every design, the inactive ones too (S3). */
+  designs(): Promise<MedusaGiftCardDesignRow[]>;
+  /** The whole list of active designs, in order; one left out goes inactive in the shop (S3). */
+  putDesigns(
+    designs: {
+      slug: string;
+      name_hu: string;
+      name_en: string;
+      image_url: string | null;
+    }[],
+  ): Promise<MedusaGiftCardDesignRow[]>;
 }
 
 export class HttpMedusaGiftCardClient implements MedusaGiftCardClient {
@@ -81,6 +102,31 @@ export class HttpMedusaGiftCardClient implements MedusaGiftCardClient {
     );
   }
 
+  async designs() {
+    return (
+      await this.request<{ designs: MedusaGiftCardDesignRow[] }>(designsPath())
+    ).designs;
+  }
+
+  async putDesigns(
+    designs: {
+      slug: string;
+      name_hu: string;
+      name_en: string;
+      image_url: string | null;
+    }[],
+  ) {
+    return (
+      await this.request<{ designs: MedusaGiftCardDesignRow[] }>(
+        designsPath(),
+        {
+          method: "PUT",
+          body: JSON.stringify({ designs }),
+        },
+      )
+    ).designs;
+  }
+
   async disable(id: string) {
     return (
       await this.request<{ gift_card: MedusaGiftCardRow }>(
@@ -89,6 +135,10 @@ export class HttpMedusaGiftCardClient implements MedusaGiftCardClient {
       )
     ).gift_card;
   }
+}
+
+export function designsPath() {
+  return "/admin/gift-card-designs";
 }
 
 export function giftCardClientFromEnvironment(

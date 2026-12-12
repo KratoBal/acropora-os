@@ -1,5 +1,7 @@
 import type {
   WebshopGiftCard,
+  WebshopGiftCardDesign,
+  WebshopGiftCardDesignInput,
   WebshopGiftCardDetail,
   WebshopGiftCardIssued,
   WebshopGiftCardIssueInput,
@@ -28,6 +30,22 @@ export const webshopGiftCardsApi = {
       method: "POST",
       body: JSON.stringify(input),
     });
+  },
+  /** A dizájnok (fc2b3d19, S3): az inaktívak is. */
+  designs(token: string, signal?: AbortSignal) {
+    return apiRequest<{ designs: WebshopGiftCardDesign[] }>(
+      "/webshop-gift-cards/designs",
+      token,
+      { signal },
+    );
+  },
+  /** A teljes lista, a lap sorrendjében; a kimaradt dizájn a webshopban inaktív lesz. */
+  saveDesigns(token: string, designs: WebshopGiftCardDesignInput[]) {
+    return apiRequest<{ designs: WebshopGiftCardDesign[] }>(
+      "/webshop-gift-cards/designs",
+      token,
+      { method: "PUT", body: JSON.stringify({ designs }) },
+    );
   },
   disable(token: string, id: string) {
     const card = encodeURIComponent(id);
