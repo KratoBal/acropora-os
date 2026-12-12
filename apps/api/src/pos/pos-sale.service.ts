@@ -403,7 +403,10 @@ export class PosSaleService {
       const cartLine = mergedByVariant.get(variantId)!;
       const info = variants.get(variantId);
       if (!info) {
-        throw new BadRequestException(`Ismeretlen termék: ${variantId}.`);
+        // not found, or a stock-less local product without its own price or VAT rate (the lookup leaves it out, as the search does)
+        throw new BadRequestException(
+          `Ismeretlen vagy a pénztárban nem eladható termék: ${variantId}.`,
+        );
       }
       // a készlet nélküli, OS-ben felvett termék eladható (kártya 94f8e5d0): nincs UNAS-szinkron és nincs készletmozgás, az ÁFA-kulcs viszont kell
       if (!info.syncToUnas && !info.untracked) {

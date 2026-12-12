@@ -14,6 +14,7 @@ import {
   type PosSaleTransaction,
   type PosSaleDatabase,
 } from "./pos-sale.repository.js";
+import { SELLABLE_UNTRACKED_LOCAL_VARIANT } from "./pos-local-product.js";
 
 let idCounter = 0;
 function nextId(prefix: string): string {
@@ -581,15 +582,22 @@ describe("PosSaleRepository.currentStock, a local product without stock", () => 
       id: { in: ["v1"] },
       OR: [
         { product: { catalogAuthority: "UNAS" } },
-        {
-          isActive: true,
-          product: {
-            isActive: true,
-            catalogAuthority: "ACROPORA",
-            stockTracked: false,
-          },
-        },
+        // the search's condition: a stock-less local product only with its own price and VAT rate (#3452 4th point)
+        SELLABLE_UNTRACKED_LOCAL_VARIANT,
       ],
+    });
+  });
+
+  it("the shared condition asks for an own gross price and a VAT rate, on an active stock-less local product", () => {
+    assert.deepEqual(SELLABLE_UNTRACKED_LOCAL_VARIANT, {
+      isActive: true,
+      product: {
+        isActive: true,
+        catalogAuthority: "ACROPORA",
+        stockTracked: false,
+      },
+      sellingGrossPrice: { not: null },
+      vatRate: { not: null },
     });
   });
 
