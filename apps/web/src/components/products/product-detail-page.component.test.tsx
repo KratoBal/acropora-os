@@ -732,7 +732,10 @@ describe("ProductDetailPage mirror ownership", () => {
     expect(await screen.findByText("UNAS-termék")).toBeInTheDocument();
     expect(screen.getByText(/A UNAS-ból töltődik/)).toBeInTheDocument();
     expect(screen.getByText("UNAS készlet")).toBeInTheDocument();
-    expect(screen.getByText(/a UNAS-állapotból jelzi/)).toBeInTheDocument();
+    // aszinkron tölt (a CI-n a getByText még üres kártyát talált): megvárjuk
+    expect(
+      await screen.findByText(/a UNAS-állapotból jelzi/),
+    ).toBeInTheDocument();
   });
 
   it("a csomagterméket számított készlettel és komponenslistával jelöli", async () => {
