@@ -61,6 +61,13 @@ import {
  * failure would have stood among them unseen. Error 7 is counted apart
  * (`unknownNumber`), and the line is an ERROR only for a skipped run or another
  * failure, as the letter fill treats its own expected case ("no letter").
+ * THE BOUNDARY (barracuda, #3445): error 7 on a NON-webshop row (a mistyped or
+ * deleted number) is a real data fault, and the letter fill does not bring its
+ * PDF either. Nothing on the row tells the two apart: the letter fill's
+ * candidates are every PDF-less SZAMLAZZ or NAV row, with no webshop marker,
+ * and whether a number series is the webshop's alone is not measured. So such
+ * a row shows only as this count, and as a row without a PDF after
+ * 06:10 (pdfMissingReason SZAMLAZZ_PDF_REJECTED_7), where a person sees it.
  */
 export const EXTERNAL_INVOICE_PDF_HOUR = 6;
 
