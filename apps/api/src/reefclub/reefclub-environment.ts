@@ -58,8 +58,12 @@ const INTERNAL_PREFIXES = [
   // the loyalty card's Wallet switch, link secret and link lifetime (card e295215d, 5th slice); the Google part is under GOOGLE_
   "LOYALTY_WALLET",
   "MEDUSA_",
+  // the MPL tracking address (card 0588e52b); the Packli client's settings are under PACKLI_
+  "MPL_",
   "NAV_",
   "OTP_",
+  // the MPL carrier through Packli (card 0588e52b): its mode, token, service ids and currency id
+  "PACKLI_",
   "SIMPLEPAY_",
   "SUPPLIER_INVOICE_",
   "SUTYERAK_",

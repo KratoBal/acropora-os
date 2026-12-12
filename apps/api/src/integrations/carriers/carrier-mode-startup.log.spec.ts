@@ -12,18 +12,25 @@ describe("the courier mode line at start-up", () => {
   it("names live-read, live, test and the stub as the code takes them", () => {
     assert.equal(
       carrierModeLine({ FOXPOST_API_MODE: "live-read", GLS_API_MODE: "live" }),
-      "Futár mód: foxpost=live-read, gls=live",
+      "Futár mód: foxpost=live-read, gls=live, mpl=stub",
     );
     assert.equal(
       carrierModeLine({ FOXPOST_API_MODE: "test" }),
-      "Futár mód: foxpost=test, gls=stub",
+      "Futár mód: foxpost=test, gls=stub, mpl=stub",
     );
   });
 
   it("a misspelt setting shows as the stub it falls back to, with what was set", () => {
     assert.equal(
       carrierModeLine({ FOXPOST_API_MODE: "live_read", GLS_API_MODE: "" }),
-      'Futár mód: foxpost=stub (beállítva: "live_read"), gls=stub (beállítva: "")',
+      'Futár mód: foxpost=stub (beállítva: "live_read"), gls=stub (beállítva: ""), mpl=stub',
+    );
+  });
+
+  it("names the MPL (Packli) mode too (card 0588e52b)", () => {
+    assert.equal(
+      carrierModeLine({ PACKLI_API_MODE: "live-read" }),
+      "Futár mód: foxpost=stub, gls=stub, mpl=live-read",
     );
   });
 
@@ -35,7 +42,7 @@ describe("the courier mode line at start-up", () => {
     });
     assert.equal(
       line,
-      "Futár mód: foxpost=stub (ismeretlen beállítás, 22 karakter), gls=stub (ismeretlen beállítás, 9 karakter)",
+      "Futár mód: foxpost=stub (ismeretlen beállítás, 22 karakter), gls=stub (ismeretlen beállítás, 9 karakter), mpl=stub",
     );
     assert.ok(!line.includes("NemModszo"));
   });
