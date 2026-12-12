@@ -148,6 +148,22 @@ describe("which price the list is showing", () => {
     );
   });
 
+  // A KÉSZLETKEZELÉS KIJELZÉSE (kártya 94f8e5d0, acrobot 71040). MI PIROSÍT: ha az adatlap nem hordozná a termék stockTracked értékét (a felület nem látná, melyik a készlet nélküli).
+  it("carries the stock-tracked flag on the detail", () => {
+    assert.equal(
+      toProductDetail(
+        baseProduct({ stockTracked: false } as Partial<ProductWithRelations>),
+      ).stockTracked,
+      false,
+    );
+    assert.equal(
+      toProductDetail(
+        baseProduct({ stockTracked: true } as Partial<ProductWithRelations>),
+      ).stockTracked,
+      true,
+    );
+  });
+
   it("says there is no source at all for a purely local product", () => {
     const item = toProductListItem(
       baseProduct({ catalogAuthority: "ACROPORA", unasSnapshot: null }),

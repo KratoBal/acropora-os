@@ -45,6 +45,7 @@ import {
 } from "../service-assets/document-store/document-store.provider.js";
 import {
   ProductRepository,
+  StockRuleConflict,
   VariantSaleConflict,
 } from "./product.repository.js";
 import { WebshopSlugService } from "./slug/webshop-slug.service.js";
@@ -210,6 +211,42 @@ export class ProductService {
         now,
       )
       .catch(saleConflictToHttp);
+    if (!updated)
+      throw new NotFoundException({
+        code: "PRODUCT_VARIANT_NOT_FOUND",
+        message: "A változat nem ehhez a termékhez tartozik.",
+      });
+    return updated;
+  }
+
+  /**
+   * A HELYI TERMÉK KÉSZLETKEZELÉSE (kártya 94f8e5d0, acrobot 71040). Nincs `assertLocallyManaged`: a szabály maga mondja ki, hogy csak az OS-ben felvett termék kapcsolható
+   * (a UNAS- és az átvett termék 409 `NOT_LOCAL`-lal), és hogy készlet vagy mozgás mellett miért nem.
+   */
+  async setStockTracked(
+    id: string,
+    stockTracked: boolean,
+    actorUserId?: string,
+  ) {
+    await this.requireProduct(id);
+    const updated = await this.products
+      .setStockTracked(id, stockTracked, actorUserId)
+      .catch(stockRuleToHttp);
+    if (!updated) throw new NotFoundException("A termék nem található.");
+    return updated;
+  }
+
+  /** A helyi termék változatának mértékegysége (kártya 94f8e5d0, acrobot 71040): ugyanaz a szabály-út, mint a készletkezelésnél. */
+  async setVariantUnit(
+    id: string,
+    variantId: string,
+    unit: string,
+    actorUserId?: string,
+  ) {
+    await this.requireProduct(id);
+    const updated = await this.products
+      .setVariantUnit(id, variantId, unit.trim(), actorUserId)
+      .catch(stockRuleToHttp);
     if (!updated)
       throw new NotFoundException({
         code: "PRODUCT_VARIANT_NOT_FOUND",
@@ -585,6 +622,14 @@ function variantNotFound() {
 }
 
 /** Az akció és a rendes ár ütközése 409, a két árral együtt. */
+function stockRuleToHttp(error: unknown): never {
+  if (!(error instanceof StockRuleConflict)) throw error;
+  throw new ConflictException({
+    code: `PRODUCT_STOCK_${error.code}`,
+    message: error.detail,
+  });
+}
+
 function saleConflictToHttp(error: unknown): never {
   if (!(error instanceof VariantSaleConflict)) throw error;
   if (error.code === "own-price-missing")

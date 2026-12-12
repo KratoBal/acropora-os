@@ -13,6 +13,7 @@ import { Prisma } from "@acropora/database";
 import { productImageDocumentId } from "../integrations/medusa/product-image-storage-key.js";
 import { InMemoryDocumentStore } from "../service-assets/document-store/in-memory-document-store.js";
 import {
+  StockRuleConflict,
   VariantSaleConflict,
   type ProductRepository,
   type StoredProductImage,
@@ -47,8 +48,9 @@ function repositoryWith(
     catalogAuthority: "UNAS" | "ACROPORA" | null;
     unasMirror?: { source: "UNAS" } | null;
   } | null,
-  options: { rowStillThere?: boolean } = {},
+  options: { rowStillThere?: boolean; refuseStock?: boolean } = {},
 ) {
+  const refuseStock = options.refuseStock === true;
   const calls: string[] = [];
   const inputs: unknown[] = [];
   return {
@@ -88,6 +90,21 @@ function repositoryWith(
         calls.push("setVariantSellingPrice");
         inputs.push(price.toString());
         return variantId === "variant-1" ? { id: "priced" } : null;
+      },
+      setStockTracked: async (_id: string, next: boolean) => {
+        calls.push("setStockTracked");
+        inputs.push(next);
+        if (next === false && refuseStock)
+          throw new StockRuleConflict(
+            "HAS_STOCK",
+            "A terméknek van készlete vagy foglalása.",
+          );
+        return { id: "stock-set" };
+      },
+      setVariantUnit: async (_id: string, variantId: string, unit: string) => {
+        calls.push("setVariantUnit");
+        inputs.push(unit);
+        return variantId === "variant-1" ? { id: "unit-set" } : null;
       },
       setVariantVatRate: async (
         _id: string,
@@ -514,6 +531,57 @@ describe("ProductService", () => {
       ConflictException,
     );
     assert.deepEqual(unas.calls, []);
+  });
+
+  /*
+    A KÉSZLETKEZELÉS ÉS A MÉRTÉKEGYSÉG (acrobot 71040, kártya 94f8e5d0). MI PIROSÍT: ha a szabály nemje (StockRuleConflict) 500-ra futna 409 helyett, vagy az oka elveszne a válaszból; ha a
+    hiányzó termék 404 helyett átmenne; ha a mértékegység szóközzel írva menne a tárolóba; ha a másik termék változata 404 helyett csendben átmenne.
+  */
+  it("answers a refused stock-tracking switch with 409 and the reason, and a missing product or variant with 404", async () => {
+    const refusing = repositoryWith(
+      { id: "product-1", catalogAuthority: "ACROPORA" },
+      { refuseStock: true },
+    );
+    const service = new ProductService(refusing.repository);
+    await assert.rejects(
+      () => service.setStockTracked("product-1", false, "user-1"),
+      (error: unknown) =>
+        error instanceof ConflictException &&
+        (error.getResponse() as { code: string; message: string }).code ===
+          "PRODUCT_STOCK_HAS_STOCK" &&
+        /készlete/.test(
+          (error.getResponse() as { code: string; message: string }).message,
+        ),
+    );
+    // a nem tiltott irány átmegy
+    assert.deepEqual(await service.setStockTracked("product-1", true), {
+      id: "stock-set",
+    });
+    await assert.rejects(
+      () =>
+        new ProductService(repositoryWith(null).repository).setStockTracked(
+          "x",
+          true,
+        ),
+      NotFoundException,
+    );
+  });
+
+  it("trims the unit and answers a variant of another product with 404", async () => {
+    const own = repositoryWith({
+      id: "product-1",
+      catalogAuthority: "ACROPORA",
+    });
+    const service = new ProductService(own.repository);
+    assert.deepEqual(
+      await service.setVariantUnit("product-1", "variant-1", "  l ", "user-1"),
+      { id: "unit-set" },
+    );
+    assert.deepEqual(own.inputs, ["l"]);
+    await assert.rejects(
+      () => service.setVariantUnit("product-1", "variant-of-another", "l"),
+      NotFoundException,
+    );
   });
 
   /** THE IMAGE EDITOR (T4.1-D3, slice 4): OS-owned products only; a blank alt is no alt. */
