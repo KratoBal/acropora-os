@@ -14,6 +14,7 @@ import { productImageDocumentId } from "../integrations/medusa/product-image-sto
 import { InMemoryDocumentStore } from "../service-assets/document-store/in-memory-document-store.js";
 import {
   StockRuleConflict,
+  WebshopRuleConflict,
   VariantSaleConflict,
   type ProductRepository,
   type StoredProductImage,
@@ -1003,5 +1004,130 @@ describe("ProductService.createProduct and the webshop slug", () => {
       ProductService,
     ) as unknown[];
     assert.equal(types[3], WebshopSlugService);
+  });
+});
+
+/*
+  THE WEBSHOP SWITCHES (card 94f8e5d0, S1, acrobot 71091). MI PIROSÍT: ha a szabály nemje (WebshopRuleConflict) 500-ra futna 409 helyett, vagy az oka elveszne; ha a felvétel után nem kérné a slugot,
+  vagy a kizárás kérné (a csak bolti termék nem kaphat WEBSHOP csatorna-sort); ha a slug hibája elbuktatná a felvételt; ha a hiányzó termék 404 helyett átmenne; ha a PATCH vásárolhatóvá tétele a
+  szabály nemjét 500-ként adná.
+*/
+describe("ProductService webshop switches", () => {
+  const setup = (
+    options: {
+      slug?: () => Promise<string | null>;
+      refuse?: "NOT_READY" | "SELLABLE";
+      missing?: boolean;
+    } = {},
+  ) => {
+    const calls: string[] = [];
+    const repository = {
+      findById: async (id: string) => {
+        calls.push(`findById:${id}`);
+        return options.missing
+          ? null
+          : {
+              id,
+              catalogAuthority: "ACROPORA",
+              channelListings: [{ channel: "WEBSHOP", slug: "uj-slug" }],
+            };
+      },
+      setWebshopExcluded: async (_id: string, next: boolean) => {
+        calls.push(`set:${next}`);
+        if (options.refuse === "SELLABLE")
+          throw new WebshopRuleConflict(
+            "SELLABLE",
+            "A termék vásárolható jelölésű: előbb vedd le.",
+          );
+        return { id: "p1", channelListings: [] };
+      },
+      update: async () => {
+        calls.push("update");
+        if (options.refuse === "NOT_READY")
+          throw new WebshopRuleConflict(
+            "NOT_READY",
+            "A termék még nem tehető vásárolhatóvá: nincs egyetlen képe sem.",
+          );
+        return { id: "p1" };
+      },
+    } as unknown as ProductRepository;
+    const slugs = {
+      slugForNewProduct: async (id: string) => {
+        calls.push(`slug:${id}`);
+        return (options.slug ?? (async () => "uj-slug"))();
+      },
+    } as unknown as WebshopSlugService;
+    return {
+      service: new ProductService(repository, {}, undefined, slugs),
+      calls,
+    };
+  };
+
+  it("takes a product onto the webshop, asks for the slug after the write, and answers with the page that carries it", async () => {
+    const { service, calls } = setup();
+    const product = await service.setWebshopExcluded("p1", false, "u1");
+    assert.deepEqual(calls, [
+      "findById:p1",
+      "set:false",
+      "slug:p1",
+      "findById:p1",
+    ]);
+    assert.deepEqual(product.channelListings, [
+      { channel: "WEBSHOP", slug: "uj-slug" },
+    ]);
+  });
+
+  it("an exclusion asks for no slug and answers with the write's own page", async () => {
+    const { service, calls } = setup();
+    const product = await service.setWebshopExcluded("p1", true, "u1");
+    assert.deepEqual(calls, ["findById:p1", "set:true"]);
+    assert.deepEqual(product.channelListings, []);
+  });
+
+  it("a failing slug does not fail the take-on: the first projection round makes it", async () => {
+    const { service, calls } = setup({
+      slug: async () => {
+        throw new Error("ütközés");
+      },
+    });
+    const product = await service.setWebshopExcluded("p1", false, "u1");
+    assert.equal(product.id, "p1");
+    assert.deepEqual(calls, ["findById:p1", "set:false", "slug:p1"]);
+  });
+
+  it("answers a refused exclusion with 409 and the reason, and a missing product with 404", async () => {
+    await assert.rejects(
+      () =>
+        setup({ refuse: "SELLABLE" }).service.setWebshopExcluded(
+          "p1",
+          true,
+          "u1",
+        ),
+      (error: unknown) =>
+        error instanceof ConflictException &&
+        (error.getResponse() as { code: string }).code ===
+          "PRODUCT_WEBSHOP_SELLABLE" &&
+        /vásárolható/.test(
+          (error.getResponse() as { message: string }).message,
+        ),
+    );
+    await assert.rejects(
+      () => setup({ missing: true }).service.setWebshopExcluded("x", true),
+      NotFoundException,
+    );
+  });
+
+  it("answers a purchasable switch the rule refuses with 409 and the reason, not 500", async () => {
+    await assert.rejects(
+      () =>
+        setup({ refuse: "NOT_READY" }).service.updateProduct("p1", {
+          webshopSellable: true,
+        }),
+      (error: unknown) =>
+        error instanceof ConflictException &&
+        (error.getResponse() as { code: string }).code ===
+          "PRODUCT_WEBSHOP_NOT_READY" &&
+        /képe/.test((error.getResponse() as { message: string }).message),
+    );
   });
 });

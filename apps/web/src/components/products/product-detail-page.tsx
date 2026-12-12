@@ -50,6 +50,7 @@ import { BarcodeEditor } from "./barcode-editor";
 import { unasStatusWithCode } from "@/lib/integrations/unas-status";
 import { VariantPriceEditor } from "./variant-price-editor";
 import { ProductStockTrackingCard } from "./product-stock-tracking-card";
+import { ProductWebshopCard } from "./product-webshop-card";
 import { VariantUnitEditor } from "./variant-unit-editor";
 import { VariantVatRateEditor, vatRateLabel } from "./variant-vat-rate-editor";
 import { VariantSaleEditor } from "./variant-sale-editor";
@@ -1305,6 +1306,15 @@ export function ProductDetailPage({ productId }: { productId: string }) {
                 {product.catalogAuthority === "ACROPORA" &&
                 product.origin === "LOCAL" ? (
                   <ProductStockTrackingCard
+                    token={token}
+                    product={product}
+                    canManage={canManage}
+                    onChanged={setProduct}
+                  />
+                ) : null}
+                {product.catalogAuthority === "ACROPORA" &&
+                product.origin === "LOCAL" ? (
+                  <ProductWebshopCard
                     token={token}
                     product={product}
                     canManage={canManage}

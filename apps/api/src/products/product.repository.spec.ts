@@ -13,6 +13,7 @@ import {
   StockRuleConflict,
   UPLOAD_TRANSACTION_TIMEOUT_MS,
   VariantSaleConflict,
+  WebshopRuleConflict,
 } from "./product.repository.js";
 import type { ProductWithRelations } from "./product.types.js";
 import type {
@@ -241,8 +242,20 @@ function createDatabase({
     origin: string;
     catalogAuthority: string;
     stockTracked: boolean;
+    webshopSellable?: boolean;
+    webshopExcluded?: boolean;
   } | null,
   stockFacts = { nonZeroStock: false, movementLines: 0, posSaleLines: 0 },
+  /** the webshop switches' facts (S1): a complete local product by default */
+  webshopFacts = {
+    activeVariants: 1,
+    unpricedVariants: 0,
+    variantsWithoutVat: 0,
+    images: 1,
+    primaryCategories: 1,
+    slugRows: 1,
+    medusaLinks: 0,
+  },
   /** the product's own images (id only), and how many rows an image write touches */
   ownImages = [{ id: "img-1" }, { id: "img-2" }, { id: "img-3" }],
   imageWriteCount = 1,
@@ -295,6 +308,10 @@ function createDatabase({
       },
     },
     productCategory: {
+      count: async (args: unknown) => {
+        calls.push({ operation: "categoryCount", args });
+        return webshopFacts.primaryCategories;
+      },
       updateMany: async (args: unknown) => {
         calls.push({ operation: "categoryUpdateMany", args });
         return { count: 1 };
@@ -357,6 +374,26 @@ function createDatabase({
         calls.push({ operation: "variantUpdateMany", args });
         return { count: variantCopyCount };
       },
+      count: async (args: unknown) => {
+        calls.push({ operation: "variantCount", args });
+        const where = (args as { where: Record<string, unknown> }).where;
+        if (where.sellingGrossPrice === null)
+          return webshopFacts.unpricedVariants;
+        if (where.vatRate === null) return webshopFacts.variantsWithoutVat;
+        return webshopFacts.activeVariants;
+      },
+    },
+    channelListing: {
+      count: async (args: unknown) => {
+        calls.push({ operation: "channelListingCount", args });
+        return webshopFacts.slugRows;
+      },
+    },
+    externalReference: {
+      count: async (args: unknown) => {
+        calls.push({ operation: "externalReferenceCount", args });
+        return webshopFacts.medusaLinks;
+      },
     },
     stockItem: {
       findFirst: async (args: unknown) => {
@@ -377,6 +414,10 @@ function createDatabase({
       },
     },
     productImage: {
+      count: async (args: unknown) => {
+        calls.push({ operation: "imageCount", args });
+        return webshopFacts.images;
+      },
       findMany: async (args: unknown) => {
         calls.push({ operation: "imageFindMany", args });
         return ownImages;
@@ -2715,5 +2756,198 @@ describe("ProductRepository.setStockTracked and setVariantUnit", () => {
       null,
     );
     assert.deepEqual(writes(other.calls), []);
+  });
+});
+
+describe("ProductRepository webshop switches (S1)", () => {
+  const local = (extra: {
+    webshopSellable?: boolean;
+    webshopExcluded?: boolean;
+  }) => ({
+    origin: "LOCAL",
+    catalogAuthority: "ACROPORA",
+    stockTracked: true,
+    ...extra,
+  });
+  const writes = (calls: Array<{ operation: string }>) =>
+    calls.filter((call) =>
+      ["transactionUpdate", "event"].includes(call.operation),
+    );
+  const complete = {
+    activeVariants: 1,
+    unpricedVariants: 0,
+    variantsWithoutVat: 0,
+    images: 1,
+    primaryCategories: 1,
+    slugRows: 1,
+    medusaLinks: 0,
+  };
+
+  it("makes a complete local product purchasable, and names every missing precondition when it is not", async () => {
+    const ok = createDatabase({
+      localProduct: local({ webshopSellable: false, webshopExcluded: false }),
+    });
+    await new ProductRepository(ok.database).update("product-1", {
+      webshopSellable: true,
+    });
+    assert.equal(
+      (
+        ok.calls.find((call) => call.operation === "transactionUpdate")!
+          .args as { data: { webshopSellable?: boolean } }
+      ).data.webshopSellable,
+      true,
+    );
+
+    const bad = createDatabase({
+      localProduct: local({ webshopSellable: false, webshopExcluded: true }),
+      webshopFacts: {
+        ...complete,
+        unpricedVariants: 1,
+        images: 0,
+        primaryCategories: 0,
+        slugRows: 0,
+      },
+    });
+    await assert.rejects(
+      () =>
+        new ProductRepository(bad.database).update("product-1", {
+          webshopSellable: true,
+        }),
+      (error: unknown) =>
+        error instanceof WebshopRuleConflict &&
+        error.code === "NOT_READY" &&
+        ["ki van zárva", "eladási ár", "képe", "kategóriája", "slugja"].every(
+          (part) => error.detail.includes(part),
+        ),
+    );
+    assert.deepEqual(writes(bad.calls), []);
+  });
+
+  it("does not ask again about a flag that is already on, and does not read the facts for a UNAS or a taken-over product", async () => {
+    const already = createDatabase({
+      localProduct: local({ webshopSellable: true, webshopExcluded: true }),
+      webshopFacts: { ...complete, images: 0 },
+    });
+    await new ProductRepository(already.database).update("product-1", {
+      webshopSellable: true,
+    });
+    assert.equal(
+      already.calls.filter((call) => call.operation === "imageCount").length,
+      0,
+    );
+    const owners: Array<[string, string]> = [
+      ["UNAS", "UNAS"],
+      ["UNAS", "ACROPORA"],
+    ];
+    for (const [origin, catalogAuthority] of owners) {
+      const other = createDatabase({
+        localProduct: {
+          origin,
+          catalogAuthority,
+          stockTracked: true,
+          webshopSellable: false,
+          webshopExcluded: true,
+        },
+        webshopFacts: { ...complete, images: 0, slugRows: 0 },
+      });
+      await new ProductRepository(other.database).update("product-1", {
+        webshopSellable: true,
+      });
+      assert.equal(
+        other.calls.filter((call) => call.operation === "imageCount").length,
+        0,
+        origin + "/" + catalogAuthority,
+      );
+    }
+  });
+
+  it("takes a product onto the webshop and writes the event once", async () => {
+    const { database, calls } = createDatabase({
+      localProduct: local({ webshopSellable: false, webshopExcluded: true }),
+    });
+    const detail = await new ProductRepository(database).setWebshopExcluded(
+      "product-1",
+      false,
+      "user-1",
+    );
+    assert.ok(detail);
+    assert.deepEqual(
+      writes(calls).map((call) => call.operation),
+      ["transactionUpdate", "event"],
+    );
+    const update = calls.find((call) => call.operation === "transactionUpdate")!
+      .args as { data: { webshopExcluded: boolean } };
+    assert.equal(update.data.webshopExcluded, false);
+    const event = calls.find((call) => call.operation === "event")!.args as {
+      data: { eventType: string; payload: { from: boolean; to: boolean } };
+    };
+    assert.equal(event.data.eventType, "product.webshop-excluded.set");
+    assert.deepEqual(event.data.payload, { from: true, to: false });
+  });
+
+  it("refuses the exclusion of a purchasable or an already projected product, and writes nothing", async () => {
+    for (const [code, sellable, links] of [
+      ["SELLABLE", true, 0],
+      ["LINKED", false, 1],
+    ] as const) {
+      const { database, calls } = createDatabase({
+        localProduct: local({
+          webshopSellable: sellable,
+          webshopExcluded: false,
+        }),
+        webshopFacts: { ...complete, medusaLinks: links },
+      });
+      await assert.rejects(
+        () =>
+          new ProductRepository(database).setWebshopExcluded(
+            "product-1",
+            true,
+            "user-1",
+          ),
+        (error: unknown) =>
+          error instanceof WebshopRuleConflict &&
+          error.code === code &&
+          error.detail.length > 40,
+        code,
+      );
+      assert.deepEqual(writes(calls), [], code);
+    }
+  });
+
+  it("refuses a UNAS product and a taken-over one, and answers null for a missing product", async () => {
+    const owners: Array<[string, string]> = [
+      ["UNAS", "UNAS"],
+      ["UNAS", "ACROPORA"],
+    ];
+    for (const [origin, catalogAuthority] of owners) {
+      const { database, calls } = createDatabase({
+        localProduct: {
+          origin,
+          catalogAuthority,
+          stockTracked: true,
+          webshopExcluded: true,
+          webshopSellable: false,
+        },
+      });
+      await assert.rejects(
+        () =>
+          new ProductRepository(database).setWebshopExcluded(
+            "product-1",
+            false,
+            "user-1",
+          ),
+        (error: unknown) =>
+          error instanceof WebshopRuleConflict && error.code === "NOT_LOCAL",
+      );
+      assert.deepEqual(writes(calls), []);
+    }
+    const missing = createDatabase({ missingProduct: true });
+    assert.equal(
+      await new ProductRepository(missing.database).setWebshopExcluded(
+        "product-1",
+        false,
+      ),
+      null,
+    );
   });
 });
