@@ -251,6 +251,11 @@ describe("the assistant's denied GETs against the source", () => {
       "billing/incoming-documents/:id/pdf",
     ])
       assert.ok(reaching.includes(known), known);
+    // the supplier fill plan reads the pairs WITHOUT the payee write (computeReadOnly), so it is not on the denied list and the assistant may call it
+    assert.equal(
+      reaching.includes("billing/supplier-account-fill-plan"),
+      false,
+    );
   });
 
   it("the control: every path is followed, and an unrelated call is not", () => {

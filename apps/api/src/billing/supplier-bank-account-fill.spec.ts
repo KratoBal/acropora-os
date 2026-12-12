@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 
 import {
   decideFill,
+  fillPlanReport,
   formatFillPlan,
   planFills,
   type FillSupplierInput,
@@ -326,5 +327,98 @@ describe("a szabály-pár betöltése", () => {
     addRulePairs(into, [pair("d1", "11773016-11111018")], bases);
     assert.equal(into.get("12345678")!.length, 1);
     assert.equal(into.get("12345678")![0]!.via, "MANUAL_PAIR");
+  });
+});
+
+/*
+  A TERV JSON-BAN (acrobot 70877). MI PIROSÍT: ha a JSON a TELJES számlaszámot vagy egy terhelés azonosítóját kiadná; ha egy ítélet másképp számolna, mint a szöveges riport; ha a forrás-darabszámok
+  elcsúsznának; ha a tartott (HOLD) sor írandónak látszana; ha a névkulcsos szállító kulcsfajtája `hu` lenne.
+*/
+describe("a terv JSON-ban", () => {
+  const ev = (
+    account: string,
+    evidenceId: string,
+    via: FillEvidence["via"],
+  ): FillEvidence => ({ account, evidenceId, via });
+  const plan = planFills([
+    supplier({
+      name: "Ír Kft.",
+      targetRows: 3,
+      pdf: [ev(A, "pdf-doc-1", "PDF")],
+      debit: [ev(A, "debit-1", "RULE_PAIR")],
+    }),
+    supplier({
+      key: "hu:22222222",
+      name: "Tartott Kft.",
+      debit: [ev(B, "debit-2", "RULE_PAIR")],
+    }),
+    supplier({
+      key: "name:egyedul",
+      name: "Név szerinti Kft.",
+      pdf: [ev(A, "pdf-doc-2", "PDF")],
+    }),
+    supplier({
+      key: "hu:33333333",
+      name: "Ellentmondó Kft.",
+      pdf: [ev(A, "pdf-doc-3", "PDF")],
+      debit: [ev(B, "debit-3", "MANUAL_PAIR")],
+    }),
+    supplier({ key: "hu:44444444", name: "Van Kft.", existing: [A, B] }),
+    supplier({ key: "hu:55555555", name: "Üres Kft." }),
+  ]);
+  const report = fillPlanReport(plan);
+  const row = (name: string) =>
+    report.rows.find((r) => r.supplierName === name)!;
+
+  it("az összesítő és az ítéletek megegyeznek a szöveges riporttal", () => {
+    assert.deepEqual(
+      [
+        report.suppliers,
+        report.write,
+        report.hold,
+        report.hasAccount,
+        report.conflict,
+        report.none,
+        report.rowsFilled,
+      ],
+      [6, 1, 2, 1, 1, 1, 3],
+    );
+    assert.equal(row("Ír Kft.").state, "WRITE");
+    assert.equal(row("Ír Kft.").candidateSource, "INVOICE_PDF");
+    assert.equal(row("Tartott Kft.").state, "HOLD");
+    assert.equal(row("Tartott Kft.").holdReason, "SINGLE_DEBIT");
+    assert.equal(row("Tartott Kft.").candidateSource, "PAIRED_DEBIT");
+    assert.equal(row("Név szerinti Kft.").state, "HOLD");
+    assert.equal(row("Név szerinti Kft.").holdReason, "NAME_KEY");
+    assert.equal(row("Ellentmondó Kft.").conflictDistinct, 2);
+    assert.equal(row("Van Kft.").existingDistinct, 2);
+    assert.equal(row("Üres Kft.").state, "NONE");
+  });
+
+  it("a forrás-darabszámok és a kulcs fajtája", () => {
+    assert.deepEqual(row("Ír Kft.").evidence, {
+      pdf: 1,
+      manualPair: 0,
+      rulePair: 1,
+      distinctAccounts: 1,
+    });
+    assert.deepEqual(row("Ellentmondó Kft.").evidence, {
+      pdf: 1,
+      manualPair: 1,
+      rulePair: 0,
+      distinctAccounts: 2,
+    });
+    assert.equal(row("Név szerinti Kft.").keyKind, "name");
+    assert.equal(row("Ír Kft.").keyKind, "hu");
+  });
+
+  it("csak az utolsó négy jegy jön ki: teljes számlaszám és bizonyíték-azonosító nem", () => {
+    assert.equal(row("Ír Kft.").candidateLast4, "1018");
+    const text = JSON.stringify(report);
+    assert.equal(text.includes(A), false);
+    assert.equal(text.includes(B), false);
+    assert.equal(text.includes("11773016"), false);
+    assert.equal(text.includes("pdf-doc"), false);
+    assert.equal(text.includes("debit-"), false);
   });
 });

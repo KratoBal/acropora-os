@@ -1273,3 +1273,39 @@ describe("MissingInvoicesService.dueInvoicesBankData", () => {
     ]);
   });
 });
+
+describe("the supplier fill's pairs are read without the payee write", () => {
+  // MI PIROSÍT (acrobot 70877): ha a szállítói kitöltés párjai az íráshoz vezető számításból jönnének (egy olvasó GET nem érheti el), ha az ÍRÁS NÉLKÜLI számítás mégis tárolna vevő-ítéletet, vagy ha a
+  // vezérlő (pozitív kontroll) nem tárolna a hónap lapján, mert akkor a „nem tárolt” állítás üres világot mérne.
+  const unchecked = () => ({
+    ...nav("2026-08-01", 1000, "Szállító Kft."),
+    source: "MAILBOX" as const,
+    payee: "UNKNOWN" as const,
+  });
+  const input = (mailbox: CandidateDocument) => ({
+    debits: [debit("2026-08-03", 1000, "Szállító Kft.")],
+    documents: [mailbox],
+    coverage: [`${MAIN.id}:2026-08`, `${CARD.id}:2026-08`],
+    mailbox: [
+      {
+        id: mailbox.id,
+        fileName: "szamla.xml",
+        content: Buffer.from("<Vevo><Adoszam>23916229-2-13</Adoszam></Vevo>"),
+      },
+    ],
+  });
+
+  it("the pairs do not store the payee verdict of an unchecked mailbox document", async () => {
+    const mailbox = unchecked();
+    const { missing, stored } = service(input(mailbox));
+    await missing.pairedSupplierDebits();
+    assert.deepEqual(stored, []);
+  });
+
+  it("control: the same input through the month's list does store it", async () => {
+    const mailbox = unchecked();
+    const { missing, stored } = service(input(mailbox));
+    await missing.month("2026-08", { tab: "FOUND" });
+    assert.deepEqual(stored, [[mailbox.id, "COMPANY"]]);
+  });
+});
