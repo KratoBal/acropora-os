@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import type { WebshopCoupon } from "@acropora/types";
 import { createElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,6 +20,7 @@ const api = vi.hoisted(() => ({
   list: vi.fn(),
   create: vi.fn(),
   setActive: vi.fn(),
+  shippingOptions: vi.fn(),
 }));
 const auth = vi.hoisted(() => ({ role: "OWNER" as "OWNER" | "WAREHOUSE" }));
 vi.mock("@/components/auth/auth-provider", () => ({
@@ -38,6 +45,7 @@ const coupon = (over: Partial<WebshopCoupon> = {}): WebshopCoupon => ({
   code: "TAVASZ10",
   kind: "PERCENT",
   value: 10,
+  shippingOptionIds: [],
   validFrom: "2026-03-01",
   validUntil: "2026-03-31",
   usageLimit: 10,
@@ -53,6 +61,10 @@ beforeEach(() => {
     .mockResolvedValue({ coupons: [coupon()], truncated: false });
   api.create.mockReset();
   api.setActive.mockReset();
+  api.shippingOptions.mockReset().mockResolvedValue([
+    { id: "so_fox", name: "Foxpost csomagpont" },
+    { id: "so_gls", name: "GLS házhozszállítás" },
+  ]);
 });
 
 describe("WebshopCouponsPage", () => {
@@ -108,6 +120,7 @@ describe("WebshopCouponsPage", () => {
       code: "EZER-FT",
       kind: "AMOUNT",
       value: 1000,
+      shippingOptionIds: [],
       validFrom: null,
       validUntil: null,
       usageLimit: null,
@@ -118,6 +131,90 @@ describe("WebshopCouponsPage", () => {
       .slice(1)
       .map((row) => row.querySelector("td")?.textContent);
     expect(codes).toEqual(["EZER-FT", "TAVASZ10"]);
+  });
+
+  // AZ INGYENES SZÁLLÍTÁS AZ ŰRLAPON (kártya 2cc0fb18). MI PIROSÍT: ha az érték mezője az ingyenes szállításnál is látszana; ha a módok nem a kijelöltekkel mennének el; ha a jelölés nélküli kupon módot kapna; ha a lista a módok nevét nem mutatná; ha a szokásos fajtánál is látszanának a módok; ha a módok hibája elvinné az űrlapot.
+  const chooseFreeShipping = async () => {
+    render(createElement(WebshopCouponsPage));
+    await screen.findByText("TAVASZ10");
+    fireEvent.change(screen.getByLabelText("Kód"), {
+      target: { value: "youtube-foxpost" },
+    });
+    fireEvent.change(screen.getByLabelText("Kedvezmény fajtája"), {
+      target: { value: "FREE_SHIPPING" },
+    });
+  };
+
+  it("a free-shipping coupon hides the value, offers the shipping options by name, and goes with the ticked ones", async () => {
+    api.create.mockImplementation(async (_token, input) =>
+      coupon({
+        id: "promo_3",
+        code: input.code,
+        kind: input.kind,
+        value: input.value,
+        shippingOptionIds: input.shippingOptionIds,
+        validFrom: null,
+        validUntil: null,
+        usageLimit: null,
+        used: 0,
+      }),
+    );
+    await chooseFreeShipping();
+    expect(screen.queryByLabelText("Kedvezmény értéke")).toBeNull();
+    fireEvent.click(await screen.findByLabelText("Foxpost csomagpont"));
+    fireEvent.click(screen.getByRole("button", { name: "Kupon felvétele" }));
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+    expect(api.create).toHaveBeenCalledWith("token", {
+      code: "YOUTUBE-FOXPOST",
+      kind: "FREE_SHIPPING",
+      value: 100,
+      shippingOptionIds: ["so_fox"],
+      validFrom: null,
+      validUntil: null,
+      usageLimit: null,
+    });
+    expect(
+      await screen.findByText("Ingyenes szállítás: Foxpost csomagpont"),
+    ).toBeTruthy();
+  });
+
+  it("a free-shipping coupon with no option ticked is for every mode, and says so in the list", async () => {
+    api.create.mockImplementation(async (_token, input) =>
+      coupon({
+        id: "promo_4",
+        code: input.code,
+        kind: input.kind,
+        value: input.value,
+        shippingOptionIds: input.shippingOptionIds,
+      }),
+    );
+    await chooseFreeShipping();
+    await screen.findByLabelText("Foxpost csomagpont");
+    fireEvent.click(screen.getByRole("button", { name: "Kupon felvétele" }));
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+    expect(
+      (api.create.mock.calls[0]![1] as { shippingOptionIds: string[] })
+        .shippingOptionIds,
+    ).toEqual([]);
+    expect(
+      await screen.findByText("Ingyenes szállítás: minden szállítási mód"),
+    ).toBeTruthy();
+  });
+
+  it("offers no shipping option on a percent coupon, and a failed option list leaves the form working", async () => {
+    render(createElement(WebshopCouponsPage));
+    await screen.findByText("TAVASZ10");
+    expect(screen.queryByLabelText("Foxpost csomagpont")).toBeNull();
+    api.shippingOptions.mockReset().mockRejectedValue(new Error("down"));
+    cleanup();
+    render(createElement(WebshopCouponsPage));
+    await screen.findByText("TAVASZ10");
+    fireEvent.change(screen.getByLabelText("Kedvezmény fajtája"), {
+      target: { value: "FREE_SHIPPING" },
+    });
+    expect(
+      await screen.findByText(/A szállítási módok most nem töltődtek be/),
+    ).toBeTruthy();
   });
 
   it("the switch asks for the opposite state, and shows the answer", async () => {

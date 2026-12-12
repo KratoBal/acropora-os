@@ -2,6 +2,7 @@ import {
   medusaAdminBaseUrlFromEnv,
   MedusaAdminHttpError,
 } from "../integrations/medusa/medusa-admin.client.js";
+import type { CouponShippingOption } from "@acropora/types";
 import type {
   MedusaPromotionCreate,
   MedusaPromotionRow,
@@ -20,10 +21,12 @@ export interface MedusaPromotionClient {
     id: string,
     status: "active" | "inactive",
   ): Promise<MedusaPromotionRow>;
+  /** A webshop szállítási módjai (az ingyenes szállítású kupon szűkítéséhez), a visszaküldési módok nélkül. */
+  listShippingOptions(): Promise<CouponShippingOption[]>;
 }
 
 const FIELDS =
-  "id,code,status,is_automatic,limit,used,application_method.type,application_method.target_type,application_method.value,campaign.starts_at,campaign.ends_at";
+  "id,code,status,is_automatic,limit,used,application_method.type,application_method.target_type,application_method.value,application_method.target_rules.attribute,application_method.target_rules.operator,application_method.target_rules.values.value,campaign.starts_at,campaign.ends_at";
 
 /** A lista felső határa: egy kézzel kezelt kuponlistánál ennyi bőven van, és ha elérjük, a válasz kimondja (`truncated`). */
 export const PROMOTION_LIST_LIMIT = 500;
@@ -102,6 +105,21 @@ export class HttpMedusaPromotionClient implements MedusaPromotionClient {
       { method: "POST", body: JSON.stringify({ status }) },
     );
     return updated.promotion;
+  }
+
+  async listShippingOptions(): Promise<CouponShippingOption[]> {
+    const body = await this.request<{
+      shipping_options: Array<{
+        id: string;
+        name?: string | null;
+        is_return?: boolean | null;
+      }>;
+    }>(
+      `/admin/shipping-options?fields=${encodeURIComponent("id,name,is_return")}&limit=100`,
+    );
+    return (body.shipping_options ?? [])
+      .filter((option) => !option.is_return)
+      .map((option) => ({ id: option.id, name: option.name ?? option.id }));
   }
 }
 

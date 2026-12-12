@@ -25,6 +25,7 @@ describe("parseWebshopCouponInput", () => {
         code: "TAVASZ-10",
         kind: "PERCENT",
         value: 10,
+        shippingOptionIds: [],
         validFrom: "2026-03-01",
         validUntil: "2026-03-31",
         usageLimit: 100,
@@ -46,6 +47,7 @@ describe("parseWebshopCouponInput", () => {
         code: "EZER",
         kind: "AMOUNT",
         value: 1000,
+        shippingOptionIds: [],
         validFrom: null,
         validUntil: null,
         usageLimit: null,
@@ -89,5 +91,74 @@ describe("parseWebshopCouponInput", () => {
         true,
         JSON.stringify(over),
       );
+  });
+
+  // A SZÁLLÍTÁSI MÓDOK ÉS AZ INGYENES SZÁLLÍTÁS (kártya 2cc0fb18). MI PIROSÍT: ha az ingyenes szállítás értéke a megadott szám lenne (mindig 100); ha a duplikált mód kétszer menne; ha a százalékos kupon módot kaphatna; ha a nem lista vagy az üres azonosító átmenne; ha a túl sok mód átmenne.
+  it("a free-shipping coupon is always 100, keeps each chosen shipping option once, and asks for no value", () => {
+    const parsed = parseWebshopCouponInput({
+      code: "youtube-foxpost",
+      kind: "FREE_SHIPPING",
+      value: 5,
+      shippingOptionIds: ["so_1", "so_2", "so_1"],
+      validFrom: null,
+      validUntil: null,
+    });
+    assert.deepEqual(parsed, {
+      ok: true,
+      value: {
+        code: "YOUTUBE-FOXPOST",
+        kind: "FREE_SHIPPING",
+        value: 100,
+        shippingOptionIds: ["so_1", "so_2"],
+        validFrom: null,
+        validUntil: null,
+        usageLimit: null,
+      },
+    });
+    const noValue = parseWebshopCouponInput({
+      code: "INGYEN",
+      kind: "FREE_SHIPPING",
+      validFrom: null,
+      validUntil: null,
+    });
+    assert.ok(noValue.ok && noValue.value.value === 100);
+    assert.deepEqual(noValue.ok && noValue.value.shippingOptionIds, []);
+  });
+
+  it("refuses a shipping option on a percent or an amount coupon, a non-list, an empty id, and too many", () => {
+    const base = { code: "TAVASZ", validFrom: null, validUntil: null };
+    for (const [input, key] of [
+      [
+        { ...base, kind: "PERCENT", value: 10, shippingOptionIds: ["so_1"] },
+        "shippingOptionIds",
+      ],
+      [
+        { ...base, kind: "AMOUNT", value: 1000, shippingOptionIds: ["so_1"] },
+        "shippingOptionIds",
+      ],
+      [
+        { ...base, kind: "FREE_SHIPPING", shippingOptionIds: "so_1" },
+        "shippingOptionIds",
+      ],
+      [
+        { ...base, kind: "FREE_SHIPPING", shippingOptionIds: ["so_1", " "] },
+        "shippingOptionIds",
+      ],
+      [
+        { ...base, kind: "FREE_SHIPPING", shippingOptionIds: [7] },
+        "shippingOptionIds",
+      ],
+      [
+        {
+          ...base,
+          kind: "FREE_SHIPPING",
+          shippingOptionIds: Array.from({ length: 21 }, (_, i) => `so_${i}`),
+        },
+        "shippingOptionIds",
+      ],
+    ] as const) {
+      const parsed = parseWebshopCouponInput(input);
+      assert.ok(!parsed.ok && key in parsed.errors, JSON.stringify(input));
+    }
   });
 });
