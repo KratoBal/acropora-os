@@ -157,6 +157,58 @@ describe("which price the list is showing", () => {
     assert.equal(item.grossPrice, null);
   });
 
+  /*
+    A TISZTÁN HELYI TERMÉK ÁRA (acrobot 70994, kártya 94f8e5d0). MI PIROSÍT: ha az OS-ben felvett termék ára a változat saját ára ellenére null maradna; ha az átvett vagy UNAS-tükrös termék száma a saját árra
+    változna (azt a tulajdonos dönti el); ha a saját ár egy inaktív változatról jönne; ha a saját ár akciós árnak látszana.
+  */
+  it("shows a purely local product's own price, from its first active variant", () => {
+    const item = toProductListItem(
+      baseProduct({
+        catalogAuthority: "ACROPORA",
+        unasSnapshot: null,
+        variants: [
+          {
+            id: "v-old",
+            sku: "OLD",
+            isActive: false,
+            sellingGrossPrice: new Prisma.Decimal("999"),
+            stockItems: [],
+          },
+          {
+            id: "v-1",
+            sku: "ACR-L-000200",
+            isActive: true,
+            sellingGrossPrice: new Prisma.Decimal("1290"),
+            stockItems: [],
+          },
+        ],
+      } as unknown as Partial<ProductWithRelations>),
+    );
+    assert.equal(item.grossPrice, "1290");
+    assert.equal(item.priceSource, "own");
+    assert.equal(item.saleGrossPrice, null);
+  });
+
+  it("keeps the mirror's number for a taken-over product even when a variant has an own price", () => {
+    const item = toProductListItem(
+      baseProduct({
+        catalogAuthority: "ACROPORA",
+        unasSnapshot: withSnapshot("4990"),
+        variants: [
+          {
+            id: "v-1",
+            sku: "SKU",
+            isActive: true,
+            sellingGrossPrice: new Prisma.Decimal("1290"),
+            stockItems: [],
+          },
+        ],
+      } as unknown as Partial<ProductWithRelations>),
+    );
+    assert.equal(item.grossPrice, "4990");
+    assert.equal(item.priceSource, "unas_frozen");
+  });
+
   it("treats an unset authority as the shop's, like every other read", () => {
     const item = toProductListItem(
       baseProduct({
