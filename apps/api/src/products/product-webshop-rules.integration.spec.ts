@@ -138,6 +138,16 @@ describe(
       await prisma.category.create({
         data: { id: CATEGORY, name: `${PREFIX} kategória`, slug: CATEGORY },
       });
+      // A CSALIK: aktív, de ár, ÁFA, kép, kategória és slug nélküli termékek, MINDEN teszt előtt. Egy teljes termék csak akkor tehető vásárolhatóvá, ha a tények kérdései a termék saját sorára
+      // szűrnek: ha egy kérdés az egész táblán számolna, a csalik hiányát a teljes termékre is rámondaná.
+      await newProduct({
+        price: false,
+        vat: false,
+        image: false,
+        category: false,
+        slug: false,
+      });
+      await newProduct({ price: false, vat: false, activeVariant: false });
     });
 
     after(async () => {
@@ -178,7 +188,7 @@ describe(
       await prisma.$disconnect();
     });
 
-    it("control: a complete local product becomes purchasable, and the flag is stored", async () => {
+    it("control: a complete local product becomes purchasable next to incomplete ones, and the flag is stored", async () => {
       const id = await newProduct();
       assert.equal(await refusalOf(() => makeSellable(id)), null);
       assert.equal((await storedFlags(id))?.webshopSellable, true);

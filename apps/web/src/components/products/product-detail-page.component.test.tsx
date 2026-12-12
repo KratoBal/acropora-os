@@ -715,8 +715,19 @@ describe("ProductDetailPage mirror ownership", () => {
     ).toBeInTheDocument();
     unmount();
     api.detail.mockResolvedValue(detail);
-    render(<ProductDetailPage productId="product-1" />);
+    const second = render(<ProductDetailPage productId="product-1" />);
     expect(await screen.findByText("UNAS-termék")).toBeInTheDocument();
+    expect(screen.queryByText("Csak bolti")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Webshopra is felveszem" }),
+    ).toBeNull();
+    // az ÁTVETT termék (UNAS-eredet, Acropora-gazda) sem kapja meg: a kártya a helyi termék dolga
+    second.unmount();
+    api.detail.mockResolvedValue({ ...detail, catalogAuthority: "ACROPORA" });
+    render(<ProductDetailPage productId="product-1" />);
+    expect(
+      await screen.findByText("Alapadatok szerkesztése"),
+    ).toBeInTheDocument();
     expect(screen.queryByText("Csak bolti")).toBeNull();
     expect(
       screen.queryByRole("button", { name: "Webshopra is felveszem" }),
