@@ -47,6 +47,7 @@ import {
   ProductRepository,
   VariantSaleConflict,
 } from "./product.repository.js";
+import { WebshopSlugService } from "./slug/webshop-slug.service.js";
 
 /**
  * A FELTÖLTÖTT KÉP AZONOSÍTÓJA A `url` MEZŐBEN (T4.1-D3, 6. szelet). A tárolókulcs
@@ -118,13 +119,33 @@ export class ProductService {
     @Optional()
     @Inject(DOCUMENT_STORE)
     private readonly documentStore?: DocumentStore,
+    // the exact class, not a Pick or `| null`: with @Optional() anything else is injected as a silent undefined
+    @Optional()
+    private readonly webshopSlugs?: WebshopSlugService,
   ) {}
 
-  createProduct(input: CreateProductDto, actorUserId?: string) {
-    return this.products.create(
+  /**
+   * A LÉTREHOZÁS, ÉS UTÁNA A WEBSHOPOS TERMÉK SLUGJA (kártya 94f8e5d0, `WebshopSlugService.slugForNewProduct`). A slug a termék
+   * tranzakciója UTÁN keletkezik, mert az egyediségét a saját útja dönti el (újrapróbálással). Ha elhasal, a termék megmarad, és a
+   * slug a vetítés első körében keletkezik, ahogy eddig (D2): a létrehozás ezért nem bukik el, a hiba kódja a naplóba megy.
+   */
+  async createProduct(input: CreateProductDto, actorUserId?: string) {
+    const product = await this.products.create(
       withSanitizedDescription(input, richTextImageHosts(this.environment)),
       actorUserId,
     );
+    let slug: string | null = null;
+    try {
+      slug = (await this.webshopSlugs?.slugForNewProduct(product.id)) ?? null;
+    } catch (error) {
+      this.logger.warn(
+        `Új termék (${product.id}): a webshop-slug most nem keletkezett (${error instanceof Error ? error.name : "ismeretlen"}); a vetítés első köre pótolja.`,
+      );
+    }
+    // the answer carries the listing the slug just made: the page shows the URL without a reload
+    return slug
+      ? ((await this.products.findById(product.id)) ?? product)
+      : product;
   }
 
   async updateProduct(id: string, input: UpdateProductDto) {
