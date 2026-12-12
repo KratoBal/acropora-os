@@ -311,6 +311,42 @@ describe("MissingInvoicesService.documentPairings", () => {
 });
 
 /*
+  A NAGYOBB TERHELÉS IS TELJES FIZETÉS (acrobot 70932, kártya 74aae2d1 (1); a döntés Balázsé). MI PIROSÍT: ha a számlánál NAGYOBB párosított terhelés nem fizetné ki; ha a KISEBB terhelés is kifizetné
+  (a részfizetés); ha a nagyobb terhelés eltérése eltűnne a Hiányzó számlák tételéről (ott marad jelezve); ha a pontos fizetés megváltozna.
+*/
+describe("MissingInvoicesService.documentPairings, a payment larger than the invoice", () => {
+  it("an overpaid pair pays the invoice, an underpaid one does not, and the difference stays on the item", async () => {
+    const over = nav("2026-08-01", 5000, "Alfa Kft.");
+    const under = nav("2026-08-02", 5000, "Béta Kft.");
+    const exact = nav("2026-08-03", 5000, "Gamma Kft.");
+    const a = debit("2026-08-10", 6000, "Alfa Kft.");
+    const b = debit("2026-08-11", 4000, "Béta Kft.");
+    const c = debit("2026-08-12", 5000, "Gamma Kft.");
+    const { missing } = service({
+      debits: [a, b, c],
+      documents: [over, under, exact],
+      coverage: [`${MAIN.id}:2026-08`, `${CARD.id}:2026-08`],
+      manual: new Map([
+        [a.id, [over.id]],
+        [b.id, [under.id]],
+        [c.id, [exact.id]],
+      ]),
+    });
+    const pairings = await missing.documentPairings();
+    assert.deepEqual(
+      [over, under, exact].map((d) => pairings.get(d.id)?.paidInFull),
+      [true, false, true],
+    );
+    const month = await missing.month("2026-08", { tab: "ALL" });
+    const difference = (id: string) =>
+      month.items.find((item) => item.id === id)?.amountDifference?.amount;
+    assert.equal(difference(a.id), "1000");
+    assert.equal(difference(b.id), "-1000");
+    assert.equal(difference(c.id), undefined);
+  });
+});
+
+/*
   RÉSZLETFIZETÉS (barracuda on #3387, task os-kezi-parositas-elteres). MI PIROSÍT: két részlet, ami együtt kiadja a számlát, nem
   „fizetett” (mert a kézi pár eltérése most terhelésenként látszik, és a fizetettség terhelésenként ÉS-elt volt); vagy két részlet,
   ami NEM adja ki, mégis „fizetett”; vagy az egyetlen, kevesebb terhelés (az 1 979-es Díjnet a 27 329-es számlára) „fizetett” marad.

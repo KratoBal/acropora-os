@@ -781,7 +781,12 @@ export class MissingInvoicesService {
       const outcome = computed.outcomes.get(item.id);
       const found =
         outcome?.state === "FOUND" || outcome?.state === "ORIGINAL_MISSING";
-      const inFull = found && !outcome!.amountDifference;
+      // A NAGYOBB TERHELÉS IS TELJES FIZETÉS (Balázs döntése, acrobot 70932; kártya 74aae2d1 (1)): ha a párosított terhelés összege legalább a számla bruttója, a számla fizetett; az
+      // eltérés a Hiányzó számlák tételén marad jelezve. A KEVESEBB terhelés (negatív eltérés) továbbra sem fizeti ki, és a kétszer fizetett vagy sztornózott vásárlás nem „megvan” állapotú.
+      const overpaidOnly =
+        outcome?.amountDifference !== undefined &&
+        !outcome.amountDifference.amount.isNegative();
+      const inFull = found && (!outcome!.amountDifference || overpaidOnly);
       for (const document of outcome?.documents ?? []) {
         const pairing = entry(document);
         pairing.paidInFull =
