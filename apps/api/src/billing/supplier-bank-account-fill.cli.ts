@@ -10,7 +10,7 @@ import { SupplierInvoiceImportService } from "../purchasing/supplier-invoice-imp
 import { pdfTextLines } from "../purchasing/supplier-invoice-import/pdf-text-lines.js";
 import {
   formatFillPlan,
-  parseOnlyArgument,
+  parseFillArguments,
   selectFillRows,
 } from "./supplier-bank-account-fill.js";
 import {
@@ -31,16 +31,20 @@ import {
  * és a szállító-törzshöz nem nyúl; ellentmondó jelöltnél nem ír, kiírja. A kimenet CSAK darabszám, a számlaszám vége (négy jegy), a forrás és a szállító neve; az `--apply` kiírja a létrejött
  * sorok azonosítóit is (az `--undo --ids` ezeket törli). A lista még NEM használja a kitöltést.
  */
-async function main(argv: readonly string[]): Promise<number> {
+export async function main(argv: readonly string[]): Promise<number> {
   const out = (text: string) => process.stdout.write(text);
 
-  if (argv.includes("--undo")) {
-    const at = argv.indexOf("--ids");
-    const value = at >= 0 ? (argv[at + 1] ?? "") : "";
-    const ids = (value.startsWith("--") ? "" : value)
-      .split(",")
-      .map((id) => id.trim())
-      .filter(Boolean);
+  // MINDEN argumentum ismert kell legyen (barracuda, #3458): egy elírt kapcsoló ne jelentsen csendben "nincs --only"-t, mert az --apply ilyenkor a teljes tervet írná
+  const args = parseFillArguments(argv);
+  if (args.problems.length > 0) {
+    process.stderr.write(
+      `A parancssor nem értelmezhető, semmi nem íródott:\n${args.problems.map((problem) => `  ${problem}`).join("\n")}\n`,
+    );
+    return 2;
+  }
+
+  if (args.undo) {
+    const ids = args.ids ?? [];
     if (ids.length === 0) {
       process.stderr.write("Az --undo-hoz add meg: --ids id1,id2\n");
       return 2;
@@ -52,7 +56,7 @@ async function main(argv: readonly string[]): Promise<number> {
     return 0;
   }
 
-  const apply = argv.includes("--apply");
+  const apply = args.apply;
   // a szabállyal párosított terhelések a Hiányzó számlák párosító motorjából (csak olvas; a kézi pár a betöltőben a saját táblából jön)
   const missing = new MissingInvoicesService(
     new MissingInvoicesRepository(),
@@ -64,7 +68,7 @@ async function main(argv: readonly string[]): Promise<number> {
     { lines: (content) => pdfTextLines(content) },
     rulePaired,
   );
-  const only = parseOnlyArgument(argv);
+  const only = args.only;
   let finalPlan = plan;
   if (only !== null) {
     // `--only a,b`: csak a megnevezett szállítókra ír (acrobot 71049); hibás név, vagy nem írandó szállító: semmi nem íródik

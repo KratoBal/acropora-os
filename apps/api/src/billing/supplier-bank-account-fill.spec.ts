@@ -5,7 +5,7 @@ import {
   decideFill,
   fillPlanReport,
   formatFillPlan,
-  parseOnlyArgument,
+  parseFillArguments,
   planFills,
   selectFillRows,
   type FillSupplierInput,
@@ -549,15 +549,51 @@ describe("az --only kapcsoló", () => {
     ]);
   });
 
-  it("parses the flag from the command line", () => {
-    assert.equal(parseOnlyArgument(["--apply"]), null);
-    assert.deepEqual(parseOnlyArgument(["--apply", "--only", "a,b"]), [
-      "a",
-      "b",
+  it("parses the flag from the command line, in both forms", () => {
+    assert.equal(parseFillArguments(["--apply"]).only, null);
+    for (const argv of [
+      ["--apply", "--only", "a,b"],
+      ["--apply", "--only=a,b"],
+      ["--", "--apply", "--only", "a,b"],
+    ]) {
+      const parsed = parseFillArguments(argv);
+      assert.deepEqual(parsed.problems, [], argv.join(" "));
+      assert.deepEqual(parsed.only, ["a", "b"]);
+      assert.equal(parsed.apply, true);
+    }
+    assert.deepEqual(parseFillArguments(["--undo", "--ids", "x,y"]).ids, [
+      "x",
+      "y",
     ]);
-    // érték nélkül, vagy a következő kapcsoló az érték helyén: üres lista (hiba), nem "mindenki"
-    assert.deepEqual(parseOnlyArgument(["--only"]), []);
-    assert.deepEqual(parseOnlyArgument(["--only", "--apply"]), []);
+    assert.equal(parseFillArguments(["--undo", "--ids=x"]).undo, true);
+  });
+
+  /*
+    AZ ELÍRT KAPCSOLÓ NEM LEHET CSENDBEN "MINDENKI" (barracuda, #3458): az éles --apply kézzel begépelt paranccsal megy. MI PIROSÍT: ha az elírt (--onyl), az egy kötőjeles (-only), az
+    ismeretlen (--foo) vagy a hiányzó értékű argumentum nem lenne probléma; ha az --apply és az --undo együtt átmenne; ha az --ids az --undo nélkül, vagy az --only az --undo-val átmenne.
+  */
+  it("reports every unknown, misspelt or contradictory argument as a problem", () => {
+    for (const argv of [
+      ["--apply", "--onyl", "hu:12345678"],
+      ["--apply", "-only", "hu:12345678"],
+      ["--apply", "--foo"],
+      ["--apply", "hu:12345678"],
+      ["--apply", "--only"],
+      ["--apply", "--only", "--apply"],
+      ["--apply", "--only="],
+      ["--apply", "--undo"],
+      ["--ids", "x"],
+      ["--undo", "--ids", "x", "--only", "a"],
+    ]) {
+      assert.ok(
+        parseFillArguments(argv).problems.length > 0,
+        `nem hiba: ${argv.join(" ")}`,
+      );
+    }
+    assert.match(
+      parseFillArguments(["--apply", "--onyl", "x"]).problems.join("\n"),
+      /Ismeretlen argumentum: --onyl/,
+    );
   });
 
   it("prints the supplier's key on its plan line, so it can be named", () => {
