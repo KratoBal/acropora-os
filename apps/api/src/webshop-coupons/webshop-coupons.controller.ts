@@ -25,6 +25,13 @@ export class WebshopCouponsController {
     return this.coupons.list();
   }
 
+  /** Az ingyenes szállítású kupon űrlapjának szállítási módjai (kártya 2cc0fb18). */
+  @Get("shipping-options")
+  @RequirePermissions(PERMISSIONS.SETTINGS_MANAGE)
+  shippingOptions() {
+    return this.coupons.shippingOptions();
+  }
+
   @Post()
   @RequirePermissions(PERMISSIONS.SETTINGS_MANAGE)
   create(@Body() body: unknown) {

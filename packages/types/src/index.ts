@@ -2864,6 +2864,7 @@ export type {
   WebshopCouponKind,
   WebshopCouponParse,
   WebshopCouponState,
+  CouponShippingOption,
 } from "./webshop-coupons.js";
 export {
   parseWebshopCustomerDiscountInput,
