@@ -620,6 +620,26 @@ describe("ProductListPage", () => {
     expect(screen.queryByRole("checkbox")).toBeNull();
   });
 
+  // AZ "ÚJ TERMÉK" GOMB (kártya 94f8e5d0): a letiltott "hamarosan" helyett a termékkezelő jogú felhasználó az új-termék űrlapra jut; aki nem kezelhet terméket, nem látja.
+  it("az Új termék gomb az űrlapra visz, és csak a termékkezelő jogúnak látszik", async () => {
+    api.list.mockResolvedValue(populatedResponse);
+    const { unmount } = render(createElement(ProductListPage));
+    await screen.findByRole("table");
+    expect(screen.getByRole("link", { name: "Új termék" })).toHaveAttribute(
+      "href",
+      "/products/uj",
+    );
+    expect(screen.queryByText(/hamarosan/)).toBeNull();
+    unmount();
+    auth.session = {
+      ...ownerSession,
+      user: { ...ownerSession.user, role: "WAREHOUSE" },
+    };
+    render(createElement(ProductListPage));
+    await screen.findByRole("table");
+    expect(screen.queryByRole("link", { name: "Új termék" })).toBeNull();
+  });
+
   it("üres katalógus állapotot jelenít meg", async () => {
     api.list.mockResolvedValue(emptyResponse());
 

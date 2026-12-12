@@ -1519,6 +1519,7 @@ export type {
   UnasProductMirrorDetail,
   ProductListResponse,
   ProductLivestockKind,
+  ProductCreateInput,
   ProductUpdateInput,
   ProductType,
   ProductVariantSummary,

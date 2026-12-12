@@ -21,6 +21,7 @@ import {
   type ProductListItem,
   type ProductListResponse,
 } from "@acropora/types";
+import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -562,14 +563,13 @@ export function ProductListPage() {
         title="Termékek"
         description="A teljes termékkatalógus és webshop-megjelenések operatív áttekintése."
         actions={
-          <PilotButton
-            size="regular"
-            variant="secondary"
-            disabled
-            title="A termékszerkesztő egy következő sprintben készül el."
-          >
-            Új termék · hamarosan
-          </PilotButton>
+          canManage ? (
+            <Link href="/products/uj">
+              <PilotButton size="regular" variant="primary">
+                Új termék
+              </PilotButton>
+            </Link>
+          ) : null
         }
       />
 

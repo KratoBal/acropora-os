@@ -3,6 +3,7 @@ import type {
   CatalogOption,
   ProductBarcodeListResponse,
   ProductBarcodeSummary,
+  ProductCreateInput,
   ProductCopyBlock,
   ProductDetail,
   ProductEnrichmentReview,
@@ -363,6 +364,15 @@ export const productApi = {
       token,
       { method: "DELETE" },
     );
+  },
+  /**
+   * AZ OS "ÚJ TERMÉK" (kártya 94f8e5d0): a termék és a változata egy hívásban; a szerver adja a cikkszámot, és a webshopot kihagyja.
+   */
+  create(token: string, input: ProductCreateInput) {
+    return apiRequest<ProductDetail>("/products", token, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
   },
   /**
    * A termék üzleti mezőinek módosítása. A szerver csak akkor engedi, ha a
