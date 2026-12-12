@@ -49,6 +49,7 @@ import {
   WATER_BODY_LABEL,
   WATER_TYPE_LABEL,
 } from "../aquarium-labels";
+import { customRangeIso } from "./measurement-custom-range";
 import { PilotEmailDialog } from "./pilot-aquarium-water-values";
 import {
   PilotBadge,
@@ -206,13 +207,9 @@ export function PilotMeasurementHistoryPage({
       limit: AQUARIUM_MEASUREMENT_LIST_MAX_LIMIT,
     };
     if (sourceFilter !== "all") query.source = sourceFilter;
-    const iso = (text: string) => {
-      const at = new Date(text);
-      return Number.isNaN(at.getTime()) ? undefined : at.toISOString();
-    };
     if (timeRange === "egyeni") {
-      if (customFrom) query.from = iso(customFrom);
-      if (customTo) query.to = iso(customTo);
+      // whole Budapest days, the to day included (card d4eb349f)
+      Object.assign(query, customRangeIso(customFrom, customTo));
     } else if (timeRange !== "all") {
       const days = timeRange === "30" ? 30 : timeRange === "90" ? 90 : 365;
       query.from = new Date(
@@ -273,8 +270,9 @@ export function PilotMeasurementHistoryPage({
       matchesMeasurementSource(o.source, sourceFilter),
     );
     if (timeRange === "egyeni") {
-      const from = customFrom ? new Date(customFrom) : null;
-      const to = customTo ? new Date(customTo) : null;
+      const range = customRangeIso(customFrom, customTo);
+      const from = range.from ? new Date(range.from) : null;
+      const to = range.to ? new Date(range.to) : null;
       return bySource.filter((o) => {
         const at = new Date(o.measuredAt);
         return (!from || at >= from) && (!to || at <= to);
