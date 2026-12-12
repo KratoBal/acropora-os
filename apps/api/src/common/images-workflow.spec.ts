@@ -10,7 +10,8 @@ import { describe, it } from "node:test";
  * WHAT TURNS RED: a trigger other than the CI's success on main (an image for an unchecked commit); a `latest` tag; a secret other than the
  * built-in token, or a literal address in place of the repository variable; a web or partner image without the API_URL guard that stops on an
  * empty value; a matrix entry whose Dockerfile is missing; a build argument the Dockerfile does not declare (it would be silently ignored); the api
- * Dockerfile without the runtime RELEASE_COMMIT_SHA default.
+ * Dockerfile without the runtime RELEASE_COMMIT_SHA default; the api Dockerfile without Coolify's SOURCE_COMMIT fallback, or with the
+ * fallback inside the build-failing check.
  */
 const root = (path: string) => new URL(`../../../../${path}`, import.meta.url);
 const read = (path: string) => readFileSync(root(path), "utf8");
@@ -112,11 +113,29 @@ describe("the api Dockerfile", () => {
     const dockerfile = read("apps/api/Dockerfile");
     assert.match(
       dockerfile,
-      /^ENV RELEASE_IMAGE_COMMIT_SHA=\$\{RELEASE_COMMIT_SHA\}$/m,
+      /^ENV RELEASE_IMAGE_COMMIT_SHA=\$\{RELEASE_COMMIT_SHA:-\$SOURCE_COMMIT\}$/m,
     );
     assert.match(
       dockerfile,
-      /^ENV RELEASE_COMMIT_SHA=\$\{RELEASE_COMMIT_SHA\}$/m,
+      /^ENV RELEASE_COMMIT_SHA=\$\{RELEASE_COMMIT_SHA:-\$SOURCE_COMMIT\}$/m,
     );
+  });
+
+  it("takes Coolify's SOURCE_COMMIT build argument as the fallback, declared in the runner stage, outside the build-failing check", () => {
+    const dockerfile = read("apps/api/Dockerfile");
+    const runner = dockerfile.slice(dockerfile.lastIndexOf("\nFROM "));
+    // declared in the stage that bakes the ENV (an ARG does not cross a FROM)
+    assert.match(runner, /^ARG SOURCE_COMMIT=""$/m);
+    assert.ok(
+      runner.indexOf('ARG SOURCE_COMMIT=""') <
+        runner.indexOf("ENV RELEASE_IMAGE_COMMIT_SHA="),
+    );
+    // the well-formedness check that fails the build reads only the explicit argument: Coolify's 'unknown' must not stop a deploy
+    const check = runner.slice(
+      runner.indexOf('RUN if [ -n "$RELEASE_COMMIT_SHA" ]'),
+      runner.indexOf("ENV RELEASE_IMAGE_COMMIT_SHA="),
+    );
+    assert.ok(check.length > 0, "the check stands before the ENV");
+    assert.doesNotMatch(check, /SOURCE_COMMIT/);
   });
 });
