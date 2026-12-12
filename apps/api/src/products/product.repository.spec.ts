@@ -2835,10 +2835,11 @@ describe("ProductRepository webshop switches (S1)", () => {
       already.calls.filter((call) => call.operation === "imageCount").length,
       0,
     );
-    for (const [origin, catalogAuthority] of [
+    const owners: Array<[string, string]> = [
       ["UNAS", "UNAS"],
       ["UNAS", "ACROPORA"],
-    ]) {
+    ];
+    for (const [origin, catalogAuthority] of owners) {
       const other = createDatabase({
         localProduct: {
           origin,
@@ -2914,10 +2915,11 @@ describe("ProductRepository webshop switches (S1)", () => {
   });
 
   it("refuses a UNAS product and a taken-over one, and answers null for a missing product", async () => {
-    for (const [origin, catalogAuthority] of [
+    const owners: Array<[string, string]> = [
       ["UNAS", "UNAS"],
       ["UNAS", "ACROPORA"],
-    ]) {
+    ];
+    for (const [origin, catalogAuthority] of owners) {
       const { database, calls } = createDatabase({
         localProduct: {
           origin,
