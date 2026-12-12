@@ -610,7 +610,7 @@ describe("WebshopOrderParcelService, MPL", () => {
     }
   });
 
-  it("sends the weight and the size to the carrier, and no shipped mail is asked of the webshop", async () => {
+  it("sends the weight and the size to the carrier, and asks the webshop's shipped mail with carrier mpl", async () => {
     const { created, notices, service } = setup({
       invoice: ISSUED,
       order: MPL_ORDER,
@@ -636,11 +636,11 @@ describe("WebshopOrderParcelService, MPL", () => {
         address: "Teréz krt. 51.",
       },
     });
-    assert.deepEqual(notices, []);
-    assert.deepEqual(result.notice, {
-      sent: false,
-      reason: "carrier_not_supported",
-    });
+    // since commerce #980 the shop's shipped mail knows MPL (card 0588e52b): the notice goes, with the Posta's number
+    assert.deepEqual(notices, [
+      { carrier: "mpl", tracking_number: "PB123", parcel_id: "pc_1" },
+    ]);
+    assert.equal(result.notice.sent, true);
   });
 
   it("a Foxpost parcel still sends no weight", async () => {

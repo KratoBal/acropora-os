@@ -112,7 +112,7 @@ export const WEBSHOP_USAGE_GUIDE_LIMITS = {
 /** commerce `ShippedMailFacts`. */
 export interface WebshopShippedFacts {
   readonly display_id: number | string;
-  readonly carrier: "foxpost" | "gls";
+  readonly carrier: "foxpost" | "gls" | "mpl";
   readonly destination_title: string;
   readonly destination_address: string;
   readonly gls_point: boolean;
@@ -131,6 +131,12 @@ export interface WebshopShippedFacts {
   readonly gls_logo_url?: string | null;
   /** A GLS point's kind, `parcel-shop` / `parcel-locker`: the logo's alt text. */
   readonly gls_point_type?: string | null;
+  /**
+   * MPL (card 0588e52b, commerce #980): the parcel goes to an MPL point (false: home), and the point's kind in the customer's
+   * words ("Posta", "MPL Postapont", "MPL csomagautomata"). OPTIONAL, as the GLS fields were added: `facts_version` stays 1.
+   */
+  readonly mpl_point?: boolean;
+  readonly mpl_point_type?: string | null;
   /**
    * The usage guides of the parcel's products that have one (V3.3 S3). OPTIONAL and tolerant, like `livestock_kinds`: a
    * webshop that does not send it, or sends something else, means no guide section, never a refused mail (`facts_version`
@@ -637,6 +643,8 @@ export interface WebshopMailText {
   readonly buyerCompanyLine: (name: string, taxNumber: string | null) => string;
   readonly glsPoint: string;
   readonly glsHome: string;
+  readonly mplPoint: string;
+  readonly mplHome: string;
   readonly glsLogoLocker: string;
   readonly glsLogoPoint: string;
   readonly trackingNumber: string;
@@ -710,6 +718,8 @@ const HU_TEXT: WebshopMailText = {
         `Számlázási adatok: ${name}${name.endsWith(".") ? "" : "."}`,
   glsPoint: "GLS csomagpont",
   glsHome: "GLS házhozszállítás",
+  mplPoint: "MPL csomagpont",
+  mplHome: "MPL házhozszállítás",
   glsLogoLocker: "GLS Automata",
   glsLogoPoint: "GLS Csomagpont",
   trackingNumber: "Követési szám",
@@ -784,6 +794,8 @@ const EN_TEXT: WebshopMailText = {
       : `Billing details: ${name}${name.endsWith(".") ? "" : "."}`,
   glsPoint: "GLS parcel point",
   glsHome: "GLS home delivery",
+  mplPoint: "MPL parcel point",
+  mplHome: "MPL home delivery",
   glsLogoLocker: "GLS Parcel Locker",
   glsLogoPoint: "GLS Parcel Point",
   trackingNumber: "Tracking number",
@@ -1004,9 +1016,13 @@ function templateContent(
       const carrier =
         s.carrier === "foxpost"
           ? "FOXPOST – Packeta Group"
-          : s.gls_point
-            ? t.glsPoint
-            : t.glsHome;
+          : s.carrier === "mpl"
+            ? s.mpl_point
+              ? (s.mpl_point_type ?? t.mplPoint)
+              : t.mplHome
+            : s.gls_point
+              ? t.glsPoint
+              : t.glsHome;
       const destination = [s.destination_title, s.destination_address]
         .filter((part) => part && part !== carrier)
         .join(" · ");
@@ -1017,8 +1033,13 @@ function templateContent(
         at home. Only an https address becomes an image (the system writes it
         after the sanitizer has run).
       */
+      // MPL has no logo yet (none was designed, commerce #980): no image
       const logoUrl = webAddress(
-        s.carrier === "foxpost" ? s.foxpost_logo_url : (s.gls_logo_url ?? null),
+        s.carrier === "foxpost"
+          ? s.foxpost_logo_url
+          : s.carrier === "gls"
+            ? (s.gls_logo_url ?? null)
+            : null,
         true,
       );
       const logoAlt =
@@ -1736,8 +1757,8 @@ function parseTemplateFacts(
     case "order-shipped": {
       const s = obj(f.shipped, "facts.shipped");
       const carrier = s.carrier;
-      if (carrier !== "foxpost" && carrier !== "gls")
-        throw new FactsError("facts.shipped.carrier: foxpost vagy gls");
+      if (carrier !== "foxpost" && carrier !== "gls" && carrier !== "mpl")
+        throw new FactsError("facts.shipped.carrier: foxpost, gls vagy mpl");
       const cod = s.cod_amount;
       return {
         template,
@@ -1778,6 +1799,16 @@ function parseTemplateFacts(
             s.gls_point_type,
             "facts.shipped.gls_point_type",
           ),
+          // MPL (commerce #980): only on an MPL parcel, as the webshop sends them
+          ...(carrier === "mpl"
+            ? {
+                mpl_point: s.mpl_point === true,
+                mpl_point_type: strOrNull(
+                  s.mpl_point_type,
+                  "facts.shipped.mpl_point_type",
+                ),
+              }
+            : {}),
           ...(Array.isArray(s.usage_guides)
             ? { usage_guides: usageGuides(s.usage_guides) }
             : {}),

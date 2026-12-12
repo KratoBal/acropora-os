@@ -18,6 +18,9 @@ import type {
   ProductHusbandryInput,
   ProductDiscontinuation,
   PosQrSheetResponse,
+  ProductStoreCategories,
+  ProductStoreCategoryAssignment,
+  StoreCategoryOption,
   ProductListApiQuery,
   ProductListResponse,
   ProductUpdateInput,
@@ -236,6 +239,29 @@ export const productApi = {
       `/products/${encodeURIComponent(id)}/stock-tracked`,
       token,
       { method: "PUT", body: JSON.stringify({ stockTracked }) },
+    );
+  },
+  /** A webshop-kategóriafa a választóhoz (kártya 94f8e5d0, S2b). */
+  storeCategoryOptions(token: string) {
+    return apiRequest<StoreCategoryOption[]>("/store-categories", token);
+  },
+  /** Az OS-ben felvett termék webshop-kategóriái; a `editable` hamis a UNAS-terméknél. */
+  storeCategories(token: string, id: string) {
+    return apiRequest<ProductStoreCategories>(
+      `/products/${encodeURIComponent(id)}/store-categories`,
+      token,
+    );
+  },
+  /** A lista cseréje; a szabály (legfeljebb tíz, aktív, pontosan egy elsődleges) szerveroldali, a hiba üzenete az OK. */
+  setStoreCategories(
+    token: string,
+    id: string,
+    assignments: ProductStoreCategoryAssignment[],
+  ) {
+    return apiRequest<ProductStoreCategories>(
+      `/products/${encodeURIComponent(id)}/store-categories`,
+      token,
+      { method: "PUT", body: JSON.stringify({ assignments }) },
     );
   },
   /** A bolti termékek QR-lapja (Balázs 2026-12-12): a kért termékek kódja (cikkszám QR-ben), a kihagyottak okával. */
