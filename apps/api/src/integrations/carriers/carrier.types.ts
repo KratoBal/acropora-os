@@ -8,13 +8,19 @@
  * eles fiokja valodi kuldemenyt hoz letre (store/.foxpost-credentials
  * fejlece), teszt-kulcsunk nincs.
  */
-export type CarrierCode = "foxpost" | "gls";
+/** `mpl`: the Magyar Posta through Packli (card 0588e52b; `PackliApiClient`). */
+export type CarrierCode = "foxpost" | "gls" | "mpl";
 
 /** FOXPOST csomagmeret (OpenAPI: CreateParcelRequest.size, "xs, s, m, l, xl"). */
 export type ParcelSize = "xs" | "s" | "m" | "l" | "xl";
 
 export type ParcelDestination =
-  | { kind: "point"; pointId: string }
+  | {
+      kind: "point";
+      pointId: string;
+      /** MPL only: a Postapont or a parcel locker picks the Packli service (default Postapont). */
+      pointKind?: "postapont" | "locker";
+    }
   | { kind: "home"; zip: string; city: string; address: string };
 
 export interface CreateParcelInput {
@@ -25,8 +31,10 @@ export interface CreateParcelInput {
   reference: string;
   recipient: { name: string; phone: string; email: string };
   destination: ParcelDestination;
-  /** Csak FOXPOST; ha nincs megadva, a szolgaltato alaperteke. */
+  /** FOXPOST: ha nincs megadva, a szolgaltato alaperteke. MPL (Packli): kotelezo. */
   size?: ParcelSize;
+  /** MPL (Packli) only, and required there: the parcel's weight in kg (0.1 to 40, ParcelCreateRequest.weight). */
+  weightKg?: number;
   /** Utanvet osszege egesz forintban; ha nincs, nincs utanvet. */
   codHuf?: number;
   /**

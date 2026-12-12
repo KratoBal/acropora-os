@@ -66,7 +66,8 @@ const nameOf = (
 export type ParcelInput =
   | {
       ok: true;
-      carrier: CarrierCode;
+      // the webshop's shipping maps to Foxpost or GLS only: MPL is a carrier client (Packli), not yet an order's carrier (card 0588e52b)
+      carrier: Exclude<CarrierCode, "mpl">;
       recipient: { name: string; phone: string; email: string };
       destination: ParcelDestination;
       codHuf?: number;
