@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 
+import { ConflictException } from "@nestjs/common";
 import { prisma } from "@acropora/database";
 
 import { integrationDatabaseGate } from "../../common/integration-database.js";
@@ -97,6 +98,37 @@ describe("Webshop-slug, adatbázison", { skip: gate.mode === "skip" }, () => {
     assert.deepEqual(sorok, [
       { productId: webshopos.id, channel: "WEBSHOP", slug },
     ]);
+  });
+
+  it("a kézi csere a valódi tárolón: a csak bolti termékre nem ír WEBSHOP-sort, a webshoposra igen (kártya 94f8e5d0, S2)", async () => {
+    const s = new WebshopSlugService(new PrismaWebshopSlugStore());
+    const boltiOnly = await prisma.product.create({
+      data: { name: `${PREFIX}Bolti csere ${suffix}`, webshopExcluded: true },
+      select: { id: true },
+    });
+    const webshopos = await prisma.product.create({
+      data: {
+        name: `${PREFIX}Webshopos csere ${suffix}`,
+        webshopExcluded: false,
+      },
+      select: { id: true },
+    });
+    await assert.rejects(
+      s.changeSlug(boltiOnly.id, `bolti-csere-int-${suffix}`, null as never),
+      ConflictException,
+    );
+    assert.equal(
+      await prisma.channelListing.count({ where: { productId: boltiOnly.id } }),
+      0,
+    );
+    assert.equal(
+      await s.changeSlug(
+        webshopos.id,
+        `webshopos-csere-int-${suffix}`,
+        null as never,
+      ),
+      `webshopos-csere-int-${suffix}`,
+    );
   });
 
   it("a részleges egyedi index: két WEBSHOP-sor nem viselheti ugyanazt a slugot, egy UNAS-sor igen", async () => {

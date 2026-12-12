@@ -63,6 +63,10 @@ beforeEach(() => {
     { id: "cat-1", label: "Szivattyúk" },
     { id: "cat-2", label: "Lehabzók" },
   ]);
+  api.brandOptions.mockReset().mockResolvedValue([
+    { id: "brand-1", label: "Red Sea" },
+    { id: "brand-2", label: "Aqua Medic" },
+  ]);
   auth.permissions = [];
 });
 
@@ -176,6 +180,60 @@ describe("ProductBasicsEditor", () => {
    * az első mentés VISSZAKAPCSOLNÁ a terméket -- csendben, mert a felhasználó
    * ahhoz a mezőhöz hozzá sem nyúlt.
    */
+  // A MÁRKA (kártya 94f8e5d0, S2). MI PIROSÍT: ha a márka a változatlan mentésben is elmenne (felülírná a másik úton állítottat); ha a választás nem menne el; ha a "Nincs márka" nem null-t küldene (a törlés); ha a termék saját márkája nem látszana kiválasztva.
+  it("sends the brand only when the choice changed, and null when it is cleared", async () => {
+    api.update.mockResolvedValue(product());
+    api.detail.mockResolvedValue(product());
+    const withBrand = product({
+      brand: { id: "brand-1", name: "Red Sea" },
+    } as Partial<ProductDetail>);
+    const { unmount } = render(
+      <ProductBasicsEditor
+        token="token-1"
+        product={withBrand}
+        canManage
+        onSaved={() => {}}
+      />,
+    );
+    await screen.findByRole("option", { name: "Aqua Medic" });
+    expect((screen.getByLabelText("Márka") as HTMLSelectElement).value).toBe(
+      "brand-1",
+    );
+    // változatlan választás: a kulcs sem megy
+    fireEvent.click(screen.getByRole("button", { name: "Mentés" }));
+    await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1));
+    expect("brandId" in (api.update.mock.calls[0]![2] as object)).toBe(false);
+    // másik márka
+    fireEvent.change(screen.getByLabelText("Márka"), {
+      target: { value: "brand-2" },
+    });
+    // a mentés alatt a gomb felirata "Mentés…": megvárjuk, hogy visszaálljon
+    fireEvent.click(await screen.findByRole("button", { name: "Mentés" }));
+    await waitFor(() => expect(api.update).toHaveBeenCalledTimes(2));
+    expect((api.update.mock.calls[1]![2] as { brandId?: string }).brandId).toBe(
+      "brand-2",
+    );
+    unmount();
+    // törlés
+    render(
+      <ProductBasicsEditor
+        token="token-1"
+        product={withBrand}
+        canManage
+        onSaved={() => {}}
+      />,
+    );
+    await screen.findByRole("option", { name: "Aqua Medic" });
+    fireEvent.change(screen.getByLabelText("Márka"), {
+      target: { value: "" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Mentés" }));
+    await waitFor(() => expect(api.update).toHaveBeenCalledTimes(3));
+    expect(
+      (api.update.mock.calls[2]![2] as { brandId?: string | null }).brandId,
+    ).toBeNull();
+  });
+
   it("starts from the product's own state, not from unchecked", () => {
     render(
       <ProductBasicsEditor
