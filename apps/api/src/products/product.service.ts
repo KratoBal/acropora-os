@@ -46,6 +46,7 @@ import {
 import {
   ProductRepository,
   StockRuleConflict,
+  WebshopRuleConflict,
   VariantSaleConflict,
 } from "./product.repository.js";
 import { WebshopSlugService } from "./slug/webshop-slug.service.js";
@@ -152,10 +153,38 @@ export class ProductService {
   async updateProduct(id: string, input: UpdateProductDto) {
     const product = await this.requireProduct(id);
     this.assertLocallyManaged(product);
-    return this.products.update(
-      id,
-      withSanitizedDescription(input, richTextImageHosts(this.environment)),
-    );
+    return this.products
+      .update(
+        id,
+        withSanitizedDescription(input, richTextImageHosts(this.environment)),
+      )
+      .catch(webshopRuleToHttp);
+  }
+
+  /**
+   * A WEBSHOPRA FELVÉTEL / KIZÁRÁS (kártya 94f8e5d0, S1, acrobot 71091). A felvétel után a termék webshop-slugja keletkezik (a `WebshopSlugService`, a termék tranzakciója UTÁN, mert az egyediségét a saját
+   * útja dönti el). Ha a slug most nem sikerül, a felvétel megmarad, és a vetítés első köre pótolja, ahogy a létrehozásnál; a vásárolhatóvá tételt addig a szabály úgyis megtartja (nincs webshop-slug).
+   */
+  async setWebshopExcluded(
+    id: string,
+    excluded: boolean,
+    actorUserId?: string,
+  ) {
+    await this.requireProduct(id);
+    const updated = await this.products
+      .setWebshopExcluded(id, excluded, actorUserId)
+      .catch(webshopRuleToHttp);
+    if (!updated) throw new NotFoundException("A termék nem található.");
+    if (excluded) return updated;
+    let slug: string | null = null;
+    try {
+      slug = (await this.webshopSlugs?.slugForNewProduct(id)) ?? null;
+    } catch (error) {
+      this.logger.warn(
+        `Webshopra felvett termék (${id}): a webshop-slug most nem keletkezett (${error instanceof Error ? error.name : "ismeretlen"}); a vetítés első köre pótolja.`,
+      );
+    }
+    return slug ? ((await this.products.findById(id)) ?? updated) : updated;
   }
 
   /**
@@ -626,6 +655,15 @@ function stockRuleToHttp(error: unknown): never {
   if (!(error instanceof StockRuleConflict)) throw error;
   throw new ConflictException({
     code: `PRODUCT_STOCK_${error.code}`,
+    message: error.detail,
+  });
+}
+
+/** A webshop-kapcsoló tiltása 409, a szabály magyar mondatával. */
+function webshopRuleToHttp(error: unknown): never {
+  if (!(error instanceof WebshopRuleConflict)) throw error;
+  throw new ConflictException({
+    code: `PRODUCT_WEBSHOP_${error.code}`,
     message: error.detail,
   });
 }

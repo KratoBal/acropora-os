@@ -236,6 +236,17 @@ export const productApi = {
       { method: "PUT", body: JSON.stringify({ stockTracked }) },
     );
   },
+  /**
+   * Az OS-ben felvett termék webshopra felvétele (`excluded: false`) vagy kizárása (kártya 94f8e5d0, S1): vásárolható vagy már kivetített terméket nem lehet kizárni, a szerver 409-et ad, és az
+   * üzenete az OK (a felület kiírja).
+   */
+  setWebshopExcluded(token: string, id: string, excluded: boolean) {
+    return apiRequest<ProductDetail>(
+      `/products/${encodeURIComponent(id)}/webshop-excluded`,
+      token,
+      { method: "PUT", body: JSON.stringify({ excluded }) },
+    );
+  },
   /** Az OS-ben felvett termék változatának mértékegysége (kártya 94f8e5d0): csak készlet nélkül, különben 409 és az ok. */
   setVariantUnit(token: string, id: string, variantId: string, unit: string) {
     return apiRequest<ProductDetail>(

@@ -27,6 +27,7 @@ import {
 } from "./dto/product-image.dto.js";
 import { ProductListQueryDto } from "./dto/product-list-query.dto.js";
 import { SetProductStockTrackedDto } from "./dto/set-product-stock-tracked.dto.js";
+import { SetProductWebshopExcludedDto } from "./dto/set-product-webshop-excluded.dto.js";
 import { SetVariantPriceDto } from "./dto/set-variant-price.dto.js";
 import { SetVariantUnitDto } from "./dto/set-variant-unit.dto.js";
 import { SetVariantVatRateDto } from "./dto/set-variant-vat-rate.dto.js";
@@ -99,6 +100,17 @@ export class ProductController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.products.setStockTracked(id, input.stockTracked, user.id);
+  }
+
+  /** Az OS-ben felvett termék webshopra felvétele vagy kizárása (kártya 94f8e5d0, S1, acrobot 71091): kizárni nem lehet a vásárolható vagy már kivetített terméket, 409 és az ok. */
+  @Put(":id/webshop-excluded")
+  @RequirePermissions(PERMISSIONS.PRODUCTS_MANAGE)
+  setWebshopExcluded(
+    @Param("id") id: string,
+    @Body() input: SetProductWebshopExcludedDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.products.setWebshopExcluded(id, input.excluded, user.id);
   }
 
   /** Az OS-ben felvett termék változatának mértékegysége (kártya 94f8e5d0): csak készlet nélkül. */
