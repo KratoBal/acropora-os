@@ -13,7 +13,7 @@ import {
  * A MEDUSA PROMÓCIÓ, AMIT A KUPON ÍR (kártya 393ae5cb). A százalékos és a forintos kupon célja a rendelés (`order`), elosztva
  * a tételeken (`across`): a Medusa 2.22 az `order` célt a tételekre osztja, a szállításhoz csak a `shipping_methods` cél ér.
  * Az INGYENES SZÁLLÍTÁS (kártya 2cc0fb18, Balázs 2026-12-12) a `shipping_methods` célra ír, 100 százalékkal, módonként
- * (`each`); a szállítási módokra szűkítés a Medusa célszabálya (`shipping_option_id` in [...]), üres szabály: minden mód.
+ * (`across`: az `each` és az `once` a Medusa szerint `max_quantity`-t kér, és a 100 százalékos szállítási kuponnak nincs mennyiség-korlátja; a stage-en mérve 2026-12-12: a Medusa 400-zal utasította el az `each`-et); a szállítási módokra szűkítés a Medusa célszabálya (`shipping_option_id` in [...]), üres szabály: minden mód.
  * A webshop csak ezt az alakot engedi a szállításra (commerce `refuse-shipping-discount.ts`, #977). A fix összeg bruttó
  * forint (`is_tax_inclusive`), mert a bolt bruttó árakat mutat. Automatikus promóciót ez a felület nem hoz létre: a kupon
  * mindig kóddal él.
@@ -28,7 +28,7 @@ export type MedusaPromotionCreate = {
   application_method: {
     type: "percentage" | "fixed";
     target_type: "order" | "shipping_methods";
-    allocation: "across" | "each";
+    allocation: "across";
     value: number;
     currency_code?: "huf";
     target_rules?: Array<{
@@ -66,7 +66,7 @@ export function toMedusaPromotion(
     application_method: {
       type: percent ? "percentage" : "fixed",
       target_type: freeShipping ? "shipping_methods" : "order",
-      allocation: freeShipping ? "each" : "across",
+      allocation: "across",
       // az ingyenes szállítás mindig a teljes szállítás, akármit adtak meg
       value: freeShipping ? 100 : input.value,
       ...(percent ? {} : { currency_code: "huf" as const }),
