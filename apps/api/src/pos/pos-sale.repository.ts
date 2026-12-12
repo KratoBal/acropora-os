@@ -36,6 +36,7 @@ import {
   type SalesOrderListWithRelations,
   type SalesOrderWithRelations,
 } from "./pos-sale.types.js";
+import { SELLABLE_UNTRACKED_LOCAL_VARIANT } from "./pos-local-product.js";
 
 const detailInclude = {
   customer: { select: { displayName: true } },
@@ -217,15 +218,9 @@ export class PosSaleRepository extends Repository {
         id: { in: variantIds },
         OR: [
           { product: { catalogAuthority: "UNAS" } },
-          // a készlet nélküli, OS-ben felvett termék is eladható (kártya 94f8e5d0); a készletkezelt helyi termék továbbra sem
-          {
-            isActive: true,
-            product: {
-              isActive: true,
-              catalogAuthority: "ACROPORA",
-              stockTracked: false,
-            },
-          },
+          // a készlet nélküli, OS-ben felvett termék is eladható (kártya 94f8e5d0), de csak saját árral és ÁFA-val, ugyanazzal a
+          // feltétellel, mint a keresőben (#3452 4. pont); a készletkezelt helyi termék továbbra sem
+          SELLABLE_UNTRACKED_LOCAL_VARIANT,
         ],
       },
       select: {
