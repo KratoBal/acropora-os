@@ -686,6 +686,24 @@ describe("ProductDetailPage mirror ownership", () => {
     expect(screen.queryByText("UNAS terméktükör")).not.toBeInTheDocument();
   });
 
+  // A KÉSZLETKEZELÉS ÉS A MÉRTÉKEGYSÉG SZERKESZTŐJE (kártya 94f8e5d0, acrobot 71040): csak az OS-ben felvett terméken. MI PIROSÍT: ha a UNAS-terméken is megjelenne; ha a helyin nem.
+  it("a készletkezelés kártya és a mértékegység szerkesztője csak a helyi terméken látszik", async () => {
+    api.detail.mockResolvedValue(localDetail);
+    const { unmount } = render(<ProductDetailPage productId="product-1" />);
+    expect(await screen.findByText("Készletkezelés")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Mértékegység módosítása" }),
+    ).toBeInTheDocument();
+    unmount();
+    api.detail.mockResolvedValue(detail);
+    render(<ProductDetailPage productId="product-1" />);
+    expect(await screen.findByText("UNAS-termék")).toBeInTheDocument();
+    expect(screen.queryByText("Készletkezelés")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Mértékegység módosítása" }),
+    ).toBeNull();
+  });
+
   // AZ OS-BEN FELVETT TERMÉK SZÖVEGEI (kártya 94f8e5d0, acrobot 71030). MI PIROSÍT: ha a helyi termék adatlapján átvételkori UNAS-érték vagy "a UNAS-ból töltődik" állna; ha az oldal nem adná át a helyi jelzést; ha a UNAS-termék szövege megváltozna.
   it("a helyi terméken nincs átvételkori UNAS-érték és UNAS-ból töltődő szállítás, a UNAS-terméken marad", async () => {
     api.detail.mockResolvedValue(localDetail);
@@ -697,11 +715,27 @@ describe("ProductDetailPage mirror ownership", () => {
     expect(screen.queryByText(/Az átvételkori UNAS-értéken áll/)).toBeNull();
     expect(screen.getByText(/nincs UNAS-adata/)).toBeInTheDocument();
     expect(screen.queryByText(/A UNAS-ból töltődik/)).toBeNull();
+    // a további UNAS-szagú szövegek (kártya 94f8e5d0, acrobot 71060): a UNAS-készlet felirat, a "nem tartozik terméktükör" sáv, a megszűnt-kártya UNAS-állapot mondata, a leírás-súgó szinkron-mondata
+    expect(screen.queryByText("UNAS készlet")).toBeNull();
+    expect(screen.queryByText(/nem tartozik UNAS terméktükör/)).toBeNull();
+    // a megszűnt-kártya aszinkron tölt: előbb megvárjuk, hogy kiírja a saját mondatát, különben a hiány-állítás üres világot mérne
+    expect(
+      await screen.findByText(/Nincs végleg megszűntnek jelölve/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/a UNAS-állapotból jelzi/)).toBeNull();
+    expect(await screen.findByLabelText("Leírás")).toBeInTheDocument();
+    expect(screen.queryByText(/a szinkron nem hozza vissza/)).toBeNull();
+    expect(screen.getByText(/nem lehet visszahozni/)).toBeInTheDocument();
     unmount();
     api.detail.mockResolvedValue(detail);
     render(<ProductDetailPage productId="product-1" />);
     expect(await screen.findByText("UNAS-termék")).toBeInTheDocument();
     expect(screen.getByText(/A UNAS-ból töltődik/)).toBeInTheDocument();
+    expect(screen.getByText("UNAS készlet")).toBeInTheDocument();
+    // aszinkron tölt (a CI-n a getByText még üres kártyát talált): megvárjuk
+    expect(
+      await screen.findByText(/a UNAS-állapotból jelzi/),
+    ).toBeInTheDocument();
   });
 
   it("a csomagterméket számított készlettel és komponenslistával jelöli", async () => {

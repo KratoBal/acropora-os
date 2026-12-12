@@ -18,6 +18,12 @@ import {
   type TakeoverPriceVariant,
 } from "./takeover-price.js";
 import { formatLocalProductSku } from "./local-product-sku.js";
+import {
+  stockTrackingVerdict,
+  unitChangeVerdict,
+  type LocalProductFacts,
+  type StockRuleCode,
+} from "./local-product-stock-rules.js";
 import { recordOwnPrice } from "./price-history/own-price-history.js";
 import { isOwnSaleActive } from "./own-sale.js";
 import {
@@ -339,6 +345,16 @@ interface ProductTransaction {
     deleteMany(args: unknown): Promise<{ count: number }>;
     updateMany(args: unknown): Promise<{ count: number }>;
   };
+  /** A készletkezelés és a mértékegység átírásának tényei (acrobot 71040): van-e nem nulla készlet vagy foglalás, volt-e mozgás, adták-e el a pénztárban. */
+  stockItem: {
+    findFirst(args: unknown): Promise<{ id: string } | null>;
+  };
+  stockMovementLine: {
+    count(args: unknown): Promise<number>;
+  };
+  salesOrderLine: {
+    count(args: unknown): Promise<number>;
+  };
   /** A termék sorának zárolása a képlista-írásokhoz (`SELECT ... FOR UPDATE`). */
   $queryRaw(
     query: TemplateStringsArray,
@@ -438,6 +454,19 @@ export interface VariantSale {
  * rendes ár nem csökkenhet a beállított akció alá. A tranzakcióban dobjuk, tehát
  * semmi nem íródik; a szolgáltatás 409-re fordítja.
  */
+/**
+ * A KÉSZLETKEZELÉS VAGY A MÉRTÉKEGYSÉG ÁTÍRÁSA TILOS (acrobot 71040): a szabály (`local-product-stock-rules.ts`) nemet mondott; semmi nem íródik, a szolgáltatás 409-re fordítja,
+ * a szabály magyar mondatával.
+ */
+export class StockRuleConflict extends Error {
+  constructor(
+    readonly code: StockRuleCode,
+    readonly detail: string,
+  ) {
+    super(code);
+  }
+}
+
 export class VariantSaleConflict extends Error {
   constructor(
     readonly code: "own-price-missing" | "sale-not-lower" | "sale-start-locked",
@@ -1087,6 +1116,167 @@ export class ProductRepository extends Repository {
         now,
       ),
     );
+  }
+
+  /**
+   * A HELYI TERMÉK KÉSZLETKEZELÉSE (kártya 94f8e5d0, acrobot 71040): a szabály a tényekből dönt (`stockTrackingVerdict`), nemnél `StockRuleConflict` és semmi nem íródik; `null`, ha a termék nincs.
+   * Egy Serializable tranzakcióban, mert a tények és az írás közé nem férhet készletmozgás.
+   */
+  setStockTracked(
+    productId: string,
+    next: boolean,
+    actorUserId?: string,
+    now: Date = new Date(),
+  ): Promise<ProductDetail | null> {
+    return retryOnSerializationConflict(() =>
+      this.productDatabase.$transaction(
+        async (transaction) => {
+          const current = (await transaction.product.findUnique({
+            where: { id: productId },
+            select: {
+              origin: true,
+              catalogAuthority: true,
+              stockTracked: true,
+            },
+          })) as unknown as {
+            origin: string | null;
+            catalogAuthority: string | null;
+            stockTracked: boolean;
+          } | null;
+          if (!current) return null;
+          const verdict = stockTrackingVerdict(
+            await this.localFacts(transaction, productId, current),
+            current.stockTracked,
+            next,
+          );
+          if (!verdict.allowed)
+            throw new StockRuleConflict(verdict.code, verdict.message);
+          if (current.stockTracked !== next) {
+            await transaction.product.update({
+              where: { id: productId },
+              data: { stockTracked: next, updatedAt: now },
+            });
+            await transaction.domainEvent.create({
+              data: {
+                id: randomUUID(),
+                eventType: "product.stock-tracked.set",
+                aggregateType: "Product",
+                aggregateId: productId,
+                actorUserId,
+                occurredAt: now,
+                schemaVersion: 1,
+                payload: {
+                  from: current.stockTracked,
+                  to: next,
+                } satisfies Prisma.JsonObject,
+              },
+            });
+          }
+          const product = await transaction.product.findUnique({
+            where: { id: productId },
+            include: productInclude,
+          });
+          if (!product) throw new Error("A termék nem található.");
+          return toProductDetail(product);
+        },
+        { isolationLevel: "Serializable" },
+      ),
+    );
+  }
+
+  /** A helyi termék változatának mértékegysége (kártya 94f8e5d0, acrobot 71040); `null`, ha a változat nem a termékéé. A szabály: `unitChangeVerdict`. */
+  setVariantUnit(
+    productId: string,
+    variantId: string,
+    unit: string,
+    actorUserId?: string,
+    now: Date = new Date(),
+  ): Promise<ProductDetail | null> {
+    return retryOnSerializationConflict(() =>
+      this.productDatabase.$transaction(
+        async (transaction) => {
+          const product = (await transaction.product.findUnique({
+            where: { id: productId },
+            select: { origin: true, catalogAuthority: true },
+          })) as unknown as {
+            origin: string | null;
+            catalogAuthority: string | null;
+          } | null;
+          if (!product) return null;
+          const before = (await transaction.productVariant.findFirst({
+            where: { id: variantId, productId },
+            select: { unit: true },
+          })) as unknown as { unit: string } | null;
+          if (!before) return null;
+          const verdict = unitChangeVerdict(
+            await this.localFacts(transaction, productId, product),
+          );
+          if (!verdict.allowed)
+            throw new StockRuleConflict(verdict.code, verdict.message);
+          if (before.unit !== unit) {
+            await transaction.productVariant.updateMany({
+              where: { id: variantId, productId },
+              data: { unit },
+            });
+            await transaction.product.update({
+              where: { id: productId },
+              data: { updatedAt: now },
+            });
+            await transaction.domainEvent.create({
+              data: {
+                id: randomUUID(),
+                eventType: "product.variant.unit.set",
+                aggregateType: "Product",
+                aggregateId: productId,
+                actorUserId,
+                occurredAt: now,
+                schemaVersion: 1,
+                payload: {
+                  variantId,
+                  from: before.unit,
+                  to: unit,
+                } satisfies Prisma.JsonObject,
+              },
+            });
+          }
+          const detail = await transaction.product.findUnique({
+            where: { id: productId },
+            include: productInclude,
+          });
+          if (!detail) throw new Error("A termék nem található.");
+          return toProductDetail(detail);
+        },
+        { isolationLevel: "Serializable" },
+      ),
+    );
+  }
+
+  /** A szabály tényei egy tranzakcióban: nem nulla készlet vagy foglalás, a mozgás-sorok és a pénztári eladás-sorok száma a termék változatain. */
+  private async localFacts(
+    transaction: ProductTransaction,
+    productId: string,
+    product: { origin: string | null; catalogAuthority: string | null },
+  ): Promise<LocalProductFacts> {
+    const [nonZero, movementLines, posSaleLines] = await Promise.all([
+      transaction.stockItem.findFirst({
+        where: {
+          variant: { productId },
+          OR: [{ onHand: { not: 0 } }, { reserved: { not: 0 } }],
+        },
+        select: { id: true },
+      }),
+      transaction.stockMovementLine.count({
+        where: { variant: { productId } },
+      }),
+      transaction.salesOrderLine.count({ where: { variant: { productId } } }),
+    ]);
+    return {
+      origin: product.origin,
+      catalogAuthority: product.catalogAuthority,
+      hasNonZeroStock: nonZero !== null,
+      movementLines,
+      posSaleLines,
+    };
   }
 
   /** A változat ÁFA-kulcsa (kártya f95615b5), egy tranzakcióban a domain-eseménnyel; `null`, ha a változat nem a termékéé. */
