@@ -5,6 +5,13 @@ export interface AquaWizTargetAquarium {
   name: string;
 }
 
+/**
+ * The server's encryption key for the AquaWiz password (card bcd5481e): `CONFIGURED`, `NOT_CONFIGURED` (the active version or its key is
+ * not set) or `INVALID` (set, but not a 32 byte base64 key of a known version). Only the state: never the key or a part of it.
+ */
+export type AquaWizCredentialKeyState =
+  "CONFIGURED" | "NOT_CONFIGURED" | "INVALID";
+
 /** What the AquaWiz settings page may read. The password is never part of it: only whether one is stored. */
 export interface AquaWizConnectionView {
   username: string | null;
@@ -13,6 +20,8 @@ export interface AquaWizConnectionView {
   /** True when an encrypted password is stored. */
   passwordSet: boolean;
   modifiedAt: string | null;
+  /** Whether a password can be stored now: without the key a save fails, so the page says why and holds the button. */
+  credentialKey: AquaWizCredentialKeyState;
 }
 
 /**

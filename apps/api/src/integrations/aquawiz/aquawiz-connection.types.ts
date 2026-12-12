@@ -1,6 +1,7 @@
 import type {
   AquaWizConnectionUpdateInput,
   AquaWizConnectionView,
+  AquaWizCredentialKeyState,
   AquaWizTargetAquarium,
 } from "@acropora/types";
 import { ServiceUnavailableException } from "@nestjs/common";
@@ -80,5 +81,6 @@ export interface NormalizedAquaWizUpdate {
 export type {
   AquaWizConnectionUpdateInput,
   AquaWizConnectionView,
+  AquaWizCredentialKeyState,
   AquaWizTargetAquarium,
 };
