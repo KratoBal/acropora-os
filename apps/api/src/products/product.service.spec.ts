@@ -10,6 +10,7 @@ import {
 } from "@nestjs/common";
 import { Prisma } from "@acropora/database";
 
+import { createAssetQrSvg } from "../service-assets/qr-svg.js";
 import { productImageDocumentId } from "../integrations/medusa/product-image-storage-key.js";
 import { InMemoryDocumentStore } from "../service-assets/document-store/in-memory-document-store.js";
 import {
@@ -1194,7 +1195,11 @@ describe("ProductService.posQrSheet", () => {
         ["p2", "ACR-L-002123", "2500"],
       ],
     );
-    assert.ok(result.items.every((item) => item.qrSvg.startsWith("<svg")));
+    // a kód MAGA a cikkszám: ugyanaz az SVG, amit a cikkszámból a generátor ad (nem a termék azonosítója, nem más szöveg)
+    assert.ok(
+      result.items.every((item) => item.qrSvg === createAssetQrSvg(item.sku)),
+    );
+    assert.notEqual(result.items[0]!.qrSvg, result.items[1]!.qrSvg);
     assert.deepEqual(result.skipped, []);
   });
 
