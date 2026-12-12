@@ -6,7 +6,11 @@ import { PERMISSIONS, type IncomingDocumentListItem } from "@acropora/types";
 
 import { REQUIRED_PERMISSIONS_KEY } from "../auth/decorators/require-permissions.decorator.js";
 import { DueInvoicesController } from "./due-invoices.controller.js";
-import { buildDueInvoices, isTransferMethod } from "./due-invoices.js";
+import {
+  buildDueInvoices,
+  isTransferMethod,
+  type DueCreditDocument,
+} from "./due-invoices.js";
 
 /*
   LEJÁRÓ SZÁMLÁK, A LISTA (Balázs, 2026-11-20; acrobot 58227, 58229). MI PIROSÍT: ha egy fizetendő, átutalásos, ki nem fizetett számla
@@ -422,5 +426,262 @@ describe("the probably-not-transfer section", () => {
       kind: "BANK_DEDUCTION",
       bookingDate: "2026-11-05",
     });
+  });
+});
+
+/*
+  THE SUPPLIER'S CREDIT DOCUMENTS (card 74aae2d1, slice 3; the live data measured 2026-12-12, acrobot 70795: three stornos naming their
+  invoice, one MVM corrective of -78 700 Ft naming none). MI PIROSÍT: ha a hivatkozó jóváíró nem jön le a hivatkozott számla hátralékából
+  (vagy az összesítésből); ha egy másik szállító, másik deviza vagy másik számla jóváírója levonódik; ha a sztornózott vagy pozitív
+  helyesbítő levonódik; ha a teljesen jóváírt számla bent marad; ha a hivatkozás nélküli vagy a listán nem talált hivatkozású jóváíró levonódik,
+  vagy a szállító nyitott sorai nem nevezik meg; ha a hivatkozás írásmódja (szóköz, kisbetű) elválasztja a számlától; ha jóváíró nélkül a sor új mezőt kap.
+*/
+describe("the supplier's credit, storno and corrective documents", () => {
+  const credit = (
+    over: Partial<DueCreditDocument> = {},
+  ): DueCreditDocument => ({
+    kindCode: "HS",
+    documentNumber: `HS-${++n}`,
+    issueDate: "2026-11-10",
+    grossAmount: "-27000",
+    currency: "HUF",
+    supplierName: "Minta Szállító Kft.",
+    supplierTaxNumber: null,
+    referencedInvoiceNumber: null,
+    cancelled: false,
+    ...over,
+  });
+  const withCredits = (
+    rows: IncomingDocumentListItem[],
+    credits: DueCreditDocument[],
+  ) =>
+    buildDueInvoices({
+      items: rows,
+      bankAccounts: accounts(rows),
+      credits,
+      today: TODAY,
+    });
+
+  it("a document referencing a listed invoice comes off its outstanding and the totals, and the row names it", () => {
+    const row = item({ documentNumber: "MVM-1", grossAmount: "127000" });
+    const other = item({ documentNumber: "MVM-2", grossAmount: "50000" });
+    const result = withCredits(
+      [row, other],
+      [
+        credit({
+          kindCode: "SS",
+          documentNumber: "SS-9",
+          issueDate: "2026-11-12",
+          referencedInvoiceNumber: "MVM-1",
+          grossAmount: "-27000",
+        }),
+      ],
+    );
+    const held = result.items.find((x) => x.id === row.id)!;
+    assert.equal(held.outstanding, "100000");
+    assert.deepEqual(held.credits, [
+      {
+        kindCode: "SS",
+        documentNumber: "SS-9",
+        issueDate: "2026-11-12",
+        amount: "-27000",
+        currency: "HUF",
+        referencedInvoiceNumber: "MVM-1",
+      },
+    ]);
+    assert.equal(held.unappliedCredits, undefined);
+    const untouched = result.items.find((x) => x.id === other.id)!;
+    assert.equal(untouched.outstanding, "50000");
+    assert.equal(untouched.credits, undefined);
+    assert.deepEqual(result.summary.totals, [
+      { currency: "HUF", outstanding: "150000" },
+    ]);
+  });
+
+  it("a fully credited invoice leaves the list, like a paid one", () => {
+    const row = item({ documentNumber: "S-1", grossAmount: "127000" });
+    const result = withCredits(
+      [row],
+      [credit({ referencedInvoiceNumber: "S-1", grossAmount: "-127000" })],
+    );
+    assert.equal(result.items.length, 0);
+    assert.equal(result.summary.count, 0);
+  });
+
+  it("another supplier's, another currency's or a cancelled document is not subtracted, nor is a positive corrective", () => {
+    const row = item({ documentNumber: "S-1", grossAmount: "127000" });
+    const result = withCredits(
+      [row],
+      [
+        credit({ referencedInvoiceNumber: "S-1", supplierName: "Más Kft." }),
+        credit({ referencedInvoiceNumber: "S-1", currency: "EUR" }),
+        credit({ referencedInvoiceNumber: "S-1", cancelled: true }),
+        credit({ referencedInvoiceNumber: "S-1", grossAmount: "5000" }),
+        credit({ referencedInvoiceNumber: "S-1", kindCode: "SZ" }),
+      ],
+    );
+    assert.equal(result.items[0]!.outstanding, "127000");
+    assert.equal(result.items[0]!.credits, undefined);
+    assert.equal(result.items[0]!.unappliedCredits, undefined);
+  });
+
+  it("the same supplier by the tax number's core, even under another name", () => {
+    const row = item({
+      documentNumber: "S-1",
+      supplierName: "MVM Next Energiakereskedelmi Zrt.",
+      supplierTaxNumber: "12345678-2-44",
+    });
+    const result = withCredits(
+      [row],
+      [
+        credit({
+          documentNumber: "SAME-TAX",
+          referencedInvoiceNumber: "S-1",
+          supplierName: "MVM NEXT ZRT",
+          supplierTaxNumber: "12345678244",
+        }),
+        credit({
+          documentNumber: "SAME-NAME-OTHER-TAX",
+          grossAmount: "-5000",
+          referencedInvoiceNumber: "S-1",
+          supplierName: "MVM Next Energiakereskedelmi Zrt.",
+          supplierTaxNumber: "87654321-2-44",
+        }),
+      ],
+    );
+    assert.equal(result.items[0]!.outstanding, "100000");
+    assert.deepEqual(
+      result.items[0]!.credits?.map((x) => x.documentNumber),
+      ["SAME-TAX"],
+    );
+  });
+
+  it("a document without a reference is not subtracted: every open row of the supplier names it (the MVM case)", () => {
+    const first = item({
+      documentNumber: "845115932770",
+      grossAmount: "238828",
+    });
+    const second = item({
+      documentNumber: "845115932861",
+      grossAmount: "316972",
+    });
+    const foreign = item({ supplierName: "Más Kft.", grossAmount: "1000" });
+    const result = withCredits(
+      [first, second, foreign],
+      [
+        credit({
+          documentNumber: "845115932655",
+          issueDate: "2026-12-08",
+          grossAmount: "-78700",
+          referencedInvoiceNumber: "  ",
+        }),
+      ],
+    );
+    for (const id of [first.id, second.id]) {
+      const held = result.items.find((x) => x.id === id)!;
+      assert.equal(held.credits, undefined);
+      assert.deepEqual(held.unappliedCredits, [
+        {
+          kindCode: "HS",
+          documentNumber: "845115932655",
+          issueDate: "2026-12-08",
+          amount: "-78700",
+          currency: "HUF",
+          referencedInvoiceNumber: null,
+        },
+      ]);
+    }
+    assert.equal(
+      result.items.find((x) => x.id === first.id)!.outstanding,
+      "238828",
+    );
+    assert.equal(
+      result.items.find((x) => x.id === foreign.id)!.unappliedCredits,
+      undefined,
+    );
+    assert.deepEqual(result.summary.totals, [
+      { currency: "HUF", outstanding: "556800" },
+    ]);
+  });
+
+  it("the reference meets the invoice whatever its spacing and case (barracuda 70804: an exact match let a storno vanish)", () => {
+    const row = item({ documentNumber: "SZ2026/123", grossAmount: "127000" });
+    const result = withCredits(
+      [row],
+      [credit({ kindCode: "SS", referencedInvoiceNumber: " sz 2026/123 " })],
+    );
+    assert.equal(result.items[0]!.outstanding, "100000");
+    assert.equal(result.items[0]!.credits?.length, 1);
+    assert.equal(result.items[0]!.unappliedCredits, undefined);
+  });
+
+  it("a document whose reference meets no listed row is not subtracted, and every open row of the supplier names it", () => {
+    const first = item({ documentNumber: "S-1", grossAmount: "127000" });
+    const second = item({ documentNumber: "S-2", grossAmount: "50000" });
+    // the original is in the feed, but paid: not on the list, so the storno is named, not lost
+    const paid = item({ documentNumber: "S-0", paymentState: "PAID" });
+    const result = withCredits(
+      [first, second, paid],
+      [
+        credit({
+          kindCode: "SS",
+          documentNumber: "SS-PAID",
+          referencedInvoiceNumber: "S-0",
+        }),
+        credit({
+          kindCode: "SS",
+          documentNumber: "SS-NOWHERE",
+          referencedInvoiceNumber: "S-999",
+        }),
+      ],
+    );
+    for (const id of [first.id, second.id]) {
+      const held = result.items.find((x) => x.id === id)!;
+      assert.equal(held.credits, undefined);
+      assert.deepEqual(
+        held.unappliedCredits?.map((x) => [
+          x.documentNumber,
+          x.referencedInvoiceNumber,
+        ]),
+        [
+          ["SS-PAID", "S-0"],
+          ["SS-NOWHERE", "S-999"],
+        ],
+      );
+    }
+    assert.deepEqual(result.summary.totals, [
+      { currency: "HUF", outstanding: "177000" },
+    ]);
+  });
+
+  it("a storno whose original is in the feed and cancelled did its job: it is neither subtracted nor named", () => {
+    const open = item({ documentNumber: "S-1", grossAmount: "127000" });
+    const cancelled = item({ documentNumber: "S-0", cancelled: true });
+    const result = withCredits(
+      [open, cancelled],
+      [credit({ kindCode: "SS", referencedInvoiceNumber: "s-0" })],
+    );
+    assert.equal(result.items.length, 1);
+    assert.equal(result.items[0]!.outstanding, "127000");
+    assert.equal("unappliedCredits" in result.items[0]!, false);
+  });
+
+  it("a credit applied to a row that then left the list as settled is not named on the others", () => {
+    const settled = item({ documentNumber: "S-1", grossAmount: "27000" });
+    const other = item({ documentNumber: "S-2", grossAmount: "50000" });
+    const result = withCredits(
+      [settled, other],
+      [credit({ referencedInvoiceNumber: "S-1", grossAmount: "-27000" })],
+    );
+    assert.equal(result.items.length, 1);
+    assert.equal("unappliedCredits" in result.items[0]!, false);
+  });
+
+  it("without credit documents the row carries no new field (the answer's shape is unchanged)", () => {
+    const row = item();
+    const held = withCredits([row], []).items[0]!;
+    assert.equal("credits" in held, false);
+    assert.equal("unappliedCredits" in held, false);
+    assert.deepEqual(build([row]).items[0], held);
   });
 });
