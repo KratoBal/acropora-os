@@ -122,7 +122,33 @@ describe("AquaWizConnectionService", () => {
       aquariumId: null,
       passwordSet: false,
       modifiedAt: null,
+      credentialKey: "CONFIGURED",
     });
+  });
+
+  it("the view says whether the server's key is there, and the read works without it (card bcd5481e)", async () => {
+    const { service } = build();
+    delete process.env.AQUAWIZ_CREDENTIAL_MASTER_KEY_V1;
+    assert.equal((await service.get()).credentialKey, "NOT_CONFIGURED");
+    delete process.env.AQUAWIZ_CREDENTIAL_ACTIVE_KEY_VERSION;
+    assert.equal((await service.get()).credentialKey, "NOT_CONFIGURED");
+    process.env.AQUAWIZ_CREDENTIAL_ACTIVE_KEY_VERSION = "1";
+    process.env.AQUAWIZ_CREDENTIAL_MASTER_KEY_V1 = "bm90LWEta2V5";
+    assert.equal((await service.get()).credentialKey, "INVALID");
+    process.env.AQUAWIZ_CREDENTIAL_ACTIVE_KEY_VERSION = "x";
+    assert.equal((await service.get()).credentialKey, "NOT_CONFIGURED");
+    // the view never carries the key itself
+    process.env.AQUAWIZ_CREDENTIAL_ACTIVE_KEY_VERSION = "1";
+    process.env.AQUAWIZ_CREDENTIAL_MASTER_KEY_V1 = Buffer.alloc(32, 7).toString(
+      "base64",
+    );
+    const view = await service.get();
+    assert.equal(view.credentialKey, "CONFIGURED");
+    assert.ok(
+      !JSON.stringify(view).includes(
+        process.env.AQUAWIZ_CREDENTIAL_MASTER_KEY_V1,
+      ),
+    );
   });
 
   it("never returns the password: not in the view of the save, not in a later read", async () => {
@@ -145,6 +171,7 @@ describe("AquaWizConnectionService", () => {
           aquariumId: "cm0aquarium",
           passwordSet: true,
           modifiedAt: undefined,
+          credentialKey: "CONFIGURED",
         },
       );
     }

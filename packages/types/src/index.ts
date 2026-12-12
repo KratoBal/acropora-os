@@ -1365,6 +1365,7 @@ export type {
 export type {
   AquaWizConnectionUpdateInput,
   AquaWizConnectionView,
+  AquaWizCredentialKeyState,
   AquaWizSyncOutcome,
   AquaWizSyncRunView,
   AquaWizSyncStatusView,
@@ -2982,10 +2983,12 @@ export type {
 } from "./webshop-gift-cards.js";
 export {
   DUE_INVOICE_ACCOUNT_SOURCE_NOTES,
+  dueInvoiceCreditNotes,
   probablyNotTransferNote,
 } from "./due-invoices.js";
 export type {
   DueInvoiceAccountSource,
+  DueInvoiceCredit,
   DueInvoiceItem,
   DueInvoicesMailSettings,
   DueInvoicesMailSettingsInput,

@@ -8,6 +8,7 @@ import {
   type AquaWizConnectionErrorCode,
   type AquaWizConnectionSettingRecord,
   type AquaWizConnectionView,
+  type AquaWizCredentialKeyState,
   type AquaWizTargetAquarium,
   type ResolvedAquaWizConnection,
 } from "./aquawiz-connection.types.js";
@@ -60,7 +61,7 @@ export class AquaWizConnectionService {
 
   async get(): Promise<AquaWizConnectionView> {
     try {
-      return view(await this.requireSetting());
+      return this.view(await this.requireSetting());
     } catch (error) {
       throw safeException(error);
     }
@@ -79,7 +80,7 @@ export class AquaWizConnectionService {
       const { password, ...fields } = normalizeAquaWizUpdate(body);
       const current = await this.requireSetting();
       if (password === undefined && Object.keys(fields).length === 0)
-        return view(current);
+        return this.view(current);
       let credential: Parameters<
         AquaWizConnectionRepository["update"]
       >[0]["credential"] = null;
@@ -91,7 +92,7 @@ export class AquaWizConnectionService {
           revision,
         };
       }
-      return view(
+      return this.view(
         await this.repository.update({
           fields,
           credential,
@@ -117,7 +118,7 @@ export class AquaWizConnectionService {
     now = new Date(),
   ): Promise<AquaWizConnectionView> {
     try {
-      return view(await this.repository.clearPassword(actorUserId, now));
+      return this.view(await this.repository.clearPassword(actorUserId, now));
     } catch (error) {
       throw safeException(error);
     }
@@ -157,6 +158,31 @@ export class AquaWizConnectionService {
     }
   }
 
+  /** The stored setting as the page reads it, with the state of the server's key (read at every call: the environment is the source). */
+  private view(setting: AquaWizConnectionSettingRecord): AquaWizConnectionView {
+    return { ...view(setting), credentialKey: this.credentialKey() };
+  }
+
+  private credentialKey(): AquaWizCredentialKeyState {
+    try {
+      this.crypto.validateActiveKey();
+      return "CONFIGURED";
+    } catch (error) {
+      if (
+        error instanceof AquaWizConnectionError &&
+        error.code === "AQUAWIZ_CREDENTIAL_MASTER_KEY_NOT_CONFIGURED"
+      )
+        return "NOT_CONFIGURED";
+      if (
+        error instanceof AquaWizConnectionError &&
+        (error.code === "AQUAWIZ_CREDENTIAL_MASTER_KEY_INVALID" ||
+          error.code === "AQUAWIZ_CREDENTIAL_KEY_VERSION_UNKNOWN")
+      )
+        return "INVALID";
+      throw error;
+    }
+  }
+
   private async requireSetting(): Promise<AquaWizConnectionSettingRecord> {
     const setting = await this.repository.getSetting();
     if (!setting)
@@ -178,7 +204,7 @@ function hasEnvelope(setting: AquaWizConnectionSettingRecord): boolean {
 
 export function view(
   setting: AquaWizConnectionSettingRecord,
-): AquaWizConnectionView {
+): Omit<AquaWizConnectionView, "credentialKey"> {
   const passwordSet = hasEnvelope(setting);
   const touched = Boolean(
     setting.username ||
