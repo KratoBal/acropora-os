@@ -20,6 +20,7 @@ describe("toMedusaPromotion", () => {
       code: "TAVASZ10",
       kind: "PERCENT",
       value: 10,
+      shippingOptionIds: [],
       validFrom: null,
       validUntil: null,
       usageLimit: 50,
@@ -45,6 +46,7 @@ describe("toMedusaPromotion", () => {
       code: "EZER",
       kind: "AMOUNT",
       value: 1000,
+      shippingOptionIds: [],
       validFrom: "2026-01-10",
       validUntil: "2026-01-12",
       usageLimit: null,
@@ -67,6 +69,7 @@ describe("toMedusaPromotion", () => {
       code: "NYAR",
       kind: "PERCENT",
       value: 5,
+      shippingOptionIds: [],
       validFrom: "2026-07-01",
       validUntil: null,
       usageLimit: null,
@@ -92,6 +95,119 @@ const row = (over: Partial<MedusaPromotionRow> = {}): MedusaPromotionRow => ({
 });
 const now = new Date("2026-03-15T12:00:00Z");
 
+/*
+  AZ INGYENES SZÁLLÍTÁS (kártya 2cc0fb18). MI PIROSÍT: ha a szállításra szóló kupon a rendelés tételeire menne; ha az érték nem 100; ha a mód-szűkítés rossz attribútummal, operátorral vagy érték-alakkal menne; ha a szűkítés nélküli kupon szabályt kapna
+  (minden módra kell); ha a lista egy részleges, fix összegű, több szabályos vagy más attribútumú szállítási promóciót kuponnak mutatna.
+*/
+describe("a free-shipping coupon", () => {
+  const input = (shippingOptionIds: string[], value = 100) => ({
+    code: "YOUTUBE-FOXPOST",
+    kind: "FREE_SHIPPING" as const,
+    value,
+    shippingOptionIds,
+    validFrom: null,
+    validUntil: null,
+    usageLimit: null,
+  });
+
+  it("writes 100 percent off the shipping, per method, and no rule when every mode counts", () => {
+    assert.deepEqual(toMedusaPromotion(input([], 7)).application_method, {
+      type: "percentage",
+      target_type: "shipping_methods",
+      allocation: "each",
+      value: 100,
+    });
+  });
+
+  it("narrows to the chosen shipping options with the shipping_option_id rule", () => {
+    assert.deepEqual(
+      toMedusaPromotion(input(["so_1", "so_2"])).application_method
+        .target_rules,
+      [
+        {
+          attribute: "shipping_option_id",
+          operator: "in",
+          values: ["so_1", "so_2"],
+        },
+      ],
+    );
+  });
+
+  const shippingRow = (
+    method: Record<string, unknown>,
+  ): MedusaPromotionRow => ({
+    id: "promo_ship",
+    code: "YOUTUBE-FOXPOST",
+    status: "active",
+    is_automatic: false,
+    limit: null,
+    used: 2,
+    campaign: null,
+    application_method: {
+      type: "percentage",
+      target_type: "shipping_methods",
+      value: 100,
+      ...method,
+    },
+  });
+  const at = new Date("2026-03-15T12:00:00Z");
+
+  it("reads the coupon back with its shipping options, from object and string values alike", () => {
+    const rule = (values: unknown[]) => ({
+      target_rules: [
+        { attribute: "shipping_option_id", operator: "in", values },
+      ],
+    });
+    const objects = toWebshopCoupon(
+      shippingRow(rule([{ value: "so_1" }, { value: "so_2" }])),
+      at,
+    );
+    assert.equal(objects?.kind, "FREE_SHIPPING");
+    assert.equal(objects?.value, 100);
+    assert.deepEqual(objects?.shippingOptionIds, ["so_1", "so_2"]);
+    assert.deepEqual(
+      toWebshopCoupon(shippingRow(rule(["so_3"])), at)?.shippingOptionIds,
+      ["so_3"],
+    );
+    // no rule: every mode
+    assert.deepEqual(
+      toWebshopCoupon(shippingRow({}), at)?.shippingOptionIds,
+      [],
+    );
+    // an order coupon carries no options
+    assert.deepEqual(
+      toWebshopCoupon(shippingRow({ target_type: "order", value: 10 }), at)
+        ?.shippingOptionIds,
+      [],
+    );
+  });
+
+  it("does not show a shipping promotion this page could not describe: partial, fixed, two rules, another attribute or operator", () => {
+    const other = {
+      attribute: "shipping_option_type",
+      operator: "in",
+      values: ["t"],
+    };
+    for (const method of [
+      { value: 50 },
+      { type: "fixed", value: 1000 },
+      { type: "fixed", value: 100 },
+      { target_rules: [other, other] },
+      { target_rules: [other] },
+      {
+        target_rules: [
+          { attribute: "shipping_option_id", operator: "ne", values: ["so_1"] },
+        ],
+      },
+    ])
+      assert.equal(
+        toWebshopCoupon(shippingRow(method), at),
+        null,
+        JSON.stringify(method),
+      );
+  });
+});
+
 describe("toWebshopCoupon and couponState", () => {
   it("reads a coupon back with its Budapest days", () => {
     assert.deepEqual(toWebshopCoupon(row(), now), {
@@ -99,6 +215,7 @@ describe("toWebshopCoupon and couponState", () => {
       code: "TAVASZ10",
       kind: "PERCENT",
       value: 10,
+      shippingOptionIds: [],
       validFrom: "2026-03-01",
       validUntil: "2026-03-31",
       usageLimit: 10,
