@@ -6,7 +6,7 @@ import type {
 
 import type { MissingInvoicesService } from "../missing-invoices/missing-invoices.service.js";
 import { budapestDay } from "./billing-document-list.js";
-import { buildDueInvoices } from "./due-invoices.js";
+import { buildDueInvoices, CREDIT_KINDS } from "./due-invoices.js";
 import {
   ACCOUNT_BANK_TAX_BASES_ENV,
   bankDeductionEvidence,
@@ -89,6 +89,20 @@ export async function loadDueInvoices(
       lines: (content) => pdfTextLines(content),
     });
   return buildDueInvoices({
+    // the supplier's credit, storno and corrective documents: the pure function subtracts the referencing ones and names the rest
+    credits: rows
+      .filter((row) => CREDIT_KINDS.has(row.kindCode.toUpperCase()))
+      .map((row) => ({
+        kindCode: row.kindCode,
+        documentNumber: row.documentNumber,
+        issueDate: row.issueDate.toISOString().slice(0, 10),
+        grossAmount: row.grossAmount.toString(),
+        currency: row.currency,
+        supplierName: row.supplierName,
+        supplierTaxNumber: row.supplierTaxNumber,
+        referencedInvoiceNumber: row.referencedInvoiceNumber,
+        cancelled: row.cancelled,
+      })),
     items: incomingListItems({
       rows,
       pairings,

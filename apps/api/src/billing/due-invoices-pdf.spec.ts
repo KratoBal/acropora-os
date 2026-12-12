@@ -212,6 +212,48 @@ describe("the due invoices PDF", () => {
   kerülne; ha a megjegyzés szövege nem a forrást nevezné meg.
 */
 describe("the due invoices PDF names where a supplied account comes from", () => {
+  it("a row names its subtracted credit, and the unreferenced one as not subtracted (card 74aae2d1)", async () => {
+    const { text } = await build([
+      row({
+        id: "sun",
+        documentNumber: "SZ-SUN",
+        credits: [
+          {
+            kindCode: "SS",
+            documentNumber: "E-SA1-2026-452",
+            issueDate: "2026-11-16",
+            amount: "-35000",
+            currency: "HUF",
+            referencedInvoiceNumber: "E-SA1-2026-369",
+          },
+        ],
+      }),
+      row({
+        id: "mvm",
+        documentNumber: "SZ-MVM",
+        unappliedCredits: [
+          {
+            kindCode: "HS",
+            documentNumber: "845115932655",
+            issueDate: "2026-12-08",
+            amount: "-78700",
+            currency: "HUF",
+            referencedInvoiceNumber: null,
+          },
+        ],
+      }),
+    ]);
+    // a cég oszlopa keskeny: a megjegyzés tördelődik, és a kinyert szöveg a tördelt sorok közé a szomszéd cellát teszi, ezért darabokban olvasunk
+    const flat = text.replace(/\s+/g, " ");
+    assert.match(flat, /levonva: sztornó E-SA1-2026-452 \(-35 000/);
+    assert.match(flat, /hivatkozás nélküli helyesbítő/);
+    assert.match(
+      flat,
+      /845115932655 \(-78 700 Ft\), nincs levonva: utalás előtt ellenőrizd/,
+    );
+    assert.equal(flat.split(/(?<!nincs )levonva: /).length - 1, 1);
+  });
+
   it("a supplied account carries its source note, an own account carries none", async () => {
     const { text } = await build([
       row({ id: "own", documentNumber: "SZ-OWN" }),
