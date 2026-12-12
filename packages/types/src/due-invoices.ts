@@ -238,7 +238,9 @@ export interface SupplierAccountFillPlanRow {
   targetRows: number;
   state: SupplierAccountFillState;
   /** `HOLD`: miért nem ír az `--apply` (egy gyenge jelölt) */
-  holdReason: "NAME_KEY" | "SINGLE_DEBIT" | null;
+  holdReason: "NAME_KEY" | "SINGLE_DEBIT" | "NOT_NAMED" | null;
+  /** a szállító kulcsa (`hu:<adószám-törzs>`, `eu:<közösségi adószám>` vagy `name:<név>`): ezzel nevezhető meg az `--only` kapcsolóban */
+  supplierKey: string;
   /** `WRITE` és `HOLD`: honnan jött a jelölt (a PDF is adta, különben a párosított terhelés) */
   candidateSource: "INVOICE_PDF" | "PAIRED_DEBIT" | null;
   /** `WRITE` és `HOLD`: a jelölt számlaszám utolsó négy jegye */

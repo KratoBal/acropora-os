@@ -5,7 +5,9 @@ import {
   decideFill,
   fillPlanReport,
   formatFillPlan,
+  parseOnlyArgument,
   planFills,
+  selectFillRows,
   type FillSupplierInput,
 } from "./supplier-bank-account-fill.js";
 import {
@@ -285,7 +287,10 @@ describe("a jelölt forrása a száraz tervben", () => {
       /Kétféle Kft\. .*források: PDF 0, kézi pár 0, szabály-pár 2; NEM egyértelmű \(2 különböző számlaszám\)/,
     );
     assert.match(text, /Üres Kft\. .*NINCS ADAT \| források: nincs/);
-    assert.match(text, /Van Kft\. .*MÁR VAN \(1 különböző\)\n/);
+    assert.match(
+      text,
+      /Van Kft\. .*MÁR VAN \(1 különböző\) \| kulcs: hu:44444444\n/,
+    );
     assert.equal(text.includes("11773016"), false);
   });
 });
@@ -420,5 +425,154 @@ describe("a terv JSON-ban", () => {
     assert.equal(text.includes("11773016"), false);
     assert.equal(text.includes("pdf-doc"), false);
     assert.equal(text.includes("debit-"), false);
+  });
+});
+
+/*
+  AZ `--only` KAPCSOLÓ (acrobot 71049, kártya 4900497b): az éles `--apply` csak a megnevezett jelöltekre ír. MI PIROSÍT: ha a megnevezetten kívüli WRITE-jelölt is írna (a `writeFills` csak a
+  WRITE ítéletűt írja, tehát a nem megnevezettnek HOLD-dá kell válnia); ha a megnevezett jelölt nem írna; ha egy elírt név csendben kimaradna; ha egy nem WRITE ítéletű szállító megnevezése
+  "átmenne" (és ígérne olyat, amit a terv sem ír); ha az üres vagy hiányzó érték "mindenki"-t jelentene; ha a kulcs vagy a név kisbetűs egyeztetése elromlana; ha a terv sora nem írná ki a kulcsot.
+*/
+describe("az --only kapcsoló", () => {
+  const ev = (account: string, id: string): FillEvidence => ({
+    account,
+    evidenceId: id,
+    via: "PDF",
+  });
+  const suppliers = [
+    supplier({ key: "hu:11111111", name: "Egyes Kft.", pdf: [ev(A, "p1")] }),
+    supplier({ key: "hu:22222222", name: "Kettes Kft.", pdf: [ev(B, "p2")] }),
+    supplier({ key: "hu:33333333", name: "Hármas Kft.", pdf: [ev(A, "p3")] }),
+    supplier({ key: "hu:44444444", name: "Van Kft.", existing: [A] }),
+    supplier({ key: "name:ketto", name: "Kettes Kft.", pdf: [ev(B, "p4")] }),
+  ];
+  const plan = planFills(suppliers);
+
+  it("keeps only the named WRITE candidates writable; the others become NOT_NAMED holds", () => {
+    const { plan: selected, problems } = selectFillRows(plan, [
+      "hu:11111111",
+      "HU:33333333",
+    ]);
+    assert.deepEqual(problems, []);
+    const state = (key: string) =>
+      selected.rows.find((row) => row.supplier.key === key)!.verdict;
+    assert.equal(state("hu:11111111").state, "WRITE");
+    assert.equal(state("hu:33333333").state, "WRITE");
+    const unnamed = state("hu:22222222");
+    assert.ok(unnamed.state === "HOLD" && unnamed.reason === "NOT_NAMED");
+    // a számok újraszámolódnak: ezt olvassa a kiírás és a writeFills
+    assert.equal(selected.write, 2);
+    assert.equal(selected.rowsFilled, 4);
+    assert.equal(selected.hold, plan.hold + 1);
+  });
+
+  it("names a supplier by its exact name too, case-insensitively", () => {
+    const { plan: selected, problems } = selectFillRows(plan, ["egyes kft."]);
+    assert.deepEqual(problems, []);
+    assert.equal(selected.write, 1);
+  });
+
+  it("reports a typo, an ambiguous name and a not-writable supplier instead of dropping them", () => {
+    const { problems } = selectFillRows(plan, [
+      "hu:99999999",
+      "Kettes Kft.",
+      "Van Kft.",
+    ]);
+    assert.equal(problems.length, 3);
+    assert.match(problems[0]!, /nincs ilyen szállító a tervben: hu:99999999/);
+    assert.match(problems[1]!, /több szállítóra illik: Kettes Kft\./);
+    assert.match(problems[1]!, /hu:22222222, name:ketto/);
+    assert.match(problems[2]!, /Van Kft\.: nem írandó \(HAS_ACCOUNT\)/);
+  });
+
+  it("treats an empty list as an error, never as everybody", () => {
+    for (const only of [[], [""], ["  ", ","]]) {
+      const { problems } = selectFillRows(plan, only);
+      assert.equal(problems.length, 1);
+    }
+  });
+
+  it("does not turn a plan that already holds or conflicts into a writable one", () => {
+    const { plan: selected } = selectFillRows(plan, ["hu:11111111"]);
+    const keep = selected.rows.find(
+      (row) => row.supplier.key === "hu:44444444",
+    )!;
+    assert.equal(keep.verdict.state, "HAS_ACCOUNT");
+  });
+
+  it("writes only the named candidates through writeFills, the end of the chain", async () => {
+    const { plan: selected } = selectFillRows(plan, ["hu:11111111"]);
+    const written: Array<{ supplierKey: string }> = [];
+    const result = await writeFills(
+      {
+        supplierBankAccountFill: {
+          createMany: async ({
+            data,
+          }: {
+            data: Array<{ supplierKey: string }>;
+          }) => {
+            written.push(...data);
+            return { count: data.length };
+          },
+          findMany: async () => [{ id: "fill-1" }],
+        },
+      } as unknown as Parameters<typeof writeFills>[0],
+      selected,
+    );
+    assert.deepEqual(
+      written.map((row) => row.supplierKey),
+      ["hu:11111111"],
+    );
+    assert.equal(result.created, 1);
+    // a nem megnevezett WRITE-jelöltet a teljes terv írná (kontroll: az --only nélkül nem szűkül)
+    const unrestricted: Array<{ supplierKey: string }> = [];
+    await writeFills(
+      {
+        supplierBankAccountFill: {
+          createMany: async ({
+            data,
+          }: {
+            data: Array<{ supplierKey: string }>;
+          }) => {
+            unrestricted.push(...data);
+            return { count: data.length };
+          },
+          findMany: async () => [],
+        },
+      } as unknown as Parameters<typeof writeFills>[0],
+      plan,
+    );
+    assert.deepEqual(unrestricted.map((row) => row.supplierKey).sort(), [
+      "hu:11111111",
+      "hu:22222222",
+      "hu:33333333",
+    ]);
+  });
+
+  it("parses the flag from the command line", () => {
+    assert.equal(parseOnlyArgument(["--apply"]), null);
+    assert.deepEqual(parseOnlyArgument(["--apply", "--only", "a,b"]), [
+      "a",
+      "b",
+    ]);
+    // érték nélkül, vagy a következő kapcsoló az érték helyén: üres lista (hiba), nem "mindenki"
+    assert.deepEqual(parseOnlyArgument(["--only"]), []);
+    assert.deepEqual(parseOnlyArgument(["--only", "--apply"]), []);
+  });
+
+  it("prints the supplier's key on its plan line, so it can be named", () => {
+    const text = formatFillPlan(plan, false);
+    assert.match(text, /Egyes Kft\. \| hu \| .* \| kulcs: hu:11111111\n/);
+    const { plan: selected } = selectFillRows(plan, ["hu:11111111"]);
+    assert.match(
+      formatFillPlan(selected, true),
+      /Kettes Kft\. \| hu \| .*NOT_NAMED: az --only nem nevezte meg/,
+    );
+    assert.equal(
+      fillPlanReport(selected).rows.find(
+        (row) => row.supplierKey === "hu:22222222",
+      )!.holdReason,
+      "NOT_NAMED",
+    );
   });
 });

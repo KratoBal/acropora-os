@@ -8,7 +8,11 @@ import { MissingInvoicesRepository } from "../missing-invoices/missing-invoices.
 import { MissingInvoicesService } from "../missing-invoices/missing-invoices.service.js";
 import { SupplierInvoiceImportService } from "../purchasing/supplier-invoice-import/supplier-invoice-import.service.js";
 import { pdfTextLines } from "../purchasing/supplier-invoice-import/pdf-text-lines.js";
-import { formatFillPlan } from "./supplier-bank-account-fill.js";
+import {
+  formatFillPlan,
+  parseOnlyArgument,
+  selectFillRows,
+} from "./supplier-bank-account-fill.js";
 import {
   planSupplierFills,
   writeFills,
@@ -19,6 +23,7 @@ import {
  *
  *   pnpm --filter @acropora/api billing:supplier-account-fill                     (száraz, az alap)
  *   pnpm --filter @acropora/api billing:supplier-account-fill -- --apply          (ír)
+ *   pnpm --filter @acropora/api billing:supplier-account-fill -- --apply --only hu:12345678,hu:87654321   (csak a megnevezett szállítókra ír: kulcs vagy pontos név; hibás név, vagy nem WRITE ítéletű szállító: nem ír semmit)
  *   pnpm --filter @acropora/api billing:supplier-account-fill -- --undo --ids a,b (visszavon: törli a megnevezett kitöltéseket)
  *
  * ALAPBÓL SZÁRAZ. Az `--apply` CSAK a `SupplierBankAccountFill` táblába ír, szállítónként egy sort, és csak ha a szállítónak nincs számlaszáma (a soraiban, a szállító-törzsben, egy korábbi
@@ -59,11 +64,24 @@ async function main(argv: readonly string[]): Promise<number> {
     { lines: (content) => pdfTextLines(content) },
     rulePaired,
   );
-  out(formatFillPlan(plan, apply));
+  const only = parseOnlyArgument(argv);
+  let finalPlan = plan;
+  if (only !== null) {
+    // `--only a,b`: csak a megnevezett szállítókra ír (acrobot 71049); hibás név, vagy nem írandó szállító: semmi nem íródik
+    const selection = selectFillRows(plan, only);
+    out(formatFillPlan(selection.plan, apply));
+    if (selection.problems.length > 0) {
+      process.stderr.write(
+        `Az --only nem teljesíthető, semmi nem íródott:\n${selection.problems.map((problem) => `  ${problem}`).join("\n")}\n`,
+      );
+      return 2;
+    }
+    finalPlan = selection.plan;
+  } else out(formatFillPlan(plan, apply));
   if (!apply) return 0;
-  const written = await writeFills(prisma, plan);
+  const written = await writeFills(prisma, finalPlan);
   out(
-    `\nírva: ${written.created} / ${plan.write} kitöltés; azonosítók (visszavonáshoz): ${written.ids.join(",")}\n`,
+    `\nírva: ${written.created} / ${finalPlan.write} kitöltés; azonosítók (visszavonáshoz): ${written.ids.join(",")}\n`,
   );
   return 0;
 }

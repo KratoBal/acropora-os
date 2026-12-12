@@ -57,7 +57,8 @@ export type FillVerdict =
   | {
       /** egy jelölt van, de gyenge: a riport kimondja, az `--apply` NEM írja (`NAME_KEY`: csak név azonosítja a szállítót; `SINGLE_DEBIT`: egyetlen terhelés, PDF nélkül) */
       readonly state: "HOLD";
-      readonly reason: "NAME_KEY" | "SINGLE_DEBIT";
+      /** `NOT_NAMED`: az `--only` kapcsoló nem nevezte meg a szállítót (acrobot 71049): a jelölt jó, de ezen a futáson nem íródik */
+      readonly reason: "NAME_KEY" | "SINGLE_DEBIT" | "NOT_NAMED";
       readonly account: string;
       readonly source: FillSource;
       readonly evidenceIds: readonly string[];
@@ -114,10 +115,15 @@ export interface FillPlan {
 }
 
 export function planFills(suppliers: readonly FillSupplierInput[]): FillPlan {
-  const rows = suppliers.map((supplier) => ({
-    supplier,
-    verdict: decideFill(supplier),
-  }));
+  return planFromRows(
+    suppliers.map((supplier) => ({
+      supplier,
+      verdict: decideFill(supplier),
+    })),
+  );
+}
+
+function planFromRows(rows: readonly FillPlanRow[]): FillPlan {
   const count = (state: FillVerdict["state"]) =>
     rows.filter((row) => row.verdict.state === state).length;
   return {
@@ -131,6 +137,74 @@ export function planFills(suppliers: readonly FillSupplierInput[]): FillPlan {
       .filter((row) => row.verdict.state === "WRITE")
       .reduce((sum, row) => sum + row.supplier.targetRows, 0),
   };
+}
+
+/** Az `--only a,b` kapcsoló értéke a parancssorból: `null`, ha nincs kapcsoló; üres lista, ha nincs értéke (a `selectFillRows` ezt hibának veszi, nem "mindenki"-nek). */
+export function parseOnlyArgument(argv: readonly string[]): string[] | null {
+  const at = argv.indexOf("--only");
+  if (at < 0) return null;
+  const value = argv[at + 1] ?? "";
+  if (value === "" || value.startsWith("--")) return [];
+  return value.split(",");
+}
+
+/**
+ * AZ `--only` KAPCSOLÓ (acrobot 71049, kártya 4900497b): CSAK a megnevezett szállítókra ír az `--apply`; a többi WRITE-jelölt `HOLD`/`NOT_NAMED` lesz (a terv kiírja, de nem íródik). A név a szállító
+ * kulcsa (`hu:12345678`, a terv sorában kiírva) vagy pontos neve, kisbetűre egyeztetve. A KAPCSOLÓ NEM ENGED TÖBBET, MINT A TERV: egy megnevezett szállító, aki nincs a tervben, többértelmű
+ * (két szállítóra illik), vagy nem WRITE ítéletű (van számlaszáma, ellentmond, nincs adat, gyenge jelölt), `problems`-be kerül, és a hívó semmit nem ír (a hibás név ne csendben maradjon ki).
+ */
+export function selectFillRows(
+  plan: FillPlan,
+  only: readonly string[],
+): { plan: FillPlan; problems: string[] } {
+  const named = only
+    .map((token) => token.trim())
+    .filter((token) => token !== "");
+  const problems: string[] = [];
+  if (named.length === 0)
+    return { plan, problems: ["Az --only után legalább egy szállító kell."] };
+  const picked = new Set<FillPlanRow>();
+  for (const token of named) {
+    const wanted = token.toLowerCase();
+    const matches = plan.rows.filter(
+      (row) =>
+        row.supplier.key.toLowerCase() === wanted ||
+        row.supplier.name.trim().toLowerCase() === wanted,
+    );
+    if (matches.length === 0) {
+      problems.push(`nincs ilyen szállító a tervben: ${token}`);
+      continue;
+    }
+    if (matches.length > 1) {
+      problems.push(
+        `több szállítóra illik: ${token} (használd a kulcsot: ${matches.map((row) => row.supplier.key).join(", ")})`,
+      );
+      continue;
+    }
+    const row = matches[0]!;
+    if (row.verdict.state !== "WRITE") {
+      problems.push(
+        `${token}: nem írandó (${row.verdict.state}), ezért az --only nem írhatja`,
+      );
+      continue;
+    }
+    picked.add(row);
+  }
+  const rows = plan.rows.map((row): FillPlanRow => {
+    const verdict = row.verdict;
+    if (verdict.state !== "WRITE" || picked.has(row)) return row;
+    return {
+      supplier: row.supplier,
+      verdict: {
+        state: "HOLD",
+        reason: "NOT_NAMED",
+        account: verdict.account,
+        source: verdict.source,
+        evidenceIds: verdict.evidenceIds,
+      },
+    };
+  });
+  return { plan: planFromRows(rows), problems };
 }
 
 const last4 = (account: string) => account.slice(-4);
@@ -188,6 +262,7 @@ export function fillPlanReport(
         targetRows: supplier.targetRows,
         state: verdict.state,
         holdReason: verdict.state === "HOLD" ? verdict.reason : null,
+        supplierKey: supplier.key,
         candidateSource: candidate ? candidate.source : null,
         candidateLast4: candidate ? last4(candidate.account) : null,
         existingDistinct:
@@ -211,14 +286,16 @@ export function formatFillPlan(plan: FillPlan, applied: boolean): string {
       verdict.state === "WRITE"
         ? `ÍR ...${last4(verdict.account)} ${verdict.source} (bizonyíték: ${verdict.evidenceIds.length})`
         : verdict.state === "HOLD"
-          ? `ÍRNA ...${last4(verdict.account)} ${verdict.source} (${verdict.reason}, kézzel: az --apply NEM írja)`
+          ? verdict.reason === "NOT_NAMED"
+            ? `ÍRNA ...${last4(verdict.account)} ${verdict.source} (NOT_NAMED: az --only nem nevezte meg, az --apply ezt NEM írja)`
+            : `ÍRNA ...${last4(verdict.account)} ${verdict.source} (${verdict.reason}, kézzel: az --apply NEM írja)`
           : verdict.state === "HAS_ACCOUNT"
             ? `MÁR VAN (${verdict.distinct} különböző)`
             : verdict.state === "CONFLICT"
               ? `ELLENTMOND (${verdict.count} jelölt), nem ír`
               : "NINCS ADAT";
     out.push(
-      `${supplier.name} | ${supplier.key.split(":")[0]} | sor=${supplier.targetRows} | ${text}${evidenceNote(supplier, verdict)}`,
+      `${supplier.name} | ${supplier.key.split(":")[0]} | sor=${supplier.targetRows} | ${text}${evidenceNote(supplier, verdict)} | kulcs: ${supplier.key}`,
     );
   }
   return `${out.join("\n")}\n`;
