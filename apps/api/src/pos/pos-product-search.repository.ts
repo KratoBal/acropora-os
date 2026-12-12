@@ -8,6 +8,7 @@ import {
   type WarehouseLookupDatabase,
 } from "../common/warehouse.util.js";
 import { availableToSell } from "../inventory/available-to-sell.js";
+import { SELLABLE_UNTRACKED_LOCAL_VARIANT } from "./pos-local-product.js";
 
 const SEARCH_RESULT_LIMIT = 20;
 
@@ -85,15 +86,7 @@ export class PosProductSearchRepository extends Repository {
         // mindkettőt látja.
         OR: [
           { product: { isActive: true, catalogAuthority: "UNAS" } },
-          {
-            product: {
-              isActive: true,
-              catalogAuthority: "ACROPORA",
-              stockTracked: false,
-            },
-            sellingGrossPrice: { not: null },
-            vatRate: { not: null },
-          },
+          SELLABLE_UNTRACKED_LOCAL_VARIANT,
         ],
         // word by word (card 2c24953c): a stored double space or zero-width space no longer hides a name typed with single spaces
         AND: everyWordIn<Prisma.ProductVariantWhereInput>(words, (word) => [

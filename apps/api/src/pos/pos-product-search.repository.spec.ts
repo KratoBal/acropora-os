@@ -5,6 +5,7 @@ import {
   PosProductSearchRepository,
   type PosProductSearchDatabase,
 } from "./pos-product-search.repository.js";
+import { SELLABLE_UNTRACKED_LOCAL_VARIANT } from "./pos-local-product.js";
 
 // No database connection: verify the additive response against existing
 // stock/price/VAT fallback values and the sale resolver's snapshot flag.
@@ -166,17 +167,10 @@ describe("POS search, a local product without stock", () => {
   it("lets in only the UNAS products and the stock-free local ones that have an own price and a VAT rate", async () => {
     const capture: { query?: any } = {};
     await new PosProductSearchRepository(database([], capture)).search("víz");
+    // the second branch is the condition the sale's lookup uses too (#3452 4th point): one place, not two copies
     assert.deepEqual(capture.query.where.OR, [
       { product: { isActive: true, catalogAuthority: "UNAS" } },
-      {
-        product: {
-          isActive: true,
-          catalogAuthority: "ACROPORA",
-          stockTracked: false,
-        },
-        sellingGrossPrice: { not: null },
-        vatRate: { not: null },
-      },
+      SELLABLE_UNTRACKED_LOCAL_VARIANT,
     ]);
   });
 
