@@ -137,6 +137,9 @@ function adatbazis(
     },
     // a kezdolap kapcsoloja: itt nincs sor, tehat ki van kapcsolva
     homepageContent: { findUnique: async () => null },
+    // a bevetelezes (e4352fe7): alapbol nincs; a sajat teszt cserel
+    stockMovementLine: { findMany: async () => [] },
+    purchaseInvoice: { findMany: async () => [] },
   } as unknown as ProjectionSchedulerDatabase;
   return { db, hivasok };
 }
@@ -541,6 +544,8 @@ describe("MedusaProjectionScheduler ures kor naploja", () => {
       attributeDefinition: { findMany: async () => [] },
       brand: { findMany: async () => [] },
       homepageContent: { findUnique: async () => null },
+      stockMovementLine: { findMany: async () => [] },
+      purchaseInvoice: { findMany: async () => [] },
     } as unknown as ProjectionSchedulerDatabase;
 
     const { run } = futtato();
@@ -2068,6 +2073,103 @@ describe("a márka változása is esedékessé teszi a termékeit (t11)", () => 
   });
 });
 
+/*
+  A BEVÉTELEZÉS IS ESEDÉKESSÉ TESZI A TERMÉKET (e4352fe7, barracuda 71386). MI PIROSÍT: a vetítés utáni bevételezés nem teszi
+  esedékessé a terméket (a beérkezés napja csak a következő, más okú vetítéssel menne ki); egy korábbi, egy sztornózott számlához tartozó,
+  egy javításból jövő vagy egy nulla mennyiségű sor esedékessé teszi; a kör jelentése nem a saját forrásánál számolja.
+*/
+describe("a bevételezés mint esedékességi forrás", () => {
+  const futas = async (sorok: unknown[], elo: string[]) => {
+    const { run, kapott } = futtato(0);
+    const { db } = adatbazis(
+      [termek({ updatedAt: REGEN })],
+      [{ entityId: "prod-1", lastSyncedAt: new Date(MOST.getTime() - 60_000) }],
+    );
+    const kert: unknown[] = [];
+    (db.stockMovementLine as unknown as { findMany: unknown }).findMany =
+      async (args: unknown) => {
+        kert.push(args);
+        const where = (
+          args as {
+            where: {
+              quantity: { gt: number };
+              movement: Record<string, unknown>;
+            };
+          }
+        ).where;
+        // a szabaly a lekerdezesben all: a fake alkalmazza, amit a where mond (pozitiv mennyiseg, valodi atvetel)
+        return (
+          sorok as {
+            quantity: number;
+            type: string;
+            referenceType: string;
+            status: string;
+            row: unknown;
+          }[]
+        )
+          .filter(
+            (sor) =>
+              sor.quantity > where.quantity.gt &&
+              sor.type === where.movement.type &&
+              sor.referenceType === where.movement.referenceType &&
+              sor.status === where.movement.status,
+          )
+          .map((sor) => sor.row);
+      };
+    (db.purchaseInvoice as unknown as { findMany: unknown }).findMany =
+      async (args: { where: { id: { in: string[] }; status: string } }) =>
+        args.where.id.in.filter((id) => elo.includes(id)).map((id) => ({ id }));
+    const scheduler = new MedusaProjectionScheduler({
+      db,
+      runProjection: run,
+      runPricing: arFuttato().run,
+      environment: BEKAPCSOLVA,
+      logger: naplo().logger,
+      now: () => new Date(MOST.getTime() + 1_000),
+    });
+    await scheduler.runOnce();
+    return { kapott, kert, allapot: scheduler.allapot() };
+  };
+  const sor = (
+    over: Record<string, unknown> = {},
+    ido: Date = MOST,
+    szamla = "inv_1",
+  ) => ({
+    quantity: 2,
+    type: "PURCHASE_RECEIPT",
+    referenceType: "PurchaseInvoice",
+    status: "POSTED",
+    row: {
+      variant: { productId: "prod-1" },
+      movement: { createdAt: ido, referenceId: szamla },
+    },
+    ...over,
+  });
+
+  it("a vetítés utáni bevételezés esedékessé teszi a terméket, és a jelentés a saját forrásánál számolja", async () => {
+    const { kapott, allapot } = await futas([sor()], ["inv_1"]);
+    assert.deepEqual(kapott, [["prod-1"]]);
+    assert.equal(allapot.lastRound!.candidates?.receipt, 1);
+    assert.equal(allapot.lastRound!.taken?.receipt, 1);
+  });
+
+  it("nem teszi esedékessé: a vetítés előtti, a sztornózott számláé, a javításé, a nulla mennyiségű", async () => {
+    for (const [sorok, elo] of [
+      [[sor({}, REGEN)], ["inv_1"]],
+      [[sor()], []],
+      [[sor({ referenceType: "PurchaseInvoiceCorrection" })], ["inv_1"]],
+      [[sor({ quantity: 0 })], ["inv_1"]],
+      [[sor({ type: "RETURN_OUT" })], ["inv_1"]],
+    ] as const) {
+      const { kapott } = await futas(
+        sorok as unknown as unknown[],
+        elo as unknown as string[],
+      );
+      assert.deepEqual(kapott, []);
+    }
+  });
+});
+
 /** Egy kötés, amit a kifutott-jelölő pontja (2026-11-09) UTÁN vetítettek. */
 const JELOLO_UTAN = new Date("2026-11-09T12:00:00.000Z");
 
@@ -2464,6 +2566,7 @@ describe("a vetítő sorának állapota kívülről (ca422e92, acrobot 45402)", 
       sale: 0,
       fact: 0,
       brand: 0,
+      receipt: 0,
       general: 1,
       inactive: 3,
       refresh: 0,
@@ -2472,6 +2575,7 @@ describe("a vetítő sorának állapota kívülről (ca422e92, acrobot 45402)", 
       sale: 0,
       fact: 0,
       brand: 0,
+      receipt: 0,
       general: 1,
       inactive: 2,
       refresh: 0,

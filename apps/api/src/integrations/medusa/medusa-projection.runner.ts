@@ -47,6 +47,11 @@ import type {
 import type { LowestPriceDatabase } from "../../products/price-history/lowest-price.reader.js";
 import { livestockArrivalMetadata } from "./medusa-livestock-arrival.js";
 import {
+  type ArrivalReceiptSource,
+  latestArrivalReceipts,
+  livestockArrivedMetadata,
+} from "./medusa-livestock-arrived.js";
+import {
   husbandryMetadata,
   projectHusbandryEnabled,
 } from "./medusa-husbandry.js";
@@ -1739,6 +1744,22 @@ export async function runProjectionCli(
         // flag reads the UNAS rows on both paths: a store-tree id never
         // matches it, and a pilot product would silently lose the flag
         livestockArrival: livestockArrivalMetadata(product.livestockArrivals),
+        /*
+          A LEGUTOBBI VALODI BEVETELEZES NAPJA (e4352fe7): csak elo allatra, es csak akkor kerdezzuk a mozgasokat, ha az. A
+          Prisma kliens a ket olvasast adja; a szabaly (melyik mozgas szamit) a `latestArrivalReceipts`-ben all.
+        */
+        livestockArrived: await (async () => {
+          const kind = deriveLivestockKind(
+            product.categories.map((row) => row.categoryId),
+            await eloAllatFajtaReszfak(),
+          );
+          if (!kind) return null;
+          const receipts = await latestArrivalReceipts(
+            db as unknown as ArrivalReceiptSource,
+            { productIds: [product.id] },
+          );
+          return livestockArrivedMetadata(receipts.get(product.id), kind);
+        })(),
         // CSAK A KAPCSOLOVAL (`MEDUSA_PROJECT_HUSBANDRY`, alapbol KI): kikapcsolva a kulcs nem megy ki, es egy meglevo kulcsot az
         // osszefesules levesz (V2.2 S3)
         husbandry: projectHusbandryEnabled(env)
