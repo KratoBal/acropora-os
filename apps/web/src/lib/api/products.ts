@@ -17,6 +17,7 @@ import type {
   ProductHusbandry,
   ProductHusbandryInput,
   ProductDiscontinuation,
+  PosQrSheetResponse,
   ProductListApiQuery,
   ProductListResponse,
   ProductUpdateInput,
@@ -36,6 +37,7 @@ function productQueryString(query: ProductListApiQuery): string {
   if (query.shipping) params.set("shipping", query.shipping);
   if (query.husbandry) params.set("husbandry", query.husbandry);
   if (query.brandId) params.set("brandId", query.brandId);
+  if (query.shopOnly) params.set("shopOnly", "true");
   if (query.listedOn) params.set("listedOn", query.listedOn);
   return params.toString();
 }
@@ -234,6 +236,13 @@ export const productApi = {
       `/products/${encodeURIComponent(id)}/stock-tracked`,
       token,
       { method: "PUT", body: JSON.stringify({ stockTracked }) },
+    );
+  },
+  /** A bolti termékek QR-lapja (Balázs 2026-12-12): a kért termékek kódja (cikkszám QR-ben), a kihagyottak okával. */
+  posQrSheet(token: string, ids: string[]) {
+    return apiRequest<PosQrSheetResponse>(
+      `/products/pos-qr-sheet?ids=${ids.map(encodeURIComponent).join(",")}`,
+      token,
     );
   },
   /** A webshop-slug kézi cseréje (kártya 94f8e5d0, S2): a régi cím előzménybe kerül és átirányítást kap; kizárt termékre és foglalt slugra 409. */

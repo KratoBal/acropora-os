@@ -411,7 +411,17 @@ export function PilotPosTerminalPage() {
       setSearching(true);
       void posApi
         .searchProducts(token, value)
-        .then(setSearchResults)
+        .then((results) => {
+          // A PÉNZTÁRI OLVASÓ (QR-lap, Balázs 2026-12-12): ha a beírt (vagy a magyar kiosztásból visszafordított) szöveg PONTOSAN egy cikkszám, a szerver ezt az egy találatot `exactSku`-nak jelöli: a csippantás
+          // egy sor a kosárban, nem kell keresni és kattintani. Minden más találat a listában marad, a kosárba tétel az eladó kattintása.
+          if (results.length === 1 && results[0]!.exactSku) {
+            addToCartRef.current(results[0]!);
+            setSearchTerm("");
+            setSearchResults([]);
+            return;
+          }
+          setSearchResults(results);
+        })
         .catch(() => setSearchResults([]))
         .finally(() => setSearching(false));
     }, 300);
@@ -434,6 +444,9 @@ export function PilotPosTerminalPage() {
     return () => clearTimeout(timer);
   }, [lastAdded]);
 
+  const addToCartRef = useRef<(product: PosProductSearchResult) => void>(
+    () => undefined,
+  );
   const addToCart = (product: PosProductSearchResult) => {
     const existingLine = cart.find(
       (line) => line.variantId === product.variantId,
@@ -484,6 +497,8 @@ export function PilotPosTerminalPage() {
       ];
     });
   };
+  // a pénztári olvasó (fent, a keresés effektje) mindig a legfrissebb kosárba tevőt hívja
+  addToCartRef.current = addToCart;
 
   const updateQuantity = (variantId: string, quantity: number) => {
     setCart((previous) =>

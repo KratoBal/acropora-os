@@ -385,6 +385,11 @@ export interface ProductListApiQuery {
   /** Live animals with a verified (or an unverified) husbandry block (V2.2 S6). */
   husbandry?: HusbandryFilterValue;
   /**
+   * Csak a bolti termékek (kártya QR-lap, Balázs 2026-12-12 19:21 UTC): az OS-ben felvett, Acropora-gazdájú, készlet nélküli termék, amit a pénztár elad és a webshopba nem kell kerülnie.
+   * Ugyanaz a halmaz, amit a pénztár kereső lát (`SELLABLE_UNTRACKED_LOCAL_VARIANT`), az ár és az ÁFA megléte nélkül.
+   */
+  shopOnly?: boolean;
+  /**
    * Only products listed on this channel.
    *
    * Listed, not published: a `ChannelListing` row is written for every product
@@ -393,4 +398,27 @@ export interface ProductListApiQuery {
    * which is why the screen shows the channel's own status instead.
    */
   listedOn?: "UNAS";
+}
+
+/**
+ * A BOLTI TERMÉKEK QR-LAPJA (Balázs 2026-12-12 19:21 UTC: "nincs vonalkódjuk, generálhatna az OS QR-kódot, kinyomtatnánk egy oldalra 10 termék kódját, és a lapról csippantjuk le"). Egy sor egy termék első aktív
+ * változata; a QR tartalma a cikkszám (`ACR-L-000123`), amit a pénztár keresője közvetlen találatként kezel.
+ */
+export interface PosQrSheetItem {
+  productId: string;
+  name: string;
+  sku: string;
+  /** bruttó eladási ár, egész forint szövegként; null, ha még nincs ára */
+  grossPrice: string | null;
+  /** a QR SVG-je (vektoros, nyomtatásra) */
+  qrSvg: string;
+}
+
+export interface PosQrSheetResponse {
+  items: PosQrSheetItem[];
+  /** a kért termékek, amelyekre nem készült kód, és miért */
+  skipped: Array<{
+    productId: string;
+    reason: "NOT_FOUND" | "NOT_SHOP_ONLY" | "NO_VARIANT";
+  }>;
 }

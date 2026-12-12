@@ -9,8 +9,20 @@ import {
 } from "../common/warehouse.util.js";
 import { availableToSell } from "../inventory/available-to-sell.js";
 import { SELLABLE_UNTRACKED_LOCAL_VARIANT } from "./pos-local-product.js";
+import { huLayoutScanCandidate } from "./pos-loyalty.rules.js";
 
 const SEARCH_RESULT_LIMIT = 20;
+
+/** Az egyetlen találat `exactSku`, ha a keresett szöveg pontosan a cikkszáma (kis-nagybetű nélkül); több találatnál sosem (a felület nem találgat, melyiket tegye a kosárba). */
+function markExactSku(
+  results: PosProductSearchResult[],
+  typed: string,
+): PosProductSearchResult[] {
+  const wanted = typed.trim().toLowerCase();
+  if (results.length !== 1 || results[0]!.sku.toLowerCase() !== wanted)
+    return results;
+  return [{ ...results[0]!, exactSku: true }];
+}
 
 export interface PosProductSearchDatabase extends WarehouseLookupDatabase {
   productVariant: {
@@ -67,7 +79,20 @@ export class PosProductSearchRepository extends Repository {
       searchDatabase ?? (prisma as unknown as PosProductSearchDatabase);
   }
 
+  /**
+   * A KERESÉS, ÉS A PÉNZTÁRI OLVASÓ (QR-lap, Balázs 2026-12-12 19:21 UTC). A magyar kiosztású Macen az amerikai olvasó a `0` helyén `ö`-t, a `-` helyén `ü`-t ír (`huLayoutScanCandidate`, acrobot 65688): a
+   * `ACR-L-000123` cikkszám `ACRüLüööö123` alakban érkezik. A beírt szöveget keressük először; ha nincs találat, a visszafordított alakkal próbáljuk. Ha a (visszafordított) szöveg PONTOSAN egy változat
+   * cikkszáma, az a találat `exactSku`: a felület ezt az egyet rögtön a kosárba teszi (csippantás = egy sor).
+   */
   async search(query: string): Promise<PosProductSearchResult[]> {
+    const direct = await this.searchOnce(query);
+    if (direct.length > 0) return markExactSku(direct, query);
+    const candidate = huLayoutScanCandidate(query);
+    if (candidate === null) return [];
+    return markExactSku(await this.searchOnce(candidate), candidate);
+  }
+
+  private async searchOnce(query: string): Promise<PosProductSearchResult[]> {
     const words = searchWords(query);
     if (words.length === 0) return [];
 

@@ -1157,3 +1157,79 @@ describe("ProductService webshop switches", () => {
     );
   });
 });
+
+/*
+  A BOLTI TERMÉKEK QR-LAPJA (Balázs 2026-12-12 19:21 UTC). MI PIROSÍT: ha a készletkezelt vagy a UNAS-termékre is készülne kód (a pénztáron nem találna); ha a kihagyott termék ok nélkül tűnne el; ha a sorrend
+  nem a kérésé; ha a kód nem a cikkszám; ha az ár nem egész forint szöveg; ha a kérés üres vagy 40 fölötti lenne elfogadva.
+*/
+describe("ProductService.posQrSheet", () => {
+  const row = (id: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    name: `Termék ${id}`,
+    origin: "LOCAL",
+    catalogAuthority: "ACROPORA",
+    stockTracked: false,
+    variants: [
+      {
+        sku: `ACR-L-00${id.slice(-1)}123`,
+        sellingGrossPrice: new Prisma.Decimal("2500.0000"),
+      },
+    ],
+    ...extra,
+  });
+  const serviceWith = (rows: unknown[]) =>
+    new ProductService({
+      posQrSheetRows: async () => rows,
+    } as unknown as ProductRepository);
+
+  it("makes a code for a shop-only product, in the order asked, with the sku as the code and a whole-forint price", async () => {
+    const result = await serviceWith([row("p2"), row("p1")]).posQrSheet([
+      "p1",
+      "p2",
+    ]);
+    assert.deepEqual(
+      result.items.map((item) => [item.productId, item.sku, item.grossPrice]),
+      [
+        ["p1", "ACR-L-001123", "2500"],
+        ["p2", "ACR-L-002123", "2500"],
+      ],
+    );
+    assert.ok(result.items.every((item) => item.qrSvg.startsWith("<svg")));
+    assert.deepEqual(result.skipped, []);
+  });
+
+  it("names why a product got no code: missing, stock-tracked or UNAS-owned or taken over, no active variant", async () => {
+    const result = await serviceWith([
+      row("p1", { stockTracked: true }),
+      row("p2", { catalogAuthority: "UNAS", origin: "UNAS" }),
+      row("p3", { origin: "UNAS" }),
+      row("p4", { variants: [] }),
+    ]).posQrSheet(["p1", "p2", "p3", "p4", "p5"]);
+    assert.deepEqual(result.items, []);
+    assert.deepEqual(
+      result.skipped.map((entry) => [entry.productId, entry.reason]),
+      [
+        ["p1", "NOT_SHOP_ONLY"],
+        ["p2", "NOT_SHOP_ONLY"],
+        ["p3", "NOT_SHOP_ONLY"],
+        ["p4", "NO_VARIANT"],
+        ["p5", "NOT_FOUND"],
+      ],
+    );
+  });
+
+  it("refuses an empty request and one above the forty-product limit, and counts a repeated id once", async () => {
+    const service = serviceWith([row("p1")]);
+    await assert.rejects(() => service.posQrSheet([]), BadRequestException);
+    await assert.rejects(
+      () => service.posQrSheet(["", "  "]),
+      BadRequestException,
+    );
+    await assert.rejects(
+      () => service.posQrSheet(Array.from({ length: 41 }, (_, i) => `p${i}`)),
+      BadRequestException,
+    );
+    const twice = await service.posQrSheet(["p1", "p1"]);
+    assert.equal(twice.items.length, 1);
+  });
+});

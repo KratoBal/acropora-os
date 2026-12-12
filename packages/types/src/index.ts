@@ -1511,6 +1511,8 @@ export type {
   ProductDetail,
   ProductImageSummary,
   ProductListApiQuery,
+  PosQrSheetItem,
+  PosQrSheetResponse,
   ProductListItem,
   ProductOrigin,
   ProductCatalogAuthority,

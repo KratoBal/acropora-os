@@ -46,6 +46,13 @@ export class ProductController {
     return this.products.listProducts(query);
   }
 
+  /** A bolti termékek QR-lapja (Balázs 2026-12-12): `?ids=a,b,c`. Az `:id` út ELŐTT áll, különben az `pos-qr-sheet` azonosítónak olvasódna. */
+  @Get("pos-qr-sheet")
+  @RequirePermissions(PERMISSIONS.PRODUCTS_VIEW)
+  posQrSheet(@Query("ids") ids: string | undefined) {
+    return this.products.posQrSheet((ids ?? "").split(","));
+  }
+
   @Get(":id")
   @RequirePermissions(PERMISSIONS.PRODUCTS_VIEW)
   getProduct(@Param("id") id: string) {

@@ -23,6 +23,11 @@ export interface PosProductSearchResult {
    * `currentStock` nem jelent semmit (a felület nem figyelmeztet). Hiányzó = készletkezelt.
    */
   stockTracked?: boolean;
+  /**
+   * `true`: a beírt (vagy a magyar kiosztásból visszafordított) szöveg PONTOSAN ennek a változatnak a cikkszáma, vagyis a pénztár olvasója (QR-lap, vonalkód) találta el, nem a keresés tippje.
+   * A felület az egyetlen ilyen találatot rögtön a kosárba teszi.
+   */
+  exactSku?: boolean;
 }
 
 /**

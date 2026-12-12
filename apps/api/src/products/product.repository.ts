@@ -771,6 +771,10 @@ export class ProductRepository extends Repository {
     const where: Prisma.ProductWhereInput = {
       ...(query.active === undefined ? {} : { isActive: query.active }),
       ...(query.brandId ? { brandId: query.brandId } : {}),
+      // a bolti termék: OS-ben felvett, Acropora-gazdájú, készlet nélküli (a pénztár ezt adja el, és a QR-lap ezekre készül)
+      ...(query.shopOnly
+        ? { origin: "LOCAL", catalogAuthority: "ACROPORA", stockTracked: false }
+        : {}),
       ...(query.categoryId
         ? { categories: { some: { categoryId: query.categoryId } } }
         : {}),
@@ -867,6 +871,41 @@ export class ProductRepository extends Repository {
       },
       { isolationLevel: "Serializable" },
     );
+  }
+
+  /**
+   * A QR-LAP SORAI (Balázs 2026-12-12): a kért termékek, az első aktív változatukkal, és annyi, amennyi a jogosultság-döntéshez kell (eredet, gazda, készletkezelés). A döntést a szolgáltatás hozza:
+   * itt csak olvasunk.
+   */
+  async posQrSheetRows(ids: string[]): Promise<
+    Array<{
+      id: string;
+      name: string;
+      origin: string | null;
+      catalogAuthority: string | null;
+      stockTracked: boolean;
+      variants: Array<{
+        sku: string;
+        sellingGrossPrice: Prisma.Decimal | null;
+      }>;
+    }>
+  > {
+    return (await this.productDatabase.product.findMany({
+      where: { id: { in: ids } },
+      select: {
+        id: true,
+        name: true,
+        origin: true,
+        catalogAuthority: true,
+        stockTracked: true,
+        variants: {
+          where: { isActive: true },
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+          take: 1,
+          select: { sku: true, sellingGrossPrice: true },
+        },
+      },
+    })) as unknown as Awaited<ReturnType<ProductRepository["posQrSheetRows"]>>;
   }
 
   update(id: string, input: UpdateProductDto): Promise<ProductDetail> {

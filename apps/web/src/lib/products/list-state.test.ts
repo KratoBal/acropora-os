@@ -25,6 +25,7 @@ describe("product list URL state", () => {
       brandId: "brand",
       shipping: "",
       husbandry: "",
+      shopOnly: false,
       page: 1,
       pageSize: 25,
     });
@@ -78,6 +79,27 @@ describe("product list URL state", () => {
         husbandry: "verified",
       }),
       "tartas=verified",
+    );
+    assert.equal(serializeProductListState(DEFAULT_PRODUCT_LIST_STATE), "");
+  });
+
+  it("the shop-only filter goes in the URL as bolti=1, only that exact value counts, the default is omitted", () => {
+    assert.equal(
+      parseProductListState(new URLSearchParams("bolti=1")).shopOnly,
+      true,
+    );
+    for (const odd of ["bolti=0", "bolti=true", "bolti="])
+      assert.equal(
+        parseProductListState(new URLSearchParams(odd)).shopOnly,
+        false,
+        odd,
+      );
+    assert.equal(
+      serializeProductListState({
+        ...DEFAULT_PRODUCT_LIST_STATE,
+        shopOnly: true,
+      }),
+      "bolti=1",
     );
     assert.equal(serializeProductListState(DEFAULT_PRODUCT_LIST_STATE), "");
   });
