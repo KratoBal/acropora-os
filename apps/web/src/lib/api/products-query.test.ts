@@ -31,4 +31,20 @@ describe("product list and QR sheet requests", () => {
       "/products/pos-qr-sheet?ids=a%20b,c",
     );
   });
+
+  it("sends the whole store-category list in one PUT to the product's own path", async () => {
+    await productApi.setStoreCategories("t", "p 1", [
+      { storeCategoryId: "a", isPrimary: true },
+    ]);
+    const call = client.apiRequest.mock.calls[0] as unknown as [
+      string,
+      string,
+      { method: string; body: string },
+    ];
+    expect(call[0]).toBe("/products/p%201/store-categories");
+    expect(call[2].method).toBe("PUT");
+    expect(JSON.parse(call[2].body)).toEqual({
+      assignments: [{ storeCategoryId: "a", isPrimary: true }],
+    });
+  });
 });
