@@ -332,6 +332,11 @@ export interface ProductDetail extends ProductListItem {
    * kérdést fel sem tették.
    */
   webshopSellable: boolean;
+  /**
+   * Készletkezelt-e (`Product.stockTracked`, kártya 94f8e5d0): hamis = készlet nélküli termék (vízmérés, ozmózisvíz), az eladása nem ír készletmozgást. Opcionális: egy régebbi szerver nem
+   * küldi, a hiányzó készletkezeltet jelent.
+   */
+  stockTracked?: boolean;
   advisorKind: ProductAdvisorKind | null;
   fenyIgeny: ElhelyezesiIgeny | null;
   aramlasIgeny: ElhelyezesiIgeny | null;

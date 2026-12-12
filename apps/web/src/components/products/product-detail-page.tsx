@@ -49,6 +49,8 @@ import { currencyLabel } from "@/lib/format/currency";
 import { BarcodeEditor } from "./barcode-editor";
 import { unasStatusWithCode } from "@/lib/integrations/unas-status";
 import { VariantPriceEditor } from "./variant-price-editor";
+import { ProductStockTrackingCard } from "./product-stock-tracking-card";
+import { VariantUnitEditor } from "./variant-unit-editor";
 import { VariantVatRateEditor, vatRateLabel } from "./variant-vat-rate-editor";
 import { VariantSaleEditor } from "./variant-sale-editor";
 import { ProductImagesEditor } from "./product-images-editor";
@@ -1124,6 +1126,17 @@ export function ProductDetailPage({ productId }: { productId: string }) {
                 </PilotDataGrid>
               </div>
 
+              {product.catalogAuthority === "ACROPORA" &&
+              product.origin === "LOCAL" ? (
+                <VariantUnitEditor
+                  productId={product.id}
+                  variantId={variant.id}
+                  unit={variant.unit}
+                  canManage={canManage}
+                  token={token}
+                  onSaved={() => setRequestVersion((current) => current + 1)}
+                />
+              ) : null}
               {product.catalogAuthority === "ACROPORA" ? (
                 <VariantVatRateEditor
                   productId={product.id}
@@ -1274,12 +1287,26 @@ export function ProductDetailPage({ productId }: { productId: string }) {
           {
             id: "authority",
             main: (
-              <ProductAuthorityCard
-                token={token}
-                product={product}
-                canTransfer={canTransferAuthority}
-                onTransferred={setProduct}
-              />
+              <div className="space-y-4">
+                <ProductAuthorityCard
+                  token={token}
+                  product={product}
+                  canTransfer={canTransferAuthority}
+                  onTransferred={setProduct}
+                />
+                {/*
+                  A KÉSZLETKEZELÉS (kártya 94f8e5d0, acrobot 71040): csak az OS-ben felvett terméken; a UNAS- és az átvett termékre nem nyitjuk.
+                */}
+                {product.catalogAuthority === "ACROPORA" &&
+                product.origin === "LOCAL" ? (
+                  <ProductStockTrackingCard
+                    token={token}
+                    product={product}
+                    canManage={canManage}
+                    onChanged={setProduct}
+                  />
+                ) : null}
+              </div>
             ),
             side: basics,
           },

@@ -226,6 +226,24 @@ export const productApi = {
     );
   },
   /** A változat saját bruttó ára (T4.1-D3); csak OS-gazdájú terméknél, a szerver 409-cel utasítja el a többit. */
+  /**
+   * Az OS-ben felvett termék készletkezelése (kártya 94f8e5d0, acrobot 71040): ha a készlet vagy a mozgás miatt nem egyértelmű, a szerver 409-et ad, és az üzenete az OK (a felület kiírja).
+   */
+  setStockTracked(token: string, id: string, stockTracked: boolean) {
+    return apiRequest<ProductDetail>(
+      `/products/${encodeURIComponent(id)}/stock-tracked`,
+      token,
+      { method: "PUT", body: JSON.stringify({ stockTracked }) },
+    );
+  },
+  /** Az OS-ben felvett termék változatának mértékegysége (kártya 94f8e5d0): csak készlet nélkül, különben 409 és az ok. */
+  setVariantUnit(token: string, id: string, variantId: string, unit: string) {
+    return apiRequest<ProductDetail>(
+      `/products/${encodeURIComponent(id)}/variants/${encodeURIComponent(variantId)}/unit`,
+      token,
+      { method: "PUT", body: JSON.stringify({ unit }) },
+    );
+  },
   /** A változat ÁFA-kulcsa (kártya f95615b5): 27, 18, 5, vagy `null` (nincs megadva). */
   setVariantVatRate(
     token: string,

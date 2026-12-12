@@ -686,6 +686,24 @@ describe("ProductDetailPage mirror ownership", () => {
     expect(screen.queryByText("UNAS terméktükör")).not.toBeInTheDocument();
   });
 
+  // A KÉSZLETKEZELÉS ÉS A MÉRTÉKEGYSÉG SZERKESZTŐJE (kártya 94f8e5d0, acrobot 71040): csak az OS-ben felvett terméken. MI PIROSÍT: ha a UNAS-terméken is megjelenne; ha a helyin nem.
+  it("a készletkezelés kártya és a mértékegység szerkesztője csak a helyi terméken látszik", async () => {
+    api.detail.mockResolvedValue(localDetail);
+    const { unmount } = render(<ProductDetailPage productId="product-1" />);
+    expect(await screen.findByText("Készletkezelés")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Mértékegység módosítása" }),
+    ).toBeInTheDocument();
+    unmount();
+    api.detail.mockResolvedValue(detail);
+    render(<ProductDetailPage productId="product-1" />);
+    expect(await screen.findByText("UNAS-termék")).toBeInTheDocument();
+    expect(screen.queryByText("Készletkezelés")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Mértékegység módosítása" }),
+    ).toBeNull();
+  });
+
   it("a csomagterméket számított készlettel és komponenslistával jelöli", async () => {
     api.detail.mockResolvedValue(packageDetail);
 
