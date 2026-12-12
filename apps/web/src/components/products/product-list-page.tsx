@@ -244,6 +244,7 @@ export function ProductListPage() {
         brandId: state.brandId || undefined,
         shipping: state.shipping || undefined,
         husbandry: state.husbandry || undefined,
+        shopOnly: state.shopOnly || undefined,
       })
       .then((response) => {
         if (!active) return;
@@ -319,7 +320,8 @@ export function ProductListPage() {
     state.categoryId ||
     state.brandId ||
     state.shipping ||
-    state.husbandry,
+    state.husbandry ||
+    state.shopOnly,
   );
   const viewState = deriveProductListViewState({
     loading: loading && !data,
@@ -341,6 +343,11 @@ export function ProductListPage() {
 
   const openDetail = (product: ProductListItem) =>
     router.push(detailHref(product.id));
+  // A KIJELÖLT TERMÉKEK QR-LAPJA (Balázs 2026-12-12): az azonosítók az útvonalban mennek, a lap maga kéri el a kódokat (a bolti termékekre készül, a többit megnevezve kihagyja)
+  const openQrSheet = (ids: string[]) =>
+    router.push(
+      `/products/qr-lap?ids=${ids.map(encodeURIComponent).join(",")}`,
+    );
   const pageChange = (page: number) =>
     data
       ? replaceState(changeProductPage(state, page, data.pagination.totalPages))
@@ -642,6 +649,17 @@ export function ProductListPage() {
             onChange={(value) => updateFilter({ husbandry: value })}
             className="min-w-[160px] flex-[1_1_180px] [&_select]:h-10"
           />
+          <label className="flex h-10 items-center gap-2 whitespace-nowrap text-sm text-pilot-grey-700">
+            <input
+              type="checkbox"
+              aria-label="Csak bolti termékek"
+              checked={state.shopOnly}
+              onChange={(event) =>
+                updateFilter({ shopOnly: event.target.checked })
+              }
+            />
+            Csak bolti termékek
+          </label>
           {/*
             A SÁV "SZŰRŐK TÖRLÉSE" LINKJE (Figma "Clear", meleg szöveg) CSAK
             AKKOR, HA VAN MIT TÖRÖLNI, ÉS NEM A "NINCS TALÁLAT" ÁLLAPOTBAN: ott
@@ -790,6 +808,13 @@ export function ProductListPage() {
                 }}
               >
                 Szállítási jelzők…
+              </PilotButton>
+              <PilotButton
+                size="regular"
+                variant="secondary"
+                onClick={() => openQrSheet([...selected])}
+              >
+                QR-lap nyomtatása
               </PilotButton>
               <button
                 type="button"

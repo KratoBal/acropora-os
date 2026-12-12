@@ -214,3 +214,93 @@ describe("POS search, a local product without stock", () => {
     assert.equal(capture.query.select.sellingGrossPrice, true);
   });
 });
+
+/*
+  A PÉNZTÁRI OLVASÓ (QR-lap, Balázs 2026-12-12 19:21 UTC). MI PIROSÍT: ha a magyar kiosztású gépen beírt `ACRüLüööö123` nem találná meg a `ACR-L-000123` cikkszámot; ha a visszafordított keresés akkor is
+  futna, amikor a beírt szöveg már talált; ha a részleges beírás (több találat) is `exactSku` lenne; ha a pontos cikkszám nem kapna jelzést (a felület nem tenné rögtön a kosárba); ha az ö/ü nélküli
+  üres keresés második lekérdezést indítana.
+*/
+describe("the till's reader (QR sheet)", () => {
+  const variant = (sku: string, index: number) => ({
+    id: `v${index}`,
+    productId: `p${index}`,
+    sku,
+    name: null,
+    unit: "db",
+    vatRate: new Prisma.Decimal("27"),
+    sellingGrossPrice: new Prisma.Decimal("2500"),
+    unasReportedStock: null,
+    product: {
+      name: `Bolti termék ${index}`,
+      catalogAuthority: "ACROPORA" as const,
+      stockTracked: false,
+      unasSnapshot: null,
+    },
+  });
+  const setup = (skus: string[]) => {
+    const searched: string[] = [];
+    const database: PosProductSearchDatabase = {
+      warehouse: {
+        findFirst: async () => ({ id: "main", name: "Fő raktár" }),
+        create: async () => ({ id: "main", name: "Fő raktár" }),
+      },
+      productVariant: {
+        findMany: async (args) => {
+          // a keresett szó a `where.AND`-ban áll: a cikkszám-feltétel `contains` értéke
+          const text = JSON.stringify(args);
+          searched.push(text);
+          const wanted = skus.filter((sku) =>
+            [...text.matchAll(/"sku":\{"contains":"([^"]+)"/g)].every((m) =>
+              sku.toLowerCase().includes(m[1]!.toLowerCase()),
+            ),
+          );
+          return wanted.map((sku, index) => variant(sku, index));
+        },
+      },
+      stockItem: { findMany: async () => [] },
+    };
+    return { repository: new PosProductSearchRepository(database), searched };
+  };
+
+  it("finds a code typed straight (US layout) and marks the single exact match", async () => {
+    const { repository } = setup(["ACR-L-000123", "ACR-L-000124"]);
+    const result = await repository.search("ACR-L-000123");
+    assert.equal(result.length, 1);
+    assert.equal(result[0]!.sku, "ACR-L-000123");
+    assert.equal(result[0]!.exactSku, true);
+  });
+
+  it("turns the Hungarian-layout characters back (ö is 0, ü is -) when the typed text finds nothing", async () => {
+    const { repository, searched } = setup(["ACR-L-000123", "ACR-L-000124"]);
+    const result = await repository.search("ACRüLüööö123");
+    assert.equal(result.length, 1);
+    assert.equal(result[0]!.sku, "ACR-L-000123");
+    assert.equal(result[0]!.exactSku, true);
+    assert.equal(
+      searched.length,
+      2,
+      "first the typed text, then the turned-back one",
+    );
+  });
+
+  it("does not mark a partial typing with several hits, and runs no second search without ö or ü", async () => {
+    const { repository, searched } = setup(["ACR-L-000123", "ACR-L-000124"]);
+    const partial = await repository.search("ACR-L-00012");
+    assert.equal(partial.length, 2);
+    assert.ok(partial.every((item) => item.exactSku === undefined));
+    const nothing = await repository.search("NINCSILYEN");
+    assert.deepEqual(nothing, []);
+    assert.equal(
+      searched.length,
+      2,
+      "one search per query: no ö or ü, no retry",
+    );
+  });
+
+  it("does not take a longer sku for the exact one: the single hit must equal the typed text", async () => {
+    const { repository } = setup(["ACR-L-000123"]);
+    const result = await repository.search("ACR-L-0001");
+    assert.equal(result.length, 1);
+    assert.equal(result[0]!.exactSku, undefined);
+  });
+});

@@ -217,6 +217,34 @@ describe("PilotPosTerminalPage", () => {
     ).toBeInTheDocument();
   });
 
+  // A PÉNZTÁRI OLVASÓ (QR-lap, Balázs 2026-12-12). MI PIROSÍT: ha a pontos cikkszám-találat nem kerülne rögtön a kosárba; ha a keresőmező nem ürülne (a következő csippantás a régi szövegre fűzne); ha egy sima
+  // (nem pontos) egy találat is magától a kosárba menne (az eladó nem választott); ha a pontos találat a listában is ottmaradna.
+  it("a pontos cikkszám-találat (csippantás) rögtön a kosárba kerül, és a keresőmező kiürül; a sima találat a listában marad", async () => {
+    api.searchProducts.mockResolvedValue([{ ...searchResult, exactSku: true }]);
+    render(createElement(PilotPosTerminalPage));
+    await waitFor(() => expect(api.listSales).toHaveBeenCalledTimes(1));
+    const input = screen.getByRole("textbox", { name: "Termék keresése" });
+    fireEvent.change(input, { target: { value: "RS-RM500" } });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /^Fizetés/ })).toBeEnabled(),
+    );
+    expect((input as HTMLInputElement).value).toBe("");
+    // a találati lista üres: a pontos találat nem maradt ott
+    expect(screen.queryByText("1 találat")).toBeNull();
+
+    // egy sima találat, ami nem pontos cikkszám: marad a listában, a kosár üres
+    api.searchProducts.mockResolvedValue([searchResult]);
+    fireEvent.change(input, { target: { value: "reef" } });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    expect(await screen.findByText("1 találat")).toBeInTheDocument();
+    expect((input as HTMLInputElement).value).toBe("reef");
+  });
+
   /**
    * A MAI KÉPLET: soronként `unitGross * quantity * (1 - lineDiscount/100)`,
    * összegezve, majd a teljes összegre `* (1 - overallDiscount/100)` --

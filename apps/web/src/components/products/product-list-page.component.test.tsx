@@ -514,6 +514,32 @@ describe("ProductListPage", () => {
     expect(table.style.getPropertyValue("--pilot-table-min")).toBe("1160px");
   });
 
+  // A BOLTI SZŰRŐ ÉS A QR-LAP (Balázs 2026-12-12). MI PIROSÍT: ha a szűrő nem menne a kérésbe; ha a QR-lap gomb nem a kijelölt azonosítókkal nyitná a lapot; ha a gomb kijelölés nélkül is látszana.
+  it("a Csak bolti termékek szűrő a kérésbe megy, és a kijelöltek QR-lapja a kijelölt azonosítókkal nyílik", async () => {
+    api.list.mockResolvedValue(populatedResponse);
+    render(createElement(ProductListPage));
+    const box = await screen.findByRole("checkbox", {
+      name: "Red Sea ReefMat 500 kijelölése",
+    });
+    expect(
+      screen.queryByRole("button", { name: "QR-lap nyomtatása" }),
+    ).toBeNull();
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole("button", { name: "QR-lap nyomtatása" }));
+    expect(navigation.push).toHaveBeenCalledWith(
+      `/products/qr-lap?ids=${populatedResponse.items[0]!.id}`,
+    );
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Csak bolti termékek" }),
+    );
+    await waitFor(() =>
+      expect(api.list).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({ shopOnly: true }),
+      ),
+    );
+  });
+
   // a82ed229, 2c: WHAT TURNS THIS RED: a bulk save that sends a flag nobody touched (it would overwrite the
   // product's own value and turn it MANUAL); a checkbox that opens the product; the selection for a viewer.
   it("a kijelölt termékek szállítási jelzői: csak az átállított jelző megy, és a lista újratölt", async () => {
@@ -617,7 +643,8 @@ describe("ProductListPage", () => {
     };
     render(createElement(ProductListPage));
     await screen.findByRole("table");
-    expect(screen.queryByRole("checkbox")).toBeNull();
+    // a sor- és az oldal-kijelölő nincs; a "Csak bolti termékek" szűrő mindenkinek látszik, az nem kijelölő
+    expect(screen.queryByRole("checkbox", { name: /kijelölése/ })).toBeNull();
   });
 
   // AZ "ÚJ TERMÉK" GOMB (kártya 94f8e5d0): a letiltott "hamarosan" helyett a termékkezelő jogú felhasználó az új-termék űrlapra jut; aki nem kezelhet terméket, nem látja.

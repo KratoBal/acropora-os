@@ -12,7 +12,11 @@ import {
 } from "@nestjs/common";
 import { Prisma } from "@acropora/database";
 import { sanitizeRichHtml } from "@acropora/rich-text";
-import type { ProductCatalogAuthority } from "@acropora/types";
+import type {
+  PosQrSheetItem,
+  PosQrSheetResponse,
+  ProductCatalogAuthority,
+} from "@acropora/types";
 
 import type { CreateProductDto } from "./dto/create-product.dto.js";
 import type { ProductListQueryDto } from "./dto/product-list-query.dto.js";
@@ -25,6 +29,7 @@ import type { SetVariantSaleDto } from "./dto/set-variant-sale.dto.js";
 import type { UpdateProductDto } from "./dto/update-product.dto.js";
 import type { UpdateProductNamesDto } from "./dto/update-product-names.dto.js";
 import { richTextImageHosts } from "../homepage-content/homepage-content.service.js";
+import { createAssetQrSvg } from "../service-assets/qr-svg.js";
 import {
   detectImageContentType,
   imageFileNameFor,
@@ -109,6 +114,9 @@ function withSanitizedDescription<T extends { description?: string | null }>(
   };
 }
 
+/** A QR-lapra egyszerre kérhető termékek felső határa: 4 oldal (oldalanként 10). */
+export const POS_QR_SHEET_MAX = 40;
+
 @Injectable()
 export class ProductService {
   private readonly logger = new Logger(ProductService.name);
@@ -148,6 +156,50 @@ export class ProductService {
     return slug
       ? ((await this.products.findById(product.id)) ?? product)
       : product;
+  }
+
+  /**
+   * A BOLTI TERMÉKEK QR-LAPJA (Balázs 2026-12-12 19:21 UTC). A kód a cikkszám: a pénztár keresője a cikkszámra már keres, és a magyar kiosztású gépen az amerikai olvasó `ö`-t és `ü`-t ír a `0` és a `-`
+   * helyett, amit a kereső visszafordít (`huLayoutScanCandidate`). Csak a bolti termékre készül kód (OS-ben felvett, Acropora-gazdájú, készlet nélküli): ennek az eladása a pénztáron működik, a többié nem,
+   * és egy kinyomtatott kód, ami a pénztáron nem találna, rosszabb a semminél. A sorrend a kérésé; a kihagyott termék okával együtt jön vissza.
+   */
+  async posQrSheet(ids: string[]): Promise<PosQrSheetResponse> {
+    const unique = [...new Set(ids.filter((id) => id.trim() !== ""))];
+    if (unique.length === 0 || unique.length > POS_QR_SHEET_MAX)
+      throw new BadRequestException({
+        code: "POS_QR_SHEET_IDS",
+        message: `Legalább egy, legfeljebb ${POS_QR_SHEET_MAX} termék adható meg.`,
+      });
+    const rows = new Map(
+      (await this.products.posQrSheetRows(unique)).map((row) => [row.id, row]),
+    );
+    const items: PosQrSheetItem[] = [];
+    const skipped: PosQrSheetResponse["skipped"] = [];
+    for (const productId of unique) {
+      const row = rows.get(productId);
+      if (!row) skipped.push({ productId, reason: "NOT_FOUND" });
+      else if (
+        row.origin !== "LOCAL" ||
+        row.catalogAuthority !== "ACROPORA" ||
+        row.stockTracked
+      )
+        skipped.push({ productId, reason: "NOT_SHOP_ONLY" });
+      else if (!row.variants[0])
+        skipped.push({ productId, reason: "NO_VARIANT" });
+      else {
+        const variant = row.variants[0];
+        items.push({
+          productId,
+          name: row.name,
+          sku: variant.sku,
+          grossPrice: variant.sellingGrossPrice
+            ? variant.sellingGrossPrice.toFixed(0)
+            : null,
+          qrSvg: createAssetQrSvg(variant.sku),
+        });
+      }
+    }
+    return { items, skipped };
   }
 
   async updateProduct(id: string, input: UpdateProductDto) {
