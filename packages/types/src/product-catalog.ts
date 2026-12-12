@@ -217,8 +217,8 @@ export interface ProductListItem {
   husbandry?: ProductListHusbandry | null;
   unasListing: ProductChannelListingSummary | null;
   /**
-   * UNAS-mirrored list gross price. Null for a purely local product, which has
-   * no snapshot at all.
+   * UNAS-mirrored list gross price. For a purely local product (no snapshot at all) it is the first active variant's OWN gross
+   * selling price (`priceSource` "own"), or null while that has no price.
    *
    * IT IS ALSO NON-NULL FOR A PRODUCT WE HAVE TAKEN OVER, and there the mirror
    * is FROZEN: the import stopped writing it at the takeover. Read `priceSource`
@@ -233,12 +233,13 @@ export interface ProductListItem {
    * "unas" -- the mirror, still maintained by the import.
    * "unas_frozen" -- the mirror, frozen since the authority takeover. The number
    *   is the last one the shop had, not one of ours.
-   * "none" -- no snapshot at all, so both prices are null.
+   * "own" -- a purely local product (no snapshot): the first active variant's own gross selling price (the sale price stays null).
+   * "none" -- no snapshot and no own price, so both prices are null.
    *
    * The detail screen names the same value `unasMirror.grossPrice`; the list has
    * no such name, so it carries the source instead.
    */
-  priceSource: "unas" | "unas_frozen" | "none";
+  priceSource: "unas" | "unas_frozen" | "own" | "none";
   /** Summed StockItem.onHand across warehouses and all active variants; null
    *  means no StockItem row exists yet (never counted/sold), which is
    *  distinct from a confirmed 0 in stock - see the stock-reconciliation
