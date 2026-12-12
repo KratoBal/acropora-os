@@ -433,8 +433,8 @@ describe("the probably-not-transfer section", () => {
   THE SUPPLIER'S CREDIT DOCUMENTS (card 74aae2d1, slice 3; the live data measured 2026-12-12, acrobot 70795: three stornos naming their
   invoice, one MVM corrective of -78 700 Ft naming none). MI PIROSÍT: ha a hivatkozó jóváíró nem jön le a hivatkozott számla hátralékából
   (vagy az összesítésből); ha egy másik szállító, másik deviza vagy másik számla jóváírója levonódik; ha a sztornózott vagy pozitív
-  helyesbítő levonódik; ha a teljesen jóváírt számla bent marad; ha a hivatkozás nélküli jóváíró levonódik, vagy a szállító nyitott sorai
-  nem nevezik meg; ha jóváíró nélkül a sor új mezőt kap.
+  helyesbítő levonódik; ha a teljesen jóváírt számla bent marad; ha a hivatkozás nélküli vagy a listán nem talált hivatkozású jóváíró levonódik,
+  vagy a szállító nyitott sorai nem nevezik meg; ha a hivatkozás írásmódja (szóköz, kisbetű) elválasztja a számlától; ha jóváíró nélkül a sor új mezőt kap.
 */
 describe("the supplier's credit, storno and corrective documents", () => {
   const credit = (
@@ -486,9 +486,10 @@ describe("the supplier's credit, storno and corrective documents", () => {
         issueDate: "2026-11-12",
         amount: "-27000",
         currency: "HUF",
+        referencedInvoiceNumber: "MVM-1",
       },
     ]);
-    assert.equal(held.unreferencedCredits, undefined);
+    assert.equal(held.unappliedCredits, undefined);
     const untouched = result.items.find((x) => x.id === other.id)!;
     assert.equal(untouched.outstanding, "50000");
     assert.equal(untouched.credits, undefined);
@@ -521,6 +522,7 @@ describe("the supplier's credit, storno and corrective documents", () => {
     );
     assert.equal(result.items[0]!.outstanding, "127000");
     assert.equal(result.items[0]!.credits, undefined);
+    assert.equal(result.items[0]!.unappliedCredits, undefined);
   });
 
   it("the same supplier by the tax number's core, even under another name", () => {
@@ -578,13 +580,14 @@ describe("the supplier's credit, storno and corrective documents", () => {
     for (const id of [first.id, second.id]) {
       const held = result.items.find((x) => x.id === id)!;
       assert.equal(held.credits, undefined);
-      assert.deepEqual(held.unreferencedCredits, [
+      assert.deepEqual(held.unappliedCredits, [
         {
           kindCode: "HS",
           documentNumber: "845115932655",
           issueDate: "2026-12-08",
           amount: "-78700",
           currency: "HUF",
+          referencedInvoiceNumber: null,
         },
       ]);
     }
@@ -593,7 +596,7 @@ describe("the supplier's credit, storno and corrective documents", () => {
       "238828",
     );
     assert.equal(
-      result.items.find((x) => x.id === foreign.id)!.unreferencedCredits,
+      result.items.find((x) => x.id === foreign.id)!.unappliedCredits,
       undefined,
     );
     assert.deepEqual(result.summary.totals, [
@@ -601,11 +604,84 @@ describe("the supplier's credit, storno and corrective documents", () => {
     ]);
   });
 
+  it("the reference meets the invoice whatever its spacing and case (barracuda 70804: an exact match let a storno vanish)", () => {
+    const row = item({ documentNumber: "SZ2026/123", grossAmount: "127000" });
+    const result = withCredits(
+      [row],
+      [credit({ kindCode: "SS", referencedInvoiceNumber: " sz 2026/123 " })],
+    );
+    assert.equal(result.items[0]!.outstanding, "100000");
+    assert.equal(result.items[0]!.credits?.length, 1);
+    assert.equal(result.items[0]!.unappliedCredits, undefined);
+  });
+
+  it("a document whose reference meets no listed row is not subtracted, and every open row of the supplier names it", () => {
+    const first = item({ documentNumber: "S-1", grossAmount: "127000" });
+    const second = item({ documentNumber: "S-2", grossAmount: "50000" });
+    // the original is in the feed, but paid: not on the list, so the storno is named, not lost
+    const paid = item({ documentNumber: "S-0", paymentState: "PAID" });
+    const result = withCredits(
+      [first, second, paid],
+      [
+        credit({
+          kindCode: "SS",
+          documentNumber: "SS-PAID",
+          referencedInvoiceNumber: "S-0",
+        }),
+        credit({
+          kindCode: "SS",
+          documentNumber: "SS-NOWHERE",
+          referencedInvoiceNumber: "S-999",
+        }),
+      ],
+    );
+    for (const id of [first.id, second.id]) {
+      const held = result.items.find((x) => x.id === id)!;
+      assert.equal(held.credits, undefined);
+      assert.deepEqual(
+        held.unappliedCredits?.map((x) => [
+          x.documentNumber,
+          x.referencedInvoiceNumber,
+        ]),
+        [
+          ["SS-PAID", "S-0"],
+          ["SS-NOWHERE", "S-999"],
+        ],
+      );
+    }
+    assert.deepEqual(result.summary.totals, [
+      { currency: "HUF", outstanding: "177000" },
+    ]);
+  });
+
+  it("a storno whose original is in the feed and cancelled did its job: it is neither subtracted nor named", () => {
+    const open = item({ documentNumber: "S-1", grossAmount: "127000" });
+    const cancelled = item({ documentNumber: "S-0", cancelled: true });
+    const result = withCredits(
+      [open, cancelled],
+      [credit({ kindCode: "SS", referencedInvoiceNumber: "s-0" })],
+    );
+    assert.equal(result.items.length, 1);
+    assert.equal(result.items[0]!.outstanding, "127000");
+    assert.equal("unappliedCredits" in result.items[0]!, false);
+  });
+
+  it("a credit applied to a row that then left the list as settled is not named on the others", () => {
+    const settled = item({ documentNumber: "S-1", grossAmount: "27000" });
+    const other = item({ documentNumber: "S-2", grossAmount: "50000" });
+    const result = withCredits(
+      [settled, other],
+      [credit({ referencedInvoiceNumber: "S-1", grossAmount: "-27000" })],
+    );
+    assert.equal(result.items.length, 1);
+    assert.equal("unappliedCredits" in result.items[0]!, false);
+  });
+
   it("without credit documents the row carries no new field (the answer's shape is unchanged)", () => {
     const row = item();
     const held = withCredits([row], []).items[0]!;
     assert.equal("credits" in held, false);
-    assert.equal("unreferencedCredits" in held, false);
+    assert.equal("unappliedCredits" in held, false);
     assert.deepEqual(build([row]).items[0], held);
   });
 });

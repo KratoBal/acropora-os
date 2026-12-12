@@ -98,7 +98,7 @@ function buildColumns(options: {
             </span>
           ))}
           {dueInvoiceCreditNotes({
-            unreferencedCredits: row.unreferencedCredits,
+            unappliedCredits: row.unappliedCredits,
           }).map((note) => (
             <span key={note} className="block text-xs text-pilot-amber-700">
               {note}

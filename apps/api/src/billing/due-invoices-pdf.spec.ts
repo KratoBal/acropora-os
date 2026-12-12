@@ -224,19 +224,21 @@ describe("the due invoices PDF names where a supplied account comes from", () =>
             issueDate: "2026-11-16",
             amount: "-35000",
             currency: "HUF",
+            referencedInvoiceNumber: "E-SA1-2026-369",
           },
         ],
       }),
       row({
         id: "mvm",
         documentNumber: "SZ-MVM",
-        unreferencedCredits: [
+        unappliedCredits: [
           {
             kindCode: "HS",
             documentNumber: "845115932655",
             issueDate: "2026-12-08",
             amount: "-78700",
             currency: "HUF",
+            referencedInvoiceNumber: null,
           },
         ],
       }),

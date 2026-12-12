@@ -9,6 +9,8 @@ import type {
   ProbablyNotTransferItem,
 } from "@acropora/types";
 
+import { invoiceNumberKey } from "./external-billing-one-row.js";
+
 /**
  * LEJÁRÓ SZÁMLÁK, AZ 1. SZELET: a lista (Balázs, Acropora OS szál, 2026-11-20 14:50 UTC; acrobot 58227, 58229). Tiszta függvény a
  * Bejövő számlák listájának soraiból (`incomingListItems`: ugyanaz a kifizetettség, ugyanaz a banki párosítás), új logika nélkül.
@@ -56,9 +58,17 @@ const blank = (value: string | null | undefined) =>
  *   - A document that REFERENCES an invoice on the list (same supplier, same currency) is subtracted from its outstanding, and the
  *     row names it. A storno whose original is already marked cancelled never meets its row (the row is out), so nothing counts twice;
  *     one whose original is still listed brings it to zero, and the row drops like any paid one.
- *   - A document WITHOUT a reference is not subtracted (which invoice it reduces is a person's call): every open row of the same
- *     supplier and currency names it, so it is seen before paying.
+ *   - The reference is compared by `invoiceNumberKey` (spacing and case do not make another invoice; barracuda 70804): a storno
+ *     naming "sz 2026/123" meets the invoice "SZ2026/123". An exact-text match let such a storno vanish, and the reversed invoice stay
+ *     payable in full, silently.
+ *   - A document that is NOT subtracted is never silent: every open row of the same supplier and currency names it, so it is seen
+ *     before paying. That is a document WITHOUT a reference (which invoice it reduces is a person's call), and one whose reference
+ *     meets no listed row (the original is paid, paid in cash, or not in the feed at all).
+ *   - The one exception: a document whose original is in the feed and marked CANCELLED did its job (the original is off the list), so
+ *     it is not repeated on every later invoice of the supplier.
  * Only a negative gross counts: a positive corrective raises what is owed, and is not a credit.
+ * The supplier match by the tax number's core can join two members of a VAT group (they invoice under the group's number): the
+ * subtracting branch also needs the exact invoice reference and the currency, and the naming branch only names, so the risk is a line.
  */
 export const CREDIT_KINDS: ReadonlySet<string> = new Set(["JS", "SS", "HS"]);
 
@@ -97,7 +107,24 @@ const asCredit = (doc: DueCreditDocument): DueInvoiceCredit => ({
     doc.currency === "HUF" ? 0 : 2,
   ),
   currency: doc.currency,
+  referencedInvoiceNumber: blank(doc.referencedInvoiceNumber)
+    ? null
+    : doc.referencedInvoiceNumber!.trim(),
 });
+
+/** Does the credit reference this document (same supplier, same currency, the number compared by `invoiceNumberKey`)? */
+const references = (
+  doc: DueCreditDocument,
+  item: Pick<
+    IncomingDocumentListItem,
+    "documentNumber" | "currency" | "supplierName" | "supplierTaxNumber"
+  >,
+) =>
+  !blank(doc.referencedInvoiceNumber) &&
+  invoiceNumberKey(doc.referencedInvoiceNumber!) ===
+    invoiceNumberKey(item.documentNumber) &&
+  doc.currency === item.currency &&
+  sameSupplier(doc, item);
 
 export function buildDueInvoices(input: {
   items: readonly IncomingDocumentListItem[];
@@ -120,8 +147,17 @@ export function buildDueInvoices(input: {
     (doc) =>
       CREDIT_KINDS.has(doc.kindCode.toUpperCase()) &&
       !doc.cancelled &&
-      new Prisma.Decimal(doc.grossAmount).lt(0),
+      new Prisma.Decimal(doc.grossAmount).lt(0) &&
+      // the original is in the feed and cancelled: the storno did its job, nothing to subtract or to name
+      !input.items.some(
+        (item) =>
+          item.cancelled &&
+          PAYABLE_KINDS.has(item.kindCode.toUpperCase()) &&
+          references(doc, item),
+      ),
   );
+  // the credits subtracted from a row (also from one that then dropped as settled); the rest is named on the supplier's open rows
+  const applied = new Set<DueCreditDocument>();
   const rows: DueInvoiceItem[] = [];
   const notTransfer: ProbablyNotTransferItem[] = [];
   for (const item of input.items) {
@@ -131,17 +167,8 @@ export function buildDueInvoices(input: {
     const methodMissing = blank(item.paymentMethod);
     if (!methodMissing && !isTransferMethod(item.paymentMethod)) continue;
     if (item.grossAmount === null) continue;
-    const supplier = {
-      supplierName: item.supplierName,
-      supplierTaxNumber: item.supplierTaxNumber,
-    };
-    const referencing = credits.filter(
-      (doc) =>
-        !blank(doc.referencedInvoiceNumber) &&
-        doc.referencedInvoiceNumber!.trim() === item.documentNumber.trim() &&
-        doc.currency === item.currency &&
-        sameSupplier(doc, supplier),
-    );
+    const referencing = credits.filter((doc) => references(doc, item));
+    for (const doc of referencing) applied.add(doc);
     // the referencing documents' (negative) gross comes off the outstanding
     const outstanding = referencing.reduce(
       (sum, doc) => sum.plus(new Prisma.Decimal(doc.grossAmount)),
@@ -150,12 +177,6 @@ export function buildDueInvoices(input: {
       ),
     );
     if (!outstanding.gt(0)) continue;
-    const unreferenced = credits.filter(
-      (doc) =>
-        blank(doc.referencedInvoiceNumber) &&
-        doc.currency === item.currency &&
-        sameSupplier(doc, supplier),
-    );
     const account = input.bankAccounts.get(item.id) ?? null;
     const dueDate = item.dueDate;
     const overdue = dueDate !== null && dueDate < today;
@@ -181,15 +202,24 @@ export function buildDueInvoices(input: {
         paymentMethod: methodMissing,
       },
       ...(referencing.length ? { credits: referencing.map(asCredit) } : {}),
-      ...(unreferenced.length
-        ? { unreferencedCredits: unreferenced.map(asCredit) }
-        : {}),
     };
     const evidence = methodMissing
       ? input.notTransferEvidence?.get(item.id)
       : undefined;
     if (evidence) notTransfer.push({ ...row, evidence });
     else rows.push(row);
+  }
+  // what no row subtracted is named on every open row of the same supplier and currency (after the loop: a later row may apply it)
+  const itemsById = new Map(input.items.map((item) => [item.id, item]));
+  for (const row of [...rows, ...notTransfer]) {
+    const item = itemsById.get(row.id)!;
+    const unapplied = credits.filter(
+      (doc) =>
+        !applied.has(doc) &&
+        doc.currency === item.currency &&
+        sameSupplier(doc, item),
+    );
+    if (unapplied.length) row.unappliedCredits = unapplied.map(asCredit);
   }
   // a lejárt tételek a legkorábbi határidejük miatt eleve elöl állnak, tehát a csoportosítás csak a határidő nélkülieket választja le
   const group = (row: DueInvoiceItem) => (row.dueDate === null ? 1 : 0);

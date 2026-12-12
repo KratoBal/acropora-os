@@ -51,6 +51,8 @@ export interface DueInvoiceCredit {
   /** the document's gross, as it stands (negative for a credit) */
   amount: DecimalText;
   currency: string;
+  /** the invoice number it names (`hivszamlaszam`), as it stands; `null`: it names none */
+  referencedInvoiceNumber: string | null;
 }
 
 export interface DueInvoiceItem {
@@ -92,10 +94,11 @@ export interface DueInvoiceItem {
    */
   credits?: DueInvoiceCredit[];
   /**
-   * The supplier's credit or corrective documents WITHOUT a reference (the MVM case: a -78 700 Ft corrective next to two open invoices).
-   * NOT subtracted (which invoice they reduce is unknown); the row names them, so a person checks before paying. Absent or empty: none.
+   * The supplier's credit or corrective documents that NO row subtracted: those WITHOUT a reference (the MVM case: a -78 700 Ft
+   * corrective next to two open invoices), and those whose reference meets no listed row (the original is paid, or not in the feed).
+   * NOT subtracted; the row names them, so a person checks before paying. Absent or empty: none.
    */
-  unreferencedCredits?: DueInvoiceCredit[];
+  unappliedCredits?: DueInvoiceCredit[];
 }
 
 /**
@@ -148,13 +151,14 @@ const creditText = (credit: DueInvoiceCredit) =>
  * subtracted ones are named as subtracted, the unreferenced ones as NOT subtracted, so a person checks them before paying.
  */
 export function dueInvoiceCreditNotes(
-  item: Pick<DueInvoiceItem, "credits" | "unreferencedCredits">,
+  item: Pick<DueInvoiceItem, "credits" | "unappliedCredits">,
 ): string[] {
   return [
     ...(item.credits ?? []).map((credit) => `levonva: ${creditText(credit)}`),
-    ...(item.unreferencedCredits ?? []).map(
-      (credit) =>
-        `hivatkozás nélküli ${creditText(credit)}, nincs levonva: utalás előtt ellenőrizd`,
+    ...(item.unappliedCredits ?? []).map((credit) =>
+      credit.referencedInvoiceNumber === null
+        ? `hivatkozás nélküli ${creditText(credit)}, nincs levonva: utalás előtt ellenőrizd`
+        : `${creditText(credit)} a listán nem szereplő ${credit.referencedInvoiceNumber} számlára hivatkozik, nincs levonva: utalás előtt ellenőrizd`,
     ),
   ];
 }

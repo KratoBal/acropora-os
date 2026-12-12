@@ -18,15 +18,17 @@ describe("dueInvoiceCreditNotes", () => {
             issueDate: "2026-11-16",
             amount: "-352494",
             currency: "HUF",
+            referencedInvoiceNumber: "E-SA1-2026-369",
           },
         ],
-        unreferencedCredits: [
+        unappliedCredits: [
           {
             kindCode: "HS",
             documentNumber: "845115932655",
             issueDate: "2026-12-08",
             amount: "-78700",
             currency: "HUF",
+            referencedInvoiceNumber: null,
           },
         ],
       }),
@@ -37,10 +39,30 @@ describe("dueInvoiceCreditNotes", () => {
     );
   });
 
+  it("an unapplied credit with a reference names the invoice it points to", () => {
+    assert.deepEqual(
+      dueInvoiceCreditNotes({
+        unappliedCredits: [
+          {
+            kindCode: "SS",
+            documentNumber: "CR-1",
+            issueDate: "2026-09-25",
+            amount: "-85000",
+            currency: "HUF",
+            referencedInvoiceNumber: "4042A0000031808",
+          },
+        ],
+      }),
+      [
+        "sztornó CR-1 (-85\u00a0000 Ft) a listán nem szereplő 4042A0000031808 számlára hivatkozik, nincs levonva: utalás előtt ellenőrizd",
+      ],
+    );
+  });
+
   it("no credits, no lines", () => {
     assert.deepEqual(dueInvoiceCreditNotes({}), []);
     assert.deepEqual(
-      dueInvoiceCreditNotes({ credits: [], unreferencedCredits: [] }),
+      dueInvoiceCreditNotes({ credits: [], unappliedCredits: [] }),
       [],
     );
   });
