@@ -33,8 +33,14 @@ const USERNAME = "owner@example.invalid";
 const PASSWORD = "p4ss-never-in-a-log-or-a-status";
 const SERIAL = "KH0001-AB";
 const AQUARIUM_ID = "aq-own-1";
-// the real clock, once: the measurement service refuses a time in the future by the real clock, so a fixed date would drift into "future"
-const NOW = new Date(Date.now());
+// the real clock, once: the measurement service refuses a time in the future by the real clock, so a fixed date would drift into "future".
+// The seconds and milliseconds are PINNED (:20.000), always in the past: a status carries NOW as an ISO string, and a free "…28.150Z" held the
+// substring "8.1" of the secret-free check below (the "8.1" reading), so that test failed on about two runs in a hundred (CI, 2026-12-12).
+const NOW = (() => {
+  const at = new Date(Date.now() - 60_000);
+  at.setUTCSeconds(20, 0);
+  return at;
+})();
 const HOUR = 3_600_000;
 
 interface Row {
