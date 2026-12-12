@@ -193,6 +193,12 @@ describe("a free-shipping coupon", () => {
       { type: "fixed", value: 1000 },
       { type: "fixed", value: 100 },
       { target_rules: [other, other] },
+      {
+        target_rules: [
+          { attribute: "shipping_option_id", operator: "in", values: ["so_1"] },
+          { attribute: "shipping_option_id", operator: "in", values: ["so_2"] },
+        ],
+      },
       { target_rules: [other] },
       {
         target_rules: [
