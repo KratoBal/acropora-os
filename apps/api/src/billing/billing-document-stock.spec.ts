@@ -32,6 +32,16 @@ const PRODUCTS = new Map<string, StockProduct>([
     }),
   ],
   ["p-service", product({ id: "p-service", type: "SERVICE" })],
+  // fizikai, de készlet nélküli (ozmózisvíz): a számlán nem mozgat készletet
+  [
+    "p-untracked",
+    product({
+      id: "p-untracked",
+      catalogAuthority: "ACROPORA",
+      stockTracked: false,
+      variants: [{ id: "v-untracked", sku: "ACR-L-000200", unit: "l" }],
+    }),
+  ],
   [
     "p-multi",
     product({
@@ -136,6 +146,7 @@ describe("planInvoiceStock", () => {
       line("custom", null),
       line("discount", "p-unas", "1", "DISCOUNT"),
       line("service", "p-service"),
+      line("untracked", "p-untracked"),
       line("multi", "p-multi"),
       line("none", "p-none"),
     ]);
@@ -143,6 +154,7 @@ describe("planInvoiceStock", () => {
       custom: "NOT_STOCKED",
       discount: "NOT_STOCKED",
       service: "NOT_STOCKED",
+      untracked: "NOT_STOCKED",
       multi: "VARIANT_NOT_CHOSEN",
       none: "NO_VARIANT",
     });

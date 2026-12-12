@@ -198,6 +198,8 @@ export class InventoryCountRepository extends Repository {
         isActive: true,
         product: {
           isActive: true,
+          // a nem készletkezelt termék (vízmérés, ozmózisvíz) nem kerül a leltárba: nincs mit megszámolni
+          stockTracked: true,
           OR: [
             { catalogAuthority: "ACROPORA" },
             { unasSnapshot: { isPackageProduct: false } },

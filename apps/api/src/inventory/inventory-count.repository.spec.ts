@@ -96,9 +96,12 @@ class FakeDb {
         lines: this.lines,
       };
     },
-    create: async () => {
-      throw new Error("not used in these tests");
-    },
+    create: async () => ({
+      ...this.count,
+      warehouse: { name: "Fő raktár" },
+      startedBy: null,
+      lines: [],
+    }),
     findMany: async () => [],
     count: async () => 0,
   };
@@ -183,7 +186,13 @@ class FakeDb {
     create: async () => ({ id: this.warehouseId, name: "Fő raktár" }),
   };
 
-  productVariant = { findMany: async () => [] };
+  variantFindManyArgs: any;
+  productVariant = {
+    findMany: async (args: unknown) => {
+      this.variantFindManyArgs = args;
+      return [];
+    },
+  };
 
   /// Typed, not `any`: `this` is what reaches the movement writer, so the
   /// compiler has to check it against the same contract the repository
@@ -542,5 +551,29 @@ describe("InventoryCountRepository.applyCorrection", () => {
       "the leltár must not be marked CORRECTED when the movement failed to post",
     );
     void originalCreate;
+  });
+});
+
+/*
+  A NEM KÉSZLETKEZELT TERMÉK NINCS A LELTÁRBAN (acrobot 70958). MI PIROSÍT: ha a leltár-indítás a készlet nélküli terméket (vízmérés, ozmózisvíz) is felvenné; ha a szűrő a többi feltételt (aktív
+  változat, aktív termék, helyi vagy nem csomag UNAS termék) elvenné.
+*/
+describe("InventoryCountRepository.create", () => {
+  it("counts only stock-tracked products, with the other conditions unchanged", async () => {
+    const db = new FakeDb();
+    // a leltár-indítás a raktár teljes készletét olvassa (a javító ág más szűrőt használ), itt nincs készlet-sor
+    db.stockItem.findMany = async () => [];
+    await repositoryWith(db).create("user-1");
+    assert.deepEqual(db.variantFindManyArgs.where, {
+      isActive: true,
+      product: {
+        isActive: true,
+        stockTracked: true,
+        OR: [
+          { catalogAuthority: "ACROPORA" },
+          { unasSnapshot: { isPackageProduct: false } },
+        ],
+      },
+    });
   });
 });

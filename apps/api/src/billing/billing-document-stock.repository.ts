@@ -63,6 +63,7 @@ export class BillingDocumentStockRepository {
       select: {
         id: true,
         type: true,
+        stockTracked: true,
         catalogAuthority: true,
         variants: {
           where: { isActive: true },
@@ -79,6 +80,7 @@ export class BillingDocumentStockRepository {
         {
           id: product.id,
           type: product.type,
+          stockTracked: product.stockTracked,
           catalogAuthority: product.catalogAuthority,
           variants: product.variants,
           isPackageProduct: product.unasSnapshot?.isPackageProduct ?? false,

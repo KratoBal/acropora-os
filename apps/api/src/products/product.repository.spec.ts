@@ -374,7 +374,13 @@ function createDatabase({
       },
     },
     $queryRaw: async (query: TemplateStringsArray, ...values: unknown[]) => {
-      calls.push({ operation: "lock", args: { sql: query.join("?"), values } });
+      const sql = query.join("?");
+      // a helyi cikkszám-sorozat következő értéke (a létrehozás), a többi a termék-sor zárolása
+      if (sql.includes("LocalProductSkuSequence")) {
+        calls.push({ operation: "sequence", args: { sql, values } });
+        return [{ value: 123n }];
+      }
+      calls.push({ operation: "lock", args: { sql, values } });
       return [];
     },
     productShippingProfile: {
@@ -463,7 +469,7 @@ function createDatabase({
 }
 
 describe("ProductRepository", () => {
-  it("creates the product and ProductCreated event in one transaction", async () => {
+  it("creates the product, its variant and the ProductCreated event in one transaction", async () => {
     const { database, calls } = createDatabase();
     const repository = new ProductRepository(database);
 
@@ -482,27 +488,45 @@ describe("ProductRepository", () => {
      * A ket utolso muvelet nem diszites a sorban: a `transactionFind` az iro
      * olvasasa, a `searchDocumentUpsert` maga az iras - mindketto a
      * tranzakcio-kliensen, nem a kapcsolaton. Ha valaki kesobb kiviszi a
-     * tranzakciobol, ez a sor pirosodik.
+     * tranzakciobol, ez a sor pirosodik. A cikkszam a KOZOS helyi sorozatbol jon
+     * (`sequence`), a termek elott; ar nelkul nincs arelozmeny-sor.
      */
     assert.deepEqual(
       calls.map((call) => call.operation),
-      ["create", "event", "transactionFind", "searchDocumentUpsert"],
+      [
+        "sequence",
+        "create",
+        "event",
+        "transactionFind",
+        "searchDocumentUpsert",
+      ],
     );
     assert.equal(
       (
-        calls[1]?.args as {
+        calls[2]?.args as {
           data: { eventType: string; actorUserId: string };
         }
       ).data.eventType,
       "product.created",
     );
-    const createArgs = calls[0]?.args as {
+    const createArgs = calls[1]?.args as {
       data: {
         origin: string;
         catalogAuthority: string;
         createdById: string;
         categoryId: string;
         categories: { create: { isPrimary: boolean } };
+        stockTracked: boolean;
+        webshopExcluded: boolean;
+        webshopSellable: boolean;
+        variants: {
+          create: {
+            sku: string;
+            unit: string;
+            vatRate: Prisma.Decimal | null;
+            sellingGrossPrice?: Prisma.Decimal;
+          };
+        };
       };
     };
     assert.equal(createArgs.data.origin, "LOCAL");
@@ -510,6 +534,142 @@ describe("ProductRepository", () => {
     assert.equal(createArgs.data.createdById, "user-1");
     assert.equal(createArgs.data.categoryId, "category-1");
     assert.equal(createArgs.data.categories.create.isPrimary, true);
+    // az alapértékek: készletkezelt, a webshopot kihagyja, soha nem eladható magától
+    assert.equal(createArgs.data.stockTracked, true);
+    assert.equal(createArgs.data.webshopExcluded, true);
+    assert.equal(createArgs.data.webshopSellable, false);
+    assert.equal(createArgs.data.variants.create.sku, "ACR-L-000123");
+    assert.equal(createArgs.data.variants.create.unit, "db");
+    assert.equal(createArgs.data.variants.create.vatRate, null);
+    assert.equal("sellingGrossPrice" in createArgs.data.variants.create, false);
+  });
+
+  it("writes the form's price, VAT rate, unit and no-stock flag, and the price history in the same transaction", async () => {
+    const { database, calls } = createDatabase();
+    const repository = new ProductRepository(database);
+
+    await repository.create(
+      {
+        name: "Vízmérés",
+        productType: "SERVICE",
+        sellingGrossPrice: "12700",
+        vatRate: 27,
+        unit: "alkalom",
+        stockTracked: false,
+      },
+      "user-1",
+    );
+
+    assert.deepEqual(
+      calls.map((call) => call.operation),
+      [
+        "sequence",
+        "create",
+        "historyFind",
+        "historyCreate",
+        "event",
+        "transactionFind",
+        "searchDocumentUpsert",
+      ],
+    );
+    const data = (
+      calls[1]?.args as {
+        data: {
+          stockTracked: boolean;
+          variants: {
+            create: {
+              unit: string;
+              vatRate: Prisma.Decimal;
+              sellingGrossPrice: Prisma.Decimal;
+              sellingPriceCurrency: string;
+            };
+          };
+        };
+      }
+    ).data;
+    assert.equal(data.stockTracked, false);
+    assert.equal(data.variants.create.unit, "alkalom");
+    assert.equal(data.variants.create.vatRate.toString(), "27");
+    assert.equal(data.variants.create.sellingGrossPrice.toString(), "12700");
+    assert.equal(data.variants.create.sellingPriceCurrency, "HUF");
+    const history = (
+      calls[3]?.args as {
+        data: { variantId: string; grossPrice: Prisma.Decimal; source: string };
+      }
+    ).data;
+    assert.equal(history.source, "OWN");
+    assert.equal(history.grossPrice.toString(), "12700");
+  });
+
+  /**
+   * DOUBLE CLICK (barracuda, #3450): two simultaneous creations, Serializable aborts one with P2034. The whole transaction runs again (a fresh SKU from the sequence),
+   * and only the successful run writes anything.
+   */
+  it("retries the creation once Postgres reports a serialization conflict, and writes the product once", async () => {
+    const { database, calls } = createDatabase();
+    let attempts = 0;
+    const flaky: ProductDatabase = {
+      ...database,
+      $transaction: (operation, options) => {
+        attempts += 1;
+        if (attempts === 1)
+          return Promise.reject(
+            Object.assign(new Error("serialization failure"), {
+              code: "P2034",
+            }),
+          );
+        return database.$transaction(operation, options);
+      },
+    };
+    await new ProductRepository(flaky).create(
+      { name: "Reef Salt", productType: "PHYSICAL" },
+      "user-1",
+    );
+    assert.equal(attempts, 2);
+    assert.equal(calls.filter((call) => call.operation === "create").length, 1);
+    assert.equal(
+      calls.filter((call) => call.operation === "sequence").length,
+      1,
+    );
+  });
+
+  it("does not retry another error", async () => {
+    const { database } = createDatabase();
+    let attempts = 0;
+    const broken: ProductDatabase = {
+      ...database,
+      $transaction: () => {
+        attempts += 1;
+        return Promise.reject(new Error("boom"));
+      },
+    };
+    await assert.rejects(
+      () =>
+        new ProductRepository(broken).create(
+          { name: "Reef Salt", productType: "PHYSICAL" },
+          "user-1",
+        ),
+      /boom/,
+    );
+    assert.equal(attempts, 1);
+  });
+
+  it("a webshop draft request makes the product visible to the webshop projection, and still never sellable", async () => {
+    const { database, calls } = createDatabase();
+    const repository = new ProductRepository(database);
+
+    await repository.create(
+      { name: "Reef Salt", productType: "PHYSICAL", webshopDraft: true },
+      "user-1",
+    );
+
+    const data = (
+      calls[1]?.args as {
+        data: { webshopExcluded: boolean; webshopSellable: boolean };
+      }
+    ).data;
+    assert.equal(data.webshopExcluded, false);
+    assert.equal(data.webshopSellable, false);
   });
 
   /**

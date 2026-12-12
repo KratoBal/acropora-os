@@ -17,6 +17,7 @@ import {
   type TakeoverPriceMirror,
   type TakeoverPriceVariant,
 } from "./takeover-price.js";
+import { formatLocalProductSku } from "./local-product-sku.js";
 import { recordOwnPrice } from "./price-history/own-price-history.js";
 import { isOwnSaleActive } from "./own-sale.js";
 import {
@@ -515,8 +516,32 @@ export class ProductRepository extends Repository {
     actorUserId?: string,
   ): Promise<ProductDetail> {
     const primaryCategoryId = input.primaryCategoryId ?? input.categoryId;
+    const now = new Date();
+    // két egyidejű létrehozás (egy dupla kattintás) a Serializable tranzakcióban P2034-et kaphat: az egész tranzakció újrafut, és a cikkszám-sorozat új értéket ad (barracuda, #3450)
+    return retryOnSerializationConflict(() =>
+      this.createOnce(input, actorUserId, primaryCategoryId, now),
+    );
+  }
+
+  private createOnce(
+    input: CreateProductDto,
+    actorUserId: string | undefined,
+    primaryCategoryId: string | undefined,
+    now: Date,
+  ): Promise<ProductDetail> {
     return this.productDatabase.$transaction(
       async (transaction) => {
+        // a közös helyi cikkszám-sorozat (a beszerzési számla és az ajánlat-BOM is ezt használja): két út nem oszthat ki ugyanazt a kódot
+        const sequence =
+          (await transaction.$queryRaw`SELECT nextval('"LocalProductSkuSequence"') AS value`) as Array<{
+            value: bigint;
+          }>;
+        const sequenceValue = sequence[0]?.value;
+        if (sequenceValue === undefined)
+          throw new Error("LOCAL_PRODUCT_SKU_SEQUENCE_FAILED");
+        const sellingGrossPrice = input.sellingGrossPrice
+          ? new Prisma.Decimal(input.sellingGrossPrice)
+          : null;
         const product = await transaction.product.create({
           data: {
             name: input.name,
@@ -527,6 +552,10 @@ export class ProductRepository extends Repository {
             catalogAuthority: "ACROPORA",
             createdById: actorUserId,
             categoryId: primaryCategoryId,
+            stockTracked: input.stockTracked ?? true,
+            // a webshopot alapból kihagyja (Balázs, 2026-09-28); piszkozatként csak kifejezett kérésre kerül be, eladhatóvá soha nem magától
+            webshopExcluded: input.webshopDraft !== true,
+            webshopSellable: false,
             ...(primaryCategoryId
               ? {
                   categories: {
@@ -538,9 +567,35 @@ export class ProductRepository extends Repository {
                   },
                 }
               : {}),
+            variants: {
+              create: {
+                sku: formatLocalProductSku(sequenceValue),
+                unit: input.unit ?? "db",
+                vatRate:
+                  input.vatRate === undefined
+                    ? null
+                    : new Prisma.Decimal(input.vatRate),
+                ...(sellingGrossPrice
+                  ? { sellingGrossPrice, sellingPriceCurrency: "HUF" }
+                  : {}),
+              },
+            },
           },
           include: productInclude,
         });
+        const variant = product.variants[0];
+        // az árelőzmény ugyanabban a tranzakcióban, mint az ár-szerkesztőnél (a D2 szabálya): az első ár is előzmény
+        const history =
+          variant && sellingGrossPrice
+            ? await recordOwnPrice(transaction, {
+                productId: product.id,
+                variantId: variant.id,
+                currency: "HUF",
+                grossPrice: sellingGrossPrice,
+                saleGrossPrice: null,
+                observedAt: now,
+              })
+            : null;
 
         await transaction.domainEvent.create({
           data: {
@@ -549,13 +604,17 @@ export class ProductRepository extends Repository {
             aggregateType: "Product",
             aggregateId: product.id,
             actorUserId,
-            occurredAt: new Date(),
+            occurredAt: now,
             schemaVersion: 1,
             payload: {
               name: product.name,
               productType: product.type,
               origin: product.origin,
               catalogAuthority: product.catalogAuthority,
+              stockTracked: input.stockTracked ?? true,
+              webshopExcluded: input.webshopDraft !== true,
+              sku: variant?.sku ?? null,
+              priceHistory: history,
             } satisfies Prisma.JsonObject,
           },
         });
