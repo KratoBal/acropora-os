@@ -38,10 +38,12 @@ const BUSY_RETRY_MS = 60_000;
 const PREFIX: Record<ParcelSyncCarrier, string> = {
   gls: "GLS",
   foxpost: "FOXPOST",
+  mpl: "MPL",
 };
 const LABEL: Record<ParcelSyncCarrier, string> = {
   gls: "GLS",
   foxpost: "Foxpost",
+  mpl: "MPL",
 };
 
 /**
@@ -89,7 +91,9 @@ export function parcelStatusObserveConfig(
   const enabled =
     carrier === "foxpost"
       ? env.FOXPOST_STATUS_OBSERVE_ENABLED
-      : env.GLS_STATUS_OBSERVE_ENABLED;
+      : carrier === "mpl"
+        ? env.MPL_STATUS_OBSERVE_ENABLED
+        : env.GLS_STATUS_OBSERVE_ENABLED;
   if (enabled !== "true")
     return { enabled: false, intervalMs: 0, startupDelayMs: 0 };
   return {
@@ -151,7 +155,7 @@ export class ParcelStatusObserveScheduler
   }
 
   onModuleInit(): void {
-    for (const carrier of ["gls", "foxpost"] as const) {
+    for (const carrier of ["gls", "foxpost", "mpl"] as const) {
       let config: ParcelStatusObserveConfig;
       try {
         config = parcelStatusObserveConfig(process.env, carrier);

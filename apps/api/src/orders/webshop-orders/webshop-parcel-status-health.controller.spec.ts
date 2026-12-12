@@ -20,7 +20,11 @@ const carrier = (enabled: boolean) => ({
   lastReport: null,
 });
 const sync = {
-  carriers: { gls: carrier(false), foxpost: carrier(true) },
+  carriers: {
+    gls: carrier(false),
+    foxpost: carrier(true),
+    mpl: carrier(false),
+  },
   notifyCustomer: false,
 };
 const glsObserve = {
@@ -40,12 +44,21 @@ const glsObserve = {
   },
 };
 const nothing = { lastObserve: null, lastAttempt: null };
+const mplObserve = {
+  lastObserve: null,
+  lastAttempt: {
+    at: "2026-12-12T20:00:00.000Z",
+    outcome: "ok" as const,
+    errorCode: null,
+  },
+};
 
 describe("GET /health/parcel-status-sync", () => {
   const controller = new WebshopParcelStatusHealthController(
     { allapot: () => sync } as never,
     {
-      observeStatus: (c: string) => (c === "gls" ? glsObserve : nothing),
+      observeStatus: (c: string) =>
+        c === "gls" ? glsObserve : c === "mpl" ? mplObserve : nothing,
     } as never,
   );
 
@@ -55,6 +68,9 @@ describe("GET /health/parcel-status-sync", () => {
     assert.deepEqual(status.carriers.gls.lastAttempt, glsObserve.lastAttempt);
     assert.equal(status.carriers.foxpost.lastObserve, null);
     assert.equal(status.carriers.foxpost.lastAttempt, null);
+    // MPL (card 0588e52b): its own observer's report, next to its own sync fields
+    assert.deepEqual(status.carriers.mpl.lastAttempt, mplObserve.lastAttempt);
+    assert.equal(status.carriers.mpl.enabled, false);
   });
 
   it("the sync's own fields survive the merge", () => {

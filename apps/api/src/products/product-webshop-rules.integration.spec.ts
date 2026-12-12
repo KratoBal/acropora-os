@@ -24,6 +24,7 @@ const runIntegration = gate.mode !== "skip";
  */
 const PREFIX = `webshop-rules-${Date.now()}`;
 const CATEGORY = `${PREFIX}-cat`;
+const STORE_CATEGORY = `${PREFIX}-scat`;
 
 let sequence = 0;
 
@@ -32,7 +33,12 @@ interface Shape {
   price?: boolean;
   vat?: boolean;
   image?: boolean;
+  /** van elsődleges WEBSHOP-kategóriája (S2c: ez az előfeltétel) */
   category?: boolean;
+  /** a csali: csak a belső (UNAS-fa szerinti) elsődleges kategóriája van, webshop-kategóriája nincs */
+  internalCategory?: boolean;
+  /** a másik csali: van webshop-kategóriája, de NEM elsődleges */
+  storeNonPrimary?: boolean;
   slug?: boolean;
   activeVariant?: boolean;
   origin?: "LOCAL" | "UNAS";
@@ -50,6 +56,8 @@ async function newProduct(shape: Shape = {}) {
     vat = true,
     image = true,
     category = true,
+    internalCategory = false,
+    storeNonPrimary = false,
     slug = true,
     activeVariant = true,
     origin = "LOCAL",
@@ -86,6 +94,20 @@ async function newProduct(shape: Shape = {}) {
           }
         : {}),
       ...(category
+        ? {
+            storeCategories: {
+              create: { storeCategoryId: STORE_CATEGORY, isPrimary: true },
+            },
+          }
+        : {}),
+      ...(storeNonPrimary
+        ? {
+            storeCategories: {
+              create: { storeCategoryId: STORE_CATEGORY, isPrimary: false },
+            },
+          }
+        : {}),
+      ...(internalCategory
         ? {
             categories: {
               create: { categoryId: CATEGORY, isPrimary: true },
@@ -138,6 +160,13 @@ describe(
       await prisma.category.create({
         data: { id: CATEGORY, name: `${PREFIX} kategória`, slug: CATEGORY },
       });
+      await prisma.storeCategory.create({
+        data: {
+          id: STORE_CATEGORY,
+          name: `${PREFIX} webshop-kategória`,
+          slug: STORE_CATEGORY,
+        },
+      });
       // A CSALIK: aktív, de ár, ÁFA, kép, kategória és slug nélküli termékek, MINDEN teszt előtt. Egy teljes termék csak akkor tehető vásárolhatóvá, ha a tények kérdései a termék saját sorára
       // szűrnek: ha egy kérdés az egész táblán számolna, a csalik hiányát a teljes termékre is rámondaná.
       await newProduct({
@@ -161,6 +190,7 @@ describe(
         where: { id: { startsWith: PREFIX } },
       });
       await prisma.category.deleteMany({ where: { id: CATEGORY } });
+      await prisma.storeCategory.deleteMany({ where: { id: STORE_CATEGORY } });
       nincsMaradek([
         {
           nev: "a suite terméke a takarítás után",
@@ -177,6 +207,12 @@ describe(
         {
           nev: "a suite kategóriája a takarítás után",
           darab: await prisma.category.count({ where: { id: CATEGORY } }),
+        },
+        {
+          nev: "a suite webshop-kategóriája a takarítás után",
+          darab: await prisma.storeCategory.count({
+            where: { id: STORE_CATEGORY },
+          }),
         },
         {
           nev: "a suite domain eseménye a takarítás után",
@@ -200,7 +236,11 @@ describe(
         [{ price: false }, "eladási ár"],
         [{ vat: false }, "ÁFA-kulcs"],
         [{ image: false }, "képe"],
-        [{ category: false }, "kategóriája"],
+        [{ category: false }, "webshop-kategóriája"],
+        // a csali: a belső elsődleges kategória megvan, a webshop-kategória nincs: ez NEM elég (S2c)
+        [{ category: false, internalCategory: true }, "webshop-kategóriája"],
+        // a másik csali: van webshop-kategóriája, de nem elsődleges: ez sem elég
+        [{ category: false, storeNonPrimary: true }, "webshop-kategóriája"],
         [{ slug: false }, "slugja"],
         [{ activeVariant: false }, "aktív változata"],
       ];
@@ -228,7 +268,12 @@ describe(
         slug: false,
       });
       const refusal = await refusalOf(() => makeSellable(id));
-      for (const part of ["eladási ár", "képe", "kategóriája", "slugja"])
+      for (const part of [
+        "eladási ár",
+        "képe",
+        "webshop-kategóriája",
+        "slugja",
+      ])
         assert.ok(
           refusal?.detail.includes(part),
           `${part}: ${refusal?.detail}`,

@@ -27,14 +27,21 @@ export const GLS_DELIVERED_CODES_ENV = "GLS_DELIVERED_STATUS_CODES";
  * HDRECEIVE look like "received"), so its delivered codes are configuration too, EMPTY BY DEFAULT: the first real
  * parcels' observed codes and texts decide which one is "Címzett által átvéve".
  */
-export type ParcelSyncCarrier = "gls" | "foxpost";
+/**
+ * AND THE MPL PARCEL (card 0588e52b), the same way again: its tracking answers the last event (`c9`, MPL API v2 tracking pull), and
+ * which event means "delivered" is not in the documents the shop has, so `MPL_DELIVERED_STATUS_CODES` is EMPTY BY DEFAULT and the first
+ * real parcels are only observed.
+ */
+export type ParcelSyncCarrier = "gls" | "foxpost" | "mpl";
 export const DELIVERED_CODES_ENV: Record<ParcelSyncCarrier, string> = {
   gls: GLS_DELIVERED_CODES_ENV,
   foxpost: "FOXPOST_DELIVERED_STATUS_CODES",
+  mpl: "MPL_DELIVERED_STATUS_CODES",
 };
 const CARRIER_LABEL: Record<ParcelSyncCarrier, string> = {
   gls: "GLS",
   foxpost: "Foxpost",
+  mpl: "MPL",
 };
 
 /**
@@ -88,7 +95,9 @@ export const deliveredCodes = (
     (
       (carrier === "foxpost"
         ? env.FOXPOST_DELIVERED_STATUS_CODES
-        : env.GLS_DELIVERED_STATUS_CODES) ?? ""
+        : carrier === "mpl"
+          ? env.MPL_DELIVERED_STATUS_CODES
+          : env.GLS_DELIVERED_STATUS_CODES) ?? ""
     )
       .split(",")
       .map((code) => code.trim())
@@ -103,6 +112,7 @@ export const deliveredCodes = (
 export const HARMLESS_AFTER_DELIVERED_ENV: Record<ParcelSyncCarrier, string> = {
   gls: "GLS_HARMLESS_AFTER_DELIVERED_CODES",
   foxpost: "FOXPOST_HARMLESS_AFTER_DELIVERED_CODES",
+  mpl: "MPL_HARMLESS_AFTER_DELIVERED_CODES",
 };
 
 /** The harmless-after-delivery codes the environment names for the carrier: trimmed, empty entries dropped. */
@@ -114,7 +124,9 @@ export const harmlessAfterDeliveredCodes = (
     (
       (carrier === "foxpost"
         ? env.FOXPOST_HARMLESS_AFTER_DELIVERED_CODES
-        : env.GLS_HARMLESS_AFTER_DELIVERED_CODES) ?? ""
+        : carrier === "mpl"
+          ? env.MPL_HARMLESS_AFTER_DELIVERED_CODES
+          : env.GLS_HARMLESS_AFTER_DELIVERED_CODES) ?? ""
     )
       .split(",")
       .map((code) => code.trim())

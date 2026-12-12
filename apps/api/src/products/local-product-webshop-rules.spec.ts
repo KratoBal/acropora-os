@@ -18,7 +18,7 @@ const ready = (overrides: Partial<WebshopFacts> = {}): WebshopFacts => ({
   unpricedActiveVariants: 0,
   activeVariantsWithoutVat: 0,
   imageCount: 1,
-  hasPrimaryCategory: true,
+  hasPrimaryWebshopCategory: true,
   hasWebshopSlug: true,
   ...overrides,
 });
@@ -86,7 +86,7 @@ describe("webshopSellableVerdict", () => {
         unpricedActiveVariants: 1,
         activeVariantsWithoutVat: 1,
         imageCount: 0,
-        hasPrimaryCategory: false,
+        hasPrimaryWebshopCategory: false,
         hasWebshopSlug: false,
       }),
     );
@@ -96,7 +96,7 @@ describe("webshopSellableVerdict", () => {
       "bruttó eladási ár",
       "ÁFA-kulcs",
       "képe",
-      "elsődleges kategóriája",
+      "elsődleges webshop-kategóriája",
       "webshop-slugja",
     ])
       assert.ok(verdict.message.includes(part), `${part}: ${verdict.message}`);
@@ -122,7 +122,7 @@ describe("webshopSellableVerdict", () => {
       { unpricedActiveVariants: 1 },
       { activeVariantsWithoutVat: 1 },
       { imageCount: 0 },
-      { hasPrimaryCategory: false },
+      { hasPrimaryWebshopCategory: false },
       { hasWebshopSlug: false },
     ] as Array<Partial<WebshopFacts>>)
       assert.equal(
@@ -137,7 +137,7 @@ describe("webshopSellableVerdict", () => {
       webshopExcluded: true,
       activeVariantCount: 0,
       imageCount: 0,
-      hasPrimaryCategory: false,
+      hasPrimaryWebshopCategory: false,
       hasWebshopSlug: false,
     };
     assert.equal(
