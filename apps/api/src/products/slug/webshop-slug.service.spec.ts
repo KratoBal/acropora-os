@@ -21,7 +21,10 @@ import {
  * más termék (élő vagy régi) slugját elfogadja; egy versenyhelyzet nem számol újra.
  */
 function memoria(
-  termekek: Record<string, { name: string; primarySku: string | null }>,
+  termekek: Record<
+    string,
+    { name: string; primarySku: string | null; webshopExcluded?: boolean }
+  >,
 ) {
   const elo = new Map<string, string>();
   const regi = new Map<string, string>();
@@ -225,5 +228,60 @@ describe("changeSlug: az átirányítás (SEO P0 PR 6)", () => {
     const { m, s } = indulo();
     await s.changeSlug("p1", "pumpa", "u1");
     assert.deepEqual(await szabalyok(m), []);
+  });
+});
+
+/*
+  A LÉTREHOZÁSKORI SLUG (kártya 94f8e5d0; murena 70960). MI PIROSÍT: ha a webshopos (nem kizárt) termék létrehozáskor nem kap slugot;
+  ha a csak bolti (kizárt) termék kap, vagy WEBSHOP csatorna-sor keletkezik neki; ha egy tároló, amelyik nem mondja meg a kizártságot,
+  slugot ad; ha egy már sluggal bíró termék új slugot kap.
+*/
+describe("the slug of a newly created product", () => {
+  it("a webshop product gets its slug from the name at creation", async () => {
+    const m = memoria({
+      p1: {
+        name: "Tengeri só 25 kg",
+        primarySku: "ACR-L-1",
+        webshopExcluded: false,
+      },
+    });
+    const service = new WebshopSlugService(m.store);
+    assert.equal(await service.slugForNewProduct("p1"), "tengeri-so-25-kg");
+    assert.equal(m.elo.get("p1"), "tengeri-so-25-kg");
+  });
+
+  it("a shop-only product (webshopExcluded) gets no slug and no WEBSHOP listing", async () => {
+    const m = memoria({
+      p1: { name: "Vízmérés", primarySku: "ACR-L-2", webshopExcluded: true },
+    });
+    const service = new WebshopSlugService(m.store);
+    assert.equal(await service.slugForNewProduct("p1"), null);
+    assert.equal(m.elo.has("p1"), false);
+  });
+
+  it("a store that does not say whether the product is excluded gives no slug (the safe side)", async () => {
+    const m = memoria({ p1: { name: "Ozmóvíz", primarySku: "ACR-L-3" } });
+    const service = new WebshopSlugService(m.store);
+    assert.equal(await service.slugForNewProduct("p1"), null);
+    assert.equal(m.elo.has("p1"), false);
+  });
+
+  it("an unknown product gives no slug, and a product that already has one keeps it", async () => {
+    const m = memoria({
+      p1: { name: "Régi név", primarySku: "ACR-L-4", webshopExcluded: false },
+    });
+    const service = new WebshopSlugService(m.store);
+    assert.equal(await service.slugForNewProduct("nincs"), null);
+    m.elo.set("p1", "regi-nev");
+    assert.equal(await service.slugForNewProduct("p1"), "regi-nev");
+  });
+
+  it("a name taken by another product gets the SKU suffix, as the first request does", async () => {
+    const m = memoria({
+      p1: { name: "Ozmóvíz", primarySku: "ACR-L-5", webshopExcluded: false },
+    });
+    m.elo.set("masik", "ozmoviz");
+    const service = new WebshopSlugService(m.store);
+    assert.equal(await service.slugForNewProduct("p1"), "ozmoviz-acr-l-5");
   });
 });
