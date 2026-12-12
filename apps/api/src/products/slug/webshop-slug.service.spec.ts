@@ -131,6 +131,27 @@ describe("changeSlug (kézi csere)", () => {
     await assert.rejects(s.changeSlug("p2", "pumpa", "u1"), ConflictException);
   });
 
+  // A KIZÁRT TERMÉKNEK NINCS WEBSHOP-SLUGJA (kártya 94f8e5d0, S2). MI PIROSÍT: ha a csere egy csak bolti termékre WEBSHOP csatorna-sort írna; ha a kifejezetten nem kizárt, vagy a kizárást nem jelző tároló
+  // terméke nem cserélhetne (a régi tárolók és a UNAS-os termékek változatlanul mennek).
+  it("a kizárt termékre nem ír slugot, és semmit nem ír; a nem kizártra és a nem jelzőre megy", async () => {
+    const m = memoria({
+      kizart: { name: "Víz", primarySku: "K1", webshopExcluded: true },
+      nyitott: { name: "Pumpa", primarySku: "A1", webshopExcluded: false },
+      jeltelen: { name: "Szűrő", primarySku: "B1" },
+    });
+    const s = new WebshopSlugService(m.store);
+    await assert.rejects(
+      s.changeSlug("kizart", "viz", "u1"),
+      (error: unknown) =>
+        error instanceof ConflictException &&
+        /ki van zárva/.test(error.message),
+    );
+    assert.equal(m.elo.has("kizart"), false);
+    assert.deepEqual(m.elozmeny, []);
+    assert.equal(await s.changeSlug("nyitott", "pumpa", "u1"), "pumpa");
+    assert.equal(await s.changeSlug("jeltelen", "szuro", "u1"), "szuro");
+  });
+
   it("a termék a saját régi slugját visszakaphatja", async () => {
     const { m, s } = indulo();
     await s.changeSlug("p1", "uj-pumpa", "u1");

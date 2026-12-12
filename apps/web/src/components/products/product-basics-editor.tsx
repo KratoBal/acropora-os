@@ -59,6 +59,10 @@ export function ProductBasicsEditor({
     product.webshopSellable,
   );
   const [categories, setCategories] = useState<CatalogOption[]>([]);
+  // A MÁRKA (kártya 94f8e5d0, S2): a márka-lista a szerverről jön, és csak akkor megy a mentésbe, ha a választás változott (a többi mező mentése nem nyúl a márkához).
+  const currentBrandId = product.brand?.id ?? "";
+  const [brandId, setBrandId] = useState(currentBrandId);
+  const [brands, setBrands] = useState<CatalogOption[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -72,6 +76,14 @@ export function ProductBasicsEditor({
       })
       .catch(() => {
         if (active) setCategories([]);
+      });
+    void productApi
+      .brandOptions(token)
+      .then((options) => {
+        if (active) setBrands(options);
+      })
+      .catch(() => {
+        if (active) setBrands([]);
       });
     return () => {
       active = false;
@@ -91,6 +103,7 @@ export function ProductBasicsEditor({
           ? { description: leirasUres(description) ? null : description }
           : {}),
         primaryCategoryId: primaryCategoryId || null,
+        ...(brandId !== currentBrandId ? { brandId: brandId || null } : {}),
         webshopSellable,
       });
       setDescriptionEdited(false);
@@ -206,6 +219,25 @@ export function ProductBasicsEditor({
               {categories.map((category) => (
                 <option key={category.id} value={category.id}>
                   {category.label}
+                </option>
+              ))}
+            </PilotSelect>
+          </PilotFormField>
+          <PilotFormField
+            label="Márka"
+            htmlFor="product-brand"
+            help="A webshopban a márka gyűjteményébe kerül a termék."
+          >
+            <PilotSelect
+              id="product-brand"
+              value={brandId}
+              onChange={setBrandId}
+              disabled={busy}
+            >
+              <option value="">Nincs márka</option>
+              {brands.map((brand) => (
+                <option key={brand.id} value={brand.id}>
+                  {brand.label}
                 </option>
               ))}
             </PilotSelect>

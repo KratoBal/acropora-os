@@ -153,6 +153,15 @@ export class ProductService {
   async updateProduct(id: string, input: UpdateProductDto) {
     const product = await this.requireProduct(id);
     this.assertLocallyManaged(product);
+    // AZ ISMERETLEN MÁRKA 400, nem az idegenkulcs-hiba 500-a (kártya 94f8e5d0, S2): a márka-választó a márka-listából kínál, de a szerver nem bízhat a hívóban. A `null` törli a márkát.
+    if (typeof input.brandId === "string") {
+      const brands = await this.products.listBrandOptions();
+      if (!brands.some((brand) => brand.id === input.brandId))
+        throw new BadRequestException({
+          code: "PRODUCT_BRAND_NOT_FOUND",
+          message: "Ilyen márka nincs a márkalistában.",
+        });
+    }
     return this.products
       .update(
         id,

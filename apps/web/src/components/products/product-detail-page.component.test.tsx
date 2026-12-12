@@ -16,6 +16,7 @@ const api = vi.hoisted(() => ({
   updateExtension: vi.fn(),
   update: vi.fn(),
   categoryOptions: vi.fn(),
+  brandOptions: vi.fn(),
   /*
     A SZALLITASI PROFIL LEKERESE IS A DUPLA RESZE, KULONBEN A LAP ELHASAL.
 
@@ -311,6 +312,7 @@ describe("ProductDetailPage mirror ownership", () => {
     api.detail.mockResolvedValue(detail);
     api.updateExtension.mockResolvedValue(detail.variants[0]!.extension);
     api.categoryOptions.mockResolvedValue([]);
+    api.brandOptions.mockResolvedValue([]);
   });
 
   /*

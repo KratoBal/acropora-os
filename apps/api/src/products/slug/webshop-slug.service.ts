@@ -160,6 +160,13 @@ export class WebshopSlugService {
       throw new BadRequestException(
         `slug: lowercase letters, digits and single hyphens, at most ${SLUG_MAX} characters`,
       );
+    // A CSAK BOLTI TERMÉKNEK NINCS WEBSHOP-SLUGJA (kártya 94f8e5d0, S2): egy kizárt termékre írt slug WEBSHOP csatorna-sort hozna létre, és azt a webshopba vinné. Ha a tároló nem mondja meg
+    // kifejezetten, hogy kizárt, a csere megy (a UNAS-os termékeké és a régi tárolóké változatlan).
+    const alap = await this.store.basis(productId);
+    if (alap?.webshopExcluded === true)
+      throw new ConflictException(
+        "A termék ki van zárva a webshopból, ezért nincs webshop-slugja. Előbb vedd fel a webshopra.",
+      );
     const regi = await this.store.currentSlug(productId);
     if (regi === newSlug) return newSlug;
     const gazda = await this.store.owner(newSlug);

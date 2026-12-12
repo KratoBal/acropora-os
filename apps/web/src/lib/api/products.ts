@@ -236,6 +236,14 @@ export const productApi = {
       { method: "PUT", body: JSON.stringify({ stockTracked }) },
     );
   },
+  /** A webshop-slug kézi cseréje (kártya 94f8e5d0, S2): a régi cím előzménybe kerül és átirányítást kap; kizárt termékre és foglalt slugra 409. */
+  setWebshopSlug(token: string, id: string, slug: string) {
+    return apiRequest<{ slug: string }>(
+      `/products/${encodeURIComponent(id)}/webshop-slug`,
+      token,
+      { method: "PUT", body: JSON.stringify({ slug }) },
+    );
+  },
   /**
    * Az OS-ben felvett termék webshopra felvétele (`excluded: false`) vagy kizárása (kártya 94f8e5d0, S1): vásárolható vagy már kivetített terméket nem lehet kizárni, a szerver 409-et ad, és az
    * üzenete az OK (a felület kiírja).

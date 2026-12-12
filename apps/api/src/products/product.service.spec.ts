@@ -1117,6 +1117,32 @@ describe("ProductService webshop switches", () => {
     );
   });
 
+  // A MÁRKA (S2): MI PIROSÍT: ha az ismeretlen márka az idegenkulcs-hiba 500-ával menne; ha a `null` (törlés) vagy az ismert márka nem menne át; ha az ellenőrzés a márka nélküli mentést is megállítaná.
+  it("answers an unknown brand with 400, and lets a known brand, a cleared brand and no brand through", async () => {
+    const written: unknown[] = [];
+    const repository = {
+      findById: async (id: string) => ({ id, catalogAuthority: "ACROPORA" }),
+      listBrandOptions: async () => [{ id: "brand-1", label: "Red Sea" }],
+      update: async (_id: string, input: unknown) => {
+        written.push(input);
+        return { id: "p1" };
+      },
+    } as unknown as ProductRepository;
+    const service = new ProductService(repository);
+    await assert.rejects(
+      () => service.updateProduct("p1", { brandId: "nincs-ilyen" }),
+      (error: unknown) =>
+        error instanceof BadRequestException &&
+        (error.getResponse() as { code: string }).code ===
+          "PRODUCT_BRAND_NOT_FOUND",
+    );
+    assert.deepEqual(written, []);
+    await service.updateProduct("p1", { brandId: "brand-1" });
+    await service.updateProduct("p1", { brandId: null });
+    await service.updateProduct("p1", { name: "Csak név" });
+    assert.equal(written.length, 3);
+  });
+
   it("answers a purchasable switch the rule refuses with 409 and the reason, not 500", async () => {
     await assert.rejects(
       () =>

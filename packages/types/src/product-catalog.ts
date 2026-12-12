@@ -266,6 +266,8 @@ export interface ProductUpdateInput {
   name?: string;
   description?: string | null;
   primaryCategoryId?: string | null;
+  /** A márka (kártya 94f8e5d0, S2): `null` törli; ismeretlen azonosítóra a szerver 400-at ad. */
+  brandId?: string | null;
   /**
    * A SAJÁT webshopunkban megvásárolható-e. A felületen "Vásárolható".
    *
