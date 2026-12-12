@@ -473,7 +473,8 @@ export interface WebshopOrderDetail {
   shipping: {
     method: string | null;
     storePickup: boolean;
-    carrier: "FOXPOST" | "GLS" | null;
+    /** `MPL`: the Magyar Posta's own MPL (card 0588e52b). */
+    carrier: "FOXPOST" | "GLS" | "MPL" | null;
     pickupPoint: {
       id: string | null;
       name: string;
@@ -482,8 +483,9 @@ export interface WebshopOrderDetail {
       kind: WebshopPointKind | null;
       /**
        * A Foxpost-pont típusa a vevő szavaival (`foxpostPointType`): „FOXPOST
-       * automata”, „Packeta Z-BOX”, „Packeta Z-Pont / átvevőhely”. GLS-nél és
-       * típus nélkül `null`.
+       * automata”, „Packeta Z-BOX”, „Packeta Z-Pont / átvevőhely”. MPL-nél a
+       * pont fajtája (`mplPointType`): „Posta”, „MPL Postapont”, „MPL
+       * csomagautomata”. GLS-nél és típus nélkül `null`.
        */
       type: string | null;
     } | null;
@@ -678,7 +680,7 @@ export type WebshopParcelSize = (typeof WEBSHOP_PARCEL_SIZES)[number];
  * ilyenkor új csomag csak kifejezett feloldás után indítható.
  */
 export interface WebshopOrderParcel {
-  carrier: "FOXPOST" | "GLS";
+  carrier: "FOXPOST" | "GLS" | "MPL";
   /** A fuvarozói referencia: a rendelésszám. */
   reference: string;
   parcelNumber: string | null;
@@ -717,8 +719,36 @@ export interface WebshopOrderParcelResult {
 }
 
 export interface WebshopOrderParcelCreate {
-  /** Csak Foxpostnál; ha nincs, a szállító alapértéke. */
+  /**
+   * Foxpostnál: ha nincs, a szállító alapértéke. MPL-nél kötelező, és
+   * legfeljebb L (`WEBSHOP_MPL_PARCEL_SIZES`: az MPL mérete S, M vagy L).
+   * GLS-nél nem megy.
+   */
   size?: WebshopParcelSize;
+  /** A csomag súlya kg-ban: csak MPL-nél, és ott kötelező. */
+  weightKg?: number;
+}
+
+/** Az MPL méretei (a Posta `Item.size`: S, M, L): az XL-nek nincs MPL-mérete (card 0588e52b). */
+export const WEBSHOP_MPL_PARCEL_SIZES = ["xs", "s", "m", "l"] as const;
+/** Az MPL-csomag súlyának határai kg-ban (a kliens is ezt kéri). */
+export const WEBSHOP_MPL_WEIGHT_MIN_KG = 0.1;
+export const WEBSHOP_MPL_WEIGHT_MAX_KG = 40;
+
+/**
+ * AZ MPL-PONT FAJTÁJA A VEVŐ SZAVAIVAL, ahogy a webshop tárolta (commerce #978): a Posta típusa (PM posta, PP Postapont, CS automata),
+ * vagy ha az nincs, a pont fajtája (postapont, locker). Ismeretlennél `null`.
+ */
+export function mplPointType(
+  servicePointType: unknown,
+  kind: unknown,
+): string | null {
+  if (servicePointType === "PM") return "Posta";
+  if (servicePointType === "PP") return "MPL Postapont";
+  if (servicePointType === "CS" || kind === "locker")
+    return "MPL csomagautomata";
+  if (kind === "postapont") return "MPL Postapont";
+  return null;
 }
 
 /** Egy tételművelet (Rendelések, 6. PR). */

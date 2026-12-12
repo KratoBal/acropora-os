@@ -47,6 +47,8 @@ export interface CreateWebshopParcelInput {
   recipient: { name: string; phone: string; email: string };
   destination: ParcelDestination;
   size?: ParcelSize;
+  /** MPL only: the weight in kg (the Posta asks it; card 0588e52b). */
+  weightKg?: number;
   codHuf?: number;
   /** Az utanvet hivatkozasa (a szamla sorszama), a szallitonak tovabbadva. */
   codReference?: string;
@@ -134,6 +136,7 @@ export class WebshopParcelService {
         recipient: input.recipient,
         destination: input.destination,
         ...(input.size ? { size: input.size } : {}),
+        ...(input.weightKg !== undefined ? { weightKg: input.weightKg } : {}),
         ...(input.codHuf ? { codHuf: input.codHuf } : {}),
         ...(input.codReference ? { codReference: input.codReference } : {}),
         ...(input.labelContent ? { labelContent: input.labelContent } : {}),

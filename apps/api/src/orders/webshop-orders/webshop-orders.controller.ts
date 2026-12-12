@@ -593,7 +593,11 @@ export class WebshopOrdersController {
     @Body() body: WebshopOrderParcelCreateDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.parcels.create(id, body.size, user);
+    return this.parcels.create(
+      id,
+      { size: body.size, weightKg: body.weightKg },
+      user,
+    );
   }
 
   /** A címke: a meglévő csomagé, újranyomtatáshoz is. */

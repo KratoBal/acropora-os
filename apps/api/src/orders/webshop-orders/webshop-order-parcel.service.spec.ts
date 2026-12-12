@@ -169,7 +169,7 @@ function setup(
 describe("WebshopOrderParcelService", () => {
   it("creates the parcel from the order, then asks the webshop for the shipped mail", async () => {
     const { created, notices, service } = setup({ invoice: ISSUED });
-    const result = await service.create("order_38", "m", USER);
+    const result = await service.create("order_38", { size: "m" }, USER);
     assert.deepEqual(created, [
       {
         commerceOrderId: "order_38",
@@ -206,7 +206,7 @@ describe("WebshopOrderParcelService", () => {
       "https://track.example/?code={parcelNumber}";
     try {
       const { notices, service } = setup({ invoice: ISSUED });
-      await service.create("order_38", "m", USER);
+      await service.create("order_38", { size: "m" }, USER);
       assert.equal(
         notices[0]?.tracking_url,
         "https://track.example/?code=CLFOX0000012345",
@@ -267,7 +267,7 @@ describe("WebshopOrderParcelService", () => {
         ],
       } as unknown as MedusaOrderDetailRow,
     });
-    await service.create("order_38", undefined, USER);
+    await service.create("order_38", {}, USER);
     assert.deepEqual(
       [created[0]!.codHuf, created[0]!.codReference, created[0]!.labelContent],
       [20840, "E-1", "Rendelés #38"],
@@ -286,7 +286,7 @@ describe("WebshopOrderParcelService", () => {
         metadata: { acropora_carrier_note: "Csengess kétszer" },
       } as unknown as MedusaOrderDetailRow,
     });
-    await service.create("order_38", undefined, USER);
+    await service.create("order_38", {}, USER);
     assert.deepEqual(
       [created[0]!.labelContent, created[0]!.courierNote],
       ["Rendelés #38 · Csengess kétszer", "Csengess kétszer"],
@@ -298,7 +298,7 @@ describe("WebshopOrderParcelService", () => {
       invoice: ISSUED,
       parcelNumber: "STUB-FOXPOST-1",
     });
-    const result = await service.create("order_38", undefined, USER);
+    const result = await service.create("order_38", {}, USER);
     assert.deepEqual(notices, []);
     assert.deepEqual(result.notice, { sent: false, reason: "stub" });
   });
@@ -308,7 +308,7 @@ describe("WebshopOrderParcelService", () => {
       invoice: ISSUED,
       noticeError: new Error("HTTP 503"),
     });
-    const result = await service.create("order_38", undefined, USER);
+    const result = await service.create("order_38", {}, USER);
     assert.equal(created.length, 1);
     assert.deepEqual(result.order, { id: "order_38" });
     assert.deepEqual(result.notice, { sent: false, reason: "failed" });
@@ -320,7 +320,7 @@ describe("WebshopOrderParcelService", () => {
       { ...ISSUED, status: "DRAFT" as const, number: null },
     ]) {
       const { created, service } = setup({ invoice });
-      await assert.rejects(service.create("order_38", undefined, USER), {
+      await assert.rejects(service.create("order_38", {}, USER), {
         status: 409,
         message: "Előbb állítsd ki a számlát.",
       });
@@ -342,7 +342,7 @@ describe("WebshopOrderParcelService", () => {
         ],
       } as unknown as MedusaOrderDetailRow,
     });
-    await assert.rejects(service.create("order_38", undefined, USER), {
+    await assert.rejects(service.create("order_38", {}, USER), {
       status: 409,
       message:
         "Előre utalásnál a számla az utalás beérkezése után állítható ki; a csomag utána adható fel.",
@@ -354,7 +354,7 @@ describe("WebshopOrderParcelService", () => {
     const { created, service } = setup({
       external: { id: "ext_1", number: "E-ACR-2026-77" },
     });
-    await service.create("order_38", undefined, USER);
+    await service.create("order_38", {}, USER);
     assert.equal(created.length, 1);
   });
 
@@ -366,7 +366,7 @@ describe("WebshopOrderParcelService", () => {
     const { created, service } = setup({
       external: { id: "ext_2", number: "E-ACR-2026-78", kindCode: "ES" },
     });
-    await assert.rejects(service.create("order_38", undefined, USER), {
+    await assert.rejects(service.create("order_38", {}, USER), {
       status: 409,
     });
     assert.equal(created.length, 0);
@@ -382,7 +382,7 @@ describe("WebshopOrderParcelService", () => {
         paid_at: null,
       },
     });
-    await assert.rejects(service.create("order_38", undefined, USER), {
+    await assert.rejects(service.create("order_38", {}, USER), {
       status: 409,
       message: /fizetési link kifizetése után/,
     });
@@ -394,13 +394,10 @@ describe("WebshopOrderParcelService", () => {
       invoice: ISSUED,
       createError: new CarrierError("DUPLICATE", "foxpost"),
     });
-    await assert.rejects(
-      duplicate.service.create("order_38", undefined, USER),
-      {
-        status: 409,
-        message: /már tartozik csomag/,
-      },
-    );
+    await assert.rejects(duplicate.service.create("order_38", {}, USER), {
+      status: 409,
+      message: /már tartozik csomag/,
+    });
     const point = setup({
       invoice: ISSUED,
       createError: new CarrierError(
@@ -410,7 +407,7 @@ describe("WebshopOrderParcelService", () => {
       ),
     });
     await assert.rejects(
-      point.service.create("order_38", undefined, USER),
+      point.service.create("order_38", {}, USER),
       (error) => {
         assert.equal((error as { status: number }).status, 422);
         assert.doesNotMatch((error as Error).message, /raw provider text/);
@@ -426,10 +423,9 @@ describe("WebshopOrderParcelService", () => {
       invoice: ISSUED,
       createError: new CarrierError("UNEXPECTED_RESPONSE", "foxpost", keys),
     });
-    await assert.rejects(
-      unexpected.service.create("order_38", undefined, USER),
-      { status: 503 },
-    );
+    await assert.rejects(unexpected.service.create("order_38", {}, USER), {
+      status: 503,
+    });
     assert.deepEqual(unexpected.recorded, [
       {
         userId: "user_1",
@@ -444,7 +440,7 @@ describe("WebshopOrderParcelService", () => {
       invoice: ISSUED,
       createError: new CarrierError("DUPLICATE", "foxpost", "x"),
     });
-    await assert.rejects(other.service.create("order_38", undefined, USER), {
+    await assert.rejects(other.service.create("order_38", {}, USER), {
       status: 409,
     });
     assert.deepEqual(other.recorded, []);
@@ -468,7 +464,7 @@ describe("WebshopOrderParcelService", () => {
         "k".repeat(900),
       ),
     });
-    await assert.rejects(long.service.create("order_38", undefined, USER), {
+    await assert.rejects(long.service.create("order_38", {}, USER), {
       status: 503,
     });
     assert.equal((long.recorded[0]!.detail as string).length, 500);
@@ -479,7 +475,7 @@ describe("WebshopOrderParcelService", () => {
       auditError: new Error("db down"),
     });
     await assert.rejects(
-      failing.service.create("order_38", undefined, USER),
+      failing.service.create("order_38", {}, USER),
       (error) => {
         assert.equal((error as { status: number }).status, 503);
         assert.doesNotMatch((error as Error).message, /db down/);
@@ -503,5 +499,90 @@ describe("WebshopOrderParcelService", () => {
       status: 409,
     });
     assert.deepEqual(refused.calls, ["release order_38"]);
+  });
+});
+
+/*
+  AN MPL PARCEL (card 0588e52b, slice d1). MI PIROSÍT: az MPL-csomag súly vagy MPL-méret nélkül, vagy XL-lel a szállítóig jut; a súly
+  nem megy tovább; a webshop "Feladtuk" levelét MPL-lel is kérjük, holott a webshop ma csak Foxpostot és GLS-t ismer benne.
+*/
+describe("WebshopOrderParcelService, MPL", () => {
+  const MPL_ORDER = {
+    ...ORDER,
+    shipping_methods: [
+      {
+        name: "MPL Postapont",
+        data: {
+          mpl_pickup_point: {
+            id: "PP-77",
+            kind: "postapont",
+            service_point_type: "PP",
+            name: "MOL Teréz krt.",
+            zip: "1062",
+            city: "Budapest",
+            street: "Teréz krt. 51.",
+          },
+        },
+      },
+    ],
+  } as unknown as MedusaOrderDetailRow;
+
+  it("asks the weight and an MPL size before the carrier is called", async () => {
+    for (const request of [
+      {},
+      { size: "m" as const },
+      { weightKg: 2 },
+      { size: "xl" as const, weightKg: 2 },
+      { size: "m" as const, weightKg: 0.05 },
+    ]) {
+      const { created, service } = setup({
+        invoice: ISSUED,
+        order: MPL_ORDER,
+        parcelNumber: "PB1",
+      });
+      await assert.rejects(service.create("order_38", request, USER), {
+        name: "UnprocessableEntityException",
+      });
+      assert.deepEqual(created, []);
+    }
+  });
+
+  it("sends the weight and the size to the carrier, and no shipped mail is asked of the webshop", async () => {
+    const { created, notices, service } = setup({
+      invoice: ISSUED,
+      order: MPL_ORDER,
+      parcelNumber: "PB123",
+    });
+    const result = await service.create(
+      "order_38",
+      { size: "m", weightKg: 2.5 },
+      USER,
+    );
+    assert.equal(created.length, 1);
+    assert.equal(created[0]!.carrier, "mpl");
+    assert.equal(created[0]!.size, "m");
+    assert.equal(created[0]!.weightKg, 2.5);
+    assert.deepEqual(created[0]!.destination, {
+      kind: "point",
+      pointId: "PP-77",
+      pointKind: "postapont",
+      postaPointType: "PP",
+      pointAddress: {
+        zip: "1062",
+        city: "Budapest",
+        address: "Teréz krt. 51.",
+      },
+    });
+    assert.deepEqual(notices, []);
+    assert.deepEqual(result.notice, {
+      sent: false,
+      reason: "carrier_not_supported",
+    });
+  });
+
+  it("a Foxpost parcel still sends no weight", async () => {
+    const { created, service } = setup({ invoice: ISSUED });
+    await service.create("order_38", { size: "m", weightKg: 2.5 }, USER);
+    assert.equal(created[0]!.weightKg, undefined);
   });
 });

@@ -1381,6 +1381,68 @@ describe("WebshopOrderDetailPage", () => {
     open.mockRestore();
   });
 
+  // card 0588e52b: an MPL parcel needs the weight and an MPL size before it goes, and the order shows MPL with its point's kind
+  it("an MPL order: named MPL with its point's kind; the parcel needs an MPL size and the weight, and both go", async () => {
+    const mplOrder = {
+      ...invoiced,
+      shipping: {
+        ...invoiced.shipping,
+        carrier: "MPL" as const,
+        pickupPoint: {
+          id: "PP-77",
+          name: "MOL Teréz krt.",
+          address: "1062 Budapest, Teréz krt. 51.",
+          kind: null,
+          type: "MPL Postapont",
+        },
+      },
+    };
+    api.detail.mockResolvedValue(mplOrder);
+    api.createParcel.mockResolvedValue({
+      order: withParcel({}),
+      notice: { sent: false, reason: "carrier_not_supported" },
+    });
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    const card = await screen.findByRole("region", { name: "Szállítás" });
+    expect(within(card).getByText("MPL · MPL Postapont")).toBeTruthy();
+    const button = within(card).getByRole("button", {
+      name: "Csomag feladása",
+    }) as HTMLButtonElement;
+    const sizes = within(card).getByRole("combobox", {
+      name: "Csomagméret",
+    }) as HTMLSelectElement;
+    // MPL has no XL
+    expect(Array.from(sizes.options).map((o) => o.value)).toEqual([
+      "",
+      "xs",
+      "s",
+      "m",
+      "l",
+    ]);
+    expect(button.disabled).toBe(true);
+    fireEvent.change(sizes, { target: { value: "m" } });
+    expect(button.disabled).toBe(true);
+    const weight = within(card).getByRole("textbox", {
+      name: "Csomag súlya kilogrammban",
+    });
+    fireEvent.change(weight, { target: { value: "45" } });
+    expect(button.disabled).toBe(true);
+    fireEvent.change(weight, { target: { value: "2,5" } });
+    expect(button.disabled).toBe(false);
+    fireEvent.click(button);
+    await vi.waitFor(() =>
+      expect(api.createParcel).toHaveBeenCalledWith(
+        "token",
+        "order_38",
+        "m",
+        2.5,
+      ),
+    );
+    expect((await within(card).findByRole("status")).textContent).toMatch(
+      /ezt a szállítót még nem ismeri/,
+    );
+  });
+
   it("a carrier refusal stays in the card", async () => {
     api.detail.mockResolvedValue(invoiced);
     api.createParcel.mockRejectedValue(
