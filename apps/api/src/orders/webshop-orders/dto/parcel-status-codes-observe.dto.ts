@@ -7,8 +7,8 @@ import {
 } from "../parcel-status-codes.js";
 
 export class ParcelStatusCodesObserveQueryDto {
-  @IsIn(["foxpost", "gls"])
-  carrier!: "foxpost" | "gls";
+  @IsIn(["foxpost", "gls", "mpl"])
+  carrier!: "foxpost" | "gls" | "mpl";
 
   /** how many of the newest settled parcels to ask about; each is one tracking call */
   @Type(() => Number)

@@ -765,3 +765,105 @@ describe("the latest event decides the closing", () => {
     assert.equal(deliveredNow([], delivered), false);
   });
 });
+
+/*
+  THE MPL PARCEL (card 0588e52b). MI PIROSÍT: az MPL a GLS vagy a Foxpost kézbesített vagy ártalmatlan kódjait, kapcsolóját vagy idejét
+  olvassa (a kétirányú elágazás csendben a GLS-ére esik); a saját listája nem zárja le a rendelést.
+*/
+describe("the MPL parcel status", () => {
+  const closable = { status: "out_for_delivery", next: ["closed"] };
+  it("MPL has its own delivered and harmless codes; neither the GLS nor the Foxpost list closes an MPL order", async () => {
+    assert.deepEqual(
+      [
+        ...deliveredCodes(
+          { MPL_DELIVERED_STATUS_CODES: " KEZB, ATVETT " },
+          "mpl",
+        ),
+      ].sort(),
+      ["ATVETT", "KEZB"],
+    );
+    assert.equal(
+      deliveredCodes(
+        {
+          GLS_DELIVERED_STATUS_CODES: "KEZB",
+          FOXPOST_DELIVERED_STATUS_CODES: "KEZB",
+        },
+        "mpl",
+      ).size,
+      0,
+    );
+    assert.deepEqual(
+      [
+        ...harmlessAfterDeliveredCodes(
+          { MPL_HARMLESS_AFTER_DELIVERED_CODES: "UTO" },
+          "mpl",
+        ),
+      ],
+      ["UTO"],
+    );
+    assert.equal(
+      harmlessAfterDeliveredCodes(
+        { GLS_HARMLESS_AFTER_DELIVERED_CODES: "UTO" },
+        "mpl",
+      ).size,
+      0,
+    );
+    const others = fake({ o1: [event("KEZB")] }, { o1: closable });
+    const observed = await syncParcelStatuses(
+      others,
+      { GLS_DELIVERED_STATUS_CODES: "KEZB" },
+      NOW,
+      "mpl",
+    );
+    assert.deepEqual(
+      [others.transitions, observed.carrier, observed.configuredCodes],
+      [[], "mpl", []],
+    );
+    const own = fake({ o1: [event("KEZB")] }, { o1: closable });
+    const closed = await syncParcelStatuses(
+      own,
+      { MPL_DELIVERED_STATUS_CODES: "KEZB" },
+      NOW,
+      "mpl",
+    );
+    assert.equal(own.transitions.length, 1);
+    assert.deepEqual(closed.configuredCodes, ["KEZB"]);
+  });
+
+  it("MPL has its own switch and timing; the GLS and Foxpost switches do not turn it on", () => {
+    assert.equal(
+      parcelStatusSyncConfig(
+        {
+          GLS_STATUS_SYNC_ENABLED: "true",
+          FOXPOST_STATUS_SYNC_ENABLED: "true",
+        },
+        "mpl",
+      ).enabled,
+      false,
+    );
+    const on = parcelStatusSyncConfig(
+      {
+        MPL_STATUS_SYNC_ENABLED: "true",
+        MPL_STATUS_SYNC_INTERVAL_MINUTES: "120",
+        MPL_STATUS_SYNC_STARTUP_DELAY_MINUTES: "3",
+        GLS_STATUS_SYNC_INTERVAL_MINUTES: "720",
+      },
+      "mpl",
+    );
+    assert.deepEqual(
+      [on.enabled, on.intervalMs, on.startupDelayMs],
+      [true, 120 * 60_000, 3 * 60_000],
+    );
+    assert.throws(
+      () =>
+        parcelStatusSyncConfig(
+          {
+            MPL_STATUS_SYNC_ENABLED: "true",
+            MPL_STATUS_SYNC_INTERVAL_MINUTES: "5",
+          },
+          "mpl",
+        ),
+      /MPL_STATUS_SYNC_INTERVAL_INVALID/,
+    );
+  });
+});
