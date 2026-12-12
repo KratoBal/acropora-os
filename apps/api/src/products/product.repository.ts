@@ -1120,7 +1120,9 @@ export class ProductRepository extends Repository {
 
   /**
    * A HELYI TERMÉK KÉSZLETKEZELÉSE (kártya 94f8e5d0, acrobot 71040): a szabály a tényekből dönt (`stockTrackingVerdict`), nemnél `StockRuleConflict` és semmi nem íródik; `null`, ha a termék nincs.
-   * Egy Serializable tranzakcióban, mert a tények és az írás közé nem férhet készletmozgás.
+   * Egy Serializable tranzakcióban: a tények és az írás közé a SERIALIZABLE írók (a Postgres SSI csak Serializable tranzakciók között fogja meg az ütközést) nem férhetnek. Egy READ COMMITTED
+   * pénztári eladás vagy leltár-mozgás a tényolvasás után beszúrhat egy sort, és a kapcsoló ezt nem látja (barracuda, #3457): az ablak egy kattintás és egy közben lefutó eladás. A termék-sor
+   * `FOR UPDATE` zárja csak akkor védene, ha a mozgás-írók is zárolnák a sort; ezt előbb mérni kell.
    */
   setStockTracked(
     productId: string,

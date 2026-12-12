@@ -89,6 +89,8 @@ describe("stockTrackingVerdict", () => {
       stockTrackingVerdict(local({ movementLines: 1 }), true, false),
       stockTrackingVerdict(local({ posSaleLines: 1 }), false, true),
       unitChangeVerdict(local({ hasNonZeroStock: true })),
+      unitChangeVerdict(local({ movementLines: 1 })),
+      unitChangeVerdict(local({ posSaleLines: 1 })),
       unitChangeVerdict(local({ origin: "UNAS" })),
     ];
     for (const verdict of refusals) {
@@ -105,11 +107,25 @@ describe("stockTrackingVerdict", () => {
 });
 
 describe("unitChangeVerdict", () => {
-  it("is free on an empty product and refused with stock or reservation", () => {
+  it("is free only on an untouched product: stock, a movement or a till sale each refuse it", () => {
     assert.equal(unitChangeVerdict(local()).allowed, true);
-    // a mozgás maga nem akadály: a mozgás-sor a saját egységét hordozza, a készlet nulla
-    assert.equal(unitChangeVerdict(local({ movementLines: 5 })).allowed, true);
-    const refused = unitChangeVerdict(local({ hasNonZeroStock: true }));
-    assert.ok(!refused.allowed && refused.code === "HAS_STOCK");
+    const code = (facts: LocalProductFacts) => {
+      const verdict = unitChangeVerdict(facts);
+      return verdict.allowed ? "ok" : verdict.code;
+    };
+    assert.equal(code(local({ hasNonZeroStock: true })), "HAS_STOCK");
+    // a nullára fogyott, de mozgással bíró termék mértékegysége sem írható át (acrobot 71080): a régi mozgás-sorok a régi egységben állnak
+    assert.equal(code(local({ movementLines: 5 })), "HAS_MOVEMENTS");
+    // a pénztári eladás sorai is az egységgel értendők
+    assert.equal(code(local({ posSaleLines: 1 })), "HAS_SALES");
+    // a készlet szól először, aztán a mozgás, aztán az eladás
+    assert.equal(
+      code(local({ hasNonZeroStock: true, movementLines: 1, posSaleLines: 1 })),
+      "HAS_STOCK",
+    );
+    assert.equal(
+      code(local({ movementLines: 1, posSaleLines: 1 })),
+      "HAS_MOVEMENTS",
+    );
   });
 });

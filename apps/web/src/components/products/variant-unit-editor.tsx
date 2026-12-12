@@ -6,8 +6,8 @@ import { useState } from "react";
 import { productApi } from "@/lib/api/products";
 
 /**
- * A VÁLTOZAT MÉRTÉKEGYSÉGE (kártya 94f8e5d0, acrobot 71040). Csak az OS-ben felvett terméken jelenik meg, és csak készlet nélkül menthető: ha a terméknek van készlete vagy foglalása, a szerver
- * 409-cel utasítja el, és az üzenete az OK (a mennyiség a régi egységben van), szó szerint kiírva.
+ * A VÁLTOZAT MÉRTÉKEGYSÉGE (kártya 94f8e5d0, acrobot 71040 és 71080). Csak az OS-ben felvett terméken jelenik meg, és csak érintetlen terméken menthető: ha a terméknek van készlete vagy foglalása,
+ * volt készletmozgása, vagy eladták a pénztárban, a szerver 409-cel utasítja el, és az üzenete az OK (a régi sorok a régi egységben állnak), szó szerint kiírva.
  */
 export function VariantUnitEditor({
   productId,
@@ -62,7 +62,7 @@ export function VariantUnitEditor({
         <div className="space-y-3">
           <PilotFormField
             label="Mértékegység"
-            help="Legfeljebb 16 karakter. Csak készlet nélkül írható át."
+            help="Legfeljebb 16 karakter. Csak addig írható át, amíg a terméknek nem volt készlete, készletmozgása és pénztári eladása."
           >
             <PilotInput
               aria-label="Mértékegység"

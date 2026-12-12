@@ -294,6 +294,36 @@ describe(
       assert.equal(unchanged?.unit, "db");
     });
 
+    // A MÉRTÉKEGYSÉG A MOZGÁST ÉS A PÉNZTÁRI ELADÁST IS TILTJA (acrobot 71080): a régi sorok mennyisége a régi egységben áll, és az újjal olvasódna
+    it("refuses a unit change once the variant had a stock movement, even with zero stock", async () => {
+      const { id, variantId } = await newProduct(true);
+      await addStock(variantId, "0", "0");
+      await addMovement(variantId);
+      assert.equal(
+        await refusalOf(() => repository.setVariantUnit(id, variantId, "l")),
+        "HAS_MOVEMENTS",
+      );
+      const stored = await prisma.productVariant.findUnique({
+        where: { id: variantId },
+        select: { unit: true },
+      });
+      assert.equal(stored?.unit, "db");
+    });
+
+    it("refuses a unit change once the product was sold at the till", async () => {
+      const { id, variantId } = await newProduct(false);
+      await addPosSale(variantId);
+      assert.equal(
+        await refusalOf(() => repository.setVariantUnit(id, variantId, "l")),
+        "HAS_SALES",
+      );
+      const stored = await prisma.productVariant.findUnique({
+        where: { id: variantId },
+        select: { unit: true },
+      });
+      assert.equal(stored?.unit, "db");
+    });
+
     it("refuses a UNAS-owned and a taken-over product", async () => {
       sequence += 1;
       const unasId = `${PREFIX}-unas${sequence}`;

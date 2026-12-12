@@ -7,7 +7,9 @@
  *    egy készlet nélküli terméken maradna, amit a riportok már nem néznek). Aki nullázta, az a mozgás miatt ugyanúgy megáll: a történet a termék saját története.
  *  - BEKAPCSOLÁS (készlet nélkülire készletest): csak ha a terméket még nem adták el a pénztárban. Az eddigi eladások készletmozgás nélkül mentek, tehát a készlet nem tükrözné őket, és a
  *    készletkezelt helyi termék a pénztárban ma nem is adható el: az eddig működő eladás megszűnne.
- *  - A MÉRTÉKEGYSÉG átírása: csak ha nincs készlet vagy foglalás, mert a mennyiség a régi egységben van.
+ *  - A MÉRTÉKEGYSÉG átírása (acrobot 71080, barracuda #3457): csak ha nincs készlet vagy foglalás (a mennyiség a régi egységben van), NEM volt készletmozgás (a régi mozgás-sorok mennyisége a régi
+ *    egységben áll, és a riportok az újjal olvasnák: 3 db-ból 3 liter lenne), és a terméket nem adták el a pénztárban (az eladás sorai is az egységgel értendők). Ugyanaz az elv, mint a kikapcsolásnál:
+ *    a történet a termék saját története.
  *  - Csak az OS-ben felvett (origin LOCAL), Acropora-gazdájú termékre; a UNAS-terméket és az átvettet nem nyitjuk.
  */
 export interface LocalProductFacts {
@@ -22,7 +24,11 @@ export interface LocalProductFacts {
 }
 
 export type StockRuleCode =
-  "NOT_LOCAL" | "HAS_STOCK" | "HAS_MOVEMENTS" | "SOLD_WITHOUT_STOCK";
+  | "NOT_LOCAL"
+  | "HAS_STOCK"
+  | "HAS_MOVEMENTS"
+  | "SOLD_WITHOUT_STOCK"
+  | "HAS_SALES";
 
 export type StockRuleVerdict =
   { allowed: true } | { allowed: false; code: StockRuleCode; message: string };
@@ -77,6 +83,16 @@ export function unitChangeVerdict(facts: LocalProductFacts): StockRuleVerdict {
     return deny(
       "HAS_STOCK",
       "A terméknek van készlete vagy foglalása, és a mennyiség a régi mértékegységben van. Előbb nullázd le leltárral.",
+    );
+  if (facts.movementLines > 0)
+    return deny(
+      "HAS_MOVEMENTS",
+      "A terméknek volt készletmozgása: a régi mozgás-sorok mennyisége a régi mértékegységben áll, és az újjal olvasva más lenne (3 db-ból 3 liter). A mértékegységet ezért már nem lehet átírni.",
+    );
+  if (facts.posSaleLines > 0)
+    return deny(
+      "HAS_SALES",
+      "A terméket már eladták a pénztárban: az eladások sorai a rögzítéskori mértékegységgel értendők, az átírás után más egységet jelentenének. A mértékegységet ezért már nem lehet átírni.",
     );
   return ALLOWED;
 }
