@@ -517,6 +517,18 @@ export class ProductRepository extends Repository {
   ): Promise<ProductDetail> {
     const primaryCategoryId = input.primaryCategoryId ?? input.categoryId;
     const now = new Date();
+    // két egyidejű létrehozás (egy dupla kattintás) a Serializable tranzakcióban P2034-et kaphat: az egész tranzakció újrafut, és a cikkszám-sorozat új értéket ad (barracuda, #3450)
+    return retryOnSerializationConflict(() =>
+      this.createOnce(input, actorUserId, primaryCategoryId, now),
+    );
+  }
+
+  private createOnce(
+    input: CreateProductDto,
+    actorUserId: string | undefined,
+    primaryCategoryId: string | undefined,
+    now: Date,
+  ): Promise<ProductDetail> {
     return this.productDatabase.$transaction(
       async (transaction) => {
         // a közös helyi cikkszám-sorozat (a beszerzési számla és az ajánlat-BOM is ezt használja): két út nem oszthat ki ugyanazt a kódot

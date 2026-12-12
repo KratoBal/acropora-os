@@ -601,6 +601,59 @@ describe("ProductRepository", () => {
     assert.equal(history.grossPrice.toString(), "12700");
   });
 
+  /**
+   * DOUBLE CLICK (barracuda, #3450): two simultaneous creations, Serializable aborts one with P2034. The whole transaction runs again (a fresh SKU from the sequence),
+   * and only the successful run writes anything.
+   */
+  it("retries the creation once Postgres reports a serialization conflict, and writes the product once", async () => {
+    const { database, calls } = createDatabase();
+    let attempts = 0;
+    const flaky: ProductDatabase = {
+      ...database,
+      $transaction: (operation, options) => {
+        attempts += 1;
+        if (attempts === 1)
+          return Promise.reject(
+            Object.assign(new Error("serialization failure"), {
+              code: "P2034",
+            }),
+          );
+        return database.$transaction(operation, options);
+      },
+    };
+    await new ProductRepository(flaky).create(
+      { name: "Reef Salt", productType: "PHYSICAL" },
+      "user-1",
+    );
+    assert.equal(attempts, 2);
+    assert.equal(calls.filter((call) => call.operation === "create").length, 1);
+    assert.equal(
+      calls.filter((call) => call.operation === "sequence").length,
+      1,
+    );
+  });
+
+  it("does not retry another error", async () => {
+    const { database } = createDatabase();
+    let attempts = 0;
+    const broken: ProductDatabase = {
+      ...database,
+      $transaction: () => {
+        attempts += 1;
+        return Promise.reject(new Error("boom"));
+      },
+    };
+    await assert.rejects(
+      () =>
+        new ProductRepository(broken).create(
+          { name: "Reef Salt", productType: "PHYSICAL" },
+          "user-1",
+        ),
+      /boom/,
+    );
+    assert.equal(attempts, 1);
+  });
+
   it("a webshop draft request makes the product visible to the webshop projection, and still never sellable", async () => {
     const { database, calls } = createDatabase();
     const repository = new ProductRepository(database);
