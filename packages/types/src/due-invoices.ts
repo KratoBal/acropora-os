@@ -221,3 +221,49 @@ export interface DueInvoicesMailSettingsView extends DueInvoicesMailSettings {
 }
 
 export type DueInvoicesMailSettingsInput = DueInvoicesMailSettings;
+
+/**
+ * A SZÁLLÍTÓI BANKSZÁMLASZÁM KITÖLTÉS SZÁRAZ TERVE JSON-BAN (acrobot 70877, kártya 4900497b): ugyanaz a terv, amit a `billing:supplier-account-fill` parancs szárazon kiír, csak olvasó végponton
+ * (`GET /billing/supplier-account-fill-plan`, `billing.view`), hogy az éles adatbázist ne egy kézi parancs olvassa. A számlaszámból csak az utolsó négy jegy jön; a PDF-ek szövege és a terhelések
+ * azonosítói nem.
+ */
+export type SupplierAccountFillState =
+  "WRITE" | "HOLD" | "HAS_ACCOUNT" | "CONFLICT" | "NONE";
+
+export interface SupplierAccountFillPlanRow {
+  supplierName: string;
+  /** a szállító kulcsának fajtája: `hu` (adószám-törzs), `eu` (közösségi adószám) vagy `name` (csak a név) */
+  keyKind: "hu" | "eu" | "name";
+  /** a számlaszám nélküli, fizetendő sorok száma ennél a szállítónál */
+  targetRows: number;
+  state: SupplierAccountFillState;
+  /** `HOLD`: miért nem ír az `--apply` (egy gyenge jelölt) */
+  holdReason: "NAME_KEY" | "SINGLE_DEBIT" | null;
+  /** `WRITE` és `HOLD`: honnan jött a jelölt (a PDF is adta, különben a párosított terhelés) */
+  candidateSource: "INVOICE_PDF" | "PAIRED_DEBIT" | null;
+  /** `WRITE` és `HOLD`: a jelölt számlaszám utolsó négy jegye */
+  candidateLast4: string | null;
+  /** `HAS_ACCOUNT`: hány különböző meglévő számlaszáma van */
+  existingDistinct: number | null;
+  /** `CONFLICT`: hány különböző jelölt */
+  conflictDistinct: number | null;
+  /** a bizonyítékok darabszáma forrásonként, és hogy hány KÜLÖNBÖZŐ számlaszámot adnak együtt (a `HAS_ACCOUNT` sornál is megvan, de ott nem számít) */
+  evidence: {
+    pdf: number;
+    manualPair: number;
+    rulePair: number;
+    distinctAccounts: number;
+  };
+}
+
+export interface SupplierAccountFillPlanResponse {
+  suppliers: number;
+  write: number;
+  hold: number;
+  hasAccount: number;
+  conflict: number;
+  none: number;
+  /** ennyi számlaszám nélküli sor kapna számlaszámot a `WRITE` ítéletű szállítóknál */
+  rowsFilled: number;
+  rows: SupplierAccountFillPlanRow[];
+}
