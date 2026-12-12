@@ -25,6 +25,7 @@ const runIntegration = gate.mode !== "skip";
 const PREFIX = `webshop-rules-${Date.now()}`;
 const CATEGORY = `${PREFIX}-cat`;
 const STORE_CATEGORY = `${PREFIX}-scat`;
+const INACTIVE_STORE_CATEGORY = `${PREFIX}-scat-off`;
 
 let sequence = 0;
 
@@ -39,6 +40,8 @@ interface Shape {
   internalCategory?: boolean;
   /** a másik csali: van webshop-kategóriája, de NEM elsődleges */
   storeNonPrimary?: boolean;
+  /** a harmadik csali: van elsődleges webshop-kategóriája, de az INAKTÍV (a vetítés kihagyná) */
+  storeInactive?: boolean;
   slug?: boolean;
   activeVariant?: boolean;
   origin?: "LOCAL" | "UNAS";
@@ -58,6 +61,7 @@ async function newProduct(shape: Shape = {}) {
     category = true,
     internalCategory = false,
     storeNonPrimary = false,
+    storeInactive = false,
     slug = true,
     activeVariant = true,
     origin = "LOCAL",
@@ -97,6 +101,16 @@ async function newProduct(shape: Shape = {}) {
         ? {
             storeCategories: {
               create: { storeCategoryId: STORE_CATEGORY, isPrimary: true },
+            },
+          }
+        : {}),
+      ...(storeInactive
+        ? {
+            storeCategories: {
+              create: {
+                storeCategoryId: INACTIVE_STORE_CATEGORY,
+                isPrimary: true,
+              },
             },
           }
         : {}),
@@ -162,6 +176,14 @@ describe(
       });
       await prisma.storeCategory.create({
         data: {
+          id: INACTIVE_STORE_CATEGORY,
+          name: `${PREFIX} inaktív webshop-kategória`,
+          slug: INACTIVE_STORE_CATEGORY,
+          isActive: false,
+        },
+      });
+      await prisma.storeCategory.create({
+        data: {
           id: STORE_CATEGORY,
           name: `${PREFIX} webshop-kategória`,
           slug: STORE_CATEGORY,
@@ -190,7 +212,9 @@ describe(
         where: { id: { startsWith: PREFIX } },
       });
       await prisma.category.deleteMany({ where: { id: CATEGORY } });
-      await prisma.storeCategory.deleteMany({ where: { id: STORE_CATEGORY } });
+      await prisma.storeCategory.deleteMany({
+        where: { id: { in: [STORE_CATEGORY, INACTIVE_STORE_CATEGORY] } },
+      });
       nincsMaradek([
         {
           nev: "a suite terméke a takarítás után",
@@ -239,6 +263,8 @@ describe(
         [{ category: false }, "webshop-kategóriája"],
         // a csali: a belső elsődleges kategória megvan, a webshop-kategória nincs: ez NEM elég (S2c)
         [{ category: false, internalCategory: true }, "webshop-kategóriája"],
+        // a harmadik csali: az elsődleges webshop-kategória inaktív (a vetítés kihagyná): ez sem elég
+        [{ category: false, storeInactive: true }, "webshop-kategóriája"],
         // a másik csali: van webshop-kategóriája, de nem elsődleges: ez sem elég
         [{ category: false, storeNonPrimary: true }, "webshop-kategóriája"],
         [{ slug: false }, "slugja"],

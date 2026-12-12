@@ -29,6 +29,8 @@ const MESSAGE: Record<ProductStoreCategoryRefusal, string> = {
   UNKNOWN_CATEGORY: "Ilyen webshop-kategória nincs a kategóriafában.",
   INACTIVE_CATEGORY:
     "Az inaktív webshop-kategóriához nem rendelhető termék: a vevő nem látná.",
+  SELLABLE_NEEDS_CATEGORY:
+    "A vásárolható termék nem maradhat webshop-kategória nélkül. Előbb vedd le a Vásárolható jelölést, vagy válts másik kategóriára.",
 };
 
 @Injectable()
@@ -61,7 +63,10 @@ export class ProductStoreCategoryService {
       if (!(error instanceof ProductStoreCategoryRefused)) throw error;
       if (error.refusal === "PRODUCT_NOT_FOUND")
         throw new NotFoundException(MESSAGE[error.refusal]);
-      if (error.refusal === "NOT_LOCAL_PRODUCT")
+      if (
+        error.refusal === "NOT_LOCAL_PRODUCT" ||
+        error.refusal === "SELLABLE_NEEDS_CATEGORY"
+      )
         throw new ConflictException(MESSAGE[error.refusal]);
       throw new BadRequestException(MESSAGE[error.refusal]);
     }

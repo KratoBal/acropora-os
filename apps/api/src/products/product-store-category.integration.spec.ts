@@ -20,6 +20,7 @@ const PREFIX = `skat-${Date.now()}`;
 const ids = {
   local: `${PREFIX}-local`,
   unas: `${PREFIX}-unas`,
+  sellable: `${PREFIX}-sellable`,
   root: `${PREFIX}-root`,
   kid: `${PREFIX}-kid`,
   other: `${PREFIX}-other`,
@@ -73,6 +74,19 @@ describe(
           name: `${PREFIX} helyi`,
           origin: "LOCAL",
           catalogAuthority: "ACROPORA",
+        },
+      });
+      await prisma.product.create({
+        data: {
+          id: ids.sellable,
+          name: `${PREFIX} vásárolható`,
+          origin: "LOCAL",
+          catalogAuthority: "ACROPORA",
+          webshopExcluded: false,
+          webshopSellable: true,
+          storeCategories: {
+            create: { storeCategoryId: ids.root, isPrimary: true },
+          },
         },
       });
       await prisma.product.create({
@@ -216,6 +230,34 @@ describe(
         }),
         0,
       );
+    });
+
+    // A VÁSÁROLHATÓ TERMÉK NEM VESZÍTHETI EL A WEBSHOP-KATEGÓRIÁJÁT (barracuda 71396). MI PIROSÍT: ha az üres lista a vásárolható terméknél átmenne; ha a csere másik kategóriára is tiltott lenne; ha a tiltás
+    // a nem vásárolható termékre is szólna; ha a refusal után a régi sor eltűnne.
+    it("a purchasable product cannot be left without a category, but can switch to another one; a non-purchasable one can be cleared", async () => {
+      await assert.rejects(
+        service().set(ids.sellable, [], actorId),
+        /nem maradhat webshop-kategória nélkül/,
+      );
+      assert.equal(
+        await prisma.storeCategoryProduct.count({
+          where: { productId: ids.sellable },
+        }),
+        1,
+        "a régi sor megvan",
+      );
+      const switched = await service().set(
+        ids.sellable,
+        [{ storeCategoryId: ids.other, isPrimary: true }],
+        actorId,
+      );
+      assert.deepEqual(
+        switched.assignments.map((row) => row.storeCategoryId),
+        [ids.other],
+      );
+      // a nem vásárolható helyi termék üresre állítható (a fenti "clears" teszt ugyanezt méri)
+      const free = await service().set(ids.local, [], actorId);
+      assert.deepEqual(free.assignments, []);
     });
 
     it("a UNAS-owned product is refused (409) and nothing is written; an unknown product is 404", async () => {
