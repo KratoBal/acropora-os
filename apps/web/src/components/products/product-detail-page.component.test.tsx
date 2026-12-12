@@ -715,11 +715,24 @@ describe("ProductDetailPage mirror ownership", () => {
     expect(screen.queryByText(/Az átvételkori UNAS-értéken áll/)).toBeNull();
     expect(screen.getByText(/nincs UNAS-adata/)).toBeInTheDocument();
     expect(screen.queryByText(/A UNAS-ból töltődik/)).toBeNull();
+    // a további UNAS-szagú szövegek (kártya 94f8e5d0, acrobot 71060): a UNAS-készlet felirat, a "nem tartozik terméktükör" sáv, a megszűnt-kártya UNAS-állapot mondata, a leírás-súgó szinkron-mondata
+    expect(screen.queryByText("UNAS készlet")).toBeNull();
+    expect(screen.queryByText(/nem tartozik UNAS terméktükör/)).toBeNull();
+    // a megszűnt-kártya aszinkron tölt: előbb megvárjuk, hogy kiírja a saját mondatát, különben a hiány-állítás üres világot mérne
+    expect(
+      await screen.findByText(/Nincs végleg megszűntnek jelölve/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/a UNAS-állapotból jelzi/)).toBeNull();
+    expect(await screen.findByLabelText("Leírás")).toBeInTheDocument();
+    expect(screen.queryByText(/a szinkron nem hozza vissza/)).toBeNull();
+    expect(screen.getByText(/nem lehet visszahozni/)).toBeInTheDocument();
     unmount();
     api.detail.mockResolvedValue(detail);
     render(<ProductDetailPage productId="product-1" />);
     expect(await screen.findByText("UNAS-termék")).toBeInTheDocument();
     expect(screen.getByText(/A UNAS-ból töltődik/)).toBeInTheDocument();
+    expect(screen.getByText("UNAS készlet")).toBeInTheDocument();
+    expect(screen.getByText(/a UNAS-állapotból jelzi/)).toBeInTheDocument();
   });
 
   it("a csomagterméket számított készlettel és komponenslistával jelöli", async () => {

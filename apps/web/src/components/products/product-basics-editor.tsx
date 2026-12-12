@@ -170,9 +170,10 @@ export function ProductBasicsEditor({
           <div className="space-y-1.5">
             <p className="block text-sm font-semibold text-dusk-900">Leírás</p>
             <p className="text-xs text-dusk-500">
-              A törölt szöveget és formázást a szinkron nem hozza vissza: ezt a
-              terméket már mi gondozzuk. Az előnézet azt mutatja, ami a mentés
-              után tárolódik.
+              {product.origin === "LOCAL"
+                ? "A törölt szöveget és formázást nem lehet visszahozni: ez a termék csak az OS-ben él, nincs szinkron, ami visszaírná."
+                : "A törölt szöveget és formázást a szinkron nem hozza vissza: ezt a terméket már mi gondozzuk."}{" "}
+              Az előnézet azt mutatja, ami a mentés után tárolódik.
             </p>
             <ProductDescriptionEditor
               token={token}

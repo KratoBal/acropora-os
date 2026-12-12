@@ -21,10 +21,13 @@ export function ProductDiscontinuationCard({
   token,
   productId,
   canManage,
+  local = false,
 }: {
   token: string;
   productId: string;
   canManage: boolean;
+  /** Az OS-ben felvett termék: nincs UNAS-állapota, amiből az átmeneti nem-kaphatóságot jelezné a rendszer (kártya 94f8e5d0). */
+  local?: boolean;
 }) {
   const [mark, setMark] = useState<ProductDiscontinuation | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -198,8 +201,10 @@ export function ProductDiscontinuationCard({
         </div>
       ) : (
         <p className="text-sm text-pilot-grey-500">
-          Nincs végleg megszűntnek jelölve. Az átmenetileg nem kapható terméket
-          a rendszer a UNAS-állapotból jelzi, az nem ez a jelölő.
+          Nincs végleg megszűntnek jelölve.
+          {local
+            ? ""
+            : " Az átmenetileg nem kapható terméket a rendszer a UNAS-állapotból jelzi, az nem ez a jelölő."}
         </p>
       )}
       <ConfirmDialog

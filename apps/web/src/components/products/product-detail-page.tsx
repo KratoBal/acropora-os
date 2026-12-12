@@ -1067,7 +1067,10 @@ export function ProductDetailPage({ productId }: { productId: string }) {
         </div>
       ) : null}
     </PilotSection>
-  ) : (
+  ) : product.origin === "LOCAL" ? null : (
+    /*
+      AZ OS-BEN FELVETT TERMÉKNÉL NINCS SÁV (kártya 94f8e5d0, acrobot 71060): sosem volt a UNAS-ban, a Katalógusgazda kártya ezt már kimondja; a "nem tartozik UNAS terméktükör" sáv UNAS-szagú lenne.
+    */
     <Alert
       title="Acropora által kezelt termék"
       description="Ehhez a termékhez nem tartozik UNAS terméktükör."
@@ -1102,9 +1105,11 @@ export function ProductDetailPage({ productId }: { productId: string }) {
                         .join(", ")}
                     </PilotDataItem>
                   ) : null}
-                  <PilotDataItem label="UNAS készlet">
-                    {value(variant.unasReportedStock)}
-                  </PilotDataItem>
+                  {product.origin !== "LOCAL" ? (
+                    <PilotDataItem label="UNAS készlet">
+                      {value(variant.unasReportedStock)}
+                    </PilotDataItem>
+                  ) : null}
                   <PilotDataItem label="Egység">{variant.unit}</PilotDataItem>
                   {/*
                     AZ ÁFA-KULCS (kártya f95615b5): az OS-gazdájú terméknél a lenti szerkesztő mutatja és állítja (az üres ott
@@ -1321,6 +1326,7 @@ export function ProductDetailPage({ productId }: { productId: string }) {
                 token={token}
                 productId={product.id}
                 canManage={canManage}
+                local={product.origin === "LOCAL"}
               />
             ),
           },
