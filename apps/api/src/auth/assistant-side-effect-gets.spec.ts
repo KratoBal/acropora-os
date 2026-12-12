@@ -26,9 +26,23 @@ import { ASSISTANT_SIDE_EFFECT_GETS } from "./assistant-readonly.policy.js";
 
   WHAT TURNS THIS RED: a new GET reaching compute and on neither list; a listed GET the analysis neither finds nor explains; an ALLOWED
   or REACHED_UNSEEN entry that no longer applies; the analysis losing one of its paths (the control case).
+
+  THE SINK IS THE WRITER, NOT A NAME (barracuda on #3447, acrobot 70915): since #3447 `compute()` is only `computeWith(true)`, and the
+  read-only `computeReadOnly()` is `computeWith(false)`. Following the name `compute` let a direct `computeWith(true)` through. The sink
+  is now `checkPayees` (the one that calls `setPayee`), and the one parameter that switches it off is named in GUARDED: a call with the
+  literal `false` there does not count, any other argument (true, a variable) does. The exception holds only while the source still
+  says so: every `checkPayees` call in `computeWith` must stand under an `if` on that parameter, else the method is not guarded.
 */
 
-const SINK = "MissingInvoicesService.compute";
+const SINK = "MissingInvoicesService.checkPayees";
+
+/**
+ * A method that reaches the sink only when one of its parameters is true. A call passing the literal `false` at `argument` is not an
+ * edge; it is honoured only while every sink call in the method stands under an `if (<that parameter>)`.
+ */
+export const GUARDED: Record<string, { argument: number }> = {
+  "MissingInvoicesService.computeWith": { argument: 0 },
+};
 
 /** A GET that reaches compute and may stay open to the assistant: none today. */
 const ALLOWED: Record<string, string> = {};
@@ -45,6 +59,7 @@ const REACHED_UNSEEN: Record<string, string> = {
 export function getsReaching(
   sources: readonly { name: string; text: string }[],
   sink: string = SINK,
+  guarded: Record<string, { argument: number }> = GUARDED,
 ): string[] {
   const parsed = sources.map((s) =>
     ts.createSourceFile(s.name, s.text, ts.ScriptTarget.Latest, true),
@@ -125,6 +140,39 @@ export function getsReaching(
         functions.set(statement.name.text, { node: statement, source });
     }
   const [sinkClass] = sink.split(".");
+  // a guarded method counts as guarded only if every sink call in it stands under `if (<the parameter>)`
+  const honoured = new Map<string, number>();
+  for (const [method, { argument }] of Object.entries(guarded)) {
+    const [owner, name] = method.split(".");
+    const node = classes.get(owner!)?.methods.get(name!);
+    if (!node || !ts.isMethodDeclaration(node)) continue;
+    const parameter = node.parameters[argument]?.name;
+    if (!parameter || !ts.isIdentifier(parameter)) continue;
+    let calls = 0;
+    let underGuard = 0;
+    const walk = (n: ts.Node, guardedHere: boolean) => {
+      if (
+        ts.isCallExpression(n) &&
+        ts.isPropertyAccessExpression(n.expression) &&
+        n.expression.expression.kind === ts.SyntaxKind.ThisKeyword &&
+        `${owner}.${n.expression.name.text}` === sink
+      ) {
+        calls += 1;
+        if (guardedHere) underGuard += 1;
+      }
+      if (ts.isIfStatement(n)) {
+        const on =
+          ts.isIdentifier(n.expression) && n.expression.text === parameter.text;
+        walk(n.expression, guardedHere);
+        walk(n.thenStatement, guardedHere || on);
+        if (n.elseStatement) walk(n.elseStatement, guardedHere);
+        return;
+      }
+      ts.forEachChild(n, (child) => walk(child, guardedHere));
+    };
+    if (node.body) walk(node.body, false);
+    if (calls > 0 && calls === underGuard) honoured.set(method, argument);
+  }
   const callsOf = (
     node: ts.Node,
     source: ts.SourceFile,
@@ -137,9 +185,18 @@ export function getsReaching(
         if (ts.isPropertyAccessExpression(callee)) {
           const name = callee.name.text;
           const receiver = callee.expression;
-          if (receiver.kind === ts.SyntaxKind.ThisKeyword && owner)
-            found.push(`${owner}.${name}`);
-          else {
+          const skip = (target: string) => {
+            const argument = honoured.get(target);
+            return (
+              argument !== undefined &&
+              n.arguments[argument]?.kind === ts.SyntaxKind.FalseKeyword
+            );
+          };
+          if (receiver.kind === ts.SyntaxKind.ThisKeyword && owner) {
+            if (!skip(`${owner}.${name}`)) found.push(`${owner}.${name}`);
+            ts.forEachChild(n, visit);
+            return;
+          } else {
             const last = receiver.getText(source).split(".").pop() ?? "";
             if (
               owner &&
@@ -147,9 +204,11 @@ export function getsReaching(
               receiver.expression.kind === ts.SyntaxKind.ThisKeyword
             ) {
               const type = classes.get(owner)?.fields.get(receiver.name.text);
-              if (type) found.push(`${type}.${name}`);
+              if (type && !skip(`${type}.${name}`))
+                found.push(`${type}.${name}`);
             }
-            if (/missing/i.test(last)) found.push(`${sinkClass}.${name}`);
+            if (/missing/i.test(last) && !skip(`${sinkClass}.${name}`))
+              found.push(`${sinkClass}.${name}`);
           }
         } else if (ts.isIdentifier(callee) && functions.has(callee.text))
           found.push(`fn:${callee.text}`);
@@ -288,11 +347,47 @@ describe("the assistant's denied GETs against the source", () => {
         @Get("same-name-other-class") e() { return this.other.documentPairings(); }
         @Post("not-a-get") f() { return this.missing.documentPairings(); }
       }`;
-    assert.deepEqual(getsReaching([{ name: "x.ts", text }]), [
-      "x/direct",
-      "x/via-field",
-      "x/via-function",
-      "x/via-pick-typed-field",
+    assert.deepEqual(
+      getsReaching([{ name: "x.ts", text }], "MissingInvoicesService.compute"),
+      ["x/direct", "x/via-field", "x/via-function", "x/via-pick-typed-field"],
+    );
+  });
+
+  it("the guarded parameter: a literal false is not an edge, true or a variable is, and only while the source guards the writer", () => {
+    const service = (guard: boolean) => `
+      export class MissingInvoicesService {
+        private async computeWith(checkPayeesToo: boolean) {
+          ${guard ? "if (checkPayeesToo) await this.checkPayees([]);" : "await this.checkPayees([]);"}
+          return 1;
+        }
+        private compute() { return this.computeWith(true); }
+        private computeReadOnly() { return this.computeWith(false); }
+        private checkPayees(_: unknown[]) { return this.repository.setPayee(); }
+        pairs() { return this.computeReadOnly(); }
+        month() { return this.compute(); }
+        direct(flag: boolean) { return this.computeWith(flag); }
+      }
+      @Controller("x")
+      export class XController {
+        constructor(private readonly missing: MissingInvoicesService) {}
+        @Get("read-only") a() { return this.missing.pairs(); }
+        @Get("writes") b() { return this.missing.month(); }
+        @Get("variable") c() { return this.missing.direct(true); }
+        @Get("direct-true") d() { return this.missing.computeWith(true); }
+        @Get("direct-false") e() { return this.missing.computeWith(false); }
+      }`;
+    assert.deepEqual(getsReaching([{ name: "x.ts", text: service(true) }]), [
+      "x/direct-true",
+      "x/variable",
+      "x/writes",
+    ]);
+    // the guard removed from the source: the exception no longer holds, the read-only path reaches the writer
+    assert.deepEqual(getsReaching([{ name: "x.ts", text: service(false) }]), [
+      "x/direct-false",
+      "x/direct-true",
+      "x/read-only",
+      "x/variable",
+      "x/writes",
     ]);
   });
 });

@@ -19,15 +19,29 @@ import { planSupplierFills } from "./supplier-bank-account-fill.loader.js";
  *
  * NEHÉZ HÍVÁS: a Hiányzó számlák teljes számítása és a szállítók PDF-jeinek szövege egy kérésben; ritka, kézi diagnosztikára való, nem listához.
  * A jog `billing.view` (acrobot kérése): a válasz szállító-nevet, darabszámot és a számlaszám utolsó négy jegyét hordozza, teljes számlaszámot nem.
+ *
+ * EGYSZERRE EGY FUTÁS (barracuda a #3447-nél, acrobot 70915): a hívás nehéz, ezért egy második kérés, amíg az első fut, NEM indít újat, hanem
+ * ugyanazt az eredményt kapja. A zár a folyamaton belüli (egy API-példány); a futás vége, sikerrel vagy hibával, feloldja.
  */
 @Controller("billing")
 @RequirePermissions(PERMISSIONS.BILLING_VIEW)
 export class SupplierAccountFillPlanController {
   constructor(private readonly missing: MissingInvoicesService) {}
 
+  /** the run in flight, if any: a second call gets it instead of starting another; its end, either way, releases it */
+  private inFlight: Promise<SupplierAccountFillPlanResponse> | null = null;
+
   @Get("supplier-account-fill-plan")
   @Header("Cache-Control", "private, no-store")
-  async plan(): Promise<SupplierAccountFillPlanResponse> {
+  plan(): Promise<SupplierAccountFillPlanResponse> {
+    // a direct `this.build()` call, not a closure kept in a field: the assistant's side-effect spec follows only direct calls
+    this.inFlight ??= this.build().finally(() => {
+      this.inFlight = null;
+    });
+    return this.inFlight;
+  }
+
+  private async build(): Promise<SupplierAccountFillPlanResponse> {
     const rulePaired = await this.missing.pairedSupplierDebits();
     const plan = await planSupplierFills(
       prisma,
