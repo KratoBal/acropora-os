@@ -36,6 +36,7 @@ function variant(overrides: Partial<TestVariantInfo> = {}): TestVariantInfo {
     vatRate: new Prisma.Decimal("27"),
     currentQty: new Prisma.Decimal("10"),
     syncToUnas: true,
+    untracked: false,
     stockComponents: [
       {
         variantId: "variant-1",
@@ -170,6 +171,93 @@ describe("PosSaleService.createSale", () => {
   it("rejects an unknown variant", async () => {
     const { service } = buildService({ variants: new Map() });
     await assert.rejects(() => service.createSale(baseInput(), "user-1"));
+  });
+
+  /*
+    A KÉSZLET NÉLKÜLI, OS-BEN FELVETT TERMÉK ELADHATÓ (Balázs, 2026-12-12 12:27 UTC; kártya 94f8e5d0). MI PIROSÍT: ha az ilyen termék eladása elutasított maradna; ha készlet-összetevőt
+    vagy UNAS-szinkront kapna (készletmozgás keletkezne); ha ÁFA-kulcs nélkül is menne; ha a készletkezelt helyi termék is átmenne ezen a kapun; ha az ára és a neve nem a sorba kerülne.
+  */
+  it("sells a local product without stock: no stock components, no UNAS sync, the line in the total", async () => {
+    const { service, getCapturedCreateSaleParams } = buildService({
+      variants: new Map([
+        [
+          "variant-water",
+          variant({
+            variantId: "variant-water",
+            sku: "ACR-L-000200",
+            productName: "Ozmózisvíz",
+            unit: "l",
+            syncToUnas: false,
+            untracked: true,
+            stockComponents: [],
+          }),
+        ],
+      ]),
+    });
+    await service.createSale(
+      baseInput({
+        lines: [{ variantId: "variant-water", quantity: 5, unitGross: 127 }],
+      }),
+      "user-1",
+    );
+    const line = getCapturedCreateSaleParams()!.lines[0]!;
+    assert.equal(line.variantId, "variant-water");
+    assert.equal(line.sku, "ACR-L-000200");
+    assert.equal(line.unit, "l");
+    assert.equal(line.syncToUnas, false);
+    assert.equal(line.stockComponents.length, 0);
+    assert.equal(line.lineGross.toString(), "635");
+  });
+
+  it("still needs a VAT rate for a local product without stock", async () => {
+    const { service } = buildService({
+      variants: new Map([
+        [
+          "variant-water",
+          variant({
+            variantId: "variant-water",
+            sku: "ACR-L-000200",
+            syncToUnas: false,
+            untracked: true,
+            stockComponents: [],
+            vatRate: null,
+          }),
+        ],
+      ]),
+    });
+    await assert.rejects(() =>
+      service.createSale(
+        baseInput({
+          lines: [{ variantId: "variant-water", quantity: 1, unitGross: 127 }],
+        }),
+        "user-1",
+      ),
+    );
+  });
+
+  it("rejects a local product WITH stock tracking even when it has no stock components", async () => {
+    const { service } = buildService({
+      variants: new Map([
+        [
+          "variant-local",
+          variant({
+            variantId: "variant-local",
+            sku: "LOCAL-1",
+            syncToUnas: false,
+            untracked: false,
+            stockComponents: [],
+          }),
+        ],
+      ]),
+    });
+    await assert.rejects(() =>
+      service.createSale(
+        baseInput({
+          lines: [{ variantId: "variant-local", quantity: 1, unitGross: 127 }],
+        }),
+        "user-1",
+      ),
+    );
   });
 
   it("rejects a local Acropora OS product until the POS channel is explicitly enabled", async () => {

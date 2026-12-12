@@ -18,6 +18,11 @@ export interface PosProductSearchResult {
   currentStock: string;
   /** Same UNAS snapshot flag used by POS sale stock-component resolution. */
   isPackageProduct: boolean;
+  /**
+   * `false`: a készlet nélküli, OS-ben felvett termék (vízmérés, ozmózisvíz; `Product.stockTracked`). Az eladás nem ír készletmozgást, és a
+   * `currentStock` nem jelent semmit (a felület nem figyelmeztet). Hiányzó = készletkezelt.
+   */
+  stockTracked?: boolean;
 }
 
 /**

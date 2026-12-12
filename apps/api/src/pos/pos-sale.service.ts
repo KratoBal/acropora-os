@@ -405,12 +405,13 @@ export class PosSaleService {
       if (!info) {
         throw new BadRequestException(`Ismeretlen termék: ${variantId}.`);
       }
-      if (!info.syncToUnas) {
+      // a készlet nélküli, OS-ben felvett termék eladható (kártya 94f8e5d0): nincs UNAS-szinkron és nincs készletmozgás, az ÁFA-kulcs viszont kell
+      if (!info.syncToUnas && !info.untracked) {
         throw new BadRequestException(
           `A helyi Acropora OS-termék POS-értékesítése még nincs engedélyezve: ${info.sku}.`,
         );
       }
-      if (info.stockComponents.length === 0) {
+      if (info.stockComponents.length === 0 && !info.untracked) {
         throw new BadRequestException(
           `A csomagtermék összetevői nem oldhatók fel biztonságosan: ${info.sku}.`,
         );

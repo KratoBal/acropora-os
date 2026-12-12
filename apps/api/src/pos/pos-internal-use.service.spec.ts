@@ -32,6 +32,7 @@ const variant = (
   unit: "db",
   vatRate: D(27),
   syncToUnas: true,
+  untracked: false,
   stockComponents: [
     {
       variantId: id,
