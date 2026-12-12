@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { parseWebshopGiftCardIssueInput } from "./webshop-gift-cards.js";
+import {
+  parseWebshopGiftCardDesignsInput,
+  parseWebshopGiftCardIssueInput,
+} from "./webshop-gift-cards.js";
 
 /* AZ AJÁNDÉKKÁRTYA KIADÁSA (495c0007). MI PIROSÍT: egy tört, nulla, túl nagy összeg vagy egy rossz e-mail átjut; az üres
    e-mail és megjegyzés nem null; a címzett e-mail nincs kisbetűsítve. */
@@ -47,5 +50,86 @@ describe("parseWebshopGiftCardIssueInput", () => {
       assert.equal(parsed.ok, false, JSON.stringify(over));
       if (!parsed.ok) assert.deepEqual(Object.keys(parsed.errors), [field]);
     }
+  });
+});
+
+/* AZ AJÁNDÉKKÁRTYA DIZÁJNJAI (fc2b3d19, S3), a webshop szabályának tükre. MI PIROSÍT: hétnél több vagy kétszer szereplő slug
+   átjut; egy slug, ami vásárlás design_id-je nem lehetne; egy üres vagy túl hosszú név; egy http, javascript: vagy protokoll-relatív
+   kép; az üres kép nem null; a hiba nem a sorra és a mezőre szól. */
+describe("parseWebshopGiftCardDesignsInput", () => {
+  const d = (slug: string, over: Record<string, unknown> = {}) => ({
+    slug,
+    nameHu: "Karácsony",
+    nameEn: "Christmas",
+    imageUrl: "/images/karacsony.png",
+    ...over,
+  });
+
+  it("accepts up to six, trims, and an empty picture is null", () => {
+    const parsed = parseWebshopGiftCardDesignsInput({
+      designs: [
+        d(" korall ", { nameHu: " Korall ", imageUrl: " " }),
+        d("zatony", { imageUrl: "https://cdn.example/z.png" }),
+      ],
+    });
+    assert.deepEqual(parsed, {
+      ok: true,
+      value: [
+        {
+          slug: "korall",
+          nameHu: "Korall",
+          nameEn: "Christmas",
+          imageUrl: null,
+        },
+        {
+          slug: "zatony",
+          nameHu: "Karácsony",
+          nameEn: "Christmas",
+          imageUrl: "https://cdn.example/z.png",
+        },
+      ],
+    });
+    assert.equal(
+      parseWebshopGiftCardDesignsInput({
+        designs: ["a", "b", "c", "d", "e", "f"].map((s) => d(s)),
+      }).ok,
+      true,
+    );
+    assert.equal(parseWebshopGiftCardDesignsInput({ designs: [] }).ok, true);
+  });
+
+  it("refuses a seventh, a slug twice, a bad slug, a bad name and a bad picture, by row and field", () => {
+    const errors = (raw: unknown) => {
+      const parsed = parseWebshopGiftCardDesignsInput(raw);
+      assert.equal(parsed.ok, false);
+      return Object.keys((parsed as { errors: Record<string, string> }).errors);
+    };
+    assert.deepEqual(
+      errors({ designs: ["a", "b", "c", "d", "e", "f", "g"].map((s) => d(s)) }),
+      ["designs"],
+    );
+    assert.deepEqual(errors({ designs: [d("a"), d("a")] }), ["designs.1.slug"]);
+    for (const bad of ["Korall", "-a", "a b", "a".repeat(41), ""])
+      assert.deepEqual(errors({ designs: [d(bad)] }), ["designs.0.slug"], bad);
+    assert.deepEqual(errors({ designs: [d("a", { nameHu: " " })] }), [
+      "designs.0.nameHu",
+    ]);
+    assert.deepEqual(
+      errors({ designs: [d("a", { nameEn: "x".repeat(41) })] }),
+      ["designs.0.nameEn"],
+    );
+    for (const bad of [
+      "http://x.hu/a.png",
+      "javascript:alert(1)",
+      "//evil.example/a.png",
+      "/\\evil.example",
+      "data:image/png;base64,AA",
+    ])
+      assert.deepEqual(
+        errors({ designs: [d("a", { imageUrl: bad })] }),
+        ["designs.0.imageUrl"],
+        bad,
+      );
+    assert.deepEqual(errors({}), ["designs"]);
   });
 });
