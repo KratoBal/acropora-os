@@ -337,6 +337,11 @@ export interface ProductDetail extends ProductListItem {
    * küldi, a hiányzó készletkezeltet jelent.
    */
   stockTracked?: boolean;
+  /**
+   * Ki van-e zárva a webshopból (`Product.webshopExcluded`, kártya 94f8e5d0 S1): igaz = csak bolti termék, a vetítés kihagyja. Opcionális: egy régebbi szerver nem küldi, a hiányzó
+   * kizártat jelent.
+   */
+  webshopExcluded?: boolean;
   advisorKind: ProductAdvisorKind | null;
   fenyIgeny: ElhelyezesiIgeny | null;
   aramlasIgeny: ElhelyezesiIgeny | null;

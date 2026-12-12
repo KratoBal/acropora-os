@@ -24,6 +24,12 @@ import {
   type LocalProductFacts,
   type StockRuleCode,
 } from "./local-product-stock-rules.js";
+import {
+  webshopExclusionVerdict,
+  webshopSellableVerdict,
+  type WebshopFacts,
+  type WebshopRuleCode,
+} from "./local-product-webshop-rules.js";
 import { recordOwnPrice } from "./price-history/own-price-history.js";
 import { isOwnSaleActive } from "./own-sale.js";
 import {
@@ -295,6 +301,14 @@ interface ProductTransaction {
   productCategory: {
     updateMany(args: unknown): Promise<unknown>;
     upsert(args: unknown): Promise<unknown>;
+    count(args: unknown): Promise<number>;
+  };
+  /** A webshop-kapcsolók tényei (S1, acrobot 71091): webshop-slug és Medusa-kötés megléte. */
+  channelListing: {
+    count(args: unknown): Promise<number>;
+  };
+  externalReference: {
+    count(args: unknown): Promise<number>;
   };
   /** A nevek kozvetlen irasa (kartya 20b0dd47): az adatlap sora, a termek sora NELKUL. */
   productDatasheet: {
@@ -335,9 +349,11 @@ interface ProductTransaction {
     /** az ár- és az akció-szerkesztő előtte-képéhez (T4.1-D3) */
     findFirst(args: unknown): Promise<VariantPriceBefore | null>;
     updateMany(args: unknown): Promise<{ count: number }>;
+    count(args: unknown): Promise<number>;
   };
   /** A képek alt-szövege és sorrendje (4. szelet), feltöltése és törlése (6. szelet). */
   productImage: {
+    count(args: unknown): Promise<number>;
     findMany(args: unknown): Promise<Array<{ id: string }>>;
     findFirst(args: unknown): Promise<StoredProductImage | null>;
     aggregate(args: unknown): Promise<{ _max: { sortOrder: number | null } }>;
@@ -461,6 +477,18 @@ export interface VariantSale {
 export class StockRuleConflict extends Error {
   constructor(
     readonly code: StockRuleCode,
+    readonly detail: string,
+  ) {
+    super(code);
+  }
+}
+
+/**
+ * A WEBSHOP-KAPCSOLÓ TILOS (S1, acrobot 71091): a szabály (`local-product-webshop-rules.ts`) nemet mondott; semmi nem íródik, a szolgáltatás 409-re fordítja, a szabály magyar mondatával.
+ */
+export class WebshopRuleConflict extends Error {
+  constructor(
+    readonly code: WebshopRuleCode,
     readonly detail: string,
   ) {
     super(code);
@@ -849,76 +877,109 @@ export class ProductRepository extends Repository {
     const primaryWasProvided =
       input.primaryCategoryId !== undefined || input.categoryId !== undefined;
     const datasheetPatch = datasheetPatchOf(input);
-    return this.productDatabase.$transaction(
-      async (transaction) => {
-        const withdrawal = await husbandryVerificationWithdrawal(
-          transaction,
-          id,
-          datasheetPatch,
-          null,
-          "product-update",
-        );
-        await transaction.product.update({
-          where: { id },
-          data: {
-            name: input.name,
-            description: input.description,
-            type: input.productType,
-            brandId: input.brandId,
-            webshopSellable: input.webshopSellable,
-            advisorKind: input.advisorKind,
-            ...(datasheetPatch
-              ? {
-                  datasheet: {
-                    upsert: {
-                      create: { ...datasheetPatch, ...withdrawal },
-                      update: { ...datasheetPatch, ...withdrawal },
-                    },
-                  },
-                }
-              : {}),
-            ...(primaryWasProvided ? { categoryId: primaryCategoryId } : {}),
-          },
-          include: productInclude,
-        });
-        await resolveRefusedNames(transaction, id, datasheetPatch, null);
-
-        if (primaryWasProvided) {
-          await transaction.productCategory.updateMany({
-            where: { productId: id, isPrimary: true },
-            data: { isPrimary: false },
-          });
-
-          if (primaryCategoryId) {
-            await transaction.productCategory.upsert({
-              where: {
-                productId_categoryId: {
-                  productId: id,
-                  categoryId: primaryCategoryId,
-                },
-              },
-              update: { isPrimary: true, source: "MANUAL" },
-              create: {
-                productId: id,
-                categoryId: primaryCategoryId,
-                isPrimary: true,
-                source: "MANUAL",
+    return retryOnSerializationConflict(() =>
+      this.productDatabase.$transaction(
+        async (transaction) => {
+          // A VÁSÁROLHATÓVÁ TÉTEL (hamisról igazra) előfeltétele az OS-ben felvett terméken, ugyanabban a tranzakcióban, mint az írás (S1, acrobot 71091).
+          // A szerkesztő minden mentésnél elküldi a jelölést, ezért csak a VÁLTOZÁS számít: az már igaz jelölést nem kérdezzük újra.
+          if (input.webshopSellable === true) {
+            const current = await transaction.product.findUnique({
+              where: { id },
+              select: {
+                origin: true,
+                catalogAuthority: true,
+                webshopSellable: true,
+                webshopExcluded: true,
               },
             });
+            const known = current as unknown as {
+              origin: string | null;
+              catalogAuthority: string | null;
+              webshopSellable: boolean;
+              webshopExcluded: boolean;
+            } | null;
+            if (
+              known &&
+              !known.webshopSellable &&
+              known.origin === "LOCAL" &&
+              known.catalogAuthority === "ACROPORA"
+            ) {
+              const verdict = webshopSellableVerdict(
+                await this.webshopFacts(transaction, id, known),
+              );
+              if (!verdict.allowed)
+                throw new WebshopRuleConflict(verdict.code, verdict.message);
+            }
           }
-        }
+          const withdrawal = await husbandryVerificationWithdrawal(
+            transaction,
+            id,
+            datasheetPatch,
+            null,
+            "product-update",
+          );
+          await transaction.product.update({
+            where: { id },
+            data: {
+              name: input.name,
+              description: input.description,
+              type: input.productType,
+              brandId: input.brandId,
+              webshopSellable: input.webshopSellable,
+              advisorKind: input.advisorKind,
+              ...(datasheetPatch
+                ? {
+                    datasheet: {
+                      upsert: {
+                        create: { ...datasheetPatch, ...withdrawal },
+                        update: { ...datasheetPatch, ...withdrawal },
+                      },
+                    },
+                  }
+                : {}),
+              ...(primaryWasProvided ? { categoryId: primaryCategoryId } : {}),
+            },
+            include: productInclude,
+          });
+          await resolveRefusedNames(transaction, id, datasheetPatch, null);
 
-        await writeSearchDocument(transaction, id);
+          if (primaryWasProvided) {
+            await transaction.productCategory.updateMany({
+              where: { productId: id, isPrimary: true },
+              data: { isPrimary: false },
+            });
 
-        const product = await transaction.product.findUnique({
-          where: { id },
-          include: productInclude,
-        });
+            if (primaryCategoryId) {
+              await transaction.productCategory.upsert({
+                where: {
+                  productId_categoryId: {
+                    productId: id,
+                    categoryId: primaryCategoryId,
+                  },
+                },
+                update: { isPrimary: true, source: "MANUAL" },
+                create: {
+                  productId: id,
+                  categoryId: primaryCategoryId,
+                  isPrimary: true,
+                  source: "MANUAL",
+                },
+              });
+            }
+          }
 
-        if (!product) throw new Error("A frissített termék nem található.");
-        return toProductDetail(product);
-      },
-      { isolationLevel: "Serializable" },
+          await writeSearchDocument(transaction, id);
+
+          const product = await transaction.product.findUnique({
+            where: { id },
+            include: productInclude,
+          });
+
+          if (!product) throw new Error("A frissített termék nem található.");
+          return toProductDetail(product);
+        },
+        { isolationLevel: "Serializable" },
+      ),
     );
   }
 
@@ -1254,6 +1315,128 @@ export class ProductRepository extends Repository {
   }
 
   /** A szabály tényei egy tranzakcióban: nem nulla készlet vagy foglalás, a mozgás-sorok és a pénztári eladás-sorok száma a termék változatain. */
+  /** A webshop-kapcsolók tényei egy termékről (S1). A hívó tranzakciójában fut. */
+  private async webshopFacts(
+    transaction: ProductTransaction,
+    productId: string,
+    product: {
+      origin: string | null;
+      catalogAuthority: string | null;
+      webshopSellable: boolean;
+      webshopExcluded: boolean;
+    },
+  ): Promise<WebshopFacts> {
+    const [
+      activeVariantCount,
+      unpricedActiveVariants,
+      activeVariantsWithoutVat,
+      imageCount,
+      primaryCategories,
+      slugRows,
+      medusaLinks,
+    ] = await Promise.all([
+      transaction.productVariant.count({
+        where: { productId, isActive: true },
+      }),
+      transaction.productVariant.count({
+        where: { productId, isActive: true, sellingGrossPrice: null },
+      }),
+      transaction.productVariant.count({
+        where: { productId, isActive: true, vatRate: null },
+      }),
+      transaction.productImage.count({ where: { productId } }),
+      transaction.productCategory.count({
+        where: { productId, isPrimary: true },
+      }),
+      transaction.channelListing.count({
+        where: { productId, channel: "WEBSHOP", slug: { not: null } },
+      }),
+      transaction.externalReference.count({
+        where: { system: "MEDUSA", entityType: "Product", entityId: productId },
+      }),
+    ]);
+    return {
+      origin: product.origin,
+      catalogAuthority: product.catalogAuthority,
+      webshopExcluded: product.webshopExcluded,
+      webshopSellable: product.webshopSellable,
+      hasMedusaLink: medusaLinks > 0,
+      activeVariantCount,
+      unpricedActiveVariants,
+      activeVariantsWithoutVat,
+      imageCount,
+      hasPrimaryCategory: primaryCategories > 0,
+      hasWebshopSlug: slugRows > 0,
+    };
+  }
+
+  /**
+   * A WEBSHOPRA FELVÉTEL / KIZÁRÁS (S1, acrobot 71091): a szabály `local-product-webshop-rules.ts`. Serializable tranzakcióban, mint a készletkezelés kapcsolója: a tények és az írás együtt.
+   * A felvétel után a slug a tranzakción kívül keletkezik (a hívó, `WebshopSlugService`), mert az egyediségét a saját útja dönti el.
+   */
+  setWebshopExcluded(
+    productId: string,
+    next: boolean,
+    actorUserId?: string,
+    now: Date = new Date(),
+  ): Promise<ProductDetail | null> {
+    return retryOnSerializationConflict(() =>
+      this.productDatabase.$transaction(
+        async (transaction) => {
+          const current = (await transaction.product.findUnique({
+            where: { id: productId },
+            select: {
+              origin: true,
+              catalogAuthority: true,
+              webshopSellable: true,
+              webshopExcluded: true,
+            },
+          })) as unknown as {
+            origin: string | null;
+            catalogAuthority: string | null;
+            webshopSellable: boolean;
+            webshopExcluded: boolean;
+          } | null;
+          if (!current) return null;
+          const verdict = webshopExclusionVerdict(
+            await this.webshopFacts(transaction, productId, current),
+            next,
+          );
+          if (!verdict.allowed)
+            throw new WebshopRuleConflict(verdict.code, verdict.message);
+          if (current.webshopExcluded !== next) {
+            await transaction.product.update({
+              where: { id: productId },
+              data: { webshopExcluded: next, updatedAt: now },
+            });
+            await transaction.domainEvent.create({
+              data: {
+                id: randomUUID(),
+                eventType: "product.webshop-excluded.set",
+                aggregateType: "Product",
+                aggregateId: productId,
+                actorUserId,
+                occurredAt: now,
+                schemaVersion: 1,
+                payload: {
+                  from: current.webshopExcluded,
+                  to: next,
+                } satisfies Prisma.JsonObject,
+              },
+            });
+          }
+          const product = await transaction.product.findUnique({
+            where: { id: productId },
+            include: productInclude,
+          });
+          if (!product) throw new Error("A termék nem található.");
+          return toProductDetail(product);
+        },
+        { isolationLevel: "Serializable" },
+      ),
+    );
+  }
+
   private async localFacts(
     transaction: ProductTransaction,
     productId: string,

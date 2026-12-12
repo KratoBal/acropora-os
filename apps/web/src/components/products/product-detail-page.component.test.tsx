@@ -704,6 +704,36 @@ describe("ProductDetailPage mirror ownership", () => {
     ).toBeNull();
   });
 
+  // A WEBSHOP KÁRTYA (kártya 94f8e5d0, S1, acrobot 71091): csak az OS-ben felvett terméken. MI PIROSÍT: ha a UNAS-terméken is megjelenne; ha a helyin nem; ha a hiányzó jelző (régi szerver) webshopos terméknek látszana.
+  it("a webshop kártya csak a helyi terméken látszik, és a hiányzó jelzőt kizártnak olvassa", async () => {
+    api.detail.mockResolvedValue(localDetail);
+    const { unmount } = render(<ProductDetailPage productId="product-1" />);
+    expect(await screen.findByText("Webshop")).toBeInTheDocument();
+    expect(screen.getByText("Csak bolti")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Webshopra is felveszem" }),
+    ).toBeInTheDocument();
+    unmount();
+    api.detail.mockResolvedValue(detail);
+    const second = render(<ProductDetailPage productId="product-1" />);
+    expect(await screen.findByText("UNAS-termék")).toBeInTheDocument();
+    expect(screen.queryByText("Csak bolti")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Webshopra is felveszem" }),
+    ).toBeNull();
+    // az ÁTVETT termék (UNAS-eredet, Acropora-gazda) sem kapja meg: a kártya a helyi termék dolga
+    second.unmount();
+    api.detail.mockResolvedValue({ ...detail, catalogAuthority: "ACROPORA" });
+    render(<ProductDetailPage productId="product-1" />);
+    expect(
+      await screen.findByText("Alapadatok szerkesztése"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Csak bolti")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Webshopra is felveszem" }),
+    ).toBeNull();
+  });
+
   // AZ OS-BEN FELVETT TERMÉK SZÖVEGEI (kártya 94f8e5d0, acrobot 71030). MI PIROSÍT: ha a helyi termék adatlapján átvételkori UNAS-érték vagy "a UNAS-ból töltődik" állna; ha az oldal nem adná át a helyi jelzést; ha a UNAS-termék szövege megváltozna.
   it("a helyi terméken nincs átvételkori UNAS-érték és UNAS-ból töltődő szállítás, a UNAS-terméken marad", async () => {
     api.detail.mockResolvedValue(localDetail);
