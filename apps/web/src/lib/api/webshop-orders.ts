@@ -521,11 +521,23 @@ export const webshopOrdersApi = {
     );
   },
   /** Csomagfeladás a szállítónál; a válasz a friss adatlap és a „Feladtuk” levél sorsa. */
-  createParcel(token: string, id: string, size?: WebshopParcelSize) {
+  /** `weightKg`: MPL only (the Posta asks it), with an MPL size (card 0588e52b). */
+  createParcel(
+    token: string,
+    id: string,
+    size?: WebshopParcelSize,
+    weightKg?: number,
+  ) {
     return apiRequest<WebshopOrderParcelResult>(
       `/webshop-orders/${encodeURIComponent(id)}/parcel`,
       token,
-      { method: "POST", body: JSON.stringify(size ? { size } : {}) },
+      {
+        method: "POST",
+        body: JSON.stringify({
+          ...(size ? { size } : {}),
+          ...(weightKg !== undefined ? { weightKg } : {}),
+        }),
+      },
     );
   },
   /** Az MPL napi zárása (card 0588e52b, d2): a Posta lezárja a nap MPL-csomagjait, és a feladójegyzéket adja. */

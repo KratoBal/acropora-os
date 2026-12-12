@@ -344,6 +344,24 @@ describe("WebshopParcelService", () => {
     assert.equal(asked, 1);
   });
 
+  // card 0588e52b: the MPL weight reaches the carrier; a parcel without one sends none
+  it("passes the weight to the carrier when it is given, and only then", async () => {
+    const store = new MemoryParcels();
+    const carrier = new FakeCarrier();
+    const service = new WebshopParcelService(
+      store.asRepository(),
+      () => carrier,
+    );
+    await service.createParcel({ ...ORDER, weightKg: 2.5 });
+    await service.createParcel({
+      ...ORDER,
+      commerceOrderId: "order_teszt_2",
+      displayId: 1043,
+    });
+    assert.equal(carrier.created[0]!.weightKg, 2.5);
+    assert.equal("weightKg" in carrier.created[1]!, false);
+  });
+
   it("marks a stub parcel so it never passes for a real one", async () => {
     const store = new MemoryParcels();
     const stub = new FakeCarrier();

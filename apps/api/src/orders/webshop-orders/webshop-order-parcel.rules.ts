@@ -34,7 +34,7 @@ const PARCEL_STATUSES: readonly WebshopOrderStatus[] = [
 export function parcelRefusal(input: {
   status: WebshopOrderStatus | null;
   storePickup: boolean;
-  carrier: "FOXPOST" | "GLS" | null;
+  carrier: "FOXPOST" | "GLS" | "MPL" | null;
   invoiceIssued: boolean;
   /** Előre utalás: a számla az utalás beérkezése után jön (d31a66a3, S1). */
   bankTransfer: boolean;
@@ -48,7 +48,7 @@ export function parcelRefusal(input: {
       ? "Előre utalásnál a számla az utalás beérkezése után állítható ki; a csomag utána adható fel."
       : "Előbb állítsd ki a számlát.";
   if (!input.carrier)
-    return "A rendelés szállítási módjából nem derül ki a szállító (Foxpost vagy GLS).";
+    return "A rendelés szállítási módjából nem derül ki a szállító (Foxpost, GLS vagy MPL).";
   return null;
 }
 
@@ -66,8 +66,7 @@ const nameOf = (
 export type ParcelInput =
   | {
       ok: true;
-      // the webshop's shipping maps to Foxpost or GLS only: MPL is a carrier client (Packli), not yet an order's carrier (card 0588e52b)
-      carrier: Exclude<CarrierCode, "mpl">;
+      carrier: CarrierCode;
       recipient: { name: string; phone: string; email: string };
       destination: ParcelDestination;
       codHuf?: number;
@@ -88,7 +87,7 @@ export function parcelInputOf(order: MedusaOrderDetailRow): ParcelInput {
     return {
       ok: false,
       message:
-        "A rendelés szállítási módjából nem derül ki a szállító (Foxpost vagy GLS).",
+        "A rendelés szállítási módjából nem derül ki a szállító (Foxpost, GLS vagy MPL).",
     };
   const delivery = order.shipping_address;
   const billing = order.billing_address;
@@ -114,7 +113,10 @@ export function parcelInputOf(order: MedusaOrderDetailRow): ParcelInput {
         message:
           "A rendelés csomagpontjának nincs azonosítója a webshopban, ezért a csomag nem adható fel.",
       };
-    destination = { kind: "point", pointId: shipping.pickupPoint.id };
+    destination =
+      shipping.carrier === "MPL"
+        ? mplPointDestination(shipping.pickupPoint.id, order)
+        : { kind: "point", pointId: shipping.pickupPoint.id };
   } else {
     const zip = clean(delivery?.postal_code);
     const city = clean(delivery?.city);
@@ -137,20 +139,70 @@ export function parcelInputOf(order: MedusaOrderDetailRow): ParcelInput {
     orderPaymentProviderId(
       primaryPaymentCollection(order.payment_collections),
     ) === COD_PROVIDER_ID;
+  // MPL with cash on delivery: the shop offers none, and its code is not measured (card 0588e52b); said here, not by the Posta
+  if (cod && shipping.carrier === "MPL")
+    return {
+      ok: false,
+      message:
+        "MPL-lel utánvétes csomag nem adható fel: az MPL-utánvét nincs bekötve.",
+    };
   return {
     ok: true,
-    carrier: shipping.carrier === "FOXPOST" ? "foxpost" : "gls",
+    carrier:
+      shipping.carrier === "FOXPOST"
+        ? "foxpost"
+        : shipping.carrier === "MPL"
+          ? "mpl"
+          : "gls",
     recipient: { name: name!, phone: phone!, email: email! },
     destination,
     ...(cod ? { codHuf: Math.round(Number(order.total)) } : {}),
   };
 }
 
-/** A méret csak Foxpostnál megy a szállítónak; a GLS nem kér ilyet. */
+/** A méret Foxpostnál és MPL-nél megy a szállítónak; a GLS nem kér ilyet. */
 export const sizeFor = (
   carrier: CarrierCode,
   size: WebshopParcelSize | undefined,
-) => (carrier === "foxpost" ? size : undefined);
+) => (carrier === "foxpost" || carrier === "mpl" ? size : undefined);
+
+/**
+ * AZ MPL-PONT A WEBSHOP TÁROLT ADATÁBÓL (commerce #978): a pont azonosítója, a fajtája, a Posta-típusa (a kézbesítési mód) és a saját
+ * címe, mert a Posta a pontra küldést a pont címével és a pont azonosítójával kéri. Ami hiányzik, azt a kliens mondja ki.
+ */
+const mplPointDestination = (
+  pointId: string,
+  order: MedusaOrderDetailRow,
+): ParcelDestination => {
+  const data = (order.shipping_methods?.[0]?.data ?? {}) as {
+    mpl_pickup_point?: Record<string, unknown> | null;
+  };
+  const point = data.mpl_pickup_point ?? {};
+  const text = (value: unknown) =>
+    typeof value === "string" && value.trim() ? value.trim() : null;
+  const kind =
+    point.kind === "locker" || point.kind === "postapont"
+      ? point.kind
+      : undefined;
+  const type =
+    point.service_point_type === "PM" ||
+    point.service_point_type === "PP" ||
+    point.service_point_type === "CS"
+      ? point.service_point_type
+      : undefined;
+  const zip = text(point.zip);
+  const city = text(point.city);
+  const street = text(point.street);
+  return {
+    kind: "point",
+    pointId,
+    ...(kind ? { pointKind: kind } : {}),
+    ...(type ? { postaPointType: type } : {}),
+    ...(zip && city && street
+      ? { pointAddress: { zip, city, address: street } }
+      : {}),
+  };
+};
 
 /** A csomag az adatlapon. */
 export function parcelOf(
@@ -159,7 +211,12 @@ export function parcelOf(
 ): WebshopOrderParcel | null {
   if (!view) return null;
   return {
-    carrier: view.carrier === "foxpost" ? "FOXPOST" : "GLS",
+    carrier:
+      view.carrier === "foxpost"
+        ? "FOXPOST"
+        : view.carrier === "mpl"
+          ? "MPL"
+          : "GLS",
     reference: view.reference,
     parcelNumber: view.parcelNumber,
     stub: view.stub,

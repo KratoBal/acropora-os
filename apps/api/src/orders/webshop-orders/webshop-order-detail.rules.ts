@@ -2,6 +2,7 @@ import {
   WEBSHOP_ORDER_STATUSES,
   WEBSHOP_ORDER_STATUS_LABELS,
   foxpostPointType,
+  mplPointType,
   pointKindOf,
   type WebshopOrderAddress,
   type WebshopOrderDetail,
@@ -140,6 +141,9 @@ type PickupPointData = {
   type?: string;
   /** Foxpost: a pont típusa a Foxpost saját címkéjével („FOXPOST Z-BOX”). */
   variant?: string;
+  /** MPL (commerce #978): a pont fajtája (postapont, locker) és a Posta típusa (PM, PP, CS). */
+  kind?: string;
+  service_point_type?: string;
 } | null;
 
 export function shippingOf(
@@ -150,10 +154,12 @@ export function shippingOf(
   const data = (method?.data ?? {}) as {
     foxpost_pickup_point?: PickupPointData;
     gls_pickup_point?: PickupPointData;
+    mpl_pickup_point?: PickupPointData;
   };
   const foxpost = data.foxpost_pickup_point ?? null;
   const gls = data.gls_pickup_point ?? null;
-  const point = foxpost ?? gls;
+  const mpl = data.mpl_pickup_point ?? null;
+  const point = foxpost ?? gls ?? mpl;
   const name = method?.name ?? null;
   return {
     method: name,
@@ -166,7 +172,9 @@ export function shippingOf(
         ? "FOXPOST"
         : gls || /^gls/i.test(name ?? "")
           ? "GLS"
-          : null,
+          : mpl || /^mpl\b/i.test(name ?? "")
+            ? "MPL"
+            : null,
     pickupPoint: point?.name
       ? {
           id: point.id ?? null,
@@ -175,7 +183,9 @@ export function shippingOf(
           kind: gls ? pointKindOf(point.type) : null,
           type: foxpost?.variant?.trim()
             ? foxpostPointType(foxpost.variant)
-            : null,
+            : mpl
+              ? mplPointType(mpl.service_point_type, mpl.kind)
+              : null,
         }
       : null,
   };
@@ -674,6 +684,7 @@ export function toDetail(input: {
       status: code,
       parcel: facts.parcel,
       hasPoint: !!shipping.pickupPoint,
+      mpl: shipping.carrier === "MPL",
     }),
     addressEdit: addressEditOf({
       status: code,

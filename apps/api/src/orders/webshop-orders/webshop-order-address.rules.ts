@@ -54,16 +54,20 @@ export function pointEditOf(input: {
   status: WebshopOrderStatus | null;
   parcel: WebshopOrderDetail["parcel"];
   hasPoint: boolean;
+  /** MPL (card 0588e52b): the shop's point change knows Foxpost and GLS only. */
+  mpl?: boolean;
 }): WebshopOrderDetail["pointEdit"] {
   const reason = CLOSED.includes(input.status)
     ? "Lezárt rendelés csomagpontja nem cserélhető."
     : !input.hasPoint
       ? "Ez a rendelés nem csomagpontra megy."
-      : input.parcel
-        ? "A csomag már fel van adva erre a pontra: a pont csak a csomag lemondása után cserélhető."
-        : input.status === "out_for_delivery"
-          ? "A rendelés már kiszállítás alatt van."
-          : null;
+      : input.mpl
+        ? "Az MPL-pont cseréje még nincs bekötve: a webshop pontcseréje Foxpostot és GLS-t ismer."
+        : input.parcel
+          ? "A csomag már fel van adva erre a pontra: a pont csak a csomag lemondása után cserélhető."
+          : input.status === "out_for_delivery"
+            ? "A rendelés már kiszállítás alatt van."
+            : null;
   return { allowed: reason === null, reason };
 }
 
