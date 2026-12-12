@@ -75,6 +75,12 @@ function setup(
     trackingError?: CarrierError;
     /** a táblába írás hibája (az audit nem változtathatja meg a választ) */
     auditError?: Error;
+    /** d2: what the carrier side gives for the MPL day's close (null: not the Posta's connection) */
+    closed?: {
+      manifests: Buffer[];
+      parcels: { trackingNumber: string; price: number | null }[];
+    } | null;
+    closeError?: CarrierError;
   } = {},
 ) {
   const calls: string[] = [];
@@ -151,6 +157,10 @@ function setup(
     tracking: async () => {
       if (over.trackingError) throw over.trackingError;
       return over.tracking ?? [];
+    },
+    closeMplDay: async () => {
+      if (over.closeError) throw over.closeError;
+      return over.closed === undefined ? null : over.closed;
     },
     releaseUnconfirmed: async (id: string) => {
       calls.push(`release ${id}`);
@@ -499,6 +509,59 @@ describe("WebshopOrderParcelService", () => {
       status: 409,
     });
     assert.deepEqual(refused.calls, ["release order_38"]);
+  });
+});
+
+/*
+  THE MPL DAY'S CLOSE (card 0588e52b, d2). MI PIROSÍT: a zárás csendben semmit sem csinál, ha a kapcsolat nem a Posta (stub, Packli,
+  csak olvasó), ahelyett hogy megmondaná; a feladójegyzék nem PDF-ként (base64) jön vissza; a szállító hibája nem a kollegának szóló
+  mondattal és a saját státuszával jön.
+*/
+describe("WebshopOrderParcelService, the MPL day's close", () => {
+  it("says why when the connection is not the Posta's, and closes nothing", async () => {
+    const { service } = setup({ closed: null });
+    await assert.rejects(service.closeMplDay(USER), (error: unknown) => {
+      assert.equal((error as { status?: number }).status, 409);
+      assert.match(
+        String((error as Error).message),
+        /csak a Posta-kapcsolattal/,
+      );
+      return true;
+    });
+  });
+
+  it("returns the handover lists as base64 PDF and the parcels with their price", async () => {
+    const pdf = Buffer.from("%PDF-1.4 jegyzek");
+    const { service } = setup({
+      closed: {
+        manifests: [pdf],
+        parcels: [{ trackingNumber: "PB1", price: 1250 }],
+      },
+    });
+    const result = await service.closeMplDay(
+      USER,
+      new Date("2026-12-12T18:00:00Z"),
+    );
+    assert.deepEqual(result, {
+      manifests: [pdf.toString("base64")],
+      parcels: [{ trackingNumber: "PB1", price: 1250 }],
+      closedAt: "2026-12-12T18:00:00.000Z",
+    });
+  });
+
+  it("a carrier error is the colleague's sentence with its own status", async () => {
+    const { service } = setup({
+      closeError: new CarrierError(
+        "SERVICE_UNAVAILABLE",
+        "mpl",
+        "closeDay: HTTP 503",
+      ),
+    });
+    await assert.rejects(service.closeMplDay(USER), (error: unknown) => {
+      assert.equal((error as { status?: number }).status, 503);
+      assert.match(String((error as Error).message), /most nem érhető el/);
+      return true;
+    });
   });
 });
 

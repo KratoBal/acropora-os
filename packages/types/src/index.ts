@@ -2137,6 +2137,7 @@ export type {
   WebshopOrderView,
   WebshopOrderParcel,
   WebshopOrderParcelCreate,
+  WebshopMplDayCloseResult,
   WebshopOrderParcelResult,
   WebshopOrderMailState,
   WebshopOrderLineEdit,

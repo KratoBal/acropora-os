@@ -86,6 +86,17 @@ export class WebshopOrdersController {
     return loadTransferPairing();
   }
 
+  /**
+   * AZ MPL NAPI ZÁRÁSA (card 0588e52b, d2): a Posta lezárja a nap MPL-csomagjait, és a feladójegyzéket adja (a csomagokkal együtt a
+   * postára kell vinni). Gombnyomásra, soha nem magától. A `:id` útvonalak előtt áll, hogy az `mpl` ne rendelés-azonosító legyen.
+   */
+  @Post("mpl/day-close")
+  @HttpCode(200)
+  @RequirePermissions(PERMISSIONS.ORDERS_MANAGE)
+  closeMplDay(@CurrentUser() user: AuthenticatedUser) {
+    return this.parcels.closeMplDay(user);
+  }
+
   /** A számlázási vagy a szállítási cím (a név is) szerkesztése. */
   @Put(":id/address")
   @RequirePermissions(PERMISSIONS.ORDERS_MANAGE)

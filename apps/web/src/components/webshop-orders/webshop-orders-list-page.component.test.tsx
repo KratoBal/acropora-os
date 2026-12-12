@@ -20,6 +20,7 @@ import { WebshopOrdersListPage } from "./webshop-orders-list-page";
 const api = vi.hoisted(() => ({
   list: vi.fn(),
   attention: vi.fn(),
+  closeMplDay: vi.fn(),
 }));
 const nav = vi.hoisted(() => ({
   push: vi.fn(),
@@ -41,7 +42,7 @@ vi.mock("next/font/local", () => ({
   default: () => ({ className: "font-pilot" }),
 }));
 
-const session = (role: "OWNER" | "SERVICE"): Session => ({
+const session = (role: "OWNER" | "SERVICE" | "VIEWER"): Session => ({
   id: "s",
   token: "token",
   expiresAt: "2099-01-01T00:00:00.000Z",
@@ -144,6 +145,7 @@ beforeEach(() => {
   // nincs figyelmet kérő rendelés: a panel nem jelenik meg
   api.attention.mockReset();
   api.attention.mockResolvedValue({ available: true, count: 0, items: [] });
+  api.closeMplDay.mockReset();
 });
 
 const row = async (name: RegExp) => screen.findByRole("row", { name });
@@ -606,5 +608,75 @@ describe("WebshopOrdersListPage", () => {
     expect(link.getAttribute("href")).toBe("/webshop/rendelesek/order_39");
     fireEvent.click(link);
     expect(nav.push).not.toHaveBeenCalled();
+  });
+});
+
+/*
+  THE MPL DAY'S CLOSE (card 0588e52b, d2; Balázs: "mi megnyomjuk"). MI PIROSÍT: a zárás megerősítés nélkül indul; jog nélkül is
+  látszik a gomb; a feladójegyzék nem PDF-ként nyílik meg; a Posta vagy a kapcsolat hibája nem látszik.
+*/
+describe("the MPL day's close", () => {
+  const listed = () => api.list.mockResolvedValue(response([order()]));
+
+  it("asks before it closes, then opens every handover list as a PDF and says how many", async () => {
+    listed();
+    api.closeMplDay.mockResolvedValue({
+      manifests: [btoa("%PDF-1.4 a"), btoa("%PDF-1.4 b")],
+      parcels: [{ trackingNumber: "PB1", price: 1250 }],
+      closedAt: "x",
+    });
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const blobs: Blob[] = [];
+    Object.defineProperty(URL, "createObjectURL", {
+      value: vi.fn((blob: Blob) => (blobs.push(blob), "blob:jegyzek")),
+      configurable: true,
+    });
+    render(createElement(WebshopOrdersListPage));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "MPL napi zárás" }),
+    );
+    expect(api.closeMplDay).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toMatch(/feladójegyzéket/);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Lezárás" }));
+    expect(
+      await screen.findByText("MPL-zárás kész: 1 csomag, 2 feladójegyzék."),
+    ).toBeTruthy();
+    expect(api.closeMplDay).toHaveBeenCalledWith("token");
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(blobs.map((b) => b.type)).toEqual([
+      "application/pdf",
+      "application/pdf",
+    ]);
+    open.mockRestore();
+  });
+
+  it("a refusal shows its reason", async () => {
+    listed();
+    api.closeMplDay.mockRejectedValue(
+      new Error("Az MPL napi zárása csak a Posta-kapcsolattal működik."),
+    );
+    render(createElement(WebshopOrdersListPage));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "MPL napi zárás" }),
+    );
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Lezárás",
+      }),
+    );
+    expect((await screen.findByRole("alert")).textContent).toMatch(
+      /csak a Posta-kapcsolattal/,
+    );
+  });
+
+  // the nearest miss: a viewer sees the list (orders.view) but may not close the day (no orders.manage)
+  it("without orders.manage there is no button", async () => {
+    auth.session = session("VIEWER");
+    listed();
+    render(createElement(WebshopOrdersListPage));
+    // the page is loaded (its row is there), and still no button
+    await screen.findAllByText("Nagy Emese");
+    expect(screen.queryByRole("button", { name: "MPL napi zárás" })).toBeNull();
   });
 });

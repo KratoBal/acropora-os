@@ -15,6 +15,7 @@ import {
   type WebshopOrderStatus,
   type WebshopOrderParcelCreate,
   type WebshopShippingNoticeOutcome,
+  type WebshopMplDayCloseResult,
   WEBSHOP_MPL_PARCEL_SIZES,
   WEBSHOP_MPL_WEIGHT_MAX_KG,
   WEBSHOP_MPL_WEIGHT_MIN_KG,
@@ -287,5 +288,29 @@ export class WebshopOrderParcelService {
     await this.carrier(() => this.parcels.releaseUnconfirmed(orderId));
     await this.repository.recordParcelReleased({ userId: user.id, orderId });
     return this.orders.detail(orderId, now);
+  }
+
+  /**
+   * THE MPL DAY'S CLOSE (card 0588e52b, slice d2; Balázs 2026-12-12 17:29 UTC: "mi megnyomjuk", the parcels go to the post office): the
+   * Posta closes the day's MPL parcels and gives the handover list, to be taken with them. Pressed by a person, never automatically.
+   * Only on the Posta's own connection; otherwise said why, and nothing is called.
+   */
+  async closeMplDay(
+    user: AuthenticatedUser,
+    now = new Date(),
+  ): Promise<WebshopMplDayCloseResult> {
+    const closed = await this.carrier(() => this.parcels.closeMplDay());
+    if (!closed)
+      throw new ConflictException(
+        "Az MPL napi zárása csak a Posta-kapcsolattal működik (MPL_CARRIER_SOURCE=posta, nem csonk és nem csak olvasó mód).",
+      );
+    this.logger.log(
+      `MPL day closed by ${user.id}: ${closed.parcels.length} parcels, ${closed.manifests.length} handover lists`,
+    );
+    return {
+      manifests: closed.manifests.map((pdf) => pdf.toString("base64")),
+      parcels: closed.parcels,
+      closedAt: now.toISOString(),
+    };
   }
 }

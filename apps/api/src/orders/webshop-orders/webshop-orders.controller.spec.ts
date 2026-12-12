@@ -139,3 +139,13 @@ describe("webshop order loyalty rights", () => {
     assert.deepEqual(required("adjustLoyalty"), [PERMISSIONS.ORDERS_MANAGE]);
   });
 });
+
+/**
+ * THE MPL DAY'S CLOSE (card 0588e52b, d2): it closes every MPL parcel of the day at the Posta, so it asks for orders.manage, as the
+ * parcel itself does. Without the right a viewer would close the day for everyone.
+ */
+describe("the MPL day's close rights", () => {
+  it("asks for orders.manage", () => {
+    assert.deepEqual(required("closeMplDay"), [PERMISSIONS.ORDERS_MANAGE]);
+  });
+});

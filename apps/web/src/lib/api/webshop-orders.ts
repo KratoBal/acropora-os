@@ -35,6 +35,7 @@ import type {
   WebshopTransferReceiptInput,
   WebshopOrderTaxCheck,
   WebshopOrderTransferSwitchResult,
+  WebshopMplDayCloseResult,
 } from "@acropora/types";
 import { API_PREFIX } from "./api-prefix";
 import { pdfBlob } from "./billing-documents";
@@ -537,6 +538,14 @@ export const webshopOrdersApi = {
           ...(weightKg !== undefined ? { weightKg } : {}),
         }),
       },
+    );
+  },
+  /** Az MPL napi zárása (card 0588e52b, d2): a Posta lezárja a nap MPL-csomagjait, és a feladójegyzéket adja. */
+  closeMplDay(token: string) {
+    return apiRequest<WebshopMplDayCloseResult>(
+      "/webshop-orders/mpl/day-close",
+      token,
+      { method: "POST", body: "{}" },
     );
   },
   /** A meglévő csomag címkéje (újranyomtatás is: új csomagot sosem hoz létre). */

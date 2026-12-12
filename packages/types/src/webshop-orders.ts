@@ -718,6 +718,18 @@ export interface WebshopOrderParcelResult {
   notice: WebshopShippingNoticeOutcome;
 }
 
+/**
+ * AZ MPL NAPI ZÁRÁSA (card 0588e52b, slice d2; Balázs 2026-12-12: „mi megnyomjuk”, a csomagokat postára viszik): a Posta lezárja a nap
+ * MPL-csomagjait, és a feladójegyzéket adja, amit a csomagokkal együtt a postára kell vinni.
+ */
+export interface WebshopMplDayCloseResult {
+  /** A feladójegyzék(ek) PDF-je, base64-ben. */
+  manifests: string[];
+  /** A lezárt csomagok a Posta tájékoztató árával (a végleges ár a feladáskor dől el). */
+  parcels: { trackingNumber: string; price: number | null }[];
+  closedAt: string;
+}
+
 export interface WebshopOrderParcelCreate {
   /**
    * Foxpostnál: ha nincs, a szállító alapértéke. MPL-nél kötelező, és
