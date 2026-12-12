@@ -20,6 +20,7 @@ import {
   balanceDueOf,
 } from "./webshop-order-detail.rules.js";
 import { NO_FACTS } from "./webshop-orders.rules.js";
+import { pointEditOf } from "./webshop-order-address.rules.js";
 
 /*
   A WEBSHOP RENDELÉS ADATLAPJA. MI PIROSÍT: a Stripe `client_secret` vagy a
@@ -948,5 +949,69 @@ describe("balanceDueOf (S3)", () => {
     );
     assert.equal(balanceDueOf(4800, advance, null), null);
     assert.equal(balanceDueOf(4000, advance, null), null);
+  });
+});
+
+/*
+  MPL ON THE ORDER PAGE (card 0588e52b, slice d1). MI PIROSÍT: egy MPL-pontos vagy MPL-házhoz rendelés nem MPL-ként látszik; az MPL-pont
+  GLS-fajtát kap (az a GLS-feliratot írná ki); a pont fajtája nem a Posta-típusból jön; az MPL-pont cserélhetőnek látszik, holott a
+  webshop pontcseréje csak Foxpostot és GLS-t ismer.
+*/
+describe("an MPL order", () => {
+  it("a point is MPL, with its kind from the Posta's type and no GLS kind; the home delivery is MPL by its method", () => {
+    const point = (servicePointType: string | undefined, kind?: string) =>
+      shippingOf([
+        {
+          name: "MPL Postapont",
+          data: {
+            mpl_pickup_point: {
+              id: "PP-77",
+              name: "MOL Teréz krt.",
+              address: "1062 Budapest, Teréz krt. 51.",
+              service_point_type: servicePointType,
+              kind,
+            },
+          },
+        },
+      ]);
+    const pp = point("PP", "postapont");
+    assert.equal(pp.carrier, "MPL");
+    assert.deepEqual(pp.pickupPoint, {
+      id: "PP-77",
+      name: "MOL Teréz krt.",
+      address: "1062 Budapest, Teréz krt. 51.",
+      kind: null,
+      type: "MPL Postapont",
+    });
+    assert.equal(point("PM", "postapont").pickupPoint?.type, "Posta");
+    assert.equal(point("CS", "locker").pickupPoint?.type, "MPL csomagautomata");
+    assert.equal(
+      point(undefined, "locker").pickupPoint?.type,
+      "MPL csomagautomata",
+    );
+    const home = shippingOf([{ name: "MPL házhozszállítás", data: {} }]);
+    assert.deepEqual([home.carrier, home.pickupPoint], ["MPL", null]);
+    // a name that only starts with the letters is not MPL (the nearest miss: no word boundary after them)
+    assert.equal(shippingOf([{ name: "MPLX futár", data: {} }]).carrier, null);
+  });
+
+  it("its point cannot be changed from the OS", () => {
+    assert.deepEqual(
+      pointEditOf({
+        status: "confirmed",
+        parcel: null,
+        hasPoint: true,
+        mpl: true,
+      }),
+      {
+        allowed: false,
+        reason:
+          "Az MPL-pont cseréje még nincs bekötve: a webshop pontcseréje Foxpostot és GLS-t ismer.",
+      },
+    );
+    assert.deepEqual(
+      pointEditOf({ status: "confirmed", parcel: null, hasPoint: true }),
+      { allowed: true, reason: null },
+    );
   });
 });

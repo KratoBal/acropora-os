@@ -275,3 +275,120 @@ describe("a pending payment, as the shop really stores it", () => {
     assert.equal("codHuf" in cancelled, false);
   });
 });
+
+/*
+  MPL STRAIGHT FROM THE POSTA (card 0588e52b, slice d1). MI PIROSÍT: az MPL-rendelés nem MPL-ként megy, vagy a pont a Posta-típusa és a
+  saját címe nélkül; a házhozszállítás pontot kap; egy utánvétes MPL-csomag a Postáig jut; az MPL nem kap méretet; a csomag az
+  adatlapon nem MPL-ként látszik.
+*/
+describe("an MPL order's parcel", () => {
+  const card = [
+    {
+      status: "authorized",
+      amount: 10_000,
+      captured_amount: 0,
+      refunded_amount: 0,
+      payments: [{ id: "p", provider_id: "pp_stripe_stripe", data: null }],
+    },
+  ];
+  const mplPoint = (point: Record<string, unknown>) =>
+    order({
+      payment_collections: card as never,
+      shipping_methods: [
+        { name: "MPL Postapont", data: { mpl_pickup_point: point } },
+      ] as never,
+    });
+
+  it("goes to the point with its Posta type and its own address", () => {
+    const input = parcelInputOf(
+      mplPoint({
+        id: "PP-77",
+        kind: "postapont",
+        service_point_type: "PP",
+        name: "MOL Teréz krt.",
+        address: "1062 Budapest, Teréz krt. 51.",
+        zip: "1062",
+        city: "Budapest",
+        street: "Teréz krt. 51.",
+      }),
+    );
+    assert.ok(input.ok);
+    assert.equal(input.carrier, "mpl");
+    assert.deepEqual(input.destination, {
+      kind: "point",
+      pointId: "PP-77",
+      pointKind: "postapont",
+      postaPointType: "PP",
+      pointAddress: {
+        zip: "1062",
+        city: "Budapest",
+        address: "Teréz krt. 51.",
+      },
+    });
+    assert.equal(input.codHuf, undefined);
+  });
+
+  it("a point without a Posta type or address goes without them: the client says what is missing", () => {
+    const input = parcelInputOf(
+      mplPoint({
+        id: "CS-9",
+        kind: "locker",
+        name: "Automata",
+        service_point_type: "XX",
+      }),
+    );
+    assert.ok(input.ok);
+    assert.deepEqual(input.destination, {
+      kind: "point",
+      pointId: "CS-9",
+      pointKind: "locker",
+    });
+  });
+
+  it("the MPL home delivery goes to the address, named by its method", () => {
+    const input = parcelInputOf(
+      order({
+        payment_collections: card as never,
+        shipping_methods: [{ name: "MPL házhozszállítás", data: {} }] as never,
+      }),
+    );
+    assert.ok(input.ok);
+    assert.equal(input.carrier, "mpl");
+    assert.equal(input.destination.kind, "home");
+  });
+
+  it("cash on delivery with MPL is refused here, before the Posta", () => {
+    const input = parcelInputOf(
+      order({
+        shipping_methods: [
+          {
+            name: "MPL Postapont",
+            data: { mpl_pickup_point: { id: "PP-77", name: "MOL" } },
+          },
+        ] as never,
+      }),
+    );
+    assert.equal(input.ok, false);
+    assert.match(
+      !input.ok ? input.message : "",
+      /MPL-lel utánvétes csomag nem adható fel/,
+    );
+  });
+
+  it("MPL gets its size, and the parcel shows as MPL", () => {
+    assert.equal(sizeFor("mpl", "m"), "m");
+    assert.equal(sizeFor("gls", "m"), undefined);
+    const shown = parcelOf({
+      id: "wp_1",
+      commerceOrderId: "order_38",
+      carrier: "mpl",
+      reference: "38",
+      parcelNumber: "PB123",
+      stub: false,
+      size: "m",
+      codHuf: null,
+      createdAt: new Date("2026-12-12T18:00:00Z"),
+    } as never);
+    assert.equal(shown?.carrier, "MPL");
+  });
+});

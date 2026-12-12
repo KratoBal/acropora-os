@@ -13,8 +13,11 @@ import {
   type WebshopOrderDetail,
   type WebshopOrderParcelResult,
   type WebshopOrderStatus,
-  type WebshopParcelSize,
+  type WebshopOrderParcelCreate,
   type WebshopShippingNoticeOutcome,
+  WEBSHOP_MPL_PARCEL_SIZES,
+  WEBSHOP_MPL_WEIGHT_MAX_KG,
+  WEBSHOP_MPL_WEIGHT_MIN_KG,
   type WebshopParcelTracking,
 } from "@acropora/types";
 
@@ -124,7 +127,7 @@ export class WebshopOrderParcelService {
 
   async create(
     orderId: string,
-    size: WebshopParcelSize | undefined,
+    request: WebshopOrderParcelCreate,
     user: AuthenticatedUser,
     now = new Date(),
   ): Promise<WebshopOrderParcelResult> {
@@ -165,6 +168,21 @@ export class WebshopOrderParcelService {
     const input = parcelInputOf(order);
     if (!input.ok) throw new UnprocessableEntityException(input.message);
 
+    const { size, weightKg } = request;
+    // MPL (card 0588e52b): the Posta needs the weight and an MPL size (S, M, L); asked here, before the carrier is called
+    if (
+      input.carrier === "mpl" &&
+      (!size ||
+        !(WEBSHOP_MPL_PARCEL_SIZES as readonly string[]).includes(size) ||
+        typeof weightKg !== "number" ||
+        !(
+          weightKg >= WEBSHOP_MPL_WEIGHT_MIN_KG &&
+          weightKg <= WEBSHOP_MPL_WEIGHT_MAX_KG
+        ))
+    )
+      throw new UnprocessableEntityException(
+        `MPL-csomaghoz add meg a súlyt (${WEBSHOP_MPL_WEIGHT_MIN_KG}–${WEBSHOP_MPL_WEIGHT_MAX_KG} kg) és a méretet (XS–L).`,
+      );
     const parcelSize = sizeFor(input.carrier, size);
     const courierNote = notesOf(order.metadata).carrier ?? undefined;
     const parcel = await this.carrier(
@@ -176,6 +194,9 @@ export class WebshopOrderParcelService {
           recipient: input.recipient,
           destination: input.destination,
           ...(parcelSize ? { size: parcelSize } : {}),
+          ...(input.carrier === "mpl" && weightKg !== undefined
+            ? { weightKg }
+            : {}),
           ...(input.codHuf ? { codHuf: input.codHuf } : {}),
           // az utánvét hivatkozása a számla sorszáma, a címkén a rendelésszám (Balázs, emlék 2109)
           ...(input.codHuf && invoice?.number
@@ -197,13 +218,17 @@ export class WebshopOrderParcelService {
     );
 
     let notice: WebshopShippingNoticeOutcome;
+    const carrier = input.carrier;
     if (parcel.stub || !parcel.parcelNumber) {
       notice = { sent: false, reason: "stub" };
+    } else if (carrier === "mpl") {
+      // the shop's shipped mail takes Foxpost or GLS only today; its MPL branch is a later slice (card 0588e52b): said, not sent wrongly
+      notice = { sent: false, reason: "carrier_not_supported" };
     } else {
       try {
-        const trackingUrl = trackingUrlFor(input.carrier, parcel.parcelNumber);
+        const trackingUrl = trackingUrlFor(carrier, parcel.parcelNumber);
         notice = await this.orders.sendShippingNotice(order.id, {
-          carrier: input.carrier,
+          carrier,
           tracking_number: parcel.parcelNumber,
           ...(trackingUrl ? { tracking_url: trackingUrl } : {}),
           parcel_id: parcel.id,

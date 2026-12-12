@@ -12,6 +12,9 @@ import {
   WEBSHOP_ORDER_PAYMENT_STATE_LABELS,
   WEBSHOP_PROFORMA_DUE_DAYS,
   WEBSHOP_PARCEL_SIZES,
+  WEBSHOP_MPL_PARCEL_SIZES,
+  WEBSHOP_MPL_WEIGHT_MAX_KG,
+  WEBSHOP_MPL_WEIGHT_MIN_KG,
   webshopCardPaymentLabel,
   glsDeliveryLabel,
   type WebshopOrderAddress,
@@ -665,8 +668,15 @@ export function WebshopOrderDetailPage({ id }: { id: string }) {
   };
   const searchVariants = (query: string) =>
     webshopOrdersApi.replacementVariants(token, id, query);
-  const createParcel = async (size: WebshopParcelSize | undefined) => {
-    const result = await webshopOrdersApi.createParcel(token, id, size);
+  const createParcel = async (
+    size: WebshopParcelSize | undefined,
+    weightKg?: number,
+  ) => {
+    // the weight only for MPL: the other carriers' call keeps its three arguments
+    const result =
+      weightKg === undefined
+        ? await webshopOrdersApi.createParcel(token, id, size)
+        : await webshopOrdersApi.createParcel(token, id, size, weightKg);
     setOrder(result.order);
     setNow(Date.now());
     return result.notice;
@@ -2377,6 +2387,8 @@ export function noticeText(notice: WebshopShippingNoticeOutcome): string {
       return "A „Feladtuk” levél már korábban kiment.";
     case "failed":
       return "A csomag létrejött, de a webshop nem volt elérhető, a levél nem ment ki.";
+    case "carrier_not_supported":
+      return "A csomag létrejött. A webshop „Feladtuk” levele ezt a szállítót még nem ismeri, a vevő nem kapott levelet.";
     default:
       return `A levél nem ment ki (${notice.reason}).`;
   }
@@ -2486,6 +2498,7 @@ function ParcelSection({
   onTracking: () => Promise<WebshopParcelTracking>;
   onCreate: (
     size: WebshopParcelSize | undefined,
+    weightKg?: number,
   ) => Promise<WebshopShippingNoticeOutcome>;
   onLabel: () => Promise<void>;
   onRelease: () => Promise<void>;
@@ -2494,6 +2507,16 @@ function ParcelSection({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [size, setSize] = useState("");
+  // MPL (card 0588e52b): the Posta needs the weight and an MPL size, both before the parcel goes
+  const [weight, setWeight] = useState("");
+  const mpl = order.shipping.carrier === "MPL";
+  const weightKg = Number(weight.replace(",", "."));
+  const mplReady =
+    !mpl ||
+    (!!size &&
+      Number.isFinite(weightKg) &&
+      weightKg >= WEBSHOP_MPL_WEIGHT_MIN_KG &&
+      weightKg <= WEBSHOP_MPL_WEIGHT_MAX_KG);
   const parcel = order.parcel;
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
@@ -2607,7 +2630,37 @@ function ParcelSection({
         </div>
       ) : canCreate ? (
         <div className="flex flex-wrap items-end gap-2">
-          {order.shipping.carrier === "FOXPOST" ? (
+          {mpl ? (
+            <>
+              <label className="text-xs text-pilot-grey-600">
+                Méret
+                <PilotSelect
+                  chevron
+                  aria-label="Csomagméret"
+                  value={size}
+                  onChange={setSize}
+                  className="mt-1 [&_select]:h-10"
+                >
+                  <option value="">Válassz</option>
+                  {WEBSHOP_MPL_PARCEL_SIZES.map((option) => (
+                    <option key={option} value={option}>
+                      {option.toUpperCase()}
+                    </option>
+                  ))}
+                </PilotSelect>
+              </label>
+              <label className="text-xs text-pilot-grey-600">
+                Súly (kg)
+                <input
+                  aria-label="Csomag súlya kilogrammban"
+                  inputMode="decimal"
+                  value={weight}
+                  onChange={(event) => setWeight(event.target.value)}
+                  className="mt-1 block h-10 w-24 rounded-lg border border-pilot-grey-200 px-3 text-sm"
+                />
+              </label>
+            </>
+          ) : order.shipping.carrier === "FOXPOST" ? (
             <label className="text-xs text-pilot-grey-600">
               Méret
               <PilotSelect
@@ -2637,11 +2690,17 @@ function ParcelSection({
           <PilotButton
             size="regular"
             variant="primary"
-            disabled={busy}
+            disabled={busy || !mplReady}
+            title={
+              mplReady
+                ? undefined
+                : `Add meg a méretet és a súlyt (${WEBSHOP_MPL_WEIGHT_MIN_KG}–${WEBSHOP_MPL_WEIGHT_MAX_KG} kg)`
+            }
             onClick={() =>
               void run(async () => {
                 const outcome = await onCreate(
                   (size || undefined) as WebshopParcelSize | undefined,
+                  mpl ? weightKg : undefined,
                 );
                 setNotice(noticeText(outcome));
               })
@@ -3373,6 +3432,11 @@ function OrderBody({
                     height={28}
                     className="h-7 w-auto"
                   />
+                ) : order.shipping.carrier === "MPL" ? (
+                  // no official MPL logo in the OS yet: the name, and the point's kind when it has one
+                  ["MPL", order.shipping.pickupPoint?.type ?? null]
+                    .filter(Boolean)
+                    .join(" · ")
                 ) : order.shipping.storePickup ? (
                   "Bolti átvétel"
                 ) : (
