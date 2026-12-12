@@ -3,6 +3,7 @@ import { formatDateTimeHu } from "@/lib/format/date";
 import Link from "next/link";
 import {
   Alert,
+  ConfirmDialog,
   EmptyState,
   Icon,
   Pagination,
@@ -329,6 +330,43 @@ export function WebshopOrdersListPage() {
   );
   const token = session?.token ?? "";
   const paramsKey = params.toString();
+  // card 0588e52b, d2: the MPL day's close, pressed by a person (Balázs: "mi megnyomjuk"); only with orders.manage
+  const canManage = Boolean(
+    session && hasPermission(session.user, PERMISSIONS.ORDERS_MANAGE),
+  );
+  const [dayCloseOpen, setDayCloseOpen] = useState(false);
+  const [dayCloseBusy, setDayCloseBusy] = useState(false);
+  const [dayCloseNote, setDayCloseNote] = useState<string | null>(null);
+  const [dayCloseError, setDayCloseError] = useState<string | null>(null);
+  const closeMplDay = async () => {
+    setDayCloseBusy(true);
+    setDayCloseError(null);
+    setDayCloseNote(null);
+    try {
+      const closed = await webshopOrdersApi.closeMplDay(token);
+      // every handover list opens as a PDF, to be printed and taken to the post office
+      for (const manifest of closed.manifests) {
+        const bytes = Uint8Array.from(atob(manifest), (c) => c.charCodeAt(0));
+        window.open(
+          URL.createObjectURL(new Blob([bytes], { type: "application/pdf" })),
+          "_blank",
+        );
+      }
+      setDayCloseNote(
+        `MPL-zárás kész: ${closed.parcels.length} csomag, ${closed.manifests.length} feladójegyzék.`,
+      );
+      setDayCloseOpen(false);
+    } catch (cause) {
+      setDayCloseError(
+        cause instanceof Error
+          ? cause.message
+          : "Az MPL napi zárása nem sikerült.",
+      );
+      setDayCloseOpen(false);
+    } finally {
+      setDayCloseBusy(false);
+    }
+  };
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -604,6 +642,40 @@ export function WebshopOrdersListPage() {
         eyebrow="Webshop / Rendelések"
         title="Rendelések"
         description="Új webshop rendelések feldolgozása, számlázása és feladása egy helyen."
+        actions={
+          canManage ? (
+            <PilotButton
+              size="regular"
+              variant="secondary"
+              onClick={() => setDayCloseOpen(true)}
+            >
+              MPL napi zárás
+            </PilotButton>
+          ) : undefined
+        }
+      />
+
+      {dayCloseNote ? (
+        <p role="status" className="text-sm text-pilot-grey-700">
+          {dayCloseNote}
+        </p>
+      ) : null}
+      {dayCloseError ? (
+        <Alert
+          variant="danger"
+          title="Az MPL napi zárása nem sikerült"
+          description={dayCloseError}
+        />
+      ) : null}
+      <ConfirmDialog
+        open={dayCloseOpen}
+        title="Lezárod a mai MPL-csomagokat?"
+        consequence="A Posta lezárja a nap összes MPL-csomagját, és megadja a feladójegyzéket: ezt a csomagokkal együtt kell a postára vinni. Lezárás után a csomagok már nem törölhetők."
+        recovery="Egy lezárt csomag nem nyitható újra: ha hibás, a Postán kell rendezni."
+        confirmLabel="Lezárás"
+        busy={dayCloseBusy}
+        onConfirm={() => void closeMplDay()}
+        onCancel={() => setDayCloseOpen(false)}
       />
 
       <WebshopOrderAttention token={token} />

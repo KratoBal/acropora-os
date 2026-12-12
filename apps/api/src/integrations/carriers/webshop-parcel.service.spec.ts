@@ -17,6 +17,7 @@ import {
   WebshopParcelService,
 } from "./webshop-parcel.service.js";
 import { ReadOnlyCarrierClient } from "./read-only-carrier.client.js";
+import { MplApiClient } from "./mpl-api.client.js";
 
 /**
  * Egy memoriabeli tar, ami az adatbazis reszleges egyedi indexet utanozza:
@@ -314,6 +315,33 @@ describe("WebshopParcelService", () => {
       "order_teszt_2",
     ]);
     assert.equal(parcels.order_teszt_2!.reference, "1043");
+  });
+
+  // card 0588e52b, d2: only the Posta's own client closes a day; any other MPL connection says so by a null
+  it("closes the MPL day only on the Posta's client", async () => {
+    const store = new MemoryParcels();
+    const notPosta = new WebshopParcelService(
+      store.asRepository(),
+      () => new FakeCarrier(),
+    );
+    assert.equal(await notPosta.closeMplDay(), null);
+    const posta = Object.create(MplApiClient.prototype) as MplApiClient;
+    const closed = {
+      manifests: [Buffer.from("%PDF-1.4")],
+      parcels: [{ trackingNumber: "PB1", price: 1250 }],
+    };
+    let asked = 0;
+    (posta as unknown as { closeDay: () => Promise<unknown> }).closeDay =
+      async () => (asked++, closed);
+    const service = new WebshopParcelService(
+      store.asRepository(),
+      (carrier) => {
+        assert.equal(carrier, "mpl");
+        return posta;
+      },
+    );
+    assert.deepEqual(await service.closeMplDay(), closed);
+    assert.equal(asked, 1);
   });
 
   it("marks a stub parcel so it never passes for a real one", async () => {
