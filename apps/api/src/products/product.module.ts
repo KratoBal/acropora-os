@@ -13,6 +13,9 @@ import { ProductHusbandryRepository } from "./product-husbandry.repository.js";
 import { ProductHusbandryService } from "./product-husbandry.service.js";
 import { ProductShippingProfileBulkController } from "./product-shipping-profile-bulk.controller.js";
 import { ProductDiscontinuationController } from "./product-discontinuation.controller.js";
+import { ProductStoreCategoryController } from "./product-store-category.controller.js";
+import { ProductStoreCategoryRepository } from "./product-store-category.repository.js";
+import { ProductStoreCategoryService } from "./product-store-category.service.js";
 import { ProductDiscontinuationRepository } from "./product-discontinuation.repository.js";
 import { ProductDiscontinuationService } from "./product-discontinuation.service.js";
 import { ProductShippingProfileController } from "./product-shipping-profile.controller.js";
@@ -96,6 +99,7 @@ import { CustomerCandidateSource } from "../aquariums/recommendation/customer-ca
     ProductExtensionController,
     ProductShippingProfileController,
     ProductDiscontinuationController,
+    ProductStoreCategoryController,
     ProductHusbandryController,
     ProductShippingProfileBulkController,
     ShippingProfileFillController,
@@ -129,6 +133,8 @@ import { CustomerCandidateSource } from "../aquariums/recommendation/customer-ca
     ProductExtensionRepository,
     ProductShippingProfileRepository,
     ProductDiscontinuationRepository,
+    ProductStoreCategoryRepository,
+    ProductStoreCategoryService,
     ProductDiscontinuationService,
     ProductHusbandryRepository,
     ProductHusbandryService,
