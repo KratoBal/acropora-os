@@ -284,6 +284,60 @@ describe("the derived content", () => {
   });
 
   /*
+    MPL (card 0588e52b, commerce #980). WHAT TURNS RED: the MPL facts are refused (the mail never goes), or read on a Foxpost or GLS
+    parcel; the box names a GLS kind for an MPL parcel, or not the point's kind; an MPL parcel draws a carrier's logo.
+  */
+  it("MPL: accepted, the point by its kind, home by its name, no logo; the facts only on an MPL parcel", () => {
+    const shipped = WEBSHOP_MAIL_SAMPLE_FACTS["order-shipped"];
+    if (shipped.template !== "order-shipped") throw new Error("sample");
+    const parse = (over: Record<string, unknown>) =>
+      parseWebshopMailFacts("order-shipped", {
+        shipped: {
+          ...shipped.shipped,
+          carrier: "mpl",
+          foxpost_logo_url:
+            "https://acropora.hu/images/foxpost-packeta-group.png",
+          gls_logo_url: "https://acropora.hu/images/gls.png",
+          ...over,
+        },
+      });
+    const facts = (over: Record<string, unknown>) => {
+      const parsed = parse(over);
+      assert.equal(parsed.ok, true, JSON.stringify(parsed));
+      const f = (parsed as { facts: WebshopMailFacts }).facts;
+      if (f.template !== "order-shipped") throw new Error("parsed");
+      return f;
+    };
+    const box = (f: WebshopMailFacts) =>
+      webshopMailContent(f).blocks.szallitas_doboz?.html ?? "";
+    const pont = facts({
+      mpl_point: true,
+      mpl_point_type: "MPL csomagautomata",
+    });
+    assert.equal(pont.shipped.carrier, "mpl");
+    assert.equal(pont.shipped.mpl_point, true);
+    assert.equal(pont.shipped.mpl_point_type, "MPL csomagautomata");
+    assert.match(
+      box(pont),
+      /<p style="margin:0;font-weight:bold;">MPL csomagautomata<\/p>/,
+    );
+    assert.doesNotMatch(box(pont), /<img|GLS/);
+    // a point whose kind the webshop did not know: the general name
+    assert.match(
+      box(facts({ mpl_point: true, mpl_point_type: null })),
+      />MPL csomagpont</,
+    );
+    assert.match(box(facts({ mpl_point: false })), />MPL házhozszállítás</);
+    // an odd carrier is still refused, and the refusal names the three
+    const dhl = parse({ carrier: "dhl" });
+    assert.equal(dhl.ok, false);
+    assert.match((dhl as { error: string }).error, /foxpost, gls vagy mpl/);
+    // a GLS parcel carries no MPL facts, even when the webshop sent some
+    const gls = facts({ carrier: "gls", mpl_point: true });
+    assert.equal("mpl_point" in gls.shipped, false);
+  });
+
+  /*
     THE SPLIT NOTICE (card 0a14f739 C/3; murena 26656). WHAT TURNS RED: the
     sentence follows the later part's own payment (a card split's later part
     has none yet) instead of the original's; the card sentence promises a

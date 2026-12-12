@@ -222,9 +222,6 @@ export class WebshopOrderParcelService {
     const carrier = input.carrier;
     if (parcel.stub || !parcel.parcelNumber) {
       notice = { sent: false, reason: "stub" };
-    } else if (carrier === "mpl") {
-      // the shop's shipped mail takes Foxpost or GLS only today; its MPL branch is a later slice (card 0588e52b): said, not sent wrongly
-      notice = { sent: false, reason: "carrier_not_supported" };
     } else {
       try {
         const trackingUrl = trackingUrlFor(carrier, parcel.parcelNumber);
