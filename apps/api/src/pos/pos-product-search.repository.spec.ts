@@ -18,9 +18,12 @@ describe("POS search package flag", () => {
       name: null,
       unit: "db",
       vatRate: index === 0 ? decimal("27") : null,
+      sellingGrossPrice: null,
       unasReportedStock: index === 1 ? decimal("4") : null,
       product: {
         name: `Termék ${index}`,
+        catalogAuthority: "UNAS" as const,
+        stockTracked: true,
         unasSnapshot:
           flag === null
             ? null
@@ -120,7 +123,11 @@ describe("POS search, word by word", () => {
     await new PosProductSearchRepository(database).search(
       " Red  Sea\u200b Coral ",
     );
-    assert.equal(query.where.OR, undefined);
+    // a felső szintű OR CSAK a termék-kapu (UNAS, vagy készlet nélküli helyi termék): a szavak az AND-ben vannak, nem egy szabad szöveg-OR-ban
+    assert.deepEqual(
+      query.where.OR.map((branch: any) => branch.product.catalogAuthority),
+      ["UNAS", "ACROPORA"],
+    );
     assert.deepEqual(
       query.where.AND.map((member: any) => member.OR[1].product.name.contains),
       ["Red", "Sea", "Coral"],
@@ -132,5 +139,84 @@ describe("POS search, word by word", () => {
       [],
     );
     assert.equal(query, undefined);
+  });
+});
+
+/*
+  A KÉSZLET NÉLKÜLI, OS-BEN FELVETT TERMÉK A POS-BAN (Balázs, 2026-12-12 12:27 UTC; kártya 94f8e5d0). MI PIROSÍT: ha a készletkezelt helyi termék is megjelenne; ha a készlet nélküli helyi termék
+  ár vagy ÁFA nélkül megjelenne; ha az ára a (nem létező) UNAS-snapshotból jönne, és "Nincs ár" lenne; ha a készlet nélküli termék nem kapna `stockTracked: false` jelet; ha egy UNAS-termék kapna.
+*/
+describe("POS search, a local product without stock", () => {
+  const decimal = (value: string) => new Prisma.Decimal(value);
+  const database = (rows: unknown[], capture: { query?: any }) =>
+    ({
+      warehouse: {
+        findFirst: async () => ({ id: "main", name: "Fő raktár" }),
+        create: async () => ({ id: "main", name: "Fő raktár" }),
+      },
+      productVariant: {
+        findMany: async (args: unknown) => {
+          capture.query = args;
+          return rows;
+        },
+      },
+      stockItem: { findMany: async () => [] },
+    }) as unknown as PosProductSearchDatabase;
+
+  it("lets in only the UNAS products and the stock-free local ones that have an own price and a VAT rate", async () => {
+    const capture: { query?: any } = {};
+    await new PosProductSearchRepository(database([], capture)).search("víz");
+    assert.deepEqual(capture.query.where.OR, [
+      { product: { isActive: true, catalogAuthority: "UNAS" } },
+      {
+        product: {
+          isActive: true,
+          catalogAuthority: "ACROPORA",
+          stockTracked: false,
+        },
+        sellingGrossPrice: { not: null },
+        vatRate: { not: null },
+      },
+    ]);
+  });
+
+  it("prices the stock-free product from its own gross price and marks it stockTracked false", async () => {
+    const capture: { query?: any } = {};
+    const rows = [
+      {
+        id: "v-water",
+        productId: "p-water",
+        sku: "ACR-L-000200",
+        name: null,
+        unit: "l",
+        vatRate: decimal("27"),
+        sellingGrossPrice: decimal("127"),
+        unasReportedStock: null,
+        product: {
+          name: "Ozmózisvíz",
+          catalogAuthority: "ACROPORA" as const,
+          stockTracked: false,
+          unasSnapshot: null,
+        },
+      },
+    ];
+    const result = await new PosProductSearchRepository(
+      database(rows, capture),
+    ).search("víz");
+    assert.deepEqual(result, [
+      {
+        variantId: "v-water",
+        productId: "p-water",
+        sku: "ACR-L-000200",
+        productName: "Ozmózisvíz",
+        unit: "l",
+        vatRate: "27",
+        grossPrice: "127",
+        currentStock: "0",
+        isPackageProduct: false,
+        stockTracked: false,
+      },
+    ]);
+    assert.equal(capture.query.select.sellingGrossPrice, true);
   });
 });

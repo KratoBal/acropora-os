@@ -1024,6 +1024,41 @@ describe("PilotPosTerminalPage", () => {
     ).toHaveLength(1);
   });
 
+  /*
+    A KÉSZLET NÉLKÜLI TERMÉK (kártya 94f8e5d0, Balázs 2026-12-12). MI PIROSÍT: ha a készlet nélküli termék is készlettúllépést jelezne (a keresési készlete 0); ha a találati sor "Készlet: 0 db"-ot
+    írna ahelyett, hogy "Készlet nélkül"; ha a készletkezelt termék ezt a feliratot kapná.
+  */
+  it("a készlet nélküli termék nem ad készlettúllépés-figyelmeztetést, a találati sor készlet nélkülinek mondja", async () => {
+    const water = {
+      ...searchResult,
+      variantId: "variant-water",
+      sku: "ACR-L-000200",
+      productName: "Ozmózisvíz",
+      currentStock: "0",
+      stockTracked: false,
+    };
+    api.searchProducts.mockResolvedValue([water]);
+    render(createElement(PilotPosTerminalPage));
+    fireEvent.change(screen.getByRole("textbox", { name: "Termék keresése" }), {
+      target: { value: "víz" },
+    });
+    const result = (await screen.findByText("Ozmózisvíz")).closest("button")!;
+    expect(result).toHaveTextContent("Készlet nélkül");
+    expect(result).not.toHaveTextContent("Készlet: 0");
+    fireEvent.click(result);
+    fireEvent.click(result);
+    expect(screen.queryByTestId("pos-stock-warning")).not.toBeInTheDocument();
+    expect(
+      getCartStockWarnings([{ ...water, quantity: 5, manual: undefined }]),
+    ).toHaveLength(0);
+    // a készletkezelt, azonos készletű termék ugyanitt figyelmeztet
+    expect(
+      getCartStockWarnings([
+        { ...water, quantity: 5, stockTracked: undefined },
+      ]),
+    ).toHaveLength(1);
+  });
+
   it("készlettúllépés előtt figyelmeztet, mennyiségcsökkentéskor eltűnik, és nem tiltja az eladást", async () => {
     api.searchProducts.mockResolvedValue([
       { ...searchResult, currentStock: "1" },

@@ -59,6 +59,11 @@ export interface PosSaleVariantInfo {
   /** A helyi termék készletmozgása nem kerülhet az UNAS outboxba. */
   syncToUnas: boolean;
   stockComponents: PosSaleStockComponent[];
+  /**
+   * Igaz: a készlet nélküli, OS-ben felvett (Acropora-gazdájú) termék, `Product.stockTracked` hamis: az eladás nem ír készletmozgást és nincs
+   * UNAS-szinkron, de eladható (kártya 94f8e5d0). Az UNAS-termék ilyen sosem.
+   */
+  untracked: boolean;
 }
 
 export interface PosSaleStockComponent {
@@ -159,6 +164,7 @@ export interface PosSaleDatabase extends WarehouseLookupDatabase {
         product: {
           name: string;
           catalogAuthority: "UNAS" | "ACROPORA" | null;
+          stockTracked: boolean;
           unasSnapshot: {
             vatRate: Prisma.Decimal | null;
             reportedStock: Prisma.Decimal | null;
@@ -209,7 +215,18 @@ export class PosSaleRepository extends Repository {
     const variants = await this.saleDatabase.productVariant.findMany({
       where: {
         id: { in: variantIds },
-        product: { catalogAuthority: "UNAS" },
+        OR: [
+          { product: { catalogAuthority: "UNAS" } },
+          // a készlet nélküli, OS-ben felvett termék is eladható (kártya 94f8e5d0); a készletkezelt helyi termék továbbra sem
+          {
+            isActive: true,
+            product: {
+              isActive: true,
+              catalogAuthority: "ACROPORA",
+              stockTracked: false,
+            },
+          },
+        ],
       },
       select: {
         id: true,
@@ -222,6 +239,7 @@ export class PosSaleRepository extends Repository {
           select: {
             name: true,
             catalogAuthority: true,
+            stockTracked: true,
             unasSnapshot: {
               select: {
                 vatRate: true,
@@ -277,6 +295,9 @@ export class PosSaleRepository extends Repository {
     const result = new Map<string, PosSaleVariantInfo>();
     for (const variant of variants) {
       const snapshot = variant.product.unasSnapshot;
+      const untracked =
+        variant.product.catalogAuthority === "ACROPORA" &&
+        !variant.product.stockTracked;
       const packageComponents = snapshot?.isPackageProduct
         ? parseUnasPackageComponents(snapshot.packageComponents)
         : [];
@@ -317,9 +338,12 @@ export class PosSaleRepository extends Repository {
         unit: variant.unit,
         vatRate: variant.vatRate ?? snapshot?.vatRate ?? null,
         syncToUnas: isUnasMasteredVariant(variant),
-        stockComponents:
-          snapshot?.isPackageProduct &&
-          stockComponents.length !== packageComponents.length
+        untracked,
+        // a készlet nélküli termék eladása nem könyvel készletet: nincs összetevő, ugyanúgy, mint a kézi tételnél
+        stockComponents: untracked
+          ? []
+          : snapshot?.isPackageProduct &&
+              stockComponents.length !== packageComponents.length
             ? []
             : stockComponents,
       });
