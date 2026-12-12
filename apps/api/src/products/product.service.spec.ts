@@ -1,3 +1,4 @@
+import "reflect-metadata";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
@@ -19,6 +20,7 @@ import {
   type VariantSale,
 } from "./product.repository.js";
 import { ProductService, uploadedImageUrl } from "./product.service.js";
+import { WebshopSlugService } from "./slug/webshop-slug.service.js";
 
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
 const FILE_ENV = { DOCUMENT_STORE_ROOT: "/var/docs" } as NodeJS.ProcessEnv;
@@ -865,5 +867,73 @@ describe("ProductService", () => {
     );
     // the service's "now" is the repository's: the guard and the window check read the same moment
     assert.equal(passedNow, now);
+  });
+});
+
+/*
+  THE SLUG AT CREATION (card 94f8e5d0; murena 70960). MI PIROSÍT: ha a létrehozás nem kéri a slugot; ha a slug hibája elbuktatja a
+  létrehozást (a termék már megvan); ha a válasz nem az új slugos adatlap, amikor slug keletkezett; ha slug nélkül fölöslegesen újraolvas;
+  ha a Nest a slug-szolgáltatást nem injektálja (a paraméter típusa nem pontosan az osztály, és @Optional() mellett némán undefined lenne).
+*/
+describe("ProductService.createProduct and the webshop slug", () => {
+  const setup = (slug: () => Promise<string | null>) => {
+    const calls: string[] = [];
+    const repository = {
+      create: async () => {
+        calls.push("create");
+        return { id: "p1", channelListings: [] };
+      },
+      findById: async () => {
+        calls.push("findById");
+        return {
+          id: "p1",
+          channelListings: [{ channel: "WEBSHOP", slug: "tengeri-so" }],
+        };
+      },
+    } as unknown as ProductRepository;
+    const slugs = {
+      slugForNewProduct: async (id: string) => {
+        calls.push(`slug:${id}`);
+        return slug();
+      },
+    } as unknown as WebshopSlugService;
+    return {
+      service: new ProductService(repository, {}, undefined, slugs),
+      calls,
+    };
+  };
+  const input = { name: "Tengeri só", productType: "PHYSICAL" } as never;
+
+  it("asks for the slug after the create, and answers with the page that carries it", async () => {
+    const { service, calls } = setup(async () => "tengeri-so");
+    const product = await service.createProduct(input, "u1");
+    assert.deepEqual(calls, ["create", "slug:p1", "findById"]);
+    assert.deepEqual(product.channelListings, [
+      { channel: "WEBSHOP", slug: "tengeri-so" },
+    ]);
+  });
+
+  it("no slug (a shop-only product): the create's own answer, no extra read", async () => {
+    const { service, calls } = setup(async () => null);
+    const product = await service.createProduct(input, "u1");
+    assert.deepEqual(calls, ["create", "slug:p1"]);
+    assert.deepEqual(product.channelListings, []);
+  });
+
+  it("a failing slug does not fail the create: the product stays, the first projection round makes the slug", async () => {
+    const { service, calls } = setup(async () => {
+      throw new Error("ütközés");
+    });
+    const product = await service.createProduct(input, "u1");
+    assert.equal(product.id, "p1");
+    assert.deepEqual(calls, ["create", "slug:p1"]);
+  });
+
+  it("Nest injects the slug service: the compiled parameter type is the class itself", () => {
+    const types = Reflect.getMetadata(
+      "design:paramtypes",
+      ProductService,
+    ) as unknown[];
+    assert.equal(types[3], WebshopSlugService);
   });
 });

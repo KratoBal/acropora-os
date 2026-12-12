@@ -77,6 +77,28 @@ describe("Webshop-slug, adatbázison", { skip: gate.mode === "skip" }, () => {
     ]);
   }
 
+  it("a létrehozáskori slug a valódi tárolón: a webshopos termék kap WEBSHOP-sort, a csak bolti nem (kártya 94f8e5d0)", async () => {
+    const s = new WebshopSlugService(new PrismaWebshopSlugStore());
+    const webshopos = await prisma.product.create({
+      data: { name: `${PREFIX}Webshopos ${suffix}`, webshopExcluded: false },
+      select: { id: true },
+    });
+    const boltiOnly = await prisma.product.create({
+      data: { name: `${PREFIX}Csak bolti ${suffix}`, webshopExcluded: true },
+      select: { id: true },
+    });
+    const slug = await s.slugForNewProduct(webshopos.id);
+    assert.ok(slug && slug.includes("webshopos"), String(slug));
+    assert.equal(await s.slugForNewProduct(boltiOnly.id), null);
+    const sorok = await prisma.channelListing.findMany({
+      where: { productId: { in: [webshopos.id, boltiOnly.id] } },
+      select: { productId: true, channel: true, slug: true },
+    });
+    assert.deepEqual(sorok, [
+      { productId: webshopos.id, channel: "WEBSHOP", slug },
+    ]);
+  });
+
   it("a részleges egyedi index: két WEBSHOP-sor nem viselheti ugyanazt a slugot, egy UNAS-sor igen", async () => {
     const slug = `pumpa-int-${suffix}`;
     await prisma.channelListing.create({
