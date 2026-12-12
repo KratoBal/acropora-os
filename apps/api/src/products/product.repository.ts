@@ -303,6 +303,10 @@ interface ProductTransaction {
     upsert(args: unknown): Promise<unknown>;
     count(args: unknown): Promise<number>;
   };
+  /** A vásárolhatóság előfeltétele: van-e elsődleges webshop-kategória (S2c). */
+  storeCategoryProduct: {
+    count(args: unknown): Promise<number>;
+  };
   /** A webshop-kapcsolók tényei (S1, acrobot 71091): webshop-slug és Medusa-kötés megléte. */
   channelListing: {
     count(args: unknown): Promise<number>;
@@ -1370,7 +1374,7 @@ export class ProductRepository extends Repository {
       unpricedActiveVariants,
       activeVariantsWithoutVat,
       imageCount,
-      primaryCategories,
+      primaryWebshopCategories,
       slugRows,
       medusaLinks,
     ] = await Promise.all([
@@ -1384,7 +1388,7 @@ export class ProductRepository extends Repository {
         where: { productId, isActive: true, vatRate: null },
       }),
       transaction.productImage.count({ where: { productId } }),
-      transaction.productCategory.count({
+      transaction.storeCategoryProduct.count({
         where: { productId, isPrimary: true },
       }),
       transaction.channelListing.count({
@@ -1404,7 +1408,7 @@ export class ProductRepository extends Repository {
       unpricedActiveVariants,
       activeVariantsWithoutVat,
       imageCount,
-      hasPrimaryCategory: primaryCategories > 0,
+      hasPrimaryWebshopCategory: primaryWebshopCategories > 0,
       hasWebshopSlug: slugRows > 0,
     };
   }

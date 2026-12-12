@@ -6,7 +6,7 @@
  *  - WEBSHOPBÓL KIZÁRÁS (hamisról igazra): TILOS, ha a termék vásárolható jelölésű, vagy már van Medusa-kötése. A vetítés a kizárt terméket kihagyja, és NEM veszi le a boltból, ami már kint van:
  *    a kizárás után a Medusa-termék változatlanul kint maradna. Ezért előbb le kell venni az eladhatóságot, és a már kivetített terméket ma nem lehet kizárni.
  *  - VÁSÁROLHATÓVÁ TÉTEL (`webshopSellable` hamisról igazra): csak ha a vetítés valóban ki tudja tenni: nincs kizárva, van aktív változata, mindegyiknek van ára és ÁFA-kulcsa, van legalább egy kép,
- *    van elsődleges kategóriája és webshop-slugja. Minden hiányzót felsorol, nem csak az elsőt. A szabály CSAK az OS-ben felvett (origin LOCAL), Acropora-gazdájú terméket köti: az átvett és a UNAS-termék
+ *    van elsődleges webshop-kategóriája és webshop-slugja. Minden hiányzót felsorol, nem csak az elsőt. A szabály CSAK az OS-ben felvett (origin LOCAL), Acropora-gazdájú terméket köti: az átvett és a UNAS-termék
  *    eladhatóságát a meglévő útjuk adja, azt ez a szabály nem szigorítja.
  *
  * A TÉNYOLVASÁS egy Serializable tranzakcióban fut az írással, ezért csak a Serializable írók ellen zár (lásd a `product.repository.ts` megjegyzését): egy READ COMMITTED útról közben törölt kép vagy
@@ -25,7 +25,11 @@ export interface WebshopFacts {
   /** az aktív változatok közül hánynak nincs ÁFA-kulcsa */
   activeVariantsWithoutVat: number;
   imageCount: number;
-  hasPrimaryCategory: boolean;
+  /**
+   * van-e elsődleges WEBSHOP-kategóriája (`StoreCategoryProduct`, isPrimary). A belső (UNAS-fa szerinti) elsődleges kategória NEM elég: a vetítés az OS-ben felvett terméknél a webshop-fát használja, és
+   * a belső kategóriájú, de webshop-kategória nélküli termék kategória nélkül kerülne a kirakatra (S2c, acrobot 71361, barracuda 71359).
+   */
+  hasPrimaryWebshopCategory: boolean;
   hasWebshopSlug: boolean;
 }
 
@@ -82,7 +86,8 @@ export function missingForSale(facts: WebshopFacts): string[] {
   if (facts.activeVariantsWithoutVat > 0)
     missing.push("nincs megadva az ÁFA-kulcs");
   if (facts.imageCount === 0) missing.push("nincs egyetlen képe sem");
-  if (!facts.hasPrimaryCategory) missing.push("nincs elsődleges kategóriája");
+  if (!facts.hasPrimaryWebshopCategory)
+    missing.push("nincs elsődleges webshop-kategóriája");
   if (!facts.hasWebshopSlug) missing.push("nincs webshop-slugja");
   return missing;
 }
