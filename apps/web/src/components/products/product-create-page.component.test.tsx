@@ -143,10 +143,16 @@ describe("ProductCreatePage", () => {
       ),
     ).toBeTruthy();
     expect(screen.getByText(/piszkozatként bekerül/)).toBeTruthy();
+    expect(
+      screen.getByText(/Képet, kategóriát és leírást az adatlapon/),
+    ).toBeTruthy();
     fireEvent.click(
       screen.getByRole("checkbox", { name: "Webshopra is felkerül" }),
     );
     expect(screen.queryByText(/piszkozatként bekerül/)).toBeNull();
+    expect(
+      screen.queryByText(/Képet, kategóriát és leírást az adatlapon/),
+    ).toBeNull();
     expect(screen.getByText(/Bolti termék, amit a pénztár elad/)).toBeTruthy();
   });
 
