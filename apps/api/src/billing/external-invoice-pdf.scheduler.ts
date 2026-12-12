@@ -23,6 +23,7 @@ import type { DocumentStore } from "../service-assets/document-store/document-st
 import {
   fillExternalInvoicePdfs,
   prismaExternalPdfStore,
+  UNKNOWN_NUMBER_REASON,
   type ExternalPdfCandidate,
   type ExternalPdfStore,
 } from "./external-invoice-pdf-fill.js";
@@ -52,6 +53,14 @@ import {
  *
  * A number Számlázz.hu does not know (error 7: the cmfx webshop invoices) is
  * marked once and then left out, as in the CLI.
+ *
+ * AND IT IS NOT AN ERROR (the week's live log, 2026-12-12: the 06:00 run said
+ * "hiba 4" at ERROR level, and the 06:10 letter fill stored all four ten
+ * minutes later). Every new webshop invoice meets error 7 once, so the line was
+ * an ERROR on every day with webshop sales, for an expected case, and a real
+ * failure would have stood among them unseen. Error 7 is counted apart
+ * (`unknownNumber`), and the line is an ERROR only for a skipped run or another
+ * failure, as the letter fill treats its own expected case ("no letter").
  */
 export const EXTERNAL_INVOICE_PDF_HOUR = 6;
 
@@ -91,7 +100,10 @@ export interface ExternalPdfRunSummary {
   stored: number;
   /** The PDF arrived, but the row had one by then: not written, not counted as stored. */
   alreadyHad: number;
+  /** Failures other than error 7: a store error, another Agent API code. */
   failed: number;
+  /** Error 7, the number Számlázz.hu does not know (the cmfx webshop invoices): expected, the letter fill brings their PDF. */
+  unknownNumber: number;
 }
 
 export interface ExternalPdfRunDeps {
@@ -107,7 +119,14 @@ export async function runExternalInvoicePdfFill(
   deps: ExternalPdfRunDeps,
 ): Promise<ExternalPdfRunSummary> {
   const months = lastTwoMonths(deps.now);
-  const empty = { months, examined: 0, stored: 0, alreadyHad: 0, failed: 0 };
+  const empty = {
+    months,
+    examined: 0,
+    stored: 0,
+    alreadyHad: 0,
+    failed: 0,
+    unknownNumber: 0,
+  };
   if (!deps.documents) return { ...empty, skipped: "DOCUMENT_STORE_NOT_SET" };
   let candidates: ExternalPdfCandidate[];
   try {
@@ -145,7 +164,12 @@ export async function runExternalInvoicePdfFill(
     examined: candidates.length,
     stored: count("STORED"),
     alreadyHad: count("ALREADY_HAD"),
-    failed: count("FAILED"),
+    failed: outcomes.filter(
+      (o) => o.kind === "FAILED" && o.reason !== UNKNOWN_NUMBER_REASON,
+    ).length,
+    unknownNumber: outcomes.filter(
+      (o) => o.kind === "FAILED" && o.reason === UNKNOWN_NUMBER_REASON,
+    ).length,
   };
 }
 
@@ -154,7 +178,10 @@ export function externalPdfRunLine(summary: ExternalPdfRunSummary): string {
   const scope = `${summary.months[1]}, ${summary.months[0]}`;
   if (summary.skipped)
     return `Külső számla PDF-pótlás (${scope}): nem futott le (${summary.skipped}), vizsgált ${summary.examined}`;
-  return `Külső számla PDF-pótlás (${scope}): vizsgált ${summary.examined}, pótolt ${summary.stored}, közben már volt ${summary.alreadyHad}, hiba ${summary.failed}`;
+  const unknown = summary.unknownNumber
+    ? `, a Számlázz.hu nem ismeri (webshop, a levélből jön) ${summary.unknownNumber}`
+    : "";
+  return `Külső számla PDF-pótlás (${scope}): vizsgált ${summary.examined}, pótolt ${summary.stored}, közben már volt ${summary.alreadyHad}, hiba ${summary.failed}${unknown}`;
 }
 
 @Injectable()
@@ -219,6 +246,7 @@ export class ExternalInvoicePdfScheduler
         stored: 0,
         alreadyHad: 0,
         failed: 0,
+        unknownNumber: 0,
       };
     }
     const line = externalPdfRunLine(summary);
