@@ -42,6 +42,8 @@ export interface StockVariant {
 export interface StockProduct {
   id: string;
   type: string;
+  /** `Product.stockTracked`: a hamis (vízmérés, ozmózisvíz) terméken az eladás nem mozgat készletet; hiányzó = készletkezelt */
+  stockTracked?: boolean;
   catalogAuthority: "UNAS" | "ACROPORA" | null;
   variants: StockVariant[];
   isPackageProduct: boolean;
@@ -113,7 +115,11 @@ export function planInvoiceStock(input: {
       continue;
     }
     const product = input.products.get(line.productId);
-    if (!product || product.type === "SERVICE") {
+    if (
+      !product ||
+      product.type === "SERVICE" ||
+      product.stockTracked === false
+    ) {
       outcomes.set(line.id, "NOT_STOCKED");
       continue;
     }
