@@ -3081,3 +3081,11 @@ export {
   matchesMeasurementSource,
 } from "./measurement-source.js";
 export type { MeasurementSourceFilter } from "./measurement-source.js";
+export { PRODUCT_STORE_CATEGORY_MAX } from "./product-store-categories.js";
+export type {
+  ProductStoreCategories,
+  ProductStoreCategoryAssignment,
+  ProductStoreCategoryRow,
+  SetProductStoreCategoriesInput,
+  StoreCategoryOption,
+} from "./product-store-categories.js";
