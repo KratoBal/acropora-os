@@ -2389,6 +2389,8 @@ export {
   HOMEPAGE_TEXT_FIELDS,
   isSafeHomepageAddress,
   isShopHref,
+  isSlideHref,
+  SLIDE_CHANNEL_HOSTS,
   isShortTextKey,
   SHORT_HTML_TAG,
   looksLikeShortHtml,

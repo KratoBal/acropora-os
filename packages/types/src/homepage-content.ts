@@ -1259,9 +1259,39 @@ export const HOMEPAGE_LIMITS = {
  */
 const SHOP_PATH = /^\/(?![/\\])[^\s\\]*$/;
 
+/**
+ * A slide button may also lead OUT of the shop, but only to the shop's own channels (Balázs 2026-12-13: "Facebook es youtube mehet"; acrobot 71566,
+ * 71627): an https address on exactly one of these hosts, without credentials or whitespace. The commerce slide validator says the same (commerce
+ * #1001), so what the editor accepts the shop accepts. A look-alike (`youtube.com.evil.example`) or `user@host` is not on the list.
+ */
+export const SLIDE_CHANNEL_HOSTS = [
+  "youtube.com",
+  "www.youtube.com",
+  "m.youtube.com",
+  "youtu.be",
+  "facebook.com",
+  "www.facebook.com",
+  "m.facebook.com",
+] as const;
+
+function isChannelHref(value: string): boolean {
+  if (value.length > 300 || /\s/.test(value)) return false;
+  try {
+    const url = new URL(value);
+    return (
+      url.protocol === "https:" &&
+      !url.username &&
+      !url.password &&
+      (SLIDE_CHANNEL_HOSTS as readonly string[]).includes(url.hostname)
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** The rule as the user reads it, under the field and in the save's alert. */
 export const SHOP_HREF_RULE =
-  "csak a webshop egy oldala lehet, perjellel kezdve (pl. /hu/categories/korallok), vagy üresen hagyva; más webhelyre mutató link nem.";
+  "csak a webshop egy oldala lehet, perjellel kezdve (pl. /hu/categories/korallok), vagy a bolt YouTube- vagy Facebook-csatornájának https címe (youtube.com, youtu.be, facebook.com), vagy üresen hagyva; más webhelyre mutató link nem.";
 const EXTERNAL = /^https?:\/\/[^\s\\]+$/;
 
 export type HomepageContentParse =
@@ -1290,6 +1320,14 @@ export function isShortTextKey(key: string): boolean {
 /** Whether a button target passes: empty ("no button") or a shop path. */
 export function isShopHref(value: string): boolean {
   return value === "" || SHOP_PATH.test(value);
+}
+
+/**
+ * Whether a SLIDE button target passes: empty ("no button"), a shop path, or an https address on the shop's own YouTube or Facebook channel
+ * (`SLIDE_CHANNEL_HOSTS`). The editor, the preview and the save use this one rule.
+ */
+export function isSlideHref(value: string): boolean {
+  return isShopHref(value) || isChannelHref(value);
 }
 
 /**
@@ -1369,7 +1407,7 @@ function parseSlide(
     if (v === null || v === undefined || v === "") return null;
     return typeof v === "string" &&
       v.length <= HOMEPAGE_LIMITS.href &&
-      SHOP_PATH.test(v)
+      (SHOP_PATH.test(v) || isChannelHref(v))
       ? v
       : false;
   };
