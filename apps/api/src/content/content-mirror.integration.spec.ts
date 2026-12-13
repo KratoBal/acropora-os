@@ -5,7 +5,7 @@ import { prisma } from "@acropora/database";
 
 import { integrationDatabaseGate } from "../common/integration-database.js";
 import { nincsMaradek } from "../common/takaritas-leltar.js";
-import { prismaHomepageSource } from "../integrations/medusa/medusa-homepage-projection.js";
+import { prismaFreshPosts } from "../integrations/medusa/medusa-homepage-projection.js";
 import { ArticleImageRepository } from "./article-image.repository.js";
 import { MIRROR_VANISHED_REASON } from "./content-mirror.js";
 import { MirrorImageCopier } from "./content-mirror-image.copier.js";
@@ -395,25 +395,11 @@ describe(
       ]);
       const second = await rowOf(40);
       const untagged = await rowOf(41);
-      const env = {
-        base: process.env.ARTICLE_IMAGE_PUBLIC_BASE_URL,
-        hosts: process.env.RICH_TEXT_IMAGE_HOSTS,
-      };
-      process.env.ARTICLE_IMAGE_PUBLIC_BASE_URL = "https://api.example.test";
-      process.env.RICH_TEXT_IMAGE_HOSTS = "api.example.test";
-      let records: Awaited<
-        ReturnType<NonNullable<typeof prismaHomepageSource.freshPosts>>
-      > = [];
-      try {
-        records = await prismaHomepageSource.freshPosts!();
-      } finally {
-        for (const [key, value] of [
-          ["ARTICLE_IMAGE_PUBLIC_BASE_URL", env.base],
-          ["RICH_TEXT_IMAGE_HOSTS", env.hosts],
-        ] as const)
-          if (value === undefined) delete process.env[key];
-          else process.env[key] = value;
-      }
+      // the source's own environment, handed in: this spec does not touch the process's (integration-spec-inventory)
+      const records = await prismaFreshPosts({
+        ARTICLE_IMAGE_PUBLIC_BASE_URL: "https://api.example.test",
+        RICH_TEXT_IMAGE_HOSTS: "api.example.test",
+      });
       const ours = records.filter(
         (r) => r.url.endsWith(id(40)) || r.url.endsWith(id(41)),
       );

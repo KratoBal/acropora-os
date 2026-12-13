@@ -377,6 +377,39 @@ export const projectHomepageContentInRound = async (
 ): Promise<boolean> =>
   env.MEDUSA_PROJECT_HOMEPAGE_CONTENT === "true" && (await source.switchedOn());
 
+/*
+  THE ROW'S CANDIDATES (os-friss-a-boltbol): mirrored, sent Facebook posts of the last 60 days with an image in our store and the tag in
+  the text (a cheap `contains` first; the whole-word rule and the order are `freshPostRecords`'s). Fifty is room enough for six. The
+  environment is a parameter (the image base comes from it), so a test hands its own in instead of writing the process's.
+*/
+export async function prismaFreshPosts(
+  env: NodeJS.ProcessEnv,
+  now: Date = new Date(),
+): Promise<FreshPostRecord[]> {
+  const rows = await prisma.contentItem.findMany({
+    where: {
+      channel: "FACEBOOK_POST",
+      origin: "MIRROR",
+      state: "SENT",
+      mirrorImageId: { not: null },
+      sentAt: {
+        gte: new Date(now.getTime() - FRESH_MAX_AGE_DAYS * 86_400_000),
+      },
+      body: { contains: FRESH_TAG, mode: "insensitive" },
+    },
+    orderBy: { sentAt: "desc" },
+    take: 50,
+    select: {
+      state: true,
+      body: true,
+      sentAt: true,
+      externalUrl: true,
+      mirrorImageId: true,
+    },
+  });
+  return freshPostRecords(rows, articleImagePublicBase(env), now);
+}
+
 export const prismaHomepageSource: HomepageSource = {
   content: async () => {
     const row = await prisma.homepageContent.findUnique({
@@ -431,35 +464,7 @@ export const prismaHomepageSource: HomepageSource = {
       return slug ? [slug] : [];
     });
   },
-  /*
-    THE ROW'S CANDIDATES (os-friss-a-boltbol): mirrored, sent Facebook posts of the last 60 days with an image in our store and the tag in
-    the text (a cheap `contains` first; the whole-word rule and the order are `freshPostRecords`'s). Fifty is room enough for six.
-  */
-  freshPosts: async () => {
-    const now = new Date();
-    const rows = await prisma.contentItem.findMany({
-      where: {
-        channel: "FACEBOOK_POST",
-        origin: "MIRROR",
-        state: "SENT",
-        mirrorImageId: { not: null },
-        sentAt: {
-          gte: new Date(now.getTime() - FRESH_MAX_AGE_DAYS * 86_400_000),
-        },
-        body: { contains: FRESH_TAG, mode: "insensitive" },
-      },
-      orderBy: { sentAt: "desc" },
-      take: 50,
-      select: {
-        state: true,
-        body: true,
-        sentAt: true,
-        externalUrl: true,
-        mirrorImageId: true,
-      },
-    });
-    return freshPostRecords(rows, articleImagePublicBase(process.env), now);
-  },
+  freshPosts: () => prismaFreshPosts(process.env),
   switchedOn: async () =>
     (
       await prisma.homepageContent.findUnique({
