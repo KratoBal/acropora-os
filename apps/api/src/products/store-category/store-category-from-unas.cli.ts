@@ -56,7 +56,17 @@ export function describeFromUnas(report: FromUnasReport): string {
     `UJ BOLTI KATEGORIA: ${report.newCategories}`,
     `UJ TERMEK-BESOROLAS: ${report.newProducts}`,
     `KIMARADT TERMEK: cikkszam nelkul ${report.productsWithoutSku}, minden UNAS-kategoriaja szandekosan leképezetlen ${report.productsWithoutStoreCategory}`,
+    // barracuda 71725: a by-design gap, said by number, so a UNAS move that the shop does not follow is not a surprise
+    `${report.keptWithNewUnasCategory} termek uj UNAS-kategoriat kapott, a bolti besorolasa nem valtozott (a bolti fa az OS-e; a kezeloben sorold at, ha kell)`,
   ];
+  if (report.primaryShifted.length) {
+    // barracuda 71725: the list to look at before the live run; every row, a long list is still the list
+    lines.push(
+      `ELSODLEGES ATCSUSZOTT (${report.primaryShifted.length} termek): a UNAS-elsodleges kategoria szandekosan leképezetlen, az elsodleges a kovetkezo lett:`,
+    );
+    for (const p of report.primaryShifted)
+      lines.push(`  ${p.sku}: UNAS ${p.unasPrimaryId} -> ${p.storePrimary}`);
+  }
   if (report.emptySlugs.length)
     lines.push(
       `SLUG NELKULI NEV (kimaradt): ${report.emptySlugs.map((n) => JSON.stringify(n)).join(", ")}`,
