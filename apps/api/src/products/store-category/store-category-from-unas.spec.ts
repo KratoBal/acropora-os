@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { main } from "./store-category-from-unas.cli.js";
+import { describeFromUnas, main } from "./store-category-from-unas.cli.js";
 import {
   fromUnasBlocked,
   storeTreeFromUnas,
@@ -173,6 +173,99 @@ describe("storeTreeFromUnas", () => {
         conflict: [[{ unasCategoryId: "u-led", slug: "led-lampak" }], true],
         duplicate: [["led-lampak"], true],
       },
+    );
+  });
+});
+
+// barracuda 71725: the two by-design effects, counted and listed, so they are seen before the live run
+describe("the report's two by-design effects", () => {
+  it("counts the assigned products that got a new UNAS category, and lists every product whose primary moved to the next one", () => {
+    const { file, report } = storeTreeFromUnas(
+      base({
+        categories: [...tree, { id: "u-uj", name: "Új", parentId: "u-tech" }],
+        links: [
+          {
+            productId: "p1",
+            categoryId: "u-led",
+            isPrimary: true,
+            sortOrder: null,
+          },
+          {
+            productId: "p1",
+            categoryId: "u-tech",
+            isPrimary: false,
+            sortOrder: null,
+          },
+          // p2 already has store categories: the new UNAS category does not move it
+          {
+            productId: "p2",
+            categoryId: "u-uj",
+            isPrimary: true,
+            sortOrder: null,
+          },
+          {
+            productId: "p3",
+            categoryId: "u-viz",
+            isPrimary: true,
+            sortOrder: null,
+          },
+        ],
+        skuByProduct: new Map([
+          ["p1", "SKU-1"],
+          ["p2", "SKU-2"],
+          ["p3", "SKU-3"],
+        ]),
+        mapped: new Map<string, string | null>([
+          ["u-root", "termekek"],
+          ["u-tech", "technika"],
+          ["u-led", null],
+          ["u-viz", "vizkezeles"],
+          ["u-kieg-a", "kiegeszitok-technika"],
+          ["u-kieg-b", "kiegeszitok-vizkezeles"],
+        ]),
+        existingSlugs: new Set([
+          "termekek",
+          "technika",
+          "vizkezeles",
+          "kiegeszitok-technika",
+          "kiegeszitok-vizkezeles",
+        ]),
+        productsWithStoreCategory: new Set(["p2"]),
+      }),
+    );
+    const text = describeFromUnas(report);
+    assert.deepEqual(
+      {
+        products: file.products.map((p) => [p.sku, p.primary]),
+        kept: report.keptWithNewUnasCategory,
+        shifted: report.primaryShifted,
+        keptLine: text.includes(
+          "1 termek uj UNAS-kategoriat kapott, a bolti besorolasa nem valtozott",
+        ),
+        shiftedLines:
+          text.includes("ELSODLEGES ATCSUSZOTT (1 termek)") &&
+          text.includes("  SKU-1: UNAS u-led -> technika"),
+      },
+      {
+        products: [
+          ["SKU-1", "technika"],
+          ["SKU-3", "vizkezeles"],
+        ],
+        kept: 1,
+        shifted: [
+          { sku: "SKU-1", unasPrimaryId: "u-led", storePrimary: "technika" },
+        ],
+        keptLine: true,
+        shiftedLines: true,
+      },
+    );
+  });
+
+  it("an unmoved primary and a product without new UNAS categories are not counted", () => {
+    const { report } = storeTreeFromUnas(base());
+    assert.deepEqual(
+      [report.keptWithNewUnasCategory, report.primaryShifted],
+      [0, []],
     );
   });
 });
