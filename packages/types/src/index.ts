@@ -644,6 +644,13 @@ export type {
 } from "./brand-management.js";
 export { BRAND_LIST_SORT_FIELDS } from "./brand-management.js";
 export type {
+  StoreCategoryAdminDetail,
+  StoreCategoryAdminInput,
+  StoreCategoryAdminNode,
+  StoreCategoryReorderInput,
+} from "./store-category-management.js";
+export { STORE_CATEGORY_LIMITS } from "./store-category-management.js";
+export type {
   AuthenticatedUser,
   PermissionSubject,
   CurrentUserResponse,

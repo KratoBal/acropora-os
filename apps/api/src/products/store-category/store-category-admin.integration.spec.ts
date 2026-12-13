@@ -1,0 +1,330 @@
+import assert from "node:assert/strict";
+import { after, before, describe, it } from "node:test";
+
+import { prisma } from "@acropora/database";
+
+import { integrationDatabaseGate } from "../../common/integration-database.js";
+import { nincsMaradek } from "../../common/takaritas-leltar.js";
+import {
+  StoreCategoryAdminError,
+  StoreCategoryAdminRepository,
+} from "./store-category-admin.repository.js";
+
+/*
+  THE CATEGORY MANAGER ON THE DATABASE (card adf9ee85). What turns this red: the migration not adding the three columns or their
+  defaults; a slug change without its history row or its 301, or a 301 to the old `/hu/kategoria/` path instead of the storefront's
+  `/hu/categories/`; a stale form overwriting a newer save; a move under its own child; a slug a category held before taken by another
+  one; a reorder that does not write the new values; a non-empty or already projected category deleted; a deletion that turns its UNAS
+  mapping into "deliberately unmapped" instead of removing it.
+*/
+const gate = integrationDatabaseGate(process.env);
+const PREFIX = "STORE-CAT-ADMIN-";
+
+describe(
+  "The category manager, on the database",
+  { skip: gate.mode === "skip" },
+  () => {
+    const suffix = String(Date.now() % 1_000_000);
+    const slug = (s: string) => `store-cat-admin-${suffix}-${s}`;
+    const repo = new StoreCategoryAdminRepository();
+    const refused = async (work: () => Promise<unknown>) => {
+      try {
+        await work();
+        return "none";
+      } catch (error) {
+        if (error instanceof StoreCategoryAdminError) return error.code;
+        throw error;
+      }
+    };
+
+    before(async () => {
+      if (gate.mode === "refuse") throw new Error(gate.reason);
+      await removeLeftovers();
+    });
+    after(removeLeftovers);
+
+    async function removeLeftovers() {
+      const rows = await prisma.storeCategory.findMany({
+        where: { slug: { startsWith: "store-cat-admin-" } },
+        select: { id: true },
+      });
+      const ids = rows.map((r) => r.id);
+      await prisma.externalReference.deleteMany({
+        where: {
+          system: "MEDUSA",
+          entityType: "StoreCategory",
+          entityId: { in: ids },
+        },
+      });
+      await prisma.urlRedirect.deleteMany({ where: { entityId: { in: ids } } });
+      await prisma.slugHistory.deleteMany({
+        where: {
+          entityType: "STORE_CATEGORY",
+          slug: { startsWith: "store-cat-admin-" },
+        },
+      });
+      await prisma.unasCategoryMapping.deleteMany({
+        where: { unasCategory: { name: { startsWith: PREFIX } } },
+      });
+      await prisma.storeCategoryProduct.deleteMany({
+        where: { storeCategoryId: { in: ids } },
+      });
+      // the parent relation is Restrict: the links go first, so even a cycle (a broken move rule would make one) is removable
+      await prisma.storeCategory.updateMany({
+        where: { id: { in: ids } },
+        data: { parentId: null },
+      });
+      await prisma.storeCategory.deleteMany({ where: { id: { in: ids } } });
+      await prisma.category.deleteMany({
+        where: { name: { startsWith: PREFIX } },
+      });
+      await prisma.productVariant.deleteMany({
+        where: { sku: { startsWith: PREFIX } },
+      });
+      await prisma.product.deleteMany({
+        where: { name: { startsWith: PREFIX } },
+      });
+      nincsMaradek([
+        {
+          nev: "StoreCategory (category manager test)",
+          darab: await prisma.storeCategory.count({
+            where: { slug: { startsWith: "store-cat-admin-" } },
+          }),
+        },
+      ]);
+    }
+
+    it("creates with the new columns' defaults, changes a slug with history and a 301 to /hu/categories/, and refuses a stale form", async () => {
+      const created = await repo.create({
+        name: `${PREFIX}LED`,
+        slug: slug("led"),
+        intro: "Felül",
+        descriptionBottom: "Alul",
+      });
+      const renamed = await repo.update(
+        created.id,
+        { slug: slug("led-lampak"), showOnHomepage: true },
+        created.updatedAt,
+        null,
+      );
+      const history = await prisma.slugHistory.findMany({
+        where: { entityType: "STORE_CATEGORY", entityId: created.id },
+        select: { slug: true },
+      });
+      const redirect = await prisma.urlRedirect.findFirst({
+        where: { entityType: "STORE_CATEGORY", entityId: created.id },
+        select: { sourcePath: true, destinationPath: true, reason: true },
+      });
+      const stale = await refused(() =>
+        repo.update(created.id, { name: "más" }, created.updatedAt, null),
+      );
+      assert.deepEqual(
+        {
+          defaults: [
+            created.showInMenu,
+            created.showOnHomepage,
+            created.descriptionBottom,
+            created.intro,
+          ],
+          renamed: [renamed.slug, renamed.showOnHomepage],
+          history: history.map((h) => h.slug),
+          redirect,
+          stale,
+        },
+        {
+          defaults: [true, false, "Alul", "Felül"],
+          renamed: [slug("led-lampak"), true],
+          history: [slug("led")],
+          redirect: {
+            sourcePath: `/hu/categories/${slug("led")}`,
+            destinationPath: `/hu/categories/${slug("led-lampak")}`,
+            reason: "SLUG_CHANGE",
+          },
+          stale: "STALE",
+        },
+      );
+    });
+
+    it("refuses a move under its own child, a slug held before by another category, and an unknown parent", async () => {
+      const parent = await repo.create({
+        name: `${PREFIX}Szülő`,
+        slug: slug("szulo"),
+      });
+      const child = await repo.create({
+        name: `${PREFIX}Gyerek`,
+        slug: slug("gyerek"),
+        parentId: parent.id,
+      });
+      const other = await repo.create({
+        name: `${PREFIX}Más`,
+        slug: slug("mas"),
+      });
+      // the parent's slug moves on: its old slug is history now, and nobody else may take it
+      const moved = await repo.update(
+        parent.id,
+        { slug: slug("szulo-uj") },
+        parent.updatedAt,
+        null,
+      );
+      assert.deepEqual(
+        {
+          cycle: await refused(() =>
+            repo.update(
+              parent.id,
+              { parentId: child.id },
+              moved.updatedAt,
+              null,
+            ),
+          ),
+          takenNow: await refused(() =>
+            repo.create({ name: "x", slug: slug("gyerek") }),
+          ),
+          takenBefore: await refused(() =>
+            repo.update(
+              other.id,
+              { slug: slug("szulo") },
+              other.updatedAt,
+              null,
+            ),
+          ),
+          ownOldSlugBack: (
+            await repo.update(
+              parent.id,
+              { slug: slug("szulo") },
+              moved.updatedAt,
+              null,
+            )
+          ).slug,
+          unknownParent: await refused(() =>
+            repo.create({
+              name: "x",
+              slug: slug("arva"),
+              parentId: "nincs-ilyen",
+            }),
+          ),
+        },
+        {
+          cycle: "CYCLE",
+          takenNow: "SLUG_TAKEN",
+          takenBefore: "SLUG_TAKEN",
+          ownOldSlugBack: slug("szulo"),
+          unknownParent: "PARENT_NOT_FOUND",
+        },
+      );
+    });
+
+    it("writes a new sibling order, refuses an incomplete one, and lists the tree in that order", async () => {
+      const root = await repo.create({
+        name: `${PREFIX}Sor`,
+        slug: slug("sor"),
+      });
+      const a = await repo.create({
+        name: `${PREFIX}A`,
+        slug: slug("sor-a"),
+        parentId: root.id,
+      });
+      const b = await repo.create({
+        name: `${PREFIX}B`,
+        slug: slug("sor-b"),
+        parentId: root.id,
+      });
+      const c = await repo.create({
+        name: `${PREFIX}C`,
+        slug: slug("sor-c"),
+        parentId: root.id,
+      });
+      await repo.reorder(root.id, [c.id, a.id, b.id]);
+      const incomplete = await refused(() =>
+        repo.reorder(root.id, [a.id, b.id]),
+      );
+      const tree = (await repo.tree()).filter((n) => n.parentId === root.id);
+      assert.deepEqual(
+        {
+          order: tree.map((n) => [n.slug, n.sortOrder]),
+          incomplete,
+          rootChildren: (await repo.tree()).find((n) => n.id === root.id)
+            ?.childCount,
+        },
+        {
+          order: [
+            [slug("sor-c"), 10],
+            [slug("sor-a"), 20],
+            [slug("sor-b"), 30],
+          ],
+          incomplete: "REORDER",
+          rootChildren: 3,
+        },
+      );
+    });
+
+    it("deletes only an empty, not yet projected category, and removes its UNAS mapping instead of nulling it", async () => {
+      const withChild = await repo.create({
+        name: `${PREFIX}Tele`,
+        slug: slug("tele"),
+      });
+      await repo.create({
+        name: `${PREFIX}Belső`,
+        slug: slug("tele-belso"),
+        parentId: withChild.id,
+      });
+      const withProduct = await repo.create({
+        name: `${PREFIX}Termékes`,
+        slug: slug("termekes"),
+      });
+      const product = await prisma.product.create({
+        data: { name: `${PREFIX}Termék ${suffix}` },
+        select: { id: true },
+      });
+      await prisma.storeCategoryProduct.create({
+        data: {
+          productId: product.id,
+          storeCategoryId: withProduct.id,
+          isPrimary: true,
+        },
+      });
+      const projected = await repo.create({
+        name: `${PREFIX}Kint`,
+        slug: slug("kint"),
+      });
+      await prisma.externalReference.create({
+        data: {
+          system: "MEDUSA",
+          entityType: "StoreCategory",
+          entityId: projected.id,
+          externalId: `pcat_${suffix}`,
+        },
+      });
+      const empty = await repo.create({
+        name: `${PREFIX}Üres`,
+        slug: slug("ures"),
+      });
+      const unas = await prisma.category.create({
+        data: { name: `${PREFIX}UNAS ${suffix}`, slug: slug("unas") },
+        select: { id: true },
+      });
+      await prisma.unasCategoryMapping.create({
+        data: { unasCategoryId: unas.id, storeCategoryId: empty.id },
+      });
+      assert.deepEqual(
+        {
+          children: await refused(() => repo.remove(withChild.id)),
+          products: await refused(() => repo.remove(withProduct.id)),
+          projected: await refused(() => repo.remove(projected.id)),
+          empty: await refused(() => repo.remove(empty.id)),
+          gone: await prisma.storeCategory.count({ where: { id: empty.id } }),
+          mappingRows: await prisma.unasCategoryMapping.count({
+            where: { unasCategoryId: unas.id },
+          }),
+        },
+        {
+          children: "HAS_CHILDREN",
+          products: "HAS_PRODUCTS",
+          projected: "PROJECTED",
+          empty: "none",
+          gone: 0,
+          mappingRows: 0,
+        },
+      );
+    });
+  },
+);
