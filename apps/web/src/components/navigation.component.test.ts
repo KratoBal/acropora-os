@@ -84,6 +84,7 @@ describe("navigation", () => {
       ["/webshop/rendelesek", "Rendelések"],
       ["/vevok", "Vevők"],
       ["/webshop/termekek", "Termékek a webshopban"],
+      ["/admin/kategoriak", "Kategóriák"],
       ["/admin/kezdolap", "Kezdőlap"],
       ["/admin/valogatasok", "Válogatások"],
       ["/admin/brands", "Márkák"],
@@ -270,6 +271,7 @@ describe("navigation", () => {
           "Rendelések",
           "Vevők",
           "Termékek a webshopban",
+          "Kategóriák",
           "Kezdőlap",
           "Válogatások",
           "Márkák",
@@ -479,6 +481,7 @@ describe("navigation", () => {
     ["/webshop/rendelesek", "webshop-medusa-orders", "Rendelések"],
     ["/vevok", "webshop-customers", "Vevők"],
     ["/webshop/termekek", "webshop-products", "Termékek a webshopban"],
+    ["/admin/kategoriak", "store-categories", "Kategóriák"],
     ["/admin/kezdolap", "homepage-content", "Kezdőlap"],
     ["/admin/valogatasok", "brands", "Válogatások"],
     ["/admin/brands", "brands", "Márkák"],
@@ -946,6 +949,8 @@ describe("navigation", () => {
     // a kutatási tudástár (S4): a bevezetés után felvett sor, a menü joga az olvasásé
     "/tudasbazis": "knowledge.view",
     "/admin/brands": "products.view",
+    // a bolti kategóriafa (kártya adf9ee85): a márkák joga, mint az API végpontjaié
+    "/admin/kategoriak": "products.view",
     "/beallitasok": "settings.manage",
     "/admin/integrations/nav": "settings.manage",
     "/admin/integrations/szamlazz/connection": "settings.manage",
