@@ -26,9 +26,7 @@ export interface FromUnasDb {
     ): Promise<{ id: string; name: string; parentId: string | null }[]>;
   };
   productCategory: {
-    findMany(
-      args: unknown,
-    ): Promise<
+    findMany(args: unknown): Promise<
       {
         productId: string;
         categoryId: string;
