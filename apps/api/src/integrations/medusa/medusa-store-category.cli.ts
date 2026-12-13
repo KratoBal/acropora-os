@@ -12,7 +12,10 @@ import {
   medusaClientForProjection,
   storedCredentialProvider,
 } from "./medusa-projection.cli.js";
-import { MedusaStoreCategoryImportService } from "./medusa-store-category-import.service.js";
+import {
+  MedusaStoreCategoryImportService,
+  type StoreCategoryImportReport,
+} from "./medusa-store-category-import.service.js";
 import type {
   StoreCategoryImportPlan,
   StoreCategoryNode,
@@ -41,9 +44,24 @@ export async function ourStoreCategoryTree(): Promise<StoreCategoryNode[]> {
       metaDescription: true,
       intro: true,
       isActive: true,
+      sortOrder: true,
+      imageUrl: true,
+      descriptionBottom: true,
+      showInMenu: true,
+      showOnHomepage: true,
     },
   });
 }
+
+const REVALIDATE_TEXT: Record<StoreCategoryImportReport["revalidate"], string> =
+  {
+    ok: "ürítve",
+    "not-configured":
+      "NEM ürült: a boltban nincs beállítva a kirakat címe vagy titka, a változás a gyorsítótár lejártakor látszik",
+    failed:
+      "NEM ürült: a hívás elbukott, a változás a gyorsítótár lejártakor látszik",
+    "not-needed": "nem kellett, ez a futás nem írt",
+  };
 
 export function describeStorePlan(plan: StoreCategoryImportPlan): string {
   const lines = [
@@ -113,13 +131,20 @@ export async function runStoreCategoryCli(
         `Ütközés, érintetlen: ${report.conflicts.length}`,
         `Foglalt webcím, érintetlen: ${report.handleTaken.length}`,
         `A szülőjük miatt kimaradt: ${report.blockedByConflict.length}`,
+        `Sorrend-írás: ${report.reranked}`,
+        `Rossz sorrendű testvércsoport a visszaolvasás után: ${report.outOfOrderAfter}`,
+        `Közben törölt, a boltban kikapcsolva: ${report.switchedOffOrphans.length}`,
+        ...report.switchedOffOrphans.map((id) => `  ${id}`),
+        `Kirakat-gyorsítótár (categories): ${REVALIDATE_TEXT[report.revalidate]}`,
       ].join("\n") + "\n",
     );
     out.stdout(describeVerification(report.verification));
     // anything left for a person is exit 2, as in `medusa:categories`
     return report.conflicts.length ||
       report.handleTaken.length ||
-      report.blockedByConflict.length
+      report.blockedByConflict.length ||
+      report.outOfOrderAfter ||
+      report.switchedOffOrphans.length
       ? 2
       : 0;
   } catch (error) {

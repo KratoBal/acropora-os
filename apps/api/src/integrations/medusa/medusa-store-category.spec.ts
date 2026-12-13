@@ -16,7 +16,9 @@ import { runStoreCategoryCli } from "./medusa-store-category.cli.js";
 import { describeVerification } from "./medusa-category.cli.js";
 import {
   planStoreCategoryImport,
+  storeCategoryRankFixes,
   storeCategoryTargets,
+  type ExistingStoreCategory,
   type StoreCategoryNode,
 } from "./medusa-store-category-tree.js";
 
@@ -33,9 +35,24 @@ function node(
     metaDescription: null,
     intro: null,
     isActive: true,
+    sortOrder: 0,
+    imageUrl: null,
+    descriptionBottom: null,
+    showInMenu: true,
+    showOnHomepage: false,
     ...overrides,
   };
 }
+
+/** The metadata a node with the defaults projects: stored like this, a category reads "unchanged". */
+const EMPTY_METADATA = {
+  seo_title: "",
+  seo_description: "",
+  image_url: "",
+  description_bottom: "",
+  show_in_menu: true,
+  homepage_side: false,
+};
 
 /** Child first on purpose: the targets must come out parent-first. */
 const TREE: StoreCategoryNode[] = [
@@ -51,11 +68,31 @@ const TREE: StoreCategoryNode[] = [
   node({ id: "sc_technika", name: "Technika", slug: "technika" }),
 ];
 
+/**
+ * A MEDUSA THAT RANKS LIKE MEDUSA 2.20.1 (`product-category.ts`): a sibling group's ranks stay contiguous from 0; a create goes in
+ * at its rank (clamped to the group's size) and shifts the ones from there; a rank update moves the category and shifts the ones in
+ * between; a parent change puts it last in the new group and closes the gap in the old one. Without this the order pass would be
+ * measured against a store that keeps whatever it is sent, which is not the store we write to.
+ */
 function medusaFake(initial: MedusaCategoryRow[] = []) {
   const created: MedusaCategoryInput[] = [];
   const updated: { id: string; patch: MedusaCategoryPatch }[] = [];
-  const rows = [...initial];
+  const revalidated: string[][] = [];
+  const rows = initial.map((row) => ({ ...row }));
   let n = 0;
+  const group = (parent: string | null) =>
+    rows
+      .filter((r) => r.parent_category_id === parent)
+      .sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0));
+  const renumber = (list: MedusaCategoryRow[]) =>
+    list.forEach((r, i) => (r.rank = i));
+  // the initial rows: each group numbered in the given order where no rank was given
+  for (const parent of new Set(rows.map((r) => r.parent_category_id)))
+    renumber(
+      rows
+        .filter((r) => r.parent_category_id === parent)
+        .sort((a, b) => (a.rank ?? 1e9) - (b.rank ?? 1e9)),
+    );
   const client = {
     // eslint-disable-next-line @typescript-eslint/require-await
     async listProductCategories() {
@@ -65,6 +102,8 @@ function medusaFake(initial: MedusaCategoryRow[] = []) {
     async createProductCategory(input: MedusaCategoryInput) {
       created.push(input);
       n += 1;
+      const siblings = group(input.parent_category_id ?? null);
+      const at = Math.min(input.rank ?? siblings.length, siblings.length);
       const row: MedusaCategoryRow = {
         id: `pcat_new_${n}`,
         name: input.name,
@@ -75,7 +114,9 @@ function medusaFake(initial: MedusaCategoryRow[] = []) {
         description: input.description ?? null,
         metadata: input.metadata ?? null,
       };
+      siblings.splice(at, 0, row);
       rows.push(row);
+      renumber(siblings);
       return row;
     },
     // eslint-disable-next-line @typescript-eslint/require-await
@@ -83,14 +124,45 @@ function medusaFake(initial: MedusaCategoryRow[] = []) {
       updated.push({ id, patch });
       const row = rows.find((r) => r.id === id);
       if (!row) throw new Error(`no such category: ${id}`);
-      Object.assign(row, patch);
+      const { rank, parent_category_id, ...rest } = patch as {
+        rank?: number;
+        parent_category_id?: string | null;
+      };
+      Object.assign(row, rest);
+      if (
+        parent_category_id !== undefined &&
+        parent_category_id !== row.parent_category_id
+      ) {
+        const old = group(row.parent_category_id).filter((r) => r !== row);
+        const target = group(parent_category_id);
+        row.parent_category_id = parent_category_id;
+        renumber(old);
+        renumber([...target, row]);
+      }
+      if (rank !== undefined) {
+        const siblings = group(row.parent_category_id).filter((r) => r !== row);
+        siblings.splice(Math.min(rank, siblings.length), 0, row);
+        renumber(siblings);
+      }
       return row;
     },
+    // eslint-disable-next-line @typescript-eslint/require-await
+    async revalidateStorefront(tags: readonly string[]) {
+      revalidated.push([...tags]);
+      return "ok" as const;
+    },
   } as unknown as MedusaAdminClient;
-  return { client, created, updated };
+  /** The order the store would show: per parent, by rank. */
+  const order = (parent: string | null) =>
+    group(parent).map((r) => r.external_id ?? r.id);
+  return { client, created, updated, revalidated, rows, order };
 }
 
-function linksFake(initial: MedusaCategoryLink[] = []) {
+function linksFake(
+  initial: MedusaCategoryLink[] = [],
+  /** Our rows deleted while the run was going: the guarded link finds them gone. */
+  deleted: ReadonlySet<string> = new Set(),
+) {
   const calls: string[] = [];
   const rows = [...initial];
   const put = (categoryId: string, medusaCategoryId: string) => {
@@ -115,6 +187,20 @@ function linksFake(initial: MedusaCategoryLink[] = []) {
       calls.push(`relink ${categoryId} ${medusaCategoryId}`);
       return put(categoryId, medusaCategoryId);
     },
+    // eslint-disable-next-line @typescript-eslint/require-await
+    async linkUnderTreeLock(
+      kind: "link" | "relink",
+      categoryId: string,
+      medusaCategoryId: string,
+    ) {
+      if (deleted.has(categoryId)) {
+        calls.push(`gone ${categoryId}`);
+        return false;
+      }
+      calls.push(`${kind} ${categoryId} ${medusaCategoryId}`);
+      put(categoryId, medusaCategoryId);
+      return true;
+    },
   } as unknown as MedusaStoreCategoryLinkRepository;
   return { links, calls };
 }
@@ -135,15 +221,51 @@ describe("the Acropora tree's targets", () => {
       isActive: true,
       description: "Minden, ami a vizet mozgatja.",
       metadata: {
+        ...EMPTY_METADATA,
         seo_title: "Akvárium szivattyúk",
         seo_description: "Áramoltató és visszanyomó szivattyúk.",
       },
+      rank: 0,
     });
     // unset fields go out empty, not missing: Medusa takes no null here
     assert.equal(targets[0]?.description, "");
-    assert.deepEqual(targets[0]?.metadata, {
-      seo_title: "",
-      seo_description: "",
+    assert.deepEqual(targets[0]?.metadata, EMPTY_METADATA);
+  });
+
+  it("the manager's fields go out: image, text below, the two flags as booleans, and the rank per sibling group", () => {
+    const targets = storeCategoryTargets([
+      node({ id: "sc_b", name: "B", sortOrder: 20 }),
+      node({ id: "sc_a", name: "A", sortOrder: 20 }),
+      node({ id: "sc_elso", name: "Z", sortOrder: 10 }),
+      node({ id: "sc_gy2", parentId: "sc_a", sortOrder: 30 }),
+      node({
+        id: "sc_gy1",
+        parentId: "sc_a",
+        sortOrder: 5,
+        imageUrl: "https://bolt.example/static/kep.webp",
+        descriptionBottom: "Alul",
+        showInMenu: false,
+        showOnHomepage: true,
+      }),
+    ]);
+
+    // sortOrder, then name: the root group Z, A, B; under A the lower sortOrder first, parent-first throughout
+    assert.deepEqual(
+      targets.map((t) => [t.ourId, t.rank]),
+      [
+        ["sc_elso", 0],
+        ["sc_a", 1],
+        ["sc_gy1", 0],
+        ["sc_gy2", 1],
+        ["sc_b", 2],
+      ],
+    );
+    assert.deepEqual(targets.find((t) => t.ourId === "sc_gy1")?.metadata, {
+      ...EMPTY_METADATA,
+      image_url: "https://bolt.example/static/kep.webp",
+      description_bottom: "Alul",
+      show_in_menu: false,
+      homepage_side: true,
     });
   });
 
@@ -162,9 +284,10 @@ describe("the Acropora tree's targets", () => {
     assert.deepEqual(
       targets.map((t) => [t.ourId, t.isActive]),
       [
+        // the manager's order among the roots (equal sortOrder: by name), each parent before its children
+        ["sc_mas", true],
         ["sc_regi", false],
         ["sc_alatta", false],
-        ["sc_mas", true],
       ],
     );
   });
@@ -213,7 +336,7 @@ describe("the Acropora tree's plan", () => {
           isActive: true,
           description: "",
           // a foreign key does not make a difference
-          metadata: { seo_title: "", seo_description: "", idegen: "marad" },
+          metadata: { ...EMPTY_METADATA, idegen: "marad" },
         },
       ],
       [{ ourId: "sc_technika", medusaId: "pcat_t" }],
@@ -235,7 +358,7 @@ describe("the Acropora tree's plan", () => {
           name: "Technika",
           isActive: true,
           description: "",
-          metadata: null,
+          metadata: EMPTY_METADATA,
         },
         {
           id: "pcat_sz",
@@ -245,7 +368,7 @@ describe("the Acropora tree's plan", () => {
           name: "Szivattyúk",
           isActive: true,
           description: "Minden, ami a vizet mozgatja.",
-          metadata: { seo_title: "régi cím", seo_description: "" },
+          metadata: { ...EMPTY_METADATA, seo_title: "régi cím" },
         },
       ],
       [
@@ -266,12 +389,62 @@ describe("the Acropora tree's plan", () => {
           is_active: true,
           description: "Minden, ami a vizet mozgatja.",
           metadata: {
+            ...EMPTY_METADATA,
             seo_title: "Akvárium szivattyúk",
             seo_description: "Áramoltató és visszanyomó szivattyúk.",
           },
         },
       },
     ]);
+  });
+
+  /**
+   * THE FLAGS ARE COMPARED AS BOOLEANS. A flag switched in the manager is a metadata change; a flag stored as the text "true"
+   * (written by hand, or by an older run) is one too, and the update writes the boolean the storefront reads.
+   */
+  it("a switched flag, or a flag stored as text, updates the metadata", () => {
+    const stored = (id: string, externalId: string, metadata: object) => ({
+      id,
+      externalId,
+      parentId: null,
+      handle: externalId.replace("sc_", ""),
+      name: externalId,
+      isActive: true,
+      description: "",
+      metadata: metadata as Record<string, unknown>,
+    });
+    const plan = planStoreCategoryImport(
+      storeCategoryTargets([
+        node({ id: "sc_menu", showInMenu: false }),
+        node({ id: "sc_szoveg" }),
+        node({ id: "sc_marad" }),
+      ]),
+      [
+        stored("pcat_m", "sc_menu", EMPTY_METADATA),
+        stored("pcat_sz", "sc_szoveg", {
+          ...EMPTY_METADATA,
+          show_in_menu: "true",
+        }),
+        stored("pcat_ma", "sc_marad", EMPTY_METADATA),
+      ],
+      [
+        { ourId: "sc_menu", medusaId: "pcat_m" },
+        { ourId: "sc_szoveg", medusaId: "pcat_sz" },
+        { ourId: "sc_marad", medusaId: "pcat_ma" },
+      ],
+    );
+
+    assert.deepEqual(
+      plan.update.map((u) => [
+        u.ourId,
+        u.changed,
+        u.patch.metadata.show_in_menu,
+      ]),
+      [
+        ["sc_menu", ["metadata"], false],
+        ["sc_szoveg", ["metadata"], true],
+      ],
+    );
   });
 
   it("a category switched on in our tree is switched on in Medusa", () => {
@@ -286,7 +459,7 @@ describe("the Acropora tree's plan", () => {
           name: "Technika",
           isActive: false,
           description: "",
-          metadata: null,
+          metadata: EMPTY_METADATA,
         },
       ],
       [{ ourId: "sc_technika", medusaId: "pcat_t" }],
@@ -329,7 +502,7 @@ describe("the Acropora tree's plan", () => {
         name,
         isActive: true,
         description: "",
-        metadata: null,
+        metadata: EMPTY_METADATA,
       })),
       [
         { ourId: "sc_technika", medusaId: "pcat_t" },
@@ -341,8 +514,9 @@ describe("the Acropora tree's plan", () => {
     assert.deepEqual(
       plan.update.map((u) => [u.ourId, u.parentOurId, u.changed]),
       [
-        ["sc_szivattyu", "sc_technika", ["parent"]],
+        // the roots by name (Gyökér before Technika), parent-first
         ["sc_gyoker", null, ["parent"]],
+        ["sc_szivattyu", "sc_technika", ["parent"]],
       ],
     );
   });
@@ -401,7 +575,8 @@ describe("the Acropora tree's load", () => {
         handle: "technika",
         is_active: true,
         description: "",
-        metadata: { seo_title: "", seo_description: "" },
+        metadata: EMPTY_METADATA,
+        rank: 0,
       },
       {
         name: "Szivattyúk",
@@ -411,9 +586,11 @@ describe("the Acropora tree's load", () => {
         is_active: true,
         description: "Minden, ami a vizet mozgatja.",
         metadata: {
+          ...EMPTY_METADATA,
           seo_title: "Akvárium szivattyúk",
           seo_description: "Áramoltató és visszanyomó szivattyúk.",
         },
+        rank: 0,
       },
     ]);
     assert.deepEqual(calls, [
@@ -519,8 +696,9 @@ describe("the Acropora tree's load", () => {
     assert.deepEqual(
       created.map((c) => [c.external_id, c.is_active]),
       [
-        ["sc_rejtett", false],
+        // the manager's order: equal sortOrder, so by name
         ["sc_lathato", true],
+        ["sc_rejtett", false],
       ],
     );
     assert.deepEqual(report.verification, {
@@ -637,6 +815,239 @@ describe("the verification line with inactive categories", () => {
         expectedActive: 2,
       }),
       /3 kategória aktív a Medusában, a fánk szerint 2 kellene/,
+    );
+  });
+});
+
+describe("the Acropora tree's order in the shop (category manager, card adf9ee85)", () => {
+  const existing = (
+    id: string,
+    externalId: string | null,
+    parentId: string | null,
+    rank: number,
+  ): ExistingStoreCategory => ({
+    id,
+    externalId,
+    parentId,
+    handle: id,
+    name: id,
+    isActive: true,
+    description: "",
+    metadata: EMPTY_METADATA,
+    rank,
+  });
+  const targets = storeCategoryTargets([
+    node({ id: "sc_a", sortOrder: 10 }),
+    node({ id: "sc_b", sortOrder: 20 }),
+    node({ id: "sc_c", sortOrder: 30 }),
+  ]);
+
+  it("a group already in our order gets no rank write", () => {
+    assert.deepEqual(
+      storeCategoryRankFixes(targets, [
+        existing("p_a", "sc_a", null, 0),
+        existing("p_b", "sc_b", null, 1),
+        existing("p_c", "sc_c", null, 2),
+        // a sibling that is not ours, after ours: left where it is
+        existing("p_kezi", null, null, 3),
+      ]),
+      [],
+    );
+  });
+
+  it("a group out of order gets a rank for every one of ours, first to last; a sibling that is not ours ends up after them", () => {
+    assert.deepEqual(
+      storeCategoryRankFixes(targets, [
+        existing("p_kezi", null, null, 0),
+        existing("p_c", "sc_c", null, 1),
+        existing("p_a", "sc_a", null, 2),
+        existing("p_b", "sc_b", null, 3),
+      ]),
+      [
+        { medusaId: "p_a", rank: 0 },
+        { medusaId: "p_b", rank: 1 },
+        { medusaId: "p_c", rank: 2 },
+      ],
+    );
+    // b stands at 1 by accident: moving a to 0 shifts it to 2, so it is written too, or the order ends a, foreign, b
+    assert.deepEqual(
+      storeCategoryRankFixes(targets, [
+        existing("p_kezi", null, null, 0),
+        existing("p_b", "sc_b", null, 1),
+        existing("p_a", "sc_a", null, 2),
+      ]),
+      [
+        { medusaId: "p_a", rank: 0 },
+        { medusaId: "p_b", rank: 1 },
+      ],
+    );
+  });
+
+  it("the run puts a reversed group in our order, through Medusa's own shifting, and reads it back in order", async () => {
+    const { client, order, revalidated } = medusaFake(
+      (
+        [
+          ["p_c", "sc_c", 0],
+          ["p_kezi", null, 1],
+          ["p_b", "sc_b", 2],
+          ["p_a", "sc_a", 3],
+        ] as [string, string | null, number][]
+      ).map(([id, external_id, rank]) => ({
+        id,
+        name: external_id ?? id,
+        external_id,
+        parent_category_id: null,
+        is_active: true,
+        handle: (external_id ?? id).replace("sc_", ""),
+        description: "",
+        metadata: EMPTY_METADATA,
+        rank,
+      })),
+    );
+    const { links } = linksFake(
+      ["a", "b", "c"].map((x) => ({
+        categoryId: `sc_${x}`,
+        medusaCategoryId: `p_${x}`,
+        lastSyncedAt: NOW,
+      })),
+    );
+    const tree = ["a", "b", "c"].map((x, i) =>
+      node({
+        id: `sc_${x}`,
+        name: `sc_${x}`,
+        slug: x,
+        sortOrder: (i + 1) * 10,
+      }),
+    );
+
+    const report = await new MedusaStoreCategoryImportService(links).run(
+      client,
+      tree,
+      NOW,
+    );
+
+    assert.deepEqual(
+      {
+        order: order(null),
+        reranked: report.reranked,
+        outOfOrderAfter: report.outOfOrderAfter,
+        revalidated,
+      },
+      {
+        order: ["sc_a", "sc_b", "sc_c", "p_kezi"],
+        reranked: 3,
+        outOfOrderAfter: 0,
+        revalidated: [["categories"]],
+      },
+    );
+
+    // the second run finds it in order: no write, so no cache clear either
+    const again = await new MedusaStoreCategoryImportService(links).run(
+      client,
+      tree,
+      NOW,
+    );
+    assert.deepEqual(
+      [
+        again.reranked,
+        again.updates.length,
+        again.revalidate,
+        revalidated.length,
+      ],
+      [0, 0, "not-needed", 1],
+    );
+  });
+
+  it("creates land in our order without a rank pass, children under their parent in their own order", async () => {
+    const { client, order, rows } = medusaFake();
+    const { links } = linksFake();
+
+    const report = await new MedusaStoreCategoryImportService(links).run(
+      client,
+      [
+        node({ id: "sc_b", sortOrder: 20 }),
+        node({ id: "sc_gy2", parentId: "sc_a", sortOrder: 20 }),
+        node({ id: "sc_a", sortOrder: 10 }),
+        node({ id: "sc_gy1", parentId: "sc_a", sortOrder: 10 }),
+      ],
+      NOW,
+    );
+
+    const a = rows.find((r) => r.external_id === "sc_a")!.id;
+    assert.deepEqual(
+      [order(null), order(a), report.reranked],
+      [["sc_a", "sc_b"], ["sc_gy1", "sc_gy2"], 0],
+    );
+  });
+
+  /**
+   * OUR ROW DELETED WHILE THE RUN WAS GOING (barracuda, #3479 review 71746). The manager's delete reads the link under the tree
+   * lock; the run writes it under the same lock, and finds the row gone. The category it just made must not stay on sale.
+   */
+  it("a category whose row was deleted in between is switched off, not linked, and its child is blocked", async () => {
+    const { client, updated } = medusaFake();
+    const { links, calls } = linksFake([], new Set(["sc_technika"]));
+    const out = { stdout: [] as string[], stderr: [] as string[] };
+
+    const code = await runStoreCategoryCli(
+      ["--apply"],
+      {
+        stdout: (v) => out.stdout.push(v),
+        stderr: (v) => out.stderr.push(v),
+      },
+      {
+        client: async () => client,
+        tree: async () => TREE,
+        service: () => new MedusaStoreCategoryImportService(links),
+        now: () => NOW,
+      },
+    );
+
+    assert.deepEqual(
+      {
+        code,
+        calls,
+        switchedOff: updated.map((u) => [u.id, u.patch]),
+      },
+      {
+        code: 2,
+        calls: ["gone sc_technika"],
+        switchedOff: [["pcat_new_1", { is_active: false }]],
+      },
+    );
+    const text = out.stdout.join("");
+    assert.match(
+      text,
+      /Közben törölt, a boltban kikapcsolva: 1\n {2}sc_technika\n/,
+    );
+    assert.match(text, /A szülőjük miatt kimaradt: 1/);
+    assert.match(text, /Kirakat-gyorsítótár \(categories\): ürítve/);
+  });
+
+  it("the command says when the storefront's cache could not be cleared", async () => {
+    const { client } = medusaFake();
+    (
+      client as unknown as {
+        revalidateStorefront: () => Promise<"not-configured">;
+      }
+    ).revalidateStorefront = async () => "not-configured";
+    const { links } = linksFake();
+    const stdout: string[] = [];
+
+    await runStoreCategoryCli(
+      ["--apply"],
+      { stdout: (v) => stdout.push(v), stderr: () => undefined },
+      {
+        client: async () => client,
+        tree: async () => TREE,
+        service: () => new MedusaStoreCategoryImportService(links),
+        now: () => NOW,
+      },
+    );
+
+    assert.match(
+      stdout.join(""),
+      /Kirakat-gyorsítótár \(categories\): NEM ürült: a boltban nincs beállítva/,
     );
   });
 });

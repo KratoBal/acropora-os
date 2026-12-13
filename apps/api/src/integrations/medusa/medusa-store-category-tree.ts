@@ -32,17 +32,36 @@ export interface StoreCategoryNode {
   metaDescription: string | null;
   intro: string | null;
   isActive: boolean;
+  /** The category manager's fields (card adf9ee85): the order among siblings, the image, the text below the list and the two flags. */
+  sortOrder: number;
+  imageUrl: string | null;
+  descriptionBottom: string | null;
+  showInMenu: boolean;
+  showOnHomepage: boolean;
 }
 
 export const STORE_CATEGORY_METADATA_KEYS = [
   "seo_title",
   "seo_description",
+  "image_url",
+  "description_bottom",
+] as const;
+
+/**
+ * THE TWO FLAGS (category manager, card adf9ee85; the keys agreed with the storefront, murena): `show_in_menu` filters the header
+ * menu, `homepage_side` puts the category in the homepage's left column. Booleans, not "true" strings: a text compared to `true`
+ * would read as a change on every run.
+ */
+export const STORE_CATEGORY_METADATA_FLAGS = [
+  "show_in_menu",
+  "homepage_side",
 ] as const;
 
 export type StoreCategoryMetadata = Record<
   (typeof STORE_CATEGORY_METADATA_KEYS)[number],
   string
->;
+> &
+  Record<(typeof STORE_CATEGORY_METADATA_FLAGS)[number], boolean>;
 
 /** What one of our categories should look like in Medusa. */
 export interface StoreCategoryTarget {
@@ -53,6 +72,8 @@ export interface StoreCategoryTarget {
   isActive: boolean;
   description: string;
   metadata: StoreCategoryMetadata;
+  /** The position among its siblings in OUR tree, from 0 (sortOrder, then name, then id: the manager's order). */
+  rank: number;
 }
 
 /** A Medusa category as the plan needs it. */
@@ -65,6 +86,7 @@ export interface ExistingStoreCategory {
   isActive: boolean;
   description: string | null;
   metadata: Record<string, unknown> | null;
+  rank?: number | null;
 }
 
 export interface StoreCategoryUpdate {
@@ -128,9 +150,25 @@ export function storeCategoryTargets(
     return true;
   };
 
+  // the manager's sibling order (sortOrder, then name, then id); the tree walk keeps the input order among siblings, so the
+  // targets, and the creates with them, come parent-first and each sibling group in rank order
+  const sorted = [...nodes].sort(
+    (a, b) =>
+      a.sortOrder - b.sortOrder ||
+      (a.name < b.name ? -1 : a.name > b.name ? 1 : 0) ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  );
+  const rank = new Map<string, number>();
+  const seenUnder = new Map<string | null, number>();
+  for (const node of sorted) {
+    const n = seenUnder.get(node.parentId) ?? 0;
+    rank.set(node.id, n);
+    seenUnder.set(node.parentId, n + 1);
+  }
+
   // parent-first order, and the same cycle and orphan checks as the UNAS tree
   const ordered = categoryRowsFromOurTree(
-    nodes.map((node) => ({
+    sorted.map((node) => ({
       id: node.id,
       parentId: node.parentId,
       name: node.name,
@@ -148,22 +186,30 @@ export function storeCategoryTargets(
       metadata: {
         seo_title: node.seoTitle ?? "",
         seo_description: node.metaDescription ?? "",
+        image_url: node.imageUrl ?? "",
+        description_bottom: node.descriptionBottom ?? "",
+        show_in_menu: node.showInMenu,
+        homepage_side: node.showOnHomepage,
       },
+      rank: rank.get(node.id)!,
     };
   });
 }
 
+/** The stored metadata as far as we own it: a missing or other-typed flag reads as `null`, which differs from both values. */
 function storedMetadata(
   metadata: Record<string, unknown> | null,
-): StoreCategoryMetadata {
-  const read = (key: string) => {
+): Record<string, string | boolean | null> {
+  const stored: Record<string, string | boolean | null> = {};
+  for (const key of STORE_CATEGORY_METADATA_KEYS) {
     const value = metadata?.[key];
-    return typeof value === "string" ? value : "";
-  };
-  return {
-    seo_title: read("seo_title"),
-    seo_description: read("seo_description"),
-  };
+    stored[key] = typeof value === "string" ? value : "";
+  }
+  for (const key of STORE_CATEGORY_METADATA_FLAGS) {
+    const value = metadata?.[key];
+    stored[key] = typeof value === "boolean" ? value : null;
+  }
+  return stored;
 }
 
 /**
@@ -226,7 +272,7 @@ export function planStoreCategoryImport(
       parentMoved ? "parent" : null,
       stored.isActive !== target.isActive ? "is_active" : null,
       (stored.description ?? "") !== target.description ? "description" : null,
-      STORE_CATEGORY_METADATA_KEYS.some(
+      [...STORE_CATEGORY_METADATA_KEYS, ...STORE_CATEGORY_METADATA_FLAGS].some(
         (key) => metadata[key] !== target.metadata[key],
       )
         ? "metadata"
@@ -295,4 +341,41 @@ export function planStoreCategoryImport(
     plan.create.push(target);
   }
   return plan;
+}
+
+export interface StoreCategoryRankFix {
+  medusaId: string;
+  rank: number;
+}
+
+/**
+ * THE ORDER PASS (category manager, card adf9ee85), on the categories as Medusa holds them AFTER the creates and the updates.
+ *
+ * Medusa keeps a sibling group's ranks contiguous from 0 and shifts the others on every move (2.20.1 `product-category.ts`), so
+ * the comparison is a position, per group, as Medusa groups them (by the stored parent: a category whose move was blocked is
+ * ordered where it stands). Our categories go first, in our order; a sibling that is not ours (another tree's, one made by
+ * hand) keeps its relative order after them. A group already in order gets no write; one out of order gets a rank for EVERY one
+ * of ours in it, first to last, because each move shifts the ones after it: moving the j-th to rank j leaves 0..j-1 in place.
+ */
+export function storeCategoryRankFixes(
+  targets: readonly StoreCategoryTarget[],
+  after: readonly ExistingStoreCategory[],
+): StoreCategoryRankFix[] {
+  const ourRank = new Map(targets.map((t) => [t.ourId, t.rank]));
+  const groups = new Map<string | null, ExistingStoreCategory[]>();
+  for (const cat of after) {
+    if (!cat.externalId || !ourRank.has(cat.externalId)) continue;
+    const group = groups.get(cat.parentId) ?? [];
+    group.push(cat);
+    groups.set(cat.parentId, group);
+  }
+  const fixes: StoreCategoryRankFix[] = [];
+  for (const group of groups.values()) {
+    const wanted = [...group].sort(
+      (a, b) => ourRank.get(a.externalId!)! - ourRank.get(b.externalId!)!,
+    );
+    if (wanted.every((cat, j) => cat.rank === j)) continue;
+    wanted.forEach((cat, j) => fixes.push({ medusaId: cat.id, rank: j }));
+  }
+  return fixes;
 }
