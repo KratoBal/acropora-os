@@ -4,7 +4,8 @@ import {
   lockRedirectWrites,
   PrismaRedirectStore,
 } from "../redirect/redirect.repository.js";
-import { webshopCategoryPath } from "../redirect/redirect-path.js";
+import { storefrontCategoryPath } from "../redirect/redirect-path.js";
+import { lockStoreCategoryTree } from "./store-category-tree-lock.js";
 import { writeRedirect } from "../redirect/redirect-writer.js";
 import type {
   CategoryRef,
@@ -91,6 +92,8 @@ export async function applyStoreCategoryLoad(
   tx: Prisma.TransactionClient,
   plan: StoreCategoryLoadPlan,
 ): Promise<{ redirects: number }> {
+  // the tree's write lock first (barracuda, #3479): the manager, the loader and a product's PUT queue up
+  await lockStoreCategoryTree(tx);
   if (plan.conflicts.length > 0)
     throw new Error(
       `a terv ${plan.conflicts.length} ütközéssel nem alkalmazható`,
@@ -133,8 +136,9 @@ export async function applyStoreCategoryLoad(
       data: { slug: s.to },
     });
     await writeRedirect(store, {
-      source: webshopCategoryPath(s.from),
-      destination: webshopCategoryPath(s.to),
+      // the storefront's real category address (the old `/hu/kategoria/` path does not exist there)
+      source: storefrontCategoryPath(s.from),
+      destination: storefrontCategoryPath(s.to),
       reason: "SLUG_CHANGE",
       entityType: "STORE_CATEGORY",
       entityId: s.id,

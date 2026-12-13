@@ -309,6 +309,8 @@ export const ANONYMIZATION_REGISTER: Readonly<
     metaDescription: "business",
     intro: "business",
     imageUrl: "business",
+    // a lista alatti szoveg (kategoria-kezelo, kartya adf9ee85): ugyanaz a fajta, mint az intro
+    descriptionBottom: "business",
   },
   SeoLandingPage: {
     slug: "business",

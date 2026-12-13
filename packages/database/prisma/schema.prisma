@@ -1835,6 +1835,12 @@ model StoreCategory {
   imageUrl        String?
   sortOrder       Int      @default(0)
   isActive        Boolean  @default(true)
+  /// A termeklista ALATTI szoveg (a lista feletti az `intro`); kategoria-kezelo, kartya adf9ee85.
+  descriptionBottom String?
+  /// Megjelenik a kirakat fejlec-menujeben (alapbol igen).
+  showInMenu        Boolean  @default(true)
+  /// A nyitooldal bal oszlopaban (Balazs 2026-12-13); alapbol nem.
+  showOnHomepage    Boolean  @default(false)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
