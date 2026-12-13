@@ -269,6 +269,8 @@ export interface MedusaCategoryRow {
   /** Read for the Acropora tree's comparison (SEO P0 PR 10b). */
   description?: string | null;
   metadata?: Record<string, unknown> | null;
+  /** The position among its siblings (category manager, card adf9ee85): the store tree's order is projected as this. */
+  rank?: number | null;
 }
 
 /**
@@ -310,7 +312,10 @@ export interface MedusaCategoryInput {
    * `CreateProductCategory`: `description` is a string, never null.
    */
   description?: string;
-  metadata?: Record<string, string>;
+  /** The store tree's metadata: texts and, since the category manager, two flags (card adf9ee85). */
+  metadata?: Record<string, string | boolean>;
+  /** The position among its siblings (category manager, card adf9ee85). */
+  rank?: number;
 }
 
 /**
@@ -348,8 +353,21 @@ export type MedusaCategoryPatch =
       parent_category_id: string | null;
       is_active: boolean;
       description: string;
-      metadata: Record<string, string>;
+      metadata: Record<string, string | boolean>;
     };
+
+/**
+ * TWO NARROW WRITES OF THE ACROPORA TREE'S PROJECTION, apart from `MedusaCategoryPatch` because they carry no name or handle.
+ */
+export type MedusaCategoryStatePatch =
+  /**
+   * THE ORDER, ALONE (category manager, card adf9ee85). Medusa keeps the siblings' ranks contiguous from 0 and shifts the rest on
+   * every move (2.20.1 `product-category.ts`, `rerankAllSiblings`), so a rank is a position, not a stored value: it goes in a
+   * separate pass, after the creates and the updates have settled, one sibling group at a time.
+   */
+  | { rank: number }
+  /** A category whose OS row was deleted while it was being created or linked: switched off, not left on sale (card adf9ee85). */
+  | { is_active: false };
 
 /**
  * AZ AKTIV JELOLOT KI KELL KULDENI, ES EZ EGY MERESEN MULT.
@@ -1146,6 +1164,15 @@ export interface MedusaAdminClient {
   listProductCategories(): Promise<MedusaCategoryListResult>;
 
   /**
+   * THE STOREFRONT'S CACHE, CLEARED BY TAG (category manager, card adf9ee85; commerce #1005 added `categories`): the shop's admin route
+   * `POST /admin/storefront-revalidate`. The answer, not an exception: `ok`, `not-configured` (409, the shop has no storefront address
+   * or secret) or `failed` (502 or another error), so a projection that wrote its rows does not fail on the cache.
+   */
+  revalidateStorefront(
+    tags: readonly string[],
+  ): Promise<"ok" | "not-configured" | "failed">;
+
+  /**
    * A BOLT RENDELESEI, NOVEKMENYESEN.
    *
    * A `sinceIso` a legutobb LATOTT rendeles letrehozasi ideje. Ha null, a hivo
@@ -1411,7 +1438,7 @@ export interface MedusaAdminClient {
    */
   updateProductCategory(
     id: string,
-    patch: MedusaCategoryPatch,
+    patch: MedusaCategoryPatch | MedusaCategoryStatePatch,
   ): Promise<MedusaCategoryRow>;
   /**
    * A GYUJTEMENYEK LISTAJA. NALUNK EZ A MARKA.
@@ -2838,7 +2865,7 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
   async listProductCategories(): Promise<MedusaCategoryListResult> {
     const params = new URLSearchParams({
       fields:
-        "id,name,external_id,parent_category_id,is_active,handle,description,metadata",
+        "id,name,external_id,parent_category_id,is_active,handle,description,metadata,rank",
       limit: String(CATEGORY_LIST_LIMIT),
     });
     const body = await this.request<{
@@ -2945,7 +2972,7 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
    */
   async updateProductCategory(
     id: string,
-    patch: MedusaCategoryPatch,
+    patch: MedusaCategoryPatch | MedusaCategoryStatePatch,
   ): Promise<MedusaCategoryRow> {
     const body = await this.request<{ product_category: MedusaCategoryRow }>(
       `/admin/product-categories/${encodeURIComponent(id)}`,
@@ -2962,6 +2989,22 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
       { method: "POST", body: JSON.stringify(input) },
     );
     return body.product_category;
+  }
+
+  async revalidateStorefront(
+    tags: readonly string[],
+  ): Promise<"ok" | "not-configured" | "failed"> {
+    try {
+      await this.request<unknown>("/admin/storefront-revalidate", {
+        method: "POST",
+        body: JSON.stringify({ tags }),
+      });
+      return "ok";
+    } catch (error) {
+      if (error instanceof MedusaAdminHttpError && error.status === 409)
+        return "not-configured";
+      return "failed";
+    }
   }
 
   async probe(): Promise<void> {
