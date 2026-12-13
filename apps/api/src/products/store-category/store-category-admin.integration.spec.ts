@@ -326,5 +326,99 @@ describe(
         },
       );
     });
+    /*
+      TWO SAVES AT ONCE (barracuda, #3479 CHANGES). READ COMMITTED lets two transactions read the same tree; without the tree lock and
+      the conditional write, both checks pass and the second save silently wins, or two cross moves leave a cycle. A two-party barrier
+      after the reads forces the interleaving when nothing serialises them; with the lock the second waits at the lock, so the first
+      waits out the barrier's 1,5 s alone and commits, and the second then reads the committed state.
+    */
+    const twoPartyBarrier = () => {
+      let arrived = 0;
+      let release!: () => void;
+      const all = new Promise<void>((resolve) => (release = resolve));
+      return async () => {
+        arrived += 1;
+        if (arrived >= 2) release();
+        await Promise.race([
+          all,
+          new Promise((resolve) => setTimeout(resolve, 1500)),
+        ]);
+      };
+    };
+    const outcome = (r: PromiseSettledResult<unknown>) =>
+      r.status === "fulfilled"
+        ? "ok"
+        : r.reason instanceof StoreCategoryAdminError
+          ? r.reason.code
+          : String(r.reason);
+
+    it("two saves of one form version: one goes through, the other is STALE, and the winner's value stays", async () => {
+      const cat = await repo.create({
+        name: `${PREFIX}Verseny`,
+        slug: slug("verseny"),
+      });
+      repo.testHooks.afterRead = twoPartyBarrier();
+      try {
+        const results = await Promise.allSettled([
+          repo.update(cat.id, { name: `${PREFIX}Első` }, cat.updatedAt, null),
+          repo.update(
+            cat.id,
+            { name: `${PREFIX}Második` },
+            cat.updatedAt,
+            null,
+          ),
+        ]);
+        const winner = results.findIndex((r) => r.status === "fulfilled");
+        const stored = await prisma.storeCategory.findUnique({
+          where: { id: cat.id },
+          select: { name: true },
+        });
+        assert.deepEqual(
+          { outcomes: results.map(outcome).sort(), stored: stored?.name },
+          {
+            outcomes: ["STALE", "ok"],
+            stored: winner === 0 ? `${PREFIX}Első` : `${PREFIX}Második`,
+          },
+        );
+      } finally {
+        repo.testHooks = {};
+      }
+    });
+
+    it("two cross moves at once: one goes through, the other is a CYCLE, and the tree has no cycle", async () => {
+      const root = await repo.create({
+        name: `${PREFIX}Kereszt`,
+        slug: slug("kereszt"),
+      });
+      const a = await repo.create({
+        name: `${PREFIX}KA`,
+        slug: slug("kereszt-a"),
+        parentId: root.id,
+      });
+      const b = await repo.create({
+        name: `${PREFIX}KB`,
+        slug: slug("kereszt-b"),
+        parentId: root.id,
+      });
+      repo.testHooks.afterRead = twoPartyBarrier();
+      try {
+        const results = await Promise.allSettled([
+          repo.update(a.id, { parentId: b.id }, a.updatedAt, null),
+          repo.update(b.id, { parentId: a.id }, b.updatedAt, null),
+        ]);
+        const rows = await prisma.storeCategory.findMany({
+          where: { id: { in: [a.id, b.id] } },
+          select: { id: true, parentId: true },
+        });
+        const parent = new Map(rows.map((r) => [r.id, r.parentId]));
+        const cycle = parent.get(a.id) === b.id && parent.get(b.id) === a.id;
+        assert.deepEqual(
+          { outcomes: results.map(outcome).sort(), cycle },
+          { outcomes: ["CYCLE", "ok"], cycle: false },
+        );
+      } finally {
+        repo.testHooks = {};
+      }
+    });
   },
 );

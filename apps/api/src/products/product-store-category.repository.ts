@@ -13,6 +13,7 @@ import {
   storeCategoryLabel,
   type StoreCategoryRefusal,
 } from "./store-category/product-store-category-rules.js";
+import { lockStoreCategoryTree } from "./store-category/store-category-tree-lock.js";
 
 interface TreeRow {
   id: string;
@@ -50,6 +51,10 @@ interface StoreCategoryTransaction extends StoreCategoryReads {
   };
   auditLog: { create(args: unknown): Promise<unknown> };
   domainEvent: { create(args: unknown): Promise<unknown> };
+  $executeRaw(
+    query: TemplateStringsArray,
+    ...values: unknown[]
+  ): Promise<number>;
 }
 
 export interface ProductStoreCategoryDatabase extends StoreCategoryReads {
@@ -164,6 +169,8 @@ export class ProductStoreCategoryRepository extends Repository {
   ): Promise<ProductStoreCategories> {
     return this.storeDatabase.$transaction(
       async (transaction) => {
+        // the store tree's write lock first (barracuda, #3479): a concurrent deletion of the category would cascade this assignment away
+        await lockStoreCategoryTree(transaction);
         const product = await transaction.product.findUnique({
           where: { id: productId },
           select: {

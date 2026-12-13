@@ -5,6 +5,7 @@ import {
   PrismaRedirectStore,
 } from "../redirect/redirect.repository.js";
 import { storefrontCategoryPath } from "../redirect/redirect-path.js";
+import { lockStoreCategoryTree } from "./store-category-tree-lock.js";
 import { writeRedirect } from "../redirect/redirect-writer.js";
 import type {
   CategoryRef,
@@ -91,6 +92,8 @@ export async function applyStoreCategoryLoad(
   tx: Prisma.TransactionClient,
   plan: StoreCategoryLoadPlan,
 ): Promise<{ redirects: number }> {
+  // the tree's write lock first (barracuda, #3479): the manager, the loader and a product's PUT queue up
+  await lockStoreCategoryTree(tx);
   if (plan.conflicts.length > 0)
     throw new Error(
       `a terv ${plan.conflicts.length} ütközéssel nem alkalmazható`,

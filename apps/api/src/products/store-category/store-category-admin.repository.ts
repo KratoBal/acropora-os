@@ -10,6 +10,7 @@ import {
   applyStoreCategorySlugChange,
   assertStoreCategorySlugFree,
 } from "./store-category-slug-change.js";
+import { lockStoreCategoryTree } from "./store-category-tree-lock.js";
 import {
   deleteProblem,
   reorderProblem,
@@ -111,6 +112,12 @@ const toDetail = (row: DetailRow): StoreCategoryAdminDetail => ({
  */
 @Injectable()
 export class StoreCategoryAdminRepository {
+  /*
+    A TEST SEAM, A FIELD (not a constructor parameter: Nest would try to inject it). The race spec waits here, after the update has
+    read the row and the tree and before it writes, so two transactions are forced to interleave when nothing serialises them.
+  */
+  testHooks: { afterRead?: () => Promise<void> } = {};
+
   /** The whole tree, flat, in sibling order (sort value, then name, then id: the loader's and the projection's order). */
   async tree(): Promise<StoreCategoryAdminNode[]> {
     const rows = await prisma.storeCategory.findMany({
@@ -132,6 +139,7 @@ export class StoreCategoryAdminRepository {
     data: StoreCategoryWrite & { name: string; slug: string },
   ): Promise<StoreCategoryAdminDetail> {
     return prisma.$transaction(async (tx) => {
+      await lockStoreCategoryTree(tx);
       if (data.parentId) await this.assertParent(tx, data.parentId);
       await this.assertSlugFree(tx, data.slug, null);
       const row = await tx.storeCategory.create({
@@ -150,6 +158,7 @@ export class StoreCategoryAdminRepository {
     actorId: string | null,
   ): Promise<StoreCategoryAdminDetail> {
     return prisma.$transaction(async (tx) => {
+      await lockStoreCategoryTree(tx);
       const current = await tx.storeCategory.findUnique({
         where: { id },
         select: { slug: true, updatedAt: true },
@@ -172,6 +181,7 @@ export class StoreCategoryAdminRepository {
         )
           throw new StoreCategoryAdminError("CYCLE");
       }
+      await this.testHooks.afterRead?.();
       if (data.slug !== undefined && data.slug !== current.slug) {
         await this.assertSlugFree(tx, data.slug, id);
         await applyStoreCategorySlugChange(tx, {
@@ -181,9 +191,17 @@ export class StoreCategoryAdminRepository {
           actorId,
         });
       }
-      const row = await tx.storeCategory.update({
-        where: { id },
+      /*
+        THE WRITE IS THE CONDITION (barracuda, #3479): it only lands on the row version the form was loaded with. A save that
+        committed in between changed `updatedAt`, so this matches nothing, and the whole transaction (slug history included) rolls back.
+      */
+      const written = await tx.storeCategory.updateMany({
+        where: { id, updatedAt: current.updatedAt },
         data,
+      });
+      if (written.count !== 1) throw new StoreCategoryAdminError("STALE");
+      const row = await tx.storeCategory.findUniqueOrThrow({
+        where: { id },
         select: detailSelect,
       });
       return toDetail(row);
@@ -196,6 +214,7 @@ export class StoreCategoryAdminRepository {
     orderedIds: readonly string[],
   ): Promise<void> {
     await prisma.$transaction(async (tx) => {
+      await lockStoreCategoryTree(tx);
       if (parentId) await this.assertParent(tx, parentId);
       const children = await tx.storeCategory.findMany({
         where: { parentId },
@@ -219,6 +238,7 @@ export class StoreCategoryAdminRepository {
    */
   async remove(id: string): Promise<void> {
     await prisma.$transaction(async (tx) => {
+      await lockStoreCategoryTree(tx);
       const row = await tx.storeCategory.findUnique({
         where: { id },
         select: { _count: { select: { children: true, products: true } } },
