@@ -32,6 +32,7 @@
     "medusa:brand-links": "tsc -p tsconfig.json && node --env-file=../../.env dist/integrations/medusa/medusa-brand-link.cli.js",
     "medusa:project": "tsc -p tsconfig.json && node --env-file=../../.env dist/integrations/medusa/medusa-projection.cli.js",
     "store-category:load": "tsc -p tsconfig.json && node --env-file=../../.env dist/products/store-category/store-category-load.cli.js",
+    "store-category:from-unas": "tsc -p tsconfig.json && node --env-file=../../.env dist/products/store-category/store-category-from-unas.cli.js",
     "shipping-profile:fill": "tsc -p tsconfig.json && node --env-file=../../.env dist/products/shipping-profile-fill.cli.js",
     "medusa:inventory": "tsc -p tsconfig.json && node --env-file=../../.env dist/integrations/medusa/medusa-inventory.cli.js",
     "medusa:pickup-adoption": "tsc -p tsconfig.json && node --env-file=../../.env dist/integrations/medusa/medusa-pickup-adoption.cli.js",
