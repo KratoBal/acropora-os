@@ -20,6 +20,7 @@ import {
   StoreCategoryAdminRepository,
   type StoreCategoryWrite,
 } from "./store-category-admin.repository.js";
+import { StoreCategoryProjectionTrigger } from "./store-category-projection.js";
 
 /** The refusals in the editor's words; the code stays in the answer for the screen. */
 const MESSAGES: Record<StoreCategoryAdminError["code"], string> = {
@@ -45,7 +46,11 @@ const MESSAGES: Record<StoreCategoryAdminError["code"], string> = {
  */
 @Injectable()
 export class StoreCategoryAdminService {
-  constructor(private readonly repository: StoreCategoryAdminRepository) {}
+  constructor(
+    private readonly repository: StoreCategoryAdminRepository,
+    /** After a stored create, save or reorder: the tree to the shop where this environment projects on save (slice 3b). */
+    private readonly projection: StoreCategoryProjectionTrigger,
+  ) {}
 
   tree(): Promise<StoreCategoryAdminNode[]> {
     return this.repository.tree();
@@ -64,13 +69,15 @@ export class StoreCategoryAdminService {
     if (!data.name) throw new BadRequestException("A kategória neve kötelező.");
     const slug = slugForCreate(data.name, data.slug);
     this.assertSlugShape(slug);
-    return this.run(() =>
+    const created = await this.run(() =>
       this.repository.create({
         ...this.writable(data),
         name: data.name!,
         slug,
       }),
     );
+    this.projection.request();
+    return created;
   }
 
   async update(
@@ -84,7 +91,7 @@ export class StoreCategoryAdminService {
       throw new BadRequestException("A kategória neve nem lehet üres.");
     if (data.slug !== undefined) this.assertSlugShape(data.slug);
     if (data.parentId === id) throw new BadRequestException(MESSAGES.CYCLE);
-    return this.run(() =>
+    const updated = await this.run(() =>
       this.repository.update(
         id,
         this.writable(data),
@@ -92,12 +99,16 @@ export class StoreCategoryAdminService {
         actorId,
       ),
     );
+    this.projection.request();
+    return updated;
   }
 
-  reorder(parentId: string | null, orderedIds: string[]): Promise<void> {
-    return this.run(() => this.repository.reorder(parentId, orderedIds));
+  async reorder(parentId: string | null, orderedIds: string[]): Promise<void> {
+    await this.run(() => this.repository.reorder(parentId, orderedIds));
+    this.projection.request();
   }
 
+  // no projection: only a category that was never projected can be deleted (PROJECTED), so the shop holds nothing of it
   remove(id: string): Promise<void> {
     return this.run(() => this.repository.remove(id));
   }
