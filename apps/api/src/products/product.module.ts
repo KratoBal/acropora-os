@@ -18,6 +18,12 @@ import { ProductStoreCategoryRepository } from "./product-store-category.reposit
 import { StoreCategoryAdminController } from "./store-category/store-category-admin.controller.js";
 import { StoreCategoryAdminRepository } from "./store-category/store-category-admin.repository.js";
 import { StoreCategoryAdminService } from "./store-category/store-category-admin.service.js";
+import {
+  STORE_CATEGORY_PROJECTION_ENVIRONMENT,
+  STORE_CATEGORY_PROJECTOR,
+  StoreCategoryProjectionTrigger,
+} from "./store-category/store-category-projection.js";
+import { storeCategoryProjector } from "./store-category/store-category-projector.js";
 import { ProductStoreCategoryService } from "./product-store-category.service.js";
 import { ProductDiscontinuationRepository } from "./product-discontinuation.repository.js";
 import { ProductDiscontinuationService } from "./product-discontinuation.service.js";
@@ -140,6 +146,12 @@ import { CustomerCandidateSource } from "../aquariums/recommendation/customer-ca
     ProductStoreCategoryRepository,
     StoreCategoryAdminRepository,
     StoreCategoryAdminService,
+    StoreCategoryProjectionTrigger,
+    { provide: STORE_CATEGORY_PROJECTOR, useValue: storeCategoryProjector },
+    {
+      provide: STORE_CATEGORY_PROJECTION_ENVIRONMENT,
+      useFactory: () => process.env,
+    },
     ProductStoreCategoryService,
     ProductDiscontinuationService,
     ProductHusbandryRepository,
