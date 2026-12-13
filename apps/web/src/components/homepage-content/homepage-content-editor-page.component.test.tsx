@@ -754,6 +754,31 @@ describe("HomepageContentEditorPage", () => {
     ).toBeTruthy();
   });
 
+  it("HP-ED-SLIDE-CHANNEL: a YouTube or Facebook address is accepted as typed, a look-alike is named", async () => {
+    api.get.mockResolvedValue(
+      stored({ storefrontUrl: "https://teszt.invalid" }),
+    );
+    render(<HomepageContentEditorPage />);
+    await field("Hero: Első tény: címsor");
+    fireEvent.click(screen.getByRole("tab", { name: "Saját diák" }));
+    fireEvent.click(screen.getByRole("button", { name: "Dia hozzáadása" }));
+    const target = screen.getByLabelText("1. dia: első gomb célja");
+    fireEvent.change(target, {
+      target: { value: "https://www.youtube.com/@acropora" },
+    });
+    fireEvent.blur(target);
+    expect(target).toHaveValue("https://www.youtube.com/@acropora");
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    fireEvent.change(target, {
+      target: { value: "https://youtube.com.evil.example/x" },
+    });
+    fireEvent.blur(target);
+    expect(
+      screen.getByText(/1\. dia, első gomb célja: csak a webshop egy oldala/),
+    ).toBeTruthy();
+  });
+
   it("HP-ED-PREVIEW: without the storefront's address the preview says so, with it the frame points at the preview route", async () => {
     const { unmount } = render(<HomepageContentEditorPage />);
     expect(
