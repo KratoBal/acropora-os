@@ -672,6 +672,16 @@ export const NAVIGATION_ENTRIES: readonly NavigationEntry[] = [
   },
   {
     /**
+     * A WEBSHOP KATEGÓRIAFÁJA (/admin/kategoriak; kártya adf9ee85, 2. szelet): az Acropora bolti fa szerkesztője. A márkák joga, mint
+     * az API végpontjaié (olvasás `products.view`, írás `products.manage`). Élesen is látszik: a fa az OS-é, a szerkesztés az OS
+     * adatbázisába ír; a webshopba a vetítés viszi ki.
+     */
+    id: "store-categories",
+    surfaces: ["web"],
+    visibility: permission(PERMISSIONS.PRODUCTS_VIEW),
+  },
+  {
+    /**
      * A WEBSHOP KEZDŐLAP SZERKESZTŐJE (/admin/kezdolap). A márkák joga, mint az API végpontjaié, és
      * csak ahol a környezet a teszt-webshopba írhat (`homepage-content`): élesen nem látszik.
      */

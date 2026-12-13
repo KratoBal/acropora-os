@@ -351,6 +351,13 @@ const mainNavigationGroups: AppNavigationGroup[] = [
         icon: "package",
         entryId: "webshop-products",
       },
+      {
+        // the store's own category tree (card adf9ee85), between the shop's products and the home page
+        href: "/admin/kategoriak",
+        label: "Kategóriák",
+        icon: "package",
+        entryId: "store-categories",
+      },
       /*
         MINDEN WEBSHOP-MENÜ EGY HELYEN (Balázs, 2026-10-26 13:05 UTC, msg
         1564263673932026020; acrobot döntése): a kezdőlap, a válogatások és a
