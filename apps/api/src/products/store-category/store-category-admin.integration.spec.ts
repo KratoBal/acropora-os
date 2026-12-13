@@ -4,6 +4,7 @@ import { after, before, describe, it } from "node:test";
 import { prisma } from "@acropora/database";
 
 import { integrationDatabaseGate } from "../../common/integration-database.js";
+import { MedusaStoreCategoryLinkRepository } from "../../integrations/medusa/medusa-category-link.repository.js";
 import { nincsMaradek } from "../../common/takaritas-leltar.js";
 import {
   StoreCategoryAdminError,
@@ -15,7 +16,7 @@ import {
   defaults; a slug change without its history row or its 301, or a 301 to the old `/hu/kategoria/` path instead of the storefront's
   `/hu/categories/`; a stale form overwriting a newer save; a move under its own child; a slug a category held before taken by another
   one; a reorder that does not write the new values; a non-empty or already projected category deleted; a deletion that turns its UNAS
-  mapping into "deliberately unmapped" instead of removing it.
+  mapping into "deliberately unmapped" instead of removing it; the projection's link written for a row a delete is removing.
 */
 const gate = integrationDatabaseGate(process.env);
 const PREFIX = "STORE-CAT-ADMIN-";
@@ -415,6 +416,77 @@ describe(
         assert.deepEqual(
           { outcomes: results.map(outcome).sort(), cycle },
           { outcomes: ["CYCLE", "ok"], cycle: false },
+        );
+      } finally {
+        repo.testHooks = {};
+      }
+    });
+
+    /*
+      THE PROJECTION'S LINK AND A DELETE AT ONCE (barracuda, #3479 review 71746). The delete has checked that no link exists and waits
+      (the seam) while holding the tree lock; the projection then writes its link. Under the lock the link waits for the delete to
+      commit, finds the row gone and writes nothing. Without it the link sees the row (not yet deleted for others), is written, and the
+      delete commits anyway: a link to nothing, and in the shop an active category the manager can no longer see.
+    */
+    it("a link written while a delete holds the tree lock waits, finds the row gone and writes nothing", async () => {
+      const links = new MedusaStoreCategoryLinkRepository();
+      const kept = await repo.create({
+        name: `${PREFIX}Marad`,
+        slug: slug("link-marad"),
+      });
+      const gone = await repo.create({
+        name: `${PREFIX}Torolt`,
+        slug: slug("link-torolt"),
+      });
+      let deleteHasChecked!: () => void;
+      const checked = new Promise<void>(
+        (resolve) => (deleteHasChecked = resolve),
+      );
+      repo.testHooks.afterRead = async () => {
+        deleteHasChecked();
+        await new Promise((resolve) => setTimeout(resolve, 800));
+      };
+      try {
+        const removal = repo.remove(gone.id);
+        await checked;
+        const linkedGone = await links.linkUnderTreeLock(
+          "link",
+          gone.id,
+          `pcat_${suffix}_torolt`,
+          new Date(),
+        );
+        await removal;
+        repo.testHooks = {};
+        const linkedKept = await links.linkUnderTreeLock(
+          "link",
+          kept.id,
+          `pcat_${suffix}_marad`,
+          new Date(),
+        );
+        const rows = await prisma.externalReference.findMany({
+          where: {
+            system: "MEDUSA",
+            entityType: "StoreCategory",
+            entityId: { in: [kept.id, gone.id] },
+          },
+          select: { entityId: true, externalId: true },
+        });
+        assert.deepEqual(
+          {
+            linkedGone,
+            linkedKept,
+            rows: rows.map((r) => [
+              r.entityId === kept.id ? "kept" : "gone",
+              r.externalId,
+            ]),
+            keptNowRefused: await refused(() => repo.remove(kept.id)),
+          },
+          {
+            linkedGone: false,
+            linkedKept: true,
+            rows: [["kept", `pcat_${suffix}_marad`]],
+            keptNowRefused: "PROJECTED",
+          },
         );
       } finally {
         repo.testHooks = {};

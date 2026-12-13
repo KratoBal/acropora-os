@@ -868,3 +868,38 @@ describe("HttpMedusaAdminClient.listCollectionProductIds", () => {
     assert.equal(out.truncated, true);
   });
 });
+
+describe("HttpMedusaAdminClient.revalidateStorefront (category manager, card adf9ee85)", () => {
+  it("posts the tags to the shop's revalidate route and reads 200 as ok", async () => {
+    const { client, keresek } = uploadClient({ body: { ok: true } });
+
+    const result = await client.revalidateStorefront(["categories"]);
+
+    assert.deepEqual(
+      {
+        result,
+        url: keresek[0]?.url,
+        method: keresek[0]?.init.method,
+        body: keresek[0]?.init.body,
+      },
+      {
+        result: "ok",
+        url: "https://példa.invalid/admin/storefront-revalidate",
+        method: "POST",
+        body: JSON.stringify({ tags: ["categories"] }),
+      },
+    );
+  });
+
+  it("409 is not-configured and 502 is failed, both as an answer, not an exception", async () => {
+    const results = [];
+    for (const status of [409, 502])
+      results.push(
+        await uploadClient({ ok: false, status }).client.revalidateStorefront([
+          "categories",
+        ]),
+      );
+
+    assert.deepEqual(results, ["not-configured", "failed"]);
+  });
+});

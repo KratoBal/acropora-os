@@ -114,7 +114,8 @@ const toDetail = (row: DetailRow): StoreCategoryAdminDetail => ({
 export class StoreCategoryAdminRepository {
   /*
     A TEST SEAM, A FIELD (not a constructor parameter: Nest would try to inject it). The race spec waits here, after the update has
-    read the row and the tree and before it writes, so two transactions are forced to interleave when nothing serialises them.
+    read the row and the tree and before it writes, so two transactions are forced to interleave when nothing serialises them. The
+    delete waits here too, after its link check, for the projection's link race (medusa-category-link.repository.ts).
   */
   testHooks: { afterRead?: () => Promise<void> } = {};
 
@@ -256,6 +257,7 @@ export class StoreCategoryAdminRepository {
         where: { ...MEDUSA_STORE_CATEGORY_REFERENCE, entityId: id },
       });
       if (projected > 0) throw new StoreCategoryAdminError("PROJECTED");
+      await this.testHooks.afterRead?.();
       await tx.unasCategoryMapping.deleteMany({
         where: { storeCategoryId: id },
       });
