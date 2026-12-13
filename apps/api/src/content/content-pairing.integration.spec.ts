@@ -9,6 +9,8 @@ import { integrationDatabaseGate } from "../common/integration-database.js";
 import { nincsMaradek } from "../common/takaritas-leltar.js";
 import { ContentMirrorRepository } from "./content-mirror.repository.js";
 import { ContentMirrorService } from "./content-mirror.service.js";
+import { ArticleImageRepository } from "./article-image.repository.js";
+import { MirrorImageCopier } from "./content-mirror-image.copier.js";
 import { ContentPairingRepository } from "./content-pairing.repository.js";
 import { ContentPairingService } from "./content-pairing.service.js";
 
@@ -31,7 +33,10 @@ describe(
     const rowIds: string[] = [];
     // the audit line has a foreign key to a real user: the acting person is one (CI, #3255)
     let actor = "";
-    const mirror = new ContentMirrorService(new ContentMirrorRepository());
+    const mirror = new ContentMirrorService(
+      new ContentMirrorRepository(),
+      new MirrorImageCopier(new ArticleImageRepository()),
+    );
     const pairing = new ContentPairingService(new ContentPairingRepository());
     const day = (n: number) =>
       new Date(`2032-03-${String(n).padStart(2, "0")}T10:00:00.000Z`);

@@ -5,7 +5,10 @@ import { prisma } from "@acropora/database";
 
 import { integrationDatabaseGate } from "../common/integration-database.js";
 import { nincsMaradek } from "../common/takaritas-leltar.js";
+import { prismaFreshPosts } from "../integrations/medusa/medusa-homepage-projection.js";
+import { ArticleImageRepository } from "./article-image.repository.js";
 import { MIRROR_VANISHED_REASON } from "./content-mirror.js";
+import { MirrorImageCopier } from "./content-mirror-image.copier.js";
 import { ContentMirrorRepository } from "./content-mirror.repository.js";
 import { ContentMirrorService } from "./content-mirror.service.js";
 
@@ -26,7 +29,10 @@ describe(
     const id = (n: number) => `9${tag}_${n}`;
     const ids = new Set<string>();
     const repository = new ContentMirrorRepository();
-    const service = new ContentMirrorService(repository);
+    const service = new ContentMirrorService(
+      repository,
+      new MirrorImageCopier(new ArticleImageRepository()),
+    );
     const at = new Date("2031-06-01T10:00:00.000Z");
     const post = (n: number, over: Record<string, unknown> = {}) => {
       ids.add(id(n));
@@ -347,6 +353,78 @@ describe(
         gone?.stateEvents.some((event) => event.toState === "DISCARDED"),
       );
       assert.equal((await rowOf(4))?.state, "SCHEDULED");
+    });
+    /*
+      THE POST'S IMAGE ON THE DATABASE (os-friss-a-boltbol). What turns this red: the migration not adding the two columns; the stored image
+      id or source key not written, or not replaced by another address; the projection's query (tag, image, age, Facebook link) missing the
+      row or taking an untagged one. The copy itself is a stand-in here: the download and the inspection are the unit spec's.
+    */
+    it("stores the image id and source key, replaces them for another address, and the homepage source reads the tagged post back", async () => {
+      const copied: string[] = [];
+      const withImages = new ContentMirrorService(repository, {
+        copy: async (url: string) => {
+          copied.push(url);
+          return `img${tag}x${copied.length}`;
+        },
+      } as unknown as MirrorImageCopier);
+      const recent = new Date(Date.now() - 86_400_000);
+      const pic = (name: string) =>
+        `https://scontent.xx.fbcdn.net/v/${name}_n.jpg?oe=1`;
+      const sync = (items: ReturnType<typeof post>[]) =>
+        withImages.sync({
+          channel: "FACEBOOK_POST",
+          items,
+          actorUserId: "nobody",
+        });
+      await sync([
+        {
+          ...post(40, { body: `${tag} friss #acroporafriss`, at: recent }),
+          imageUrl: pic("a"),
+        } as never,
+        {
+          ...post(41, { body: `${tag} címke nélkül`, at: recent }),
+          imageUrl: pic("c"),
+        } as never,
+      ]);
+      const first = await rowOf(40);
+      await sync([
+        {
+          ...post(40, { body: `${tag} friss #acroporafriss`, at: recent }),
+          imageUrl: pic("b"),
+        } as never,
+      ]);
+      const second = await rowOf(40);
+      const untagged = await rowOf(41);
+      // the source's own environment, handed in: this spec does not touch the process's (integration-spec-inventory)
+      const records = await prismaFreshPosts({
+        ARTICLE_IMAGE_PUBLIC_BASE_URL: "https://api.example.test",
+        RICH_TEXT_IMAGE_HOSTS: "api.example.test",
+      });
+      const ours = records.filter(
+        (r) => r.url.endsWith(id(40)) || r.url.endsWith(id(41)),
+      );
+      assert.deepEqual(
+        {
+          copied: copied.length,
+          first: [first?.mirrorImageId, first?.mirrorImageSource],
+          second: [second?.mirrorImageId, second?.mirrorImageSource],
+          untagged: [untagged?.mirrorImageId ?? null],
+          ours: ours.map((r) => [r.url.endsWith(id(40)), r.image_url, r.text]),
+        },
+        {
+          copied: 2,
+          first: [`img${tag}x1`, "scontent.xx.fbcdn.net/v/a_n.jpg"],
+          second: [`img${tag}x2`, "scontent.xx.fbcdn.net/v/b_n.jpg"],
+          untagged: [null],
+          ours: [
+            [
+              true,
+              `https://api.example.test/public/article-images/img${tag}x2`,
+              `${tag} friss`,
+            ],
+          ],
+        },
+      );
     });
   },
 );

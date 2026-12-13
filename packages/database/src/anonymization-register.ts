@@ -1417,6 +1417,9 @@ export const ANONYMIZATION_REGISTER: Readonly<
     externalUrl: "business",
     discardReason: "freeText",
     calendarEventKey: "identifier",
+    // a tükrözött poszt képe az OS tárában, és a külső kép host+útvonala (os-friss-a-boltbol)
+    mirrorImageId: "identifier",
+    mirrorImageSource: "business",
   },
   // A tükör által visszatartott Facebook-poszt javaslata (S2b): a poszt azonosítója és linkje, szövegének első sora, és aki döntött.
   ContentPairingSuggestion: {

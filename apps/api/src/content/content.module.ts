@@ -18,6 +18,7 @@ import { ContentMirrorGuard } from "./content-mirror.guard.js";
 import { ContentPairingController } from "./content-pairing.controller.js";
 import { ContentPairingRepository } from "./content-pairing.repository.js";
 import { ContentPairingService } from "./content-pairing.service.js";
+import { MirrorImageCopier } from "./content-mirror-image.copier.js";
 import { ContentMirrorRepository } from "./content-mirror.repository.js";
 import { ContentMirrorService } from "./content-mirror.service.js";
 import { ContentService } from "./content.service.js";
@@ -103,6 +104,7 @@ import { ProductDataService } from "./product-data/product-data.service.js";
     ContentPairingRepository,
     ContentPairingService,
     ContentMirrorRepository,
+    MirrorImageCopier,
     ContentMirrorService,
     // Stateless over Prisma, no dependencies: the agent entry's own instance (T5.3).
     ManufacturerClaimsService,
