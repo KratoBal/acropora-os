@@ -60,6 +60,21 @@ export interface FromUnasReport {
   productsWithoutSku: number;
   /** Products whose every UNAS category is deliberately unmapped. */
   productsWithoutStoreCategory: number;
+  /**
+   * Products that ALREADY have a store category and got a NEW UNAS category (one without a mapping before this run): their store
+   * categories do not change, by design (the store tree is the OS's own, Balázs 2026-12-13), so whoever moved them in UNAS sees why
+   * the shop did not follow (barracuda 71725).
+   */
+  keptWithNewUnasCategory: number;
+  /**
+   * Products whose UNAS primary category is deliberately unmapped: the primary falls to the next one (better than none, a sellable
+   * product needs a primary), and the list is for a look before the live run (barracuda 71725).
+   */
+  primaryShifted: {
+    sku: string;
+    unasPrimaryId: string;
+    storePrimary: string;
+  }[];
   /** A new category's slug is already another store category's: the file must not be loaded. */
   conflicts: { unasCategoryId: string; slug: string }[];
   /** A name that makes no slug at all (only punctuation). */
@@ -108,6 +123,8 @@ export function storeTreeFromUnas(input: FromUnasInput): {
     newProducts: 0,
     productsWithoutSku: 0,
     productsWithoutStoreCategory: 0,
+    keptWithNewUnasCategory: 0,
+    primaryShifted: [],
     conflicts: [],
     emptySlugs: [],
     duplicateSlugs: [],
@@ -145,9 +162,14 @@ export function storeTreeFromUnas(input: FromUnasInput): {
   }
   report.newCategories = categories.length;
 
+  const freshIds = new Set(fresh.map((c) => c.id));
+  const keptWithNew = new Set<string>();
   const linksByProduct = new Map<string, UnasProductLink[]>();
   for (const link of input.links) {
-    if (input.productsWithStoreCategory.has(link.productId)) continue;
+    if (input.productsWithStoreCategory.has(link.productId)) {
+      if (freshIds.has(link.categoryId)) keptWithNew.add(link.productId);
+      continue;
+    }
     const list = linksByProduct.get(link.productId) ?? [];
     list.push(link);
     linksByProduct.set(link.productId, list);
@@ -180,9 +202,17 @@ export function storeTreeFromUnas(input: FromUnasInput): {
       report.productsWithoutStoreCategory += 1;
       continue;
     }
+    const unasPrimary = ordered.find((l) => l.isPrimary);
+    if (unasPrimary && storeSlug(unasPrimary.categoryId) === null)
+      report.primaryShifted.push({
+        sku,
+        unasPrimaryId: unasPrimary.categoryId,
+        storePrimary: slugs[0]!,
+      });
     products.push({ sku, categories: slugs, primary: slugs[0]! });
   }
   report.newProducts = products.length;
+  report.keptWithNewUnasCategory = keptWithNew.size;
 
   return { file: { categories, products, unasMappings }, report };
 }
