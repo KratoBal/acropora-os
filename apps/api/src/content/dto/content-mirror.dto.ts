@@ -49,6 +49,16 @@ export class ContentMirrorItemDto {
   @Matches(/^https:\/\//)
   externalUrl?: string | null;
 
+  /**
+   * A poszt képe a külső felületen (os-friss-a-boltbol); csak https. Az OS átmásolja a saját tárába (a Facebook címe lejár). Hiányzik: a
+   * beküldő nem küldte, semmi nem változik; `null`: a posztnak nincs használható képe.
+   */
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  @Matches(/^https:\/\//)
+  imageUrl?: string | null;
+
   @IsIn(MIRROR_INPUT_STATES)
   state!: MirrorInputState;
 

@@ -9018,6 +9018,13 @@ model ContentItem {
   externalUrl    String?
   sentAt         DateTime?
 
+  /// Egy tükrözött poszt képe az OS SAJÁT tárában (`ArticleImage.id`), a
+  /// kirakat "Friss a boltból" sorához (os-friss-a-boltbol): a külső cím lejár.
+  mirrorImageId     String?
+  /// A kép forrásának kulcsa: a külső cím hostja és útvonala, a lejáró
+  /// aláírás (query) nélkül. Ha ez változik, a képet újra átmásoljuk.
+  mirrorImageSource String?
+
   /// Az elvetés oka KÖTELEZŐ, ha a tétel elvetett. Ezt az alkalmazás őrzi:
   /// egy adatbázis-szintű megkötés itt az állapotgép egészét kívánná a
   /// táblába, és a két hely külön romlana el.

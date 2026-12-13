@@ -7,6 +7,13 @@ import type {
   HomepageSlide,
 } from "@acropora/types";
 
+import { articleImagePublicBase } from "../../content/article-image.service.js";
+import {
+  FRESH_MAX_AGE_DAYS,
+  FRESH_TAG,
+  freshPostRecords,
+  type FreshPostRecord,
+} from "../../content/content-mirror-image.js";
 import {
   MAIN_HOMEPAGE_KEY,
   storedBrandIds,
@@ -80,6 +87,13 @@ export interface MedusaHomepageContentRecord {
    * only to clear a row the shop still holds (see projectHomepageContent).
    */
   newsletter?: MedusaHomepageNewsletter | null;
+  /**
+   * The "Friss a boltból" row (os-friss-a-boltbol; the shop's field is murena's): the newest tagged Facebook posts with an image in our store.
+   * Sent ONLY when the shop's own answer carries the key (a shop without murena's field refuses an unknown key and would refuse the whole
+   * record, texts and slides too) AND the OS has at least one; `[]` only to clear a row the shop still holds (see projectHomepageContent).
+   * The shop answers `null` for a row never set.
+   */
+  fresh_posts?: FreshPostRecord[] | null;
 }
 
 export type HomepageProjectionOutcome =
@@ -103,6 +117,8 @@ export interface HomepageSource {
    * set.
    */
   brands(): Promise<string[] | null>;
+  /** The "Friss a boltból" row, ready for the record (os-friss-a-boltbol); a source without it has no row. */
+  freshPosts?(): Promise<FreshPostRecord[]>;
 }
 
 const slideRecord = (slide: HomepageSlide): MedusaHomepageSlide => ({
@@ -184,8 +200,13 @@ export function homepageRecord(
   content: HomepageContentInput,
   featuredHandles: readonly string[] = [],
   brandHandles: readonly string[] | null = null,
+  freshPosts: readonly FreshPostRecord[] = [],
 ): MedusaHomepageContentRecord {
   return {
+    // only when there is a row: see `fresh_posts` on the record type
+    ...(freshPosts.length
+      ? { fresh_posts: freshPosts.map((p) => ({ ...p })) }
+      : {}),
     ...(brandHandles !== null
       ? { featured_brand_handles: [...brandHandles] }
       : {}),
@@ -255,6 +276,8 @@ export function homepageRecordDiffers(
       "featured_brand_handles" in wanted ? (r.featured_brand_handles ?? []) : 0,
       // absent and null are both "not set"; the OS sends it only when set
       r.newsletter ?? null,
+      // absent, null and [] are all "no row"
+      r.fresh_posts ?? [],
     ]);
   return pick(current) !== pick(wanted);
 }
@@ -272,12 +295,13 @@ export async function projectHomepageContent(
   source: HomepageSource,
   apply: boolean,
 ): Promise<HomepageProjectionOutcome> {
-  const [content, featuredIds, brandHandles] = await Promise.all([
+  const [content, featuredIds, brandHandles, freshPosts] = await Promise.all([
     source.content(),
     source.featured(),
     source.brands(),
+    source.freshPosts ? source.freshPosts() : Promise.resolve([]),
   ]);
-  // nothing stored and nothing marked: nothing to send (the brand list lives in the stored row)
+  // nothing stored and nothing marked: nothing to send (the brand list lives in the stored row; fresh posts alone do not make a record)
   if (!content && !featuredIds.length) return { status: "nothing" };
   /*
     THE BAND'S HANDLES come from the shop itself (the product's own handle),
@@ -294,9 +318,15 @@ export async function projectHomepageContent(
     content ?? { texts: {}, slides: null },
     fit.handles,
     brandHandles,
+    freshPosts,
   );
   const skippedHandles = fit.skipped.length ? fit.skipped : undefined;
   const current = await client.fetchHomepageContent();
+  /*
+    THE SHOP MUST KNOW THE FRESH ROW FIRST (murena 71611: the commerce field goes to the test shop BEFORE the OS sends it). The shop's answer
+    carrying `fresh_posts` (null when never set) is the proof; without it the key is left out, so an older shop keeps taking the record.
+  */
+  if (!(current && "fresh_posts" in current)) delete wanted.fresh_posts;
   /*
     A ROW CLEARED THROUGH THE API (barracuda, #1913): the OS holds `null`, the
     shop still holds a row. Absent would keep the shop's row, and every round
@@ -304,10 +334,19 @@ export async function projectHomepageContent(
     row proves it knows the key (#577), so `null` is safe to send, and the
     next round finds both sides `null`.
   */
-  const toSend =
-    !("newsletter" in wanted) && current?.newsletter
-      ? { ...wanted, newsletter: null }
-      : wanted;
+  /*
+    THE FRESH ROW, THE SAME WAY (os-friss-a-boltbol): the OS has none, the shop still shows some. The shop answering a non-empty list proves it
+    knows the key, so `[]` is safe to send.
+  */
+  const toSend = {
+    ...wanted,
+    ...(!("newsletter" in wanted) && current?.newsletter
+      ? { newsletter: null }
+      : {}),
+    ...(!("fresh_posts" in wanted) && current?.fresh_posts?.length
+      ? { fresh_posts: [] }
+      : {}),
+  };
   if (!homepageRecordDiffers(current, toSend))
     return { status: "unchanged", skippedHandles };
   if (apply) await client.setHomepageContent(toSend);
@@ -391,6 +430,35 @@ export const prismaHomepageSource: HomepageSource = {
       const slug = slugOf.get(id);
       return slug ? [slug] : [];
     });
+  },
+  /*
+    THE ROW'S CANDIDATES (os-friss-a-boltbol): mirrored, sent Facebook posts of the last 60 days with an image in our store and the tag in
+    the text (a cheap `contains` first; the whole-word rule and the order are `freshPostRecords`'s). Fifty is room enough for six.
+  */
+  freshPosts: async () => {
+    const now = new Date();
+    const rows = await prisma.contentItem.findMany({
+      where: {
+        channel: "FACEBOOK_POST",
+        origin: "MIRROR",
+        state: "SENT",
+        mirrorImageId: { not: null },
+        sentAt: {
+          gte: new Date(now.getTime() - FRESH_MAX_AGE_DAYS * 86_400_000),
+        },
+        body: { contains: FRESH_TAG, mode: "insensitive" },
+      },
+      orderBy: { sentAt: "desc" },
+      take: 50,
+      select: {
+        state: true,
+        body: true,
+        sentAt: true,
+        externalUrl: true,
+        mirrorImageId: true,
+      },
+    });
+    return freshPostRecords(rows, articleImagePublicBase(process.env), now);
   },
   switchedOn: async () =>
     (

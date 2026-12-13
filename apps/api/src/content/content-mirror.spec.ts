@@ -21,6 +21,7 @@ import {
   type ExistingMirrorRow,
   type MirrorPostInput,
 } from "./content-mirror.js";
+import type { MirrorImageCopier } from "./content-mirror-image.copier.js";
 import type { ContentMirrorRepository } from "./content-mirror.repository.js";
 import { ContentMirrorService } from "./content-mirror.service.js";
 import {
@@ -256,6 +257,9 @@ function fakeRepository(
       status: "PENDING" | "DISMISSED";
     }[],
     suggested: [] as string[],
+    /** The image addresses the copier was asked for, and whether it fails now (os-friss-a-boltbol). */
+    copies: [] as string[],
+    copyFails: false,
   };
   const repository = {
     possibleOwn: async () => {
@@ -312,8 +316,33 @@ function fakeRepository(
       calls.discarded.push(...input.ids);
       return input.ids.length;
     },
+    setImage: async (input: {
+      id: string;
+      mirrorImageId: string | null;
+      mirrorImageSource: string | null;
+    }) => {
+      for (const [k, v] of store)
+        if (v.id === input.id)
+          store.set(k, {
+            ...v,
+            mirrorImageId: input.mirrorImageId,
+            mirrorImageSource: input.mirrorImageSource,
+          });
+      return true;
+    },
   } as unknown as ContentMirrorRepository;
-  return { service: new ContentMirrorService(repository), calls, store };
+  const copier = {
+    copy: async (url: string) => {
+      calls.copies.push(url);
+      if (calls.copyFails) throw new Error("fbcdn 503");
+      return `img${calls.copies.length}`;
+    },
+  } as unknown as MirrorImageCopier;
+  return {
+    service: new ContentMirrorService(repository, copier),
+    calls,
+    store,
+  };
 }
 
 describe("ContentMirrorService.sync", () => {
@@ -511,6 +540,152 @@ describe("ContentMirrorService.sync", () => {
   });
 });
 
+/*
+  THE POST'S IMAGE (os-friss-a-boltbol). WHAT TURNS RED: a re-apply with another image address that keeps the old image, or a failed copy
+  that the next apply does not try again (barracuda's two required tests, 71579); a re-signed address of the same picture (only the query
+  differs) downloaded again; an absent key (the sender's switch is off) touching the stored image; a post outside the row fetched; a failed
+  copy turning the post's own outcome into `failed`.
+*/
+describe("ContentMirrorService.sync, the post's image", () => {
+  const RECENT = new Date(Date.now() - 86_400_000);
+  const tagged = (over: Partial<MirrorPostInput> = {}) =>
+    post({ body: "Friss halak #acroporafriss", at: RECENT, ...over });
+  const PIC = "https://scontent-vie1-1.xx.fbcdn.net/v/t39.30808-6/1_n.jpg";
+  const sync = (service: ContentMirrorService, items: MirrorPostInput[]) =>
+    service.sync({ channel: "FACEBOOK_POST", items, actorUserId: "u" });
+
+  it("copies a row post's image once; a re-signed address is not copied again; another address replaces the stored image", async () => {
+    const { service, calls, store } = fakeRepository();
+    const first = await sync(service, [tagged({ imageUrl: `${PIC}?oe=1` })]);
+    const resigned = await sync(service, [
+      tagged({ imageUrl: `${PIC}?oe=2&_nc_ohc=x` }),
+    ]);
+    const other = await sync(service, [
+      tagged({
+        imageUrl:
+          "https://scontent-vie1-1.xx.fbcdn.net/v/t39.30808-6/2_n.jpg?oe=3",
+      }),
+    ]);
+    const stored = store.get("111_222")!;
+    assert.deepEqual(
+      {
+        copies: calls.copies,
+        images: [first.images, resigned.images, other.images],
+        outcomes: [
+          first.counts.created,
+          resigned.counts.unchanged,
+          other.counts.unchanged,
+        ],
+        stored: [stored.mirrorImageId, stored.mirrorImageSource],
+      },
+      {
+        copies: [
+          `${PIC}?oe=1`,
+          "https://scontent-vie1-1.xx.fbcdn.net/v/t39.30808-6/2_n.jpg?oe=3",
+        ],
+        images: [
+          { copied: 1, cleared: 0, failed: 0 },
+          { copied: 0, cleared: 0, failed: 0 },
+          { copied: 1, cleared: 0, failed: 0 },
+        ],
+        outcomes: [1, 1, 1],
+        stored: ["img2", "scontent-vie1-1.xx.fbcdn.net/v/t39.30808-6/2_n.jpg"],
+      },
+    );
+  });
+
+  it("a failed copy keeps what is stored (the post itself is still written), and the next apply copies it", async () => {
+    const { service, calls, store } = fakeRepository();
+    calls.copyFails = true;
+    const failed = await sync(service, [tagged({ imageUrl: PIC })]);
+    const afterFail = { ...store.get("111_222")! };
+    calls.copyFails = false;
+    const retried = await sync(service, [tagged({ imageUrl: PIC })]);
+    // an image already stored stays while a newer one fails
+    calls.copyFails = true;
+    const newerFails = await sync(service, [
+      tagged({
+        imageUrl: "https://scontent-vie1-1.xx.fbcdn.net/v/t39.30808-6/3_n.jpg",
+      }),
+    ]);
+    assert.deepEqual(
+      {
+        failed: [
+          failed.counts.created,
+          failed.counts.failed,
+          failed.images.failed,
+        ],
+        afterFail: [
+          afterFail.mirrorImageId ?? null,
+          afterFail.mirrorImageSource ?? null,
+        ],
+        retried: [retried.images.copied, store.get("111_222")!.mirrorImageId],
+        newerFails: [newerFails.images.failed, newerFails.counts.failed],
+        kept: store.get("111_222")!.mirrorImageId,
+        copies: calls.copies.length,
+      },
+      {
+        failed: [1, 0, 1],
+        afterFail: [null, null],
+        retried: [1, "img2"],
+        newerFails: [1, 0],
+        kept: "img2",
+        copies: 3,
+      },
+    );
+  });
+
+  it("an absent key changes nothing, null clears, and a post outside the row (no tag, a longer tag, too old, scheduled) is never fetched", async () => {
+    const { service, calls, store } = fakeRepository();
+    await sync(service, [tagged({ imageUrl: PIC })]);
+    await sync(service, [tagged()]);
+    const keptOnAbsent = store.get("111_222")!.mirrorImageId;
+    const cleared = await sync(service, [tagged({ imageUrl: null })]);
+    const afterNull = store.get("111_222")!;
+    await sync(service, [
+      post({
+        externalPostId: "1_1",
+        body: "nincs címke",
+        at: RECENT,
+        imageUrl: PIC,
+      }),
+      post({
+        externalPostId: "1_2",
+        body: "#acroporafrissitett",
+        at: RECENT,
+        imageUrl: PIC,
+      }),
+      post({
+        externalPostId: "1_3",
+        body: "#acroporafriss",
+        at: new Date(Date.now() - 61 * 86_400_000),
+        imageUrl: PIC,
+      }),
+      post({
+        externalPostId: "1_4",
+        body: "#acroporafriss",
+        at: RECENT,
+        state: "SCHEDULED",
+        imageUrl: PIC,
+      }),
+    ]);
+    assert.deepEqual(
+      {
+        keptOnAbsent,
+        cleared: cleared.images,
+        afterNull: [afterNull.mirrorImageId, afterNull.mirrorImageSource],
+        copies: calls.copies.length,
+      },
+      {
+        keptOnAbsent: "img1",
+        cleared: { copied: 0, cleared: 1, failed: 0 },
+        afterNull: [null, null],
+        copies: 1,
+      },
+    );
+  });
+});
+
 describe("ContentMirrorService.reconcileScheduled", () => {
   const scheduled = (id: string, external: string) => ({
     ...row({ id, state: "SCHEDULED", scheduledFor: AT, sentAt: null }),
@@ -635,6 +810,21 @@ describe("the validation of what the exporter sends", () => {
         ],
       }),
       0,
+    );
+  });
+
+  it("the image address (os-friss-a-boltbol): https up to 2000 and null pass; http, longer, or a number does not", async () => {
+    const one = (imageUrl: unknown) =>
+      check({ channel: "FACEBOOK_POST", items: [{ ...item, imageUrl }] });
+    assert.deepEqual(
+      {
+        https: await one(`https://scontent.xx.fbcdn.net/${"a".repeat(1960)}`),
+        nul: await one(null),
+        http: await one("http://scontent.xx.fbcdn.net/a.jpg"),
+        long: await one(`https://scontent.xx.fbcdn.net/${"a".repeat(1980)}`),
+        number: await one(5),
+      },
+      { https: 0, nul: 0, http: 1, long: 1, number: 1 },
     );
   });
 
