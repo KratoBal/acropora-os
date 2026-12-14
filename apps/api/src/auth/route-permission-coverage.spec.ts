@@ -163,6 +163,8 @@ const CONTROLLERS = [
   // The attendance sheet (os-jelenleti-iv, S1): every route behind attendance.manage.
   "src/attendance/attendance.controller.ts",
   "src/attendance/attendance-employees.controller.ts",
+  // Beszerzéstámogatás (beszerzes-s1): reads behind sourcing.view, writes behind sourcing.manage.
+  "src/sourcing-requests/sourcing-requests.controller.ts",
   // The partner portal's overview (card 28f31715): read-only, behind service.view, as the lists it counts from.
   "src/partner-overview/partner-overview.controller.ts",
 ];

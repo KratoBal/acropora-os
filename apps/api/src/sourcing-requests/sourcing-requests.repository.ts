@@ -1,0 +1,554 @@
+import { Injectable } from "@nestjs/common";
+import { Prisma, Repository, prisma } from "@acropora/database";
+import {
+  INTERNAL_ROLES,
+  PERMISSIONS,
+  SOURCING_ITEM_CLOSED_STATUSES,
+  SOURCING_ITEM_WAITING_STATUSES,
+  isSourcingItemOverdue,
+  isSourcingRequestOpen,
+  personDisplayName,
+  type SourcingItemStatus,
+  type SourcingLostReason,
+  type SourcingPerson,
+  type SourcingRequestChannel,
+  type SourcingRequestDetail,
+  type SourcingRequestItemView,
+  type SourcingRequestLogEntry,
+  type SourcingRequestLogKind,
+  type SourcingRequestPage,
+  type SourcingRequestSummary,
+} from "@acropora/types";
+
+import { usersWithPermissionWhere } from "../auth/permission-holders.js";
+
+/** One page of the list. */
+export const SOURCING_PAGE_SIZE = 50;
+
+export interface SourcingItemData {
+  productId: string | null;
+  description: string | null;
+  species: string | null;
+  size: string | null;
+  quantity: number;
+  supplierId: string | null;
+  supplierName: string | null;
+  purchasePrice: number | null;
+  quotedPrice: number | null;
+  /** `YYYY-MM-DD` */
+  expectedArrivalOn: string | null;
+}
+
+export interface SourcingHeaderData {
+  customerId: string | null;
+  contactName: string;
+  contactPhone: string | null;
+  contactEmail: string | null;
+  channel: SourcingRequestChannel;
+  receivedAt: Date;
+  ownerId: string | null;
+  note: string | null;
+}
+
+export interface SourcingListFilter {
+  /** `true`: only requests with an open item; `false`: only closed ones; absent: both */
+  open?: boolean;
+  /** a request with at least one item in this status */
+  status?: SourcingItemStatus;
+  channel?: SourcingRequestChannel;
+  ownerId?: string;
+  /** a request with at least one overdue item (`today` is the shop's day) */
+  overdue?: boolean;
+  q?: string;
+  cursor?: string;
+}
+
+/** The item fields an edit may change, by name: the log records which ones changed, not their values. */
+export type SourcingItemPatch = Partial<SourcingItemData>;
+
+/** The other side changed the item first: the caller answers 409. */
+export class SourcingItemRaceLost extends Error {}
+
+const person = (
+  user: { id: string; displayName: string; nickname: string | null } | null,
+): SourcingPerson | null =>
+  user ? { id: user.id, name: personDisplayName(user) } : null;
+
+const userSelect = {
+  select: { id: true, displayName: true, nickname: true },
+} as const;
+
+const itemInclude = {
+  product: { select: { id: true, name: true } },
+  supplier: { select: { id: true, name: true } },
+} as const;
+
+const summaryInclude = {
+  customer: { select: { id: true, displayName: true } },
+  owner: userSelect,
+  items: { include: itemInclude, orderBy: { position: "asc" } },
+} as const satisfies Prisma.SourcingRequestInclude;
+
+const detailInclude = {
+  ...summaryInclude,
+  createdBy: userSelect,
+  log: {
+    include: { actor: userSelect },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  },
+} as const satisfies Prisma.SourcingRequestInclude;
+
+type SummaryRow = Prisma.SourcingRequestGetPayload<{
+  include: typeof summaryInclude;
+}>;
+type DetailRow = Prisma.SourcingRequestGetPayload<{
+  include: typeof detailInclude;
+}>;
+type ItemRow = SummaryRow["items"][number];
+
+const day = (value: Date | null) =>
+  value ? value.toISOString().slice(0, 10) : null;
+const dateColumn = (value: string | null) =>
+  value === null ? null : new Date(`${value}T00:00:00.000Z`);
+const money = (value: Prisma.Decimal | null) =>
+  value === null ? null : value.toNumber();
+
+function toItem(row: ItemRow, today: string): SourcingRequestItemView {
+  const view = {
+    id: row.id,
+    position: row.position,
+    product: row.product,
+    description: row.description,
+    species: row.species,
+    size: row.size,
+    quantity: row.quantity,
+    supplier: row.supplier,
+    supplierName: row.supplierName,
+    purchasePrice: money(row.purchasePrice),
+    quotedPrice: money(row.quotedPrice),
+    expectedArrivalOn: day(row.expectedArrivalOn),
+    status: row.status,
+    statusChangedAt: row.statusChangedAt.toISOString(),
+    lostReason: row.lostReason,
+    lostNote: row.lostNote,
+  };
+  return { ...view, overdue: isSourcingItemOverdue(view, today) };
+}
+
+function toSummary(row: SummaryRow, today: string): SourcingRequestSummary {
+  const items = row.items.map((item) => toItem(item, today));
+  return {
+    id: row.id,
+    customer: row.customer
+      ? { id: row.customer.id, name: row.customer.displayName }
+      : null,
+    contactName: row.contactName,
+    contactPhone: row.contactPhone,
+    contactEmail: row.contactEmail,
+    channel: row.channel,
+    receivedAt: row.receivedAt.toISOString(),
+    owner: person(row.owner),
+    note: row.note,
+    open: isSourcingRequestOpen(items),
+    overdue: items.some((item) => item.overdue),
+    items,
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+function toLog(row: DetailRow["log"][number]): SourcingRequestLogEntry {
+  const fields =
+    row.payload !== null &&
+    typeof row.payload === "object" &&
+    !Array.isArray(row.payload) &&
+    Array.isArray((row.payload as { fields?: unknown }).fields)
+      ? ((row.payload as { fields: unknown[] }).fields.filter(
+          (field) => typeof field === "string",
+        ) as string[])
+      : null;
+  return {
+    id: row.id,
+    kind: row.kind,
+    itemId: row.itemId,
+    fromStatus: row.fromStatus,
+    toStatus: row.toStatus,
+    channel: row.channel,
+    text: row.text,
+    changedFields: fields,
+    actor: person(row.actor),
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+function itemColumns(data: SourcingItemPatch) {
+  return {
+    ...(data.productId !== undefined ? { productId: data.productId } : {}),
+    ...(data.description !== undefined
+      ? { description: data.description }
+      : {}),
+    ...(data.species !== undefined ? { species: data.species } : {}),
+    ...(data.size !== undefined ? { size: data.size } : {}),
+    ...(data.quantity !== undefined ? { quantity: data.quantity } : {}),
+    ...(data.supplierId !== undefined ? { supplierId: data.supplierId } : {}),
+    ...(data.supplierName !== undefined
+      ? { supplierName: data.supplierName }
+      : {}),
+    ...(data.purchasePrice !== undefined
+      ? { purchasePrice: data.purchasePrice }
+      : {}),
+    ...(data.quotedPrice !== undefined
+      ? { quotedPrice: data.quotedPrice }
+      : {}),
+    ...(data.expectedArrivalOn !== undefined
+      ? { expectedArrivalOn: dateColumn(data.expectedArrivalOn) }
+      : {}),
+  };
+}
+
+/**
+ * THE LIST'S FILTER, as one `where`: every condition on the items is "at least one item" (`some`), so a request with
+ * three items shows under each of their statuses. "Closed" is "every item closed" (`every`): a request has at least one
+ * item (the create requires it, there is no item delete), so `every` is never true of an empty list here.
+ */
+export function sourcingListWhere(
+  filter: SourcingListFilter,
+  today: string,
+): Prisma.SourcingRequestWhereInput {
+  const closed = [...SOURCING_ITEM_CLOSED_STATUSES];
+  const and: Prisma.SourcingRequestWhereInput[] = [];
+  if (filter.open === true)
+    and.push({ items: { some: { status: { notIn: closed } } } });
+  if (filter.open === false)
+    and.push({ items: { every: { status: { in: closed } } } });
+  if (filter.status) and.push({ items: { some: { status: filter.status } } });
+  if (filter.channel) and.push({ channel: filter.channel });
+  if (filter.ownerId) and.push({ ownerId: filter.ownerId });
+  if (filter.overdue)
+    and.push({
+      items: {
+        some: {
+          status: { in: [...SOURCING_ITEM_WAITING_STATUSES] },
+          expectedArrivalOn: { lt: dateColumn(today)! },
+        },
+      },
+    });
+  const q = filter.q?.trim();
+  if (q) {
+    const text = { contains: q, mode: "insensitive" as const };
+    and.push({
+      OR: [
+        { contactName: text },
+        { contactPhone: text },
+        { contactEmail: text },
+        { note: text },
+        { customer: { displayName: text } },
+        {
+          items: {
+            some: {
+              OR: [
+                { description: text },
+                { species: text },
+                { supplierName: text },
+              ],
+            },
+          },
+        },
+      ],
+    });
+  }
+  return and.length ? { AND: and } : {};
+}
+
+@Injectable()
+export class SourcingRequestsRepository extends Repository {
+  constructor() {
+    super(prisma);
+  }
+
+  /** The newest question first; the cursor is the last row's id (receivedAt, then id, keep the order total). */
+  async list(
+    filter: SourcingListFilter,
+    today: string,
+  ): Promise<SourcingRequestPage> {
+    const rows = await this.database.sourcingRequest.findMany({
+      where: sourcingListWhere(filter, today),
+      include: summaryInclude,
+      orderBy: [{ receivedAt: "desc" }, { id: "desc" }],
+      take: SOURCING_PAGE_SIZE + 1,
+      ...(filter.cursor ? { cursor: { id: filter.cursor }, skip: 1 } : {}),
+    });
+    const page = rows.slice(0, SOURCING_PAGE_SIZE);
+    return {
+      items: page.map((row) => toSummary(row, today)),
+      nextCursor:
+        rows.length > SOURCING_PAGE_SIZE ? (page.at(-1)?.id ?? null) : null,
+    };
+  }
+
+  async detail(
+    id: string,
+    today: string,
+  ): Promise<SourcingRequestDetail | null> {
+    const row = await this.database.sourcingRequest.findUnique({
+      where: { id },
+      include: detailInclude,
+    });
+    if (!row) return null;
+    return {
+      ...toSummary(row, today),
+      createdBy: person(row.createdBy),
+      createdAt: row.createdAt.toISOString(),
+      log: row.log.map(toLog),
+    };
+  }
+
+  /** The request, its items and its CREATED log row in one transaction: a half-entered request cannot be stored. */
+  async create(input: {
+    header: SourcingHeaderData;
+    items: readonly SourcingItemData[];
+    actorId: string;
+  }): Promise<string> {
+    return this.database.$transaction(async (tx) => {
+      const created = await tx.sourcingRequest.create({
+        data: {
+          ...input.header,
+          createdById: input.actorId,
+          items: {
+            create: input.items.map((item, position) => ({
+              position,
+              ...itemColumns(item),
+            })),
+          },
+        },
+        select: { id: true },
+      });
+      await tx.sourcingRequestLog.create({
+        data: {
+          sourcingRequestId: created.id,
+          kind: "CREATED",
+          channel: input.header.channel,
+          actorUserId: input.actorId,
+        },
+      });
+      return created.id;
+    });
+  }
+
+  async updateHeader(
+    id: string,
+    data: Partial<SourcingHeaderData>,
+  ): Promise<boolean> {
+    const result = await this.database.sourcingRequest.updateMany({
+      where: { id },
+      data,
+    });
+    return result.count > 0;
+  }
+
+  /** The new item goes to the end; the ITEM_ADDED row in the same transaction. */
+  async addItem(
+    id: string,
+    item: SourcingItemData,
+    actorId: string,
+  ): Promise<string> {
+    return this.database.$transaction(async (tx) => {
+      const last = await tx.sourcingRequestItem.findFirst({
+        where: { sourcingRequestId: id },
+        orderBy: { position: "desc" },
+        select: { position: true },
+      });
+      const created = await tx.sourcingRequestItem.create({
+        data: {
+          sourcingRequestId: id,
+          position: (last?.position ?? -1) + 1,
+          ...itemColumns(item),
+        },
+        select: { id: true },
+      });
+      await tx.sourcingRequestLog.create({
+        data: {
+          sourcingRequestId: id,
+          itemId: created.id,
+          kind: "ITEM_ADDED",
+          actorUserId: actorId,
+        },
+      });
+      await tx.sourcingRequest.update({
+        where: { id },
+        data: { updatedAt: new Date() },
+      });
+      return created.id;
+    });
+  }
+
+  async item(
+    id: string,
+    itemId: string,
+  ): Promise<{
+    status: SourcingItemStatus;
+    quotedPrice: number | null;
+    description: string | null;
+    species: string | null;
+  } | null> {
+    const row = await this.database.sourcingRequestItem.findFirst({
+      where: { id: itemId, sourcingRequestId: id },
+      select: {
+        status: true,
+        quotedPrice: true,
+        description: true,
+        species: true,
+      },
+    });
+    return row ? { ...row, quotedPrice: money(row.quotedPrice) } : null;
+  }
+
+  /** The edit and its ITEM_UPDATED row (the changed fields' names) together. Nothing changed: no row. */
+  async updateItem(
+    id: string,
+    itemId: string,
+    patch: SourcingItemPatch,
+    actorId: string,
+  ): Promise<void> {
+    const fields = Object.keys(itemColumns(patch));
+    if (!fields.length) return;
+    await this.database.$transaction(async (tx) => {
+      await tx.sourcingRequestItem.update({
+        where: { id: itemId, sourcingRequestId: id },
+        data: itemColumns(patch),
+      });
+      await tx.sourcingRequestLog.create({
+        data: {
+          sourcingRequestId: id,
+          itemId,
+          kind: "ITEM_UPDATED",
+          payload: { fields },
+          actorUserId: actorId,
+        },
+      });
+      await tx.sourcingRequest.update({
+        where: { id },
+        data: { updatedAt: new Date() },
+      });
+    });
+  }
+
+  /**
+   * THE STATUS CHANGE, CONDITIONAL ON THE STATUS THE CALLER SAW: two people moving the same item at once, the second
+   * finds a different status and gets nothing written (`SourcingItemRaceLost`). The STATUS_CHANGED row is written in the
+   * same transaction. Leaving LOST clears the reason (DB CHECK `SourcingRequestItem_lost_has_reason`).
+   */
+  async changeStatus(input: {
+    id: string;
+    itemId: string;
+    from: SourcingItemStatus;
+    to: SourcingItemStatus;
+    lostReason: SourcingLostReason | null;
+    lostNote: string | null;
+    quotedPrice?: number;
+    text: string | null;
+    actorId: string;
+  }): Promise<void> {
+    await this.database.$transaction(async (tx) => {
+      const moved = await tx.sourcingRequestItem.updateMany({
+        where: {
+          id: input.itemId,
+          sourcingRequestId: input.id,
+          status: input.from,
+        },
+        data: {
+          status: input.to,
+          statusChangedAt: new Date(),
+          lostReason: input.to === "LOST" ? input.lostReason : null,
+          lostNote: input.to === "LOST" ? input.lostNote : null,
+          ...(input.quotedPrice !== undefined
+            ? { quotedPrice: input.quotedPrice }
+            : {}),
+        },
+      });
+      if (moved.count === 0) throw new SourcingItemRaceLost();
+      await tx.sourcingRequestLog.create({
+        data: {
+          sourcingRequestId: input.id,
+          itemId: input.itemId,
+          kind: "STATUS_CHANGED",
+          fromStatus: input.from,
+          toStatus: input.to,
+          text: input.text,
+          actorUserId: input.actorId,
+        },
+      });
+      await tx.sourcingRequest.update({
+        where: { id: input.id },
+        data: { updatedAt: new Date() },
+      });
+    });
+  }
+
+  async addLog(input: {
+    id: string;
+    kind: SourcingRequestLogKind;
+    text: string;
+    channel: SourcingRequestChannel | null;
+    actorId: string;
+  }): Promise<void> {
+    await this.database.$transaction([
+      this.database.sourcingRequestLog.create({
+        data: {
+          sourcingRequestId: input.id,
+          kind: input.kind,
+          text: input.text,
+          channel: input.channel,
+          actorUserId: input.actorId,
+        },
+      }),
+      this.database.sourcingRequest.update({
+        where: { id: input.id },
+        data: { updatedAt: new Date() },
+      }),
+    ]);
+  }
+
+  /** Who may own a request: active colleagues (no partner, no machine account) holding `sourcing.manage`. */
+  async ownerOptions(): Promise<SourcingPerson[]> {
+    const rows = await this.database.user.findMany({
+      where: {
+        isActive: true,
+        isServiceAccount: false,
+        customerId: null,
+        supplierId: null,
+        ...usersWithPermissionWhere(
+          PERMISSIONS.SOURCING_MANAGE,
+          INTERNAL_ROLES,
+        ),
+      },
+      select: { id: true, displayName: true, nickname: true },
+      orderBy: [{ displayName: "asc" }, { id: "asc" }],
+    });
+    return rows.map((row) => person(row)!);
+  }
+
+  async exists(model: "customer" | "product" | "supplier", id: string) {
+    const where = { where: { id }, select: { id: true } } as const;
+    if (model === "customer")
+      return (await this.database.customer.findUnique(where)) !== null;
+    if (model === "product")
+      return (await this.database.product.findUnique(where)) !== null;
+    return (await this.database.supplier.findUnique(where)) !== null;
+  }
+
+  async customerName(id: string): Promise<string | null> {
+    const row = await this.database.customer.findUnique({
+      where: { id },
+      select: { displayName: true },
+    });
+    return row?.displayName ?? null;
+  }
+
+  async productName(id: string): Promise<string | null> {
+    const row = await this.database.product.findUnique({
+      where: { id },
+      select: { name: true },
+    });
+    return row?.name ?? null;
+  }
+}

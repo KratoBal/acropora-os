@@ -3103,3 +3103,32 @@ export type {
   SetProductStoreCategoriesInput,
   StoreCategoryOption,
 } from "./product-store-categories.js";
+export {
+  SOURCING_ITEM_CLOSED_STATUSES,
+  SOURCING_ITEM_STATUS_LABELS,
+  SOURCING_ITEM_STATUSES,
+  SOURCING_ITEM_WAITING_STATUSES,
+  SOURCING_LOST_REASON_LABELS,
+  SOURCING_LOST_REASONS,
+  SOURCING_REQUEST_CHANNEL_LABELS,
+  SOURCING_REQUEST_CHANNELS,
+  SOURCING_REQUEST_LOG_KINDS,
+  isSourcingItemClosed,
+  isSourcingItemOverdue,
+  isSourcingRequestOpen,
+  sourcingItemNextStatuses,
+  sourcingStatusNeedsQuotedPrice,
+  sourcingTransitionProblem,
+} from "./sourcing-requests.js";
+export type {
+  SourcingItemStatus,
+  SourcingLostReason,
+  SourcingPerson,
+  SourcingRequestChannel,
+  SourcingRequestDetail,
+  SourcingRequestItemView,
+  SourcingRequestLogEntry,
+  SourcingRequestLogKind,
+  SourcingRequestPage,
+  SourcingRequestSummary,
+} from "./sourcing-requests.js";
