@@ -5,15 +5,19 @@ import {
   NotFoundException,
   UnauthorizedException,
 } from "@nestjs/common";
-import type {
-  AuthenticatedUser,
-  Session,
-  ThemePreference,
+import {
+  isMachineRole,
+  type AuthenticatedUser,
+  type Session,
+  type ThemePreference,
 } from "@acropora/types";
 
 import { DEVELOPMENT_USERS } from "./development-users.js";
 import { developmentLoginRefusal } from "./development-login.guard.js";
-import { AuthUserResolver } from "./auth-user-resolver.js";
+import {
+  AuthUserResolver,
+  INVALID_CREDENTIALS_MESSAGE,
+} from "./auth-user-resolver.js";
 import { SessionRepository } from "./session.repository.js";
 import type { SessionKind } from "./session.repository.js";
 import { partnerScopeOf } from "./partner-scope.util.js";
@@ -183,6 +187,13 @@ export class AuthService {
     }
 
     const user = await this.users.resolveById(result.session.userId);
+    // a session a machine account got before sessions were refused to it (`issueSession`) does not resolve either
+    if (isMachineRole(user.role)) {
+      this.logger.warn(
+        `Gépi szerepű fiók munkamenete elutasítva: userId=${user.id}, role=${user.role}.`,
+      );
+      throw new UnauthorizedException("Érvénytelen vagy lejárt munkamenet.");
+    }
     return {
       user,
       kind: result.session.kind,
@@ -222,11 +233,23 @@ export class AuthService {
     await this.sessions.deleteByToken(token);
   }
 
+  /**
+   * A MACHINE ACCOUNT GETS NO SESSION (card 3e89d0b4). The machine roles work with their service token behind their own guards
+   * (`ContentAgentGuard` and the like); a session would hand them every route their role passes, through the global guard. The
+   * password check has run by now, and the answer is the wrong-password one on purpose: it does not tell the caller the password
+   * was right. The reason goes to the log.
+   */
   private async issueSession(
     user: AuthenticatedUser,
     tokenPrefix = "",
     ttlMs: number = SESSION_TTL_MS,
   ): Promise<Session> {
+    if (isMachineRole(user.role)) {
+      this.logger.warn(
+        `Gépi szerepű fiók belépése elutasítva: userId=${user.id}, role=${user.role}.`,
+      );
+      throw new UnauthorizedException(INVALID_CREDENTIALS_MESSAGE);
+    }
     const token = generateSessionToken(tokenPrefix);
     const stored = await this.sessions.create(user.id, token, ttlMs);
     return {
