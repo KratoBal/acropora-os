@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { WorksheetDepartmentSummary } from "@acropora/types";
 
-import { buildSiteOptions, buildSiteTree } from "./site-tree";
+import { buildSiteOptions, buildSiteTree, matchingSiteIds } from "./site-tree";
 
 function unit(
   id: string,
@@ -116,5 +116,70 @@ describe("buildSiteOptions", () => {
     expect(options).toEqual([
       { id: "child", label: "Biodóm (BIO)", isActive: true },
     ]);
+  });
+});
+
+describe("matchingSiteIds", () => {
+  // the live shape of the case Balázs reported (2026-12-14): three siblings under Cápasuli
+  const zoo: WorksheetDepartmentSummary[] = [
+    { id: "fnk", parentId: null, code: "FNK", name: "Fánk", isActive: true },
+    {
+      id: "cap",
+      parentId: "fnk",
+      code: "CAP",
+      name: "Cápasuli",
+      isActive: true,
+    },
+    {
+      id: "kar",
+      parentId: "cap",
+      code: "KAR",
+      name: "Karantén medence",
+      isActive: true,
+    },
+    {
+      id: "kmd",
+      parentId: "cap",
+      code: "KMD",
+      name: "Kismedence",
+      isActive: true,
+    },
+    {
+      id: "nmd",
+      parentId: "cap",
+      code: "NMD",
+      name: "Nagymedence",
+      isActive: true,
+    },
+    { id: "bio", parentId: "fnk", code: "BIO", name: "Biodóm", isActive: true },
+  ];
+
+  it("finds a site by its parent code / code path, the worksheet number shape", () => {
+    expect([...matchingSiteIds(zoo, "CAP/KMD")]).toEqual(["kmd"]);
+    expect([...matchingSiteIds(zoo, "cap / kmd")]).toEqual(["kmd"]);
+  });
+
+  it("finds by a bare code and by a name fragment without accents", () => {
+    expect([...matchingSiteIds(zoo, "KMD")]).toEqual(["kmd"]);
+    expect([...matchingSiteIds(zoo, "kismed")]).toEqual(["kmd"]);
+    expect([...matchingSiteIds(zoo, "karanten")]).toEqual(["kar"]);
+  });
+
+  it("matches every word, anywhere on the path", () => {
+    expect([...matchingSiteIds(zoo, "capasuli nagy")]).toEqual(["nmd"]);
+    expect([...matchingSiteIds(zoo, "CAP")]).toEqual([
+      "cap",
+      "kar",
+      "kmd",
+      "nmd",
+    ]);
+  });
+
+  it("an empty query matches every site", () => {
+    expect(matchingSiteIds(zoo, "  ").size).toBe(zoo.length);
+  });
+
+  it("a query that fits nothing matches nothing", () => {
+    expect(matchingSiteIds(zoo, "CAP/XYZ").size).toBe(0);
   });
 });

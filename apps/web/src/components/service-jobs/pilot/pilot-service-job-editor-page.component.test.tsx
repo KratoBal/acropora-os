@@ -247,3 +247,88 @@ describe("az új hibajegy űrlap viselkedése (a régi szabályok)", () => {
     expect(within(document.body).queryByText("Kinek és hol?")).toBeNull();
   });
 });
+
+describe("a helyszín keresése (Balázs, 2026-12-14: a CAP/KMD nem jött fel)", () => {
+  const site = (
+    id: string,
+    code: string,
+    name: string,
+    parentId: string | null,
+  ) => ({
+    id,
+    parentId,
+    code,
+    name,
+    isActive: true,
+  });
+  // the live shape: Kismedence (KMD) sits between KAR and NMD under Cápasuli (CAP), among many other sites
+  const zoo = [
+    site("fnk", "FNK", "Fánk", null),
+    site("cap", "CAP", "Cápasuli", "fnk"),
+    site("kar", "KAR", "Karantén medence", "cap"),
+    site("kmd", "KMD", "Kismedence", "cap"),
+    site("nmd", "NMD", "Nagymedence", "cap"),
+    ...Array.from({ length: 8 }, (_, index) =>
+      site(`bio-${index}`, `B0${index}`, `Biodóm ${index}`, "fnk"),
+    ),
+  ];
+
+  const siteSelect = () =>
+    screen.getByLabelText(/Helyszín/, {
+      selector: "select",
+    }) as HTMLSelectElement;
+  const shownSites = () =>
+    within(siteSelect())
+      .getAllByRole("option")
+      .map((option) => option.textContent);
+
+  it("a kód-út (CAP/KMD) egyetlen helyszínre szűr, és ki is választja", async () => {
+    worksheets.departments.mockResolvedValue({ items: zoo });
+    render(<PilotServiceJobEditorPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Partner (kötelező)" }));
+    const search = await screen.findByLabelText("Helyszín keresése");
+
+    fireEvent.change(search, { target: { value: "CAP/KMD" } });
+
+    expect(shownSites()).toEqual([
+      "Válassz helyszínt…",
+      "Fánk / Cápasuli / Kismedence (KMD)",
+    ]);
+    expect(siteSelect().value).toBe("kmd");
+    expect(screen.getByText("1 helyszín illeszkedik.")).toBeTruthy();
+  });
+
+  it("több találatnál szűr, de nem választ; a választott sor a szűkítés után is a listán marad", async () => {
+    worksheets.departments.mockResolvedValue({ items: zoo });
+    render(<PilotServiceJobEditorPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Partner (kötelező)" }));
+    const search = await screen.findByLabelText("Helyszín keresése");
+
+    fireEvent.change(search, { target: { value: "medence" } });
+    expect(siteSelect().value).toBe("");
+    expect(shownSites()).toEqual([
+      "Válassz helyszínt…",
+      "Fánk / Cápasuli / Karantén medence (KAR)",
+      "Fánk / Cápasuli / Kismedence (KMD)",
+      "Fánk / Cápasuli / Nagymedence (NMD)",
+    ]);
+
+    fireEvent.change(siteSelect(), { target: { value: "nmd" } });
+    fireEvent.change(search, { target: { value: "xyz" } });
+    expect(
+      screen.getByText("Nincs ilyen helyszín ennél a partnernél."),
+    ).toBeTruthy();
+    expect(siteSelect().value).toBe("nmd");
+    expect(shownSites()).toEqual([
+      "Válassz helyszínt…",
+      "Fánk / Cápasuli / Nagymedence (NMD)",
+    ]);
+  });
+
+  it("néhány helyszínnél nincs kereső, a lista maga elolvasható", async () => {
+    render(<PilotServiceJobEditorPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Partner (kötelező)" }));
+    await screen.findByLabelText(/Helyszín/, { selector: "select" });
+    expect(screen.queryByLabelText("Helyszín keresése")).toBeNull();
+  });
+});
