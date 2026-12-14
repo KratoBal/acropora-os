@@ -129,6 +129,11 @@ export const WEBSHOP_GIFT_CARD_DESIGN_LIMITS = {
 const DESIGN_SLUG = /^[a-z0-9][a-z0-9-]{0,39}$/;
 /** Egy perjel, utána se `/`, se `\`, szóköz sehol (a kezdőlap szabálya, barracuda #551). */
 const SHOP_PATH = /^\/(?![/\\])[^\s\\]*$/;
+/**
+ * A kép a címzett levelébe is bekerül (commerce gift-card-code), és a WebP-t több levelezőprogram (például az asztali Outlook)
+ * nem mutatja: a cím útja (a kérdőjel és a kettőskereszt előtt) ne `.webp`-re végződjön (acrobot 72079, 2026-12-14).
+ */
+const WEBP_PATH = /\.webp(?:[?#]|$)/i;
 
 export type WebshopGiftCardDesignsParse =
   | { ok: true; value: WebshopGiftCardDesignInput[] }
@@ -137,6 +142,7 @@ export type WebshopGiftCardDesignsParse =
 /**
  * UGYANAZ A SZABÁLY, MINT A WEBSHOPÉ (commerce `AdminPutGiftCardDesigns`), hogy az űrlap a mezőnél szóljon, ne a webshop 400-a:
  * legfeljebb hat, egy slug egyszer, a slug a vásárlás alakja, mindkét név 1-40 karakter, a kép https vagy bolti út vagy üres.
+ * A kép ezen felül nem WebP (a levél miatt, lásd `WEBP_PATH`): ez szigorúbb a webshopénál, amit a webshop elfogad, azt a levél nem.
  * A hiba kulcsa `designs.<sor>.<mező>`, vagy `designs` a listáé.
  */
 export function parseWebshopGiftCardDesignsInput(
@@ -178,6 +184,9 @@ export function parseWebshopGiftCardDesignsInput(
     )
       errors[at("imageUrl")] =
         "https cím, vagy a webshop saját útja (például /images/karacsony.png).";
+    else if (WEBP_PATH.test(image))
+      errors[at("imageUrl")] =
+        "A WebP képet több levelezőprogram nem mutatja, és a kép a címzett levelébe is bekerül: JPG vagy PNG kép címét add meg.";
     value.push({ slug, nameHu, nameEn, imageUrl: image || null });
   });
   if (Object.keys(errors).length) return { ok: false, errors };
