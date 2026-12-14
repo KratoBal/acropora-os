@@ -1148,6 +1148,10 @@ model User {
   receivedRequestItems                MaterialRequestItem[]               @relation("MaterialRequestItemReceivedBy")
   materialRequestEvents               MaterialRequestEvent[]              @relation("MaterialRequestEventActor")
   materialRequestComments             MaterialRequestComment[]            @relation("MaterialRequestCommentAuthor")
+  /// Beszerzéstámogatás (beszerzes-s1): the requests a colleague owns or created, and the log rows they wrote
+  sourcingRequestsOwned               SourcingRequest[]                   @relation("SourcingRequestOwner")
+  sourcingRequestsCreated             SourcingRequest[]                   @relation("SourcingRequestCreatedBy")
+  sourcingRequestLogs                 SourcingRequestLog[]                @relation("SourcingRequestLogActor")
   deviceTokens                        DeviceToken[]
   /// Az Üzenetek modul (1. fázis, kártya 51d7aba0): az általa indított
   /// beszélgetések, a tagságai, az elküldött és az általa törölt üzenetek.
@@ -1602,6 +1606,7 @@ model Product {
   articleLinks               ArticleProduct[]
   /// the live animal arrivals that name this product (card f4e4832b, V2.6 S2)
   livestockArrivals          LivestockArrival[]
+  sourcingRequestItems       SourcingRequestItem[]
 
   @@index([brandId])
   @@index([categoryId])
@@ -2303,6 +2308,7 @@ model Supplier {
   portalUsers           User[]                    @relation("SupplierPortalUser")
   mortalityRecords      MortalityRecord[]
   quoteBomItems         QuoteBomItem[]
+  sourcingRequestItems  SourcingRequestItem[]
 
   @@index([country, isActive])
 }
@@ -3257,6 +3263,7 @@ model Customer {
   reefClubLinks        ReefClubCustomerLink[]
   reefClubLinkCodes    ReefClubLinkCode[]
   rentals              Rental[]
+  sourcingRequests     SourcingRequest[]
 
   @@index([displayName])
   @@index([email])
@@ -7092,6 +7099,147 @@ model MaterialRequestComment {
   author          User?           @relation("MaterialRequestCommentAuthor", fields: [authorId], references: [id], onDelete: SetNull)
 
   @@index([materialRequestId, createdAt])
+}
+
+/// BESZERZÉSTÁMOGATÁS (beszerzes-s1, card 7fdeb4bb; Balázs 2026-12-14, plan exchange/beszerzestamogatas/terv-2026-12-14.md):
+/// where a customer's request reached us. Messenger is two channels on purpose: the company page and Luca's own account.
+enum SourcingRequestChannel {
+  EMAIL
+  MESSENGER_COMPANY
+  MESSENGER_PRIVATE
+  IN_STORE
+  PHONE
+  OTHER
+}
+
+/// One item's way from the customer's question to the hand-over. The status is PER ITEM: one request can ask for three
+/// things, and one of them may be lost while the others arrive. HANDED_OVER and LOST close an item; the request is open
+/// while any of its items is open. The allowed steps are the API's (`sourcing-request-workflow.ts`), not the database's.
+enum SourcingItemStatus {
+  NEW
+  RESEARCHING
+  PRICE_GIVEN
+  ACCEPTED
+  ORDERED
+  ARRIVED
+  CUSTOMER_NOTIFIED
+  HANDED_OVER
+  LOST
+}
+
+/// Why an item was lost; a LOST item always has one (DB CHECK `SourcingRequestItem_lost_has_reason`).
+enum SourcingLostReason {
+  TOO_EXPENSIVE
+  UNAVAILABLE
+  CHANGED_MIND
+  NO_ANSWER
+  OTHER
+}
+
+/// What one log row records. The log is append-only: nothing updates or deletes a row.
+enum SourcingRequestLogKind {
+  CREATED
+  ITEM_ADDED
+  ITEM_UPDATED
+  STATUS_CHANGED
+  NOTE
+}
+
+/// A customer's request for something we do not have now. A light tracker, not a sale: no quote document, no order, no
+/// deposit (Balázs, 2026-12-14 18:02 UTC); the price is a field on the item and the acceptance is a status step. Entries
+/// are manual (no Messenger or e-mail integration).
+///
+/// THE CUSTOMER IS AN EXISTING `Customer` OR WRITTEN IN: most of these people are not in the customer register, and
+/// creating one for a question would be more work than the question. The name is always there: with a linked customer
+/// it is the customer's name at entry, so the request still says who asked if the customer leaves the register. The
+/// name, phone and e-mail are personal data (anonymization register).
+model SourcingRequest {
+  id            String                 @id @default(cuid())
+  customerId    String?
+  contactName   String
+  contactPhone  String?
+  contactEmail  String?
+  channel       SourcingRequestChannel
+  /// when the customer asked (it may be earlier than the entry)
+  receivedAt    DateTime               @default(now())
+  /// who follows it up; the creator by default
+  ownerId       String?
+  createdById   String?
+  note          String?
+  createdAt     DateTime               @default(now())
+  updatedAt     DateTime               @updatedAt
+
+  /// `SetNull`: a customer removed from the register does not take the request with it; the written-in contact stays
+  customer  Customer?             @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  owner     User?                 @relation("SourcingRequestOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  createdBy User?                 @relation("SourcingRequestCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  items     SourcingRequestItem[]
+  log       SourcingRequestLog[]
+
+  @@index([receivedAt])
+  @@index([ownerId, receivedAt])
+  @@index([customerId])
+}
+
+/// One thing the customer asked for: a catalogue product, or free text; livestock as species and size text (there is no
+/// species model, plan decision). A description or a species is always there (DB CHECK `SourcingRequestItem_has_subject`):
+/// for a catalogue product the description is the product's name at entry, so the item still says what was asked if the
+/// product goes. Prices are gross HUF, whole forints, not negative.
+model SourcingRequestItem {
+  id                String              @id @default(cuid())
+  sourcingRequestId String
+  position          Int
+  productId         String?
+  description       String?
+  species           String?
+  size              String?
+  /// a positive count (DB CHECK `SourcingRequestItem_quantity_positive`)
+  quantity          Int                 @default(1)
+  supplierId        String?
+  /// the supplier when it is not in the register
+  supplierName      String?
+  purchasePrice     Decimal?            @db.Decimal(12, 0)
+  quotedPrice       Decimal?            @db.Decimal(12, 0)
+  expectedArrivalOn DateTime?           @db.Date
+  status            SourcingItemStatus  @default(NEW)
+  /// when the status last changed: the "price given, no answer for N days" reminder (S4) reads it
+  statusChangedAt   DateTime            @default(now())
+  lostReason        SourcingLostReason?
+  lostNote          String?
+
+  sourcingRequest SourcingRequest      @relation(fields: [sourcingRequestId], references: [id], onDelete: Cascade)
+  product         Product?             @relation(fields: [productId], references: [id], onDelete: SetNull)
+  supplier        Supplier?            @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  log             SourcingRequestLog[]
+
+  @@unique([sourcingRequestId, position])
+  @@index([status, expectedArrivalOn])
+  @@index([productId])
+}
+
+/// The request's dated history: who, through which channel, what. Status changes write a row in the same transaction as
+/// the change (`fromStatus`, `toStatus`, the item; DB CHECK `SourcingRequestLog_status_change_has_to_status`); a NOTE is
+/// a contact with the customer or a remark.
+model SourcingRequestLog {
+  id                String                  @id @default(cuid())
+  sourcingRequestId String
+  /// the item a status change or an item edit is about; `SetNull` keeps the row if an item ever goes
+  itemId            String?
+  kind              SourcingRequestLogKind
+  fromStatus        SourcingItemStatus?
+  toStatus          SourcingItemStatus?
+  channel           SourcingRequestChannel?
+  text              String?
+  /// ITEM_UPDATED: the names of the changed fields (not their values)
+  payload           Json?
+  actorUserId       String?
+  createdAt         DateTime                @default(now())
+
+  sourcingRequest SourcingRequest      @relation(fields: [sourcingRequestId], references: [id], onDelete: Cascade)
+  item            SourcingRequestItem? @relation(fields: [itemId], references: [id], onDelete: SetNull)
+  actor           User?                @relation("SourcingRequestLogActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([sourcingRequestId, createdAt])
 }
 
 /// Az aláírás a VERZIÓHOZ tartozik, nem a munkalaphoz. Ha egy már aláírt lap

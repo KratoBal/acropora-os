@@ -1020,6 +1020,25 @@ export const ANONYMIZATION_REGISTER: Readonly<
   MaterialRequestComment: {
     body: "freeText",
   },
+  // Beszerzéstámogatás (beszerzes-s1): the written-in customer and every human-written text; species, size and the
+  // supplier's name are trade data
+  SourcingRequest: {
+    contactName: "personName",
+    contactPhone: "phone",
+    contactEmail: "email",
+    note: "freeText",
+  },
+  SourcingRequestItem: {
+    description: "business",
+    species: "business",
+    size: "business",
+    supplierName: "business",
+    lostNote: "freeText",
+  },
+  SourcingRequestLog: {
+    text: "freeText",
+    payload: "json",
+  },
   WorksheetVersionSignature: {
     signerName: "personName",
     note: "freeText",

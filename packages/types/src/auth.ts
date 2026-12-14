@@ -390,6 +390,11 @@ export const PERMISSIONS = {
   /// administration, and the two may well be different people; a sick day is health data, so the circle is narrow: OWNER
   /// and ADMIN, not the MANAGER (see below), grantable one by one. The employee's own advance marks (S3) need no right.
   ATTENDANCE_MANAGE: "attendance.manage",
+  /// BESZERZÉSTÁMOGATÁS (task beszerzes-s1, card 7fdeb4bb): the customers' sourcing requests (what a customer asked for and we
+  /// do not have now). The shop's work: SALES views and keeps them, WAREHOUSE sees them (the goods arrive there), the
+  /// MANAGER (Luca) gets both from the template, OWNER and ADMIN everything; no machine role (acrobot 72356).
+  SOURCING_VIEW: "sourcing.view",
+  SOURCING_MANAGE: "sourcing.manage",
 } as const;
 
 export type Permission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
@@ -486,6 +491,8 @@ const BASE_ROLE_PERMISSIONS: Readonly<Record<UserRole, readonly Permission[]>> =
       PERMISSIONS.CUSTOMERS_MANAGE,
       PERMISSIONS.INVENTORY_VIEW,
       PERMISSIONS.FINANCE_VIEW,
+      PERMISSIONS.SOURCING_VIEW,
+      PERMISSIONS.SOURCING_MANAGE,
     ],
     WAREHOUSE: [
       PERMISSIONS.MESSAGES_USE,
@@ -500,6 +507,7 @@ const BASE_ROLE_PERMISSIONS: Readonly<Record<UserRole, readonly Permission[]>> =
       PERMISSIONS.PURCHASING_MANAGE,
       PERMISSIONS.PARTNERS_VIEW,
       PERMISSIONS.PARTNERS_MANAGE,
+      PERMISSIONS.SOURCING_VIEW,
     ],
     /**
      * A LISTA, AMIT BALÁZS ADOTT (2026-09-02 08:39), ÉS AMI TELJES, NEM MINIMUM:
