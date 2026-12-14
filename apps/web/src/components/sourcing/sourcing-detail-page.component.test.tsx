@@ -142,6 +142,33 @@ describe("the sourcing detail page", () => {
     );
   });
 
+  it("the closing modal holds the page still and keeps the focus inside", async () => {
+    render(<SourcingDetailPage id="sr-1" />);
+    const opener = await screen.findByRole("button", {
+      name: "Nem valósult meg",
+    });
+    opener.focus();
+    fireEvent.click(opener);
+    const dialog = await screen.findByRole("dialog", {
+      name: "Nem valósult meg",
+    });
+    expect(document.body.style.overflow).toBe("hidden");
+    const first = screen.getByRole("button", { name: "Vevő elállt" });
+    expect(document.activeElement).toBe(first);
+    // Lezárom is disabled without a reason: Mégsem is the last control, and Tab from it wraps to the first
+    const cancel = screen.getByRole("button", { name: "Mégsem" });
+    cancel.focus();
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(document.activeElement).toBe(first);
+    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(cancel);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBe(null));
+    expect(document.body.style.overflow).toBe("");
+    expect(document.activeElement).toBe(opener);
+  });
+
   it("a 409 says so and reloads the request", async () => {
     api.changeStatus.mockRejectedValue(
       new ApiError(

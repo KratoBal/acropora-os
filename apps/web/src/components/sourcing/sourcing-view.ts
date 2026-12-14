@@ -123,8 +123,10 @@ export function sourcingDelay(
 }
 
 /**
- * THE ITEM A ROW SHOWS: the one that gives the request its turn (the server's `turn`), a late or still one first, then
- * the earliest on the way. A request always has an item; the first one stands in if none matches (an older answer).
+ * THE ITEM A ROW SHOWS: the one that gives the request its turn (the server's `turn`), the most urgent of those: a late
+ * or still one first, then an arrived one (the customer waits for the news: the plan's urgent orange), then the earliest
+ * on the way. Measured on the stage 2026-12-15: by the way's order alone a request with an arrived item and a new one
+ * showed the new one. A request always has an item; the first one stands in if none matches (an older answer).
  */
 export function sourcingLeadItem(
   request: SourcingRequestSummary,
@@ -134,7 +136,7 @@ export function sourcingLeadItem(
   );
   const pool = ofTurn.length ? ofTurn : request.items;
   const order = (item: SourcingRequestItemView) =>
-    (item.overdue || item.stale ? 0 : 100) +
+    (item.overdue || item.stale ? 0 : item.status === "ARRIVED" ? 100 : 200) +
     SOURCING_ITEM_STATUSES.indexOf(item.status);
   return [...pool].sort((a, b) => order(a) - order(b))[0]!;
 }

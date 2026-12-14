@@ -82,6 +82,21 @@ export function sourcingTabSources(tab: Tab): SourcingRequestListQuery[] {
   return [tab === "ALL" ? {} : { turn: tab }];
 }
 
+/** The red line of a row: its first late or still item's, from the server's flags; `null` when none. */
+function rowDelay(request: SourcingRequestSummary, now: Date) {
+  return request.attention
+    ? (request.items
+        .map((item) => sourcingDelay(item, now))
+        .find((found) => found !== null) ?? null)
+    : null;
+}
+
+/**
+ * THE COLUMNS, AND THE PHONE CARD IN THE FIRST ONE (Picasso on #3497, 2026-12-15): four "LABEL  value" rows made a card
+ * about 240 px tall, two to a screen. On the phone the first cell carries the whole card, the way the plan drew it: the name
+ * and the badge on one line, the request, the next step with the channel in grey, then the price and the time (or the red
+ * delay) on one line, about 130 px. The other columns are hidden there; on the desktop the extra lines are.
+ */
 export function sourcingColumns(
   now: Date,
 ): PilotTableColumn<SourcingRequestSummary>[] {
@@ -93,16 +108,46 @@ export function sourcingColumns(
       cell: (request) => {
         const lead = sourcingLeadItem(request);
         const more = request.items.length - 1;
+        const delay = rowDelay(request, now);
+        const total = sourcingQuotedTotal(request.items);
         return (
           <>
-            <p className="break-words font-semibold text-pilot-grey-900">
-              {sourcingCustomerName(request)}
-            </p>
+            <div className="flex items-start justify-between gap-2">
+              <p className="min-w-0 break-words font-semibold text-pilot-grey-900">
+                {sourcingCustomerName(request)}
+              </p>
+              <span className="shrink-0 md:hidden">
+                <PilotBadge variant={SOURCING_STATUS_BADGE[lead.status]}>
+                  {SOURCING_ITEM_STATUS_LABELS[lead.status]}
+                </PilotBadge>
+              </span>
+            </div>
             <p className="mt-1 break-words text-sm text-pilot-grey-700">
               {sourcingItemSubject(lead)}
               {more > 0 ? (
-                <span className="ml-2 text-xs text-pilot-grey-500">
+                <span className="ml-2 text-xs text-pilot-grey-600">
                   +{more} tétel
+                </span>
+              ) : null}
+            </p>
+            <p className="mt-1 text-xs text-pilot-grey-600 md:hidden">
+              {sourcingNextStepText(lead)}
+              {" · "}
+              {SOURCING_REQUEST_CHANNEL_LABELS[request.channel]}
+            </p>
+            <p className="mt-1 flex items-baseline justify-between gap-3 text-sm md:hidden">
+              {delay ? (
+                <span className="font-semibold text-pilot-red-700">
+                  {delay.text}: {delay.action.toLowerCase()}
+                </span>
+              ) : (
+                <span className="text-pilot-grey-600">
+                  {formatDaysAgo(sourcingLastMove(request), now)}
+                </span>
+              )}
+              {total !== null ? (
+                <span className="shrink-0 font-semibold text-pilot-grey-900">
+                  {formatMoney(total, "HUF")}
                 </span>
               ) : null}
             </p>
@@ -114,6 +159,7 @@ export function sourcingColumns(
       id: "status",
       header: "Állapot",
       width: "230px",
+      phone: "hide",
       cell: (request) => {
         const lead = sourcingLeadItem(request);
         return (
@@ -132,6 +178,7 @@ export function sourcingColumns(
       id: "channel",
       header: "Csatorna",
       width: "170px",
+      phone: "hide",
       cell: (request) => (
         <span className="text-sm text-pilot-grey-600">
           {SOURCING_REQUEST_CHANNEL_LABELS[request.channel]}
@@ -143,7 +190,7 @@ export function sourcingColumns(
       header: "Ár",
       width: "120px",
       nowrap: true,
-      phoneHideWhen: (request) => sourcingQuotedTotal(request.items) === null,
+      phone: "hide",
       cell: (request) => (
         <span className="font-semibold text-pilot-grey-900">
           {formatMoney(sourcingQuotedTotal(request.items), "HUF")}
@@ -154,12 +201,9 @@ export function sourcingColumns(
       id: "moved",
       header: "Utolsó mozdulat",
       width: "190px",
+      phone: "hide",
       cell: (request) => {
-        const delay = request.attention
-          ? request.items
-              .map((item) => sourcingDelay(item, now))
-              .find((found) => found !== null)
-          : null;
+        const delay = rowDelay(request, now);
         return delay ? (
           <>
             <p className="text-sm font-semibold text-pilot-red-700">

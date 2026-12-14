@@ -95,6 +95,13 @@ describe("the sourcing view", () => {
         sourcingSummary({ turn: "MINE", items: [transit, calm] }),
       ).id,
     ).toBe("calm");
+    // an arrived item outranks a new one: the customer waits for the news (seen wrong on the stage, 2026-12-15)
+    const arrivedItem = sourcingItem({ id: "arrived", status: "ARRIVED" });
+    expect(
+      sourcingLeadItem(
+        sourcingSummary({ turn: "MINE", items: [calm, arrivedItem] }),
+      ).id,
+    ).toBe("arrived");
   });
 
   it("the told total leaves out what did not happen", () => {
