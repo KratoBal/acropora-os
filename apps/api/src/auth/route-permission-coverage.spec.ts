@@ -59,6 +59,18 @@ const CONTROLLERS = [
   "src/worksheets/worksheets.controller.ts",
   // The carriers' status code observer (cards ef84489d, 17fe0cfd): it calls the carrier, behind orders.manage.
   "src/orders/webshop-orders/parcel-status-codes.controller.ts",
+  /*
+    A WEBSHOP-RENDELESEK TOBBI VEZERLOJE, 2026-12-14-tol (kartya 8ca2bd90; barracuda 71255, a #3467 review-jabol).
+
+    Mert a felvetel elott, a main c568fbda fejen, ennek a fajlnak a mintajaval: 43/43, 3/3, 4/4, 1/1 utvonal, mind dekoratorral,
+    tehat ma nem javit semmit. Amiert most kerul ide: a #3467-nel egy rontas, ami az uj MPL-zaras utvonalrol levette a jogot,
+    ZOLD maradt, mert a mappabol csak a csomagallapot-kodok vezerloje allt itt. A rendeles-oldal a jog-szuksegessegben a
+    legsurubb vezerlo (43 utvonal), es a kovetkezo ide kerulo utvonala ne csendben szulessen meg jog nelkul.
+  */
+  "src/orders/webshop-orders/webshop-orders.controller.ts",
+  "src/orders/webshop-orders/webshop-mail-outbox.controller.ts",
+  "src/orders/webshop-orders/webshop-order-shortages.controller.ts",
+  "src/orders/webshop-orders/webshop-parcel-status-health.controller.ts",
   "src/suppliers/suppliers.controller.ts",
   // The digital loyalty card request (card e295215d): customers.manage.
   "src/loyalty-card/loyalty-card.controller.ts",
