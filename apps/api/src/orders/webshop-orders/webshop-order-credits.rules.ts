@@ -80,3 +80,17 @@ export const loyaltyInvoiceShapeOf = (
   env[LOYALTY_INVOICE_SHAPE_ENV]?.trim().toLowerCase() === "payment"
     ? "payment"
     : "discount";
+
+/**
+ * AZ AJÁNDÉKKÁRTYA SZÁMLA-ALAKJA, EGY HELYEN (kártya fc2b3d19, S5; a könyvelő megerősítése még nincs, a K1 komment kéri, hogy egy
+ * válasz után egy helyen változzon). A kártya egycélú utalvány: az ÁFA az eladáskor fizetendő (Balázs, OS szál 2026-12-12 17:36:06 UTC,
+ * msg 1581364035792670853; az élő boltban minden kitöltött kulcs 27%, acrobot mérése a K1 kommentben).
+ *   `advance` (ALAP, az A változat; acrobot 72148, 2026-12-14): a kártya eladása ELŐLEGSZÁMLA a kártya összegéről, a beváltás rendes
+ *     számla az áruval, és egy negatív levonási sor viszi le a beváltott részt, az előlegszámla számával.
+ *   `voucher` (a C változat): a kártya eladása rendes számla, a beváltás levonási sora „utalvánnyal fizetve, ÁFA az eladáskor
+ *     elszámolva”. A számlák alakja ugyanaz, csak a bizonylat típusa és a sor szövege más.
+ * A beváltás nem a Számlázz.hu végszámlájával megy: az előlegenként egy végszámlát enged, és a teljes előleget vonja le, egy kártyát
+ * viszont részben, több rendelésben is be lehet váltani (a felmérés: fc2b3d19, 8429-es komment).
+ */
+export type GiftCardInvoiceShape = "advance" | "voucher";
+export const GIFT_CARD_INVOICE_SHAPE: GiftCardInvoiceShape = "advance";

@@ -20,6 +20,7 @@ import {
 
 import {
   orderCreditsOf,
+  type GiftCardInvoiceShape,
   type LoyaltyInvoiceShape,
 } from "./webshop-order-credits.rules.js";
 import type {
@@ -48,6 +49,25 @@ import {
 
 /** A rendelés vázlatának azonosítója: egy rendeléshez egy vázlat, a dupla kattintás ugyanazt kapja. */
 export const invoiceDraftIdOf = (orderId: string) => `webshop-${orderId}`;
+
+/**
+ * THE GIFT CARD LINE (card fc2b3d19, S5): the shop marks a bought card's line with this kind (commerce `GIFT_CARD_LINE_KIND`,
+ * `gift-card-purchase.ts`). A card's cart holds nothing else (commerce `gift-card-purchase-guards.ts`), so a card's order is all
+ * card lines; a mix is refused here too, since it is not known which document it would get.
+ */
+export const GIFT_CARD_LINE_KIND = "gift_card";
+
+export type GiftCardSale = "none" | "sale" | "mixed";
+
+export function giftCardSaleOf(
+  order: Pick<MedusaOrderDetailRow, "items">,
+): GiftCardSale {
+  const items = order.items ?? [];
+  const cards = items.filter(
+    (item) => item.metadata?.acropora_line_item_kind === GIFT_CARD_LINE_KIND,
+  ).length;
+  return cards === 0 ? "none" : cards === items.length ? "sale" : "mixed";
+}
 
 /** A rendelés szállítólevelének azonosítója: rendelésenként egy, mint a számláé. */
 export const proformaDraftIdOf = (orderId: string) =>
@@ -599,9 +619,21 @@ export function invoiceDraftOf(
      * and due on that day: the money is in, nothing is left to pay.
      */
     paidOn?: string;
+    /** A gift card sale's document (S5): an advance invoice or an invoice, see `GIFT_CARD_INVOICE_SHAPE`. */
+    giftCardShape?: GiftCardInvoiceShape;
   },
 ): InvoiceDraftResult {
   const currency = (order.currency_code ?? "huf").toUpperCase();
+  const giftCardSale = giftCardSaleOf(order);
+  if (giftCardSale === "mixed")
+    return {
+      ok: false,
+      message:
+        "A rendelésen ajándékkártya és áru is áll. Ilyen rendelést a webshop nem enged, és nem tudjuk, melyik bizonylat járna rá: a számla nem készül el.",
+    };
+  // a gift card sold under the advance shape is an advance invoice of the card's amount (S5); its line says so
+  const giftCardAdvance =
+    giftCardSale === "sale" && (input.giftCardShape ?? "advance") === "advance";
   const lines: BillingDocumentLineInput[] = [];
   const itemParts: { rate: number; gross: number }[] = [];
   let invoiceGross = 0;
@@ -640,7 +672,9 @@ export function invoiceDraftOf(
     itemParts.push({ rate: Number(rate), gross: Number(amounts.grossAmount) });
     lines.push({
       productId: null,
-      description: source.description,
+      description: giftCardAdvance
+        ? `Előleg: ${source.description} (egycélú utalvány)`
+        : source.description,
       quantity: String(source.quantity),
       unit: "db",
       unitNet: amounts.unitNet,
@@ -681,8 +715,9 @@ export function invoiceDraftOf(
     ok: true,
     difference,
     draft: {
+      // the card sale's advance invoice keeps the order's invoice id: one document per order, whichever type (S5)
       id: invoiceDraftIdOf(order.id),
-      documentType: "INVOICE",
+      documentType: giftCardAdvance ? "ADVANCE_INVOICE" : "INVOICE",
       invoiceFormat: "ELECTRONIC",
       customerId: input.customerId,
       fulfillmentDate: input.paidOn ?? today,

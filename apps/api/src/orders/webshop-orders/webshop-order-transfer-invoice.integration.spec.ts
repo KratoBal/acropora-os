@@ -59,10 +59,13 @@ const invoice = (
     reference?: string | null;
     tags?: string[];
     createdAt?: Date;
+    /** A fixed id (the gift card sale's advance invoice sits on the order's invoice id, S5). */
+    id?: string;
   },
 ) =>
   prisma.invoice.create({
     data: {
+      ...(data.id ? { id: data.id } : {}),
       direction: "OUTBOUND",
       source: "MANUAL",
       partnerName: "Kitalalt Vevo",
@@ -507,6 +510,42 @@ describe(
       assert.deepEqual(
         others.map((row) => row.number),
         ["E-ITTRINV-12-MANUAL"],
+      );
+    });
+
+    /*
+      A KÁRTYA ELADÁSÁNAK ELŐLEGSZÁMLÁJA (S5, fc2b3d19). MI PIROSÍT: az S4 előlegszámla-olvasás a kártya eladását is előlegnek látja
+      (a rendelés-oldal végszámla-ágat kínálna rá); a rendelés számlája nem látja (a számla gomb újra kínálná, a lista számlázatlannak
+      mutatná); egy S4 előlegszámla kártya-eladásnak látszik.
+    */
+    it("a gift card sale's advance invoice is the order's invoice, not an S4 advance", async () => {
+      const card = `${ORDER}70`;
+      const s4 = `${ORDER}71`;
+      await invoice(70, {
+        id: `webshop-${card}`,
+        documentType: "ADVANCE_INVOICE",
+        status: "ISSUED",
+        invoiceNumber: "E-ITTRINV-GC-70",
+      });
+      await invoice(71, {
+        documentType: "ADVANCE_INVOICE",
+        status: "ISSUED",
+        invoiceNumber: "E-ITTRINV-GC-71",
+      });
+
+      const advances = await orders.invoices([card, s4], "ADVANCE_INVOICE");
+      assert.deepEqual([...advances.keys()], [s4]);
+
+      const sales = await orders.giftCardSaleInvoices([card, s4]);
+      assert.deepEqual(
+        [...sales.entries()].map(([order, row]) => [order, row.id, row.number]),
+        [[card, `webshop-${card}`, "E-ITTRINV-GC-70"]],
+      );
+
+      const settling = await orders.settlingInvoices([card, s4]);
+      assert.deepEqual(
+        [...settling.entries()].map(([order, row]) => [order, row.number]),
+        [[card, "E-ITTRINV-GC-70"]],
       );
     });
 
