@@ -104,7 +104,12 @@ export async function planProductRedirectsFromDb(
       : Promise.resolve([]),
   ]);
   const kategoriaHandle = tartalek
-    ? categoryHandles(kategoriak, "medusa", options.medusa)
+    ? categoryHandles(
+        // a `medusa` párosítás név- és szülő-útvonalon megy: az UNAS-azonosító nem kell hozzá
+        kategoriak.map((k) => ({ ...k, unasId: null })),
+        "medusa",
+        options.medusa,
+      )
     : new Map<string, string>();
   const products = termekek.map((t) => ({
     id: t.id,
