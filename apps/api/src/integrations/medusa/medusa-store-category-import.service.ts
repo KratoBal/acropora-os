@@ -167,31 +167,36 @@ export class MedusaStoreCategoryImportService {
       report.linkedOnly += 1;
     }
 
-    // the shop category first (our id as its external_id), then the link under the tree lock, as a create does
+    // A category whose handle is taken on creation is not created, so its
+    // children find no parent below and are blocked by that. One whose handle
+    // is taken only on an update still stands, and its children hang on it.
+    // A take-over that is not claimed blocks its children the same way.
+    const blocked = new Set(plan.conflict.map((c) => c.ourId));
+    // a take-over that was not claimed: its own update (planned on the shop category it would have taken) is not written either
+    const unclaimed = new Set<string>();
+    // the link row under the tree lock FIRST, the shop category (our id as its external_id) only after a claim: a refused or a gone
+    // take-over leaves the shop category untouched (no external_id, no switch-off), and its children are blocked like a conflict's
     for (const take of plan.adopt) {
+      const claim = await this.links.claimOrphanUnderTreeLock(
+        take.ourId,
+        take.medusaId,
+        now,
+      );
+      if (claim !== "claimed") {
+        blocked.add(take.ourId);
+        unclaimed.add(take.ourId);
+        if (claim === "refused") report.handleTaken.push(take.ourId);
+        else report.blockedByConflict.push(take.ourId);
+        continue;
+      }
       await client.updateProductCategory(take.medusaId, {
         external_id: take.ourId,
       });
-      if (
-        !(await this.links.linkUnderTreeLock(
-          "adopt",
-          take.ourId,
-          take.medusaId,
-          now,
-        ))
-      ) {
-        await orphaned(take.ourId, take.medusaId);
-        continue;
-      }
       medusaId.set(take.ourId, take.medusaId);
       report.adopted += 1;
     }
 
     const stale = new Set(plan.staleMapping);
-    // A category whose handle is taken on creation is not created, so its
-    // children find no parent below and are blocked by that. One whose handle
-    // is taken only on an update still stands, and its children hang on it.
-    const blocked = new Set(plan.conflict.map((c) => c.ourId));
     for (const target of plan.create) {
       const parent = target.parentOurId
         ? (medusaId.get(target.parentOurId) ?? null)
@@ -232,6 +237,7 @@ export class MedusaStoreCategoryImportService {
     // parent that is still missing (taken handle, blocked) or in conflict
     // blocks the update, rather than leave the category on its old parent
     for (const update of plan.update) {
+      if (unclaimed.has(update.ourId)) continue;
       const parent = update.parentOurId
         ? (medusaId.get(update.parentOurId) ?? null)
         : null;

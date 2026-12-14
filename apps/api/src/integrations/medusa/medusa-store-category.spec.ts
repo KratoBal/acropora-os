@@ -162,9 +162,11 @@ function linksFake(
   initial: MedusaCategoryLink[] = [],
   /** Our rows deleted while the run was going: the guarded link finds them gone. */
   deleted: ReadonlySet<string> = new Set(),
+  /** Rows of ours a link row may name that still exist (the claim refuses to move their link). */
+  alive: ReadonlySet<string> = new Set(),
 ) {
   const calls: string[] = [];
-  const rows = [...initial];
+  const rows = initial.map((l) => ({ ...l }));
   const put = (categoryId: string, medusaCategoryId: string) => {
     const i = rows.findIndex((l) => l.categoryId === categoryId);
     const row = { categoryId, medusaCategoryId, lastSyncedAt: NOW };
@@ -186,6 +188,30 @@ function linksFake(
     async relink(categoryId: string, medusaCategoryId: string) {
       calls.push(`relink ${categoryId} ${medusaCategoryId}`);
       return put(categoryId, medusaCategoryId);
+    },
+    // the repository's claim rule (its own spec measures it): our link row for the shop category, naming a row that is gone or this one
+    // eslint-disable-next-line @typescript-eslint/require-await
+    async claimOrphanUnderTreeLock(
+      categoryId: string,
+      medusaCategoryId: string,
+    ) {
+      if (deleted.has(categoryId)) {
+        calls.push(`gone ${categoryId}`);
+        return "gone";
+      }
+      const sor = rows.find((l) => l.medusaCategoryId === medusaCategoryId);
+      const sajat = rows.find((l) => l.categoryId === categoryId);
+      if (
+        !sor ||
+        (sajat && sajat.medusaCategoryId !== medusaCategoryId) ||
+        (sor.categoryId !== categoryId && alive.has(sor.categoryId))
+      ) {
+        calls.push(`refused ${categoryId} ${medusaCategoryId}`);
+        return "refused";
+      }
+      sor.categoryId = categoryId;
+      calls.push(`claim ${categoryId} ${medusaCategoryId}`);
+      return "claimed";
     },
     // eslint-disable-next-line @typescript-eslint/require-await
     async linkUnderTreeLock(
@@ -1054,10 +1080,11 @@ describe("the Acropora tree's order in the shop (category manager, card adf9ee85
 
 /**
  * AN ORPHAN OF AN EARLIER TREE OF OURS, TAKEN OVER BY HANDLE (card adf9ee85; the test shop 2026-12-14: the OS store tree was rebuilt
- * with new ids, all 219 shop categories carried the old ones, every handle read "taken" and the projection wrote nothing). What must
- * fail: an orphan (an `external_id` that is no id of today's tree) left as a taken handle; an EMPTY `external_id` (not from our tree)
- * taken over; a shop category another of today's rows is linked to taken over; the take-over not writing our id into the shop
- * category, not moving the link, or not updating the category in the same run.
+ * with new ids, all 219 shop categories carried the old ones, every handle read "taken" and the projection wrote nothing). The proof
+ * is OUR link row naming a row that is gone (barracuda, #3486 review). What must fail: such an orphan left as a taken handle; a
+ * foreign `external_id` with no link row of ours, or an empty one, taken over; a shop category another of today's rows is linked to
+ * taken over; the shop category written before the claim, or written at all when the claim is refused; the take-over not writing our
+ * id, not moving the link, or not updating the category in the same run.
  */
 describe("the Acropora tree's orphans of an earlier tree", () => {
   const targets = storeCategoryTargets(TREE);
@@ -1077,11 +1104,15 @@ describe("the Acropora tree's orphans of an earlier tree", () => {
     metadata: null,
   });
 
-  it("plans a take-over for an orphan, and keeps an empty external_id a taken handle", () => {
-    const plan = planStoreCategoryImport(targets, [
-      orphan("pcat_t", "old_technika", "technika"),
-      orphan("pcat_sz", null, "szivattyuk", "pcat_t"),
-    ]);
+  it("plans a take-over only with our link row to a gone row; a foreign external_id or an empty one stays a taken handle", () => {
+    const plan = planStoreCategoryImport(
+      targets,
+      [
+        orphan("pcat_t", "old_technika", "technika"),
+        orphan("pcat_sz", "unas_cat_9", "szivattyuk", "pcat_t"),
+      ],
+      [{ ourId: "old_technika", medusaId: "pcat_t" }],
+    );
 
     assert.deepEqual(plan.adopt, [
       {
@@ -1099,14 +1130,21 @@ describe("the Acropora tree's orphans of an earlier tree", () => {
       plan.update.map((u) => [u.ourId, u.medusaId]),
       [["sc_technika", "pcat_t"]],
     );
-    assert.deepEqual(plan.create, []);
+
+    const ures = planStoreCategoryImport(targets, [
+      orphan("pcat_t", null, "technika"),
+    ]);
+    assert.deepEqual(ures.adopt, []);
   });
 
   it("a shop category another of today's rows is linked to is not taken over", () => {
     const plan = planStoreCategoryImport(
       targets,
       [orphan("pcat_t", "old_technika", "technika")],
-      [{ ourId: "sc_szivattyu", medusaId: "pcat_t" }],
+      [
+        { ourId: "old_technika", medusaId: "pcat_t" },
+        { ourId: "sc_szivattyu", medusaId: "pcat_t" },
+      ],
     );
 
     assert.deepEqual(plan.adopt, []);
@@ -1116,8 +1154,8 @@ describe("the Acropora tree's orphans of an earlier tree", () => {
     );
   });
 
-  it("the run writes our id into the shop category, moves the link, updates the content, and the next plan is empty", async () => {
-    const { client, updated, rows } = medusaFake([
+  const ketArva = () =>
+    medusaFake([
       {
         id: "pcat_t",
         name: "Technika",
@@ -1139,13 +1177,22 @@ describe("the Acropora tree's orphans of an earlier tree", () => {
         metadata: null,
       },
     ]);
-    const { links, calls } = linksFake([
-      {
-        categoryId: "old_technika",
-        medusaCategoryId: "pcat_t",
-        lastSyncedAt: NOW,
-      },
-    ]);
+  const regiLinkek = [
+    {
+      categoryId: "old_technika",
+      medusaCategoryId: "pcat_t",
+      lastSyncedAt: NOW,
+    },
+    {
+      categoryId: "old_szivattyu",
+      medusaCategoryId: "pcat_sz",
+      lastSyncedAt: NOW,
+    },
+  ];
+
+  it("the run claims the link first, then writes our id into the shop category, updates the content, and the next plan is empty", async () => {
+    const { client, updated, rows } = ketArva();
+    const { links, calls } = linksFake(regiLinkek);
     const service = new MedusaStoreCategoryImportService(links);
 
     const report = await service.run(client, TREE, NOW);
@@ -1153,8 +1200,8 @@ describe("the Acropora tree's orphans of an earlier tree", () => {
     assert.equal(report.adopted, 2);
     assert.deepEqual(report.handleTaken, []);
     assert.deepEqual(calls, [
-      "adopt sc_technika pcat_t",
-      "adopt sc_szivattyu pcat_sz",
+      "claim sc_technika pcat_t",
+      "claim sc_szivattyu pcat_sz",
     ]);
     assert.deepEqual(
       updated.slice(0, 2).map((u) => [u.id, u.patch]),
@@ -1185,5 +1232,33 @@ describe("the Acropora tree's orphans of an earlier tree", () => {
     assert.deepEqual(again.adopt, []);
     assert.deepEqual(again.update, []);
     assert.deepEqual(again.handleTaken, []);
+  });
+
+  it("a refused claim (the row the link names still exists) leaves the shop category untouched, and blocks its child", async () => {
+    const { client, updated, rows } = ketArva();
+    const { links, calls } = linksFake(
+      regiLinkek,
+      new Set(),
+      new Set(["old_technika"]),
+    );
+
+    const report = await new MedusaStoreCategoryImportService(links).run(
+      client,
+      TREE,
+      NOW,
+    );
+
+    assert.equal(calls[0], "refused sc_technika pcat_t");
+    assert.deepEqual(report.handleTaken, ["sc_technika"]);
+    assert.ok(report.blockedByConflict.includes("sc_szivattyu"));
+    assert.deepEqual(
+      updated.filter((u) => u.id === "pcat_t"),
+      [],
+    );
+    assert.equal(
+      rows.find((r) => r.id === "pcat_t")?.external_id,
+      "old_technika",
+    );
+    assert.equal(rows.find((r) => r.id === "pcat_t")?.is_active, true);
   });
 });

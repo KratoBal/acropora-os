@@ -119,16 +119,19 @@ export interface StoreCategoryHandleTaken {
 /**
  * AN ORPHAN OF AN EARLIER TREE OF OURS, TAKEN OVER BY HANDLE (card adf9ee85, measured on the test shop 2026-12-14): the test OS's
  * store tree was rebuilt (new ids, 2026-12-13 22:35 UTC), and all 219 shop categories still carried the old ids as their
- * `external_id`. Every target found its handle "taken" and the projection wrote nothing. A category whose `external_id` is set but
- * is no id of today's tree came from our own earlier load, so it is ours to take over: the run writes our id into its
- * `external_id`, moves the old link row to our row and updates it in the same run. A holder with an EMPTY `external_id` (an import
- * that never came from our tree) stays a taken handle, for a person.
+ * `external_id`. Every target found its handle "taken" and the projection wrote nothing.
+ *
+ * THE PROOF IS OUR LINK ROW, NOT THE ID IT CARRIES (barracuda, #3486 review): a holder is ours to take over only when one of OUR
+ * link rows (`MEDUSA/StoreCategory`) names it and that row names a row of ours that is gone (no longer in today's tree), or already
+ * names this target (a take-over whose shop write failed last time). A foreign `external_id` with no link row of ours (a UNAS-tree
+ * projection, an import, a hand-made category) stays a taken handle for a person, as an empty one does. The run moves the link row
+ * under the tree lock FIRST and writes our id into the shop category only after that; the category is updated in the same run.
  */
 export interface StoreCategoryAdopt {
   ourId: string;
   medusaId: string;
   /** The earlier id the shop category carried, for the report. */
-  previousExternalId: string;
+  previousExternalId: string | null;
 }
 
 export interface StoreCategoryImportPlan {
@@ -354,17 +357,24 @@ export function planStoreCategoryImport(
 
     const holder = takenFrom(target, null);
     const held = holder ? byId.get(holder) : undefined;
+    const ourOrphanLink = holder
+      ? mappings.find(
+          (m) =>
+            m.medusaId === holder &&
+            (m.ourId === target.ourId || !targetIds.has(m.ourId)),
+        )
+      : undefined;
     if (
       holder &&
-      held?.externalId &&
-      !targetIds.has(held.externalId) &&
+      ourOrphanLink &&
+      !targetIds.has(held?.externalId ?? "") &&
       !linkedToOther(holder, target.ourId) &&
       (!ourLink || ourLink === holder)
     ) {
       plan.adopt.push({
         ourId: target.ourId,
         medusaId: holder,
-        previousExternalId: held.externalId,
+        previousExternalId: held?.externalId ?? null,
       });
       compare(target, holder);
       continue;

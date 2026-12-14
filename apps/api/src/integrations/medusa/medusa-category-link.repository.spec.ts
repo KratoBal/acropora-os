@@ -231,11 +231,11 @@ describe("the Acropora tree's link repository", () => {
 });
 
 /**
- * THE ORPHAN'S LINK, TAKEN OVER (card adf9ee85, the test OS's rebuilt store tree). What must fail: a link row naming a deleted row
- * of ours not moved to our row (the plain `link` refuses it, and the projection would stop); a row that still EXISTS losing its link;
- * our row's link to another shop category overwritten.
+ * THE ORPHAN'S LINK, CLAIMED (card adf9ee85, the test OS's rebuilt store tree; barracuda, #3486 review). What must fail: our link
+ * row naming a deleted row of ours not moved to our row; a claim with NO link row of ours (a foreign `external_id` is no proof);
+ * a row that still EXISTS losing its link; our row's link to another shop category overwritten.
  */
-describe("the Acropora tree's orphan take-over", () => {
+describe("the Acropora tree's orphan claim", () => {
   const regi = (entityId: string, externalId: string): Sor => ({
     system: "MEDUSA",
     entityType: "StoreCategory",
@@ -243,64 +243,50 @@ describe("the Acropora tree's orphan take-over", () => {
     externalId,
     lastSyncedAt: null,
   });
+  const claim = (
+    db: ReturnType<typeof memoriaDb>,
+    el: (id: string) => boolean = () => false,
+  ) =>
+    new MedusaStoreCategoryLinkRepository(db).claimOrphan(
+      "sc_uj",
+      "pcat_t",
+      MOST,
+      async (id) => el(id),
+    );
 
-  it("moves the link of a deleted row of ours to our row", async () => {
+  it("moves our link row of a deleted row to our row; a second claim (the shop write failed) is claimed again", async () => {
     const db = memoriaDb([regi("sc_regi", "pcat_t")]);
-    const link = await new MedusaStoreCategoryLinkRepository(db).adoptOrphan(
-      "sc_uj",
-      "pcat_t",
-      MOST,
-      async () => false,
-    );
-
-    assert.deepEqual(link, {
-      categoryId: "sc_uj",
-      medusaCategoryId: "pcat_t",
-      lastSyncedAt: MOST,
-    });
+    assert.equal(await claim(db), "claimed");
     assert.deepEqual(
-      db.sorok.map((s) => [s.entityId, s.externalId]),
-      [["sc_uj", "pcat_t"]],
+      db.sorok.map((s) => [s.entityId, s.externalId, s.lastSyncedAt]),
+      [["sc_uj", "pcat_t", MOST]],
     );
+    assert.equal(await claim(db), "claimed");
+    assert.equal(db.sorok.length, 1);
   });
 
-  it("no link yet: a plain new one", async () => {
+  it("refuses without a link row of ours, and writes none", async () => {
     const db = memoriaDb();
-    await new MedusaStoreCategoryLinkRepository(db).adoptOrphan(
-      "sc_uj",
-      "pcat_t",
-      MOST,
-      async () => false,
-    );
-    assert.deepEqual(
-      db.sorok.map((s) => [s.entityId, s.externalId]),
-      [["sc_uj", "pcat_t"]],
-    );
+    assert.equal(await claim(db), "refused");
+    assert.deepEqual(db.sorok, []);
   });
 
-  it("refuses when the row the link names still exists, and when our row is linked elsewhere", async () => {
+  it("refuses when the row the link names still exists, and when our row is linked elsewhere; nothing moves", async () => {
     const elo = memoriaDb([regi("sc_elo", "pcat_t")]);
-    await assert.rejects(
-      new MedusaStoreCategoryLinkRepository(elo).adoptOrphan(
-        "sc_uj",
-        "pcat_t",
-        MOST,
-        async (id) => id === "sc_elo",
-      ),
-      MedusaCategoryLinkConflictError,
-    );
+    assert.equal(await claim(elo, (id) => id === "sc_elo"), "refused");
     assert.equal(elo.sorok[0]?.entityId, "sc_elo");
 
-    const mashol = memoriaDb([regi("sc_uj", "pcat_masik")]);
-    await assert.rejects(
-      new MedusaStoreCategoryLinkRepository(mashol).adoptOrphan(
-        "sc_uj",
-        "pcat_t",
-        MOST,
-        async () => false,
-      ),
-      MedusaCategoryLinkConflictError,
+    const mashol = memoriaDb([
+      regi("sc_regi", "pcat_t"),
+      regi("sc_uj", "pcat_masik"),
+    ]);
+    assert.equal(await claim(mashol), "refused");
+    assert.deepEqual(
+      mashol.sorok.map((s) => [s.entityId, s.externalId]),
+      [
+        ["sc_regi", "pcat_t"],
+        ["sc_uj", "pcat_masik"],
+      ],
     );
-    assert.equal(mashol.sorok[0]?.externalId, "pcat_masik");
   });
 });
