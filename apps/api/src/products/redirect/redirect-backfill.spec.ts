@@ -238,3 +238,124 @@ describe("a redirect-backfill parancs", () => {
     assert.deepEqual(irasok, []);
   });
 });
+
+/**
+ * A NEM VETÍTETT TERMÉK TARTALÉKA (acrobot 72720, B). MI PIROSIT: ha a nem vetített (Inquire / base 3) termék régi címe a nem létező termékoldalra
+ * menne; ha a vetített termék a kategóriára menne; ha a tartalék nélküli hívás (a mezők hiányoznak) megváltozna; ha a termék SAJÁT, termékoldalra mutató
+ * szabálya nem íródna át a kategóriára (és vissza, amikor a termék vetítetté válik); ha egy KÉZI vagy más termék szabályát felülírná; ha a kategória
+ * nélküli nem vetített termék csendben maradna.
+ */
+describe("planRedirectBackfill: a nem vetített termék tartaléka", () => {
+  const KAT = "/hu/categories/eledelek";
+  const termek = (over: Record<string, unknown> = {}) => ({
+    id: "p1",
+    unasUrl: `${SHOP}/Eheim-Skim`,
+    webshopSlug: "eheim-skim",
+    ...over,
+  });
+
+  it("a nem vetített termék régi címe a kategóriára mutat, a vetítetté nem", async () => {
+    const { store, report } = await planRedirectBackfill(
+      [
+        termek({ webshopSellable: false, categoryPath: KAT }),
+        termek({
+          id: "p2",
+          unasUrl: `${SHOP}/Masik`,
+          webshopSlug: "masik",
+          webshopSellable: true,
+          categoryPath: KAT,
+        }),
+      ],
+      [],
+    );
+    assert.deepEqual(
+      store.created().map((r) => `${r.sourcePath} -> ${r.destinationPath}`),
+      ["/Eheim-Skim -> /hu/categories/eledelek", "/Masik -> /hu/termek/masik"],
+    );
+    assert.equal(report.categoryFallback, 1);
+  });
+
+  it("a mezők nélkül (nincs tartalék) a régi terv: a nem vetített is a termékoldalra", async () => {
+    const { store, report } = await planRedirectBackfill([termek()], []);
+    assert.deepEqual(
+      store.created().map((r) => r.destinationPath),
+      ["/hu/termek/eheim-skim"],
+    );
+    assert.equal(report.categoryFallback, 0);
+  });
+
+  it("a termék SAJÁT szabálya a termékoldalról a kategóriára íródik át, és vissza, ha a termék vetítetté válik", async () => {
+    const sajat = (destinationPath: string) => ({
+      id: "r1",
+      sourcePath: "/Eheim-Skim",
+      destinationPath,
+      isActive: true,
+      reason: "UNAS_PRODUCT" as const,
+      entityType: "PRODUCT" as const,
+      entityId: "p1",
+    });
+    const oda = await planRedirectBackfill(
+      [termek({ webshopSellable: false, categoryPath: KAT })],
+      [sajat("/hu/termek/eheim-skim")],
+    );
+    assert.equal(oda.store.updated().length, 1);
+    assert.equal(oda.store.updated()[0]!.data.destinationPath, KAT);
+    assert.equal(oda.report.categoryFallback, 1);
+    assert.deepEqual(oda.report.conflicts, []);
+    const vissza = await planRedirectBackfill(
+      [termek({ webshopSellable: true, categoryPath: KAT })],
+      [sajat(KAT)],
+    );
+    assert.equal(
+      vissza.store.updated()[0]!.data.destinationPath,
+      "/hu/termek/eheim-skim",
+    );
+    assert.equal(vissza.report.categoryFallback, 0);
+  });
+
+  it("egy KÉZI vagy más termék szabályát nem írja felül: a jelentésben marad", async () => {
+    for (const idegen of [
+      { reason: "MANUAL" as const, entityId: null },
+      { reason: "UNAS_PRODUCT" as const, entityId: "masik-termek" },
+    ]) {
+      const { store, report } = await planRedirectBackfill(
+        [termek({ webshopSellable: false, categoryPath: KAT })],
+        [
+          {
+            id: "r1",
+            sourcePath: "/Eheim-Skim",
+            destinationPath: "/hu/termek/eheim-skim",
+            isActive: true,
+            ...idegen,
+          },
+        ],
+      );
+      assert.deepEqual(store.updated(), []);
+      assert.equal(report.conflicts.length, 1);
+      assert.equal(report.categoryFallback, 0);
+    }
+  });
+
+  it("nem vetített termék kategória nélkül a jelentésben látszik; slug nélkül is kimarad, nem csendben", async () => {
+    const { store, report } = await planRedirectBackfill(
+      [
+        termek({ webshopSellable: false, categoryPath: null }),
+        termek({
+          id: "p2",
+          unasUrl: `${SHOP}/Slug-Nelkul`,
+          webshopSlug: null,
+          webshopSellable: false,
+          categoryPath: null,
+        }),
+      ],
+      [],
+    );
+    assert.deepEqual(report.fallbackWithoutCategory, ["p1", "p2"]);
+    assert.deepEqual(report.withoutWebshopSlug, ["p2"]);
+    // a slugos kategória nélküli a régi úton megy (a termékoldal), hogy a jelentés megmondja, mi 404
+    assert.deepEqual(
+      store.created().map((r) => r.destinationPath),
+      ["/hu/termek/eheim-skim"],
+    );
+  });
+});

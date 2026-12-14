@@ -11,6 +11,7 @@ import type { RedirectBackfillReport } from "./redirect-backfill.js";
 import {
   planProductRedirectsFromDb,
   productRedirectPlanHash,
+  type ProductBackfillOptions,
   type RedirectInspection,
 } from "./product-redirect-backfill.load.js";
 import { lockRedirectWrites } from "./redirect.repository.js";
@@ -30,7 +31,25 @@ export interface ProductRedirectBackfillResult {
   batchId?: string;
 }
 
-type Db = Pick<PrismaClient, "$transaction" | "product" | "urlRedirect">;
+type Db = Pick<
+  PrismaClient,
+  "$transaction" | "product" | "urlRedirect" | "category"
+>;
+
+/** A kérés kategória-listája a betöltő opciójává: hiányzó lista = nincs tartalék (a régi terv). */
+function tartalekOpciok(
+  lista: { handle: string; name: string; parent?: string | null }[] | undefined,
+): ProductBackfillOptions {
+  return lista
+    ? {
+        medusa: lista.map((k) => ({
+          handle: k.handle,
+          name: k.name,
+          parent: k.parent ?? null,
+        })),
+      }
+    : {};
+}
 
 /**
  * A TERMÉK-ÁTIRÁNYÍTÁS VÉGPONTJA (`POST /seo/redirects/product-backfill`, `seo.redirects.manage`; a kategória-betöltő mintájára). A parancs
@@ -46,11 +65,25 @@ export class ProductRedirectBackfillService {
   constructor(@Inject(PRODUCT_BACKFILL_DB) private readonly db: Db) {}
 
   async run(
-    input: { apply?: boolean; planHash?: string; inspect?: string[] },
+    input: {
+      apply?: boolean;
+      planHash?: string;
+      inspect?: string[];
+      /** A nem vetített termékek tartaléka: a kirakat tényleges kategóriái (lásd a betöltőt). A szárazfutás és az írás UGYANAZT adja. */
+      medusaCategories?: {
+        handle: string;
+        name: string;
+        parent?: string | null;
+      }[];
+    },
     userId: string,
   ): Promise<ProductRedirectBackfillResult> {
     if (!input.apply) {
-      const plan = await planProductRedirectsFromDb(this.db, input.inspect);
+      const plan = await planProductRedirectsFromDb(
+        this.db,
+        input.inspect,
+        tartalekOpciok(input.medusaCategories),
+      );
       return {
         applied: false,
         planHash: productRedirectPlanHash(plan),
@@ -63,7 +96,11 @@ export class ProductRedirectBackfillService {
     const planHash = input.planHash;
     return this.db.$transaction(async (tx: Prisma.TransactionClient) => {
       await lockRedirectWrites(tx);
-      const plan = await planProductRedirectsFromDb(tx);
+      const plan = await planProductRedirectsFromDb(
+        tx,
+        [],
+        tartalekOpciok(input.medusaCategories),
+      );
       if (productRedirectPlanHash(plan) !== planHash)
         throw new ConflictException(
           "the plan is not the one the dry run returned (the data changed): run the dry run again",

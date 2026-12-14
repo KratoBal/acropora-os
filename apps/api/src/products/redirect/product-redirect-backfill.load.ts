@@ -10,11 +10,25 @@ import {
   type RedirectBackfillReport,
 } from "./redirect-backfill.js";
 import type { RedirectRule } from "./redirect-writer.js";
+import {
+  categoryHandles,
+  type MedusaCategoryRef,
+} from "./category-redirect-backfill.js";
 
 export type ProductBackfillDb = Pick<
   PrismaClient | Prisma.TransactionClient,
-  "product" | "urlRedirect"
+  "product" | "urlRedirect" | "category"
 >;
+
+/**
+ * A NEM VETÍTETT TERMÉK TARTALÉKA (acrobot 72720, B): ha `medusa` (a kirakat tényleges kategóriái) meg van adva, a UNAS `Inquire=1` / `base 3`
+ * termék (nem `webshopSellable`, tehát a kirakaton nincs termékoldala) régi címe a termék ELSŐDLEGES kategóriájának kirakat-oldalára mutat, nem a
+ * nem létező termékoldalra. A kategória a `medusa` képlettel párosul (név és szülő-útvonal); ami nem párosítható, a jelentésben látszik. Hiányzó
+ * `medusa`: a régi terv, változatlanul.
+ */
+export interface ProductBackfillOptions {
+  medusa?: readonly MedusaCategoryRef[];
+}
 
 /** Egy régi cím vizsgálata (a kérés `inspect` listájából): miért van vagy nincs rajta szabály. */
 export interface RedirectInspection {
@@ -50,12 +64,19 @@ export interface ProductBackfillPlan {
 export async function planProductRedirectsFromDb(
   db: ProductBackfillDb,
   inspect: readonly string[] = [],
+  options: ProductBackfillOptions = {},
 ): Promise<ProductBackfillPlan> {
-  const [termekek, meglevo] = await Promise.all([
+  const tartalek = options.medusa !== undefined;
+  const [termekek, meglevo, kategoriak] = await Promise.all([
     db.product.findMany({
       orderBy: { id: "asc" },
       select: {
         id: true,
+        webshopSellable: true,
+        categories: {
+          where: { isPrimary: true },
+          select: { categoryId: true },
+        },
         channelListings: {
           where: { channel: { in: ["UNAS", "WEBSHOP"] } },
           select: { channel: true, productUrl: true, slug: true },
@@ -75,13 +96,39 @@ export async function planProductRedirectsFromDb(
         entityId: true,
       },
     }),
+    tartalek
+      ? db.category.findMany({
+          orderBy: { id: "asc" },
+          select: { id: true, name: true, parentId: true },
+        })
+      : Promise.resolve([]),
   ]);
+  const kategoriaHandle = tartalek
+    ? categoryHandles(
+        // a `medusa` párosítás név- és szülő-útvonalon megy: az UNAS-azonosító nem kell hozzá
+        kategoriak.map((k) => ({ ...k, unasId: null })),
+        "medusa",
+        options.medusa,
+      )
+    : new Map<string, string>();
   const products = termekek.map((t) => ({
     id: t.id,
     unasUrl:
       t.channelListings.find((c) => c.channel === "UNAS")?.productUrl ?? null,
     webshopSlug:
       t.channelListings.find((c) => c.channel === "WEBSHOP")?.slug ?? null,
+    // csak a tartalékkal: különben a termék a régi terv szerint megy (a mezők hiányoznak)
+    ...(tartalek
+      ? {
+          webshopSellable: t.webshopSellable,
+          categoryPath: (() => {
+            const handle = kategoriaHandle.get(
+              t.categories[0]?.categoryId ?? "",
+            );
+            return handle ? `/hu/categories/${handle}` : null;
+          })(),
+        }
+      : {}),
   }));
   const rules: RedirectRule[] = meglevo.map((r) => ({
     id: r.id,
