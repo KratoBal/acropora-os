@@ -68,6 +68,7 @@ export function describeStorePlan(plan: StoreCategoryImportPlan): string {
     `Létrehozandó: ${plan.create.length}`,
     `Már áll, leképezéssel: ${plan.skip.length}`,
     `Már áll, de a leképezés hiányzik: ${plan.mapOnly.length}`,
+    `Korábbi fánk árvája, webcím szerint átveendő: ${plan.adopt.length}`,
     `Elavult leképezés (újra létrehozandó): ${plan.staleMapping.length}`,
     `Ütközés (érintetlen marad): ${plan.conflict.length}`,
     `Foglalt webcím (érintetlen marad): ${plan.handleTaken.length}`,
@@ -125,6 +126,7 @@ export async function runStoreCategoryCli(
       [
         `Létrehozva: ${report.created}`,
         `Csak leképezés írva: ${report.linkedOnly}`,
+        `Korábbi fánk árvája, átvéve: ${report.adopted}`,
         `Elavult leképezés átírva: ${report.relinked}`,
         `Frissítve: ${report.updates.length}`,
         `Változatlan: ${report.unchanged}`,

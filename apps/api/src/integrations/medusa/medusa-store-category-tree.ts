@@ -116,10 +116,26 @@ export interface StoreCategoryHandleTaken {
   heldBy: string;
 }
 
+/**
+ * AN ORPHAN OF AN EARLIER TREE OF OURS, TAKEN OVER BY HANDLE (card adf9ee85, measured on the test shop 2026-12-14): the test OS's
+ * store tree was rebuilt (new ids, 2026-12-13 22:35 UTC), and all 219 shop categories still carried the old ids as their
+ * `external_id`. Every target found its handle "taken" and the projection wrote nothing. A category whose `external_id` is set but
+ * is no id of today's tree came from our own earlier load, so it is ours to take over: the run writes our id into its
+ * `external_id`, moves the old link row to our row and updates it in the same run. A holder with an EMPTY `external_id` (an import
+ * that never came from our tree) stays a taken handle, for a person.
+ */
+export interface StoreCategoryAdopt {
+  ourId: string;
+  medusaId: string;
+  /** The earlier id the shop category carried, for the report. */
+  previousExternalId: string;
+}
+
 export interface StoreCategoryImportPlan {
   create: StoreCategoryTarget[];
   skip: string[];
   mapOnly: CategoryMapping[];
+  adopt: StoreCategoryAdopt[];
   staleMapping: string[];
   conflict: CategoryMappingConflict[];
   handleTaken: StoreCategoryHandleTaken[];
@@ -236,11 +252,19 @@ export function planStoreCategoryImport(
   const byId = new Map(existing.map((cat) => [cat.id, cat]));
   const handleHolder = new Map(existing.map((cat) => [cat.handle, cat.id]));
   const ours = new Map(mappings.map((m) => [m.ourId, m.medusaId]));
+  const targetIds = new Set(targets.map((t) => t.ourId));
+  // a shop category ANOTHER of today's rows is linked to is not an orphan, whatever id it carries
+  const linkedToOther = (medusaId: string, ourId: string) =>
+    mappings.some(
+      (m) =>
+        m.medusaId === medusaId && m.ourId !== ourId && targetIds.has(m.ourId),
+    );
 
   const plan: StoreCategoryImportPlan = {
     create: [],
     skip: [],
     mapOnly: [],
+    adopt: [],
     staleMapping: [],
     conflict: [],
     handleTaken: [],
@@ -329,6 +353,22 @@ export function planStoreCategoryImport(
     }
 
     const holder = takenFrom(target, null);
+    const held = holder ? byId.get(holder) : undefined;
+    if (
+      holder &&
+      held?.externalId &&
+      !targetIds.has(held.externalId) &&
+      !linkedToOther(holder, target.ourId) &&
+      (!ourLink || ourLink === holder)
+    ) {
+      plan.adopt.push({
+        ourId: target.ourId,
+        medusaId: holder,
+        previousExternalId: held.externalId,
+      });
+      compare(target, holder);
+      continue;
+    }
     if (holder) {
       plan.handleTaken.push({
         ourId: target.ourId,

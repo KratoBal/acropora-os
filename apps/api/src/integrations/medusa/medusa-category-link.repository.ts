@@ -262,7 +262,7 @@ export class MedusaStoreCategoryLinkRepository extends MedusaCategoryLinkReposit
    * category off.
    */
   async linkUnderTreeLock(
-    kind: "link" | "relink",
+    kind: "link" | "relink" | "adopt",
     categoryId: string,
     medusaCategoryId: string,
     syncedAt: Date,
@@ -278,9 +278,65 @@ export class MedusaStoreCategoryLinkRepository extends MedusaCategoryLinkReposit
       const inTx = new MedusaStoreCategoryLinkRepository(tx);
       if (kind === "link")
         await inTx.link(categoryId, medusaCategoryId, syncedAt);
-      else await inTx.relink(categoryId, medusaCategoryId, syncedAt);
+      else if (kind === "relink")
+        await inTx.relink(categoryId, medusaCategoryId, syncedAt);
+      else
+        await inTx.adoptOrphan(
+          categoryId,
+          medusaCategoryId,
+          syncedAt,
+          async (id) =>
+            (await tx.storeCategory.findUnique({
+              where: { id },
+              select: { id: true },
+            })) !== null,
+        );
       return true;
     });
+  }
+
+  /**
+   * THE PLAN'S `adopt` BRANCH (card adf9ee85): the shop category came from an earlier tree of ours, so a link row may still name
+   * the earlier, now deleted, row of ours. That row is moved to our row; a plain `link` would refuse it as a conflict. It moves
+   * ONLY when the row it names is gone (asked under the same tree lock as the delete): a link of a row that still exists is a
+   * real conflict and is refused, as `link` refuses it. A link of OUR row to another shop category is refused too.
+   */
+  async adoptOrphan(
+    categoryId: string,
+    medusaCategoryId: string,
+    syncedAt: Date,
+    rowExists: (id: string) => Promise<boolean>,
+  ): Promise<MedusaCategoryLink> {
+    const [byCategory, byMedusa] = await Promise.all([
+      this.findByCategoryId(categoryId),
+      this.findByMedusaCategoryId(medusaCategoryId),
+    ]);
+    if (byCategory && byCategory.medusaCategoryId !== medusaCategoryId)
+      throw new MedusaCategoryLinkConflictError(
+        categoryId,
+        medusaCategoryId,
+        byCategory,
+      );
+    if (!byMedusa || byMedusa.categoryId === categoryId)
+      return this.link(categoryId, medusaCategoryId, syncedAt);
+    if (await rowExists(byMedusa.categoryId))
+      throw new MedusaCategoryLinkConflictError(
+        categoryId,
+        medusaCategoryId,
+        byMedusa,
+      );
+    return toLink(
+      await this.database.externalReference.update({
+        where: {
+          system_entityType_externalId: {
+            system: this.reference.system,
+            entityType: this.reference.entityType,
+            externalId: medusaCategoryId,
+          },
+        },
+        data: { entityId: categoryId, lastSyncedAt: syncedAt },
+      }),
+    );
   }
 }
 

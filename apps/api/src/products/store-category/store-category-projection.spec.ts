@@ -138,6 +138,7 @@ describe("the run's log line", () => {
       created: 1,
       relinked: 1,
       linkedOnly: 0,
+      adopted: 5,
       updates: [{}, {}, {}],
       reranked: 4,
       unchanged: 210,
@@ -151,7 +152,7 @@ describe("the run's log line", () => {
 
     assert.equal(
       describeStoreCategoryRun(report),
-      "Kategóriafa a webshopba: létrehozva 2, leképezve 0, frissítve 3, sorrend-írás 4, változatlan 210; emberre vár 4; gyorsítótár: ok",
+      "Kategóriafa a webshopba: létrehozva 2, leképezve 0, átvéve 5, frissítve 3, sorrend-írás 4, változatlan 210; emberre vár 4; gyorsítótár: ok",
     );
   });
 });

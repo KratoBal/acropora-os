@@ -1051,3 +1051,139 @@ describe("the Acropora tree's order in the shop (category manager, card adf9ee85
     );
   });
 });
+
+/**
+ * AN ORPHAN OF AN EARLIER TREE OF OURS, TAKEN OVER BY HANDLE (card adf9ee85; the test shop 2026-12-14: the OS store tree was rebuilt
+ * with new ids, all 219 shop categories carried the old ones, every handle read "taken" and the projection wrote nothing). What must
+ * fail: an orphan (an `external_id` that is no id of today's tree) left as a taken handle; an EMPTY `external_id` (not from our tree)
+ * taken over; a shop category another of today's rows is linked to taken over; the take-over not writing our id into the shop
+ * category, not moving the link, or not updating the category in the same run.
+ */
+describe("the Acropora tree's orphans of an earlier tree", () => {
+  const targets = storeCategoryTargets(TREE);
+  const orphan = (
+    id: string,
+    externalId: string | null,
+    handle: string,
+    parentId: string | null = null,
+  ): ExistingStoreCategory => ({
+    id,
+    externalId,
+    parentId,
+    handle,
+    name: handle,
+    isActive: true,
+    description: null,
+    metadata: null,
+  });
+
+  it("plans a take-over for an orphan, and keeps an empty external_id a taken handle", () => {
+    const plan = planStoreCategoryImport(targets, [
+      orphan("pcat_t", "old_technika", "technika"),
+      orphan("pcat_sz", null, "szivattyuk", "pcat_t"),
+    ]);
+
+    assert.deepEqual(plan.adopt, [
+      {
+        ourId: "sc_technika",
+        medusaId: "pcat_t",
+        previousExternalId: "old_technika",
+      },
+    ]);
+    assert.deepEqual(
+      plan.handleTaken.map((h) => h.ourId),
+      ["sc_szivattyu"],
+    );
+    // compared like any linked category: its fields differ, so it is updated in the same run
+    assert.deepEqual(
+      plan.update.map((u) => [u.ourId, u.medusaId]),
+      [["sc_technika", "pcat_t"]],
+    );
+    assert.deepEqual(plan.create, []);
+  });
+
+  it("a shop category another of today's rows is linked to is not taken over", () => {
+    const plan = planStoreCategoryImport(
+      targets,
+      [orphan("pcat_t", "old_technika", "technika")],
+      [{ ourId: "sc_szivattyu", medusaId: "pcat_t" }],
+    );
+
+    assert.deepEqual(plan.adopt, []);
+    assert.deepEqual(
+      plan.handleTaken.map((h) => h.ourId),
+      ["sc_technika"],
+    );
+  });
+
+  it("the run writes our id into the shop category, moves the link, updates the content, and the next plan is empty", async () => {
+    const { client, updated, rows } = medusaFake([
+      {
+        id: "pcat_t",
+        name: "Technika",
+        external_id: "old_technika",
+        parent_category_id: null,
+        is_active: true,
+        handle: "technika",
+        description: null,
+        metadata: null,
+      },
+      {
+        id: "pcat_sz",
+        name: "Szivattyúk",
+        external_id: "old_szivattyu",
+        parent_category_id: "pcat_t",
+        is_active: true,
+        handle: "szivattyuk",
+        description: null,
+        metadata: null,
+      },
+    ]);
+    const { links, calls } = linksFake([
+      {
+        categoryId: "old_technika",
+        medusaCategoryId: "pcat_t",
+        lastSyncedAt: NOW,
+      },
+    ]);
+    const service = new MedusaStoreCategoryImportService(links);
+
+    const report = await service.run(client, TREE, NOW);
+
+    assert.equal(report.adopted, 2);
+    assert.deepEqual(report.handleTaken, []);
+    assert.deepEqual(calls, [
+      "adopt sc_technika pcat_t",
+      "adopt sc_szivattyu pcat_sz",
+    ]);
+    assert.deepEqual(
+      updated.slice(0, 2).map((u) => [u.id, u.patch]),
+      [
+        ["pcat_t", { external_id: "sc_technika" }],
+        ["pcat_sz", { external_id: "sc_szivattyu" }],
+      ],
+    );
+    assert.deepEqual(
+      rows.map((r) => [r.id, r.external_id, r.metadata]),
+      [
+        ["pcat_t", "sc_technika", EMPTY_METADATA],
+        [
+          "pcat_sz",
+          "sc_szivattyu",
+          {
+            ...EMPTY_METADATA,
+            seo_title: "Akvárium szivattyúk",
+            seo_description: "Áramoltató és visszanyomó szivattyúk.",
+          },
+        ],
+      ],
+    );
+    assert.equal(report.verification.carryingOurId, 2);
+    assert.equal(report.revalidate, "ok");
+
+    const again = await service.plan(client, TREE);
+    assert.deepEqual(again.adopt, []);
+    assert.deepEqual(again.update, []);
+    assert.deepEqual(again.handleTaken, []);
+  });
+});

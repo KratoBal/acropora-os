@@ -42,6 +42,8 @@ function mappingShape(link: MedusaCategoryLink): CategoryMapping {
 export interface StoreCategoryImportReport {
   created: number;
   linkedOnly: number;
+  /** Orphans of an earlier tree of ours, taken over by handle: our id written into the shop category, the link moved to our row. */
+  adopted: number;
   relinked: number;
   skipped: number;
   /** Linked and nothing to change: skips that got no update and no taken handle. */
@@ -117,6 +119,7 @@ export class MedusaStoreCategoryImportService {
     const report: StoreCategoryImportReport = {
       created: 0,
       linkedOnly: 0,
+      adopted: 0,
       relinked: 0,
       skipped: plan.skip.length,
       unchanged: plan.skip.filter(
@@ -162,6 +165,26 @@ export class MedusaStoreCategoryImportService {
       }
       medusaId.set(pair.ourId, pair.medusaId);
       report.linkedOnly += 1;
+    }
+
+    // the shop category first (our id as its external_id), then the link under the tree lock, as a create does
+    for (const take of plan.adopt) {
+      await client.updateProductCategory(take.medusaId, {
+        external_id: take.ourId,
+      });
+      if (
+        !(await this.links.linkUnderTreeLock(
+          "adopt",
+          take.ourId,
+          take.medusaId,
+          now,
+        ))
+      ) {
+        await orphaned(take.ourId, take.medusaId);
+        continue;
+      }
+      medusaId.set(take.ourId, take.medusaId);
+      report.adopted += 1;
     }
 
     const stale = new Set(plan.staleMapping);
@@ -253,6 +276,7 @@ export class MedusaStoreCategoryImportService {
     const wrote =
       report.created +
       report.linkedOnly +
+      report.adopted +
       report.relinked +
       report.updates.length +
       report.reranked +

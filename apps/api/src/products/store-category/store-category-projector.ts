@@ -22,7 +22,7 @@ export function describeStoreCategoryRun(
     report.switchedOffOrphans.length;
   return (
     `Kategóriafa a webshopba: létrehozva ${report.created + report.relinked}, ` +
-    `leképezve ${report.linkedOnly}, frissítve ${report.updates.length}, sorrend-írás ${report.reranked}, ` +
+    `leképezve ${report.linkedOnly}, átvéve ${report.adopted}, frissítve ${report.updates.length}, sorrend-írás ${report.reranked}, ` +
     `változatlan ${report.unchanged}; emberre vár ${left}; gyorsítótár: ${report.revalidate}`
   );
 }
