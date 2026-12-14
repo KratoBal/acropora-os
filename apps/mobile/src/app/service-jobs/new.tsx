@@ -51,6 +51,7 @@ import {
   listWorksheetDepartments,
   type WorksheetSelectablePartner,
 } from "@/lib/api/worksheets";
+import { buildUnitOptions, matchingUnitIds } from "@/lib/partners/site-tree";
 import { ujJegyTorzse } from "@/lib/service-jobs/uj-jegy-torzs";
 import { jobWords } from "@/lib/service-jobs/job-words";
 import {
@@ -59,6 +60,9 @@ import {
   karbantartasCime,
   type KarbantartasFajta,
 } from "@/lib/service-jobs/karbantartas-inditas";
+
+// below this many sites the list is short enough to read, a search box would only be noise
+const HELYSZIN_KERESO_MINIMUM = 8;
 
 /**
  * ÚJ HIBAJEGY A GÉPNÉL.
@@ -181,6 +185,7 @@ export default function NewServiceJobScreen() {
   const [departmentId, setDepartmentId] = useState("");
   const [partnerValasztoNyitva, setPartnerValasztoNyitva] = useState(false);
   const [helyszinValasztoNyitva, setHelyszinValasztoNyitva] = useState(false);
+  const [helyszinKereses, setHelyszinKereses] = useState("");
   /*
     A VALASZTOTT ESZKOZOK AZONOSITOSTUL ES NEVESTUL.
 
@@ -204,6 +209,22 @@ export default function NewServiceJobScreen() {
     queryFn: () => listWorksheetDepartments(partner!.customerId),
     enabled: !assetId && status === "authenticated" && Boolean(partner),
   });
+  /*
+    A HELYSZIN TELJES UTTAL ES KODDAL, ES KERESHETOEN (Balazs, 2026-12-14: egy
+    107 helyszines partnernel a beirt CAP/KMD semmit nem adott). A kereses a
+    kod-utra is illeszkedik, mert a munkalapszam alakjaval keresnek.
+  */
+  const helyszinOpciok = useMemo(
+    () => buildUnitOptions(helyszinek.data?.items ?? []),
+    [helyszinek.data],
+  );
+  const helyszinTalalatok = useMemo(
+    () => matchingUnitIds(helyszinek.data?.items ?? [], helyszinKereses),
+    [helyszinek.data, helyszinKereses],
+  );
+  const lathatoHelyszinek = helyszinOpciok.filter((item) =>
+    helyszinTalalatok.has(item.id),
+  );
   /**
    * A HELYSZIN ESZKOZEI -- ES A SZURES A SZERVEREN FUT.
    *
@@ -508,6 +529,7 @@ export default function NewServiceJobScreen() {
                   onPress={() => {
                     setPartner(null);
                     setDepartmentId("");
+                    setHelyszinKereses("");
                     setValasztottEszkozok([]);
                     setEszkozKereses("");
                     setEszkozOldal(1);
@@ -528,6 +550,7 @@ export default function NewServiceJobScreen() {
                       /* Partnert valtva a regi helyszin MAR NEM az ove -- es
                          vele a helyszinhez kotott eszkozok sem. */
                       setDepartmentId("");
+                      setHelyszinKereses("");
                       setValasztottEszkozok([]);
                       setEszkozKereses("");
                       setEszkozOldal(1);
@@ -559,9 +582,9 @@ export default function NewServiceJobScreen() {
                   <Text style={styles.rowText}>
                     {departmentId
                       ? `Helyszín: ${
-                          helyszinek.data?.items?.find(
+                          helyszinOpciok.find(
                             (item) => item.id === departmentId,
-                          )?.name ?? departmentId
+                          )?.label ?? departmentId
                         }`
                       : "Helyszín: nincs"}
                   </Text>
@@ -571,6 +594,24 @@ export default function NewServiceJobScreen() {
                   <View style={styles.pickerList}>
                     {helyszinek.isPending ? (
                       <ActivityIndicator color={tokens.accent} />
+                    ) : null}
+                    {helyszinOpciok.length >= HELYSZIN_KERESO_MINIMUM ? (
+                      <TextInput
+                        accessibilityLabel="Helyszín keresése"
+                        value={helyszinKereses}
+                        onChangeText={setHelyszinKereses}
+                        style={styles.input}
+                        placeholder="Keresés: kód vagy név, pl. CAP/KMD"
+                        placeholderTextColor={tokens.textMuted}
+                        autoCorrect={false}
+                        autoCapitalize="none"
+                        testID="helyszin-kereso"
+                      />
+                    ) : null}
+                    {helyszinKereses.trim() && !lathatoHelyszinek.length ? (
+                      <Text style={styles.meta}>
+                        Nincs ilyen helyszín ennél a partnernél.
+                      </Text>
                     ) : null}
                     <Pressable
                       onPress={() => {
@@ -587,7 +628,7 @@ export default function NewServiceJobScreen() {
                     >
                       <Text style={styles.rowText}>Nincs</Text>
                     </Pressable>
-                    {(helyszinek.data?.items ?? []).map((item) => (
+                    {lathatoHelyszinek.map((item) => (
                       <Pressable
                         key={item.id}
                         onPress={() => {
@@ -609,7 +650,7 @@ export default function NewServiceJobScreen() {
                           pressed && styles.pressed,
                         ]}
                       >
-                        <Text style={styles.rowText}>{item.name}</Text>
+                        <Text style={styles.rowText}>{item.label}</Text>
                       </Pressable>
                     ))}
                   </View>

@@ -8,6 +8,7 @@ import {
   PilotFormActions,
   PilotFormCard,
   PilotFormLayout,
+  PilotInput,
   PilotSelect,
   PAGE_GUTTER_X,
   PILOT_FIELD_HINT_CLASS,
@@ -22,7 +23,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { serviceJobsApi } from "@/lib/api/service-jobs";
 import { worksheetsApi } from "@/lib/api/worksheets";
-import { buildSiteOptions } from "@/lib/partners/site-tree";
+import { buildSiteOptions, matchingSiteIds } from "@/lib/partners/site-tree";
 import { JobAssetPicker } from "../job-asset-picker";
 import { PilotWaitingField } from "@/components/pilot/pilot-waiting-field";
 import { PartnerPicker } from "../partner-picker";
@@ -33,6 +34,9 @@ import {
 } from "@/components/worksheets/worksheet-assignee-picker";
 import { PilotThemeRoot } from "@/components/pilot/pilot-ui";
 import { hasPermission, PERMISSIONS, uploadAccept } from "@acropora/types";
+
+// below this many sites the list is short enough to read, a search box would only be noise
+const SITE_SEARCH_MIN_OPTIONS = 8;
 
 /**
  * A FIGMA MAKE TERV ÁTÜLTETÉSE -- ÚJ HIBAJEGY (harmadik, utolsó kör).
@@ -103,6 +107,7 @@ export function PilotServiceJobEditorPage() {
   );
   const [departmentsLoaded, setDepartmentsLoaded] = useState(false);
   const [departmentId, setDepartmentId] = useState("");
+  const [siteQuery, setSiteQuery] = useState("");
   const [assetIds, setAssetIds] = useState<string[]>([]);
   const [files, setFiles] = useState<File[]>([]);
   const [dragging, setDragging] = useState(false);
@@ -152,6 +157,7 @@ export function PilotServiceJobEditorPage() {
 
   useEffect(() => {
     setDepartmentId("");
+    setSiteQuery("");
   }, [customer?.customerId]);
 
   useEffect(() => {
@@ -161,6 +167,16 @@ export function PilotServiceJobEditorPage() {
   const departmentOptions = useMemo(
     () => buildSiteOptions(departments),
     [departments],
+  );
+
+  const siteSearchShown = departmentOptions.length >= SITE_SEARCH_MIN_OPTIONS;
+  const siteMatches = useMemo(
+    () => matchingSiteIds(departments, siteQuery),
+    [departments, siteQuery],
+  );
+  // the search narrows the list, the picked site always stays in it (else the select would show another row)
+  const shownSiteOptions = departmentOptions.filter(
+    (option) => siteMatches.has(option.id) || option.id === departmentId,
   );
 
   const nincsValaszthatoHelyszin =
@@ -358,20 +374,51 @@ export function PilotServiceJobEditorPage() {
                   nyitható jegy rá. Vegyél fel egyet a partner lapján.
                 </p>
               ) : (
-                <PilotSelect
-                  id="pilot-hibajegy-helyszin"
-                  value={departmentId}
-                  onChange={(nextValue) => setDepartmentId(nextValue)}
-                  className="w-full"
-                  chevron
-                >
-                  <option value="">Válassz helyszínt…</option>
-                  {departmentOptions.map((option) => (
-                    <option key={option.id} value={option.id}>
-                      {option.label}
-                    </option>
-                  ))}
-                </PilotSelect>
+                <div className="flex flex-col gap-2">
+                  {siteSearchShown ? (
+                    <>
+                      <PilotInput
+                        id="pilot-hibajegy-helyszin-kereses"
+                        type="search"
+                        aria-label="Helyszín keresése"
+                        placeholder="Keresés: kód vagy név, pl. CAP/KMD"
+                        value={siteQuery}
+                        onChange={(nextValue) => {
+                          setSiteQuery(nextValue);
+                          // one match is the answer: pick it, the select shows it
+                          const ids = matchingSiteIds(departments, nextValue);
+                          if (nextValue.trim() && ids.size === 1)
+                            setDepartmentId([...ids][0]!);
+                        }}
+                        className="w-full"
+                      />
+                      {siteQuery.trim() ? (
+                        <p
+                          className={PILOT_FIELD_HINT_CLASS}
+                          aria-live="polite"
+                        >
+                          {siteMatches.size === 0
+                            ? "Nincs ilyen helyszín ennél a partnernél."
+                            : `${siteMatches.size} helyszín illeszkedik.`}
+                        </p>
+                      ) : null}
+                    </>
+                  ) : null}
+                  <PilotSelect
+                    id="pilot-hibajegy-helyszin"
+                    value={departmentId}
+                    onChange={(nextValue) => setDepartmentId(nextValue)}
+                    className="w-full"
+                    chevron
+                  >
+                    <option value="">Válassz helyszínt…</option>
+                    {shownSiteOptions.map((option) => (
+                      <option key={option.id} value={option.id}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </PilotSelect>
+                </div>
               )}
             </PilotField>
 
