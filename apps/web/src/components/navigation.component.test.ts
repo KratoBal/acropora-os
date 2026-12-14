@@ -231,6 +231,7 @@ describe("navigation", () => {
           "Beszerzés",
           "Várható beérkezések",
           "Beszállítói árlisták",
+          "Vevői megkeresések",
           "Leltár",
           "Készlet-egyeztetés",
           "Készlet-kimenősor",
@@ -494,6 +495,11 @@ describe("navigation", () => {
     ["/beszerzes/varhato", "expected-arrivals", "Várható beérkezések"],
     ["/beszerzes/nav-szamlak", "nav-invoices", "NAV számla lekérés"],
     ["/beszerzes/arlistak", "price-lists", "Beszállítói árlisták"],
+    [
+      "/beszerzes/vevoi-megkeresesek",
+      "sourcing-requests",
+      "Vevői megkeresések",
+    ],
     ["/penzugy/szamlazas", "billing", "Számlázás"],
     ["/ajanlatok", "quotes", "Árajánlatok"],
     ["/megrendelesek", "partner-orders", "Megrendelések"],
@@ -905,6 +911,8 @@ describe("navigation", () => {
     // A Beszállítói árlisták a bevezetés UTÁN jöttek; a jog a forrásé
     // (`price-lists`, purchasing.view)
     "/beszerzes/arlistak": "purchasing.view",
+    // a Vevői megkeresések (beszerzes-s2) a bevezetés UTÁN jött; a jog a forrásé (sourcing.view, #3496)
+    "/beszerzes/vevoi-megkeresesek": "sourcing.view",
     // Az Elszámolások menüpont 2026-09-30-án váltotta a három külön tételt;
     // a jog ugyanaz, mint a három fülé volt.
     // A Számlázás menüpontja 2026-09-30-án jött, a bevezetés UTÁN; a jog az,

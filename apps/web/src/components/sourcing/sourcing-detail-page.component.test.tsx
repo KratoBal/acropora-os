@@ -1,0 +1,161 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { Session } from "@acropora/types";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { ApiError } from "@/lib/api/client";
+
+import { SourcingDetailPage } from "./sourcing-detail-page";
+import { sourcingDetail, sourcingItem } from "./sourcing-fixtures.testing";
+
+/*
+  EGY MEGKERESÉS, THE DETAIL PAGE (beszerzes-s2; Picasso's plan, Balázs 22:24 UTC). WHAT TURNS THIS RED: the main button
+  not being the next step, or a step sent without the status the screen showed; a step to "Árat adtam" that goes without
+  asking the price; a closing that goes without one of the three reasons, or offers another; a 409 that is not said and
+  not reloaded.
+*/
+
+vi.mock("next/font/local", () => ({
+  default: () => ({ className: "pilot-inter-stub" }),
+}));
+vi.mock(
+  "next/navigation",
+  async () => (await import("@/test/url-navigation")).nextNavigationModule,
+);
+const api = vi.hoisted(() => ({
+  detail: vi.fn(),
+  changeStatus: vi.fn(),
+  addNote: vi.fn(),
+  updateItem: vi.fn(),
+  addItem: vi.fn(),
+  updateHeader: vi.fn(),
+  ownerOptions: vi.fn(),
+}));
+vi.mock("@/lib/api/sourcing-requests", () => ({ sourcingRequestsApi: api }));
+
+const session: Session = {
+  id: "session-1",
+  token: "token-1",
+  expiresAt: "2099-01-01T00:00:00.000Z",
+  user: {
+    id: "luca",
+    email: "luca@acropora.local",
+    displayName: "Luca",
+    nickname: null,
+    role: "SALES",
+    customerId: null,
+    supplierId: null,
+  },
+};
+vi.mock("@/components/auth/auth-provider", () => ({
+  useAuth: () => ({ session }),
+}));
+
+const arrived = sourcingDetail({
+  items: [sourcingItem({ status: "ARRIVED", quotedPrice: 24000 })],
+});
+
+beforeEach(() => {
+  for (const fn of Object.values(api)) fn.mockReset();
+  api.detail.mockResolvedValue(arrived);
+  api.changeStatus.mockResolvedValue(arrived);
+});
+
+describe("the sourcing detail page", () => {
+  it("the main button is the next step, sent with the status the screen showed", async () => {
+    render(<SourcingDetailPage id="sr-1" />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Szóltam a vevőnek" }),
+    );
+    await waitFor(() =>
+      expect(api.changeStatus).toHaveBeenCalledWith(
+        "token-1",
+        "sr-1",
+        "item-1",
+        {
+          status: "CUSTOMER_NOTIFIED",
+          fromStatus: "ARRIVED",
+        },
+      ),
+    );
+  });
+
+  it("giving a price asks for it first", async () => {
+    api.detail.mockResolvedValue(
+      sourcingDetail({ items: [sourcingItem({ status: "RESEARCHING" })] }),
+    );
+    render(<SourcingDetailPage id="sr-1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Árat adtam…" }));
+    const dialog = await screen.findByRole("dialog");
+    const save = screen.getByRole("button", { name: "Mentés" });
+    expect((save as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Vevőnek mondott ár"), {
+      target: { value: "24 000" },
+    });
+    fireEvent.click(save);
+    await waitFor(() =>
+      expect(api.changeStatus).toHaveBeenCalledWith(
+        "token-1",
+        "sr-1",
+        "item-1",
+        {
+          status: "PRICE_GIVEN",
+          fromStatus: "RESEARCHING",
+          quotedPrice: 24000,
+        },
+      ),
+    );
+    expect(dialog).toBeTruthy();
+  });
+
+  it("closing as Nem valósult meg needs one of the three reasons", async () => {
+    render(<SourcingDetailPage id="sr-1" />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Nem valósult meg" }),
+    );
+    await screen.findByRole("dialog", { name: "Nem valósult meg" });
+    const choices = ["Vevő elállt", "Nem beszerezhető", "Máshol vette"];
+    for (const label of choices)
+      expect(screen.getByRole("button", { name: label })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Túl drága" })).toBe(null);
+    const close = screen.getByRole("button", { name: "Lezárom" });
+    expect((close as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Máshol vette" }));
+    fireEvent.change(
+      screen.getByLabelText("Jegyzet a naplóhoz (nem kötelező)"),
+      {
+        target: { value: "A szomszéd boltban." },
+      },
+    );
+    fireEvent.click(close);
+    await waitFor(() =>
+      expect(api.changeStatus).toHaveBeenCalledWith(
+        "token-1",
+        "sr-1",
+        "item-1",
+        {
+          status: "LOST",
+          fromStatus: "ARRIVED",
+          lostReason: "BOUGHT_ELSEWHERE",
+          text: "A szomszéd boltban.",
+        },
+      ),
+    );
+  });
+
+  it("a 409 says so and reloads the request", async () => {
+    api.changeStatus.mockRejectedValue(
+      new ApiError(
+        "A tétel közben „Értesítettük” állapotba került: frissítsd az oldalt.",
+        409,
+      ),
+    );
+    render(<SourcingDetailPage id="sr-1" />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Szóltam a vevőnek" }),
+    );
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "közben „Értesítettük” állapotba került",
+    );
+    await waitFor(() => expect(api.detail).toHaveBeenCalledTimes(2));
+  });
+});

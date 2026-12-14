@@ -8,9 +8,17 @@ import {
   USER_ROLES,
 } from "./auth.js";
 import {
+  SOURCING_ITEM_STATUSES,
+  SOURCING_LOST_REASON_CHOICES,
+  SOURCING_TURNS,
   isSourcingItemOverdue,
+  isSourcingItemStale,
   isSourcingRequestOpen,
   sourcingItemNextStatuses,
+  sourcingItemNextStep,
+  sourcingItemTurn,
+  sourcingRequestTurn,
+  sourcingStatusesOfTurn,
   sourcingTransitionProblem,
 } from "./sourcing-requests.js";
 
@@ -18,7 +26,9 @@ import {
   BESZERZÉSTÁMOGATÁS S1 (beszerzes-s1). WHAT TURNS THIS RED: a role getting the sourcing rights it was not given (a machine
   role, the service, a viewer) or losing one it was (Luca's MANAGER account, acrobot 72356); a status step the plan does not
   allow becoming possible, or an allowed one refused; the price or the lost reason no longer required; an item on its
-  expected day counted as overdue, or an arrived one.
+  expected day counted as overdue, or an arrived one. S2 (beszerzes-s2): a stale edge other than three whole days; an
+  overdue or stale item not made the shop's turn; a request not shown under its most urgent item; a main button that
+  skips a step or offers one after the hand-over; a status in no turn or in two; a closing reason Balázs did not name.
 */
 describe("the sourcing rights by role", () => {
   const holds = (role: (typeof USER_ROLES)[number]) => ({
@@ -171,6 +181,99 @@ describe("open and overdue", () => {
     assert.equal(
       isSourcingItemOverdue(item("ORDERED", null), "2026-12-14"),
       false,
+    );
+  });
+});
+
+describe("stale and whose turn (S2)", () => {
+  const now = new Date("2026-12-14T12:00:00Z");
+  const ago = (ms: number) => new Date(now.getTime() - ms);
+  const DAY = 86_400_000;
+
+  it("a given price is stale after exactly three whole days, not a minute before", () => {
+    assert.equal(
+      isSourcingItemStale(
+        { status: "PRICE_GIVEN", statusChangedAt: ago(3 * DAY) },
+        now,
+      ),
+      true,
+    );
+    assert.equal(
+      isSourcingItemStale(
+        {
+          status: "PRICE_GIVEN",
+          statusChangedAt: ago(3 * DAY - 60_000).toISOString(),
+        },
+        now,
+      ),
+      false,
+    );
+    assert.equal(
+      isSourcingItemStale(
+        { status: "ORDERED", statusChangedAt: ago(30 * DAY) },
+        now,
+      ),
+      false,
+    );
+  });
+
+  it("an overdue or stale item is the shop's turn whatever its status says", () => {
+    const turn = (
+      status: (typeof SOURCING_ITEM_STATUSES)[number],
+      overdue = false,
+      stale = false,
+    ) => sourcingItemTurn({ status, overdue, stale });
+    assert.equal(turn("ORDERED"), "IN_TRANSIT");
+    assert.equal(turn("ORDERED", true), "MINE");
+    assert.equal(turn("PRICE_GIVEN"), "CUSTOMER");
+    assert.equal(turn("PRICE_GIVEN", false, true), "MINE");
+    assert.equal(turn("CUSTOMER_NOTIFIED"), "CUSTOMER");
+    assert.equal(turn("ARRIVED"), "MINE");
+    assert.equal(turn("LOST"), "CLOSED");
+  });
+
+  it("a request shows under its most urgent item's turn; without items it is closed", () => {
+    assert.equal(sourcingRequestTurn(["CLOSED", "IN_TRANSIT", "MINE"]), "MINE");
+    assert.equal(sourcingRequestTurn(["IN_TRANSIT", "CUSTOMER"]), "CUSTOMER");
+    assert.equal(sourcingRequestTurn(["CLOSED", "IN_TRANSIT"]), "IN_TRANSIT");
+    assert.equal(sourcingRequestTurn([]), "CLOSED");
+  });
+
+  it("every status stands in exactly one turn", () => {
+    const listed = SOURCING_TURNS.flatMap((turn) =>
+      sourcingStatusesOfTurn(turn),
+    );
+    assert.deepEqual([...listed].sort(), [...SOURCING_ITEM_STATUSES].sort());
+  });
+
+  it("the main button is the next step on the way; LOST starts over; nothing after the hand-over", () => {
+    assert.deepEqual(
+      SOURCING_ITEM_STATUSES.map((status) => [
+        status,
+        sourcingItemNextStep(status),
+      ]),
+      [
+        ["NEW", "RESEARCHING"],
+        ["RESEARCHING", "PRICE_GIVEN"],
+        ["PRICE_GIVEN", "ACCEPTED"],
+        ["ACCEPTED", "ORDERED"],
+        ["ORDERED", "ARRIVED"],
+        ["ARRIVED", "CUSTOMER_NOTIFIED"],
+        ["CUSTOMER_NOTIFIED", "HANDED_OVER"],
+        ["HANDED_OVER", null],
+        ["LOST", "NEW"],
+      ],
+    );
+    for (const status of SOURCING_ITEM_STATUSES) {
+      const next = sourcingItemNextStep(status);
+      if (next) assert.ok(sourcingItemNextStatuses(status).includes(next));
+    }
+  });
+
+  it("a closing offers the three reasons Balázs named (22:24 UTC)", () => {
+    assert.deepEqual(
+      [...SOURCING_LOST_REASON_CHOICES],
+      ["CHANGED_MIND", "UNAVAILABLE", "BOUGHT_ELSEWHERE"],
     );
   });
 });

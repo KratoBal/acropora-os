@@ -423,6 +423,12 @@ export const NAVIGATION_ENTRIES: readonly NavigationEntry[] = [
     visibility: permission(PERMISSIONS.PURCHASING_VIEW),
   },
   {
+    /** Vevői megkeresések: amit a vevő kért és nincs raktáron (task beszerzes-s2); a telefon az S3-ban kapja meg. */
+    id: "sourcing-requests",
+    surfaces: ["web"],
+    visibility: permission(PERMISSIONS.SOURCING_VIEW),
+  },
+  {
     /**
      * SZÁMLÁZÁS (Balázs briefje, 2026-09-30): a bizonylatok listája, a négy
      * típussal. A menüpont annak látszik, aki a listát láthatja (`billing.view`);

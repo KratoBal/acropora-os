@@ -13,6 +13,7 @@ import { CurrentUser } from "../auth/decorators/current-user.decorator.js";
 import { RequirePermissions } from "../auth/decorators/require-permissions.decorator.js";
 import {
   CreateSourcingRequestDto,
+  SourcingCountQueryDto,
   SourcingHeaderDto,
   SourcingItemDto,
   SourcingListQueryDto,
@@ -26,7 +27,7 @@ import { SourcingRequestsService } from "./sourcing-requests.service.js";
  * Explicit actions for the status (a step with the status the screen saw) and the log; the header and an item are
  * edited with PATCH, the status never (it has its own route, its own checks and its own log row).
  *
- * The static `owner-options` stands BEFORE `:id`, so it is never read as an id.
+ * The static `turn-counts` and `owner-options` stand BEFORE `:id`, so they are never read as an id.
  */
 @Controller("sourcing-requests")
 export class SourcingRequestsController {
@@ -40,6 +41,16 @@ export class SourcingRequestsController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.service.list(user, query);
+  }
+
+  /** The turn buttons' numbers (S2 design): each turn, all, and the overdue or stale ones, within the same filters. */
+  @Get("turn-counts")
+  @RequirePermissions(PERMISSIONS.SOURCING_VIEW)
+  turnCounts(
+    @Query() query: SourcingCountQueryDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.turnCounts(user, query);
   }
 
   /** Who may own a request (active colleagues with `sourcing.manage`). */

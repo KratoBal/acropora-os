@@ -13,10 +13,12 @@ import {
   type SourcingPerson,
   type SourcingRequestDetail,
   type SourcingRequestPage,
+  type SourcingTurnCounts,
 } from "@acropora/types";
 
 import { requireInternalWriter } from "../worksheets/worksheet-internal-write.js";
 import type {
+  SourcingCountQueryDto,
   SourcingHeaderDto,
   SourcingItemDto,
   SourcingListQueryDto,
@@ -36,6 +38,7 @@ import {
 export type SourcingStore = Pick<
   SourcingRequestsRepository,
   | "list"
+  | "turnCounts"
   | "detail"
   | "create"
   | "updateHeader"
@@ -52,6 +55,11 @@ export type SourcingStore = Pick<
 
 /** A receivedAt this far ahead is a typo, not a clock difference. */
 const FUTURE_TOLERANCE_MS = 10 * 60 * 1000;
+
+/** A query flag: "1"/"true" is `true`, "0"/"false" is `false`, absent stays absent. */
+function flag(value: string | undefined): boolean | undefined {
+  return value === undefined ? undefined : value === "1" || value === "true";
+}
 
 /** Trimmed text, `null` for empty; `undefined` stays `undefined` (the field was not sent). */
 function text(value: string | null | undefined): string | null | undefined {
@@ -78,8 +86,11 @@ export class SourcingRequestsService {
     query: SourcingListQueryDto,
   ): Promise<SourcingRequestPage> {
     requireInternalWriter(actor, "A beszerzési kérések megtekintése");
+    const now = new Date();
     return this.repository.list(
       {
+        turn: query.turn,
+        attention: flag(query.attention),
         open:
           query.open === undefined
             ? undefined
@@ -91,7 +102,22 @@ export class SourcingRequestsService {
         q: query.q,
         cursor: query.cursor,
       },
-      this.today(),
+      this.today(now),
+      now,
+    );
+  }
+
+  /** The turn buttons' numbers, within the same channel, owner and text as the list. */
+  async turnCounts(
+    actor: AuthenticatedUser,
+    query: SourcingCountQueryDto,
+  ): Promise<SourcingTurnCounts> {
+    requireInternalWriter(actor, "A beszerzési kérések megtekintése");
+    const now = new Date();
+    return this.repository.turnCounts(
+      { channel: query.channel, ownerId: query.ownerId, q: query.q },
+      this.today(now),
+      now,
     );
   }
 
@@ -296,7 +322,8 @@ export class SourcingRequestsService {
   }
 
   private async detailOr404(id: string): Promise<SourcingRequestDetail> {
-    const detail = await this.repository.detail(id, this.today());
+    const now = new Date();
+    const detail = await this.repository.detail(id, this.today(now), now);
     if (!detail) throw new NotFoundException("Nincs ilyen beszerzési kérés.");
     return detail;
   }
