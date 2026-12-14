@@ -239,7 +239,14 @@ export default function NewServiceJobScreen() {
    */
   const eszkozok = useQuery({
     queryKey: ["uj-jegy-eszkozok", departmentId, eszkozKereses, eszkozOldal],
-    queryFn: () => listAssets(eszkozOldal, 50, eszkozKereses, departmentId),
+    /*
+      IN_PLACE, NEM AZ ALAPERTELMEZETT ACTIVE (Balazs, 2026-12-14: a KMD 16
+      eszkoze mind uzemen kivuli vagy javitas alatt allt, es egyik sem jott
+      fel). Hibajegyet epp a hibas gep kap: csak a kivezetett esik ki, ugyanaz
+      a szabaly, mint a web `job-asset-picker.tsx` valasztojan (2026-09-16).
+    */
+    queryFn: () =>
+      listAssets(eszkozOldal, 50, eszkozKereses, departmentId, "IN_PLACE"),
     enabled:
       !assetId &&
       status === "authenticated" &&
