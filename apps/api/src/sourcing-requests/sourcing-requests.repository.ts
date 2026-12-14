@@ -5,7 +5,10 @@ import {
   PERMISSIONS,
   SOURCING_ITEM_CLOSED_STATUSES,
   SOURCING_ITEM_WAITING_STATUSES,
+  SOURCING_PRICE_GIVEN_STALE_DAYS,
+  SOURCING_TURNS,
   isSourcingItemOverdue,
+  isSourcingItemStale,
   isSourcingRequestOpen,
   personDisplayName,
   type SourcingItemStatus,
@@ -18,6 +21,11 @@ import {
   type SourcingRequestLogKind,
   type SourcingRequestPage,
   type SourcingRequestSummary,
+  type SourcingTurn,
+  type SourcingTurnCounts,
+  sourcingItemTurn,
+  sourcingRequestTurn,
+  sourcingStatusesOfTurn,
 } from "@acropora/types";
 
 import { usersWithPermissionWhere } from "../auth/permission-holders.js";
@@ -51,6 +59,10 @@ export interface SourcingHeaderData {
 }
 
 export interface SourcingListFilter {
+  /** whose turn it is: the request's most urgent item (`sourcingRequestTurn`) */
+  turn?: SourcingTurn;
+  /** `true`: a request with an overdue or a stale item; `false`: one without */
+  attention?: boolean;
   /** `true`: only requests with an open item; `false`: only closed ones; absent: both */
   open?: boolean;
   /** a request with at least one item in this status */
@@ -113,7 +125,13 @@ const dateColumn = (value: string | null) =>
 const money = (value: Prisma.Decimal | null) =>
   value === null ? null : value.toNumber();
 
-function toItem(row: ItemRow, today: string): SourcingRequestItemView {
+/** The shop's day (`YYYY-MM-DD`) for the overdue rule and the moment for the stale rule, taken once per request. */
+export interface SourcingClock {
+  today: string;
+  now: Date;
+}
+
+function toItem(row: ItemRow, clock: SourcingClock): SourcingRequestItemView {
   const view = {
     id: row.id,
     position: row.position,
@@ -132,11 +150,18 @@ function toItem(row: ItemRow, today: string): SourcingRequestItemView {
     lostReason: row.lostReason,
     lostNote: row.lostNote,
   };
-  return { ...view, overdue: isSourcingItemOverdue(view, today) };
+  return {
+    ...view,
+    overdue: isSourcingItemOverdue(view, clock.today),
+    stale: isSourcingItemStale(view, clock.now),
+  };
 }
 
-function toSummary(row: SummaryRow, today: string): SourcingRequestSummary {
-  const items = row.items.map((item) => toItem(item, today));
+function toSummary(
+  row: SummaryRow,
+  clock: SourcingClock,
+): SourcingRequestSummary {
+  const items = row.items.map((item) => toItem(item, clock));
   return {
     id: row.id,
     customer: row.customer
@@ -151,6 +176,8 @@ function toSummary(row: SummaryRow, today: string): SourcingRequestSummary {
     note: row.note,
     open: isSourcingRequestOpen(items),
     overdue: items.some((item) => item.overdue),
+    turn: sourcingRequestTurn(items.map(sourcingItemTurn)),
+    attention: items.some((item) => item.overdue || item.stale),
     items,
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -210,12 +237,80 @@ function itemColumns(data: SourcingItemPatch) {
  * three items shows under each of their statuses. "Closed" is "every item closed" (`every`): a request has at least one
  * item (the create requires it, there is no item delete), so `every` is never true of an empty list here.
  */
+/** An overdue item, as a `where`: the same rule as `isSourcingItemOverdue`. */
+function overdueItem(
+  clock: SourcingClock,
+): Prisma.SourcingRequestItemWhereInput {
+  return {
+    status: { in: [...SOURCING_ITEM_WAITING_STATUSES] },
+    expectedArrivalOn: { lt: dateColumn(clock.today)! },
+  };
+}
+
+/** A stale item, as a `where`: the same rule as `isSourcingItemStale` (`>=` the days there, `lte` the moment here). */
+function staleItem(clock: SourcingClock): Prisma.SourcingRequestItemWhereInput {
+  return {
+    status: "PRICE_GIVEN",
+    statusChangedAt: {
+      lte: new Date(
+        clock.now.getTime() -
+          SOURCING_PRICE_GIVEN_STALE_DAYS * 24 * 60 * 60 * 1000,
+      ),
+    },
+  };
+}
+
+function attentionItem(
+  clock: SourcingClock,
+): Prisma.SourcingRequestItemWhereInput {
+  return { OR: [overdueItem(clock), staleItem(clock)] };
+}
+
+/** An item whose turn is `turn`, the same rule as `sourcingItemTurn`: an overdue or stale item is MINE whatever its status. */
+function itemOfTurn(
+  turn: SourcingTurn,
+  clock: SourcingClock,
+): Prisma.SourcingRequestItemWhereInput {
+  const status = { status: { in: sourcingStatusesOfTurn(turn) } };
+  return turn === "MINE" ? { OR: [status, attentionItem(clock)] } : status;
+}
+
+/**
+ * A REQUEST WHOSE TURN IS `turn`, the same rule as `sourcingRequestTurn`: it has an item of that turn and none of a more
+ * urgent one. CLOSED needs no item of the three open turns, which with at least one item is "every item closed".
+ */
+export function sourcingTurnWhere(
+  turn: SourcingTurn,
+  clock: SourcingClock,
+): Prisma.SourcingRequestWhereInput {
+  const urgent = SOURCING_TURNS.slice(0, SOURCING_TURNS.indexOf(turn));
+  return {
+    AND: [
+      ...urgent.map((more) => ({
+        NOT: { items: { some: itemOfTurn(more, clock) } },
+      })),
+      turn === "CLOSED"
+        ? {
+            items: {
+              every: { status: { in: [...SOURCING_ITEM_CLOSED_STATUSES] } },
+            },
+          }
+        : { items: { some: itemOfTurn(turn, clock) } },
+    ],
+  };
+}
+
 export function sourcingListWhere(
   filter: SourcingListFilter,
-  today: string,
+  clock: SourcingClock,
 ): Prisma.SourcingRequestWhereInput {
   const closed = [...SOURCING_ITEM_CLOSED_STATUSES];
   const and: Prisma.SourcingRequestWhereInput[] = [];
+  if (filter.turn) and.push(sourcingTurnWhere(filter.turn, clock));
+  if (filter.attention === true)
+    and.push({ items: { some: attentionItem(clock) } });
+  if (filter.attention === false)
+    and.push({ NOT: { items: { some: attentionItem(clock) } } });
   if (filter.open === true)
     and.push({ items: { some: { status: { notIn: closed } } } });
   if (filter.open === false)
@@ -223,15 +318,7 @@ export function sourcingListWhere(
   if (filter.status) and.push({ items: { some: { status: filter.status } } });
   if (filter.channel) and.push({ channel: filter.channel });
   if (filter.ownerId) and.push({ ownerId: filter.ownerId });
-  if (filter.overdue)
-    and.push({
-      items: {
-        some: {
-          status: { in: [...SOURCING_ITEM_WAITING_STATUSES] },
-          expectedArrivalOn: { lt: dateColumn(today)! },
-        },
-      },
-    });
+  if (filter.overdue) and.push({ items: { some: overdueItem(clock) } });
   const q = filter.q?.trim();
   if (q) {
     const text = { contains: q, mode: "insensitive" as const };
@@ -269,9 +356,11 @@ export class SourcingRequestsRepository extends Repository {
   async list(
     filter: SourcingListFilter,
     today: string,
+    now = new Date(),
   ): Promise<SourcingRequestPage> {
+    const clock = { today, now };
     const rows = await this.database.sourcingRequest.findMany({
-      where: sourcingListWhere(filter, today),
+      where: sourcingListWhere(filter, clock),
       include: summaryInclude,
       orderBy: [{ receivedAt: "desc" }, { id: "desc" }],
       take: SOURCING_PAGE_SIZE + 1,
@@ -279,15 +368,43 @@ export class SourcingRequestsRepository extends Repository {
     });
     const page = rows.slice(0, SOURCING_PAGE_SIZE);
     return {
-      items: page.map((row) => toSummary(row, today)),
+      items: page.map((row) => toSummary(row, clock)),
       nextCursor:
         rows.length > SOURCING_PAGE_SIZE ? (page.at(-1)?.id ?? null) : null,
+    };
+  }
+
+  /** The turn buttons' numbers: each turn, all, and the ones asking for attention, within the same channel, owner, text. */
+  async turnCounts(
+    filter: Pick<SourcingListFilter, "channel" | "ownerId" | "q">,
+    today: string,
+    now = new Date(),
+  ): Promise<SourcingTurnCounts> {
+    const clock = { today, now };
+    const count = (more: SourcingListFilter) =>
+      this.database.sourcingRequest.count({
+        where: sourcingListWhere({ ...filter, ...more }, clock),
+      });
+    const [mine, customer, inTransit, closed, all, attention] =
+      await Promise.all([
+        ...SOURCING_TURNS.map((turn) => count({ turn })),
+        count({}),
+        count({ attention: true }),
+      ]);
+    return {
+      MINE: mine!,
+      CUSTOMER: customer!,
+      IN_TRANSIT: inTransit!,
+      CLOSED: closed!,
+      ALL: all!,
+      ATTENTION: attention!,
     };
   }
 
   async detail(
     id: string,
     today: string,
+    now = new Date(),
   ): Promise<SourcingRequestDetail | null> {
     const row = await this.database.sourcingRequest.findUnique({
       where: { id },
@@ -295,7 +412,7 @@ export class SourcingRequestsRepository extends Repository {
     });
     if (!row) return null;
     return {
-      ...toSummary(row, today),
+      ...toSummary(row, { today, now }),
       createdBy: person(row.createdBy),
       createdAt: row.createdAt.toISOString(),
       log: row.log.map(toLog),

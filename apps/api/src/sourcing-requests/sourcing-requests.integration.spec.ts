@@ -4,6 +4,11 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 
 import { prisma } from "@acropora/database";
+import {
+  SOURCING_TURNS,
+  type SourcingItemStatus,
+  type SourcingTurn,
+} from "@acropora/types";
 
 import { integrationDatabaseGate } from "../common/integration-database.js";
 import {
@@ -21,6 +26,8 @@ import {
  *   3. Two simultaneous steps from the same status: exactly one wins, and exactly one STATUS_CHANGED row is written.
  *   4. The list's filters: open and closed, an item's status, overdue (the day itself is not), the text search.
  *   5. The owner options: active colleagues holding sourcing.manage; a viewer, an inactive colleague and a partner not.
+ *   6. Whose turn (S2): the database filter puts every request under the turn the shared `sourcingRequestTurn` gives it,
+ *      an overdue or stale item makes it the shop's turn, the stale edge is exactly three days, and the counts agree.
  *
  * Invented data only, under a prefix, removed afterwards.
  */
@@ -253,6 +260,127 @@ describe(
         ),
         [closedId],
       );
+    });
+
+    it("whose turn: the filter, the shared rule and the counts agree", async () => {
+      const now = new Date("2026-12-14T12:00:00Z");
+      const days = (n: number) => new Date(now.getTime() - n * 86_400_000);
+      const make = async (
+        name: string,
+        steps: {
+          to: SourcingItemStatus;
+          expectedArrivalOn?: string;
+          changedAt?: Date;
+        }[],
+      ) => {
+        const requestId = await repository.create({
+          header: header(`t-${name}`),
+          items: steps.map((step, i) =>
+            item({
+              description: `Kitalált ${name} ${i}`,
+              expectedArrivalOn: step.expectedArrivalOn ?? null,
+            }),
+          ),
+          actorId: id("sales"),
+        });
+        const items = (await repository.detail(requestId, today))!.items;
+        for (const [i, step] of steps.entries()) {
+          if (step.to !== "NEW")
+            await repository.changeStatus({
+              id: requestId,
+              itemId: items[i]!.id,
+              from: "NEW",
+              to: step.to,
+              lostReason: step.to === "LOST" ? "BOUGHT_ELSEWHERE" : null,
+              lostNote: null,
+              quotedPrice: 1000,
+              text: null,
+              actorId: id("sales"),
+            });
+          if (step.changedAt)
+            await prisma.sourcingRequestItem.update({
+              where: { id: items[i]!.id },
+              data: { statusChangedAt: step.changedAt },
+            });
+        }
+        return requestId;
+      };
+      const expected: Record<string, SourcingTurn> = {
+        mine: "MINE",
+        arrived: "MINE",
+        customer: "CUSTOMER",
+        notified: "CUSTOMER",
+        "stale-edge": "MINE",
+        "fresh-edge": "CUSTOMER",
+        transit: "IN_TRANSIT",
+        late: "MINE",
+        mixed: "MINE",
+        closed: "CLOSED",
+      };
+      await make("mine", [{ to: "NEW" }]);
+      await make("arrived", [{ to: "ARRIVED" }]);
+      await make("customer", [{ to: "PRICE_GIVEN" }]);
+      await make("notified", [{ to: "CUSTOMER_NOTIFIED" }]);
+      await make("stale-edge", [{ to: "PRICE_GIVEN", changedAt: days(3) }]);
+      await make("fresh-edge", [
+        { to: "PRICE_GIVEN", changedAt: new Date(days(3).getTime() + 60_000) },
+      ]);
+      await make("transit", [
+        { to: "ORDERED", expectedArrivalOn: "2026-12-14" },
+      ]);
+      await make("late", [{ to: "ORDERED", expectedArrivalOn: "2026-12-13" }]);
+      await make("mixed", [
+        { to: "ORDERED" },
+        { to: "ARRIVED" },
+        { to: "LOST" },
+      ]);
+      await make("closed", [{ to: "HANDED_OVER" }, { to: "LOST" }]);
+
+      const q = `${token} t-`;
+      const names = (rows: { contactName: string }[]) =>
+        rows.map((row) => row.contactName.slice(q.length)).sort();
+      const all = (await repository.list({ q }, today, now)).items;
+      assert.deepEqual(
+        Object.fromEntries(
+          all.map((row) => [row.contactName.slice(q.length), row.turn]),
+        ),
+        expected,
+      );
+      for (const turn of SOURCING_TURNS) {
+        const listed = (await repository.list({ q, turn }, today, now)).items;
+        assert.deepEqual(
+          names(listed),
+          Object.keys(expected)
+            .filter((name) => expected[name] === turn)
+            .sort(),
+          turn,
+        );
+      }
+      const attention = (
+        await repository.list({ q, attention: true }, today, now)
+      ).items;
+      assert.deepEqual(names(attention), ["late", "stale-edge"]);
+      assert.ok(attention.every((row) => row.attention));
+      assert.deepEqual(
+        names(
+          (
+            await repository.list(
+              { q, turn: "MINE", attention: false },
+              today,
+              now,
+            )
+          ).items,
+        ),
+        ["arrived", "mine", "mixed"],
+      );
+      assert.deepEqual(await repository.turnCounts({ q }, today, now), {
+        MINE: 5,
+        CUSTOMER: 3,
+        IN_TRANSIT: 1,
+        CLOSED: 1,
+        ALL: 10,
+        ATTENTION: 2,
+      });
     });
 
     it("the owner options: active colleagues with sourcing.manage only", async () => {

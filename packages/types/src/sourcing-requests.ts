@@ -56,7 +56,8 @@ export const SOURCING_ITEM_STATUS_LABELS: Readonly<
   ARRIVED: "Megérkezett",
   CUSTOMER_NOTIFIED: "Értesítettük",
   HANDED_OVER: "Átadva",
-  LOST: "Elveszett",
+  // Balázs 2026-12-14 22:24 UTC: the screens say this; the code keeps LOST
+  LOST: "Nem valósult meg",
 };
 
 /** An item in one of these is done; a request is open while any of its items is not. */
@@ -87,6 +88,7 @@ export const SOURCING_LOST_REASONS = [
   "CHANGED_MIND",
   "NO_ANSWER",
   "OTHER",
+  "BOUGHT_ELSEWHERE",
 ] as const;
 export type SourcingLostReason = (typeof SOURCING_LOST_REASONS)[number];
 
@@ -95,10 +97,21 @@ export const SOURCING_LOST_REASON_LABELS: Readonly<
 > = {
   TOO_EXPENSIVE: "Túl drága",
   UNAVAILABLE: "Nem beszerezhető",
-  CHANGED_MIND: "Meggondolta magát",
+  CHANGED_MIND: "Vevő elállt",
   NO_ANSWER: "Nem válaszolt",
   OTHER: "Egyéb",
+  BOUGHT_ELSEWHERE: "Máshol vette",
 };
+
+/**
+ * THE REASONS A CLOSING MAY CHOOSE (Balázs 2026-12-14 22:24 UTC, S2): the customer withdrew, it cannot be sourced, they
+ * bought it elsewhere; anything more goes as free text to the log. The other values stay readable for an older row.
+ */
+export const SOURCING_LOST_REASON_CHOICES = [
+  "CHANGED_MIND",
+  "UNAVAILABLE",
+  "BOUGHT_ELSEWHERE",
+] as const satisfies readonly SourcingLostReason[];
 
 export const SOURCING_REQUEST_LOG_KINDS = [
   "CREATED",
@@ -156,7 +169,7 @@ export function sourcingTransitionProblem(
   if (!sourcingItemNextStatuses(from).includes(to))
     return `A tétel nem léphet „${SOURCING_ITEM_STATUS_LABELS[from]}” állapotból „${SOURCING_ITEM_STATUS_LABELS[to]}” állapotba.`;
   if (to === "LOST" && item.lostReason === null)
-    return "Az elveszett tételhez meg kell adni az okát.";
+    return "A meg nem valósult tételhez meg kell adni az okát.";
   if (sourcingStatusNeedsQuotedPrice(to) && item.quotedPrice === null)
     return "Ehhez az állapothoz meg kell adni a vevőnek mondott árat.";
   return null;
@@ -184,6 +197,129 @@ export function isSourcingItemOverdue(
   );
 }
 
+/** A price given to the customer and no answer for this many days: the shop should ask again (plan "Signals"). */
+export const SOURCING_PRICE_GIVEN_STALE_DAYS = 3;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** STALE: PRICE_GIVEN and its status has not moved for `SOURCING_PRICE_GIVEN_STALE_DAYS` whole days. */
+export function isSourcingItemStale(
+  item: { status: SourcingItemStatus; statusChangedAt: string | Date },
+  now: Date,
+): boolean {
+  return (
+    item.status === "PRICE_GIVEN" &&
+    now.getTime() - new Date(item.statusChangedAt).getTime() >=
+      SOURCING_PRICE_GIVEN_STALE_DAYS * DAY_MS
+  );
+}
+
+// ---------------------------------------------------------------------------
+// WHOSE TURN IT IS (S2 design, Picasso 2026-12-14, exchange/beszerzestamogatas/design-s2/TERV.md): the list is not
+// sorted by the eight statuses but by who has to act. The web and the phone filter by it, and the server counts it.
+
+/** In urgency order: a request shows under its most urgent item's turn. */
+export const SOURCING_TURNS = [
+  "MINE",
+  "CUSTOMER",
+  "IN_TRANSIT",
+  "CLOSED",
+] as const;
+export type SourcingTurn = (typeof SOURCING_TURNS)[number];
+
+export const SOURCING_TURN_LABELS: Readonly<Record<SourcingTurn, string>> = {
+  MINE: "Rám vár",
+  CUSTOMER: "Vevőre vár",
+  IN_TRANSIT: "Úton",
+  CLOSED: "Lezárt",
+};
+
+/**
+ * THE TURN OF ONE STATUS, before the signals. CUSTOMER_NOTIFIED is the customer's turn, not closed: the item is still
+ * open until it is handed over (the design drew it under "Lezárt"; the list would then hide goods waiting on the shelf).
+ */
+export const SOURCING_STATUS_TURNS: Readonly<
+  Record<SourcingItemStatus, SourcingTurn>
+> = {
+  NEW: "MINE",
+  RESEARCHING: "MINE",
+  PRICE_GIVEN: "CUSTOMER",
+  ACCEPTED: "IN_TRANSIT",
+  ORDERED: "IN_TRANSIT",
+  ARRIVED: "MINE",
+  CUSTOMER_NOTIFIED: "CUSTOMER",
+  HANDED_OVER: "CLOSED",
+  LOST: "CLOSED",
+};
+
+/** The statuses whose turn is `turn` by the table above. */
+export function sourcingStatusesOfTurn(
+  turn: SourcingTurn,
+): SourcingItemStatus[] {
+  return SOURCING_ITEM_STATUSES.filter(
+    (status) => SOURCING_STATUS_TURNS[status] === turn,
+  );
+}
+
+/** An overdue or a stale item is the shop's turn whatever its status says: those are the reminders made visible. */
+export function sourcingItemTurn(item: {
+  status: SourcingItemStatus;
+  overdue: boolean;
+  stale: boolean;
+}): SourcingTurn {
+  if (item.overdue || item.stale) return "MINE";
+  return SOURCING_STATUS_TURNS[item.status];
+}
+
+/** The most urgent of the items' turns; a request without items (none can be stored) is closed. */
+export function sourcingRequestTurn(
+  items: readonly SourcingTurn[],
+): SourcingTurn {
+  return (
+    SOURCING_TURNS.find((turn) => items.includes(turn)) ?? ("CLOSED" as const)
+  );
+}
+
+/**
+ * THE MAIN BUTTON OF AN ITEM: the next step on the way, or from LOST back to NEW; `null` when the item is handed over.
+ * Jumping elsewhere is a secondary menu fed by `sourcingItemNextStatuses`.
+ */
+export function sourcingItemNextStep(
+  from: SourcingItemStatus,
+): SourcingItemStatus | null {
+  if (from === "LOST") return "NEW";
+  return WAY[WAY.indexOf(from) + 1] ?? null;
+}
+
+/** The main button's text, by the status it steps to. */
+export const SOURCING_STEP_ACTION_LABELS: Readonly<
+  Record<SourcingItemStatus, string>
+> = {
+  NEW: "Újranyitás",
+  RESEARCHING: "Utánajárok",
+  PRICE_GIVEN: "Árat adtam…",
+  ACCEPTED: "Elfogadta",
+  ORDERED: "Megrendeltem",
+  ARRIVED: "Megérkezett",
+  CUSTOMER_NOTIFIED: "Szóltam a vevőnek",
+  HANDED_OVER: "Átadtam",
+  LOST: "Nem valósult meg",
+};
+
+/** What to do now, under the status badge. ORDERED with an expected day shows the day instead (the screen formats it). */
+export const SOURCING_NEXT_STEP_HINTS: Readonly<
+  Record<SourcingItemStatus, string>
+> = {
+  NEW: "Nézz utána, ki szállítja",
+  RESEARCHING: "Adj árat a vevőnek",
+  PRICE_GIVEN: "A vevő válaszára vár",
+  ACCEPTED: "Rendeld meg",
+  ORDERED: "Megérkezésre vár",
+  ARRIVED: "Szólj a vevőnek",
+  CUSTOMER_NOTIFIED: "Átvételre vár",
+  HANDED_OVER: "Kész",
+  LOST: "Nem valósult meg",
+};
+
 // ---------------------------------------------------------------------------
 // The API's answers. Dates are ISO strings, calendar days `YYYY-MM-DD`, prices whole gross forints.
 
@@ -210,6 +346,8 @@ export interface SourcingRequestItemView {
   lostReason: SourcingLostReason | null;
   lostNote: string | null;
   overdue: boolean;
+  /** PRICE_GIVEN with no move for `SOURCING_PRICE_GIVEN_STALE_DAYS` days, counted on the server */
+  stale: boolean;
 }
 
 export interface SourcingRequestLogEntry {
@@ -238,6 +376,10 @@ export interface SourcingRequestSummary {
   note: string | null;
   open: boolean;
   overdue: boolean;
+  /** whose turn it is: the most urgent item's (`sourcingRequestTurn`), counted on the server */
+  turn: SourcingTurn;
+  /** an item is overdue or stale: the list puts these first under "Rám vár" */
+  attention: boolean;
   items: SourcingRequestItemView[];
   updatedAt: string;
 }
@@ -252,4 +394,73 @@ export interface SourcingRequestPage {
   items: SourcingRequestSummary[];
   /** the next page's cursor, `null` on the last page */
   nextCursor: string | null;
+}
+
+/** The list's filter buttons: how many requests each turn holds, and all of them (same channel, owner and text). */
+export type SourcingTurnCounts = Record<SourcingTurn, number> & {
+  ALL: number;
+  /** requests with an overdue or a stale item (all of them are under MINE) */
+  ATTENTION: number;
+};
+
+/** The list's query; every field optional. */
+export interface SourcingRequestListQuery {
+  turn?: SourcingTurn;
+  /** `true`: only requests with an overdue or a stale item; `false`: only those without */
+  attention?: boolean;
+  open?: boolean;
+  status?: SourcingItemStatus;
+  channel?: SourcingRequestChannel;
+  ownerId?: string;
+  overdue?: boolean;
+  q?: string;
+  cursor?: string;
+}
+
+/** One item to write. On an edit an absent field stays and `null` clears it. */
+export interface SourcingItemInput {
+  productId?: string | null;
+  description?: string | null;
+  species?: string | null;
+  size?: string | null;
+  quantity?: number;
+  supplierId?: string | null;
+  supplierName?: string | null;
+  purchasePrice?: number | null;
+  quotedPrice?: number | null;
+  /** `YYYY-MM-DD` */
+  expectedArrivalOn?: string | null;
+}
+
+/** The customer and the channel. On an edit every field is optional and `null` clears. */
+export interface SourcingHeaderInput {
+  customerId?: string | null;
+  contactName?: string | null;
+  contactPhone?: string | null;
+  contactEmail?: string | null;
+  channel?: SourcingRequestChannel;
+  /** ISO time; the entry's time when absent */
+  receivedAt?: string;
+  ownerId?: string | null;
+  note?: string | null;
+}
+
+export interface CreateSourcingRequestInput extends SourcingHeaderInput {
+  channel: SourcingRequestChannel;
+  items: SourcingItemInput[];
+}
+
+export interface SourcingStatusInput {
+  status: SourcingItemStatus;
+  /** the status the screen showed; a 409 answers if it moved meanwhile */
+  fromStatus: SourcingItemStatus;
+  lostReason?: SourcingLostReason;
+  lostNote?: string;
+  quotedPrice?: number;
+  text?: string;
+}
+
+export interface SourcingNoteInput {
+  text: string;
+  channel?: SourcingRequestChannel;
 }

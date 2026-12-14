@@ -6,7 +6,7 @@ import {
   ConflictException,
   ForbiddenException,
 } from "@nestjs/common";
-import type { SourcingItemStatus } from "@acropora/types";
+import { budapestDayKey, type SourcingItemStatus } from "@acropora/types";
 
 import type { SourcingRequestsRepository } from "./sourcing-requests.repository.js";
 import { SourcingItemRaceLost } from "./sourcing-requests.repository.js";
@@ -37,12 +37,24 @@ function fakeStore(item?: {
     created: [] as Created[],
     updatedItems: [] as unknown[],
     statusChanges: [] as unknown[],
+    lists: [] as Parameters<SourcingStore["list"]>[],
     logs: [] as unknown[],
   };
   let raceLost = false;
   let current = item ? { description: "Korall", species: null, ...item } : null;
   const store: SourcingStore = {
-    list: async () => ({ items: [], nextCursor: null }),
+    list: async (...args) => {
+      calls.lists.push(args);
+      return { items: [], nextCursor: null };
+    },
+    turnCounts: async () => ({
+      MINE: 0,
+      CUSTOMER: 0,
+      IN_TRANSIT: 0,
+      CLOSED: 0,
+      ALL: 0,
+      ATTENTION: 0,
+    }),
     detail: async (id) => ({ id }) as never,
     create: async (input) => {
       calls.created.push(input);
@@ -182,6 +194,22 @@ describe("creating a request", () => {
       ForbiddenException,
     );
     await assert.rejects(service.list(partner, {}), ForbiddenException);
+    await assert.rejects(service.turnCounts(partner, {}), ForbiddenException);
+  });
+
+  it("passes the turn and the attention flag on, with one moment for the day and the stale rule", async () => {
+    const { service, calls } = fakeStore();
+    await service.list(colleague, { turn: "MINE", attention: "0" });
+    await service.list(colleague, { attention: "1" });
+    await service.list(colleague, {});
+    const [first, second, third] = calls.lists;
+    assert.equal(first![0].turn, "MINE");
+    assert.equal(first![0].attention, false);
+    assert.equal(second![0].attention, true);
+    assert.equal(third![0].attention, undefined);
+    assert.equal(third![0].turn, undefined);
+    assert.ok(first![2] instanceof Date);
+    assert.equal(first![1], budapestDayKey(first![2]!));
   });
 });
 

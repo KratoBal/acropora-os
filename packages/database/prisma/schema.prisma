@@ -7134,6 +7134,7 @@ enum SourcingLostReason {
   CHANGED_MIND
   NO_ANSWER
   OTHER
+  BOUGHT_ELSEWHERE
 }
 
 /// What one log row records. The log is append-only: nothing updates or deletes a row.

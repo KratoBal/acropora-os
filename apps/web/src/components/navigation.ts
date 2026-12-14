@@ -442,6 +442,13 @@ const mainNavigationGroups: AppNavigationGroup[] = [
         entryId: "price-lists",
       },
       {
+        // Beszerzéstámogatás (task beszerzes-s2): amit a vevő kért, és nincs raktáron
+        href: "/beszerzes/vevoi-megkeresesek",
+        label: "Vevői megkeresések",
+        icon: "message",
+        entryId: "sourcing-requests",
+      },
+      {
         // Ide KÖLTÖZÖTT a korábbi felső szintű "Raktár", és a lap tartalma
         // szerint kapta a nevét: készletleltárak indítása és korrekciója. Az
         // útvonal nem változott, csak a menüben elfoglalt helye és a felirata.
