@@ -922,6 +922,8 @@ export interface MedusaOrderDetailRow {
       id: string;
       provider_id: string;
       data: Record<string, unknown> | null;
+      /** When the money was taken (a sold gift card's advance is fulfilled that day, S5); null or absent until then. */
+      captured_at?: string | null;
     }[];
     /**
      * A FÜGGŐ FIZETÉS (utánvét, előre utalás) a leadáskor csak munkamenet: a
@@ -2166,6 +2168,7 @@ export const ORDER_DETAIL_FIELDS = [
   "payment_collections.payments.id",
   "payment_collections.payments.provider_id",
   "payment_collections.payments.data",
+  "payment_collections.payments.captured_at",
   // a függő fizetésnek (utánvét, előre utalás) nincs rekordja, csak munkamenete
   "payment_collections.payment_sessions.provider_id",
   "payment_collections.payment_sessions.status",

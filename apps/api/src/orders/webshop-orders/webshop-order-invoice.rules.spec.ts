@@ -1088,7 +1088,12 @@ describe("ajándékkártya eladása (S5)", () => {
     ...over,
   });
   // the stage order #175 (acrobot 72065): one card, 5 000 Ft, 27%, paid by Stripe
-  const cardOrder = (items = [card()]) =>
+  // captured 2026-10-03 22:30 UTC: already 10-04 in Budapest, two days before NOW (10-05 23:30 Budapest)
+  const CAPTURED_AT = "2026-10-03T22:30:00.000Z";
+  const cardOrder = (
+    items = [card()],
+    capturedAt: string | null = CAPTURED_AT,
+  ) =>
     order({
       id: "order_175",
       display_id: 175,
@@ -1105,7 +1110,12 @@ describe("ajándékkártya eladása (S5)", () => {
           captured_amount: 5000,
           refunded_amount: 0,
           payments: [
-            { id: "pay_s", provider_id: "pp_stripe_stripe", data: null },
+            {
+              id: "pay_s",
+              provider_id: "pp_stripe_stripe",
+              data: null,
+              captured_at: capturedAt,
+            },
           ],
         },
       ],
@@ -1140,6 +1150,47 @@ describe("ajándékkártya eladása (S5)", () => {
       [["Előleg: Ajándékkártya (egycélú utalvány)", "27"]],
     );
     assert.equal(grossOf(result.draft.lines), 5000);
+  });
+
+  it("a teljesítés és a határidő a pénz levonásának budapesti napja, nem a kiállításé (barracuda, #3489)", () => {
+    const result = invoiceDraftOf(cardOrder(), { customerId: "c1", now: NOW });
+    assert.ok(result.ok);
+    assert.equal(result.draft.fulfillmentDate, "2026-10-04");
+    assert.equal(result.draft.dueDate, "2026-10-04");
+  });
+
+  it("levonás nélkül nincs bizonylat, és a mondat megmondja, mire vár", () => {
+    const result = invoiceDraftOf(cardOrder([card()], null), {
+      customerId: "c1",
+      now: NOW,
+    });
+    assert.equal(result.ok, false);
+    assert.match(result.ok ? "" : result.message, /még nem vonták le/);
+  });
+
+  it("egy áru-rendelés napja változatlanul a kiállításé, akkor is, ha a fizetésen capture-idő áll", () => {
+    const goods = order({
+      payment_collections: [
+        {
+          status: "captured",
+          amount: 26840,
+          authorized_amount: 26840,
+          captured_amount: 26840,
+          refunded_amount: 0,
+          payments: [
+            {
+              id: "pay_g",
+              provider_id: "pp_stripe_stripe",
+              data: null,
+              captured_at: CAPTURED_AT,
+            },
+          ],
+        },
+      ],
+    });
+    const result = invoiceDraftOf(goods, { customerId: "c1", now: NOW });
+    assert.ok(result.ok, result.ok ? "" : result.message);
+    assert.equal(result.draft.fulfillmentDate, "2026-10-05");
   });
 
   it("az alapértelmezett alak az előleg", () => {

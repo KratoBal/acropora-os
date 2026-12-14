@@ -1264,15 +1264,36 @@ describe("WebshopOrderInvoiceService: a gift card sale (S5)", () => {
         tax_lines: [{ rate: 27 }],
       },
     ],
+    // the card's money is taken at its purchase (barracuda on #3489): the document is fulfilled that day
+    payment_collections: [
+      {
+        status: "captured",
+        amount: 5000,
+        authorized_amount: 5000,
+        captured_amount: 5000,
+        refunded_amount: 0,
+        payments: [
+          {
+            id: "pay_s",
+            provider_id: "pp_stripe_stripe",
+            data: null,
+            captured_at: "2026-10-03T08:00:00.000Z",
+          },
+        ],
+      },
+    ],
   } as MedusaOrderDetailRow;
 
   it("a card order gets one advance invoice draft on the order's invoice id, and it is issued", async () => {
     const { calls, drafts, service } = setup({ orderOverride: CARD_ORDER });
     await service.issue("order_175", USER, NOW);
-    assert.deepEqual(
-      drafts.map((draft) => draft.documentType),
-      ["ADVANCE_INVOICE"],
-    );
+    assert.deepEqual(drafts, [
+      {
+        fulfillmentDate: "2026-10-03",
+        dueDate: "2026-10-03",
+        documentType: "ADVANCE_INVOICE",
+      },
+    ]);
     assert.deepEqual(calls.slice(-3), [
       "create draft webshop-order_175 for cust_new from order_175",
       "issue webshop-order_175 2026-10-05T12:00:01.000Z",
