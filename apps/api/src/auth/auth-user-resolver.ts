@@ -25,7 +25,7 @@ const WITH_OVERRIDES = {
  * password set yet" and "wrong password" — distinguishing them in the
  * response would let an attacker enumerate valid e-mail addresses.
  */
-const INVALID_CREDENTIALS_MESSAGE = "Hibás e-mail cím vagy jelszó.";
+export const INVALID_CREDENTIALS_MESSAGE = "Hibás e-mail cím vagy jelszó.";
 
 // Lazily computed once and reused: when there's no real stored hash to
 // compare against (unknown e-mail, or a user that has never had a
