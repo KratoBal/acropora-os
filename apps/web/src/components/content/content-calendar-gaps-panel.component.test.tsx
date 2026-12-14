@@ -129,6 +129,21 @@ describe("ContentCalendarGapsPanel", () => {
     ).toBe("/tartalom/c1");
   });
 
+  it("a slot day says its year when it is not this year's", async () => {
+    const event = GAPS.events[0]!;
+    api.gaps.mockResolvedValue({
+      ...GAPS,
+      events: [
+        {
+          ...event,
+          slots: [{ ...event.slots[0]!, plannedOn: "2099-01-02" }],
+        },
+      ],
+    });
+    render(<ContentCalendarGapsPanel token="t" refresh={0} />);
+    expect(await screen.findByText(/2099\. jan\. 2\./)).toBeTruthy();
+  });
+
   it("names a collision and a too-close newsletter pair", async () => {
     api.gaps.mockResolvedValue(GAPS);
     render(<ContentCalendarGapsPanel token="t" refresh={0} />);

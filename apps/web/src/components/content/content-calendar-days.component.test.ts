@@ -6,6 +6,7 @@ import {
   coversDay,
   mondayOf,
   shiftAnchor,
+  shortDayLabelWithYear,
   spanDays,
   validDay,
   viewDays,
@@ -59,6 +60,16 @@ describe("calendar days", () => {
     ]);
     expect(spanDays("2025-01-17", "2025-12-31", "2026-11-15")[0]).toBe(
       "2025. jan. 17.",
+    );
+  });
+
+  it("a single day says the year only when it is not this year's (korall, 669545aa 8441)", () => {
+    expect(shortDayLabelWithYear("2026-12-31", "2026-12-14")).toBe("dec. 31.");
+    expect(shortDayLabelWithYear("2027-01-02", "2026-12-14")).toBe(
+      "2027. jan. 2.",
+    );
+    expect(shortDayLabelWithYear("2025-12-30", "2026-01-03")).toBe(
+      "2025. dec. 30.",
     );
   });
 
