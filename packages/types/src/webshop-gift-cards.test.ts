@@ -132,4 +132,31 @@ describe("parseWebshopGiftCardDesignsInput", () => {
       );
     assert.deepEqual(errors({}), ["designs"]);
   });
+
+  it("a WebP képet elutasítja a levél miatt, a JPG-t és a PNG-t nem", () => {
+    for (const bad of [
+      "https://cdn.example/korall.webp",
+      "https://cdn.example/korall.WEBP",
+      "https://cdn.example/korall.webp?v=2",
+      "/images/korall.webp#x",
+    ]) {
+      const r = parseWebshopGiftCardDesignsInput({
+        designs: [d("a", { imageUrl: bad })],
+      });
+      assert.equal(r.ok, false, bad);
+      if (!r.ok) assert.match(r.errors["designs.0.imageUrl"]!, /WebP/, bad);
+    }
+    for (const good of [
+      "https://cdn.example/korall.jpg",
+      "/images/korall.png",
+      "https://cdn.example/webp-mappa/korall.jpeg",
+    ])
+      assert.equal(
+        parseWebshopGiftCardDesignsInput({
+          designs: [d("a", { imageUrl: good })],
+        }).ok,
+        true,
+        good,
+      );
+  });
 });
