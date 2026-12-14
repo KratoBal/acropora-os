@@ -24,6 +24,10 @@ interface FakeProduct {
   sellable?: boolean;
   /** Az elsődleges (UNAS-tükör) kategória azonosítója, ha van. */
   categoryId?: string;
+  /** Véglegesen megszűntnek jelölt (`ProductDiscontinuation` sor), helyettesítővel vagy anélkül. */
+  discontinued?: boolean;
+  /** Van Medusa-kötése (a vetítés kivitte, akár piszkozatként): van lapja a kirakaton. */
+  linked?: boolean;
 }
 
 function fake(
@@ -35,6 +39,8 @@ function fake(
     isActive: boolean;
     reason: string;
     createdAt: Date;
+    entityType?: string | null;
+    entityId?: string | null;
   }[] = [],
   categories: { id: string; name: string; parentId: string | null }[] = [],
 ) {
@@ -47,6 +53,7 @@ function fake(
         products.map((p) => ({
           id: p.id,
           webshopSellable: p.sellable ?? true,
+          discontinuation: p.discontinued ? { id: `d-${p.id}` } : null,
           categories: p.categoryId ? [{ categoryId: p.categoryId }] : [],
           channelListings: [
             ...(p.unasUrl
@@ -59,6 +66,10 @@ function fake(
         })),
     },
     category: { findMany: async () => categories },
+    externalReference: {
+      findMany: async () =>
+        products.filter((p) => p.linked).map((p) => ({ entityId: p.id })),
+    },
     urlRedirect: {
       findMany: async () => existing,
       createMany: async (a: { data: unknown[] }) => {
@@ -288,6 +299,135 @@ describe("ProductRedirectBackfillService", () => {
         "/Eheim-Skim -> /hu/categories/haleledelek",
         "/Normal -> /hu/termek/normal",
       ]);
+    });
+
+    /*
+      A MEGLÉVŐ SZABÁLY AZ ADATBÁZISBÓL (a betöltő leképezése): a "saját szabály" feltétel az `entityId`-t olvassa, tehát a betöltőnek át kell adnia. MI PIROSIT: ha a betöltő az `entityId`-t / `entityType`-ot
+      nem képezi le (a saját szabály sosem "saját", a termék régi címe konfliktus marad, a tartalék sosem lép életbe: ezt mérte a stage szárazfutás, 415 konfliktus, 0 tartalék); ha egy MÁS termék szabálya vagy
+      egy kézi szabály is átíródna.
+    */
+    it("a termék SAJÁT korábbi szabálya (UNAS_PRODUCT, ugyanaz az entityId, a termékoldalra) átíródik a kategóriára; más termék vagy kézi szabálya konfliktus marad", async () => {
+      const szabaly = (
+        id: string,
+        sourcePath: string,
+        extra: { reason?: string; entityId?: string | null } = {},
+      ) => ({
+        id,
+        sourcePath,
+        destinationPath: `/hu/termek/${sourcePath.slice(1).toLowerCase()}`,
+        isActive: true,
+        reason: extra.reason ?? "UNAS_PRODUCT",
+        createdAt: new Date("2026-10-08T00:00:00Z"),
+        entityType: "PRODUCT",
+        entityId: extra.entityId === undefined ? "pX" : extra.entityId,
+      });
+      const termekek: FakeProduct[] = ["p1", "p2", "p3"].map((id, i) => ({
+        id,
+        unasUrl: `/Eheim-${i + 1}`,
+        slug: `eheim-${i + 1}`,
+        sellable: false,
+        categoryId: "k2",
+      }));
+      const f = fake(
+        termekek,
+        [
+          szabaly("r1", "/Eheim-1", { entityId: "p1" }),
+          szabaly("r2", "/Eheim-2", { entityId: "masik-termek" }),
+          szabaly("r3", "/Eheim-3", { reason: "MANUAL", entityId: "p3" }),
+        ],
+        CATS,
+      );
+      const r = await service(f).run({ medusaCategories: MEDUSA }, "u1");
+      assert.equal(r.report.categoryFallback, 1);
+      assert.deepEqual(r.report.conflicts.map((c) => c.productId).sort(), [
+        "p2",
+        "p3",
+      ]);
+    });
+
+    /*
+      A VÉGLEGESEN MEGSZŰNTNEK JELÖLT TERMÉKET A TARTALÉK NEM ÍRJA ÁT (acrobot 73022): a kifutás-szabály (V4.2: a "nem kapható" lap, vagy a helyettesítő / kategória 301-e kiküldéskor) dönt róla, és a tartalék
+      ezt felülírná. MI PIROSIT: ha a betöltő a jelölőt nem olvassa (a jelölt termék is kategóriára menne); ha a jelölő a nem jelölt termékeket is kizárná; ha a kihagyás nem látszana a jelentésben; ha a kihagyott
+      termék a "kategória nélküli" listába is bekerülne.
+    */
+    it("a megszűntnek jelölt nem vetített termék a termékoldalon marad (a tartalék kihagyja, a jelentés számolja); a jelöletlen társa kategóriára megy", async () => {
+      const termekek: FakeProduct[] = [
+        {
+          id: "p1",
+          unasUrl: "/Kifutott",
+          slug: "kifutott",
+          sellable: false,
+          categoryId: "k2",
+          discontinued: true,
+        },
+        {
+          id: "p2",
+          unasUrl: "/Jelolet-Nelkuli",
+          slug: "jeloletlen",
+          sellable: false,
+          categoryId: "k2",
+        },
+      ];
+      const f = fake(termekek, [], CATS);
+      const dry = await service(f).run({ medusaCategories: MEDUSA }, "u1");
+      assert.equal(dry.report.categoryFallback, 1);
+      assert.equal(dry.report.fallbackSkippedDiscontinued, 1);
+      assert.deepEqual(dry.report.fallbackWithoutCategory, []);
+      await service(f).run(
+        { apply: true, planHash: dry.planHash, medusaCategories: MEDUSA },
+        "u1",
+      );
+      assert.deepEqual(
+        (f.created as { sourcePath: string; destinationPath: string }[])
+          .map((x) => `${x.sourcePath} -> ${x.destinationPath}`)
+          .sort(),
+        [
+          "/Jelolet-Nelkuli -> /hu/categories/haleledelek",
+          "/Kifutott -> /hu/termek/kifutott",
+        ],
+      );
+    });
+
+    /*
+      A MEDUSA-KÖTÉSŰ NEM ELADHATÓ TERMÉK LAPJA MARAD (acrobot 73026, 2a): a vetítés kivitte (piszkozat / "Már nem kapható" lap, V4.2), tehát van lapja; a tartalék csak ott kell, ahol ma nincs lap. MI PIROSIT: ha a betöltő
+      a kötést nem olvassa (a lapos termék is kategóriára menne); ha a kötés a kötetlen termékeket is kizárná; ha a kihagyás nem látszana a jelentésben.
+    */
+    it("a Medusa-kötésű nem vetített termék a termékoldalon marad (a lapja a Már nem kapható lap), a kötés nélküli kategóriára megy; a jelentés számolja", async () => {
+      const termekek: FakeProduct[] = [
+        {
+          id: "p1",
+          unasUrl: "/Van-Lapja",
+          slug: "van-lapja",
+          sellable: false,
+          categoryId: "k2",
+          linked: true,
+        },
+        {
+          id: "p2",
+          unasUrl: "/Nincs-Lapja",
+          slug: "nincs-lapja",
+          sellable: false,
+          categoryId: "k2",
+        },
+      ];
+      const f = fake(termekek, [], CATS);
+      const dry = await service(f).run({ medusaCategories: MEDUSA }, "u1");
+      assert.equal(dry.report.categoryFallback, 1);
+      assert.equal(dry.report.fallbackSkippedLinked, 1);
+      assert.equal(dry.report.fallbackSkippedDiscontinued, 0);
+      await service(f).run(
+        { apply: true, planHash: dry.planHash, medusaCategories: MEDUSA },
+        "u1",
+      );
+      assert.deepEqual(
+        (f.created as { sourcePath: string; destinationPath: string }[])
+          .map((x) => `${x.sourcePath} -> ${x.destinationPath}`)
+          .sort(),
+        [
+          "/Nincs-Lapja -> /hu/categories/haleledelek",
+          "/Van-Lapja -> /hu/termek/van-lapja",
+        ],
+      );
     });
 
     it("a kategória, ami a kirakaton nem párosítható, a jelentésben látszik", async () => {

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import type { Prisma, PrismaClient } from "@acropora/database";
 
+import { MEDUSA_PRODUCT_REFERENCE } from "../../integrations/medusa/medusa-product-link.repository.js";
 import { MemoryRedirectStore } from "./redirect-memory-store.js";
 import { normalizeRedirectPath, redirectPathLower } from "./redirect-path.js";
 import {
@@ -17,7 +18,7 @@ import {
 
 export type ProductBackfillDb = Pick<
   PrismaClient | Prisma.TransactionClient,
-  "product" | "urlRedirect" | "category"
+  "product" | "urlRedirect" | "category" | "externalReference"
 >;
 
 /**
@@ -67,12 +68,13 @@ export async function planProductRedirectsFromDb(
   options: ProductBackfillOptions = {},
 ): Promise<ProductBackfillPlan> {
   const tartalek = options.medusa !== undefined;
-  const [termekek, meglevo, kategoriak] = await Promise.all([
+  const [termekek, meglevo, kategoriak, kotesek] = await Promise.all([
     db.product.findMany({
       orderBy: { id: "asc" },
       select: {
         id: true,
         webshopSellable: true,
+        discontinuation: { select: { id: true } },
         categories: {
           where: { isPrimary: true },
           select: { categoryId: true },
@@ -102,7 +104,15 @@ export async function planProductRedirectsFromDb(
           select: { id: true, name: true, parentId: true },
         })
       : Promise.resolve([]),
+    // a Medusa-kötés: a vetített (akár piszkozat) termék oldalának LAPJA van; csak a tartalékhoz kell
+    tartalek
+      ? db.externalReference.findMany({
+          where: { ...MEDUSA_PRODUCT_REFERENCE },
+          select: { entityId: true },
+        })
+      : Promise.resolve([]),
   ]);
+  const kotott = new Set(kotesek.map((k) => k.entityId));
   const kategoriaHandle = tartalek
     ? categoryHandles(
         // a `medusa` párosítás név- és szülő-útvonalon megy: az UNAS-azonosító nem kell hozzá
@@ -121,6 +131,8 @@ export async function planProductRedirectsFromDb(
     ...(tartalek
       ? {
           webshopSellable: t.webshopSellable,
+          discontinued: t.discontinuation !== null,
+          linked: kotott.has(t.id),
           categoryPath: (() => {
             const handle = kategoriaHandle.get(
               t.categories[0]?.categoryId ?? "",
@@ -137,6 +149,9 @@ export async function planProductRedirectsFromDb(
     isActive: r.isActive,
     reason: r.reason,
     createdAt: r.createdAt,
+    // the "own rule" test (`replace` of this product's earlier rule) reads these two: selected above, so they must reach the store
+    entityType: r.entityType,
+    entityId: r.entityId,
   }));
   const { store, report } = await planRedirectBackfill(products, rules);
   const byOldPath = new Map<string, typeof products>();

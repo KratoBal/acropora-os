@@ -40,6 +40,16 @@ export interface RedirectBackfillProduct {
    * párosítható (a `medusa` képlet). Hiányzik: nincs tartalék.
    */
   categoryPath?: string | null;
+  /**
+   * A termék VÉGLEGESEN MEGSZŰNTNEK JELÖLT (`ProductDiscontinuation` sor: kézi jelölő, V4.2), helyettesítővel vagy anélkül. Az ilyen termék régi címét a kirakat saját kifutás-szabálya intézi (a "nem kapható" lap,
+   * vagy a helyettesítő / kategória 301-e a kiküldéskor, `medusa-redirect-target.policy.ts`), ezért a tartalék NEM írja át. Hiányzik: nem jelölt.
+   */
+  discontinued?: boolean;
+  /**
+   * A terméknek van MEDUSA-KÖTÉSE (`ExternalReference` MEDUSA / Product): a kirakat vetítette (akár piszkozatként), tehát a termékoldalnak LAPJA van (a nem eladható, korábban UNAS-lapos termékén a szándékos "Már nem kapható"
+   * lap, V4.2). Az ilyen termék régi címét a tartalék NEM írja át: a tartalék csak oda kell, ahol ma nincs lap (márkalap vagy 410 lenne). Hiányzik: nincs kötés.
+   */
+  linked?: boolean;
 }
 
 export interface RedirectBackfillReport {
@@ -54,6 +64,10 @@ export interface RedirectBackfillReport {
   categoryFallback: number;
   /** Nem vetített termék, aminek nincs párosítható kategóriája: a szabály (ha van) a nem létező termékoldalra mutat, ezek az azonosítók. */
   fallbackWithoutCategory: string[];
+  /** Nem vetített, kategóriával bíró, de VÉGLEGESEN MEGSZŰNTNEK JELÖLT termék: a tartalék kihagyta, a kifutás-szabály dönt róla. */
+  fallbackSkippedDiscontinued: number;
+  /** Nem vetített, kategóriával bíró, de MEDUSA-KÖTÉSŰ (van lapja, a "Már nem kapható" lap) termék: a tartalék kihagyta, a lap marad. */
+  fallbackSkippedLinked: number;
   conflicts: { productId: string; source: string; existing: string }[];
   refused: { productId: string; kind: string; message: string }[];
   invariantViolations: RedirectRule[];
@@ -74,6 +88,8 @@ export async function planRedirectBackfill(
     spdPaths: 0,
     categoryFallback: 0,
     fallbackWithoutCategory: [],
+    fallbackSkippedDiscontinued: 0,
+    fallbackSkippedLinked: 0,
     conflicts: [],
     refused: [],
     invariantViolations: [],
@@ -89,7 +105,16 @@ export async function planRedirectBackfill(
       KATEGÓRIA oldalára mutat. Csak ha a tartalék be van kapcsolva (a hívó megadta a kategória útját), és a termék kifejezetten nem vetített.
     */
     const tartalek =
-      p.webshopSellable === false && p.categoryPath ? p.categoryPath : null;
+      p.webshopSellable === false &&
+      p.categoryPath &&
+      !p.discontinued &&
+      !p.linked
+        ? p.categoryPath
+        : null;
+    if (p.webshopSellable === false && p.categoryPath) {
+      if (p.discontinued) report.fallbackSkippedDiscontinued += 1;
+      else if (p.linked) report.fallbackSkippedLinked += 1;
+    }
     // a nem vetített, kategória nélküli termék a jelentésben látszik akkor is, ha a slugja hiányzik (mindkét listán): nem csendes kimaradás
     if (
       p.webshopSellable === false &&
@@ -166,6 +191,8 @@ export function describeRedirectBackfill(r: RedirectBackfillReport): string {
     `Termek: ${r.products}; regi cim nelkul: ${r.withoutOldUrl}; webshop-slug nelkul: ${r.withoutWebshopSlug.length}`,
     `Uj szabaly: ${r.created} (ebbol /spd/ cim: ${r.spdPaths}); valtozatlan: ${r.unchanged}; atirt korabbi cel (lanc-osszevonas): ${r.repointed}`,
     `Nem vetitett termek, a regi cim a KATEGORIA oldalara mutat (uj vagy atirt): ${r.categoryFallback}; nem vetitett, de kategoria nelkul (a szabaly a nem letezo termekoldalra mutat): ${r.fallbackWithoutCategory.length}`,
+    `Nem vetitett, de veglegesen megszuntnek jelolt (a kifutas-szabaly dont, a tartalek kihagyta): ${r.fallbackSkippedDiscontinued}`,
+    `Nem vetitett, de Medusa-kotesu (van lapja, a "Mar nem kaphato" lap marad; a tartalek kihagyta): ${r.fallbackSkippedLinked}`,
     `Elteroen mar meglevo (nem irtuk felul): ${r.conflicts.length}; elutasitva (kor, kisbetus utkozes, ervenytelen): ${r.refused.length}`,
     `Invarians (aktiv cel, ami forras): ${r.invariantViolations.length}`,
     ...r.withoutWebshopSlug.map((id) => `  slug nelkul: ${id}`),
