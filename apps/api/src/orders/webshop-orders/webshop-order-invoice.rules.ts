@@ -20,6 +20,7 @@ import {
 
 import {
   orderCreditsOf,
+  type GiftCardInvoiceShape,
   type LoyaltyInvoiceShape,
 } from "./webshop-order-credits.rules.js";
 import type {
@@ -48,6 +49,44 @@ import {
 
 /** A rendelés vázlatának azonosítója: egy rendeléshez egy vázlat, a dupla kattintás ugyanazt kapja. */
 export const invoiceDraftIdOf = (orderId: string) => `webshop-${orderId}`;
+
+/**
+ * THE GIFT CARD LINE (card fc2b3d19, S5): the shop marks a bought card's line with this kind (commerce `GIFT_CARD_LINE_KIND`,
+ * `gift-card-purchase.ts`). A card's cart holds nothing else (commerce `gift-card-purchase-guards.ts`), so a card's order is all
+ * card lines; a mix is refused here too, since it is not known which document it would get.
+ */
+export const GIFT_CARD_LINE_KIND = "gift_card";
+
+export type GiftCardSale = "none" | "sale" | "mixed";
+
+/**
+ * THE DAY A SOLD CARD'S MONEY CAME IN (barracuda on #3489): an advance is fulfilled when it is received, and a card is captured at
+ * its purchase, while its document is issued from the order page, maybe days later. The earliest capture of the order's payment,
+ * as a Budapest day; `null` while nothing is captured.
+ */
+export function capturedDayOf(
+  order: Pick<MedusaOrderDetailRow, "payment_collections">,
+): string | null {
+  const times = (
+    primaryPaymentCollection(order.payment_collections)?.payments ?? []
+  )
+    .map((payment) => payment.captured_at)
+    .filter((at): at is string => typeof at === "string" && at.length > 0)
+    .map((at) => new Date(at))
+    .filter((at) => !Number.isNaN(at.getTime()))
+    .sort((a, b) => a.getTime() - b.getTime());
+  return times.length ? budapestDayKey(times[0]!) : null;
+}
+
+export function giftCardSaleOf(
+  order: Pick<MedusaOrderDetailRow, "items">,
+): GiftCardSale {
+  const items = order.items ?? [];
+  const cards = items.filter(
+    (item) => item.metadata?.acropora_line_item_kind === GIFT_CARD_LINE_KIND,
+  ).length;
+  return cards === 0 ? "none" : cards === items.length ? "sale" : "mixed";
+}
 
 /** A rendelés szállítólevelének azonosítója: rendelésenként egy, mint a számláé. */
 export const proformaDraftIdOf = (orderId: string) =>
@@ -599,9 +638,30 @@ export function invoiceDraftOf(
      * and due on that day: the money is in, nothing is left to pay.
      */
     paidOn?: string;
+    /** A gift card sale's document (S5): an advance invoice or an invoice, see `GIFT_CARD_INVOICE_SHAPE`. */
+    giftCardShape?: GiftCardInvoiceShape;
   },
 ): InvoiceDraftResult {
   const currency = (order.currency_code ?? "huf").toUpperCase();
+  const giftCardSale = giftCardSaleOf(order);
+  if (giftCardSale === "mixed")
+    return {
+      ok: false,
+      message:
+        "A rendelésen ajándékkártya és áru is áll. Ilyen rendelést a webshop nem enged, és nem tudjuk, melyik bizonylat járna rá: a számla nem készül el.",
+    };
+  // a gift card sold under the advance shape is an advance invoice of the card's amount (S5); its line says so
+  const giftCardAdvance =
+    giftCardSale === "sale" && (input.giftCardShape ?? "advance") === "advance";
+  // a sold card's document is fulfilled and due on the day its money was taken, not the day it is issued (barracuda on #3489)
+  const captured = giftCardSale === "sale" ? capturedDayOf(order) : null;
+  if (giftCardSale === "sale" && !captured && !input.paidOn)
+    return {
+      ok: false,
+      message:
+        "Az ajándékkártya árát a bankkártyáról még nem vonták le, ezért a bizonylata nem állítható ki: előbb a fizetésnek kell beérkeznie.",
+    };
+  const paidOn = input.paidOn ?? captured ?? undefined;
   const lines: BillingDocumentLineInput[] = [];
   const itemParts: { rate: number; gross: number }[] = [];
   let invoiceGross = 0;
@@ -640,7 +700,9 @@ export function invoiceDraftOf(
     itemParts.push({ rate: Number(rate), gross: Number(amounts.grossAmount) });
     lines.push({
       productId: null,
-      description: source.description,
+      description: giftCardAdvance
+        ? `Előleg: ${source.description} (egycélú utalvány)`
+        : source.description,
       quantity: String(source.quantity),
       unit: "db",
       unitNet: amounts.unitNet,
@@ -681,18 +743,19 @@ export function invoiceDraftOf(
     ok: true,
     difference,
     draft: {
+      // the card sale's advance invoice keeps the order's invoice id: one document per order, whichever type (S5)
       id: invoiceDraftIdOf(order.id),
-      documentType: "INVOICE",
+      documentType: giftCardAdvance ? "ADVANCE_INVOICE" : "INVOICE",
       invoiceFormat: "ELECTRONIC",
       customerId: input.customerId,
-      fulfillmentDate: input.paidOn ?? today,
+      fulfillmentDate: paidOn ?? today,
       // A HATÁRIDŐ (Balázs, 2026-11-11 12:07 és 12:10 UTC): bankkártyás (Stripe) rendelésnél a Számlázás gombra a Stripe levonja az
       // összeget, és a számla kelte, a teljesítés napja ÉS a fizetési határidő UGYANAZ a nap: a kiállítás napja (ahogy eddig). Minden
       // más fizetési módnál (előreutalás, utánvét ...) a kiállítás napja + 8 nap, a vevő saját napjaitól függetlenül. A nap Budapest
       // szerint számít, mint a díjbekérőnél.
       // A paid transfer's invoice (S1) is due the day the money came in.
       dueDate:
-        input.paidOn ??
+        paidOn ??
         (paymentMethod === CARD_PAYMENT_METHOD
           ? today
           : budapestDayKey(

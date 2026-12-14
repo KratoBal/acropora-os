@@ -14,6 +14,7 @@ import {
   huBase,
 } from "../../partner-duplicates/partner-duplicate-groups.js";
 import {
+  invoiceDraftIdOf,
   WEBSHOP_ADVANCE_TAG,
   tagsWithAdvance,
   type OrderTaxKey,
@@ -340,6 +341,10 @@ export class WebshopOrdersRepository {
         sourceType: "WEBSHOP_ORDER",
         sourceId: { in: orderIds },
         documentType,
+        // a gift card sale's advance invoice (S5) is the order's own invoice, not an advance of the S4 chain: not listed here
+        ...(documentType === "ADVANCE_INVOICE"
+          ? { id: { notIn: orderIds.map(invoiceDraftIdOf) } }
+          : {}),
       },
       select: { id: true, sourceId: true, status: true, invoiceNumber: true },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
@@ -359,19 +364,52 @@ export class WebshopOrdersRepository {
    * THE DOCUMENT THAT INVOICES THE ORDER (card d31a66a3, S4): its invoice, or, after an advance, its ISSUED final invoice. The
    * invoice step, the parcel's release, the delivery note and the list read the order's invoice from here, so an OS-issued
    * final invoice closes them as an invoice does (the OS's own documents are not linked back from the feed, S2). A final
-   * invoice draft does not count: until it is issued the order is not invoiced. The advance invoice never counts here.
+   * invoice draft does not count: until it is issued the order is not invoiced. An S4 advance invoice never counts here; a gift
+   * card sale's advance invoice (S5) does, in any status, since it is that order's invoice (`giftCardSaleInvoices`).
    */
   async settlingInvoices(
     orderIds: string[],
   ): Promise<Map<string, WebshopOrderInvoiceRow>> {
-    const [invoices, finals] = await Promise.all([
+    const [invoices, finals, giftCardSales] = await Promise.all([
       this.invoices(orderIds),
       this.invoices(orderIds, "FINAL_INVOICE"),
+      this.giftCardSaleInvoices(orderIds),
     ]);
     const result = new Map(invoices);
+    for (const [orderId, row] of giftCardSales)
+      if (!result.has(orderId)) result.set(orderId, row);
     for (const [orderId, row] of finals)
       if (!result.has(orderId) && row.status === "ISSUED")
         result.set(orderId, row);
+    return result;
+  }
+
+  /**
+   * A GIFT CARD SALE'S ADVANCE INVOICE (card fc2b3d19, S5): the order's own invoice id (`invoiceDraftIdOf`) as an advance invoice.
+   * It is the order's invoice (`settlingInvoices`, the invoice step), and it is not an advance of the S4 chain (`invoices`). Any
+   * status, as the order's invoice is read: a draft shows as a draft.
+   */
+  async giftCardSaleInvoices(
+    orderIds: string[],
+  ): Promise<Map<string, WebshopOrderInvoiceRow>> {
+    if (!orderIds.length) return new Map();
+    const rows = await prisma.invoice.findMany({
+      where: {
+        id: { in: orderIds.map(invoiceDraftIdOf) },
+        sourceType: "WEBSHOP_ORDER",
+        sourceId: { in: orderIds },
+        documentType: "ADVANCE_INVOICE",
+      },
+      select: { id: true, sourceId: true, status: true, invoiceNumber: true },
+    });
+    const result = new Map<string, WebshopOrderInvoiceRow>();
+    for (const row of rows)
+      if (row.sourceId)
+        result.set(row.sourceId, {
+          id: row.id,
+          status: row.status as BillingDocumentStatus,
+          number: row.invoiceNumber,
+        });
     return result;
   }
 

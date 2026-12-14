@@ -19,6 +19,7 @@ import {
   tagsWithAdvance,
   WEBSHOP_ADVANCE_TAG,
   customerKeyOf,
+  giftCardSaleOf,
   invoiceDraftOf,
   invoiceRefusal,
   newCustomerOf,
@@ -1063,5 +1064,183 @@ describe("a cancelled webshop order", () => {
 
   it("the order is read with Medusa's own state", () => {
     assert.ok(ORDER_DETAIL_FIELDS.split(",").includes("status"));
+  });
+});
+
+/*
+  A KÁRTYA ELADÁSA (kártya fc2b3d19, S5; az A változat, acrobot 72148). MI PIROSÍT: a kártya eladása rendes számla lesz az
+  előlegszámla helyett; a vázlat azonosítója nem a rendelésé (két bizonylat jöhetne egy rendelésre); a sor nem mondja, hogy előleg;
+  a vegyes rendelésre mégis készül vázlat; egy áru-rendelés alakja megváltozik.
+*/
+describe("ajándékkártya eladása (S5)", () => {
+  const card = (over: Record<string, unknown> = {}) => ({
+    id: "gc1",
+    title: "Ajándékkártya",
+    product_title: "Ajándékkártya",
+    variant_title: null,
+    variant_sku: null,
+    quantity: 1,
+    unit_price: 5000,
+    is_tax_inclusive: true,
+    total: 5000,
+    metadata: { acropora_line_item_kind: "gift_card" },
+    tax_lines: rate(27),
+    ...over,
+  });
+  // the stage order #175 (acrobot 72065): one card, 5 000 Ft, 27%, paid by Stripe
+  // captured 2026-10-03 22:30 UTC: already 10-04 in Budapest, two days before NOW (10-05 23:30 Budapest)
+  const CAPTURED_AT = "2026-10-03T22:30:00.000Z";
+  const cardOrder = (
+    items = [card()],
+    capturedAt: string | null = CAPTURED_AT,
+  ) =>
+    order({
+      id: "order_175",
+      display_id: 175,
+      total: 5000,
+      subtotal: 5000,
+      shipping_total: 0,
+      items: items as MedusaOrderDetailRow["items"],
+      shipping_methods: [],
+      payment_collections: [
+        {
+          status: "captured",
+          amount: 5000,
+          authorized_amount: 5000,
+          captured_amount: 5000,
+          refunded_amount: 0,
+          payments: [
+            {
+              id: "pay_s",
+              provider_id: "pp_stripe_stripe",
+              data: null,
+              captured_at: capturedAt,
+            },
+          ],
+        },
+      ],
+    });
+
+  it("a kártya-rendelés eladás, az áru-rendelés nem, a kettő keverve vegyes", () => {
+    assert.equal(giftCardSaleOf(cardOrder()), "sale");
+    assert.equal(giftCardSaleOf(order()), "none");
+    assert.equal(
+      giftCardSaleOf({
+        items: [
+          ...(order().items ?? []),
+          card(),
+        ] as MedusaOrderDetailRow["items"],
+      }),
+      "mixed",
+    );
+    assert.equal(giftCardSaleOf({ items: [] }), "none");
+  });
+
+  it("az előleg-alakban előlegszámla a rendelés saját azonosítóján, 27%, előleg-sorral", () => {
+    const result = invoiceDraftOf(cardOrder(), {
+      customerId: "c1",
+      now: NOW,
+      giftCardShape: "advance",
+    });
+    assert.ok(result.ok, result.ok ? "" : result.message);
+    assert.equal(result.draft.documentType, "ADVANCE_INVOICE");
+    assert.equal(result.draft.id, "webshop-order_175");
+    assert.deepEqual(
+      result.draft.lines.map((line) => [line.description, line.vatRatePercent]),
+      [["Előleg: Ajándékkártya (egycélú utalvány)", "27"]],
+    );
+    assert.equal(grossOf(result.draft.lines), 5000);
+  });
+
+  it("a teljesítés és a határidő a pénz levonásának budapesti napja, nem a kiállításé (barracuda, #3489)", () => {
+    const result = invoiceDraftOf(cardOrder(), { customerId: "c1", now: NOW });
+    assert.ok(result.ok);
+    assert.equal(result.draft.fulfillmentDate, "2026-10-04");
+    assert.equal(result.draft.dueDate, "2026-10-04");
+  });
+
+  it("levonás nélkül nincs bizonylat, és a mondat megmondja, mire vár", () => {
+    const result = invoiceDraftOf(cardOrder([card()], null), {
+      customerId: "c1",
+      now: NOW,
+    });
+    assert.equal(result.ok, false);
+    assert.match(result.ok ? "" : result.message, /még nem vonták le/);
+  });
+
+  it("egy áru-rendelés napja változatlanul a kiállításé, akkor is, ha a fizetésen capture-idő áll", () => {
+    const goods = order({
+      payment_collections: [
+        {
+          status: "captured",
+          amount: 26840,
+          authorized_amount: 26840,
+          captured_amount: 26840,
+          refunded_amount: 0,
+          payments: [
+            {
+              id: "pay_g",
+              provider_id: "pp_stripe_stripe",
+              data: null,
+              captured_at: CAPTURED_AT,
+            },
+          ],
+        },
+      ],
+    });
+    const result = invoiceDraftOf(goods, { customerId: "c1", now: NOW });
+    assert.ok(result.ok, result.ok ? "" : result.message);
+    assert.equal(result.draft.fulfillmentDate, "2026-10-05");
+  });
+
+  it("az alapértelmezett alak az előleg", () => {
+    const result = invoiceDraftOf(cardOrder(), { customerId: "c1", now: NOW });
+    assert.ok(result.ok);
+    assert.equal(result.draft.documentType, "ADVANCE_INVOICE");
+  });
+
+  it("az utalvány-alakban rendes számla, a sor a webshop neve", () => {
+    const result = invoiceDraftOf(cardOrder(), {
+      customerId: "c1",
+      now: NOW,
+      giftCardShape: "voucher",
+    });
+    assert.ok(result.ok);
+    assert.equal(result.draft.documentType, "INVOICE");
+    assert.equal(result.draft.lines[0]!.description, "Ajándékkártya");
+  });
+
+  it("a vegyes rendelésre nem készül vázlat, és a mondat megmondja, miért", () => {
+    const mixed = cardOrder([card(), ...(order().items ?? [])] as never);
+    const result = invoiceDraftOf(mixed, { customerId: "c1", now: NOW });
+    assert.equal(result.ok, false);
+    assert.match(
+      result.ok ? "" : result.message,
+      /ajándékkártya és áru is áll/,
+    );
+  });
+
+  it("ÁFA-kulcs nélküli kártya-sor: a megnevezett hiba áll, a tétel nevével", () => {
+    const result = invoiceDraftOf(cardOrder([card({ tax_lines: [] })]), {
+      customerId: "c1",
+      now: NOW,
+    });
+    assert.equal(result.ok, false);
+    assert.match(result.ok ? "" : result.message, /„Ajándékkártya”/);
+  });
+
+  it("egy áru-rendelés változatlanul rendes számla, előleg-szó nélkül", () => {
+    const result = invoiceDraftOf(order(), {
+      customerId: "c1",
+      now: NOW,
+      giftCardShape: "advance",
+    });
+    assert.ok(result.ok);
+    assert.equal(result.draft.documentType, "INVOICE");
+    assert.ok(
+      result.draft.lines.every(
+        (line) => !line.description.startsWith("Előleg"),
+      ),
+    );
   });
 });

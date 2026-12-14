@@ -125,6 +125,8 @@ function setup(
     draftLines?: { vatRatePercent: string; unitNet: string }[];
     /** Medusa's own order state (barracuda N3a). */
     orderStatus?: string;
+    /** The gift card sale's advance invoice on the order's invoice id (S5); absent: none. */
+    giftCardSale?: WebshopOrderInvoiceRow;
   } = {},
 ) {
   const calls: string[] = [];
@@ -133,7 +135,7 @@ function setup(
       calls.push("source");
       const order = over.provider
         ? {
-            ...ORDER,
+            ...(over.orderOverride ?? ORDER),
             payment_collections: [
               {
                 payments: [],
@@ -175,6 +177,8 @@ function setup(
         : type === "FINAL_INVOICE"
           ? new Map(over.finalInvoice ? [[ids[0]!, over.finalInvoice]] : [])
           : new Map(over.invoice ? [[ids[0]!, over.invoice]] : []),
+    giftCardSaleInvoices: async (ids: string[]) =>
+      new Map(over.giftCardSale ? [[ids[0]!, over.giftCardSale]] : []),
     balanceReceipts: async (ids: string[]) =>
       new Map(
         over.balance
@@ -285,7 +289,11 @@ function setup(
         grossAmount: over.gross ?? "18900.00",
       },
     }) as BillingDocumentDetail;
-  const drafts: { fulfillmentDate: string; dueDate: string }[] = [];
+  const drafts: {
+    fulfillmentDate: string;
+    dueDate: string;
+    documentType?: string;
+  }[] = [];
   const documents = {
     advanceFromProforma: async (proformaId: string) => {
       calls.push(`advance from ${proformaId}`);
@@ -297,6 +305,7 @@ function setup(
       sourceId: string;
       fulfillmentDate: string;
       dueDate: string;
+      documentType: string;
     }) => {
       calls.push(
         `create draft ${input.id} for ${input.customerId} from ${input.sourceId}`,
@@ -304,6 +313,10 @@ function setup(
       drafts.push({
         fulfillmentDate: input.fulfillmentDate,
         dueDate: input.dueDate,
+        // only a gift card sale's type is recorded (S5): every other draft is an invoice, and the old expectations stay as they were
+        ...(input.documentType === "INVOICE"
+          ? {}
+          : { documentType: input.documentType }),
       });
       return doc(input.id);
     },
@@ -1221,5 +1234,99 @@ describe("the final invoice on the balance (S4)", () => {
     await service.issueFinal("order_38", USER, NOW);
     assert.ok(!calls.some((call) => call.startsWith("issue ")));
     assert.ok(!calls.some((call) => call.startsWith("final from")));
+  });
+});
+
+/*
+  A KÁRTYA ELADÁSÁNAK BIZONYLATA (kártya fc2b3d19, S5; az A változat, acrobot 72148). MI PIROSÍT: a kártya-rendelésre rendes számla
+  vázlata készül; egy kiállított eladási előlegszámla mellé új vázlat jön (a számla-lekérdezés nem látja); egy utalásos kártya-rendelés
+  partnert vagy vázlatot hoz létre.
+*/
+describe("WebshopOrderInvoiceService: a gift card sale (S5)", () => {
+  const CARD_ORDER = {
+    ...ORDER,
+    id: "order_175",
+    display_id: 175,
+    total: 5000,
+    subtotal: 5000,
+    items: [
+      {
+        id: "gc1",
+        title: "Ajándékkártya",
+        product_title: "Ajándékkártya",
+        variant_title: null,
+        variant_sku: null,
+        quantity: 1,
+        unit_price: 5000,
+        is_tax_inclusive: true,
+        total: 5000,
+        metadata: { acropora_line_item_kind: "gift_card" },
+        tax_lines: [{ rate: 27 }],
+      },
+    ],
+    // the card's money is taken at its purchase (barracuda on #3489): the document is fulfilled that day
+    payment_collections: [
+      {
+        status: "captured",
+        amount: 5000,
+        authorized_amount: 5000,
+        captured_amount: 5000,
+        refunded_amount: 0,
+        payments: [
+          {
+            id: "pay_s",
+            provider_id: "pp_stripe_stripe",
+            data: null,
+            captured_at: "2026-10-03T08:00:00.000Z",
+          },
+        ],
+      },
+    ],
+  } as MedusaOrderDetailRow;
+
+  it("a card order gets one advance invoice draft on the order's invoice id, and it is issued", async () => {
+    const { calls, drafts, service } = setup({ orderOverride: CARD_ORDER });
+    await service.issue("order_175", USER, NOW);
+    assert.deepEqual(drafts, [
+      {
+        fulfillmentDate: "2026-10-03",
+        dueDate: "2026-10-03",
+        documentType: "ADVANCE_INVOICE",
+      },
+    ]);
+    assert.deepEqual(calls.slice(-3), [
+      "create draft webshop-order_175 for cust_new from order_175",
+      "issue webshop-order_175 2026-10-05T12:00:01.000Z",
+      "detail order_175",
+    ]);
+  });
+
+  it("an issued sale advance invoice is the order's invoice: returned, not issued again", async () => {
+    const { calls, service } = setup({
+      orderOverride: CARD_ORDER,
+      giftCardSale: {
+        id: "webshop-order_175",
+        status: "ISSUED",
+        number: "E-ELO-1",
+      },
+    });
+    await service.issue("order_175", USER, NOW);
+    assert.deepEqual(calls, ["detail order_175"]);
+  });
+
+  it("a card order paid by transfer is refused before any partner or draft", async () => {
+    const { calls, service } = setup({
+      orderOverride: CARD_ORDER,
+      provider: "pp_acropora_transfer",
+      receipt: { amount: "5000.0000" },
+    });
+    await assert.rejects(service.issue("order_175", USER, NOW), {
+      status: 409,
+      message: /csak bankkártyával/,
+    });
+    assert.ok(
+      calls.every((call) => !call.startsWith("create")),
+      calls.join(", "),
+    );
   });
 });

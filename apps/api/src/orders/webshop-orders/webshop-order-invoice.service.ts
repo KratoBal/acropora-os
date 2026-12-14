@@ -43,6 +43,7 @@ import {
   deliveryNoteDraftOf,
   cancelledOrderOf,
   cancelledOrderRefusal,
+  giftCardSaleOf,
   invoiceDraftOf,
   invoiceRefusal,
   newCustomerOf,
@@ -52,7 +53,10 @@ import {
   proformaDraftOf,
   proformaRefusal,
 } from "./webshop-order-invoice.rules.js";
-import { loyaltyInvoiceShapeOf } from "./webshop-order-credits.rules.js";
+import {
+  GIFT_CARD_INVOICE_SHAPE,
+  loyaltyInvoiceShapeOf,
+} from "./webshop-order-credits.rules.js";
 import {
   BANK_TRANSFER_PROVIDER_ID,
   orderPaymentProviderId,
@@ -621,7 +625,10 @@ export class WebshopOrderInvoiceService {
   > {
     this.requireIssuing();
 
-    const existing = (await this.repository.invoices([orderId])).get(orderId);
+    // a gift card sale's document is an advance invoice on the order's invoice id (S5): it is this order's invoice too
+    const existing =
+      (await this.repository.invoices([orderId])).get(orderId) ??
+      (await this.repository.giftCardSaleInvoices([orderId])).get(orderId);
     if (existing?.status === "ISSUED") return { kind: "issued" };
     if (existing?.status === "ISSUING")
       throw new ConflictException(
@@ -641,6 +648,11 @@ export class WebshopOrderInvoiceService {
       ) === BANK_TRANSFER_PROVIDER_ID
         ? await this.paidTransfer(orderId, "whole")
         : null;
+    // a gift card is sold for a bank card only (Balázs, 2026-12-12 17:36 UTC): a transfer's invoice rules do not know its advance
+    if (paid && giftCardSaleOf(order) !== "none")
+      throw new ConflictException(
+        "Ajándékkártyát csak bankkártyával lehet venni: ennek az utalásos rendelésnek a számlája nem állítható ki, nézd meg, hogyan jött létre.",
+      );
 
     /*
       A NAV ÁLTAL ISMERETLEN VAGY HIBÁS ALAKÚ ADÓSZÁMRA NEM ÁLLÍTUNK KI SZÁMLÁT (kártya c977aed2, P2). A vevő létrehozása ELŐTT áll: egy hibás adószámmal ne maradjon utána OS-partner. A kirakat pénztára a céges vásárlás adószámát
@@ -660,6 +672,7 @@ export class WebshopOrderInvoiceService {
       customerId,
       now,
       loyaltyShape: loyaltyInvoiceShapeOf(),
+      giftCardShape: GIFT_CARD_INVOICE_SHAPE,
       ...(paid ? { paidOn: paid.receivedOn } : {}),
     });
     if (!draft.ok) throw new UnprocessableEntityException(draft.message);
