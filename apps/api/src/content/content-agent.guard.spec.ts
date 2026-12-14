@@ -175,7 +175,13 @@ describe("a szűk szerep határa", () => {
     assert.equal(jogok.includes(PERMISSIONS.CONTENT_APPROVE), false);
     assert.equal(jogok.includes(PERMISSIONS.CONTENT_MANAGE), true);
     assert.equal(jogok.includes(PERMISSIONS.CONTENT_VIEW), true);
+    // A MEDIATAR NEZESE (Balazs, 2026-12-14, fd0ef709): csak a nezes, a
+    // cimkezes, a megosztas es a feltoltes nem.
+    assert.equal(jogok.includes(PERMISSIONS.MEDIATAR_VIEW), true);
+    assert.equal(jogok.includes(PERMISSIONS.MEDIATAR_TAG), false);
+    assert.equal(jogok.includes(PERMISSIONS.MEDIATAR_SHARE), false);
+    assert.equal(jogok.includes(PERMISSIONS.MEDIATAR_UPLOAD), false);
     // ES SEMMI MAS: a szam az, ami megfogja a kesobbi bovitest.
-    assert.equal(jogok.length, 2);
+    assert.equal(jogok.length, 3);
   });
 });

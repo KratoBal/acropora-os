@@ -563,8 +563,20 @@ const BASE_ROLE_PERMISSIONS: Readonly<Record<UserRole, readonly Permission[]>> =
      * tartalom-nézetek olvasását engedi, nem csak a sajátokét. A saját-szűrés a
      * szerzői nézet tulajdonsága, nem a jogosultságé -- ezt itt kimondjuk, hogy
      * ne látszódjon szűkebbnek, mint amilyen.
+     *
+     * A `MEDIATAR_VIEW` 2026-12-14 óta benne van (Balázs, kártya fd0ef709): a
+     * tartalomhoz a Mediatár képeit is látnia kell. CSAK a nézés: a
+     * `MEDIATAR_TAG`, a `MEDIATAR_SHARE` és a `MEDIATAR_UPLOAD` nem. A
+     * `MEDIATAR_VIEW` önmagában néhány írást is nyit (projekt létrehozása és
+     * szerkesztése, kép csatolása egy rekordhoz, saját súgószöveg): ezek a
+     * vezérlőkön ezzel az egy joggal állnak, és a csatolásnál a rekord
+     * fajtájának joga is kell.
      */
-    CONTENT_AGENT: [PERMISSIONS.CONTENT_VIEW, PERMISSIONS.CONTENT_MANAGE],
+    CONTENT_AGENT: [
+      PERMISSIONS.CONTENT_VIEW,
+      PERMISSIONS.CONTENT_MANAGE,
+      PERMISSIONS.MEDIATAR_VIEW,
+    ],
 
     /**
      * PARTNERHEZ KOTOTT SZERVIZES FIÓK.
