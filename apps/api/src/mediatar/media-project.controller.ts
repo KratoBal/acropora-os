@@ -15,6 +15,7 @@ import { PERMISSIONS, type AuthenticatedUser } from "@acropora/types";
 import { CurrentUser } from "../auth/decorators/current-user.decorator.js";
 import { RequirePermissions } from "../auth/decorators/require-permissions.decorator.js";
 import { requireInternalWriter } from "../worksheets/worksheet-internal-write.js";
+import { refuseMachineWriter } from "./machine-role-write.js";
 import {
   MediaProjectAssetsQueryDto,
   MediaProjectCreateDto,
@@ -52,6 +53,7 @@ export class MediaProjectController {
     @CurrentUser() user: AuthenticatedUser,
     @Res({ passthrough: true }) response?: { status(code: number): unknown },
   ) {
+    refuseMachineWriter(user, LIBRARY);
     requireInternalWriter(user, LIBRARY);
     const result = await this.service.create(input, user.id);
     if (!result.created) response?.status(200);
@@ -72,6 +74,7 @@ export class MediaProjectController {
     @Body() input: MediaProjectUpdateDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
+    refuseMachineWriter(user, LIBRARY);
     requireInternalWriter(user, LIBRARY);
     return this.service.update(id, input, user.id);
   }
@@ -92,6 +95,7 @@ export class MediaProjectController {
     @Param("id") id: string,
     @CurrentUser() user: AuthenticatedUser,
   ) {
+    refuseMachineWriter(user, LIBRARY);
     requireInternalWriter(user, LIBRARY);
     return this.service.makeNasFolder(id, user.id);
   }
