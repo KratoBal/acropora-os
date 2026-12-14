@@ -20,6 +20,10 @@ interface FakeProduct {
   id: string;
   unasUrl: string | null;
   slug: string | null;
+  /** A kirakat-vetítés: `false`, ha nincs a kirakaton (Inquire / base 3). Hiányzik: vetített. */
+  sellable?: boolean;
+  /** Az elsődleges (UNAS-tükör) kategória azonosítója, ha van. */
+  categoryId?: string;
 }
 
 function fake(
@@ -32,6 +36,7 @@ function fake(
     reason: string;
     createdAt: Date;
   }[] = [],
+  categories: { id: string; name: string; parentId: string | null }[] = [],
 ) {
   const writes: string[] = [];
   const created: unknown[] = [];
@@ -41,6 +46,8 @@ function fake(
       findMany: async () =>
         products.map((p) => ({
           id: p.id,
+          webshopSellable: p.sellable ?? true,
+          categories: p.categoryId ? [{ categoryId: p.categoryId }] : [],
           channelListings: [
             ...(p.unasUrl
               ? [{ channel: "UNAS", productUrl: p.unasUrl, slug: null }]
@@ -51,6 +58,7 @@ function fake(
           ],
         })),
     },
+    category: { findMany: async () => categories },
     urlRedirect: {
       findMany: async () => existing,
       createMany: async (a: { data: unknown[] }) => {
@@ -215,5 +223,83 @@ describe("ProductRedirectBackfillService", () => {
       UnprocessableEntityException,
     );
     assert.equal(f.writes.includes("createMany"), false);
+  });
+
+  /*
+    A NEM VETÍTETT TERMÉK TARTALÉKA (acrobot 72720, B): a `medusaCategories` lista megadásával a nem eladható (Inquire / base 3) termék régi címe az
+    elsődleges kategória kirakat-oldalára mutat. MI PIROSIT: ha a lista nélkül változna a terv; ha a lista a lenyomatba nem számítana (az apply más listával
+    átmenne); ha a kategória a név- és szülő-útvonal helyett máshogy párosulna; ha az írás nem a kategória-oldalt írná.
+  */
+  describe("a nem vetített termék tartaléka", () => {
+    const CATS = [
+      { id: "k1", name: "Eledelek", parentId: null },
+      { id: "k2", name: "Haleledelek", parentId: "k1" },
+    ];
+    const MEDUSA = [
+      { handle: "eledelek", name: "Eledelek", parent: null },
+      { handle: "haleledelek", name: "Haleledelek", parent: "eledelek" },
+    ];
+    const TERMEKEK: FakeProduct[] = [
+      {
+        id: "p1",
+        unasUrl: "/Eheim-Skim",
+        slug: "eheim-skim",
+        sellable: false,
+        categoryId: "k2",
+      },
+      {
+        id: "p2",
+        unasUrl: "/Normal",
+        slug: "normal",
+        sellable: true,
+        categoryId: "k2",
+      },
+    ];
+
+    it("lista nélkül a régi terv (mindkettő termékoldalra), listával a nem vetített a kategóriára", async () => {
+      const regi = await service(fake(TERMEKEK, [], CATS)).run({}, "u1");
+      assert.equal(regi.report.categoryFallback, 0);
+      const uj = await service(fake(TERMEKEK, [], CATS)).run(
+        { medusaCategories: MEDUSA },
+        "u1",
+      );
+      assert.equal(uj.report.categoryFallback, 1);
+      assert.notEqual(uj.planHash, regi.planHash);
+    });
+
+    it("az írás a lenyomattal ÉS ugyanazzal a listával megy, és a kategória-oldalt írja; lista nélkül 409", async () => {
+      const f = fake(TERMEKEK, [], CATS);
+      const dry = await service(f).run({ medusaCategories: MEDUSA }, "u1");
+      await assert.rejects(
+        service(f).run({ apply: true, planHash: dry.planHash }, "u1"),
+        ConflictException,
+      );
+      const r = await service(f).run(
+        { apply: true, planHash: dry.planHash, medusaCategories: MEDUSA },
+        "u1",
+      );
+      assert.equal(r.applied, true);
+      const celok = (
+        f.created as { sourcePath: string; destinationPath: string }[]
+      )
+        .map((x) => `${x.sourcePath} -> ${x.destinationPath}`)
+        .sort();
+      assert.deepEqual(celok, [
+        "/Eheim-Skim -> /hu/categories/haleledelek",
+        "/Normal -> /hu/termek/normal",
+      ]);
+    });
+
+    it("a kategória, ami a kirakaton nem párosítható, a jelentésben látszik", async () => {
+      const r = await service(fake(TERMEKEK, [], CATS)).run(
+        {
+          medusaCategories: [
+            { handle: "eledelek", name: "Eledelek", parent: null },
+          ],
+        },
+        "u1",
+      );
+      assert.deepEqual(r.report.fallbackWithoutCategory, ["p1"]);
+    });
   });
 });
