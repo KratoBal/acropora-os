@@ -351,7 +351,7 @@ export function SourcingListPage() {
           placeholder="Vevő, termék vagy faj"
           value={search}
           onChange={(event) => setSearch(event.target.value)}
-          className="min-h-11 min-w-0 flex-[2_1_14rem] rounded-md bg-white px-3 py-2.5 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-200 placeholder:text-pilot-grey-400 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
+          className="min-h-11 min-w-0 flex-[2_1_14rem] rounded-md bg-white px-3 py-2.5 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-500 placeholder:text-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
         />
         <span className="min-w-0 flex-[1_1_12rem]">
           <PilotSelect

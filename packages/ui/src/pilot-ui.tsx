@@ -464,6 +464,15 @@ export function PilotFormField({
  * beírásra a hívó üres értéket kap, nem egy csonka dátumot; a `min`/`max`-on kívüli, de létező
  * nap kimegy (a hívó írja rá az üzenetét), a mező viszont `aria-invalid`.
  */
+/**
+ * THE FIELDS' BORDER AND PLACEHOLDER (Picasso on #3497, acrobot 73040, 2026-12-15): the grey-200 ring was 1.26:1 against
+ * the field (1.21:1 dark) and the grey-300 placeholder 1.53:1. grey-500 is 4.67:1 on white and 4.76:1 on the dark
+ * surface: above the 3:1 of a control's border and the 4.5:1 of the placeholder's text. One value for PilotInput,
+ * PilotDateField and PilotSelect; apps/web pilot-field-contrast.test.ts computes the ratios from the theme.
+ */
+const FIELD_BORDER = "ring-pilot-grey-500";
+const FIELD_PLACEHOLDER = "placeholder:text-pilot-grey-500";
+
 export function PilotDateField({
   id,
   value,
@@ -530,8 +539,8 @@ export function PilotDateField({
           setText(next);
           onChange?.(emitted(next));
         }}
-        className={`w-full rounded-md py-1.5 pl-3 pr-9 text-sm tabular-nums text-pilot-grey-900 ring-1 placeholder:text-pilot-grey-300 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500 disabled:cursor-not-allowed disabled:bg-pilot-grey-50 disabled:text-pilot-grey-400 ${
-          invalid ? "ring-red-400" : "ring-pilot-grey-200"
+        className={`w-full rounded-md py-1.5 pl-3 pr-9 text-sm tabular-nums text-pilot-grey-900 ring-1 ${FIELD_PLACEHOLDER} focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500 disabled:cursor-not-allowed disabled:bg-pilot-grey-50 disabled:text-pilot-grey-400 ${
+          invalid ? "ring-red-400" : FIELD_BORDER
         } ${readOnly ? "bg-pilot-grey-50 text-pilot-grey-400" : "bg-white"} ${classes.rest}`}
       />
       {readOnly || disabled ? null : (
@@ -684,8 +693,8 @@ export function PilotInput({
       onKeyDown={onKeyDown}
       autoFocus={autoFocus}
       className={`${leadingIcon ? "w-full" : classes.widthClass} rounded-md px-3 py-1.5 text-sm text-pilot-grey-900 ring-1 ${
-        ariaInvalid ? "ring-red-400" : "ring-pilot-grey-200"
-      } placeholder:text-pilot-grey-300 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500 disabled:cursor-not-allowed disabled:bg-pilot-grey-50 disabled:text-pilot-grey-400 ${
+        ariaInvalid ? "ring-red-400" : FIELD_BORDER
+      } ${FIELD_PLACEHOLDER} focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500 disabled:cursor-not-allowed disabled:bg-pilot-grey-50 disabled:text-pilot-grey-400 ${
         readOnly ? "bg-pilot-grey-50 text-pilot-grey-400" : "bg-white"
       } ${leadingIcon ? "pl-9" : ""} ${classes.rest}`}
     />
@@ -740,7 +749,7 @@ export function PilotSelect({
       required={required}
       aria-label={ariaLabel}
       onChange={(event) => onChange?.(event.target.value)}
-      className={`w-full cursor-pointer appearance-none rounded-md bg-white px-3 py-1.5 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-200 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500 disabled:cursor-not-allowed disabled:bg-pilot-grey-50 disabled:text-pilot-grey-400 ${
+      className={`w-full cursor-pointer appearance-none rounded-md bg-white px-3 py-1.5 text-sm text-pilot-grey-900 ring-1 ${FIELD_BORDER} focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500 disabled:cursor-not-allowed disabled:bg-pilot-grey-50 disabled:text-pilot-grey-400 ${
         drawArrow ? "pr-9" : (className ?? "")
       }`}
     >
