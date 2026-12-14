@@ -104,7 +104,12 @@ describe("the sourcing list", () => {
       expect.stringContaining("Kitalált Késő"),
       expect.stringContaining("Kitalált Friss"),
     ]);
-    expect(within(rows[0]!).getByText(/napja késik/)).toBeTruthy();
+    // the desktop cell and the phone card's line both say it (one of them hidden by the breakpoint)
+    expect(within(rows[0]!).getAllByText(/napja késik/).length).toBe(2);
+    // the phone card (Picasso on #3497): the next step with the channel, and the late line with what to do, in the first cell
+    const card = rows[0]!.querySelector("td")!;
+    expect(card.textContent).toContain("Megérkezésre vár · E-mail");
+    expect(card.textContent).toContain("napja késik: kérdezz rá a szállítónál");
     expect(screen.getByRole("tab", { name: /Rám vár/ }).textContent).toContain(
       "7",
     );

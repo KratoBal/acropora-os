@@ -134,7 +134,13 @@ function StepBar({ status }: { status: SourcingItemStatus }) {
   );
 }
 
-/** A modal with its name, closed by Escape; the focus goes into it on open and back to where it was on close. */
+const DIALOG_FOCUSABLE =
+  'button:not([disabled]), input:not([disabled]):not([type="hidden"]):not([tabindex="-1"]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+
+/**
+ * A modal with its name, closed by Escape. The focus goes into it on open, stays inside while it is open (Tab wraps),
+ * and goes back to where it was on close; the page under it does not scroll.
+ */
 function SourcingDialog({
   open,
   title,
@@ -148,23 +154,51 @@ function SourcingDialog({
 }) {
   const titleId = useId();
   const box = useRef<HTMLDivElement>(null);
+  // the parent hands a new `onClose` on every render: kept in a ref, so a re-render (a busy flag) does not run the
+  // opening again and pull the focus back to the first field
+  const close = useRef(onClose);
+  useEffect(() => {
+    close.current = onClose;
+  });
   useEffect(() => {
     if (!open) return;
     const before = document.activeElement as HTMLElement | null;
-    box.current
-      ?.querySelector<HTMLElement>(
-        "input, select, textarea, button:not([data-dialog-close])",
-      )
-      ?.focus();
+    const focusables = () =>
+      Array.from(
+        box.current?.querySelectorAll<HTMLElement>(DIALOG_FOCUSABLE) ?? [],
+      );
+    focusables()[0]?.focus();
+    // a modal: the page under it does not scroll (Picasso on #3497: on the phone the page went on scrolling below it)
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") {
+        close.current();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      // the focus stays inside: Tab from the last control goes to the first, Shift+Tab from the first to the last
+      const list = focusables();
+      if (!list.length) return;
+      const first = list[0]!;
+      const last = list[list.length - 1]!;
+      const active = document.activeElement;
+      const inside = active instanceof Node && box.current?.contains(active);
+      if (event.shiftKey && (active === first || !inside)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (active === last || !inside)) {
+        event.preventDefault();
+        first.focus();
+      }
     };
     document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = overflow;
       before?.focus();
     };
-  }, [onClose, open]);
+  }, [open]);
   if (!open) return null;
   return (
     <div
@@ -595,11 +629,13 @@ function ItemBlock({
       ) : null}
 
       {canManage ? (
-        <div className="flex flex-wrap items-center gap-3">
+        // one height for the row (Picasso on #3497: 52 against 42 px): the three buttons are the regular size, lifted to the
+        // 44 px touch target here; `>div>button` is the "Más állapotba" toggle, not the buttons inside its panel
+        <div className="flex flex-wrap items-center gap-3 [&>button]:h-11 [&>div>button]:h-11">
           {next ? (
             <PilotButton
               variant="primary"
-              size="lg"
+              size="regular"
               disabled={busy}
               onClick={() => onStep(next)}
             >
@@ -609,7 +645,7 @@ function ItemBlock({
           {item.status !== "LOST" && item.status !== "HANDED_OVER" ? (
             <PilotButton
               variant="secondary"
-              size="lg"
+              size="regular"
               disabled={busy}
               onClick={() => onStep("LOST")}
             >
