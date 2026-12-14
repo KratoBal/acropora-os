@@ -35,6 +35,8 @@ function fake(
     isActive: boolean;
     reason: string;
     createdAt: Date;
+    entityType?: string | null;
+    entityId?: string | null;
   }[] = [],
   categories: { id: string; name: string; parentId: string | null }[] = [],
 ) {
@@ -287,6 +289,50 @@ describe("ProductRedirectBackfillService", () => {
       assert.deepEqual(celok, [
         "/Eheim-Skim -> /hu/categories/haleledelek",
         "/Normal -> /hu/termek/normal",
+      ]);
+    });
+
+    /*
+      A MEGLÉVŐ SZABÁLY AZ ADATBÁZISBÓL (a betöltő leképezése): a "saját szabály" feltétel az `entityId`-t olvassa, tehát a betöltőnek át kell adnia. MI PIROSIT: ha a betöltő az `entityId`-t / `entityType`-ot
+      nem képezi le (a saját szabály sosem "saját", a termék régi címe konfliktus marad, a tartalék sosem lép életbe: ezt mérte a stage szárazfutás, 415 konfliktus, 0 tartalék); ha egy MÁS termék szabálya vagy
+      egy kézi szabály is átíródna.
+    */
+    it("a termék SAJÁT korábbi szabálya (UNAS_PRODUCT, ugyanaz az entityId, a termékoldalra) átíródik a kategóriára; más termék vagy kézi szabálya konfliktus marad", async () => {
+      const szabaly = (
+        id: string,
+        sourcePath: string,
+        extra: { reason?: string; entityId?: string | null } = {},
+      ) => ({
+        id,
+        sourcePath,
+        destinationPath: `/hu/termek/${sourcePath.slice(1).toLowerCase()}`,
+        isActive: true,
+        reason: extra.reason ?? "UNAS_PRODUCT",
+        createdAt: new Date("2026-10-08T00:00:00Z"),
+        entityType: "PRODUCT",
+        entityId: extra.entityId === undefined ? "pX" : extra.entityId,
+      });
+      const termekek: FakeProduct[] = ["p1", "p2", "p3"].map((id, i) => ({
+        id,
+        unasUrl: `/Eheim-${i + 1}`,
+        slug: `eheim-${i + 1}`,
+        sellable: false,
+        categoryId: "k2",
+      }));
+      const f = fake(
+        termekek,
+        [
+          szabaly("r1", "/Eheim-1", { entityId: "p1" }),
+          szabaly("r2", "/Eheim-2", { entityId: "masik-termek" }),
+          szabaly("r3", "/Eheim-3", { reason: "MANUAL", entityId: "p3" }),
+        ],
+        CATS,
+      );
+      const r = await service(f).run({ medusaCategories: MEDUSA }, "u1");
+      assert.equal(r.report.categoryFallback, 1);
+      assert.deepEqual(r.report.conflicts.map((c) => c.productId).sort(), [
+        "p2",
+        "p3",
       ]);
     });
 

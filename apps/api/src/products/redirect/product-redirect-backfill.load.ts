@@ -137,6 +137,9 @@ export async function planProductRedirectsFromDb(
     isActive: r.isActive,
     reason: r.reason,
     createdAt: r.createdAt,
+    // the "own rule" test (`replace` of this product's earlier rule) reads these two: selected above, so they must reach the store
+    entityType: r.entityType,
+    entityId: r.entityId,
   }));
   const { store, report } = await planRedirectBackfill(products, rules);
   const byOldPath = new Map<string, typeof products>();
