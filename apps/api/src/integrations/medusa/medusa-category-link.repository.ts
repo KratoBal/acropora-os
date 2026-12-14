@@ -282,6 +282,67 @@ export class MedusaStoreCategoryLinkRepository extends MedusaCategoryLinkReposit
       return true;
     });
   }
+
+  /**
+   * THE PLAN'S `adopt` BRANCH, THE DATABASE HALF, FIRST (card adf9ee85; barracuda, #3486 review). Under the tree lock: our row still
+   * exists, and OUR link row for the shop category names a row of ours that is gone (or already names our row: a take-over whose shop
+   * write failed last time). Then the link row moves to our row and the answer is `claimed`; only then does the run write our id into
+   * the shop category. The link row is the proof the category was ours: a holder with no link row of ours, one linked to a row that
+   * still exists, or our row linked to another shop category is `refused`, and the shop category is not touched at all. `gone`: our
+   * row was deleted meanwhile, nothing written.
+   */
+  async claimOrphanUnderTreeLock(
+    categoryId: string,
+    medusaCategoryId: string,
+    syncedAt: Date,
+  ): Promise<"claimed" | "refused" | "gone"> {
+    const database = this.database as unknown as StoreCategoryLinkTxDatabase;
+    return database.$transaction(async (tx) => {
+      await lockStoreCategoryTree(tx);
+      const exists = async (id: string) =>
+        (await tx.storeCategory.findUnique({
+          where: { id },
+          select: { id: true },
+        })) !== null;
+      if (!(await exists(categoryId))) return "gone";
+      return new MedusaStoreCategoryLinkRepository(tx).claimOrphan(
+        categoryId,
+        medusaCategoryId,
+        syncedAt,
+        exists,
+      );
+    });
+  }
+
+  /** The rule of `claimOrphanUnderTreeLock` on its own, for the transaction's repository (and the unit test). */
+  async claimOrphan(
+    categoryId: string,
+    medusaCategoryId: string,
+    syncedAt: Date,
+    rowExists: (id: string) => Promise<boolean>,
+  ): Promise<"claimed" | "refused"> {
+    const [byCategory, byMedusa] = await Promise.all([
+      this.findByCategoryId(categoryId),
+      this.findByMedusaCategoryId(medusaCategoryId),
+    ]);
+    if (!byMedusa) return "refused";
+    if (byCategory && byCategory.medusaCategoryId !== medusaCategoryId)
+      return "refused";
+    if (byMedusa.categoryId !== categoryId) {
+      if (await rowExists(byMedusa.categoryId)) return "refused";
+    }
+    await this.database.externalReference.update({
+      where: {
+        system_entityType_externalId: {
+          system: this.reference.system,
+          entityType: this.reference.entityType,
+          externalId: medusaCategoryId,
+        },
+      },
+      data: { entityId: categoryId, lastSyncedAt: syncedAt },
+    });
+    return "claimed";
+  }
 }
 
 type StoreCategoryLinkTx = MedusaCategoryLinkDatabase & {
