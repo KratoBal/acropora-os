@@ -22,8 +22,8 @@ import type { ThemeTokens } from "@/lib/theme/tokens";
  * eddig nem lehetett eszközt hozzáadni, csak a hibajegyről öröklődő lista
  * ment fel, láthatatlanul és szerkeszthetetlenül. Ez a komponens a
  * `worksheets/[id].tsx` adatlapon MÁR MŰKÖDŐ szerkesztő listája -- ugyanaz
- * a lekérdezés (helyszín szerint szűrt, aktív eszközök, `listAssets(1, 100,
- * "", departmentId, "ACTIVE")`), ugyanaz a jelölés/kijelölés-váltás
+ * a lekérdezés (helyszín szerint szűrt, beépített eszközök, `listAssets(1, 100,
+ * "", departmentId, "IN_PLACE")`), ugyanaz a jelölés/kijelölés-váltás
  * (`toggleWorksheetAsset`), ugyanaz az üres/hiba/töltés-üzenet
  * (`describeSelectableAssets`).
  *
@@ -89,7 +89,9 @@ export function WorksheetAssetPicker({
 
   const candidateAssets = useQuery({
     queryKey: ["worksheet-candidate-assets", departmentId],
-    queryFn: () => listAssets(1, 100, "", departmentId, "ACTIVE"),
+    // IN_PLACE: a worksheet is made for a broken or idle machine too, only a
+    // retired one is out (as on the ticket pickers, #3488)
+    queryFn: () => listAssets(1, 100, "", departmentId, "IN_PLACE"),
     enabled: enabled && Boolean(departmentId),
   });
 
