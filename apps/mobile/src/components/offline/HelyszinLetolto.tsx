@@ -115,7 +115,9 @@ export function HelyszinLetolto() {
           helyszinUt: helyszinUtja(helyszinek.data?.items ?? [], valasztott.id),
         },
         {
-          eszkozLista: (oldal) => listAssets(oldal, 50, "", departmentId),
+          // IN_PLACE: the broken machine is the one the visit is for
+          eszkozLista: (oldal) =>
+            listAssets(oldal, 50, "", departmentId, "IN_PLACE"),
           eszkozReszlet: getAsset,
           /*
             A HIBAT TOVABBADO MENTOK, NEM A `remember*` PAROK. Azok minden
