@@ -1,5 +1,9 @@
 import { Module } from "@nestjs/common";
 
+import { AuthUserResolver } from "../auth/auth-user-resolver.js";
+import { ContentAgentGuard } from "../content/content-agent.guard.js";
+import { ServiceTokenRepository } from "../tasks/service-token.repository.js";
+import { AgentMediatarController } from "./agent/agent-mediatar.controller.js";
 import { ErasedFilteringImmichClient } from "./erased/erased-filtering-immich.client.js";
 import { MediaErasedRegistry } from "./erased/media-erased.registry.js";
 import { MediaErasureController } from "./erased/media-erasure.controller.js";
@@ -119,8 +123,14 @@ import { MediaVideoUploadSweeper } from "./video-upload/media-video-upload.sweep
     MediaMissingController,
     // the erasure request (os-mediatar-eltunt-kepek PR 3b): erased at once, links revoked, the Immich step on a task
     MediaErasureController,
+    // the content agent's read-only door (fd0ef709): its service token, albums, search, thumbnail, the cleaned download; nothing else
+    AgentMediatarController,
   ],
   providers: [
+    // the content agent's guard and what it reads, given here as in the content module (no shared module, on purpose)
+    AuthUserResolver,
+    ContentAgentGuard,
+    ServiceTokenRepository,
     // every library call goes through the erased-picture gate (os-mediatar-eltunt-kepek PR 3a; held by erased-gate.spec.ts)
     MediaErasedRegistry,
     MediaErasureRepository,
