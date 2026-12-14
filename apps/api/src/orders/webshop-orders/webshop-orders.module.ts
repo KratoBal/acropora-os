@@ -44,6 +44,9 @@ import {
   WEBSHOP_MAIL_AUDIT,
   WebshopMailOutboxService,
 } from "./webshop-mail-outbox.service.js";
+// the sold gift cards behind a redemption's deduction (card fc2b3d19, S5): the same per-call client as the gift card page
+import { giftCardClientFactory } from "../../webshop-gift-cards/webshop-gift-cards.module.js";
+import { GIFT_CARD_CLIENT } from "../../webshop-gift-cards/webshop-gift-cards.service.js";
 @Module({
   imports: [
     MedusaModule,
@@ -78,6 +81,7 @@ import {
     WebshopOrderPaymentService,
     WebshopMailOutboxService,
     { provide: WEBSHOP_MAIL_AUDIT, useValue: prisma },
+    { provide: GIFT_CARD_CLIENT, useValue: giftCardClientFactory },
     WebshopOrderEditsService,
     WebshopOrderLoyaltyService,
     WebshopOrderSplitService,

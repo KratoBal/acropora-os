@@ -15,6 +15,10 @@ import type {
   MedusaOrderBusinessStatus,
   MedusaOrderDetailRow,
 } from "../../integrations/medusa/medusa-admin.client.js";
+import type {
+  MedusaGiftCardClient,
+  MedusaGiftCardRow,
+} from "../../webshop-gift-cards/webshop-gift-cards.client.js";
 import { WebshopOrderInvoiceService } from "./webshop-order-invoice.service.js";
 import type {
   WebshopOrderInvoiceRow,
@@ -127,6 +131,13 @@ function setup(
     orderStatus?: string;
     /** The gift card sale's advance invoice on the order's invoice id (S5); absent: none. */
     giftCardSale?: WebshopOrderInvoiceRow;
+    /** The shop's gift cards by id (S5 redemption); absent: none. */
+    giftCards?: Record<string, MedusaGiftCardRow>;
+    /** The order the `giftCardSale` belongs to (S5 redemption); absent: any order asked. */
+    giftCardSaleOrder?: string;
+    /** The sale document's gross (S5), alapból 5000.00, and whether it was cancelled. */
+    saleGross?: string;
+    saleCancelled?: boolean;
   } = {},
 ) {
   const calls: string[] = [];
@@ -177,8 +188,14 @@ function setup(
         : type === "FINAL_INVOICE"
           ? new Map(over.finalInvoice ? [[ids[0]!, over.finalInvoice]] : [])
           : new Map(over.invoice ? [[ids[0]!, over.invoice]] : []),
+    // keyed by the sale's order when the test names it (S5 redemption: the redeeming order has no sale of its own)
     giftCardSaleInvoices: async (ids: string[]) =>
-      new Map(over.giftCardSale ? [[ids[0]!, over.giftCardSale]] : []),
+      new Map(
+        over.giftCardSale &&
+          (!over.giftCardSaleOrder || ids[0] === over.giftCardSaleOrder)
+          ? [[ids[0]!, over.giftCardSale]]
+          : [],
+      ),
     balanceReceipts: async (ids: string[]) =>
       new Map(
         over.balance
@@ -289,6 +306,7 @@ function setup(
         grossAmount: over.gross ?? "18900.00",
       },
     }) as BillingDocumentDetail;
+  const createdLines: string[] = [];
   const drafts: {
     fulfillmentDate: string;
     dueDate: string;
@@ -306,10 +324,12 @@ function setup(
       fulfillmentDate: string;
       dueDate: string;
       documentType: string;
+      lines?: { description: string }[];
     }) => {
       calls.push(
         `create draft ${input.id} for ${input.customerId} from ${input.sourceId}`,
       );
+      createdLines.push(...(input.lines ?? []).map((row) => row.description));
       drafts.push({
         fulfillmentDate: input.fulfillmentDate,
         dueDate: input.dueDate,
@@ -322,16 +342,25 @@ function setup(
     },
     // the advance invoice (S4) has its own gross; every other document the draft's
     detail: async (id: string) =>
-      id.startsWith("adv-")
+      id === over.giftCardSale?.id && over.giftCardSaleOrder
         ? {
             ...doc(id),
-            customer: { id: "cust_adv" },
             totals: {
               ...doc(id).totals,
-              grossAmount: over.advanceGross ?? "4800.00",
+              grossAmount: over.saleGross ?? "5000.00",
             },
+            cancellation: over.saleCancelled ? { number: "S-1" } : null,
           }
-        : doc(id),
+        : id.startsWith("adv-")
+          ? {
+              ...doc(id),
+              customer: { id: "cust_adv" },
+              totals: {
+                ...doc(id).totals,
+                grossAmount: over.advanceGross ?? "4800.00",
+              },
+            }
+          : doc(id),
     finalFromAdvance: async (
       advanceId: string,
       _user: unknown,
@@ -393,6 +422,7 @@ function setup(
     confirmations,
     sent,
     drafts,
+    createdLines,
     service: new WebshopOrderInvoiceService(
       orders,
       repository,
@@ -413,6 +443,17 @@ function setup(
           );
         },
       } as never,
+      // the shop's gift cards behind a redemption (S5), by id; an unknown id fails as the shop's 404 would
+      // only `get` is asked for a redemption; the rest of the client is the gift card page's
+      async () =>
+        ({
+          get: async (id: string) => {
+            calls.push(`card ${id}`);
+            const card = over.giftCards?.[id];
+            if (!card) throw new Error(`no gift card ${id}`);
+            return { ...card, transactions: [] };
+          },
+        }) as unknown as MedusaGiftCardClient,
     ),
   };
 }
@@ -1328,5 +1369,95 @@ describe("WebshopOrderInvoiceService: a gift card sale (S5)", () => {
       calls.every((call) => !call.startsWith("create")),
       calls.join(", "),
     );
+  });
+});
+
+/*
+  A KÁRTYA BEVÁLTÁSA (kártya fc2b3d19, S5 2. PR; az A változat, acrobot 72148). MI PIROSÍT: a beváltás a régi 0%-os fizetési sorral
+  megy (az áru ÁFA-ja a kártyás részre újra felszámolódik); a levonás nem a kártya eladásának bizonylatát nevezi; ki nem állított vagy
+  sztornózott eladás mellett mégis készül vázlat; egy OS-ből kiadott (ajándékba adott) kártya levonási sort kap.
+*/
+describe("WebshopOrderInvoiceService: a sold gift card's redemption (S5)", () => {
+  const REDEEM = {
+    ...ORDER,
+    total: 13900,
+    credit_lines: [
+      {
+        id: "cl_1",
+        amount: 5000,
+        reference: "gift_card",
+        reference_id: "gcard_1",
+        metadata: null,
+      },
+    ],
+  } as MedusaOrderDetailRow;
+  const SOLD: MedusaGiftCardRow = {
+    id: "gcard_1",
+    code_last4: "9Q71",
+    initial_amount: 5000,
+    balance: 0,
+    status: "active",
+    source: "sale",
+    order_id: "order_175",
+  };
+  const SALE = {
+    id: "webshop-order_175",
+    status: "ISSUED" as const,
+    number: "E-ELO-175",
+  };
+
+  it("the card part comes off at the sale's rate, naming the sale's document", async () => {
+    const { calls, createdLines, service } = setup({
+      orderOverride: REDEEM,
+      giftCards: { gcard_1: SOLD },
+      giftCardSale: SALE,
+      giftCardSaleOrder: "order_175",
+    });
+    await service.issue("order_38", USER, NOW);
+    assert.ok(calls.includes("card gcard_1"), calls.join(", "));
+    assert.deepEqual(createdLines, [
+      "Reef Salt Pro 20 kg",
+      "Levont előleg: E-ELO-175 (ajándékkártya …9Q71)",
+    ]);
+    assert.ok(
+      calls.includes("issue webshop-order_38 2026-10-05T12:00:01.000Z"),
+    );
+  });
+
+  it("an unissued or cancelled sale stops it, naming the card, before any draft", async () => {
+    for (const [over, pattern] of [
+      [
+        { giftCardSale: { ...SALE, status: "DRAFT" as const, number: null } },
+        /még nincs kiállítva/,
+      ],
+      [{ giftCardSale: SALE, saleCancelled: true }, /sztornózták/],
+    ] as const) {
+      const { calls, service } = setup({
+        orderOverride: REDEEM,
+        giftCards: { gcard_1: SOLD },
+        giftCardSaleOrder: "order_175",
+        ...over,
+      });
+      await assert.rejects(service.issue("order_38", USER, NOW), {
+        status: 409,
+        message: pattern,
+      });
+      assert.ok(
+        calls.every((call) => !call.startsWith("create draft")),
+        calls.join(", "),
+      );
+    }
+  });
+
+  it("a card issued from the OS (no sale) keeps the 0% payment line", async () => {
+    const { createdLines, service } = setup({
+      orderOverride: REDEEM,
+      giftCards: { gcard_1: { ...SOLD, source: null, order_id: null } },
+    });
+    await service.issue("order_38", USER, NOW);
+    assert.deepEqual(createdLines, [
+      "Reef Salt Pro 20 kg",
+      "Ajándékkártyával kifizetve",
+    ]);
   });
 });

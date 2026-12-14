@@ -13,6 +13,9 @@ export type MedusaGiftCardRow = {
   recipient_email?: string | null;
   note?: string | null;
   created_at?: string | null;
+  /** `sale`: bought in the shop, its order in `order_id` (commerce #1041; OS card fc2b3d19, S5); null: issued from the OS. */
+  source?: string | null;
+  order_id?: string | null;
 };
 
 export type MedusaGiftCardTransactionRow = {

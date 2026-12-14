@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   BadRequestException,
   ConflictException,
+  Inject,
   Injectable,
   ServiceUnavailableException,
   UnprocessableEntityException,
@@ -23,6 +24,10 @@ import {
   type WebshopOrderStatus,
 } from "@acropora/types";
 import { Prisma } from "@acropora/database";
+import {
+  GIFT_CARD_CLIENT,
+  type GiftCardClientFactory,
+} from "../../webshop-gift-cards/webshop-gift-cards.service.js";
 
 import { BillingDocumentEmailDraftService } from "../../billing/billing-document-email-draft.service.js";
 import { BillingDocumentEmailService } from "../../billing/billing-document-email.service.js";
@@ -45,6 +50,7 @@ import {
   cancelledOrderRefusal,
   giftCardSaleOf,
   invoiceDraftOf,
+  type GiftCardDeduction,
   invoiceRefusal,
   newCustomerOf,
   orderTaxKeyOf,
@@ -54,6 +60,7 @@ import {
   proformaRefusal,
 } from "./webshop-order-invoice.rules.js";
 import {
+  GIFT_CARD_CREDIT_REFERENCE,
   GIFT_CARD_INVOICE_SHAPE,
   loyaltyInvoiceShapeOf,
 } from "./webshop-order-credits.rules.js";
@@ -123,6 +130,8 @@ export class WebshopOrderInvoiceService {
     private readonly email: BillingDocumentEmailService,
     private readonly emailDrafts: BillingDocumentEmailDraftService,
     private readonly taxCheck: WebshopOrderTaxCheckService,
+    @Inject(GIFT_CARD_CLIENT)
+    private readonly giftCards: GiftCardClientFactory,
   ) {}
 
   /**
@@ -673,6 +682,7 @@ export class WebshopOrderInvoiceService {
       now,
       loyaltyShape: loyaltyInvoiceShapeOf(),
       giftCardShape: GIFT_CARD_INVOICE_SHAPE,
+      giftCardDeductions: await this.giftCardDeductions(order),
       ...(paid ? { paidOn: paid.receivedOn } : {}),
     });
     if (!draft.ok) throw new UnprocessableEntityException(draft.message);
@@ -833,6 +843,8 @@ export class WebshopOrderInvoiceService {
       customerId: advance.customer.id,
       now,
       loyaltyShape: loyaltyInvoiceShapeOf(),
+      giftCardShape: GIFT_CARD_INVOICE_SHAPE,
+      giftCardDeductions: await this.giftCardDeductions(order),
       paidOn: balance.receivedOn,
     });
     if (!draft.ok) throw new UnprocessableEntityException(draft.message);
@@ -1004,6 +1016,69 @@ export class WebshopOrderInvoiceService {
   }
 
   /** A vázlat a számlázás DTO-ja: ugyanazt a normalizálást kapja, mint a felületről jövő. */
+  /**
+   * THE SOLD CARDS BEHIND THE ORDER'S GIFT CARD CREDITS (card fc2b3d19, S5), by credit line id: the card from the shop (the credit
+   * line's `reference_id`), and the sale's issued document from the OS (the card's `order_id`). A card issued from the OS (no
+   * sale) is `null`: its line stays the 0% payment. A credit with no card id is left out, and the draft refuses it by name.
+   * Stops, naming the card, when the sale's document is not issued or was cancelled: there is nothing yet to take off.
+   */
+  private async giftCardDeductions(
+    order: MedusaOrderDetailRow,
+  ): Promise<Map<string, GiftCardDeduction | null>> {
+    const result = new Map<string, GiftCardDeduction | null>();
+    const lines = (order.credit_lines ?? []).filter(
+      (line) =>
+        line.reference === GIFT_CARD_CREDIT_REFERENCE && line.reference_id,
+    );
+    if (!lines.length) return result;
+    const client = await this.giftCards();
+    for (const line of lines) {
+      let card: Awaited<ReturnType<typeof client.get>>;
+      try {
+        card = await client.get(line.reference_id!);
+      } catch {
+        throw new ServiceUnavailableException(
+          "A rendelésen beváltott ajándékkártya nem olvasható a webshopból, ezért a számla most nem készül el: próbáld újra.",
+        );
+      }
+      if (card.source !== "sale" || !card.order_id) {
+        result.set(line.id, null);
+        continue;
+      }
+      const sale =
+        (await this.repository.giftCardSaleInvoices([card.order_id])).get(
+          card.order_id,
+        ) ??
+        (await this.repository.invoices([card.order_id])).get(card.order_id);
+      const name = `Az ajándékkártya (…${card.code_last4})`;
+      if (sale?.status !== "ISSUED" || !sale.number)
+        throw new ConflictException(
+          `${name} eladásának bizonylata még nincs kiállítva, ezért a beváltás nem vonható le: előbb a kártyát vásárló rendelés bizonylatát állítsd ki.`,
+        );
+      const document = await this.documents.detail(sale.id);
+      if (document.cancellation)
+        throw new ConflictException(
+          `${name} eladásának bizonylatát (${sale.number}) sztornózták, ezért a beváltás nem vonható le: ezt kézzel kell rendezni.`,
+        );
+      const rates = [
+        ...new Set(document.lines.map((row) => Number(row.vatRatePercent))),
+      ];
+      if (rates.length !== 1)
+        throw new ConflictException(
+          `${name} eladásának bizonylatán (${sale.number}) nem egy ÁFA-kulcs áll, ezért a levonás kulcsa nem állapítható meg.`,
+        );
+      result.set(line.id, {
+        documentNumber: sale.number,
+        rate: rates[0]!,
+        saleGross: Number(document.totals.grossAmount),
+        redeemedTotal:
+          Math.round((card.initial_amount - card.balance) * 100) / 100,
+        last4: card.code_last4,
+      });
+    }
+    return result;
+  }
+
   private dto(draft: BillingDocumentDraftInput): BillingDocumentDraftDto {
     return draft as BillingDocumentDraftDto;
   }
