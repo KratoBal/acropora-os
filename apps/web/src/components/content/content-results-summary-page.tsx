@@ -2,9 +2,9 @@
 
 import {
   Alert,
-  Card,
   EmptyState,
   PageHeader,
+  PilotCard,
   PilotMonthField,
   Skeleton,
 } from "@acropora/ui";
@@ -113,7 +113,7 @@ export function ContentResultsSummaryPage() {
           />
         ) : (
           <>
-            <Card className="space-y-2 p-4">
+            <PilotCard className="space-y-2 p-4">
               <h2 className="text-base font-semibold text-dusk-900">
                 Csatornánként
               </h2>
@@ -155,8 +155,8 @@ export function ContentResultsSummaryPage() {
                   </li>
                 ))}
               </ul>
-            </Card>
-            <Card className="space-y-2 p-4">
+            </PilotCard>
+            <PilotCard className="space-y-2 p-4">
               <h2 className="text-base font-semibold text-dusk-900">
                 Ami előjegyzést hozott
               </h2>
@@ -179,8 +179,8 @@ export function ContentResultsSummaryPage() {
                   ))}
                 </ul>
               )}
-            </Card>
-            <Card className="space-y-2 p-4">
+            </PilotCard>
+            <PilotCard className="space-y-2 p-4">
               <h2 className="text-base font-semibold text-dusk-900">
                 Napszak szerint (a kiküldés budapesti órája)
               </h2>
@@ -192,7 +192,7 @@ export function ContentResultsSummaryPage() {
                   </li>
                 ))}
               </ul>
-            </Card>
+            </PilotCard>
           </>
         )
       ) : null}
