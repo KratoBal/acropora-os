@@ -1244,3 +1244,125 @@ describe("ajándékkártya eladása (S5)", () => {
     );
   });
 });
+
+/*
+  A KÁRTYA BEVÁLTÁSA A SZÁMLÁN (kártya fc2b3d19, S5 2. PR). MI PIROSÍT: a levonás nem az eladás kulcsán áll, vagy a bruttója nem a
+  beváltott összeg; a számla bruttója nem a pénzben fizetett rész; egy más kulcsú tétel mellett mégis levon; az eladásnál többet vonna
+  le; a kártya nélküli jóváírásra mégis készül vázlat; a régi (díjbekérő) út megváltozik.
+*/
+describe("ajándékkártya beváltása (S5)", () => {
+  const credited = (over: Partial<MedusaOrderDetailRow> = {}) =>
+    order({
+      total: 21840,
+      credit_lines: [
+        {
+          id: "cl_1",
+          amount: 5000,
+          reference: "gift_card",
+          reference_id: "gcard_1",
+          metadata: null,
+        },
+      ],
+      ...over,
+    });
+  const deduction = {
+    documentNumber: "E-ELO-175",
+    rate: 27,
+    saleGross: 5000,
+    redeemedTotal: 5000,
+    last4: "9Q71",
+  };
+  const draft = (
+    o: MedusaOrderDetailRow,
+    deductions: Map<string, typeof deduction | null>,
+    giftCardShape?: "advance" | "voucher",
+  ) =>
+    invoiceDraftOf(o, {
+      customerId: "c1",
+      now: NOW,
+      giftCardDeductions: deductions,
+      ...(giftCardShape ? { giftCardShape } : {}),
+    });
+
+  it("a beváltott rész negatív 27%-os sor az eladás bizonylatának számával, a számla a pénzben fizetett rész", () => {
+    const result = draft(credited(), new Map([["cl_1", deduction]]));
+    assert.ok(result.ok, result.ok ? "" : result.message);
+    const last = result.draft.lines.at(-1)!;
+    assert.equal(
+      last.description,
+      "Levont előleg: E-ELO-175 (ajándékkártya …9Q71)",
+    );
+    assert.equal(last.vatRatePercent, "27");
+    assert.ok(last.unitNet.startsWith("-"));
+    assert.equal(grossOf([last]), -5000);
+    assert.equal(grossOf(result.draft.lines), 21840);
+  });
+
+  it("az utalvány-alakban ugyanaz a sor, a másik szöveggel", () => {
+    const result = draft(credited(), new Map([["cl_1", deduction]]), "voucher");
+    assert.ok(result.ok);
+    assert.equal(
+      result.draft.lines.at(-1)!.description,
+      "Ajándékkártyával fizetve: …9Q71 (ÁFA az eladáskor elszámolva, E-ELO-175)",
+    );
+  });
+
+  it("egy OS-ből kiadott kártya (null) a régi 0%-os fizetési sor marad", () => {
+    const result = draft(credited(), new Map([["cl_1", null]]));
+    assert.ok(result.ok);
+    const last = result.draft.lines.at(-1)!;
+    assert.equal(last.description, "Ajándékkártyával kifizetve");
+    assert.equal(last.vatRatePercent, "0");
+  });
+
+  it("levonás-térkép nélkül (díjbekérő) a régi sor marad", () => {
+    const result = invoiceDraftOf(credited(), { customerId: "c1", now: NOW });
+    assert.ok(result.ok);
+    assert.equal(
+      result.draft.lines.at(-1)!.description,
+      "Ajándékkártyával kifizetve",
+    );
+  });
+
+  it("a térképben nem szereplő kártyás jóváírásra nincs vázlat", () => {
+    const result = draft(credited(), new Map());
+    assert.equal(result.ok, false);
+    assert.match(
+      result.ok ? "" : result.message,
+      /nem tudjuk, melyik kártyáról/,
+    );
+  });
+
+  it("más kulcsú tétel mellett nincs levonás, a mondat megnevezi a két kulcsot", () => {
+    const items = (order().items ?? []).map((item, index) =>
+      index === 0 ? { ...item, tax_lines: rate(5) } : item,
+    );
+    const result = draft(credited({ items }), new Map([["cl_1", deduction]]));
+    assert.equal(result.ok, false);
+    assert.match(
+      result.ok ? "" : result.message,
+      /27% ÁFA-val kelt el.*5%-os tétel/,
+    );
+  });
+
+  it("az eladásnál többet nem von le, és a webshop túlfogyását sem engedi", () => {
+    const tooMuch = draft(
+      credited(),
+      new Map([["cl_1", { ...deduction, saleGross: 4000 }]]),
+    );
+    assert.equal(tooMuch.ok, false);
+    assert.match(
+      tooMuch.ok ? "" : tooMuch.message,
+      /több, mint amennyiért eladtuk/,
+    );
+    const overUsed = draft(
+      credited(),
+      new Map([["cl_1", { ...deduction, redeemedTotal: 6000 }]]),
+    );
+    assert.equal(overUsed.ok, false);
+    assert.match(
+      overUsed.ok ? "" : overUsed.message,
+      /6000 HUF értékben fogyott/,
+    );
+  });
+});

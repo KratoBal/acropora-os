@@ -472,6 +472,34 @@ type CreditLinesResult =
   | { ok: true; lines: BillingDocumentLineInput[]; gross: number }
   | { ok: false; message: string };
 
+/**
+ * A SOLD GIFT CARD'S REDEMPTION ON AN INVOICE (card fc2b3d19, S5, option A; acrobot 72148). The card's sale was invoiced with VAT
+ * already (an advance invoice, or an invoice in the voucher shape: `GIFT_CARD_INVOICE_SHAPE`), so the part paid with the card is
+ * taken off as a NEGATIVE line at the sale's rate, naming the sale's document: the goods' VAT is then due on the money part only.
+ * Not Számlázz.hu's final invoice: that allows one per advance and takes the whole advance off, and a card can be redeemed in part,
+ * over several orders. Resolved by the caller (the card from the shop, the sale's document from the OS), keyed by credit line id.
+ * A card issued from the OS (a gift, no sale) has none: its line stays the old 0% payment.
+ */
+export interface GiftCardDeduction {
+  /** The sale document's number (`E-...`). */
+  documentNumber: string;
+  /** The sale document's VAT rate (one rate: a card is one line). */
+  rate: number;
+  /** The sale document's gross: what the card was sold for. */
+  saleGross: number;
+  /** What the shop's ledger says has come off the card so far, this redemption included. */
+  redeemedTotal: number;
+  last4: string;
+}
+
+const giftCardDeductionDescription = (
+  shape: GiftCardInvoiceShape,
+  deduction: GiftCardDeduction,
+) =>
+  shape === "advance"
+    ? `Levont előleg: ${deduction.documentNumber} (ajándékkártya …${deduction.last4})`
+    : `Ajándékkártyával fizetve: …${deduction.last4} (ÁFA az eladáskor elszámolva, ${deduction.documentNumber})`;
+
 /** A kedvezmény-sor neve: „Hűségpont kedvezmény” (a régi bolt „kedvezmény”-t írt); több ÁFA-kulcsnál a kulcs is áll rajta. */
 const discountDescription = (
   points: number | null,
@@ -488,6 +516,10 @@ function creditLinesOf(
   itemParts: { rate: number; gross: number }[],
   shape: LoyaltyInvoiceShape,
   currency: string,
+  giftCards?: {
+    shape: GiftCardInvoiceShape;
+    deductions: ReadonlyMap<string, GiftCardDeduction | null>;
+  },
 ): CreditLinesResult {
   const credits = orderCreditsOf(order);
   const lines: BillingDocumentLineInput[] = [];
@@ -513,7 +545,43 @@ function creditLinesOf(
     gross = Math.round((gross - amount) * 100) / 100;
   };
   for (const credit of credits) {
-    if (credit.kind === "gift_card") {
+    const deduction = giftCards?.deductions.get(credit.id);
+    if (credit.kind === "gift_card" && giftCards && deduction === undefined)
+      return {
+        ok: false,
+        message: `Az ajándékkártyás fizetéshez (${credit.amount} ${currency}) nem tudjuk, melyik kártyáról jött: a számla nem készül el.`,
+      };
+    if (credit.kind === "gift_card" && deduction) {
+      const problem = giftCardDeductionProblem(
+        deduction,
+        credit.amount,
+        itemParts,
+        currency,
+      );
+      if (problem) return { ok: false, message: problem };
+      const amounts = szamlazzUnitNetFromGross({
+        grossAmount: decimalText(credit.amount),
+        quantity: "1",
+        vatRatePercent: decimalText(deduction.rate),
+        currency,
+      });
+      if (!amounts.ok)
+        return {
+          ok: false,
+          message: `Az ajándékkártya levonásának nettója nem számolható vissza (${amounts.error}).`,
+        };
+      lines.push({
+        productId: null,
+        description: giftCardDeductionDescription(giftCards!.shape, deduction),
+        quantity: "1",
+        unit: "db",
+        unitNet: `-${amounts.unitNet}`,
+        vatRatePercent: decimalText(deduction.rate),
+        discountPercent: null,
+        comment: null,
+      });
+      gross = Math.round((gross - Number(amounts.grossAmount)) * 100) / 100;
+    } else if (credit.kind === "gift_card") {
       paymentLine("Ajándékkártyával kifizetve", credit.amount);
     } else if (shape === "payment") {
       paymentLine(
@@ -572,6 +640,28 @@ function creditLinesOf(
     }
   }
   return { ok: true, lines, gross };
+}
+
+/**
+ * WHEN A SOLD CARD CANNOT BE TAKEN OFF (S5), naming the reason, or `null`. The sale's VAT came at one rate: an item at another rate
+ * cannot be paid out of it (a single-purpose voucher's rate is known at the sale; acrobot measured every live rate at 27%). The
+ * shop's ledger never lets more off a card than it holds, so more off it than its sale is a data error, not a rounding.
+ */
+function giftCardDeductionProblem(
+  deduction: GiftCardDeduction,
+  amount: number,
+  itemParts: readonly { rate: number }[],
+  currency: string,
+): string | null {
+  const card = `Az ajándékkártya (…${deduction.last4})`;
+  const other = itemParts.find((part) => part.rate !== deduction.rate);
+  if (other)
+    return `${card} ${deduction.rate}% ÁFA-val kelt el (${deduction.documentNumber}), a rendelésen viszont ${other.rate}%-os tétel is áll: a levonás nem osztható meg, a számla nem készül el.`;
+  if (amount > deduction.saleGross + 0.005)
+    return `${card} levonása (${amount} ${currency}) több, mint amennyiért eladtuk (${deduction.saleGross} ${currency}, ${deduction.documentNumber}): a számla nem készül el.`;
+  if (deduction.redeemedTotal > deduction.saleGross + 0.005)
+    return `${card} a webshop szerint ${deduction.redeemedTotal} ${currency} értékben fogyott, többet, mint amennyiért eladtuk (${deduction.saleGross} ${currency}, ${deduction.documentNumber}): a számla nem készül el.`;
+  return null;
 }
 
 export type InvoiceDraftResult =
@@ -640,6 +730,11 @@ export function invoiceDraftOf(
     paidOn?: string;
     /** A gift card sale's document (S5): an advance invoice or an invoice, see `GIFT_CARD_INVOICE_SHAPE`. */
     giftCardShape?: GiftCardInvoiceShape;
+    /**
+     * A sold card's redemption (S5), by credit line id: the deduction, or `null` for an OS-issued card (the old 0% payment line).
+     * Absent: every gift card credit is the old 0% payment line (the proformas, which are no tax documents).
+     */
+    giftCardDeductions?: ReadonlyMap<string, GiftCardDeduction | null>;
   },
 ): InvoiceDraftResult {
   const currency = (order.currency_code ?? "huf").toUpperCase();
@@ -719,6 +814,12 @@ export function invoiceDraftOf(
     itemParts,
     input.loyaltyShape ?? "discount",
     currency,
+    input.giftCardDeductions
+      ? {
+          shape: input.giftCardShape ?? "advance",
+          deductions: input.giftCardDeductions,
+        }
+      : undefined,
   );
   if (!credit.ok) return { ok: false, message: credit.message };
   lines.push(...credit.lines);

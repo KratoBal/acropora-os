@@ -281,6 +281,10 @@ function setup(over: {
       ),
     } as never,
     { check: async () => ({ state: "NONE" }) } as never,
+    // no gift card credit on these orders (S5): the card client is never asked
+    async () => {
+      throw new Error("no gift card client in this test");
+    },
   );
   return {
     service,
