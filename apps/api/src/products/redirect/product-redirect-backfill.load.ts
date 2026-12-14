@@ -73,6 +73,7 @@ export async function planProductRedirectsFromDb(
       select: {
         id: true,
         webshopSellable: true,
+        discontinuation: { select: { id: true } },
         categories: {
           where: { isPrimary: true },
           select: { categoryId: true },
@@ -121,6 +122,7 @@ export async function planProductRedirectsFromDb(
     ...(tartalek
       ? {
           webshopSellable: t.webshopSellable,
+          discontinued: t.discontinuation !== null,
           categoryPath: (() => {
             const handle = kategoriaHandle.get(
               t.categories[0]?.categoryId ?? "",
