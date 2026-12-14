@@ -26,6 +26,8 @@ interface FakeProduct {
   categoryId?: string;
   /** Véglegesen megszűntnek jelölt (`ProductDiscontinuation` sor), helyettesítővel vagy anélkül. */
   discontinued?: boolean;
+  /** Van Medusa-kötése (a vetítés kivitte, akár piszkozatként): van lapja a kirakaton. */
+  linked?: boolean;
 }
 
 function fake(
@@ -64,6 +66,10 @@ function fake(
         })),
     },
     category: { findMany: async () => categories },
+    externalReference: {
+      findMany: async () =>
+        products.filter((p) => p.linked).map((p) => ({ entityId: p.id })),
+    },
     urlRedirect: {
       findMany: async () => existing,
       createMany: async (a: { data: unknown[] }) => {
@@ -378,6 +384,48 @@ describe("ProductRedirectBackfillService", () => {
         [
           "/Jelolet-Nelkuli -> /hu/categories/haleledelek",
           "/Kifutott -> /hu/termek/kifutott",
+        ],
+      );
+    });
+
+    /*
+      A MEDUSA-KÖTÉSŰ NEM ELADHATÓ TERMÉK LAPJA MARAD (acrobot 73026, 2a): a vetítés kivitte (piszkozat / "Már nem kapható" lap, V4.2), tehát van lapja; a tartalék csak ott kell, ahol ma nincs lap. MI PIROSIT: ha a betöltő
+      a kötést nem olvassa (a lapos termék is kategóriára menne); ha a kötés a kötetlen termékeket is kizárná; ha a kihagyás nem látszana a jelentésben.
+    */
+    it("a Medusa-kötésű nem vetített termék a termékoldalon marad (a lapja a Már nem kapható lap), a kötés nélküli kategóriára megy; a jelentés számolja", async () => {
+      const termekek: FakeProduct[] = [
+        {
+          id: "p1",
+          unasUrl: "/Van-Lapja",
+          slug: "van-lapja",
+          sellable: false,
+          categoryId: "k2",
+          linked: true,
+        },
+        {
+          id: "p2",
+          unasUrl: "/Nincs-Lapja",
+          slug: "nincs-lapja",
+          sellable: false,
+          categoryId: "k2",
+        },
+      ];
+      const f = fake(termekek, [], CATS);
+      const dry = await service(f).run({ medusaCategories: MEDUSA }, "u1");
+      assert.equal(dry.report.categoryFallback, 1);
+      assert.equal(dry.report.fallbackSkippedLinked, 1);
+      assert.equal(dry.report.fallbackSkippedDiscontinued, 0);
+      await service(f).run(
+        { apply: true, planHash: dry.planHash, medusaCategories: MEDUSA },
+        "u1",
+      );
+      assert.deepEqual(
+        (f.created as { sourcePath: string; destinationPath: string }[])
+          .map((x) => `${x.sourcePath} -> ${x.destinationPath}`)
+          .sort(),
+        [
+          "/Nincs-Lapja -> /hu/categories/haleledelek",
+          "/Van-Lapja -> /hu/termek/van-lapja",
         ],
       );
     });

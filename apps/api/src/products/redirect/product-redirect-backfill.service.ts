@@ -33,7 +33,7 @@ export interface ProductRedirectBackfillResult {
 
 type Db = Pick<
   PrismaClient,
-  "$transaction" | "product" | "urlRedirect" | "category"
+  "$transaction" | "product" | "urlRedirect" | "category" | "externalReference"
 >;
 
 /** A kérés kategória-listája a betöltő opciójává: hiányzó lista = nincs tartalék (a régi terv). */
