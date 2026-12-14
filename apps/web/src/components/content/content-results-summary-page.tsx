@@ -4,8 +4,8 @@ import {
   Alert,
   Card,
   EmptyState,
-  Input,
   PageHeader,
+  PilotMonthField,
   Skeleton,
 } from "@acropora/ui";
 import {
@@ -88,24 +88,14 @@ export function ContentResultsSummaryPage() {
         description="Kézzel felvitt heti számokból: elérés, kattintás, előjegyzés. A csatornák statisztikája nincs bekötve."
       />
       <div className="flex flex-wrap items-end gap-3">
-        <label className="space-y-1 text-sm text-dusk-700">
+        <div className="space-y-1 text-sm text-dusk-700">
           <span>Ettől (hónap)</span>
-          <Input
-            aria-label="Ettől"
-            value={from}
-            placeholder="ÉÉÉÉ-HH"
-            onChange={(e) => setFrom(e.target.value)}
-          />
-        </label>
-        <label className="space-y-1 text-sm text-dusk-700">
+          <PilotMonthField aria-label="Ettől" value={from} onChange={setFrom} />
+        </div>
+        <div className="space-y-1 text-sm text-dusk-700">
           <span>Eddig (hónap)</span>
-          <Input
-            aria-label="Eddig"
-            value={to}
-            placeholder="ÉÉÉÉ-HH"
-            onChange={(e) => setTo(e.target.value)}
-          />
-        </label>
+          <PilotMonthField aria-label="Eddig" value={to} onChange={setTo} />
+        </div>
       </div>
       {error ? (
         <Alert
