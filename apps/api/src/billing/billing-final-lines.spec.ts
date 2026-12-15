@@ -12,6 +12,7 @@ import {
   type QuoteBasis,
   type QuoteItemRow,
 } from "./billing-final-lines.js";
+import { finalDraftStale } from "./billing-documents.service.js";
 
 /**
  * A VÉGSZÁMLA TÉTELEI AZ AJÁNLATBÓL (kártya 2650d371). MI PIROSÍT: ha egy mérföldkő nem az ELFOGADOTT verzión is alapot adna; ha egy
@@ -24,6 +25,8 @@ const d = (value: string) => new Prisma.Decimal(value);
 const milestone = (over: Partial<MilestoneRow> = {}): MilestoneRow => ({
   percent: d("60"),
   versionId: "v2",
+  versionNumber: 2,
+  amended: false,
   quote: { quoteNumber: "AJ-2026-0015", acceptedVersionId: "v2" },
   otherProformaMilestones: 0,
   ...over,
@@ -134,6 +137,9 @@ describe("finalLinesSource", () => {
     over: Partial<QuoteBasis> = {},
   ): QuoteBasis => ({
     quoteNumber: "AJ-2026-0015",
+    versionId: "v2",
+    versionNumber: 2,
+    amended: true,
     percent: d(percent),
     items,
     otherProformaMilestones: 0,
@@ -146,6 +152,96 @@ describe("finalLinesSource", () => {
       assert.equal(source.kind, "QUOTE", percent);
       if (source.kind === "QUOTE") assert.deepEqual(source.items, items);
     }
+  });
+
+  // Balázs, 2026-12-15 12:17 UTC: the items added since the proforma go onto the final invoice by themselves. WHAT TURNS THIS RED: a 100%
+  // final invoice that drops the added items, or one that changes when nothing changed (the rounding the proforma made, barracuda #2847).
+  it("100 percent with the proforma's lines: no change, no extra line; an added item, a difference line on its VAT rate", () => {
+    const proformaOf = (lines: Array<[string, string]>) =>
+      lines.map(([net, rate]) => ({ net: d(net), vatRatePercent: d(rate) }));
+    // the proforma the 100% milestone made from these items: one line per rate, the rate's net
+    assert.deepEqual(
+      finalLinesSource(basis("100"), proformaOf([["1000", "27"]])),
+      { kind: "PROFORMA" },
+    );
+    const added = [
+      ...items,
+      {
+        name: "Világítás",
+        quantity: d("2"),
+        unit: "db",
+        unitNetPrice: d("2000"),
+        vatRatePercent: d("27"),
+      },
+      {
+        name: "Könyv",
+        quantity: d("1"),
+        unit: "db",
+        unitNetPrice: d("3000"),
+        vatRatePercent: d("5"),
+      },
+    ];
+    const source = finalLinesSource(
+      basis("100", { items: added, versionNumber: 3 }),
+      proformaOf([["1000", "27"]]),
+    );
+    assert.equal(source.kind, "PROFORMA_AND_CHANGES");
+    if (source.kind === "PROFORMA_AND_CHANGES")
+      assert.deepEqual(
+        source.changes.map((l) => [
+          l.description,
+          l.quantity,
+          l.unitNet,
+          l.vatRatePercent,
+        ]),
+        [
+          ["Módosítás a díjbekérő óta, AJ-2026-0015 v3", "1", "4000", "27"],
+          ["Módosítás a díjbekérő óta, AJ-2026-0015 v3", "1", "3000", "5"],
+        ],
+      );
+    // NOT amended (no AMENDMENT acceptance): a proforma edited by hand differs from the items, but that is no added item, and the
+    // 100% final invoice keeps the proforma's lines as before (acrobot, before #3514 went out)
+    assert.deepEqual(
+      finalLinesSource(
+        basis("100", { items: added, amended: false }),
+        proformaOf([["1000", "27"]]),
+      ),
+      { kind: "PROFORMA" },
+    );
+    // a removed item is a negative difference
+    const removed = finalLinesSource(
+      basis("100", { items: [] }),
+      proformaOf([["1000", "27"]]),
+    );
+    assert.equal(
+      removed.kind === "PROFORMA_AND_CHANGES"
+        ? removed.changes[0]?.unitNet
+        : null,
+      "-1000",
+    );
+  });
+
+  it("a final draft is stale by its recorded version, or (an older draft without one) by an amendment after it was made", () => {
+    const made = new Date("2026-12-15T10:00:00Z");
+    const basisOf = (lastAmendedAt: Date | null) => ({
+      versionId: "v3",
+      lastAmendedAt,
+    });
+    const row = (linesFromQuoteVersionId: string | null) => ({
+      linesFromQuoteVersionId,
+      createdAt: made,
+    });
+    assert.equal(finalDraftStale(row("v3"), basisOf(null)), false);
+    assert.equal(finalDraftStale(row("v2"), basisOf(null)), true);
+    assert.equal(finalDraftStale(row(null), basisOf(null)), false);
+    assert.equal(
+      finalDraftStale(row(null), basisOf(new Date("2026-12-15T09:00:00Z"))),
+      false,
+    );
+    assert.equal(
+      finalDraftStale(row(null), basisOf(new Date("2026-12-15T11:00:00Z"))),
+      true,
+    );
   });
 
   it("100 percent or no tie keeps the proforma's items", () => {

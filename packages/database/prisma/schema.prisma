@@ -4036,6 +4036,10 @@ model Invoice {
   /// A díjbekérő, amelyből ez a számla vagy előlegszámla készült. A
   /// Számlázz.hu-nak a `dijbekeroSzamlaszam` mezőben megy.
   proformaInvoiceId       String?
+  /// Végszámla-vázlatnál: az ajánlat-verzió, amelyből a tételei készültek (2026-12-15). Ha azóta az ajánlatot
+  /// módosították (új verzió), a vázlat elavult: a felület jelzi, és a kiállítás a tételek frissítéséig nem indul.
+  /// Nincs idegen kulcs: nyom, mint a `QuoteItem.copiedFromItemId`; NULL a régebbi és a nem ajánlathoz kötött soron.
+  linesFromQuoteVersionId String?
   /// A fizetési mód szövege, ahogy a bizonylaton áll ("Átutalás").
   paymentMethod           String?
   /// A bizonylat nyelve (ISO 639-1); NULL = magyar.
