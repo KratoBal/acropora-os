@@ -223,6 +223,23 @@ const RAW: Readonly<
       "<p>Ha nem te kérted, nincs teendőd: a jelszavad addig nem változik, amíg a fenti linken új jelszót nem adsz meg.</p>",
     ].join(""),
   },
+  WEBSHOP_GOOGLE_LINK_CONFIRM: {
+    subject: "Erősítsd meg a Google-belépést",
+    bodyHtml: [
+      "<p>Google-fiókkal léptél be az Acropora webshopba. Ehhez az e-mail-címhez már van fiókod, ezért összekötés előtt megerősítést kérünk.</p>",
+      `<p data-cta=""><a href="{{google_megerosito_link}}">Google-fiók összekötése</a></p>`,
+      `<p>A link ${v("google_link_ervenyesseg")} múlva lejár. Ha lejárt, lépj be újra Google-fiókkal, és új levelet küldünk.</p>`,
+      "<p>Ha nem te próbáltál belépni, ne kattints a linkre: a fiókod változatlan marad.</p>",
+    ].join(""),
+  },
+  WEBSHOP_GOOGLE_LINKED: {
+    subject: "Google-belépés kapcsolódott a fiókodhoz",
+    bodyHtml: [
+      "<p>A fiókodhoz Google-belépés kapcsolódott: mostantól Google-fiókkal is beléphetsz az Acropora webshopba.</p>",
+      own("google_jelszo_mondat"),
+      "<p>Ha nem te kötötted össze, írj nekünk erre a levélre válaszolva.</p>",
+    ].join(""),
+  },
   WEBSHOP_STOCK_ALERT_CONFIRM: {
     subject: "Erősítsd meg az értesítés-kérésedet",
     bodyHtml: [
@@ -409,6 +426,23 @@ const RAW_EN: typeof RAW = {
       `<p data-cta=""><a href="{{jelszo_visszaallito_link}}">Set a new password</a></p>`,
       `<p>The link works once and expires after ${v("jelszo_link_ervenyesseg")}. If it has expired, ask for a new one on the "Forgot password" page.</p>`,
       "<p>If it was not you, there is nothing to do: your password does not change until you set a new one through the link above.</p>",
+    ].join(""),
+  },
+  WEBSHOP_GOOGLE_LINK_CONFIRM: {
+    subject: "Confirm your Google sign-in",
+    bodyHtml: [
+      "<p>You signed in to the Acropora webshop with your Google account. There is already an account for this e-mail address, so we ask you to confirm before connecting them.</p>",
+      `<p data-cta=""><a href="{{google_megerosito_link}}">Connect your Google account</a></p>`,
+      `<p>The link expires after ${v("google_link_ervenyesseg")}. If it has expired, sign in with Google again and we will send a new one.</p>`,
+      "<p>If it was not you who tried to sign in, do not click the link: your account stays as it is.</p>",
+    ].join(""),
+  },
+  WEBSHOP_GOOGLE_LINKED: {
+    subject: "Google sign-in was connected to your account",
+    bodyHtml: [
+      "<p>Google sign-in was connected to your account: from now on you can also sign in to the Acropora webshop with your Google account.</p>",
+      own("google_jelszo_mondat"),
+      "<p>If you did not connect it, reply to this e-mail and let us know.</p>",
     ].join(""),
   },
   WEBSHOP_STOCK_ALERT_CONFIRM: {
