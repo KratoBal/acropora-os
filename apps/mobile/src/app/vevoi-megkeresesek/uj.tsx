@@ -406,7 +406,7 @@ export default function SourcingCreateScreen() {
               ) : null}
               <View style={styles.prices}>
                 <View style={[styles.field, styles.flex]}>
-                  <Text style={styles.helper}>Vevőnek mondott ár</Text>
+                  <Text style={styles.helper}>Vevőnek mondott egységár</Text>
                   <TextInput
                     value={item.row.quoted}
                     onChangeText={(value) =>
@@ -414,7 +414,7 @@ export default function SourcingCreateScreen() {
                     }
                     placeholder="Ft"
                     placeholderTextColor={tokens.textSecondary}
-                    accessibilityLabel={`${index + 1}. tétel: vevőnek mondott ár, nem kötelező`}
+                    accessibilityLabel={`${index + 1}. tétel: vevőnek mondott egységár, nem kötelező`}
                     keyboardType="number-pad"
                     style={[
                       styles.input,
@@ -423,7 +423,7 @@ export default function SourcingCreateScreen() {
                   />
                 </View>
                 <View style={[styles.field, styles.flex]}>
-                  <Text style={styles.helper}>Beszerzési ár</Text>
+                  <Text style={styles.helper}>Beszerzési egységár</Text>
                   <TextInput
                     value={item.row.purchase}
                     onChangeText={(value) =>
@@ -431,7 +431,7 @@ export default function SourcingCreateScreen() {
                     }
                     placeholder="Ft"
                     placeholderTextColor={tokens.textSecondary}
-                    accessibilityLabel={`${index + 1}. tétel: beszerzési ár, nem kötelező`}
+                    accessibilityLabel={`${index + 1}. tétel: beszerzési egységár, nem kötelező`}
                     keyboardType="number-pad"
                     style={[
                       styles.input,

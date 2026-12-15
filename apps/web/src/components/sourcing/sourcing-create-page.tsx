@@ -429,7 +429,7 @@ export function SourcingCreatePage() {
                 </div>
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <PilotFormField
-                    label="Vevőnek mondott ár (nem kötelező)"
+                    label="Vevőnek mondott egységár (nem kötelező)"
                     htmlFor={`megkereses-ar-${item.row.key}`}
                     error={
                       item.quotedPrice === undefined
@@ -449,7 +449,7 @@ export function SourcingCreatePage() {
                     />
                   </PilotFormField>
                   <PilotFormField
-                    label="Beszerzési ár (nem kötelező)"
+                    label="Beszerzési egységár (nem kötelező)"
                     htmlFor={`megkereses-beszerzesi-ar-${item.row.key}`}
                     error={
                       item.purchasePrice === undefined

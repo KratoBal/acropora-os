@@ -28,6 +28,7 @@ import type {
 } from "./dto/sourcing-request.dto.js";
 import {
   SourcingItemRaceLost,
+  SourcingMergeRefused,
   SourcingRequestsRepository,
   type SourcingHeaderData,
   type SourcingItemData,
@@ -290,6 +291,34 @@ export class SourcingRequestsService {
       if (!(error instanceof SourcingItemRaceLost)) throw error;
       const now = await this.repository.item(id, itemId);
       throw this.moved(now?.status ?? item.status);
+    }
+    return this.detailOr404(id);
+  }
+
+  /** Pieces of the same thing merged into one item (Luca, 2026-12-15; the rule: `sourcingMergeProblem`). */
+  async mergeItems(
+    id: string,
+    itemId: string,
+    itemIds: readonly string[],
+    actor: AuthenticatedUser,
+  ): Promise<SourcingRequestDetail> {
+    requireInternalWriter(actor, "Tételek összevonása");
+    const others = [...new Set(itemIds)];
+    if (others.includes(itemId))
+      throw new BadRequestException("Egy tétel nem vonható össze önmagával.");
+    await this.detailOr404(id);
+    try {
+      await this.repository.mergeItems({
+        id,
+        targetId: itemId,
+        itemIds: others,
+        actorId: actor.id,
+      });
+    } catch (error) {
+      if (!(error instanceof SourcingMergeRefused)) throw error;
+      throw error.notFound
+        ? new NotFoundException(error.message)
+        : new BadRequestException(error.message);
     }
     return this.detailOr404(id);
   }

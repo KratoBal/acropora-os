@@ -20,6 +20,7 @@ import {
   SOURCING_STEP_ACTION_LABELS,
   sourcingItemNextStatuses,
   sourcingItemNextStep,
+  sourcingMergeGroups,
   sourcingStatusNeedsQuotedPrice,
   type SourcingItemInput,
   type SourcingItemPhoto,
@@ -63,7 +64,9 @@ import {
   sourcingCustomerName,
   sourcingDelay,
   sourcingItemSubject,
+  sourcingLineAmount,
   sourcingLogText,
+  sourcingMergeFactsOf,
   sourcingNextStepText,
   sourcingQuotedTotal,
   SOURCING_STATUS_BADGE,
@@ -318,6 +321,18 @@ export function SourcingDetailPage({ id }: { id: string }) {
       }),
     );
 
+  /** Pieces of the same thing entered one by one become one item (Luca, 2026-12-15); the photos move with them. */
+  const merge = async (group: readonly SourcingRequestItemView[]) => {
+    const [target, ...rest] = group;
+    if (!target || !rest.length) return;
+    const merged = await write(() =>
+      sourcingRequestsApi.mergeItems(token, id, target.id, {
+        itemIds: rest.map((item) => item.id),
+      }),
+    );
+    if (merged) await loadPhotos();
+  };
+
   const startStep = (item: SourcingRequestItemView, to: SourcingItemStatus) => {
     if (to === "LOST") setDialog({ kind: "lost", item });
     else if (sourcingStepNeedsDialog(item, to))
@@ -423,6 +438,32 @@ export function SourcingDetailPage({ id }: { id: string }) {
                   </PilotButton>
                 ) : null}
               </div>
+              {canManage
+                ? sourcingMergeGroups(detail.items, sourcingMergeFactsOf).map(
+                    (group) => (
+                      <div
+                        key={group[0]!.id}
+                        role="status"
+                        className="flex min-h-11 flex-wrap items-center justify-between gap-3 rounded-md bg-pilot-aqua-50 px-3 py-2 text-sm text-pilot-grey-900 ring-1 ring-pilot-aqua-200"
+                      >
+                        <span>
+                          {group.length} külön tétel ugyanarra:{" "}
+                          {sourcingItemSubject({ ...group[0]!, quantity: 1 })}.
+                          Egy tétel lesz belőle,{" "}
+                          {group.reduce((sum, item) => sum + item.quantity, 0)}{" "}
+                          db, és egyszer kell léptetni.
+                        </span>
+                        <PilotButton
+                          variant="secondary"
+                          disabled={busy}
+                          onClick={() => void merge(group)}
+                        >
+                          Összevonás
+                        </PilotButton>
+                      </div>
+                    ),
+                  )
+                : null}
               {detail.items.map((item) => (
                 <ItemBlock
                   key={item.id}
@@ -693,8 +734,16 @@ function ItemBlock({
       </div>
 
       <dl className="flex flex-wrap gap-x-8 gap-y-2">
-        <Price label="Beszerzési ár" value={item.purchasePrice} />
-        <Price label="Vevőnek mondott ár" value={item.quotedPrice} />
+        <Price
+          label="Beszerzési egységár"
+          value={item.purchasePrice}
+          quantity={item.quantity}
+        />
+        <Price
+          label="Vevőnek mondott egységár"
+          value={item.quotedPrice}
+          quantity={item.quantity}
+        />
         {item.expectedArrivalOn ? (
           <div>
             <dt className="text-xs text-pilot-grey-500">Várható érkezés</dt>
@@ -762,12 +811,24 @@ function ItemBlock({
   );
 }
 
-function Price({ label, value }: { label: string; value: number | null }) {
+/** A price per piece, and with more than one the line's amount too (Luca, 2026-12-15). */
+function Price({
+  label,
+  value,
+  quantity,
+}: {
+  label: string;
+  value: number | null;
+  quantity: number;
+}) {
   return (
     <div>
       <dt className="text-xs text-pilot-grey-500">{label}</dt>
       <dd className="text-sm font-semibold text-pilot-grey-900">
         {formatMoney(value, "HUF")}
+        {value !== null && quantity > 1
+          ? `/db · ${quantity} db: ${formatMoney(sourcingLineAmount({ quantity }, value), "HUF")}`
+          : null}
       </dd>
     </div>
   );
@@ -857,7 +918,7 @@ function StepDialog({
         }}
       >
         {asksPrice ? (
-          <PilotFormField label="Vevőnek mondott ár" htmlFor="lepes-ar">
+          <PilotFormField label="Vevőnek mondott egységár" htmlFor="lepes-ar">
             <PilotInput
               id="lepes-ar"
               value={price}
@@ -1082,7 +1143,7 @@ function ItemDialog({
             />
           </PilotFormField>
           <PilotFormField
-            label="Beszerzési ár (nem kötelező)"
+            label="Beszerzési egységár (nem kötelező)"
             htmlFor="tetel-beszerzesi"
           >
             <PilotInput
@@ -1097,8 +1158,8 @@ function ItemDialog({
           <PilotFormField
             label={
               quotedRequired
-                ? "Vevőnek mondott ár"
-                : "Vevőnek mondott ár (nem kötelező)"
+                ? "Vevőnek mondott egységár"
+                : "Vevőnek mondott egységár (nem kötelező)"
             }
             htmlFor="tetel-ar"
           >
