@@ -29,6 +29,10 @@ import {
 } from "@acropora/types";
 
 import { usersWithPermissionWhere } from "../auth/permission-holders.js";
+import {
+  sourcingReminderSubject,
+  type SourcingReminderCandidate,
+} from "./sourcing-reminder.rules.js";
 
 /** One page of the list. */
 export const SOURCING_PAGE_SIZE = 50;
@@ -623,6 +627,70 @@ export class SourcingRequestsRepository extends Repository {
         data: { updatedAt: new Date() },
       }),
     ]);
+  }
+
+  /**
+   * THE REMINDERS' CANDIDATES (beszerzes-s4): the overdue or stale items (`attentionItem`, the list's own rule) of the
+   * requests whose owner is an active colleague who can still see them (`sourcing.view`, no partner, no machine account).
+   * A request without an owner, or with one who left, has nobody to remind: it stays first on the list.
+   */
+  async reminderCandidates(
+    clock: SourcingClock,
+  ): Promise<SourcingReminderCandidate[]> {
+    const rows = await this.database.sourcingRequestItem.findMany({
+      where: {
+        AND: [
+          attentionItem(clock),
+          {
+            sourcingRequest: {
+              owner: {
+                is: {
+                  isActive: true,
+                  isServiceAccount: false,
+                  customerId: null,
+                  supplierId: null,
+                  ...usersWithPermissionWhere(
+                    PERMISSIONS.SOURCING_VIEW,
+                    INTERNAL_ROLES,
+                  ),
+                },
+              },
+            },
+          },
+        ],
+      },
+      select: {
+        id: true,
+        description: true,
+        species: true,
+        size: true,
+        quantity: true,
+        status: true,
+        expectedArrivalOn: true,
+        statusChangedAt: true,
+        product: { select: { name: true } },
+        sourcingRequest: {
+          select: { id: true, ownerId: true, contactName: true },
+        },
+      },
+      orderBy: { id: "asc" },
+    });
+    return rows.map((row) => ({
+      itemId: row.id,
+      requestId: row.sourcingRequest.id,
+      ownerId: row.sourcingRequest.ownerId!,
+      contactName: row.sourcingRequest.contactName,
+      subject: sourcingReminderSubject({
+        productName: row.product?.name ?? null,
+        description: row.description,
+        species: row.species,
+        size: row.size,
+        quantity: row.quantity,
+      }),
+      status: row.status,
+      expectedArrivalOn: day(row.expectedArrivalOn),
+      statusChangedAt: row.statusChangedAt,
+    }));
   }
 
   /** Who may own a request: active colleagues (no partner, no machine account) holding `sourcing.manage`. */

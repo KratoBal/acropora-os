@@ -186,6 +186,22 @@ describe("a célpont a törzsből", () => {
       { type: "aquarium", id: "aq-1" },
     );
   });
+
+  it("a VEVŐI MEGKERESÉS ma ismert célpont, és a megkeresés azonosítóját hordozza", () => {
+    /*
+      A HETEDIK ERTEK (beszerzes-s4): a beszerzesi emlekezteto a megkereses
+      adatlapjat nyitja. MI PIROSIT: a `sourcingRequest` kivetele a
+      `PUSH_TARGET_TYPES` listabol, vagy az utvonal atirasa a listara.
+    */
+    assert.deepEqual(
+      pushTarget(valasz({ targetType: "sourcingRequest", targetId: "sr-1" })),
+      { type: "sourcingRequest", id: "sr-1" },
+    );
+    assert.equal(
+      PUSH_TARGET_ROUTES.sourcingRequest,
+      "/vevoi-megkeresesek/[id]",
+    );
+  });
 });
 
 describe("melyik típus melyik képernyőt nyitja", () => {
