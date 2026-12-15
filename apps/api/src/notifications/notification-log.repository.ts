@@ -267,11 +267,73 @@ export class NotificationLogRepository extends Repository {
     });
   }
 
+  /**
+   * A BESZERZES EMLEKEZTETOJE (beszerzes-s4): egy bejegyzes jelzesenkent, az aggregatum a TETEL, az esemeny-tipus a jelzes
+   * fajtaja (`sourcingItem.OVERDUE.notified`, `...STALE...`), a `cycle` pedig az, amire szolt (a varhato nap, vagy az ar
+   * megadasanak pillanata). Egy push tobb jelzest is vihet: mindegyik a sajat sorat kapja, ugyanazzal a kimenetellel.
+   */
+  async recordSourcingReminders(outcome: {
+    reminders: readonly {
+      itemId: string;
+      kind: "OVERDUE" | "STALE";
+      cycle: string;
+    }[];
+    attempts: NotificationAttempt[];
+  }): Promise<void> {
+    for (const reminder of outcome.reminders)
+      await this.record({
+        eventType: `sourcingItem.${reminder.kind}.notified`,
+        aggregateType: "SourcingRequestItem",
+        aggregateId: reminder.itemId,
+        attempts: outcome.attempts,
+        extra: { cycle: reminder.cycle },
+      });
+  }
+
+  /**
+   * MELYIK JELZEST KAPTA MEG MAR A FELELOS: a kulcs (`tetel|fajta|ciklus`) benne van, ha van olyan naplosora, amelyiknek
+   * `deliveredTo` listaja nem ures. Ugyanaz a szabaly, mint a nyeremenyjateknal: a csak hibat tartalmazo sor nem szamit,
+   * azt a kovetkezo kor ujraprobalja.
+   */
+  async sourcingRemindersTold(
+    itemIds: readonly string[],
+  ): Promise<Set<string>> {
+    const told = new Set<string>();
+    if (itemIds.length === 0) return told;
+    const rows = await this.database.domainEvent.findMany({
+      where: {
+        eventType: {
+          in: ["sourcingItem.OVERDUE.notified", "sourcingItem.STALE.notified"],
+        },
+        aggregateType: "SourcingRequestItem",
+        aggregateId: { in: [...itemIds] },
+      },
+      select: { eventType: true, aggregateId: true, payload: true },
+    });
+    for (const row of rows) {
+      const payload = row.payload as {
+        deliveredTo?: unknown;
+        cycle?: unknown;
+      } | null;
+      if (
+        !Array.isArray(payload?.deliveredTo) ||
+        payload.deliveredTo.length === 0 ||
+        typeof payload.cycle !== "string"
+      )
+        continue;
+      const kind = row.eventType.split(".")[1];
+      told.add(`${row.aggregateId}|${kind}|${payload.cycle}`);
+    }
+    return told;
+  }
+
   private async record(input: {
     eventType: string;
     aggregateType: string;
     aggregateId: string;
     attempts: NotificationAttempt[];
+    /** more fields of the payload, next to who was reached (no personal data) */
+    extra?: Prisma.JsonObject;
   }): Promise<void> {
     if (input.attempts.length === 0) return;
 
@@ -287,6 +349,7 @@ export class NotificationLogRepository extends Repository {
         occurredAt: new Date(),
         schemaVersion: 1,
         payload: {
+          ...input.extra,
           deliveredTo: delivered.map((attempt) => attempt.userId),
           failed: failed.map((attempt) => ({
             userId: attempt.userId,

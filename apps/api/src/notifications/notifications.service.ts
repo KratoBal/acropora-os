@@ -152,6 +152,19 @@ export interface MaterialRequestStepNotice {
   userIds: readonly string[];
 }
 
+/** A sourcing request's reminder to its owner (beszerzes-s4): one push, one or more signals of the request. */
+export interface SourcingReminderNotice {
+  ownerId: string;
+  requestId: string;
+  title: string;
+  body: string;
+  reminders: readonly {
+    itemId: string;
+    kind: "OVERDUE" | "STALE";
+    cycle: string;
+  }[];
+}
+
 const MATERIAL_REQUEST_STEP_TITLE: Record<
   MaterialRequestStepNotice["step"],
   string
@@ -741,6 +754,29 @@ export class NotificationsService {
           cause instanceof Error ? cause.message : "ismeretlen hiba"
         }`,
       );
+    });
+  }
+
+  /**
+   * A BESZERZES EMLEKEZTETOJE (beszerzes-s4, kartya 7fdeb4bb): a megkereses felelosenek, egy push megkeresesenkent. A
+   * koppintas a megkereses adatlapjat nyitja (`app/vevoi-megkeresesek/[id].tsx`). A naplo jelzesenkent ir, mert a
+   * "megkapta-e mar" kerdes jelzesre szol, nem pushra (`NotificationLogRepository.sourcingRemindersTold`).
+   */
+  async deliverSourcingReminder(
+    notice: SourcingReminderNotice,
+  ): Promise<AssignmentSummary> {
+    return this.deliver({
+      userIds: [notice.ownerId],
+      title: notice.title,
+      body: notice.body,
+      data: { targetType: "sourcingRequest", targetId: notice.requestId },
+      record: (attempts) =>
+        this.log.recordSourcingReminders({
+          reminders: notice.reminders,
+          attempts,
+        }),
+      failureLine: (summary) =>
+        `Beszerzési emlékeztető: ${summary.sent} kiment, ${summary.failed} nem sikerült, ${summary.retired} eszköz-token elévült (${notice.requestId}).`,
     });
   }
 

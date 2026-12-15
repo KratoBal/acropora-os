@@ -78,6 +78,11 @@ export interface PushResponseLike {
  * koppintas a nyitolapra vitt, mert a Piszkozatok oldal csak a weben allt. A
  * telefonos lista ugyanabban a PR-ban keszult. A `targetId` a LEVEL
  * azonositoja; a lista-kepernyo nem hasznalja, de a celpont-alak megkoveteli.
+ *
+ * A HETEDIK ERTEK, `sourcingRequest`, 2026-12-15-EN KERULT FEL (beszerzes-s4,
+ * kartya 7fdeb4bb): a szerver `deliverSourcingReminder`-e kuldi a megkereses
+ * felelosenek, a `targetId` a MEGKERESES azonositoja, es az adatlap
+ * (`app/vevoi-megkeresesek/[id].tsx`) az S3 ota letezik.
  */
 export const PUSH_TARGET_TYPES = [
   "worksheet",
@@ -86,6 +91,7 @@ export const PUSH_TARGET_TYPES = [
   "aquarium",
   "conversation",
   "serviceDrafts",
+  "sourcingRequest",
 ] as const;
 
 export type PushTargetType = (typeof PUSH_TARGET_TYPES)[number];
@@ -147,6 +153,7 @@ export const PUSH_TARGET_ROUTES = {
   aquarium: "/aquariums/[id]",
   conversation: "/uzenetek/[id]",
   serviceDrafts: "/service-drafts",
+  sourcingRequest: "/vevoi-megkeresesek/[id]",
 } as const satisfies Record<PushTargetType, string>;
 
 export interface PushTarget {
