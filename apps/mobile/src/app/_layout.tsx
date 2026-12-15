@@ -315,6 +315,18 @@ function RootNavigator() {
       />
       <Stack.Screen name="szamlak/index" options={{ title: "Számlák" }} />
       <Stack.Screen name="szamlak/[id]" options={{ title: "Számla adatlap" }} />
+      <Stack.Screen
+        name="vevoi-megkeresesek/index"
+        options={{ title: "Vevői megkeresések" }}
+      />
+      <Stack.Screen
+        name="vevoi-megkeresesek/uj"
+        options={{ title: "Új megkeresés" }}
+      />
+      <Stack.Screen
+        name="vevoi-megkeresesek/[id]"
+        options={{ title: "Megkeresés" }}
+      />
       <Stack.Screen name="aquariums/index" options={{ title: "Akváriumok" }} />
       <Stack.Screen name="aquariums/new" options={{ title: "Új akvárium" }} />
       {/*

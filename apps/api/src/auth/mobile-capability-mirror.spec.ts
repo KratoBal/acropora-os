@@ -62,6 +62,10 @@ const SERVER_PAIR: Record<string, string | null> = {
   operationsLogRecord: PERMISSIONS.OPERATIONS_LOG_RECORD,
   // A Számlák csak olvasó csempéje (2026-11-03, kártya 050e138b).
   billingView: PERMISSIONS.BILLING_VIEW,
+  // A Vevői megkeresések csempéje és írásai, és a gyors felvétel vevő-ajánlata (task beszerzes-s3, 2026-12-15).
+  sourcingView: PERMISSIONS.SOURCING_VIEW,
+  sourcingManage: PERMISSIONS.SOURCING_MANAGE,
+  customersView: PERMISSIONS.CUSTOMERS_VIEW,
 };
 
 const ROLE_MIRROR = "../mobile/src/lib/auth/types.ts";
@@ -81,6 +85,7 @@ function mirrorKeys(): string[] {
     /export interface WebshopCapabilities \{([\s\S]*?)\n\}/,
     /export interface ServiceCapabilities \{([\s\S]*?)\n\}/,
     /export interface BillingCapabilities \{([\s\S]*?)\n\}/,
+    /export interface SourcingCapabilities \{([\s\S]*?)\n\}/,
   ].map((pattern) => {
     const match = pattern.exec(source);
     assert.ok(match, `Nem találtam a tükör egyik interfészét: ${pattern}`);
