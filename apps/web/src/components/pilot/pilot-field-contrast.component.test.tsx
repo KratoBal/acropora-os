@@ -4,6 +4,7 @@ import { join, relative } from "node:path";
 import {
   PILOT_FIELD_HINT_CLASS,
   PilotDateField,
+  PilotField,
   PilotFormField,
   PilotInput,
   PilotSelect,
@@ -206,14 +207,25 @@ describe("the Pilot fields' border and placeholder contrast", () => {
     }
   });
 
-  it("the help under a field is at least 4.5:1, light and dark", () => {
+  it("the help under a field and the optional mark are at least 4.5:1, light and dark", () => {
     render(
-      <PilotFormField label="Név" help="Segítő szöveg.">
-        <PilotInput aria-label="Név" />
-      </PilotFormField>,
+      <>
+        <PilotFormField label="Név" help="Segítő szöveg.">
+          <PilotInput aria-label="Név" />
+        </PilotFormField>
+        <PilotField label="Partner" requirement="optional" htmlFor="p">
+          <PilotInput id="p" />
+        </PilotField>
+      </>,
     );
     const help = screen.getByText("Segítő szöveg.");
-    for (const className of [help.className, PILOT_FIELD_HINT_CLASS]) {
+    // the "(nem kötelező)" next to an optional field's label was grey-400 (2.55:1) until the #3503 follow-up
+    const optional = screen.getByText("(nem kötelező)");
+    for (const className of [
+      help.className,
+      PILOT_FIELD_HINT_CLASS,
+      optional.className,
+    ]) {
       const text = greyOf(className, "text-");
       for (const theme of ["light", "dark"] as const)
         expect(
