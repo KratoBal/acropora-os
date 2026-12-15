@@ -25,7 +25,7 @@ export interface ProductStoreCategoryRow extends ProductStoreCategoryAssignment 
 
 export interface ProductStoreCategories {
   productId: string;
-  /** csak az OS-ben felvett, Acropora-gazdájú termék szerkeszthető; a UNAS-termék kategóriáit a betöltő parancs adja */
+  /** minden ismert gazdájú (UNAS vagy Acropora) termék szerkeszthető; az ismeretlen gazdájú (null) nem */
   editable: boolean;
   assignments: ProductStoreCategoryRow[];
 }

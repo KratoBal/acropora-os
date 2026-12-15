@@ -260,20 +260,23 @@ describe(
       assert.deepEqual(free.assignments, []);
     });
 
-    it("a UNAS-owned product is refused (409) and nothing is written; an unknown product is 404", async () => {
-      await assert.rejects(
-        service().set(
-          ids.unas,
-          [{ storeCategoryId: ids.root, isPrimary: true }],
-          actorId,
-        ),
-        /betöltő parancs/,
+    it("a UNAS-owned product's categories are editable too (task os-webshop-kategoria-felulir); an unknown product is 404", async () => {
+      const before = await service().get(ids.unas);
+      assert.equal(before.editable, true);
+      const saved = await service().set(
+        ids.unas,
+        [{ storeCategoryId: ids.root, isPrimary: true }],
+        actorId,
+      );
+      assert.deepEqual(
+        saved.assignments.map((row) => [row.storeCategoryId, row.isPrimary]),
+        [[ids.root, true]],
       );
       assert.equal(
         await prisma.storeCategoryProduct.count({
           where: { productId: ids.unas },
         }),
-        0,
+        1,
       );
       await assert.rejects(
         service().set(
@@ -283,8 +286,6 @@ describe(
         ),
         /nem található/,
       );
-      const read = await service().get(ids.unas);
-      assert.equal(read.editable, false);
     });
   },
 );

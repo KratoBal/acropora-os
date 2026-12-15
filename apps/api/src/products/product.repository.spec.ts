@@ -2925,6 +2925,109 @@ describe("ProductRepository webshop switches (S1)", () => {
     }
   });
 
+  /*
+    A "VÁSÁROLHATÓ" JELÖLÉS BÁRMELY GAZDÁJÚ TERMÉKEN (task os-webshop-kategoria-felulir). MI PIROSÍTJA: a UNAS-gazdájú terméken a jelölés nem írható (409 a régi úton); a változatlan érték ír;
+    az OS-ben felvett, nem kész termék igazra állítható az előfeltételek nélkül; a váltás nem nyomot (esemény) vagy nem mozdítja a termék sorát (a vetítés nem venné észre).
+  */
+  it("switches the purchasable mark of a UNAS product off, and writes the update and the event once", async () => {
+    const { database, calls } = createDatabase({
+      localProduct: {
+        origin: "UNAS",
+        catalogAuthority: "UNAS",
+        stockTracked: true,
+        webshopSellable: true,
+        webshopExcluded: false,
+      },
+    });
+    const detail = await new ProductRepository(database).setWebshopSellable(
+      "product-1",
+      false,
+      "user-1",
+    );
+    assert.ok(detail);
+    assert.deepEqual(
+      writes(calls).map((call) => call.operation),
+      ["transactionUpdate", "event"],
+    );
+    const update = calls.find((call) => call.operation === "transactionUpdate")!
+      .args as { data: { webshopSellable: boolean; updatedAt: Date } };
+    assert.equal(update.data.webshopSellable, false);
+    assert.ok(update.data.updatedAt instanceof Date);
+    const event = calls.find((call) => call.operation === "event")!.args as {
+      data: { eventType: string; payload: { from: boolean; to: boolean } };
+    };
+    assert.equal(event.data.eventType, "product.webshop-sellable.set");
+    assert.deepEqual(event.data.payload, { from: true, to: false });
+  });
+
+  it("writes nothing when the mark already has that value", async () => {
+    const { database, calls } = createDatabase({
+      localProduct: {
+        origin: "UNAS",
+        catalogAuthority: "UNAS",
+        stockTracked: true,
+        webshopSellable: false,
+        webshopExcluded: false,
+      },
+    });
+    const detail = await new ProductRepository(database).setWebshopSellable(
+      "product-1",
+      false,
+      "user-1",
+    );
+    assert.ok(detail);
+    assert.deepEqual(writes(calls), []);
+  });
+
+  it("turning the mark on needs the preconditions on a local product, and none on a UNAS product", async () => {
+    const local1 = createDatabase({
+      localProduct: local({ webshopSellable: false, webshopExcluded: false }),
+      webshopFacts: { ...complete, images: 0 },
+    });
+    await assert.rejects(
+      () =>
+        new ProductRepository(local1.database).setWebshopSellable(
+          "product-1",
+          true,
+          "user-1",
+        ),
+      (error: unknown) =>
+        error instanceof WebshopRuleConflict && error.code === "NOT_READY",
+    );
+    assert.deepEqual(writes(local1.calls), []);
+    const unas = createDatabase({
+      localProduct: {
+        origin: "UNAS",
+        catalogAuthority: "UNAS",
+        stockTracked: true,
+        webshopSellable: false,
+        webshopExcluded: false,
+      },
+      webshopFacts: { ...complete, images: 0 },
+    });
+    await new ProductRepository(unas.database).setWebshopSellable(
+      "product-1",
+      true,
+      "user-1",
+    );
+    assert.deepEqual(
+      writes(unas.calls).map((call) => call.operation),
+      ["transactionUpdate", "event"],
+    );
+  });
+
+  it("answers null for a missing product on the purchasable mark", async () => {
+    const missing = createDatabase({ missingProduct: true });
+    assert.equal(
+      await new ProductRepository(missing.database).setWebshopSellable(
+        "product-1",
+        false,
+      ),
+      null,
+    );
+    assert.deepEqual(writes(missing.calls), []);
+  });
+
   it("refuses a UNAS product and a taken-over one, and answers null for a missing product", async () => {
     const owners: Array<[string, string]> = [
       ["UNAS", "UNAS"],

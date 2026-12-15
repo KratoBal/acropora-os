@@ -249,6 +249,23 @@ export class ProductService {
   }
 
   /**
+   * A "VÁSÁROLHATÓ" JELÖLÉS, BÁRMELY GAZDÁJÚ TERMÉKEN (task os-webshop-kategoria-felulir, acrobot 74669). NINCS `assertLocallyManaged`: a jelölés Acropora-tulajdonú, a UNAS-szinkron nem írja,
+   * ezért a UNAS-gazdájú terméken is írható (a teljes szerkesztés ott 409). A hiányzó termék 404.
+   */
+  async setWebshopSellable(
+    id: string,
+    sellable: boolean,
+    actorUserId?: string,
+  ) {
+    await this.requireProduct(id);
+    const updated = await this.products
+      .setWebshopSellable(id, sellable, actorUserId)
+      .catch(webshopRuleToHttp);
+    if (!updated) throw new NotFoundException("A termék nem található.");
+    return updated;
+  }
+
+  /**
    * A NEVEK (kartya 20b0dd47): a magyar, angol es nemet nev az adatlapon. NINCS `assertLocallyManaged`: a nevek
    * Acropora-tulajdonuak, a UNAS-szinkron nem irja oket, ezert a UNAS-gazdaju termeken is irhatok (a termek tobbi
    * mezoje ott tovabbra is 409). A termek sorat az iras nem erinti, tehat a boltba sem viszi (lasd a repository metodust).

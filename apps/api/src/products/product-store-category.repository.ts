@@ -90,8 +90,13 @@ const TREE_SELECT = {
 
 const TREE_ORDER = [{ sortOrder: "asc" }, { name: "asc" }, { id: "asc" }];
 
-const isLocal = (product: ProductFacts) =>
-  product.origin === "LOCAL" && product.catalogAuthority === "ACROPORA";
+/**
+ * KINEK ÁLLÍTHATÓ A BOLTI BESOROLÁSA (task os-webshop-kategoria-felulir, acrobot 74669): minden TERMÉKNEK, aminek ismert a gazdája (UNAS vagy ACROPORA). Az ismeretlen gazdájú (null) termék marad
+ * kívül: nem tudjuk, honnan jött.
+ */
+const isEditable = (product: ProductFacts) =>
+  product.catalogAuthority === "UNAS" ||
+  product.catalogAuthority === "ACROPORA";
 
 @Injectable()
 export class ProductStoreCategoryRepository extends Repository {
@@ -147,7 +152,7 @@ export class ProductStoreCategoryRepository extends Repository {
     const byId = new Map(tree.map((row) => [row.id, row] as const));
     return {
       productId: product.id,
-      editable: isLocal(product),
+      editable: isEditable(product),
       assignments: assigned.map((row) => ({
         storeCategoryId: row.storeCategoryId,
         isPrimary: row.isPrimary,
@@ -157,8 +162,9 @@ export class ProductStoreCategoryRepository extends Repository {
   }
 
   /**
-   * A LISTA CSERÉJE, EGY SERIALIZABLE TRANZAKCIÓBAN: a szabály és az írás ugyanazon az állapoton fut. Csak az OS-ben felvett (LOCAL, Acropora-gazdájú) termékre: a UNAS-termék webshop-
-   * kategóriáit a betöltő parancs adja, és ha egy kézi sor ott a vetítés forrását UNAS-fáról a webshop-fára kapcsolná, az éles besorolás változna (acrobot, S2b). A termék `updatedAt`-ja
+   * A LISTA CSERÉJE, EGY SERIALIZABLE TRANZAKCIÓBAN: a szabály és az írás ugyanazon az állapoton fut. Ismert gazdájú termékre (`isEditable`), a UNAS-gazdájúra is (task os-webshop-kategoria-felulir,
+   * acrobot 74669): a betöltő a UNAS-fából csak azt a terméket sorolja, amelyiknek még nincs bolti besorolása, egy besorolt termék új UNAS-kategóriája a bolti sorokat nem írja át, tehát a kézi sor nem
+   * kerül szembe vele (a korábbi aggály, hogy a vetítés forrása UNAS-fáról a webshop-fára váltana, ezzel a döntéssel megszűnt: a bolti fa az OS-é). A termék `updatedAt`-ja
    * mozdul, mert a vetítés esedékesség-vizsgálata a kategória-sorokat nem látja (nincs `updatedAt` rajtuk), és enélkül a változás csak a következő teljes körben jutna ki.
    */
   async replace(
@@ -182,7 +188,7 @@ export class ProductStoreCategoryRepository extends Repository {
         });
         if (!product)
           throw new ProductStoreCategoryRefused("PRODUCT_NOT_FOUND");
-        if (!isLocal(product))
+        if (!isEditable(product))
           throw new ProductStoreCategoryRefused("NOT_LOCAL_PRODUCT");
         // a vásárolható termék nem veszítheti el a kategóriáját: az előfeltétel a bekapcsolásnál ellenőriz, ez zárja az ellenkező irányt (barracuda 71396, 2. megjegyzés)
         if (product.webshopSellable && assignments.length === 0)

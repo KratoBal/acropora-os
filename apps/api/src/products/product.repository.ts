@@ -1485,6 +1485,80 @@ export class ProductRepository extends Repository {
     );
   }
 
+  /**
+   * A "VÁSÁROLHATÓ" JELÖLÉS ÍRÁSA, BÁRMELY GAZDÁJÚ TERMÉKEN (task os-webshop-kategoria-felulir, acrobot 74669). Serializable tranzakcióban. Az OS-ben felvett termék igazra állításához a webshop-szabály
+   * előfeltételei kellenek (mint a szerkesztőn át), a UNAS-gazdájún nincs előfeltétel (a jelölést ott az import adta). A termék sora mozdul (`updatedAt`), mert a vetítés esedékesség-vizsgálata
+   * enélkül a váltást csak a következő teljes körben látná. A változatlan érték nem ír semmit.
+   */
+  setWebshopSellable(
+    productId: string,
+    next: boolean,
+    actorUserId?: string,
+    now: Date = new Date(),
+  ): Promise<ProductDetail | null> {
+    return retryOnSerializationConflict(() =>
+      this.productDatabase.$transaction(
+        async (transaction) => {
+          const current = (await transaction.product.findUnique({
+            where: { id: productId },
+            select: {
+              origin: true,
+              catalogAuthority: true,
+              webshopSellable: true,
+              webshopExcluded: true,
+            },
+          })) as unknown as {
+            origin: string | null;
+            catalogAuthority: string | null;
+            webshopSellable: boolean;
+            webshopExcluded: boolean;
+          } | null;
+          if (!current) return null;
+          if (
+            next &&
+            !current.webshopSellable &&
+            current.origin === "LOCAL" &&
+            current.catalogAuthority === "ACROPORA"
+          ) {
+            const verdict = webshopSellableVerdict(
+              await this.webshopFacts(transaction, productId, current),
+            );
+            if (!verdict.allowed)
+              throw new WebshopRuleConflict(verdict.code, verdict.message);
+          }
+          if (current.webshopSellable !== next) {
+            await transaction.product.update({
+              where: { id: productId },
+              data: { webshopSellable: next, updatedAt: now },
+            });
+            await transaction.domainEvent.create({
+              data: {
+                id: randomUUID(),
+                eventType: "product.webshop-sellable.set",
+                aggregateType: "Product",
+                aggregateId: productId,
+                actorUserId,
+                occurredAt: now,
+                schemaVersion: 1,
+                payload: {
+                  from: current.webshopSellable,
+                  to: next,
+                } satisfies Prisma.JsonObject,
+              },
+            });
+          }
+          const product = await transaction.product.findUnique({
+            where: { id: productId },
+            include: productInclude,
+          });
+          if (!product) throw new Error("A termék nem található.");
+          return toProductDetail(product);
+        },
+        { isolationLevel: "Serializable" },
+      ),
+    );
+  }
+
   private async localFacts(
     transaction: ProductTransaction,
     productId: string,
