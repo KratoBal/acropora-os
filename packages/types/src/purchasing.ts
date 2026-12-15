@@ -456,6 +456,25 @@ export interface SupplierInvoiceMailSyncStatus {
   lastScheduledRun?: SupplierInvoiceMailSyncRunSummary;
 }
 
+/**
+ * OLVASATLAN LEVÉLMELLÉKLET (kártya bc73bb39): egy figyelt feladó PDF-je, amit egyik illesztő sem tudott beolvasni (FAILED), és
+ * amit azóta senki nem kezelt. Illesztő-javítás után az Újraolvasás oda viszi, ahová egy friss olvasás tenné.
+ */
+export interface SupplierDocumentUnread {
+  id: string;
+  fileName: string;
+  sender: string | null;
+  subject: string | null;
+  receivedAt: string | null;
+  /** Miért nem sikerült (pl. PDF_LAYOUT_UNKNOWN, NO_ARRIVAL_KEY). */
+  errorCode: string | null;
+}
+
+/** Az Újraolvasás eredménye: READ, DUPLICATE, SUPERSEDED, LATE_CORRECTION, vagy az új hibakód (a sor olvasatlan marad). */
+export interface SupplierDocumentRereadResult {
+  outcome: string;
+}
+
 /** Honnan jött a várható beérkezés: az info@ postafiókból vagy a NAV-ból. */
 export type ExpectedArrivalSource = "MAIL" | "NAV";
 

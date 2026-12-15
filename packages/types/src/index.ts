@@ -1033,6 +1033,8 @@ export type {
   SupplierInvoiceMailSyncRunSummary,
   SupplierInvoiceMailSyncState,
   SupplierInvoiceMailSyncStatus,
+  SupplierDocumentUnread,
+  SupplierDocumentRereadResult,
   ExpectedArrivalDetail,
   ExpectedArrivalListItem,
   ExpectedArrivalListQuery,
