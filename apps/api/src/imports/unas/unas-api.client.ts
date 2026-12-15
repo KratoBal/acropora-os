@@ -1112,6 +1112,38 @@ export interface UnasPointsCustomer {
 }
 
 /** Egy vevő e-mail-cím szerint; a `LimitNum` 2, hogy két azonos című fiók (nem dönthető el, melyik) látsszon. */
+/**
+ * A VEVŐ JELSZAVÁNAK ELLENŐRZÉSE (V1 K6, a lusta jelszó-átvitel; 3195). Mérve 2026-12-15 (acrobot, egy nem létező címmel): a
+ * `checkCustomer` a `User` és `Password` paramétert fogadja (az `Email` alakra 400), és ismeretlen vevőre `<Result>false</Result>`
+ * a válasza. A `User` a vevő UNAS-felhasználóneve (a 439-ből 438-nál az e-mail-cím, egynél nem).
+ */
+export function buildUnasCheckCustomerXml(request: {
+  username: string;
+  password: string;
+}) {
+  if (!request.username.trim() || !request.password)
+    throw new UnasApiError("REQUEST_INVALID");
+  return paramsXml({
+    User: request.username.trim(),
+    Password: request.password,
+  });
+}
+
+/**
+ * A `checkCustomer` válasza: `true` CSAK a `<Result>true</Result>` alakra, `false` a mért `<Result>false</Result>`-re. A sikeres
+ * válasz alakja nem mért (ahhoz valódi jelszó kell): minden más alak `RESPONSE_SHAPE_INVALID`, nem találgatás, így egy váratlan
+ * válasz soha nem enged be senkit.
+ */
+export function parseUnasCheckCustomerResponse(xml: string): boolean {
+  const root = parseXml(xml);
+  if (root.name === "Error") throw new UnasApiError("API_REJECTED");
+  if (root.name !== "Result") throw new UnasApiError("RESPONSE_SHAPE_INVALID");
+  const text = (root.text ?? "").trim().toLowerCase();
+  if (text === "true") return true;
+  if (text === "false") return false;
+  throw new UnasApiError("RESPONSE_SHAPE_INVALID");
+}
+
 export function buildUnasGetCustomerByEmailXml(email: string) {
   const trimmed = email.trim();
   if (!trimmed || !trimmed.includes("@"))
@@ -1365,6 +1397,19 @@ export class UnasApiClient {
       token,
     );
     return parseUnasCustomerResponse(response);
+  }
+
+  /** Igaz-e a vevő UNAS-jelszava (a lusta jelszó-átvitel, V1 K6). Sem a jelszó, sem a felhasználónév nem kerül naplóba. */
+  async checkCustomer(
+    token: string,
+    request: { username: string; password: string },
+  ): Promise<boolean> {
+    const response = await this.post(
+      "checkCustomer",
+      buildUnasCheckCustomerXml(request),
+      token,
+    );
+    return parseUnasCheckCustomerResponse(response);
   }
 
   /** A vevő(k) e-mail-cím szerint, a pontegyenleggel (c6607f50). */
