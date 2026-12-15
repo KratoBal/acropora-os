@@ -460,6 +460,16 @@ export interface MedusaCollectionInput {
   external_id: string;
 }
 
+/**
+ * Amit egy MEGLEVO gyujtemenyen atallitunk (K22): a kulso azonosito es/vagy a handle, a cim es a tartalom nem. Az `external_id` mezo
+ * a 2.19.0 frissito validatoraban MEG NEM MERT (a letrehozoban van); ezert a hivo handle nelkul is kuldhet, es hiba eseten a
+ * handle-t onmagaban probalja.
+ */
+export interface MedusaCollectionPatch {
+  external_id?: string;
+  handle?: string;
+}
+
 export interface MedusaCollectionListResult {
   rows: MedusaCollectionRow[];
   /** Igaz, ha a lapozas a biztonsagi felso hatarba utkozott, tehat lehet tobb is (nem a 500-as oldalmeret miatt). */
@@ -1460,6 +1470,11 @@ export interface MedusaAdminClient {
   /** Egy gyujtemeny letrehozasa. EZ IR A BOLTI OLDALRA. */
   createProductCollection(
     input: MedusaCollectionInput,
+  ): Promise<MedusaCollectionRow>;
+  /** Egy meglevo gyujtemeny atcimkezese (K22): `POST /admin/collections/{id}`. */
+  updateProductCollection(
+    id: string,
+    patch: MedusaCollectionPatch,
   ): Promise<MedusaCollectionRow>;
   probe(): Promise<void>;
   /**
@@ -2959,6 +2974,17 @@ export class HttpMedusaAdminClient implements MedusaAdminClient {
     const body = await this.request<{ collection: MedusaCollectionRow }>(
       "/admin/collections",
       { method: "POST", body: JSON.stringify(input) },
+    );
+    return body.collection;
+  }
+
+  async updateProductCollection(
+    id: string,
+    patch: MedusaCollectionPatch,
+  ): Promise<MedusaCollectionRow> {
+    const body = await this.request<{ collection: MedusaCollectionRow }>(
+      `/admin/collections/${encodeURIComponent(id)}`,
+      { method: "POST", body: JSON.stringify(patch) },
     );
     return body.collection;
   }

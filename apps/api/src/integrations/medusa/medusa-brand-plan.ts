@@ -88,6 +88,22 @@ export interface BrandCreate {
   handle: string;
 }
 
+/**
+ * A LEKEPEZETT, DE A MARKAOLDAL SZAMARA ELERHETETLEN GYUJTEMENY (K22, acrobot 74831, 2026-12-15). A markaoldal a gyujtemenyt a boltban
+ * keresi: ELOSZOR a kulso azonosito (`external_id` = a marka azonositoja), AZTAN a handle (a marka slugja). A lekepezes-sor viszont a
+ * regi koteg gyujtemenyere is mutathat, aminek a kulso azonositoja halott vagy ures, a handle-je pedig mas (`redsea` a `red-sea`
+ * helyett): a sor ervenyes, a termekek abban a gyujtemenyben vannak, a markaoldal mégis 404, mert egyik keresés sem talál. A teendo a
+ * gyujtemeny ATCIMKEZESE: a kulso azonositot a markara, a handle-t a marka slugjara allitjuk. Letrehozni nem kell, a termekek nem
+ * mozognak.
+ */
+export interface BrandRelabel {
+  ourId: string;
+  /** A lekepezett gyujtemeny a Medusan. */
+  medusaId: string;
+  /** A handle, amire atallitjuk (a marka slugja). */
+  handle: string;
+}
+
 export interface BrandMappingConflict {
   ourId: string;
   /** Amire a mi lekepezes-sorunk mutat. */
@@ -111,6 +127,8 @@ export interface BrandHandleTaken {
     | "other-brand"
     | "stale-mapping"
     | "mapped-to-other-brand"
+    /** a lekepezett gyujtemeny atcimkezendo volna, de a marka slugjat MAS gyujtemeny viseli (K22): nem nevezunk at */
+    | "mapped-handle-taken"
     | "curated"
     | "content-unchecked";
 }
@@ -140,6 +158,8 @@ export interface BrandImportPlan {
   conflict: BrandMappingConflict[];
   skipArchived: string[];
   handleTaken: BrandHandleTaken[];
+  /** A lekepezett, de a markaoldal szamara elerhetetlen gyujtemenyek, amiket atcimkezunk (K22). */
+  relabel: BrandRelabel[];
   /** a `mapOnly` azon markai, amelyeket a HANDLE (nem az azonosito) kotott ossze: a jelentes kulon szama */
   mapByHandle: string[];
 }
@@ -205,6 +225,7 @@ export function planBrandImport(
   const skipArchived: string[] = [];
   const handleTaken: BrandHandleTaken[] = [];
   const mapByHandle: string[] = [];
+  const relabel: BrandRelabel[] = [];
 
   for (const brand of brands) {
     /**
@@ -252,7 +273,28 @@ export function planBrandImport(
           medusaId: sorunkGyujtemenye.id,
           reason: "mapped-to-other-brand",
         });
-      else skip.push(brand.id);
+      else if (
+        sorunkGyujtemenye.externalId === brand.id ||
+        sorunkGyujtemenye.handle === brand.slug
+      )
+        // a markaoldal a gyujtemenyt a kulso azonosito VAGY a handle szerint megtalalja
+        skip.push(brand.id);
+      else {
+        const foglalo = handleSzerint.get(brand.slug) ?? null;
+        if (foglalo && foglalo.id !== sorunkGyujtemenye.id)
+          handleTaken.push({
+            ourId: brand.id,
+            handle: brand.slug,
+            medusaId: foglalo.id,
+            reason: "mapped-handle-taken",
+          });
+        else
+          relabel.push({
+            ourId: brand.id,
+            medusaId: sorunkGyujtemenye.id,
+            handle: brand.slug,
+          });
+      }
       continue;
     }
 
@@ -310,6 +352,7 @@ export function planBrandImport(
     conflict,
     skipArchived,
     handleTaken,
+    relabel,
     mapByHandle,
   };
 }
