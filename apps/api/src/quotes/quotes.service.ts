@@ -5,7 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-import { Prisma } from "@acropora/database";
+import { Prisma, prisma } from "@acropora/database";
 import {
   hasPermission,
   PERMISSIONS,
@@ -14,6 +14,7 @@ import {
   type UpdateQuoteInput,
   type QuoteListResponse,
 } from "@acropora/types";
+import { amendmentBlock } from "./quote-amendment.js";
 import { quoteDto, quoteListItemDto } from "./quote-dto.mapper.js";
 import { templateInput } from "./quote-editor-input.js";
 import {
@@ -102,7 +103,14 @@ export class QuotesService {
     const base = quoteDto(row, user);
     const copiedFrom =
       (await this.repository.copySources([row.id])).get(row.id) ?? null;
-    const dto = { ...base, copiedFrom };
+    // AN ACCEPTED QUOTE IS AMENDED UNTIL ITS INVOICE (2026-12-15): the page shows why it no longer is, instead of a 409 after a click
+    const dto = {
+      ...base,
+      copiedFrom,
+      ...(row.status === "ACCEPTED"
+        ? { amendmentBlock: await amendmentBlock(prisma, row.id) }
+        : {}),
+    };
     // a visszavont ajánlat lapja megmondja, mi lett a helyette (Luca, acrobot 64908): a másolat(ok), a legújabb elöl
     if (row.status !== "CANCELLED") return dto;
     const copies = await this.repository.replacementsOf(

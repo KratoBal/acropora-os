@@ -180,6 +180,8 @@ export function BillingDocumentEditor({
   // az előnézet SAJÁT hibája: a mentés sikerülhetett, az előnézet nem (Luca, 2026-11-16: a doboz címe tévesen azt mondta, a mentés bukott)
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // the final draft's lines rebuilt from the quote (2026-12-15); a hook, so above the early return
+  const [refreshing, setRefreshing] = useState(false);
   const [savedAt, setSavedAt] = useState<string | null>(null);
   /*
     AZ ELMENTETLEN VÁLTOZÁS (acrobot 62936, barracuda #3034): a szerkesztőnek nincs automatikus mentése, ezért egy oldalsávos vagy nyilas kilépés a beírt
@@ -427,6 +429,30 @@ export function BillingDocumentEditor({
         contractHandoffKey,
       );
     return { detail, created };
+  };
+
+  /** A végszámla-vázlat tételei újra az ajánlatból (2026-12-15): a szerver építi, a válasz az új állapot. */
+  const refreshFinalLines = async (id: string) => {
+    setRefreshing(true);
+    setSaveError(null);
+    try {
+      const detail = await billingDocumentsApi.refreshFinalLines(
+        token,
+        id,
+        state?.savedUpdatedAt ?? "",
+      );
+      skipDirty.current = true;
+      setState(fromDetail(detail));
+      setFinalNotice(detail.finalInvoiceNotice ?? null);
+    } catch (cause) {
+      setSaveError(
+        cause instanceof Error
+          ? cause.message
+          : "A tételek frissítése nem sikerült.",
+      );
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   const save = async (): Promise<string | null> => {
@@ -763,8 +789,26 @@ export function BillingDocumentEditor({
         <Alert
           // a túlszámlázás kockázata: egy kiállított végszámla csak sztornóval javítható
           variant="danger"
-          title="Több előleg-mérföldkő az ajánlaton"
+          title={
+            finalNotice.code === "QUOTE_AMENDED"
+              ? "Az ajánlat a vázlat óta módosult"
+              : "Több előleg-mérföldkő az ajánlaton"
+          }
           description={finalNotice.message}
+          action={
+            finalNotice.code === "QUOTE_AMENDED" && documentId ? (
+              <PilotButton
+                variant="secondary"
+                size="regular"
+                // a frissítés a tételeket cseréli: egy nem mentett módosítás elveszne, ezért előbb mentés
+                disabled={dirty || saving || refreshing}
+                title={dirty ? "Előbb mentsd a vázlatot." : undefined}
+                onClick={() => void refreshFinalLines(documentId)}
+              >
+                Tételek frissítése az ajánlatból
+              </PilotButton>
+            ) : undefined
+          }
         />
       ) : null}
 

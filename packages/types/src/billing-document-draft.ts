@@ -177,7 +177,8 @@ export interface BillingDocumentAdvanceLink {
 
 /** A végszámla-vázlat figyelmeztetése a több előleg-mérföldkőről (`BillingDocumentDetail.finalInvoiceNotice`). */
 export interface BillingDocumentFinalInvoiceNotice {
-  code: "MULTIPLE_ADVANCES";
+  /** QUOTE_AMENDED: the quote was amended since the draft's lines were made (2026-12-15); the issue waits for a refresh. */
+  code: "MULTIPLE_ADVANCES" | "QUOTE_AMENDED";
   message: string;
 }
 

@@ -1019,7 +1019,10 @@ describe("Az ajánlat kimenetele (P4a)", () => {
     fireEvent.change(screen.getByLabelText("Elfogadó neve"), {
       target: { value: "Kovács Anna" },
     });
-    fireEvent.click(screen.getByLabelText("Opcionális fedőlap"));
+    // the drawer's checkbox: the page's Tartalom card shows the same item's name (S3)
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByLabelText("Opcionális fedőlap"),
+    );
     fireEvent.click(screen.getByRole("button", { name: "Rögzítem" }));
     fireEvent.click(screen.getByRole("button", { name: "Rögzítem" }));
     expect(api.accept).toHaveBeenCalledTimes(1);
@@ -1042,8 +1045,15 @@ describe("Az ajánlat kimenetele (P4a)", () => {
         acceptances: [ACCEPTANCE],
       }),
     );
-    expect(await screen.findByText("Opcionális fedőlap")).toBeTruthy();
-    expect(screen.getByText(/v1 · 2026\. 10\. 08\. · Telefonon/)).toBeTruthy();
+    expect(
+      await screen.findByText(/v1 · 2026\. 10\. 08\. · Telefonon/),
+    ).toBeTruthy();
+    // the chosen option on the acceptance's own row (the Tartalom card lists every item too, S3)
+    expect(
+      within(screen.getByText("Kért opciók").parentElement!).getByText(
+        "Opcionális fedőlap",
+      ),
+    ).toBeTruthy();
   });
 
   it("lejárt verziónál figyelmeztet, de engedi rögzíteni", async () => {
@@ -3661,5 +3671,111 @@ describe("Luca 672b8462: visszavont törlése, a másolat forrása, a módosít�
     expect(navigation.push).not.toHaveBeenCalledWith("/ajanlatok/q1");
     const other = screen.getByText("AJ-2026-0043").closest("tr")!;
     expect(within(other).queryByTestId("quote-list-copied-from")).toBeNull();
+  });
+});
+
+/*
+  THE VERSIONS INSIDE THE QUOTE (Balázs, 2026-12-15 12:15 UTC, task os-arajanlat-verziok S3). WHAT TURNS THIS RED: a page that does not
+  open on the accepted version, a version button that does not show that version's own lines, an earlier version that does not say it
+  is read only, or an accepted quote closed by an invoice that still offers a new version instead of saying why.
+*/
+describe("Ajánlat adatlap: verzió-választó és a módosítás zárja", () => {
+  const line = (id: string, name: string) => ({
+    id,
+    position: 0,
+    name,
+    description: null,
+    quantity: "2",
+    unit: "db",
+    unitNetPrice: "1000",
+    vatRatePercent: "27",
+    isOptional: false,
+    source: "STANDALONE" as const,
+    variantId: null,
+    variantLabel: null,
+    replacesItemId: null,
+  });
+  const withLines = (
+    over: Partial<QuoteInternalVersion>,
+    names: string[],
+  ): QuoteInternalVersion => {
+    const base = version(over);
+    return {
+      ...base,
+      blocks: [
+        {
+          ...base.blocks[0]!,
+          items: names.map((name, i) => ({
+            ...line(`${over.id}-${i}`, name),
+            position: i,
+          })),
+        },
+      ],
+    };
+  };
+  const v1 = withLines(
+    {
+      id: "v1",
+      versionNumber: 1,
+      status: "SUPERSEDED",
+      publishedAt: "2026-12-01T10:00:00Z",
+    },
+    ["Eredeti szivattyú"],
+  );
+  const v2 = withLines(
+    {
+      id: "v2",
+      versionNumber: 2,
+      status: "PUBLISHED",
+      publishedAt: "2026-12-10T10:00:00Z",
+    },
+    ["Eredeti szivattyú", "Pótlólag kért szűrő"],
+  );
+
+  it("opens on the accepted version, and a click shows the earlier one's own lines, read only", async () => {
+    api.detail.mockResolvedValue(
+      quote([v1, v2], {
+        status: "ACCEPTED",
+        acceptedVersionId: "v2",
+        amendmentBlock: null,
+      }),
+    );
+    render(<QuoteDetailPage quoteId="q1" />);
+    const accepted = await screen.findByRole("button", {
+      name: "v2 · elfogadott",
+    });
+    expect(accepted.getAttribute("aria-pressed")).toBe("true");
+    const content = screen.getByRole("group", {
+      name: "Verziók",
+    }).parentElement!;
+    expect(within(content).getByText("Pótlólag kért szűrő")).toBeTruthy();
+    expect(within(content).queryByText(/Korábbi verzió/)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "v1 · korábbi" }));
+    expect(within(content).queryByText("Pótlólag kért szűrő")).toBeNull();
+    expect(within(content).getByText("Eredeti szivattyú")).toBeTruthy();
+    expect(
+      within(content).getByText(/Korábbi verzió, csak olvasható/),
+    ).toBeTruthy();
+    // an amendable accepted quote offers a new version
+    expect(screen.getByRole("button", { name: "Új verzió" })).toBeTruthy();
+  });
+
+  it("an accepted quote closed by its invoice says why, and offers no new version", async () => {
+    api.detail.mockResolvedValue(
+      quote([v1, v2], {
+        status: "ACCEPTED",
+        acceptedVersionId: "v2",
+        amendmentBlock:
+          "Az ajánlatból már számla készült (E-ACR-2026-9), ezért nem módosítható.",
+      }),
+    );
+    render(<QuoteDetailPage quoteId="q1" />);
+    expect(
+      await screen.findByText("Az ajánlat már nem módosítható"),
+    ).toBeTruthy();
+    expect(screen.getByText(/E-ACR-2026-9/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Új verzió" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Szerkesztés" })).toBeNull();
   });
 });
