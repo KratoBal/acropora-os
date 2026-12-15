@@ -681,7 +681,7 @@ describe("ServiceJobEditorPage", () => {
     expect(
       screen.getByText("A helyszínek a partner saját fájából jönnek.")
         .className,
-    ).toBe("text-xs text-pilot-grey-400");
+    ).toBe("text-xs text-pilot-grey-600");
   });
 
   /**

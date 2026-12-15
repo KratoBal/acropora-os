@@ -20,7 +20,8 @@ import { PilotCard } from "./pilot-ui";
  * A MEZŐ ALATTI SÚGÓ ÉS A FÜGGŐ MEZŐ "ELŐBB VÁLASSZ ..." MONDATA EGY STÍLUS (acrobot 2026-11-25, a stage-képről): kicsi, szürke. Eddig a függő mező
  * mondata sötét és nagy volt (a hibajegy és a karbantartás űrlapon), dőlt (a munkalapon) vagy a másik szürke volt, a súgó pedig kicsi és halvány.
  */
-export const PILOT_FIELD_HINT_CLASS = "text-xs text-pilot-grey-400";
+// grey-400 was 2.55:1 on white (kanban 8440256f, 2026-12-15); grey-600 is 7.01:1 on white and 7.52:1 on the dark surface.
+export const PILOT_FIELD_HINT_CLASS = "text-xs text-pilot-grey-600";
 
 /** Egy űrlap-csoport kártyája: a címe a kérdés ("Kinek és hol?"), a mezők egy oszlopban, a rövid párok egy sorban (`PilotFieldPair`). */
 export function PilotFormCard({

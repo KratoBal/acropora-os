@@ -790,7 +790,7 @@ export function PilotWorksheetListPage() {
           value={search}
           onChange={(event) => setSearch(event.target.value)}
           placeholder="Munkalapszám, partner vagy helyszín"
-          className="w-full max-w-[390px] rounded-md bg-white px-3 py-2.5 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-200 placeholder:text-pilot-grey-400 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
+          className="w-full max-w-[390px] rounded-md bg-white px-3 py-2.5 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-500 placeholder:text-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
         />
         {partners.length ? (
           <label>

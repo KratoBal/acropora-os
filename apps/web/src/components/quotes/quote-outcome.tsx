@@ -53,7 +53,7 @@ const SUBMITS: Record<QuoteOutcomeAction, string> = {
 };
 
 const NOTE_CLASS =
-  "min-h-20 w-full rounded-md bg-white px-3 py-1.5 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-200 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500";
+  "min-h-20 w-full rounded-md bg-white px-3 py-1.5 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500";
 
 /** The live acceptance, if any (the API sends them newest first). */
 export function liveAcceptance(

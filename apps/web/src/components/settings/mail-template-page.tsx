@@ -717,7 +717,7 @@ function TemplateEditor({
             aria-label="Tárgy"
             value={subject}
             onChange={(event) => setSubject(event.target.value)}
-            className="w-full rounded-lg bg-white px-3 py-2.5 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-200 outline-none focus:ring-2 focus:ring-pilot-aqua-500"
+            className="w-full rounded-lg bg-white px-3 py-2.5 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-500 outline-none focus:ring-2 focus:ring-pilot-aqua-500"
           />
         </label>
 

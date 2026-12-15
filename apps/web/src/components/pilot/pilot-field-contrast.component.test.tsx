@@ -1,8 +1,14 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
 
-import { PilotDateField, PilotInput, PilotSelect } from "@acropora/ui";
-import { cleanup, render, screen } from "@testing-library/react";
+import {
+  PILOT_FIELD_HINT_CLASS,
+  PilotDateField,
+  PilotFormField,
+  PilotInput,
+  PilotSelect,
+} from "@acropora/ui";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 /*
@@ -11,6 +17,12 @@ import { afterEach, describe, expect, it } from "vitest";
   whose ring is below 3:1 or whose placeholder is below 4.5:1 against the field, in the light or the dark theme. The
   ratios are computed from the colours the components USE (read off their classes) and the values in figma-theme.css,
   so a lighter token or a token whose value changes both turn it red.
+
+  THE SWEEP (kanban 8440256f, 2026-12-15) adds four things here: the invalid field's ring (ring-red-400 was about 2.7:1,
+  fainter than a valid field's), the help under a field (grey-400, 2.55:1), the phone touch target (34 px), and a guard
+  over the HAND-WRITTEN fields of apps/web and packages/ui: a class string that styles a text field (it has a
+  `placeholder:` or a `focus:ring-`, or a `focus-within:ring-` on a wrapper that is not a cursor-pointer file label)
+  turns this red when its grey ring is below 3:1 or its grey placeholder below 4.5:1, light or dark.
 */
 
 const css = readFileSync(
@@ -28,6 +40,7 @@ const css = readFileSync(
   ),
   "utf8",
 );
+const repoRoot = join(__dirname, "..", "..", "..", "..", "..");
 const darkStart = css.indexOf('[data-theme="dark"] {');
 
 /** A token's value in the light block (before the dark one) or in the dark block. */
@@ -59,11 +72,66 @@ const fieldBackground = {
 };
 
 function greyOf(className: string, prefix: string): string {
-  const found = new RegExp(`(?:^|\\s)${prefix}pilot-grey-(\\d+)(?:\\s|$)`).exec(
-    className,
+  const found = new RegExp(
+    `(?:^|\\s)${prefix}pilot-(grey|red)-(\\d+)(?:\\s|$)`,
+  ).exec(className);
+  if (!found) throw new Error(`no ${prefix}pilot-grey|red-* in "${className}"`);
+  return `--color-pilot-${found[1]}-${found[2]}`;
+}
+
+/** Every .tsx under a directory, tests left out. */
+function sources(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true, recursive: true })
+    .filter(
+      (entry) =>
+        entry.isFile() &&
+        entry.name.endsWith(".tsx") &&
+        !/\.test\.tsx$/.test(entry.name),
+    )
+    .map((entry) => join(entry.parentPath, entry.name));
+}
+
+/** A class string that styles a text field (see the header). */
+function isFieldClass(text: string): boolean {
+  if (text.includes("placeholder:") || /(?<![\w-])focus:ring-/.test(text))
+    return true;
+  return (
+    /(?<![\w-])focus-within:ring-/.test(text) &&
+    !text.includes("cursor-pointer")
   );
-  if (!found) throw new Error(`no ${prefix}pilot-grey-* in "${className}"`);
-  return `--color-pilot-grey-${found[1]}`;
+}
+
+/** The faint field classes in one source text: "line: what is too faint". */
+function faintFields(source: string): string[] {
+  const found: string[] = [];
+  for (const match of source.matchAll(/"[^"\n]*"|`[^`]*`/g)) {
+    const text = match[0];
+    if (!isFieldClass(text)) continue;
+    const line = source.slice(0, match.index).split("\n").length;
+    for (const [, grey] of text.matchAll(
+      /(?<![:\w-])ring-pilot-grey-(\d+)(?![\w-])/g,
+    ))
+      for (const theme of ["light", "dark"] as const)
+        if (
+          contrast(
+            token(`--color-pilot-grey-${grey}`, theme),
+            fieldBackground[theme],
+          ) < 3
+        )
+          found.push(`${line}: ring-pilot-grey-${grey} (${theme})`);
+    for (const [, grey] of text.matchAll(
+      /placeholder:text-pilot-grey-(\d+)(?![\w-])/g,
+    ))
+      for (const theme of ["light", "dark"] as const)
+        if (
+          contrast(
+            token(`--color-pilot-grey-${grey}`, theme),
+            fieldBackground[theme],
+          ) < 4.5
+        )
+          found.push(`${line}: placeholder:text-pilot-grey-${grey} (${theme})`);
+  }
+  return [...new Set(found)];
 }
 
 afterEach(cleanup);
@@ -107,5 +175,89 @@ describe("the Pilot fields' border and placeholder contrast", () => {
           `${name} ${theme}`,
         ).toBeGreaterThanOrEqual(4.5);
     }
+  });
+
+  it("an invalid field's ring is at least 3:1 against the field, light and dark", () => {
+    render(
+      <>
+        <PilotInput
+          aria-label="Hibás"
+          aria-invalid
+          value=""
+          onChange={() => {}}
+        />
+        <PilotDateField aria-label="Hibás nap" value="" onChange={() => {}} />
+      </>,
+    );
+    const date = screen.getByRole("textbox", { name: "Hibás nap" });
+    // a day that does not exist makes the date field invalid
+    fireEvent.change(date, { target: { value: "2026. 02. 31." } });
+    const input = screen.getByRole("textbox", { name: "Hibás" });
+    for (const [name, element] of Object.entries({ input, date })) {
+      expect(element, name).toHaveAttribute("aria-invalid", "true");
+      for (const theme of ["light", "dark"] as const)
+        expect(
+          contrast(
+            token(greyOf(element.className, "ring-"), theme),
+            fieldBackground[theme],
+          ),
+          `${name} ${theme}`,
+        ).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it("the help under a field is at least 4.5:1, light and dark", () => {
+    render(
+      <PilotFormField label="Név" help="Segítő szöveg.">
+        <PilotInput aria-label="Név" />
+      </PilotFormField>,
+    );
+    const help = screen.getByText("Segítő szöveg.");
+    for (const className of [help.className, PILOT_FIELD_HINT_CLASS]) {
+      const text = greyOf(className, "text-");
+      for (const theme of ["light", "dark"] as const)
+        expect(
+          contrast(token(text, theme), fieldBackground[theme]),
+          `${className} ${theme}`,
+        ).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it("every field is a 44 px touch target below sm and keeps its compact height from sm up", () => {
+    for (const [name, element] of Object.entries(fields())) {
+      const classes = element.className.split(/\s+/);
+      expect(classes, name).toContain("min-h-11");
+      expect(classes, name).toContain("sm:min-h-0");
+    }
+  });
+});
+
+describe("the hand-written fields' border and placeholder contrast", () => {
+  it("finds a faint ring and a faint placeholder (the guard itself)", () => {
+    expect(
+      faintFields(
+        'const A = "w-full ring-1 ring-pilot-grey-200 focus:ring-2";\n<input className="ring-1 ring-pilot-grey-500 placeholder:text-pilot-grey-300" />',
+      ),
+    ).toEqual([
+      "1: ring-pilot-grey-200 (light)",
+      "1: ring-pilot-grey-200 (dark)",
+      "2: placeholder:text-pilot-grey-300 (light)",
+      "2: placeholder:text-pilot-grey-300 (dark)",
+    ]);
+    // a card ring, a file label and a button ring are not fields
+    expect(
+      faintFields(
+        'const B = "rounded-xl ring-1 ring-pilot-grey-200";\nconst C = "cursor-pointer ring-1 ring-pilot-grey-200 focus-within:ring-2";\nconst D = "ring-1 ring-pilot-grey-200 focus-visible:ring-2";',
+      ),
+    ).toEqual([]);
+  });
+
+  it("no hand-written field in apps/web or packages/ui is faint, light or dark", () => {
+    const faint: string[] = [];
+    for (const dir of ["apps/web/src", "packages/ui/src"])
+      for (const file of sources(join(repoRoot, dir)))
+        for (const hit of faintFields(readFileSync(file, "utf8")))
+          faint.push(`${relative(repoRoot, file)}:${hit}`);
+    expect(faint).toEqual([]);
   });
 });

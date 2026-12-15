@@ -30,7 +30,7 @@ const OUTCOME = {
 } as const;
 
 const BODY_CLASS =
-  "min-h-48 w-full rounded-md bg-white px-3 py-1.5 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-200 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500";
+  "min-h-48 w-full rounded-md bg-white px-3 py-1.5 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500";
 
 /** Addresses typed with commas, semicolons or spaces, as a list. */
 const addresses = (value: string) =>

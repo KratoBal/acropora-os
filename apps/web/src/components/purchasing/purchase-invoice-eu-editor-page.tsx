@@ -2311,7 +2311,7 @@ export function PurchaseInvoiceEuEditorPage() {
                               sourceDescription: event.target.value,
                             })
                           }
-                          className="mt-1 h-9 w-full rounded-md bg-white px-2 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-200 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
+                          className="mt-1 h-9 w-full rounded-md bg-white px-2 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
                         />
                       </label>
                       <label className="text-xs text-pilot-grey-500">
@@ -2329,7 +2329,7 @@ export function PurchaseInvoiceEuEditorPage() {
                               Number(event.target.value),
                             )
                           }
-                          className="mt-1 h-9 w-full rounded-md bg-white px-2 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-200 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
+                          className="mt-1 h-9 w-full rounded-md bg-white px-2 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
                         />
                       </label>
                       <label className="text-xs text-pilot-grey-500">
@@ -2346,7 +2346,7 @@ export function PurchaseInvoiceEuEditorPage() {
                               actualQuantity: Number(event.target.value),
                             })
                           }
-                          className="mt-1 h-9 w-full rounded-md bg-white px-2 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-200 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
+                          className="mt-1 h-9 w-full rounded-md bg-white px-2 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
                         />
                       </label>
                       <label className="text-xs text-pilot-grey-500">
@@ -2356,7 +2356,7 @@ export function PurchaseInvoiceEuEditorPage() {
                           onChange={(event) =>
                             updateLine(line.key, { unit: event.target.value })
                           }
-                          className="mt-1 h-9 w-full rounded-md bg-white px-2 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-200 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
+                          className="mt-1 h-9 w-full rounded-md bg-white px-2 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
                         />
                       </label>
                       <label className="text-xs text-pilot-grey-500">
@@ -2373,7 +2373,7 @@ export function PurchaseInvoiceEuEditorPage() {
                               unitNet: Number(event.target.value),
                             })
                           }
-                          className="mt-1 h-9 w-full rounded-md bg-white px-2 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-200 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
+                          className="mt-1 h-9 w-full rounded-md bg-white px-2 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
                         />
                       </label>
                       <label className="text-xs text-pilot-grey-500">
@@ -2392,7 +2392,7 @@ export function PurchaseInvoiceEuEditorPage() {
                                   : Number(event.target.value),
                             })
                           }
-                          className="mt-1 h-9 w-full rounded-md bg-white px-2 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-200 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
+                          className="mt-1 h-9 w-full rounded-md bg-white px-2 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
                         />
                       </label>
                       {/*
@@ -2485,7 +2485,7 @@ export function PurchaseInvoiceEuEditorPage() {
                                       { quantity: Number(event.target.value) },
                                     )
                                   }
-                                  className="h-9 rounded-md bg-white px-2 text-sm ring-1 ring-pilot-grey-200"
+                                  className="h-9 rounded-md bg-white px-2 text-sm ring-1 ring-pilot-grey-500"
                                 />
                                 <button
                                   type="button"
