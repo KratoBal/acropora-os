@@ -759,7 +759,7 @@ export function PilotSelect({
       required={required}
       aria-label={ariaLabel}
       onChange={(event) => onChange?.(event.target.value)}
-      className={`w-full cursor-pointer appearance-none rounded-md bg-white px-3 py-1.5 text-sm text-pilot-grey-900 ring-1 ${FIELD_TOUCH} ${FIELD_BORDER} focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500 disabled:cursor-not-allowed disabled:bg-pilot-grey-50 disabled:text-pilot-grey-400 ${
+      className={`w-full cursor-pointer appearance-none rounded-md bg-white px-3 py-1.5 text-sm text-pilot-grey-900 ring-1 ${FIELD_BORDER} ${FIELD_TOUCH} focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500 disabled:cursor-not-allowed disabled:bg-pilot-grey-50 disabled:text-pilot-grey-400 ${
         drawArrow ? "pr-9" : (className ?? "")
       }`}
     >
