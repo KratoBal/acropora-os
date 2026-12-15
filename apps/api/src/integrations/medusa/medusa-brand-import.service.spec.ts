@@ -151,6 +151,7 @@ describe("MedusaBrandImportService: atcimkezes", () => {
     ]);
     assert.equal(report.relabeled, 1);
     assert.equal(report.relabeledHandleOnly, 1);
+    assert.match(report.relabelFirstError ?? "", /external_id/);
     assert.deepEqual(report.failures, []);
   });
 

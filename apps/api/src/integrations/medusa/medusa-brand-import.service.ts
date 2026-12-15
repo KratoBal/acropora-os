@@ -47,6 +47,8 @@ export interface BrandImportReport {
   /** Hany gyujtemenyt cimkeztunk at (K22): kulso azonosito es handle, vagy csak a handle, ha a Medusa a kulso azonositot nem engedte. */
   relabeled?: number;
   relabeledHandleOnly?: number;
+  /** Az ELSO elutasitott (kulso azonositos) hivas rovid szovege: a tartalek ut oka (validator, idotullepes, 5xx) ne maradjon kitalalt (barracuda, #3527). */
+  relabelFirstError?: string;
   verification: BrandImportVerification;
 }
 
@@ -161,8 +163,13 @@ export class MedusaBrandImportService {
         });
         report.relabeled = (report.relabeled ?? 0) + 1;
         continue;
-      } catch {
-        // a kulso azonosito nelkul probaljuk: a handle onmagaban eleg
+      } catch (error) {
+        // a kulso azonosito nelkul probaljuk: a handle onmagaban eleg; az ok az elso hibabol latszik
+        report.relabelFirstError ??= hiba(
+          teendo.ourId,
+          "relabel",
+          error,
+        ).message;
       }
       try {
         await client.updateProductCollection(teendo.medusaId, {
