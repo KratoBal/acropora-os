@@ -215,11 +215,12 @@ const RAW: Readonly<
     ].join(""),
   },
   WEBSHOP_UNAS_CLOSING: {
-    subject: "Megújult az Acropora webáruháza: állíts be jelszót",
+    subject: "Új helyre költözik az Acropora webáruháza",
     bodyHtml: [
-      `<p>Az Acropora webáruháza új rendszerre költözött, és a régi bolt ${v("regi_bolt_megszunik")} megszűnik. A fiókodat és a címeidet áthoztuk, a régi jelszavadat viszont biztonsági okból nem.</p>`,
-      `<p data-cta=""><a href="{{elfelejtett_jelszo_link}}">Jelszó beállítása</a></p>`,
-      "<p>Az „Elfelejtett jelszó” oldalon add meg az e-mail-címedet, és küldünk egy linket, amellyel új jelszót állíthatsz be.</p>",
+      `<p>Az Acropora webáruháza új rendszerre költözik, a régi bolt ${v("regi_bolt_megszunik")} megszűnik. A fiókodat és a címeidet áthozzuk az új webáruházba.</p>`,
+      `<p data-cta=""><a href="{{uj_bolt_link}}">Az új webáruház</a></p>`,
+      "<p>Az első belépéskor a régi jelszavad az új webáruházban is működik, és ott el is mentjük, nincs más teendőd. Ha nem emlékszel rá, az „Elfelejtett jelszó” oldalon kérhetsz újat:</p>",
+      `<p><a href="{{elfelejtett_jelszo_link}}">Elfelejtett jelszó</a></p>`,
     ].join(""),
   },
   WEBSHOP_PASSWORD_RESET: {
@@ -428,11 +429,12 @@ const RAW_EN: typeof RAW = {
     ].join(""),
   },
   WEBSHOP_UNAS_CLOSING: {
-    subject: "The Acropora webshop has moved: set your password",
+    subject: "The Acropora webshop is moving",
     bodyHtml: [
-      `<p>The Acropora webshop has moved to a new system, and the old shop closes on ${v("regi_bolt_megszunik")}. We brought your account and your addresses over, but not your old password, for safety.</p>`,
-      `<p data-cta=""><a href="{{elfelejtett_jelszo_link}}">Set your password</a></p>`,
-      '<p>On the "Forgot password" page, give your e-mail address and we will send you a link to set a new password.</p>',
+      `<p>The Acropora webshop is moving to a new system, and the old shop closes on ${v("regi_bolt_megszunik")}. We bring your account and your addresses over to the new webshop.</p>`,
+      `<p data-cta=""><a href="{{uj_bolt_link}}">The new webshop</a></p>`,
+      '<p>At your first sign-in your old password works in the new webshop too, and we save it there: there is nothing else to do. If you do not remember it, ask for a new one on the "Forgot password" page:</p>',
+      `<p><a href="{{elfelejtett_jelszo_link}}">Forgot password</a></p>`,
     ].join(""),
   },
   WEBSHOP_PASSWORD_RESET: {
