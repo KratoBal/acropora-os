@@ -9,6 +9,7 @@ import {
   type CreateSourcingRequestInput,
   type CustomerSummary,
   type SourcingItemStatus,
+  type SourcingMergeFacts,
   type SourcingRequestItemView,
   type SourcingRequestLogEntry,
   type SourcingRequestChannel,
@@ -150,7 +151,37 @@ export function sourcingLastMove(request: SourcingRequestSummary): string {
   );
 }
 
-/** The price told to the customer, all the items that are still alive; `null` when none has one. */
+/**
+ * A PRICE IS PER PIECE (Luca, 2026-12-15: "ha azonos termékből van több darab, akkor nem szorozza fel"): an item is one product with its
+ * count, and the line's amount is the count times its price. `null` when the price is not given.
+ */
+export function sourcingLineAmount(
+  item: Pick<SourcingRequestItemView, "quantity">,
+  unitPrice: number | null,
+): number | null {
+  return unitPrice === null ? null : unitPrice * item.quantity;
+}
+
+/** What the merge rule (`sourcingMergeProblem`) reads of an item on the screen. */
+export function sourcingMergeFactsOf(
+  item: SourcingRequestItemView,
+): SourcingMergeFacts {
+  return {
+    productId: item.product?.id ?? null,
+    description: item.description,
+    species: item.species,
+    size: item.size,
+    status: item.status,
+    lostReason: item.lostReason,
+    quotedPrice: item.quotedPrice,
+    purchasePrice: item.purchasePrice,
+    supplierId: item.supplier?.id ?? null,
+    supplierName: item.supplierName,
+    expectedArrivalOn: item.expectedArrivalOn,
+  };
+}
+
+/** The price told to the customer, all the items that are still alive, each its count times its price; `null` when none has one. */
 export function sourcingQuotedTotal(
   items: readonly SourcingRequestItemView[],
 ): number | null {
@@ -158,7 +189,10 @@ export function sourcingQuotedTotal(
     (item) => item.status !== "LOST" && item.quotedPrice !== null,
   );
   return priced.length
-    ? priced.reduce((sum, item) => sum + item.quotedPrice!, 0)
+    ? priced.reduce(
+        (sum, item) => sum + sourcingLineAmount(item, item.quotedPrice)!,
+        0,
+      )
     : null;
 }
 
@@ -176,8 +210,8 @@ const FIELD_LABELS: Readonly<Record<string, string>> = {
   quantity: "mennyiség",
   supplierId: "szállító",
   supplierName: "szállító",
-  purchasePrice: "beszerzési ár",
-  quotedPrice: "vevőnek mondott ár",
+  purchasePrice: "beszerzési egységár",
+  quotedPrice: "vevőnek mondott egységár",
   expectedArrivalOn: "várható érkezés",
 };
 

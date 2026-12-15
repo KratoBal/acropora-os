@@ -3151,6 +3151,9 @@ export {
   sourcingItemTurn,
   sourcingRequestTurn,
   sourcingStatusesOfTurn,
+  sourcingMergeGroups,
+  sourcingMergeKey,
+  sourcingMergeProblem,
   sourcingStatusNeedsQuotedPrice,
   sourcingTransitionProblem,
 } from "./sourcing-requests.js";
@@ -3160,6 +3163,8 @@ export type {
   SourcingItemInput,
   SourcingItemStatus,
   SourcingLostReason,
+  SourcingMergeFacts,
+  SourcingMergeInput,
   SourcingNoteInput,
   SourcingPerson,
   SourcingRequestChannel,

@@ -464,3 +464,86 @@ export interface SourcingNoteInput {
   text: string;
   channel?: SourcingRequestChannel;
 }
+
+/**
+ * WHAT MAKES TWO ITEMS ONE (Luca, 2026-12-15: "ha azonos termékből van több darab ... egyesével kell végignyomni az összes
+ * állapotinformációt"). An item is one product with its count; pieces of the same thing entered one by one are merged into one
+ * item, their counts added. The server and the screens read the same rule.
+ *
+ * The same thing: the same catalogue product, or (without one) the same text, species and size, ignoring case and spacing.
+ * Merging must not decide anything for the person, so everything an item says beyond its count must agree: the status (and a
+ * lost item's reason), both prices, the supplier and the expected day.
+ */
+export interface SourcingMergeFacts {
+  productId: string | null;
+  description: string | null;
+  species: string | null;
+  size: string | null;
+  status: SourcingItemStatus;
+  lostReason: SourcingLostReason | null;
+  quotedPrice: number | null;
+  purchasePrice: number | null;
+  supplierId: string | null;
+  supplierName: string | null;
+  /** YYYY-MM-DD */
+  expectedArrivalOn: string | null;
+}
+
+const sameText = (value: string | null) =>
+  (value ?? "").trim().replace(/\s+/g, " ").toLocaleLowerCase("hu");
+
+/** The thing the item is about: two items with the same key are the same thing. */
+export function sourcingMergeKey(item: SourcingMergeFacts): string {
+  return item.productId
+    ? `product:${item.productId}`
+    : `text:${sameText(item.description)}|${sameText(item.species)}|${sameText(item.size)}`;
+}
+
+/** Why `other` cannot be merged into `target`, in a sentence for the person, or null. */
+export function sourcingMergeProblem(
+  target: SourcingMergeFacts,
+  other: SourcingMergeFacts,
+): string | null {
+  if (sourcingMergeKey(target) !== sourcingMergeKey(other))
+    return "Csak azonos termék (vagy azonos leírás, faj és méret) tételei vonhatók össze.";
+  if (target.status !== other.status || target.lostReason !== other.lostReason)
+    return "Csak azonos állapotú tételek vonhatók össze; előbb léptesd őket egy állapotba.";
+  if (
+    target.quotedPrice !== other.quotedPrice ||
+    target.purchasePrice !== other.purchasePrice
+  )
+    return "Csak azonos egységárú tételek vonhatók össze.";
+  if (
+    target.supplierId !== other.supplierId ||
+    sameText(target.supplierName) !== sameText(other.supplierName)
+  )
+    return "Csak azonos szállítójú tételek vonhatók össze.";
+  if (target.expectedArrivalOn !== other.expectedArrivalOn)
+    return "Csak azonos várható érkezésű tételek vonhatók össze.";
+  return null;
+}
+
+/**
+ * The groups a screen offers to merge: two or more items that are the same thing and agree on everything else, in the list's
+ * order (the first one is the one the others go into).
+ */
+export function sourcingMergeGroups<T>(
+  items: readonly T[],
+  facts: (item: T) => SourcingMergeFacts,
+): T[][] {
+  const groups: T[][] = [];
+  for (const item of items) {
+    const group = groups.find(
+      (candidate) =>
+        sourcingMergeProblem(facts(candidate[0]!), facts(item)) === null,
+    );
+    if (group) group.push(item);
+    else groups.push([item]);
+  }
+  return groups.filter((group) => group.length > 1);
+}
+
+/** `POST /sourcing-requests/:id/items/:itemId/merge`: the items to merge into `itemId`. */
+export interface SourcingMergeInput {
+  itemIds: string[];
+}
