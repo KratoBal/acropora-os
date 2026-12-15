@@ -90,3 +90,90 @@ export const AQUARIOOM_PROFORMA_LINES = [
   "1 sur 1",
   "=== oldal vege ===",
 ];
+
+/**
+ * A SZÁMLA 2026-11-25 ÓTA: a táblázatnak "Disc." (kedvezmény-százalék) oszlopa
+ * van. A szerkezet a négy valódi, élesben PDF_LAYOUT_UNKNOWN-nal elakadt
+ * dokumentumé (CM9437, FA00009368, CM9480, FA00009423; kártya e07293b0); a
+ * vevő, a cím, a rendelésszám és a tételek kitaláltak, a 6 × 281,46-os sor
+ * kerekítése a valódi (darabonként kerekít: 1 519,86, nem 1 519,88).
+ *
+ * A mért esetek: a kedvezmény cellája csak a kedvezményes sorban áll (üres
+ * cellának nincs szövege a PDF-ben, tehát a kedvezmény nélküli sor továbbra
+ * is négy számot ad); a rendelés-sor ELŐTT egy 0,00-s megjegyzés-sor és egy
+ * magányos kód alakú sor (FA00009368, FA00009423); a "n°" után néha nincs
+ * szóköz (CM9480, FA00009423); a szállítólevél fejléce nem változott.
+ */
+export const AQUARIOOM_DISCOUNT_PDF_LINES = [
+  "AQUARIOOM",
+  "1 rue Kitalalt - 00000 KITALALT",
+  "TVA Intra. : FR67529301244 - Code NAF : 4649Z",
+  "Invoice",
+  "Invoice No. : | FA00005678",
+  "Date : | 10/12/2026",
+  "Customer No. : | ACROPORA",
+  "Kitalalt Kft.",
+  "Reference | Description | Qty | Unit Price | Disc. | Amount | VAT",
+  "Kitalalt megjegyzes a rendeleshez 0000 | 0,00 | 0,00 | 0,00 | 0,00",
+  "KITALALT001",
+  "CDE | AQUARIOOM Order n°12347 | 0,00 | 0,00 | 0,00 | 0,00",
+  "M-RSX200 | Maxspect RSX 200W | 6 | 281,46 | 10,00 | 1 519,86 | 0,00",
+  "AA- | Smart ATO NANO G2 | 2 | 50,00 | 10,00 | 90,00 | 0,00",
+  "SATO270D",
+  'A-FBN4 | 4" Nylon Filter Bag | 5 | 2,00 | 10,00 | 0,00',
+  "1 sur 2",
+  "Bankverbindung",
+  "IBAN : | FR0000000000000000000000000",
+  "=== oldal vege ===",
+  "Invoice",
+  "Invoice No. : | FA00005678",
+  "Reference | Description | Qty | Unit Price | Disc. | Amount | VAT",
+  "Rate | Total exc. VAT | Amount",
+  "Total | 1 619,86 €",
+  "0,00 | 1 641,66",
+  "Carriage | 21,80 €",
+  "VAT Reg No. : HU99999999",
+  "VAT exemption: article 262 ter I of the French General Tax Code | Total HT Net | 1 641,66 €",
+  "VAT | 0,00 €",
+  "Grand Total | 1 641,66 €",
+  "Acomptes | 1 641,66 €",
+  "Grand Total | 0,00 €",
+  "2 sur 2",
+  "=== oldal vege ===",
+  "AQUARIOOM",
+  "TVA Intra. : FR67529301244 - Code NAF : 4649Z",
+  "Delivery Note",
+  "Delivery No. : | FA00005678",
+  "Reference | Description | Qty | Control",
+  "CDE | 0,00",
+  "AQUARIOOM Order n°12347",
+  "M-RSX200 | Maxspect RSX 200W | 6",
+  "AA- | Smart ATO NANO G2 | 2",
+  "SATO270D",
+  'A-FBN4 | 4" Nylon Filter Bag | 5',
+  "1 sur 1",
+  "=== oldal vege ===",
+];
+
+/** Ugyanez díjbekérőként, az új elrendezésben: a rendelésszám köti a számlához. */
+export const AQUARIOOM_DISCOUNT_PROFORMA_LINES = [
+  "AQUARIOOM",
+  "TVA Intra. : FR67529301244 - EORI : FR529301244",
+  "Proforma Invoice",
+  "Proforma No. : | CM5678",
+  "Date : | 03/12/2026",
+  "Reference | Description | Qty | Unit Price | Disc. | Amount | VAT",
+  "CDE | AQUARIOOM Order n°12347 | 0,00 | 0,00 | 0,00 | 0,00",
+  "M-RSX200 | Maxspect RSX 200W | 6 | 281,46 | 10,00 | 1 519,86 | 0,00",
+  "AA- | Smart ATO NANO G2 | 2 | 50,00 | 10,00 | 90,00 | 0,00",
+  "SATO270D",
+  'A-FBN4 | 4" Nylon Filter Bag | 5 | 2,00 | 10,00 | 0,00',
+  "Rate | Total exc. VAT | Amount",
+  "Total Net | 1 619,86 €",
+  "VAT | 0,00 €",
+  "Grand Total | 1 619,86 €",
+  "Grand Total | 1 619,86 €",
+  "Bank Account",
+  "1 sur 1",
+  "=== oldal vege ===",
+];
