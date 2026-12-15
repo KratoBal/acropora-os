@@ -644,6 +644,8 @@ export const ANONYMIZATION_REGISTER: Readonly<
   Invoice: {
     szamlazzInvoiceId: "identifier",
     invoiceNumber: "identifier",
+    // the quote version a final invoice draft's lines came from (2026-12-15): a trace that must keep matching the kept ids
+    linesFromQuoteVersionId: "identifier",
     partnerName: "partyName",
     partnerTaxNumber: "partyTaxNumber",
     currency: "business",

@@ -35,11 +35,12 @@ import {
   BillingDocumentsRepository,
   type BillingDocumentRow,
 } from "./billing-documents.repository.js";
-import { draftLinesOf } from "./billing-draft-lines.js";
+import { draftLinesOf, proformaRateSources } from "./billing-draft-lines.js";
 import { budapestDayKey } from "../dashboard/budapest-day.js";
 import {
   finalInvoiceNoticeOf,
   finalLineOfQuoteItem,
+  quoteAmendedNotice,
   finalLinesSource,
   type FinalDraftLine,
 } from "./billing-final-lines.js";
@@ -64,11 +65,90 @@ export class BillingDocumentsService {
     if (!advanceId) return null;
     const advance = await this.repository.find(advanceId);
     if (!advance?.proformaInvoiceId) return null;
-    return finalInvoiceNoticeOf(
-      finalLinesSource(
-        await this.repository.quoteBasisOfProforma(advance.proformaInvoiceId),
-      ),
+    const basis = await this.repository.quoteBasisOfProforma(
+      advance.proformaInvoiceId,
     );
+    // AZ AJÁNLATOT A VÁZLAT ÓTA MÓDOSÍTOTTÁK (2026-12-15): ez megelőz minden mást, mert a tételek egy régebbi verzióból valók
+    if (
+      basis &&
+      row.linesFromQuoteVersionId &&
+      row.linesFromQuoteVersionId !== basis.versionId
+    )
+      return quoteAmendedNotice(basis.quoteNumber, basis.versionNumber);
+    return finalInvoiceNoticeOf(finalLinesSource(basis));
+  }
+
+  /**
+   * A VÉGSZÁMLA-VÁZLAT TÉTELEI ÚJRA AZ AJÁNLATBÓL (2026-12-15): egy módosítás után a vázlat a régi verzió tételeit viszi; ez ugyanazzal a
+   * döntéssel (`finalLinesSource`) újraépíti, és megjegyzi az új verziót. A fejléc (vevő, dátumok, megjegyzés) marad; a tételek egészükben
+   * cserélődnek, mint egy mentésnél, a feltételes mentés (`expectedUpdatedAt`) őrével.
+   */
+  async refreshFinalLines(
+    id: string,
+    expectedUpdatedAt: string,
+  ): Promise<BillingDocumentDetail> {
+    const row = await this.repository.find(id);
+    if (!row) throw new NotFoundException("A bizonylat nem található.");
+    if (row.documentType !== "FINAL_INVOICE" || row.status !== "DRAFT")
+      throw new ConflictException(
+        "Csak végszámla-vázlat tételei frissíthetők az ajánlatból.",
+      );
+    const advance = row.referencedInvoice?.id
+      ? await this.repository.find(row.referencedInvoice.id)
+      : null;
+    const proforma = advance?.proformaInvoiceId
+      ? await this.repository.find(advance.proformaInvoiceId)
+      : null;
+    const basis = proforma
+      ? await this.repository.quoteBasisOfProforma(proforma.id)
+      : null;
+    if (!proforma || !basis || !row.customerId)
+      throw new ConflictException(
+        "Ez a végszámla nem ajánlathoz kötött, a tételei nem frissíthetők az ajánlatból.",
+      );
+    const source = finalLinesSource(basis, proformaRateSources(proforma));
+    if (source.kind === "REFUSED") throw new ConflictException(source.message);
+    const { draft, partner } = await this.prepare({
+      documentType: "FINAL_INVOICE",
+      invoiceFormat: row.invoiceFormat as InvoiceFormat | null,
+      customerId: row.customerId,
+      fulfillmentDate: day(row.fulfillmentDate),
+      dueDate: day(row.dueDate),
+      paymentMethod: row.paymentMethod,
+      currency: row.currency,
+      language: row.language ?? "hu",
+      reference: row.reference,
+      note: row.note,
+      sourceType: row.sourceType as BillingSourceType | null,
+      sourceId: row.sourceId,
+      lines:
+        source.kind === "QUOTE"
+          ? source.items.map(finalLineOfQuoteItem)
+          : source.kind === "EMPTY"
+            ? []
+            : source.kind === "PROFORMA_AND_CHANGES"
+              ? [...draftLinesOf(proforma), ...source.changes]
+              : draftLinesOf(proforma),
+    });
+    const outcome = await this.repository.update({
+      id,
+      expectedUpdatedAt: new Date(expectedUpdatedAt),
+      draft,
+      partnerName: partner.name,
+      partnerTaxNumber: partner.taxNumber,
+      linesFromQuoteVersionId: basis.versionId,
+    });
+    if (outcome === "gone")
+      throw new NotFoundException("A bizonylat nem található.");
+    if (outcome === "not-editable")
+      throw new ConflictException(
+        "A bizonylat már kiállítás alatt van vagy ki van állítva, nem szerkeszthető.",
+      );
+    if (outcome === "stale")
+      throw new ConflictException(
+        "A bizonylatot időközben más is mentette. Töltsd újra, és nézd meg, mi változott.",
+      );
+    return this.detail(id);
   }
 
   async detail(id: string): Promise<BillingDocumentDetail> {
@@ -372,8 +452,12 @@ export class BillingDocumentsService {
     // A TÉTELEK (kártya 2650d371): egy ajánlat MÉRFÖLDKŐ-díjbekérője a százalékos rész, tehát a végszámla az ajánlat teljes
     // tételeivel készül, különben a Számlázz.hu a levont előleg után nullát hagyna. A döntés a tiszta `finalLinesSource`-é (a több
     // előleg-mérföldkős ajánlat üres vázlatot ad, kézi kitöltésre); minden más díjbekérőnél a díjbekérő tételei.
+    const basis = proforma
+      ? await this.repository.quoteBasisOfProforma(proforma.id)
+      : null;
     const source = finalLinesSource(
-      proforma ? await this.repository.quoteBasisOfProforma(proforma.id) : null,
+      basis,
+      proforma ? proformaRateSources(proforma) : undefined,
     );
     if (source.kind === "REFUSED") throw new ConflictException(source.message);
     const finalLines:
@@ -385,9 +469,11 @@ export class BillingDocumentsService {
         ? source.items.map(finalLineOfQuoteItem)
         : source.kind === "EMPTY"
           ? []
-          : proforma
-            ? draftLinesOf(proforma)
-            : [];
+          : source.kind === "PROFORMA_AND_CHANGES"
+            ? [...draftLinesOf(proforma!), ...source.changes]
+            : proforma
+              ? draftLinesOf(proforma)
+              : [];
     const { draft, partner } = await this.prepare({
       id,
       documentType: "FINAL_INVOICE",
@@ -416,6 +502,10 @@ export class BillingDocumentsService {
       createdByUserId: user.id,
       referencedInvoiceId: advanceId,
     });
+    // WHICH QUOTE VERSION THE LINES CAME FROM (2026-12-15): an amendment after this makes the draft stale, the page says so and the
+    // issue refuses it until the lines are rebuilt (`refreshFinalLines`)
+    if (basis && !options.lines)
+      await this.repository.setLinesFromQuoteVersion(id, basis.versionId);
     return this.detail(id);
   }
 

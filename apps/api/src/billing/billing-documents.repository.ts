@@ -321,6 +321,14 @@ export class BillingDocumentsRepository {
   }
 
   /** A saját számla Számlázz.hu-ikrét sztornózták-e (a feed `cancelled` jele). */
+  /** A végszámla-vázlat tételeinek ajánlat-verziója, létrehozás után (`finalFromAdvance`). Csak vázlaton. */
+  async setLinesFromQuoteVersion(id: string, versionId: string): Promise<void> {
+    await this.database.invoice.updateMany({
+      where: { id, status: "DRAFT", documentType: "FINAL_INVOICE" },
+      data: { linesFromQuoteVersionId: versionId },
+    });
+  }
+
   async feedTwinCancelled(invoiceNumber: string): Promise<boolean> {
     const twin = await this.database.externalBillingDocument.findFirst({
       where: { documentNumber: invoiceNumber, cancelled: true },
@@ -347,6 +355,7 @@ export class BillingDocumentsRepository {
         version: {
           select: {
             quoteId: true,
+            versionNumber: true,
             quote: { select: { quoteNumber: true, acceptedVersionId: true } },
           },
         },
@@ -388,6 +397,7 @@ export class BillingDocumentsRepository {
       {
         percent: milestone.percent,
         versionId: milestone.versionId,
+        versionNumber: milestone.version.versionNumber,
         quote: milestone.version.quote,
         otherProformaMilestones,
       },
@@ -751,6 +761,8 @@ export class BillingDocumentsRepository {
     draft: NormalizedBillingDraft;
     partnerName: string;
     partnerTaxNumber: string | null;
+    /** A végszámla tételeinek ajánlat-verziója, ha a tételek onnan épültek újra (`refreshFinalLines`). */
+    linesFromQuoteVersionId?: string;
   }): Promise<"ok" | "gone" | "not-editable" | "stale"> {
     return this.database.$transaction(async (transaction) => {
       const claimed = await transaction.invoice.updateMany({
@@ -765,6 +777,9 @@ export class BillingDocumentsRepository {
           partnerName: input.partnerName,
           partnerTaxNumber: input.partnerTaxNumber,
           ...headerData(input.draft),
+          ...(input.linesFromQuoteVersionId
+            ? { linesFromQuoteVersionId: input.linesFromQuoteVersionId }
+            : {}),
         },
       });
       if (claimed.count !== 1) {

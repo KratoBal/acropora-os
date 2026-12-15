@@ -478,6 +478,18 @@ export const billingDocumentsApi = {
       { method: "POST" },
     );
   },
+  /** A végszámla-vázlat tételei újra az ajánlat mostani verziójából (2026-12-15), a legutóbb betöltött állapot őrével. */
+  refreshFinalLines(token: string, id: string, expectedUpdatedAt: string) {
+    return apiRequest<BillingDocumentDetail>(
+      `/billing/documents/${encodeURIComponent(id)}/final-lines`,
+      token,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expectedUpdatedAt }),
+      },
+    );
+  },
   /**
    * SZTORNÓ (számlázási brief, 1. pont, #1667): a kiállított számla
    * visszavonása a Számlázz.hu-n, `billing.issue` joggal. A második hívás a

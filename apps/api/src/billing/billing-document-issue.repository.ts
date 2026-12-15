@@ -20,28 +20,74 @@ import { OWN_ROWS } from "./billing-own-rows.js";
 export class BillingDocumentIssueRepository {
   private readonly database = prisma;
 
-  /** Csak a legutóbb betöltött vázlatot foglalja: ha azóta mentették, nem. */
+  /**
+   * Csak a legutóbb betöltött vázlatot foglalja: ha azóta mentették, nem (`"stale"`).
+   *
+   * AZ AJÁNLATHOZ KÖTÖTT SZÁMLA ÉS AZ AJÁNLAT MÓDOSÍTÁSA (barracuda, #3511; 2026-12-15): egy ajánlat a számla kiállításáig módosítható, és a
+   * módosítás publikálása az ajánlat sorát zárja. A díjbekérő-láncán álló számla (a díjbekérőből készült INVOICE, vagy egy előlegéből
+   * készült FINAL_INVOICE) foglalása UGYANAZT a sort zárja, és csak utána ír: a kettő közül mindig az egyik látja a másikat. Ha a módosítás
+   * jutott előbb, és a végszámla tételei egy régebbi verzióból valók (`linesFromQuoteVersionId`), a foglalás nem indul (`quoteAmended`).
+   * A foglalás továbbra is önálló, azonnal lezárt írás (a végszámla és az előleg-sztornó őre, #1674, erre épít).
+   */
   async claim(input: {
     id: string;
     expectedUpdatedAt: Date;
     actorUserId: string;
-  }): Promise<boolean> {
-    const claimed = await this.database.invoice.updateMany({
-      where: {
-        id: input.id,
-        ...OWN_ROWS,
-        status: "DRAFT",
-        updatedAt: input.expectedUpdatedAt,
-      },
-      data: {
-        status: "ISSUING",
-        issueAttemptCount: { increment: 1 },
-        issuedByUserId: input.actorUserId,
-        syncStatus: "PENDING",
-        syncError: null,
-      },
+  }): Promise<
+    | "ok"
+    | "stale"
+    | { quoteAmended: { quoteNumber: string; versionNumber: number } }
+  > {
+    return this.database.$transaction(async (tx) => {
+      const quoteId = await quoteOfInvoice(tx, input.id);
+      if (quoteId) {
+        await tx.$queryRaw(
+          Prisma.sql`SELECT 1 FROM "Quote" WHERE "id" = ${quoteId} FOR UPDATE`,
+        );
+        const [invoice, quote] = await Promise.all([
+          tx.invoice.findUnique({
+            where: { id: input.id },
+            select: { documentType: true, linesFromQuoteVersionId: true },
+          }),
+          tx.quote.findUnique({
+            where: { id: quoteId },
+            select: {
+              quoteNumber: true,
+              acceptedVersionId: true,
+              acceptedVersion: { select: { versionNumber: true } },
+            },
+          }),
+        ]);
+        if (
+          invoice?.documentType === "FINAL_INVOICE" &&
+          invoice.linesFromQuoteVersionId &&
+          quote?.acceptedVersionId &&
+          quote.acceptedVersionId !== invoice.linesFromQuoteVersionId
+        )
+          return {
+            quoteAmended: {
+              quoteNumber: quote.quoteNumber,
+              versionNumber: quote.acceptedVersion?.versionNumber ?? 0,
+            },
+          };
+      }
+      const claimed = await tx.invoice.updateMany({
+        where: {
+          id: input.id,
+          ...OWN_ROWS,
+          status: "DRAFT",
+          updatedAt: input.expectedUpdatedAt,
+        },
+        data: {
+          status: "ISSUING",
+          issueAttemptCount: { increment: 1 },
+          issuedByUserId: input.actorUserId,
+          syncStatus: "PENDING",
+          syncError: null,
+        },
+      });
+      return claimed.count === 1 ? "ok" : "stale";
     });
-    return claimed.count === 1;
   }
 
   /**
@@ -141,4 +187,37 @@ export class BillingDocumentIssueRepository {
       data: { syncStatus: "ERROR", syncError: note.slice(0, 500) },
     });
   }
+}
+
+/**
+ * Az ajánlat, amelynek a díjbekérő-láncán ez a bizonylat áll: a díjbekérőből készült számla a saját díjbekérőjén át, a végszámla az
+ * előlegének díjbekérőjén át, és a díjbekérő egy mérföldkő díjbekérője. `null`: nem ajánlathoz kötött (kézi díjbekérő, előleg, más).
+ */
+async function quoteOfInvoice(
+  tx: Prisma.TransactionClient,
+  id: string,
+): Promise<string | null> {
+  const row = await tx.invoice.findUnique({
+    where: { id },
+    select: {
+      documentType: true,
+      proformaInvoiceId: true,
+      referencedInvoice: {
+        select: { documentType: true, proformaInvoiceId: true },
+      },
+    },
+  });
+  const proformaId =
+    row?.documentType === "INVOICE"
+      ? row.proformaInvoiceId
+      : row?.documentType === "FINAL_INVOICE" &&
+          row.referencedInvoice?.documentType === "ADVANCE_INVOICE"
+        ? row.referencedInvoice.proformaInvoiceId
+        : null;
+  if (!proformaId) return null;
+  const milestone = await tx.quotePaymentMilestone.findUnique({
+    where: { proformaInvoiceId: proformaId },
+    select: { version: { select: { quoteId: true } } },
+  });
+  return milestone?.version.quoteId ?? null;
 }

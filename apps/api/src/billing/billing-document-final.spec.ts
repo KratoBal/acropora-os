@@ -100,6 +100,7 @@ function setup(
   const rows = { ...start };
   const created: Record<string, unknown>[] = [];
   const updated: Record<string, unknown>[] = [];
+  const linesFrom: Array<[string, string]> = [];
   const repository = {
     find: async (id: string) => rows[id] ?? null,
     customer: async () => ({
@@ -127,6 +128,10 @@ function setup(
       updated.push(input);
       return "ok";
     },
+    /** the quote version the final draft's lines came from (2026-12-15) */
+    setLinesFromQuoteVersion: async (id: string, versionId: string) => {
+      linesFrom.push([id, versionId]);
+    },
     feedPaid: async () => null,
     quoteBasisOfProforma: async (id: string) =>
       options.quoteBasis?.[id] ?? null,
@@ -147,6 +152,7 @@ function setup(
     service: new BillingDocumentsService(repository),
     created,
     updated,
+    linesFrom,
   };
 }
 
@@ -305,6 +311,8 @@ describe("a final invoice from an advance", () => {
       otherProformaMilestones = 0,
     ): QuoteBasis => ({
       quoteNumber: "AJ-2026-0015",
+      versionId: "v2",
+      versionNumber: 2,
       percent: d(percent),
       otherProformaMilestones,
       items: names.map((name) => ({
@@ -350,8 +358,21 @@ describe("a final invoice from an advance", () => {
     });
 
     it("a 100 percent milestone proforma, a hand-made proforma with no milestone, and the full-price proforma keep the proforma's items", async () => {
+      // the 100% proforma made from these items: the quote did not change since, so no difference line (2026-12-15)
+      const unchanged: QuoteBasis = {
+        ...basis("100", ["Akvárium"]),
+        items: [
+          {
+            name: "Akvárium",
+            quantity: d("1"),
+            unit: "db",
+            unitNetPrice: d("600"),
+            vatRatePercent: d("27"),
+          },
+        ],
+      };
       const cases: Record<string, QuoteBasis | null>[] = [
-        { "pro-1": basis("100", ["Akvárium", "Szűrő"]) },
+        { "pro-1": unchanged },
         { "pro-1": null },
         {},
       ];
@@ -364,6 +385,41 @@ describe("a final invoice from an advance", () => {
           JSON.stringify(Object.keys(quoteBasis)),
         );
       }
+    });
+
+    // Balázs, 2026-12-15 12:17 UTC: the items added since the proforma go onto the final invoice by themselves
+    it("a 100 percent milestone amended since its proforma: the proforma's line, a difference line, and the version the lines came from", async () => {
+      const amended: QuoteBasis = {
+        ...basis("100", ["Akvárium", "Szűrő"]),
+        versionId: "v3",
+        versionNumber: 3,
+        items: [
+          {
+            name: "Akvárium",
+            quantity: d("1"),
+            unit: "db",
+            unitNetPrice: d("600"),
+            vatRatePercent: d("27"),
+          },
+          {
+            name: "Szűrő",
+            quantity: d("2"),
+            unit: "db",
+            unitNetPrice: d("150"),
+            vatRatePercent: d("27"),
+          },
+        ],
+      };
+      const s = withProforma({ "pro-1": amended });
+      const final = await s.service.finalFromAdvance(
+        advanceIdFor("pro-1"),
+        USER,
+      );
+      assert.deepEqual(linesOf(s), [
+        ["Előleg (60%), AJ-2026-0015", "600"],
+        ["Módosítás a díjbekérő óta, AJ-2026-0015 v3", "300"],
+      ]);
+      assert.deepEqual(s.linesFrom, [[final.id, "v3"]]);
     });
 
     it("a quote with another proforma milestone: an empty draft, neither the percentage line nor the full items (barracuda, #2639)", async () => {
