@@ -273,7 +273,7 @@ export function ProductDescriptionEditor({
                 value={kereses}
                 placeholder="Termék neve vagy cikkszáma"
                 onChange={(event) => setKereses(event.target.value)}
-                className="w-full rounded-md border border-pilot-grey-200 px-2 py-1 text-sm"
+                className="w-full rounded-md border border-pilot-grey-500 px-2 py-1 text-sm"
               />
               <ul className="space-y-1">
                 {talalatok.map((termek) => (

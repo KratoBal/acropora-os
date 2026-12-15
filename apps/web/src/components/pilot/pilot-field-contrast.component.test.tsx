@@ -24,6 +24,13 @@ import { afterEach, describe, expect, it } from "vitest";
   over the HAND-WRITTEN fields of apps/web and packages/ui: a class string that styles a text field (it has a
   `placeholder:` or a `focus:ring-`, or a `focus-within:ring-` on a wrapper that is not a cursor-pointer file label)
   turns this red when its grey ring is below 3:1 or its grey placeholder below 4.5:1, light or dark.
+
+  THE STRICTER GUARD (acrobot 73806, 2026-12-15): the first one saw only `ring-`, and only on a class string with a field
+  marker, so 33 apps/web fields with a `border-pilot-grey-200/300` (1.26:1 and 1.66:1) and 16 apps/partner fields passed.
+  Now a field is also (a) a class string with `focus:border-` or `focus-within:border-`, and (b) the className of any
+  `<input>`, `<textarea>` or `<select>`, with or without a marker, a constant of the same file included; its grey
+  `border-` counts like its `ring-`. apps/partner is in scope: the partner portal uses the same theme (globals.css imports
+  figma-theme.css), and it is the screen a customer sees.
 */
 
 const css = readFileSync(
@@ -94,23 +101,63 @@ function sources(dir: string): string[] {
 
 /** A class string that styles a text field (see the header). */
 function isFieldClass(text: string): boolean {
-  if (text.includes("placeholder:") || /(?<![\w-])focus:ring-/.test(text))
+  if (
+    text.includes("placeholder:") ||
+    /(?<![\w-])focus:(?:ring|border)-/.test(text)
+  )
     return true;
   return (
-    /(?<![\w-])focus-within:ring-/.test(text) &&
+    /(?<![\w-])focus-within:(?:ring|border)-/.test(text) &&
     !text.includes("cursor-pointer")
   );
+}
+
+/**
+ * The string literals that style an `<input>`, `<textarea>` or `<select>`: the ones inside its opening tag, and the
+ * value of a same-file constant the tag names (`className={FIELD}`). The tag's end is found with braces and quotes
+ * counted, so a `>` inside `{a > b}` or a string does not end it. Their start offsets, to read the line from.
+ */
+function fieldTagStrings(source: string): Set<number> {
+  const constants = new Map<string, number>();
+  for (const found of source.matchAll(
+    /const ([A-Za-z_]\w*)\s*=\s*(?="[^"\n]*"|`[^`]*`)/g,
+  ))
+    constants.set(found[1]!, found.index + found[0].length);
+  const starts = new Set<number>();
+  for (const tag of source.matchAll(/<(?:input|textarea|select)\b/g)) {
+    let end = tag.index + tag[0].length;
+    let depth = 0;
+    let quote: string | null = null;
+    for (; end < source.length; end += 1) {
+      const c = source[end]!;
+      if (quote) {
+        if (c === quote) quote = null;
+      } else if (c === '"' || c === "'" || c === "`") quote = c;
+      else if (c === "{") depth += 1;
+      else if (c === "}") depth -= 1;
+      else if (c === ">" && depth === 0) break;
+    }
+    const opening = source.slice(tag.index, end);
+    for (const literal of opening.matchAll(/"[^"\n]*"|`[^`]*`/g))
+      starts.add(tag.index + literal.index);
+    for (const name of opening.matchAll(/\b[A-Za-z_]\w*\b/g)) {
+      const at = constants.get(name[0]);
+      if (at !== undefined) starts.add(at);
+    }
+  }
+  return starts;
 }
 
 /** The faint field classes in one source text: "line: what is too faint". */
 function faintFields(source: string): string[] {
   const found: string[] = [];
+  const onFieldTag = fieldTagStrings(source);
   for (const match of source.matchAll(/"[^"\n]*"|`[^`]*`/g)) {
     const text = match[0];
-    if (!isFieldClass(text)) continue;
+    if (!isFieldClass(text) && !onFieldTag.has(match.index)) continue;
     const line = source.slice(0, match.index).split("\n").length;
-    for (const [, grey] of text.matchAll(
-      /(?<![:\w-])ring-pilot-grey-(\d+)(?![\w-])/g,
+    for (const [, edge, grey] of text.matchAll(
+      /(?<![:\w-])(ring|border)-pilot-grey-(\d+)(?![\w-])/g,
     ))
       for (const theme of ["light", "dark"] as const)
         if (
@@ -119,7 +166,7 @@ function faintFields(source: string): string[] {
             fieldBackground[theme],
           ) < 3
         )
-          found.push(`${line}: ring-pilot-grey-${grey} (${theme})`);
+          found.push(`${line}: ${edge}-pilot-grey-${grey} (${theme})`);
     for (const [, grey] of text.matchAll(
       /placeholder:text-pilot-grey-(\d+)(?![\w-])/g,
     ))
@@ -256,17 +303,30 @@ describe("the hand-written fields' border and placeholder contrast", () => {
       "2: placeholder:text-pilot-grey-300 (light)",
       "2: placeholder:text-pilot-grey-300 (dark)",
     ]);
+    // the stricter guard: a border, a focus:border marker, and an input with no marker at all (directly or by a constant)
+    expect(
+      faintFields(
+        'const E = "border border-pilot-grey-200 focus:border-pilot-aqua-500";\nconst FIELD = "w-full rounded-lg border border-pilot-grey-300 p-2";\n<textarea className="rounded border border-pilot-grey-200" />\n<input type="date" className={FIELD} value={a > b ? x : y} />',
+      ),
+    ).toEqual([
+      "1: border-pilot-grey-200 (light)",
+      "1: border-pilot-grey-200 (dark)",
+      "2: border-pilot-grey-300 (light)",
+      "2: border-pilot-grey-300 (dark)",
+      "3: border-pilot-grey-200 (light)",
+      "3: border-pilot-grey-200 (dark)",
+    ]);
     // a card ring, a file label and a button ring are not fields
     expect(
       faintFields(
-        'const B = "rounded-xl ring-1 ring-pilot-grey-200";\nconst C = "cursor-pointer ring-1 ring-pilot-grey-200 focus-within:ring-2";\nconst D = "ring-1 ring-pilot-grey-200 focus-visible:ring-2";',
+        'const B = "rounded-xl ring-1 ring-pilot-grey-200";\nconst C = "cursor-pointer ring-1 ring-pilot-grey-200 focus-within:ring-2";\nconst D = "ring-1 ring-pilot-grey-200 focus-visible:ring-2";\n<div className="border-b border-pilot-grey-200"><input className="border border-pilot-grey-500" /></div>',
       ),
     ).toEqual([]);
   });
 
-  it("no hand-written field in apps/web or packages/ui is faint, light or dark", () => {
+  it("no hand-written field in apps/web, apps/partner or packages/ui is faint, light or dark", () => {
     const faint: string[] = [];
-    for (const dir of ["apps/web/src", "packages/ui/src"])
+    for (const dir of ["apps/web/src", "apps/partner/src", "packages/ui/src"])
       for (const file of sources(join(repoRoot, dir)))
         for (const hit of faintFields(readFileSync(file, "utf8")))
           faint.push(`${relative(repoRoot, file)}:${hit}`);

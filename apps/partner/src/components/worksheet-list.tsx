@@ -241,7 +241,7 @@ export function WorksheetList() {
             placeholder="Munkalapszám vagy tárgy"
             value={search}
             onChange={(event) => selectSearch(event.target.value)}
-            className="w-56 rounded-md py-1.5 pl-8 pr-3 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-200 placeholder:text-pilot-grey-300 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
+            className="w-56 rounded-md py-1.5 pl-8 pr-3 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-500 placeholder:text-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
           />
         </div>
         {data ? (

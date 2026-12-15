@@ -782,7 +782,7 @@ function AgreementDialog({
           onChange={(event) => setNote(event.target.value)}
           rows={4}
           maxLength={2000}
-          className="mt-1 w-full rounded-lg border border-pilot-grey-200 p-2 text-sm text-pilot-grey-900"
+          className="mt-1 w-full rounded-lg border border-pilot-grey-500 p-2 text-sm text-pilot-grey-900"
         />
       </label>
       {hint ? <p className="text-xs text-pilot-red-700">{hint}</p> : null}
@@ -898,7 +898,7 @@ function ResolveDialog({
             onChange={(event) => setNote(event.target.value)}
             rows={3}
             maxLength={2000}
-            className="mt-1 w-full rounded-lg border border-pilot-grey-200 p-2 text-sm text-pilot-grey-900"
+            className="mt-1 w-full rounded-lg border border-pilot-grey-500 p-2 text-sm text-pilot-grey-900"
           />
         </label>
       )}

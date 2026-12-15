@@ -261,7 +261,7 @@ export function AssetList() {
               placeholder="Név, eszközszám, gyártó, modell, sorozatszám"
               value={search}
               onChange={(event) => selectSearch(event.target.value)}
-              className="w-full rounded-md py-1.5 pl-8 pr-3 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-200 placeholder:text-pilot-grey-300 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
+              className="w-full rounded-md py-1.5 pl-8 pr-3 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-500 placeholder:text-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
             />
           </div>
           <label>
@@ -269,7 +269,7 @@ export function AssetList() {
             <select
               value={helyszin}
               onChange={(event) => selectHelyszin(event.target.value)}
-              className="cursor-pointer rounded-md py-1.5 pl-3 pr-8 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-200 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
+              className="cursor-pointer rounded-md py-1.5 pl-3 pr-8 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
             >
               <option value="">Minden helyszín</option>
               {helyszinek.map((egyseg) => (

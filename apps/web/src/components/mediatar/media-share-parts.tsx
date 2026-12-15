@@ -166,7 +166,7 @@ export function ShareMade({
           aria-label="A link címe"
           value={link.url}
           onFocus={(event) => event.currentTarget.select()}
-          className="min-w-0 flex-1 rounded-md border border-pilot-grey-200 bg-white px-2 py-1 text-xs"
+          className="min-w-0 flex-1 rounded-md border border-pilot-grey-500 bg-white px-2 py-1 text-xs"
         />
         <PilotButton variant="secondary" onClick={() => onCopy(link)}>
           Másolás

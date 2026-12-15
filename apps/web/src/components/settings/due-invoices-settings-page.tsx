@@ -164,7 +164,7 @@ export function DueInvoicesSettingsPage() {
           >
             <textarea
               id="due-recipients"
-              className="w-full rounded-lg border border-pilot-grey-200 px-3 py-2 text-sm"
+              className="w-full rounded-lg border border-pilot-grey-500 px-3 py-2 text-sm"
               rows={4}
               value={recipients}
               onChange={(event) => change(setRecipients)(event.target.value)}

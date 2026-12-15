@@ -438,7 +438,7 @@ export function SutyerakPanel({ session }: { session: Session }) {
               onCompositionEnd={activity.typed}
               onBlur={activity.blurred}
               placeholder="Írd ide a kérdésed…"
-              className="w-full resize-none rounded-lg border border-pilot-grey-200 p-2 text-sm focus:outline-pilot-aqua-600"
+              className="w-full resize-none rounded-lg border border-pilot-grey-500 p-2 text-sm focus:outline-pilot-aqua-600"
             />
             <button
               disabled={busy || !question.trim()}

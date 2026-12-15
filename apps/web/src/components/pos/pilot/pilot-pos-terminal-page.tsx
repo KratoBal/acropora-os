@@ -1496,7 +1496,7 @@ export function PilotPosTerminalPage() {
                     onChange={(event) => setInternalNote(event.target.value)}
                     maxLength={POS_INTERNAL_USE_NOTE_MAX}
                     rows={3}
-                    className="w-full rounded-lg border border-pilot-grey-200 bg-white px-3 py-2 text-[13px] text-pilot-grey-900 focus:border-pilot-aqua-600 focus:outline-none"
+                    className="w-full rounded-lg border border-pilot-grey-500 bg-white px-3 py-2 text-[13px] text-pilot-grey-900 focus:border-pilot-aqua-600 focus:outline-none"
                     placeholder="Például: a bemutató akváriumba, műhely, csere a vevőnek"
                   />
                   <span className="mt-1 block text-right text-[13px] text-pilot-grey-500">

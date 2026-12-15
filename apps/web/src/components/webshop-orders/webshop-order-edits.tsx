@@ -301,7 +301,7 @@ export function NoteDialog({
         value={text}
         onChange={(event) => setText(event.target.value)}
         rows={maxLength <= 100 ? 2 : 5}
-        className="w-full rounded-lg border border-pilot-grey-200 p-2 text-sm"
+        className="w-full rounded-lg border border-pilot-grey-500 p-2 text-sm"
       />
       <p
         className={`text-xs ${tooLong ? "text-pilot-red-700" : "text-pilot-grey-500"}`}
