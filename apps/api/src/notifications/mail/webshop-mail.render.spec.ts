@@ -336,6 +336,157 @@ describe("renderWebshopMail", () => {
     if (hour.ok) assert.match(hour.text, /1 óra múlva lejár/);
   });
 
+  it("Google sign-in's confirmation: the button connects, the link's lifetime and 'do not click if it was not you' are said, in both languages (commerce card 28d69de0, slice 3)", () => {
+    const facts: WebshopMailFacts = {
+      template: "google-link-confirm",
+      customer_name: "Kiss Anna",
+      order_created_at: null,
+      order_view_url: null,
+      confirm_url:
+        "https://shop.example/hu/auth/google/megerosites?token=AbC_9.x-y",
+      valid_minutes: 30,
+    };
+    const hu = renderWebshopMail(
+      template("WEBSHOP_GOOGLE_LINK_CONFIRM"),
+      facts,
+    );
+    assert.equal(hu.ok, true);
+    if (!hu.ok) return;
+    assert.equal(hu.subject, "Erősítsd meg a Google-belépést");
+    assert.match(
+      hu.html,
+      /<a href="https:\/\/shop\.example\/hu\/auth\/google\/megerosites\?token=AbC_9\.x-y"[^>]*>Google-fiók összekötése<\/a>/,
+    );
+    assert.match(hu.text, /A link 30 perc múlva lejár\./);
+    assert.match(hu.text, /Ha nem te próbáltál belépni, ne kattints a linkre/);
+    assert.doesNotMatch(hu.html, /ACROPORABLOCK|\{\{/);
+    const en = renderWebshopMail(template("WEBSHOP_GOOGLE_LINK_CONFIRM_EN"), {
+      ...facts,
+      locale: "en",
+    });
+    assert.equal(en.ok, true);
+    if (!en.ok) return;
+    assert.equal(en.subject, "Confirm your Google sign-in");
+    assert.match(en.text, /The link expires after 30 minutes\./);
+    assert.match(en.html, />Connect your Google account<\/a>/);
+  });
+
+  it("Google sign-in's notice: the password sentence only when a password was removed, with the page's address; no empty paragraph otherwise", () => {
+    const facts: WebshopMailFacts = {
+      template: "google-linked",
+      customer_name: "Kiss Anna",
+      order_created_at: null,
+      order_view_url: null,
+      password_removed: true,
+      password_url: "https://shop.example/hu/elfelejtett-jelszo",
+    };
+    const removed = renderWebshopMail(template("WEBSHOP_GOOGLE_LINKED"), facts);
+    assert.equal(removed.ok, true);
+    if (!removed.ok) return;
+    assert.equal(removed.subject, "Google-belépés kapcsolódott a fiókodhoz");
+    assert.match(removed.text, /mostantól Google-fiókkal is beléphetsz/);
+    assert.match(
+      removed.text,
+      /meg nem erősített jelszót töröltük.*itt állíthatsz be újat: https:\/\/shop\.example\/hu\/elfelejtett-jelszo/,
+    );
+    const kept = renderWebshopMail(template("WEBSHOP_GOOGLE_LINKED"), {
+      ...facts,
+      password_removed: false,
+    });
+    assert.equal(kept.ok, true);
+    if (!kept.ok) return;
+    assert.doesNotMatch(kept.text, /jelszó/);
+    assert.doesNotMatch(kept.html, /<p>\s*<\/p>|\{\{|ACROPORABLOCK/);
+    const en = renderWebshopMail(template("WEBSHOP_GOOGLE_LINKED_EN"), {
+      ...facts,
+      locale: "en",
+      password_url: "https://shop.example/en-hu/elfelejtett-jelszo",
+    });
+    assert.equal(en.ok, true);
+    if (!en.ok) return;
+    assert.equal(en.subject, "Google sign-in was connected to your account");
+    assert.match(
+      en.text,
+      /you can set a new one here: https:\/\/shop\.example\/en-hu\/elfelejtett-jelszo/,
+    );
+  });
+
+  it("Google sign-in's facts are refused without a clean https link, a sane lifetime or a yes/no; the longest real token link passes", () => {
+    const confirm = {
+      customer_name: null,
+      order_created_at: null,
+      locale: "hu",
+      order_view_url: null,
+      confirm_url: "https://shop.example/hu/auth/google/megerosites?token=a",
+      valid_minutes: 30,
+    };
+    for (const confirm_url of [
+      "http://shop.example/x?token=a",
+      "javascript:alert(1)",
+      "",
+    ]) {
+      const parsed = parseWebshopMailFacts("google-link-confirm", {
+        ...confirm,
+        confirm_url,
+      });
+      assert.equal(parsed.ok, false, confirm_url);
+      if (!parsed.ok) assert.match(parsed.error, /facts\.confirm_url/);
+    }
+    for (const valid_minutes of [0, 1.5, 1441, "30", null]) {
+      const parsed = parseWebshopMailFacts("google-link-confirm", {
+        ...confirm,
+        valid_minutes,
+      });
+      assert.equal(parsed.ok, false, String(valid_minutes));
+    }
+    assert.equal(
+      parseWebshopMailFacts("google-link-confirm", confirm).ok,
+      true,
+    );
+    // the shop's token at its longest (a 254-character address, cuid ids): base64url of the payload and a 43-character signature
+    const body = Buffer.from(
+      JSON.stringify({
+        authIdentityId: "authid_01JZ0000000000000000000000",
+        customerId: "cus_01JZ0000000000000000000000",
+        email: `${"x".repeat(240)}@example.com`,
+        purpose: "google-link",
+        exp: 1800000000000,
+      }),
+    ).toString("base64url");
+    const worst = `https://shop-staging.acropora.hu/en-hu/auth/google/megerosites?token=${body}.${"x".repeat(43)}`;
+    assert.ok(worst.length > 300 && worst.length <= 1000, String(worst.length));
+    assert.equal(
+      parseWebshopMailFacts("google-link-confirm", {
+        ...confirm,
+        confirm_url: worst,
+      }).ok,
+      true,
+    );
+
+    const linked = {
+      customer_name: null,
+      order_created_at: null,
+      locale: "hu",
+      order_view_url: null,
+      password_removed: false,
+      password_url: "https://shop.example/hu/elfelejtett-jelszo",
+    };
+    for (const password_removed of ["true", 1, null, undefined]) {
+      const parsed = parseWebshopMailFacts("google-linked", {
+        ...linked,
+        password_removed,
+      });
+      assert.equal(parsed.ok, false, String(password_removed));
+      if (!parsed.ok) assert.match(parsed.error, /facts\.password_removed/);
+    }
+    const badPage = parseWebshopMailFacts("google-linked", {
+      ...linked,
+      password_url: "http://shop.example/x",
+    });
+    assert.equal(badPage.ok, false);
+    assert.equal(parseWebshopMailFacts("google-linked", linked).ok, true);
+  });
+
   it("the password reset is refused without a clean https link or a sane lifetime: a mail without them is never sent", () => {
     const base = {
       customer_name: null,
