@@ -34,6 +34,7 @@ const api = vi.hoisted(() => ({
   deleteItemPhoto: vi.fn(),
   itemPhoto: vi.fn(),
   itemPhotoThumbnail: vi.fn(),
+  mergeItems: vi.fn(),
 }));
 vi.mock("@/lib/api/sourcing-requests", () => ({ sourcingRequestsApi: api }));
 
@@ -68,6 +69,57 @@ beforeEach(() => {
 });
 
 describe("the sourcing detail page", () => {
+  // Luca, 2026-12-15 ("nem szorozza fel", "egyesével kell végignyomni"). WHAT TURNS THIS RED: no offer to merge the pieces
+  // of the same thing, a merge sent for the wrong items, or a price shown without the count it multiplies.
+  it("the pieces of the same thing: one merge offer, and the merged item shows its price per piece and its amount", async () => {
+    const piece = (id: string, description = "Kitalált sókeverő") =>
+      sourcingItem({
+        id,
+        description,
+        status: "PRICE_GIVEN",
+        quotedPrice: 12000,
+      });
+    api.detail.mockResolvedValue(
+      sourcingDetail({
+        items: [piece("item-1"), piece("item-2"), piece("item-3", "Más")],
+      }),
+    );
+    api.mergeItems.mockResolvedValue(
+      sourcingDetail({
+        items: [
+          sourcingItem({
+            id: "item-1",
+            description: "Kitalált sókeverő",
+            status: "PRICE_GIVEN",
+            quotedPrice: 12000,
+            quantity: 2,
+          }),
+          piece("item-3", "Más"),
+        ],
+      }),
+    );
+    render(<SourcingDetailPage id="sr-1" />);
+    expect(
+      await screen.findByText(/2 külön tétel ugyanarra: Kitalált sókeverő/),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Összevonás" }));
+    await waitFor(() =>
+      expect(api.mergeItems).toHaveBeenCalledWith("token-1", "sr-1", "item-1", {
+        itemIds: ["item-2"],
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Összevonás" })).toBeNull(),
+    );
+    const amount = (text: string) =>
+      text.replace(/\s/g, " ").includes("/db · 2 db: 24 000 Ft");
+    expect(
+      screen.getAllByText((_, element) =>
+        element?.tagName === "DD" ? amount(element.textContent ?? "") : false,
+      ).length,
+    ).toBe(1);
+  });
+
   it("the main button is the next step, sent with the status the screen showed", async () => {
     render(<SourcingDetailPage id="sr-1" />);
     fireEvent.click(
@@ -95,7 +147,7 @@ describe("the sourcing detail page", () => {
     const dialog = await screen.findByRole("dialog");
     const save = screen.getByRole("button", { name: "Mentés" });
     expect((save as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText("Vevőnek mondott ár"), {
+    fireEvent.change(screen.getByLabelText("Vevőnek mondott egységár"), {
       target: { value: "24 000" },
     });
     fireEvent.click(save);

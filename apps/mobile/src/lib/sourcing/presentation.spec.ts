@@ -16,6 +16,7 @@ import {
   sourcingLeadItem,
   sourcingNextStepText,
   sourcingProgressText,
+  sourcingPriceText,
   sourcingQuotedTotal,
   sourcingStepNeedsPanel,
   sourcingTabSources,
@@ -180,6 +181,23 @@ describe("a beszerzési lista telefonos szövegei", () => {
     assert.equal(sourcingQuotedTotal([item()]), null);
     assert.equal(formatForint(1234567), "1 234 567 Ft");
     assert.equal(formatForint(2400), "2 400 Ft");
+  });
+
+  // Luca, 2026-12-15 ("nem szorozza fel"): a price is per piece; WHAT TURNS THIS RED: a total or a card without the counts
+  it("az ár darabár: a három darab 12 000-ért 36 000 az összegben és a kártyán", () => {
+    assert.equal(
+      sourcingQuotedTotal([
+        item({ quotedPrice: 12000, quantity: 3 }),
+        item({ quotedPrice: 5000 }),
+      ]),
+      41000,
+    );
+    assert.equal(
+      sourcingPriceText({ quantity: 3 }, 12000),
+      "12 000 Ft/db · 3 db: 36 000 Ft",
+    );
+    assert.equal(sourcingPriceText({ quantity: 1 }, 12000), "12 000 Ft");
+    assert.equal(sourcingPriceText({ quantity: 3 }, null), null);
   });
 
   it("ma, tegnap, N napja a bolt naptári napjai szerint", () => {
