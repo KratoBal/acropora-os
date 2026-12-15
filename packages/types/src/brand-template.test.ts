@@ -71,6 +71,22 @@ describe("brandTemplateErrors", () => {
       isBrandImageUrl("https://commerce.example/static/x/../a.jpg", PREFIX),
       true,
     );
+    // a srcset-shaped value is TWO addresses to a browser: refused whole (whitespace and a comma list); so is any whitespace
+    assert.equal(
+      isBrandImageUrl(
+        "https://commerce.example/static/a.jpg 1x, https://evil.example/p.gif 2x",
+        PREFIX,
+      ),
+      false,
+    );
+    assert.equal(
+      isBrandImageUrl("https://commerce.example/static/a.jpg\n", PREFIX),
+      false,
+    );
+    assert.equal(
+      isBrandImageUrl("https://commerce.example/static/a b.jpg", PREFIX),
+      false,
+    );
     assert.equal(
       brandTemplateErrors(
         { heroImageUrl: "https://img.evil.example/h.jpg" },

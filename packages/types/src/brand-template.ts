@@ -66,6 +66,9 @@ export function isBrandImageUrl(
   prefix?: string | null,
 ): value is string {
   if (typeof value !== "string" || value.length > 2000) return false;
+  // NO WHITESPACE IN THE RAW TEXT (barracuda on #1084): `new URL` encodes a space, but the raw text is what is stored, and in a srcset ("a.jpg 1x, https://other/p.gif 2x") a space and a comma
+  // make a second candidate on another host. The address is one token or it is no address.
+  if (/\s/.test(value)) return false;
   let image: URL;
   try {
     image = new URL(value);
