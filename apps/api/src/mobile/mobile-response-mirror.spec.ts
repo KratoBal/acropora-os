@@ -404,3 +404,52 @@ describe("a számlák mobil típusai a közös csomag részhalmazai", () => {
       );
     });
 });
+
+/*
+  VEVŐI MEGKERESÉSEK (task beszerzes-s3, 2026-12-15): the phone copies the answers WHOLE (list, detail, log), so here the
+  field names must be EQUAL, both ways: a field the server added and the phone does not copy is as much a drift as one
+  the phone reads and the server does not send. The shared detail `extends` the summary; the phone writes it out, so the
+  shared side is folded. The customer suggestion is a SUBSET of `CustomerSummary` (a few fields of a large row).
+*/
+const KOZOS_BESZERZES = "../../packages/types/src/sourcing-requests.ts";
+const MOBIL_BESZERZES = "../mobile/src/lib/sourcing/types.ts";
+const KOZOS_VEVO = "../../packages/types/src/customer-management.ts";
+
+describe("a vevői megkeresések mobil típusai a közös csomaghoz mérve", () => {
+  const kozos = (...nevek: string[]) =>
+    new Set(nevek.flatMap((nev) => [...mezok(forras(KOZOS_BESZERZES), nev)]));
+  const parok: [string, () => Set<string>][] = [
+    ["SourcingPerson", () => kozos("SourcingPerson")],
+    ["SourcingRequestItemView", () => kozos("SourcingRequestItemView")],
+    ["SourcingRequestLogEntry", () => kozos("SourcingRequestLogEntry")],
+    ["SourcingRequestSummary", () => kozos("SourcingRequestSummary")],
+    [
+      "SourcingRequestDetail",
+      () => kozos("SourcingRequestDetail", "SourcingRequestSummary"),
+    ],
+    ["SourcingRequestPage", () => kozos("SourcingRequestPage")],
+  ];
+
+  for (const [nev, kozosMezok] of parok)
+    it(`a telefon ${nev} mezőnevei egyeznek a szerverével`, () => {
+      const mobilMezok = mezok(forras(MOBIL_BESZERZES), nev);
+      // POZITIV KONTROLL: két üres halmaz egyezése zölden állna.
+      assert.ok(mobilMezok.size >= 2, `gyanúsan kevés mező: ${nev}`);
+      assert.deepEqual(
+        [...mobilMezok].sort(),
+        [...kozosMezok()].sort(),
+        `a telefon ${nev} másolata eltér a szervertől`,
+      );
+    });
+
+  it("a vevő-ajánlat minden mezője létezik a CustomerSummary-ben", () => {
+    const mobilMezok = mezok(forras(MOBIL_BESZERZES), "SourcingCustomerMatch");
+    const kozosMezok = mezok(forras(KOZOS_VEVO), "CustomerSummary");
+    assert.ok(mobilMezok.size >= 2 && kozosMezok.size >= 10);
+    assert.deepEqual(
+      [...mobilMezok].filter((mezo) => !kozosMezok.has(mezo)),
+      [],
+      "a telefon olyan vevő-mezőt olvas, ami a szerveren nincs",
+    );
+  });
+});

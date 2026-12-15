@@ -71,7 +71,8 @@ describe("a kezdőlap ikonjai", () => {
     // 16 since the Piszkozatok module (card 49210cdd)
     // 17 since the Számlák module (card 050e138b)
     // 18 since the Karbantartás module (acrobot 56224)
-    assert.equal(usedIcons().length, 18);
+    // 19 since the Vevői megkeresések module (task beszerzes-s3)
+    assert.equal(usedIcons().length, 19);
   });
 
   it("minden használt ikonnév létezik az Ionicons készletben", () => {

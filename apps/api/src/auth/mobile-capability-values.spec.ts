@@ -62,6 +62,10 @@ const SERVER_PAIR: Record<string, string | null> = {
   aquariumsManage: PERMISSIONS.AQUARIUMS_MANAGE,
   // Az üzemeltetési napló rögzítése (task os-uzemeltetesi-naplo, S2c).
   operationsLogRecord: PERMISSIONS.OPERATIONS_LOG_RECORD,
+  // A Vevői megkeresések (task beszerzes-s3, 2026-12-15): a csempe, az írások és a gyors felvétel vevő-ajánlata.
+  sourcingView: PERMISSIONS.SOURCING_VIEW,
+  sourcingManage: PERMISSIONS.SOURCING_MANAGE,
+  customersView: PERMISSIONS.CUSTOMERS_VIEW,
 };
 
 interface MirrorSubject {
@@ -72,6 +76,7 @@ interface Mirror {
   getWebshopCapabilities(subject: MirrorSubject): Record<string, boolean>;
   getServiceCapabilities(subject: MirrorSubject): Record<string, boolean>;
   getBillingCapabilities(subject: MirrorSubject): Record<string, boolean>;
+  getSourcingCapabilities(subject: MirrorSubject): Record<string, boolean>;
 }
 
 /**
@@ -140,6 +145,7 @@ function comparisons(mirror: Mirror, path: "table" | "list" = "table") {
       ...mirror.getWebshopCapabilities(subjectFor(role as UserRole, path)),
       ...mirror.getServiceCapabilities(subjectFor(role as UserRole, path)),
       ...mirror.getBillingCapabilities(subjectFor(role as UserRole, path)),
+      ...mirror.getSourcingCapabilities(subjectFor(role as UserRole, path)),
     };
     for (const [key, client] of Object.entries(capabilities)) {
       const permission = SERVER_PAIR[key];
@@ -232,6 +238,11 @@ describe("a mobil tükör ÉRTÉKEI", () => {
         mirror.getBillingCapabilities({ role }),
         `${role} számlák`,
       );
+      assert.deepEqual(
+        mirror.getSourcingCapabilities(list),
+        mirror.getSourcingCapabilities({ role }),
+        `${role} vevői megkeresések`,
+      );
     }
   });
 
@@ -269,6 +280,8 @@ describe("a mobil tükör ÉRTÉKEI", () => {
         mirror.getServiceCapabilities(subject),
       getBillingCapabilities: (subject) =>
         mirror.getBillingCapabilities(subject),
+      getSourcingCapabilities: (subject) =>
+        mirror.getSourcingCapabilities(subject),
       getWebshopCapabilities: (subject) => ({
         ...mirror.getWebshopCapabilities(subject),
         // A SALES szerepnek a szerver nem ad purchasing.view jogot.
@@ -312,6 +325,7 @@ const TILE_ENTRY: Record<string, string> = {
   productsView: "products",
   partnersView: "partners",
   billingView: "billing",
+  sourcingView: "sourcing-requests",
 };
 
 /**
@@ -344,10 +358,12 @@ describe("a mobil csempek es a kozos menu-forras", () => {
       const webshop = mirror.getWebshopCapabilities({ role });
       const service = mirror.getServiceCapabilities({ role });
       const billing = mirror.getBillingCapabilities({ role });
+      const sourcing = mirror.getSourcingCapabilities({ role });
       const telefon: Record<string, boolean> = {
         ...webshop,
         ...service,
         ...billing,
+        ...sourcing,
       };
 
       for (const [key, entryId] of Object.entries(TILE_ENTRY)) {

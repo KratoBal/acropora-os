@@ -36,7 +36,8 @@ export const HOME_PRESETS: Readonly<Record<HomePresetId, HomePreset>> = {
     id: "webshop",
     label: "Webshop nézet",
     // Termékek, Készlet, Beszerzés and NAV have no mobile screen (answer 4)
-    modules: ["RE", "PA"],
+    // Vevői megkeresések first (task beszerzes-s3): the shop's quick entry from the phone is its main use
+    modules: ["VM", "RE", "PA"],
   },
   owner: {
     id: "owner",

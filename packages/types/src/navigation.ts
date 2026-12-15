@@ -423,9 +423,9 @@ export const NAVIGATION_ENTRIES: readonly NavigationEntry[] = [
     visibility: permission(PERMISSIONS.PURCHASING_VIEW),
   },
   {
-    /** Vevői megkeresések: amit a vevő kért és nincs raktáron (task beszerzes-s2); a telefon az S3-ban kapja meg. */
+    /** Vevői megkeresések: amit a vevő kért és nincs raktáron (task beszerzes-s2); a telefonon az S3 óta (beszerzes-s3). */
     id: "sourcing-requests",
-    surfaces: ["web"],
+    surfaces: ["web", "mobile"],
     visibility: permission(PERMISSIONS.SOURCING_VIEW),
   },
   {
