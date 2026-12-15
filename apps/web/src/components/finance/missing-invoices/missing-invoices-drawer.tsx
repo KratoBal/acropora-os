@@ -787,7 +787,7 @@ export function MissingInvoicesDrawer({
               readOnly={!canManage}
               placeholder="Belső megjegyzés ehhez a terheléshez…"
               rows={5}
-              className="mt-3 w-full rounded-xl bg-white px-4 py-3 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-200 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-600"
+              className="mt-3 w-full rounded-xl bg-white px-4 py-3 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-600"
             />
           </section>
 

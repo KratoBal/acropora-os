@@ -12,7 +12,7 @@ import { purchasingApi } from "@/lib/api/purchasing";
 import { createDebouncer } from "@/lib/products/list-state";
 
 const FIELD =
-  "mt-1 h-9 w-full rounded-md bg-white px-2 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-200 focus:outline-none focus:ring-2 focus:ring-pilot-blue-500";
+  "mt-1 h-9 w-full rounded-md bg-white px-2 text-sm text-pilot-grey-900 ring-1 ring-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-blue-500";
 
 type Line = PurchaseInvoiceDetail["lines"][number];
 

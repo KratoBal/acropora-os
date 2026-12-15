@@ -270,7 +270,7 @@ function NumberInput({
           value={value}
           aria-label={ariaLabel}
           onChange={(event) => onChange(Number(event.target.value))}
-          className={`h-[38px] w-full min-w-0 rounded-lg bg-white px-3 py-2 text-right text-[13px] text-pilot-grey-900 ring-1 ring-pilot-grey-200 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500 ${
+          className={`h-[38px] w-full min-w-0 rounded-lg bg-white px-3 py-2 text-right text-[13px] text-pilot-grey-900 ring-1 ring-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500 ${
             suffix ? "pr-7" : ""
           }`}
         />
@@ -945,7 +945,7 @@ export function PilotPosTerminalPage() {
                             : current,
                         )
                       }
-                      className="h-[38px] w-full min-w-0 rounded-lg bg-white px-3 py-2 text-[13px] text-pilot-grey-900 ring-1 ring-pilot-grey-200 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
+                      className="h-[38px] w-full min-w-0 rounded-lg bg-white px-3 py-2 text-[13px] text-pilot-grey-900 ring-1 ring-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
                     />
                   </label>
                 ))}
@@ -1011,7 +1011,7 @@ export function PilotPosTerminalPage() {
                 onChange={(event) => setSearchTerm(event.target.value)}
                 placeholder="Cikkszám, terméknév vagy vonalkód…"
                 aria-label="Termék keresése"
-                className="h-[50px] w-full min-w-0 rounded-lg bg-white pl-10 pr-3 text-[13px] text-pilot-grey-900 ring-1 ring-pilot-grey-200 placeholder:text-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
+                className="h-[50px] w-full min-w-0 rounded-lg bg-white pl-10 pr-3 text-[13px] text-pilot-grey-900 ring-1 ring-pilot-grey-500 placeholder:text-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
               />
             </div>
             {/*
@@ -1359,7 +1359,7 @@ export function PilotPosTerminalPage() {
                         aria-label="Vevőszám vagy QR"
                         placeholder="Vevőszám, vagy olvasd be a QR-kódot"
                         autoComplete="off"
-                        className="h-[38px] min-w-0 flex-1 rounded-lg bg-white px-3 py-2 text-[13px] text-pilot-grey-900 ring-1 ring-pilot-grey-200 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
+                        className="h-[38px] min-w-0 flex-1 rounded-lg bg-white px-3 py-2 text-[13px] text-pilot-grey-900 ring-1 ring-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
                       />
                       <button
                         type="button"
