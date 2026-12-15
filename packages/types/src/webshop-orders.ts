@@ -359,6 +359,14 @@ export interface WebshopOrderLine {
   quantity: number;
   unitPrice: number;
   total: number;
+  /**
+   * AZ OS KÉSZLETE a tétel cikkszámára, a rendelés megnyitásakor számolva (nem tárolva), és CSAK a szállítás előtti rendelésen
+   * (a kiszállítás levonja a készletet, utána az összevetés hamis jelzést adna). `null`: nincs mit összevetni (nincs cikkszám, nem
+   * követett vagy csomag termék, vagy a rendelés már szállítás alatt/lezárt). A mező hiánya ugyanezt jelenti.
+   */
+  stockOnHand?: number | null;
+  /** Igaz, ha a rendelt mennyiség meghaladja az OS készletét: a készlethiányt az ügyintéző még nem látta, amíg ezt ki nem teszi a felület. */
+  exceedsStock?: boolean;
 }
 
 /** A feldolgozási sáv egy lépése (a prompt 5. pontja). */

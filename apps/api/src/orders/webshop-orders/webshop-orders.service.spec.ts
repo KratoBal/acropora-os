@@ -47,6 +47,8 @@ const shortagesNow: {
   map: Map<string, { open: number; agreed: number }>;
   asked: string[][];
 } = { map: new Map(), asked: [] };
+/** Az OS készlete cikkszámonként a hamis repositoryban (a rendelés-adatlap tételjelzőjéhez, task os-webshop-rendeles-keszlet-jelzo). */
+const stockNow: { map: Map<string, number> } = { map: new Map() };
 const NO_AUDIT = {
   recordStatusChange: async () => undefined,
   // the order's invoice, or its issued final invoice (S4): the fake's own invoices here
@@ -69,6 +71,7 @@ const NO_AUDIT = {
     shortagesNow.asked.push([...ids]);
     return shortagesNow.map;
   },
+  stockOnHandBySku: async () => stockNow.map,
 } as unknown as WebshopOrdersRepository;
 const NO_PARCELS = {
   activeParcelsFor: async () => ({}),
@@ -491,7 +494,23 @@ describe("WebshopOrdersService.detail", () => {
     shipping_total: 0,
     shipping_address: null,
     billing_address: null,
-    items: [],
+    items:
+      id === "order_38"
+        ? [
+            {
+              id: "i1",
+              title: "Reef Salt Pro 20 kg",
+              product_title: "Reef Salt Pro 20 kg",
+              variant_title: "Default variant",
+              variant_sku: "RSP-20",
+              quantity: 2,
+              unit_price: 500,
+              is_tax_inclusive: true,
+              total: 1000,
+              metadata: null,
+            },
+          ]
+        : [],
     shipping_methods: [],
     payment_collections: [],
   });
@@ -503,6 +522,7 @@ describe("WebshopOrdersService.detail", () => {
       guest?: boolean;
       http?: boolean;
       split?: boolean;
+      status?: string;
     } = {},
   ) {
     const counted: string[] = [];
@@ -529,7 +549,17 @@ describe("WebshopOrdersService.detail", () => {
           options.guest ? null : "cus_1",
         );
       },
-      orderBusinessStatus: async () => null,
+      orderBusinessStatus: async () =>
+        options.status
+          ? {
+              order_id: "order_38",
+              status: options.status,
+              label: options.status,
+              changed_at: "2026-10-05T10:00:00.000Z",
+              next_statuses: [],
+              history: [],
+            }
+          : null,
       orderPayment: async () => null,
       countCustomerOrders: async (customerId: string) => {
         counted.push(customerId);
@@ -549,6 +579,39 @@ describe("WebshopOrdersService.detail", () => {
       counted,
     };
   }
+
+  it("flags the detail line whose ordered quantity exceeds the OS stock, computed on read (task os-webshop-rendeles-keszlet-jelzo)", async () => {
+    stockNow.map = new Map();
+    const unknown = await detailService({ status: "confirmed" }).orders.detail(
+      "order_38",
+      NOW,
+    );
+    assert.deepEqual(
+      unknown.lines.map((line) => [line.stockOnHand, line.exceedsStock]),
+      unknown.lines.map(() => [null, false]),
+    );
+    const first = unknown.lines[0]!;
+    stockNow.map = new Map([[first.sku!, first.quantity - 1]]);
+    const short = await detailService({ status: "confirmed" }).orders.detail(
+      "order_38",
+      NOW,
+    );
+    assert.deepEqual(
+      [short.lines[0]!.stockOnHand, short.lines[0]!.exceedsStock],
+      [first.quantity - 1, true],
+    );
+    stockNow.map = new Map([[first.sku!, first.quantity]]);
+    const enough = await detailService({ status: "confirmed" }).orders.detail(
+      "order_38",
+      NOW,
+    );
+    const shipped = await detailService({
+      status: "out_for_delivery",
+    }).orders.detail("order_38", NOW);
+    assert.equal(shipped.lines[0]!.exceedsStock, false);
+    assert.equal(enough.lines[0]!.exceedsStock, false);
+    stockNow.map = new Map();
+  });
 
   it("names the mixed cart's pair by its number, and a failing pair lookup does not take the page", async () => {
     const ok = await detailService().orders.detail("order_38", NOW);
@@ -706,6 +769,7 @@ describe("WebshopOrdersService.changeStatus", () => {
       },
       recordStatusMailResent: async (input: unknown) =>
         void audited.push(input),
+      stockOnHandBySku: async () => new Map<string, number>(),
       // the order's invoice, or its issued final invoice (S4): the fake's own invoices here
       settlingInvoices(
         this: { invoices: (ids: string[]) => unknown },
