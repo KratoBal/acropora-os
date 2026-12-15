@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { Prisma } from "@acropora/database";
+import { brandTemplateErrors, type BrandTemplateInput } from "@acropora/types";
 
 import { BrandsRepository } from "./brands.repository.js";
 import type {
@@ -34,6 +35,12 @@ export class BrandsService {
   }
   async update(id: string, input: UpdateBrandDto, actorId: string) {
     await this.detail(id);
+    // the brand page template's rules (card 15b5ad54), one place (`brandTemplateErrors`); the webshop's own image prefix is `BRAND_IMAGE_URL_PREFIX` (its MEDUSA_FILE_BACKEND_URL)
+    const templateErrors = brandTemplateErrors(input as BrandTemplateInput, {
+      imagePrefix: process.env.BRAND_IMAGE_URL_PREFIX,
+    });
+    if (templateErrors.length > 0)
+      throw new BadRequestException(templateErrors.join(" "));
     try {
       return await this.repository.update(id, input, actorId);
     } catch (error) {

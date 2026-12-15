@@ -646,6 +646,25 @@ export type {
   UpdateBrandInput,
 } from "./brand-management.js";
 export { BRAND_LIST_SORT_FIELDS } from "./brand-management.js";
+export {
+  BRAND_ACCENT_MIN_CONTRAST,
+  BRAND_ALT_MAX,
+  BRAND_CATEGORY_IMAGES_MAX,
+  BRAND_FACTS_MAX,
+  BRAND_FACT_LABEL_MAX,
+  BRAND_FACT_VALUE_MAX,
+  BRAND_GALLERY_MAX,
+  BRAND_TAGLINE_MAX,
+  brandTemplateErrors,
+  contrastWithWhite,
+  isBrandHexColor,
+  isBrandImageUrl,
+} from "./brand-template.js";
+export type {
+  BrandFact,
+  BrandGalleryImage,
+  BrandTemplateInput,
+} from "./brand-template.js";
 export type {
   StoreCategoryAdminDetail,
   StoreCategoryAdminInput,

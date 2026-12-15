@@ -1757,6 +1757,16 @@ model Brand {
   intro             String?             @db.Text
   /// The brand name the Merchant feed sends when it differs from `name`.
   merchantBrandName String?
+  /// The brand page template (card 15b5ad54): all optional, an empty one is not drawn. The about text is `intro`. The accent colour carries white text at
+  /// 4.5:1 (checked on save), the pictures are https, under the webshop's own image address (`BRAND_IMAGE_URL_PREFIX`) when it is set.
+  accentColor        String?
+  heroImageUrl       String?
+  heroImageMobileUrl String?
+  tagline            String?
+  facts              Json?
+  gallery            Json?
+  categoryImages     Json?
+  showTileSection    Boolean             @default(true)
   createdAt         DateTime            @default(now())
   updatedAt         DateTime            @updatedAt
   products          Product[]
