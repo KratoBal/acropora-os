@@ -17,6 +17,7 @@ import {
   SourcingHeaderDto,
   SourcingItemDto,
   SourcingListQueryDto,
+  SourcingMergeDto,
   SourcingNoteDto,
   SourcingStatusDto,
 } from "./dto/sourcing-request.dto.js";
@@ -116,6 +117,18 @@ export class SourcingRequestsController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.service.changeStatus(id, itemId, input, user);
+  }
+
+  /** Pieces of the same thing entered one by one, merged into this item: counts added, photos and log moved (Luca, 2026-12-15). */
+  @Post(":id/items/:itemId/merge")
+  @RequirePermissions(PERMISSIONS.SOURCING_MANAGE)
+  mergeItems(
+    @Param("id") id: string,
+    @Param("itemId") itemId: string,
+    @Body() input: SourcingMergeDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.mergeItems(id, itemId, input.itemIds, user);
   }
 
   /** A contact with the customer or a remark, on the log. */

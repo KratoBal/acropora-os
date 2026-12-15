@@ -44,6 +44,7 @@ import {
   sourcingItemSubject,
   sourcingLogText,
   sourcingProgressText,
+  sourcingPriceText,
   sourcingQuotedTotal,
   sourcingStepNeedsPanel,
 } from "@/lib/sourcing/presentation";
@@ -507,8 +508,9 @@ function ItemCard({
     (to) => to !== next && to !== "LOST",
   );
   const open = !isSourcingItemClosed(item.status);
-  const purchase = formatForint(item.purchasePrice);
-  const quoted = formatForint(item.quotedPrice);
+  // a price is per piece: with more than one, the line's amount too (Luca, 2026-12-15)
+  const purchase = sourcingPriceText(item, item.purchasePrice);
+  const quoted = sourcingPriceText(item, item.quotedPrice);
   const supplier = item.supplier?.name ?? item.supplierName;
   return (
     <View style={[styles.card, delay && styles.cardLate]}>
@@ -703,13 +705,13 @@ function StepPanel({
       </Text>
       {asksPrice ? (
         <View style={styles.fieldGap}>
-          <Text style={styles.label}>Vevőnek mondott ár</Text>
+          <Text style={styles.label}>Vevőnek mondott egységár</Text>
           <TextInput
             value={price}
             onChangeText={setPrice}
             placeholder="Ft"
             placeholderTextColor={tokens.textSecondary}
-            accessibilityLabel="Vevőnek mondott ár"
+            accessibilityLabel="Vevőnek mondott egységár"
             keyboardType="number-pad"
             autoFocus
             style={[styles.input, parsed === undefined && styles.inputInvalid]}

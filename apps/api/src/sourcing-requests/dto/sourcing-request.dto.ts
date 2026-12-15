@@ -93,6 +93,16 @@ export class SourcingStatusDto {
   @IsOptional() @IsString() @MaxLength(2000) text?: string;
 }
 
+/** The items to merge into the one in the path (`sourcingMergeProblem`); a request holds at most 50 items. */
+export class SourcingMergeDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(49)
+  @IsString({ each: true })
+  @MaxLength(100, { each: true })
+  itemIds!: string[];
+}
+
 export class SourcingNoteDto {
   @IsString() @MinLength(1) @MaxLength(2000) text!: string;
   @IsOptional()

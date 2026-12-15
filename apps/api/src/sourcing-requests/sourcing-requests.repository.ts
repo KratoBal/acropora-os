@@ -24,6 +24,7 @@ import {
   type SourcingTurn,
   type SourcingTurnCounts,
   sourcingItemTurn,
+  sourcingMergeProblem,
   sourcingRequestTurn,
   sourcingStatusesOfTurn,
 } from "@acropora/types";
@@ -84,6 +85,16 @@ export type SourcingItemPatch = Partial<SourcingItemData>;
 
 /** The other side changed the item first: the caller answers 409. */
 export class SourcingItemRaceLost extends Error {}
+
+/** A merge the rule refuses (`sourcingMergeProblem`), or an item that is not on this request; nothing was written. */
+export class SourcingMergeRefused extends Error {
+  constructor(
+    message: string,
+    readonly notFound = false,
+  ) {
+    super(message);
+  }
+}
 
 const person = (
   user: { id: string; displayName: string; nickname: string | null } | null,
@@ -559,6 +570,117 @@ export class SourcingRequestsRepository extends Repository {
       });
       await tx.sourcingRequest.update({
         where: { id },
+        data: { updatedAt: new Date() },
+      });
+    });
+  }
+
+  /**
+   * PIECES OF THE SAME THING MERGED INTO ONE ITEM (Luca, 2026-12-15). Under row locks, in one transaction: the rule is asked
+   * again on the locked rows (`sourcingMergeProblem`), the counts are added to the target, the merged items' photo links and
+   * log rows move to it (a photo the target already has is not linked twice; the photo trigger refuses to delete an item that
+   * still has links), the merged items go, and one ITEM_UPDATED row says how many were merged.
+   */
+  async mergeItems(input: {
+    id: string;
+    targetId: string;
+    itemIds: readonly string[];
+    actorId: string;
+  }): Promise<void> {
+    const ids = [input.targetId, ...input.itemIds];
+    await this.database.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<Array<{ id: string }>>(
+        Prisma.sql`SELECT "id" FROM "SourcingRequestItem" WHERE "sourcingRequestId" = ${input.id} AND "id" IN (${Prisma.join(ids)}) ORDER BY "id" FOR UPDATE`,
+      );
+      if (locked.length !== ids.length)
+        throw new SourcingMergeRefused(
+          "Nincs ilyen tétel ennél a megkeresésnél.",
+          true,
+        );
+      const rows = await tx.sourcingRequestItem.findMany({
+        where: { id: { in: ids } },
+        select: {
+          id: true,
+          productId: true,
+          description: true,
+          species: true,
+          size: true,
+          quantity: true,
+          status: true,
+          lostReason: true,
+          quotedPrice: true,
+          purchasePrice: true,
+          supplierId: true,
+          supplierName: true,
+          expectedArrivalOn: true,
+        },
+      });
+      const facts = new Map(
+        rows.map((row) => [
+          row.id,
+          {
+            ...row,
+            quotedPrice: money(row.quotedPrice),
+            purchasePrice: money(row.purchasePrice),
+            expectedArrivalOn: day(row.expectedArrivalOn),
+          },
+        ]),
+      );
+      const target = facts.get(input.targetId)!;
+      for (const id of input.itemIds) {
+        const problem = sourcingMergeProblem(target, facts.get(id)!);
+        if (problem) throw new SourcingMergeRefused(problem);
+      }
+      const merged = [...input.itemIds];
+      const pieces = merged.reduce(
+        (sum, id) => sum + facts.get(id)!.quantity,
+        0,
+      );
+      // the photos: a document the target already shows is not linked twice
+      const targetDocuments = (
+        await tx.documentLink.findMany({
+          where: {
+            ownerType: "SOURCING_REQUEST_ITEM",
+            ownerId: input.targetId,
+          },
+          select: { documentId: true },
+        })
+      ).map((link) => link.documentId);
+      await tx.documentLink.deleteMany({
+        where: {
+          ownerType: "SOURCING_REQUEST_ITEM",
+          ownerId: { in: merged },
+          documentId: { in: targetDocuments },
+        },
+      });
+      await tx.documentLink.updateMany({
+        where: { ownerType: "SOURCING_REQUEST_ITEM", ownerId: { in: merged } },
+        data: { ownerId: input.targetId },
+      });
+      // the merged items' history stays, on the item they became
+      await tx.sourcingRequestLog.updateMany({
+        where: { sourcingRequestId: input.id, itemId: { in: merged } },
+        data: { itemId: input.targetId },
+      });
+      await tx.sourcingRequestItem.update({
+        where: { id: input.targetId },
+        data: { quantity: { increment: pieces } },
+      });
+      await tx.sourcingRequestItem.deleteMany({
+        where: { id: { in: merged }, sourcingRequestId: input.id },
+      });
+      await tx.sourcingRequestLog.create({
+        data: {
+          sourcingRequestId: input.id,
+          itemId: input.targetId,
+          kind: "ITEM_UPDATED",
+          payload: { fields: ["quantity"], mergedItems: merged.length },
+          text: `${merged.length + 1} azonos tétel összevonva, ${target.quantity + pieces} db.`,
+          actorUserId: input.actorId,
+        },
+      });
+      await tx.sourcingRequest.update({
+        where: { id: input.id },
         data: { updatedAt: new Date() },
       });
     });

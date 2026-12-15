@@ -8,6 +8,7 @@ import type {
   CreateSourcingRequestInput,
   SourcingHeaderInput,
   SourcingItemInput,
+  SourcingMergeInput,
   SourcingNoteInput,
   SourcingPerson,
   SourcingRequestDetail,
@@ -115,6 +116,19 @@ export const sourcingRequestsApi = {
   ) {
     return apiRequest<SourcingRequestDetail>(
       `${requestPath(id)}/items/${encodeURIComponent(itemId)}/status`,
+      token,
+      send("POST", input),
+    );
+  },
+  /** Pieces of the same thing merged into `itemId` (Luca, 2026-12-15): a 400 says why when the rule refuses. */
+  mergeItems(
+    token: string,
+    id: string,
+    itemId: string,
+    input: SourcingMergeInput,
+  ) {
+    return apiRequest<SourcingRequestDetail>(
+      `/sourcing-requests/${encodeURIComponent(id)}/items/${encodeURIComponent(itemId)}/merge`,
       token,
       send("POST", input),
     );

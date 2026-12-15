@@ -17,9 +17,13 @@ import {
   sourcingItemNextStatuses,
   sourcingItemNextStep,
   sourcingItemTurn,
+  sourcingMergeGroups,
+  sourcingMergeKey,
+  sourcingMergeProblem,
   sourcingRequestTurn,
   sourcingStatusesOfTurn,
   sourcingTransitionProblem,
+  type SourcingMergeFacts,
 } from "./sourcing-requests.js";
 
 /*
@@ -274,6 +278,72 @@ describe("stale and whose turn (S2)", () => {
     assert.deepEqual(
       [...SOURCING_LOST_REASON_CHOICES],
       ["CHANGED_MIND", "UNAVAILABLE", "BOUGHT_ELSEWHERE"],
+    );
+  });
+});
+
+// Luca, 2026-12-15: pieces of the same thing entered one by one become one item. WHAT TURNS THIS RED: a rule that merges two
+// different things, or merges items that disagree on a status, a price, a supplier or a day (a merge must decide nothing).
+describe("sourcing merge rule", () => {
+  const facts = (
+    over: Partial<SourcingMergeFacts> = {},
+  ): SourcingMergeFacts => ({
+    productId: null,
+    description: "Kitalált sókeverő",
+    species: null,
+    size: null,
+    status: "NEW",
+    lostReason: null,
+    quotedPrice: 12000,
+    purchasePrice: null,
+    supplierId: null,
+    supplierName: null,
+    expectedArrivalOn: null,
+    ...over,
+  });
+
+  it("the same thing: the product, else the text, species and size, ignoring case and spacing", () => {
+    assert.equal(
+      sourcingMergeKey(facts()),
+      sourcingMergeKey(facts({ description: "  kitalált   SÓKEVERŐ " })),
+    );
+    assert.notEqual(
+      sourcingMergeKey(facts()),
+      sourcingMergeKey(
+        facts({ description: "Kitalált sókeverő", size: "nagy" }),
+      ),
+    );
+    assert.equal(
+      sourcingMergeKey(facts({ productId: "p1", description: "A" })),
+      sourcingMergeKey(facts({ productId: "p1", description: "B" })),
+    );
+  });
+
+  it("everything beyond the count must agree", () => {
+    assert.equal(sourcingMergeProblem(facts(), facts()), null);
+    for (const other of [
+      facts({ description: "Más" }),
+      facts({ status: "RESEARCHING" }),
+      facts({ quotedPrice: 9000 }),
+      facts({ purchasePrice: 5000 }),
+      facts({ supplierName: "Kitalált Kft." }),
+      facts({ expectedArrivalOn: "2026-12-20" }),
+    ])
+      assert.ok(sourcingMergeProblem(facts(), other), JSON.stringify(other));
+  });
+
+  it("groups only what can be merged, first item first", () => {
+    const items = [
+      { id: "a", f: facts() },
+      { id: "b", f: facts({ quotedPrice: 9000 }) },
+      { id: "c", f: facts({ description: "kitalált sókeverő" }) },
+      { id: "d", f: facts({ description: "Más" }) },
+    ];
+    assert.deepEqual(
+      sourcingMergeGroups(items, (item) => item.f).map((group) =>
+        group.map((item) => item.id),
+      ),
+      [["a", "c"]],
     );
   });
 });

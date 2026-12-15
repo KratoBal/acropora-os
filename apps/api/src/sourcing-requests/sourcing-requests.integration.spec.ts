@@ -13,6 +13,7 @@ import {
 import { integrationDatabaseGate } from "../common/integration-database.js";
 import {
   SourcingItemRaceLost,
+  SourcingMergeRefused,
   SourcingRequestsRepository,
   type SourcingItemData,
 } from "./sourcing-requests.repository.js";
@@ -28,6 +29,9 @@ import {
  *   5. The owner options: active colleagues holding sourcing.manage; a viewer, an inactive colleague and a partner not.
  *   6. Whose turn (S2): the database filter puts every request under the turn the shared `sourcingRequestTurn` gives it,
  *      an overdue or stale item makes it the shop's turn, the stale edge is exactly three days, and the counts agree.
+ *   7. A merge (Luca, 2026-12-15): the counts add up on the first item, the others' photo links and log rows move to it
+ *      (a photo it already has is not linked twice, and the photo trigger lets the emptied items go), one ITEM_UPDATED
+ *      row says so; an item that differs, or one of another request, stops it with nothing written.
  *
  * Invented data only, under a prefix, removed afterwards.
  */
@@ -77,6 +81,10 @@ describe(
     });
 
     after(async () => {
+      // the photo links first: the trigger keeps an item that still has them
+      await prisma.document.deleteMany({
+        where: { fileName: { startsWith: PREFIX } },
+      });
       await prisma.sourcingRequest.deleteMany({
         where: { contactName: { startsWith: PREFIX } },
       });
@@ -381,6 +389,151 @@ describe(
         ALL: 10,
         ATTENTION: 2,
       });
+    });
+
+    it("a merge adds the counts, moves the photos and the log, and refuses an item that differs", async () => {
+      const requestId = await repository.create({
+        header: header("merge"),
+        items: [
+          item({ description: "Kitalált sókeverő", quotedPrice: 12000 }),
+          item({
+            description: "kitalált  SÓKEVERŐ",
+            quotedPrice: 12000,
+            quantity: 2,
+          }),
+          item({ description: "Kitalált sókeverő", quotedPrice: 12000 }),
+          item({ description: "Kitalált sókeverő", quotedPrice: 9000 }),
+        ],
+        actorId: id("sales"),
+      });
+      const [first, second, third, cheaper] = (await repository.detail(
+        requestId,
+        today,
+      ))!.items;
+      await repository.changeStatus({
+        id: requestId,
+        itemId: third!.id,
+        from: "NEW",
+        to: "RESEARCHING",
+        lostReason: null,
+        lostNote: null,
+        text: null,
+        actorId: id("sales"),
+      });
+      const photo = async (name: string, ...itemIds: string[]) => {
+        const document = await prisma.document.create({
+          data: {
+            kind: "PHOTO",
+            fileName: `${PREFIX}${name}-${s}.jpg`,
+            contentType: "image/jpeg",
+            sizeBytes: 1,
+            // an own document has its bytes in one place and a hash (the Document CHECKs); nothing reads them here
+            storageKey: `${PREFIX}${name}-${s}`,
+            sha256: "0".repeat(64),
+          },
+        });
+        for (const itemId of itemIds)
+          await prisma.documentLink.create({
+            data: {
+              documentId: document.id,
+              ownerType: "SOURCING_REQUEST_ITEM",
+              ownerId: itemId,
+              role: "PHOTO",
+            },
+          });
+        return document.id;
+      };
+      // a history row of the item that goes: it must stay, on the item it becomes
+      const history = await prisma.sourcingRequestLog.create({
+        data: {
+          sourcingRequestId: requestId,
+          itemId: second!.id,
+          kind: "ITEM_UPDATED",
+          payload: { fields: ["supplierName"] },
+        },
+      });
+      const shared = await photo("shared", first!.id, second!.id);
+      const own = await photo("own", second!.id);
+
+      // a different price, a different status, an item of another request: refused, nothing written
+      for (const [others, message] of [
+        [[cheaper!.id], /egységárú/],
+        [[third!.id], /állapotú/],
+        [["nincs-ilyen"], /Nincs ilyen tétel/],
+      ] as const) {
+        await assert.rejects(
+          repository.mergeItems({
+            id: requestId,
+            targetId: first!.id,
+            itemIds: others,
+            actorId: id("sales"),
+          }),
+          (error: unknown) =>
+            error instanceof SourcingMergeRefused &&
+            message.test(error.message),
+        );
+      }
+      assert.equal(
+        await prisma.sourcingRequestItem.count({
+          where: { sourcingRequestId: requestId },
+        }),
+        4,
+      );
+
+      await repository.mergeItems({
+        id: requestId,
+        targetId: first!.id,
+        itemIds: [second!.id],
+        actorId: id("sales"),
+      });
+      const after = (await repository.detail(requestId, today))!;
+      const links = await prisma.documentLink.findMany({
+        where: {
+          ownerType: "SOURCING_REQUEST_ITEM",
+          ownerId: { in: [first!.id, second!.id] },
+        },
+        select: { documentId: true, ownerId: true },
+      });
+      assert.equal(
+        (
+          await prisma.sourcingRequestLog.findUniqueOrThrow({
+            where: { id: history.id },
+          })
+        ).itemId,
+        first!.id,
+        "HISTORY-MOVED",
+      );
+      assert.deepEqual(
+        [
+          after.items.map((i) => [i.id === first!.id, i.quantity]),
+          links
+            .map((l) => [
+              l.documentId === shared
+                ? "shared"
+                : l.documentId === own
+                  ? "own"
+                  : "?",
+              l.ownerId === first!.id,
+            ])
+            .sort(),
+          after.log
+            .filter((row) => row.kind === "ITEM_UPDATED" && row.text !== null)
+            .map((row) => [row.kind, row.itemId === first!.id, row.text]),
+        ],
+        [
+          [
+            [true, 3],
+            [false, 1],
+            [false, 1],
+          ],
+          [
+            ["own", true],
+            ["shared", true],
+          ],
+          [["ITEM_UPDATED", true, "2 azonos tétel összevonva, 3 db."]],
+        ],
+        "MERGED",
+      );
     });
 
     it("the owner options: active colleagues with sourcing.manage only", async () => {

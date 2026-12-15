@@ -171,7 +171,18 @@ export function sourcingLastMove(request: SourcingRequestSummary): string {
   );
 }
 
-/** The price told to the customer, all the items still alive; `null` when none has one. */
+/**
+ * A PRICE IS PER PIECE (Luca, 2026-12-15: "ha azonos termékből van több darab, akkor nem szorozza fel"): an item is one product with its
+ * count, and the line's amount is the count times its price. `null` when the price is not given.
+ */
+export function sourcingLineAmount(
+  item: Pick<SourcingRequestItemView, "quantity">,
+  unitPrice: number | null,
+): number | null {
+  return unitPrice === null ? null : unitPrice * item.quantity;
+}
+
+/** The price told to the customer, all the items still alive, each its count times its price; `null` when none has one. */
 export function sourcingQuotedTotal(
   items: readonly SourcingRequestItemView[],
 ): number | null {
@@ -179,8 +190,23 @@ export function sourcingQuotedTotal(
     (item) => item.status !== "LOST" && item.quotedPrice !== null,
   );
   return priced.length
-    ? priced.reduce((sum, item) => sum + item.quotedPrice!, 0)
+    ? priced.reduce(
+        (sum, item) => sum + sourcingLineAmount(item, item.quotedPrice)!,
+        0,
+      )
     : null;
+}
+
+/** A price on an item card: the price per piece, and with more than one the line's amount too ("12 000 Ft/db · 3 db: 36 000 Ft"). */
+export function sourcingPriceText(
+  item: Pick<SourcingRequestItemView, "quantity">,
+  unitPrice: number | null,
+): string | null {
+  const unit = formatForint(unitPrice);
+  if (unit === null) return null;
+  return item.quantity > 1
+    ? `${unit}/db · ${item.quantity} db: ${formatForint(sourcingLineAmount(item, unitPrice))}`
+    : unit;
 }
 
 export function sourcingCustomerName(request: SourcingRequestSummary): string {
@@ -218,8 +244,8 @@ const FIELD_LABELS: Readonly<Record<string, string>> = {
   quantity: "mennyiség",
   supplierId: "szállító",
   supplierName: "szállító",
-  purchasePrice: "beszerzési ár",
-  quotedPrice: "vevőnek mondott ár",
+  purchasePrice: "beszerzési egységár",
+  quotedPrice: "vevőnek mondott egységár",
   expectedArrivalOn: "várható érkezés",
 };
 

@@ -12,6 +12,7 @@ import {
   sourcingLeadItem,
   sourcingLogText,
   sourcingNextStepText,
+  sourcingLineAmount,
   sourcingQuotedTotal,
   SOURCING_STATUS_BADGE,
 } from "./sourcing-view";
@@ -118,6 +119,18 @@ describe("the sourcing view", () => {
       ]),
     ).toBe(24000);
     expect(sourcingQuotedTotal([sourcingItem()])).toBe(null);
+  });
+
+  // Luca, 2026-12-15 ("nem szorozza fel"): a price is per piece; WHAT TURNS THIS RED: a total that adds the prices without the counts
+  it("the told total counts each item's pieces: three at 12 000 and one at 5 000 is 41 000", () => {
+    expect(
+      sourcingQuotedTotal([
+        sourcingItem({ quotedPrice: 12000, quantity: 3 }),
+        sourcingItem({ quotedPrice: 5000 }),
+      ]),
+    ).toBe(41000);
+    expect(sourcingLineAmount({ quantity: 3 }, 12000)).toBe(36000);
+    expect(sourcingLineAmount({ quantity: 3 }, null)).toBe(null);
   });
 
   it("a status row in the log names the item and both statuses", () => {
