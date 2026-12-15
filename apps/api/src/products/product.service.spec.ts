@@ -1240,49 +1240,36 @@ describe("ProductService.posQrSheet", () => {
 });
 
 /*
-  A "VÁSÁROLHATÓ" JELÖLÉS A SZOLGÁLTATÁSON (task os-webshop-kategoria-felulir). MI PIROSÍTJA: a UNAS-gazdájú terméken is megy (nincs `assertLocallyManaged`); a hiányzó termék 404, a szabály-ütközés 409 és az ok.
+  AZ OS ELREJTÉSE A SZOLGÁLTATÁSON (task os-webshop-kategoria-felulir). MI PIROSÍTJA: a UNAS-gazdájú terméken is megy (nincs `assertLocallyManaged`); a hiányzó termék 404.
 */
-describe("ProductService.setWebshopSellable", () => {
-  const setup = (options: { found?: boolean; refuse?: boolean } = {}) => {
+describe("ProductService.setWebshopHidden", () => {
+  const setup = (options: { found?: boolean } = {}) => {
     const calls: string[] = [];
     const repository = {
       findById: async () =>
         options.found === false ? null : { id: "p1", catalogAuthority: "UNAS" },
-      setWebshopSellable: async (_id: string, next: boolean) => {
-        calls.push(`set:${next}`);
-        if (options.refuse)
-          throw new WebshopRuleConflict(
-            "NOT_READY",
-            "A termék még nem tehető vásárolhatóvá: nincs egyetlen képe sem.",
-          );
-        return { id: "p1", webshopSellable: next };
+      setWebshopHidden: async (_id: string, next: boolean) => {
+        calls.push(`hide:${next}`);
+        return { id: "p1", webshopHiddenByOs: next };
       },
     } as unknown as ProductRepository;
     return { service: new ProductService(repository, {}), calls };
   };
 
-  it("writes the mark on a UNAS-owned product", async () => {
+  it("writes the override on a UNAS-owned product", async () => {
     const { service, calls } = setup();
-    const product = await service.setWebshopSellable("p1", false, "u1");
-    assert.deepEqual(calls, ["set:false"]);
+    const product = await service.setWebshopHidden("p1", true, "u1");
+    assert.deepEqual(calls, ["hide:true"]);
     assert.equal(
-      (product as { webshopSellable: boolean }).webshopSellable,
-      false,
+      (product as { webshopHiddenByOs: boolean }).webshopHiddenByOs,
+      true,
     );
   });
 
-  it("is 404 for a missing product and 409 with the reason for a refused switch", async () => {
+  it("is 404 for a missing product", async () => {
     await assert.rejects(
-      setup({ found: false }).service.setWebshopSellable("p1", false, "u1"),
+      setup({ found: false }).service.setWebshopHidden("p1", true, "u1"),
       /nem található/,
-    );
-    await assert.rejects(
-      setup({ refuse: true }).service.setWebshopSellable("p1", true, "u1"),
-      (error: unknown) =>
-        error instanceof ConflictException &&
-        JSON.stringify(error.getResponse()).includes(
-          "PRODUCT_WEBSHOP_NOT_READY",
-        ),
     );
   });
 });

@@ -209,6 +209,7 @@ export function toProductDetail(
     webshopSellable: product.webshopSellable,
     stockTracked: product.stockTracked,
     webshopExcluded: product.webshopExcluded,
+    webshopHiddenByOs: product.webshopHiddenByOs,
     advisorKind: product.advisorKind,
     fenyIgeny: product.datasheet?.fenyIgeny ?? null,
     aramlasIgeny: product.datasheet?.aramlasIgeny ?? null,

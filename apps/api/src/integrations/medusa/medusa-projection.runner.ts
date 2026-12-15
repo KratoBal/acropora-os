@@ -953,6 +953,7 @@ export async function runProjectionCli(
         catalogAuthority: true,
         isActive: true,
         webshopSellable: true,
+        webshopHiddenByOs: true,
         webshopExcluded: true,
         // a kep-blokkolas mostani allapota: csak valtozaskor irjuk (lent)
         medusaImageBlockReason: true,
@@ -1824,6 +1825,7 @@ export async function runProjectionCli(
           catalogAuthority: product.catalogAuthority,
           isActive: product.isActive,
           webshopSellable: product.webshopSellable,
+          hiddenByOs: product.webshopHiddenByOs,
           activeVariantCount: aktivValtozatok.length,
           /*
             A CIKKSZAMOK A NEM-TERMEK KAPUHOZ KELLENEK. A lekerdezes mar

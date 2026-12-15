@@ -344,6 +344,8 @@ export interface ProductDetail extends ProductListItem {
    * kizártat jelent.
    */
   webshopExcluded?: boolean;
+  /** Az OS elrejtette a webshopból (`Product.webshopHiddenByOs`, task os-webshop-kategoria-felulir): a UNAS szerint vásárolható is lehet, a bolt nem mutatja. Opcionális: egy régebbi szerver nem küldi (hiányában hamis). */
+  webshopHiddenByOs?: boolean;
   advisorKind: ProductAdvisorKind | null;
   fenyIgeny: ElhelyezesiIgeny | null;
   aramlasIgeny: ElhelyezesiIgeny | null;

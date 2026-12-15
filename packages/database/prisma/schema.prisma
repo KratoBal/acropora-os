@@ -1521,6 +1521,9 @@ model Product {
   /// piszkozatkent), ha a felvevo kifejezetten kerte. Alapertek hamis, tehat a
   /// meglevo termekek vetitese nem valtozik.
   webshopExcluded  Boolean                  @default(false)
+  /// AZ OS ELREJTETTE A WEBSHOPBOL (task os-webshop-kategoria-felulir, acrobot 74679): Acropora-tulajdonu FELULIRAS, amit a UNAS-szinkron es a `webshopSellable` ujraszamolasa (reconcile)
+  /// SOHA nem ir. Igaz: a termek a UNAS szerint vasarolhato akar, a vetites nem teszi ki (piszkozat, nincs ertekesitesi csatorna). Alapertek hamis: a termek koveti a UNAS-t.
+  webshopHiddenByOs Boolean                 @default(false)
   /// KESZLETKEZELT-E A TERMEK (Balazs, 2026-12-12 12:27 UTC, az OS "Uj termek" urlap: "Nem kell ra keszlet"; acrobot 70958).
   /// Hamis: a termek eladasa nem ir keszletmozgast, a leltar nem veszi fel, a keszlet-kijelzes nem allit nullat. Egy vizmeres
   /// (szolgaltatas) vagy az ozmoviz (fizikai, de keszlet nelkul) ezt hasznalja; a `type` SERVICE ERTEKE NEM ELEG, mert az ozmoviz

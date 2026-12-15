@@ -39,6 +39,7 @@ const REDIRECT_PRODUCT_SELECT = {
   catalogAuthority: true,
   isActive: true,
   webshopSellable: true,
+  webshopHiddenByOs: true,
   variants: { where: { isActive: true }, select: { sku: true } },
   channelListings: {
     where: { channel: { in: ["UNAS", "WEBSHOP"] } },
@@ -125,6 +126,7 @@ export const prismaRedirectSource: RedirectSource = {
       catalogAuthority: t.catalogAuthority,
       isActive: t.isActive,
       webshopSellable: t.webshopSellable,
+      hiddenByOs: t.webshopHiddenByOs,
       activeVariantCount: t.variants.length,
       variantSkus: t.variants.map((v) => v.sku),
     });

@@ -1486,11 +1486,11 @@ export class ProductRepository extends Repository {
   }
 
   /**
-   * A "VÁSÁROLHATÓ" JELÖLÉS ÍRÁSA, BÁRMELY GAZDÁJÚ TERMÉKEN (task os-webshop-kategoria-felulir, acrobot 74669). Serializable tranzakcióban. Az OS-ben felvett termék igazra állításához a webshop-szabály
-   * előfeltételei kellenek (mint a szerkesztőn át), a UNAS-gazdájún nincs előfeltétel (a jelölést ott az import adta). A termék sora mozdul (`updatedAt`), mert a vetítés esedékesség-vizsgálata
-   * enélkül a váltást csak a következő teljes körben látná. A változatlan érték nem ír semmit.
+   * AZ OS ELREJTÉSE (`webshopHiddenByOs`), BÁRMELY GAZDÁJÚ TERMÉKEN (task os-webshop-kategoria-felulir, acrobot 74679). Serializable tranzakcióban; nincs előfeltétel (az elrejtés mindig megengedett, a feloldás is: a
+   * termék ilyenkor a mostani `webshopSellable` és a többi kapu szerint dönt). A termék sora mozdul (`updatedAt`), mert a vetítés esedékesség-vizsgálata enélkül a váltást csak a következő teljes körben látná.
+   * A változatlan érték nem ír semmit.
    */
-  setWebshopSellable(
+  setWebshopHidden(
     productId: string,
     next: boolean,
     actorUserId?: string,
@@ -1501,47 +1501,25 @@ export class ProductRepository extends Repository {
         async (transaction) => {
           const current = (await transaction.product.findUnique({
             where: { id: productId },
-            select: {
-              origin: true,
-              catalogAuthority: true,
-              webshopSellable: true,
-              webshopExcluded: true,
-            },
-          })) as unknown as {
-            origin: string | null;
-            catalogAuthority: string | null;
-            webshopSellable: boolean;
-            webshopExcluded: boolean;
-          } | null;
+            select: { webshopHiddenByOs: true },
+          })) as unknown as { webshopHiddenByOs: boolean } | null;
           if (!current) return null;
-          if (
-            next &&
-            !current.webshopSellable &&
-            current.origin === "LOCAL" &&
-            current.catalogAuthority === "ACROPORA"
-          ) {
-            const verdict = webshopSellableVerdict(
-              await this.webshopFacts(transaction, productId, current),
-            );
-            if (!verdict.allowed)
-              throw new WebshopRuleConflict(verdict.code, verdict.message);
-          }
-          if (current.webshopSellable !== next) {
+          if (current.webshopHiddenByOs !== next) {
             await transaction.product.update({
               where: { id: productId },
-              data: { webshopSellable: next, updatedAt: now },
+              data: { webshopHiddenByOs: next, updatedAt: now },
             });
             await transaction.domainEvent.create({
               data: {
                 id: randomUUID(),
-                eventType: "product.webshop-sellable.set",
+                eventType: "product.webshop-hidden.set",
                 aggregateType: "Product",
                 aggregateId: productId,
                 actorUserId,
                 occurredAt: now,
                 schemaVersion: 1,
                 payload: {
-                  from: current.webshopSellable,
+                  from: current.webshopHiddenByOs,
                   to: next,
                 } satisfies Prisma.JsonObject,
               },

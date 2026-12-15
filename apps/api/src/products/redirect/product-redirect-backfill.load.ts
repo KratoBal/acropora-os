@@ -74,6 +74,7 @@ export async function planProductRedirectsFromDb(
       select: {
         id: true,
         webshopSellable: true,
+        webshopHiddenByOs: true,
         discontinuation: { select: { id: true } },
         categories: {
           where: { isPrimary: true },
@@ -130,7 +131,8 @@ export async function planProductRedirectsFromDb(
     // csak a tartalékkal: különben a termék a régi terv szerint megy (a mezők hiányoznak)
     ...(tartalek
       ? {
-          webshopSellable: t.webshopSellable,
+          // egy elrejtett termeknek nincs bolti lapja, tehat a regi cime nem erteke (a hidden-by-os dontes)
+          webshopSellable: t.webshopSellable && !t.webshopHiddenByOs,
           discontinued: t.discontinuation !== null,
           linked: kotott.has(t.id),
           categoryPath: (() => {
