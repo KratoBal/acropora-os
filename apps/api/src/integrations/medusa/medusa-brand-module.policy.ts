@@ -193,9 +193,17 @@ export function brandRecordDiffers(
   if (!current) return true;
   if (RECORD_KEYS.some((key) => (current[key] ?? null) !== wanted[key]))
     return true;
-  if (JSON.stringify(current.facts ?? []) !== JSON.stringify(wanted.facts))
+  // the rows are compared by their VALUES in a fixed key order: the shop's JSON storage may hand a row back as {label, value} (jsonb orders keys by length, then alphabetically),
+  // and a key order is not a difference (barracuda on #3518: it would rewrite the record on every round)
+  if (
+    JSON.stringify(factRows(current.facts)) !==
+    JSON.stringify(factRows(wanted.facts))
+  )
     return true;
-  if (JSON.stringify(current.gallery ?? []) !== JSON.stringify(wanted.gallery))
+  if (
+    JSON.stringify(galleryRows(current.gallery)) !==
+    JSON.stringify(galleryRows(wanted.gallery))
+  )
     return true;
   if (
     JSON.stringify(sortedEntries(current.category_images ?? {})) !==
@@ -204,6 +212,12 @@ export function brandRecordDiffers(
     return true;
   return (current.show_tile_section ?? true) !== wanted.show_tile_section;
 }
+
+const factRows = (rows: { value: string; label: string }[] | undefined) =>
+  (rows ?? []).map((row) => [row.value, row.label]);
+
+const galleryRows = (rows: { url: string; alt: string }[] | undefined) =>
+  (rows ?? []).map((row) => [row.url, row.alt]);
 
 const sortedEntries = (map: Record<string, string>) =>
   Object.entries(map).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));

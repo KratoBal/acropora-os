@@ -200,6 +200,34 @@ describe("brandRecord", () => {
       ),
       true,
     );
+    // the key order inside a fact or a gallery row is not a difference (the shop's JSON storage may return {label, value} and {alt, url})
+    const forditott = brandRecord(
+      marka({
+        facts: [{ value: "1", label: "a" }],
+        gallery: [{ url: "https://x.y/g", alt: "Üzem" }],
+      }),
+    );
+    assert.equal(
+      brandRecordDiffers(
+        {
+          ...forditott,
+          facts: [{ label: "a", value: "1" }],
+          gallery: [{ alt: "Üzem", url: "https://x.y/g" }],
+        } as Partial<MedusaBrandRecord>,
+        forditott,
+      ),
+      false,
+    );
+    assert.equal(
+      brandRecordDiffers(
+        {
+          ...forditott,
+          facts: [{ label: "b", value: "1" }],
+        } as Partial<MedusaBrandRecord>,
+        forditott,
+      ),
+      true,
+    );
     // the order of the category map keys is not a difference
     const ket = brandRecord(
       marka({ categoryImages: { a: "https://x.y/a", b: "https://x.y/b" } }),
