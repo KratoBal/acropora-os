@@ -37,7 +37,9 @@ export type RedirectTarget =
   | "brand"
   | "gone"
   /** egy KATEGORIA-szabaly, aminek a celja ma nincs a kirakaton (inaktiv vagy nincs a Medusaban): 410 (K22, acrobot 74857) */
-  | "category-gone";
+  | "category-gone"
+  /** ugyanaz, de a KORLAT miatt NEM megy 410-zel (tul sok halott cel egyszerre): a sor 301 marad, es a jelentes szamolja (barracuda, #3528) */
+  | "category-gone-held";
 
 /**
  * A VÉGLEGESEN MEGSZŰNTNEK JELÖLT TERMÉK ÁTIRÁNYÍTÁSA (V4.2, kártya 9d0523fa).
@@ -204,18 +206,40 @@ const isDeadCategoryRule = (
   rule.destinationPath.startsWith(CATEGORY_PATH_PREFIX) &&
   !liveCategoryPaths.has(rule.destinationPath);
 
+/**
+ * A KORLAT (barracuda, #3528): a halott kategória-célú szabályok száma nem lehet SOK egyszerre. Az üres élő-halmaz ellen az `isDeadCategoryRule` véd, a
+ * RÉSZLEGES ellen (egy környezetben a Medusa-kötések csak részben vannak meg, vagy a slug alakja eltér, pl. záró perjel) ez: sok élő kategória régi
+ * címe menne 410-be, és a 410 a keresőnél nehezen fordítható vissza. A határ: több mint 20 sor, VAGY a kategória-szabályok több mint 10 százaléka.
+ * Fölötte egyik sem megy 410-zel (a 301 marad), és a jelentés megnevezi a visszatartott sorok számát.
+ */
+export const DEAD_CATEGORY_MAX_ROWS = 20;
+export const DEAD_CATEGORY_MAX_SHARE = 0.1;
+
 /** A kiküldendő lista: a termék-szabály a döntés szerint, a halott kategória-célú szabály 410, a többi változatlanul. */
 export function shopRedirects(
   rules: readonly StoredRedirectRule[],
   products: ReadonlyMap<string, RedirectProductState>,
   liveCategoryPaths?: ReadonlySet<string>,
 ): (RedirectRow & { target?: RedirectTarget })[] {
+  const kategoriaSzabalyok = rules.filter(
+    (rule) =>
+      rule.reason !== "MANUAL" &&
+      rule.destinationPath.startsWith(CATEGORY_PATH_PREFIX),
+  ).length;
+  const halottak = rules.filter((rule) =>
+    isDeadCategoryRule(rule, liveCategoryPaths),
+  ).length;
+  const tulSok =
+    halottak > DEAD_CATEGORY_MAX_ROWS ||
+    halottak > kategoriaSzabalyok * DEAD_CATEGORY_MAX_SHARE;
   const rows = rules.map((rule) => {
     const sor: RedirectRow & { target?: RedirectTarget } = {
       sourcePath: rule.sourcePath,
       destinationPath: rule.destinationPath,
       httpStatus: rule.httpStatus,
     };
+    if (isDeadCategoryRule(rule, liveCategoryPaths) && tulSok)
+      return { ...sor, target: "category-gone-held" as const };
     if (isDeadCategoryRule(rule, liveCategoryPaths))
       return {
         sourcePath: rule.sourcePath,

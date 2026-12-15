@@ -481,14 +481,25 @@ describe("shopRedirects: a halott kategoria-celu szabaly", () => {
   const ures = new Map<string, RedirectProductState>();
 
   it("inaktiv (az elo halmazban nem szereplo) kategoria cime 410, a sor a sajat forrasat viseli", () => {
-    assert.deepEqual(shopRedirects([kat()], ures, elo), [
-      {
-        sourcePath: "/sct/858429/biorb",
-        destinationPath: "/sct/858429/biorb",
-        httpStatus: 410,
-        target: "category-gone",
-      },
-    ]);
+    // a halott cel a kategoria-szabalyok TIZ SZAZALEKA ALATT marad (a korlat): mellette 19 elo kategoria-szabaly all
+    const eloSzabalyok = Array.from({ length: 19 }, (_, i) =>
+      kat({
+        sourcePath: `/el-${i}`,
+        destinationPath: "/hu/categories/akvarium-szettek-termekek",
+      }),
+    );
+    const out = shopRedirects([kat(), ...eloSzabalyok], ures, elo);
+    assert.deepEqual(
+      out.filter((r) => r.httpStatus === 410),
+      [
+        {
+          sourcePath: "/sct/858429/biorb",
+          destinationPath: "/sct/858429/biorb",
+          httpStatus: 410,
+          target: "category-gone",
+        },
+      ],
+    );
   });
 
   it("az elo kategoriara mutato szabaly valtozatlan", () => {
@@ -507,6 +518,67 @@ describe("shopRedirects: a halott kategoria-celu szabaly", () => {
   it("kezi szabalyt es a mar 410-es sort nem biralja felul", () => {
     for (const s of [kat({ reason: "MANUAL" }), kat({ httpStatus: 410 })])
       assert.equal(shopRedirects([s], ures, elo)[0]?.target, undefined);
+  });
+
+  it("a KORLAT: tul sok halott cel egyszerre (a reszleges elo-halmaz jele) egyiket sem vezeti 410-be, a 301 marad es a sor jelolt", () => {
+    // 30 szabaly, mindegyik halott cel: a 10 szazalek es a 20 sor hatar is athaladva
+    const sok = Array.from({ length: 30 }, (_, i) =>
+      kat({
+        sourcePath: `/regi-${i}`,
+        destinationPath: `/hu/categories/halott-${i}`,
+      }),
+    );
+    const out = shopRedirects(sok, ures, elo);
+    assert.equal(out.filter((r) => r.httpStatus === 410).length, 0);
+    assert.equal(
+      out.filter((r) => r.target === "category-gone-held").length,
+      30,
+    );
+    // a mai arany (8 a 221-bol): a korlat alatt, 410-be megy
+    const ma = [
+      ...Array.from({ length: 213 }, (_, i) =>
+        kat({
+          sourcePath: `/el-${i}`,
+          destinationPath: "/hu/categories/akvarium-szettek-termekek",
+        }),
+      ),
+      ...Array.from({ length: 8 }, (_, i) =>
+        kat({
+          sourcePath: `/halott-${i}`,
+          destinationPath: `/hu/categories/halott-${i}`,
+        }),
+      ),
+    ];
+    const outMa = shopRedirects(ma, ures, elo);
+    assert.equal(outMa.filter((r) => r.httpStatus === 410).length, 8);
+    assert.equal(
+      outMa.filter((r) => r.target === "category-gone-held").length,
+      0,
+    );
+  });
+
+  it("a korlat KET ALLITOJA kulon: a sorszam (21 a 300-bol, 7 szazalek) es az arany (5 a 20-bol, 25 szazalek, 20 sor alatt) is egyedul visszatart", () => {
+    const eloN = (n: number) =>
+      Array.from({ length: n }, (_, i) =>
+        kat({
+          sourcePath: `/el-${i}`,
+          destinationPath: "/hu/categories/akvarium-szettek-termekek",
+        }),
+      );
+    const haltN = (n: number) =>
+      Array.from({ length: n }, (_, i) =>
+        kat({
+          sourcePath: `/halott-${i}`,
+          destinationPath: `/hu/categories/halott-${i}`,
+        }),
+      );
+    const sorszam = shopRedirects([...eloN(279), ...haltN(21)], ures, elo);
+    assert.equal(sorszam.filter((r) => r.httpStatus === 410).length, 0);
+    const arany = shopRedirects([...eloN(15), ...haltN(5)], ures, elo);
+    assert.equal(arany.filter((r) => r.httpStatus === 410).length, 0);
+    // a hatar alatt mindketto enged: 20 a 300-bol (6,7 szazalek)
+    const hatar = shopRedirects([...eloN(280), ...haltN(20)], ures, elo);
+    assert.equal(hatar.filter((r) => r.httpStatus === 410).length, 20);
   });
 
   it("hianyzo vagy ures elo-halmaz nem dont: minden szabaly valtozatlan", () => {

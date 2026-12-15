@@ -271,6 +271,26 @@ describe("megszunt kategoria a vetitesi jelentesben", () => {
       },
     );
   });
+  it("a visszatartott sorok kulon szamlalodnak, es a leiras figyelmeztet", () => {
+    const held = redirectRetargetedOf([
+      {
+        sourcePath: "/x",
+        destinationPath: "/hu/categories/y",
+        httpStatus: 301,
+        target: "category-gone-held" as never,
+      },
+    ]);
+    assert.equal(held.categoryGoneHeld, 1);
+    assert.match(
+      describeRedirectProjection({
+        status: "unchanged",
+        count: 1,
+        hash: "h",
+        retargeted: held,
+      }),
+      /VISSZATARTVA: 1/,
+    );
+  });
   it("a leiras megnevezi a megszunt kategoria 410-es soraira", () => {
     const text = describeRedirectProjection({
       status: "unchanged",
