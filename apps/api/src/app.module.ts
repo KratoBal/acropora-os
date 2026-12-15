@@ -50,6 +50,7 @@ import { CustomerCandidatesModule } from "./customer-candidates/customer-candida
 import { AiContactRequestsModule } from "./integrations/ai-contact-requests/ai-contact-requests.module.js";
 import { WebshopMailModule } from "./integrations/webshop-mail/webshop-mail.module.js";
 import { WebshopWalletModule } from "./integrations/webshop-wallet/webshop-wallet.module.js";
+import { WebshopUnasLoginModule } from "./integrations/webshop-unas-login/webshop-unas-login.module.js";
 import { WebshopInvoiceModule } from "./integrations/webshop-invoice/webshop-invoice.module.js";
 import { MedusaModule } from "./integrations/medusa/medusa.module.js";
 import { AquaWizModule } from "./integrations/aquawiz/aquawiz.module.js";
@@ -160,6 +161,7 @@ import { DocumentRetentionSummaryModule } from "./documents/document-retention-s
     CustomerCandidatesModule,
     WebshopMailModule,
     WebshopWalletModule,
+    WebshopUnasLoginModule,
     WebshopInvoiceModule,
     AiChatModule,
     MedusaModule,
