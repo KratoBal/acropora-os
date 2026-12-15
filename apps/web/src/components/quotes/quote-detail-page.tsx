@@ -156,6 +156,8 @@ function QuoteDetailView({ quoteId }: { quoteId: string }) {
   const latest = latestVersion(quote);
   const hasDraft = quote.versions.some((v) => v.status === "DRAFT");
   const editable = ["DRAFT", "SENT", "POSTPONED"].includes(quote.status);
+  // the versions of an ACCEPTED quote too: an amendment, until its invoice (the API says when it no longer is)
+  const versionsEditable = editable || quote.status === "ACCEPTED";
   const hasPublished = quote.versions.some((v) => v.status === "PUBLISHED");
   // P3: the version the customer gets is the one PUBLISHED now
   const {
@@ -280,12 +282,12 @@ function QuoteDetailView({ quoteId }: { quoteId: string }) {
   // acrobot 61941: the send is the primary button where a version is published, else the Publikálás of the draft; the
   // Szerkesztés / Új verzió becomes the secondary one then. The order of the steps (Publikálás, then Küldés) is unchanged.
   const canPublishDraft =
-    !canMail && canPublish && draftVersion !== null && editable;
+    !canMail && canPublish && draftVersion !== null && versionsEditable;
   const sendOrPublishIsPrimary = canMail || canPublishDraft;
   const primaryActions =
     canPublishDraft ||
     canMail ||
-    (editable && canManage) ||
+    (versionsEditable && canManage) ||
     (editable && canRecord && hasPublished);
 
   const columns: PilotTableColumn<QuoteInternalVersion>[] = [
@@ -443,7 +445,7 @@ function QuoteDetailView({ quoteId }: { quoteId: string }) {
                   Elfogadás rögzítése
                 </PilotButton>
               ) : null}
-              {editable && canManage ? (
+              {versionsEditable && canManage ? (
                 hasDraft ? (
                   <PilotButton
                     size="regular"

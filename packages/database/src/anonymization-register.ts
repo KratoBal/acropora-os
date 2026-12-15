@@ -2243,6 +2243,8 @@ export const ANONYMIZATION_REGISTER: Readonly<
     name: "business",
     description: "json",
     unit: "business",
+    // the earlier version's item this one was copied from (no foreign key): it must keep matching the kept row ids
+    copiedFromItemId: "identifier",
   },
   QuoteBomItem: {
     customName: "business",
