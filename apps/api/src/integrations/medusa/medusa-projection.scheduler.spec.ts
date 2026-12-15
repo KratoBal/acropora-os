@@ -3769,6 +3769,8 @@ describe("a hiányzó márka-gyűjtemények köre (kártya ec82b629)", () => {
       handleOtherBrand: 0,
       handleStaleMapping: 0,
       handleUnchecked: 0,
+      relabel: 0,
+      handleMappedTaken: 0,
     },
     created: 2,
     linkedOnly: 0,
