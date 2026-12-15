@@ -38,8 +38,8 @@ describe("the webshop events and their derivation", () => {
       webshop.map((e) => e.id).sort(),
       [...keys, ...keys.map((k) => `${k}_EN`)].sort(),
     );
-    // seventeen templates (the sixteenth: the stock alert's arrival; the seventeenth: the password reset), each with its English twin
-    assert.equal(webshop.length, 34);
+    // nineteen templates (the seventeenth: the password reset; the eighteenth and nineteenth: Google sign-in's confirmation and notice), each with its English twin
+    assert.equal(webshop.length, 38);
   });
 
   /*

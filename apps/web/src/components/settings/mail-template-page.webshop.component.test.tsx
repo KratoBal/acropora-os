@@ -146,8 +146,18 @@ describe("Levélsablonok: Szerviz és Webshop", () => {
     const lista = screen.getByRole("list", { name: "Sablonok" });
     // az állapotok a tárolt sablonok listájának válaszával jönnek: a "Törzs" mező a Szerviz fülről már ott áll, tehát a `webshopFul` ezt nem várja meg
     await within(lista).findByText("Szerkesztett");
-    /* seventeen Hungarian mails (the sixteenth: the stock alert's arrival; the seventeenth: the password reset, card 7bfca4eb), and the seventeen English twins next to them (card d5c6befd) */
-    expect(within(lista).getAllByRole("button")).toHaveLength(34);
+    /* nineteen Hungarian mails (the seventeenth: the password reset, card 7bfca4eb; the eighteenth and nineteenth: Google sign-in's confirmation and notice, commerce card 28d69de0), and the nineteen English twins next to them (card d5c6befd) */
+    expect(within(lista).getAllByRole("button")).toHaveLength(38);
+    // Google sign-in's two mails are listed, each still the shipped default
+    for (const name of [
+      /Google-belépés megerősítése(?! \(angol\))/,
+      /Google-belépés összekötve(?! \(angol\))/,
+    ])
+      expect(
+        within(within(lista).getByRole("button", { name })).getByText(
+          "Alapértelmezett",
+        ),
+      ).toBeTruthy();
     // the password reset (card 7bfca4eb) is listed and still the shipped default until someone edits it
     expect(
       within(

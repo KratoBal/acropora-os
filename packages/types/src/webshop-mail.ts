@@ -331,6 +331,32 @@ type WebshopTemplateFacts =
     }
   | {
       /**
+       * Google sign-in's confirmation link (commerce card 28d69de0, slice 3):
+       * a Google address the shop cannot take as proof of a mailbox (anything
+       * but gmail) is tied to the existing account only after this link is
+       * opened. The link goes to the storefront's confirmation page (the token
+       * in the query; the page asks before anything is tied), and lives for
+       * `valid_minutes` (the shop's 30). No order: `order_created_at` and
+       * `order_view_url` are null, `customer_name` is the account's.
+       */
+      readonly template: "google-link-confirm";
+      readonly confirm_url: string;
+      readonly valid_minutes: number;
+    }
+  | {
+      /**
+       * The notice that a Google sign-in was tied to the account (commerce
+       * card 28d69de0, slice 3). `password_removed`: the account's
+       * never-verified password was removed with the tie (someone else may
+       * have registered the address with it); then the mail says where a new
+       * one is set (`password_url`, the "Elfelejtett jelszó" page).
+       */
+      readonly template: "google-linked";
+      readonly password_removed: boolean;
+      readonly password_url: string;
+    }
+  | {
+      /**
        * The stock alert's confirmation ("Szólj, ha jön hasonló", commerce
        * card 0c1265d2, acropora-commerce #701): the newsletter's double
        * opt-in, plus what the address signed up for (`subject_label`, a
@@ -395,6 +421,8 @@ export const WEBSHOP_MAIL_KEYS = {
   "withdrawal-received": "WEBSHOP_WITHDRAWAL_RECEIVED",
   "newsletter-confirm": "WEBSHOP_NEWSLETTER_CONFIRM",
   "password-reset": "WEBSHOP_PASSWORD_RESET",
+  "google-link-confirm": "WEBSHOP_GOOGLE_LINK_CONFIRM",
+  "google-linked": "WEBSHOP_GOOGLE_LINKED",
   "stock-alert-confirm": "WEBSHOP_STOCK_ALERT_CONFIRM",
   "stock-alert-arrival": "WEBSHOP_STOCK_ALERT_ARRIVAL",
 } as const satisfies Record<WebshopMailTemplate, string>;
@@ -637,6 +665,8 @@ export interface WebshopMailText {
   readonly nextPickup: string;
   /** The sentence that carries the guest order page's address (`order_view_url`). */
   readonly orderViewLine: (url: string) => string;
+  /** Google sign-in's notice, when the old password was removed: where a new one is set. */
+  readonly googlePasswordLine: (url: string) => string;
   /** The sentence that carries the ASZF and privacy-notice pages' addresses (`legal_urls`). */
   readonly legalLinksLine: (aszf: string, adatkezeles: string) => string;
   /** The billing sentence of a company purchase (`buyer_company`): the company, and its tax number when there is one. */
@@ -709,6 +739,8 @@ const HU_TEXT: WebshopMailText = {
   nextPickup: "Az élő állatos rendelést a boltban veszed át.",
   orderViewLine: (url) =>
     `A rendelésed állapotát bármikor megnézheted a rendelésszámmal és az e-mail-címeddel: ${url}`,
+  googlePasswordLine: (url) =>
+    `A fiókodhoz korábban beállított, meg nem erősített jelszót töröltük, mert nem tudtuk igazolni, hogy te adtad meg. Ha jelszóval is be szeretnél lépni, itt állíthatsz be újat: ${url}`,
   legalLinksLine: (aszf, adatkezeles) =>
     `Az általános szerződési feltételeket (${aszf}) és az adatkezelési tájékoztatót (${adatkezeles}) a webshopunkban olvashatod.`,
   buyerCompanyLine: (name, taxNumber) =>
@@ -786,6 +818,8 @@ const EN_TEXT: WebshopMailText = {
   nextPickup: "You pick up the live-animal order at the store.",
   orderViewLine: (url) =>
     `You can check your order at any time with your order number and e-mail address: ${url}`,
+  googlePasswordLine: (url) =>
+    `We removed the unconfirmed password that had been set for your account, because we could not verify that you set it. If you also want to sign in with a password, you can set a new one here: ${url}`,
   legalLinksLine: (aszf, adatkezeles) =>
     `You can read our terms and conditions (${aszf}) and our privacy notice (${adatkezeles}) in our webshop.`,
   buyerCompanyLine: (name, taxNumber) =>
@@ -1253,6 +1287,26 @@ function templateContent(
         blocks: {},
       };
 
+    case "google-link-confirm":
+      return {
+        values: {
+          google_megerosito_link: facts.confirm_url,
+          google_link_ervenyesseg: mailMinutes(facts.valid_minutes, locale),
+        },
+        blocks: {},
+      };
+
+    case "google-linked":
+      return {
+        values: {
+          // empty (and no paragraph in the default mail) when no password was removed
+          google_jelszo_mondat: facts.password_removed
+            ? t.googlePasswordLine(facts.password_url)
+            : "",
+        },
+        blocks: {},
+      };
+
     case "stock-alert-confirm":
       return {
         values: {
@@ -1452,6 +1506,22 @@ export const WEBSHOP_MAIL_SAMPLE_FACTS: Readonly<
     template: "password-reset",
     reset_url: "https://shop.example/hu/uj-jelszo?token=minta",
     valid_minutes: 15,
+  },
+  "google-link-confirm": {
+    ...SAMPLE_COMMON,
+    order_created_at: null,
+    order_view_url: null,
+    template: "google-link-confirm",
+    confirm_url: "https://shop.example/hu/auth/google/megerosites?token=minta",
+    valid_minutes: 30,
+  },
+  "google-linked": {
+    ...SAMPLE_COMMON,
+    order_created_at: null,
+    order_view_url: null,
+    template: "google-linked",
+    password_removed: true,
+    password_url: "https://shop.example/hu/elfelejtett-jelszo",
   },
   "stock-alert-confirm": {
     ...SAMPLE_COMMON,
@@ -1928,6 +1998,38 @@ function parseTemplateFacts(
           "facts.valid_minutes: 1 és 1440 közötti egész kell",
         );
       return { template, reset_url, valid_minutes };
+    }
+    case "google-link-confirm": {
+      // the link carries the shop's signed token (the address and two ids in it): as long as the reset link's, so the same limit
+      const confirm_url = safeOrderViewUrl(
+        f.confirm_url,
+        PASSWORD_RESET_URL_MAX_LENGTH,
+      );
+      if (!confirm_url)
+        throw new FactsError("facts.confirm_url: tiszta https cím kell");
+      const valid_minutes = num(f.valid_minutes, "facts.valid_minutes");
+      if (
+        !Number.isInteger(valid_minutes) ||
+        valid_minutes < 1 ||
+        valid_minutes > 1440
+      )
+        throw new FactsError(
+          "facts.valid_minutes: 1 és 1440 közötti egész kell",
+        );
+      return { template, confirm_url, valid_minutes };
+    }
+    case "google-linked": {
+      if (typeof f.password_removed !== "boolean")
+        throw new FactsError("facts.password_removed: igaz vagy hamis kell");
+      // the page goes into the mail's sentence as an address: a clean https one or the mail is refused (422)
+      const password_url = safeOrderViewUrl(f.password_url);
+      if (!password_url)
+        throw new FactsError("facts.password_url: tiszta https cím kell");
+      return {
+        template,
+        password_removed: f.password_removed,
+        password_url,
+      };
     }
     case "stock-alert-arrival": {
       // the product's page and the leaving link go into an href: a clean https address or the mail is refused (422)

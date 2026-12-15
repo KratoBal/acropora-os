@@ -385,6 +385,22 @@ export const MAIL_TEMPLATE_VARIABLES: readonly MailTemplateVariable[] = [
       "Meddig működik a jelszó-visszaállító link, a kérés pillanatától, például 15 perc.",
   },
   {
+    name: "google_megerosito_link",
+    description:
+      "A Google-belépés összekötésének megerősítő linkje: a webshop megerősítő oldalára visz, ahol a vevő egy gombbal köti össze a Google-fiókját a fiókjával. Csak rövid ideig él (lásd: google_link_ervenyesseg).",
+    kind: "link",
+  },
+  {
+    name: "google_link_ervenyesseg",
+    description:
+      "Meddig működik a Google-összekötés megerősítő linkje, a belépés pillanatától, például 30 perc.",
+  },
+  {
+    name: "google_jelszo_mondat",
+    description:
+      "A mondat arról, hogy a fiók korábbi, meg nem erősített jelszavát töröltük, és hol állítható be új. Üres, ha jelszó nem törlődött.",
+  },
+  {
     name: "ertesites_megerosito_link",
     description:
       "A „Szólj, ha jön hasonló” értesítés-kérés megerősítő linkje. Egyszer használható, a lejáratig.",
@@ -906,6 +922,34 @@ const HUNGARIAN_MAIL_TEMPLATE_EVENTS: readonly MailTemplateEvent[] = [
       "rendeles_megtekintes_mondat",
       "jelszo_visszaallito_link",
       "jelszo_link_ervenyesseg",
+    ],
+  },
+  {
+    id: "WEBSHOP_GOOGLE_LINK_CONFIRM",
+    group: "WEBSHOP",
+    name: "Google-belépés megerősítése",
+    description:
+      "Amikor egy vevő Google-fiókkal lép be, és a Google-címe nem gmail-es, de a címhez már van fiók: a link, amellyel a Google-belépést összekötheti a fiókjával. A cím ezzel igazolja, hogy a postafiók az övé. A link rövid ideig él, ezt a levélnek ki kell mondania.",
+    // rendeles_datum and rendeles_megtekintes_mondat are every webshop mail's; here they are always empty (no order)
+    variables: [
+      "ugyfel_neve",
+      "rendeles_datum",
+      "rendeles_megtekintes_mondat",
+      "google_megerosito_link",
+      "google_link_ervenyesseg",
+    ],
+  },
+  {
+    id: "WEBSHOP_GOOGLE_LINKED",
+    group: "WEBSHOP",
+    name: "Google-belépés összekötve",
+    description:
+      "Amikor egy vevő fiókjához Google-belépés kapcsolódott (gmail-es címnél azonnal, másnál a megerősítő link után). Ha a fiók korábbi, meg nem erősített jelszavát ezzel töröltük, a levél megmondja, hol állítható be új.",
+    variables: [
+      "ugyfel_neve",
+      "rendeles_datum",
+      "rendeles_megtekintes_mondat",
+      "google_jelszo_mondat",
     ],
   },
   {

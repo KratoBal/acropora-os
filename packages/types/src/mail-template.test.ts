@@ -263,7 +263,7 @@ describe("a kettevagott valtozo", () => {
 });
 
 describe("a link-fajta valtozok", () => {
-  it("pontosan a tizenegy webcim-valtozo link fajtaju", () => {
+  it("pontosan a tizenket webcim-valtozo link fajtaju (a tizenkettedik: a Google-osszekotes megerosito linkje)", () => {
     assert.deepEqual(
       MAIL_TEMPLATE_VARIABLES.filter((v) => v.kind === "link").map(
         (v) => v.name,
@@ -276,6 +276,7 @@ describe("a link-fajta valtozok", () => {
         "hirlevel_megerosito_link",
         "hirlevel_leiratkozo_link",
         "jelszo_visszaallito_link",
+        "google_megerosito_link",
         "ertesites_megerosito_link",
         "ertesites_leiratkozo_link",
         "ertesites_termek_link",
