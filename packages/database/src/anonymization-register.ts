@@ -288,6 +288,14 @@ export const ANONYMIZATION_REGISTER: Readonly<
     metaDescription: "business",
     intro: "business",
     merchantBrandName: "business",
+    // the brand page template (card 15b5ad54): colours, picture addresses, texts and numbers of a brand's own page, no personal data
+    accentColor: "business",
+    heroImageUrl: "business",
+    heroImageMobileUrl: "business",
+    tagline: "business",
+    facts: "business",
+    gallery: "business",
+    categoryImages: "business",
   },
   BrandSourceDomain: {
     domain: "business",
