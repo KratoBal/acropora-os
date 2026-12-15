@@ -46,6 +46,7 @@ import { quoteDeleteVerdict } from "./quote-delete-rule";
 import { QuoteHandoffCard, QuoteHandoffDrawer } from "./quote-handoff";
 import { QuoteEventsCard } from "./quote-events";
 import { QuoteMilestonesCard } from "./quote-proforma";
+import { QuoteVersionContentCard } from "./quote-version-content";
 import { QuoteAcceptanceLinkCard } from "./quote-link";
 import {
   QuoteDeliveryLog,
@@ -157,7 +158,9 @@ function QuoteDetailView({ quoteId }: { quoteId: string }) {
   const hasDraft = quote.versions.some((v) => v.status === "DRAFT");
   const editable = ["DRAFT", "SENT", "POSTPONED"].includes(quote.status);
   // the versions of an ACCEPTED quote too: an amendment, until its invoice (the API says when it no longer is)
-  const versionsEditable = editable || quote.status === "ACCEPTED";
+  // an amendment is closed by an issued invoice or a partner order: the server says why (`amendmentBlock`)
+  const versionsEditable =
+    editable || (quote.status === "ACCEPTED" && !quote.amendmentBlock);
   const hasPublished = quote.versions.some((v) => v.status === "PUBLISHED");
   // P3: the version the customer gets is the one PUBLISHED now
   const {
@@ -536,6 +539,21 @@ function QuoteDetailView({ quoteId }: { quoteId: string }) {
           />
         </div>
       </PilotCard>
+
+      {quote.status === "ACCEPTED" && quote.amendmentBlock ? (
+        <Alert
+          variant="info"
+          title="Az ajánlat már nem módosítható"
+          description={quote.amendmentBlock}
+        />
+      ) : null}
+
+      <QuoteVersionContentCard
+        quote={quote}
+        onOpenPdf={(versionId) =>
+          router.push(`${QUOTES_PATH}/${quote.id}/pdf?v=${versionId}`)
+        }
+      />
 
       <QuoteDeliveryLog quote={quote} />
 

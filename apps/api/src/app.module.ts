@@ -49,6 +49,7 @@ import { AiChatSettingsModule } from "./integrations/ai-chat-settings/ai-chat-se
 import { CustomerCandidatesModule } from "./customer-candidates/customer-candidates.module.js";
 import { AiContactRequestsModule } from "./integrations/ai-contact-requests/ai-contact-requests.module.js";
 import { WebshopMailModule } from "./integrations/webshop-mail/webshop-mail.module.js";
+import { WebshopWalletModule } from "./integrations/webshop-wallet/webshop-wallet.module.js";
 import { WebshopInvoiceModule } from "./integrations/webshop-invoice/webshop-invoice.module.js";
 import { MedusaModule } from "./integrations/medusa/medusa.module.js";
 import { AquaWizModule } from "./integrations/aquawiz/aquawiz.module.js";
@@ -158,6 +159,7 @@ import { DocumentRetentionSummaryModule } from "./documents/document-retention-s
     AiContactRequestsModule,
     CustomerCandidatesModule,
     WebshopMailModule,
+    WebshopWalletModule,
     WebshopInvoiceModule,
     AiChatModule,
     MedusaModule,

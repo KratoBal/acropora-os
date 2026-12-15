@@ -263,6 +263,11 @@ export interface QuoteInternalDto {
   isExpired: boolean;
   /** P6: the project started from this quote, or null */
   handoff: QuoteHandoffSummaryDto | null;
+  /**
+   * Why an ACCEPTED quote can no longer be amended (an issued invoice, a partner order), in a sentence; null when it can, and
+   * absent on a quote that is not accepted (2026-12-15, `quote-amendment.ts`).
+   */
+  amendmentBlock?: string | null;
   /** The quotes made as a copy of this one, newest first; filled for a CANCELLED quote only (the page's "Visszavonva, helyette" band). */
   replacedBy?: QuoteReplacementDto[];
   /** The quote this one was copied from, or null when it was made from a template or from scratch. */
