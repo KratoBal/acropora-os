@@ -276,6 +276,8 @@ describe(
       });
       const res = await publish(q.quoteId, v2);
       assert.equal(res.status, 200, JSON.stringify(res.body));
+      // an amendable accepted quote: the detail says nothing closes it (S3)
+      assert.equal(res.body!.amendmentBlock, null, "AMENDABLE");
 
       const live = await prisma.quoteAcceptance.findFirstOrThrow({
         where: { quoteId: q.quoteId, revokedAt: null },
@@ -441,6 +443,9 @@ describe(
       const res = await request(`/quotes/${q.quoteId}/versions`, "POST");
       assert.equal(res.status, 409, "PARTNER-ORDER");
       assert.match(String(res.body!.message), /partner-megrendelés/);
+      // the page knows it before a click (S3): the detail says why
+      const detail = await request(`/quotes/${q.quoteId}`);
+      assert.match(String(detail.body!.amendmentBlock), /partner-megrendelés/);
     });
 
     after(async () => {
