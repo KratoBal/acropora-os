@@ -338,6 +338,8 @@ type WebshopTemplateFacts =
        * approves it; the shop sends it only behind its own switch.
        */
       readonly template: "unas-closing";
+      /** the new webshop's address (Balázs 2026-12-15: the mail goes BEFORE the switch, to every registered UNAS customer) */
+      readonly new_shop_url: string;
       readonly forgot_password_url: string;
       /** the day the old shop closes, an ISO date or date-time */
       readonly closes_at: string;
@@ -1304,6 +1306,7 @@ function templateContent(
     case "unas-closing":
       return {
         values: {
+          uj_bolt_link: facts.new_shop_url,
           elfelejtett_jelszo_link: facts.forgot_password_url,
           regi_bolt_megszunik: mailDay(facts.closes_at, locale),
         },
@@ -1535,6 +1538,7 @@ export const WEBSHOP_MAIL_SAMPLE_FACTS: Readonly<
     order_created_at: null,
     order_view_url: null,
     template: "unas-closing",
+    new_shop_url: "https://shop.example/hu",
     forgot_password_url: "https://shop.example/hu/elfelejtett-jelszo",
     closes_at: "2027-02-15",
   },
@@ -2009,6 +2013,9 @@ function parseTemplateFacts(
     }
     case "unas-closing": {
       // the link goes into an href: a clean https address or the mail is refused (422), never sent without it
+      const new_shop_url = safeOrderViewUrl(f.new_shop_url);
+      if (!new_shop_url)
+        throw new FactsError("facts.new_shop_url: tiszta https cím kell");
       const forgot_password_url = safeOrderViewUrl(f.forgot_password_url);
       if (!forgot_password_url)
         throw new FactsError(
@@ -2021,7 +2028,7 @@ function parseTemplateFacts(
         Number.isNaN(new Date(closes_at).getTime())
       )
         throw new FactsError("facts.closes_at: ISO dátum kell");
-      return { template, forgot_password_url, closes_at };
+      return { template, new_shop_url, forgot_password_url, closes_at };
     }
     case "password-reset": {
       // the link goes into an href: a clean https address or the mail is refused (422), never sent without it

@@ -454,6 +454,12 @@ export const MAIL_TEMPLATE_VARIABLES: readonly MailTemplateVariable[] = [
     kind: "link",
   },
   {
+    name: "uj_bolt_link",
+    description:
+      "Az új webáruház címe (a régi webáruház megszűnése előtti levélben).",
+    kind: "link",
+  },
+  {
     name: "regi_bolt_megszunik",
     description:
       "A nap, amikor a régi (UNAS) webáruház megszűnik, például 2027. február 15.",
@@ -940,12 +946,13 @@ const HUNGARIAN_MAIL_TEMPLATE_EVENTS: readonly MailTemplateEvent[] = [
     group: "WEBSHOP",
     name: "Régi webáruház megszűnése",
     description:
-      "A régi (UNAS) webáruházból átvett vevőknek, akik az újba még nem léptek be: a régi bolt megszűnik, a régi jelszó nem jön át, az „Elfelejtett jelszó” oldalon kérhetnek újat. Egyszer megy ki, a megszűnés előtt; a szöveget Balázs hagyja jóvá.",
+      "A régi (UNAS) webáruház minden regisztrált vevőjének, az átállás előtt (Balázs 2026-12-15): a régi bolt megszűnik, a fiók és a címek átjönnek, az első belépéskor a régi jelszó működik (és elmentődik), különben az „Elfelejtett jelszó” oldalon kérhetnek újat. A Brevo küldi; a szöveget Balázs hagyja jóvá.",
     // rendeles_datum and rendeles_megtekintes_mondat are every webshop mail's; here they are always empty (no order)
     variables: [
       "ugyfel_neve",
       "rendeles_datum",
       "rendeles_megtekintes_mondat",
+      "uj_bolt_link",
       "elfelejtett_jelszo_link",
       "regi_bolt_megszunik",
     ],

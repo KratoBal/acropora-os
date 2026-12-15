@@ -336,27 +336,35 @@ describe("renderWebshopMail", () => {
     if (hour.ok) assert.match(hour.text, /1 óra múlva lejár/);
   });
 
-  it("the old shop's closing: the button leads to the forgot-password page, the closing day is said, no token anywhere, in both languages (V1 K6, slice 3)", () => {
+  it("the old shop's closing: the button leads to the new shop, the old password works at the first sign-in, the forgot-password page is the fallback, the closing day is said, no token anywhere, in both languages (V1 K6, slice 3; Balázs 2026-12-15)", () => {
     const facts: WebshopMailFacts = {
       template: "unas-closing",
       customer_name: "Kiss Anna",
       order_created_at: null,
       order_view_url: null,
+      new_shop_url: "https://shop.example/hu",
       forgot_password_url: "https://shop.example/hu/elfelejtett-jelszo",
       closes_at: "2027-02-15",
     };
     const hu = renderWebshopMail(template("WEBSHOP_UNAS_CLOSING"), facts);
     assert.equal(hu.ok, true);
     if (!hu.ok) return;
-    assert.equal(
-      hu.subject,
-      "Megújult az Acropora webáruháza: állíts be jelszót",
+    assert.equal(hu.subject, "Új helyre költözik az Acropora webáruháza");
+    assert.match(
+      hu.html,
+      /<a href="https:\/\/shop\.example\/hu"[^>]*>Az új webáruház<\/a>/,
     );
     assert.match(
       hu.html,
-      /<a href="https:\/\/shop\.example\/hu\/elfelejtett-jelszo"[^>]*>Jelszó beállítása<\/a>/,
+      /<a href="https:\/\/shop\.example\/hu\/elfelejtett-jelszo"[^>]*>Elfelejtett jelszó<\/a>/,
     );
     assert.match(hu.text, /a régi bolt 2027\. február 15\. megszűnik/);
+    assert.match(hu.text, /a régi jelszavad az új webáruházban is működik/);
+    // the lazy transfer (#3522, commerce #1096): the mail must not say the old password was left behind
+    assert.doesNotMatch(
+      hu.text,
+      /jelszavadat viszont|nem hoztuk át|állíts be jelszót/i,
+    );
     assert.doesNotMatch(hu.html, /ACROPORABLOCK|\{\{|token=/);
     const en = renderWebshopMail(template("WEBSHOP_UNAS_CLOSING_EN"), {
       ...facts,
@@ -364,12 +372,14 @@ describe("renderWebshopMail", () => {
     });
     assert.equal(en.ok, true);
     if (!en.ok) return;
-    assert.equal(
-      en.subject,
-      "The Acropora webshop has moved: set your password",
-    );
+    assert.equal(en.subject, "The Acropora webshop is moving");
     assert.match(en.text, /the old shop closes on 15 February 2027\./);
-    assert.match(en.html, />Set your password<\/a>/);
+    assert.match(
+      en.html,
+      /<a href="https:\/\/shop\.example\/hu"[^>]*>The new webshop<\/a>/,
+    );
+    assert.match(en.text, /your old password works in the new webshop too/);
+    assert.match(en.html, />Forgot password<\/a>/);
   });
 
   it("the old shop's closing is refused without a clean https link or a real date: a mail without them is never sent", () => {
@@ -378,11 +388,16 @@ describe("renderWebshopMail", () => {
       order_created_at: null,
       order_view_url: null,
       locale: "hu",
+      new_shop_url: "https://shop.example/hu",
       forgot_password_url: "https://shop.example/hu/elfelejtett-jelszo",
       closes_at: "2027-02-15",
     };
     assert.equal(parseWebshopMailFacts("unas-closing", base).ok, true);
     for (const bad of [
+      { new_shop_url: "http://shop.example/hu" },
+      { new_shop_url: "javascript:alert(1)" },
+      { new_shop_url: "" },
+      { new_shop_url: undefined },
       { forgot_password_url: "http://shop.example/hu/elfelejtett-jelszo" },
       { forgot_password_url: "javascript:alert(1)" },
       { forgot_password_url: "" },
