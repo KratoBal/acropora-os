@@ -23,6 +23,7 @@ describe("parseServiceTokenCommand", () => {
         name: "Flotta - polip",
         dailyLimit: DEFAULT_DAILY_LIMIT,
         userEmail: null,
+        rawTokenEnv: null,
       },
     ));
 
@@ -43,6 +44,7 @@ describe("parseServiceTokenCommand", () => {
         name: "Flotta - murena",
         dailyLimit: DEFAULT_DAILY_LIMIT,
         userEmail: "murena@agents.acropora.local",
+        rawTokenEnv: null,
       },
     ));
 
@@ -77,6 +79,7 @@ describe("parseServiceTokenCommand", () => {
         name: "Flotta - korall",
         dailyLimit: 25,
         userEmail: null,
+        rawTokenEnv: null,
       },
     ));
 
@@ -137,4 +140,47 @@ describe("parseServiceTokenCommand", () => {
       () => parseServiceTokenCommand(["delete", "--slug", "polip"]),
       ServiceTokenCommandError,
     ));
+
+  it("takes the NAME of the environment variable that holds the raw token (acrobot 74784)", () =>
+    assert.equal(
+      (
+        parseServiceTokenCommand([
+          "create",
+          "--slug",
+          "webshop-wallet",
+          "--name",
+          "Webshop kártya",
+          "--raw-token-env",
+          "WALLET_TOKEN_RAW",
+        ]) as { rawTokenEnv: string | null }
+      ).rawTokenEnv,
+      "WALLET_TOKEN_RAW",
+    ));
+
+  it("refuses a value that is not a variable name, so a pasted token never passes for one", () => {
+    for (const bad of [
+      "svc_AbCdEf0123456789",
+      "lower_case",
+      "A",
+      "WITH SPACE",
+      "9START",
+    ])
+      assert.throws(
+        () =>
+          parseServiceTokenCommand([
+            "create",
+            "--slug",
+            "webshop-wallet",
+            "--name",
+            "x",
+            "--raw-token-env",
+            bad,
+          ]),
+        (error: unknown) =>
+          error instanceof ServiceTokenCommandError &&
+          // the message never echoes a pasted token (a one-letter value would match any sentence, so only the longer ones are checked)
+          (bad.length < 6 || !error.message.includes(bad)),
+        bad,
+      );
+  });
 });
