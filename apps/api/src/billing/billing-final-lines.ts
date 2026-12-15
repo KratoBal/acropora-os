@@ -1,7 +1,8 @@
-import type { Prisma } from "@acropora/database";
+import { Prisma } from "@acropora/database";
 import type { BillingDocumentFinalInvoiceNotice } from "@acropora/types";
 
 import { acceptedItemIds } from "../quotes/quote-accepted-items.js";
+import { allocateMilestone } from "../quotes/quote-billing.js";
 
 /**
  * A VÉGSZÁMLA-VÁZLAT TÉTELEI AZ AJÁNLATBÓL (kártya 2650d371, Balázs kérdése 2026-11-16: "az elszámolásban is tudjátok majd kezelni?").
@@ -26,6 +27,17 @@ export interface QuoteBasisItem {
 
 export interface QuoteBasis {
   quoteNumber: string;
+  /** A verzió, amelynek a tételei ezek (az ajánlat elfogadott, azaz a módosítás után a legutolsó verziója; 2026-12-15). */
+  versionId: string;
+  versionNumber: number;
+  /**
+   * Az ajánlatot elfogadás után módosították (van AMENDMENT elfogadása, S1). CSAK ilyenkor jár különbözet-sor a 100%-os
+   * mérföldkőnél: egy kézzel átírt díjbekérő módosítás nélkül is eltérne a tételektől, és az nem a díjbekérő óta hozzáadott tétel
+   * (acrobot kérdése a #3514 kiadása előtt).
+   */
+  amended: boolean;
+  /** A legutolsó módosítás (AMENDMENT elfogadás) ideje; egy oszlop nélküli, régebbi végszámla-vázlat ehhez mérve elavult (barracuda, #3514). */
+  lastAmendedAt?: Date | null;
   /** A mérföldkő százaléka (`QuotePaymentMilestone.percent`). */
   percent: Prisma.Decimal;
   /** Az elfogadott tételek, az ajánlat sorrendjében. */
@@ -56,6 +68,11 @@ export interface FinalDraftLine {
 export interface MilestoneRow {
   percent: Prisma.Decimal;
   versionId: string;
+  versionNumber: number;
+  /** van-e AMENDMENT elfogadása az ajánlatnak */
+  amended: boolean;
+  /** a legutolsó AMENDMENT elfogadás ideje */
+  lastAmendedAt?: Date | null;
   quote: { quoteNumber: string; acceptedVersionId: string | null };
   /** A verzió ÁLTAL MÁS mérföldkövei közül azok száma, amelyeknek van díjbekérőjük. */
   otherProformaMilestones: number;
@@ -81,6 +98,10 @@ export function quoteBasisFrom(
   const accepted = acceptedItemIds(items, selectedOptionalItemIds);
   return {
     quoteNumber: milestone.quote.quoteNumber,
+    versionId: milestone.versionId,
+    versionNumber: milestone.versionNumber,
+    amended: milestone.amended,
+    lastAmendedAt: milestone.lastAmendedAt ?? null,
     percent: milestone.percent,
     otherProformaMilestones: milestone.otherProformaMilestones,
     items: items
@@ -130,6 +151,7 @@ export function finalLineOfQuoteItem(item: QuoteBasisItem): FinalDraftLine {
  */
 export type FinalLinesSource =
   | { kind: "PROFORMA" }
+  | { kind: "PROFORMA_AND_CHANGES"; changes: readonly FinalDraftLine[] }
   | { kind: "QUOTE"; items: readonly QuoteBasisItem[] }
   | { kind: "EMPTY"; reason: "MULTIPLE_ADVANCES" }
   | { kind: "REFUSED"; message: string };
@@ -146,7 +168,90 @@ export function finalInvoiceNoticeOf(
   };
 }
 
-export function finalLinesSource(basis: QuoteBasis | null): FinalLinesSource {
+/** A díjbekérő egy sora, amennyiben a különbözethez kell: a nettója (mennyiség × egységár) és a kulcsa. */
+export interface ProformaRateSource {
+  net: Prisma.Decimal;
+  vatRatePercent: Prisma.Decimal;
+}
+
+/**
+ * A DÍJBEKÉRŐ ÓTA HOZZÁADOTT TÉTELEK A 100%-OS MÉRFÖLDKŐNÉL (Balázs, 2026-12-15 12:17 UTC: "Számlázáskor a díjbekérő óta hozzáadott plusz
+ * tételek automatikusan kerüljenek a számlára"). A díjbekérő sorai maradnak (a kulcsonkénti kerekítés miatt, barracuda #2847), és MELLÉJÜK
+ * kulcsonként egy különbözet-sor: az ajánlat MOSTANI tételeinek kulcsonkénti nettója (ugyanazzal a kerekítéssel, amivel a díjbekérő
+ * készült, `allocateMilestone` 100%-on) mínusz a díjbekérő sorainak nettója azon a kulcson. Változatlan ajánlatnál minden különbözet nulla,
+ * tehát nincs sor, és a végszámla a mai. Egy törölt tétel negatív különbözet. A Számlázz.hu a díjbekérő (előleg) összegét vonja le, a
+ * fizetendő tehát pontosan a különbözet.
+ */
+export function proformaChangeLines(
+  basis: QuoteBasis,
+  proformaLines: readonly ProformaRateSource[],
+): FinalDraftLine[] {
+  const now = allocateMilestone(
+    basis.items.map((item) => ({
+      net: item.quantity.times(item.unitNetPrice),
+      vatRatePercent: item.vatRatePercent,
+    })),
+    new Prisma.Decimal(100),
+  ).lines;
+  const rates = new Map<
+    string,
+    { rate: Prisma.Decimal; delta: Prisma.Decimal }
+  >();
+  const add = (rate: Prisma.Decimal, amount: Prisma.Decimal) => {
+    const key = rate.toString();
+    const seen = rates.get(key);
+    rates.set(key, {
+      rate,
+      delta: (seen?.delta ?? new Prisma.Decimal(0)).plus(amount),
+    });
+  };
+  for (const line of now)
+    add(new Prisma.Decimal(line.vatRatePercent), new Prisma.Decimal(line.net));
+  for (const line of proformaLines)
+    add(line.vatRatePercent, line.net.negated());
+  return [...rates.values()]
+    .filter((entry) => !entry.delta.isZero())
+    .sort((a, b) => b.rate.comparedTo(a.rate))
+    .map((entry) => ({
+      productId: null,
+      description: `Módosítás a díjbekérő óta, ${basis.quoteNumber} v${basis.versionNumber}`,
+      quantity: "1",
+      unit: "db",
+      unitNet: entry.delta.toString(),
+      vatRatePercent: entry.rate.toString(),
+      discountPercent: null,
+      comment: null,
+    }));
+}
+
+/** A végszámla-vázlat egy régebbi ajánlat-verzió tételeit viszi (2026-12-15): a felület kiírja, a kiállítás a frissítésig nem indul. */
+export function quoteAmendedNotice(
+  quoteNumber: string,
+  versionNumber: number,
+): BillingDocumentFinalInvoiceNotice {
+  return {
+    code: "QUOTE_AMENDED",
+    message: `A(z) ${quoteNumber} ajánlatot a vázlat óta módosították (most v${versionNumber}). A tételeket frissítsd az ajánlatból, különben a végszámla a régi tételekkel készülne.`,
+  };
+}
+
+export function finalLinesSource(
+  basis: QuoteBasis | null,
+  /** A díjbekérő sorai; nélküle a 100%-os mérföldkő a díjbekérő sorai maradnak (a felület magyarázata ennyit kérdez). */
+  proformaLines?: readonly ProformaRateSource[],
+): FinalLinesSource {
+  // only a quote amended after its acceptance: a hand-edited proforma is not an added item
+  if (
+    basis !== null &&
+    !basis.percent.lt(100) &&
+    proformaLines &&
+    basis.amended
+  ) {
+    const changes = proformaChangeLines(basis, proformaLines);
+    return changes.length
+      ? { kind: "PROFORMA_AND_CHANGES", changes }
+      : { kind: "PROFORMA" };
+  }
   if (basis === null || !basis.percent.lt(100)) return { kind: "PROFORMA" };
   if (basis.otherProformaMilestones > 0)
     return { kind: "EMPTY", reason: "MULTIPLE_ADVANCES" };
