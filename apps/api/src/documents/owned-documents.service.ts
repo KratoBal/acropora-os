@@ -136,6 +136,13 @@ export class OwnedDocumentsService {
     return this.repository.list(owner);
   }
 
+  listMany(
+    ownerType: OwnedDocumentOwner["ownerType"],
+    ownerIds: readonly string[],
+  ): Promise<(OwnedDocumentSummary & { ownerId: string })[]> {
+    return this.repository.listMany(ownerType, ownerIds);
+  }
+
   async bytes(owner: OwnedDocumentOwner, documentId: string, variant?: string) {
     if (wantsThumbnail(variant)) {
       const small = await this.repository.thumbnail(owner, documentId);

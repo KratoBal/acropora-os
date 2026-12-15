@@ -11,12 +11,15 @@ export type { FormatMoneyOptions } from "./number-format.js";
 export {
   AQUARIUM_DOCUMENT_ROLES,
   PARTNER_DOCUMENT_ROLES,
+  SOURCING_ITEM_DOCUMENT_ROLES,
   SUPPLIER_DOCUMENT_ROLES,
 } from "./owned-document.js";
 export type {
   AquariumDocumentRole,
   AquariumDocumentSummary,
   PartnerDocumentRole,
+  SourcingItemDocumentRole,
+  SourcingItemPhoto,
   SupplierDocumentRole,
   OwnedDocumentOwnerType,
   OwnedDocumentSummary,

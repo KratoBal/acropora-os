@@ -5969,6 +5969,8 @@ enum DocumentOwnerType {
   ORDER
   PARTNER
   SUPPLIER
+  /// a sourcing request's item: the photos of what the customer asked for (beszerzes-kep)
+  SOURCING_REQUEST_ITEM
 }
 
 model AssetEvent {

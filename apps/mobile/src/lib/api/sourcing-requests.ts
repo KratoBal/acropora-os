@@ -1,8 +1,11 @@
 import { apiRequest } from "./client";
+import { buildDocumentUpload } from "./document-upload";
+import type { PickedFile } from "./picked-image";
 import type {
   CreateSourcingRequestInput,
   SourcingCustomerMatch,
   SourcingItemInput,
+  SourcingItemPhoto,
   SourcingNoteInput,
   SourcingRequestDetail,
   SourcingRequestPage,
@@ -95,6 +98,38 @@ export function addSourcingNote(id: string, input: SourcingNoteInput) {
       method: "POST",
       body: JSON.stringify(input),
     },
+  );
+}
+
+/** The items' photos of the request in one list, each with its `itemId` (beszerzes-kep). */
+export function listSourcingPhotos(id: string) {
+  return apiRequest<{ items: SourcingItemPhoto[] }>(
+    `${BASE}/${encodeURIComponent(id)}/photos`,
+  );
+}
+
+/** Photos of one item, from the camera or the gallery; no role in the body (the server writes PHOTO). */
+export async function uploadSourcingItemPhotos(
+  id: string,
+  itemId: string,
+  files: readonly PickedFile[],
+) {
+  const built = buildDocumentUpload({ files });
+  if (!built.ok) throw new Error(built.reason);
+  return apiRequest<unknown[]>(
+    `${BASE}/${encodeURIComponent(id)}/items/${encodeURIComponent(itemId)}/photos`,
+    { method: "POST", body: built.body },
+  );
+}
+
+export function deleteSourcingItemPhoto(
+  id: string,
+  itemId: string,
+  documentId: string,
+) {
+  return apiRequest<{ removed: true; documentDeleted: boolean }>(
+    `${BASE}/${encodeURIComponent(id)}/items/${encodeURIComponent(itemId)}/photos/${encodeURIComponent(documentId)}`,
+    { method: "DELETE" },
   );
 }
 

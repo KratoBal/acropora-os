@@ -452,4 +452,20 @@ describe("a vevői megkeresések mobil típusai a közös csomaghoz mérve", () 
       "a telefon olyan vevő-mezőt olvas, ami a szerveren nincs",
     );
   });
+
+  // the items' photos (beszerzes-kep): the shared `SourcingItemPhoto` extends `OwnedDocumentSummary`; the phone writes it out
+  it("a telefon SourcingItemPhoto mezőnevei egyeznek a szerverével", () => {
+    const kozosDok = forras("../../packages/types/src/owned-document.ts");
+    const kozosMezok = new Set([
+      ...mezok(kozosDok, "SourcingItemPhoto"),
+      ...mezok(kozosDok, "OwnedDocumentSummary"),
+    ]);
+    const mobilMezok = mezok(forras(MOBIL_BESZERZES), "SourcingItemPhoto");
+    assert.ok(mobilMezok.size >= 5, "gyanúsan kevés mező: SourcingItemPhoto");
+    assert.deepEqual(
+      [...mobilMezok].sort(),
+      [...kozosMezok].sort(),
+      "a telefon SourcingItemPhoto másolata eltér a szervertől",
+    );
+  });
 });

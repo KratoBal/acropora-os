@@ -41,6 +41,22 @@ export interface SourcingRequestItemView {
   stale: boolean;
 }
 
+/**
+ * A photo of an item (task beszerzes-kep): what the customer asked for, as they sent it. The shared side is
+ * `SourcingItemPhoto` in `packages/types/src/owned-document.ts` (it extends `OwnedDocumentSummary`); written out here.
+ */
+export interface SourcingItemPhoto {
+  id: string;
+  role: string;
+  fileName: string;
+  contentType: "application/pdf" | "image/jpeg" | "image/png";
+  sizeBytes: number;
+  sha256: string;
+  caption: string | null;
+  createdAt: string;
+  itemId: string;
+}
+
 export interface SourcingRequestLogEntry {
   id: string;
   kind: SourcingRequestLogKind;

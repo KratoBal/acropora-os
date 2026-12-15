@@ -1,6 +1,7 @@
 "use client";
 import { Alert, PAGE_GUTTER_X, PageHeader } from "@acropora/ui";
 import {
+  DOCUMENT_UPLOAD_LIMITS,
   hasPermission,
   PERMISSIONS,
   SOURCING_REQUEST_CHANNEL_LABELS,
@@ -8,8 +9,9 @@ import {
   type CustomerSummary,
   type SourcingRequestChannel,
 } from "@acropora/types";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
 import { PilotBackLink } from "@/components/pilot/pilot-back-link";
@@ -23,13 +25,23 @@ import {
 import { customersApi } from "@/lib/api/customers";
 import { sourcingRequestsApi } from "@/lib/api/sourcing-requests";
 import { SOURCING_LIST_PATH } from "./sourcing-list-page";
-import { parseForint, sourcingCreateInput } from "./sourcing-view";
+import { SourcingPhotoPicker } from "./sourcing-photo-picker";
+import {
+  parseForint,
+  parseQuantity,
+  sourcingCreateInput,
+} from "./sourcing-view";
 
 /**
  * ÚJ MEGKERESÉS, THE QUICK ENTRY (beszerzes-s2; Picasso's plan, uj-1440.png and uj-390.png). Three things are needed:
- * the customer (a name or a phone number; an existing customer is offered while typing), what they asked for (one
- * line), and where the request came (big buttons, one tap, the last one used chosen). The prices may wait. "Mentés és
- * új" keeps the channel for the next one, when Luca enters a row of them.
+ * the customer (a name or a phone number; an existing customer is offered while typing), what they asked for, and where
+ * the request came (big buttons, one tap, the last one used chosen). The prices may wait. "Mentés és új" keeps the
+ * channel for the next one, when Luca enters a row of them.
+ *
+ * SEVERAL ITEMS, EACH WITH ITS COUNT AND PHOTOS (beszerzes-kep, Luca 2026-12-15): a customer asks for several things at
+ * once. "Tétel hozzáadása" adds a row; a row is what they ask for, how many (1 by default), the optional prices and the
+ * photos they sent. The photos go after the create, to the created item of the same row; if one fails, the request is
+ * already saved, and the form says which row's photos to add on the detail page.
  */
 const LAST_CHANNEL_KEY = "acropora.sourcing.lastChannel";
 
@@ -47,6 +59,29 @@ function readLastChannel(): SourcingRequestChannel {
   return "MESSENGER_COMPANY";
 }
 
+interface ItemRow {
+  key: number;
+  what: string;
+  quantity: string;
+  quoted: string;
+  purchase: string;
+  photos: File[];
+}
+
+/** The server's bound on one request's items (`CreateSourcingRequestDto`). */
+const MAX_ITEMS = 50;
+
+function emptyRow(key: number): ItemRow {
+  return { key, what: "", quantity: "1", quoted: "", purchase: "", photos: [] };
+}
+
+/** A saved request whose photos did not all get in: where to add them. */
+interface PhotoProblem {
+  requestId: string;
+  name: string;
+  lines: string[];
+}
+
 export function SourcingCreatePage() {
   const { session } = useAuth();
   const router = useRouter();
@@ -60,14 +95,14 @@ export function SourcingCreatePage() {
   const [who, setWho] = useState("");
   const [customer, setCustomer] = useState<CustomerSummary | null>(null);
   const [matches, setMatches] = useState<CustomerSummary[]>([]);
-  const [what, setWhat] = useState("");
+  const nextKey = useRef(1);
+  const [rows, setRows] = useState<ItemRow[]>([emptyRow(0)]);
   const [channel, setChannel] =
     useState<SourcingRequestChannel>("MESSENGER_COMPANY");
-  const [quoted, setQuoted] = useState("");
-  const [purchase, setPurchase] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
+  const [photoProblem, setPhotoProblem] = useState<PhotoProblem | null>(null);
   const [tried, setTried] = useState(false);
 
   useEffect(() => setChannel(readLastChannel()), []);
@@ -102,15 +137,37 @@ export function SourcingCreatePage() {
     };
   }, [canSeeCustomers, customer, token, who]);
 
-  const quotedPrice = parseForint(quoted);
-  const purchasePrice = parseForint(purchase);
+  const parsed = rows.map((row) => ({
+    row,
+    whatMissing: row.what.trim() === "",
+    quantity: parseQuantity(row.quantity),
+    quotedPrice: parseForint(row.quoted),
+    purchasePrice: parseForint(row.purchase),
+  }));
   const whoMissing = !customer && who.trim() === "";
-  const whatMissing = what.trim() === "";
   const ready =
     !whoMissing &&
-    !whatMissing &&
-    quotedPrice !== undefined &&
-    purchasePrice !== undefined;
+    parsed.every(
+      (item) =>
+        !item.whatMissing &&
+        item.quantity !== undefined &&
+        item.quotedPrice !== undefined &&
+        item.purchasePrice !== undefined,
+    );
+
+  const updateRow = (key: number, change: Partial<ItemRow>) =>
+    setRows((current) =>
+      current.map((row) => (row.key === key ? { ...row, ...change } : row)),
+    );
+
+  const addRow = () => {
+    const key = nextKey.current++;
+    setRows((current) => [...current, emptyRow(key)]);
+    // the new row's "Mit keres?" gets the focus once it is on the page
+    requestAnimationFrame(() =>
+      document.getElementById(`megkereses-mit-${key}`)?.focus(),
+    );
+  };
 
   const save = async (andNew: boolean) => {
     setTried(true);
@@ -118,16 +175,21 @@ export function SourcingCreatePage() {
     setBusy(true);
     setError(null);
     setSaved(null);
+    setPhotoProblem(null);
+    const name = customer?.displayName ?? who.trim();
     try {
       const created = await sourcingRequestsApi.create(
         token,
         sourcingCreateInput({
           customer,
           who,
-          what,
           channel,
-          quotedPrice: quotedPrice ?? null,
-          purchasePrice: purchasePrice ?? null,
+          items: parsed.map((item) => ({
+            what: item.row.what,
+            quantity: item.quantity ?? 1,
+            quotedPrice: item.quotedPrice ?? null,
+            purchasePrice: item.purchasePrice ?? null,
+          })),
         }),
       );
       try {
@@ -135,18 +197,44 @@ export function SourcingCreatePage() {
       } catch {
         // no storage: next time the default stands
       }
-      if (!andNew) {
+      // the photos, row by row, to the created item of the same row (the server keeps the form's order)
+      const items = [...created.items].sort((a, b) => a.position - b.position);
+      const lines: string[] = [];
+      for (const [index, row] of rows.entries()) {
+        if (!row.photos.length) continue;
+        const item = items[index];
+        try {
+          if (!item) throw new Error("A tétel nem jött létre.");
+          await sourcingRequestsApi.uploadItemPhotos(
+            token,
+            created.id,
+            item.id,
+            row.photos,
+          );
+        } catch (cause) {
+          lines.push(
+            `${index + 1}. tétel (${row.what.trim()}): ${
+              cause instanceof Error
+                ? cause.message
+                : "a feltöltés nem sikerült"
+            }`,
+          );
+        }
+      }
+      if (lines.length) {
+        // the request is saved: the form empties (a second "Mentés" would make it twice), and says where to add the photos
+        setPhotoProblem({ requestId: created.id, name, lines });
+      } else if (!andNew) {
         router.push(`${SOURCING_LIST_PATH}/${created.id}`);
         return;
+      } else {
+        setSaved(
+          `Mentve: ${name}, ${rows.map((row) => row.what.trim()).join(", ")}.`,
+        );
       }
-      setSaved(
-        `Mentve: ${customer?.displayName ?? who.trim()}, ${what.trim()}.`,
-      );
       setWho("");
       setCustomer(null);
-      setWhat("");
-      setQuoted("");
-      setPurchase("");
+      setRows([emptyRow(nextKey.current++)]);
       setTried(false);
     } catch (cause) {
       setError(
@@ -268,20 +356,137 @@ export function SourcingCreatePage() {
             )}
           </PilotFormField>
 
-          <PilotFormField
-            label="Mit keres?"
-            htmlFor="megkereses-mit"
-            error={tried && whatMissing ? "Írd le, mit kér a vevő." : undefined}
-          >
-            <PilotInput
-              id="megkereses-mit"
-              value={what}
-              onChange={setWhat}
-              placeholder="Termék vagy faj, méret"
-              maxLength={500}
-              aria-invalid={tried && whatMissing}
-            />
-          </PilotFormField>
+          <fieldset className="flex flex-col gap-4">
+            <legend className="mb-2 text-sm font-medium text-pilot-grey-700">
+              Mit keres?
+            </legend>
+            {parsed.map((item, index) => (
+              <div
+                key={item.row.key}
+                role="group"
+                aria-label={`${index + 1}. tétel`}
+                className="flex flex-col gap-4 rounded-lg bg-pilot-grey-50 p-4 ring-1 ring-pilot-grey-200"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-sm font-semibold text-pilot-grey-900">
+                    {index + 1}. tétel
+                  </span>
+                  {rows.length > 1 ? (
+                    <PilotButton
+                      variant="ghost"
+                      aria-label={`${index + 1}. tétel törlése`}
+                      onClick={() =>
+                        setRows((current) =>
+                          current.filter((row) => row.key !== item.row.key),
+                        )
+                      }
+                    >
+                      Tétel törlése
+                    </PilotButton>
+                  ) : null}
+                </div>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,1fr)_8rem]">
+                  <PilotFormField
+                    label="Mit keres?"
+                    htmlFor={`megkereses-mit-${item.row.key}`}
+                    error={
+                      tried && item.whatMissing
+                        ? "Írd le, mit kér a vevő."
+                        : undefined
+                    }
+                  >
+                    <PilotInput
+                      id={`megkereses-mit-${item.row.key}`}
+                      value={item.row.what}
+                      onChange={(value) =>
+                        updateRow(item.row.key, { what: value })
+                      }
+                      placeholder="Termék vagy faj, méret"
+                      maxLength={500}
+                      aria-invalid={tried && item.whatMissing}
+                    />
+                  </PilotFormField>
+                  <PilotFormField
+                    label="Mennyiség"
+                    htmlFor={`megkereses-db-${item.row.key}`}
+                    error={
+                      item.quantity === undefined
+                        ? "Egész szám, legalább 1."
+                        : undefined
+                    }
+                  >
+                    <PilotInput
+                      id={`megkereses-db-${item.row.key}`}
+                      value={item.row.quantity}
+                      onChange={(value) =>
+                        updateRow(item.row.key, { quantity: value })
+                      }
+                      placeholder="db"
+                      inputMode="numeric"
+                      aria-invalid={item.quantity === undefined}
+                    />
+                  </PilotFormField>
+                </div>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <PilotFormField
+                    label="Vevőnek mondott ár (nem kötelező)"
+                    htmlFor={`megkereses-ar-${item.row.key}`}
+                    error={
+                      item.quotedPrice === undefined
+                        ? "Egész forint összeget írj, például 24 000."
+                        : undefined
+                    }
+                  >
+                    <PilotInput
+                      id={`megkereses-ar-${item.row.key}`}
+                      value={item.row.quoted}
+                      onChange={(value) =>
+                        updateRow(item.row.key, { quoted: value })
+                      }
+                      placeholder="Ft"
+                      inputMode="numeric"
+                      aria-invalid={item.quotedPrice === undefined}
+                    />
+                  </PilotFormField>
+                  <PilotFormField
+                    label="Beszerzési ár (nem kötelező)"
+                    htmlFor={`megkereses-beszerzesi-ar-${item.row.key}`}
+                    error={
+                      item.purchasePrice === undefined
+                        ? "Egész forint összeget írj, például 14 000."
+                        : undefined
+                    }
+                  >
+                    <PilotInput
+                      id={`megkereses-beszerzesi-ar-${item.row.key}`}
+                      value={item.row.purchase}
+                      onChange={(value) =>
+                        updateRow(item.row.key, { purchase: value })
+                      }
+                      placeholder="Ft"
+                      inputMode="numeric"
+                      aria-invalid={item.purchasePrice === undefined}
+                    />
+                  </PilotFormField>
+                </div>
+                <SourcingPhotoPicker
+                  label={`${index + 1}. tétel képei`}
+                  files={item.row.photos}
+                  max={DOCUMENT_UPLOAD_LIMITS.files}
+                  maxBytes={DOCUMENT_UPLOAD_LIMITS.fileSizeBytes}
+                  disabled={busy}
+                  onChange={(photos) => updateRow(item.row.key, { photos })}
+                />
+              </div>
+            ))}
+            {rows.length < MAX_ITEMS ? (
+              <div>
+                <PilotButton variant="secondary" onClick={addRow}>
+                  + Tétel hozzáadása
+                </PilotButton>
+              </div>
+            ) : null}
+          </fieldset>
 
           <fieldset className="flex flex-col gap-2">
             <legend className="mb-2 text-sm font-medium text-pilot-grey-700">
@@ -306,51 +511,30 @@ export function SourcingCreatePage() {
             </div>
           </fieldset>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <PilotFormField
-              label="Vevőnek mondott ár (nem kötelező)"
-              htmlFor="megkereses-ar"
-              error={
-                quotedPrice === undefined
-                  ? "Egész forint összeget írj, például 24 000."
-                  : undefined
-              }
-            >
-              <PilotInput
-                id="megkereses-ar"
-                value={quoted}
-                onChange={setQuoted}
-                placeholder="Ft"
-                inputMode="numeric"
-                aria-invalid={quotedPrice === undefined}
-              />
-            </PilotFormField>
-            <PilotFormField
-              label="Beszerzési ár (nem kötelező)"
-              htmlFor="megkereses-beszerzesi-ar"
-              error={
-                purchasePrice === undefined
-                  ? "Egész forint összeget írj, például 14 000."
-                  : undefined
-              }
-            >
-              <PilotInput
-                id="megkereses-beszerzesi-ar"
-                value={purchase}
-                onChange={setPurchase}
-                placeholder="Ft"
-                inputMode="numeric"
-                aria-invalid={purchasePrice === undefined}
-              />
-            </PilotFormField>
-          </div>
-
           {error ? (
             <Alert
               variant="danger"
               title="A mentés nem sikerült"
               description={error}
             />
+          ) : null}
+          {photoProblem ? (
+            <Alert
+              variant="danger"
+              title={`A megkeresés elmentve (${photoProblem.name}), de nem minden kép töltődött fel`}
+            >
+              <ul className="list-disc pl-5">
+                {photoProblem.lines.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+              <Link
+                href={`${SOURCING_LIST_PATH}/${photoProblem.requestId}`}
+                className="mt-2 inline-block font-semibold underline"
+              >
+                A képeket a megkeresés lapján pótolhatod
+              </Link>
+            </Alert>
           ) : null}
           {saved ? (
             <p

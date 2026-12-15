@@ -523,6 +523,17 @@ export class SourcingRequestsRepository extends Repository {
     return row ? { ...row, quotedPrice: money(row.quotedPrice) } : null;
   }
 
+  /** The request's item ids, in their order; `null` when there is no such request (the photo list's door, beszerzes-kep). */
+  async itemIds(id: string): Promise<string[] | null> {
+    const row = await this.database.sourcingRequest.findUnique({
+      where: { id },
+      select: {
+        items: { select: { id: true }, orderBy: { position: "asc" } },
+      },
+    });
+    return row ? row.items.map((item) => item.id) : null;
+  }
+
   /** The edit and its ITEM_UPDATED row (the changed fields' names) together. Nothing changed: no row. */
   async updateItem(
     id: string,

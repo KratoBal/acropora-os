@@ -165,6 +165,8 @@ const CONTROLLERS = [
   "src/attendance/attendance-employees.controller.ts",
   // Beszerzéstámogatás (beszerzes-s1): reads behind sourcing.view, writes behind sourcing.manage.
   "src/sourcing-requests/sourcing-requests.controller.ts",
+  // The items' photos (beszerzes-kep): read behind sourcing.view, upload and remove behind sourcing.manage.
+  "src/sourcing-requests/sourcing-item-photos.controller.ts",
   // The partner portal's overview (card 28f31715): read-only, behind service.view, as the lists it counts from.
   "src/partner-overview/partner-overview.controller.ts",
 ];

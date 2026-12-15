@@ -6,6 +6,7 @@ import {
   formatForint,
   looksLikePhone,
   parseForint,
+  parseQuantity,
   readSourcingTabPage,
   SOURCING_LOAD_FAILED_TEXT,
   sourcingCreateInput,
@@ -18,6 +19,7 @@ import {
   sourcingQuotedTotal,
   sourcingStepNeedsPanel,
   sourcingTabSources,
+  type SourcingCreateItemForm,
 } from "./presentation";
 import type { SourcingRequestItemView, SourcingRequestSummary } from "./types";
 
@@ -189,22 +191,33 @@ describe("a beszerzési lista telefonos szövegei", () => {
 });
 
 describe("a gyors felvétel", () => {
+  const row = (what: string, more: Partial<SourcingCreateItemForm> = {}) => ({
+    what,
+    quantity: 1,
+    quotedPrice: null,
+    purchasePrice: null,
+    ...more,
+  });
+
   it("a beírt telefonszám a telefon mezőbe is megy, a név helyén áll", () => {
     assert.deepEqual(
       sourcingCreateInput({
         customer: null,
         who: " +36 30 123 4567 ",
-        what: " Euphyllia ",
         channel: "MESSENGER_PRIVATE",
-        quotedPrice: null,
-        purchasePrice: 9000,
+        items: [row(" Euphyllia ", { purchasePrice: 9000 })],
       }),
       {
         channel: "MESSENGER_PRIVATE",
         contactName: "+36 30 123 4567",
         contactPhone: "+36 30 123 4567",
         items: [
-          { description: "Euphyllia", quotedPrice: null, purchasePrice: 9000 },
+          {
+            description: "Euphyllia",
+            quantity: 1,
+            quotedPrice: null,
+            purchasePrice: 9000,
+          },
         ],
       },
     );
@@ -214,13 +227,40 @@ describe("a gyors felvétel", () => {
     const input = sourcingCreateInput({
       customer: { id: "c1", displayName: "Nagy Béla" },
       who: "nagy",
-      what: "Tridacna",
       channel: "IN_STORE",
-      quotedPrice: 24000,
-      purchasePrice: null,
+      items: [row("Tridacna", { quotedPrice: 24000 })],
     });
     assert.equal(input.customerId, "c1");
     assert.equal("contactName" in input, false);
+  });
+
+  it("több tétel az űrlap sorrendjében megy, mindegyik a saját darabszámával (beszerzes-kep)", () => {
+    const input = sourcingCreateInput({
+      customer: null,
+      who: "Kitalált Péter",
+      channel: "IN_STORE",
+      items: [
+        row("Zoanthus", { quantity: 3 }),
+        row(" Kitalált só ", { quantity: 2 }),
+      ],
+    });
+    assert.deepEqual(
+      input.items.map((item) => [item.description, item.quantity]),
+      [
+        ["Zoanthus", 3],
+        ["Kitalált só", 2],
+      ],
+    );
+  });
+
+  it("a darabszám egész, 1 és 100 000 között; minden más undefined", () => {
+    assert.equal(parseQuantity("3"), 3);
+    assert.equal(parseQuantity(" 12 "), 12);
+    assert.equal(parseQuantity("100000"), 100000);
+    assert.equal(parseQuantity("0"), undefined);
+    assert.equal(parseQuantity(""), undefined);
+    assert.equal(parseQuantity("2,5"), undefined);
+    assert.equal(parseQuantity("100001"), undefined);
   });
 
   it("az ár egész forint; az üres null, a nem szám undefined", () => {
