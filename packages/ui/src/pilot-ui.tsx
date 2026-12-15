@@ -448,7 +448,7 @@ export function PilotFormField({
         ) : null}
       </label>
       {children}
-      {help ? <p className="text-xs text-pilot-grey-400">{help}</p> : null}
+      {help ? <p className="text-xs text-pilot-grey-600">{help}</p> : null}
       {error ? (
         <p className="text-xs font-medium text-pilot-red-700">{error}</p>
       ) : null}
@@ -472,6 +472,16 @@ export function PilotFormField({
  */
 const FIELD_BORDER = "ring-pilot-grey-500";
 const FIELD_PLACEHOLDER = "placeholder:text-pilot-grey-500";
+/**
+ * THE INVALID FIELD'S RING (barracuda 73090, 2026-12-15): ring-red-400 is about 2.7:1 on white, fainter than the grey-500
+ * ring of a valid field. pilot-red-500 is 3.76:1 on white and 4.55:1 on the dark surface.
+ */
+const FIELD_INVALID_BORDER = "ring-pilot-red-500";
+/**
+ * THE FIELD'S TOUCH TARGET (kanban 8440256f, 2026-12-15): py-1.5 with text-sm made a 34 px field. Below sm (phones) it is
+ * at least 44 px tall; from sm up it keeps its compact height.
+ */
+const FIELD_TOUCH = "min-h-11 sm:min-h-0";
 
 export function PilotDateField({
   id,
@@ -539,8 +549,8 @@ export function PilotDateField({
           setText(next);
           onChange?.(emitted(next));
         }}
-        className={`w-full rounded-md py-1.5 pl-3 pr-9 text-sm tabular-nums text-pilot-grey-900 ring-1 ${FIELD_PLACEHOLDER} focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500 disabled:cursor-not-allowed disabled:bg-pilot-grey-50 disabled:text-pilot-grey-400 ${
-          invalid ? "ring-red-400" : FIELD_BORDER
+        className={`w-full rounded-md py-1.5 pl-3 pr-11 text-sm tabular-nums sm:pr-9 ${FIELD_TOUCH} text-pilot-grey-900 ring-1 ${FIELD_PLACEHOLDER} focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500 disabled:cursor-not-allowed disabled:bg-pilot-grey-50 disabled:text-pilot-grey-400 ${
+          invalid ? FIELD_INVALID_BORDER : FIELD_BORDER
         } ${readOnly ? "bg-pilot-grey-50 text-pilot-grey-400" : "bg-white"} ${classes.rest}`}
       />
       {readOnly || disabled ? null : (
@@ -566,7 +576,7 @@ export function PilotDateField({
               }
               typed.current?.focus();
             }}
-            className="absolute inset-y-0 right-0 flex w-9 items-center justify-center text-pilot-grey-500 hover:text-pilot-grey-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-pilot-aqua-500"
+            className="absolute inset-y-0 right-0 flex w-11 items-center sm:w-9 justify-center text-pilot-grey-500 hover:text-pilot-grey-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-pilot-aqua-500"
           >
             <Icon name="calendar" size={16} />
           </button>
@@ -692,8 +702,8 @@ export function PilotInput({
       onChange={(event) => onChange?.(event.target.value)}
       onKeyDown={onKeyDown}
       autoFocus={autoFocus}
-      className={`${leadingIcon ? "w-full" : classes.widthClass} rounded-md px-3 py-1.5 text-sm text-pilot-grey-900 ring-1 ${
-        ariaInvalid ? "ring-red-400" : FIELD_BORDER
+      className={`${leadingIcon ? "w-full" : classes.widthClass} rounded-md px-3 py-1.5 text-sm text-pilot-grey-900 ring-1 ${FIELD_TOUCH} ${
+        ariaInvalid ? FIELD_INVALID_BORDER : FIELD_BORDER
       } ${FIELD_PLACEHOLDER} focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500 disabled:cursor-not-allowed disabled:bg-pilot-grey-50 disabled:text-pilot-grey-400 ${
         readOnly ? "bg-pilot-grey-50 text-pilot-grey-400" : "bg-white"
       } ${leadingIcon ? "pl-9" : ""} ${classes.rest}`}
@@ -749,7 +759,7 @@ export function PilotSelect({
       required={required}
       aria-label={ariaLabel}
       onChange={(event) => onChange?.(event.target.value)}
-      className={`w-full cursor-pointer appearance-none rounded-md bg-white px-3 py-1.5 text-sm text-pilot-grey-900 ring-1 ${FIELD_BORDER} focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500 disabled:cursor-not-allowed disabled:bg-pilot-grey-50 disabled:text-pilot-grey-400 ${
+      className={`w-full cursor-pointer appearance-none rounded-md bg-white px-3 py-1.5 text-sm text-pilot-grey-900 ring-1 ${FIELD_TOUCH} ${FIELD_BORDER} focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500 disabled:cursor-not-allowed disabled:bg-pilot-grey-50 disabled:text-pilot-grey-400 ${
         drawArrow ? "pr-9" : (className ?? "")
       }`}
     >

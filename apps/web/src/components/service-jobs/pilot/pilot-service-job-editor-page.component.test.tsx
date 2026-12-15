@@ -143,7 +143,7 @@ describe("az új hibajegy űrlap szerkezete", () => {
     expect(
       screen.getByText("A helyszínek a partner saját fájából jönnek.")
         .className,
-    ).toBe("text-xs text-pilot-grey-400");
+    ).toBe("text-xs text-pilot-grey-600");
     // the asset field waits for the location the same way
     const assetWaiting = screen.getByRole("option", {
       name: "Előbb válassz helyszínt",

@@ -712,7 +712,7 @@ describe("Service draft review -- Picasso 3.17", () => {
       name: "Elfogadom: Szűrő csöpög",
     });
     const hint = screen.getByText("Előbb válassz helyszínt.");
-    expect(hint.className).toBe("text-xs text-pilot-grey-400");
+    expect(hint.className).toBe("text-xs text-pilot-grey-600");
     expect(accept.getAttribute("aria-describedby")).toBe(hint.id);
     expect((accept as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(select, { target: { value: "p1" } });

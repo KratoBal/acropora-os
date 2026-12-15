@@ -237,7 +237,7 @@ describe("PurchaseInvoiceEuEditorPage NAV bevételezés", () => {
       "placeholder",
       "A számlaszám megadása kötelező.",
     );
-    expect(invoiceNumber).toHaveClass("ring-red-400");
+    expect(invoiceNumber).toHaveClass("ring-pilot-red-500");
     expect(
       screen.getByText("A számlaszám megadása kötelező."),
     ).toBeInTheDocument();
