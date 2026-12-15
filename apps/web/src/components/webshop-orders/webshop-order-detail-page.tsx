@@ -381,7 +381,7 @@ function StatusDialog({
                 onChange={(event) => setOverrideReason(event.target.value)}
                 maxLength={SHIPPING_OVERRIDE_REASON_MAX}
                 rows={3}
-                className="mt-1 w-full rounded-lg border border-pilot-grey-300 p-2 text-sm"
+                className="mt-1 w-full rounded-lg border border-pilot-grey-500 p-2 text-sm"
               />
               <span className="mt-1 block">
                 {reason.length}/{SHIPPING_OVERRIDE_REASON_MAX} karakter,
@@ -1506,7 +1506,7 @@ function ProformaSection({
                 inputMode="decimal"
                 value={advanceText}
                 onChange={(event) => setAdvanceText(event.target.value)}
-                className="mt-1 block h-10 w-32 rounded-lg border border-pilot-grey-300 px-3 text-sm"
+                className="mt-1 block h-10 w-32 rounded-lg border border-pilot-grey-500 px-3 text-sm"
                 data-testid="proforma-advance-value"
               />
             </label>
@@ -2091,7 +2091,7 @@ function ManualRefundNotice({
               value={note}
               maxLength={WEBSHOP_MANUAL_REFUND_NOTE_MAX}
               onChange={(event) => setNote(event.target.value)}
-              className="mt-1 w-full rounded-lg border border-pilot-grey-300 px-3 py-2"
+              className="mt-1 w-full rounded-lg border border-pilot-grey-500 px-3 py-2"
               data-testid="manual-refund-note"
             />
           </label>
@@ -2656,7 +2656,7 @@ function ParcelSection({
                   inputMode="decimal"
                   value={weight}
                   onChange={(event) => setWeight(event.target.value)}
-                  className="mt-1 block h-10 w-24 rounded-lg border border-pilot-grey-200 px-3 text-sm"
+                  className="mt-1 block h-10 w-24 rounded-lg border border-pilot-grey-500 px-3 text-sm"
                 />
               </label>
             </>

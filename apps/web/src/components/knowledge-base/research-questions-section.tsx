@@ -171,7 +171,7 @@ export function ResearchQuestionsSection({
               onChange={(event) => setQuestion(event.target.value)}
               rows={2}
               maxLength={500}
-              className="w-full rounded-lg border border-pilot-grey-200 bg-white px-3 py-2 text-sm text-pilot-grey-900"
+              className="w-full rounded-lg border border-pilot-grey-500 bg-white px-3 py-2 text-sm text-pilot-grey-900"
             />
           </PilotFormField>
           <PilotFormField
@@ -185,7 +185,7 @@ export function ResearchQuestionsSection({
               value={termsText}
               onChange={(event) => setTermsText(event.target.value)}
               rows={4}
-              className="w-full rounded-lg border border-pilot-grey-200 bg-white px-3 py-2 text-sm text-pilot-grey-900"
+              className="w-full rounded-lg border border-pilot-grey-500 bg-white px-3 py-2 text-sm text-pilot-grey-900"
             />
           </PilotFormField>
           {formError ? (

@@ -373,7 +373,7 @@ export function ResearchDraftPage() {
         <label className="block space-y-1 text-sm">
           <span className="font-semibold text-pilot-grey-800">Kérdés</span>
           <textarea
-            className="w-full rounded-lg border border-pilot-grey-300 bg-pilot-grey-50 p-3 text-[15px]"
+            className="w-full rounded-lg border border-pilot-grey-500 bg-pilot-grey-50 p-3 text-[15px]"
             rows={3}
             maxLength={1000}
             value={question}

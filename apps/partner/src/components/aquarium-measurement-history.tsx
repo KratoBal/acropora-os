@@ -302,14 +302,14 @@ export function AquariumMeasurementHistory({
                         type="date"
                         value={customFrom}
                         onChange={(e) => setCustomFrom(e.target.value)}
-                        className="rounded-md px-2.5 py-1 text-xs text-pilot-grey-700 ring-1 ring-pilot-grey-200 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
+                        className="rounded-md px-2.5 py-1 text-xs text-pilot-grey-700 ring-1 ring-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
                       />
                       <span className="text-xs text-pilot-grey-400">–</span>
                       <input
                         type="date"
                         value={customTo}
                         onChange={(e) => setCustomTo(e.target.value)}
-                        className="rounded-md px-2.5 py-1 text-xs text-pilot-grey-700 ring-1 ring-pilot-grey-200 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
+                        className="rounded-md px-2.5 py-1 text-xs text-pilot-grey-700 ring-1 ring-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
                       />
                     </div>
                   ) : null}
@@ -443,7 +443,7 @@ export function AquariumMeasurementHistory({
                       <select
                         value={compFrom}
                         onChange={(e) => setCompFrom(e.target.value)}
-                        className="cursor-pointer rounded-md px-2.5 py-1.5 text-xs text-pilot-grey-700 ring-1 ring-pilot-grey-200 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
+                        className="cursor-pointer rounded-md px-2.5 py-1.5 text-xs text-pilot-grey-700 ring-1 ring-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
                       >
                         {occasions.map((o) => (
                           <option key={o.id} value={o.id}>
@@ -459,7 +459,7 @@ export function AquariumMeasurementHistory({
                       <select
                         value={compTo}
                         onChange={(e) => setCompTo(e.target.value)}
-                        className="cursor-pointer rounded-md px-2.5 py-1.5 text-xs text-pilot-grey-700 ring-1 ring-pilot-grey-200 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
+                        className="cursor-pointer rounded-md px-2.5 py-1.5 text-xs text-pilot-grey-700 ring-1 ring-pilot-grey-500 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-500"
                       >
                         {occasions.map((o) => (
                           <option key={o.id} value={o.id}>

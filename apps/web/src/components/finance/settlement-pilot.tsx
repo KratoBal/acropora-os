@@ -294,7 +294,7 @@ export function SettlementApproveField({
     <div className="flex min-w-[280px] flex-wrap items-center gap-2">
       <input
         aria-label={label}
-        className="h-10 min-w-0 flex-1 rounded-lg border border-pilot-grey-200 bg-white px-3 text-sm text-pilot-grey-900 focus:border-pilot-aqua-600 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-100"
+        className="h-10 min-w-0 flex-1 rounded-lg border border-pilot-grey-500 bg-white px-3 text-sm text-pilot-grey-900 focus:border-pilot-aqua-600 focus:outline-none focus:ring-2 focus:ring-pilot-aqua-100"
         value={value}
         placeholder={placeholder}
         maxLength={100}

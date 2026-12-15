@@ -383,7 +383,7 @@ export function MediaProjectPage({ projectId }: { projectId: string }) {
                     aria-label={path.label}
                     value={path.value ?? ""}
                     onFocus={(event) => event.currentTarget.select()}
-                    className="min-w-0 flex-1 rounded-md border border-pilot-grey-200 bg-pilot-grey-50 px-2 py-1 font-mono text-xs"
+                    className="min-w-0 flex-1 rounded-md border border-pilot-grey-500 bg-pilot-grey-50 px-2 py-1 font-mono text-xs"
                   />
                   <PilotButton
                     variant="secondary"

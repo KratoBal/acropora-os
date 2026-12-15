@@ -302,7 +302,7 @@ function QuestionForm({
         </PilotFormField>
         <PilotFormField label="Rövid leírása">
           <textarea
-            className="min-h-16 w-full rounded-xl border border-pilot-grey-200 px-3 py-2 text-sm"
+            className="min-h-16 w-full rounded-xl border border-pilot-grey-500 px-3 py-2 text-sm"
             value={form.prizeDescription}
             onChange={(event) => set("prizeDescription")(event.target.value)}
             maxLength={500}
@@ -328,7 +328,7 @@ function QuestionForm({
           help="A betű a lehetőség azonosítója; a helyes válasznál ezt írd."
         >
           <textarea
-            className="min-h-24 w-full rounded-xl border border-pilot-grey-200 px-3 py-2 text-sm"
+            className="min-h-24 w-full rounded-xl border border-pilot-grey-500 px-3 py-2 text-sm"
             value={form.options}
             onChange={(event) => set("options")(event.target.value)}
             aria-label="Lehetőségek"
@@ -349,7 +349,7 @@ function QuestionForm({
         required
       >
         <textarea
-          className="min-h-16 w-full rounded-xl border border-pilot-grey-200 px-3 py-2 text-sm"
+          className="min-h-16 w-full rounded-xl border border-pilot-grey-500 px-3 py-2 text-sm"
           value={form.accepted}
           onChange={(event) => set("accepted")(event.target.value)}
           aria-label="Elfogadott válaszok"

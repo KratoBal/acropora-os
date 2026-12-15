@@ -812,7 +812,7 @@ function Comments({
               maxLength={2000}
               rows={3}
               onChange={(event) => setDraft(event.target.value)}
-              className="rounded-[9px] border border-pilot-grey-300 px-3 py-2 text-sm leading-5 text-pilot-grey-900 outline-none focus:border-pilot-aqua-500"
+              className="rounded-[9px] border border-pilot-grey-500 px-3 py-2 text-sm leading-5 text-pilot-grey-900 outline-none focus:border-pilot-aqua-500"
             />
             <div className="flex gap-2">
               <PilotButton
