@@ -306,7 +306,9 @@ export default function SourcingListScreen() {
                       </Text>
                     )}
                     {price ? (
-                      <Text style={styles.rowPrice}>{price}</Text>
+                      <Text style={styles.rowPrice} numberOfLines={1}>
+                        {price}
+                      </Text>
                     ) : null}
                   </View>
                 </Pressable>
@@ -470,7 +472,13 @@ function createStyles(t: ThemeTokens) {
       fontWeight: "700",
       flexShrink: 1,
     },
-    rowPrice: { color: t.textPrimary, fontSize: 14, fontWeight: "800" },
+    // the price keeps its line: next to a long red delay "89 000 Ft" broke into "89 000 / Ft" (stage picture, 2026-12-15)
+    rowPrice: {
+      color: t.textPrimary,
+      fontSize: 14,
+      fontWeight: "800",
+      flexShrink: 0,
+    },
     more: {
       minHeight: 44,
       alignItems: "center",
