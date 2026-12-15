@@ -12,6 +12,7 @@ import {
   type QuoteBasis,
   type QuoteItemRow,
 } from "./billing-final-lines.js";
+import { finalDraftStale } from "./billing-documents.service.js";
 
 /**
  * A VÉGSZÁMLA TÉTELEI AZ AJÁNLATBÓL (kártya 2650d371). MI PIROSÍT: ha egy mérföldkő nem az ELFOGADOTT verzión is alapot adna; ha egy
@@ -25,6 +26,7 @@ const milestone = (over: Partial<MilestoneRow> = {}): MilestoneRow => ({
   percent: d("60"),
   versionId: "v2",
   versionNumber: 2,
+  amended: false,
   quote: { quoteNumber: "AJ-2026-0015", acceptedVersionId: "v2" },
   otherProformaMilestones: 0,
   ...over,
@@ -137,6 +139,7 @@ describe("finalLinesSource", () => {
     quoteNumber: "AJ-2026-0015",
     versionId: "v2",
     versionNumber: 2,
+    amended: true,
     percent: d(percent),
     items,
     otherProformaMilestones: 0,
@@ -196,6 +199,15 @@ describe("finalLinesSource", () => {
           ["Módosítás a díjbekérő óta, AJ-2026-0015 v3", "1", "3000", "5"],
         ],
       );
+    // NOT amended (no AMENDMENT acceptance): a proforma edited by hand differs from the items, but that is no added item, and the
+    // 100% final invoice keeps the proforma's lines as before (acrobot, before #3514 went out)
+    assert.deepEqual(
+      finalLinesSource(
+        basis("100", { items: added, amended: false }),
+        proformaOf([["1000", "27"]]),
+      ),
+      { kind: "PROFORMA" },
+    );
     // a removed item is a negative difference
     const removed = finalLinesSource(
       basis("100", { items: [] }),
@@ -206,6 +218,29 @@ describe("finalLinesSource", () => {
         ? removed.changes[0]?.unitNet
         : null,
       "-1000",
+    );
+  });
+
+  it("a final draft is stale by its recorded version, or (an older draft without one) by an amendment after it was made", () => {
+    const made = new Date("2026-12-15T10:00:00Z");
+    const basisOf = (lastAmendedAt: Date | null) => ({
+      versionId: "v3",
+      lastAmendedAt,
+    });
+    const row = (linesFromQuoteVersionId: string | null) => ({
+      linesFromQuoteVersionId,
+      createdAt: made,
+    });
+    assert.equal(finalDraftStale(row("v3"), basisOf(null)), false);
+    assert.equal(finalDraftStale(row("v2"), basisOf(null)), true);
+    assert.equal(finalDraftStale(row(null), basisOf(null)), false);
+    assert.equal(
+      finalDraftStale(row(null), basisOf(new Date("2026-12-15T09:00:00Z"))),
+      false,
+    );
+    assert.equal(
+      finalDraftStale(row(null), basisOf(new Date("2026-12-15T11:00:00Z"))),
+      true,
     );
   });
 

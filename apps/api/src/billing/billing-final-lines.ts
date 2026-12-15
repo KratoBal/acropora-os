@@ -30,6 +30,14 @@ export interface QuoteBasis {
   /** A verzió, amelynek a tételei ezek (az ajánlat elfogadott, azaz a módosítás után a legutolsó verziója; 2026-12-15). */
   versionId: string;
   versionNumber: number;
+  /**
+   * Az ajánlatot elfogadás után módosították (van AMENDMENT elfogadása, S1). CSAK ilyenkor jár különbözet-sor a 100%-os
+   * mérföldkőnél: egy kézzel átírt díjbekérő módosítás nélkül is eltérne a tételektől, és az nem a díjbekérő óta hozzáadott tétel
+   * (acrobot kérdése a #3514 kiadása előtt).
+   */
+  amended: boolean;
+  /** A legutolsó módosítás (AMENDMENT elfogadás) ideje; egy oszlop nélküli, régebbi végszámla-vázlat ehhez mérve elavult (barracuda, #3514). */
+  lastAmendedAt?: Date | null;
   /** A mérföldkő százaléka (`QuotePaymentMilestone.percent`). */
   percent: Prisma.Decimal;
   /** Az elfogadott tételek, az ajánlat sorrendjében. */
@@ -61,6 +69,10 @@ export interface MilestoneRow {
   percent: Prisma.Decimal;
   versionId: string;
   versionNumber: number;
+  /** van-e AMENDMENT elfogadása az ajánlatnak */
+  amended: boolean;
+  /** a legutolsó AMENDMENT elfogadás ideje */
+  lastAmendedAt?: Date | null;
   quote: { quoteNumber: string; acceptedVersionId: string | null };
   /** A verzió ÁLTAL MÁS mérföldkövei közül azok száma, amelyeknek van díjbekérőjük. */
   otherProformaMilestones: number;
@@ -88,6 +100,8 @@ export function quoteBasisFrom(
     quoteNumber: milestone.quote.quoteNumber,
     versionId: milestone.versionId,
     versionNumber: milestone.versionNumber,
+    amended: milestone.amended,
+    lastAmendedAt: milestone.lastAmendedAt ?? null,
     percent: milestone.percent,
     otherProformaMilestones: milestone.otherProformaMilestones,
     items: items
@@ -226,7 +240,13 @@ export function finalLinesSource(
   /** A díjbekérő sorai; nélküle a 100%-os mérföldkő a díjbekérő sorai maradnak (a felület magyarázata ennyit kérdez). */
   proformaLines?: readonly ProformaRateSource[],
 ): FinalLinesSource {
-  if (basis !== null && !basis.percent.lt(100) && proformaLines) {
+  // only a quote amended after its acceptance: a hand-edited proforma is not an added item
+  if (
+    basis !== null &&
+    !basis.percent.lt(100) &&
+    proformaLines &&
+    basis.amended
+  ) {
     const changes = proformaChangeLines(basis, proformaLines);
     return changes.length
       ? { kind: "PROFORMA_AND_CHANGES", changes }

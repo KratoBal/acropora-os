@@ -511,9 +511,27 @@ describe(
         "STALE-CLAIM",
       );
 
+      // a draft from before the version column (barracuda, #3514): stale too, because the amendment came after it was made
+      await prisma.invoice.update({
+        where: { id: before.id },
+        data: { linesFromQuoteVersionId: null },
+      });
+      const legacy = await billing.detail(before.id);
+      assert.equal(
+        legacy.finalInvoiceNotice?.code,
+        "QUOTE_AMENDED",
+        "LEGACY-NOTICE",
+      );
+      const legacyClaim = await new BillingDocumentIssueRepository().claim({
+        id: before.id,
+        expectedUpdatedAt: new Date(legacy.updatedAt),
+        actorUserId: actorId,
+      });
+      assert.equal(typeof legacyClaim, "object", "LEGACY-CLAIM");
+
       const refreshed = await billing.refreshFinalLines(
         before.id,
-        stale.updatedAt,
+        legacy.updatedAt,
       );
       assert.deepEqual(
         [

@@ -47,7 +47,11 @@ export class BillingDocumentIssueRepository {
         const [invoice, quote] = await Promise.all([
           tx.invoice.findUnique({
             where: { id: input.id },
-            select: { documentType: true, linesFromQuoteVersionId: true },
+            select: {
+              documentType: true,
+              linesFromQuoteVersionId: true,
+              createdAt: true,
+            },
           }),
           tx.quote.findUnique({
             where: { id: quoteId },
@@ -58,16 +62,28 @@ export class BillingDocumentIssueRepository {
             },
           }),
         ]);
-        if (
+        // a draft from before the version column: stale when the quote was amended after it was made (barracuda, #3514)
+        const amendedSince =
           invoice?.documentType === "FINAL_INVOICE" &&
-          invoice.linesFromQuoteVersionId &&
-          quote?.acceptedVersionId &&
-          quote.acceptedVersionId !== invoice.linesFromQuoteVersionId
+          !invoice.linesFromQuoteVersionId &&
+          (await tx.quoteAcceptance.count({
+            where: {
+              quoteId,
+              source: "AMENDMENT",
+              createdAt: { gt: invoice.createdAt },
+            },
+          })) > 0;
+        if (
+          amendedSince ||
+          (invoice?.documentType === "FINAL_INVOICE" &&
+            invoice.linesFromQuoteVersionId &&
+            quote?.acceptedVersionId &&
+            quote.acceptedVersionId !== invoice.linesFromQuoteVersionId)
         )
           return {
             quoteAmended: {
-              quoteNumber: quote.quoteNumber,
-              versionNumber: quote.acceptedVersion?.versionNumber ?? 0,
+              quoteNumber: quote?.quoteNumber ?? "",
+              versionNumber: quote?.acceptedVersion?.versionNumber ?? 0,
             },
           };
       }

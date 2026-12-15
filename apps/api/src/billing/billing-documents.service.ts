@@ -43,6 +43,7 @@ import {
   quoteAmendedNotice,
   finalLinesSource,
   type FinalDraftLine,
+  type QuoteBasis,
 } from "./billing-final-lines.js";
 import type { BillingDocumentDraftDto } from "./dto/billing-document-draft.dto.js";
 
@@ -69,11 +70,7 @@ export class BillingDocumentsService {
       advance.proformaInvoiceId,
     );
     // AZ AJÁNLATOT A VÁZLAT ÓTA MÓDOSÍTOTTÁK (2026-12-15): ez megelőz minden mást, mert a tételek egy régebbi verzióból valók
-    if (
-      basis &&
-      row.linesFromQuoteVersionId &&
-      row.linesFromQuoteVersionId !== basis.versionId
-    )
+    if (basis && finalDraftStale(row, basis))
       return quoteAmendedNotice(basis.quoteNumber, basis.versionNumber);
     return finalInvoiceNoticeOf(finalLinesSource(basis));
   }
@@ -742,3 +739,16 @@ const FINAL_ONLY_FROM_ADVANCE =
 /** Az OS-ben kiállított sztornója van-e (a kapcsolat előtti sorokon hiányzik). */
 const stornoed = (row: BillingDocumentRow) =>
   (row.correctionInvoices ?? []).some((storno) => storno.status === "ISSUED");
+
+/**
+ * EGY VÉGSZÁMLA-VÁZLAT ELAVULT-E AZ AJÁNLATHOZ KÉPEST: a tételei egy régebbi verzióból valók (`linesFromQuoteVersionId`), vagy (egy e
+ * mező előtti vázlatnál, barracuda #3514) a létrehozása UTÁN módosították az ajánlatot. Ugyanez a szabály áll a kiállítás foglalásán.
+ */
+export function finalDraftStale(
+  row: { linesFromQuoteVersionId: string | null; createdAt: Date },
+  basis: Pick<QuoteBasis, "versionId" | "lastAmendedAt">,
+): boolean {
+  if (row.linesFromQuoteVersionId)
+    return row.linesFromQuoteVersionId !== basis.versionId;
+  return Boolean(basis.lastAmendedAt && basis.lastAmendedAt > row.createdAt);
+}

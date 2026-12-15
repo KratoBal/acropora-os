@@ -313,6 +313,7 @@ describe("a final invoice from an advance", () => {
       quoteNumber: "AJ-2026-0015",
       versionId: "v2",
       versionNumber: 2,
+      amended: false,
       percent: d(percent),
       otherProformaMilestones,
       items: names.map((name) => ({
@@ -393,6 +394,7 @@ describe("a final invoice from an advance", () => {
         ...basis("100", ["Akvárium", "Szűrő"]),
         versionId: "v3",
         versionNumber: 3,
+        amended: true,
         items: [
           {
             name: "Akvárium",

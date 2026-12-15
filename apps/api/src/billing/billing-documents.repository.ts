@@ -371,6 +371,13 @@ export class BillingDocumentsRepository {
           proformaInvoiceId: { not: null },
         },
       });
+    // a különbözet-sor csak elfogadás után MÓDOSÍTOTT ajánlatnál jár (S1: AMENDMENT elfogadás)
+    const lastAmendment = await this.database.quoteAcceptance.findFirst({
+      where: { quoteId: milestone.version.quoteId, source: "AMENDMENT" },
+      orderBy: { createdAt: "desc" },
+      select: { createdAt: true },
+    });
+    const amended = lastAmendment !== null;
     const acceptance = await this.database.quoteAcceptance.findFirst({
       where: {
         quoteId: milestone.version.quoteId,
@@ -398,6 +405,8 @@ export class BillingDocumentsRepository {
         percent: milestone.percent,
         versionId: milestone.versionId,
         versionNumber: milestone.version.versionNumber,
+        amended,
+        lastAmendedAt: lastAmendment?.createdAt ?? null,
         quote: milestone.version.quote,
         otherProformaMilestones,
       },
