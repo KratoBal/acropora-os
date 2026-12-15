@@ -423,15 +423,18 @@ export class BillingDocumentIssueService {
       throw error;
     }
 
-    if (
-      !(await this.repository.claim({
-        id,
-        expectedUpdatedAt: new Date(expectedUpdatedAt),
-        actorUserId: user.id,
-      }))
-    )
+    const claimed = await this.repository.claim({
+      id,
+      expectedUpdatedAt: new Date(expectedUpdatedAt),
+      actorUserId: user.id,
+    });
+    if (claimed === "stale")
       throw new ConflictException(
         "A vázlatot időközben mentették vagy már kiállítják: töltsd újra, és nézd meg, mi változott.",
+      );
+    if (claimed !== "ok")
+      throw new ConflictException(
+        `A(z) ${claimed.quoteAmended.quoteNumber} ajánlatot a vázlat óta módosították (most v${claimed.quoteAmended.versionNumber}): előbb frissítsd a tételeket az ajánlatból.`,
       );
 
     // A FOGLALÁS UTÁN MÉG EGYSZER (barracuda, #1674): a fenti őr és az előleg

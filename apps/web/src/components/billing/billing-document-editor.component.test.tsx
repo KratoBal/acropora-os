@@ -55,6 +55,7 @@ const api = vi.hoisted(() => ({
   storno: vi.fn(),
   stornoPdf: vi.fn(),
   deleteDraft: vi.fn(),
+  refreshFinalLines: vi.fn(),
 }));
 vi.mock("@/lib/api/billing-documents", () => ({ billingDocumentsApi: api }));
 
@@ -2207,6 +2208,53 @@ describe("BillingDocumentEditor", () => {
     expect(screen.getByText(/E-ELO-1 előleget/)).toBeInTheDocument();
     // a magyarázat a felület sávja, NEM a számlán nyomtatott megjegyzés
     expect(screen.queryByDisplayValue(/több előleg-mérföldkö/)).toBeNull();
+  });
+
+  // 2026-12-15 (árajánlat S2): a final draft made before the quote was amended. WHAT TURNS THIS RED: the page not saying the lines are old,
+  // or a refresh that is not offered, not sent with the loaded state, or whose answer does not replace the page.
+  it("a final draft older than the quote's amendment says so, and the refresh rebuilds it from the quote", async () => {
+    const stale = {
+      ...detailFrom(
+        {
+          documentType: "FINAL_INVOICE",
+          invoiceFormat: "ELECTRONIC",
+          currency: "HUF",
+          language: "hu",
+          lines: [],
+          note: null,
+        },
+        "fin-4",
+      ),
+      deductedAdvance: { id: "adv-1", number: "E-ELO-1", grossAmount: null },
+      finalInvoiceNotice: {
+        code: "QUOTE_AMENDED",
+        message:
+          "A(z) AJ-2026-0015 ajánlatot a vázlat óta módosították (most v3). A tételeket frissítsd az ajánlatból.",
+      },
+    };
+    api.detail.mockReset().mockResolvedValue(stale);
+    api.refreshFinalLines.mockReset().mockResolvedValue({
+      ...stale,
+      updatedAt: "2026-12-15T15:00:00.000Z",
+      finalInvoiceNotice: null,
+    });
+    render(<BillingDocumentEditor documentId="fin-4" />);
+    expect(
+      await screen.findByText("Az ajánlat a vázlat óta módosult"),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Tételek frissítése az ajánlatból" }),
+    );
+    await waitFor(() =>
+      expect(api.refreshFinalLines).toHaveBeenCalledWith(
+        "token-1",
+        "fin-4",
+        stale.updatedAt,
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText("Az ajánlat a vázlat óta módosult")).toBeNull(),
+    );
   });
 
   it("a final draft without the notice keeps the 'full price' sentence and shows no band", async () => {

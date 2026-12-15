@@ -18,6 +18,9 @@ import { integrationDatabaseGate } from "../common/integration-database.js";
 import { configureApp } from "../app.configuration.js";
 import { PermissionGuard } from "../auth/guards/permission.guard.js";
 import { MARKER_FILE } from "../service-assets/document-store/filesystem-document-store.js";
+import { BillingDocumentIssueRepository } from "../billing/billing-document-issue.repository.js";
+import { BillingDocumentsRepository } from "../billing/billing-documents.repository.js";
+import { BillingDocumentsService } from "../billing/billing-documents.service.js";
 import { QUOTE_DOCUMENT_ENV } from "./quote-publish.service.js";
 import { QuotesModule } from "./quotes.module.js";
 
@@ -426,6 +429,136 @@ describe(
       });
       const reopened = await publish(q.quoteId, v2);
       assert.equal(reopened.status, 200, JSON.stringify(reopened.body));
+    });
+
+    // S2 (Balázs, 2026-12-15 12:17 UTC): the items added after the proforma go onto the final invoice; a final draft made before an
+    // amendment is stale, said on the page, refused at the issue, and rebuilt by the refresh. WHAT TURNS THIS RED: a 100% final invoice
+    // without the added item, a stale draft that issues, or a refresh that loses the change line.
+    it("a 100% milestone: the final draft after an amendment carries a difference line; a draft made before it is stale until refreshed", async () => {
+      const c = await customer("s2");
+      const q = await acceptedQuote("s2", [{ name: "Kivitelezés" }], {
+        customerId: c,
+        milestones: [["Teljes", 100]],
+      });
+      const [m] = await milestonesOf(q.versionId);
+      const prepared = await request(
+        `/quotes/${q.quoteId}/milestones/${m!.id}/proforma-draft`,
+        "POST",
+        {},
+      );
+      assert.equal(prepared.status, 200, JSON.stringify(prepared.body));
+      const proformaId = prepared.body!.invoiceId as string;
+      invoiceIds.push(proformaId);
+      await prisma.invoice.update({
+        where: { id: proformaId },
+        data: { status: "ISSUED", invoiceNumber: `AM-D-${suffix}` },
+      });
+      const user = {
+        id: actorId,
+        email: `quote-amend-${suffix}@example.test`,
+        displayName: "Quote amendment test",
+        role: "ADMIN",
+        customerId: null,
+        supplierId: null,
+        permissions: ALL,
+      } as AuthenticatedUser;
+      const billing = new BillingDocumentsService(
+        new BillingDocumentsRepository(),
+      );
+      const advance = await billing.advanceFromProforma(proformaId, user);
+      invoiceIds.push(advance.id);
+      await prisma.invoice.update({
+        where: { id: advance.id },
+        data: { status: "ISSUED", invoiceNumber: `AM-E2-${suffix}` },
+      });
+      // the final draft made BEFORE the amendment: the proforma's lines, from v1
+      const before = await billing.finalFromAdvance(advance.id, user);
+      invoiceIds.push(before.id);
+      assert.equal(before.finalInvoiceNotice ?? null, null);
+
+      // the amendment: one more line, published
+      const v2 = await openDraft(q.quoteId);
+      const block = await prisma.quoteBlock.findFirstOrThrow({
+        where: { versionId: v2 },
+      });
+      await prisma.quoteItem.create({
+        data: {
+          versionId: v2,
+          blockId: block.id,
+          position: 5,
+          source: "STANDALONE",
+          name: "Pótlólag kért szűrő",
+          quantity: "2",
+          unit: "db",
+          unitNetPrice: "2500",
+          vatRatePercent: "27",
+          isOptional: false,
+        },
+      });
+      const published = await publish(q.quoteId, v2);
+      assert.equal(published.status, 200, JSON.stringify(published.body));
+
+      const stale = await billing.detail(before.id);
+      assert.equal(stale.finalInvoiceNotice?.code, "QUOTE_AMENDED");
+      const claim = await new BillingDocumentIssueRepository().claim({
+        id: before.id,
+        expectedUpdatedAt: new Date(stale.updatedAt),
+        actorUserId: actorId,
+      });
+      assert.deepEqual(
+        typeof claim === "object" ? claim.quoteAmended.versionNumber : claim,
+        2,
+        "STALE-CLAIM",
+      );
+
+      // a draft from before the version column (barracuda, #3514): stale too, because the amendment came after it was made
+      await prisma.invoice.update({
+        where: { id: before.id },
+        data: { linesFromQuoteVersionId: null },
+      });
+      const legacy = await billing.detail(before.id);
+      assert.equal(
+        legacy.finalInvoiceNotice?.code,
+        "QUOTE_AMENDED",
+        "LEGACY-NOTICE",
+      );
+      const legacyClaim = await new BillingDocumentIssueRepository().claim({
+        id: before.id,
+        expectedUpdatedAt: new Date(legacy.updatedAt),
+        actorUserId: actorId,
+      });
+      assert.equal(typeof legacyClaim, "object", "LEGACY-CLAIM");
+
+      const refreshed = await billing.refreshFinalLines(
+        before.id,
+        legacy.updatedAt,
+      );
+      assert.deepEqual(
+        [
+          refreshed.finalInvoiceNotice ?? null,
+          refreshed.lines.map((l) => [
+            l.description.startsWith("Módosítás a díjbekérő óta")
+              ? "CHANGE"
+              : "PROFORMA",
+            Number(l.unitNet),
+            Number(l.vatRatePercent),
+          ]),
+        ],
+        [
+          null,
+          [
+            ["PROFORMA", 10000, 27],
+            ["CHANGE", 5000, 27],
+          ],
+        ],
+        "REFRESHED",
+      );
+      const claimed = await new BillingDocumentIssueRepository().claim({
+        id: before.id,
+        expectedUpdatedAt: new Date(refreshed.updatedAt),
+        actorUserId: actorId,
+      });
+      assert.equal(claimed, "ok", "CLAIM-AFTER-REFRESH");
     });
 
     it("a quote with a partner order is not amended", async () => {

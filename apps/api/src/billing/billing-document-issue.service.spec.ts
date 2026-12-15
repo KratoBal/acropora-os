@@ -244,7 +244,7 @@ function setup(
   const repository = {
     claim: async () => {
       calls.claim++;
-      return options.claim ?? true;
+      return options.claim === false ? ("stale" as const) : ("ok" as const);
     },
     markIssued: async (input: unknown) => {
       calls.issued.push(input);
