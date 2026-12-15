@@ -49,6 +49,21 @@ export function nativeSchemeFor(
 }
 
 /**
+ * A NATÍV STÍLUS BEÁLLÍTÁSA, CSAK AHOL VAN MIT (kártya 90fa37fb). A react-native-web `Appearance`-ében nincs `setColorScheme`
+ * (2026-12-06 óta, a #3247 óta): a hívás a webes buildben `TypeError`-t dobott a gyökér-layoutban, és az egész oldal üres maradt.
+ * A telefonon nem változik semmi (ott a függvény létezik); a webes export (a képernyőképek eszköze) újra renderel. Visszaadja,
+ * hogy beállította-e.
+ */
+export function applyNativeScheme(
+  appearance: { setColorScheme?: (scheme: ColorScheme | "unspecified") => void },
+  preference: ThemePreference | null,
+): boolean {
+  if (typeof appearance.setColorScheme !== "function") return false;
+  appearance.setColorScheme(nativeSchemeFor(preference));
+  return true;
+}
+
+/**
  * AZ ÁLLAPOTSÁV IKONJAINAK STÍLUSA A HATÁLYOS SÉMÁBÓL (task t-20261206-expo-sdk58, a 21:56-os telefonos próba: a kezdőlapon
  * a javítás hatott, de egy képernyőre lépve az óra eltűnt).
  *
