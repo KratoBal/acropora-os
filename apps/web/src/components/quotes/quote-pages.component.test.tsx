@@ -1092,7 +1092,7 @@ describe("Az ajánlat kimenetele (P4a)", () => {
     expect(await screen.findByText("Versenytárs")).toBeTruthy();
   });
 
-  it("elfogadott ajánlatnál csak a visszavonás marad, és az indoklást kér", async () => {
+  it("elfogadott ajánlatnál nincs elutasítás, de új verzió nyitható (módosítás, 2026-12-15); a visszavonás indoklást kér", async () => {
     api.detail.mockResolvedValue(
       quote([published()], {
         status: "ACCEPTED",
@@ -1102,11 +1102,17 @@ describe("Az ajánlat kimenetele (P4a)", () => {
     );
     api.revokeAcceptance.mockResolvedValue(quote([published()]));
     render(<QuoteDetailPage quoteId="q1" />);
+    // the amendment: an accepted quote gets a new version until its invoice
+    expect(
+      await screen.findByRole("button", { name: "Új verzió" }),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Elfogadás rögzítése" }),
+    ).toBeNull();
     fireEvent.click(
       await screen.findByRole("button", { name: "Elfogadás visszavonása" }),
     );
     expect(queryMoreItem("Elutasítás")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Új verzió" })).toBeNull();
     const submit = screen.getByRole("button", {
       name: "Visszavonom az elfogadást",
     });
