@@ -331,6 +331,19 @@ type WebshopTemplateFacts =
     }
   | {
       /**
+       * THE OLD SHOP CLOSES (V1 K6, slice 3; commerce task commerce-vevo-migracio): the mail to a customer moved over from the UNAS
+       * who has not signed in to the new shop yet. It carries NO reset token (Medusa's lives a fixed 15 minutes, and this mail is
+       * read days later): the link is the storefront's "Elfelejtett jelszó" page, where the customer asks for a fresh one, and the
+       * day the old shop closes. No order behind it: `order_created_at` and `order_view_url` are null. The text is a proposal, Balázs
+       * approves it; the shop sends it only behind its own switch.
+       */
+      readonly template: "unas-closing";
+      readonly forgot_password_url: string;
+      /** the day the old shop closes, an ISO date or date-time */
+      readonly closes_at: string;
+    }
+  | {
+      /**
        * Google sign-in's confirmation link (commerce card 28d69de0, slice 3):
        * a Google address the shop cannot take as proof of a mailbox (anything
        * but gmail) is tied to the existing account only after this link is
@@ -421,6 +434,7 @@ export const WEBSHOP_MAIL_KEYS = {
   "withdrawal-received": "WEBSHOP_WITHDRAWAL_RECEIVED",
   "newsletter-confirm": "WEBSHOP_NEWSLETTER_CONFIRM",
   "password-reset": "WEBSHOP_PASSWORD_RESET",
+  "unas-closing": "WEBSHOP_UNAS_CLOSING",
   "google-link-confirm": "WEBSHOP_GOOGLE_LINK_CONFIRM",
   "google-linked": "WEBSHOP_GOOGLE_LINKED",
   "stock-alert-confirm": "WEBSHOP_STOCK_ALERT_CONFIRM",
@@ -1287,6 +1301,15 @@ function templateContent(
         blocks: {},
       };
 
+    case "unas-closing":
+      return {
+        values: {
+          elfelejtett_jelszo_link: facts.forgot_password_url,
+          regi_bolt_megszunik: mailDay(facts.closes_at, locale),
+        },
+        blocks: {},
+      };
+
     case "google-link-confirm":
       return {
         values: {
@@ -1506,6 +1529,14 @@ export const WEBSHOP_MAIL_SAMPLE_FACTS: Readonly<
     template: "password-reset",
     reset_url: "https://shop.example/hu/uj-jelszo?token=minta",
     valid_minutes: 15,
+  },
+  "unas-closing": {
+    ...SAMPLE_COMMON,
+    order_created_at: null,
+    order_view_url: null,
+    template: "unas-closing",
+    forgot_password_url: "https://shop.example/hu/elfelejtett-jelszo",
+    closes_at: "2027-02-15",
   },
   "google-link-confirm": {
     ...SAMPLE_COMMON,
@@ -1975,6 +2006,22 @@ function parseTemplateFacts(
       if (!subject_label)
         throw new FactsError("facts.subject_label: nem lehet üres");
       return { template, ...links, subject_label };
+    }
+    case "unas-closing": {
+      // the link goes into an href: a clean https address or the mail is refused (422), never sent without it
+      const forgot_password_url = safeOrderViewUrl(f.forgot_password_url);
+      if (!forgot_password_url)
+        throw new FactsError(
+          "facts.forgot_password_url: tiszta https cím kell",
+        );
+      // the day the old shop closes: a real date (the mail names it), not a free text
+      const closes_at = str(f.closes_at, "facts.closes_at");
+      if (
+        !/^\d{4}-\d{2}-\d{2}/.test(closes_at) ||
+        Number.isNaN(new Date(closes_at).getTime())
+      )
+        throw new FactsError("facts.closes_at: ISO dátum kell");
+      return { template, forgot_password_url, closes_at };
     }
     case "password-reset": {
       // the link goes into an href: a clean https address or the mail is refused (422), never sent without it

@@ -336,6 +336,67 @@ describe("renderWebshopMail", () => {
     if (hour.ok) assert.match(hour.text, /1 óra múlva lejár/);
   });
 
+  it("the old shop's closing: the button leads to the forgot-password page, the closing day is said, no token anywhere, in both languages (V1 K6, slice 3)", () => {
+    const facts: WebshopMailFacts = {
+      template: "unas-closing",
+      customer_name: "Kiss Anna",
+      order_created_at: null,
+      order_view_url: null,
+      forgot_password_url: "https://shop.example/hu/elfelejtett-jelszo",
+      closes_at: "2027-02-15",
+    };
+    const hu = renderWebshopMail(template("WEBSHOP_UNAS_CLOSING"), facts);
+    assert.equal(hu.ok, true);
+    if (!hu.ok) return;
+    assert.equal(
+      hu.subject,
+      "Megújult az Acropora webáruháza: állíts be jelszót",
+    );
+    assert.match(
+      hu.html,
+      /<a href="https:\/\/shop\.example\/hu\/elfelejtett-jelszo"[^>]*>Jelszó beállítása<\/a>/,
+    );
+    assert.match(hu.text, /a régi bolt 2027\. február 15\. megszűnik/);
+    assert.doesNotMatch(hu.html, /ACROPORABLOCK|\{\{|token=/);
+    const en = renderWebshopMail(template("WEBSHOP_UNAS_CLOSING_EN"), {
+      ...facts,
+      locale: "en",
+    });
+    assert.equal(en.ok, true);
+    if (!en.ok) return;
+    assert.equal(
+      en.subject,
+      "The Acropora webshop has moved: set your password",
+    );
+    assert.match(en.text, /the old shop closes on 15 February 2027\./);
+    assert.match(en.html, />Set your password<\/a>/);
+  });
+
+  it("the old shop's closing is refused without a clean https link or a real date: a mail without them is never sent", () => {
+    const base = {
+      customer_name: null,
+      order_created_at: null,
+      order_view_url: null,
+      locale: "hu",
+      forgot_password_url: "https://shop.example/hu/elfelejtett-jelszo",
+      closes_at: "2027-02-15",
+    };
+    assert.equal(parseWebshopMailFacts("unas-closing", base).ok, true);
+    for (const bad of [
+      { forgot_password_url: "http://shop.example/hu/elfelejtett-jelszo" },
+      { forgot_password_url: "javascript:alert(1)" },
+      { forgot_password_url: "" },
+      { closes_at: "jövő hónapban" },
+      { closes_at: "2027-13-45" },
+      { closes_at: "" },
+    ])
+      assert.equal(
+        parseWebshopMailFacts("unas-closing", { ...base, ...bad }).ok,
+        false,
+        JSON.stringify(bad),
+      );
+  });
+
   it("Google sign-in's confirmation: the button connects, the link's lifetime and 'do not click if it was not you' are said, in both languages (commerce card 28d69de0, slice 3)", () => {
     const facts: WebshopMailFacts = {
       template: "google-link-confirm",

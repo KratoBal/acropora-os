@@ -214,6 +214,14 @@ const RAW: Readonly<
       `<p>Ha később nem kérsz több levelet, itt bármikor leiratkozhatsz: <a href="{{hirlevel_leiratkozo_link}}">leiratkozás</a>.</p>`,
     ].join(""),
   },
+  WEBSHOP_UNAS_CLOSING: {
+    subject: "Megújult az Acropora webáruháza: állíts be jelszót",
+    bodyHtml: [
+      `<p>Az Acropora webáruháza új rendszerre költözött, és a régi bolt ${v("regi_bolt_megszunik")} megszűnik. A fiókodat és a címeidet áthoztuk, a régi jelszavadat viszont biztonsági okból nem.</p>`,
+      `<p data-cta=""><a href="{{elfelejtett_jelszo_link}}">Jelszó beállítása</a></p>`,
+      "<p>Az „Elfelejtett jelszó” oldalon add meg az e-mail-címedet, és küldünk egy linket, amellyel új jelszót állíthatsz be.</p>",
+    ].join(""),
+  },
   WEBSHOP_PASSWORD_RESET: {
     subject: "Új jelszó beállítása",
     bodyHtml: [
@@ -417,6 +425,14 @@ const RAW_EN: typeof RAW = {
       `<p data-cta=""><a href="{{hirlevel_megerosito_link}}">Confirm subscription</a></p>`,
       `<p>The link works until ${v("megerosites_lejarat")}. If you did not subscribe, there is nothing to do: without a confirmation, no newsletter goes to your address.</p>`,
       `<p>If you no longer want our mails later, you can leave at any time here: <a href="{{hirlevel_leiratkozo_link}}">unsubscribe</a>.</p>`,
+    ].join(""),
+  },
+  WEBSHOP_UNAS_CLOSING: {
+    subject: "The Acropora webshop has moved: set your password",
+    bodyHtml: [
+      `<p>The Acropora webshop has moved to a new system, and the old shop closes on ${v("regi_bolt_megszunik")}. We brought your account and your addresses over, but not your old password, for safety.</p>`,
+      `<p data-cta=""><a href="{{elfelejtett_jelszo_link}}">Set your password</a></p>`,
+      '<p>On the "Forgot password" page, give your e-mail address and we will send you a link to set a new password.</p>',
     ].join(""),
   },
   WEBSHOP_PASSWORD_RESET: {
