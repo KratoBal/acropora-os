@@ -9,9 +9,13 @@ export type QuotePriceDisplay = "NET" | "GROSS" | "BOTH";
 /** #1582 P4a: how the customer's yes reached us (the public link is P4b). */
 export type QuoteAcceptanceSourceValue =
   "PHONE" | "EMAIL" | "IN_PERSON" | "OTHER_MANUAL";
-/** Where a recorded acceptance came from: by hand, or the public link (P4b). */
+/**
+ * Where a recorded acceptance came from: by hand, the public link (P4b), or an
+ * amendment of an accepted quote, which carries the acceptance over without a
+ * new yes from the customer (2026-12-15).
+ */
 export type QuoteAcceptanceRecordedSource =
-  QuoteAcceptanceSourceValue | "PUBLIC_LINK";
+  QuoteAcceptanceSourceValue | "PUBLIC_LINK" | "AMENDMENT";
 export type QuoteCloseReasonValue =
   | "PRICE"
   | "COMPETITOR"
