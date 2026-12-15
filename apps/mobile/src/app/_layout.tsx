@@ -19,7 +19,7 @@ import { MessagesBadgeSync } from "@/components/messages/MessagesBadge";
 import { usePushNavigation } from "@/lib/notifications/usePushNavigation";
 import { queryClient } from "@/lib/query-client";
 import {
-  nativeSchemeFor,
+  applyNativeScheme,
   statusBarStyleFor,
 } from "@/lib/theme/theme-preference";
 import { useAppTheme } from "@/lib/theme/useAppTheme";
@@ -63,7 +63,7 @@ export default function RootLayout() {
    * választásához kötjük; "system" esetén "unspecified", a rendszer állását követi (lásd `nativeSchemeFor`).
    */
   useEffect(() => {
-    Appearance.setColorScheme(nativeSchemeFor(preference));
+    applyNativeScheme(Appearance, preference);
   }, [preference]);
 
   // Checked before anything else mounts. A missing or unreadable server
