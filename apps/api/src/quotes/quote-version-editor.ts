@@ -23,6 +23,7 @@ import {
 
 import { isPrismaUniqueConstraintViolation } from "../common/prisma-error.util.js";
 import { nextLocalProductSku } from "../products/local-product-sku.js";
+import { assertAmendable } from "./quote-amendment.js";
 import {
   NO_COST,
   snapshotCost,
@@ -57,8 +58,16 @@ type Tx = Prisma.TransactionClient;
 
 const LOCAL_SKU_ATTEMPTS = 3;
 
-/** A quote in these states can still get a new draft version or draft edits. */
-const EDITABLE_QUOTE_STATUSES = new Set(["DRAFT", "SENT", "POSTPONED"]);
+/**
+ * A quote in these states can still get a new draft version or draft edits.
+ * An ACCEPTED one too, until its invoice (`quote-amendment.ts`).
+ */
+const EDITABLE_QUOTE_STATUSES = new Set([
+  "DRAFT",
+  "SENT",
+  "POSTPONED",
+  "ACCEPTED",
+]);
 
 /** Kinds that may hold customer items. */
 const ITEM_KINDS = new Set<QuoteBlockKindValue>(["SECTION", "OPTIONS"]);
@@ -78,6 +87,7 @@ async function lockDraft(tx: Tx, quoteId: string, versionId: string) {
   if (!quote.length) throw new NotFoundException("Az ajánlat nem található.");
   if (!EDITABLE_QUOTE_STATUSES.has(quote[0]!.status))
     throw new ConflictException("Lezárt ajánlat nem szerkeszthető.");
+  await assertAmendable(tx, quoteId);
   const version = await tx.$queryRaw<Array<{ status: string }>>(
     Prisma.sql`SELECT "status" FROM "QuoteVersion" WHERE "id" = ${versionId} AND "quoteId" = ${quoteId} FOR UPDATE`,
   );
@@ -205,6 +215,8 @@ export async function copyVersionContent(
           unitNetPrice: item.unitNetPrice,
           vatRatePercent: item.vatRatePercent,
           isOptional: item.isOptional,
+          // an amendment carries the chosen optional items over by this
+          copiedFromItemId: item.id,
         },
         select: { id: true },
       });
@@ -271,6 +283,7 @@ export class QuoteVersionEditor {
         throw new ConflictException(
           "Lezárt ajánlathoz nem nyitható új verzió.",
         );
+      await assertAmendable(tx, quoteId);
       const versions = await tx.quoteVersion.findMany({
         where: { quoteId },
         orderBy: { versionNumber: "desc" },

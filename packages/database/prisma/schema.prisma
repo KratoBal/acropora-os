@@ -11724,6 +11724,10 @@ enum QuoteAcceptanceSource {
   OTHER_MANUAL
   /// P4b: the customer accepted on the public link
   PUBLIC_LINK
+  /// The quote was amended after its acceptance (Balázs, 2026-12-15): the
+  /// acceptance carries over to the new version without a new yes from the
+  /// customer. The earlier acceptance stays, revoked, as the record of the yes.
+  AMENDMENT
 }
 
 enum QuoteSnippetKind {
@@ -11846,6 +11850,11 @@ model QuoteItem {
   /// kiválthat (Luca 2026-11-27: alternatívák); ezek kizárják egymást: az elfogadásnál közülük legfeljebb egy lehet kiválasztva (az alkalmazás őrzi).
   /// Hogy a kiváltott nem opcionális, azt is az alkalmazás őrzi.
   replacesItemId String?
+  /// The item of the earlier version this one was copied from (a new version's
+  /// deep copy). An amendment of an accepted quote carries the customer's
+  /// chosen optional items over by it. No foreign key: a plain trace, never
+  /// read across quotes.
+  copiedFromItemId String?
   replacesItem   QuoteItem?      @relation("QuoteItemReplaces", fields: [replacesItemId, versionId], references: [id, versionId], onDelete: Restrict)
   replacedBy     QuoteItem[]     @relation("QuoteItemReplaces")
   version        QuoteVersion    @relation(fields: [versionId], references: [id], onDelete: Restrict)
