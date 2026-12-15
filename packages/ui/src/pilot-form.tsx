@@ -100,7 +100,7 @@ export function PilotField({
             <span className="sr-only"> (kötelező)</span>
           </>
         ) : (
-          <span className="ml-1.5 text-xs font-normal text-pilot-grey-400">
+          <span className="ml-1.5 text-xs font-normal text-pilot-grey-600">
             (nem kötelező)
           </span>
         )}
