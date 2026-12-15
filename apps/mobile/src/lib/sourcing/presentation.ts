@@ -268,14 +268,32 @@ export function parseForint(value: string): number | null | undefined {
   return /^\d{1,10}$/.test(digits) ? Number(digits) : undefined;
 }
 
-/** What the quick entry sends: a linked customer, or the typed name; a phone number goes to the phone too. */
+/** A typed piece count: a whole number from 1 to 100 000 (the server's bound); `undefined` for anything else, empty included. */
+export function parseQuantity(value: string): number | undefined {
+  const digits = value.trim();
+  if (!/^\d{1,6}$/.test(digits)) return undefined;
+  const count = Number(digits);
+  return count >= 1 && count <= 100_000 ? count : undefined;
+}
+
+/** One item row of the quick entry, after parsing (beszerzes-kep: several items, each with its count). */
+export interface SourcingCreateItemForm {
+  what: string;
+  quantity: number;
+  quotedPrice: number | null;
+  purchasePrice: number | null;
+}
+
+/**
+ * What the quick entry sends: a linked customer, or the typed name; a phone number goes to the phone too. The items go in
+ * the form's order: the server numbers them in that order, so the created request's item `i` is the form's row `i` (its
+ * photos go there after the create).
+ */
 export function sourcingCreateInput(form: {
   customer: SourcingCustomerMatch | null;
   who: string;
-  what: string;
   channel: SourcingRequestChannel;
-  quotedPrice: number | null;
-  purchasePrice: number | null;
+  items: readonly SourcingCreateItemForm[];
 }): CreateSourcingRequestInput {
   const who = form.who.trim();
   const phone = !form.customer && looksLikePhone(who) ? who : null;
@@ -284,13 +302,12 @@ export function sourcingCreateInput(form: {
     ...(form.customer
       ? { customerId: form.customer.id }
       : { contactName: who, contactPhone: phone }),
-    items: [
-      {
-        description: form.what.trim(),
-        quotedPrice: form.quotedPrice,
-        purchasePrice: form.purchasePrice,
-      },
-    ],
+    items: form.items.map((item) => ({
+      description: item.what.trim(),
+      quantity: item.quantity,
+      quotedPrice: item.quotedPrice,
+      purchasePrice: item.purchasePrice,
+    })),
   };
 }
 

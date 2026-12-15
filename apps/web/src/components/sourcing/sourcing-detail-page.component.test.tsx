@@ -29,6 +29,11 @@ const api = vi.hoisted(() => ({
   addItem: vi.fn(),
   updateHeader: vi.fn(),
   ownerOptions: vi.fn(),
+  photos: vi.fn(),
+  uploadItemPhotos: vi.fn(),
+  deleteItemPhoto: vi.fn(),
+  itemPhoto: vi.fn(),
+  itemPhotoThumbnail: vi.fn(),
 }));
 vi.mock("@/lib/api/sourcing-requests", () => ({ sourcingRequestsApi: api }));
 
@@ -58,6 +63,8 @@ beforeEach(() => {
   for (const fn of Object.values(api)) fn.mockReset();
   api.detail.mockResolvedValue(arrived);
   api.changeStatus.mockResolvedValue(arrived);
+  api.photos.mockResolvedValue({ items: [] });
+  api.uploadItemPhotos.mockResolvedValue([]);
 });
 
 describe("the sourcing detail page", () => {
@@ -184,5 +191,34 @@ describe("the sourcing detail page", () => {
       "közben „Értesítettük” állapotba került",
     );
     await waitFor(() => expect(api.detail).toHaveBeenCalledTimes(2));
+  });
+  it("a photo goes to its own item, and the list is read again after it (beszerzes-kep)", async () => {
+    api.detail.mockResolvedValue(
+      sourcingDetail({
+        items: [
+          sourcingItem({ id: "item-1", description: "Zoanthus" }),
+          sourcingItem({ id: "item-2", position: 1, description: "Só" }),
+        ],
+      }),
+    );
+    const { container } = render(<SourcingDetailPage id="sr-1" />);
+    await screen.findByRole("region", { name: "Só" });
+    await waitFor(() => expect(api.photos).toHaveBeenCalledTimes(1));
+    const inputs =
+      container.querySelectorAll<HTMLInputElement>('input[type="file"]');
+    expect(inputs).toHaveLength(2);
+    const file = new File([new Uint8Array([0xff, 0xd8, 0xff])], "so.jpg", {
+      type: "image/jpeg",
+    });
+    fireEvent.change(inputs[1]!, { target: { files: [file] } });
+    await waitFor(() =>
+      expect(api.uploadItemPhotos).toHaveBeenCalledWith(
+        "token-1",
+        "sr-1",
+        "item-2",
+        [file],
+      ),
+    );
+    await waitFor(() => expect(api.photos).toHaveBeenCalledTimes(2));
   });
 });

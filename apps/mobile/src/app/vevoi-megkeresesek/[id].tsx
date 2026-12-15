@@ -3,7 +3,7 @@ import DateTimePicker, {
 } from "@react-native-community/datetimepicker";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Redirect, Stack, useLocalSearchParams } from "expo-router";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -20,12 +20,16 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { SourcingStatusBadge } from "@/components/sourcing/SourcingParts";
+import { SourcingItemPhotos } from "@/components/sourcing/SourcingPhotos";
 import { ApiError } from "@/lib/api/client";
 import {
   addSourcingNote,
   changeSourcingItemStatus,
+  deleteSourcingItemPhoto,
   getSourcingRequest,
+  listSourcingPhotos,
   updateSourcingItem,
+  uploadSourcingItemPhotos,
 } from "@/lib/api/sourcing-requests";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { getSourcingCapabilities } from "@/lib/auth/webshop-authorization";
@@ -106,6 +110,14 @@ export default function SourcingDetailScreen() {
       ) && failureCount < 2,
   });
 
+  // the items' photos (beszerzes-kep): one read for the whole request; a failure here leaves the request readable
+  const photosKey = ["sourcing-requests", "photos", id] as const;
+  const photos = useQuery({
+    queryKey: photosKey,
+    queryFn: () => listSourcingPhotos(id),
+    enabled: Boolean(id && capabilities?.sourcingView),
+  });
+
   if (status !== "authenticated" || !user || !capabilities)
     return <Redirect href="/login" />;
   if (!capabilities.sourcingView) return <Redirect href="/" />;
@@ -179,7 +191,10 @@ export default function SourcingDetailScreen() {
           refreshControl={
             <RefreshControl
               refreshing={detail.isRefetching}
-              onRefresh={() => void detail.refetch()}
+              onRefresh={() => {
+                void detail.refetch();
+                void photos.refetch();
+              }}
               tintColor={tokens.accent}
             />
           }
@@ -235,9 +250,41 @@ export default function SourcingDetailScreen() {
               ) : null}
 
               <Text style={styles.section}>Tételek</Text>
-              {data.items.map((item) => (
+              {photos.isError ? (
+                <Text style={styles.actionError} accessibilityRole="alert">
+                  A tételek képei nem töltődtek be. Húzd le a frissítéshez.
+                </Text>
+              ) : null}
+              {data.items.map((item, index) => (
                 <ItemCard
                   key={item.id}
+                  photos={
+                    <SourcingItemPhotos
+                      requestId={id}
+                      itemId={item.id}
+                      label={`${index + 1}. tétel`}
+                      photos={(photos.data?.items ?? []).filter(
+                        (photo) => photo.itemId === item.id,
+                      )}
+                      canManage={capabilities.sourcingManage}
+                      onUpload={async (files) => {
+                        try {
+                          await uploadSourcingItemPhotos(id, item.id, files);
+                        } finally {
+                          // a batch can fail half way (the server stores one by one): show what did get in
+                          await queryClient.invalidateQueries({
+                            queryKey: photosKey,
+                          });
+                        }
+                      }}
+                      onRemove={async (photo) => {
+                        await deleteSourcingItemPhoto(id, item.id, photo.id);
+                        await queryClient.invalidateQueries({
+                          queryKey: photosKey,
+                        });
+                      }}
+                    />
+                  }
                   item={item}
                   now={now}
                   canManage={capabilities.sourcingManage}
@@ -435,7 +482,10 @@ function ItemCard({
   onOther,
   onClose,
   onStep,
+  photos,
 }: {
+  /** The item's photos block (beszerzes-kep): the screen owns the calls. */
+  photos?: ReactNode;
   item: SourcingRequestItemView;
   now: Date;
   canManage: boolean;
@@ -491,6 +541,7 @@ function ItemCard({
           ) : null}
         </View>
       ) : null}
+      {photos}
       {item.status !== "LOST" ? (
         <StepBar status={item.status} styles={styles} />
       ) : null}

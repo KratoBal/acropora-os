@@ -6,6 +6,7 @@ import {
   formatDaysAgo,
   looksLikePhone,
   parseForint,
+  parseQuantity,
   sourcingCreateInput,
   sourcingDelay,
   sourcingLeadItem,
@@ -144,10 +145,15 @@ describe("the quick entry", () => {
   it("a typed phone goes to the phone and stands as the name; a name stays a name", () => {
     const base = {
       customer: null,
-      what: " Acropora tenuis ",
       channel: "PHONE" as const,
-      quotedPrice: null,
-      purchasePrice: 14000,
+      items: [
+        {
+          what: " Acropora tenuis ",
+          quantity: 1,
+          quotedPrice: null,
+          purchasePrice: 14000,
+        },
+      ],
     };
     expect(sourcingCreateInput({ ...base, who: "+36 30 123 4567" })).toEqual({
       channel: "PHONE",
@@ -156,6 +162,7 @@ describe("the quick entry", () => {
       items: [
         {
           description: "Acropora tenuis",
+          quantity: 1,
           quotedPrice: null,
           purchasePrice: 14000,
         },
@@ -165,6 +172,53 @@ describe("the quick entry", () => {
       sourcingCreateInput({ ...base, who: "Kitalált Péter" }),
     ).toMatchObject({ contactName: "Kitalált Péter", contactPhone: null });
     expect(looksLikePhone("12345")).toBe(false);
+  });
+
+  it("sends every item row in the form's order, each with its own count (beszerzes-kep)", () => {
+    expect(
+      sourcingCreateInput({
+        customer: null,
+        who: "Kitalált Péter",
+        channel: "IN_STORE",
+        items: [
+          {
+            what: "Zoanthus",
+            quantity: 3,
+            quotedPrice: null,
+            purchasePrice: null,
+          },
+          {
+            what: " Kitalált só 25 kg",
+            quantity: 2,
+            quotedPrice: 24000,
+            purchasePrice: null,
+          },
+        ],
+      }).items,
+    ).toEqual([
+      {
+        description: "Zoanthus",
+        quantity: 3,
+        quotedPrice: null,
+        purchasePrice: null,
+      },
+      {
+        description: "Kitalált só 25 kg",
+        quantity: 2,
+        quotedPrice: 24000,
+        purchasePrice: null,
+      },
+    ]);
+  });
+
+  it("reads a typed count from 1 to 100 000, and nothing else", () => {
+    expect(parseQuantity("3")).toBe(3);
+    expect(parseQuantity(" 12 ")).toBe(12);
+    expect(parseQuantity("100000")).toBe(100000);
+    expect(parseQuantity("0")).toBe(undefined);
+    expect(parseQuantity("")).toBe(undefined);
+    expect(parseQuantity("2,5")).toBe(undefined);
+    expect(parseQuantity("100001")).toBe(undefined);
   });
 
   it("reads a typed forint amount, and refuses a decimal", () => {

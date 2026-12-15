@@ -116,10 +116,11 @@ export type DocumentImageVariant = "thumbnail" | "original";
 /**
  * A GYŰJTEMÉNY a gazda alatt: a munkalap, az eszköz és a hibajegy
  * `documents`, az Üzenetek csatolmánya `attachments`
- * (`/messages/attachments/:id`). Alapból `documents`, így a meglévő hívók
- * változatlanok.
+ * (`/messages/attachments/:id`), a vevői megkeresés tételének képei `photos`
+ * (`/sourcing-requests/:id/items/:itemId/photos/:documentId`, beszerzes-kep).
+ * Alapból `documents`, így a meglévő hívók változatlanok.
  */
-export type DocumentCollection = "documents" | "attachments";
+export type DocumentCollection = "documents" | "attachments" | "photos";
 
 export function documentImageSource(input: {
   apiUrl: string;

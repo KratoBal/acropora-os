@@ -4,7 +4,8 @@
  * here: those are mirrors of their own tables and keep their own endpoints.
  */
 // not ORDER: the order's documents are its own table's, mirrored into the store (acrobot 66325)
-export type OwnedDocumentOwnerType = "AQUARIUM" | "PARTNER" | "SUPPLIER";
+export type OwnedDocumentOwnerType =
+  "AQUARIUM" | "PARTNER" | "SUPPLIER" | "SOURCING_REQUEST_ITEM";
 
 import type { IcpDocumentReadSummary } from "./icp-read.js";
 
@@ -57,6 +58,20 @@ export type SupplierDocumentRole = (typeof SUPPLIER_DOCUMENT_ROLES)[number];
  */
 export const PARTNER_DOCUMENT_ROLES = ["CONTRACT", "OTHER"] as const;
 export type PartnerDocumentRole = (typeof PARTNER_DOCUMENT_ROLES)[number];
+
+/**
+ * WHAT A DOCUMENT CAN BE FOR A SOURCING REQUEST'S ITEM (task beszerzes-kep): a photo of what the customer asked for, from the phone or
+ * the web. It belongs to the ITEM, not the request: a customer asks for several things, and a photo shows one of them. Only JPEG and
+ * PNG (the API refuses a PDF here). It lives with the item (HOST_LIFETIME).
+ */
+export const SOURCING_ITEM_DOCUMENT_ROLES = ["PHOTO"] as const;
+export type SourcingItemDocumentRole =
+  (typeof SOURCING_ITEM_DOCUMENT_ROLES)[number];
+
+/** A sourcing item's photo, as the request's photo list returns it: which item it belongs to. */
+export interface SourcingItemPhoto extends OwnedDocumentSummary {
+  itemId: string;
+}
 
 /** An aquarium's document: an ICP_RESULT one also says what became of its reading (`null` when it was never read, absent for other roles). */
 export interface AquariumDocumentSummary extends OwnedDocumentSummary {

@@ -63,6 +63,7 @@ function fakeStore(item?: {
     updateHeader: async () => true,
     addItem: async () => "item-2",
     item: async () => current,
+    itemIds: async () => (current ? ["item-1"] : null),
     updateItem: async (...args) => {
       calls.updatedItems.push(args);
     },

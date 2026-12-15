@@ -14,14 +14,21 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { SourcingPhotoPicker } from "@/components/sourcing/SourcingPhotos";
+import type { PickedFile } from "@/lib/api/picked-image";
 import {
   createSourcingRequest,
   searchSourcingCustomers,
+  uploadSourcingItemPhotos,
 } from "@/lib/api/sourcing-requests";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { getSourcingCapabilities } from "@/lib/auth/webshop-authorization";
 import { sourcingLastChannelStore } from "@/lib/sourcing/last-channel-store";
-import { parseForint, sourcingCreateInput } from "@/lib/sourcing/presentation";
+import {
+  parseForint,
+  parseQuantity,
+  sourcingCreateInput,
+} from "@/lib/sourcing/presentation";
 import {
   SOURCING_REQUEST_CHANNEL_LABELS,
   SOURCING_REQUEST_CHANNELS,
@@ -36,7 +43,28 @@ import { useAppTheme } from "@/lib/theme/useAppTheme";
  * Luca enters a request from home. Three things are required: who (a name or a phone; an existing customer is offered
  * while typing, with `customers.view`), what (one line), and where it came from (big buttons, one tap, the last one used
  * chosen). The prices may wait. "Mentés" opens the new request, "Mentés és új" clears the form for the next one.
+ *
+ * SEVERAL ITEMS, EACH WITH ITS COUNT AND PHOTOS (beszerzes-kep, Luca 2026-12-15): "Tétel hozzáadása" adds a row; a row is
+ * what they ask for, how many (1 by default), the optional prices and the photos (camera or gallery). The photos go after
+ * the create, to the created item of the same row. If one fails, the request is already saved: the form empties (a second
+ * "Mentés" would make it twice) and says which row's photos to add on the request's page.
  */
+interface ItemRow {
+  key: number;
+  what: string;
+  quantity: string;
+  quoted: string;
+  purchase: string;
+  photos: PickedFile[];
+}
+
+/** The server's bound on one request's items. */
+const MAX_ITEMS = 50;
+
+function emptyRow(key: number): ItemRow {
+  return { key, what: "", quantity: "1", quoted: "", purchase: "", photos: [] };
+}
+
 export default function SourcingCreateScreen() {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -48,16 +76,19 @@ export default function SourcingCreateScreen() {
   const [who, setWho] = useState("");
   const [customer, setCustomer] = useState<SourcingCustomerMatch | null>(null);
   const [matches, setMatches] = useState<SourcingCustomerMatch[]>([]);
-  const [what, setWhat] = useState("");
+  const nextKey = useRef(1);
+  const [rows, setRows] = useState<ItemRow[]>([emptyRow(0)]);
   const [channel, setChannel] = useState<SourcingRequestChannel>(
     SOURCING_REQUEST_CHANNELS[0],
   );
-  const [quoted, setQuoted] = useState("");
-  const [purchase, setPurchase] = useState("");
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
+  const [photoProblem, setPhotoProblem] = useState<{
+    requestId: string;
+    lines: string[];
+  } | null>(null);
   const whoRef = useRef<ComponentRef<typeof TextInput>>(null);
 
   useEffect(() => {
@@ -109,15 +140,28 @@ export default function SourcingCreateScreen() {
       </SafeAreaView>
     );
 
-  const quotedPrice = parseForint(quoted);
-  const purchasePrice = parseForint(purchase);
+  const parsed = rows.map((row) => ({
+    row,
+    whatMissing: row.what.trim() === "",
+    quantity: parseQuantity(row.quantity),
+    quotedPrice: parseForint(row.quoted),
+    purchasePrice: parseForint(row.purchase),
+  }));
   const whoMissing = !customer && who.trim() === "";
-  const whatMissing = what.trim() === "";
   const ready =
     !whoMissing &&
-    !whatMissing &&
-    quotedPrice !== undefined &&
-    purchasePrice !== undefined;
+    parsed.every(
+      (item) =>
+        !item.whatMissing &&
+        item.quantity !== undefined &&
+        item.quotedPrice !== undefined &&
+        item.purchasePrice !== undefined,
+    );
+
+  const updateRow = (key: number, change: Partial<ItemRow>) =>
+    setRows((current) =>
+      current.map((row) => (row.key === key ? { ...row, ...change } : row)),
+    );
 
   const save = async (andNew: boolean) => {
     setTried(true);
@@ -125,20 +169,45 @@ export default function SourcingCreateScreen() {
     setBusy(true);
     setError(null);
     setSaved(null);
+    setPhotoProblem(null);
     try {
       const created = await createSourcingRequest(
         sourcingCreateInput({
           customer,
           who,
-          what,
           channel,
-          quotedPrice: quotedPrice ?? null,
-          purchasePrice: purchasePrice ?? null,
+          items: parsed.map((item) => ({
+            what: item.row.what,
+            quantity: item.quantity ?? 1,
+            quotedPrice: item.quotedPrice ?? null,
+            purchasePrice: item.purchasePrice ?? null,
+          })),
         }),
       );
       void sourcingLastChannelStore.set(channel);
+      // the photos, row by row, to the created item of the same row (the server keeps the form's order)
+      const items = [...created.items].sort((a, b) => a.position - b.position);
+      const lines: string[] = [];
+      for (const [index, row] of rows.entries()) {
+        if (!row.photos.length) continue;
+        const item = items[index];
+        try {
+          if (!item) throw new Error("A tétel nem jött létre.");
+          await uploadSourcingItemPhotos(created.id, item.id, row.photos);
+        } catch (cause) {
+          lines.push(
+            `${index + 1}. tétel (${row.what.trim()}): ${
+              cause instanceof Error
+                ? cause.message
+                : "a feltöltés nem sikerült"
+            }`,
+          );
+        }
+      }
       void queryClient.invalidateQueries({ queryKey: ["sourcing-requests"] });
-      if (!andNew) {
+      if (lines.length) {
+        setPhotoProblem({ requestId: created.id, lines });
+      } else if (!andNew) {
         queryClient.setQueryData(
           ["sourcing-requests", "detail", created.id],
           created,
@@ -148,15 +217,16 @@ export default function SourcingCreateScreen() {
           params: { id: created.id },
         });
         return;
+      } else {
+        setSaved(
+          `Mentve: ${customer?.displayName ?? who.trim()}, ${rows
+            .map((row) => row.what.trim())
+            .join(", ")}.`,
+        );
       }
-      setSaved(
-        `Mentve: ${customer?.displayName ?? who.trim()}, ${what.trim()}.`,
-      );
       setWho("");
       setCustomer(null);
-      setWhat("");
-      setQuoted("");
-      setPurchase("");
+      setRows([emptyRow(nextKey.current++)]);
       setTried(false);
       whoRef.current?.focus();
     } catch (cause) {
@@ -260,24 +330,145 @@ export default function SourcingCreateScreen() {
             ) : null}
           </View>
 
-          <View style={styles.field}>
-            <Text style={styles.label}>Mit keres?</Text>
-            <TextInput
-              value={what}
-              onChangeText={setWhat}
-              placeholder="Például: Acropora millepora, 5 cm"
-              placeholderTextColor={tokens.textSecondary}
-              accessibilityLabel="Mit keres a vevő"
-              maxLength={500}
-              style={[
-                styles.input,
-                tried && whatMissing && styles.inputInvalid,
+          {parsed.map((item, index) => (
+            <View
+              key={item.row.key}
+              style={styles.itemRow}
+              accessibilityLabel={`${index + 1}. tétel`}
+            >
+              <View style={styles.itemTop}>
+                <Text style={styles.label}>
+                  {rows.length > 1
+                    ? `${index + 1}. tétel: mit keres?`
+                    : "Mit keres?"}
+                </Text>
+                {rows.length > 1 ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`${index + 1}. tétel törlése`}
+                    disabled={busy}
+                    onPress={() =>
+                      setRows((current) =>
+                        current.filter((row) => row.key !== item.row.key),
+                      )
+                    }
+                    style={({ pressed }) => [
+                      styles.plain,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Text style={styles.secondaryText}>Törlés</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+              <View style={styles.prices}>
+                <TextInput
+                  value={item.row.what}
+                  onChangeText={(value) =>
+                    updateRow(item.row.key, { what: value })
+                  }
+                  placeholder="Például: Acropora millepora, 5 cm"
+                  placeholderTextColor={tokens.textSecondary}
+                  accessibilityLabel={`${index + 1}. tétel: mit keres a vevő`}
+                  maxLength={500}
+                  style={[
+                    styles.input,
+                    styles.flex,
+                    tried && item.whatMissing && styles.inputInvalid,
+                  ]}
+                />
+                <TextInput
+                  value={item.row.quantity}
+                  onChangeText={(value) =>
+                    updateRow(item.row.key, { quantity: value })
+                  }
+                  placeholder="db"
+                  placeholderTextColor={tokens.textSecondary}
+                  accessibilityLabel={`${index + 1}. tétel: mennyiség, darab`}
+                  keyboardType="number-pad"
+                  maxLength={6}
+                  style={[
+                    styles.input,
+                    styles.quantity,
+                    item.quantity === undefined && styles.inputInvalid,
+                  ]}
+                />
+              </View>
+              {tried && item.whatMissing ? (
+                <Text style={styles.invalid}>
+                  Írd le egy sorban, mit keres.
+                </Text>
+              ) : null}
+              {item.quantity === undefined ? (
+                <Text style={styles.invalid}>
+                  A mennyiség egész szám, legalább 1.
+                </Text>
+              ) : null}
+              <View style={styles.prices}>
+                <View style={[styles.field, styles.flex]}>
+                  <Text style={styles.helper}>Vevőnek mondott ár</Text>
+                  <TextInput
+                    value={item.row.quoted}
+                    onChangeText={(value) =>
+                      updateRow(item.row.key, { quoted: value })
+                    }
+                    placeholder="Ft"
+                    placeholderTextColor={tokens.textSecondary}
+                    accessibilityLabel={`${index + 1}. tétel: vevőnek mondott ár, nem kötelező`}
+                    keyboardType="number-pad"
+                    style={[
+                      styles.input,
+                      item.quotedPrice === undefined && styles.inputInvalid,
+                    ]}
+                  />
+                </View>
+                <View style={[styles.field, styles.flex]}>
+                  <Text style={styles.helper}>Beszerzési ár</Text>
+                  <TextInput
+                    value={item.row.purchase}
+                    onChangeText={(value) =>
+                      updateRow(item.row.key, { purchase: value })
+                    }
+                    placeholder="Ft"
+                    placeholderTextColor={tokens.textSecondary}
+                    accessibilityLabel={`${index + 1}. tétel: beszerzési ár, nem kötelező`}
+                    keyboardType="number-pad"
+                    style={[
+                      styles.input,
+                      item.purchasePrice === undefined && styles.inputInvalid,
+                    ]}
+                  />
+                </View>
+              </View>
+              {item.quotedPrice === undefined ||
+              item.purchasePrice === undefined ? (
+                <Text style={styles.invalid}>
+                  Az ár egész forint legyen, például 24 000.
+                </Text>
+              ) : null}
+              <SourcingPhotoPicker
+                label={`${index + 1}. tétel`}
+                files={item.row.photos}
+                disabled={busy}
+                onChange={(photos) => updateRow(item.row.key, { photos })}
+              />
+            </View>
+          ))}
+          {rows.length < MAX_ITEMS ? (
+            <Pressable
+              accessibilityRole="button"
+              disabled={busy}
+              onPress={() =>
+                setRows((current) => [...current, emptyRow(nextKey.current++)])
+              }
+              style={({ pressed }) => [
+                styles.secondary,
+                pressed && styles.pressed,
               ]}
-            />
-            {tried && whatMissing ? (
-              <Text style={styles.invalid}>Írd le egy sorban, mit keres.</Text>
-            ) : null}
-          </View>
+            >
+              <Text style={styles.secondaryText}>+ Tétel hozzáadása</Text>
+            </Pressable>
+          ) : null}
 
           <View style={styles.field}>
             <Text style={styles.label}>Hol jött a kérés?</Text>
@@ -310,50 +501,39 @@ export default function SourcingCreateScreen() {
             </View>
           </View>
 
-          <View style={styles.prices}>
-            <View style={[styles.field, styles.flex]}>
-              <Text style={styles.label}>
-                Vevőnek mondott ár (nem kötelező)
-              </Text>
-              <TextInput
-                value={quoted}
-                onChangeText={setQuoted}
-                placeholder="Ft"
-                placeholderTextColor={tokens.textSecondary}
-                accessibilityLabel="Vevőnek mondott ár, nem kötelező"
-                keyboardType="number-pad"
-                style={[
-                  styles.input,
-                  quotedPrice === undefined && styles.inputInvalid,
-                ]}
-              />
-            </View>
-            <View style={[styles.field, styles.flex]}>
-              <Text style={styles.label}>Beszerzési ár (nem kötelező)</Text>
-              <TextInput
-                value={purchase}
-                onChangeText={setPurchase}
-                placeholder="Ft"
-                placeholderTextColor={tokens.textSecondary}
-                accessibilityLabel="Beszerzési ár, nem kötelező"
-                keyboardType="number-pad"
-                style={[
-                  styles.input,
-                  purchasePrice === undefined && styles.inputInvalid,
-                ]}
-              />
-            </View>
-          </View>
-          {quotedPrice === undefined || purchasePrice === undefined ? (
-            <Text style={styles.invalid}>
-              Az ár egész forint legyen, például 24 000.
-            </Text>
-          ) : null}
-
           {error ? (
             <Text style={styles.error} accessibilityRole="alert">
               {error}
             </Text>
+          ) : null}
+          {photoProblem ? (
+            <View style={styles.problem} accessibilityRole="alert">
+              <Text style={styles.problemTitle}>
+                A megkeresés elmentve, de nem minden kép töltődött fel:
+              </Text>
+              {photoProblem.lines.map((line) => (
+                <Text key={line} style={styles.helper}>
+                  {line}
+                </Text>
+              ))}
+              <Pressable
+                accessibilityRole="button"
+                onPress={() =>
+                  router.replace({
+                    pathname: "/vevoi-megkeresesek/[id]",
+                    params: { id: photoProblem.requestId },
+                  })
+                }
+                style={({ pressed }) => [
+                  styles.secondary,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text style={styles.secondaryText}>
+                  Megnyitom, és ott pótolom
+                </Text>
+              </Pressable>
+            </View>
           ) : null}
 
           <Pressable
@@ -467,6 +647,35 @@ function createStyles(t: ThemeTokens) {
     },
     channelTextSelected: { color: t.textOnAccent },
     prices: { flexDirection: "row", gap: 10 },
+    quantity: { width: 84, textAlign: "center" },
+    itemRow: {
+      gap: 8,
+      backgroundColor: t.surface,
+      borderColor: t.border,
+      borderWidth: 1,
+      borderRadius: 12,
+      padding: 12,
+    },
+    itemTop: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 8,
+    },
+    plain: {
+      minHeight: 44,
+      justifyContent: "center",
+      paddingHorizontal: 8,
+    },
+    problem: {
+      gap: 6,
+      backgroundColor: t.surface,
+      borderLeftColor: t.danger,
+      borderLeftWidth: 4,
+      borderRadius: 10,
+      padding: 12,
+    },
+    problemTitle: { color: t.danger, fontWeight: "800" },
     saved: {
       color: t.success,
       backgroundColor: t.successSoft,

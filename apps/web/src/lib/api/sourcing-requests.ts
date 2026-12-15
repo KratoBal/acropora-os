@@ -1,3 +1,9 @@
+import {
+  DOCUMENT_THUMBNAIL_VARIANT,
+  DOCUMENT_VARIANT_PARAM,
+  type OwnedDocumentSummary,
+  type SourcingItemPhoto,
+} from "@acropora/types";
 import type {
   CreateSourcingRequestInput,
   SourcingHeaderInput,
@@ -11,7 +17,8 @@ import type {
   SourcingTurnCounts,
 } from "@acropora/types";
 
-import { apiRequest } from "./client";
+import { API_PREFIX } from "./api-prefix";
+import { apiAuthHeaders, apiErrorOf, apiRequest } from "./client";
 
 const base = "/sourcing-requests";
 
@@ -117,6 +124,65 @@ export const sourcingRequestsApi = {
       `${requestPath(id)}/notes`,
       token,
       send("POST", input),
+    );
+  },
+  /*
+    THE ITEMS' PHOTOS (beszerzes-kep): one list for the whole request, each photo with its item; upload, the bytes and the removal per
+    item. The addresses are written out in full: the route guard reads them as text.
+  */
+  photos(token: string, id: string, signal?: AbortSignal) {
+    return apiRequest<{ items: SourcingItemPhoto[] }>(
+      `/sourcing-requests/${encodeURIComponent(id)}/photos`,
+      token,
+      { signal },
+    );
+  },
+  uploadItemPhotos(token: string, id: string, itemId: string, files: File[]) {
+    const body = new FormData();
+    // the same field name for every file: the server reads `FilesInterceptor("file")`
+    for (const file of files) body.append("file", file);
+    return apiRequest<OwnedDocumentSummary[]>(
+      `/sourcing-requests/${encodeURIComponent(id)}/items/${encodeURIComponent(itemId)}/photos`,
+      token,
+      { method: "POST", body },
+    );
+  },
+  async itemPhoto(
+    token: string,
+    id: string,
+    itemId: string,
+    documentId: string,
+  ) {
+    const response = await fetch(
+      `${API_PREFIX}/sourcing-requests/${encodeURIComponent(id)}/items/${encodeURIComponent(itemId)}/photos/${encodeURIComponent(documentId)}`,
+      { credentials: "same-origin", headers: apiAuthHeaders(token) },
+    );
+    if (!response.ok) throw await apiErrorOf(response);
+    return response.blob();
+  },
+  async itemPhotoThumbnail(
+    token: string,
+    id: string,
+    itemId: string,
+    documentId: string,
+  ) {
+    const response = await fetch(
+      `${API_PREFIX}/sourcing-requests/${encodeURIComponent(id)}/items/${encodeURIComponent(itemId)}/photos/${encodeURIComponent(documentId)}?${DOCUMENT_VARIANT_PARAM}=${DOCUMENT_THUMBNAIL_VARIANT}`,
+      { credentials: "same-origin", headers: apiAuthHeaders(token) },
+    );
+    if (!response.ok) throw await apiErrorOf(response);
+    return response.blob();
+  },
+  deleteItemPhoto(
+    token: string,
+    id: string,
+    itemId: string,
+    documentId: string,
+  ) {
+    return apiRequest<{ removed: true; documentDeleted: boolean }>(
+      `/sourcing-requests/${encodeURIComponent(id)}/items/${encodeURIComponent(itemId)}/photos/${encodeURIComponent(documentId)}`,
+      token,
+      { method: "DELETE" },
     );
   },
 };

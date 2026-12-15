@@ -183,6 +183,23 @@ export class OwnedDocumentsRepository {
     return links.map(toSummary);
   }
 
+  /**
+   * THE DOCUMENTS OF SEVERAL OWNERS OF ONE TYPE IN ONE READ (a sourcing request's items, beszerzes-kep): each summary says whose it is.
+   * A document linked to two of them appears once for each.
+   */
+  async listMany(
+    ownerType: OwnedDocumentOwnerType,
+    ownerIds: readonly string[],
+  ): Promise<(OwnedDocumentSummary & { ownerId: string })[]> {
+    if (!ownerIds.length) return [];
+    const links = await this.database.documentLink.findMany({
+      where: { ownerType, ownerId: { in: [...ownerIds] } },
+      orderBy: [{ createdAt: "asc" }, { documentId: "asc" }],
+      select: { ...SUMMARY_SELECT, ownerId: true },
+    });
+    return links.map((link) => ({ ...toSummary(link), ownerId: link.ownerId }));
+  }
+
   /** The bytes of a document reached through this owner's link, or `null` (no such link: "not found", not "forbidden"). */
   async content(owner: OwnedDocumentOwner, documentId: string) {
     return this.database.document.findFirst({

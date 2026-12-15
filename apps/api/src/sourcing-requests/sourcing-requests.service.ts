@@ -44,6 +44,7 @@ export type SourcingStore = Pick<
   | "updateHeader"
   | "addItem"
   | "item"
+  | "itemIds"
   | "updateItem"
   | "changeStatus"
   | "addLog"
@@ -310,6 +311,28 @@ export class SourcingRequestsService {
       actorId: actor.id,
     });
     return this.detailOr404(id);
+  }
+
+  /**
+   * THE PHOTOS' DOOR (beszerzes-kep): an internal caller and an item of THIS request. The photos themselves are the shared document
+   * store's; the photo controller asks here first, so an item of another request, or an unknown one, answers 404 before the store.
+   */
+  async photoItem(
+    id: string,
+    itemId: string,
+    actor: AuthenticatedUser,
+  ): Promise<void> {
+    requireInternalWriter(actor, "A tétel képei");
+    if (!(await this.repository.item(id, itemId)))
+      throw new NotFoundException("Nincs ilyen tétel.");
+  }
+
+  /** The same door for the whole request's photo list: its item ids, or 404. */
+  async photoItems(id: string, actor: AuthenticatedUser): Promise<string[]> {
+    requireInternalWriter(actor, "A tétel képei");
+    const ids = await this.repository.itemIds(id);
+    if (!ids) throw new NotFoundException("Nincs ilyen beszerzési kérés.");
+    return ids;
   }
 
   // -------------------------------------------------------------------------

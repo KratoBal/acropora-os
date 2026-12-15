@@ -22,6 +22,7 @@ import {
   sourcingItemNextStep,
   sourcingStatusNeedsQuotedPrice,
   type SourcingItemInput,
+  type SourcingItemPhoto,
   type SourcingItemStatus,
   type SourcingLostReason,
   type SourcingPerson,
@@ -53,6 +54,7 @@ import {
 } from "@/components/pilot/pilot-ui";
 import { ApiError } from "@/lib/api/client";
 import { sourcingRequestsApi } from "@/lib/api/sourcing-requests";
+import { SourcingItemPhotos } from "./sourcing-item-photos";
 import { SOURCING_LIST_PATH } from "./sourcing-list-page";
 import {
   formatLogTime,
@@ -238,6 +240,8 @@ export function SourcingDetailPage({ id }: { id: string }) {
   const [dialog, setDialog] = useState<DialogState>(null);
   const [note, setNote] = useState("");
   const [now] = useState(() => new Date());
+  const [photos, setPhotos] = useState<SourcingItemPhoto[]>([]);
+  const [photosError, setPhotosError] = useState<string | null>(null);
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -259,6 +263,29 @@ export function SourcingDetailPage({ id }: { id: string }) {
     void load(controller.signal);
     return () => controller.abort();
   }, [load]);
+
+  // the items' photos (beszerzes-kep): one read for the whole request; a failure here does not hide the request itself
+  const loadPhotos = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!canView) return;
+      try {
+        setPhotos((await sourcingRequestsApi.photos(token, id, signal)).items);
+        setPhotosError(null);
+      } catch (cause) {
+        if (signal?.aborted) return;
+        setPhotosError(
+          cause instanceof Error ? cause.message : "A képek nem töltődtek be.",
+        );
+      }
+    },
+    [canView, id, token],
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadPhotos(controller.signal);
+    return () => controller.abort();
+  }, [loadPhotos]);
 
   /** One write: the answer replaces the page; a 409 (someone moved the item) reloads it and says so. */
   const write = async (
@@ -364,6 +391,19 @@ export function SourcingDetailPage({ id }: { id: string }) {
         />
       ) : null}
 
+      {photosError ? (
+        <Alert
+          variant="danger"
+          title="A tételek képei nem töltődtek be."
+          description={photosError}
+          action={
+            <PilotButton variant="secondary" onClick={() => void loadPhotos()}>
+              Újra
+            </PilotButton>
+          }
+        />
+      ) : null}
+
       {!detail && !loadError ? <Skeleton className="h-64" /> : null}
 
       {detail ? (
@@ -393,6 +433,52 @@ export function SourcingDetailPage({ id }: { id: string }) {
                   busy={busy}
                   onStep={(to) => startStep(item, to)}
                   onEdit={() => setDialog({ kind: "item", item })}
+                  photos={
+                    <SourcingItemPhotos
+                      photos={photos.filter(
+                        (photo) => photo.itemId === item.id,
+                      )}
+                      canManage={canManage}
+                      onUpload={async (files) => {
+                        try {
+                          await sourcingRequestsApi.uploadItemPhotos(
+                            token,
+                            id,
+                            item.id,
+                            files,
+                          );
+                        } finally {
+                          // a batch can fail half way (the server stores one by one): show what did get in
+                          await loadPhotos();
+                        }
+                      }}
+                      onRemove={async (photo) => {
+                        await sourcingRequestsApi.deleteItemPhoto(
+                          token,
+                          id,
+                          item.id,
+                          photo.id,
+                        );
+                        await loadPhotos();
+                      }}
+                      loadThumbnail={(documentId) =>
+                        sourcingRequestsApi.itemPhotoThumbnail(
+                          token,
+                          id,
+                          item.id,
+                          documentId,
+                        )
+                      }
+                      loadPhoto={(documentId) =>
+                        sourcingRequestsApi.itemPhoto(
+                          token,
+                          id,
+                          item.id,
+                          documentId,
+                        )
+                      }
+                    />
+                  }
                 />
               ))}
             </PilotCard>
@@ -568,6 +654,7 @@ function ItemBlock({
   busy,
   onStep,
   onEdit,
+  photos,
 }: {
   item: SourcingRequestItemView;
   now: Date;
@@ -576,6 +663,8 @@ function ItemBlock({
   busy: boolean;
   onStep: (to: SourcingItemStatus) => void;
   onEdit: () => void;
+  /** The item's photos block (beszerzes-kep): the page owns the calls. */
+  photos?: ReactNode;
 }) {
   const next = sourcingItemNextStep(item.status);
   const delay = sourcingDelay(item, now);
@@ -615,6 +704,8 @@ function ItemBlock({
           </div>
         ) : null}
       </dl>
+
+      {photos}
 
       {showBar && item.status !== "LOST" ? (
         <StepBar status={item.status} />
