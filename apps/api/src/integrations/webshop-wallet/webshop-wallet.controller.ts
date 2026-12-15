@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Controller,
   Get,
+  Header,
   Inject,
   Optional,
   Param,
@@ -50,6 +51,8 @@ export class WebshopWalletController {
     this.environment = environment ?? process.env;
   }
 
+  // the answer is access to a customer's name and number for 180 days: no cache keeps it, not a shared one and not an intermediate proxy (barracuda 73905)
+  @Header("Cache-Control", "no-store")
   @Get("customers/:medusaCustomerId")
   async links(
     @Param("medusaCustomerId") medusaCustomerId: string,

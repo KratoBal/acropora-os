@@ -112,4 +112,16 @@ describe("WebshopWalletController", () => {
       assert.deepEqual(lookups, []);
     }
   });
+
+  it("is marked no-store: a customer's links are kept by no cache", () => {
+    const headers = Reflect.getMetadata(
+      "__headers__",
+      WebshopWalletController.prototype.links,
+    ) as { name: string; value: string }[] | undefined;
+    assert.ok(
+      headers?.some(
+        (h) => h.name === "Cache-Control" && h.value === "no-store",
+      ),
+    );
+  });
 });
