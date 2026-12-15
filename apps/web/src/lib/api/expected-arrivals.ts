@@ -1,6 +1,8 @@
 import type {
   ExpectedArrivalDetail,
   ExpectedArrivalListResponse,
+  SupplierDocumentRereadResult,
+  SupplierDocumentUnread,
   SupplierInvoiceMailSyncRunSummary,
   SupplierInvoiceMailSyncStatus,
 } from "@acropora/types";
@@ -40,6 +42,22 @@ export const expectedArrivalsApi = {
   restore(token: string, id: string) {
     return apiRequest<void>(
       `/purchasing/expected-arrivals/${encodeURIComponent(id)}/restore`,
+      token,
+      { method: "POST" },
+    );
+  },
+  /** Olvasatlan levélmellékletek: amit egyik illesztő sem olvasott be, és azóta senki nem kezelt. */
+  unreadDocuments(token: string, signal?: AbortSignal) {
+    return apiRequest<SupplierDocumentUnread[]>(
+      `/purchasing/expected-arrivals/documents/unread`,
+      token,
+      { signal },
+    );
+  },
+  /** Újraolvasás: a tárolt PDF újra az illesztőkön át (illesztő-javítás után); auditált. */
+  reread(token: string, documentId: string) {
+    return apiRequest<SupplierDocumentRereadResult>(
+      `/purchasing/expected-arrivals/documents/${encodeURIComponent(documentId)}/reread`,
       token,
       { method: "POST" },
     );
