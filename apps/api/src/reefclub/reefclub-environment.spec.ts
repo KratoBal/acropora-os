@@ -53,6 +53,8 @@ const NOT_SECRET_INTERNAL_NAMES = new Set([
   "API_KEEP_ALIVE_TIMEOUT_MS",
   "API_URL",
   "APP_URL",
+  // the brand page template's image address (card 15b5ad54): the webshop's public image prefix, an address, not a secret
+  "BRAND_IMAGE_URL_PREFIX",
   // the AquaWiz hourly import (card af1c6852): a switch (exactly "true" turns it on) and a minute count, not secrets (the password is
   // stored encrypted in the database; its AQUAWIZ_CREDENTIAL_* key variables are refused by the rule's shape)
   "AQUAWIZ_SYNC_ENABLED",

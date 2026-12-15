@@ -143,4 +143,75 @@ describe("BrandsService", () => {
       ["OASE"],
     );
   });
+
+  /*
+    THE BRAND PAGE TEMPLATE'S RULES AT SAVE (card 15b5ad54). What turns these red: a weak colour or an http picture saved; a rule violation reaching the repository;
+    a good record refused; the webshop's own image address (`BRAND_IMAGE_URL_PREFIX`) ignored; an absent key judged.
+  */
+  describe("the template fields on update", () => {
+    const update = (input: Record<string, unknown>, calls: unknown[] = []) =>
+      new BrandsService(
+        repository({
+          update: async (_id: string, data: unknown) => (
+            calls.push(data),
+            brand
+          ),
+        }),
+      ).update(
+        "brand-1",
+        { expectedUpdatedAt: brand.updatedAt, ...input } as never,
+        "owner",
+      );
+
+    it("refuses a colour that does not carry white text at 4.5:1, with the Hungarian sentence, and writes nothing", async () => {
+      const calls: unknown[] = [];
+      await assert.rejects(
+        () => update({ accentColor: "#ff9500" }, calls),
+        (e: Error) => /túl világos/.test(e.message),
+      );
+      assert.deepEqual(calls, []);
+    });
+
+    it("refuses an http picture and a gallery picture without alt text", async () => {
+      await assert.rejects(
+        () => update({ heroImageUrl: "http://img.example/h.jpg" }),
+        /https/,
+      );
+      await assert.rejects(
+        () =>
+          update({ gallery: [{ url: "https://img.example/g.jpg", alt: "" }] }),
+        /alt/,
+      );
+    });
+
+    it("saves a good record, and an update with none of the template keys is not judged", async () => {
+      const calls: unknown[] = [];
+      await update(
+        {
+          accentColor: "#6b2f8f",
+          tagline: "Egy mondat.",
+          facts: [{ value: "2000", label: "alapítva" }],
+          showTileSection: false,
+        },
+        calls,
+      );
+      await update({ intro: "Bevezető." }, calls);
+      assert.equal(calls.length, 2);
+    });
+
+    it("with the webshop's image address set, only an image under it passes", async () => {
+      const before = process.env.BRAND_IMAGE_URL_PREFIX;
+      process.env.BRAND_IMAGE_URL_PREFIX = "https://commerce.example/static";
+      try {
+        await update({ heroImageUrl: "https://commerce.example/static/h.jpg" });
+        await assert.rejects(
+          () => update({ heroImageUrl: "https://img.evil.example/h.jpg" }),
+          /webshopra/,
+        );
+      } finally {
+        if (before === undefined) delete process.env.BRAND_IMAGE_URL_PREFIX;
+        else process.env.BRAND_IMAGE_URL_PREFIX = before;
+      }
+    });
+  });
 });
