@@ -309,6 +309,118 @@ describe("Brand management UI", () => {
       ),
     );
   });
+  /*
+    A MÁRKAOLDAL SABLON (kártya 15b5ad54, O2). MI PIROSÍTJA: egy mező nem töltődik be, vagy nem megy el mentéskor; egy kiürített mező üres szövegként megy null helyett; a túl világos szín átmegy a
+    helyi ellenőrzésen; a mentés a hibás sablonnal kimegy a szerverre.
+  */
+  it("loads the template fields, saves an emptied one as null and a new fact in the list", async () => {
+    api.detail.mockResolvedValue({
+      ...brand,
+      accentColor: "#6b2f8f",
+      tagline: "Régi mondat",
+      facts: [{ value: "2000", label: "alapítva" }],
+      gallery: [{ url: "https://shop.example/static/g.jpg", alt: "Üzem" }],
+      categoryImages: { so: "https://shop.example/static/so.jpg" },
+      showTileSection: true,
+    });
+    render(<BrandEditorPage brandId="b1" />);
+    await screen.findByText("Márkaoldal sablon");
+    expect(screen.getByLabelText("A márka színe")).toHaveProperty(
+      "value",
+      "#6b2f8f",
+    );
+    expect(screen.getByLabelText("Tény 1 értéke")).toHaveProperty(
+      "value",
+      "2000",
+    );
+    expect(
+      screen.getByLabelText("Kategória 1 azonosítója (handle)"),
+    ).toHaveProperty("value", "so");
+    fireEvent.change(screen.getByLabelText("Rövid mondat a márkáról"), {
+      target: { value: "" },
+    });
+    fireEvent.click(screen.getByText("Tény hozzáadása"));
+    fireEvent.change(screen.getByLabelText("Tény 2 értéke"), {
+      target: { value: "PL" },
+    });
+    fireEvent.change(screen.getByLabelText("Tény 2 címkéje"), {
+      target: { value: "származás" },
+    });
+    fireEvent.click(screen.getByText("Változások mentése"));
+    await waitFor(() =>
+      expect(api.update).toHaveBeenCalledWith(
+        "token",
+        "b1",
+        expect.objectContaining({
+          accentColor: "#6b2f8f",
+          tagline: null,
+          facts: [
+            { value: "2000", label: "alapítva" },
+            { value: "PL", label: "származás" },
+          ],
+          gallery: [{ url: "https://shop.example/static/g.jpg", alt: "Üzem" }],
+          categoryImages: { so: "https://shop.example/static/so.jpg" },
+          showTileSection: true,
+        }),
+      ),
+    );
+  });
+
+  it("an all-empty template is saved as nulls (nothing drawn), and a colour too light is said at once and does not leave", async () => {
+    render(<BrandEditorPage brandId="b1" />);
+    await screen.findByText("Márkaoldal sablon");
+    fireEvent.click(screen.getByText("Változások mentése"));
+    await waitFor(() =>
+      expect(api.update).toHaveBeenCalledWith(
+        "token",
+        "b1",
+        expect.objectContaining({
+          accentColor: null,
+          heroImageUrl: null,
+          facts: null,
+          gallery: null,
+          categoryImages: null,
+        }),
+      ),
+    );
+    api.update.mockClear();
+    fireEvent.change(screen.getByLabelText("A márka színe"), {
+      target: { value: "#ffee00" },
+    });
+    expect(screen.getByTestId("brand-color-error").textContent).toContain(
+      "Túl világos",
+    );
+    expect(screen.queryByTestId("brand-color-preview")).toBeNull();
+    fireEvent.click(await screen.findByText("Változások mentése"));
+    expect(
+      await screen.findByText(/A márkaoldal sablonja nem menthető/),
+    ).toBeInTheDocument();
+    expect(api.update).not.toHaveBeenCalled();
+  });
+
+  it("a template picture upload goes to the shop storage and its address fills the field", async () => {
+    state.session = {
+      ...owner,
+      navigation: [{ id: "homepage-content", surfaces: ["web"] }],
+    } as Session;
+    homepage.uploadImage.mockResolvedValue({
+      url: "https://shop.example/static/hero.jpg",
+    });
+    render(<BrandEditorPage brandId="b1" />);
+    await screen.findByText("Márkaoldal sablon");
+    const file = new File(["jpg"], "hero.jpg", { type: "image/jpeg" });
+    fireEvent.change(screen.getByLabelText("Hero kép feltöltése"), {
+      target: { files: [file] },
+    });
+    await waitFor(() =>
+      expect(screen.getByLabelText("Hero kép címe")).toHaveProperty(
+        "value",
+        "https://shop.example/static/hero.jpg",
+      ),
+    );
+    expect(homepage.uploadImage).toHaveBeenCalledWith("token", file);
+  });
+
   it("adds and removes aliases", async () => {
     render(<BrandEditorPage brandId="b1" />);
     await screen.findByText("Oase GmbH");

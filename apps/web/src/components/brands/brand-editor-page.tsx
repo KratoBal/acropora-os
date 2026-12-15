@@ -18,6 +18,7 @@ import {
   PilotButton,
 } from "@acropora/ui";
 import {
+  brandTemplateErrors,
   hasPermission,
   PERMISSIONS,
   servedNavigationFeatures,
@@ -30,6 +31,12 @@ import { useReturnTo } from "@/components/navigation-history";
 import { ApiError } from "@/lib/api/client";
 import { brandsApi } from "@/lib/api/brands";
 import { homepageContentApi } from "@/lib/api/homepage-content";
+import {
+  BrandTemplateCard,
+  brandTemplateFormOf,
+  brandTemplateInputOf,
+  emptyBrandTemplateForm,
+} from "./brand-template-card";
 
 /** The alias source in words: the stored values are `MANUAL` and `UNAS`, any other value shows as it is. */
 export function aliasSourceLabel(source: string): string {
@@ -58,6 +65,7 @@ export function BrandEditorPage({ brandId }: { brandId?: string }) {
   const [metaDescription, setMetaDescription] = useState("");
   const [intro, setIntro] = useState("");
   const [merchantBrandName, setMerchantBrandName] = useState("");
+  const [template, setTemplate] = useState(emptyBrandTemplateForm());
   const [alias, setAlias] = useState(searchParams.get("sourceName") ?? "");
   const [aliasSource, setAliasSource] = useState(
     searchParams.get("source") ?? "MANUAL",
@@ -92,6 +100,21 @@ export function BrandEditorPage({ brandId }: { brandId?: string }) {
       setUploading(false);
     }
   };
+  /** A sablon képe is a webshop tárhelyére megy (ugyanaz a végpont, mint a logóé); a hibát a lap hibasora mondja. */
+  const uploadTemplateImage = async (file: File): Promise<string | null> => {
+    setUploading(true);
+    setError(null);
+    try {
+      return (await homepageContentApi.uploadImage(token, file)).url;
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "A kép feltöltése sikertelen.",
+      );
+      return null;
+    } finally {
+      setUploading(false);
+    }
+  };
   const load = async () => {
     if (!brandId || !session) return;
     setLoading(true);
@@ -106,6 +129,7 @@ export function BrandEditorPage({ brandId }: { brandId?: string }) {
       setMetaDescription(next.metaDescription ?? "");
       setIntro(next.intro ?? "");
       setMerchantBrandName(next.merchantBrandName ?? "");
+      setTemplate(brandTemplateFormOf(next));
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "A márka nem tölthető be.",
@@ -131,6 +155,14 @@ export function BrandEditorPage({ brandId }: { brandId?: string }) {
       setError("A kanonikus név kötelező.");
       return;
     }
+    // the template's rules are said here, before the request (the card lists them all; the server says the same sentences)
+    const templateProblems = brand
+      ? brandTemplateErrors(brandTemplateInputOf(template))
+      : [];
+    if (templateProblems.length > 0) {
+      setError(`A márkaoldal sablonja nem menthető: ${templateProblems[0]}`);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -145,6 +177,7 @@ export function BrandEditorPage({ brandId }: { brandId?: string }) {
             metaDescription: metaDescription || null,
             intro: intro || null,
             merchantBrandName: merchantBrandName || null,
+            ...brandTemplateInputOf(template),
             expectedUpdatedAt: brand.updatedAt,
           }),
         );
@@ -365,6 +398,15 @@ export function BrandEditorPage({ brandId }: { brandId?: string }) {
               </PilotFormField>
             </div>
           </PilotCard>
+        ) : null}
+        {brand ? (
+          <BrandTemplateCard
+            form={template}
+            onChange={setTemplate}
+            canUpload={canUpload}
+            uploading={uploading}
+            onUpload={uploadTemplateImage}
+          />
         ) : null}
         {/*
           A MENTÉS HATÓKÖRE EGY MONDATBAN (picasso leltár 3.23, 2026-11-26): a gomb a lap közepén áll, alatta még az Aliasok, a Használat
