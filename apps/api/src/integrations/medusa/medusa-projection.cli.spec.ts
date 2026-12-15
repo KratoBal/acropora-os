@@ -1897,6 +1897,14 @@ describe("runProjectionCli -- a torzs, adatbazis nelkul", () => {
       metaDescription: null,
       logoUrl: null,
       websiteUrl: "https://aquaforest.eu",
+      accentColor: null,
+      heroImageUrl: null,
+      heroImageMobileUrl: null,
+      tagline: null,
+      facts: null,
+      gallery: null,
+      categoryImages: null,
+      showTileSection: true,
       isActive: true,
       archivedAt: null,
     };
@@ -1955,6 +1963,15 @@ describe("runProjectionCli -- a torzs, adatbazis nelkul", () => {
       meta_description: null,
       logo_url: null,
       website_url: "https://aquaforest.eu",
+      // the template's fields go out too (card 15b5ad54, O3): an empty template is null, empty lists and maps, the switch on
+      accent_color: null,
+      hero_image_url: null,
+      hero_image_mobile_url: null,
+      tagline: null,
+      facts: [],
+      gallery: [],
+      category_images: {},
+      show_tile_section: true,
     });
     assert.deepEqual(markaKeresek[3]!.body, { os_brand_id: "brand-1" });
     assert.match(stdout.join(""), /márka-kapcsolat: most állítottuk be/);
