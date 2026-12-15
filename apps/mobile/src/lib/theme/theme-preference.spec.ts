@@ -91,7 +91,9 @@ describe("nativeSchemeFor: az ablak natív stílusa az app választását követ
 describe("applyNativeScheme: csak ott állít, ahol van mit", () => {
   it("a telefonon a választáshoz illő natív stílust adja át", () => {
     const calls: string[] = [];
-    const appearance = { setColorScheme: (scheme: string) => calls.push(scheme) };
+    const appearance = {
+      setColorScheme: (scheme: string) => calls.push(scheme),
+    };
     assert.equal(applyNativeScheme(appearance, "light"), true);
     assert.equal(applyNativeScheme(appearance, "system"), true);
     assert.deepEqual(calls, ["light", "unspecified"]);

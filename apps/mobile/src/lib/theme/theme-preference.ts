@@ -55,7 +55,9 @@ export function nativeSchemeFor(
  * hogy beállította-e.
  */
 export function applyNativeScheme(
-  appearance: { setColorScheme?: (scheme: ColorScheme | "unspecified") => void },
+  appearance: {
+    setColorScheme?: (scheme: ColorScheme | "unspecified") => void;
+  },
   preference: ThemePreference | null,
 ): boolean {
   if (typeof appearance.setColorScheme !== "function") return false;
