@@ -16,6 +16,12 @@ export interface CreateServiceTokenCommand {
    * e-mail címet látja. Egy cuid-ot ki kellene másolnia az adatbázisból.
    */
   userEmail: string | null;
+  /**
+   * A NYERS TOKEN EGY KÖRNYEZETI VÁLTOZÓBÓL JÖN, NEM A STDOUT-RA ÍRÓDIK (acrobot 74784, task os-service-token-env). Ahol a parancs kimenete naplóba kerül (a teszt gép Coolify-feladata), a stdout-ra
+   * írt titok a naplóban maradna. A kapcsoló a VÁLTOZÓ NEVÉT adja (nem az értéket: az a parancssorban és a folyamat-listában látszana); a tokent a hívó állítja elő, a változóba teszi, és a CLI
+   * csak a lenyomatát írja az adatbázisba. `null`: a régi viselkedés (a CLI generál és egyszer kiír).
+   */
+  rawTokenEnv: string | null;
 }
 
 export interface RevokeServiceTokenCommand {
@@ -42,6 +48,9 @@ export const DEFAULT_DAILY_LIMIT = 200;
 const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{1,39}$/;
 
 export class ServiceTokenCommandError extends Error {}
+
+/** The name of an environment variable (not its value): upper case, digits and underscores, so a pasted token cannot pass for a name. */
+const ENV_NAME_PATTERN = /^[A-Z][A-Z0-9_]{2,63}$/;
 
 export function parseServiceTokenCommand(
   argv: readonly string[],
@@ -70,14 +79,19 @@ export function parseServiceTokenCommand(
       throw new ServiceTokenCommandError(
         "A --user kapcsolóhoz e-mail cím kell.",
       );
-    return { action: "create", name, slug, dailyLimit, userEmail };
+    const rawTokenEnv = options.get("raw-token-env")?.trim() ?? null;
+    if (rawTokenEnv !== null && !ENV_NAME_PATTERN.test(rawTokenEnv))
+      throw new ServiceTokenCommandError(
+        "A --raw-token-env a környezeti változó NEVE (nagybetű, szám és alávonás, 3-64 karakter), nem a token értéke.",
+      );
+    return { action: "create", name, slug, dailyLimit, userEmail, rawTokenEnv };
   }
 
   if (action === "revoke")
     return { action: "revoke", slug: requireOption(options, "slug") };
 
   throw new ServiceTokenCommandError(
-    "Használat: service-token create --slug <slug> --name <név> [--user <e-mail>] [--daily-limit <n>] | revoke --slug <slug> | list",
+    "Használat: service-token create --slug <slug> --name <név> [--user <e-mail>] [--daily-limit <n>] [--raw-token-env <VÁLTOZÓ>] | revoke --slug <slug> | list",
   );
 }
 
