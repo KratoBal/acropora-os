@@ -1485,6 +1485,58 @@ export class ProductRepository extends Repository {
     );
   }
 
+  /**
+   * AZ OS ELREJTÉSE (`webshopHiddenByOs`), BÁRMELY GAZDÁJÚ TERMÉKEN (task os-webshop-kategoria-felulir, acrobot 74679). Serializable tranzakcióban; nincs előfeltétel (az elrejtés mindig megengedett, a feloldás is: a
+   * termék ilyenkor a mostani `webshopSellable` és a többi kapu szerint dönt). A termék sora mozdul (`updatedAt`), mert a vetítés esedékesség-vizsgálata enélkül a váltást csak a következő teljes körben látná.
+   * A változatlan érték nem ír semmit.
+   */
+  setWebshopHidden(
+    productId: string,
+    next: boolean,
+    actorUserId?: string,
+    now: Date = new Date(),
+  ): Promise<ProductDetail | null> {
+    return retryOnSerializationConflict(() =>
+      this.productDatabase.$transaction(
+        async (transaction) => {
+          const current = (await transaction.product.findUnique({
+            where: { id: productId },
+            select: { webshopHiddenByOs: true },
+          })) as unknown as { webshopHiddenByOs: boolean } | null;
+          if (!current) return null;
+          if (current.webshopHiddenByOs !== next) {
+            await transaction.product.update({
+              where: { id: productId },
+              data: { webshopHiddenByOs: next, updatedAt: now },
+            });
+            await transaction.domainEvent.create({
+              data: {
+                id: randomUUID(),
+                eventType: "product.webshop-hidden.set",
+                aggregateType: "Product",
+                aggregateId: productId,
+                actorUserId,
+                occurredAt: now,
+                schemaVersion: 1,
+                payload: {
+                  from: current.webshopHiddenByOs,
+                  to: next,
+                } satisfies Prisma.JsonObject,
+              },
+            });
+          }
+          const product = await transaction.product.findUnique({
+            where: { id: productId },
+            include: productInclude,
+          });
+          if (!product) throw new Error("A termék nem található.");
+          return toProductDetail(product);
+        },
+        { isolationLevel: "Serializable" },
+      ),
+    );
+  }
+
   private async localFacts(
     transaction: ProductTransaction,
     productId: string,

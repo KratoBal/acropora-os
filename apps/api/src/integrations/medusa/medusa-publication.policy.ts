@@ -62,6 +62,11 @@ export interface ProductPublicationState {
   isActive: boolean;
   /** Az Acropora-tulajdonu uzleti dontes. */
   webshopSellable: boolean;
+  /**
+   * AZ OS ELREJTETTE (`Product.webshopHiddenByOs`, task os-webshop-kategoria-felulir). A UNAS-gazdaju termek `webshopSellable` jelolese a szinkron utan ujraszamolodik, ezert egy kezi ertek ott nem
+   * marad; ez a KULON, OS-oldali feluliras, amit a szinkron sosem ir. Igaz: a termek a UNAS szerint vasarolhato lehet, a bolt megsem mutatja. Elhagyhato (regi hivok): hianyaban hamis.
+   */
+  hiddenByOs?: boolean;
   /** Hany AKTIV valtozata van a termeknek. */
   activeVariantCount: number;
   /**
@@ -86,6 +91,7 @@ export type PublicationReason =
   | "product-inactive"
   | "no-active-variant"
   | "not-webshop-sellable"
+  | "hidden-by-os"
   | "not-a-product";
 
 export interface PublicationDecision {
@@ -179,6 +185,8 @@ export function decidePublication(
     return refuse("unknown-authority");
   if (!state.isActive) return refuse("product-inactive");
   if (state.activeVariantCount < 1) return refuse("no-active-variant");
+  // az OS felulirasa a LEGKORABBI indok az eladhatosagi jelzes elott: a jelentes ne azt mondja, hogy "nincs jelolve", amikor valojaban valaki elrejtette
+  if (state.hiddenByOs) return refuse("hidden-by-os");
   if (!state.webshopSellable) return refuse("not-webshop-sellable");
 
   return {
@@ -214,5 +222,6 @@ export const PUBLICATION_REASON_TEXT: Record<PublicationReason, string> = {
   "product-inactive": "a termék inaktív",
   "no-active-variant": "nincs aktív változata",
   "not-webshop-sellable": "nincs webshopos értékesítésre jelölve",
+  "hidden-by-os": "az OS elrejtette a webshopból",
   "not-a-product": "ez a sor nem termék (a bolt saját segédtétele)",
 };

@@ -21,7 +21,7 @@ import {
 const MESSAGE: Record<ProductStoreCategoryRefusal, string> = {
   PRODUCT_NOT_FOUND: "A termék nem található.",
   NOT_LOCAL_PRODUCT:
-    "A UNAS-ból átvett termék webshop-kategóriáit a betöltő parancs adja; itt csak az OS-ben felvett termékén állíthatók.",
+    "A termék gazdája ismeretlen (sem UNAS, sem Acropora), ezért a webshop-kategóriái nem állíthatók.",
   TOO_MANY: `Legfeljebb ${PRODUCT_STORE_CATEGORY_MAX} webshop-kategória adható egy termékhez.`,
   DUPLICATE: "Ugyanaz a kategória kétszer szerepel a listán.",
   NO_PRIMARY: "Jelöld ki az elsődleges kategóriát.",

@@ -17,6 +17,7 @@ interface ProductRow {
   name: string;
   isActive: boolean;
   webshopSellable: boolean;
+  webshopHiddenByOs?: boolean;
 }
 
 interface MarkTransaction {
@@ -154,10 +155,20 @@ export class ProductDiscontinuationRepository extends Repository {
       throw new MarkRefused("REPLACEMENT_IS_SELF");
     const replacement = await reads.product.findUnique({
       where: { id: replacementProductId },
-      select: { id: true, name: true, isActive: true, webshopSellable: true },
+      select: {
+        id: true,
+        name: true,
+        isActive: true,
+        webshopSellable: true,
+        webshopHiddenByOs: true,
+      },
     });
     if (!replacement) throw new MarkRefused("REPLACEMENT_NOT_FOUND");
-    if (!replacement.isActive || !replacement.webshopSellable)
+    if (
+      !replacement.isActive ||
+      !replacement.webshopSellable ||
+      replacement.webshopHiddenByOs
+    )
       throw new MarkRefused("REPLACEMENT_NOT_SELLABLE");
     const replacementMark = await reads.productDiscontinuation.findUnique({
       where: { productId: replacementProductId },

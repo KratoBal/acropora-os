@@ -2925,6 +2925,84 @@ describe("ProductRepository webshop switches (S1)", () => {
     }
   });
 
+  /*
+    AZ OS ELREJTÉSE BÁRMELY GAZDÁJÚ TERMÉKEN (task os-webshop-kategoria-felulir). MI PIROSÍTJA: a UNAS-gazdájú terméken az elrejtés nem írható; a változatlan érték ír; a váltás nem ír eseményt, vagy nem mozdítja
+    a termék sorát (a vetítés nem venné észre); a felülírás összekeveredik a `webshopSellable` jelöléssel (azt a UNAS-szinkron újraszámolja, ezt soha).
+  */
+  const unasProduct = (hidden: boolean) => ({
+    origin: "UNAS",
+    catalogAuthority: "UNAS",
+    stockTracked: true,
+    webshopSellable: true,
+    webshopExcluded: false,
+    webshopHiddenByOs: hidden,
+  });
+
+  it("hides a UNAS product from the shop with the OS's own field, and writes the update and the event once", async () => {
+    const { database, calls } = createDatabase({
+      localProduct: unasProduct(false),
+    });
+    const detail = await new ProductRepository(database).setWebshopHidden(
+      "product-1",
+      true,
+      "user-1",
+    );
+    assert.ok(detail);
+    assert.deepEqual(
+      writes(calls).map((call) => call.operation),
+      ["transactionUpdate", "event"],
+    );
+    const update = calls.find((call) => call.operation === "transactionUpdate")!
+      .args as {
+      data: {
+        webshopHiddenByOs: boolean;
+        updatedAt: Date;
+        webshopSellable?: boolean;
+      };
+    };
+    assert.equal(update.data.webshopHiddenByOs, true);
+    assert.ok(update.data.updatedAt instanceof Date);
+    // the derived mark is NOT touched: the sync owns it
+    assert.equal("webshopSellable" in update.data, false);
+    const event = calls.find((call) => call.operation === "event")!.args as {
+      data: { eventType: string; payload: { from: boolean; to: boolean } };
+    };
+    assert.equal(event.data.eventType, "product.webshop-hidden.set");
+    assert.deepEqual(event.data.payload, { from: false, to: true });
+  });
+
+  it("writes nothing when the product is already in that state, and un-hides with the same single write", async () => {
+    const same = createDatabase({ localProduct: unasProduct(true) });
+    await new ProductRepository(same.database).setWebshopHidden(
+      "product-1",
+      true,
+      "user-1",
+    );
+    assert.deepEqual(writes(same.calls), []);
+    const back = createDatabase({ localProduct: unasProduct(true) });
+    await new ProductRepository(back.database).setWebshopHidden(
+      "product-1",
+      false,
+      "user-1",
+    );
+    assert.deepEqual(
+      writes(back.calls).map((call) => call.operation),
+      ["transactionUpdate", "event"],
+    );
+  });
+
+  it("answers null for a missing product", async () => {
+    const missing = createDatabase({ missingProduct: true });
+    assert.equal(
+      await new ProductRepository(missing.database).setWebshopHidden(
+        "product-1",
+        true,
+      ),
+      null,
+    );
+    assert.deepEqual(writes(missing.calls), []);
+  });
+
   it("refuses a UNAS product and a taken-over one, and answers null for a missing product", async () => {
     const owners: Array<[string, string]> = [
       ["UNAS", "UNAS"],

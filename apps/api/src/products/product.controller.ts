@@ -28,6 +28,7 @@ import {
 import { ProductListQueryDto } from "./dto/product-list-query.dto.js";
 import { SetProductStockTrackedDto } from "./dto/set-product-stock-tracked.dto.js";
 import { SetProductWebshopExcludedDto } from "./dto/set-product-webshop-excluded.dto.js";
+import { SetProductWebshopHiddenDto } from "./dto/set-product-webshop-hidden.dto.js";
 import { SetVariantPriceDto } from "./dto/set-variant-price.dto.js";
 import { SetVariantUnitDto } from "./dto/set-variant-unit.dto.js";
 import { SetVariantVatRateDto } from "./dto/set-variant-vat-rate.dto.js";
@@ -118,6 +119,20 @@ export class ProductController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.products.setWebshopExcluded(id, input.excluded, user.id);
+  }
+
+  /**
+   * Az OS elrejti a terméket a webshopból, BÁRMELY gazdájú terméken, köztük a UNAS-gazdájún is (task os-webshop-kategoria-felulir, acrobot 74679): külön Acropora-tulajdonú mező, amit a UNAS-szinkron és
+   * a "Vásárolható" jelölés újraszámolása nem ír, a vetítés ezt nézi elsőként. A teljes szerkesztés UNAS-terméken 409, ez a szűk út csak ezt az egy jelölést írja.
+   */
+  @Put(":id/webshop-hidden")
+  @RequirePermissions(PERMISSIONS.PRODUCTS_MANAGE)
+  setWebshopHidden(
+    @Param("id") id: string,
+    @Body() input: SetProductWebshopHiddenDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.products.setWebshopHidden(id, input.hidden, user.id);
   }
 
   /** Az OS-ben felvett termék változatának mértékegysége (kártya 94f8e5d0): csak készlet nélkül. */

@@ -1238,3 +1238,38 @@ describe("ProductService.posQrSheet", () => {
     assert.equal(twice.items.length, 1);
   });
 });
+
+/*
+  AZ OS ELREJTÉSE A SZOLGÁLTATÁSON (task os-webshop-kategoria-felulir). MI PIROSÍTJA: a UNAS-gazdájú terméken is megy (nincs `assertLocallyManaged`); a hiányzó termék 404.
+*/
+describe("ProductService.setWebshopHidden", () => {
+  const setup = (options: { found?: boolean } = {}) => {
+    const calls: string[] = [];
+    const repository = {
+      findById: async () =>
+        options.found === false ? null : { id: "p1", catalogAuthority: "UNAS" },
+      setWebshopHidden: async (_id: string, next: boolean) => {
+        calls.push(`hide:${next}`);
+        return { id: "p1", webshopHiddenByOs: next };
+      },
+    } as unknown as ProductRepository;
+    return { service: new ProductService(repository, {}), calls };
+  };
+
+  it("writes the override on a UNAS-owned product", async () => {
+    const { service, calls } = setup();
+    const product = await service.setWebshopHidden("p1", true, "u1");
+    assert.deepEqual(calls, ["hide:true"]);
+    assert.equal(
+      (product as { webshopHiddenByOs: boolean }).webshopHiddenByOs,
+      true,
+    );
+  });
+
+  it("is 404 for a missing product", async () => {
+    await assert.rejects(
+      setup({ found: false }).service.setWebshopHidden("p1", true, "u1"),
+      /nem található/,
+    );
+  });
+});
