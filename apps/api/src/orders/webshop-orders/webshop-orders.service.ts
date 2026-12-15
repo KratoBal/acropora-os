@@ -1,3 +1,4 @@
+import { withStockFlags } from "./webshop-order-stock.rules.js";
 import {
   BadRequestException,
   ConflictException,
@@ -336,7 +337,7 @@ export class WebshopOrdersService {
     const shown = proformaRow ? proformaOf(proformaRow, now) : null;
     // a kifizetett díjbekérő nem jár le (a lista ugyanígy dönt, `factsOf`)
     const proforma = shown && paid ? { ...shown, expired: false } : shown;
-    return toDetail({
+    const detail = toDetail({
       signals,
       dispatchPreview: plan
         ? {
@@ -379,6 +380,21 @@ export class WebshopOrdersService {
       relatedDisplayId: related?.display_id ?? null,
       now,
     });
+    // az OS készlete tételenként, számolva (task os-webshop-rendeles-keszlet-jelzo); olvasási hiba nem állítja meg az adatlapot
+    const stock = await this.repository
+      .stockOnHandBySku(
+        detail.lines.flatMap((line) => (line.sku ? [line.sku] : [])),
+      )
+      .catch((error: unknown) => {
+        this.logger.warn(
+          `stock of order ${id} unreadable: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        return new Map<string, number>();
+      });
+    return {
+      ...detail,
+      lines: withStockFlags(detail.lines, detail.status.code, stock),
+    };
   }
 
   /**

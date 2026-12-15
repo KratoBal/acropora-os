@@ -564,6 +564,41 @@ export class WebshopOrdersRepository {
    * AZ AKTÍV KÉSZLETHIÁNYOK a megadott rendelésekre (card ac167fc2): rendelésenként a nyitott (OPEN) és a megállapodott (AGREED) hiányok
    * száma. EGY kötegelt olvasás az oldal összes azonosítójára; hiány nélküli rendelés nincs a térképben.
    */
+  /**
+   * AZ OS KÉSZLETE CIKKSZÁMONKÉNT (az összes raktár onHand összege, ahogy a termék-lista `stockOnHand` mezője). Csak a követett,
+   * nem csomag termékre van érték: a többinél az összevetésnek nincs mit mérnie, ezért a cikkszám kimarad a térképből.
+   */
+  async stockOnHandBySku(skus: string[]): Promise<Map<string, number>> {
+    const unique = [...new Set(skus.filter(Boolean))];
+    if (!unique.length) return new Map();
+    const variants = await prisma.productVariant.findMany({
+      where: { sku: { in: unique } },
+      select: {
+        sku: true,
+        stockItems: { select: { onHand: true } },
+        product: {
+          select: {
+            stockTracked: true,
+            unasSnapshot: { select: { isPackageProduct: true } },
+          },
+        },
+      },
+    });
+    const result = new Map<string, number>();
+    for (const variant of variants) {
+      if (!variant.product.stockTracked) continue;
+      if (variant.product.unasSnapshot?.isPackageProduct) continue;
+      if (!variant.stockItems.length) continue;
+      result.set(
+        variant.sku,
+        variant.stockItems
+          .reduce((sum, item) => sum.plus(item.onHand), new Prisma.Decimal(0))
+          .toNumber(),
+      );
+    }
+    return result;
+  }
+
   async activeShortages(
     orderIds: string[],
   ): Promise<Map<string, { open: number; agreed: number }>> {

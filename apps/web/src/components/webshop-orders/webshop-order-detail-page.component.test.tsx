@@ -451,6 +451,34 @@ describe("WebshopOrderDetailPage", () => {
     expect(amounts[1]).toMatch(/^−.*5\s?000/);
   });
 
+  it("marks the line whose ordered quantity exceeds the stock, and only that line (task os-webshop-rendeles-keszlet-jelzo)", async () => {
+    api.detail.mockResolvedValue({
+      ...detail,
+      lines: [
+        {
+          ...detail.lines[0]!,
+          quantity: 2,
+          stockOnHand: 1,
+          exceedsStock: true,
+        },
+        {
+          ...detail.lines[0]!,
+          id: "i9",
+          sku: "OK-1",
+          quantity: 1,
+          stockOnHand: 5,
+          exceedsStock: false,
+        },
+      ],
+    });
+    api.shortages.mockResolvedValue([]);
+    render(createElement(WebshopOrderDetailPage, { id: "order_38" }));
+    await screen.findByRole("heading", { name: "#38" });
+    const marks = await screen.findAllByTestId("line-exceeds-stock");
+    expect(marks).toHaveLength(1);
+    expect(marks[0]!.textContent).toContain("1 db");
+  });
+
   it("an order without a credit shows no credit row", async () => {
     api.detail.mockResolvedValue(detail);
     api.shortages.mockResolvedValue([]);
