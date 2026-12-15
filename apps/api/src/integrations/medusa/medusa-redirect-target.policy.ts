@@ -31,7 +31,13 @@ import {
  * `decidePublication` és `isDiscontinued`, amiből a termékvetítés a státuszt és a
  * kifutott jelölőt írja. Vetítés nélkül (nincs Medusa-kötés) nincs lap.
  */
-export type RedirectTarget = "moved" | "page" | "brand" | "gone";
+export type RedirectTarget =
+  | "moved"
+  | "page"
+  | "brand"
+  | "gone"
+  /** egy KATEGORIA-szabaly, aminek a celja ma nincs a kirakaton (inaktiv vagy nincs a Medusaban): 410 (K22, acrobot 74857) */
+  | "category-gone";
 
 /**
  * A VÉGLEGESEN MEGSZŰNTNEK JELÖLT TERMÉK ÁTIRÁNYÍTÁSA (V4.2, kártya 9d0523fa).
@@ -178,10 +184,31 @@ export function isProductPageRule<R extends StoredRedirectRule>(
   );
 }
 
-/** A kiküldendő lista: a termék-szabály a döntés szerint, a többi változatlanul. */
+const CATEGORY_PATH_PREFIX = "/hu/categories/";
+
+/**
+ * A KATEGORIA-SZABALY, AMELYNEK A CELJA MA NINCS A KIRAKATON (K19, acrobot 74857, 2026-12-15). A regi UNAS-kategoriacimek a backfill idejen aktiv
+ * kategoriara mutattak; azota egy resz inaktiv lett (szandekosan megszunt kinalat: biOrb, Edesvizi akvarisztika), es a 301 egy 404-re visz. Az ilyen
+ * sor a kiuldeskor 410 (a regi cim megszunt, a kereso ezt gyorsabban kiveszi), a tabla erintetlen marad: ha a kategoria visszater, a szabaly maga
+ * visszaall. CSAK AKKOR, ha a hivo megadta az elo kategoriak utjait; ures vagy hianyzo halmaz nem dont (egy olvasasi hiba nem tehet 410-et
+ * minden kategoria-cimbol). A kezi szabalyt NEM biraljuk felul, ahogy a termek-szabalynal sem: azt ember irta.
+ */
+const isDeadCategoryRule = (
+  rule: StoredRedirectRule,
+  liveCategoryPaths: ReadonlySet<string> | undefined,
+): boolean =>
+  liveCategoryPaths !== undefined &&
+  liveCategoryPaths.size > 0 &&
+  rule.reason !== "MANUAL" &&
+  rule.httpStatus !== GONE_STATUS &&
+  rule.destinationPath.startsWith(CATEGORY_PATH_PREFIX) &&
+  !liveCategoryPaths.has(rule.destinationPath);
+
+/** A kiküldendő lista: a termék-szabály a döntés szerint, a halott kategória-célú szabály 410, a többi változatlanul. */
 export function shopRedirects(
   rules: readonly StoredRedirectRule[],
   products: ReadonlyMap<string, RedirectProductState>,
+  liveCategoryPaths?: ReadonlySet<string>,
 ): (RedirectRow & { target?: RedirectTarget })[] {
   const rows = rules.map((rule) => {
     const sor: RedirectRow & { target?: RedirectTarget } = {
@@ -189,6 +216,13 @@ export function shopRedirects(
       destinationPath: rule.destinationPath,
       httpStatus: rule.httpStatus,
     };
+    if (isDeadCategoryRule(rule, liveCategoryPaths))
+      return {
+        sourcePath: rule.sourcePath,
+        destinationPath: rule.sourcePath,
+        httpStatus: GONE_STATUS,
+        target: "category-gone" as const,
+      };
     if (!isProductPageRule(rule)) return sor;
     const product = products.get(rule.entityId);
     const target = productRedirectTarget(product);

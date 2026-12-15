@@ -461,3 +461,62 @@ describe("a véglegesen megszűnt termék átirányítása", () => {
     });
   });
 });
+
+/*
+  A HALOTT KATEGORIA-CELU SZABALY 410 (K19, acrobot 74857, 2026-12-15). MI PIROSIT: a regi UNAS-kategoriacim egy inaktiv kategoriara 301-gyel
+  megy (404); az elo kategoriara mutato szabaly 410-et kap; a kezi szabaly (ember irta) vagy a mar 410-es sor atiródik; ures vagy hianyzo
+  elo-halmaz dont (egy olvasasi hiba minden kategoria-cimet 410-be vinne); a tablat a dontes nem modositja (a szabaly vissza tud allni).
+*/
+describe("shopRedirects: a halott kategoria-celu szabaly", () => {
+  const kat = (o: Partial<StoredRedirectRule> = {}): StoredRedirectRule => ({
+    sourcePath: "/sct/858429/biorb",
+    destinationPath: "/hu/categories/bi-orb",
+    httpStatus: 301,
+    reason: "UNAS_CATEGORY",
+    entityType: null,
+    entityId: null,
+    ...o,
+  });
+  const elo = new Set(["/hu/categories/akvarium-szettek-termekek"]);
+  const ures = new Map<string, RedirectProductState>();
+
+  it("inaktiv (az elo halmazban nem szereplo) kategoria cime 410, a sor a sajat forrasat viseli", () => {
+    assert.deepEqual(shopRedirects([kat()], ures, elo), [
+      {
+        sourcePath: "/sct/858429/biorb",
+        destinationPath: "/sct/858429/biorb",
+        httpStatus: 410,
+        target: "category-gone",
+      },
+    ]);
+  });
+
+  it("az elo kategoriara mutato szabaly valtozatlan", () => {
+    const s = kat({
+      destinationPath: "/hu/categories/akvarium-szettek-termekek",
+    });
+    assert.deepEqual(shopRedirects([s], ures, elo), [
+      {
+        sourcePath: s.sourcePath,
+        destinationPath: s.destinationPath,
+        httpStatus: 301,
+      },
+    ]);
+  });
+
+  it("kezi szabalyt es a mar 410-es sort nem biralja felul", () => {
+    for (const s of [kat({ reason: "MANUAL" }), kat({ httpStatus: 410 })])
+      assert.equal(shopRedirects([s], ures, elo)[0]?.target, undefined);
+  });
+
+  it("hianyzo vagy ures elo-halmaz nem dont: minden szabaly valtozatlan", () => {
+    for (const halmaz of [undefined, new Set<string>()])
+      assert.deepEqual(shopRedirects([kat()], ures, halmaz), [
+        {
+          sourcePath: "/sct/858429/biorb",
+          destinationPath: "/hu/categories/bi-orb",
+          httpStatus: 301,
+        },
+      ]);
+  });
+});
