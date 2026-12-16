@@ -211,6 +211,17 @@ export class InventoryCountRepository extends Repository {
     return count ? toInventoryCountDetail(count) : null;
   }
 
+  /** An open (not yet closed) count's number, if there is one (stock-take review point 18). */
+  async openCountNumber(): Promise<string | null> {
+    const [open] = await this.countDatabase.inventoryCount.findMany({
+      where: { status: { in: ["DRAFT", "UPLOADED"] } },
+      include: listInclude,
+      orderBy: { createdAt: "asc" },
+      take: 1,
+    });
+    return open?.countNumber ?? null;
+  }
+
   async create(actorUserId: string): Promise<InventoryCountDetail> {
     const warehouse = await ensureMainWarehouse(this.countDatabase);
     const variants = await this.countDatabase.productVariant.findMany({

@@ -243,6 +243,29 @@ describe(
       );
     });
 
+    // one open count at a time (stock-take review point 18): a second start is refused while the first is open, and allowed after its close
+    it("refuses a second open count, and starts one after the close", async () => {
+      await prisma.stockItem.updateMany({
+        where: { variantId: negative.id },
+        data: { onHand: 5 },
+      });
+      const first = await countedCount({});
+      const open = await prisma.inventoryCount.findUniqueOrThrow({
+        where: { id: first },
+        select: { countNumber: true },
+      });
+      await assert.rejects(
+        service.createCount(userId),
+        (error: unknown) =>
+          error instanceof ConflictException &&
+          error.message.includes(open.countNumber),
+      );
+      await service.applyCorrection(first, userId);
+      const next = await startedCount();
+      await upload(next, {});
+      await service.applyCorrection(next, userId);
+    });
+
     it("closes with nothing changed: the count is corrected and its movement has a number", async () => {
       // independent of the case above: our negative variant stands at 5 whatever that case left (a count cannot be negative)
       await prisma.stockItem.updateMany({
