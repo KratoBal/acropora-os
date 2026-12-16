@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type {
   InventoryCountDetail,
   InventoryCountLineDetail,
@@ -6,7 +6,10 @@ import type {
 } from "@acropora/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { InventoryCountDetailPage } from "./inventory-count-detail-page";
+import {
+  InventoryCountDetailPage,
+  keepLineOrder,
+} from "./inventory-count-detail-page";
 
 /*
   A FELÜLETEN SZÁMOLT LELTÁR (os-leltar-s1). MI PIROSÍT: egy számolt sor változatlan elhagyása is írást küld; a javított szám nem megy
@@ -108,5 +111,65 @@ describe("a count recorded in the UI", () => {
     expect(
       screen.queryByRole("button", { name: "Korrekció indítása" }),
     ).toBeNull();
+  });
+});
+
+/*
+  A SOR NEM UGRIK EL MENTÉSKOR (leltár-átnézés 10. pont). MI PIROSÍT: a mentett sor a szerver sorrendjében (a meg nem számoltak
+  előre) a lista végére kerül, és a számoló alatt elcsúszik a lista.
+*/
+describe("the line order while counting", () => {
+  it("keeps a saved line where it was, though the server now sorts it after the uncounted ones", async () => {
+    const draft = (counted: boolean[]): InventoryCountDetail => {
+      const all = [1, 2, 3].map((n, i) => line(n, counted[i]!));
+      // the server's order: uncounted first, then by SKU
+      return {
+        ...detail,
+        lines: [
+          ...all.filter((row) => row.countedQty === null),
+          ...all.filter((row) => row.countedQty !== null),
+        ],
+      };
+    };
+    api.detail.mockResolvedValue(draft([false, false, false]));
+    const saved = draft([true, false, false]);
+    // a mark of the server's answer, so the test waits for it, not for its own typed draft
+    api.updateLineCount.mockResolvedValue({
+      ...saved,
+      lines: saved.lines.map((row) =>
+        row.id === "line-1" ? { ...row, productName: "Termék 1 mentve" } : row,
+      ),
+    });
+    render(<InventoryCountDetailPage countId="count-1" />);
+    const input = await screen.findByLabelText(
+      "Leltározott mennyiség – SKU-0001",
+    );
+    fireEvent.change(input, { target: { value: "5" } });
+    fireEvent.blur(input, { target: { value: "5" } });
+    await waitFor(() =>
+      expect(api.updateLineCount).toHaveBeenCalledWith(
+        "token-1",
+        "count-1",
+        "line-1",
+        5,
+      ),
+    );
+    await screen.findByText("Termék 1 mentve");
+    expect(
+      screen
+        .getAllByTestId("count-line-row")
+        .map((row) => row.textContent?.match(/SKU-\d{4}/)?.[0]),
+    ).toEqual(["SKU-0001", "SKU-0002", "SKU-0003"]);
+  });
+
+  it("puts a line it has not seen at the end, and without an order keeps the server's", () => {
+    const [a, b, c] = [line(1, true), line(2, true), line(3, true)];
+    expect(
+      keepLineOrder(["line-2", "line-1"], [a!, b!, c!]).map((row) => row.id),
+    ).toEqual(["line-2", "line-1", "line-3"]);
+    expect(keepLineOrder(null, [c!, a!]).map((row) => row.id)).toEqual([
+      "line-3",
+      "line-1",
+    ]);
   });
 });
