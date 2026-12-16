@@ -1781,7 +1781,7 @@ describe("BillingDocumentEditor", () => {
   */
   describe("gross input", () => {
     const grossOf = (description: string) =>
-      screen.getByLabelText(`${description} bruttó összege`);
+      screen.getByLabelText(`${description} bruttó egységára`);
     const netOf = (description: string) =>
       screen.getByLabelText(
         `${description} nettó egységára`,
@@ -1810,18 +1810,41 @@ describe("BillingDocumentEditor", () => {
       expect(
         screen.getByText(/pontosan nem jön ki/).closest("[role=status]"),
       ).toHaveTextContent(
-        /A beírt bruttó \(10\s000,00\sFt\).*a tétel bruttója 10\s000,01\sFt lesz\./,
+        /A beírt bruttó egységár \(10\s000,00\sFt\).*egy darab bruttója 10\s000,01\sFt lesz\./,
       );
     });
 
-    it("editing the quantity lets go of the typed gross", () => {
+    /*
+      A BRUTTÓ EGY DARABÉ (Balázs 2026-12-16 10:49 UTC, acrobot 75140: a 6 db sorba a darabárat írta, az OS sor-összesnek vette és
+      6-tal visszaosztotta, 40813,6483 lett a nettó egységár). MI PIROSÍT: a beírt bruttót a sor összesének veszi; a nettó egységár
+      nem két tizedes; a sor összesen nem a mennyiség szorzata, vagy nem látszik a mező alatt; a mennyiség átírása a beírt egységárat
+      elengedi vagy a nettót átszámolja.
+    */
+    it("the gross is ONE unit's: 6 pcs at 311 000 gives 244 881,89 net and a line total of 1 866 000", () => {
       render(<BillingDocumentEditor />);
-      addLine("Munkadíj", "1", "");
-      fireEvent.change(grossOf("Munkadíj"), { target: { value: "12700" } });
+      addLine("Munkadíj", "6", "");
+      fireEvent.change(grossOf("Munkadíj"), { target: { value: "311000" } });
+      expect(netOf("Munkadíj").value).toBe("244881.89");
+      expect(screen.queryByText(/pontosan nem jön ki/)).toBeNull();
+      expect(screen.getByTestId("billing-line-total")).toHaveTextContent(
+        /Sor összesen:\s*1\s866\s000\sFt/,
+      );
+      // the quantity multiplies the line total; the typed unit price and the net stay
       fireEvent.change(screen.getByLabelText("Munkadíj mennyisége"), {
         target: { value: "2" },
       });
-      expect(netOf("Munkadíj").value).toBe("10000");
+      expect(netOf("Munkadíj").value).toBe("244881.89");
+      expect((grossOf("Munkadíj") as HTMLInputElement).value).toBe("311000");
+      expect(screen.getByTestId("billing-line-total")).toHaveTextContent(
+        /Sor összesen:\s*622\s000\sFt/,
+      );
+    });
+
+    it("editing the net unit price lets go of the typed gross, which then shows one unit's gross", () => {
+      render(<BillingDocumentEditor />);
+      addLine("Munkadíj", "2", "");
+      fireEvent.change(grossOf("Munkadíj"), { target: { value: "12700" } });
+      fireEvent.change(netOf("Munkadíj"), { target: { value: "20000" } });
       expect((grossOf("Munkadíj") as HTMLInputElement).value).toBe("25400");
     });
   });

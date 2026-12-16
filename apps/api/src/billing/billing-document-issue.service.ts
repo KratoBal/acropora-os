@@ -264,6 +264,30 @@ export class BillingDocumentIssueService {
     return `Ehhez a munkához (${advance.reference ?? "ugyanez a projekt"}) már van kiállított előlegszámla (${advance.invoiceNumber ?? "szám nélkül"}), végszámla nélkül. A teljes összegről nem sima számla, hanem végszámla kell: nyisd meg az előlegszámlát, és ott "Végszámla készítése". Sima számlával a vevő az előleget kétszer fizetné.`;
   }
 
+  /**
+   * A SIMA SZÁMLA LÁGY JELZÉSE (barracuda 75116, acrobot 75119): a vevő nyitott előlegei, amelyek nem ugyanarra a munkára szólnak (azt
+   * az `openAdvanceProblem` tiltja). Csak sima számlán; a Számlázz.hu felületén sztornózott előleg kimarad.
+   */
+  private async openAdvancesOfBuyer(
+    row: BillingDocumentRow,
+  ): Promise<{ invoiceNumber: string | null; reference: string | null }[]> {
+    // a webshop rendelés számlájának saját őre van (egy rendelés egyszer, S1-S4), és a saját ablaka ezt a jelölést nem küldi
+    if (row.documentType !== "INVOICE" || row.sourceType === "WEBSHOP_ORDER")
+      return [];
+    const found = await this.documents.openAdvancesOfCustomer({
+      id: row.id,
+      customerId: row.customerId,
+    });
+    const open: typeof found = [];
+    for (const advance of found)
+      if (
+        !advance.invoiceNumber ||
+        !(await this.documents.feedTwinCancelled(advance.invoiceNumber))
+      )
+        open.push(advance);
+    return open;
+  }
+
   async summary(
     id: string,
     now = new Date(),
@@ -293,7 +317,10 @@ export class BillingDocumentIssueService {
       await this.proformaPaidOf(row),
     );
     if (!result.ok) throw new BadRequestException(result.message);
-    return result.summary;
+    const openAdvances = await this.openAdvancesOfBuyer(row);
+    return openAdvances.length > 0
+      ? { ...result.summary, openAdvances }
+      : result.summary;
   }
 
   /**
@@ -362,6 +389,14 @@ export class BillingDocumentIssueService {
     // AZ ELŐLEGEZETT MUNKA SIMA SZÁMLÁJA (L6): a foglalás és a Számlázz.hu előtt
     const advanceProblem = await this.openAdvanceProblem(row);
     if (advanceProblem) throw new ConflictException(advanceProblem);
+    // A VEVŐ MÁS NYITOTT ELŐLEGE (lágy jelzés): az ablakos úton csak a "másik munka" jelöléssel; a belső hívó (webshop) ablak nélkül megy
+    if (confirmation && !confirmation.otherWorkConfirmed) {
+      const others = await this.openAdvancesOfBuyer(row);
+      if (others.length > 0)
+        throw new ConflictException(
+          `A vevőnek nyitott előlegszámlája van (${others.map((a) => a.invoiceNumber ?? "szám nélkül").join(", ")}), végszámla nélkül. Ha ez a számla ugyanarról a munkáról szól, nem sima számla kell, hanem végszámla az előlegszámláról; ha másik munka, jelöld az ablakban.`,
+        );
+    }
     // SZERZŐDÉSBŐL CSAK A MARADÉK (feladat d510): a saját sorai nélkül számolva
     // egy szerződés-tétel sem léphet túl a még nem számlázott mennyiségen
     const contractProblem = await this.contractOverbilling(row);

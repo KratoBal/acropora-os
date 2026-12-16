@@ -217,6 +217,11 @@ export interface SzamlazzUnitNetFromGrossInput {
   quantity: string;
   vatRatePercent: string;
   currency: string;
+  /**
+   * A nettó egységár tizedesei: alapból 4 (a tárolás pontossága). A számla-szerkesztő 2-t kér (Balázs, 2026-12-16 10:49 UTC): a
+   * számlán álló egységár fillérre olvasható, és a bruttó egységárból 2 tizedesen számolódik vissza.
+   */
+  unitNetScale?: 2 | 4;
 }
 
 export type SzamlazzUnitNetFromGross =
@@ -283,6 +288,7 @@ export function szamlazzUnitNetFromGross(
     return { ok: false, error: "INVALID_NUMBER" };
   if (quantity.value === 0n) return { ok: false, error: "ZERO_QUANTITY" };
   const decimals = szamlazzMoneyDecimals(input.currency, rule);
+  const scale = input.unitNetScale ?? UNIT_NET_SCALE;
 
   // (100 + kulcs) a kulcs skáláján
   const rateFactor = 100n * 10n ** BigInt(rate.scale) + rate.value;
@@ -293,9 +299,7 @@ export function szamlazzUnitNetFromGross(
   );
   // az ideális egységár 4 tizedesen: bruttó × 100 / (menny. × (100 + kulcs))
   const idealUnitNet = divideRounded(
-    gross.value *
-      100n *
-      10n ** BigInt(rate.scale + quantity.scale + UNIT_NET_SCALE),
+    gross.value * 100n * 10n ** BigInt(rate.scale + quantity.scale + scale),
     10n ** BigInt(gross.scale) * quantity.value * rateFactor,
   );
   const typedGross = rescale(
@@ -317,7 +321,7 @@ export function szamlazzUnitNetFromGross(
     // egységár = tétel-nettó / mennyiség, 4 tizedesre
     candidates.add(
       divideRounded(
-        (idealNet + step) * 10n ** BigInt(quantity.scale + UNIT_NET_SCALE),
+        (idealNet + step) * 10n ** BigInt(quantity.scale + scale),
         10n ** BigInt(decimals) * quantity.value,
       ),
     );
@@ -326,7 +330,7 @@ export function szamlazzUnitNetFromGross(
     const result = szamlazzLineAmounts(
       {
         quantity: input.quantity.replace(",", "."),
-        unitNet: format(unitNet, UNIT_NET_SCALE),
+        unitNet: format(unitNet, scale),
         vatRatePercent: input.vatRatePercent.replace(",", "."),
         currency: input.currency,
       },
@@ -337,7 +341,7 @@ export function szamlazzUnitNetFromGross(
     const distance = abs(
       rescale(computed.value, computed.scale, typedScale) - typedGross,
     );
-    const places = decimalPlaces(unitNet, UNIT_NET_SCALE);
+    const places = decimalPlaces(unitNet, scale);
     const drift = abs(unitNet - idealUnitNet);
     if (
       !best ||
@@ -357,7 +361,7 @@ export function szamlazzUnitNetFromGross(
   if (!best) return { ok: false, error: "INVALID_NUMBER" };
   return {
     ok: true,
-    unitNet: trimTrailingZeros(format(best.unitNet, UNIT_NET_SCALE)),
+    unitNet: trimTrailingZeros(format(best.unitNet, scale)),
     grossAmount: best.grossAmount,
     exact: best.distance === 0n,
   };

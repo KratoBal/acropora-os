@@ -1,4 +1,5 @@
 import {
+  IsBoolean,
   IsISO8601,
   IsOptional,
   IsString,
@@ -33,4 +34,9 @@ export class BillingDocumentIssueDto {
   @IsString()
   @Length(64, 64)
   fingerprint!: string;
+
+  /** "Ez másik munka" next to the buyer's open advances in the window (barracuda 75116); without it such an invoice stops. */
+  @IsOptional()
+  @IsBoolean()
+  otherWorkConfirmed?: boolean;
 }

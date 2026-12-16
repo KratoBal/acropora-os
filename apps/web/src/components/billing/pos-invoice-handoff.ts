@@ -2,7 +2,7 @@ import { szamlazzDocumentTotals } from "@acropora/types";
 
 import {
   emptyLine,
-  withGrossInput,
+  withLineGross,
   type EditorLine,
 } from "./billing-editor-state";
 
@@ -154,7 +154,8 @@ export function editorLinesFromPosHandoff(
   currency: string,
 ): EditorLine[] {
   return lines.map((line) =>
-    withGrossInput(
+    // a kosár a SOR bruttóját adja (nem a darabárat): a számla végösszege fillérre a kosáré
+    withLineGross(
       emptyLine({
         productId: line.productId,
         variantId: line.variantId,
