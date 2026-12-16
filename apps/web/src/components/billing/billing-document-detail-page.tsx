@@ -35,6 +35,7 @@ import { useMailImages } from "@/components/settings/mail-image-picker";
 import { PilotThemeRoot } from "@/components/pilot/pilot-ui";
 import { billingDocumentsApi } from "@/lib/api/billing-documents";
 import { BillingDocumentActions } from "./billing-document-actions";
+import { PaymentBadge } from "./billing-payment";
 import { ManualPaymentForm, openAmountInput } from "./manual-payment-form";
 import { PendingPaymentMarks } from "./pending-payment-marks";
 import {
@@ -595,6 +596,24 @@ export function BillingDocumentDetailPage({
                     {formatDay(detail.dueDate)}
                   </PilotDataItem>
                 </>
+              ) : null}
+              {detail.payment !== undefined ? (
+                // a kiállított bizonylat fizetettsége, ugyanabból, amit a lista sora mutat (acrobot 75381)
+                <PilotDataItem label="Fizetés">
+                  {detail.payment ? (
+                    <PaymentBadge
+                      paymentState={detail.payment.paymentState}
+                      paidAmount={detail.payment.paidAmount}
+                      lastPaymentDate={detail.payment.lastPaymentDate}
+                      paymentSource={detail.payment.paymentSource}
+                      currency={detail.currency}
+                    />
+                  ) : (
+                    <span className="text-sm text-pilot-grey-500">
+                      a Számlázz.hu adata még nem érkezett meg
+                    </span>
+                  )}
+                </PilotDataItem>
               ) : null}
               <PilotDataItem label="Pénznem">
                 {currencyLabel(detail.currency)}

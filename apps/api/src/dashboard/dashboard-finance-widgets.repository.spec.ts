@@ -41,9 +41,14 @@ describe("the finance widget reads", () => {
   it("narrows the overdue candidates only by what is certain", async () => {
     const { repository, calls } = repositoryWith({
       "externalBillingDocument.findMany": [],
+      "invoice.findMany": [{ invoiceNumber: "D-CRPR-9" }],
     });
     await repository.overdueInvoiceRows(new Date("2026-10-02T10:00:00Z"), 7);
-    const where = (calls[0]?.args as { where: Record<string, unknown> }).where;
+    const where = (
+      calls.find((call) => call.model === "externalBillingDocument")?.args as {
+        where: Record<string, unknown>;
+      }
+    ).where;
     assert.equal(where.cancelled, false);
     assert.deepEqual(where.kindCode, { in: [...OVERDUE_COUNTED_KIND_CODES] });
     // the last day of the window, as a calendar day
@@ -51,10 +56,19 @@ describe("the finance widget reads", () => {
       json(where.dueDate),
       json({ not: null, lte: new Date("2026-10-09T00:00:00Z") }),
     );
-    // only invoices FULLY paid by recorded payments are dropped in SQL
+    // only invoices FULLY paid by recorded payments are dropped in SQL, and a proforma the OS already made an advance of
+    // (acrobot 75379: the advance carries the receivable, the proforma would count it twice)
     assert.equal(
       json(where.NOT),
-      json({ paymentsKnown: true, paidAmount: { gte: "<grossAmount field>" } }),
+      json([
+        { paymentsKnown: true, paidAmount: { gte: "<grossAmount field>" } },
+        { kindCode: "D", documentNumber: { in: ["D-CRPR-9"] } },
+      ]),
+    );
+    // the proformas asked: those with an issued (or issuing) advance
+    assert.match(
+      json(calls.find((call) => call.model === "invoice")?.args),
+      /"documentType":"PROFORMA".*"invoicesFromProforma":\{"some":\{"documentType":"ADVANCE_INVOICE","status":\{"in":\["ISSUING","ISSUED"\]\}/,
     );
   });
 

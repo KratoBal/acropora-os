@@ -13,6 +13,7 @@ import type {
 } from "./billing-document-amounts.js";
 import type {
   BillingCustomerSource,
+  BillingDocumentListItem,
   BillingLineStockOutcome,
   BillingDocumentDeliveryInfo,
   BillingDocumentPdfInfo,
@@ -308,6 +309,14 @@ export interface BillingDocumentDetail {
   proforma?: BillingDocumentProformaLink | null;
   /** Díjbekérőn a belőle készült előlegszámla; máshol `null`. */
   advance?: BillingDocumentAdvanceLink | null;
+  /**
+   * A kiállított bizonylat fizetettsége, a számlalista feed-ikréből (acrobot 75381): ugyanaz, amit a lista sora mutat. `null`: a feed
+   * még nem hozta (vagy az ikre sztornózott); hiányzik: nem kiállított bizonylat.
+   */
+  payment?: Pick<
+    BillingDocumentListItem,
+    "paymentState" | "paidAmount" | "lastPaymentDate" | "paymentSource"
+  > | null;
   /** Díjbekérőn az automatikus előlegszámla próbálkozása; máshol, vagy próbálkozás nélkül `null`. */
   autoAdvance?: BillingDocumentAutoAdvance | null;
   /** Végszámlán a levont előlegszámla; máshol `null`. */
