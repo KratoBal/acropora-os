@@ -45,6 +45,7 @@ import {
 } from "@/components/customers/country-options";
 import { ApiError } from "@/lib/api/client";
 import { navTaxpayerApi } from "@/lib/api/nav-taxpayer";
+import { navLookupErrorText } from "@/lib/integrations/connection-error-text";
 import { postalCodeApi } from "@/lib/api/postal-code";
 import { suppliersApi } from "@/lib/api/suppliers";
 import { buildSiteTree } from "@/lib/partners/site-tree";
@@ -548,11 +549,7 @@ export function PilotSupplierEditorPage({
       if (result.data.taxNumber) setTaxNumber(result.data.taxNumber);
       setNavNotice("Cégadatok betöltve a NAV nyilvántartásából.");
     } catch (cause) {
-      setNavNotice(
-        cause instanceof Error && cause.message
-          ? cause.message
-          : "A cégadatok nem kérdezhetők le.",
-      );
+      setNavNotice(navLookupErrorText(cause));
     } finally {
       setNavBusy(false);
     }

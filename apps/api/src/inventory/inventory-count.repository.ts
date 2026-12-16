@@ -10,6 +10,7 @@ import type {
   InventoryCountListResponse,
 } from "@acropora/types";
 
+import { retryOnSerializationConflict } from "../common/transaction-retry.util.js";
 import { withUniqueCode } from "../common/unique-code.util.js";
 import {
   addInventoryCountBarcodes,
@@ -53,6 +54,8 @@ const detailInclude = {
           },
         },
       },
+      // who wrote the count, and when (stock-take review point 7)
+      countedBy: { select: { displayName: true } },
     },
   },
 } as const;
@@ -298,6 +301,7 @@ export class InventoryCountRepository extends Repository {
   async markUploaded(
     id: string,
     rows: { sku: string; countedQty: string; exportedQty?: string }[],
+    actorUserId: string,
   ): Promise<{
     detail: InventoryCountDetail;
     unmatchedSkus: string[];
@@ -345,11 +349,16 @@ export class InventoryCountRepository extends Repository {
       updates.push({ lineId: line.id, countedQty: row.countedQty });
     }
 
+    const countedAt = new Date();
     await this.countDatabase.$transaction(async (transaction) => {
       for (const update of updates) {
         await transaction.inventoryCountLine.update({
           where: { id: update.lineId },
-          data: { countedQty: update.countedQty },
+          data: {
+            countedQty: update.countedQty,
+            countedById: actorUserId,
+            countedAt,
+          },
         });
       }
       await transaction.inventoryCount.update({
@@ -406,10 +415,11 @@ export class InventoryCountRepository extends Repository {
     inventoryCountId: string,
     lineId: string,
     countedQty: string,
+    actorUserId: string,
   ): Promise<InventoryCountDetail> {
     await this.countDatabase.inventoryCountLine.update({
       where: { id: lineId },
-      data: { countedQty },
+      data: { countedQty, countedById: actorUserId, countedAt: new Date() },
     });
     const updated = await this.countDatabase.inventoryCount.findUnique({
       where: { id: inventoryCountId },
@@ -457,46 +467,55 @@ export class InventoryCountRepository extends Repository {
       movementNumber = await withUniqueCode(
         { prefix: "KORR", field: "movementNumber" },
         async (code) => {
-          await this.countDatabase.$transaction(
-            async (transaction) => {
-              /*
+          /*
+            A SERIALIZABLE ÜTKÖZÉS ÚJRAPRÓBÁLÁST KAP (leltár-átnézés 15. pont, valódi Postgresen mérve): két egyszerre induló
+            lezárásból (dupla kattintás) eltérő tételnél a vesztes P2034-et kapott, és a felületen nyers 500 lett belőle; egy
+            közben futó pénztári eladás ugyanígy elbuktatta a lezárást. A tranzakció ilyenkor egészében visszagörgött, tehát a
+            közös újrapróbáló (`retryOnSerializationConflict`) friss tranzakciót indít: a dupla kattintás vesztese az állapot-őrön
+            tiszta 409-et kap, az eladással ütköző lezárás pedig lefut.
+          */
+          await retryOnSerializationConflict(() =>
+            this.countDatabase.$transaction(
+              async (transaction) => {
+                /*
                 A MÁSODIK LEZÁRÁS ŐRE A TRANZAKCIÓN BELÜL (os-leltar-s1): az abszolút lezárás után egy második hívásnak nincs eltérése,
                 tehát a mozgás idempotencia-kulcsa önmagában már nem fogná meg. Itt az állapot, a "nincs változás" mozgásnál pedig
                 ugyanaz a kulcs, ami párhuzamos hívásnál az egyedi indexen bukik.
               */
-              const state = await transaction.inventoryCount.findUnique({
-                where: { id },
-                select: { status: true },
-              });
-              if (state?.status === "CORRECTED") {
-                throw new ConflictException(
-                  "A leltár korrekciója közben egy másik feldolgozás már lekönyvelte ezt a leltárt.",
-                );
-              }
-              const lines = await transaction.inventoryCountLine.findMany({
-                where: { inventoryCountId: id },
-                include: {
-                  variant: {
-                    select: {
-                      sku: true,
-                      unit: true,
-                      product: {
-                        select: {
-                          catalogAuthority: true,
-                          unasSnapshot: {
-                            select: { isPackageProduct: true },
+                const state = await transaction.inventoryCount.findUnique({
+                  where: { id },
+                  select: { status: true },
+                });
+                if (state?.status === "CORRECTED") {
+                  throw new ConflictException(
+                    "A leltár korrekciója közben egy másik feldolgozás már lekönyvelte ezt a leltárt.",
+                  );
+                }
+                const lines = await transaction.inventoryCountLine.findMany({
+                  where: { inventoryCountId: id },
+                  include: {
+                    variant: {
+                      select: {
+                        sku: true,
+                        unit: true,
+                        product: {
+                          select: {
+                            catalogAuthority: true,
+                            unasSnapshot: {
+                              select: { isPackageProduct: true },
+                            },
                           },
                         },
                       },
                     },
                   },
-                },
-              });
-              const inventoryLines = lines.filter(
-                (line) => !line.variant.product.unasSnapshot?.isPackageProduct,
-              );
+                });
+                const inventoryLines = lines.filter(
+                  (line) =>
+                    !line.variant.product.unasSnapshot?.isPackageProduct,
+                );
 
-              /*
+                /*
                 A LEZÁRÁS ABSZOLÚT (Balázs, 2026-12-16 17:40 UTC, Leltár szál; acrobot 75444): minden tétel végső készlete a
                 leltározott mennyiség. A korrekció a LEZÁRÁSKORI készlethez mér (számolt mínusz a mostani), nem az indításkori
                 pillanatképhez: a leltár közbeni eladás így nem vonódik le kétszer, és a -1-ről 5-re számolt tétel 5 lesz (+6).
@@ -507,171 +526,172 @@ export class InventoryCountRepository extends Repository {
                 alap: ilyenkor a készletsor előbb ezen az értéken jön létre (mint eddig), és a mozgás ehhez képest mutatja az
                 eltérést, nem a teljes számolt mennyiséget.
               */
-              const closeQtyByLineId = new Map<string, Prisma.Decimal>();
-              const changedLines: typeof inventoryLines = [];
-              const baselineOnlyLines: typeof inventoryLines = [];
-              for (const line of inventoryLines) {
-                if (line.countedQty === null) continue;
-                await lockVariantWarehouse(
-                  transaction,
-                  line.variantId,
-                  warehouseId,
-                );
-                const stockItem = await transaction.stockItem.findFirst({
-                  where: {
-                    variantId: line.variantId,
+                const closeQtyByLineId = new Map<string, Prisma.Decimal>();
+                const changedLines: typeof inventoryLines = [];
+                const baselineOnlyLines: typeof inventoryLines = [];
+                for (const line of inventoryLines) {
+                  if (line.countedQty === null) continue;
+                  await lockVariantWarehouse(
+                    transaction,
+                    line.variantId,
                     warehouseId,
-                    locationId: null,
-                    lotId: null,
-                  },
-                  select: { onHand: true },
-                });
-                const closeQty = stockItem?.onHand ?? line.expectedQty;
-                closeQtyByLineId.set(line.id, closeQty);
-                if (!line.countedQty.minus(closeQty).isZero()) {
-                  if (!stockItem) {
-                    // the baseline first, so the movement shows the difference from it (see above)
-                    await setStockItemQuantity(transaction, {
+                  );
+                  const stockItem = await transaction.stockItem.findFirst({
+                    where: {
                       variantId: line.variantId,
                       warehouseId,
-                      onHand: closeQty,
-                    });
+                      locationId: null,
+                      lotId: null,
+                    },
+                    select: { onHand: true },
+                  });
+                  const closeQty = stockItem?.onHand ?? line.expectedQty;
+                  closeQtyByLineId.set(line.id, closeQty);
+                  if (!line.countedQty.minus(closeQty).isZero()) {
+                    if (!stockItem) {
+                      // the baseline first, so the movement shows the difference from it (see above)
+                      await setStockItemQuantity(transaction, {
+                        variantId: line.variantId,
+                        warehouseId,
+                        onHand: closeQty,
+                      });
+                    }
+                    changedLines.push(line);
+                  } else if (!stockItem) {
+                    baselineOnlyLines.push(line);
                   }
-                  changedLines.push(line);
-                } else if (!stockItem) {
-                  baselineOnlyLines.push(line);
                 }
-              }
 
-              if (changedLines.length > 0) {
-                const posted = await postInventoryMovement(transaction, {
-                  idempotencyKey: `INVENTORY_COUNT:${id}`,
-                  movementNumber: code,
-                  type: "ADJUSTMENT",
-                  warehouseId,
-                  referenceType: "InventoryCount",
-                  referenceId: id,
-                  performedById: actorUserId,
-                  sourceProcess: "INVENTORY_COUNT",
-                  lines: changedLines.map((line) => ({
-                    variantId: line.variantId,
-                    sku: line.variant.sku,
-                    unit: line.variant.unit,
-                    quantityDelta: line.countedQty!.minus(
-                      closeQtyByLineId.get(line.id)!,
-                    ),
-                    syncToUnas:
-                      isUnasMasteredVariant(line.variant) &&
-                      !line.variant.product.unasSnapshot?.isPackageProduct,
-                  })),
-                });
-                // Should be rare (the service layer already guards against
-                // re-applying a CORRECTED count), but two concurrent
-                // applyCorrection calls for the same count - e.g. a double
-                // click, or two admins closing it at once - could both pass
-                // that check before either commits. postInventoryMovement's own
-                // idempotency check (backed by StockMovement's unique
-                // idempotencyKey) is what actually decides the race, and this
-                // makes the loser's outcome an explicit, honest error instead of
-                // silently reporting success with nothing actually re-posted.
-                if (posted.alreadyPosted) {
-                  throw new ConflictException(
-                    "A leltár korrekciója közben egy másik feldolgozás már lekönyvelte ezt a leltárt.",
-                  );
-                }
-              } else {
-                // Nothing to adjust, but a movement record is still created for
-                // this leltár-closing event (preserves the existing, exposed
-                // "movementNumber is always returned" API contract) - there is
-                // nothing to post to the shared writer (it requires >=1 line by
-                // design, see inventory-movement-writer.ts), so this bypasses it
-                // deliberately for this one, real "nothing changed" case.
-                await transaction.stockMovement.create({
-                  data: {
+                if (changedLines.length > 0) {
+                  const posted = await postInventoryMovement(transaction, {
                     idempotencyKey: `INVENTORY_COUNT:${id}`,
                     movementNumber: code,
                     type: "ADJUSTMENT",
-                    status: "POSTED",
+                    warehouseId,
                     referenceType: "InventoryCount",
                     referenceId: id,
                     performedById: actorUserId,
-                    occurredAt: new Date(),
-                    postedAt: new Date(),
-                  },
-                });
-              }
+                    sourceProcess: "INVENTORY_COUNT",
+                    lines: changedLines.map((line) => ({
+                      variantId: line.variantId,
+                      sku: line.variant.sku,
+                      unit: line.variant.unit,
+                      quantityDelta: line.countedQty!.minus(
+                        closeQtyByLineId.get(line.id)!,
+                      ),
+                      syncToUnas:
+                        isUnasMasteredVariant(line.variant) &&
+                        !line.variant.product.unasSnapshot?.isPackageProduct,
+                    })),
+                  });
+                  // Should be rare (the service layer already guards against
+                  // re-applying a CORRECTED count), but two concurrent
+                  // applyCorrection calls for the same count - e.g. a double
+                  // click, or two admins closing it at once - could both pass
+                  // that check before either commits. postInventoryMovement's own
+                  // idempotency check (backed by StockMovement's unique
+                  // idempotencyKey) is what actually decides the race, and this
+                  // makes the loser's outcome an explicit, honest error instead of
+                  // silently reporting success with nothing actually re-posted.
+                  if (posted.alreadyPosted) {
+                    throw new ConflictException(
+                      "A leltár korrekciója közben egy másik feldolgozás már lekönyvelte ezt a leltárt.",
+                    );
+                  }
+                } else {
+                  // Nothing to adjust, but a movement record is still created for
+                  // this leltár-closing event (preserves the existing, exposed
+                  // "movementNumber is always returned" API contract) - there is
+                  // nothing to post to the shared writer (it requires >=1 line by
+                  // design, see inventory-movement-writer.ts), so this bypasses it
+                  // deliberately for this one, real "nothing changed" case.
+                  await transaction.stockMovement.create({
+                    data: {
+                      idempotencyKey: `INVENTORY_COUNT:${id}`,
+                      movementNumber: code,
+                      type: "ADJUSTMENT",
+                      status: "POSTED",
+                      referenceType: "InventoryCount",
+                      referenceId: id,
+                      performedById: actorUserId,
+                      occurredAt: new Date(),
+                      postedAt: new Date(),
+                    },
+                  });
+                }
 
-              for (const line of baselineOnlyLines) {
-                // Establishing a first-ever StockItem baseline is not a real
-                // stock movement (nothing to adjust, no outbox needed - UNAS
-                // already reports this same value), but it still touches the
-                // exact same (variantId, warehouseId) contention point the
-                // writer protects, so it takes the same advisory lock before
-                // writing, directly via setStockItemQuantity rather than through
-                // postInventoryMovement (which would require treating a
-                // zero-quantity "change" as a postable line).
-                await lockVariantWarehouse(
-                  transaction,
-                  line.variantId,
-                  warehouseId,
+                for (const line of baselineOnlyLines) {
+                  // Establishing a first-ever StockItem baseline is not a real
+                  // stock movement (nothing to adjust, no outbox needed - UNAS
+                  // already reports this same value), but it still touches the
+                  // exact same (variantId, warehouseId) contention point the
+                  // writer protects, so it takes the same advisory lock before
+                  // writing, directly via setStockItemQuantity rather than through
+                  // postInventoryMovement (which would require treating a
+                  // zero-quantity "change" as a postable line).
+                  await lockVariantWarehouse(
+                    transaction,
+                    line.variantId,
+                    warehouseId,
+                  );
+                  await setStockItemQuantity(transaction, {
+                    variantId: line.variantId,
+                    warehouseId,
+                    onHand: line.countedQty!,
+                  });
+                }
+
+                const changedLineIds = new Set(
+                  changedLines.map((line) => line.id),
                 );
-                await setStockItemQuantity(transaction, {
-                  variantId: line.variantId,
-                  warehouseId,
-                  onHand: line.countedQty!,
-                });
-              }
+                for (const line of lines) {
+                  const hasCount = line.countedQty !== null;
+                  const changed = changedLineIds.has(line.id);
+                  // "PENDING" for a real change - the local movement is
+                  // committed, but actual UNAS publication is now the outbox
+                  // worker's job and hasn't necessarily happened yet by the time
+                  // this transaction commits. syncStatus therefore no longer
+                  // claims a (possibly false) synchronous OK/FAILED outcome - see
+                  // docs/INVENTORY-CONSISTENCY.md.
+                  const syncStatus = !hasCount
+                    ? "OK"
+                    : changed
+                      ? "PENDING"
+                      : "OK";
+                  // Always "successful" at this synchronous layer - a real
+                  // failure throws and aborts the whole transaction instead of
+                  // producing a per-line FAILED status (see failedCount's doc
+                  // comment on InventoryCountApplyResultRow above).
+                  successCount += 1;
+                  // the closed count shows what it was corrected against: the stock at close, not the one at start
+                  const closeQty = closeQtyByLineId.get(line.id);
+                  await transaction.inventoryCountLine.update({
+                    where: { id: line.id },
+                    data: {
+                      syncStatus,
+                      syncError: null,
+                      ...(closeQty !== undefined
+                        ? { expectedQty: closeQty }
+                        : {}),
+                    },
+                  });
+                }
 
-              const changedLineIds = new Set(
-                changedLines.map((line) => line.id),
-              );
-              for (const line of lines) {
-                const hasCount = line.countedQty !== null;
-                const changed = changedLineIds.has(line.id);
-                // "PENDING" for a real change - the local movement is
-                // committed, but actual UNAS publication is now the outbox
-                // worker's job and hasn't necessarily happened yet by the time
-                // this transaction commits. syncStatus therefore no longer
-                // claims a (possibly false) synchronous OK/FAILED outcome - see
-                // docs/INVENTORY-CONSISTENCY.md.
-                const syncStatus = !hasCount
-                  ? "OK"
-                  : changed
-                    ? "PENDING"
-                    : "OK";
-                // Always "successful" at this synchronous layer - a real
-                // failure throws and aborts the whole transaction instead of
-                // producing a per-line FAILED status (see failedCount's doc
-                // comment on InventoryCountApplyResultRow above).
-                successCount += 1;
-                // the closed count shows what it was corrected against: the stock at close, not the one at start
-                const closeQty = closeQtyByLineId.get(line.id);
-                await transaction.inventoryCountLine.update({
-                  where: { id: line.id },
-                  data: {
-                    syncStatus,
-                    syncError: null,
-                    ...(closeQty !== undefined
-                      ? { expectedQty: closeQty }
-                      : {}),
-                  },
+                await transaction.inventoryCount.update({
+                  where: { id },
+                  data: { status: "CORRECTED", correctedAt: new Date() },
                 });
-              }
-
-              await transaction.inventoryCount.update({
-                where: { id },
-                data: { status: "CORRECTED", correctedAt: new Date() },
-              });
-            },
-            // Large leltárs can have thousands of lines, each needing its own
-            // sequential read/write inside this transaction; Prisma's 5s default
-            // interactive-transaction timeout is easily too short for that, so
-            // it's raised here to give big corrections enough room to finish.
-            // This also means the whole correction is all-or-nothing: either
-            // every changed line is posted, baseline is established, and the
-            // count is marked CORRECTED together, or (on any error, including a
-            // timeout) none of it is - there is no partially-corrected leltár.
-            { isolationLevel: "Serializable", timeout: 120_000 },
+              },
+              // Large leltárs can have thousands of lines, each needing its own
+              // sequential read/write inside this transaction; Prisma's 5s default
+              // interactive-transaction timeout is easily too short for that, so
+              // it's raised here to give big corrections enough room to finish.
+              // This also means the whole correction is all-or-nothing: either
+              // every changed line is posted, baseline is established, and the
+              // count is marked CORRECTED together, or (on any error, including a
+              // timeout) none of it is - there is no partially-corrected leltár.
+              { isolationLevel: "Serializable", timeout: 120_000 },
+            ),
           );
           return code;
         },

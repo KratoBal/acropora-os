@@ -157,6 +157,63 @@ describe(
       ]);
     });
 
+    /*
+      KI ÉS MIKOR SZÁMOLTA (leltár-átnézés 7. pont). MI PIROSÍT: a feltöltés vagy a felületi mentés nem írja a számolót és az időt;
+      a változatlanul hagyott sor felülírja a korábbi számolót; a részletek nem adják vissza a nevet.
+    */
+    it("records who wrote each count and when: the uploader for the sheet's rows, the saver for a line", async () => {
+      const second = (
+        await prisma.user.create({
+          data: {
+            email: `${PREFIX.toLowerCase()}-second@example.invalid`,
+            displayName: `${PREFIX} masodik`,
+            role: "OWNER",
+          },
+          select: { id: true },
+        })
+      ).id;
+      const before = Date.now();
+      const sheet = await sheetOf(countId);
+      fill(sheet, { [sku.x]: 2 });
+      await service.uploadCounts(
+        countId,
+        Buffer.from(await sheet.xlsx.writeBuffer()),
+        userId,
+      );
+      const lineOf = (code: string) =>
+        prisma.inventoryCountLine.findFirstOrThrow({
+          where: { inventoryCountId: countId, variant: { sku: code } },
+          select: { id: true, countedById: true, countedAt: true },
+        });
+      const x = await lineOf(sku.x);
+      assert.equal(x.countedById, userId);
+      assert.ok(x.countedAt && x.countedAt.getTime() >= before - 1000);
+
+      const detail = await service.updateLineCount(
+        countId,
+        (await lineOf(sku.y)).id,
+        6,
+        second,
+      );
+      assert.equal((await lineOf(sku.y)).countedById, second);
+      assert.equal(
+        detail.lines.find((line) => line.sku === sku.y)?.countedByName,
+        `${PREFIX} masodik`,
+      );
+      assert.equal(
+        detail.lines.find((line) => line.sku === sku.x)?.countedByName,
+        `${PREFIX} aktor`,
+      );
+
+      // the same sheet again: X is unchanged (2), so its counter stays the uploader, not a re-upload's
+      await service.uploadCounts(
+        countId,
+        Buffer.from(await sheet.xlsx.writeBuffer()),
+        second,
+      );
+      assert.equal((await lineOf(sku.x)).countedById, userId);
+    });
+
     it("an untouched row does not overwrite what the other person wrote since; a written one does; an uncounted one is 0", async () => {
       // both download the same count at the same time
       const sheetA = await sheetOf(countId);

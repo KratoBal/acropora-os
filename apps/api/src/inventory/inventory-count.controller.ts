@@ -92,8 +92,9 @@ export class InventoryCountController {
     @Param("id") id: string,
     @Param("lineId") lineId: string,
     @Body() dto: UpdateInventoryCountLineDto,
+    @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.counts.updateLineCount(id, lineId, dto.countedQty);
+    return this.counts.updateLineCount(id, lineId, dto.countedQty, user.id);
   }
 
   /** inventory.manage adds, never replaces or removes (os-leltar-s4, acrobot 75490); the product page's own add stays products.manage */
