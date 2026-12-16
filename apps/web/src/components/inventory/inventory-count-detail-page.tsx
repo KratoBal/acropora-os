@@ -100,6 +100,65 @@ export function findScannedLine(
   );
 }
 
+/*
+  A BE NEM MENTETT BEÍRÁS NEM VÉSZ EL (leltár-átnézés 9. pont): a sor csak Enterre vagy a mező elhagyásakor mentődik, tehát egy
+  frissítés, egy elnavigálás vagy egy elbukott mentés eddig elvitte a beírt számot. A még nem mentett beírások leltáranként ebben
+  a böngészőben is megmaradnak (localStorage), és a lap következő betöltésekor visszaállnak a mezőkbe; mentődni ugyanúgy a mező
+  elhagyásával mennek. A tárolás hibája (privát ablak, tiltott tár) csak ezt a kényelmet veszi el, a lapot nem.
+*/
+const DRAFT_STORAGE_PREFIX = "acropora.leltar-piszkozat.v1.";
+
+export function readStoredDrafts(countId: string): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(DRAFT_STORAGE_PREFIX + countId);
+    const parsed: unknown = raw ? JSON.parse(raw) : null;
+    if (!parsed || typeof parsed !== "object") return {};
+    return Object.fromEntries(
+      Object.entries(parsed).filter(
+        (entry): entry is [string, string] => typeof entry[1] === "string",
+      ),
+    );
+  } catch {
+    return {};
+  }
+}
+
+export function writeStoredDrafts(
+  countId: string,
+  drafts: Record<string, string>,
+): void {
+  try {
+    if (Object.keys(drafts).length === 0)
+      localStorage.removeItem(DRAFT_STORAGE_PREFIX + countId);
+    else
+      localStorage.setItem(
+        DRAFT_STORAGE_PREFIX + countId,
+        JSON.stringify(drafts),
+      );
+  } catch {
+    // no storage: the drafts live only on the page, as before
+  }
+}
+
+/** The stored drafts still worth restoring: an open count's existing lines, a value other than the saved one. */
+export function restorableDrafts(
+  detail: InventoryCountDetail,
+  stored: Record<string, string>,
+): Record<string, string> {
+  if (!isEditableCount(detail.status)) return {};
+  const byId = new Map(detail.lines.map((line) => [line.id, line]));
+  return Object.fromEntries(
+    Object.entries(stored).filter(([lineId, value]) => {
+      const line = byId.get(lineId);
+      return (
+        line !== undefined &&
+        value.trim() !== "" &&
+        (line.countedQty === null || Number(line.countedQty) !== Number(value))
+      );
+    }),
+  );
+}
+
 /** The page the line is on in the unfiltered list (the list's own order), where the scanner jumps to. */
 export function pageOfLine(
   lines: readonly CountLine[],
@@ -409,6 +468,9 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
   const [lineSearch, setLineSearch] = useState("");
   const [pendingOnly, setPendingOnly] = useState(false);
   const [linePage, setLinePage] = useState(1);
+  // the unsaved entries are kept in this browser only after the stored ones were read back (so the first render does not wipe them)
+  const [draftsRestored, setDraftsRestored] = useState(false);
+  const [restoredCount, setRestoredCount] = useState(0);
   // os-leltar-s4: the scanner, the line it jumped to, an unknown code waiting for its line, and the barcodes typed on lines
   const [scanValue, setScanValue] = useState("");
   const [focusLineId, setFocusLineId] = useState<string | null>(null);
@@ -431,7 +493,13 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
     setLoading(true);
     void inventoryApi
       .detail(token, countId)
-      .then(setDetail)
+      .then((loaded) => {
+        setDetail(loaded);
+        const restored = restorableDrafts(loaded, readStoredDrafts(countId));
+        setLineDrafts((previous) => ({ ...restored, ...previous }));
+        setRestoredCount(Object.keys(restored).length);
+        setDraftsRestored(true);
+      })
       .catch((cause: unknown) =>
         setError(
           cause instanceof Error
@@ -446,6 +514,10 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
     if (!canView) return;
     load();
   }, [canView, load]);
+
+  useEffect(() => {
+    if (draftsRestored) writeStoredDrafts(countId, lineDrafts);
+  }, [countId, draftsRestored, lineDrafts]);
 
   // the scanned line's count input takes the focus, so the number can be typed straight after the scan
   useEffect(() => {
@@ -752,6 +824,16 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                     </PilotButton>
                   </div>
                 </div>
+              ) : null}
+
+              {restoredCount > 0 &&
+              Object.keys(lineDrafts).length > 0 &&
+              isEditableCount(detail.status) ? (
+                <Alert
+                  variant="info"
+                  title={`${restoredCount} tétel be nem mentett beírása visszaállt`}
+                  description="A korábbi megnyitáskor beírt, de el nem mentett számok a mezőkben állnak. Mentéshez lépj be a mezőbe, és nyomj Entert (vagy lépj ki belőle)."
+                />
               ) : null}
 
               {keptRows.length > 0 ? (
