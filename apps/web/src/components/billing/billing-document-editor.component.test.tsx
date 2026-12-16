@@ -1803,15 +1803,29 @@ describe("BillingDocumentEditor", () => {
     });
 
     /*
-      A KEREKÍTÉS ÁRA PÉNZNEMENKÉNT (a tesztfiók mérése, 2026-12-16, CR-2026-6): forintban a Számlázz.hu a sor összegeit egészre
-      kerekíti, a 10 000 / 27% egységár (7874,02) sora a bizonylaton 10 000. MI PIROSÍT: forintban hamis eltérést jelez; euróban, ahol a
-      fillér a számlán marad, nem jelzi a 10 000,01-et.
+      A KEREKÍTÉS ÁRA PÉNZNEMENKÉNT (a tesztfiók mérése, 2026-12-16, CR-2026-5 és -6; barracuda, #3542): forintban a Számlázz.hu a SOR
+      bruttóját kerekíti egészre. MI PIROSÍT: forintban az 1 db-os (10 000) vagy a 6 db-os (1 866 000) sorra jelez; a 100 db-os sorra,
+      ahol a számlán 1 000 001 áll 1 000 000 helyett, nem jelez, vagy nem a sor összegét mondja; euróban nem jelzi egy darab 10 000,01-ét.
     */
-    it("a gross the rule cannot reach exactly: no note in forint (the invoice rounds it to 10 000), a note in euro", () => {
+    it("a gross the rule cannot reach exactly: in forint the LINE is compared (1 and 6 pcs silent, 100 pcs speaks), in euro one unit", () => {
       render(<BillingDocumentEditor />);
       addLine("Munkadíj", "1", "");
       fireEvent.change(grossOf("Munkadíj"), { target: { value: "10000" } });
       expect(netOf("Munkadíj").value).toBe("7874.02");
+      expect(screen.queryByText(/pontosan nem jön ki/)).toBeNull();
+      addLine("Szivattyú", "6", "");
+      fireEvent.change(grossOf("Szivattyú"), { target: { value: "311000" } });
+      expect(netOf("Szivattyú").value).toBe("244881.89");
+      expect(screen.queryByText(/pontosan nem jön ki/)).toBeNull();
+      fireEvent.change(screen.getByLabelText("Munkadíj mennyisége"), {
+        target: { value: "100" },
+      });
+      expect(
+        screen.getByText(/pontosan nem jön ki/).closest("[role=status]"),
+      ).toHaveTextContent(/a sor bruttója 1\s000\s001 Ft lesz/);
+      fireEvent.change(screen.getByLabelText("Munkadíj mennyisége"), {
+        target: { value: "1" },
+      });
       expect(screen.queryByText(/pontosan nem jön ki/)).toBeNull();
       fireEvent.change(screen.getByLabelText("Pénznem"), {
         target: { value: "EUR" },
