@@ -167,6 +167,7 @@ describe(
       await service.uploadCounts(
         countId,
         Buffer.from(await sheetB.xlsx.writeBuffer()),
+        userId,
       );
       assert.equal(await countedOf(sku.x), 7);
 
@@ -175,6 +176,7 @@ describe(
       const result = await service.uploadCounts(
         countId,
         Buffer.from(await sheetA.xlsx.writeBuffer()),
+        userId,
       );
 
       assert.equal(await countedOf(sku.x), 7, "B's 7 stays");

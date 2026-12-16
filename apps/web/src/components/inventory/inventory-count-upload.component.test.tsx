@@ -90,4 +90,42 @@ describe("the upload of a filled sheet", () => {
     ).toBeInTheDocument();
     expect(screen.getByText(/SKU-0007 \(8\. sor\)/)).toBeInTheDocument();
   });
+
+  it("says how many barcodes the sheet added and names the ones it refused, with the reason", async () => {
+    api.uploadCounts.mockResolvedValue({
+      detail,
+      unmatchedRows: [],
+      keptRows: [],
+      addedBarcodes: [
+        { sku: "SKU-0003", row: 4, code: "5998200310010" },
+        { sku: "SKU-0004", row: 5, code: "BELSO4" },
+      ],
+      rejectedBarcodes: [
+        {
+          sku: "SKU-0009",
+          row: 10,
+          code: "0012345678905",
+          reason:
+            "Ez a vonalkód már a(z) SKU-0077 cikkszámú változathoz tartozik.",
+        },
+      ],
+    });
+    render(<InventoryCountDetailPage countId="count-1" />);
+    const input = (await screen.findByLabelText(
+      "Kitöltött leltár feltöltése",
+    )) as HTMLInputElement;
+    const file = new File(["x"], "leltar.xlsx", {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+    fireEvent.change(input, { target: { files: [file] } });
+    fireEvent.click(screen.getByRole("button", { name: "Feltöltés" }));
+    expect(
+      await screen.findByText("2 vonalkód felvéve a lapról"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /SKU-0009 \(10\. sor\), 0012345678905: Ez a vonalkód már a\(z\) SKU-0077/,
+      ),
+    ).toBeInTheDocument();
+  });
 });

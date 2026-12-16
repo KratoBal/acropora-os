@@ -12,6 +12,11 @@ import type {
 
 import { withUniqueCode } from "../common/unique-code.util.js";
 import {
+  addInventoryCountBarcodes,
+  type InventoryCountBarcodeOutcome,
+  type InventoryCountBarcodeRequest,
+} from "./inventory-count-barcode.js";
+import {
   isDuplicateMovementIdempotencyKeyError,
   lockVariantWarehouse,
   postInventoryMovement,
@@ -37,7 +42,18 @@ const detailInclude = {
   warehouse: true,
   startedBy: true,
   lines: {
-    include: { variant: { include: { product: true } } },
+    include: {
+      variant: {
+        include: {
+          product: true,
+          // the primary first, the same order the product page uses (os-leltar-s4: the scanner and the "missing" mark read them)
+          barcodes: {
+            select: { code: true },
+            orderBy: [{ isPrimary: "desc" }, { code: "asc" }],
+          },
+        },
+      },
+    },
   },
 } as const;
 
@@ -341,6 +357,38 @@ export class InventoryCountRepository extends Repository {
       unmatchedSkus,
       keptSkus,
     };
+  }
+
+  /**
+   * The barcodes a count adds (os-leltar-s4), in one serializable transaction, the same isolation the product page's add uses so the
+   * two cannot both make a primary. A code another writer took meanwhile fails it (a unique or a serialization error); the one retry
+   * then reads that code as owned and lists it, instead of failing the whole request.
+   */
+  async addBarcodes(input: {
+    inventoryCountId: string;
+    userId: string;
+    via: "line" | "upload";
+    requests: readonly InventoryCountBarcodeRequest[];
+  }): Promise<InventoryCountBarcodeOutcome[]> {
+    if (input.requests.length === 0) return [];
+    const run = () =>
+      this.database.$transaction(
+        (transaction) => addInventoryCountBarcodes(transaction, input),
+        {
+          isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+          timeout: 30_000,
+        },
+      );
+    try {
+      return await run();
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        (error.code === "P2002" || error.code === "P2034")
+      )
+        return run();
+      throw error;
+    }
   }
 
   async updateLineCount(

@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { InventoryCountDetail } from "@acropora/types";
 
-import { InventoryCountXlsx } from "./inventory-count-xlsx.js";
+import {
+  InventoryCountXlsx,
+  LOST_LEADING_ZERO_REASON,
+} from "./inventory-count-xlsx.js";
 
 const detail: InventoryCountDetail = {
   id: "count-1",
@@ -280,5 +283,81 @@ describe("InventoryCountXlsx", () => {
         ["A-3", "7", undefined],
       ],
     );
+    assert.deepEqual(
+      parsed.barcodeRows,
+      [],
+      "an older sheet has no barcode column",
+    );
+  });
+
+  /*
+    A VONALKÓD OSZLOP (os-leltar-s4). MI PIROSÍT: a lap nem viszi le az elsődleges kódot; az oszlop nem szöveg formátumú (a beírt
+    vezető nulla elveszne); a meg nem számolt sor kódja kimarad; a számként tárolt, vezető nullát vesztett kód belső kódként megy
+    tovább.
+  */
+  it("downloads the primary barcode as text in the last column, and reads it back for a counted and an uncounted row", async () => {
+    const ExcelJS = (await import("exceljs")).default;
+    const xlsx = new InventoryCountXlsx();
+    const template = await xlsx.buildTemplate({
+      ...detail,
+      lines: [
+        { ...detail.lines[0]!, barcodes: ["0012345678905", "BELSO1"] },
+        { ...detail.lines[1]!, barcodes: [] },
+      ],
+    });
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(template as unknown as ArrayBuffer);
+    const sheet = book.worksheets[0]!;
+    assert.equal(sheet.getRow(1).getCell(6).value, "Vonalkód");
+    assert.equal(sheet.getColumn(6).hidden, false);
+    assert.equal(
+      sheet.getColumn(5).hidden,
+      true,
+      "the hidden column stays where it was",
+    );
+    assert.equal(sheet.getColumn(6).numFmt, "@");
+    assert.deepEqual(
+      [2, 3].map((n) => sheet.getRow(n).getCell(6).value),
+      ["0012345678905", ""],
+    );
+
+    // the second row is scanned only: its counted cell is cleared
+    sheet.getRow(3).getCell(4).value = null;
+    sheet.getRow(3).getCell(6).value = " 5998200310010 ";
+    const parsed = await xlsx.parseUpload(
+      (await book.xlsx.writeBuffer()) as unknown as Buffer,
+    );
+    assert.deepEqual(
+      parsed.rows.map((row) => row.sku),
+      ["REEF-SALT-01"],
+    );
+    assert.deepEqual(parsed.barcodeRows, [
+      { sku: "REEF-SALT-01", code: "0012345678905", sourceRowNumber: 2 },
+      { sku: "PUMP-XL", code: "5998200310010", sourceRowNumber: 3 },
+    ]);
+  });
+
+  it("refuses a numeric cell that lost its leading zero, and keeps a numeric EAN and a formula result", async () => {
+    const ExcelJS = (await import("exceljs")).default;
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet("Leltár");
+    sheet.addRow(["Cikkszám", "Leltározott mennyiség", "Vonalkód"]);
+    // 0012345678905 typed as a number
+    sheet.addRow(["A-1", 1, 12345678905]);
+    sheet.addRow(["A-2", 1, 5998200310010]);
+    sheet.addRow(["A-3", 1, { formula: "A1", result: "BELSO7" }]);
+    const parsed = await new InventoryCountXlsx().parseUpload(
+      (await workbook.xlsx.writeBuffer()) as unknown as Buffer,
+    );
+    assert.deepEqual(parsed.barcodeRows, [
+      {
+        sku: "A-1",
+        code: "12345678905",
+        sourceRowNumber: 2,
+        rejection: LOST_LEADING_ZERO_REASON,
+      },
+      { sku: "A-2", code: "5998200310010", sourceRowNumber: 3 },
+      { sku: "A-3", code: "BELSO7", sourceRowNumber: 4 },
+    ]);
   });
 });

@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { eanCheckDigitValid, parseBarcode } from "./barcode.util.js";
+import {
+  eanCheckDigitValid,
+  equivalentBarcodeCodes,
+  parseBarcode,
+} from "./barcode.util.js";
 
 describe("parseBarcode", () => {
   it("strips the whitespace a scanner or a spreadsheet adds", () => {
@@ -73,5 +77,29 @@ describe("eanCheckDigitValid", () => {
   it("returns null when the question does not apply", () => {
     assert.equal(eanCheckDigitValid("ABC12345"), null);
     assert.equal(eanCheckDigitValid("123456789"), null);
+  });
+});
+
+describe("equivalentBarcodeCodes", () => {
+  it("spells an EAN/UPC-shaped number at every GS1 length its zeros allow", () => {
+    assert.deepEqual(equivalentBarcodeCodes("012345678905").sort(), [
+      "00012345678905",
+      "0012345678905",
+      "012345678905",
+    ]);
+    assert.deepEqual(equivalentBarcodeCodes("0012345678905").sort(), [
+      "00012345678905",
+      "0012345678905",
+      "012345678905",
+    ]);
+    assert.deepEqual(equivalentBarcodeCodes("5998200310010").sort(), [
+      "05998200310010",
+      "5998200310010",
+    ]);
+  });
+
+  it("leaves any other code as it is", () => {
+    for (const code of ["BELSO42", "12345", "123456789"])
+      assert.deepEqual(equivalentBarcodeCodes(code), [code]);
   });
 });
