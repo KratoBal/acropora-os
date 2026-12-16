@@ -169,10 +169,21 @@ export class BillingDocumentsService {
     const proformaPaid = detail.proforma?.number
       ? await this.repository.feedPaid(detail.proforma.number)
       : null;
-    // az előlegszámlán a belőle készült végszámla (brief, 3. pont)
-    const final =
+    // az előlegszámlán a belőle készült végszámla (brief, 3. pont). EGY SZTORNÓZOTT VÉGSZÁMLA NEM ÉLŐ (éles hiba, Luca 2026-12-16 10:35 UTC:
+    // az E-CRPR-2026-37 sztornója után az előleg lapja még mindig azt mutatta, és a "Végszámla készítése" gomb hiányzott): az OS-ben
+    // vagy a Számlázz.hu felületén (feed) sztornózott végszámla helyett nincs végszámla, és a gomb újat készít (`finalFromAdvance`, N4)
+    const latestFinal =
       row.documentType === "ADVANCE_INVOICE"
         ? await this.repository.finalInvoiceOf(id)
+        : null;
+    const final =
+      latestFinal &&
+      latestFinal.correctionInvoices.length === 0 &&
+      !(
+        latestFinal.invoiceNumber !== null &&
+        (await this.repository.feedTwinCancelled(latestFinal.invoiceNumber))
+      )
+        ? latestFinal
         : null;
     const related = await this.repository.related(id);
     // A VÉGSZÁMLA-VÁZLAT ÜRES TÉTELEINEK MAGYARÁZATA (kártya 02fc4b7f): olvasáskor számítjuk, ugyanabból a döntésből, amelyből a vázlat tételei
