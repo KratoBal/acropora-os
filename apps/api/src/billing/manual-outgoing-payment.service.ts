@@ -25,6 +25,7 @@ import { StubSzamlazzAgentClient } from "../integrations/szamlazz/szamlazz-agent
 import { SzamlazzCredentialProvider } from "../integrations/szamlazz/szamlazz-credential.provider.js";
 import { budapestDayKey } from "../dashboard/budapest-day.js";
 import { billingIssueMode } from "./billing-issue.config.js";
+import { FeedPullService } from "./paid-marks/feed-pull.service.js";
 
 /**
  * KÉZI KIFIZETÉS-RÖGZÍTÉS EGY KIMENŐ SZÁMLÁRA (kártya 2026/00083-86; Balázs, 2026-11-04
@@ -49,6 +50,67 @@ import { billingIssueMode } from "./billing-issue.config.js";
 export const MANUAL_PAYMENT_STORE = Symbol("MANUAL_PAYMENT_STORE");
 export const MANUAL_PAYMENT_CLIENT = Symbol("MANUAL_PAYMENT_CLIENT");
 export const MANUAL_PAYMENT_ENV = Symbol("MANUAL_PAYMENT_ENV");
+export const MANUAL_PAYMENT_ISSUED = Symbol("MANUAL_PAYMENT_ISSUED");
+export const MANUAL_PAYMENT_FEED_PULL = Symbol("MANUAL_PAYMENT_FEED_PULL");
+
+/** An outgoing invoice the OS itself issued in Számlázz.hu, by its number; null when there is none. */
+export type IssuedInvoiceLookup = (
+  invoiceNumber: string,
+) => Promise<{ grossAmount: string; currency: string } | null>;
+
+/** Pulls one invoice from Számlázz.hu into the feed (`FeedPullService`); the line's outcome. */
+export type InvoiceFeedPull = (
+  invoiceNumber: string,
+  userId: string,
+) => Promise<string>;
+
+const prismaIssuedInvoice: IssuedInvoiceLookup = async (invoiceNumber) => {
+  const row = await prisma.invoice.findFirst({
+    where: {
+      direction: "OUTBOUND",
+      source: "SZAMLAZZ",
+      status: "ISSUED",
+      invoiceNumber,
+    },
+    select: { grossAmount: true, currency: true },
+  });
+  return row?.grossAmount
+    ? { grossAmount: row.grossAmount.toFixed(4), currency: row.currency }
+    : null;
+};
+
+/*
+  AZ OS ÁLTAL KIÁLLÍTOTT, A FEEDBEN MÉG NEM LÁTSZÓ SZÁMLA (Balázs élesben, 2026-12-16; acrobot 75227): az E-CRPR-2026-39 11:42-kor
+  készült, a Számlázz.hu kimenő feedje utoljára 11:33-kor jött, és a kézi rögzítés "nem találom"-mal állt meg. A kifizetettség
+  igazsága a Számlázz.hu marad: élesben a rögzítés előbb behúzza a számlát (az Agent lekérdezése, ugyanaz a vetítés, mint a push,
+  `FeedPullService`), és a nyitott összeget abból méri. A teszt-szerveren az álszámlázó nem kérdezhető le, ott a saját kiállítás
+  bruttója a nyitott összeg (kifizetés nélkül, a saját jelölésekkel csökkentve).
+*/
+function withIssuedFallback(
+  store: PaymentMarkStore,
+  issued: { grossAmount: string; currency: string },
+): PaymentMarkStore {
+  const wrap = (inner: PaymentMarkStore): PaymentMarkStore => ({
+    ...inner,
+    invoice: async (invoiceNumber) =>
+      (await inner.invoice(invoiceNumber)) ?? {
+        paymentsKnown: true,
+        paidAmount: "0",
+        grossAmount: issued.grossAmount,
+        currency: issued.currency,
+        feedReceivedAt: null,
+      },
+    ...(inner.withInvoiceLock
+      ? {
+          withInvoiceLock: (invoiceNumber, run) =>
+            inner.withInvoiceLock!(invoiceNumber, (locked) =>
+              run(wrap(locked)),
+            ),
+        }
+      : {}),
+  });
+  return wrap(store);
+}
 
 export interface ManualPaymentInput {
   invoiceNumber: string;
@@ -296,7 +358,46 @@ export class ManualOutgoingPaymentService {
     @Optional()
     @Inject(MANUAL_PAYMENT_ENV)
     private readonly environment: NodeJS.ProcessEnv = process.env,
+    @Optional()
+    @Inject(MANUAL_PAYMENT_ISSUED)
+    private readonly issuedInvoice: IssuedInvoiceLookup = prismaIssuedInvoice,
+    @Optional()
+    @Inject(MANUAL_PAYMENT_FEED_PULL)
+    private readonly feedPull: InvoiceFeedPull = async (
+      invoiceNumber,
+      userId,
+    ) =>
+      (
+        await new FeedPullService(credentials).pull(
+          [invoiceNumber],
+          true,
+          userId,
+        )
+      )[0]?.outcome ?? "ERROR",
   ) {}
+
+  /** The store to write through: with the OS's own issued invoice when the feed does not hold it yet. */
+  private async storeFor(
+    invoiceNumber: string,
+    mode: "live" | "stub",
+    userId: string,
+  ): Promise<{ store: PaymentMarkStore; issuedOnly: boolean }> {
+    if (await this.store.invoice(invoiceNumber))
+      return { store: this.store, issuedOnly: false };
+    const issued = await this.issuedInvoice(invoiceNumber);
+    if (!issued) return { store: this.store, issuedOnly: false };
+    if (mode === "stub")
+      return {
+        store: withIssuedFallback(this.store, issued),
+        issuedOnly: true,
+      };
+    try {
+      await this.feedPull(invoiceNumber, userId);
+    } catch {
+      // the pull's failure is not the payment's answer: the refusal below names the missing data
+    }
+    return { store: this.store, issuedOnly: true };
+  }
 
   async record(
     input: ManualPaymentInput,
@@ -325,6 +426,11 @@ export class ManualOutgoingPaymentService {
     const amount = new Prisma.Decimal(
       input.amount.trim().replace(",", "."),
     ).toFixed(2);
+    const { store, issuedOnly } = await this.storeFor(
+      invoiceNumber,
+      mode,
+      user.id,
+    );
     const [line] = await applyPaidMarks({
       source: "MANUAL",
       marks: [
@@ -342,7 +448,7 @@ export class ManualOutgoingPaymentService {
       approved: new Set([invoiceNumber]),
       agentKey,
       client: mode === "stub" ? new StubSzamlazzAgentClient() : this.client,
-      store: this.store,
+      store,
       allowPartial: true,
     });
     const outcome = line!.outcome;
@@ -373,6 +479,14 @@ export class ManualOutgoingPaymentService {
         message:
           "Ezt a kifizetést már rögzítettük (ugyanaz a kérés), újra nem írtam.",
       };
+    if (
+      issuedOnly &&
+      outcome.kind === "NOT_UNPAID" &&
+      outcome.state === "NOT_FOUND"
+    )
+      throw new NotFoundException(
+        "Ezt a számlát az OS állította ki, de a Számlázz.hu adatai között még nem látszik, és a lekérdezés sem hozta. A Számlázz.hu számlalistájának frissülésére vár; próbáld újra néhány perc múlva.",
+      );
     throw refusal(outcome);
   }
 }

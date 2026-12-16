@@ -51,9 +51,15 @@ function setup(
     invoice?: { paidAmount: string; grossAmount?: string } | null;
     env?: NodeJS.ProcessEnv;
     answer?: SzamlazzAgentResponse | Error;
+    /** the OS's own issued invoice by this number */
+    issued?: { grossAmount: string; currency: string } | null;
+    /** what the pull from Számlázz.hu brings into the feed (`invoice` from then on) */
+    pullBrings?: { paidAmount: string; grossAmount: string } | null;
   } = {},
 ) {
   const calls: string[] = [];
+  const pulls: string[] = [];
+  let feed = options.invoice;
   const audits: unknown[] = [];
   const rows = new Map<
     string,
@@ -66,11 +72,11 @@ function setup(
   >();
   const store: PaymentMarkStore = {
     async invoice() {
-      if (options.invoice === null) return null;
+      if (feed === null) return null;
       return {
         paymentsKnown: true,
-        paidAmount: options.invoice?.paidAmount ?? "0",
-        grossAmount: options.invoice?.grossAmount ?? "127000",
+        paidAmount: feed?.paidAmount ?? "0",
+        grossAmount: feed?.grossAmount ?? "127000",
         currency: "HUF",
       };
     },
@@ -125,8 +131,15 @@ function setup(
     store,
     client,
     options.env ?? { BILLING_ISSUE_ENABLED: "true" },
+    async () => options.issued ?? null,
+    async (number, userId) => {
+      pulls.push(`${number} ${userId}`);
+      if (!options.pullBrings) return "NOT_FOUND";
+      feed = options.pullBrings;
+      return "STORED";
+    },
   );
-  return { service, calls, audits, rows };
+  return { service, calls, audits, rows, pulls };
 }
 
 describe("a kézi kifizetés bemenete", () => {
@@ -297,5 +310,103 @@ describe("ManualOutgoingPaymentService.record", () => {
       "the real client is never called on stage",
     );
     assert.match(result.message, /Teszt-szerver/);
+  });
+});
+
+/*
+  AZ OS ÁLTAL KIÁLLÍTOTT, A FEEDBEN MÉG NEM LÁTSZÓ SZÁMLA (Balázs élesben, 2026-12-16, E-CRPR-2026-39; acrobot 75227). MI PIROSÍT:
+  élesben a feed hiánya megállítja a rögzítést, vagy a behúzás nélkül a saját bruttóból írna (a Számlázz.hu-ban rögzített
+  kifizetést nem látná); a behúzás nem hozta, és a hiba nem mondja, hogy a lista frissülésére vár; az álszámlázón a saját bruttó
+  fölé enged; egy nem az OS által kiállított, ismeretlen számnál lekérdez, vagy más szöveget ad.
+*/
+describe("a feedben még nem látszó, az OS által kiállított számla", () => {
+  const STUB = { SZAMLAZZ_AGENT_MODE: "stub" };
+  const ISSUED = { grossAmount: "785006.0000", currency: "HUF" };
+
+  it("élesben előbb behúzza a Számlázz.hu-ból, és a nyitott összeget abból méri", async () => {
+    const { service, calls, pulls } = setup({
+      invoice: null,
+      issued: ISSUED,
+      pullBrings: { paidAmount: "0", grossAmount: "785006" },
+    });
+    const result = await service.record(
+      input({ invoiceNumber: "E-CRPR-2026-39", amount: "785006" }),
+      USER,
+      NOW,
+    );
+    assert.equal(result.state, "WRITTEN");
+    assert.deepEqual(pulls, ["E-CRPR-2026-39 user-1"]);
+    assert.equal(calls.length, 1);
+    assert.match(calls[0]!, /<szamlaszam>E-CRPR-2026-39<\/szamlaszam>/);
+  });
+
+  it("élesben a behúzott számla kifizetéseit is számolja: a Számlázz.hu-ban rögzített rész után a többit nem engedi", async () => {
+    const { service, calls } = setup({
+      invoice: null,
+      issued: ISSUED,
+      pullBrings: { paidAmount: "500000", grossAmount: "785006" },
+    });
+    await assert.rejects(
+      service.record(
+        input({ invoiceNumber: "E-CRPR-2026-39", amount: "785006" }),
+        USER,
+        NOW,
+      ),
+      (error: unknown) =>
+        error instanceof BadRequestException &&
+        /nyitott összege \(285006\.00\)/.test(error.message),
+    );
+    assert.equal(calls.length, 0);
+  });
+
+  it("ha a behúzás sem hozta, nem ír, és azt mondja, hogy a lista frissülésére vár", async () => {
+    const { service, calls, pulls } = setup({
+      invoice: null,
+      issued: ISSUED,
+      pullBrings: null,
+    });
+    await assert.rejects(
+      service.record(input({ invoiceNumber: "E-CRPR-2026-39" }), USER, NOW),
+      (error: unknown) =>
+        error instanceof NotFoundException &&
+        /az OS állította ki/.test(error.message) &&
+        /frissülésére vár/.test(error.message),
+    );
+    assert.equal(pulls.length, 1);
+    assert.equal(calls.length, 0);
+  });
+
+  it("az álszámlázón a saját kiállítás bruttója a nyitott összeg, behúzás nélkül", async () => {
+    const ok = setup({ invoice: null, issued: ISSUED, env: STUB });
+    const result = await ok.service.record(
+      input({ invoiceNumber: "TESZT-2026-47722D04", amount: "785006" }),
+      USER,
+      NOW,
+    );
+    assert.equal(result.state, "WRITTEN");
+    assert.equal(ok.pulls.length, 0);
+    const over = setup({ invoice: null, issued: ISSUED, env: STUB });
+    await assert.rejects(
+      over.service.record(
+        input({ invoiceNumber: "TESZT-2026-47722D04", amount: "785100" }),
+        USER,
+        NOW,
+      ),
+      (error: unknown) =>
+        error instanceof BadRequestException &&
+        /nyitott összege \(785006\.00\)/.test(error.message),
+    );
+  });
+
+  it("egy nem az OS által kiállított, ismeretlen számnál nem kérdez le, és a régi szöveget adja", async () => {
+    const { service, calls, pulls } = setup({ invoice: null, issued: null });
+    await assert.rejects(
+      service.record(input(), USER, NOW),
+      (error: unknown) =>
+        error instanceof NotFoundException &&
+        /csak a Számlázz.hu-ban kiállított számlára/.test(error.message),
+    );
+    assert.equal(pulls.length, 0);
+    assert.equal(calls.length, 0);
   });
 });
