@@ -8,6 +8,9 @@ export const WEBSHOP_TAX_TOKEN_ID_ENV = "ACROPORA_WEBSHOP_TAX_TOKEN_ID";
 /** Injection token for the environment the guard reads (`NodeJS.ProcessEnv` erases to `Object`, which Nest cannot resolve). */
 export const WEBSHOP_TAX_ENVIRONMENT = Symbol("WEBSHOP_TAX_ENVIRONMENT");
 
+/** Injection token for the clock the daily count reads (a test sets its own day). */
+export const WEBSHOP_TAX_CLOCK = Symbol("WEBSHOP_TAX_CLOCK");
+
 export function webshopTaxTokenId(
   environment: NodeJS.ProcessEnv = process.env,
 ): string | null {
