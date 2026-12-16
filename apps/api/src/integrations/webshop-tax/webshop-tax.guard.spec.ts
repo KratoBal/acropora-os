@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { UnauthorizedException } from "@nestjs/common";
+import { HttpException, UnauthorizedException } from "@nestjs/common";
 import type { ExecutionContext } from "@nestjs/common";
 
 import type { ServiceTokenRepository } from "../../tasks/service-token.repository.js";
@@ -92,5 +92,98 @@ describe("WebshopTaxGuard", () => {
       UnauthorizedException,
     );
     assert.equal(lookups, 0);
+  });
+});
+
+/**
+ * THE RECORD'S DAILY LIMIT (barracuda #3566). WHAT TURNS THIS RED: calls past the record's own `dailyLimit` still passing (the NAV quota is the OS's to protect
+ * if the shop's limits slip); the limit not being the RECORD's (a fixed number for every token); the count not starting over the next UTC day; a refused
+ * try (an unknown token, the wrong record) counting against the day; a call refused as over the limit being answered with anything but a 429.
+ */
+describe("WebshopTaxGuard, the daily limit", () => {
+  const DAY1 = Date.parse("2026-12-16T10:00:00.000Z");
+  const DAY2 = Date.parse("2026-12-17T00:00:01.000Z");
+  const limited = (limit: number) => ({
+    ...token("token-webshop-tax"),
+    dailyLimit: limit,
+  });
+  const guardAt = (limit: number, clock: { now: number }) =>
+    new WebshopTaxGuard(
+      repository(limited(limit)),
+      configured,
+      () => clock.now,
+    );
+
+  it("lets the record's own limit through and answers the next call with a 429", async () => {
+    const clock = { now: DAY1 };
+    const guard = guardAt(3, clock);
+    for (let i = 0; i < 3; i++)
+      assert.equal(await guard.canActivate(context("Bearer raw")), true);
+    await assert.rejects(
+      guard.canActivate(context("Bearer raw")),
+      (error: unknown) => {
+        assert.ok(error instanceof HttpException);
+        assert.equal(error.getStatus(), 429);
+        return true;
+      },
+    );
+  });
+
+  it("follows the record's own number, not a fixed one", async () => {
+    const clock = { now: DAY1 };
+    const small = guardAt(1, clock);
+    assert.equal(await small.canActivate(context("Bearer raw")), true);
+    await assert.rejects(
+      small.canActivate(context("Bearer raw")),
+      HttpException,
+    );
+    const large = guardAt(5, clock);
+    for (let i = 0; i < 5; i++)
+      assert.equal(await large.canActivate(context("Bearer raw")), true);
+  });
+
+  it("starts the count over on the next UTC day", async () => {
+    const clock = { now: DAY1 };
+    const guard = guardAt(2, clock);
+    await guard.canActivate(context("Bearer raw"));
+    await guard.canActivate(context("Bearer raw"));
+    await assert.rejects(
+      guard.canActivate(context("Bearer raw")),
+      HttpException,
+    );
+    clock.now = DAY2;
+    assert.equal(await guard.canActivate(context("Bearer raw")), true);
+  });
+
+  it("does not count a refused try (an unknown token, the mail token, no header) against the day", async () => {
+    const clock = { now: DAY1 };
+    const unknown = new WebshopTaxGuard(
+      repository(null),
+      configured,
+      () => clock.now,
+    );
+    const mail = new WebshopTaxGuard(
+      repository(token("token-webshop-mail")),
+      configured,
+      () => clock.now,
+    );
+    for (let i = 0; i < 10; i++) {
+      await assert.rejects(
+        unknown.canActivate(context("Bearer raw")),
+        UnauthorizedException,
+      );
+      await assert.rejects(
+        mail.canActivate(context("Bearer raw")),
+        UnauthorizedException,
+      );
+      await assert.rejects(
+        unknown.canActivate(context()),
+        UnauthorizedException,
+      );
+    }
+    // the same guard instance, with its own record, still has its whole day
+    const own = guardAt(2, clock);
+    assert.equal(await own.canActivate(context("Bearer raw")), true);
+    assert.equal(await own.canActivate(context("Bearer raw")), true);
   });
 });
