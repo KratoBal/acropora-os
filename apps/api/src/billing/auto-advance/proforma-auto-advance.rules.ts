@@ -85,3 +85,69 @@ export function autoAdvanceDecision(
     return { kind: "skip", reason: "TOO_OLD" };
   return { kind: "issue", paidOn: feed.lastPaymentDate };
 }
+
+/*
+  A NAPLÓ, AMIBŐL AZ OBSERVE ELLENŐRIZHETŐ (acrobot 75343, élesen 2026-12-16: az observe bekapcsolása után a naplóban semmi nem
+  látszott, és nem lehetett eldönteni, hogy a kör le sem futott, vagy a díjbekérő kimaradt). Ezért: az indulás egy sora (a kapcsoló
+  értékével, a fel nem ismert értéket is kimondva), díjbekérőnként egy sor (a kihagyotté az okával), és körönként egy összesítő.
+  Ügyféladat nincs bennük: az OS-azonosító, a kimenet és az ok.
+*/
+
+/** Az ütemező indulásának sora; `null`, ha a kapcsoló üres (ki, és nincs mit mondani). */
+export function autoAdvanceStartText(
+  env: NodeJS.ProcessEnv,
+  startDelayMs: number,
+  tickMs: number,
+): string | null {
+  const raw = env.BILLING_AUTO_ADVANCE?.trim() ?? "";
+  const mode = autoAdvanceMode(env);
+  if (mode === "off")
+    return raw
+      ? `auto-advance off: BILLING_AUTO_ADVANCE="${raw.slice(0, 20)}" is not off, observe or on`
+      : null;
+  return `auto-advance scheduler started, mode=${mode}, first round in ${Math.round(startDelayMs / 60_000)} min, then every ${Math.round(tickMs / 60_000)} min`;
+}
+
+/** Egy díjbekérő sora egy körben. */
+export function autoAdvanceLineText(
+  mode: "observe" | "on",
+  line: { proformaId: string; outcome: string } & Record<string, unknown>,
+): string {
+  const detail =
+    typeof line.reason === "string"
+      ? ` ${line.reason}`
+      : typeof line.paidOn === "string"
+        ? ` paidOn=${line.paidOn}`
+        : "";
+  const error = typeof line.error === "string" ? `: ${line.error}` : "";
+  const mail =
+    typeof line.mailError === "string" ? ` (mail: ${line.mailError})` : "";
+  return `auto-advance ${mode} ${line.proformaId} ${line.outcome}${detail}${error}${mail}`;
+}
+
+/** A kör összesítője: a jelöltek száma, a kimenetek és a kihagyások okai darabszámmal. */
+export function autoAdvanceRoundText(
+  mode: "observe" | "on",
+  lines: readonly ({ outcome: string } & Record<string, unknown>)[],
+): string {
+  const count = (pick: (line: (typeof lines)[number]) => string | null) => {
+    const counts = new Map<string, number>();
+    for (const line of lines) {
+      const key = pick(line);
+      if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return [...counts.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([key, n]) => `${key} ${n}`)
+      .join(", ");
+  };
+  const outcomes = count((line) =>
+    line.outcome === "SKIPPED" ? null : line.outcome,
+  );
+  const skipped = count((line) =>
+    line.outcome === "SKIPPED" && typeof line.reason === "string"
+      ? line.reason
+      : null,
+  );
+  return `auto-advance ${mode} round: ${lines.length} candidates${outcomes ? `; ${outcomes}` : ""}${skipped ? `; skipped: ${skipped}` : ""}`;
+}

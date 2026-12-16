@@ -3,7 +3,10 @@ import { describe, it } from "node:test";
 
 import {
   autoAdvanceDecision,
+  autoAdvanceLineText,
   autoAdvanceMode,
+  autoAdvanceRoundText,
+  autoAdvanceStartText,
   type AutoAdvanceCandidate,
 } from "./proforma-auto-advance.rules.js";
 
@@ -85,6 +88,66 @@ describe("a döntés", () => {
       autoAdvanceDecision(candidate({ lastPaymentDate: "2026-11-16" }), TODAY)
         .kind,
       "issue",
+    );
+  });
+});
+
+/*
+  A NAPLÓ, AMIBŐL AZ OBSERVE ELLENŐRIZHETŐ (acrobot 75343). MI PIROSÍT: az indulás nem mondja a módot, vagy egy elírt kapcsoló-értéket
+  csendben kikapcsoltnak vesz; a kihagyott díjbekérő sora hiányzik vagy nem mondja az okát; az összesítő nem adja a jelöltek számát
+  és a kihagyások okait.
+*/
+describe("a napló", () => {
+  it("the start names the mode, an unknown value, and says nothing for an empty switch", () => {
+    assert.equal(
+      autoAdvanceStartText(
+        { BILLING_AUTO_ADVANCE: "observe" },
+        180_000,
+        300_000,
+      ),
+      "auto-advance scheduler started, mode=observe, first round in 3 min, then every 5 min",
+    );
+    assert.equal(
+      autoAdvanceStartText(
+        { BILLING_AUTO_ADVANCE: "obsreve" },
+        180_000,
+        300_000,
+      ),
+      'auto-advance off: BILLING_AUTO_ADVANCE="obsreve" is not off, observe or on',
+    );
+    assert.equal(autoAdvanceStartText({}, 180_000, 300_000), null);
+  });
+
+  it("a line per proforma, the skipped one with its reason, and the round's summary", () => {
+    const lines = [
+      { proformaId: "p1", outcome: "SKIPPED", reason: "NOT_PAID" },
+      { proformaId: "p2", outcome: "SKIPPED", reason: "NO_FEED" },
+      { proformaId: "p3", outcome: "SKIPPED", reason: "NOT_PAID" },
+      { proformaId: "p4", outcome: "WOULD_ISSUE", paidOn: "2026-12-16" },
+    ];
+    assert.equal(
+      autoAdvanceLineText("observe", lines[0]!),
+      "auto-advance observe p1 SKIPPED NOT_PAID",
+    );
+    assert.equal(
+      autoAdvanceLineText("observe", lines[3]!),
+      "auto-advance observe p4 WOULD_ISSUE paidOn=2026-12-16",
+    );
+    assert.equal(
+      autoAdvanceLineText("on", {
+        proformaId: "p5",
+        outcome: "FAILED",
+        error: "A Számlázz.hu-ban már van számla",
+      }),
+      "auto-advance on p5 FAILED: A Számlázz.hu-ban már van számla",
+    );
+    assert.equal(
+      autoAdvanceRoundText("observe", lines),
+      "auto-advance observe round: 4 candidates; WOULD_ISSUE 1; skipped: NO_FEED 1, NOT_PAID 2",
+    );
+    assert.equal(
+      autoAdvanceRoundText("on", []),
+      "auto-advance on round: 0 candidates",
     );
   });
 });

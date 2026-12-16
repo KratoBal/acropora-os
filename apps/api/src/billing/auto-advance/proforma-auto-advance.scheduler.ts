@@ -5,7 +5,10 @@ import {
   OnModuleInit,
 } from "@nestjs/common";
 
-import { autoAdvanceMode } from "./proforma-auto-advance.rules.js";
+import {
+  autoAdvanceMode,
+  autoAdvanceStartText,
+} from "./proforma-auto-advance.rules.js";
 import { ProformaAutoAdvanceService } from "./proforma-auto-advance.service.js";
 
 /** Induláskor ennyi idő után az első kör (a modulok és az adatbázis-kapcsolat előbb). */
@@ -30,6 +33,13 @@ export class ProformaAutoAdvanceScheduler
   constructor(private readonly service: ProformaAutoAdvanceService) {}
 
   onModuleInit(): void {
+    // the start says the switch's value, so a round that never comes is told apart from a proforma that was left out
+    const start = autoAdvanceStartText(
+      process.env,
+      AUTO_ADVANCE_START_DELAY_MS,
+      AUTO_ADVANCE_TICK_MS,
+    );
+    if (start) this.logger.log(start);
     if (autoAdvanceMode() === "off") return;
     this.starter = setTimeout(() => {
       void this.tick();
