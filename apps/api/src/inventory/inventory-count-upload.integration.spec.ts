@@ -38,6 +38,7 @@ describe(
     // makes its own warehouse finds that one is not the main one (the UNAS order sync suite did, on the CI, after #3558's suite)
     let warehouseCreated = false;
     let warehouseId = "";
+    let stockItemsBefore = new Set<string>();
 
     async function product(tag: string, onHand: number) {
       const code = `${PREFIX}-${tag}-${Date.now()}`;
@@ -92,6 +93,11 @@ describe(
       ).id;
       warehouseCreated = (await prisma.warehouse.count()) === 0;
       warehouseId = (await ensureMainWarehouse(prisma as never)).id;
+      stockItemsBefore = new Set(
+        (await prisma.stockItem.findMany({ select: { id: true } })).map(
+          (row) => row.id,
+        ),
+      );
       sku.x = await product("X", 3);
       sku.y = await product("Y", 4);
       sku.z = await product("Z", 9);
@@ -99,7 +105,30 @@ describe(
     });
 
     after(async () => {
+      // the close's movement and the stock rows it made for other suites' variants: neither cascades
+      await prisma.stockMovement.deleteMany({
+        where: { referenceType: "InventoryCount", referenceId: countId },
+      });
       await prisma.inventoryCount.deleteMany({ where: { id: countId } });
+      const made = (
+        await prisma.stockItem.findMany({
+          select: {
+            id: true,
+            variantId: true,
+            variant: { select: { product: { select: { name: true } } } },
+          },
+        })
+      ).filter(
+        (row) =>
+          !stockItemsBefore.has(row.id) ||
+          row.variant.product.name.startsWith(PREFIX),
+      );
+      await prisma.unasStockSyncOutbox.deleteMany({
+        where: { variantId: { in: made.map((row) => row.variantId) } },
+      });
+      await prisma.stockItem.deleteMany({
+        where: { id: { in: made.map((row) => row.id) } },
+      });
       await prisma.product.deleteMany({
         where: { name: { startsWith: PREFIX } },
       });
@@ -158,6 +187,25 @@ describe(
       assert.deepEqual(
         (result.keptRows ?? []).map((row) => row.sku),
         [sku.x],
+      );
+
+      // and the close (absolute, #3558): every line ends at its count, the one nobody counted at 0
+      await service.applyCorrection(countId, userId);
+      const stock = new Map(
+        (
+          await prisma.stockItem.findMany({
+            where: {
+              variant: { sku: { in: [sku.x, sku.y, sku.z] } },
+              locationId: null,
+              lotId: null,
+            },
+            select: { onHand: true, variant: { select: { sku: true } } },
+          })
+        ).map((row) => [row.variant.sku, row.onHand.toNumber()]),
+      );
+      assert.deepEqual(
+        [sku.x, sku.y, sku.z].map((code) => stock.get(code)),
+        [7, 4, 0],
       );
     });
   },
