@@ -2198,7 +2198,7 @@ describe("BillingDocumentEditor", () => {
     A LEVONÓ SOR ÉS A FIZETENDŐ A VÁZLATON (2026-12-16; Balázs 09:20 UTC: az ajánlat tételei, az utolsó sor a levonás; acrobot 75060).
     MI PIROSÍT: a levonó sor nem látszik a tételek alatt, szerkeszthető, vagy az összesítő a teljes bruttót mutatja fizetendőnek.
   */
-  it("a final invoice's draft shows the deduction line under the items, read-only, and the summary's payable", async () => {
+  it("a final invoice's draft shows the deduction line as the last line of the items, read-only, and the summary's payable", async () => {
     api.detail.mockReset().mockResolvedValue({
       ...detailFrom(
         {
@@ -2241,7 +2241,15 @@ describe("BillingDocumentEditor", () => {
     const row = await screen.findByTestId("billing-advance-deduction-line");
     expect(row).toHaveTextContent("Előleg levonása (E-ELO-1, 27% ÁFA)");
     expect(within(row).queryByRole("textbox")).toBeNull();
+    // the last line of the items' table, not a box under it (acrobot 75111)
+    const table = row.closest("table")!;
+    expect(table).toBeTruthy();
+    const rows = table.querySelectorAll("tr");
+    expect(rows[rows.length - 1]).toBe(row);
+    expect(within(table).getByDisplayValue("Akvárium rendszer")).toBeTruthy();
     const totals = within(summary());
+    // the same summary as the details: no items' net and VAT next to the payable
+    expect(totals.queryByText("Nettó")).toBeNull();
     expect(totals.getByText("Tételek bruttó")).toBeInTheDocument();
     expect(totals.getByText("Előleg levonása (27%)")).toBeInTheDocument();
     const payable = totals.getByText("Fizetendő").parentElement!;

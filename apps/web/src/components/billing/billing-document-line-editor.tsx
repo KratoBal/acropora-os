@@ -72,6 +72,7 @@ export function BillingDocumentLineEditor({
   onChange,
   onLineUpdate,
   disabled,
+  trailingLines = [],
 }: {
   token: string;
   lines: EditorLine[];
@@ -89,6 +90,16 @@ export function BillingDocumentLineEditor({
    */
   onLineUpdate: (key: string, update: (line: EditorLine) => EditorLine) => void;
   disabled?: boolean;
+  /**
+   * A TÁBLÁZAT ZÁRÓ, CSAK OLVASHATÓ SORAI (2026-12-16, acrobot 75111): végszámlán az előleg levonó sorai, a tételek UTÁN, ahogy a
+   * számlán állnak. A szerver számolja őket (`advanceDeduction`), itt nem szerkeszthetők és nem törölhetők.
+   */
+  trailingLines?: {
+    key: string;
+    description: string;
+    vatRatePercent: string;
+    grossAmount: string;
+  }[];
 }) {
   const [productSearch, setProductSearch] = useState<string | null>(null);
   /** A sorok, amelyek termék-változatait már kértük (soronként egyszer). */
@@ -446,6 +457,34 @@ export function BillingDocumentLineEditor({
                 </tbody>
               );
             })}
+            {trailingLines.length > 0 ? (
+              <tbody className="max-md:block">
+                {trailingLines.map((line) => (
+                  <tr
+                    key={line.key}
+                    className="border-b border-pilot-grey-100 max-md:block"
+                    data-testid="billing-advance-deduction-line"
+                  >
+                    <td
+                      className="px-3 py-3 font-medium text-pilot-grey-900 max-md:block"
+                      colSpan={4}
+                    >
+                      {line.description}
+                    </td>
+                    <td className="px-2 py-3 text-pilot-grey-600 max-md:inline-block">
+                      {trimDecimal(line.vatRatePercent)}%
+                    </td>
+                    <td className="px-2 py-3 max-md:hidden" />
+                    <td className="px-3 py-3 text-right font-semibold tabular-nums text-pilot-grey-900 max-md:inline-block">
+                      {formatMoney(line.grossAmount, currency, {
+                        fractionDigits: 2,
+                      })}
+                    </td>
+                    <td className="px-2 py-3 max-md:hidden" />
+                  </tr>
+                ))}
+              </tbody>
+            ) : null}
           </table>
         </div>
       )}
