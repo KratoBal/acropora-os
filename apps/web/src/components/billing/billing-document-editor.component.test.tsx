@@ -807,6 +807,52 @@ describe("BillingDocumentEditor", () => {
       );
     });
 
+    /*
+      ELŐNÉZET, UTÁNA AZONNAL KIÁLLÍTÁS (éles kapu, barracuda 3.8, 2026-12-16; a teszt OS-en reprodukálva): az előnézet mentése még
+      úton volt, amikor a kiállítás a saját mentését elindította, ugyanazzal a régi időbélyeggel, és a szerver a másodikat 409-cel
+      elutasította. MI PIROSÍT: a két mentés egyszerre fut, vagy a második nem az elsőtől kapott időbélyeget viszi; a megerősítő
+      ablak "időközben más is mentette" hibával áll meg.
+    */
+    it("a preview and an immediate issue save one after the other, the second with the first's timestamp", async () => {
+      // a szerver: minden mentés új időbélyeget ad, egy régire 409-cel felel; az előnézet mentése késik
+      let serverAt = "";
+      let tick = 0;
+      let releaseFirst: () => void = () => undefined;
+      api.create.mockImplementation(async (_token, body) => {
+        serverAt = `2026-12-16T11:00:0${tick++}.000Z`;
+        return { ...detailFrom(body, body.id), updatedAt: serverAt };
+      });
+      api.update.mockImplementation(async (_token, id, body) => {
+        if (tick === 1)
+          await new Promise<void>((resolve) => (releaseFirst = resolve));
+        if (body.expectedUpdatedAt !== serverAt)
+          throw new Error(
+            "A bizonylatot időközben más is mentette. Töltsd újra, és nézd meg, mi változott.",
+          );
+        serverAt = `2026-12-16T11:00:0${tick++}.000Z`;
+        return { ...detailFrom(body, id), updatedAt: serverAt };
+      });
+      api.preview.mockResolvedValue(new Blob(["%PDF"]));
+      await readyDraft();
+      fireEvent.click(screen.getByRole("button", { name: "Vázlat mentése" }));
+      await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+      await screen.findByText(/^Mentve/);
+      fireEvent.click(screen.getByRole("button", { name: "Előnézet" }));
+      await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Számla kiállítása" }),
+      );
+      releaseFirst();
+      const dialog = await readyDialog();
+      expect(api.update).toHaveBeenCalledTimes(2);
+      expect(api.update.mock.calls[1]![2].expectedUpdatedAt).toBe(
+        "2026-12-16T11:00:01.000Z",
+      );
+      expect(
+        dialog.queryByText(/időközben más is mentette/),
+      ).not.toBeInTheDocument();
+    });
+
     it("saves the draft, asks the server for the preview of the saved id and opens it in the tab, without issuing", async () => {
       api.preview.mockResolvedValue(new Blob(["%PDF"]));
       await readyDraft();
