@@ -3,8 +3,10 @@ import { randomUUID } from "node:crypto";
 import {
   BadRequestException,
   ConflictException,
+  Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import type {
   AuthenticatedUser,
@@ -17,6 +19,7 @@ import type {
   BillingSourceType,
   InvoiceFormat,
 } from "@acropora/types";
+import { BillingDocumentListRepository } from "./billing-document-list.repository.js";
 import {
   BILLING_NEW_DOCUMENT_TYPES,
   computeBillingDocumentAmounts,
@@ -56,7 +59,14 @@ import type { BillingDocumentDraftDto } from "./dto/billing-document-draft.dto.j
  */
 @Injectable()
 export class BillingDocumentsService {
-  constructor(private readonly repository: BillingDocumentsRepository) {}
+  constructor(
+    private readonly repository: BillingDocumentsRepository,
+    // a lap fizetettsége a lista kiolvasásával (`twinPayment`); a tesztek nélküle építik, akkor a lap nem mutat fizetettséget. A token
+    // KIMONDVA: a `X | null` típus tokenje Object lenne, és az @Optional() a hiányát csendes undefined-dá tenné (optional-di-tokens)
+    @Optional()
+    @Inject(BillingDocumentListRepository)
+    private readonly payments: BillingDocumentListRepository | null = null,
+  ) {}
 
   /** A végszámla-vázlat magyarázata: az előlegének díjbekérője alapján, a `finalFromAdvance` döntésével. */
   private async finalInvoiceNoticeOf(
@@ -192,8 +202,14 @@ export class BillingDocumentsService {
       row.documentType === "FINAL_INVOICE" && row.status === "DRAFT"
         ? await this.finalInvoiceNoticeOf(row)
         : null;
+    // a kiállított bizonylat fizetettsége, a lista feed-ikréből (acrobot 75381): a lap és a lista ugyanazt mondja
+    const payment =
+      this.payments && row.status === "ISSUED" && row.invoiceNumber
+        ? await this.payments.twinPayment(row.invoiceNumber)
+        : null;
     return {
       ...detail,
+      ...(this.payments && row.status === "ISSUED" ? { payment } : {}),
       relatedDocuments: related.documents,
       relatedDocumentsTruncated: related.truncated,
       ...(row.documentType === "FINAL_INVOICE" ? { finalInvoiceNotice } : {}),

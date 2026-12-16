@@ -1144,6 +1144,47 @@ describe("the final invoice from an advance", () => {
   szerkesztőjére visz; meglévő előleg mellett újat kínál; az Autokassza
   figyelmeztetése hiányzik a gomb mellől; vázlat díjbekérőn is kínálja.
 */
+/*
+  A FIZETETTSÉG A LAPON (acrobot 75381; Balázs: az előleg lapja is legyen Fizetve): a kiállított bizonylat a lista feed-ikréből kapja.
+  MI PIROSÍT: a fizetett bizonylat lapja nem mondja, hogy Fizetve (és mikor); a feed nélküli bizonylat nem mondja, hogy a Számlázz.hu
+  adata még nem jött meg; egy vázlat lapján fizetés-sor áll.
+*/
+describe("the payment on the document's page", () => {
+  it("an issued document says Fizetve with its day, one without feed data says it has not come, a draft says nothing", async () => {
+    api.detail.mockResolvedValue(
+      detail({
+        documentType: "ADVANCE_INVOICE",
+        payment: {
+          paymentState: "PAID",
+          paidAmount: "933000",
+          lastPaymentDate: "2026-12-16",
+          paymentSource: "SZAMLAZZ",
+        },
+      }),
+    );
+    const { unmount } = render(
+      <BillingDocumentDetailPage documentId="doc-1" />,
+    );
+    expect(await screen.findByText("Fizetve")).toBeInTheDocument();
+    expect(screen.getByText("2026. 12. 16.")).toBeInTheDocument();
+    unmount();
+
+    api.detail.mockResolvedValue(detail({ payment: null }));
+    const second = render(<BillingDocumentDetailPage documentId="doc-1" />);
+    expect(
+      await screen.findByText(/a Számlázz.hu adata még nem érkezett meg/),
+    ).toBeInTheDocument();
+    second.unmount();
+
+    api.detail.mockResolvedValue(
+      detail({ status: "DRAFT", documentNumber: null }),
+    );
+    render(<BillingDocumentDetailPage documentId="doc-1" />);
+    await screen.findByText(/még nincs hivatalos száma/);
+    expect(screen.queryByText("Fizetés")).toBeNull();
+  });
+});
+
 describe("the advance from a proforma", () => {
   const proforma = (over: Partial<BillingDocumentDetail> = {}) =>
     detail({

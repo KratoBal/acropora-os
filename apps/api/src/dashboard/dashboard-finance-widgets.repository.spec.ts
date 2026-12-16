@@ -56,6 +56,58 @@ describe("the finance widget reads", () => {
       json(where.NOT),
       json({ paymentsKnown: true, paidAmount: { gte: "<grossAmount field>" } }),
     );
+    // no proforma among the candidates: no second question
+    assert.equal(calls.length, 1);
+  });
+
+  /*
+    A DÍJBEKÉRŐ ÉS AZ ELŐLEGE NEM KÉTSZER (acrobot 75379; barracuda #3557). MI PIROSÍT: az élő OS-előleggel bíró díjbekérő a csempén
+    marad (a követelés kétszer számít); a többi díjbekérő vagy számla kiesik; a kérdés nem csak a jelöltek díjbekérő-számaira megy; a
+    sztornózott előleg díjbekérője is kiesik (akkor újra követelés).
+  */
+  it("leaves out a candidate proforma the OS has a live advance of, asking only the candidates' proforma numbers", async () => {
+    const row = (kindCode: string, documentNumber: string) => ({
+      kindCode,
+      documentNumber,
+    });
+    const { repository, calls } = repositoryWith({
+      "externalBillingDocument.findMany": [
+        row("D", "D-CRPR-9"),
+        row("D", "D-CRPR-10"),
+        row("ES", "E-CRPR-2026-40"),
+        row("SZ", "E-CRPR-2026-41"),
+      ],
+      "invoice.findMany": [{ invoiceNumber: "D-CRPR-9" }],
+    });
+    const rows = await repository.overdueInvoiceRows(
+      new Date("2026-12-16T10:00:00Z"),
+      7,
+    );
+    assert.deepEqual(
+      rows.map(
+        (r) => (r as unknown as { documentNumber: string }).documentNumber,
+      ),
+      ["D-CRPR-10", "E-CRPR-2026-40", "E-CRPR-2026-41"],
+    );
+    const asked = (calls.find((call) => call.model === "invoice")?.args ??
+      {}) as {
+      where: Record<string, unknown>;
+    };
+    assert.deepEqual(asked.where.invoiceNumber, {
+      in: ["D-CRPR-9", "D-CRPR-10"],
+    });
+    assert.equal(
+      json(asked.where.invoicesFromProforma),
+      json({
+        some: {
+          documentType: "ADVANCE_INVOICE",
+          status: { in: ["ISSUING", "ISSUED"] },
+          correctionInvoices: {
+            none: { documentType: "STORNO", status: "ISSUED" },
+          },
+        },
+      }),
+    );
   });
 
   it("incoming: unbooked NAV invoices with the expected-arrivals filter, NAV errors, failed and late-corrected mail documents", async () => {

@@ -7,6 +7,7 @@ import type {
 } from "@acropora/types";
 
 import {
+  externalPaymentFields,
   externalListOrderBy,
   ownListOrderBy,
   externalWhere,
@@ -134,6 +135,38 @@ export const EXTERNAL_LIST_SELECT = {
 @Injectable()
 export class BillingDocumentListRepository {
   private readonly database = prisma;
+
+  /**
+   * EGY SAJÁT, KIÁLLÍTOTT BIZONYLAT FIZETETTSÉGE A LAPJÁRA (acrobot 75381, Balázs kérése 2026-12-16: az előleg lapja is mutassa, hogy
+   * fizetve van): ugyanaz a kiolvasás, mint a lista saját során (a Számlázz.hu feed-ikre, a saját jelölések és a SimplePay), tehát a
+   * lap és a lista nem mondhat mást. `null`: nincs ikre (a feed még nem hozta), vagy az ikre sztornózott.
+   */
+  async twinPayment(
+    invoiceNumber: string,
+  ): Promise<ReturnType<typeof externalPaymentFields> | null> {
+    const twin = await this.database.externalBillingDocument.findFirst({
+      where: { documentNumber: invoiceNumber },
+      orderBy: { feedReceivedAt: "desc" },
+      select: EXTERNAL_LIST_SELECT,
+    });
+    if (!twin || twin.cancelled) return null;
+    const orderKey = simplePayOrderKey(
+      twin.orderNumber,
+      UNAS_SHOP_ORDER_PREFIX,
+    );
+    const simplePay = await simplePayLinesByOrder(this.database, [
+      twin.orderNumber,
+    ]);
+    const marks = await ownPaymentMarksByInvoice(this.database, [
+      twin.documentNumber,
+    ]);
+    const payment = externalPaymentFields(
+      twin,
+      (orderKey && simplePay.get(orderKey)) || [],
+      marks.get(twin.documentNumber) ?? [],
+    );
+    return payment.paymentState === null ? null : payment;
+  }
 
   async list(
     query: Required<Pick<BillingDocumentListQuery, "page" | "pageSize">> &

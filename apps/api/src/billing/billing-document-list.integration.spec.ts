@@ -365,5 +365,63 @@ describe(
         await prisma.invoice.delete({ where: { id: storno.id } });
       }
     });
+
+    /*
+      A KIÁLLÍTOTT BIZONYLAT LAPJA IS MUTATJA A FIZETETTSÉGET (acrobot 75381; Balázs: az előleg lapja is legyen Fizetve), ugyanabból a
+      feed-ikerből, amiből a lista sora. MI PIROSÍT: a lap nem a lista kiolvasását adja (PAID helyett más vagy semmi); a feed nélküli
+      számla nem null-t ad; a fizetettség-forrás nélkül épített szolgáltatás (a régi hívók) mégis kitalál valamit.
+    */
+    it("the issued document's page shows its payment from the same feed twin as the list row", async () => {
+      const withPayments = new BillingDocumentsService(
+        new BillingDocumentsRepository(),
+        list,
+      );
+      const issued = await prisma.invoice.findUniqueOrThrow({
+        where: { id: issuedId },
+        select: { invoiceNumber: true, grossAmount: true },
+      });
+      assert.equal((await withPayments.detail(issuedId)).payment, null);
+      assert.equal((await drafts.detail(issuedId)).payment, undefined);
+      await prisma.externalBillingDocument.create({
+        data: {
+          externalId: `${PREFIX}-fizetett-iker`,
+          documentNumber: issued.invoiceNumber!,
+          feedMessageId: `${PREFIX}-fizetett-iker`,
+          feedReceivedAt: new Date(),
+          kindCode: "SZ",
+          electronic: true,
+          issueDate: new Date(),
+          currency: "HUF",
+          customerName: `${PREFIX} régi név`,
+          netAmount: 2350,
+          vatAmount: 635,
+          grossAmount: issued.grossAmount!,
+          lines: [],
+          paymentsKnown: true,
+          paidAmount: issued.grossAmount!,
+          lastPaymentDate: new Date("2026-12-16T00:00:00Z"),
+        },
+      });
+      try {
+        const page = (await withPayments.detail(issuedId)).payment;
+        const row = (
+          await list.list({ page: 1, pageSize: 25, q: PREFIX })
+        ).items.find((item) => item.id === issuedId);
+        assert.equal(page?.paymentState, "PAID");
+        assert.equal(page?.lastPaymentDate, "2026-12-16");
+        assert.deepEqual(page, {
+          paymentState: row?.paymentState,
+          paidAmount: row?.paidAmount,
+          lastPaymentDate: row?.lastPaymentDate,
+          paymentSource: row?.paymentSource,
+        });
+        // a draft has no payment line on its page
+        assert.equal((await withPayments.detail(draftId)).payment, undefined);
+      } finally {
+        await prisma.externalBillingDocument.deleteMany({
+          where: { externalId: `${PREFIX}-fizetett-iker` },
+        });
+      }
+    });
   },
 );
