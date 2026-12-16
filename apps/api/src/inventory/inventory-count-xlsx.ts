@@ -68,13 +68,12 @@ export class InventoryCountXlsx {
       // A count uploaded earlier (a re-download after a partial upload) is a
       // real count and is kept, a 0 included.
       const prefill = line.countedQty !== null ? Number(line.countedQty) : 0;
-      sheet.addRow([
-        line.sku,
-        line.productName,
-        Number(line.expectedQty),
-        prefill,
-        prefill,
-      ]);
+      /*
+        A "JELENLEGI MENNYISÉG" A LAPON 0 (Balázs, 2026-12-16 17:40 UTC, Leltár szál; acrobot 75444): a lezárás abszolút (minden tétel
+        a leltározott mennyiségre áll), tehát a rendszer száma a lapon csak arra lenne jó, hogy valaki a polc helyett azt írja be. Az
+        indításkori szám a felületen továbbra is látszik.
+      */
+      sheet.addRow([line.sku, line.productName, 0, prefill, prefill]);
     }
     sheet.columns.forEach((column) => {
       column.width = 24;

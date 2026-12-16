@@ -58,7 +58,7 @@ describe("InventoryCountXlsx", () => {
     egy számolatlan sor a várt készlettel jön vissza (csendes „egyezés”), vagy
     a várt oszlop is nullázódik.
   */
-  it("starts an uncounted row's counted quantity at zero, and keeps the expected column", async () => {
+  it("starts an uncounted row's counted quantity at zero, and shows the current quantity as 0 (Balázs, 2026-12-16)", async () => {
     const xlsx = new InventoryCountXlsx();
     const buffer = await xlsx.buildTemplate(detail);
     const { rows } = await xlsx.parseUpload(buffer);
@@ -81,8 +81,8 @@ describe("InventoryCountXlsx", () => {
         sheet.getRow(row).getCell(4).value,
       ]),
       [
-        [12, 0],
-        [3.5, 0],
+        [0, 0],
+        [0, 0],
       ],
     );
   });
