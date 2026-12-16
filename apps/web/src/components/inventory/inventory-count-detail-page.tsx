@@ -159,6 +159,27 @@ export function restorableDrafts(
   );
 }
 
+/*
+  A SOR NEM UGRIK EL MENTÉSKOR (os-leltar-atnezes 10. pont): a szerver a meg nem számolt tételeket teszi előre, tehát eddig egy
+  mentett sor a számlálás közben a meg nem számoltak közül a helyére ugrott, és a lista elcsúszott a számoló alatt. A sorrend a
+  lap betöltésekor (és egy lap feltöltésekor) rögzül, a sor- és vonalkód-mentés után megmarad; egy addig nem látott tétel a végére
+  kerül. Újratöltéskor a meg nem számoltak megint elöl állnak.
+*/
+export function keepLineOrder(
+  order: readonly string[] | null,
+  lines: readonly CountLine[],
+): CountLine[] {
+  if (!order) return [...lines];
+  const position = new Map(order.map((id, index) => [id, index]));
+  return lines
+    .map((line, index) => ({
+      line,
+      key: position.get(line.id) ?? order.length + index,
+    }))
+    .sort((left, right) => left.key - right.key)
+    .map(({ line }) => line);
+}
+
 /** The page the line is on in the unfiltered list (the list's own order), where the scanner jumps to. */
 export function pageOfLine(
   lines: readonly CountLine[],
@@ -222,6 +243,22 @@ export function lineDifference(
     label: line.differenceQty ?? "—",
     value: line.differenceQty ? Number(line.differenceQty) : 0,
   };
+}
+
+/*
+  KI ÉS MIKOR SZÁMOLTA (leltár-átnézés 7. pont): a sor utolsó beírójának neve és ideje, a számolt szám alatt. Több ember számol
+  egyszerre, és eddig utólag nem derült ki, kitől van egy szám. Ha nincs adat (még nem számolták, vagy régebbi API), nincs felirat.
+*/
+export function countedByLabel(line: CountLine): string | null {
+  if (!line.countedByName || !line.countedAt) return null;
+  const at = new Date(line.countedAt).toLocaleString("hu-HU", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "Europe/Budapest",
+  });
+  return `${line.countedByName} · ${at}`;
 }
 
 /*
@@ -347,8 +384,16 @@ export function countLineColumns({
       width: "150px",
       align: "right",
       cell: (line) => {
+        const countedBy = countedByLabel(line);
         if (!(isEditableCount(status) && canManage)) {
-          return line.countedQty ?? "—";
+          return (
+            <div className="flex flex-col items-end gap-1">
+              <span>{line.countedQty ?? "—"}</span>
+              {countedBy ? (
+                <span className="text-[11px] text-dusk-500">{countedBy}</span>
+              ) : null}
+            </div>
+          );
         }
         return (
           <div className="flex flex-col items-end gap-1">
@@ -371,6 +416,8 @@ export function countLineColumns({
             />
             {savingLineId === line.id ? (
               <span className="text-[11px] text-dusk-500">Mentés…</span>
+            ) : countedBy ? (
+              <span className="text-[11px] text-dusk-500">{countedBy}</span>
             ) : null}
           </div>
         );
@@ -471,6 +518,8 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
   // the unsaved entries are kept in this browser only after the stored ones were read back (so the first render does not wipe them)
   const [draftsRestored, setDraftsRestored] = useState(false);
   const [restoredCount, setRestoredCount] = useState(0);
+  // the line order fixed at load (and at an upload); a save keeps it
+  const [lineOrder, setLineOrder] = useState<string[] | null>(null);
   // os-leltar-s4: the scanner, the line it jumped to, an unknown code waiting for its line, and the barcodes typed on lines
   const [scanValue, setScanValue] = useState("");
   const [focusLineId, setFocusLineId] = useState<string | null>(null);
@@ -499,6 +548,7 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
         setLineDrafts((previous) => ({ ...restored, ...previous }));
         setRestoredCount(Object.keys(restored).length);
         setDraftsRestored(true);
+        setLineOrder(loaded.lines.map((line) => line.id));
       })
       .catch((cause: unknown) =>
         setError(
@@ -541,6 +591,8 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
     );
   }
 
+  const lines = keepLineOrder(lineOrder, detail?.lines ?? []);
+
   const downloadTemplate = () => {
     // Matches the surrounding `detail.status !== "CORRECTED" && canManage`
     // rendering guard for this whole action block.
@@ -571,6 +623,7 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
       .uploadCounts(token, detail.id, file)
       .then((result) => {
         setDetail(result.detail);
+        setLineOrder(result.detail.lines.map((line) => line.id));
         setUnmatchedRows(result.unmatchedRows);
         setKeptRows(result.keptRows ?? []);
         setSheetBarcodes(
@@ -638,7 +691,7 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
     if (!detail) return;
     setLineSearch("");
     setPendingOnly(false);
-    setLinePage(pageOfLine(detail.lines, lineId));
+    setLinePage(pageOfLine(lines, lineId));
     setFocusLineId(lineId);
   };
 
@@ -716,15 +769,11 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
       .finally(() => setApplying(false));
   };
 
-  const lineView = countLinesView(
-    detail?.status ?? "DRAFT",
-    detail?.lines ?? [],
-    {
-      search: lineSearch,
-      pendingOnly,
-      page: linePage,
-    },
-  );
+  const lineView = countLinesView(detail?.status ?? "DRAFT", lines, {
+    search: lineSearch,
+    pendingOnly,
+    page: linePage,
+  });
 
   return (
     <div className="space-y-6">

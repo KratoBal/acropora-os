@@ -93,6 +93,20 @@ describe("Új vevő a számla Vevő kártyáján (acrobot 28105)", () => {
     });
   });
 
+  it("a NAV-hibakód helyett mondatot ír ki (kapu 7.3)", async () => {
+    api.nav.lookup.mockRejectedValue(
+      new Error("NAV_CONNECTION_CONFIGURATION_MISSING"),
+    );
+    renderForm("12345678242");
+    fireEvent.click(screen.getByRole("button", { name: "Kitöltés a NAV-ból" }));
+    expect(
+      await screen.findByText(
+        "A cégadatok nem kérdezhetők le a NAV-tól. A kapcsolat beállítása hiányzik.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText(/NAV_CONNECTION/)).toBeNull();
+  });
+
   it("azonos adószámú vevő létezésekor azt ajánlja fel, és nem vesz fel újat", async () => {
     api.nav.lookup.mockResolvedValue({
       valid: true,
