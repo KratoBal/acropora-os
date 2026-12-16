@@ -193,6 +193,14 @@ export function BillingDocumentEditor({
   */
   const [dirty, setDirty] = useState(false);
   const skipDirty = useRef(!documentId);
+  /*
+    A MENTÉSEK SORBAN, A LEGFRISSEBB IDŐBÉLYEGGEL (éles kapu, barracuda 3.8, 2026-12-16; reprodukálva a teszt OS-en): az Előnézet
+    elmenti a vázlatot, és ha a "Kiállítás" a mentés közben érkezett, a két mentés ugyanazzal a régi `updatedAt`-tal ment ki; a
+    második 409 lett ("időközben más is mentette"), és a megerősítő ablak megállt. A mentések most egymás után futnak, és mindegyik
+    a legutóbb kapott időbélyeget viszi (az állapot frissülése egy renderrel később érkezne).
+  */
+  const persistQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const lastSavedAt = useRef<string | null>(null);
   useEffect(() => {
     if (!state) return;
     if (skipDirty.current) {
@@ -336,6 +344,7 @@ export function BillingDocumentEditor({
       .detail(token, documentId, controller.signal)
       .then((detail) => {
         skipDirty.current = true;
+        lastSavedAt.current = detail.updatedAt;
         setState(fromDetail(detail));
         setStatus(detail.status);
         setDeductedAdvance(detail.deductedAdvance ?? null);
@@ -412,16 +421,24 @@ export function BillingDocumentEditor({
     splitAddresses(emailDraft.to),
   );
 
-  /** A mentés maga: a tárolt bizonylat, vagy hiba. A kiállítás is ezzel kezd. */
-  const persist = async () => {
-    const created = state.savedUpdatedAt === null;
+  /** A mentés maga: a tárolt bizonylat, vagy hiba. A kiállítás is ezzel kezd. Az előző mentés után fut (`persistQueue`). */
+  const persist = () => {
+    const run = persistQueue.current
+      .catch(() => undefined)
+      .then(() => persistNow());
+    persistQueue.current = run;
+    return run;
+  };
+  const persistNow = async () => {
+    const savedAt = lastSavedAt.current ?? state.savedUpdatedAt;
+    const created = savedAt === null;
     const detail = created
       ? await billingDocumentsApi.create(token, toDraftInput(state, "create"))
-      : await billingDocumentsApi.update(
-          token,
-          state.id,
-          toDraftInput(state, "update"),
-        );
+      : await billingDocumentsApi.update(token, state.id, {
+          ...toDraftInput(state, "update"),
+          expectedUpdatedAt: savedAt,
+        });
+    lastSavedAt.current = detail.updatedAt;
     // A PÉNZTÁR KOSARA EGYSZER LESZ VÁZLAT (barracuda, #1642): az első mentés
     // után a kulcs törlődik, különben egy visszalépés ugyanazokkal a sorokkal
     // nyitna, és a következő mentés egy második vázlatot hozna létre.
@@ -443,9 +460,10 @@ export function BillingDocumentEditor({
       const detail = await billingDocumentsApi.refreshFinalLines(
         token,
         id,
-        state?.savedUpdatedAt ?? "",
+        lastSavedAt.current ?? state?.savedUpdatedAt ?? "",
       );
       skipDirty.current = true;
+      lastSavedAt.current = detail.updatedAt;
       setState(fromDetail(detail));
       setFinalNotice(detail.finalInvoiceNotice ?? null);
     } catch (cause) {
@@ -592,6 +610,7 @@ export function BillingDocumentEditor({
         confirmation,
       );
       skipDirty.current = true;
+      lastSavedAt.current = issued.updatedAt;
       setState(fromDetail(issued));
       setStatus(issued.status);
       setIssued(issuedOf(issued));
@@ -624,6 +643,7 @@ export function BillingDocumentEditor({
         );
         setStatus(current.status);
         skipDirty.current = true;
+        lastSavedAt.current = current.updatedAt;
         setState((previous) => {
           const next = fromDetail(current);
           // a termék-sor alcíme csak a szerkesztőben él: sorrend szerint átvesszük, mint a mentés
