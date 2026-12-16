@@ -69,7 +69,7 @@ export class InventoryCountService {
         "A leltár már le lett zárva, nem tölthető fel újra.",
       );
     }
-    const { rows, barcodeRows } = await this.xlsx.parseUpload(file);
+    const { rows, summedRows, barcodeRows } = await this.xlsx.parseUpload(file);
     /*
       A LAP "VONALKÓD" OSZLOPA (os-leltar-s4): a beírt kód hozzáadás, soha nem csere (acrobot 75490). A mennyiségek ELŐTT íródik, így
       a visszaadott tétellista már a felvett kódokat mutatja; ismételt feltöltésnél a már felvett kód semmit nem ír újra. Az ismeretlen
@@ -116,6 +116,8 @@ export class InventoryCountService {
         row: rowBySku.get(sku) ?? 0,
       })),
       keptRows: keptSkus.map((sku) => ({ sku, row: rowBySku.get(sku) ?? 0 })),
+      // a SKU on several rows (two shelves) was summed (stock-take review point 8)
+      summedRows,
       addedBarcodes: barcodeOutcomes.flatMap((result) =>
         result.outcome === "ADDED"
           ? [barcodeRowOf(result.request, result.code)]

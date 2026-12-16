@@ -537,6 +537,10 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
   >([]);
   // a lap változatlan sora, amit közben más már beírt: a beírt szám maradt (os-leltar-s1)
   const [keptRows, setKeptRows] = useState<{ sku: string; row: number }[]>([]);
+  // a SKU on several rows of the sheet (two shelves): summed (stock-take review point 8)
+  const [summedRows, setSummedRows] = useState<
+    { sku: string; rows: number[]; countedQty: string }[]
+  >([]);
   const [applySummary, setApplySummary] = useState<{
     movementNumber: string;
     successCount: number;
@@ -660,6 +664,7 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
         setLineOrder(result.detail.lines.map((line) => line.id));
         setUnmatchedRows(result.unmatchedRows);
         setKeptRows(result.keptRows ?? []);
+        setSummedRows(result.summedRows ?? []);
         setSheetBarcodes(
           result.addedBarcodes || result.rejectedBarcodes
             ? {
@@ -909,6 +914,19 @@ export function InventoryCountDetailPage({ countId }: { countId: string }) {
                     </PilotButton>
                   </div>
                 </div>
+              ) : null}
+
+              {summedRows.length > 0 ? (
+                <Alert
+                  variant="info"
+                  title="Több sorban álló cikkszámok összeadva"
+                  description={`Ugyanaz a cikkszám több sorban (például két polc): a számok összeadódtak, az üres sor kimaradt. Ezek a sorok mindig beíródnak, akkor is, ha a letöltés óta más is számolt rájuk. ${summedRows
+                    .map(
+                      (row) =>
+                        `${row.sku} (${row.rows.join(", ")}. sor): ${row.countedQty}`,
+                    )
+                    .join(" · ")}`}
+                />
               ) : null}
 
               {restoredCount > 0 &&

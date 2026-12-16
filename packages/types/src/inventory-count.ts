@@ -82,6 +82,11 @@ export interface InventoryCountUploadResult {
    * (os-leltar-s1). Missing in an older API's answer.
    */
   keptRows?: { sku: string; row: number }[];
+  /**
+   * A SKU the sheet had on several rows (two shelves): their counts were summed, an empty cell left out (stock-take review point 8).
+   * Missing in an older API's answer.
+   */
+  summedRows?: { sku: string; rows: number[]; countedQty: string }[];
   /** Barcodes the sheet's "Vonalkód" column added (os-leltar-s4). Missing in an older API's answer. */
   addedBarcodes?: InventoryCountBarcodeRow[];
   /** Barcodes the sheet's "Vonalkód" column could not add, each with its reason; the row's count is still written. */

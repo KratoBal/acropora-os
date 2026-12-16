@@ -5,6 +5,7 @@ import type { InventoryCountDetail } from "@acropora/types";
 import {
   InventoryCountXlsx,
   LOST_LEADING_ZERO_REASON,
+  sumRepeatedSkus,
 } from "./inventory-count-xlsx.js";
 
 const detail: InventoryCountDetail = {
@@ -358,6 +359,21 @@ describe("InventoryCountXlsx", () => {
       },
       { sku: "A-2", code: "5998200310010", sourceRowNumber: 3 },
       { sku: "A-3", code: "BELSO7", sourceRowNumber: 4 },
+    ]);
+  });
+
+  it("sums a SKU on several rows exactly, any case, and drops the merged row's download value (review point 8)", () => {
+    const { rows, summedRows } = sumRepeatedSkus([
+      { sku: "A-1", countedQty: "0.1", exportedQty: "0", sourceRowNumber: 2 },
+      { sku: "B-2", countedQty: "5", exportedQty: "5", sourceRowNumber: 3 },
+      { sku: "a-1", countedQty: "0.2", sourceRowNumber: 9 },
+    ]);
+    assert.deepEqual(rows, [
+      { sku: "A-1", countedQty: "0.3", sourceRowNumber: 2 },
+      { sku: "B-2", countedQty: "5", exportedQty: "5", sourceRowNumber: 3 },
+    ]);
+    assert.deepEqual(summedRows, [
+      { sku: "A-1", rows: [2, 9], countedQty: "0.3" },
     ]);
   });
 });
