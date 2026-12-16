@@ -960,6 +960,9 @@ describe("the external documents on the list", () => {
     assert.equal(storno.stornoOf, "inv-37");
     assert.equal(billingDocumentPath(storno), "/penzugy/szamlazas/inv-37");
     assert.equal(toListItem(row()).stornoOf, undefined);
+    // its type label comes from the server: the web has no capabilities entry for STORNO (#3550 crashed the list without it)
+    assert.equal(storno.externalKindLabel, "Sztornó");
+    assert.equal(toListItem(row()).externalKindLabel, null);
   });
 });
 
